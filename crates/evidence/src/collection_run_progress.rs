@@ -6,6 +6,10 @@ use sqlx::{Postgres, Row, Transaction};
 use uuid::Uuid;
 
 pub async fn advance_runs(db: &Database) -> Result<usize, RunError> {
+    advance_runs_scoped(db, None).await
+}
+
+pub async fn advance_runs_scoped(db: &Database, domain_ref: Option<Uuid>) -> Result<usize, RunError> {
     if !selected_collection_run::configured() && !crate::collection_governance_enabled() {
         return Ok(0);
     }
@@ -20,7 +24,7 @@ pub async fn advance_runs(db: &Database) -> Result<usize, RunError> {
     if !ready {
         return Ok(0);
     }
-    let runs:Vec<Uuid>=sqlx::query_scalar("SELECT run_ref FROM collection_run r JOIN observation_domain d USING(domain_ref) WHERE ($1::uuid IS NULL OR r.run_ref=$1) AND ((r.control_intent='running' AND r.phase IN('discovery','materials') AND d.status='active') OR (r.phase='discovery' AND EXISTS(SELECT 1 FROM collection_run_order o JOIN collection_work_order w USING(work_order_ref) WHERE o.run_ref=r.run_ref AND o.stage='discovery' AND w.queue_state='completed')))  ORDER BY r.last_advanced_at NULLS FIRST,r.updated_at,r.run_ref LIMIT 20").bind(selected_run).fetch_all(db.pool()).await?;
+    let runs:Vec<Uuid>=sqlx::query_scalar("SELECT run_ref FROM collection_run r JOIN observation_domain d USING(domain_ref) WHERE ($1::uuid IS NULL OR r.run_ref=$1) AND ($2::uuid IS NULL OR r.domain_ref=$2) AND ((r.control_intent='running' AND r.phase IN('discovery','materials') AND d.status='active') OR (r.phase='discovery' AND EXISTS(SELECT 1 FROM collection_run_order o JOIN collection_work_order w USING(work_order_ref) WHERE o.run_ref=r.run_ref AND o.stage='discovery' AND w.queue_state='completed')))  ORDER BY r.last_advanced_at NULLS FIRST,r.updated_at,r.run_ref LIMIT 20").bind(selected_run).bind(domain_ref).fetch_all(db.pool()).await?;
     let mut advanced = 0;
     for run in runs {
         let mut tx = db.pool().begin().await?;

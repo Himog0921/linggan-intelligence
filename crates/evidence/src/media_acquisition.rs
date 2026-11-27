@@ -112,14 +112,31 @@ pub async fn media_acquisition_schema_is_ready(database: &Database) -> Result<bo
 pub async fn ensure_discovery_cover_media_work(
     database: &Database,
 ) -> Result<u64, MediaAcquisitionError> {
+    ensure_discovery_cover_media_work_scoped(database, None).await
+}
+
+pub async fn ensure_discovery_cover_media_work_scoped(
+    database: &Database,
+    domain_ref: Option<Uuid>,
+) -> Result<u64, MediaAcquisitionError> {
     if !media_acquisition_schema_is_ready(database).await? {
         return Err(MediaAcquisitionError::SchemaUnavailable);
     }
-    let rows = sqlx::query(
+    let mut query = sqlx::QueryBuilder::<Postgres>::new(
         "WITH latest AS (SELECT DISTINCT ON (content_public_ref) finding.* \
            FROM linggan_material_discovery_finding finding \
-           WHERE finding.cover_source_state='KNOWN' AND finding.cover_source_url IS NOT NULL \
-           ORDER BY content_public_ref,observed_at::timestamptz DESC,created_at DESC) \
+           WHERE finding.cover_source_state='KNOWN' AND finding.cover_source_url IS NOT NULL",
+    );
+    if let Some(domain) = domain_ref {
+        // A work can occur in multiple domains. Use the discovery package's producing order.
+        query.push(" AND EXISTS (SELECT 1 FROM linggan_runtime_capture_package p
+            JOIN collection_work_order_lease_task t ON t.task_id=p.task_id
+            JOIN collection_work_order_lease l USING(lease_ref)
+            JOIN collection_work_order_domain_usage u USING(work_order_ref)
+            WHERE p.package_ref=finding.package_ref AND u.role='primary' AND u.domain_ref=");
+        query.push_bind(domain).push(")");
+    }
+    query.push(" ORDER BY content_public_ref,observed_at::timestamptz DESC,created_at DESC) \
          SELECT finding.material_ref,finding.content_public_ref,finding.package_ref, \
                 finding.record_ordinal,finding.observed_at,finding.cover_source_url, \
                 content.platform,content.content_external_id \
@@ -127,9 +144,8 @@ pub async fn ensure_discovery_cover_media_work(
          JOIN linggan_material_content content ON content.public_ref=finding.content_public_ref \
          LEFT JOIN linggan_discovery_cover_media_link link USING(material_ref) \
          WHERE link.material_ref IS NULL \
-         ORDER BY finding.created_at LIMIT 500",
-    )
-    .fetch_all(database.pool())
+         ORDER BY finding.created_at LIMIT 500");
+    let rows = query.build().fetch_all(database.pool())
     .await?;
     let mut projected = 0;
     for row in rows {

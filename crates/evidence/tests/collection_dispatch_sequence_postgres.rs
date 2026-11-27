@@ -28,7 +28,8 @@ use uuid::Uuid;
 #[path = "support/material_fixture.rs"]
 mod material_fixture;
 
-const MIGRATIONS: &str = material_fixture::MIGRATIONS;
+#[path = "../../../apps/api/src/local_web/full_schema_fixture.rs"]
+mod dispatch_schema;
 
 #[tokio::test]
 #[ignore = "requires an isolated PostgreSQL proof database"]
@@ -296,6 +297,58 @@ async fn creator_rule_queues_once_without_a_baseline_or_a_preassigned_station() 
 
 /// 调度闸门只说一件事：**这次没推进排期，等 300 秒再来看**。它不替排期回答「下一次什么时候」。
 ///
+#[tokio::test]
+#[ignore = "requires an isolated PostgreSQL proof database"]
+async fn scoped_patrol_queues_only_due_rules_owned_by_the_selected_domain() {
+    let db = proof_database_for("scoped_patrol_domains").await;
+    let active = save_patrol_rule(&db, "creator", "selected-patrol", None).await;
+    let other = save_patrol_rule(&db, "creator", "other-patrol", None).await;
+    let second = linggan_evidence::observation_domain::create_observation_domain(&db, "Second")
+        .await
+        .unwrap()
+        .domain_ref;
+    sqlx::query("UPDATE observation_domain_target SET domain_ref=$1 WHERE target_ref=$2")
+        .bind(second)
+        .bind(other)
+        .execute(db.pool())
+        .await
+        .unwrap();
+    grant_authorization(
+        &db,
+        &AuthorizationGrant {
+            platform: "xhs",
+            target_kind: "creator",
+            lane: "patrol",
+            purpose: "cross-domain patrol proof",
+            max_targets: Some(10),
+            max_works_per_target: Some(20),
+            valid_for_days: 1,
+        },
+    )
+    .await
+    .unwrap();
+    make_rule_due(&db, active).await;
+    make_rule_due(&db, other).await;
+    let ledger = linggan_evidence::TickLedger::begin(&db)
+        .await
+        .unwrap()
+        .unwrap();
+    let result = linggan_evidence::run_due_patrol_step_scoped(
+        &db,
+        ledger.run_ref(),
+        Some(default_domain_ref()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(result.queued, vec![active]);
+    let scopes: Vec<Uuid> = sqlx::query_scalar("SELECT DISTINCT u.domain_ref FROM collection_work_order_domain_usage u JOIN collection_work_order w USING(work_order_ref) WHERE w.target_ref IN ($1,$2)")
+        .bind(active).bind(other).fetch_all(db.pool()).await.unwrap();
+    assert_eq!(scopes, vec![default_domain_ref()]);
+    let still_due: bool = sqlx::query_scalar("SELECT monitor_next_run_at<=scope_001_now() FROM collection_monitor_rule WHERE target_ref=$1")
+        .bind(other).fetch_one(db.pool()).await.unwrap();
+    assert!(still_due, "excluded rules retain their schedule");
+}
+
 /// 2026-09-14 adhd 那条关键词规则排期已经到点，却被自己上一次派发时留下的闸门挡住，下一次
 /// 要晚 27 小时；界面上改周期、暂停恢复都只重算排期、不回写闸门，于是每一次调整都撞在同一面
 /// 墙上。下面两组断言分别钉住修复的两半：**推进了排期的派发不留便条**（写侧），
@@ -1793,6 +1846,14 @@ async fn released_orphaned_work_order_is_recovered_without_rewriting_old_lease_h
     .execute(database.pool())
     .await
     .expect("simulate the pre-recovery release defect");
+    let recovered = linggan_evidence::reconcile_collection_work_orders_scoped(
+        &database,
+        Some(Uuid::new_v4()),
+    )
+    .await
+    .expect("an unrelated patrol domain can reconcile its own orders");
+    assert_eq!(recovered, 0, "the excluded order remains leased");
+
     assert_eq!(
         recover_released_orphaned_work_orders(&database)
             .await
@@ -4426,7 +4487,7 @@ async fn record_primary_work_order_usage(
 async fn proof_database_for(schema: &str) -> Database {
     let url = std::env::var("COLLECTION_DISPATCH_PROOF_DATABASE_URL")
         .expect("proof database URL is supplied");
-    isolated_proof_schema(&url, schema, MIGRATIONS)
+    isolated_proof_schema(&url, schema, dispatch_schema::FULL_MIGRATIONS)
         .await
         .expect("focused migrations apply")
 }

@@ -1765,7 +1765,17 @@ async fn opted_in_creator_follow_materializes_its_grant_and_never_reopens_the_ro
     )
     .await
     .unwrap();
-    let queued = run_progressive_archives(&database).await.unwrap();
+    let other_domain = Uuid::new_v4();
+    sqlx::query("INSERT INTO observation_domain(domain_ref,name,status) VALUES($1,'Scoped reference','active')")
+        .bind(other_domain).execute(database.pool()).await.unwrap();
+    sqlx::query("INSERT INTO observation_domain_target(domain_ref,target_ref,role) VALUES($1,$2,'reference')")
+        .bind(other_domain).bind(target_ref).execute(database.pool()).await.unwrap();
+    let skipped = linggan_evidence::run_progressive_archives_scoped(&database, Some(other_domain))
+        .await.unwrap();
+    assert!(skipped.queued.is_empty() && skipped.skipped.is_empty(), "{skipped:?}");
+    let primary: Uuid = sqlx::query_scalar("SELECT domain_ref FROM observation_domain_target WHERE target_ref=$1 AND role='primary'")
+        .bind(target_ref).fetch_one(database.pool()).await.unwrap();
+    let queued = linggan_evidence::run_progressive_archives_scoped(&database, Some(primary)).await.unwrap();
     assert!(queued.queued.contains(&target_ref), "{queued:?}");
     let sufficient_grant: Uuid = sqlx::query_scalar(
         "SELECT authorization_ref FROM collection_acquisition_authorization \

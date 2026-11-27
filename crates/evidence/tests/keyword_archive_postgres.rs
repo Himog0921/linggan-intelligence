@@ -677,6 +677,20 @@ async fn submit_home_domain_keyword_archive(database: &Database, identity_key: &
 /// 去重发生在进语料库那一刻：包里采回多少条就留多少条，落库是 upsert，所以从样本表挑
 /// 出来的候选天然一篇一条。这里连采两轮同一篇，候选仍然只有一份。
 #[tokio::test]
+#[ignore = "requires an isolated PostgreSQL proof database"]
+async fn scoped_keyword_tick_keeps_other_domains_pending() {
+    let db = proof_database("scoped_keyword_tick").await;
+    let target = submit_keyword_archive(&db, "考研自习::scoped-follow", "bottom_confirmed", 1, 0).await;
+    let selected = Uuid::parse_str(ADHD_DOMAIN).unwrap();
+    let peer = Uuid::parse_str(PEER_DOMAIN).unwrap();
+    for (domain, expected) in [(selected, vec![]), (peer, vec![(target, 1)])] {
+        let tick = linggan_evidence::run_keyword_archive_details_scoped(&db, "建档补详情", Some(domain))
+            .await.unwrap();
+        assert_eq!(tick.queued, expected);
+    }
+}
+
+#[tokio::test]
 #[ignore = "requires the isolated PostgreSQL 16 proof harness"]
 async fn an_archived_keyword_advances_from_links_to_details() {
     let database = proof_database("keyword_detail_advance").await;

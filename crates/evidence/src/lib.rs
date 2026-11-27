@@ -62,7 +62,7 @@ pub mod research_dossier;
 pub use keyword_archive_detail::{
     KeywordDetailAdvance, KeywordDetailTickSummary, advance_keyword_archive_detail,
     advance_keyword_archive_detail_for_domain, keyword_targets_pending_detail,
-    run_keyword_archive_details,
+    run_keyword_archive_details, run_keyword_archive_details_scoped,
 };
 
 pub use queue_position::{TargetQueuePosition, read_target_queue_positions};
@@ -109,7 +109,7 @@ pub use acquisition_chain::{
     request_and_admit_material_targets_under_authorization, request_creator_directory_gaps,
     request_creator_directory_gaps_for_domain, request_progressive_archive,
     request_progressive_archive_and_lease, request_progressive_archive_for_domain,
-    run_progressive_archives,
+    run_progressive_archives, run_progressive_archives_scoped,
 };
 pub use archive_completeness::{
     ArchiveCompleteness, ArchiveDirectoryBaseline, BlockedMaterial, read_archive_completeness,
@@ -210,7 +210,7 @@ pub use material_social_read::{
 };
 pub use media_acquisition::{
     MediaAcquisitionDecision, MediaAcquisitionError, MediaAcquisitionFailureOutcome,
-    claim_media_acquisition, ensure_discovery_cover_media_work, media_acquisition_schema_is_ready,
+    claim_media_acquisition, ensure_discovery_cover_media_work, ensure_discovery_cover_media_work_scoped, media_acquisition_schema_is_ready,
     record_media_acquisition_failure,
 };
 pub use observation_record::{
@@ -223,7 +223,7 @@ pub use observation_summary::{
 pub use patrol_scheduler::{
     PatrolStepError, PatrolTickSummary, SchedulerHeartbeat, patrol_schema_is_ready,
     read_dynamic_cadence_for_rule, read_scheduler_heartbeat, record_scheduler_started,
-    run_due_patrol_step, run_due_patrols, set_group_for_many, set_monitoring_for_many,
+    run_due_patrol_step, run_due_patrol_step_scoped, run_due_patrols, set_group_for_many, set_monitoring_for_many,
     set_target_monitoring, target_monitoring_enabled,
 };
 pub use producer_runtime::{
@@ -281,7 +281,7 @@ pub use target_inspector::{
 };
 pub use work_order_lease::{
     DETAIL_STEP_DEFERRED_REASON, IssuedLease, LeaseError, expire_lapsed_leases,
-    issue_work_order_lease, lease_schema_is_ready, reconcile_collection_work_orders,
+    issue_work_order_lease, lease_schema_is_ready, reconcile_collection_work_orders, reconcile_collection_work_orders_scoped,
     recover_released_orphaned_work_orders,
     release_work_order_lease,
 };

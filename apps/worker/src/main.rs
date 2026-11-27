@@ -30,6 +30,20 @@ async fn main() -> ExitCode {
         );
         return ExitCode::FAILURE;
     };
+    let domain_ref = match std::env::var("LINGGAN_PATROL_DOMAIN_REF") {
+        Ok(value) => match value.parse::<uuid::Uuid>() {
+            Ok(domain) => Some(domain),
+            Err(_) => {
+                eprintln!("linggan worker: invalid LINGGAN_PATROL_DOMAIN_REF");
+                return ExitCode::FAILURE;
+            }
+        },
+        Err(std::env::VarError::NotPresent) => None,
+        Err(_) => return ExitCode::FAILURE,
+    };
+    if let Some(domain) = domain_ref {
+        println!("linggan worker: regular patrol domain {domain}");
+    }
     let (stop, _) = tokio::sync::watch::channel(false);
     let stop_on_signal = stop.clone();
     // A blocked patrol SQL await must not delay the shutdown signal.
@@ -70,7 +84,7 @@ async fn main() -> ExitCode {
                         if record_scheduler_started(connection,uuid::Uuid::new_v4()).await.is_err() {
                             eprintln!("linggan worker: scheduler_identity_unavailable");
                         }
-                        maintenance=Some(tokio::spawn(maintenance::run(connection.clone(),stop.subscribe())));
+                        maintenance=Some(tokio::spawn(maintenance::run(connection.clone(),stop.subscribe(),domain_ref)));
                     }
                 }
                 if !readiness.is_ready() {
@@ -119,7 +133,7 @@ async fn main() -> ExitCode {
                 if let Err(error) = record_readiness(database, &readiness).await {
                     println!("linggan worker: cannot record readiness: {error}");
                 }
-                run_collection_tick(database).await;
+                run_collection_tick(database, domain_ref).await;
                 ticker.tick().await;
             }
         } => {},

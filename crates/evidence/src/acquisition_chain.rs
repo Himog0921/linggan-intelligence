@@ -123,6 +123,7 @@ const CREATOR_PATROL_DETAIL_FOLLOW_PURPOSE: &str = "巡查新增作品自动详�
 /// an expired ledger grant can be renewed only while a person-authored opt-in remains active.
 async fn ensure_creator_follow_rule_authorization(
     database: &Database,
+    domain_ref: Option<Uuid>,
 ) -> Result<(), AcquisitionChainError> {
     let mut transaction = database.pool().begin().await?;
     sqlx::query("SELECT pg_advisory_xact_lock(20261012, 113)")
@@ -133,7 +134,7 @@ async fn ensure_creator_follow_rule_authorization(
          JOIN collection_monitor_rule rule ON rule.target_ref=target.target_ref \
          JOIN collection_monitor_rule_revision revision \
            ON revision.rule_revision_ref=rule.active_revision_ref \
-         WHERE target.platform='xhs' AND target.target_kind='creator' \
+         WHERE ($1::uuid IS NULL OR EXISTS (SELECT 1 FROM observation_domain_target membership JOIN observation_domain domain USING(domain_ref) WHERE membership.target_ref=target.target_ref AND membership.domain_ref=$1 AND membership.role='primary' AND domain.status='active')) AND target.platform='xhs' AND target.target_kind='creator' \
            AND target.lifecycle_state='monitoring' AND target.monitoring_enabled \
            AND rule.retired_at IS NULL AND revision.automatic_enabled \
            AND revision.creator_follow_details \
@@ -143,6 +144,7 @@ async fn ensure_creator_follow_rule_authorization(
                   AND person_choice.created_by='person' \
                 ORDER BY person_choice.revision DESC LIMIT 1) IS TRUE)",
     )
+    .bind(domain_ref)
     .fetch_one(&mut *transaction)
     .await?;
     if opted_in {
@@ -1206,12 +1208,14 @@ async fn request_creator_directory_gaps_inner(
         "SELECT relation.domain_ref FROM observation_domain_target relation \
          JOIN observation_domain domain USING(domain_ref) \
          WHERE relation.target_ref=$1 AND domain.status='active' \
+           AND (NOT $3::bool OR relation.role='primary') \
            AND (($2::uuid IS NOT NULL AND relation.domain_ref=$2) \
                 OR ($2::uuid IS NULL AND relation.role='primary')) \
-         ORDER BY domain.created_at,domain.domain_ref LIMIT 2",
+         ORDER BY domain.created_at,domain.domain_ref LIMIT 2 FOR SHARE OF relation,domain",
     )
     .bind(target_ref)
     .bind(explicit_domain_ref)
+    .bind(explicit_domain_ref.is_some() && follow_rule_revision_ref.is_some())
     .fetch_all(&mut *transaction)
     .await?;
     let Some(domain_ref) = (if explicit_domain_ref.is_some() || candidate_domains.len() == 1 {
@@ -3254,6 +3258,13 @@ async fn advance_progressive_archive_in_transaction(
 pub async fn run_progressive_archives(
     database: &Database,
 ) -> Result<ProgressiveArchiveTickSummary, RequestLeaseError> {
+    run_progressive_archives_scoped(database, None).await
+}
+
+pub async fn run_progressive_archives_scoped(
+    database: &Database,
+    domain_ref: Option<Uuid>,
+) -> Result<ProgressiveArchiveTickSummary, RequestLeaseError> {
     if !acquisition_chain_schema_is_ready(database)
         .await
         .map_err(AcquisitionChainError::from)?
@@ -3276,7 +3287,7 @@ pub async fn run_progressive_archives(
              ON request.request_ref=decision.request_ref \
            JOIN collection_observation_target target \
              ON target.target_ref=work_order.target_ref \
-           WHERE work_order.lane='deep_archive' \
+           WHERE ($2::uuid IS NULL OR request.domain_ref=$2) AND ($2::uuid IS NULL OR EXISTS (SELECT 1 FROM observation_domain_target membership JOIN observation_domain domain USING(domain_ref) WHERE membership.target_ref=target.target_ref AND membership.domain_ref=$2 AND membership.role='primary' AND domain.status='active')) AND work_order.lane='deep_archive' \
              AND work_order.stop_conditions #>> '{progressiveArchive,version}'=$1 \
              AND work_order.stop_conditions #>> '{progressiveArchive,rootWorkOrderRef}'=work_order.work_order_ref::text \
              AND COALESCE(work_order.stop_conditions #>> '{progressiveArchive,status}','active')='active' \
@@ -3286,6 +3297,7 @@ pub async fn run_progressive_archives(
          ORDER BY last_scheduler_considered_at NULLS FIRST,created_at,work_order_ref LIMIT 50",
     )
     .bind(PROGRESSIVE_ARCHIVE_VERSION.to_string())
+    .bind(domain_ref)
     .fetch_all(database.pool())
     .await
     .map_err(AcquisitionChainError::from)?;
@@ -3296,11 +3308,12 @@ pub async fn run_progressive_archives(
          JOIN collection_monitor_rule rule ON rule.target_ref=target.target_ref \
          JOIN collection_monitor_rule_revision revision \
            ON revision.rule_revision_ref=rule.active_revision_ref \
-         WHERE target.platform='xhs' AND target.target_kind='creator' \
+         WHERE ($1::uuid IS NULL OR EXISTS (SELECT 1 FROM observation_domain_target membership JOIN observation_domain domain USING(domain_ref) WHERE membership.target_ref=target.target_ref AND membership.domain_ref=$1 AND membership.role='primary' AND domain.status='active')) AND target.platform='xhs' AND target.target_kind='creator' \
            AND target.lifecycle_state='monitoring' AND target.monitoring_enabled \
            AND rule.retired_at IS NULL AND revision.automatic_enabled \
            AND revision.creator_follow_details)",
     )
+    .bind(domain_ref)
     .fetch_one(database.pool())
     .await
     .map_err(AcquisitionChainError::from)?;
@@ -3328,9 +3341,10 @@ pub async fn run_progressive_archives(
             let state: Option<(String, String, String, bool)> = sqlx::query_as(
                 "SELECT platform,target_kind,lifecycle_state,monitoring_enabled \
                  FROM collection_observation_target \
-                 WHERE target_ref=$1 FOR UPDATE",
+                 WHERE target_ref=$1 AND ($2::uuid IS NULL OR EXISTS (SELECT 1 FROM observation_domain_target membership JOIN observation_domain domain USING(domain_ref) WHERE membership.target_ref=collection_observation_target.target_ref AND membership.domain_ref=$2 AND membership.role='primary' AND domain.status='active' FOR SHARE OF membership,domain)) FOR UPDATE",
             )
             .bind(*target_ref)
+            .bind(domain_ref)
             .fetch_optional(&mut *transaction)
             .await
             .map_err(AcquisitionChainError::from)?;
@@ -3445,7 +3459,7 @@ pub async fn run_progressive_archives(
                 *target_ref,
                 *root_work_order_ref,
                 authorization_ref,
-                None,
+                domain_ref,
                 purpose,
                 "agent",
                 monitoring_enabled,
@@ -3520,7 +3534,7 @@ pub async fn run_progressive_archives(
               collection_monitor_rule_revision frozen,collection_monitor_rule rule \
          WHERE work_order.decision_ref=decision.decision_ref \
            AND decision.request_ref=request.request_ref \
-           AND request.requested_by='agent' AND request.purpose=$1 \
+           AND request.requested_by='agent' AND request.purpose=$1 AND ($2::uuid IS NULL OR request.domain_ref=$2) \
            AND work_order.monitor_rule_revision_ref=frozen.rule_revision_ref \
            AND rule.rule_ref=frozen.rule_ref \
            AND work_order.queue_state='queued' \
@@ -3532,13 +3546,14 @@ pub async fn run_progressive_archives(
                              AND lease.expires_at>scope_001_now())",
     )
     .bind(CREATOR_PATROL_DETAIL_FOLLOW_PURPOSE)
+    .bind(domain_ref)
     .execute(database.pool())
     .await
     .map_err(AcquisitionChainError::from)?;
     // A completed root stays completed. A person's saved follow-up rule authorizes bounded
     // material WorkOrders for accepted patrol discoveries. The grant is an internal audit
     // projection of that opt-in, never a second action requested from the person.
-    ensure_creator_follow_rule_authorization(database)
+    ensure_creator_follow_rule_authorization(database, domain_ref)
         .await
         .map_err(RequestLeaseError::from)?;
     let follow_targets: Vec<(Uuid, Option<Uuid>)> = sqlx::query_as(
@@ -3554,7 +3569,7 @@ pub async fn run_progressive_archives(
          JOIN collection_monitor_rule rule ON rule.target_ref=target.target_ref \
          JOIN collection_monitor_rule_revision revision \
            ON revision.rule_revision_ref=rule.active_revision_ref \
-         WHERE target.platform='xhs' AND target.target_kind='creator' \
+         WHERE ($3::uuid IS NULL OR EXISTS (SELECT 1 FROM observation_domain_target membership JOIN observation_domain domain USING(domain_ref) WHERE membership.target_ref=target.target_ref AND membership.domain_ref=$3 AND membership.role='primary' AND domain.status='active')) AND target.platform='xhs' AND target.target_kind='creator' \
            AND target.lifecycle_state='monitoring' AND target.monitoring_enabled \
            AND rule.retired_at IS NULL AND revision.automatic_enabled \
            AND revision.creator_follow_details \
@@ -3567,6 +3582,7 @@ pub async fn run_progressive_archives(
     )
     .bind(CREATOR_PATROL_DETAIL_FOLLOW_PURPOSE)
     .bind(i64::try_from(PROGRESSIVE_ARCHIVE_MAX_GENERATION_PER_TICK - generated).unwrap_or(0))
+    .bind(domain_ref)
     .fetch_all(database.pool())
     .await
     .map_err(AcquisitionChainError::from)?;
@@ -3590,7 +3606,7 @@ pub async fn run_progressive_archives(
         match request_creator_directory_gaps_inner(
             database,
             target_ref,
-            None,
+            domain_ref,
             CREATOR_PATROL_DETAIL_FOLLOW_PURPOSE,
             "agent",
             Some(authorization_ref),

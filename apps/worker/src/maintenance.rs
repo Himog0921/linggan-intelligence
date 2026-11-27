@@ -7,7 +7,7 @@ pub const ATTEMPT_LIMIT: Duration = Duration::from_secs(15);
 
 pub type MaintenanceTask = JoinHandle<Result<(), &'static str>>;
 
-pub async fn run(db: Database, mut stop: watch::Receiver<bool>) -> Result<(), &'static str> {
+pub async fn run(db: Database, mut stop: watch::Receiver<bool>, domain_ref: Option<uuid::Uuid>) -> Result<(), &'static str> {
     let mut tick = tokio::time::interval(Duration::from_secs(10));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut last_error = None;
@@ -24,7 +24,7 @@ pub async fn run(db: Database, mut stop: watch::Receiver<bool>) -> Result<(), &'
                     tokio::time::timeout(ATTEMPT_LIMIT,
                         linggan_intelligence::comment_study_catalog::maintain_comment_catalog(&db)),
                     tokio::time::timeout(ATTEMPT_LIMIT,
-                        linggan_evidence::reconcile_collection_work_orders(&db)),
+                        linggan_evidence::reconcile_collection_work_orders_scoped(&db, domain_ref)),
                 );
                 let recovery_error = match recovery {
                     Ok(Ok(_)) => None,

@@ -69,7 +69,7 @@ pub async fn advance_keyword_archive_detail(
     purpose: &str,
     requested_by: &str,
 ) -> Result<KeywordDetailAdvance, AcquisitionChainError> {
-    advance_keyword_archive_detail_inner(database, target_ref, None, purpose, requested_by).await
+    advance_keyword_archive_detail_inner(database, target_ref, None, purpose, requested_by, false).await
 }
 
 pub async fn advance_keyword_archive_detail_for_domain(
@@ -85,6 +85,7 @@ pub async fn advance_keyword_archive_detail_for_domain(
         Some(domain_ref),
         purpose,
         requested_by,
+        false,
     )
     .await
 }
@@ -95,6 +96,7 @@ async fn advance_keyword_archive_detail_inner(
     explicit_domain_ref: Option<Uuid>,
     purpose: &str,
     requested_by: &str,
+    require_primary: bool,
 ) -> Result<KeywordDetailAdvance, AcquisitionChainError> {
     if !crate::collection_governance_enabled() {
         return Ok(KeywordDetailAdvance::Skipped(
@@ -136,12 +138,14 @@ async fn advance_keyword_archive_detail_inner(
          FROM observation_domain_target relation \
          JOIN observation_domain domain USING(domain_ref) \
          WHERE relation.target_ref=$1 AND domain.status='active' \
+           AND (NOT $3::bool OR relation.role='primary') \
            AND (($2::uuid IS NOT NULL AND relation.domain_ref=$2) \
                 OR ($2::uuid IS NULL AND relation.role='primary')) \
-         ORDER BY domain.created_at,domain.domain_ref LIMIT 2",
+         ORDER BY domain.created_at,domain.domain_ref LIMIT 2 FOR SHARE OF relation,domain",
     )
     .bind(target_ref)
     .bind(explicit_domain_ref)
+    .bind(require_primary)
     .fetch_all(&mut *transaction)
     .await?;
     let selected_domain = if explicit_domain_ref.is_some() || candidate_domains.len() == 1 {
@@ -320,6 +324,14 @@ pub async fn keyword_targets_pending_detail(
     database: &Database,
     target_refs: &[Uuid],
 ) -> Result<std::collections::HashSet<Uuid>, sqlx::Error> {
+    keyword_targets_pending_detail_scoped(database, target_refs, None).await
+}
+
+async fn keyword_targets_pending_detail_scoped(
+    database: &Database,
+    target_refs: &[Uuid],
+    domain_ref: Option<Uuid>,
+) -> Result<std::collections::HashSet<Uuid>, sqlx::Error> {
     if target_refs.is_empty() {
         return Ok(std::collections::HashSet::new());
     }
@@ -335,7 +347,7 @@ pub async fn keyword_targets_pending_detail(
          JOIN observation_domain_target relation \
            ON relation.target_ref=requested.target_ref AND relation.role='primary' \
          JOIN observation_domain domain ON domain.domain_ref=relation.domain_ref \
-         WHERE domain.status='active' AND NOT EXISTS(SELECT 1 FROM collection_observation_target temporary WHERE temporary.target_ref=requested.target_ref AND to_jsonb(temporary)->>'purpose_kind' IN('research_round','single_run')) AND EXISTS ( \
+         WHERE domain.status='active' AND ($2::uuid IS NULL OR relation.domain_ref=$2) AND NOT EXISTS(SELECT 1 FROM collection_observation_target temporary WHERE temporary.target_ref=requested.target_ref AND to_jsonb(temporary)->>'purpose_kind' IN('research_round','single_run')) AND EXISTS ( \
            SELECT 1 FROM collection_work_order work_order \
            JOIN collection_work_order_lease lease USING(work_order_ref) \
            JOIN collection_work_order_lease_task lease_task USING(lease_ref) \
@@ -368,6 +380,7 @@ pub async fn keyword_targets_pending_detail(
         missing_detail = qualified_detail_missing_sql!("finding.content_public_ref"),
     )))
     .bind(target_refs)
+    .bind(domain_ref)
     .fetch_all(database.pool())
     .await?;
     Ok(rows.into_iter().collect())
@@ -475,6 +488,14 @@ pub async fn run_keyword_archive_details(
     database: &Database,
     purpose: &str,
 ) -> Result<KeywordDetailTickSummary, AcquisitionChainError> {
+    run_keyword_archive_details_scoped(database, purpose, None).await
+}
+
+pub async fn run_keyword_archive_details_scoped(
+    database: &Database,
+    purpose: &str,
+    domain_ref: Option<Uuid>,
+) -> Result<KeywordDetailTickSummary, AcquisitionChainError> {
     let mut summary = KeywordDetailTickSummary::default();
     let schema_ready = keyword_detail_schema_is_ready(database.pool()).await?;
     if !schema_ready {
@@ -490,9 +511,10 @@ pub async fn run_keyword_archive_details(
          JOIN observation_domain_target relation ON relation.target_ref=target.target_ref \
          JOIN observation_domain domain ON domain.domain_ref=relation.domain_ref \
          WHERE target.target_kind='keyword' AND target.lifecycle_state <> 'dismissed' AND COALESCE(to_jsonb(target)->>'purpose_kind','long_term')='long_term' \
-           AND relation.role='primary' AND domain.status='active' \
+           AND relation.role='primary' AND domain.status='active' AND ($1::uuid IS NULL OR relation.domain_ref=$1) \
          ORDER BY target.last_scheduler_considered_at NULLS FIRST,target.target_ref,relation.domain_ref",
     )
+    .bind(domain_ref)
     .fetch_all(database.pool())
     .await?;
     if due.is_empty() {
@@ -510,7 +532,8 @@ pub async fn run_keyword_archive_details(
         .iter()
         .map(|(target_ref, _)| *target_ref)
         .collect::<Vec<_>>();
-    let pending = keyword_targets_pending_detail(database, &due_target_refs).await?;
+    let pending = keyword_targets_pending_detail_scoped(database, &due_target_refs, domain_ref).await?;
+    let require_primary = domain_ref.is_some();
     for (target_ref, domain_ref) in due
         .into_iter()
         .filter(|(target, _)| pending.contains(target))
@@ -524,8 +547,8 @@ pub async fn run_keyword_archive_details(
         .bind(target_ref)
         .execute(database.pool())
         .await?;
-        match advance_keyword_archive_detail_for_domain(
-            database, target_ref, domain_ref, purpose, "agent",
+        match advance_keyword_archive_detail_inner(
+            database, target_ref, Some(domain_ref), purpose, "agent", require_primary,
         )
         .await?
         {
