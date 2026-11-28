@@ -193,8 +193,7 @@ try {
   await page.screenshot({path:path.join(directory,'topic-accepted-overview.png'),fullPage:true});
   await page.locator('[data-action="tab"][data-id="patterns"]').click();
   const types=page.getByRole('region',{name:'内容类型',exact:true});
-  await types.getByRole('heading',{name:'方法指南',exact:true}).waitFor();
-  await types.locator('summary').filter({hasText:'查看依据'}).click();
+  await types.locator('summary[aria-label^="方法指南，"]').click();
   await types.getByRole('blockquote').filter({hasText:'结尾不能丢失🙂'}).waitFor();
   assert.equal(await types.locator('[data-core-ref]').getAttribute('data-core-ref'),coreRef);
   await page.screenshot({path:path.join(directory,'topic-core-patterns.png'),fullPage:true});

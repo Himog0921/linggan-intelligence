@@ -399,7 +399,9 @@ describe("Topic React interaction and lifetime", () => {
     );
     page();
     await waitFor(() => {
-      for (const button of screen.getAllByTitle(malicious)) {
+      const buttons = screen.getAllByTitle(malicious).filter(node => node.tagName === "BUTTON");
+      expect(buttons.length).toBeGreaterThan(0);
+      for (const button of buttons) {
         expect(button).toHaveAttribute("data-action", "topic");
         expect(button).toHaveAttribute("data-id", topicRef);
       }
@@ -539,6 +541,8 @@ describe("Topic React interaction and lifetime", () => {
     await userEvent.click(
       screen.getByRole("button", { name: "结构与表现" }),
     );
+    await userEvent.click(screen.getByText("分布与比较", { exact: true }));
+    await screen.findByRole("button", { name: "分布图" });
     const before = get.mock.calls.length;
     const selector = screen.getAllByLabelText("表现图平台")[0];
     if (!selector) throw new Error("No plot platform selector");

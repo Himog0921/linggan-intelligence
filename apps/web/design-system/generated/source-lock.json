@@ -1,5 +1,5 @@
 {
-  "fingerprint": "d183810630d8616115c12455adcd144ff1518a2868c0b268219330425217ddeb",
+  "fingerprint": "fa67bf67870123667fd4b73de69ee6bed8aae5cb2c63649dee6fefe33e8474a4",
   "inputs": [
     {
       "path": "AGENTS.md",
@@ -487,11 +487,11 @@
     },
     {
       "path": "apps/web/src/pages/topics/engine.tsx",
-      "sha256": "91522c7ff3ad6ad44237196c667dabe553d82f5a5ee693b63def9fe2df411d90"
+      "sha256": "cad4505a1ff07440ff2e20a38d610f4a57e41a892b8fdf2b120a9fcf98403e0e"
     },
     {
       "path": "apps/web/src/pages/topics/topicOverview.tsx",
-      "sha256": "98c8792490e886ee288eb72f01384c65b3635640d5c4e362bf33a078da261b3b"
+      "sha256": "70b24b13c0878706da40a4e6def964b331b405bf2658c85f198bfe8004590146"
     },
     {
       "path": "apps/web/src/pages/workbench/ImagePages.module.css",

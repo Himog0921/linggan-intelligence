@@ -833,13 +833,13 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
         ) : (
           topicOverview.journey()
         )}
-        <footer className={cls("lgi-tm-footer")}>
+        {state.view === "journey" && <footer className={cls("lgi-tm-footer")}>
           <details>
             <summary>{"数据范围与来源边界"}</summary>
             <p>{esc(snapshot.methodVersion || "方法尚未读取")}</p>
             {topicOverview.coverage()}
           </details>
-        </footer>
+        </footer>}
       </>
     ) : (
       empty("当前图谱尚未读取", "读取页面不启动模型研究或平台采集。")
@@ -1089,7 +1089,7 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
       <>
         <h3>{"当前方法与范围"}</h3>
         <p>{esc(activeSnapshot.methodVersion)}</p>
-        <p>{esc(activeSnapshot.sourceBoundary)}</p>
+        {topicOverview.coverage()}
         <div className={cls("lgi-tm-callout")}>
           {
             "主阶段：发现与理解、求助与评估、选择支持、开始实践、长期管理。受阻与转换为覆盖层，不能加进主阶段分布。"
@@ -1912,7 +1912,8 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
       render();
       return;
     }
-    if (action === "topic") {
+    if (action === "topic" || action === "topic-materials") {
+      if (action === "topic-materials") state.tab = "content";
       state.topicRef = id;
       state.stage = "";
       resetMainScroll = true;
