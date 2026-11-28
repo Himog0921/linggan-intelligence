@@ -2381,7 +2381,9 @@ export function createTopicOverview(context: TopicOverviewContext) {
               topicCounts.set(topicRef, (topicCounts.get(topicRef) ?? 0) + 1);
           }
           const ranked = topicRefs.slice().sort((a, b) => (topicCounts.get(b) ?? 0) - (topicCounts.get(a) ?? 0));
-          const leading = ranked[0] && (ranked.length === 1 || topicCounts.has(ranked[0])) ? context.topicName(ranked[0]) : "多个方向";
+          const [first, second] = ranked;
+          const leading = first && (!second || (topicCounts.get(first) ?? 0) > (topicCounts.get(second) ?? 0))
+            ? context.topicName(first) : "多个方向";
           return <tr key={`${row.platform}:${row.authorExternalId ?? rank}`}>
             <td className={desktop.numeric}>{String(rank).padStart(2, "0")}</td>
             <td>{row.workRefs?.length
