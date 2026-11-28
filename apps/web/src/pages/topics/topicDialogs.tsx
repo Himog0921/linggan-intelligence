@@ -133,7 +133,7 @@ export function createTopicDialogs(context: TopicDialogsContext) {
             esc(activeDialog.label || "当前范围的全部作品"),
             " · ",
             ns.length,
-            " 篇已读取作品。原始材料不受精选10篇上限限制。",
+            " 篇已读取作品",
           ].join("")}
         </p>
         <div className={cls("lgi-tm-toolbar")}>

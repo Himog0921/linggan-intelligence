@@ -449,6 +449,7 @@ try {
     }
     await open();
     await action("tab", "structure");
+    await page.getByText("分布与比较", { exact: true }).click();
     const compareChoices = page.locator("[data-compare]");
     if ((await compareChoices.count()) >= 2) {
       for (let i = 0; i < 2; i++) await compareChoices.nth(i).check();

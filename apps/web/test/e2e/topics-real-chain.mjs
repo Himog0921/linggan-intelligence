@@ -313,6 +313,40 @@ try {
     await chart.getByRole("button", { name: "图表", exact: true }).click();
     await page.screenshot({ path: path.join(dir, "topic-overview-b-chart.png"), fullPage: true });
   });
+  await step("desktop overview reproduces each compact content tab", async () => {
+    await go();
+    await action("tab", "structure");
+    const supply = page.getByRole("table", { name: "子主题供给" });
+    assert.deepEqual(await supply.getByRole("columnheader").allTextContents(),
+      ["子主题", "内容供给", "样本高表现率", "创作者", "操作"]);
+    assert.equal(Math.round((await supply.locator("tbody tr").first().boundingBox()).height), 44);
+    const materials = supply.getByRole("button", { name: "查看材料", exact: true }).first();
+    const inspectedTopic = await materials.getAttribute("data-id");
+    await materials.press("Enter");
+    await page.getByRole("navigation", { name: "概览工作视角" })
+      .getByRole("button", { name: "材料与讨论", exact: true, pressed: true }).waitFor();
+    assert.equal(new URL(page.url()).searchParams.get("topicRef"), inspectedTopic);
+    await go();
+    await action("tab", "patterns");
+    const columns = await Promise.all(["内容类型", "表达方式", "回答形式"].map(name =>
+      page.getByRole("region", { name, exact: true }).boundingBox()));
+    assert.ok(columns.every(column => column && column.y === columns[0].y));
+    assert.ok(columns[0].x < columns[1].x && columns[1].x < columns[2].x);
+    await action("tab", "sources");
+    const sources = page.getByRole("table", { name: "创作者来源分布" });
+    assert.deepEqual(await sources.getByRole("columnheader").allTextContents(),
+      ["#", "创作者", "主要方向", "作品数", "占比"]);
+    assert.equal(Math.round((await sources.locator("tbody tr").first().boundingBox()).height), 44);
+    assert.ok(await sources.locator("tbody tr").count() <= 12);
+    await sources.getByRole("button", { name: /查看.*的作品/ }).first().click();
+    await page.getByRole("dialog", { name: "全部材料" }).waitFor();
+    await page.keyboard.press("Escape");
+    await action("tab", "candidates");
+    assert.equal(await page.getByText("结构与依据变更", { exact: true }).count(), 0);
+    await action("tab", "action");
+    await page.getByText("尚未关联我方账号范围", { exact: true }).waitFor();
+    assert.equal(await page.getByRole("table", { name: "我方与外部对照" }).count(), 0);
+  });
   await step(
     "identity POST receives persisted receipt; identical retry replays and changed payload conflicts",
     async () => {
