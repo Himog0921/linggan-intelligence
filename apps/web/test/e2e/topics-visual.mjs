@@ -373,6 +373,9 @@ try {
       await action("tab", tab);
       await shot(`${width}-${tab}`);
       await scrollShots(`${width}-${tab}`, ".lgi-tm-main, [data-topic-main]");
+      if (tab === "candidates") await page.getByText("主题变更", { exact: true }).click();
+      if (tab === "structure" && !(await page.locator('[data-action="summary-chart"]').count()))
+        await page.getByText("分布与比较", { exact: true }).click();
       if (
         tab === "candidates" &&
         (await page.locator('[data-action="structure-change"]').count())
@@ -418,6 +421,10 @@ try {
       "changes",
     ]) {
       await open();
+      if (kind === "changes") {
+        await action("tab", "candidates");
+        await page.getByText("主题变更", { exact: true }).click();
+      }
       const trigger = page.locator(`[data-action="${kind}"]`).first();
       if (!(await trigger.count())) continue;
       await trigger.click();
@@ -449,7 +456,8 @@ try {
     }
     await open();
     await action("tab", "structure");
-    await page.getByText("分布与比较", { exact: true }).click();
+    if (!(await page.locator('[data-action="summary-chart"]').count()))
+      await page.getByText("分布与比较", { exact: true }).click();
     const compareChoices = page.locator("[data-compare]");
     if ((await compareChoices.count()) >= 2) {
       for (let i = 0; i < 2; i++) await compareChoices.nth(i).check();

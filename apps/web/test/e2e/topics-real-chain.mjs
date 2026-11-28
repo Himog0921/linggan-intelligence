@@ -628,6 +628,7 @@ try {
     async () => {
       await go();
       await action("tab", "candidates");
+      await page.getByText("主题变更", { exact: true }).click();
       await action("structure-change");
       for (const ref of [topicRef, fixture.peerTopicRef])
         await page.locator(`[data-structure-source="${ref}"]`).check();
