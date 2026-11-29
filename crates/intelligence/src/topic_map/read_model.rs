@@ -305,6 +305,8 @@ fn additive_facts(table: &str) -> bool {
             | "linggan_content_understanding_request"
             | "linggan_content_understanding_result"
             | "linggan_content_understanding_offline_recovery"
+            | "linggan_comment_research_request"
+            | "linggan_comment_research_result"
             | "linggan_creator_account_research_request"
             | "linggan_creator_account_research_result"
             | "linggan_creator_research_request"
@@ -648,4 +650,39 @@ pub fn first_page(snapshot: &TopicMapSnapshot) -> Result<Value, serde_json::Erro
     Ok(
         serde_json::json!({"domains":snapshot.domains,"scope":scope,"topics":snapshot.topics,"works":works,"statistics":snapshot.statistics,"journey":snapshot.journey,"sources":snapshot.sources,"candidates":snapshot.candidates,"changes":snapshot.changes,"alternatives":snapshot.alternatives,"ownCreators":snapshot.own_creators,"methodVersion":snapshot.method_version,"sourceBoundary":snapshot.source_boundary,"materialPage":{"limit":12,"returned":snapshot.works.len().min(12),"complete":snapshot.works.len()<=12}}),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn comment_research_appends_preserve_an_in_progress_snapshot() {
+        for table in [
+            "linggan_comment_research_request",
+            "linggan_comment_research_result",
+        ] {
+            let revision = |rows: &[&str]| SourceRevision {
+                schema: String::new(),
+                tables: [(table.to_owned(), rows.join(","))].into(),
+                topics: BTreeMap::new(),
+                append_only_rows: if additive_facts(table) {
+                    [(
+                        table.to_owned(),
+                        rows.iter().map(|r| r.to_string()).collect(),
+                    )]
+                    .into()
+                } else {
+                    BTreeMap::new()
+                },
+                reading_authority: BTreeMap::new(),
+            };
+            let original = revision(&["old"]);
+            let appended = revision(&["old", "new"]);
+            assert_ne!(original, appended);
+            assert!(original.same_source_authority(&appended));
+            assert!(!appended.same_source_authority(&original));
+            assert!(!original.same_source_authority(&revision(&["replacement"])));
+        }
+    }
 }
