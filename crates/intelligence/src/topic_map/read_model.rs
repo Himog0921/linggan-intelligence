@@ -228,7 +228,8 @@ impl TopicMapReadModel {
 }
 
 impl SourceRevision {
-    /// New raw comments cannot replace an excerpt or an accepted topic assignment.
+    /// Direction packets use work excerpts and accepted assignments. The caller
+    /// separately checks the cutoff on appended comment-research rows.
     /// Current readings, research assignments and all other authority still require
     /// exact equality for a provider-bound packet, including automatically selected text.
     pub(crate) fn same_direction_sources(&self, newer: &Self) -> bool {
@@ -242,7 +243,9 @@ impl SourceRevision {
                 newer.tables.get(table) == Some(old)
                     || matches!(
                         table.as_str(),
-                        "linggan_material_comment"
+                        "linggan_comment_research_request"
+                            | "linggan_comment_research_result"
+                            | "linggan_material_comment"
                             | "linggan_material_comment_engagement"
                             | "linggan_material_comment_platform_time"
                             | "linggan_material_comment_first_admission"
@@ -707,6 +710,9 @@ mod tests {
             let appended = revision(&["old", "new"]);
             assert_ne!(original, appended);
             assert!(original.same_source_authority(&appended));
+            assert!(original.same_direction_sources(&appended));
+            assert!(!appended.same_direction_sources(&original));
+            assert!(!original.same_direction_sources(&revision(&["replacement"])));
             assert!(!appended.same_source_authority(&original));
             assert!(!original.same_source_authority(&revision(&["replacement"])));
         }

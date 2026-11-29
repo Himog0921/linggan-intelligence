@@ -46,6 +46,8 @@ struct Qualified {
     packet: Packet,
     source: SourceRevision,
     catalog: Option<i64>,
+    as_of: String,
+    comment_rows: i64,
 }
 
 async fn catalog_revision(
@@ -56,14 +58,24 @@ async fn catalog_revision(
         .bind(domain).fetch_one(&mut **tx).await
 }
 
+// A request or result committed later with an older timestamp can replace the
+// semantic head at a frozen topic cutoff. Ordinary new signals can only affect
+// current coverage. Both ledgers are immutable, so a count detects a backdated append.
+async fn comment_rows_at(
+    tx: &mut Transaction<'_, Postgres>,
+    as_of: &str,
+) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar("SELECT (SELECT count(*) FROM linggan_comment_research_request WHERE created_at <= $1::timestamptz) +
+                              (SELECT count(*) FROM linggan_comment_research_result WHERE created_at <= $1::timestamptz)")
+        .bind(as_of).fetch_one(&mut **tx).await
+}
+
 impl Qualified {
     async fn current(&self, tx: &mut Transaction<'_, Postgres>) -> Result<bool, ExecutorError> {
-        Ok(
-            self.catalog == catalog_revision(tx, self.packet.domain_ref).await?
-                && self
-                    .source
-                    .same_direction_sources(&source_revision_in(tx).await?),
-        )
+        let source = source_revision_in(tx).await?;
+        Ok(self.source.same_direction_sources(&source)
+            && self.comment_rows == comment_rows_at(tx, &self.as_of).await?
+            && self.catalog == catalog_revision(tx, self.packet.domain_ref).await?)
     }
 }
 
@@ -80,6 +92,10 @@ async fn qualify(
         sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
             .execute(&mut *tx)
             .await?;
+        let as_of: String = sqlx::query_scalar("SELECT scope_001_now()::text")
+            .fetch_one(&mut *tx)
+            .await?;
+        let comment_rows = comment_rows_at(&mut tx, &as_of).await?;
         let packet = frozen_packet(&mut tx, item, run_ref).await?;
         let source = source_revision_in(&mut tx).await?;
         let catalog = catalog_revision(&mut tx, packet.domain_ref).await?;
@@ -89,6 +105,8 @@ async fn qualify(
             packet,
             source,
             catalog,
+            as_of,
+            comment_rows,
         })
     };
     let renew = async {
