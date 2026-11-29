@@ -228,6 +228,32 @@ impl TopicMapReadModel {
 }
 
 impl SourceRevision {
+    /// New raw comments cannot replace an excerpt or an accepted topic assignment.
+    /// Current readings, research assignments and all other authority still require
+    /// exact equality for a provider-bound packet, including automatically selected text.
+    pub(crate) fn same_direction_sources(&self, newer: &Self) -> bool {
+        if self == newer {
+            return true;
+        }
+        self.schema == newer.schema
+            && self.topics == newer.topics
+            && self.tables.len() == newer.tables.len()
+            && self.tables.iter().all(|(table, old)| {
+                newer.tables.get(table) == Some(old)
+                    || matches!(
+                        table.as_str(),
+                        "linggan_material_comment"
+                            | "linggan_material_comment_engagement"
+                            | "linggan_material_comment_platform_time"
+                            | "linggan_material_comment_first_admission"
+                    ) && self
+                        .append_only_rows
+                        .get(table)
+                        .zip(newer.append_only_rows.get(table))
+                        .is_some_and(|(old, new)| old.is_subset(new))
+            })
+    }
+
     /// Research receipts and assignments can change a presentation, but do not carry
     /// material, privacy or definition authority. Other changes are checked conservatively.
     fn same_source_authority(&self, newer: &Self) -> bool {
@@ -474,7 +500,7 @@ pub async fn source_revision(db: &Database) -> Result<SourceRevision, sqlx::Erro
     tx.commit().await?;
     Ok(revision)
 }
-async fn source_revision_in(
+pub(crate) async fn source_revision_in(
     tx: &mut Transaction<'_, Postgres>,
 ) -> Result<SourceRevision, sqlx::Error> {
     // The fingerprint has its own statement ceiling, without imposing it on the
