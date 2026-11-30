@@ -51,6 +51,12 @@ pub async fn run(
     let opportunity_sync = (!selected_collection_run::configured())
         .then(opportunity_sync::OpportunitySync::from_environment)
         .flatten();
+    // Read-only readiness evaluation; it stops on drain and is aborted when this set drops,
+    // on every return path. Its failure never fails the executor.
+    let mut readiness = JoinSet::new();
+    if !selected_collection_run::configured() {
+        readiness.spawn(crate::automation_readiness::run(db.clone(), drain.clone(), "ai_executor"));
+    }
     let mut work = JoinSet::new();
     work.spawn(async move {
         work_loop(

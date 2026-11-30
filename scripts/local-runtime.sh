@@ -560,6 +560,7 @@ migrate() {
   apply_migration_once "0246_operating_directions" "$project_root/database/migrations/0246_operating_directions.sql"
   apply_migration_once "0247_ai_returned_response" "$project_root/database/migrations/0247_ai_returned_response.sql"
   apply_migration_once "0248_operating_direction_generation" "$project_root/database/migrations/0248_operating_direction_generation.sql"
+  apply_migration_once "0249_automation_readiness_ledger" "$project_root/database/migrations/0249_automation_readiness_ledger.sql"
 }
 
 case "$command_name" in

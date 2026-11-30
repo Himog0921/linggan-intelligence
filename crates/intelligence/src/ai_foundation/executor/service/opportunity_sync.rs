@@ -16,9 +16,12 @@ use std::time::Duration;
 use tokio::{sync::Mutex, time::Instant};
 use uuid::Uuid;
 
+mod failure_log;
+use failure_log::FailureLog;
+
 pub(super) struct OpportunitySync {
     pending: AtomicBool,
-    failure_reported: AtomicBool,
+    failures: FailureLog,
     gate_active: AtomicBool,
     gate_connection: Mutex<Option<PoolConnection<Postgres>>>,
     needs_catchup: AtomicBool,
@@ -32,7 +35,7 @@ impl OpportunitySync {
         }
         Some(Arc::new(Self {
             pending: AtomicBool::new(true),
-            failure_reported: AtomicBool::new(false),
+            failures: FailureLog::default(),
             gate_active: AtomicBool::new(false),
             gate_connection: Mutex::new(None),
             needs_catchup: AtomicBool::new(true),
@@ -55,8 +58,10 @@ impl OpportunitySync {
 
     pub(super) fn defer(&self, reason: &dyn std::fmt::Display) {
         self.request();
-        if !self.failure_reported.swap(true, Ordering::AcqRel) {
-            eprintln!("opportunity projection deferred: {reason}");
+        if let Some((consecutive, total)) = self.failures.record() {
+            eprintln!(
+                "opportunity projection deferred: consecutive_failures={consecutive} total_failures={total}: {reason}"
+            );
         }
     }
 
@@ -185,7 +190,7 @@ impl OpportunitySync {
                     ),
                     Err(error) => {
                         failures.push(format!("domain={domain} {error}"));
-                        if !self.failure_reported.load(Ordering::Acquire) {
+                        if self.failures.detail_due() {
                             eprintln!("opportunity card refresh deferred: domain={domain} {error}");
                         }
                     }
@@ -199,7 +204,11 @@ impl OpportunitySync {
         }
         .await;
         match result {
-            Ok(()) => self.failure_reported.store(false, Ordering::Release),
+            Ok(()) => {
+                if let Some(streak) = self.failures.recover() {
+                    eprintln!("opportunity projection recovered after {streak} consecutive failures");
+                }
+            }
             Err(error) => self.defer(&error),
         }
     }
@@ -273,7 +282,7 @@ impl OpportunitySync {
         for domain in domains {
             if let Err(error) = self.sync_mentions(database, digest, domain).await {
                 failures += 1;
-                if !self.failure_reported.load(Ordering::Acquire) {
+                if self.failures.detail_due() {
                     eprintln!("opportunity mention refresh deferred: domain={domain} {error}");
                 }
                 continue;
@@ -294,7 +303,7 @@ impl OpportunitySync {
                 }
                 Err(error) => {
                     failures += 1;
-                    if !self.failure_reported.load(Ordering::Acquire) {
+                    if self.failures.detail_due() {
                         eprintln!("opportunity metric refresh deferred: domain={domain} {error}");
                     }
                 }
@@ -366,7 +375,7 @@ mod tests {
             .unwrap();
         let sync = OpportunitySync {
             pending: AtomicBool::new(false),
-            failure_reported: AtomicBool::new(false),
+            failures: FailureLog::default(),
             gate_active: AtomicBool::new(true),
             gate_connection: Mutex::new(None),
             needs_catchup: AtomicBool::new(false),

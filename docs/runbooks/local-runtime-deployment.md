@@ -20,6 +20,18 @@
 
 2026-10-26 的首次本机库已按 `migrate → init-comment-study → migrate` 到 0166（账本 167 条）。使用容器内 PostgreSQL 16 `pg_dump -Fc` 经 `age` 加密的首装快照已用 `pg_restore --list` 检查，并恢复到一次性异库核对 167 条账本和团队表，随后删除验证库；身份密钥和快照都在仅当前用户可读的本机支持目录，不入 Git。该回执只证明本机快照可恢复；上线前仍需安排持续备份、密钥异地保管和整版回退窗口。
 
+## 2026-11-30 · 无人值守停滞告警与就绪视图（源码合同，未部署）
+
+依据 2026-11-30 无人值守就绪审计（`docs/audits/unattended-readiness-audit-2026-11-30.md`，本 PR 提交时尚未入库）的建议。本节描述源码行为；是否已部署须另核对运行身份。
+
+- **评估宿主**：AI 执行器（`linggan-ai-worker`）进程内，每 60 秒一次，启动后延迟 30 秒；`selected_collection_run` 定向运行时不评估。评估只读现有表，每个来源单独只读事务、5 秒语句超时；读不到的来源记为 `unknown`，不记为 0 或 `ok`。
+- **信号**：`capture_supply`、`execution_stations`、`media_processing`、`ai_executor`、`ai_input_limit_skips`、`ai_dispatch_unknown`、`ai_automatic_brake`、`opportunity_card_queue`。阈值是 `crates/intelligence/src/automation_readiness/thresholds.rs` 中的具名常量。
+- **台账**：迁移 `0249_automation_readiness_ledger` 新建只追加表 `linggan_automation_readiness_transition`，只记录状态变化（含 `unknown`）。多个评估者靠事务级咨询锁与 `(signal_key, signal_revision)` 唯一键串行，同一变化只写一次。
+- **告警**：写入"进入 `alert`"那一行的评估者打一行 JSON 日志（`event=automation_readiness_transition`），并在 macOS 上用 `/usr/bin/osascript` 发送用户通知。文本只经 argv 传递；通知进程不阻塞循环，10 秒未结束即被终止。同一信号 30 分钟内最多通知一次，全部信号每小时最多 6 次。`LINGGAN_READINESS_NOTIFY=off`（或 `0`/`false`/`disabled`）只关通知，JSON 日志照常输出。台账不可写时不通知，按 15 分钟节流打 `automation_readiness_ledger_unavailable`。
+- **读取**：`GET /api/local/automation/readiness`，与其他本机只读接口同一来源校验和 `no-store`。请求时现场评估，所以执行器停止时仍能看到 `ai_executor` 告警；另返回最近 50 条变化及台账可用性。该接口不写台账、不发通知。
+- **局限**：执行器本身停止时，没有进程替它发通知，只能从接口或日志看到。机会卡投影失败的日志改为每条失败都计数：每段连续失败的第一次立即打印，之后每 10 分钟带累计次数打印一次，恢复时打印恢复行。
+- **隔离证明**：`bash scripts/test-automation-readiness-postgres.sh`（一次性容器、卷和随机 127.0.0.1 端口，结束后删除）。
+
 ## AI-GEN1 / PR-1B 独立执行进程候选（未部署）
 
 `linggan-ai-worker`现为第四个二进制候选。它不迁移、不采集、不处理媒体；启动只读核对0131–0141的迁移账指纹和必要结构，取得数据库/schema内的单例会话锁后才领取任务。物理进程运行不等于任务获准运行：全局/执行器/逐任务仍默认off，逐次核对配置、当前密钥、来源、外发与额度。`LINGGAN_AI_CONCURRENCY`只接受共享合同的4–8，缺省4；实际每个item有独立租约，实例独立每5秒心跳。

@@ -374,6 +374,8 @@ pub(super) const FULL_MIGRATIONS: &str = concat!(
     include_str!("../../../../database/migrations/0247_ai_returned_response.sql"),
     include_str!("../../../../database/migrations/0248_operating_direction_generation.sql"),
     "\n",
+    include_str!("../../../../database/migrations/0249_automation_readiness_ledger.sql"),
+    "\n",
     "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES\n",
     "('0001_scope_001_capture_evidence', 'a0deb8d5bf6cbd3bc0b8343691167fe02170abe7469f7ba270017dada442cd98'),\n",
     "('0002_local_001_discovery', '26ae29e0e00bddd2804aebc5576e8868936af746858e61cc24769579333ecdbe'),\n",
@@ -561,4 +563,5 @@ pub(super) const FULL_MIGRATIONS: &str = concat!(
     "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0246_operating_directions','bdf8c9ad188d85b98c3a29caef5c279d47eb93bcc425cc9ccf1667d9f6ce288a');\n",
     "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0247_ai_returned_response','eee4881afd4db5cbea151f15a5a472101dbaa59e09ac96a2145eadca77237b0c');\n",
     "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0248_operating_direction_generation','0117a9e7bdbe030249bc0890087f03da723ae5e9c1ddd631ed8b31db625d77a6');\n",
+    "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0249_automation_readiness_ledger','c6baf5a1a819e26e6da7f70b70d8fb52e19dca80a3281f7f9b5a73762000ebf7');\n",
 );

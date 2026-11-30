@@ -3,6 +3,7 @@ mod ai_settings;
 mod ai_settings_browser_tests;
 #[cfg(test)]
 mod ai_settings_tests;
+mod automation_readiness_api;
 mod collection;
 mod collection_command_api;
 mod collection_dispatch;
@@ -411,6 +412,7 @@ fn router_with_public_access(
         .merge(collection_run_api::routes())
         .merge(creators::routes())
         .merge(corpus_shell_api::routes())
+        .merge(automation_readiness_api::routes())
         .merge(topic_workspace::routes())
         .merge(topic_map::routes(state.database.database().cloned()))
         .merge(comment_study::routes())
