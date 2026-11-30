@@ -823,6 +823,10 @@ pub async fn check_requeue_versions(
         .begin()
         .await
         .map_err(ProducerRuntimeError::Internal)?;
+    sqlx::query("SET TRANSACTION READ ONLY")
+        .execute(&mut *tx)
+        .await
+        .map_err(ProducerRuntimeError::Internal)?;
     for processor_kind in processor_kinds {
         let target_version = processor_version_for_kind(processor_kind).ok_or_else(|| {
             ProducerRuntimeError::ProcessorKindNotRegistered(processor_kind.clone())

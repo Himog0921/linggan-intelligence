@@ -209,9 +209,22 @@ pub(crate) fn probe_lists_entries(
     stderr: &[u8],
     key: &str,
 ) -> Result<bool, String> {
-    if !success {
+    // 分支只看原始 stderr 是否为空；摘要只用来写原因。摘要可能被清理成空串（例如只有一个路径、
+    // 没有「: 原因」的行），不能拿它来判断「stderr 干净」。
+    let reported = !String::from_utf8_lossy(stderr).trim().is_empty();
+    let reason = |code: &str| {
+        if !reported {
+            return code.to_owned();
+        }
         let detail = probe_stderr_summary(stderr);
-        return Err(format!("media_probe_failed:{detail}"));
+        if detail.is_empty() {
+            format!("{code}:unparsed_stderr")
+        } else {
+            format!("{code}:{detail}")
+        }
+    };
+    if !success {
+        return Err(reason("media_probe_failed"));
     }
     let value: serde_json::Value =
         serde_json::from_slice(stdout).map_err(|_| "media_probe_invalid".to_owned())?;
@@ -219,15 +232,17 @@ pub(crate) fn probe_lists_entries(
         .as_array()
         .ok_or_else(|| "media_probe_invalid".to_owned())?
         .is_empty();
-    let detail = probe_stderr_summary(stderr);
-    match (listed, detail.is_empty()) {
-        (true, false) => {
-            println!("linggan media worker: probe listed {key} despite reported noise: {detail}");
+    match (listed, reported) {
+        (true, true) => {
+            println!(
+                "linggan media worker: probe listed {key} despite reported noise: {}",
+                probe_stderr_summary(stderr)
+            );
             Ok(true)
         }
-        (true, true) => Ok(true),
-        (false, false) => Err(format!("media_probe_reported_errors:{detail}")),
-        (false, true) => Ok(false),
+        (true, false) => Ok(true),
+        (false, true) => Err(reason("media_probe_reported_errors")),
+        (false, false) => Ok(false),
     }
 }
 
@@ -326,6 +341,25 @@ mod probe_tests {
         assert_eq!(
             truncated,
             Err("media_probe_reported_errors:[matroska,webm] File ended prematurely".to_owned())
+        );
+    }
+
+    /// 摘要被清理成空串时也仍是「stderr 报了错」：分支看原始 stderr，原因用固定占位词。
+    /// 非零退出而 stderr 为空时，原因不带尾随冒号。
+    #[test]
+    fn a_path_only_stderr_line_is_still_a_reported_error() {
+        assert_eq!(
+            probe_lists_entries(
+                true,
+                br#"{"packets":[]}"#,
+                b"/Users/someone/media/blobs/ab/cd\n",
+                "packets"
+            ),
+            Err("media_probe_reported_errors:unparsed_stderr".to_owned())
+        );
+        assert_eq!(
+            probe_lists_entries(false, br#"{"packets":[]}"#, b"", "packets"),
+            Err("media_probe_failed".to_owned())
         );
     }
 
