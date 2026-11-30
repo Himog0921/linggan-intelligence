@@ -8,6 +8,7 @@ pub mod automation;
 pub mod catalog;
 mod consolidation;
 pub(crate) mod consolidation_queue;
+pub mod consolidation_window;
 mod context;
 mod contract;
 #[cfg(test)]

@@ -174,12 +174,35 @@ pub async fn read_runs(db: &Database, domain: Uuid) -> Result<Value, FoundationE
         "SELECT revision FROM linggan_ai_task_setting WHERE task_key='comment_problem_consolidation'",
     ).fetch_one(db.pool()).await?;
     let consolidations: Vec<Value> = sqlx::query_scalar(
+        // One row per consolidation batch. A windowed batch reports its windows together: still
+        // active while any window is, succeeded when any window succeeded (with summed counts
+        // and per-state window counts), otherwise the first window's failure.
         "SELECT jsonb_build_object('batchRef',batch.batch_ref,'researchBatchRef',scope.research_batch_ref,
-           'createdAt',batch.created_at,'state',control.state,'failureCode',control.failure_code,'output',control.output)
+           'createdAt',batch.created_at,'state',items.state,'failureCode',items.failure_code,'output',items.output)
          FROM linggan_comment_problem_consolidation_batch scope
          JOIN linggan_ai_batch batch USING(batch_ref)
-         JOIN linggan_ai_batch_item item USING(batch_ref)
-         JOIN linggan_ai_batch_item_control control USING(item_ref)
+         CROSS JOIN LATERAL (
+           SELECT CASE WHEN count(*)=1 THEN min(control.state)
+                       WHEN bool_or(control.state='running') THEN 'running'
+                       WHEN bool_or(control.state='pending') THEN 'pending'
+                       WHEN bool_or(control.state='succeeded') THEN 'succeeded'
+                       ELSE (array_agg(control.state ORDER BY item.position))[1] END AS state,
+                  CASE WHEN count(*)=1 THEN min(control.failure_code)
+                       WHEN bool_or(control.state='succeeded')
+                         THEN (array_agg(control.failure_code ORDER BY item.position) FILTER(WHERE control.state='failed'))[1]
+                       ELSE (array_agg(control.failure_code ORDER BY item.position))[1] END AS failure_code,
+                  CASE WHEN count(*)=1 THEN (array_agg(control.output))[1]
+                       WHEN bool_or(control.state='succeeded') THEN jsonb_build_object(
+                         'methodVersion',(array_agg(control.output->>'methodVersion') FILTER(WHERE control.state='succeeded'))[1],
+                         'decidedPairs',sum((control.output->>'decidedPairs')::bigint) FILTER(WHERE control.state='succeeded'),
+                         'redirects',sum((control.output->>'redirects')::bigint) FILTER(WHERE control.state='succeeded'),
+                         'windows',(SELECT jsonb_object_agg(state,n) FROM (
+                           SELECT c.state,count(*) n FROM linggan_ai_batch_item i
+                           JOIN linggan_ai_batch_item_control c USING(item_ref)
+                           WHERE i.batch_ref=batch.batch_ref GROUP BY c.state) window_states)) END AS output
+           FROM linggan_ai_batch_item item JOIN linggan_ai_batch_item_control control USING(item_ref)
+           WHERE item.batch_ref=batch.batch_ref
+         ) items
          WHERE scope.domain_ref=$1 ORDER BY batch.created_at DESC,batch.batch_ref DESC LIMIT 20"
     ).bind(domain).fetch_all(db.pool()).await?;
     Ok(

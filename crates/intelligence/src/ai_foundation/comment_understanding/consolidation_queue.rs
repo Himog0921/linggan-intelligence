@@ -1,5 +1,7 @@
 //! Automatic consolidation belongs to a terminal research run, even when its last unit was
-//! skipped or cancelled. The origin link and AI command commit with the new batch.
+//! skipped or cancelled. The origin link and AI command commit with the new batch. A catalog
+//! past the one-call limits is split into windows when the batch is created.
+use super::consolidation_window::{self, WindowPlan};
 use crate::ai_foundation::{
     TaskKey,
     batch_store::{self, BatchInput, BatchKind, InputRef},
@@ -105,6 +107,57 @@ pub(crate) async fn tick(db: &Database) -> Result<(), FoundationError> {
     }
 }
 
+/// The live catalog in catalog order, `true` for a candidate: what a whole-catalog call would see.
+async fn live_in(
+    tx: &mut Transaction<'_, Postgres>,
+    domain: Uuid,
+) -> Result<Vec<(Uuid, bool)>, FoundationError> {
+    Ok(sqlx::query_as(
+        "SELECT current.problem_ref,current.state='candidate' FROM linggan_comment_problem_current current
+         JOIN linggan_comment_problem_definition definition USING(problem_ref)
+         WHERE current.domain_ref=$1 AND definition.origin_invocation_ref IS NOT NULL
+         AND NOT EXISTS (SELECT 1 FROM linggan_comment_problem_withdrawn_source x WHERE x.problem_ref=current.problem_ref)
+         ORDER BY definition.created_at,definition.problem_ref",
+    )
+    .bind(domain)
+    .fetch_all(&mut **tx)
+    .await?)
+}
+
+/// One whole-catalog item while the catalog fits one call; otherwise one item per window. A
+/// catalog too large even for windows keeps the single item, which the executor skips with
+/// `comment_catalog_too_large` and no model call.
+async fn inputs_in(
+    tx: &mut Transaction<'_, Postgres>,
+    domain: Uuid,
+) -> Result<Vec<BatchInput>, FoundationError> {
+    let whole = || {
+        vec![BatchInput {
+            item_key: domain.to_string(),
+            input: InputRef::CommentProblemConsolidation {
+                domain_ref: domain,
+                window: None,
+            },
+        }]
+    };
+    Ok(
+        match consolidation_window::plan(&live_in(tx, domain).await?) {
+            WindowPlan::Windows(windows) if !windows.is_empty() => windows
+                .into_iter()
+                .enumerate()
+                .map(|(index, window)| BatchInput {
+                    item_key: format!("{domain}:window-{}", index + 1),
+                    input: InputRef::CommentProblemConsolidation {
+                        domain_ref: domain,
+                        window: Some(window),
+                    },
+                })
+                .collect(),
+            _ => whole(),
+        },
+    )
+}
+
 async fn enqueue_in(
     tx: &mut Transaction<'_, Postgres>,
     command: Uuid,
@@ -117,10 +170,7 @@ async fn enqueue_in(
     } else {
         BatchKind::Interactive
     };
-    let inputs = [BatchInput {
-        item_key: domain.to_string(),
-        input: InputRef::CommentProblemConsolidation { domain_ref: domain },
-    }];
+    let inputs = inputs_in(tx, domain).await?;
     let hash = batch_store::input_hash(TASK, &inputs, false)?;
     let batch = batch_store::insert_batch(tx, command, TASK, config, kind, &inputs, &hash).await?;
     let changed = sqlx::query(
