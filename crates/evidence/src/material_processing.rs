@@ -775,6 +775,57 @@ pub fn processor_version_for_kind(processor_kind: &str) -> Option<&'static str> 
     }
 }
 
+/// 每类处理器**出现过的全部版本，从旧到新**；最后一个必须等于 `processor_version_for_kind`。
+///
+/// 重排会把非当前版本的待领行当作「被取代」收口。这个判断只有在「当前版本确实是库里最新的」
+/// 时才成立：一个旧二进制（编译进去的当前版本是 `local-v2`）对着已有 `local-v3` 的库跑，会先补出
+/// `local-v2` 作业，再把真正最新的 `local-v3` 待领行当成「被取代」关掉，这些键从此谁也领不到。
+/// 所以重排前先核对：库里这一类的每个版本都必须登记在这里、且不晚于本二进制的当前版本，
+/// 否则整次拒绝（`ProcessorVersionNotOlder`），一行不写。抬版本号时在末尾追加新版本。
+pub const KNOWN_PROCESSOR_VERSIONS: [(&str, &[&str]); 3] = [
+    ("thumbnail", &["local-v1"]),
+    ("audio_extract", &["local-v1"]),
+    ("asr", &["local-v1", "local-v2", "local-v3"]),
+];
+
+fn known_versions(processor_kind: &str) -> &'static [&'static str] {
+    KNOWN_PROCESSOR_VERSIONS
+        .iter()
+        .find(|(kind, _)| *kind == processor_kind)
+        .map_or(&[], |(_, versions)| *versions)
+}
+
+/// 库里这一类出现的每个版本都必须是已登记、且不晚于 `target_version` 的版本。
+async fn ensure_target_is_newest_in(
+    tx: &mut Transaction<'_, Postgres>,
+    processor_kind: &str,
+    target_version: &str,
+) -> Result<(), ProducerRuntimeError> {
+    let known = known_versions(processor_kind);
+    let target_rank = known.iter().position(|version| *version == target_version);
+    let present: Vec<String> = sqlx::query_scalar(
+        "SELECT DISTINCT processor_version FROM linggan_media_processing_job \
+         WHERE processor_kind=$1 ORDER BY processor_version",
+    )
+    .bind(processor_kind)
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(ProducerRuntimeError::Internal)?;
+    for version in present {
+        let rank = known.iter().position(|known| *known == version);
+        let older_or_same =
+            matches!((rank, target_rank), (Some(rank), Some(target)) if rank <= target);
+        if !older_or_same {
+            return Err(ProducerRuntimeError::ProcessorVersionNotOlder {
+                processor_kind: processor_kind.to_owned(),
+                version,
+                target_version: target_version.to_owned(),
+            });
+        }
+    }
+    Ok(())
+}
+
 /// 重排出来的作业在事件流里留下的理由，与 `queued_for_local_processor` 分开记：
 /// 「当初采回来的」和「按新版本补排的」在证据上必须分得开。
 const REQUEUE_REASON: &str = "requeued_after_processor_version_upgrade";
@@ -850,6 +901,7 @@ pub struct TerminalFailureRequeueSummary {
 /// 的 `ORDER BY` 决定，这个函数不替它排。
 /// **`dry_run` 是真的做一遍再撤回**，不是另写一套「预估」SQL：同一句语句、同一个计数，跑在事务里，
 /// 结束前 `rollback`。两份谓词各写一遍必然有一天会漂，那时预演报的数就与真做出来的不一样了。
+/// 因此预演**不是只读**：执行期间持有它更新到的行锁，与 worker 认领会短暂互相等待。
 pub async fn requeue_outdated_processor_jobs(
     database: &Database,
     processor_kinds: &[String],
@@ -873,6 +925,7 @@ pub async fn requeue_outdated_processor_jobs(
             .begin()
             .await
             .map_err(ProducerRuntimeError::Internal)?;
+        ensure_target_is_newest_in(&mut tx, processor_kind, target_version).await?;
         // `DISTINCT ON` 是给「同一个键上躺着两个以上旧版本」准备的：那种情况下两条源行会长出
         // **同一个唯一键**，一条语句里插两遍同键的行会当场违反唯一约束、整句失败。取哪一条都行
         // （它们的 blob、槽位、作用域本来就相同，只差版本号），所以按 `created_at` 定一条。
@@ -969,6 +1022,7 @@ pub async fn requeue_terminal_failure_jobs(
         .begin()
         .await
         .map_err(ProducerRuntimeError::Internal)?;
+    ensure_target_is_newest_in(&mut tx, processor_kind, target_version).await?;
     let enqueued_jobs: Vec<Uuid> = sqlx::query_scalar(AssertSqlSafe(format!(
         "WITH failed AS ( \
            SELECT DISTINCT ON (job.blob_sha256,job.slot_key,job.processor_kind,job.input_scope) \
@@ -1110,4 +1164,26 @@ async fn finish(tx: Transaction<'_, Postgres>, dry_run: bool) -> Result<(), Prod
         tx.commit().await
     }
     .map_err(ProducerRuntimeError::Internal)
+}
+
+#[cfg(test)]
+mod version_registry_tests {
+    use super::*;
+
+    /// 抬版本号却忘了把新版本追加进有序登记表，重排就会把库里的新版本当成「未知」而整次拒绝；
+    /// 反过来登记表的末尾不是当前版本，则旧版本会被当成「不晚于当前」。两种漂移都在这里变红。
+    #[test]
+    fn every_registered_kind_lists_its_current_version_last() {
+        for kind in REGISTERED_PROCESSOR_KINDS {
+            assert_eq!(
+                known_versions(kind).last().copied(),
+                processor_version_for_kind(kind),
+                "{kind}"
+            );
+        }
+        assert_eq!(
+            KNOWN_PROCESSOR_VERSIONS.len(),
+            REGISTERED_PROCESSOR_KINDS.len()
+        );
+    }
 }

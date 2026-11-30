@@ -516,8 +516,9 @@ async fn requeue_is_idempotent() {
 async fn requeue_adds_one_job_when_one_key_holds_several_older_versions() {
     let database = proof_database("media_requeue_two_older_versions").await;
     let (sha256, slot_key) = seed_media_without_jobs(&database, 1, "video").await;
-    insert_outdated_job(&database, &sha256, &slot_key, "asr", "local-v0").await;
+    // 两个都必须是登记过的旧版本：未登记的版本会让重排整次拒绝（见文件末尾的用例）。
     insert_outdated_job(&database, &sha256, &slot_key, "asr", BASELINE).await;
+    insert_outdated_job(&database, &sha256, &slot_key, "asr", "local-v2").await;
 
     let summary = requeue_outdated_processor_jobs(&database, &kinds(&["asr"]), false)
         .await
@@ -526,7 +527,7 @@ async fn requeue_adds_one_job_when_one_key_holds_several_older_versions() {
     assert_eq!(jobs_of(&database, "asr", ASR_CURRENT).await.len(), 1);
     // 两个旧版本都原样留着。
     assert_eq!(jobs_of(&database, "asr", BASELINE).await.len(), 1);
-    assert_eq!(jobs_of(&database, "asr", "local-v0").await.len(), 1);
+    assert_eq!(jobs_of(&database, "asr", "local-v2").await.len(), 1);
 }
 
 /// 排出来只是「插了作业」；它真的会被 worker 领走才算数。可认领的 work 行由 worker 每 tick 的
@@ -1197,4 +1198,59 @@ async fn terminal_failure_requeue_refuses_unregistered_failures() {
             "{kind}/{failure}: {error}"
         );
     }
+}
+
+/// 旧二进制对着新库跑重排：库里已有它不认识（或比它当前版本更新）的版本时，整次拒绝、一行不写。
+///
+/// 用例里无法换掉编译进来的当前版本，所以反过来造：库里出现一个比本二进制当前版本（`local-v3`）
+/// 更新的 `local-v4`，与「编译目标是 `local-v2` 的旧二进制面对含 `local-v3` 的库」是同一个形状。
+/// 若不拒绝，旧版本的待领行会被补排，而真正最新的 `local-v4` 待领行会被当成「被取代」关掉。
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL 16 proof harness"]
+async fn requeue_refuses_when_the_database_holds_a_version_newer_than_this_binary() {
+    let database = proof_database("media_requeue_newer_version_present").await;
+    let (sha1, slot1) = seed_media_without_jobs(&database, 121, "video").await;
+    let newer = insert_outdated_job(&database, &sha1, &slot1, "asr", "local-v4").await;
+    let older_on_same_key = insert_outdated_job(&database, &sha1, &slot1, "asr", ASR_CURRENT).await;
+    let (sha2, slot2) = seed_media_without_jobs(&database, 122, "video").await;
+    let failed = insert_outdated_job(&database, &sha2, &slot2, "asr", BASELINE).await;
+    ensure_media_processing_work(&database).await.unwrap();
+    set_work(&database, failed, "terminal", 3, Some(ASR_OUTPUT_MISSING)).await;
+    let jobs_before: i64 = sqlx::query_scalar("SELECT count(*) FROM linggan_media_processing_job")
+        .fetch_one(database.pool())
+        .await
+        .unwrap();
+
+    for dry_run in [true, false] {
+        let error = requeue_outdated_processor_jobs(&database, &kinds(&["asr"]), dry_run)
+            .await
+            .expect_err("an unknown newer version makes the whole requeue refuse");
+        assert!(
+            matches!(
+                &error,
+                ProducerRuntimeError::ProcessorVersionNotOlder { processor_kind, version, target_version }
+                    if processor_kind == "asr" && version == "local-v4" && target_version == ASR_CURRENT
+            ),
+            "{error}"
+        );
+        let error = requeue_terminal_failure_jobs(&database, "asr", ASR_OUTPUT_MISSING, dry_run)
+            .await
+            .expect_err("the failure requeue refuses for the same reason");
+        assert!(
+            matches!(error, ProducerRuntimeError::ProcessorVersionNotOlder { .. }),
+            "{error}"
+        );
+    }
+    let jobs_after: i64 = sqlx::query_scalar("SELECT count(*) FROM linggan_media_processing_job")
+        .fetch_one(database.pool())
+        .await
+        .unwrap();
+    assert_eq!(jobs_after, jobs_before, "一条作业都没补");
+    assert_eq!(
+        work_of(&database, newer).await.state,
+        "pending",
+        "最新版本不被收口"
+    );
+    assert_eq!(work_of(&database, older_on_same_key).await.state, "pending");
+    assert!(event_rows(&database, newer).await.is_empty());
 }

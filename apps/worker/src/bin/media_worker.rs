@@ -497,10 +497,13 @@ async fn has_audio_packet(input: &Path) -> Result<bool, String> {
         PROCESS_TIMEOUT,
     )
     .await?;
-    if !output.status.success() {
-        return Err("audio_packet_probe_failed".into());
-    }
-    probe_lists_entries(&output.stdout, "packets")
+    probe_lists_entries(
+        output.status.success(),
+        &output.stdout,
+        &output.stderr,
+        "packets",
+    )
+    .map_err(|error| format!("audio_packet_{error}"))
 }
 
 async fn has_audio_stream(input: &Path) -> Result<bool, String> {
@@ -520,10 +523,13 @@ async fn has_audio_stream(input: &Path) -> Result<bool, String> {
         PROCESS_TIMEOUT,
     )
     .await?;
-    if !output.status.success() {
-        return Err("audio_stream_probe_failed".into());
-    }
-    probe_lists_entries(&output.stdout, "streams")
+    probe_lists_entries(
+        output.status.success(),
+        &output.stdout,
+        &output.stderr,
+        "streams",
+    )
+    .map_err(|error| format!("audio_stream_{error}"))
 }
 
 async fn complete_binary_derivative(

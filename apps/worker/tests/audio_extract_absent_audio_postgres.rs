@@ -190,36 +190,39 @@ async fn audio_extract_records_absent_audio_as_an_observation_not_a_failure() {
     let no_stream_job = admit_video(&database, &media_root, 1, &no_stream, no_stream_mime).await;
     let no_packets_job = admit_video(&database, &media_root, 2, &no_packets, no_packets_mime).await;
     let good_job = admit_video(&database, &media_root, 3, &good, good_mime).await;
+    // 截断的容器：ffprobe 照样退出 0、给出空的包列表，同时在 stderr 报「File ended prematurely」。
+    // 这时的空列表不是观察结论，必须走失败重试，不能记成「没有音频包」。
+    let truncated = fixtures_dir.join("truncated-empty-audio.mkv");
+    let bytes = std::fs::read(&no_packets).unwrap();
+    std::fs::write(&truncated, &bytes[..bytes.len() / 2]).unwrap();
+    let truncated_job = admit_video(&database, &media_root, 4, &truncated, no_packets_mime).await;
     ensure_media_processing_work(&database).await.unwrap();
 
-    let jobs_file = workdir.join("jobs.json");
-    std::fs::write(
-        &jobs_file,
-        serde_json::to_vec(&[no_stream_job, no_packets_job, good_job]).unwrap(),
-    )
-    .unwrap();
     let url = std::env::var("LOCAL_001_PROOF_DATABASE_URL").expect("proof URL is supplied");
-    let output = Command::new(MEDIA_WORKER_BINARY)
-        .arg("--jobs-file")
-        .arg(&jobs_file)
-        .env(
-            "LINGGAN_LOCAL_DATABASE_URL",
-            format!("{url}?options=-csearch_path%3D{schema}"),
-        )
-        .env("LINGGAN_LOCAL_MEDIA_ROOT", &media_root)
-        .env("LINGGAN_FFMPEG_COMMAND", &ffmpeg_path)
-        .env("LINGGAN_FFPROBE_COMMAND", &ffprobe_path)
-        .output()
-        .expect("the media worker binary runs");
-    let log = format!(
-        "{}\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert!(
-        output.status.success(),
-        "all three jobs finish without a failure: {log}"
-    );
+    let run = |name: &str, jobs: Vec<Uuid>| {
+        let jobs_file = workdir.join(format!("{name}.json"));
+        std::fs::write(&jobs_file, serde_json::to_vec(&jobs).unwrap()).unwrap();
+        let output = Command::new(MEDIA_WORKER_BINARY)
+            .arg("--jobs-file")
+            .arg(&jobs_file)
+            .env(
+                "LINGGAN_LOCAL_DATABASE_URL",
+                format!("{url}?options=-csearch_path%3D{schema}"),
+            )
+            .env("LINGGAN_LOCAL_MEDIA_ROOT", &media_root)
+            .env("LINGGAN_FFMPEG_COMMAND", &ffmpeg_path)
+            .env("LINGGAN_FFPROBE_COMMAND", &ffprobe_path)
+            .output()
+            .expect("the media worker binary runs");
+        let log = format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        (output.status.success(), log)
+    };
+    let (succeeded, log) = run("absent", vec![no_stream_job, no_packets_job, good_job]);
+    assert!(succeeded, "all three jobs finish without a failure: {log}");
 
     for (job_ref, reason) in [
         (no_stream_job, "no_audio_stream_observed"),
@@ -270,6 +273,33 @@ async fn audio_extract_records_absent_audio_as_an_observation_not_a_failure() {
     assert_eq!(
         good_row.get::<Option<String>, _>("kind").as_deref(),
         Some("audio")
+    );
+
+    let (succeeded, log) = run("truncated", vec![truncated_job]);
+    assert!(
+        !succeeded,
+        "a probe that reported errors is a failure: {log}"
+    );
+    let row = sqlx::query(
+        "SELECT work.state,work.attempt_count,work.last_error, \
+                EXISTS(SELECT 1 FROM linggan_media_processing_job_event e \
+                       WHERE e.job_ref=work.job_ref AND e.state='succeeded') AS succeeded \
+         FROM linggan_media_processing_work work WHERE work.job_ref=$1",
+    )
+    .bind(truncated_job)
+    .fetch_one(database.pool())
+    .await
+    .unwrap();
+    assert_eq!(row.get::<String, _>("state"), "retry_wait", "{log}");
+    assert_eq!(row.get::<i32, _>("attempt_count"), 1);
+    assert!(
+        row.get::<Option<String>, _>("last_error")
+            .is_some_and(|error| error.contains("media_probe_reported_errors")),
+        "{log}"
+    );
+    assert!(
+        !row.get::<bool, _>("succeeded"),
+        "no observation is recorded"
     );
     std::fs::remove_dir_all(&workdir).ok();
 }

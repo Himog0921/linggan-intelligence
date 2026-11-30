@@ -212,11 +212,11 @@ OCR/ASR 文本不是原始 Evidence 的替代物。它属于有血缘的 Materia
 
 ### 4.5 永远领不到的处理任务的收口与按失败原因重排（2026-11-30）
 
-认领只领 `processor_kind:当前版本`，且排除实况动态组件。因此两类 `pending`／`retry_wait` 控制行永远不会被领走：同一 `(blob,slot,kind,input_scope)` 已有当前版本作业的旧版本行，以及实况动态组件（motion 为 NOT_APPLICABLE，见本文开头）。`linggan-media-requeue --kinds <kind>` 在补排当前版本作业的同一事务里收口这两类行：控制行改为 `not_applicable`，`last_error` 分别为 `superseded_by_processor_version`／`live_photo_motion_not_applicable`，事件流追加一条 `cancelled`；`attempt_count`、作业、事件与派生原样保留，`leased` 行不碰。输出同时报告收口后仍为旧版本 `pending`／`retry_wait` 的行数，正常应为 0。
+认领只领 `processor_kind:当前版本`，且排除实况动态组件。因此两类 `pending`／`retry_wait` 控制行永远不会被领走：同一 `(blob,slot,kind,input_scope)` 已有当前版本作业的旧版本行，以及实况动态组件（motion 为 NOT_APPLICABLE，见本文开头）。`linggan-media-requeue --kinds <kind>` 在补排当前版本作业的同一事务里收口这两类行：控制行改为 `not_applicable`，`last_error` 分别为 `superseded_by_processor_version`／`live_photo_motion_not_applicable`，事件流追加一条 `cancelled`；`attempt_count`、作业、事件与派生原样保留，`leased` 行不碰。输出同时报告收口后仍为旧版本 `pending`／`retry_wait` 的行数，正常应为 0。重排前先核对版本：库里这一类出现的每个版本都必须登记在 `KNOWN_PROCESSOR_VERSIONS`（从旧到新）且不晚于本二进制的当前版本，否则整次拒绝——防止旧二进制把真正最新的待领作业当成「被取代」关掉。版本升级模式沿用 2026-09 的约定：不带 `--dry-run` 即写入，此时打印警告；可用 `--apply` 显式写入。预演是执行后回滚，会持有行锁，不是只读查询。
 
 成因已在当前版本修复的终局失败另有窄口径重排：`linggan-media-requeue --kinds asr --terminal-failure asr_output_missing` 默认只预演，`--apply` 才写入。它只为「每一次结局都是这种失败、且还没有当前版本作业」的键补排当前版本作业；有成功、派生、在途、其他失败或其他不适用结局的键不碰。可重排的失败按 `REQUEUEABLE_TERMINAL_FAILURES` 白名单登记，目前只有 asr `local-v1`／`local-v2` 时代 launchd PATH 缺 ffmpeg 造成的 `asr_output_missing`。两个模式都不常驻、不自动运行。
 
-`audio_extract` 在调用 ffmpeg 前用 ffprobe 观察音轨：容器没有声明音轨记 `no_audio_stream_observed`，声明了音轨但读不到一个音频包记 `no_audio_packets_observed`，两者都以「已完成、无输出」收尾，不再重试三次后终局失败。前者与转录同词，底稿就绪判断已把它读作「无可用口播，已结案」；后者不替转录结案。历史上已终局的 `audio_extract` 不改写。
+`audio_extract` 在调用 ffmpeg 前用 ffprobe（`-v error`）观察音轨，退出码非零、stderr 有报错（例如截断容器的「File ended prematurely」，此时 ffprobe 仍退出 0 并给出空列表）或输出无法解析都按探测失败走正常重试，不记成观察结论：容器没有声明音轨记 `no_audio_stream_observed`，声明了音轨但读不到一个音频包记 `no_audio_packets_observed`，两者都以「已完成、无输出」收尾，不再重试三次后终局失败。前者与转录同词，底稿就绪判断已把它读作「无可用口播，已结案」；后者不替转录结案。历史上已终局的 `audio_extract` 不改写。
 
 ## 5. 保留、清理、撤回与失效传播
 

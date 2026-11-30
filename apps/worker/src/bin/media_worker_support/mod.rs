@@ -198,16 +198,34 @@ pub(crate) fn sha256_hex(value: &[u8]) -> String {
 /// `service` + `revision` 能把一次故障钉到某次部署上，而不用去比对启动时刻。
 ///
 /// 只在拿到数据库地址之后说：没有地址是拒绝启动，那条路上不该先发出一行「我起来了」。
-/// ffprobe 的 JSON 输出里，`key` 这一项列出了至少一条记录吗（`streams`、`packets` 等）。
+/// ffprobe（以 `-v error` 运行）的一次探测结果：`key` 这一项列出了至少一条记录吗
+/// （`streams`、`packets` 等）。
 ///
-/// 只认「列表存在且非空」；缺这一项或不是列表都算探测结果无效，由调用方当作处理失败，
-/// 而不是读成「没有」——把探测失败说成「没有音轨」会把一次故障记成一个事实。
-pub(crate) fn probe_lists_entries(stdout: &[u8], key: &str) -> Result<bool, String> {
+/// 三种情况都算**探测失败**（由调用方走正常的失败重试），而不是读成「没有」——把探测失败说成
+/// 「没有音轨／没有音频包」会把一次故障记成一个事实，并且不再重试：
+/// - 退出码非零；
+/// - `-v error` 下 stderr 不为空：损坏或截断的容器常常照样退出 0、给出空列表，同时在 stderr
+///   报错，这时的空列表不是观察结论；
+/// - 缺这一项或它不是列表。
+pub(crate) fn probe_lists_entries(
+    success: bool,
+    stdout: &[u8],
+    stderr: &[u8],
+    key: &str,
+) -> Result<bool, String> {
+    if !success {
+        return Err("media_probe_failed".to_owned());
+    }
+    let stderr = String::from_utf8_lossy(stderr);
+    if !stderr.trim().is_empty() {
+        let detail: String = stderr.trim().chars().take(300).collect();
+        return Err(format!("media_probe_reported_errors:{detail}"));
+    }
     let value: serde_json::Value =
-        serde_json::from_slice(stdout).map_err(|_| "audio_stream_probe_invalid".to_owned())?;
+        serde_json::from_slice(stdout).map_err(|_| "media_probe_invalid".to_owned())?;
     Ok(!value[key]
         .as_array()
-        .ok_or_else(|| "audio_stream_probe_invalid".to_owned())?
+        .ok_or_else(|| "media_probe_invalid".to_owned())?
         .is_empty())
 }
 
@@ -223,36 +241,50 @@ pub(crate) fn emit_startup_event() {
 mod probe_tests {
     use super::probe_lists_entries;
 
+    fn clean(stdout: &[u8], key: &str) -> Result<bool, String> {
+        probe_lists_entries(true, stdout, b"", key)
+    }
+
     /// 2026-11-30 用本机 ffprobe 8.1 实测的三种输出形状：无音轨、声明了音轨却一个包都没有、正常音轨。
     #[test]
     fn probe_output_distinguishes_absent_empty_and_present_audio() {
         assert_eq!(
-            probe_lists_entries(
+            clean(
                 br#"{"programs":[],"stream_groups":[],"streams":[]}"#,
                 "streams"
             ),
             Ok(false)
         );
         assert_eq!(
-            probe_lists_entries(br#"{"programs":[],"streams":[{"index":1}]}"#, "streams"),
+            clean(br#"{"programs":[],"streams":[{"index":1}]}"#, "streams"),
             Ok(true)
         );
+        assert_eq!(clean(br#"{"packets":[]}"#, "packets"), Ok(false));
         assert_eq!(
-            probe_lists_entries(br#"{"packets":[]}"#, "packets"),
-            Ok(false)
-        );
-        assert_eq!(
-            probe_lists_entries(br#"{"packets":[{"stream_index":1}]}"#, "packets"),
+            clean(br#"{"packets":[{"stream_index":1}]}"#, "packets"),
             Ok(true)
         );
     }
 
-    /// 探测输出读不懂时是失败，不是「没有音轨」。
+    /// 探测输出读不懂、退出码非零、或 stderr 报了错时，都是失败，不是「没有音轨」。
     #[test]
-    fn an_unreadable_probe_is_a_failure_not_an_absence() {
-        assert!(probe_lists_entries(b"", "packets").is_err());
-        assert!(probe_lists_entries(br#"{"streams":[]}"#, "packets").is_err());
-        assert!(probe_lists_entries(br#"{"packets":null}"#, "packets").is_err());
+    fn an_unreliable_probe_is_a_failure_not_an_absence() {
+        assert!(clean(b"", "packets").is_err());
+        assert!(clean(br#"{"streams":[]}"#, "packets").is_err());
+        assert!(clean(br#"{"packets":null}"#, "packets").is_err());
+        assert!(probe_lists_entries(false, br#"{"packets":[]}"#, b"", "packets").is_err());
+        let truncated = probe_lists_entries(
+            true,
+            br#"{"packets":[]}"#,
+            b"[mov,mp4,m4a,3gp,3g2,mj2 @ 0x1] moov atom not found\n",
+            "packets",
+        );
+        assert!(
+            truncated
+                .as_ref()
+                .is_err_and(|error| error.starts_with("media_probe_reported_errors:")),
+            "{truncated:?}"
+        );
     }
 }
 

@@ -10,9 +10,14 @@
 //! 两种模式：
 //!
 //! - **版本升级重排**（`--kinds`）：给缺当前版本作业的键补排，并在同一事务里收口永远领不到的
-//!   旧版本／实况动态 work 行。沿用最初的约定：不带 `--dry-run` 即写入。
+//!   旧版本／实况动态 work 行。沿用最初的约定：不带 `--dry-run` 即写入（2026-09 起的操作手册
+//!   都这么用，改默认值会让照旧敲命令的人以为写了其实没写）；`--apply` 可显式写入，不带 `--apply`
+//!   直接写入时打印醒目警告。
 //! - **按终局失败原因重排**（`--terminal-failure`）：只碰「唯一结局就是这种失败」的键，失败原因
 //!   必须登记在 `REQUEUEABLE_TERMINAL_FAILURES`。**默认只预演**，显式 `--apply` 才写入。
+//!
+//! 预演是「真的执行一遍再回滚」，**不是只读**：执行期间持有它更新到的行锁，会与 worker 的认领
+//! 短暂互相等待。两种模式在库里出现本二进制不认识或更新的版本时都整次拒绝（旧二进制保护）。
 //!
 //! ```text
 //! linggan-media-requeue --kinds asr --dry-run
@@ -24,8 +29,9 @@
 use linggan_evidence::{REGISTERED_PROCESSOR_KINDS, REQUEUEABLE_TERMINAL_FAILURES};
 use std::process::ExitCode;
 
-const USAGE: &str = "用法: linggan-media-requeue --kinds <处理器名,逗号分隔> [--dry-run]\n\
-     \x20     linggan-media-requeue --kinds <处理器名> --terminal-failure <失败原因> [--apply]";
+const USAGE: &str = "用法: linggan-media-requeue --kinds <处理器名,逗号分隔> [--dry-run | --apply]\n\
+     \x20     linggan-media-requeue --kinds <处理器名> --terminal-failure <失败原因> [--apply]\n\
+     \x20 预演（--dry-run，按失败原因重排时为默认）= 执行后回滚，会持有行锁，非只读。";
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -81,26 +87,22 @@ async fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     }
-    if let Some(failure) = &terminal_failure {
-        if dry_run && apply {
-            eprintln!("--dry-run 与 --apply 不能同时给。{USAGE}");
-            return ExitCode::from(2);
-        }
-        if kinds.len() != 1
-            || !REQUEUEABLE_TERMINAL_FAILURES.contains(&(kinds[0].as_str(), failure.as_str()))
-        {
-            eprintln!(
-                "按失败原因重排只接受一个处理器和一个已登记的失败原因。已登记：{}",
-                REQUEUEABLE_TERMINAL_FAILURES
-                    .iter()
-                    .map(|(kind, failure)| format!("{kind}/{failure}"))
-                    .collect::<Vec<_>>()
-                    .join(",")
-            );
-            return ExitCode::from(2);
-        }
-    } else if apply {
-        eprintln!("--apply 只用于 --terminal-failure；版本升级重排不带 --dry-run 即写入。{USAGE}");
+    if dry_run && apply {
+        eprintln!("--dry-run 与 --apply 不能同时给。{USAGE}");
+        return ExitCode::from(2);
+    }
+    if let Some(failure) = &terminal_failure
+        && (kinds.len() != 1
+            || !REQUEUEABLE_TERMINAL_FAILURES.contains(&(kinds[0].as_str(), failure.as_str())))
+    {
+        eprintln!(
+            "按失败原因重排只接受一个处理器和一个已登记的失败原因。已登记：{}",
+            REQUEUEABLE_TERMINAL_FAILURES
+                .iter()
+                .map(|(kind, failure)| format!("{kind}/{failure}"))
+                .collect::<Vec<_>>()
+                .join(",")
+        );
         return ExitCode::from(2);
     }
     let Ok(url) = std::env::var("LINGGAN_LOCAL_DATABASE_URL") else {
@@ -120,12 +122,18 @@ async fn main() -> ExitCode {
     println!(
         "linggan media requeue: {} [{}]",
         if dry_run {
-            "预演（做完即撤回）"
+            "预演（执行后回滚，会持有行锁，非只读）"
         } else {
             "写入"
         },
         kinds.join(",")
     );
+    if !dry_run && !apply {
+        eprintln!(
+            "linggan media requeue: 警告：版本升级重排没有带 --dry-run，将直接写入。\
+             建议先 --dry-run 核对条数，再用 --apply 显式写入。"
+        );
+    }
     // **逐类调用、逐类打印。** 函数内部本来就是「一类一个事务」，一次传多个名字并不会让它们变成一个
     // 事务；但如果第二类在数据库层失败，第一类**已经提交**却一个字都还没打印，操作员就看不到「刚刚
     // 排进去多少」。重跑是幂等的，所以这不是数据风险，而是「刚发生了什么」不可见——对着生产跑的工具
@@ -175,7 +183,7 @@ async fn requeue_terminal_failure(
     println!(
         "linggan media requeue: {} [{kind}/{failure}]",
         if dry_run {
-            "预演（做完即撤回；写入需 --apply）"
+            "预演（执行后回滚，会持有行锁，非只读；写入需 --apply）"
         } else {
             "写入"
         }
