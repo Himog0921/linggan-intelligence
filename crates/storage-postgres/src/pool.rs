@@ -1,6 +1,7 @@
 //! The one place that owns a PostgreSQL connection pool for this workspace.
 
 use std::str::FromStr;
+use std::time::Duration;
 
 use sqlx::PgPool;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
@@ -29,6 +30,18 @@ impl Database {
         &self.pool
     }
 
+    /// A separate, lazily connected pool on the same target, schema and session settings.
+    /// For a background reader that must never take connections from its host's pool: a busy
+    /// database makes its own acquire time out instead of starving the host's work.
+    pub fn dedicated(&self, max_connections: u32, acquire_timeout: Duration) -> Self {
+        let options = self.pool.connect_options().as_ref().clone();
+        Self {
+            pool: pool_options(max_connections)
+                .acquire_timeout(acquire_timeout)
+                .connect_lazy_with(options),
+        }
+    }
+
     async fn connect_with(url: &str, schema: Option<&str>) -> Result<Self, StorageError> {
         let mut options = PgConnectOptions::from_str(url).map_err(StorageError::Connect)?;
         if let Some(schema) = schema {
@@ -48,30 +61,35 @@ impl Database {
         // 必须用 `after_connect` 而不是 startup 参数：sqlx 建立连接时把 `TimeZone=UTC`
         // 写死在自己的 startup 里（`sqlx-postgres/src/connection/establish.rs`），
         // 传进去的同名参数会被它覆盖掉——试过，会话时区仍然是 UTC。
-        let pool = PgPoolOptions::new()
-            .max_connections(4)
-            .after_release(|connection, _meta| {
-                Box::pin(async move {
-                    // SQLx 0.9 can lose track of BEGIN when its reply future is cancelled.
-                    // End any backend transaction before reuse, without committing data or
-                    // discarding session settings/caches. BEGIN avoids idle ROLLBACK warnings.
-                    sqlx::raw_sql("BEGIN; ROLLBACK").execute(connection).await?;
-                    Ok(true)
-                })
-            })
-            .after_connect(|connection, _meta| {
-                Box::pin(async move {
-                    sqlx::query("SET TIME ZONE 'Asia/Shanghai'")
-                        .execute(&mut *connection)
-                        .await?;
-                    Ok(())
-                })
-            })
+        let pool = pool_options(4)
             .connect_with(options)
             .await
             .map_err(StorageError::Connect)?;
         Ok(Self { pool })
     }
+}
+
+/// Session hooks shared by every pool this crate opens.
+fn pool_options(max_connections: u32) -> PgPoolOptions {
+    PgPoolOptions::new()
+        .max_connections(max_connections)
+        .after_release(|connection, _meta| {
+            Box::pin(async move {
+                // SQLx 0.9 can lose track of BEGIN when its reply future is cancelled.
+                // End any backend transaction before reuse, without committing data or
+                // discarding session settings/caches. BEGIN avoids idle ROLLBACK warnings.
+                sqlx::raw_sql("BEGIN; ROLLBACK").execute(connection).await?;
+                Ok(true)
+            })
+        })
+        .after_connect(|connection, _meta| {
+            Box::pin(async move {
+                sqlx::query("SET TIME ZONE 'Asia/Shanghai'")
+                    .execute(&mut *connection)
+                    .await?;
+                Ok(())
+            })
+        })
 }
 
 /// Schema names reach SQL as identifiers rather than bind parameters, so the accepted shape is

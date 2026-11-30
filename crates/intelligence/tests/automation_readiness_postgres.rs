@@ -4,8 +4,18 @@
 mod full_schema;
 
 use linggan_intelligence::automation_readiness::{
-    Signal, SignalState, evaluate, read_report, record_transitions,
+    AlertSender, EvaluationContext, Notifier, Signal, SignalState, deliver_pending, read_report,
+    record_transitions,
 };
+use std::sync::Mutex;
+
+const CONTEXT: EvaluationContext = EvaluationContext {
+    opportunity_projection_enabled: true,
+};
+
+async fn evaluate(db: &Database) -> Vec<Signal> {
+    linggan_intelligence::automation_readiness::evaluate(db, &CONTEXT).await
+}
 use linggan_storage_postgres::{Database, testing::isolated_proof_schema};
 
 async fn database(schema: &str) -> Database {
@@ -194,7 +204,7 @@ async fn the_ledger_records_only_changes_once_even_with_two_evaluators() {
         (2, Some("ok"), "alert")
     );
 
-    let report = read_report(&db, 50).await;
+    let report = read_report(&db, &CONTEXT, 50).await;
     assert_eq!(report.ledger, "available");
     assert!(report.evaluated_at.is_some());
     assert_eq!(report.transitions[0].signal_key, "ai_automatic_brake");
@@ -233,7 +243,7 @@ async fn the_ledger_records_only_changes_once_even_with_two_evaluators() {
         "ALTER TABLE linggan_automation_readiness_transition RENAME TO readiness_hidden_ledger",
     )
     .await;
-    let report = read_report(&db, 50).await;
+    let report = read_report(&db, &CONTEXT, 50).await;
     assert_eq!(report.ledger, "unavailable");
     assert_eq!(report.signals.len(), 8);
     assert!(
@@ -241,4 +251,219 @@ async fn the_ledger_records_only_changes_once_even_with_two_evaluators() {
             .await
             .is_err()
     );
+}
+
+/// Records what would have been shown; fails the first `failures` sends.
+struct FakeSender {
+    sent: Mutex<Vec<String>>,
+    failures: Mutex<usize>,
+}
+
+impl FakeSender {
+    fn new(failures: usize) -> Self {
+        Self {
+            sent: Mutex::new(Vec::new()),
+            failures: Mutex::new(failures),
+        }
+    }
+    fn sent(&self) -> Vec<String> {
+        self.sent.lock().unwrap().clone()
+    }
+}
+
+impl AlertSender for FakeSender {
+    async fn send(&self, _title: &str, body: &str) -> Result<(), &'static str> {
+        let mut failures = self.failures.lock().unwrap();
+        if *failures > 0 {
+            *failures -= 1;
+            return Err("exit_failure");
+        }
+        self.sent.lock().unwrap().push(body.to_owned());
+        Ok(())
+    }
+}
+
+async fn count(db: &Database, sql: &'static str) -> i64 {
+    sqlx::query_scalar(sql).fetch_one(db.pool()).await.unwrap()
+}
+
+#[tokio::test]
+#[ignore = "requires the disposable automation readiness PostgreSQL proof"]
+async fn alert_delivery_is_state_based_retried_and_survives_restarts() {
+    let db = database("readiness_delivery").await;
+    // Seven alert episodes at once: more than the hourly notification limit.
+    let signals: Vec<Signal> = (0..7)
+        .map(|i| Signal {
+            key: ["s0", "s1", "s2", "s3", "s4", "s5", "s6"][i],
+            stage: "proof",
+            state: SignalState::Alert,
+            summary: format!("synthetic alert {i}"),
+            evidence: serde_json::json!({}),
+            since: None,
+        })
+        .collect();
+    record_transitions(&db, &signals, "ai_executor")
+        .await
+        .unwrap();
+
+    // Disabled notification never attempts and never writes delivery rows.
+    let sender = FakeSender::new(1);
+    let mut off = Notifier::new(false);
+    assert!(
+        deliver_pending(&db, &mut off, &sender, "ai_executor")
+            .await
+            .unwrap()
+            .is_empty()
+    );
+
+    // The first send fails; the hourly limit (6 attempts) holds back the seventh.
+    let mut notifier = Notifier::new(true);
+    let first = deliver_pending(&db, &mut notifier, &sender, "ai_executor")
+        .await
+        .unwrap();
+    assert_eq!(first.len(), 6);
+    assert_eq!(first[0].outcome, "failed");
+    assert_eq!(first[0].failure_reason, Some("exit_failure"));
+    assert_eq!(sender.sent().len(), 5);
+    // Still rate-limited in this process: nothing new is attempted.
+    assert!(
+        deliver_pending(&db, &mut notifier, &sender, "ai_executor")
+            .await
+            .unwrap()
+            .is_empty()
+    );
+
+    // A restarted process (fresh rate state) delivers exactly the two still pending:
+    // the failed one and the one held back by the limit. Sent episodes are not repeated.
+    let mut restarted = Notifier::new(true);
+    let second = deliver_pending(&db, &mut restarted, &sender, "ai_executor")
+        .await
+        .unwrap();
+    let mut keys: Vec<_> = second.iter().map(|d| d.signal_key.as_str()).collect();
+    keys.sort_unstable();
+    assert_eq!(keys, vec!["s0", "s6"]);
+    assert!(second.iter().all(|d| d.outcome == "sent"));
+    assert_eq!(sender.sent().len(), 7);
+    let mut again = Notifier::new(true);
+    assert!(
+        deliver_pending(&db, &mut again, &sender, "ai_executor")
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        count(
+            &db,
+            "SELECT count(*) FROM linggan_automation_readiness_notification WHERE outcome='sent'"
+        )
+        .await,
+        7
+    );
+
+    // Leaving alert closes the episode; a new alert is a new episode and is delivered again.
+    let mut s0 = signals[0].clone();
+    s0.state = SignalState::Ok;
+    record_transitions(&db, &[s0.clone()], "ai_executor")
+        .await
+        .unwrap();
+    s0.state = SignalState::Alert;
+    record_transitions(&db, &[s0], "ai_executor").await.unwrap();
+    let mut later = Notifier::new(true);
+    let third = deliver_pending(&db, &mut later, &sender, "ai_executor")
+        .await
+        .unwrap();
+    assert_eq!(third.len(), 1);
+    assert_eq!(third[0].signal_key, "s0");
+
+    // Append-only, alert-only, and one `sent` per episode.
+    for sql in [
+        "UPDATE linggan_automation_readiness_notification SET outcome='failed',failure_reason='x'",
+        "DELETE FROM linggan_automation_readiness_notification",
+        "INSERT INTO linggan_automation_readiness_notification(transition_ref,channel,outcome,evaluator) \
+           SELECT transition_ref,'macos_user_notification','sent','proof' FROM linggan_automation_readiness_transition \
+           WHERE signal_key='s1' ORDER BY signal_revision DESC LIMIT 1",
+        "INSERT INTO linggan_automation_readiness_notification(transition_ref,channel,outcome,evaluator) \
+           SELECT transition_ref,'macos_user_notification','sent','proof' FROM linggan_automation_readiness_transition \
+           WHERE signal_key='s0' AND to_state='ok'",
+        "INSERT INTO linggan_automation_readiness_notification(transition_ref,channel,outcome,evaluator) \
+           SELECT transition_ref,'macos_user_notification','failed','proof' FROM linggan_automation_readiness_transition \
+           WHERE signal_key='s2' LIMIT 1",
+    ] {
+        assert!(
+            sqlx::raw_sql(sql).execute(db.pool()).await.is_err(),
+            "{sql}"
+        );
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires the disposable automation readiness PostgreSQL proof"]
+async fn a_disabled_opportunity_projection_never_alerts_on_its_queue() {
+    let db = database("readiness_projection_off").await;
+    exec(&db, "INSERT INTO linggan_opportunity_problem(problem_ref,source_ref,source_definition_ref,domain_ref,label) \
+        VALUES('00000000-0000-4000-8000-00000000f002','00000000-0000-4000-8000-00000000f002',gen_random_uuid(),'00000000-0000-4000-8000-000000000001','synthetic'); \
+      INSERT INTO linggan_opportunity_card_change(problem_ref,changed_at) VALUES('00000000-0000-4000-8000-00000000f002',clock_timestamp()) \
+        ON CONFLICT(problem_ref) DO NOTHING; \
+      UPDATE linggan_opportunity_card_change SET queued_at=clock_timestamp()-interval '12 hours';").await;
+    let off = EvaluationContext {
+        opportunity_projection_enabled: false,
+    };
+    let signals = linggan_intelligence::automation_readiness::evaluate(&db, &off).await;
+    let queue = find(&signals, "opportunity_card_queue");
+    assert_eq!(queue.state, SignalState::Warn, "{queue:?}");
+    assert_eq!(queue.evidence["projection"], "not_enabled");
+    assert_eq!(
+        state(&evaluate(&db).await, "opportunity_card_queue"),
+        SignalState::Alert
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires the disposable automation readiness PostgreSQL proof"]
+async fn scans_over_large_tables_can_use_the_new_indexes() {
+    let db = database("readiness_indexes").await;
+    let mut connection = db.pool().acquire().await.unwrap();
+    sqlx::query("SET enable_seqscan=off")
+        .execute(&mut *connection)
+        .await
+        .unwrap();
+    for (sql, index) in [
+        (
+            "EXPLAIN SELECT count(*) FROM linggan_runtime_capture_package WHERE accepted_at>=clock_timestamp()-interval '24 hours'",
+            "linggan_runtime_capture_package_accepted_at",
+        ),
+        (
+            "EXPLAIN SELECT count(*) FROM linggan_ai_batch_item_control c WHERE c.failure_code=ANY(ARRAY['ai_input_limit_before_dispatch','comment_catalog_too_large']) AND c.finished_at>=clock_timestamp()-interval '24 hours'",
+            "linggan_ai_batch_item_control_failure_finished",
+        ),
+        (
+            "EXPLAIN SELECT count(*) FROM linggan_ai_batch_item_control c WHERE c.failure_code='ai_dispatch_unknown'",
+            "linggan_ai_batch_item_control_failure_finished",
+        ),
+    ] {
+        let plan: Vec<String> = sqlx::query_scalar(sql)
+            .fetch_all(&mut *connection)
+            .await
+            .unwrap();
+        let plan = plan.join("\n");
+        eprintln!("{plan}");
+        assert!(plan.contains(index), "{sql}\n{plan}");
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires the disposable automation readiness PostgreSQL proof"]
+async fn a_dedicated_pool_times_out_into_unknown_instead_of_waiting() {
+    let db = database("readiness_pool").await;
+    let own = db.dedicated(1, std::time::Duration::from_millis(200));
+    let held = own.pool().acquire().await.unwrap();
+    let signals = linggan_intelligence::automation_readiness::evaluate(&own, &CONTEXT).await;
+    assert!(
+        signals
+            .iter()
+            .all(|s| s.state == SignalState::Unknown && s.evidence["readError"] == "pool_timeout")
+    );
+    drop(held);
+    let signals = linggan_intelligence::automation_readiness::evaluate(&own, &CONTEXT).await;
+    assert!(signals.iter().all(|s| s.state != SignalState::Unknown));
 }

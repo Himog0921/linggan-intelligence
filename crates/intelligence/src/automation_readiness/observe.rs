@@ -1,7 +1,7 @@
 //! Read-only observations over existing tables. Each source runs in its own read-only,
 //! time-bounded transaction, so one slow or missing table only makes its own signal unknown.
 use super::{
-    Signal,
+    EvaluationContext, Signal,
     classify::{self, thresholds::*},
 };
 use linggan_storage_postgres::Database;
@@ -110,7 +110,7 @@ const STATIONS: &str = concat!(
 
 const DISPATCH_UNKNOWN: &str = "WITH open AS (SELECT b.task_key,c.finished_at FROM linggan_ai_batch_item_control c \
      JOIN linggan_ai_batch_item i USING(item_ref) JOIN linggan_ai_batch b USING(batch_ref) \
-     WHERE c.failure_code='ai_dispatch_unknown' AND NOT EXISTS(SELECT 1 FROM linggan_ai_returned_response saved \
+     WHERE c.failure_code='ai_dispatch_unknown' AND b.kind<>'probe' AND NOT EXISTS(SELECT 1 FROM linggan_ai_returned_response saved \
        WHERE saved.invocation_ref=c.invocation_ref AND saved.local_state IS NOT NULL)) \
    SELECT count(*) AS unresolved, \
      count(*) FILTER (WHERE finished_at>=clock_timestamp()-make_interval(hours=>$1)) AS recent, \
@@ -135,6 +135,9 @@ fn current_media_versions() -> Vec<String> {
 }
 
 pub(super) fn error_reason(error: &sqlx::Error) -> String {
+    if matches!(error, sqlx::Error::PoolTimedOut) {
+        return "pool_timeout".to_owned();
+    }
     match error.as_database_error().and_then(|e| e.code()) {
         Some(code) if code == "57014" => "statement_timeout".to_owned(),
         Some(code) if code == "42P01" => "table_missing".to_owned(),
@@ -175,7 +178,7 @@ pub(super) async fn now(database: &Database) -> Result<String, sqlx::Error> {
         .await
 }
 
-pub(super) async fn all(db: &Database) -> Vec<Signal> {
+pub(super) async fn all(db: &Database, context: &EvaluationContext) -> Vec<Signal> {
     let capture = read(db, sqlx::query(CAPTURE).bind(CAPTURE_WINDOW_HOURS)).await;
     let media = read(db, sqlx::query(MEDIA).bind(current_media_versions())).await;
     let skips = read(
@@ -261,6 +264,7 @@ pub(super) async fn all(db: &Database) -> Vec<Signal> {
                 queued: r.try_get("queued")?,
                 oldest_age_seconds: r.try_get("oldest_age")?,
                 oldest_queued_at: r.try_get("oldest_at")?,
+                projection_enabled: context.opportunity_projection_enabled,
             }))
         }),
     ]

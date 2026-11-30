@@ -20,7 +20,42 @@ CREATE TABLE linggan_automation_readiness_transition (
 CREATE INDEX linggan_automation_readiness_transition_recent
  ON linggan_automation_readiness_transition(observed_at DESC,transition_ref DESC);
 CREATE FUNCTION linggan_automation_readiness_forbid_mutation() RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN RAISE EXCEPTION 'automation_readiness_transition_append_only'; END $$;
+BEGIN RAISE EXCEPTION 'automation_readiness_append_only'; END $$;
 CREATE TRIGGER automation_readiness_transition_immutable
  BEFORE UPDATE OR DELETE ON linggan_automation_readiness_transition
  FOR EACH ROW EXECUTE FUNCTION linggan_automation_readiness_forbid_mutation();
+-- Delivery of an alert transition through a local channel. One row per attempt; a sent row
+-- closes the episode, a failed one leaves it pending so a later evaluation retries it.
+-- Rows are appended only, so restarts and a second evaluator read the same delivery state.
+CREATE TABLE linggan_automation_readiness_notification (
+ notification_ref bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+ transition_ref bigint NOT NULL REFERENCES linggan_automation_readiness_transition,
+ channel text NOT NULL CHECK(channel='macos_user_notification'),
+ outcome text NOT NULL CHECK(outcome IN ('sent','failed')),
+ failure_reason text CHECK(failure_reason ~ '^[a-z][a-z0-9_]{0,63}$'),
+ evaluator text NOT NULL CHECK(evaluator ~ '^[a-z][a-z0-9_]{0,63}$'),
+ recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ CHECK((outcome='failed')=(failure_reason IS NOT NULL))
+);
+CREATE UNIQUE INDEX linggan_automation_readiness_notification_sent
+ ON linggan_automation_readiness_notification(transition_ref) WHERE outcome='sent';
+CREATE FUNCTION linggan_automation_readiness_guard_notification() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ IF NOT EXISTS(SELECT 1 FROM linggan_automation_readiness_transition
+   WHERE transition_ref=NEW.transition_ref AND to_state='alert') THEN
+  RAISE EXCEPTION 'automation_readiness_notification_requires_alert';
+ END IF;
+ RETURN NEW;
+END $$;
+CREATE TRIGGER automation_readiness_notification_alert_only
+ BEFORE INSERT ON linggan_automation_readiness_notification
+ FOR EACH ROW EXECUTE FUNCTION linggan_automation_readiness_guard_notification();
+CREATE TRIGGER automation_readiness_notification_immutable
+ BEFORE UPDATE OR DELETE ON linggan_automation_readiness_notification
+ FOR EACH ROW EXECUTE FUNCTION linggan_automation_readiness_forbid_mutation();
+
+-- Bounded reads for the readiness signals over large existing tables.
+CREATE INDEX linggan_ai_batch_item_control_failure_finished
+ ON linggan_ai_batch_item_control(failure_code,finished_at) WHERE failure_code IS NOT NULL;
+CREATE INDEX linggan_runtime_capture_package_accepted_at
+ ON linggan_runtime_capture_package(accepted_at);

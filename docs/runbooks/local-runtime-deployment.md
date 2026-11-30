@@ -24,10 +24,20 @@
 
 依据 2026-11-30 无人值守就绪审计（`docs/audits/unattended-readiness-audit-2026-11-30.md`，本 PR 提交时尚未入库）的建议。本节描述源码行为；是否已部署须另核对运行身份。
 
-- **评估宿主**：AI 执行器（`linggan-ai-worker`）进程内，每 60 秒一次，启动后延迟 30 秒；`selected_collection_run` 定向运行时不评估。评估只读现有表，每个来源单独只读事务、5 秒语句超时；读不到的来源记为 `unknown`，不记为 0 或 `ok`。
+- **评估宿主**：AI 执行器（`linggan-ai-worker`）进程内，每 60 秒一次，启动后延迟 30 秒；`selected_collection_run` 定向运行时不评估。评估使用独立的单连接池，获取连接最多等 2 秒，不占执行器自身的 4 连接池；取不到连接时各信号记为 `unknown`（`pool_timeout`）。评估只读现有表，每个来源单独只读事务、5 秒语句超时；读不到的来源记为 `unknown`，不记为 0 或 `ok`。同一信号连续 2 次 `unknown` 才写入台账，避免单次超时造成往返记录。
+- **机会卡开关**：只有 `LINGGAN_OPPORTUNITY_CARD=enabled` 时变更队列才会被消费。未开启时 `opportunity_card_queue` 固定为 `warn`，证据 `projection=not_enabled`，不会升为 `alert`。评估进程与 API 读取同一份运行 `.env`。
 - **信号**：`capture_supply`、`execution_stations`、`media_processing`、`ai_executor`、`ai_input_limit_skips`、`ai_dispatch_unknown`、`ai_automatic_brake`、`opportunity_card_queue`。阈值是 `crates/intelligence/src/automation_readiness/thresholds.rs` 中的具名常量。
-- **台账**：迁移 `0249_automation_readiness_ledger` 新建只追加表 `linggan_automation_readiness_transition`，只记录状态变化（含 `unknown`）。多个评估者靠事务级咨询锁与 `(signal_key, signal_revision)` 唯一键串行，同一变化只写一次。
-- **告警**：写入"进入 `alert`"那一行的评估者打一行 JSON 日志（`event=automation_readiness_transition`），并在 macOS 上用 `/usr/bin/osascript` 发送用户通知。文本只经 argv 传递；通知进程不阻塞循环，10 秒未结束即被终止。同一信号 30 分钟内最多通知一次，全部信号每小时最多 6 次。`LINGGAN_READINESS_NOTIFY=off`（或 `0`/`false`/`disabled`）只关通知，JSON 日志照常输出。台账不可写时不通知，按 15 分钟节流打 `automation_readiness_ledger_unavailable`。
+- **台账**：迁移 `0249_automation_readiness_ledger` 新建两张只追加表。
+  - `linggan_automation_readiness_transition` 只记录状态变化（含 `unknown`）。多个评估者靠事务级咨询锁与 `(signal_key, signal_revision)` 唯一键串行，同一变化只写一次。
+  - `linggan_automation_readiness_notification` 记录每次通知尝试（`sent`/`failed`），只允许指向进入 `alert` 的变化，每个变化最多一条 `sent`。
+  - 同一迁移为扫描大表补两个索引：`linggan_ai_batch_item_control(failure_code, finished_at) WHERE failure_code IS NOT NULL` 和 `linggan_runtime_capture_package(accepted_at)`。
+- **告警**：
+  - 每次状态变化打一行 JSON 日志（`event=automation_readiness_transition`）。
+  - 通知按状态投递：某信号最新一次变化是进入 `alert`，且这次告警还没有 `sent` 记录，就算待投递。每轮评估都会重试待投递项，所以被限流挡住或发送失败的告警之后会补发；进程重启后已发出的不会重复。多个评估者靠 `pg_try_advisory_xact_lock` 互斥，拿不到锁的一方本轮跳过。
+  - 在 macOS 上用 `/usr/bin/osascript` 发送用户通知，文本只经 argv 传递。评估任务最多等 10 秒，超时即终止进程并记为 `failed`；这段等待在独立的评估任务里，不阻塞执行器。每次投递打一行 `event=automation_readiness_notification`。
+  - 限流：同一信号 30 分钟内最多尝试一次，全部信号每小时最多 6 次。
+  - `LINGGAN_READINESS_NOTIFY=off`（或 `0`/`false`/`disabled`）只关通知，不写投递记录，JSON 日志照常输出。
+  - 台账不可写时不通知，按 15 分钟节流打 `automation_readiness_ledger_unavailable`。
 - **读取**：`GET /api/local/automation/readiness`，与其他本机只读接口同一来源校验和 `no-store`。请求时现场评估，所以执行器停止时仍能看到 `ai_executor` 告警；另返回最近 50 条变化及台账可用性。该接口不写台账、不发通知。
 - **局限**：执行器本身停止时，没有进程替它发通知，只能从接口或日志看到。机会卡投影失败的日志改为每条失败都计数：每段连续失败的第一次立即打印，之后每 10 分钟带累计次数打印一次，恢复时打印恢复行。
 - **隔离证明**：`bash scripts/test-automation-readiness-postgres.sh`（一次性容器、卷和随机 127.0.0.1 端口，结束后删除）。

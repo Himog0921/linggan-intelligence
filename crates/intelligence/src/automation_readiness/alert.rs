@@ -1,7 +1,6 @@
-//! Local alert channel: one structured JSON log line per transition, and a macOS user
-//! notification for a transition into `alert`. The notification is rate-limited, spawned
-//! without awaiting the host loop, and a no-op off macOS or when disabled by environment.
-use super::ledger::Transition;
+//! Local alert channel policy: structured JSON log lines and the notification rate limit.
+//! Delivery itself (pending episodes, sending, recording) lives in `delivery`.
+use super::{delivery::Delivery, ledger::Transition};
 use std::collections::{HashMap, VecDeque};
 use std::time::Duration;
 use tokio::time::Instant;
@@ -12,10 +11,6 @@ pub const NOTIFY_ENV: &str = "LINGGAN_READINESS_NOTIFY";
 pub const NOTIFY_SIGNAL_COOLDOWN: Duration = Duration::from_secs(30 * 60);
 /// No more than this many notifications in any rolling hour across all signals.
 pub const NOTIFY_MAX_PER_HOUR: usize = 6;
-/// The helper is killed if it has not finished by then; the loop never waits for it.
-const NOTIFY_PROCESS_TIMEOUT: Duration = Duration::from_secs(10);
-const OSASCRIPT: &str = "/usr/bin/osascript";
-const TITLE: &str = "灵感情报：自动链路告警";
 
 pub(super) fn enabled_by(value: Option<&str>, macos: bool) -> bool {
     macos
@@ -27,15 +22,17 @@ pub(super) fn enabled_by(value: Option<&str>, macos: bool) -> bool {
         })
 }
 
+/// Whether this process may notify, and the in-process rate limit. What has been delivered
+/// is not kept here but in the ledger, so a restart neither loses nor repeats an alert.
 #[derive(Debug)]
-pub(super) struct Notifier {
+pub struct Notifier {
     enabled: bool,
     last_by_signal: HashMap<String, Instant>,
     recent: VecDeque<Instant>,
 }
 
 impl Notifier {
-    pub(super) fn new(enabled: bool) -> Self {
+    pub fn new(enabled: bool) -> Self {
         Self {
             enabled,
             last_by_signal: HashMap::new(),
@@ -43,16 +40,20 @@ impl Notifier {
         }
     }
 
-    pub(super) fn from_environment() -> Self {
+    pub fn from_environment() -> Self {
         let value = std::env::var(NOTIFY_ENV).ok();
         Self::new(enabled_by(value.as_deref(), cfg!(target_os = "macos")))
+    }
+
+    pub fn enabled(&self) -> bool {
+        self.enabled
     }
 
     pub(super) fn mode(&self) -> &'static str {
         if self.enabled { "macos" } else { "off" }
     }
 
-    /// Rate limit only; records the notification as sent when admitted.
+    /// Rate limit only; an admitted attempt counts against the limits whatever its outcome.
     pub(super) fn admit(&mut self, signal_key: &str, now: Instant) -> bool {
         if !self.enabled {
             return false;
@@ -78,57 +79,9 @@ impl Notifier {
         self.recent.push_back(now);
         true
     }
-
-    /// Returns whether a notification process was started.
-    pub(super) fn notify(&mut self, transition: &Transition) -> bool {
-        if !self.admit(&transition.signal_key, Instant::now()) {
-            return false;
-        }
-        let body = format!("{}：{}", transition.signal_key, transition.summary);
-        spawn_notification(TITLE, &body)
-    }
 }
 
-/// Arguments go through `argv`, never into AppleScript source, so no text can be injected.
-pub(super) fn notification_args<'a>(title: &'a str, body: &'a str) -> [&'a str; 8] {
-    [
-        "-e",
-        "on run argv",
-        "-e",
-        "display notification (item 2 of argv) with title (item 1 of argv)",
-        "-e",
-        "end run",
-        title,
-        body,
-    ]
-}
-
-fn spawn_notification(title: &str, body: &str) -> bool {
-    let spawned = tokio::process::Command::new(OSASCRIPT)
-        .args(notification_args(title, body))
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .kill_on_drop(true)
-        .spawn();
-    match spawned {
-        Ok(mut child) => {
-            tokio::spawn(async move {
-                let _ = tokio::time::timeout(NOTIFY_PROCESS_TIMEOUT, child.wait()).await;
-            });
-            true
-        }
-        Err(error) => {
-            eprintln!(
-                "{}",
-                serde_json::json!({"event": "automation_readiness_notify_failed", "error": error.kind().to_string()})
-            );
-            false
-        }
-    }
-}
-
-pub(super) fn transition_log(transition: &Transition, notified: bool) -> serde_json::Value {
+pub(super) fn transition_log(transition: &Transition) -> serde_json::Value {
     serde_json::json!({
         "event": "automation_readiness_transition",
         "signal": transition.signal_key,
@@ -139,12 +92,25 @@ pub(super) fn transition_log(transition: &Transition, notified: bool) -> serde_j
         "evidence": transition.evidence,
         "evaluator": transition.evaluator,
         "observedAt": transition.observed_at,
-        "notified": notified,
     })
 }
 
-pub(super) fn log_transition(transition: &Transition, notified: bool) {
-    eprintln!("{}", transition_log(transition, notified));
+pub(super) fn log_transition(transition: &Transition) {
+    eprintln!("{}", transition_log(transition));
+}
+
+pub(super) fn log_delivery(delivery: &Delivery) {
+    eprintln!(
+        "{}",
+        serde_json::json!({
+            "event": "automation_readiness_notification",
+            "signal": delivery.signal_key,
+            "transitionRef": delivery.transition_ref,
+            "outcome": delivery.outcome,
+            "failureReason": delivery.failure_reason,
+            "evaluator": delivery.evaluator,
+        })
+    );
 }
 
 /// Logs the first failure of a streak, then at most once per interval.

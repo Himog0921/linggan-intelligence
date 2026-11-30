@@ -55,7 +55,9 @@ pub async fn run(
     // on every return path. Its failure never fails the executor.
     let mut readiness = JoinSet::new();
     if !selected_collection_run::configured() {
-        readiness.spawn(crate::automation_readiness::run(db.clone(), drain.clone(), "ai_executor"));
+        // One dedicated connection: the executor's own pool is never borrowed.
+        let own = db.dedicated(1, Duration::from_secs(2));
+        readiness.spawn(crate::automation_readiness::run(own, drain.clone(), "ai_executor"));
     }
     let mut work = JoinSet::new();
     work.spawn(async move {

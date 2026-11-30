@@ -32,8 +32,15 @@ async fn read(State(state): State<LocalWebState>) -> Response {
             "read_model_not_connected",
         );
     };
-    Json(linggan_intelligence::automation_readiness::read_report(database, TRANSITION_LIMIT).await)
-        .into_response()
+    Json(
+        linggan_intelligence::automation_readiness::read_report(
+            database,
+            &linggan_intelligence::automation_readiness::EvaluationContext::from_environment(),
+            TRANSITION_LIMIT,
+        )
+        .await,
+    )
+    .into_response()
 }
 
 #[cfg(test)]

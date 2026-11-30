@@ -1,8 +1,9 @@
 use super::alert::{
-    LogThrottle, NOTIFY_MAX_PER_HOUR, NOTIFY_SIGNAL_COOLDOWN, Notifier, enabled_by,
-    notification_args, transition_log,
+    LogThrottle, NOTIFY_MAX_PER_HOUR, NOTIFY_SIGNAL_COOLDOWN, Notifier, enabled_by, transition_log,
 };
 use super::classify::{self, thresholds::*};
+use super::delivery::notification_args;
+use super::host::{UNKNOWN_DEBOUNCE_EVALUATIONS, UnknownDebounce};
 use super::{Signal, SignalState};
 use serde_json::json;
 use std::time::Duration;
@@ -79,6 +80,7 @@ fn opportunity_queue_age_drives_the_state() {
             queued,
             oldest_age_seconds: age,
             oldest_queued_at: None,
+            projection_enabled: true,
         })
         .state
     };
@@ -93,6 +95,37 @@ fn opportunity_queue_age_drives_the_state() {
     );
     assert_eq!(at(207, Some(12 * 3600)), SignalState::Alert);
     assert_eq!(at(1, None), SignalState::Unknown);
+}
+
+#[test]
+fn a_disabled_projection_is_a_warning_never_an_alert() {
+    let signal = classify::opportunity_queue(&classify::OpportunityQueue {
+        queued: 207,
+        oldest_age_seconds: Some(12 * 3600),
+        oldest_queued_at: None,
+        projection_enabled: false,
+    });
+    assert_eq!(signal.state, SignalState::Warn);
+    assert_eq!(signal.evidence["projection"], "not_enabled");
+    assert_eq!(signal.evidence["queued"], 207);
+}
+
+#[test]
+fn a_single_unknown_reading_is_held_back() {
+    let unknown = || Signal::unknown("media_processing", "media", "pool_timeout");
+    let ok = || classify::media(&classify::Media::default());
+    let mut debounce = UnknownDebounce::default();
+    assert_eq!(debounce.filter(vec![ok()]).len(), 1);
+    for _ in 1..UNKNOWN_DEBOUNCE_EVALUATIONS {
+        assert!(debounce.filter(vec![unknown()]).is_empty());
+    }
+    assert_eq!(
+        debounce.filter(vec![unknown()])[0].state,
+        SignalState::Unknown
+    );
+    // A known reading resets the count.
+    assert_eq!(debounce.filter(vec![ok()]).len(), 1);
+    assert!(debounce.filter(vec![unknown()]).is_empty());
 }
 
 fn live_executor() -> classify::Executor {
@@ -282,19 +315,19 @@ fn transition_log_is_one_structured_line() {
         evaluator: "ai_executor".into(),
         observed_at: "2026-11-30T00:00:00+00:00".into(),
     };
-    let line = transition_log(&transition, true).to_string();
+    let line = transition_log(&transition).to_string();
     assert!(!line.contains('\n'));
     let value: serde_json::Value = serde_json::from_str(&line).unwrap();
     assert_eq!(
         (
             value["event"].as_str(),
             value["to"].as_str(),
-            value["notified"].as_bool()
+            value["signal"].as_str()
         ),
         (
             Some("automation_readiness_transition"),
             Some("alert"),
-            Some(true)
+            Some("ai_executor")
         )
     );
 }
