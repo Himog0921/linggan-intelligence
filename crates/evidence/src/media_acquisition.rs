@@ -122,10 +122,21 @@ pub async fn ensure_discovery_cover_media_work_scoped(
     if !media_acquisition_schema_is_ready(database).await? {
         return Err(MediaAcquisitionError::SchemaUnavailable);
     }
+    // 先取**全库**每篇作品最新的那次发现，再看它是否属于所选领域。顺序反过来（先按领域筛、
+    // 再取最新）会在领域内挑出一条旧发现：全库更新的封面地址已经在别的领域出现过，这里却把
+    // 旧地址当作新的 source_generation 投影出去。
     let mut query = sqlx::QueryBuilder::<Postgres>::new(
         "WITH latest AS (SELECT DISTINCT ON (content_public_ref) finding.* \
            FROM linggan_material_discovery_finding finding \
-           WHERE finding.cover_source_state='KNOWN' AND finding.cover_source_url IS NOT NULL",
+           WHERE finding.cover_source_state='KNOWN' AND finding.cover_source_url IS NOT NULL \
+           ORDER BY content_public_ref,observed_at::timestamptz DESC,created_at DESC) \
+         SELECT finding.material_ref,finding.content_public_ref,finding.package_ref, \
+                finding.record_ordinal,finding.observed_at,finding.cover_source_url, \
+                content.platform,content.content_external_id \
+         FROM latest finding \
+         JOIN linggan_material_content content ON content.public_ref=finding.content_public_ref \
+         LEFT JOIN linggan_discovery_cover_media_link link USING(material_ref) \
+         WHERE link.material_ref IS NULL",
     );
     if let Some(domain) = domain_ref {
         // A work can occur in multiple domains. Use the discovery package's producing order.
@@ -136,15 +147,7 @@ pub async fn ensure_discovery_cover_media_work_scoped(
             WHERE p.package_ref=finding.package_ref AND u.role='primary' AND u.domain_ref=");
         query.push_bind(domain).push(")");
     }
-    query.push(" ORDER BY content_public_ref,observed_at::timestamptz DESC,created_at DESC) \
-         SELECT finding.material_ref,finding.content_public_ref,finding.package_ref, \
-                finding.record_ordinal,finding.observed_at,finding.cover_source_url, \
-                content.platform,content.content_external_id \
-         FROM latest finding \
-         JOIN linggan_material_content content ON content.public_ref=finding.content_public_ref \
-         LEFT JOIN linggan_discovery_cover_media_link link USING(material_ref) \
-         WHERE link.material_ref IS NULL \
-         ORDER BY finding.created_at LIMIT 500");
+    query.push(" ORDER BY finding.created_at LIMIT 500");
     let rows = query.build().fetch_all(database.pool())
     .await?;
     let mut projected = 0;

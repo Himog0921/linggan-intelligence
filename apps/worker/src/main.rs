@@ -84,7 +84,7 @@ async fn main() -> ExitCode {
                         if record_scheduler_started(connection,uuid::Uuid::new_v4()).await.is_err() {
                             eprintln!("linggan worker: scheduler_identity_unavailable");
                         }
-                        maintenance=Some(tokio::spawn(maintenance::run(connection.clone(),stop.subscribe(),domain_ref)));
+                        maintenance=Some(tokio::spawn(maintenance::run(connection.clone(),stop.subscribe())));
                     }
                 }
                 if !readiness.is_ready() {

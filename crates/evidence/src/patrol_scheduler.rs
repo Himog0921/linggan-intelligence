@@ -312,7 +312,8 @@ async fn queue_one_due_rule(
         .await?;
         if !member {
             transaction.rollback().await?;
-            return Ok(("deferred", "not_due", target_ref, None));
+            // 原因只进日志与跳过清单（账本只记条数）：说清是「不归本领域」而不是「没到期」。
+            return Ok(("deferred", "outside_patrol_domain", target_ref, None));
         }
     }
     let Some((target_ref, rule_revision_ref, interval_seconds)) = due else {

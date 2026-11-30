@@ -765,6 +765,115 @@ async fn scoped_progressive_archive_locks_target_before_domain_membership() {
     );
 }
 
+/// 领域范围的逐步建档先在**全部领域**里认出每个目标当前那份根工单，再按领域筛。
+///
+/// 目标的旧根冻结在所选领域、更新的根冻结在另一个领域时，所选领域的巡检不能退回去推进
+/// 那份已被取代的旧根（`canonical_progressive_root_in_transaction` 不分领域，只认最新那份）。
+#[tokio::test]
+#[ignore = "requires a disposable PostgreSQL 16 proof database"]
+async fn scoped_progressive_archive_never_advances_a_superseded_root() {
+    let database = proof_database("dossier_progressive_scoped_superseded_root").await;
+    ready_installation(&database, "dossier-scoped-superseded-root").await;
+    let target_ref = seed_creator_target(&database, "creator-progressive-superseded-root").await;
+    grant_deep_archive(&database, "建立创作者档案", 200).await;
+    request_progressive_archive_and_lease(&database, target_ref, "建立创作者档案", "person", 30)
+        .await
+        .expect("the first progressive root is frozen in the primary Domain");
+    let primary: Uuid = sqlx::query_scalar(
+        "SELECT domain_ref FROM observation_domain_target WHERE target_ref=$1 AND role='primary'",
+    )
+    .bind(target_ref)
+    .fetch_one(database.pool())
+    .await
+    .unwrap();
+    let old_root: Uuid = sqlx::query_scalar(
+        "SELECT work_order_ref FROM collection_work_order \
+         WHERE target_ref=$1 AND lane='deep_archive' \
+           AND stop_conditions #>> '{progressiveArchive,rootWorkOrderRef}'=work_order_ref::text",
+    )
+    .bind(target_ref)
+    .fetch_one(database.pool())
+    .await
+    .unwrap();
+
+    // 另一个领域把同一目标作参考，并在其名下冻结了一份更新的根。
+    let other_domain = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO observation_domain(domain_ref,name,status) VALUES($1,'Newer root','active')",
+    )
+    .bind(other_domain)
+    .execute(database.pool())
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO observation_domain_target(domain_ref,target_ref,role) VALUES($1,$2,'reference')",
+    )
+    .bind(other_domain)
+    .bind(target_ref)
+    .execute(database.pool())
+    .await
+    .unwrap();
+    let (new_request, new_decision, new_root) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    sqlx::query(
+        "INSERT INTO collection_acquisition_request \
+         SELECT (jsonb_populate_record(NULL::collection_acquisition_request, to_jsonb(request) \
+                 || jsonb_build_object('request_ref',$2::uuid,'domain_ref',$3::uuid, \
+                                       'observation_role','reference'))).* \
+         FROM collection_acquisition_request request \
+         JOIN collection_admission_decision decision USING(request_ref) \
+         JOIN collection_work_order work_order USING(decision_ref) \
+         WHERE work_order.work_order_ref=$1",
+    )
+    .bind(old_root)
+    .bind(new_request)
+    .bind(other_domain)
+    .execute(database.pool())
+    .await
+    .expect("the newer request is frozen in the other Domain");
+    sqlx::query(
+        "INSERT INTO collection_admission_decision \
+         SELECT (jsonb_populate_record(NULL::collection_admission_decision, to_jsonb(decision) \
+                 || jsonb_build_object('decision_ref',$2::uuid,'request_ref',$3::uuid))).* \
+         FROM collection_admission_decision decision \
+         JOIN collection_work_order work_order USING(decision_ref) \
+         WHERE work_order.work_order_ref=$1",
+    )
+    .bind(old_root)
+    .bind(new_decision)
+    .bind(new_request)
+    .execute(database.pool())
+    .await
+    .expect("the newer admission is seeded");
+    sqlx::query(
+        "INSERT INTO collection_work_order \
+         SELECT (jsonb_populate_record(NULL::collection_work_order, to_jsonb(work_order) \
+                 || jsonb_build_object('work_order_ref',$2::uuid,'decision_ref',$3::uuid, \
+                      'dedupe_key',NULL,'queue_state','completed', \
+                      'created_at',work_order.created_at+interval '1 minute', \
+                      'stop_conditions',jsonb_set(work_order.stop_conditions, \
+                          '{progressiveArchive,rootWorkOrderRef}',to_jsonb($2::uuid::text))))).* \
+         FROM collection_work_order work_order WHERE work_order.work_order_ref=$1",
+    )
+    .bind(old_root)
+    .bind(new_root)
+    .bind(new_decision)
+    .execute(database.pool())
+    .await
+    .expect("the newer root supersedes the old one");
+
+    let scoped = linggan_evidence::run_progressive_archives_scoped(&database, Some(primary))
+        .await
+        .expect("the scoped tick reads its roots");
+    assert!(
+        !scoped.queued.contains(&target_ref)
+            && !scoped
+                .skipped
+                .iter()
+                .any(|(skipped, _)| *skipped == target_ref),
+        "the superseded primary-Domain root is never advanced: {scoped:?}"
+    );
+}
+
 #[tokio::test]
 #[ignore = "requires a disposable PostgreSQL 16 proof database"]
 async fn progressive_archive_requires_200_and_freezes_the_root_directory_contract() {

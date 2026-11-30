@@ -1931,14 +1931,6 @@ async fn released_orphaned_work_order_is_recovered_without_rewriting_old_lease_h
     .execute(database.pool())
     .await
     .expect("simulate the pre-recovery release defect");
-    let recovered = linggan_evidence::reconcile_collection_work_orders_scoped(
-        &database,
-        Some(Uuid::new_v4()),
-    )
-    .await
-    .expect("an unrelated patrol domain can reconcile its own orders");
-    assert_eq!(recovered, 0, "the excluded order remains leased");
-
     assert_eq!(
         recover_released_orphaned_work_orders(&database)
             .await
@@ -1954,6 +1946,193 @@ async fn released_orphaned_work_order_is_recovered_without_rewriting_old_lease_h
     assert_eq!(state, "queued");
     assert_task_state(&database, historical_task_id, "in_progress").await;
     assert!(!lease_is_live(&database, lease.lease_ref).await);
+}
+
+/// 队列安全清理不随巡检进程的领域收窄（`LINGGAN_PATROL_DOMAIN_REF`）。
+///
+/// 工位领取排队工单时不看批次的 `control_intent`：若维护只清所选领域，另一个领域里被人停下的
+/// 批次还留着 `queued` 工单，工位照样领走去采。这里两个**真实**领域各放一份停掉的批次、
+/// 一份过期租约、一份孤儿工单，维护一轮必须全部收拾干净。
+#[tokio::test]
+#[ignore = "requires an isolated PostgreSQL proof database"]
+async fn maintenance_reconciles_every_domain_regardless_of_the_patrol_domain() {
+    let database = proof_database_for("collection_reconcile_every_domain").await;
+    let second =
+        linggan_evidence::observation_domain::create_observation_domain(&database, "Second")
+            .await
+            .unwrap()
+            .domain_ref;
+    let fixture = seed_creator_work_order(&database).await;
+    sqlx::query(
+        "INSERT INTO observation_domain_target(domain_ref,target_ref,role) \
+         SELECT $1,target_ref,'reference' FROM collection_work_order WHERE work_order_ref=$2",
+    )
+    .bind(second)
+    .bind(fixture.work_order_ref)
+    .execute(database.pool())
+    .await
+    .expect("the fixture target is also observed by the second Domain");
+
+    // 所选领域：一份孤儿工单（租约已释放、工单仍停在 leased）。
+    let orphan_lease = issue_work_order_lease(&database, fixture.work_order_ref, 60)
+        .await
+        .expect("fixture work is leased once");
+    sqlx::query(
+        "UPDATE collection_work_order_lease \
+         SET released_at=scope_001_now(),release_reason='station_unavailable' WHERE lease_ref=$1",
+    )
+    .bind(orphan_lease.lease_ref)
+    .execute(database.pool())
+    .await
+    .expect("simulate the pre-recovery release defect");
+
+    // 另一个领域：一份已过期、尚未回收的租约。
+    let (lapsed, _) = seed_queued_work_order_in_domain(&database, &fixture, second).await;
+    sqlx::query(
+        "UPDATE collection_work_order SET queue_state='leased',station_ref=$2,installation_ref=$3 \
+         WHERE work_order_ref=$1",
+    )
+    .bind(lapsed)
+    .bind(fixture.station_ref)
+    .bind(fixture.installation_ref)
+    .execute(database.pool())
+    .await
+    .expect("the second-Domain order is leased");
+    sqlx::query(
+        "INSERT INTO collection_work_order_lease \
+             (lease_ref,work_order_ref,station_ref,capture_identity,issued_at,expires_at) \
+         VALUES ($1,$2,$3,'{}'::jsonb,scope_001_now()-interval '2 seconds', \
+                 scope_001_now()-interval '1 second')",
+    )
+    .bind(Uuid::new_v4())
+    .bind(lapsed)
+    .bind(fixture.station_ref)
+    .execute(database.pool())
+    .await
+    .expect("the second-Domain lease has lapsed");
+
+    // 两个领域各有一份被停下、名下工单仍在排队的批次。
+    let (selected_stopped, selected_request) =
+        seed_queued_work_order_in_domain(&database, &fixture, default_domain_ref()).await;
+    stop_run_over_queued_order(
+        &database,
+        default_domain_ref(),
+        selected_request,
+        selected_stopped,
+    )
+    .await;
+    let (other_stopped, other_request) =
+        seed_queued_work_order_in_domain(&database, &fixture, second).await;
+    stop_run_over_queued_order(&database, second, other_request, other_stopped).await;
+
+    let reconciled = linggan_evidence::reconcile_collection_work_orders(&database)
+        .await
+        .expect("maintenance reconciles the shared queue");
+    assert_eq!(
+        reconciled, 4,
+        "expired + orphan + two stopped queued orders"
+    );
+    assert_eq!(
+        queue_state(&database, fixture.work_order_ref).await,
+        "queued"
+    );
+    assert_eq!(queue_state(&database, lapsed).await, "queued");
+    assert_eq!(queue_state(&database, selected_stopped).await, "cancelled");
+    assert_eq!(
+        queue_state(&database, other_stopped).await,
+        "cancelled",
+        "a stopped run outside the patrol Domain never leaves claimable work behind"
+    );
+    let lapsed_reason: Option<String> = sqlx::query_scalar(
+        "SELECT release_reason FROM collection_work_order_lease WHERE work_order_ref=$1",
+    )
+    .bind(lapsed)
+    .fetch_one(database.pool())
+    .await
+    .unwrap();
+    assert_eq!(lapsed_reason.as_deref(), Some("expired"));
+}
+
+/// 历史封面在领域范围里先认**全库**最新的那次发现，再看它属不属于所选领域。
+///
+/// 同一篇作品，旧发现来自所选领域的工单、新发现来自另一个领域：所选领域的巡检不能把旧封面
+/// 地址当成新一代来源投影出去；新发现由它自己的领域投影。
+#[tokio::test]
+#[ignore = "requires an isolated PostgreSQL proof database"]
+async fn scoped_cover_projection_uses_the_global_latest_discovery() {
+    let database = proof_database_for("collection_scoped_cover_latest").await;
+    let second =
+        linggan_evidence::observation_domain::create_observation_domain(&database, "Second")
+            .await
+            .unwrap()
+            .domain_ref;
+    let fixture = seed_creator_work_order(&database).await;
+    let (second_order, _) = seed_queued_work_order_in_domain(&database, &fixture, second).await;
+    // 0021 之前接纳的发现没有封面控制记录：接纳时把那张表藏起来，接纳路径就不做投影，
+    // 留下的正是这一步要补的历史发现。
+    sqlx::query(
+        "ALTER TABLE linggan_discovery_cover_media_link \
+         RENAME TO linggan_discovery_cover_media_link_pre_0021",
+    )
+    .execute(database.pool())
+    .await
+    .expect("the cover projection table is hidden during historical acceptance");
+    let older = submit_cover_discovery(
+        &database,
+        "cover-scope-work",
+        "2026-08-30T00:00:00Z",
+        "https://sns-img.xhscdn.com/cover-old",
+    )
+    .await;
+    let newer = submit_cover_discovery(
+        &database,
+        "cover-scope-work",
+        "2026-08-31T00:00:00Z",
+        "https://sns-img.xhscdn.com/cover-new",
+    )
+    .await;
+    sqlx::query(
+        "ALTER TABLE linggan_discovery_cover_media_link_pre_0021 \
+         RENAME TO linggan_discovery_cover_media_link",
+    )
+    .execute(database.pool())
+    .await
+    .expect("0021 is installed after the historical acceptance");
+    attribute_task_to_work_order(
+        &database,
+        older,
+        fixture.work_order_ref,
+        fixture.station_ref,
+    )
+    .await;
+    attribute_task_to_work_order(&database, newer, second_order, fixture.station_ref).await;
+
+    assert_eq!(
+        linggan_evidence::ensure_discovery_cover_media_work_scoped(
+            &database,
+            Some(default_domain_ref())
+        )
+        .await
+        .unwrap(),
+        0,
+        "the selected Domain only owns the superseded discovery"
+    );
+    assert_eq!(
+        linggan_evidence::ensure_discovery_cover_media_work_scoped(&database, Some(second))
+            .await
+            .unwrap(),
+        1
+    );
+    let projected: String = sqlx::query_scalar(
+        "SELECT observation.observed_external_uri FROM linggan_media_observation observation \
+         JOIN linggan_material_media_origin origin USING(observation_ref) \
+         WHERE origin.slot_key='xhs:cover-scope-work:cover:1' \
+         ORDER BY origin.source_generation DESC LIMIT 1",
+    )
+    .fetch_one(database.pool())
+    .await
+    .unwrap();
+    assert_eq!(projected, "https://sns-img.xhscdn.com/cover-new");
 }
 
 #[tokio::test]
@@ -4242,6 +4421,17 @@ async fn duplicate_detail_failure_reports_count_once_and_keep_one_current_row() 
 
 /// 在同一个目标、同一台工位上再排一张工单——授权是有效的，排在毒工单后面。
 async fn seed_second_queued_work_order(database: &Database, fixture: &Fixture) -> Uuid {
+    seed_queued_work_order_in_domain(database, fixture, default_domain_ref())
+        .await
+        .0
+}
+
+/// 在夹具目标上再排一张工单，冻结在给定领域名下；返回 `(工单, 请求)`。
+async fn seed_queued_work_order_in_domain(
+    database: &Database,
+    fixture: &Fixture,
+    domain_ref: Uuid,
+) -> (Uuid, Uuid) {
     let authorization_ref = Uuid::new_v4();
     let request_ref = Uuid::new_v4();
     let decision_ref = Uuid::new_v4();
@@ -4265,7 +4455,7 @@ async fn seed_second_queued_work_order(database: &Database, fixture: &Fixture) -
     )
     .bind(request_ref)
     .bind(target_ref)
-    .bind(default_domain_ref())
+    .bind(domain_ref)
     .execute(database.pool())
     .await
     .expect("the later request is seeded");
@@ -4291,8 +4481,48 @@ async fn seed_second_queued_work_order(database: &Database, fixture: &Fixture) -
     .execute(database.pool())
     .await
     .expect("the runnable order waits behind the poisoned one");
-    record_primary_work_order_usage(database, work_order_ref, request_ref).await;
-    work_order_ref
+    record_work_order_usage_in_domain(database, work_order_ref, request_ref, domain_ref).await;
+    (work_order_ref, request_ref)
+}
+
+/// 一次已被人停下的采集批次，名下挂着一张仍在排队的工单。
+async fn stop_run_over_queued_order(
+    database: &Database,
+    domain_ref: Uuid,
+    request_ref: Uuid,
+    work_order_ref: Uuid,
+) {
+    let run_ref = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO collection_run \
+             (run_ref,idempotency_key,request_hash,domain_ref,source_kind,name,work_limit, \
+              comment_mode,control_intent) \
+         VALUES ($1,$2,repeat('a',64),$3,'archive','已停止的批次',10,'sample_30','stopped')",
+    )
+    .bind(run_ref)
+    .bind(Uuid::new_v4())
+    .bind(domain_ref)
+    .execute(database.pool())
+    .await
+    .expect("the stopped run is seeded");
+    sqlx::query(
+        "INSERT INTO collection_run_order (run_ref,request_ref,work_order_ref,stage) \
+         VALUES ($1,$2,$3,'discovery')",
+    )
+    .bind(run_ref)
+    .bind(request_ref)
+    .bind(work_order_ref)
+    .execute(database.pool())
+    .await
+    .expect("the queued order belongs to the stopped run");
+}
+
+async fn queue_state(database: &Database, work_order_ref: Uuid) -> String {
+    sqlx::query_scalar("SELECT queue_state FROM collection_work_order WHERE work_order_ref=$1")
+        .bind(work_order_ref)
+        .fetch_one(database.pool())
+        .await
+        .expect("the work order is readable")
 }
 
 /// 接纳一篇作品的发现地址，并回答它稳定的材料身份。
@@ -4556,6 +4786,16 @@ async fn record_primary_work_order_usage(
     work_order_ref: Uuid,
     request_ref: Uuid,
 ) {
+    record_work_order_usage_in_domain(database, work_order_ref, request_ref, default_domain_ref())
+        .await;
+}
+
+async fn record_work_order_usage_in_domain(
+    database: &Database,
+    work_order_ref: Uuid,
+    request_ref: Uuid,
+    domain_ref: Uuid,
+) {
     sqlx::query(
         "INSERT INTO collection_work_order_domain_usage \
          (work_order_ref,request_ref,domain_ref,role,basis_kind) \
@@ -4563,7 +4803,7 @@ async fn record_primary_work_order_usage(
     )
     .bind(work_order_ref)
     .bind(request_ref)
-    .bind(default_domain_ref())
+    .bind(domain_ref)
     .execute(database.pool())
     .await
     .expect("the fixture Work Order freezes its admitted Domain usage");
@@ -5050,6 +5290,116 @@ async fn submit_profile_discovery(
         submit_producer_package(database, &submission).await,
         Ok(RuntimeSubmissionOutcome::Acknowledged { .. })
     ));
+}
+
+/// 一次带封面地址的主页发现，返回它的任务号。
+async fn submit_cover_discovery(
+    database: &Database,
+    content_external_id: &str,
+    observed_at: &str,
+    cover_url: &str,
+) -> Uuid {
+    let task = parse_producer_task_spec(
+        &serde_json::json!({
+            "contractVersion":"linggan.producer.task-spec.v2",
+            "taskId":Uuid::new_v4(),
+            "source":"manual",
+            "platform":"xhs",
+            "pageType":"profile",
+            "target":{"authorExternalId":"creator-fixture"},
+            "capabilitiesRequested":["profile_discovery"],
+            "maximumQuota":1,
+            "commentLimit":"not_requested",
+            "acquireMedia":"not_requested",
+            "riskPolicy":"local_trusted_user_initiated",
+            "stopConditions":["surface_ended","maximum_quota"]
+        })
+        .to_string(),
+    )
+    .expect("profile discovery task is valid");
+    assert!(matches!(
+        create_producer_task(database, &task).await,
+        Ok(RuntimeTaskOutcome::Created { .. })
+    ));
+    let producer_instance_id = Uuid::new_v4();
+    let attempt = attempt(task.task_id(), producer_instance_id);
+    assert!(matches!(
+        start_producer_attempt(database, &attempt).await,
+        Ok(RuntimeAttemptOutcome::Started { .. })
+    ));
+    let submission = parse_producer_submission(
+        &serde_json::json!({
+            "contractVersion":"linggan.producer.capture-package.v1",
+            "producerInstanceId":producer_instance_id,
+            "taskId":task.task_id(),
+            "attemptId":attempt.attempt_id(),
+            "submissionId":Uuid::new_v4(),
+            "capturePackage":{
+                "contractVersion":"linggan.producer.capture-package.v1",
+                "packageRef":Uuid::new_v4(),
+                "packageKind":"profile_discovery",
+                "platform":"xhs",
+                "observedAt":observed_at,
+                "capturedAt":observed_at,
+                "coverage":{
+                    "target":{"basis":"known_set","authorExternalId":"creator-fixture"},
+                    "layers":[{
+                        "capability":"profile_discovery","observed":1,"attempted":1,
+                        "acquired":1,"verified":0,"failed":0,"notAttempted":0,
+                        "unknown":0,"stoppedReason":"surface_ended"
+                    }]
+                },
+                "records":[{
+                    "kind":"profile_discovery_card",
+                    "resultPosition":1,
+                    "sourceObject":{
+                        "platform":"xhs","type":"content","externalId":content_external_id
+                    },
+                    "payload":{"title":"cover fixture","cover":cover_url}
+                }]
+            }
+        })
+        .to_string(),
+    )
+    .expect("cover discovery submission is valid");
+    assert!(matches!(
+        submit_producer_package(database, &submission).await,
+        Ok(RuntimeSubmissionOutcome::Acknowledged { .. })
+    ));
+    task.task_id()
+}
+
+/// 把一个已交付的任务记在某张工单的（已结束的）租约名下：发现包由此归属那张工单的领域。
+async fn attribute_task_to_work_order(
+    database: &Database,
+    task_id: Uuid,
+    work_order_ref: Uuid,
+    station_ref: Uuid,
+) {
+    let lease_ref = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO collection_work_order_lease \
+             (lease_ref,work_order_ref,station_ref,capture_identity,issued_at,expires_at, \
+              released_at,release_reason) \
+         VALUES ($1,$2,$3,'{}'::jsonb,scope_001_now()-interval '2 minutes', \
+                 scope_001_now()+interval '1 hour',scope_001_now(),'completed')",
+    )
+    .bind(lease_ref)
+    .bind(work_order_ref)
+    .bind(station_ref)
+    .execute(database.pool())
+    .await
+    .expect("the producing lease is recorded");
+    sqlx::query(
+        "INSERT INTO collection_work_order_lease_task \
+             (lease_ref,task_id,sequence_no,execution_state,claimed_at,completed_at) \
+         VALUES ($1,$2,1,'completed',scope_001_now(),scope_001_now())",
+    )
+    .bind(lease_ref)
+    .bind(task_id)
+    .execute(database.pool())
+    .await
+    .expect("the delivered task belongs to that lease");
 }
 
 fn same_dispatch(
