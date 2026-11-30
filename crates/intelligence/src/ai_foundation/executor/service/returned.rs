@@ -1,6 +1,6 @@
-//! L1 and topic responses are saved independently of their slower material qualification.
+//! Research responses are saved independently of their slower material qualification.
 //! Only the original attempt writes a response. Recovery never constructs a Pi request.
-use super::{content_understanding, topic_research};
+use super::{content_understanding, operating_direction, topic_research};
 use crate::{
     ai_foundation::{
         TaskKey,
@@ -135,6 +135,12 @@ pub(super) async fn publish(
                 saved.terminal_unknown,
             )
             .await
+        }
+        TaskKey::DirectionListDraft | TaskKey::DirectionProposal => {
+            let invocation =
+                serde_json::from_value(saved.publication).map_err(|_| ExecutorError::Invalid)?;
+            operating_direction::settle(db, item, invocation, Some(&response), saved.terminal_unknown)
+                .await
         }
         task if task.topic_stage().is_some() => {
             let publication =

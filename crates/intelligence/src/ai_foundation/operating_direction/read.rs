@@ -11,7 +11,7 @@ pub async fn latest(db: &Database, domain_ref: Uuid) -> Result<Value, Foundation
              'reason',coalesce(c.failure_code,c.wait_reason),'candidates',coalesce(r.candidates,'[]'::jsonb),
              'invocationRef',r.invocation_ref,'createdAt',r.created_at)
          FROM linggan_operating_direction_run r JOIN linggan_ai_batch b USING(batch_ref)
-         JOIN linggan_ai_batch_item i USING(batch_ref) JOIN linggan_ai_batch_item_control c USING(item_ref)
+         JOIN linggan_ai_batch_item i USING(batch_ref) JOIN linggan_ai_research_item_outcome c USING(item_ref)
          WHERE r.domain_ref=$1 ORDER BY r.created_at DESC,r.run_ref DESC LIMIT 20")
         .bind(domain_ref).fetch_all(&mut *tx).await?;
     let ids = rows
