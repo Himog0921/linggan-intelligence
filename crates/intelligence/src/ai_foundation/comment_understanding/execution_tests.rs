@@ -2153,42 +2153,16 @@ async fn scheduled_submission_waits_for_core_respects_pause_and_starts_once() {
     assert_eq!(queued, 1);
 }
 
-/// The 2026-11-30 deadlock: a catalog past the full-catalog limit skipped every research unit
-/// and every consolidation, and scheduled comments whose unit was skipped were never selected
-/// again. Consolidation now runs in bounded windows, and those comments wait and return.
+/// The 2026-11-30 deadlock: a catalog past the full-catalog limit skipped every research unit,
+/// and scheduled comments whose unit was skipped were never selected again. They now wait in
+/// their selection and are researched once the catalog is back under the limit.
 #[tokio::test]
 #[ignore = "owned isolated PostgreSQL and loopback provider only"]
-async fn an_oversized_catalog_consolidates_in_windows_and_skipped_targets_return() {
-    use super::{
-        StartConsolidation, automation,
-        catalog::CATALOG_FULL_MAX,
-        consolidation_window::{WINDOW_MAX_CANDIDATES, WINDOW_MAX_PROBLEMS},
-        start_consolidation,
-    };
-    use crate::ai_foundation::control_store::{Actor, ChangeControl, change_control};
-    let env = environment("cu_catalog_deadlock", "consolidation").await;
+async fn targets_skipped_for_an_oversized_catalog_wait_and_return() {
+    use super::{automation, catalog::CATALOG_FULL_MAX};
+    let env = environment("cu_catalog_deadlock", "normal").await;
     let db = &env.db;
     let domain = support::D;
-    // Consolidation starts by hand below, as an operator would; hold the automatic path.
-    let consolidation = ControlScope::Task(TaskKey::CommentProblemConsolidation);
-    let revision = sqlx::query_scalar("SELECT revision FROM linggan_ai_control WHERE scope_key=$1")
-        .bind(consolidation.key())
-        .fetch_one(db.pool())
-        .await
-        .unwrap();
-    change_control(
-        db,
-        &ChangeControl {
-            command_ref: Uuid::new_v4(),
-            scope: consolidation.clone(),
-            expected_revision: revision,
-            enabled: false,
-            reason: "Start the windowed consolidation by hand".into(),
-        },
-        Actor::Human,
-    )
-    .await
-    .unwrap();
     let l1: Uuid = sqlx::query_scalar(
         "SELECT config_ref FROM linggan_model_config ORDER BY created_at LIMIT 1",
     )
@@ -2203,7 +2177,7 @@ async fn an_oversized_catalog_consolidates_in_windows_and_skipped_targets_return
     env.settle(first).await;
     assert_eq!(env.problems().await.len(), 1);
 
-    let mut setting = automation::Change {
+    let setting = automation::Change {
         domain_ref: domain,
         command_ref: Uuid::new_v4(),
         expected_revision: 0,
@@ -2230,7 +2204,7 @@ async fn an_oversized_catalog_consolidates_in_windows_and_skipped_targets_return
         serde_json::from_value(status["selections"][0]["batchRefs"][0].clone()).unwrap();
 
     // Other units grow the catalog past the limit before this unit runs: "合成目录N" and a
-    // later "合成目录N副本" for each N, so every duplicate pair crosses the catalog's spans.
+    // duplicate "合成目录N副本" for each N.
     let fillers = (CATALOG_FULL_MAX / 2 + 10) as i32;
     sqlx::query(
         "INSERT INTO linggan_comment_problem_definition(definition_ref,problem_ref,domain_ref,label,actor,goal,barrier,context,
@@ -2304,97 +2278,25 @@ async fn an_oversized_catalog_consolidates_in_windows_and_skipped_targets_return
     .unwrap();
     assert_eq!(kept, 2, "the skipped attempt stays on record");
 
-    // Hold scheduled submission so the consolidation runs on its own.
-    setting.command_ref = Uuid::new_v4();
-    setting.expected_revision = 1;
-    setting.auto_submit = Some(false);
-    automation::change(db, &setting).await.unwrap();
-    setup::enable(db, consolidation).await;
-    let task_revision: i64 = sqlx::query_scalar(
-        "SELECT revision FROM linggan_ai_task_setting WHERE task_key='comment_problem_consolidation'",
+    // Bring the catalog back under the limit by merging each duplicate into its original.
+    // This fixture stands in for consolidation, which does not run past the limit either.
+    let merged = sqlx::query(
+        "INSERT INTO linggan_comment_problem_redirect(redirect_ref,from_problem_ref,to_problem_ref,decision_invocation_ref)
+         SELECT gen_random_uuid(),copy.problem_ref,original.problem_ref,copy.origin_invocation_ref
+         FROM linggan_comment_problem_definition copy
+         JOIN linggan_comment_problem_definition original
+           ON original.domain_ref=copy.domain_ref AND copy.label=original.label||'副本'
+         WHERE copy.domain_ref=$1",
     )
-    .fetch_one(db.pool())
+    .bind(domain)
+    .execute(db.pool())
     .await
     .unwrap();
-    let receipt = start_consolidation(
-        db,
-        &StartConsolidation {
-            command_ref: Uuid::new_v4(),
-            domain_ref: domain,
-            expected_task_revision: task_revision,
-        },
-    )
-    .await
-    .unwrap();
-    let batch: Uuid = serde_json::from_value(receipt["batchRef"].clone()).unwrap();
-    // 321 candidates make five spans of at most 75; each pair of spans is one window.
-    let windows: Vec<(String, Value)> = sqlx::query_as(
-        "SELECT item_key,input_ref FROM linggan_ai_batch_item WHERE batch_ref=$1 ORDER BY position",
-    )
-    .bind(batch)
-    .fetch_all(db.pool())
-    .await
-    .unwrap();
-    assert_eq!(windows.len(), 10);
-    assert!(windows.iter().all(|(_, input)| input["window"].is_array()));
-    let earlier = env.unit_requests().len();
-    env.settle(batch).await;
-    let outcomes: Vec<(String, Option<String>)> = sqlx::query_as(
-        "SELECT c.state,c.failure_code FROM linggan_ai_batch_item i
-         JOIN linggan_ai_batch_item_control c USING(item_ref) WHERE i.batch_ref=$1",
-    )
-    .bind(batch)
-    .fetch_all(db.pool())
-    .await
-    .unwrap();
-    // A window whose Problems were all merged by earlier windows has nothing left to ask.
-    assert!(
-        outcomes.iter().all(|outcome| outcome.0 == "succeeded"
-            || *outcome == ("skipped".into(), Some("comment_consolidation_no_pairs".into()))),
-        "{outcomes:?}"
-    );
-    let succeeded = outcomes.iter().filter(|o| o.0 == "succeeded").count();
-    let requests: Vec<Value> = env.unit_requests().into_iter().skip(earlier).collect();
-    assert_eq!(requests.len(), succeeded);
-    for request in &requests {
-        assert_eq!(request["contract"], "comment-problem-consolidation.v1");
-        let shown = request["catalog"].as_array().unwrap();
-        assert!(shown.len() <= WINDOW_MAX_PROBLEMS);
-        assert!(
-            shown.iter().filter(|e| e["state"] == "candidate").count() <= WINDOW_MAX_CANDIDATES
-        );
-        assert!(shown.len() < oversized);
-    }
-    let redirects: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM linggan_comment_problem_active_redirect")
-            .fetch_one(db.pool())
-            .await
-            .unwrap();
-    assert_eq!(redirects, i64::from(fillers), "every duplicate pair was asked");
-    let survivors = env.problems().await;
-    assert_eq!(survivors.len(), 1 + fillers as usize);
-    assert!(survivors.iter().all(|(label, ..)| !label.ends_with("副本")));
-    let runs = read_runs(db, domain).await.unwrap();
-    // The first run's new candidate also queued its own automatic consolidation once the
-    // switch was on; the windowed batch is the manual one, reported as one row.
-    let manual: Vec<&Value> = runs["consolidations"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|row| row["batchRef"] == json!(batch))
-        .collect();
-    assert_eq!(manual.len(), 1, "{runs}");
-    let receipt = manual[0];
-    assert!(receipt["researchBatchRef"].is_null());
-    assert_eq!(receipt["state"], "succeeded", "{receipt}");
-    assert_eq!(receipt["output"]["redirects"], fillers, "{receipt}");
-    assert_eq!(receipt["output"]["windows"]["succeeded"], succeeded, "{receipt}");
+    assert_eq!(merged.rows_affected(), fillers as u64);
+    assert_eq!(env.problems().await.len(), 1 + fillers as usize);
+    assert!(1 + fillers as usize <= CATALOG_FULL_MAX);
 
     // With the catalog back under the limit the waiting comments are submitted and researched.
-    setting.command_ref = Uuid::new_v4();
-    setting.expected_revision = 2;
-    setting.auto_submit = Some(true);
-    automation::change(db, &setting).await.unwrap();
     sqlx::query("UPDATE linggan_comment_research_selection_target SET next_check_at=scope_001_now() WHERE submission_state='admission_blocked'")
         .execute(db.pool()).await.unwrap();
     automation::tick(db).await.unwrap();
@@ -2416,13 +2318,9 @@ async fn an_oversized_catalog_consolidates_in_windows_and_skipped_targets_return
             .collect::<Vec<_>>(),
         [("c0", true, true), ("c1", true, true), ("c2", true, true)]
     );
-    let shown = env
-        .unit_requests()
-        .iter()
-        .rfind(|request| request["contract"] == "comment-understanding.v1")
-        .unwrap()["catalog"]
+    let shown = env.unit_requests().last().unwrap()["catalog"]
         .as_array()
         .unwrap()
         .len();
-    assert_eq!(shown, 1 + fillers as usize);
+    assert_eq!(shown, 1 + fillers as usize, "merged duplicates are not shown");
 }

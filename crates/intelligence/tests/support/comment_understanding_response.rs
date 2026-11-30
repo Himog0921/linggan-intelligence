@@ -1,7 +1,7 @@
 //! Deterministic transport fixture for `comment-understanding.v1`, not an analysis model or a
 //! quality oracle. The comment text decides the reply, so a test controls it by what it writes:
 //! "提醒" and "磨蹭" are two different needs, "MISSING" is left out of the reply, and "BADEVIDENCE"
-//! quotes text that is not in the comment. Consolidation pairs "合成目录N" with "合成目录N副本".
+//! quotes text that is not in the comment.
 use serde_json::{Value, json};
 
 fn assignment(catalog: &[Value], needle: &str, new_key: &str) -> Value {
@@ -82,19 +82,12 @@ pub fn consolidation(request: &Value) -> Value {
                 right["label"].as_str().unwrap(),
             ];
             let matches = |term| labels.iter().any(|label| label.contains(term));
-            // Bulk filler from a catalog-size test: only "合成目录N" and its "合成目录N副本"
-            // are the same; every other pair touching a filler is omitted as undecided.
-            let filler = |label: &str| {
-                label
-                    .strip_prefix("合成目录")
-                    .map(|rest| rest.trim_end_matches("副本").to_owned())
-            };
-            let verdict = match (filler(labels[0]), filler(labels[1])) {
-                (Some(left), Some(right)) if left == right => "same",
-                (None, None) if matches("提醒") && matches("催促") => "same",
-                (None, None) if matches("提醒") => "different",
-                (None, None) => "narrower",
-                _ => continue,
+            let verdict = if matches("提醒") && matches("催促") {
+                "same"
+            } else if matches("提醒") {
+                "different"
+            } else {
+                "narrower"
             };
             pairs.push(json!({
                 "pairKey":format!("q{}-{}", index + 1, right_index + 1),

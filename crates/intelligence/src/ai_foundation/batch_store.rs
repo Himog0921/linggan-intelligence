@@ -77,10 +77,6 @@ pub enum InputRef {
     },
     CommentProblemConsolidation {
         domain_ref: Uuid,
-        /// Absent: the whole catalog in one call. Present: the two catalog spans this item
-        /// compares (`comment_understanding::consolidation_window`).
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        window: Option<[crate::ai_foundation::comment_understanding::consolidation_window::ProblemSpan; 2]>,
     },
     WritingRequest {
         request_ref: Uuid,

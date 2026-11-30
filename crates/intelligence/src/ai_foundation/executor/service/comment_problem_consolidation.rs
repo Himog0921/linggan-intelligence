@@ -1,5 +1,4 @@
 //! Prepare one scoped consolidation call and settle its accepted decisions with its receipt.
-//! The scope is the whole catalog or, for a catalog past the one-call limits, one window of it.
 use super::{
     super::{
         ExecutorError,
@@ -14,9 +13,7 @@ use crate::{
         batch_store::InputRef,
         comment_understanding::{
             CONSOLIDATION_CONTRACT, CONSOLIDATION_RESPONSE_REQUIREMENTS, Verdict,
-            accept_consolidation, catalog, consolidation_schema,
-            consolidation_window::{WINDOW_MAX_CANDIDATES, WINDOW_MAX_PROBLEMS},
-            redirect,
+            accept_consolidation, catalog, consolidation_schema, redirect,
         },
         store::FoundationError,
         transport::ResponseSchema,
@@ -31,6 +28,8 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
+const CONSOLIDATE_FULL_MAX: usize = 150;
+
 struct Prepared {
     call: research_call::Call,
     domain: Uuid,
@@ -41,34 +40,12 @@ enum Preparation {
     Skip(&'static str),
 }
 
-/// Candidate or formal state of every live Problem the model may be shown.
-async fn live_states_in(
-    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    domain: Uuid,
-) -> Result<BTreeMap<Uuid, String>, ExecutorError> {
-    Ok(sqlx::query_as::<_, (Uuid, String)>(
-        "SELECT current.problem_ref,current.state FROM linggan_comment_problem_current current
-         JOIN linggan_comment_problem_definition definition USING(problem_ref)
-         WHERE current.domain_ref=$1 AND definition.origin_invocation_ref IS NOT NULL
-         AND NOT EXISTS (SELECT 1 FROM linggan_comment_problem_withdrawn_source x WHERE x.problem_ref=current.problem_ref)",
-    )
-    .bind(domain)
-    .fetch_all(&mut **tx)
-    .await?
-    .into_iter()
-    .collect())
-}
-
 async fn prepare(
     db: &Database,
     item: &ClaimedItem,
     secrets: &dyn ModelSecretStore,
 ) -> Result<Preparation, ExecutorError> {
-    let InputRef::CommentProblemConsolidation {
-        domain_ref: domain,
-        window,
-    } = item.input
-    else {
+    let InputRef::CommentProblemConsolidation { domain_ref: domain } = item.input else {
         return Err(ExecutorError::Invalid);
     };
     let mut tx = item.owner.begin(db, true).await?;
@@ -91,26 +68,32 @@ async fn prepare(
     admission::check_queue_input_scope(&mut tx, item.task_key, item.task_config_ref, &item.input)
         .await?;
     redirect::lock_in(&mut tx, domain).await?;
-    let states = live_states_in(&mut tx, domain).await?;
-    let problems: Vec<_> = match window {
-        None => catalog::read_in(&mut tx, domain).await?,
-        Some(spans) => catalog::read_spans_in(&mut tx, domain, &spans).await?,
-    }
+    let states: BTreeMap<Uuid, String> = sqlx::query_as::<_, (Uuid, String)>(
+        "SELECT current.problem_ref,current.state FROM linggan_comment_problem_current current
+         JOIN linggan_comment_problem_definition definition USING(problem_ref)
+         WHERE current.domain_ref=$1 AND definition.origin_invocation_ref IS NOT NULL
+         AND NOT EXISTS (SELECT 1 FROM linggan_comment_problem_withdrawn_source x WHERE x.problem_ref=current.problem_ref)",
+    )
+    .bind(domain)
+    .fetch_all(&mut *tx)
+    .await?
     .into_iter()
-    .filter(|problem| states.contains_key(&problem.problem_ref))
     .collect();
-    let candidate_count = problems
-        .iter()
-        .filter(|problem| states[&problem.problem_ref] == "candidate")
+    let candidate_count = states
+        .values()
+        .filter(|state| *state == "candidate")
         .count();
-    // Whole mode and every window obey the same per-call limits. A window is planned within
-    // them; it can only exceed them if Problems became candidates after the batch was created.
-    if candidate_count > WINDOW_MAX_CANDIDATES || problems.len() > WINDOW_MAX_PROBLEMS {
+    if candidate_count > CONSOLIDATE_FULL_MAX || states.len() > catalog::CATALOG_FULL_MAX {
         return Ok(Preparation::Skip("comment_catalog_too_large"));
     }
-    if candidate_count == 0 || problems.len() < 2 {
+    if candidate_count == 0 || states.len() < 2 {
         return Ok(Preparation::Skip("comment_consolidation_no_pairs"));
     }
+    let problems: Vec<_> = catalog::read_in(&mut tx, domain)
+        .await?
+        .into_iter()
+        .filter(|problem| states.contains_key(&problem.problem_ref))
+        .collect();
     let mut pairs = BTreeMap::new();
     for (left_index, left) in problems.iter().enumerate() {
         for (right_index, right) in problems.iter().enumerate().skip(left_index + 1) {
