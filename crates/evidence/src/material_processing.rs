@@ -795,6 +795,43 @@ fn known_versions(processor_kind: &str) -> &'static [&'static str] {
         .map_or(&[], |(_, versions)| *versions)
 }
 
+/// 登记表里严格早于 `target_version` 的版本；`target_version` 不在表里时为空。
+fn older_versions_than(processor_kind: &str, target_version: &str) -> Vec<String> {
+    let known = known_versions(processor_kind);
+    known
+        .iter()
+        .position(|version| *version == target_version)
+        .map_or_else(Vec::new, |rank| {
+            known[..rank]
+                .iter()
+                .map(|version| (*version).to_owned())
+                .collect()
+        })
+}
+
+/// 只读预检：每个点名的处理器都通过版本核对才返回 `Ok`。
+///
+/// 一次点名多类时，重排是「一类一个事务」，第二类被拒绝时第一类已经提交。所以调用方（CLI 与
+/// `requeue_outdated_processor_jobs`）在写任何一类之前先对全部点名的类做一遍核对；各类事务开头
+/// 仍各自再核对一次，挡住预检与写入之间新出现的版本。
+pub async fn check_requeue_versions(
+    database: &Database,
+    processor_kinds: &[String],
+) -> Result<(), ProducerRuntimeError> {
+    let mut tx = database
+        .pool()
+        .begin()
+        .await
+        .map_err(ProducerRuntimeError::Internal)?;
+    for processor_kind in processor_kinds {
+        let target_version = processor_version_for_kind(processor_kind).ok_or_else(|| {
+            ProducerRuntimeError::ProcessorKindNotRegistered(processor_kind.clone())
+        })?;
+        ensure_target_is_newest_in(&mut tx, processor_kind, target_version).await?;
+    }
+    tx.rollback().await.map_err(ProducerRuntimeError::Internal)
+}
+
 /// 库里这一类出现的每个版本都必须是已登记、且不晚于 `target_version` 的版本。
 async fn ensure_target_is_newest_in(
     tx: &mut Transaction<'_, Postgres>,
@@ -915,6 +952,7 @@ pub async fn requeue_outdated_processor_jobs(
             kind.clone(),
         ));
     }
+    check_requeue_versions(database, processor_kinds).await?;
     let mut summaries = Vec::new();
     for processor_kind in processor_kinds {
         let target_version = processor_version_for_kind(processor_kind).ok_or_else(|| {
@@ -1111,7 +1149,7 @@ async fn close_unclaimable_work_in(
         tx,
         processor_kind,
         target_version,
-        "job.processor_version<>$2 AND EXISTS (SELECT 1 FROM linggan_media_processing_job current \
+        "job.processor_version=ANY($4) AND EXISTS (SELECT 1 FROM linggan_media_processing_job current \
            WHERE current.blob_sha256=job.blob_sha256 \
              AND current.slot_key IS NOT DISTINCT FROM job.slot_key \
              AND current.processor_kind=job.processor_kind \
@@ -1133,8 +1171,13 @@ async fn close_work_where(
     predicate: &'static str,
     reason: &'static str,
 ) -> Result<i64, sqlx::Error> {
-    // `$2` 只在「被当前版本取代」那条谓词里用到；`$2::text IS NOT NULL` 让两条谓词共用一套参数，
+    // `$2`／`$4` 只在「被当前版本取代」那条谓词里用到；`IS NOT NULL` 两句让两条谓词共用一套参数，
     // 否则 PostgreSQL 推不出未被引用参数的类型。`predicate` 只来自本文件的两个常量，不拼外部输入。
+    //
+    // `$4` 是登记表里**严格早于**当前版本的那些版本：「被取代」只收口它们，不用 `<>当前版本`。
+    // 版本核对（`ensure_target_is_newest_in`）已经拒绝了库里出现未登记或更新版本的情况；这里是
+    // 第二道闸，万一那道核对被绕过，未登记的版本也不会被当成旧版本关掉。
+    let older_versions = older_versions_than(processor_kind, target_version);
     let closed: Vec<Uuid> = sqlx::query_scalar(AssertSqlSafe(format!(
         "WITH closed AS ( \
            UPDATE linggan_media_processing_work work \
@@ -1143,6 +1186,7 @@ async fn close_work_where(
            FROM linggan_media_processing_job job \
            WHERE job.job_ref=work.job_ref AND job.processor_kind=$1 \
              AND work.state IN ('pending','retry_wait') AND $2::text IS NOT NULL \
+             AND $4::text[] IS NOT NULL \
              AND {predicate} \
            RETURNING work.job_ref) \
          INSERT INTO linggan_media_processing_job_event (event_ref,job_ref,state,reason) \
@@ -1152,6 +1196,7 @@ async fn close_work_where(
     .bind(processor_kind)
     .bind(target_version)
     .bind(reason)
+    .bind(&older_versions)
     .fetch_all(&mut **tx)
     .await?;
     Ok(closed.len() as i64)
@@ -1185,5 +1230,21 @@ mod version_registry_tests {
             KNOWN_PROCESSOR_VERSIONS.len(),
             REGISTERED_PROCESSOR_KINDS.len()
         );
+    }
+
+    /// 「被取代」只收口严格更早的登记版本；目标版本不在表里时一条都不收口。
+    #[test]
+    fn superseded_close_out_only_covers_strictly_older_registered_versions() {
+        assert_eq!(
+            older_versions_than("asr", "local-v3"),
+            vec!["local-v1".to_owned(), "local-v2".to_owned()]
+        );
+        assert_eq!(
+            older_versions_than("asr", "local-v2"),
+            vec!["local-v1".to_owned()]
+        );
+        assert!(older_versions_than("asr", "local-v1").is_empty());
+        assert!(older_versions_than("asr", "local-v9").is_empty());
+        assert!(older_versions_than("thumbnail", "local-v1").is_empty());
     }
 }

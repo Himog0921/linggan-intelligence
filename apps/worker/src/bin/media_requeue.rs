@@ -134,6 +134,12 @@ async fn main() -> ExitCode {
              建议先 --dry-run 核对条数，再用 --apply 显式写入。"
         );
     }
+    // **先核对全部点名的类，再写任何一类。** 逐类事务意味着第二类被版本核对拒绝时第一类已经
+    // 提交；在写之前对所有类做一遍只读核对，库里有本二进制不认识或更新的版本时一类都不写。
+    if let Err(error) = linggan_evidence::check_requeue_versions(&database, &kinds).await {
+        eprintln!("linggan media requeue: 版本核对未通过，未写入任何一类：{error}");
+        return ExitCode::FAILURE;
+    }
     // **逐类调用、逐类打印。** 函数内部本来就是「一类一个事务」，一次传多个名字并不会让它们变成一个
     // 事务；但如果第二类在数据库层失败，第一类**已经提交**却一个字都还没打印，操作员就看不到「刚刚
     // 排进去多少」。重跑是幂等的，所以这不是数据风险，而是「刚发生了什么」不可见——对着生产跑的工具

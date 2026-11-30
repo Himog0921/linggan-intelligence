@@ -1254,3 +1254,34 @@ async fn requeue_refuses_when_the_database_holds_a_version_newer_than_this_binar
     assert_eq!(work_of(&database, older_on_same_key).await.state, "pending");
     assert!(event_rows(&database, newer).await.is_empty());
 }
+
+/// 一次点名多类时先核对全部，再写任何一类：第二类的版本核对不通过，第一类也一条不写。
+/// （逐类事务下，若只在各自事务里核对，第一类在第二类被拒绝前就已经提交了。）
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL 16 proof harness"]
+async fn requeue_checks_every_named_kind_before_writing_any() {
+    let database = proof_database("media_requeue_check_all_first").await;
+    let (sha1, slot1) = seed_media_without_jobs(&database, 131, "video").await;
+    let stale = insert_outdated_job(&database, &sha1, &slot1, "asr", ASR_STALE).await;
+    // 第二类里出现一个本二进制不认识的版本。
+    let (sha2, slot2) = seed_media_without_jobs(&database, 132, "video").await;
+    insert_outdated_job(&database, &sha2, &slot2, "thumbnail", "local-v2").await;
+    ensure_media_processing_work(&database).await.unwrap();
+
+    let error = requeue_outdated_processor_jobs(&database, &kinds(&["asr", "thumbnail"]), false)
+        .await
+        .expect_err("the unknown thumbnail version refuses the whole run");
+    assert!(
+        matches!(
+            &error,
+            ProducerRuntimeError::ProcessorVersionNotOlder { processor_kind, version, .. }
+                if processor_kind == "thumbnail" && version == "local-v2"
+        ),
+        "{error}"
+    );
+    assert!(
+        current_asr_jobs_on(&database, &slot1).await.is_empty(),
+        "第一类没有被提交"
+    );
+    assert_eq!(work_of(&database, stale).await.state, "pending");
+}
