@@ -34,8 +34,12 @@ fn evidence(min: usize) -> Value {
     )
 }
 fn concept_properties() -> Vec<(&'static str, Value)> {
+    let mut label = string(120);
+    label["description"] = json!(
+        "为主题目录写一个一眼可辨的中文短名。比较目录里的近邻和本次新主题，保留能区分它们的对象、场景或问题之一。例如“写作业难开始”和“写作业易走神”区分开始与维持。名称通常用一个短语；可省略当前领域的重复前缀，必要术语写全。不要截取原题前几个字。把原因、例子、并列症状及详细边界写进定义；如果边界与已有主题相同，复用已有定义。"
+    );
     vec![
-        ("label", string(120)),
+        ("label", label),
         ("definition", string(1000)),
         ("inclusionCriteria", array(string(300), 1, 8)),
         ("exclusionCriteria", array(string(300), 1, 8)),

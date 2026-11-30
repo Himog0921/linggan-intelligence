@@ -1862,7 +1862,7 @@ export function createTopicDialogs(context: TopicDialogsContext) {
           {d ? (
             <>
               <h4>
-                {[esc(d.displayName), " · 定义 v", number(d.version)].join("")}
+                {[esc(d.displayName), " · 已保存的定义 v", number(d.version)].join("")}
               </h4>
               <p>{esc(d.definitionText)}</p>
               <small className={cls("lgi-tm-num")}>
@@ -1953,7 +1953,7 @@ export function createTopicDialogs(context: TopicDialogsContext) {
     ];
     if (d)
       lines.push(
-        `${d.displayName} · v${d.version}`,
+        `主题名称：${d.displayName} · 已保存的定义 v${d.version}`,
         d.definitionText,
         `定义引用：${d.definitionRef}`,
       );

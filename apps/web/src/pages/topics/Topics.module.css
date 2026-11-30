@@ -1960,9 +1960,6 @@ body.topic-map-page {
 :global(#topic-map-root) .lgi-tm-tree-name {
   display: block;
   min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
   font-size: var(--lgi-text-data);
 }
 :global(#topic-map-root) .lgi-tm-tree-row > .lgi-tm-num {
@@ -3374,9 +3371,9 @@ body.topic-map-page {
   color: inherit;
   text-align: left;
   text-decoration: none;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  overflow: visible;
   font: var(--lgi-type-label-weight) var(--lgi-type-label-size)/var(--lgi-space-8) var(--lgi-font-ui);
 }
 :global(#topic-map-root) .lgi-tm-tree-row.is-parent .lgi-tm-tree-name {
@@ -3451,7 +3448,7 @@ body.topic-map-page {
   font-weight: var(--lgi-weight-semibold);
   box-shadow: inset 0 -2px 0 var(--lgi-signal-mark);
 }
-/* While FIND is active, names may wrap so the match is never swallowed by the ellipsis. */
+/* Original-name matches can span several lines in the search results. */
 :global(#topic-map-root) .lgi-tm-tree[data-searching] .lgi-tm-tree-name {
   white-space: normal;
   line-height: var(--lgi-type-label-leading);
