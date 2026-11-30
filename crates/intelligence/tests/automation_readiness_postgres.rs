@@ -467,3 +467,90 @@ async fn a_dedicated_pool_times_out_into_unknown_instead_of_waiting() {
     let signals = linggan_intelligence::automation_readiness::evaluate(&own, &CONTEXT).await;
     assert!(signals.iter().all(|s| s.state != SignalState::Unknown));
 }
+
+/// Observes, at each send, how many `sent` rows are already durable from another connection.
+struct ObservingSender {
+    db: Database,
+    durable_before_send: Mutex<Vec<i64>>,
+}
+
+impl AlertSender for ObservingSender {
+    async fn send(&self, _title: &str, _body: &str) -> Result<(), &'static str> {
+        let durable: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM linggan_automation_readiness_notification WHERE outcome='sent'",
+        )
+        .fetch_one(self.db.pool())
+        .await
+        .unwrap();
+        self.durable_before_send.lock().unwrap().push(durable);
+        Ok(())
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires the disposable automation readiness PostgreSQL proof"]
+async fn each_delivery_is_durable_on_its_own_and_one_deliverer_runs_at_a_time() {
+    let db = database("readiness_delivery_commit").await;
+    let signals: Vec<Signal> = ["a", "b", "c"]
+        .into_iter()
+        .map(|key| Signal {
+            key,
+            stage: "proof",
+            state: SignalState::Alert,
+            summary: format!("synthetic {key}"),
+            evidence: serde_json::json!({}),
+            since: None,
+        })
+        .collect();
+    record_transitions(&db, &signals, "ai_executor")
+        .await
+        .unwrap();
+
+    // Another session holds the delivery lock: this evaluator stands aside.
+    let mut holder = db.pool().acquire().await.unwrap();
+    sqlx::query(
+        "SELECT pg_advisory_lock(hashtextextended('linggan_automation_readiness_delivery',0))",
+    )
+    .execute(&mut *holder)
+    .await
+    .unwrap();
+    let observing = ObservingSender {
+        db: db.clone(),
+        durable_before_send: Mutex::new(Vec::new()),
+    };
+    let own = db.dedicated(1, std::time::Duration::from_secs(2));
+    let mut notifier = Notifier::new(true);
+    assert!(
+        deliver_pending(&own, &mut notifier, &observing, "ai_executor")
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    sqlx::query(
+        "SELECT pg_advisory_unlock(hashtextextended('linggan_automation_readiness_delivery',0))",
+    )
+    .execute(&mut *holder)
+    .await
+    .unwrap();
+    drop(holder);
+
+    // Each earlier `sent` row is committed before the next notification is shown.
+    let mut notifier = Notifier::new(true);
+    let delivered = deliver_pending(&own, &mut notifier, &observing, "ai_executor")
+        .await
+        .unwrap();
+    assert_eq!(delivered.len(), 3);
+    assert_eq!(
+        *observing.durable_before_send.lock().unwrap(),
+        vec![0, 1, 2]
+    );
+
+    // The delivery session is closed afterwards, so the lock is free for anyone.
+    let free: bool = sqlx::query_scalar(
+        "SELECT pg_try_advisory_lock(hashtextextended('linggan_automation_readiness_delivery',0))",
+    )
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    assert!(free);
+}

@@ -2,6 +2,14 @@
 //! `alert`; it is pending until a `sent` delivery row exists for that transition. Every
 //! evaluation retries pending episodes the rate limit admits, so an alert held back by the
 //! limit, or one whose send failed, is delivered later, and a restart does not resend.
+//!
+//! Delivery is **at-least-once**. Each notification is sent and then recorded in its own
+//! autocommit statement, so a later failure never rolls back an earlier `sent` row. A crash,
+//! abort or failed write between showing a notification and recording it leaves the episode
+//! pending, and it is shown again on a later evaluation. It is never silently dropped.
+//!
+//! One deliverer at a time: a session-level advisory try-lock on a connection that is closed
+//! (not returned to the pool) when delivery ends, so the lock is released even on abort.
 use super::alert::Notifier;
 use linggan_storage_postgres::Database;
 use serde::Serialize;
@@ -70,9 +78,17 @@ pub struct Delivery {
     pub evaluator: String,
 }
 
-/// Attempt every pending alert episode the rate limit admits, and append the outcome.
-/// Serialised across evaluators with a try-lock: if another evaluator is delivering now,
-/// this call does nothing and the next evaluation looks again.
+const PENDING: &str = "SELECT latest.transition_ref,latest.signal_key,latest.summary FROM ( \
+       SELECT DISTINCT ON(signal_key) transition_ref,signal_key,signal_revision,to_state,summary,observed_at \
+       FROM linggan_automation_readiness_transition ORDER BY signal_key,signal_revision DESC) latest \
+     WHERE latest.to_state='alert' AND NOT EXISTS(SELECT 1 FROM linggan_automation_readiness_notification sent \
+       WHERE sent.transition_ref=latest.transition_ref AND sent.outcome='sent') \
+     ORDER BY latest.observed_at,latest.transition_ref";
+const LOCK_KEY: &str = "hashtextextended('linggan_automation_readiness_delivery',0)";
+
+/// Attempt every pending alert episode the rate limit admits, recording each outcome as soon
+/// as it is known. If another evaluator is delivering now, this call does nothing and the
+/// next evaluation looks again.
 pub async fn deliver_pending<S: AlertSender>(
     database: &Database,
     notifier: &mut Notifier,
@@ -82,40 +98,40 @@ pub async fn deliver_pending<S: AlertSender>(
     if !notifier.enabled() {
         return Ok(Vec::new());
     }
-    let mut tx = database.pool().begin().await?;
-    sqlx::query("SET LOCAL statement_timeout='5s'")
-        .execute(&mut *tx)
-        .await?;
-    let locked: bool = sqlx::query_scalar(
-        "SELECT pg_try_advisory_xact_lock(hashtextextended('linggan_automation_readiness_delivery',0))",
-    )
-    .fetch_one(&mut *tx)
-    .await?;
-    if !locked {
-        tx.rollback().await?;
+    // Cheap check first; the delivery connection is only opened when something is pending.
+    let pending: Vec<(i64, String, String)> =
+        sqlx::query_as(PENDING).fetch_all(database.pool()).await?;
+    if pending.is_empty() {
         return Ok(Vec::new());
     }
-    let pending: Vec<(i64, String, String)> = sqlx::query_as(
-        "SELECT latest.transition_ref,latest.signal_key,latest.summary FROM ( \
-           SELECT DISTINCT ON(signal_key) transition_ref,signal_key,signal_revision,to_state,summary,observed_at \
-           FROM linggan_automation_readiness_transition ORDER BY signal_key,signal_revision DESC) latest \
-         WHERE latest.to_state='alert' AND NOT EXISTS(SELECT 1 FROM linggan_automation_readiness_notification sent \
-           WHERE sent.transition_ref=latest.transition_ref AND sent.outcome='sent') \
-         ORDER BY latest.observed_at,latest.transition_ref",
-    )
-    .fetch_all(&mut *tx)
+    let mut connection = database.pool().acquire().await?;
+    // Closing the session releases the advisory lock on every exit path, including abort.
+    connection.close_on_drop();
+    sqlx::query("SET statement_timeout='5s'")
+        .execute(&mut *connection)
+        .await?;
+    let locked: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT pg_try_advisory_lock({LOCK_KEY})"
+    )))
+    .fetch_one(&mut *connection)
     .await?;
+    if !locked {
+        return Ok(Vec::new());
+    }
+    // Re-read under the lock: another deliverer may have just recorded some of them.
+    let pending: Vec<(i64, String, String)> =
+        sqlx::query_as(PENDING).fetch_all(&mut *connection).await?;
     let mut delivered = Vec::new();
     for (transition_ref, signal_key, summary) in pending {
         if !notifier.admit(&signal_key, Instant::now()) {
             continue;
         }
         let body = format!("{signal_key}：{summary}");
-        let result = sender.send(TITLE, &body).await;
-        let (outcome, failure_reason) = match result {
+        let (outcome, failure_reason) = match sender.send(TITLE, &body).await {
             Ok(()) => ("sent", None),
             Err(reason) => ("failed", Some(reason)),
         };
+        // Autocommit: this row is durable before the next notification is attempted.
         sqlx::query(
             "INSERT INTO linggan_automation_readiness_notification \
              (transition_ref,channel,outcome,failure_reason,evaluator) VALUES($1,$2,$3,$4,$5)",
@@ -125,7 +141,7 @@ pub async fn deliver_pending<S: AlertSender>(
         .bind(outcome)
         .bind(failure_reason)
         .bind(evaluator)
-        .execute(&mut *tx)
+        .execute(&mut *connection)
         .await?;
         delivered.push(Delivery {
             transition_ref,
@@ -135,6 +151,10 @@ pub async fn deliver_pending<S: AlertSender>(
             evaluator: evaluator.to_owned(),
         });
     }
-    tx.commit().await?;
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT pg_advisory_unlock({LOCK_KEY})"
+    )))
+    .execute(&mut *connection)
+    .await?;
     Ok(delivered)
 }

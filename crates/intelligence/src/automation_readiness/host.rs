@@ -54,6 +54,7 @@ pub async fn run(database: Database, drain: ModelWorkerDrain, evaluator: &'stati
     let sender = delivery::OsascriptSender;
     let mut debounce = UnknownDebounce::default();
     let mut ledger_failures = alert::LogThrottle::default();
+    let mut channel = alert::ChannelHealth::default();
     eprintln!(
         "{}",
         serde_json::json!({
@@ -78,7 +79,19 @@ pub async fn run(database: Database, drain: ModelWorkerDrain, evaluator: &'stati
             for delivered in
                 delivery::deliver_pending(&database, &mut notifier, &sender, evaluator).await?
             {
-                alert::log_delivery(&delivered);
+                let failing = channel.observe_at(delivered.outcome, tokio::time::Instant::now());
+                alert::log_delivery(&delivered, channel.consecutive());
+                if let Some(consecutive) = failing {
+                    eprintln!(
+                        "{}",
+                        serde_json::json!({
+                            "event": "automation_readiness_notification_channel_failing",
+                            "evaluator": evaluator,
+                            "consecutiveFailures": consecutive,
+                            "lastFailureReason": delivered.failure_reason,
+                        })
+                    );
+                }
             }
             Ok::<(), sqlx::Error>(())
         }

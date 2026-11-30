@@ -33,8 +33,8 @@
   - 同一迁移为扫描大表补两个索引：`linggan_ai_batch_item_control(failure_code, finished_at) WHERE failure_code IS NOT NULL` 和 `linggan_runtime_capture_package(accepted_at)`。
 - **告警**：
   - 每次状态变化打一行 JSON 日志（`event=automation_readiness_transition`）。
-  - 通知按状态投递：某信号最新一次变化是进入 `alert`，且这次告警还没有 `sent` 记录，就算待投递。每轮评估都会重试待投递项，所以被限流挡住或发送失败的告警之后会补发；进程重启后已发出的不会重复。多个评估者靠 `pg_try_advisory_xact_lock` 互斥，拿不到锁的一方本轮跳过。
-  - 在 macOS 上用 `/usr/bin/osascript` 发送用户通知，文本只经 argv 传递。评估任务最多等 10 秒，超时即终止进程并记为 `failed`；这段等待在独立的评估任务里，不阻塞执行器。每次投递打一行 `event=automation_readiness_notification`。
+  - 通知按状态投递：某信号最新一次变化是进入 `alert`，且这次告警还没有 `sent` 记录，就算待投递。每轮评估都会重试待投递项，所以被限流挡住或发送失败的告警之后会补发；进程重启后已发出的不会重复。投递语义是**至少一次**：每条通知发出后，立即用单独的自动提交语句记录结果，后面的失败不会回滚前面已记的 `sent`。如果通知已经弹出、但记录还没写成（崩溃、终止或写入失败），这次告警仍算待投递，之后会再弹一次，不会被静默丢掉。多个评估者靠会话级咨询锁 `pg_try_advisory_lock` 互斥，锁加在一个用完即关闭的连接上，任何退出路径都会释放；拿不到锁的一方本轮跳过。
+  - 在 macOS 上用 `/usr/bin/osascript` 发送用户通知，文本只经 argv 传递。评估任务最多等 10 秒，超时即终止进程并记为 `failed`；这段等待在独立的评估任务里，不阻塞执行器。每次投递打一行 `event=automation_readiness_notification`。连续失败 3 次起，另打 `event=automation_readiness_notification_channel_failing`（15 分钟节流），让通道本身坏掉这件事能被看见。
   - 限流：同一信号 30 分钟内最多尝试一次，全部信号每小时最多 6 次。
   - `LINGGAN_READINESS_NOTIFY=off`（或 `0`/`false`/`disabled`）只关通知，不写投递记录，JSON 日志照常输出。
   - 台账不可写时不通知，按 15 分钟节流打 `automation_readiness_ledger_unavailable`。
