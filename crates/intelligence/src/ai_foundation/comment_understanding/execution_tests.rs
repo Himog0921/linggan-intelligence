@@ -2324,3 +2324,127 @@ async fn targets_skipped_for_an_oversized_catalog_wait_and_return() {
         .len();
     assert_eq!(shown, 1 + fillers as usize, "merged duplicates are not shown");
 }
+
+/// Re-admission is narrow: only a scheduled target whose own submitted unit was skipped with
+/// `comment_catalog_too_large` before any model call returns, and only while the schedule is
+/// enabled with automatic submission. Item outcomes are written directly; no unit is executed.
+#[tokio::test]
+#[ignore = "owned isolated PostgreSQL and loopback provider only"]
+async fn only_a_scheduled_unattempted_catalog_skip_is_readmitted() {
+    use super::automation;
+    let env = environment("cu_readmission_scope", "normal").await;
+    let db = &env.db;
+    let domain = support::D;
+    let l1: Uuid = sqlx::query_scalar(
+        "SELECT config_ref FROM linggan_model_config ORDER BY created_at LIMIT 1",
+    )
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    let mut works = Vec::new();
+    for name in ["scope-code", "scope-call", "scope-manual", "scope-switch"] {
+        works.push(published_work_with_l1(&env, name, l1).await);
+    }
+    let mut setting = automation::Change {
+        domain_ref: domain,
+        command_ref: Uuid::new_v4(),
+        expected_revision: 0,
+        enabled: true,
+        auto_submit: Some(true),
+        minute_of_day: 540,
+        time_zone: "Asia/Shanghai".into(),
+        selection_limit: 10,
+    };
+    automation::change(db, &setting).await.unwrap();
+    let mut sources = Vec::new();
+    for (name, id) in [
+        ("scope-code", "code"),
+        ("scope-call", "call"),
+        ("scope-manual", "manual"),
+        ("scope-switch", "switch"),
+    ] {
+        sources.push(env.comment(name, id, "我家孩子要催促才动笔", "reader-a").await);
+    }
+    sqlx::query("UPDATE linggan_comment_research_automation SET next_run_at=scope_001_now() WHERE domain_ref=$1")
+        .bind(domain).execute(db.pool()).await.unwrap();
+    automation::tick(db).await.unwrap();
+    let target = async |id: &str| -> (String, Option<String>, Option<Uuid>) {
+        sqlx::query_as(
+            "SELECT submission_state,submission_reason,submitted_batch_ref
+             FROM linggan_comment_research_selection_target WHERE comment_external_id=$1",
+        )
+        .bind(id)
+        .fetch_one(db.pool())
+        .await
+        .unwrap()
+    };
+    let scheduled = target("code").await.2.expect("submitted together");
+    for id in ["call", "manual", "switch"] {
+        assert_eq!(target(id).await.2, Some(scheduled));
+    }
+    let finish = async |batch: Uuid, work: Uuid, state: &str, code: &str, call: Option<Uuid>| {
+        let changed = sqlx::query(
+            "UPDATE linggan_ai_batch_item_control c SET state=$3,failure_code=$4,invocation_ref=$5,
+               usable=false,finished_at=scope_001_now()
+             FROM linggan_comment_research_unit u JOIN linggan_ai_batch_item i USING(item_ref)
+             WHERE c.item_ref=u.item_ref AND i.batch_ref=$1 AND u.work_ref=$2",
+        )
+        .bind(batch)
+        .bind(work)
+        .bind(state)
+        .bind(code)
+        .bind(call)
+        .execute(db.pool())
+        .await
+        .unwrap();
+        assert_eq!(changed.rows_affected(), 1);
+    };
+    // A skip that is not a catalog skip stays terminal.
+    finish(scheduled, works[0], "skipped", "ai_source_unavailable", None).await;
+    // A unit that reached the provider is not "never attempted", whatever its code.
+    let finished_call: Uuid = sqlx::query_scalar(
+        "SELECT invocation_ref FROM linggan_model_invocation WHERE finished_at IS NOT NULL LIMIT 1",
+    )
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    finish(scheduled, works[1], "skipped", "comment_catalog_too_large", Some(finished_call))
+        .await;
+    // The scheduled unit was cancelled; a later manual batch for the same comment is the one
+    // skipped for the catalog, and it is not the target's submission.
+    finish(scheduled, works[2], "cancelled", "batch_cancelled", None).await;
+    let (_, manual) = env.run(&[selection(works[2], sources[2])], false).await;
+    assert_ne!(manual, scheduled);
+    finish(manual, works[2], "skipped", "comment_catalog_too_large", None).await;
+    // The control: a scheduled, unattempted catalog skip.
+    finish(scheduled, works[3], "skipped", "comment_catalog_too_large", None).await;
+
+    let untouched = |state: (String, Option<String>, Option<Uuid>)| {
+        assert_eq!(state, ("submitted".to_owned(), None, Some(scheduled)));
+    };
+    // Paused automatic submission, then a disabled schedule, re-admit nothing.
+    for (enabled, auto_submit) in [(true, false), (false, false)] {
+        setting.command_ref = Uuid::new_v4();
+        setting.expected_revision += 1;
+        setting.enabled = enabled;
+        setting.auto_submit = Some(auto_submit);
+        automation::change(db, &setting).await.unwrap();
+        automation::tick(db).await.unwrap();
+        for id in ["code", "call", "manual", "switch"] {
+            untouched(target(id).await);
+        }
+    }
+    setting.command_ref = Uuid::new_v4();
+    setting.expected_revision += 1;
+    setting.enabled = true;
+    setting.auto_submit = Some(true);
+    automation::change(db, &setting).await.unwrap();
+    automation::tick(db).await.unwrap();
+    for id in ["code", "call", "manual"] {
+        untouched(target(id).await);
+    }
+    // Only the control returned and, with the catalog under the limit, was submitted again.
+    let (state, reason, batch) = target("switch").await;
+    assert_eq!((state.as_str(), reason), ("submitted", None));
+    assert!(batch.is_some_and(|batch| batch != scheduled && batch != manual));
+}

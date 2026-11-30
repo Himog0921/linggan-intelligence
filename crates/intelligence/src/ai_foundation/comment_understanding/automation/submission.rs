@@ -23,11 +23,17 @@ const LIMIT: i64 = 16;
 const RETRYABLE_SKIPS: &[&str] = &["comment_catalog_too_large"];
 
 pub(super) async fn advance(db: &Database) -> Result<(), FoundationError> {
+    // Re-admission commits on its own, so it does not depend on this scan finding work.
+    let mut reopen = db.pool().begin().await?;
+    sqlx::query("SET LOCAL lock_timeout='3s'")
+        .execute(&mut *reopen)
+        .await?;
+    reopen_in(&mut reopen).await?;
+    reopen.commit().await?;
     let mut tx = db.pool().begin().await?;
     sqlx::query("SET LOCAL lock_timeout='3s'")
         .execute(&mut *tx)
         .await?;
-    reopen_in(&mut tx).await?;
     let next: Option<(Uuid, Uuid)> = sqlx::query_as(
         "SELECT t.domain_ref,t.selection_ref FROM linggan_comment_research_selection_target t
          JOIN linggan_comment_research_automation a USING(domain_ref)
