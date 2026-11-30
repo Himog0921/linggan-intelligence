@@ -613,12 +613,22 @@ pub async fn expire_lapsed_leases(database: &Database) -> Result<u64, LeaseError
 pub(crate) async fn expire_lapsed_leases_in_transaction(
     transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
 ) -> Result<u64, sqlx::Error> {
+    expire_lapsed_leases_scoped(transaction, None).await
+}
+
+async fn expire_lapsed_leases_scoped(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    domain_ref: Option<Uuid>,
+) -> Result<u64, sqlx::Error> {
     let expired: Vec<Uuid> = sqlx::query_scalar(
         "UPDATE collection_work_order_lease \
          SET released_at = expires_at, release_reason = 'expired' \
          WHERE released_at IS NULL AND expires_at <= scope_001_now() \
+           AND ($1::uuid IS NULL OR EXISTS (SELECT 1 FROM collection_work_order_domain_usage u \
+                WHERE u.work_order_ref=collection_work_order_lease.work_order_ref AND u.domain_ref=$1 AND u.role='primary')) \
          RETURNING work_order_ref",
     )
+    .bind(domain_ref)
     .fetch_all(&mut **transaction)
     .await?;
     settle_work_orders_after_release(transaction, &expired).await?;
@@ -700,10 +710,19 @@ pub async fn recover_released_orphaned_work_orders(database: &Database) -> Resul
 pub(crate) async fn recover_released_orphaned_work_orders_in_transaction(
     transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
 ) -> Result<u64, sqlx::Error> {
+    recover_released_orphaned_work_orders_scoped(transaction, None).await
+}
+
+async fn recover_released_orphaned_work_orders_scoped(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    domain_ref: Option<Uuid>,
+) -> Result<u64, sqlx::Error> {
     let work_order_refs: Vec<Uuid> = sqlx::query_scalar(
         "SELECT work_order.work_order_ref \
          FROM collection_work_order work_order \
          WHERE work_order.queue_state='leased' \
+           AND ($1::uuid IS NULL OR EXISTS (SELECT 1 FROM collection_work_order_domain_usage u \
+                WHERE u.work_order_ref=work_order.work_order_ref AND u.domain_ref=$1 AND u.role='primary')) \
            AND EXISTS (SELECT 1 FROM collection_work_order_lease released \
                        WHERE released.work_order_ref=work_order.work_order_ref \
                          AND released.released_at IS NOT NULL) \
@@ -718,6 +737,7 @@ pub(crate) async fn recover_released_orphaned_work_orders_in_transaction(
          ORDER BY work_order.created_at,work_order.work_order_ref \
          LIMIT 100 FOR UPDATE OF work_order SKIP LOCKED",
     )
+    .bind(domain_ref)
     .fetch_all(&mut **transaction)
     .await?;
     settle_work_orders_after_release(transaction, &work_order_refs).await?;
@@ -726,12 +746,19 @@ pub(crate) async fn recover_released_orphaned_work_orders_in_transaction(
 
 /// Reconcile queue state without requiring a producer to request more work.
 pub async fn reconcile_collection_work_orders(database: &Database) -> Result<u64, LeaseError> {
+    reconcile_collection_work_orders_scoped(database, None).await
+}
+
+pub async fn reconcile_collection_work_orders_scoped(
+    database: &Database,
+    domain_ref: Option<Uuid>,
+) -> Result<u64, LeaseError> {
     if !lease_schema_is_ready(database).await? {
         return Err(LeaseError::SchemaUnavailable);
     }
     let mut tx = database.pool().begin().await?;
-    let expired = expire_lapsed_leases_in_transaction(&mut tx).await?;
-    let orphaned = recover_released_orphaned_work_orders_in_transaction(&mut tx).await?;
+    let expired = expire_lapsed_leases_scoped(&mut tx, domain_ref).await?;
+    let orphaned = recover_released_orphaned_work_orders_scoped(&mut tx, domain_ref).await?;
     // Loss of a source target also stops its runs. Reconcile old stopped runs
     // that still have a queued order from before or concurrent with that stop.
     let stopped_queued = sqlx::query(
@@ -740,11 +767,12 @@ pub async fn reconcile_collection_work_orders(database: &Database) -> Result<u64
              FROM collection_work_order w JOIN collection_run_order o USING(work_order_ref)
              JOIN collection_run r USING(run_ref)
              WHERE w.queue_state='queued' AND (r.control_intent='stopped' OR r.phase='ended')
+               AND ($1::uuid IS NULL OR r.domain_ref=$1)
              ORDER BY w.work_order_ref LIMIT 100 FOR NO KEY UPDATE OF w SKIP LOCKED
          )
          UPDATE collection_work_order w SET queue_state='cancelled'
          FROM stopped WHERE w.work_order_ref=stopped.work_order_ref AND w.queue_state='queued'",
-    ).execute(&mut *tx).await?.rows_affected();
+    ).bind(domain_ref).execute(&mut *tx).await?.rows_affected();
     tx.commit().await?;
     Ok(expired.saturating_add(orphaned).saturating_add(stopped_queued))
 }

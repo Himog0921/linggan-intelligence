@@ -683,6 +683,88 @@ async fn progressive_archive_tick_reads_a_root_without_ambiguous_target_ref_join
     );
 }
 
+
+/// 改领域角色先锁目标、再改归属；领域范围的逐步建档必须同一个顺序（目标 → 归属），
+/// 否则两边各持一把、互等对方，PostgreSQL 以 40P01 杀掉其中一笔。
+#[tokio::test]
+#[ignore = "requires a disposable PostgreSQL 16 proof database"]
+async fn scoped_progressive_archive_locks_target_before_domain_membership() {
+    let database = proof_database("dossier_progressive_scoped_lock_order").await;
+    ready_installation(&database, "dossier-scoped-lock-order").await;
+    let target_ref = seed_creator_target(&database, "creator-progressive-scoped-lock-order").await;
+    grant_deep_archive(&database, "建立创作者档案", 200).await;
+    request_progressive_archive_and_lease(&database, target_ref, "建立创作者档案", "person", 30)
+        .await
+        .expect("a progressive root is present for the worker tick");
+    let primary: Uuid = sqlx::query_scalar(
+        "SELECT domain_ref FROM observation_domain_target WHERE target_ref=$1 AND role='primary'",
+    )
+    .bind(target_ref)
+    .fetch_one(database.pool())
+    .await
+    .unwrap();
+
+    // A：与 `set_target_domain_role` 相同，先锁目标，暂不提交。
+    let mut role_change = database.pool().begin().await.unwrap();
+    sqlx::query(
+        "SELECT target_ref FROM collection_observation_target WHERE target_ref=$1 FOR UPDATE",
+    )
+    .bind(target_ref)
+    .execute(&mut *role_change)
+    .await
+    .unwrap();
+
+    // B：领域范围的逐步建档在 A 持锁期间开始，必须在目标锁上排队，而不是先拿住归属。
+    let tick_database = database.clone();
+    let tick = tokio::spawn(async move {
+        linggan_evidence::run_progressive_archives_scoped(&tick_database, Some(primary)).await
+    });
+    let mut waiting = false;
+    for _ in 0..100 {
+        waiting = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM pg_stat_activity \
+             WHERE datname=current_database() AND pid<>pg_backend_pid() \
+               AND wait_event_type='Lock')",
+        )
+        .fetch_one(database.pool())
+        .await
+        .unwrap();
+        if waiting {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(
+        waiting,
+        "the scoped progressive tick blocks behind the role change"
+    );
+
+    // A 接着改归属：B 若已先锁住归属，这里就会与 B 互等成死锁。
+    sqlx::query(
+        "UPDATE observation_domain_target SET role='primary', updated_at=scope_001_now() \
+         WHERE target_ref=$1 AND domain_ref=$2",
+    )
+    .bind(target_ref)
+    .bind(primary)
+    .execute(&mut *role_change)
+    .await
+    .expect("the role change is not chosen as a deadlock victim");
+    role_change.commit().await.unwrap();
+
+    let summary = tick
+        .await
+        .unwrap()
+        .expect("the scoped progressive tick is not chosen as a deadlock victim");
+    assert!(
+        summary.queued.contains(&target_ref)
+            || summary
+                .skipped
+                .iter()
+                .any(|(skipped_target, _)| *skipped_target == target_ref),
+        "the root is evaluated after the role change commits: {summary:?}"
+    );
+}
+
 #[tokio::test]
 #[ignore = "requires a disposable PostgreSQL 16 proof database"]
 async fn progressive_archive_requires_200_and_freezes_the_root_directory_contract() {
@@ -1765,7 +1847,17 @@ async fn opted_in_creator_follow_materializes_its_grant_and_never_reopens_the_ro
     )
     .await
     .unwrap();
-    let queued = run_progressive_archives(&database).await.unwrap();
+    let other_domain = Uuid::new_v4();
+    sqlx::query("INSERT INTO observation_domain(domain_ref,name,status) VALUES($1,'Scoped reference','active')")
+        .bind(other_domain).execute(database.pool()).await.unwrap();
+    sqlx::query("INSERT INTO observation_domain_target(domain_ref,target_ref,role) VALUES($1,$2,'reference')")
+        .bind(other_domain).bind(target_ref).execute(database.pool()).await.unwrap();
+    let skipped = linggan_evidence::run_progressive_archives_scoped(&database, Some(other_domain))
+        .await.unwrap();
+    assert!(skipped.queued.is_empty() && skipped.skipped.is_empty(), "{skipped:?}");
+    let primary: Uuid = sqlx::query_scalar("SELECT domain_ref FROM observation_domain_target WHERE target_ref=$1 AND role='primary'")
+        .bind(target_ref).fetch_one(database.pool()).await.unwrap();
+    let queued = linggan_evidence::run_progressive_archives_scoped(&database, Some(primary)).await.unwrap();
     assert!(queued.queued.contains(&target_ref), "{queued:?}");
     let sufficient_grant: Uuid = sqlx::query_scalar(
         "SELECT authorization_ref FROM collection_acquisition_authorization \

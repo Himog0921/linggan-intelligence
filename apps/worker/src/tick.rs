@@ -17,8 +17,8 @@ use linggan_evidence::{
     COLLECTION_RUNTIME_REQUIREMENTS, EVENT_TICK, PatrolStepError, PatrolTickSummary, RuntimeEvent,
     RuntimeReadiness, SERVICE_WORKER, STEP_MEDIA_ACQUISITION, STEP_PATROL,
     STEP_PROGRESSIVE_DOSSIERS, StepOutcome, StepReport, TICK_STEP_KEYS, TickLedger,
-    connect_runtime_readiness, ensure_discovery_cover_media_work, probe_runtime_readiness,
-    run_due_patrol_step, run_progressive_archives, selected_collection_run, tick_outcome,
+    connect_runtime_readiness, ensure_discovery_cover_media_work_scoped, probe_runtime_readiness,
+    run_due_patrol_step_scoped, run_progressive_archives_scoped, selected_collection_run, tick_outcome,
 };
 use linggan_storage_postgres::Database;
 
@@ -64,7 +64,7 @@ pub async fn observe_readiness(url: &str, database: &mut Option<Database>) -> Ru
 }
 
 /// 一轮 tick 的四步。每一轮自己开一个 run，四步各自留一行结果。
-pub async fn run_collection_tick(database: &Database) {
+pub async fn run_collection_tick(database: &Database, domain_ref: Option<uuid::Uuid>) {
     let ledger = match TickLedger::begin(database).await {
         Ok(Some(ledger)) => ledger,
         // 就绪判定刚说过这台机器能接活，账本却不在（表被删了、或迁移还没跑到）：**不跑任何
@@ -106,10 +106,10 @@ pub async fn run_collection_tick(database: &Database) {
         reports
     } else {
         vec![
-            media_step(database, &ledger).await,
-            dossier_step(database, &ledger).await,
-            keyword_details::advance_keyword_details(database, &ledger).await,
-            patrol_step(database, &ledger).await,
+            media_step(database, &ledger, domain_ref).await,
+            dossier_step(database, &ledger, domain_ref).await,
+            keyword_details::advance_keyword_details(database, &ledger, domain_ref).await,
+            patrol_step(database, &ledger, domain_ref).await,
         ]
     };
     for report in &reports {
@@ -126,11 +126,11 @@ pub async fn run_collection_tick(database: &Database) {
 }
 
 /// 媒体投影：把历史发现里还缺封面媒资的行补上工位活。
-async fn media_step(database: &Database, ledger: &TickLedger) -> StepReport {
+async fn media_step(database: &Database, ledger: &TickLedger, domain_ref: Option<uuid::Uuid>) -> StepReport {
     let (report, result) = ledger
         .run_step(
             STEP_MEDIA_ACQUISITION,
-            ensure_discovery_cover_media_work(database),
+            ensure_discovery_cover_media_work_scoped(database, domain_ref),
             |projected| StepOutcome::produced(i64::try_from(*projected).unwrap_or(i64::MAX)),
         )
         .await;
@@ -139,11 +139,11 @@ async fn media_step(database: &Database, ledger: &TickLedger) -> StepReport {
 }
 
 /// 渐进档案：博主那条深度采集的推进。
-async fn dossier_step(database: &Database, ledger: &TickLedger) -> StepReport {
+async fn dossier_step(database: &Database, ledger: &TickLedger, domain_ref: Option<uuid::Uuid>) -> StepReport {
     let (report, result) = ledger
         .run_step(
             STEP_PROGRESSIVE_DOSSIERS,
-            run_progressive_archives(database),
+            run_progressive_archives_scoped(database, domain_ref),
             |summary| summary.step_outcome(),
         )
         .await;
@@ -161,12 +161,12 @@ async fn dossier_step(database: &Database, ledger: &TickLedger) -> StepReport {
 }
 
 /// 巡查：到期就派。目标级的决定住在 `collection_scheduler_target_decision` 上。
-async fn patrol_step(database: &Database, ledger: &TickLedger) -> StepReport {
+async fn patrol_step(database: &Database, ledger: &TickLedger, domain_ref: Option<uuid::Uuid>) -> StepReport {
     let run_ref = ledger.run_ref();
     let (report, result) = ledger
         .run_step(
             STEP_PATROL,
-            run_due_patrol_step(database, run_ref),
+            run_due_patrol_step_scoped(database, run_ref, domain_ref),
             PatrolTickSummary::step_outcome,
         )
         .await;

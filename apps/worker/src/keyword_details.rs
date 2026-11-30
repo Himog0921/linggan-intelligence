@@ -13,16 +13,18 @@ use linggan_storage_postgres::Database;
 pub(crate) async fn advance_keyword_details(
     database: &Database,
     ledger: &TickLedger,
+    domain_ref: Option<uuid::Uuid>,
 ) -> StepReport {
-    if let Err(error) = linggan_evidence::collection_run_progress::advance_runs(database).await {
+    if let Err(error) = linggan_evidence::collection_run_progress::advance_runs_scoped(database, domain_ref).await {
         eprintln!("linggan worker: collection run advancement failed: {error}");
     }
     let (report, result) = ledger
         .run_step(
             STEP_KEYWORD_DETAILS,
-            linggan_evidence::run_keyword_archive_details(
+            linggan_evidence::run_keyword_archive_details_scoped(
                 database,
                 "关键词建档详情补采（调度推进）",
+                domain_ref,
             ),
             linggan_evidence::KeywordDetailTickSummary::step_outcome,
         )

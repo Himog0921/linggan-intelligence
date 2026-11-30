@@ -198,6 +198,14 @@ pub async fn run_due_patrol_step(
     database: &Database,
     scheduler_run_ref: Uuid,
 ) -> Result<PatrolTickSummary, PatrolStepError> {
+    run_due_patrol_step_scoped(database, scheduler_run_ref, None).await
+}
+
+pub async fn run_due_patrol_step_scoped(
+    database: &Database,
+    scheduler_run_ref: Uuid,
+    domain_ref: Option<Uuid>,
+) -> Result<PatrolTickSummary, PatrolStepError> {
     if !patrol_schema_is_ready(database).await? {
         // 如实说「没轮到」，不写一行决定、不建工单；0 个到期规则与「根本没看」是两件事。
         return Err(PatrolStepError::SchemaUnavailable);
@@ -220,7 +228,7 @@ pub async fn run_due_patrol_step(
          JOIN collection_observation_target target USING(target_ref) \
          JOIN collection_monitor_rule_revision revision \
            ON revision.rule_revision_ref=rule.active_revision_ref \
-         WHERE rule.retired_at IS NULL \
+         WHERE ($2::uuid IS NULL OR EXISTS (SELECT 1 FROM observation_domain_target membership JOIN observation_domain domain USING(domain_ref) WHERE membership.target_ref=target.target_ref AND membership.domain_ref=$2 AND membership.role='primary' AND domain.status='active')) AND rule.retired_at IS NULL \
            AND target.monitoring_enabled \
            AND target.lifecycle_state='monitoring' \
            AND revision.automatic_enabled \
@@ -235,6 +243,7 @@ pub async fn run_due_patrol_step(
          ORDER BY rule.monitor_next_run_at,rule.rule_ref LIMIT $1",
     )
     .bind(PATROL_PAGE_SIZE)
+    .bind(domain_ref)
     .fetch_all(database.pool())
     .await?;
 
@@ -244,7 +253,7 @@ pub async fn run_due_patrol_step(
     };
     for rule_ref in &due_rules {
         let (outcome, reason, target_ref, work_order_ref) =
-            queue_one_due_rule(database, scheduler_run_ref, *rule_ref).await?;
+            queue_one_due_rule(database, scheduler_run_ref, *rule_ref, domain_ref).await?;
         // 汇总仍按目标报：人关心的是「哪个词跑了」，规则是它内部的口径。
         if outcome == "queued" {
             summary.queued.push(target_ref);
@@ -263,6 +272,7 @@ async fn queue_one_due_rule(
     database: &Database,
     scheduler_run_ref: Uuid,
     rule_ref: Uuid,
+    domain_ref: Option<Uuid>,
 ) -> Result<(&'static str, &'static str, Uuid, Option<Uuid>), sqlx::Error> {
     let mut transaction = database.pool().begin().await?;
     // 锁**规则**而不是目标：同一个目标的另一条规则该跑就让它跑，两条互不阻塞。
@@ -282,6 +292,29 @@ async fn queue_one_due_rule(
     .bind(rule_ref)
     .fetch_optional(&mut *transaction)
     .await?;
+    // 领域范围的巡检：先锁目标、再看归属，与改角色 / 移出领域同一个顺序（目标 → 归属）。
+    // 把归属的 FOR SHARE 写进锁规则的那句里，会先锁归属再等目标，与改角色互相等成死锁。
+    if let (Some(domain_ref), Some((target_ref, _, _))) = (domain_ref, due) {
+        sqlx::query("SELECT 1 FROM collection_observation_target WHERE target_ref=$1 FOR UPDATE")
+            .bind(target_ref)
+            .execute(&mut *transaction)
+            .await?;
+        let member: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM observation_domain_target membership \
+             JOIN observation_domain domain USING(domain_ref) \
+             WHERE membership.target_ref=$1 AND membership.domain_ref=$2 \
+               AND membership.role='primary' AND domain.status='active' \
+             FOR SHARE OF membership,domain)",
+        )
+        .bind(target_ref)
+        .bind(domain_ref)
+        .fetch_one(&mut *transaction)
+        .await?;
+        if !member {
+            transaction.rollback().await?;
+            return Ok(("deferred", "not_due", target_ref, None));
+        }
+    }
     let Some((target_ref, rule_revision_ref, interval_seconds)) = due else {
         transaction.rollback().await?;
         // 目标引用拿不到时用规则引用回报：调用方只是要在汇总里说清是谁没跑。
@@ -302,7 +335,7 @@ async fn queue_one_due_rule(
         "patrol",
         "定时巡检",
         "agent",
-        None,
+        domain_ref,
         &[],
         None,
         Some(rule_revision_ref),
