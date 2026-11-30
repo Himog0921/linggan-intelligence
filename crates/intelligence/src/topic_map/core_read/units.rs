@@ -180,6 +180,17 @@ pub(super) fn current_unit(
         for key in ["recall", "hierarchy", "proposedTopic"] {
             unit.as_object_mut().unwrap().remove(key);
         }
+    } else {
+        for reference in unit["assignments"].as_array_mut().into_iter().flatten() {
+            if let Some(current) = exact_topic(reference, topics) {
+                reference["label"] = json!(current.display_name);
+            }
+        }
+        for relation in unit["relations"].as_array_mut().into_iter().flatten() {
+            if let Some(current) = exact_topic(relation, topics) {
+                relation["displayName"] = json!(current.display_name);
+            }
+        }
     }
     unit
 }

@@ -1885,7 +1885,7 @@ export function createTopicOverview(context: TopicOverviewContext) {
               ? assignmentKey(a)
               : JSON.stringify(["unassigned", w.workRef, d.unitKey]),
             t = list(source?.topics).find(
-              (t) => a?.topicRef && t.topicRef === a.topicRef,
+              (t) => a?.topicRef && t.topicRef === a.topicRef && (!a.definitionRef || t.definitionRef === a.definitionRef),
             );
           if (!groups.has(key))
             groups.set(key, {
@@ -2038,7 +2038,7 @@ export function createTopicOverview(context: TopicOverviewContext) {
               <div className={cls("lgi-tm-unit-assignments")}>
                 {d.assignments.map((a) => {
                   const t = list(source?.topics).find(
-                    (t) => t.topicRef === a.topicRef,
+                    (t) => t.topicRef === a.topicRef && (!a.definitionRef || t.definitionRef === a.definitionRef),
                   );
                   return (
                     <>

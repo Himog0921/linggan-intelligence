@@ -139,6 +139,21 @@ fn author_context() -> Value {
 }
 
 #[test]
+fn topic_naming_guidance_reaches_both_generation_modes_without_shortening_labels() {
+    for mode in ["author", "reassignment"] {
+        let schema = output_schema(mode);
+        let label = &schema["properties"]["newTopics"]["items"]["properties"]["label"];
+        assert!(label["description"].as_str().unwrap().contains("近邻"));
+        assert_eq!(label["maxLength"], 120);
+    }
+    let label = "抄写时漏字与标点占格要求";
+    let mut candidate = new_topic("n1", root_parent());
+    candidate["label"] = json!(label);
+    let topic: NewTopic = serde_json::from_value(candidate).unwrap();
+    assert_eq!(concept(&topic).label, label);
+}
+
+#[test]
 fn one_new_topic_definition_serves_multiple_units() {
     let fragments = vec![
         fragment("f1", "知道要做却开始不了"),
