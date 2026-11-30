@@ -349,6 +349,91 @@ async fn scoped_patrol_queues_only_due_rules_owned_by_the_selected_domain() {
     assert!(still_due, "excluded rules retain their schedule");
 }
 
+
+/// 改领域角色先锁目标、再改归属；领域范围的巡检必须同一个顺序（目标 → 归属），
+/// 否则两边各持一把、互等对方，PostgreSQL 以 40P01 杀掉其中一笔。
+#[tokio::test]
+#[ignore = "requires an isolated PostgreSQL proof database"]
+async fn scoped_patrol_locks_target_before_domain_membership() {
+    let db = proof_database_for("scoped_patrol_lock_order").await;
+    let target = save_patrol_rule(&db, "creator", "lock-order-patrol", None).await;
+    grant_authorization(
+        &db,
+        &AuthorizationGrant {
+            platform: "xhs",
+            target_kind: "creator",
+            lane: "patrol",
+            purpose: "lock order proof",
+            max_targets: Some(10),
+            max_works_per_target: Some(20),
+            valid_for_days: 1,
+        },
+    )
+    .await
+    .unwrap();
+    make_rule_due(&db, target).await;
+
+    // A：与 `set_target_domain_role` 相同，先锁目标，暂不提交。
+    let mut role_change = db.pool().begin().await.unwrap();
+    sqlx::query(
+        "SELECT target_ref FROM collection_observation_target WHERE target_ref=$1 FOR UPDATE",
+    )
+    .bind(target)
+    .execute(&mut *role_change)
+    .await
+    .unwrap();
+
+    // B：领域范围的巡检在 A 持锁期间开始，必须在目标锁上排队，而不是先拿住归属。
+    let ledger = linggan_evidence::TickLedger::begin(&db)
+        .await
+        .unwrap()
+        .unwrap();
+    let patrol_db = db.clone();
+    let run_ref = ledger.run_ref();
+    let patrol = tokio::spawn(async move {
+        linggan_evidence::run_due_patrol_step_scoped(
+            &patrol_db,
+            run_ref,
+            Some(default_domain_ref()),
+        )
+        .await
+    });
+    let mut waiting = false;
+    for _ in 0..100 {
+        waiting = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM pg_stat_activity \
+             WHERE datname=current_database() AND pid<>pg_backend_pid() \
+               AND wait_event_type='Lock')",
+        )
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+        if waiting {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(waiting, "the scoped patrol blocks behind the role change");
+
+    // A 接着改归属：B 若已先锁住归属，这里就会与 B 互等成死锁。
+    sqlx::query(
+        "UPDATE observation_domain_target SET role='primary', updated_at=scope_001_now() \
+         WHERE target_ref=$1 AND domain_ref=$2",
+    )
+    .bind(target)
+    .bind(default_domain_ref())
+    .execute(&mut *role_change)
+    .await
+    .expect("the role change is not chosen as a deadlock victim");
+    role_change.commit().await.unwrap();
+
+    let summary = patrol
+        .await
+        .unwrap()
+        .expect("the scoped patrol is not chosen as a deadlock victim");
+    assert_eq!(summary.queued, vec![target]);
+}
+
 /// 2026-09-14 adhd 那条关键词规则排期已经到点，却被自己上一次派发时留下的闸门挡住，下一次
 /// 要晚 27 小时；界面上改周期、暂停恢复都只重算排期、不回写闸门，于是每一次调整都撞在同一面
 /// 墙上。下面两组断言分别钉住修复的两半：**推进了排期的派发不留便条**（写侧），

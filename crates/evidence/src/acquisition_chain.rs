@@ -3338,16 +3338,32 @@ pub async fn run_progressive_archives_scoped(
                 .begin()
                 .await
                 .map_err(AcquisitionChainError::from)?;
-            let state: Option<(String, String, String, bool)> = sqlx::query_as(
+            let mut state: Option<(String, String, String, bool)> = sqlx::query_as(
                 "SELECT platform,target_kind,lifecycle_state,monitoring_enabled \
-                 FROM collection_observation_target \
-                 WHERE target_ref=$1 AND ($2::uuid IS NULL OR EXISTS (SELECT 1 FROM observation_domain_target membership JOIN observation_domain domain USING(domain_ref) WHERE membership.target_ref=collection_observation_target.target_ref AND membership.domain_ref=$2 AND membership.role='primary' AND domain.status='active' FOR SHARE OF membership,domain)) FOR UPDATE",
+                 FROM collection_observation_target WHERE target_ref=$1 FOR UPDATE",
             )
             .bind(*target_ref)
-            .bind(domain_ref)
             .fetch_optional(&mut *transaction)
             .await
             .map_err(AcquisitionChainError::from)?;
+            // 先锁目标、再看领域归属（目标 → 归属），与改角色 / 移出领域同一个加锁顺序。
+            if let (Some(domain_ref), Some(_)) = (domain_ref, state.as_ref()) {
+                let member: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM observation_domain_target membership \
+                     JOIN observation_domain domain USING(domain_ref) \
+                     WHERE membership.target_ref=$1 AND membership.domain_ref=$2 \
+                       AND membership.role='primary' AND domain.status='active' \
+                     FOR SHARE OF membership,domain)",
+                )
+                .bind(*target_ref)
+                .bind(domain_ref)
+                .fetch_one(&mut *transaction)
+                .await
+                .map_err(AcquisitionChainError::from)?;
+                if !member {
+                    state = None;
+                }
+            }
             let Some((platform, target_kind, lifecycle_state, monitoring_enabled)) = state else {
                 transaction
                     .rollback()

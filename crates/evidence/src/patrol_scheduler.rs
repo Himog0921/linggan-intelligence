@@ -282,7 +282,7 @@ async fn queue_one_due_rule(
          JOIN collection_observation_target target USING(target_ref) \
          JOIN collection_monitor_rule_revision revision \
            ON revision.rule_revision_ref=rule.active_revision_ref \
-         WHERE rule.rule_ref=$1 AND ($2::uuid IS NULL OR EXISTS (SELECT 1 FROM observation_domain_target membership JOIN observation_domain domain USING(domain_ref) WHERE membership.target_ref=target.target_ref AND membership.domain_ref=$2 AND membership.role='primary' AND domain.status='active' FOR SHARE OF membership,domain)) AND rule.retired_at IS NULL \
+         WHERE rule.rule_ref=$1 AND rule.retired_at IS NULL \
            AND target.monitoring_enabled AND target.lifecycle_state='monitoring' \
            AND revision.automatic_enabled AND revision.mode='fixed' \
            AND rule.monitor_next_run_at IS NOT NULL \
@@ -290,9 +290,31 @@ async fn queue_one_due_rule(
          FOR UPDATE OF rule",
     )
     .bind(rule_ref)
-    .bind(domain_ref)
     .fetch_optional(&mut *transaction)
     .await?;
+    // 领域范围的巡检：先锁目标、再看归属，与改角色 / 移出领域同一个顺序（目标 → 归属）。
+    // 把归属的 FOR SHARE 写进锁规则的那句里，会先锁归属再等目标，与改角色互相等成死锁。
+    if let (Some(domain_ref), Some((target_ref, _, _))) = (domain_ref, due) {
+        sqlx::query("SELECT 1 FROM collection_observation_target WHERE target_ref=$1 FOR UPDATE")
+            .bind(target_ref)
+            .execute(&mut *transaction)
+            .await?;
+        let member: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM observation_domain_target membership \
+             JOIN observation_domain domain USING(domain_ref) \
+             WHERE membership.target_ref=$1 AND membership.domain_ref=$2 \
+               AND membership.role='primary' AND domain.status='active' \
+             FOR SHARE OF membership,domain)",
+        )
+        .bind(target_ref)
+        .bind(domain_ref)
+        .fetch_one(&mut *transaction)
+        .await?;
+        if !member {
+            transaction.rollback().await?;
+            return Ok(("deferred", "not_due", target_ref, None));
+        }
+    }
     let Some((target_ref, rule_revision_ref, interval_seconds)) = due else {
         transaction.rollback().await?;
         // 目标引用拿不到时用规则引用回报：调用方只是要在汇总里说清是谁没跑。
