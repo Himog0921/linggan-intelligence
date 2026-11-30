@@ -7,24 +7,44 @@
 //!
 //! 为什么需要它、抬版本号的规矩，见 `crates/evidence/src/material_processing.rs`。
 //!
+//! 两种模式：
+//!
+//! - **版本升级重排**（`--kinds`）：给缺当前版本作业的键补排，并在同一事务里收口永远领不到的
+//!   旧版本／实况动态 work 行。沿用最初的约定：不带 `--dry-run` 即写入。
+//! - **按终局失败原因重排**（`--terminal-failure`）：只碰「唯一结局就是这种失败」的键，失败原因
+//!   必须登记在 `REQUEUEABLE_TERMINAL_FAILURES`。**默认只预演**，显式 `--apply` 才写入。
+//!
 //! ```text
 //! linggan-media-requeue --kinds asr --dry-run
 //! linggan-media-requeue --kinds asr
+//! linggan-media-requeue --kinds asr --terminal-failure asr_output_missing
+//! linggan-media-requeue --kinds asr --terminal-failure asr_output_missing --apply
 //! ```
 
-use linggan_evidence::REGISTERED_PROCESSOR_KINDS;
+use linggan_evidence::{REGISTERED_PROCESSOR_KINDS, REQUEUEABLE_TERMINAL_FAILURES};
 use std::process::ExitCode;
 
-const USAGE: &str = "用法: linggan-media-requeue --kinds <处理器名,逗号分隔> [--dry-run]";
+const USAGE: &str = "用法: linggan-media-requeue --kinds <处理器名,逗号分隔> [--dry-run]\n\
+     \x20     linggan-media-requeue --kinds <处理器名> --terminal-failure <失败原因> [--apply]";
 
 #[tokio::main]
 async fn main() -> ExitCode {
     let mut kinds: Vec<String> = Vec::new();
     let mut dry_run = false;
+    let mut apply = false;
+    let mut terminal_failure: Option<String> = None;
     let mut arguments = std::env::args().skip(1);
     while let Some(argument) = arguments.next() {
         match argument.as_str() {
             "--dry-run" => dry_run = true,
+            "--apply" => apply = true,
+            "--terminal-failure" => {
+                let Some(value) = arguments.next().filter(|value| !value.is_empty()) else {
+                    eprintln!("--terminal-failure 后面没给失败原因。{USAGE}");
+                    return ExitCode::from(2);
+                };
+                terminal_failure = Some(value);
+            }
             "--kinds" => {
                 let Some(value) = arguments.next() else {
                     eprintln!("--kinds 后面没给处理器名。{USAGE}");
@@ -61,6 +81,28 @@ async fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     }
+    if let Some(failure) = &terminal_failure {
+        if dry_run && apply {
+            eprintln!("--dry-run 与 --apply 不能同时给。{USAGE}");
+            return ExitCode::from(2);
+        }
+        if kinds.len() != 1
+            || !REQUEUEABLE_TERMINAL_FAILURES.contains(&(kinds[0].as_str(), failure.as_str()))
+        {
+            eprintln!(
+                "按失败原因重排只接受一个处理器和一个已登记的失败原因。已登记：{}",
+                REQUEUEABLE_TERMINAL_FAILURES
+                    .iter()
+                    .map(|(kind, failure)| format!("{kind}/{failure}"))
+                    .collect::<Vec<_>>()
+                    .join(",")
+            );
+            return ExitCode::from(2);
+        }
+    } else if apply {
+        eprintln!("--apply 只用于 --terminal-failure；版本升级重排不带 --dry-run 即写入。{USAGE}");
+        return ExitCode::from(2);
+    }
     let Ok(url) = std::env::var("LINGGAN_LOCAL_DATABASE_URL") else {
         eprintln!("linggan media requeue: LINGGAN_LOCAL_DATABASE_URL is not set");
         return ExitCode::FAILURE;
@@ -72,6 +114,9 @@ async fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    if let Some(failure) = terminal_failure {
+        return requeue_terminal_failure(&database, &kinds[0], &failure, !apply).await;
+    }
     println!(
         "linggan media requeue: {} [{}]",
         if dry_run {
@@ -95,12 +140,16 @@ async fn main() -> ExitCode {
         {
             Ok(summaries) => {
                 for summary in &summaries {
+                    let verb = if dry_run { "会" } else { "已" };
                     println!(
-                        "  {} → {}：{} {} 条",
+                        "  {} → {}：{verb}排 {} 条；{verb}收口旧版本 {} 条、实况动态 {} 条；\
+                         收口后仍待处理的旧版本 {} 条",
                         summary.processor_kind,
                         summary.target_version,
-                        if dry_run { "会排" } else { "已排" },
-                        summary.enqueued_jobs
+                        summary.enqueued_jobs,
+                        summary.superseded_works,
+                        summary.live_photo_motion_works,
+                        summary.remaining_outdated_backlog
                     );
                 }
             }
@@ -115,4 +164,38 @@ async fn main() -> ExitCode {
         }
     }
     ExitCode::SUCCESS
+}
+
+async fn requeue_terminal_failure(
+    database: &linggan_storage_postgres::Database,
+    kind: &str,
+    failure: &str,
+    dry_run: bool,
+) -> ExitCode {
+    println!(
+        "linggan media requeue: {} [{kind}/{failure}]",
+        if dry_run {
+            "预演（做完即撤回；写入需 --apply）"
+        } else {
+            "写入"
+        }
+    );
+    match linggan_evidence::requeue_terminal_failure_jobs(database, kind, failure, dry_run).await {
+        Ok(summary) => {
+            let verb = if dry_run { "会" } else { "已" };
+            println!(
+                "  {} → {}：{verb}排 {} 条；{verb}收口旧版本 {} 条",
+                summary.processor_kind,
+                summary.target_version,
+                summary.enqueued_jobs,
+                summary.superseded_works
+            );
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("linggan media requeue: 失败：{error}");
+            eprintln!("  原因：{error:?}");
+            ExitCode::FAILURE
+        }
+    }
 }

@@ -42,6 +42,14 @@ pub enum ProducerRuntimeError {
     MaterialIdentityConflict,
     #[error("no processor version is registered for processor kind: {0}")]
     ProcessorKindNotRegistered(String),
+    /// 只有登记过「成因已在当前版本修复」的终局失败才允许按原因重排；其余失败重排只会再失败一次。
+    #[error(
+        "terminal failure {failure} of processor kind {processor_kind} is not registered as requeueable"
+    )]
+    TerminalFailureNotRequeueable {
+        processor_kind: String,
+        failure: String,
+    },
     // `download_attempt_ref` 在 `linggan_media_upload_session` 上可空，而「已物化」这个状态
     // 隐含它必须有值——这条隐含关系今天只有写入点（同文件的原子 UPDATE）在维护，数据库里
     // 没有 CHECK 把它钉住。读到空值不是「查询失败」，是这条会话行处于它不该处于的状态；

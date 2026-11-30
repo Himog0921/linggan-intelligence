@@ -82,6 +82,8 @@ cargo test -p linggan-evidence --test material_social_postgres --locked -- --ign
 cargo test -p linggan-evidence --test material_media_postgres --locked -- --ignored
 cargo test -p linggan-evidence --test media_processing_concurrency_postgres --locked -- --ignored
 cargo test -p linggan-evidence --test media_processor_requeue_postgres --locked -- --ignored
+# 真实 ffmpeg/ffprobe 与 media worker 二进制：无音轨／空音轨的 audio_extract 以观察结论收尾。
+cargo test -p linggan-worker --test audio_extract_absent_audio_postgres --locked -- --ignored
 cargo test -p linggan-evidence --test creator_lifecycle_postgres --locked -- --ignored
 cargo test -p linggan-evidence --test target_inspector_postgres --locked -- --ignored
 cargo test -p linggan-evidence --test observation_target_dossier_postgres --locked -- --ignored

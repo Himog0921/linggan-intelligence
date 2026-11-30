@@ -1,7 +1,7 @@
 # Linggan 媒体生命周期与材料投影合同
 
 > 状态: 权威当前
-> 最后核对: 2026-09-01
+> 最后核对: 2026-11-30
 > 适用范围: ARC-001 `media-lifecycle-contract`；Browser Producer 媒体观察、字节取得、派生处理、保留/处置，以及 Evidence Library 后续读取投影
 > 事实来源: Mog 已确认的产品运行规则、Issue #128 / PR #132、Browser Producer `0.8.28` / Rust / PostgreSQL 当前实现与真实回执、内容工作台 V2 固定参考、历史 PR #15 语义审查
 > 冲突时以谁为准: 用户最新确认、`AGENTS.md`、真实运行结果、当前代码/数据库/测试、ACCEPTED 决定；历史 V2 和 PR #15 只提供继承证据
@@ -209,6 +209,14 @@ OCR/ASR 文本不是原始 Evidence 的替代物。它属于有血缘的 Materia
 `enqueue_missing_video_frame_jobs` 读取唯一底稿的当前原件资格：仅对范围内普通视频的可读 motion 来源补排；尊重来源工单 `allow_ocr`，排除受限或已清理素材。已有同源有效画面读本（包括明确空结果／不适用）或同 blob/slot 任意版本 full_blob 帧任务时跳过；不升级已有任务，不重复 ASR，不处理实况动态或静态图片，不下载原件、不调用模型。
 
 同一作品的并发调用串行，任务与 pending 事件同事务写入；`--dry-run` 实际执行后回滚，不是只读查询。可认领 work 仍由 `ensure_media_processing_work` 生成，沿既有 worker 领取和执行，不新增常驻补排器。隔离测试分别验证预演、范围、重复／并发、当前读本、处理许可、实际 CLI 与正常领取；实际结果见[执行表](../plans/active/unified-content-understanding-v1.2-execution.md)。历史数据执行、处理器运行及上线仍各自需要相应授权。
+
+### 4.5 永远领不到的处理任务的收口与按失败原因重排（2026-11-30）
+
+认领只领 `processor_kind:当前版本`，且排除实况动态组件。因此两类 `pending`／`retry_wait` 控制行永远不会被领走：同一 `(blob,slot,kind,input_scope)` 已有当前版本作业的旧版本行，以及实况动态组件（motion 为 NOT_APPLICABLE，见本文开头）。`linggan-media-requeue --kinds <kind>` 在补排当前版本作业的同一事务里收口这两类行：控制行改为 `not_applicable`，`last_error` 分别为 `superseded_by_processor_version`／`live_photo_motion_not_applicable`，事件流追加一条 `cancelled`；`attempt_count`、作业、事件与派生原样保留，`leased` 行不碰。输出同时报告收口后仍为旧版本 `pending`／`retry_wait` 的行数，正常应为 0。
+
+成因已在当前版本修复的终局失败另有窄口径重排：`linggan-media-requeue --kinds asr --terminal-failure asr_output_missing` 默认只预演，`--apply` 才写入。它只为「每一次结局都是这种失败、且还没有当前版本作业」的键补排当前版本作业；有成功、派生、在途、其他失败或其他不适用结局的键不碰。可重排的失败按 `REQUEUEABLE_TERMINAL_FAILURES` 白名单登记，目前只有 asr `local-v1`／`local-v2` 时代 launchd PATH 缺 ffmpeg 造成的 `asr_output_missing`。两个模式都不常驻、不自动运行。
+
+`audio_extract` 在调用 ffmpeg 前用 ffprobe 观察音轨：容器没有声明音轨记 `no_audio_stream_observed`，声明了音轨但读不到一个音频包记 `no_audio_packets_observed`，两者都以「已完成、无输出」收尾，不再重试三次后终局失败。前者与转录同词，底稿就绪判断已把它读作「无可用口播，已结案」；后者不替转录结案。历史上已终局的 `audio_extract` 不改写。
 
 ## 5. 保留、清理、撤回与失效传播
 

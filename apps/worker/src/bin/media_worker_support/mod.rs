@@ -198,12 +198,62 @@ pub(crate) fn sha256_hex(value: &[u8]) -> String {
 /// `service` + `revision` 能把一次故障钉到某次部署上，而不用去比对启动时刻。
 ///
 /// 只在拿到数据库地址之后说：没有地址是拒绝启动，那条路上不该先发出一行「我起来了」。
+/// ffprobe 的 JSON 输出里，`key` 这一项列出了至少一条记录吗（`streams`、`packets` 等）。
+///
+/// 只认「列表存在且非空」；缺这一项或不是列表都算探测结果无效，由调用方当作处理失败，
+/// 而不是读成「没有」——把探测失败说成「没有音轨」会把一次故障记成一个事实。
+pub(crate) fn probe_lists_entries(stdout: &[u8], key: &str) -> Result<bool, String> {
+    let value: serde_json::Value =
+        serde_json::from_slice(stdout).map_err(|_| "audio_stream_probe_invalid".to_owned())?;
+    Ok(!value[key]
+        .as_array()
+        .ok_or_else(|| "audio_stream_probe_invalid".to_owned())?
+        .is_empty())
+}
+
 pub(crate) fn emit_startup_event() {
     linggan_evidence::RuntimeEvent::new(
         linggan_evidence::SERVICE_MEDIA_WORKER,
         linggan_evidence::EVENT_STARTUP,
     )
     .emit();
+}
+
+#[cfg(test)]
+mod probe_tests {
+    use super::probe_lists_entries;
+
+    /// 2026-11-30 用本机 ffprobe 8.1 实测的三种输出形状：无音轨、声明了音轨却一个包都没有、正常音轨。
+    #[test]
+    fn probe_output_distinguishes_absent_empty_and_present_audio() {
+        assert_eq!(
+            probe_lists_entries(
+                br#"{"programs":[],"stream_groups":[],"streams":[]}"#,
+                "streams"
+            ),
+            Ok(false)
+        );
+        assert_eq!(
+            probe_lists_entries(br#"{"programs":[],"streams":[{"index":1}]}"#, "streams"),
+            Ok(true)
+        );
+        assert_eq!(
+            probe_lists_entries(br#"{"packets":[]}"#, "packets"),
+            Ok(false)
+        );
+        assert_eq!(
+            probe_lists_entries(br#"{"packets":[{"stream_index":1}]}"#, "packets"),
+            Ok(true)
+        );
+    }
+
+    /// 探测输出读不懂时是失败，不是「没有音轨」。
+    #[test]
+    fn an_unreadable_probe_is_a_failure_not_an_absence() {
+        assert!(probe_lists_entries(b"", "packets").is_err());
+        assert!(probe_lists_entries(br#"{"streams":[]}"#, "packets").is_err());
+        assert!(probe_lists_entries(br#"{"packets":null}"#, "packets").is_err());
+    }
 }
 
 #[cfg(test)]
