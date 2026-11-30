@@ -1,5 +1,5 @@
 {
-  "fingerprint": "414a4c87400bbbe76b652a1a94eddad3c5ca625d0d3e8f9676a41e2bf5d6f0ba",
+  "fingerprint": "89e3c1d704011d8cad8f9c20f784189724dcbd67d3f1ee66b787fe957616cf8a",
   "inputs": [
     {
       "path": "AGENTS.md",
@@ -471,11 +471,11 @@
     },
     {
       "path": "apps/web/src/pages/topics/Topics.module.css",
-      "sha256": "da55979c8ae623a790190cc20bf78c3ab0f0feb7a7f66a0d1f27030d69d5cd51"
+      "sha256": "4b76b4dae7b1e1a737b0f7f214b0ae38378a0d88db778cc2e856038a232cf8d0"
     },
     {
       "path": "apps/web/src/pages/topics/TopicsPage.tsx",
-      "sha256": "f01d4e90d705417456cb628a431a2bcc393b5c49158d12ae035edbcaf719ee25"
+      "sha256": "c0aa40aa7b1dd0e472fd3cf6be61a24fcaf51bb2a3cc759753a9530b895f8cc7"
     },
     {
       "path": "apps/web/src/pages/topics/Workspace.module.css",
@@ -487,11 +487,11 @@
     },
     {
       "path": "apps/web/src/pages/topics/engine.tsx",
-      "sha256": "5b2ea9723dcf5c5cf1d4ae26daa19c5925b4e624c12b799619019ffacb037d9b"
+      "sha256": "cad4505a1ff07440ff2e20a38d610f4a57e41a892b8fdf2b120a9fcf98403e0e"
     },
     {
       "path": "apps/web/src/pages/topics/topicOverview.tsx",
-      "sha256": "2c94d28dc9eaca3efa1ae2c07632adb28889a84e49fc8ef942e7fa05ab3454d5"
+      "sha256": "17c23cdfdfd9a1eda23ac49356a06cd8a59a9e99c76647f7cebe9b2cd61d93cf"
     },
     {
       "path": "apps/web/src/pages/workbench/ImagePages.module.css",
@@ -623,7 +623,7 @@
     },
     {
       "path": "apps/web/src/shared/SelectField.tsx",
-      "sha256": "d4ce102a04cad727e0639093789fef5186f9f50e4cb862e9cbd28e10824649e7"
+      "sha256": "50620e7bc15451abd2263753d1d3d6727b78955f1c61642ba0092ac23f45f8a5"
     },
     {
       "path": "apps/web/src/shared/Sidebar.tsx",
@@ -659,7 +659,7 @@
     },
     {
       "path": "docs/design/changes/lids-component-change.json",
-      "sha256": "6e2f61a835891ce17f9eaa76625b2aac07fb8525a8d9fda2be1f56c3ca873348"
+      "sha256": "e787630d1b96ad1c539718ef4503322f199a7dac581f3f78a1c9517bb6004981"
     },
     {
       "path": "docs/design/lids/catalog-source.json",

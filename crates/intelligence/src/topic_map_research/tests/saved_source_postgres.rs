@@ -267,7 +267,13 @@ async fn thirty_first_comment_and_real_creator_parent_reopen_then_restrict_toget
         .find(|f| f.field == "parent_comment_context")
         .unwrap()
         .source_ref;
+    let before_signal = topic_map::read_model::source_revision(&db).await.unwrap();
     let signal = signal_support::seed_signal(&db, config, child, parent).await;
+    let with_signal = topic_map::read_model::source_revision(&db).await.unwrap();
+    assert_ne!(before_signal, with_signal);
+    assert!(before_signal.same_direction_sources(&with_signal),
+        "the later semantic result does not replace an earlier direction source");
+    assert!(!with_signal.same_direction_sources(&before_signal));
     let latest = super::load_inputs_for_works(&db, D, config, &[work])
         .await
         .unwrap();

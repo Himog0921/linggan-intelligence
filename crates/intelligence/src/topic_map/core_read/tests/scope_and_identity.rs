@@ -85,6 +85,21 @@ fn withdrawn_compared_definition_clears_decision_but_preserves_source_discussion
 }
 
 #[test]
+fn current_projection_uses_official_names_for_matching_definition_refs() {
+    let old = json!({"status":"matched","assignments":[{"topicRef":Uuid::from_u128(100),
+        "definitionRef":Uuid::from_u128(101),"label":"历史名称"}],
+        "relations":[{"topicRef":Uuid::from_u128(200),"definitionRef":Uuid::from_u128(201),
+        "relation":"narrower","reason":"关系依据"}]});
+    let mut topics = [topic(100),topic(200)];
+    topics[0].display_name = "当前主题".into();
+    topics[1].display_name = "当前关联主题".into();
+    let current = units::current_unit(&old, None, &topics, &HashSet::new());
+    assert_eq!(current["assignments"][0]["label"], "当前主题");
+    assert_eq!(current["relations"][0]["displayName"], "当前关联主题");
+    assert_eq!(old["assignments"][0]["label"], "历史名称");
+}
+
+#[test]
 fn frozen_definition_does_not_inherit_current_version_even_with_the_same_label() {
     let frozen = json!({"unitId":"frozen-unit","status":"matched","assignments":[{
         "topicRef":Uuid::from_u128(100),"definitionRef":Uuid::from_u128(101),"label":"同名主题"}],

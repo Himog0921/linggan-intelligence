@@ -58,6 +58,9 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
   const researchRequests = new Map<string, ResearchRequestState>();
   const readControllers = new Set<AbortController>();
   let bootstrapDomain = "";
+  /** Topic-tree FIND text: a navigation aid only, never part of the URL or the statistics scope. */
+  let treeQuery = "";
+  let findFocusRequest: { label: string | null; start: number | null; end: number | null; direction: "forward" | "backward" | "none" | null } | null = null;
   const listeners = new Set<() => void>(),
     controllers = new Set<AbortController>();
   let root: HTMLDivElement | null = null,
@@ -221,6 +224,7 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
   let progressError = "",
     progressLoading = false,
     progressEpoch = 0;
+  let domainScope: { query: string; value: T.Snapshot["scope"] } | undefined;
   let snapshot: T.Snapshot | null = null,
     progress: TopicProgress | null = null,
     loading = false,
@@ -345,8 +349,8 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
     get snapshot() {
       return snapshot;
     },
-    get discussionsView() {
-      return topicDialogs.discussionsView;
+    get domainScope() {
+      return domainScope?.query === query({ topicRef: "" }) ? domainScope.value : undefined;
     },
     get loading() {
       return loading;
@@ -386,6 +390,33 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
       return (mode: string) => {
         state.mapMode = mode;
         persist();
+        render();
+      };
+    },
+    get setFilter() {
+      return applyFilter;
+    },
+    get setQuery() {
+      return (value: string) => {
+        state.query = value.trim();
+        state.tab = "content";
+        persist();
+        render();
+      };
+    },
+    get setMaterialMode() {
+      return (mode: string) => {
+        state.materialMode = mode;
+        persist();
+        render();
+      };
+    },
+    get treeQuery() {
+      return treeQuery;
+    },
+    get setTreeQuery() {
+      return (value: string) => {
+        treeQuery = value;
         render();
       };
     },
@@ -497,6 +528,19 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
     materialsLoading = false;
     materialsError = "";
     readError = "";
+    const scopeQuery = query({ topicRef: "" });
+    if (state.topicRef && (requireCurrent || domainScope?.query !== scopeQuery)) {
+      domainScope = undefined;
+      void request(`/api/local/topic-map/summary${requireCurrent ? "/current" : ""}?${scopeQuery}`, decodeSnapshot)
+        .then(({ scope }) => {
+          if (epoch !== fetchEpoch) return;
+          domainScope = { query: scopeQuery, value: scope };
+          render();
+        })
+        .catch(() => {
+          // A failed domain count remains unknown; the selected topic still loads.
+        });
+    }
     render();
     try {
       const result = await request(
@@ -522,6 +566,7 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
         return await load();
       }
       if (state.topicRef && !topic(state.topicRef)) state.topicRef = "";
+      if (!result.scope.topicRef) domainScope = { query: query({ topicRef: "" }), value: result.scope };
       persist(true);
       loading = false;
       materialsLoading = true;
@@ -541,6 +586,7 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
         throw new Error("材料读取合同不完整");
       // Replace the whole version if authority changed between the two reads.
       snapshot = materials;
+      if (!materials.scope.topicRef) domainScope = { query: query({ topicRef: "" }), value: materials.scope };
       materialsLoading = false;
     } catch (caughtError) {
       const error = caught(caughtError);
@@ -597,6 +643,7 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
           if (state.domainRef !== domain || disposed) return;
           if (owner?.type === "save" && payload.action === "saveAlternative")
             owner.savedAlternativeRef = result.subjectRef || undefined;
+          if (payload.action === "bindTopic") domainScope = undefined;
           await load();
           if (dialogState === owner && owner)
             dialogFeedback(`已保存 · 回执 ${result.receiptRef}`);
@@ -711,6 +758,17 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
     mainScrollRequest = resetMainScroll
       ? 0
       : root?.querySelector("[data-topic-main]")?.scrollTop || 0;
+    // A main render remounts the content tree; a FIND that was being typed in must keep the caret.
+    const active = document.activeElement;
+    findFocusRequest =
+      active instanceof HTMLInputElement && root?.contains(active) && active.closest("[data-find]")
+        ? {
+            label: active.getAttribute("aria-label"),
+            start: active.selectionStart,
+            end: active.selectionEnd,
+            direction: active.selectionDirection,
+          }
+        : null;
     mainRevision++;
     notify();
   }
@@ -775,13 +833,13 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
         ) : (
           topicOverview.journey()
         )}
-        <footer className={cls("lgi-tm-footer")}>
-          <span>{esc(snapshot.methodVersion || "方法尚未读取")}</span>
+        {state.view === "journey" && <footer className={cls("lgi-tm-footer")}>
           <details>
             <summary>{"数据范围与来源边界"}</summary>
+            <p>{esc(snapshot.methodVersion || "方法尚未读取")}</p>
             {topicOverview.coverage()}
           </details>
-        </footer>
+        </footer>}
       </>
     ) : (
       empty("当前图谱尚未读取", "读取页面不启动模型研究或平台采集。")
@@ -1031,7 +1089,7 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
       <>
         <h3>{"当前方法与范围"}</h3>
         <p>{esc(activeSnapshot.methodVersion)}</p>
-        <p>{esc(activeSnapshot.sourceBoundary)}</p>
+        {topicOverview.coverage()}
         <div className={cls("lgi-tm-callout")}>
           {
             "主阶段：发现与理解、求助与评估、选择支持、开始实践、长期管理。受阻与转换为覆盖层，不能加进主阶段分布。"
@@ -1854,13 +1912,22 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
       render();
       return;
     }
-    if (action === "topic") {
+    if (action === "topic" || action === "topic-materials") {
+      if (action === "topic-materials") state.tab = "content";
       state.topicRef = id;
       state.stage = "";
       resetMainScroll = true;
       persist();
       if (dialog) closeDialog();
       await load();
+      return;
+    }
+    if (action === "collapse-all") {
+      const topics = list(snapshot?.topics).filter((t) => t.lifecycleState !== "superseded");
+      const parents = topics.filter((t) => topics.some((c) => c.parentTopicRef === t.topicRef)).map((t) => t.topicRef);
+      state.collapsed = list(state.collapsed).length ? [] : parents;
+      persist();
+      render();
       return;
     }
     if (action === "collapse") {
@@ -1961,7 +2028,23 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
       return;
     }
     if (action === "unassigned") {
-      openDialog("materials", { unassigned: true });
+      if (!state.topicRef) {
+        openDialog("materials", { unassigned: true });
+        return;
+      }
+      const epoch = fetchEpoch;
+      try {
+        const domainSnapshot = await request(
+          `/api/local/topic-map/overview?${query({ topicRef: "" })}`, decodeSnapshot,
+        );
+        if (epoch === fetchEpoch)
+          openDialog("materials", { unassigned: true, snapshot: domainSnapshot });
+      } catch (error) {
+        if (epoch === fetchEpoch) {
+          notice = `未归类材料读取失败：${caught(error).message}`;
+          renderNotice();
+        }
+      }
       return;
     }
     if (action === "materials-more") {
@@ -2138,6 +2221,7 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
           decodeStructure,
           async (result) => {
             active.structureApplied = true;
+            domainScope = undefined;
             await load();
             if (dialogState === active)
               dialogFeedback(
@@ -2201,7 +2285,7 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
               navigate(`${WORKBENCH_PATH}?${new URLSearchParams({ domain, work: result.workId, view: "body" })}`);
           },
         );
-      } catch (error) { dialogFeedback(`加入选题池未完成：${caught(error).message}`); }
+      } catch (error) { dialogFeedback(`打开创作正文未完成：${caught(error).message}`); }
       return;
     }
     if (action === "export-alternative") {
@@ -2422,30 +2506,27 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
       render();
       return;
     }
-    if (target.dataset.filter === "plotPlatform") {
-      state.plotPlatform = target.value;
+    if (target.dataset.filter) applyFilter(target.dataset.filter, target.value);
+  }
+  /** One write path for scope filters: native selects (journey, dialogs) and the C17 scope bar both land here. */
+  function applyFilter(key: string, value: string) {
+    if (key === "plotPlatform") {
+      state.plotPlatform = value;
       persist();
       render();
       return;
     }
-    if (
-      target.dataset.filter &&
-      urlKeys.includes(target.dataset.filter as T.TextStateKey)
-    ) {
-      state[target.dataset.filter as T.TextStateKey] = target.value;
-      if (target.dataset.filter === "windowDays")
+    if (urlKeys.includes(key as T.TextStateKey)) {
+      state[key as T.TextStateKey] = value;
+      if (key === "windowDays")
         state[
           state.view === "journey" ? "journeyWindowDays" : "overviewWindowDays"
-        ] = target.value;
-      if (
-        ["topicRef", "platform", "windowDays", "path", "overlay"].includes(
-          target.dataset.filter,
-        )
-      ) {
+        ] = value;
+      if (["topicRef", "platform", "windowDays", "path", "overlay"].includes(key)) {
         state.stage = "";
         resetMainScroll = true;
       }
-      if (target.dataset.filter === "domainRef") {
+      if (key === "domainRef") {
         state.topicRef = "";
         state.compare = [];
       }
@@ -2485,6 +2566,11 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
     getMainVersion: () => mainRevision,
     getNotice: () => notice,
     isMutationBusy: () => pending || mutations.busy,
+    consumeFindFocus() {
+      const value = findFocusRequest;
+      findFocusRequest = null;
+      return value;
+    },
     consumeMainScroll() {
       const value = mainScrollRequest;
       mainScrollRequest = null;
@@ -2495,6 +2581,12 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
     getContextActions: () => (
       <>
         {mutationRetry()}
+        {state.topicRef && snapshot ? (
+          <>
+            {btn("定义与依据", "definition", state.topicRef, "lgi-tm-quiet")}
+            {btn("判断这个方向", "judge", state.topicRef, "lgi-tm-quiet")}
+          </>
+        ) : null}
         {btn(
           "我的备选",
           "saved",

@@ -1,11 +1,14 @@
-import { TopicProgress } from './TopicProgress';
-import { OperationsCoverage, OperationsWorkBadge } from './OperationsCoverage';
+import { OperationsWorkBadge } from './OperationsCoverage';
 import { IntelligenceIcon } from '../../shared/IntelligenceIcon';
-import type { JSX, ReactNode } from "react";
+import { Fragment, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { TopicPatterns } from "./TopicPatterns";
+import { OverviewDetails, OverviewPages, SupplyMeter } from "./OverviewSections";
+import desktop from "./OverviewSections.module.css";
 import { OverviewReadouts } from "./OverviewReadouts";
 import { OverviewDistribution } from "./OverviewDistribution";
 import { ViewSwitch } from "../../shared/ViewSwitch";
+import { SelectField } from "../../shared/SelectField";
+import { FindField } from "../../shared/FindField";
 import { attributes, inlineStyle } from "./elementProps";
 import {
   comparisonScopeNote,
@@ -44,6 +47,7 @@ import {
   title,
 } from "./topicModel";
 import type * as T from "./types";
+type ButtonAttrs = ButtonHTMLAttributes<HTMLButtonElement>;
 
 /** Read-only page projection inputs; commands stay in the controller. */
 export interface TopicOverviewContext {
@@ -51,7 +55,7 @@ export interface TopicOverviewContext {
   readonly selectedWorks: () => T.Work[];
   readonly topic: (ref: string | null | undefined) => T.Topic | undefined;
   readonly snapshot: T.Snapshot | null;
-  readonly discussionsView: (ns: T.Work[]) => JSX.Element;
+  readonly domainScope: T.Snapshot["scope"] | undefined;
   readonly loading: boolean;
   readonly readError: string;
   readonly requireSnapshot: () => T.Snapshot;
@@ -67,8 +71,14 @@ export interface TopicOverviewContext {
   readonly topicName: (ref: string) => string;
   readonly changeView: (view: string) => void;
   readonly setMapMode: (mode: string) => void;
+  readonly setFilter: (key: string, value: string) => void;
+  readonly setQuery: (value: string) => void;
+  readonly setMaterialMode: (mode: string) => void;
+  readonly treeQuery: string;
+  readonly setTreeQuery: (value: string) => void;
 }
 export function createTopicOverview(context: TopicOverviewContext) {
+  let structureExpanded = false;
   const select = (
     key: T.TextStateKey,
     label: string,
@@ -201,15 +211,40 @@ export function createTopicOverview(context: TopicOverviewContext) {
       </>
     );
   }
+  /** Same rule as the 「高表现」 filter: the platform's saved like threshold; unknown likes are never high. */
+  function isHighWork(w: T.Work) {
+    const threshold = platformStats(context.snapshot?.statistics).find((p) => p.platform === w.platform)?.highPerformanceThreshold;
+    return known(threshold) && known(w.likes) && w.likes >= threshold;
+  }
+  function stat(label: string, value: number | null | undefined, high = false) {
+    const available = known(value);
+    return (
+      <span className={cls(`lgi-tm-stat ${available ? (high ? "is-high" : "") : "is-unknown"}`)}
+        title={available ? undefined : "未获取到该互动数据，不等于 0"}>
+        <span className={cls("v7-sr-only")}>{available ? `${label} ` : `${label} 未获取`}</span>
+        {available ? number(value) : <span aria-hidden="true">—</span>}
+      </span>
+    );
+  }
+  /** Ledger rows: one line of title, one of facts, one of excerpt; the four interaction columns align across rows. */
   function materialRows(ns: T.Work[]) {
     return (
       <>
         <div className={cls("lgi-tm-evidence-list")}>
+          <div className={cls("lgi-tm-evidence-head")} aria-hidden={"true"}>
+            <span></span>
+            <span>{"材料"}</span>
+            <span>{"赞"}</span>
+            <span>{"藏"}</span>
+            <span>{"评"}</span>
+            <span>{"分享"}</span>
+            <span>{"操作"}</span>
+          </div>
           {ns.map((w) => {
             const cover = coverUrl(w);
+            const high = isHighWork(w);
             return (
-              <>
-                <article className={cls("lgi-tm-evidence-row")}>
+                <article className={cls("lgi-tm-evidence-row")} key={w.workRef}>
                   <button
                     type={"button"}
                     className={cls("lgi-tm-evidence-cover")}
@@ -227,43 +262,43 @@ export function createTopicOverview(context: TopicOverviewContext) {
                       </>
                     ) : (
                       <>
-                        <span>{"封面尚未采集"}</span>
+                        <span>{"封面"}<br />{"未载入"}</span>
                       </>
                     )}
                   </button>
                   <div className={cls("lgi-tm-evidence-copy")}>
-                    <h3>
-                      {btn(
-                        esc(title(w)),
-                        "reader",
-                        w.workRef,
-                        "lgi-tm-title-link",
-                      )}
+                    <h3 title={esc(title(w))}>
+                      <button type="button" className={cls("lgi-tm-title-link")}
+                        data-action="reader" data-id={w.workRef}>
+                        {esc(title(w))}
+                      </button>
                     </h3>
                     <div className={cls("lgi-tm-material-meta")}>
-                      <span>{esc(platformName(w.platform))}</span>
                       <span
-                        className={cls("lgi-tm-material-author")}
-                        title={esc(w.creatorDisplayName || "作者未知")}
+                        className={cls("lgi-tm-material-source")}
+                        title={[platformName(w.platform), w.creatorDisplayName || "作者未知", publishedTime(w)].join(" · ")}
                       >
-                        {esc(w.creatorDisplayName || "作者未知")}
-                      </span>
-                      <span
-                        className={cls("lgi-tm-material-date")}
-                        title={esc(publishedTime(w))}
-                      >
-                        {esc(publishedTime(w))}
+                        {esc(platformName(w.platform))}
+                        {" · "}
+                        <span className={cls("lgi-tm-material-author")}>{esc(w.creatorDisplayName || "作者未知")}</span>
+                        {" · "}
+                        <span className={cls("lgi-tm-material-date")}>{esc(publishedTime(w, false))}</span>
                       </span>
                       {w.own
                         ? badge(
                             w.ownBreakout ? "我方手动爆款" : "我方作品",
-                            w.ownBreakout,
+                            w.ownBreakout ? "signal" : "category",
                           )
                         : ""}
                       <OperationsWorkBadge coverage={context.snapshot?.scope.operations} workRef={w.workRef} />
-                      {badge(
-                        list(w.topicRefs).length ? "已有方向依据" : "待归方向",
-                      )}
+                      {list(w.topicRefs).length
+                        ? (() => {
+                            const ref = w.topicRefs.includes(context.state.topicRef) ? context.state.topicRef : w.topicRefs[0];
+                            const label = context.topic(ref)?.displayName || "已归类";
+                            return <span className={desktop.clip} title={label}>{badge(label, "category")}</span>;
+                          })()
+                        : badge("尚未归类", "unknown")}
+                      {high ? badge("高表现", "signal") : ""}
                     </div>
                     <p className={cls("lgi-tm-excerpt")}>
                       {esc(
@@ -273,50 +308,29 @@ export function createTopicOverview(context: TopicOverviewContext) {
                           fragmentText(w.evidenceFragment) ||
                           (authorUnavailable(w)
                             ? "作者原文当前不可用，可核对其他合格来源。"
-                            : "当前没有可展示的正文片段。"),
+                            : ""),
                       )}
                     </p>
                     {materialSourceNote(w)}
-                    <div className={cls("lgi-tm-material-footer")}>
-                      <div className={cls("lgi-tm-material-numbers")}>
-                        <span>
-                          {"赞 "}
-                          <b>{number(w.likes)}</b>
-                        </span>
-                        <span>
-                          {"藏 "}
-                          <b>{number(w.collects)}</b>
-                        </span>
-                        <span>
-                          {"评 "}
-                          <b>{number(w.comments)}</b>
-                        </span>
-                        <span>
-                          {"分享 "}
-                          <b>{number(w.shares)}</b>
-                        </span>
-                      </div>
-                      <div className={cls("lgi-tm-row")}>
-                        {btn(
-                          readLabel(w, "阅读原文与讨论"),
-                          "reader",
-                          w.workRef,
-                          "lgi-tm-quiet",
-                        )}
-                        {btn(
-                          "人工保留备选",
-                          "manual-save",
-                          w.workRef,
-                          "",
-                          w.readable
-                            ? ""
-                            : 'disabled title="当前作者来源不足，已有评论仍可阅读"',
-                        )}
-                      </div>
-                    </div>
+                  </div>
+                  {stat("点赞", w.likes, high)}
+                  {stat("收藏", w.collects)}
+                  {stat("评论", w.comments)}
+                  {stat("分享", w.shares)}
+                  <div className={cls("lgi-tm-evidence-actions")}>
+                    {btn(
+                      <>{readLabel(w, "原文与讨论")}<IntelligenceIcon name="external" size={14}/></>,
+                      "reader",
+                      w.workRef,
+                      "lgi-tm-text-action",
+                    )}
+                    <button type="button" className={cls("lgi-tm-evidence-save")}
+                      data-action="manual-save" data-id={w.workRef} disabled={!w.readable}
+                      title={w.readable ? undefined : "当前作者来源不足，已有评论仍可阅读"}>
+                      保留备选
+                    </button>
                   </div>
                 </article>
-              </>
             );
           })}
         </div>
@@ -326,6 +340,9 @@ export function createTopicOverview(context: TopicOverviewContext) {
   function materialWorkspace() {
     const ns = workspaceWorks(),
       limit = 12,
+      filtered = Boolean(context.state.query) || context.state.materialMode !== "latest",
+      loaded = list(context.snapshot?.works).length,
+      total = context.snapshot?.scope.totalWorkCount,
       names = list(context.snapshot?.topics).filter(
         (t) =>
           t.lifecycleState !== "superseded" &&
@@ -340,32 +357,12 @@ export function createTopicOverview(context: TopicOverviewContext) {
           className={cls("lgi-tm-workspace-content")}
           aria-label={"匹配材料"}
         >
-          <div className={cls("lgi-tm-section-head")}>
-            <div>
-              <h3>{"材料与讨论"}</h3>
-            <p>
-              <strong>{[ns.length, " 篇当前匹配"].join("")}</strong>
-              {context.snapshot?.scope?.totalWorkCount !== ns.length
-                ? ` · ${number(context.snapshot?.scope?.totalWorkCount)} 篇服务端范围`
-                : ""}
-            </p>
-            </div>
-            <div className={cls("lgi-tm-row")}>
+          {context.state.view === "journey" && (
+            <div className={cls("lgi-tm-work-tools")}>
               {materialSearch()}
-              {[
-                ["latest", "最新作品"],
-                ["high", "高表现"],
-                ["ordinary", "常规作品"],
-              ].map(([id, name]) =>
-                tab(
-                  name,
-                  "material-mode",
-                  id,
-                  context.state.materialMode === id,
-                ),
-              )}
+              {materialModeSwitch()}
             </div>
-          </div>
+          )}
           {scopeChips()}
           {context.state.query ? (
             <>
@@ -393,51 +390,24 @@ export function createTopicOverview(context: TopicOverviewContext) {
           ) : (
             ""
           )}
-          {context.state.materialMode !== "latest" ? (
-            <>
-              <p className={cls("lgi-tm-note")}>
-                {
-                  "高表现与常规作品按已保存的平台样本规则筛选，未知指标不计为0；不等于低粉高赞或我方手动爆款。"
-                }
-              </p>
-            </>
-          ) : (
-            ""
-          )}
           {ns.length ? (
             <>
               {materialRows(ns.slice(0, limit))}
-              <div className={cls("lgi-tm-section-head")}>
-                <span className={cls("lgi-tm-note")}>
-                  {[
-                    "展示 ",
-                    Math.min(limit, ns.length),
-                    " / ",
-                    ns.length,
-                    " 篇",
-                  ].join("")}
-                </span>
-                {btn(
-                  "查看全部匹配材料",
+              <div className={cls("lgi-tm-evidence-footer")}>
+                <span>{ns.length > limit ? btn(
+                  `${filtered ? "当前匹配" : "当前范围"} ${number(filtered ? ns.length : total)} 篇`,
                   "subset",
                   ns.map((w) => w.workRef).join(","),
-                  "lgi-tm-quiet",
-                )}
+                  "lgi-tm-text-action",
+                  { title: "查看全部匹配材料" },
+                ) : `${filtered ? "当前匹配" : "当前范围"} ${number(filtered ? ns.length : total)} 篇`}
+                  {known(total) && loaded < total ? ` · 已载入 ${number(loaded)} 篇` : ""}
+                </span>
+                <span>「—」表示未获取，不等于 0</span>
               </div>
             </>
           ) : (
             emptyWorkspace()
-          )}
-          {context.state.view === "overview" ? (
-            <>
-              <details className={cls("lgi-tm-core-details")}>
-                <summary>{"已有讨论与场景"}</summary>
-                {context.discussionsView(ns)}
-                {sceneList(ns)}
-              </details>
-            </>
-          ) : (
-            ""
           )}
         </section>
       </>
@@ -452,6 +422,25 @@ export function createTopicOverview(context: TopicOverviewContext) {
           data-loaded={!busy}
           aria-label={"主题图谱导航"}
         >
+          <div className={cls("lgi-tm-sidebar-head")}>
+            <div className={cls("lgi-tm-kicker")}>
+              <strong>{"TOPIC MAP"}</strong>
+              <span>
+                {"主题结构 · " +
+                  number(list(context.snapshot?.topics).filter((t) => t.lifecycleState !== "superseded").length) +
+                  " 个"}
+              </span>
+            </div>
+            <FindField
+              className={cls("lgi-tm-find lgi-tm-tree-find")}
+              label={"查找主题"}
+              placeholder={"主题名称"}
+              trigger={"debounce_250"}
+              value={context.treeQuery}
+              onCommit={context.setTreeQuery}
+              disabled={busy}
+            />
+          </div>
           <div
             id={"topic-map-navigation"}
             className={cls(
@@ -486,21 +475,21 @@ export function createTopicOverview(context: TopicOverviewContext) {
               <><IntelligenceIcon name="grid" size={16}/>我方矩阵</>,
               "identity",
               "",
-              "lgi-tm-quiet",
+              "lgi-tm-tree-tool",
               busy ? "disabled" : "",
             )}
             {btn(
               <><IntelligenceIcon name="info" size={16}/>计数与统计口径</>,
               "method",
               "",
-              "lgi-tm-quiet",
+              "lgi-tm-tree-tool",
               busy ? "disabled" : "",
             )}
             {btn(
               <><IntelligenceIcon name="edit" size={16}/>调整归属</>,
               "move-topic",
               "",
-              "lgi-tm-quiet",
+              "lgi-tm-tree-tool",
               busy ? "disabled" : "",
             )}
           </div>
@@ -523,88 +512,77 @@ export function createTopicOverview(context: TopicOverviewContext) {
       (p) => p && typeof p.platform === "string" && p.workCount !== 0,
     );
   }
-  function platformControl() {
+  /** LIDS scope bar (--lgi-scope-*): C17 SelectField triggers sharing one ink frame. Each segment writes through setFilter. */
+  function scopeBar() {
+    type ScopeKey = "platform" | "windowDays" | "path" | "overlay";
     const ids = [...new Set(observedPlatforms().map((p) => p.platform))];
     if (context.state.platform && !ids.includes(context.state.platform))
       ids.push(context.state.platform);
-    if (ids.length < 2 && !context.state.platform)
-      return ids.length ? (
-        <>
-          <span className={cls("lgi-tm-platform-context")}>
-            {esc(platformName(ids[0]))}
-          </span>
-        </>
-      ) : (
-        ""
-      );
-    return select("platform", "平台", [
-      ["", "全部平台"],
-      ...ids.map((id) => [id, platformName(id)] as const),
-    ]);
-  }
-  function controls() {
+    const segments: { key: ScopeKey; name: string; label: string; options: (readonly [string, string])[] }[] = [];
+    segments.push({ key: "platform", name: "平台", label: "统计平台", options: [["", "全部平台"], ...ids.map((id) => [id, platformName(id)] as const)] });
+    const journey = context.state.view === "journey";
+    segments.push({
+      key: "windowDays",
+      name: "时间",
+      label: journey ? "笔记时间" : "发布时间",
+      options: [["", "全部时间"], ["7", "近7天"], ["30", "近30天"], ["90", "近90天"]],
+    });
+    if (journey) {
+      segments.push({ key: "path", name: "经历", label: "经历路径", options: [["", "全部经历"], ["family", "家庭支持"], ["adult", "成年自我管理"]] });
+      segments.push({ key: "overlay", name: "状态", label: "跨阶段状态", options: [["", "全部状态"], ["obstruction_recurrence", "受阻与反复"], ["transition_handoff", "环境转换与支持交接"]] });
+    }
     return (
-      <>
-        <div className={cls("lgi-tm-toolbar")} aria-label={"当前统计范围"}>
-          {platformControl()}
-          {select(
-            "windowDays",
-            context.state.view === "journey" ? "笔记时间" : "发布时间",
-            [
-              ["", "全部时间"],
-              ["7", "近7天"],
-              ["30", "近30天"],
-              ["90", "近90天"],
-            ],
-          )}
-          {context.state.view === "journey" ? (
-            <>
-              {select("path", "经历", [
-                ["", "全部经历"],
-                ["family", "家庭支持"],
-                ["adult", "成年自我管理"],
-              ])}
-              {select("overlay", "跨阶段状态", [
-                ["", "全部状态"],
-                ["obstruction_recurrence", "受阻与反复"],
-                ["transition_handoff", "环境转换与支持交接"],
-              ])}
-            </>
-          ) : (
-            ""
-          )}
-        </div>
-      </>
+      <div className={cls("lgi-tm-scope-bar")} role={"group"} aria-label={"统计范围"}>
+        {segments.map((segment) => (
+          <label className={cls("lgi-tm-scope-segment")} key={segment.key}>
+            <span>{segment.name}</span>
+            <SelectField
+              compact
+              iconChevron
+              label={segment.label}
+              value={String(context.state[segment.key] ?? "")}
+              options={segment.options.map(([value, label]) => ({ value, label }))}
+              onChange={(value) => context.setFilter(segment.key, value)}
+            />
+          </label>
+        ))}
+      </div>
     );
   }
+  /** C16 FIND: commits after 250ms; keywords filter the returned materials only, never the server statistics. */
   function materialSearch() {
     return (
-      <>
-        <form className={cls("lgi-tm-search")} data-form={"search"}>
-          <label className={cls("v7-sr-only")} htmlFor={"topic-map-search"}>
-            {"查找材料与方向"}
-          </label>
-          <div className={cls("lgi-tm-row")}>
-            <input
-              id={"topic-map-search"}
-              name={"query"}
-              defaultValue={esc(context.state.query)}
-              placeholder={"查找材料与方向"}
-            />
-            <button className={cls("lgi-tm-button")} type={"submit"}>
-              {"查找"}
-            </button>
-          </div>
-        </form>
-      </>
+      <FindField
+        className={cls("lgi-tm-find")}
+        label={"查找材料与方向"}
+        placeholder={"标题、作者或正文"}
+        trigger={"debounce_250"}
+        value={context.state.query}
+        onCommit={context.setQuery}
+        inputId={"topic-map-search"}
+        name={"query"}
+        shortcut
+      />
+    );
+  }
+  function materialModeSwitch() {
+    return (
+      <ViewSwitch
+        className={cls("lgi-tm-mode-switch")}
+        label={"材料筛选"}
+        value={context.state.materialMode}
+        options={[
+          { key: "latest", label: "最新作品" },
+          { key: "high", label: "高表现" },
+          { key: "ordinary", label: "常规作品" },
+        ]}
+        onChange={context.setMaterialMode}
+      />
     );
   }
   function summary() {
     const activeSnapshot = context.requireSnapshot();
-    const asOf = new Date(activeSnapshot.scope.asOf);
-    const observedThrough = Number.isFinite(asOf.getTime())
-      ? new Intl.DateTimeFormat("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }).format(asOf)
-      : null;
+    const works = context.selectedWorks();
     const selected = context.topic(context.state.topicRef),
       parents = [],
       visited = new Set();
@@ -622,50 +600,25 @@ export function createTopicOverview(context: TopicOverviewContext) {
         >
           <div className={cls("lgi-tm-summary-heading")}>
             <div className={cls("lgi-tm-summary-identity")}>
-
-            <nav aria-label={"当前主题路径"}>
-              {btn("全部方向", "topic", "", "lgi-tm-quiet")}
-              {parents.map((t) => (
-                <>
-                  <span aria-hidden={"true"}>{"/"}</span>
-                  {btn(
-                    esc(t.displayName),
-                    "topic",
-                    t.topicRef,
-                    "lgi-tm-quiet",
-                    {
-                      title: t.displayName,
-                      "aria-current": t === selected ? "page" : undefined,
-                    },
-                  )}
-                </>
-              ))}
-            </nav>
-            {context.state.view === "overview" ? (
-              <span className={cls("lgi-tm-scope-subtitle")}>
-                {selected ? "当前主题的已观察材料" : "当前领域的已观察材料"}
-                {observedThrough && <time dateTime={asOf.toISOString()}> · 更新于 {observedThrough}</time>}
-              </span>
-            ) : null}
-            </div>
-            <div className={cls("lgi-tm-row")}>
               {selected ? (
-                <>
-                  {btn(
-                    "定义与依据",
-                    "definition",
-                    selected.topicRef,
-                    "lgi-tm-quiet",
-                  )}
-                  {btn("判断这个方向", "judge", selected.topicRef)}
-                </>
-              ) : (
-                ""
-              )}
-              <details className={cls("lgi-tm-scope-filter")}>
-                <summary aria-label="选择统计平台与发布时间" title="调整统计平台与发布时间"><IntelligenceIcon name="filter" size={16}/>筛选</summary>
-                <div className={cls("lgi-tm-scope-filter-panel")}>{controls()}</div>
-              </details>
+                <nav className={cls("lgi-tm-path")} aria-label={"当前主题路径"}>
+                  {btn("全部方向", "topic", "", "lgi-tm-path-link")}
+                  {parents.slice(0, -1).map((t) => (
+                    <Fragment key={t.topicRef}>
+                      <span aria-hidden={"true"}>{"/"}</span>
+                      {btn(esc(t.displayName), "topic", t.topicRef, "lgi-tm-path-link", { title: t.definitionText || t.displayName })}
+                    </Fragment>
+                  ))}
+                  <span aria-hidden={"true"}>{"/"}</span>
+                  <span>{selected.parentTopicRef ? "子主题" : "主题"}</span>
+                </nav>
+              ) : null}
+              <h2 className={cls("lgi-tm-page-title")} title={selected?.definitionText || selected?.displayName || "全部方向"}>
+                {selected ? esc(selected.displayName) : "全部方向"}
+              </h2>
+            </div>
+            <div className={cls("lgi-tm-summary-actions")}>
+              {scopeBar()}
               <ViewSwitch
                 className={cls("lgi-tm-view-switch")}
                 label={"主题图谱视图"}
@@ -678,45 +631,31 @@ export function createTopicOverview(context: TopicOverviewContext) {
               />
             </div>
           </div>
-          <div className={cls("lgi-tm-overview-band")} aria-label="主题概览与样本表现">
+          <div
+            className={cls("lgi-tm-overview-band")}
+            aria-label="主题概览与样本表现"
+            data-readouts={2 + 2 * platformStats(selected?.statistics || activeSnapshot.statistics).filter((p) => p.workCount !== 0).length}
+          >
             <OverviewReadouts
               statistics={selected?.statistics || activeSnapshot.statistics}
               scope={activeSnapshot.scope}
+              domainScope={context.domainScope}
+              works={works}
             />
             <OverviewDistribution
               compact
-              works={context.selectedWorks().filter((w) => w.platform === plotPlatform(selected?.statistics || activeSnapshot.statistics))}
+              works={works.filter((w) => w.platform === plotPlatform(selected?.statistics || activeSnapshot.statistics))}
               platform={platformStats(selected?.statistics || activeSnapshot.statistics).find((p) => p.platform === plotPlatform(selected?.statistics || activeSnapshot.statistics))}
               statistics={selected?.statistics || activeSnapshot.statistics}
               scope={activeSnapshot.scope}
               headControls={observedPlatforms(selected?.statistics || activeSnapshot.statistics).length > 1 ? plotSelect(selected?.statistics || activeSnapshot.statistics) : null}
             />
           </div>
-          <div aria-label="主题处理与运营状态">
-            <TopicProgress progress={activeSnapshot.scope.progress} />
-            <OperationsCoverage coverage={(selected?.statistics || activeSnapshot.statistics).operations} />
-          </div>
-          {known(context.snapshot?.scope?.totalWorkCount) &&
-          activeSnapshot.scope.totalWorkCount >
-            list(activeSnapshot.works).length ? (
-            <>
-              <p className={cls("lgi-tm-note lgi-tm-partial")}>
-                {[
-                  "当前载入 ",
-                  number(list(activeSnapshot.works).length),
-                  " / ",
-                  number(activeSnapshot.scope.totalWorkCount),
-                  " 篇；上方统计为服务端完整范围。",
-                ].join("")}
-              </p>
-            </>
-          ) : (
-            ""
-          )}
         </section>
       </>
     );
   }
+  /** Topic tree: single-line names on one grid (toggle · name · count); a level indents by one toggle width. */
   function tree() {
     const topics = list(context.snapshot?.topics).filter(
         (t) => t.lifecycleState !== "superseded",
@@ -726,32 +665,53 @@ export function createTopicOverview(context: TopicOverviewContext) {
           !t.parentTopicRef ||
           !topics.some((x) => x.topicRef === t.parentTopicRef),
       );
-    function branch(t: T.Topic, trail = new Set<string>()): ReactNode {
-      if (trail.has(t.topicRef)) return "";
+    const q = normalizeSearch(context.treeQuery);
+    const hit = (t: T.Topic) => !q || normalizeSearch(t.displayName).includes(q);
+    const subtreeHit = (t: T.Topic, trail = new Set<string>()): boolean => {
+      if (trail.has(t.topicRef)) return false;
+      const next = new Set(trail).add(t.topicRef);
+      return hit(t) || topics.some((c) => c.parentTopicRef === t.topicRef && subtreeHit(c, next));
+    };
+    const highlight = (name: string): ReactNode => {
+      if (!q) return esc(name);
+      const i = normalizeSearch(name).indexOf(q);
+      if (i < 0 || normalizeSearch(name).length !== name.length) return esc(name);
+      return <>{esc(name.slice(0, i))}<mark>{esc(name.slice(i, i + q.length))}</mark>{esc(name.slice(i + q.length))}</>;
+    };
+    function branch(t: T.Topic, level: number, trail = new Set<string>()): ReactNode {
+      if (trail.has(t.topicRef) || (q && !subtreeHit(t))) return "";
       const next = new Set(trail);
       next.add(t.topicRef);
       const children = topics.filter((c) => c.parentTopicRef === t.topicRef),
-        expanded = !list(context.state.collapsed).includes(t.topicRef);
+        expanded = Boolean(q) || !list(context.state.collapsed).includes(t.topicRef),
+        parent = context.topic(t.parentTopicRef);
+      const peek = [
+        number(t.statistics?.workCount) + " 篇作品",
+        children.length ? children.length + " 个子主题" : "",
+        parent ? "属于「" + parent.displayName + "」" : "",
+        t.lifecycleState === "candidate" ? "候选方向" : "",
+      ].filter(Boolean).join(" · ");
       return (
         <>
-          <li>
+          <li key={t.topicRef}>
             <div
               className={cls(
                 "lgi-tm-tree-row " +
-                  String(
-                    context.state.topicRef === t.topicRef ? "is-active" : "",
-                  ),
+                  (children.length ? "is-parent " : "") +
+                  (context.state.topicRef === t.topicRef ? "is-active" : ""),
               )}
+              style={inlineStyle(`--lvl:${level}`)}
             >
-              {children.length ? (
+              {children.length && !q ? (
                 btn(
-                  expanded ? "−" : "+",
+                  <IntelligenceIcon name="chevron" size={14} />,
                   "collapse",
                   t.topicRef,
                   "lgi-tm-tree-toggle",
                   {
                     "aria-label": `${expanded ? "收起" : "展开"}${t.displayName}`,
                     "aria-expanded": expanded,
+                    tabIndex: -1,
                   },
                 )
               ) : (
@@ -760,7 +720,7 @@ export function createTopicOverview(context: TopicOverviewContext) {
                 </>
               )}
               {btn(
-                esc(t.displayName),
+                highlight(t.displayName),
                 "topic",
                 t.topicRef,
                 "lgi-tm-tree-name",
@@ -768,19 +728,11 @@ export function createTopicOverview(context: TopicOverviewContext) {
                   title: t.displayName,
                   "aria-current":
                     context.state.topicRef === t.topicRef ? "page" : undefined,
-                },
-              )}
-              {t.lifecycleState === "candidate" ? (
-                <>
-                  <span
-                    className={cls("lgi-tm-candidate-dot")}
-                    title={"候选方向"}
-                  >
-                    {"候选"}
-                  </span>
-                </>
-              ) : (
-                ""
+                  "aria-description": t.lifecycleState === "candidate" ? "候选方向" : undefined,
+                  "data-tree-item": "",
+                  "data-peek": peek,
+                  "data-parent-ref": t.parentTopicRef || "",
+                } as ButtonAttrs,
               )}
               <span
                 className={cls("lgi-tm-num")}
@@ -791,7 +743,7 @@ export function createTopicOverview(context: TopicOverviewContext) {
             </div>
             {children.length && expanded ? (
               <>
-                <ul>{children.map((c) => branch(c, next))}</ul>
+                <ul>{children.map((c) => branch(c, level + 1, next))}</ul>
               </>
             ) : (
               ""
@@ -821,6 +773,13 @@ export function createTopicOverview(context: TopicOverviewContext) {
         .forEach((c) => optionBranch(c, next));
     }
     roots.forEach((t) => optionBranch(t));
+    const current = roots.filter((t) => !legacyConcept(t));
+    const visible = current.filter((t) => !q || subtreeHit(t));
+    const parentRefs = new Set(topics.map((t) => t.parentTopicRef));
+    const groups = visible.filter((t) => parentRefs.has(t.topicRef));
+    const singles = visible.filter((t) => !parentRefs.has(t.topicRef));
+    const legacy = roots.filter(legacyConcept).filter((t) => !q || subtreeHit(t));
+    const hasParents = topics.some((t) => topics.some((c) => c.parentTopicRef === t.topicRef));
     return (
       <>
         <label className={cls("lgi-tm-mobile-tree-picker lgi-tm-control")}>
@@ -835,51 +794,81 @@ export function createTopicOverview(context: TopicOverviewContext) {
             {pickerOptions}
           </select>
         </label>
-        <div className={cls("lgi-tm-tree")} aria-label={"稳定主题结构"}>
+        <div className={cls("lgi-tm-tree")} aria-label={"稳定主题结构"} data-tree="" data-searching={q ? "" : undefined}>
           <h2 className={cls("v7-sr-only")}>{"主题列表"}</h2>
           <div
             className={cls(
-              "lgi-tm-tree-row " +
+              "lgi-tm-tree-row lgi-tm-tree-root " +
                 String(!context.state.topicRef ? "is-active" : ""),
             )}
           >
-            {btn("全部方向", "topic", "", "lgi-tm-tree-name")}
+            {btn("全部方向", "topic", "", "lgi-tm-tree-name", {
+              "aria-current": !context.state.topicRef ? "page" : undefined,
+              "data-tree-item": "",
+            } as ButtonAttrs)}
             <span className={cls("lgi-tm-num")}>
-              {number(context.snapshot?.scope?.totalWorkCount)}
+              {number(context.domainScope?.totalWorkCount)}
             </span>
           </div>
-          <ul>
-            {roots.filter((t) => !legacyConcept(t)).map((t) => branch(t))}
-          </ul>
-          {roots.some(legacyConcept) ? (
+          <div className={cls("lgi-tm-tree-row lgi-tm-tree-unassigned")} style={inlineStyle("--lvl:2")}>
+            <span className={cls("lgi-tm-tree-spacer")} aria-hidden={"true"}></span>
+            {btn("其中未归入主题", "unassigned", "", "lgi-tm-tree-name", {
+              title: "全部方向中尚未归入任何主题的材料",
+              "data-tree-item": "",
+            } as ButtonAttrs)}
+            <span className={cls("lgi-tm-num")}>
+              {number(context.domainScope?.unclassifiedWorkCount)}
+            </span>
+          </div>
+          {groups.length ? (
+            <>
+              <div className={cls("lgi-tm-tree-label")}>
+                <span>{"主题目录"}</span>
+                {hasParents && !q
+                  ? btn(list(context.state.collapsed).length ? "全部展开" : "全部收起", "collapse-all", "", "lgi-tm-tree-all")
+                  : <span></span>}
+                <span>{"作品"}</span>
+              </div>
+              <ul>{groups.map((t) => branch(t, 1))}</ul>
+            </>
+          ) : (
+            ""
+          )}
+          {singles.length ? (
+            <>
+              <div className={cls("lgi-tm-tree-label")}>独立主题</div>
+              <ul>{singles.map((t) => branch(t, 1))}</ul>
+            </>
+          ) : null}
+          {legacy.length ? (
             <>
               <details
                 className={cls("lgi-tm-core-details")}
                 data-tree-legacy=""
                 {...attributes(
-                  context.state.legacyExpanded ||
-                    roots.some(
-                      (t) =>
-                        legacyConcept(t) &&
-                        t.topicRef === context.state.topicRef,
-                    )
+                  q ||
+                    context.state.legacyExpanded ||
+                    legacy.some((t) => t.topicRef === context.state.topicRef)
                     ? "open"
                     : "",
                 )}
               >
                 <summary>
-                  {["旧方法候选 · ", roots.filter(legacyConcept).length].join(
-                    "",
-                  )}
+                  {["旧方法候选 · ", legacy.length].join("")}
                 </summary>
                 <p className={cls("lgi-tm-note")}>
                   {
                     "保留原声与历史归属，尚待稳定概念归纳；这些节点不代表已形成专业主题树。"
                   }
                 </p>
-                <ul>{roots.filter(legacyConcept).map((t) => branch(t))}</ul>
+                <ul>{legacy.map((t) => branch(t, 1))}</ul>
               </details>
             </>
+          ) : (
+            ""
+          )}
+          {q && !visible.length && !legacy.length ? (
+            <p className={cls("lgi-tm-note")}>{"没有名称包含「" + context.treeQuery.trim() + "」的主题"}</p>
           ) : (
             ""
           )}
@@ -892,12 +881,6 @@ export function createTopicOverview(context: TopicOverviewContext) {
               </p>
             </>
           )}
-          <div className={cls("lgi-tm-tree-row lgi-tm-tree-unassigned")}>
-            {btn("尚未归入主题", "unassigned", "", "lgi-tm-tree-name")}
-            <span className={cls("lgi-tm-num")}>
-              {number(context.snapshot?.scope?.unclassifiedWorkCount)}
-            </span>
-          </div>
           <p className={cls("v7-sr-only")}>
             {"每个数字为去重作品，子主题之间可以重叠。"}
           </p>
@@ -1104,21 +1087,35 @@ export function createTopicOverview(context: TopicOverviewContext) {
     );
   }
   function overview() {
+    const candidateCount = candidateRows().length;
     return (
       <>
         <div className={cls("lgi-tm-view-toolbar")}>
           <nav className={cls("lgi-tm-work-tabs")} aria-label={"概览工作视角"}>
-            {context.views.map(([id, name]) =>
-              tab(name, "tab", id, context.state.tab === id),
-            )}
+            {context.views.map(([id, name]) => id === "candidates" && candidateCount > 0
+              ? <Fragment key={id}>{btn(
+                  <>{name}<small className={cls("lgi-tm-tab-count")} aria-hidden="true">{number(candidateCount)}</small></>,
+                  "tab", id, "lgi-tm-tab", { "aria-pressed": context.state.tab === id },
+                )}</Fragment>
+              : <Fragment key={id}>{tab(name, "tab", id, context.state.tab === id)}</Fragment>)}
           </nav>
-          {btn("主题 × 旅程", "matrix", "", "lgi-tm-quiet")}
+          <div className={cls("lgi-tm-work-side")}>
+            {context.state.tab === "content" ? (
+              <>
+                <div className={cls("lgi-tm-work-tools")}>
+                  {materialSearch()}
+                  {materialModeSwitch()}
+                </div>
+                <span className={cls("lgi-tm-work-sep")} aria-hidden={"true"}></span>
+              </>
+            ) : null}
+            {btn(<>主题 × 旅程<IntelligenceIcon name="external" size={14}/></>, "matrix", "", "lgi-tm-text-action")}
+          </div>
         </div>
         {context.state.tab === "content" ? (
           <div className={cls("lgi-tm-material-first")}>{materialWorkspace()}</div>
         ) : (
           <>
-            {changesBar()}
             {context.state.tab === "structure"
               ? structure()
               : context.state.tab === "patterns"
@@ -1229,6 +1226,46 @@ export function createTopicOverview(context: TopicOverviewContext) {
     );
   }
   function structure() {
+    const selected = context.topic(context.state.topicRef);
+    const childrenInScope = children();
+    const inScope = childrenInScope.length ? childrenInScope : selected ? [selected] : [];
+    const changed = context.state.changesOnly ? new Set(changeRows().map(change => change.topicRef)) : null;
+    const rows = changed ? inScope.filter(row => changed.has(row.topicRef)) : inScope;
+    const max = Math.max(1, ...rows.map(t => t.statistics?.workCount ?? 0));
+    return <>
+      {rows.length ? <OverviewPages items={rows}>{page =>
+        <table className={desktop.ledger} aria-label="子主题供给">
+          <thead><tr>
+            <th className={desktop.structureName}>子主题</th>
+            <th>内容供给</th>
+            <th className={desktop.right}>样本高表现率</th>
+            <th className={desktop.right}>创作者</th>
+            <th className={desktop.right}>操作</th>
+          </tr></thead>
+          <tbody>{page.map(t => {
+            const scopes = platformStats(t.statistics);
+            const single = scopes.length === 1 ? scopes[0] : undefined;
+            return <tr key={t.topicRef}>
+              <td><strong className={`${desktop.clip} ${desktop.strong}`} title={t.displayName}>{t.displayName}</strong></td>
+              <td><SupplyMeter count={t.statistics?.workCount} maximum={max} /></td>
+              <td className={`${desktop.right} ${desktop.numeric}`}>
+                {single?.highPerformanceThreshold != null ? pct(single.highPerformanceCount, single.knownLikeCount) : "—"}
+              </td>
+              <td className={`${desktop.right} ${desktop.numeric}`}>{number(t.statistics?.authorCount)}</td>
+              <td className={desktop.right}>{btn(<>查看材料<IntelligenceIcon name="external" size={14} /></>,
+                "topic-materials", t.topicRef, "lgi-tm-text-action")}</td>
+            </tr>;
+          })}</tbody>
+        </table>
+      }</OverviewPages> : empty(changed ? "当前范围没有主题变化" : "当前范围没有子主题")}
+      {rows.length > 0 && <p className={desktop.note}>「—」表示样本不足或未提供，不等于 0%。</p>}
+      <OverviewDetails label="分布与比较" expanded={structureExpanded || context.state.changesOnly}
+        onExpand={open => { structureExpanded = open; }}>
+        {() => <>{changesBar()}{structureDetails()}</>}
+      </OverviewDetails>
+    </>;
+  }
+  function structureDetails() {
     const allRows = children(),
       changed = new Set(changeRows().map((c) => c.topicRef));
     const rows = allRows.filter(
@@ -1238,11 +1275,7 @@ export function createTopicOverview(context: TopicOverviewContext) {
       <>
         {allRows.length ? (
           <>
-            <div className={cls("lgi-tm-section-head")}>
-              <div>
-                <h3>{"主题供给分布"}</h3>
-                <p>{"点名称下钻，勾选最多三个方向并排比较。"}</p>
-              </div>
+            <div className={cls("lgi-tm-section-head lgi-tm-tab-tools")}>
               <div className={cls("lgi-tm-overview-tools")}>
                 {tab(
                   "表格",
@@ -1578,7 +1611,7 @@ export function createTopicOverview(context: TopicOverviewContext) {
         [
           [0, 20, "≤20赞"],
           [21, 99, "21–99赞"],
-          [100, 499, "100–499赞"],
+          [100, 199, "100–199赞"], [200, 499, "200–499赞"],
           [500, 999, "500–999赞"],
           [1000, Infinity, "≥1,000赞"],
           [null, null, "指标缺失"],
@@ -1852,7 +1885,7 @@ export function createTopicOverview(context: TopicOverviewContext) {
               ? assignmentKey(a)
               : JSON.stringify(["unassigned", w.workRef, d.unitKey]),
             t = list(source?.topics).find(
-              (t) => a?.topicRef && t.topicRef === a.topicRef,
+              (t) => a?.topicRef && t.topicRef === a.topicRef && (!a.definitionRef || t.definitionRef === a.definitionRef),
             );
           if (!groups.has(key))
             groups.set(key, {
@@ -2005,7 +2038,7 @@ export function createTopicOverview(context: TopicOverviewContext) {
               <div className={cls("lgi-tm-unit-assignments")}>
                 {d.assignments.map((a) => {
                   const t = list(source?.topics).find(
-                    (t) => t.topicRef === a.topicRef,
+                    (t) => t.topicRef === a.topicRef && (!a.definitionRef || t.definitionRef === a.definitionRef),
                   );
                   return (
                     <>
@@ -2157,13 +2190,9 @@ export function createTopicOverview(context: TopicOverviewContext) {
         }));
     return (
       <>
-        <div className={cls("lgi-tm-section-head")}>
-          <div>
-            <h3>{"这些内容，实际在怎样讲？"}</h3>
-            {researchCoverageSummary(ns)}
-          </div>
-        </div>
         <TopicPatterns works={ns} />
+        <OverviewDetails label="讨论与研究依据">{() => <>
+        {researchCoverageSummary(ns)}
         <section className={cls("lgi-tm-section")}>
           <h3>{"哪些具体问题已形成回答任务？"}</h3>
           <div className={cls("lgi-tm-pattern-grid")}>
@@ -2194,6 +2223,7 @@ export function createTopicOverview(context: TopicOverviewContext) {
           <h3>{"具体讨论与场景"}</h3>
           {sceneList(ns)}
         </section>
+        </>}</OverviewDetails>
       </>
     );
   }
@@ -2327,226 +2357,95 @@ export function createTopicOverview(context: TopicOverviewContext) {
     ).size;
   }
   function sources() {
-    const activeSnapshot = context.requireSnapshot();
-    const rows = list(activeSnapshot.sources)
-        .slice()
-        .sort((a, b) => b.workCount - a.workCount),
-      top3 = rows
-        .filter((r) => r.authorExternalId)
-        .slice(0, 3)
-        .reduce((n, r) => n + r.workCount, 0),
-      ps = platformStats(activeSnapshot.statistics),
-      configured = ps.filter((p) => p.highPerformanceThreshold != null),
-      high = configured.reduce(
-        (n, p) =>
-          n + (known(p.highPerformanceCount) ? p.highPerformanceCount : 0),
-        0,
-      ),
-      highSources = rows.filter(
-        (r) =>
-          r.authorExternalId &&
-          platformStats(r.statistics).some(
-            (p) => known(p.highPerformanceCount) && p.highPerformanceCount > 0,
-          ),
-      ).length;
-    return (
-      <>
-        <div className={cls("lgi-tm-section-head")}>
-          <div>
-            <h3>{"这些材料主要来自谁？"}</h3>
-            <p>{"作者贡献引用当前服务端统计范围，作品按身份去重。"}</p>
-          </div>
-          {btn("我方与对标范围", "identity")}
-        </div>
-        <div className={cls("lgi-tm-source-summary")}>
-          <div>
-            <span>{"内容来源"}</span>
-            <strong>{number(activeSnapshot.statistics.authorCount)}</strong>
-            <span>
-              {[
-                "位已观察创作者 · ",
-                number(activeSnapshot.statistics.unknownAuthorCount),
-                " 篇作者未知",
-              ].join("")}
-            </span>
-          </div>
-          <div>
-            <span>{"前三位已知来源贡献"}</span>
-            <strong>{pct(top3, activeSnapshot.statistics.workCount)}</strong>
-            <span>
-              {[
-                top3,
-                " / ",
-                number(activeSnapshot.statistics.workCount),
-                " 篇当前样本",
-              ].join("")}
-            </span>
-          </div>
-          <div>
-            <span>{"样本高表现参考"}</span>
-            <strong>{configured.length ? number(high) : "规则未设置"}</strong>
-            <span>
-              {configured.length
-                ? `涉及 ${highSources} 位已知作者 · ${configured.length < ps.length ? "部分平台已设规则" : "按各平台已设规则"}`
-                : "不擅自判定高表现"}
-            </span>
-          </div>
-        </div>
-        <div className={cls("lgi-tm-table-scroll")}>
-          <table>
-            <thead>
-              <tr>
-                <th>{"创作者"}</th>
-                <th>{"作品 / 样本占比"}</th>
-                <th>{"主要方向"}</th>
-                <th>{"样本表现 / 可判定分母"}</th>
-                <th>{"作品"}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((r) => (
-                <>
-                  <tr>
-                    <td>
-                      <div className={cls("lgi-tm-source-who")}>
-                        {avatar(r.creatorDisplayName)}
-                        <div>
-                          <strong>
-                            {esc(r.creatorDisplayName || "作者未知")}
-                          </strong>
-                          <p>{esc(platformName(r.platform))}</p>
-                        </div>
-                      </div>
-                    </td>
-                    <td>
-                      <b className={cls("lgi-tm-num")}>{number(r.workCount)}</b>
-                      {[
-                        " 篇 · ",
-                        pct(r.workCount, activeSnapshot.statistics.workCount),
-                      ].join("")}
-                    </td>
-                    <td>
-                      {list(r.topicRefs)
-                        .map((ref) => esc(context.topicName(ref)))
-                        .join("、") || "尚未归主题"}
-                    </td>
-                    <td>
-                      {platformStats(r.statistics).map((p) => (
-                        <>
-                          <p>
-                            {p.highPerformanceThreshold == null
-                              ? "样本规则未设置"
-                              : `${number(p.highPerformanceCount)} / ${number(p.knownLikeCount)} · ${pct(p.highPerformanceCount, p.knownLikeCount)}`}
-                            <br />
-                            {[number(p.unknownLikeCount), " 篇点赞未知"].join(
-                              "",
-                            )}
-                          </p>
-                        </>
-                      ))}
-                    </td>
-                    <td>
-                      {btn(
-                        "查看作品",
-                        "subset",
-                        list(r.workRefs).join(","),
-                        "lgi-tm-quiet",
-                      )}
-                    </td>
-                  </tr>
-                </>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        {rows.length ? "" : empty("当前范围没有作者作品")}
-        <p className={cls("lgi-tm-note")}>
-          {
-            "作品可由多条采集路径取得，总量只计一次。不据来源集中程度判断作者能力。"
+    const snapshot = context.requireSnapshot();
+    const rows = list(snapshot.sources).slice().sort((a, b) => b.workCount - a.workCount);
+    const maximum = Math.max(1, rows[0]?.workCount ?? 0);
+    const works = new Map(snapshot.works.map(work => [work.workRef, work]));
+    if (!rows.length) return empty("当前范围没有作者作品");
+    return <OverviewPages items={rows}>{(page, offset) =>
+      <table className={desktop.ledger} aria-label="创作者来源分布">
+        <thead><tr>
+          <th className={desktop.rank}>#</th>
+          <th className={desktop.sourceName}>创作者</th>
+          <th className={desktop.sourceTopic}>主要方向</th>
+          <th>作品数</th>
+          <th className={desktop.right}>占比</th>
+        </tr></thead>
+        <tbody>{page.map((row, index) => {
+          const rank = offset + index + 1;
+          const name = row.creatorDisplayName || "作者未知";
+          const topicRefs = list(row.topicRefs);
+          const topicCounts = new Map<string, number>();
+          for (const ref of list(row.workRefs)) {
+            for (const topicRef of list(works.get(ref)?.topicRefs))
+              topicCounts.set(topicRef, (topicCounts.get(topicRef) ?? 0) + 1);
           }
-        </p>
-        {materialsSection()}
-      </>
-    );
+          const ranked = topicRefs.slice().sort((a, b) => (topicCounts.get(b) ?? 0) - (topicCounts.get(a) ?? 0));
+          const [first, second] = ranked;
+          const leading = first && (!second || (topicCounts.get(first) ?? 0) > (topicCounts.get(second) ?? 0))
+            ? context.topicName(first) : "多个方向";
+          return <tr key={`${row.platform}:${row.authorExternalId ?? rank}`}>
+            <td className={desktop.numeric}>{String(rank).padStart(2, "0")}</td>
+            <td>{row.workRefs?.length
+              ? <button type="button" className={cls("lgi-tm-title-link") + " " + desktop.rowAction + " " + desktop.clip}
+                  data-action="subset" data-id={row.workRefs.join(",")}
+                  aria-label={`查看${name}的作品 · ${platformName(row.platform)}`} title={`${name} · ${platformName(row.platform)}`}>{name}</button>
+              : <strong className={desktop.clip} title={name}>{name}</strong>}</td>
+            <td>{ranked.length
+              ? <span className={desktop.clip} title={ranked.map(context.topicName).join("、")}>{badge(leading, "category")}</span>
+              : <span className={desktop.clip}>尚未归主题</span>}</td>
+            <td><SupplyMeter count={row.workCount} maximum={maximum} /></td>
+            <td className={`${desktop.right} ${desktop.numeric}`}>{pct(row.workCount, snapshot.statistics.workCount)}</td>
+          </tr>;
+        })}</tbody>
+      </table>
+    }</OverviewPages>;
+  }
+  function candidateRows() {
+    const selectedRef = context.state.topicRef;
+    return [
+      ...list(context.snapshot?.topics)
+        .filter(t => t.lifecycleState === "candidate" &&
+          (!selectedRef || t.topicRef === selectedRef || t.parentTopicRef === selectedRef))
+        .map(t => ({ ref: t.topicRef, label: t.displayName, count: t.statistics?.workCount, action: "topic-materials" })),
+      ...list(context.snapshot?.candidates)
+        .map(candidate => ({ ref: candidate.workRef, label: candidate.label, count: 1, action: "reader" })),
+    ];
   }
   function candidates() {
-    const activeSnapshot = context.requireSnapshot();
-    const rows = list(context.snapshot?.topics).filter(
-      (t) => t.lifecycleState === "candidate",
-    );
-    return (
-      <>
-        <div className={cls("lgi-tm-section-head")}>
-          <div>
-            <h3>{"新方向与尚未归类的材料"}</h3>
-            <p>{"候选有依据即可查看；新增结构不等于市场增长。"}</p>
-          </div>
+    const entries = candidateRows();
+    return <>
+      {entries.length ? <OverviewPages items={entries}>{(page, offset) =>
+        <div className={desktop.candidates}>{page.map((row, index) =>
+          <article className={desktop.candidate} key={`${row.action}:${row.ref}:${row.label}`}>
+            <span className={desktop.numeric}>{String(offset + index + 1).padStart(2, "0")}</span>
+            <div className={desktop.clip}>
+              <strong className={desktop.clip} title={row.label}>{row.label}</strong>
+              <small>{number(row.count)} 篇来源作品</small>
+            </div>
+            {badge("待核对", "warning")}
+            {btn("查看方向", row.action, row.ref, "lgi-tm-small " + desktop.compactAction)}
+          </article>
+        )}</div>
+      }</OverviewPages> : empty("当前范围没有新方向")}
+      <OverviewDetails label="主题变更">{() => <>
+        {changesBar()}
+        <div className={cls("lgi-tm-row")}>
           {btn("结构与依据变更", "changes")}
           {btn("结构调整", "structure-change")}
         </div>
-        {rows.length
-          ? rows.map((t) => (
-              <>
-                <article className={cls("lgi-tm-candidate")}>
-                  {badge("新方向候选", true)}
-                  <h4>{esc(t.displayName)}</h4>
-                  <p>{esc(t.definitionText)}</p>
-                  <p>
-                    {[
-                      number(t.statistics?.workCount),
-                      " 篇当前材料 · 定义 v",
-                      esc(t.definitionVersion),
-                    ].join("")}
-                  </p>
-                  <div className={cls("lgi-tm-row")}>
-                    {btn("在概览中查看", "topic", t.topicRef)}
-                    {btn("判断这个方向", "judge", t.topicRef, "lgi-tm-quiet")}
-                  </div>
-                </article>
-              </>
-            ))
-          : empty(
-              "当前没有新的候选方向",
-              "已有主题和材料继续可用；没有新方向不表示观察完整。",
-            )}
-        {list(activeSnapshot.candidates).map((c) => (
-          <>
-            <article className={cls("lgi-tm-candidate")}>
-              {badge("研究提出的候选方向", true)}
-              <h4>{esc(c.label)}</h4>
-              <p>
-                {[
-                  "由具体作品与 ",
-                  list(c.evidence).length,
-                  " 条引用提出，尚未正式发布定义。",
-                ].join("")}
-              </p>
-              {btn("核对候选依据", "reader", c.workRef, "lgi-tm-quiet")}
-            </article>
-          </>
-        ))}
-        <section className={cls("lgi-tm-section")}>
-          <h3>{"尚未被主题结构解释的材料"}</h3>
-          <p>
-            {[
-              number(activeSnapshot.scope.unclassifiedWorkCount),
-              " 篇待归主题；已有材料仍然可读。",
-            ].join("")}
-          </p>
-          <div className={cls("lgi-tm-material-grid")}>
-            {context
-              .selectedWorks()
-              .filter((w) => !list(w.topicRefs).length)
-              .slice(0, 8)
-              .map(card)}
-          </div>
-          {btn("查看未归类材料", "unassigned", "", "lgi-tm-quiet")}
-        </section>
-      </>
-    );
+      </>}</OverviewDetails>
+    </>;
   }
   function actionView() {
     const activeSnapshot = context.requireSnapshot();
+    if (activeSnapshot.scope.ownIdentityState === "unknown") return (
+      <section className={desktop.ownEmpty}>
+        <strong>尚未关联我方账号范围</strong>
+        <p>关联已确认的我方账号后，这里对照已发布内容、外部参考与主题覆盖。未关联前不显示任何对照数字。</p>
+        <div>{btn("设置我方矩阵", "identity", "", "lgi-tm-primary lgi-tm-small")}</div>
+      </section>
+    );
     const stats =
       context.topic(context.state.topicRef)?.statistics ||
       activeSnapshot.statistics;
@@ -2561,10 +2460,6 @@ export function createTopicOverview(context: TopicOverviewContext) {
     return (
       <>
         <div className={cls("lgi-tm-section-head")}>
-          <div>
-            <h3>{"从熟悉的方向，找到下一次切入"}</h3>
-            <p>{"我方发布历史不随概览或外部近期窗口清空。"}</p>
-          </div>
           {select("referenceWindowDays", "外部参考窗口", [
             ["7", "近7天"],
             ["30", "近30天"],
@@ -2573,24 +2468,21 @@ export function createTopicOverview(context: TopicOverviewContext) {
           ])}
         </div>
         <div className={cls("lgi-tm-callout")}>
-          {activeSnapshot.scope.ownIdentityState === "unknown"
-            ? "我方矩阵尚未设置，不能据此判断整个账号矩阵没做过。"
-            : `${number(activeSnapshot.scope.ownHistoryPublishedCount)} 篇我方已确认发布 · ${number(stats.ownBreakoutCount)} 篇手动爆款 · ${number(activeSnapshot.scope.ownHistoryPublicationUnknownCount)} 篇发布事实未知`}
+          {`${number(activeSnapshot.scope.ownHistoryPublishedCount)} 篇我方已确认发布 · ${number(stats.ownBreakoutCount)} 篇手动爆款 · ${number(activeSnapshot.scope.ownHistoryPublicationUnknownCount)} 篇发布事实未知`}
         </div>
-        <div className={cls("lgi-tm-table-scroll")}>
-          <table>
+        <OverviewPages items={rows}>{page =>
+          <table className={desktop.ledger} aria-label="我方与外部对照">
             <thead>
               <tr>
-                <th>{"主题与具体讨论"}</th>
+                <th className={desktop.structureName}>{"主题与具体讨论"}</th>
                 <th>{"我方发布覆盖 / 全部历史"}</th>
                 <th>{"近期外部低粉高赞"}</th>
                 <th>{"为什么打开"}</th>
               </tr>
             </thead>
             <tbody>
-              {rows.map((t) => (
-                <>
-                  <tr>
+              {page.map((t) => (
+                  <tr key={t.topicRef}>
                     <td>
                       {btn(
                         esc(t.displayName),
@@ -2598,48 +2490,27 @@ export function createTopicOverview(context: TopicOverviewContext) {
                         t.topicRef,
                         "lgi-tm-title-link",
                       )}
-                      <p>{esc(t.definitionText)}</p>
+
                     </td>
                     <td>
-                      {activeSnapshot.scope.ownIdentityState === "unknown" ? (
-                        "我方范围未设置"
-                      ) : (
-                        <>
-                          {[
-                            number(t.statistics?.ownHistoryPublishedCount),
-                            " 篇已发布",
-                          ].join("")}
-                          <br />
-                          {[
-                            number(t.statistics?.ownHistoryBreakoutCount),
-                            " 篇手动爆款",
-                          ].join("")}
-                        </>
-                      )}
+                      {number(t.statistics?.ownHistoryPublishedCount)} 篇已发布 · {number(t.statistics?.ownHistoryBreakoutCount)} 篇手动爆款
                     </td>
                     <td>
                       {[
                         number(t.statistics?.recentLowFollowerHighLikeCount),
                         " 篇独立外部作品",
                       ].join("")}
-                      <p className={cls("lgi-tm-note")}>
-                        {"粉丝 ≤1,000 且点赞 ≥500，粉丝未知不计入"}
-                      </p>
+
                     </td>
                     <td>
-                      <p>
-                        {
-                          "先查看我方原作、外部参考与具体讨论，不把做过当作做完。"
-                        }
-                      </p>
+
                       {btn("判断这个方向", "judge", t.topicRef, "lgi-tm-quiet")}
                     </td>
                   </tr>
-                </>
               ))}
             </tbody>
           </table>
-        </div>
+        }</OverviewPages>
       </>
     );
   }
@@ -2654,16 +2525,7 @@ export function createTopicOverview(context: TopicOverviewContext) {
     );
     if (context.state.materialMode === "high")
       return filtered
-        .filter((w) => {
-          const p = platformStats(context.snapshot?.statistics).find(
-            (p) => p.platform === w.platform,
-          );
-          return (
-            known(p?.highPerformanceThreshold) &&
-            known(w.likes) &&
-            w.likes >= p.highPerformanceThreshold
-          );
-        })
+        .filter(isHighWork)
         .sort(
           (a, b) =>
             a.platform.localeCompare(b.platform) ||
@@ -2786,61 +2648,6 @@ export function createTopicOverview(context: TopicOverviewContext) {
             </span>
           </div>
         </article>
-      </>
-    );
-  }
-  function materialsSection() {
-    const ns = sortedMaterials(context.selectedWorks());
-    return (
-      <>
-        <section className={cls("lgi-tm-section")}>
-          <div className={cls("lgi-tm-section-head")}>
-            <div>
-              <h3>{"把数字还原成内容"}</h3>
-              <p>{"原作与全部材料直接可读，不受精选10篇上限裁切。"}</p>
-            </div>
-            <div className={cls("lgi-tm-row")}>
-              {[
-                ["latest", "最新作品"],
-                ["high", "高表现"],
-                ["ordinary", "常规作品"],
-              ].map(([id, name]) =>
-                tab(
-                  name,
-                  "material-mode",
-                  id,
-                  context.state.materialMode === id,
-                ),
-              )}
-            </div>
-          </div>
-          {ns.length ? (
-            <>
-              <div className={cls("lgi-tm-material-grid")}>
-                {ns.slice(0, 6).map(card)}
-              </div>
-            </>
-          ) : (
-            empty(
-              "当前条件没有对应作品",
-              context.state.materialMode === "latest"
-                ? "可以调整范围；读取失败与没有材料分别表达。"
-                : "未设置样本表现规则时，不擅自划分高表现与常规作品。",
-            )
-          )}
-          <div className={cls("lgi-tm-section-head")}>
-            <p>
-              {[
-                "展示 ",
-                Math.min(6, ns.length),
-                " / ",
-                ns.length,
-                " 篇当前读取集合",
-              ].join("")}
-            </p>
-            {btn("查看全部材料", "materials", "", "lgi-tm-quiet")}
-          </div>
-        </section>
       </>
     );
   }
@@ -3001,6 +2808,11 @@ export function createTopicOverview(context: TopicOverviewContext) {
                     <span className={cls("lgi-tm-node-question")}>
                       {questions[i]}
                     </span>
+                    <span
+                      className={cls("lgi-tm-node-rel")}
+                      aria-hidden={"true"}
+                      style={inlineStyle(`--w:${(100 * (known(station.count) ? station.count : 0)) / Math.max(1, ...stations.map((x) => (known(x.count) ? x.count : 0)))}%`)}
+                    ></span>
                   </button>
                 </>
               ))}
@@ -3357,8 +3169,6 @@ export function createTopicOverview(context: TopicOverviewContext) {
     scopeText,
     header,
     observedPlatforms,
-    platformControl,
-    controls,
     materialSearch,
     summary,
     tree,
@@ -3391,7 +3201,6 @@ export function createTopicOverview(context: TopicOverviewContext) {
     coverUrl,
     avatar,
     card,
-    materialsSection,
     journeyEntries,
     stages,
     journey,

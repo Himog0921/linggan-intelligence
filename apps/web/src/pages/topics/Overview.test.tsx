@@ -9,12 +9,12 @@ import { topicSnapshot, topicStats, topicWork } from "./topicTestFixture";
 afterEach(cleanup);
 describe("material-first overview preserves statistical boundaries", () => {
   it("partitions every returned like boundary while retaining unknown separately and respecting the actual threshold", () => {
-    const likes = [0, 20, 21, 99, 100, 499, 500, 999, 1000, 4999, 5000, null];
+    const likes = [0, 20, 21, 99, 100, 199, 200, 499, 500, 999, 1000, 4999, 5000, null];
     const works = likes.map((likes, i) => ({ ...topicWork(i), likes }));
     const result = materialLikeBins(works, 750);
-    expect(result.bins.map((b) => b.refs.length)).toEqual([2, 2, 2, 2, 2, 1]);
-    expect(result.unknown).toEqual([works[11]!.workRef]);
-    expect(result.bins.map((b) => b.high)).toEqual([false, false, false, false, true, true]);
+    expect(result.bins.map((b) => b.refs.length)).toEqual([2, 2, 2, 2, 2, 2, 1]);
+    expect(result.unknown).toEqual([works[13]!.workRef]);
+    expect(result.bins.map((b) => b.high)).toEqual([false, false, false, false, false, true, true]);
     expect(materialLikeBins(works, null).bins.every((b) => !b.high)).toBe(true);
     expect(works.map((w) => w.likes)).toEqual(likes);
   });
@@ -24,11 +24,11 @@ describe("material-first overview preserves statistical boundaries", () => {
     render(<OverviewReadouts statistics={stats} scope={topicSnapshot().scope} />);
     const region = screen.getByLabelText("基础概览指标");
     expect(within(region).getByRole("button", { name: "观察到的内容 9,000 篇，查看材料" })).toBeInTheDocument();
-    expect(region).toHaveTextContent("小红书 · 样本爆款率");
-    expect(region).toHaveTextContent("抖音 · 样本爆款率");
+    expect(region).toHaveTextContent("小红书 · 样本高表现率");
+    expect(region).toHaveTextContent("抖音 · 样本高表现率");
     expect(region).toHaveTextContent("中位数0");
     expect(region).toHaveTextContent("未设置");
-    expect(region).toHaveTextContent("点赞未知 8 篇");
+    expect(region).toHaveTextContent("未知 8 篇");
     expect(region).toHaveTextContent("点赞 ≥ 750");
     expect(region).toHaveTextContent("可读 2");
   });
@@ -38,16 +38,15 @@ describe("material-first overview preserves statistical boundaries", () => {
     const band = screen.getByLabelText("基础概览指标");
     expect(within(band).getByRole("button", { name: /观察到的内容 .*查看材料/ })).toBeInTheDocument();
     expect(band).toHaveTextContent("已观察创作者");
-    expect(band).toHaveTextContent("样本爆款率");
+    expect(band).toHaveTextContent("样本高表现率");
     expect(band).toHaveTextContent("点赞中位数");
-    expect(band).toHaveTextContent("昨日新增");
-    expect(band).toHaveTextContent("昨日达标");
-    expect(band).toHaveTextContent("较昨日");
+    // The API is a current snapshot: no yesterday column at all, not even a placeholder.
+    expect(band).not.toHaveTextContent("昨日");
     expect(band).not.toHaveTextContent("+86");
     expect(band).not.toHaveTextContent("+53");
     expect(within(band).queryByRole("button", { name: "查看或调整样本爆款规则" })).toBeNull();
   });
-  it("keeps the six loaded-bin drill-down actions in the compact top bar, including unknown in table mode", async () => {
+  it("matches the six Demo bins with count and known-share rows and retains the loaded drill-down", async () => {
     const snapshot = topicSnapshot();
     render(<OverviewDistribution compact works={snapshot.works} platform={snapshot.statistics.platforms[0]}
       statistics={snapshot.statistics} scope={snapshot.scope} />);
@@ -61,9 +60,12 @@ describe("material-first overview preserves statistical boundaries", () => {
     expect(within(chart).queryByRole("table")).toBeNull();
     // This fixture has no guaranteed high bucket: empty/high unknown must not become orange.
     await userEvent.click(within(chart).getByRole("button", { name: "表格" }));
-    expect(within(chart).getByRole("table")).toBeInTheDocument();
-    expect(within(chart).getByRole("row", { name: /点赞未知/ })).toBeInTheDocument();
-    expect(within(chart).getByRole("button", { name: "分布图" })).toHaveAttribute("aria-pressed", "false");
+    const table = within(chart).getByRole("table", { name: /点赞未知 1 篇/ });
+    expect(within(table).getAllByRole("columnheader")).toHaveLength(7);
+    expect(within(table).getByRole("row", { name: /占比 100\.0%/ })).toBeInTheDocument();
+    expect(within(table).getByRole("button", { name: "0–20赞，1篇，查看作品" }))
+      .toHaveAttribute("data-id", snapshot.works[0]!.workRef);
+    expect(within(chart).getByRole("button", { name: "图表" })).toHaveAttribute("aria-pressed", "false");
   });
   it("uses the actual saved performance threshold to signal only wholly qualifying bins", () => {
     const snap = topicSnapshot();

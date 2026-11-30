@@ -133,7 +133,7 @@ export function createTopicDialogs(context: TopicDialogsContext) {
             esc(activeDialog.label || "当前范围的全部作品"),
             " · ",
             ns.length,
-            " 篇已读取作品。原始材料不受精选10篇上限限制。",
+            " 篇已读取作品",
           ].join("")}
         </p>
         <div className={cls("lgi-tm-toolbar")}>
@@ -1532,6 +1532,7 @@ export function createTopicDialogs(context: TopicDialogsContext) {
                       a.sourceState === "available"
                         ? "来源当前可用"
                         : "读取原版本时复核来源资格",
+                      a.sourceState === "available" ? "success" : "warning",
                     )}
                     {badge("不持续跟踪")}
                   </div>
@@ -1843,7 +1844,7 @@ export function createTopicDialogs(context: TopicDialogsContext) {
             <h3>{esc(a.title)}</h3>
             <p>{esc(a.methodVersion)}</p>
           </div>
-          {a.kind === "angle" ? btn("加入选题池", "handoff-alternative", a.alternativeRef) : null}
+          {a.kind === "angle" ? btn("打开创作正文", "handoff-alternative", a.alternativeRef) : null}
           {btn(
             "复核来源并导出Markdown",
             "export-alternative",
@@ -1861,7 +1862,7 @@ export function createTopicDialogs(context: TopicDialogsContext) {
           {d ? (
             <>
               <h4>
-                {[esc(d.displayName), " · 定义 v", number(d.version)].join("")}
+                {[esc(d.displayName), " · 已保存的定义 v", number(d.version)].join("")}
               </h4>
               <p>{esc(d.definitionText)}</p>
               <small className={cls("lgi-tm-num")}>
@@ -1952,7 +1953,7 @@ export function createTopicDialogs(context: TopicDialogsContext) {
     ];
     if (d)
       lines.push(
-        `${d.displayName} · v${d.version}`,
+        `主题名称：${d.displayName} · 已保存的定义 v${d.version}`,
         d.definitionText,
         `定义引用：${d.definitionRef}`,
       );

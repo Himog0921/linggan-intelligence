@@ -80,6 +80,10 @@ describe("Topic React interaction and lifetime", () => {
     const band = screen.getByLabelText("主题概览与样本表现");
     expect(within(band).getByLabelText("基础概览指标")).toBeInTheDocument();
     expect(within(band).getByLabelText("已观察内容点赞分布")).toBeInTheDocument();
+    expect(screen.queryByLabelText("主题处理与运营状态")).not.toBeInTheDocument();
+    expect(screen.queryByText("材料准备", { exact: true })).not.toBeInTheDocument();
+    expect(screen.queryByText("内容理解", { exact: true })).not.toBeInTheDocument();
+    expect(screen.queryByText("主题归属", { exact: true })).not.toBeInTheDocument();
     const region = document.querySelector("#topic-map-root");
     expect(region?.querySelector(".lgi-tm-material-insights")).toBeNull();
     await userEvent.click(within(views).getByRole("button", { name: "用户生命旅程" }));
@@ -88,8 +92,55 @@ describe("Topic React interaction and lifetime", () => {
     const journeyViews = screen.getByRole("group", { name: "主题图谱视图" });
     expect(within(journeyViews).getByRole("button", { name: "用户生命旅程" })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByLabelText("主题概览与样本表现")).toBeInTheDocument();
+    expect(screen.getByRole("searchbox", { name: "查找材料与方向" })).toBeInTheDocument();
     await userEvent.click(within(journeyViews).getByRole("button", { name: "主题概览" }));
     await waitFor(() => expect(document.querySelector("#topic-map-root")).toHaveAttribute("data-view", "overview"));
+  });
+  it("reads the domain-wide tree counts on a selected-topic link", async () => {
+    window.history.replaceState(null, "", `/topics?tm=1&domainRef=${topicDomain}&topicRef=${topicRef}`);
+    const domainSnapshot = topicSnapshot();
+    domainSnapshot.scope.totalWorkCount = 80;
+    domainSnapshot.scope.unclassifiedWorkCount = 45;
+    const selectedSnapshot = topicSnapshot();
+    selectedSnapshot.scope.topicRef = topicRef;
+    vi.stubGlobal("fetch", vi.fn(async (path: string) => jsonResponse(
+      /\/(summary|overview)\?/.test(path)
+        ? (path.includes("topicRef=") ? selectedSnapshot : domainSnapshot)
+        : defaultRead(path),
+    )));
+    page();
+    await screen.findByRole("heading", { name: "合成主题" });
+    const tree = within(screen.getByLabelText("稳定主题结构"));
+    expect(await tree.findByText("80")).toBeInTheDocument();
+    expect(tree.getByText("45")).toBeInTheDocument();
+    expect(screen.getByLabelText("基础概览指标")).toHaveTextContent("占全部方向 2.5%");
+  });
+  it("keeps keyboard focus on a topic when its children collapse and expand", async () => {
+    const snapshot = topicSnapshot();
+    const [parent] = snapshot.topics;
+    if (!parent) throw Error("synthetic parent topic is missing");
+    snapshot.topics.push({
+      ...parent,
+      topicRef: "20000000-0000-4000-8000-000000000002",
+      canonicalKey: "synthetic-child-topic",
+      displayName: "合成子主题",
+      parentTopicRef: topicRef,
+    });
+    vi.stubGlobal("fetch", vi.fn(async (path: string) => jsonResponse(
+      path.includes("/summary?") || path.includes("/overview?") ? snapshot : defaultRead(path),
+    )));
+    page();
+    await screen.findByRole("button", { name: "合成子主题" });
+    const tree = screen.getByLabelText("稳定主题结构");
+    within(tree).getByRole("button", { name: "合成主题" }).focus();
+    await userEvent.keyboard("{ArrowLeft}");
+    const collapsed = screen.getByLabelText("稳定主题结构");
+    expect(within(collapsed).queryByRole("button", { name: "合成子主题" })).not.toBeInTheDocument();
+    expect(within(collapsed).getByRole("button", { name: "合成主题" })).toHaveFocus();
+    await userEvent.keyboard("{ArrowRight}");
+    const expanded = screen.getByLabelText("稳定主题结构");
+    expect(within(expanded).getByRole("button", { name: "合成子主题" })).toBeInTheDocument();
+    expect(within(expanded).getByRole("button", { name: "合成主题" })).toHaveFocus();
   });
   it("keeps complete statistics during staged material loading and edits search text", async () => {
     const full = pendingResponse();
@@ -103,7 +154,7 @@ describe("Topic React interaction and lifetime", () => {
           ? full.pending
           : Promise.resolve(
               jsonResponse(
-                path.includes("/summary?") ? summary : defaultRead(path),
+                path.includes("/directions?") ? {revision:0,publishedRevision:null,totalWorks:2,topics:[],authors:[],draft:{directions:[],benchmarkAuthors:[]},published:null} : path.includes("/directions/runs?") ? {runs:[]} : path.includes("/summary?") ? summary : defaultRead(path),
               ),
             ),
       ),
@@ -113,16 +164,19 @@ describe("Topic React interaction and lifetime", () => {
       await screen.findByText(/正在载入其余材料与讨论/),
     ).toBeInTheDocument();
     expect(screen.getByLabelText("基础概览指标")).toHaveTextContent("2");
+    await userEvent.click(screen.getByRole("button",{name:"查看运营方向"}));
+    await screen.findByText(/方向清单待确认/);
     full.resolve(jsonResponse(topicSnapshot()));
     await waitFor(() =>
       expect(
         screen.queryByText(/正在载入其余材料与讨论/),
       ).not.toBeInTheDocument(),
     );
-    const input = screen.getByRole("textbox", { name: "查找材料与方向" });
+    expect(screen.getByRole("region",{name:"运营方向"})).toBeInTheDocument();
+    const input = screen.getByRole("searchbox", { name: "查找材料与方向" });
     await userEvent.type(input, "材料 1");
     expect(input).toHaveValue("材料 1");
-    await userEvent.click(screen.getByRole("button", { name: "查找" }));
+    await userEvent.type(input, "{Enter}");
     expect(new URL(window.location.href).searchParams.get("query")).toBe(
       "材料 1",
     );
@@ -330,6 +384,7 @@ describe("Topic React interaction and lifetime", () => {
     const row = snapshot.topics[0];
     if (!row) throw new Error("No synthetic topic");
     row.displayName = malicious;
+    row.definitionText = malicious;
     vi.stubGlobal(
       "fetch",
       vi.fn(async (path: string) =>
@@ -344,7 +399,9 @@ describe("Topic React interaction and lifetime", () => {
     );
     page();
     await waitFor(() => {
-      for (const button of screen.getAllByTitle(malicious)) {
+      const buttons = screen.getAllByTitle(malicious).filter(node => node.tagName === "BUTTON");
+      expect(buttons.length).toBeGreaterThan(0);
+      for (const button of buttons) {
         expect(button).toHaveAttribute("data-action", "topic");
         expect(button).toHaveAttribute("data-id", topicRef);
       }
@@ -484,6 +541,8 @@ describe("Topic React interaction and lifetime", () => {
     await userEvent.click(
       screen.getByRole("button", { name: "结构与表现" }),
     );
+    await userEvent.click(screen.getByText("分布与比较", { exact: true }));
+    await screen.findByRole("button", { name: "分布图" });
     const before = get.mock.calls.length;
     const selector = screen.getAllByLabelText("表现图平台")[0];
     if (!selector) throw new Error("No plot platform selector");
@@ -573,10 +632,10 @@ it.each(['angle', 'product_research'])('hands off saved %s only when it is a con
   await userEvent.click(await screen.findByRole('button', { name: '取回保存的原版本' }));
   await screen.findByRole('button', { name: '复核来源并导出Markdown' });
   if (kind === 'product_research') {
-    expect(screen.queryByRole('button', { name: '加入选题池' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '打开创作正文' })).not.toBeInTheDocument();
     expect(posts).toHaveLength(0);
   } else {
-    await userEvent.click(screen.getByRole('button', { name: '加入选题池' }));
+    await userEvent.click(screen.getByRole('button', { name: '打开创作正文' }));
     await waitFor(() => expect(screen.getByLabelText('测试当前路径')).toHaveTextContent(`/ops/creation?domain=${topicDomain}&work=${workId}&view=body`));
     expect(posts).toEqual([expect.objectContaining({ domainRef: topicDomain, alternativeRef, commandRef: expect.any(String) })]);
   }

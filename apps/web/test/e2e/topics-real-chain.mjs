@@ -217,19 +217,21 @@ try {
     assert.equal(await tree.locator('button[data-action="topic"]').first().innerText(), "全部方向");
     assert.equal(await sidebar.getByRole("button", { name: "调整归属" }).count(), 1,
       "existing move-topic capability must remain reachable below the tree");
-    const scopeFilter = page.locator('summary[aria-label="选择统计平台与发布时间"]').locator("..");
-    assert.equal(await scopeFilter.count(), 1, "scope filters must remain discoverable");
-    assert.equal(await scopeFilter.evaluate((el) => el.open), false);
-    await scopeFilter.locator("summary").click();
-    assert.equal(await scopeFilter.evaluate((el) => el.open), true);
-    assert.ok(await scopeFilter.locator("select").first().isVisible(), "scope selector must remain usable");
-    await scopeFilter.locator("summary").click();
-    assert.equal(await scopeFilter.evaluate((el) => el.open), false);
+    // Redesign 2026-11-27: platform/time are a visible LIDS scope bar (C17 triggers in one frame), not a folded popover.
+    const scopeBar = page.getByRole("group", { name: "统计范围" });
+    assert.equal(await scopeBar.count(), 1, "scope filters must remain discoverable");
+    const timeTrigger = scopeBar.getByRole("combobox", { name: "发布时间" });
+    assert.ok(await timeTrigger.isVisible(), "scope selector must remain usable");
+    await timeTrigger.click();
+    assert.ok(await page.getByRole("listbox", { name: "发布时间" }).isVisible(), "the C17 menu opens from the scope bar");
+    await page.keyboard.press("Escape");
+    assert.equal(await page.getByRole("listbox", { name: "发布时间" }).count(), 0);
     assert.equal(await page.locator('aside[aria-label="主题图谱导航"]').getByRole("group", { name: "主题图谱视图" }).count(), 0);
     const totals = await page.getByLabel("基础概览指标").innerText();
     const distribution = await page.getByLabel("已观察内容点赞分布").innerText();
-    await page.getByRole("textbox", { name: "查找材料与方向" }).fill("no-such-material-b-overview");
-    await page.getByRole("button", { name: "查找", exact: true }).click();
+    const find = page.getByRole("searchbox", { name: "查找材料与方向" });
+    await find.fill("no-such-material-b-overview");
+    await find.press("Enter");
     await page.getByText("当前条件没有关键词命中", { exact: true }).waitFor();
     assert.equal(await page.getByLabel("基础概览指标").innerText(), totals);
     assert.equal(await page.getByLabel("已观察内容点赞分布").innerText(), distribution);
@@ -260,15 +262,15 @@ try {
       return { width, height };
     }));
     assert.ok(compactControlSizes.every(({ width, height }) => width >= 24 && height >= 24), "compact view controls must have 24px targets");
-    // Visual-fidelity guard against the merged V3 regression reported in #448.
+    // The approved topic-map-redesign.html includes the chart switch rail in this band.
     await page.setViewportSize({ width: 2048, height: 960 });
     await page.evaluate(() => document.fonts.ready);
     const visual = await page.getByLabel("基础概览指标").evaluate((region) => {
-      const cards = [...region.firstElementChild.children].slice(0, 4);
+      const cards = [...region.querySelectorAll("[data-readout]")].slice(0, 4);
       return cards.map((card) => {
-        const caption = card.children[0].getBoundingClientRect();
-        const value = card.children[1].querySelector("strong")?.getBoundingClientRect();
-        const foot = card.children[2].getBoundingClientRect();
+        const caption = card.querySelector("[data-readout-label]").getBoundingClientRect();
+        const value = card.querySelector("strong")?.getBoundingClientRect();
+        const foot = card.querySelector("[data-readout-detail]").getBoundingClientRect();
         return { captionTop: caption.top, valueBottom: value?.bottom ?? 0, footTop: foot.top };
       });
     });
@@ -283,20 +285,22 @@ try {
       "secondary statistics must align on one row: " + JSON.stringify(visual));
     const bandHeight = await page.getByLabel("主题概览与样本表现")
       .evaluate((node) => node.getBoundingClientRect().height);
-    assert.ok(bandHeight < 165,
-      "the chart and metrics must fit the approved compact V3 band without a spare explanation row");
-    const statusBounds = await page.getByLabel("主题处理与运营状态")
-      .evaluate((node) => ({ top: node.getBoundingClientRect().top, width: node.getBoundingClientRect().width }));
-    const bandBounds = await page.getByLabel("主题概览与样本表现")
-      .evaluate((node) => ({ bottom: node.getBoundingClientRect().bottom, width: node.getBoundingClientRect().width }));
-    assert.ok(statusBounds.top >= bandBounds.bottom, "processing and operations belong below the compact metrics/chart band");
-    assert.ok(Math.abs(statusBounds.width - bandBounds.width) <= 2, "status spans both metrics and chart columns");
+    // The reference band is 166.5px at desktop size. Allow browser font rounding,
+    // while keeping the ceiling below the height of an additional text row.
+    assert.ok(bandHeight <= 170,
+      `the chart and metrics must fit the approved Demo band without a spare explanation row (got ${bandHeight}px)`);
+    assert.equal(await page.getByLabel("主题处理与运营状态").count(), 0, "the Demo has no status band above notes");
+    const materialTitle = page.getByRole("region", { name: "匹配材料" }).locator("h3 button").first();
+    assert.equal(await materialTitle.evaluate(node => getComputedStyle(node).borderTopWidth), "0px");
     await page.setViewportSize({ width: 1440, height: 900 });
     await ruleLink.click();
     await page.locator("dialog[open]").waitFor();
     await page.keyboard.press("Escape");
     await chart.getByRole("button", { name: "表格", exact: true }).click();
-    const drill = chart.getByRole("table").getByRole("button", { name: "查看", exact: true }).filter({ visible: true });
+    const table = chart.getByRole("table");
+    assert.equal(await table.getByRole("columnheader").count(), 7, "every bin is visible across the table");
+    assert.equal(await table.getByRole("rowheader", { name: "占比" }).count(), 1);
+    const drill = table.getByRole("button", { name: /赞，.*篇，查看作品/ }).filter({ visible: true });
     const enabled = await drill.evaluateAll((buttons) => buttons.findIndex((button) => !button.disabled));
     assert.ok(enabled >= 0);
     const refs = (await drill.nth(enabled).getAttribute("data-id")).split(",");
@@ -306,8 +310,42 @@ try {
     assert.deepEqual(new Set(openedRefs), new Set(refs));
     await page.keyboard.press("Escape");
     await page.screenshot({ path: path.join(dir, "topic-overview-b-table.png"), fullPage: true });
-    await chart.getByRole("button", { name: "分布图", exact: true }).click();
+    await chart.getByRole("button", { name: "图表", exact: true }).click();
     await page.screenshot({ path: path.join(dir, "topic-overview-b-chart.png"), fullPage: true });
+  });
+  await step("desktop overview reproduces each compact content tab", async () => {
+    await go();
+    await action("tab", "structure");
+    const supply = page.getByRole("table", { name: "子主题供给" });
+    assert.deepEqual(await supply.getByRole("columnheader").allTextContents(),
+      ["子主题", "内容供给", "样本高表现率", "创作者", "操作"]);
+    assert.equal(Math.round((await supply.locator("tbody tr").first().boundingBox()).height), 44);
+    const materials = supply.getByRole("button", { name: "查看材料", exact: true }).first();
+    const inspectedTopic = await materials.getAttribute("data-id");
+    await materials.press("Enter");
+    await page.getByRole("navigation", { name: "概览工作视角" })
+      .getByRole("button", { name: "材料与讨论", exact: true, pressed: true }).waitFor();
+    assert.equal(new URL(page.url()).searchParams.get("topicRef"), inspectedTopic);
+    await go();
+    await action("tab", "patterns");
+    const columns = await Promise.all(["内容类型", "表达方式", "回答形式"].map(name =>
+      page.getByRole("region", { name, exact: true }).boundingBox()));
+    assert.ok(columns.every(column => column && column.y === columns[0].y));
+    assert.ok(columns[0].x < columns[1].x && columns[1].x < columns[2].x);
+    await action("tab", "sources");
+    const sources = page.getByRole("table", { name: "创作者来源分布" });
+    assert.deepEqual(await sources.getByRole("columnheader").allTextContents(),
+      ["#", "创作者", "主要方向", "作品数", "占比"]);
+    assert.equal(Math.round((await sources.locator("tbody tr").first().boundingBox()).height), 44);
+    assert.ok(await sources.locator("tbody tr").count() <= 12);
+    await sources.getByRole("button", { name: /查看.*的作品/ }).first().click();
+    await page.getByRole("dialog", { name: "全部材料" }).waitFor();
+    await page.keyboard.press("Escape");
+    await action("tab", "candidates");
+    assert.equal(await page.getByText("结构与依据变更", { exact: true }).count(), 0);
+    await action("tab", "action");
+    await page.getByText("尚未关联我方账号范围", { exact: true }).waitFor();
+    assert.equal(await page.getByRole("table", { name: "我方与外部对照" }).count(), 0);
   });
   await step(
     "identity POST receives persisted receipt; identical retry replays and changed payload conflicts",
@@ -433,7 +471,7 @@ try {
       await action("saved");
       await action("saved-materials", saved.body.subjectRef);
       const handoffResponse = page.waitForResponse(r => r.request().method() === "POST" && new URL(r.url()).pathname === "/api/local/topic-map/alternatives/handoff");
-      await page.getByRole("button", { name: "加入选题池", exact: true }).click();
+      await page.getByRole("button", { name: "打开创作正文", exact: true }).click();
       const handed = await handoffResponse;
       assert.equal(handed.status(), 200);
       const target = await handed.json();
@@ -485,7 +523,7 @@ try {
       await action("saved");
       await action("saved-materials", saved.body.subjectRef);
       const repeatedResponse = page.waitForResponse(r => r.request().method() === "POST" && new URL(r.url()).pathname === "/api/local/topic-map/alternatives/handoff");
-      await page.getByRole("button", { name: "加入选题池", exact: true }).click();
+      await page.getByRole("button", { name: "打开创作正文", exact: true }).click();
       const repeated = await repeatedResponse;
       assert.equal(repeated.status(), 200);
       assert.deepEqual(await repeated.json(), target, "a second UI handoff reuses the same creation target");
@@ -590,6 +628,7 @@ try {
     async () => {
       await go();
       await action("tab", "candidates");
+      await page.getByText("主题变更", { exact: true }).click();
       await action("structure-change");
       for (const ref of [topicRef, fixture.peerTopicRef])
         await page.locator(`[data-structure-source="${ref}"]`).check();

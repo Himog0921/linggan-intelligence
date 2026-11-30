@@ -11,6 +11,22 @@ pub struct Query {
     pub request_ref: Option<Uuid>,
     pub topic_ref: Option<Uuid>,
 }
+
+fn current_assignment(unit: &Value, versions: &Value, catalog: &Value) -> Option<Value> {
+    if !assignment_current(unit, versions, catalog) {
+        return None;
+    }
+    let mut matches = unit["assignments"].clone();
+    for assignment in matches.as_array_mut().into_iter().flatten() {
+        let topic = catalog.as_array()?.iter().find(|topic| {
+            topic["topicRef"] == assignment["topicRef"]
+                && topic["definitionRef"] == assignment["definitionRef"]
+        })?;
+        assignment["label"] = topic["label"].clone();
+    }
+    Some(json!({"status":unit["status"],"matches":matches,"reason":unit["reason"]}))
+}
+
 pub async fn read(db: &Database, query: &Query) -> Result<Value, FoundationError> {
     let rows = sqlx::query(include_str!("read.sql"))
         .bind(query.domain_ref)
@@ -51,8 +67,10 @@ pub async fn read(db: &Database, query: &Query) -> Result<Value, FoundationError
                     .as_ref()
                     .and_then(|v| v["units"].as_array())
                     .and_then(|units| units.iter().find(|u| u["unitId"] == *id));
-                let valid = accepted.is_some_and(|u| assignment_current(u, &versions, &catalog));
-                let assignment=accepted.filter(|_|valid).map(|u|json!({"status":u["status"],"matches":u["assignments"],"reason":u["reason"]}));
+                let rejection=core.as_ref().and_then(|v|v["rejectedUnits"].as_array())
+                    .and_then(|units|units.iter().find(|u|u["unitId"]==*id)).and_then(|u|u["reason"].as_str());
+                let assignment = accepted.and_then(|unit| current_assignment(unit, &versions, &catalog));
+                let valid = assignment.is_some();
                 if let Some(topic) = query.topic_ref {
                     if !assignment.as_ref().is_some_and(|a| {
                         a["matches"]
@@ -63,7 +81,7 @@ pub async fn read(db: &Database, query: &Query) -> Result<Value, FoundationError
                     }
                 }
                 signals.push(json!({"signalOrdinal":fragment.structure["signalOrdinal"],"kind":fragment.structure["signal"]["kind"],"proposition":fragment.structure["signal"]["proposition"],"problemFrame":fragment.structure["signal"]["problemFrame"],"eligibilityState":fragment.structure["signal"]["eligibilityState"],"eligibilityReason":fragment.structure["signal"]["eligibilityReason"],
-                    "evidence":{"sourceRef":fragment.source_ref,"start":fragment.start,"end":fragment.end,"text":fragment.text},"assignment":assignment,"assignmentState":if accepted.is_some()&&!valid{"unavailable"}else{state.as_str()}}));
+                    "evidence":{"sourceRef":fragment.source_ref,"start":fragment.start,"end":fragment.end,"text":fragment.text},"assignment":assignment,"rejectionReason":rejection,"assignmentState":if rejection.is_some(){"rejected"}else if valid{"complete"}else if accepted.is_some() || state=="partial"{"unavailable"}else{state.as_str()}}));
             }
         }
         if query.topic_ref.is_some() && signals.is_empty() {
@@ -72,4 +90,21 @@ pub async fn read(db: &Database, query: &Query) -> Result<Value, FoundationError
         items.push(json!({"requestRef":request,"windowRef":row.get::<Option<Uuid>,_>("window_ref"),"workRef":row.get::<Uuid,_>("work_ref"),"sourceRef":row.get::<Uuid,_>("source_ref"),"commentExternalId":row.get::<String,_>("comment_external_id"),"sourceAvailable":input.is_some(),"retryable":input.is_some() && row.get::<bool,_>("retryable"),"assignmentState":if input.is_none() || signals.iter().any(|s|s["assignmentState"]=="unavailable"){"unavailable"}else{state.as_str()},"signals":signals}));
     }
     Ok(json!({"domainRef":query.domain_ref,"items":items}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn matched_comment_uses_the_name_of_its_current_definition() {
+        let unit = json!({"status":"matched","assignments":[{"topicRef":"a","definitionRef":"v1","label":"旧主题名","reason":"保留归属依据"}]});
+        let catalog = json!([{"topicRef":"a","definitionRef":"v1","label":"正式名称"}]);
+        let result = current_assignment(&unit, &catalog_versions(&catalog), &catalog).unwrap();
+        assert_eq!(result["matches"][0]["label"], "正式名称");
+        assert_eq!(result["matches"][0]["reason"], "保留归属依据");
+        assert_eq!(unit["assignments"][0]["label"], "旧主题名");
+        let changed = json!([{"topicRef":"a","definitionRef":"v2","label":"新定义"}]);
+        assert!(current_assignment(&unit, &catalog_versions(&catalog), &changed).is_none());
+    }
 }
