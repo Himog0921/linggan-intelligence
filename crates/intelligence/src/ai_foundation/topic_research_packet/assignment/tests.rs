@@ -87,7 +87,7 @@ fn malformed_membership_never_creates_a_topic_or_contaminates_valid_siblings() {
         request["reply"] = reply.clone();
         replay_author(&request, true)
     };
-    for invalid in ["new", "out_of_scope"] {
+    for invalid in ["new", "invented_status"] {
         reply["decisions"][0]["status"] = json!(invalid);
         let parsed = run(&reply).unwrap();
         assert_eq!(
@@ -100,6 +100,19 @@ fn malformed_membership_never_creates_a_topic_or_contaminates_valid_siblings() {
         );
         assert_eq!(parsed["candidateLabels"], json!({}));
     }
+    reply["decisions"][0]["status"] = json!("out_of_scope");
+    assert_eq!(
+        run(&reply).unwrap()["rejectedUnits"][0]["reason"],
+        "assignment_candidate_label_invalid"
+    );
+    reply["decisions"][0]["candidateLabel"] = Value::Null;
+    let ignored = run(&reply).unwrap();
+    assert_eq!(
+        ignored["resolution"]["decisions"][0]["status"],
+        "out_of_scope"
+    );
+    assert_eq!(ignored["candidateLabels"], json!({}));
+    assert!(ignored.get("rejectedUnits").is_none());
     reply["decisions"][0]["status"] = json!("unmatched");
     reply["decisions"][0]["candidateLabel"] = Value::Null;
     assert_eq!(
@@ -209,4 +222,22 @@ fn historical_two_discussions_are_reassigned_as_all_five_frozen_l1_points() {
     assert_eq!(actual.discussions.len(), 5);
     assert_eq!(json!(actual.discussions), json!(expected.discussions));
     assert_eq!(actual.limitations, ["原研究的来源限制"]);
+}
+
+#[test]
+fn malformed_nested_match_is_rejected_only_for_its_own_l1_unit() {
+    let mut req = request();
+    let mut reply = decisions(&req);
+    reply["decisions"][1]["matches"][0]["candidateLabel"] = Value::Null;
+    req["reply"] = reply;
+    let output = replay_author(&req, true).unwrap();
+    assert_eq!(
+        output["resolution"]["decisions"].as_array().unwrap().len(),
+        2
+    );
+    assert_eq!(
+        output["rejectedUnits"][0]["reason"],
+        "output_schema_invalid"
+    );
+    assert_eq!(output["candidateLabels"].as_object().unwrap().len(), 1);
 }

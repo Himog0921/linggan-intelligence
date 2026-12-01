@@ -165,7 +165,7 @@ fn build_packet(
         payload["input"]["workSummary"] = core["summary"]["text"].clone();
         payload["input"]["contentType"] = core["contentType"].clone();
         payload["input"]["researchInstructions"] = json!(
-            "根据本次窗口中可回读的证据生成场景、旅程、回应、内容角度、产品机会和限制。只输出 outputSchema 规定的 research 字段。f 填本次 units[].evidence[].fragmentIndex，q 必须逐字引用对应 text。材料不足以支持场景、角度或机会时相应数组留空，缺少旅程依据时 mainStage 取 unclear。rm 为空。"
+            "根据本次窗口中可回读的证据生成场景、旅程、回应、内容角度、产品机会和限制。只输出 outputSchema 规定的 research 字段。f 填本次 units[].evidence[].fragmentIndex，q 必须逐字引用对应 text。材料不足以支持场景、角度或机会时相应数组留空，缺少可辨阶段时，j 仍须包含全部六个字段，如 {\"m\":\"unclear\",\"s\":[],\"o\":[],\"p\":\"unknown\",\"r\":\"材料未说明阶段\",\"e\":[]}。s 是明确涉及的阶段列表；p 按已有受众依据填写。rm 为空。"
         );
         payload["outputFieldNames"] = analysis::compact_field_names();
     }
@@ -201,7 +201,7 @@ fn output_schema(count: usize, full_author: bool) -> Value {
         "decisions":{"type":"array","minItems":count,"maxItems":count,"items":{"type":"object","additionalProperties":false,
             "required":["discussionIndex","status","matches","reason","candidateLabel"],"properties":{
                 "discussionIndex":{"type":"integer","minimum":0},
-                "status":{"type":"string","enum":["matched","uncertain","unmatched"]},"matches":matches,
+                "status":{"type":"string","enum":["matched","uncertain","unmatched","out_of_scope"]},"matches":matches,
                 "reason":{"type":"string","minLength":1,"maxLength":500},
                 "candidateLabel":{"anyOf":[{"type":"string","minLength":1,"maxLength":120},{"type":"null"}]}}}}
     }})
@@ -212,12 +212,13 @@ fn output_schema(count: usize, full_author: bool) -> Value {
 struct Reply {
     contract: String,
     research: Value,
-    decisions: Vec<Decision>,
+    decisions: Vec<Value>,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Decision {
-    discussion_index: usize,
+    #[serde(rename = "discussionIndex")]
+    _discussion_index: usize,
     status: String,
     matches: Vec<analysis::TopicMatch>,
     reason: String,
@@ -320,15 +321,24 @@ fn resolve(
     let mut decisions = Vec::new();
     let mut rejected = BTreeMap::new();
     let mut labels = BTreeMap::new();
-    for decision in reply.decisions {
-        let (id, _) = units
-            .get(decision.discussion_index)
+    for raw in reply.decisions {
+        let index = raw["discussionIndex"]
+            .as_u64()
+            .and_then(|i| usize::try_from(i).ok())
             .ok_or("discussion_index_invalid")?;
-        if !seen.insert(decision.discussion_index) {
+        let (id, _) = units.get(index).ok_or("discussion_index_invalid")?;
+        if !seen.insert(index) {
             return Err("resolution_unit_decision_duplicate");
         }
+        let Ok(decision) = serde_json::from_value::<Decision>(raw) else {
+            rejected.insert(id.clone(), "output_schema_invalid");
+            continue;
+        };
         let status = decision.status.as_str();
-        if !matches!(status, "matched" | "uncertain" | "unmatched") {
+        if !matches!(
+            status,
+            "matched" | "uncertain" | "unmatched" | "out_of_scope"
+        ) {
             rejected.insert(id.clone(), "assignment_status_invalid");
         } else if decision.matches.len() > 1 {
             rejected.insert(id.clone(), "assignment_multiple_primary");
