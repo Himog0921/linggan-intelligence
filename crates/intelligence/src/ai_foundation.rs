@@ -113,6 +113,9 @@ impl TaskKey {
             Self::LegacyUnclassified => "legacy_unclassified",
         }
     }
+    pub(crate) fn is_retired_topic_stage(self) -> bool {
+        matches!(self, Self::TopicResearchExtractReview | Self::TopicResearchResolve | Self::TopicResearchResolveReview)
+    }
     pub fn uses_automatic_brake(self) -> bool {
         matches!(
             self,

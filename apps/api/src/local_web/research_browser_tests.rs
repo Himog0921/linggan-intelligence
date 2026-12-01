@@ -132,9 +132,6 @@ async fn unified_research_real_chain_browser_proof() {
     for task in [
         TaskKey::CommentUnderstanding,
         TaskKey::TopicResearch,
-        TaskKey::TopicResearchExtractReview,
-        TaskKey::TopicResearchResolve,
-        TaskKey::TopicResearchResolveReview,
         TaskKey::CreatorResearch,
         TaskKey::CreatorAccountResearch,
     ] {

@@ -208,7 +208,7 @@ CREATE TABLE upgrade_proof.topic_settings AS
  SELECT task_key, current_config_ref, revision FROM linggan_ai_task_setting WHERE task_key LIKE 'topic_research%';
 CREATE FUNCTION upgrade_proof.snapshot() RETURNS TABLE(table_name text,row_count bigint,row_hash text)
  LANGUAGE plpgsql AS $$
-DECLARE entry record; predicate text;
+DECLARE entry record; predicate text; snapshot_row text;
 BEGIN
  FOR entry IN SELECT tablename FROM upgrade_proof.baseline_table ORDER BY tablename LOOP
   predicate := CASE
@@ -237,9 +237,12 @@ BEGIN
    predicate := predicate || CASE WHEN predicate='' THEN 'WHERE ' ELSE ' AND ' END ||
     '(task_key IS NULL OR task_key NOT IN (''comment_study'',''comment_problem_resolution'',''comment_problem_pair_review'',''comment_understanding'',''comment_problem_consolidation''))';
   END IF;
+  snapshot_row := CASE WHEN entry.tablename='linggan_ai_task' THEN
+   $row$CASE WHEN task_key IN ('topic_research_extract_review','topic_research_resolve','topic_research_resolve_review') THEN to_jsonb(row)-'lifecycle' ELSE to_jsonb(row) END$row$
+   ELSE 'to_jsonb(row)' END;
   RETURN QUERY EXECUTE format(
-   'SELECT %L::text,count(*),md5(COALESCE(string_agg(to_jsonb(row)::text,E''\n'' ORDER BY to_jsonb(row)::text),'''')) FROM public.%I row %s',
-   entry.tablename,entry.tablename,predicate);
+   'SELECT %L::text,count(*),md5(COALESCE(string_agg((%s)::text,E''\n'' ORDER BY (%s)::text),'''')) FROM public.%I row %s',
+   entry.tablename,snapshot_row,snapshot_row,entry.tablename,predicate);
  END LOOP;
 END $$;
 DO $$ BEGIN
@@ -256,6 +259,9 @@ SQL
   cmp "$proof_dir/upgrade-before.jsonl" "$proof_dir/upgrade-after.jsonl"
   psql_in_container > "$proof_dir/upgrade-assertions.log" 2>&1 <<'SQL'
 DO $$ BEGIN
+ IF (SELECT count(*) FROM linggan_ai_task WHERE lifecycle='retired' AND task_key IN
+  ('topic_research_extract_review','topic_research_resolve','topic_research_resolve_review'))<>3
+ THEN RAISE EXCEPTION 'topic_review_stages_not_retired'; END IF;
  IF EXISTS(SELECT row FROM upgrade_proof.topic_prompts EXCEPT SELECT to_jsonb(p) FROM linggan_ai_prompt_version p)
   OR EXISTS(SELECT row FROM upgrade_proof.topic_configs EXCEPT SELECT to_jsonb(c) FROM linggan_ai_task_config c)
   OR EXISTS(SELECT 1 FROM upgrade_proof.topic_settings old LEFT JOIN linggan_ai_task_setting current USING(task_key)

@@ -144,3 +144,56 @@ async fn topic_resolution_concurrent_claims_take_only_one_domain_assignment() {
     ));
     assert!(claim_next(&db, owner.fence()).await.unwrap().is_none());
 }
+
+#[tokio::test]
+#[ignore = "isolated PostgreSQL only"]
+async fn retirement_preserves_settled_history_and_checks_outstanding_work() {
+    let db = super::dossier::fixture::proof_database("topic_retirement_states").await;
+    let mut connection = db.pool().acquire().await.unwrap();
+    sqlx::raw_sql(r#"CREATE TEMP TABLE linggan_topic_research_window(window_ref int,input_refs jsonb);
+        CREATE TEMP TABLE linggan_topic_research_stage(window_ref int,item_ref int,stage_number int);
+        CREATE TEMP TABLE linggan_ai_research_item_outcome(item_ref int,state text,failure_code text);
+        INSERT INTO linggan_topic_research_window VALUES(1,'{}'),(2,'{"executionMode":"single_pass"}');
+        INSERT INTO linggan_topic_research_stage VALUES(1,1,0),(2,2,0);
+        INSERT INTO linggan_ai_research_item_outcome VALUES(1,'pending',NULL),(2,'running',NULL);"#)
+        .execute(&mut *connection).await.unwrap();
+    let (retire, _) =
+        include_str!("../../../../database/migrations/0250_retire_topic_review_stages.sql")
+            .split_once("CREATE VIEW")
+            .unwrap();
+    for (state, code) in [
+        ("pending", None),
+        ("running", None),
+        ("failed", Some("ai_dispatch_unknown")),
+    ] {
+        sqlx::query(
+            "UPDATE linggan_ai_research_item_outcome SET state=$1,failure_code=$2 WHERE item_ref=1",
+        )
+        .bind(state)
+        .bind(code)
+        .execute(&mut *connection)
+        .await
+        .unwrap();
+        let err = sqlx::raw_sql(retire)
+            .execute(&mut *connection)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("Unsettled four-stage"), "{err}");
+    }
+    sqlx::raw_sql("UPDATE linggan_ai_research_item_outcome SET state='succeeded',failure_code=NULL WHERE item_ref=1")
+        .execute(&mut *connection).await.unwrap();
+    sqlx::raw_sql(retire)
+        .execute(&mut *connection)
+        .await
+        .unwrap();
+    let (old_exists, old_selectable, current_selectable): (bool,bool,bool) = sqlx::query_as(
+        "SELECT EXISTS(SELECT FROM linggan_ai_prompt_version WHERE task_key='topic_research' AND version_no=1),
+         EXISTS(SELECT FROM linggan_ai_selectable_prompt_version WHERE task_key='topic_research' AND version_no=1),
+         EXISTS(SELECT FROM linggan_ai_task_setting s JOIN linggan_ai_task_config c ON c.task_config_ref=s.current_config_ref
+          JOIN linggan_ai_selectable_prompt_version p ON p.version_ref=c.prompt_version_ref WHERE s.task_key='topic_research')",
+    ).fetch_one(&mut *connection).await.unwrap();
+    assert_eq!(
+        (old_exists, old_selectable, current_selectable),
+        (true, false, true)
+    );
+}
