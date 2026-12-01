@@ -606,19 +606,46 @@ pub async fn sync_comment_mentions_for_domain(
     sync_comment_mentions_scoped(database, digest, Some(domain)).await
 }
 
+/// Project one domain's memberships without the domain-wide reconciliation scans. The
+/// returned report has no reconciliations; use `sync_comment_mentions_for_domain` for them.
+pub async fn project_comment_mentions_for_domain(
+    database: &Database,
+    digest: &CommenterDigest,
+    domain: Uuid,
+) -> Result<MentionSyncReport, MentionSyncError> {
+    sync_with(database, digest, Some(domain), MentionDiagnostics::Skip).await
+}
+
 async fn sync_comment_mentions_scoped(
     database: &Database,
     digest: &CommenterDigest,
     domain: Option<Uuid>,
+) -> Result<MentionSyncReport, MentionSyncError> {
+    sync_with(database, digest, domain, MentionDiagnostics::Report).await
+}
+
+async fn sync_with(
+    database: &Database,
+    digest: &CommenterDigest,
+    domain: Option<Uuid>,
+    diagnostics: MentionDiagnostics,
 ) -> Result<MentionSyncReport, MentionSyncError> {
     let metric = load_current_metric_definition(database).await?;
     let mut tx = database.pool().begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         .execute(&mut *tx)
         .await?;
-    let report = sync_comment_mentions_in(&mut tx, digest, domain, &metric).await?;
+    let report = sync_comment_mentions_in(&mut tx, digest, domain, &metric, diagnostics).await?;
     tx.commit().await?;
     Ok(report)
+}
+
+/// Whether a sync also computes its read-only reconciliation report. Card batches discard the
+/// report, so they skip the two domain-wide diagnostic scans and keep only the projection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum MentionDiagnostics {
+    Report,
+    Skip,
 }
 
 /// Project memberships in the caller's existing repeatable-read snapshot.
@@ -627,6 +654,7 @@ pub(super) async fn sync_comment_mentions_in(
     digest: &CommenterDigest,
     domain: Option<Uuid>,
     metric: &OpportunityMetricDefinition,
+    diagnostics: MentionDiagnostics,
 ) -> Result<MentionSyncReport, MentionSyncError> {
     let locked: bool = sqlx::query_scalar(
         "SELECT pg_try_advisory_xact_lock(hashtextextended('opportunity-mention-sync', 0))",
@@ -661,8 +689,12 @@ pub(super) async fn sync_comment_mentions_in(
     verify_digest_key(tx, digest, true).await?;
     let existing = verify_existing_digest(tx, digest, domain).await?;
     let mut projection = project_sources(tx, &sources, digest, metric.version, &existing).await?;
-    reconcile_projected(tx, digest, &mut projection.counts, domain).await?;
-    collect_eligibility(tx, &metric.params, &mut projection.counts, domain).await?;
+    if diagnostics == MentionDiagnostics::Report {
+        reconcile_projected(tx, digest, &mut projection.counts, domain).await?;
+        collect_eligibility(tx, &metric.params, &mut projection.counts, domain).await?;
+    } else {
+        projection.counts.clear();
+    }
     let report = MentionSyncReport {
         source_memberships: sources.len(),
         unique_comment_problem_pairs: projection.unique_pairs,

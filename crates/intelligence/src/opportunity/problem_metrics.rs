@@ -1,12 +1,14 @@
 //! Compute versioned, protocol-separated problem periods from one as-of fact set.
 mod calculate;
 mod creator_density;
+mod detect;
 mod inputs;
 mod store;
 pub use calculate::MetricPeriod;
 pub use creator_density::{
     CreatorDensity, CreatorDensityGroup, CreatorWindowExclusions, sort_creator_density_group,
 };
+pub use detect::{MetricChangeReport, queue_metric_changes};
 
 use super::{
     CommenterDigest, InvariantReport, MentionSyncError, OpportunityMetricError,
@@ -344,18 +346,21 @@ pub async fn rebuild_problem_metrics(
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         .execute(&mut *tx)
         .await?;
-    let report = rebuild_problem_metrics_in(&mut tx, domain, as_of, digest, mode).await?;
+    let report = rebuild_problem_metrics_in(&mut tx, domain, as_of, digest, mode, None).await?;
     tx.commit().await?;
     Ok(report)
 }
 
 // Card construction uses this same calculation inside its own consistent transaction.
+// `only` limits writes and invariant checks to one bounded card batch; the domain-wide
+// inputs (denominators and creator cohorts) are still read in full from the same snapshot.
 pub(super) async fn rebuild_problem_metrics_in(
     tx: &mut Transaction<'_, Postgres>,
     domain: Uuid,
     as_of: &str,
     digest: &CommenterDigest,
     mode: RebuildMode,
+    only: Option<&[Uuid]>,
 ) -> Result<MetricRebuildReport, MetricCalculationError> {
     validate_request(tx, domain, as_of, mode).await?;
     let definitions = definitions(tx, as_of).await?;
@@ -375,9 +380,12 @@ pub(super) async fn rebuild_problem_metrics_in(
         identity_conflicts: Vec::new(),
         invariants: None,
     };
-    let Some((problems, taxonomy_version)) = problem_scope(tx, domain, as_of).await? else {
-        return finish(tx, report, as_of, domain).await;
+    let Some((mut problems, taxonomy_version)) = problem_scope(tx, domain, as_of).await? else {
+        return finish(tx, report, as_of, domain, only).await;
     };
+    if let Some(only) = only {
+        problems.retain(|problem| only.contains(problem));
+    }
     let request = RebuildRequest {
         domain,
         as_of,
@@ -395,7 +403,7 @@ pub(super) async fn rebuild_problem_metrics_in(
         )
         .await?;
     }
-    finish(tx, report, as_of, domain).await
+    finish(tx, report, as_of, domain, only).await
 }
 
 struct RebuildRequest<'a> {
@@ -410,6 +418,7 @@ struct ProblemInputs<'a> {
     periods: &'a [String],
     inputs: &'a inputs::MetricInputs,
     cohorts: &'a creator_density::Cohorts<'a>,
+    domain_fingerprint: &'a str,
     taxonomy_version: i64,
     expected_rows: usize,
     as_of: &'a str,
@@ -447,6 +456,8 @@ async fn rebuild_definition(
             definition.version,
         ));
     let cohorts = creator_density::cohorts(&inputs);
+    let domain_fingerprint =
+        calculate::domain_fingerprint(taxonomy_version, definition, &periods, &inputs)?;
     let output_periods = definition
         .params
         .series_periods
@@ -463,6 +474,7 @@ async fn rebuild_definition(
         periods: &periods,
         inputs: &inputs,
         cohorts: &cohorts,
+        domain_fingerprint: &domain_fingerprint,
         taxonomy_version,
         expected_rows,
         as_of: request.as_of,
@@ -485,13 +497,13 @@ async fn rebuild_one_problem(
         periods,
         inputs,
         cohorts,
+        domain_fingerprint,
         taxonomy_version,
         expected_rows,
         as_of,
         mode,
     } = context;
-    let fingerprint =
-        calculate::fingerprint(problem, *taxonomy_version, definition, periods, inputs)?;
+    let fingerprint = calculate::fingerprint(domain_fingerprint, problem, inputs)?;
     let period_unchanged = *mode == RebuildMode::Incremental
         && store::unchanged(
             tx,
@@ -572,8 +584,9 @@ async fn finish(
     mut report: MetricRebuildReport,
     as_of: &str,
     domain: Uuid,
+    only: Option<&[Uuid]>,
 ) -> Result<MetricRebuildReport, MetricCalculationError> {
-    let invariants = super::invariants::check_invariants_in(tx, as_of, domain).await?;
+    let invariants = super::invariants::check_invariants_in(tx, as_of, domain, only).await?;
     if invariants.failed() {
         let checks = invariants
             .checks

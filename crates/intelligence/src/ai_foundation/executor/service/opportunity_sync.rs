@@ -1,10 +1,13 @@
 //! Feature-gated incremental consumption of already-published 0177 memberships.
 //! A failed projection is retried by the existing automation tick and cannot roll back publication.
+//! Each round queues changed Problems with a read-only metric check, then rebuilds due cards in
+//! bounded, separately committed batches until the queue is empty or the round budget is spent.
 
 use crate::opportunity::{
-    CardRebuildMode, CommenterDigest, RebuildMode, current_as_of, enqueue_period_index_repairs,
-    enqueue_source_events, load_current_metric_definition, rebuild_opportunity_cards,
-    rebuild_problem_metrics, sync_comment_mentions_for_domain,
+    CARD_BATCH_PROBLEMS, CommenterDigest, MentionSyncReport, current_as_of,
+    enqueue_period_index_repairs, enqueue_source_events, load_current_metric_definition,
+    project_comment_mentions_for_domain, queue_metric_changes, rebuild_due_card_batch,
+    sync_comment_mentions_for_domain,
 };
 use linggan_storage_postgres::Database;
 use sqlx::{Postgres, pool::PoolConnection};
@@ -19,6 +22,11 @@ use uuid::Uuid;
 mod failure_log;
 use failure_log::FailureLog;
 
+/// A round stops starting new card batches after this budget; the next tick continues.
+const CARD_ROUND_BUDGET: Duration = Duration::from_secs(120);
+/// The reconciliation report scans every mention twice; projection alone runs every refresh.
+const MENTION_DIAGNOSTICS_INTERVAL: Duration = Duration::from_secs(60 * 60);
+
 pub(super) struct OpportunitySync {
     pending: AtomicBool,
     failures: FailureLog,
@@ -26,6 +34,7 @@ pub(super) struct OpportunitySync {
     gate_connection: Mutex<Option<PoolConnection<Postgres>>>,
     needs_catchup: AtomicBool,
     next_metrics: Mutex<Instant>,
+    next_mention_diagnostics: Mutex<Instant>,
 }
 
 impl OpportunitySync {
@@ -40,6 +49,7 @@ impl OpportunitySync {
             gate_connection: Mutex::new(None),
             needs_catchup: AtomicBool::new(true),
             next_metrics: Mutex::new(Instant::now()),
+            next_mention_diagnostics: Mutex::new(Instant::now()),
         }))
     }
 
@@ -180,19 +190,12 @@ impl OpportunitySync {
             {
                 failures.push(error);
             }
+            let deadline = Instant::now() + CARD_ROUND_BUDGET;
             for domain in card_domains {
-                match rebuild_opportunity_cards(database, domain, &digest, CardRebuildMode::Due)
-                    .await
-                {
-                    Ok(report) => eprintln!(
-                        "opportunity card refresh: domain={domain} {}",
-                        serde_json::to_string(&report).map_err(|error| error.to_string())?
-                    ),
-                    Err(error) => {
-                        failures.push(format!("domain={domain} {error}"));
-                        if self.failures.detail_due() {
-                            eprintln!("opportunity card refresh deferred: domain={domain} {error}");
-                        }
+                if let Err(error) = self.drain_cards(database, &digest, domain, deadline).await {
+                    failures.push(format!("domain={domain} {error}"));
+                    if self.failures.detail_due() {
+                        eprintln!("opportunity card refresh deferred: domain={domain} {error}");
                     }
                 }
             }
@@ -206,10 +209,41 @@ impl OpportunitySync {
         match result {
             Ok(()) => {
                 if let Some(streak) = self.failures.recover() {
-                    eprintln!("opportunity projection recovered after {streak} consecutive failures");
+                    eprintln!(
+                        "opportunity projection recovered after {streak} consecutive failures"
+                    );
                 }
             }
             Err(error) => self.defer(&error),
+        }
+    }
+
+    /// Commit due cards batch by batch. Every batch is a progress point: a later failure or the
+    /// round budget leaves the rest queued, and a pending marker means more work remains.
+    async fn drain_cards(
+        &self,
+        database: &Database,
+        digest: &CommenterDigest,
+        domain: Uuid,
+        deadline: Instant,
+    ) -> Result<(), String> {
+        loop {
+            let batch = rebuild_due_card_batch(database, domain, digest, CARD_BATCH_PROBLEMS)
+                .await
+                .map_err(|error| error.to_string())?;
+            let built = batch.report.cards_built;
+            let remaining = batch.remaining;
+            eprintln!(
+                "opportunity card refresh: domain={domain} {}",
+                serde_json::to_string(&batch).map_err(|error| error.to_string())?
+            );
+            if built == 0 || remaining == 0 {
+                return Ok(());
+            }
+            if Instant::now() >= deadline {
+                // The remaining markers stay due, so the next tick selects this domain again.
+                return Ok(());
+            }
         }
     }
 
@@ -238,8 +272,14 @@ impl OpportunitySync {
         database: &Database,
         digest: &CommenterDigest,
         domain: Uuid,
+        diagnostics: bool,
     ) -> Result<(), String> {
-        match sync_comment_mentions_for_domain(database, digest, domain).await {
+        let synced: Result<MentionSyncReport, _> = if diagnostics {
+            sync_comment_mentions_for_domain(database, digest, domain).await
+        } else {
+            project_comment_mentions_for_domain(database, digest, domain).await
+        };
+        match synced {
             Ok(report) => {
                 let mismatches = report
                     .reconciliations
@@ -279,8 +319,12 @@ impl OpportunitySync {
         .await
         .map_err(|e| e.to_string())?;
         let mut failures = 0_usize;
+        let diagnostics = Instant::now() >= *self.next_mention_diagnostics.lock().await;
         for domain in domains {
-            if let Err(error) = self.sync_mentions(database, digest, domain).await {
+            if let Err(error) = self
+                .sync_mentions(database, digest, domain, diagnostics)
+                .await
+            {
                 failures += 1;
                 if self.failures.detail_due() {
                     eprintln!("opportunity mention refresh deferred: domain={domain} {error}");
@@ -288,15 +332,8 @@ impl OpportunitySync {
                 continue;
             }
             let as_of = current_as_of(database).await.map_err(|e| e.to_string())?;
-            match rebuild_problem_metrics(
-                database,
-                domain,
-                &as_of,
-                digest,
-                RebuildMode::Incremental,
-            )
-            .await
-            {
+            // Read-only: changed Problems are queued and recomputed by the bounded card batches.
+            match queue_metric_changes(database, domain, &as_of, digest).await {
                 Ok(report) => {
                     let summary = serde_json::to_string(&report).map_err(|e| e.to_string())?;
                     eprintln!("opportunity metric refresh: domain={domain} {summary}");
@@ -311,6 +348,10 @@ impl OpportunitySync {
         }
         if failures != 0 {
             return Err(format!("{failures} domains need retry"));
+        }
+        if diagnostics {
+            *self.next_mention_diagnostics.lock().await =
+                Instant::now() + MENTION_DIAGNOSTICS_INTERVAL;
         }
         *self.next_metrics.lock().await = Instant::now()
             + Duration::from_secs(definition.params.card_rebuild_debounce_seconds.into());
@@ -380,6 +421,7 @@ mod tests {
             gate_connection: Mutex::new(None),
             needs_catchup: AtomicBool::new(false),
             next_metrics: Mutex::new(Instant::now()),
+            next_mention_diagnostics: Mutex::new(Instant::now()),
         };
         assert!(sync.due_card_domains(&db, false).await.unwrap().is_empty());
         assert!(sync.due_card_domains(&db, true).await.unwrap().is_empty());

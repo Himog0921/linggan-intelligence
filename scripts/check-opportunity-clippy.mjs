@@ -7,9 +7,9 @@ import { isAbsolute, relative, resolve, sep } from 'node:path';
 const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const targeted = [
   /^crates\/intelligence\/src\/opportunity(?:\.rs$|\/)/,
-  /^crates\/intelligence\/src\/ai_foundation\/executor\/service\/opportunity_sync\.rs$/,
+  /^crates\/intelligence\/src\/ai_foundation\/executor\/service\/opportunity_sync(?:\.rs$|\/)/,
   /^crates\/intelligence\/tests\/opportunity_[^/]*(?:\/|$)/,
-  /^crates\/intelligence\/tests\/support\/opportunity_dataset\.rs$/,
+  /^crates\/intelligence\/tests\/support\/opportunity_(?:scale_)?dataset\.rs$/,
   /^apps\/api\/src\/local_web\/opportunity_api\.rs$/,
   /^apps\/worker\/src\/bin\/opportunity\.rs$/,
 ];
