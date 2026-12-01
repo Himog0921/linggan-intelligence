@@ -52,6 +52,18 @@ async fn prepare(
     if !linked || stage_number != 0 || data.coverage["executionMode"] != "single_pass" {
         return Err(ExecutorError::Invalid);
     }
+    // A queued batch freezes its configuration. A later settings cutover
+    // does not change that reference; retire the item before reserving a call.
+    let compatible: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT FROM linggan_ai_task_config c JOIN linggan_ai_selectable_prompt_version p
+         ON p.version_ref=c.prompt_version_ref WHERE c.task_config_ref=$1 AND p.task_key='topic_research')",
+    )
+    .bind(item.task_config_ref)
+    .fetch_one(&mut *tx)
+    .await?;
+    if !compatible {
+        return Err(FoundationError::AdmissionDenied(vec!["task_retired".into()]).into());
+    }
     if collection_run_ref.is_some() {
         let domain = serde_json::from_value(data.domain["domainRef"].clone())
             .map_err(|_| ExecutorError::Invalid)?;
@@ -125,12 +137,14 @@ pub(super) async fn execute(
                 "ai_source_unavailable",
                 "topic_dependency_failed",
                 "topic_assignment_not_required",
+                "task_retired",
             ]
             .contains(&reason)
             {
                 item.skip_unattempted(
                     db,
                     match reason {
+                        "task_retired" => "task_retired",
                         "ai_source_unavailable" => "ai_source_unavailable",
                         "topic_assignment_not_required" => "topic_assignment_not_required",
                         _ => "topic_dependency_failed",

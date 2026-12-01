@@ -32,11 +32,11 @@ function PromptEditor({ task, revision, version, active, action, onSaved }: {
     if (receipt) await onSaved();
   }
   return <form className={styles.form} onSubmit={event => void save(event)}><h4>提示词 v{version.versionNo}{active ? ' · 当前启用' : ''}</h4>
-    <Field label="系统提示词"><textarea value={systemText} onChange={event => setSystemText(event.target.value)} rows={9} required /></Field>
-    <Field label="任务指令"><textarea value={instructionText} onChange={event => setInstructionText(event.target.value)} rows={9} required /></Field>
-    <div className={styles.actions}><ActionButton type="submit" variant="primary" disabled={action.busy !== null || !systemText.trim() || !instructionText.trim()}>保存提示词新版本</ActionButton>
-      <ActionButton type="button" onClick={() => void activate()} disabled={action.busy !== null || active || dirty}>启用此提示词版本</ActionButton></div>
-    <p>启用旧版本即可回退；未保存的修改需先保存新版本。已排队的任务保持原版本，保存不会调用模型。</p>
+    <Field label="系统提示词"><textarea readOnly={!version.selectable} value={systemText} onChange={event => setSystemText(event.target.value)} rows={9} required /></Field>
+    <Field label="任务指令"><textarea readOnly={!version.selectable} value={instructionText} onChange={event => setInstructionText(event.target.value)} rows={9} required /></Field>
+    <div className={styles.actions}><ActionButton type="submit" variant="primary" disabled={!version.selectable || action.busy !== null || !systemText.trim() || !instructionText.trim()}>保存提示词新版本</ActionButton>
+      <ActionButton type="button" onClick={() => void activate()} disabled={!version.selectable || action.busy !== null || active || dirty}>启用此提示词版本</ActionButton></div>
+    <p>{version.selectable ? '可启用兼容的历史版本。编辑后请先保存新版本。保存不会调用模型。' : '此版本可用于查阅历史任务。'}</p>
   </form>;
 }
 function PromptPanel({ task, action }: { task: Task; action: AiAction }) {
@@ -54,7 +54,7 @@ function PromptPanel({ task, action }: { task: Task; action: AiAction }) {
   }
   return <section className={styles.group}><h3>{task.label} · 提示词</h3>
     <Field label="提示词版本"><select value={version?.versionRef ?? ''} onChange={event => setSelected(event.target.value)}>
-      {query.data.versions.map(item => <option key={item.versionRef} value={item.versionRef}>v{item.versionNo}{item.versionRef === query.data.activeVersionRef ? ' · 当前启用' : ''}</option>)}
+      {query.data.versions.map(item => <option key={item.versionRef} value={item.versionRef}>v{item.versionNo}{!item.selectable ? ' · 历史只读' : item.versionRef === query.data.activeVersionRef ? ' · 当前启用' : ''}</option>)}
     </select></Field>
     {version ? <PromptEditor key={version.versionRef} task={task.taskKey} revision={query.data.revision} version={version}
       active={version.versionRef === query.data.activeVersionRef} action={action} onSaved={refresh} /> : <p>尚无提示词版本。</p>}

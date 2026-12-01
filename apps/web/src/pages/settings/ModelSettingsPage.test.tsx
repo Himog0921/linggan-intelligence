@@ -41,7 +41,7 @@ describe('AI 设置四区', () => {
     const seed = settingsFixture();
     const config = { ...seed.configurations[0]!, taskKey, taskConfigRef: 'ocr-config' };
     const settings = { ...seed, tasks: [{ ...seed.tasks[0]!, taskKey, label: taskKey === 'note_interpretation' ? '笔记解读' : '图片文字识别', skillAllowed: true, configuration: config }], configurations: [config] };
-    const first = { versionRef: 'prompt-v1', versionNo: 1, systemText: '原系统提示词', instructionText: '原识别指令', createdAt: '2026-10-27T00:00:00Z' };
+    const first = { versionRef: 'prompt-v1', versionNo: 1, selectable: true, systemText: '原系统提示词', instructionText: '原识别指令', createdAt: '2026-10-27T00:00:00Z' };
     const second = { ...first, versionRef: 'prompt-v2', versionNo: 2, systemText: '更新后的系统提示词' };
     let versions = [first], active = 'prompt-v1', revision = 0;
     handler = call => {
@@ -68,6 +68,25 @@ describe('AI 设置四区', () => {
     await userEvent.click(screen.getByRole('button', { name: '启用此提示词版本' }));
     await waitFor(() => expect(active).toBe('prompt-v1'));
     expect(posts().map(call => call.path)).toEqual(['/api/local/ai-settings/prompts/save', '/api/local/ai-settings/prompts/activate', '/api/local/ai-settings/prompts/activate']);
+  });
+  it('同一主题任务的旧归并提示词可查阅，只能启用兼容版本', async () => {
+    const seed = settingsFixture();
+    const taskKey = 'topic_research';
+    const config = { ...seed.configurations[0]!, taskKey };
+    const settings = { ...seed, tasks: [{ ...seed.tasks[0]!, taskKey, label: '主题研究', skillAllowed: true, configuration: config }], configurations: [config] };
+    const historical = { versionRef: 'old', versionNo: 1, selectable: false, systemText: '四阶段历史文本', instructionText: '旧指令', createdAt: config.createdAt };
+    const current = { ...historical, versionRef: 'current', versionNo: 2, selectable: true, systemText: '单次归并' };
+    handler = call => call.path.endsWith('/prompts/topic_research')
+      ? ok({ taskKey, revision: 1, activeVersionRef: current.versionRef, versions: [current, historical] }) : ok(settings);
+    renderPage('/settings/models?view=advanced&area=skills&task=topic_research');
+    const versions = await screen.findByLabelText('提示词版本');
+    expect(within(versions).getByRole('option', { name: 'v1 · 历史只读' })).toBeInTheDocument();
+    fireEvent.change(versions, { target: { value: historical.versionRef } });
+    expect(screen.getByLabelText('系统提示词')).toHaveValue(historical.systemText);
+    expect(screen.getByLabelText('系统提示词')).toHaveAttribute('readonly');
+    expect(screen.getByRole('button', { name: '保存提示词新版本' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '启用此提示词版本' })).toBeDisabled();
+    expect(posts()).toHaveLength(0);
   });
   it('直接创建做法，不启动任务或模型', async () => {
     handler = call => call.method === 'GET' ? ok(settingsFixture()) : ok({ skillRef: 'skill', versionRef: 'v1', versionNo: 1, packageSha256: 'a'.repeat(64), reused: false });
@@ -168,7 +187,7 @@ describe('AI 设置四区', () => {
     const data = { ...seed, configurations: [config], skills: [{ skillRef: 'skill', name: 'example', versions: [version] }],
       tasks: [{ ...seed.tasks[0]!, taskKey, label: '研究', lifecycle: 'active', skillAllowed: true, handlerContract: null, configuration: config }] };
     handler = call => call.method === 'POST' ? ok({ versionRef: 'version-1', taskConfigRef: 'new-config', taskRevision: 1, bindingRevision: 1, approvalSource: 'manual' })
-      : call.path.endsWith(`/prompts/${taskKey}`) ? ok({ taskKey, revision: 0, activeVersionRef: 'prompt-v1', versions: [{ versionRef: 'prompt-v1', versionNo: 1, systemText: '系统', instructionText: '任务', createdAt: config.createdAt }] }) : ok(data);
+      : call.path.endsWith(`/prompts/${taskKey}`) ? ok({ taskKey, revision: 0, activeVersionRef: 'prompt-v1', versions: [{ versionRef: 'prompt-v1', versionNo: 1, selectable: true, systemText: '系统', instructionText: '任务', createdAt: config.createdAt }] }) : ok(data);
     renderPage(`/settings/models?section=skills&task=${taskKey}`);
     expect(await screen.findByLabelText('系统提示词')).toHaveValue('系统');
     expect(screen.queryByText(/此工作尚未接入执行/)).not.toBeInTheDocument();

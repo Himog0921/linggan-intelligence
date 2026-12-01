@@ -66,6 +66,12 @@ async fn partial_window_exposes_one_assignment_and_one_rejection() {
     exercise("partial_assignment").await;
 }
 
+#[tokio::test]
+#[ignore = "isolated PostgreSQL and synthetic loopback only"]
+async fn queued_retired_topic_prompt_skips_before_provider_dispatch() {
+    exercise("retired_method").await;
+}
+
 async fn exercise(variant: &'static str) {
     let invalid = matches!(variant, "invalid_output" | "invalid_ancestor");
     let db = dossier::fixture::proof_database("topic_execution").await;
@@ -154,6 +160,21 @@ async fn exercise(variant: &'static str) {
     }
     let unavailable = Uuid::new_v4();
     let mixed_selection = variant == "normal";
+    if variant == "retired_method" {
+        // Reproduce the historical setting before 0250. Starting freezes that
+        // configuration; the ordinary V2 settings change below cannot rewrite the batch.
+        sqlx::raw_sql("WITH copied AS (
+          INSERT INTO linggan_ai_task_config(task_config_ref,task_key,model_config_ref,skill_version_ref,execution_contract,
+            material_columns,budget_mode,daily_token_limit,allowed_tools,origin,prompt_version_ref)
+          SELECT gen_random_uuid(),c.task_key,c.model_config_ref,c.skill_version_ref,c.execution_contract,c.material_columns,
+            c.budget_mode,c.daily_token_limit,c.allowed_tools,'seed',p.version_ref
+          FROM linggan_ai_task_setting s JOIN linggan_ai_task_config c ON s.current_config_ref=c.task_config_ref
+          JOIN linggan_ai_prompt_version p ON p.task_key=c.task_key AND p.version_no=1 WHERE s.task_key='topic_research'
+          RETURNING task_config_ref
+        ) UPDATE linggan_ai_task_setting SET current_config_ref=copied.task_config_ref,revision=revision+1,
+          updated_at=scope_001_now() FROM copied WHERE task_key='topic_research'")
+          .execute(db.pool()).await.unwrap();
+    }
     let request = research::Start {
         command_ref: Uuid::new_v4(),
         domain_ref: dossier::DOMAIN,
@@ -246,6 +267,15 @@ async fn exercise(variant: &'static str) {
         }
     }
     let run = wait_for(&db, run_ref, &running).await;
+    if variant == "retired_method" {
+        assert_eq!(run["stages"][0]["failureCode"], "task_retired");
+        let calls: i64 = sqlx::query_scalar("SELECT count(*) FROM linggan_topic_research_dispatch")
+            .fetch_one(db.pool()).await.unwrap();
+        assert_eq!(calls,0);
+        drain.request();
+        running.await.unwrap().unwrap();
+        return;
+    }
     assert_eq!(run["executionMode"], "single_pass");
     assert_eq!(run["windowCount"], 1);
     assert_eq!(
