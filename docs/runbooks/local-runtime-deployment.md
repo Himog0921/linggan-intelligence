@@ -42,6 +42,17 @@
 - **局限**：执行器本身停止时，没有进程替它发通知，只能从接口或日志看到。机会卡投影失败的日志改为每条失败都计数：每段连续失败的第一次立即打印，之后每 10 分钟带累计次数打印一次，恢复时打印恢复行。
 - **隔离证明**：`bash scripts/test-automation-readiness-postgres.sh`（一次性容器、卷和随机 127.0.0.1 端口，结束后删除）。
 
+## 2026-11-30 · 评论需求定义向量（G4，源码合同，未部署）
+
+Mog 2026-11-30 选择根治方案（G4）。行为见[评论理解合同](../data-contracts/comment-understanding.md) §5、§8、§12。本节只写部署顺序；部署和每一步启用都需要 Mog 明确决定。
+
+1. `scripts/local-runtime.sh migrate` 应用 `0251_comment_problem_definition_vector`。执行器启动时要求该迁移已记录。迁移不打开任何开关，不配置预算。
+2. `scripts/runtime/prepare-wemm-embedding.sh --check` 确认本机 WeMM 运行时与模型快照就绪（不下载）。
+3. 回填预演：`LINGGAN_LOCAL_DATABASE_URL=<回环 DSN> linggan-comment-definition-vectors --dry-run` 只统计缺向量的定义，不启动模型、不写入。
+4. Mog 决定后：为 `comment_embedding` 保存任务配置（不选模型，预算为 unlimited 或按字符的 capped），并打开该任务开关。之后 `--apply` 回填；未回填时执行器也会每次补算最多 1024 条。
+5. 开关打开后，超过 200 条的领域按召回模式派发研究单元，整理改为向量配对。`comment_problem_consolidation` 仍需单独配置模型、预算、`comment_material` 外发许可并打开开关。
+6. 回退：关闭 `comment_embedding` 开关即回到 G4 之前的行为（超过上限的单元跳过并在自动化中等待）。已写入的向量与调用登记保留。
+
 ## AI-GEN1 / PR-1B 独立执行进程候选（未部署）
 
 `linggan-ai-worker`现为第四个二进制候选。它不迁移、不采集、不处理媒体；启动只读核对0131–0141的迁移账指纹和必要结构，取得数据库/schema内的单例会话锁后才领取任务。物理进程运行不等于任务获准运行：全局/执行器/逐任务仍默认off，逐次核对配置、当前密钥、来源、外发与额度。`LINGGAN_AI_CONCURRENCY`只接受共享合同的4–8，缺省4；实际每个item有独立租约，实例独立每5秒心跳。

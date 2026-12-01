@@ -11,6 +11,11 @@ use tokio::{
 
 pub const PI_PROTOCOL: &str = "linggan.pi.v1/0.85.1";
 pub const WEMM_PROTOCOL: &str = "linggan.wemm.v1";
+/// The local runtime's per-request text ceiling (`MAX_TEXTS_PER_REQUEST` in `wemm_runtime.py`).
+pub const WEMM_MAX_TEXTS: usize = 32;
+pub const WEMM_DIMENSION: usize = 512;
+/// The one pinned WeMM-Embedding-2B snapshot the local runtime must report.
+pub const WEMM_REVISION: &str = "bbd6cd4bf52cfc6716f752a2df80b2706720bd95";
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PiImage {
@@ -276,6 +281,32 @@ impl WeMMResponse {
         let vectors = self.values.as_ref()?;
         (vectors.len() == 1).then(|| vectors[0].clone())
     }
+
+    /// `count` vectors for request `request_id`, each 512 finite values of unit length.
+    pub fn document_vectors(&self, request_id: &str, count: usize) -> Option<Vec<Vec<f32>>> {
+        if self.version != WEMM_PROTOCOL
+            || !self.ok
+            || self.id.as_deref() != Some(request_id)
+            || self.dimension != Some(WEMM_DIMENSION)
+            || !matches!(self.backend.as_deref(), Some("mps") | Some("cpu"))
+        {
+            return None;
+        }
+        let vectors = self.values.as_ref()?;
+        if vectors.len() != count {
+            return None;
+        }
+        vectors
+            .iter()
+            .map(|values| {
+                let norm = values.iter().map(|v| v * v).sum::<f64>().sqrt();
+                (values.len() == WEMM_DIMENSION
+                    && values.iter().all(|v| v.is_finite())
+                    && (norm - 1.0).abs() <= 1e-3)
+                    .then(|| values.iter().map(|v| *v as f32).collect())
+            })
+            .collect()
+    }
 }
 impl PiAdapter {
     pub(crate) fn node_path(&self) -> &std::path::Path {
@@ -308,7 +339,7 @@ impl PiAdapter {
             wemm_model: std::env::var_os("LINGGAN_WEMM_MODEL_DIR")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| wemm_runtime.join("model")),
-            wemm_revision: "bbd6cd4bf52cfc6716f752a2df80b2706720bd95".into(),
+            wemm_revision: WEMM_REVISION.into(),
             wemm_process: Arc::new(Mutex::new(None)),
         }
     }
@@ -393,6 +424,77 @@ impl PiAdapter {
         }
     }
 
+    /// The pinned model revision every vector this adapter returns was computed with.
+    pub fn wemm_revision(&self) -> &str {
+        &self.wemm_revision
+    }
+
+    /// Encodes up to [`WEMM_MAX_TEXTS`] texts in one runtime request and returns one unit-length
+    /// 512-dimensional vector per text, in order. Anything else the runtime answers (a different
+    /// count, dimension or request id, a non-finite or non-normalized value) is an invalid output,
+    /// never a partial result. Texts are passed on stdin only and are never logged or retained.
+    pub async fn embed_wemm_documents(
+        &self,
+        texts: &[String],
+    ) -> Result<Vec<Vec<f32>>, ModelError> {
+        if texts.is_empty()
+            || texts.len() > WEMM_MAX_TEXTS
+            || texts
+                .iter()
+                .any(|text| text.is_empty() || text.chars().count() > 16_000)
+        {
+            return Err(ModelError::InputLimit);
+        }
+        let mut guard = self.wemm_process.lock().await;
+        if guard.is_none() {
+            *guard = Some(self.start_wemm().await?);
+        }
+        let request_id = uuid::Uuid::new_v4().to_string();
+        let payload = serde_json::to_vec(&serde_json::json!({
+            "id": request_id,
+            "encodingMode": "document",
+            "texts": texts,
+        }))
+        .map_err(|_| ModelError::Invalid)?;
+        let outcome = async {
+            let process = guard.as_mut().ok_or(ModelError::AdapterUnavailable)?;
+            process
+                .stdin
+                .write_all(&payload)
+                .await
+                .map_err(|_| ModelError::AdapterUnavailable)?;
+            process
+                .stdin
+                .write_all(b"\n")
+                .await
+                .map_err(|_| ModelError::AdapterUnavailable)?;
+            process
+                .stdin
+                .flush()
+                .await
+                .map_err(|_| ModelError::AdapterUnavailable)?;
+            read_wemm_line(&mut process.stdout).await
+        };
+        let response = match tokio::time::timeout(Duration::from_secs(120), outcome).await {
+            Ok(Ok(response)) => response,
+            Ok(Err(error)) => {
+                if let Some(mut process) = guard.take() {
+                    let _ = process.child.kill().await;
+                }
+                return Err(error);
+            }
+            Err(_) => {
+                if let Some(mut process) = guard.take() {
+                    let _ = process.child.kill().await;
+                }
+                return Err(ModelError::Timeout);
+            }
+        };
+        response
+            .document_vectors(&request_id, texts.len())
+            .ok_or(ModelError::InvalidOutput)
+    }
+
     async fn start_wemm(&self) -> Result<WeMMProcess, ModelError> {
         let mut child = tokio::process::Command::new(&self.wemm_python)
             .arg(&self.wemm_script)
@@ -452,6 +554,15 @@ impl PiAdapter {
         adapter.wemm_python = wemm_python;
         adapter.wemm_script = wemm_script;
         adapter
+    }
+
+    /// Points the local runtime at another model path; isolated proofs use it to make a stub
+    /// runtime fail its handshake.
+    #[doc(hidden)]
+    pub fn with_test_wemm_model(mut self, model: PathBuf) -> Self {
+        self.wemm_model = model;
+        self.wemm_process = Arc::new(Mutex::new(None));
+        self
     }
 
     pub async fn call(&self, request: &PiRequest) -> Result<PiResponse, ModelError> {
@@ -577,7 +688,8 @@ async fn read_wemm_line(reader: &mut BufReader<ChildStdout>) -> Result<WeMMRespo
         .read_line(&mut line)
         .await
         .map_err(|_| ModelError::AdapterUnavailable)?;
-    if bytes == 0 || bytes > 262_144 {
+    // A full request (32 texts × 512 float32 values as JSON) is about 350 KB.
+    if bytes == 0 || bytes > 1_048_576 {
         return Err(ModelError::InvalidOutput);
     }
     serde_json::from_str(&line).map_err(|_| ModelError::InvalidOutput)

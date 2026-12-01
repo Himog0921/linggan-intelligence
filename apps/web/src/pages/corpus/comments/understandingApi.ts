@@ -17,6 +17,7 @@ export const detailReasons: Record<string, string> = {
   source_unavailable: '来源不可用', workAuthorUnknown: '作品作者未知', creatorVoice: '创作者本人评论',
   sourceRestricted: '来源受限', bodyUnavailable: '正文不可用', textNotResearchable: '评论文本不可研究',
   comment_l1_unavailable: 'L1 尚不可用', comment_catalog_too_large: '领域需求目录超过全量处理上限',
+  comment_embedding_unavailable: '本机向量暂不可用', comment_recall_input_changed: '评论在召回后发生变化，稍后重试',
   comment_consolidation_no_pairs: '没有可比较的需求配对', unit_output_invalid: '单元输出无效',
   unit_truncated: '单元输出被截断', target_missing: '缺少这条评论的结果', target_invalid: '评论结果无效',
   global_off: '全局 AI 已暂停', executor_off: 'AI 执行器已暂停',

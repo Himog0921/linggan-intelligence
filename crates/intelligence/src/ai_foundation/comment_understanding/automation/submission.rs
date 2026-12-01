@@ -1,7 +1,8 @@
 //! One worker scan handles at most sixteen targets from one authorized selection.
 //! Authorization, the ordinary start command and its per-target receipts commit together.
-//! Targets wait while the domain catalog is past the full-catalog limit, and a target whose
-//! unit was skipped for that reason before any model call is checked again later.
+//! Targets wait while the domain catalog is past the full-catalog limit and recall mode cannot
+//! be used, and a target whose unit was skipped for that reason (or because the local
+//! embedding runtime was unavailable) before any model call is checked again later.
 use super::super::{
     Selection, Start,
     catalog::{self, CATALOG_FULL_MAX},
@@ -20,7 +21,7 @@ const LIMIT: i64 = 16;
 /// Skip reasons written before any model call whose cause can clear by itself. A scheduled
 /// target whose unit ended this way was never researched, so it returns to the selection and
 /// waits until the domain can take it again, instead of staying `submitted` for good.
-const RETRYABLE_SKIPS: &[&str] = &["comment_catalog_too_large"];
+const RETRYABLE_SKIPS: &[&str] = &["comment_catalog_too_large", "comment_embedding_unavailable"];
 
 pub(super) async fn advance(db: &Database) -> Result<(), FoundationError> {
     // Re-admission commits on its own, so it does not depend on this scan finding work.
@@ -180,14 +181,17 @@ pub(super) async fn advance(db: &Database) -> Result<(), FoundationError> {
 }
 
 /// A unit would be skipped before its model call while the catalog is past the full-catalog
-/// limit, so the targets wait and are checked again instead of being spent on it.
+/// limit and recall mode (G4) cannot be used, so the targets wait and are checked again
+/// instead of being spent on it.
 async fn hold_for_catalog_in(
     tx: &mut Transaction<'_, Postgres>,
     domain: Uuid,
     selection: Uuid,
     positions: &BTreeMap<Uuid, i32>,
 ) -> Result<bool, FoundationError> {
-    if catalog::count_in(tx, domain).await? <= CATALOG_FULL_MAX {
+    if catalog::count_in(tx, domain).await? <= CATALOG_FULL_MAX
+        || super::super::vector::recall_available_in(tx).await?
+    {
         return Ok(false);
     }
     for &position in positions.values() {

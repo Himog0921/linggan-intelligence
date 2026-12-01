@@ -15,20 +15,25 @@ mod execution_tests;
 mod plan;
 pub mod publish;
 pub(super) mod read;
+pub mod recall;
 pub(crate) mod redirect;
 mod run;
 mod start;
 mod target;
 pub mod unit;
+pub mod vector;
 
 pub use accept::{
     AcceptedSignal, AcceptedTarget, AcceptedUnit, Assignment, NewProblem, Outcome, TargetFrame,
     TargetOutcome, UnitRejection, accept_unit,
 };
-pub(crate) use consolidation::RESPONSE_REQUIREMENTS as CONSOLIDATION_RESPONSE_REQUIREMENTS;
 pub use consolidation::{
     CONSOLIDATION_CONTRACT, ConsolidationDecision, ConsolidationRejected, Verdict,
     accept_consolidation, consolidation_schema,
+};
+pub(crate) use consolidation::{
+    LISTED_PAIRS_REQUIREMENT as CONSOLIDATION_LISTED_PAIRS_REQUIREMENT,
+    RESPONSE_REQUIREMENTS as CONSOLIDATION_RESPONSE_REQUIREMENTS,
 };
 pub use context::work_context;
 pub use contract::{
