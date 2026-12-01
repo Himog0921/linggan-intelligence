@@ -52,9 +52,6 @@ impl MaterialClass {
                     | TaskKey::CreatorAccountResearch
                     | TaskKey::CommentUnderstanding
                     | TaskKey::TopicResearch
-                    | TaskKey::TopicResearchExtractReview
-                    | TaskKey::TopicResearchResolve
-                    | TaskKey::TopicResearchResolveReview
                     | TaskKey::DirectionListDraft
                     | TaskKey::DirectionProposal
             ),
@@ -64,9 +61,6 @@ impl MaterialClass {
                     | TaskKey::CommentUnderstanding
                     | TaskKey::CommentProblemConsolidation
                     | TaskKey::TopicResearch
-                    | TaskKey::TopicResearchExtractReview
-                    | TaskKey::TopicResearchResolve
-                    | TaskKey::TopicResearchResolveReview
             ),
             Self::PublicAuthorBio => matches!(
                 task,

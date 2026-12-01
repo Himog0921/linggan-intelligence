@@ -12,7 +12,6 @@ use validation::{
     citation_rule, validate_angle, validate_discussion, validate_journey, validate_opportunity,
     validate_response,
 };
-pub mod verification;
 pub use resolution::{
     ConceptDefinition, ProposedParent, ProposedTopic, ResolutionOutput, TopicMatch, TopicRelation,
     UnitDecision, validate_resolution,

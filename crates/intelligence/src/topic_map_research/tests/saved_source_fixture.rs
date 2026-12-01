@@ -306,7 +306,6 @@ pub(super) async fn seed_accepted_source_task(db: &Database, task: Uuid) {
     let invocation = Uuid::new_v4();
     let request_hash =
         linggan_evidence::creator_discovery::hash(&format!("synthetic:{invocation}"));
-    let verification = json!({"contract":analysis::verification::VERIFY_CONTRACT,"passed":true,"fixture":"SYNTHETIC acceptance seed, not semantic review"});
     let mut tx = db.pool().begin().await.unwrap();
     sqlx::query("INSERT INTO linggan_model_invocation(invocation_ref,connection_version_ref,model_ref,config_ref,operation,request_hash,state,reserved_tokens,charged_tokens,result,finished_at) SELECT $1,model.connection_version_ref,model.model_ref,$2,'analyze',$3,'succeeded',0,0,$4,scope_001_now() FROM linggan_model_config config JOIN linggan_model_entry model USING(model_ref) WHERE config.config_ref=$2")
         .bind(invocation).bind(row.get::<Uuid,_>("model_config_ref")).bind(&request_hash).bind(json!({"synthetic":true,"fixture":"SYNTHETIC / NOT EVIDENCE; no provider call"})).execute(&mut *tx).await.unwrap();
@@ -326,7 +325,6 @@ pub(super) async fn seed_accepted_source_task(db: &Database, task: Uuid) {
             resolution: &resolution,
             candidates: &candidates,
             recall: &json!({"synthetic":true}),
-            semantic_verification: &verification,
             eligible_definitions: &eligible,
         },
     )

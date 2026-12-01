@@ -142,7 +142,7 @@ pub(super) async fn publish(
             operating_direction::settle(db, item, invocation, Some(&response), saved.terminal_unknown)
                 .await
         }
-        task if task.topic_stage().is_some() => {
+        TaskKey::TopicResearch => {
             let publication =
                 serde_json::from_value(saved.publication).map_err(|_| ExecutorError::Invalid)?;
             topic_research::settle(

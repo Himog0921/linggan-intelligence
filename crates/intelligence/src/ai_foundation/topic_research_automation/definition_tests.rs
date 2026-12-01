@@ -18,24 +18,10 @@ async fn approve_extraction(db: &Database, window: Uuid, model: Uuid) {
     .fetch_one(db.pool())
     .await
     .unwrap();
-    let frozen = owner::frozen(db, window).await.unwrap();
-    let draft = serde_json::from_value(output.clone()).unwrap();
-    let review = crate::topic_map_research_analysis::verification::extraction_review(
-        &draft,
-        &frozen.fragments,
-    )
-    .unwrap();
-    let verified = json!({"contract":"topic-map.verify.v1","checks":review["checks"].as_array().unwrap().iter().map(|c|json!({"checkId":c["checkId"],"verdict":"pass","reason":"SYNTHETIC fixture"})).collect::<Vec<_>>()});
-    crate::topic_map_research_analysis::verification::validate_verification(
-        &serde_json::from_value(verified.clone()).unwrap(),
-        &review["checks"],
-    )
-    .unwrap();
-    for stage in [0] {
-        let inv = invocation(db, model).await;
-        sqlx::query("INSERT INTO linggan_topic_research_stage_result(item_ref,invocation_ref,output) SELECT item_ref,$3,$4 FROM linggan_topic_research_stage WHERE window_ref=$1 AND stage_number=$2")
-   .bind(window).bind(stage).bind(inv).bind(if stage==0{output.clone()}else{verified.clone()}).execute(db.pool()).await.unwrap();
-    }
+    let inv = invocation(db, model).await;
+    let packet = json!({"contract":"topic-map.single-pass.v1","projection":output});
+    sqlx::query("INSERT INTO linggan_topic_research_stage_result(item_ref,invocation_ref,output) SELECT item_ref,$2,$3 FROM linggan_topic_research_stage WHERE window_ref=$1 AND stage_number=0")
+        .bind(window).bind(inv).bind(packet).execute(db.pool()).await.unwrap();
 }
 async fn change_definition(db: &Database, topic: Uuid) -> Uuid {
     let id = Uuid::new_v4();
@@ -149,8 +135,8 @@ pub(crate) async fn assert_definition_repair(
         assert_eq!(frozen.hash, original.hash);
         let mut tx = db.pool().begin().await.unwrap();
         assert_eq!(
-            owner::previous_in(&mut tx, repaired, 0).await.unwrap(),
-            owner::previous_in(&mut tx, window, 0).await.unwrap()
+            json!(packet::draft_in(&mut tx, repaired).await.unwrap()),
+            json!(packet::draft_in(&mut tx, window).await.unwrap())
         );
         tx.rollback().await.unwrap();
         // Feed an explicitly synthetic matched resolution through actual production publication.
@@ -171,7 +157,6 @@ pub(crate) async fn assert_definition_repair(
         packet::publish_in(
             &mut tx,
             repaired,
-            0,
             accepted,
             &frozen,
             &json!({"candidates":candidates,"recall":{"method":"synthetic-proof"}}),

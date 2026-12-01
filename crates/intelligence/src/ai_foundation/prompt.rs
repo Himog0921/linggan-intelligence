@@ -56,9 +56,6 @@ fn connected(task: TaskKey) -> bool {
             | TaskKey::OpsTitleLabel
             | TaskKey::CommentProblemConsolidation
             | TaskKey::TopicResearch
-            | TaskKey::TopicResearchExtractReview
-            | TaskKey::TopicResearchResolve
-            | TaskKey::TopicResearchResolveReview
             | TaskKey::CreatorResearch
             | TaskKey::CreatorAccountResearch
     )

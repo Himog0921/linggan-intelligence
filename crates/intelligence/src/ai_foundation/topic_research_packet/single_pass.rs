@@ -10,7 +10,7 @@ use std::collections::HashMap;
 pub(crate) const CONTRACT: &str = "topic-map.single-pass.v1";
 const MAX_NEW_TOPIC_ID: usize = 40;
 
-pub(super) async fn prepare(
+pub(crate) async fn prepare(
     tx: &mut Transaction<'_, Postgres>,
     window: Uuid,
     input: &ResearchInput,
@@ -86,6 +86,7 @@ fn input_payload(
 ) -> Value {
     let mut payload = json!({"mode":mode,"domain":input.domain,"workRef":input.work.work_ref,
         "definitionDefaults":{"conceptRole":"topic","qualityState":"current","parentTopicRef":null},
+        "assignmentCriteria":include_str!("assignment_criteria.txt").trim(),
         "definitions":definitions.iter().map(model_definition).collect::<Vec<_>>()});
     if mode == "author" {
         payload["fragments"] = json!(
@@ -510,7 +511,7 @@ fn insert_decision(
     Ok(())
 }
 
-pub(super) fn validate(
+pub(crate) fn validate(
     text: &str,
     input: &ResearchInput,
     context: &Value,
@@ -712,7 +713,7 @@ pub(super) fn validate(
     Ok(parsed)
 }
 
-pub(super) async fn publish_in(
+pub(crate) async fn publish_in(
     tx: &mut Transaction<'_, Postgres>,
     window: Uuid,
     invocation: Uuid,
@@ -756,7 +757,6 @@ pub(super) async fn publish_in(
             resolution: &resolution,
             candidates: &context["candidates"],
             recall: &context["recall"],
-            semantic_verification: &Value::Null,
             eligible_definitions: &eligible,
         },
     )

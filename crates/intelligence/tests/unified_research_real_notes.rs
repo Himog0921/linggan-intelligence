@@ -60,9 +60,6 @@ async fn real_note_reaches_creator_and_topic_owners_with_exact_dossier_sources()
         TaskKey::CreatorResearch,
         TaskKey::CreatorAccountResearch,
         TaskKey::TopicResearch,
-        TaskKey::TopicResearchExtractReview,
-        TaskKey::TopicResearchResolve,
-        TaskKey::TopicResearchResolveReview,
     ];
     let mut methods = Vec::new();
     for task in tasks {

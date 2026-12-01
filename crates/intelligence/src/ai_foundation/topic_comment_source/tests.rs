@@ -196,7 +196,7 @@ async fn saved_comments_match_only_existing_topics_and_keep_unmatched() {
     let proposed = tokio::time::timeout(std::time::Duration::from_secs(10), async {
         let restored = owner::frozen_in(&mut tx, window).await.unwrap();
         assert_eq!(restored.hash, frozen.hash);
-        let packet = packet::prepare(&mut tx, window, 0, &restored)
+        let packet = packet::prepare(&mut tx, window, &restored)
             .await
             .unwrap();
         packet::candidate_sources_current(&mut tx, &restored, &packet.context)
@@ -219,10 +219,10 @@ async fn saved_comments_match_only_existing_topics_and_keep_unmatched() {
     let output = json!({"contract":"topic-map.single-pass.v1","projection":json!(null),"newTopics":[],"decisions":[
         {"discussionIndex":0,"status":"matched","matches":[{"topicRef":topic,"definitionRef":definition,"reason":"SYNTHETIC 同为启动任务"}],"newTopicId":null,"relations":[],"reason":"SYNTHETIC 启动任务"},
         {"discussionIndex":1,"status":"uncertain","matches":[],"newTopicId":null,"relations":[],"reason":"SYNTHETIC 现有主题不含笔盒偏好"}]});
-    let parsed = packet::validate(&output.to_string(), 0, &frozen, &proposed.context, None).unwrap();
+    let parsed = packet::validate(&output.to_string(), &frozen, &proposed.context).unwrap();
     let mut forbidden = output.clone();
     forbidden["decisions"][1]["status"] = json!("new");
-    let partial = packet::validate(&forbidden.to_string(), 0, &frozen, &proposed.context, None).unwrap();
+    let partial = packet::validate(&forbidden.to_string(), &frozen, &proposed.context).unwrap();
     assert_eq!(partial["rejectedUnits"][0]["reason"], "comment_topic_creation_forbidden");
     assert_eq!(partial["resolution"]["decisions"].as_array().unwrap().len(), 1);
     assert_eq!(partial["resolution"]["decisions"][0]["status"], "matched");
@@ -234,7 +234,6 @@ async fn saved_comments_match_only_existing_topics_and_keep_unmatched() {
     packet::publish_in(
         &mut tx,
         window,
-        0,
         invocation(&db, model_config).await,
         &frozen,
         &proposed.context,

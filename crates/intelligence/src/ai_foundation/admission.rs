@@ -31,7 +31,7 @@ pub(crate) async fn check_queue_input_scope(
         )
         .await;
     }
-    if task.topic_stage().is_none()
+    if task != TaskKey::TopicResearch
         && task != TaskKey::WorkComparison
         && task != TaskKey::CreatorResearch
         && task != TaskKey::CreatorAccountResearch
@@ -39,7 +39,7 @@ pub(crate) async fn check_queue_input_scope(
     {
         return base::check_queue_input_scope(tx, task, config, input).await;
     }
-    if !matches!(input, InputRef::TopicResearch { stage_number, .. } if task.topic_stage()==Some(*stage_number))
+    if !matches!(input, InputRef::TopicResearch { stage_number, .. } if task==TaskKey::TopicResearch && *stage_number==0)
         && !matches!(
             (task, input),
             (TaskKey::WorkComparison, InputRef::WorkComparison { .. })

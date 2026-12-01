@@ -472,11 +472,16 @@ fn author_payload_carries_the_core_once_and_other_modes_carry_only_saved_units()
     )];
     let units = crate::topic_map_core::units_for_discussions(&source, &discussions);
     let reassignment = input_payload("reassignment", &source, &definitions, &units);
+    let comment = input_payload("comment", &source, &definitions, &units);
+    assert_eq!(author["assignmentCriteria"], include_str!("../assignment_criteria.txt").trim());
+    assert_eq!(author["assignmentCriteria"], reassignment["assignmentCriteria"]);
+    assert_eq!(author["assignmentCriteria"], comment["assignmentCriteria"]);
     let mut keys: Vec<_> = reassignment.as_object().unwrap().keys().cloned().collect();
     keys.sort();
     assert_eq!(
         keys,
         [
+            "assignmentCriteria",
             "definitionDefaults",
             "definitions",
             "domain",

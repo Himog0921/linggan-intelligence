@@ -147,7 +147,6 @@ async fn a_parent_referenced_only_by_its_child_persists_its_own_parent() {
             resolution: &resolution,
             candidates: &candidates,
             recall: &json!({"synthetic": true}),
-            semantic_verification: &json!({"contract":analysis::verification::VERIFY_CONTRACT,"passed":true,"fixture":"SYNTHETIC acceptance, not semantic review"}),
             eligible_definitions: &[existing_definition],
         },
     )

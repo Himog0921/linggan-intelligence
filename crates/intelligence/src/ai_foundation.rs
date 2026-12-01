@@ -113,15 +113,6 @@ impl TaskKey {
             Self::LegacyUnclassified => "legacy_unclassified",
         }
     }
-    pub(crate) fn topic_stage(self) -> Option<u8> {
-        match self {
-            Self::TopicResearch => Some(0),
-            Self::TopicResearchExtractReview => Some(1),
-            Self::TopicResearchResolve => Some(2),
-            Self::TopicResearchResolveReview => Some(3),
-            _ => None,
-        }
-    }
     pub fn uses_automatic_brake(self) -> bool {
         matches!(
             self,
