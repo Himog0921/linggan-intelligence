@@ -2011,25 +2011,20 @@ async fn wait_for_lock_or_exit<T>(
     .unwrap_or_else(|_| panic!("no lock wait on {pattern} within 30s"))
 }
 
-async fn wait_for_lock(db: &linggan_storage_postgres::Database, pattern: &str) {
-    tokio::time::timeout(std::time::Duration::from_secs(30), async {
-        loop {
-            let waiting: bool = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM pg_stat_activity \
-                WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE $1)",
-            )
-            .bind(pattern)
-            .fetch_one(db.pool())
-            .await
-            .unwrap();
-            if waiting {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        }
-    })
-    .await
-    .expect("the expected lock wait did not occur");
+/// A withdrawal that should queue behind an in-flight card write.
+async fn assert_withdrawal_waits<T>(
+    db: &linggan_storage_postgres::Database,
+    task: &tokio::task::JoinHandle<T>,
+) {
+    assert!(
+        wait_for_lock_or_exit(
+            db,
+            "%INSERT INTO linggan_material_comment_restriction%",
+            task
+        )
+        .await,
+        "the withdrawal must wait for the card write"
+    );
 }
 
 #[tokio::test]
@@ -2383,15 +2378,7 @@ async fn assert_rebuild_precedes_withdrawal(
             VALUES($1::uuid,$2,'2026-11-09T00:00:00Z','synthetic concurrent withdrawal')")
             .bind(content).bind(withdrawal_comment).execute(&pool).await
     });
-    assert!(
-        wait_for_lock_or_exit(
-            db,
-            "%INSERT INTO linggan_material_comment_restriction%",
-            &pending_withdrawal
-        )
-        .await,
-        "the withdrawal must wait for the card write"
-    );
+    assert_withdrawal_waits(db, &pending_withdrawal).await;
     barrier.rollback().await.unwrap();
     tokio::time::timeout(std::time::Duration::from_secs(30), pending_rebuild)
         .await
@@ -2503,15 +2490,7 @@ async fn withdrawal_does_not_deadlock_when_a_voice_moves_between_cards() {
              VALUES($1,'c-work-0-1','synthetic cross-card withdrawal')")
             .bind(content).execute(&pool).await
     });
-    assert!(
-        wait_for_lock_or_exit(
-            &db,
-            "%INSERT INTO linggan_material_comment_restriction%",
-            &withdrawing
-        )
-        .await,
-        "the withdrawal must wait for the card write"
-    );
+    assert_withdrawal_waits(&db, &withdrawing).await;
     barrier.rollback().await.unwrap();
     let rebuild = tokio::time::timeout(std::time::Duration::from_secs(30), pending)
         .await
@@ -2882,7 +2861,7 @@ const FIXED_SNAPSHOT_BARRIER: &str = r#"
 #[tokio::test]
 #[ignore = "requires the disposable opportunity PostgreSQL proof"]
 async fn withdrawal_with_a_fixed_snapshot_cannot_leave_a_new_card_exposed() {
-    let (db, domain, digest) = prepare().await;
+    let (db, domain, _digest) = prepare().await;
     sqlx::raw_sql(FIXED_SNAPSHOT_BARRIER)
         .execute(db.pool())
         .await
@@ -2928,15 +2907,7 @@ async fn withdrawal_with_a_fixed_snapshot_cannot_leave_a_new_card_exposed() {
         tx.commit().await
     });
     snapshot_ready.await.unwrap();
-    assert!(
-        wait_for_lock_or_exit(
-            &db,
-            "%INSERT INTO linggan_material_comment_restriction%",
-            &withdrawal
-        )
-        .await,
-        "the withdrawal must wait for the card write"
-    );
+    assert_withdrawal_waits(&db, &withdrawal).await;
     barrier.rollback().await.unwrap();
     tokio::time::timeout(std::time::Duration::from_secs(30), pending_rebuild)
         .await
