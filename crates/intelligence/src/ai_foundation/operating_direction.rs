@@ -17,6 +17,7 @@ mod read;
 mod source;
 pub(crate) use output::{accepted, schema};
 pub use read::{latest, readable_candidates_in};
+pub(crate) use read::{ArchivedSupport, archived_candidates_in};
 use source::{current_evidence, packet, support_pairs};
 pub(crate) const CONTRACT: &str = "operating-direction.v1";
 

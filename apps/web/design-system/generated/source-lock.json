@@ -1,5 +1,5 @@
 {
-  "fingerprint": "89e3c1d704011d8cad8f9c20f784189724dcbd67d3f1ee66b787fe957616cf8a",
+  "fingerprint": "55bb29bd039d532244d65b8698f97d9e738f5ece91c55c823be47f302c0413b3",
   "inputs": [
     {
       "path": "AGENTS.md",
@@ -439,7 +439,7 @@
     },
     {
       "path": "apps/web/src/pages/settings/AiSettingsExperience.tsx",
-      "sha256": "b92abfc400cdedbdea261d135ebaa490383a60b8a457dfc3fb842f6cdd2678c1"
+      "sha256": "02767c364232792b000017d69a374f888e4867a6891dd40f0a709d4fe6ccdff5"
     },
     {
       "path": "apps/web/src/pages/settings/AiSettingsFields.tsx",
@@ -487,11 +487,11 @@
     },
     {
       "path": "apps/web/src/pages/topics/engine.tsx",
-      "sha256": "cad4505a1ff07440ff2e20a38d610f4a57e41a892b8fdf2b120a9fcf98403e0e"
+      "sha256": "12e9f0f2806b2594377ff20d0b84ce329d3992062a96219690c8ce4c8867ba63"
     },
     {
       "path": "apps/web/src/pages/topics/topicOverview.tsx",
-      "sha256": "17c23cdfdfd9a1eda23ac49356a06cd8a59a9e99c76647f7cebe9b2cd61d93cf"
+      "sha256": "63f10cd03f8001867af2938ba34176a69b190e721fbd2dc3623653d155ed08cf"
     },
     {
       "path": "apps/web/src/pages/workbench/ImagePages.module.css",

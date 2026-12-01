@@ -18,24 +18,10 @@ async fn approve_extraction(db: &Database, window: Uuid, model: Uuid) {
     .fetch_one(db.pool())
     .await
     .unwrap();
-    let frozen = owner::frozen(db, window).await.unwrap();
-    let draft = serde_json::from_value(output.clone()).unwrap();
-    let review = crate::topic_map_research_analysis::verification::extraction_review(
-        &draft,
-        &frozen.fragments,
-    )
-    .unwrap();
-    let verified = json!({"contract":"topic-map.verify.v1","checks":review["checks"].as_array().unwrap().iter().map(|c|json!({"checkId":c["checkId"],"verdict":"pass","reason":"SYNTHETIC fixture"})).collect::<Vec<_>>()});
-    crate::topic_map_research_analysis::verification::validate_verification(
-        &serde_json::from_value(verified.clone()).unwrap(),
-        &review["checks"],
-    )
-    .unwrap();
-    for stage in [0] {
-        let inv = invocation(db, model).await;
-        sqlx::query("INSERT INTO linggan_topic_research_stage_result(item_ref,invocation_ref,output) SELECT item_ref,$3,$4 FROM linggan_topic_research_stage WHERE window_ref=$1 AND stage_number=$2")
-   .bind(window).bind(stage).bind(inv).bind(if stage==0{output.clone()}else{verified.clone()}).execute(db.pool()).await.unwrap();
-    }
+    let inv = invocation(db, model).await;
+    let packet = json!({"contract":"topic-map.single-pass.v1","projection":output});
+    sqlx::query("INSERT INTO linggan_topic_research_stage_result(item_ref,invocation_ref,output) SELECT item_ref,$2,$3 FROM linggan_topic_research_stage WHERE window_ref=$1 AND stage_number=0")
+        .bind(window).bind(inv).bind(packet).execute(db.pool()).await.unwrap();
 }
 async fn change_definition(db: &Database, topic: Uuid) -> Uuid {
     let id = Uuid::new_v4();
@@ -100,7 +86,9 @@ pub(crate) async fn assert_definition_repair(
         sqlx::query("INSERT INTO linggan_topic_classification_run(classification_run_ref,definition_ref,run_kind,run_state,adjudication_note) VALUES($1,$2,'human_adjudicated','completed','SYNTHETIC manual authority')").bind(manual).bind(definition).execute(db.pool()).await.unwrap();
         sqlx::query("INSERT INTO linggan_topic_material_member(classification_run_ref,work_public_ref,role,rationale,ordinal) VALUES($1,$2,'support','SYNTHETIC manual membership',1)").bind(manual).bind(work).execute(db.pool()).await.unwrap();
         if round == 0 {
-            use crate::ai_foundation::{control_store::ControlScope, topic_research::CURRENT_TASKS};
+            use crate::ai_foundation::{
+                control_store::ControlScope, topic_research::CURRENT_TASKS,
+            };
             for scope in [
                 ControlScope::Global,
                 ControlScope::Executor,
@@ -148,22 +136,44 @@ pub(crate) async fn assert_definition_repair(
         let frozen = owner::frozen(db, repaired).await.unwrap();
         assert_eq!(frozen.hash, original.hash);
         let mut tx = db.pool().begin().await.unwrap();
-        assert_eq!(
-            owner::previous_in(&mut tx, repaired, 0).await.unwrap(),
-            owner::previous_in(&mut tx, window, 0).await.unwrap()
-        );
+        // Use the actual reassessment packet, including when the root was saved under v1.
+        let packet = packet::prepare(&mut tx, repaired, &frozen).await.unwrap();
         tx.rollback().await.unwrap();
-        // Feed an explicitly synthetic matched resolution through actual production publication.
-        let candidates = crate::topic_map_core::catalog(db, domain).await.unwrap();
-        let mut tx = db.pool().begin().await.unwrap();
-        let draft = packet::draft_in(&mut tx, repaired).await.unwrap();
-        tx.rollback().await.unwrap();
-        let units = crate::topic_map_core::units(&frozen, &draft);
-        let output = json!({"contract":crate::topic_map_research_analysis::RESOLVE_CONTRACT,"decisions":[{"unitId":units[0].0,"status":"matched","matches":[{"topicRef":topic,"definitionRef":definition,"reason":"合成重判保留边界"}],"proposedTopic":null,"relations":[],"reason":"合成重判"}]});
-        let typed = serde_json::from_value(output.clone()).unwrap();
-        crate::topic_map_research_analysis::validate_resolution(&typed, &units, &candidates)
+        let expected = frozen.coverage["core"]["knowledgeUnits"]
+            .as_array()
             .unwrap();
-        let parsed = json!({"contract":"topic-map.single-pass.v1","projection":serde_json::to_value(&draft).unwrap(),"resolution":output});
+        let units = packet.payload["input"]["units"].as_array().unwrap();
+        assert_eq!(
+            units.iter().map(|u| &u["sourceUnitId"]).collect::<Vec<_>>(),
+            expected.iter().map(|u| &u["id"]).collect::<Vec<_>>()
+        );
+        for (unit, point) in units.iter().zip(expected) {
+            assert_eq!(unit["statement"], point["statement"]);
+            assert_eq!(unit["evidence"][0]["evidenceRef"], point["evidenceRefs"][0]);
+        }
+        let reply = json!({"contract":"topic-map.assignment.v2","research":null,
+            "decisions":units.iter().enumerate().map(|(i,_)| json!({"discussionIndex":i,"status":"matched","matches":[{"topicRef":topic,"definitionRef":definition,"reason":"合成重判保留边界"}],"candidateLabel":null,"reason":"合成重判"})).collect::<Vec<_>>()});
+        let parsed = packet::validate(&reply.to_string(), &frozen, &packet.context).unwrap();
+        let original_projection: Value = sqlx::query_scalar(
+            "SELECT output_json FROM linggan_topic_research_result WHERE window_ref=$1",
+        )
+        .bind(window)
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+        for field in [
+            "scenes",
+            "journey",
+            "responseMatches",
+            "angles",
+            "productOpportunities",
+            "limitations",
+        ] {
+            assert_eq!(
+                parsed["projection"][field], original_projection[field],
+                "{field}"
+            );
+        }
         let inv = invocation(db, model).await;
         let accepted = invocation(db, model).await;
         let mut tx = db.pool().begin().await.unwrap();
@@ -171,10 +181,9 @@ pub(crate) async fn assert_definition_repair(
         packet::publish_in(
             &mut tx,
             repaired,
-            0,
             accepted,
             &frozen,
-            &json!({"candidates":candidates,"recall":{"method":"synthetic-proof"}}),
+            &packet.context,
             &parsed,
         )
         .await

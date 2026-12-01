@@ -15,7 +15,7 @@ struct Projection {
     fragments: Vec<Value>,
     fragment_ids: HashSet<String>,
     units: Vec<Value>,
-    unit_ids: HashSet<String>,
+    unit_ids: HashSet<(Option<Uuid>, String)>,
     arrays: HashMap<&'static str, Vec<Value>>,
     coverage: work_summary::Coverage,
     journey: work_summary::Journey,
@@ -52,14 +52,15 @@ impl Projection {
         if part.is_comparison() {
             return;
         }
+        let domain = part.input.domain["domainRef"].as_str().and_then(|d| d.parse().ok());
         for unit in part.core["units"].as_array().into_iter().flatten() {
             let Some(id) = unit["unitId"].as_str() else {
                 continue;
             };
-            if !self.unit_ids.insert(id.to_owned()) {
+            if !self.unit_ids.insert((domain, id.to_owned())) {
                 continue;
             }
-            let mut unit = units::current_unit(unit, part.result, topics, unavailable);
+            let mut unit = units::current_unit(unit, part.result, domain, topics, unavailable);
             unit["researchTaskRef"] = json!(part.task);
             units::attach_membership(&unit, work, topics);
             self.units.push(unit);
@@ -143,7 +144,7 @@ pub(super) fn project_work(
     let mut source_windows = HashSet::new();
     parts.retain(|part| {
         part.is_comparison()
-            || source_windows.insert(work_summary::semantic_window_key(&part.input))
+            || source_windows.insert((part.input.domain["domainRef"].as_str().map(str::to_owned), work_summary::semantic_window_key(&part.input)))
     });
     let Some(latest) = parts.first() else {
         return vec![];
@@ -165,11 +166,11 @@ pub(super) fn project_work(
     let completed: Vec<_> = parts.iter().filter_map(|p| p.result).collect();
     let partial_tasks: Vec<_> = parts
         .iter()
-        .filter(|p| p.is_partial())
+        .filter(|p| p.is_partial() || p.core["researchFailure"].is_string())
         .map(|p| p.task)
         .collect();
     work.research = Some(json!({"resultRef":completed.first(),"resultRefs":completed,
-        "partialTaskRefs":partial_tasks,"state":if partial_tasks.is_empty(){"available"}else{"partial"},
+        "researchFailures":parts.iter().filter_map(|p|Some(json!({"taskRef":p.task,"reason":p.core["researchFailure"].as_str()?}))).collect::<Vec<_>>(),"partialTaskRefs":partial_tasks,"state":if partial_tasks.is_empty(){"available"}else{"partial"},
         "readable":true,"authorSourceState":if work.readable || projection.author{"available"}else{"source_unavailable"},
         "commentSourceState":if projection.comments{"available"}else{"source_unavailable"},
         "methodVersion":latest.method,"createdAt":latest.time,"contentPatterns":patterns::project(&parts),"output":output,"fragments":projection.fragments,
@@ -179,11 +180,12 @@ pub(super) fn project_work(
 }
 
 fn candidates(work: Uuid, units: &[Value], parts: &[Window]) -> Vec<Value> {
-    units.iter().filter(|u| ["new", "uncertain"].contains(&u["status"].as_str().unwrap_or("")))
-        .map(|unit| {
-            let part = parts.iter().find(|p| unit["researchTaskRef"] == json!(p.task));
-            json!({"label":unit["label"],"workRef":work,"evidence":unit["evidence"],
-                "resultRef":unit["researchResultRef"],"taskRef":unit["researchTaskRef"],
-                "methodVersion":part.map(|p|p.method.as_str()),"state":unit["status"],"formalRelease":false})
+    units.iter().filter(|u| u["status"] == "unmatched")
+        .filter_map(|unit| {
+            let label = unit["candidateLabel"].as_str()?;
+            let part = parts.iter().find(|p| p.current_coverage_eligible && unit["researchTaskRef"] == json!(p.task))?;
+            Some(json!({"domainRef":part.input.domain["domainRef"],"label":label,"workRef":work,
+                "unitId":unit["unitId"],"statement":unit["statement"],"reason":unit["reason"],
+                "evidence":unit["evidence"],"resultRef":unit["researchResultRef"],"taskRef":part.task}))
         }).collect()
 }

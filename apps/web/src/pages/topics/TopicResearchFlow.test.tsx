@@ -237,3 +237,15 @@ it('uses the explicit execution mode while preserving legacy phase labels', asyn
   expect(screen.getByText(/讨论提炼：已通过/)).toBeVisible();
   expect(screen.getByText(/归属核验：已通过/)).toBeVisible();
 });
+
+it('shows partial ancillary research and a changed catalog as different outcomes', async () => {
+  const base = response(0).runs[0]!;
+  const partial = { ...base, stages: [{ windowRef: 'w1', stageNumber: 0, state: 'succeeded', researchFailure: 'citation_quote_not_found' }] };
+  const changed = { ...base, runRef: 'catalog-race', failedStageCount: 1, stages: [{ windowRef: 'w2', stageNumber: 0, state: 'failed', failureCode: 'topic_catalog_changed' }] };
+  stubFetch(vi.fn(async () => json({ runs: [partial, changed] })));
+  render(<MemoryRouter><TopicResearchFlow domain="one" works={works} /></MemoryRouter>);
+  await settle();
+  expect(screen.getByText(/研究部分完成/)).toBeVisible();
+  expect(screen.getByText(/附属研究未通过校验（citation_quote_not_found）/)).toBeVisible();
+  expect(screen.getByText(/归并期间主题目录已更新，此次判断未写入/)).toBeVisible();
+});

@@ -63,9 +63,6 @@ async fn lost_research_receipts_hold_quota_and_block_new_commands_even_after_con
         TaskKey::CreatorAccountResearch,
         TaskKey::CommentUnderstanding,
         TaskKey::TopicResearch,
-        TaskKey::TopicResearchExtractReview,
-        TaskKey::TopicResearchResolve,
-        TaskKey::TopicResearchResolveReview,
     ] {
         let revision: i64 =
             sqlx::query_scalar("SELECT revision FROM linggan_ai_task_setting WHERE task_key=$1")

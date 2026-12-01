@@ -125,7 +125,7 @@ impl InputRef {
             Self::OcrRecognitionItem { .. } => task == TaskKey::OcrRecognition,
             Self::WorkComparison { .. } => task == TaskKey::WorkComparison && !trial,
             Self::TopicResearch { stage_number, .. } => {
-                task.topic_stage() == Some(*stage_number) && !trial
+                task == TaskKey::TopicResearch && *stage_number == 0 && !trial
             }
             Self::CreatorAccountResearch { .. } => {
                 task == TaskKey::CreatorAccountResearch && !trial
@@ -184,7 +184,7 @@ impl BatchKind {
         }
     }
     fn permits(self, task: TaskKey) -> bool {
-        if task.topic_stage().is_some() {
+        if task == TaskKey::TopicResearch {
             return matches!(self, Self::Interactive | Self::Automatic);
         }
         match task {
@@ -328,7 +328,7 @@ pub async fn create_batch(
         return Err(FoundationError::Invalid);
     }
     // These tasks freeze their material scope through their owning commands.
-    if request.task_key.topic_stage().is_some()
+    if request.task_key == TaskKey::TopicResearch
         || matches!(
             request.task_key,
             TaskKey::ContentUnderstandingDeep

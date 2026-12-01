@@ -9,8 +9,12 @@ mod definition_repair;
 pub use comments::{Retry as RetryCommentAssignment, retry as retry_comment_assignment};
 mod producer;
 pub use producer::tick;
-pub(super) const RETRY_CANDIDATES: &str =
-    include_str!("topic_research_automation/retry_candidates.sql");
+pub(super) const RETRY_CANDIDATES: &str = concat!(
+    "WITH reentry AS (",
+    include_str!("topic_research_automation/assignment_reentry.sql"),
+    "), ",
+    include_str!("topic_research_automation/retry_candidates.sql"),
+);
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

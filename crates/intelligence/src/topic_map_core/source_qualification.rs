@@ -53,7 +53,14 @@ pub(crate) async fn qualify_definitions_and_inputs_in(
     domain: Option<Uuid>,
     additional_scopes: &FrozenScopes,
 ) -> Result<(HashSet<Uuid>, QualifiedInputs), ModelError> {
-    let rows = sqlx::query("SELECT rule.definition_ref,rule.domain_ref,task.work_ref AS work_public_ref,(run.configurations->>0)::uuid AS config_ref,task.input_refs AS request_manifest,jsonb_build_object('core',result.core_json,'dispatch',dispatch.context) AS definition_context FROM linggan_topic_map_concept_rule rule LEFT JOIN linggan_topic_research_result result ON result.invocation_ref=rule.invocation_ref LEFT JOIN linggan_topic_research_dispatch dispatch ON dispatch.invocation_ref=result.invocation_ref LEFT JOIN linggan_topic_research_window task USING(window_ref) LEFT JOIN linggan_topic_research_run run USING(run_ref) WHERE ($1::uuid IS NULL OR rule.domain_ref=$1)")
+    // A curated definition is qualified by its exact destination in a domain publication.
+    // Rules without that authority must still qualify through their creation invocation.
+    let rows = sqlx::query("SELECT rule.definition_ref,rule.domain_ref,task.work_ref AS work_public_ref,COALESCE(task.input_refs->>'configRef',run.configurations->>0)::uuid AS config_ref,task.input_refs AS request_manifest,jsonb_build_object('core',result.core_json,'dispatch',dispatch.context) AS definition_context FROM linggan_topic_map_concept_rule rule LEFT JOIN linggan_topic_research_result result ON result.invocation_ref=rule.invocation_ref LEFT JOIN linggan_topic_research_dispatch dispatch ON dispatch.invocation_ref=result.invocation_ref LEFT JOIN linggan_topic_research_window task USING(window_ref) LEFT JOIN linggan_topic_research_run run USING(run_ref) WHERE ($1::uuid IS NULL OR rule.domain_ref=$1)
+        AND (rule.invocation_ref IS NOT NULL OR NOT EXISTS(
+          SELECT FROM linggan_topic_map_structure_receipt receipt
+          JOIN linggan_topic_map_structure_destination dest USING(request_ref)
+          WHERE receipt.request_ref=rule.catalog_receipt_ref AND receipt.domain_ref=rule.domain_ref
+            AND receipt.kind='catalog_publish' AND dest.definition_ref=rule.definition_ref))")
         .bind(domain).fetch_all(&mut **tx).await?;
     let mut scopes = additional_scopes.clone();
     for row in &rows {

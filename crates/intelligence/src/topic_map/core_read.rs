@@ -16,6 +16,7 @@ mod patterns;
 mod projection;
 #[path = "core_read/units.rs"]
 mod units;
+pub(super) use units::definition_dependencies;
 #[path = "core_read/work_summary.rs"]
 mod work_summary;
 

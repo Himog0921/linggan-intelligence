@@ -561,6 +561,8 @@ migrate() {
   apply_migration_once "0247_ai_returned_response" "$project_root/database/migrations/0247_ai_returned_response.sql"
   apply_migration_once "0248_operating_direction_generation" "$project_root/database/migrations/0248_operating_direction_generation.sql"
   apply_migration_once "0249_automation_readiness_ledger" "$project_root/database/migrations/0249_automation_readiness_ledger.sql"
+  apply_migration_once "0250_retire_topic_review_stages" "$project_root/database/migrations/0250_retire_topic_review_stages.sql"
+  apply_migration_once "0251_topic_assignment_catalog" "$project_root/database/migrations/0251_topic_assignment_catalog.sql"
 }
 
 case "$command_name" in

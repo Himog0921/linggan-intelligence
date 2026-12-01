@@ -1,5 +1,5 @@
 -- Group frozen Core identities once so each candidate does not rescan all windows.
-WITH repeated_cores AS MATERIALIZED (
+repeated_cores AS MATERIALIZED (
     SELECT r.domain_ref, w.work_ref, w.input_refs#>>'{coverage,coreRef}' AS core_ref
     FROM linggan_topic_research_window w JOIN linggan_topic_research_run r USING(run_ref)
     WHERE w.input_refs->>'methodVersion'=$2
@@ -26,6 +26,7 @@ JOIN linggan_topic_research_stage s ON s.window_ref=w.window_ref AND s.stage_num
 JOIN linggan_ai_batch_item i USING(item_ref)
 JOIN linggan_ai_batch b USING(batch_ref)
 JOIN linggan_ai_batch_item_control c USING(item_ref)
+LEFT JOIN reentry USING(item_ref)
 LEFT JOIN linggan_topic_research_stage_result receipt USING(item_ref)
 LEFT JOIN linggan_model_invocation invocation ON invocation.invocation_ref=receipt.invocation_ref
 JOIN LATERAL (
@@ -43,9 +44,10 @@ WHERE r.domain_ref NOT IN (SELECT domain_ref FROM full_domains)
   AND w.input_refs->>'executionMode'='single_pass'
   AND b.kind='automatic'
   AND (
+      reentry.item_ref IS NOT NULL OR
       (c.state='failed' AND c.failure_code='ai_output_invalid'
-       AND c.invocation_ref=receipt.invocation_ref AND receipt.failure_code='ai_output_invalid'
-       AND invocation.state='failed' AND invocation.failure_code='ai_output_invalid'
+       AND c.invocation_ref=receipt.invocation_ref AND receipt.failure_code=c.failure_code
+       AND invocation.state='failed' AND invocation.failure_code=c.failure_code
        AND invocation.dispatch_state='started')
       OR
       (c.state='skipped' AND c.failure_code='ai_input_limit_before_dispatch'
@@ -57,10 +59,18 @@ WHERE r.domain_ref NOT IN (SELECT domain_ref FROM full_domains)
       SELECT 1 FROM linggan_ai_control WHERE scope_key IN
           ('global','executor','task:topic_research') AND NOT enabled
   )
-  AND NOT EXISTS (
+  -- Only the latest attempt may recover a genuine catalog race. Invalid output still
+  -- has the original one-retry ceiling, regardless of other attempts for this Core.
+  AND (reentry.item_ref IS NOT NULL AND NOT EXISTS (
+      SELECT FROM linggan_topic_research_window newer
+      JOIN linggan_topic_research_run newer_run USING(run_ref)
+      WHERE newer_run.domain_ref=r.domain_ref AND newer.work_ref=w.work_ref
+        AND newer.input_refs#>>'{coverage,coreRef}'=w.input_refs#>>'{coverage,coreRef}'
+        AND (newer.created_at,newer.window_ref)>(w.created_at,w.window_ref)
+  ) OR NOT EXISTS (
       SELECT 1 FROM repeated_cores other
       WHERE other.domain_ref=r.domain_ref AND other.work_ref=w.work_ref
         AND other.core_ref=w.input_refs#>>'{coverage,coreRef}'
-  )
+  ))
 ORDER BY w.window_ref
 LIMIT 4

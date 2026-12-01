@@ -69,3 +69,7 @@ path = "src/bin/opportunity.rs"
 [[bin]]
 name = "linggan-ops-content-lens"
 path = "src/bin/ops_content_lens.rs"
+
+[[bin]]
+name = "linggan-topic-catalog"
+path = "src/bin/topic_catalog.rs"

@@ -313,7 +313,7 @@ async fn fill_slots(
                 TaskKey::CreatorResearch => {
                     creator_research::execute(&db, &item, secrets.as_ref(), &adapter).await
                 }
-                task if task.topic_stage().is_some() => {
+                TaskKey::TopicResearch => {
                     topic_research::execute(&db, &item, secrets.as_ref(), &adapter).await
                 }
                 _ => Err(ExecutorError::Invalid),

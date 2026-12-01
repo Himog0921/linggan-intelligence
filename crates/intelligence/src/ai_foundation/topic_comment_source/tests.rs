@@ -196,7 +196,7 @@ async fn saved_comments_match_only_existing_topics_and_keep_unmatched() {
     let proposed = tokio::time::timeout(std::time::Duration::from_secs(10), async {
         let restored = owner::frozen_in(&mut tx, window).await.unwrap();
         assert_eq!(restored.hash, frozen.hash);
-        let packet = packet::prepare(&mut tx, window, 0, &restored)
+        let packet = packet::prepare(&mut tx, window, &restored)
             .await
             .unwrap();
         packet::candidate_sources_current(&mut tx, &restored, &packet.context)
@@ -214,16 +214,16 @@ async fn saved_comments_match_only_existing_topics_and_keep_unmatched() {
     drop(held);
     assert_eq!(
         proposed.schema["properties"]["decisions"]["items"]["properties"]["status"]["enum"],
-        json!(["matched", "uncertain", "out_of_scope"])
+        json!(["matched", "uncertain", "unmatched", "out_of_scope"])
     );
-    let output = json!({"contract":"topic-map.single-pass.v1","projection":json!(null),"newTopics":[],"decisions":[
-        {"discussionIndex":0,"status":"matched","matches":[{"topicRef":topic,"definitionRef":definition,"reason":"SYNTHETIC 同为启动任务"}],"newTopicId":null,"relations":[],"reason":"SYNTHETIC 启动任务"},
-        {"discussionIndex":1,"status":"uncertain","matches":[],"newTopicId":null,"relations":[],"reason":"SYNTHETIC 现有主题不含笔盒偏好"}]});
-    let parsed = packet::validate(&output.to_string(), 0, &frozen, &proposed.context, None).unwrap();
+    let output = json!({"contract":"topic-map.assignment.v2","research":null,"decisions":[
+        {"discussionIndex":0,"status":"matched","matches":[{"topicRef":topic,"definitionRef":definition,"reason":"SYNTHETIC 同为启动任务"}],"candidateLabel":null,"reason":"SYNTHETIC 启动任务"},
+        {"discussionIndex":1,"status":"uncertain","matches":[],"candidateLabel":null,"reason":"SYNTHETIC 现有主题不含笔盒偏好"}]});
+    let parsed = packet::validate(&output.to_string(), &frozen, &proposed.context).unwrap();
     let mut forbidden = output.clone();
     forbidden["decisions"][1]["status"] = json!("new");
-    let partial = packet::validate(&forbidden.to_string(), 0, &frozen, &proposed.context, None).unwrap();
-    assert_eq!(partial["rejectedUnits"][0]["reason"], "comment_topic_creation_forbidden");
+    let partial = packet::validate(&forbidden.to_string(), &frozen, &proposed.context).unwrap();
+    assert_eq!(partial["rejectedUnits"][0]["reason"], "assignment_status_invalid");
     assert_eq!(partial["resolution"]["decisions"].as_array().unwrap().len(), 1);
     assert_eq!(partial["resolution"]["decisions"][0]["status"], "matched");
     assert_eq!(parsed["resolution"]["decisions"][1]["status"],"uncertain");
@@ -234,7 +234,6 @@ async fn saved_comments_match_only_existing_topics_and_keep_unmatched() {
     packet::publish_in(
         &mut tx,
         window,
-        0,
         invocation(&db, model_config).await,
         &frozen,
         &proposed.context,
@@ -252,7 +251,7 @@ async fn saved_comments_match_only_existing_topics_and_keep_unmatched() {
     assert_eq!(result["items"][0]["assignmentState"],"partial");
     assert_eq!(result["items"][0]["signals"][0]["assignmentState"],"complete");
     assert_eq!(result["items"][0]["signals"][1]["assignmentState"],"rejected");
-    assert_eq!(result["items"][0]["signals"][1]["rejectionReason"],"comment_topic_creation_forbidden");
+    assert_eq!(result["items"][0]["signals"][1]["rejectionReason"],"assignment_status_invalid");
     assert_eq!(
         sqlx::query_scalar::<_, i64>("SELECT count(*) FROM linggan_topic_workspace")
             .fetch_one(db.pool())
@@ -399,15 +398,20 @@ async fn fail_item(
     model: Uuid,
     owner: &crate::ai_foundation::executor::ExecutorSession,
     reason: &str,
-) {
-    let inv = invocation(db, model).await;
+) -> Uuid {
+    let inv = Uuid::new_v4();
+    sqlx::query("INSERT INTO linggan_model_invocation(invocation_ref,connection_version_ref,model_ref,config_ref,operation,request_hash,state,failure_code,reserved_tokens,charged_tokens,result,finished_at)
+        SELECT $1,m.connection_version_ref,m.model_ref,$2,'analyze',$3,'failed',$4,0,0,'{}',scope_001_now()
+        FROM linggan_model_config c JOIN linggan_model_entry m USING(model_ref) WHERE c.config_ref=$2")
+        .bind(inv).bind(model).bind(crate::research_text::content_hash(&inv.to_string())).bind(reason).execute(db.pool()).await.unwrap();
     let mut tx = owner.fence().begin(db, true).await.unwrap();
     sqlx::query("UPDATE linggan_ai_batch_item_control SET state='running',lease_generation=1,lease_token=$2,lease_instance_ref=$3,lease_instance_generation=$4,lease_expires_at=clock_timestamp()+interval '1 minute' WHERE item_ref=$1")
    .bind(item).bind(Uuid::new_v4()).bind(owner.fence().instance_ref()).bind(owner.fence().generation()).execute(&mut *tx).await.unwrap();
     sqlx::query("UPDATE linggan_ai_batch_item_control ctl SET invocation_ref=$2,attempt_count=1,executed_config_ref=cfg.task_config_ref,executed_skill_version_ref=cfg.skill_version_ref,execution_contract=cfg.execution_contract FROM linggan_ai_batch_item i JOIN linggan_ai_batch b USING(batch_ref) JOIN linggan_ai_task_config cfg ON cfg.task_config_ref=b.task_config_ref WHERE ctl.item_ref=i.item_ref AND i.item_ref=$1")
    .bind(item).bind(inv).execute(&mut *tx).await.unwrap();
-    sqlx::query("UPDATE linggan_ai_batch_item_control SET state='failed',usable=false,output=NULL,failure_code=$2,finished_at=scope_001_now(),lease_token=NULL,lease_expires_at=NULL,lease_instance_ref=NULL,lease_instance_generation=NULL WHERE item_ref=$1").bind(item).bind(reason).execute(&mut *tx).await.unwrap();
+    sqlx::query("UPDATE linggan_ai_batch_item_control SET state='failed',usable=false,output=NULL,failure_code=$2,finished_at=scope_001_now()-interval '2 minutes',lease_token=NULL,lease_expires_at=NULL,lease_instance_ref=NULL,lease_instance_generation=NULL WHERE item_ref=$1").bind(item).bind(reason).execute(&mut *tx).await.unwrap();
     tx.commit().await.unwrap();
+    inv
 }
 
 async fn seed_semantic(
@@ -509,3 +513,6 @@ fn comment_dependency_scope_is_actual_matches_or_catalog_for_unmatched() {
         &json!([])
     ));
 }
+
+#[path = "cutover_tests.rs"]
+mod cutover;

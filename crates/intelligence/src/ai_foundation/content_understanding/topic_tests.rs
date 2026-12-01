@@ -349,12 +349,13 @@ async fn topic_candidates_reserve_progress_for_fresh_and_historical_cores() {
             false,
             Uuid::from_u128(i),
             Some("2020-01-01T00:00:00Z"),
+            1,
         )
         .await;
     }
     for i in 1..=5u128 {
         let work = support::work(&db, &format!("recent-{i}"), "合成近期正文").await;
-        seed_core_at(&db, work, model_config, false, Uuid::from_u128(100 + i), None).await;
+        seed_core_at(&db, work, model_config, false, Uuid::from_u128(100 + i), None,1).await;
     }
     async fn candidates(db: &Database, positions: Value) -> Vec<(Uuid, u128)> {
         sqlx::query_as::<_, (Uuid, Uuid, Uuid, Uuid, bool)>(include_str!(
@@ -526,7 +527,8 @@ async fn roundtrip(image_only: bool) {
         scope_coverage(&db, &[work], &cutoff).await.unwrap(),
         json!({"available":0,"missing":1,"stale":0,"unknown":0})
     );
-    let reference = seed_core(&db, work, model_config, image_only).await;
+    let reference = seed_core_at(&db, work, model_config, image_only, Uuid::new_v4(), None,
+        if image_only {1} else {5}).await;
     let cutoff: String = sqlx::query_scalar("SELECT scope_001_now()::text")
         .fetch_one(db.pool())
         .await
@@ -573,6 +575,12 @@ async fn roundtrip(image_only: bool) {
     assert_eq!(input.coverage["coreRef"], json!(reference));
     assert_eq!(input.comment_study, json!([]));
     support::seed_accepted_source_task(&db, window).await;
+    if !image_only {
+        let historical: i32 = sqlx::query_scalar("SELECT jsonb_array_length(output_json->'discussions') FROM linggan_topic_research_result WHERE window_ref=$1").bind(window).fetch_one(db.pool()).await.unwrap();
+        assert_eq!(historical,2);
+        assert_eq!(input.coverage["core"]["knowledgeUnits"].as_array().unwrap().len(),5);
+    }
+
     let projected = support::projected_research(&db, work).await;
     assert!(
         !projected["output"]["discussions"]
@@ -703,7 +711,7 @@ pub(crate) async fn seed_core(
     model_config: Uuid,
     image_only: bool,
 ) -> Uuid {
-    seed_core_at(db, work, model_config, image_only, Uuid::new_v4(), None).await
+    seed_core_at(db, work, model_config, image_only, Uuid::new_v4(), None, 1).await
 }
 
 async fn seed_core_at(
@@ -713,6 +721,7 @@ async fn seed_core_at(
     image_only: bool,
     reference: Uuid,
     created_at: Option<&str>,
+    point_count: usize,
 ) -> Uuid {
     let mut command = Command::begin(
         &db,
@@ -751,7 +760,13 @@ async fn seed_core_at(
     } else {
         json!([])
     };
-    let draft = json!({"core":{"summary":{"text":"合成任务拆解方法","unitIds":["u1"]},"contentType":"practical_guide","mainTopicUnitId":"u1","knowledgeUnits":[{"id":"u1","unitType":"discussion","statement":"用短步骤组织作业","assertionKind":"author_claim","speakerRole":"author","evidenceRefs":["e1"]}],"candidateLabels":[]},"imageContributions":images,"evidenceCandidates":evidence});
+    let mut draft = json!({"core":{"summary":{"text":"合成任务拆解方法","unitIds":["u1"]},"contentType":"practical_guide","mainTopicUnitId":"u1","knowledgeUnits":[{"id":"u1","unitType":"discussion","statement":"用短步骤组织作业","assertionKind":"author_claim","speakerRole":"author","evidenceRefs":["e1"]}],"candidateLabels":[]},"imageContributions":images,"evidenceCandidates":evidence});
+    for index in 2..=point_count {
+        let mut point = draft["core"]["knowledgeUnits"][0].clone();
+        point["id"] = json!(format!("u{index}"));
+        point["statement"] = json!(format!("合成材料中已保存的要点 {index}"));
+        draft["core"]["knowledgeUnits"].as_array_mut().unwrap().push(point);
+    }
     let accepted = contract::accept(
         draft,
         &packet.snapshot,

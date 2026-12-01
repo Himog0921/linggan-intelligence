@@ -9,7 +9,7 @@ function state(row: d.Json): AssignmentState {
 }
 function assignment(row: d.Json) {
   const status = d.str(row, 'status');
-  if (status !== 'matched' && status !== 'uncertain' && status !== 'out_of_scope') throw new d.ShapeError('assignment.status');
+  if (status !== 'matched' && status !== 'uncertain' && status !== 'out_of_scope' && status !== 'unmatched') throw new d.ShapeError('assignment.status');
   return { status, reason: d.str(row, 'reason'), matches: d.list(row, 'matches', match => ({ topicRef: d.str(match, 'topicRef'), definitionRef: d.str(match, 'definitionRef'), label: d.str(match, 'label'), reason: d.str(match, 'reason') })) };
 }
 export function parseCommentAssignments(value: unknown, scope: CommentAssignmentScope) {
