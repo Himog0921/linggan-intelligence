@@ -265,7 +265,7 @@ export function Inspector(props: InspectorProps) {
             <Engagement engagement={work.display.engagement} />
             <div className={styles.researchAction}>
               <InspectorResearchAction
-                key={`${domain}:${work.ref}`}
+                key={`research:${domain}:${work.ref}`}
                 domain={domain}
                 work={work.ref}
                 revision={dossier?.revision}
@@ -274,7 +274,7 @@ export function Inspector(props: InspectorProps) {
               />
               {tab === 'dossier' && dossier?.materials.some(material => ['body', 'image', 'audio'].includes(material.kind)
                 && material.sourceState === 'present' && material.blocks.length > 0)
-                ? <EvidenceTemplateAction key={`${domain}:${work.ref}`} domainRef={domain} workRef={work.ref} materialRevision={dossier.materialRevision} hasAuthorBody={dossier.materials.some(material => material.kind === 'body' && material.sourceState === 'present' && material.blocks.length > 0)} /> : null}
+                ? <EvidenceTemplateAction key={`template:${domain}:${work.ref}`} domainRef={domain} workRef={work.ref} materialRevision={dossier.materialRevision} hasAuthorBody={dossier.materials.some(material => material.kind === 'body' && material.sourceState === 'present' && material.blocks.length > 0)} /> : null}
             </div>
           </div>
         </div> : null}
