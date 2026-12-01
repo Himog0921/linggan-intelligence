@@ -214,7 +214,7 @@ async fn saved_comments_match_only_existing_topics_and_keep_unmatched() {
     drop(held);
     assert_eq!(
         proposed.schema["properties"]["decisions"]["items"]["properties"]["status"]["enum"],
-        json!(["matched", "uncertain", "unmatched"])
+        json!(["matched", "uncertain", "unmatched", "out_of_scope"])
     );
     let output = json!({"contract":"topic-map.assignment.v2","research":null,"decisions":[
         {"discussionIndex":0,"status":"matched","matches":[{"topicRef":topic,"definitionRef":definition,"reason":"SYNTHETIC 同为启动任务"}],"candidateLabel":null,"reason":"SYNTHETIC 启动任务"},

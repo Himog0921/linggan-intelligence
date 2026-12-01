@@ -152,3 +152,32 @@ it('adopts a generated direction with its frozen evidence and saves it as a draf
     },
   });
 });
+
+it('links historical works without counting them as newly classified', async () => {
+  vi.mocked(requestJson).mockImplementation(async (path) =>
+    path.includes('/runs')
+      ? { runs: [] }
+      : {
+          revision: 2, publishedRevision: 2, totalWorks: 1, topics: [], authors: [],
+          draft: { directions: [], benchmarkAuthors: [] },
+          published: {
+            assignedWorks: 0,
+            directions: [{
+              id: 'd', label: '阅读支持', definition: '阅读中的具体支持',
+              currentWorkCount: 0, historicalWorkCount: 1, unavailableHistoricalWorkCount: 0, ownTotal: 0, ownKnown: 0,
+              ownHits: 0, externalTotal: 0, externalKnown: 0, externalHits: 0,
+              works: [{ workRef: 'w', title: '已发布的作品', currentCoverage: false,
+                historicalSources: [{ publishedRevision: 1 }], ownHit: false,
+                benchmark: false, likes: null, publications: [] }],
+            }],
+          },
+        },
+  );
+  const user = userEvent.setup();
+  render(<OperatingDirections domain="adhd" />);
+  await user.click(screen.getByRole('button', { name: '查看运营方向' }));
+  expect(await screen.findByText(/已归类 0 \/ 1 篇，待归类 1 篇/)).toBeTruthy();
+  await user.click(screen.getByText(/阅读支持 · 0 篇/));
+  expect(screen.getByRole('link', { name: '已发布的作品' }).getAttribute('href')).toContain('work=w');
+  expect(screen.getByText(/历史发布依据 1 篇/)).toBeTruthy();
+});

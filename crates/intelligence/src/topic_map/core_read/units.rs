@@ -95,7 +95,7 @@ fn exact_topic<'a>(reference: &Value, topics: &'a [TopicMapTopic]) -> Option<&'a
     })
 }
 
-pub(super) fn definition_dependencies(unit: &Value) -> impl Iterator<Item = Uuid> + '_ {
+pub(crate) fn definition_dependencies(unit: &Value) -> impl Iterator<Item = Uuid> + '_ {
     unit["comparedDefinitionRefs"]
         .as_array()
         .into_iter()

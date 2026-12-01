@@ -85,7 +85,7 @@ pub async fn publish_catalog(
     }
 
     if let Some(receipt) = sqlx::query_scalar::<_, Value>(
-        "SELECT receipt FROM linggan_topic_map_structure_receipt
+        "SELECT receipt - 'directionHistory' FROM linggan_topic_map_structure_receipt
          WHERE domain_ref=$1 AND kind='catalog_publish' AND request_hash=$2",
     )
     .bind(domain)
@@ -108,12 +108,28 @@ pub async fn publish_catalog(
          AND NOT EXISTS(SELECT FROM linggan_topic_map_structure_source s WHERE s.topic_ref=b.topic_ref)
          ORDER BY b.topic_ref")
         .bind(domain).bind(&ids).fetch_all(&mut *tx).await?;
+    let mut changed: BTreeSet<Uuid> = replaced.iter().map(|(topic, _)| *topic).collect();
+    let active = topic_map_core::qualified_catalog_in(&mut tx, domain)
+        .await
+        .map_err(|e| TopicMapError::Source(e.to_string()))?
+        .0;
+    for row in active.as_array().into_iter().flatten() {
+        if let Some(entry) = definitions.iter().find(|r| {
+            row["topicRef"] == json!(r.topic_ref) && row["definitionRef"] != json!(r.definition_ref)
+        }) {
+            changed.insert(entry.topic_ref);
+        }
+    }
+    let history =
+        crate::topic_map::direction_history::capture_in(&mut tx, domain, &changed).await?;
     let release = Uuid::new_v4();
     let receipt = json!({"requestRef":release,"domainRef":domain,"kind":"catalog_publish",
         "catalogSha256":expected_sha256,"definitionCount":definitions.len(),"supersededCount":replaced.len()});
+    let mut stored_receipt = receipt.clone();
+    stored_receipt["directionHistory"] = history;
     sqlx::query("INSERT INTO linggan_topic_map_structure_receipt(request_ref,domain_ref,request_hash,preview_hash,kind,receipt)
         VALUES($1,$2,$3,$3,'catalog_publish',$4)")
-        .bind(release).bind(domain).bind(expected_sha256).bind(&receipt).execute(&mut *tx).await?;
+        .bind(release).bind(domain).bind(expected_sha256).bind(&stored_receipt).execute(&mut *tx).await?;
     for r in &definitions {
         publish_definition(&mut tx, domain, release, r).await?;
         sqlx::query("INSERT INTO linggan_topic_map_structure_destination(request_ref,topic_ref,definition_ref) VALUES($1,$2,$3)")

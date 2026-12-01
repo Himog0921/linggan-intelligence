@@ -3,6 +3,7 @@ mod candidate_groups;
 #[path = "topic_map/core_read.rs"]
 mod core_read;
 pub mod directions;
+pub(crate) mod direction_history;
 mod operations;
 #[path = "topic_map/read.rs"]
 mod read;
