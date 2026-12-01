@@ -3274,10 +3274,13 @@ pub async fn run_progressive_archives_scoped(
     {
         return Err(AcquisitionChainError::SchemaUnavailable.into());
     }
+    // 先在全部领域里排出每个目标当前那份根工单（`root_rank=1`，与
+    // `canonical_progressive_root_in_transaction` 同一口径），再按领域筛。反过来先筛领域，
+    // 领域范围的巡检会在本领域里挑出一份已被更新根取代的旧根继续推进。
     let plans: Vec<(Uuid, Uuid, String)> = sqlx::query_as(
         "WITH roots AS ( \
            SELECT work_order.target_ref,work_order.work_order_ref,request.purpose,work_order.created_at, \
-                  target.last_scheduler_considered_at, \
+                  target.last_scheduler_considered_at,request.domain_ref, \
                   row_number() OVER (PARTITION BY work_order.target_ref \
                                      ORDER BY work_order.created_at DESC,work_order.work_order_ref DESC) AS root_rank \
            FROM collection_work_order work_order \
@@ -3287,14 +3290,20 @@ pub async fn run_progressive_archives_scoped(
              ON request.request_ref=decision.request_ref \
            JOIN collection_observation_target target \
              ON target.target_ref=work_order.target_ref \
-           WHERE ($2::uuid IS NULL OR request.domain_ref=$2) AND ($2::uuid IS NULL OR EXISTS (SELECT 1 FROM observation_domain_target membership JOIN observation_domain domain USING(domain_ref) WHERE membership.target_ref=target.target_ref AND membership.domain_ref=$2 AND membership.role='primary' AND domain.status='active')) AND work_order.lane='deep_archive' \
+           WHERE work_order.lane='deep_archive' \
              AND work_order.stop_conditions #>> '{progressiveArchive,version}'=$1 \
              AND work_order.stop_conditions #>> '{progressiveArchive,rootWorkOrderRef}'=work_order.work_order_ref::text \
              AND COALESCE(work_order.stop_conditions #>> '{progressiveArchive,status}','active')='active' \
              AND decision.authorization_ref IS NOT NULL \
              AND target.lifecycle_state <> 'dismissed') \
-         SELECT target_ref,work_order_ref,purpose FROM roots WHERE root_rank=1 \
-         ORDER BY last_scheduler_considered_at NULLS FIRST,created_at,work_order_ref LIMIT 50",
+         SELECT roots.target_ref,roots.work_order_ref,roots.purpose FROM roots \
+         WHERE roots.root_rank=1 \
+           AND ($2::uuid IS NULL OR roots.domain_ref=$2) \
+           AND ($2::uuid IS NULL OR EXISTS (SELECT 1 FROM observation_domain_target membership \
+                JOIN observation_domain domain USING(domain_ref) \
+                WHERE membership.target_ref=roots.target_ref AND membership.domain_ref=$2 \
+                  AND membership.role='primary' AND domain.status='active')) \
+         ORDER BY roots.last_scheduler_considered_at NULLS FIRST,roots.created_at,roots.work_order_ref LIMIT 50",
     )
     .bind(PROGRESSIVE_ARCHIVE_VERSION.to_string())
     .bind(domain_ref)
@@ -3346,6 +3355,7 @@ pub async fn run_progressive_archives_scoped(
             .fetch_optional(&mut *transaction)
             .await
             .map_err(AcquisitionChainError::from)?;
+            let mut missing_reason = "target_not_found";
             // 先锁目标、再看领域归属（目标 → 归属），与改角色 / 移出领域同一个加锁顺序。
             if let (Some(domain_ref), Some(_)) = (domain_ref, state.as_ref()) {
                 let member: bool = sqlx::query_scalar(
@@ -3362,6 +3372,7 @@ pub async fn run_progressive_archives_scoped(
                 .map_err(AcquisitionChainError::from)?;
                 if !member {
                     state = None;
+                    missing_reason = "outside_patrol_domain";
                 }
             }
             let Some((platform, target_kind, lifecycle_state, monitoring_enabled)) = state else {
@@ -3371,7 +3382,7 @@ pub async fn run_progressive_archives_scoped(
                     .map_err(AcquisitionChainError::from)?;
                 summary
                     .skipped
-                    .push((*target_ref, "target_not_found".to_owned()));
+                    .push((*target_ref, missing_reason.to_owned()));
                 continue;
             };
             // Reuse the Target's existing scheduler fairness fact.  A bounded

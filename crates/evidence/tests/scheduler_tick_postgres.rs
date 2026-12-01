@@ -305,9 +305,16 @@ async fn an_absent_step_ledger_opens_nothing_rather_than_a_half_recorded_tick() 
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL 16 proof harness"]
 async fn readiness_is_a_heartbeat_column_that_does_not_touch_the_tick_columns() {
-    // 夹具没有登记 `0034`（就绪判据要求它在册），所以这里天然是一个「连得上、但判不了能接活」
-    // 的库——正是要证明的那种状态。
+    // 完整 schema 夹具会把全部迁移登记进台账；这里显式摘掉 `0034`（就绪判据要求它在册），
+    // 造出一个「连得上、但判不了能接活」的库——正是要证明的那种状态。
     let database = proof_database("tick_readiness_landing").await;
+    sqlx::query(
+        "DELETE FROM linggan_local_schema_migration \
+         WHERE migration_id='0034_collection_control_closure'",
+    )
+    .execute(database.pool())
+    .await
+    .expect("the proof ledger forgets one required migration id");
     let ledger = TickLedger::begin(&database)
         .await
         .expect("the ledger is readable")

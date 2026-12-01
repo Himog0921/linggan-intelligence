@@ -187,7 +187,7 @@ cd /Users/moglenny/proma/linggan-intelligence
 
 三者由同一个 `scripts/runtime/launch.sh <binary>` 启动、共用同一份 `sync.sh`。更新后仍须分别核对三个 PID 和构建 revision；共用脚本不证明当前存活进程已经同步。
 
-巡检进程可通过 `LINGGAN_PATROL_DOMAIN_REF` 指定一个领域 UUID。常规巡查、建档跟进、关键词详情、历史封面、巡检侧的采集批次推进与过期工单回收均使用此范围。启动日志会打印所选领域。评论目录维护仍更新全库索引。现有工位按共享队列领取已获准的工单。变量缺省时按原有全域配置运行，值无效时进程退出。
+巡检进程可通过 `LINGGAN_PATROL_DOMAIN_REF` 指定一个领域 UUID。常规巡查、建档跟进、关键词详情、历史封面与巡检侧的采集批次推进均使用此范围。过期租约回收、孤儿工单恢复和已停止或已结束批次的排队工单撤销是队列安全清理，始终覆盖全部领域，不随此变量收窄。启动日志会打印所选领域。评论目录维护仍更新全库索引。现有工位按共享队列领取已获准的工单。变量缺省时按原有全域配置运行，值无效时进程退出。
 
 **单次采集由 API 自己推进**（EVIDENCE-INSPECTOR-RECORDS-001，Mog 2026-10-23；候选，合并部署前不生效）：`linggan-api` 启动后每 15 秒调用一次 `collection_run_progress::advance_runs`，只推进采集页「单次采集」与证据库「评论深采」建立的 `collection_run`——按已接纳交付冻结范围、准入下一段，不访问平台、不调模型，也不运行巡检、建档补采等其它调度。所以巡检 worker 停用时，用户发起的单次采集仍会排出下一段并等工位认领；巡检 worker 若恢复，两边同时推进也安全（每次采集一把咨询锁，抢不到就跳过）。它和 worker 一样受 `LINGGAN_COLLECTION_UPGRADE_PHASE=governance` 门控，日志落在 `api.err.log`（`collection run advancement failed`）。
 
