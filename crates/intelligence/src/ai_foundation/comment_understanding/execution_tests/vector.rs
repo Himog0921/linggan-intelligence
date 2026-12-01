@@ -86,6 +86,97 @@ async fn assert_no_comment_vector(db: &Database) {
     );
 }
 
+/// Past the full limit: two hundred and ten unrelated synthetic definitions, copied from the
+/// domain's one real definition.
+async fn grow_catalog_past_the_full_limit(db: &Database) {
+    let fillers = (CATALOG_FULL_MAX + 10) as i32;
+    sqlx::query(
+        "INSERT INTO linggan_comment_problem_definition(definition_ref,problem_ref,domain_ref,label,actor,goal,barrier,context,
+           source_request_ref,source_signal_ordinal,origin_invocation_ref,created_at)
+         SELECT gen_random_uuid(),gen_random_uuid(),d.domain_ref,'合成目录'||n,NULL,'合成目标'||n,'合成障碍'||n,NULL,
+           d.source_request_ref,d.source_signal_ordinal,d.origin_invocation_ref,d.created_at+make_interval(secs=>n)
+         FROM linggan_comment_problem_definition d,generate_series(1,$1) n WHERE d.domain_ref=$2",
+    )
+    .bind(fillers)
+    .bind(support::D)
+    .execute(db.pool())
+    .await
+    .unwrap();
+}
+
+async fn item_state(db: &Database, batch: Uuid) -> (String, Option<String>, Option<Uuid>) {
+    sqlx::query_as(
+        "SELECT c.state,c.failure_code,c.invocation_ref FROM linggan_ai_batch_item i
+         JOIN linggan_ai_batch_item_control c USING(item_ref) WHERE i.batch_ref=$1",
+    )
+    .bind(batch)
+    .fetch_one(db.pool())
+    .await
+    .unwrap()
+}
+
+async fn item_output(db: &Database, batch: Uuid) -> Value {
+    sqlx::query_scalar(
+        "SELECT c.output FROM linggan_ai_batch_item i JOIN linggan_ai_batch_item_control c USING(item_ref) WHERE i.batch_ref=$1",
+    )
+    .bind(batch)
+    .fetch_one(db.pool())
+    .await
+    .unwrap()
+}
+
+async fn pause(db: &Database, scope: &ControlScope) {
+    use crate::ai_foundation::control_store::{Actor, ChangeControl, change_control};
+    let revision = sqlx::query_scalar("SELECT revision FROM linggan_ai_control WHERE scope_key=$1")
+        .bind(scope.key())
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+    change_control(
+        db,
+        &ChangeControl {
+            command_ref: Uuid::new_v4(),
+            scope: scope.clone(),
+            expected_revision: revision,
+            enabled: false,
+            reason: "Hold the synthetic step until the fixture has checked its state".into(),
+        },
+        Actor::Human,
+    )
+    .await
+    .unwrap();
+}
+
+/// Dry run counts only and writes nothing; apply is refused while the gate is closed, then
+/// computes every missing vector once.
+async fn assert_backfill_counts_then_applies_through_the_gate(env: &Env) {
+    let db = &env.db;
+    let dry = vector::backfill(db, None, None).await.unwrap();
+    assert_eq!(dry.len(), 1);
+    let counted = (
+        dry[0].live_definitions,
+        dry[0].missing_before,
+        dry[0].computed,
+    );
+    assert_eq!(counted, (3, 3, 0));
+    let stored = "SELECT count(*) FROM linggan_comment_problem_definition_vector";
+    assert_eq!(count(db, stored).await, 0);
+    assert!(matches!(
+        vector::backfill(db, Some(&env.adapter), None).await,
+        Err(VectorError::Denied(_))
+    ));
+    enable_embedding(db, BudgetPolicy::Unlimited).await;
+    let applied = vector::backfill(db, Some(&env.adapter), None)
+        .await
+        .unwrap();
+    assert_eq!((applied[0].computed, applied[0].missing_after), (3, 0));
+    let again = vector::backfill(db, Some(&env.adapter), None)
+        .await
+        .unwrap();
+    assert_eq!((again[0].missing_before, again[0].computed), (0, 0));
+    assert_eq!(count(db, stored).await, 3);
+}
+
 #[tokio::test]
 #[ignore = "owned isolated PostgreSQL, loopback provider and local stub runtime only"]
 async fn the_embedding_gate_stays_closed_until_configured_and_charges_a_capped_budget() {
@@ -190,26 +281,8 @@ async fn vector_pairing_merges_the_runs_duplicate_and_the_backfill_counts_first(
         .comment("first-work", "c3", "我家孩子写作业磨蹭", "reader-c")
         .await;
     // Consolidation waits until the definitions exist, so the backfill can be checked first.
-    use crate::ai_foundation::control_store::{Actor, ChangeControl, change_control};
     let scope = ControlScope::Task(TaskKey::CommentProblemConsolidation);
-    let revision = sqlx::query_scalar("SELECT revision FROM linggan_ai_control WHERE scope_key=$1")
-        .bind(scope.key())
-        .fetch_one(db.pool())
-        .await
-        .unwrap();
-    change_control(
-        db,
-        &ChangeControl {
-            command_ref: Uuid::new_v4(),
-            scope: scope.clone(),
-            expected_revision: revision,
-            enabled: false,
-            reason: "Check the synthetic backfill before consolidation".into(),
-        },
-        Actor::Human,
-    )
-    .await
-    .unwrap();
+    pause(db, &scope).await;
     let (_, research) = env
         .run(
             &[
@@ -223,39 +296,7 @@ async fn vector_pairing_merges_the_runs_duplicate_and_the_backfill_counts_first(
     env.settle(research).await;
     assert_eq!(env.problems().await.len(), 3);
 
-    // Dry run: counts only, no runtime, no write.
-    let dry = vector::backfill(db, None, None).await.unwrap();
-    assert_eq!(dry.len(), 1);
-    assert_eq!(
-        (
-            dry[0].live_definitions,
-            dry[0].missing_before,
-            dry[0].computed
-        ),
-        (3, 3, 0)
-    );
-    assert_eq!(
-        count(
-            db,
-            "SELECT count(*) FROM linggan_comment_problem_definition_vector"
-        )
-        .await,
-        0
-    );
-    // Apply is refused while the gate is closed.
-    assert!(matches!(
-        vector::backfill(db, Some(&env.adapter), None).await,
-        Err(VectorError::Denied(_))
-    ));
-    enable_embedding(db, BudgetPolicy::Unlimited).await;
-    let applied = vector::backfill(db, Some(&env.adapter), None)
-        .await
-        .unwrap();
-    assert_eq!((applied[0].computed, applied[0].missing_after), (3, 0));
-    let again = vector::backfill(db, Some(&env.adapter), None)
-        .await
-        .unwrap();
-    assert_eq!((again[0].missing_before, again[0].computed), (0, 0));
+    assert_backfill_counts_then_applies_through_the_gate(&env).await;
 
     setup::enable(db, scope).await;
     consolidation_queue::tick(db).await.unwrap();
@@ -284,13 +325,7 @@ async fn vector_pairing_merges_the_runs_duplicate_and_the_backfill_counts_first(
     assert_eq!(mode, "vector");
     assert_eq!(model.as_deref(), Some(crate::pi_adapter::WEMM_REVISION));
     assert_eq!(pairs as usize, listed.len());
-    let output: Value = sqlx::query_scalar(
-        "SELECT c.output FROM linggan_ai_batch_item i JOIN linggan_ai_batch_item_control c USING(item_ref) WHERE i.batch_ref=$1",
-    )
-    .bind(batch)
-    .fetch_one(db.pool())
-    .await
-    .unwrap();
+    let output = item_output(db, batch).await;
     assert_eq!(output["pairingMode"], "vector", "{output}");
     assert_eq!(output["candidatesInScope"], 3, "{output}");
     // The "提醒"/"催促" pair is listed and merged; the narrower pair is not.
@@ -322,20 +357,7 @@ async fn an_oversized_catalog_is_recalled_for_the_unit_instead_of_skipped() {
         .await;
     let (_, first) = env.run(&[selection(work, seed)], false).await;
     env.settle(first).await;
-    // Past the full limit: two hundred and ten unrelated synthetic definitions.
-    let fillers = (CATALOG_FULL_MAX + 10) as i32;
-    sqlx::query(
-        "INSERT INTO linggan_comment_problem_definition(definition_ref,problem_ref,domain_ref,label,actor,goal,barrier,context,
-           source_request_ref,source_signal_ordinal,origin_invocation_ref,created_at)
-         SELECT gen_random_uuid(),gen_random_uuid(),d.domain_ref,'合成目录'||n,NULL,'合成目标'||n,'合成障碍'||n,NULL,
-           d.source_request_ref,d.source_signal_ordinal,d.origin_invocation_ref,d.created_at+make_interval(secs=>n)
-         FROM linggan_comment_problem_definition d,generate_series(1,$1) n WHERE d.domain_ref=$2",
-    )
-    .bind(fillers)
-    .bind(support::D)
-    .execute(db.pool())
-    .await
-    .unwrap();
+    grow_catalog_past_the_full_limit(&db).await;
     let total = env.problems().await.len();
     assert!(total > CATALOG_FULL_MAX);
     enable_embedding(&db, BudgetPolicy::Unlimited).await;
@@ -347,16 +369,8 @@ async fn an_oversized_catalog_is_recalled_for_the_unit_instead_of_skipped() {
         .await;
     let (_, failed) = env.run(&[selection(other, prodding)], false).await;
     env.settle(failed).await;
-    let skipped: (String, Option<String>, Option<Uuid>) = sqlx::query_as(
-        "SELECT c.state,c.failure_code,c.invocation_ref FROM linggan_ai_batch_item i
-         JOIN linggan_ai_batch_item_control c USING(item_ref) WHERE i.batch_ref=$1",
-    )
-    .bind(failed)
-    .fetch_one(db.pool())
-    .await
-    .unwrap();
     assert_eq!(
-        skipped,
+        item_state(&db, failed).await,
         (
             "skipped".to_owned(),
             Some("comment_embedding_unavailable".to_owned()),
@@ -400,15 +414,9 @@ async fn an_oversized_catalog_is_recalled_for_the_unit_instead_of_skipped() {
         result_of(&results, "c2")["signals"][0]["problemRef"] == json!(supported),
         "{results:?}"
     );
-    let output: Value = sqlx::query_scalar(
-        "SELECT c.output FROM linggan_ai_batch_item i JOIN linggan_ai_batch_item_control c USING(item_ref) WHERE i.batch_ref=$1",
-    )
-    .bind(recalled)
-    .fetch_one(db.pool())
-    .await
-    .unwrap();
-    assert_eq!(output["catalogMode"], "recall", "{output}");
-    assert_eq!(output["catalogTotal"], total, "{output}");
+    let output = item_output(&db, recalled).await;
+    assert_eq!(output["catalog"]["catalogMode"], "recall", "{output}");
+    assert_eq!(output["catalog"]["catalogTotal"], total, "{output}");
     // Every live definition got a vector; the comment's own vector was charged, not stored.
     assert_eq!(
         count(

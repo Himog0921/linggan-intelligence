@@ -108,7 +108,7 @@
 - **全量**：当前需求数不超过 `CATALOG_FULL_MAX`（200）时，目录全部放入。
 - **召回**：超过 200 条、召回已通过参考集门槛（§12）且 `comment_embedding` 闸门开启时使用。准备事务之前，先在独立的短事务里为领域缺向量的定义补算向量，再用本机 WeMM 计算本单元每条待发送评论清洗后文本的向量。评论向量只在本次执行的内存里，不写入任何表。准备事务内，每条评论取相似度最高的 `RECALL_TOP_K`（25）个需求；本作品已有有效支持的需求全部先放入，其余按名次轮流（各评论第 1 名，再各评论第 2 名……）补足，总数不超过 `CATALOG_RECALL_CAP`（150）。入选需求仍按创建时间排序并编为 `p1…`。闸门关闭或召回未通过门槛时，超过 200 条的单元照旧以 `comment_catalog_too_large` 跳过；闸门开启但本机运行时失败时，以 `comment_embedding_unavailable` 跳过。两种跳过都发生在模型调用之前。
 
-单元回执增加 `catalogMode`、`catalogShown` 和 `catalogTotal`。
+成功单元的回执增加 `catalog{catalogMode,catalogShown,catalogTotal}`。
 
 结算（一个事务）：重读评论，调用期间被撤回的评论写 `comment_publication_withheld`；识别截断（适配器的 `output_limit` 失败或 `finish_reason=length`）为 `unit_truncated`；否则用 `accept_unit` 接纳，顶层不可用或全部目标未接纳为 `unit_output_invalid`，逐条失败码单独保留；成功则 `publish_in` 写入每条评论的结果、新需求（每个被引用的 `newKey` 一个）和支持关系，失败则给每条已发送的评论写失败结果。调用账本、批次条目状态在同一事务里结算。
 

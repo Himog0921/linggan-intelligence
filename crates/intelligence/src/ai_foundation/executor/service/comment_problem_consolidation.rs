@@ -71,6 +71,24 @@ async fn pairing_for(
         return Err(ExecutorError::Invalid);
     };
     let mut tx = db.pool().begin().await.map_err(FoundationError::from)?;
+    // An item its own admission would defer computes nothing; preparation reports the denial.
+    match async {
+        admission::check_queue_configuration(&mut tx, item.task_key, item.task_config_ref, true)
+            .await?;
+        admission::check_queue_input_scope(
+            &mut tx,
+            item.task_key,
+            item.task_config_ref,
+            &item.input,
+        )
+        .await
+    }
+    .await
+    {
+        Ok(()) => {}
+        Err(FoundationError::AdmissionDenied(_)) => return Ok(Ok(Pairing::Full)),
+        Err(error) => return Err(error.into()),
+    }
     let open = match vector::check_in(&mut tx).await {
         Ok(_) => true,
         Err(VectorError::Denied(_)) => false,
@@ -92,22 +110,14 @@ async fn pairing_for(
     }
 }
 
-struct ProposedPairs {
-    /// Problems shown, oldest first; alias `p<n>` is the n-th.
-    problems: Vec<Uuid>,
-    pairs: BTreeMap<String, [Uuid; 2]>,
-    stats: Value,
-}
-
-/// Vector pairing: for each candidate in scope, its nearest live Problems at or above the floor.
-/// Candidates are taken in order until the call's bounds are reached; the rest are counted.
-async fn vector_pairs_in(
+/// The candidates a vector-paired call works on: those its research run created (automatic),
+/// or the domain's current candidates newest first (manual).
+async fn scope_in(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     item: &ClaimedItem,
     domain: Uuid,
-    revision: &str,
     states: &BTreeMap<Uuid, String>,
-) -> Result<ProposedPairs, ExecutorError> {
+) -> Result<Vec<Uuid>, ExecutorError> {
     let origin: Option<Uuid> = sqlx::query_scalar(
         "SELECT research_batch_ref FROM linggan_comment_problem_consolidation_batch WHERE batch_ref=$1",
     )
@@ -115,38 +125,38 @@ async fn vector_pairs_in(
     .fetch_one(&mut **tx)
     .await
     .map_err(FoundationError::from)?;
-    // An automatic call pairs the candidates its research run created; a manual one pairs the
-    // domain's current candidates, newest first.
-    let scope: Vec<Uuid> = match origin {
-        Some(origin) => sqlx::query_scalar(
-            "SELECT d.problem_ref FROM linggan_comment_problem_definition d
-             JOIN linggan_comment_research_unit_dispatch dispatch ON dispatch.invocation_ref=d.origin_invocation_ref
+    let scope: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT d.problem_ref FROM linggan_comment_problem_definition d
+         WHERE d.domain_ref=$2 AND d.origin_invocation_ref IS NOT NULL
+           AND ($1::uuid IS NULL OR d.origin_invocation_ref IN (
+             SELECT dispatch.invocation_ref FROM linggan_comment_research_unit_dispatch dispatch
              JOIN linggan_comment_research_unit unit USING(unit_ref)
              JOIN linggan_ai_batch_item batch_item ON batch_item.item_ref=unit.item_ref
-             WHERE batch_item.batch_ref=$1 AND d.domain_ref=$2
-             ORDER BY d.created_at,d.problem_ref",
-        )
-        .bind(origin)
-        .bind(domain)
-        .fetch_all(&mut **tx)
-        .await
-        .map_err(FoundationError::from)?,
-        None => sqlx::query_scalar(
-            "SELECT problem_ref FROM linggan_comment_problem_definition
-             WHERE domain_ref=$1 AND origin_invocation_ref IS NOT NULL
-             ORDER BY created_at DESC,problem_ref",
-        )
-        .bind(domain)
-        .fetch_all(&mut **tx)
-        .await
-        .map_err(FoundationError::from)?,
-    };
-    let candidates: Vec<Uuid> = scope
+             WHERE batch_item.batch_ref=$1))
+         ORDER BY CASE WHEN $1::uuid IS NULL THEN -extract(epoch FROM d.created_at)
+                       ELSE extract(epoch FROM d.created_at) END,d.problem_ref",
+    )
+    .bind(origin)
+    .bind(domain)
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(FoundationError::from)?;
+    Ok(scope
         .into_iter()
         .filter(|problem| states.get(problem).map(String::as_str) == Some("candidate"))
-        .collect();
+        .collect())
+}
+
+/// Vector pairing: each candidate with its nearest live Problems at or above the floor, taken
+/// in order until the call's bounds are reached; the candidates left over are counted.
+async fn vector_pairs_in(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    domain: Uuid,
+    revision: &str,
+    states: &BTreeMap<Uuid, String>,
+    candidates: &[Uuid],
+) -> Result<(BTreeSet<[Uuid; 2]>, Value), ExecutorError> {
     let mut pairs: BTreeSet<[Uuid; 2]> = BTreeSet::new();
-    let mut involved: BTreeSet<Uuid> = BTreeSet::new();
     let (mut paired, mut unvectored, mut deferred) = (0usize, 0usize, 0usize);
     for (index, candidate) in candidates.iter().enumerate() {
         let Some(query) = vector::problem_vector_in(tx, *candidate, revision).await? else {
@@ -162,70 +172,167 @@ async fn vector_pairs_in(
             Some(PAIR_FLOOR),
         )
         .await?;
-        let mut next_pairs = pairs.clone();
-        let mut next_involved = involved.clone();
-        for (neighbour, _) in neighbours
-            .into_iter()
-            .filter(|(neighbour, _)| neighbour != candidate && states.contains_key(neighbour))
-            .take(PAIR_TOP_K)
-        {
-            let pair = if candidate < &neighbour {
-                [*candidate, neighbour]
-            } else {
-                [neighbour, *candidate]
-            };
-            next_pairs.insert(pair);
-            next_involved.extend(pair);
-        }
-        if next_pairs.len() > VECTOR_PAIRS_MAX || next_involved.len() > VECTOR_PROBLEMS_MAX {
+        let mut next = pairs.clone();
+        next.extend(
+            neighbours
+                .into_iter()
+                .map(|(neighbour, _)| neighbour)
+                .filter(|neighbour| neighbour != candidate && states.contains_key(neighbour))
+                .take(PAIR_TOP_K)
+                .map(|neighbour| {
+                    let mut pair = [*candidate, neighbour];
+                    pair.sort();
+                    pair
+                }),
+        );
+        let involved: BTreeSet<&Uuid> = next.iter().flatten().collect();
+        if next.len() > VECTOR_PAIRS_MAX || involved.len() > VECTOR_PROBLEMS_MAX {
             deferred = candidates.len() - index;
             break;
         }
-        if next_pairs.len() > pairs.len() {
-            paired += 1;
-        }
-        pairs = next_pairs;
-        involved = next_involved;
+        paired += usize::from(next.len() > pairs.len());
+        pairs = next;
     }
-    // Aliases follow catalog order (oldest first), as in every other catalog the model sees.
-    let problems: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT problem_ref FROM linggan_comment_problem_definition
-         WHERE problem_ref=ANY($1) ORDER BY created_at,problem_ref",
-    )
-    .bind(involved.iter().copied().collect::<Vec<_>>())
-    .fetch_all(&mut **tx)
-    .await
-    .map_err(FoundationError::from)?;
-    let position: BTreeMap<Uuid, usize> = problems
+    let stats = json!({
+        "pairingMode": "vector", "modelRevision": revision,
+        "candidatesInScope": candidates.len(), "pairedCandidates": paired,
+        "unvectoredCandidates": unvectored, "deferredCandidates": deferred,
+    });
+    Ok((pairs, stats))
+}
+
+/// Names each pair `q<a>-<b>` by the two Problems' positions in `shown` (`a<b`), ordering the
+/// pair to match. A pair with an end that is not shown is dropped.
+fn keyed_pairs(
+    shown: &[catalog::CatalogProblem],
+    pairs: impl IntoIterator<Item = [Uuid; 2]>,
+) -> BTreeMap<String, [Uuid; 2]> {
+    let position: BTreeMap<Uuid, usize> = shown
         .iter()
         .enumerate()
-        .map(|(index, problem)| (*problem, index + 1))
+        .map(|(index, problem)| (problem.problem_ref, index + 1))
         .collect();
-    let keyed = pairs
+    pairs
         .into_iter()
-        .map(|[a, b]| {
-            let (left, right) = (
-                position[&a].min(position[&b]),
-                position[&a].max(position[&b]),
-            );
-            let refs = if position[&a] < position[&b] {
-                [a, b]
+        .filter_map(|[a, b]| {
+            let (pa, pb) = (*position.get(&a)?, *position.get(&b)?);
+            let (left, right) = if pa < pb {
+                ((pa, a), (pb, b))
             } else {
-                [b, a]
+                ((pb, b), (pa, a))
             };
-            (format!("q{left}-{right}"), refs)
+            Some((format!("q{}-{}", left.0, right.0), [left.1, right.1]))
         })
+        .collect()
+}
+
+/// Full pairing (pre-G4): every pair of the catalog with at least one candidate.
+fn full_pairs(
+    shown: &[catalog::CatalogProblem],
+    states: &BTreeMap<Uuid, String>,
+) -> BTreeMap<String, [Uuid; 2]> {
+    let candidate = |problem: &catalog::CatalogProblem| states[&problem.problem_ref] == "candidate";
+    let pairs = shown.iter().enumerate().flat_map(|(index, left)| {
+        shown[index + 1..]
+            .iter()
+            .filter(move |right| candidate(left) || candidate(right))
+            .map(move |right| [left.problem_ref, right.problem_ref])
+    });
+    keyed_pairs(shown, pairs)
+}
+
+fn payload(
+    shown: &[catalog::CatalogProblem],
+    states: &BTreeMap<Uuid, String>,
+    pairs: &BTreeMap<String, [Uuid; 2]>,
+    listed: bool,
+) -> Value {
+    let entries = catalog::entries(shown);
+    let catalog: Vec<_> = entries
+        .iter()
+        .zip(shown)
+        .map(|(entry, problem)| json!({
+            "ref":entry.alias, "state":states[&problem.problem_ref], "label":entry.label,
+            "actor":entry.actor, "goal":entry.goal, "barrier":entry.barrier, "context":entry.context,
+        }))
         .collect();
-    Ok(ProposedPairs {
-        problems,
-        pairs: keyed,
-        stats: json!({
-            "candidatesInScope": candidates.len(),
-            "pairedCandidates": paired,
-            "unvectoredCandidates": unvectored,
-            "deferredCandidates": deferred,
-        }),
-    })
+    if !listed {
+        return json!({"contract":CONSOLIDATION_CONTRACT,"catalog":catalog,
+            "responseRequirements":CONSOLIDATION_RESPONSE_REQUIREMENTS});
+    }
+    let alias: BTreeMap<Uuid, &str> = shown
+        .iter()
+        .zip(&entries)
+        .map(|(problem, entry)| (problem.problem_ref, entry.alias.as_str()))
+        .collect();
+    let listed: Vec<Value> = pairs
+        .iter()
+        .map(|(key, [left, right])| json!({"pairKey":key,"left":alias[left],"right":alias[right]}))
+        .collect();
+    json!({"contract":CONSOLIDATION_CONTRACT,"catalog":catalog,"pairs":listed,
+        "responseRequirements":format!("{CONSOLIDATION_RESPONSE_REQUIREMENTS}\n{CONSOLIDATION_LISTED_PAIRS_REQUIREMENT}")})
+}
+
+/// Checks the item belongs to the domain and is still admitted, takes the domain's redirect lock
+/// and returns the state of every live, unwithdrawn Problem.
+async fn record_dispatch_in(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    item: &ClaimedItem,
+    invocation: Uuid,
+    pairs: &BTreeMap<String, [Uuid; 2]>,
+    pairing: &Pairing,
+) -> Result<(), ExecutorError> {
+    let revision = match pairing {
+        Pairing::Full => None,
+        Pairing::Vector { revision } => Some(revision.as_str()),
+    };
+    sqlx::query(
+        "INSERT INTO linggan_comment_problem_consolidation_dispatch(invocation_ref,item_ref,pairs,pairing_mode,pairing_model_revision)
+         VALUES($1,$2,$3,$4,$5)",
+    )
+    .bind(invocation)
+    .bind(item.item_ref)
+    .bind(sqlx::types::Json(pairs))
+    .bind(if revision.is_some() { "vector" } else { "full" })
+    .bind(revision)
+    .execute(&mut **tx)
+    .await
+    .map_err(FoundationError::from)?;
+    Ok(())
+}
+
+async fn locked_states_in(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    item: &ClaimedItem,
+    domain: Uuid,
+) -> Result<BTreeMap<Uuid, String>, ExecutorError> {
+    let linked: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM linggan_comment_problem_consolidation_batch
+         WHERE batch_ref=$1 AND domain_ref=$2)",
+    )
+    .bind(item.batch_ref)
+    .bind(domain)
+    .fetch_one(&mut **tx)
+    .await?;
+    if !linked {
+        return Err(ExecutorError::Invalid);
+    }
+    admission::check_queue_configuration(tx, item.task_key, item.task_config_ref, true).await?;
+    admission::check_queue_input_scope(tx, item.task_key, item.task_config_ref, &item.input)
+        .await?;
+    redirect::lock_in(tx, domain).await?;
+    let states = sqlx::query_as::<_, (Uuid, String)>(
+        "SELECT current.problem_ref,current.state FROM linggan_comment_problem_current current
+         JOIN linggan_comment_problem_definition definition USING(problem_ref)
+         WHERE current.domain_ref=$1 AND definition.origin_invocation_ref IS NOT NULL
+         AND NOT EXISTS (SELECT 1 FROM linggan_comment_problem_withdrawn_source x WHERE x.problem_ref=current.problem_ref)",
+    )
+    .bind(domain)
+    .fetch_all(&mut **tx)
+    .await?
+    .into_iter()
+    .collect();
+    Ok(states)
 }
 
 async fn prepare(
@@ -241,33 +348,7 @@ async fn prepare(
     if item.lock_in(&mut tx).await? {
         return Ok(Preparation::Skip("batch_cancelled"));
     }
-    let linked: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM linggan_comment_problem_consolidation_batch
-         WHERE batch_ref=$1 AND domain_ref=$2)",
-    )
-    .bind(item.batch_ref)
-    .bind(domain)
-    .fetch_one(&mut *tx)
-    .await?;
-    if !linked {
-        return Err(ExecutorError::Invalid);
-    }
-    admission::check_queue_configuration(&mut tx, item.task_key, item.task_config_ref, true)
-        .await?;
-    admission::check_queue_input_scope(&mut tx, item.task_key, item.task_config_ref, &item.input)
-        .await?;
-    redirect::lock_in(&mut tx, domain).await?;
-    let states: BTreeMap<Uuid, String> = sqlx::query_as::<_, (Uuid, String)>(
-        "SELECT current.problem_ref,current.state FROM linggan_comment_problem_current current
-         JOIN linggan_comment_problem_definition definition USING(problem_ref)
-         WHERE current.domain_ref=$1 AND definition.origin_invocation_ref IS NOT NULL
-         AND NOT EXISTS (SELECT 1 FROM linggan_comment_problem_withdrawn_source x WHERE x.problem_ref=current.problem_ref)",
-    )
-    .bind(domain)
-    .fetch_all(&mut *tx)
-    .await?
-    .into_iter()
-    .collect();
+    let states = locked_states_in(&mut tx, item, domain).await?;
     let candidate_count = states
         .values()
         .filter(|state| *state == "candidate")
@@ -280,53 +361,36 @@ async fn prepare(
         .into_iter()
         .filter(|problem| states.contains_key(&problem.problem_ref))
         .collect();
-    let (problems, pairs, pairing_receipt, listed) = match pairing {
+    let (shown, pairs, receipt) = match pairing {
         Pairing::Full => {
             if candidate_count > CONSOLIDATE_FULL_MAX || states.len() > catalog::CATALOG_FULL_MAX {
                 return Ok(Preparation::Skip("comment_catalog_too_large"));
             }
-            let mut pairs = BTreeMap::new();
-            for (left_index, left) in catalog_order.iter().enumerate() {
-                for (right_index, right) in catalog_order.iter().enumerate().skip(left_index + 1) {
-                    if states[&left.problem_ref] == "candidate"
-                        || states[&right.problem_ref] == "candidate"
-                    {
-                        let key = format!("q{}-{}", left_index + 1, right_index + 1);
-                        pairs.insert(key, [left.problem_ref, right.problem_ref]);
-                    }
-                }
-            }
-            (catalog_order, pairs, json!({"pairingMode":"full"}), false)
+            let pairs = full_pairs(&catalog_order, &states);
+            (catalog_order, pairs, json!({"pairingMode":"full"}))
         }
         Pairing::Vector { revision } => {
-            let proposed = vector_pairs_in(&mut tx, item, domain, revision, &states).await?;
-            if proposed.pairs.is_empty() {
-                return Ok(Preparation::Skip("comment_consolidation_no_pairs"));
-            }
-            let by_ref: BTreeMap<Uuid, _> = catalog_order
+            let candidates = scope_in(&mut tx, item, domain, &states).await?;
+            let (set, receipt) =
+                vector_pairs_in(&mut tx, domain, revision, &states, &candidates).await?;
+            let involved: BTreeSet<&Uuid> = set.iter().flatten().collect();
+            let shown: Vec<_> = catalog_order
                 .into_iter()
-                .map(|problem| (problem.problem_ref, problem))
+                .filter(|problem| involved.contains(&problem.problem_ref))
                 .collect();
-            let shown = proposed
-                .problems
-                .iter()
-                .map(|problem| by_ref.get(problem).cloned().ok_or(ExecutorError::Invalid))
-                .collect::<Result<Vec<_>, _>>()?;
-            let mut receipt = proposed.stats;
-            receipt["pairingMode"] = json!("vector");
-            receipt["modelRevision"] = json!(revision);
-            (shown, proposed.pairs, receipt, true)
+            (shown.clone(), keyed_pairs(&shown, set), receipt)
         }
     };
-    let entries: Vec<_> = catalog::entries(&problems)
-        .into_iter()
-        .zip(&problems)
-        .map(|(entry, problem)| json!({
-            "ref":entry.alias, "state":states[&problem.problem_ref], "label":entry.label,
-            "actor":entry.actor, "goal":entry.goal, "barrier":entry.barrier, "context":entry.context,
-        }))
-        .collect();
-    let fingerprint = content_hash(&json!([entries, pairs]).to_string());
+    if pairs.is_empty() {
+        return Ok(Preparation::Skip("comment_consolidation_no_pairs"));
+    }
+    let payload = payload(
+        &shown,
+        &states,
+        &pairs,
+        matches!(pairing, Pairing::Vector { .. }),
+    );
+    let fingerprint = content_hash(&json!([payload["catalog"], pairs]).to_string());
     let call = research_call::prepare_in(
         &mut tx,
         item,
@@ -335,24 +399,7 @@ async fn prepare(
             contract: CONSOLIDATION_CONTRACT,
             reference: item.batch_ref,
             fingerprint: &fingerprint,
-            payload: if listed {
-                let aliases: BTreeMap<Uuid, String> = catalog::entries(&problems)
-                    .into_iter()
-                    .zip(&problems)
-                    .map(|(entry, problem)| (problem.problem_ref, entry.alias))
-                    .collect();
-                let listed_pairs: Vec<Value> = pairs
-                    .iter()
-                    .map(|(key, [left, right])| {
-                        json!({"pairKey":key,"left":aliases[left],"right":aliases[right]})
-                    })
-                    .collect();
-                json!({"contract":CONSOLIDATION_CONTRACT,"catalog":entries,"pairs":listed_pairs,
-                    "responseRequirements":format!("{CONSOLIDATION_RESPONSE_REQUIREMENTS}\n{CONSOLIDATION_LISTED_PAIRS_REQUIREMENT}")})
-            } else {
-                json!({"contract":CONSOLIDATION_CONTRACT,"catalog":entries,
-                    "responseRequirements":CONSOLIDATION_RESPONSE_REQUIREMENTS})
-            },
+            payload,
             response_schema: ResponseSchema {
                 name: "comment_problem_consolidation".into(),
                 schema: consolidation_schema(),
@@ -361,26 +408,12 @@ async fn prepare(
         },
     )
     .await?;
-    let (mode, revision) = match pairing {
-        Pairing::Full => ("full", None),
-        Pairing::Vector { revision } => ("vector", Some(revision.as_str())),
-    };
-    sqlx::query(
-        "INSERT INTO linggan_comment_problem_consolidation_dispatch(invocation_ref,item_ref,pairs,pairing_mode,pairing_model_revision)
-         VALUES($1,$2,$3,$4,$5)",
-    )
-    .bind(call.invocation)
-    .bind(item.item_ref)
-    .bind(sqlx::types::Json(&pairs))
-    .bind(mode)
-    .bind(revision)
-    .execute(&mut *tx)
-    .await?;
+    record_dispatch_in(&mut tx, item, call.invocation, &pairs, pairing).await?;
     tx.commit().await?;
     Ok(Preparation::Ready(Box::new(Prepared {
         call,
         domain,
-        pairing: pairing_receipt,
+        pairing: receipt,
     })))
 }
 

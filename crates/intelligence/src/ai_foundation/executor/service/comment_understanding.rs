@@ -60,6 +60,25 @@ async fn recall_for(
         return Err(ExecutorError::Invalid);
     };
     let mut tx = db.pool().begin().await.map_err(FoundationError::from)?;
+    // A unit that its own admission would defer encodes nothing: preparation reports the
+    // denial, and a deferred unit must not be charged again on every retry.
+    match async {
+        admission::check_queue_configuration(&mut tx, item.task_key, item.task_config_ref, true)
+            .await?;
+        admission::check_queue_input_scope(
+            &mut tx,
+            item.task_key,
+            item.task_config_ref,
+            &item.input,
+        )
+        .await
+    }
+    .await
+    {
+        Ok(()) => {}
+        Err(FoundationError::AdmissionDenied(_)) => return Ok(Ok(None)),
+        Err(error) => return Err(error.into()),
+    }
     let unit = unit::load_in(&mut tx, unit_ref).await?;
     if catalog::count_in(&mut tx, unit.domain_ref).await? <= CATALOG_FULL_MAX
         || !recall::recall_qualified(adapter.wemm_revision())
@@ -194,56 +213,7 @@ async fn prepare(
         .as_ref()
         .and_then(understanding::work_context)
         .ok_or_else(|| denied("comment_l1_unavailable"))?;
-    let mut problems = catalog::read_in(&mut tx, unit.domain_ref).await?;
-    let catalog_total = problems.len();
-    let mut recall_revision = None;
-    if problems.len() > CATALOG_FULL_MAX {
-        // Past the full limit the unit sees a recall selection, or is skipped as before G4.
-        let Some(recall) = recall else {
-            return Err(denied("comment_catalog_too_large"));
-        };
-        let mut rankings = Vec::new();
-        for (frozen, target) in &sent {
-            let query = recall
-                .queries
-                .get(&frozen.request_ref)
-                .filter(|(hash, _)| *hash == content_hash(&target.cleaned.text))
-                .map(|(_, query)| query)
-                .ok_or_else(|| denied("comment_recall_input_changed"))?;
-            rankings.push(
-                vector::nearest_in(
-                    &mut tx,
-                    unit.domain_ref,
-                    &recall.revision,
-                    query,
-                    RECALL_TOP_K,
-                    None,
-                )
-                .await?
-                .into_iter()
-                .map(|(problem, _)| problem)
-                .collect::<Vec<_>>(),
-            );
-        }
-        let supported: HashSet<Uuid> = sqlx::query_scalar(
-            "SELECT DISTINCT problem_ref FROM linggan_comment_problem_support WHERE domain_ref=$1 AND work_ref=$2",
-        )
-        .bind(unit.domain_ref)
-        .bind(unit.work_ref)
-        .fetch_all(&mut *tx)
-        .await
-        .map_err(FoundationError::from)?
-        .into_iter()
-        .collect();
-        let supported: Vec<Uuid> = problems
-            .iter()
-            .map(|problem| problem.problem_ref)
-            .filter(|problem| supported.contains(problem))
-            .collect();
-        let chosen = recall::select(&supported, &rankings, CATALOG_RECALL_CAP);
-        problems.retain(|problem| chosen.contains(&problem.problem_ref));
-        recall_revision = Some(recall.revision.as_str());
-    }
+    let (problems, recalled, catalog_receipt) = catalog_in(&mut tx, &unit, &sent, recall).await?;
     let catalog_refs: Vec<Uuid> = problems.iter().map(|p| p.problem_ref).collect();
     let inputs: Vec<TargetInput> = sent
         .iter()
@@ -285,19 +255,7 @@ async fn prepare(
         },
     )
     .await?;
-    unit::record_dispatch_in(
-        &mut tx,
-        unit_ref,
-        invocation,
-        &catalog_refs,
-        recall_revision,
-    )
-    .await?;
-    let catalog_receipt = json!({
-        "catalogMode": if recall_revision.is_some() { "recall" } else { "full" },
-        "catalogShown": catalog_refs.len(),
-        "catalogTotal": catalog_total,
-    });
+    unit::record_dispatch_in(&mut tx, unit_ref, invocation, &catalog_refs, recalled).await?;
     for frozen in withheld {
         publish::write_failure_in(
             &mut tx,
@@ -319,6 +277,62 @@ async fn prepare(
             .collect(),
         catalog: catalog_receipt,
     })
+}
+
+/// The catalog a unit shows and the live catalog's size: the whole live catalog within the full
+/// limit; past it, the recall selection (G4), or a skip exactly as before G4 when recall was not
+/// prepared.
+async fn catalog_in<'a>(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    unit: &unit::Unit,
+    sent: &[(&unit::FrozenTarget, understanding::Target)],
+    recall: Option<&'a Recall>,
+) -> Result<(Vec<catalog::CatalogProblem>, Option<&'a str>, Value), ExecutorError> {
+    let mut problems = catalog::read_in(tx, unit.domain_ref).await?;
+    let total = problems.len();
+    let receipt = |mode: &str, shown: usize| json!({"catalogMode": mode, "catalogShown": shown, "catalogTotal": total});
+    if total <= CATALOG_FULL_MAX {
+        return Ok((problems, None, receipt("full", total)));
+    }
+    let recall = recall.ok_or_else(|| denied("comment_catalog_too_large"))?;
+    let mut rankings = Vec::new();
+    for (frozen, target) in sent {
+        let query = recall
+            .queries
+            .get(&frozen.request_ref)
+            .filter(|(hash, _)| *hash == content_hash(&target.cleaned.text))
+            .map(|(_, query)| query)
+            .ok_or_else(|| denied("comment_recall_input_changed"))?;
+        let nearest = vector::nearest_in(
+            tx,
+            unit.domain_ref,
+            &recall.revision,
+            query,
+            RECALL_TOP_K,
+            None,
+        )
+        .await?;
+        rankings.push(nearest.into_iter().map(|(problem, _)| problem).collect());
+    }
+    let supported: HashSet<Uuid> = sqlx::query_scalar(
+        "SELECT DISTINCT problem_ref FROM linggan_comment_problem_support WHERE domain_ref=$1 AND work_ref=$2",
+    )
+    .bind(unit.domain_ref)
+    .bind(unit.work_ref)
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(FoundationError::from)?
+    .into_iter()
+    .collect();
+    let supported: Vec<Uuid> = problems
+        .iter()
+        .map(|problem| problem.problem_ref)
+        .filter(|problem| supported.contains(problem))
+        .collect();
+    let chosen = recall::select(&supported, &rankings, CATALOG_RECALL_CAP);
+    problems.retain(|problem| chosen.contains(&problem.problem_ref));
+    let receipt = receipt("recall", problems.len());
+    Ok((problems, Some(recall.revision.as_str()), receipt))
 }
 
 pub(super) async fn execute(
@@ -513,18 +527,15 @@ async fn settle(
         &result,
     )
     .await?;
-    let mut safe_output: Value = match &published {
+    let safe_output: Value = match &published {
         Some(p) => json!({
             "unitRef": prepared.unit_ref, "methodVersion": CONTRACT,
             "acceptedTargets": p.accepted, "rejectedTargets": p.rejected,
             "newProblems": p.new_problems, "newCandidates": p.new_candidates, "withheldTargets": withheld.len(),
-            "ignoredEntries": p.ignored_entries,
+            "ignoredEntries": p.ignored_entries, "catalog": prepared.catalog,
         }),
         None => json!({"unitRef": prepared.unit_ref, "methodVersion": CONTRACT}),
     };
-    if let (Value::Object(output), Value::Object(catalog)) = (&mut safe_output, &prepared.catalog) {
-        output.extend(catalog.clone());
-    }
     receipt::write_item_in(
         &mut tx,
         item,

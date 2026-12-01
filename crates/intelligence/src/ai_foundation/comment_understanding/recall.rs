@@ -158,7 +158,7 @@ mod tests {
             assert!(chosen.contains(problem));
         }
         // Nothing past RECALL_TOP_K is ever taken, however large the cap.
-        let all = select(&[], &[a.clone()], 1000);
+        let all = select(&[], std::slice::from_ref(&a), 1000);
         assert_eq!(all.len(), RECALL_TOP_K);
         assert!(!all.contains(&a[RECALL_TOP_K]));
         // Overlapping rankings take the union.
@@ -221,7 +221,7 @@ mod tests {
             .collect();
         let comment_texts: Vec<String> =
             reference.comments.iter().map(|c| c.text.clone()).collect();
-        let mut embed = async |texts: &[String]| {
+        let embed = async |texts: &[String]| {
             let mut vectors = Vec::new();
             for chunk in texts.chunks(crate::pi_adapter::WEMM_MAX_TEXTS) {
                 vectors.extend(adapter.embed_wemm_documents(chunk).await.unwrap());
