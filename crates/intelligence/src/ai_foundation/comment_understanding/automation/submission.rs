@@ -1,6 +1,12 @@
 //! One worker scan handles at most sixteen targets from one authorized selection.
 //! Authorization, the ordinary start command and its per-target receipts commit together.
-use super::super::{Selection, Start, start};
+//! Targets wait while the domain catalog is past the full-catalog limit, and a target whose
+//! unit was skipped for that reason before any model call is checked again later.
+use super::super::{
+    Selection, Start,
+    catalog::{self, CATALOG_FULL_MAX},
+    start,
+};
 use crate::ai_foundation::batch_store::BatchKind;
 use crate::{ai_foundation::store::FoundationError, comment_study_source::StudySourceRole};
 use linggan_storage_postgres::Database;
@@ -11,7 +17,19 @@ use uuid::Uuid;
 
 const LIMIT: i64 = 16;
 
+/// Skip reasons written before any model call whose cause can clear by itself. A scheduled
+/// target whose unit ended this way was never researched, so it returns to the selection and
+/// waits until the domain can take it again, instead of staying `submitted` for good.
+const RETRYABLE_SKIPS: &[&str] = &["comment_catalog_too_large"];
+
 pub(super) async fn advance(db: &Database) -> Result<(), FoundationError> {
+    // Re-admission commits on its own, so it does not depend on this scan finding work.
+    let mut reopen = db.pool().begin().await?;
+    sqlx::query("SET LOCAL lock_timeout='3s'")
+        .execute(&mut *reopen)
+        .await?;
+    reopen_in(&mut reopen).await?;
+    reopen.commit().await?;
     let mut tx = db.pool().begin().await?;
     sqlx::query("SET LOCAL lock_timeout='3s'")
         .execute(&mut *tx)
@@ -92,6 +110,11 @@ pub(super) async fn advance(db: &Database) -> Result<(), FoundationError> {
             positions.insert(source_ref, position);
         }
     }
+    if !candidates.is_empty() && hold_for_catalog_in(&mut tx, domain, selection, &positions).await?
+    {
+        candidates.clear();
+        positions.clear();
+    }
     if !candidates.is_empty() {
         let preview = start::preview_in(&mut tx, domain, &candidates, false).await?;
         for excluded in preview["excludedTargets"]
@@ -153,6 +176,56 @@ pub(super) async fn advance(db: &Database) -> Result<(), FoundationError> {
         }
     }
     tx.commit().await?;
+    Ok(())
+}
+
+/// A unit would be skipped before its model call while the catalog is past the full-catalog
+/// limit, so the targets wait and are checked again instead of being spent on it.
+async fn hold_for_catalog_in(
+    tx: &mut Transaction<'_, Postgres>,
+    domain: Uuid,
+    selection: Uuid,
+    positions: &BTreeMap<Uuid, i32>,
+) -> Result<bool, FoundationError> {
+    if catalog::count_in(tx, domain).await? <= CATALOG_FULL_MAX {
+        return Ok(false);
+    }
+    for &position in positions.values() {
+        record(
+            tx,
+            selection,
+            position,
+            "admission_blocked",
+            Some("comment_catalog_too_large"),
+            None,
+        )
+        .await?;
+    }
+    Ok(true)
+}
+
+/// Return scheduled targets whose submitted unit was skipped for a retryable reason to the
+/// waiting state. The skipped batch, its request and the item's failure code stay as they were;
+/// only the selection's pointer to its latest submission is cleared, as the schema requires for
+/// a target that is not `submitted`. Paused schedules are left until they resume.
+async fn reopen_in(tx: &mut Transaction<'_, Postgres>) -> Result<(), FoundationError> {
+    sqlx::query(
+        "UPDATE linggan_comment_research_selection_target t
+         SET submission_state='admission_blocked',submission_reason=c.failure_code,
+             submitted_batch_ref=NULL,next_check_at=scope_001_now()
+         FROM linggan_comment_research_automation a,linggan_comment_research_request r
+         JOIN linggan_material_comment m ON m.material_ref=r.source_ref
+         JOIN linggan_comment_research_unit_target u USING(request_ref)
+         JOIN linggan_comment_research_unit unit USING(unit_ref)
+         JOIN linggan_ai_batch_item_control c ON c.item_ref=unit.item_ref
+         WHERE t.submission_state='submitted' AND a.domain_ref=t.domain_ref AND a.enabled AND a.auto_submit
+           AND r.batch_ref=t.submitted_batch_ref AND r.domain_ref=t.domain_ref AND r.work_ref=t.work_ref
+           AND m.comment_external_id=t.comment_external_id AND r.method_version='comment-understanding.v1'
+           AND c.state='skipped' AND c.invocation_ref IS NULL AND c.failure_code=ANY($1)",
+    )
+    .bind(RETRYABLE_SKIPS)
+    .execute(&mut **tx)
+    .await?;
     Ok(())
 }
 

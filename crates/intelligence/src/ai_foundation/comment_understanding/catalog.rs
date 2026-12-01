@@ -45,6 +45,19 @@ pub async fn read_in(
         .collect()
 }
 
+/// Number of live Problems [`read_in`] would show, without reading their text.
+pub async fn count_in(
+    tx: &mut Transaction<'_, Postgres>,
+    domain: Uuid,
+) -> Result<usize, FoundationError> {
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM linggan_comment_problem_definition d JOIN linggan_comment_problem_resolution r ON r.problem_ref=d.problem_ref AND r.current_ref=d.problem_ref WHERE d.domain_ref=$1 AND d.origin_invocation_ref IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM linggan_comment_problem_withdrawn_source x WHERE x.problem_ref=d.problem_ref)")
+        .bind(domain)
+        .fetch_one(&mut **tx)
+        .await?;
+    Ok(count as usize)
+}
+
 pub fn entries(problems: &[CatalogProblem]) -> Vec<CatalogEntry> {
     problems
         .iter()
