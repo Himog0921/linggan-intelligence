@@ -20,6 +20,28 @@
 
 2026-10-26 的首次本机库已按 `migrate → init-comment-study → migrate` 到 0166（账本 167 条）。使用容器内 PostgreSQL 16 `pg_dump -Fc` 经 `age` 加密的首装快照已用 `pg_restore --list` 检查，并恢复到一次性异库核对 167 条账本和团队表，随后删除验证库；身份密钥和快照都在仅当前用户可读的本机支持目录，不入 Git。该回执只证明本机快照可恢复；上线前仍需安排持续备份、密钥异地保管和整版回退窗口。
 
+## 2026-11-30 · 无人值守停滞告警与就绪视图（源码合同，未部署）
+
+依据 2026-11-30 无人值守就绪审计（`docs/audits/unattended-readiness-audit-2026-11-30.md`，本 PR 提交时尚未入库）的建议。本节描述源码行为；是否已部署须另核对运行身份。
+
+- **评估宿主**：AI 执行器（`linggan-ai-worker`）进程内，每 60 秒一次，启动后延迟 30 秒；`selected_collection_run` 定向运行时不评估。评估使用独立的单连接池，获取连接最多等 2 秒，不占执行器自身的 4 连接池；取不到连接时各信号记为 `unknown`（`pool_timeout`）。评估只读现有表，每个来源单独只读事务、5 秒语句超时；读不到的来源记为 `unknown`，不记为 0 或 `ok`。同一信号连续 2 次 `unknown` 才写入台账，避免单次超时造成往返记录。
+- **机会卡开关**：只有 `LINGGAN_OPPORTUNITY_CARD=enabled` 时变更队列才会被消费。未开启时 `opportunity_card_queue` 固定为 `warn`，证据 `projection=not_enabled`，不会升为 `alert`。评估进程与 API 读取同一份运行 `.env`。
+- **信号**：`capture_supply`、`execution_stations`、`media_processing`、`ai_executor`、`ai_input_limit_skips`、`ai_dispatch_unknown`、`ai_automatic_brake`、`opportunity_card_queue`。阈值是 `crates/intelligence/src/automation_readiness/thresholds.rs` 中的具名常量。
+- **台账**：迁移 `0249_automation_readiness_ledger` 新建两张只追加表。
+  - `linggan_automation_readiness_transition` 只记录状态变化（含 `unknown`）。多个评估者靠事务级咨询锁与 `(signal_key, signal_revision)` 唯一键串行，同一变化只写一次。
+  - `linggan_automation_readiness_notification` 记录每次通知尝试（`sent`/`failed`），只允许指向进入 `alert` 的变化，每个变化最多一条 `sent`。
+  - 同一迁移为扫描大表补两个索引：`linggan_ai_batch_item_control(failure_code, finished_at) WHERE failure_code IS NOT NULL` 和 `linggan_runtime_capture_package(accepted_at)`。
+- **告警**：
+  - 每次状态变化打一行 JSON 日志（`event=automation_readiness_transition`）。
+  - 通知按状态投递：某信号最新一次变化是进入 `alert`，且这次告警还没有 `sent` 记录，就算待投递。每轮评估都会重试待投递项，所以被限流挡住或发送失败的告警之后会补发；进程重启后已发出的不会重复。投递语义是**至少一次**：每条通知发出后，立即用单独的自动提交语句记录结果，后面的失败不会回滚前面已记的 `sent`。如果通知已经弹出、但记录还没写成（崩溃、终止或写入失败），这次告警仍算待投递，之后会再弹一次，不会被静默丢掉。多个评估者靠会话级咨询锁 `pg_try_advisory_lock` 互斥，锁加在一个用完即关闭的连接上，任何退出路径都会释放；拿不到锁的一方本轮跳过。
+  - 在 macOS 上用 `/usr/bin/osascript` 发送用户通知，文本只经 argv 传递。评估任务最多等 10 秒，超时即终止进程并记为 `failed`；这段等待在独立的评估任务里，不阻塞执行器。每次投递打一行 `event=automation_readiness_notification`。连续失败 3 次起，另打 `event=automation_readiness_notification_channel_failing`（15 分钟节流），让通道本身坏掉这件事能被看见。
+  - 限流：同一信号 30 分钟内最多尝试一次，全部信号每小时最多 6 次。
+  - `LINGGAN_READINESS_NOTIFY=off`（或 `0`/`false`/`disabled`）只关通知，不写投递记录，JSON 日志照常输出。
+  - 台账不可写时不通知，按 15 分钟节流打 `automation_readiness_ledger_unavailable`。
+- **读取**：`GET /api/local/automation/readiness`，与其他本机只读接口同一来源校验和 `no-store`。请求时现场评估，所以执行器停止时仍能看到 `ai_executor` 告警；另返回最近 50 条变化及台账可用性。该接口不写台账、不发通知。
+- **局限**：执行器本身停止时，没有进程替它发通知，只能从接口或日志看到。机会卡投影失败的日志改为每条失败都计数：每段连续失败的第一次立即打印，之后每 10 分钟带累计次数打印一次，恢复时打印恢复行。
+- **隔离证明**：`bash scripts/test-automation-readiness-postgres.sh`（一次性容器、卷和随机 127.0.0.1 端口，结束后删除）。
+
 ## AI-GEN1 / PR-1B 独立执行进程候选（未部署）
 
 `linggan-ai-worker`现为第四个二进制候选。它不迁移、不采集、不处理媒体；启动只读核对0131–0141的迁移账指纹和必要结构，取得数据库/schema内的单例会话锁后才领取任务。物理进程运行不等于任务获准运行：全局/执行器/逐任务仍默认off，逐次核对配置、当前密钥、来源、外发与额度。`LINGGAN_AI_CONCURRENCY`只接受共享合同的4–8，缺省4；实际每个item有独立租约，实例独立每5秒心跳。

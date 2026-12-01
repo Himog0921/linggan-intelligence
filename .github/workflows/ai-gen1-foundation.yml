@@ -67,6 +67,9 @@ jobs:
       - name: Opportunity PostgreSQL invariants and projections
         if: matrix.segment == 'contracts'
         run: bash scripts/test-opportunity-postgres.sh
+      - name: Automation readiness signals and transition ledger
+        if: matrix.segment == 'contracts'
+        run: bash scripts/test-automation-readiness-postgres.sh
       - name: Owned PostgreSQL foundation, transport and writing upgrade
         if: matrix.segment == 'foundation'
         run: bash scripts/test-research-dossier-postgres.sh --ai-foundation 2>&1 | tee artifacts/private/ai-gen1-pr1b/ci-foundation.log

@@ -7,6 +7,7 @@
 extern crate self as linggan_intelligence;
 
 pub mod ai_foundation;
+pub mod automation_readiness;
 pub mod creator_discovery_analysis;
 pub mod creator_discovery_input;
 pub mod note_interpretation_offline;
