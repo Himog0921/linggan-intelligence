@@ -12,6 +12,7 @@ pub mod creator_discovery_analysis;
 pub mod creator_discovery_input;
 pub mod note_interpretation_offline;
 pub mod research_text;
+pub mod topic_catalog;
 pub mod topic_map;
 pub mod topic_map_collection_search;
 pub mod topic_map_core;

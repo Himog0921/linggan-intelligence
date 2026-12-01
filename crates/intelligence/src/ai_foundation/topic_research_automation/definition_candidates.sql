@@ -1,5 +1,4 @@
--- Only versions already used by a successful judgment can invalidate it.
--- New catalog topics never enter this dependency set, so discovery cannot trigger a rerun loop.
+-- V1 and matched answers retain exact dependencies. A v2 no-fit has compared the full catalog.
 WITH latest AS (
  SELECT DISTINCT ON(r.domain_ref,w.work_ref,w.input_hash)
   r.domain_ref,w.window_ref,w.work_ref,w.input_hash,w.input_refs,result.core_json
@@ -18,8 +17,10 @@ WITH latest AS (
   md5('topic-definition-repair:'||l.window_ref::text||':'||changes.versions::text)::uuid AS command_ref
  FROM latest l
  CROSS JOIN LATERAL (
-  SELECT jsonb_agg(jsonb_build_object('previous',dep.ref,'current',cur.definition_ref,'structure',ss.request_ref)
-    ORDER BY dep.ref) AS versions
+  SELECT jsonb_agg(jsonb_build_object('previous',previous,'current',current_ref,'structure',structure)
+    ORDER BY previous,current_ref) AS versions
+  FROM (
+   SELECT dep.ref AS previous,cur.definition_ref AS current_ref,ss.request_ref AS structure
   FROM (
    SELECT DISTINCT ref FROM jsonb_array_elements(l.core_json->'units') unit
    CROSS JOIN LATERAL (
@@ -33,6 +34,20 @@ WITH latest AS (
   JOIN LATERAL(SELECT definition_ref FROM linggan_topic_definition WHERE topic_ref=old.topic_ref ORDER BY version DESC LIMIT 1)cur ON true
   LEFT JOIN linggan_topic_map_structure_source ss ON ss.topic_ref=old.topic_ref
   WHERE cur.definition_ref<>dep.ref OR ss.topic_ref IS NOT NULL
+
+   UNION ALL
+   SELECT NULL, new_def.definition_ref, NULL
+   FROM (SELECT DISTINCT ON(topic_ref) topic_ref,domain_ref FROM linggan_topic_map_binding
+         ORDER BY topic_ref,version DESC) binding
+   JOIN LATERAL (SELECT definition_ref FROM linggan_topic_definition
+                 WHERE topic_ref=binding.topic_ref ORDER BY version DESC LIMIT 1) new_def ON true
+   WHERE binding.domain_ref=l.domain_ref
+    AND NOT EXISTS(SELECT FROM linggan_topic_map_structure_source s WHERE s.topic_ref=binding.topic_ref)
+    AND l.core_json->>'assignmentContract'='topic-map.assignment.v2'
+    AND EXISTS(SELECT FROM jsonb_array_elements(l.core_json->'units') unit
+               WHERE unit->>'status' IN ('unmatched','uncertain') AND NOT
+                (COALESCE(unit->'comparedDefinitionRefs','[]') ? new_def.definition_ref::text))
+  ) delta
  ) changes
  WHERE changes.versions IS NOT NULL
 )

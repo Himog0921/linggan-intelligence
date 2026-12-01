@@ -85,7 +85,7 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
     ["structure", "结构与表现"],
     ["patterns", "内容格局"],
     ["sources", "来源分布"],
-    ["candidates", "新方向"],
+    ["candidates", "候选议题"],
     ["action", "我方对照与再做"],
   ];
   const defaults: T.ViewState = {
@@ -1114,7 +1114,7 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
     );
   }
 
-  async function readWork(ref: string) {
+  async function readWork(ref: string, fragmentId?: string) {
     const w =
       work(ref) || dialogState?.snapshot?.works?.find((w) => w.workRef === ref);
     if (!w) return;
@@ -1139,7 +1139,15 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
         request(researchQualificationUrl(w, domainRef), decodeEvidence),
       ]);
     applyQualifiedReader(current, values);
-    if (dialogState === current) drawDialog();
+    if (dialogState === current) {
+      drawDialog();
+      if (fragmentId) {
+        requestAnimationFrame(() => {
+          if (dialogState !== current) return;
+          document.getElementById(`lgi-tm-source-fragment-${fragmentId}`)?.scrollIntoView({ block: "center" });
+        });
+      }
+    }
   }
 
   function fragmentSourceLabel(w: T.Work, f: T.Fragment): string {
@@ -2053,7 +2061,7 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
       return;
     }
     if (action === "reader") {
-      await readWork(id);
+      await readWork(id, target.dataset.fragment);
       return;
     }
     if (action === "comments-more") {

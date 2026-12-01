@@ -1,26 +1,17 @@
-//! Isolated PostgreSQL proof that a new parent referenced only through its child
-//! still persists its own parent. Synthetic decisions only; no provider or worker.
+//! A frozen legacy proposal cannot create a hierarchy after catalog cutover.
+#[path = "../../../tests/support/topic_catalog_fixture.rs"]
+mod catalog_fixture;
 #[path = "saved_source_fixture.rs"]
 mod support;
-use crate::topic_map::{self, TopicMapCandidateRequest, TopicMapCitation};
 use crate::topic_map_research as research;
 use crate::topic_map_research_analysis as analysis;
-use linggan_storage_postgres::Database;
 use serde_json::{Value, json};
 use support::*;
 use uuid::Uuid;
 
-async fn latest_parent(db: &Database, label: &str) -> (Uuid, i32, Option<Uuid>) {
-    sqlx::query_as("SELECT d.topic_ref,b.version,b.parent_topic_ref FROM linggan_topic_definition d JOIN LATERAL(SELECT version,parent_topic_ref FROM linggan_topic_map_binding WHERE topic_ref=d.topic_ref ORDER BY version DESC LIMIT 1)b ON true WHERE d.display_name=$1 ORDER BY d.created_at,d.topic_ref LIMIT 1")
-        .bind(label)
-        .fetch_one(db.pool())
-        .await
-        .unwrap()
-}
-
 #[tokio::test]
 #[ignore = "isolated native PostgreSQL; synthetic accepted records, no provider or worker"]
-async fn a_parent_referenced_only_by_its_child_persists_its_own_parent() {
+async fn an_old_hierarchy_proposal_cannot_create_a_topic_or_parent() {
     let (db, config) = setup("topic_parent_chain").await;
     let work = work(&db, "parent-chain", "知道要做却无法开始，反复如此。").await;
     seed_research_inputs(&db, config, &[work]).await;
@@ -59,33 +50,7 @@ async fn a_parent_referenced_only_by_its_child_persists_its_own_parent() {
         .bind(invocation).bind(config).bind(&request_hash)
         .bind(json!({"synthetic":true,"fixture":"SYNTHETIC / NOT EVIDENCE; no provider call"}))
         .execute(db.pool()).await.unwrap();
-    // Existing upper topic C: A -> new B -> existing C.
-    let mut tx = db.pool().begin().await.unwrap();
-    let existing = topic_map::accept_topic_map_candidates_in(
-        &mut tx,
-        D,
-        work,
-        &[TopicMapCandidateRequest {
-            is_parent: true,
-            label: "合成自我调节困难".into(),
-            topic_ref: None,
-            evidence_citations: vec![TopicMapCitation {
-                fragment_id: primary.fragment_id.clone(),
-                source_ref: primary.source_ref,
-                field: primary.field.clone(),
-            }],
-            evidence_role: "support".into(),
-            definition_text: "跨场景的自我调节资源不足，影响计划、启动与持续".into(),
-            inclusion_criteria: vec!["跨场景的自我调节资源不足".into()],
-            exclusion_criteria: vec!["只涉及单一场景的技能不足".into()],
-            invocation_ref: invocation,
-            reuse_definition_refs: vec![],
-        }],
-    )
-    .await
-    .unwrap();
-    tx.commit().await.unwrap();
-    let existing_topic = existing[0];
+    let existing_topic = catalog_fixture::seed(&db, D).await;
     let existing_definition: Uuid = sqlx::query_scalar(
         "SELECT definition_ref FROM linggan_topic_definition WHERE topic_ref=$1 ORDER BY version DESC LIMIT 1",
     )
@@ -95,6 +60,7 @@ async fn a_parent_referenced_only_by_its_child_persists_its_own_parent() {
     .unwrap();
     let unit_id = "a".repeat(64);
     let discussion = analysis::Discussion {
+        source_unit_id: None,
         label: "合成启动困难".into(),
         topic_ref: None,
         evidence: vec![citation],
@@ -147,20 +113,14 @@ async fn a_parent_referenced_only_by_its_child_persists_its_own_parent() {
             resolution: &resolution,
             candidates: &candidates,
             recall: &json!({"synthetic": true}),
-            eligible_definitions: &[existing_definition],
         },
     )
-    .await
-    .unwrap();
+    .await;
+    assert!(matches!(
+        accepted,
+        Err(crate::model_settings::ModelError::InvalidOutput)
+    ));
     tx.commit().await.unwrap();
-    let (child, child_version, child_parent) = latest_parent(&db, "合成启动困难").await;
-    let (parent, parent_version, parent_parent) = latest_parent(&db, "合成执行功能困难").await;
-    let (upper, upper_version, upper_parent) = latest_parent(&db, "合成自我调节困难").await;
-    assert!(child != parent && parent != upper && child != upper);
-    assert_eq!(upper, existing_topic);
-    assert_eq!((child_version, child_parent), (2, Some(parent)));
-    assert_eq!((parent_version, parent_parent), (2, Some(existing_topic)));
-    assert_eq!((upper_version, upper_parent), (1, None));
-    assert_eq!(accepted[0]["hierarchy"]["parentTopicRef"], json!(parent));
-    assert_eq!(accepted[1]["hierarchy"]["parentTopicRef"], json!(parent));
+    let counts: (i64,i64) = sqlx::query_as("SELECT (SELECT count(*) FROM linggan_topic_workspace WHERE domain_key='synthetic' OR canonical_key LIKE 'candidate-%'),(SELECT count(*) FROM linggan_topic_map_unit_assignment)").fetch_one(db.pool()).await.unwrap();
+    assert_eq!(counts, (1, 0));
 }

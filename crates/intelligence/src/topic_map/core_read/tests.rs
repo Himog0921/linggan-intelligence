@@ -152,6 +152,7 @@ fn draft(input: &ResearchInput) -> ResearchOutput {
     let discussions: Vec<_> = ["我一直难以开始任务", "开始以后又容易分心"]
         .iter()
         .map(|statement| Discussion {
+            source_unit_id: None,
             label: (*statement).into(),
             topic_ref: None,
             evidence: evidence.clone(),

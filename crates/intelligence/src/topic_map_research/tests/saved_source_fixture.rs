@@ -276,45 +276,55 @@ pub(super) async fn seed_accepted_source_task(db: &Database, task: Uuid) {
     } else {
         "合成实践启动"
     };
-    let output:analysis::ResearchOutput=serde_json::from_value(json!({
+    let mut output:analysis::ResearchOutput=serde_json::from_value(json!({
         "contract":analysis::EXTRACT_CONTRACT,"outcome":"analyzed",
         "discussions":[{"label":label,"topicRef":null,"evidence":[citation],"statement":"SYNTHETIC：此单元仅验证已冻结引文的保存和重开", "definition":definition,"inclusionCriteria":["合成材料明确包含本单元实践问题"],"exclusionCriteria":["没有对应实践问题的其他材料"],"speakerRole":analysis::fragment_role(primary),"evidenceRole":"support","rationale":"SYNTHETIC / NOT EVIDENCE"}],
         "scenes":[],"journey":{"mainStage":"unclear","involvedStages":[],"overlays":[],"path":"unknown","rationale":"SYNTHETIC / NOT EVIDENCE","evidence":[]},"responseMatches":[],
         "angles":[{"label":"合成保存来源","title":"合成完整来源角度","answerTask":"验证冻结来源可重开","evidence":[citation]}],"productOpportunities":[],"limitations":["SYNTHETIC accepted-record fixture, not production model execution"]
     })).unwrap();
+    if input.coverage["core"]["knowledgeUnits"].as_array().is_some_and(|u| u.len()==5) {
+        let mut second = output.discussions[0].clone();
+        second.statement = "旧 v1 抽取产生的另一条讨论".into();
+        output.discussions.push(second);
+    }
     analysis::validate_output(&output, &input.fragments, &[]).unwrap();
     analysis::validate_context_links(&output, &input.fragments, &input.comment_study).unwrap();
     let units = crate::topic_map_core::units(&input, &output);
     let unavailable = crate::topic_map_core::unavailable_definitions(db, Some(D))
         .await
         .unwrap();
-    let candidates:Vec<Value>=sqlx::query("SELECT topic_ref,definition_ref,display_name,definition_text FROM linggan_topic_definition definition JOIN linggan_topic_map_concept_rule rule USING(definition_ref) WHERE rule.domain_ref=$1 ORDER BY definition.created_at,definition.definition_ref")
+    let mut candidates:Vec<Value>=sqlx::query("SELECT topic_ref,definition_ref,display_name,definition_text FROM linggan_topic_definition definition JOIN linggan_topic_map_concept_rule rule USING(definition_ref) WHERE rule.domain_ref=$1 ORDER BY definition.created_at,definition.definition_ref")
         .bind(D).fetch_all(db.pool()).await.unwrap().into_iter()
         .filter(|row|!unavailable.contains(&row.get::<Uuid,_>("definition_ref")))
         .map(|row|json!({"topicRef":row.get::<Uuid,_>("topic_ref"),"definitionRef":row.get::<Uuid,_>("definition_ref"),"label":row.get::<String,_>("display_name"),"definition":row.get::<String,_>("definition_text")})).collect();
-    let matched = candidates
-        .iter()
-        .find(|candidate| candidate["definition"] == definition);
-    let resolution:analysis::ResolutionOutput=serde_json::from_value(json!({"contract":analysis::RESOLVE_CONTRACT,"decisions":[{
-        "unitId":units[0].0,"status":if matched.is_some(){"matched"}else{"new"},
-        "matches":matched.map(|c|vec![json!({"topicRef":c["topicRef"],"definitionRef":c["definitionRef"],"reason":"SYNTHETIC exact fixture boundary"})]).unwrap_or_default(),
-        "proposedTopic":if matched.is_some(){Value::Null}else{json!({"label":label,"definition":definition,"inclusionCriteria":["合成材料明确包含本单元实践问题"],"exclusionCriteria":["没有对应实践问题的其他材料"],"domainFit":"in_scope","domainReason":"SYNTHETIC / NOT EVIDENCE","abstractionReason":"合成数据库引用边界测试","parent":{"kind":"root","topicRef":null,"definitionRef":null,"proposal":null,"reason":"没有合成父方向"}})},
-        "relations":if matched.is_some(){vec![]}else{candidates.iter().map(|c|json!({"topicRef":c["topicRef"],"definitionRef":c["definitionRef"],"relation":"distinct","reason":"SYNTHETIC separate fixture boundary"})).collect::<Vec<_>>()},
-        "reason":"SYNTHETIC accepted-record fixture"}]})).unwrap();
-    let candidates = json!(candidates);
-    analysis::validate_resolution(&resolution, &units, &candidates).unwrap();
     let invocation = Uuid::new_v4();
     let request_hash =
         linggan_evidence::creator_discovery::hash(&format!("synthetic:{invocation}"));
     let mut tx = db.pool().begin().await.unwrap();
     sqlx::query("INSERT INTO linggan_model_invocation(invocation_ref,connection_version_ref,model_ref,config_ref,operation,request_hash,state,reserved_tokens,charged_tokens,result,finished_at) SELECT $1,model.connection_version_ref,model.model_ref,$2,'analyze',$3,'succeeded',0,0,$4,scope_001_now() FROM linggan_model_config config JOIN linggan_model_entry model USING(model_ref) WHERE config.config_ref=$2")
         .bind(invocation).bind(row.get::<Uuid,_>("model_config_ref")).bind(&request_hash).bind(json!({"synthetic":true,"fixture":"SYNTHETIC / NOT EVIDENCE; no provider call"})).execute(&mut *tx).await.unwrap();
-    let eligible: Vec<Uuid> = candidates
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|c| c["definitionRef"].as_str().unwrap().parse().unwrap())
-        .collect();
+    // This fixture reconstructs a previously stored v1 research-created definition for
+    // historical source-withdrawal tests. New production assignments only select definitions.
+    let mut created_definition = None;
+    let selected = if let Some(row) = candidates.iter().find(|c| c["definition"] == definition) {
+        row.clone()
+    } else {
+        let (topic, def, receipt) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        sqlx::query("INSERT INTO linggan_topic_workspace(topic_ref,domain_key,canonical_key) VALUES($1,$2,$3)").bind(topic).bind(format!("domain-{}",D.simple())).bind(topic.to_string()).execute(&mut *tx).await.unwrap();
+        sqlx::query("INSERT INTO linggan_topic_definition(definition_ref,topic_ref,version,display_name,definition_text,lifecycle_state) VALUES($1,$2,1,$3,$4,'candidate')").bind(def).bind(topic).bind(label).bind(definition).execute(&mut *tx).await.unwrap();
+
+        sqlx::query("INSERT INTO linggan_topic_map_receipt(receipt_ref,idempotency_key,request_sha256,action) VALUES($1,$2,$3,'synthetic')").bind(receipt).bind(receipt.to_string()).bind(&request_hash).execute(&mut *tx).await.unwrap();
+        sqlx::query("INSERT INTO linggan_topic_map_binding(binding_ref,topic_ref,domain_ref,version,receipt_ref) VALUES(gen_random_uuid(),$1,$2,1,$3)").bind(topic).bind(D).bind(receipt).execute(&mut *tx).await.unwrap();
+        created_definition = Some(def);
+        let row = json!({"topicRef":topic,"definitionRef":def,"definition":definition,"label":label});
+        candidates.push(row.clone());
+        row
+    };
+    let candidates = json!(candidates);
+    let resolution: analysis::ResolutionOutput = serde_json::from_value(json!({"contract":analysis::RESOLVE_CONTRACT,"decisions":units.iter().map(|(id,_)|json!({
+        "unitId":id,"status":"matched","matches":[{"topicRef":selected["topicRef"],"definitionRef":selected["definitionRef"],"reason":"SYNTHETIC exact fixture boundary"}],
+        "proposedTopic":null,"relations":[],"reason":"SYNTHETIC accepted-record fixture"})).collect::<Vec<_>>()})).unwrap();
+    analysis::validate_resolution(&resolution, &units, &candidates).unwrap();
     let accepted = crate::topic_map_core::accept_in(
         &mut tx,
         crate::topic_map_core::Acceptance {
@@ -325,11 +335,15 @@ pub(super) async fn seed_accepted_source_task(db: &Database, task: Uuid) {
             resolution: &resolution,
             candidates: &candidates,
             recall: &json!({"synthetic":true}),
-            eligible_definitions: &eligible,
         },
     )
     .await
     .unwrap();
+    if let Some(def) = created_definition {
+        let discussion = &units[0].1;
+        let identity = crate::topic_map_core::concept_identity(definition, &discussion.inclusion_criteria, &discussion.exclusion_criteria);
+        sqlx::query("INSERT INTO linggan_topic_map_concept_rule(definition_ref,domain_ref,identity_hash,inclusion_criteria,exclusion_criteria,method_version,invocation_ref) VALUES($1,$2,$3,$4,$5,$6,$7)").bind(def).bind(D).bind(identity).bind(&discussion.inclusion_criteria).bind(&discussion.exclusion_criteria).bind(crate::topic_map_core::METHOD_VERSION).bind(invocation).execute(&mut *tx).await.unwrap();
+    }
     sqlx::query("INSERT INTO linggan_topic_research_result(result_ref,window_ref,output_json,method_version,invocation_ref,core_json) VALUES($1,$2,$3,$4,$5,$6)")
         .bind(Uuid::new_v4()).bind(task).bind(json!(output)).bind(analysis::METHOD_VERSION).bind(invocation).bind(json!({"methodVersion":crate::topic_map_core::METHOD_VERSION,"coverage":input.coverage,"units":accepted})).execute(&mut *tx).await.unwrap();
     tx.commit().await.unwrap();

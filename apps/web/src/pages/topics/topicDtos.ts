@@ -309,6 +309,7 @@ const topic = (row: Json): T.Topic => ({
         support: d.num(r, "support"),
         challenge: d.num(r, "challenge"),
         context: d.num(r, "context"),
+        unassessed: optionalNumber(r, "unassessed"),
       }))(d.obj(c, "evidenceRoles")),
       relations: d.list(c, "relations", relation),
     };
@@ -364,7 +365,16 @@ export const decodeSnapshot = (value: unknown): T.Snapshot =>
       topicRefs: strings(r, "topicRefs"),
       workRefs: strings(r, "workRefs"),
     })),
-    candidates: d.list(row, "candidates", item),
+    candidates: d.list(row, "candidates", (candidate) => ({
+      domainRef: d.str(candidate, "domainRef"), label: d.str(candidate, "label"),
+      workRefs: strings(candidate, "workRefs"), authorCount: d.num(candidate, "authorCount"),
+      unitCount: d.num(candidate, "unitCount"),
+      supports: d.list(candidate, "supports", (unit) => ({
+        workRef: d.str(unit, "workRef"), unitId: d.str(unit, "unitId"),
+        statement: d.str(unit, "statement"), reason: d.str(unit, "reason"),
+        evidence: d.list(unit, "evidence", citation),
+      })),
+    })),
     changes: d.list(row, "changes", (r) => ({
       topicRef: d.str(r, "topicRef"),
       definitionRef: d.str(r, "definitionRef"),

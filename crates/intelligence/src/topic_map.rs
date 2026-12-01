@@ -1,4 +1,5 @@
 //! Canonical Topic Map projection and explicit, versioned human decisions.
+mod candidate_groups;
 #[path = "topic_map/core_read.rs"]
 mod core_read;
 pub mod directions;
@@ -18,7 +19,6 @@ pub use saved::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-pub(crate) use store::{accept_topic_map_candidates_in, bind_new_candidate_parent_in};
 pub use store::{append_work_annotation, save_topic_map_command};
 use uuid::Uuid;
 
@@ -220,20 +220,6 @@ pub enum TopicMapError {
     Source(String),
     #[error(transparent)]
     Database(#[from] sqlx::Error),
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct TopicMapCandidateRequest {
-    pub is_parent: bool,
-    pub definition_text: String,
-    pub inclusion_criteria: Vec<String>,
-    pub exclusion_criteria: Vec<String>,
-    pub invocation_ref: Uuid,
-    pub reuse_definition_refs: Vec<Uuid>,
-    pub evidence_role: String,
-    pub label: String,
-    pub topic_ref: Option<Uuid>,
-    pub evidence_citations: Vec<TopicMapCitation>,
 }
 
 pub(crate) fn canonical_source_manifest(resource: &linggan_evidence::WorkResource) -> Value {

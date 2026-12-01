@@ -29,7 +29,7 @@ fn valid_membership(unit: &Value) -> bool {
     let cardinality = match unit["status"].as_str() {
         Some("matched") => (1..=4).contains(&assignments.len()),
         Some("new") => assignments.len() == 1,
-        Some("uncertain" | "out_of_scope") => assignments.is_empty(),
+        Some("uncertain" | "out_of_scope" | "unmatched") => assignments.is_empty(),
         _ => false,
     };
     cardinality

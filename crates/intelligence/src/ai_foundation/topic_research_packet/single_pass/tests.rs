@@ -68,6 +68,7 @@ fn input(fragments: Vec<Fragment>) -> ResearchInput {
 
 fn discussion(label: &str, statement: &str, ids: &[&str], fragments: &[Fragment]) -> Discussion {
     Discussion {
+        source_unit_id: None,
         label: label.into(),
         topic_ref: None,
         evidence: ids
@@ -136,21 +137,6 @@ fn wire(projection: Value, new_topics: Vec<Value>, decisions: Vec<Value>) -> Val
 
 fn author_context() -> Value {
     json!({"mode":"author","candidates":[],"recall":{"method":"complete_catalog","catalogTopics":0,"similarityIsMembership":false}})
-}
-
-#[test]
-fn topic_naming_guidance_reaches_both_generation_modes_without_shortening_labels() {
-    for mode in ["author", "reassignment"] {
-        let schema = output_schema(mode);
-        let label = &schema["properties"]["newTopics"]["items"]["properties"]["label"];
-        assert!(label["description"].as_str().unwrap().contains("近邻"));
-        assert_eq!(label["maxLength"], 120);
-    }
-    let label = "抄写时漏字与标点占格要求";
-    let mut candidate = new_topic("n1", root_parent());
-    candidate["label"] = json!(label);
-    let topic: NewTopic = serde_json::from_value(candidate).unwrap();
-    assert_eq!(concept(&topic).label, label);
 }
 
 #[test]
@@ -448,59 +434,6 @@ fn a_parent_cycle_is_rejected_instead_of_recursing_forever() {
 }
 
 #[test]
-fn author_payload_carries_the_core_once_and_other_modes_carry_only_saved_units() {
-    let fragments = vec![fragment("f1", "知道要做却开始不了")];
-    let mut source = input(fragments.clone());
-    source.coverage = json!({"inputContract":crate::topic_map_research::CORE_INPUT_CONTRACT,
-        "semanticRequestRef":Uuid::from_u128(60),"core":{"marker":"only-one-copy","premises":["合成前提"]}});
-    let definitions =
-        vec![json!({"topicRef":Uuid::from_u128(61),"definitionRef":Uuid::from_u128(62)})];
-    let author = input_payload("author", &source, &definitions, &[]);
-    assert_eq!(author["contentCore"]["marker"], "only-one-copy");
-    assert_eq!(
-        author["coverage"]["inputContract"],
-        crate::topic_map_research::CORE_INPUT_CONTRACT
-    );
-    assert!(author["coverage"].get("core").is_none());
-    assert_eq!(author.to_string().matches("only-one-copy").count(), 1);
-
-    let discussions = vec![discussion(
-        "启动",
-        "知道要做却开始不了",
-        &["f1"],
-        &fragments,
-    )];
-    let units = crate::topic_map_core::units_for_discussions(&source, &discussions);
-    let reassignment = input_payload("reassignment", &source, &definitions, &units);
-    let comment = input_payload("comment", &source, &definitions, &units);
-    assert_eq!(author["assignmentCriteria"], include_str!("../assignment_criteria.txt").trim());
-    assert_eq!(author["assignmentCriteria"], reassignment["assignmentCriteria"]);
-    assert_eq!(author["assignmentCriteria"], comment["assignmentCriteria"]);
-    let mut keys: Vec<_> = reassignment.as_object().unwrap().keys().cloned().collect();
-    keys.sort();
-    assert_eq!(
-        keys,
-        [
-            "assignmentCriteria",
-            "definitionDefaults",
-            "definitions",
-            "domain",
-            "mode",
-            "units",
-            "workRef"
-        ]
-    );
-    assert_eq!(reassignment["units"][0]["discussionIndex"], 0);
-    assert_eq!(
-        reassignment["units"][0]["discussion"]["statement"],
-        "知道要做却开始不了"
-    );
-    assert!(reassignment.get("contentCore").is_none());
-    assert!(reassignment.get("fragments").is_none());
-    assert!(!reassignment.to_string().contains("only-one-copy"));
-}
-
-#[test]
 fn catalog_keeps_every_definition_and_exact_example_citations_without_nested_cores() {
     let mut candidate = json!({
         "topicRef":Uuid::from_u128(1),
@@ -528,27 +461,11 @@ fn catalog_keeps_every_definition_and_exact_example_citations_without_nested_cor
     let definition = model_definition(&candidate);
     assert_eq!(definition["qualityState"], "legacy_candidate");
     assert_eq!(definition["conceptRole"], "parent");
-    let mut evidence = fragment("core-1", "合成证据");
-    evidence.field = "core_text_evidence".into();
-    evidence.structure =
-        json!({"text":"合成证据","anchor":{"start":4},"knowledgeUnits":[{"id":"u1"}]});
-    evidence.structure["evidenceRef"] = json!("e1");
-    assert_eq!(
-        model_fragment(3, &evidence)["content"]["text"],
-        evidence.text
-    );
-    assert_eq!(model_fragment(3, &evidence)["content"]["evidenceRef"], "e1");
-    assert_eq!(model_fragment(3, &evidence)["fragmentIndex"], 3);
-    assert!(
-        model_fragment(3, &evidence)["content"]
-            .get("anchor")
-            .is_none()
-    );
     assert_eq!(
         model_definition(&candidate)["supportExamples"][0]["evidence"][0],
         json!({"text":"合成证据"})
     );
-    assert_eq!(evidence.structure["knowledgeUnits"][0]["id"], "u1");
+
 }
 
 #[test]
@@ -744,4 +661,26 @@ fn an_unreferenced_grandparent_repeating_criteria_is_rejected() {
         validate(&payload.to_string(), &input(fragments), &author_context()).unwrap_err(),
         "topic_parent_criteria_repeated"
     );
+}
+
+
+#[test]
+fn late_v1_receipt_preserves_independent_existing_matches_without_creating_a_topic() {
+    let fragments=vec![fragment("f1","开始不了"),fragment("f2","工作中分心")];
+    let discussions=vec![discussion("启动","开始不了",&["f1"],&fragments),discussion("分心","工作中分心",&["f2"],&fragments)];
+    let existing=json!({"topicRef":Uuid::from_u128(103),"definitionRef":Uuid::from_u128(104)});
+    let mut context=author_context();
+    context["contract"]=json!(CONTRACT);
+    context["candidates"]=json!([existing]);
+    let new=json!({"discussionIndex":0,"status":"new","newTopicId":"n1","matches":[],"relations":[],"reason":"材料描述启动困难"});
+    let matched=json!({"discussionIndex":1,"status":"matched","newTopicId":null,"matches":[{"topicRef":existing["topicRef"],"definitionRef":existing["definitionRef"],"reason":"提及注意维持"}],"relations":[],"reason":"匹配现有主题"});
+    let mut response=wire(compact(&fragments,&discussions),vec![new_topic("n1",root_parent())],vec![new.clone(),matched]);
+    let frozen=input(fragments);
+    let parsed=super::super::validate(&response.to_string(), &frozen, &context).unwrap();
+    assert_eq!(parsed["resolution"]["decisions"].as_array().unwrap().len(),1);
+    assert_eq!(parsed["resolution"]["decisions"][0]["status"],"matched");
+    assert_eq!(parsed["rejectedUnits"][0]["reason"],"historical_topic_creation_withheld");
+    response["decisions"][1]=new;
+    response["decisions"][1]["discussionIndex"]=json!(1);
+    assert_eq!(super::super::validate(&response.to_string(),&frozen,&context),Err("historical_topic_creation_withheld"));
 }

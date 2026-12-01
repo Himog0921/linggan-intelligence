@@ -214,16 +214,16 @@ async fn saved_comments_match_only_existing_topics_and_keep_unmatched() {
     drop(held);
     assert_eq!(
         proposed.schema["properties"]["decisions"]["items"]["properties"]["status"]["enum"],
-        json!(["matched", "uncertain", "out_of_scope"])
+        json!(["matched", "uncertain", "unmatched"])
     );
-    let output = json!({"contract":"topic-map.single-pass.v1","projection":json!(null),"newTopics":[],"decisions":[
-        {"discussionIndex":0,"status":"matched","matches":[{"topicRef":topic,"definitionRef":definition,"reason":"SYNTHETIC 同为启动任务"}],"newTopicId":null,"relations":[],"reason":"SYNTHETIC 启动任务"},
-        {"discussionIndex":1,"status":"uncertain","matches":[],"newTopicId":null,"relations":[],"reason":"SYNTHETIC 现有主题不含笔盒偏好"}]});
+    let output = json!({"contract":"topic-map.assignment.v2","research":null,"decisions":[
+        {"discussionIndex":0,"status":"matched","matches":[{"topicRef":topic,"definitionRef":definition,"reason":"SYNTHETIC 同为启动任务"}],"candidateLabel":null,"reason":"SYNTHETIC 启动任务"},
+        {"discussionIndex":1,"status":"uncertain","matches":[],"candidateLabel":null,"reason":"SYNTHETIC 现有主题不含笔盒偏好"}]});
     let parsed = packet::validate(&output.to_string(), &frozen, &proposed.context).unwrap();
     let mut forbidden = output.clone();
     forbidden["decisions"][1]["status"] = json!("new");
     let partial = packet::validate(&forbidden.to_string(), &frozen, &proposed.context).unwrap();
-    assert_eq!(partial["rejectedUnits"][0]["reason"], "comment_topic_creation_forbidden");
+    assert_eq!(partial["rejectedUnits"][0]["reason"], "assignment_status_invalid");
     assert_eq!(partial["resolution"]["decisions"].as_array().unwrap().len(), 1);
     assert_eq!(partial["resolution"]["decisions"][0]["status"], "matched");
     assert_eq!(parsed["resolution"]["decisions"][1]["status"],"uncertain");
@@ -251,7 +251,7 @@ async fn saved_comments_match_only_existing_topics_and_keep_unmatched() {
     assert_eq!(result["items"][0]["assignmentState"],"partial");
     assert_eq!(result["items"][0]["signals"][0]["assignmentState"],"complete");
     assert_eq!(result["items"][0]["signals"][1]["assignmentState"],"rejected");
-    assert_eq!(result["items"][0]["signals"][1]["rejectionReason"],"comment_topic_creation_forbidden");
+    assert_eq!(result["items"][0]["signals"][1]["rejectionReason"],"assignment_status_invalid");
     assert_eq!(
         sqlx::query_scalar::<_, i64>("SELECT count(*) FROM linggan_topic_workspace")
             .fetch_one(db.pool())

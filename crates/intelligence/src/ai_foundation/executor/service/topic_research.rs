@@ -203,7 +203,9 @@ pub(super) async fn settle(
         .and_then(|value| value.as_ref().err())
         .copied();
     let mut parsed = validation.and_then(Result::ok);
+    // Active assignments compare their complete catalog while holding the write lock in accept_in.
     let candidate_sources_ok = match sources.as_ref() {
+        Ok(_) if prepared.context["contract"] == packet::ASSIGNMENT_CONTRACT => true,
         Ok(input) => {
             match packet::candidate_sources_current(&mut tx, input, &prepared.context).await {
                 Ok(()) => true,
@@ -229,6 +231,7 @@ pub(super) async fn settle(
         )
         .await
         .is_ok();
+    let mut catalog_changed = false;
     if allowed && parsed.is_some() {
         sqlx::query("SAVEPOINT topic_acceptance")
             .execute(&mut *tx)
@@ -248,13 +251,15 @@ pub(super) async fn settle(
                 .await?;
             match error {
                 crate::model_settings::ModelError::Database(e) => return Err(e.into()),
+                crate::model_settings::ModelError::Conflict => { catalog_changed = true; parsed = None; }
                 _ => parsed = None,
             }
         }
     }
     let success = allowed && parsed.is_some();
-    let failure =
-        super::research_call::failure(response, allowed, success, "topic_publication_withheld");
+    let failure = if catalog_changed { Some("topic_catalog_changed") } else {
+        super::research_call::failure(response, allowed, success, "topic_publication_withheld")
+    };
     let mut result = response
         .map(safe_result)
         .unwrap_or_else(|| json!({"ok":false}));
@@ -296,7 +301,7 @@ pub(super) async fn settle(
             cancelled,
             output: success.then_some(&safe_output),
             failure,
-            counts_as_failure: !success && allowed && !receipt::not_dispatched(response),
+            counts_as_failure: !success && allowed && !catalog_changed && !receipt::not_dispatched(response),
         },
     )
     .await?;

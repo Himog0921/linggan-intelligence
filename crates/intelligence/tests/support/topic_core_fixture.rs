@@ -72,7 +72,7 @@ pub async fn prepare(db: &Database, work: Uuid, executor: &ExecutorSession, stor
     let source = snapshot.texts.iter().find(|s| s.kind == "body").unwrap();
     let quote = "结尾不能丢失🙂";
     assert!(source.text.contains(quote));
-    let draft = json!({"core":{"summary":{"text":"合成正文末尾保留","unitIds":["u1"]},"contentType":"practical_guide","mainTopicUnitId":"u1","knowledgeUnits":[{"id":"u1","unitType":"discussion","statement":"正文末尾不能丢失。","assertionKind":"author_claim","speakerRole":"author","evidenceRefs":["e1"]}],"candidateLabels":[]},
+    let draft = json!({"core":{"summary":{"text":"合成正文末尾保留","unitIds":["u1"]},"contentType":"practical_guide","mainTopicUnitId":"u1","knowledgeUnits":[{"id":"u1","unitType":"discussion","statement":"正文末尾不能丢失。","assertionKind":"author_claim","speakerRole":"author","evidenceRefs":["e1"]},{"id":"u2","unitType":"provision","statement":"核对正文最后一句。","assertionKind":"interpretation","speakerRole":"author","evidenceRefs":["e1"]}],"candidateLabels":[]},
         "imageContributions":snapshot.images.iter().map(|i|json!({"inputCitationId":i.citation_id,"status":"no_new_information","summary":"合成图片不增加主题证据","unitIds":[],"evidenceRefs":[]})).collect::<Vec<_>>(),
         "evidenceCandidates":{"text":[{"id":"e1","inputCitationId":source.citation_id,"quote":quote}],"vision":[]}});
     let config: Uuid = row.get("model_config_ref");

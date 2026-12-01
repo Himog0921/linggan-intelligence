@@ -31,6 +31,7 @@ pub mod topic_comment_source;
 pub mod topic_research;
 pub mod topic_research_automation;
 mod topic_research_packet;
+pub(crate) use topic_research_packet::ASSIGNMENT_CONTRACT;
 pub mod transport;
 pub mod transport_store;
 pub mod usage;

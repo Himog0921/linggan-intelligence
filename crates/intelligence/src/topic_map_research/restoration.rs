@@ -289,7 +289,7 @@ pub(crate) async fn research_result_sources_current(
     db: &Database,
     result: Uuid,
 ) -> Result<bool, ResearchError> {
-    let row=sqlx::query("SELECT run.domain_ref,t.work_ref AS work_public_ref,r.output_json->>'contract' AS contract,(run.configurations->>0)::uuid AS config_ref,t.input_refs FROM linggan_topic_research_result r JOIN linggan_topic_research_window t USING(window_ref) JOIN linggan_topic_research_run run USING(run_ref) WHERE r.result_ref=$1").bind(result).fetch_optional(db.pool()).await?;
+    let row=sqlx::query("SELECT run.domain_ref,t.work_ref AS work_public_ref,r.output_json->>'contract' AS contract,COALESCE(t.input_refs->>'configRef',run.configurations->>0)::uuid AS config_ref,t.input_refs FROM linggan_topic_research_result r JOIN linggan_topic_research_window t USING(window_ref) JOIN linggan_topic_research_run run USING(run_ref) WHERE r.result_ref=$1").bind(result).fetch_optional(db.pool()).await?;
     let Some(row) = row else {
         return Ok(false);
     };
@@ -298,7 +298,7 @@ pub(crate) async fn research_result_sources_current(
     let work: Uuid = row.get("work_public_ref");
     let manifest: Value = row.get("input_refs");
     let contract: Option<String> = row.get("contract");
-    if contract.as_deref() != Some(crate::topic_map_research_analysis::EXTRACT_CONTRACT) {
+    if !matches!(contract.as_deref(), Some(crate::topic_map_research_analysis::EXTRACT_CONTRACT | super::SAVED_UNIT_PROJECTION)) {
         return Ok(false);
     }
     let Some(as_of) = manifest_as_of(&manifest) else {

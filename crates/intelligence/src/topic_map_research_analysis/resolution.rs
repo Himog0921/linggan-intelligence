@@ -280,7 +280,7 @@ fn validate_status(
             }
             validate_parent_chain(proposed, candidates, relations, topics)?;
         }
-        "uncertain" | "out_of_scope" => {
+        "uncertain" | "out_of_scope" | "unmatched" => {
             if !matches.is_empty() {
                 return Err("resolution_unassigned_has_match");
             }

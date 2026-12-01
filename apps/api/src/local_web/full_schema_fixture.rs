@@ -376,6 +376,7 @@ pub(super) const FULL_MIGRATIONS: &str = concat!(
     "\n",
     include_str!("../../../../database/migrations/0249_automation_readiness_ledger.sql"),
     include_str!("../../../../database/migrations/0250_retire_topic_review_stages.sql"),
+    include_str!("../../../../database/migrations/0251_topic_assignment_catalog.sql"),
     "\n",
     "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES\n",
     "('0001_scope_001_capture_evidence', 'a0deb8d5bf6cbd3bc0b8343691167fe02170abe7469f7ba270017dada442cd98'),\n",
@@ -566,4 +567,5 @@ pub(super) const FULL_MIGRATIONS: &str = concat!(
     "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0248_operating_direction_generation','0117a9e7bdbe030249bc0890087f03da723ae5e9c1ddd631ed8b31db625d77a6');\n",
     "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0249_automation_readiness_ledger','97e20d4fc3aa37c41e13341734120b7ba521357b2a6bfa8747ebdda4f0c795ed');\n",
     "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0250_retire_topic_review_stages','011437f79419b8864160a2300685013c8a5e05e6e8467b3d09f6cbe06ae861fe');\n",
+    "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0251_topic_assignment_catalog','db5e49d5195c2f69ca73af12510ac869115e4d21ee324ff987ea30919a9dc0d0');\n",
 );

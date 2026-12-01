@@ -1,4 +1,6 @@
 //! Built desktop UI → real Axum/PG → shared executor → owned synthetic SDK endpoint.
+#[path = "../../../../crates/intelligence/tests/support/topic_catalog_fixture.rs"]
+mod topic_catalog_fixture;
 use super::*;
 use linggan_intelligence::ai_foundation::{
     self as ai, TaskKey,
@@ -98,6 +100,7 @@ async fn unified_research_real_chain_browser_proof() {
     )
     .await;
     let work = dossier::work(&db).await;
+    topic_catalog_fixture::seed(&db,dossier::DOMAIN).await;
     // A complete one-page inventory and admitted original bytes satisfy Core's real
     // material readiness contract; the old text-only fixture left media unknown.
     let png = vec![

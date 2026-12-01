@@ -255,7 +255,7 @@ export interface Topic {
     inclusionCriteria?: string[];
     exclusionCriteria?: string[];
     discussionCount?: number;
-    evidenceRoles?: { support?: number; challenge?: number; context?: number };
+    evidenceRoles?: { support?: number; challenge?: number; context?: number; unassessed?: number };
     relations?: Relation[];
   } | null;
 }
@@ -328,7 +328,7 @@ export interface Snapshot {
   statistics: Statistics;
   journey: Journey;
   sources: Source[];
-  candidates: ResearchItem[];
+  candidates: {domainRef: string; label: string; workRefs: string[]; authorCount: number; unitCount: number; supports: {workRef: string; unitId: string; statement: string; reason: string; evidence: Citation[]}[]}[];
   changes: Change[];
   alternatives: Alternative[];
   ownCreators: {
