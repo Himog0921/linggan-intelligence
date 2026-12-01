@@ -17,6 +17,7 @@ function message(error: unknown) {
 }
 const REASONS: Record<string,string> = {
   topic_assignment_not_required:'没有待归属的讨论，此阶段无需执行', topic_dependency_failed:'前置阶段未通过',
+  topic_catalog_changed:'归并期间主题目录已更新，此次判断未写入',
   topic_publication_withheld:'来源、许可或控制状态已变化',ai_output_invalid:'模型结果未通过校验',ai_provider_failed:'模型调用失败',
   ai_dispatch_unknown:'发送结果未知，请先核对调用记录',ai_input_limit_before_dispatch:'完整输入超过模型额度，未发送',ai_source_unavailable:'来源当前不可读取',
 };
