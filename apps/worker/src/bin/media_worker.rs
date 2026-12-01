@@ -20,8 +20,8 @@ mod media_worker_support;
 
 use media_worker_support::{
     apply_ffmpeg_path, command_available, emit_startup_event, ensure_local_input, ffmpeg_command,
-    first_json_file, local_media_root, prepare_output, require_success, run_command, sha256_hex,
-    whisper_command, whisper_model,
+    first_json_file, local_media_root, prepare_output, probe_lists_entries, require_success,
+    run_command, sha256_hex, whisper_command, whisper_model,
 };
 
 const TICK_INTERVAL: Duration = Duration::from_secs(5);
@@ -342,6 +342,22 @@ async fn execute_audio_extract(
     }
     let input = local_media_root().join(&claim.storage_key);
     ensure_local_input(&input)?;
+    // 没有可抽的音频是一个**观察到的结论**，不是一次失败：同一份字节重试三次也变不出音轨。
+    // 2026-11-30 库里 325 条 `audio_extract` 终局失败的 ffmpeg 报错都是「at least one of its
+    // streams received no packets」。本机复现：完全没有音轨时 ffmpeg 报的是「Output file does
+    // not contain any stream」；报「received no packets」说明容器**声明了**音轨，却一个音频包都
+    // 没有（ffmpeg 8.1 对同一输入改为退出码 0、只写出一个 78 字节的空 WAV 头）。两种都在跑
+    // ffmpeg 之前用 ffprobe 直接观察，分开记原因：
+    // - 没有音轨：`no_audio_stream_observed`，与转录那一路同一个词，底稿就绪判断已认它为「无可用
+    //   口播，已结案」；
+    // - 有音轨没有包：`no_audio_packets_observed`，只说抽音频没有输入；口播是否可用仍由转录那一路
+    //   自己的结局决定，这里不替它结案。
+    if let Some(reason) = absent_audio_reason(&input).await? {
+        complete_media_processing_without_output(database, claim, worker_instance_ref, reason)
+            .await
+            .map_err(|error| error.to_string())?;
+        return Ok(());
+    }
     let storage_key = format!("derivatives/audio/{}/audio.wav", claim.job_ref);
     let output_path = prepare_output(&storage_key)?;
     let mut command = Command::new(ffmpeg_command());
@@ -440,15 +456,59 @@ async fn execute_asr(
     .await
 }
 
-async fn has_audio_stream(input: &Path) -> Result<bool, String> {
-    let command = std::env::var("LINGGAN_FFPROBE_COMMAND").unwrap_or_else(|_| {
+/// 抽音频之前的两步观察：先看容器有没有声明音轨，再看音轨里有没有至少一个包。
+/// 都有时返回 `None`，照常抽取；任一步探测本身失败时返回错误，走正常的失败重试。
+async fn absent_audio_reason(input: &Path) -> Result<Option<&'static str>, String> {
+    if !has_audio_stream(input).await? {
+        return Ok(Some("no_audio_stream_observed"));
+    }
+    if !has_audio_packet(input).await? {
+        return Ok(Some("no_audio_packets_observed"));
+    }
+    Ok(None)
+}
+
+fn ffprobe_command() -> String {
+    std::env::var("LINGGAN_FFPROBE_COMMAND").unwrap_or_else(|_| {
         std::path::PathBuf::from(ffmpeg_command())
             .with_file_name("ffprobe")
             .to_string_lossy()
             .into_owned()
-    });
+    })
+}
+
+/// 只读到第一个音频包为止（`-read_intervals %+#1`），不扫完整个文件。
+async fn has_audio_packet(input: &Path) -> Result<bool, String> {
     let output = run_command(
-        Command::new(command)
+        Command::new(ffprobe_command())
+            .args([
+                "-v",
+                "error",
+                "-select_streams",
+                "a",
+                "-show_entries",
+                "packet=stream_index",
+                "-read_intervals",
+                "%+#1",
+                "-of",
+                "json",
+            ])
+            .arg(input),
+        PROCESS_TIMEOUT,
+    )
+    .await?;
+    probe_lists_entries(
+        output.status.success(),
+        &output.stdout,
+        &output.stderr,
+        "packets",
+    )
+    .map_err(|error| format!("audio_packet_{error}"))
+}
+
+async fn has_audio_stream(input: &Path) -> Result<bool, String> {
+    let output = run_command(
+        Command::new(ffprobe_command())
             .args([
                 "-v",
                 "error",
@@ -463,15 +523,13 @@ async fn has_audio_stream(input: &Path) -> Result<bool, String> {
         PROCESS_TIMEOUT,
     )
     .await?;
-    if !output.status.success() {
-        return Err("audio_stream_probe_failed".into());
-    }
-    let value: serde_json::Value =
-        serde_json::from_slice(&output.stdout).map_err(|_| "audio_stream_probe_invalid")?;
-    Ok(!value["streams"]
-        .as_array()
-        .ok_or("audio_stream_probe_invalid")?
-        .is_empty())
+    probe_lists_entries(
+        output.status.success(),
+        &output.stdout,
+        &output.stderr,
+        "streams",
+    )
+    .map_err(|error| format!("audio_stream_{error}"))
 }
 
 async fn complete_binary_derivative(

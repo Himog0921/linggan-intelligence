@@ -192,6 +192,87 @@ pub(crate) fn sha256_hex(value: &[u8]) -> String {
         .collect()
 }
 
+/// ffprobe（以 `-v error` 运行）的一次探测结果：`key` 这一项（`streams`、`packets` 等）列出了
+/// 至少一条记录吗。
+///
+/// stderr **只影响否定结论**。`-show_entries` 会跑 `avformat_find_stream_info`，连视频也解一部分，
+/// 能正常播放的文件也常在 error 级别报解码噪音（h264/hevc 缺参考帧、`error while decoding MB`、
+/// 偶发的 aac 帧错误）；把这些一律当失败，会让本来能转录的视频重试三次后终局。所以：
+/// - 退出码非零，或输出解析不了／缺这一项 → 探测失败；
+/// - 列表非空 → `Ok(true)`，不论 stderr（有噪音时打一行日志备查）；
+/// - 列表为空且 stderr 有报错 → 探测失败，走正常重试：截断容器会照样退出 0、给出空列表，同时报
+///   「File ended prematurely」，这时的空列表不是观察结论；
+/// - 列表为空且 stderr 干净 → `Ok(false)`，才是「没有音轨／没有音频包」这个观察结论。
+pub(crate) fn probe_lists_entries(
+    success: bool,
+    stdout: &[u8],
+    stderr: &[u8],
+    key: &str,
+) -> Result<bool, String> {
+    // 分支只看原始 stderr 是否为空；摘要只用来写原因。摘要可能被清理成空串（例如只有一个路径、
+    // 没有「: 原因」的行），不能拿它来判断「stderr 干净」。
+    let reported = !String::from_utf8_lossy(stderr).trim().is_empty();
+    let reason = |code: &str| {
+        if !reported {
+            return code.to_owned();
+        }
+        let detail = probe_stderr_summary(stderr);
+        if detail.is_empty() {
+            format!("{code}:unparsed_stderr")
+        } else {
+            format!("{code}:{detail}")
+        }
+    };
+    if !success {
+        return Err(reason("media_probe_failed"));
+    }
+    let value: serde_json::Value =
+        serde_json::from_slice(stdout).map_err(|_| "media_probe_invalid".to_owned())?;
+    let listed = !value[key]
+        .as_array()
+        .ok_or_else(|| "media_probe_invalid".to_owned())?
+        .is_empty();
+    match (listed, reported) {
+        (true, true) => {
+            println!(
+                "linggan media worker: probe listed {key} despite reported noise: {}",
+                probe_stderr_summary(stderr)
+            );
+            Ok(true)
+        }
+        (true, false) => Ok(true),
+        (false, true) => Err(reason("media_probe_reported_errors")),
+        (false, false) => Ok(false),
+    }
+}
+
+/// stderr 的第一条非空行，去掉本地路径与内存地址，截到 160 个字符：失败原因要能看出是什么错，
+/// 又不把本机目录结构写进库里。ffprobe 的行形如 `[matroska,webm @ 0x7718c2c000] File ended
+/// prematurely` 或 `/Users/.../blobs/ab/<sha>: Invalid data found when processing input`。
+pub(crate) fn probe_stderr_summary(stderr: &[u8]) -> String {
+    let text = String::from_utf8_lossy(stderr);
+    let Some(line) = text.lines().map(str::trim).find(|line| !line.is_empty()) else {
+        return String::new();
+    };
+    // 以路径开头的行（`<输入路径>: 原因`）只留冒号后的原因。
+    let line = if line.starts_with('/') || line.starts_with('.') {
+        line.rsplit_once(": ").map_or("", |(_, reason)| reason)
+    } else {
+        line
+    };
+    // `[demuxer @ 0x7718c2c000]` → `[demuxer]`。
+    let mut cleaned = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(at) = rest.find(" @ 0x") {
+        cleaned.push_str(&rest[..at]);
+        let tail = &rest[at + " @ 0x".len()..];
+        let hex_len = tail.chars().take_while(char::is_ascii_hexdigit).count();
+        rest = &tail[hex_len..];
+    }
+    cleaned.push_str(rest);
+    cleaned.trim().chars().take(160).collect()
+}
+
 /// 启动事件：与巡检 worker 同一张字段表、同一个 revision 来源（见 `runtime_event`）。
 ///
 /// 两个 worker 的散文日志此前都不说「这句话是哪个部署说的」。加这一行之后，日志里的
@@ -204,6 +285,120 @@ pub(crate) fn emit_startup_event() {
         linggan_evidence::EVENT_STARTUP,
     )
     .emit();
+}
+
+#[cfg(test)]
+mod probe_tests {
+    use super::{probe_lists_entries, probe_stderr_summary};
+
+    fn clean(stdout: &[u8], key: &str) -> Result<bool, String> {
+        probe_lists_entries(true, stdout, b"", key)
+    }
+
+    /// 2026-11-30 用本机 ffprobe 8.1 实测的三种输出形状：无音轨、声明了音轨却一个包都没有、正常音轨。
+    #[test]
+    fn probe_output_distinguishes_absent_empty_and_present_audio() {
+        assert_eq!(
+            clean(
+                br#"{"programs":[],"stream_groups":[],"streams":[]}"#,
+                "streams"
+            ),
+            Ok(false)
+        );
+        assert_eq!(
+            clean(br#"{"programs":[],"streams":[{"index":1}]}"#, "streams"),
+            Ok(true)
+        );
+        assert_eq!(clean(br#"{"packets":[]}"#, "packets"), Ok(false));
+        assert_eq!(
+            clean(br#"{"packets":[{"stream_index":1}]}"#, "packets"),
+            Ok(true)
+        );
+    }
+
+    /// 探测输出读不懂、退出码非零、或空列表伴随 stderr 报错时，都是失败，不是「没有音轨」。
+    #[test]
+    fn an_unreliable_negative_probe_is_a_failure_not_an_absence() {
+        assert!(clean(b"", "packets").is_err());
+        assert!(clean(br#"{"streams":[]}"#, "packets").is_err());
+        assert!(clean(br#"{"packets":null}"#, "packets").is_err());
+        assert!(
+            probe_lists_entries(
+                false,
+                br#"{"packets":[{"stream_index":1}]}"#,
+                b"",
+                "packets"
+            )
+            .is_err()
+        );
+        // 2026-11-30 本机复现的截断 mkv：退出 0、空列表、stderr 报错。
+        let truncated = probe_lists_entries(
+            true,
+            br#"{"packets":[]}"#,
+            b"[matroska,webm @ 0x7718c2c000] File ended prematurely\n",
+            "packets",
+        );
+        assert_eq!(
+            truncated,
+            Err("media_probe_reported_errors:[matroska,webm] File ended prematurely".to_owned())
+        );
+    }
+
+    /// 摘要被清理成空串时也仍是「stderr 报了错」：分支看原始 stderr，原因用固定占位词。
+    /// 非零退出而 stderr 为空时，原因不带尾随冒号。
+    #[test]
+    fn a_path_only_stderr_line_is_still_a_reported_error() {
+        assert_eq!(
+            probe_lists_entries(
+                true,
+                br#"{"packets":[]}"#,
+                b"/Users/someone/media/blobs/ab/cd\n",
+                "packets"
+            ),
+            Err("media_probe_reported_errors:unparsed_stderr".to_owned())
+        );
+        assert_eq!(
+            probe_lists_entries(false, br#"{"packets":[]}"#, b"", "packets"),
+            Err("media_probe_failed".to_owned())
+        );
+    }
+
+    /// 能播放的文件常带 error 级别的解码噪音：列表非空时它不改变肯定结论。
+    #[test]
+    fn decode_noise_does_not_overturn_a_positive_probe() {
+        let noise = b"[h264 @ 0x1] error while decoding MB 12 3, bytestream -5\n";
+        assert_eq!(
+            probe_lists_entries(true, br#"{"streams":[{"index":1}]}"#, noise, "streams"),
+            Ok(true)
+        );
+        assert_eq!(
+            probe_lists_entries(
+                true,
+                br#"{"packets":[{"stream_index":1}]}"#,
+                noise,
+                "packets"
+            ),
+            Ok(true)
+        );
+    }
+
+    /// 失败原因只留第一行、去掉本地路径与内存地址。
+    #[test]
+    fn stderr_summary_keeps_the_reason_without_local_paths() {
+        assert_eq!(
+            probe_stderr_summary(
+                b"\n[mov,mp4,m4a,3gp,3g2,mj2 @ 0x7c9f040000] moov atom not found\n/Users/someone/media/blobs/ab/cd: Invalid data found when processing input\n"
+            ),
+            "[mov,mp4,m4a,3gp,3g2,mj2] moov atom not found"
+        );
+        assert_eq!(
+            probe_stderr_summary(
+                b"/Users/someone/media/blobs/ab/cd: Invalid data found when processing input\n"
+            ),
+            "Invalid data found when processing input"
+        );
+        assert_eq!(probe_stderr_summary(b"  \n"), "");
+    }
 }
 
 #[cfg(test)]

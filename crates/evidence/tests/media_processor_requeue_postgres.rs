@@ -14,8 +14,9 @@ mod fixture;
 
 use fixture::{proof_database, submit_package};
 use linggan_evidence::{
-    MediaProcessingClaimOutcome, admit_media_blob, claim_media_processing_work,
-    ensure_media_processing_work, processor_version_for_kind, requeue_outdated_processor_jobs,
+    MediaProcessingClaimOutcome, ProducerRuntimeError, admit_media_blob,
+    claim_media_processing_work, ensure_media_processing_work, processor_version_for_kind,
+    requeue_outdated_processor_jobs, requeue_terminal_failure_jobs,
 };
 use linggan_storage_postgres::Database;
 use sqlx::Row;
@@ -515,8 +516,9 @@ async fn requeue_is_idempotent() {
 async fn requeue_adds_one_job_when_one_key_holds_several_older_versions() {
     let database = proof_database("media_requeue_two_older_versions").await;
     let (sha256, slot_key) = seed_media_without_jobs(&database, 1, "video").await;
-    insert_outdated_job(&database, &sha256, &slot_key, "asr", "local-v0").await;
+    // 两个都必须是登记过的旧版本：未登记的版本会让重排整次拒绝（见文件末尾的用例）。
     insert_outdated_job(&database, &sha256, &slot_key, "asr", BASELINE).await;
+    insert_outdated_job(&database, &sha256, &slot_key, "asr", "local-v2").await;
 
     let summary = requeue_outdated_processor_jobs(&database, &kinds(&["asr"]), false)
         .await
@@ -525,7 +527,7 @@ async fn requeue_adds_one_job_when_one_key_holds_several_older_versions() {
     assert_eq!(jobs_of(&database, "asr", ASR_CURRENT).await.len(), 1);
     // 两个旧版本都原样留着。
     assert_eq!(jobs_of(&database, "asr", BASELINE).await.len(), 1);
-    assert_eq!(jobs_of(&database, "asr", "local-v0").await.len(), 1);
+    assert_eq!(jobs_of(&database, "asr", "local-v2").await.len(), 1);
 }
 
 /// 排出来只是「插了作业」；它真的会被 worker 领走才算数。可认领的 work 行由 worker 每 tick 的
@@ -781,4 +783,505 @@ async fn normal_claim_skips_all_legacy_image_ocr_versions() {
             .unwrap(),
         MediaProcessingClaimOutcome::Idle
     ));
+}
+
+// ---------------------------------------------------------------------------------------------
+// 2026-11-30：永远领不到的 work 行的收口，与按终局失败原因重排。
+//
+// 词表在用例里刻意重写一遍，不从生产代码导出：改理由词是一次需要想清楚读路径的改动。
+const SUPERSEDED: &str = "superseded_by_processor_version";
+const LIVE_PHOTO_MOTION: &str = "live_photo_motion_not_applicable";
+const ASR_OUTPUT_MISSING: &str = "asr_output_missing";
+const FAILURE_REQUEUE_REASON: &str = "requeued_after_terminal_failure:asr_output_missing";
+const ASR_STALE: &str = "local-v2";
+
+/// 把一条作业的可变控制行摆成生产库里的样子。`terminal` 被表约束钉死为试满 3 次，
+/// `completed`／`not_applicable` 必须带 `completed_at`，`leased` 必须带租约。
+async fn set_work(
+    database: &Database,
+    job_ref: Uuid,
+    state: &str,
+    attempt_count: i32,
+    last_error: Option<&str>,
+) {
+    let updated = sqlx::query(
+        "UPDATE linggan_media_processing_work SET state=$2,attempt_count=$3,last_error=$4, \
+           completed_at=CASE WHEN $2 IN ('completed','not_applicable') THEN scope_001_now() END, \
+           worker_instance_ref=CASE WHEN $2='leased' THEN gen_random_uuid() END, \
+           lease_expires_at=CASE WHEN $2='leased' THEN scope_001_now()+interval '1 hour' END, \
+           claim_generation=$3,updated_at=scope_001_now() \
+         WHERE job_ref=$1",
+    )
+    .bind(job_ref)
+    .bind(state)
+    .bind(attempt_count)
+    .bind(last_error)
+    .execute(database.pool())
+    .await
+    .expect("the mutable control row accepts the production shape");
+    assert_eq!(updated.rows_affected(), 1, "the job has a work row");
+}
+
+#[derive(Debug, PartialEq)]
+struct WorkRow {
+    state: String,
+    last_error: Option<String>,
+    attempt_count: i32,
+    closed: bool,
+}
+
+async fn work_of(database: &Database, job_ref: Uuid) -> WorkRow {
+    let row = sqlx::query(
+        "SELECT state,last_error,attempt_count,completed_at IS NOT NULL AS closed \
+         FROM linggan_media_processing_work WHERE job_ref=$1",
+    )
+    .bind(job_ref)
+    .fetch_one(database.pool())
+    .await
+    .expect("the work row is readable");
+    WorkRow {
+        state: row.get("state"),
+        last_error: row.get("last_error"),
+        attempt_count: row.get("attempt_count"),
+        closed: row.get("closed"),
+    }
+}
+
+fn work(state: &str, last_error: Option<&str>, attempt_count: i32, closed: bool) -> WorkRow {
+    WorkRow {
+        state: state.to_owned(),
+        last_error: last_error.map(str::to_owned),
+        attempt_count,
+        closed,
+    }
+}
+
+async fn current_asr_jobs_on(database: &Database, slot_key: &str) -> Vec<Uuid> {
+    sqlx::query_scalar(
+        "SELECT job_ref FROM linggan_media_processing_job \
+         WHERE processor_kind='asr' AND processor_version=$1 AND slot_key=$2",
+    )
+    .bind(ASR_CURRENT)
+    .bind(slot_key)
+    .fetch_all(database.pool())
+    .await
+    .expect("jobs are readable")
+}
+
+/// 版本升级之后，旧版本的 `pending`／`retry_wait` 永远领不到（认领只领当前版本）。
+/// 2026-11-30 生产：asr `local-v2` 待处理 220、待重试 80，其中 100 条已有完成的 `local-v3`。
+///
+/// 钉住四件事：已有当前版本的旧行被收口（不论当前版本是本次补出来的还是早就有）；收口保留尝试
+/// 次数与事件史、不写成 `terminal`；在途租约与已终局的行不碰；预演与真做报同一组数，且幂等。
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL 16 proof harness"]
+async fn requeue_closes_outdated_work_once_a_current_version_exists() {
+    let database = proof_database("media_requeue_supersede").await;
+    // 键 1：旧版待处理 + 早已完成的当前版本。
+    let (sha1, slot1) = seed_media_without_jobs(&database, 101, "video").await;
+    let stale_pending = insert_outdated_job(&database, &sha1, &slot1, "asr", ASR_STALE).await;
+    let done_current = insert_outdated_job(&database, &sha1, &slot1, "asr", ASR_CURRENT).await;
+    // 键 2：旧版待重试（试过一次），还没有当前版本。
+    let (sha2, slot2) = seed_media_without_jobs(&database, 102, "video").await;
+    let stale_retry = insert_outdated_job(&database, &sha2, &slot2, "asr", ASR_STALE).await;
+    // 键 3：旧版正在租约中——可能仍在执行，不许碰。
+    let (sha3, slot3) = seed_media_without_jobs(&database, 103, "video").await;
+    let stale_leased = insert_outdated_job(&database, &sha3, &slot3, "asr", ASR_STALE).await;
+    // 键 4：旧版已终局——它是一个结局，不是积压。
+    let (sha4, slot4) = seed_media_without_jobs(&database, 104, "video").await;
+    let stale_terminal = insert_outdated_job(&database, &sha4, &slot4, "asr", BASELINE).await;
+    ensure_media_processing_work(&database).await.unwrap();
+    set_work(&database, done_current, "completed", 1, None).await;
+    set_work(
+        &database,
+        stale_retry,
+        "retry_wait",
+        1,
+        Some("process_timeout"),
+    )
+    .await;
+    set_work(&database, stale_leased, "leased", 1, None).await;
+    set_work(
+        &database,
+        stale_terminal,
+        "terminal",
+        3,
+        Some(ASR_OUTPUT_MISSING),
+    )
+    .await;
+
+    let preview = requeue_outdated_processor_jobs(&database, &kinds(&["asr"]), true)
+        .await
+        .expect("a dry run is readable");
+    assert_eq!(
+        (
+            preview[0].enqueued_jobs,
+            preview[0].superseded_works,
+            preview[0].live_photo_motion_works,
+            preview[0].remaining_outdated_backlog
+        ),
+        (3, 2, 0, 0),
+        "键 2/3/4 各补一条当前版本；键 1、2 的旧行收口；在途的那条不算积压也不收口"
+    );
+    assert_eq!(
+        work_of(&database, stale_pending).await.state,
+        "pending",
+        "预演一行不留"
+    );
+    assert!(current_asr_jobs_on(&database, &slot2).await.is_empty());
+
+    let real = requeue_outdated_processor_jobs(&database, &kinds(&["asr"]), false)
+        .await
+        .expect("the named kind is registered");
+    assert_eq!(
+        (
+            real[0].enqueued_jobs,
+            real[0].superseded_works,
+            real[0].live_photo_motion_works,
+            real[0].remaining_outdated_backlog
+        ),
+        (3, 2, 0, 0),
+        "真做与预演报同一组数"
+    );
+    assert_eq!(
+        work_of(&database, stale_pending).await,
+        work("not_applicable", Some(SUPERSEDED), 0, true)
+    );
+    assert_eq!(
+        work_of(&database, stale_retry).await,
+        work("not_applicable", Some(SUPERSEDED), 1, true),
+        "试过一次就是一次：不伪造成试满，也不抹掉"
+    );
+    assert_eq!(work_of(&database, stale_leased).await.state, "leased");
+    assert_eq!(
+        work_of(&database, stale_terminal).await,
+        work("terminal", Some(ASR_OUTPUT_MISSING), 3, false)
+    );
+    assert_eq!(
+        event_rows(&database, stale_pending).await,
+        vec![("cancelled".to_owned(), Some(SUPERSEDED.to_owned()))],
+        "收口在事件流里留痕"
+    );
+    // 作业本身原样留着：收口只动控制行。
+    assert_eq!(job_row(&database, stale_pending).await.2, ASR_STALE);
+    assert_eq!(work_of(&database, done_current).await.state, "completed");
+
+    let again = requeue_outdated_processor_jobs(&database, &kinds(&["asr"]), false)
+        .await
+        .expect("a second run is not an error");
+    assert_eq!(
+        (again[0].enqueued_jobs, again[0].superseded_works),
+        (0, 0),
+        "幂等"
+    );
+    // 收口的行不会被投影重新变回可领的活；补排出来的当前版本照常投影成待领的 work。
+    // （这里不直接认领：键 3 那条在途租约占着 asr 唯一的并发车道，认领闸如实返回 Idle。）
+    ensure_media_processing_work(&database).await.unwrap();
+    assert_eq!(
+        work_of(&database, stale_pending).await.state,
+        "not_applicable"
+    );
+    for slot in [&slot2, &slot3, &slot4] {
+        let jobs = current_asr_jobs_on(&database, slot).await;
+        assert_eq!(jobs.len(), 1, "{slot} 有一条当前版本");
+        assert_eq!(work_of(&database, jobs[0]).await.state, "pending");
+    }
+}
+
+/// 实况动态组件不再处理（2026-11-04 Mog 决定）。规则生效前留下的 `pending` 认领与重排都排除，
+/// 永远不会被领走：收口成 `not_applicable`，任何版本都一样，并且不补排当前版本。
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL 16 proof harness"]
+async fn requeue_closes_live_photo_motion_work_that_can_never_be_claimed() {
+    let database = proof_database("media_requeue_live_photo_motion").await;
+    let content_id = "requeue-live-photo";
+    let slot_key = format!("xhs:{content_id}:live_photo:1");
+    let motion = "https://media.example/requeue-live-motion.mp4";
+    let still = "https://media.example/requeue-live-still.webp";
+    submit_package(
+        &database,
+        "media_slots",
+        serde_json::json!({"contentExternalId":content_id}),
+        serde_json::json!({
+            "kind":"media_slot","slotKey":slot_key,"observationRef":Uuid::new_v4(),
+            "slot":{"role":"live_photo","ordinal":1},
+            "observation":{
+                "externalUri":motion,"candidateUris":[motion,still],
+                "components":{"still":{"candidateUris":[still]},"motion":{"candidateUris":[motion]}},
+                "observedAt":"2026-08-28T10:00:00Z"
+            },
+            "sourceObject":{"platform":"xhs","type":"content","externalId":content_id}
+        }),
+    )
+    .await;
+    // 现行准入拒收动态组件的字节；这里还原的是规则生效前已经落库的那份。
+    let motion_sha = format!("{:064x}", 105);
+    sqlx::query(
+        "INSERT INTO linggan_media_blob(sha256,mime_type,byte_size,storage_key) \
+         VALUES($1,'video/mp4',12,$2)",
+    )
+    .bind(&motion_sha)
+    .bind(format!("blobs/{}/{}", &motion_sha[..2], motion_sha))
+    .execute(database.pool())
+    .await
+    .expect("the historical motion blob row is insertable");
+    let stale = insert_outdated_job(&database, &motion_sha, &slot_key, "asr", ASR_STALE).await;
+    let current = insert_outdated_job(&database, &motion_sha, &slot_key, "asr", ASR_CURRENT).await;
+    // 投影已经不给动态组件建 work 行（规则生效后），生产里的行是规则生效前留下的。
+    for job_ref in [stale, current] {
+        sqlx::query(
+            "INSERT INTO linggan_media_processing_work(work_ref,job_ref) VALUES(gen_random_uuid(),$1)",
+        )
+        .bind(job_ref)
+        .execute(database.pool())
+        .await
+        .expect("a pre-rule work row is insertable");
+    }
+    set_work(&database, current, "retry_wait", 2, Some("process_timeout")).await;
+
+    let summary = requeue_outdated_processor_jobs(&database, &kinds(&["asr"]), false)
+        .await
+        .expect("the named kind is registered");
+    assert_eq!(
+        (
+            summary[0].enqueued_jobs,
+            summary[0].live_photo_motion_works,
+            summary[0].superseded_works,
+            summary[0].remaining_outdated_backlog
+        ),
+        (0, 2, 0, 0),
+        "动态组件不补排；两条（旧版与当前版）都收口，且归在实况理由下"
+    );
+    assert_eq!(
+        work_of(&database, stale).await,
+        work("not_applicable", Some(LIVE_PHOTO_MOTION), 0, true)
+    );
+    assert_eq!(
+        work_of(&database, current).await,
+        work("not_applicable", Some(LIVE_PHOTO_MOTION), 2, true)
+    );
+    assert_eq!(
+        event_rows(&database, current).await,
+        vec![("cancelled".to_owned(), Some(LIVE_PHOTO_MOTION.to_owned()))]
+    );
+}
+
+/// 按终局失败原因重排：只给「每一次结局都是 `asr_output_missing`、且还没有当前版本」的键补排。
+/// 2026-11-30 生产：320 条（v1 195、v2 125），成因是 9 月 launchd PATH 缺 ffmpeg，已随 v3 修复。
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL 16 proof harness"]
+async fn terminal_failure_requeue_covers_only_keys_whose_every_outcome_is_that_failure() {
+    let database = proof_database("media_requeue_terminal_failure").await;
+    // A：唯一结局是 asr_output_missing → 补排。
+    let (sha_a, slot_a) = seed_media_without_jobs(&database, 111, "video").await;
+    let a_v1 = insert_outdated_job(&database, &sha_a, &slot_a, "asr", BASELINE).await;
+    // B：同样的失败，外加一条领不到的旧版待处理 → 补排，旧版待处理在同一事务里收口。
+    let (sha_b, slot_b) = seed_media_without_jobs(&database, 112, "video").await;
+    let b_v1 = insert_outdated_job(&database, &sha_b, &slot_b, "asr", BASELINE).await;
+    let b_v2 = insert_outdated_job(&database, &sha_b, &slot_b, "asr", ASR_STALE).await;
+    // C：后来 v2 跑成功了 → 不碰。
+    let (sha_c, slot_c) = seed_media_without_jobs(&database, 113, "video").await;
+    let c_v1 = insert_outdated_job(&database, &sha_c, &slot_c, "asr", BASELINE).await;
+    let c_v2 = insert_outdated_job(&database, &sha_c, &slot_c, "asr", ASR_STALE).await;
+    // D：别的失败 → 不碰。
+    let (sha_d, slot_d) = seed_media_without_jobs(&database, 114, "video").await;
+    let d_v1 = insert_outdated_job(&database, &sha_d, &slot_d, "asr", BASELINE).await;
+    // E：已经有当前版本 → 结局由那一条说了算，不碰。
+    let (sha_e, slot_e) = seed_media_without_jobs(&database, 115, "video").await;
+    let e_v1 = insert_outdated_job(&database, &sha_e, &slot_e, "asr", BASELINE).await;
+    insert_outdated_job(&database, &sha_e, &slot_e, "asr", ASR_CURRENT).await;
+    // F：另一条因素材不在库里而被退休 → 重排只会再退休一次，不碰。
+    let (sha_f, slot_f) = seed_media_without_jobs(&database, 116, "video").await;
+    let f_v1 = insert_outdated_job(&database, &sha_f, &slot_f, "asr", BASELINE).await;
+    let f_v2 = insert_outdated_job(&database, &sha_f, &slot_f, "asr", ASR_STALE).await;
+    ensure_media_processing_work(&database).await.unwrap();
+    for job_ref in [a_v1, b_v1, c_v1, e_v1, f_v1] {
+        set_work(&database, job_ref, "terminal", 3, Some(ASR_OUTPUT_MISSING)).await;
+    }
+    set_work(&database, c_v2, "completed", 1, None).await;
+    set_work(&database, d_v1, "terminal", 3, Some("process_timeout")).await;
+    set_work(
+        &database,
+        f_v2,
+        "not_applicable",
+        0,
+        Some("source_material_missing"),
+    )
+    .await;
+
+    let preview = requeue_terminal_failure_jobs(&database, "asr", ASR_OUTPUT_MISSING, true)
+        .await
+        .expect("a dry run is readable");
+    assert_eq!((preview.enqueued_jobs, preview.superseded_works), (2, 1));
+    assert!(
+        current_asr_jobs_on(&database, &slot_a).await.is_empty(),
+        "预演一行不留"
+    );
+    assert_eq!(work_of(&database, b_v2).await.state, "pending");
+
+    let real = requeue_terminal_failure_jobs(&database, "asr", ASR_OUTPUT_MISSING, false)
+        .await
+        .expect("the failure is registered as requeueable");
+    assert_eq!(
+        (
+            real.target_version.as_str(),
+            real.enqueued_jobs,
+            real.superseded_works
+        ),
+        (ASR_CURRENT, 2, 1)
+    );
+    for slot in [&slot_a, &slot_b] {
+        let jobs = current_asr_jobs_on(&database, slot).await;
+        assert_eq!(jobs.len(), 1, "{slot} 补排一条当前版本");
+        assert_eq!(
+            event_rows(&database, jobs[0]).await,
+            vec![(
+                "pending".to_owned(),
+                Some(FAILURE_REQUEUE_REASON.to_owned())
+            )],
+            "补排理由与版本升级重排分开记"
+        );
+    }
+    for slot in [&slot_c, &slot_d, &slot_f] {
+        assert!(
+            current_asr_jobs_on(&database, slot).await.is_empty(),
+            "{slot} 不在范围内"
+        );
+    }
+    assert_eq!(current_asr_jobs_on(&database, &slot_e).await.len(), 1);
+    assert_eq!(
+        work_of(&database, b_v2).await,
+        work("not_applicable", Some(SUPERSEDED), 0, true)
+    );
+    // 旧的失败原样留着：重排是追加，不改写已经发生过的结局。
+    assert_eq!(
+        work_of(&database, a_v1).await,
+        work("terminal", Some(ASR_OUTPUT_MISSING), 3, false)
+    );
+
+    // 补出来的作业沿既有投影成为可领的活。
+    ensure_media_processing_work(&database).await.unwrap();
+    for slot in [&slot_a, &slot_b] {
+        let job = current_asr_jobs_on(&database, slot).await[0];
+        assert_eq!(work_of(&database, job).await.state, "pending");
+    }
+
+    let again = requeue_terminal_failure_jobs(&database, "asr", ASR_OUTPUT_MISSING, false)
+        .await
+        .expect("a second run is not an error");
+    assert_eq!(
+        (again.enqueued_jobs, again.superseded_works),
+        (0, 0),
+        "幂等"
+    );
+}
+
+/// 只有登记过「成因已修复」的失败才能按原因重排；别的失败重排只会再失败一次。
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL 16 proof harness"]
+async fn terminal_failure_requeue_refuses_unregistered_failures() {
+    let database = proof_database("media_requeue_terminal_failure_refused").await;
+    for (kind, failure) in [
+        ("asr", "process_timeout"),
+        ("audio_extract", ASR_OUTPUT_MISSING),
+        ("image_ocr", ASR_OUTPUT_MISSING),
+    ] {
+        let error = requeue_terminal_failure_jobs(&database, kind, failure, true)
+            .await
+            .expect_err("an unregistered failure is refused");
+        assert!(
+            matches!(
+                &error,
+                ProducerRuntimeError::TerminalFailureNotRequeueable { processor_kind, failure: named }
+                    if processor_kind == kind && named == failure
+            ),
+            "{kind}/{failure}: {error}"
+        );
+    }
+}
+
+/// 旧二进制对着新库跑重排：库里已有它不认识（或比它当前版本更新）的版本时，整次拒绝、一行不写。
+///
+/// 用例里无法换掉编译进来的当前版本，所以反过来造：库里出现一个比本二进制当前版本（`local-v3`）
+/// 更新的 `local-v4`，与「编译目标是 `local-v2` 的旧二进制面对含 `local-v3` 的库」是同一个形状。
+/// 若不拒绝，旧版本的待领行会被补排，而真正最新的 `local-v4` 待领行会被当成「被取代」关掉。
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL 16 proof harness"]
+async fn requeue_refuses_when_the_database_holds_a_version_newer_than_this_binary() {
+    let database = proof_database("media_requeue_newer_version_present").await;
+    let (sha1, slot1) = seed_media_without_jobs(&database, 121, "video").await;
+    let newer = insert_outdated_job(&database, &sha1, &slot1, "asr", "local-v4").await;
+    let older_on_same_key = insert_outdated_job(&database, &sha1, &slot1, "asr", ASR_CURRENT).await;
+    let (sha2, slot2) = seed_media_without_jobs(&database, 122, "video").await;
+    let failed = insert_outdated_job(&database, &sha2, &slot2, "asr", BASELINE).await;
+    ensure_media_processing_work(&database).await.unwrap();
+    set_work(&database, failed, "terminal", 3, Some(ASR_OUTPUT_MISSING)).await;
+    let jobs_before: i64 = sqlx::query_scalar("SELECT count(*) FROM linggan_media_processing_job")
+        .fetch_one(database.pool())
+        .await
+        .unwrap();
+
+    for dry_run in [true, false] {
+        let error = requeue_outdated_processor_jobs(&database, &kinds(&["asr"]), dry_run)
+            .await
+            .expect_err("an unknown newer version makes the whole requeue refuse");
+        assert!(
+            matches!(
+                &error,
+                ProducerRuntimeError::ProcessorVersionNotOlder { processor_kind, version, target_version }
+                    if processor_kind == "asr" && version == "local-v4" && target_version == ASR_CURRENT
+            ),
+            "{error}"
+        );
+        let error = requeue_terminal_failure_jobs(&database, "asr", ASR_OUTPUT_MISSING, dry_run)
+            .await
+            .expect_err("the failure requeue refuses for the same reason");
+        assert!(
+            matches!(error, ProducerRuntimeError::ProcessorVersionNotOlder { .. }),
+            "{error}"
+        );
+    }
+    let jobs_after: i64 = sqlx::query_scalar("SELECT count(*) FROM linggan_media_processing_job")
+        .fetch_one(database.pool())
+        .await
+        .unwrap();
+    assert_eq!(jobs_after, jobs_before, "一条作业都没补");
+    assert_eq!(
+        work_of(&database, newer).await.state,
+        "pending",
+        "最新版本不被收口"
+    );
+    assert_eq!(work_of(&database, older_on_same_key).await.state, "pending");
+    assert!(event_rows(&database, newer).await.is_empty());
+}
+
+/// 一次点名多类时先核对全部，再写任何一类：第二类的版本核对不通过，第一类也一条不写。
+/// （逐类事务下，若只在各自事务里核对，第一类在第二类被拒绝前就已经提交了。）
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL 16 proof harness"]
+async fn requeue_checks_every_named_kind_before_writing_any() {
+    let database = proof_database("media_requeue_check_all_first").await;
+    let (sha1, slot1) = seed_media_without_jobs(&database, 131, "video").await;
+    let stale = insert_outdated_job(&database, &sha1, &slot1, "asr", ASR_STALE).await;
+    // 第二类里出现一个本二进制不认识的版本。
+    let (sha2, slot2) = seed_media_without_jobs(&database, 132, "video").await;
+    insert_outdated_job(&database, &sha2, &slot2, "thumbnail", "local-v2").await;
+    ensure_media_processing_work(&database).await.unwrap();
+
+    let error = requeue_outdated_processor_jobs(&database, &kinds(&["asr", "thumbnail"]), false)
+        .await
+        .expect_err("the unknown thumbnail version refuses the whole run");
+    assert!(
+        matches!(
+            &error,
+            ProducerRuntimeError::ProcessorVersionNotOlder { processor_kind, version, .. }
+                if processor_kind == "thumbnail" && version == "local-v2"
+        ),
+        "{error}"
+    );
+    assert!(
+        current_asr_jobs_on(&database, &slot1).await.is_empty(),
+        "第一类没有被提交"
+    );
+    assert_eq!(work_of(&database, stale).await.state, "pending");
 }
