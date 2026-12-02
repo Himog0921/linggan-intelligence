@@ -7,6 +7,7 @@ mod read_model;
 mod snapshot;
 mod voices;
 
+use super::mentions::MentionDiagnostics;
 use super::{
     CommenterDigest, MentionSyncError, MetricCalculationError, MetricExclusion,
     OpportunityMetricDefinition, OpportunityMetricError, OpportunityMetricParams, RebuildMode,
@@ -76,6 +77,9 @@ pub struct CardRebuildReport {
     /// Counts observation rows in this domain snapshot, not distinct comments or creators.
     /// None means the rebuild had no due cards and did not evaluate these diagnostics.
     pub unparseable_observations: Option<UnparseableObservations>,
+    /// Problems of this domain still queued for the same selection after the last commit.
+    /// Nonzero means the rebuild is not finished; the executor continues them.
+    pub remaining: usize,
 }
 
 #[derive(Debug, Serialize)]
@@ -88,7 +92,21 @@ pub struct UnparseableObservations {
     pub work_lanes: i64,
 }
 
-/// Recalculate and publish cards for one domain using a consistent current snapshot.
+/// Upper bound on the Problems one card transaction rebuilds. Every batch still reads the
+/// domain-wide inputs once from its own snapshot; only per-Problem work is bounded by this.
+pub const CARD_BATCH_PROBLEMS: usize = 25;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Selection {
+    /// Only changes whose debounce interval has elapsed.
+    Due,
+    /// Every queued change; the first batch of a full rebuild also queues every Problem.
+    Forced { enqueue_all: bool },
+}
+
+/// Recalculate and publish cards for one domain in bounded, separately committed batches.
+/// Each batch uses its own consistent snapshot and replaces each card atomically. A failed
+/// or interrupted rebuild leaves the remaining Problems queued for the executor to resume.
 /// The caller enforces the feature switch and supplies the validated digest key.
 pub async fn rebuild_opportunity_cards(
     database: &Database,
@@ -99,19 +117,109 @@ pub async fn rebuild_opportunity_cards(
     if mode == CardRebuildMode::Due {
         enqueue_source_events(database).await?;
     }
-    let mut tx = database.pool().begin().await?;
-    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
-        .execute(&mut *tx)
-        .await?;
-    let (as_of, current_observation_proven) = snapshot::capture(&mut tx).await?;
+    let mut selection = match mode {
+        CardRebuildMode::Due => Selection::Due,
+        CardRebuildMode::Full => Selection::Forced { enqueue_all: true },
+    };
+    let first = rebuild_batch(database, domain, digest, selection, CARD_BATCH_PROBLEMS).await?;
+    // Bound one call by the queue it observed, so changes arriving meanwhile wait for the next.
+    let mut batches_left = first.remaining.div_ceil(CARD_BATCH_PROBLEMS);
+    let mut remaining = first.remaining;
+    let mut total = first;
+    if let Selection::Forced { .. } = selection {
+        selection = Selection::Forced { enqueue_all: false };
+    }
+    while remaining != 0 && batches_left != 0 {
+        batches_left -= 1;
+        let batch = rebuild_batch(database, domain, digest, selection, CARD_BATCH_PROBLEMS).await?;
+        remaining = batch.remaining;
+        let built = batch.cards_built;
+        total.absorb(batch);
+        if built == 0 {
+            break;
+        }
+    }
+    Ok(total)
+}
+
+/// Rebuild at most `limit` due cards of one domain in one transaction. The executor calls
+/// this repeatedly within its time budget, so the queue drains across rounds.
+pub async fn rebuild_due_card_batch(
+    database: &Database,
+    domain: Uuid,
+    digest: &CommenterDigest,
+    limit: usize,
+) -> Result<CardRebuildReport, CardError> {
+    rebuild_batch(database, domain, digest, Selection::Due, limit).await
+}
+
+impl CardRebuildReport {
+    fn absorb(&mut self, later: CardRebuildReport) {
+        self.cards_built += later.cards_built;
+        self.changes_deferred = later.changes_deferred;
+        self.remaining = later.remaining;
+        self.voices_excluded += later.voices_excluded;
+        for (flag, count) in later.flag_counts {
+            *self.flag_counts.entry(flag).or_default() += count;
+        }
+        for (reason, count) in later.voice_exclusion_reasons {
+            *self.voice_exclusion_reasons.entry(reason).or_default() += count;
+        }
+        if later.unparseable_observations.is_some() {
+            self.as_of = later.as_of;
+            self.unparseable_observations = later.unparseable_observations;
+        }
+    }
+}
+
+/// The capture never waits on a source lock (D-061). Batches run back to back, so a brief
+/// holder such as autovacuum on the change queue is retried a few times before reporting busy.
+async fn begin_batch_snapshot(
+    database: &Database,
+) -> Result<(Transaction<'_, Postgres>, String, bool), CardError> {
+    let mut delays = [100, 300, 900].into_iter();
+    loop {
+        let mut tx = database.pool().begin().await?;
+        sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+            .execute(&mut *tx)
+            .await?;
+        match snapshot::capture(&mut tx).await {
+            Ok((as_of, proven)) => return Ok((tx, as_of, proven)),
+            Err(CardError::SourcesBusy) => {
+                tx.rollback().await?;
+                let Some(ms) = delays.next() else {
+                    return Err(CardError::SourcesBusy);
+                };
+                tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+async fn rebuild_batch(
+    database: &Database,
+    domain: Uuid,
+    digest: &CommenterDigest,
+    selection: Selection,
+    limit: usize,
+) -> Result<CardRebuildReport, CardError> {
+    let (mut tx, as_of, current_observation_proven) = begin_batch_snapshot(database).await?;
     snapshot::require_visible_restrictions(&mut tx).await?;
     let (version, params) = current_definition(&mut tx, &as_of).await?;
     let definition = OpportunityMetricDefinition { version, params };
     // The membership projection and card calculation must observe the same snapshot.
-    super::mentions::sync_comment_mentions_in(&mut tx, digest, Some(domain), &definition).await?;
+    super::mentions::sync_comment_mentions_in(
+        &mut tx,
+        digest,
+        Some(domain),
+        &definition,
+        MentionDiagnostics::Skip,
+    )
+    .await?;
     let params = &definition.params;
     let (pending, changes_deferred) =
-        pending_changes(&mut tx, domain, &as_of, mode, params).await?;
+        pending_changes(&mut tx, domain, &as_of, selection, params, limit).await?;
     let mut report = CardRebuildReport {
         as_of: as_of.clone(),
         cards_built: 0,
@@ -120,70 +228,140 @@ pub async fn rebuild_opportunity_cards(
         flag_counts: BTreeMap::new(),
         voice_exclusion_reasons: BTreeMap::new(),
         unparseable_observations: None,
+        remaining: 0,
     };
     if pending.is_empty() {
-        if mode == CardRebuildMode::Full {
+        if selection == (Selection::Forced { enqueue_all: true }) {
             super::problem_metrics::problem_scope(&mut tx, domain, &as_of).await?;
         }
         snapshot::verify(&mut tx).await?;
         tx.commit().await?;
         return Ok(report);
     }
-    let metric_report = super::problem_metrics::rebuild_problem_metrics_in(
-        &mut tx,
+    let batch = Batch {
         domain,
-        &as_of,
         digest,
-        RebuildMode::Incremental,
+        as_of: &as_of,
+        pending: &pending,
+        version,
+        params,
+        current_observation_proven,
+    };
+    build_pending_cards(&mut tx, &batch, &mut report).await?;
+    report.remaining = remaining_changes(&mut tx, domain, &as_of, selection, params).await?;
+    snapshot::verify(&mut tx).await?;
+    tx.commit().await?;
+    Ok(report)
+}
+
+struct Batch<'a> {
+    domain: Uuid,
+    digest: &'a CommenterDigest,
+    as_of: &'a str,
+    pending: &'a [Uuid],
+    version: i32,
+    params: &'a OpportunityMetricParams,
+    current_observation_proven: bool,
+}
+
+async fn check_invariant_ids(
+    tx: &mut Transaction<'_, Postgres>,
+    batch: &Batch<'_>,
+    ids: &[&str],
+) -> Result<(), CardError> {
+    let report = super::invariants::check_invariant_ids_in(
+        tx,
+        batch.as_of,
+        batch.domain,
+        Some(batch.pending),
+        ids,
     )
     .await?;
+    if !report.failed() {
+        return Ok(());
+    }
+    Err(MetricCalculationError::InvariantViolations {
+        checks: report
+            .checks
+            .iter()
+            .filter(|check| check.available && check.violations > 0)
+            .map(|check| check.id)
+            .collect(),
+    }
+    .into())
+}
+
+/// Read phase first: every domain-wide read happens before the first write. Readers sign the
+/// card, change-queue, mention and metric tables with NOWAIT, so the row-exclusive locks this
+/// batch takes are held only for the short write phase at the end.
+async fn build_pending_cards(
+    tx: &mut Transaction<'_, Postgres>,
+    batch: &Batch<'_>,
+    report: &mut CardRebuildReport,
+) -> Result<(), CardError> {
+    let Batch {
+        domain,
+        digest,
+        as_of,
+        pending,
+        version,
+        params,
+        current_observation_proven,
+    } = *batch;
+    let metrics = super::problem_metrics::prepare_problem_metrics(
+        tx,
+        domain,
+        as_of,
+        digest,
+        RebuildMode::Incremental,
+        Some(pending),
+    )
+    .await?;
+    check_invariant_ids(tx, batch, super::invariants::BEFORE_CARD_WRITES).await?;
     report.unparseable_observations =
-        Some(unparseable_observations(&mut tx, domain, &as_of, version).await?);
+        Some(unparseable_observations(tx, domain, as_of, version).await?);
     let taxonomy: i64 =
         sqlx::query_scalar("SELECT linggan_opportunity_taxonomy_version_at($1,$2::timestamptz)")
             .bind(domain)
-            .bind(&as_of)
-            .fetch_one(&mut *tx)
+            .bind(as_of)
+            .fetch_one(&mut **tx)
             .await?;
+    let domain_context = context::DomainContext::load(tx, domain, as_of, params).await?;
+    let mut voices = voices::select_many(
+        tx,
+        domain,
+        pending,
+        taxonomy,
+        as_of,
+        &params.period_tz,
+        context::basis(params),
+    )
+    .await?;
+    let metric_exclusions = metrics.exclusions().to_vec();
+    // Write phase.
+    metrics.write(tx).await?;
     let inputs = CardInputs {
         domain,
         taxonomy,
         version,
-        as_of: &as_of,
+        as_of,
         current_observation_proven,
         params,
-        metric_exclusions: &metric_report.exclusions,
+        metric_exclusions: &metric_exclusions,
+        context: &domain_context,
     };
-    for pending_row in pending {
-        store_pending_card(
-            &mut tx,
-            pending_row.try_get("problem_ref")?,
-            &inputs,
-            &mut report,
-        )
-        .await?;
+    for &problem in pending {
+        let selected = voices.remove(&problem).unwrap_or_default();
+        store_pending_card(tx, problem, &inputs, selected, report).await?;
     }
-    let invariants = super::invariants::check_invariants_in(&mut tx, &as_of, domain).await?;
-    if invariants.failed() {
-        return Err(MetricCalculationError::InvariantViolations {
-            checks: invariants
-                .checks
-                .iter()
-                .filter(|check| check.available && check.violations > 0)
-                .map(|check| check.id)
-                .collect(),
-        }
-        .into());
-    }
-    snapshot::verify(&mut tx).await?;
-    tx.commit().await?;
-    Ok(report)
+    check_invariant_ids(tx, batch, super::invariants::AFTER_CARD_WRITES).await
 }
 
 async fn store_pending_card(
     tx: &mut Transaction<'_, Postgres>,
     problem: Uuid,
     inputs: &CardInputs<'_>,
+    selected: voices::SelectedVoices,
     report: &mut CardRebuildReport,
 ) -> Result<(), CardError> {
     let current_revision: i64 = sqlx::query_scalar(
@@ -192,7 +370,7 @@ async fn store_pending_card(
     .bind(problem)
     .fetch_one(&mut **tx)
     .await?;
-    let (card, excluded) = assemble_card(tx, problem, inputs).await?;
+    let (card, excluded) = assemble_card(tx, problem, inputs, selected).await?;
     let flags: std::collections::BTreeSet<&str> = card
         .flags
         .iter()
@@ -258,7 +436,7 @@ async fn unparseable_observations(
               AND EXISTS (SELECT 1 FROM linggan_opportunity_creator_problem_density density \
                 JOIN linggan_opportunity_problem problem USING(problem_ref) \
                 WHERE problem.domain_ref=$1 AND density.creator_id=profile.author_external_id \
-                  AND density.metric_def_version=$3 AND density.computed_as_of=$2::timestamptz)), \
+                  AND density.metric_def_version=$3 AND density.computed_as_of<=$2::timestamptz)), \
            (SELECT count(*) FROM linggan_material_content_detail detail \
             JOIN domain_works work USING(content_public_ref) JOIN linggan_runtime_capture_package package USING(package_ref) \
             WHERE detail.created_at<=$2::timestamptz AND package.accepted_at<=$2::timestamptz \
@@ -339,19 +517,31 @@ async fn enqueue_period_index_repairs_in(
     domain: Option<Uuid>,
     as_of: Option<&str>,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query(
-        "INSERT INTO linggan_opportunity_card_change(problem_ref) \
-         SELECT c.problem_ref FROM linggan_opportunity_opportunity_card c \
+    // Look first: an INSERT takes a row-exclusive lock on the queue even when it adds nothing.
+    let missing: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT c.problem_ref FROM linggan_opportunity_opportunity_card c \
          JOIN linggan_opportunity_problem p USING(problem_ref) \
          LEFT JOIN linggan_opportunity_card_period_index i ON i.problem_ref=c.problem_ref \
            AND i.card_fingerprint=c.input_fingerprint AND i.taxonomy_version=c.taxonomy_version \
            AND i.metric_def_version=c.metric_def_version \
+         LEFT JOIN linggan_opportunity_card_change queued ON queued.problem_ref=c.problem_ref \
          WHERE ($1::uuid IS NULL OR p.domain_ref=$1) \
            AND p.created_at<=COALESCE($2::timestamptz,scope_001_now()) AND i.problem_ref IS NULL \
-         ON CONFLICT(problem_ref) DO NOTHING",
+           AND queued.problem_ref IS NULL ORDER BY c.problem_ref",
     )
     .bind(domain)
     .bind(as_of)
+    .fetch_all(&mut *connection)
+    .await?;
+    if missing.is_empty() {
+        return Ok(());
+    }
+    sqlx::query(
+        "INSERT INTO linggan_opportunity_card_change(problem_ref) \
+         SELECT problem_ref FROM unnest($1::uuid[]) AS missing(problem_ref) ORDER BY problem_ref \
+         ON CONFLICT(problem_ref) DO NOTHING",
+    )
+    .bind(&missing)
     .execute(connection)
     .await?;
     Ok(())
@@ -367,32 +557,37 @@ async fn pending_changes(
     tx: &mut Transaction<'_, Postgres>,
     domain: Uuid,
     as_of: &str,
-    mode: CardRebuildMode,
+    selection: Selection,
     params: &OpportunityMetricParams,
-) -> Result<(Vec<sqlx::postgres::PgRow>, usize), CardError> {
+    limit: usize,
+) -> Result<(Vec<Uuid>, usize), CardError> {
     // The executor and explicit rebuilds use the same missing-index detector.
     enqueue_period_index_repairs_in(tx, Some(domain), Some(as_of)).await?;
-    if mode == CardRebuildMode::Full {
+    if selection == (Selection::Forced { enqueue_all: true }) {
         sqlx::query(
             "INSERT INTO linggan_opportunity_card_change(problem_ref) \
              SELECT problem_ref FROM linggan_opportunity_problem WHERE domain_ref=$1 AND created_at<=$2::timestamptz \
-             ON CONFLICT(problem_ref) DO NOTHING",
+             ORDER BY problem_ref ON CONFLICT(problem_ref) DO NOTHING",
         ).bind(domain).bind(as_of).execute(&mut **tx).await?;
     }
-    let pending = sqlx::query(
-        "SELECT change.problem_ref,change.revision FROM linggan_opportunity_card_change change \
+    // Oldest pending window first, so a steady stream of new changes cannot starve old ones.
+    // The selected markers stay locked until commit: a writer that re-marks one of them waits
+    // and then inserts a fresh marker, which the next batch picks up.
+    let pending = sqlx::query_scalar(
+        "SELECT change.problem_ref FROM linggan_opportunity_card_change change \
          JOIN linggan_opportunity_problem problem USING(problem_ref) WHERE problem.domain_ref=$1 \
          AND problem.created_at<=$2::timestamptz \
          AND ($3 OR LEAST(change.queued_at,change.changed_at)+make_interval(secs=>$4)<=clock_timestamp()) \
-         ORDER BY change.problem_ref FOR UPDATE OF change",
+         ORDER BY LEAST(change.queued_at,change.changed_at),change.problem_ref LIMIT $5 FOR UPDATE OF change",
     )
     .bind(domain)
     .bind(as_of)
-    .bind(mode == CardRebuildMode::Full)
+    .bind(selection != Selection::Due)
     .bind(f64::from(params.card_rebuild_debounce_seconds))
+    .bind(i64::try_from(limit).map_err(|_| CardError::InvalidMetrics)?)
     .fetch_all(&mut **tx)
     .await?;
-    let deferred: i64 = if mode == CardRebuildMode::Due {
+    let deferred: i64 = if selection == Selection::Due {
         sqlx::query_scalar("SELECT count(*) FROM linggan_opportunity_card_change change \
             JOIN linggan_opportunity_problem problem USING(problem_ref) WHERE problem.domain_ref=$1 \
               AND LEAST(change.queued_at,change.changed_at)+make_interval(secs=>$2)>clock_timestamp()")
@@ -407,6 +602,29 @@ async fn pending_changes(
     ))
 }
 
+/// Count markers the same selection would pick next, as seen by this batch after its deletes.
+async fn remaining_changes(
+    tx: &mut Transaction<'_, Postgres>,
+    domain: Uuid,
+    as_of: &str,
+    selection: Selection,
+    params: &OpportunityMetricParams,
+) -> Result<usize, CardError> {
+    let remaining: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM linggan_opportunity_card_change change \
+         JOIN linggan_opportunity_problem problem USING(problem_ref) WHERE problem.domain_ref=$1 \
+         AND problem.created_at<=$2::timestamptz \
+         AND ($3 OR LEAST(change.queued_at,change.changed_at)+make_interval(secs=>$4)<=clock_timestamp())",
+    )
+    .bind(domain)
+    .bind(as_of)
+    .bind(selection != Selection::Due)
+    .bind(f64::from(params.card_rebuild_debounce_seconds))
+    .fetch_one(&mut **tx)
+    .await?;
+    usize::try_from(remaining).map_err(|_| CardError::InvalidMetrics)
+}
+
 struct CardInputs<'a> {
     domain: Uuid,
     taxonomy: i64,
@@ -415,21 +633,23 @@ struct CardInputs<'a> {
     current_observation_proven: bool,
     params: &'a OpportunityMetricParams,
     metric_exclusions: &'a [MetricExclusion],
+    context: &'a context::DomainContext,
 }
 
 async fn assemble_card(
     tx: &mut Transaction<'_, Postgres>,
     problem: Uuid,
     inputs: &CardInputs<'_>,
+    selected: voices::SelectedVoices,
 ) -> Result<(model::Card, BTreeMap<String, usize>), CardError> {
     let CardInputs {
-        domain,
         taxonomy,
         version,
         as_of,
-        current_observation_proven: _,
         params,
         metric_exclusions,
+        context: domain_context,
+        ..
     } = *inputs;
     let row = sqlx::query(
         "SELECT label,level,parent_id FROM linggan_opportunity_problem WHERE problem_ref=$1",
@@ -439,27 +659,15 @@ async fn assemble_card(
     .await?;
     let demand_groups = groups::demand(tx, problem, taxonomy, version, as_of, params).await?;
     let creator_groups = groups::creators(tx, problem, inputs).await?;
-    let (sample_voices, excluded) = voices::select(
-        tx,
-        domain,
-        problem,
-        taxonomy,
-        as_of,
-        &params.period_tz,
-        context::basis(params),
-    )
-    .await?;
+    let (sample_voices, excluded) = selected;
     let (exclusions, flags) = context::exclusions_and_flags(
-        tx,
-        domain,
-        as_of,
+        domain_context,
         version,
         params,
         metric_exclusions,
         &demand_groups,
-    )
-    .await?;
-    let limitations = context::limitations(tx, domain, as_of, params).await?;
+    );
+    let limitations = domain_context.limitations.clone();
     let card = model::Card {
         problem: model::Problem {
             id: problem,

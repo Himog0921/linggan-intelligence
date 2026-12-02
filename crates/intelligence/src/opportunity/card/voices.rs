@@ -18,17 +18,35 @@ use uuid::Uuid;
 const MAX_SAMPLE_VOICES: usize = 3;
 
 fn candidate_sql() -> String {
+    candidate_sql_for("mention.problem_ref=$8", "")
+}
+
+// One card batch reads the domain-wide candidate relations once for all of its Problems.
+// Rows keep the single-Problem order within each Problem.
+fn batch_candidate_sql() -> String {
+    candidate_sql_for(
+        "mention.problem_ref=ANY($8::uuid[])",
+        "mention.problem_ref AS card_problem_ref,",
+    )
+}
+
+fn candidate_sql_for(problem_filter: &str, problem_column: &str) -> String {
+    let order_prefix = if problem_column.is_empty() {
+        ""
+    } else {
+        "mention.problem_ref,"
+    };
     format!(
         "{}, {}, eligible AS MATERIALIZED (\
          SELECT * FROM linggan_opportunity_eligible_comments($1,$2::timestamptz,$6,$7)) \
-         SELECT q.material_ref,q.content_public_ref,q.comment_external_id,q.exclusion_reason,\
+         SELECT {problem_column}q.material_ref,q.content_public_ref,q.comment_external_id,q.exclusion_reason,\
            q.parent_comment_external_id,q.body_state,q.author_external_id,q.work_author_external_id,\
            q.observation_role,q.source_restricted,current.body_text,\
            likes.like_count,original.body_text IS NOT DISTINCT FROM current.body_text AS same_body \
          FROM qualified q JOIN eligible ON eligible.content_ref=q.content_public_ref \
            AND eligible.comment_external_id=q.comment_external_id \
          JOIN linggan_opportunity_current_comment_mention mention ON mention.content_ref=q.content_public_ref \
-           AND mention.comment_external_id=q.comment_external_id AND mention.problem_ref=$8 \
+           AND mention.comment_external_id=q.comment_external_id AND {problem_filter} \
            AND mention.taxonomy_version=$9 AND mention.excluded_reason IS DISTINCT FROM 'marketing' \
          JOIN linggan_comment_problem_membership membership ON membership.request_ref=mention.source_request_ref \
            AND membership.signal_ordinal=mention.source_signal_ordinal AND membership.created_at<=$2::timestamptz \
@@ -36,23 +54,26 @@ fn candidate_sql() -> String {
          LEFT JOIN linggan_material_comment current ON current.material_ref=q.material_ref \
          LEFT JOIN like_heads likes ON likes.content_public_ref=q.content_public_ref \
            AND likes.comment_external_id=q.comment_external_id \
-         ORDER BY likes.like_count DESC NULLS LAST,eligible.first_observed_at,\
+         ORDER BY {order_prefix}likes.like_count DESC NULLS LAST,eligible.first_observed_at,\
                   q.content_public_ref,q.comment_external_id",
         comment_study_catalog::opportunity_facts_sql(),
         comment_study_catalog::like_heads_sql()
     )
 }
 
-pub(super) async fn select(
+pub(super) type SelectedVoices = (Vec<model::Voice>, BTreeMap<String, usize>);
+
+/// Select sample voices for every Problem of one card batch from a single candidate scan.
+pub(super) async fn select_many(
     tx: &mut Transaction<'_, Postgres>,
     domain: Uuid,
-    problem: Uuid,
+    problems: &[Uuid],
     taxonomy: i64,
     as_of: &str,
     tz: &str,
     basis: &str,
-) -> Result<(Vec<model::Voice>, BTreeMap<String, usize>), CardError> {
-    let rows = sqlx::query(AssertSqlSafe(candidate_sql()))
+) -> Result<BTreeMap<Uuid, SelectedVoices>, CardError> {
+    let rows = sqlx::query(AssertSqlSafe(batch_candidate_sql()))
         .bind(domain)
         .bind(as_of)
         .bind(CLEANER_VERSION)
@@ -60,10 +81,31 @@ pub(super) async fn select(
         .bind(Option::<String>::None)
         .bind(tz)
         .bind(basis)
-        .bind(problem)
+        .bind(problems)
         .bind(taxonomy)
         .fetch_all(&mut **tx)
         .await?;
+    let mut grouped: BTreeMap<Uuid, Vec<sqlx::postgres::PgRow>> = BTreeMap::new();
+    for row in rows {
+        grouped
+            .entry(row.try_get("card_problem_ref")?)
+            .or_default()
+            .push(row);
+    }
+    let mut selected = BTreeMap::new();
+    for &problem in problems {
+        let rows = grouped.remove(&problem).unwrap_or_default();
+        selected.insert(problem, select_rows(tx, domain, as_of, rows).await?);
+    }
+    Ok(selected)
+}
+
+async fn select_rows(
+    tx: &mut Transaction<'_, Postgres>,
+    domain: Uuid,
+    as_of: &str,
+    rows: Vec<sqlx::postgres::PgRow>,
+) -> Result<SelectedVoices, CardError> {
     let mut voices = Vec::new();
     let mut excluded = BTreeMap::new();
     for row in rows {

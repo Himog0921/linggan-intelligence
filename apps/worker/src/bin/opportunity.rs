@@ -155,6 +155,14 @@ async fn run() -> Result<bool, Box<dyn std::error::Error>> {
                 rebuild_opportunity_cards(&database, domain, &digest, CardRebuildMode::Full)
                     .await?;
             print_json(&report)?;
+            if report.remaining != 0 {
+                // Batches already committed stay published; the rest is still queued.
+                eprintln!(
+                    "rebuild-cards not finished: {} problems remain queued; the AI executor \
+                     continues them, or run this command again",
+                    report.remaining
+                );
+            }
             Ok(true)
         }
         "platform-time-report" => {

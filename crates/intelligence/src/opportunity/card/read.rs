@@ -181,10 +181,31 @@ async fn begin(database: &Database) -> Result<Transaction<'_, Postgres>, Opportu
     Ok(tx)
 }
 
-async fn card_snapshot(tx: &mut Transaction<'_, Postgres>) -> Result<String, OpportunityReadError> {
-    let (as_of, _) = snapshot::capture_for(tx, CARD_READ_TABLES).await?;
-    snapshot::require_visible_restrictions(tx).await?;
-    Ok(as_of)
+// Card writers hold their row-exclusive locks only for a short write phase (D-067). A reader
+// never waits on a lock; it retries its NOWAIT capture at short intervals for this long.
+const READ_RETRY_WINDOW: Duration = Duration::from_secs(5);
+const READ_RETRY_INTERVAL: Duration = Duration::from_millis(100);
+
+/// A concurrent writer can outlast NOWAIT without making the source unavailable.
+async fn begin_read_snapshot<'a>(
+    database: &'a Database,
+    tables: &[&str],
+) -> Result<(Transaction<'a, Postgres>, String), OpportunityReadError> {
+    let deadline = tokio::time::Instant::now() + READ_RETRY_WINDOW;
+    loop {
+        let mut tx = begin(database).await?;
+        match snapshot::capture_for(&mut tx, tables).await {
+            Ok((captured, _)) => return Ok((tx, captured)),
+            Err(CardError::SourcesBusy) => {
+                tx.rollback().await?;
+                if tokio::time::Instant::now() + READ_RETRY_INTERVAL > deadline {
+                    return Err(CardError::SourcesBusy.into());
+                }
+                tokio::time::sleep(READ_RETRY_INTERVAL).await;
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
 }
 
 fn accepted_as_of(
@@ -421,8 +442,8 @@ async fn read_card_scoped(
     requested: Uuid,
     domain: Option<Uuid>,
 ) -> Result<Value, OpportunityReadError> {
-    let mut tx = begin(database).await?;
-    card_snapshot(&mut tx).await?;
+    let (mut tx, _) = begin_read_snapshot(database, CARD_READ_TABLES).await?;
+    snapshot::require_visible_restrictions(&mut tx).await?;
     let problem = resolve(&mut tx, requested).await?;
     let mut stored = load_card(&mut tx, problem).await?;
     if domain.is_some_and(|domain| domain != stored.domain) {
@@ -689,13 +710,12 @@ pub async fn read_opportunities(
     }
     let scope = scope(scope_value)?;
     let prior = previous("opportunity-list", query.cursor.as_deref(), &scope)?;
-    let mut tx = begin(database).await?;
     let mut tables = LIST_READ_TABLES.to_vec();
     if query.include_weekly_comparison {
         tables.push("linggan_opportunity_metric_definition");
         tables.sort_unstable();
     }
-    let (captured, _) = snapshot::capture_for(&mut tx, &tables).await?;
+    let (mut tx, captured) = begin_read_snapshot(database, &tables).await?;
     snapshot::require_visible_restrictions(&mut tx).await?;
     let as_of = accepted_as_of(prior.as_ref(), captured)?;
     let domain_exists: bool =
@@ -873,28 +893,6 @@ pub async fn read_evidence_in_domain(
     read_evidence_scoped(database, requested, query, Some(domain)).await
 }
 
-/// A concurrent writer can outlast NOWAIT without making the source unavailable.
-async fn begin_evidence_snapshot<'a>(
-    database: &'a Database,
-    tables: &[&str],
-) -> Result<(Transaction<'a, Postgres>, String), OpportunityReadError> {
-    let mut delays = [50, 150, 350].into_iter();
-    loop {
-        let mut tx = begin(database).await?;
-        match snapshot::capture_for(&mut tx, tables).await {
-            Ok((captured, _)) => return Ok((tx, captured)),
-            Err(CardError::SourcesBusy) => {
-                tx.rollback().await?;
-                let Some(ms) = delays.next() else {
-                    return Err(CardError::SourcesBusy.into());
-                };
-                tokio::time::sleep(Duration::from_millis(ms)).await;
-            }
-            Err(error) => return Err(error.into()),
-        }
-    }
-}
-
 async fn read_evidence_scoped(
     database: &Database,
     requested: Uuid,
@@ -920,7 +918,7 @@ async fn read_evidence_scoped(
     } else {
         &evidence_tables
     };
-    let (mut tx, captured) = begin_evidence_snapshot(database, tables).await?;
+    let (mut tx, captured) = begin_read_snapshot(database, tables).await?;
     snapshot::require_visible_restrictions(&mut tx).await?;
     let as_of = accepted_as_of(prior.as_ref(), captured)?;
     let problem = resolve(&mut tx, requested).await?;
