@@ -5,6 +5,7 @@ use std::collections::HashSet;
 use uuid::Uuid;
 
 mod resolution;
+pub(crate) use resolution::candidate_versions;
 mod schema;
 mod transport;
 mod validation;

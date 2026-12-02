@@ -107,7 +107,7 @@ pub const RELATIONS: [&str; 6] = [
     "uncertain",
 ];
 
-fn candidate_versions(topics: &Value) -> Result<HashMap<Uuid, Uuid>, &'static str> {
+pub(crate) fn candidate_versions(topics: &Value) -> Result<HashMap<Uuid, Uuid>, &'static str> {
     let values = topics.as_array().ok_or("resolution_candidates_not_array")?;
     let mut candidates = HashMap::new();
     for candidate in values {
