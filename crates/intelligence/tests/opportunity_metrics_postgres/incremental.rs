@@ -1,8 +1,9 @@
 //! Bounded incremental card projection: draining, ordering, atomicity and full-rebuild equivalence.
 use super::{full_schema_fixture, opportunity_dataset, opportunity_scale_dataset};
 use linggan_intelligence::opportunity::{
-    CARD_BATCH_PROBLEMS, CardRebuildMode, CommenterDigest, RebuildMode, check_invariants,
-    project_comment_mentions_for_domain, queue_metric_changes, rebuild_due_card_batch,
+    CARD_BATCH_PROBLEMS, CardError, CardRebuildMode, CommenterDigest, OpportunityListQuery,
+    OpportunityReadError, RebuildMode, check_invariants, project_comment_mentions_for_domain,
+    queue_metric_changes, read_card, read_opportunities, rebuild_due_card_batch,
     rebuild_opportunity_cards, rebuild_problem_metrics, sync_comment_mentions,
     sync_comment_mentions_for_domain,
 };
@@ -10,8 +11,87 @@ use linggan_storage_postgres::{Database, testing::isolated_proof_schema};
 use opportunity_scale_dataset::Scale;
 use serde_json::Value;
 use std::collections::BTreeMap;
-use std::time::Instant;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+use std::time::{Duration, Instant};
 use uuid::Uuid;
+
+/// Outcomes of the real card readers (NOWAIT snapshot capture with retry) during a drain.
+#[derive(Debug, Default)]
+struct ReaderStats {
+    busy: usize,
+    other_errors: Vec<String>,
+    latencies: Vec<Duration>,
+}
+
+impl ReaderStats {
+    fn record<T>(&mut self, started: Instant, result: Result<T, OpportunityReadError>) {
+        self.latencies.push(started.elapsed());
+        match result {
+            Ok(_) | Err(OpportunityReadError::NotFound) => {}
+            Err(OpportunityReadError::Snapshot(CardError::SourcesBusy)) => self.busy += 1,
+            Err(error) => self.other_errors.push(error.to_string()),
+        }
+    }
+
+    fn summary(&mut self) -> String {
+        self.latencies.sort_unstable();
+        let at = |q: f64| {
+            self.latencies
+                .get(((self.latencies.len().saturating_sub(1)) as f64 * q) as usize)
+                .copied()
+                .unwrap_or_default()
+        };
+        let reads = self.latencies.len();
+        format!(
+            "reads={reads} busy={} served={:.1}% errors={} p50={:?} p95={:?} max={:?}",
+            self.busy,
+            if reads == 0 {
+                0.0
+            } else {
+                100.0 * (reads - self.busy) as f64 / reads as f64
+            },
+            self.other_errors.len(),
+            at(0.5),
+            at(0.95),
+            at(1.0)
+        )
+    }
+}
+
+/// Read the list and one card in a loop, as the opportunity page does, until stopped.
+fn start_readers(
+    db: &Database,
+    domain: Uuid,
+) -> (Arc<AtomicBool>, tokio::task::JoinHandle<ReaderStats>) {
+    let stop = Arc::new(AtomicBool::new(false));
+    let running = stop.clone();
+    let db = db.clone();
+    let task = tokio::spawn(async move {
+        let mut stats = ReaderStats::default();
+        while !running.load(Ordering::Acquire) {
+            let started = Instant::now();
+            let list = read_opportunities(&db, domain, &OpportunityListQuery::default()).await;
+            stats.record(started, list);
+            let problem: Option<Uuid> = sqlx::query_scalar(
+                "SELECT problem_ref FROM linggan_opportunity_opportunity_card ORDER BY problem_ref LIMIT 1",
+            )
+            .fetch_optional(db.pool())
+            .await
+            .unwrap();
+            if let Some(problem) = problem {
+                let started = Instant::now();
+                let card = read_card(&db, problem).await;
+                stats.record(started, card);
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        stats
+    });
+    (stop, task)
+}
 
 async fn scale_database(scale: Scale) -> (Database, Uuid, CommenterDigest) {
     let url = std::env::var("OPPORTUNITY_PROOF_DATABASE_URL").expect("disposable proof URL");
@@ -67,6 +147,7 @@ async fn make_queue_due(db: &Database) {
 
 /// Drain the due queue the way the executor does and print each batch.
 async fn profile_drain(db: &Database, domain: Uuid, digest: &CommenterDigest, label: &str) {
+    let (stop, readers) = start_readers(db, domain);
     let started = Instant::now();
     let mut batches = 0;
     let mut slowest = std::time::Duration::ZERO;
@@ -80,15 +161,21 @@ async fn profile_drain(db: &Database, domain: Uuid, digest: &CommenterDigest, la
         batches += 1;
         println!(
             "PROFILE {label} batch={batches} built={} remaining={} {elapsed:?}",
-            batch.report.cards_built, batch.remaining
+            batch.cards_built, batch.remaining
         );
-        if batch.remaining == 0 || batch.report.cards_built == 0 {
+        if batch.remaining == 0 || batch.cards_built == 0 {
             break;
         }
     }
     println!(
         "PROFILE {label} total batches={batches} slowest={slowest:?} {:?}",
         started.elapsed()
+    );
+    stop.store(true, Ordering::Release);
+    let mut stats = readers.await.unwrap();
+    println!(
+        "PROFILE {label} readers back-to-back batches {}",
+        stats.summary()
     );
 }
 
@@ -278,8 +365,8 @@ async fn queue_drains_across_bounded_rounds() {
             .await
             .unwrap();
         rounds += 1;
-        assert!(batch.report.cards_built <= 5, "a round is bounded");
-        assert!(batch.report.cards_built > 0, "every round makes progress");
+        assert!(batch.cards_built <= 5, "a round is bounded");
+        assert!(batch.cards_built > 0, "every round makes progress");
         assert!(batch.remaining < previous, "the queue shrinks every round");
         assert_cards_whole(&db).await;
         previous = batch.remaining;
@@ -304,7 +391,7 @@ async fn queue_drains_across_bounded_rounds() {
     let empty = rebuild_due_card_batch(&db, domain, &digest, 5)
         .await
         .unwrap();
-    assert_eq!((empty.report.cards_built, empty.remaining), (0, 0));
+    assert_eq!((empty.cards_built, empty.remaining), (0, 0));
 }
 
 #[tokio::test]
@@ -369,7 +456,7 @@ async fn change_arriving_mid_batch_is_kept_for_the_next_batch() {
     barrier.rollback().await.unwrap();
     let report = batch.await.unwrap().unwrap();
     writer.await.unwrap().unwrap();
-    assert_eq!(report.report.cards_built, 2);
+    assert_eq!(report.cards_built, 2);
     let markers: Vec<Uuid> =
         sqlx::query_scalar("SELECT problem_ref FROM linggan_opportunity_card_change")
             .fetch_all(db.pool())
@@ -385,7 +472,7 @@ async fn change_arriving_mid_batch_is_kept_for_the_next_batch() {
     let next = rebuild_due_card_batch(&db, domain, &digest, 5)
         .await
         .unwrap();
-    assert_eq!((next.report.cards_built, next.remaining), (1, 0));
+    assert_eq!((next.cards_built, next.remaining), (1, 0));
 }
 
 #[tokio::test]
@@ -430,7 +517,7 @@ async fn readers_see_only_whole_cards_while_a_batch_is_in_flight() {
     assert_cards_whole(&db).await;
     barrier.rollback().await.unwrap();
     let report = batch.await.unwrap().unwrap();
-    assert_eq!(report.report.cards_built, 5);
+    assert_eq!(report.cards_built, 5);
     let after = payloads(&db).await;
     let changed = before
         .iter()
@@ -522,4 +609,94 @@ async fn wait_for_lock<T>(db: &Database, pattern: &str, task: &tokio::task::Join
     })
     .await
     .unwrap_or_else(|_| panic!("no lock wait on {pattern}"))
+}
+
+#[tokio::test]
+#[ignore = "requires the disposable opportunity PostgreSQL proof"]
+async fn readers_get_through_a_multi_batch_drain() {
+    let (db, domain, digest) = scale_database(Scale::SMALL).await;
+    rebuild_opportunity_cards(&db, domain, &digest, CardRebuildMode::Full)
+        .await
+        .unwrap();
+    // Stretch every batch's write phase to more than a second, longer than the readers'
+    // former retry window, so overlapping reads are certain.
+    sqlx::raw_sql(
+        "CREATE FUNCTION synthetic_slow_card_write() RETURNS trigger LANGUAGE plpgsql AS $$ \
+         BEGIN PERFORM pg_sleep(0.25); RETURN NEW; END $$; \
+         CREATE TRIGGER synthetic_slow_card_write AFTER UPDATE OF payload \
+         ON linggan_opportunity_opportunity_card FOR EACH ROW EXECUTE FUNCTION synthetic_slow_card_write();",
+    )
+    .execute(db.pool())
+    .await
+    .unwrap();
+    add_domain_comment(&db, "scale-extra-readers").await;
+    queue_everything_due(&db).await;
+    let (stop, readers) = start_readers(&db, domain);
+    let mut batches = 0;
+    loop {
+        // Back to back, without the executor's pause: the readers' worst case.
+        let batch = rebuild_due_card_batch(&db, domain, &digest, 5)
+            .await
+            .unwrap();
+        batches += 1;
+        if batch.remaining == 0 {
+            break;
+        }
+    }
+    stop.store(true, Ordering::Release);
+    let mut stats = readers.await.unwrap();
+    let summary = stats.summary();
+    println!("readers during {batches} batches: {summary}");
+    assert!(batches >= 4, "the drain must span several batches");
+    assert!(stats.latencies.len() >= 10, "{summary}");
+    assert_eq!(stats.busy, 0, "every read must get through: {summary}");
+    assert!(stats.other_errors.is_empty(), "{:?}", stats.other_errors);
+    assert!(
+        stats.latencies.last().copied().unwrap_or_default() < Duration::from_secs(4),
+        "a read waits at most one write phase: {summary}"
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires the disposable opportunity PostgreSQL proof"]
+async fn an_unfinished_full_rebuild_reports_what_remains() {
+    let (db, domain, digest) = scale_database(Scale::SMALL).await;
+    // A source change during the first batch keeps one more Problem queued than the
+    // call's bound covers; the report must say so instead of claiming completion.
+    let report = rebuild_opportunity_cards(&db, domain, &digest, CardRebuildMode::Full)
+        .await
+        .unwrap();
+    assert_eq!(report.remaining, 0);
+    let problems = count(&db, "SELECT count(*) FROM linggan_opportunity_problem").await;
+    assert_eq!(
+        i64::try_from(report.cards_built).unwrap(),
+        problems,
+        "a finished full rebuild covers every Problem"
+    );
+    sqlx::raw_sql(
+        "CREATE FUNCTION synthetic_requeue_during_batch() RETURNS trigger LANGUAGE plpgsql AS $$ \
+         BEGIN \
+           INSERT INTO linggan_opportunity_card_change(problem_ref) \
+           SELECT problem_ref FROM linggan_opportunity_problem p WHERE p.problem_ref<>NEW.problem_ref \
+             AND NOT EXISTS(SELECT 1 FROM linggan_opportunity_card_change c WHERE c.problem_ref=p.problem_ref) \
+           ORDER BY problem_ref LIMIT 1 ON CONFLICT DO NOTHING; \
+           RETURN NEW; END $$; \
+         CREATE TRIGGER synthetic_requeue_during_batch AFTER UPDATE OF payload \
+         ON linggan_opportunity_opportunity_card FOR EACH ROW EXECUTE FUNCTION synthetic_requeue_during_batch();",
+    )
+    .execute(db.pool())
+    .await
+    .unwrap();
+    let report = rebuild_opportunity_cards(&db, domain, &digest, CardRebuildMode::Full)
+        .await
+        .unwrap();
+    assert!(
+        report.remaining > 0,
+        "the bounded call stops with work left and reports it: {report:?}"
+    );
+    assert_eq!(
+        usize::try_from(count(&db, "SELECT count(*) FROM linggan_opportunity_card_change").await)
+            .unwrap(),
+        report.remaining
+    );
 }

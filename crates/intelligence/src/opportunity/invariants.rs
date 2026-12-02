@@ -180,7 +180,7 @@ const DEFINITIONS: &[Definition] = &[
 
 pub async fn check_invariants(database: &Database) -> Result<InvariantReport, sqlx::Error> {
     let mut connection = database.pool().acquire().await?;
-    check_on_connection(&mut connection, None).await
+    check_on_connection(&mut connection, None, None).await
 }
 
 /// `only` limits the per-Problem checks to the Problems a bounded batch is about to publish.
@@ -191,7 +191,24 @@ pub(super) async fn check_invariants_in(
     domain: Uuid,
     only: Option<&[Uuid]>,
 ) -> Result<InvariantReport, sqlx::Error> {
-    check_on_connection(tx, Some((as_of, domain, only))).await
+    check_on_connection(tx, Some((as_of, domain, only)), None).await
+}
+
+/// Checks a card batch can run before its first write: they read only relations the batch
+/// does not write afterwards (mentions are projected earlier in the same transaction).
+pub(super) const BEFORE_CARD_WRITES: &[&str] = &["I4", "I5", "I6", "I6b", "I8", "I11"];
+/// Checks over the metric rows and cards a batch writes.
+pub(super) const AFTER_CARD_WRITES: &[&str] = &["I1", "I2", "I3", "I7", "I9", "I10"];
+
+/// Run only the listed checks; a card batch splits the registry around its write phase.
+pub(super) async fn check_invariant_ids_in(
+    tx: &mut Transaction<'_, Postgres>,
+    as_of: &str,
+    domain: Uuid,
+    only: Option<&[Uuid]>,
+    ids: &[&str],
+) -> Result<InvariantReport, sqlx::Error> {
+    check_on_connection(tx, Some((as_of, domain, only)), Some(ids)).await
 }
 
 fn as_of_sql(id: &str) -> Option<&'static str> {
@@ -230,9 +247,13 @@ fn as_of_sql(id: &str) -> Option<&'static str> {
 async fn check_on_connection(
     connection: &mut PgConnection,
     as_of: Option<(&str, Uuid, Option<&[Uuid]>)>,
+    ids: Option<&[&str]>,
 ) -> Result<InvariantReport, sqlx::Error> {
     let mut checks = Vec::with_capacity(DEFINITIONS.len());
     for definition in DEFINITIONS {
+        if ids.is_some_and(|ids| !ids.contains(&definition.id)) {
+            continue;
+        }
         let mut missing_tables = Vec::new();
         for table in definition.requires {
             let present: bool = sqlx::query_scalar("SELECT to_regclass($1) IS NOT NULL")
@@ -293,6 +314,15 @@ mod tests {
             ]
         );
         assert_eq!(ids.len(), ids.iter().collect::<HashSet<_>>().len());
+        let mut split: Vec<&str> = BEFORE_CARD_WRITES
+            .iter()
+            .chain(AFTER_CARD_WRITES)
+            .copied()
+            .collect();
+        split.sort_unstable();
+        let mut all = ids.clone();
+        all.sort_unstable();
+        assert_eq!(split, all, "a card batch runs every check exactly once");
         for definition in DEFINITIONS {
             assert!(!definition.name.is_empty());
             assert!(!definition.requires.is_empty());

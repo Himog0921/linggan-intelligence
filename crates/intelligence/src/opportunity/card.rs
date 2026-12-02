@@ -77,6 +77,9 @@ pub struct CardRebuildReport {
     /// Counts observation rows in this domain snapshot, not distinct comments or creators.
     /// None means the rebuild had no due cards and did not evaluate these diagnostics.
     pub unparseable_observations: Option<UnparseableObservations>,
+    /// Problems of this domain still queued for the same selection after the last commit.
+    /// Nonzero means the rebuild is not finished; the executor continues them.
+    pub remaining: usize,
 }
 
 #[derive(Debug, Serialize)]
@@ -92,16 +95,6 @@ pub struct UnparseableObservations {
 /// Upper bound on the Problems one card transaction rebuilds. Every batch still reads the
 /// domain-wide inputs once from its own snapshot; only per-Problem work is bounded by this.
 pub const CARD_BATCH_PROBLEMS: usize = 25;
-
-/// One committed card transaction and the queue it left behind.
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CardBatchReport {
-    #[serde(flatten)]
-    pub report: CardRebuildReport,
-    /// Queued Problems of this domain still selectable by the same mode after the commit.
-    pub remaining: usize,
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Selection {
@@ -132,7 +125,7 @@ pub async fn rebuild_opportunity_cards(
     // Bound one call by the queue it observed, so changes arriving meanwhile wait for the next.
     let mut batches_left = first.remaining.div_ceil(CARD_BATCH_PROBLEMS);
     let mut remaining = first.remaining;
-    let mut total = first.report;
+    let mut total = first;
     if let Selection::Forced { .. } = selection {
         selection = Selection::Forced { enqueue_all: false };
     }
@@ -140,8 +133,8 @@ pub async fn rebuild_opportunity_cards(
         batches_left -= 1;
         let batch = rebuild_batch(database, domain, digest, selection, CARD_BATCH_PROBLEMS).await?;
         remaining = batch.remaining;
-        let built = batch.report.cards_built;
-        total.absorb(batch.report);
+        let built = batch.cards_built;
+        total.absorb(batch);
         if built == 0 {
             break;
         }
@@ -156,7 +149,7 @@ pub async fn rebuild_due_card_batch(
     domain: Uuid,
     digest: &CommenterDigest,
     limit: usize,
-) -> Result<CardBatchReport, CardError> {
+) -> Result<CardRebuildReport, CardError> {
     rebuild_batch(database, domain, digest, Selection::Due, limit).await
 }
 
@@ -164,6 +157,7 @@ impl CardRebuildReport {
     fn absorb(&mut self, later: CardRebuildReport) {
         self.cards_built += later.cards_built;
         self.changes_deferred = later.changes_deferred;
+        self.remaining = later.remaining;
         self.voices_excluded += later.voices_excluded;
         for (flag, count) in later.flag_counts {
             *self.flag_counts.entry(flag).or_default() += count;
@@ -209,7 +203,7 @@ async fn rebuild_batch(
     digest: &CommenterDigest,
     selection: Selection,
     limit: usize,
-) -> Result<CardBatchReport, CardError> {
+) -> Result<CardRebuildReport, CardError> {
     let (mut tx, as_of, current_observation_proven) = begin_batch_snapshot(database).await?;
     snapshot::require_visible_restrictions(&mut tx).await?;
     let (version, params) = current_definition(&mut tx, &as_of).await?;
@@ -234,6 +228,7 @@ async fn rebuild_batch(
         flag_counts: BTreeMap::new(),
         voice_exclusion_reasons: BTreeMap::new(),
         unparseable_observations: None,
+        remaining: 0,
     };
     if pending.is_empty() {
         if selection == (Selection::Forced { enqueue_all: true }) {
@@ -241,70 +236,125 @@ async fn rebuild_batch(
         }
         snapshot::verify(&mut tx).await?;
         tx.commit().await?;
-        return Ok(CardBatchReport {
-            report,
-            remaining: 0,
-        });
+        return Ok(report);
     }
-    let metric_report = super::problem_metrics::rebuild_problem_metrics_in(
-        &mut tx,
+    let batch = Batch {
         domain,
-        &as_of,
         digest,
-        RebuildMode::Incremental,
-        Some(&pending),
+        as_of: &as_of,
+        pending: &pending,
+        version,
+        params,
+        current_observation_proven,
+    };
+    build_pending_cards(&mut tx, &batch, &mut report).await?;
+    report.remaining = remaining_changes(&mut tx, domain, &as_of, selection, params).await?;
+    snapshot::verify(&mut tx).await?;
+    tx.commit().await?;
+    Ok(report)
+}
+
+struct Batch<'a> {
+    domain: Uuid,
+    digest: &'a CommenterDigest,
+    as_of: &'a str,
+    pending: &'a [Uuid],
+    version: i32,
+    params: &'a OpportunityMetricParams,
+    current_observation_proven: bool,
+}
+
+async fn check_invariant_ids(
+    tx: &mut Transaction<'_, Postgres>,
+    batch: &Batch<'_>,
+    ids: &[&str],
+) -> Result<(), CardError> {
+    let report = super::invariants::check_invariant_ids_in(
+        tx,
+        batch.as_of,
+        batch.domain,
+        Some(batch.pending),
+        ids,
     )
     .await?;
+    if !report.failed() {
+        return Ok(());
+    }
+    Err(MetricCalculationError::InvariantViolations {
+        checks: report
+            .checks
+            .iter()
+            .filter(|check| check.available && check.violations > 0)
+            .map(|check| check.id)
+            .collect(),
+    }
+    .into())
+}
+
+/// Read phase first: every domain-wide read happens before the first write. Readers sign the
+/// card, change-queue, mention and metric tables with NOWAIT, so the row-exclusive locks this
+/// batch takes are held only for the short write phase at the end.
+async fn build_pending_cards(
+    tx: &mut Transaction<'_, Postgres>,
+    batch: &Batch<'_>,
+    report: &mut CardRebuildReport,
+) -> Result<(), CardError> {
+    let Batch {
+        domain,
+        digest,
+        as_of,
+        pending,
+        version,
+        params,
+        current_observation_proven,
+    } = *batch;
+    let metrics = super::problem_metrics::prepare_problem_metrics(
+        tx,
+        domain,
+        as_of,
+        digest,
+        RebuildMode::Incremental,
+        Some(pending),
+    )
+    .await?;
+    check_invariant_ids(tx, batch, super::invariants::BEFORE_CARD_WRITES).await?;
     report.unparseable_observations =
-        Some(unparseable_observations(&mut tx, domain, &as_of, version).await?);
+        Some(unparseable_observations(tx, domain, as_of, version).await?);
     let taxonomy: i64 =
         sqlx::query_scalar("SELECT linggan_opportunity_taxonomy_version_at($1,$2::timestamptz)")
             .bind(domain)
-            .bind(&as_of)
-            .fetch_one(&mut *tx)
+            .bind(as_of)
+            .fetch_one(&mut **tx)
             .await?;
-    let domain_context = context::DomainContext::load(&mut tx, domain, &as_of, params).await?;
+    let domain_context = context::DomainContext::load(tx, domain, as_of, params).await?;
     let mut voices = voices::select_many(
-        &mut tx,
+        tx,
         domain,
-        &pending,
+        pending,
         taxonomy,
-        &as_of,
+        as_of,
         &params.period_tz,
         context::basis(params),
     )
     .await?;
+    let metric_exclusions = metrics.exclusions().to_vec();
+    // Write phase.
+    metrics.write(tx).await?;
     let inputs = CardInputs {
         domain,
         taxonomy,
         version,
-        as_of: &as_of,
+        as_of,
         current_observation_proven,
         params,
-        metric_exclusions: &metric_report.exclusions,
+        metric_exclusions: &metric_exclusions,
         context: &domain_context,
     };
-    for &problem in &pending {
+    for &problem in pending {
         let selected = voices.remove(&problem).unwrap_or_default();
-        store_pending_card(&mut tx, problem, &inputs, selected, &mut report).await?;
+        store_pending_card(tx, problem, &inputs, selected, report).await?;
     }
-    let invariants =
-        super::invariants::check_invariants_in(&mut tx, &as_of, domain, Some(&pending)).await?;
-    if invariants.failed() {
-        return Err(MetricCalculationError::InvariantViolations {
-            checks: invariants
-                .checks
-                .iter()
-                .filter(|check| check.available && check.violations > 0)
-                .map(|check| check.id)
-                .collect(),
-        }
-        .into());
-    }
-    let remaining = remaining_changes(&mut tx, domain, &as_of, selection, params).await?;
-    snapshot::verify(&mut tx).await?;
-    tx.commit().await?;
-    Ok(CardBatchReport { report, remaining })
+    check_invariant_ids(tx, batch, super::invariants::AFTER_CARD_WRITES).await
 }
 
 async fn store_pending_card(
@@ -467,19 +517,31 @@ async fn enqueue_period_index_repairs_in(
     domain: Option<Uuid>,
     as_of: Option<&str>,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query(
-        "INSERT INTO linggan_opportunity_card_change(problem_ref) \
-         SELECT c.problem_ref FROM linggan_opportunity_opportunity_card c \
+    // Look first: an INSERT takes a row-exclusive lock on the queue even when it adds nothing.
+    let missing: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT c.problem_ref FROM linggan_opportunity_opportunity_card c \
          JOIN linggan_opportunity_problem p USING(problem_ref) \
          LEFT JOIN linggan_opportunity_card_period_index i ON i.problem_ref=c.problem_ref \
            AND i.card_fingerprint=c.input_fingerprint AND i.taxonomy_version=c.taxonomy_version \
            AND i.metric_def_version=c.metric_def_version \
+         LEFT JOIN linggan_opportunity_card_change queued ON queued.problem_ref=c.problem_ref \
          WHERE ($1::uuid IS NULL OR p.domain_ref=$1) \
            AND p.created_at<=COALESCE($2::timestamptz,scope_001_now()) AND i.problem_ref IS NULL \
-         ON CONFLICT(problem_ref) DO NOTHING",
+           AND queued.problem_ref IS NULL ORDER BY c.problem_ref",
     )
     .bind(domain)
     .bind(as_of)
+    .fetch_all(&mut *connection)
+    .await?;
+    if missing.is_empty() {
+        return Ok(());
+    }
+    sqlx::query(
+        "INSERT INTO linggan_opportunity_card_change(problem_ref) \
+         SELECT problem_ref FROM unnest($1::uuid[]) AS missing(problem_ref) ORDER BY problem_ref \
+         ON CONFLICT(problem_ref) DO NOTHING",
+    )
+    .bind(&missing)
     .execute(connection)
     .await?;
     Ok(())

@@ -1,7 +1,7 @@
-//! Detect which Problems' stored metrics no longer match the current inputs, without writing
-//! them. Time alone can change a metric (period rollover, the creator window), so the executor
-//! runs this cheap read pass periodically and queues only the affected cards; the bounded card
-//! batches then recompute and publish those Problems.
+//! Detect which Problems' stored metrics no longer match the current inputs. It writes only
+//! change marks, never metric rows. Time alone can change a metric (period rollover, the
+//! creator window), so the executor runs this check periodically and queues only the affected
+//! cards; the bounded card batches then recompute and publish those Problems.
 use super::{
     MetricCalculationError, calculate, creator_density, definitions, inputs, periods, problem_scope,
 };

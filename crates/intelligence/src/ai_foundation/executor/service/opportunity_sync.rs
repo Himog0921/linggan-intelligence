@@ -1,7 +1,8 @@
 //! Feature-gated incremental consumption of already-published 0177 memberships.
 //! A failed projection is retried by the existing automation tick and cannot roll back publication.
-//! Each round queues changed Problems with a read-only metric check, then rebuilds due cards in
-//! bounded, separately committed batches until the queue is empty or the round budget is spent.
+//! Each round queues the Problems whose metric inputs changed (a check that writes only change
+//! marks), then rebuilds due cards in bounded, separately committed batches until the queue is
+//! empty or the round budget is spent.
 
 use crate::opportunity::{
     CARD_BATCH_PROBLEMS, CommenterDigest, MentionSyncReport, current_as_of,
@@ -24,6 +25,9 @@ use failure_log::FailureLog;
 
 /// A round stops starting new card batches after this budget; the next tick continues.
 const CARD_ROUND_BUDGET: Duration = Duration::from_secs(120);
+/// Pause between batches, so card readers retrying a NOWAIT capture always see a gap with no
+/// card writer even when a batch's write phase is long.
+const CARD_BATCH_PAUSE: Duration = Duration::from_secs(1);
 /// The reconciliation report scans every mention twice; projection alone runs every refresh.
 const MENTION_DIAGNOSTICS_INTERVAL: Duration = Duration::from_secs(60 * 60);
 
@@ -231,7 +235,7 @@ impl OpportunitySync {
             let batch = rebuild_due_card_batch(database, domain, digest, CARD_BATCH_PROBLEMS)
                 .await
                 .map_err(|error| error.to_string())?;
-            let built = batch.report.cards_built;
+            let built = batch.cards_built;
             let remaining = batch.remaining;
             eprintln!(
                 "opportunity card refresh: domain={domain} {}",
@@ -244,6 +248,7 @@ impl OpportunitySync {
                 // The remaining markers stay due, so the next tick selects this domain again.
                 return Ok(());
             }
+            tokio::time::sleep(CARD_BATCH_PAUSE).await;
         }
     }
 
@@ -332,7 +337,7 @@ impl OpportunitySync {
                 continue;
             }
             let as_of = current_as_of(database).await.map_err(|e| e.to_string())?;
-            // Read-only: changed Problems are queued and recomputed by the bounded card batches.
+            // Writes only change marks: changed Problems are recomputed by the card batches.
             match queue_metric_changes(database, domain, &as_of, digest).await {
                 Ok(report) => {
                     let summary = serde_json::to_string(&report).map_err(|e| e.to_string())?;
