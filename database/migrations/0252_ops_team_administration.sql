@@ -8,6 +8,17 @@ ALTER TABLE linggan_ops_password_reset
     ADD COLUMN issued_by_member_ref uuid REFERENCES linggan_ops_member(member_ref);
 
 -- At most one usable reset link per member.  Issuing a new one supersedes the old one.
+-- No product path wrote resets before this migration; still, keep only the newest pending row
+-- per member so the index can be created on any existing database.
+UPDATE linggan_ops_password_reset reset
+   SET revoked_at = scope_001_now(), revoked_reason = 'superseded'
+ WHERE reset.consumed_at IS NULL AND reset.revoked_at IS NULL
+   AND EXISTS (
+       SELECT 1 FROM linggan_ops_password_reset newer
+        WHERE newer.member_ref = reset.member_ref
+          AND newer.consumed_at IS NULL AND newer.revoked_at IS NULL
+          AND (newer.issued_at, newer.reset_ref) > (reset.issued_at, reset.reset_ref));
+
 CREATE UNIQUE INDEX linggan_ops_password_reset_one_pending_per_member_idx
     ON linggan_ops_password_reset (member_ref)
     WHERE consumed_at IS NULL AND revoked_at IS NULL;
