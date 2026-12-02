@@ -225,6 +225,33 @@ fn historical_two_discussions_are_reassigned_as_all_five_frozen_l1_points() {
 }
 
 #[test]
+fn only_an_exact_transposed_frozen_pair_recovers_the_original_assignment() {
+    let mut req = request();
+    req["reply"] = decisions(&req);
+    let expected = replay_author(&req, true).unwrap();
+    let original = req["reply"]["decisions"][1]["matches"][0].clone();
+    let m = &mut req["reply"]["decisions"][1]["matches"][0];
+    m["topicRef"] = original["definitionRef"].clone();
+    m["definitionRef"] = original["topicRef"].clone();
+    assert_eq!(replay_author(&req, true).unwrap(), expected);
+
+    req["reply"]["decisions"][1]["matches"][0]["definitionRef"] =
+        req["definitions"][1]["topicRef"].clone();
+    let rejected = replay_author(&req, true).unwrap();
+    assert_eq!(
+        rejected["rejectedUnits"][0]["reason"],
+        "resolution_match_not_candidate"
+    );
+    assert_eq!(
+        rejected["resolution"]["decisions"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+}
+
+#[test]
 fn malformed_nested_match_is_rejected_only_for_its_own_l1_unit() {
     let mut req = request();
     let mut reply = decisions(&req);
