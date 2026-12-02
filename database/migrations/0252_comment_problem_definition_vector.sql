@@ -43,12 +43,15 @@ CREATE TRIGGER linggan_comment_embedding_call_immutable
  BEFORE UPDATE OR DELETE ON linggan_comment_embedding_call
  FOR EACH ROW EXECUTE FUNCTION linggan_plugin_runtime_forbid_mutation();
 
--- Whether each admitted request's runtime call succeeded. Consecutive failures since the last
--- success back the runtime off (15 minutes, doubling, at most 4 hours) so a broken local
--- runtime is not retried, charged and resubmitted on every scan.
+-- How each admitted request's runtime call ended. A charge without an outcome means the call
+-- was interrupted (for example the process stopped) after being charged; it stays charged and
+-- counts neither as success nor as failure. Consecutive runtime failures since the last success
+-- back the runtime off (15 minutes, doubling, at most 4 hours) so a broken local runtime is not
+-- retried, charged and resubmitted on every scan. A rejection is the runtime answering that one
+-- input cannot be encoded; it does not back the runtime off.
 CREATE TABLE linggan_comment_embedding_outcome (
  call_ref uuid PRIMARY KEY REFERENCES linggan_comment_embedding_call,
- ok boolean NOT NULL,
+ result text NOT NULL CHECK(result IN ('ok','runtime_failure','rejected')),
  finished_at timestamptz NOT NULL DEFAULT scope_001_now()
 );
 CREATE INDEX linggan_comment_embedding_outcome_recent ON linggan_comment_embedding_outcome(finished_at DESC);
@@ -56,15 +59,29 @@ CREATE TRIGGER linggan_comment_embedding_outcome_immutable
  BEFORE UPDATE OR DELETE ON linggan_comment_embedding_outcome
  FOR EACH ROW EXECUTE FUNCTION linggan_plugin_runtime_forbid_mutation();
 CREATE FUNCTION linggan_comment_embedding_backoff_until() RETURNS timestamptz LANGUAGE sql STABLE AS $$
- WITH last_ok AS (SELECT max(finished_at) AS at FROM linggan_comment_embedding_outcome WHERE ok),
+ WITH last_ok AS (SELECT max(finished_at) AS at FROM linggan_comment_embedding_outcome WHERE result='ok'),
  streak AS (
   SELECT count(*) AS failures,max(o.finished_at) AS last_failure
   FROM linggan_comment_embedding_outcome o,last_ok
-  WHERE NOT o.ok AND (last_ok.at IS NULL OR o.finished_at>last_ok.at))
+  WHERE o.result='runtime_failure' AND (last_ok.at IS NULL OR o.finished_at>last_ok.at))
  SELECT CASE WHEN failures=0 THEN NULL
   ELSE last_failure+interval '15 minutes'*power(2,least(failures,5)-1) END
  FROM streak
 $$;
+
+-- A definition the runtime refused to encode on its own (after its batch was split). It is
+-- not retried for that model revision and no longer counts as missing; it simply takes no part
+-- in vector pairing or recall. The definition text is not copied, only its hash.
+CREATE TABLE linggan_comment_problem_definition_vector_rejection (
+ definition_ref uuid NOT NULL REFERENCES linggan_comment_problem_definition(definition_ref),
+ model_revision text NOT NULL CHECK(model_revision ~ '^[0-9a-f]{40}$'),
+ text_sha256 text NOT NULL CHECK(text_sha256 ~ '^[0-9a-f]{64}$'),
+ rejected_at timestamptz NOT NULL DEFAULT scope_001_now(),
+ PRIMARY KEY(definition_ref,model_revision)
+);
+CREATE TRIGGER linggan_comment_problem_definition_vector_rejection_immutable
+ BEFORE UPDATE OR DELETE ON linggan_comment_problem_definition_vector_rejection
+ FOR EACH ROW EXECUTE FUNCTION linggan_plugin_runtime_forbid_mutation();
 
 -- Which catalog a research unit's call actually saw: the whole live catalog, or the recall
 -- selection computed with a stated model revision. Existing dispatches were all full.

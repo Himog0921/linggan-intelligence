@@ -276,9 +276,14 @@ pub(crate) async fn embed(
         let call = charge_in(&mut tx, domain, purpose, adapter.wemm_revision(), chunk).await?;
         tx.commit().await?;
         let encoded = adapter.embed_wemm_documents(chunk).await;
-        sqlx::query("INSERT INTO linggan_comment_embedding_outcome(call_ref,ok) VALUES($1,$2)")
+        let result = match &encoded {
+            Ok(_) => "ok",
+            Err(error) if rejected(error) => "rejected",
+            Err(_) => "runtime_failure",
+        };
+        sqlx::query("INSERT INTO linggan_comment_embedding_outcome(call_ref,result) VALUES($1,$2)")
             .bind(call)
-            .bind(encoded.is_ok())
+            .bind(result)
             .execute(db.pool())
             .await?;
         vectors.extend(encoded.map_err(VectorError::Runtime)?);
@@ -289,6 +294,8 @@ pub(crate) async fn embed(
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Fill {
     pub computed: usize,
+    /// Definitions the runtime refused on their own and that are recorded as rejected.
+    pub rejected: usize,
     /// Live definitions still without a vector after this pass (more than [`FILL_LIMIT`]).
     pub remaining: usize,
 }
@@ -308,7 +315,9 @@ async fn missing_in(
         "SELECT count(*) FROM linggan_comment_problem_definition d",
         live_definition!(),
         "AND d.domain_ref=$1 AND NOT EXISTS(SELECT 1 FROM linggan_comment_problem_definition_vector v
-           WHERE v.definition_ref=d.definition_ref AND v.model_revision=$2)"
+           WHERE v.definition_ref=d.definition_ref AND v.model_revision=$2)
+         AND NOT EXISTS(SELECT 1 FROM linggan_comment_problem_definition_vector_rejection x
+           WHERE x.definition_ref=d.definition_ref AND x.model_revision=$2)"
     ))
     .bind(domain)
     .bind(revision)
@@ -320,6 +329,8 @@ async fn missing_in(
         live_definition!(),
         "AND d.domain_ref=$1 AND NOT EXISTS(SELECT 1 FROM linggan_comment_problem_definition_vector v
            WHERE v.definition_ref=d.definition_ref AND v.model_revision=$2)
+         AND NOT EXISTS(SELECT 1 FROM linggan_comment_problem_definition_vector_rejection x
+           WHERE x.definition_ref=d.definition_ref AND x.model_revision=$2)
          ORDER BY d.created_at,d.definition_ref LIMIT $3"
     ))
     .bind(domain)
@@ -366,34 +377,84 @@ pub async fn fill_domain(
     if missing.is_empty() {
         return Ok(Fill::default());
     }
-    let texts: Vec<String> = missing.iter().map(|m| m.text.clone()).collect();
     let mut computed = 0;
-    for (batch, texts) in missing
-        .chunks(crate::pi_adapter::WEMM_MAX_TEXTS)
-        .zip(texts.chunks(crate::pi_adapter::WEMM_MAX_TEXTS))
-    {
-        let vectors = embed(db, adapter, domain, Purpose::DefinitionVector, texts).await?;
-        let mut tx = db.pool().begin().await?;
-        for (definition, vector) in batch.iter().zip(&vectors) {
-            computed += sqlx::query(
-                "INSERT INTO linggan_comment_problem_definition_vector(definition_ref,model_revision,text_version,text_sha256,vector)
-                 VALUES($1,$2,$3,$4,$5::text::public.vector) ON CONFLICT DO NOTHING",
-            )
-            .bind(definition.definition_ref)
-            .bind(&revision)
-            .bind(DEFINITION_TEXT_VERSION)
-            .bind(content_hash(&definition.text))
-            .bind(vector_literal(vector))
-            .execute(&mut *tx)
-            .await?
-            .rows_affected() as usize;
+    let mut rejected_count = 0;
+    for batch in missing.chunks(crate::pi_adapter::WEMM_MAX_TEXTS) {
+        let texts: Vec<String> = batch.iter().map(|m| m.text.clone()).collect();
+        match embed(db, adapter, domain, Purpose::DefinitionVector, &texts).await {
+            Ok(vectors) => computed += store_vectors(db, &revision, batch, &vectors).await?,
+            // The runtime refused this batch's input: find the definition it refuses by encoding
+            // the batch one by one, keep the rest, and record the refused one so it is not
+            // retried for this revision instead of holding the domain back.
+            Err(VectorError::Runtime(error)) if rejected(&error) => {
+                for definition in batch {
+                    let single = std::slice::from_ref(&definition.text);
+                    match embed(db, adapter, domain, Purpose::DefinitionVector, single).await {
+                        Ok(vectors) => {
+                            computed += store_vectors(
+                                db,
+                                &revision,
+                                std::slice::from_ref(definition),
+                                &vectors,
+                            )
+                            .await?;
+                        }
+                        Err(VectorError::Runtime(error)) if rejected(&error) => {
+                            rejected_count += sqlx::query(
+                                "INSERT INTO linggan_comment_problem_definition_vector_rejection(definition_ref,model_revision,text_sha256)
+                                 VALUES($1,$2,$3) ON CONFLICT DO NOTHING",
+                            )
+                            .bind(definition.definition_ref)
+                            .bind(&revision)
+                            .bind(content_hash(&definition.text))
+                            .execute(db.pool())
+                            .await?
+                            .rows_affected() as usize;
+                        }
+                        Err(error) => return Err(error),
+                    }
+                }
+            }
+            Err(error) => return Err(error),
         }
-        tx.commit().await?;
     }
     Ok(Fill {
         computed,
+        rejected: rejected_count,
         remaining: total.saturating_sub(missing.len()),
     })
+}
+
+/// The runtime answered, but refused this input or returned an unusable vector for it. A
+/// process that cannot start, died, or timed out is a runtime failure instead.
+fn rejected(error: &ModelError) -> bool {
+    matches!(error, ModelError::InvalidOutput | ModelError::InputLimit)
+}
+
+async fn store_vectors(
+    db: &Database,
+    revision: &str,
+    definitions: &[Missing],
+    vectors: &[Vec<f32>],
+) -> Result<usize, VectorError> {
+    let mut tx = db.pool().begin().await?;
+    let mut stored = 0;
+    for (definition, vector) in definitions.iter().zip(vectors) {
+        stored += sqlx::query(
+            "INSERT INTO linggan_comment_problem_definition_vector(definition_ref,model_revision,text_version,text_sha256,vector)
+             VALUES($1,$2,$3,$4,$5::text::public.vector) ON CONFLICT DO NOTHING",
+        )
+        .bind(definition.definition_ref)
+        .bind(revision)
+        .bind(DEFINITION_TEXT_VERSION)
+        .bind(content_hash(&definition.text))
+        .bind(vector_literal(vector))
+        .execute(&mut *tx)
+        .await?
+        .rows_affected() as usize;
+    }
+    tx.commit().await?;
+    Ok(stored)
 }
 
 /// Definitions one maintenance step encodes: two runtime requests.
@@ -416,6 +477,8 @@ pub async fn maintain(
         live_definition!(),
         "AND NOT EXISTS(SELECT 1 FROM linggan_comment_problem_definition_vector v
            WHERE v.definition_ref=d.definition_ref AND v.model_revision=$1)
+         AND NOT EXISTS(SELECT 1 FROM linggan_comment_problem_definition_vector_rejection x
+           WHERE x.definition_ref=d.definition_ref AND x.model_revision=$1)
          ORDER BY d.created_at,d.definition_ref LIMIT 1"
     ))
     .bind(adapter.wemm_revision())
@@ -438,6 +501,8 @@ pub struct BackfillDomain {
     pub live_definitions: usize,
     pub missing_before: usize,
     pub computed: usize,
+    /// Definitions the runtime refused on their own; recorded and no longer missing.
+    pub rejected: usize,
     pub missing_after: usize,
 }
 
@@ -462,12 +527,13 @@ pub async fn backfill(
     let mut receipts = Vec::new();
     for (domain, live) in domains {
         let missing_before = missing_count(db, domain, revision).await?;
-        let mut computed = 0;
+        let (mut computed, mut rejected) = (0, 0);
         if let Some(adapter) = adapter {
             loop {
                 let fill = fill_domain(db, adapter, domain, FILL_LIMIT).await?;
                 computed += fill.computed;
-                if fill.remaining == 0 || fill.computed == 0 {
+                rejected += fill.rejected;
+                if fill.remaining == 0 || fill.computed + fill.rejected == 0 {
                     break;
                 }
             }
@@ -477,6 +543,7 @@ pub async fn backfill(
             live_definitions: live as usize,
             missing_before,
             computed,
+            rejected,
             missing_after: missing_count(db, domain, revision).await?,
         });
     }

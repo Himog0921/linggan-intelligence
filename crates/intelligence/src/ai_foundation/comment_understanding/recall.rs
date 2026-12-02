@@ -21,6 +21,9 @@ pub const REFERENCE_CONTRACT: &str = "comment-recall-reference.v1";
 pub const QUALIFICATION_CONTRACT: &str = "comment-recall-qualification.v1";
 /// Plan G4 gate: share of reference comments whose labelled Problem is within the top K.
 pub const RECALL_HIT_RATE_MIN: f64 = 0.95;
+/// A real-comment evaluation must cover at least this many labelled comments (plan §7.4 sizes
+/// the reference set at about 150); a smaller sample cannot show a 95% rate with any margin.
+pub const REAL_EVALUATION_MIN_COMMENTS: usize = 150;
 pub(crate) const REFERENCE_SET: &str = include_str!("recall_reference/reference_set.json");
 pub(crate) const QUALIFICATION: &str = include_str!("recall_reference/qualification.json");
 
@@ -81,7 +84,7 @@ pub fn reference_set() -> ReferenceSet {
 /// Why recall is or is not qualified for `model_revision`. `Ok(rate)` means qualified.
 pub fn qualification_status(model_revision: &str) -> Result<f64, &'static str> {
     #[cfg(test)]
-    if let Some(record) = TEST_QUALIFICATION.lock().unwrap().clone() {
+    if let Some(record) = TEST_QUALIFICATION.with(|record| record.borrow().clone()) {
         return status_of(&record, model_revision);
     }
     status_of(QUALIFICATION, model_revision)
@@ -89,9 +92,14 @@ pub fn qualification_status(model_revision: &str) -> Result<f64, &'static str> {
 
 /// Isolated proofs of the recall path stand in a real-provenance record here; production code
 /// always reads the checked-in record.
+///
+/// Per thread, so tests running in parallel never see each other's record. A `#[tokio::test]`
+/// runs its executor tasks on its own current-thread runtime, i.e. on the installing thread.
 #[cfg(test)]
-pub(crate) static TEST_QUALIFICATION: std::sync::Mutex<Option<String>> =
-    std::sync::Mutex::new(None);
+thread_local! {
+    pub(crate) static TEST_QUALIFICATION: std::cell::RefCell<Option<String>> =
+        const { std::cell::RefCell::new(None) };
+}
 
 /// A well-formed record with the given provenance and ranks, for tests.
 #[cfg(test)]
@@ -149,6 +157,9 @@ fn status_of(record: &str, model_revision: &str) -> Result<f64, &'static str> {
     }
     if synthetic {
         return Err("recall_synthetic_only");
+    }
+    if qualification.comment_count < REAL_EVALUATION_MIN_COMMENTS {
+        return Err("recall_sample_too_small");
     }
     let rate = hits as f64 / qualification.ranks.len() as f64;
     if rate < RECALL_HIT_RATE_MIN {
@@ -256,16 +267,23 @@ mod tests {
     #[test]
     fn only_a_real_evaluation_at_or_above_the_gate_qualifies() {
         let revision = crate::pi_adapter::WEMM_REVISION;
-        let mut ranks = vec![1; 19];
-        ranks.push(26);
+        let real = "REAL: private labelled comments";
+        let mut ranks = vec![1; 143];
+        ranks.extend([26; 7]);
+        assert_eq!(ranks.len(), REAL_EVALUATION_MIN_COMMENTS);
         assert_eq!(
-            status_of(&record("REAL: private labelled comments", &ranks), revision),
-            Ok(0.95)
+            status_of(&record(real, &ranks), revision),
+            Ok(143.0 / 150.0)
         );
-        ranks.push(40);
+        ranks[0] = 30;
         assert_eq!(
-            status_of(&record("REAL: private labelled comments", &ranks), revision),
+            status_of(&record(real, &ranks), revision),
             Err("recall_below_gate")
+        );
+        // A perfect but too small real sample does not qualify.
+        assert_eq!(
+            status_of(&record(real, &[1; 149]), revision),
+            Err("recall_sample_too_small")
         );
         // A synthetic record not bound to the checked-in fixture is a mismatch, never a pass.
         assert_eq!(
@@ -273,8 +291,8 @@ mod tests {
             Err("recall_reference_mismatch")
         );
         let mut forged: serde_json::Value =
-            serde_json::from_str(&record("REAL: x", &[1; 20])).unwrap();
-        forged["hits"] = serde_json::json!(19);
+            serde_json::from_str(&record("REAL: x", &[1; 150])).unwrap();
+        forged["hits"] = serde_json::json!(149);
         assert_eq!(
             status_of(&forged.to_string(), revision),
             Err("recall_reference_mismatch")

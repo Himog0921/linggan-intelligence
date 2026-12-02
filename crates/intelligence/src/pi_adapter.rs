@@ -688,8 +688,12 @@ async fn read_wemm_line(reader: &mut BufReader<ChildStdout>) -> Result<WeMMRespo
         .read_line(&mut line)
         .await
         .map_err(|_| ModelError::AdapterUnavailable)?;
+    // End of output means the process is gone: a runtime failure, not a refused input.
+    if bytes == 0 {
+        return Err(ModelError::AdapterUnavailable);
+    }
     // A full request (32 texts × 512 float32 values as JSON) is about 350 KB.
-    if bytes == 0 || bytes > 1_048_576 {
+    if bytes > 1_048_576 {
         return Err(ModelError::InvalidOutput);
     }
     serde_json::from_str(&line).map_err(|_| ModelError::InvalidOutput)

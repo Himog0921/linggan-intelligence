@@ -149,9 +149,21 @@ async fn pause(db: &Database, scope: &ControlScope) {
 }
 
 /// Dry run counts only and writes nothing; apply is refused while the gate is closed, then
-/// computes every missing vector once.
+/// computes every missing vector once. A fourth definition the runtime refuses ("REJECTME")
+/// fails its whole batch: the batch is split, the other three are kept and the refused one is
+/// recorded, so it is no longer missing and does not back the runtime off.
 async fn assert_backfill_counts_then_applies_through_the_gate(env: &Env) {
     let db = &env.db;
+    sqlx::query(
+        "INSERT INTO linggan_comment_problem_definition(definition_ref,problem_ref,domain_ref,label,actor,goal,barrier,context,
+           source_request_ref,source_signal_ordinal,origin_invocation_ref,created_at)
+         SELECT gen_random_uuid(),gen_random_uuid(),domain_ref,'REJECTME 合成需求',NULL,'合成目标','合成障碍',NULL,
+           source_request_ref,source_signal_ordinal,origin_invocation_ref,created_at+interval '1 second'
+         FROM linggan_comment_problem_definition ORDER BY created_at LIMIT 1",
+    )
+    .execute(db.pool())
+    .await
+    .unwrap();
     let dry = vector::backfill(db, None, None).await.unwrap();
     assert_eq!(dry.len(), 1);
     let counted = (
@@ -159,7 +171,7 @@ async fn assert_backfill_counts_then_applies_through_the_gate(env: &Env) {
         dry[0].missing_before,
         dry[0].computed,
     );
-    assert_eq!(counted, (3, 3, 0));
+    assert_eq!(counted, (4, 4, 0));
     let stored = "SELECT count(*) FROM linggan_comment_problem_definition_vector";
     assert_eq!(count(db, stored).await, 0);
     assert!(matches!(
@@ -170,7 +182,26 @@ async fn assert_backfill_counts_then_applies_through_the_gate(env: &Env) {
     let applied = vector::backfill(db, Some(&env.adapter), None)
         .await
         .unwrap();
-    assert_eq!((applied[0].computed, applied[0].missing_after), (3, 0));
+    let applied = &applied[0];
+    assert_eq!(
+        (applied.computed, applied.rejected, applied.missing_after),
+        (3, 1, 0)
+    );
+    let results = "SELECT string_agg(result,',' ORDER BY result) FROM (SELECT DISTINCT result FROM linggan_comment_embedding_outcome) r";
+    let kinds: String = sqlx::query_scalar(results)
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+    assert_eq!(kinds, "ok,rejected");
+    let backing_off: bool =
+        sqlx::query_scalar("SELECT linggan_comment_embedding_backoff_until() IS NOT NULL")
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+    assert!(
+        !backing_off,
+        "a refused input does not back the runtime off"
+    );
     let again = vector::backfill(db, Some(&env.adapter), None)
         .await
         .unwrap();
@@ -255,7 +286,8 @@ async fn the_embedding_gate_stays_closed_until_configured_and_charges_a_capped_b
     .await
     .unwrap();
     assert_eq!(charged, (1, 1, 5));
-    let outcomes = "SELECT count(*) FILTER(WHERE ok) FROM linggan_comment_embedding_outcome";
+    let outcomes =
+        "SELECT count(*) FILTER(WHERE result='ok') FROM linggan_comment_embedding_outcome";
     assert_eq!(
         count(db, outcomes).await,
         1,
@@ -334,10 +366,11 @@ async fn vector_pairing_merges_the_runs_duplicate_and_the_backfill_counts_first(
     assert_eq!(pairs as usize, listed.len());
     let output = item_output(db, batch).await;
     assert_eq!(output["pairingMode"], "vector", "{output}");
-    assert_eq!(output["candidatesInScope"], 3, "{output}");
+    assert_eq!(output["candidatesInScope"], 4, "{output}");
+    assert_eq!(output["unvectoredCandidates"], 1, "{output}");
     // The "提醒"/"催促" pair is listed and merged; the narrower pair is not.
     let after = env.problems().await;
-    assert_eq!(after.len(), 2, "{after:?}");
+    assert_eq!(after.len(), 3, "{after:?}");
     assert!(
         after
             .iter()
@@ -350,15 +383,18 @@ async fn vector_pairing_merges_the_runs_duplicate_and_the_backfill_counts_first(
 struct RealQualification;
 impl RealQualification {
     fn install() -> Self {
-        *super::super::recall::TEST_QUALIFICATION.lock().unwrap() = Some(
-            super::super::recall::test_record("REAL: isolated proof stand-in", &[1; 20]),
-        );
+        super::super::recall::TEST_QUALIFICATION.with(|record| {
+            *record.borrow_mut() = Some(super::super::recall::test_record(
+                "REAL: isolated proof stand-in",
+                &[1; super::super::recall::REAL_EVALUATION_MIN_COMMENTS],
+            ));
+        });
         Self
     }
 }
 impl Drop for RealQualification {
     fn drop(&mut self) {
-        *super::super::recall::TEST_QUALIFICATION.lock().unwrap() = None;
+        super::super::recall::TEST_QUALIFICATION.with(|record| *record.borrow_mut() = None);
     }
 }
 
@@ -536,7 +572,8 @@ async fn a_failing_runtime_skips_once_then_backs_off_without_charging() {
     );
     assert_eq!(item_state(&db, failed).await, unavailable);
     assert_eq!(count(&db, calls).await, before + 1);
-    let failures = "SELECT count(*) FROM linggan_comment_embedding_outcome WHERE NOT ok";
+    let failures =
+        "SELECT count(*) FROM linggan_comment_embedding_outcome WHERE result='runtime_failure'";
     assert_eq!(count(&db, failures).await, 1);
     let backoff: bool = sqlx::query_scalar(
         "SELECT linggan_comment_embedding_backoff_until() BETWEEN scope_001_now()+interval '14 minutes' AND scope_001_now()+interval '16 minutes'",

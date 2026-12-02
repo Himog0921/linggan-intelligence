@@ -7,7 +7,8 @@ network. A vector is a signed hash of the text's characters and character bigram
 texts that share wording are similar, which is all a transport proof needs. It is not a
 semantic model and says nothing about recall quality.
 
-`--model-path fail` makes the handshake report a load failure, as a missing model would.
+`--model-path fail` makes the handshake report a load failure, as a missing model would. A
+request with a text containing "REJECTME" is refused as a whole, as an invalid input would be.
 """
 import hashlib
 import json
@@ -49,6 +50,10 @@ def main() -> int:
     for line in sys.stdin:
         request = json.loads(line)
         texts = request["texts"]
+        # Like the real runtime refusing an input: the whole request fails, the process lives.
+        if any("REJECTME" in text for text in texts):
+            print(json.dumps({"version": PROTOCOL, "id": request["id"], "ok": False, "failureCode": "invalid_request"}), flush=True)
+            continue
         print(
             json.dumps(
                 {

@@ -117,7 +117,9 @@ async fn pairing_for(
          WHERE d.domain_ref=$1 AND d.origin_invocation_ref IS NOT NULL
            AND NOT EXISTS(SELECT 1 FROM linggan_comment_problem_withdrawn_source x WHERE x.problem_ref=d.problem_ref)
            AND NOT EXISTS(SELECT 1 FROM linggan_comment_problem_definition_vector v
-             WHERE v.definition_ref=d.definition_ref AND v.model_revision=$2)",
+             WHERE v.definition_ref=d.definition_ref AND v.model_revision=$2)
+           AND NOT EXISTS(SELECT 1 FROM linggan_comment_problem_definition_vector_rejection x
+             WHERE x.definition_ref=d.definition_ref AND x.model_revision=$2)",
     )
     .bind(domain)
     .bind(&revision)
