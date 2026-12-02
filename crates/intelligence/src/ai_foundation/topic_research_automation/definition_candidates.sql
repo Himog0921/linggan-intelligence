@@ -9,6 +9,15 @@ WITH latest AS (
  JOIN observation_domain d ON d.domain_ref=r.domain_ref AND d.status='active'
  WHERE w.input_refs->>'inputContract'='topic-map.core-source.v1'
   AND w.input_refs->>'methodVersion'=$1
+  -- A reviewed catalog replacement archives earlier research for this domain.
+  -- A window may start before publication and accept its result under the new catalog.
+  AND NOT EXISTS (
+   SELECT FROM linggan_topic_map_structure_receipt publication
+   WHERE publication.domain_ref=r.domain_ref AND publication.kind='catalog_publish'
+    AND publication.created_at>result.created_at
+    AND EXISTS(SELECT FROM linggan_topic_map_structure_source retired
+               WHERE retired.request_ref=publication.request_ref)
+  )
   AND NOT EXISTS(SELECT 1 FROM linggan_ai_control c WHERE c.scope_key IN('global','executor','task:topic_research') AND NOT c.enabled)
   AND w.input_refs#>>'{coverage,coreRef}'=(SELECT request_ref::text FROM linggan_content_understanding_saved_core WHERE work_ref=w.work_ref AND result IS NOT NULL ORDER BY created_at DESC,request_ref DESC LIMIT 1)
  ORDER BY r.domain_ref,w.work_ref,w.input_hash,result.created_at DESC,result.result_ref DESC
