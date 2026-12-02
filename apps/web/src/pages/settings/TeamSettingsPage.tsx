@@ -234,31 +234,33 @@ export function TeamSettingsPage() {
           {roster.isPending ? <p className={styles.empty} role="status">正在读取成员名册…</p> : null}
           {roster.isError ? <p className={styles.empty} role="alert">成员名册无法读取。{errorText(roster.error, 'invite')}</p> : null}
           {roster.data && !visibleMembers.length ? <p className={styles.empty}>此状态下暂无成员。</p> : null}
-          {visibleMembers.length ? <table className={styles.members}>
-            <thead><tr><th scope="col">成员</th><th scope="col">角色</th><th scope="col">状态</th><th scope="col">运营账号</th><th scope="col">操作</th></tr></thead>
+          {visibleMembers.length ? <div className={styles.tableScroll} role="region" aria-label="成员名册表格" tabIndex={0}><table className={styles.members}>
+            <thead><tr><th scope="col">成员</th><th scope="col">角色</th><th scope="col">分组</th><th scope="col">状态</th><th scope="col" className={styles.numeric}>当前负责账号</th><th scope="col">操作</th></tr></thead>
             <tbody>{visibleMembers.map(member => <tr key={member.memberRef}>
               <th scope="row">
                 <div className={styles.memberIdentity}>
-                  <b>{member.displayName}</b><small>{member.email}</small>
-                  {member.groupName ? <small>{member.groupName}{member.groupHasActiveLead === false ? ' · 管理员代管' : ''}</small> : null}
+                  <b>{member.displayName}{member.memberRef === actor ? <span className={styles.selfTag}>当前登录</span> : null}</b><small>{member.email}</small>
                 </div>
               </th>
               <td>{roleLabel[member.role]}</td>
+              <td>{member.groupName
+                ? <>{member.groupName}{member.groupHasActiveLead === false ? <small className={styles.cellNote}>管理员代管</small> : null}</>
+                : <span className={styles.muted}>未分组</span>}</td>
               <td><span className={styles.memberStatus} data-state={member.state}>{memberStatus(member)}</span></td>
-              <td><span className={styles.accountCount}>{member.currentAccountCount}</span> 个{member.state === 'disabled' ? '待接管' : '当前负责'}账号</td>
+              <td className={styles.numeric}><span className={styles.accountCount}>{member.currentAccountCount}</span>{member.state === 'disabled' && member.currentAccountCount > 0 ? <small className={styles.cellNote}>待接管</small> : null}</td>
               <td><div className={styles.actions}>
                 {member.state === 'active' ? <a href={`/ops/accounts?assign_to=${encodeURIComponent(member.memberRef)}`}>分配账号</a> : null}
-                {member.state !== 'disabled' ? <ActionButton onClick={() => setEditing(member)}>角色与分组</ActionButton> : null}
-                {member.state === 'active' && member.memberRef !== actor ? <ActionButton busy={resetBusy === member.memberRef} disabled={resetBusy !== null && resetBusy !== member.memberRef} onClick={() => void issueReset(member)}>重设密码</ActionButton> : null}
-                {member.state === 'active' && member.memberRef !== actor ? <ActionButton onClick={() => openStop(member)}>办理离职</ActionButton> : null}
-                {member.state === 'invited' ? <ActionButton busy={inviteBusy} onClick={() => void updateInvitation(member, false)}>重新生成邀请</ActionButton> : null}
+                {member.state !== 'disabled' ? <ActionButton variant="quiet" onClick={() => setEditing(member)}>角色与分组</ActionButton> : null}
+                {member.state === 'active' && member.memberRef !== actor ? <ActionButton variant="quiet" busy={resetBusy === member.memberRef} disabled={resetBusy !== null && resetBusy !== member.memberRef} onClick={() => void issueReset(member)}>重设密码</ActionButton> : null}
+                {member.state === 'invited' ? <ActionButton variant="quiet" busy={inviteBusy} onClick={() => void updateInvitation(member, false)}>重新生成邀请</ActionButton> : null}
                 {member.state === 'invited' && member.invitationState === 'pending' && member.invitationRef
-                  ? <ActionButton disabled={inviteBusy} onClick={() => void updateInvitation(member, true)}>撤销邀请</ActionButton> : null}
+                  ? <ActionButton variant="quiet" disabled={inviteBusy} onClick={() => void updateInvitation(member, true)}>撤销邀请</ActionButton> : null}
                 {member.state === 'disabled' && member.currentAccountCount > 0 ? <a href={pendingAccountsUrl(member.memberRef)}>去接管</a> : null}
-                {member.latestDeactivationRef ? <ActionButton onClick={() => setViewingReceipt(member.latestDeactivationRef)}>查看停用回执</ActionButton> : null}
+                {member.latestDeactivationRef ? <ActionButton variant="quiet" onClick={() => setViewingReceipt(member.latestDeactivationRef)}>查看停用回执</ActionButton> : null}
+                {member.state === 'active' && member.memberRef !== actor ? <ActionButton variant="quiet" className={styles.consequence} onClick={() => openStop(member)}>办理离职</ActionButton> : null}
               </div></td>
             </tr>)}</tbody>
-          </table> : null}
+          </table></div> : null}
         </section>
       </div>
     </main>

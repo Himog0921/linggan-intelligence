@@ -25,7 +25,9 @@ describe('团队成员设置页', () => {
     await screen.findByText('admin@example.com');
     expect(within(screen.getByRole('table')).getByText('可登录')).toBeVisible();
     expect(screen.getByText('待签收')).toBeVisible();
-    expect(screen.getByRole('cell', { name: '1 个当前负责账号' })).toBeVisible();
+    expect(screen.getByRole('columnheader', { name: '当前负责账号' })).toBeVisible();
+    expect(within(screen.getByText('Admin').closest('tr')!).getByRole('cell', { name: '1' })).toBeVisible();
+    expect(within(screen.getByText('Admin').closest('tr')!).getByRole('cell', { name: '未分组' })).toBeVisible();
     expect(screen.getByRole('heading', { name: '团队与权限' })).toBeVisible();
   });
 

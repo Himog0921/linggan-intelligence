@@ -19,9 +19,11 @@
 }
 
 .header {
+  flex-wrap: wrap;
   padding-block: var(--lgi-space-2) var(--lgi-space-6);
   border-bottom: 1px solid var(--lgi-ink);
 }
+.header > div:first-child { flex: 1 1 calc(var(--lgi-space-24) * 3); min-width: 0; }
 
 .header h1, .rosterHead h2, .modal h2, .receipt h2 { margin: 0; }
 .header h1 { font-size: var(--lgi-type-page-size); line-height: var(--lgi-type-page-leading); }
@@ -51,8 +53,23 @@
 .filters button[aria-pressed='true'] { color: var(--lgi-ink); border-bottom-color: var(--lgi-signal); }
 .filters span, .accountCount { font-variant-numeric: tabular-nums; }
 
-.members { width: 100%; border-collapse: collapse; text-align: left; }
-.members :is(th, td) { padding: var(--lgi-space-3) var(--lgi-space-5); vertical-align: middle; }
+/* Narrow screens scroll the roster locally instead of squeezing cells (LIDS regions: 窄屏不缩字、不拆行). */
+.tableScroll { overflow-x: auto; }
+.tableScroll:focus-visible { outline: 2px solid var(--lgi-focus); outline-offset: -2px; }
+.members { width: 100%; min-width: calc(var(--lgi-space-24) * 9); border-collapse: collapse; text-align: left; }
+.members :is(th, td) { padding: var(--lgi-space-3) var(--lgi-space-5); vertical-align: middle; white-space: nowrap; }
+.members .numeric { text-align: right; }
+.cellNote { display: block; color: var(--lgi-muted); font-size: var(--lgi-type-label-size); }
+.muted { color: var(--lgi-muted); }
+.selfTag {
+  margin-inline-start: var(--lgi-space-2);
+  padding: 0 var(--lgi-space-1);
+  border: 1px solid var(--lgi-border);
+  color: var(--lgi-muted);
+  font-size: var(--lgi-type-label-size);
+  font-weight: normal;
+}
+.actions .consequence { color: var(--lgi-danger); }
 .members thead { background: var(--lgi-canvas-low); color: var(--lgi-muted); font-size: var(--lgi-type-label-size); }
 .members tbody tr + tr { border-top: 1px solid var(--lgi-hairline); }
 .members tbody th { font-weight: normal; }
@@ -63,6 +80,7 @@
 .memberStatus[data-state='active']::before { background: var(--lgi-success); }
 .memberStatus[data-state='invited']::before { background: var(--lgi-signal); }
 .actions, .formActions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--lgi-space-3); }
+.members .actions { flex-wrap: nowrap; gap: var(--lgi-space-4); }
 .formActions { justify-content: flex-end; }
 .actions a, .receipt a { color: var(--lgi-focus); text-underline-offset: var(--lgi-space-1); }
 
@@ -123,3 +141,6 @@
 .hint { color: var(--lgi-muted); }
 .warning { color: var(--lgi-danger); }
 .modal textarea { min-height: var(--lgi-space-16); resize: vertical; }
+/* Keep the member identity visible while the rest of the row scrolls (ledger rule: name may stay pinned). */
+.members thead th:first-child, .members tbody th { position: sticky; left: 0; z-index: 1; background: var(--lgi-canvas); }
+.members thead th:first-child { background: var(--lgi-canvas-low); }
