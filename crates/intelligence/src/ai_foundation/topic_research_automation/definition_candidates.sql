@@ -10,11 +10,11 @@ WITH latest AS (
  WHERE w.input_refs->>'inputContract'='topic-map.core-source.v1'
   AND w.input_refs->>'methodVersion'=$1
   -- A reviewed catalog replacement archives earlier research for this domain.
-  -- Only work started in its current catalog can be automatically reassessed.
+  -- A window may start before publication and accept its result under the new catalog.
   AND NOT EXISTS (
    SELECT FROM linggan_topic_map_structure_receipt publication
    WHERE publication.domain_ref=r.domain_ref AND publication.kind='catalog_publish'
-    AND publication.created_at>w.created_at
+    AND publication.created_at>result.created_at
     AND EXISTS(SELECT FROM linggan_topic_map_structure_source retired
                WHERE retired.request_ref=publication.request_ref)
   )

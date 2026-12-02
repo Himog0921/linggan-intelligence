@@ -113,10 +113,23 @@ async fn enqueue(
     // Reuse a genuinely published projection, regardless of the old execution topology.
     crate::ai_foundation::topic_research_packet::reassessment_in(&mut command.tx, root, &frozen)
         .await?;
+    // Publication and acceptance serialize on this domain key. A result found by
+    // the earlier scan may have become historical before this transaction began.
+    sqlx::query("SELECT pg_advisory_xact_lock_shared(hashtextextended($1,120))")
+        .bind(format!("topic-core:{domain}"))
+        .execute(&mut *command.tx)
+        .await?;
     let published: Value = sqlx::query_scalar(
-        "SELECT core_json FROM linggan_topic_research_result WHERE window_ref=$1",
+        "SELECT result.core_json FROM linggan_topic_research_result result
+         WHERE result.window_ref=$1 AND NOT EXISTS (
+            SELECT FROM linggan_topic_map_structure_receipt publication
+            WHERE publication.domain_ref=$2 AND publication.kind='catalog_publish'
+              AND publication.created_at>result.created_at
+              AND EXISTS (SELECT FROM linggan_topic_map_structure_source retired
+                          WHERE retired.request_ref=publication.request_ref))",
     )
     .bind(source)
+    .bind(domain)
     .fetch_optional(&mut *command.tx)
     .await?
     .ok_or_else(|| FoundationError::AdmissionDenied(vec!["topic_dependency_failed".into()]))?;
