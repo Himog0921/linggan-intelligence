@@ -22,6 +22,9 @@ use uuid::Uuid;
 #[derive(Debug, Default)]
 struct ReaderStats {
     busy: usize,
+    /// Longest observed span (in 100 ms samples) that one holder kept a lock conflicting with
+    /// the readers' SHARE capture on a card table, by holder kind.
+    holders: BTreeMap<String, Duration>,
     other_errors: Vec<String>,
     latencies: Vec<Duration>,
 }
@@ -46,7 +49,7 @@ impl ReaderStats {
         };
         let reads = self.latencies.len();
         format!(
-            "reads={reads} busy={} served={:.1}% errors={} p50={:?} p95={:?} max={:?}",
+            "reads={reads} busy={} served={:.1}% errors={} p50={:?} p95={:?} max={:?} holders={:?}",
             self.busy,
             if reads == 0 {
                 0.0
@@ -56,7 +59,8 @@ impl ReaderStats {
             self.other_errors.len(),
             at(0.5),
             at(0.95),
-            at(1.0)
+            at(1.0),
+            self.holders
         )
     }
 }
@@ -68,6 +72,44 @@ fn start_readers(
 ) -> (Arc<AtomicBool>, tokio::task::JoinHandle<ReaderStats>) {
     let stop = Arc::new(AtomicBool::new(false));
     let running = stop.clone();
+    let sampling = stop.clone();
+    let sampler_db = db.clone();
+    // Sample who holds a lock that conflicts with SHARE on the tables readers sign.
+    let sampler = tokio::spawn(async move {
+        let mut open: BTreeMap<(i32, String), Instant> = BTreeMap::new();
+        let mut longest: BTreeMap<String, Duration> = BTreeMap::new();
+        while !sampling.load(Ordering::Acquire) {
+            let held: Vec<(i32, String)> = sqlx::query_as(
+                "SELECT DISTINCT held.pid, COALESCE(activity.backend_type,'?') \
+                 FROM pg_locks held JOIN pg_stat_activity activity USING(pid) \
+                 JOIN pg_class relation ON relation.oid=held.relation \
+                 WHERE held.granted AND relation.relname IN ('linggan_opportunity_opportunity_card', \
+                   'linggan_opportunity_card_change','linggan_opportunity_card_period_index', \
+                   'linggan_opportunity_problem','linggan_material_comment_restriction') \
+                   AND held.mode IN ('RowExclusiveLock','ShareUpdateExclusiveLock', \
+                     'ShareRowExclusiveLock','ExclusiveLock','AccessExclusiveLock')",
+            )
+            .fetch_all(sampler_db.pool())
+            .await
+            .unwrap_or_default();
+            let now = Instant::now();
+            open.retain(|key, since| {
+                if held.contains(key) {
+                    true
+                } else {
+                    let span = now - *since;
+                    let entry = longest.entry(key.1.clone()).or_default();
+                    *entry = (*entry).max(span);
+                    false
+                }
+            });
+            for key in held {
+                open.entry(key).or_insert(now);
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        longest
+    });
     let db = db.clone();
     let task = tokio::spawn(async move {
         let mut stats = ReaderStats::default();
@@ -88,6 +130,7 @@ fn start_readers(
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
+        stats.holders = sampler.await.unwrap_or_default();
         stats
     });
     (stop, task)

@@ -183,7 +183,7 @@ async fn begin(database: &Database) -> Result<Transaction<'_, Postgres>, Opportu
 
 // Card writers hold their row-exclusive locks only for a short write phase (D-067). A reader
 // never waits on a lock; it retries its NOWAIT capture at short intervals for this long.
-const READ_RETRY_WINDOW: Duration = Duration::from_secs(3);
+const READ_RETRY_WINDOW: Duration = Duration::from_secs(5);
 const READ_RETRY_INTERVAL: Duration = Duration::from_millis(100);
 
 /// A concurrent writer can outlast NOWAIT without making the source unavailable.
