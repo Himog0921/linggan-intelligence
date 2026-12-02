@@ -1,4 +1,5 @@
 import { EgressForm } from './AiModelSection';
+import { AiTaskForm } from './AiTaskSection';
 import { parseAiSettings } from './aiSettingsModel';
 import { useAiAction } from './useAiAction';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -296,6 +297,29 @@ it('作品内容对照的正式材料许可可由设置表单提交，保存不�
   await waitFor(()=>expect(calls.filter(c=>c.method==='POST')).toHaveLength(1));
   expect(calls.find(c=>c.method==='POST')?.body).toMatchObject({taskKey:'work_comparison',materialClass:'note_material',allowed:true});
   expect(calls.some(c=>/batches|content-comparison/.test(c.path))).toBe(false);
+});
+
+it('本机需求定义向量按字符设置每日上限，不选择外部模型', async () => {
+  const raw = settingsFixture();
+  const contract = 'comment-embedding.local-wemm.v1';
+  const configuration = { ...raw.configurations[0]!, taskKey: 'comment_embedding', taskConfigRef: 'embedding-config', executionContract: contract, budget: { mode: 'capped', tokens: '200000' } };
+  raw.tasks.push({ ...raw.tasks[0]!, taskKey: 'comment_embedding', label: '需求定义向量（本机）', handlerContract: contract, configuration });
+  raw.configurations.push(configuration);
+  const data = parseAiSettings(raw);
+  const task = data.tasks.find(entry => entry.taskKey === 'comment_embedding')!;
+  function Form() { return <AiTaskForm data={data} task={task} action={useAiAction()} />; }
+  respond = call => call.method === 'POST' ? ok({ taskKey: 'comment_embedding', taskConfigRef: 'next-config', modelConfigRef: null, revision: 1, applied: true }) : ok(raw);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><Form /></QueryClientProvider>);
+  const user = userEvent.setup();
+  expect(screen.getByText(/每日 200,000 字符/)).toBeInTheDocument();
+  expect(screen.queryByRole('combobox', { name: '选择模型' })).toBeNull();
+  expect(screen.getByRole('option', { name: '指定每日字符上限' })).toBeInTheDocument();
+  const limit = screen.getByRole('textbox', { name: '每日字符上限' });
+  await user.clear(limit); await user.type(limit, '50000');
+  await user.click(screen.getByRole('button', { name: '保存配置' }));
+  await waitFor(() => expect(calls.filter(call => call.method === 'POST')).toHaveLength(1));
+  expect(calls.find(call => call.method === 'POST')).toMatchObject({ path: '/api/local/ai-settings/task-configs', body: { taskKey: 'comment_embedding', model: null, budget: { mode: 'capped', tokens: '50000' } } });
 });
 
 it('当前图片识别可单独配置原图许可，选择或保存原因不会发图', async () => {

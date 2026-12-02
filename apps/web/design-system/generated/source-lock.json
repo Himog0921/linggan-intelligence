@@ -1,5 +1,5 @@
 {
-  "fingerprint": "55bb29bd039d532244d65b8698f97d9e738f5ece91c55c823be47f302c0413b3",
+  "fingerprint": "987882710914bafd9d5bb7f583401fcd23cd1217293c8e1359c0db21197a0695",
   "inputs": [
     {
       "path": "AGENTS.md",
@@ -439,7 +439,7 @@
     },
     {
       "path": "apps/web/src/pages/settings/AiSettingsExperience.tsx",
-      "sha256": "02767c364232792b000017d69a374f888e4867a6891dd40f0a709d4fe6ccdff5"
+      "sha256": "f5d11580b9627434015d482eb2225414c9781d463fb30c2a2d2dd693bed1d786"
     },
     {
       "path": "apps/web/src/pages/settings/AiSettingsFields.tsx",

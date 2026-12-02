@@ -2448,3 +2448,5 @@ async fn only_a_scheduled_unattempted_catalog_skip_is_readmitted() {
     assert_eq!((state.as_str(), reason), ("submitted", None));
     assert!(batch.is_some_and(|batch| batch != scheduled && batch != manual));
 }
+
+mod vector;

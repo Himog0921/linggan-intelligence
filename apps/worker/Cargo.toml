@@ -59,6 +59,10 @@ name = "linggan-comment-catalog"
 path = "src/bin/comment_catalog.rs"
 
 [[bin]]
+name = "linggan-comment-definition-vectors"
+path = "src/bin/comment_definition_vectors.rs"
+
+[[bin]]
 name = "linggan-creation-recovery"
 path = "src/bin/creation_recovery.rs"
 
