@@ -154,6 +154,7 @@ paths.web_real_chain = [
   'apps/web/src/pages/corpus/evidence/DossierUnderstanding.tsx',
   'apps/web/src/pages/login/sceneRuntime.ts',
   'apps/web/src/pages/login/AcceptInvitationPage.tsx',
+  'apps/web/src/pages/login/PasswordResetPage.tsx',
   'apps/web/src/pages/login/LoginPage.tsx',
   'apps/web/src/pages/ops/targetSave.ts',
   'apps/web/src/pages/ops/OpsPage.tsx',

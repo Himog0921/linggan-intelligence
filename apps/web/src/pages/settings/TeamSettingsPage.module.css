@@ -107,3 +107,19 @@
 .deactivate textarea { min-height: var(--lgi-space-16); resize: vertical; }
 .notice, .empty { padding: var(--lgi-space-5); margin: 0; }
 .error { color: var(--lgi-danger); }
+.choices { margin: 0; padding: 0; border: 0; display: grid; gap: var(--lgi-space-2); }
+.choices legend { margin-bottom: var(--lgi-space-2); }
+.form .choice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--lgi-space-3);
+  padding: var(--lgi-space-3);
+  border: 1px solid var(--lgi-border);
+  cursor: pointer;
+}
+.choice:has(:checked) { background: var(--lgi-signal-faint); border-color: var(--lgi-signal); }
+.choice small { display: block; color: var(--lgi-muted); margin-block-start: var(--lgi-space-1); }
+.choices:disabled .choice { cursor: default; }
+.hint { color: var(--lgi-muted); }
+.warning { color: var(--lgi-danger); }
+.modal textarea { min-height: var(--lgi-space-16); resize: vertical; }

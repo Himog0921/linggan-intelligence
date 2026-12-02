@@ -22,6 +22,7 @@ use std::{path::PathBuf, sync::Arc};
 const REACT_PAGES: &[&str] = &[
     "/login",
     "/invite/accept",
+    "/password-reset",
     "/settings/models",
     "/settings/account",
     "/settings/team",
@@ -147,6 +148,7 @@ pub(super) fn routes_for<S: Clone + Send + Sync + 'static>(config: WebAppConfig)
     for page in REACT_PAGES {
         if *page == "/login"
             || *page == "/invite/accept"
+            || *page == "/password-reset"
             || AUTHENTICATED_REACT_PAGES.contains(page)
         {
             continue;
@@ -161,6 +163,7 @@ pub(super) fn routes_for<S: Clone + Send + Sync + 'static>(config: WebAppConfig)
         .layer(middleware::from_fn(local_comment_study_guard))
         .route("/login", get(public_auth_entry))
         .route("/invite/accept", get(public_auth_entry))
+        .route("/password-reset", get(public_auth_entry))
         .route("/ui-assets/{*file}", get(asset))
         .with_state(config)
 }

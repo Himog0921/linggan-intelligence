@@ -106,7 +106,8 @@ fn is_local_host(host: &str) -> bool {
 }
 
 fn anonymous_path(method: &Method, path: &str) -> bool {
-    (method == Method::GET && matches!(path, "/" | "/login" | "/invite/accept"))
+    (method == Method::GET
+        && matches!(path, "/" | "/login" | "/invite/accept" | "/password-reset"))
         || (method == Method::GET && path.starts_with("/ui-assets/"))
         || (method == Method::POST
             && matches!(
@@ -114,6 +115,7 @@ fn anonymous_path(method: &Method, path: &str) -> bool {
                 "/api/local/auth/login"
                     | "/api/local/auth/logout"
                     | "/api/local/auth/invitations/accept"
+                    | "/api/local/auth/password-reset/accept"
             ))
 }
 
@@ -257,6 +259,16 @@ mod tests {
         assert!(anonymous_path(&Method::GET, "/login"));
         assert!(anonymous_path(&Method::POST, "/api/local/auth/login"));
         assert!(anonymous_path(&Method::POST, "/api/local/auth/logout"));
+        assert!(anonymous_path(&Method::GET, "/password-reset"));
+        assert!(anonymous_path(
+            &Method::POST,
+            "/api/local/auth/password-reset/accept"
+        ));
+        assert!(!anonymous_path(
+            &Method::POST,
+            "/api/local/auth/members/00000000-0000-0000-0000-000000000000/password-reset"
+        ));
+        assert!(!anonymous_path(&Method::GET, "/api/local/auth/groups"));
         assert!(!anonymous_path(&Method::GET, "/corpus/evidence"));
         assert!(!anonymous_path(&Method::GET, "/api/local/work-resources"));
         assert!(!anonymous_path(&Method::GET, "/api/local/media/id/hash"));

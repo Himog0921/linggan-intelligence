@@ -18,7 +18,9 @@ use subtle::ConstantTimeEq;
 use unicode_normalization::UnicodeNormalization;
 use uuid::Uuid;
 
+mod administration;
 mod offboarding;
+mod throttle;
 
 const SESSION_COOKIE: &str = "linggan_ops_session";
 const SESSION_TTL_SECONDS: i64 = 604_800;
@@ -42,6 +44,26 @@ pub(super) fn routes() -> Router<LocalWebState> {
         .route(
             "/api/local/auth/invitations/accept",
             post(accept_invitation),
+        )
+        .route(
+            "/api/local/auth/members/{member_ref}/password-reset",
+            post(administration::issue_password_reset),
+        )
+        .route(
+            "/api/local/auth/password-reset/accept",
+            post(administration::accept_password_reset),
+        )
+        .route(
+            "/api/local/auth/members/{member_ref}/role",
+            post(administration::change_role),
+        )
+        .route(
+            "/api/local/auth/members/{member_ref}/group",
+            post(administration::assign_group),
+        )
+        .route(
+            "/api/local/auth/groups",
+            get(administration::list_groups).post(administration::create_group),
         )
         .layer(middleware::from_fn(
             super::comment_study::local_comment_study_guard,
@@ -111,6 +133,19 @@ async fn login(
         return auth_error(StatusCode::SERVICE_UNAVAILABLE, "ops_auth_unavailable");
     };
     let email = normalize_email(&request.email);
+    // The public guard only lets this header through from the configured tunnel host.
+    let client = headers
+        .get("cf-connecting-ip")
+        .and_then(|value| value.to_str().ok());
+    let throttle_keys = throttle::Keys::new(&email, client);
+    if let Some(wait) = throttle::retry_after(&throttle_keys) {
+        let mut response = auth_error(StatusCode::TOO_MANY_REQUESTS, "ops_auth_rate_limited");
+        response.headers_mut().insert(
+            header::RETRY_AFTER,
+            HeaderValue::from(wait.as_secs().max(1)),
+        );
+        return response;
+    }
     let token = new_session_token();
     let result: Result<Option<AuthenticatedMember>, ()> = async {
         // Verify without holding a connection or member lock during the expensive calculation.
@@ -139,12 +174,18 @@ async fn login(
     }
     .await;
     match result {
-        Ok(Some(member)) => with_session_cookie(
-            Json(member_json(&member)).into_response(),
-            &token,
-            secure_cookie_required(&headers),
-        ),
-        Ok(None) => invalid_credentials(),
+        Ok(Some(member)) => {
+            throttle::record_success(&throttle_keys);
+            with_session_cookie(
+                Json(member_json(&member)).into_response(),
+                &token,
+                secure_cookie_required(&headers),
+            )
+        }
+        Ok(None) => {
+            throttle::record_failure(&throttle_keys);
+            invalid_credentials()
+        }
         Err(_) => auth_error(StatusCode::SERVICE_UNAVAILABLE, "ops_auth_unavailable"),
     }
 }
@@ -506,6 +547,7 @@ async fn create_invitation(
                         "memberRef": member_ref,
                         "token": token,
                         "expiresInSeconds": INVITE_TTL_SECONDS,
+                        "publicOrigin": public_origin(),
                     }
                 })),
             )
@@ -650,6 +692,14 @@ pub(super) async fn current_member(
         display_name: member.1,
         role: member.2,
     })
+}
+
+/// The validated team entry configured for this process, if any.  Links handed to colleagues
+/// must use it; a loopback origin in a copied link would not open on anyone else's computer.
+pub(super) fn public_origin() -> Option<String> {
+    std::env::var("LINGGAN_PUBLIC_ORIGIN")
+        .ok()
+        .filter(|value| super::public_access::PublicAccess::parse(value).is_ok())
 }
 
 fn normalize_email(value: &str) -> String {
