@@ -596,3 +596,81 @@ async fn a_failing_runtime_skips_once_then_backs_off_without_charging() {
         "no charge while backing off"
     );
 }
+
+/// A scheduled unit skipped because the local runtime was unavailable returns to its selection,
+/// but is checked again only after at least 15 minutes, not on the next scan.
+#[tokio::test]
+#[ignore = "owned isolated PostgreSQL, loopback provider and local stub runtime only"]
+async fn a_runtime_skip_is_readmitted_only_after_its_backoff() {
+    use super::super::automation;
+    let env = environment("cu_g4_readmission_backoff", "normal").await;
+    let db = &env.db;
+    let l1: Uuid = sqlx::query_scalar(
+        "SELECT config_ref FROM linggan_model_config ORDER BY created_at LIMIT 1",
+    )
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    let work = published_work_with_l1(&env, "runtime-work", l1).await;
+    let setting = automation::Change {
+        domain_ref: support::D,
+        command_ref: Uuid::new_v4(),
+        expected_revision: 0,
+        enabled: true,
+        auto_submit: Some(true),
+        minute_of_day: 540,
+        time_zone: "Asia/Shanghai".into(),
+        selection_limit: 10,
+    };
+    automation::change(db, &setting).await.unwrap();
+    env.comment(
+        "runtime-work",
+        "runtime",
+        "我家孩子要催促才动笔",
+        "reader-a",
+    )
+    .await;
+    sqlx::query("UPDATE linggan_comment_research_automation SET next_run_at=scope_001_now() WHERE domain_ref=$1")
+        .bind(support::D).execute(db.pool()).await.unwrap();
+    automation::tick(db).await.unwrap();
+    let batch: Uuid = sqlx::query_scalar(
+        "SELECT submitted_batch_ref FROM linggan_comment_research_selection_target WHERE comment_external_id='runtime'",
+    )
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    let skipped = sqlx::query(
+        "UPDATE linggan_ai_batch_item_control c SET state='skipped',failure_code='comment_embedding_unavailable',
+           usable=false,finished_at=scope_001_now()
+         FROM linggan_comment_research_unit u JOIN linggan_ai_batch_item i USING(item_ref)
+         WHERE c.item_ref=u.item_ref AND i.batch_ref=$1 AND u.work_ref=$2",
+    )
+    .bind(batch)
+    .bind(work)
+    .execute(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(skipped.rows_affected(), 1);
+    automation::tick(db).await.unwrap();
+    let (state, reason, waits): (String, Option<String>, bool) = sqlx::query_as(
+        "SELECT submission_state,submission_reason,next_check_at>=scope_001_now()+interval '14 minutes'
+         FROM linggan_comment_research_selection_target WHERE comment_external_id='runtime'",
+    )
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(
+        (state.as_str(), reason.as_deref(), waits),
+        (
+            "admission_blocked",
+            Some("comment_embedding_unavailable"),
+            true
+        )
+    );
+    let batches = "SELECT count(*) FROM linggan_ai_batch WHERE task_key='comment_understanding'";
+    assert_eq!(
+        count(db, batches).await,
+        1,
+        "no resubmission before the backoff ends"
+    );
+}
