@@ -15,24 +15,32 @@ function mount() {
   return render(<QueryClientProvider client={client}><TeamSettingsPage /></QueryClientProvider>);
 }
 
-beforeEach(() => { sessionStorage.clear(); vi.stubGlobal('fetch', vi.fn()); });
+// The shared Operations frame reads the content-lens switch; every other request is answered in order.
+const queued = vi.fn<typeof fetch>();
+beforeEach(() => {
+  sessionStorage.clear();
+  queued.mockReset();
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>((input, init) => String(input).includes('/api/local/ops/content-lens/')
+    ? Promise.resolve(response({ enabled: false }))
+    : queued(input, init)));
+});
 afterEach(() => { vi.unstubAllGlobals(); });
 
 describe('团队成员设置页', () => {
   it('用完整服务器名册展示生命周期和账号责任，而非把未读到的值补零', async () => {
-    vi.mocked(fetch).mockResolvedValueOnce(response(roster));
+    queued.mockResolvedValueOnce(response(roster));
     mount();
     await screen.findByText('admin@example.com');
     expect(within(screen.getByRole('table')).getByText('可登录')).toBeVisible();
     expect(screen.getByText('待签收')).toBeVisible();
-    expect(screen.getByRole('columnheader', { name: '当前负责账号' })).toBeVisible();
+    expect(screen.getByRole('columnheader', { name: '负责账号' })).toBeVisible();
     expect(within(screen.getByText('Admin').closest('tr')!).getByRole('cell', { name: '1' })).toBeVisible();
     expect(within(screen.getByText('Admin').closest('tr')!).getByRole('cell', { name: '未分组' })).toBeVisible();
     expect(screen.getByRole('heading', { name: '团队与权限' })).toBeVisible();
   });
 
   it('明确把邀请定义为受控交接链接，不把创建结果描述为已发邮件', async () => {
-    vi.mocked(fetch)
+    queued
       .mockResolvedValueOnce(response(roster))
       .mockResolvedValueOnce(response({ groups: [] }))
       .mockResolvedValueOnce(response({ invitation: { ref: 'invite-1', memberRef: 'member-2', token: 'one-time-token', expiresInSeconds: 604800, publicOrigin: null } }))
@@ -46,13 +54,13 @@ describe('团队成员设置页', () => {
     await screen.findByText('邀请链接已生成');
     expect(screen.getByText(/尚未发送邮件/)).toBeVisible();
     expect(String(screen.getByLabelText('一次性设密链接').getAttribute('value'))).toContain('#token=one-time-token');
-    expect(fetch).toHaveBeenNthCalledWith(3, '/api/local/auth/invitations', expect.objectContaining({ method: 'POST', body: JSON.stringify({ email: 'new@example.com', displayName: 'New member', role: 'operator' }) }));
+    expect(queued).toHaveBeenNthCalledWith(3, '/api/local/auth/invitations', expect.objectContaining({ method: 'POST', body: JSON.stringify({ email: 'new@example.com', displayName: 'New member', role: 'operator' }) }));
   });
 
   it('邀请提交期间保持当前表单，回执标出对应受邀人', async () => {
     let complete!: (result: Response) => void;
     const pending = new Promise<Response>(resolve => { complete = resolve; });
-    vi.mocked(fetch).mockResolvedValueOnce(response(roster)).mockResolvedValueOnce(response({ groups: [] }))
+    queued.mockResolvedValueOnce(response(roster)).mockResolvedValueOnce(response({ groups: [] }))
       .mockReturnValueOnce(pending).mockResolvedValueOnce(response(roster)).mockResolvedValueOnce(response({ groups: [] }));
     mount();
     await screen.findByText('Admin');
@@ -69,7 +77,7 @@ describe('团队成员设置页', () => {
   });
 
   it('停用提交失去响应后，刷新按原请求 ID 找回回执', async () => {
-    vi.mocked(fetch).mockResolvedValueOnce(response(roster)).mockRejectedValueOnce(new Error('timeout'));
+    queued.mockResolvedValueOnce(response(roster)).mockRejectedValueOnce(new Error('timeout'));
     const first = mount();
     await screen.findByText('Admin');
     fireEvent.click(screen.getByRole('button', { name: '办理离职' }));
@@ -78,20 +86,20 @@ describe('团队成员设置页', () => {
     fireEvent.input(screen.getByLabelText('停用原因'), { target: { value: '运营交接' } });
     fireEvent.click(screen.getByRole('button', { name: '立即停用' }));
     await screen.findByRole('button', { name: '重试同一停用请求' });
-    const [url, request] = vi.mocked(fetch).mock.calls[1]!;
+    const [url, request] = queued.mock.calls[1]!;
     expect(url).toBe('/api/local/auth/members/admin-1/deactivate');
     const body = JSON.parse(String((request as RequestInit).body));
     expect(body).toMatchObject({ expectedVersion: 2, reason: '运营交接' });
     first.unmount();
 
-    vi.mocked(fetch).mockResolvedValueOnce(response(roster)).mockResolvedValueOnce(response({
+    queued.mockResolvedValueOnce(response(roster)).mockResolvedValueOnce(response({
       requestId: body.requestId, memberRef: 'admin-1', outcome: 'accepted', code: 'ops_member_deactivated',
       unassignedAccountCount: null, resultingVersion: 3, replayed: false,
     }));
     mount();
     await screen.findByText('Admin已停用');
     expect(screen.getByRole('link', { name: '去接管' })).toHaveAttribute('href', '/ops/accounts?pending_from=admin-1');
-    expect(fetch).toHaveBeenNthCalledWith(4, `/api/local/auth/deactivations/${body.requestId}`, expect.objectContaining({ method: 'GET' }));
+    expect(queued).toHaveBeenNthCalledWith(4, `/api/local/auth/deactivations/${body.requestId}`, expect.objectContaining({ method: 'GET' }));
     await waitFor(() => expect(sessionStorage.length).toBe(0));
   });
 
@@ -104,7 +112,7 @@ describe('团队成员设置页', () => {
       requestId: 'stale-request', expectedVersion: 2, reason: '已确认交接',
       assignments: [{ accountRef: 'account-1', responsibilityVersion: 1, nextMemberRef: 'operator', groupRef: null }],
     } });
-    vi.mocked(fetch)
+    queued
       .mockResolvedValueOnce(response(activeRoster))
       .mockResolvedValueOnce(response({ requestId: 'stale-request', outcome: 'stale', code: 'ops_member_stale', replayed: true }))
       .mockResolvedValueOnce(response({ memberVersion: 3, groupVacancyRef: null, accounts: [

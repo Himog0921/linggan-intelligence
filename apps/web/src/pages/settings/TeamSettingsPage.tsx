@@ -1,8 +1,10 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState, type FormEvent } from 'react';
 import { ModalDialog } from '../../corpus/ModalDialog';
-import { AppShell } from '../../app/AppShell';
-import { ContextBreadcrumb } from '../../shared/ContextBar';
+import { OpsFrame } from '../ops/OpsFrame';
+import { Empty, Status, Tabs } from '../ops/ui';
+import { c } from '../ops/styles';
+import { IntelligenceIcon } from '../../shared/IntelligenceIcon';
 import { ActionButton } from '../../shared/ActionButton';
 import { ApiError } from '../../shared/api';
 import * as api from './teamSettingsApi';
@@ -143,7 +145,6 @@ export function TeamSettingsPage() {
     enabled: viewingReceipt !== null, retry: false,
   });
   const current = members.filter(member => member.state === 'active').length;
-  const crumb = <ContextBreadcrumb items={['运营', '团队与权限']} />;
   const waiting = members.filter(member => member.state === 'invited').length;
   const visibleMembers = members.filter(member => filter === 'all' || member.state === filter);
   function closeInvite() {
@@ -205,64 +206,60 @@ export function TeamSettingsPage() {
       void refresh();
     }
   }
-  return <AppShell active="ops" boundaryLabel="团队管理" contextBar={{ breadcrumb: crumb }}>
-    <main className={styles.page} aria-labelledby="team-settings-title">
-      <div className={styles.workspace}>
-        <header className={styles.header}>
-          <div><h1 id="team-settings-title" tabIndex={-1}>团队与权限</h1><p>邀请成员、调整角色与分组、重设密码，或办理离职交接。</p></div>
-          <div className={styles.actions}>
-            <ActionButton onClick={() => setCreatingGroup(true)}>新建分组</ActionButton>
-            <ActionButton variant="primary" disabled={inviteBusy} onClick={() => { setLink(null); setCopyNotice(''); setShowInvite(true); }}>邀请成员</ActionButton>
-          </div>
-        </header>
-        {inviteNotice ? <p className={styles.notice} role="status">{inviteNotice}</p> : null}
-        <section className={styles.roster} aria-labelledby="roster-title">
-          <div className={styles.rosterHead}>
-            <h2 id="roster-title">成员名册</h2>
-            <ActionButton onClick={() => void roster.refetch()} busy={roster.isFetching}>刷新</ActionButton>
-          </div>
-          {roster.data ? <nav className={styles.filters} aria-label="成员状态筛选">
-            {([
-              ['all', '全部', members.length],
-              ['active', '可登录', current],
-              ['invited', '待激活', waiting],
-              ['disabled', '已停用', members.length - current - waiting],
-            ] as const).map(([key, label, count]) => <button key={key} type="button" aria-pressed={filter === key} onClick={() => setFilter(key)}>
-              {label}<span>{count}</span>
-            </button>)}
-          </nav> : null}
-          {roster.isPending ? <p className={styles.empty} role="status">正在读取成员名册…</p> : null}
-          {roster.isError ? <p className={styles.empty} role="alert">成员名册无法读取。{errorText(roster.error, 'invite')}</p> : null}
-          {roster.data && !visibleMembers.length ? <p className={styles.empty}>此状态下暂无成员。</p> : null}
-          {visibleMembers.length ? <div className={styles.tableScroll} role="region" aria-label="成员名册表格" tabIndex={0}><table className={styles.members}>
-            <thead><tr><th scope="col">成员</th><th scope="col">角色</th><th scope="col">分组</th><th scope="col">状态</th><th scope="col" className={styles.numeric}>当前负责账号</th><th scope="col">操作</th></tr></thead>
-            <tbody>{visibleMembers.map(member => <tr key={member.memberRef}>
-              <th scope="row">
-                <div className={styles.memberIdentity}>
-                  <b>{member.displayName}{member.memberRef === actor ? <span className={styles.selfTag}>当前登录</span> : null}</b><small>{member.email}</small>
-                </div>
-              </th>
-              <td>{roleLabel[member.role]}</td>
-              <td>{member.groupName
-                ? <>{member.groupName}{member.groupHasActiveLead === false ? <small className={styles.cellNote}>管理员代管</small> : null}</>
-                : <span className={styles.muted}>未分组</span>}</td>
-              <td><span className={styles.memberStatus} data-state={member.state}>{memberStatus(member)}</span></td>
-              <td className={styles.numeric}><span className={styles.accountCount}>{member.currentAccountCount}</span>{member.state === 'disabled' && member.currentAccountCount > 0 ? <small className={styles.cellNote}>待接管</small> : null}</td>
-              <td><div className={styles.actions}>
-                {member.state === 'active' ? <a href={`/ops/accounts?assign_to=${encodeURIComponent(member.memberRef)}`}>分配账号</a> : null}
-                {member.state !== 'disabled' ? <ActionButton variant="quiet" onClick={() => setEditing(member)}>角色与分组</ActionButton> : null}
-                {member.state === 'active' && member.memberRef !== actor ? <ActionButton variant="quiet" busy={resetBusy === member.memberRef} disabled={resetBusy !== null && resetBusy !== member.memberRef} onClick={() => void issueReset(member)}>重设密码</ActionButton> : null}
-                {member.state === 'invited' ? <ActionButton variant="quiet" busy={inviteBusy} onClick={() => void updateInvitation(member, false)}>重新生成邀请</ActionButton> : null}
-                {member.state === 'invited' && member.invitationState === 'pending' && member.invitationRef
-                  ? <ActionButton variant="quiet" disabled={inviteBusy} onClick={() => void updateInvitation(member, true)}>撤销邀请</ActionButton> : null}
-                {member.state === 'disabled' && member.currentAccountCount > 0 ? <a href={pendingAccountsUrl(member.memberRef)}>去接管</a> : null}
-                {member.latestDeactivationRef ? <ActionButton variant="quiet" onClick={() => setViewingReceipt(member.latestDeactivationRef)}>查看停用回执</ActionButton> : null}
-                {member.state === 'active' && member.memberRef !== actor ? <ActionButton variant="quiet" className={styles.consequence} onClick={() => openStop(member)}>办理离职</ActionButton> : null}
-              </div></td>
-            </tr>)}</tbody>
-          </table></div> : null}
-        </section>
+  return <OpsFrame section="team" domain="all" scope={null} manageTeam
+    meta={<><span>邀请与重设链接不发邮件</span><span>角色与分组调整立即生效</span></>}>
+    <main className={c('ops-main')} aria-labelledby="team-settings-title">
+      <h1 id="team-settings-title" className="v7-sr-only" tabIndex={-1}>团队与权限</h1>
+      {inviteNotice ? <p className={c('ops-task-result')} role="status">{inviteNotice}</p> : null}
+      <div className={c('ops-toolbar')}>
+        <div className={c('ops-tools')}>
+          <span className={c('ops-counts')} aria-live="polite">{roster.data ? `成员 ${members.length} · 可登录 ${current} · 待激活 ${waiting}` : ''}</span>
+          <ActionButton onClick={() => setCreatingGroup(true)}><IntelligenceIcon name="add" size={16}/>新建分组</ActionButton>
+          <ActionButton disabled={inviteBusy} onClick={() => { setLink(null); setCopyNotice(''); setShowInvite(true); }}><IntelligenceIcon name="add" size={16}/>邀请成员</ActionButton>
+          <ActionButton busy={roster.isFetching && !roster.isPending} onClick={() => void roster.refetch()}><IntelligenceIcon name="refresh" size={16}/>刷新</ActionButton>
+        </div>
+        {roster.data ? <Tabs label="成员状态" current={filter} onSelect={value => setFilter(value as typeof filter)} values={[
+          ['all', `全部 ${members.length}`],
+          ['active', `可登录 ${current}`],
+          ['invited', `待激活 ${waiting}`],
+          ['disabled', `已停用 ${members.length - current - waiting}`],
+        ]} /> : null}
       </div>
+      {roster.isPending ? <Status>正在读取成员名册…</Status> : null}
+      {roster.isError ? <Status error retry={() => void roster.refetch()}>成员名册无法读取。{errorText(roster.error, 'invite')}</Status> : null}
+      {roster.data ? <div className={c('ops-table-wrap')} role="region" aria-label="成员名册表格，可横向滚动" tabIndex={0}>
+        <table className={c('ops-table') + ' ' + styles.members}>
+          <colgroup>
+            <col className={styles.colMember} /><col className={c('ops-col-platform')} /><col className={c('ops-col-person')} />
+            <col className={c('ops-col-state')} /><col className={c('ops-col-number')} /><col />
+          </colgroup>
+          <thead><tr><th scope="col">成员</th><th scope="col">角色</th><th scope="col">分组</th><th scope="col">状态</th><th scope="col" className={c('ops-number')} title="当前负责的运营账号数">负责账号</th><th scope="col">操作</th></tr></thead>
+          <tbody>{visibleMembers.length ? visibleMembers.map(member => <tr key={member.memberRef}>
+            <th scope="row">
+              <div className={styles.memberIdentity}>
+                <b>{member.displayName}{member.memberRef === actor ? <span className={styles.selfTag}>当前登录</span> : null}</b><small>{member.email}</small>
+              </div>
+            </th>
+            <td>{roleLabel[member.role]}</td>
+            <td>{member.groupName
+              ? <>{member.groupName}{member.groupHasActiveLead === false ? <small className={styles.cellNote}>管理员代管</small> : null}</>
+              : <span className={styles.muted}>未分组</span>}</td>
+            <td><span className={styles.memberStatus} data-state={member.state}>{memberStatus(member)}</span></td>
+            <td className={c('ops-number')}>{member.currentAccountCount}{member.state === 'disabled' && member.currentAccountCount > 0 ? <small className={styles.cellNote}>待接管</small> : null}</td>
+            <td><div className={styles.actions}>
+              {member.state === 'active' ? <a href={`/ops/accounts?assign_to=${encodeURIComponent(member.memberRef)}`}>分配账号</a> : null}
+              {member.state !== 'disabled' ? <ActionButton variant="quiet" onClick={() => setEditing(member)}>角色与分组</ActionButton> : null}
+              {member.state === 'active' && member.memberRef !== actor ? <ActionButton variant="quiet" busy={resetBusy === member.memberRef} disabled={resetBusy !== null && resetBusy !== member.memberRef} onClick={() => void issueReset(member)}>重设密码</ActionButton> : null}
+              {member.state === 'invited' ? <ActionButton variant="quiet" busy={inviteBusy} onClick={() => void updateInvitation(member, false)}>重新生成邀请</ActionButton> : null}
+              {member.state === 'invited' && member.invitationState === 'pending' && member.invitationRef
+                ? <ActionButton variant="quiet" disabled={inviteBusy} onClick={() => void updateInvitation(member, true)}>撤销邀请</ActionButton> : null}
+              {member.state === 'disabled' && member.currentAccountCount > 0 ? <a href={pendingAccountsUrl(member.memberRef)}>去接管</a> : null}
+              {member.latestDeactivationRef ? <ActionButton variant="quiet" onClick={() => setViewingReceipt(member.latestDeactivationRef)}>查看停用回执</ActionButton> : null}
+              {member.state === 'active' && member.memberRef !== actor ? <ActionButton variant="quiet" className={styles.consequence} onClick={() => openStop(member)}>办理离职</ActionButton> : null}
+            </div></td>
+          </tr>) : <Empty columns={6} text="此状态下暂无成员。" />}</tbody>
+        </table>
+      </div> : null}
     </main>
     {showInvite || link ? <ModalDialog labelledBy="invite-title" className={styles.modal} onClose={closeInvite}>
       <header className={styles.modalHeader}>
@@ -316,5 +313,5 @@ export function TeamSettingsPage() {
       {pastReceipt.isPending ? <p className={styles.empty} role="status">正在读取停用回执…</p> : null}
       {pastReceipt.isError ? <p className={styles.empty} role="alert">停用回执暂不可读取。</p> : null}
     </ModalDialog> : null}
-  </AppShell>;
+  </OpsFrame>;
 }

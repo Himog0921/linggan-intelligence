@@ -29,7 +29,8 @@ export function OpsFrame({
   onNavigate,
   children,
 }: {
-  section: 'data' | 'creation';
+  /** `team` is the administrator's 团队与权限 page; it has no business scope of its own. */
+  section: 'data' | 'creation' | 'team';
   domain: string;
   scope: ReactNode;
   meta?: ReactNode;
@@ -98,13 +99,14 @@ export function OpsFrame({
       ...entryLink('/settings/team'),
     }] : []),
   ];
-  const activeId = section === 'data' ? 'data-' + dataPageKey : 'creation-' + creationPageKey;
-  const activeParentId = section === 'data' ? 'data' : 'creation';
+  const activeId = section === 'team' ? 'team-permissions' : section === 'data' ? 'data-' + dataPageKey : 'creation-' + creationPageKey;
+  const activeParentId = section === 'team' ? undefined : section === 'data' ? 'data' : 'creation';
   const creationPageLabel = creationPageKey === 'works' ? '我的创作' : '今日选题';
   const creationTrail = page
     ? ['运营', scope, '创作', creationPageLabel, page]
     : ['运营', scope, '创作', creationPageLabel];
-  const crumb = <ContextBreadcrumb items={section === 'creation' ? creationTrail : ['运营', scope, '数据', page ?? '概览']} />;
+  const crumb = <ContextBreadcrumb items={section === 'team' ? ['运营', '团队与权限']
+    : section === 'creation' ? creationTrail : ['运营', scope, '数据', page ?? '概览']} />;
 
   return (
     <AppShell
