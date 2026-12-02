@@ -178,6 +178,31 @@ impl CardRebuildReport {
     }
 }
 
+/// The capture never waits on a source lock (D-061). Batches run back to back, so a brief
+/// holder such as autovacuum on the change queue is retried a few times before reporting busy.
+async fn begin_batch_snapshot(
+    database: &Database,
+) -> Result<(Transaction<'_, Postgres>, String, bool), CardError> {
+    let mut delays = [100, 300, 900].into_iter();
+    loop {
+        let mut tx = database.pool().begin().await?;
+        sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+            .execute(&mut *tx)
+            .await?;
+        match snapshot::capture(&mut tx).await {
+            Ok((as_of, proven)) => return Ok((tx, as_of, proven)),
+            Err(CardError::SourcesBusy) => {
+                tx.rollback().await?;
+                let Some(ms) = delays.next() else {
+                    return Err(CardError::SourcesBusy);
+                };
+                tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
 async fn rebuild_batch(
     database: &Database,
     domain: Uuid,
@@ -185,11 +210,7 @@ async fn rebuild_batch(
     selection: Selection,
     limit: usize,
 ) -> Result<CardBatchReport, CardError> {
-    let mut tx = database.pool().begin().await?;
-    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
-        .execute(&mut *tx)
-        .await?;
-    let (as_of, current_observation_proven) = snapshot::capture(&mut tx).await?;
+    let (mut tx, as_of, current_observation_proven) = begin_batch_snapshot(database).await?;
     snapshot::require_visible_restrictions(&mut tx).await?;
     let (version, params) = current_definition(&mut tx, &as_of).await?;
     let definition = OpportunityMetricDefinition { version, params };
