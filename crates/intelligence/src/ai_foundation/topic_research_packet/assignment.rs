@@ -321,6 +321,7 @@ fn resolve(
     let mut decisions = Vec::new();
     let mut rejected = BTreeMap::new();
     let mut labels = BTreeMap::new();
+    let versions = analysis::candidate_versions(&context["candidates"])?;
     for raw in reply.decisions {
         let index = raw["discussionIndex"]
             .as_u64()
@@ -330,7 +331,7 @@ fn resolve(
         if !seen.insert(index) {
             return Err("resolution_unit_decision_duplicate");
         }
-        let Ok(decision) = serde_json::from_value::<Decision>(raw) else {
+        let Ok(mut decision) = serde_json::from_value::<Decision>(raw) else {
             rejected.insert(id.clone(), "output_schema_invalid");
             continue;
         };
@@ -351,6 +352,13 @@ fn resolve(
         {
             rejected.insert(id.clone(), "assignment_candidate_label_invalid");
         } else {
+            if let [m] = decision.matches.as_mut_slice()
+                && status == "matched"
+                && !versions.contains_key(&m.topic_ref)
+                && versions.get(&m.definition_ref) == Some(&m.topic_ref)
+            {
+                std::mem::swap(&mut m.topic_ref, &mut m.definition_ref);
+            }
             if let Some(label) = decision.candidate_label.as_str() {
                 labels.insert(id.clone(), label.trim().to_owned());
             }
