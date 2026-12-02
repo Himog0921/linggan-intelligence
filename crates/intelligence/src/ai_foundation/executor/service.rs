@@ -134,7 +134,6 @@ async fn work_loop(
             corpus_jobs.shutdown().await;
             selection_jobs.shutdown().await;
             lens_jobs.shutdown().await;
-            vector_jobs.shutdown().await;
             return failure.map_or(Ok(()), Err);
         }
         tokio::select! {
@@ -153,11 +152,6 @@ async fn work_loop(
             result=lens_jobs.join_next(),if !lens_jobs.is_empty()=>{
                 if let Some(Err(error))=result {
                     eprintln!("content lens refresh interrupted: {error}");
-                }
-            },
-            result=vector_jobs.join_next(),if !vector_jobs.is_empty()=>{
-                if let Some(Err(error))=result {
-                    eprintln!("comment definition vector maintenance interrupted: {error}");
                 }
             },
             result=selection_jobs.join_next(),if !selection_jobs.is_empty()=>{
@@ -207,20 +201,10 @@ async fn work_loop(
                             }
                         });
                     }
-                    if vector_jobs.is_empty() {
-                        // One bounded step at a time and off the work loop: a cold local
-                        // runtime must not delay claims, and items never fill vectors themselves.
-                        let (vector_db, vector_adapter) = (db.clone(), adapter.clone());
-                        vector_jobs.spawn(async move {
-                            if let Err(error) = crate::ai_foundation::comment_understanding::vector::maintain(&vector_db, &vector_adapter).await {
-                                eprintln!("comment definition vector maintenance deferred: {error}");
-                            }
-                        });
-                    }
                     if let Err(error) = crate::ai_foundation::comment_understanding::consolidation_queue::tick(db).await {
                         eprintln!("comment consolidation scan deferred: {error}");
                     }
-                    automation_scan = Instant::now() + Duration::from_secs(5);
+                    maintain_vectors(&mut vector_jobs, db, &adapter); automation_scan = Instant::now() + Duration::from_secs(5);
                 }
                 if let Err(error)=fill_slots(db,fence,concurrency,&mut tasks,&secrets,&adapter,&drain,&mut recovery,&opportunity_sync,lens_enabled).await{
                     failure.get_or_insert(error);drain.request();
@@ -228,6 +212,29 @@ async fn work_loop(
             }
         }
     }
+}
+
+/// One bounded definition-vector maintenance step at a time, off the work loop: a cold local
+/// runtime must not delay claims, and research items never fill vectors themselves. A step
+/// still running when the loop returns is aborted with its `JoinSet` (the runtime child is
+/// killed on drop); a charged call cut off this way simply has no outcome.
+fn maintain_vectors(jobs: &mut JoinSet<()>, db: &Database, adapter: &PiAdapter) {
+    while let Some(result) = jobs.try_join_next() {
+        if let Err(error) = result {
+            eprintln!("comment definition vector maintenance interrupted: {error}");
+        }
+    }
+    if !jobs.is_empty() {
+        return;
+    }
+    let (db, adapter) = (db.clone(), adapter.clone());
+    jobs.spawn(async move {
+        if let Err(error) =
+            crate::ai_foundation::comment_understanding::vector::maintain(&db, &adapter).await
+        {
+            eprintln!("comment definition vector maintenance deferred: {error}");
+        }
+    });
 }
 
 /// Source reads may take longer than the dispatch poll. Keep the reconciliation

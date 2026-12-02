@@ -90,13 +90,13 @@ pub fn qualification_status(model_revision: &str) -> Result<f64, &'static str> {
     status_of(QUALIFICATION, model_revision)
 }
 
-/// Isolated proofs of the recall path stand in a real-provenance record here; production code
-/// always reads the checked-in record.
-///
-/// Per thread, so tests running in parallel never see each other's record. A `#[tokio::test]`
-/// runs its executor tasks on its own current-thread runtime, i.e. on the installing thread.
 #[cfg(test)]
 thread_local! {
+    /// Isolated proofs of the recall path stand in a real-provenance record here; production code
+    /// always reads the checked-in record.
+    ///
+    /// Per thread, so tests running in parallel never see each other's record. A `#[tokio::test]`
+    /// runs its executor tasks on its own current-thread runtime, i.e. on the installing thread.
     pub(crate) static TEST_QUALIFICATION: std::cell::RefCell<Option<String>> =
         const { std::cell::RefCell::new(None) };
 }
