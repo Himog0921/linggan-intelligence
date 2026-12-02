@@ -1,10 +1,12 @@
 {
   "contract": "comment-recall-qualification.v1",
+  "provenance": "SYNTHETIC. Every definition and comment was written by Claude in the G4 work package (2026-11-30) from the ADHD themes named in the comment-understanding plan; labels were assigned by Claude by the same-need rule of plan §3.4. No row was read from any database, export or real comment; no real person is described. Known bias: the labeler also wrote the texts, so this set detects regressions and gross recall failure only.",
   "referenceSetSha256": "76c346b57023b2ff71f8e006093b71e659246a4877432d209a56703450849a92",
   "modelRevision": "bbd6cd4bf52cfc6716f752a2df80b2706720bd95",
   "textVersion": "comment-problem-definition-text.v1",
   "topK": 25,
   "definitionCount": 220,
+  "commentCount": 177,
   "ranks": [
     1,
     1,
@@ -188,5 +190,5 @@
   "hitRate": 1.0,
   "top1Hits": 162,
   "evaluatedOn": "2026-11-30",
-  "note": "Local WeMM document mode over the SYNTHETIC reference set only; comments are encoded as raw text exactly as T1 recall encodes researchText."
+  "note": "Local WeMM document mode over the SYNTHETIC reference set only (evaluated 2026-11-30, before provenance was recorded; ranks unchanged). Comments are encoded as raw text exactly as T1 recall encodes researchText."
 }

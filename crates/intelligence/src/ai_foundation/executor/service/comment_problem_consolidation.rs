@@ -22,7 +22,7 @@ use crate::{
             CONSOLIDATION_CONTRACT, CONSOLIDATION_LISTED_PAIRS_REQUIREMENT,
             CONSOLIDATION_RESPONSE_REQUIREMENTS, Verdict, accept_consolidation, catalog,
             consolidation_schema, redirect,
-            vector::{self, FILL_LIMIT, PAIR_FLOOR, PAIR_TOP_K, VectorError},
+            vector::{self, PAIR_FLOOR, PAIR_TOP_K, VectorError},
         },
         store::FoundationError,
         transport::ResponseSchema,
@@ -42,10 +42,25 @@ const CONSOLIDATE_FULL_MAX: usize = 150;
 pub(crate) const VECTOR_PAIRS_MAX: usize = 400;
 pub(crate) const VECTOR_PROBLEMS_MAX: usize = catalog::CATALOG_FULL_MAX;
 
+/// A candidate and its nearest live Problems at or above the floor, best first.
+type Neighbours = Vec<(Uuid, Vec<Uuid>)>;
+
 #[derive(Debug, Clone)]
 enum Pairing {
     Full,
-    Vector { revision: String },
+    /// Neighbours were ranked before the redirect lock was taken; preparation only filters
+    /// them against the locked state and applies the call's bounds.
+    Vector {
+        revision: String,
+        neighbours: Neighbours,
+        unvectored: usize,
+    },
+}
+
+enum Choice {
+    Pair(Pairing),
+    /// Definition vectors are still missing; wait without charging anything.
+    Defer(&'static str),
 }
 
 struct Prepared {
@@ -59,19 +74,20 @@ enum Preparation {
     Skip(&'static str),
 }
 
-/// Chooses the pairing mode before any transaction is open: filling missing definition vectors
-/// calls the local runtime and must not hold locks. A closed gate keeps the pre-G4 mode; an open
-/// gate whose runtime then fails skips the item, never falls back silently.
+/// Chooses the pairing mode before the redirect lock is taken. A closed gate keeps the pre-G4
+/// mode. With the gate open, pairing uses stored definition vectors only: it never calls the
+/// runtime, and waits while the executor's maintenance step has not filled them yet.
 async fn pairing_for(
     db: &Database,
     item: &ClaimedItem,
     adapter: &PiAdapter,
-) -> Result<Result<Pairing, &'static str>, ExecutorError> {
+) -> Result<Choice, ExecutorError> {
     let InputRef::CommentProblemConsolidation { domain_ref: domain } = item.input else {
         return Err(ExecutorError::Invalid);
     };
+    let revision = adapter.wemm_revision().to_owned();
     let mut tx = db.pool().begin().await.map_err(FoundationError::from)?;
-    // An item its own admission would defer computes nothing; preparation reports the denial.
+    // An item its own admission would refuse ranks nothing; preparation reports the denial.
     match async {
         admission::check_queue_configuration(&mut tx, item.task_key, item.task_config_ref, true)
             .await?;
@@ -86,28 +102,40 @@ async fn pairing_for(
     .await
     {
         Ok(()) => {}
-        Err(FoundationError::AdmissionDenied(_)) => return Ok(Ok(Pairing::Full)),
+        Err(FoundationError::AdmissionDenied(_)) => return Ok(Choice::Pair(Pairing::Full)),
         Err(error) => return Err(error.into()),
     }
-    let open = match vector::check_in(&mut tx).await {
-        Ok(_) => true,
-        Err(VectorError::Denied(_)) => false,
+    match vector::check_in(&mut tx).await {
+        Ok(_) => {}
+        Err(VectorError::Denied(_)) => return Ok(Choice::Pair(Pairing::Full)),
         Err(VectorError::Foundation(error)) => return Err(error.into()),
         Err(VectorError::Runtime(_)) => unreachable!("the gate check calls no runtime"),
-    };
+    }
+    let missing: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM linggan_comment_problem_definition d
+         JOIN linggan_comment_problem_resolution r ON r.problem_ref=d.problem_ref AND r.current_ref=d.problem_ref
+         WHERE d.domain_ref=$1 AND d.origin_invocation_ref IS NOT NULL
+           AND NOT EXISTS(SELECT 1 FROM linggan_comment_problem_withdrawn_source x WHERE x.problem_ref=d.problem_ref)
+           AND NOT EXISTS(SELECT 1 FROM linggan_comment_problem_definition_vector v
+             WHERE v.definition_ref=d.definition_ref AND v.model_revision=$2)",
+    )
+    .bind(domain)
+    .bind(&revision)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(FoundationError::from)?;
+    if missing > 0 {
+        return Ok(Choice::Defer("comment_vectors_pending"));
+    }
+    let states = states_in(&mut tx, domain).await?;
+    let candidates = scope_in(&mut tx, item, domain, &states).await?;
+    let (neighbours, unvectored) = neighbours_in(&mut tx, domain, &revision, &candidates).await?;
     tx.rollback().await.map_err(FoundationError::from)?;
-    if !open {
-        return Ok(Ok(Pairing::Full));
-    }
-    match vector::fill_domain(db, adapter, domain, FILL_LIMIT).await {
-        Ok(_) => Ok(Ok(Pairing::Vector {
-            revision: adapter.wemm_revision().to_owned(),
-        })),
-        Err(VectorError::Foundation(error)) => Err(error.into()),
-        Err(VectorError::Denied(_) | VectorError::Runtime(_)) => {
-            Ok(Err("comment_embedding_unavailable"))
-        }
-    }
+    Ok(Choice::Pair(Pairing::Vector {
+        revision,
+        neighbours,
+        unvectored,
+    }))
 }
 
 /// The candidates a vector-paired call works on: those its research run created (automatic),
@@ -147,23 +175,22 @@ async fn scope_in(
         .collect())
 }
 
-/// Vector pairing: each candidate with its nearest live Problems at or above the floor, taken
-/// in order until the call's bounds are reached; the candidates left over are counted.
-async fn vector_pairs_in(
+/// Each candidate's nearest live Problems at or above the floor (itself excluded), ranked
+/// from stored vectors; candidates without a vector are counted.
+async fn neighbours_in(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     domain: Uuid,
     revision: &str,
-    states: &BTreeMap<Uuid, String>,
     candidates: &[Uuid],
-) -> Result<(BTreeSet<[Uuid; 2]>, Value), ExecutorError> {
-    let mut pairs: BTreeSet<[Uuid; 2]> = BTreeSet::new();
-    let (mut paired, mut unvectored, mut deferred) = (0usize, 0usize, 0usize);
-    for (index, candidate) in candidates.iter().enumerate() {
+) -> Result<(Neighbours, usize), ExecutorError> {
+    let mut ranked = Vec::new();
+    let mut unvectored = 0;
+    for candidate in candidates {
         let Some(query) = vector::problem_vector_in(tx, *candidate, revision).await? else {
             unvectored += 1;
             continue;
         };
-        let neighbours = vector::nearest_in(
+        let nearest = vector::nearest_in(
             tx,
             domain,
             revision,
@@ -172,22 +199,47 @@ async fn vector_pairs_in(
             Some(PAIR_FLOOR),
         )
         .await?;
+        let others = nearest
+            .into_iter()
+            .map(|(problem, _)| problem)
+            .filter(|problem| problem != candidate)
+            .collect();
+        ranked.push((*candidate, others));
+    }
+    Ok((ranked, unvectored))
+}
+
+/// Pairs each candidate that is still a live candidate with its first `PAIR_TOP_K` neighbours
+/// that are still live, candidate by candidate, until the call's bounds are reached; the
+/// candidates left over are counted.
+fn bound_pairs(
+    neighbours: &Neighbours,
+    states: &BTreeMap<Uuid, String>,
+    unvectored: usize,
+    revision: &str,
+) -> (BTreeSet<[Uuid; 2]>, Value) {
+    let in_scope: Vec<_> = neighbours
+        .iter()
+        .filter(|(candidate, _)| states.get(candidate).map(String::as_str) == Some("candidate"))
+        .collect();
+    let mut pairs: BTreeSet<[Uuid; 2]> = BTreeSet::new();
+    let (mut paired, mut deferred) = (0usize, 0usize);
+    for (index, (candidate, others)) in in_scope.iter().enumerate() {
         let mut next = pairs.clone();
         next.extend(
-            neighbours
-                .into_iter()
-                .map(|(neighbour, _)| neighbour)
-                .filter(|neighbour| neighbour != candidate && states.contains_key(neighbour))
+            others
+                .iter()
+                .filter(|other| states.contains_key(other))
                 .take(PAIR_TOP_K)
-                .map(|neighbour| {
-                    let mut pair = [*candidate, neighbour];
+                .map(|other| {
+                    let mut pair = [*candidate, *other];
                     pair.sort();
                     pair
                 }),
         );
         let involved: BTreeSet<&Uuid> = next.iter().flatten().collect();
         if next.len() > VECTOR_PAIRS_MAX || involved.len() > VECTOR_PROBLEMS_MAX {
-            deferred = candidates.len() - index;
+            deferred = in_scope.len() - index;
             break;
         }
         paired += usize::from(next.len() > pairs.len());
@@ -195,10 +247,10 @@ async fn vector_pairs_in(
     }
     let stats = json!({
         "pairingMode": "vector", "modelRevision": revision,
-        "candidatesInScope": candidates.len(), "pairedCandidates": paired,
+        "candidatesInScope": in_scope.len() + unvectored, "pairedCandidates": paired,
         "unvectoredCandidates": unvectored, "deferredCandidates": deferred,
     });
-    Ok((pairs, stats))
+    (pairs, stats)
 }
 
 /// Names each pair `q<a>-<b>` by the two Problems' positions in `shown` (`a<b`), ordering the
@@ -284,7 +336,7 @@ async fn record_dispatch_in(
 ) -> Result<(), ExecutorError> {
     let revision = match pairing {
         Pairing::Full => None,
-        Pairing::Vector { revision } => Some(revision.as_str()),
+        Pairing::Vector { revision, .. } => Some(revision.as_str()),
     };
     sqlx::query(
         "INSERT INTO linggan_comment_problem_consolidation_dispatch(invocation_ref,item_ref,pairs,pairing_mode,pairing_model_revision)
@@ -321,6 +373,14 @@ async fn locked_states_in(
     admission::check_queue_input_scope(tx, item.task_key, item.task_config_ref, &item.input)
         .await?;
     redirect::lock_in(tx, domain).await?;
+    states_in(tx, domain).await
+}
+
+/// The state of every live Problem of the domain that is not derived from a withdrawn comment.
+async fn states_in(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    domain: Uuid,
+) -> Result<BTreeMap<Uuid, String>, ExecutorError> {
     let states = sqlx::query_as::<_, (Uuid, String)>(
         "SELECT current.problem_ref,current.state FROM linggan_comment_problem_current current
          JOIN linggan_comment_problem_definition definition USING(problem_ref)
@@ -369,10 +429,12 @@ async fn prepare(
             let pairs = full_pairs(&catalog_order, &states);
             (catalog_order, pairs, json!({"pairingMode":"full"}))
         }
-        Pairing::Vector { revision } => {
-            let candidates = scope_in(&mut tx, item, domain, &states).await?;
-            let (set, receipt) =
-                vector_pairs_in(&mut tx, domain, revision, &states, &candidates).await?;
+        Pairing::Vector {
+            revision,
+            neighbours,
+            unvectored,
+        } => {
+            let (set, receipt) = bound_pairs(neighbours, &states, *unvectored, revision);
             let involved: BTreeSet<&Uuid> = set.iter().flatten().collect();
             let shown: Vec<_> = catalog_order
                 .into_iter()
@@ -424,8 +486,8 @@ pub(super) async fn execute(
     adapter: &PiAdapter,
 ) -> Result<(), ExecutorError> {
     let pairing = match pairing_for(db, item, adapter).await {
-        Ok(Ok(pairing)) => pairing,
-        Ok(Err(reason)) => return item.skip_unattempted(db, reason).await,
+        Ok(Choice::Pair(pairing)) => pairing,
+        Ok(Choice::Defer(reason)) => return item.defer(db, reason).await,
         Err(error) => return super::super::preparation::handle(db, item, error).await,
     };
     let prepared = match prepare(db, item, secrets, &pairing).await {
@@ -546,4 +608,67 @@ async fn settle(
     .await?;
     tx.commit().await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn id(n: u128) -> Uuid {
+        Uuid::from_u128(n)
+    }
+
+    #[test]
+    fn bound_pairs_filters_by_locked_state_and_counts_what_does_not_fit() {
+        let mut states = BTreeMap::new();
+        for n in 1..=12 {
+            states.insert(
+                id(n),
+                if n <= 3 { "candidate" } else { "formal" }.to_owned(),
+            );
+        }
+        // Candidate 1 pairs with live neighbours only; 99 is no longer live.
+        // Candidate 4 became formal after ranking and is out of scope.
+        let neighbours: Neighbours = vec![
+            (id(1), vec![id(99), id(5), id(6)]),
+            (id(4), vec![id(7)]),
+            (id(2), (5..=12).map(id).collect()),
+        ];
+        let (pairs, stats) = bound_pairs(&neighbours, &states, 1, "r");
+        assert!(pairs.contains(&[id(1), id(5)]) && pairs.contains(&[id(1), id(6)]));
+        assert!(!pairs.iter().flatten().any(|p| *p == id(99)));
+        assert!(!pairs.contains(&[id(4), id(7)]));
+        assert_eq!(pairs.len(), 2 + PAIR_TOP_K);
+        assert_eq!(stats["candidatesInScope"], 3);
+        assert_eq!(stats["unvectoredCandidates"], 1);
+        assert_eq!(stats["deferredCandidates"], 0);
+
+        // A candidate whose pairs would exceed the call's bound is left for later, with the rest.
+        let many: Neighbours = (0..60u128)
+            .map(|n| {
+                (
+                    id(1000 + n),
+                    (0..PAIR_TOP_K as u128)
+                        .map(|k| id(5000 + n * 100 + k))
+                        .collect(),
+                )
+            })
+            .collect();
+        let mut wide = BTreeMap::new();
+        for (candidate, others) in &many {
+            wide.insert(*candidate, "candidate".to_owned());
+            for other in others {
+                wide.insert(*other, "formal".to_owned());
+            }
+        }
+        let (pairs, stats) = bound_pairs(&many, &wide, 0, "r");
+        assert!(pairs.len() <= VECTOR_PAIRS_MAX);
+        assert!(pairs.iter().flatten().collect::<BTreeSet<_>>().len() <= VECTOR_PROBLEMS_MAX);
+        assert!(stats["deferredCandidates"].as_u64().unwrap() > 0);
+        assert_eq!(
+            stats["pairedCandidates"].as_u64().unwrap()
+                + stats["deferredCandidates"].as_u64().unwrap(),
+            60
+        );
+    }
 }

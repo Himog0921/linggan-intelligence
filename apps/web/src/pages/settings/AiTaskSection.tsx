@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { command } from './aiSettingsApi';
-import { budgetText, controlReason, controlStatus, count, TASK_STATE, THINKING, type AiSettings, type Control, type ModelLimits, type Task } from './aiSettingsModel';
+import { budgetText, budgetUnit, controlReason, controlStatus, count, TASK_STATE, THINKING, type AiSettings, type Control, type ModelLimits, type Task } from './aiSettingsModel';
 import { Field, Impact, Reference, SaveBar } from './AiSettingsFields';
 import type { AiAction } from './useAiAction';
 import styles from './AiSettings.module.css';
@@ -66,7 +66,9 @@ export function AiTaskForm({ data, task, action }: { data: AiSettings; task: Tas
   const [budgetMode, setBudgetMode] = useState(current.budget.mode);
   const selected = data.models.find(m => m.identityRef === identity);
   const connection = data.connections.find(c => c.connectionRef === selected?.connectionRef);
-  const modelRequired = task.taskKey !== 'model_probe';
+  const unit = budgetUnit(task);
+  const localRuntime = unit === 'character';
+  const modelRequired = task.taskKey !== 'model_probe' && !localRuntime;
   const isOcr = task.taskKey === 'ocr_recognition';
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -80,15 +82,15 @@ export function AiTaskForm({ data, task, action }: { data: AiSettings; task: Tas
     } catch (error) { action.setNotice({ tone: 'error', text: error instanceof Error ? error.message : '请核对配置。' }); }
   }
   return <form className={styles.form} onSubmit={event => void save(event)}>
-    <h3>{isOcr ? 'OCR 模型' : task.label + '配置'}</h3><p>{TASK_STATE[task.lifecycle] ?? '接入状态未知'} · {budgetText(current.budget)}</p>
+    <h3>{isOcr ? 'OCR 模型' : task.label + '配置'}</h3><p>{TASK_STATE[task.lifecycle] ?? '接入状态未知'} · {budgetText(current.budget, unit)}</p>
     {isOcr ? <p>手动选择图片，识别结果按来源顺序写入研究底稿，可逐张对照原图修正。保存模型配置不会开始识读。</p> : null}
     {modelRequired ? <><Field label={isOcr ? '选择 OCR 模型' : '选择模型'} hint={isOcr ? '复用已有连接和能力；可更换统一运输层支持的模型。文本测试成功不代表图片效果已验证。' : undefined}><select value={identity} onChange={event => setIdentity(event.target.value)} required><option value="">请选择</option>{data.models.map(model => <option key={model.identityRef} value={model.identityRef} disabled={isOcr && (!model.capability || !model.selectionModelRef)}>{data.connections.find(c => c.connectionRef === model.connectionRef)?.name} · {model.modelId}{model.capability ? '' : '（能力待配置）'}</option>)}</select></Field>
       {selected?.capability ? <LimitsFields key={`${identity}:${selected.capability.capabilityRef}`} singleAttempt={isOcr || task.taskKey.startsWith('topic_research') || task.taskKey === 'work_comparison' || task.taskKey === 'creator_research' || task.taskKey === 'creator_account_research' || task.taskKey === 'comment_understanding' || task.taskKey.startsWith('comment_problem_')} limits={current.model?.identityRef === identity ? current.model.limits : null} max={{ ...selected.capability, maxAttempts: data.resources.maxAttempts }} levels={selected.capability.thinkingLevels} /> : <p>当前地址没有已声明能力，请先到模型区补齐。</p>}
-      {selected && connection && data.protocol.apis[connection.api] ? <small>思考等级来自模型的能力声明。 <Link to={`?view=models&tab=technical&connection=${encodeURIComponent(connection.connectionRef)}&model=${encodeURIComponent(selected.identityRef)}`}>编辑模型能力声明</Link></small> : null}</> : <p>模型测试在模型区逐次选择连接与模型；此处仅配置测试任务的额度。</p>}
+      {selected && connection && data.protocol.apis[connection.api] ? <small>思考等级来自模型的能力声明。 <Link to={`?view=models&tab=technical&connection=${encodeURIComponent(connection.connectionRef)}&model=${encodeURIComponent(selected.identityRef)}`}>编辑模型能力声明</Link></small> : null}</> : localRuntime ? <p>使用本机固定的 WeMM 向量模型，不选择外部模型，材料不离开本机。</p> : <p>模型测试在模型区逐次选择连接与模型；此处仅配置测试任务的额度。</p>}
     {task.skillAllowed ? <Field label="固定做法版本" hint="选择新版本并启用后替换当前版本；旧版本仍可切换回退。"><select name="skillVersionRef" defaultValue={current.skillVersionRef ?? ''} required={task.requiresSkill}><option value="">暂不绑定</option>{data.skills.flatMap(skill => skill.versions.map(version => <option key={version.versionRef} value={version.versionRef}>{skill.name} · v{version.versionNo}{version.disableModelInvocation ? '（不供模型自动发现，可人工绑定）' : ''}</option>))}</select></Field> : null}
     {['direction_list_draft', 'direction_proposal'].includes(task.taskKey) ? <fieldset><legend>允许输入的材料列</legend><div className={styles.checklist}>{Object.entries(COLUMNS).map(([key, label]) => <label key={key}><input type="checkbox" name="materialColumns" value={key} defaultChecked={current.materialColumns.includes(key)} />{label}</label>)}</div></fieldset> : null}
-    <div className={styles.grid}><Field label="每日额度"><select value={budgetMode} onChange={event => { const value = event.target.value; if (value === 'unconfigured' || value === 'unlimited' || value === 'capped') setBudgetMode(value); }}><option value="unconfigured">待配置</option><option value="unlimited">当前不设每日上限</option><option value="capped">指定每日 token 上限</option></select></Field>
-      {budgetMode === 'capped' ? <Field label="每日 token 上限" hint="预留额度包含每次输入与输出；未知用量仍占预留。"><input name="budgetTokens" inputMode="numeric" pattern="[1-9][0-9]*" required defaultValue={current.budget.mode === 'capped' ? current.budget.tokens : ''} /></Field> : null}</div>
+    <div className={styles.grid}><Field label="每日额度"><select value={budgetMode} onChange={event => { const value = event.target.value; if (value === 'unconfigured' || value === 'unlimited' || value === 'capped') setBudgetMode(value); }}><option value="unconfigured">待配置</option><option value="unlimited">当前不设每日上限</option><option value="capped">{localRuntime ? '指定每日字符上限' : '指定每日 token 上限'}</option></select></Field>
+      {budgetMode === 'capped' ? <Field label={localRuntime ? '每日字符上限' : '每日 token 上限'} hint={localRuntime ? '按每次本机编码的文本字符数累计；失败的编码也计入。' : '预留额度包含每次输入与输出；未知用量仍占预留。'}><input name="budgetTokens" inputMode="numeric" pattern="[1-9][0-9]*" required defaultValue={current.budget.mode === 'capped' ? current.budget.tokens : ''} /></Field> : null}</div>
     <details><summary>当前版本与配置依据</summary><p>配置 <Reference value={current.taskConfigRef} />；修订 {count(task.revision)}</p><p>已启用做法 <Reference value={task.activeSkillVersionRef} />；{task.approvalReason ?? '尚未启用做法'}</p></details>
     <SaveBar busy={action.busy !== null} />
   </form>;

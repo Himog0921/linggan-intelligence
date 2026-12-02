@@ -3,9 +3,14 @@
 //!
 //! Plan §5.3: each target takes its `RECALL_TOP_K` most similar definitions; the union, plus
 //! every Problem the work already supports, is shown, never more than `CATALOG_RECALL_CAP`.
-//! Plan G4: recall is enabled only when the reference set reaches a top-`RECALL_TOP_K` hit rate
-//! of at least 95%. The gate reads the checked-in qualification, which is bound by hash to the
-//! checked-in reference set and to the pinned model revision; any mismatch keeps recall off.
+//! Plan G4: recall is enabled only when a reference set reaches a top-`RECALL_TOP_K` hit rate
+//! of at least 95%. The gate reads the checked-in qualification, which is bound to the pinned
+//! model revision, the definition text version and K; any mismatch keeps recall off.
+//!
+//! Only an evaluation over real, labelled comments qualifies (decided 2026-11-30 in review):
+//! the checked-in set is SYNTHETIC and self-authored, so it only proves the evaluation's
+//! integrity and stays a regression fixture. A real evaluation is produced locally from a
+//! private set that never enters Git; only its provenance, hash, counts and ranks are committed.
 use super::vector::{DEFINITION_TEXT_VERSION, RECALL_TOP_K};
 use crate::research_text::content_hash;
 use serde::{Deserialize, Serialize};
@@ -53,11 +58,14 @@ pub struct ReferenceComment {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Qualification {
     pub contract: String,
+    /// Where the evaluated set came from. A value starting with `SYNTHETIC` never qualifies.
+    pub provenance: String,
     pub reference_set_sha256: String,
     pub model_revision: String,
     pub text_version: String,
     pub top_k: usize,
     pub definition_count: usize,
+    pub comment_count: usize,
     pub ranks: Vec<usize>,
     pub hits: usize,
     pub hit_rate: f64,
@@ -72,16 +80,56 @@ pub fn reference_set() -> ReferenceSet {
 
 /// Why recall is or is not qualified for `model_revision`. `Ok(rate)` means qualified.
 pub fn qualification_status(model_revision: &str) -> Result<f64, &'static str> {
-    let Ok(qualification) = serde_json::from_str::<Qualification>(QUALIFICATION) else {
+    #[cfg(test)]
+    if let Some(record) = TEST_QUALIFICATION.lock().unwrap().clone() {
+        return status_of(&record, model_revision);
+    }
+    status_of(QUALIFICATION, model_revision)
+}
+
+/// Isolated proofs of the recall path stand in a real-provenance record here; production code
+/// always reads the checked-in record.
+#[cfg(test)]
+pub(crate) static TEST_QUALIFICATION: std::sync::Mutex<Option<String>> =
+    std::sync::Mutex::new(None);
+
+/// A well-formed record with the given provenance and ranks, for tests.
+#[cfg(test)]
+pub(crate) fn test_record(provenance: &str, ranks: &[usize]) -> String {
+    let hits = ranks.iter().filter(|r| **r <= RECALL_TOP_K).count();
+    serde_json::json!({
+        "contract": QUALIFICATION_CONTRACT, "provenance": provenance,
+        "referenceSetSha256": "a".repeat(64),
+        "modelRevision": crate::pi_adapter::WEMM_REVISION,
+        "textVersion": DEFINITION_TEXT_VERSION, "topK": RECALL_TOP_K,
+        "definitionCount": 300, "commentCount": ranks.len(), "ranks": ranks,
+        "hits": hits, "hitRate": 0.0, "top1Hits": 0, "evaluatedOn": "", "note": "",
+    })
+    .to_string()
+}
+
+fn status_of(record: &str, model_revision: &str) -> Result<f64, &'static str> {
+    let Ok(qualification) = serde_json::from_str::<Qualification>(record) else {
         return Err("recall_not_evaluated");
     };
-    let reference = reference_set();
+    let synthetic = qualification
+        .provenance
+        .trim_start()
+        .starts_with("SYNTHETIC");
+    let hex = |value: &str| value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit());
+    let bound_to_fixture = || {
+        let reference = reference_set();
+        qualification.reference_set_sha256 == content_hash(REFERENCE_SET)
+            && qualification.definition_count == reference.definitions.len()
+            && qualification.comment_count == reference.comments.len()
+    };
     if qualification.contract != QUALIFICATION_CONTRACT
-        || qualification.reference_set_sha256 != content_hash(REFERENCE_SET)
+        || qualification.provenance.trim().is_empty()
+        || !hex(&qualification.reference_set_sha256)
         || qualification.text_version != DEFINITION_TEXT_VERSION
-        || qualification.definition_count != reference.definitions.len()
-        || qualification.ranks.len() != reference.comments.len()
-        || reference.comments.is_empty()
+        || qualification.comment_count == 0
+        || qualification.ranks.len() != qualification.comment_count
+        || (synthetic && !bound_to_fixture())
     {
         return Err("recall_reference_mismatch");
     }
@@ -96,10 +144,13 @@ pub fn qualification_status(model_revision: &str) -> Result<f64, &'static str> {
         .iter()
         .filter(|rank| (1..=RECALL_TOP_K).contains(*rank))
         .count();
-    let rate = hits as f64 / qualification.ranks.len() as f64;
     if hits != qualification.hits {
         return Err("recall_reference_mismatch");
     }
+    if synthetic {
+        return Err("recall_synthetic_only");
+    }
+    let rate = hits as f64 / qualification.ranks.len() as f64;
     if rate < RECALL_HIT_RATE_MIN {
         return Err("recall_below_gate");
     }
@@ -185,17 +236,49 @@ mod tests {
         }
     }
 
-    /// The checked-in qualification must stay bound to the checked-in reference set. It may say
-    /// recall is below the gate, but it must never be stale.
+    /// The checked-in qualification is the SYNTHETIC fixture: it must stay bound to the
+    /// checked-in reference set and the pinned runtime, and it must never qualify recall.
     #[test]
-    fn checked_in_qualification_matches_the_reference_set_and_pinned_runtime() {
-        let revision = crate::pi_adapter::PiAdapter::configured()
-            .wemm_revision()
-            .to_owned();
-        match qualification_status(&revision) {
-            Ok(rate) => assert!(rate >= RECALL_HIT_RATE_MIN),
-            Err(reason) => assert_eq!(reason, "recall_below_gate", "qualification is stale"),
-        }
+    fn the_synthetic_qualification_is_intact_and_never_qualifies() {
+        let revision = crate::pi_adapter::WEMM_REVISION;
+        assert_eq!(qualification_status(revision), Err("recall_synthetic_only"));
+        assert!(!recall_qualified(revision));
+        assert_eq!(
+            qualification_status("0000000000000000000000000000000000000000"),
+            Err("recall_model_revision_mismatch")
+        );
+    }
+
+    fn record(provenance: &str, ranks: &[usize]) -> String {
+        test_record(provenance, ranks)
+    }
+
+    #[test]
+    fn only_a_real_evaluation_at_or_above_the_gate_qualifies() {
+        let revision = crate::pi_adapter::WEMM_REVISION;
+        let mut ranks = vec![1; 19];
+        ranks.push(26);
+        assert_eq!(
+            status_of(&record("REAL: private labelled comments", &ranks), revision),
+            Ok(0.95)
+        );
+        ranks.push(40);
+        assert_eq!(
+            status_of(&record("REAL: private labelled comments", &ranks), revision),
+            Err("recall_below_gate")
+        );
+        // A synthetic record not bound to the checked-in fixture is a mismatch, never a pass.
+        assert_eq!(
+            status_of(&record("SYNTHETIC elsewhere", &[1; 20]), revision),
+            Err("recall_reference_mismatch")
+        );
+        let mut forged: serde_json::Value =
+            serde_json::from_str(&record("REAL: x", &[1; 20])).unwrap();
+        forged["hits"] = serde_json::json!(19);
+        assert_eq!(
+            status_of(&forged.to_string(), revision),
+            Err("recall_reference_mismatch")
+        );
     }
 
     fn cosine(a: &[f32], b: &[f32]) -> f64 {
@@ -205,15 +288,22 @@ mod tests {
             .sum()
     }
 
-    /// Offline gate evaluation. Runs the SYNTHETIC reference set (and nothing else) through the
-    /// local WeMM runtime and writes the qualification to `G4_RECALL_QUALIFICATION_OUT`. No
-    /// database is opened and nothing leaves the machine.
+    /// Offline gate evaluation through the local WeMM runtime; writes the qualification record
+    /// to `G4_RECALL_QUALIFICATION_OUT`. It reads the checked-in SYNTHETIC set, or the private
+    /// set at `G4_RECALL_REFERENCE_IN` (same schema, kept outside Git). The record holds only
+    /// provenance, the set's hash, counts and ranks, never a comment. No database is opened and
+    /// nothing leaves the machine.
     #[tokio::test]
-    #[ignore = "local WeMM runtime over the synthetic reference set only"]
+    #[ignore = "local WeMM runtime over a reference set file only"]
     async fn evaluate_recall_reference_set_with_the_local_runtime() {
         let out = std::env::var("G4_RECALL_QUALIFICATION_OUT").expect("output path");
         let adapter = crate::pi_adapter::PiAdapter::configured();
-        let reference = reference_set();
+        let source = match std::env::var_os("G4_RECALL_REFERENCE_IN") {
+            Some(path) => std::fs::read_to_string(path).expect("private reference set"),
+            None => REFERENCE_SET.to_owned(),
+        };
+        let reference: ReferenceSet = serde_json::from_str(&source).expect("reference set");
+        assert_eq!(reference.contract, REFERENCE_CONTRACT);
         let definition_texts: Vec<String> = reference
             .definitions
             .iter()
@@ -248,18 +338,20 @@ mod tests {
         let hits = ranks.iter().filter(|r| **r <= RECALL_TOP_K).count();
         let qualification = Qualification {
             contract: QUALIFICATION_CONTRACT.into(),
-            reference_set_sha256: content_hash(REFERENCE_SET),
+            provenance: reference.provenance.clone(),
+            reference_set_sha256: content_hash(&source),
             model_revision: adapter.wemm_revision().into(),
             text_version: DEFINITION_TEXT_VERSION.into(),
             top_k: RECALL_TOP_K,
             definition_count: reference.definitions.len(),
+            comment_count: ranks.len(),
             hits,
             hit_rate: (hits as f64 / ranks.len() as f64 * 10_000.0).round() / 10_000.0,
             top1_hits: ranks.iter().filter(|r| **r == 1).count(),
             ranks,
             evaluated_on: std::env::var("G4_RECALL_EVALUATED_ON").unwrap_or_default(),
-            note: "Local WeMM document mode over the SYNTHETIC reference set only; comments \
-                   are encoded as raw text exactly as T1 recall encodes researchText."
+            note: "Local WeMM document mode; comments are encoded as raw text exactly as T1 \
+                   recall encodes researchText. Ranks are recorded, texts are not."
                 .into(),
         };
         std::fs::write(

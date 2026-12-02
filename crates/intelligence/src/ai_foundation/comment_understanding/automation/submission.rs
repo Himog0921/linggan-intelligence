@@ -209,14 +209,19 @@ async fn hold_for_catalog_in(
 }
 
 /// Return scheduled targets whose submitted unit was skipped for a retryable reason to the
-/// waiting state. The skipped batch, its request and the item's failure code stay as they were;
+/// waiting state. A local-runtime skip waits at least 15 minutes and until the runtime's
+/// failure backoff ends, so a broken runtime is not resubmitted on every scan. The skipped batch, its request and the item's failure code stay as they were;
 /// only the selection's pointer to its latest submission is cleared, as the schema requires for
 /// a target that is not `submitted`. Paused schedules are left until they resume.
 async fn reopen_in(tx: &mut Transaction<'_, Postgres>) -> Result<(), FoundationError> {
     sqlx::query(
         "UPDATE linggan_comment_research_selection_target t
          SET submission_state='admission_blocked',submission_reason=c.failure_code,
-             submitted_batch_ref=NULL,next_check_at=scope_001_now()
+             submitted_batch_ref=NULL,
+             next_check_at=CASE WHEN c.failure_code='comment_embedding_unavailable'
+               THEN greatest(scope_001_now()+interval '15 minutes',
+                             COALESCE(linggan_comment_embedding_backoff_until(),scope_001_now()))
+               ELSE scope_001_now() END
          FROM linggan_comment_research_automation a,linggan_comment_research_request r
          JOIN linggan_material_comment m ON m.material_ref=r.source_ref
          JOIN linggan_comment_research_unit_target u USING(request_ref)

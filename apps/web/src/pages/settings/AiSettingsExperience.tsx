@@ -12,7 +12,7 @@ import { NoticeLine } from './AiSettingsFields';
 import { ConnectionForm, EgressForm, ProbeForm } from './AiModelSection';
 import { AiTaskSection, AiTaskForm, ControlAction } from './AiTaskSection';
 import { AiSkillSection } from './AiSkillSection';
-import { BATCH_STATE, MATERIAL, TASK_STATE, budgetText, count, type AiSettings, type Task } from './aiSettingsModel';
+import { BATCH_STATE, MATERIAL, TASK_STATE, budgetText, budgetUnit, count, type AiSettings, type Task } from './aiSettingsModel';
 import type { AiAction } from './useAiAction';
 import styles from './AiSettingsExperience.module.css';
 
@@ -103,7 +103,7 @@ function checksFor(data: AiSettings, task: Task): Check[] {
     { title: '业务执行接入', okay: task.lifecycle === 'active' && Boolean(task.handlerContract) && task.handlerContract === configuration.executionContract, detail: task.lifecycle === 'active' ? '执行处理器与配置版本需匹配' : TASK_STATE[task.lifecycle] ?? '接入状态未知' },
     { title: '全局、执行器和工作开关', okay: controlsComplete ? requiredControls.every(control => control.enabled) : null, detail: controlsComplete ? requiredControls.filter(control => !control.enabled).map(control => control.scope === 'global' ? '全局已关闭' : control.scope === 'executor' ? '执行器已关闭' : '工作已暂停').join('、') || '三个开关已启用' : '开关记录尚未齐全' },
     { title: '当前模型与调用资格', okay: hasModel, detail: configuration.model ? (model?.probe?.modelCallable === true && model.probe.state === 'succeeded' ? '模型已响应，仍由服务端复核' : '当前模型的有效调用测试尚未通过') : '未分配已验证的模型' },
-    { title: '每日额度', okay: configuration.budget.mode !== 'unconfigured', detail: budgetText(configuration.budget) },
+    { title: '每日额度', okay: configuration.budget.mode !== 'unconfigured', detail: budgetText(configuration.budget, budgetUnit(task)) },
     { title: '固定做法版本', okay: !task.requiresSkill || (Boolean(configuration.skillVersionRef) && configuration.skillVersionRef === task.activeSkillVersionRef), detail: task.requiresSkill ? (task.activeSkillVersionRef ? '需与当前已启用做法一致' : '尚未启用必须的做法') : '该工作不强制绑定做法' },
     { title: '当前地址的材料许可', okay: material ? (model ? licenses.every(license => license?.allowed === true) : null) : null, detail: material ? (model ? material.map((item, index) => (MATERIAL[item] ?? item) + (licenses[index]?.allowed ? '已批准' : '未批准')).join('、') : '需核对端点、工作与材料许可') : '当前业务的许可类别需要服务端确认' },
   ];
@@ -116,7 +116,7 @@ function CapabilityDrawer({ data, task, action, onClose }: { data: AiSettings; t
     <div className={styles.drawerSummary}><b>{task.lifecycle !== 'active' ? '目前不能执行新工作' : failed ? '尚未满足全部已知运行条件' : '已知配置通过，执行仍需服务端复核'}</b><small>{failed} 项尚未确认或通过 · 前端诊断不代替最终运行准入</small></div>
     {task.taskKey === 'ocr_recognition' ? <AiTaskForm key={task.revision} data={data} task={task} action={action}/> : null}
     <h3 className={styles.blockTitle}>运行条件</h3><div className={styles.checkList}>{checks.map(check => <div className={styles.checkRow} key={check.title}><span className={styles.checkMark} data-ok={String(check.okay)}>{check.okay === true ? '✓' : check.okay === false ? '!' : '?'}</span><div><b>{check.title}</b><small>{check.detail}</small></div></div>)}</div>
-    <h3 className={styles.blockTitle}>现有配置</h3><dl className={styles.definition}><dt>模型</dt><dd>{task.configuration.model?.modelId ?? '未配置'}</dd><dt>做法版本</dt><dd>{task.configuration.skillVersionRef ? '已选择固定版本' : '未绑定'}</dd><dt>每日额度</dt><dd>{budgetText(task.configuration.budget)}</dd><dt>工作开关</dt><dd>{data.controls.find(c => c.taskKey === task.taskKey) ? data.controls.find(c => c.taskKey === task.taskKey)?.enabled ? '已启用' : '未启用' : '未知'}</dd></dl>
+    <h3 className={styles.blockTitle}>现有配置</h3><dl className={styles.definition}><dt>模型</dt><dd>{task.configuration.model?.modelId ?? '未配置'}</dd><dt>做法版本</dt><dd>{task.configuration.skillVersionRef ? '已选择固定版本' : '未绑定'}</dd><dt>每日额度</dt><dd>{budgetText(task.configuration.budget, budgetUnit(task))}</dd><dt>工作开关</dt><dd>{data.controls.find(c => c.taskKey === task.taskKey) ? data.controls.find(c => c.taskKey === task.taskKey)?.enabled ? '已启用' : '未启用' : '未知'}</dd></dl>
     <div className={styles.drawerFooter}><Link className={styles.actionLink} to={'?view=advanced&area=work&task=' + encodeURIComponent(task.taskKey)} onClick={onClose}>查看工作配置 <IntelligenceIcon name="forward" size={16}/></Link><Link className={styles.subtleLink} to={'?view=runs&task=' + encodeURIComponent(task.taskKey)} onClick={onClose}>查看调用记录</Link></div>
   </Drawer>;
 }

@@ -49,8 +49,10 @@ Mog 2026-11-30 选择根治方案（G4）。行为见[评论理解合同](../dat
 1. `scripts/local-runtime.sh migrate` 应用 `0252_comment_problem_definition_vector`。执行器启动时要求该迁移已记录。迁移不打开任何开关，不配置预算。
 2. `scripts/runtime/prepare-wemm-embedding.sh --check` 确认本机 WeMM 运行时与模型快照就绪（不下载）。
 3. 回填预演：`LINGGAN_LOCAL_DATABASE_URL=<回环 DSN> linggan-comment-definition-vectors --dry-run` 只统计缺向量的定义，不启动模型、不写入。
-4. Mog 决定后：为 `comment_embedding` 保存任务配置（不选模型，预算为 unlimited 或按字符的 capped），并打开该任务开关。之后 `--apply` 回填；未回填时执行器也会每次补算最多 1024 条。
-5. 开关打开后，超过 200 条的领域按召回模式派发研究单元，整理改为向量配对。`comment_problem_consolidation` 仍需单独配置模型、预算、`comment_material` 外发许可并打开开关。
+4. Mog 决定后：在 AI 设置 → 高级配置 → 工作配置与额度，为"需求定义向量（本机）"保存配置（不选模型；预算为"当前不设每日上限"或"每日字符上限"），并打开该任务开关。之后 `--apply` 回填；未回填时执行器维护步骤每 5 秒最多补 64 条。
+5. 开关打开后，候选整理改为向量配对（领域缺向量时整理条目以 `comment_vectors_pending` 等待）。`comment_problem_consolidation` 仍需单独配置模型、预算、`comment_material` 外发许可并打开开关。**召回模式不会因此打开**：它还需要一份真实评论评估的门槛记录（合同 §12），当前没有，超过 200 条的领域研究单元仍跳过并在自动化中等待。
+   - 资源：本机 WeMM 冷启动约 13 秒（2026-12-01 本机合成文本实测：MPS bf16，进程常驻 RSS 约 0.84 GB，MPS 已分配约 5.4 GB、驱动占用约 6.0 GB）。运行时进程由 AI 执行器独占，所有编码请求经同一互斥锁串行，维护步骤与研究单元的评论编码互相等待；研究单元等待期间持续续租。
+   - 连续失败时运行时退避 15 分钟起、逐次加倍、最长 4 小时；退避期间不编码、不计费，自动化不提交需要召回的评论。
 6. 回退：关闭 `comment_embedding` 开关即回到 G4 之前的行为（超过上限的单元跳过并在自动化中等待）。已写入的向量与调用登记保留。
 
 ## AI-GEN1 / PR-1B 独立执行进程候选（未部署）

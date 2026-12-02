@@ -121,6 +121,7 @@ async fn work_loop(
     let mut opportunity_jobs = JoinSet::new();
     let mut selection_jobs = JoinSet::new();
     let mut lens_jobs = JoinSet::new();
+    let mut vector_jobs = JoinSet::new();
     let mut failure = None;
     let mut poll = tokio::time::interval(Duration::from_millis(200));
     poll.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -133,6 +134,7 @@ async fn work_loop(
             corpus_jobs.shutdown().await;
             selection_jobs.shutdown().await;
             lens_jobs.shutdown().await;
+            vector_jobs.shutdown().await;
             return failure.map_or(Ok(()), Err);
         }
         tokio::select! {
@@ -151,6 +153,11 @@ async fn work_loop(
             result=lens_jobs.join_next(),if !lens_jobs.is_empty()=>{
                 if let Some(Err(error))=result {
                     eprintln!("content lens refresh interrupted: {error}");
+                }
+            },
+            result=vector_jobs.join_next(),if !vector_jobs.is_empty()=>{
+                if let Some(Err(error))=result {
+                    eprintln!("comment definition vector maintenance interrupted: {error}");
                 }
             },
             result=selection_jobs.join_next(),if !selection_jobs.is_empty()=>{
@@ -197,6 +204,16 @@ async fn work_loop(
                         selection_jobs.spawn(async move {
                             if let Err(error) = crate::ai_foundation::comment_understanding::automation::tick(&selection_db).await {
                                 eprintln!("comment research selection scan deferred: {error}");
+                            }
+                        });
+                    }
+                    if vector_jobs.is_empty() {
+                        // One bounded step at a time and off the work loop: a cold local
+                        // runtime must not delay claims, and items never fill vectors themselves.
+                        let (vector_db, vector_adapter) = (db.clone(), adapter.clone());
+                        vector_jobs.spawn(async move {
+                            if let Err(error) = crate::ai_foundation::comment_understanding::vector::maintain(&vector_db, &vector_adapter).await {
+                                eprintln!("comment definition vector maintenance deferred: {error}");
                             }
                         });
                     }

@@ -8,6 +8,7 @@ use crate::ai_foundation::comment_understanding::{
     consolidation_queue,
     vector::{self, CATALOG_RECALL_CAP, VectorError},
 };
+use std::collections::BTreeSet;
 
 fn stub_adapter(model: Option<&str>) -> PiAdapter {
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -254,6 +255,12 @@ async fn the_embedding_gate_stays_closed_until_configured_and_charges_a_capped_b
     .await
     .unwrap();
     assert_eq!(charged, (1, 1, 5));
+    let outcomes = "SELECT count(*) FILTER(WHERE ok) FROM linggan_comment_embedding_outcome";
+    assert_eq!(
+        count(db, outcomes).await,
+        1,
+        "the admitted call recorded its success"
+    );
     assert_no_comment_vector(db).await;
 }
 
@@ -339,52 +346,125 @@ async fn vector_pairing_merges_the_runs_duplicate_and_the_backfill_counts_first(
     assert_no_comment_vector(db).await;
 }
 
-#[tokio::test]
-#[ignore = "owned isolated PostgreSQL, loopback provider and local stub runtime only"]
-async fn an_oversized_catalog_is_recalled_for_the_unit_instead_of_skipped() {
-    let mut env = environment("cu_g4_recall", "normal").await;
-    let db = env.db.clone();
+/// Stands in a real-provenance qualification for the duration of one test.
+struct RealQualification;
+impl RealQualification {
+    fn install() -> Self {
+        *super::super::recall::TEST_QUALIFICATION.lock().unwrap() = Some(
+            super::super::recall::test_record("REAL: isolated proof stand-in", &[1; 20]),
+        );
+        Self
+    }
+}
+impl Drop for RealQualification {
+    fn drop(&mut self) {
+        *super::super::recall::TEST_QUALIFICATION.lock().unwrap() = None;
+    }
+}
+
+/// Like `Env::settle`, but a unit may wait with one of `allowed` reasons while the executor's
+/// maintenance step fills vectors. Returns the wait reasons seen.
+async fn settle_allowing(env: &Env, batch: Uuid, allowed: &[&str]) -> BTreeSet<String> {
+    let drain = crate::model_worker_drain::ModelWorkerDrain::new();
+    let running = tokio::spawn(crate::ai_foundation::executor::service::run(
+        env.db.clone(),
+        "synthetic-comment-understanding-service",
+        4,
+        Arc::new(crate::model_secrets::SyntheticModelSecrets),
+        env.adapter.clone(),
+        drain.clone(),
+    ));
+    let mut seen = BTreeSet::new();
+    tokio::time::timeout(Duration::from_secs(120), async {
+        loop {
+            let states: Vec<(String, Option<String>)> = sqlx::query_as(
+                "SELECT c.state,c.wait_reason FROM linggan_ai_batch_item i JOIN linggan_ai_batch_item_control c USING(item_ref) WHERE i.batch_ref=$1",
+            )
+            .bind(batch)
+            .fetch_all(env.db.pool())
+            .await
+            .unwrap();
+            for (_, wait) in &states {
+                if let Some(wait) = wait {
+                    assert!(allowed.contains(&wait.as_str()), "unexpected wait: {states:?}");
+                    seen.insert(wait.clone());
+                }
+            }
+            if states.iter().all(|(state, _)| state != "pending" && state != "running") {
+                break;
+            }
+            assert!(!running.is_finished(), "executor stopped: {states:?}");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the batch did not settle");
+    drain.request();
+    let _ = running.await;
+    seen
+}
+
+/// One researched comment on `recall-work`, then the catalog grown past the full limit with
+/// definitions that have no vectors yet. Returns (work, other work, live catalog size).
+async fn oversized_catalog(env: &Env) -> (Uuid, Uuid, usize) {
     let l1: Uuid = sqlx::query_scalar(
         "SELECT config_ref FROM linggan_model_config ORDER BY created_at LIMIT 1",
     )
-    .fetch_one(db.pool())
+    .fetch_one(env.db.pool())
     .await
     .unwrap();
-    let work = published_work_with_l1(&env, "recall-work", l1).await;
-    let other = published_work_with_l1(&env, "recall-other", l1).await;
+    let work = published_work_with_l1(env, "recall-work", l1).await;
+    let other = published_work_with_l1(env, "recall-other", l1).await;
     let seed = env
         .comment("recall-work", "c0", "我的孩子得提醒才开始", "reader-a")
         .await;
     let (_, first) = env.run(&[selection(work, seed)], false).await;
     env.settle(first).await;
-    grow_catalog_past_the_full_limit(&db).await;
+    grow_catalog_past_the_full_limit(&env.db).await;
     let total = env.problems().await.len();
     assert!(total > CATALOG_FULL_MAX);
+    (work, other, total)
+}
+
+async fn recall_available(db: &Database) -> bool {
+    let mut tx = db.pool().begin().await.unwrap();
+    vector::recall_available_in(&mut tx).await.unwrap()
+}
+
+#[tokio::test]
+#[ignore = "owned isolated PostgreSQL, loopback provider and local stub runtime only"]
+async fn recall_needs_a_real_qualification_and_waits_for_maintained_vectors() {
+    let mut env = environment("cu_g4_recall", "normal").await;
+    env.adapter = stub_adapter(None);
+    let db = env.db.clone();
+    let (work, other, total) = oversized_catalog(&env).await;
     enable_embedding(&db, BudgetPolicy::Unlimited).await;
 
-    // An open gate whose runtime cannot start skips the unit before any model call.
-    env.adapter = stub_adapter(Some("fail"));
-    let prodding = env
+    // The checked-in qualification is synthetic: the gate is open, but recall is not used.
+    assert!(!recall_available(&db).await);
+    let early = env
         .comment("recall-other", "c1", "我家孩子要催促才动笔", "reader-b")
         .await;
-    let (_, failed) = env.run(&[selection(other, prodding)], false).await;
-    env.settle(failed).await;
-    assert_eq!(
-        item_state(&db, failed).await,
-        (
-            "skipped".to_owned(),
-            Some("comment_embedding_unavailable".to_owned()),
-            None
-        )
+    let (_, unqualified) = env.run(&[selection(other, early)], false).await;
+    env.settle(unqualified).await;
+    let skipped = (
+        "skipped".to_owned(),
+        Some("comment_catalog_too_large".to_owned()),
+        None,
     );
+    assert_eq!(item_state(&db, unqualified).await, skipped);
 
-    // With the runtime available the unit is dispatched with a recalled catalog.
-    env.adapter = stub_adapter(None);
+    // With a real qualification the unit waits, uncharged, until the executor's maintenance
+    // step has filled every definition vector, then sees a recalled catalog.
+    let _real = RealQualification::install();
+    assert!(recall_available(&db).await);
     let reminder = env
         .comment("recall-work", "c2", "我家孩子也要提醒", "reader-c")
         .await;
     let (_, recalled) = env.run(&[selection(work, reminder)], false).await;
-    env.settle(recalled).await;
+    let seen = settle_allowing(&env, recalled, &["comment_vectors_pending"]).await;
+    let stored = "SELECT count(*) FROM linggan_comment_problem_definition_vector";
+    assert_eq!(count(&db, stored).await as usize, total);
     let (mode, model, shown): (String, Option<String>, Vec<Uuid>) = sqlx::query_as(
         "SELECT d.catalog_mode,d.recall_model_revision,d.catalog_problem_refs
          FROM linggan_comment_research_unit_dispatch d JOIN linggan_comment_research_unit u USING(unit_ref)
@@ -394,10 +474,11 @@ async fn an_oversized_catalog_is_recalled_for_the_unit_instead_of_skipped() {
     .fetch_one(db.pool())
     .await
     .unwrap();
-    assert_eq!(mode, "recall");
-    assert_eq!(model.as_deref(), Some(crate::pi_adapter::WEMM_REVISION));
-    assert!(!shown.is_empty() && shown.len() <= CATALOG_RECALL_CAP);
-    assert!(shown.len() < total);
+    assert_eq!(
+        (mode.as_str(), model.as_deref()),
+        ("recall", Some(crate::pi_adapter::WEMM_REVISION))
+    );
+    assert!(!shown.is_empty() && shown.len() <= CATALOG_RECALL_CAP && shown.len() < total);
     // The Problem this work already supports is always shown, and the model matched it.
     let supported: Uuid = sqlx::query_scalar(
         "SELECT DISTINCT problem_ref FROM linggan_comment_problem_support WHERE work_ref=$1",
@@ -410,29 +491,71 @@ async fn an_oversized_catalog_is_recalled_for_the_unit_instead_of_skipped() {
     let request = env.unit_requests().last().unwrap().clone();
     assert_eq!(request["catalog"].as_array().unwrap().len(), shown.len());
     let results = env.results().await;
-    assert!(
-        result_of(&results, "c2")["signals"][0]["problemRef"] == json!(supported),
-        "{results:?}"
+    assert_eq!(
+        result_of(&results, "c2")["signals"][0]["problemRef"],
+        json!(supported)
     );
     let output = item_output(&db, recalled).await;
     assert_eq!(output["catalog"]["catalogMode"], "recall", "{output}");
     assert_eq!(output["catalog"]["catalogTotal"], total, "{output}");
-    // Every live definition got a vector; the comment's own vector was charged, not stored.
-    assert_eq!(
-        count(
-            &db,
-            "SELECT count(*) FROM linggan_comment_problem_definition_vector"
-        )
-        .await as usize,
-        total
-    );
-    assert_eq!(
-        count(
-            &db,
-            "SELECT count(*) FROM linggan_comment_embedding_call WHERE purpose='recall_query'"
-        )
-        .await,
-        1
-    );
+    // The unit encoded only its own comment, once, and kept no comment vector.
+    let queries =
+        "SELECT count(*) FROM linggan_comment_embedding_call WHERE purpose='recall_query'";
+    assert_eq!(count(&db, queries).await, 1);
+    assert!(seen.contains("comment_vectors_pending"), "{seen:?}");
     assert_no_comment_vector(&db).await;
+}
+
+#[tokio::test]
+#[ignore = "owned isolated PostgreSQL, loopback provider and local stub runtime only"]
+async fn a_failing_runtime_skips_once_then_backs_off_without_charging() {
+    let mut env = environment("cu_g4_backoff", "normal").await;
+    env.adapter = stub_adapter(None);
+    let db = env.db.clone();
+    let (_, other, _) = oversized_catalog(&env).await;
+    enable_embedding(&db, BudgetPolicy::Unlimited).await;
+    vector::backfill(&db, Some(&env.adapter), None)
+        .await
+        .unwrap();
+    let _real = RealQualification::install();
+    assert!(recall_available(&db).await);
+
+    // The runtime fails on the unit's own comment: skipped before any model call, recorded.
+    env.adapter = stub_adapter(Some("fail"));
+    let calls = "SELECT count(*) FROM linggan_comment_embedding_call";
+    let before = count(&db, calls).await;
+    let first = env
+        .comment("recall-other", "c1", "我家孩子要催促才动笔", "reader-b")
+        .await;
+    let (_, failed) = env.run(&[selection(other, first)], false).await;
+    env.settle(failed).await;
+    let unavailable = (
+        "skipped".to_owned(),
+        Some("comment_embedding_unavailable".to_owned()),
+        None,
+    );
+    assert_eq!(item_state(&db, failed).await, unavailable);
+    assert_eq!(count(&db, calls).await, before + 1);
+    let failures = "SELECT count(*) FROM linggan_comment_embedding_outcome WHERE NOT ok";
+    assert_eq!(count(&db, failures).await, 1);
+    let backoff: bool = sqlx::query_scalar(
+        "SELECT linggan_comment_embedding_backoff_until() BETWEEN scope_001_now()+interval '14 minutes' AND scope_001_now()+interval '16 minutes'",
+    )
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    assert!(backoff);
+    // While backing off, automation holds and a unit is skipped without encoding or charging.
+    assert!(!recall_available(&db).await);
+    let second = env
+        .comment("recall-other", "c3", "我家孩子也要催促", "reader-d")
+        .await;
+    let (_, held) = env.run(&[selection(other, second)], false).await;
+    env.settle(held).await;
+    assert_eq!(item_state(&db, held).await, unavailable);
+    assert_eq!(
+        count(&db, calls).await,
+        before + 1,
+        "no charge while backing off"
+    );
 }

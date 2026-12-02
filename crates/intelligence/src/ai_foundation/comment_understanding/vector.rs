@@ -27,8 +27,7 @@ pub const PAIR_FLOOR: f64 = 0.45;
 /// Plan §5.7: definitions recalled per target, and the most a recalled catalog may show.
 pub const RECALL_TOP_K: usize = 25;
 pub const CATALOG_RECALL_CAP: usize = 150;
-/// The most definitions one fill pass encodes, so a single executor step stays bounded even
-/// before the backfill has run.
+/// The most definitions one pass of the operator backfill encodes; it holds no item lease.
 pub const FILL_LIMIT: usize = 1024;
 const TASK: &str = "comment_embedding";
 
@@ -165,7 +164,7 @@ async fn charge_in(
     purpose: Purpose,
     model_revision: &str,
     texts: &[String],
-) -> Result<(), VectorError> {
+) -> Result<Uuid, VectorError> {
     let config = check_in(tx).await?;
     // The same per-task day lock as model budgets, so the read and the charge share one day.
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended(current_database()||':'||current_schema()||':ai-budget:'||$1,4540139))")
@@ -190,11 +189,12 @@ async fn charge_in(
     {
         return Err(VectorError::Denied(vec!["daily_budget_exhausted".into()]));
     }
+    let call = Uuid::new_v4();
     sqlx::query(
         "INSERT INTO linggan_comment_embedding_call(call_ref,task_config_ref,purpose,domain_ref,model_revision,text_count,char_count,budget_day)
          VALUES($1,$2,$3,$4,$5,$6,$7,linggan_ai_budget_day(scope_001_now()))",
     )
-    .bind(Uuid::new_v4())
+    .bind(call)
     .bind(config)
     .bind(purpose.as_str())
     .bind(domain)
@@ -203,28 +203,66 @@ async fn charge_in(
     .bind(chars)
     .execute(&mut **tx)
     .await?;
-    Ok(())
+    Ok(call)
 }
 
-/// Whether a unit of `domain` past the full-catalog limit could be dispatched in recall mode now:
-/// recall is qualified for the pinned runtime and the `comment_embedding` gate is open. Budget
-/// usage and the runtime itself are only checked when a unit actually encodes.
+/// What the `comment_embedding` gate and the runtime's recent health allow right now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Readiness {
+    /// The gate refuses (not configured, or a switch is off).
+    Closed,
+    /// Recent runtime failures back encoding off; nothing is attempted or charged.
+    BackingOff,
+    /// A capped budget is used up for the budget day.
+    BudgetExhausted,
+    Open,
+}
+
+/// Reads readiness without charging: the gate, the failure backoff and, for a capped budget,
+/// whether anything is left today.
+pub async fn readiness_in(
+    tx: &mut Transaction<'_, Postgres>,
+) -> Result<Readiness, FoundationError> {
+    let config = match check_in(tx).await {
+        Ok(config) => config,
+        Err(VectorError::Denied(_)) => return Ok(Readiness::Closed),
+        Err(VectorError::Foundation(error)) => return Err(error),
+        Err(VectorError::Runtime(_)) => return Ok(Readiness::BackingOff),
+    };
+    let (backing_off, exhausted): (bool, bool) = sqlx::query_as(
+        "SELECT COALESCE(linggan_comment_embedding_backoff_until()>scope_001_now(),false),
+          c.budget_mode='capped' AND (SELECT COALESCE(sum(char_count),0) FROM linggan_comment_embedding_call
+            WHERE budget_day=linggan_ai_budget_day(scope_001_now()))>=c.daily_token_limit
+         FROM linggan_ai_task_config c WHERE c.task_config_ref=$1",
+    )
+    .bind(config)
+    .fetch_one(&mut **tx)
+    .await?;
+    Ok(if backing_off {
+        Readiness::BackingOff
+    } else if exhausted {
+        Readiness::BudgetExhausted
+    } else {
+        Readiness::Open
+    })
+}
+
+/// Whether a unit past the full-catalog limit could be dispatched in recall mode now: recall
+/// is qualified by a real-comment evaluation for the pinned runtime, the gate is open, the
+/// runtime is not backing off and the budget is not used up. Missing definition vectors only
+/// delay a unit (it waits without being charged), so they do not count here.
 pub async fn recall_available_in(
     tx: &mut Transaction<'_, Postgres>,
 ) -> Result<bool, FoundationError> {
     if !super::recall::recall_qualified(crate::pi_adapter::WEMM_REVISION) {
         return Ok(false);
     }
-    match check_in(tx).await {
-        Ok(_) => Ok(true),
-        Err(VectorError::Denied(_)) => Ok(false),
-        Err(VectorError::Foundation(error)) => Err(error),
-        Err(VectorError::Runtime(_)) => Ok(false),
-    }
+    Ok(readiness_in(tx).await? == Readiness::Open)
 }
 
 /// Encodes `texts` in runtime-sized chunks, each admitted and charged in its own short
-/// transaction before the runtime is called. No transaction is held across a model call.
+/// transaction before the runtime is called, and records whether the call succeeded. No
+/// transaction is held across a model call.
 pub(crate) async fn embed(
     db: &Database,
     adapter: &PiAdapter,
@@ -235,14 +273,15 @@ pub(crate) async fn embed(
     let mut vectors = Vec::with_capacity(texts.len());
     for chunk in texts.chunks(crate::pi_adapter::WEMM_MAX_TEXTS) {
         let mut tx = db.pool().begin().await?;
-        charge_in(&mut tx, domain, purpose, adapter.wemm_revision(), chunk).await?;
+        let call = charge_in(&mut tx, domain, purpose, adapter.wemm_revision(), chunk).await?;
         tx.commit().await?;
-        vectors.extend(
-            adapter
-                .embed_wemm_documents(chunk)
-                .await
-                .map_err(VectorError::Runtime)?,
-        );
+        let encoded = adapter.embed_wemm_documents(chunk).await;
+        sqlx::query("INSERT INTO linggan_comment_embedding_outcome(call_ref,ok) VALUES($1,$2)")
+            .bind(call)
+            .bind(encoded.is_ok())
+            .execute(db.pool())
+            .await?;
+        vectors.extend(encoded.map_err(VectorError::Runtime)?);
     }
     Ok(vectors)
 }
@@ -355,6 +394,41 @@ pub async fn fill_domain(
         computed,
         remaining: total.saturating_sub(missing.len()),
     })
+}
+
+/// Definitions one maintenance step encodes: two runtime requests.
+pub const MAINTENANCE_LIMIT: usize = 64;
+
+/// One bounded maintenance step of the executor (S1): while the gate is open and the runtime is
+/// not backing off, encode up to [`MAINTENANCE_LIMIT`] missing definition vectors of the domain
+/// whose oldest live definition lacks one. Research and consolidation items never encode
+/// definitions themselves; they wait until this step (or the backfill) has filled them.
+pub async fn maintain(
+    db: &Database,
+    adapter: &PiAdapter,
+) -> Result<Option<(Uuid, Fill)>, VectorError> {
+    let mut tx = db.pool().begin().await?;
+    if readiness_in(&mut tx).await? != Readiness::Open {
+        return Ok(None);
+    }
+    let domain: Option<Uuid> = sqlx::query_scalar(concat!(
+        "SELECT d.domain_ref FROM linggan_comment_problem_definition d",
+        live_definition!(),
+        "AND NOT EXISTS(SELECT 1 FROM linggan_comment_problem_definition_vector v
+           WHERE v.definition_ref=d.definition_ref AND v.model_revision=$1)
+         ORDER BY d.created_at,d.definition_ref LIMIT 1"
+    ))
+    .bind(adapter.wemm_revision())
+    .fetch_optional(&mut *tx)
+    .await?;
+    tx.rollback().await?;
+    let Some(domain) = domain else {
+        return Ok(None);
+    };
+    Ok(Some((
+        domain,
+        fill_domain(db, adapter, domain, MAINTENANCE_LIMIT).await?,
+    )))
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
