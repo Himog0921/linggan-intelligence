@@ -203,32 +203,55 @@ pub(super) async fn save(
     .bind(metric_version)
     .execute(&mut **tx)
     .await?;
-    let mut written = 0;
+    // One statement per Problem keeps the batch's write phase short; values are unchanged.
+    let (mut creator_id, mut window_days, mut protocol_version) =
+        (Vec::new(), Vec::new(), Vec::new());
+    let (mut k, mut n, mut ci_low, mut ci_high, mut sufficient) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for group in groups {
         for density in group.ranked.iter().chain(&group.insufficient) {
-            sqlx::query(
-                "INSERT INTO linggan_opportunity_creator_problem_density(
-                 creator_id,problem_ref,window_days,taxonomy_version,metric_def_version,protocol_version,
-                 k,n,ci_low,ci_high,sufficient,input_fingerprint,computed_as_of)
-                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::timestamptz)",
-            )
-            .bind(&density.creator_id)
-            .bind(problem)
-            .bind(i32::try_from(group.window_days).map_err(|_| MetricCalculationError::CountOverflow)?)
-            .bind(taxonomy_version)
-            .bind(metric_version)
-            .bind(group.protocol_version)
-            .bind(i32::try_from(density.k).map_err(|_| MetricCalculationError::CountOverflow)?)
-            .bind(i32::try_from(density.n).map_err(|_| MetricCalculationError::CountOverflow)?)
-            .bind(density.ci_low)
-            .bind(density.ci_high)
-            .bind(density.sufficient)
-            .bind(fingerprint)
-            .bind(as_of)
-            .execute(&mut **tx)
-            .await?;
-            written += 1;
+            creator_id.push(density.creator_id.as_str());
+            window_days.push(
+                i32::try_from(group.window_days)
+                    .map_err(|_| MetricCalculationError::CountOverflow)?,
+            );
+            protocol_version.push(group.protocol_version);
+            k.push(i32::try_from(density.k).map_err(|_| MetricCalculationError::CountOverflow)?);
+            n.push(i32::try_from(density.n).map_err(|_| MetricCalculationError::CountOverflow)?);
+            ci_low.push(density.ci_low);
+            ci_high.push(density.ci_high);
+            sufficient.push(density.sufficient);
         }
+    }
+    let written = creator_id.len();
+    if written != 0 {
+        sqlx::query(
+            "INSERT INTO linggan_opportunity_creator_problem_density(
+             creator_id,problem_ref,window_days,taxonomy_version,metric_def_version,protocol_version,
+             k,n,ci_low,ci_high,sufficient,input_fingerprint,computed_as_of)
+             SELECT row.creator_id,$1,row.window_days,$2,$3,row.protocol_version,row.k,row.n,
+                    row.ci_low,row.ci_high,row.sufficient,$4,$5::timestamptz
+             FROM unnest($6::text[],$7::int[],$8::int[],$9::int[],$10::int[],$11::float8[],
+                         $12::float8[],$13::bool[])
+               WITH ORDINALITY AS row(creator_id,window_days,protocol_version,k,n,ci_low,ci_high,
+                    sufficient,ordinal)
+             ORDER BY row.ordinal",
+        )
+        .bind(problem)
+        .bind(taxonomy_version)
+        .bind(metric_version)
+        .bind(fingerprint)
+        .bind(as_of)
+        .bind(&creator_id)
+        .bind(&window_days)
+        .bind(&protocol_version)
+        .bind(&k)
+        .bind(&n)
+        .bind(&ci_low)
+        .bind(&ci_high)
+        .bind(&sufficient)
+        .execute(&mut **tx)
+        .await?;
     }
     Ok(written)
 }
