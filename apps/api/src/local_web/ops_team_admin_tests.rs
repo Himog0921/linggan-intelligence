@@ -350,3 +350,68 @@ async fn public_host_serves_reset_acceptance_anonymously_but_keeps_admin_tools_p
         assert_eq!(response.status(), StatusCode::FORBIDDEN, "{method} {path}");
     }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "isolated PostgreSQL; set LOCAL_001_PROOF_DATABASE_URL"]
+async fn mutual_demotion_never_deadlocks_or_removes_every_admin() {
+    let database = database("tadm_mutual").await;
+    let pool = database.pool().clone();
+    let app = app_with_database(database.clone());
+    for _ in 0..5 {
+        let (a_email, b_email) = (unique_email("a"), unique_email("b"));
+        let a = active_member(&pool, &a_email, "admin").await;
+        let b = active_member(&pool, &b_email, "admin").await;
+        let a_cookie = login_cookie(app.clone(), &a_email).await;
+        let b_cookie = login_cookie(app.clone(), &b_email).await;
+        let demote = |_target: Uuid, version: i64| format!(
+            r#"{{"requestId":"{}","expectedVersion":{version},"role":"operator","reason":"并发降级"}}"#, Uuid::new_v4());
+        let (va, vb) = (member_version(&pool, a).await, member_version(&pool, b).await);
+        let (path_b, path_a) = (format!("/api/local/auth/members/{b}/role"), format!("/api/local/auth/members/{a}/role"));
+        let (left, right) = tokio::join!(
+            post(&app, &path_b, demote(b, vb), &a_cookie),
+            post(&app, &path_a, demote(a, va), &b_cookie),
+        );
+        let statuses = [left.0, right.0];
+        assert!(!statuses.contains(&StatusCode::SERVICE_UNAVAILABLE), "no deadlock abort: {statuses:?}");
+        assert_eq!(statuses.iter().filter(|s| **s == StatusCode::OK).count(), 1, "{statuses:?}");
+        let admins: i64 = sqlx::query_scalar("SELECT count(*) FROM linggan_ops_member WHERE member_ref IN ($1,$2) AND role='admin'")
+            .bind(a).bind(b).fetch_one(&pool).await.unwrap();
+        assert_eq!(admins, 1);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "isolated PostgreSQL; set LOCAL_001_PROOF_DATABASE_URL"]
+async fn own_password_change_voids_reset_links_and_reset_lifts_a_lockout() {
+    let database = database("tadm_void").await;
+    let pool = database.pool().clone();
+    let admin_email = unique_email("admin");
+    let member_email = unique_email("member");
+    active_member(&pool, &admin_email, "admin").await;
+    let member = active_member(&pool, &member_email, "operator").await;
+    let app = app_with_database(database.clone());
+    let admin_cookie = login_cookie(app.clone(), &admin_email).await;
+    let member_cookie = login_cookie(app.clone(), &member_email).await;
+    let path = format!("/api/local/auth/members/{member}/password-reset");
+    let accept = |token: &str, password: &str| json_request(
+        "/api/local/auth/password-reset/accept",
+        format!(r#"{{"token":"{token}","password":"{password}"}}"#),
+    );
+
+    let (_, issued) = post(&app, &path, String::new(), &admin_cookie).await;
+    let stale = issued["reset"]["token"].as_str().unwrap().to_owned();
+    let (status, _) = post(&app, "/api/local/auth/password/change",
+        r#"{"currentPassword":"synthetic-password-only","newPassword":"self-chosen-1"}"#.into(), &member_cookie).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(app.clone().oneshot(accept(&stale, "attacker-chosen")).await.unwrap().status(), StatusCode::GONE);
+    assert_eq!(login(&app, &member_email, "self-chosen-1").await.status(), StatusCode::OK);
+
+    for _ in 0..10 {
+        login(&app, &member_email, "wrong").await;
+    }
+    assert_eq!(login(&app, &member_email, "self-chosen-1").await.status(), StatusCode::TOO_MANY_REQUESTS);
+    let (_, issued) = post(&app, &path, String::new(), &admin_cookie).await;
+    let fresh = issued["reset"]["token"].as_str().unwrap().to_owned();
+    assert_eq!(app.clone().oneshot(accept(&fresh, "after-lockout-1")).await.unwrap().status(), StatusCode::OK);
+    assert_eq!(login(&app, &member_email, "after-lockout-1").await.status(), StatusCode::OK, "reset lifts the lockout");
+}

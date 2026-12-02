@@ -32,34 +32,53 @@ export function MemberAccessDialogBody({ member, groups, isSelf, onSaved }: {
   const [busy, setBusy] = useState(false);
   const [unconfirmed, setUnconfirmed] = useState(false);
   const [notice, setNotice] = useState('');
+  // What the server has already accepted in this dialog, so a retry only sends what is left.
+  const [saved, setSaved] = useState<{ role: api.TeamMember['role']; group: string | null; version: number }>({
+    role: member.role, group: member.groupRef, version: member.version,
+  });
   const requests = useRef<{ role?: string; group?: string }>({});
-  const roleChanged = role !== member.role;
-  const groupChanged = (groupRef || null) !== member.groupRef;
   const locked = busy || unconfirmed;
+  const roleLabel = (value: string) => ROLE_OPTIONS.find(option => option.value === value)?.label ?? value;
+  const groupLabel = (value: string | null) => value ? `分组改为${groups.find(group => group.groupRef === value)?.displayName ?? '所选分组'}` : '已移出分组';
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (busy) return;
+    let current = saved;
+    const roleChanged = role !== current.role;
+    const groupChanged = (groupRef || null) !== current.group;
     if (!roleChanged && !groupChanged) { setNotice('角色和分组都没有变化。'); return; }
     if (!reason.trim()) { setNotice('请填写调整原因，便于日后追溯。'); return; }
     setBusy(true); setNotice('');
+    const done: string[] = [];
+    let step: 'role' | 'group' = 'role';
     try {
       if (roleChanged) {
         requests.current.role ??= crypto.randomUUID();
-        await api.changeRole(member.memberRef, { requestId: requests.current.role, expectedVersion: member.version, role, reason });
+        const result = await api.changeRole(member.memberRef, { requestId: requests.current.role, expectedVersion: current.version, role, reason });
+        current = { ...current, role: result.role, version: result.resultingVersion };
+        requests.current.role = undefined;
+        done.push(`角色改为${roleLabel(result.role)}`);
       }
+      step = 'group';
       if (groupChanged) {
+        const target = groupRef || null;
         requests.current.group ??= crypto.randomUUID();
-        await api.assignGroup(member.memberRef, { requestId: requests.current.group, groupRef: groupRef || null, reason });
+        await api.assignGroup(member.memberRef, { requestId: requests.current.group, groupRef: target, reason });
+        current = { ...current, group: target };
+        requests.current.group = undefined;
+        done.push(groupLabel(target));
       }
-      const parts = [
-        roleChanged ? `角色改为${ROLE_OPTIONS.find(option => option.value === role)?.label ?? role}` : null,
-        groupChanged ? (groupRef ? `分组改为${groups.find(group => group.groupRef === groupRef)?.displayName ?? '所选分组'}` : '已移出分组') : null,
-      ].filter(Boolean);
-      onSaved(`${member.displayName}：${parts.join('，')}。`);
+      setUnconfirmed(false);
+      onSaved(`${member.displayName}：${done.join('，')}。`);
     } catch (error) {
-      setUnconfirmed(error instanceof ApiError && error.failure.kind === 'network');
-      setNotice(accessError(error));
+      const network = error instanceof ApiError && error.failure.kind === 'network';
+      // A definitive answer ends that request; a later attempt is a new command with a new id.
+      if (!network) requests.current[step] = undefined;
+      setUnconfirmed(network);
+      const failed = step === 'role' ? '角色未保存' : '分组未保存';
+      setNotice(done.length ? `已保存：${done.join('，')}。${failed}：${accessError(error)}` : accessError(error));
     } finally {
+      setSaved(current);
       setBusy(false);
     }
   }

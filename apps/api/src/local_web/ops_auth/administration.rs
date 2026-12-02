@@ -78,11 +78,13 @@ pub(super) async fn issue_password_reset(
     let digest = token_digest(&token);
     let result = async {
         let mut tx = database.pool().begin().await?;
+        // Same member lock order as offboarding: sorted refs, target exclusive, then the session.
+        super::offboarding::lock_actor_and_target(&mut tx, actor.member_ref, member_ref).await?;
         if !lock_active_member(&mut tx, &actor).await? {
             return Ok::<_, sqlx::Error>(Err((StatusCode::FORBIDDEN, "ops_auth_forbidden")));
         }
         let target_state = sqlx::query_scalar::<_, String>(
-            "SELECT state FROM linggan_ops_member WHERE member_ref=$1 FOR UPDATE",
+            "SELECT state FROM linggan_ops_member WHERE member_ref=$1",
         )
         .bind(member_ref)
         .fetch_optional(&mut *tx)
@@ -134,7 +136,7 @@ pub(super) async fn issue_password_reset(
 }
 
 enum ResetAcceptance {
-    Accepted(AuthenticatedMember),
+    Accepted(AuthenticatedMember, String),
     Gone,
 }
 
@@ -168,8 +170,8 @@ pub(super) async fn accept_password_reset(
     let result = async {
         let mut tx = database.pool().begin().await?;
         // Member before token, matching invitation acceptance and offboarding.
-        let member = sqlx::query_as::<_, (Uuid, String, String, String)>(
-            "SELECT member_ref, display_name, role, state FROM linggan_ops_member
+        let member = sqlx::query_as::<_, (Uuid, String, String, String, String)>(
+            "SELECT member_ref, display_name, role, state, email_normalized FROM linggan_ops_member
               WHERE member_ref=$1 FOR UPDATE",
         )
         .bind(target)
@@ -208,17 +210,22 @@ pub(super) async fn accept_password_reset(
         .await?;
         issue_session_transaction(&mut tx, target, &session).await?;
         tx.commit().await?;
-        Ok(ResetAcceptance::Accepted(member_identity((
-            member.0, member.1, member.2, String::new(),
-        ))))
+        Ok(ResetAcceptance::Accepted(
+            member_identity((member.0, member.1, member.2, String::new())),
+            member.4,
+        ))
     }
     .await;
     match result {
-        Ok(ResetAcceptance::Accepted(member)) => with_session_cookie(
+        Ok(ResetAcceptance::Accepted(member, email)) => {
+            // A colleague who was locked out by failed attempts can sign in with the new password.
+            throttle::record_success(&throttle::Keys::new(&email, None));
+            with_session_cookie(
             Json(member_json(&member)).into_response(),
             &session,
             secure_cookie_required(&headers),
-        ),
+        )
+        }
         Ok(ResetAcceptance::Gone) => {
             request_error(StatusCode::GONE, "ops_password_reset_invalid_or_expired")
         }
@@ -248,9 +255,11 @@ pub(super) async fn change_role(
     let reason = request.reason.trim();
     let result = async {
         let mut tx = database.pool().begin().await?;
+        super::offboarding::lock_actor_and_target(&mut tx, actor.member_ref, member_ref).await?;
         if !lock_active_member(&mut tx, &actor).await? {
             return Ok::<_, sqlx::Error>((StatusCode::FORBIDDEN, json!({"code":"ops_auth_forbidden"})));
         }
+        // Checked under the target lock, so concurrent retries of one request see one answer.
         let replay = sqlx::query_as::<_, (Uuid, String, i64)>(
             "SELECT member_ref, next_role, resulting_version FROM linggan_ops_member_role_change
               WHERE request_ref=$1",
@@ -268,7 +277,7 @@ pub(super) async fn change_role(
             });
         }
         let target = sqlx::query_as::<_, (String, String, i64)>(
-            "SELECT role, state, version FROM linggan_ops_member WHERE member_ref=$1 FOR UPDATE",
+            "SELECT role, state, version FROM linggan_ops_member WHERE member_ref=$1",
         )
         .bind(member_ref)
         .fetch_optional(&mut *tx)
@@ -444,6 +453,9 @@ pub(super) async fn assign_group(
     let reason = request.reason.trim();
     let result = async {
         let mut tx = database.pool().begin().await?;
+        // The target row is held exclusively even when it is the acting administrator, so a
+        // concurrent offboarding plan or a parallel retry cannot interleave with this move.
+        super::offboarding::lock_actor_and_target(&mut tx, actor.member_ref, member_ref).await?;
         if !lock_active_member(&mut tx, &actor).await? {
             return Ok::<_, sqlx::Error>((StatusCode::FORBIDDEN, json!({"code":"ops_auth_forbidden"})));
         }
@@ -462,16 +474,12 @@ pub(super) async fn assign_group(
                 (StatusCode::CONFLICT, json!({"code":"ops_request_id_reused"}))
             });
         }
-        let member_state = if member_ref == actor.member_ref {
-            Some("active".to_owned())
-        } else {
-            sqlx::query_scalar::<_, String>(
-                "SELECT state FROM linggan_ops_member WHERE member_ref=$1 FOR UPDATE",
-            )
-            .bind(member_ref)
-            .fetch_optional(&mut *tx)
-            .await?
-        };
+        let member_state = sqlx::query_scalar::<_, String>(
+            "SELECT state FROM linggan_ops_member WHERE member_ref=$1",
+        )
+        .bind(member_ref)
+        .fetch_optional(&mut *tx)
+        .await?;
         match member_state.as_deref() {
             None => return Ok((StatusCode::NOT_FOUND, json!({"code":"ops_member_not_found"}))),
             Some("disabled") => return Ok((StatusCode::CONFLICT, json!({"code":"ops_member_disabled"}))),

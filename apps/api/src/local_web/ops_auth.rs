@@ -138,7 +138,7 @@ async fn login(
         .get("cf-connecting-ip")
         .and_then(|value| value.to_str().ok());
     let throttle_keys = throttle::Keys::new(&email, client);
-    if let Some(wait) = throttle::retry_after(&throttle_keys) {
+    if let Err(wait) = throttle::begin(&throttle_keys) {
         let mut response = auth_error(StatusCode::TOO_MANY_REQUESTS, "ops_auth_rate_limited");
         response.headers_mut().insert(
             header::RETRY_AFTER,
@@ -182,11 +182,12 @@ async fn login(
                 secure_cookie_required(&headers),
             )
         }
-        Ok(None) => {
-            throttle::record_failure(&throttle_keys);
-            invalid_credentials()
+        // The reserved slot already counts this failure.
+        Ok(None) => invalid_credentials(),
+        Err(_) => {
+            throttle::abandon(&throttle_keys);
+            auth_error(StatusCode::SERVICE_UNAVAILABLE, "ops_auth_unavailable")
         }
-        Err(_) => auth_error(StatusCode::SERVICE_UNAVAILABLE, "ops_auth_unavailable"),
     }
 }
 
@@ -422,6 +423,15 @@ async fn change_password(
         sqlx::query(
             "UPDATE linggan_ops_session SET revoked_at=scope_001_now(), revoked_reason='credential_reset' \
              WHERE member_ref=$1 AND revoked_at IS NULL",
+        )
+        .bind(member.member_ref)
+        .execute(&mut *transaction)
+        .await
+        .map_err(|_| ())?;
+        // A reset link issued before this change must not override the password just chosen.
+        sqlx::query(
+            "UPDATE linggan_ops_password_reset SET revoked_at=scope_001_now(), revoked_reason='superseded' \
+             WHERE member_ref=$1 AND consumed_at IS NULL AND revoked_at IS NULL",
         )
         .bind(member.member_ref)
         .execute(&mut *transaction)
