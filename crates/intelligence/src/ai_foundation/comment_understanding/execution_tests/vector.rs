@@ -152,18 +152,24 @@ async fn pause(db: &Database, scope: &ControlScope) {
 /// computes every missing vector once. A fourth definition the runtime refuses ("REJECTME")
 /// fails its whole batch: the batch is split, the other three are kept and the refused one is
 /// recorded, so it is no longer missing and does not back the runtime off.
-async fn assert_backfill_counts_then_applies_through_the_gate(env: &Env) {
-    let db = &env.db;
+/// A synthetic definition copied from the domain's first one, with its own label.
+async fn definition_like_the_first(db: &Database, label: &str) {
     sqlx::query(
         "INSERT INTO linggan_comment_problem_definition(definition_ref,problem_ref,domain_ref,label,actor,goal,barrier,context,
            source_request_ref,source_signal_ordinal,origin_invocation_ref,created_at)
-         SELECT gen_random_uuid(),gen_random_uuid(),domain_ref,'REJECTME 合成需求',NULL,'合成目标','合成障碍',NULL,
+         SELECT gen_random_uuid(),gen_random_uuid(),domain_ref,$1,NULL,'合成目标','合成障碍',NULL,
            source_request_ref,source_signal_ordinal,origin_invocation_ref,created_at+interval '1 second'
          FROM linggan_comment_problem_definition ORDER BY created_at LIMIT 1",
     )
+    .bind(label)
     .execute(db.pool())
     .await
     .unwrap();
+}
+
+async fn assert_backfill_counts_then_applies_through_the_gate(env: &Env) {
+    let db = &env.db;
+    definition_like_the_first(db, "REJECTME 合成需求").await;
     let dry = vector::backfill(db, None, None).await.unwrap();
     assert_eq!(dry.len(), 1);
     let counted = (
@@ -207,6 +213,31 @@ async fn assert_backfill_counts_then_applies_through_the_gate(env: &Env) {
         .unwrap();
     assert_eq!((again[0].missing_before, again[0].computed), (0, 0));
     assert_eq!(count(db, stored).await, 3);
+    // The operator retry appends a retry record; the definition is tried again and, still
+    // refused, gets a second rejection. Nothing is deleted.
+    let revision = crate::pi_adapter::WEMM_REVISION;
+    let listed = vector::retry_rejected(db, None, revision, "合成重试", false).await;
+    assert_eq!(listed.unwrap(), 1);
+    assert_eq!(
+        vector::missing_count(db, support::D, revision)
+            .await
+            .unwrap(),
+        0
+    );
+    let retried = vector::retry_rejected(db, None, revision, "合成重试", true).await;
+    assert_eq!(retried.unwrap(), 1);
+    assert_eq!(
+        vector::missing_count(db, support::D, revision)
+            .await
+            .unwrap(),
+        1
+    );
+    let refused = vector::backfill(db, Some(&env.adapter), None)
+        .await
+        .unwrap();
+    assert_eq!((refused[0].rejected, refused[0].missing_after), (1, 0));
+    let rejections = "SELECT count(*) FROM linggan_comment_problem_definition_vector_rejection";
+    assert_eq!(count(db, rejections).await, 2);
 }
 
 #[tokio::test]
@@ -673,4 +704,81 @@ async fn a_runtime_skip_is_readmitted_only_after_its_backoff() {
         1,
         "no resubmission before the backoff ends"
     );
+}
+
+/// A request cancelled while in flight takes its runtime process with it, so the next request
+/// reads its own answer, never the cancelled one's.
+#[tokio::test]
+#[ignore = "local stub runtime only"]
+async fn a_cancelled_request_never_lets_the_next_one_read_its_answer() {
+    let adapter = stub_adapter(None);
+    let normal = vec!["合成文本：孩子写作业要催".to_owned()];
+    adapter.embed_wemm_documents(&normal).await.unwrap();
+    let slow = vec!["SLOWME 合成文本".to_owned()];
+    let cancelled = tokio::time::timeout(
+        Duration::from_millis(500),
+        adapter.embed_wemm_documents(&slow),
+    )
+    .await;
+    assert!(
+        cancelled.is_err(),
+        "the slow request was cancelled in flight"
+    );
+    let after = adapter.embed_wemm_documents(&normal).await.unwrap();
+    let fresh = stub_adapter(None)
+        .embed_wemm_documents(&normal)
+        .await
+        .unwrap();
+    assert_eq!(after, fresh);
+}
+
+/// A runtime failing for its own reasons (`runtime_failed`, e.g. memory pressure) backs the
+/// runtime off and is never recorded against a definition.
+#[tokio::test]
+#[ignore = "owned isolated PostgreSQL, loopback provider and local stub runtime only"]
+async fn a_runtime_failure_is_never_recorded_as_a_rejected_definition() {
+    let mut env = environment("cu_g4_runtime_failed", "normal").await;
+    env.adapter = stub_adapter(None);
+    let db = env.db.clone();
+    let l1: Uuid = sqlx::query_scalar(
+        "SELECT config_ref FROM linggan_model_config ORDER BY created_at LIMIT 1",
+    )
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    let work = published_work_with_l1(&env, "failing-work", l1).await;
+    let seed = env
+        .comment("failing-work", "c0", "我的孩子得提醒才开始", "reader-a")
+        .await;
+    let (_, first) = env.run(&[selection(work, seed)], false).await;
+    env.settle(first).await;
+    definition_like_the_first(&db, "RUNTIMEFAIL 合成需求").await;
+    enable_embedding(&db, BudgetPolicy::Unlimited).await;
+    assert!(matches!(
+        vector::backfill(&db, Some(&env.adapter), None).await,
+        Err(VectorError::Runtime(_))
+    ));
+    let rejections = "SELECT count(*) FROM linggan_comment_problem_definition_vector_rejection";
+    assert_eq!(count(&db, rejections).await, 0);
+    let failures =
+        "SELECT count(*) FROM linggan_comment_embedding_outcome WHERE result='runtime_failure'";
+    assert_eq!(count(&db, failures).await, 1);
+    let revision = crate::pi_adapter::WEMM_REVISION;
+    assert_eq!(
+        vector::missing_count(&db, support::D, revision)
+            .await
+            .unwrap(),
+        2
+    );
+    let backing_off: bool =
+        sqlx::query_scalar("SELECT linggan_comment_embedding_backoff_until()>scope_001_now()")
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+    assert!(backing_off);
+    // While backing off the maintenance step encodes nothing and charges nothing.
+    let calls = "SELECT count(*) FROM linggan_comment_embedding_call";
+    let charged = count(&db, calls).await;
+    assert!(vector::maintain(&db, &env.adapter).await.unwrap().is_none());
+    assert_eq!(count(&db, calls).await, charged);
 }

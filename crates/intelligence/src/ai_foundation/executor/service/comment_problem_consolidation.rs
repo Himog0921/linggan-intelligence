@@ -54,6 +54,8 @@ enum Pairing {
         revision: String,
         neighbours: Neighbours,
         unvectored: usize,
+        /// Live definitions whose encoding the runtime refused; they cannot be paired.
+        rejected: i64,
     },
 }
 
@@ -118,7 +120,7 @@ async fn pairing_for(
            AND NOT EXISTS(SELECT 1 FROM linggan_comment_problem_withdrawn_source x WHERE x.problem_ref=d.problem_ref)
            AND NOT EXISTS(SELECT 1 FROM linggan_comment_problem_definition_vector v
              WHERE v.definition_ref=d.definition_ref AND v.model_revision=$2)
-           AND NOT EXISTS(SELECT 1 FROM linggan_comment_problem_definition_vector_rejection x
+           AND NOT EXISTS(SELECT 1 FROM linggan_comment_problem_definition_vector_active_rejection x
              WHERE x.definition_ref=d.definition_ref AND x.model_revision=$2)",
     )
     .bind(domain)
@@ -132,11 +134,13 @@ async fn pairing_for(
     let states = states_in(&mut tx, domain).await?;
     let candidates = scope_in(&mut tx, item, domain, &states).await?;
     let (neighbours, unvectored) = neighbours_in(&mut tx, domain, &revision, &candidates).await?;
+    let rejected = vector::rejected_count_in(&mut tx, domain, &revision).await?;
     tx.rollback().await.map_err(FoundationError::from)?;
     Ok(Choice::Pair(Pairing::Vector {
         revision,
         neighbours,
         unvectored,
+        rejected,
     }))
 }
 
@@ -435,8 +439,10 @@ async fn prepare(
             revision,
             neighbours,
             unvectored,
+            rejected,
         } => {
-            let (set, receipt) = bound_pairs(neighbours, &states, *unvectored, revision);
+            let (set, mut receipt) = bound_pairs(neighbours, &states, *unvectored, revision);
+            receipt["rejectedDefinitions"] = json!(rejected);
             let involved: BTreeSet<&Uuid> = set.iter().flatten().collect();
             let shown: Vec<_> = catalog_order
                 .into_iter()

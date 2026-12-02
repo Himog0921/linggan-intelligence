@@ -316,7 +316,7 @@ async fn missing_in(
         live_definition!(),
         "AND d.domain_ref=$1 AND NOT EXISTS(SELECT 1 FROM linggan_comment_problem_definition_vector v
            WHERE v.definition_ref=d.definition_ref AND v.model_revision=$2)
-         AND NOT EXISTS(SELECT 1 FROM linggan_comment_problem_definition_vector_rejection x
+         AND NOT EXISTS(SELECT 1 FROM linggan_comment_problem_definition_vector_active_rejection x
            WHERE x.definition_ref=d.definition_ref AND x.model_revision=$2)"
     ))
     .bind(domain)
@@ -329,7 +329,7 @@ async fn missing_in(
         live_definition!(),
         "AND d.domain_ref=$1 AND NOT EXISTS(SELECT 1 FROM linggan_comment_problem_definition_vector v
            WHERE v.definition_ref=d.definition_ref AND v.model_revision=$2)
-         AND NOT EXISTS(SELECT 1 FROM linggan_comment_problem_definition_vector_rejection x
+         AND NOT EXISTS(SELECT 1 FROM linggan_comment_problem_definition_vector_active_rejection x
            WHERE x.definition_ref=d.definition_ref AND x.model_revision=$2)
          ORDER BY d.created_at,d.definition_ref LIMIT $3"
     ))
@@ -401,9 +401,10 @@ pub async fn fill_domain(
                         }
                         Err(VectorError::Runtime(error)) if rejected(&error) => {
                             rejected_count += sqlx::query(
-                                "INSERT INTO linggan_comment_problem_definition_vector_rejection(definition_ref,model_revision,text_sha256)
-                                 VALUES($1,$2,$3) ON CONFLICT DO NOTHING",
+                                "INSERT INTO linggan_comment_problem_definition_vector_rejection(rejection_ref,definition_ref,model_revision,text_sha256)
+                                 VALUES($1,$2,$3,$4)",
                             )
+                            .bind(Uuid::new_v4())
                             .bind(definition.definition_ref)
                             .bind(&revision)
                             .bind(content_hash(&definition.text))
@@ -425,10 +426,12 @@ pub async fn fill_domain(
     })
 }
 
-/// The runtime answered, but refused this input or returned an unusable vector for it. A
-/// process that cannot start, died, or timed out is a runtime failure instead.
+/// Only an input the runtime explicitly refuses (`invalid_request`) or that fails the local
+/// bounds is a rejection. A runtime that failed (`runtime_failed`, memory pressure, a dead or
+/// out-of-step process, an unusable vector) says nothing about the input: it is a runtime
+/// failure, backs the runtime off and is never recorded against a definition.
 fn rejected(error: &ModelError) -> bool {
-    matches!(error, ModelError::InvalidOutput | ModelError::InputLimit)
+    matches!(error, ModelError::InputLimit)
 }
 
 async fn store_vectors(
@@ -477,7 +480,7 @@ pub async fn maintain(
         live_definition!(),
         "AND NOT EXISTS(SELECT 1 FROM linggan_comment_problem_definition_vector v
            WHERE v.definition_ref=d.definition_ref AND v.model_revision=$1)
-         AND NOT EXISTS(SELECT 1 FROM linggan_comment_problem_definition_vector_rejection x
+         AND NOT EXISTS(SELECT 1 FROM linggan_comment_problem_definition_vector_active_rejection x
            WHERE x.definition_ref=d.definition_ref AND x.model_revision=$1)
          ORDER BY d.created_at,d.definition_ref LIMIT 1"
     ))
@@ -548,6 +551,68 @@ pub async fn backfill(
         });
     }
     Ok(receipts)
+}
+
+/// Live definitions of `domain` whose encoding is actively rejected for `revision`.
+pub async fn rejected_count_in(
+    tx: &mut Transaction<'_, Postgres>,
+    domain: Uuid,
+    revision: &str,
+) -> Result<i64, FoundationError> {
+    Ok(sqlx::query_scalar(concat!(
+        "SELECT count(*) FROM linggan_comment_problem_definition d",
+        live_definition!(),
+        "AND d.domain_ref=$1 AND EXISTS(SELECT 1 FROM linggan_comment_problem_definition_vector_active_rejection x
+           WHERE x.definition_ref=d.definition_ref AND x.model_revision=$2)"
+    ))
+    .bind(domain)
+    .bind(revision)
+    .fetch_one(&mut **tx)
+    .await?)
+}
+
+/// Operator retry of actively rejected definitions (append-only). With `apply`, a retry record
+/// is appended for each, which ends its rejection, so the next fill encodes it again (and, if
+/// the runtime still refuses it, records a new rejection). Returns how many are rejected now.
+pub async fn retry_rejected(
+    db: &Database,
+    domain: Option<Uuid>,
+    revision: &str,
+    reason: &str,
+    apply: bool,
+) -> Result<u64, VectorError> {
+    if !crate::ai_foundation::store::valid_reason(reason, 300) {
+        return Err(FoundationError::Invalid.into());
+    }
+    let mut tx = db.pool().begin().await?;
+    let rejected: Vec<Uuid> = sqlx::query_scalar(concat!(
+        "SELECT d.definition_ref FROM linggan_comment_problem_definition d",
+        live_definition!(),
+        "AND ($1::uuid IS NULL OR d.domain_ref=$1)
+         AND EXISTS(SELECT 1 FROM linggan_comment_problem_definition_vector_active_rejection x
+           WHERE x.definition_ref=d.definition_ref AND x.model_revision=$2)
+         ORDER BY d.definition_ref"
+    ))
+    .bind(domain)
+    .bind(revision)
+    .fetch_all(&mut *tx)
+    .await?;
+    if apply {
+        for definition in &rejected {
+            sqlx::query(
+                "INSERT INTO linggan_comment_problem_definition_vector_retry(retry_ref,definition_ref,model_revision,reason)
+                 VALUES($1,$2,$3,$4)",
+            )
+            .bind(Uuid::new_v4())
+            .bind(definition)
+            .bind(revision)
+            .bind(reason)
+            .execute(&mut *tx)
+            .await?;
+        }
+    }
+    tx.commit().await?;
+    Ok(rejected.len() as u64)
 }
 
 /// The live Problems nearest to `query` by cosine similarity, best first, ties by reference.

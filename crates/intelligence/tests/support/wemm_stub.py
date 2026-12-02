@@ -8,12 +8,15 @@ texts that share wording are similar, which is all a transport proof needs. It i
 semantic model and says nothing about recall quality.
 
 `--model-path fail` makes the handshake report a load failure, as a missing model would. A
-request with a text containing "REJECTME" is refused as a whole, as an invalid input would be.
+request with a text containing "REJECTME" is refused as a whole (`invalid_request`),
+"RUNTIMEFAIL" fails as the runtime itself would (`runtime_failed`), and "SLOWME" answers
+after three seconds.
 """
 import hashlib
 import json
 import math
 import sys
+import time
 
 PROTOCOL = "linggan.wemm.v1"
 DIMENSION = 512
@@ -54,6 +57,13 @@ def main() -> int:
         if any("REJECTME" in text for text in texts):
             print(json.dumps({"version": PROTOCOL, "id": request["id"], "ok": False, "failureCode": "invalid_request"}), flush=True)
             continue
+        # Like the real runtime failing for its own reasons (for example memory pressure).
+        if any("RUNTIMEFAIL" in text for text in texts):
+            print(json.dumps({"version": PROTOCOL, "id": request["id"], "ok": False, "failureCode": "runtime_failed"}), flush=True)
+            continue
+        # A slow answer, so a caller can cancel a request while it is in flight.
+        if any("SLOWME" in text for text in texts):
+            time.sleep(3)
         print(
             json.dumps(
                 {

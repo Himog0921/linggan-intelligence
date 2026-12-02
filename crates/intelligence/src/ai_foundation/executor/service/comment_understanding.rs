@@ -367,7 +367,9 @@ async fn catalog_in<'a>(
         .collect();
     let chosen = recall::select(&supported, &rankings, CATALOG_RECALL_CAP);
     problems.retain(|problem| chosen.contains(&problem.problem_ref));
-    let receipt = receipt("recall", problems.len());
+    let mut receipt = receipt("recall", problems.len());
+    receipt["rejectedDefinitions"] =
+        json!(vector::rejected_count_in(tx, unit.domain_ref, &recall.revision).await?);
     Ok((problems, Some(recall.revision.as_str()), receipt))
 }
 

@@ -216,8 +216,10 @@ async fn work_loop(
 
 /// One bounded definition-vector maintenance step at a time, off the work loop: a cold local
 /// runtime must not delay claims, and research items never fill vectors themselves. A step
-/// still running when the loop returns is aborted with its `JoinSet` (the runtime child is
-/// killed on drop); a charged call cut off this way simply has no outcome.
+/// still running when the loop returns is aborted with its `JoinSet`. The runtime process is
+/// held outside the adapter's shared slot during each request, so an aborted request drops it
+/// and the process is killed (`kill_on_drop`); the next request starts a fresh one. A call
+/// charged before the abort simply has no outcome.
 fn maintain_vectors(jobs: &mut JoinSet<()>, db: &Database, adapter: &PiAdapter) {
     while let Some(result) = jobs.try_join_next() {
         if let Err(error) = result {
@@ -229,10 +231,19 @@ fn maintain_vectors(jobs: &mut JoinSet<()>, db: &Database, adapter: &PiAdapter) 
     }
     let (db, adapter) = (db.clone(), adapter.clone());
     jobs.spawn(async move {
-        if let Err(error) =
-            crate::ai_foundation::comment_understanding::vector::maintain(&db, &adapter).await
-        {
-            eprintln!("comment definition vector maintenance deferred: {error}");
+        match crate::ai_foundation::comment_understanding::vector::maintain(&db, &adapter).await {
+            Ok(Some((domain, fill))) if fill.rejected > 0 => eprintln!(
+                "{}",
+                serde_json::json!({
+                    "event": "comment_definition_vector_rejected",
+                    "domainRef": domain,
+                    "rejected": fill.rejected,
+                    "computed": fill.computed,
+                    "modelRevision": adapter.wemm_revision(),
+                })
+            ),
+            Ok(_) => {}
+            Err(error) => eprintln!("comment definition vector maintenance deferred: {error}"),
         }
     });
 }

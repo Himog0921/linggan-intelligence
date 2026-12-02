@@ -69,19 +69,47 @@ CREATE FUNCTION linggan_comment_embedding_backoff_until() RETURNS timestamptz LA
  FROM streak
 $$;
 
--- A definition the runtime refused to encode on its own (after its batch was split). It is
--- not retried for that model revision and no longer counts as missing; it simply takes no part
--- in vector pairing or recall. The definition text is not copied, only its hash.
+-- A definition the runtime explicitly refused to encode on its own (`invalid_request`, after
+-- its batch was split). While the rejection is active the definition is not retried for that
+-- model revision and no longer counts as missing; it simply takes no part in vector pairing or
+-- recall. An operator retry appends a retry record; a rejection is active only if it is newer
+-- than the latest retry. Neither table is ever updated or deleted. The definition text is not
+-- copied, only its hash.
+--
+-- Vector, rejection and retry keys do not include `text_version`: there is one canonical
+-- definition text today. Introducing another text version must migrate these keys first.
 CREATE TABLE linggan_comment_problem_definition_vector_rejection (
+ rejection_ref uuid PRIMARY KEY,
  definition_ref uuid NOT NULL REFERENCES linggan_comment_problem_definition(definition_ref),
  model_revision text NOT NULL CHECK(model_revision ~ '^[0-9a-f]{40}$'),
  text_sha256 text NOT NULL CHECK(text_sha256 ~ '^[0-9a-f]{64}$'),
- rejected_at timestamptz NOT NULL DEFAULT scope_001_now(),
- PRIMARY KEY(definition_ref,model_revision)
+ rejected_at timestamptz NOT NULL DEFAULT scope_001_now()
 );
+CREATE INDEX linggan_comment_problem_definition_vector_rejection_key
+ ON linggan_comment_problem_definition_vector_rejection(definition_ref,model_revision,rejected_at);
 CREATE TRIGGER linggan_comment_problem_definition_vector_rejection_immutable
  BEFORE UPDATE OR DELETE ON linggan_comment_problem_definition_vector_rejection
  FOR EACH ROW EXECUTE FUNCTION linggan_plugin_runtime_forbid_mutation();
+CREATE TABLE linggan_comment_problem_definition_vector_retry (
+ retry_ref uuid PRIMARY KEY,
+ definition_ref uuid NOT NULL REFERENCES linggan_comment_problem_definition(definition_ref),
+ model_revision text NOT NULL CHECK(model_revision ~ '^[0-9a-f]{40}$'),
+ reason text NOT NULL CHECK(char_length(btrim(reason)) BETWEEN 1 AND 300),
+ requested_at timestamptz NOT NULL DEFAULT scope_001_now()
+);
+CREATE INDEX linggan_comment_problem_definition_vector_retry_key
+ ON linggan_comment_problem_definition_vector_retry(definition_ref,model_revision,requested_at);
+CREATE TRIGGER linggan_comment_problem_definition_vector_retry_immutable
+ BEFORE UPDATE OR DELETE ON linggan_comment_problem_definition_vector_retry
+ FOR EACH ROW EXECUTE FUNCTION linggan_plugin_runtime_forbid_mutation();
+CREATE VIEW linggan_comment_problem_definition_vector_active_rejection AS
+ SELECT rejection.definition_ref,rejection.model_revision,max(rejection.rejected_at) AS rejected_at
+ FROM linggan_comment_problem_definition_vector_rejection rejection
+ GROUP BY rejection.definition_ref,rejection.model_revision
+ HAVING max(rejection.rejected_at)>COALESCE((
+  SELECT max(retry.requested_at) FROM linggan_comment_problem_definition_vector_retry retry
+  WHERE retry.definition_ref=rejection.definition_ref AND retry.model_revision=rejection.model_revision
+ ),'-infinity'::timestamptz);
 
 -- Which catalog a research unit's call actually saw: the whole live catalog, or the recall
 -- selection computed with a stated model revision. Existing dispatches were all full.
