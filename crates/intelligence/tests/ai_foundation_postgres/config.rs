@@ -434,9 +434,6 @@ async fn research_methods_are_editable_and_switching_never_dispatches() {
         TaskKey::CommentUnderstanding,
         TaskKey::CommentProblemConsolidation,
         TaskKey::TopicResearch,
-        TaskKey::TopicResearchExtractReview,
-        TaskKey::TopicResearchResolve,
-        TaskKey::TopicResearchResolveReview,
         TaskKey::CreatorResearch,
         TaskKey::CreatorAccountResearch,
     ] {

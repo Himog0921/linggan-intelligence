@@ -52,9 +52,6 @@ impl MaterialClass {
                     | TaskKey::CreatorAccountResearch
                     | TaskKey::CommentUnderstanding
                     | TaskKey::TopicResearch
-                    | TaskKey::TopicResearchExtractReview
-                    | TaskKey::TopicResearchResolve
-                    | TaskKey::TopicResearchResolveReview
                     | TaskKey::DirectionListDraft
                     | TaskKey::DirectionProposal
             ),
@@ -64,9 +61,6 @@ impl MaterialClass {
                     | TaskKey::CommentUnderstanding
                     | TaskKey::CommentProblemConsolidation
                     | TaskKey::TopicResearch
-                    | TaskKey::TopicResearchExtractReview
-                    | TaskKey::TopicResearchResolve
-                    | TaskKey::TopicResearchResolveReview
             ),
             Self::PublicAuthorBio => matches!(
                 task,
@@ -116,7 +110,9 @@ pub async fn change_egress(
     request: &ChangeEgress,
     actor: Actor,
 ) -> Result<EgressReceipt, FoundationError> {
-    if !valid_reason(&request.reason, 300) || !request.material_class.permits_task(request.task_key)
+    let revoke_retired = request.task_key.is_retired_topic_stage() && !request.allowed && request.expected_event_ref.is_some()
+        && matches!(request.material_class, MaterialClass::NoteMaterial | MaterialClass::CommentMaterial);
+    if !valid_reason(&request.reason, 300) || !(revoke_retired || request.material_class.permits_task(request.task_key))
     {
         return Err(FoundationError::Invalid);
     }

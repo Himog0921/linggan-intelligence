@@ -32,6 +32,7 @@ fn citation(f: &Fragment) -> Citation {
 }
 fn discussion(f: &Fragment) -> Discussion {
     Discussion {
+        source_unit_id: None,
         label: "合成任务启动".into(),
         topic_ref: None,
         evidence: vec![citation(f)],

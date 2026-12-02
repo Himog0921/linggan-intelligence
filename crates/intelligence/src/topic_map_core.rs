@@ -26,8 +26,14 @@ pub const METHOD_VERSION: &str = "topic-map.core.v2";
 pub(crate) fn units(input: &ResearchInput, output: &ResearchOutput) -> Vec<(String, Discussion)> {
     units_for_discussions(input, &output.discussions)
 }
+pub(crate) fn saved_unit_key(domain: &Value, work: Uuid, core: &Value, unit: &str) -> String {
+    hash(&json!({"domain":domain["domainRef"],"work":work,"core":core,"savedUnit":unit}).to_string())
+}
 /// Stable identity for one discussion; repeated calls return the same unit key.
 pub(crate) fn unit_identity(input: &ResearchInput, discussion: &Discussion) -> String {
+    if let Some(unit) = &discussion.source_unit_id {
+        return saved_unit_key(&input.domain, input.work.work_ref, &input.coverage["coreRef"], unit);
+    }
     let mut evidence: Vec<String> = discussion
         .evidence
         .iter()

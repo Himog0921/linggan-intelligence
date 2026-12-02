@@ -46,7 +46,7 @@ export async function fetchSkill(reference: string, signal?: AbortSignal) {
   return parseSkill(await requestJson(`${ROOT}/skills/${encodeURIComponent(reference)}`, { signal }));
 }
 const prompts = object({ taskKey: text, revision: integer, activeVersionRef: nullable(text), versions: list(object({
-  versionRef: text, versionNo: integer, systemText: text, instructionText: text, createdAt: text,
+  versionRef: text, versionNo: integer, selectable: bool, systemText: text, instructionText: text, createdAt: text,
 })) });
 export async function fetchPrompts(task: string, signal?: AbortSignal) {
   return prompts(await requestJson(`${ROOT}/prompts/${encodeURIComponent(task)}`, { signal }));

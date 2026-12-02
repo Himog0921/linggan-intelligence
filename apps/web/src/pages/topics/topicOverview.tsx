@@ -1741,6 +1741,7 @@ export function createTopicOverview(context: TopicOverviewContext) {
       );
     const origin =
       Object.assign({
+        reviewed_catalog: "来自已发布的议题目录",
         machine_induced: "机器提炼的定义",
         manual: "人工维护的定义",
         legacy: "历史定义 · 边界未补齐",
@@ -1810,6 +1811,9 @@ export function createTopicOverview(context: TopicOverviewContext) {
                   number(core.evidenceRoles?.challenge),
                   " · 背景 ",
                   number(core.evidenceRoles?.context),
+                  ...(core.evidenceRoles?.unassessed === undefined
+                    ? []
+                    : [" · 作用未判定 ", number(core.evidenceRoles.unassessed)]),
                   "。按讨论计数，不代表作品数或人数；归入同一主题可以保留不同观点。",
                 ].join("")}
               </p>
@@ -2005,6 +2009,7 @@ export function createTopicOverview(context: TopicOverviewContext) {
           new: "新方向候选",
           uncertain: "归属尚未确定",
           out_of_scope: "当前领域外",
+          unmatched: "目录无匹配",
         } as Record<string, string>)[d.status || ""] || "归属尚未确定";
     const citations = locatedCitations(w, d.evidence),
       quote = citationText(w, d.evidence);
@@ -2402,32 +2407,45 @@ export function createTopicOverview(context: TopicOverviewContext) {
     }</OverviewPages>;
   }
   function candidateRows() {
-    const selectedRef = context.state.topicRef;
-    return [
-      ...list(context.snapshot?.topics)
-        .filter(t => t.lifecycleState === "candidate" &&
-          (!selectedRef || t.topicRef === selectedRef || t.parentTopicRef === selectedRef))
-        .map(t => ({ ref: t.topicRef, label: t.displayName, count: t.statistics?.workCount, action: "topic-materials" })),
-      ...list(context.snapshot?.candidates)
-        .map(candidate => ({ ref: candidate.workRef, label: candidate.label, count: 1, action: "reader" })),
-    ];
+    return list(context.snapshot?.candidates);
   }
   function candidates() {
     const entries = candidateRows();
     return <>
       {entries.length ? <OverviewPages items={entries}>{(page, offset) =>
         <div className={desktop.candidates}>{page.map((row, index) =>
-          <article className={desktop.candidate} key={`${row.action}:${row.ref}:${row.label}`}>
+          <article className={desktop.candidate} key={`${row.domainRef}:${row.label}`}>
             <span className={desktop.numeric}>{String(offset + index + 1).padStart(2, "0")}</span>
             <div className={desktop.clip}>
               <strong className={desktop.clip} title={row.label}>{row.label}</strong>
-              <small>{number(row.count)} 篇来源作品</small>
+              <small>{number(row.workRefs.length)} 篇作品 · {number(row.authorCount)} 位已知作者 · {number(row.unitCount)} 个要点</small>
             </div>
             {badge("待核对", "warning")}
-            {btn("查看方向", row.action, row.ref, "lgi-tm-small " + desktop.compactAction)}
+            <details>
+              <summary>查看作品依据</summary>
+              {row.supports.map((support) => {
+                const work = context.work(support.workRef);
+                return <section key={support.workRef + ":" + support.unitId}>
+                  <p>{support.statement}</p>
+                  {locatedCitations(work, support.evidence).map((citation) => {
+                    const fragment = citation.fragment;
+                    const kind = fragment.field === "core_image_evidence"
+                      ? fragment.fragmentId.endsWith(".modelQuote") ? "图片文字（模型转录）" : "图片内容（模型观察）"
+                      : fragment.field === "core_text_evidence" ? "已保存的文本引文" : sourceKind(fragment.sourceKind || fragment.field);
+                    return <figure key={fragment.fragmentId + ":" + citation.start}>
+                      <blockquote>{Array.from(fragment.text).slice(citation.localStart, citation.localEnd).join("")}</blockquote>
+                      <figcaption><button type="button" data-action="reader" data-id={support.workRef}
+                        data-fragment={fragment.fragmentId}>{kind} · 定位依据</button></figcaption>
+                    </figure>;
+                  })}
+                  <small>{support.reason}</small>
+                  {work && btn(esc(title(work)), "reader", work.workRef, "lgi-tm-quiet")}
+                </section>;
+              })}
+            </details>
           </article>
         )}</div>
-      }</OverviewPages> : empty("当前范围没有新方向")}
+      }</OverviewPages> : empty("当前范围没有无匹配材料形成的候选议题")}
       <OverviewDetails label="主题变更">{() => <>
         {changesBar()}
         <div className={cls("lgi-tm-row")}>

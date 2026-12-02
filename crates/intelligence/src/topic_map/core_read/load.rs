@@ -6,7 +6,7 @@ use sqlx::{Row, postgres::PgRow};
 const RESULTS: &str = r#"
  SELECT DISTINCT ON(run.domain_ref,w.work_ref,w.input_hash)
   w.work_ref AS work_public_ref,run.domain_ref,r.output_json,r.core_json,r.method_version,r.result_ref,r.created_at::text AS time,
-  w.input_refs,w.window_ref AS task_ref,(run.configurations->>0)::uuid AS config_ref
+  w.input_refs,w.window_ref AS task_ref,COALESCE(w.input_refs->>'configRef',run.configurations->>0)::uuid AS config_ref
  FROM linggan_topic_research_result r JOIN linggan_topic_research_window w USING(window_ref) JOIN linggan_topic_research_run run USING(run_ref)
  WHERE ($1::uuid IS NULL OR run.domain_ref=$1)
  AND w.input_refs->>'inputContract' IS DISTINCT FROM 'topic-map.comment-semantic-source.v1'
@@ -162,7 +162,7 @@ fn restore_row(
         let accepted = partial::accepted_units(&typed, &current, &core["units"]);
         (
             output,
-            json!({"units":accepted.into_iter().map(|(_,u)|u).collect::<Vec<_>>()}),
+            json!({"units":accepted.into_iter().map(|(_,u)|u).collect::<Vec<_>>(),"researchFailure":core["researchFailure"]}),
         )
     };
     Some(Window {

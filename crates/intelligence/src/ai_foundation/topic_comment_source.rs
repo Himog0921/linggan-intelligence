@@ -89,6 +89,7 @@ pub(crate) fn discussions(input: &ResearchInput) -> Vec<Discussion> {
             let signal = &f.structure["signal"];
             let statement = signal["proposition"].as_str().unwrap_or("").to_owned();
             Discussion {
+                source_unit_id: None,
                 label: statement.chars().take(80).collect(),
                 topic_ref: None,
                 evidence: vec![Citation {

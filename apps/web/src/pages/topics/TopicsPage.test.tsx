@@ -69,6 +69,36 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 describe("Topic React interaction and lifetime", () => {
+  it("opens an unmatched candidate with its supporting unit, source excerpt and work", async () => {
+    const snapshot = topicSnapshot();
+    const work = snapshot.works[0]!;
+    const evidence = [{ fragmentId: "source-fragment", start: 0, end: 4 }];
+    const payload = {
+      ...snapshot,
+      works: [{ ...work, research: {
+        readable: true, state: "available", authorSourceState: "available", commentSourceState: "source_unavailable",
+        resultRef: null, output: { discussions: [], scenes: [], responseMatches: [], angles: [], productOpportunities: [], limitations: [] },
+        fragments: [{
+          fragmentId: "source-fragment", text: "合成引文", field: "body", start: 0, end: 4
+        }],
+      } }, ...snapshot.works.slice(1)],
+      candidates: [{ domainRef: topicDomain, label: "课间休息如何安排", workRefs: [work.workRef],
+        authorCount: 1, unitCount: 1, supports: [{ workRef: work.workRef, unitId: "u1",
+          statement: "作者讨论课间安排", reason: "现有议题未涵盖课间", evidence }] }],
+    };
+    vi.stubGlobal("fetch", vi.fn(async (path: string) => {
+      const body = defaultRead(path);
+      return jsonResponse("candidates" in body ? payload : body);
+    }));
+    page();
+    await userEvent.click(await screen.findByRole("button", {name: "候选议题"}));
+    expect(await screen.findByText("课间休息如何安排")).toBeInTheDocument();
+    await userEvent.click(screen.getByText("查看作品依据"));
+    expect(screen.getByText("合成引文")).toBeVisible();
+    expect(screen.getByText("作者讨论课间安排")).toBeVisible();
+    expect(screen.getByText("现有议题未涵盖课间")).toBeVisible();
+    expect(screen.getByRole("button", {name: work.title!})).toHaveAttribute("data-id", work.workRef);
+  });
   it("keeps overview/journey switching in the content header and the evidence histogram above material", async () => {
     vi.stubGlobal("fetch", vi.fn(async (path: string) => jsonResponse(defaultRead(path))));
     page();

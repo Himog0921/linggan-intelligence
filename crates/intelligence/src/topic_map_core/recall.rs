@@ -56,7 +56,7 @@ async fn attach_support(
     sources: &super::source_qualification::QualifiedInputs,
     catalog: &mut Value,
 ) -> Result<(), ModelError> {
-    let rows = sqlx::query("SELECT rule.definition_ref, task.work_ref, task.input_refs, (run.configurations->>0)::uuid AS config_ref, result.core_json FROM linggan_topic_map_concept_rule rule JOIN linggan_topic_research_result result ON result.invocation_ref=rule.invocation_ref JOIN linggan_topic_research_window task USING(window_ref) JOIN linggan_topic_research_run run USING(run_ref) WHERE rule.domain_ref=$1")
+    let rows = sqlx::query("SELECT rule.definition_ref, task.work_ref, task.input_refs, COALESCE(task.input_refs->>'configRef',run.configurations->>0)::uuid AS config_ref, result.core_json FROM linggan_topic_map_concept_rule rule JOIN linggan_topic_research_result result ON result.invocation_ref=rule.invocation_ref JOIN linggan_topic_research_window task USING(window_ref) JOIN linggan_topic_research_run run USING(run_ref) WHERE rule.domain_ref=$1")
         .bind(domain).fetch_all(&mut **tx).await?;
     for row in rows {
         let definition: Uuid = row.get("definition_ref");

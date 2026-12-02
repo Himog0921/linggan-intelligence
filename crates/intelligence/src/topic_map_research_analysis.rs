@@ -12,7 +12,6 @@ use validation::{
     citation_rule, validate_angle, validate_discussion, validate_journey, validate_opportunity,
     validate_response,
 };
-pub mod verification;
 pub use resolution::{
     ConceptDefinition, ProposedParent, ProposedTopic, ResolutionOutput, TopicMatch, TopicRelation,
     UnitDecision, validate_resolution,
@@ -38,6 +37,8 @@ pub struct Citation {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Discussion {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_unit_id: Option<String>,
     pub label: String,
     pub topic_ref: Option<Uuid>,
     pub evidence: Vec<Citation>,
@@ -277,7 +278,13 @@ pub fn validate_output(
     fragments: &[Fragment],
     topic_refs: &[Uuid],
 ) -> Result<(), &'static str> {
-    let modern = matches!(
+    let saved = output.contract == crate::topic_map_research::SAVED_UNIT_PROJECTION;
+    if saved {
+        crate::topic_map_research::validate_saved_projection(output, fragments)?;
+    } else if output.discussions.iter().any(|discussion| discussion.source_unit_id.is_some()) {
+        return Err("unexpected_source_unit_id");
+    }
+    let modern = saved || matches!(
         output.contract.as_str(),
         EXTRACT_CONTRACT
             | "topic-map.research.v2"
@@ -302,8 +309,8 @@ pub fn validate_output(
     }
     let j = &output.journey;
     validate_journey(j, fragments)?;
-    for d in &output.discussions {
-        validate_discussion(d, fragments, topic_refs, modern)?;
+    if !saved {
+        for d in &output.discussions { validate_discussion(d, fragments, topic_refs, modern)?; }
     }
     for scene in &output.scenes {
         if !text(&scene.label, 300) {

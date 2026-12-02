@@ -168,7 +168,12 @@ try {
   await flow.getByText(/研究完成/).waitFor();
   const topicRuns=await get(`/api/local/topic-research/runs?domainRef=${domain}`);
   assert.ok(topicRuns.runs.every(run=>run.executionMode==='single_pass'&&run.stages.length===run.windowCount&&run.stages.every(stage=>stage.stageNumber===0)));
-  const graph=await get(`/api/local/topic-map?domainRef=${domain}`);assert.ok(graph.topics.length>0);
+  const graph=await get(`/api/local/topic-map?domainRef=${domain}`);assert.equal(graph.topics.length,1);
+  const authorResearch=graph.works.find(item=>item.workRef===work)?.research?.output;
+  assert.equal(authorResearch.discussions[0].sourceUnitId,'u1');
+  assert.equal(authorResearch.angles[0].title,'如何核对正文末尾');
+  assert.equal(authorResearch.productOpportunities[0].need,'核对正文');
+  assert.equal(authorResearch.scenes[0].label,'核对正文');
   assert.ok(graph.works.find(item=>item.workRef===work)?.topicRefs.length>0);
   assert.equal(graph.scope.unclassifiedWorkCount,0);
   assert.deepEqual(graph.scope.progress.graph,{assigned:1,unassigned:0});
@@ -224,7 +229,6 @@ try {
   const destination=new URL(await original.getAttribute('href'),origin);
   assert.equal(destination.searchParams.get('commentExternalId'),target.commentExternalId);
   assert.equal(destination.searchParams.get('commentWorkRef'),work);
-  await matches.scrollIntoViewIfNeeded();
   await page.screenshot({path:path.join(directory,'topic-comment-assignments.png'),fullPage:true});
   await original.click();
   await page.waitForURL(url=>url.pathname==='/corpus/comments'&&url.searchParams.get('researchRequestRef')===target.requestRef);

@@ -1390,3 +1390,6 @@ async fn creator_context_works_stay_out_of_the_topic_map_scope() {
 
 #[path="support/operating_direction_generation.rs"]
 mod operating_direction_generation;
+
+#[path = "support/catalog_publication.rs"]
+mod catalog_publication;

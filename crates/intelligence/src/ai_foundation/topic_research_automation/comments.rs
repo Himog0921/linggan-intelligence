@@ -4,7 +4,7 @@ use crate::ai_foundation::{
     batch_store::{self, BatchInput, BatchKind, InputRef},
     store::Command,
     task_config::lock_setting,
-    topic_research::{Receipt, CURRENT_TASKS},
+    topic_research::{CURRENT_TASKS, Receipt},
 };
 use linggan_storage_postgres::Database;
 use serde_json::json;
@@ -74,7 +74,28 @@ async fn enqueue_with_retry(
             _ => FoundationError::Invalid,
         })?;
     let versions = super::super::topic_comment_source::catalog_versions(&catalog);
-    let previous=sqlx::query("SELECT w.input_refs,result.core_json,dispatch.context FROM linggan_topic_research_window w JOIN linggan_topic_research_run r USING(run_ref) LEFT JOIN linggan_topic_research_result result USING(window_ref) LEFT JOIN linggan_topic_research_stage s ON s.window_ref=w.window_ref AND s.stage_number=CASE WHEN w.input_refs->>'executionMode'='single_pass' THEN 0 ELSE 2 END LEFT JOIN linggan_topic_research_dispatch dispatch USING(item_ref) WHERE r.domain_ref=$1 AND w.input_refs->>'semanticRequestRef'=$2 ORDER BY r.created_at DESC,r.run_ref DESC LIMIT 1").bind(domain).bind(source.to_string()).fetch_optional(db.pool()).await?;
+    let mut tx = db.pool().begin().await?;
+    // A manual retry and an automatic rescan may choose different command IDs for the same
+    // comment. Read the latest window and admit its successor under the same source lock.
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(format!("topic-comment:{domain}:{source}"))
+        .execute(&mut *tx)
+        .await?;
+    let previous = sqlx::query(concat!(
+        "WITH reentry AS (", include_str!("assignment_reentry.sql"), ")
+        SELECT w.window_ref,w.input_refs,result.core_json,dispatch.context,reentry.reason,
+               ctl.failure_code AS prior_failure
+        FROM linggan_topic_research_window w JOIN linggan_topic_research_run r USING(run_ref)
+        LEFT JOIN linggan_topic_research_result result USING(window_ref)
+        LEFT JOIN linggan_topic_research_stage s ON s.window_ref=w.window_ref
+          AND s.stage_number=CASE WHEN w.input_refs->>'executionMode'='single_pass' THEN 0 ELSE 2 END
+        LEFT JOIN linggan_topic_research_dispatch dispatch USING(item_ref)
+        LEFT JOIN linggan_ai_batch_item_control ctl USING(item_ref)
+        LEFT JOIN reentry ON reentry.item_ref=s.item_ref AND s.stage_number=0
+        WHERE r.domain_ref=$1 AND w.input_refs->>'semanticRequestRef'=$2
+        ORDER BY r.created_at DESC,r.run_ref DESC LIMIT 1"
+    )).bind(domain).bind(source.to_string()).fetch_optional(&mut *tx).await?;
+    let mut recovery_window: Option<Uuid> = None;
     if let Some(previous) = previous.filter(|_| retry.is_none()) {
         let core: Option<serde_json::Value> = previous.get("core_json");
         let context: Option<serde_json::Value> = previous.get("context");
@@ -83,29 +104,49 @@ async fn enqueue_with_retry(
             .as_ref()
             .map(|c| super::super::topic_comment_source::catalog_versions(&c["candidates"]))
             .unwrap_or_else(|| manifest["catalogVersions"].clone());
-        let current = core
-            .as_ref()
-            .and_then(|c| c["units"].as_array())
-            .is_some_and(|units| {
-                units.iter().all(|u| {
-                    super::super::topic_comment_source::assignment_current(u, &frozen, &catalog)
-                })
-            });
-        if (current || (core.is_none() && frozen == versions))
-            && manifest["methodVersion"] == crate::topic_map_research_analysis::METHOD_VERSION
+        let recovery: Option<String> = previous.get("reason");
+        let failure: Option<String> = previous.get("prior_failure");
+        if core.is_none() && recovery.is_some() {
+            recovery_window = Some(previous.get("window_ref"));
+        } else if core.is_none()
+            && matches!(
+                failure.as_deref(),
+                Some("task_retired" | "ai_dispatch_unknown" | "topic_catalog_changed")
+            )
         {
             return Ok(None);
+        } else {
+            let current = core
+                .as_ref()
+                .and_then(|c| c["units"].as_array())
+                .is_some_and(|units| {
+                    units.iter().all(|u| {
+                        super::super::topic_comment_source::assignment_current(u, &frozen, &catalog)
+                    })
+                });
+            if (current || (core.is_none() && frozen == versions))
+                && manifest["methodVersion"] == crate::topic_map_research_analysis::METHOD_VERSION
+            {
+                return Ok(None);
+            }
         }
     }
-    let key=linggan_evidence::creator_discovery::hash(&json!({"contract":super::super::topic_comment_source::CONTRACT,"domain":domain,"semanticRequestRef":source,"versions":versions,"method":crate::topic_map_research_analysis::METHOD_VERSION}).to_string());
+    let mut identity = json!({"contract":super::super::topic_comment_source::CONTRACT,"domain":domain,"semanticRequestRef":source,"versions":versions,"method":crate::topic_map_research_analysis::METHOD_VERSION});
+    let mut automatic_payload =
+        json!({"domainRef":domain,"semanticRequestRef":source,"catalogVersions":versions});
+    if let Some(window) = recovery_window {
+        identity["retryWindowRef"] = json!(window);
+        automatic_payload["retryWindowRef"] = json!(window);
+    }
+    let key = linggan_evidence::creator_discovery::hash(&identity.to_string());
     let command_ref = retry
         .map(|r| r.command_ref)
         .unwrap_or(Uuid::parse_str(&key[..32]).map_err(|_| FoundationError::Invalid)?);
-    let mut command = Command::begin(
-        db,
+    let mut command = Command::begin_in(
+        tx,
         command_ref,
         "topic_comment_assignment",
-        &match retry { Some(r) => json!({"domainRef":domain,"semanticRequestRef":source,"retryWindowRef":r.window_ref}), None => json!({"domainRef":domain,"semanticRequestRef":source,"catalogVersions":versions}) },
+        &match retry { Some(r) => json!({"domainRef":domain,"semanticRequestRef":source,"retryWindowRef":r.window_ref}), None => automatic_payload },
     )
     .await?;
     if let Some(receipt) = command.replay::<Receipt>()? {

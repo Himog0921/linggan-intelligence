@@ -56,6 +56,34 @@ pub async fn readable_candidates_in(
     sources: &BTreeSet<(Uuid, Uuid)>,
     snap: &TopicMapSnapshot,
 ) -> Result<BTreeSet<(Uuid, Uuid)>, FoundationError> {
+    qualify_candidates_in(tx, domain, sources, snap, None).await
+}
+
+pub(crate) type ArchivedSupport = BTreeMap<(Uuid, Uuid), BTreeSet<(Uuid, Uuid)>>;
+
+pub(crate) async fn archived_candidates_in(
+    tx: &mut Transaction<'_, Postgres>,
+    domain: Uuid,
+    snap: &TopicMapSnapshot,
+    support: &ArchivedSupport,
+) -> Result<BTreeSet<(Uuid, Uuid)>, FoundationError> {
+    qualify_candidates_in(
+        tx,
+        domain,
+        &support.keys().copied().collect(),
+        snap,
+        Some(support),
+    )
+    .await
+}
+
+async fn qualify_candidates_in(
+    tx: &mut Transaction<'_, Postgres>,
+    domain: Uuid,
+    sources: &BTreeSet<(Uuid, Uuid)>,
+    snap: &TopicMapSnapshot,
+    archive: Option<&ArchivedSupport>,
+) -> Result<BTreeSet<(Uuid, Uuid)>, FoundationError> {
     if sources.is_empty() {
         return Ok(BTreeSet::new());
     }
@@ -80,13 +108,24 @@ pub async fn readable_candidates_in(
         }
     }
     let evidence = current_evidence(tx, &refs.into_iter().collect::<Vec<_>>()).await?;
-    let support = support_pairs(tx, snap, domain).await?;
+    let support = if archive.is_none() {
+        support_pairs(tx, snap, domain).await?
+    } else {
+        BTreeSet::new()
+    };
     let mut qualified = BTreeSet::new();
     for (run, p, cs) in rows {
         for c in cs.0 {
             if let Some(k) = key(&json!(run), &c["directionRef"])
                 && sources.contains(&k)
-                && candidate_current(&c, &p, snap, &evidence, &support)
+                && candidate_current(
+                    &c,
+                    &p,
+                    snap,
+                    &evidence,
+                    &support,
+                    archive.and_then(|rows| rows.get(&k)),
+                )
             {
                 qualified.insert(k);
             }
@@ -101,6 +140,7 @@ fn candidate_current(
     snap: &TopicMapSnapshot,
     evidence: &BTreeMap<Uuid, Vec<Value>>,
     support: &BTreeSet<(Uuid, Uuid)>,
+    archived: Option<&BTreeSet<(Uuid, Uuid)>>,
 ) -> bool {
     let ids = |k: &str| serde_json::from_value::<BTreeSet<Uuid>>(candidate[k].clone()).ok();
     let (Some(topic_refs), Some(work_refs)) = (ids("topicRefs"), ids("evidenceWorkRefs")) else {
@@ -108,25 +148,30 @@ fn candidate_current(
     };
     let mut linked = BTreeSet::new();
     for id in topic_refs {
-        let Some(t) = snap.topics.iter().find(|t| {
-            t.topic_ref == id
-                && t.domain_ref == Some(p.domain_ref)
-                && t.lifecycle_state != "superseded"
-                && t.core["sourceState"] != "source_unavailable"
-        }) else {
-            return false;
-        };
         let Some(saved) = p.topics.get(&id) else {
             return false;
         };
-        if t.definition_ref != saved.definition_ref {
-            return false;
-        }
+        let current = snap.topics.iter().find(|t| {
+            t.topic_ref == id
+                && t.domain_ref == Some(p.domain_ref)
+                && t.definition_ref == saved.definition_ref
+                && t.lifecycle_state != "superseded"
+                && t.core["sourceState"] != "source_unavailable"
+        });
         let supported: BTreeSet<_> = saved
             .work_refs
             .intersection(&work_refs)
             .copied()
-            .filter(|w| t.direct_work_refs.contains(w) && support.contains(&(t.definition_ref, *w)))
+            .filter(|w| {
+                let pair = (saved.definition_ref, *w);
+                archived.map_or_else(
+                    || {
+                        current.is_some_and(|t| t.direct_work_refs.contains(w))
+                            && support.contains(&pair)
+                    },
+                    |pairs| pairs.contains(&pair),
+                )
+            })
             .collect();
         if supported.is_empty() {
             return false;

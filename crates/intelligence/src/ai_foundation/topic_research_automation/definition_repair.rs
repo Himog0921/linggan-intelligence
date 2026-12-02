@@ -4,7 +4,7 @@ use crate::ai_foundation::{
     batch_store::{self, BatchInput, BatchKind, InputRef},
     store::Command,
     task_config::lock_setting,
-    topic_research::{self as owner, Receipt, CURRENT_TASKS},
+    topic_research::{self as owner, CURRENT_TASKS, Receipt},
 };
 use linggan_storage_postgres::Database;
 use serde_json::{Value, json};
@@ -111,12 +111,45 @@ async fn enqueue(
         .and_then(|id| id.parse::<Uuid>().ok())
         .unwrap_or(source);
     // Reuse a genuinely published projection, regardless of the old execution topology.
-    let draft = crate::ai_foundation::topic_research_packet::draft_in(&mut command.tx, root).await?;
-    let published: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM linggan_topic_research_result WHERE window_ref=$1)")
-        .bind(source).fetch_one(&mut *command.tx).await?;
-    if !published { return Err(FoundationError::AdmissionDenied(vec!["topic_dependency_failed".into()])); }
-    crate::topic_map_research_analysis::validate_output(&draft, &frozen.fragments, &[])
-        .map_err(|_| FoundationError::AdmissionDenied(vec!["ai_source_unavailable".into()]))?;
+    crate::ai_foundation::topic_research_packet::reassessment_in(&mut command.tx, root, &frozen)
+        .await?;
+    let published: Value = sqlx::query_scalar(
+        "SELECT core_json FROM linggan_topic_research_result WHERE window_ref=$1",
+    )
+    .bind(source)
+    .fetch_optional(&mut *command.tx)
+    .await?
+    .ok_or_else(|| FoundationError::AdmissionDenied(vec!["topic_dependency_failed".into()]))?;
+    // A physical catalog row may depend on a withdrawn source. An added definition can
+    // invalidate a complete comparison only when the product can use that definition.
+    if versions
+        .as_array()
+        .is_some_and(|rows| rows.iter().all(|d| d["previous"].is_null()))
+    {
+        let (current, _) = crate::topic_map_core::qualified_catalog_in(&mut command.tx, domain)
+            .await
+            .map_err(|e| match e {
+                crate::model_settings::ModelError::Database(e) => FoundationError::Database(e),
+                _ => FoundationError::Invalid,
+            })?;
+        let revised = current.as_array().into_iter().flatten().any(|row| {
+            published["units"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|u| {
+                    matches!(u["status"].as_str(), Some("unmatched" | "uncertain"))
+                        && u["comparedDefinitionRefs"]
+                            .as_array()
+                            .is_some_and(|refs| !refs.contains(&row["definitionRef"]))
+                })
+        });
+        if !revised {
+            return Err(FoundationError::AdmissionDenied(vec![
+                "topic_assignment_not_required".into(),
+            ]));
+        }
+    }
     let configs = active;
     manifest["executionMode"] = json!("single_pass");
     manifest["reusedExtractionWindow"] = json!(root);

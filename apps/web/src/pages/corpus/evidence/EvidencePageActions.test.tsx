@@ -160,6 +160,25 @@ describe('检查器外壳', () => {
     expect(screen.getByRole('tab', { name: /^研究底稿(?:，|$)/ })).toHaveAttribute('aria-selected', 'true');
   });
 
+  it('在研究底稿切换作品时，页头只保留当前作品的深入研究按钮', async () => {
+    pageRoutes(kit);
+    const view = await opened();
+    await view.user.click(screen.getByRole('tab', { name: /^研究底稿(?:，|$)/ }));
+    const template = await within(aside()).findByRole('button', { name: '复刻成样板' });
+    const research = within(aside()).getByRole('button', { name: '深入研究' });
+
+    await view.user.click(rowButton(2));
+
+    await waitFor(() => expect(template).not.toBeInTheDocument());
+    expect(research).not.toBeInTheDocument();
+    expect(within(aside()).getAllByRole('button', { name: '深入研究' })).toHaveLength(1);
+    expect(await within(aside()).findAllByRole('button', { name: '复刻成样板' })).toHaveLength(1);
+
+    await view.user.click(screen.getByRole('tab', { name: '作品' }));
+    expect(within(aside()).getAllByRole('button', { name: '深入研究' })).toHaveLength(1);
+    expect(within(aside()).queryByRole('button', { name: '复刻成样板' })).not.toBeInTheDocument();
+  });
+
   it('宽度：选了就记入本机偏好并写入地址（替换历史）；没有 panel 参数时取偏好，地址优先', async () => {
     pageRoutes(kit);
     const view = await opened();

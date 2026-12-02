@@ -79,6 +79,9 @@ function parse(value: unknown) {
           ownTotal: num(d, 'ownTotal'),
           ownKnown: num(d, 'ownKnown'),
           ownHits: num(d, 'ownHits'),
+          currentWorkCount: num(d, 'currentWorkCount'),
+          historicalWorkCount: num(d, 'historicalWorkCount'),
+          unavailableHistoricalWorkCount: num(d, 'unavailableHistoricalWorkCount'),
           externalTotal: num(d, 'externalTotal'),
           externalKnown: num(d, 'externalKnown'),
           externalHits: num(d, 'externalHits'),
@@ -86,6 +89,8 @@ function parse(value: unknown) {
             id: str(w, 'workRef'),
             title: optStr(w, 'title'),
             ownHit: bool(w, 'ownHit'),
+            currentCoverage: bool(w, 'currentCoverage'),
+            historical: Array.isArray(w.historicalSources) && w.historicalSources.length > 0,
             benchmark: bool(w, 'benchmark'),
             likes: optNum(w, 'likes'),
             publications: list(w, 'publications', (p) => ({
@@ -308,7 +313,7 @@ export function OperatingDirections({ domain, triggerContainer }: { domain: stri
               {data.published.directions.map((d) => (
                 <details key={d.id}>
                   <summary>
-                    {d.label} · {d.works.length} 篇 · 我方阅读达标{' '}
+                    {d.label} · {d.currentWorkCount} 篇 · 我方阅读达标{' '}
                     {d.ownKnown
                       ? ((100 * d.ownHits) / d.ownKnown).toFixed(0) + '%'
                       : '暂无已知阅读'}{' '}
@@ -327,6 +332,15 @@ export function OperatingDirections({ domain, triggerContainer }: { domain: stri
                     家长向对标点赞 ≥200：{d.externalHits} 篇，点赞已知{' '}
                     {d.externalKnown} / 对标 {d.externalTotal} 篇。
                   </p>
+                  {d.historicalWorkCount > 0 && (
+                    <p>
+                      当前目录覆盖 {d.currentWorkCount} 篇，历史发布依据{' '}
+                      {d.historicalWorkCount} 篇。两组可包含同一作品。
+                    </p>
+                  )}
+                  {d.unavailableHistoricalWorkCount > 0 && (
+                    <p>另有 {d.unavailableHistoricalWorkCount} 篇历史作品的依据已不可读。</p>
+                  )}
                   <ul>
                     {d.works.map((w) => (
                       <li key={w.id}>
@@ -338,6 +352,7 @@ export function OperatingDirections({ domain, triggerContainer }: { domain: stri
                         >
                           {w.title || '查看作品依据'}
                         </a>
+                        {w.historical && (w.currentCoverage ? ' · 历史发布依据、当前目录已归类' : ' · 历史发布依据')}
                         {w.publications.map((p) => (
                           <a
                             key={p.id}

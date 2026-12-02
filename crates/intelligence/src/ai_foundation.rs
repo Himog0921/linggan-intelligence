@@ -31,6 +31,7 @@ pub mod topic_comment_source;
 pub mod topic_research;
 pub mod topic_research_automation;
 mod topic_research_packet;
+pub(crate) use topic_research_packet::ASSIGNMENT_CONTRACT;
 pub mod transport;
 pub mod transport_store;
 pub mod usage;
@@ -113,14 +114,8 @@ impl TaskKey {
             Self::LegacyUnclassified => "legacy_unclassified",
         }
     }
-    pub(crate) fn topic_stage(self) -> Option<u8> {
-        match self {
-            Self::TopicResearch => Some(0),
-            Self::TopicResearchExtractReview => Some(1),
-            Self::TopicResearchResolve => Some(2),
-            Self::TopicResearchResolveReview => Some(3),
-            _ => None,
-        }
+    pub(crate) fn is_retired_topic_stage(self) -> bool {
+        matches!(self, Self::TopicResearchExtractReview | Self::TopicResearchResolve | Self::TopicResearchResolveReview)
     }
     pub fn uses_automatic_brake(self) -> bool {
         matches!(

@@ -46,7 +46,7 @@
 
 Mog 2026-11-30 选择根治方案（G4）。行为见[评论理解合同](../data-contracts/comment-understanding.md) §5、§8、§12。本节只写部署顺序；部署和每一步启用都需要 Mog 明确决定。
 
-1. `scripts/local-runtime.sh migrate` 应用 `0251_comment_problem_definition_vector`。执行器启动时要求该迁移已记录。迁移不打开任何开关，不配置预算。
+1. `scripts/local-runtime.sh migrate` 应用 `0252_comment_problem_definition_vector`。执行器启动时要求该迁移已记录。迁移不打开任何开关，不配置预算。
 2. `scripts/runtime/prepare-wemm-embedding.sh --check` 确认本机 WeMM 运行时与模型快照就绪（不下载）。
 3. 回填预演：`LINGGAN_LOCAL_DATABASE_URL=<回环 DSN> linggan-comment-definition-vectors --dry-run` 只统计缺向量的定义，不启动模型、不写入。
 4. Mog 决定后：为 `comment_embedding` 保存任务配置（不选模型，预算为 unlimited 或按字符的 capped），并打开该任务开关。之后 `--apply` 回填；未回填时执行器也会每次补算最多 1024 条。

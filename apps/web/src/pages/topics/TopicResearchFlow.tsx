@@ -17,6 +17,7 @@ function message(error: unknown) {
 }
 const REASONS: Record<string,string> = {
   topic_assignment_not_required:'没有待归属的讨论，此阶段无需执行', topic_dependency_failed:'前置阶段未通过',
+  topic_catalog_changed:'归并期间主题目录已更新，此次判断未写入',
   topic_publication_withheld:'来源、许可或控制状态已变化',ai_output_invalid:'模型结果未通过校验',ai_provider_failed:'模型调用失败',
   ai_dispatch_unknown:'发送结果未知，请先核对调用记录',ai_input_limit_before_dispatch:'完整输入超过模型额度，未发送',ai_source_unavailable:'来源当前不可读取',
 };
@@ -171,6 +172,6 @@ function DomainResearchFlow({ domain, works, onCompleted, requestState, progress
       {visibleRefs && eligibility.refs === visibleRefs && !eligibility.reasons ? <span role="status">作品资格暂不可用。可刷新进度后重试。</span> : null}
     </fieldset>
     {pages > 1 ? <nav className={c('lgi-tm-row')} aria-label="研究作品分页"><button className={c('lgi-tm-button')} type="button" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>上一页</button><span>{currentPage + 1} / {pages}</span><button className={c('lgi-tm-button')} type="button" disabled={currentPage + 1 === pages} onClick={() => setPage(currentPage + 1)}>下一页</button></nav> : null}
-    {notice ? <p role="status">{notice}</p> : null}{records.map(run => <article key={run.runRef}><h4>{run.pending ? '研究进行中' : run.failed ? '研究未完成' : run.stages.some(stage => stage.state === 'cancelled') ? '研究已取消' : '研究完成'} · {run.windows} 个窗口</h4>{run.pending ? <button className={c('lgi-tm-button')} type="button" disabled={busy} onClick={() => void cancel(run.runRef)}>取消研究</button> : null}<ul>{run.stages.map(stage => <li key={stage.window + stage.phase}>窗口 {Array.from(new Set(run.stages.map(item => item.window))).indexOf(stage.window) + 1} · {run.executionMode === 'single_pass' ? '主题归并' : PHASES[stage.phase] ?? '阶段未知'}：{run.executionMode === 'single_pass' && stage.state === 'succeeded' ? '已完成' : STATES[stage.state] ?? stage.state}{stage.rejectedUnitCount ? ` · 部分接纳，${stage.rejectedUnitCount} 项判断未入图` : ''}{stage.failure ? ` · ${REASONS[stage.failure] ?? '请查看 AI 调用记录'}` : stage.wait ? ' · 等待运行条件满足' : ''}</li>)}</ul></article>)}
+    {notice ? <p role="status">{notice}</p> : null}{records.map(run => <article key={run.runRef}><h4>{run.pending ? '研究进行中' : run.failed ? '研究未完成' : run.stages.some(stage => stage.state === 'cancelled') ? '研究已取消' : run.stages.some(stage => stage.researchFailure || stage.rejectedUnitCount) ? '研究部分完成' : '研究完成'} · {run.windows} 个窗口</h4>{run.pending ? <button className={c('lgi-tm-button')} type="button" disabled={busy} onClick={() => void cancel(run.runRef)}>取消研究</button> : null}<ul>{run.stages.map(stage => <li key={stage.window + stage.phase}>窗口 {Array.from(new Set(run.stages.map(item => item.window))).indexOf(stage.window) + 1} · {run.executionMode === 'single_pass' ? '主题归并' : PHASES[stage.phase] ?? '阶段未知'}：{run.executionMode === 'single_pass' && stage.state === 'succeeded' ? '已完成' : STATES[stage.state] ?? stage.state}{stage.researchFailure ? ` · 附属研究未通过校验（${stage.researchFailure}）` : ''}{stage.rejectedUnitCount ? ` · 部分接纳，${stage.rejectedUnitCount} 项判断未入图` : ''}{stage.failure ? ` · ${REASONS[stage.failure] ?? '请查看 AI 调用记录'}` : stage.wait ? ' · 等待运行条件满足' : ''}</li>)}</ul></article>)}
   </section>;
 }

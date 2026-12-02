@@ -2,7 +2,7 @@
 
 > 状态: 代码事实优先
 > 最后核对: 2026-11-30（G4 需求定义向量、召回与向量配对）
-> 适用范围: `comment-understanding.v1`、`comment-problem-consolidation.v1`、研究单元、需求身份与派生状态（迁移 `0230`–`0233`）；需求定义向量与 `comment_embedding`（迁移 `0251`）
+> 适用范围: `comment-understanding.v1`、`comment-problem-consolidation.v1`、研究单元、需求身份与派生状态（迁移 `0230`–`0233`）；需求定义向量与 `comment_embedding`（迁移 `0252`）
 > 事实来源: `database/migrations/0230_comment_understanding.sql`、`crates/intelligence/src/ai_foundation/comment_understanding/`、[实施计划](../plans/active/comment-understanding-v2-001.md)
 > 冲突时以谁为准: 当前 migration/代码/隔离 PostgreSQL 测试；语义标准以计划第 3 节为准，提示词是它的实现
 
@@ -169,9 +169,9 @@ Opportunity 从有效支持视图读取 V2 归属并保留原始支持键。当�
 
 Mog 2026-11-30 选择根治方案（G4）：目录超过上限时不再整单元等待，而是用本机向量召回和配对。向量只用于排序和召回，"是不是同一个需求""评论支持哪个需求"仍由模型按 §2、§5 的合同判断，由本 crate 接纳。
 
-**存储（迁移 `0251`）。** `linggan_comment_problem_definition_vector` 每个需求定义、每个固定模型版本一行：`definition_ref`、`model_revision`、`text_version`（`comment-problem-definition-text.v1`）、`text_sha256`、`vector(512)`（单位长度）。编码文本为"需求：label / 主体：actor（为空时省略）/ 目标：goal / 障碍：barrier"，不含 `context`，也不保存文本本身。只为需求定义存向量，**不为评论存向量**。定义与向量都只追加。定义来源被撤回时，向量与定义一样保留，所有读取都经 `linggan_comment_problem_withdrawn_source` 排除。
+**存储（迁移 `0252`）。** `linggan_comment_problem_definition_vector` 每个需求定义、每个固定模型版本一行：`definition_ref`、`model_revision`、`text_version`（`comment-problem-definition-text.v1`）、`text_sha256`、`vector(512)`（单位长度）。编码文本为"需求：label / 主体：actor（为空时省略）/ 目标：goal / 障碍：barrier"，不含 `context`，也不保存文本本身。只为需求定义存向量，**不为评论存向量**。定义与向量都只追加。定义来源被撤回时，向量与定义一样保留，所有读取都经 `linggan_comment_problem_withdrawn_source` 排除。
 
-**运行时与闸门。** 编码只使用 `pi_adapter` 中固定版本的本机 WeMM-Embedding-2B（`bbd6cd4b…`，document 模式），不外发。`comment_embedding` 任务在 `0251` 中由冻结改为已接入（`comment-embedding.local-wemm.v1`），开关保持关闭、预算未配置、不绑定模型。每次编码请求前都要通过闸门：任务已接入、执行合同一致、预算已配置、未绑定供应商模型、全局 / 执行器 / 任务三层开关全部开启。闸门在一个短事务里登记 `linggan_comment_embedding_call`（用途 `definition_vector` 或 `recall_query`、领域、模型版本、文本条数和字符数，不含文本），登记后才调用运行时。本机运行时没有供应商 token 计量，所以 `capped` 预算按预算日累计的编码字符数计算；超过时拒绝，结果为 `daily_budget_exhausted`。调用失败时登记不撤回。不持有事务调用运行时。
+**运行时与闸门。** 编码只使用 `pi_adapter` 中固定版本的本机 WeMM-Embedding-2B（`bbd6cd4b…`，document 模式），不外发。`comment_embedding` 任务在 `0252` 中由冻结改为已接入（`comment-embedding.local-wemm.v1`），开关保持关闭、预算未配置、不绑定模型。每次编码请求前都要通过闸门：任务已接入、执行合同一致、预算已配置、未绑定供应商模型、全局 / 执行器 / 任务三层开关全部开启。闸门在一个短事务里登记 `linggan_comment_embedding_call`（用途 `definition_vector` 或 `recall_query`、领域、模型版本、文本条数和字符数，不含文本），登记后才调用运行时。本机运行时没有供应商 token 计量，所以 `capped` 预算按预算日累计的编码字符数计算；超过时拒绝，结果为 `daily_budget_exhausted`。调用失败时登记不撤回。不持有事务调用运行时。
 
 **召回门槛。** 计划 G4 要求参考集上前 `RECALL_TOP_K` 命中率不低于 95% 才启用召回。参考集 `crates/intelligence/src/ai_foundation/comment_understanding/recall_reference/reference_set.json` 是合成夹具：220 条需求定义和 177 条评论，全部由 Claude 在 G4 工作包中按计划 §3.4 编写和标注，不读取任何数据库或真实评论。`qualification.json` 是用本机 WeMM 离线跑出的记录（每条评论的最佳名次），并用哈希绑定参考集、模型版本、编码文本版本和 K。2026-11-30 的结果是前 25 名命中 177/177，第 1 名命中 162/177。参考集与评估者是同一模型，结果只能证明没有明显召回失败，不能作为真实质量的证明。门槛由代码在运行时重新计算；参考集、模型版本或 K 任一不一致时召回关闭。
 

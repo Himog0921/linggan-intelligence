@@ -6,6 +6,8 @@ use uuid::Uuid;
 #[path = "topic_map_research/core_source.rs"]
 mod core_source;
 pub(crate) use core_source::{CORE_INPUT_CONTRACT, card_fragments, from_core};
+mod saved_units;
+pub(crate) use saved_units::{SAVED_UNIT_PROJECTION, saved_projection, validate_saved_projection};
 
 #[path = "topic_map_research/identity.rs"]
 mod identity;

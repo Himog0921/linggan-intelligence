@@ -9,7 +9,7 @@ pub(super) async fn attach_rules(
     unavailable: &HashSet<Uuid>,
 ) -> Result<(), TopicMapError> {
     let rows = sqlx::query(r#"
-        SELECT c.definition_ref,c.inclusion_criteria,c.exclusion_criteria,c.method_version,
+        SELECT c.definition_ref,c.inclusion_criteria,c.exclusion_criteria,c.method_version,c.catalog_receipt_ref,
                r.method_version AS induction_method,
                coalesce(l1.input_manifest#>'{snapshot,texts}' @> '[{"kind":"frame_text"}]',false) AS uses_retired_frame_text
         FROM linggan_topic_map_concept_rule c
@@ -32,6 +32,9 @@ pub(super) async fn attach_rules(
         let source_unavailable = unavailable.contains(&topic.definition_ref);
         apply_rule(topic, criteria, source_unavailable);
         if let Some(rule) = rule {
+            if rule.get::<Option<Uuid>, _>("catalog_receipt_ref").is_some() {
+                topic.core["definitionSource"] = json!("reviewed_catalog");
+            }
             if source_unavailable && rule.get::<bool, _>("uses_retired_frame_text") {
                 topic.definition_text = "原研究使用了已下线的视频画面文字。作品有可用的新底稿后，可用新底稿重新进行主题研究。".into();
             }
@@ -80,7 +83,7 @@ pub(super) fn apply_rule(
     };
     topic.core = json!({"inclusionCriteria":included,"exclusionCriteria":excluded,
         "definitionSource":origin,"sourceState":if unavailable{"source_unavailable"}else{"available"},
-        "discussionCount":0,"evidenceRoles":{"support":0,"challenge":0,"context":0},"relations":[]});
+        "discussionCount":0,"evidenceRoles":{"support":0,"challenge":0,"context":0,"unassessed":0},"relations":[]});
 }
 
 fn exact_topic<'a>(reference: &Value, topics: &'a [TopicMapTopic]) -> Option<&'a TopicMapTopic> {
@@ -92,7 +95,7 @@ fn exact_topic<'a>(reference: &Value, topics: &'a [TopicMapTopic]) -> Option<&'a
     })
 }
 
-pub(super) fn definition_dependencies(unit: &Value) -> impl Iterator<Item = Uuid> + '_ {
+pub(crate) fn definition_dependencies(unit: &Value) -> impl Iterator<Item = Uuid> + '_ {
     unit["comparedDefinitionRefs"]
         .as_array()
         .into_iter()
@@ -135,6 +138,7 @@ pub(super) fn invalidate_annotation(work: &mut TopicMapWork, unavailable: &HashS
 pub(super) fn current_unit(
     unit: &Value,
     result: Option<Uuid>,
+    domain: Option<Uuid>,
     topics: &[TopicMapTopic],
     unavailable: &HashSet<Uuid>,
 ) -> Value {
@@ -167,7 +171,16 @@ pub(super) fn current_unit(
                     && t.lifecycle_state != "superseded"
             })
         });
-    if withdrawn || !references_current || !compared_current || !hierarchy_current {
+    // An unmatched decision covers the whole domain catalog, including an empty catalog.
+    let catalog_current = unit["status"] != "unmatched" || domain.is_some_and(|domain| {
+        let compared: HashSet<_> = unit["comparedDefinitionRefs"].as_array().into_iter()
+            .flatten().filter_map(|id| id.as_str()?.parse::<Uuid>().ok()).collect();
+        let current = topics.iter().filter(|t| t.domain_ref == Some(domain)
+            && t.lifecycle_state != "superseded" && !unavailable.contains(&t.definition_ref))
+            .map(|t| t.definition_ref).collect();
+        compared == current
+    });
+    if withdrawn || !references_current || !compared_current || !catalog_current || !hierarchy_current {
         unit["status"] = json!("uncertain");
         unit["reason"] = json!(if withdrawn {
             "比较所依赖的主题定义来源当前不可用，保留原讨论，归属等待重新判断。"
@@ -177,7 +190,7 @@ pub(super) fn current_unit(
         unit["assignments"] = json!([]);
         unit["relations"] = json!([]);
         // Recall diagnostics may contain the former candidate's label or explanation.
-        for key in ["recall", "hierarchy", "proposedTopic"] {
+        for key in ["recall", "hierarchy", "proposedTopic", "candidateLabel"] {
             unit.as_object_mut().unwrap().remove(key);
         }
     } else {
@@ -221,7 +234,7 @@ fn work_units(work: &TopicMapWork) -> impl Iterator<Item = &Value> {
 pub(super) fn summarize_scope(works: &[TopicMapWork], topics: &mut [TopicMapTopic]) {
     for topic in topics.iter_mut() {
         topic.core["discussionCount"] = json!(0);
-        topic.core["evidenceRoles"] = json!({"support":0,"challenge":0,"context":0});
+        topic.core["evidenceRoles"] = json!({"support":0,"challenge":0,"context":0,"unassessed":0});
         topic.core["relations"] = json!([]);
     }
     let mut counted = HashSet::new();
@@ -244,7 +257,7 @@ pub(super) fn summarize_scope(works: &[TopicMapWork], topics: &mut [TopicMapTopi
                     let role = unit["evidenceRole"]
                         .as_str()
                         .filter(|r| ["support", "challenge", "context"].contains(r))
-                        .unwrap_or("context");
+                        .unwrap_or("unassessed");
                     topic.core["evidenceRoles"][role] =
                         json!(topic.core["evidenceRoles"][role].as_u64().unwrap_or(0) + 1);
                 }

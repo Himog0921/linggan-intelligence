@@ -206,9 +206,13 @@ CREATE TABLE upgrade_proof.topic_configs AS
  SELECT to_jsonb(c) AS row FROM linggan_ai_task_config c WHERE task_key LIKE 'topic_research%';
 CREATE TABLE upgrade_proof.topic_settings AS
  SELECT task_key, current_config_ref, revision FROM linggan_ai_task_setting WHERE task_key LIKE 'topic_research%';
+CREATE TABLE upgrade_proof.direction_prompts AS SELECT version_ref FROM linggan_ai_prompt_version
+ WHERE task_key IN ('direction_list_draft','direction_proposal');
+CREATE TABLE upgrade_proof.direction_configs AS SELECT task_config_ref FROM linggan_ai_task_config
+ WHERE task_key IN ('direction_list_draft','direction_proposal');
 CREATE FUNCTION upgrade_proof.snapshot() RETURNS TABLE(table_name text,row_count bigint,row_hash text)
  LANGUAGE plpgsql AS $$
-DECLARE entry record; predicate text;
+DECLARE entry record; predicate text; snapshot_row text;
 BEGIN
  FOR entry IN SELECT tablename FROM upgrade_proof.baseline_table ORDER BY tablename LOOP
   predicate := CASE
@@ -235,11 +239,31 @@ BEGIN
                          'linggan_ai_prompt_version','linggan_ai_task_config','linggan_ai_task_setting','linggan_skill_binding')
   THEN
    predicate := predicate || CASE WHEN predicate='' THEN 'WHERE ' ELSE ' AND ' END ||
-    '(task_key IS NULL OR task_key NOT IN (''comment_study'',''comment_problem_resolution'',''comment_problem_pair_review'',''comment_understanding'',''comment_problem_consolidation''))';
+    '(task_key IS NULL OR task_key NOT IN (''comment_study'',''comment_problem_resolution'',''comment_problem_pair_review'',''comment_understanding'',''comment_problem_consolidation'',''ops_title_label'',''creation_template_replication''))';
   END IF;
+  -- New method rows and the editable template skill were introduced by 0235,
+  -- 0244 and 0248. Compare the original rows of those ledgers.
+  IF entry.tablename='linggan_ai_prompt_version' THEN
+   predicate:=predicate||' AND (task_key NOT IN (''direction_list_draft'',''direction_proposal'') OR version_ref IN (SELECT version_ref FROM upgrade_proof.direction_prompts))';
+  ELSIF entry.tablename='linggan_ai_task_config' THEN
+   predicate:=predicate||' AND (task_key NOT IN (''direction_list_draft'',''direction_proposal'') OR task_config_ref IN (SELECT task_config_ref FROM upgrade_proof.direction_configs))';
+  ELSIF entry.tablename='linggan_skill' THEN
+   predicate:='WHERE name<>''creation-template-replication''';
+  ELSIF entry.tablename='linggan_skill_version' THEN
+   predicate:='WHERE skill_ref NOT IN (SELECT skill_ref FROM linggan_skill WHERE name=''creation-template-replication'')';
+  ELSIF entry.tablename='linggan_skill_file' THEN
+   predicate:='WHERE version_ref NOT IN (SELECT v.version_ref FROM linggan_skill_version v JOIN linggan_skill s USING(skill_ref) WHERE s.name=''creation-template-replication'')';
+  END IF;
+  snapshot_row := CASE WHEN entry.tablename='linggan_ai_task' THEN
+   $row$CASE WHEN task_key IN ('topic_research_extract_review','topic_research_resolve','topic_research_resolve_review') THEN to_jsonb(row)-'lifecycle'
+    WHEN task_key IN ('direction_list_draft','direction_proposal') THEN to_jsonb(row)-'lifecycle'-'handler_contract'-'requires_skill'
+    ELSE to_jsonb(row) END$row$
+   WHEN entry.tablename='linggan_ai_task_setting' THEN
+   $row$CASE WHEN task_key IN ('direction_list_draft','direction_proposal') THEN to_jsonb(row)-'current_config_ref'-'revision'-'updated_at' ELSE to_jsonb(row) END$row$
+   ELSE 'to_jsonb(row)' END;
   RETURN QUERY EXECUTE format(
-   'SELECT %L::text,count(*),md5(COALESCE(string_agg(to_jsonb(row)::text,E''\n'' ORDER BY to_jsonb(row)::text),'''')) FROM public.%I row %s',
-   entry.tablename,entry.tablename,predicate);
+   'SELECT %L::text,count(*),md5(COALESCE(string_agg((%s)::text,E''\n'' ORDER BY (%s)::text),'''')) FROM public.%I row %s',
+   entry.tablename,snapshot_row,snapshot_row,entry.tablename,predicate);
  END LOOP;
 END $$;
 DO $$ BEGIN
@@ -256,6 +280,9 @@ SQL
   cmp "$proof_dir/upgrade-before.jsonl" "$proof_dir/upgrade-after.jsonl"
   psql_in_container > "$proof_dir/upgrade-assertions.log" 2>&1 <<'SQL'
 DO $$ BEGIN
+ IF (SELECT count(*) FROM linggan_ai_task WHERE lifecycle='retired' AND task_key IN
+  ('topic_research_extract_review','topic_research_resolve','topic_research_resolve_review'))<>3
+ THEN RAISE EXCEPTION 'topic_review_stages_not_retired'; END IF;
  IF EXISTS(SELECT row FROM upgrade_proof.topic_prompts EXCEPT SELECT to_jsonb(p) FROM linggan_ai_prompt_version p)
   OR EXISTS(SELECT row FROM upgrade_proof.topic_configs EXCEPT SELECT to_jsonb(c) FROM linggan_ai_task_config c)
   OR EXISTS(SELECT 1 FROM upgrade_proof.topic_settings old LEFT JOIN linggan_ai_task_setting current USING(task_key)

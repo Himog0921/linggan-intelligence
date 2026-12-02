@@ -13,6 +13,8 @@ use linggan_intelligence::ai_foundation::{
     topic_research as research,
 };
 use uuid::Uuid;
+#[path = "support/topic_catalog_fixture.rs"]
+mod catalog_fixture;
 #[path = "support/topic_core_fixture.rs"]
 mod core_fixture;
 #[path = "support/content_understanding_fixture.rs"]
@@ -21,6 +23,19 @@ mod l1_setup;
 mod method;
 #[path = "support/late_ai_receipt.rs"]
 mod late;
+
+#[tokio::test]
+#[ignore = "isolated native PostgreSQL and gated synthetic provider"]
+async fn newly_published_topics_invalidate_even_an_empty_dispatch_catalog() {
+    exercise("catalog_empty_then_added").await;
+    exercise("catalog_extended").await;
+}
+
+#[tokio::test]
+#[ignore = "isolated native PostgreSQL and synthetic provider"]
+async fn invalid_ancillary_quote_keeps_verified_assignments_and_marks_partial_research() {
+    exercise("invalid_research_quote").await;
+}
 
 #[tokio::test]
 #[ignore = "owned PostgreSQL and gated loopback only"]
@@ -40,13 +55,13 @@ async fn topic_single_pass_invalid_response_writes_no_result_or_assignment() {
 }
 #[tokio::test]
 #[ignore = "isolated PostgreSQL and synthetic loopback only"]
-async fn topic_single_pass_no_signal_publishes_analysis_without_assignment() {
-    exercise("no_signal").await;
+async fn unmatched_units_keep_candidates_and_author_research_without_creating_a_topic() {
+    exercise("empty_catalog").await;
 }
 #[tokio::test]
 #[ignore = "isolated PostgreSQL and synthetic loopback only"]
-async fn topic_single_pass_invalid_ancestor_writes_no_result_or_assignment() {
-    exercise("invalid_ancestor").await;
+async fn topic_single_pass_forbids_single_work_topic_creation() {
+    exercise("invalid_creation").await;
 }
 #[tokio::test]
 #[ignore = "isolated PostgreSQL and synthetic loopback only"]
@@ -66,13 +81,21 @@ async fn partial_window_exposes_one_assignment_and_one_rejection() {
     exercise("partial_assignment").await;
 }
 
+#[tokio::test]
+#[ignore = "isolated PostgreSQL and synthetic loopback only"]
+async fn queued_retired_topic_prompt_skips_before_provider_dispatch() {
+    exercise("retired_method").await;
+}
+
 async fn exercise(variant: &'static str) {
-    let invalid = matches!(variant, "invalid_output" | "invalid_ancestor");
+    let changing_catalog = matches!(variant, "catalog_empty_then_added" | "catalog_extended");
+    let invalid = changing_catalog || matches!(variant, "invalid_output" | "invalid_creation");
     let db = dossier::fixture::proof_database("topic_execution").await;
     let work = dossier::work(&db).await;
+    let existing=if matches!(variant,"empty_catalog"|"catalog_empty_then_added") {None} else {Some(catalog_fixture::seed(&db,dossier::DOMAIN).await)};
     dossier::current_image_reading_with_bytes(&db, Some(core_fixture::bytes())).await;
     let late = variant == "late_after_unknown";
-    let mut endpoint = wire::Endpoint::variant(late, variant).await;
+    let mut endpoint = wire::Endpoint::variant(late || changing_catalog, variant).await;
     let adapter = linggan_intelligence::pi_adapter::PiAdapter::configured_with_test_command(
         std::env::var_os("AI_FOUNDATION_PROOF_NODE").unwrap().into(),
         std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -93,7 +116,7 @@ async fn exercise(variant: &'static str) {
         setup::enable(&db, control).await;
     }
     core_fixture::prepare(&db, work, &owner, core_fixture::CoreStorage::Direct).await;
-    // The second work proves that an accepted topic is matched, not duplicated.
+    // Two separately stored Cores can independently match the same pre-existing definition.
     let second = if variant == "normal" {
         let package = dossier::fixture::submit_package(&db,"content_detail",serde_json::json!({"contentExternalId":"second-topic-note"}),serde_json::json!({"kind":"content_detail","sourceObject":{"platform":"xhs","type":"content","externalId":"second-topic-note"},"payload":{"title":"另一合格作品","bodyText":"另一作者的正文。结尾不能丢失🙂","authorId":"another-author"}})).await;
         let second:Uuid=sqlx::query_scalar("SELECT public_ref FROM linggan_material_content WHERE content_external_id='second-topic-note'").fetch_one(db.pool()).await.unwrap();
@@ -154,12 +177,27 @@ async fn exercise(variant: &'static str) {
     }
     let unavailable = Uuid::new_v4();
     let mixed_selection = variant == "normal";
+    if variant == "retired_method" {
+        // Reproduce the historical setting before 0250. Starting freezes that
+        // configuration; the ordinary V2 settings change below cannot rewrite the batch.
+        sqlx::raw_sql("WITH copied AS (
+          INSERT INTO linggan_ai_task_config(task_config_ref,task_key,model_config_ref,skill_version_ref,execution_contract,
+            material_columns,budget_mode,daily_token_limit,allowed_tools,origin,prompt_version_ref)
+          SELECT gen_random_uuid(),c.task_key,c.model_config_ref,c.skill_version_ref,c.execution_contract,c.material_columns,
+            c.budget_mode,c.daily_token_limit,c.allowed_tools,'seed',p.version_ref
+          FROM linggan_ai_task_setting s JOIN linggan_ai_task_config c ON s.current_config_ref=c.task_config_ref
+          JOIN linggan_ai_prompt_version p ON p.task_key=c.task_key AND p.version_no=1 WHERE s.task_key='topic_research'
+          RETURNING task_config_ref
+        ) UPDATE linggan_ai_task_setting SET current_config_ref=copied.task_config_ref,revision=revision+1,
+          updated_at=scope_001_now() FROM copied WHERE task_key='topic_research'")
+          .execute(db.pool()).await.unwrap();
+    }
     let request = research::Start {
         command_ref: Uuid::new_v4(),
         domain_ref: dossier::DOMAIN,
         work_refs: if mixed_selection { vec![work, unavailable] } else { vec![work] },
     };
-    let automatic_retry = variant == "invalid_output";
+    let automatic_retry = matches!(variant, "invalid_output" | "catalog_empty_then_added");
     use linggan_intelligence::ai_foundation::topic_research_automation as automation;
     let (run_ref, stage_count) = if automatic_retry {
         let settings = automation::read(&db, dossier::DOMAIN).await.unwrap();
@@ -216,6 +254,11 @@ async fn exercise(variant: &'static str) {
     };
     if late { late::short_attempt_lease(&db).await; }
     let mut running = start_worker();
+    if changing_catalog {
+        endpoint.seen.take().unwrap().await.unwrap();
+        catalog_fixture::seed(&db,dossier::DOMAIN).await;
+        endpoint.release.take().unwrap().send(()).unwrap();
+    }
     if late {
         endpoint.seen.take().unwrap().await.unwrap();
         late::wait_unknown(&db).await;
@@ -246,6 +289,15 @@ async fn exercise(variant: &'static str) {
         }
     }
     let run = wait_for(&db, run_ref, &running).await;
+    if variant == "retired_method" {
+        assert_eq!(run["stages"][0]["failureCode"], "task_retired");
+        let calls: i64 = sqlx::query_scalar("SELECT count(*) FROM linggan_topic_research_dispatch")
+            .fetch_one(db.pool()).await.unwrap();
+        assert_eq!(calls,0);
+        drain.request();
+        running.await.unwrap().unwrap();
+        return;
+    }
     assert_eq!(run["executionMode"], "single_pass");
     assert_eq!(run["windowCount"], 1);
     assert_eq!(
@@ -253,7 +305,10 @@ async fn exercise(variant: &'static str) {
         if invalid { 0 } else { 1 }
     );
     assert_eq!(run["failedStageCount"], if invalid { 1 } else { 0 });
-    if variant == "invalid_ancestor" {
+    if changing_catalog {
+        assert_eq!(run["stages"][0]["failureCode"],"topic_catalog_changed");
+    }
+    if variant == "invalid_creation" {
         let reason: Option<String> = sqlx::query_scalar(
             "SELECT result->>'validationReason' FROM linggan_model_invocation WHERE task_key LIKE 'topic_research%' ORDER BY created_at DESC LIMIT 1",
         )
@@ -261,7 +316,7 @@ async fn exercise(variant: &'static str) {
         .await
         .unwrap()
         .flatten();
-        assert_eq!(reason.as_deref(), Some("topic_parent_criteria_repeated"));
+        assert_eq!(reason.as_deref(), Some("assignment_status_invalid"));
     }
     assert_eq!(
         run["stages"].as_array().unwrap().iter().map(|s| s["stageNumber"].as_i64().unwrap()).collect::<Vec<_>>(),
@@ -279,13 +334,71 @@ async fn exercise(variant: &'static str) {
             .unwrap();
     assert_eq!(results, if invalid { 0 } else { 1 });
     if variant == "partial_assignment" { assert_eq!(run["stages"][0]["rejectedUnitCount"], 1); }
-    let has_assignment = matches!(variant, "partial_assignment" | "normal" | "recover_publication" | "slow_publication" | "late_after_unknown");
+    let has_assignment = matches!(variant, "invalid_research_quote" | "partial_assignment" | "normal" | "recover_publication" | "slow_publication" | "late_after_unknown");
     assert_eq!(assignments, i64::from(has_assignment));
     let query = serde_json::from_value(serde_json::json!({"domainRef":dossier::DOMAIN})).unwrap();
     let graph = linggan_intelligence::topic_map::read_topic_map(&db, &query)
         .await
         .unwrap();
-    assert_eq!(!graph.topics.is_empty(), has_assignment);
+    assert_eq!(graph.topics.len(),usize::from(existing.is_some()) + usize::from(changing_catalog),"research must not create a topic");
+    if let Some(existing)=existing { assert!(graph.topics.iter().any(|topic|topic.topic_ref==existing)); }
+    if !invalid {
+        let research=graph.works.iter().find(|w|w.work_ref==work).unwrap().research.as_ref().unwrap();
+        if variant == "normal" {
+            let stored_roles: Vec<String> = sqlx::query_scalar(
+                "SELECT evidence_role FROM linggan_topic_map_discussion_unit WHERE work_public_ref=$1",
+            )
+            .bind(work).fetch_all(db.pool()).await.unwrap();
+            assert!(!stored_roles.is_empty());
+            assert!(stored_roles.iter().all(|role| role == "unassessed"));
+            assert_eq!(graph.topics[0].core["evidenceRoles"],
+                serde_json::json!({"support":0,"challenge":0,"context":0,"unassessed":1}));
+        }
+        let partial = variant == "invalid_research_quote";
+        for field in ["angles","productOpportunities","scenes"] {assert_eq!(research["output"][field].as_array().unwrap().len(),usize::from(!partial),"{field}");}
+        let journey_stage = if partial {"unclear"} else {"begin_practice"};
+        assert_eq!(research["output"]["journey"]["mainStage"],journey_stage);
+        if partial {
+            assert_eq!(run["stages"][0]["researchFailure"], "citation_quote_not_found");
+            assert_eq!(research["state"], "partial");
+            assert_eq!(research["researchFailures"][0]["reason"], "citation_quote_not_found");
+        }
+        if variant=="empty_catalog" {
+            assert_eq!(graph.candidates.len(),1);
+            assert_eq!(graph.candidates[0]["unitCount"],2);
+            assert_eq!(graph.candidates[0]["workRefs"],serde_json::json!([work]));
+            let supports = graph.candidates[0]["supports"].as_array().unwrap();
+            assert_eq!(supports.len(),2);
+            for support in supports {
+                assert_eq!(support["workRef"], serde_json::json!(work));
+                let citation = &support["evidence"][0];
+                let fragment = research["fragments"].as_array().unwrap().iter().find(|f| f["fragmentId"] == citation["fragmentId"]).unwrap();
+                let start = citation["start"].as_u64().unwrap() - fragment["start"].as_u64().unwrap();
+                let length = citation["end"].as_u64().unwrap() - citation["start"].as_u64().unwrap();
+                let quote: String = fragment["text"].as_str().unwrap().chars().skip(start as usize).take(length as usize).collect();
+                assert_eq!(quote,"结尾不能丢失🙂");
+            }
+            assert!(research["core"]["units"].as_array().unwrap().iter().all(|u| u["status"]=="unmatched" && u["candidateLabel"]=="正文末尾的核对方法"));
+        }
+    }
+    if variant == "empty_catalog" {
+        let state = automation::read(&db,dossier::DOMAIN).await.unwrap();
+        automation::change(&db,&automation::Change{command_ref:Uuid::new_v4(),domain_ref:dossier::DOMAIN,expected_revision:state.revision,enabled:true}).await.unwrap();
+        catalog_fixture::seed(&db,dossier::DOMAIN).await;
+        let mut cursor = None;
+        automation::tick(&db,&mut cursor).await.unwrap();
+        let next: Uuid = sqlx::query_scalar("SELECT w.run_ref FROM linggan_topic_research_window w WHERE w.input_refs ? 'definitionReassessment'").fetch_one(db.pool()).await.unwrap();
+        let repaired=wait_for(&db,next,&running).await;
+        let reasons: Vec<Option<String>> = sqlx::query_scalar("SELECT result->>'validationReason' FROM linggan_model_invocation WHERE task_key='topic_research' ORDER BY created_at").fetch_all(db.pool()).await.unwrap();
+        assert_eq!(repaired["succeededStageCount"],1,"{repaired}; {reasons:?}");
+        assert_eq!(automation::tick(&db,&mut cursor).await.unwrap(),0);
+        let refreshed=linggan_intelligence::topic_map::read_topic_map(&db,&query).await.unwrap();
+        let work=refreshed.works.iter().find(|w|w.work_ref==work).unwrap();
+        let units=work.research.as_ref().unwrap()["core"]["units"].as_array().unwrap();
+        assert_eq!(units.len(),2);
+        assert!(units.iter().any(|u|u["sourceUnitId"]=="u1" && u["status"]=="matched"));
+        assert_eq!(refreshed.candidates[0]["unitCount"],1);
+    }
     if automatic_retry {
         let retry_ref = tokio::time::timeout(std::time::Duration::from_secs(85), async {
             loop {
@@ -299,8 +412,14 @@ async fn exercise(variant: &'static str) {
             }
         }).await.expect("the worker should create a retry after the backoff");
         let retry = wait_for(&db, retry_ref, &running).await;
-        assert_eq!(retry["failedStageCount"], 1);
-        tokio::time::sleep(std::time::Duration::from_secs(66)).await;
+        if changing_catalog {
+            assert_eq!(retry["succeededStageCount"], 1);
+            let fresh: i64 = sqlx::query_scalar("SELECT count(*) FROM linggan_topic_map_unit_assignment").fetch_one(db.pool()).await.unwrap();
+            assert_eq!(fresh,1);
+        } else {
+            assert_eq!(retry["failedStageCount"],1);
+            tokio::time::sleep(std::time::Duration::from_secs(66)).await;
+        }
         let invocations: i64 = sqlx::query_scalar("SELECT count(*) FROM linggan_model_invocation WHERE task_key='topic_research'")
             .fetch_one(db.pool()).await.unwrap();
         assert_eq!(invocations, 2, "the invalid output permits a single auditable retry");
@@ -353,7 +472,7 @@ async fn exercise(variant: &'static str) {
         assert_eq!(charges, vec![26], "one returned provider usage record across local persistence retries");
     }
     let requests = endpoint.requests.lock().unwrap().clone();
-    assert_eq!(requests.len(), if variant == "normal" || automatic_retry { 3 } else { 2 });
+    assert_eq!(requests.len(), if matches!(variant,"normal"|"empty_catalog") || automatic_retry { 3 } else { 2 });
     // The first run is pinned to V1 even after the setting advances; the later run starts on V2.
     for request in &requests[1..2] {
         let system = wire::text(request, "system");
@@ -363,7 +482,7 @@ async fn exercise(variant: &'static str) {
         );
         assert!(!system.contains("METHOD V2") && !system.contains("SKILL V2"));
     }
-    if variant == "normal" || automatic_retry {
+    if matches!(variant,"normal"|"empty_catalog") || automatic_retry {
         let system = wire::text(&requests[2], "system");
         assert!(
             system.contains("METHOD V2") && system.contains("SKILL V2"),
@@ -408,21 +527,20 @@ async fn wait_for(
 #[ignore = "synthetic endpoint contract fixture only"]
 fn synthetic_topic_response_matches_comment_and_reassignment_units() {
     let prompt = |mode: &str, definitions: serde_json::Value, units: serde_json::Value| {
-        serde_json::json!({"packet":{"contract":"topic-map.single-pass.v1","input":{
+        serde_json::json!({"packet":{"contract":"topic-map.assignment.v2","input":{
             "mode":mode,"definitions":definitions,"units":units}}})
         .to_string()
     };
     let candidate = serde_json::json!([{"topicRef":"topic-1","definitionRef":"definition-1"}]);
     let units = serde_json::json!([
-        {"discussionIndex":3,"discussion":{"evidence":[{"fragmentId":"fragment-1"}]}},
-        {"discussionIndex":7,"discussion":{"evidence":[]}}
+        {"discussionIndex":3,"evidence":[{"fragmentId":"fragment-1"}]},
+        {"discussionIndex":7,"evidence":[]}
     ]);
     for mode in ["comment", "reassignment"] {
         let output =
             wire::topic_response(&prompt(mode, candidate.clone(), units.clone())).unwrap();
-        assert_eq!(output["contract"], "topic-map.single-pass.v1");
-        assert_eq!(output["projection"], serde_json::Value::Null);
-        assert_eq!(output["newTopics"], serde_json::json!([]));
+        assert_eq!(output["contract"], "topic-map.assignment.v2");
+        assert_eq!(output["research"], serde_json::Value::Null);
         let decisions = output["decisions"].as_array().unwrap();
         assert_eq!(decisions.len(), 2, "{mode}");
         assert_eq!(
@@ -444,21 +562,35 @@ fn synthetic_topic_response_matches_comment_and_reassignment_units() {
         );
         assert!(decisions
             .iter()
-            .all(|decision| decision["newTopicId"].is_null()
-                && decision["relations"] == serde_json::json!([])));
+            .all(|decision| decision["candidateLabel"].is_null()));
     }
     let unmatched =
         wire::topic_response(&prompt("comment", serde_json::json!([]), units)).unwrap();
-    assert!(unmatched["decisions"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .all(|decision| decision["status"] == "uncertain"
-            && decision["matches"] == serde_json::json!([])));
+    assert_eq!(unmatched["decisions"][0]["status"], "unmatched");
+    assert!(unmatched["decisions"][0]["candidateLabel"].is_string());
+    assert_eq!(unmatched["decisions"][1]["status"], "uncertain");
     assert_eq!(
         wire::topic_response(&prompt("author", candidate, serde_json::json!([]))),
         None
     );
+}
+
+#[tokio::test]
+#[ignore = "isolated PostgreSQL only"]
+async fn only_single_pass_topic_research_is_active_after_migration() {
+    let db = dossier::fixture::proof_database("single_topic_task").await;
+    let tasks: Vec<(String, String)> = sqlx::query_as(
+        "SELECT task_key,lifecycle FROM linggan_ai_task WHERE task_key LIKE 'topic_research%' ORDER BY task_key",
+    )
+    .fetch_all(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(tasks, [
+        ("topic_research".into(), "active".into()),
+        ("topic_research_extract_review".into(), "retired".into()),
+        ("topic_research_resolve".into(), "retired".into()),
+        ("topic_research_resolve_review".into(), "retired".into()),
+    ]);
 }
 
 #[path = "support/topic_resolution_order.rs"]

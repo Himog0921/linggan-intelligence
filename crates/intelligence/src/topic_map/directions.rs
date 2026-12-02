@@ -44,11 +44,11 @@ pub struct Save {
     pub catalog: Catalog,
 }
 
-fn available(topic: &TopicMapTopic, domain: Uuid) -> bool {
+pub(super) fn available(topic: &TopicMapTopic, domain: Uuid) -> bool {
     topic.core["sourceState"] != "source_unavailable"
         && topic.domain_ref == Some(domain)
         && topic.lifecycle_state != "superseded"
-        && !topic.work_refs.is_empty()
+        && (!topic.work_refs.is_empty() || topic.core["definitionSource"] == "reviewed_catalog")
 }
 
 fn propose(topics: &[&TopicMapTopic]) -> Catalog {
@@ -78,7 +78,7 @@ fn propose(topics: &[&TopicMapTopic]) -> Catalog {
     }
 }
 
-async fn qualified_sources<'a>(
+pub(super) async fn qualified_sources<'a>(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     domain: Uuid,
     catalogs: impl IntoIterator<Item = &'a Catalog>,
@@ -102,11 +102,13 @@ async fn validate_sources(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     s: &Save,
     snap: &TopicMapSnapshot,
+    history: &super::direction_history::History,
 ) -> Result<(), TopicMapError> {
     let current = qualified_sources(tx, s.domain_ref, [&s.catalog], snap).await?;
     if s.catalog
         .directions
         .iter()
+        .filter(|d| !history.qualifies_text(d))
         .filter_map(|d| d.candidate_source)
         .any(|id| !current.contains(&id))
     {
@@ -141,10 +143,11 @@ pub async fn save(
     if revision != s.expected_revision {
         return Err(TopicMapError::Conflict);
     }
-    validate(&s.catalog, s.publish, s.domain_ref, snapshot)?;
-    validate_sources(&mut tx, &s, snapshot).await?;
+    let history = super::direction_history::read_in(&mut tx, s.domain_ref, snapshot).await?;
+    validate(&s.catalog, s.publish, s.domain_ref, snapshot, &history)?;
+    validate_sources(&mut tx, &s, snapshot, &history).await?;
     if s.publish
-        && impact_in(&mut tx, &s, snapshot).await?["previewHash"].as_str()
+        && impact_in(&mut tx, &s, snapshot, &history).await?["previewHash"].as_str()
             != s.preview_hash.as_deref()
     {
         return Err(TopicMapError::Conflict);
@@ -155,7 +158,11 @@ pub async fn save(
     Ok(json!({"revision":revision+1,"state":state}))
 }
 
-pub(crate) fn evidence_current(direction: &Direction, snapshot: &TopicMapSnapshot, domain: Uuid) -> bool {
+pub(crate) fn evidence_current(
+    direction: &Direction,
+    snapshot: &TopicMapSnapshot,
+    domain: Uuid,
+) -> bool {
     direction.evidence_work_refs.iter().all(|work| {
         snapshot.topics.iter().any(|topic| {
             available(topic, domain)
@@ -173,6 +180,7 @@ fn validate(
     publish: bool,
     domain: Uuid,
     snapshot: &TopicMapSnapshot,
+    history: &super::direction_history::History,
 ) -> Result<(), TopicMapError> {
     let known: HashSet<_> = snapshot
         .topics
@@ -200,16 +208,18 @@ fn validate(
         if !ids.insert(d.direction_ref)
             || d.label.trim().is_empty()
             || d.definition.trim().is_empty()
-            || d.text_source
-                .into_iter()
-                .chain(d.text_sources.iter().copied())
-                .any(|(id, version)| {
-                    !snapshot.topics.iter().any(|t| {
-                        available(t, domain) && t.topic_ref == id && t.definition_ref == version
+            || (!history.qualifies_text(d)
+                && (d
+                    .text_source
+                    .into_iter()
+                    .chain(d.text_sources.iter().copied())
+                    .any(|(id, version)| {
+                        !snapshot.topics.iter().any(|t| {
+                            available(t, domain) && t.topic_ref == id && t.definition_ref == version
+                        })
                     })
-                })
-            || !evidence_current(d, snapshot, domain)
-            || d.topic_refs.is_empty()
+                    || !evidence_current(d, snapshot, domain)
+                    || d.topic_refs.is_empty()))
             || d.topic_refs
                 .iter()
                 .any(|t| !known.contains(t) || !mapped.insert(*t))
@@ -225,10 +235,11 @@ pub async fn preview(
     s: Save,
     snap: &TopicMapSnapshot,
 ) -> Result<Value, TopicMapError> {
-    validate(&s.catalog, s.publish, s.domain_ref, snap)?;
     let mut tx = db.pool().begin().await?;
-    validate_sources(&mut tx, &s, snap).await?;
-    let impact = impact_in(&mut tx, &s, snap).await?;
+    let history = super::direction_history::read_in(&mut tx, s.domain_ref, snap).await?;
+    validate(&s.catalog, s.publish, s.domain_ref, snap, &history)?;
+    validate_sources(&mut tx, &s, snap, &history).await?;
+    let impact = impact_in(&mut tx, &s, snap, &history).await?;
     tx.commit().await?;
     Ok(impact)
 }
@@ -236,6 +247,7 @@ async fn impact_in(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     s: &Save,
     snap: &TopicMapSnapshot,
+    history: &super::direction_history::History,
 ) -> Result<Value, TopicMapError> {
     let topics: Vec<_> = snap
         .topics
@@ -249,12 +261,17 @@ async fn impact_in(
         .transpose()
         .map_err(|_| TopicMapError::Source("invalid saved catalog".into()))?
         .unwrap_or_default();
-    let before = project(&prior, &topics, snap);
-    let after = project(&s.catalog, &topics, snap);
+    let before = project(&prior, &topics, snap, history);
+    let after = project(&s.catalog, &topics, snap, history);
     fn placements(view: &Value) -> BTreeMap<String, BTreeSet<String>> {
         let mut placements = BTreeMap::<String, BTreeSet<String>>::new();
         for d in view["directions"].as_array().into_iter().flatten() {
-            for w in d["works"].as_array().into_iter().flatten() {
+            for w in d["works"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|w| w["currentCoverage"] == true)
+            {
                 if let (Some(work), Some(direction)) = (w["workRef"].as_str(), d["id"].as_str()) {
                     placements
                         .entry(work.into())
@@ -295,6 +312,7 @@ pub async fn read(
         .filter(|t| available(t, domain))
         .collect();
     let mut tx = db.pool().begin().await?;
+    let history = super::direction_history::read_in(&mut tx, domain, snap).await?;
     let rows=sqlx::query("SELECT DISTINCT ON (state) state, revision, catalog FROM linggan_operating_direction_revision WHERE domain_ref=$1 ORDER BY state, revision DESC")
         .bind(domain).fetch_all(&mut *tx).await?;
     let mut latest = 0;
@@ -322,6 +340,7 @@ pub async fn read(
         qualified_sources(&mut tx, domain, draft.iter().chain(published.iter()), snap).await?;
     tx.commit().await?;
     fn redact(
+        history: &super::direction_history::History,
         sources: &BTreeSet<(Uuid, Uuid)>,
         c: &mut Catalog,
         current: &BTreeMap<Uuid, Uuid>,
@@ -329,6 +348,9 @@ pub async fn read(
         domain: Uuid,
     ) {
         for d in &mut c.directions {
+            if history.qualifies_text(d) {
+                continue;
+            }
             if d.candidate_source.is_some_and(|id| !sources.contains(&id))
                 || !evidence_current(d, snapshot, domain)
                 || d.text_source
@@ -342,10 +364,27 @@ pub async fn read(
         }
     }
     let mut suggested = draft.unwrap_or_else(|| propose(&topics));
-    redact(&sources, &mut suggested, &current, snap, domain);
-    if let Some(c) = published.as_mut() {
-        redact(&sources, c, &current, snap, domain);
+    for direction in &mut suggested.directions {
+        if history.qualifies_text(direction) {
+            direction.topic_refs.retain(|id| current.contains_key(id));
+        }
     }
+    redact(&history, &sources, &mut suggested, &current, snap, domain);
+    let published_view = published.as_mut().map(|catalog| {
+        let mut view = project(catalog, &topics, snap, &history);
+        redact(&history, &sources, catalog, &current, snap, domain);
+        // Historical works qualify independently of the editorial description.
+        for (row, direction) in view["directions"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .zip(&catalog.directions)
+        {
+            row["label"] = json!(direction.label);
+            row["definition"] = json!(direction.definition);
+        }
+        view
+    });
     let titles: BTreeMap<_, _> = snap
         .works
         .iter()
@@ -363,11 +402,14 @@ pub async fn read(
         json!({"revision":latest,"publishedRevision":published_revision,"draft":suggested,
       "topics":topics.iter().map(|t| json!({"id":t.topic_ref,"label":t.display_name,"definition":t.definition_text,"definitionRef":t.definition_ref,"parent":t.parent_topic_ref,"samples":t.work_refs.iter().take(3).map(|w|json!({"id":w,"title":titles.get(w)})).collect::<Vec<_>>()})).collect::<Vec<_>>(),
       "authors":authors.iter().map(|(id,name)|json!({"id":id,"name":name})).collect::<Vec<_>>(),
-      "published":published.as_ref().map(|p| project(p,&topics,snap)), "totalWorks":snap.works.len()}),
+      "published":published_view, "totalWorks":snap.works.len()}),
     )
 }
 
-fn project(catalog: &Catalog, topics: &[&TopicMapTopic], snap: &TopicMapSnapshot) -> Value {
+pub(super) fn mapped_topics<'a>(
+    catalog: &Catalog,
+    topics: &[&'a TopicMapTopic],
+) -> Vec<(Uuid, &'a TopicMapTopic)> {
     // Inherit from the nearest confirmed research topic. A more specific mapping
     // overrides its parent; separate direct discussions may still map to several directions.
     let parents: BTreeMap<_, _> = topics
@@ -379,7 +421,7 @@ fn project(catalog: &Catalog, topics: &[&TopicMapTopic], snap: &TopicMapSnapshot
         .iter()
         .flat_map(|d| d.topic_refs.iter().map(move |t| (*t, d.direction_ref)))
         .collect();
-    let mut members: BTreeMap<Uuid, HashSet<Uuid>> = BTreeMap::new();
+    let mut mapped = Vec::new();
     for topic in topics {
         let mut current = Some(topic.topic_ref);
         let mut visited = HashSet::new();
@@ -388,14 +430,27 @@ fn project(catalog: &Catalog, topics: &[&TopicMapTopic], snap: &TopicMapSnapshot
                 break;
             }
             if let Some(direction) = explicit.get(&id) {
-                members
-                    .entry(*direction)
-                    .or_default()
-                    .extend(topic.direct_work_refs.iter().copied());
+                mapped.push((*direction, *topic));
                 break;
             }
             current = parents.get(&id).copied().flatten();
         }
+    }
+    mapped
+}
+
+fn project(
+    catalog: &Catalog,
+    topics: &[&TopicMapTopic],
+    snap: &TopicMapSnapshot,
+    history: &super::direction_history::History,
+) -> Value {
+    let mut members: BTreeMap<Uuid, HashSet<Uuid>> = BTreeMap::new();
+    for (direction, topic) in mapped_topics(catalog, topics) {
+        members
+            .entry(direction)
+            .or_default()
+            .extend(&topic.direct_work_refs);
     }
     let publications: BTreeMap<_, _> = snap.scope["operations"]["works"]
         .as_array()
@@ -409,10 +464,18 @@ fn project(catalog: &Catalog, topics: &[&TopicMapTopic], snap: &TopicMapSnapshot
         })
         .collect();
     let mut assigned = HashSet::new();
+    let mut archived = HashSet::new();
     let mut directions = Vec::new();
     for d in &catalog.directions {
-        let works = members.remove(&d.direction_ref).unwrap_or_default();
-        assigned.extend(works.iter().copied());
+        let current = members.remove(&d.direction_ref).unwrap_or_default();
+        let historical = history.works_for(d);
+        let works: HashSet<Uuid> = current
+            .iter()
+            .copied()
+            .chain(historical.into_iter().flat_map(|rows| rows.keys().copied()))
+            .collect();
+        assigned.extend(current.iter().copied());
+        archived.extend(historical.into_iter().flat_map(|rows| rows.keys().copied()));
         let mut own_total = 0;
         let mut own_known = 0;
         let mut own_hits = 0;
@@ -428,7 +491,7 @@ fn project(catalog: &Catalog, topics: &[&TopicMapTopic], snap: &TopicMapSnapshot
                 .filter(|p| p["platform"] == "xhs")
                 .collect();
             let own_hit = xhs.iter().any(|p| p["hit"] == true);
-            if !xhs.is_empty() {
+            if current.contains(&w.work_ref) && !xhs.is_empty() {
                 own_total += 1;
                 if own_hit || xhs.iter().all(|p| p["views"].is_number()) {
                     own_known += 1;
@@ -443,7 +506,7 @@ fn project(catalog: &Catalog, topics: &[&TopicMapTopic], snap: &TopicMapSnapshot
                 && w.author_external_id
                     .as_ref()
                     .is_some_and(|a| catalog.benchmark_authors.contains(a));
-            if benchmark {
+            if current.contains(&w.work_ref) && benchmark {
                 external_total += 1;
                 if w.likes.is_some() {
                     external_known += 1;
@@ -452,12 +515,12 @@ fn project(catalog: &Catalog, topics: &[&TopicMapTopic], snap: &TopicMapSnapshot
                     external_hits += 1;
                 }
             }
-            sources.push(json!({"workRef":w.work_ref,"title":w.title,"ownHit":own_hit,"publications":xhs,"benchmark":benchmark,"likes":w.likes}));
+            sources.push(json!({"workRef":w.work_ref,"title":w.title,"currentCoverage":current.contains(&w.work_ref),"historicalSources":historical.and_then(|rows|rows.get(&w.work_ref)),"ownHit":own_hit,"publications":xhs,"benchmark":benchmark,"likes":w.likes}));
         }
-        directions.push(json!({"id":d.direction_ref,"label":d.label,"definition":d.definition,"works":sources,
+        directions.push(json!({"id":d.direction_ref,"label":d.label,"definition":d.definition,"works":sources,"currentWorkCount":current.len(),"historicalWorkCount":historical.map_or(0,BTreeMap::len),"unavailableHistoricalWorkCount":history.unavailable_work_count(d),
             "ownTotal":own_total,"ownKnown":own_known,"ownHits":own_hits,"externalTotal":external_total,"externalKnown":external_known,"externalHits":external_hits}));
     }
-    json!({"assignedWorks":assigned.len(),"directions":directions})
+    json!({"assignedWorks":assigned.len(),"historicalWorks":archived.len(),"directions":directions})
 }
 
 #[cfg(test)]

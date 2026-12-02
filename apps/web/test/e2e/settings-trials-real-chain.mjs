@@ -116,7 +116,11 @@ try{
    assert.equal((await root()).execution.dailyUsage.reduce((n,row)=>n+Number(row.calls),0),3);
   });
   await step('each research method can edit and roll back prompts and skills without dispatch',async()=>{
-   for(const taskKey of ['comment_understanding','comment_problem_consolidation','topic_research','topic_research_extract_review','topic_research_resolve','topic_research_resolve_review','creator_research','creator_account_research']){
+   const settings=await root();
+   for(const key of ['topic_research_extract_review','topic_research_resolve','topic_research_resolve_review']){
+    assert.equal(settings.tasks.find(task=>task.taskKey===key)?.lifecycle,'retired');
+   }
+   for(const taskKey of ['comment_understanding','comment_problem_consolidation','topic_research','creator_research','creator_account_research']){
     await goto('skills',taskKey);
     const initial=await page.request.get(`${origin}/api/local/ai-settings/prompts/${taskKey}`);assert.equal(initial.status(),200);
     const before=await initial.json();

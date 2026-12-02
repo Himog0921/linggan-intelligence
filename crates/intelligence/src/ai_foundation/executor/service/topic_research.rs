@@ -1,4 +1,4 @@
-//! Creator work analysis uses frozen dossier inputs and the shared execution ledger.
+//! Run one frozen topic assignment and settle its durable reply.
 use super::super::{
     ExecutorError,
     queue::ClaimedItem,
@@ -23,10 +23,7 @@ pub(super) struct Publication {
     request_ref: Uuid,
     prompt_version_ref: Uuid,
     window: Uuid,
-    stage: u8,
     context: Value,
-    comment_mode: bool,
-    single_pass: bool,
 }
 async fn prepare(
     db: &Database,
@@ -52,13 +49,20 @@ async fn prepare(
         .await?;
     let linked:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM linggan_topic_research_stage s JOIN linggan_ai_batch_item i USING(item_ref) JOIN linggan_ai_batch b USING(batch_ref) WHERE s.item_ref=$1 AND s.window_ref=$2 AND s.stage_number=$3 AND b.task_key=$4 AND b.task_config_ref=$5)")
         .bind(item.item_ref).bind(request_ref).bind(stage_number as i32).bind(item.task_key.as_str()).bind(item.task_config_ref).fetch_one(&mut *tx).await?;
-    if !linked || item.task_key.topic_stage() != Some(stage_number) {
+    if !linked || stage_number != 0 || data.coverage["executionMode"] != "single_pass" {
         return Err(ExecutorError::Invalid);
     }
-    if stage_number > 0
-        && !(stage_number == 2 && crate::ai_foundation::topic_comment_source::is_comment(&data))
-    {
-        owner::previous_in(&mut tx, request_ref, stage_number - 1).await?;
+    // A queued batch freezes its configuration. A later settings cutover
+    // does not change that reference; retire the item before reserving a call.
+    let compatible: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT FROM linggan_ai_task_config c JOIN linggan_ai_selectable_prompt_version p
+         ON p.version_ref=c.prompt_version_ref WHERE c.task_config_ref=$1 AND p.task_key='topic_research')",
+    )
+    .bind(item.task_config_ref)
+    .fetch_one(&mut *tx)
+    .await?;
+    if !compatible {
+        return Err(FoundationError::AdmissionDenied(vec!["task_retired".into()]).into());
     }
     if collection_run_ref.is_some() {
         let domain = serde_json::from_value(data.domain["domainRef"].clone())
@@ -77,7 +81,7 @@ async fn prepare(
         )
         .await?;
     }
-    let packet = packet::prepare(&mut tx, request_ref, stage_number, &data).await?;
+    let packet = packet::prepare(&mut tx, request_ref, &data).await?;
     let super::research_call::Call {
         invocation,
         request,
@@ -105,16 +109,16 @@ async fn prepare(
     .await?;
     sqlx::query("INSERT INTO linggan_topic_research_dispatch(item_ref,invocation_ref,context) VALUES($1,$2,$3)").bind(item.item_ref).bind(invocation).bind(&packet.context).execute(&mut *tx).await?;
     tx.commit().await?;
-    Ok((request, Publication {
-        invocation,
-        request_ref,
-        prompt_version_ref,
-        window: request_ref,
-        stage: stage_number,
-        context: packet.context,
-        comment_mode: crate::ai_foundation::topic_comment_source::is_comment(&data),
-        single_pass: owner::single_pass(&data),
-    }))
+    Ok((
+        request,
+        Publication {
+            invocation,
+            request_ref,
+            prompt_version_ref,
+            window: request_ref,
+            context: packet.context,
+        },
+    ))
 }
 pub(super) async fn execute(
     db: &Database,
@@ -133,12 +137,14 @@ pub(super) async fn execute(
                 "ai_source_unavailable",
                 "topic_dependency_failed",
                 "topic_assignment_not_required",
+                "task_retired",
             ]
             .contains(&reason)
             {
                 item.skip_unattempted(
                     db,
                     match reason {
+                        "task_retired" => "task_retired",
                         "ai_source_unavailable" => "ai_source_unavailable",
                         "topic_assignment_not_required" => "topic_assignment_not_required",
                         _ => "topic_dependency_failed",
@@ -155,7 +161,9 @@ pub(super) async fn execute(
     let response = super::super::dispatch::call(db, item, adapter, &request).await;
     if let Some(reply) = &response {
         super::returned::capture(db, item, prepared.invocation, &prepared, reply).await?;
-        return super::returned::publication_result(settle(db, item, &prepared, Some(reply), false).await);
+        return super::returned::publication_result(
+            settle(db, item, &prepared, Some(reply), false).await,
+        );
     }
     receipt::finalize(db, item, prepared.invocation, response.as_ref(), || {
         settle(db, item, &prepared, response.as_ref(), false)
@@ -169,50 +177,45 @@ pub(super) async fn settle(
     response: Option<&PiResponse>,
     terminal_unknown: bool,
 ) -> Result<(), ExecutorError> {
-    let (mut tx, cancelled) = super::returned::lock_publication(db, item, prepared.invocation, response, terminal_unknown).await?;
+    let (mut tx, cancelled) = super::returned::lock_publication(
+        db,
+        item,
+        prepared.invocation,
+        response,
+        terminal_unknown,
+    )
+    .await?;
     let sources = owner::frozen_in(&mut tx, prepared.window).await;
     if let Err(crate::ai_foundation::store::FoundationError::Database(_)) = &sources {
         return Err(sources.err().unwrap().into());
     }
-    let draft = if prepared.stage >= 2 && !prepared.comment_mode {
-        Some(packet::draft_in(&mut tx, prepared.window).await?)
-    } else {
-        None
-    };
     let validation = response
         .filter(|r| r.ok)
         .and_then(|r| r.text.as_deref())
         .and_then(|text| {
-            sources.as_ref().ok().map(|source| {
-                packet::validate(
-                    text,
-                    prepared.stage,
-                    source,
-                    &prepared.context,
-                    draft.as_ref(),
-                )
-            })
+            sources
+                .as_ref()
+                .ok()
+                .map(|source| packet::validate(text, source, &prepared.context))
         });
     let validation_reason = validation
         .as_ref()
         .and_then(|value| value.as_ref().err())
         .copied();
     let mut parsed = validation.and_then(Result::ok);
-    let candidate_sources_ok = if prepared.stage >= 2 || prepared.single_pass {
-        match sources.as_ref() {
-            Ok(input) => {
-                match packet::candidate_sources_current(&mut tx, input, &prepared.context).await {
-                    Ok(()) => true,
-                    Err(crate::ai_foundation::store::FoundationError::Database(e)) => {
-                        return Err(e.into());
-                    }
-                    Err(_) => false,
+    // Active assignments compare their complete catalog while holding the write lock in accept_in.
+    let candidate_sources_ok = match sources.as_ref() {
+        Ok(_) if prepared.context["contract"] == packet::ASSIGNMENT_CONTRACT => true,
+        Ok(input) => {
+            match packet::candidate_sources_current(&mut tx, input, &prepared.context).await {
+                Ok(()) => true,
+                Err(crate::ai_foundation::store::FoundationError::Database(e)) => {
+                    return Err(e.into());
                 }
+                Err(_) => false,
             }
-            Err(_) => false,
         }
-    } else {
-        true
+        Err(_) => false,
     };
     let allowed = !cancelled
         && candidate_sources_ok
@@ -228,14 +231,14 @@ pub(super) async fn settle(
         )
         .await
         .is_ok();
-    if allowed && parsed.is_some() && (prepared.single_pass || prepared.stage == 1 || prepared.stage == 3) {
+    let mut catalog_changed = false;
+    if allowed && parsed.is_some() {
         sqlx::query("SAVEPOINT topic_acceptance")
             .execute(&mut *tx)
             .await?;
         if let Err(error) = packet::publish_in(
             &mut tx,
             prepared.window,
-            prepared.stage,
             prepared.invocation,
             sources.as_ref().map_err(|_| ExecutorError::Invalid)?,
             &prepared.context,
@@ -248,13 +251,15 @@ pub(super) async fn settle(
                 .await?;
             match error {
                 crate::model_settings::ModelError::Database(e) => return Err(e.into()),
+                crate::model_settings::ModelError::Conflict => { catalog_changed = true; parsed = None; }
                 _ => parsed = None,
             }
         }
     }
     let success = allowed && parsed.is_some();
-    let failure =
-        super::research_call::failure(response, allowed, success, "topic_publication_withheld");
+    let failure = if catalog_changed { Some("topic_catalog_changed") } else {
+        super::research_call::failure(response, allowed, success, "topic_publication_withheld")
+    };
     let mut result = response
         .map(safe_result)
         .unwrap_or_else(|| json!({"ok":false}));
@@ -265,7 +270,15 @@ pub(super) async fn settle(
     sqlx::query("INSERT INTO linggan_topic_research_stage_result(item_ref,invocation_ref,output,failure_code) VALUES($1,$2,$3,$4)")
         .bind(item.item_ref).bind(prepared.invocation).bind(if success {parsed.as_ref()}else{None}).bind(failure).execute(&mut *tx).await?;
     if terminal_unknown {
-        super::returned::reconcile_in(&mut tx, prepared.invocation, response.ok_or(ExecutorError::Invalid)?, success, cancelled, failure).await?;
+        super::returned::reconcile_in(
+            &mut tx,
+            prepared.invocation,
+            response.ok_or(ExecutorError::Invalid)?,
+            success,
+            cancelled,
+            failure,
+        )
+        .await?;
         tx.commit().await?;
         return Ok(());
     }
@@ -288,7 +301,7 @@ pub(super) async fn settle(
             cancelled,
             output: success.then_some(&safe_output),
             failure,
-            counts_as_failure: !success && allowed && !receipt::not_dispatched(response),
+            counts_as_failure: !success && allowed && !catalog_changed && !receipt::not_dispatched(response),
         },
     )
     .await?;

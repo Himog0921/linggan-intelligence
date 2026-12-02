@@ -56,23 +56,21 @@ fn connected(task: TaskKey) -> bool {
             | TaskKey::OpsTitleLabel
             | TaskKey::CommentProblemConsolidation
             | TaskKey::TopicResearch
-            | TaskKey::TopicResearchExtractReview
-            | TaskKey::TopicResearchResolve
-            | TaskKey::TopicResearchResolveReview
             | TaskKey::CreatorResearch
             | TaskKey::CreatorAccountResearch
     )
 }
 pub async fn read(db: &Database, task: TaskKey) -> Result<Value, FoundationError> {
-    if !connected(task) {
+    if !connected(task) && !task.is_retired_topic_stage() {
         return Err(FoundationError::NotConnected);
     }
     sqlx::query_scalar("SELECT jsonb_build_object('taskKey',s.task_key,'revision',s.revision,
       'activeVersionRef',c.prompt_version_ref,'versions',COALESCE((SELECT jsonb_agg(jsonb_build_object(
       'versionRef',p.version_ref,'versionNo',p.version_no,'systemText',p.system_text,
-      'instructionText',p.instruction_text,'createdAt',p.created_at) ORDER BY p.version_no DESC)
+      'instructionText',p.instruction_text,'createdAt',p.created_at,'selectable',
+       t.lifecycle NOT IN ('retired','legacy','frozen') AND EXISTS(SELECT FROM linggan_ai_selectable_prompt_version v WHERE v.version_ref=p.version_ref)) ORDER BY p.version_no DESC)
       FROM linggan_ai_prompt_version p WHERE p.task_key=s.task_key),'[]'::jsonb))
-      FROM linggan_ai_task_setting s JOIN linggan_ai_task_config c ON c.task_config_ref=s.current_config_ref WHERE s.task_key=$1")
+      FROM linggan_ai_task_setting s JOIN linggan_ai_task t USING(task_key) JOIN linggan_ai_task_config c ON c.task_config_ref=s.current_config_ref WHERE s.task_key=$1")
         .bind(task.as_str()).fetch_optional(db.pool()).await?.ok_or(FoundationError::NotFound)
 }
 pub async fn save(db: &Database, request: &SavePrompt) -> Result<PromptReceipt, FoundationError> {
@@ -133,7 +131,7 @@ pub async fn activate(
         request.expected_task_revision,
     )
     .await?;
-    let exists:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM linggan_ai_prompt_version WHERE version_ref=$1 AND task_key=$2)")
+    let exists:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM linggan_ai_selectable_prompt_version WHERE version_ref=$1 AND task_key=$2)")
         .bind(request.version_ref).bind(request.task_key.as_str()).fetch_one(&mut *command.tx).await?;
     if !exists {
         return Err(FoundationError::NotFound);
