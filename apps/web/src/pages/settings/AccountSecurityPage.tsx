@@ -1,7 +1,7 @@
 import { IntelligenceIcon } from '../../shared/IntelligenceIcon';
 import { useState, type FormEvent } from 'react';
-import { useQuery } from '@tanstack/react-query';
 import { AppShell } from '../../app/AppShell';
+import { useTeamSession } from '../../app/useTeamSession';
 import { ContextBreadcrumb } from '../../shared/ContextBar';
 import { ActionButton } from '../../shared/ActionButton';
 import { SettingsSideNav } from './SettingsSideNav';
@@ -24,7 +24,7 @@ function errorText(error: unknown) {
 
 /** The password only exists in controlled form state for this submit; it is never stored locally. */
 export function AccountSecurityPage() {
-  const session = useQuery({ queryKey: ['auth', 'session'], queryFn: ({ signal }) => requestJson('/api/local/auth/session', { signal }) });
+  const session = useTeamSession();
   const admin = (session.data as { member?: { role?: string } } | undefined)?.member?.role === 'admin';
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');

@@ -343,6 +343,13 @@ const alternative = (row: Json): T.Alternative => ({
     citedRanges: d.list(r, "citedRanges", span),
   })),
 });
+const scopeCounts = (row: Json): T.ScopeCounts => ({
+  domainRef: nullable(row, "domainRef", text),
+  totalWorkCount: d.num(row, "totalWorkCount"),
+  unclassifiedWorkCount: d.num(row, "unclassifiedWorkCount"),
+});
+export const decodeScopeCounts = (value: unknown): T.ScopeCounts =>
+  d.decode(value, scopeCounts);
 export const decodeSnapshot = (value: unknown): T.Snapshot =>
   d.decode(value, (row) => ({
     domains: d.list(row, "domains", (r) => ({
@@ -396,10 +403,14 @@ export const decodeSnapshot = (value: unknown): T.Snapshot =>
     })),
     methodVersion: d.str(row, "methodVersion"),
     sourceBoundary: d.str(row, "sourceBoundary"),
+    materialPage: optionalObject(row, "materialPage", (r) => ({
+      limit: d.num(r, "limit"),
+      returned: d.num(r, "returned"),
+      complete: d.bool(r, "complete"),
+    })),
     scope: ((r) => ({
-      domainRef: nullable(r, "domainRef", text),
+      ...scopeCounts(r),
       topicRef: nullable(r, "topicRef", text),
-      totalWorkCount: d.num(r, "totalWorkCount"),
       readableWorkCount: d.num(r, "readableWorkCount"),
       operations: operations(r),
       progress: (() => {
@@ -413,7 +424,6 @@ export const decodeSnapshot = (value: unknown): T.Snapshot =>
           graph: { assigned: d.num(graph, "assigned"), unassigned: d.num(graph, "unassigned") },
         };
       })(),
-      unclassifiedWorkCount: d.num(r, "unclassifiedWorkCount"),
       asOf: d.str(r, "asOf"),
       ownIdentityState: d.str(r, "ownIdentityState"),
       ownHistoryPublishedCount: d.num(r, "ownHistoryPublishedCount"),

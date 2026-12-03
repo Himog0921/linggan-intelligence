@@ -126,24 +126,33 @@ describe("Topic React interaction and lifetime", () => {
     await userEvent.click(within(journeyViews).getByRole("button", { name: "主题概览" }));
     await waitFor(() => expect(document.querySelector("#topic-map-root")).toHaveAttribute("data-view", "overview"));
   });
-  it("reads the domain-wide tree counts on a selected-topic link", async () => {
+  it("uses the lightweight domain counts and complete summary on a selected-topic link", async () => {
     window.history.replaceState(null, "", `/topics?tm=1&domainRef=${topicDomain}&topicRef=${topicRef}`);
-    const domainSnapshot = topicSnapshot();
-    domainSnapshot.scope.totalWorkCount = 80;
-    domainSnapshot.scope.unclassifiedWorkCount = 45;
     const selectedSnapshot = topicSnapshot();
     selectedSnapshot.scope.topicRef = topicRef;
-    vi.stubGlobal("fetch", vi.fn(async (path: string) => jsonResponse(
-      /\/(summary|overview)\?/.test(path)
-        ? (path.includes("topicRef=") ? selectedSnapshot : domainSnapshot)
+    selectedSnapshot.materialPage = { limit: 12, returned: 2, complete: true };
+    const fetcher = vi.fn(async (path: string) => jsonResponse(
+      path.includes("/scope-counts?")
+        ? { domainRef: topicDomain, totalWorkCount: 80, unclassifiedWorkCount: 45 }
+        : path.includes("/summary?")
+          ? selectedSnapshot
         : defaultRead(path),
-    )));
+    ));
+    vi.stubGlobal("fetch", fetcher);
     page();
     await screen.findByRole("heading", { name: "合成主题" });
     const tree = within(screen.getByLabelText("稳定主题结构"));
     expect(await tree.findByText("80")).toBeInTheDocument();
     expect(tree.getByText("45")).toBeInTheDocument();
     expect(screen.getByLabelText("基础概览指标")).toHaveTextContent("占全部方向 2.5%");
+    expect(await screen.findByRole("button", { name: "合成材料 1" })).toBeInTheDocument();
+    const topicReads = fetcher.mock.calls.map(([path]) => path).filter(
+      (path) => /\/(scope-counts|summary|overview)\?/.test(path),
+    );
+    expect(topicReads).toEqual([
+      `/api/local/topic-map/scope-counts?domainRef=${topicDomain}&referenceWindowDays=30`,
+      `/api/local/topic-map/summary?domainRef=${topicDomain}&topicRef=${topicRef}&referenceWindowDays=30`,
+    ]);
   });
   it("keeps keyboard focus on a topic when its children collapse and expand", async () => {
     const snapshot = topicSnapshot();
@@ -177,6 +186,7 @@ describe("Topic React interaction and lifetime", () => {
     const summary = topicSnapshot();
     summary.works = summary.works.slice(0, 1);
     summary.scope.loadedWorkCount = 1;
+    summary.materialPage = { limit: 12, returned: 1, complete: false };
     vi.stubGlobal(
       "fetch",
       vi.fn((path: string) =>

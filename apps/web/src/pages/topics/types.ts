@@ -321,6 +321,12 @@ export type ReadableAlternative = Alternative & {
   rationale: string;
   sourceState: "available" | "version_changed_available";
 };
+export interface ScopeCounts {
+  domainRef: string | null;
+  totalWorkCount: number;
+  unclassifiedWorkCount: number;
+}
+
 export interface Snapshot {
   domains: Domain[];
   topics: Topic[];
@@ -338,14 +344,12 @@ export interface Snapshot {
   }[];
   methodVersion: string;
   sourceBoundary: string;
-  scope: {
-    domainRef: string | null;
+  materialPage?: { limit: number; returned: number; complete: boolean };
+  scope: ScopeCounts & {
     topicRef: string | null;
-    totalWorkCount: number;
     readableWorkCount: number;
     progress?: TopicProgress;
     operations?: OperationsCoverage;
-    unclassifiedWorkCount: number;
     asOf: string;
     ownIdentityState: string;
     ownHistoryPublishedCount?: number;

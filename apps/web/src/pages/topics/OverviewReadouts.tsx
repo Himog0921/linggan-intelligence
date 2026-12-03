@@ -1,6 +1,6 @@
 import { Fragment, type ReactNode } from "react";
 import { known, number, pct, platformName, readoutNumber } from "./topicModel";
-import type { Snapshot, Statistics, Work } from "./types";
+import type { ScopeCounts, Snapshot, Statistics, Work } from "./types";
 import s from "./Overview.module.css";
 
 /**
@@ -43,7 +43,7 @@ export function OverviewReadouts({
 }: {
   statistics: Statistics;
   scope: Snapshot["scope"];
-  domainScope?: Snapshot["scope"];
+  domainScope?: ScopeCounts;
   works?: readonly Work[];
   controls?: ReactNode;
 }) {

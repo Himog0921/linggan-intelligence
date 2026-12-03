@@ -20,6 +20,7 @@ import {
   decodePreview,
   decodeCollectionReceipt,
   decodeResource,
+  decodeScopeCounts,
   decodeSearch,
   decodeSnapshot,
   decodeStructure,
@@ -224,7 +225,7 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
   let progressError = "",
     progressLoading = false,
     progressEpoch = 0;
-  let domainScope: { query: string; value: T.Snapshot["scope"] } | undefined;
+  let domainScope: { query: string; value: T.ScopeCounts } | undefined;
   let snapshot: T.Snapshot | null = null,
     progress: TopicProgress | null = null,
     loading = false,
@@ -531,8 +532,11 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
     const scopeQuery = query({ topicRef: "" });
     if (state.topicRef && (requireCurrent || domainScope?.query !== scopeQuery)) {
       domainScope = undefined;
-      void request(`/api/local/topic-map/summary${requireCurrent ? "/current" : ""}?${scopeQuery}`, decodeSnapshot)
-        .then(({ scope }) => {
+      void request(
+        `/api/local/topic-map/scope-counts${requireCurrent ? "/current" : ""}?${scopeQuery}`,
+        decodeScopeCounts,
+      )
+        .then((scope) => {
           if (epoch !== fetchEpoch) return;
           domainScope = { query: scopeQuery, value: scope };
           render();
@@ -569,6 +573,11 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
       if (!result.scope.topicRef) domainScope = { query: query({ topicRef: "" }), value: result.scope };
       persist(true);
       loading = false;
+      if (
+        result.materialPage?.complete &&
+        result.materialPage.returned === result.works.length &&
+        result.scope.totalWorkCount === result.works.length
+      ) return;
       materialsLoading = true;
       render();
 

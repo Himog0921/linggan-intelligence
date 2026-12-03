@@ -1,11 +1,12 @@
-import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { lazy, Suspense } from 'react';
 import { createBrowserRouter, Link } from 'react-router';
 import { RouterProvider } from 'react-router/dom';
-import { requestJson } from '../shared/api';
+import { ApiError } from '../shared/api';
 import { decode, obj, str } from '../shared/decode';
 import { NotFoundPage } from './NotFoundPage';
 import { OpportunityStatusProvider } from './OpportunityStatus';
+import { useTeamSession } from './useTeamSession';
 import { OPS_PATHS, COLLECTION_PATHS, CREATORS_PATH, EVIDENCE_PATH, COMMENTS_PATH, OPPORTUNITY_PATH, INVITATION_ACCEPT_PATH, PASSWORD_RESET_PATH, MODEL_SETTINGS_PATH, ACCOUNT_SETTINGS_PATH, TEAM_SETTINGS_PATH, WORKBENCH_PATH, TOPICS_PATH, OFFLINE_REVIEW_PATH } from './pages';
 
 const LoginPage = lazy(() => import('../pages/login/LoginPage').then(module => ({ default: module.LoginPage })));
@@ -33,12 +34,21 @@ const queryClient = new QueryClient({
 });
 
 function CreationEntry() {
-  const session = useQuery({
-    queryKey: ['auth', 'session'],
-    queryFn: ({ signal }) => requestJson('/api/local/auth/session', { signal }),
-  });
+  const session = useTeamSession();
   if (session.isPending) return <p role="status">正在核对团队身份…</p>;
-  if (session.isError) return <p role="alert">无法确认团队身份。<Link to="/login">去登录</Link></p>;
+  if (session.isError) {
+    const needsLogin = session.error instanceof ApiError
+      && session.error.failure.kind === 'http' && session.error.failure.status === 401;
+    return <div>
+      <p role="alert">{needsLogin ? '团队会话已失效，请登录。' : '无法确认团队身份。'}</p>
+      {!needsLogin && (
+        <button type="button" disabled={session.isFetching} onClick={() => void session.refetch()}>
+          {session.isFetching ? '正在核对团队身份…' : '重试'}
+        </button>
+      )}
+      {' '}<Link to="/login">去登录</Link>
+    </div>;
+  }
   const member = decode(session.data, root => {
     const identity = obj(root, 'member');
     return { ref: str(identity, 'ref'), role: str(identity, 'role') };

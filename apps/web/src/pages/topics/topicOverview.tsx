@@ -55,7 +55,7 @@ export interface TopicOverviewContext {
   readonly selectedWorks: () => T.Work[];
   readonly topic: (ref: string | null | undefined) => T.Topic | undefined;
   readonly snapshot: T.Snapshot | null;
-  readonly domainScope: T.Snapshot["scope"] | undefined;
+  readonly domainScope: T.ScopeCounts | undefined;
   readonly loading: boolean;
   readonly readError: string;
   readonly requireSnapshot: () => T.Snapshot;

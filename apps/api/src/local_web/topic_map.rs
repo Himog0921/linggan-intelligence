@@ -14,7 +14,7 @@ use axum::{
 };
 use directions::{preview_directions, read_directions, save_directions};
 use linggan_intelligence::topic_map::read_model::TopicMapReadModel;
-use linggan_intelligence::topic_map::{TopicMapCommand, TopicMapQuery};
+use linggan_intelligence::topic_map::{TopicMapCommand, TopicMapQuery, TopicMapSnapshot};
 use linggan_intelligence::topic_map_research::ResearchError;
 use serde::Deserialize;
 use serde_json::json;
@@ -96,6 +96,11 @@ pub(super) fn routes(
         )
         .route("/api/local/topic-map", get(snapshot))
         .route("/api/local/topic-map/context", get(page_context))
+        .route("/api/local/topic-map/scope-counts", get(scope_counts))
+        .route(
+            "/api/local/topic-map/scope-counts/current",
+            get(current_scope_counts),
+        )
         .merge(
             Router::new()
                 .route("/api/local/topic-map/overview", get(overview))
@@ -209,21 +214,7 @@ async fn read_summary(
     query: Result<Query<TopicMapQuery>, QueryRejection>,
     current: bool,
 ) -> Response {
-    let Ok(Query(query)) = query else {
-        return error(StatusCode::BAD_REQUEST, "invalid_topic_map_query");
-    };
-    let db = match database(state) {
-        Ok(db) => db,
-        Err(response) => return response,
-    };
-    let snapshot = if current {
-        // A completion receipt already committed. Keep the page bounded while
-        // reading a snapshot that includes that publication.
-        model.read(db, &query).await
-    } else {
-        model.read_page(db, &query).await
-    };
-    match snapshot {
+    match read_qualified_page(state, model, query, current).await {
         Ok(snapshot) => match linggan_intelligence::topic_map::read_model::first_page(&snapshot) {
             Ok(value) => Json(value).into_response(),
             Err(_) => error(
@@ -231,8 +222,51 @@ async fn read_summary(
                 "topic_map_read_unavailable",
             ),
         },
-        Err(err) => map_error(err),
+        Err(response) => response,
     }
+}
+async fn scope_counts(
+    State(state): State<LocalWebState>,
+    Extension(model): Extension<Arc<TopicMapReadModel>>,
+    query: Result<Query<TopicMapQuery>, QueryRejection>,
+) -> Response {
+    scope_counts_response(read_qualified_page(&state, &model, query, false).await)
+}
+async fn current_scope_counts(
+    State(state): State<LocalWebState>,
+    Extension(model): Extension<Arc<TopicMapReadModel>>,
+    query: Result<Query<TopicMapQuery>, QueryRejection>,
+) -> Response {
+    scope_counts_response(read_qualified_page(&state, &model, query, true).await)
+}
+fn scope_counts_response(snapshot: Result<Arc<TopicMapSnapshot>, Response>) -> Response {
+    match snapshot {
+        Ok(snapshot) => Json(json!({
+            "domainRef": snapshot.scope["domainRef"],
+            "totalWorkCount": snapshot.scope["totalWorkCount"],
+            "unclassifiedWorkCount": snapshot.scope["unclassifiedWorkCount"],
+        }))
+        .into_response(),
+        Err(response) => response,
+    }
+}
+async fn read_qualified_page(
+    state: &LocalWebState,
+    model: &Arc<TopicMapReadModel>,
+    query: Result<Query<TopicMapQuery>, QueryRejection>,
+    current: bool,
+) -> Result<Arc<TopicMapSnapshot>, Response> {
+    let Ok(Query(query)) = query else {
+        return Err(error(StatusCode::BAD_REQUEST, "invalid_topic_map_query"));
+    };
+    let db = database(state)?;
+    let snapshot = if current {
+        // A completion receipt already committed. Read a snapshot that includes it.
+        model.read(db, &query).await
+    } else {
+        model.read_page(db, &query).await
+    };
+    snapshot.map_err(map_error)
 }
 async fn overview(
     State(state): State<LocalWebState>,
@@ -411,6 +445,8 @@ mod tests {
         for path in [
             "/api/local/topic-map/context",
             "/api/local/topic-map/summary?domainRef=00000000-0000-4000-8000-000000000001",
+            "/api/local/topic-map/scope-counts?domainRef=00000000-0000-4000-8000-000000000001",
+            "/api/local/topic-map/scope-counts/current?domainRef=00000000-0000-4000-8000-000000000001",
             "/api/local/topic-map/overview?domainRef=00000000-0000-4000-8000-000000000001",
             "/api/local/topic-map/evidence?domainRef=00000000-0000-4000-8000-000000000001&workRef=00000000-0000-4000-8000-000000000002",
         ] {
@@ -463,6 +499,7 @@ mod tests {
         .unwrap();
         let application = super::super::app_with_database(db.clone());
         let domain = "00000000-0000-4000-8000-000000000001";
+        let mut expected_counts = None;
         for path in ["summary", "overview"] {
             let uri = format!("/api/local/topic-map/{path}?domainRef={domain}");
             let response = application
@@ -483,6 +520,17 @@ mod tests {
             let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
             assert_eq!(value["scope"]["totalWorkCount"], 0);
             assert!(value["works"].as_array().unwrap().is_empty());
+            if path == "summary" {
+                assert_eq!(
+                    value["materialPage"],
+                    json!({"limit": 12, "returned": 0, "complete": true})
+                );
+                expected_counts = Some(json!({
+                    "domainRef": value["scope"]["domainRef"],
+                    "totalWorkCount": value["scope"]["totalWorkCount"],
+                    "unclassifiedWorkCount": value["scope"]["unclassifiedWorkCount"],
+                }));
+            }
 
             let compressed = application
                 .clone()
@@ -506,6 +554,24 @@ mod tests {
             let decoded: Value =
                 serde_json::from_reader(GzDecoder::new(compressed_bytes.as_ref())).unwrap();
             assert_eq!(decoded, value);
+        }
+        let expected_counts = expected_counts.unwrap();
+        for path in ["scope-counts", "scope-counts/current"] {
+            let response = application
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .uri(format!("/api/local/topic-map/{path}?domainRef={domain}"))
+                        .header(header::HOST, "localhost:3000")
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+            let counts: Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(counts, expected_counts);
         }
         let response=application.clone().oneshot(Request::builder().uri(format!("/api/local/topic-map/evidence?domainRef={domain}&workRef=00000000-0000-4000-8000-000000000002")).header(header::HOST,"localhost:3000").body(Body::empty()).unwrap()).await.unwrap();
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
