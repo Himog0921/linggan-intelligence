@@ -84,14 +84,16 @@ describe('机会卡页面', () => {
   });
   it('按服务端周对比展示列表，三个真实入口保留领域', async () => {
     const { calls } = setup(`domain=${DOMAIN}`);
-    const table = await screen.findByRole('table', { name: '本周观察到上升的问题' });
+    expect(await screen.findByRole('heading', { level: 1, name: '机会首页' })).toBeInTheDocument();
+    const table = await screen.findByRole('list', { name: '本周观察到上升的问题' });
     expect(within(table).getByRole('link', { name: '合成的用户问题' })).toHaveAttribute('href', `/opportunity?domain=${DOMAIN}&problem=${PROBLEM}`);
-    expect(table).toHaveTextContent('采集协议 1'); expect(table).toHaveTextContent('上周 10');
+    expect(table).toHaveTextContent('采集协议 1'); expect(within(table).getByText('上周提及率').nextElementSibling).toHaveTextContent('10');
     expect(within(table).queryByText('读模型可能过期')).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: /查看用户问题/ })).toHaveAttribute('href', `/corpus/comments?domain=${DOMAIN}&view=problems`);
     expect(screen.getByRole('link', { name: /查看作品依据/ })).toHaveAttribute('href', `/corpus/evidence?domain=${DOMAIN}`);
     expect(screen.getByRole('link', { name: /查看创作者/ })).toHaveAttribute('href', `/corpus/creators?domain=${DOMAIN}`);
     expect(screen.getByText(/提及人数反映讨论热度/)).toBeVisible();
+    expect(document.querySelectorAll('.v7-slash')).toHaveLength(1);
     expect(calls.find(url => url.pathname.endsWith('/opportunities'))?.searchParams.get('includeWeeklyComparison')).toBe('true');
   });
   it('没有上升项时直接展示已有问题和不可比较原因', async () => {
@@ -102,7 +104,7 @@ describe('机会卡页面', () => {
     });
     expect(await screen.findByText('本页没有观察到上升的问题。')).toBeVisible();
     expect(screen.getByText('本页 1 个问题；同一问题按采集协议分别展示。')).toBeVisible();
-    const table = screen.getByRole('table', { name: '本页其他观察与不可比较项' });
+    const table = screen.getByRole('list', { name: '本页其他观察与不可比较项' });
     expect(within(table).getByRole('link', { name: '合成的用户问题' })).toBeVisible();
     expect(table).toHaveTextContent('不可比较：本周提及率未知');
   });
@@ -153,7 +155,7 @@ describe('机会卡页面', () => {
       const card = fixture(); card.flags.push('stale_read_model');
       return reply({ domainRef: DOMAIN, items: [card], weeklyComparisons: [{ problemId: PROBLEM, groups: [{ protocolVersion: 1, currentPeriodStart: '2026-11-09', previousPeriodStart: '2026-11-02', currentRatePer1k: 12, previousRatePer1k: 10, status: 'rising', reason: null }] }], page: { nextCursor: null, hasMore: false, asOf: card.asOf } });
     });
-    const table = await screen.findByRole('table', { name: '本周观察到上升的问题' });
+    const table = await screen.findByRole('list', { name: '本周观察到上升的问题' });
     expect(within(table).getByText('读模型可能过期')).toBeVisible();
   });
   it('详情保留墓碑、未知作者和供给未评估，并按领域读取依据', async () => {
