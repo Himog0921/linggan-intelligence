@@ -105,7 +105,7 @@ pub(super) fn routes(
             Router::new()
                 .route("/api/local/topic-map/overview", get(overview))
                 .route(
-                    "/api/local/topic-map/materials/{after}/{as_of}",
+                    "/api/local/topic-map/materials/{after}/{version}",
                     get(next_materials),
                 )
                 .route("/api/local/topic-map/summary", get(summary))
@@ -257,14 +257,14 @@ fn scope_counts_response(snapshot: Result<Arc<TopicMapSnapshot>, Response>) -> R
 async fn next_materials(
     State(state): State<LocalWebState>,
     Extension(model): Extension<Arc<TopicMapReadModel>>,
-    Path((after, as_of)): Path<(Uuid, String)>,
+    Path((after, version)): Path<(Uuid, String)>,
     query: Result<Query<TopicMapQuery>, QueryRejection>,
 ) -> Response {
     let snapshot = match read_qualified_page(&state, &model, query, false).await {
         Ok(snapshot) => snapshot,
         Err(response) => return response,
     };
-    if snapshot.scope["asOf"].as_str() != Some(&as_of) {
+    if snapshot.scope["materialsVersion"].as_str() != Some(&version) {
         return error(StatusCode::CONFLICT, "topic_map_material_cursor_expired");
     }
     let Some(start) = snapshot
@@ -525,13 +525,27 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires disposable synthetic PostgreSQL proof"]
     async fn topic_map_material_pages_follow_the_same_scope_and_reject_stale_anchors() {
-        use super::super::evidence_fixture::{Work, create_domain, get, isolated, seed_work};
+        use super::super::evidence_fixture::{Work, create_domain, get, isolated, post, seed_work};
         let db = isolated("tm_page").await;
         let domain = create_domain(&db, "合成图谱分页领域").await;
         for index in 0..14 {
             let external = format!("topic-list-{index}");
             seed_work(&db, domain, &Work::new(&external, "合成图谱材料")).await;
         }
+        let query = TopicMapQuery {
+            domain_ref: Some(domain),
+            ..Default::default()
+        };
+        let model = Arc::new(TopicMapReadModel::default());
+        let before_rebuild = model.read_page(&db, &query).await.unwrap();
+        model.refresh(&db, &query).await.unwrap();
+        let after_rebuild = model.read_page(&db, &query).await.unwrap();
+        assert_ne!(before_rebuild.scope["asOf"], after_rebuild.scope["asOf"]);
+        assert_eq!(
+            before_rebuild.scope["materialsVersion"],
+            after_rebuild.scope["materialsVersion"]
+        );
+
         let app = super::super::app_with_database(db);
         let summary = get(
             &app,
@@ -543,14 +557,22 @@ mod tests {
         assert_eq!(first.len(), 12);
         assert_eq!(summary.json["scope"]["totalWorkCount"], 14);
         let after = first.last().unwrap()["workRef"].as_str().unwrap();
-        let as_of = summary.json["scope"]["asOf"]
-            .as_str()
-            .unwrap()
-            .replace(' ', "%20")
-            .replace('+', "%2B");
+        let version = summary.json["scope"]["materialsVersion"].as_str().unwrap();
+        let saved = post(
+            &app,
+            "/api/local/topic-map/commands",
+            Some(json!({
+                "action": "saveAlternative", "idempotencyKey": "keep-browsing",
+                "domainRef": domain, "title": "合成备选", "angle": "合成角度",
+                "rationale": "合成说明", "evidenceWorkRefs": [after],
+                "methodVersion": "topic-map.manual.v1",
+            })),
+        )
+        .await;
+        assert_eq!(saved.status, StatusCode::OK, "{}", saved.text);
         let next = get(
             &app,
-            &format!("/api/local/topic-map/materials/{after}/{as_of}?domainRef={domain}"),
+            &format!("/api/local/topic-map/materials/{after}/{version}?domainRef={domain}"),
         )
         .await;
         assert_eq!(next.status, StatusCode::OK, "{}", next.text);

@@ -1,5 +1,5 @@
 {
-  "fingerprint": "8c0247c107e064f0933a0643bddff96d4955398348f3f95f9493aa500fa9c8eb",
+  "fingerprint": "3294e251c7b832ddf07cac5dd160f6975f6b1e793f65df38e57a1fa92ff87b91",
   "inputs": [
     {
       "path": "AGENTS.md",
@@ -347,7 +347,7 @@
     },
     {
       "path": "apps/web/src/pages/corpus/creators/CreatorsPage.tsx",
-      "sha256": "2724057f563762ff246e87790e43e93795d5db8fd0f0139db8a9f60a318fef4a"
+      "sha256": "4b66379a11dfa324431a9e88067cadb412ed2531b5d6e7039f128a8b7ce8ce61"
     },
     {
       "path": "apps/web/src/pages/corpus/creators/FeedbackLine.tsx",
@@ -487,7 +487,7 @@
     },
     {
       "path": "apps/web/src/pages/topics/engine.tsx",
-      "sha256": "380a768ade86f0f2f0aedca5b71d15f91327f03ae5ac7660a4fb9c60864a13ea"
+      "sha256": "59a638f6c3a99368c33841bdc0ced25e69d07920123347cbd6512572d3adc6ab"
     },
     {
       "path": "apps/web/src/pages/topics/topicOverview.tsx",

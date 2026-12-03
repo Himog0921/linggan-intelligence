@@ -358,6 +358,7 @@ export interface Snapshot {
     recentReferenceWorkRefs: string[];
     readLimit?: number;
     loadedWorkCount?: number;
+    materialsVersion?: string;
     canonicalWorkCount?: number;
   };
 }

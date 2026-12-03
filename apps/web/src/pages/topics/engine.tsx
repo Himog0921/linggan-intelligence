@@ -597,6 +597,7 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
         result.materialPage?.complete === false &&
         result.materialPage.returned === result.materialPage.limit &&
         result.materialPage.returned === result.works.length &&
+        result.scope.materialsVersion &&
         state.view === "overview" && state.tab === "content" &&
         state.materialMode === "latest" && !state.query
       ) {
@@ -669,14 +670,14 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
     }
   }
   async function loadNextMaterialPage() {
-    if (!snapshot || !pagedBrowse || !nextMaterialCursor || materialPageLoading || materialsLoading) return;
+    if (!snapshot?.scope.materialsVersion || !pagedBrowse || !nextMaterialCursor || materialPageLoading || materialsLoading) return;
     const epoch = fetchEpoch;
     materialPageLoading = true;
     materialPageError = "";
     render();
     try {
       const batch = await request(
-        `/api/local/topic-map/materials/${encodeURIComponent(nextMaterialCursor)}/${encodeURIComponent(snapshot.scope.asOf)}?${query()}`,
+        `/api/local/topic-map/materials/${encodeURIComponent(nextMaterialCursor)}/${encodeURIComponent(snapshot.scope.materialsVersion)}?${query()}`,
         decodeMaterialBatch,
       );
       if (epoch !== fetchEpoch || !snapshot || !pagedBrowse) return;
@@ -728,7 +729,7 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
           if (owner?.type === "save" && payload.action === "saveAlternative")
             owner.savedAlternativeRef = result.subjectRef || undefined;
           if (payload.action === "bindTopic") domainScope = undefined;
-          await load();
+          if (!pagedBrowse || payload.action !== "saveAlternative") await load();
           if (dialogState === owner && owner)
             dialogFeedback(`已保存 · 回执 ${result.receiptRef}`);
         },

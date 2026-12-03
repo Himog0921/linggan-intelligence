@@ -1,5 +1,5 @@
 import { CREATOR_RESEARCH_GUIDANCE } from '../../settings/aiSettingsModel';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router';
 import { CorpusFrame } from '../../../corpus/CorpusFrame';
@@ -85,6 +85,7 @@ const NO_STATUS: Status = { text: '', error: false, action: null };
 
 export function CreatorsPage() {
   const location = useLocation();
+  const queryClient = useQueryClient();
   const [params, setParams] = useSearchParams();
   const domainParam = params.get('domain');
   const query = useMemo(() => parseQuery(params), [params]);
@@ -357,7 +358,10 @@ export function CreatorsPage() {
 
   function refresh() {
     if (query.page !== 0) go(current => ({ ...current, page: 0 }), true);
-    else void list.refetch();
+    else {
+      void list.refetch();
+      void queryClient.invalidateQueries({ queryKey: ['creators', domain, 'details'] });
+    }
   }
 
   // ── 批量选择与导出 ─────────────────────────────────────────────────────

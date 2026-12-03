@@ -38,7 +38,10 @@ describe('依据抽屉 · 结构与结论在先', () => {
   it('fetches details for only the opened creator and preserves the list filters', async () => {
     const card = { ...itemJson(1), representativesDeferred: true };
     defaultRoutes(kit, ok(listJson({ items: [card] })));
-    kit.route('GET', '/api/local/creators', ok(listJson({ items: [itemJson(1)] })));
+    kit.route('GET', '/api/local/creators',
+      ok(listJson({ items: [itemJson(1)] })),
+      ok(listJson({ items: [itemJson(1, { followers: 5010 })] })),
+    );
     const view = renderCreatorsPage(`/corpus/creators?domain=${DOMAIN}&traits=personal_experience`);
     const creator = await screen.findByRole('button', { name: '合成作者 1' });
     expect(kit.of('GET', '/api/local/creators')).toHaveLength(0);
@@ -49,6 +52,10 @@ describe('依据抽屉 · 结构与结论在先', () => {
     expect(detail.get('traits')).toBe('personal_experience');
     await waitFor(() => expect(screen.queryByText('正在读取创作者的详细资料…')).not.toBeInTheDocument());
     expect(screen.getByRole('tabpanel', { name: '概览' })).toBeVisible();
+    await view.user.click(screen.getByRole('button', { name: '刷新' }));
+    const drawer = screen.getByRole('complementary', { name: '合成作者 1' });
+    await waitFor(() => expect(drawer.querySelector('header')).toHaveTextContent('粉丝5,010'));
+    expect(kit.of('GET', '/api/local/creators')).toHaveLength(2);
   });
 
   it('头部：名字、小红书 · 用途；三项数字同排；四个分区，默认概览', async () => {

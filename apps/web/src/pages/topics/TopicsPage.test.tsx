@@ -227,10 +227,12 @@ describe("Topic React interaction and lifetime", () => {
   it("loads one material batch at a time until a full-scope search needs the overview", async () => {
     const all = topicSnapshot(Array.from({ length: 13 }, (_, index) => topicWork(index)));
     const first = { ...all, works: all.works.slice(0, 12),
-      scope: { ...all.scope, loadedWorkCount: 12 },
+      scope: { ...all.scope, loadedWorkCount: 12, materialsVersion: "synthetic-material-version" },
       materialPage: { limit: 12, returned: 12, complete: false } };
     const fetcher = vi.fn(async (path: string) => jsonResponse(
-      path.includes("/summary?") ? first :
+      path.endsWith("/commands") ? { action: "saveAlternative", revision: 1, persistedAt: all.scope.asOf,
+        receiptRef: "50000000-0000-4000-8000-000000000001", subjectRef: "60000000-0000-4000-8000-000000000001" } :
+        path.includes("/summary?") ? first :
         path.includes("/materials/") ? { domainRef: topicDomain, works: all.works.slice(12), nextCursor: null } :
           path.includes("/overview?") ? all : defaultRead(path),
     ));
@@ -243,6 +245,18 @@ describe("Topic React interaction and lifetime", () => {
     await screen.findByRole("button", { name: "合成材料 12" });
     expect(fetcher.mock.calls.filter(([path]) => path.includes("/materials/"))).toHaveLength(1);
     expect(fetcher.mock.calls.some(([path]) => path.includes("/overview?"))).toBe(false);
+    const save = document.querySelector<HTMLButtonElement>(`[data-action="manual-save"][data-id="${topicWork(12).workRef}"]`);
+    if (!save) throw new Error("second batch save action is missing");
+    await userEvent.click(save);
+    await userEvent.type(screen.getByRole("textbox", { name: "切入角度" }), "合成角度");
+    await userEvent.type(screen.getByRole("textbox", { name: "这篇要回答的问题" }), "合成问题");
+    await userEvent.click(screen.getByRole("button", { name: "保存到我的备选" }));
+    await screen.findByText(/已保存 · 回执/);
+    expect(fetcher.mock.calls.filter(([path]) => path.includes("/summary?"))).toHaveLength(1);
+    const close = document.querySelector<HTMLButtonElement>('dialog [data-action="dialog-close"]');
+    if (!close) throw new Error("saved alternative dialog could not close");
+    await userEvent.click(close);
+    expect(screen.getByRole("button", { name: "合成材料 12" })).toBeVisible();
     const input = screen.getByRole("searchbox", { name: "查找材料与方向" });
     await userEvent.type(input, "材料 12{Enter}");
     await waitFor(() => expect(fetcher.mock.calls.filter(([path]) => path.includes("/overview?"))).toHaveLength(1));

@@ -441,6 +441,7 @@ export const decodeSnapshot = (value: unknown): T.Snapshot =>
       ownHistoricalWorkRefs: strings(r, "ownHistoricalWorkRefs"),
       recentReferenceWorkRefs: strings(r, "recentReferenceWorkRefs"),
       loadedWorkCount: d.num(r, "loadedWorkCount"),
+      materialsVersion: optionalText(r, "materialsVersion"),
       canonicalWorkCount: d.num(r, "canonicalWorkCount"),
     }))(d.obj(row, "scope")),
   }));

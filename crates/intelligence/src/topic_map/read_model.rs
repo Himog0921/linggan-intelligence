@@ -6,6 +6,7 @@ use super::{
 };
 use linggan_storage_postgres::Database;
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use sqlx::{Postgres, Row, Transaction};
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
@@ -74,7 +75,10 @@ impl Entry {
         if let Some((_, view)) = views.iter().find(|(cached, _)| *cached == key) {
             return Ok(Arc::clone(view));
         }
-        let view = Arc::new(self.qualified.project(q)?);
+        let mut view = self.qualified.project(q)?;
+        view.scope["materialsVersion"] =
+            serde_json::json!(self.revision.materials_version(&key, &view)?);
+        let view = Arc::new(view);
         if views.len() >= 4 {
             views.pop_front();
         }
@@ -228,6 +232,43 @@ impl TopicMapReadModel {
 }
 
 impl SourceRevision {
+    fn materials_version(
+        &self,
+        query: &str,
+        view: &TopicMapSnapshot,
+    ) -> Result<String, TopicMapError> {
+        // Saving an alternative changes the saved-items dialog without changing the material list.
+        let material_tables: Vec<_> = self
+            .tables
+            .iter()
+            .filter(|(name, _)| {
+                !matches!(
+                    name.as_str(),
+                    "linggan_topic_map_alternative"
+                        | "linggan_topic_map_alternative_evidence"
+                        | "linggan_topic_map_receipt"
+                )
+            })
+            .collect();
+        let authority = serde_json::to_vec(&(
+            &self.schema,
+            material_tables,
+            &self.topics,
+            &self.reading_authority,
+            query,
+        ))
+        .map_err(|err| TopicMapError::Source(err.to_string()))?;
+        let mut digest = Sha256::new();
+        digest.update(&authority);
+        for work in &view.works {
+            digest.update(work.work_ref.as_bytes());
+        }
+        Ok(digest
+            .finalize()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect())
+    }
     /// Direction packets use work excerpts and accepted assignments. The caller
     /// separately checks the cutoff on appended comment-research rows.
     /// Current readings, research assignments and all other authority still require
