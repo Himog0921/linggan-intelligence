@@ -4,6 +4,7 @@ mod ai_settings_browser_tests;
 #[cfg(test)]
 mod ai_settings_tests;
 mod automation_readiness_api;
+mod browser_station;
 mod collection;
 mod collection_command_api;
 mod collection_dispatch;
@@ -140,9 +141,9 @@ use linggan_evidence::{
     MonitorRuleCommandError, MonitorRuleDraft, MonitorRuleMode, ProducerRuntimeError,
     RequestLeaseError, RuntimeAttemptOutcome, RuntimeReadiness, RuntimeSubmissionOutcome,
     RuntimeTaskOutcome, StoreOutcome, TargetDeletionOutcome, WorkResourceReadError,
-    admit_media_blob, apply_monitor_rule_command, assign_target_domain, begin_media_upload,
+    admit_media_blob, apply_monitor_rule_command, assign_target_domain,
     bind_observation_account, check_in_installation, claim_installation, claim_media_acquisition,
-    claim_media_upload_finalize, close_claim_window, complete_media_upload, count_targets,
+     close_claim_window,  count_targets,
     create_manual_task, create_producer_task, delete_observation_target, dispatch_schema_is_ready,
     grant_authorization, ingest_discovery_package, issue_work_order_lease,
     keyword_baselines_qualified, list_targets_in_state, local_discovery_schema_is_ready,
@@ -150,7 +151,7 @@ use linggan_evidence::{
     probe_runtime_readiness, producer_runtime_schema_is_ready, read_media_upload_session,
     read_runtime_capacity, read_scheduler_heartbeat, read_station_capabilities,
     read_station_overview, record_media_acquisition_failure, record_media_download_failure,
-    record_media_upload_chunk, register_station, release_media_upload_finalize, rename_station,
+    register_station, release_media_upload_finalize, rename_station,
     request_and_admit_for_domain, request_and_admit_material_targets_for_domain,
     request_progressive_archive, retire_materials, retire_station, set_group_for_many,
     set_station_accepting, start_local_attempt, start_producer_attempt, station_schema_is_ready,
@@ -397,6 +398,7 @@ fn router_with_public_access(
         )
         .merge(material_api_routes())
         .merge(collection_api_routes())
+        .merge(browser_station::routes())
         .merge(
             Router::new()
                 .merge(collection_shell_api::routes())
@@ -1797,19 +1799,28 @@ async fn start_media_upload_route(
     Path(observation_ref): Path<String>,
     headers: axum::http::HeaderMap,
 ) -> Response {
+    start_media_upload(state, &observation_ref, &headers, None).await
+}
+
+async fn start_media_upload(
+    state: LocalWebState,
+    observation_ref: &str,
+    headers: &axum::http::HeaderMap,
+    owner: Option<linggan_evidence::BrowserMediaOwner>,
+) -> Response {
     let Some(database) = state.database.database() else {
         return local_producer_error(
             axum::http::StatusCode::SERVICE_UNAVAILABLE,
             "producer_not_connected",
         );
     };
-    let Ok(observation_ref) = uuid::Uuid::parse_str(&observation_ref) else {
+    let Ok(observation_ref) = uuid::Uuid::parse_str(observation_ref) else {
         return local_producer_error(
             axum::http::StatusCode::BAD_REQUEST,
             "media_observation_invalid",
         );
     };
-    let Some((expected_sha256, mime_type, expected_byte_size)) = media_upload_headers(&headers)
+    let Some((expected_sha256, mime_type, expected_byte_size)) = media_upload_headers(headers)
     else {
         return local_producer_error(
             axum::http::StatusCode::UNPROCESSABLE_ENTITY,
@@ -1817,13 +1828,14 @@ async fn start_media_upload_route(
         );
     };
     let temporary_storage_key = format!("uploads/{observation_ref}/{expected_sha256}.part");
-    match begin_media_upload(
+    match linggan_evidence::begin_media_upload_with_owner(
         database,
         observation_ref,
         &expected_sha256,
         &mime_type,
         expected_byte_size,
         &temporary_storage_key,
+        owner,
     )
     .await
     {
@@ -1952,13 +1964,23 @@ async fn append_media_upload_chunk_route(
     headers: axum::http::HeaderMap,
     body: Bytes,
 ) -> Response {
+    append_media_upload_chunk(state, &session_ref, headers, body, None).await
+}
+
+async fn append_media_upload_chunk(
+    state: LocalWebState,
+    session_ref: &str,
+    headers: axum::http::HeaderMap,
+    body: Bytes,
+    owner: Option<linggan_evidence::BrowserMediaOwner>,
+) -> Response {
     let Some(database) = state.database.database() else {
         return local_producer_error(
             axum::http::StatusCode::SERVICE_UNAVAILABLE,
             "producer_not_connected",
         );
     };
-    let Ok(session_ref) = uuid::Uuid::parse_str(&session_ref) else {
+    let Ok(session_ref) = uuid::Uuid::parse_str(session_ref) else {
         return local_producer_error(
             axum::http::StatusCode::BAD_REQUEST,
             "media_upload_session_invalid",
@@ -2016,7 +2038,7 @@ async fn append_media_upload_chunk_route(
             "media_chunk_not_written",
         );
     }
-    match record_media_upload_chunk(database, session_ref, offset, byte_count).await {
+    match linggan_evidence::record_media_upload_chunk_with_owner(database, session_ref, offset, byte_count, owner).await {
         Ok(updated) => Json(json!({"sessionRef": updated.session_ref, "nextOffset": updated.next_offset, "state": updated.state})).into_response(),
         Err(ProducerRuntimeError::MediaBlobConflict) => {
             let _ = truncate_media_file(&temporary_path, offset);
@@ -2033,13 +2055,21 @@ async fn finalize_media_upload_route(
     State(state): State<LocalWebState>,
     Path(session_ref): Path<String>,
 ) -> Response {
+    finalize_media_upload(state, &session_ref, None).await
+}
+
+async fn finalize_media_upload(
+    state: LocalWebState,
+    session_ref: &str,
+    owner: Option<linggan_evidence::BrowserMediaOwner>,
+) -> Response {
     let Some(database) = state.database.database() else {
         return local_producer_error(
             axum::http::StatusCode::SERVICE_UNAVAILABLE,
             "producer_not_connected",
         );
     };
-    let Ok(session_ref) = uuid::Uuid::parse_str(&session_ref) else {
+    let Ok(session_ref) = uuid::Uuid::parse_str(session_ref) else {
         return local_producer_error(
             axum::http::StatusCode::BAD_REQUEST,
             "media_upload_session_invalid",
@@ -2049,7 +2079,7 @@ async fn finalize_media_upload_route(
         Some(guard) => guard,
         None => return local_producer_error(axum::http::StatusCode::CONFLICT, "media_upload_busy"),
     };
-    let session = match claim_media_upload_finalize(database, session_ref).await {
+    let session = match linggan_evidence::claim_media_upload_finalize_with_owner(database, session_ref, owner).await {
         Ok(MediaUploadFinalizeClaim::Materialized(admission)) => {
             return Json(admission).into_response();
         }
@@ -2088,13 +2118,14 @@ async fn finalize_media_upload_route(
             );
         }
     };
-    finalize_claimed_media_upload(database, session_ref, session).await
+    finalize_claimed_media_upload(database, session_ref, session, owner).await
 }
 
 async fn finalize_claimed_media_upload(
     database: &Database,
     session_ref: uuid::Uuid,
     session: linggan_evidence::MediaUploadSession,
+    owner: Option<linggan_evidence::BrowserMediaOwner>,
 ) -> Response {
     let root = local_media_root();
     let temporary_path = root.join(&session.temporary_storage_key);
@@ -2140,7 +2171,7 @@ async fn finalize_claimed_media_upload(
     .await;
     match admission {
         Ok(outcome) => {
-            match complete_media_upload(database, session_ref, outcome.download_attempt_ref).await {
+            match linggan_evidence::complete_media_upload_with_owner(database, session_ref, outcome.download_attempt_ref, owner).await {
                 Ok(()) => Json(outcome).into_response(),
                 Err(_) => local_producer_error(
                     axum::http::StatusCode::SERVICE_UNAVAILABLE,

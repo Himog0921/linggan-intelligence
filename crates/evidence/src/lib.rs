@@ -171,7 +171,9 @@ pub use dispatch::{
 };
 pub use execution_input_eligibility::{MaterialExecutionKind, MaterialExecutionState};
 pub use execution_station::{
-    CheckInOutcome, InstallationCheckIn, InstallationClaimOutcome, StationError,
+    BrowserPairingError, CheckInOutcome, InstallationCheckIn, InstallationClaimOutcome,
+    PublicBrowserStation, StationError, authenticate_public_browser, issue_browser_pairing_code,
+    pair_public_browser, touch_public_browser,
     check_in_installation, claim_installation, close_claim_window, open_claim_window,
     register_station, rename_station, retire_station, station_schema_is_ready,
 };
@@ -231,9 +233,9 @@ pub use patrol_scheduler::{
 pub use producer_runtime::{
     MediaBlobAdmission, MediaUploadFinalizeClaim, MediaUploadSession, ProducerRuntimeError,
     RuntimeAttemptOutcome, RuntimeSubmissionOutcome, RuntimeTaskOutcome, admit_media_blob,
-    begin_media_upload, claim_media_upload_finalize, complete_media_upload, create_producer_task,
+    BrowserMediaOwner, begin_media_upload, begin_media_upload_with_owner, claim_media_upload_finalize, claim_media_upload_finalize_with_owner, complete_media_upload, complete_media_upload_with_owner, create_producer_task,
     producer_runtime_has_packages, producer_runtime_schema_is_ready, read_media_upload_session,
-    read_runtime_library, record_media_download_failure, record_media_upload_chunk,
+    read_runtime_library, record_media_download_failure, record_media_upload_chunk, record_media_upload_chunk_with_owner,
     release_media_upload_finalize, start_producer_attempt, submit_producer_package,
 };
 pub use qualified_detail::missing_qualified_detail_refs_in;

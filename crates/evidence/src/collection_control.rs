@@ -27,7 +27,7 @@ pub const CONTROL_FRESHNESS_MINUTES: i32 = 20;
 pub const DEFAULT_MONITOR_INTERVAL_SECONDS: i32 = 86_400;
 pub const MINIMUM_MONITOR_INTERVAL_SECONDS: i32 = 21_600;
 pub const MAXIMUM_MONITOR_INTERVAL_SECONDS: i32 = 604_800;
-const CREDENTIAL_VALID_FOR_DAYS: i32 = 30;
+pub(crate) const CREDENTIAL_VALID_FOR_DAYS: i32 = 30;
 const PENDING_CREDENTIAL_VALID_FOR_MINUTES: i32 = 10;
 
 #[derive(Debug, thiserror::Error)]
@@ -1424,7 +1424,7 @@ pub fn version_at_least(candidate: &str, minimum: &str) -> bool {
     matches!((parse(candidate), parse(minimum)), (Some(left), Some(right)) if left >= right)
 }
 
-fn sha256_hex(value: &[u8]) -> String {
+pub(crate) fn sha256_hex(value: &[u8]) -> String {
     let digest = Sha256::digest(value);
     hex_bytes(&digest)
 }
@@ -1463,7 +1463,7 @@ fn hex_bytes(bytes: &[u8]) -> String {
     output
 }
 
-fn constant_time_equal(left: &[u8], right: &[u8]) -> bool {
+pub(crate) fn constant_time_equal(left: &[u8], right: &[u8]) -> bool {
     if left.len() != right.len() {
         return false;
     }

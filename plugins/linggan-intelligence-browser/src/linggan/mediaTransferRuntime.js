@@ -1,3 +1,5 @@
+import { BROWSER_API, PUBLIC_BROWSER_ORIGIN } from './browserConfig.js';
+import { browserFetch } from './browserConnection.js';
 import { LINGGAN_LOCAL_ORIGIN } from './adapter.js';
 import { prioritizeMediaUploads } from './mediaAcquisitionExecution.js';
 
@@ -96,39 +98,64 @@ async function sha256Hex(arrayBuffer, cryptoImpl) {
   return Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
-async function uploadMediaInChunks({ mediaObservationRef, blob, mimeType, sha256 }, fetchImpl) {
-  const start = await fetchImpl(`${LINGGAN_LOCAL_ORIGIN}/api/local/producer/media-observations/${encodeURIComponent(mediaObservationRef)}/uploads`, {
+function mediaServiceRequest(path, options, upload, fetchImpl) {
+  if (!PUBLIC_BROWSER_ORIGIN) return fetchImpl(`${LINGGAN_LOCAL_ORIGIN}/api/local/producer${path}`, options);
+  const headers = new Headers(options.headers);
+  headers.set('x-linggan-media-work', upload.serverWorkRef);
+  headers.set('x-linggan-media-generation', String(upload.claimGeneration));
+  return browserFetch(`${BROWSER_API}${path}`, { ...options, headers });
+}
+
+function mediaResponseError(response, payload, fallback) {
+  const error = new Error(payload.code || fallback);
+  error.status = response.status;
+  return error;
+}
+
+async function finalizeUpload(sessionRef, upload, fetchImpl) {
+  const response = await mediaServiceRequest(`/media-uploads/${encodeURIComponent(sessionRef)}/finalize`, {
+    method: 'POST', credentials: 'omit',
+  }, upload, fetchImpl);
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) throw mediaResponseError(response, payload, 'media_upload_finalize_failed');
+  if (PUBLIC_BROWSER_ORIGIN && (
+    !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(payload.materialization_ref || '')
+    || !/^[0-9a-f]{64}$/.test(payload.blob_sha256 || '')
+  )) {
+    throw new Error('media_upload_receipt_unconfirmed');
+  }
+  return payload;
+}
+
+async function uploadMediaInChunks({ mediaObservationRef, blob, mimeType, sha256, upload, onSession }, fetchImpl) {
+  const start = await mediaServiceRequest(`/media-observations/${encodeURIComponent(mediaObservationRef)}/uploads`, {
     method: 'POST', credentials: 'omit',
     headers: {
       'x-linggan-media-sha256': sha256,
       'x-linggan-media-mime': mimeType,
       'x-linggan-media-size': String(blob.size),
     },
-  });
+  }, upload, fetchImpl);
   const startPayload = await start.json().catch(() => ({}));
-  if (!start.ok) throw new Error(startPayload.code || 'media_upload_not_started');
+  if (!start.ok) throw mediaResponseError(start, startPayload, 'media_upload_not_started');
   const sessionRef = String(startPayload.sessionRef || '').trim();
   let offset = Number(startPayload.nextOffset);
   if (!sessionRef || !Number.isInteger(offset) || offset < 0 || offset > blob.size) throw new Error('media_upload_resume_invalid');
+  await onSession?.(sessionRef);
   while (offset < blob.size) {
     const chunk = blob.slice(offset, Math.min(blob.size, offset + MEDIA_CHUNK_BYTES));
-    const written = await fetchImpl(`${LINGGAN_LOCAL_ORIGIN}/api/local/producer/media-uploads/${encodeURIComponent(sessionRef)}/chunks`, {
+    const written = await mediaServiceRequest(`/media-uploads/${encodeURIComponent(sessionRef)}/chunks`, {
       method: 'PATCH', credentials: 'omit',
       headers: { 'content-type': 'application/octet-stream', 'x-linggan-media-offset': String(offset) },
       body: chunk,
-    });
+    }, upload, fetchImpl);
     const writtenPayload = await written.json().catch(() => ({}));
-    if (!written.ok) throw new Error(writtenPayload.code || 'media_upload_chunk_failed');
+    if (!written.ok) throw mediaResponseError(written, writtenPayload, 'media_upload_chunk_failed');
     const nextOffset = Number(writtenPayload.nextOffset);
     if (!Number.isInteger(nextOffset) || nextOffset <= offset || nextOffset > blob.size) throw new Error('media_upload_offset_invalid');
     offset = nextOffset;
   }
-  const finalized = await fetchImpl(`${LINGGAN_LOCAL_ORIGIN}/api/local/producer/media-uploads/${encodeURIComponent(sessionRef)}/finalize`, {
-    method: 'POST', credentials: 'omit',
-  });
-  const payload = await finalized.json().catch(() => ({}));
-  if (!finalized.ok) throw new Error(payload.code || 'media_upload_finalize_failed');
-  return payload;
+  return finalizeUpload(sessionRef, upload, fetchImpl);
 }
 
 export async function recordMediaDownloadFailure(upload, error, fetchImpl = fetch, installationCredential = '') {
@@ -140,7 +167,7 @@ export async function recordMediaDownloadFailure(upload, error, fetchImpl = fetc
     : /size/i.test(message) ? 'size_limit'
       : /http_404|expired/i.test(message) ? 'expired_url'
         : /cancel/i.test(message) ? 'cancelled' : 'network_error';
-  const response = await fetchImpl(`${LINGGAN_LOCAL_ORIGIN}/api/local/producer/media-observations/${encodeURIComponent(observationRef)}/download-failures`, {
+  const response = await mediaServiceRequest(`/media-observations/${encodeURIComponent(observationRef)}/download-failures`, {
     method: 'POST', credentials: 'omit', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({
       attemptedUri,
@@ -152,7 +179,7 @@ export async function recordMediaDownloadFailure(upload, error, fetchImpl = fetc
         ...(installationCredential ? { installationCredential } : {}),
       } : {}),
     }),
-  });
+  }, upload, fetchImpl);
   const payload = await response.json().catch(() => null);
   if (!response.ok) throw new Error(payload?.code || 'media_download_failure_not_recorded');
   return payload;
@@ -165,9 +192,10 @@ export async function flushMediaOutboxInExecutionContext({
   cryptoImpl = crypto,
   limit = 12,
   installationCredential = '',
+  installKey,
 } = {}) {
   const preferred = preferredUploadId ? await outbox.dueById(preferredUploadId) : null;
-  const due = await outbox.due({ limit });
+  const due = await outbox.due(installKey ? { limit, installKey } : { limit });
   const uploads = prioritizeMediaUploads(preferred, due, limit);
   const results = [];
   for (const upload of uploads) {
@@ -186,21 +214,51 @@ export async function flushMediaOutboxInExecutionContext({
       }
       if (dependency.status !== 'acknowledged') continue;
     }
+    if (PUBLIC_BROWSER_ORIGIN && !upload.serverWorkRef) {
+      await outbox.terminal(upload.uploadId, 'browser_media_claim_required');
+      continue;
+    }
     await outbox.markInFlight(upload.uploadId);
+    let transferring = false;
     try {
-      const response = await fetchMediaCandidate(upload.candidateUris, fetchImpl);
-      const sha256 = await sha256Hex(await response.bytes.arrayBuffer(), cryptoImpl);
-      const uploaded = await uploadMediaInChunks({
-        mediaObservationRef: upload.mediaObservationRef,
-        blob: response.bytes,
-        mimeType: response.mimeType,
-        sha256,
-      }, fetchImpl);
+      let uploaded;
+      if (PUBLIC_BROWSER_ORIGIN && upload.uploadSessionRef) {
+        transferring = true;
+        try {
+          uploaded = await finalizeUpload(upload.uploadSessionRef, upload, fetchImpl);
+        } catch (error) {
+          if (!['media_upload_incomplete', 'media_upload_session_not_found'].includes(error?.message)) throw error;
+        }
+      }
+      if (!uploaded) {
+        transferring = false;
+        const response = await fetchMediaCandidate(upload.candidateUris, fetchImpl);
+        const sha256 = await sha256Hex(await response.bytes.arrayBuffer(), cryptoImpl);
+        transferring = true;
+        uploaded = await uploadMediaInChunks({
+          mediaObservationRef: upload.mediaObservationRef,
+          upload,
+          blob: response.bytes,
+          mimeType: response.mimeType,
+          sha256,
+          onSession: PUBLIC_BROWSER_ORIGIN ? (id) => outbox.checkpointUploadSession(upload.uploadId, id) : undefined,
+        }, fetchImpl);
+      }
       await outbox.acknowledge(upload.uploadId, uploaded);
       results.push({ uploadId: upload.uploadId, status: 'acknowledged' });
     } catch (error) {
+      if (PUBLIC_BROWSER_ORIGIN && transferring) {
+        if ([400, 403, 404, 422].includes(error?.status)) {
+          await outbox.terminal(upload.uploadId, error.message);
+          results.push({ uploadId: upload.uploadId, status: 'terminal' });
+        } else {
+          await outbox.retry(upload.uploadId, error?.message || error);
+          results.push({ uploadId: upload.uploadId, status: 'retryable' });
+        }
+        continue;
+      }
       const failure = await recordMediaDownloadFailure(upload, error, fetchImpl, installationCredential).catch(() => null);
-      if (upload.serverWorkRef) {
+      if (upload.serverWorkRef && (!PUBLIC_BROWSER_ORIGIN || failure?.work)) {
         await outbox.terminal(upload.uploadId, failure?.work?.state || 'media_acquisition_generation_finished');
         results.push({ uploadId: upload.uploadId, status: 'terminal' });
       } else {

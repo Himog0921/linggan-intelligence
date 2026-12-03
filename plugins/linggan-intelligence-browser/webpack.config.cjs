@@ -1,7 +1,10 @@
 const path = require('path');
+const { DefinePlugin } = require('webpack');
 const CopyPlugin = require('copy-webpack-plugin');
 const MiniCssExtractPlugin = require('mini-css-extract-plugin');
 const TerserPlugin = require('terser-webpack-plugin');
+
+const publicOrigin = process.env.LINGGAN_BUILD_PUBLIC === '1' ? 'https://intelligence.lingganboom.fun' : '';
 
 module.exports = {
   entry: {
@@ -12,7 +15,7 @@ module.exports = {
     dashboard: './src/dashboard/index.jsx',
   },
   output: {
-    path: path.resolve(__dirname, 'dist'),
+    path: path.resolve(__dirname, publicOrigin ? 'dist-public' : 'dist'),
     filename: '[name].js',
     chunkFilename: '[name].chunk.js',
     publicPath: '',
@@ -37,12 +40,24 @@ module.exports = {
     ],
   },
   plugins: [
+    new DefinePlugin({ __LINGGAN_PUBLIC_BROWSER_ORIGIN__: JSON.stringify(publicOrigin) }),
     new MiniCssExtractPlugin({
       filename: '[name].css',
     }),
     new CopyPlugin({
       patterns: [
-        { from: 'manifest.json', to: 'manifest.json' },
+        {
+          from: 'manifest.json',
+          to: 'manifest.json',
+          transform(content) {
+            if (!publicOrigin) return content;
+            const manifest = JSON.parse(content.toString());
+            manifest.name += '（正式）';
+            manifest.host_permissions = manifest.host_permissions.map((host) =>
+              host === 'http://localhost:3001/*' ? publicOrigin + '/*' : host);
+            return JSON.stringify(manifest, null, 2);
+          },
+        },
         { from: 'src/popup/popup.html', to: 'popup.html' },
         { from: 'src/dashboard/dashboard.html', to: 'dashboard.html' },
         { from: 'src/linggan/media-worker.html', to: 'media-worker.html' },
