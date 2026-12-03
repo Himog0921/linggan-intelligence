@@ -1,68 +1,47 @@
-.page {
-  min-height: 0;
-  overflow: auto;
-  background: var(--lgi-canvas-low);
-  color: var(--lgi-ink);
-}
-
-.workspace {
-  max-width: calc(var(--lgi-space-24) * 13);
-  margin-inline: auto;
-  padding: var(--lgi-space-8) clamp(var(--lgi-space-4), 4vw, var(--lgi-space-12));
-}
-
-.header, .rosterHead, .modalHeader {
+/* 团队与权限沿用运营台账的 ops-main / ops-toolbar / ops-table；这里只补名册特有的单元格与浮层表单。 */
+.modalHeader {
   display: flex;
   justify-content: space-between;
-  align-items: center;
+  align-items: flex-start;
   gap: var(--lgi-space-4);
 }
+.modal h2, .receipt h2 { margin: 0; font-size: var(--lgi-type-section-size); }
+.modalHeader p { margin: var(--lgi-space-2) 0 0; color: var(--lgi-muted); }
 
-.header {
-  padding-block: var(--lgi-space-2) var(--lgi-space-6);
-  border-bottom: 1px solid var(--lgi-ink);
+/* Ledger layout scrolls locally; cells keep one line (LIDS regions: 窄屏不缩字、不拆行). */
+.rosterViewport { container-type: inline-size; }
+.members { min-width: calc(var(--lgi-space-24) * 10); }
+/* Leave one spacing unit (96px) of the scroll viewport for other columns. */
+.colMember {
+  width: min(calc(var(--lgi-space-24) * 2 + var(--lgi-space-12)), calc(100cqi - var(--lgi-space-24)));
 }
-
-.header h1, .rosterHead h2, .modal h2, .receipt h2 { margin: 0; }
-.header h1 { font-size: var(--lgi-type-page-size); line-height: var(--lgi-type-page-leading); }
-.header p, .modalHeader p {
-  margin: var(--lgi-space-2) 0 0;
+.members :is(th, td) { white-space: nowrap; }
+.members tbody th { font-weight: normal; text-align: left; padding: var(--lgi-space-2) var(--lgi-space-3); border-bottom: 1px solid var(--lgi-hairline); }
+/* Keep the member identity visible while the rest of the row scrolls (ledger rule: name may stay pinned). */
+.members thead th:first-child, .members tbody th { position: sticky; left: 0; }
+.members tbody th { top: auto; z-index: 1; background: var(--lgi-canvas); }
+.members thead th:first-child { z-index: calc(var(--lgi-z-stage) + 1); }
+.members tbody tr:hover th { background: var(--lgi-canvas-low); }
+.cellNote { display: block; color: var(--lgi-muted); font-size: var(--lgi-type-label-size); }
+.muted { color: var(--lgi-muted); }
+.selfTag {
+  margin-inline-start: var(--lgi-space-2);
+  padding: 0 var(--lgi-space-1);
+  border: 1px solid var(--lgi-border);
   color: var(--lgi-muted);
+  font-size: var(--lgi-type-label-size);
+  font-weight: normal;
 }
-.roster { margin-block-start: var(--lgi-space-6); background: var(--lgi-canvas); border: 1px solid var(--lgi-hairline); }
-.rosterHead, .filters { padding-inline: var(--lgi-space-5); }
-.rosterHead { padding-block: var(--lgi-space-4); }
-.rosterHead h2, .modal h2 { font-size: var(--lgi-type-section-size); }
-
-.filters { display: flex; flex-wrap: wrap; gap: var(--lgi-space-5); border-bottom: 1px solid var(--lgi-border); }
-.filters button {
-  display: flex;
-  align-items: center;
-  gap: var(--lgi-space-2);
-  min-height: var(--lgi-action-height);
-  padding: 0;
-  border: 0;
-  border-bottom: calc(var(--lgi-space-1) / 2) solid transparent;
-  background: transparent;
-  color: var(--lgi-muted);
-  font: inherit;
-  cursor: pointer;
-}
-.filters button[aria-pressed='true'] { color: var(--lgi-ink); border-bottom-color: var(--lgi-signal); }
-.filters span, .accountCount { font-variant-numeric: tabular-nums; }
-
-.members { width: 100%; border-collapse: collapse; text-align: left; }
-.members :is(th, td) { padding: var(--lgi-space-3) var(--lgi-space-5); vertical-align: middle; }
-.members thead { background: var(--lgi-canvas-low); color: var(--lgi-muted); font-size: var(--lgi-type-label-size); }
-.members tbody tr + tr { border-top: 1px solid var(--lgi-hairline); }
-.members tbody th { font-weight: normal; }
-.memberIdentity { display: grid; gap: var(--lgi-space-1); overflow-wrap: anywhere; }
-.memberIdentity small { color: var(--lgi-muted); }
+.memberIdentity { display: grid; grid-template-columns: minmax(0, 1fr); }
+.memberIdentity small { color: var(--lgi-muted); font-size: var(--lgi-type-label-size); }
+.actions .consequence { color: var(--lgi-danger); }
 .memberStatus { display: inline-flex; align-items: center; gap: var(--lgi-space-2); white-space: nowrap; }
 .memberStatus::before { content: ''; width: var(--lgi-space-2); height: var(--lgi-space-2); border-radius: 50%; background: var(--lgi-muted); }
 .memberStatus[data-state='active']::before { background: var(--lgi-success); }
 .memberStatus[data-state='invited']::before { background: var(--lgi-signal); }
 .actions, .formActions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--lgi-space-3); }
+.members .actions { flex-wrap: nowrap; gap: var(--lgi-space-4); }
+.actions a { white-space: nowrap; }
 .formActions { justify-content: flex-end; }
 .actions a, .receipt a { color: var(--lgi-focus); text-underline-offset: var(--lgi-space-1); }
 
@@ -91,7 +70,7 @@
   color: var(--lgi-ink);
   font: inherit;
 }
-.modal :focus-visible, .filters button:focus-visible, .actions a:focus-visible { outline: 2px solid var(--lgi-focus); outline-offset: 2px; }
+.modal :focus-visible, .actions a:focus-visible { outline: 2px solid var(--lgi-focus); outline-offset: 2px; }
 .deactivate fieldset { margin: 0; padding: 0; border: 0; display: grid; gap: var(--lgi-space-2); }
 .deactivate legend { margin-bottom: var(--lgi-space-2); }
 .deactivate .mode {
