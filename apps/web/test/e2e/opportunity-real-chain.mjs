@@ -35,20 +35,22 @@ try {
     await page.goto(`${origin}/opportunity?domain=${domain}`, { waitUntil: 'networkidle' });
     await page.getByRole('heading', { name: '机会首页', exact: true }).waitFor();
     await page.getByText('本页没有观察到上升的问题。').waitFor();
-    const table = page.getByRole('table', { name: '本页其他观察与不可比较项' });
-    await table.waitFor({ state: 'visible' });
-    await table.getByRole('link', { name: 'synthetic P1' }).waitFor();
+    const list = page.getByRole('list', { name: '本页其他观察与不可比较项' });
+    const card = list.getByRole('article', { name: 'synthetic P1', exact: true }).first();
+    const detailLink = card.getByRole('link', { name: 'synthetic P1', exact: true });
+    await card.waitFor({ state: 'visible' });
+    assert.equal(await detailLink.getAttribute('href'), `/opportunity?domain=${domain}&problem=${problems[0]}`);
     for (const [name, expected] of [
       ['查看用户问题', `/corpus/comments?domain=${domain}&view=problems`],
       ['查看作品依据', `/corpus/evidence?domain=${domain}`],
       ['查看创作者', `/corpus/creators?domain=${domain}`],
     ]) assert.equal(await page.getByRole('link', { name: new RegExp(name) }).getAttribute('href'), expected);
     await page.setViewportSize({ width: 1024, height: 700 });
-    const horizontal = page.getByRole('region', { name: '本页其他观察与不可比较项，可横向滚动' });
-    await page.getByRole('navigation', { name: '本页其他观察与不可比较项横向浏览' }).getByRole('button', { name: '向右查看' }).click();
-    assert.ok(await horizontal.evaluate(element => element.scrollLeft > 0), 'table right columns are reachable from the top');
-    await page.getByRole('navigation', { name: '本页其他观察与不可比较项横向浏览' }).getByRole('button', { name: '向左查看' }).click();
-    assert.equal(await horizontal.evaluate(element => element.scrollLeft), 0);
+    assert.ok(await list.evaluate(element => element.scrollWidth <= element.clientWidth), 'all cards fit without horizontal scrolling');
+    const mentioners = card.locator('dd [title]').first();
+    assert.match(await mentioners.getAttribute('title'), /^\d+(?:；|$)/u);
+    await mentioners.hover({ timeout: 5000 });
+    await page.getByRole('navigation', { name: '机会列表顶部翻页' }).waitFor();
     // The fixed desktop shell must let a wheel user reach the end of a long list.
     const main = page.locator('main');
     await page.setViewportSize({ width: 1280, height: 480 });
@@ -63,7 +65,7 @@ try {
     });
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.screenshot({ path: path.join(dir, 'home.png'), fullPage: true });
-    await table.getByRole('link', { name: 'synthetic P1' }).click();
+    await detailLink.click();
     await page.getByRole('heading', { name: 'synthetic P1', exact: true }).waitFor();
   });
   for (const [index, problem] of problems.entries()) {

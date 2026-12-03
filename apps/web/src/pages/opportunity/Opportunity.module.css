@@ -19,6 +19,7 @@
 .tableScroll { width: 100%; overflow-x: auto; border-top: 1px solid var(--lgi-hairline); }
 .series { width: 100%; border-collapse: collapse; text-align: left; }
 .series th, .series td { padding: var(--lgi-space-3); border-bottom: 1px solid var(--lgi-hairline); vertical-align: top; }
+.series thead th { color: var(--lgi-muted); font-size: var(--lgi-text-label); font-weight: var(--lgi-weight-medium); }
 .metaLine { display: block; font-size: var(--lgi-text-label); font-weight: var(--lgi-weight-regular); }
 .metricValue { font-family: var(--lgi-font-data); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .flags { display: flex; flex-wrap: wrap; gap: var(--lgi-space-1) var(--lgi-space-2); padding: 0; margin: var(--lgi-space-2) 0; list-style: none; }

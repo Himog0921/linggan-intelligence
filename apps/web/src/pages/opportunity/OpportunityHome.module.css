@@ -62,6 +62,7 @@
 .readouts dt { color: var(--lgi-muted); font: var(--lgi-type-aux-weight) var(--lgi-type-aux-size) / var(--lgi-type-aux-leading) var(--lgi-font-ui); white-space: nowrap; }
 /* 读数浮在整卡链接之上，悬停可看到精确值与质量说明（Metric 的 title）；代价是点击数字本身不进入详情。 */
 .readouts dd { position: relative; z-index: 2; margin: 0; font: var(--lgi-type-data-weight) var(--lgi-type-section-size) / var(--lgi-type-metric-leading) var(--lgi-font-data); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.readouts dd > span { white-space: normal; }
 .primaryReadout dd { font-size: var(--lgi-type-metric-size); font-weight: var(--lgi-type-metric-weight); }
 
 .readoutNote { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--lgi-space-1) var(--lgi-space-3); margin: calc(var(--lgi-space-2) * -1) 0 0; color: var(--lgi-muted); font: var(--lgi-type-aux-weight) var(--lgi-type-aux-size) / var(--lgi-type-aux-leading) var(--lgi-font-ui); }

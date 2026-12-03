@@ -120,11 +120,13 @@ describe('机会卡页面', () => {
     setup(`domain=${DOMAIN}`, url => {
       if (!url.pathname.endsWith('/opportunities')) return undefined;
       const card = fixture(); card.flags = ['stale_read_model']; card.demand.groups[0].flags = ['insufficient_sample'];
+      card.demand.groups[0].mentionersTotal = 1_234_567;
       return reply({ domainRef: DOMAIN, items: [card], weeklyComparisons: [{ problemId: PROBLEM, groups: [{ protocolVersion: 1, currentPeriodStart: '2026-11-09', previousPeriodStart: '2026-11-02', currentRatePer1k: null, previousRatePer1k: 4, status: 'incomparable', reason: 'current_unavailable' }] }], page: { nextCursor: null, hasMore: false, asOf: card.asOf } });
     });
     const list = await screen.findByRole('list', { name: '本页其他观察与不可比较项' });
     expect(within(list).getByText('本周提及率').nextElementSibling).toHaveTextContent('—');
     expect(within(list).getByText('本周提及率').nextElementSibling).not.toHaveTextContent('0');
+    expect(within(list).getByText('123.5万')).toHaveAttribute('title', '1234567；读模型可能过期；样本不足');
     const flags = within(list).getByRole('list', { name: '质量标记' });
     expect(flags).toHaveTextContent('读模型可能过期'); expect(flags).toHaveTextContent('样本不足');
     expect(screen.queryByText(/SYNTHETIC 原声/)).not.toBeInTheDocument();

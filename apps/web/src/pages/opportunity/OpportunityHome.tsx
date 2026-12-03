@@ -55,7 +55,7 @@ function OpportunityCard({ row, index, domain }: { row: Row; index: number; doma
       <h3 className={styles.cardTitle} id={titleId}><Link className={styles.cardLink} to={detail}>{card.problem.statement}</Link></h3>
       <QualityFlags flags={flags} className={styles.flags} />
       <dl className={styles.readouts}>
-        <div className={styles.primaryReadout}><dt>提及人数</dt><dd><Metric value={group.mentionersTotal} flags={flags} /></dd></div>
+        <div className={styles.primaryReadout}><dt>提及人数</dt><dd><Metric value={group.mentionersTotal} flags={flags} compactCount /></dd></div>
         <div><dt>本周提及率</dt><dd><Metric value={comparison.currentRatePer1k} flags={flags} /></dd></div>
         <div><dt>上周提及率</dt><dd><Metric value={comparison.previousRatePer1k} flags={flags} /></dd></div>
       </dl>
