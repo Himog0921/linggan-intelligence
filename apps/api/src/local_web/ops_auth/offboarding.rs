@@ -404,6 +404,15 @@ fn status(outcome: &str) -> StatusCode {
     }
 }
 
+/// Team administration commands use offboarding's member lock order: sorted refs, target exclusive.
+pub(super) async fn lock_actor_and_target(
+    tx: &mut Transaction<'_, Postgres>,
+    actor: Uuid,
+    target: Uuid,
+) -> Result<(), sqlx::Error> {
+    lock_members(tx, actor, target, None).await
+}
+
 async fn lock_members(
     tx: &mut Transaction<'_, Postgres>,
     actor: Uuid,

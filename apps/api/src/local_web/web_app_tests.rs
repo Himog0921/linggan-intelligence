@@ -520,6 +520,7 @@ async fn health_reports_the_frontend_build() {
         json!([
             "/login",
             "/invite/accept",
+            "/password-reset",
             "/settings/models",
             "/settings/account",
             "/settings/team",
@@ -798,7 +799,7 @@ async fn comments_entry_preserves_json_routes_and_retires_legacy_assets() {
 #[tokio::test]
 async fn public_auth_pages_are_uncached_react_entries_without_a_session_or_credential_post() {
     let router = web(synthetic_dist(Some("284cd3a9"), true), "284cd3a9");
-    for path in ["/login", "/invite/accept"] {
+    for path in ["/login", "/invite/accept", "/password-reset"] {
         let (status, headers, body) = send(router.clone(), path, "127.0.0.1:3000").await;
         assert_eq!(status, StatusCode::OK, "{path}");
         assert_eq!(body, ENTRY, "{path}");

@@ -32,8 +32,10 @@ describe('团队成员设置页', () => {
   it('明确把邀请定义为受控交接链接，不把创建结果描述为已发邮件', async () => {
     vi.mocked(fetch)
       .mockResolvedValueOnce(response(roster))
-      .mockResolvedValueOnce(response({ invitation: { ref: 'invite-1', memberRef: 'member-2', token: 'one-time-token', expiresInSeconds: 604800 } }))
-      .mockResolvedValueOnce(response(roster));
+      .mockResolvedValueOnce(response({ groups: [] }))
+      .mockResolvedValueOnce(response({ invitation: { ref: 'invite-1', memberRef: 'member-2', token: 'one-time-token', expiresInSeconds: 604800, publicOrigin: null } }))
+      .mockResolvedValueOnce(response(roster))
+      .mockResolvedValueOnce(response({ groups: [] }));
     mount(); await screen.findByText('Admin');
     fireEvent.click(screen.getByRole('button', { name: '邀请成员' }));
     fireEvent.input(screen.getByLabelText('姓名'), { target: { value: 'New member' } });
@@ -42,13 +44,14 @@ describe('团队成员设置页', () => {
     await screen.findByText('邀请链接已生成');
     expect(screen.getByText(/尚未发送邮件/)).toBeVisible();
     expect(String(screen.getByLabelText('一次性设密链接').getAttribute('value'))).toContain('#token=one-time-token');
-    expect(fetch).toHaveBeenNthCalledWith(2, '/api/local/auth/invitations', expect.objectContaining({ method: 'POST', body: JSON.stringify({ email: 'new@example.com', displayName: 'New member', role: 'operator' }) }));
+    expect(fetch).toHaveBeenNthCalledWith(3, '/api/local/auth/invitations', expect.objectContaining({ method: 'POST', body: JSON.stringify({ email: 'new@example.com', displayName: 'New member', role: 'operator' }) }));
   });
 
   it('邀请提交期间保持当前表单，回执标出对应受邀人', async () => {
     let complete!: (result: Response) => void;
     const pending = new Promise<Response>(resolve => { complete = resolve; });
-    vi.mocked(fetch).mockResolvedValueOnce(response(roster)).mockReturnValueOnce(pending).mockResolvedValueOnce(response(roster));
+    vi.mocked(fetch).mockResolvedValueOnce(response(roster)).mockResolvedValueOnce(response({ groups: [] }))
+      .mockReturnValueOnce(pending).mockResolvedValueOnce(response(roster)).mockResolvedValueOnce(response({ groups: [] }));
     mount();
     await screen.findByText('Admin');
     fireEvent.click(screen.getByRole('button', { name: '邀请成员' }));

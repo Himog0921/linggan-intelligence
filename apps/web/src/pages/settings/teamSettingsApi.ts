@@ -17,11 +17,43 @@ export interface TeamMember {
   latestDeactivationRef: string | null;
 }
 
+export const ROLE_OPTIONS: readonly { value: TeamMember['role']; label: string; hint: string }[] = [
+  { value: 'operator', label: '运营', hint: '只看和维护本人负责的账号、发布与日报。' },
+  { value: 'lead', label: '组长', hint: '看本组全部成员的数据，可在组内转交账号。' },
+  { value: 'admin', label: '管理员', hint: '看全部数据，可邀请成员、调整权限和办理离职。' },
+];
+
 export interface InvitationReceipt {
   ref: string;
   memberRef: string;
   token: string;
   expiresInSeconds: number;
+  /** The configured team entry; null when this server has no public origin. */
+  publicOrigin: string | null;
+}
+
+export type ResetReceipt = InvitationReceipt;
+
+export interface TeamGroup {
+  groupRef: string;
+  displayName: string;
+  memberCount: number;
+  leadNames: string[];
+}
+
+export interface ShareableLink {
+  url: string;
+  /** True when the link points at this computer only and colleagues cannot open it. */
+  localOnly: boolean;
+}
+
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+/** Links handed to colleagues prefer the server's configured public entry over this tab's origin. */
+export function shareableLink(path: string, receipt: Pick<InvitationReceipt, 'token' | 'publicOrigin'>, here: Location = window.location): ShareableLink {
+  const origin = receipt.publicOrigin ?? here.origin;
+  const url = `${origin}${path}#token=${encodeURIComponent(receipt.token)}`;
+  return { url, localOnly: receipt.publicOrigin === null && LOCAL_HOSTS.has(here.hostname) };
 }
 
 export interface DeactivationReceipt {
@@ -64,16 +96,34 @@ export function parseRoster(value: unknown): TeamMember[] {
   })));
 }
 
-export function parseInvitation(value: unknown): InvitationReceipt {
-  return d.decode(value, root => {
-    const invitation = d.obj(root, 'invitation');
+function parseLinkReceipt(key: 'invitation' | 'reset') {
+  return (value: unknown): InvitationReceipt => d.decode(value, root => {
+    const receipt = d.obj(root, key);
     return {
-      ref: d.str(invitation, 'ref'),
-      memberRef: d.str(invitation, 'memberRef'),
-      token: d.str(invitation, 'token'),
-      expiresInSeconds: d.num(invitation, 'expiresInSeconds'),
+      ref: d.str(receipt, 'ref'),
+      memberRef: d.str(receipt, 'memberRef'),
+      token: d.str(receipt, 'token'),
+      expiresInSeconds: d.num(receipt, 'expiresInSeconds'),
+      publicOrigin: d.optStr(receipt, 'publicOrigin'),
     };
   });
+}
+
+export const parseInvitation = parseLinkReceipt('invitation');
+export const parseReset = parseLinkReceipt('reset');
+
+function stringList(value: unknown, path: string): string[] {
+  if (!Array.isArray(value) || !value.every(item => typeof item === 'string')) throw new d.ShapeError(path);
+  return value;
+}
+
+export function parseGroups(value: unknown): TeamGroup[] {
+  return d.decode(value, root => d.list(root, 'groups', group => ({
+    groupRef: d.str(group, 'groupRef'),
+    displayName: d.str(group, 'displayName'),
+    memberCount: d.num(group, 'memberCount'),
+    leadNames: stringList(d.field(group, 'leadNames'), 'leadNames'),
+  })));
 }
 
 export function parseDeactivation(value: unknown): DeactivationReceipt {
@@ -96,6 +146,53 @@ export function parseDeactivation(value: unknown): DeactivationReceipt {
 export async function fetchRoster(signal?: AbortSignal) {
   const value = await requestJson('/api/local/auth/members', { signal });
   return { members: parseRoster(value), actorMemberRef: d.decode(value, root => d.optStr(root, 'actorMemberRef')) };
+}
+
+export async function issuePasswordReset(memberRef: string) {
+  return parseReset(await requestJson(`/api/local/auth/members/${encodeURIComponent(memberRef)}/password-reset`, { method: 'POST' }));
+}
+
+export async function fetchGroups(signal?: AbortSignal) {
+  return parseGroups(await requestJson('/api/local/auth/groups', { signal }));
+}
+
+export async function createGroup(body: { requestId: string; displayName: string }) {
+  return d.decode(await requestJson('/api/local/auth/groups', { method: 'POST', body }), root => ({
+    groupRef: d.str(root, 'groupRef'), displayName: d.str(root, 'displayName'),
+  }));
+}
+
+export interface ChangeMemberAccessRequest {
+  requestId: string;
+  expectedVersion: number;
+  role?: TeamMember['role'];
+  group?: { groupRef: string | null };
+  reason: string;
+}
+
+export async function changeMemberAccess(memberRef: string, body: ChangeMemberAccessRequest) {
+  return d.decode(await requestJson(`/api/local/auth/members/${encodeURIComponent(memberRef)}/access`, { method: 'POST', body }), root => {
+    const receiptMemberRef = d.str(root, 'memberRef');
+    if (receiptMemberRef !== memberRef) throw new d.ShapeError('memberRef');
+    const outcome = d.str(root, 'outcome');
+    if (outcome !== 'accepted' && outcome !== 'unchanged') throw new d.ShapeError('outcome');
+    return {
+      outcome, role: role(d.str(root, 'role')), groupRef: d.optStr(root, 'groupRef'),
+      resultingVersion: d.num(root, 'resultingVersion'),
+    };
+  });
+}
+
+export interface AssignGroupRequest {
+  requestId: string;
+  groupRef: string | null;
+  reason: string;
+}
+
+export async function assignGroup(memberRef: string, body: AssignGroupRequest) {
+  return d.decode(await requestJson(`/api/local/auth/members/${encodeURIComponent(memberRef)}/group`, { method: 'POST', body }), root => ({
+    outcome: d.str(root, 'outcome'), groupRef: d.optStr(root, 'groupRef'),
+  }));
 }
 
 export async function createInvitation(input: { email: string; displayName: string; role: TeamMember['role'] }) {

@@ -6,11 +6,12 @@ import { ModelSettingsPage } from '../pages/settings/ModelSettingsPage';
 import { AccountSecurityPage } from '../pages/settings/AccountSecurityPage';
 import { TeamSettingsPage } from '../pages/settings/TeamSettingsPage';
 import { AcceptInvitationPage } from '../pages/login/AcceptInvitationPage';
+import { PasswordResetPage } from '../pages/login/PasswordResetPage';
 import { requestJson } from '../shared/api';
 import { decode, obj, str } from '../shared/decode';
 import { NotFoundPage } from './NotFoundPage';
 import { OpportunityStatusProvider } from './OpportunityStatus';
-import { OPS_PATHS, COLLECTION_PATHS, CREATORS_PATH, EVIDENCE_PATH, COMMENTS_PATH, OPPORTUNITY_PATH, INVITATION_ACCEPT_PATH, MODEL_SETTINGS_PATH, ACCOUNT_SETTINGS_PATH, TEAM_SETTINGS_PATH, WORKBENCH_PATH, TOPICS_PATH, OFFLINE_REVIEW_PATH } from './pages';
+import { OPS_PATHS, COLLECTION_PATHS, CREATORS_PATH, EVIDENCE_PATH, COMMENTS_PATH, OPPORTUNITY_PATH, INVITATION_ACCEPT_PATH, PASSWORD_RESET_PATH, MODEL_SETTINGS_PATH, ACCOUNT_SETTINGS_PATH, TEAM_SETTINGS_PATH, WORKBENCH_PATH, TOPICS_PATH, OFFLINE_REVIEW_PATH } from './pages';
 
 const LoginPage = lazy(() => import('../pages/login/LoginPage').then(module => ({ default: module.LoginPage })));
 const MemberWorkbench = lazy(() => import('../pages/workbench/MemberWorkbench').then(module => ({ default: module.MemberWorkbench })));
@@ -53,6 +54,7 @@ function CreationEntry() {
 const router = createBrowserRouter([
   { path: '/login', element: <Suspense fallback={<p role="status">正在打开工作台入口…</p>}><LoginPage /></Suspense> },
   { path: INVITATION_ACCEPT_PATH, element: <AcceptInvitationPage /> },
+  { path: PASSWORD_RESET_PATH, element: <PasswordResetPage /> },
   { path: MODEL_SETTINGS_PATH, element: <ModelSettingsPage /> },
   { path: ACCOUNT_SETTINGS_PATH, element: <AccountSecurityPage /> },
   { path: TEAM_SETTINGS_PATH, element: <TeamSettingsPage /> },

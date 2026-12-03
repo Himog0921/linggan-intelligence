@@ -17,7 +17,7 @@ function errorText(error: unknown) {
   if (!(error instanceof ApiError)) return '暂时无法设置密码，请重试。';
   if (error.failure.kind === 'network') return '提交结果未确认。请保持此页面打开并使用同一邀请链接重试。';
   if (error.failure.kind === 'invalid_response') return '服务器返回了无法验证的响应，请稍后重试。';
-  if (error.failure.status === 409) return '邀请链接已失效、被撤销或已使用。请联系管理员重新邀请。';
+  if (error.failure.status === 409 || error.failure.status === 410) return '邀请链接已失效、被撤销或已使用。请联系管理员重新邀请。';
   if (error.failure.status === 422) return '邀请链接或密码不符合要求，请检查后重试。';
   return '服务器暂时无法完成设密，请稍后重试。';
 }

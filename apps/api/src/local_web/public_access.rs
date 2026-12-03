@@ -105,8 +105,25 @@ fn is_local_host(host: &str) -> bool {
     matches!(name, "localhost" | "127.0.0.1") && port.parse::<u16>().is_ok_and(|port| port > 0)
 }
 
+/// A copied credential link can be opened from a team chat or another website. Only the
+/// anonymous HTML document is allowed here; credential submission remains a same-origin POST.
+fn linked_credential_page(method: &Method, path: &str, headers: &HeaderMap) -> bool {
+    method == Method::GET
+        && matches!(path, "/invite/accept" | "/password-reset")
+        && !headers.contains_key(header::ORIGIN)
+        && headers
+            .get("sec-fetch-site")
+            .is_some_and(|site| site == "same-site" || site == "cross-site")
+        && headers
+            .get("sec-fetch-mode")
+            .is_some_and(|mode| mode == "navigate")
+        && headers
+            .get("sec-fetch-dest")
+            .is_some_and(|dest| dest == "document")
+}
+
 fn anonymous_path(method: &Method, path: &str) -> bool {
-    (method == Method::GET && matches!(path, "/" | "/login" | "/invite/accept"))
+    (method == Method::GET && matches!(path, "/" | "/login" | "/invite/accept" | "/password-reset"))
         || (method == Method::GET && path.starts_with("/ui-assets/"))
         || (method == Method::POST
             && matches!(
@@ -114,6 +131,7 @@ fn anonymous_path(method: &Method, path: &str) -> bool {
                 "/api/local/auth/login"
                     | "/api/local/auth/logout"
                     | "/api/local/auth/invitations/accept"
+                    | "/api/local/auth/password-reset/accept"
             ))
 }
 
@@ -165,10 +183,12 @@ pub(super) async fn guard(
             {
                 return StatusCode::FORBIDDEN.into_response();
             }
-            if !access.allows_public_request(request.method(), request.headers()) {
+            let path = request.uri().path();
+            if !access.allows_public_request(request.method(), request.headers())
+                && !linked_credential_page(request.method(), path, request.headers())
+            {
                 return StatusCode::FORBIDDEN.into_response();
             }
-            let path = request.uri().path();
             if path == "/health"
                 || path == "/api/local/discovery-packages"
                 || matches!(
@@ -257,9 +277,99 @@ mod tests {
         assert!(anonymous_path(&Method::GET, "/login"));
         assert!(anonymous_path(&Method::POST, "/api/local/auth/login"));
         assert!(anonymous_path(&Method::POST, "/api/local/auth/logout"));
+        assert!(anonymous_path(&Method::GET, "/password-reset"));
+        assert!(anonymous_path(
+            &Method::POST,
+            "/api/local/auth/password-reset/accept"
+        ));
+        assert!(!anonymous_path(
+            &Method::POST,
+            "/api/local/auth/members/00000000-0000-0000-0000-000000000000/password-reset"
+        ));
+        assert!(!anonymous_path(&Method::GET, "/api/local/auth/groups"));
         assert!(!anonymous_path(&Method::GET, "/corpus/evidence"));
         assert!(!anonymous_path(&Method::GET, "/api/local/work-resources"));
         assert!(!anonymous_path(&Method::GET, "/api/local/media/id/hash"));
+    }
+
+    #[tokio::test]
+    async fn public_credential_links_accept_only_top_level_navigation_from_other_sites() {
+        let app = super::super::router_with_public_access(
+            LocalWebState {
+                database: super::super::LocalDatabaseState::NotConfigured,
+                active_media_sessions: Arc::new(tokio::sync::Mutex::new(Default::default())),
+                account_digest_key: None,
+            },
+            PublicAccess::parse("https://intelligence.example.com").unwrap(),
+        );
+        let navigate = |method: &'static str, path: &str, site, mode, dest| {
+            Request::builder()
+                .method(method)
+                .uri(path)
+                .header(header::HOST, "intelligence.example.com")
+                .header("x-forwarded-proto", "https")
+                .header("sec-fetch-site", site)
+                .header("sec-fetch-mode", mode)
+                .header("sec-fetch-dest", dest)
+        };
+        for path in ["/invite/accept", "/password-reset"] {
+            for site in ["same-site", "cross-site"] {
+                let request = navigate("GET", path, site, "navigate", "document")
+                    .body(Body::empty())
+                    .unwrap();
+                let response = app.clone().oneshot(request).await.unwrap();
+                // This router test can run with or without a built web entry.
+                assert!(
+                    matches!(
+                        response.status(),
+                        StatusCode::OK | StatusCode::SERVICE_UNAVAILABLE
+                    ),
+                    "{path}: {}",
+                    response.status()
+                );
+            }
+        }
+        let foreign_origin = navigate(
+            "GET",
+            "/password-reset",
+            "cross-site",
+            "navigate",
+            "document",
+        )
+        .header(header::ORIGIN, "https://other.example.com");
+        for request in [
+            navigate("GET", "/password-reset", "cross-site", "navigate", "iframe"),
+            navigate("GET", "/invite/accept", "cross-site", "cors", "empty"),
+            navigate(
+                "GET",
+                "/settings/team",
+                "cross-site",
+                "navigate",
+                "document",
+            ),
+            navigate(
+                "POST",
+                "/api/local/auth/password-reset/accept",
+                "cross-site",
+                "navigate",
+                "document",
+            ),
+            navigate(
+                "POST",
+                "/api/local/auth/invitations/accept",
+                "cross-site",
+                "navigate",
+                "document",
+            ),
+            foreign_origin,
+        ] {
+            let response = app
+                .clone()
+                .oneshot(request.body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        }
     }
 
     #[tokio::test]
