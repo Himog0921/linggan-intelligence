@@ -112,7 +112,7 @@ export function ResearchRecords({ domain, runs, runRef, nav, close, expand }: {
   const [busy, setBusy] = useState(false);
   const [retrying, setRetrying] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
-  const consolidationCommand = useRef<{ revision: number; id: string } | null>(null);
+  const consolidationCommand = useRef<{ domain: string; sourceBatch?: string; revision: number; id: string } | null>(null);
   const [lastRunRef, setLastRunRef] = useState(runRef);
   if (runRef !== lastRunRef) { setLastRunRef(runRef); if (runRef && !opened.has(runRef)) setOpened(old => new Set(old).add(runRef)); }
   const all = runs.data?.runs ?? [];
@@ -121,6 +121,8 @@ export function ResearchRecords({ domain, runs, runRef, nav, close, expand }: {
     && (!needle || run.batchRef.toLocaleLowerCase().includes(needle)))
     .sort((a, b) => (sort === 'oldest' ? 1 : -1) * (new Date(a.createdAt).valueOf() - new Date(b.createdAt).valueOf()));
   const activity = recordsActivity(all);
+  const pilotBatch = runs.data?.consolidationPilotBatchRef;
+  const pilotRecord = pilotBatch ? runs.data?.consolidations.find(item => item.researchBatchRef === pilotBatch) : undefined;
   function toggle(batch: string) {
     setOpened(old => { const next = new Set(old); if (next.has(batch)) next.delete(batch); else next.add(batch); return next; });
     expand(opened.has(batch) ? null : batch);
@@ -133,13 +135,19 @@ export function ResearchRecords({ domain, runs, runRef, nav, close, expand }: {
     } catch { setNotice('运行回执读取失败，请重试。'); }
     finally { setRetrying(null); }
   }
-  async function consolidate() {
+  async function consolidate(sourceBatch?: string) {
     if (!runs.data) return;
     setBusy(true);
-    consolidationCommand.current ??= { revision: runs.data.consolidationTaskRevision, id: crypto.randomUUID() };
+    setNotice('');
+    if (consolidationCommand.current?.domain !== domain || consolidationCommand.current.sourceBatch !== sourceBatch) {
+      consolidationCommand.current = { domain, sourceBatch, revision: runs.data.consolidationTaskRevision, id: crypto.randomUUID() };
+    }
+    const command = consolidationCommand.current;
     try {
-      await startConsolidation(domain, consolidationCommand.current.revision, consolidationCommand.current.id);
-      setNotice('已提交候选整理，等待执行。'); consolidationCommand.current = null; void runs.refetch();
+      await startConsolidation(domain, command.revision, command.id, command.sourceBatch);
+      setNotice(sourceBatch ? '已提交单批试跑，等待执行。' : '已提交候选整理，等待执行。');
+      consolidationCommand.current = null;
+      void runs.refetch();
     } catch (error) {
       setNotice(commandError(error));
       if (!uncertain(error)) consolidationCommand.current = null;
@@ -190,11 +198,20 @@ export function ResearchRecords({ domain, runs, runRef, nav, close, expand }: {
         <div className={c('records-extra')}>
           <CommentAutomation key={domain} domain={domain} nav={nav} showingSettings={settings} closeSettings={() => setSettings(false)} />
           {runs.data ? <section aria-label="候选整理记录"><h3>候选整理</h3>
-            {runs.data.consolidations.length ? <ul>{runs.data.consolidations.map(item => <li key={item.batchRef}>
-              {studyTime(item.createdAt)} · {item.researchBatchRef ? '自动整理' : '手动整理'} · {consolidationState(item.state)}
-              {item.redirects !== null ? ` · 合并 ${item.redirects} 项` : ''}{item.failureCode ? ` · ${why(item.failureCode)}` : ''}
-            </li>)}</ul> : <p>暂无候选整理记录。</p>}
-            <div className={c('records-detail-actions')}><ActionButton className={c('small')} disabled={busy} onClick={() => void consolidate()}>整理候选</ActionButton></div>
+            {runs.data.consolidations.length ? <ul>{runs.data.consolidations.map(item => {
+              const reason = item.failureCode ?? item.waitReason;
+              const kind = item.researchBatchRef ? item.kind === 'interactive' ? `单批试跑 ${shortRef(item.researchBatchRef)}` : '自动整理' : '手动整理';
+              return <li key={item.batchRef}>
+                {studyTime(item.createdAt)} · {kind} · {consolidationState(item.state)}
+                {item.redirects !== null ? ` · 合并 ${item.redirects} 项` : ''}{reason ? ` · ${why(reason)}` : ''}
+              </li>;
+            })}</ul> : <p>暂无候选整理记录。</p>}
+            <div className={c('records-detail-actions')}>
+              {runs.data.consolidationPilotOnly ? pilotBatch ? <>
+                <p>试跑批次 {shortRef(pilotBatch)}。历史批次自动入队已暂停。</p>
+                <ActionButton className={c('small')} disabled={busy || Boolean(pilotRecord)} onClick={() => void consolidate(pilotBatch)}>试跑此批</ActionButton>
+              </> : <p>当前领域没有获准试跑的批次。</p> : <ActionButton className={c('small')} disabled={busy} onClick={() => void consolidate()}>整理候选</ActionButton>}
+            </div>
           </section> : null}
           {notice ? <p role="status">{notice}</p> : null}
         </div>

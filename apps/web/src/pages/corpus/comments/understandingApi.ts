@@ -19,10 +19,17 @@ export const detailReasons: Record<string, string> = {
   comment_l1_unavailable: 'L1 尚不可用', comment_catalog_too_large: '领域需求目录超过全量处理上限',
   comment_embedding_unavailable: '本机向量暂不可用', comment_recall_input_changed: '评论在召回后发生变化，稍后重试',
   comment_consolidation_no_pairs: '没有可比较的需求配对', unit_output_invalid: '单元输出无效',
+  comment_consolidation_pilot_scope: '请提交运行配置指定的试跑批次',
+  comment_consolidation_pilot_origin_ineligible: '该批次尚未结束、没有新增候选或不属于当前领域',
+  comment_consolidation_pilot_already_linked: '该批次已有整理记录，请刷新查看',
+  comment_consolidation_pilot_requires_vectors: '试跑需要先启用需求定义向量',
+  comment_vectors_pending: '等待当前需求补齐向量',
+  task_comment_problem_consolidation_off: '候选整理任务已暂停',
+  daily_budget_unconfigured: '当前任务未配置额度',
   unit_truncated: '单元输出被截断', target_missing: '缺少这条评论的结果', target_invalid: '评论结果无效',
   global_off: '全局 AI 已暂停', executor_off: 'AI 执行器已暂停',
   task_comment_understanding_off: '评论理解任务已暂停', model_connection_billing_paused: '连接因计费问题暂停',
-  daily_budget_unconfigured: '评论理解未配置额度', daily_budget_exhausted: '已用完当日额度',
+  daily_budget_exhausted: '已用完当日额度',
   egress_not_approved: '作品材料未授权外发', comment_egress_not_approved: '评论材料未授权外发',
   waiting_l1: '等待作品底稿', previous_dispatch: '此前已派发', already_queued: '已有研究任务',
   dispatch_unresolved: '此前发送状态待对账', already_researched: '已有有效研究结果',
@@ -94,8 +101,11 @@ export async function readRuns(domain: string, signal?: AbortSignal) {
         outcomes: results && results.every(value => value != null) ? { signals: results[0]!, needsContext: results[1]!, noSignal: results[2]! } : null };
     }),
     consolidationTaskRevision: num(row, 'consolidationTaskRevision'),
+    consolidationPilotOnly: optBool(row, 'consolidationPilotOnly') ?? false,
+    consolidationPilotBatchRef: optStr(row, 'consolidationPilotBatchRef'),
     consolidations: list(row, 'consolidations', item => ({ batchRef: str(item, 'batchRef'), createdAt: str(item, 'createdAt'),
       state: str(item, 'state'), failureCode: optStr(item, 'failureCode'), researchBatchRef: optStr(item, 'researchBatchRef'),
+      kind: optStr(item, 'kind'), waitReason: optStr(item, 'waitReason'),
       redirects: optObj(item, 'output') ? optNum(obj(item, 'output'), 'redirects') : null })),
   }));
 }
@@ -125,7 +135,8 @@ export async function cancelRun(domainRef: string, batchRef: string, commandRef:
     if (str(row, 'batchRef') !== batchRef || !bool(row, 'cancelRequested')) throw new Error('取消回执未确认');
   });
 }
-export const startConsolidation = (domainRef: string, expectedTaskRevision: number, commandRef: string) => post('/consolidation', { domainRef, expectedTaskRevision, commandRef });
+export const startConsolidation = (domainRef: string, expectedTaskRevision: number, commandRef: string, researchBatchRef?: string) =>
+  post('/consolidation', { domainRef, expectedTaskRevision, commandRef, researchBatchRef });
 export const revokeRedirect = (domainRef: string, redirectRef: string, commandRef: string) => post('/redirects/revoke', { domainRef, redirectRef, commandRef });
 
 function problemSummary(row: Record<string, unknown>) {

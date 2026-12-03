@@ -13,6 +13,38 @@ use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
 const TASK: TaskKey = TaskKey::CommentProblemConsolidation;
+const PILOT_BATCH_ENV: &str = "LINGGAN_COMMENT_CONSOLIDATION_PILOT_BATCH";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ConsolidationMode {
+    Normal,
+    Pilot(Uuid),
+    Invalid,
+}
+
+impl ConsolidationMode {
+    pub(crate) fn configured() -> Self {
+        Self::from_batch(std::env::var_os(PILOT_BATCH_ENV).as_deref())
+    }
+
+    fn from_batch(value: Option<&std::ffi::OsStr>) -> Self {
+        match value {
+            None => Self::Normal,
+            Some(value) => value
+                .to_str()
+                .and_then(|value| Uuid::parse_str(value).ok())
+                .map_or(Self::Invalid, Self::Pilot),
+        }
+    }
+
+    pub(crate) fn allows(self, pilot_batch: Option<Uuid>) -> bool {
+        match self {
+            Self::Normal => pilot_batch.is_none(),
+            Self::Pilot(batch) => pilot_batch == Some(batch),
+            Self::Invalid => false,
+        }
+    }
+}
 
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -20,16 +52,34 @@ pub struct StartConsolidation {
     pub command_ref: Uuid,
     pub domain_ref: Uuid,
     pub expected_task_revision: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub research_batch_ref: Option<Uuid>,
 }
 
 pub async fn start_consolidation(
     db: &Database,
     request: &StartConsolidation,
 ) -> Result<Value, FoundationError> {
+    start_in_mode(db, request, ConsolidationMode::configured()).await
+}
+
+pub(super) async fn start_in_mode(
+    db: &Database,
+    request: &StartConsolidation,
+    mode: ConsolidationMode,
+) -> Result<Value, FoundationError> {
     let mut command =
         Command::begin(db, request.command_ref, "comment_consolidation", request).await?;
     if let Some(receipt) = command.replay()? {
         return Ok(receipt);
+    }
+    if !mode.allows(request.research_batch_ref) {
+        return Err(FoundationError::AdmissionDenied(vec![
+            "comment_consolidation_pilot_scope".into(),
+        ]));
+    }
+    if let Some(origin) = request.research_batch_ref {
+        lock_pilot_origin(&mut command.tx, request.domain_ref, origin).await?;
     }
     let config =
         task_config::lock_setting(&mut command.tx, TASK, request.expected_task_revision).await?;
@@ -38,13 +88,77 @@ pub async fn start_consolidation(
         request.command_ref,
         config,
         request.domain_ref,
-        None,
+        request.research_batch_ref,
+        BatchKind::Interactive,
     )
     .await?;
     command.finish(json!({"batchRef":batch})).await
 }
 
+async fn lock_pilot_origin(
+    tx: &mut Transaction<'_, Postgres>,
+    domain: Uuid,
+    origin: Uuid,
+) -> Result<(), FoundationError> {
+    let source: Option<Uuid> = sqlx::query_scalar(
+        "SELECT batch.batch_ref FROM linggan_ai_batch batch
+         JOIN linggan_ai_batch_control control USING(batch_ref)
+         WHERE batch.batch_ref=$1 AND batch.task_key='comment_understanding'
+           AND control.state<>'open'
+           AND EXISTS(SELECT 1 FROM linggan_ai_batch_item item
+             JOIN linggan_comment_research_unit unit USING(item_ref)
+             JOIN linggan_ai_batch_item_control state USING(item_ref)
+             WHERE item.batch_ref=batch.batch_ref AND unit.domain_ref=$2
+               AND state.output->'newCandidates'>'0'::jsonb)
+           AND NOT EXISTS(SELECT 1 FROM linggan_ai_batch_item item
+             JOIN linggan_ai_batch_item_control state USING(item_ref)
+             WHERE item.batch_ref=batch.batch_ref AND state.state IN ('pending','running'))
+         FOR UPDATE OF control",
+    )
+    .bind(origin)
+    .bind(domain)
+    .fetch_optional(&mut **tx)
+    .await?;
+    if source.is_none() {
+        return Err(FoundationError::AdmissionDenied(vec![
+            "comment_consolidation_pilot_origin_ineligible".into(),
+        ]));
+    }
+    let already_linked: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM linggan_comment_problem_consolidation_batch
+         WHERE research_batch_ref=$1)",
+    )
+    .bind(origin)
+    .fetch_one(&mut **tx)
+    .await?;
+    if already_linked {
+        return Err(FoundationError::AdmissionDenied(vec![
+            "comment_consolidation_pilot_already_linked".into(),
+        ]));
+    }
+    match super::vector::check_in(tx).await {
+        Ok(_) => Ok(()),
+        Err(super::vector::VectorError::Denied(_)) => Err(FoundationError::AdmissionDenied(vec![
+            "comment_consolidation_pilot_requires_vectors".into(),
+        ])),
+        Err(super::vector::VectorError::Foundation(error)) => Err(error),
+        Err(super::vector::VectorError::Runtime(_)) => {
+            unreachable!("gate only reads configuration")
+        }
+    }
+}
+
 pub(crate) async fn tick(db: &Database) -> Result<(), FoundationError> {
+    tick_in_mode(db, ConsolidationMode::configured()).await
+}
+
+pub(super) async fn tick_in_mode(
+    db: &Database,
+    mode: ConsolidationMode,
+) -> Result<(), FoundationError> {
+    if mode != ConsolidationMode::Normal {
+        return Ok(());
+    }
     let pending: Option<(Uuid, Uuid)> = sqlx::query_as(
         "SELECT batch.batch_ref, unit.domain_ref
          FROM linggan_ai_batch batch
@@ -94,7 +208,16 @@ pub(crate) async fn tick(db: &Database) -> Result<(), FoundationError> {
     .bind(TASK.as_str())
     .fetch_one(&mut *command.tx)
     .await?;
-    match enqueue_in(&mut command.tx, command_ref, config, domain, Some(origin)).await {
+    match enqueue_in(
+        &mut command.tx,
+        command_ref,
+        config,
+        domain,
+        Some(origin),
+        BatchKind::Automatic,
+    )
+    .await
+    {
         Ok(batch) => {
             command.finish(json!({"batchRef":batch})).await?;
             Ok(())
@@ -111,15 +234,19 @@ async fn enqueue_in(
     config: Uuid,
     domain: Uuid,
     origin: Option<Uuid>,
+    kind: BatchKind,
 ) -> Result<Uuid, FoundationError> {
-    let kind = if origin.is_some() {
-        BatchKind::Automatic
+    let pilot_batch_ref = if kind == BatchKind::Interactive {
+        origin
     } else {
-        BatchKind::Interactive
+        None
     };
     let inputs = [BatchInput {
         item_key: domain.to_string(),
-        input: InputRef::CommentProblemConsolidation { domain_ref: domain },
+        input: InputRef::CommentProblemConsolidation {
+            domain_ref: domain,
+            pilot_batch_ref,
+        },
     }];
     let hash = batch_store::input_hash(TASK, &inputs, false)?;
     let batch = batch_store::insert_batch(tx, command, TASK, config, kind, &inputs, &hash).await?;
@@ -136,4 +263,29 @@ async fn enqueue_in(
         return Err(FoundationError::NotFound);
     }
     Ok(batch)
+}
+
+#[test]
+fn consolidation_mode_denies_unselected_work() {
+    use std::ffi::OsStr;
+
+    let selected = Uuid::new_v4();
+    let other = Uuid::new_v4();
+    let selected_text = selected.to_string();
+
+    let normal = ConsolidationMode::from_batch(None);
+    assert!(normal.allows(None));
+    assert!(!normal.allows(Some(selected)));
+
+    let pilot = ConsolidationMode::from_batch(Some(OsStr::new(&selected_text)));
+    assert!(pilot.allows(Some(selected)));
+    assert!(!pilot.allows(Some(other)));
+    assert!(!pilot.allows(None));
+
+    for invalid_value in ["", "d7275696"] {
+        let invalid = ConsolidationMode::from_batch(Some(OsStr::new(invalid_value)));
+        assert_eq!(invalid, ConsolidationMode::Invalid);
+        assert!(!invalid.allows(None));
+        assert!(!invalid.allows(Some(selected)));
+    }
 }

@@ -1,7 +1,8 @@
 //! The dedicated AI process. Its session heartbeat runs while claims and child calls await.
 use super::{ExecutorError, ExecutorSession, ocr_recognition, probe, queue, schema, writing};
 use crate::{
-    ai_foundation::TaskKey, model_secrets::ModelSecretStore, model_worker_drain::ModelWorkerDrain,
+    ai_foundation::{TaskKey, comment_understanding::consolidation_queue::ConsolidationMode},
+    model_secrets::ModelSecretStore, model_worker_drain::ModelWorkerDrain,
     pi_adapter::PiAdapter,
 };
 use linggan_contracts::ai_limits::AI_LIMITS;
@@ -15,6 +16,8 @@ use tokio::{
 };
 use uuid::Uuid;
 mod comment_problem_consolidation;
+#[cfg(test)]
+pub(crate) use comment_problem_consolidation::execute as execute_comment_problem_consolidation;
 mod comment_understanding;
 mod content_understanding;
 mod content_understanding_deep;
@@ -128,6 +131,18 @@ async fn work_loop(
     let mut recovery = Instant::now();
     let mut automation_scan = Instant::now();
     let scoped = selected_collection_run::configured();
+    let (consolidation_mode, pilot_batch) = match ConsolidationMode::configured() {
+        ConsolidationMode::Normal => ("normal", None),
+        ConsolidationMode::Pilot(batch) => ("pilot", Some(batch)),
+        ConsolidationMode::Invalid => ("invalid", None),
+    };
+    eprintln!(
+        "{}",
+        serde_json::json!({
+            "event":"comment_consolidation_mode", "instanceRef":fence.instance_ref(),
+            "processId":std::process::id(), "mode":consolidation_mode, "researchBatchRef":pilot_batch,
+        })
+    );
     let lens_enabled = !scoped && crate::ops_content_lens::enabled_from_env();
     loop {
         if drain.is_requested() && tasks.is_empty() {
@@ -337,7 +352,8 @@ async fn fill_slots(
                 TaskKey::DirectionListDraft | TaskKey::DirectionProposal => operating_direction::execute(&db, &item, secrets.as_ref(), &adapter).await,
                 TaskKey::OpsTitleLabel => ops_title_label::execute(&db, &item, secrets.as_ref(), &adapter).await,
                 TaskKey::CommentProblemConsolidation => {
-                    comment_problem_consolidation::execute(&db, &item, secrets.as_ref(), &adapter).await
+                    let mode = ConsolidationMode::configured();
+                    comment_problem_consolidation::execute(&db, &item, secrets.as_ref(), &adapter, mode).await
                 }
                 TaskKey::CommentUnderstanding => {
                     comment_understanding::execute(&db, &item, secrets.as_ref(), &adapter).await

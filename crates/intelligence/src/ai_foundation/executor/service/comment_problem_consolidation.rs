@@ -21,7 +21,7 @@ use crate::{
         comment_understanding::{
             CONSOLIDATION_CONTRACT, CONSOLIDATION_LISTED_PAIRS_REQUIREMENT,
             CONSOLIDATION_RESPONSE_REQUIREMENTS, Verdict, accept_consolidation, catalog,
-            consolidation_schema, redirect,
+            consolidation_queue::ConsolidationMode, consolidation_schema, redirect,
             vector::{self, PAIR_FLOOR, PAIR_TOP_K, VectorError},
         },
         store::FoundationError,
@@ -83,10 +83,18 @@ async fn pairing_for(
     db: &Database,
     item: &ClaimedItem,
     adapter: &PiAdapter,
+    mode: ConsolidationMode,
 ) -> Result<Choice, ExecutorError> {
-    let InputRef::CommentProblemConsolidation { domain_ref: domain } = item.input else {
+    let InputRef::CommentProblemConsolidation {
+        domain_ref: domain,
+        pilot_batch_ref,
+    } = item.input
+    else {
         return Err(ExecutorError::Invalid);
     };
+    if !mode.allows(pilot_batch_ref) {
+        return Ok(Choice::Defer("comment_consolidation_pilot_scope"));
+    }
     let revision = adapter.wemm_revision().to_owned();
     let mut tx = db.pool().begin().await.map_err(FoundationError::from)?;
     // An item its own admission would refuse ranks nothing; preparation reports the denial.
@@ -104,11 +112,17 @@ async fn pairing_for(
     .await
     {
         Ok(()) => {}
+        Err(FoundationError::AdmissionDenied(reasons)) if pilot_batch_ref.is_some() => {
+            return Err(FoundationError::AdmissionDenied(reasons).into());
+        }
         Err(FoundationError::AdmissionDenied(_)) => return Ok(Choice::Pair(Pairing::Full)),
         Err(error) => return Err(error.into()),
     }
     match vector::check_in(&mut tx).await {
         Ok(_) => {}
+        Err(VectorError::Denied(_)) if pilot_batch_ref.is_some() => {
+            return Ok(Choice::Defer("comment_consolidation_pilot_requires_vectors"));
+        }
         Err(VectorError::Denied(_)) => return Ok(Choice::Pair(Pairing::Full)),
         Err(VectorError::Foundation(error)) => return Err(error.into()),
         Err(VectorError::Runtime(_)) => unreachable!("the gate check calls no runtime"),
@@ -363,13 +377,15 @@ async fn locked_states_in(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     item: &ClaimedItem,
     domain: Uuid,
+    pilot_batch_ref: Option<Uuid>,
 ) -> Result<BTreeMap<Uuid, String>, ExecutorError> {
     let linked: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM linggan_comment_problem_consolidation_batch
-         WHERE batch_ref=$1 AND domain_ref=$2)",
+         WHERE batch_ref=$1 AND domain_ref=$2 AND ($3::uuid IS NULL OR research_batch_ref=$3))",
     )
     .bind(item.batch_ref)
     .bind(domain)
+    .bind(pilot_batch_ref)
     .fetch_one(&mut **tx)
     .await?;
     if !linked {
@@ -407,14 +423,18 @@ async fn prepare(
     secrets: &dyn ModelSecretStore,
     pairing: &Pairing,
 ) -> Result<Preparation, ExecutorError> {
-    let InputRef::CommentProblemConsolidation { domain_ref: domain } = item.input else {
+    let InputRef::CommentProblemConsolidation {
+        domain_ref: domain,
+        pilot_batch_ref,
+    } = item.input
+    else {
         return Err(ExecutorError::Invalid);
     };
     let mut tx = item.owner.begin(db, true).await?;
     if item.lock_in(&mut tx).await? {
         return Ok(Preparation::Skip("batch_cancelled"));
     }
-    let states = locked_states_in(&mut tx, item, domain).await?;
+    let states = locked_states_in(&mut tx, item, domain, pilot_batch_ref).await?;
     let candidate_count = states
         .values()
         .filter(|state| *state == "candidate")
@@ -429,6 +449,12 @@ async fn prepare(
         .collect();
     let (shown, pairs, receipt) = match pairing {
         Pairing::Full => {
+            if pilot_batch_ref.is_some() {
+                return Err(FoundationError::AdmissionDenied(vec![
+                    "comment_consolidation_pilot_requires_vectors".into(),
+                ])
+                .into());
+            }
             if candidate_count > CONSOLIDATE_FULL_MAX || states.len() > catalog::CATALOG_FULL_MAX {
                 return Ok(Preparation::Skip("comment_catalog_too_large"));
             }
@@ -487,15 +513,20 @@ async fn prepare(
     })))
 }
 
-pub(super) async fn execute(
+pub(crate) async fn execute(
     db: &Database,
     item: &ClaimedItem,
     secrets: &dyn ModelSecretStore,
     adapter: &PiAdapter,
+    mode: ConsolidationMode,
 ) -> Result<(), ExecutorError> {
-    let pairing = match pairing_for(db, item, adapter).await {
+    let pairing = match pairing_for(db, item, adapter, mode).await {
         Ok(Choice::Pair(pairing)) => pairing,
         Ok(Choice::Defer(reason)) => return item.defer(db, reason).await,
+        Err(ExecutorError::Configuration(FoundationError::AdmissionDenied(reasons))) => {
+            let reason = reasons.first().map_or("admission_denied", String::as_str);
+            return item.defer(db, reason).await;
+        }
         Err(error) => return super::super::preparation::handle(db, item, error).await,
     };
     let prepared = match prepare(db, item, secrets, &pairing).await {
