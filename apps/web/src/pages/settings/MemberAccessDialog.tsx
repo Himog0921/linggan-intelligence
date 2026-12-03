@@ -5,25 +5,6 @@ import * as api from './teamSettingsApi';
 import { ROLE_OPTIONS } from './teamSettingsApi';
 import styles from './TeamSettingsPage.module.css';
 
-export function accessError(error: unknown) {
-  if (!(error instanceof ApiError)) return '暂时无法保存，请重试。';
-  if (error.failure.kind !== 'http' || error.failure.status >= 500) return '保存结果未确认。请重试同一次保存。';
-  const code = error.failure.code;
-  if (error.failure.status === 403) return '当前会话没有团队管理权限。';
-  if (code === 'ops_member_version_changed') return '该成员信息刚被修改过。请关闭后刷新名册再调整。';
-  if (code === 'ops_member_role_self') return '不能调整自己的角色，请让另一位管理员操作。';
-  if (code === 'ops_member_disabled') return '该成员已停用，不能再调整权限或分组。';
-  if (code === 'ops_group_unavailable') return '所选分组已不可用，请刷新后重新选择。';
-  if (error.failure.status === 422) return '请填写调整原因并检查所选角色。';
-  return '服务器暂时无法完成此操作，请稍后重试。';
-}
-
-export function isUnconfirmedAccess(error: unknown) {
-  return error instanceof ApiError && (error.failure.kind === 'network'
-    || error.failure.kind === 'invalid_response'
-    || (error.failure.kind === 'http' && error.failure.status >= 500));
-}
-
 export interface PendingAccess {
   request: api.ChangeMemberAccessRequest;
   busy: boolean;
@@ -35,7 +16,7 @@ export function MemberAccessDialogBody({ member, groups, groupsAvailable, isSelf
   groupsAvailable: boolean;
   isSelf: boolean;
   pending?: PendingAccess;
-  onSave: (request: api.ChangeMemberAccessRequest) => Promise<void>;
+  onSave: (request: api.ChangeMemberAccessRequest) => Promise<string | undefined>;
 }) {
   const [role, setRole] = useState(pending?.request.role ?? member.role);
   const [groupRef, setGroupRef] = useState((pending?.request.group ? pending.request.group.groupRef : member.groupRef) ?? '');
@@ -50,17 +31,14 @@ export function MemberAccessDialogBody({ member, groups, groupsAvailable, isSelf
     if (!pending && !roleChanged && !groupChanged) { setNotice('角色和分组都没有变化。'); return; }
     if (!pending && !reason.trim()) { setNotice('请填写调整原因，便于日后追溯。'); return; }
     setNotice('');
-    try {
-      await onSave(pending?.request ?? {
-        requestId: crypto.randomUUID(),
-        expectedVersion: member.version,
-        role: roleChanged ? role : undefined,
-        group: groupChanged ? { groupRef: groupRef || null } : undefined,
-        reason: reason.trim(),
-      });
-    } catch (error) {
-      if (!isUnconfirmedAccess(error)) setNotice(accessError(error));
-    }
+    const rejection = await onSave(pending?.request ?? {
+      requestId: crypto.randomUUID(),
+      expectedVersion: member.version,
+      role: roleChanged ? role : undefined,
+      group: groupChanged ? { groupRef: groupRef || null } : undefined,
+      reason: reason.trim(),
+    });
+    if (rejection) setNotice(rejection);
   }
   return <form className={styles.form} onSubmit={submit}>
     <fieldset className={styles.choices} disabled={locked || isSelf}>
