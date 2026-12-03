@@ -19,10 +19,9 @@ use crate::{
         admission,
         batch_store::InputRef,
         comment_understanding::{
-            CONSOLIDATION_CONTRACT, CONSOLIDATION_LISTED_PAIRS_REQUIREMENT,
-            CONSOLIDATION_RESPONSE_REQUIREMENTS, ConsolidationAssessment, ConsolidationPurpose,
-            JUDGMENT_INSTRUCTION, PairOutcome, Verdict, assess_consolidation, catalog,
-            consolidation_queue::ConsolidationMode, consolidation_schema_for, redirect,
+            CONSOLIDATION_CONTRACT, JUDGMENT_INSTRUCTION, assess_consolidation, catalog,
+            consolidation_queue::ConsolidationMode,
+            consolidation_schema, redirect,
             vector::{self, PAIR_FLOOR, PAIR_TOP_K, VectorError},
         },
         store::FoundationError,
@@ -49,6 +48,7 @@ type Neighbours = Vec<(Uuid, Vec<Uuid>)>;
 #[derive(Debug, Clone)]
 enum Pairing {
     Full,
+    Fixed(Vec<[Uuid; 2]>),
     /// Neighbours were ranked before the redirect lock was taken; preparation only filters
     /// them against the locked state and applies the call's bounds.
     Vector {
@@ -68,9 +68,8 @@ enum Choice {
 
 struct Prepared {
     call: research_call::Call,
-    domain: Uuid,
     pairing: Value,
-    purpose: ConsolidationPurpose,
+    definitions: Vec<catalog::CatalogProblem>,
 }
 
 enum Preparation {
@@ -91,12 +90,19 @@ async fn pairing_for(
         domain_ref: domain,
         pilot_batch_ref,
         judgment_only,
+        ref evaluation_pairs,
     } = item.input
     else {
         return Err(ExecutorError::Invalid);
     };
-    if !mode.allows(pilot_batch_ref) || judgment_only != pilot_batch_ref.is_some() {
+    if !mode.allows(pilot_batch_ref)
+        || judgment_only != pilot_batch_ref.is_some()
+        || (!evaluation_pairs.is_empty() && !judgment_only)
+    {
         return Ok(Choice::Defer("comment_consolidation_pilot_scope"));
+    }
+    if !evaluation_pairs.is_empty() {
+        return Ok(Choice::Pair(Pairing::Fixed(evaluation_pairs.clone())));
     }
     let revision = adapter.wemm_revision().to_owned();
     let mut tx = db.pool().begin().await.map_err(FoundationError::from)?;
@@ -323,39 +329,28 @@ fn full_pairs(
 
 fn payload(
     shown: &[catalog::CatalogProblem],
-    states: &BTreeMap<Uuid, String>,
     pairs: &BTreeMap<String, [Uuid; 2]>,
-    listed: bool,
-    purpose: ConsolidationPurpose,
 ) -> Value {
     let entries = catalog::entries(shown);
     let catalog: Vec<_> = entries
         .iter()
-        .zip(shown)
-        .map(|(entry, problem)| json!({
-            "ref":entry.alias, "state":states[&problem.problem_ref], "label":entry.label,
-            "actor":entry.actor, "goal":entry.goal, "barrier":entry.barrier, "context":entry.context,
-        }))
+        .map(|entry| {
+            json!({
+                "ref":entry.alias, "label":entry.label,
+                "actor":entry.actor, "goal":entry.goal, "barrier":entry.barrier,
+            })
+        })
         .collect();
-    if !listed {
-        return json!({"contract":CONSOLIDATION_CONTRACT,"catalog":catalog,
-            "responseRequirements":CONSOLIDATION_RESPONSE_REQUIREMENTS});
-    }
     let alias: BTreeMap<Uuid, &str> = shown
         .iter()
         .zip(&entries)
         .map(|(problem, entry)| (problem.problem_ref, entry.alias.as_str()))
         .collect();
-    let listed: Vec<Value> = pairs
+    let listed: Vec<_> = pairs
         .iter()
         .map(|(key, [left, right])| json!({"pairKey":key,"left":alias[left],"right":alias[right]}))
         .collect();
-    if purpose == ConsolidationPurpose::JudgeOnly {
-        return json!({"contract":CONSOLIDATION_CONTRACT,"catalog":catalog,"pairs":listed,
-            "instruction":JUDGMENT_INSTRUCTION,"responseRequirements":CONSOLIDATION_LISTED_PAIRS_REQUIREMENT});
-    }
-    json!({"contract":CONSOLIDATION_CONTRACT,"catalog":catalog,"pairs":listed,
-        "responseRequirements":format!("{CONSOLIDATION_RESPONSE_REQUIREMENTS}\n{CONSOLIDATION_LISTED_PAIRS_REQUIREMENT}")})
+    json!({"contract":CONSOLIDATION_CONTRACT,"catalog":catalog,"pairs":listed,"instruction":JUDGMENT_INSTRUCTION})
 }
 
 /// Freezes the exact pairs and vector revision sent to the endpoint.
@@ -367,7 +362,7 @@ async fn record_dispatch_in(
     pairing: &Pairing,
 ) -> Result<(), ExecutorError> {
     let revision = match pairing {
-        Pairing::Full => None,
+        Pairing::Full | Pairing::Fixed(_) => None,
         Pairing::Vector { revision, .. } => Some(revision.as_str()),
     };
     sqlx::query(
@@ -389,7 +384,7 @@ async fn locked_states_in(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     item: &ClaimedItem,
     domain: Uuid,
-    purpose: ConsolidationPurpose,
+    judgment_only: bool,
 ) -> Result<BTreeMap<Uuid, String>, ExecutorError> {
     let linked: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM linggan_comment_problem_consolidation_batch
@@ -397,7 +392,7 @@ async fn locked_states_in(
     )
     .bind(item.batch_ref)
     .bind(domain)
-    .bind(purpose == ConsolidationPurpose::JudgeOnly)
+    .bind(judgment_only)
     .fetch_one(&mut **tx)
     .await?;
     if !linked {
@@ -439,6 +434,7 @@ async fn prepare(
         domain_ref: domain,
         pilot_batch_ref,
         judgment_only,
+        ..
     } = item.input
     else {
         return Err(ExecutorError::Invalid);
@@ -447,17 +443,12 @@ async fn prepare(
     if item.lock_in(&mut tx).await? {
         return Ok(Preparation::Skip("batch_cancelled"));
     }
-    let purpose = if judgment_only {
-        ConsolidationPurpose::JudgeOnly
-    } else {
-        ConsolidationPurpose::Apply
-    };
-    let states = locked_states_in(&mut tx, item, domain, purpose).await?;
+    let states = locked_states_in(&mut tx, item, domain, judgment_only).await?;
     let candidate_count = states
         .values()
         .filter(|state| *state == "candidate")
         .count();
-    if candidate_count == 0 || states.len() < 2 {
+    if states.len() < 2 || (candidate_count == 0 && !matches!(pairing, Pairing::Fixed(_))) {
         return Ok(Preparation::Skip("comment_consolidation_no_pairs"));
     }
     let catalog_order: Vec<_> = catalog::read_in(&mut tx, domain)
@@ -477,7 +468,22 @@ async fn prepare(
                 return Ok(Preparation::Skip("comment_catalog_too_large"));
             }
             let pairs = full_pairs(&catalog_order, &states);
+            if pairs.len() > VECTOR_PAIRS_MAX {
+                return Ok(Preparation::Skip("comment_catalog_too_large"));
+            }
             (catalog_order, pairs, json!({"pairingMode":"full"}))
+        }
+        Pairing::Fixed(pairs) => {
+            let involved: BTreeSet<_> = pairs.iter().flatten().copied().collect();
+            let shown: Vec<_> = catalog_order
+                .into_iter()
+                .filter(|problem| involved.contains(&problem.problem_ref))
+                .collect();
+            if shown.len() != involved.len() {
+                return Ok(Preparation::Skip("ai_source_unavailable"));
+            }
+            let keyed = keyed_pairs(&shown, pairs.iter().copied());
+            (shown, keyed, json!({"pairingMode":"fixed"}))
         }
         Pairing::Vector {
             revision,
@@ -498,18 +504,8 @@ async fn prepare(
     if pairs.is_empty() {
         return Ok(Preparation::Skip("comment_consolidation_no_pairs"));
     }
-    let payload = payload(
-        &shown,
-        &states,
-        &pairs,
-        matches!(pairing, Pairing::Vector { .. }),
-        purpose,
-    );
-    let fingerprint_input = match purpose {
-        ConsolidationPurpose::Apply => json!([payload["catalog"], pairs]),
-        ConsolidationPurpose::JudgeOnly => json!([payload["catalog"], pairs, JUDGMENT_INSTRUCTION]),
-    };
-    let fingerprint = content_hash(&fingerprint_input.to_string());
+    let payload = payload(&shown, &pairs);
+    let fingerprint = content_hash(&json!([payload, pairs]).to_string());
     let call = research_call::prepare_in(
         &mut tx,
         item,
@@ -521,7 +517,7 @@ async fn prepare(
             payload,
             response_schema: ResponseSchema {
                 name: "comment_problem_consolidation".into(),
-                schema: consolidation_schema_for(purpose),
+                schema: consolidation_schema(),
             },
             material_class: "comment_material",
         },
@@ -531,9 +527,8 @@ async fn prepare(
     tx.commit().await?;
     Ok(Preparation::Ready(Box::new(Prepared {
         call,
-        domain,
         pairing: receipt,
-        purpose,
+        definitions: shown,
     })))
 }
 
@@ -618,22 +613,7 @@ async fn settle(
     let assessment = response
         .filter(|response| allowed && response.ok)
         .and_then(|response| response.text.as_deref())
-        .and_then(|text| {
-            assess_consolidation(text, &pairs.keys().cloned().collect(), prepared.purpose).ok()
-        });
-    let redirects = match (&assessment, prepared.purpose) {
-        (Some(report), ConsolidationPurpose::Apply) => {
-            redirect::apply_in(
-                &mut tx,
-                prepared.domain,
-                invocation,
-                &pairs,
-                &report.decisions,
-            )
-            .await?
-        }
-        _ => Default::default(),
-    };
+        .and_then(|text| assess_consolidation(text, &pairs, &prepared.definitions));
     let success = assessment.is_some();
     let failure = research_call::failure(response, allowed, success, "ai_source_unavailable");
     let mut result = response
@@ -641,37 +621,24 @@ async fn settle(
         .unwrap_or_else(|| json!({"ok":false}));
     result["executorReceipt"] = json!(item.lease_token);
     result["promptVersion"] = json!(prepared.call.prompt_version_ref);
-    if let Some(report) = &assessment {
-        if prepared.purpose == ConsolidationPurpose::JudgeOnly {
-            result["pairReceipts"] = json!(pair_receipts(&pairs, report));
-        } else {
-            // The frozen dispatch already maps pair keys to definitions. Store only the verdict
-            // and apply outcome here, without retaining model-generated reason text.
-            let receipts: Vec<_> = report.decisions.iter().map(|decision| {
-                let application = if redirects.contains(&decision.pair_key) {
-                    "redirect_applied"
-                } else if decision.verdict == Verdict::Same {
-                    "pair_no_longer_current"
-                } else {
-                    "kept_separate"
-                };
-                json!({"pairKey":decision.pair_key,"verdict":decision.verdict,"application":application})
-            }).collect();
-            result["pairDecisions"] = json!(receipts);
-        }
+    let mut output = json!({
+        "methodVersion":CONSOLIDATION_CONTRACT,
+        "askedPairs":pairs.len(),
+        "redirects":0,
+    });
+    if let Some(report) = assessment {
+        output["decidedPairs"] = json!(
+            report
+                .receipts
+                .iter()
+                .filter(|pair| pair["status"] == "decided")
+                .count()
+        );
+        output["unmappedPairEntries"] = json!(report.unmapped_entries);
+        result["pairReceipts"] = json!(report.receipts);
     }
     receipt::observe_in(&mut tx, invocation, response).await?;
     finish_invocation_in(&mut tx, invocation, response, success, failure, &result).await?;
-    let mut output: Value = json!({
-        "methodVersion":CONSOLIDATION_CONTRACT,
-        "decidedPairs":assessment.as_ref().map_or(0, |report| report.decisions.iter()
-            .filter(|decision| decision.verdict != Verdict::Uncertain).count()),
-        "redirects":redirects.len(),
-        "askedPairs":pairs.len(),
-    });
-    if let (Some(report), ConsolidationPurpose::JudgeOnly) = (&assessment, prepared.purpose) {
-        output["unmappedPairEntries"] = json!(report.unmapped_entries);
-    }
     if let (Value::Object(output), Value::Object(pairing)) = (&mut output, &prepared.pairing) {
         output.extend(pairing.clone());
     }
@@ -691,86 +658,12 @@ async fn settle(
     Ok(())
 }
 
-fn pair_receipts(
-    pairs: &BTreeMap<String, [Uuid; 2]>,
-    report: &ConsolidationAssessment,
-) -> Vec<Value> {
-    let outcomes = report.outcomes();
-    pairs
-        .iter()
-        .map(|(key, refs)| {
-            let mut receipt = json!(
-                outcomes
-                    .get(key.as_str())
-                    .copied()
-                    .unwrap_or(PairOutcome::Omitted)
-            );
-            receipt["pairKey"] = json!(key);
-            receipt["problemRefs"] = json!(refs);
-            receipt
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn id(n: u128) -> Uuid {
         Uuid::from_u128(n)
-    }
-
-    #[test]
-    fn judgment_receipt_accounts_for_every_asked_pair_without_retaining_reason_text() {
-        let pairs: BTreeMap<_, _> = (2..=7)
-            .map(|n| (format!("q1-{n}"), [id(1), id(n)]))
-            .collect();
-        let synthetic_reply = json!({"contract":CONSOLIDATION_CONTRACT,"pairs":[
-            {"pairKey":"q1-2","verdict":"same","reason":"synthetic match"},
-            {"pairKey":"q1-3","verdict":"uncertain","reason":"synthetic gap"},
-            {"pairKey":"q1-5","verdict":"invalid","reason":"synthetic invalid verdict"},
-            {"pairKey":"q1-6","verdict":"different","reason":" "},
-            {"pairKey":"q1-7","verdict":"same","reason":"synthetic duplicate"},
-            {"pairKey":"q1-7","verdict":"narrower"},
-            {"pairKey":"q8-9","verdict":"same","reason":"synthetic extra key"},
-            {"verdict":"uncertain","reason":"synthetic missing key"},
-        ]});
-        let assessment = assess_consolidation(
-            &synthetic_reply.to_string(),
-            &pairs.keys().cloned().collect(),
-            ConsolidationPurpose::JudgeOnly,
-        )
-        .unwrap();
-        let receipts = pair_receipts(&pairs, &assessment);
-        assert_eq!(assessment.unmapped_entries, 2);
-        assert_eq!(receipts.len(), pairs.len());
-        assert_eq!(
-            receipts[0],
-            json!({"pairKey":"q1-2","problemRefs":[id(1),id(2)],"status":"decided","verdict":"same"})
-        );
-        assert_eq!(receipts[1]["status"], "uncertain");
-        assert_eq!(receipts[2]["status"], "omitted");
-        for (receipt, code) in
-            receipts[3..]
-                .iter()
-                .zip(["invalid_entry", "invalid_reason", "duplicate_pair_key"])
-        {
-            assert_eq!(receipt["status"], "filtered");
-            assert_eq!(receipt["code"], code);
-        }
-        assert!(
-            receipts
-                .iter()
-                .all(|receipt| receipt.get("reason").is_none())
-        );
-        assert!(
-            assess_consolidation(
-                "[]",
-                &pairs.keys().cloned().collect(),
-                ConsolidationPurpose::JudgeOnly
-            )
-            .is_err()
-        );
     }
 
     #[test]

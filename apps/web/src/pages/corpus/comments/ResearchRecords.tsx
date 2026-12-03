@@ -7,7 +7,7 @@ import { num, shortRef, studyTime } from './format';
 import { recordsActivity, runStatus, STATES, STATUS_CLASS, STATUS_LABEL, UNIT_STATUS, type RunStatus as Status } from './researchModel';
 import { StudyDialog } from './StudyDialog';
 import type { StudyNavigation } from './studyApi';
-import { cancelRun, commandError, readRun, readRuns, startConsolidation, uncertain, why, type ResearchRun } from './understandingApi';
+import { approveConsolidation, cancelRun, commandError, readRun, readRuns, startConsolidation, uncertain, why, type ResearchRun } from './understandingApi';
 import { c } from './styles';
 
 type Runs = Awaited<ReturnType<typeof readRuns>>;
@@ -22,18 +22,88 @@ const pairStatus: Record<string, string> = {
   uncertain: '模型明确无法判断', omitted: '模型未回答', filtered: '校验过滤',
 };
 
-function PairReceipts({ pairs, unmapped }: {
-  pairs: NonNullable<Runs['consolidations'][number]['pairReceipts']>; unmapped: number | null;
+const fieldLabels: Record<string, string> = { label: '名称', actor: '主体', goal: '目标', barrier: '障碍' };
+const relationLabels: Record<string, string> = {
+  match: '一致', distinct: '有实质差异', unknown: '信息不足', left_narrower: '左侧较窄', right_narrower: '右侧较窄',
+};
+type PairBatch = Runs['consolidations'][number];
+type Definition = Runs['reviewDefinitions'][string];
+
+function evidenceField(definition: Definition | undefined, field: string | null) {
+  if (!definition || !field || !Object.hasOwn(fieldLabels, field)) return null;
+  const text = definition[field as keyof Definition];
+  return text ? `${fieldLabels[field]}「${text}」` : null;
+}
+
+function PairReceipts({ batch, definitions, domain, canReview, refresh }: {
+  batch: PairBatch; definitions: Runs['reviewDefinitions']; domain: string; canReview: boolean; refresh: () => void;
 }) {
+  const [confirmation, setConfirmation] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState('');
+  const command = useRef<{ key: string; id: string } | null>(null);
+  const pairs = batch.pairReceipts ?? [];
   const missing = pairs.filter(pair => pair.status === 'omitted').length;
   const filtered = pairs.filter(pair => pair.status === 'filtered').length;
   const uncertainPairs = pairs.filter(pair => pair.status === 'uncertain').length;
+
+  async function approve(key: string) {
+    if (!batch.invocationRef) return;
+    if (command.current?.key !== key) command.current = { key, id: crypto.randomUUID() };
+    setBusy(true);
+    setNotice('');
+    try {
+      await approveConsolidation(domain, batch.invocationRef, key, command.current.id);
+      command.current = null;
+      setConfirmation(null);
+      setNotice('已合并该配对。');
+      refresh();
+    } catch (error) {
+      if (!uncertain(error)) command.current = null;
+      setNotice(commandError(error));
+      refresh();
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return <details><summary>逐对回执 · {pairs.length} 对 · 无法判断 {uncertainPairs} · 未回答 {missing} · 过滤 {filtered}</summary>
-    {unmapped ? <p>另有 {unmapped} 项无法匹配到派发配对。</p> : null}
-    <ul>{pairs.map(pair => <li key={pair.pairKey}>
-      {pair.pairKey} · {pair.problemRefs.map(shortRef).join(' / ')} · {pairStatus[pair.verdict ?? pair.status] ?? '状态待核对'}
-      {pair.code ? `（${pair.code}）` : ''}
-    </li>)}</ul>
+    {batch.unmappedPairEntries ? <p>另有 {batch.unmappedPairEntries} 项无法匹配到派发配对。</p> : null}
+    {notice ? <p role="status">{notice}</p> : null}
+    <ul>{pairs.map(pair => {
+      const [leftRef, rightRef] = pair.problemRefs;
+      const left = leftRef ? definitions[leftRef] : undefined;
+      const right = rightRef ? definitions[rightRef] : undefined;
+      const leftName = left?.label ?? shortRef(leftRef), rightName = right?.label ?? shortRef(rightRef);
+      const review = batch.pairReviews[pair.pairKey];
+      const status = pair.status === 'uncertain' && pair.modelVerdict && pair.modelVerdict !== 'uncertain'
+        ? '依据校验后无法判断' : pairStatus[pair.verdict ?? pair.status] ?? '状态待核对';
+      const reviewable = canReview && batch.reviewContract && !batch.judgmentOnly && batch.invocationRef
+        && pair.status === 'decided' && pair.verdict === 'same' && pair.basis && left?.current && right?.current && !review;
+      return <li key={pair.pairKey}>
+        {pair.pairKey} · {leftName} / {rightName} · {status}
+        {review === 'approved' ? ' · 已确认' : review === 'revoked' ? ' · 已撤销' : ''}
+        {pair.code ? `（${pair.code}）` : ''}
+        {pair.narrowerSide ? <p>较窄需求 {pair.narrowerSide === 'left' ? leftName : rightName}。上位需求 {pair.narrowerSide === 'left' ? rightName : leftName}。</p> : null}
+        {pair.basis ? <details><summary>查看判定依据</summary><ul>
+          {Object.entries(pair.basis).map(([dimension, basis]) => <li key={dimension}>
+            {fieldLabels[dimension]} · {relationLabels[basis.relation] ?? '状态待核对'}
+            {[evidenceField(left, basis.leftField), evidenceField(right, basis.rightField)].filter(Boolean).map((text, i) =>
+              <div key={i}>{text}</div>)}
+          </li>)}
+        </ul></details> : null}
+        {reviewable ? confirmation === pair.pairKey ? <div>
+          <p>核对两侧主体、目标和障碍后，确认将支持汇总到保留的需求。</p>
+          <ul>{[left, right].map((definition, i) => <li key={i}>{definition.label}
+            <ul>{(['actor', 'goal', 'barrier'] as const).map(field => <li key={field}>
+              {evidenceField(definition, field) ?? `${fieldLabels[field]}未单列，请核对名称`}
+            </li>)}</ul>
+          </li>)}</ul>
+          <ActionButton className={c('small')} disabled={busy} onClick={() => void approve(pair.pairKey)}>确认合并</ActionButton>
+          <ActionButton className={c('small')} disabled={busy} onClick={() => setConfirmation(null)}>取消</ActionButton>
+        </div> : <ActionButton className={c('small')} disabled={busy} onClick={() => setConfirmation(pair.pairKey)}>复核合并</ActionButton> : null}
+      </li>;
+    })}</ul>
   </details>;
 }
 
@@ -142,7 +212,7 @@ export function ResearchRecords({ domain, runs, runRef, nav, close, expand }: {
     .sort((a, b) => (sort === 'oldest' ? 1 : -1) * (new Date(a.createdAt).valueOf() - new Date(b.createdAt).valueOf()));
   const activity = recordsActivity(all);
   const pilotBatch = runs.data?.consolidationPilotBatchRef;
-  const pilotRecord = pilotBatch ? runs.data?.consolidations.find(item => item.researchBatchRef === pilotBatch) : undefined;
+  const pilotRecord = pilotBatch ? runs.data?.consolidations.find(item => item.researchBatchRef === pilotBatch && !item.fixedEvaluation) : undefined;
   function toggle(batch: string) {
     setOpened(old => { const next = new Set(old); if (next.has(batch)) next.delete(batch); else next.add(batch); return next; });
     expand(opened.has(batch) ? null : batch);
@@ -220,13 +290,19 @@ export function ResearchRecords({ domain, runs, runRef, nav, close, expand }: {
           {runs.data ? <section aria-label="候选整理记录"><h3>候选整理</h3>
             {runs.data.consolidations.length ? <ul>{runs.data.consolidations.map(item => {
               const reason = item.failureCode ?? item.waitReason;
-              const kind = item.researchBatchRef && item.kind === 'interactive'
+              const kind = item.fixedEvaluation ? '固定对照' : item.researchBatchRef && item.kind === 'interactive'
                 ? `${item.judgmentOnly ? '单批判定' : '单批试跑'} ${shortRef(item.researchBatchRef)}`
                 : item.researchBatchRef ? '自动整理' : '手动整理';
               return <li key={item.batchRef}>
                 {studyTime(item.createdAt)} · {kind} · {consolidationState(item.state)}
-                {!item.judgmentOnly && item.redirects !== null ? ` · 合并 ${item.redirects} 项` : ''}{reason ? ` · ${why(reason)}` : ''}
-                {item.pairReceipts ? <PairReceipts pairs={item.pairReceipts} unmapped={item.unmappedPairEntries} /> : null}
+                {!item.judgmentOnly && item.reviewContract
+                  ? ` · 当前确认 ${Object.values(item.pairReviews).filter(review => review === 'approved').length} 项`
+                  : !item.judgmentOnly && item.redirects !== null ? ` · 合并 ${item.redirects} 项` : ''}{reason ? ` · ${why(reason)}` : ''}
+                {item.pairReceipts ? <PairReceipts batch={item} definitions={runs.data.reviewDefinitions}
+                  domain={domain} canReview={!runs.data.consolidationPilotOnly} refresh={() => {
+                    void runs.refetch();
+                    void queryClient.invalidateQueries({ queryKey: ['comment-understanding', domain] });
+                  }} /> : null}
               </li>;
             })}</ul> : <p>暂无候选整理记录。</p>}
             <div className={c('records-detail-actions')}>

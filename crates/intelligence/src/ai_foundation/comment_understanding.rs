@@ -27,15 +27,8 @@ pub use accept::{
     AcceptedSignal, AcceptedTarget, AcceptedUnit, Assignment, NewProblem, Outcome, TargetFrame,
     TargetOutcome, UnitRejection, accept_unit,
 };
-pub use consolidation::{
-    CONSOLIDATION_CONTRACT, ConsolidationDecision, ConsolidationRejected, Verdict,
-    accept_consolidation, consolidation_schema,
-};
 pub(crate) use consolidation::{
-    ConsolidationAssessment, ConsolidationPurpose, JUDGMENT_INSTRUCTION, PairOutcome,
-    LISTED_PAIRS_REQUIREMENT as CONSOLIDATION_LISTED_PAIRS_REQUIREMENT,
-    RESPONSE_REQUIREMENTS as CONSOLIDATION_RESPONSE_REQUIREMENTS,
-    assess_consolidation, schema_for as consolidation_schema_for,
+    CONSOLIDATION_CONTRACT, JUDGMENT_INSTRUCTION, assess_consolidation, consolidation_schema,
 };
 pub use context::work_context;
 pub use contract::{
@@ -54,4 +47,4 @@ pub use target::{
 };
 
 pub use consolidation_queue::{StartConsolidation, start_consolidation};
-pub use redirect::{RevokeRedirect, revoke_redirect};
+pub use redirect::{ApproveConsolidation, RevokeRedirect, approve_consolidation, revoke_redirect};

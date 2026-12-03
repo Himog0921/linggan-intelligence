@@ -4,7 +4,7 @@
 //! truncated catalog would make the model create duplicates of what it could not see.
 use super::contract::{CatalogEntry, catalog_alias};
 use crate::ai_foundation::store::FoundationError;
-use sqlx::{Postgres, Row, Transaction};
+use sqlx::{Postgres, Row, Transaction, postgres::PgRow};
 use uuid::Uuid;
 
 pub const CATALOG_FULL_MAX: usize = 200;
@@ -19,6 +19,19 @@ pub struct CatalogProblem {
     pub context: Option<String>,
 }
 
+impl CatalogProblem {
+    pub(super) fn from_row(row: PgRow) -> Result<Self, FoundationError> {
+        Ok(Self {
+            problem_ref: row.try_get("problem_ref")?,
+            label: row.try_get("label")?,
+            actor: row.try_get("actor")?,
+            goal: row.try_get("goal")?,
+            barrier: row.try_get("barrier")?,
+            context: row.try_get("context")?,
+        })
+    }
+}
+
 /// Live Problems of the domain, candidate and formal alike, oldest first, so a new Problem only
 /// ever appends and the prompt prefix stays stable between units.
 pub async fn read_in(
@@ -31,18 +44,7 @@ pub async fn read_in(
         .bind(domain)
         .fetch_all(&mut **tx)
         .await?;
-    rows.into_iter()
-        .map(|row| {
-            Ok(CatalogProblem {
-                problem_ref: row.try_get("problem_ref")?,
-                label: row.try_get("label")?,
-                actor: row.try_get("actor")?,
-                goal: row.try_get("goal")?,
-                barrier: row.try_get("barrier")?,
-                context: row.try_get("context")?,
-            })
-        })
-        .collect()
+    rows.into_iter().map(CatalogProblem::from_row).collect()
 }
 
 /// Number of live Problems [`read_in`] would show, without reading their text.
