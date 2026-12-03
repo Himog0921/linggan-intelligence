@@ -782,3 +782,161 @@ async fn a_runtime_failure_is_never_recorded_as_a_rejected_definition() {
     assert!(vector::maintain(&db, &env.adapter).await.unwrap().is_none());
     assert_eq!(count(&db, calls).await, charged);
 }
+
+
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL and local loopback adapter"]
+async fn consolidation_pilot_enqueues_only_the_selected_terminal_batch() {
+    use consolidation_queue::{ConsolidationMode, StartConsolidation, start_in_mode, tick_in_mode};
+
+    let env = environment("cu_consolidation_pilot", "consolidation").await;
+    let revision: i64 = sqlx::query_scalar(
+        "SELECT revision FROM linggan_ai_task_setting WHERE task_key='comment_problem_consolidation'",
+    )
+    .fetch_one(env.db.pool())
+    .await
+    .unwrap();
+    let l1_config: Uuid = sqlx::query_scalar(
+        "SELECT config_ref FROM linggan_model_config ORDER BY created_at LIMIT 1",
+    )
+    .fetch_one(env.db.pool())
+    .await
+    .unwrap();
+    let task_scope = ControlScope::Task(TaskKey::CommentProblemConsolidation);
+    crate::ai_foundation::control_store::change_control(
+        &env.db,
+        &crate::ai_foundation::control_store::ChangeControl {
+            command_ref: Uuid::new_v4(),
+            scope: task_scope.clone(),
+            expected_revision: 1,
+            enabled: false,
+            reason: "Keep candidate consolidation paused while creating synthetic origins".into(),
+        },
+        crate::ai_foundation::control_store::Actor::Human,
+    )
+    .await
+    .unwrap();
+
+    let first = published_work_with_l1(&env, "pilot-first-work", l1_config).await;
+    let second = published_work_with_l1(&env, "pilot-second-work", l1_config).await;
+    let reminder = env.comment("pilot-first-work", "c1", "我的孩子得提醒才开始", "reader-a").await;
+    let prodding = env.comment("pilot-second-work", "c2", "我家孩子要催促才动笔", "reader-b").await;
+    let (_, older) = env.run(&[selection(first, reminder)], false).await;
+    let (_, selected) = env.run(&[selection(second, prodding)], false).await;
+    env.settle(older).await;
+    env.settle(selected).await;
+    setup::enable(&env.db, task_scope.clone()).await;
+    enable_embedding(&env.db, BudgetPolicy::Unlimited).await;
+
+    let mode = ConsolidationMode::Pilot(selected);
+    tick_in_mode(&env.db, mode).await.unwrap();
+    let request = StartConsolidation {
+        command_ref: Uuid::new_v4(),
+        domain_ref: support::D,
+        expected_task_revision: revision,
+        research_batch_ref: Some(older),
+    };
+    assert!(matches!(
+        start_in_mode(&env.db, &request, mode).await,
+        Err(crate::ai_foundation::store::FoundationError::AdmissionDenied(reasons))
+            if reasons == ["comment_consolidation_pilot_scope"]
+    ));
+    let request = StartConsolidation { research_batch_ref: Some(selected), ..request };
+    let receipt = start_in_mode(&env.db, &request, mode).await.unwrap();
+    assert_eq!(start_in_mode(&env.db, &request, mode).await.unwrap(), receipt);
+    let duplicate = StartConsolidation { command_ref: Uuid::new_v4(), ..request };
+    assert!(matches!(
+        start_in_mode(&env.db, &duplicate, mode).await,
+        Err(crate::ai_foundation::store::FoundationError::AdmissionDenied(reasons))
+            if reasons == ["comment_consolidation_pilot_already_linked"]
+    ));
+    tick_in_mode(&env.db, mode).await.unwrap();
+
+    let queued: Vec<(Uuid, String, String)> = sqlx::query_as(
+        "SELECT scope.research_batch_ref,batch.kind,item.input_ref->>'pilotBatchRef'
+         FROM linggan_comment_problem_consolidation_batch scope
+         JOIN linggan_ai_batch batch USING(batch_ref) JOIN linggan_ai_batch_item item USING(batch_ref)",
+    )
+    .fetch_all(env.db.pool())
+    .await
+    .unwrap();
+    assert_eq!(queued, vec![(selected, "interactive".into(), selected.to_string())]);
+    assert_eq!(
+        count(&env.db, "SELECT count(*) FROM linggan_comment_problem_consolidation_dispatch").await,
+        0
+    );
+
+    let adapter = stub_adapter(None);
+    let filled = vector::backfill(&env.db, Some(&adapter), Some(support::D)).await.unwrap();
+    assert_eq!(filled[0].computed, 2);
+    let owner = ExecutorSession::acquire(&env.db, "synthetic-consolidation-pilot", 4)
+        .await
+        .unwrap();
+    let item = crate::ai_foundation::executor::queue::claim_next(&env.db, owner.fence())
+        .await
+        .unwrap()
+        .expect("the selected pilot is queued");
+    assert_eq!(json!(item.batch_ref), receipt["batchRef"]);
+    crate::ai_foundation::control_store::change_control(
+        &env.db,
+        &crate::ai_foundation::control_store::ChangeControl {
+            command_ref: Uuid::new_v4(),
+            scope: task_scope.clone(),
+            expected_revision: 3,
+            enabled: false,
+            reason: "Test a permission change after the item is claimed".into(),
+        },
+        crate::ai_foundation::control_store::Actor::Human,
+    )
+    .await
+    .unwrap();
+    crate::ai_foundation::executor::service::execute_comment_problem_consolidation(
+        &env.db, &item, &crate::model_secrets::SyntheticModelSecrets, &adapter, mode,
+    )
+    .await
+    .unwrap();
+    let delayed: (String, String, i32) = sqlx::query_as(
+        "SELECT state,wait_reason,attempt_count FROM linggan_ai_batch_item_control WHERE item_ref=$1",
+    )
+    .bind(item.item_ref)
+    .fetch_one(env.db.pool())
+    .await
+    .unwrap();
+    assert_eq!(delayed, ("pending".into(), "task_comment_problem_consolidation_off".into(), 0));
+    assert_eq!(
+        count(&env.db, "SELECT count(*) FROM linggan_comment_problem_consolidation_dispatch").await,
+        0
+    );
+
+    setup::enable(&env.db, task_scope).await;
+    sqlx::query("UPDATE linggan_ai_batch_item_control SET next_attempt_at=clock_timestamp() WHERE item_ref=$1")
+        .bind(item.item_ref)
+        .execute(env.db.pool())
+        .await
+        .unwrap();
+    let item = crate::ai_foundation::executor::queue::claim_next(&env.db, owner.fence())
+        .await
+        .unwrap()
+        .expect("the admitted pilot can be retried");
+    crate::ai_foundation::executor::service::execute_comment_problem_consolidation(
+        &env.db, &item, &crate::model_secrets::SyntheticModelSecrets, &adapter, mode,
+    )
+    .await
+    .unwrap();
+
+    let outcome: Value = sqlx::query_scalar(
+        "SELECT output FROM linggan_ai_batch_item_control WHERE item_ref=$1 AND state='succeeded'",
+    )
+    .bind(item.item_ref)
+    .fetch_one(env.db.pool())
+    .await
+    .unwrap();
+    assert_eq!(outcome["pairingMode"], "vector");
+    assert_eq!(outcome["candidatesInScope"], 1);
+    assert_eq!(outcome["askedPairs"], 1);
+    assert_eq!(outcome["redirects"], 1);
+    assert_eq!(
+        count(&env.db, "SELECT count(*) FROM linggan_comment_problem_consolidation_batch").await,
+        1
+    );
+}

@@ -1,5 +1,6 @@
 //! A run is one batch of units. Its receipt and its cancellation, without any extra state: every
 //! figure is derived from the unit items, the stored results and the invocation ledger.
+use super::consolidation_queue::ConsolidationMode;
 use crate::ai_foundation::{
     batch_store,
     store::{Command, FoundationError},
@@ -175,14 +176,30 @@ pub async fn read_runs(db: &Database, domain: Uuid) -> Result<Value, FoundationE
     ).fetch_one(db.pool()).await?;
     let consolidations: Vec<Value> = sqlx::query_scalar(
         "SELECT jsonb_build_object('batchRef',batch.batch_ref,'researchBatchRef',scope.research_batch_ref,
-           'createdAt',batch.created_at,'state',control.state,'failureCode',control.failure_code,'output',control.output)
+           'createdAt',batch.created_at,'kind',batch.kind,'state',control.state,
+           'failureCode',control.failure_code,'waitReason',control.wait_reason,'output',control.output)
          FROM linggan_comment_problem_consolidation_batch scope
          JOIN linggan_ai_batch batch USING(batch_ref)
          JOIN linggan_ai_batch_item item USING(batch_ref)
          JOIN linggan_ai_batch_item_control control USING(item_ref)
          WHERE scope.domain_ref=$1 ORDER BY batch.created_at DESC,batch.batch_ref DESC LIMIT 20"
     ).bind(domain).fetch_all(db.pool()).await?;
-    Ok(
-        json!({"domainRef":domain,"runs":runs,"consolidationTaskRevision":consolidation,"consolidations":consolidations}),
-    )
+    let mode = ConsolidationMode::configured();
+    let pilot_batch = match mode {
+        ConsolidationMode::Pilot(batch) => sqlx::query_scalar::<_, Uuid>(
+            "SELECT DISTINCT item.batch_ref FROM linggan_ai_batch_item item
+             JOIN linggan_comment_research_unit unit USING(item_ref)
+             WHERE item.batch_ref=$1 AND unit.domain_ref=$2",
+        )
+        .bind(batch)
+        .bind(domain)
+        .fetch_optional(db.pool())
+        .await?,
+        _ => None,
+    };
+    Ok(json!({
+        "domainRef":domain, "runs":runs, "consolidationTaskRevision":consolidation,
+        "consolidations":consolidations, "consolidationPilotOnly":mode != ConsolidationMode::Normal,
+        "consolidationPilotBatchRef":pilot_batch,
+    }))
 }
