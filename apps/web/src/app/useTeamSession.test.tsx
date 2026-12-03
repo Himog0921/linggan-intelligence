@@ -1,18 +1,18 @@
 import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { useTeamSession } from './useTeamSession';
 
 afterEach(() => {
   onlineManager.setOnline(true);
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
 it('bounds the shared identity read when the network stalls and allows a retry', async () => {
-  const deadline = new AbortController();
-  const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValueOnce(deadline.signal);
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   const member = { member: { ref: 'synthetic-member', role: 'admin' } };
   const fetcher = vi.fn<typeof fetch>()
     .mockImplementationOnce((_, options) => new Promise((_resolve, reject) => {
@@ -28,12 +28,14 @@ it('bounds the shared identity read when the network stalls and allows a retry',
       <QueryClientProvider client={client}>{children}</QueryClientProvider>,
   });
 
-  await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1));
-  expect(timeout).toHaveBeenCalledWith(15_000);
-  act(() => deadline.abort(new DOMException('Timed out', 'TimeoutError')));
-  await waitFor(() => expect(result.current.every(query => query.isError)).toBe(true));
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  await act(async () => { await vi.advanceTimersByTimeAsync(14_999); });
+  expect(result.current.every(query => query.isPending)).toBe(true);
+  await act(async () => { await vi.advanceTimersByTimeAsync(2); });
+  expect(result.current.every(query => query.isError)).toBe(true);
   expect(fetcher).toHaveBeenCalledTimes(1);
   await act(async () => { await result.current[0].refetch(); });
-  await waitFor(() => expect(result.current.map(query => query.data)).toEqual([member, member]));
+  await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+  expect(result.current.map(query => query.data)).toEqual([member, member]);
   expect(fetcher).toHaveBeenCalledTimes(2);
 });
