@@ -77,6 +77,8 @@ pub enum InputRef {
     },
     CommentProblemConsolidation {
         domain_ref: Uuid,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pilot_batch_ref: Option<Uuid>,
     },
     WritingRequest {
         request_ref: Uuid,

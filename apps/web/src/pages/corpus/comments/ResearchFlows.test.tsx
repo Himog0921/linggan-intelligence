@@ -13,6 +13,34 @@ const runDetail = (batchRef: string, units: ({ state: string; failureCode?: stri
 });
 
 describe('B-04 研究记录对话框', () => {
+
+ it('submits the configured trial batch and displays its own receipt', async () => {
+  const source = 'd7275696-1111-4000-8000-111111111111';
+  let submitted = false;
+  installFetch(url => {
+   if (url.pathname.endsWith('/v2/runs')) return json({
+    domainRef: DOMAIN, runs: [run(source)], consolidationTaskRevision: 6,
+    consolidationPilotOnly: true, consolidationPilotBatchRef: source,
+    consolidations: submitted ? [{ batchRef: 'trial', researchBatchRef: source, kind: 'interactive', createdAt: TIME, state: 'pending', waitReason: 'comment_vectors_pending', output: null }] : [],
+   });
+   if (url.pathname.endsWith('/v2/consolidation')) {
+    submitted = true;
+    return json({ batchRef: 'trial' });
+   }
+   return undefined;
+  });
+  renderPage(`domain=${DOMAIN}&view=runs`);
+  const dialog = await screen.findByRole('dialog', { name: '研究记录' });
+  const button = await within(dialog).findByRole('button', { name: '试跑此批' });
+  expect(within(dialog).queryByRole('button', { name: '整理候选' })).toBeNull();
+  await userEvent.click(button);
+  await waitFor(() => expect(button).toBeDisabled());
+  expect(within(dialog).getByText(/等待当前需求补齐向量/)).toBeInTheDocument();
+  expect(writes()).toHaveLength(1);
+  expect(writes()[0]?.body).toMatchObject({
+   domainRef: DOMAIN, expectedTaskRevision: 6, researchBatchRef: source,
+  });
+ });
  it('opens from the old view=runs link, shows "—" when the new run fields are missing, and expands unit detail', async () => {
   installFetch(url => {
    if (url.pathname.endsWith('/v2/runs')) return json({ domainRef: DOMAIN, runs: [run('batch-old')], consolidationTaskRevision: 1, consolidations: [] });
