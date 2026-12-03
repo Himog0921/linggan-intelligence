@@ -13,6 +13,8 @@ pub(crate) const RESPONSE_REQUIREMENTS: &str = r#"输出 JSON，例如 {"contrac
 /// Added to the requirements when the program lists the pairs explicitly (G4 vector pairing).
 pub(crate) const LISTED_PAIRS_REQUIREMENT: &str = "本次输入的 pairs 列出了要判断的全部配对（pairKey 及其两个需求别名）。只判断 pairs 中列出的配对，不要输出其他组合。";
 
+pub(crate) const JUDGMENT_INSTRUCTION: &str = r#"逐项比较每个输入配对的主体、目标和障碍机制。三者都相同才判 same，一方只覆盖另一方的部分实例时判 narrower，障碍不同判 different，定义不足以判断时判 uncertain。对输入 pairs 中每个 pairKey 必须恰好返回一项，不省略，不增加其他配对。每项都包含 pairKey、verdict 和简短非空 reason，不转录评论原文。只输出一个 JSON 对象，格式为 {"contract":"comment-problem-consolidation.v1","pairs":[{"pairKey":"输入中的键","verdict":"uncertain","reason":"障碍机制不明确"}]}。"#;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Verdict {
@@ -22,6 +24,7 @@ pub enum Verdict {
     /// One is a narrower instance of the other. Never merged: the broader Problem would lose
     /// the distinction that the narrower one carries.
     Narrower,
+    Uncertain,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,6 +37,56 @@ pub struct ConsolidationDecision {
 /// The response is unusable as a whole; no pair is decided.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ConsolidationRejected;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ConsolidationPurpose {
+    Apply,
+    JudgeOnly,
+}
+
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum PairFilterCode {
+    DuplicatePairKey,
+    InvalidEntry,
+    InvalidReason,
+}
+
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub(crate) enum PairOutcome {
+    Decided { verdict: Verdict },
+    Uncertain,
+    Omitted,
+    Filtered { code: PairFilterCode },
+}
+
+#[derive(Debug)]
+pub(crate) struct ConsolidationAssessment {
+    pub decisions: Vec<ConsolidationDecision>,
+    filtered: HashMap<String, PairFilterCode>,
+    pub unmapped_entries: usize,
+}
+
+impl ConsolidationAssessment {
+    pub(crate) fn outcomes(&self) -> HashMap<&str, PairOutcome> {
+        self.decisions
+            .iter()
+            .map(|d| {
+                let outcome = match d.verdict {
+                    Verdict::Uncertain => PairOutcome::Uncertain,
+                    verdict => PairOutcome::Decided { verdict },
+                };
+                (d.pair_key.as_str(), outcome)
+            })
+            .chain(
+                self.filtered
+                    .iter()
+                    .map(|(key, &code)| (key.as_str(), PairOutcome::Filtered { code })),
+            )
+            .collect()
+    }
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -52,11 +105,19 @@ struct RawPair {
 }
 
 pub fn consolidation_schema() -> Value {
+    schema_for(ConsolidationPurpose::Apply)
+}
+
+pub(crate) fn schema_for(purpose: ConsolidationPurpose) -> Value {
+    let mut verdicts = vec!["same", "different", "narrower"];
+    if purpose == ConsolidationPurpose::JudgeOnly {
+        verdicts.push("uncertain");
+    }
     let pair = json!({"type":"object","additionalProperties":false,
         "required":["pairKey","verdict","reason"],
         "properties":{
             "pairKey":{"type":"string"},
-            "verdict":{"type":"string","enum":["same","different","narrower"]},
+            "verdict":{"type":"string","enum":verdicts},
             "reason":{"type":"string"}}});
     json!({"type":"object","additionalProperties":false,"required":["contract","pairs"],
         "properties":{
@@ -70,30 +131,65 @@ pub fn accept_consolidation(
     text: &str,
     asked: &HashSet<String>,
 ) -> Result<Vec<ConsolidationDecision>, ConsolidationRejected> {
+    Ok(assess_consolidation(text, asked, ConsolidationPurpose::Apply)?.decisions)
+}
+
+pub(crate) fn assess_consolidation(
+    text: &str,
+    asked: &HashSet<String>,
+    purpose: ConsolidationPurpose,
+) -> Result<ConsolidationAssessment, ConsolidationRejected> {
     let response: RawResponse = serde_json::from_str(text).map_err(|_| ConsolidationRejected)?;
     if response.contract != CONSOLIDATION_CONTRACT {
         return Err(ConsolidationRejected);
     }
-    let mut count: HashMap<String, usize> = HashMap::new();
-    let parsed: Vec<ConsolidationDecision> = response
-        .pairs
-        .into_iter()
-        .filter_map(|value| {
-            let pair_key = trimmed(value.get("pairKey")?.as_str()?, 40)?;
-            *count.entry(pair_key.clone()).or_default() += 1;
-            let raw: RawPair = serde_json::from_value(value).ok()?;
-            let reason = trimmed(&raw.reason, REASON_MAX_CHARS)?;
-            Some(ConsolidationDecision {
+    let mut seen = HashSet::new();
+    let mut filtered = HashMap::new();
+    let mut decisions = Vec::new();
+    let mut unmapped_entries = 0;
+    for value in response.pairs {
+        let Some(pair_key) = value
+            .get("pairKey")
+            .and_then(Value::as_str)
+            .and_then(|key| trimmed(key, 40))
+            .filter(|key| asked.contains(key))
+        else {
+            unmapped_entries += 1;
+            continue;
+        };
+        if !seen.insert(pair_key.clone()) {
+            filtered.insert(pair_key, PairFilterCode::DuplicatePairKey);
+            continue;
+        }
+        match validate_pair(value, purpose) {
+            Ok((verdict, reason)) => decisions.push(ConsolidationDecision {
                 pair_key,
-                verdict: raw.verdict,
+                verdict,
                 reason,
-            })
-        })
-        .collect();
-    Ok(parsed
-        .into_iter()
-        .filter(|d| asked.contains(&d.pair_key) && count.get(&d.pair_key) == Some(&1))
-        .collect())
+            }),
+            Err(code) => {
+                filtered.insert(pair_key, code);
+            }
+        }
+    }
+    decisions.retain(|d| !filtered.contains_key(&d.pair_key));
+    Ok(ConsolidationAssessment {
+        decisions,
+        filtered,
+        unmapped_entries,
+    })
+}
+
+fn validate_pair(
+    value: Value,
+    purpose: ConsolidationPurpose,
+) -> Result<(Verdict, String), PairFilterCode> {
+    let raw: RawPair = serde_json::from_value(value).map_err(|_| PairFilterCode::InvalidEntry)?;
+    if raw.verdict == Verdict::Uncertain && purpose == ConsolidationPurpose::Apply {
+        return Err(PairFilterCode::InvalidEntry);
+    }
+    let reason = trimmed(&raw.reason, REASON_MAX_CHARS).ok_or(PairFilterCode::InvalidReason)?;
+    Ok((raw.verdict, reason))
 }
 
 #[cfg(test)]

@@ -75,8 +75,9 @@ pub(super) async fn prepare_with_images_in(
         system.push_str("\n\n");
         system.push_str(&instruction);
     } else {
+        // A business contract can supply its own instruction for a restricted call mode.
         input.payload.as_object_mut().ok_or(ExecutorError::Invalid)?
-            .insert("instruction".into(), json!(instruction));
+            .entry("instruction").or_insert_with(|| json!(instruction));
     }
     if matches!(
         item.task_key,
