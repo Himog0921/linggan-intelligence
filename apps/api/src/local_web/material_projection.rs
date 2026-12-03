@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct EvidenceLibraryParams {
+    pub(super) projection: Option<EvidenceProjection>,
     #[serde(rename = "creatorKey")]
     pub(super) creator_key: Option<String>,
     #[serde(rename = "creatorFilter")]
@@ -41,6 +42,12 @@ pub(super) struct EvidenceLibraryParams {
     pub(super) domain: Option<uuid::Uuid>,
     #[serde(rename = "collectionRunRef")]
     pub(super) collection_run_ref: Option<uuid::Uuid>,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum EvidenceProjection {
+    Compact,
 }
 
 #[derive(Deserialize)]
@@ -460,6 +467,7 @@ pub(super) fn local_query(params: &EvidenceLibraryParams) -> Result<EvidenceQuer
 pub(super) async fn compose_json(
     database: &Database,
     query: &EvidenceQuery,
+    projection: Option<EvidenceProjection>,
 ) -> Result<Value, WorkResourceReadError> {
     if !work_resource_schema_is_ready(database).await? {
         return match read_work_resources(database, query).await {
@@ -525,6 +533,9 @@ pub(super) async fn compose_json(
                         ))
                     }),
                 );
+                if matches!(projection, Some(EvidenceProjection::Compact)) {
+                    compact_list_item(object);
+                }
             }
         }
     }
@@ -570,4 +581,50 @@ pub(super) async fn compose_json(
         }
     }
     Ok(value)
+}
+
+fn compact_list_item(item: &mut serde_json::Map<String, Value>) {
+    if let Some(media) = item.get_mut("media") {
+        let slots = |pointer| media.pointer(pointer).and_then(Value::as_array);
+        let images = slots("/images");
+        let covers = slots("/coverCandidates");
+        let videos = slots("/video/items");
+        let is_local_object = |slot: &Value| {
+            slot["localAssetUrl"]
+                .as_str()
+                .is_some_and(|url| url.starts_with("/api/local/media/"))
+        };
+        let local_objects = [images, covers, videos]
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|slot| is_local_object(slot))
+            .count()
+            + usize::from(is_local_object(&media["cover"]));
+        *media = json!({
+            "state": media["state"],
+            "cover": {
+                "state": media["cover"]["state"],
+                "localAssetUrl": media["cover"]["thumbnailUrl"].as_str()
+                    .or_else(|| media["cover"]["localAssetUrl"].as_str()),
+            },
+            "avatar": {
+                "state": media["avatar"]["state"],
+                "localAssetUrl": media["avatar"]["localAssetUrl"],
+                "blob": {"deliveryState": media["avatar"]["blob"]["deliveryState"]},
+            },
+            "imageCount": images.map_or(0, Vec::len),
+            "coverCandidateCount": covers.map_or(0, Vec::len),
+            "videoCount": videos.map_or(0, Vec::len),
+            "localObjectCount": local_objects,
+        });
+    }
+    if let Some(lanes) = item.get_mut("laneSummaries").and_then(Value::as_array_mut) {
+        for lane in lanes.iter_mut().filter_map(Value::as_object_mut) {
+            lane.retain(|key, _| {
+                matches!(key.as_str(), "lane" | "state" | "valueState" | "retained")
+            });
+        }
+    }
+    item.remove("preview");
 }

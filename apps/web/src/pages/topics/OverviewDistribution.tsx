@@ -27,6 +27,9 @@ export function OverviewDistribution({ works, platform, statistics, scope, compa
               aria-label="查看或调整样本爆款规则"
               title="点击查看或调整样本爆款规则">样本表现</button>
             <span>{platform ? platformName(platform.platform) + " · 点赞分布" : "点赞分布"}</span>
+            {scope.loadedWorkCount !== undefined && scope.loadedWorkCount < scope.totalWorkCount ? (
+              <small>当前已载入 {number(works.length)} 篇</small>
+            ) : null}
           </div>
           <div className={s.compactSettings}>
           {platform?.highPerformanceThreshold != null ? (

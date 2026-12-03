@@ -95,7 +95,7 @@ describe('列表解码（运行时校验）', () => {
 
   it('请求：范围与分页显式带上，领域在其中', async () => {
     const kit = createFetchMock();
-    kit.route('GET', '/api/local/creators', ok(listJson()));
+    kit.route('GET', '/api/local/creators/cards', ok(listJson()));
     kit.install();
     await fetchCreators(DOMAIN, { ...DEFAULT_QUERY, query: '开始', page: 2 });
     expect(Object.fromEntries(kit.calls[0]!.search)).toMatchObject({ domain: DOMAIN, usageRole: 'primary', platform: 'xhs', query: '开始', page: '2', pageSize: '50' });

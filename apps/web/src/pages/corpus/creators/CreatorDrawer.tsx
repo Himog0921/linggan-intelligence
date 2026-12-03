@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { ActionButton } from '../../../shared/ActionButton';
 import { IntelligenceIcon } from '../../../shared/IntelligenceIcon';
 import { authorName, observedText, preservedLifecycle, targetHref } from './creatorsPresent';
@@ -10,6 +11,7 @@ import { EvidencePanel, OverviewPanel, ProfilePanel, type PanelContext } from '.
 import { CreatorHomepagePanel } from './CreatorHomepagePanel';
 import { Avatar } from './Media';
 import { useJoinPending } from './useCreatorWrites';
+import { fetchCreatorDetails } from './creatorsApi';
 import { mergeResources, useWorkResources, type WorkResources } from './useWorkResources';
 import pageStyles from './CreatorsPage.module.css';
 import styles from './CreatorDrawer.module.css';
@@ -67,7 +69,7 @@ const LIST_MIN_WIDTH = 600;
 
 export function CreatorDrawer({
   active,
-  item,
+  item: card,
   data,
   query,
   link,
@@ -98,11 +100,20 @@ export function CreatorDrawer({
   const tabButtons = useRef<Record<DrawerTab, HTMLButtonElement | null>>({ overview: null, works: null, evidence: null, profile: null });
   const [tab, setTab] = useState<DrawerTab>(initialTab);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set(restore?.expanded ?? []));
+  const domain = data.domain.domainRef;
+  const details = useQuery({
+    queryKey: ['creators', domain, 'details', card.creatorKey, query],
+    queryFn: ({ signal }) => fetchCreatorDetails(domain, query, card.creatorKey, signal),
+    enabled: active && card.representativesDeferred === true,
+    retry: false,
+  });
+  const item = details.data ?? card;
+  const detailsPending = card.representativesDeferred === true && !details.data;
   const joinPending = useJoinPending(item.creatorKey);
   const resizeStart = useRef<{ x: number; width: number } | null>(null);
   const wasActive = useRef(false);
 
-  const ownRefs = [
+  const ownRefs = detailsPending ? [] : [
     ...item.representatives.map(work => work.workRef),
     ...(item.firstSeenWorkRef ? [item.firstSeenWorkRef] : []),
   ];
@@ -389,6 +400,12 @@ export function CreatorDrawer({
           onLeave(item.creatorKey, { tab, drawerScroll: body.current.scrollTop, expanded: [...expanded] });
         }}
       >
+        {detailsPending ? <div role="tabpanel" id={`${idBase}-panel-${tab}`} aria-labelledby={`${idBase}-tab-${tab}`}>
+          {details.isError ? <>
+            <p role="alert">无法读取该创作者的详细资料。</p>
+            <ActionButton onClick={() => void details.refetch()} busy={details.isFetching}>重试</ActionButton>
+          </> : <p role="status">正在读取创作者的详细资料…</p>}
+        </div> : <>
         <div role="tabpanel" id={`${idBase}-panel-overview`} aria-labelledby={`${idBase}-tab-overview`} hidden={tab !== 'overview'}>
           <OverviewPanel ctx={context} />
         </div>
@@ -413,6 +430,7 @@ export function CreatorDrawer({
         <div role="tabpanel" id={`${idBase}-panel-profile`} aria-labelledby={`${idBase}-tab-profile`} hidden={tab !== 'profile'}>
           <ProfilePanel ctx={context} />
         </div>
+        </>}
       </div>
       <span className="v7-sr-only" aria-live="polite">{active ? name : ''}</span>
       <footer className={styles.footer}>

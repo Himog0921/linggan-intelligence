@@ -35,6 +35,22 @@ async function openDrawer(name = '合成作者 1', url?: string) {
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 
 describe('依据抽屉 · 结构与结论在先', () => {
+  it('fetches details for only the opened creator and preserves the list filters', async () => {
+    const card = { ...itemJson(1), representativesDeferred: true };
+    defaultRoutes(kit, ok(listJson({ items: [card] })));
+    kit.route('GET', '/api/local/creators', ok(listJson({ items: [itemJson(1)] })));
+    const view = renderCreatorsPage(`/corpus/creators?domain=${DOMAIN}&traits=personal_experience`);
+    const creator = await screen.findByRole('button', { name: '合成作者 1' });
+    expect(kit.of('GET', '/api/local/creators')).toHaveLength(0);
+    await view.user.click(creator);
+    await waitFor(() => expect(kit.of('GET', '/api/local/creators')).toHaveLength(1));
+    const detail = kit.of('GET', '/api/local/creators')[0]!.search;
+    expect(detail.get('creatorKey')).toBe(creatorKeyFor('author-1'));
+    expect(detail.get('traits')).toBe('personal_experience');
+    await waitFor(() => expect(screen.queryByText('正在读取创作者的详细资料…')).not.toBeInTheDocument());
+    expect(screen.getByRole('tabpanel', { name: '概览' })).toBeVisible();
+  });
+
   it('头部：名字、小红书 · 用途；三项数字同排；四个分区，默认概览', async () => {
     defaultRoutes(kit);
     const { dialog } = await openDrawer();

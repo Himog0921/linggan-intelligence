@@ -19,7 +19,7 @@ describe('证据库读取', () => {
     const list = await fetchWorkList(DOMAIN, { ...DEFAULT_QUERY, q: '词', lane: 'comments' }, 'cur', undefined);
     expect(list.items).toHaveLength(1);
     const [url, init] = mock.mock.calls[0] ?? [];
-    expect(url).toBe(`/api/local/work-resources?q=${encodeURIComponent('词')}&lane=comments&cursor=cur&domain=${DOMAIN}`);
+    expect(url).toBe(`/api/local/work-resources?q=${encodeURIComponent('词')}&lane=comments&cursor=cur&domain=${DOMAIN}&projection=compact`);
     expect(init).toMatchObject({ method: 'GET', cache: 'no-store', credentials: 'same-origin' });
     expect(String(url).startsWith('/')).toBe(true);
   });

@@ -75,6 +75,34 @@ async fn dead_controls_never_return_results_by_construction() {
     assert_eq!(recent["materialAvailability"]["bodyHasText"], true);
     assert_eq!(recent["materialAvailability"]["retainedComments"], 0);
     assert!(recent.get("inspector").is_none());
+    let compact = get(&app, &format!("{base}&projection=compact")).await;
+    assert_eq!(compact.status, StatusCode::OK, "{}", compact.text);
+    assert!(compact.text.len() < reply.text.len());
+    let rows = reply.json["items"].as_array().unwrap();
+    let compact_rows = compact.json["items"].as_array().unwrap();
+    assert_eq!(compact_rows.len(), rows.len());
+    for (row, small) in rows.iter().zip(compact_rows) {
+        for field in [
+            "identity",
+            "display",
+            "detailUrl",
+            "materialAvailability",
+            "domainUsage",
+        ] {
+            assert_eq!(small[field], row[field], "changed {field}");
+        }
+        assert_eq!(small["media"]["imageCount"], 0);
+        assert!(small["media"].get("images").is_none());
+        let lanes = row["laneSummaries"].as_array().unwrap();
+        let compact_lanes = small["laneSummaries"].as_array().unwrap();
+        assert_eq!(compact_lanes.len(), lanes.len());
+        for (lane, small_lane) in lanes.iter().zip(compact_lanes) {
+            for field in ["lane", "state", "valueState", "retained"] {
+                assert_eq!(small_lane[field], lane[field]);
+            }
+            assert_eq!(small_lane.as_object().unwrap().len(), 4);
+        }
+    }
     let uri = format!("{base}&q=合成关键词");
     let reply = get(&app, &uri).await;
     probe("search with text", &reply, &uri);

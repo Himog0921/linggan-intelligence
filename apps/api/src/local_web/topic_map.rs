@@ -4,7 +4,7 @@ use super::LocalWebState;
 use axum::{
     Extension, Json, Router,
     extract::{
-        Query, State,
+        Path, Query, State,
         rejection::{JsonRejection, QueryRejection},
     },
     http::StatusCode,
@@ -104,6 +104,10 @@ pub(super) fn routes(
         .merge(
             Router::new()
                 .route("/api/local/topic-map/overview", get(overview))
+                .route(
+                    "/api/local/topic-map/materials/{after}/{as_of}",
+                    get(next_materials),
+                )
                 .route("/api/local/topic-map/summary", get(summary))
                 .route("/api/local/topic-map/summary/current", get(current_summary))
                 .layer(CompressionLayer::new().quality(CompressionLevel::Fastest)),
@@ -249,6 +253,37 @@ fn scope_counts_response(snapshot: Result<Arc<TopicMapSnapshot>, Response>) -> R
         .into_response(),
         Err(response) => response,
     }
+}
+async fn next_materials(
+    State(state): State<LocalWebState>,
+    Extension(model): Extension<Arc<TopicMapReadModel>>,
+    Path((after, as_of)): Path<(Uuid, String)>,
+    query: Result<Query<TopicMapQuery>, QueryRejection>,
+) -> Response {
+    let snapshot = match read_qualified_page(&state, &model, query, false).await {
+        Ok(snapshot) => snapshot,
+        Err(response) => return response,
+    };
+    if snapshot.scope["asOf"].as_str() != Some(&as_of) {
+        return error(StatusCode::CONFLICT, "topic_map_material_cursor_expired");
+    }
+    let Some(start) = snapshot
+        .works
+        .iter()
+        .position(|work| work.work_ref == after)
+        .map(|index| index + 1)
+    else {
+        return error(StatusCode::CONFLICT, "topic_map_material_cursor_expired");
+    };
+    let end = (start + linggan_intelligence::topic_map::read_model::MATERIAL_PAGE_SIZE)
+        .min(snapshot.works.len());
+    let works = &snapshot.works[start..end];
+    Json(json!({
+        "domainRef": snapshot.scope["domainRef"],
+        "works": works,
+        "nextCursor": works.last().filter(|_| end < snapshot.works.len()).map(|work| work.work_ref),
+    }))
+    .into_response()
 }
 async fn read_qualified_page(
     state: &LocalWebState,
@@ -447,6 +482,7 @@ mod tests {
             "/api/local/topic-map/summary?domainRef=00000000-0000-4000-8000-000000000001",
             "/api/local/topic-map/scope-counts?domainRef=00000000-0000-4000-8000-000000000001",
             "/api/local/topic-map/scope-counts/current?domainRef=00000000-0000-4000-8000-000000000001",
+            "/api/local/topic-map/materials/00000000-0000-4000-8000-000000000002/proof?domainRef=00000000-0000-4000-8000-000000000001",
             "/api/local/topic-map/overview?domainRef=00000000-0000-4000-8000-000000000001",
             "/api/local/topic-map/evidence?domainRef=00000000-0000-4000-8000-000000000001&workRef=00000000-0000-4000-8000-000000000002",
         ] {
@@ -485,6 +521,65 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    }
+    #[tokio::test]
+    #[ignore = "requires disposable synthetic PostgreSQL proof"]
+    async fn topic_map_material_pages_follow_the_same_scope_and_reject_stale_anchors() {
+        use super::super::evidence_fixture::{Work, create_domain, get, isolated, seed_work};
+        let db = isolated("tm_page").await;
+        let domain = create_domain(&db, "合成图谱分页领域").await;
+        for index in 0..14 {
+            let external = format!("topic-list-{index}");
+            seed_work(&db, domain, &Work::new(&external, "合成图谱材料")).await;
+        }
+        let app = super::super::app_with_database(db);
+        let summary = get(
+            &app,
+            &format!("/api/local/topic-map/summary?domainRef={domain}"),
+        )
+        .await;
+        assert_eq!(summary.status, StatusCode::OK);
+        let first = summary.json["works"].as_array().unwrap();
+        assert_eq!(first.len(), 12);
+        assert_eq!(summary.json["scope"]["totalWorkCount"], 14);
+        let after = first.last().unwrap()["workRef"].as_str().unwrap();
+        let as_of = summary.json["scope"]["asOf"]
+            .as_str()
+            .unwrap()
+            .replace(' ', "%20")
+            .replace('+', "%2B");
+        let next = get(
+            &app,
+            &format!("/api/local/topic-map/materials/{after}/{as_of}?domainRef={domain}"),
+        )
+        .await;
+        assert_eq!(next.status, StatusCode::OK, "{}", next.text);
+        let rest = next.json["works"].as_array().unwrap();
+        assert_eq!(rest.len(), 2);
+        assert!(next.json["nextCursor"].is_null());
+        let combined: Vec<_> = first
+            .iter()
+            .chain(rest)
+            .map(|work| &work["workRef"])
+            .collect();
+        let overview = get(
+            &app,
+            &format!("/api/local/topic-map/overview?domainRef={domain}"),
+        )
+        .await;
+        let full: Vec<_> = overview.json["works"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|work| &work["workRef"])
+            .collect();
+        assert_eq!(combined, full);
+        let stale = get(
+            &app,
+            &format!("/api/local/topic-map/materials/{after}/expired?domainRef={domain}"),
+        )
+        .await;
+        assert_eq!(stale.status, StatusCode::CONFLICT);
     }
     #[tokio::test]
     #[ignore = "requires disposable synthetic PostgreSQL proof"]

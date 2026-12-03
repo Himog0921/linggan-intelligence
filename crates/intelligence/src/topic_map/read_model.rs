@@ -667,17 +667,20 @@ pub fn overview(snapshot: &TopicMapSnapshot) -> Result<Value, serde_json::Error>
 }
 
 /// The first page is bounded independently of the complete statistical scope.
+pub const MATERIAL_PAGE_SIZE: usize = 12;
+
 pub fn first_page(snapshot: &TopicMapSnapshot) -> Result<Value, serde_json::Error> {
     let mut scope = snapshot.scope.clone();
-    scope["loadedWorkCount"] = serde_json::json!(snapshot.works.len().min(12));
+    let returned = snapshot.works.len().min(MATERIAL_PAGE_SIZE);
+    scope["loadedWorkCount"] = serde_json::json!(returned);
     let works = snapshot
         .works
         .iter()
-        .take(12)
+        .take(MATERIAL_PAGE_SIZE)
         .map(serde_json::to_value)
         .collect::<Result<Vec<_>, _>>()?;
     Ok(
-        serde_json::json!({"domains":snapshot.domains,"scope":scope,"topics":snapshot.topics,"works":works,"statistics":snapshot.statistics,"journey":snapshot.journey,"sources":snapshot.sources,"candidates":snapshot.candidates,"changes":snapshot.changes,"alternatives":snapshot.alternatives,"ownCreators":snapshot.own_creators,"methodVersion":snapshot.method_version,"sourceBoundary":snapshot.source_boundary,"materialPage":{"limit":12,"returned":snapshot.works.len().min(12),"complete":snapshot.works.len()<=12}}),
+        serde_json::json!({"domains":snapshot.domains,"scope":scope,"topics":snapshot.topics,"works":works,"statistics":snapshot.statistics,"journey":snapshot.journey,"sources":snapshot.sources,"candidates":snapshot.candidates,"changes":snapshot.changes,"alternatives":snapshot.alternatives,"ownCreators":snapshot.own_creators,"methodVersion":snapshot.method_version,"sourceBoundary":snapshot.source_boundary,"materialPage":{"limit":MATERIAL_PAGE_SIZE,"returned":returned,"complete":returned==snapshot.works.len()}}),
     )
 }
 

@@ -174,7 +174,7 @@ export interface Work {
   annotation: { rationale?: string } | null;
   research: WorkResearch | null;
   media: {
-    cover?: { localAssetUrl?: string | null; url?: string | null };
+    cover?: { localAssetUrl?: string | null; thumbnailUrl?: string | null; url?: string | null };
     [key: string]: unknown;
   };
   preview: { text?: string | null } | string;

@@ -1,5 +1,5 @@
 {
-  "fingerprint": "32b53a93691f2c18a9ffbc6dd06e24d69588c0bdb15511169c9bc5604801b9b5",
+  "fingerprint": "8c0247c107e064f0933a0643bddff96d4955398348f3f95f9493aa500fa9c8eb",
   "inputs": [
     {
       "path": "AGENTS.md",
@@ -315,7 +315,7 @@
     },
     {
       "path": "apps/web/src/pages/collection/tasks/TasksPage.tsx",
-      "sha256": "c7a724f8fa69bc4d26699e7f4c4a162689ecd10492790cde2fa880ae0d17955c"
+      "sha256": "61e23bbd7015d3e9e2fc5856636fe571aa9e55edccb63ce3ed132398b90649bf"
     },
     {
       "path": "apps/web/src/pages/corpus/comments/CommentsPage.tsx",
@@ -399,7 +399,7 @@
     },
     {
       "path": "apps/web/src/pages/ops/OpsPage.tsx",
-      "sha256": "ba98853accc0f095f8373bc2332dee537024e61b15e317960633461b456d09a5"
+      "sha256": "e99cd0ba49ebc2b106319e6a40956140f8cd08d775e51f6c1bd51207923721d7"
     },
     {
       "path": "apps/web/src/pages/ops/OpsScopePicker.tsx",
@@ -487,11 +487,11 @@
     },
     {
       "path": "apps/web/src/pages/topics/engine.tsx",
-      "sha256": "5e81432f5e21248b0caa9bca06723f6cd709da81ecb8a656c57b4f7e54aab3f1"
+      "sha256": "380a768ade86f0f2f0aedca5b71d15f91327f03ae5ac7660a4fb9c60864a13ea"
     },
     {
       "path": "apps/web/src/pages/topics/topicOverview.tsx",
-      "sha256": "5ccde6b704aea660d43110bd64449a83891b0ab5906d71eedf834ed6d3ddb7c0"
+      "sha256": "b371674c193131560bdfcee011b59aaa60f3e178d096a40f45045f2cc8b0f2b9"
     },
     {
       "path": "apps/web/src/pages/workbench/ImagePages.module.css",
@@ -503,7 +503,7 @@
     },
     {
       "path": "apps/web/src/pages/workbench/MaterialDesk.tsx",
-      "sha256": "278325a24d96938452caaba60d55fbe7acb59653416db1bc3f85538908068cf6"
+      "sha256": "30880b680ba8a64e2983c56a2d0ad7be3b993345281cf9fd7b3f14e83afa3027"
     },
     {
       "path": "apps/web/src/pages/workbench/TopicLibrary.tsx",
@@ -515,7 +515,7 @@
     },
     {
       "path": "apps/web/src/pages/workbench/WorkbenchPage.tsx",
-      "sha256": "3c2310838dec0ada3c8e0eec5978c409d8b3de5916497c2fd3c919693017d622"
+      "sha256": "f2e13dd26d85417cb6ede5162203e0e56e1570cac510e65a45f853536b0cca00"
     },
     {
       "path": "apps/web/src/shared/ActionButton.module.css",

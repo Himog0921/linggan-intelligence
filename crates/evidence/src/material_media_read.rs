@@ -144,7 +144,7 @@ fn cover_resource(cover: &CoverSelection) -> Value {
         "state":cover.state,"relationship":"content.cover",
         "sourceRelationship":cover.source_relationship,"selectedBy":cover.selected_by,
         "fallbackUsed":cover.selected_by != "explicit_cover" && cover.selected_by != "none",
-        "localAssetUrl":cover.url,"intrinsicDimensions":cover.dimensions
+        "localAssetUrl":cover.url,"thumbnailUrl":cover.thumbnail_url,"intrinsicDimensions":cover.dimensions
     })
 }
 
@@ -197,6 +197,7 @@ fn build_media_resource(
 
 struct CoverSelection {
     url: Option<String>,
+    thumbnail_url: Option<String>,
     selected_by: &'static str,
     purpose: Option<String>,
     source_relationship: &'static str,
@@ -315,8 +316,12 @@ fn select_cover(
     videos: &[Value],
     derivatives: &[Value],
 ) -> CoverSelection {
-    let explicit_cover = covers.iter().find_map(local_handle);
-    let first_image = images.iter().find_map(local_handle);
+    let explicit_cover = covers
+        .iter()
+        .find_map(|slot| local_handle(slot).map(|url| (slot, url)));
+    let first_image = images
+        .iter()
+        .find_map(|slot| local_handle(slot).map(|url| (slot, url)));
     let video_slot_keys = videos
         .iter()
         .filter_map(|slot| slot.get("slotKey").and_then(Value::as_str))
@@ -333,38 +338,58 @@ fn select_cover(
         })
         .flatten()
     });
-    let (url, selected_by, purpose, source_relationship) = if let Some(url) = explicit_cover {
-        (
-            Some(url),
-            "explicit_cover",
-            Some("cover".to_owned()),
-            "content.cover",
-        )
-    } else if let Some(url) = first_image {
-        (
-            Some(url),
-            "first_body_image",
-            Some("body_image".to_owned()),
-            "content.image",
-        )
-    } else if let Some(url) = video_poster {
-        (
-            Some(url),
-            "video_poster",
-            Some("video".to_owned()),
-            "content.video",
-        )
-    } else {
-        (None, "none", None, "content.cover")
-    };
-    let dimensions = match selected_by {
-        "explicit_cover" => covers.iter().find(|slot| local_handle(slot).is_some()),
-        "first_body_image" => images.iter().find(|slot| local_handle(slot).is_some()),
-        _ => None,
-    }
-    .and_then(|slot| slot.get("intrinsicDimensions"))
-    .cloned()
-    .unwrap_or_else(|| serde_json::json!({"state":"UNKNOWN","width":null,"height":null}));
+    let (url, slot, selected_by, purpose, source_relationship) =
+        if let Some((slot, url)) = explicit_cover {
+            (
+                Some(url),
+                Some(slot),
+                "explicit_cover",
+                Some("cover".to_owned()),
+                "content.cover",
+            )
+        } else if let Some((slot, url)) = first_image {
+            (
+                Some(url),
+                Some(slot),
+                "first_body_image",
+                Some("body_image".to_owned()),
+                "content.image",
+            )
+        } else if let Some(url) = video_poster {
+            (
+                Some(url),
+                None,
+                "video_poster",
+                Some("video".to_owned()),
+                "content.video",
+            )
+        } else {
+            (None, None, "none", None, "content.cover")
+        };
+    let dimensions = slot
+        .and_then(|slot| slot.get("intrinsicDimensions"))
+        .cloned()
+        .unwrap_or_else(|| serde_json::json!({"state":"UNKNOWN","width":null,"height":null}));
+    let thumbnail_url = slot.and_then(|slot| {
+        let slot_key = slot["slotKey"].as_str()?;
+        let sha256 = slot.pointer("/blob/sha256")?.as_str()?;
+        derivatives.iter().find_map(|derivative| {
+            if derivative["kind"] != "thumbnail"
+                || derivative["state"] != "ACQUIRED"
+                || derivative["slotKey"].as_str() != Some(slot_key)
+                || derivative
+                    .pointer("/sourceLocation/inputBlobSha256")
+                    .and_then(Value::as_str)
+                    != Some(sha256)
+            {
+                return None;
+            }
+            derivative
+                .pointer("/sourceLocation/localAssetUrl")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        })
+    });
     let state = if url.is_some() {
         "AVAILABLE"
     } else if covers.is_empty() && images.is_empty() && videos.is_empty() {
@@ -374,6 +399,7 @@ fn select_cover(
     };
     CoverSelection {
         url,
+        thumbnail_url,
         selected_by,
         purpose,
         source_relationship,
@@ -904,7 +930,7 @@ fn project_derivative_rows(
         }
         let derivative_ref = row.get::<Option<Uuid>, _>("derivative_ref");
         let storage_key = row.get::<Option<String>, _>("storage_key");
-        let source_location = if restricted || retired {
+        let mut source_location = if restricted || retired {
             Value::Null
         } else if derivative_ref.is_some()
             && storage_key
@@ -917,6 +943,14 @@ fn project_derivative_rows(
         } else {
             Value::Null
         };
+        if kind == "thumbnail"
+            && let Some(location) = source_location.as_object_mut()
+        {
+            location.insert(
+                "inputBlobSha256".to_owned(),
+                serde_json::json!(row.get::<String, _>("input_blob_sha256")),
+            );
+        }
         derivatives.push(serde_json::json!({"jobRef":row.get::<Uuid,_>("job_ref"),"slotKey":row.get::<Option<String>,_>("slot_key"),"slotOrdinal":row.get::<Option<i32>,_>("slot_ordinal"),"jobCreatedAt":row.get::<String,_>("job_created_at"),"processorKind":row.get::<String,_>("processor_kind"),"contextOnly":row.get::<bool,_>("context_only"),"kind":row.get::<Option<String>,_>("derivative_kind"),"state":state,"displayText":if restricted || retired {None}else{row.get::<Option<String>,_>("display_text")},"languageState":row.get::<Option<String>,_>("language_state"),"languageTag":if restricted || retired {None}else{row.get::<Option<String>,_>("language_tag")},"dispositionState":if retired{"OCR_RETIRED"}else if restricted{"WITHDRAWN_OR_RESTRICTED"}else{"UNKNOWN"},"processorVersion":row.get::<String,_>("processor_version"),"sourceScope":row.get::<String,_>("input_scope"),"sourceLocation":source_location,"reason":reason,"ocrLayering":Value::Null}));
     }
     (
@@ -1029,5 +1063,55 @@ mod overview_tests {
             assert!(overview.get("images").is_none());
             assert!(overview.get("ocr").is_none());
         }
+    }
+
+    #[test]
+    fn list_thumbnail_belongs_to_the_selected_cover_and_its_current_bytes() {
+        let cover = json!({
+            "purpose": "cover", "slotKey": "cover", "localAssetUrl": "/api/local/media/current",
+            "blob": {"deliveryState": "INLINE_SAFE", "sha256": "current"}
+        });
+        let thumbnail = |slot, sha, state, url| {
+            json!({
+                "kind": "thumbnail", "slotKey": slot, "state": state,
+                "sourceLocation": {"inputBlobSha256": sha, "localAssetUrl": url}
+            })
+        };
+        let ineligible = [
+            thumbnail("cover", "old", "ACQUIRED", "/api/local/derivative/old"),
+            thumbnail(
+                "image",
+                "current",
+                "ACQUIRED",
+                "/api/local/derivative/wrong-slot",
+            ),
+            thumbnail(
+                "cover",
+                "current",
+                "WITHDRAWN_OR_RESTRICTED",
+                "/api/local/derivative/restricted",
+            ),
+        ];
+        let (original, _, _) = build_media_overview(std::slice::from_ref(&cover), &ineligible);
+        assert!(original["cover"]["thumbnailUrl"].is_null());
+        let eligible = [
+            ineligible.as_slice(),
+            &[thumbnail(
+                "cover",
+                "current",
+                "ACQUIRED",
+                "/api/local/derivative/current",
+            )],
+        ]
+        .concat();
+        let (with_thumbnail, _, _) = build_media_overview(&[cover], &eligible);
+        assert_eq!(
+            with_thumbnail["cover"]["thumbnailUrl"],
+            "/api/local/derivative/current"
+        );
+        assert_eq!(
+            with_thumbnail["cover"]["localAssetUrl"],
+            "/api/local/media/current"
+        );
     }
 }

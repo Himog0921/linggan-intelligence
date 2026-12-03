@@ -187,6 +187,7 @@ function parseItem(record: Json): CreatorItem {
     candidateHighLikeCount: optNum(record, 'candidateHighLikeCount'),
     matchedWorkRefs: strList(record, 'matchedWorkRefs'),
     representatives: list(record, 'representatives', parseWork),
+    representativesDeferred: optBool(record, 'representativesDeferred') === true,
   };
 }
 
@@ -341,14 +342,23 @@ export async function fetchObservationRecord(domain: string, creatorKey: string,
 
 export async function fetchCreators(domain: string, query: CreatorQuery, signal?: AbortSignal): Promise<CreatorList> {
   const params = toApiParams(domain, query);
-  return parseCreatorList(await requestJson(`${API}/creators?${params}`, signal ? { signal } : {}));
+  return parseCreatorList(await requestJson(`${API}/creators/cards?${params}`, signal ? { signal } : {}));
+}
+
+export async function fetchCreatorDetails(domain: string, query: CreatorQuery, creatorKey: string, signal: AbortSignal): Promise<CreatorItem> {
+  const params = toApiParams(domain, { ...query, page: 0 });
+  params.set('creatorKey', creatorKey);
+  const result = parseCreatorList(await requestJson(`${API}/creators?${params}`, { signal }));
+  const item = result.items.find(row => row.creatorKey === creatorKey);
+  if (!item || result.domain.domainRef !== domain) throw new Error('当前范围内无法读取该创作者');
+  return item;
 }
 
 /** 批量读取作品资源（标题、头像、封面）。一次最多 100 个。 */
 export async function fetchWorkResources(domain: string, refs: readonly string[], signal?: AbortSignal): Promise<WorkResource[]> {
   const unique = [...new Set(refs)].slice(0, 100);
   if (unique.length === 0) return [];
-  const params = new URLSearchParams({ domain, publicRefs: unique.join(',') });
+  const params = new URLSearchParams({ domain, publicRefs: unique.join(','), projection: 'compact' });
   return parseWorkResources(await requestJson(`${API}/work-resources?${params}`, signal ? { signal } : {}));
 }
 

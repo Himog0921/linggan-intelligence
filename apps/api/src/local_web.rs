@@ -161,6 +161,7 @@ use linggan_storage_postgres::Database;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use tower_http::{CompressionLevel, compression::CompressionLayer};
 use std::{
     collections::{BTreeSet, HashMap},
     fs,
@@ -498,9 +499,11 @@ fn material_api_routes() -> Router<LocalWebState> {
         )
         .route(
             "/api/local/work-resources",
-            get(evidence_library_json).layer(axum::middleware::from_fn(
-                comment_study::local_comment_study_guard,
-            )),
+            get(evidence_library_json)
+                .layer(CompressionLayer::new().quality(CompressionLevel::Fastest))
+                .layer(axum::middleware::from_fn(
+                    comment_study::local_comment_study_guard,
+                )),
         )
         .route(
             "/api/local/work-resources/{public_ref}/comments",
@@ -774,7 +777,7 @@ async fn evidence_library_json(
     if !domain_exists {
         return local_read_json_error(axum::http::StatusCode::NOT_FOUND, "unknown_domain");
     }
-    match material_projection::compose_json(database, &query).await {
+    match material_projection::compose_json(database, &query, params.projection).await {
         Ok(response) => Json(response).into_response(),
         Err(WorkResourceReadError::InvalidCursor | WorkResourceReadError::UnsupportedSort) => {
             local_read_json_error(

@@ -131,7 +131,9 @@ API子路由拥有进程内可重建完整投影，最多4个范围，60秒后�
 
 `GET /api/local/topic-map/scope-counts` 和 `GET /api/local/topic-map/scope-counts/current` 接受与摘要相同的 TopicMapQuery，分别复用普通页面与当前版本的读取资格。它们只返回 `domainRef`、`totalWorkCount` 和 `unclassifiedWorkCount`，计数仍来自同一完整范围。选定主题后的全领域口径使用去掉 `topicRef` 的同一组筛选参数。
 
-摘要声明 `materialPage.complete`，且返回数和范围总数都等于实际作品数时，首批即为完整材料。其他情况继续读取 `overview`，并以完整版本替换当前快照。
+摘要声明 `materialPage.complete`，且返回数和范围总数都等于实际作品数时，首批即为完整材料。
+
+默认概览中的「最新材料」可从完整统计与首批作品直接开始浏览。后续使用 `GET /api/local/topic-map/materials/{after}/{as_of}`，沿同一组范围参数从上一条作品继续，每批最多 12 篇。服务端拒绝已经失效的读取时间或作品锚点，页面可重新读取。关键词、高表现/常规筛选和需要全量材料的分析按需读取完整概览，保留原统计和搜索口径。媒体列表优先使用与当前封面槽位和原始字节匹配的合格缩略图，原媒体句柄仍用于详情。
 
 ## 运营方向清单
 

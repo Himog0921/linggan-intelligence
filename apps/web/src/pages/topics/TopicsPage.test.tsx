@@ -224,6 +224,30 @@ describe("Topic React interaction and lifetime", () => {
       screen.queryByRole("button", { name: "合成材料 0" }),
     ).not.toBeInTheDocument();
   });
+  it("loads one material batch at a time until a full-scope search needs the overview", async () => {
+    const all = topicSnapshot(Array.from({ length: 13 }, (_, index) => topicWork(index)));
+    const first = { ...all, works: all.works.slice(0, 12),
+      scope: { ...all.scope, loadedWorkCount: 12 },
+      materialPage: { limit: 12, returned: 12, complete: false } };
+    const fetcher = vi.fn(async (path: string) => jsonResponse(
+      path.includes("/summary?") ? first :
+        path.includes("/materials/") ? { domainRef: topicDomain, works: all.works.slice(12), nextCursor: null } :
+          path.includes("/overview?") ? all : defaultRead(path),
+    ));
+    vi.stubGlobal("fetch", fetcher);
+    page();
+    const next = await screen.findByRole("button", { name: "读取下一批材料" });
+    expect(screen.getByLabelText("基础概览指标")).toHaveTextContent("13");
+    expect(fetcher.mock.calls.some(([path]) => path.includes("/overview?"))).toBe(false);
+    await userEvent.click(next);
+    await screen.findByRole("button", { name: "合成材料 12" });
+    expect(fetcher.mock.calls.filter(([path]) => path.includes("/materials/"))).toHaveLength(1);
+    expect(fetcher.mock.calls.some(([path]) => path.includes("/overview?"))).toBe(false);
+    const input = screen.getByRole("searchbox", { name: "查找材料与方向" });
+    await userEvent.type(input, "材料 12{Enter}");
+    await waitFor(() => expect(fetcher.mock.calls.filter(([path]) => path.includes("/overview?"))).toHaveLength(1));
+    expect(await screen.findByRole("button", { name: "合成材料 12" })).toBeVisible();
+  });
   it("submits the editable manual form once with the exact selected source", async () => {
     const posts: Record<string, unknown>[] = [];
     vi.stubGlobal(

@@ -56,6 +56,10 @@ export interface TopicOverviewContext {
   readonly topic: (ref: string | null | undefined) => T.Topic | undefined;
   readonly snapshot: T.Snapshot | null;
   readonly domainScope: T.ScopeCounts | undefined;
+  readonly pagedBrowse: boolean;
+  readonly nextMaterialCursor: string | null;
+  readonly materialPageLoading: boolean;
+  readonly materialPageError: string;
   readonly loading: boolean;
   readonly readError: string;
   readonly requireSnapshot: () => T.Snapshot;
@@ -339,7 +343,7 @@ export function createTopicOverview(context: TopicOverviewContext) {
   }
   function materialWorkspace() {
     const ns = workspaceWorks(),
-      limit = 12,
+      limit = context.pagedBrowse ? ns.length : 12,
       filtered = Boolean(context.state.query) || context.state.materialMode !== "latest",
       loaded = list(context.snapshot?.works).length,
       total = context.snapshot?.scope.totalWorkCount,
@@ -409,6 +413,15 @@ export function createTopicOverview(context: TopicOverviewContext) {
           ) : (
             emptyWorkspace()
           )}
+          {context.materialPageError && context.pagedBrowse ? (
+            <p role="alert">{context.materialPageError} {btn("重新读取", "refresh")}</p>
+          ) : null}
+          {context.pagedBrowse && context.nextMaterialCursor ? (
+            <div className={cls("lgi-tm-evidence-footer")}>
+              {btn(context.materialPageLoading ? "正在读取下一批…" : "读取下一批材料", "load-next-materials",
+                "", "lgi-tm-text-action", { disabled: context.materialPageLoading })}
+            </div>
+          ) : null}
         </section>
       </>
     );
@@ -2569,19 +2582,19 @@ export function createTopicOverview(context: TopicOverviewContext) {
     return filtered.sort((a, b) => publicationOrder(b) - publicationOrder(a));
   }
   function coverUrl(w: T.Work) {
-    const value = w.media?.cover?.localAssetUrl;
-    if (typeof value !== "string") return "";
-    try {
-      const url = new URL(value, location.origin);
-      return url.origin === location.origin &&
-        ["/api/local/media/", "/api/local/derivative/"].some((prefix) =>
-          url.pathname.startsWith(prefix),
-        )
-        ? url.href
-        : "";
-    } catch {
-      return "";
+    for (const value of [w.media?.cover?.thumbnailUrl, w.media?.cover?.localAssetUrl]) {
+      if (typeof value !== "string") continue;
+      try {
+        const url = new URL(value, location.origin);
+        if (url.origin === location.origin &&
+          ["/api/local/media/", "/api/local/derivative/"].some((prefix) => url.pathname.startsWith(prefix))) {
+          return url.href;
+        }
+      } catch {
+        continue;
+      }
     }
+    return "";
   }
   function avatar(name: string | null | undefined) {
     const initials = Array.from(typeof name === "string" ? name.trim() : "")

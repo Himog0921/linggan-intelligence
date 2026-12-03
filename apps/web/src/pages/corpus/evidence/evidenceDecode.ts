@@ -104,10 +104,10 @@ function parseListMedia(media: Json | null): ListMedia {
     coverUrl: imagePath(cover.localAssetUrl),
     avatarState: optStr(avatar, 'state') ?? 'NOT_OBSERVED',
     avatarUrl: optStr(avatarBlob, 'deliveryState') === 'INLINE_SAFE' ? mediaPath(avatar.localAssetUrl) : null,
-    imageCount: images.length,
-    coverCandidateCount: covers.length,
-    videoCount: videos.length,
-    localObjectCount: local + (mediaPath(cover.localAssetUrl) !== null ? 1 : 0),
+    imageCount: optNum(source, 'imageCount') ?? images.length,
+    coverCandidateCount: optNum(source, 'coverCandidateCount') ?? covers.length,
+    videoCount: optNum(source, 'videoCount') ?? videos.length,
+    localObjectCount: optNum(source, 'localObjectCount') ?? local + (mediaPath(cover.localAssetUrl) !== null ? 1 : 0),
   };
 }
 

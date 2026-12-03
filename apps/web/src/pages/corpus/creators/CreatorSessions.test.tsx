@@ -64,7 +64,7 @@ async function openWorks(view: View, name: string) {
 
 /** 两页列表：第一页 1、2 号；第二页 3 号。按地址里的 page 回答，重读同一页也稳定。 */
 function pagedList() {
-  kit.route('GET', '/api/local/creators', call => {
+  kit.route('GET', '/api/local/creators/cards', call => {
     const page = Number(call.search.get('page') ?? '0');
     return {
       status: 200,
@@ -248,7 +248,7 @@ describe('页面会话 · 上一位 / 下一位', () => {
 
     await view.user.click(within(third).getByRole('button', { name: '上一位' }));
     await screen.findByRole('complementary', { name: '合成作者 2' });
-    expect(kit.of('GET', '/api/local/creators')).toHaveLength(1);
+    expect(kit.of('GET', '/api/local/creators/cards')).toHaveLength(1);
   });
 
   it('进入未访问过的作者时沿用当前页签，连续浏览不回到概览', async () => {
@@ -304,7 +304,7 @@ describe('页面会话 · 同一作者在不同领域', () => {
         collectionState: '观察中',
       },
     }));
-    kit.route('GET', '/api/local/creators', call => {
+    kit.route('GET', '/api/local/creators/cards', call => {
       const other = call.search.get('domain') === OTHER_DOMAIN;
       const base = listJson({ items: other ? [itemJson(1)] : [itemJson(1), itemJson(2)] });
       return {

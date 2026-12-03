@@ -207,6 +207,7 @@ const work = (row: Json): T.Work => ({
   media: {
     cover: optionalObject(d.obj(row, "media"), "cover", (c) => ({
       localAssetUrl: d.optStr(c, "localAssetUrl"),
+      thumbnailUrl: d.optStr(c, "thumbnailUrl"),
       url: d.optStr(c, "url"),
     })),
   },
@@ -350,6 +351,12 @@ const scopeCounts = (row: Json): T.ScopeCounts => ({
 });
 export const decodeScopeCounts = (value: unknown): T.ScopeCounts =>
   d.decode(value, scopeCounts);
+export const decodeMaterialBatch = (value: unknown) =>
+  d.decode(value, row => ({
+    domainRef: nullable(row, "domainRef", text),
+    works: d.list(row, "works", work),
+    nextCursor: nullable(row, "nextCursor", text),
+  }));
 export const decodeSnapshot = (value: unknown): T.Snapshot =>
   d.decode(value, (row) => ({
     domains: d.list(row, "domains", (r) => ({

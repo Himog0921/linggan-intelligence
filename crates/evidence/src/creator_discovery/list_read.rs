@@ -10,6 +10,21 @@ pub async fn load_list_timed(
     database: &Database,
     q: &CreatorScope,
 ) -> Result<(Value, ReadTimings), DiscoveryError> {
+    load_projection(database, q, false).await
+}
+
+pub async fn load_card_list_timed(
+    database: &Database,
+    q: &CreatorScope,
+) -> Result<(Value, ReadTimings), DiscoveryError> {
+    load_projection(database, q, true).await
+}
+
+async fn load_projection(
+    database: &Database,
+    q: &CreatorScope,
+    cards: bool,
+) -> Result<(Value, ReadTimings), DiscoveryError> {
     q.validate().map_err(DiscoveryError::Invalid)?;
     let started = Instant::now();
     let mut timing = ReadTimings::default();
@@ -18,7 +33,7 @@ pub async fn load_list_timed(
         .execute(&mut *tx)
         .await?;
     timing.pool = started.elapsed();
-    let value = read_in(&mut tx, q, &mut timing).await?;
+    let value = read_in(&mut tx, q, &mut timing, cards).await?;
     tx.commit().await?;
     timing.read = started.elapsed();
     Ok((value, timing))
@@ -28,12 +43,25 @@ async fn read_in(
     tx: &mut Transaction<'_, Postgres>,
     q: &CreatorScope,
     timing: &mut ReadTimings,
+    cards: bool,
 ) -> Result<Value, DiscoveryError> {
     let mut deferred = HashMap::new();
     let mut data = load_materials_scoped_in(tx, q, None, None, Some(&mut deferred), timing).await?;
     let aggregate_started = Instant::now();
     let mut page = aggregate(&data, q);
     timing.aggregate += aggregate_started.elapsed();
+    if cards {
+        for item in page["items"].as_array_mut().into_iter().flatten() {
+            if let Some(works) = item["representatives"].as_array_mut() {
+                works.truncate(1);
+                if let Some(work) = works.first_mut().and_then(Value::as_object_mut) {
+                    work.retain(|key, _| matches!(key.as_str(), "workRef" | "title" | "likes"));
+                }
+            }
+            item["representativesDeferred"] = json!(true);
+        }
+        return Ok(page);
+    }
     let needed: HashSet<Uuid> = page["items"]
         .as_array()
         .into_iter()

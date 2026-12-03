@@ -182,6 +182,7 @@ export function MaterialDesk({
     queries: works.map(work => ({
       queryKey: ['creation-desk-document', work.workId, work.revisionId],
       queryFn: ({ signal }: { signal: AbortSignal }) => api.readWork(work.workId, signal),
+      enabled: work.workId !== currentWorkId,
       retry: false,
       gcTime: 0,
     })),
@@ -221,7 +222,7 @@ export function MaterialDesk({
     retry: false,
     gcTime: 0,
   });
-  const ready = documents.every(item => item.isSuccess);
+  const ready = works.every((work, index) => work.workId === currentWorkId || documents[index]?.isSuccess);
   const [moved, setMoved] = useState<Record<string, Spot>>({});
   const [sized, setSized] = useState<Record<string, { w: number; h: number }>>({});
   const [cardMoved, setCardMoved] = useState<Record<string, Spot>>({});

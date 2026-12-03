@@ -323,6 +323,7 @@ fn runtime_token_source_matches_the_full_lids_baseline() {
 #[test]
 fn default_local_query_is_latest_accepted_discovery_and_explicit_windows_remain_published_only() {
     let default = material_projection::local_query(&material_projection::EvidenceLibraryParams {
+        projection: None,
         creator_key: None,
         creator_filter: None,
         _return_to: None,
@@ -346,6 +347,7 @@ fn default_local_query_is_latest_accepted_discovery_and_explicit_windows_remain_
     assert_eq!(default.published_window(), None);
 
     let explicit = material_projection::local_query(&material_projection::EvidenceLibraryParams {
+        projection: None,
         creator_key: None,
         creator_filter: None,
         _return_to: None,
