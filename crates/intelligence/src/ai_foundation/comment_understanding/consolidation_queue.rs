@@ -54,6 +54,8 @@ pub struct StartConsolidation {
     pub expected_task_revision: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub research_batch_ref: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub judgment_only: bool,
 }
 
 pub async fn start_consolidation(
@@ -73,7 +75,9 @@ pub(super) async fn start_in_mode(
     if let Some(receipt) = command.replay()? {
         return Ok(receipt);
     }
-    if !mode.allows(request.research_batch_ref) {
+    if !mode.allows(request.research_batch_ref)
+        || request.judgment_only != request.research_batch_ref.is_some()
+    {
         return Err(FoundationError::AdmissionDenied(vec![
             "comment_consolidation_pilot_scope".into(),
         ]));
@@ -125,8 +129,12 @@ async fn lock_pilot_origin(
         ]));
     }
     let already_linked: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM linggan_comment_problem_consolidation_batch
-         WHERE research_batch_ref=$1)",
+        "SELECT EXISTS(
+            SELECT 1 FROM linggan_comment_problem_consolidation_batch scope
+            JOIN linggan_ai_batch_item item USING(batch_ref)
+            WHERE scope.research_batch_ref=$1
+               OR item.input_ref @> jsonb_build_object('pilotBatchRef',$1::uuid,'judgmentOnly',true)
+         )",
     )
     .bind(origin)
     .fetch_one(&mut **tx)
@@ -246,6 +254,7 @@ async fn enqueue_in(
         input: InputRef::CommentProblemConsolidation {
             domain_ref: domain,
             pilot_batch_ref,
+            judgment_only: pilot_batch_ref.is_some(),
         },
     }];
     let hash = batch_store::input_hash(TASK, &inputs, false)?;
@@ -256,7 +265,9 @@ async fn enqueue_in(
     )
     .bind(batch)
     .bind(domain)
-    .bind(origin)
+    // The pilot's source is frozen in the item. It does not claim the source's formal
+    // consolidation slot, which is used to select the automatic backlog.
+    .bind(origin.filter(|_| pilot_batch_ref.is_none()))
     .execute(&mut **tx)
     .await?;
     if changed.rows_affected() == 0 {

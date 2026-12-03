@@ -822,8 +822,8 @@ async fn consolidation_pilot_enqueues_only_the_selected_terminal_batch() {
     let reminder = env.comment("pilot-first-work", "c1", "我的孩子得提醒才开始", "reader-a").await;
     let prodding = env.comment("pilot-second-work", "c2", "我家孩子要催促才动笔", "reader-b").await;
     let (_, older) = env.run(&[selection(first, reminder)], false).await;
-    let (_, selected) = env.run(&[selection(second, prodding)], false).await;
     env.settle(older).await;
+    let (_, selected) = env.run(&[selection(second, prodding)], false).await;
     env.settle(selected).await;
     setup::enable(&env.db, task_scope.clone()).await;
     enable_embedding(&env.db, BudgetPolicy::Unlimited).await;
@@ -835,6 +835,7 @@ async fn consolidation_pilot_enqueues_only_the_selected_terminal_batch() {
         domain_ref: support::D,
         expected_task_revision: revision,
         research_batch_ref: Some(older),
+        judgment_only: true,
     };
     assert!(matches!(
         start_in_mode(&env.db, &request, mode).await,
@@ -842,6 +843,12 @@ async fn consolidation_pilot_enqueues_only_the_selected_terminal_batch() {
             if reasons == ["comment_consolidation_pilot_scope"]
     ));
     let request = StartConsolidation { research_batch_ref: Some(selected), ..request };
+    let old_request = StartConsolidation { judgment_only: false, ..request };
+    assert!(matches!(
+        start_in_mode(&env.db, &old_request, mode).await,
+        Err(crate::ai_foundation::store::FoundationError::AdmissionDenied(reasons))
+            if reasons == ["comment_consolidation_pilot_scope"]
+    ));
     let receipt = start_in_mode(&env.db, &request, mode).await.unwrap();
     assert_eq!(start_in_mode(&env.db, &request, mode).await.unwrap(), receipt);
     let duplicate = StartConsolidation { command_ref: Uuid::new_v4(), ..request };
@@ -852,15 +859,16 @@ async fn consolidation_pilot_enqueues_only_the_selected_terminal_batch() {
     ));
     tick_in_mode(&env.db, mode).await.unwrap();
 
-    let queued: Vec<(Uuid, String, String)> = sqlx::query_as(
-        "SELECT scope.research_batch_ref,batch.kind,item.input_ref->>'pilotBatchRef'
+    let queued: Vec<(Option<Uuid>, String, String, bool)> = sqlx::query_as(
+        "SELECT scope.research_batch_ref,batch.kind,item.input_ref->>'pilotBatchRef',
+          (item.input_ref->>'judgmentOnly')::bool
          FROM linggan_comment_problem_consolidation_batch scope
          JOIN linggan_ai_batch batch USING(batch_ref) JOIN linggan_ai_batch_item item USING(batch_ref)",
     )
     .fetch_all(env.db.pool())
     .await
     .unwrap();
-    assert_eq!(queued, vec![(selected, "interactive".into(), selected.to_string())]);
+    assert_eq!(queued, vec![(None, "interactive".into(), selected.to_string(), true)]);
     assert_eq!(
         count(&env.db, "SELECT count(*) FROM linggan_comment_problem_consolidation_dispatch").await,
         0
@@ -934,7 +942,23 @@ async fn consolidation_pilot_enqueues_only_the_selected_terminal_batch() {
     assert_eq!(outcome["pairingMode"], "vector");
     assert_eq!(outcome["candidatesInScope"], 1);
     assert_eq!(outcome["askedPairs"], 1);
-    assert_eq!(outcome["redirects"], 1);
+    assert_eq!(outcome["redirects"], 0);
+    assert_eq!(outcome["decidedPairs"], 1);
+    assert_eq!(
+        count(&env.db, "SELECT count(*) FROM linggan_comment_problem_redirect").await,
+        0
+    );
+    let runs = read_runs(&env.db, support::D).await.unwrap();
+    let pilot = &runs["consolidations"][0];
+    assert_eq!(pilot["researchBatchRef"], json!(selected));
+    assert_eq!(pilot["judgmentOnly"], true);
+    assert_eq!(pilot["pairReceipts"][0]["verdict"], "same");
+    assert_eq!(pilot["pairReceipts"][0]["status"], "decided");
+    assert!(pilot["pairReceipts"][0]["reason"].is_null());
+    let requests = env.unit_requests();
+    let request = requests.last().expect("the synthetic pilot reached the fixture");
+    assert_eq!(request["pairs"].as_array().unwrap().len(), 1);
+    assert_eq!(request["instruction"], crate::ai_foundation::comment_understanding::JUDGMENT_INSTRUCTION);
     assert_eq!(
         count(&env.db, "SELECT count(*) FROM linggan_comment_problem_consolidation_batch").await,
         1

@@ -76,7 +76,9 @@
 - **向量配对（`vector`）**：`comment_embedding` 闸门开启时使用，与目录大小无关。范围是本次研究批次新建、当前仍为候选的需求；领域级手动整理为领域当前全部候选，新的在前。手动单批试跑只以指定研究批次新建且当前仍为候选的需求为起点，两种入口都在全领域当前需求中找近邻。每个候选取余弦相似度最高的 `PAIR_TOP_K`（8）个当前需求，相似度不低于 `PAIR_FLOOR`（0.45）。逐个候选加入，单次调用最多 400 个配对、200 个需求；装不下的候选计入回执 `deferredCandidates`，还没有向量的计入 `unvectoredCandidates`，都不会被配对。载荷额外列出 `pairs`（`pairKey`、`left`、`right`），模型只判断列出的配对。向量配对只读已存的定义向量，从不调用本机运行时。领域内还有当前定义缺向量时，整理条目以等待原因 `comment_vectors_pending` 延后，不计费，由执行器的维护步骤（§12）补齐后再领取，不退回全量模式。相似邻居在准备事务之前、不持有重定向锁时排好；准备事务在锁内只按当时的需求状态过滤并套用上限。
 - **全量配对（`full`）**：G4 之前的模式，只在 `comment_embedding` 闸门关闭时使用。读取完整 V2 目录，上限 150 个候选、200 个需求，超过上限以 `comment_catalog_too_large` 跳过。至少一方为候选的需求配对全部提出。
 
-配对键为 `q<a>-<b>`（`a<b`，按载荷目录的序号），派发记录冻结每个别名对应的两个需求。没有可比较的配对时以 `comment_consolidation_no_pairs` 跳过，且无模型调用。请求载荷为需求定义、状态和短别名。响应允许省略无结论的配对。
+配对键为 `q<a>-<b>`（`a<b`，按载荷目录的序号），派发记录冻结每个别名对应的两个需求。没有可比较的配对时以 `comment_consolidation_no_pairs` 跳过，且无模型调用。请求载荷为需求定义、状态和短别名。正式整理的响应允许省略无结论的配对。
+
+单批试跑只保存判定，包含 `same` 的回执也不会写重定向。试跑来源冻结在条目中，不占用源批次的正式整理位置。请求每个配对键恰好返回一次，允许显式 `uncertain`。有效响应的 `pairReceipts[]` 覆盖每个派发键，记录需求引用与状态 `decided`、`uncertain`、`omitted`、`filtered`。过滤项附错误码。无法映射到已派发键的响应项单独计为 `unmappedPairEntries`。整包格式错误沿用调用失败回执，逐对覆盖未知。通过校验的自由文本理由不留存。
 
 写重定向时重新检查两方仍是当前需求。成功的整理调用回执保存 `pairDecisions[]`，通过 `pairKey` 关联派发记录，并记录 `verdict` 和 `application`。后者包括 `redirect_applied`、`pair_no_longer_current`、`kept_separate`。回执省略模型自由文本理由。`revoke_redirect` 校验领域，在同一事务追加撤销和命令回执。同一命令重放返回原回执，重复撤销不新增记录。
 
@@ -135,7 +137,7 @@ Opportunity 从有效支持视图读取 V2 归属并保留原始支持键。当�
 | `GET /runs`、`GET /runs/{batch}`、`POST /cancel` | 领域内最近运行、单元和评论回执、失败重选项、用量和取消。 |
 | `GET /latest`、`GET /overview` | 评论最近执行和当前可展示结果分开读取。概览展示当前 V2 信号、正式需求与候选数量。 |
 | `GET /problems`、`GET /problems/{problem}` | 当前需求列表、作者与作品计数、最多三段代表原声、重定向和撤销历史。 |
-| `POST /consolidation`、`POST /redirects/revoke` | 手动提交候选整理，在当前领域撤销已发生的合并。单批试跑模式只接受与运行配置相同的 `researchBatchRef`。 |
+| `POST /consolidation`、`POST /redirects/revoke` | 手动提交候选整理，在当前领域撤销已发生的合并。单批试跑要求 `judgmentOnly: true`，且 `researchBatchRef` 与运行配置相同。逐对回执从 `GET /runs` 读取。 |
 
 以下列表字段为增量字段，旧客户端可以忽略：
 

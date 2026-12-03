@@ -175,13 +175,16 @@ pub async fn read_runs(db: &Database, domain: Uuid) -> Result<Value, FoundationE
         "SELECT revision FROM linggan_ai_task_setting WHERE task_key='comment_problem_consolidation'",
     ).fetch_one(db.pool()).await?;
     let consolidations: Vec<Value> = sqlx::query_scalar(
-        "SELECT jsonb_build_object('batchRef',batch.batch_ref,'researchBatchRef',scope.research_batch_ref,
+        "SELECT jsonb_build_object('batchRef',batch.batch_ref,
+           'researchBatchRef',COALESCE(to_jsonb(scope.research_batch_ref),item.input_ref->'pilotBatchRef'),
+           'judgmentOnly',item.input_ref->'judgmentOnly','pairReceipts',invocation.result->'pairReceipts',
            'createdAt',batch.created_at,'kind',batch.kind,'state',control.state,
            'failureCode',control.failure_code,'waitReason',control.wait_reason,'output',control.output)
          FROM linggan_comment_problem_consolidation_batch scope
          JOIN linggan_ai_batch batch USING(batch_ref)
          JOIN linggan_ai_batch_item item USING(batch_ref)
          JOIN linggan_ai_batch_item_control control USING(item_ref)
+         LEFT JOIN linggan_model_invocation invocation ON invocation.invocation_ref=control.invocation_ref
          WHERE scope.domain_ref=$1 ORDER BY batch.created_at DESC,batch.batch_ref DESC LIMIT 20"
     ).bind(domain).fetch_all(db.pool()).await?;
     let mode = ConsolidationMode::configured();

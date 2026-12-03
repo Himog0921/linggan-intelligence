@@ -32,8 +32,10 @@ pub use consolidation::{
     accept_consolidation, consolidation_schema,
 };
 pub(crate) use consolidation::{
+    ConsolidationAssessment, ConsolidationPurpose, JUDGMENT_INSTRUCTION, PairOutcome,
     LISTED_PAIRS_REQUIREMENT as CONSOLIDATION_LISTED_PAIRS_REQUIREMENT,
     RESPONSE_REQUIREMENTS as CONSOLIDATION_RESPONSE_REQUIREMENTS,
+    assess_consolidation, schema_for as consolidation_schema_for,
 };
 pub use context::work_context;
 pub use contract::{

@@ -106,6 +106,12 @@ export async function readRuns(domain: string, signal?: AbortSignal) {
     consolidations: list(row, 'consolidations', item => ({ batchRef: str(item, 'batchRef'), createdAt: str(item, 'createdAt'),
       state: str(item, 'state'), failureCode: optStr(item, 'failureCode'), researchBatchRef: optStr(item, 'researchBatchRef'),
       kind: optStr(item, 'kind'), waitReason: optStr(item, 'waitReason'),
+      judgmentOnly: optBool(item, 'judgmentOnly') ?? false,
+      pairReceipts: item.pairReceipts == null ? null : list(item, 'pairReceipts', pair => ({
+        pairKey: str(pair, 'pairKey'), problemRefs: strList(pair, 'problemRefs'),
+        status: str(pair, 'status'), verdict: optStr(pair, 'verdict'), code: optStr(pair, 'code'),
+      })),
+      unmappedPairEntries: optObj(item, 'output') ? optNum(obj(item, 'output'), 'unmappedPairEntries') : null,
       redirects: optObj(item, 'output') ? optNum(obj(item, 'output'), 'redirects') : null })),
   }));
 }
@@ -136,7 +142,7 @@ export async function cancelRun(domainRef: string, batchRef: string, commandRef:
   });
 }
 export const startConsolidation = (domainRef: string, expectedTaskRevision: number, commandRef: string, researchBatchRef?: string) =>
-  post('/consolidation', { domainRef, expectedTaskRevision, commandRef, researchBatchRef });
+  post('/consolidation', { domainRef, expectedTaskRevision, commandRef, researchBatchRef, judgmentOnly: researchBatchRef ? true : undefined });
 export const revokeRedirect = (domainRef: string, redirectRef: string, commandRef: string) => post('/redirects/revoke', { domainRef, redirectRef, commandRef });
 
 function problemSummary(row: Record<string, unknown>) {

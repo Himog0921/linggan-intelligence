@@ -1,7 +1,9 @@
 //! The dedicated AI process. Its session heartbeat runs while claims and child calls await.
 use super::{ExecutorError, ExecutorSession, ocr_recognition, probe, queue, schema, writing};
 use crate::{
-    ai_foundation::{TaskKey, comment_understanding::consolidation_queue::ConsolidationMode},
+    ai_foundation::{
+        TaskKey, batch_store::InputRef, comment_understanding::consolidation_queue::ConsolidationMode,
+    },
     model_secrets::ModelSecretStore, model_worker_drain::ModelWorkerDrain,
     pi_adapter::PiAdapter,
 };
@@ -369,19 +371,25 @@ async fn fill_slots(
                 }
                 _ => Err(ExecutorError::Invalid),
             };
-            if result.is_ok() && let Some(sync) = opportunity_sync {
-                if matches!(item.task_key, TaskKey::CommentUnderstanding | TaskKey::CommentProblemConsolidation) {
-                    let succeeded = sqlx::query_scalar(
-                        "SELECT state='succeeded' FROM linggan_ai_batch_item_control WHERE item_ref=$1",
-                    )
-                    .bind(item.item_ref)
-                    .fetch_one(db.pool())
-                    .await;
-                    match succeeded {
-                        Ok(true) => sync.request(),
-                        Ok(false) => {}
-                        Err(error) => sync.defer(&error),
+            let affects_opportunities = matches!(
+                item.input,
+                InputRef::CommentResearchUnit { .. }
+                    | InputRef::CommentProblemConsolidation {
+                        judgment_only: false,
+                        ..
                     }
+            );
+            if result.is_ok() && affects_opportunities && let Some(sync) = opportunity_sync {
+                let succeeded = sqlx::query_scalar(
+                    "SELECT state='succeeded' FROM linggan_ai_batch_item_control WHERE item_ref=$1",
+                )
+                .bind(item.item_ref)
+                .fetch_one(db.pool())
+                .await;
+                match succeeded {
+                    Ok(true) => sync.request(),
+                    Ok(false) => {}
+                    Err(error) => sync.defer(&error),
                 }
             }
             result

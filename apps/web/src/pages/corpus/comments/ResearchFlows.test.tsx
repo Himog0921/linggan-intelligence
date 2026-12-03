@@ -14,14 +14,22 @@ const runDetail = (batchRef: string, units: ({ state: string; failureCode?: stri
 
 describe('B-04 研究记录对话框', () => {
 
- it('submits the configured trial batch and displays its own receipt', async () => {
+ it('submits the configured judgment-only batch and displays its pair receipts', async () => {
   const source = 'd7275696-1111-4000-8000-111111111111';
   let submitted = false;
   installFetch(url => {
    if (url.pathname.endsWith('/v2/runs')) return json({
     domainRef: DOMAIN, runs: [run(source)], consolidationTaskRevision: 6,
     consolidationPilotOnly: true, consolidationPilotBatchRef: source,
-    consolidations: submitted ? [{ batchRef: 'trial', researchBatchRef: source, kind: 'interactive', createdAt: TIME, state: 'pending', waitReason: 'comment_vectors_pending', output: null }] : [],
+    consolidations: submitted ? [{
+     batchRef: 'trial', researchBatchRef: source, kind: 'interactive', judgmentOnly: true, createdAt: TIME, state: 'succeeded',
+     output: { redirects: 0, unmappedPairEntries: 1 },
+     pairReceipts: [
+      { pairKey: 'q1-2', problemRefs: [source, 'test-ref'], status: 'uncertain' },
+      { pairKey: 'q1-3', problemRefs: [source, 'test-ref'], status: 'omitted' },
+      { pairKey: 'q1-4', problemRefs: [source, 'test-ref'], status: 'filtered', code: 'invalid_entry' },
+     ],
+    }] : [],
    });
    if (url.pathname.endsWith('/v2/consolidation')) {
     submitted = true;
@@ -31,14 +39,19 @@ describe('B-04 研究记录对话框', () => {
   });
   renderPage(`domain=${DOMAIN}&view=runs`);
   const dialog = await screen.findByRole('dialog', { name: '研究记录' });
-  const button = await within(dialog).findByRole('button', { name: '试跑此批' });
+  const button = await within(dialog).findByRole('button', { name: '判定此批' });
   expect(within(dialog).queryByRole('button', { name: '整理候选' })).toBeNull();
   await userEvent.click(button);
   await waitFor(() => expect(button).toBeDisabled());
-  expect(within(dialog).getByText(/等待当前需求补齐向量/)).toBeInTheDocument();
+  await userEvent.click(within(dialog).getByText(/逐对回执 · 3 对 · 无法判断 1 · 未回答 1 · 过滤 1/));
+  expect(within(dialog).getByText(/q1-2.*模型明确无法判断/)).toBeVisible();
+  expect(within(dialog).getByText(/q1-3.*模型未回答/)).toBeVisible();
+  expect(within(dialog).getByText(/q1-4.*校验过滤（invalid_entry）/)).toBeVisible();
+  expect(within(dialog).getByText(/另有 1 项无法匹配到派发配对/)).toBeVisible();
+  expect(within(dialog).queryByText(/合并 0 项/)).toBeNull();
   expect(writes()).toHaveLength(1);
   expect(writes()[0]?.body).toMatchObject({
-   domainRef: DOMAIN, expectedTaskRevision: 6, researchBatchRef: source,
+   domainRef: DOMAIN, expectedTaskRevision: 6, researchBatchRef: source, judgmentOnly: true,
   });
  });
  it('opens from the old view=runs link, shows "—" when the new run fields are missing, and expands unit detail', async () => {

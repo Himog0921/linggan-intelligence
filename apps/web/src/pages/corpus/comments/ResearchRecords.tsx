@@ -17,6 +17,26 @@ function Status({ status, label }: { status: Status; label?: string }) {
 }
 const consolidationState = (value: string) => ({ open: '等待或执行中', completed: '已结束', ...STATES }[value] ?? '状态待核对');
 
+const pairStatus: Record<string, string> = {
+  same: '相同', narrower: '范围更窄', different: '不同',
+  uncertain: '模型明确无法判断', omitted: '模型未回答', filtered: '校验过滤',
+};
+
+function PairReceipts({ pairs, unmapped }: {
+  pairs: NonNullable<Runs['consolidations'][number]['pairReceipts']>; unmapped: number | null;
+}) {
+  const missing = pairs.filter(pair => pair.status === 'omitted').length;
+  const filtered = pairs.filter(pair => pair.status === 'filtered').length;
+  const uncertainPairs = pairs.filter(pair => pair.status === 'uncertain').length;
+  return <details><summary>逐对回执 · {pairs.length} 对 · 无法判断 {uncertainPairs} · 未回答 {missing} · 过滤 {filtered}</summary>
+    {unmapped ? <p>另有 {unmapped} 项无法匹配到派发配对。</p> : null}
+    <ul>{pairs.map(pair => <li key={pair.pairKey}>
+      {pair.pairKey} · {pair.problemRefs.map(shortRef).join(' / ')} · {pairStatus[pair.verdict ?? pair.status] ?? '状态待核对'}
+      {pair.code ? `（${pair.code}）` : ''}
+    </li>)}</ul>
+  </details>;
+}
+
 function RunDetail({ domain, batch, nav, refreshList }: { domain: string; batch: string; nav: StudyNavigation; refreshList: () => void }) {
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -145,7 +165,7 @@ export function ResearchRecords({ domain, runs, runRef, nav, close, expand }: {
     const command = consolidationCommand.current;
     try {
       await startConsolidation(domain, command.revision, command.id, command.sourceBatch);
-      setNotice(sourceBatch ? '已提交单批试跑，等待执行。' : '已提交候选整理，等待执行。');
+      setNotice(sourceBatch ? '已提交单批判定，等待执行。' : '已提交候选整理，等待执行。');
       consolidationCommand.current = null;
       void runs.refetch();
     } catch (error) {
@@ -200,16 +220,19 @@ export function ResearchRecords({ domain, runs, runRef, nav, close, expand }: {
           {runs.data ? <section aria-label="候选整理记录"><h3>候选整理</h3>
             {runs.data.consolidations.length ? <ul>{runs.data.consolidations.map(item => {
               const reason = item.failureCode ?? item.waitReason;
-              const kind = item.researchBatchRef ? item.kind === 'interactive' ? `单批试跑 ${shortRef(item.researchBatchRef)}` : '自动整理' : '手动整理';
+              const kind = item.researchBatchRef && item.kind === 'interactive'
+                ? `${item.judgmentOnly ? '单批判定' : '单批试跑'} ${shortRef(item.researchBatchRef)}`
+                : item.researchBatchRef ? '自动整理' : '手动整理';
               return <li key={item.batchRef}>
                 {studyTime(item.createdAt)} · {kind} · {consolidationState(item.state)}
-                {item.redirects !== null ? ` · 合并 ${item.redirects} 项` : ''}{reason ? ` · ${why(reason)}` : ''}
+                {!item.judgmentOnly && item.redirects !== null ? ` · 合并 ${item.redirects} 项` : ''}{reason ? ` · ${why(reason)}` : ''}
+                {item.pairReceipts ? <PairReceipts pairs={item.pairReceipts} unmapped={item.unmappedPairEntries} /> : null}
               </li>;
             })}</ul> : <p>暂无候选整理记录。</p>}
             <div className={c('records-detail-actions')}>
               {runs.data.consolidationPilotOnly ? pilotBatch ? <>
-                <p>试跑批次 {shortRef(pilotBatch)}。历史批次自动入队已暂停。</p>
-                <ActionButton className={c('small')} disabled={busy || Boolean(pilotRecord)} onClick={() => void consolidate(pilotBatch)}>试跑此批</ActionButton>
+                <p>试跑批次 {shortRef(pilotBatch)}。本次仅保存配对判定。历史批次自动入队已暂停。</p>
+                <ActionButton className={c('small')} disabled={busy || Boolean(pilotRecord)} onClick={() => void consolidate(pilotBatch)}>判定此批</ActionButton>
               </> : <p>当前领域没有获准试跑的批次。</p> : <ActionButton className={c('small')} disabled={busy} onClick={() => void consolidate()}>整理候选</ActionButton>}
             </div>
           </section> : null}
