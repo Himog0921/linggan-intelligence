@@ -5,10 +5,9 @@ import * as api from './teamSettingsApi';
 import { ROLE_OPTIONS } from './teamSettingsApi';
 import styles from './TeamSettingsPage.module.css';
 
-function accessError(error: unknown) {
+export function accessError(error: unknown) {
   if (!(error instanceof ApiError)) return '暂时无法保存，请重试。';
-  if (error.failure.kind === 'network') return '保存结果未确认。内容已锁定，请直接重试同一次保存。';
-  if (error.failure.kind === 'invalid_response') return '服务器返回内容无法核对，请刷新名册后核对结果。';
+  if (error.failure.kind !== 'http' || error.failure.status >= 500) return '保存结果未确认。请重试同一次保存。';
   const code = error.failure.code;
   if (error.failure.status === 403) return '当前会话没有团队管理权限。';
   if (code === 'ops_member_version_changed') return '该成员信息刚被修改过。请关闭后刷新名册再调整。';
@@ -19,67 +18,48 @@ function accessError(error: unknown) {
   return '服务器暂时无法完成此操作，请稍后重试。';
 }
 
-/** Role and group are separate server commands; each keeps its request identity until answered. */
-export function MemberAccessDialogBody({ member, groups, isSelf, onSaved }: {
+export function isUnconfirmedAccess(error: unknown) {
+  return error instanceof ApiError && (error.failure.kind === 'network'
+    || error.failure.kind === 'invalid_response'
+    || (error.failure.kind === 'http' && error.failure.status >= 500));
+}
+
+export interface PendingAccess {
+  request: api.ChangeMemberAccessRequest;
+  busy: boolean;
+}
+
+export function MemberAccessDialogBody({ member, groups, groupsAvailable, isSelf, pending, onSave }: {
   member: api.TeamMember;
   groups: api.TeamGroup[];
+  groupsAvailable: boolean;
   isSelf: boolean;
-  onSaved: (summary: string) => void;
+  pending?: PendingAccess;
+  onSave: (request: api.ChangeMemberAccessRequest) => Promise<void>;
 }) {
-  const [role, setRole] = useState(member.role);
-  const [groupRef, setGroupRef] = useState(member.groupRef ?? '');
-  const [reason, setReason] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [unconfirmed, setUnconfirmed] = useState(false);
+  const [role, setRole] = useState(pending?.request.role ?? member.role);
+  const [groupRef, setGroupRef] = useState((pending?.request.group ? pending.request.group.groupRef : member.groupRef) ?? '');
+  const [reason, setReason] = useState(pending?.request.reason ?? '');
   const [notice, setNotice] = useState('');
-  // What the server has already accepted in this dialog, so a retry only sends what is left.
-  const [saved, setSaved] = useState<{ role: api.TeamMember['role']; group: string | null; version: number }>({
-    role: member.role, group: member.groupRef, version: member.version,
-  });
-  const requests = useRef<{ role?: string; group?: string }>({});
-  const locked = busy || unconfirmed;
-  const roleLabel = (value: string) => ROLE_OPTIONS.find(option => option.value === value)?.label ?? value;
-  const groupLabel = (value: string | null) => value ? `分组改为${groups.find(group => group.groupRef === value)?.displayName ?? '所选分组'}` : '已移出分组';
+  const locked = pending !== undefined;
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (busy) return;
-    let current = saved;
-    const roleChanged = role !== current.role;
-    const groupChanged = (groupRef || null) !== current.group;
-    if (!roleChanged && !groupChanged) { setNotice('角色和分组都没有变化。'); return; }
-    if (!reason.trim()) { setNotice('请填写调整原因，便于日后追溯。'); return; }
-    setBusy(true); setNotice('');
-    const done: string[] = [];
-    let step: 'role' | 'group' = 'role';
+    if (pending?.busy) return;
+    const roleChanged = role !== member.role;
+    const groupChanged = (groupRef || null) !== member.groupRef;
+    if (!pending && !roleChanged && !groupChanged) { setNotice('角色和分组都没有变化。'); return; }
+    if (!pending && !reason.trim()) { setNotice('请填写调整原因，便于日后追溯。'); return; }
+    setNotice('');
     try {
-      if (roleChanged) {
-        requests.current.role ??= crypto.randomUUID();
-        const result = await api.changeRole(member.memberRef, { requestId: requests.current.role, expectedVersion: current.version, role, reason });
-        current = { ...current, role: result.role, version: result.resultingVersion };
-        requests.current.role = undefined;
-        done.push(`角色改为${roleLabel(result.role)}`);
-      }
-      step = 'group';
-      if (groupChanged) {
-        const target = groupRef || null;
-        requests.current.group ??= crypto.randomUUID();
-        await api.assignGroup(member.memberRef, { requestId: requests.current.group, groupRef: target, reason });
-        current = { ...current, group: target };
-        requests.current.group = undefined;
-        done.push(groupLabel(target));
-      }
-      setUnconfirmed(false);
-      onSaved(`${member.displayName}：${done.join('，')}。`);
+      await onSave(pending?.request ?? {
+        requestId: crypto.randomUUID(),
+        expectedVersion: member.version,
+        role: roleChanged ? role : undefined,
+        group: groupChanged ? { groupRef: groupRef || null } : undefined,
+        reason: reason.trim(),
+      });
     } catch (error) {
-      const network = error instanceof ApiError && error.failure.kind === 'network';
-      // A definitive answer ends that request; a later attempt is a new command with a new id.
-      if (!network) requests.current[step] = undefined;
-      setUnconfirmed(network);
-      const failed = step === 'role' ? '角色未保存' : '分组未保存';
-      setNotice(done.length ? `已保存：${done.join('，')}。${failed}：${accessError(error)}` : accessError(error));
-    } finally {
-      setSaved(current);
-      setBusy(false);
+      if (!isUnconfirmedAccess(error)) setNotice(accessError(error));
     }
   }
   return <form className={styles.form} onSubmit={submit}>
@@ -92,16 +72,17 @@ export function MemberAccessDialogBody({ member, groups, isSelf, onSaved }: {
     </fieldset>
     {isSelf ? <p className={styles.hint}>不能调整自己的角色；可以调整自己的分组。</p> : null}
     <label>分组
-      <select value={groupRef} disabled={locked} onChange={event => setGroupRef(event.target.value)}>
+      <select value={groupRef} disabled={locked || !groupsAvailable} onChange={event => setGroupRef(event.target.value)}>
         <option value="">不属于任何分组</option>
         {groups.map(group => <option key={group.groupRef} value={group.groupRef}>{group.displayName}</option>)}
       </select>
     </label>
     {role === 'lead' && !groupRef ? <p className={styles.hint}>组长需要加入一个分组，才能看到组内成员的数据。</p> : null}
     <label>调整原因<textarea data-initial-focus value={reason} maxLength={1000} disabled={locked} onChange={event => setReason(event.target.value)} placeholder="例如：接手二组账号" /></label>
+    {pending ? <p className={styles.notice} role="status">{pending.busy ? '正在保存。收起后可回到此成员查看状态。' : '保存结果未确认。请重试同一次保存。'}</p> : null}
     {notice ? <p className={styles.error} role="status">{notice}</p> : null}
     <footer className={styles.formActions}>
-      <ActionButton type="submit" variant="primary" busy={busy}>{unconfirmed ? '重试保存' : '保存调整'}</ActionButton>
+      <ActionButton type="submit" variant="primary" busy={pending?.busy}>{pending && !pending.busy ? '重试保存' : '保存调整'}</ActionButton>
     </footer>
   </form>;
 }

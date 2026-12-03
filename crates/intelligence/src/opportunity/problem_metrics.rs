@@ -1,12 +1,14 @@
 //! Compute versioned, protocol-separated problem periods from one as-of fact set.
 mod calculate;
 mod creator_density;
+mod detect;
 mod inputs;
 mod store;
 pub use calculate::MetricPeriod;
 pub use creator_density::{
     CreatorDensity, CreatorDensityGroup, CreatorWindowExclusions, sort_creator_density_group,
 };
+pub use detect::{MetricChangeReport, queue_metric_changes};
 
 use super::{
     CommenterDigest, InvariantReport, MentionSyncError, OpportunityMetricError,
@@ -80,7 +82,7 @@ pub struct MetricRebuildReport {
     pub invariants: Option<InvariantReport>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MetricExclusion {
     pub metric_def_version: i32,
@@ -344,65 +346,142 @@ pub async fn rebuild_problem_metrics(
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         .execute(&mut *tx)
         .await?;
-    let report = rebuild_problem_metrics_in(&mut tx, domain, as_of, digest, mode).await?;
+    let report = rebuild_problem_metrics_in(&mut tx, domain, as_of, digest, mode, None).await?;
     tx.commit().await?;
     Ok(report)
 }
 
 // Card construction uses this same calculation inside its own consistent transaction.
+// `only` limits writes and invariant checks to one bounded card batch; the domain-wide
+// inputs (denominators and creator cohorts) are still read in full from the same snapshot.
 pub(super) async fn rebuild_problem_metrics_in(
     tx: &mut Transaction<'_, Postgres>,
     domain: Uuid,
     as_of: &str,
     digest: &CommenterDigest,
     mode: RebuildMode,
+    only: Option<&[Uuid]>,
 ) -> Result<MetricRebuildReport, MetricCalculationError> {
+    let plan = prepare_problem_metrics(tx, domain, as_of, digest, mode, only).await?;
+    let report = plan.write(tx).await?;
+    finish(tx, report, as_of, domain, only).await
+}
+
+/// Every read a metric rebuild needs, taken before its first write. A card batch prepares
+/// here, then writes metrics and cards in one short final phase, so the tables readers sign
+/// stay free of row-exclusive locks for most of the transaction.
+pub(super) struct MetricPlan {
+    report: MetricRebuildReport,
+    problems: Vec<Uuid>,
+    taxonomy_version: i64,
+    definitions: Vec<DefinitionPlan>,
+    as_of: String,
+    mode: RebuildMode,
+}
+
+struct DefinitionPlan {
+    definition: MetricDefinition,
+    periods: Vec<String>,
+    inputs: inputs::MetricInputs,
+    domain_fingerprint: String,
+    expected_rows: usize,
+}
+
+pub(super) async fn prepare_problem_metrics(
+    tx: &mut Transaction<'_, Postgres>,
+    domain: Uuid,
+    as_of: &str,
+    digest: &CommenterDigest,
+    mode: RebuildMode,
+    only: Option<&[Uuid]>,
+) -> Result<MetricPlan, MetricCalculationError> {
     validate_request(tx, domain, as_of, mode).await?;
     let definitions = definitions(tx, as_of).await?;
     super::mentions::verify_digest_key(tx, digest, mode != RebuildMode::Preview).await?;
     super::mentions::verify_existing_digest(tx, digest, Some(domain)).await?;
-    let mut report = MetricRebuildReport {
-        definitions: definitions.len(),
-        problems_rebuilt: 0,
-        problems_unchanged: 0,
-        period_rows_written: 0,
-        creator_rows_written: 0,
-        problems_previewed: 0,
-        preview: Vec::new(),
-        creator_preview: Vec::new(),
-        exclusions: Vec::new(),
-        creator_window_exclusions: Vec::new(),
-        identity_conflicts: Vec::new(),
-        invariants: None,
-    };
-    let Some((problems, taxonomy_version)) = problem_scope(tx, domain, as_of).await? else {
-        return finish(tx, report, as_of, domain).await;
-    };
-    let request = RebuildRequest {
-        domain,
-        as_of,
-        digest,
+    let mut plan = MetricPlan {
+        report: MetricRebuildReport {
+            definitions: definitions.len(),
+            problems_rebuilt: 0,
+            problems_unchanged: 0,
+            period_rows_written: 0,
+            creator_rows_written: 0,
+            problems_previewed: 0,
+            preview: Vec::new(),
+            creator_preview: Vec::new(),
+            exclusions: Vec::new(),
+            creator_window_exclusions: Vec::new(),
+            identity_conflicts: Vec::new(),
+            invariants: None,
+        },
+        problems: Vec::new(),
+        taxonomy_version: 0,
+        definitions: Vec::new(),
+        as_of: as_of.to_owned(),
         mode,
     };
-    for definition in &definitions {
-        rebuild_definition(
-            tx,
-            &request,
-            definition,
-            &problems,
-            taxonomy_version,
-            &mut report,
-        )
-        .await?;
+    let Some((mut problems, taxonomy_version)) = problem_scope(tx, domain, as_of).await? else {
+        return Ok(plan);
+    };
+    if let Some(only) = only {
+        problems.retain(|problem| only.contains(problem));
     }
-    finish(tx, report, as_of, domain).await
+    plan.problems = problems;
+    plan.taxonomy_version = taxonomy_version;
+    for definition in definitions {
+        let prepared =
+            prepare_definition(tx, domain, as_of, digest, definition, taxonomy_version).await?;
+        plan.report.exclusions.extend(prepared.0);
+        plan.report.identity_conflicts.push(prepared.1);
+        plan.report
+            .creator_window_exclusions
+            .push(creator_density::window_exclusions(
+                &prepared.2.inputs,
+                prepared.2.definition.version,
+            ));
+        plan.definitions.push(prepared.2);
+    }
+    Ok(plan)
 }
 
-struct RebuildRequest<'a> {
-    domain: Uuid,
-    as_of: &'a str,
-    digest: &'a CommenterDigest,
-    mode: RebuildMode,
+impl MetricPlan {
+    /// Domain exclusions of every prepared definition, available before any write.
+    pub(super) fn exclusions(&self) -> &[MetricExclusion] {
+        &self.report.exclusions
+    }
+
+    /// Write the prepared Problems. Invariants are the caller's responsibility.
+    pub(super) async fn write(
+        self,
+        tx: &mut Transaction<'_, Postgres>,
+    ) -> Result<MetricRebuildReport, MetricCalculationError> {
+        let MetricPlan {
+            mut report,
+            problems,
+            taxonomy_version,
+            definitions,
+            as_of,
+            mode,
+        } = self;
+        for plan in &definitions {
+            let cohorts = creator_density::cohorts(&plan.inputs);
+            let context = ProblemInputs {
+                definition: &plan.definition,
+                periods: &plan.periods,
+                inputs: &plan.inputs,
+                cohorts: &cohorts,
+                domain_fingerprint: &plan.domain_fingerprint,
+                taxonomy_version,
+                expected_rows: plan.expected_rows,
+                as_of: &as_of,
+                mode,
+            };
+            for &problem in &problems {
+                rebuild_one_problem(tx, problem, &context, &mut report).await?;
+            }
+        }
+        Ok(report)
+    }
 }
 
 struct ProblemInputs<'a> {
@@ -410,43 +489,35 @@ struct ProblemInputs<'a> {
     periods: &'a [String],
     inputs: &'a inputs::MetricInputs,
     cohorts: &'a creator_density::Cohorts<'a>,
+    domain_fingerprint: &'a str,
     taxonomy_version: i64,
     expected_rows: usize,
     as_of: &'a str,
     mode: RebuildMode,
 }
 
-async fn rebuild_definition(
+async fn prepare_definition(
     tx: &mut Transaction<'_, Postgres>,
-    request: &RebuildRequest<'_>,
-    definition: &MetricDefinition,
-    problems: &[Uuid],
+    domain: Uuid,
+    as_of: &str,
+    digest: &CommenterDigest,
+    definition: MetricDefinition,
     taxonomy_version: i64,
-    report: &mut MetricRebuildReport,
-) -> Result<(), MetricCalculationError> {
-    report
-        .exclusions
-        .extend(exclusions(tx, request.domain, request.as_of, definition).await?);
-    report
-        .identity_conflicts
-        .push(identity_conflicts(tx, request.domain, request.as_of, definition).await?);
-    let periods = periods(tx, request.as_of, definition).await?;
-    let inputs = inputs::read_inputs(
-        tx,
-        request.domain,
-        request.as_of,
-        definition,
-        taxonomy_version,
-        request.digest,
-    )
-    .await?;
-    report
-        .creator_window_exclusions
-        .push(creator_density::window_exclusions(
-            &inputs,
-            definition.version,
-        ));
-    let cohorts = creator_density::cohorts(&inputs);
+) -> Result<
+    (
+        Vec<MetricExclusion>,
+        MetricIdentityConflicts,
+        DefinitionPlan,
+    ),
+    MetricCalculationError,
+> {
+    let excluded = exclusions(tx, domain, as_of, &definition).await?;
+    let conflicts = identity_conflicts(tx, domain, as_of, &definition).await?;
+    let periods = periods(tx, as_of, &definition).await?;
+    let inputs =
+        inputs::read_inputs(tx, domain, as_of, &definition, taxonomy_version, digest).await?;
+    let domain_fingerprint =
+        calculate::domain_fingerprint(taxonomy_version, &definition, &periods, &inputs)?;
     let output_periods = definition
         .params
         .series_periods
@@ -458,20 +529,17 @@ async fn rebuild_definition(
         .len()
         .checked_mul(output_periods)
         .ok_or(MetricCalculationError::CountOverflow)?;
-    let context = ProblemInputs {
-        definition,
-        periods: &periods,
-        inputs: &inputs,
-        cohorts: &cohorts,
-        taxonomy_version,
-        expected_rows,
-        as_of: request.as_of,
-        mode: request.mode,
-    };
-    for &problem in problems {
-        rebuild_one_problem(tx, problem, &context, report).await?;
-    }
-    Ok(())
+    Ok((
+        excluded,
+        conflicts,
+        DefinitionPlan {
+            definition,
+            periods,
+            inputs,
+            domain_fingerprint,
+            expected_rows,
+        },
+    ))
 }
 
 async fn rebuild_one_problem(
@@ -485,13 +553,13 @@ async fn rebuild_one_problem(
         periods,
         inputs,
         cohorts,
+        domain_fingerprint,
         taxonomy_version,
         expected_rows,
         as_of,
         mode,
     } = context;
-    let fingerprint =
-        calculate::fingerprint(problem, *taxonomy_version, definition, periods, inputs)?;
+    let fingerprint = calculate::fingerprint(domain_fingerprint, problem, inputs)?;
     let period_unchanged = *mode == RebuildMode::Incremental
         && store::unchanged(
             tx,
@@ -572,8 +640,9 @@ async fn finish(
     mut report: MetricRebuildReport,
     as_of: &str,
     domain: Uuid,
+    only: Option<&[Uuid]>,
 ) -> Result<MetricRebuildReport, MetricCalculationError> {
-    let invariants = super::invariants::check_invariants_in(tx, as_of, domain).await?;
+    let invariants = super::invariants::check_invariants_in(tx, as_of, domain, only).await?;
     if invariants.failed() {
         let checks = invariants
             .checks

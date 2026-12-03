@@ -24,7 +24,7 @@ React四区的保存、开关、外发、测试、导入、试跑和启用各自
 
 稳定模型为connection_ref × model_id，连接版本与密钥版本不冒充新模型。地址/协议/本地模式变化生成新endpoint epoch；A→B→A仍需重新批准，单换密钥保持同一epoch。外发批准绑定endpoint epoch × task × material class；每次dispatch重核，frontmatter不授予工具或外发权限。
 
-任务注册包含note_interpretation、direction_list_draft、direction_proposal、author_org_identity、writing_assistant、writing_legacy、model_probe；comment_study/comment_embedding冻结，legacy_creator_discovery/legacy_topic_map退役。尚未接入任务不可因有注册行就显示可运行。全局/执行器/任务三层默认off，全部开启且配置/来源/能力/外发/预算合格才放行。开关命令CAS且幂等；系统只能关，人明确恢复。
+任务注册包含note_interpretation、direction_list_draft、direction_proposal、author_org_identity、writing_assistant、writing_legacy、model_probe；comment_study冻结，legacy_creator_discovery/legacy_topic_map退役。comment_embedding 自迁移0252起为已接入的本机任务（`comment-embedding.local-wemm.v1`），初始开关关闭、预算未配置、不绑定模型，capped预算按编码字符数计，见[评论理解合同](comment-understanding.md)第12节。尚未接入任务不可因有注册行就显示可运行。全局/执行器/任务三层默认off，全部开启且配置/来源/能力/外发/预算合格才放行。开关命令CAS且幂等；系统只能关，人明确恢复。
 
 ## 用量、预算与刹车
 

@@ -162,17 +162,25 @@ export async function createGroup(body: { requestId: string; displayName: string
   }));
 }
 
-export interface ChangeRoleRequest {
+export interface ChangeMemberAccessRequest {
   requestId: string;
   expectedVersion: number;
-  role: TeamMember['role'];
+  role?: TeamMember['role'];
+  group?: { groupRef: string | null };
   reason: string;
 }
 
-export async function changeRole(memberRef: string, body: ChangeRoleRequest) {
-  return d.decode(await requestJson(`/api/local/auth/members/${encodeURIComponent(memberRef)}/role`, { method: 'POST', body }), root => ({
-    outcome: d.str(root, 'outcome'), role: role(d.str(root, 'role')), resultingVersion: d.num(root, 'resultingVersion'),
-  }));
+export async function changeMemberAccess(memberRef: string, body: ChangeMemberAccessRequest) {
+  return d.decode(await requestJson(`/api/local/auth/members/${encodeURIComponent(memberRef)}/access`, { method: 'POST', body }), root => {
+    const receiptMemberRef = d.str(root, 'memberRef');
+    if (receiptMemberRef !== memberRef) throw new d.ShapeError('memberRef');
+    const outcome = d.str(root, 'outcome');
+    if (outcome !== 'accepted' && outcome !== 'unchanged') throw new d.ShapeError('outcome');
+    return {
+      outcome, role: role(d.str(root, 'role')), groupRef: d.optStr(root, 'groupRef'),
+      resultingVersion: d.num(root, 'resultingVersion'),
+    };
+  });
 }
 
 export interface AssignGroupRequest {

@@ -15,7 +15,8 @@ use crate::{
         comment_understanding::{
             self as understanding, CONTRACT, TargetFrame, TargetInput,
             catalog::{self, CATALOG_FULL_MAX},
-            publish, read_target_in, target_alias, unit,
+            publish, read_target_in, recall, target_alias, unit,
+            vector::{self, CATALOG_RECALL_CAP, Purpose, RECALL_TOP_K, VectorError},
         },
         store::FoundationError,
         transport::ResponseSchema,
@@ -27,7 +28,7 @@ use crate::{
 };
 use linggan_storage_postgres::Database;
 use serde_json::{Value, json};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
 struct Prepared {
@@ -36,6 +37,141 @@ struct Prepared {
     unit_ref: Uuid,
     prompt_version_ref: Uuid,
     sent_comments: Vec<String>,
+    catalog: Value,
+}
+
+/// Transient recall queries for one unit (G4): each target's research text hash and vector.
+/// They live only for this execution and are never written anywhere.
+struct Recall {
+    revision: String,
+    queries: HashMap<Uuid, (String, String)>,
+}
+
+/// What happens to a unit before its preparation transaction.
+enum Before {
+    /// Prepare with this recall, or with the whole catalog (`None`).
+    Prepare(Option<Recall>),
+    /// Not ready yet; wait without charging (definition vectors still missing).
+    Defer(&'static str),
+    /// Skip before any model call (the runtime is backing off, failed, or out of budget).
+    Skip(&'static str),
+}
+
+/// Prepares recall before any transaction holds locks. The whole catalog is used when it is
+/// within the full limit, recall is not qualified, the item would be refused anyway, or the
+/// `comment_embedding` gate is closed (an oversized catalog is then skipped exactly as before
+/// G4). Definition vectors are filled by the executor's maintenance step, never here; only the
+/// unit's own comment texts are encoded, under lease renewal.
+async fn recall_for(
+    db: &Database,
+    item: &ClaimedItem,
+    adapter: &PiAdapter,
+) -> Result<Before, ExecutorError> {
+    let InputRef::CommentResearchUnit { unit_ref } = item.input else {
+        return Err(ExecutorError::Invalid);
+    };
+    let mut tx = db.pool().begin().await.map_err(FoundationError::from)?;
+    // A unit that its own admission would defer encodes nothing: preparation reports the
+    // denial, and a deferred unit must not be charged again on every retry.
+    match async {
+        admission::check_queue_configuration(&mut tx, item.task_key, item.task_config_ref, true)
+            .await?;
+        admission::check_queue_input_scope(
+            &mut tx,
+            item.task_key,
+            item.task_config_ref,
+            &item.input,
+        )
+        .await
+    }
+    .await
+    {
+        Ok(()) => {}
+        Err(FoundationError::AdmissionDenied(_)) => return Ok(Before::Prepare(None)),
+        Err(error) => return Err(error.into()),
+    }
+    let unit = unit::load_in(&mut tx, unit_ref).await?;
+    if catalog::count_in(&mut tx, unit.domain_ref).await? <= CATALOG_FULL_MAX
+        || !recall::recall_qualified(adapter.wemm_revision())
+    {
+        return Ok(Before::Prepare(None));
+    }
+    match vector::readiness_in(&mut tx).await? {
+        vector::Readiness::Closed => return Ok(Before::Prepare(None)),
+        vector::Readiness::BackingOff | vector::Readiness::BudgetExhausted => {
+            return Ok(Before::Skip("comment_embedding_unavailable"));
+        }
+        vector::Readiness::Open => {}
+    }
+    let texts = recall_texts_in(&mut tx, &unit).await?;
+    tx.rollback().await.map_err(FoundationError::from)?;
+    if vector::missing_count(db, unit.domain_ref, adapter.wemm_revision())
+        .await
+        .map_err(vector_failure)?
+        > 0
+    {
+        return Ok(Before::Defer("comment_vectors_pending"));
+    }
+    if texts.is_empty() {
+        return Ok(Before::Prepare(None));
+    }
+    let bodies: Vec<String> = texts.iter().map(|(_, text)| text.clone()).collect();
+    let encoded = super::super::dispatch::renewing(
+        db,
+        item,
+        vector::embed(db, adapter, unit.domain_ref, Purpose::RecallQuery, &bodies),
+    )
+    .await;
+    let vectors = match encoded {
+        Ok(vectors) => vectors,
+        Err(VectorError::Foundation(error)) => return Err(error.into()),
+        Err(VectorError::Denied(_) | VectorError::Runtime(_)) => {
+            return Ok(Before::Skip("comment_embedding_unavailable"));
+        }
+    };
+    Ok(Before::Prepare(Some(Recall {
+        revision: adapter.wemm_revision().to_owned(),
+        queries: texts
+            .into_iter()
+            .zip(vectors)
+            .map(|((request, text), vector)| {
+                (
+                    request,
+                    (content_hash(&text), vector::vector_literal(&vector)),
+                )
+            })
+            .collect(),
+    })))
+}
+
+fn vector_failure(error: VectorError) -> ExecutorError {
+    match error {
+        VectorError::Foundation(error) => error.into(),
+        _ => ExecutorError::Invalid,
+    }
+}
+
+/// The cleaned text of every unsettled target that can still be read.
+async fn recall_texts_in(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    unit: &unit::Unit,
+) -> Result<Vec<(Uuid, String)>, ExecutorError> {
+    let mut texts = Vec::new();
+    for frozen in unit.targets.iter().filter(|target| !target.settled) {
+        if let Ok(target) = read_target_in(
+            tx,
+            unit.domain_ref,
+            unit.work_ref,
+            frozen.source_ref,
+            frozen.role,
+            &frozen.knowledge_cutoff,
+        )
+        .await?
+        {
+            texts.push((frozen.request_ref, target.cleaned.text));
+        }
+    }
+    Ok(texts)
 }
 
 fn denied(reason: &str) -> ExecutorError {
@@ -46,6 +182,7 @@ async fn prepare(
     db: &Database,
     item: &ClaimedItem,
     secrets: &dyn ModelSecretStore,
+    recall: Option<&Recall>,
 ) -> Result<Prepared, ExecutorError> {
     let InputRef::CommentResearchUnit { unit_ref } = item.input else {
         return Err(ExecutorError::Invalid);
@@ -112,10 +249,7 @@ async fn prepare(
         .as_ref()
         .and_then(understanding::work_context)
         .ok_or_else(|| denied("comment_l1_unavailable"))?;
-    let problems = catalog::read_in(&mut tx, unit.domain_ref).await?;
-    if problems.len() > CATALOG_FULL_MAX {
-        return Err(denied("comment_catalog_too_large"));
-    }
+    let (problems, recalled, catalog_receipt) = catalog_in(&mut tx, &unit, &sent, recall).await?;
     let catalog_refs: Vec<Uuid> = problems.iter().map(|p| p.problem_ref).collect();
     let inputs: Vec<TargetInput> = sent
         .iter()
@@ -157,7 +291,7 @@ async fn prepare(
         },
     )
     .await?;
-    unit::record_dispatch_in(&mut tx, unit_ref, invocation, &catalog_refs).await?;
+    unit::record_dispatch_in(&mut tx, unit_ref, invocation, &catalog_refs, recalled).await?;
     for frozen in withheld {
         publish::write_failure_in(
             &mut tx,
@@ -177,7 +311,66 @@ async fn prepare(
             .into_iter()
             .flat_map(|(_, target)| [target.raw_text, target.cleaned.text])
             .collect(),
+        catalog: catalog_receipt,
     })
+}
+
+/// The catalog a unit shows and the live catalog's size: the whole live catalog within the full
+/// limit; past it, the recall selection (G4), or a skip exactly as before G4 when recall was not
+/// prepared.
+async fn catalog_in<'a>(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    unit: &unit::Unit,
+    sent: &[(&unit::FrozenTarget, understanding::Target)],
+    recall: Option<&'a Recall>,
+) -> Result<(Vec<catalog::CatalogProblem>, Option<&'a str>, Value), ExecutorError> {
+    let mut problems = catalog::read_in(tx, unit.domain_ref).await?;
+    let total = problems.len();
+    let receipt = |mode: &str, shown: usize| json!({"catalogMode": mode, "catalogShown": shown, "catalogTotal": total});
+    if total <= CATALOG_FULL_MAX {
+        return Ok((problems, None, receipt("full", total)));
+    }
+    let recall = recall.ok_or_else(|| denied("comment_catalog_too_large"))?;
+    let mut rankings = Vec::new();
+    for (frozen, target) in sent {
+        let query = recall
+            .queries
+            .get(&frozen.request_ref)
+            .filter(|(hash, _)| *hash == content_hash(&target.cleaned.text))
+            .map(|(_, query)| query)
+            .ok_or_else(|| denied("comment_recall_input_changed"))?;
+        let nearest = vector::nearest_in(
+            tx,
+            unit.domain_ref,
+            &recall.revision,
+            query,
+            RECALL_TOP_K,
+            None,
+        )
+        .await?;
+        rankings.push(nearest.into_iter().map(|(problem, _)| problem).collect());
+    }
+    let supported: HashSet<Uuid> = sqlx::query_scalar(
+        "SELECT DISTINCT problem_ref FROM linggan_comment_problem_support WHERE domain_ref=$1 AND work_ref=$2",
+    )
+    .bind(unit.domain_ref)
+    .bind(unit.work_ref)
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(FoundationError::from)?
+    .into_iter()
+    .collect();
+    let supported: Vec<Uuid> = problems
+        .iter()
+        .map(|problem| problem.problem_ref)
+        .filter(|problem| supported.contains(problem))
+        .collect();
+    let chosen = recall::select(&supported, &rankings, CATALOG_RECALL_CAP);
+    problems.retain(|problem| chosen.contains(&problem.problem_ref));
+    let mut receipt = receipt("recall", problems.len());
+    receipt["rejectedDefinitions"] =
+        json!(vector::rejected_count_in(tx, unit.domain_ref, &recall.revision).await?);
+    Ok((problems, Some(recall.revision.as_str()), receipt))
 }
 
 pub(super) async fn execute(
@@ -186,7 +379,13 @@ pub(super) async fn execute(
     secrets: &dyn ModelSecretStore,
     adapter: &PiAdapter,
 ) -> Result<(), ExecutorError> {
-    let prepared = match prepare(db, item, secrets).await {
+    let recall = match recall_for(db, item, adapter).await {
+        Ok(Before::Prepare(recall)) => recall,
+        Ok(Before::Defer(reason)) => return item.defer(db, reason).await,
+        Ok(Before::Skip(reason)) => return item.skip_unattempted(db, reason).await,
+        Err(error) => return super::super::preparation::handle(db, item, error).await,
+    };
+    let prepared = match prepare(db, item, secrets, recall.as_ref()).await {
         Ok(value) => value,
         Err(ExecutorError::Configuration(FoundationError::AdmissionDenied(reasons))) => {
             match reasons
@@ -372,7 +571,7 @@ async fn settle(
             "unitRef": prepared.unit_ref, "methodVersion": CONTRACT,
             "acceptedTargets": p.accepted, "rejectedTargets": p.rejected,
             "newProblems": p.new_problems, "newCandidates": p.new_candidates, "withheldTargets": withheld.len(),
-            "ignoredEntries": p.ignored_entries,
+            "ignoredEntries": p.ignored_entries, "catalog": prepared.catalog,
         }),
         None => json!({"unitRef": prepared.unit_ref, "methodVersion": CONTRACT}),
     };

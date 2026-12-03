@@ -37,3 +37,28 @@ pub(super) async fn call_with_submitted(
         _ = &mut renewal => response.await.ok(),
     }
 }
+
+/// Runs a bounded local step (an embedding request) under the same 5-second lease renewal as a
+/// provider call, so a slow or cold runtime cannot let the item's lease lapse and be recovered
+/// and prepared twice. A lost lease does not abort the step; later fenced writes reject it.
+pub(super) async fn renewing<F: std::future::Future>(
+    db: &Database,
+    item: &ClaimedItem,
+    work: F,
+) -> F::Output {
+    let renewal = async {
+        loop {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            match item.renew(db).await {
+                Ok(()) => {}
+                Err(error) if error.is_database() => {}
+                Err(_) => break,
+            }
+        }
+    };
+    tokio::pin!(work, renewal);
+    tokio::select! {
+        result = &mut work => result,
+        _ = &mut renewal => work.await,
+    }
+}

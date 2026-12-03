@@ -563,7 +563,8 @@ migrate() {
   apply_migration_once "0249_automation_readiness_ledger" "$project_root/database/migrations/0249_automation_readiness_ledger.sql"
   apply_migration_once "0250_retire_topic_review_stages" "$project_root/database/migrations/0250_retire_topic_review_stages.sql"
   apply_migration_once "0251_topic_assignment_catalog" "$project_root/database/migrations/0251_topic_assignment_catalog.sql"
-  apply_migration_once "0252_ops_team_administration" "$project_root/database/migrations/0252_ops_team_administration.sql"
+  apply_migration_once "0252_comment_problem_definition_vector" "$project_root/database/migrations/0252_comment_problem_definition_vector.sql"
+  apply_migration_once "0253_ops_team_administration" "$project_root/database/migrations/0253_ops_team_administration.sql"
 }
 
 case "$command_name" in

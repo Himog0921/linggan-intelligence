@@ -11,6 +11,11 @@ use tokio::{
 
 pub const PI_PROTOCOL: &str = "linggan.pi.v1/0.85.1";
 pub const WEMM_PROTOCOL: &str = "linggan.wemm.v1";
+/// The local runtime's per-request text ceiling (`MAX_TEXTS_PER_REQUEST` in `wemm_runtime.py`).
+pub const WEMM_MAX_TEXTS: usize = 32;
+pub const WEMM_DIMENSION: usize = 512;
+/// The one pinned WeMM-Embedding-2B snapshot the local runtime must report.
+pub const WEMM_REVISION: &str = "bbd6cd4bf52cfc6716f752a2df80b2706720bd95";
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PiImage {
@@ -276,6 +281,32 @@ impl WeMMResponse {
         let vectors = self.values.as_ref()?;
         (vectors.len() == 1).then(|| vectors[0].clone())
     }
+
+    /// `count` vectors for request `request_id`, each 512 finite values of unit length.
+    pub fn document_vectors(&self, request_id: &str, count: usize) -> Option<Vec<Vec<f32>>> {
+        if self.version != WEMM_PROTOCOL
+            || !self.ok
+            || self.id.as_deref() != Some(request_id)
+            || self.dimension != Some(WEMM_DIMENSION)
+            || !matches!(self.backend.as_deref(), Some("mps") | Some("cpu"))
+        {
+            return None;
+        }
+        let vectors = self.values.as_ref()?;
+        if vectors.len() != count {
+            return None;
+        }
+        vectors
+            .iter()
+            .map(|values| {
+                let norm = values.iter().map(|v| v * v).sum::<f64>().sqrt();
+                (values.len() == WEMM_DIMENSION
+                    && values.iter().all(|v| v.is_finite())
+                    && (norm - 1.0).abs() <= 1e-3)
+                    .then(|| values.iter().map(|v| *v as f32).collect())
+            })
+            .collect()
+    }
 }
 impl PiAdapter {
     pub(crate) fn node_path(&self) -> &std::path::Path {
@@ -308,7 +339,7 @@ impl PiAdapter {
             wemm_model: std::env::var_os("LINGGAN_WEMM_MODEL_DIR")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| wemm_runtime.join("model")),
-            wemm_revision: "bbd6cd4bf52cfc6716f752a2df80b2706720bd95".into(),
+            wemm_revision: WEMM_REVISION.into(),
             wemm_process: Arc::new(Mutex::new(None)),
         }
     }
@@ -346,19 +377,76 @@ impl PiAdapter {
         if text.is_empty() || text.len() > 16_000 {
             return Err(ModelError::InputLimit);
         }
-        let mut guard = self.wemm_process.lock().await;
-        if guard.is_none() {
-            *guard = Some(self.start_wemm().await?);
+        self.wemm_request(&[text.to_owned()])
+            .await
+            .map(|(response, _)| response)
+    }
+
+    /// The pinned model revision every vector this adapter returns was computed with.
+    pub fn wemm_revision(&self) -> &str {
+        &self.wemm_revision
+    }
+
+    /// Encodes up to [`WEMM_MAX_TEXTS`] texts in one runtime request and returns one unit-length
+    /// 512-dimensional vector per text, in order. Texts are passed on stdin only and are never
+    /// logged or retained.
+    ///
+    /// Only an input the runtime itself refuses (`invalid_request`) or that fails the local
+    /// bounds is [`ModelError::InputLimit`]. Every other unusable answer (`runtime_failed`, for
+    /// example memory pressure, `invalid_embedding_output`, a wrong count, dimension or value)
+    /// is [`ModelError::InvalidOutput`], and the process is replaced: it says nothing about the
+    /// input and must never be mistaken for a refusal.
+    pub async fn embed_wemm_documents(
+        &self,
+        texts: &[String],
+    ) -> Result<Vec<Vec<f32>>, ModelError> {
+        if texts.is_empty()
+            || texts.len() > WEMM_MAX_TEXTS
+            || texts
+                .iter()
+                .any(|text| text.is_empty() || text.chars().count() > 16_000)
+        {
+            return Err(ModelError::InputLimit);
         }
+        let (response, request_id) = self.wemm_request(texts).await?;
+        if !response.ok {
+            return Err(
+                if response.failure_code.as_deref() == Some("invalid_request") {
+                    ModelError::InputLimit
+                } else {
+                    self.discard_wemm().await;
+                    ModelError::InvalidOutput
+                },
+            );
+        }
+        match response.document_vectors(&request_id, texts.len()) {
+            Some(vectors) => Ok(vectors),
+            None => {
+                self.discard_wemm().await;
+                Err(ModelError::InvalidOutput)
+            }
+        }
+    }
+
+    /// Sends one request and reads its own answer. The process is taken out of the shared slot
+    /// for the request and put back only after an answer with the request's id was read: a
+    /// request that is cancelled, times out or fails drops the process, which is killed on drop,
+    /// so no later request can ever read an earlier request's answer. An answer with another
+    /// id is a runtime failure ([`ModelError::AdapterUnavailable`]) and its process is killed.
+    async fn wemm_request(&self, texts: &[String]) -> Result<(WeMMResponse, String), ModelError> {
+        let mut guard = self.wemm_process.lock().await;
+        let mut process = match guard.take() {
+            Some(process) => process,
+            None => self.start_wemm().await?,
+        };
         let request_id = uuid::Uuid::new_v4().to_string();
         let payload = serde_json::to_vec(&serde_json::json!({
             "id": request_id,
             "encodingMode": "document",
-            "texts": [text],
+            "texts": texts,
         }))
         .map_err(|_| ModelError::Invalid)?;
         let outcome = async {
-            let process = guard.as_mut().ok_or(ModelError::AdapterUnavailable)?;
             process
                 .stdin
                 .write_all(&payload)
@@ -376,20 +464,29 @@ impl PiAdapter {
                 .map_err(|_| ModelError::AdapterUnavailable)?;
             read_wemm_line(&mut process.stdout).await
         };
-        match tokio::time::timeout(Duration::from_secs(120), outcome).await {
-            Ok(Ok(response)) => Ok(response),
+        let response = match tokio::time::timeout(Duration::from_secs(120), outcome).await {
+            Ok(Ok(response)) => response,
             Ok(Err(error)) => {
-                if let Some(mut process) = guard.take() {
-                    let _ = process.child.kill().await;
-                }
-                Err(error)
+                let _ = process.child.kill().await;
+                return Err(error);
             }
             Err(_) => {
-                if let Some(mut process) = guard.take() {
-                    let _ = process.child.kill().await;
-                }
-                Err(ModelError::Timeout)
+                let _ = process.child.kill().await;
+                return Err(ModelError::Timeout);
             }
+        };
+        if response.id.as_deref() != Some(request_id.as_str()) {
+            let _ = process.child.kill().await;
+            return Err(ModelError::AdapterUnavailable);
+        }
+        *guard = Some(process);
+        Ok((response, request_id))
+    }
+
+    /// Kills the resident process so the next request starts a fresh one.
+    async fn discard_wemm(&self) {
+        if let Some(mut process) = self.wemm_process.lock().await.take() {
+            let _ = process.child.kill().await;
         }
     }
 
@@ -452,6 +549,15 @@ impl PiAdapter {
         adapter.wemm_python = wemm_python;
         adapter.wemm_script = wemm_script;
         adapter
+    }
+
+    /// Points the local runtime at another model path; isolated proofs use it to make a stub
+    /// runtime fail its handshake.
+    #[doc(hidden)]
+    pub fn with_test_wemm_model(mut self, model: PathBuf) -> Self {
+        self.wemm_model = model;
+        self.wemm_process = Arc::new(Mutex::new(None));
+        self
     }
 
     pub async fn call(&self, request: &PiRequest) -> Result<PiResponse, ModelError> {
@@ -577,7 +683,12 @@ async fn read_wemm_line(reader: &mut BufReader<ChildStdout>) -> Result<WeMMRespo
         .read_line(&mut line)
         .await
         .map_err(|_| ModelError::AdapterUnavailable)?;
-    if bytes == 0 || bytes > 262_144 {
+    // End of output means the process is gone: a runtime failure, not a refused input.
+    if bytes == 0 {
+        return Err(ModelError::AdapterUnavailable);
+    }
+    // A full request (32 texts × 512 float32 values as JSON) is about 350 KB.
+    if bytes > 1_048_576 {
         return Err(ModelError::InvalidOutput);
     }
     serde_json::from_str(&line).map_err(|_| ModelError::InvalidOutput)

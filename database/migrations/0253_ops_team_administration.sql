@@ -54,3 +54,18 @@ COMMENT ON TABLE linggan_ops_member_role_change IS
     'Append-only administrator role decisions. Administrators cannot change their own role, so the acting administrator always remains.';
 COMMENT ON COLUMN linggan_ops_password_reset.issued_by_member_ref IS
     'Administrator who generated the one-hour reset link; NULL only for rows that predate attribution.';
+
+-- Record the original result even when a command does not change access. A retry must
+-- never apply the old request against a newer membership or role.
+CREATE TABLE linggan_ops_member_access_receipt (
+    request_ref uuid PRIMARY KEY,
+    member_ref uuid NOT NULL REFERENCES linggan_ops_member(member_ref),
+    actor_member_ref uuid NOT NULL REFERENCES linggan_ops_member(member_ref),
+    request_payload jsonb NOT NULL,
+    result jsonb NOT NULL,
+    recorded_at timestamptz NOT NULL DEFAULT scope_001_now()
+);
+
+CREATE TRIGGER linggan_ops_member_access_receipt_is_append_only
+    BEFORE UPDATE OR DELETE ON linggan_ops_member_access_receipt
+    FOR EACH ROW EXECUTE FUNCTION linggan_ops_forbid_mutation();
