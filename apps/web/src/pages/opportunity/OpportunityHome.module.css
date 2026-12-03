@@ -30,8 +30,8 @@
 .card:hover { border-color: var(--lgi-ink); transform: translate(var(--lgi-space-1), var(--lgi-space-1)); box-shadow: var(--lgi-space-1) var(--lgi-space-1) 0 color-mix(in srgb, var(--lgi-ink) 7%, transparent); }
 /* 焦点环画在整张卡上：标题行因两行截断而 overflow: hidden，会裁掉链接自身的轮廓。 */
 .card:has(.cardLink:focus-visible) { border-color: var(--lgi-ink); outline: 2px solid var(--lgi-focus); outline-offset: 3px; }
-/* 覆盖 shell.css 的全局链接焦点轮廓（它会被标题截断裁掉）；焦点改由上一条画在整张卡上。 */
-:global([data-theme='linggan-intelligence']) .cardLink:focus-visible { outline: 0; }
+/* 覆盖 shell.css 的全局链接焦点轮廓（它会被标题截断裁掉）；只在支持 :has() 时去掉，否则保留链接自身轮廓。 */
+@supports selector(:has(*)) { :global([data-theme='linggan-intelligence']) .cardLink:focus-visible { outline: 0; } }
 
 .cardHead { display: flex; align-items: center; gap: var(--lgi-space-3); min-width: 0; }
 .identifier { flex: none; padding: var(--lgi-space-1) var(--lgi-space-2); background: var(--lgi-ink); color: var(--lgi-on-dark); font: var(--lgi-type-label-weight) var(--lgi-type-aux-size) / 1 var(--lgi-font-data); letter-spacing: var(--lgi-ls-data); }
@@ -60,7 +60,7 @@
 .readouts { display: grid; grid-template-columns: minmax(0, 1.2fr) repeat(2, minmax(0, 1fr)); align-items: end; gap: var(--lgi-space-3); margin: auto 0 0; padding-top: var(--lgi-space-4); border-top: 1px solid var(--lgi-hairline); }
 .readouts div { display: flex; flex-direction: column-reverse; gap: var(--lgi-space-1); min-width: 0; }
 .readouts dt { color: var(--lgi-muted); font: var(--lgi-type-aux-weight) var(--lgi-type-aux-size) / var(--lgi-type-aux-leading) var(--lgi-font-ui); white-space: nowrap; }
-/* 读数浮在整卡链接之上，悬停可看到精确值与质量说明（Metric 的 title）。 */
+/* 读数浮在整卡链接之上，悬停可看到精确值与质量说明（Metric 的 title）；代价是点击数字本身不进入详情。 */
 .readouts dd { position: relative; z-index: 2; margin: 0; font: var(--lgi-type-data-weight) var(--lgi-type-section-size) / var(--lgi-type-metric-leading) var(--lgi-font-data); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .primaryReadout dd { font-size: var(--lgi-type-metric-size); font-weight: var(--lgi-type-metric-weight); }
 
