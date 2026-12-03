@@ -9,7 +9,7 @@
 .sources { display: flex; flex-wrap: wrap; gap: var(--lgi-space-1) var(--lgi-space-4); margin-left: auto; font: var(--lgi-type-label-weight) var(--lgi-type-label-size) / var(--lgi-type-label-leading) var(--lgi-font-ui); }
 .sources a { color: var(--lgi-ink); text-decoration: underline; text-decoration-color: var(--lgi-border-strong); text-underline-offset: 3px; }
 .sources a:hover { color: var(--lgi-signal-ink); text-decoration-color: currentColor; }
-.sources a:focus-visible, .cardLink:focus-visible { outline: 2px solid var(--lgi-focus); outline-offset: 2px; }
+.sources a:focus-visible { outline: 2px solid var(--lgi-focus); outline-offset: 2px; }
 .pagination { display: flex; gap: var(--lgi-space-2); }
 .bottomPager { display: flex; justify-content: flex-end; }
 
@@ -28,7 +28,10 @@
 
 .card { position: relative; display: flex; flex: 1; flex-direction: column; gap: var(--lgi-space-4); min-width: 0; padding: var(--lgi-space-5); background: var(--lgi-canvas); border: 1px solid var(--lgi-border); box-shadow: var(--lgi-shadow-hard); transition: transform var(--lgi-duration-state) var(--lgi-ease-ui), box-shadow var(--lgi-duration-state) var(--lgi-ease-ui), border-color var(--lgi-duration-state) var(--lgi-ease-ui); }
 .card:hover { border-color: var(--lgi-ink); transform: translate(var(--lgi-space-1), var(--lgi-space-1)); box-shadow: var(--lgi-space-1) var(--lgi-space-1) 0 color-mix(in srgb, var(--lgi-ink) 7%, transparent); }
-.card:focus-within { border-color: var(--lgi-ink); }
+/* 焦点环画在整张卡上：标题行因两行截断而 overflow: hidden，会裁掉链接自身的轮廓。 */
+.card:has(.cardLink:focus-visible) { border-color: var(--lgi-ink); outline: 2px solid var(--lgi-focus); outline-offset: 3px; }
+/* 覆盖 shell.css 的全局链接焦点轮廓（它会被标题截断裁掉）；焦点改由上一条画在整张卡上。 */
+:global([data-theme='linggan-intelligence']) .cardLink:focus-visible { outline: 0; }
 
 .cardHead { display: flex; align-items: center; gap: var(--lgi-space-3); min-width: 0; }
 .identifier { flex: none; padding: var(--lgi-space-1) var(--lgi-space-2); background: var(--lgi-ink); color: var(--lgi-on-dark); font: var(--lgi-type-label-weight) var(--lgi-type-aux-size) / 1 var(--lgi-font-data); letter-spacing: var(--lgi-ls-data); }
@@ -39,9 +42,9 @@
 .tier::before { content: ""; flex: none; width: calc(var(--lgi-space-1) * 1.5); height: calc(var(--lgi-space-1) * 1.5); border: 1px solid var(--lgi-muted); }
 .tier[data-tier='candidate']::before { transform: rotate(45deg); }
 .tier[data-tier='established'] { color: var(--lgi-ink); }
-.tier[data-tier='established']::before { background: var(--lgi-ink); border-color: var(--lgi-ink); }
-.tier[data-tier='significant'] { color: var(--lgi-signal-ink); }
-.tier[data-tier='significant']::before { background: var(--lgi-signal-mark); border-color: var(--lgi-signal-mark); }
+.tier[data-tier='established']::before { border-color: var(--lgi-ink); }
+.tier[data-tier='significant'] { color: var(--lgi-ink); }
+.tier[data-tier='significant']::before { background: var(--lgi-ink); border-color: var(--lgi-ink); }
 
 .cardTitle { display: -webkit-box; min-height: calc(var(--lgi-type-section-size) * var(--lgi-type-section-leading) * 2); margin: 0; overflow: hidden; font: var(--lgi-type-section-weight) var(--lgi-type-section-size) / var(--lgi-type-section-leading) var(--lgi-font-ui); -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
 .cardLink { color: var(--lgi-ink); text-decoration: none; }
@@ -57,7 +60,8 @@
 .readouts { display: grid; grid-template-columns: minmax(0, 1.2fr) repeat(2, minmax(0, 1fr)); align-items: end; gap: var(--lgi-space-3); margin: auto 0 0; padding-top: var(--lgi-space-4); border-top: 1px solid var(--lgi-hairline); }
 .readouts div { display: flex; flex-direction: column-reverse; gap: var(--lgi-space-1); min-width: 0; }
 .readouts dt { color: var(--lgi-muted); font: var(--lgi-type-aux-weight) var(--lgi-type-aux-size) / var(--lgi-type-aux-leading) var(--lgi-font-ui); white-space: nowrap; }
-.readouts dd { margin: 0; overflow: hidden; font: var(--lgi-type-data-weight) var(--lgi-type-section-size) / var(--lgi-type-metric-leading) var(--lgi-font-data); text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* 读数浮在整卡链接之上，悬停可看到精确值与质量说明（Metric 的 title）。 */
+.readouts dd { position: relative; z-index: 2; margin: 0; font: var(--lgi-type-data-weight) var(--lgi-type-section-size) / var(--lgi-type-metric-leading) var(--lgi-font-data); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .primaryReadout dd { font-size: var(--lgi-type-metric-size); font-weight: var(--lgi-type-metric-weight); }
 
 .readoutNote { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--lgi-space-1) var(--lgi-space-3); margin: calc(var(--lgi-space-2) * -1) 0 0; color: var(--lgi-muted); font: var(--lgi-type-aux-weight) var(--lgi-type-aux-size) / var(--lgi-type-aux-leading) var(--lgi-font-ui); }
@@ -70,15 +74,13 @@
 .facts { display: grid; gap: var(--lgi-space-2); margin: 0; padding: var(--lgi-space-3); background: var(--lgi-canvas-low); clip-path: polygon(0 0, calc(100% - var(--lgi-space-3)) 0, 100% var(--lgi-space-3), 100% 100%, 0 100%); }
 .facts div { display: grid; grid-template-columns: calc(var(--lgi-space-24) * 0.9) minmax(0, 1fr); gap: var(--lgi-space-3); align-items: baseline; }
 .facts dt { color: var(--lgi-muted); font: var(--lgi-type-aux-weight) var(--lgi-type-aux-size) / var(--lgi-type-aux-leading) var(--lgi-font-ui); }
-.facts dd { min-width: 0; margin: 0; overflow: hidden; font: var(--lgi-type-label-weight) var(--lgi-type-label-size) / var(--lgi-type-label-leading) var(--lgi-font-ui); text-overflow: ellipsis; white-space: nowrap; }
+.facts dd { min-width: 0; margin: 0; font: var(--lgi-type-label-weight) var(--lgi-type-label-size) / var(--lgi-type-label-leading) var(--lgi-font-ui); overflow-wrap: anywhere; }
 
 .cardFoot { display: flex; align-items: center; justify-content: flex-end; gap: var(--lgi-space-2); margin-top: calc(var(--lgi-space-1) * -1); color: var(--lgi-ink); font: var(--lgi-type-control-weight) var(--lgi-type-label-size) / 1 var(--lgi-font-ui); }
 .cardFoot i { color: var(--lgi-signal-ink); font-style: normal; font-size: var(--lgi-type-body-size); transition: transform var(--lgi-duration-state) var(--lgi-ease-ui); }
 .card:hover .cardFoot i { transform: translate(2px, -2px); }
 
-/* Z04-F：整组读取失败与方法边界。 */
-.failure { display: flex; flex-wrap: wrap; align-items: center; gap: var(--lgi-space-3) var(--lgi-space-4); padding: var(--lgi-space-4); border-left: 3px solid var(--lgi-signal-mark); background: var(--lgi-canvas-low); }
-.failure p { margin: 0; }
+/* Z04-F：方法边界。 */
 .limitation { max-width: 80ch; margin: 0; padding-top: var(--lgi-space-4); border-top: 1px solid var(--lgi-hairline); color: var(--lgi-muted); font: var(--lgi-type-label-weight) var(--lgi-type-label-size) / var(--lgi-type-label-leading) var(--lgi-font-ui); }
 
 @container (max-width: 1080px) { .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

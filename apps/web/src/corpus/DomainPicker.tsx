@@ -1,6 +1,6 @@
 import { DomainScopePicker } from '../shared/DomainScopePicker';
 import { Link } from 'react-router';
-import { domainMeta, type ShellDomain } from './corpusShellApi';
+import { domainMeta, domainPickerVisible, type ShellDomain } from './corpusShellApi';
 
 interface DomainPickerProps {
   domains: readonly ShellDomain[];
@@ -19,7 +19,7 @@ interface DomainPickerProps {
  */
 export function DomainPicker({ domains, selected, action }: DomainPickerProps) {
   const current = domains.find(domain => domain.domainRef === selected) ?? null;
-  if (domains.length === 0 || (domains.length < 2 && current !== null)) return null;
+  if (!domainPickerVisible(domains, selected)) return null;
   return (
     <DomainScopePicker
       label="切换当前观察领域"

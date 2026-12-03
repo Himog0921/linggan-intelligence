@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import { ActionButton } from '../../shared/ActionButton';
@@ -6,8 +6,8 @@ import { EmptyState } from '../../shared/EmptyState';
 import { LoadingState } from '../../shared/LoadingState';
 import { humanMoment } from '../../shared/formatting';
 import { readCards, type Card, type Comparison, type DemandGroup, type Tier } from './opportunityApi';
-import { FocusAuthors, Metric } from './presentation';
-import { comparisonReason, flagLabels, protocolLabel, readableError, supplyLabel, tierLabel } from './labels';
+import { FocusAuthors, Metric, QualityFlags } from './presentation';
+import { comparisonReason, protocolLabel, readableError, supplyLabel, tierLabel } from './labels';
 import styles from './OpportunityHome.module.css';
 
 interface Row { card: Card; group: DemandGroup; comparison: Comparison }
@@ -29,7 +29,7 @@ function evidenceLinks(domain: string) {
   ];
 }
 
-/** 证据等级：文字 + 前置符号 + 颜色三通道；候选用空心菱形，成立用实心墨块，显著用信号色块。 */
+/** 证据等级：文字 + 前置符号；候选空心菱形，成立空心方块，显著实心墨块。信号色只留给服务端的「上升」判定。 */
 function TierMark({ tier }: { tier: Tier }) {
   return <span className={styles.tier} data-tier={tier}>{tierLabel(tier)}</span>;
 }
@@ -44,16 +44,16 @@ function OpportunityCard({ row, index, domain }: { row: Row; index: number; doma
   const { card, group, comparison } = row;
   const flags = [...new Set([...card.flags, ...group.flags])];
   const detail = `/opportunity?${new URLSearchParams({ domain, problem: card.problem.id })}`;
-  const titleId = `opportunity-${card.problem.id}-${group.protocolVersion ?? 'unknown'}`;
+  const titleId = useId();
   return <li>
-    <article className={styles.card} data-status={comparison.status} aria-labelledby={titleId}>
+    <article className={styles.card} aria-labelledby={titleId}>
       <div className={styles.cardHead}>
         <span className={styles.identifier}>OP {pad(index + 1)}</span>
         <span className={styles.protocol}>{protocolLabel(group.protocolVersion)}</span>
         <TierMark tier={group.evidenceTier} />
       </div>
       <h3 className={styles.cardTitle} id={titleId}><Link className={styles.cardLink} to={detail}>{card.problem.statement}</Link></h3>
-      {flags.length ? <ul className={styles.flags} aria-label="质量标记">{flags.map(flag => <li key={flag}>{flagLabels[flag] ?? flag}</li>)}</ul> : null}
+      <QualityFlags flags={flags} className={styles.flags} />
       <dl className={styles.readouts}>
         <div className={styles.primaryReadout}><dt>提及人数</dt><dd><Metric value={group.mentionersTotal} flags={flags} /></dd></div>
         <div><dt>本周提及率</dt><dd><Metric value={comparison.currentRatePer1k} flags={flags} /></dd></div>
@@ -69,7 +69,7 @@ function OpportunityCard({ row, index, domain }: { row: Row; index: number; doma
   </li>;
 }
 
-function CardSection({ id, index, title, note, rows, offset, domain }: { id: string; index: string; title: string; note: string; rows: Row[]; offset: number; domain: string }) {
+function CardSection({ id, index, title, note, rows, offset, domain, empty }: { id: string; index: string; title: string; note: string; rows: Row[]; offset: number; domain: string; empty?: ReactNode }) {
   return <section className={styles.section} aria-labelledby={id}>
     <header className={styles.sectionHead}>
       <span className={styles.sectionIndex} aria-hidden="true">{index}</span>
@@ -77,7 +77,7 @@ function CardSection({ id, index, title, note, rows, offset, domain }: { id: str
       <span className={styles.sectionCount}>{rows.length} 项</span>
       <p>{note}</p>
     </header>
-    <ul className={styles.grid} aria-label={title}>{rows.map((row, i) => <OpportunityCard key={`${row.card.problem.id}:${row.group.protocolVersion ?? 'unknown'}`} row={row} index={offset + i} domain={domain} />)}</ul>
+    {rows.length ? <ul className={styles.grid} aria-label={title}>{rows.map((row, i) => <OpportunityCard key={`${row.card.problem.id}:${row.group.protocolVersion ?? 'unknown'}`} row={row} index={offset + i} domain={domain} />)}</ul> : <p className={styles.quiet}>{empty}</p>}
   </section>;
 }
 
@@ -107,11 +107,10 @@ export function OpportunityHome({ domain }: { domain: string }) {
       {query.data && query.data.items.length && !query.isError ? pager('机会列表顶部翻页') : null}
     </div>
     {query.isPending ? <LoadingState phase="initial" subject="机会列表" />
-      : query.isError ? <div className={styles.failure} role="alert"><p>{readableError(query.error)}</p><ActionButton onClick={restart}>从第一页重新读取</ActionButton></div>
+      : query.isError ? <LoadingState phase="stale_error" subject="机会列表" error={readableError(query.error)} retainsOld={false} action={<ActionButton onClick={restart}>从第一页重新读取</ActionButton>} />
       : !query.data.items.length ? <EmptyState kind="no_material" title="当前领域尚无可读取的机会卡。">机会卡需要先有已归并的用户问题和对应周期的评论；空列表不代表领域里没有需求。</EmptyState>
       : <>
-        {rising.length ? <CardSection id="rising-title" index="01" title="本周观察到上升的问题" note="同一已知采集协议的本周与上周提及率对比；这不是显著性或市场趋势判断。" rows={rising} offset={0} domain={domain} />
-          : <section className={styles.section} aria-labelledby="rising-title"><header className={styles.sectionHead}><span className={styles.sectionIndex} aria-hidden="true">01</span><h2 id="rising-title">本周观察到上升的问题</h2><span className={styles.sectionCount}>0 项</span></header><p className={styles.quiet}>本页没有观察到上升的问题。</p></section>}
+        <CardSection id="rising-title" index="01" title="本周观察到上升的问题" note="同一已知采集协议的本周与上周提及率对比；这不是显著性或市场趋势判断。" rows={rising} offset={0} domain={domain} empty="本页没有观察到上升的问题。" />
         {other.length ? <CardSection id="other-title" index="02" title="本页其他观察与不可比较项" note="这些问题仍可查看；不可比较的项目不会视为上升。" rows={other} offset={rising.length} domain={domain} /> : null}
         <div className={styles.bottomPager}>{pager('机会列表底部翻页')}</div>
       </>}

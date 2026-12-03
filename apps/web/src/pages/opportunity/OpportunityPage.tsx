@@ -3,6 +3,7 @@ import { AppShell } from '../../app/AppShell';
 import { useOpportunityStatus } from '../../app/opportunityStatusContext';
 import { useCorpusShell } from '../../corpus/useCorpusShell';
 import { DomainPicker } from '../../corpus/DomainPicker';
+import { domainPickerVisible } from '../../corpus/corpusShellApi';
 import { ContextBreadcrumb } from '../../shared/ContextBar';
 import { Sidebar } from '../../shared/Sidebar';
 import { OpportunityHome } from './OpportunityHome';
@@ -31,9 +32,8 @@ function Workspace() {
   }
   const domain = shell.data?.selectedDomain ?? null;
   const selected = shell.data?.domains.find(item => item.domainRef === domain);
-  // DomainPicker renders nothing for a single selected domain; only add a crumb when it will show, so the path never gets an empty segment.
-  const showsPicker = shell.data ? shell.data.domains.length > 1 || (shell.data.domains.length === 1 && !selected) : false;
-  const picker = shell.data && showsPicker ? <DomainPicker domains={shell.data.domains} selected={domain} action="/opportunity" /> : null;
+  // Only add the crumb when the picker will render, so the path never gets an empty segment.
+  const picker = shell.data && domainPickerVisible(shell.data.domains, domain) ? <DomainPicker domains={shell.data.domains} selected={domain} action="/opportunity" /> : null;
   const home = domain ? `/opportunity?${new URLSearchParams({ domain })}` : '/opportunity';
   const crumb = <ContextBreadcrumb items={[<Link className={styles.breadcrumbLink} key="home" to={home}>洞察</Link>, ...(picker ? [picker] : []), problem ? '机会卡' : '机会首页']} />;
   return <AppShell active="opportunity" boundaryLabel="本机服务状态" contextBar={{ breadcrumb: crumb, meta: selected?.name ?? '请选择领域' }}>

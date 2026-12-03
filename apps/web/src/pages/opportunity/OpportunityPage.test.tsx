@@ -69,6 +69,8 @@ describe('机会卡页面', () => {
   it('没有唯一的 ADHD 领域时要求选择，不猜测领域', async () => {
     const { router } = setup('', url => url.pathname === '/api/local/corpus/shell' ? reply({ domains: [{ domainRef: DOMAIN, name: '其他领域', status: 'active', targetCount: 0, sampleCount: 0 }], selectedDomain: null, collectionState: '状态未知' }) : undefined);
     expect(await screen.findByText('请先在页头选择观察领域。')).toBeVisible();
+    // 唯一领域未选中时领域选择器出现，面包屑为 洞察 / 领域 / 机会首页。
+    expect(document.querySelectorAll('.v7-slash')).toHaveLength(2);
     expect(new URLSearchParams(router.state.location.search).has('domain')).toBe(false);
   });
   it('显示服务端返回的读模型过期提示', async () => {
@@ -107,6 +109,38 @@ describe('机会卡页面', () => {
     const table = screen.getByRole('list', { name: '本页其他观察与不可比较项' });
     expect(within(table).getByRole('link', { name: '合成的用户问题' })).toBeVisible();
     expect(table).toHaveTextContent('不可比较：本周提及率未知');
+  });
+  it('两个以上领域时面包屑保留领域选择段', async () => {
+    const other = '00000000-0000-4000-8000-000000000002';
+    setup(`domain=${DOMAIN}`, url => url.pathname === '/api/local/corpus/shell' ? reply({ domains: [{ domainRef: DOMAIN, name: 'ADHD', status: 'active', targetCount: 2, sampleCount: 3 }, { domainRef: other, name: '其他领域', status: 'active', targetCount: 0, sampleCount: 0 }], selectedDomain: DOMAIN, collectionState: '观察中' }) : undefined);
+    await screen.findByRole('list', { name: '本周观察到上升的问题' });
+    expect(document.querySelectorAll('.v7-slash')).toHaveLength(2);
+  });
+  it('首页卡片未知提及率显示为未知而非 0，合并卡片与分组质量标记，且不展示未核对的原声', async () => {
+    setup(`domain=${DOMAIN}`, url => {
+      if (!url.pathname.endsWith('/opportunities')) return undefined;
+      const card = fixture(); card.flags = ['stale_read_model']; card.demand.groups[0].flags = ['insufficient_sample'];
+      return reply({ domainRef: DOMAIN, items: [card], weeklyComparisons: [{ problemId: PROBLEM, groups: [{ protocolVersion: 1, currentPeriodStart: '2026-11-09', previousPeriodStart: '2026-11-02', currentRatePer1k: null, previousRatePer1k: 4, status: 'incomparable', reason: 'current_unavailable' }] }], page: { nextCursor: null, hasMore: false, asOf: card.asOf } });
+    });
+    const list = await screen.findByRole('list', { name: '本页其他观察与不可比较项' });
+    expect(within(list).getByText('本周提及率').nextElementSibling).toHaveTextContent('—');
+    expect(within(list).getByText('本周提及率').nextElementSibling).not.toHaveTextContent('0');
+    const flags = within(list).getByRole('list', { name: '质量标记' });
+    expect(flags).toHaveTextContent('读模型可能过期'); expect(flags).toHaveTextContent('样本不足');
+    expect(screen.queryByText(/SYNTHETIC 原声/)).not.toBeInTheDocument();
+    expect(screen.getByRole('main').className).not.toMatch(/reading/);
+  });
+  it('列表读取失败时说明原因并可从第一页重新读取', async () => {
+    let attempts = 0;
+    setup(`domain=${DOMAIN}`, url => {
+      if (!url.pathname.endsWith('/opportunities')) return undefined;
+      attempts += 1;
+      return attempts === 1 ? reply({ error: { code: 'opportunity_card_sources_busy' } }, 503) : undefined;
+    });
+    expect(await screen.findByRole('alert')).toHaveTextContent('来源正在更新，请稍后重试。');
+    await userEvent.click(screen.getByRole('button', { name: '从第一页重新读取' }));
+    expect(await screen.findByRole('list', { name: '本周观察到上升的问题' })).toBeVisible();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
   it('可从列表顶部和底部使用同一游标翻页', async () => {
     setup(`domain=${DOMAIN}`, url => {
@@ -162,6 +196,7 @@ describe('机会卡页面', () => {
     const { calls } = setup(`domain=${DOMAIN}&problem=${PROBLEM}`);
     await screen.findByRole('heading', { name: '合成的用户问题' });
     expect(screen.getByText('来源已撤回：原文不再展示，保留引用记录')).toBeVisible();
+    expect(screen.getByRole('main').className).toMatch(/reading/);
     expect(screen.getByText('暂不判断')).toBeVisible();
     expect(screen.getAllByText('姓名未知').length).toBeGreaterThan(0);
     expect(screen.getAllByText('观察状态未知').length).toBeGreaterThan(0);
