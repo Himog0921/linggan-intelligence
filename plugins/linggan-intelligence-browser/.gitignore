@@ -8,3 +8,5 @@ releases/*
 design-exports/
 design-screenshots/
 screenshots/
+
+/dist-public/

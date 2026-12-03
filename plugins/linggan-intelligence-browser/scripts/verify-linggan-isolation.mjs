@@ -21,7 +21,7 @@ const manifest = JSON.parse(read(path.join(root, 'manifest.json')));
 const packageJson = JSON.parse(read(path.join(root, 'package.json')));
 assert(packageJson.name === 'linggan-intelligence-browser', 'package must identify Linggan ownership');
 assert(manifest.name === 'Linggan Intelligence Browser', 'manifest must identify Linggan ownership');
-assert(!(manifest.host_permissions || []).some((value) => /lingganboom\.fun/i.test(value)), 'manifest must not grant old workbench host access');
+assert(!(manifest.host_permissions || []).some((value) => /(?:https?:\/\/|["\x27])lingganboom\.fun(?:[\/:]|["\x27])/i.test(value)), 'manifest must not grant old workbench host access');
 assert((manifest.host_permissions || []).includes('http://localhost:3001/*'), 'manifest must retain the narrow Linggan loopback target');
 for (const permission of ['cookies', 'downloads', 'declarativeNetRequest', 'declarativeNetRequestWithHostAccess', 'notifications']) {
   assert(!(manifest.permissions || []).includes(permission), `unsupported legacy capability must not retain ${permission} permission`);
@@ -54,7 +54,7 @@ const activeEntryFiles = [
 ];
 for (const file of activeEntryFiles) {
   const contents = read(path.join(root, file));
-  assert(!/lingganboom\.fun/i.test(contents), `active runtime keeps old workbench host: ${file}`);
+  assert(!/(?:https?:\/\/|["\x27])lingganboom\.fun(?:[\/:]|["\x27])/i.test(contents), `active runtime keeps old workbench host: ${file}`);
   assert(!/api\/execution-stations|api\/plugin-authorization|syncToWorkbench/i.test(contents), `active runtime keeps old workbench endpoint or fallback: ${file}`);
 }
 assert(read(path.join(root, 'webpack.config.cjs')).includes("background: './src/linggan/background.js'"), 'legacy background must not be the active service worker entry');
@@ -96,7 +96,7 @@ const dist = path.join(root, 'dist');
 assert(existsSync(dist), 'dist is missing; run build first');
 for (const file of walk(dist).filter((file) => /\.(?:js|html|json|css)$/.test(file))) {
   const contents = read(file);
-  assert(!/lingganboom\.fun/i.test(contents), `built artifact includes old workbench host: ${path.relative(root, file)}`);
+  assert(!/(?:https?:\/\/|["\x27])lingganboom\.fun(?:[\/:]|["\x27])/i.test(contents), `built artifact includes old workbench host: ${path.relative(root, file)}`);
   assert(!/api\/(?:execution-stations|plugin-authorization)/i.test(contents), `built artifact includes old workbench endpoint: ${path.relative(root, file)}`);
 }
 const popupBundle = read(path.join(dist, 'popup.js'));

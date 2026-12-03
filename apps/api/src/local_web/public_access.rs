@@ -13,6 +13,7 @@ use std::{io, sync::Arc};
 pub(super) struct PublicAccess {
     origin: Option<Arc<str>>,
     host: Option<Arc<str>>,
+    browser_enabled: bool,
 }
 
 impl PublicAccess {
@@ -25,7 +26,10 @@ impl PublicAccess {
                         "LINGGAN_OPS_COOKIE_SECURE=1 is required with LINGGAN_PUBLIC_ORIGIN",
                     ));
                 }
-                Self::parse(&value)
+                let mut access = Self::parse(&value)?;
+                access.browser_enabled =
+                    std::env::var("LINGGAN_PUBLIC_BROWSER").as_deref() == Ok("enabled");
+                Ok(access)
             }
             Err(std::env::VarError::NotPresent) => Ok(Self::default()),
             Err(_) => Err(invalid_origin()),
@@ -47,7 +51,14 @@ impl PublicAccess {
         Ok(Self {
             origin: Some(Arc::from(value)),
             host: Some(Arc::from(authority.as_str())),
+            browser_enabled: false,
         })
+    }
+
+    #[cfg(test)]
+    pub(super) fn enable_browser_for_test(mut self) -> Self {
+        self.browser_enabled = true;
+        self
     }
 
     pub(super) fn is_public_host(&self, host: &str) -> bool {
@@ -173,6 +184,29 @@ pub(super) async fn guard(
         .and_then(|value| value.to_str().ok())
         .unwrap_or_default();
     let is_public = access.is_public_host(host);
+    if request
+        .uri()
+        .path()
+        .starts_with(super::browser_station::PREFIX)
+    {
+        if !access.browser_enabled
+            || !is_public
+            || request
+                .headers()
+                .get("x-forwarded-proto")
+                .and_then(|value| value.to_str().ok())
+                != Some("https")
+        {
+            return StatusCode::FORBIDDEN.into_response();
+        }
+        // Machine routes have per-installation proof. They never use the team's session cookie.
+        let mut response = next.run(request).await;
+        response.headers_mut().insert(
+            header::CACHE_CONTROL,
+            axum::http::HeaderValue::from_static("private, no-store"),
+        );
+        return response;
+    }
     if access.origin.is_some() {
         if is_public {
             if request

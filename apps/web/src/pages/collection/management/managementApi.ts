@@ -101,3 +101,12 @@ export function managementPath(page: 'domains' | 'runtime', search = window.loca
 }
 export async function loadDomains(signal?: AbortSignal, search?: string) { return decodeDomains(await requestJson(managementPath('domains',search), { signal })); }
 export async function loadRuntime(signal?: AbortSignal, search?: string) { return decodeRuntime(await requestJson(managementPath('runtime',search), { signal })); }
+
+export async function createBrowserPairingCode(stationRef: string): Promise<string> {
+  const reply = object(await requestJson(`/api/local/collection/runtime/${encodeURIComponent(stationRef)}/browser-pairing-code`, {
+    method: 'POST', body: {},
+  }));
+  const code = text(reply.code);
+  if (!/^[0-9a-f]{64}$/.test(code)) throw new Error('浏览器连接码格式无效');
+  return code;
+}

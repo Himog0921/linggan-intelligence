@@ -5,6 +5,9 @@
 //!
 //! 这里没有任何平台访问。一条在岗安装只说明「有个插件报到了」，不说明它跑过任何东西。
 
+mod public_browser;
+pub use public_browser::*;
+
 use crate::collection_control::{
     IssuedInstallationCredential, MINIMUM_PLUGIN_VERSION, authenticate_installation_check_in_in,
     issue_installation_credential_if_absent_in, version_at_least,

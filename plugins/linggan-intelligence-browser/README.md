@@ -1,7 +1,7 @@
 # Linggan Intelligence Browser
 
 > 状态: 自动观察与固定材料深化 Producer
-> 版本: `0.8.66`（小红书评论正文和作者身份分开采集；实际加载另行核对）
+> 版本: `0.8.67`（新增正式工位构建；实际加载另行核对）
 > 适用范围: `OBSERVATION-RUNTIME-001`、`MEDIA-ACQUISITION-001` 与 `MATERIAL-DEEPENING-001`（GitHub Issue #103）
 > 事实来源: 当前 package source、`MIGRATION-MAP.md`、构建与隔离检查输出
 > 冲突时以谁为准: 用户最新确认、仓库 `AGENTS.md`、当前代码和实际运行证明
@@ -10,7 +10,13 @@
 `Himog0921/linggan-boom@8a00cc1`（审计版本 `2.0.91`）迁入完整浏览器端
 源码、资产和操作界面；旧内容工作台不是运行依赖、数据中转或发布来源。
 
-扩展的唯一 Linggan 后端地址为 `http://localhost:3001`。在 3001 的正式 API、数据库迁移和工位身份均核验前，不要把构建通过当作已加载或已可接活。
+## 开发版和正式工位
+
+- `npm run build` 生成本机版 `dist/`，连接 `http://localhost:3001`。
+- `npm run build:public` 生成正式工位 `dist-public/`，连接 `https://intelligence.lingganboom.fun`。这份构建需要服务端应用 0254 迁移并显式开启 `LINGGAN_PUBLIC_BROWSER=enabled`。
+- 管理员在「执行工位」为指定工位生成连接码，正式插件在「配置」中连接。一个码 15 分钟内可连接一台浏览器。升级继续使用原安装，卸载前先提交或导出待交付材料。
+- 正式版使用设备凭据访问 `/api/browser/v1/` 执行服务端派单。空闲时一次轮询；待交付包使用原提交身份补发；媒体与文字回传分开执行。弹窗提供最近签到、领单和交付回执，以及本机未交付材料的导出。
+- 正式包的主机权限只增加正式 Intelligence 地址，设备凭据保存在扩展来源的 IndexedDB。两个构建的待交付数据互相隔离。
 
 ## 评论末页扫描修复
 
@@ -27,9 +33,7 @@ Linggan 的接收合同或平台访问授权。
 
 ## 当前行为与明确边界
 
-当前活跃 service worker 是 `src/linggan/background.js`。它只连接 Linggan 本机
-`http://localhost:3001`；旧工作台的站点授权、任务轮询、lease、工位调度、旧
-endpoint、同步和 fallback 都不是当前运行路径。
+当前活跃 service worker 是 `src/linggan/background.js`。本机版沿用本机生产者接口，正式版走 HTTPS 工位接口。
 
 小红书的「按目标发现」会以任务请求数量为上限，继续滚动和去重：达到目标、确认页面
 已无新增、无新增但未证明页面到底，或达到执行预算时，都会保留实际数、轮次和停止原因。

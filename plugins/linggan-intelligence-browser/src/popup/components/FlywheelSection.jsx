@@ -1,13 +1,80 @@
-import React from 'react';
+import React, { useState } from 'react';
+import { LINGGAN_ORIGIN, PUBLIC_BROWSER_ORIGIN } from '../../linggan/browserConfig.js';
 
-const LOCAL_ORIGIN = 'http://localhost:3001';
+function PublicConnection({ station, onPair, onExport, onTest, testing }) {
+  const [code, setCode] = useState('');
+  const [pairing, setPairing] = useState(false);
+  const [message, setMessage] = useState('');
+  const paired = station?.registered && station?.stationState !== 'credential_invalid';
+
+  async function submit(event) {
+    event.preventDefault();
+    if (pairing) return;
+    setPairing(true);
+    try {
+      const result = await onPair(code.trim());
+      setMessage(result?.message || '已连接到 Intelligence 工位。');
+      if (result?.success) setCode('');
+    } catch {
+      setMessage('未收到服务端答复。可用同一连接码重试。');
+    } finally {
+      setPairing(false);
+    }
+  }
+
+  function time(timestamp) {
+    return timestamp ? new Date(timestamp).toLocaleString() : '暂无';
+  }
+
+  return (
+    <div className="flywheel-section">
+      <div className="context-section flywheel-card">
+        <div className="section-heading"><h2>Linggan Intelligence</h2></div>
+        <div className="flywheel-url-row">
+          <output className="flywheel-input" aria-label="Intelligence 正式地址">{LINGGAN_ORIGIN}</output>
+          {paired && <button type="button" className="popup-btn outline small" onClick={onTest} disabled={testing}>立即检查</button>}
+        </div>
+      </div>
+      <div className="station-panel">
+        <h3>执行工位</h3>
+        {!paired && (
+          <form onSubmit={submit}>
+            <label htmlFor="lingganBrowserPairingCode">连接码</label>
+            <div className="flywheel-url-row">
+              <input className="flywheel-input" id="lingganBrowserPairingCode" value={code} onChange={(event) => setCode(event.target.value)} type="password" autoComplete="off" required />
+              <button className="popup-btn outline small" disabled={pairing} type="submit">{pairing ? '连接中…' : '连接'}</button>
+            </div>
+          </form>
+        )}
+        <button type="button" className="popup-btn outline small" onClick={async () => {
+          try {
+            setMessage(await onExport() ? '已导出本机待交付材料。' : '本机没有待交付材料。');
+          } catch {
+            setMessage('本机待交付材料暂时无法读取。');
+          }
+        }}>导出待交付材料</button>
+        {(message || station?.authorizationMessage) && <p role="status">{message || station.authorizationMessage}</p>}
+        {paired && <dl className="station-diagnostic-grid">
+          <div className="station-diagnostic-item"><dt>工位</dt><dd>{station.stationName}</dd></div>
+          <div className="station-diagnostic-item"><dt>接活</dt><dd>{station.stationAccepting ? '自动接活' : '已暂停'}</dd></div>
+          <div className="station-diagnostic-item"><dt>最近签到</dt><dd>{time(station.lastPollAt)}</dd></div>
+          <div className="station-diagnostic-item"><dt>最近领单</dt><dd>{time(station.lastClaimAt)}</dd></div>
+          <div className="station-diagnostic-item"><dt>最近交付回执</dt><dd>{time(station.lastReceipt?.at)}</dd></div>
+        </dl>}
+      </div>
+    </div>
+  );
+}
 
 export default function FlywheelSection({
   flywheelStatus,
   executionStation,
   testing = false,
   onTest,
+  onPair,
+  onExport,
 }) {
+  if (PUBLIC_BROWSER_ORIGIN) return <PublicConnection station={executionStation} onPair={onPair} onExport={onExport} onTest={onTest} testing={testing} />;
   const statusText = {
     unconfigured: '未检查',
     configured: '本机地址已保存',
@@ -37,7 +104,7 @@ export default function FlywheelSection({
           </div>
         </div>
         <div className="flywheel-url-row">
-          <output id="flywheelUrl" className="flywheel-input" aria-label="Linggan 本机地址">{LOCAL_ORIGIN}</output>
+          <output id="flywheelUrl" className="flywheel-input" aria-label="Linggan 本机地址">{LINGGAN_ORIGIN}</output>
           <button
             id="btnFlywheelTest"
             className={`popup-btn outline small${testing ? ' is-busy' : ''}`}

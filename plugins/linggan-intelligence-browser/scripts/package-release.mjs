@@ -29,7 +29,7 @@ const packageJson = JSON.parse(await readFile('package.json', 'utf8'));
 const defaultOutput = path.join('releases', `linggan-intelligence-browser-v${packageJson.version}.zip`);
 const output = path.resolve(readArg('--output', defaultOutput));
 const zip = new JSZip();
-await addDirectory(zip, 'dist');
+await addDirectory(zip, readArg('--dist', 'dist'));
 await mkdir(path.dirname(output), { recursive: true });
 await writeFile(output, await zip.generateAsync({
   type: 'nodebuffer',

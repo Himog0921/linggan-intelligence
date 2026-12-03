@@ -1,6 +1,7 @@
+import { PUBLIC_BROWSER_ORIGIN } from './browserConfig.js';
 import Dexie from 'dexie';
 
-const database = new Dexie('LingganLocalProducerOutbox');
+const database = new Dexie(PUBLIC_BROWSER_ORIGIN ? 'LingganPublicProducerOutbox' : 'LingganLocalProducerOutbox');
 database.version(1).stores({
   submissions: '&submissionId, status, nextAttemptAt, createdAt, [status+nextAttemptAt+createdAt]',
 });
@@ -13,7 +14,23 @@ database.version(3).stores({
   mediaUploads: '&uploadId, slotSubmissionId, status, nextAttemptAt, createdAt, [status+nextAttemptAt+createdAt]',
 });
 
+if (PUBLIC_BROWSER_ORIGIN) {
+  database.version(4).stores({
+    submissions: '&submissionId, &idempotencyKey, status, nextAttemptAt, createdAt, [status+nextAttemptAt+createdAt], [producerInstanceId+taskId]',
+    mediaUploads: '&uploadId, slotSubmissionId, status, nextAttemptAt, createdAt, [status+nextAttemptAt+createdAt]',
+  });
+}
+
 const RETRYABLE = ['pending', 'retryable', 'in_flight'];
+
+async function nextBrowserDeliveryAt(table, belongsToInstallation) {
+  const first = await Promise.all(RETRYABLE.map((status) => table
+    .where('[status+nextAttemptAt+createdAt]')
+    .between([status, Dexie.minKey, Dexie.minKey], [status, Dexie.maxKey, Dexie.maxKey])
+    .filter(belongsToInstallation).first()));
+  const times = first.map((row) => row?.nextAttemptAt).filter(Number.isFinite);
+  return times.length ? Math.min(...times) : null;
+}
 
 function currentTime() { return Date.now(); }
 function retryDelay(attempts) { return Math.min(60000, 1000 * (2 ** Math.min(6, attempts))); }
@@ -88,14 +105,14 @@ export function createLocalProducerOutbox(table = database.submissions, now = cu
       return row;
     },
 
-    async due({ at = now(), limit = 5 } = {}) {
+    async due({ at = now(), producerInstanceId, limit = 5 } = {}) {
       await restoreExpired({ at, limit });
       const rows = [];
       for (const status of ['pending', 'retryable']) {
         const found = await table
           .where('[status+nextAttemptAt+createdAt]')
           .between([status, Dexie.minKey, Dexie.minKey], [status, at, Dexie.maxKey])
-          .limit(limit)
+          .filter((row) => !producerInstanceId || row.producerInstanceId === producerInstanceId).limit(limit)
           .toArray();
         rows.push(...found);
       }
@@ -138,8 +155,21 @@ export function createLocalProducerOutbox(table = database.submissions, now = cu
       });
     },
 
-    async terminalDispatchFailures({ limit = 5 } = {}) {
-      const rows = await table.where('status').equals('terminal').toArray();
+    nextBrowserDeliveryAt(installKey) {
+      return nextBrowserDeliveryAt(table, (row) => row.producerInstanceId === installKey);
+    },
+
+    async scheduledDelivery(producerInstanceId, taskId) {
+      return table.where('[producerInstanceId+taskId]').equals([producerInstanceId, taskId]).first();
+    },
+
+    async recoveryEntries() {
+      return table.where('status').anyOf([...RETRYABLE, 'terminal']).toArray();
+    },
+
+    async terminalDispatchFailures({ limit = 5, producerInstanceId } = {}) {
+      const rows = await table.where('status').equals('terminal')
+        .filter((row) => !producerInstanceId || row.producerInstanceId === producerInstanceId).toArray();
       return rows
         .map((row) => {
           // v0.8.52 persisted this exact server rejection before it knew how
@@ -239,11 +269,11 @@ export function createLocalMediaOutbox(table = database.mediaUploads, now = curr
       await table.add(row);
       return row;
     },
-    async due({ at = now(), limit = 2 } = {}) {
+    async due({ at = now(), limit = 2, installKey } = {}) {
       await restoreExpired({ at, limit });
       const rows = [];
       for (const status of ['pending', 'retryable']) {
-        rows.push(...await table.where('[status+nextAttemptAt+createdAt]').between([status, Dexie.minKey, Dexie.minKey], [status, at, Dexie.maxKey]).limit(limit).toArray());
+        rows.push(...await table.where('[status+nextAttemptAt+createdAt]').between([status, Dexie.minKey, Dexie.minKey], [status, at, Dexie.maxKey]).filter((row) => !installKey || row.installKey === installKey).limit(limit).toArray());
       }
       const valid = await rejectInvalidRows(rows, at);
       return valid.sort((left, right) => left.createdAt - right.createdAt).slice(0, limit);
@@ -266,7 +296,14 @@ export function createLocalMediaOutbox(table = database.mediaUploads, now = curr
       }
       await table.update(uploadId, { status: 'retryable', attempts, nextAttemptAt: at + retryDelay(attempts), updatedAt: at, error: String(error || 'media_upload_not_acknowledged') });
     },
+    async checkpointUploadSession(uploadId, uploadSessionRef) {
+      await table.update(uploadId, { uploadSessionRef });
+    },
     async terminal(uploadId, error, { at = now() } = {}) { await table.update(uploadId, { status: 'terminal', updatedAt: at, error: String(error || 'media_upload_terminal') }); },
+    nextBrowserDeliveryAt(installKey) {
+      return nextBrowserDeliveryAt(table, (row) => row.installKey === installKey);
+    },
+
     async pendingCount() {
       const counts = await Promise.all(RETRYABLE.map((status) => table.where('status').equals(status).count()));
       return counts.reduce((total, value) => total + value, 0);

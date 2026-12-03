@@ -24,6 +24,7 @@ import ProgressSection from './components/ProgressSection.jsx';
 import PageContextInfo from './components/PageContextInfo.jsx';
 import Notice from './components/Notice.jsx';
 import FlywheelSection from './components/FlywheelSection.jsx';
+import { PUBLIC_BROWSER_ORIGIN } from '../linggan/browserConfig.js';
 import BatchSettingsModal from './components/BatchSettingsModal.jsx';
 import ConfirmModal from './components/ConfirmModal.jsx';
 
@@ -188,6 +189,9 @@ export default function App() {
         const status = await sendToBackground(LINGGAN_RUNTIME_ACTION.GET_EXECUTION_STATION_STATUS);
         if (!mounted) return;
         setExecutionStation({
+          lastPollAt: status?.lastPollAt,
+          lastClaimAt: status?.lastClaimAt,
+          lastReceipt: status?.lastReceipt,
           registered: status?.registered === true,
           stationState: String(status?.stationState || 'unknown'),
           stationName: String(status?.stationName || '').trim(),
@@ -378,7 +382,11 @@ export default function App() {
 
   // The testing package is deliberately LOCAL_TRUSTED. This check is named for the actual
   // boundary: it validates local execution readiness, not a retired account/station grant.
-  const ensureLocalTrustedRuntime = useCallback(() => true, []);
+  const ensureLocalTrustedRuntime = useCallback(() => {
+    if (!PUBLIC_BROWSER_ORIGIN) return true;
+    showNotice('正式插件从 Intelligence 领取任务。', 'info');
+    return false;
+  }, [showNotice]);
 
   const handleThemeToggle = useCallback(async () => {
     const next = currentTheme === 'ac-ui' ? 'default' : 'ac-ui';
@@ -678,6 +686,15 @@ export default function App() {
     await withBusyAction('flywheelTest', async () => {
       hideNotice();
       setFlywheelStatus('testing');
+      if (PUBLIC_BROWSER_ORIGIN) {
+        try {
+          const status = await sendToBackground(LINGGAN_RUNTIME_ACTION.TEST_FLYWHEEL_CONNECTION);
+          setExecutionStation(status);
+        } catch (error) {
+          showNotice(toFriendlyError(error), 'warning');
+        }
+        return;
+      }
       try {
         const result = await sendToBackground(LINGGAN_RUNTIME_ACTION.TEST_FLYWHEEL_CONNECTION);
         if (result?.readiness?.deliveryReady === true) {
@@ -893,13 +910,29 @@ export default function App() {
               flywheelStatus={flywheelStatus}
               executionStation={executionStation}
               onTest={handleFlywheelTest}
+              onExport={async () => {
+                const result = await sendToBackground(LINGGAN_RUNTIME_ACTION.EXPORT_PUBLIC_BROWSER_OUTBOX);
+                if (!result?.success || !result?.submissions?.length) return false;
+                const url = URL.createObjectURL(new Blob([JSON.stringify(result.submissions)], { type: 'application/json' }));
+                const link = document.createElement('a');
+                link.href = url;
+                link.download = 'intelligence-待交付材料.json';
+                link.click();
+                setTimeout(() => URL.revokeObjectURL(url), 1000);
+                return true;
+              }}
+              onPair={async (code) => {
+                const result = await sendToBackground(LINGGAN_RUNTIME_ACTION.PAIR_PUBLIC_BROWSER, { code });
+                if (result?.success) setExecutionStation(result.status);
+                return result;
+              }}
               testing={Boolean(busyActions.flywheelTest)}
             />
             <section className="section">
               <h2>执行 Linggan 派下来的任务</h2>
               <p>
                 向 Linggan 领取一个已获授权的任务并执行。任务的目标与配额都由 Linggan 给定，
-                插件不自行放宽。闸门关着时会如实告诉你，不会执行任何采集。
+                插件按工作台给定的范围执行。
               </p>
               <button
                 type="button"

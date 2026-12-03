@@ -23,6 +23,8 @@ import {
   unavailableLingganStats,
   validateTaskSpec,
 } from './adapter.js';
+import { BROWSER_API, PUBLIC_BROWSER_ORIGIN } from './browserConfig.js';
+import { browserConnection, browserFetch, pairBrowser, saveBrowserStatus, stationSnapshot } from './browserConnection.js';
 import { LINGGAN_RUNTIME_ACTION } from './runtimeActions.js';
 import {
   recordSelectorHealthReport,
@@ -56,12 +58,17 @@ const PRODUCER_INSTANCE_KEY = 'linggan.localTrusted.producerInstanceId';
 const CAPTURE_DELIVERY_REJECTED = 'capture_delivery_rejected';
 let flushingOutbox = null;
 let creatingMediaWorker = null;
+let publicMediaInFlight = null;
+let publicPairingInFlight = false;
+let publicPollReady = null;
+let finishPublicPoll = null;
 // Tabs opened or reused for an approved collection task. The content script asks about its
 // own tab once at document_end; only a member installs the passive API capture bridge that
 // early. This is tab ownership, not a persistent list of browsed pages.
 const dispatchedCollectionTabIds = new Set();
 
 async function producerInstanceId() {
+  if (PUBLIC_BROWSER_ORIGIN) return (await browserConnection())?.installKey || '';
   const stored = await chrome.storage.local.get(PRODUCER_INSTANCE_KEY);
   const current = String(stored[PRODUCER_INSTANCE_KEY] || '').trim();
   if (current) return current;
@@ -71,6 +78,10 @@ async function producerInstanceId() {
 }
 
 async function installationCredentialFor(installKey) {
+  if (PUBLIC_BROWSER_ORIGIN) {
+    const connection = await browserConnection();
+    return connection?.paired && connection.installKey === installKey ? connection.credential : '';
+  }
   return readInstallationCredential(chrome.storage.local, installKey);
 }
 
@@ -89,7 +100,11 @@ export async function flushLocalOutboxOnce({
   const cachedRecovery = await recoverSessions().catch(() => ({ state: 'storage_unavailable' }));
   const readiness = await readReadiness();
   const producerRoutes = readiness?.deliveryReady === true ? readiness.producerRoutes : null;
-  const due = await outbox.due({ limit: 5 });
+  const currentInstall = PUBLIC_BROWSER_ORIGIN ? await browserConnection() : null;
+  if (PUBLIC_BROWSER_ORIGIN && (!currentInstall?.paired || currentInstall.status?.stationState === 'credential_invalid')) {
+    return { delivered: 0, pending: await outbox.pendingCount() };
+  }
+  const due = await outbox.due({ limit: 5, producerInstanceId: currentInstall?.installKey });
   for (const entry of due) {
     await outbox.markInFlight(entry.submissionId);
     if (!producerRoutes) {
@@ -97,13 +112,15 @@ export async function flushLocalOutboxOnce({
       continue;
     }
     try {
-      const task = await post(producerRoutes.taskCreation, entry.taskSpec);
-      if (!taskCreationIsAccepted(task)) {
-        if (isTerminalLocalDeliveryResult(task)) {
-          await outbox.terminal(entry.submissionId, task.payload.code || 'task_not_created');
-          continue;
+      if (!PUBLIC_BROWSER_ORIGIN) {
+        const task = await post(producerRoutes.taskCreation, entry.taskSpec);
+        if (!taskCreationIsAccepted(task)) {
+          if (isTerminalLocalDeliveryResult(task)) {
+            await outbox.terminal(entry.submissionId, task.payload.code || 'task_not_created');
+            continue;
+          }
+          throw new Error(task.payload.code || 'task_not_created');
         }
-        throw new Error(task.payload.code || 'task_not_created');
       }
       const attempt = await post(producerRoutes.attemptStart, entry.attempt);
       if (!attemptStartIsAccepted(attempt)) {
@@ -133,7 +150,13 @@ export async function flushLocalOutboxOnce({
       });
       if (submitted.ok && ['acknowledged', 'replay'].includes(submitted.payload.delivery)) {
         await outbox.acknowledge(entry.submissionId, submitted.payload);
-      } else if (submitted.status >= 400 && submitted.status < 500) {
+        if (PUBLIC_BROWSER_ORIGIN) {
+          await saveBrowserStatus(entry.producerInstanceId, {
+            lastReceipt: { at: Date.now(), receiptRef: submitted.payload.receiptRef,
+              executionEffect: submitted.payload.executionEffect },
+          });
+        }
+      } else if (isTerminalLocalDeliveryResult(submitted)) {
         // Only the capture-contract rejection proves this immutable Package
         // cannot be accepted. Claim/attempt conflicts have their own server
         // meaning and must not be misreported as a failed page delivery.
@@ -150,8 +173,9 @@ export async function flushLocalOutboxOnce({
   }
   await reportTerminalDeliveryFailures({
     outbox, readiness, readCredential, reportDispatchFailure,
+    currentInstallKey: currentInstall?.installKey,
   });
-  await flushMedia();
+  if (!PUBLIC_BROWSER_ORIGIN) await flushMedia();
   return {
     pending: await outbox.pendingCount(),
     mediaPending: await mediaOutbox.pendingCount(),
@@ -160,10 +184,10 @@ export async function flushLocalOutboxOnce({
 }
 
 async function reportTerminalDeliveryFailures({
-  outbox, readiness, readCredential, reportDispatchFailure,
+  outbox, readiness, readCredential, reportDispatchFailure, currentInstallKey,
 } = {}) {
   if (!readiness?.health || typeof outbox?.terminalDispatchFailures !== 'function') return;
-  const terminalEntries = await outbox.terminalDispatchFailures({ limit: 5 });
+  const terminalEntries = await outbox.terminalDispatchFailures({ limit: 5, producerInstanceId: currentInstallKey });
   for (const entry of terminalEntries) {
     const installationCredential = await readCredential(entry.producerInstanceId);
     if (!installationCredential) continue;
@@ -183,7 +207,10 @@ async function reportTerminalDeliveryFailures({
 
 function flushLocalOutbox() {
   if (flushingOutbox) return flushingOutbox;
-  flushingOutbox = flushLocalOutboxOnce().finally(() => { flushingOutbox = null; });
+  flushingOutbox = flushLocalOutboxOnce().finally(() => {
+    flushingOutbox = null;
+    if (PUBLIC_BROWSER_ORIGIN) void ensureBrowserDeliveryWake().catch(() => {});
+  });
   return flushingOutbox;
 }
 
@@ -338,7 +365,9 @@ async function openDashboard() {
 }
 
 async function getLingganStatus() {
-  const readiness = await readLingganLocalReadiness();
+  const readiness = PUBLIC_BROWSER_ORIGIN
+    ? { deliveryReady: (await browserConnection())?.status?.authorized === true }
+    : await readLingganLocalReadiness();
   return {
     success: true,
     serverUrl: LINGGAN_LOCAL_ORIGIN,
@@ -358,6 +387,11 @@ async function getLingganStatus() {
  * 未归位的安装不会被派任何活。
  */
 async function reportStationStatus() {
+  if (PUBLIC_BROWSER_ORIGIN) {
+    return (await browserConnection())?.status || {
+      success: true, stationState: 'unpaired', authorizationMessage: '请在执行工位生成连接码。',
+    };
+  }
   const readiness = await readLingganLocalReadiness();
   const pluginVersion = chrome.runtime.getManifest().version;
   if (!readiness.reachable) {
@@ -516,6 +550,7 @@ async function checkInStationOnce() {
  * 插件不自定节奏，否则想调就得重新发一版，而十个插件会各自按自己的常量敲门。
  */
 const PATROL_ALARM = 'linggan-patrol';
+const BROWSER_DELIVERY_ALARM = 'linggan-browser-delivery';
 // Chrome 对 alarms 的最小周期是 1 分钟，比这更短的退避只能靠下一次事件唤醒。
 const MIN_ALARM_MINUTES = 1;
 const PATROL_BOOTSTRAP_SECONDS = 60;
@@ -581,12 +616,61 @@ async function scheduleNextClaim(seconds) {
   return ensurePatrolAlarm(seconds);
 }
 
+async function ensureBrowserDeliveryWake() {
+  const station = await browserConnection();
+  if (!station?.paired || station.status?.stationState === 'credential_invalid') return;
+  const deadlines = await Promise.all([
+    localProducerOutbox.nextBrowserDeliveryAt(station.installKey),
+    localMediaOutbox.nextBrowserDeliveryAt(station.installKey),
+  ]);
+  const due = deadlines.filter(Number.isFinite);
+  if (!due.length || !chrome.alarms?.create) return;
+  const when = Math.max(Date.now() + MIN_ALARM_MINUTES * 60_000, Math.min(...due));
+  const existing = await chrome.alarms.get(BROWSER_DELIVERY_ALARM).catch(() => null);
+  if (!existing || existing.scheduledTime > when) {
+    await chrome.alarms.create(BROWSER_DELIVERY_ALARM, { when });
+  }
+}
+
+async function startPublicMediaWork(shouldClaim = false) {
+  if (publicMediaInFlight) return publicMediaInFlight;
+  publicMediaInFlight = (async () => {
+    const connection = await browserConnection();
+    if (!connection?.paired || connection.status?.stationState === 'credential_invalid') return;
+    if (await localMediaOutbox.nextBrowserDeliveryAt(connection.installKey) !== null) await flushMediaOutbox();
+    if (shouldClaim && connection.status?.stationAccepting === true) await drainMediaAcquisitions(1);
+  })().finally(() => {
+    publicMediaInFlight = null;
+    void ensureBrowserDeliveryWake().catch(() => {});
+  });
+  return publicMediaInFlight;
+}
+
 let patrolInFlight = null;
 async function patrolTick() {
-  if (patrolInFlight) return patrolInFlight;
+  if (patrolInFlight) {
+    if (PUBLIC_BROWSER_ORIGIN && await localProducerOutbox.pendingCount()) void flushLocalOutbox().catch(() => {});
+    return patrolInFlight;
+  }
+  if (PUBLIC_BROWSER_ORIGIN) {
+    publicPollReady = new Promise((resolve) => { finishPublicPoll = resolve; });
+  }
   patrolInFlight = (async () => {
     // A claimed station is automatic, not perpetually assumed alive. Every durable alarm wake
     // refreshes only the local installation heartbeat before it asks the server for work.
+    if (PUBLIC_BROWSER_ORIGIN) {
+      const connection = await browserConnection();
+      if (!connection?.paired || connection.status?.stationState === 'credential_invalid') {
+        return { success: true, executed: false, state: 'browser_pairing_required', message: '请连接执行工位。' };
+      }
+      if (await localProducerOutbox.pendingCount()) void flushLocalOutbox().catch(() => {});
+      const result = await runDispatchedTask();
+      if (result?.state === 'unavailable') {
+        await saveBrowserStatus(connection.installKey, { stationState: 'unavailable', authorized: false, authorizationMessage: result.message });
+      }
+      await scheduleNextClaim(result?.nextPollAfterSeconds ?? 300);
+      return result;
+    }
     const station = await checkInStationOnce();
     let result = station?.authorized && station?.registered
       ? await runDispatchedTask().catch(() => null)
@@ -612,6 +696,9 @@ async function patrolTick() {
   try {
     return await patrolInFlight;
   } finally {
+    finishPublicPoll?.();
+    finishPublicPoll = null;
+    publicPollReady = null;
     patrolInFlight = null;
   }
 }
@@ -675,7 +762,11 @@ async function runMediaAcquisitionOnce() {
 }
 
 chrome.alarms?.onAlarm?.addListener((alarm) => {
-  if (alarm.name === PATROL_ALARM) void patrolTick();
+  if (alarm.name === PATROL_ALARM) void patrolTick().catch(() => {});
+  if (PUBLIC_BROWSER_ORIGIN && alarm.name === BROWSER_DELIVERY_ALARM) {
+    void flushLocalOutbox().catch(() => {});
+    void startPublicMediaWork().catch(() => {});
+  }
 });
 
 export function recoverPatrolWakeAfterLifecycleRestart() {
@@ -684,7 +775,8 @@ export function recoverPatrolWakeAfterLifecycleRestart() {
   // minute-level bootstrap is still present and will wake it to make the first server claim.
   // A completed patrolTick immediately replaces this bootstrap cadence with the server answer.
   void scheduleNextClaim(PATROL_BOOTSTRAP_SECONDS);
-  void checkInStationOnce().then(() => patrolTick());
+  if (PUBLIC_BROWSER_ORIGIN) void patrolTick().catch(() => {});
+  else void checkInStationOnce().then(() => patrolTick());
 }
 
 /**
@@ -734,7 +826,8 @@ chrome.runtime.onStartup?.addListener(() => {
 void ensurePatrolAlarm(PATROL_BOOTSTRAP_SECONDS, { onlyIfMissing: true })
   .catch(() => null)
   .finally(() => {
-    void checkInStationOnce().then(() => patrolTick());
+    if (PUBLIC_BROWSER_ORIGIN) void ensureBrowserDeliveryWake().catch(() => {});
+    else void checkInStationOnce().then(() => patrolTick());
   });
 
 /**
@@ -1066,6 +1159,39 @@ async function prepareDetailPageNavigation({ claim, taskSpec, installKey, instal
   };
 }
 
+async function publicBrowserFacts() {
+  return {
+    pluginVersion: chrome.runtime.getManifest().version,
+    capabilities: await declaredCapabilities(),
+  };
+}
+
+async function receivePublicBrowserPoll(reply, statusCode, installKey) {
+  if (statusCode === 401) {
+    await saveBrowserStatus(installKey, { stationState: 'credential_invalid', authorized: false, authorizationMessage: '连接凭据已失效，请重新连接工位。' });
+    finishPublicPoll?.();
+    return;
+  }
+  if (!reply?.station || !reply?.dispatch) {
+    await saveBrowserStatus(installKey, {
+      stationState: 'unavailable', authorized: false, authorizationMessage: '公网服务暂未确认工位状态。',
+    });
+    finishPublicPoll?.();
+    return;
+  }
+  await scheduleNextClaim(Number(reply.dispatch.nextPollAfterSeconds ?? 300));
+  const status = stationSnapshot(reply.station, reply.dispatch.decision, reply.dispatch.reason);
+  status.lastPollAt = Date.now();
+  if (reply.dispatch.mayExecute === true) status.lastClaimAt = Date.now();
+  await saveBrowserStatus(installKey, status);
+  finishPublicPoll?.();
+
+  if (reply.mediaPending || await localMediaOutbox.nextBrowserDeliveryAt(installKey) !== null) {
+    void startPublicMediaWork(reply.mediaPending).catch(() => {});
+  }
+}
+
+
 async function runDispatchedTask() {
   for (const expired of await detailPageNavigationGrantStore.expiredRetained().catch(()=>[])) {
     await closeCollectionWindow(expired.windowId);
@@ -1082,6 +1208,10 @@ async function runDispatchedTask() {
     installationCredential = await installationCredentialFor(installKey);
   }
   const claim = await claimLingganDispatch({
+    ...(PUBLIC_BROWSER_ORIGIN ? {
+      browserFacts: await publicBrowserFacts(),
+      onBrowserPoll: (reply, status) => receivePublicBrowserPoll(reply, status, installKey),
+    } : {}),
     installKey,
     installationCredential,
     health: readiness.health,
@@ -1098,6 +1228,14 @@ async function runDispatchedTask() {
   }
 
   const spec = claim.taskSpec || {};
+  if (PUBLIC_BROWSER_ORIGIN && !isDetailPageSessionCapability(spec.capabilitiesRequested?.[0])) {
+    const existing = await localProducerOutbox.scheduledDelivery(installKey, spec.taskId);
+    if (existing) {
+      void flushLocalOutbox().catch(() => {});
+      return { success: true, executed: false, state: 'delivery_recovery',
+        message: '已找到本机结果，正在恢复交付。', nextPollAfterSeconds: claim.nextPollAfterSeconds };
+    }
+  }
   const capability = Array.isArray(spec.capabilitiesRequested) ? spec.capabilitiesRequested[0] : '';
   if (!SURFACE_CAPABILITIES.has(capability)) {
     // Only capabilities with an implemented page reader may run unattended. Deepening is allowed
@@ -1536,7 +1674,25 @@ chrome.runtime.onMessage.addListener((message = {}, sender, sendResponse) => {
       };
     }
     if (action === LINGGAN_RUNTIME_ACTION.GET_FLYWHEEL_CONFIG || action === LINGGAN_RUNTIME_ACTION.SAVE_FLYWHEEL_CONFIG) return getLingganStatus();
-    if (action === LINGGAN_RUNTIME_ACTION.RUN_DISPATCHED_TASK) return runDispatchedTask();
+    if (action === LINGGAN_RUNTIME_ACTION.RUN_DISPATCHED_TASK) return PUBLIC_BROWSER_ORIGIN ? patrolTick() : runDispatchedTask();
+    if (action === LINGGAN_RUNTIME_ACTION.PAIR_PUBLIC_BROWSER) {
+      if (sender?.url !== chrome.runtime.getURL('popup.html')) return { success: false };
+      if (publicPairingInFlight) return { success: false, message: '正在连接工位。' };
+      publicPairingInFlight = true;
+      try {
+        const result = await pairBrowser(String(message.code || '').trim(), {
+          ...await publicBrowserFacts(), browserLabel: browserLabel(),
+        });
+        if (result.success) void patrolTick().catch(() => {});
+        return result;
+      } finally {
+        publicPairingInFlight = false;
+      }
+    }
+    if (action === LINGGAN_RUNTIME_ACTION.EXPORT_PUBLIC_BROWSER_OUTBOX) {
+      if (!PUBLIC_BROWSER_ORIGIN || sender?.url !== chrome.runtime.getURL('popup.html')) return { success: false };
+      return { success: true, submissions: await localProducerOutbox.recoveryEntries() };
+    }
     if (action === LINGGAN_RUNTIME_ACTION.GET_EXECUTION_STATION_STATUS) {
       return reportStationStatus();
     }
@@ -1562,7 +1718,13 @@ chrome.runtime.onMessage.addListener((message = {}, sender, sendResponse) => {
       if (!/^https:\/\/([^.]+\.)?xiaohongshu\.com\//i.test(String(sender?.tab?.url || sender?.url || ''))) return { mayAct: false, reasonCode: 'collection_run_source_invalid' };
       const installKey = await producerInstanceId();
       const installationCredential = await installationCredentialFor(installKey);
-      const response = await fetch(`${LINGGAN_LOCAL_ORIGIN}/api/local/collection/run-control`, { method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ installKey, installationCredential, taskId: message.taskId }) });
+      const body = PUBLIC_BROWSER_ORIGIN
+        ? { taskId: message.taskId }
+        : { installKey, installationCredential, taskId: message.taskId };
+      const route = PUBLIC_BROWSER_ORIGIN ? BROWSER_API + '/run-control' : '/api/local/collection/run-control';
+      const response = await browserFetch(`${LINGGAN_LOCAL_ORIGIN}${route}`, {
+        method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+      });
       if (!response.ok) return { mayAct: false, reasonCode: 'collection_run_control_unavailable' };
       return response.json();
     }
@@ -1578,8 +1740,16 @@ chrome.runtime.onMessage.addListener((message = {}, sender, sendResponse) => {
         ? storeDetailPageSessionFromPage(message)
         : markDetailPageSessionTaskQueued(message);
     }
-    if (action === LINGGAN_RUNTIME_ACTION.TEST_FLYWHEEL_CONNECTION) return getLingganStatus();
+    if (action === LINGGAN_RUNTIME_ACTION.TEST_FLYWHEEL_CONNECTION) {
+      if (!PUBLIC_BROWSER_ORIGIN) return getLingganStatus();
+      const running = patrolTick().catch(() => {});
+      await (publicPollReady || running);
+      return reportStationStatus();
+    }
     if (action === LINGGAN_RUNTIME_ACTION.SUBMIT_CAPTURE_PACKAGE) {
+      if (PUBLIC_BROWSER_ORIGIN && message.taskSpec?.source !== 'scheduled') {
+        return { success: false, code: 'browser_scheduled_task_required', message: '正式工位只交付 Intelligence 派发的任务。' };
+      }
       return queueCapturePackage({
         taskSpec: message.taskSpec,
         capturePackage: message.capturePackage,
@@ -1587,6 +1757,9 @@ chrome.runtime.onMessage.addListener((message = {}, sender, sendResponse) => {
       });
     }
     if (action === LINGGAN_RUNTIME_ACTION.SUBMIT_MEDIA_SLOTS) {
+      if (PUBLIC_BROWSER_ORIGIN && message.taskSpec?.source !== 'scheduled') {
+        return { success: false, code: 'browser_scheduled_task_required', message: '正式工位只交付 Intelligence 派发的任务。' };
+      }
       return queueMediaSlots({
         taskSpec: message.taskSpec,
         capturePackage: message.capturePackage,
@@ -1595,6 +1768,9 @@ chrome.runtime.onMessage.addListener((message = {}, sender, sendResponse) => {
     }
     if (action === LINGGAN_RUNTIME_ACTION.FLUSH_LOCAL_OUTBOX) return flushLocalOutbox();
     if (action === LINGGAN_RUNTIME_ACTION.CREATE_MANUAL_TASK) {
+      if (PUBLIC_BROWSER_ORIGIN) {
+        return { success: false, code: 'browser_scheduled_task_required', message: '正式工位只交付 Intelligence 派发的任务。' };
+      }
       const producerInstanceId = await producerInstanceId();
       const taskSpec = createTaskSpec({
         source: 'manual', platform: 'xhs', pageType: 'search_results',

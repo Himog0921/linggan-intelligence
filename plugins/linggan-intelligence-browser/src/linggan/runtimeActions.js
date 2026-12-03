@@ -43,6 +43,8 @@ export const LINGGAN_RUNTIME_ACTION = {
   // 表层发现面：作者页的作品清单。它只读页面已可见的卡片，**不打开任何详情**。
   DISCOVER_SURFACE: 'lingganDiscoverSurface',
   // 领取并执行服务端派下来的一个任务。
+  EXPORT_PUBLIC_BROWSER_OUTBOX: 'lingganExportPublicBrowserOutbox',
+  PAIR_PUBLIC_BROWSER: 'lingganPairPublicBrowser',
   RUN_DISPATCHED_TASK: 'lingganRunDispatchedTask',
   START_BATCH_CONTENT: 'lingganStartBatchContent',
   START_BATCH_COMMENTS: 'lingganStartBatchComments',

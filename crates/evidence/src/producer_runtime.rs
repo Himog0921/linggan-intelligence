@@ -339,6 +339,34 @@ pub async fn begin_media_upload(
     expected_byte_size: i64,
     temporary_storage_key: &str,
 ) -> Result<MediaUploadSession, ProducerRuntimeError> {
+    begin_media_upload_with_owner(
+        database,
+        media_observation_ref,
+        expected_sha256,
+        mime_type,
+        expected_byte_size,
+        temporary_storage_key,
+        None,
+    )
+    .await
+}
+
+#[derive(Clone, Copy)]
+pub struct BrowserMediaOwner {
+    pub installation_ref: Uuid,
+    pub work_ref: Uuid,
+    pub claim_generation: i32,
+}
+
+pub async fn begin_media_upload_with_owner(
+    database: &Database,
+    media_observation_ref: Uuid,
+    expected_sha256: &str,
+    mime_type: &str,
+    expected_byte_size: i64,
+    temporary_storage_key: &str,
+    owner: Option<BrowserMediaOwner>,
+) -> Result<MediaUploadSession, ProducerRuntimeError> {
     if !crate::material_storage_key::is_safe_storage_key(temporary_storage_key)
         || !crate::material_storage_key::is_safe_media_contract(mime_type, expected_byte_size)
     {
@@ -408,6 +436,28 @@ pub async fn begin_media_upload(
             state: "receiving".to_owned(),
         }
     };
+    if let Some(owner) = owner {
+        if !lock_live_browser_media_work(&mut tx, owner, media_observation_ref).await? {
+            if session.state != "materialized" {
+                return Err(ProducerRuntimeError::MediaBlobConflict);
+            }
+            require_browser_session_owner(&mut tx, session.session_ref, owner).await?;
+            tx.commit().await.map_err(ProducerRuntimeError::Internal)?;
+            return Ok(session);
+        }
+        sqlx::query(
+            "UPDATE linggan_media_upload_session
+             SET browser_installation_ref=$2,browser_work_ref=$3,browser_claim_generation=$4
+             WHERE session_ref=$1",
+        )
+        .bind(session.session_ref)
+        .bind(owner.installation_ref)
+        .bind(owner.work_ref)
+        .bind(owner.claim_generation)
+        .execute(&mut *tx)
+        .await
+        .map_err(ProducerRuntimeError::Internal)?;
+    }
     tx.commit().await.map_err(ProducerRuntimeError::Internal)?;
     Ok(session)
 }
@@ -417,6 +467,16 @@ pub async fn record_media_upload_chunk(
     session_ref: Uuid,
     offset: i64,
     byte_count: i64,
+) -> Result<MediaUploadSession, ProducerRuntimeError> {
+    record_media_upload_chunk_with_owner(database, session_ref, offset, byte_count, None).await
+}
+
+pub async fn record_media_upload_chunk_with_owner(
+    database: &Database,
+    session_ref: Uuid,
+    offset: i64,
+    byte_count: i64,
+    owner: Option<BrowserMediaOwner>,
 ) -> Result<MediaUploadSession, ProducerRuntimeError> {
     let mut tx = database
         .pool()
@@ -433,6 +493,15 @@ pub async fn record_media_upload_chunk(
     .map_err(ProducerRuntimeError::Internal)?
     .ok_or(ProducerRuntimeError::MediaObservationNotFound)?;
     let mut session = media_upload_session_from_row(&row);
+    if let Some(owner) = owner {
+        require_browser_session_owner(&mut tx, session_ref, owner).await?;
+        if session.state != "materialized"
+            && !lock_live_browser_media_work(&mut tx, owner, session.media_observation_ref).await?
+        {
+            return Err(ProducerRuntimeError::MediaBlobConflict);
+        }
+    }
+
     crate::media_acquisition::require_retained_component_in(
         &mut tx,
         session.media_observation_ref,
@@ -499,6 +568,14 @@ pub async fn claim_media_upload_finalize(
     database: &Database,
     session_ref: Uuid,
 ) -> Result<MediaUploadFinalizeClaim, ProducerRuntimeError> {
+    claim_media_upload_finalize_with_owner(database, session_ref, None).await
+}
+
+pub async fn claim_media_upload_finalize_with_owner(
+    database: &Database,
+    session_ref: Uuid,
+    owner: Option<BrowserMediaOwner>,
+) -> Result<MediaUploadFinalizeClaim, ProducerRuntimeError> {
     let mut tx = database
         .pool()
         .begin()
@@ -520,15 +597,24 @@ pub async fn claim_media_upload_finalize(
         &session.mime_type,
     )
     .await?;
+    if let Some(owner) = owner {
+        require_browser_session_owner(&mut tx, session_ref, owner).await?;
+        if session.state != "materialized"
+            && !lock_live_browser_media_work(&mut tx, owner, session.media_observation_ref).await?
+        {
+            return Err(ProducerRuntimeError::MediaBlobConflict);
+        }
+    }
     let claim = match session.state.as_str() {
         "materialized" => {
             let download_attempt_ref = row
                 .try_get::<Uuid, _>("download_attempt_ref")
                 .map_err(|_| ProducerRuntimeError::MaterializedSessionWithoutDownloadAttempt)?;
-            crate::media_acquisition::complete_media_acquisition_for_observation(
+            complete_acquisition_after_upload(
                 &mut tx,
                 session.media_observation_ref,
                 &session.mime_type,
+                owner,
             )
             .await
             .map_err(ProducerRuntimeError::Internal)?;
@@ -570,23 +656,110 @@ pub async fn complete_media_upload(
     session_ref: Uuid,
     download_attempt_ref: Uuid,
 ) -> Result<(), ProducerRuntimeError> {
+    complete_media_upload_with_owner(database, session_ref, download_attempt_ref, None).await
+}
+
+pub async fn complete_media_upload_with_owner(
+    database: &Database,
+    session_ref: Uuid,
+    download_attempt_ref: Uuid,
+    owner: Option<BrowserMediaOwner>,
+) -> Result<(), ProducerRuntimeError> {
     let mut tx = database
         .pool()
         .begin()
         .await
         .map_err(ProducerRuntimeError::Internal)?;
+    if let Some(owner) = owner {
+        require_browser_session_owner(&mut tx, session_ref, owner).await?;
+    }
     let completed = sqlx::query("UPDATE linggan_media_upload_session SET state = 'materialized',download_attempt_ref = $2,updated_at = scope_001_now() WHERE session_ref = $1 AND state = 'finalizing' RETURNING media_observation_ref,mime_type")
         .bind(session_ref).bind(download_attempt_ref).fetch_optional(&mut *tx).await.map_err(ProducerRuntimeError::Internal)?;
     if let Some(row) = completed {
-        crate::media_acquisition::complete_media_acquisition_for_observation(
+        complete_acquisition_after_upload(
             &mut tx,
             row.get("media_observation_ref"),
             row.get("mime_type"),
+            owner,
         )
         .await
         .map_err(ProducerRuntimeError::Internal)?;
     }
     tx.commit().await.map_err(ProducerRuntimeError::Internal)?;
+    Ok(())
+}
+
+async fn lock_live_browser_media_work(
+    tx: &mut Transaction<'_, Postgres>,
+    owner: BrowserMediaOwner,
+    observation_ref: Uuid,
+) -> Result<bool, ProducerRuntimeError> {
+    let work: Option<Uuid> = sqlx::query_scalar(
+        "SELECT work_ref FROM linggan_media_acquisition_work
+         WHERE work_ref=$1 AND claimed_by_installation_ref=$2 AND claim_generation=$3
+           AND observation_ref=$4 AND state='leased' AND lease_expires_at>scope_001_now()
+         FOR UPDATE",
+    )
+    .bind(owner.work_ref)
+    .bind(owner.installation_ref)
+    .bind(owner.claim_generation)
+    .bind(observation_ref)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(ProducerRuntimeError::Internal)?;
+    Ok(work.is_some())
+}
+
+async fn require_browser_session_owner(
+    tx: &mut Transaction<'_, Postgres>,
+    session_ref: Uuid,
+    owner: BrowserMediaOwner,
+) -> Result<(), ProducerRuntimeError> {
+    let owned: Option<Uuid> = sqlx::query_scalar(
+        "SELECT session_ref FROM linggan_media_upload_session
+         WHERE session_ref=$1 AND browser_installation_ref=$2
+           AND browser_work_ref=$3 AND browser_claim_generation=$4 FOR UPDATE",
+    )
+    .bind(session_ref)
+    .bind(owner.installation_ref)
+    .bind(owner.work_ref)
+    .bind(owner.claim_generation)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(ProducerRuntimeError::Internal)?;
+    if owned.is_none() {
+        return Err(ProducerRuntimeError::MediaBlobConflict);
+    }
+    Ok(())
+}
+
+async fn complete_acquisition_after_upload(
+    tx: &mut Transaction<'_, Postgres>,
+    observation_ref: Uuid,
+    mime: &str,
+    owner: Option<BrowserMediaOwner>,
+) -> Result<(), sqlx::Error> {
+    let Some(owner) = owner else {
+        return crate::media_acquisition::complete_media_acquisition_for_observation(
+            tx,
+            observation_ref,
+            mime,
+        )
+        .await;
+    };
+    // A verified blob can arrive late, but only the current claimed generation can
+    // settle its queue row. A replay cannot finish an unrelated replacement lease.
+    sqlx::query(
+        "UPDATE linggan_media_acquisition_work
+         SET state='completed',completed_at=scope_001_now(),claimed_by_installation_ref=NULL,
+             lease_expires_at=NULL,last_error=NULL,updated_at=scope_001_now()
+         WHERE work_ref=$1 AND claimed_by_installation_ref=$2 AND claim_generation=$3
+           AND observation_ref=$4 AND state='leased' AND lease_expires_at>scope_001_now()
+           AND component_kind=CASE WHEN $5 LIKE 'image/%' AND EXISTS(
+                SELECT 1 FROM linggan_material_media_origin WHERE observation_ref=$4 AND purpose='live_photo'
+           ) THEN 'still' ELSE 'single' END",
+    ).bind(owner.work_ref).bind(owner.installation_ref).bind(owner.claim_generation).bind(observation_ref).bind(mime)
+        .execute(&mut **tx).await?;
     Ok(())
 }
 

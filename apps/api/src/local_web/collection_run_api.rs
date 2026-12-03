@@ -29,12 +29,12 @@ pub(super) fn routes() -> Router<LocalWebState> {
 }
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Probe {
+pub(super) struct Probe {
     install_key: String,
     installation_credential: String,
     task_id: Uuid,
 }
-async fn probe(State(state): State<LocalWebState>, Json(q): Json<Probe>) -> Response {
+pub(super) async fn probe(State(state): State<LocalWebState>, Json(q): Json<Probe>) -> Response {
     let Some(db) = state.database.database() else {
         return disconnected();
     };
