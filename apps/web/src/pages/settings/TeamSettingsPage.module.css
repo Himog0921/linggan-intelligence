@@ -13,7 +13,7 @@
 .members { min-width: calc(var(--lgi-space-24) * 10); }
 /* Leave one spacing unit (96px) of the scroll viewport for other columns. */
 .colMember {
-  width: min(calc(var(--lgi-space-24) * 2 + var(--lgi-space-12)), max(0px, calc(100cqi - var(--lgi-space-24))));
+  width: min(calc(var(--lgi-space-24) * 2 + var(--lgi-space-12)), calc(100cqi - var(--lgi-space-24)));
 }
 .members :is(th, td) { white-space: nowrap; }
 .members tbody th { font-weight: normal; text-align: left; padding: var(--lgi-space-2) var(--lgi-space-3); border-bottom: 1px solid var(--lgi-hairline); }
