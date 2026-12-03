@@ -41,6 +41,8 @@ describe('依据抽屉 · 结构与结论在先', () => {
     kit.route('GET', '/api/local/creators',
       ok(listJson({ items: [itemJson(1)] })),
       ok(listJson({ items: [itemJson(1, { followers: 5010 })] })),
+      () => ({ status: 503, body: { code: 'creator_read_unavailable' } }),
+      ok(listJson({ items: [itemJson(1, { followers: 5020 })] })),
     );
     const view = renderCreatorsPage(`/corpus/creators?domain=${DOMAIN}&traits=personal_experience`);
     const creator = await screen.findByRole('button', { name: '合成作者 1' });
@@ -56,6 +58,12 @@ describe('依据抽屉 · 结构与结论在先', () => {
     const drawer = screen.getByRole('complementary', { name: '合成作者 1' });
     await waitFor(() => expect(drawer.querySelector('header')).toHaveTextContent('粉丝5,010'));
     expect(kit.of('GET', '/api/local/creators')).toHaveLength(2);
+    await view.user.click(screen.getByRole('button', { name: '刷新' }));
+    expect(await within(drawer).findByText('详细资料刷新失败，仍显示上次读取的结果。')).toBeVisible();
+    expect(drawer.querySelector('header')).toHaveTextContent('粉丝5,010');
+    await view.user.click(within(drawer).getByRole('button', { name: '重试刷新详情' }));
+    await waitFor(() => expect(drawer.querySelector('header')).toHaveTextContent('粉丝5,020'));
+    expect(within(drawer).queryByText('详细资料刷新失败，仍显示上次读取的结果。')).not.toBeInTheDocument();
   });
 
   it('头部：名字、小红书 · 用途；三项数字同排；四个分区，默认概览', async () => {

@@ -400,6 +400,10 @@ export function CreatorDrawer({
           onLeave(item.creatorKey, { tab, drawerScroll: body.current.scrollTop, expanded: [...expanded] });
         }}
       >
+        {details.isRefetchError && details.data ? <div>
+          <p role="alert">详细资料刷新失败，仍显示上次读取的结果。</p>
+          <ActionButton onClick={() => void details.refetch()} busy={details.isFetching}>重试刷新详情</ActionButton>
+        </div> : null}
         {detailsPending ? <div role="tabpanel" id={`${idBase}-panel-${tab}`} aria-labelledby={`${idBase}-tab-${tab}`}>
           {details.isError ? <>
             <p role="alert">无法读取该创作者的详细资料。</p>
