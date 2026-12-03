@@ -1,45 +1,84 @@
-import { useRef, useState } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router';
+import { ActionButton } from '../../shared/ActionButton';
+import { EmptyState } from '../../shared/EmptyState';
+import { LoadingState } from '../../shared/LoadingState';
 import { humanMoment } from '../../shared/formatting';
-import { readCards, type Card, type Comparison, type DemandGroup } from './opportunityApi';
+import { readCards, type Card, type Comparison, type DemandGroup, type Tier } from './opportunityApi';
 import { FocusAuthors, Metric, QualityFlags } from './presentation';
 import { comparisonReason, protocolLabel, readableError, supplyLabel, tierLabel } from './labels';
-import styles from './Opportunity.module.css';
+import styles from './OpportunityHome.module.css';
 
 interface Row { card: Card; group: DemandGroup; comparison: Comparison }
 
+const pad = (value: number) => String(value).padStart(2, '0');
+
 function Pagination({ label, canGoBack, canGoNext, onPrevious, onNext }: { label: string; canGoBack: boolean; canGoNext: boolean; onPrevious: () => void; onNext: () => void }) {
-  return <nav className={styles.pagination} aria-label={label}><button type="button" disabled={!canGoBack} onClick={onPrevious}>上一页</button><button type="button" disabled={!canGoNext} onClick={onNext}>下一页</button></nav>;
+  return <nav className={styles.pagination} aria-label={label}>
+    <ActionButton variant="outline" disabled={!canGoBack} onClick={onPrevious}>上一页</ActionButton>
+    <ActionButton variant="outline" disabled={!canGoNext} onClick={onNext}>下一页</ActionButton>
+  </nav>;
 }
 
-function taskLinks(domain: string) {
+function evidenceLinks(domain: string) {
   return [
-    { label: '查看用户问题', description: '从评论研究的问题出发', to: `/corpus/comments?${new URLSearchParams({ domain, view: 'problems' })}` },
-    { label: '查看作品依据', description: '在证据库阅读来源材料', to: `/corpus/evidence?${new URLSearchParams({ domain })}` },
-    { label: '查看创作者', description: '在创作者目录了解作者', to: `/corpus/creators?${new URLSearchParams({ domain })}` },
+    { label: '查看用户问题', to: `/corpus/comments?${new URLSearchParams({ domain, view: 'problems' })}` },
+    { label: '查看作品依据', to: `/corpus/evidence?${new URLSearchParams({ domain })}` },
+    { label: '查看创作者', to: `/corpus/creators?${new URLSearchParams({ domain })}` },
   ];
 }
 
-function ObservationTable({ rows, domain, label }: { rows: Row[]; domain: string; label: string }) {
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const scrollTable = (direction: number) => {
-    const table = scrollRef.current;
-    if (table) table.scrollBy({ left: direction * table.clientWidth * 0.75 });
-  };
-  return <div className={styles.tableContainer}><nav className={styles.tableNavigation} aria-label={`${label}横向浏览`}><span>表格可横向查看</span><button type="button" onClick={() => scrollTable(-1)}>向左查看</button><button type="button" onClick={() => scrollTable(1)}>向右查看</button></nav><div ref={scrollRef} className={styles.tableScroll} role="region" aria-label={`${label}，可横向滚动`} tabIndex={0}><table className={styles.table} aria-label={label}>
-    <thead><tr><th scope="col">用户问题</th><th scope="col">提及人数</th><th scope="col">提及率（每千条评论，按作品发布周）及上期对比</th><th scope="col">供给情况</th><th scope="col">受众集中的作者</th><th scope="col">证据等级</th></tr></thead>
-    <tbody>{rows.map(({ card, group, comparison }) => {
-      const flags = [...new Set([...card.flags, ...group.flags])];
-      const detail = `/opportunity?${new URLSearchParams({ domain, problem: card.problem.id })}`;
-      return <tr key={`${card.problem.id}:${group.protocolVersion ?? 'unknown'}`}>
-        <th scope="row"><Link className={styles.problemLink} to={detail}>{card.problem.statement}</Link><span className={styles.metaLine}>{protocolLabel(group.protocolVersion)}</span><QualityFlags flags={flags} /></th>
-        <td><Metric value={group.mentionersTotal} flags={flags} /></td>
-        <td><span className={styles.metaLine}>本周 <Metric value={comparison.currentRatePer1k} flags={flags} /></span><span className={styles.metaLine}>上周 <Metric value={comparison.previousRatePer1k} flags={flags} /></span>{comparison.status === 'incomparable' ? <span className={styles.muted}>不可比较：{comparisonReason(comparison.reason)}</span> : <span className={styles.muted}>{comparison.status === 'rising' ? '观察到上升' : '本周未观察到上升'}</span>}</td>
-        <td>{supplyLabel(card.supply.state)}</td><td><FocusAuthors groups={card.channel.groups} protocol={group.protocolVersion} /></td><td>{tierLabel(group.evidenceTier)}</td>
-      </tr>;
-    })}</tbody>
-  </table></div></div>;
+/** 证据等级：文字 + 前置符号；候选空心菱形，成立空心方块，显著实心墨块。信号色只留给服务端的「上升」判定。 */
+function TierMark({ tier }: { tier: Tier }) {
+  return <span className={styles.tier} data-tier={tier}>{tierLabel(tier)}</span>;
+}
+
+/** 周对比状态只复述服务端判定；不可比较项写出原因，不归入上升。 */
+function ComparisonMark({ comparison }: { comparison: Comparison }) {
+  if (comparison.status === 'incomparable') return <span className={styles.comparison} data-status="incomparable">不可比较：{comparisonReason(comparison.reason)}</span>;
+  return <span className={styles.comparison} data-status={comparison.status}>{comparison.status === 'rising' ? '观察到上升' : '本周未观察到上升'}</span>;
+}
+
+function OpportunityCard({ row, index, domain }: { row: Row; index: number; domain: string }) {
+  const { card, group, comparison } = row;
+  const flags = [...new Set([...card.flags, ...group.flags])];
+  const detail = `/opportunity?${new URLSearchParams({ domain, problem: card.problem.id })}`;
+  const titleId = useId();
+  return <li>
+    <article className={styles.card} aria-labelledby={titleId}>
+      <div className={styles.cardHead}>
+        <span className={styles.identifier}>OP {pad(index + 1)}</span>
+        <span className={styles.protocol}>{protocolLabel(group.protocolVersion)}</span>
+        <TierMark tier={group.evidenceTier} />
+      </div>
+      <h3 className={styles.cardTitle} id={titleId}><Link className={styles.cardLink} to={detail}>{card.problem.statement}</Link></h3>
+      <QualityFlags flags={flags} className={styles.flags} />
+      <dl className={styles.readouts}>
+        <div className={styles.primaryReadout}><dt>提及人数</dt><dd><Metric value={group.mentionersTotal} flags={flags} compactCount /></dd></div>
+        <div><dt>本周提及率</dt><dd><Metric value={comparison.currentRatePer1k} flags={flags} /></dd></div>
+        <div><dt>上周提及率</dt><dd><Metric value={comparison.previousRatePer1k} flags={flags} /></dd></div>
+      </dl>
+      <p className={styles.readoutNote}><ComparisonMark comparison={comparison} /><span>每千条评论 · 按作品发布周</span></p>
+      <dl className={styles.facts}>
+        <div><dt>供给</dt><dd>{supplyLabel(card.supply.state)}</dd></div>
+        <div><dt>受众集中的作者</dt><dd><FocusAuthors groups={card.channel.groups} protocol={group.protocolVersion} /></dd></div>
+      </dl>
+      <div className={styles.cardFoot} aria-hidden="true"><span>打开机会卡</span><i>↗</i></div>
+    </article>
+  </li>;
+}
+
+function CardSection({ id, index, title, note, rows, offset, domain, empty }: { id: string; index: string; title: string; note: string; rows: Row[]; offset: number; domain: string; empty?: ReactNode }) {
+  return <section className={styles.section} aria-labelledby={id}>
+    <header className={styles.sectionHead}>
+      <span className={styles.sectionIndex} aria-hidden="true">{index}</span>
+      <h2 id={id}>{title}</h2>
+      <span className={styles.sectionCount}>{rows.length} 项</span>
+      <p>{note}</p>
+    </header>
+    {rows.length ? <ul className={styles.grid} aria-label={title}>{rows.map((row, i) => <OpportunityCard key={`${row.card.problem.id}:${row.group.protocolVersion ?? 'unknown'}`} row={row} index={offset + i} domain={domain} />)}</ul> : <p className={styles.quiet}>{empty}</p>}
+  </section>;
 }
 
 export function OpportunityHome({ domain }: { domain: string }) {
@@ -53,18 +92,28 @@ export function OpportunityHome({ domain }: { domain: string }) {
   })) ?? [];
   const rising = rows.filter(row => row.comparison.status === 'rising');
   const other = rows.filter(row => row.comparison.status !== 'rising');
-  return <>
-    <header className={styles.header}><div><h1>机会首页</h1><p>围绕用户问题，查看讨论、作品和作者依据。</p></div></header>
-    <nav className={styles.tasks} aria-label="从任务开始">{taskLinks(domain).map(item => <Link key={item.to} to={item.to}><strong>{item.label}</strong><span>{item.description}</span></Link>)}</nav>
-    <section className={styles.section} aria-labelledby="rising-title"><div className={styles.sectionHeading}><div><h2 id="rising-title">本周观察到上升</h2><p>同一已知采集协议的本周与上周提及率对比；这不是显著性或市场趋势判断。</p></div>{query.data && !query.isError ? <small title={query.data.page.asOf}>读取于 {humanMoment(query.data.page.asOf)}（北京时间）</small> : null}</div>
-      {query.isPending ? <p role="status">正在读取机会列表…</p> : query.isError ? <div role="alert"><p>{readableError(query.error)}</p><button type="button" onClick={restart}>从第一页重新读取</button></div> : !query.data.items.length ? <p>当前领域尚无可读取的机会卡。</p> : <>
-        <p>本页 {query.data.items.length} 个问题；同一问题按采集协议分别展示。</p>
-        <Pagination label="机会列表顶部翻页" canGoBack={cursors.length > 1} canGoNext={query.data.page.hasMore} onPrevious={() => setCursors(old => old.slice(0, -1))} onNext={() => { const next = query.data.page.nextCursor; if (next) setCursors(old => [...old, next]); }} />
-        {rising.length ? <ObservationTable rows={rising} domain={domain} label="本周观察到上升的问题" /> : <p>本页没有观察到上升的问题。</p>}
-        {other.length ? <section className={styles.other} aria-labelledby="other-title"><h3 id="other-title">本页其他观察与不可比较项</h3><p className={styles.muted}>这些问题仍可查看；不可比较的项目不会视为上升。</p><ObservationTable rows={other} domain={domain} label="本页其他观察与不可比较项" /></section> : null}
-        <Pagination label="机会列表底部翻页" canGoBack={cursors.length > 1} canGoNext={query.data.page.hasMore} onPrevious={() => setCursors(old => old.slice(0, -1))} onNext={() => { const next = query.data.page.nextCursor; if (next) setCursors(old => [...old, next]); }} />
+  const pager = (label: string) => query.data ? <Pagination label={label} canGoBack={cursors.length > 1} canGoNext={query.data.page.hasMore}
+    onPrevious={() => setCursors(old => old.slice(0, -1))} onNext={() => { const next = query.data.page.nextCursor; if (next) setCursors(old => [...old, next]); }} /> : null;
+  return <div className={styles.page}>
+    <h1 className="v7-sr-only">机会首页</h1>
+    <div className={styles.results}>
+      <p className={styles.scope}>
+        {query.data && !query.isError ? <>
+          <span>本页 {query.data.items.length} 个问题；同一问题按采集协议分别展示。</span>
+          <span title={query.data.page.asOf}>读取于 {humanMoment(query.data.page.asOf)}（北京时间）</span>
+        </> : <span>围绕用户问题，查看讨论、作品和作者依据。</span>}
+      </p>
+      <nav className={styles.sources} aria-label="依据入口">{evidenceLinks(domain).map(item => <Link key={item.to} to={item.to}>{item.label}</Link>)}</nav>
+      {query.data && query.data.items.length && !query.isError ? pager('机会列表顶部翻页') : null}
+    </div>
+    {query.isPending ? <LoadingState phase="initial" subject="机会列表" />
+      : query.isError ? <LoadingState phase="stale_error" subject="机会列表" error={readableError(query.error)} retainsOld={false} action={<ActionButton onClick={restart}>从第一页重新读取</ActionButton>} />
+      : !query.data.items.length ? <EmptyState kind="no_material" title="当前领域尚无可读取的机会卡。">机会卡需要先有已归并的用户问题和对应周期的评论；空列表不代表领域里没有需求。</EmptyState>
+      : <>
+        <CardSection id="rising-title" index="01" title="本周观察到上升的问题" note="同一已知采集协议的本周与上周提及率对比；这不是显著性或市场趋势判断。" rows={rising} offset={0} domain={domain} empty="本页没有观察到上升的问题。" />
+        {other.length ? <CardSection id="other-title" index="02" title="本页其他观察与不可比较项" note="这些问题仍可查看；不可比较的项目不会视为上升。" rows={other} offset={rising.length} domain={domain} /> : null}
+        <div className={styles.bottomPager}>{pager('机会列表底部翻页')}</div>
       </>}
-      <p className={styles.limitation}>提及人数反映讨论热度，不等于问题对用户的重要性；评论只代表愿意留言的人，且每篇作品只采集平台排序靠前的部分评论。</p>
-    </section>
-  </>;
+    <p className={styles.limitation}>提及人数反映讨论热度，不等于问题对用户的重要性；评论只代表愿意留言的人，且每篇作品只采集平台排序靠前的部分评论。</p>
+  </div>;
 }

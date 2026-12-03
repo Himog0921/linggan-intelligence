@@ -1,5 +1,5 @@
 {
-  "fingerprint": "55206ef5b2c8fbe06d324b35ab1e82383362de1f3358b5d18de7ce48c248db75",
+  "fingerprint": "c4893b8c4d5c8676a54bf6f82a2dd0908000456a071a6e7b265306f0416c2025",
   "inputs": [
     {
       "path": "AGENTS.md",
@@ -243,7 +243,7 @@
     },
     {
       "path": "apps/web/src/corpus/DomainPicker.tsx",
-      "sha256": "10384a93a8908bc89fe4c323556401ecaf8c184180d5f6f62855ecc4da3b5c03"
+      "sha256": "2e0084d3e296812f1fc6ae9a27bdb1297f31ba3d198c6e41ed29a69f756b5b8b"
     },
     {
       "path": "apps/web/src/corpus/corpusPages.ts",

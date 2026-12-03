@@ -69,6 +69,8 @@ describe('机会卡页面', () => {
   it('没有唯一的 ADHD 领域时要求选择，不猜测领域', async () => {
     const { router } = setup('', url => url.pathname === '/api/local/corpus/shell' ? reply({ domains: [{ domainRef: DOMAIN, name: '其他领域', status: 'active', targetCount: 0, sampleCount: 0 }], selectedDomain: null, collectionState: '状态未知' }) : undefined);
     expect(await screen.findByText('请先在页头选择观察领域。')).toBeVisible();
+    // 唯一领域未选中时领域选择器出现，面包屑为 洞察 / 领域 / 机会首页。
+    expect(document.querySelectorAll('.v7-slash')).toHaveLength(2);
     expect(new URLSearchParams(router.state.location.search).has('domain')).toBe(false);
   });
   it('显示服务端返回的读模型过期提示', async () => {
@@ -84,14 +86,16 @@ describe('机会卡页面', () => {
   });
   it('按服务端周对比展示列表，三个真实入口保留领域', async () => {
     const { calls } = setup(`domain=${DOMAIN}`);
-    const table = await screen.findByRole('table', { name: '本周观察到上升的问题' });
+    expect(await screen.findByRole('heading', { level: 1, name: '机会首页' })).toBeInTheDocument();
+    const table = await screen.findByRole('list', { name: '本周观察到上升的问题' });
     expect(within(table).getByRole('link', { name: '合成的用户问题' })).toHaveAttribute('href', `/opportunity?domain=${DOMAIN}&problem=${PROBLEM}`);
-    expect(table).toHaveTextContent('采集协议 1'); expect(table).toHaveTextContent('上周 10');
+    expect(table).toHaveTextContent('采集协议 1'); expect(within(table).getByText('上周提及率').nextElementSibling).toHaveTextContent('10');
     expect(within(table).queryByText('读模型可能过期')).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: /查看用户问题/ })).toHaveAttribute('href', `/corpus/comments?domain=${DOMAIN}&view=problems`);
     expect(screen.getByRole('link', { name: /查看作品依据/ })).toHaveAttribute('href', `/corpus/evidence?domain=${DOMAIN}`);
     expect(screen.getByRole('link', { name: /查看创作者/ })).toHaveAttribute('href', `/corpus/creators?domain=${DOMAIN}`);
     expect(screen.getByText(/提及人数反映讨论热度/)).toBeVisible();
+    expect(document.querySelectorAll('.v7-slash')).toHaveLength(1);
     expect(calls.find(url => url.pathname.endsWith('/opportunities'))?.searchParams.get('includeWeeklyComparison')).toBe('true');
   });
   it('没有上升项时直接展示已有问题和不可比较原因', async () => {
@@ -102,9 +106,43 @@ describe('机会卡页面', () => {
     });
     expect(await screen.findByText('本页没有观察到上升的问题。')).toBeVisible();
     expect(screen.getByText('本页 1 个问题；同一问题按采集协议分别展示。')).toBeVisible();
-    const table = screen.getByRole('table', { name: '本页其他观察与不可比较项' });
+    const table = screen.getByRole('list', { name: '本页其他观察与不可比较项' });
     expect(within(table).getByRole('link', { name: '合成的用户问题' })).toBeVisible();
     expect(table).toHaveTextContent('不可比较：本周提及率未知');
+  });
+  it('两个以上领域时面包屑保留领域选择段', async () => {
+    const other = '00000000-0000-4000-8000-000000000002';
+    setup(`domain=${DOMAIN}`, url => url.pathname === '/api/local/corpus/shell' ? reply({ domains: [{ domainRef: DOMAIN, name: 'ADHD', status: 'active', targetCount: 2, sampleCount: 3 }, { domainRef: other, name: '其他领域', status: 'active', targetCount: 0, sampleCount: 0 }], selectedDomain: DOMAIN, collectionState: '观察中' }) : undefined);
+    await screen.findByRole('list', { name: '本周观察到上升的问题' });
+    expect(document.querySelectorAll('.v7-slash')).toHaveLength(2);
+  });
+  it('首页卡片未知提及率显示为未知而非 0，合并卡片与分组质量标记，且不展示未核对的原声', async () => {
+    setup(`domain=${DOMAIN}`, url => {
+      if (!url.pathname.endsWith('/opportunities')) return undefined;
+      const card = fixture(); card.flags = ['stale_read_model']; card.demand.groups[0].flags = ['insufficient_sample'];
+      card.demand.groups[0].mentionersTotal = 1_234_567;
+      return reply({ domainRef: DOMAIN, items: [card], weeklyComparisons: [{ problemId: PROBLEM, groups: [{ protocolVersion: 1, currentPeriodStart: '2026-11-09', previousPeriodStart: '2026-11-02', currentRatePer1k: null, previousRatePer1k: 4, status: 'incomparable', reason: 'current_unavailable' }] }], page: { nextCursor: null, hasMore: false, asOf: card.asOf } });
+    });
+    const list = await screen.findByRole('list', { name: '本页其他观察与不可比较项' });
+    expect(within(list).getByText('本周提及率').nextElementSibling).toHaveTextContent('—');
+    expect(within(list).getByText('本周提及率').nextElementSibling).not.toHaveTextContent('0');
+    expect(within(list).getByText('123.5万')).toHaveAttribute('title', '1234567；读模型可能过期；样本不足');
+    const flags = within(list).getByRole('list', { name: '质量标记' });
+    expect(flags).toHaveTextContent('读模型可能过期'); expect(flags).toHaveTextContent('样本不足');
+    expect(screen.queryByText(/SYNTHETIC 原声/)).not.toBeInTheDocument();
+    expect(screen.getByRole('main').className).not.toMatch(/reading/);
+  });
+  it('列表读取失败时说明原因并可从第一页重新读取', async () => {
+    let attempts = 0;
+    setup(`domain=${DOMAIN}`, url => {
+      if (!url.pathname.endsWith('/opportunities')) return undefined;
+      attempts += 1;
+      return attempts === 1 ? reply({ error: { code: 'opportunity_card_sources_busy' } }, 503) : undefined;
+    });
+    expect(await screen.findByRole('alert')).toHaveTextContent('来源正在更新，请稍后重试。');
+    await userEvent.click(screen.getByRole('button', { name: '从第一页重新读取' }));
+    expect(await screen.findByRole('list', { name: '本周观察到上升的问题' })).toBeVisible();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
   it('可从列表顶部和底部使用同一游标翻页', async () => {
     setup(`domain=${DOMAIN}`, url => {
@@ -153,13 +191,14 @@ describe('机会卡页面', () => {
       const card = fixture(); card.flags.push('stale_read_model');
       return reply({ domainRef: DOMAIN, items: [card], weeklyComparisons: [{ problemId: PROBLEM, groups: [{ protocolVersion: 1, currentPeriodStart: '2026-11-09', previousPeriodStart: '2026-11-02', currentRatePer1k: 12, previousRatePer1k: 10, status: 'rising', reason: null }] }], page: { nextCursor: null, hasMore: false, asOf: card.asOf } });
     });
-    const table = await screen.findByRole('table', { name: '本周观察到上升的问题' });
+    const table = await screen.findByRole('list', { name: '本周观察到上升的问题' });
     expect(within(table).getByText('读模型可能过期')).toBeVisible();
   });
   it('详情保留墓碑、未知作者和供给未评估，并按领域读取依据', async () => {
     const { calls } = setup(`domain=${DOMAIN}&problem=${PROBLEM}`);
     await screen.findByRole('heading', { name: '合成的用户问题' });
     expect(screen.getByText('来源已撤回：原文不再展示，保留引用记录')).toBeVisible();
+    expect(screen.getByRole('main').className).toMatch(/reading/);
     expect(screen.getByText('暂不判断')).toBeVisible();
     expect(screen.getAllByText('姓名未知').length).toBeGreaterThan(0);
     expect(screen.getAllByText('观察状态未知').length).toBeGreaterThan(0);
