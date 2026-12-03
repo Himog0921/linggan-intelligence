@@ -1237,12 +1237,12 @@ async fn current_card_keeps_author_state_from_its_capture() {
         .execute(&mut *barrier)
         .await
         .unwrap();
-    let work_db = db.clone();
-    let work_digest = CommenterDigest::from_key(vec![42; 32]).unwrap();
-    let building = tokio::spawn(async move {
-        rebuild_opportunity_cards(&work_db, domain, &work_digest, CardRebuildMode::Full).await
-    });
-    wait_for_lock(&db, "%INSERT INTO linggan_opportunity_comment_mention%").await;
+    let building = spawn_full_rebuild_until_lock(
+        &db,
+        domain,
+        "%INSERT INTO linggan_opportunity_comment_mention%",
+    )
+    .await;
     sqlx::query(
         "UPDATE collection_observation_target SET lifecycle_state='dismissed' WHERE target_ref=$1",
     )
@@ -1902,12 +1902,12 @@ async fn card_and_memberships_share_the_same_concurrent_snapshot() {
     .execute(&mut *barrier)
     .await
     .unwrap();
-    let rebuild_db = db.clone();
-    let pending = tokio::spawn(async move {
-        let digest = CommenterDigest::from_key(vec![42; 32]).unwrap();
-        rebuild_opportunity_cards(&rebuild_db, domain, &digest, CardRebuildMode::Full).await
-    });
-    wait_for_lock(&db, "%INSERT INTO linggan_opportunity_comment_mention%").await;
+    let pending = spawn_full_rebuild_until_lock(
+        &db,
+        domain,
+        "%INSERT INTO linggan_opportunity_comment_mention%",
+    )
+    .await;
     sqlx::query("INSERT INTO linggan_comment_problem_membership(request_ref,signal_ordinal,definition_ref,origin_invocation_ref,created_at) \
          VALUES(md5('snapshot-late-request')::uuid,0,md5('metric-definition:1')::uuid, \
            '00000000-0000-4000-8000-000000004003','2026-11-05T00:00:00Z')")
@@ -1951,8 +1951,44 @@ async fn card_and_memberships_share_the_same_concurrent_snapshot() {
     );
 }
 
-async fn wait_for_lock(db: &linggan_storage_postgres::Database, pattern: &str) {
-    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+type RebuildTask = tokio::task::JoinHandle<
+    Result<linggan_intelligence::opportunity::CardRebuildReport, CardError>,
+>;
+
+/// Start a full rebuild and return once it waits on `pattern`. A capture that loses the
+/// NOWAIT race to an unrelated lock holder (for example autovacuum) is retried, and any
+/// other early exit fails with the rebuild's own result instead of a bare lock timeout.
+async fn spawn_full_rebuild_until_lock(
+    db: &linggan_storage_postgres::Database,
+    domain: Uuid,
+    pattern: &str,
+) -> RebuildTask {
+    for _ in 0..5 {
+        let rebuild_db = db.clone();
+        let task: RebuildTask = tokio::spawn(async move {
+            let digest = CommenterDigest::from_key(vec![42; 32]).unwrap();
+            rebuild_opportunity_cards(&rebuild_db, domain, &digest, CardRebuildMode::Full).await
+        });
+        if wait_for_lock_or_exit(db, pattern, &task).await {
+            return task;
+        }
+        match task.await.unwrap() {
+            Err(CardError::SourcesBusy) => {
+                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            }
+            other => panic!("the rebuild finished before waiting on {pattern}: {other:?}"),
+        }
+    }
+    panic!("card sources stayed busy before waiting on {pattern}");
+}
+
+/// True once a query matching `pattern` waits on a lock; false if `task` ended first.
+async fn wait_for_lock_or_exit<T>(
+    db: &linggan_storage_postgres::Database,
+    pattern: &str,
+    task: &tokio::task::JoinHandle<T>,
+) -> bool {
+    tokio::time::timeout(std::time::Duration::from_secs(30), async {
         loop {
             let waiting: bool = sqlx::query_scalar(
                 "SELECT EXISTS (SELECT 1 FROM pg_stat_activity \
@@ -1963,13 +1999,32 @@ async fn wait_for_lock(db: &linggan_storage_postgres::Database, pattern: &str) {
             .await
             .unwrap();
             if waiting {
-                break;
+                return true;
+            }
+            if task.is_finished() {
+                return false;
             }
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
     })
     .await
-    .expect("the expected lock wait did not occur");
+    .unwrap_or_else(|_| panic!("no lock wait on {pattern} within 30s"))
+}
+
+/// A withdrawal that should queue behind an in-flight card write.
+async fn assert_withdrawal_waits<T>(
+    db: &linggan_storage_postgres::Database,
+    task: &tokio::task::JoinHandle<T>,
+) {
+    assert!(
+        wait_for_lock_or_exit(
+            db,
+            "%INSERT INTO linggan_material_comment_restriction%",
+            task
+        )
+        .await,
+        "the withdrawal must wait for the card write"
+    );
 }
 
 #[tokio::test]
@@ -2306,12 +2361,12 @@ async fn assert_rebuild_precedes_withdrawal(
     let mut barrier = db.pool().begin().await.unwrap();
     sqlx::query("SELECT problem_ref FROM linggan_opportunity_opportunity_card WHERE problem_ref=md5('metric-problem:1')::uuid FOR UPDATE")
         .fetch_one(&mut *barrier).await.unwrap();
-    let rebuild_db = db.clone();
-    let pending_rebuild = tokio::spawn(async move {
-        let digest = CommenterDigest::from_key(vec![42; 32]).unwrap();
-        rebuild_opportunity_cards(&rebuild_db, domain, &digest, CardRebuildMode::Full).await
-    });
-    wait_for_lock(db, "%INSERT INTO linggan_opportunity_opportunity_card%").await;
+    let pending_rebuild = spawn_full_rebuild_until_lock(
+        db,
+        domain,
+        "%INSERT INTO linggan_opportunity_opportunity_card%",
+    )
+    .await;
     tokio::time::timeout(std::time::Duration::from_secs(3), sqlx::query(
         "INSERT INTO linggan_material_comment_restriction(content_public_ref,comment_external_id,reason) \
          VALUES(md5('unrelated-work')::uuid,'unrelated-comment','synthetic unrelated withdrawal')")
@@ -2323,7 +2378,7 @@ async fn assert_rebuild_precedes_withdrawal(
             VALUES($1::uuid,$2,'2026-11-09T00:00:00Z','synthetic concurrent withdrawal')")
             .bind(content).bind(withdrawal_comment).execute(&pool).await
     });
-    wait_for_lock(db, "%INSERT INTO linggan_material_comment_restriction%").await;
+    assert_withdrawal_waits(db, &pending_withdrawal).await;
     barrier.rollback().await.unwrap();
     tokio::time::timeout(std::time::Duration::from_secs(30), pending_rebuild)
         .await
@@ -2423,19 +2478,19 @@ async fn withdrawal_does_not_deadlock_when_a_voice_moves_between_cards() {
         .execute(&mut *barrier)
         .await
         .unwrap();
-    let rebuild_db = db.clone();
-    let pending = tokio::spawn(async move {
-        let digest = CommenterDigest::from_key(vec![42; 32]).unwrap();
-        rebuild_opportunity_cards(&rebuild_db, domain, &digest, CardRebuildMode::Full).await
-    });
-    wait_for_lock(&db, "%INSERT INTO linggan_opportunity_opportunity_card%").await;
+    let pending = spawn_full_rebuild_until_lock(
+        &db,
+        domain,
+        "%INSERT INTO linggan_opportunity_opportunity_card%",
+    )
+    .await;
     let pool = db.pool().clone();
     let withdrawing = tokio::spawn(async move {
         sqlx::query("INSERT INTO linggan_material_comment_restriction(content_public_ref,comment_external_id,reason) \
              VALUES($1,'c-work-0-1','synthetic cross-card withdrawal')")
             .bind(content).execute(&pool).await
     });
-    wait_for_lock(&db, "%INSERT INTO linggan_material_comment_restriction%").await;
+    assert_withdrawal_waits(&db, &withdrawing).await;
     barrier.rollback().await.unwrap();
     let rebuild = tokio::time::timeout(std::time::Duration::from_secs(30), pending)
         .await
@@ -2806,7 +2861,7 @@ const FIXED_SNAPSHOT_BARRIER: &str = r#"
 #[tokio::test]
 #[ignore = "requires the disposable opportunity PostgreSQL proof"]
 async fn withdrawal_with_a_fixed_snapshot_cannot_leave_a_new_card_exposed() {
-    let (db, domain, digest) = prepare().await;
+    let (db, domain, _digest) = prepare().await;
     sqlx::raw_sql(FIXED_SNAPSHOT_BARRIER)
         .execute(db.pool())
         .await
@@ -2816,11 +2871,12 @@ async fn withdrawal_with_a_fixed_snapshot_cannot_leave_a_new_card_exposed() {
         .execute(&mut *barrier)
         .await
         .unwrap();
-    let rebuild_db = db.clone();
-    let pending_rebuild = tokio::spawn(async move {
-        rebuild_opportunity_cards(&rebuild_db, domain, &digest, CardRebuildMode::Full).await
-    });
-    wait_for_lock(&db, "%INSERT INTO linggan_opportunity_opportunity_card%").await;
+    let pending_rebuild = spawn_full_rebuild_until_lock(
+        &db,
+        domain,
+        "%INSERT INTO linggan_opportunity_opportunity_card%",
+    )
+    .await;
     let content: Uuid = sqlx::query_scalar(
         "SELECT content_public_ref FROM linggan_material_comment WHERE comment_external_id='c-work-0-1'",
     )
@@ -2851,7 +2907,7 @@ async fn withdrawal_with_a_fixed_snapshot_cannot_leave_a_new_card_exposed() {
         tx.commit().await
     });
     snapshot_ready.await.unwrap();
-    wait_for_lock(&db, "%INSERT INTO linggan_material_comment_restriction%").await;
+    assert_withdrawal_waits(&db, &withdrawal).await;
     barrier.rollback().await.unwrap();
     tokio::time::timeout(std::time::Duration::from_secs(30), pending_rebuild)
         .await
@@ -3011,12 +3067,8 @@ async fn withdrawal_does_not_wait_on_a_card_change_marker() {
         .execute(&mut *barrier)
         .await
         .unwrap();
-    let rebuild_db = db.clone();
-    let pending = tokio::spawn(async move {
-        let digest = CommenterDigest::from_key(vec![42; 32]).unwrap();
-        rebuild_opportunity_cards(&rebuild_db, domain, &digest, CardRebuildMode::Full).await
-    });
-    wait_for_lock(&db, "%linggan_opportunity_card_touch_source%").await;
+    let pending =
+        spawn_full_rebuild_until_lock(&db, domain, "%linggan_opportunity_card_touch_source%").await;
     let withdrawal = tokio::time::timeout(
         std::time::Duration::from_secs(3),
         sqlx::query("INSERT INTO linggan_material_comment_restriction(content_public_ref,comment_external_id,reason) \

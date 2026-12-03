@@ -79,17 +79,21 @@ pub async fn l1_card_in(
 }
 
 /// Written in the transaction that creates the invocation, before the call: it is the only way
-/// to turn the model's `p<n>` aliases back into Problems.
+/// to turn the model's `p<n>` aliases back into Problems. `recall_revision` is the embedding
+/// model revision when the catalog is a recall selection (G4) rather than the whole catalog.
 pub async fn record_dispatch_in(
     tx: &mut Transaction<'_, Postgres>,
     unit_ref: Uuid,
     invocation: Uuid,
     catalog: &[Uuid],
+    recall_revision: Option<&str>,
 ) -> Result<(), FoundationError> {
-    sqlx::query("INSERT INTO linggan_comment_research_unit_dispatch(unit_ref,invocation_ref,catalog_problem_refs) VALUES($1,$2,$3)")
+    sqlx::query("INSERT INTO linggan_comment_research_unit_dispatch(unit_ref,invocation_ref,catalog_problem_refs,catalog_mode,recall_model_revision) VALUES($1,$2,$3,$4,$5)")
         .bind(unit_ref)
         .bind(invocation)
         .bind(catalog)
+        .bind(if recall_revision.is_some() { "recall" } else { "full" })
+        .bind(recall_revision)
         .execute(&mut **tx)
         .await?;
     Ok(())

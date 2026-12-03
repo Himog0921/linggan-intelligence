@@ -1,10 +1,11 @@
 //! Failed-login throttling for the internet-facing login route.
 //!
 //! The window is per process and deliberately not persisted: a restart forgets counters, which
-//! only ever relaxes the limit.  Keys are the normalized email and, behind the Cloudflare tunnel,
-//! the connecting client address.  Successful sign-in clears only the email key so a shared office
+//! only ever relaxes the limit. Keys are a fixed-size digest of the normalized email and, behind
+//! the Cloudflare tunnel, the connecting client address.  Successful sign-in clears only the email key so a shared office
 //! address is not punished for one colleague's typo.  Each attempt reserves its slot before the
 //! password is checked; a success or an unjudged attempt returns it.
+use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
     sync::{LazyLock, Mutex},
@@ -35,7 +36,7 @@ pub(super) struct Keys {
 impl Keys {
     pub(super) fn new(email: &str, client: Option<&str>) -> Self {
         Self {
-            account: format!("account:{email}"),
+            account: format!("account:{}", hex::encode(Sha256::digest(email.as_bytes()))),
             client: client
                 .map(str::trim)
                 .filter(|value| !value.is_empty() && value.len() <= 64)
@@ -150,6 +151,16 @@ pub(super) fn abandon(keys: &Keys) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn account_keys_have_fixed_size_even_for_oversized_input() {
+        let email = "a".repeat(128 * 1024);
+        let first = Keys::new(&email, None);
+        let other = Keys::new(&(email + "b"), None);
+        assert_eq!(first.account.len(), "account:".len() + 64);
+        assert_eq!(first.account.len(), other.account.len());
+        assert_ne!(first.account, other.account);
+    }
 
     #[test]
     fn account_is_blocked_after_limit_and_released_after_window() {

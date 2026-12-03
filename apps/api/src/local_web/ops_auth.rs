@@ -18,6 +18,7 @@ use subtle::ConstantTimeEq;
 use unicode_normalization::UnicodeNormalization;
 use uuid::Uuid;
 
+mod access;
 mod administration;
 mod offboarding;
 mod throttle;
@@ -54,12 +55,16 @@ pub(super) fn routes() -> Router<LocalWebState> {
             post(administration::accept_password_reset),
         )
         .route(
+            "/api/local/auth/members/{member_ref}/access",
+            post(access::change_access),
+        )
+        .route(
             "/api/local/auth/members/{member_ref}/role",
-            post(administration::change_role),
+            post(access::change_role),
         )
         .route(
             "/api/local/auth/members/{member_ref}/group",
-            post(administration::assign_group),
+            post(access::assign_group),
         )
         .route(
             "/api/local/auth/groups",

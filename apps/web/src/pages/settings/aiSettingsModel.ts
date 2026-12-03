@@ -129,7 +129,13 @@ export const THINKING: Record<string, string> = { off: '关闭思考', minimal: 
 export const OUTPUT: Record<string, string> = { prompt_only: '按提示返回', json_object: 'JSON 对象', json_schema: '结构约束' };
 export const BATCH_STATE: Record<string, string> = { open: '待领取或执行中', completed: '本批已结束', cancelled: '已取消', pending: '待领取', running: '执行中', succeeded: '成功', failed: '失败', skipped: '已跳过' };
 export function count(value: string | number | null): string { return value === null ? '—' : typeof value === 'number' ? value.toLocaleString('zh-CN') : BigInt(value).toLocaleString('zh-CN'); }
-export function budgetText(value: Budget): string { return value.mode === 'capped' ? `每日 ${count(value.tokens)} token` : value.mode === 'unlimited' ? '当前不设每日上限' : '额度待配置'; }
+/** The local comment-embedding runtime has no token metering; its capped budget counts encoded characters. */
+export const LOCAL_EMBEDDING_CONTRACT = 'comment-embedding.local-wemm.v1';
+export type BudgetUnit = 'token' | 'character';
+export function budgetUnit(task: { handlerContract: string | null; configuration: { executionContract: string | null } }): BudgetUnit {
+  return task.handlerContract === LOCAL_EMBEDDING_CONTRACT || task.configuration.executionContract === LOCAL_EMBEDDING_CONTRACT ? 'character' : 'token';
+}
+export function budgetText(value: Budget, unit: BudgetUnit = 'token'): string { return value.mode === 'capped' ? `每日 ${count(value.tokens)} ${unit === 'character' ? '字符' : 'token'}` : value.mode === 'unlimited' ? '当前不设每日上限' : '额度待配置'; }
 export function taskLabel(data: AiSettings, key: string): string { return data.tasks.find(task => task.taskKey === key)?.label ?? '未识别的工作'; }
 export const BRAKE_REASON: Record<string, string> = { failure_ratio: '本轮失败比例严格超过 30%', no_usable_output: '连续两轮实际尝试但没有可用产出' };
 export function controlStatus(control: Control): string {

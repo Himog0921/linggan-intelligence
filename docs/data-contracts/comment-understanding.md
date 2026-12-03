@@ -1,8 +1,8 @@
 # 评论理解合同（Comment Understanding V2）
 
 > 状态: 代码事实优先
-> 最后核对: 2026-11-19（G1–G3、G5 与切换候选）
-> 适用范围: `comment-understanding.v1`、`comment-problem-consolidation.v1`、研究单元、需求身份与派生状态（迁移 `0230`–`0233`）
+> 最后核对: 2026-11-30（G4 需求定义向量、召回与向量配对）
+> 适用范围: `comment-understanding.v1`、`comment-problem-consolidation.v1`、研究单元、需求身份与派生状态（迁移 `0230`–`0233`）；需求定义向量与 `comment_embedding`（迁移 `0252`）
 > 事实来源: `database/migrations/0230_comment_understanding.sql`、`crates/intelligence/src/ai_foundation/comment_understanding/`、[实施计划](../plans/active/comment-understanding-v2-001.md)
 > 冲突时以谁为准: 当前 migration/代码/隔离 PostgreSQL 测试；语义标准以计划第 3 节为准，提示词是它的实现
 
@@ -71,7 +71,12 @@
 
 模型对程序提出的需求配对给出 `same` / `different` / `narrower`，只有 `same` 可成为重定向；存活方由程序按"正式优先、作者多优先、创建早优先"决定，模型不选。没被问到的、重复的、格式不对的配对不产生任何决定。`0231` 注册 `comment_problem_consolidation`，支持 `automatic` 与 `interactive`。它初始停用、未配置预算、未绑定模型。派发前校验 `comment_material` 许可。同领域的整理和研究单元串行领取。
 
-自动整理以研究批次为单位。全部单元终止且本次新建过候选时，最多创建一个自动整理批次。派发时读取完整 V2 目录，上限 150 个候选、200 个需求。至少一方为候选的需求配对使用 `q<a>-<b>`（`a<b`），派发记录冻结每个别名对应的两个需求。没有可比较的需求或超过上限时跳过，且无模型调用。请求载荷为需求定义、状态和短别名。响应允许省略无结论的配对。
+自动整理以研究批次为单位。全部单元终止且本次新建过候选时，最多创建一个自动整理批次。配对由程序提出，分两种模式，派发记录的 `pairing_mode` 和回执 `pairingMode` 写明本次用了哪一种（Mog 2026-11-30 选择根治方案（G4））：
+
+- **向量配对（`vector`）**：`comment_embedding` 闸门开启时使用，与目录大小无关。范围是本次研究批次新建、当前仍为候选的需求；手动整理为领域当前全部候选，新的在前。每个候选取余弦相似度最高的 `PAIR_TOP_K`（8）个当前需求，相似度不低于 `PAIR_FLOOR`（0.45）。逐个候选加入，单次调用最多 400 个配对、200 个需求；装不下的候选计入回执 `deferredCandidates`，还没有向量的计入 `unvectoredCandidates`，都不会被配对。载荷额外列出 `pairs`（`pairKey`、`left`、`right`），模型只判断列出的配对。向量配对只读已存的定义向量，从不调用本机运行时。领域内还有当前定义缺向量时，整理条目以等待原因 `comment_vectors_pending` 延后，不计费，由执行器的维护步骤（§12）补齐后再领取，不退回全量模式。相似邻居在准备事务之前、不持有重定向锁时排好；准备事务在锁内只按当时的需求状态过滤并套用上限。
+- **全量配对（`full`）**：G4 之前的模式，只在 `comment_embedding` 闸门关闭时使用。读取完整 V2 目录，上限 150 个候选、200 个需求，超过上限以 `comment_catalog_too_large` 跳过。至少一方为候选的需求配对全部提出。
+
+配对键为 `q<a>-<b>`（`a<b`，按载荷目录的序号），派发记录冻结每个别名对应的两个需求。没有可比较的配对时以 `comment_consolidation_no_pairs` 跳过，且无模型调用。请求载荷为需求定义、状态和短别名。响应允许省略无结论的配对。
 
 写重定向时重新检查两方仍是当前需求。成功的整理调用回执保存 `pairDecisions[]`，通过 `pairKey` 关联派发记录，并记录 `verdict` 和 `application`。后者包括 `redirect_applied`、`pair_no_longer_current`、`kept_separate`。回执省略模型自由文本理由。`revoke_redirect` 校验领域，在同一事务追加撤销和命令回执。同一命令重放返回原回执，重复撤销不新增记录。
 
@@ -79,7 +84,7 @@
 
 `comment_understanding` 已注册：生命周期 `active`，开关关闭，预算 `unconfigured`，未绑定模型，提示词 v1 为草案；批次只允许 `interactive`，外发材料类别为 `note_material` 与 `comment_material`，两类许可都要有才能派发。入队只通过 `comment_understanding::start`，不能走通用的批次创建。
 
-失败码：`unit_output_invalid`、`unit_truncated`、`target_missing`、`target_invalid`、`target_all_signals_invalid`（已在迁移中注册）；单元在调用前被跳过时写在条目上的 `comment_l1_unavailable`、`comment_catalog_too_large`、`ai_source_unavailable`；目标在结算时评论已不可读的 `comment_publication_withheld`。
+失败码：`unit_output_invalid`、`unit_truncated`、`target_missing`、`target_invalid`、`target_all_signals_invalid`（已在迁移中注册）；单元在调用前被跳过时写在条目上的 `comment_l1_unavailable`、`comment_catalog_too_large`、`comment_embedding_unavailable`（召回所需的本机向量运行时正在退避、额度已用完或本次编码失败）、`ai_source_unavailable`；目标在结算时评论已不可读的 `comment_publication_withheld`。等待原因（条目延后、不计费）：`comment_vectors_pending`（定义向量尚未由维护步骤补齐）、`comment_recall_input_changed`（召回后、派发前评论文本发生变化）。
 
 ## 7. 规划与启动（T0）
 
@@ -96,7 +101,14 @@
 
 同一领域同一时间只执行一个单元（领取条件，`executor/comment_understanding_order.sql`）。
 
-准备（一个事务）：核对任务配置与外发许可、单元与请求属于本次批次；逐条重读评论，不可读的写入失败结果；读冻结的 L1 卡并投影为作品语境；读需求目录（超过 200 条则跳过整个单元）；组装载荷并创建调用；**在调用之前**写入 `unit_dispatch`（有序目录）。
+准备（一个事务）：核对任务配置与外发许可、单元与请求属于本次批次；逐条重读评论，不可读的写入失败结果；读冻结的 L1 卡并投影为作品语境；读需求目录；组装载荷并创建调用；**在调用之前**写入 `unit_dispatch`（有序目录、`catalog_mode` 和召回所用的模型版本）。
+
+需求目录有两种模式（Mog 2026-11-30 选择根治方案（G4））：
+
+- **全量**：当前需求数不超过 `CATALOG_FULL_MAX`（200）时，目录全部放入。
+- **召回**：超过 200 条、召回已由**真实评论评估**通过门槛（§12，当前没有，召回保持关闭）且 `comment_embedding` 闸门开启、运行时未在退避、额度未用完时使用。条目本身不补算定义向量：领域还有当前定义缺向量时，单元以 `comment_vectors_pending` 延后、不计费。向量齐备后，准备事务之前用本机 WeMM 计算本单元每条待发送评论清洗后文本的向量（一次请求，最多 20 条），期间与模型调用一样每 5 秒续租条目。评论向量只在本次执行的内存里，不写入任何表。准备事务内，每条评论取相似度最高的 `RECALL_TOP_K`（25）个需求；本作品已有有效支持的需求全部先放入，其余按名次轮流（各评论第 1 名，再各评论第 2 名……）补足，总数不超过 `CATALOG_RECALL_CAP`（150）。入选需求仍按创建时间排序并编为 `p1…`。闸门关闭或召回未通过门槛时，超过 200 条的单元照旧以 `comment_catalog_too_large` 跳过；运行时正在退避、额度已用完或本次编码失败时，以 `comment_embedding_unavailable` 跳过。两种跳过都发生在模型调用之前。召回名次和相似度依赖 MPS 上的 bf16 计算与当时的目录，按设计不保证逐位复现；审计依据是派发记录冻结的目录（`catalog_problem_refs`）和模型版本。
+
+成功单元的回执增加 `catalog{catalogMode,catalogShown,catalogTotal}`。
 
 结算（一个事务）：重读评论，调用期间被撤回的评论写 `comment_publication_withheld`；识别截断（适配器的 `output_limit` 失败或 `finish_reason=length`）为 `unit_truncated`；否则用 `accept_unit` 接纳，顶层不可用或全部目标未接纳为 `unit_output_invalid`，逐条失败码单独保留；成功则 `publish_in` 写入每条评论的结果、新需求（每个被引用的 `newKey` 一个）和支持关系，失败则给每条已发送的评论写失败结果。调用账本、批次条目状态在同一事务里结算。
 
@@ -143,6 +155,8 @@ Opportunity 从有效支持视图读取 V2 归属并保留原始支持键。当�
 
 首次启用记录增量起点。到点后，执行器使用目录现有清洗规则补齐增量评论的索引，每次最多处理 200 条，随后按首次接纳时间从早到晚选取本领域可选的新增评论。清洗尚未完成时，同一时间槽在后续扫描继续准备。清单以作品和评论的稳定身份去重，超出每份清单上限和以后恢复目录资格的评论可进入后续清单。暂停保留增量起点和历史清单，恢复后继续处理积压。每个实际执行的时间槽保存一份清单，空批也有记录。错过的多个时间槽在执行器恢复后合为一次扫描。
 
+开启自动提交时，若领域目录超过全量上限且召回模式不可用（§8），本次清单的评论不提交，标为 `admission_blocked`（原因 `comment_catalog_too_large`），之后定期复查。已提交但单元在任何模型调用之前以 `comment_catalog_too_large` 或 `comment_embedding_unavailable` 跳过的评论，回到清单等待重新提交；跳过的批次、请求和条目失败码保持原样。`comment_embedding_unavailable` 的复查不早于 15 分钟，也不早于运行时退避结束。召回模式是否可用同时考虑运行时退避和当日额度，二者任一不满足时评论留在 `admission_blocked`，不创建批次。暂停的自动化不复查。
+
 清单按顺序保存评论的稳定身份和生成时的来源引用。打开清单时按稳定身份读取当前可读的来源版本。受限来源从读取结果中移除。预览重检资格和 L1，运营可补 L1 后在原清单重试预览。定时执行只生成清单，预览和确认启动沿用现有流程。
 
 | 方法与路径 | 事实和动作 |
@@ -150,3 +164,21 @@ Opportunity 从有效支持视图读取 V2 归属并保留原始支持键。当�
 | `GET /automation` | 当前领域设置、下一次计划时间和历史清单。可用 `before` 翻页。 |
 | `POST /automation` | 使用命令编号和设置版本保存或暂停。 |
 | `GET /automation/selections/{selection}` | 读取当前领域的一份清单，供原有预览使用。 |
+
+## 12. 需求定义向量与 `comment_embedding`（G4）
+
+Mog 2026-11-30 选择根治方案（G4）：目录超过上限时不再整单元等待，而是用本机向量召回和配对。向量只用于排序和召回，"是不是同一个需求""评论支持哪个需求"仍由模型按 §2、§5 的合同判断，由本 crate 接纳。
+
+**存储（迁移 `0252`）。** `linggan_comment_problem_definition_vector` 每个需求定义、每个固定模型版本一行：`definition_ref`、`model_revision`、`text_version`（`comment-problem-definition-text.v1`）、`text_sha256`、`vector(512)`（单位长度）。编码文本为"需求：label / 主体：actor（为空时省略）/ 目标：goal / 障碍：barrier"，不含 `context`，也不保存文本本身。只为需求定义存向量，**不为评论存向量**。定义与向量都只追加。定义来源被撤回时，向量与定义一样保留，所有读取都经 `linggan_comment_problem_withdrawn_source` 排除。
+
+**运行时与闸门。** 编码只使用 `pi_adapter` 中固定版本的本机 WeMM-Embedding-2B（`bbd6cd4b…`，document 模式），不外发。`comment_embedding` 任务在 `0252` 中由冻结改为已接入（`comment-embedding.local-wemm.v1`），开关保持关闭、预算未配置、不绑定模型。每次编码请求前都要通过闸门：任务已接入、执行合同一致、预算已配置、未绑定供应商模型、全局 / 执行器 / 任务三层开关全部开启。闸门在一个短事务里登记 `linggan_comment_embedding_call`（用途 `definition_vector` 或 `recall_query`、领域、模型版本、文本条数和字符数，不含文本），登记后才调用运行时，调用结束写 `linggan_comment_embedding_outcome`，结果为 `ok`、`runtime_failure` 或 `rejected`。只有运行时明确以 `invalid_request` 拒绝这份输入，或输入超出本地边界时，才记为 `rejected`。其余情况都记为 `runtime_failure`，并替换运行时进程，例如进程无法启动、中途退出、超时、`runtime_failed`（含内存压力）、`invalid_embedding_output`、请求编号不符、输出无法解析或过大、向量不合格。每次请求期间，运行时进程从适配器的共享槽位取出，读到本请求编号的回答后才放回。请求被取消、超时或失败时，该进程随之被终止（`kill_on_drop`），后续请求不可能读到前一请求的回答。登记后、写结果前进程被中断时，该次调用保持已计费但没有结果，既不算成功也不算失败。不持有事务调用运行时。本机运行时没有供应商 token 计量，所以 `capped` 预算按预算日累计的编码字符数计算，AI 设置对该任务显示"每日字符上限"；超过时拒绝（`daily_budget_exhausted`），调用失败时登记不撤回。自上次成功以来连续出现 `runtime_failure` 时，运行时退避 15 分钟，逐次加倍，最长 4 小时（`linggan_comment_embedding_backoff_until()`）；退避期间不编码、不计费。`rejected` 不触发退避：补算定义向量时整批被拒，就拆成逐条重试，保留能编码的；单条仍被拒的定义追加一条 `linggan_comment_problem_definition_vector_rejection`（只存哈希）。拒绝在生效期间（晚于最近一次重试，见视图 `linggan_comment_problem_definition_vector_active_rejection`），该定义对该模型版本不再重试，也不再算作缺失，所以不会让领域一直等待；它不参与向量配对和召回。拒绝可以这样看到：维护步骤出现拒绝时打一行结构化日志 `event=comment_definition_vector_rejected`；向量配对回执和召回单元回执含本领域的 `rejectedDefinitions`。操作员用 `linggan-comment-definition-vectors --retry-rejected <原因> --apply` 为生效中的拒绝追加 `linggan_comment_problem_definition_vector_retry` 记录，下次补算时重新编码；仍被拒绝就再追加一条拒绝。两张表都只追加、不删除。向量、拒绝、重试的键都不含 `text_version`：目前只有一种定义文本，将来引入新文本版本前必须先迁移这些键。
+
+**谁来编码。** 定义向量只由执行器的维护步骤和操作员回填计算。维护步骤每 5 秒最多一次，在工作循环之外运行：闸门开启、未退避、额度未用完时，为最早缺向量的领域补最多 64 条（两次请求）。研究单元和整理条目从不补算定义向量，缺向量时只延后（§5、§8）；研究单元只编码自己的评论文本，并在编码期间续租。
+
+**启用条件分开。** 打开 `comment_embedding` 只启用向量维护和 T3 向量配对。T1 召回还需要一份**真实评论**的门槛记录；当前仓库只有合成记录，所以召回保持关闭，超限单元照旧等待。
+
+**召回门槛（2026-11-30 审阅决定）。** 计划 G4 要求参考集上前 `RECALL_TOP_K` 命中率不低于 95%。`recall_reference/qualification.json` 必须带 `provenance`；以 `SYNTHETIC` 开头的记录永不放行召回。真实记录至少要有 150 条已标注评论（`REAL_EVALUATION_MIN_COMMENTS`，对应计划 §7.4 的参考集规模），样本更少时不放行。仓库内的 `reference_set.json` 是合成夹具：220 条需求定义和 177 条评论，全部由 Claude 编写并按计划 §3.4 标注，不读取任何数据库或真实评论。它在本机 WeMM 上前 25 名命中 177/177、第 1 名 162/177，只证明评估流程和记录完整，作为回归夹具保留。合成记录用哈希绑定这份夹具。所有记录都绑定模型版本、编码文本版本和 K，运行时重算命中率，任一不一致即关闭召回。
+
+**如何产生真实评估（不提交原文）。** 经 Mog 授权后，在本机把有限数量的真实评论与当时的需求定义按 `comment-recall-reference.v1` 的结构整理为私有文件，放在 Git 之外（例如本机 `artifacts/private/`），并按 §3.4 标注期望需求，`provenance` 写明来源、时间和标注者，不以 `SYNTHETIC` 开头。然后运行 `G4_RECALL_REFERENCE_IN=<私有文件> G4_RECALL_QUALIFICATION_OUT=<输出> cargo test -p linggan-intelligence --lib evaluate_recall_reference_set_with_the_local_runtime -- --ignored`。该评估只调用本机 WeMM，不连数据库，输出只含 provenance、私有文件哈希、条数和名次。只提交这份输出替换 `qualification.json`；提交即启用召回的显式决定，需按保护车道审阅。原文和私有文件不入 Git，按敏感材料规则处置。
+
+**回填。** `linggan-comment-definition-vectors` 是操作员命令，只接受回环 PostgreSQL。默认 `--dry-run` 按领域统计缺向量的当前定义，不启动运行时、不写入。`--apply` 通过同一闸门计算，闸门关闭时拒绝，每轮最多 1024 条直到补齐；它不持有执行条目，不受条目租约限制。没有回填时，执行器维护步骤也会以每步 64 条的速度补齐。

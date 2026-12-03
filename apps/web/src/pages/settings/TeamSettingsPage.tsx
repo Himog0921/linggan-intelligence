@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useMemo, useState, type FormEvent } from 'react';
+import { useMemo, useRef, useState, type FormEvent } from 'react';
 import { ModalDialog } from '../../corpus/ModalDialog';
 import { OpsFrame } from '../ops/OpsFrame';
 import { Empty, Status, Tabs } from '../ops/ui';
@@ -11,11 +11,16 @@ import * as api from './teamSettingsApi';
 import styles from './TeamSettingsPage.module.css';
 import { OffboardingPanel, StopReceipt } from './OffboardingPanel';
 import { pendingAccountsUrl, readPendingStop } from './teamSettingsApi';
-import { GroupCreateForm, MemberAccessDialogBody } from './MemberAccessDialog';
+import { accessError, GroupCreateForm, isUnconfirmedAccess, MemberAccessDialogBody, type PendingAccess } from './MemberAccessDialog';
 import { ROLE_OPTIONS } from './teamSettingsApi';
 
 const ROSTER_KEY = ['ops-auth', 'members'] as const;
 const GROUPS_KEY = ['ops-auth', 'groups'] as const;
+
+interface MemberAccessEditor {
+  member: api.TeamMember;
+  resumedRequestId?: string;
+}
 
 const roleLabel: Record<api.TeamMember['role'], string> = { admin: '管理员', lead: '组长', operator: '运营' };
 const stateLabel: Record<api.TeamMember['state'], string> = { active: '可登录', invited: '待签收', disabled: '已停用' };
@@ -113,7 +118,9 @@ export function TeamSettingsPage() {
   const [filter, setFilter] = useState<api.TeamMember['state'] | 'all'>('all');
   const [link, setLink] = useState<LinkReceipt | null>(null);
   const [linkNotice, setLinkNotice] = useState('');
-  const [editing, setEditing] = useState<api.TeamMember | null>(null);
+  const [editing, setEditing] = useState<MemberAccessEditor | null>(null);
+  const [pendingAccess, setPendingAccess] = useState<ReadonlyMap<string, PendingAccess>>(() => new Map());
+  const savingAccess = useRef(new Set<string>());
   const [creatingGroup, setCreatingGroup] = useState(false);
   const [resetBusy, setResetBusy] = useState<string | null>(null);
   const [deactivating, setDeactivating] = useState<api.TeamMember | null>(null);
@@ -167,6 +174,46 @@ export function TeamSettingsPage() {
   }
   async function refresh() {
     await Promise.all([client.invalidateQueries({ queryKey: ROSTER_KEY }), client.invalidateQueries({ queryKey: GROUPS_KEY })]);
+  }
+  function updatePendingAccess(memberRef: string, pending?: PendingAccess) {
+    setPendingAccess(current => {
+      const next = new Map(current);
+      if (pending) next.set(memberRef, pending);
+      else next.delete(memberRef);
+      return next;
+    });
+  }
+  function openAccess(member: api.TeamMember) {
+    setEditing({ member, resumedRequestId: pendingAccess.get(member.memberRef)?.request.requestId });
+  }
+  async function saveAccess(editor: MemberAccessEditor, request: api.ChangeMemberAccessRequest) {
+    const { memberRef, displayName } = editor.member;
+    if (savingAccess.current.has(memberRef)) return;
+    savingAccess.current.add(memberRef);
+    updatePendingAccess(memberRef, { request, busy: true });
+    try {
+      const receipt = await api.changeMemberAccess(memberRef, request);
+      updatePendingAccess(memberRef);
+      setEditing(current => current === editor
+        || (current?.member.memberRef === memberRef && current.resumedRequestId === request.requestId)
+        ? null : current);
+      const changes: string[] = [];
+      if (request.role !== undefined) changes.push(`角色改为${roleLabel[receipt.role]}`);
+      if (request.group !== undefined) {
+        const groupName = groups.data?.find(group => group.groupRef === receipt.groupRef)?.displayName;
+        changes.push(receipt.groupRef ? `分组改为${groupName ?? '所选分组'}` : '已移出分组');
+      }
+      setInviteNotice(receipt.outcome === 'unchanged' ? `${displayName}：角色与分组未变化。` : `${displayName}：${changes.join('，')}。`);
+      void refresh();
+    } catch (error) {
+      const unconfirmed = isUnconfirmedAccess(error);
+      updatePendingAccess(memberRef, unconfirmed ? { request, busy: false } : undefined);
+      setInviteNotice(`${displayName}：${accessError(error)}`);
+      if (!unconfirmed) void refresh();
+      throw error;
+    } finally {
+      savingAccess.current.delete(memberRef);
+    }
   }
   async function issueReset(member: api.TeamMember) {
     if (resetBusy) return;
@@ -248,7 +295,7 @@ export function TeamSettingsPage() {
             <td className={c('ops-number')}>{member.currentAccountCount}{member.state === 'disabled' && member.currentAccountCount > 0 ? <small className={styles.cellNote}>待接管</small> : null}</td>
             <td><div className={styles.actions}>
               {member.state === 'active' ? <a href={`/ops/accounts?assign_to=${encodeURIComponent(member.memberRef)}`}>分配账号</a> : null}
-              {member.state !== 'disabled' ? <ActionButton variant="quiet" onClick={() => setEditing(member)}>角色与分组</ActionButton> : null}
+              {member.state !== 'disabled' ? <ActionButton variant="quiet" onClick={() => openAccess(member)}>角色与分组</ActionButton> : null}
               {member.state === 'active' && member.memberRef !== actor ? <ActionButton variant="quiet" busy={resetBusy === member.memberRef} disabled={resetBusy !== null && resetBusy !== member.memberRef} onClick={() => void issueReset(member)}>重设密码</ActionButton> : null}
               {member.state === 'invited' ? <ActionButton variant="quiet" busy={inviteBusy} onClick={() => void updateInvitation(member, false)}>重新生成邀请</ActionButton> : null}
               {member.state === 'invited' && member.invitationState === 'pending' && member.invitationRef
@@ -281,12 +328,13 @@ export function TeamSettingsPage() {
     </ModalDialog> : null}
     {editing ? <ModalDialog labelledBy="access-title" className={styles.modal} onClose={() => { setEditing(null); void refresh(); }}>
       <header className={styles.modalHeader}>
-        <div><h2 id="access-title">角色与分组 · {editing.displayName}</h2><p>调整立即生效：对方下一次操作时就按新角色和分组核对权限。</p></div>
+        <div><h2 id="access-title">角色与分组 · {editing.member.displayName}</h2><p>调整立即生效：对方下一次操作时就按新角色和分组核对权限。</p></div>
         <ActionButton onClick={() => { setEditing(null); void refresh(); }} aria-label="关闭角色与分组">关闭</ActionButton>
       </header>
       {groups.isError ? <p className={styles.notice} role="alert">分组列表暂不可读取，暂时只能调整角色。</p> : null}
-      {groups.isPending ? <p className={styles.notice} role="status">正在读取分组…</p> : <MemberAccessDialogBody key={editing.memberRef} member={editing} groups={groups.data ?? []} isSelf={editing.memberRef === actor}
-        onSaved={summary => { setEditing(null); setInviteNotice(summary); void refresh(); }} />}
+      {groups.isPending ? <p className={styles.notice} role="status">正在读取分组…</p> : <MemberAccessDialogBody key={editing.member.memberRef} member={editing.member} groups={groups.data ?? []}
+        groupsAvailable={!groups.isError} isSelf={editing.member.memberRef === actor} pending={pendingAccess.get(editing.member.memberRef)}
+        onSave={request => saveAccess(editing, request)} />}
     </ModalDialog> : null}
     {creatingGroup ? <ModalDialog labelledBy="group-title" className={styles.modal} onClose={() => setCreatingGroup(false)}>
       <header className={styles.modalHeader}>

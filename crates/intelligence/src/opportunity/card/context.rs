@@ -19,15 +19,57 @@ fn volume_shift(counts: impl IntoIterator<Item = (i64, i64)>, threshold: f64) ->
     previous > 0 && ((current - previous).abs() as f64 / previous as f64) > threshold
 }
 
-pub(super) async fn exclusions_and_flags(
-    tx: &mut Transaction<'_, Postgres>,
-    domain: Uuid,
-    as_of: &str,
+/// Card inputs that depend only on the domain snapshot. One card batch reads them once and
+/// shares them across its Problems; each read is identical within the same snapshot.
+pub(super) struct DomainContext {
+    eligible: i64,
+    engagement_reference: bool,
+    pub(super) limitations: Vec<String>,
+}
+
+impl DomainContext {
+    /// A context for tests that exercise per-Problem reads only.
+    #[cfg(test)]
+    pub(super) fn unused() -> Self {
+        Self {
+            eligible: 0,
+            engagement_reference: false,
+            limitations: Vec::new(),
+        }
+    }
+
+    pub(super) async fn load(
+        tx: &mut Transaction<'_, Postgres>,
+        domain: Uuid,
+        as_of: &str,
+        params: &OpportunityMetricParams,
+    ) -> Result<Self, CardError> {
+        let eligible: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM linggan_opportunity_eligible_comments($1,$2::timestamptz,$3,$4)",
+        )
+        .bind(domain)
+        .bind(as_of)
+        .bind(&params.period_tz)
+        .bind(basis(params))
+        .fetch_one(&mut **tx)
+        .await?;
+        let engagement_reference = has_engagement_reference(tx, domain, as_of, params).await?;
+        let limitations = limitations(tx, domain, as_of, params).await?;
+        Ok(Self {
+            eligible,
+            engagement_reference,
+            limitations,
+        })
+    }
+}
+
+pub(super) fn exclusions_and_flags(
+    context: &DomainContext,
     version: i32,
     params: &OpportunityMetricParams,
     metrics_exclusions: &[MetricExclusion],
     groups: &[model::DemandGroup],
-) -> Result<(Vec<model::Exclusion>, Vec<&'static str>), CardError> {
+) -> (Vec<model::Exclusion>, Vec<&'static str>) {
     let exclusions: Vec<_> = metrics_exclusions
         .iter()
         .filter(|item| item.metric_def_version == version)
@@ -36,15 +78,7 @@ pub(super) async fn exclusions_and_flags(
             comments: item.comments,
         })
         .collect();
-    let eligible: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM linggan_opportunity_eligible_comments($1,$2::timestamptz,$3,$4)",
-    )
-    .bind(domain)
-    .bind(as_of)
-    .bind(&params.period_tz)
-    .bind(basis(params))
-    .fetch_one(&mut **tx)
-    .await?;
+    let eligible = context.eligible;
     let total = eligible + exclusions.iter().map(|item| item.comments).sum::<i64>();
     let share = |reason: &str| -> f64 {
         if total <= 0 {
@@ -80,10 +114,10 @@ pub(super) async fn exclusions_and_flags(
     if volume_shift(counts, params.collection_volume_shift_alert) {
         flags.push("collection_volume_shift");
     }
-    if !has_engagement_reference(tx, domain, as_of, params).await? {
+    if !context.engagement_reference {
         flags.push("engagement_reference_missing");
     }
-    Ok((exclusions, flags))
+    (exclusions, flags)
 }
 
 async fn has_engagement_reference(
@@ -121,7 +155,7 @@ async fn has_engagement_reference(
     ).bind(domain).bind(as_of).bind(days).fetch_one(&mut **tx).await?)
 }
 
-pub(super) async fn limitations(
+async fn limitations(
     tx: &mut Transaction<'_, Postgres>,
     domain: Uuid,
     as_of: &str,

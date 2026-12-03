@@ -326,6 +326,7 @@ mod tests {
             current_observation_proven: true,
             params: &definition.params,
             metric_exclusions: &[],
+            context: &super::super::context::DomainContext::unused(),
         };
         let groups = creators(&mut tx, problem, &inputs).await.unwrap();
         let states = groups

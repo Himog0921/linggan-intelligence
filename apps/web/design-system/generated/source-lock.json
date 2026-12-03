@@ -1,5 +1,5 @@
 {
-  "fingerprint": "133b7f214ec633ba2a2b9ff8d7893f787addf14efa90d72e2dc730ea43659311",
+  "fingerprint": "f2875bb908f0fbfaf15363f83b6b3a202b904d01bffcf2f0410483531aaa83e4",
   "inputs": [
     {
       "path": "AGENTS.md",
@@ -439,7 +439,7 @@
     },
     {
       "path": "apps/web/src/pages/settings/AiSettingsExperience.tsx",
-      "sha256": "02767c364232792b000017d69a374f888e4867a6891dd40f0a709d4fe6ccdff5"
+      "sha256": "f5d11580b9627434015d482eb2225414c9781d463fb30c2a2d2dd693bed1d786"
     },
     {
       "path": "apps/web/src/pages/settings/AiSettingsFields.tsx",
@@ -463,11 +463,11 @@
     },
     {
       "path": "apps/web/src/pages/settings/TeamSettingsPage.tsx",
-      "sha256": "1092b3beba0bf1386c23762532d0d40cfcf9ee97d343dff5571849cc5c2d9d8d"
+      "sha256": "b4f66ee1ea523c7a200535749da73264e180df5ec51ffed5f0627338f3ac79b6"
     },
     {
       "path": "apps/web/src/pages/settings/teamSettingsApi.ts",
-      "sha256": "d2ca0110c0296e7c98e561b0f948147a38b8cd390ba8f281a859b84f6dd50180"
+      "sha256": "b8dc567d1f422ece9855c0ce7a488b460df4c55782666117379991c3bfbf8b53"
     },
     {
       "path": "apps/web/src/pages/topics/Topics.module.css",

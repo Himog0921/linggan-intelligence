@@ -202,12 +202,15 @@ async fn groups_are_created_once_and_membership_moves_drive_lead_visibility() {
     let pool = database.pool().clone();
     let admin_email = unique_email("admin");
     let lead_email = unique_email("lead");
+    let second_admin_email = unique_email("admin");
+    active_member(&pool, &second_admin_email, "admin").await;
     let admin = active_member(&pool, &admin_email, "admin").await;
     let lead = active_member(&pool, &lead_email, "lead").await;
     let operator = active_member(&pool, &unique_email("operator"), "operator").await;
     let app = app_with_database(database.clone());
     let admin_cookie = login_cookie(app.clone(), &admin_email).await;
     let lead_cookie = login_cookie(app.clone(), &lead_email).await;
+    let second_admin_cookie = login_cookie(app.clone(), &second_admin_email).await;
 
     let create = |request: Uuid, name: &str| format!(r#"{{"requestId":"{request}","displayName":"{name}"}}"#);
     assert_eq!(post(&app, "/api/local/auth/groups", create(Uuid::new_v4(), "一组"), &lead_cookie).await.0, StatusCode::FORBIDDEN);
@@ -241,7 +244,8 @@ async fn groups_are_created_once_and_membership_moves_drive_lead_visibility() {
     assert_eq!((status, joined["outcome"].as_str()), (StatusCode::OK, Some("accepted")));
     let (_, replay) = post(&app, &assign_path(operator), assign(operator_request, Some(group_one)), &admin_cookie).await;
     assert_eq!(replay["replayed"], true);
-    let (_, unchanged) = post(&app, &assign_path(operator), assign(Uuid::new_v4(), Some(group_one)), &admin_cookie).await;
+    let unchanged_request = Uuid::new_v4();
+    let (_, unchanged) = post(&app, &assign_path(operator), assign(unchanged_request, Some(group_one)), &admin_cookie).await;
     assert_eq!(unchanged["outcome"], "unchanged");
 
     // The lead's visible members, as the Operations ledgers compute them for that session.
@@ -266,8 +270,15 @@ async fn groups_are_created_once_and_membership_moves_drive_lead_visibility() {
     assert_eq!(row["groupName"], "一组");
 
     // Moving is one `joined` event; the old group's lead loses visibility immediately.
-    assert_eq!(post(&app, &assign_path(operator), assign(Uuid::new_v4(), Some(group_two)), &admin_cookie).await.0, StatusCode::OK);
+    assert_eq!(post(&app, &assign_path(operator), assign(Uuid::new_v4(), Some(group_two)), &second_admin_cookie).await.0, StatusCode::OK);
     assert_eq!(scope(app.clone(), lead_cookie.clone()).await, vec![lead]);
+    // A lost response to an earlier no-op must not undo the second administrator's move.
+    let (status, replay) = post(&app, &assign_path(operator), assign(unchanged_request, Some(group_one)), &admin_cookie).await;
+    assert_eq!((status, replay["outcome"].as_str(), replay["replayed"].as_bool()), (StatusCode::OK, Some("unchanged"), Some(true)));
+    assert_eq!(scope(app.clone(), lead_cookie.clone()).await, vec![lead]);
+    let (status, conflict) = post(&app, &assign_path(operator), assign(unchanged_request, Some(group_two)), &admin_cookie).await;
+    assert_eq!((status, conflict["code"].as_str()), (StatusCode::CONFLICT, Some("ops_request_id_reused")));
+
     let removal = Uuid::new_v4();
     let (_, removed) = post(&app, &assign_path(operator), assign(removal, None), &admin_cookie).await;
     assert_eq!(removed["outcome"], "accepted");
@@ -284,6 +295,75 @@ async fn groups_are_created_once_and_membership_moves_drive_lead_visibility() {
         .bind(operator).execute(&pool).await.unwrap();
     let (status, disabled) = post(&app, &assign_path(operator), assign(Uuid::new_v4(), Some(group_one)), &admin_cookie).await;
     assert_eq!((status, disabled["code"].as_str()), (StatusCode::CONFLICT, Some("ops_member_disabled")));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "isolated PostgreSQL; set LOCAL_001_PROOF_DATABASE_URL"]
+async fn combined_access_change_never_grants_lead_access_to_the_old_group() {
+    let database = database("tadm_access").await;
+    let pool = database.pool().clone();
+    let admin_email = unique_email("admin");
+    let member_email = unique_email("operator");
+    active_member(&pool, &admin_email, "admin").await;
+    let member = active_member(&pool, &member_email, "operator").await;
+    let old_colleague = active_member(&pool, &unique_email("old"), "operator").await;
+    let new_colleague = active_member(&pool, &unique_email("new"), "operator").await;
+    let app = app_with_database(database);
+    let admin_cookie = login_cookie(app.clone(), &admin_email).await;
+    let member_cookie = login_cookie(app.clone(), &member_email).await;
+
+    async fn create_group(app: &Router, admin: &str, name: &str) -> Uuid {
+        let request = json!({"requestId": Uuid::new_v4(), "displayName": name});
+        let (status, body) = post(app, "/api/local/auth/groups", request.to_string(), admin).await;
+        assert_eq!(status, StatusCode::CREATED);
+        body["groupRef"].as_str().unwrap().parse().unwrap()
+    }
+
+    let old_group = create_group(&app, &admin_cookie, "原分组").await;
+    let new_group = create_group(&app, &admin_cookie, "目标分组").await;
+    for (target, group) in [(member, old_group), (old_colleague, old_group), (new_colleague, new_group)] {
+        let path = format!("/api/local/auth/members/{target}/group");
+        let request = json!({"requestId": Uuid::new_v4(), "groupRef": group, "reason": "准备合成分组"});
+        assert_eq!(post(&app, &path, request.to_string(), &admin_cookie).await.0, StatusCode::OK);
+    }
+
+    let visible = |body: Value| {
+        body.as_array().unwrap().iter().map(|row| row["memberRef"].as_str().unwrap().parse::<Uuid>().unwrap()).collect::<std::collections::BTreeSet<_>>()
+    };
+    let path = format!("/api/local/auth/members/{member}/access");
+    let version = member_version(&pool, member).await;
+    let request = |request_id, group: Uuid| json!({
+        "requestId": request_id, "expectedVersion": version, "role": "lead",
+        "group": {"groupRef": group}, "reason": "转任新组组长",
+    });
+
+    let (status, body) = post(&app, &path, request(Uuid::new_v4(), Uuid::new_v4()).to_string(), &admin_cookie).await;
+    assert_eq!((status, body["code"].as_str()), (StatusCode::CONFLICT, Some("ops_group_unavailable")));
+    assert_eq!(member_version(&pool, member).await, version);
+    let (_, session) = get(&app, "/api/local/auth/session", &member_cookie).await;
+    assert_eq!(session["member"]["role"], "operator");
+    let (status, members) = get(&app, "/api/local/ops/members", &member_cookie).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(visible(members), [member].into());
+
+    let request_id = Uuid::new_v4();
+    let command = request(request_id, new_group).to_string();
+    let (status, body) = post(&app, &path, command.clone(), &admin_cookie).await;
+    assert_eq!((status, body["outcome"].as_str()), (StatusCode::OK, Some("accepted")));
+    assert_eq!(body["resultingVersion"], version + 1);
+    assert_eq!(body["role"], "lead");
+    assert_eq!(body["groupRef"], new_group.to_string());
+    let (status, members) = get(&app, "/api/local/ops/members", &member_cookie).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(visible(members), [member, new_colleague].into());
+    let (status, replay) = post(&app, &path, command, &admin_cookie).await;
+    assert_eq!((status, replay["replayed"].as_bool()), (StatusCode::OK, Some(true)));
+
+    let counts: (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM linggan_ops_member_role_change WHERE request_ref=$1),
+                (SELECT count(*) FROM linggan_ops_group_membership_event WHERE request_ref=$1)",
+    ).bind(request_id).fetch_one(&pool).await.unwrap();
+    assert_eq!(counts, (1, 1));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

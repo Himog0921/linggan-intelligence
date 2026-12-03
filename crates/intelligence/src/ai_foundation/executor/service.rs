@@ -121,6 +121,7 @@ async fn work_loop(
     let mut opportunity_jobs = JoinSet::new();
     let mut selection_jobs = JoinSet::new();
     let mut lens_jobs = JoinSet::new();
+    let mut vector_jobs = JoinSet::new();
     let mut failure = None;
     let mut poll = tokio::time::interval(Duration::from_millis(200));
     poll.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -203,7 +204,7 @@ async fn work_loop(
                     if let Err(error) = crate::ai_foundation::comment_understanding::consolidation_queue::tick(db).await {
                         eprintln!("comment consolidation scan deferred: {error}");
                     }
-                    automation_scan = Instant::now() + Duration::from_secs(5);
+                    maintain_vectors(&mut vector_jobs, db, &adapter); automation_scan = Instant::now() + Duration::from_secs(5);
                 }
                 if let Err(error)=fill_slots(db,fence,concurrency,&mut tasks,&secrets,&adapter,&drain,&mut recovery,&opportunity_sync,lens_enabled).await{
                     failure.get_or_insert(error);drain.request();
@@ -211,6 +212,40 @@ async fn work_loop(
             }
         }
     }
+}
+
+/// One bounded definition-vector maintenance step at a time, off the work loop: a cold local
+/// runtime must not delay claims, and research items never fill vectors themselves. A step
+/// still running when the loop returns is aborted with its `JoinSet`. The runtime process is
+/// held outside the adapter's shared slot during each request, so an aborted request drops it
+/// and the process is killed (`kill_on_drop`); the next request starts a fresh one. A call
+/// charged before the abort simply has no outcome.
+fn maintain_vectors(jobs: &mut JoinSet<()>, db: &Database, adapter: &PiAdapter) {
+    while let Some(result) = jobs.try_join_next() {
+        if let Err(error) = result {
+            eprintln!("comment definition vector maintenance interrupted: {error}");
+        }
+    }
+    if !jobs.is_empty() {
+        return;
+    }
+    let (db, adapter) = (db.clone(), adapter.clone());
+    jobs.spawn(async move {
+        match crate::ai_foundation::comment_understanding::vector::maintain(&db, &adapter).await {
+            Ok(Some((domain, fill))) if fill.rejected > 0 => eprintln!(
+                "{}",
+                serde_json::json!({
+                    "event": "comment_definition_vector_rejected",
+                    "domainRef": domain,
+                    "rejected": fill.rejected,
+                    "computed": fill.computed,
+                    "modelRevision": adapter.wemm_revision(),
+                })
+            ),
+            Ok(_) => {}
+            Err(error) => eprintln!("comment definition vector maintenance deferred: {error}"),
+        }
+    });
 }
 
 /// Source reads may take longer than the dispatch poll. Keep the reconciliation

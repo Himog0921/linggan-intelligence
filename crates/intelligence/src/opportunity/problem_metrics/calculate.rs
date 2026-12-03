@@ -155,8 +155,10 @@ pub(super) fn calculate(
     })
 }
 
-pub(super) fn fingerprint(
-    problem: Uuid,
+/// Hash the domain-wide part of every Problem's input once per definition. Each Problem's
+/// fingerprint then combines this digest with only its own mentions, so the cost is linear in
+/// eligible comments rather than eligible comments times Problems.
+pub(super) fn domain_fingerprint(
     taxonomy_version: i64,
     definition: &MetricDefinition,
     periods: &[String],
@@ -173,11 +175,22 @@ pub(super) fn fingerprint(
         &definition.params_source,
         periods,
         eligible,
-        inputs.mentions.get(&problem),
     ))
     .map_err(|_| MetricCalculationError::Fingerprint)?;
-    Ok(Sha256::digest(fingerprint_input)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect())
+    Ok(hex(&Sha256::digest(fingerprint_input)))
+}
+
+pub(super) fn fingerprint(
+    domain_fingerprint: &str,
+    problem: Uuid,
+    inputs: &MetricInputs,
+) -> Result<String, MetricCalculationError> {
+    let fingerprint_input =
+        serde_json::to_vec(&(domain_fingerprint, inputs.mentions.get(&problem)))
+            .map_err(|_| MetricCalculationError::Fingerprint)?;
+    Ok(hex(&Sha256::digest(fingerprint_input)))
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }

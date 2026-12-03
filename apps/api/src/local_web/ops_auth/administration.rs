@@ -16,30 +16,12 @@ pub(super) struct AcceptResetRequest {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(super) struct ChangeRoleRequest {
-    request_id: Uuid,
-    expected_version: i64,
-    role: String,
-    reason: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(super) struct AssignGroupRequest {
-    request_id: Uuid,
-    /// `null` removes the member from their current group.
-    group_ref: Option<Uuid>,
-    reason: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct CreateGroupRequest {
     request_id: Uuid,
     display_name: String,
 }
 
-async fn require_admin(
+pub(super) async fn require_admin(
     state: &LocalWebState,
     headers: &HeaderMap,
 ) -> Result<AuthenticatedMember, Response> {
@@ -48,15 +30,6 @@ async fn require_admin(
         return Err(request_error(StatusCode::FORBIDDEN, "ops_auth_forbidden"));
     }
     Ok(member)
-}
-
-fn valid_reason(value: &str) -> bool {
-    let trimmed = value.trim();
-    !trimmed.is_empty() && trimmed.chars().count() <= 1000
-}
-
-fn valid_role(value: &str) -> bool {
-    matches!(value, "admin" | "lead" | "operator")
 }
 
 /// POST /api/local/auth/members/{member_ref}/password-reset
@@ -233,102 +206,6 @@ pub(super) async fn accept_password_reset(
     }
 }
 
-/// POST /api/local/auth/members/{member_ref}/role
-pub(super) async fn change_role(
-    State(state): State<LocalWebState>,
-    headers: HeaderMap,
-    Path(member_ref): Path<Uuid>,
-    Json(request): Json<ChangeRoleRequest>,
-) -> Response {
-    let actor = match require_admin(&state, &headers).await {
-        Ok(actor) => actor,
-        Err(response) => return response,
-    };
-    if !valid_role(&request.role) || !valid_reason(&request.reason) || request.expected_version < 1 {
-        return request_error(StatusCode::UNPROCESSABLE_ENTITY, "ops_member_role_invalid");
-    }
-    if actor.member_ref == member_ref {
-        // The acting administrator therefore always remains an administrator.
-        return request_error(StatusCode::CONFLICT, "ops_member_role_self");
-    }
-    let Some(database) = state.database.database() else { return unavailable() };
-    let reason = request.reason.trim();
-    let result = async {
-        let mut tx = database.pool().begin().await?;
-        super::offboarding::lock_actor_and_target(&mut tx, actor.member_ref, member_ref).await?;
-        if !lock_active_member(&mut tx, &actor).await? {
-            return Ok::<_, sqlx::Error>((StatusCode::FORBIDDEN, json!({"code":"ops_auth_forbidden"})));
-        }
-        // Checked under the target lock, so concurrent retries of one request see one answer.
-        let replay = sqlx::query_as::<_, (Uuid, String, i64)>(
-            "SELECT member_ref, next_role, resulting_version FROM linggan_ops_member_role_change
-              WHERE request_ref=$1",
-        )
-        .bind(request.request_id)
-        .fetch_optional(&mut *tx)
-        .await?;
-        if let Some((stored_member, role, version)) = replay {
-            tx.commit().await?;
-            return Ok(if stored_member == member_ref && role == request.role {
-                (StatusCode::OK, json!({"outcome":"accepted","code":"ops_member_role_changed",
-                    "memberRef":member_ref,"role":role,"resultingVersion":version,"replayed":true}))
-            } else {
-                (StatusCode::CONFLICT, json!({"code":"ops_request_id_reused"}))
-            });
-        }
-        let target = sqlx::query_as::<_, (String, String, i64)>(
-            "SELECT role, state, version FROM linggan_ops_member WHERE member_ref=$1",
-        )
-        .bind(member_ref)
-        .fetch_optional(&mut *tx)
-        .await?;
-        let Some((role, member_state, version)) = target else {
-            return Ok((StatusCode::NOT_FOUND, json!({"code":"ops_member_not_found"})));
-        };
-        if member_state == "disabled" {
-            return Ok((StatusCode::CONFLICT, json!({"code":"ops_member_disabled"})));
-        }
-        if version != request.expected_version {
-            return Ok((StatusCode::CONFLICT, json!({"code":"ops_member_version_changed","currentVersion":version})));
-        }
-        if role == request.role {
-            tx.commit().await?;
-            return Ok((StatusCode::OK, json!({"outcome":"unchanged","code":"ops_member_role_unchanged",
-                "memberRef":member_ref,"role":role,"resultingVersion":version,"replayed":false})));
-        }
-        let resulting: i64 = sqlx::query_scalar(
-            "UPDATE linggan_ops_member SET role=$2, version=version+1 WHERE member_ref=$1 RETURNING version",
-        )
-        .bind(member_ref)
-        .bind(&request.role)
-        .fetch_one(&mut *tx)
-        .await?;
-        sqlx::query(
-            "INSERT INTO linggan_ops_member_role_change
-               (change_ref,member_ref,previous_role,next_role,changed_by_member_ref,reason,request_ref,resulting_version)
-             VALUES($1,$2,$3,$4,$5,$6,$7,$8)",
-        )
-        .bind(Uuid::new_v4())
-        .bind(member_ref)
-        .bind(&role)
-        .bind(&request.role)
-        .bind(actor.member_ref)
-        .bind(reason)
-        .bind(request.request_id)
-        .bind(resulting)
-        .execute(&mut *tx)
-        .await?;
-        tx.commit().await?;
-        Ok((StatusCode::OK, json!({"outcome":"accepted","code":"ops_member_role_changed",
-            "memberRef":member_ref,"role":request.role,"resultingVersion":resulting,"replayed":false})))
-    }
-    .await;
-    match result {
-        Ok((status, body)) => management_json(status, body),
-        Err(_) => unavailable(),
-    }
-}
-
 /// GET /api/local/auth/groups
 pub(super) async fn list_groups(State(state): State<LocalWebState>, headers: HeaderMap) -> Response {
     if let Err(response) = require_admin(&state, &headers).await {
@@ -424,114 +301,6 @@ pub(super) async fn create_group(
         .await?;
         tx.commit().await?;
         Ok((StatusCode::CREATED, json!({"groupRef":group_ref,"displayName":name,"replayed":false})))
-    }
-    .await;
-    match result {
-        Ok((status, body)) => management_json(status, body),
-        Err(_) => unavailable(),
-    }
-}
-
-/// POST /api/local/auth/members/{member_ref}/group
-///
-/// Membership is an append-only event log whose latest row is the current group, so a move is a
-/// single `joined` event for the new group and a removal is a single `left` event.
-pub(super) async fn assign_group(
-    State(state): State<LocalWebState>,
-    headers: HeaderMap,
-    Path(member_ref): Path<Uuid>,
-    Json(request): Json<AssignGroupRequest>,
-) -> Response {
-    let actor = match require_admin(&state, &headers).await {
-        Ok(actor) => actor,
-        Err(response) => return response,
-    };
-    if !valid_reason(&request.reason) {
-        return request_error(StatusCode::UNPROCESSABLE_ENTITY, "ops_group_assignment_invalid");
-    }
-    let Some(database) = state.database.database() else { return unavailable() };
-    let reason = request.reason.trim();
-    let result = async {
-        let mut tx = database.pool().begin().await?;
-        // The target row is held exclusively even when it is the acting administrator, so a
-        // concurrent offboarding plan or a parallel retry cannot interleave with this move.
-        super::offboarding::lock_actor_and_target(&mut tx, actor.member_ref, member_ref).await?;
-        if !lock_active_member(&mut tx, &actor).await? {
-            return Ok::<_, sqlx::Error>((StatusCode::FORBIDDEN, json!({"code":"ops_auth_forbidden"})));
-        }
-        let replay = sqlx::query_as::<_, (Uuid, Uuid, String)>(
-            "SELECT member_ref, group_ref, action FROM linggan_ops_group_membership_event WHERE request_ref=$1",
-        )
-        .bind(request.request_id)
-        .fetch_optional(&mut *tx)
-        .await?;
-        if let Some((stored_member, group_ref, action)) = replay {
-            tx.commit().await?;
-            let current = (action == "joined").then_some(group_ref);
-            return Ok(if stored_member == member_ref && current == request.group_ref {
-                (StatusCode::OK, json!({"outcome":"accepted","memberRef":member_ref,"groupRef":current,"replayed":true}))
-            } else {
-                (StatusCode::CONFLICT, json!({"code":"ops_request_id_reused"}))
-            });
-        }
-        let member_state = sqlx::query_scalar::<_, String>(
-            "SELECT state FROM linggan_ops_member WHERE member_ref=$1",
-        )
-        .bind(member_ref)
-        .fetch_optional(&mut *tx)
-        .await?;
-        match member_state.as_deref() {
-            None => return Ok((StatusCode::NOT_FOUND, json!({"code":"ops_member_not_found"}))),
-            Some("disabled") => return Ok((StatusCode::CONFLICT, json!({"code":"ops_member_disabled"}))),
-            Some(_) => {}
-        }
-        if let Some(group_ref) = request.group_ref {
-            let active: Option<bool> = sqlx::query_scalar(
-                "SELECT state='active' FROM linggan_ops_group WHERE group_ref=$1 FOR SHARE",
-            )
-            .bind(group_ref)
-            .fetch_optional(&mut *tx)
-            .await?;
-            if active != Some(true) {
-                return Ok((StatusCode::CONFLICT, json!({"code":"ops_group_unavailable"})));
-            }
-        }
-        let latest = sqlx::query_as::<_, (Uuid, String)>(
-            "SELECT group_ref, action FROM linggan_ops_group_membership_event
-              WHERE member_ref=$1 ORDER BY occurred_at DESC, event_ref DESC LIMIT 1",
-        )
-        .bind(member_ref)
-        .fetch_optional(&mut *tx)
-        .await?;
-        let current = latest.and_then(|(group_ref, action)| (action == "joined").then_some(group_ref));
-        let event = match (current, request.group_ref) {
-            (current, next) if current == next => None,
-            (_, Some(next)) => Some((next, "joined")),
-            (Some(current), None) => Some((current, "left")),
-            (None, None) => None,
-        };
-        let Some((group_ref, action)) = event else {
-            tx.commit().await?;
-            return Ok((StatusCode::OK, json!({"outcome":"unchanged","memberRef":member_ref,
-                "groupRef":current,"replayed":false})));
-        };
-        sqlx::query(
-            "INSERT INTO linggan_ops_group_membership_event
-               (event_ref,group_ref,member_ref,action,acted_by_member_ref,reason,request_ref)
-             VALUES($1,$2,$3,$4,$5,$6,$7)",
-        )
-        .bind(Uuid::new_v4())
-        .bind(group_ref)
-        .bind(member_ref)
-        .bind(action)
-        .bind(actor.member_ref)
-        .bind(reason)
-        .bind(request.request_id)
-        .execute(&mut *tx)
-        .await?;
-        tx.commit().await?;
-        Ok((StatusCode::OK, json!({"outcome":"accepted","memberRef":member_ref,
-            "groupRef":request.group_ref,"replayed":false})))
     }
     .await;
     match result {

@@ -5,10 +5,14 @@ mod card;
 mod creator_density;
 #[path = "../../../apps/api/src/local_web/full_schema_fixture.rs"]
 mod full_schema_fixture;
+#[path = "opportunity_metrics_postgres/incremental.rs"]
+mod incremental;
 #[path = "support/opportunity_creator_dataset.rs"]
 mod opportunity_creator_dataset;
 #[path = "support/opportunity_dataset.rs"]
 pub mod opportunity_dataset;
+#[path = "support/opportunity_scale_dataset.rs"]
+mod opportunity_scale_dataset;
 
 use linggan_intelligence::opportunity::{
     CommenterDigest, RebuildMode, check_invariants, project_comment_platform_times,

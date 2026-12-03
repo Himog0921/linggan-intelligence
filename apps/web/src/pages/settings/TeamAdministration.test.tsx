@@ -5,6 +5,7 @@ import { TeamSettingsPage } from './TeamSettingsPage';
 
 const roster = { actorMemberRef: 'admin-1', members: [
   { memberRef: 'admin-1', email: 'admin@example.com', displayName: '管理员甲', role: 'admin', state: 'active', version: 4, currentAccountCount: 0 },
+  { memberRef: 'op-2', email: 'other@example.com', displayName: '运营丙', role: 'operator', state: 'active', version: 1, currentAccountCount: 0 },
   { memberRef: 'op-1', email: 'op@example.com', displayName: '运营乙', role: 'operator', state: 'active', version: 2, currentAccountCount: 3, groupRef: null, groupName: null },
 ] };
 const groups = { groups: [{ groupRef: 'group-1', displayName: '一组', memberCount: 2, leadNames: ['魏组长'] }] };
@@ -65,12 +66,11 @@ describe('团队管理：重设密码、角色与分组', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('同事的电脑打不开');
   });
 
-  it('角色与分组分别提交，携带成员版本与原因，保存后在页面说明结果', async () => {
+  it('角色与分组通过同一条命令提交，携带成员版本和原因', async () => {
     route({
       'GET /api/local/auth/members': () => response(roster),
       'GET /api/local/auth/groups': () => response(groups),
-      'POST /api/local/auth/members/op-1/role': () => response({ outcome: 'accepted', role: 'lead', resultingVersion: 3, memberRef: 'op-1', replayed: false }),
-      'POST /api/local/auth/members/op-1/group': () => response({ outcome: 'accepted', groupRef: 'group-1', memberRef: 'op-1', replayed: false }),
+      'POST /api/local/auth/members/op-1/access': () => response({ outcome: 'accepted', role: 'lead', groupRef: 'group-1', resultingVersion: 3, memberRef: 'op-1', replayed: false }),
     });
     mount();
     fireEvent.click(within((await screen.findByText('运营乙')).closest('tr')!).getByRole('button', { name: '角色与分组' }));
@@ -80,23 +80,22 @@ describe('团队管理：重设密码、角色与分组', () => {
     fireEvent.change(await within(dialog).findByRole('combobox', { name: '分组' }), { target: { value: 'group-1' } });
     fireEvent.click(within(dialog).getByRole('button', { name: '保存调整' }));
     expect(await within(dialog).findByText(/请填写调整原因/)).toBeVisible();
-    expect(bodies('POST /api/local/auth/members/op-1/role')).toHaveLength(0);
+    expect(bodies('POST /api/local/auth/members/op-1/access')).toHaveLength(0);
     fireEvent.input(within(dialog).getByLabelText('调整原因'), { target: { value: '接手一组' } });
     fireEvent.click(within(dialog).getByRole('button', { name: '保存调整' }));
     expect(await screen.findByText('运营乙：角色改为组长，分组改为一组。')).toBeVisible();
-    expect(bodies('POST /api/local/auth/members/op-1/role')[0]).toMatchObject({ expectedVersion: 2, role: 'lead', reason: '接手一组' });
-    expect(bodies('POST /api/local/auth/members/op-1/group')[0]).toMatchObject({ groupRef: 'group-1', reason: '接手一组' });
+    expect(bodies('POST /api/local/auth/members/op-1/access')[0]).toMatchObject({ expectedVersion: 2, role: 'lead', group: { groupRef: 'group-1' }, reason: '接手一组' });
   });
 
-  it('保存无答复时锁定内容，重试沿用同一请求身份', async () => {
+  it('收起并重新打开编辑框后，仍能按原请求重试未确认的保存', async () => {
     let attempts = 0;
     route({
       'GET /api/local/auth/members': () => response(roster),
       'GET /api/local/auth/groups': () => response(groups),
-      'POST /api/local/auth/members/op-1/role': () => {
+      'POST /api/local/auth/members/op-1/access': () => {
         attempts += 1;
         if (attempts === 1) throw new TypeError('network down');
-        return response({ outcome: 'accepted', role: 'admin', resultingVersion: 3, memberRef: 'op-1', replayed: true });
+        return response({ outcome: 'accepted', role: 'admin', groupRef: null, resultingVersion: 3, memberRef: 'op-1', replayed: true });
       },
     });
     mount();
@@ -108,41 +107,43 @@ describe('团队管理：重设密码、角色与分组', () => {
     expect(await within(dialog).findByText(/保存结果未确认/)).toBeVisible();
     expect(within(dialog).getByLabelText('调整原因')).toBeDisabled();
     expect(within(dialog).getByRole('radio', { name: /管理员/ })).toBeDisabled();
-    fireEvent.click(within(dialog).getByRole('button', { name: '重试保存' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: '关闭角色与分组' }));
+    fireEvent.click(within(screen.getByText('运营乙').closest('tr')!).getByRole('button', { name: '角色与分组' }));
+    const reopened = await screen.findByRole('dialog');
+    expect(within(reopened).getByLabelText('调整原因')).toHaveValue('临时代管');
+    expect(within(reopened).getByLabelText('调整原因')).toBeDisabled();
+    fireEvent.click(within(reopened).getByRole('button', { name: '重试保存' }));
     await screen.findByText('运营乙：角色改为管理员。');
-    const sent = bodies('POST /api/local/auth/members/op-1/role');
+    const sent = bodies('POST /api/local/auth/members/op-1/access');
     expect(sent).toHaveLength(2);
-    expect(sent[1].requestId).toBe(sent[0].requestId);
+    expect(sent[1]).toEqual(sent[0]);
   });
 
-  it('角色已保存而分组失败时如实说明，重试只补分组且换新请求身份', async () => {
-    let groupCalls = 0;
+  it('旧保存的迟到回执不会关闭其他成员的编辑框', async () => {
+    let complete!: (value: Response) => void;
+    const delayed = new Promise<Response>(resolve => { complete = resolve; });
     route({
       'GET /api/local/auth/members': () => response(roster),
       'GET /api/local/auth/groups': () => response(groups),
-      'POST /api/local/auth/members/op-1/role': () => response({ outcome: 'accepted', role: 'lead', resultingVersion: 3, memberRef: 'op-1', replayed: false }),
-      'POST /api/local/auth/members/op-1/group': () => {
-        groupCalls += 1;
-        return groupCalls === 1
-          ? response({ code: 'ops_group_unavailable' }, 409)
-          : response({ outcome: 'accepted', groupRef: 'group-1', memberRef: 'op-1', replayed: false });
-      },
+      'POST /api/local/auth/members/op-1/access': () => delayed,
     });
     mount();
     fireEvent.click(within((await screen.findByText('运营乙')).closest('tr')!).getByRole('button', { name: '角色与分组' }));
-    const dialog = await screen.findByRole('dialog');
-    fireEvent.click(await within(dialog).findByRole('radio', { name: /组长/ }));
-    fireEvent.change(within(dialog).getByRole('combobox', { name: '分组' }), { target: { value: 'group-1' } });
-    fireEvent.input(within(dialog).getByLabelText('调整原因'), { target: { value: '接手一组' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: '保存调整' }));
-    expect(await within(dialog).findByText(/已保存：角色改为组长。分组未保存：所选分组已不可用/)).toBeVisible();
-    expect(within(dialog).getByLabelText('调整原因')).toBeEnabled();
-    fireEvent.click(within(dialog).getByRole('button', { name: '保存调整' }));
-    await screen.findByText('运营乙：分组改为一组。');
-    expect(bodies('POST /api/local/auth/members/op-1/role')).toHaveLength(1);
-    const groupBodies = bodies('POST /api/local/auth/members/op-1/group');
-    expect(groupBodies).toHaveLength(2);
-    expect(groupBodies[1].requestId).not.toBe(groupBodies[0].requestId);
+    const first = await screen.findByRole('dialog');
+    fireEvent.click(await within(first).findByRole('radio', { name: /组长/ }));
+    fireEvent.input(within(first).getByLabelText('调整原因'), { target: { value: '接手一组' } });
+    fireEvent.click(within(first).getByRole('button', { name: '保存调整' }));
+    await within(first).findByText(/正在保存/);
+    fireEvent(first, new Event('cancel', { cancelable: true }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    fireEvent.click(within(screen.getByText('运营丙').closest('tr')!).getByRole('button', { name: '角色与分组' }));
+    const second = await screen.findByRole('dialog', { name: /运营丙/ });
+    fireEvent.input(await within(second).findByLabelText('调整原因'), { target: { value: '另一笔草稿' } });
+    complete(response({ outcome: 'accepted', role: 'lead', groupRef: null, resultingVersion: 3, memberRef: 'op-1' }));
+    expect(await screen.findByText('运营乙：角色改为组长。')).toBeVisible();
+    expect(screen.getByRole('dialog', { name: /运营丙/ })).toContainElement(within(second).getByLabelText('调整原因'));
+    expect(within(second).getByLabelText('调整原因')).toHaveValue('另一笔草稿');
   });
 
   it('管理员不能改自己的角色，但可调整自己的分组', async () => {

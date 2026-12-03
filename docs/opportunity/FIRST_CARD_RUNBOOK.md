@@ -39,6 +39,8 @@ cargo run -p linggan-worker --bin linggan-opportunity --locked -- check-invarian
 
 命令读取 `LINGGAN_LOCAL_DATABASE_URL`；前三条另要求机会卡开关启用及有效摘要密钥（`apps/worker/src/bin/opportunity.rs:97`、`:123`、`:138`、`:196`）。不得把地址和密钥写入命令记录。依次检查：提及报告的 `sourceMemberships`、`problemsSynced`、`reconciliations`；指标报告的 `problemsRebuilt`、`periodRowsWritten`、`invariants`；卡片报告的 `cardsBuilt`、`flagCounts`；不变量报告的 `totalViolations` 和 `incomplete`。这些字段定义分别见 `opportunity/mentions.rs:71`、`problem_metrics.rs:68`、`card.rs:69`、`invariants.rs:21`。任何命令非零、对账原因非空、不变量不完整或非零时停止并调查，不继续后续写入。
 
+`rebuild-cards --full` 按批提交（每批最多 25 个问题，见 DECISIONS D-067）：报告中的 `cardsBuilt` 是各批合计，`remaining` 不为 0 表示尚未完成（命令同时在标准错误输出提示）；中途失败时已提交的批次保留，其余问题留在 `linggan_opportunity_card_change` 中，由执行器继续处理或再次运行该命令。
+
 ## 4. 页面验收：⏸ 待授权 A4
 
 获得授权后，按现有部署流程确认目标内部环境启用开关，从机会首页进入指定领域，检查卡片、详情和证据链路。记录卡片数、等级、质量提示及当前周样本与目标的比值；缺失值如实记未知。截图放在授权的私有证明位置，并排除原始评论者身份和其他敏感信息。当前尚无真实卡片截图或业务验收结果。

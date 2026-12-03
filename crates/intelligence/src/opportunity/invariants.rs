@@ -180,42 +180,62 @@ const DEFINITIONS: &[Definition] = &[
 
 pub async fn check_invariants(database: &Database) -> Result<InvariantReport, sqlx::Error> {
     let mut connection = database.pool().acquire().await?;
-    check_on_connection(&mut connection, None).await
+    check_on_connection(&mut connection, None, None).await
 }
 
+/// `only` limits the per-Problem checks to the Problems a bounded batch is about to publish.
+/// Domain-structural checks (lineage cycles, platform time) always cover the whole domain.
 pub(super) async fn check_invariants_in(
     tx: &mut Transaction<'_, Postgres>,
     as_of: &str,
     domain: Uuid,
+    only: Option<&[Uuid]>,
 ) -> Result<InvariantReport, sqlx::Error> {
-    check_on_connection(tx, Some((as_of, domain))).await
+    check_on_connection(tx, Some((as_of, domain, only)), None).await
+}
+
+/// Checks a card batch can run before its first write: they read only relations the batch
+/// does not write afterwards (mentions are projected earlier in the same transaction).
+pub(super) const BEFORE_CARD_WRITES: &[&str] = &["I4", "I5", "I6", "I6b", "I8", "I11"];
+/// Checks over the metric rows and cards a batch writes.
+pub(super) const AFTER_CARD_WRITES: &[&str] = &["I1", "I2", "I3", "I7", "I9", "I10"];
+
+/// Run only the listed checks; a card batch splits the registry around its write phase.
+pub(super) async fn check_invariant_ids_in(
+    tx: &mut Transaction<'_, Postgres>,
+    as_of: &str,
+    domain: Uuid,
+    only: Option<&[Uuid]>,
+    ids: &[&str],
+) -> Result<InvariantReport, sqlx::Error> {
+    check_on_connection(tx, Some((as_of, domain, only)), Some(ids)).await
 }
 
 fn as_of_sql(id: &str) -> Option<&'static str> {
     match id {
         "I1" => Some(
-            "SELECT count(*) FROM linggan_opportunity_problem_metric_period metric JOIN linggan_opportunity_problem problem USING(problem_ref) WHERE metric.k > metric.n AND metric.computed_as_of <= $1::timestamptz AND problem.domain_ref=$2",
+            "SELECT count(*) FROM linggan_opportunity_problem_metric_period metric JOIN linggan_opportunity_problem problem USING(problem_ref) WHERE metric.k > metric.n AND metric.computed_as_of <= $1::timestamptz AND problem.domain_ref=$2 AND ($3::uuid[] IS NULL OR problem.problem_ref=ANY($3))",
         ),
         "I2" => Some(
-            "SELECT count(*) FROM linggan_opportunity_problem_metric_period metric JOIN linggan_opportunity_problem problem USING(problem_ref) WHERE metric.ci_low IS NOT NULL AND NOT (0 <= metric.ci_low AND metric.ci_low <= metric.ci_high AND metric.ci_high <= 1) AND metric.computed_as_of <= $1::timestamptz AND problem.domain_ref=$2",
+            "SELECT count(*) FROM linggan_opportunity_problem_metric_period metric JOIN linggan_opportunity_problem problem USING(problem_ref) WHERE metric.ci_low IS NOT NULL AND NOT (0 <= metric.ci_low AND metric.ci_low <= metric.ci_high AND metric.ci_high <= 1) AND metric.computed_as_of <= $1::timestamptz AND problem.domain_ref=$2 AND ($3::uuid[] IS NULL OR problem.problem_ref=ANY($3))",
         ),
         "I3" => Some(
-            "SELECT count(*) FROM linggan_opportunity_problem_metric_period metric JOIN linggan_opportunity_problem problem USING(problem_ref) WHERE ((metric.n = 0 AND (metric.ci_low IS NOT NULL OR metric.ci_high IS NOT NULL)) OR (metric.n > 0 AND (metric.ci_low IS NULL OR metric.ci_high IS NULL))) AND metric.computed_as_of <= $1::timestamptz AND problem.domain_ref=$2",
+            "SELECT count(*) FROM linggan_opportunity_problem_metric_period metric JOIN linggan_opportunity_problem problem USING(problem_ref) WHERE ((metric.n = 0 AND (metric.ci_low IS NOT NULL OR metric.ci_high IS NOT NULL)) OR (metric.n > 0 AND (metric.ci_low IS NULL OR metric.ci_high IS NULL))) AND metric.computed_as_of <= $1::timestamptz AND problem.domain_ref=$2 AND ($3::uuid[] IS NULL OR problem.problem_ref=ANY($3))",
         ),
         "I6" => Some(
-            "SELECT count(*) FROM linggan_opportunity_current_comment_mention mention JOIN linggan_opportunity_problem problem USING(problem_ref) JOIN linggan_comment_problem_membership source ON source.request_ref=mention.source_request_ref AND source.signal_ordinal=mention.source_signal_ordinal LEFT JOIN linggan_opportunity_comment_fact_at($1::timestamptz) fact ON fact.content_ref=mention.content_ref AND fact.comment_external_id=mention.comment_external_id WHERE source.created_at <= $1::timestamptz AND problem.domain_ref=$2 AND fact.content_ref IS NULL",
+            "SELECT count(*) FROM linggan_opportunity_current_comment_mention mention JOIN linggan_opportunity_problem problem USING(problem_ref) JOIN linggan_comment_problem_membership source ON source.request_ref=mention.source_request_ref AND source.signal_ordinal=mention.source_signal_ordinal LEFT JOIN linggan_opportunity_comment_fact_at($1::timestamptz) fact ON fact.content_ref=mention.content_ref AND fact.comment_external_id=mention.comment_external_id WHERE source.created_at <= $1::timestamptz AND problem.domain_ref=$2 AND ($3::uuid[] IS NULL OR problem.problem_ref=ANY($3)) AND fact.content_ref IS NULL",
         ),
         "I6b" => Some(
-            "SELECT count(*) FROM linggan_opportunity_current_comment_mention mention JOIN linggan_opportunity_problem problem USING(problem_ref) JOIN linggan_comment_problem_membership source ON source.request_ref=mention.source_request_ref AND source.signal_ordinal=mention.source_signal_ordinal WHERE source.created_at <= $1::timestamptz AND problem.domain_ref=$2 AND (mention.commenter_hash IS NULL) <> (mention.excluded_reason IS NOT DISTINCT FROM 'commenter_unknown')",
+            "SELECT count(*) FROM linggan_opportunity_current_comment_mention mention JOIN linggan_opportunity_problem problem USING(problem_ref) JOIN linggan_comment_problem_membership source ON source.request_ref=mention.source_request_ref AND source.signal_ordinal=mention.source_signal_ordinal WHERE source.created_at <= $1::timestamptz AND problem.domain_ref=$2 AND ($3::uuid[] IS NULL OR problem.problem_ref=ANY($3)) AND (mention.commenter_hash IS NULL) <> (mention.excluded_reason IS NOT DISTINCT FROM 'commenter_unknown')",
         ),
         "I7" => Some(
-            "SELECT count(*) FROM linggan_opportunity_creator_problem_density density JOIN linggan_opportunity_problem problem USING(problem_ref) JOIN linggan_opportunity_metric_definition definition ON definition.version=density.metric_def_version WHERE problem.domain_ref=$2 AND density.computed_as_of <= $1::timestamptz AND density.sufficient AND density.n < (definition.params->>'creator_min_n')::int",
+            "SELECT count(*) FROM linggan_opportunity_creator_problem_density density JOIN linggan_opportunity_problem problem USING(problem_ref) JOIN linggan_opportunity_metric_definition definition ON definition.version=density.metric_def_version WHERE problem.domain_ref=$2 AND ($3::uuid[] IS NULL OR problem.problem_ref=ANY($3)) AND density.computed_as_of <= $1::timestamptz AND density.sufficient AND density.n < (definition.params->>'creator_min_n')::int",
         ),
         "I8" => Some(
             "WITH RECURSIVE walk(start_id,cur_id,depth) AS (SELECT lineage.from_problem_ref,lineage.to_problem_ref,1 FROM linggan_opportunity_problem_lineage lineage JOIN linggan_opportunity_problem problem ON problem.problem_ref=lineage.from_problem_ref WHERE problem.domain_ref=$2 AND lineage.relation IN ('merge','rename') AND lineage.created_at <= $1::timestamptz UNION ALL SELECT walk.start_id,lineage.to_problem_ref,walk.depth+1 FROM walk JOIN linggan_opportunity_problem_lineage lineage ON lineage.from_problem_ref=walk.cur_id AND lineage.created_at <= $1::timestamptz AND lineage.relation IN ('merge','rename') WHERE walk.depth < 100) SELECT count(*) FROM walk WHERE start_id=cur_id",
         ),
         "I9" => Some(
-            "SELECT count(*) FROM linggan_opportunity_opportunity_card card JOIN linggan_opportunity_problem problem USING(problem_ref) WHERE problem.domain_ref=$2 AND card.as_of<=$1::timestamptz AND EXISTS (SELECT 1 FROM jsonb_array_elements(card.payload->'demand'->'sampleVoices') voice WHERE voice->>'text' IS NOT NULL AND EXISTS (SELECT 1 FROM linggan_material_comment_restriction restriction WHERE restriction.content_public_ref::text=voice->'commentRef'->>'contentRef' AND restriction.comment_external_id=voice->'commentRef'->>'commentExternalId'))",
+            "SELECT count(*) FROM linggan_opportunity_opportunity_card card JOIN linggan_opportunity_problem problem USING(problem_ref) WHERE problem.domain_ref=$2 AND ($3::uuid[] IS NULL OR problem.problem_ref=ANY($3)) AND card.as_of<=$1::timestamptz AND EXISTS (SELECT 1 FROM jsonb_array_elements(card.payload->'demand'->'sampleVoices') voice WHERE voice->>'text' IS NOT NULL AND EXISTS (SELECT 1 FROM linggan_material_comment_restriction restriction WHERE restriction.content_public_ref::text=voice->'commentRef'->>'contentRef' AND restriction.comment_external_id=voice->'commentRef'->>'commentExternalId'))",
         ),
         "I11" => Some(
             "SELECT count(*) FROM linggan_opportunity_platform_time_at($1::timestamptz) platform JOIN linggan_opportunity_comment_fact_at($1::timestamptz) fact ON fact.content_ref=platform.content_public_ref AND fact.comment_external_id=platform.comment_external_id WHERE platform.published_at > fact.first_observed_at AND EXISTS (SELECT 1 FROM linggan_material_domain_usage usage WHERE usage.content_public_ref=platform.content_public_ref AND usage.domain_ref=$2 AND (usage.basis_kind='legacy_domain_migration' OR usage.created_at <= $1::timestamptz))",
@@ -226,10 +246,14 @@ fn as_of_sql(id: &str) -> Option<&'static str> {
 
 async fn check_on_connection(
     connection: &mut PgConnection,
-    as_of: Option<(&str, Uuid)>,
+    as_of: Option<(&str, Uuid, Option<&[Uuid]>)>,
+    ids: Option<&[&str]>,
 ) -> Result<InvariantReport, sqlx::Error> {
     let mut checks = Vec::with_capacity(DEFINITIONS.len());
     for definition in DEFINITIONS {
+        if ids.is_some_and(|ids| !ids.contains(&definition.id)) {
+            continue;
+        }
         let mut missing_tables = Vec::new();
         for table in definition.requires {
             let present: bool = sqlx::query_scalar("SELECT to_regclass($1) IS NOT NULL")
@@ -244,13 +268,13 @@ async fn check_on_connection(
             missing_tables.push("as_of_check_not_implemented");
         }
         let violations = if missing_tables.is_empty()
-            && let (Some((as_of, domain)), Some(sql)) = (as_of, as_of_sql(definition.id))
+            && let (Some((as_of, domain, only)), Some(sql)) = (as_of, as_of_sql(definition.id))
         {
-            sqlx::query_scalar::<_, i64>(sql)
-                .bind(as_of)
-                .bind(domain)
-                .fetch_one(&mut *connection)
-                .await?
+            let mut query = sqlx::query_scalar::<_, i64>(sql).bind(as_of).bind(domain);
+            if sql.contains("$3") {
+                query = query.bind(only);
+            }
+            query.fetch_one(&mut *connection).await?
         } else if missing_tables.is_empty() {
             sqlx::query_scalar::<_, i64>(definition.sql)
                 .fetch_one(&mut *connection)
@@ -290,6 +314,15 @@ mod tests {
             ]
         );
         assert_eq!(ids.len(), ids.iter().collect::<HashSet<_>>().len());
+        let mut split: Vec<&str> = BEFORE_CARD_WRITES
+            .iter()
+            .chain(AFTER_CARD_WRITES)
+            .copied()
+            .collect();
+        split.sort_unstable();
+        let mut all = ids.clone();
+        all.sort_unstable();
+        assert_eq!(split, all, "a card batch runs every check exactly once");
         for definition in DEFINITIONS {
             assert!(!definition.name.is_empty());
             assert!(!definition.requires.is_empty());

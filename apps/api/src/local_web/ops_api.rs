@@ -116,6 +116,8 @@ pub(super) async fn member_scope<'e>(
          JOIN linggan_ops_group group_row ON group_row.group_ref=lead_group.group_ref AND group_row.state='active' \
          JOIN latest current_group ON current_group.group_ref=lead_group.group_ref AND current_group.action='joined' \
          JOIN linggan_ops_member member ON member.member_ref=current_group.member_ref AND member.state='active' \
+         JOIN linggan_ops_member actor ON actor.member_ref=lead_group.member_ref \
+              AND actor.state='active' AND actor.role='lead' \
          WHERE lead_group.member_ref=$1 AND lead_group.action='joined' ORDER BY member.member_ref",
     )
     .bind(member.member_ref)
