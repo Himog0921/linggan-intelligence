@@ -379,7 +379,7 @@ async fn vector_pairing_merges_the_runs_duplicate_and_the_backfill_counts_first(
     .unwrap();
     env.settle(batch).await;
     let request = env.unit_requests().last().unwrap().clone();
-    assert_eq!(request["contract"], "comment-problem-consolidation.v1");
+    assert_eq!(request["contract"], super::super::CONSOLIDATION_CONTRACT);
     let listed = request["pairs"]
         .as_array()
         .expect("vector mode lists its pairs");
@@ -399,14 +399,25 @@ async fn vector_pairing_merges_the_runs_duplicate_and_the_backfill_counts_first(
     assert_eq!(output["pairingMode"], "vector", "{output}");
     assert_eq!(output["candidatesInScope"], 4, "{output}");
     assert_eq!(output["unvectoredCandidates"], 1, "{output}");
-    // The "提醒"/"催促" pair is listed and merged; the narrower pair is not.
-    let after = env.problems().await;
-    assert_eq!(after.len(), 3, "{after:?}");
-    assert!(
-        after
-            .iter()
-            .any(|(_, state, _, _, authors, _)| state == "formal" && *authors == 2)
-    );
+    assert_eq!(output["redirects"], 0);
+    assert_eq!(env.problems().await.len(), 4);
+    let (invocation_ref, pair_key): (Uuid, String) = sqlx::query_as(
+        "SELECT invocation_ref, pair->>'pairKey'
+         FROM linggan_model_invocation n CROSS JOIN LATERAL jsonb_array_elements(n.result->'pairReceipts') pair
+         WHERE n.batch_ref=$1 AND pair->>'verdict'='same'",
+    ).bind(batch).fetch_one(db.pool()).await.unwrap();
+    crate::ai_foundation::comment_understanding::approve_consolidation(
+        db,
+        &crate::ai_foundation::comment_understanding::ApproveConsolidation {
+            command_ref: Uuid::new_v4(),
+            domain_ref: support::D,
+            invocation_ref,
+            pair_key,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(env.problems().await.len(), 3);
     assert_no_comment_vector(db).await;
 }
 
@@ -836,22 +847,37 @@ async fn consolidation_pilot_enqueues_only_the_selected_terminal_batch() {
         expected_task_revision: revision,
         research_batch_ref: Some(older),
         judgment_only: true,
+        evaluation_pairs: Vec::new(),
     };
     assert!(matches!(
         start_in_mode(&env.db, &request, mode).await,
         Err(crate::ai_foundation::store::FoundationError::AdmissionDenied(reasons))
             if reasons == ["comment_consolidation_pilot_scope"]
     ));
-    let request = StartConsolidation { research_batch_ref: Some(selected), ..request };
-    let old_request = StartConsolidation { judgment_only: false, ..request };
+    let request = StartConsolidation {
+        research_batch_ref: Some(selected),
+        ..request
+    };
+    let old_request = StartConsolidation {
+        judgment_only: false,
+        evaluation_pairs: Vec::new(),
+        ..request
+    };
     assert!(matches!(
         start_in_mode(&env.db, &old_request, mode).await,
         Err(crate::ai_foundation::store::FoundationError::AdmissionDenied(reasons))
             if reasons == ["comment_consolidation_pilot_scope"]
     ));
     let receipt = start_in_mode(&env.db, &request, mode).await.unwrap();
-    assert_eq!(start_in_mode(&env.db, &request, mode).await.unwrap(), receipt);
-    let duplicate = StartConsolidation { command_ref: Uuid::new_v4(), ..request };
+    assert_eq!(
+        start_in_mode(&env.db, &request, mode).await.unwrap(),
+        receipt
+    );
+    let duplicate = StartConsolidation {
+        command_ref: Uuid::new_v4(),
+        evaluation_pairs: Vec::new(),
+        ..request
+    };
     assert!(matches!(
         start_in_mode(&env.db, &duplicate, mode).await,
         Err(crate::ai_foundation::store::FoundationError::AdmissionDenied(reasons))
@@ -868,14 +894,23 @@ async fn consolidation_pilot_enqueues_only_the_selected_terminal_batch() {
     .fetch_all(env.db.pool())
     .await
     .unwrap();
-    assert_eq!(queued, vec![(None, "interactive".into(), selected.to_string(), true)]);
     assert_eq!(
-        count(&env.db, "SELECT count(*) FROM linggan_comment_problem_consolidation_dispatch").await,
+        queued,
+        vec![(None, "interactive".into(), selected.to_string(), true)]
+    );
+    assert_eq!(
+        count(
+            &env.db,
+            "SELECT count(*) FROM linggan_comment_problem_consolidation_dispatch"
+        )
+        .await,
         0
     );
 
     let adapter = stub_adapter(None);
-    let filled = vector::backfill(&env.db, Some(&adapter), Some(support::D)).await.unwrap();
+    let filled = vector::backfill(&env.db, Some(&adapter), Some(support::D))
+        .await
+        .unwrap();
     assert_eq!(filled[0].computed, 2);
     let owner = ExecutorSession::acquire(&env.db, "synthetic-consolidation-pilot", 4)
         .await
@@ -910,9 +945,20 @@ async fn consolidation_pilot_enqueues_only_the_selected_terminal_batch() {
     .fetch_one(env.db.pool())
     .await
     .unwrap();
-    assert_eq!(delayed, ("pending".into(), "task_comment_problem_consolidation_off".into(), 0));
     assert_eq!(
-        count(&env.db, "SELECT count(*) FROM linggan_comment_problem_consolidation_dispatch").await,
+        delayed,
+        (
+            "pending".into(),
+            "task_comment_problem_consolidation_off".into(),
+            0
+        )
+    );
+    assert_eq!(
+        count(
+            &env.db,
+            "SELECT count(*) FROM linggan_comment_problem_consolidation_dispatch"
+        )
+        .await,
         0
     );
 
@@ -956,11 +1002,65 @@ async fn consolidation_pilot_enqueues_only_the_selected_terminal_batch() {
     assert_eq!(pilot["pairReceipts"][0]["status"], "decided");
     assert!(pilot["pairReceipts"][0]["reason"].is_null());
     let requests = env.unit_requests();
-    let request = requests.last().expect("the synthetic pilot reached the fixture");
-    assert_eq!(request["pairs"].as_array().unwrap().len(), 1);
-    assert_eq!(request["instruction"], crate::ai_foundation::comment_understanding::JUDGMENT_INSTRUCTION);
+    let wire_request = requests
+        .last()
+        .expect("the synthetic pilot reached the fixture");
+    assert_eq!(wire_request["pairs"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        wire_request["instruction"],
+        crate::ai_foundation::comment_understanding::JUDGMENT_INSTRUCTION
+    );
     assert_eq!(
         count(&env.db, "SELECT count(*) FROM linggan_comment_problem_consolidation_batch").await,
         1
+    );
+
+    let refs: [Uuid; 2] =
+        serde_json::from_value(pilot["pairReceipts"][0]["problemRefs"].clone()).unwrap();
+    let review = crate::ai_foundation::comment_understanding::ApproveConsolidation {
+        command_ref: Uuid::new_v4(),
+        domain_ref: support::D,
+        invocation_ref: serde_json::from_value(pilot["invocationRef"].clone()).unwrap(),
+        pair_key: pilot["pairReceipts"][0]["pairKey"]
+            .as_str()
+            .unwrap()
+            .to_owned(),
+    };
+    assert!(
+        crate::ai_foundation::comment_understanding::approve_consolidation(&env.db, &review)
+            .await
+            .is_err()
+    );
+    let fixed = StartConsolidation {
+        command_ref: Uuid::new_v4(),
+        evaluation_pairs: vec![refs],
+        ..request
+    };
+    let receipt = start_in_mode(&env.db, &fixed, mode).await.unwrap();
+    let item = crate::ai_foundation::executor::queue::claim_next(&env.db, owner.fence())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(json!(item.batch_ref), receipt["batchRef"]);
+    crate::ai_foundation::executor::service::execute_comment_problem_consolidation(
+        &env.db,
+        &item,
+        &crate::model_secrets::SyntheticModelSecrets,
+        &adapter,
+        mode,
+    )
+    .await
+    .unwrap();
+    let output = item_output(&env.db, item.batch_ref).await;
+    assert_eq!(output["pairingMode"], "fixed");
+    assert_eq!(output["askedPairs"], 1);
+    assert_eq!(output["redirects"], 0);
+    assert_eq!(
+        count(
+            &env.db,
+            "SELECT count(*) FROM linggan_comment_problem_redirect"
+        )
+        .await,
+        0
     );
 }

@@ -86,6 +86,15 @@ export async function startSelection(domain: string, selected: SelectedComment[]
     taskConfigRef: plan.taskConfigRef, expectedTaskRevision: plan.taskRevision,
   }), row => ({ batchRef: str(row, 'batchRef'), unitCount: num(row, 'unitCount'), targetCount: num(row, 'targetCount') }));
 }
+function pairBasis(row: Record<string, unknown> | null) {
+  if (!row) return null;
+  function dimension(key: string) {
+    const value = obj(row!, key);
+    return { relation: str(value, 'relation'), leftField: optStr(value, 'leftField'), rightField: optStr(value, 'rightField') };
+  }
+  return { actor: dimension('actor'), goal: dimension('goal'), barrier: dimension('barrier') };
+}
+
 export async function readRuns(domain: string, signal?: AbortSignal) {
   return decode(await read('/runs', domain, {}, signal), row => ({
     runs: list(row, 'runs', item => {
@@ -103,13 +112,21 @@ export async function readRuns(domain: string, signal?: AbortSignal) {
     consolidationTaskRevision: num(row, 'consolidationTaskRevision'),
     consolidationPilotOnly: optBool(row, 'consolidationPilotOnly') ?? false,
     consolidationPilotBatchRef: optStr(row, 'consolidationPilotBatchRef'),
+    reviewDefinitions: Object.fromEntries(Object.entries(optObj(row, 'reviewDefinitions') ?? {}).map(([ref, value]) => {
+      if (!isRecord(value)) throw new Error('需求定义格式无效');
+      return [ref, { label: str(value, 'label'), actor: optStr(value, 'actor'), goal: str(value, 'goal'), barrier: str(value, 'barrier'), current: optBool(value, 'current') ?? true }];
+    })),
     consolidations: list(row, 'consolidations', item => ({ batchRef: str(item, 'batchRef'), createdAt: str(item, 'createdAt'),
       state: str(item, 'state'), failureCode: optStr(item, 'failureCode'), researchBatchRef: optStr(item, 'researchBatchRef'),
       kind: optStr(item, 'kind'), waitReason: optStr(item, 'waitReason'),
       judgmentOnly: optBool(item, 'judgmentOnly') ?? false,
+      invocationRef: optStr(item, 'invocationRef'), reviewContract: optBool(item, 'reviewContract') ?? false,
+      fixedEvaluation: optBool(item, 'fixedEvaluation') ?? false,
+      pairReviews: optObj(item, 'pairReviews') ?? {},
       pairReceipts: item.pairReceipts == null ? null : list(item, 'pairReceipts', pair => ({
         pairKey: str(pair, 'pairKey'), problemRefs: strList(pair, 'problemRefs'),
-        status: str(pair, 'status'), verdict: optStr(pair, 'verdict'), code: optStr(pair, 'code'),
+        status: str(pair, 'status'), verdict: optStr(pair, 'verdict'), code: optStr(pair, 'code'), modelVerdict: optStr(pair, 'modelVerdict'),
+        narrowerSide: optStr(pair, 'narrowerSide'), basis: pairBasis(optObj(pair, 'basis')),
       })),
       unmappedPairEntries: optObj(item, 'output') ? optNum(obj(item, 'output'), 'unmappedPairEntries') : null,
       redirects: optObj(item, 'output') ? optNum(obj(item, 'output'), 'redirects') : null })),
@@ -143,6 +160,8 @@ export async function cancelRun(domainRef: string, batchRef: string, commandRef:
 }
 export const startConsolidation = (domainRef: string, expectedTaskRevision: number, commandRef: string, researchBatchRef?: string) =>
   post('/consolidation', { domainRef, expectedTaskRevision, commandRef, researchBatchRef, judgmentOnly: researchBatchRef ? true : undefined });
+export const approveConsolidation = (domainRef: string, invocationRef: string, pairKey: string, commandRef: string) =>
+  post('/redirects/approve', { domainRef, invocationRef, pairKey, commandRef });
 export const revokeRedirect = (domainRef: string, redirectRef: string, commandRef: string) => post('/redirects/revoke', { domainRef, redirectRef, commandRef });
 
 function problemSummary(row: Record<string, unknown>) {

@@ -74,26 +74,27 @@ pub fn consolidation(request: &Value) -> Value {
     let catalog = request["catalog"]
         .as_array()
         .expect("consolidation catalog");
-    let mut pairs = Vec::new();
-    for (index, left) in catalog.iter().enumerate() {
-        for (right_index, right) in catalog.iter().enumerate().skip(index + 1) {
-            let labels = [
-                left["label"].as_str().unwrap(),
-                right["label"].as_str().unwrap(),
-            ];
-            let matches = |term| labels.iter().any(|label| label.contains(term));
-            let verdict = if matches("提醒") && matches("催促") {
-                "same"
-            } else if matches("提醒") {
-                "different"
-            } else {
-                "narrower"
-            };
-            pairs.push(json!({
-                "pairKey":format!("q{}-{}", index + 1, right_index + 1),
-                "verdict":verdict,"reason":"合成夹具按需求标签判定",
-            }));
-        }
-    }
-    json!({"contract":"comment-problem-consolidation.v1","pairs":pairs})
+    let entries = request["pairs"].as_array().expect("explicit pair list");
+    let pairs: Vec<_> = entries.iter().map(|entry| {
+        let definition = |side: &str| {
+            catalog.iter().find(|row| row["ref"] == entry[side])
+                .expect("listed demand")
+        };
+        let [left, right] = [definition("left"), definition("right")];
+        let labels = [left["label"].as_str().unwrap(), right["label"].as_str().unwrap()];
+        let actor_field = |row: &Value| if row["actor"].is_null() { "label" } else { "actor" };
+        let matches = |term| labels.iter().any(|label| label.contains(term));
+        let (verdict, barrier) = if matches("提醒") && matches("催促") {
+            ("same", "match")
+        } else if matches("提醒") {
+            ("different", "distinct")
+        } else {
+            ("narrower", "left_narrower")
+        };
+        let basis = |relation, field| json!({"relation":relation,"leftField":field,"rightField":field});
+        json!({"pairKey":entry["pairKey"],"verdict":verdict,
+            "basis":{"actor":{"relation":"match","leftField":actor_field(left),"rightField":actor_field(right)},
+                "goal":basis("match","goal"),"barrier":basis(barrier,"barrier")}})
+    }).collect();
+    json!({"contract":request["contract"],"pairs":pairs})
 }

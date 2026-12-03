@@ -178,6 +178,17 @@ pub async fn read_runs(db: &Database, domain: Uuid) -> Result<Value, FoundationE
         "SELECT jsonb_build_object('batchRef',batch.batch_ref,
            'researchBatchRef',COALESCE(to_jsonb(scope.research_batch_ref),item.input_ref->'pilotBatchRef'),
            'judgmentOnly',item.input_ref->'judgmentOnly','pairReceipts',invocation.result->'pairReceipts',
+           'invocationRef',invocation.invocation_ref,'reviewContract',invocation.result->>'methodVersion'=$2,
+           'fixedEvaluation',COALESCE(jsonb_array_length(item.input_ref->'evaluationPairs'),0)>0,
+           'pairReviews',COALESCE((
+              SELECT jsonb_object_agg(pair.value->>'pairKey',
+                CASE WHEN revocation.redirect_ref IS NULL THEN 'approved' ELSE 'revoked' END)
+              FROM jsonb_array_elements(COALESCE(invocation.result->'pairReceipts','[]')) pair(value)
+              JOIN linggan_comment_problem_redirect redirect
+                ON redirect.decision_invocation_ref=invocation.invocation_ref
+                AND pair.value->'problemRefs' @> jsonb_build_array(redirect.from_problem_ref,redirect.to_problem_ref)
+              LEFT JOIN linggan_comment_problem_redirect_revocation revocation USING(redirect_ref)
+           ),'{}'::jsonb),
            'createdAt',batch.created_at,'kind',batch.kind,'state',control.state,
            'failureCode',control.failure_code,'waitReason',control.wait_reason,'output',control.output)
          FROM linggan_comment_problem_consolidation_batch scope
@@ -186,7 +197,26 @@ pub async fn read_runs(db: &Database, domain: Uuid) -> Result<Value, FoundationE
          JOIN linggan_ai_batch_item_control control USING(item_ref)
          LEFT JOIN linggan_model_invocation invocation ON invocation.invocation_ref=control.invocation_ref
          WHERE scope.domain_ref=$1 ORDER BY batch.created_at DESC,batch.batch_ref DESC LIMIT 20"
-    ).bind(domain).fetch_all(db.pool()).await?;
+    ).bind(domain).bind(super::CONSOLIDATION_CONTRACT).fetch_all(db.pool()).await?;
+    let definition_refs: Vec<Uuid> = consolidations
+        .iter()
+        .filter(|run| run["reviewContract"] == true)
+        .filter_map(|run| run["pairReceipts"].as_array())
+        .flatten()
+        .filter_map(|pair| pair["problemRefs"].as_array())
+        .flatten()
+        .filter_map(|value| Uuid::parse_str(value.as_str()?).ok())
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let review_definitions: Value = sqlx::query_scalar(
+        "SELECT COALESCE(jsonb_object_agg(problem_ref,jsonb_build_object(
+           'label',label,'actor',actor,'goal',goal,'barrier',barrier,'current',EXISTS(
+             SELECT 1 FROM linggan_comment_problem_resolution r WHERE r.problem_ref=p.problem_ref AND r.current_ref=p.problem_ref
+           ))),'{}'::jsonb)
+         FROM linggan_comment_problem_definition p WHERE domain_ref=$1 AND problem_ref=ANY($2)
+         AND NOT EXISTS(SELECT 1 FROM linggan_comment_problem_withdrawn_source w WHERE w.problem_ref=p.problem_ref)",
+    ).bind(domain).bind(&definition_refs).fetch_one(db.pool()).await?;
     let mode = ConsolidationMode::configured();
     let pilot_batch = match mode {
         ConsolidationMode::Pilot(batch) => sqlx::query_scalar::<_, Uuid>(
@@ -203,6 +233,6 @@ pub async fn read_runs(db: &Database, domain: Uuid) -> Result<Value, FoundationE
     Ok(json!({
         "domainRef":domain, "runs":runs, "consolidationTaskRevision":consolidation,
         "consolidations":consolidations, "consolidationPilotOnly":mode != ConsolidationMode::Normal,
-        "consolidationPilotBatchRef":pilot_batch,
+        "consolidationPilotBatchRef":pilot_batch, "reviewDefinitions":review_definitions,
     }))
 }

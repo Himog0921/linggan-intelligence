@@ -13,6 +13,7 @@ use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
 const TASK: TaskKey = TaskKey::CommentProblemConsolidation;
+pub(crate) const MAX_EVALUATION_PAIRS: usize = 16;
 const PILOT_BATCH_ENV: &str = "LINGGAN_COMMENT_CONSOLIDATION_PILOT_BATCH";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,6 +57,8 @@ pub struct StartConsolidation {
     pub research_batch_ref: Option<Uuid>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub judgment_only: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub evaluation_pairs: Vec<[Uuid; 2]>,
 }
 
 pub async fn start_consolidation(
@@ -77,13 +80,21 @@ pub(super) async fn start_in_mode(
     }
     if !mode.allows(request.research_batch_ref)
         || request.judgment_only != request.research_batch_ref.is_some()
+        || (!request.evaluation_pairs.is_empty() && !request.judgment_only)
     {
         return Err(FoundationError::AdmissionDenied(vec![
             "comment_consolidation_pilot_scope".into(),
         ]));
     }
+    let evaluation_pairs = normalize_evaluation_pairs(&request.evaluation_pairs)?;
     if let Some(origin) = request.research_batch_ref {
-        lock_pilot_origin(&mut command.tx, request.domain_ref, origin).await?;
+        lock_pilot_origin(
+            &mut command.tx,
+            request.domain_ref,
+            origin,
+            &evaluation_pairs,
+        )
+        .await?;
     }
     let config =
         task_config::lock_setting(&mut command.tx, TASK, request.expected_task_revision).await?;
@@ -94,15 +105,29 @@ pub(super) async fn start_in_mode(
         request.domain_ref,
         request.research_batch_ref,
         BatchKind::Interactive,
+        evaluation_pairs,
     )
     .await?;
     command.finish(json!({"batchRef":batch})).await
+}
+
+fn normalize_evaluation_pairs(pairs: &[[Uuid; 2]]) -> Result<Vec<[Uuid; 2]>, FoundationError> {
+    let mut unique = std::collections::BTreeSet::new();
+    if pairs.len() > MAX_EVALUATION_PAIRS
+        || pairs
+            .iter()
+            .any(|&[a, b]| a == b || !unique.insert([a.min(b), a.max(b)]))
+    {
+        return Err(FoundationError::Invalid);
+    }
+    Ok(unique.into_iter().collect())
 }
 
 async fn lock_pilot_origin(
     tx: &mut Transaction<'_, Postgres>,
     domain: Uuid,
     origin: Uuid,
+    evaluation_pairs: &[[Uuid; 2]],
 ) -> Result<(), FoundationError> {
     let source: Option<Uuid> = sqlx::query_scalar(
         "SELECT batch.batch_ref FROM linggan_ai_batch batch
@@ -132,17 +157,38 @@ async fn lock_pilot_origin(
         "SELECT EXISTS(
             SELECT 1 FROM linggan_comment_problem_consolidation_batch scope
             JOIN linggan_ai_batch_item item USING(batch_ref)
-            WHERE scope.research_batch_ref=$1
-               OR item.input_ref @> jsonb_build_object('pilotBatchRef',$1::uuid,'judgmentOnly',true)
+            WHERE (NOT $2 AND scope.research_batch_ref=$1)
+               OR (item.input_ref @> jsonb_build_object('pilotBatchRef',$1::uuid,'judgmentOnly',true)
+                 AND (COALESCE(jsonb_array_length(item.input_ref->'evaluationPairs'),0)>0)=$2)
          )",
     )
     .bind(origin)
+    .bind(!evaluation_pairs.is_empty())
     .fetch_one(&mut **tx)
     .await?;
     if already_linked {
         return Err(FoundationError::AdmissionDenied(vec![
             "comment_consolidation_pilot_already_linked".into(),
         ]));
+    }
+    if !evaluation_pairs.is_empty() {
+        let problem_refs: Vec<_> = evaluation_pairs
+            .iter()
+            .flatten()
+            .copied()
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let found: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM linggan_comment_problem_current p
+             WHERE p.domain_ref=$1 AND p.problem_ref=ANY($2) AND NOT EXISTS (
+               SELECT 1 FROM linggan_comment_problem_withdrawn_source w WHERE w.problem_ref=p.problem_ref)",
+        ).bind(domain).bind(&problem_refs).fetch_one(&mut **tx).await?;
+        return if found == problem_refs.len() as i64 {
+            Ok(())
+        } else {
+            Err(FoundationError::NotFound)
+        };
     }
     match super::vector::check_in(tx).await {
         Ok(_) => Ok(()),
@@ -223,6 +269,7 @@ pub(super) async fn tick_in_mode(
         domain,
         Some(origin),
         BatchKind::Automatic,
+        Vec::new(),
     )
     .await
     {
@@ -243,6 +290,7 @@ async fn enqueue_in(
     domain: Uuid,
     origin: Option<Uuid>,
     kind: BatchKind,
+    evaluation_pairs: Vec<[Uuid; 2]>,
 ) -> Result<Uuid, FoundationError> {
     let pilot_batch_ref = if kind == BatchKind::Interactive {
         origin
@@ -255,6 +303,7 @@ async fn enqueue_in(
             domain_ref: domain,
             pilot_batch_ref,
             judgment_only: pilot_batch_ref.is_some(),
+            evaluation_pairs,
         },
     }];
     let hash = batch_store::input_hash(TASK, &inputs, false)?;

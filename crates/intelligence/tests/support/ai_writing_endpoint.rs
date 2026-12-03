@@ -51,7 +51,7 @@ impl Endpoint {
                             if let Some((seen,release))=waiting {seen.send(()).unwrap();release.await.unwrap();}
                             let comment_input=serde_json::from_str::<Value>(&prompt).ok();
                             let understanding=comment_input.as_ref().filter(|v|v["contract"]=="comment-understanding.v1");
-                            let consolidation=comment_input.as_ref().filter(|v|v["contract"]=="comment-problem-consolidation.v1");
+                            let consolidation=comment_input.as_ref().filter(|v|v["contract"]=="comment-problem-consolidation-review.v1");
                             let lens=comment_input.as_ref().and_then(|v|v["titles"].as_array());
                             let directions=comment_input.as_ref().filter(|v|matches!(v["task"].as_str(),Some("direction_list_draft"|"direction_proposal")));
                             let mut output=if let Some(p)=directions {

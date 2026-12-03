@@ -54,6 +54,41 @@ describe('B-04 研究记录对话框', () => {
    domainRef: DOMAIN, expectedTaskRevision: 6, researchBatchRef: source, judgmentOnly: true,
   });
  });
+ it('shows referenced evidence and requires a separate confirmation to merge', async () => {
+  let approved = false;
+  const evidence = (field: string) => ({ relation: 'match', leftField: field, rightField: field });
+  installFetch(url => {
+   if (url.pathname.endsWith('/v2/runs')) return json({
+    runs: [], consolidationTaskRevision: 1, reviewDefinitions: {
+     first: { label: '合成需求甲', actor: '家长', goal: '按时启动', barrier: '合成障碍甲' },
+     second: { label: '合成需求乙', actor: '家长', goal: '按时启动', barrier: '合成障碍乙' },
+    }, consolidations: [{
+     batchRef: 'batch-review', invocationRef: 'inv-review', reviewContract: true,
+     createdAt: TIME, state: 'succeeded', pairReviews: approved ? {'q1-2': 'approved'} : {},
+     pairReceipts: [{
+      pairKey: 'q1-2', problemRefs: ['first', 'second'], status: 'decided', verdict: 'same',
+      basis: { actor: evidence('actor'), goal: evidence('goal'), barrier: evidence('barrier') },
+     }],
+    }],
+   });
+   if (url.pathname.endsWith('/v2/redirects/approve')) {
+    approved = true;
+    return json({redirectRef: 'confirmed'});
+   }
+   return undefined;
+  });
+  renderPage('domain=' + DOMAIN + '&view=runs');
+  const dialog = within(await screen.findByRole('dialog', { name: '研究记录' }));
+  await userEvent.click(await dialog.findByText(/逐对回执 · 1 对/));
+  await userEvent.click(dialog.getByText('查看判定依据', {exact:true}));
+  expect(dialog.getAllByText(/合成障碍甲/).length).toBeGreaterThan(0);
+  await userEvent.click(dialog.getByRole('button', {name:'复核合并'}));
+  expect(writes()).toHaveLength(0);
+  expect(dialog.getAllByText('目标「按时启动」').length).toBeGreaterThanOrEqual(2);
+  await userEvent.click(dialog.getByRole('button', {name:'确认合并'}));
+  expect(writes()).toHaveLength(1);
+  expect(writes()[0]?.body).toMatchObject({domainRef:DOMAIN,invocationRef:'inv-review',pairKey:'q1-2'});
+ });
  it('opens from the old view=runs link, shows "—" when the new run fields are missing, and expands unit detail', async () => {
   installFetch(url => {
    if (url.pathname.endsWith('/v2/runs')) return json({ domainRef: DOMAIN, runs: [run('batch-old')], consolidationTaskRevision: 1, consolidations: [] });

@@ -1809,45 +1809,67 @@ async fn consolidates_duplicate_candidates_once_and_restores_opportunity_on_revo
         3,
         "two research units and one consolidation"
     );
-    assert_eq!(requests[2]["contract"], "comment-problem-consolidation.v1");
+    assert_eq!(requests[2]["contract"], super::CONSOLIDATION_CONTRACT);
     assert!(requests[2].get("targets").is_none());
     assert!(!requests[2].to_string().contains("reader-"));
-    let (winner, loser, redirect, mapped_pairs): (Uuid, Uuid, Uuid, i32) = sqlx::query_as(
-        "SELECT redirect.to_problem_ref,redirect.from_problem_ref,redirect.redirect_ref,
+    assert_eq!(
+        env.problems().await.len(),
+        3,
+        "a model judgment does not merge"
+    );
+    let (invocation, receipts, mapped_pairs): (Uuid, Value, i32) = sqlx::query_as(
+        "SELECT invocation_ref, invocation.result->'pairReceipts',
           (SELECT count(*)::int FROM jsonb_object_keys(dispatch.pairs))
-         FROM linggan_comment_problem_active_redirect redirect
-         JOIN linggan_comment_problem_consolidation_dispatch dispatch
-           ON dispatch.invocation_ref=redirect.decision_invocation_ref",
+         FROM linggan_comment_problem_consolidation_dispatch dispatch
+         JOIN linggan_model_invocation invocation USING(invocation_ref) WHERE invocation.batch_ref=$1",
     )
+    .bind(consolidation_batch)
     .fetch_one(env.db.pool())
     .await
     .unwrap();
     assert_eq!(mapped_pairs, 3);
-    let decisions: Value = sqlx::query_scalar(
-        "SELECT invocation.result->'pairDecisions'
-         FROM linggan_comment_problem_active_redirect redirect
-         JOIN linggan_model_invocation invocation ON invocation.invocation_ref=redirect.decision_invocation_ref
-         WHERE redirect.redirect_ref=$1",
-    )
-    .bind(redirect)
-    .fetch_one(env.db.pool())
-    .await
-    .unwrap();
-    let decisions = decisions.as_array().unwrap();
-    assert_eq!(decisions.len(), 3);
-    for (verdict, application) in [
-        ("same", "redirect_applied"),
-        ("narrower", "kept_separate"),
-        ("different", "kept_separate"),
-    ] {
-        let decision = decisions
+    let receipts = receipts.as_array().unwrap();
+    for verdict in ["same", "narrower", "different"] {
+        let pair = receipts
             .iter()
             .find(|pair| pair["verdict"] == verdict)
             .unwrap();
-        assert_eq!(decision["application"], application);
-        assert!(decision["pairKey"].as_str().unwrap().starts_with('q'));
-        assert!(decision.get("reason").is_none());
+        assert!(pair["basis"].is_object());
+        assert!(pair.get("reason").is_none());
     }
+    let pair = |verdict: &str| {
+        receipts
+            .iter()
+            .find(|pair| pair["verdict"] == verdict)
+            .unwrap()["pairKey"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let mut approval = super::ApproveConsolidation {
+        command_ref: Uuid::new_v4(),
+        domain_ref: support::D,
+        invocation_ref: invocation,
+        pair_key: pair("narrower"),
+    };
+    assert!(
+        super::approve_consolidation(&env.db, &approval)
+            .await
+            .is_err()
+    );
+    approval.pair_key = pair("same");
+    let approved = super::approve_consolidation(&env.db, &approval)
+        .await
+        .unwrap();
+    assert_eq!(
+        approved,
+        super::approve_consolidation(&env.db, &approval)
+            .await
+            .unwrap()
+    );
+    let winner: Uuid = serde_json::from_value(approved["toProblemRef"].clone()).unwrap();
+    let loser: Uuid = serde_json::from_value(approved["fromProblemRef"].clone()).unwrap();
+    let redirect: Uuid = serde_json::from_value(approved["redirectRef"].clone()).unwrap();
     let after = env.problems().await;
     assert_eq!(after.len(), 2, "narrower is not merged");
     assert!(
@@ -1948,6 +1970,13 @@ async fn consolidates_duplicate_candidates_once_and_restores_opportunity_on_revo
     let receipt = revoke_redirect(&env.db, &revoke).await.unwrap();
     assert_eq!(receipt["changed"], true);
     assert_eq!(revoke_redirect(&env.db, &revoke).await.unwrap(), receipt);
+    let runs = super::read_runs(&env.db, support::D).await.unwrap();
+    assert_eq!(
+        runs["consolidations"][0]["pairReviews"][&approval.pair_key],
+        "revoked"
+    );
+    assert!(runs["reviewDefinitions"][winner.to_string()].is_null());
+    assert_eq!(runs["reviewDefinitions"][loser.to_string()]["current"], true);
     assert!(
         super::read_problem(&env.db, support::D, loser)
             .await
