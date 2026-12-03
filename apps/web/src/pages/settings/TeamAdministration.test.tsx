@@ -48,9 +48,9 @@ describe('团队管理：重设密码、角色与分组', () => {
     const row = (await screen.findByText('运营乙')).closest('tr')!;
     expect(within(screen.getByText('管理员甲').closest('tr')!).queryByRole('button', { name: '重设密码' })).toBeNull();
     fireEvent.click(within(row).getByRole('button', { name: '重设密码' }));
-    expect(await screen.findByText('重设密码链接已生成')).toBeVisible();
-    expect(screen.getByLabelText('一次性重设链接')).toHaveValue('https://intelligence.example.com/password-reset#token=reset-token');
-    expect(screen.getByText(/有效期为 60 分钟/)).toBeVisible();
+    const dialog = await screen.findByRole('dialog', { name: '重设密码链接已生成' });
+    expect(within(dialog).getByLabelText('一次性重设链接')).toHaveValue('https://intelligence.example.com/password-reset#token=reset-token');
+    expect(within(dialog).getByText(/有效期为 60 分钟/)).toBeVisible();
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
