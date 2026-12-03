@@ -296,7 +296,7 @@ export function TeamSettingsPage() {
       </div>
       {roster.isPending ? <Status>正在读取成员名册…</Status> : null}
       {roster.isError ? <Status error retry={() => void roster.refetch()}>成员名册无法读取。{errorText(roster.error, 'invite')}</Status> : null}
-      {roster.data ? <div className={c('ops-table-wrap')} role="region" aria-label="成员名册表格，可横向滚动" tabIndex={0}>
+      {roster.data ? <div className={c('ops-table-wrap') + ' ' + styles.rosterViewport} role="region" aria-label="成员名册表格，可横向滚动" tabIndex={0}>
         <table className={c('ops-table') + ' ' + styles.members}>
           <colgroup>
             <col className={styles.colMember} /><col className={c('ops-col-platform')} /><col className={c('ops-col-person')} />
@@ -306,7 +306,8 @@ export function TeamSettingsPage() {
           <tbody>{visibleMembers.length ? visibleMembers.map(member => <tr key={member.memberRef}>
             <th scope="row">
               <div className={styles.memberIdentity}>
-                <b>{member.displayName}{member.memberRef === actor ? <span className={styles.selfTag}>当前登录</span> : null}</b><small>{member.email}</small>
+                <b className={c('ops-ellipsis')} title={member.displayName}>{member.displayName}{member.memberRef === actor ? <span className={styles.selfTag}>当前登录</span> : null}</b>
+                <small className={c('ops-ellipsis')} title={member.email}>{member.email}</small>
               </div>
             </th>
             <td>{roleLabel[member.role]}</td>

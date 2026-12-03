@@ -30,7 +30,8 @@ describe('团队成员设置页', () => {
   it('用完整服务器名册展示生命周期和账号责任，而非把未读到的值补零', async () => {
     queued.mockResolvedValueOnce(response(roster));
     mount();
-    await screen.findByText('admin@example.com');
+    expect(await screen.findByText('admin@example.com')).toHaveAttribute('title', 'admin@example.com');
+    expect(screen.getByText('Admin')).toHaveAttribute('title', 'Admin');
     expect(within(screen.getByRole('table')).getByText('可登录')).toBeVisible();
     expect(screen.getByText('待签收')).toBeVisible();
     expect(screen.getByRole('columnheader', { name: '负责账号' })).toBeVisible();

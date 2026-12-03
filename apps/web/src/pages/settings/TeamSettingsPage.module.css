@@ -9,13 +9,17 @@
 .modalHeader p { margin: var(--lgi-space-2) 0 0; color: var(--lgi-muted); }
 
 /* Ledger layout scrolls locally; cells keep one line (LIDS regions: 窄屏不缩字、不拆行). */
+.rosterViewport { container-type: inline-size; }
 .members { min-width: calc(var(--lgi-space-24) * 10); }
-.colMember { width: calc(var(--lgi-space-24) * 2 + var(--lgi-space-12)); }
+/* Leave one spacing unit (96px) of the scroll viewport for other columns. */
+.colMember {
+  width: min(calc(var(--lgi-space-24) * 2 + var(--lgi-space-12)), max(0px, calc(100cqi - var(--lgi-space-24))));
+}
 .members :is(th, td) { white-space: nowrap; }
 .members tbody th { font-weight: normal; text-align: left; padding: var(--lgi-space-2) var(--lgi-space-3); border-bottom: 1px solid var(--lgi-hairline); }
 /* Keep the member identity visible while the rest of the row scrolls (ledger rule: name may stay pinned). */
 .members thead th:first-child, .members tbody th { position: sticky; left: 0; }
-.members tbody th { z-index: 1; background: var(--lgi-canvas); }
+.members tbody th { top: auto; z-index: 1; background: var(--lgi-canvas); }
 .members thead th:first-child { z-index: calc(var(--lgi-z-stage) + 1); }
 .members tbody tr:hover th { background: var(--lgi-canvas-low); }
 .cellNote { display: block; color: var(--lgi-muted); font-size: var(--lgi-type-label-size); }
@@ -28,7 +32,7 @@
   font-size: var(--lgi-type-label-size);
   font-weight: normal;
 }
-.memberIdentity { display: grid; gap: 0; }
+.memberIdentity { display: grid; grid-template-columns: minmax(0, 1fr); }
 .memberIdentity small { color: var(--lgi-muted); font-size: var(--lgi-type-label-size); }
 .actions .consequence { color: var(--lgi-danger); }
 .memberStatus { display: inline-flex; align-items: center; gap: var(--lgi-space-2); white-space: nowrap; }

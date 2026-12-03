@@ -1,5 +1,5 @@
 {
-  "fingerprint": "86f5e4cc154329ab746795a35dc448fd69c5010ed216a429fc3f225946467341",
+  "fingerprint": "150e81b4e5f956a98dc46e3c19a23a9ffa941d6672aaa3056840f858db99070f",
   "inputs": [
     {
       "path": "AGENTS.md",
@@ -459,11 +459,11 @@
     },
     {
       "path": "apps/web/src/pages/settings/TeamSettingsPage.module.css",
-      "sha256": "77fb627344a7dba94b890190de18df3f043ac47042eb4071cd8ed4285c77365d"
+      "sha256": "0052c7e456124ca7646a28bc5ba9c509640f71a44c5c92096156807b6e003ce3"
     },
     {
       "path": "apps/web/src/pages/settings/TeamSettingsPage.tsx",
-      "sha256": "16c741573ef9173b992b40291bbf7db0ac1713f3d705a28566ec4ca60ab00bc9"
+      "sha256": "5677cd42a9ed8a0e58835e88248aee016fb4d75cd72dd6ecfdec11ce7ac87572"
     },
     {
       "path": "apps/web/src/pages/settings/teamSettingsApi.ts",
