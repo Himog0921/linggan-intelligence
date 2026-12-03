@@ -2,11 +2,6 @@ import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-quer
 import { lazy, Suspense } from 'react';
 import { createBrowserRouter, Link } from 'react-router';
 import { RouterProvider } from 'react-router/dom';
-import { ModelSettingsPage } from '../pages/settings/ModelSettingsPage';
-import { AccountSecurityPage } from '../pages/settings/AccountSecurityPage';
-import { TeamSettingsPage } from '../pages/settings/TeamSettingsPage';
-import { AcceptInvitationPage } from '../pages/login/AcceptInvitationPage';
-import { PasswordResetPage } from '../pages/login/PasswordResetPage';
 import { requestJson } from '../shared/api';
 import { decode, obj, str } from '../shared/decode';
 import { NotFoundPage } from './NotFoundPage';
@@ -53,11 +48,11 @@ function CreationEntry() {
 
 const router = createBrowserRouter([
   { path: '/login', element: <Suspense fallback={<p role="status">正在打开工作台入口…</p>}><LoginPage /></Suspense> },
-  { path: INVITATION_ACCEPT_PATH, element: <AcceptInvitationPage /> },
-  { path: PASSWORD_RESET_PATH, element: <PasswordResetPage /> },
-  { path: MODEL_SETTINGS_PATH, element: <ModelSettingsPage /> },
-  { path: ACCOUNT_SETTINGS_PATH, element: <AccountSecurityPage /> },
-  { path: TEAM_SETTINGS_PATH, element: <TeamSettingsPage /> },
+  { path: INVITATION_ACCEPT_PATH, HydrateFallback: () => <p role="status">正在打开团队邀请…</p>, lazy: async () => ({ Component: (await import('../pages/login/AcceptInvitationPage')).AcceptInvitationPage }) },
+  { path: PASSWORD_RESET_PATH, HydrateFallback: () => <p role="status">正在打开密码重设…</p>, lazy: async () => ({ Component: (await import('../pages/login/PasswordResetPage')).PasswordResetPage }) },
+  { path: MODEL_SETTINGS_PATH, HydrateFallback: () => <p role="status">正在打开模型设置…</p>, lazy: async () => ({ Component: (await import('../pages/settings/ModelSettingsPage')).ModelSettingsPage }) },
+  { path: ACCOUNT_SETTINGS_PATH, HydrateFallback: () => <p role="status">正在打开账户安全…</p>, lazy: async () => ({ Component: (await import('../pages/settings/AccountSecurityPage')).AccountSecurityPage }) },
+  { path: TEAM_SETTINGS_PATH, HydrateFallback: () => <p role="status">正在打开团队与权限…</p>, lazy: async () => ({ Component: (await import('../pages/settings/TeamSettingsPage')).TeamSettingsPage }) },
   { path: WORKBENCH_PATH, element: <Suspense fallback={<p role="status">正在打开工作台…</p>}><CreationEntry /></Suspense> },
   { path: CREATORS_PATH, element: <Suspense fallback={<p role="status">正在打开创作者…</p>}><CreatorsPage /></Suspense> },
   { path: EVIDENCE_PATH, element: <Suspense fallback={<p role="status">正在打开证据库…</p>}><EvidencePage /></Suspense> },

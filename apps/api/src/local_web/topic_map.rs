@@ -19,6 +19,7 @@ use linggan_intelligence::topic_map_research::ResearchError;
 use serde::Deserialize;
 use serde_json::json;
 use std::sync::Arc;
+use tower_http::{CompressionLevel, compression::CompressionLayer};
 use uuid::Uuid;
 
 pub(super) fn routes(
@@ -95,9 +96,13 @@ pub(super) fn routes(
         )
         .route("/api/local/topic-map", get(snapshot))
         .route("/api/local/topic-map/context", get(page_context))
-        .route("/api/local/topic-map/overview", get(overview))
-        .route("/api/local/topic-map/summary", get(summary))
-        .route("/api/local/topic-map/summary/current", get(current_summary))
+        .merge(
+            Router::new()
+                .route("/api/local/topic-map/overview", get(overview))
+                .route("/api/local/topic-map/summary", get(summary))
+                .route("/api/local/topic-map/summary/current", get(current_summary))
+                .layer(CompressionLayer::new().quality(CompressionLevel::Fastest)),
+        )
         .route("/api/local/topic-map/evidence", get(evidence))
         .route("/api/local/topic-map/alternative", get(saved_alternative))
         .route("/api/local/topic-map/commands", post(command))
@@ -383,6 +388,7 @@ mod tests {
         body::{Body, to_bytes},
         http::{Request, header},
     };
+    use flate2::read::GzDecoder;
     use serde_json::Value;
     use tower::ServiceExt;
     #[tokio::test]
@@ -458,11 +464,12 @@ mod tests {
         let application = super::super::app_with_database(db.clone());
         let domain = "00000000-0000-4000-8000-000000000001";
         for path in ["summary", "overview"] {
+            let uri = format!("/api/local/topic-map/{path}?domainRef={domain}");
             let response = application
                 .clone()
                 .oneshot(
                     Request::builder()
-                        .uri(format!("/api/local/topic-map/{path}?domainRef={domain}"))
+                        .uri(&uri)
                         .header(header::HOST, "localhost:3000")
                         .body(Body::empty())
                         .unwrap(),
@@ -470,10 +477,35 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(response.status(), StatusCode::OK);
+            assert!(response.headers().get(header::CONTENT_ENCODING).is_none());
+            let cache_control = response.headers().get(header::CACHE_CONTROL).cloned();
             let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
             let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
             assert_eq!(value["scope"]["totalWorkCount"], 0);
             assert!(value["works"].as_array().unwrap().is_empty());
+
+            let compressed = application
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .uri(&uri)
+                        .header(header::HOST, "localhost:3000")
+                        .header(header::ACCEPT_ENCODING, "gzip")
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(compressed.status(), StatusCode::OK);
+            assert_eq!(compressed.headers()[header::CONTENT_ENCODING], "gzip");
+            assert_eq!(
+                compressed.headers().get(header::CACHE_CONTROL),
+                cache_control.as_ref()
+            );
+            let compressed_bytes = to_bytes(compressed.into_body(), usize::MAX).await.unwrap();
+            let decoded: Value =
+                serde_json::from_reader(GzDecoder::new(compressed_bytes.as_ref())).unwrap();
+            assert_eq!(decoded, value);
         }
         let response=application.clone().oneshot(Request::builder().uri(format!("/api/local/topic-map/evidence?domainRef={domain}&workRef=00000000-0000-4000-8000-000000000002")).header(header::HOST,"localhost:3000").body(Body::empty()).unwrap()).await.unwrap();
         assert_eq!(response.status(), StatusCode::NOT_FOUND);

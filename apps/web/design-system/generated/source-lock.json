@@ -1,5 +1,5 @@
 {
-  "fingerprint": "c4893b8c4d5c8676a54bf6f82a2dd0908000456a071a6e7b265306f0416c2025",
+  "fingerprint": "27bf0dbc4697883d0d3a0276a9f2c52362e08f91fa64dbacf85a182aabf898e7",
   "inputs": [
     {
       "path": "AGENTS.md",
@@ -167,7 +167,7 @@
     },
     {
       "path": "apps/web/design-system/typography/fonts.css",
-      "sha256": "c37431155da6254d4348936301d7698499a24a665cf2bca5a0ce6bffaf00d629"
+      "sha256": "c6f8278bb24ee909702b5ba5cca67e32e4ba12165d8e7ce1838a8c239a101589"
     },
     {
       "path": "apps/web/design-system/typography/system.css",
@@ -650,8 +650,12 @@
       "sha256": "81c73150bb0507886bc5ccf9f8b5fadac94ea087a5055155d9f99ba48bdbaf66"
     },
     {
+      "path": "apps/web/src/styles/typography-controls.css",
+      "sha256": "f50e060ec3ab927aaaa4eb39c384a5d622034504f7ef8d057a6cfe68aae4684f"
+    },
+    {
       "path": "apps/web/src/styles/typography.css",
-      "sha256": "fa6bb30912bcb1ff60707ac8fa275ff1bdad7248e01faceea3aa39f6590bee30"
+      "sha256": "63fdb2bda12fe1d5511f0df06bea1ec4bdcebc77c714da1881da8ee160800314"
     },
     {
       "path": "codx.md",
@@ -723,7 +727,7 @@
     },
     {
       "path": "scripts/lids.mjs",
-      "sha256": "6e28b5273363a5d3f9c2ec5514a2cf61f61882694d5205540b61e2a447c5dd2f"
+      "sha256": "279a09793175b6de19cd5f926fd31fe8daffbb0a8e3c9446dbe6394d9903ad9e"
     },
     {
       "path": "scripts/lids.test.mjs",

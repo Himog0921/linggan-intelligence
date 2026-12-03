@@ -9,6 +9,7 @@ use uuid::Uuid;
 
 /// The overview lists at most this many of the newest current research signals.
 const RECENT_SIGNAL_LIMIT: usize = 5;
+const KNOWLEDGE_PREVIEW_LIMIT: usize = 3;
 
 pub async fn read(db: &Database, domain: Uuid) -> Result<Value, FoundationError> {
     if domain.is_nil() {
@@ -74,11 +75,13 @@ pub async fn read(db: &Database, domain: Uuid) -> Result<Value, FoundationError>
     let mut recent: Vec<(String, Uuid, usize, Value)> = Vec::new();
     for row in rows {
         let request: Uuid = row.get("request_ref");
-        let source = match comment_understanding::current_source_in(&mut tx, request).await {
-            Ok(v) => v,
-            Err(FoundationError::AdmissionDenied(_)) => continue,
-            Err(e) => return Err(e),
-        };
+        let (source, cutoff, _) =
+            match comment_understanding::current_source_target_in(&mut tx, request).await {
+                Ok(v) => v,
+                Err(FoundationError::AdmissionDenied(_)) => continue,
+                Err(e) => return Err(e),
+            };
+        let mut work_title = None;
         let output: Value = row.get("result");
         let signals = output["signals"]
             .as_array()
@@ -112,26 +115,31 @@ pub async fn read(db: &Database, domain: Uuid) -> Result<Value, FoundationError>
             if start >= end || end > source.raw_text.chars().count() {
                 return Err(FoundationError::Invalid);
             }
+            let preview = if kind == "solution" {
+                solution_count += 1;
+                solution_works.insert(source.work_ref);
+                &mut solutions
+            } else {
+                experience_count += 1;
+                experience_works.insert(source.work_ref);
+                &mut experiences
+            };
+            if preview.len() >= KNOWLEDGE_PREVIEW_LIMIT {
+                continue;
+            }
+            // Only returned examples need a title at their original knowledge cutoff.
+            if work_title.is_none() {
+                work_title = Some(
+                    comment_understanding::work_title_at(&mut tx, source.work_ref, &cutoff).await?,
+                );
+            }
             let quote: String = source
                 .raw_text
                 .chars()
                 .skip(start)
                 .take(end - start)
                 .collect();
-            let item = json!({"requestRef":request,"commentKey":{"workRef":source.work_ref,"commentExternalId":source.comment_external_id},"quote":quote,"proposition":signal["proposition"],"workTitle":source.work_title});
-            if kind == "solution" {
-                solution_count += 1;
-                solution_works.insert(source.work_ref);
-                if solutions.len() < 3 {
-                    solutions.push(item)
-                }
-            } else {
-                experience_count += 1;
-                experience_works.insert(source.work_ref);
-                if experiences.len() < 3 {
-                    experiences.push(item)
-                }
-            }
+            preview.push(json!({"requestRef":request,"commentKey":{"workRef":source.work_ref,"commentExternalId":source.comment_external_id},"quote":quote,"proposition":signal["proposition"],"workTitle":work_title}));
         }
     }
     // Newest accepted first; the UTC text form sorts in time order.
