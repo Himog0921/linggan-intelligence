@@ -1,4 +1,5 @@
 //! JSON contract for the versioned opportunity read model.
+use super::read_model::EvidenceSummary;
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -14,6 +15,7 @@ pub(super) struct Card {
     pub flags: Vec<&'static str>,
     pub exclusions: Vec<Exclusion>,
     pub limitations: Vec<String>,
+    pub evidence_summary: EvidenceSummary,
 }
 
 #[derive(Serialize)]

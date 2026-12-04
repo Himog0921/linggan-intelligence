@@ -56,23 +56,60 @@ fn collect_people(problem: Uuid, inputs: &MetricInputs) -> (PeriodPeople<'_>, Al
     (people, all_people)
 }
 
-/// Distinct people who mentioned the Problem across every collection protocol (D-068). Protocol
-/// groups keep their own rates and trends; a person counts once however their comments were
-/// collected.
-pub(super) fn problem_mentioners(problem: Uuid, inputs: &MetricInputs) -> u64 {
+/// Evidence accumulated from the same qualified mentions as the demand metric.
+#[derive(Default)]
+pub(in crate::opportunity) struct ProblemEvidence {
+    pub mentioners_total: u64,
+    pub works: usize,
+    pub authors: Vec<AuthorEvidence>,
+    pub source_refs: Vec<(Uuid, String)>,
+}
+
+pub(in crate::opportunity) struct AuthorEvidence {
+    pub id: String,
+    pub mentioners: usize,
+    pub works: usize,
+}
+
+pub(super) fn problem_evidence(problem: Uuid, inputs: &MetricInputs) -> ProblemEvidence {
     let mut people = BTreeSet::new();
-    if let Some(keys) = inputs.mentions.get(&problem) {
-        for key in keys {
-            if let Some(hash) = inputs
-                .eligible
-                .get(key)
-                .and_then(|comment| comment.hash.as_deref())
-            {
-                people.insert(hash);
-            }
-        }
+    let mut works = BTreeSet::new();
+    let mut source_refs = Vec::new();
+    let mut authors = BTreeMap::<&str, (BTreeSet<&str>, BTreeSet<Uuid>)>::new();
+    for key in inputs.mentions.get(&problem).into_iter().flatten() {
+        let Some(comment) = inputs.eligible.get(key) else {
+            continue;
+        };
+        works.insert(key.0);
+        source_refs.push(key.clone());
+        let Some(person) = comment.hash.as_deref() else {
+            continue;
+        };
+        people.insert(person);
+        let (author_people, author_works) = authors.entry(&comment.creator_id).or_default();
+        author_people.insert(person);
+        author_works.insert(key.0);
     }
-    people.len() as u64
+    let mut authors: Vec<_> = authors
+        .into_iter()
+        .map(|(id, (people, works))| AuthorEvidence {
+            id: id.to_owned(),
+            mentioners: people.len(),
+            works: works.len(),
+        })
+        .collect();
+    authors.sort_by(|a, b| {
+        b.mentioners
+            .cmp(&a.mentioners)
+            .then_with(|| b.works.cmp(&a.works))
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    ProblemEvidence {
+        mentioners_total: people.len() as u64,
+        works: works.len(),
+        authors,
+        source_refs,
+    }
 }
 
 pub(super) fn calculate(
@@ -217,7 +254,7 @@ fn hex(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod mentioner_tests {
     use super::super::inputs::{EligibleComment, MetricInputs};
-    use super::problem_mentioners;
+    use super::problem_evidence;
     use uuid::Uuid;
 
     fn comment(protocol: Option<i32>, hash: Option<&str>) -> EligibleComment {
@@ -257,7 +294,11 @@ mod mentioner_tests {
             .entry(problem)
             .or_default()
             .insert((work, "ineligible".to_owned()));
-        assert_eq!(problem_mentioners(problem, &inputs), 2);
-        assert_eq!(problem_mentioners(other, &inputs), 0);
+        let evidence = problem_evidence(problem, &inputs);
+        assert_eq!(evidence.mentioners_total, 2);
+        assert_eq!(evidence.works, 1);
+        assert_eq!(evidence.authors[0].mentioners, 2);
+        assert_eq!(evidence.authors[0].works, 1);
+        assert!(problem_evidence(other, &inputs).authors.is_empty());
     }
 }

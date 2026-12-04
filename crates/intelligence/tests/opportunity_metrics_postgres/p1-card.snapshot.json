@@ -277,5 +277,123 @@
     "metricDef": 1,
     "model": null,
     "taxonomy": 1
+  },
+  "evidenceSummary": {
+    "authors": [
+      {
+        "creatorId": "creator-C1",
+        "mentioners": 4,
+        "name": null,
+        "works": 2
+      },
+      {
+        "creatorId": "author-work-0",
+        "mentioners": 3,
+        "name": null,
+        "works": 1
+      },
+      {
+        "creatorId": "creator-C2",
+        "mentioners": 3,
+        "name": null,
+        "works": 1
+      },
+      {
+        "creatorId": "author-work-1",
+        "mentioners": 1,
+        "name": null,
+        "works": 1
+      },
+      {
+        "creatorId": "author-work-2",
+        "mentioners": 1,
+        "name": null,
+        "works": 1
+      },
+      {
+        "creatorId": "author-work-3",
+        "mentioners": 1,
+        "name": null,
+        "works": 1
+      },
+      {
+        "creatorId": "author-work-4",
+        "mentioners": 1,
+        "name": null,
+        "works": 1
+      }
+    ],
+    "problemStatus": "formal",
+    "sourceRefs": [
+      [
+        "00000000-0000-4000-8000-000000000100",
+        "c-work-0-10"
+      ],
+      [
+        "00000000-0000-4000-8000-000000000100",
+        "c-work-0-8"
+      ],
+      [
+        "00000000-0000-4000-8000-000000000100",
+        "c-work-0-9"
+      ],
+      [
+        "00000000-0000-4000-8000-000000000101",
+        "c-work-1-1"
+      ],
+      [
+        "00000000-0000-4000-8000-000000000102",
+        "c-work-2-1"
+      ],
+      [
+        "00000000-0000-4000-8000-000000000103",
+        "c-work-3-1"
+      ],
+      [
+        "00000000-0000-4000-8000-000000000104",
+        "c-work-4-1"
+      ],
+      [
+        "2b248086-b0b4-487a-4b9d-c8ae499d5dd2",
+        "c-work-0-5"
+      ],
+      [
+        "2b248086-b0b4-487a-4b9d-c8ae499d5dd2",
+        "c-work-0-6"
+      ],
+      [
+        "2b248086-b0b4-487a-4b9d-c8ae499d5dd2",
+        "c-work-0-7"
+      ],
+      [
+        "2ebdc54a-ae0f-67eb-20e1-5c8fde289267",
+        "c-work-0-12"
+      ],
+      [
+        "4b03a195-865e-3515-efce-21b04fa8dc5e",
+        "c-work-0-1"
+      ],
+      [
+        "4b03a195-865e-3515-efce-21b04fa8dc5e",
+        "c-work-0-1000"
+      ],
+      [
+        "4b03a195-865e-3515-efce-21b04fa8dc5e",
+        "c-work-0-11"
+      ],
+      [
+        "4b03a195-865e-3515-efce-21b04fa8dc5e",
+        "c-work-0-2"
+      ],
+      [
+        "4b03a195-865e-3515-efce-21b04fa8dc5e",
+        "c-work-0-3"
+      ],
+      [
+        "4b03a195-865e-3515-efce-21b04fa8dc5e",
+        "c-work-0-4"
+      ]
+    ],
+    "works": 8
   }
 }
