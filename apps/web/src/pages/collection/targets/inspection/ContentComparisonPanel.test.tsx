@@ -40,14 +40,14 @@ it('unconfirmed retry preserves the original command and payload after preview r
     return answer(preview([a,b],version));
   });
   const view=render(harness(client,[a,b],patch));
-  await waitFor(()=>expect(screen.getByRole('button',{name:'比较内容'})).toBeEnabled());
-  fireEvent.click(screen.getByRole('button',{name:'比较内容'}));
-  await screen.findByRole('button',{name:'按原请求核对'});
+  await waitFor(()=>expect(screen.getByRole('button',{name:'开始对比'})).toBeEnabled());
+  fireEvent.click(screen.getByRole('button',{name:'开始对比'}));
+  await screen.findByRole('button',{name:'重新提交'});
   view.rerender(harness(client,[b,c],patch));
   version='newer';
   view.rerender(harness(client,[a,b],patch));
   await client.invalidateQueries({queryKey:['target-inspection']});
-  fireEvent.click(await screen.findByRole('button',{name:'按原请求核对'}));
+  fireEvent.click(await screen.findByRole('button',{name:'重新提交'}));
   await waitFor(()=>expect(posts).toHaveLength(2));
   expect(posts[1]).toEqual(posts[0]);
   await waitFor(()=>expect(patch).toHaveBeenCalledWith({inspect_comparison_request:request,inspect_comparison_command:null}));
@@ -61,28 +61,32 @@ it('a late response retains its receipt without navigating the newly selected wo
     return answer(preview(works));
   });
   const view=render(harness(client,[a,c],patch));
-  await waitFor(()=>expect(screen.getByRole('button',{name:'比较内容'})).toBeEnabled());
-  fireEvent.click(screen.getByRole('button',{name:'比较内容'}));
+  await waitFor(()=>expect(screen.getByRole('button',{name:'开始对比'})).toBeEnabled());
+  fireEvent.click(screen.getByRole('button',{name:'开始对比'}));
   await screen.findByRole('button',{name:'正在提交…'});
   view.rerender(harness(client,[b,c],patch));
   finish(answer({requestRef:request,batchRef:target,reused:false}));
-  await waitFor(()=>expect(screen.getByRole('button',{name:'比较内容'})).toBeEnabled());
+  await waitFor(()=>expect(screen.getByRole('button',{name:'开始对比'})).toBeEnabled());
   expect(patch).not.toHaveBeenCalled();
   view.rerender(harness(client,[a,c],patch));
-  expect(await screen.findByRole('button',{name:'读取研究结果'})).toBeInTheDocument();
+  expect(await screen.findByRole('button',{name:'刷新结果'})).toBeInTheDocument();
 });
 
 it('历史轮次默认不被当前启用规则过滤，保留规则未记录的入口',async()=>{
   const client=new QueryClient({defaultOptions:{queries:{retry:false}}}),paths:string[]=[];
   const drawer={...data,rules:[{ruleRef:target,slot:'new',enabled:true,interval:86400,scroll:null,top:null,days:null,next:null,last:null,revision:1}]};
   vi.spyOn(globalThis,'fetch').mockImplementation(async path=>{
-    paths.push(String(path));return answer({targetRef:target,domainRef:null,knowledgeCutoff:'2026-10-23T00:00:00Z',
-      methodVersion:'target-inspection.v1',rounds:[],nextOffset:null});
+    paths.push(String(path));
+    const round={roundRef:workRef(9),packageRef:workRef(8),ruleRef:null,ruleRevisionRef:null,slot:'latest',observedAt:'2026-10-22T00:00:00Z',
+      observedEpochMs:Date.parse('2026-10-22T00:00:00Z'),acceptedAt:'2026-10-22T00:00:01Z',coverage:'complete',hits:0,conditions:{}};
+    if(new URL(String(path),'http://localhost').pathname.endsWith('/rounds'))return answer({targetRef:target,domainRef:null,knowledgeCutoff:'2026-10-23T00:00:00Z',
+      methodVersion:'target-inspection.v1',rounds:[round],nextOffset:null});
+    return answer({targetRef:target,knowledgeCutoff:'2026-10-23T00:00:00Z',methodVersion:'target-inspection.v1',round,works:[],truncated:false});
   });
   render(harness(client,[],vi.fn(),<KeywordRounds/>,drawer));
   await waitFor(()=>expect(paths.length).toBeGreaterThan(0));
   expect(paths.every(path=>!new URL(path,'http://localhost').searchParams.has('rule'))).toBe(true);
-  fireEvent.click(screen.getByRole('combobox',{name:'观察规则'}));
+  fireEvent.click(await screen.findByRole('combobox',{name:'巡查规则'}));
   expect(screen.getByRole('option',{name:'全部规则'})).toBeInTheDocument();
 });
 
@@ -95,7 +99,7 @@ it('完整阅读复用 V2 正式入口和同一截点，保留表格、对话、
   vi.spyOn(globalThis,'fetch').mockImplementation(async path=>{paths.push(String(path));return withdrawn?new Response('{}',{status:503,headers:{'Content-Type':'application/json'}}):answer(payload);});
   const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
   render(harness(client,[],vi.fn(),<DossierReadout work={workRef(2)} cutoff={cutoff}/>));
-  fireEvent.click(screen.getByRole('button',{name:'展开已取得的底稿'}));
+  fireEvent.click(screen.getByRole('button',{name:'展开正文'}));
   expect(await screen.findByRole('cell',{name:'5mg'})).toBeInTheDocument();
   expect(screen.getByText('不要加量')).toBeInTheDocument();expect(screen.getByText('没有改善')).toBeInTheDocument();
   expect(screen.getByText('先复核')).toBeInTheDocument();expect(screen.getByText('00:00.100–00:00.200')).toHaveAttribute('data-time-start-ms','100');expect(screen.getByText('00:00.100–00:00.200')).toHaveAttribute('data-time-end-ms','200');expect(screen.getAllByText(/他人/).length).toBeGreaterThan(0);
@@ -131,9 +135,9 @@ it('真实准入关闭原因分别说明，预览不会提交模型研究',async
   const fetch=vi.spyOn(globalThis,'fetch').mockResolvedValue(answer({...preview(works),canStart:false,
     reasons:['daily_budget_unconfigured','model_configuration_unqualified','executor_off','global_off','task_work_comparison_off']}));
   render(harness(client,works,vi.fn()));
-  const reasons=await screen.findByText(/每日额度尚未配置/);
-  for(const text of ['模型配置尚不可用','AI 执行器未开启','全局 AI 开关未开启','内容对照任务未开启'])expect(reasons).toHaveTextContent(text);
-  expect(screen.getByRole('button',{name:'比较内容'})).toBeDisabled();
+  const reasons=await screen.findByText(/还没有设置每日 AI 额度/);
+  for(const text of ['AI 模型还没有配置好','AI 执行未开启','AI 功能未开启','内容对比任务未开启'])expect(reasons).toHaveTextContent(text);
+  expect(screen.getByRole('button',{name:'开始对比'})).toBeDisabled();
   expect(screen.queryByText(/当前研究暂不能执行/)).not.toBeInTheDocument();
   expect(fetch.mock.calls.every(([,init])=>init?.method==='GET')).toBe(true);
 });

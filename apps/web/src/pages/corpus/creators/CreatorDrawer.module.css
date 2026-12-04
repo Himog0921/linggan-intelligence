@@ -429,12 +429,21 @@
 }
 
 .manualTag {
-  border: 1px solid var(--lgi-border);
-  padding: 0 var(--lgi-space-1);
-  color: var(--lgi-muted);
-  font-size: var(--lgi-type-aux-size);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--lgi-badge-gap);
+  color: var(--lgi-body);
+  font-size: var(--lgi-badge-size);
+  font-weight: var(--lgi-badge-weight);
   line-height: var(--lgi-type-aux-leading);
   white-space: nowrap;
+}
+.manualTag::before {
+  content: '';
+  flex: none;
+  width: var(--lgi-badge-mark);
+  height: var(--lgi-badge-mark);
+  background: var(--lgi-body);
 }
 
 .sampleFacts {
@@ -863,29 +872,48 @@
 }
 
 /* 分析状态在抽屉里同样用「文字 + 色点」，和表格一致。 */
+/* 这里是一行说明文字（.help），只换颜色与方块，字号沿用说明文字。 */
+.analysis {
+  color: var(--lgi-unknown);
+}
 .analysis::before {
   content: '';
   display: inline-block;
-  width: var(--lgi-space-2);
-  height: var(--lgi-space-2);
-  margin-right: var(--lgi-space-1);
+  width: var(--lgi-badge-mark);
+  height: var(--lgi-badge-mark);
+  margin-right: var(--lgi-badge-gap);
+  vertical-align: middle;
   background: var(--lgi-unknown-dot);
 }
 
+.analysis[data-kind='running'],
+.analysis[data-kind='queued'] {
+  color: var(--lgi-info);
+}
 .analysis[data-kind='running']::before,
 .analysis[data-kind='queued']::before {
   background: var(--lgi-info-dot);
 }
 
+.analysis[data-kind='done'] {
+  color: var(--lgi-success);
+}
 .analysis[data-kind='done']::before {
   background: var(--lgi-success-dot);
 }
 
+.analysis[data-kind='insufficient'],
+.analysis[data-kind='paused'] {
+  color: var(--lgi-warning);
+}
 .analysis[data-kind='insufficient']::before,
 .analysis[data-kind='paused']::before {
   background: var(--lgi-warning-dot);
 }
 
+.analysis[data-kind='failed'] {
+  color: var(--lgi-danger);
+}
 .analysis[data-kind='failed']::before {
   background: var(--lgi-danger-dot);
 }

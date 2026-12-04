@@ -5,14 +5,20 @@
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--lgi-space-2);
-  color: var(--lgi-muted);
-  font: var(--lgi-type-label-weight) var(--lgi-type-label-size) / var(--lgi-type-label-leading) var(--lgi-font-ui);
+  gap: var(--lgi-badge-gap);
+  color: var(--lgi-unknown);
+  font: var(--lgi-badge-weight) var(--lgi-badge-size) / var(--lgi-type-label-leading) var(--lgi-font-ui);
 }
 
+/* 文字随状态着色；方块仍用 *-dot（见 .marker），两者不互换。 */
+.stateLine[data-tone='success'] { color: var(--lgi-success); }
+.stateLine[data-tone='warning'] { color: var(--lgi-warning); }
+.stateLine[data-tone='info'] { color: var(--lgi-info); }
+.stateLine[data-tone='danger'] { color: var(--lgi-danger); }
+
 .marker {
-  width: calc(var(--lgi-space-1) * 1.5);
-  height: calc(var(--lgi-space-1) * 1.5);
+  width: var(--lgi-badge-mark);
+  height: var(--lgi-badge-mark);
   flex: none;
   border-radius: 0;
   background: var(--lgi-unknown-dot);

@@ -134,7 +134,7 @@ export function TargetTable({
                 {target.group}
               </div>
               <div className="c-tg-cell" role="cell">
-                <span className={`c-tg-truth c-tg-${target.archiveTone}`}>{target.archiveLabel}</span>
+                <span className={`c-tg-truth ${styles.truth} c-tg-${target.archiveTone}`}>{target.archiveLabel}</span>
               </div>
               <div className="c-tg-cell c-tg-number-value" role="cell">
                 {target.works}
@@ -143,7 +143,7 @@ export function TargetTable({
                 {target.details}
               </div>
               <div className="c-tg-cell" role="cell">
-                <span className={`c-tg-truth c-tg-${target.patrolTone}`}>{target.patrolLabel}</span>
+                <span className={`c-tg-truth ${styles.truth} c-tg-${target.patrolTone}`}>{target.patrolLabel}</span>
               </div>
               <div className="c-tg-cell c-tg-change" data-has-new={target.recentNew !== null && target.recentNew > 0 ? 'true' : undefined} role="cell">
                 {target.recentNew === null

@@ -135,7 +135,7 @@ describe('既有 SVG 绘图精度', () => {
     const circles = container.querySelectorAll('.life-point-visible');
     expect(circles[1]).toHaveAttribute('cx', '358.7');
     expect(circles[1]).toHaveAttribute('cy', '286.7');
-    expect(container.querySelector('.life-point')).toHaveAttribute('aria-label', expect.stringContaining('评论／点赞 25%（高讨论率复核信号）'));
+    expect(container.querySelector('.life-point')).toHaveAttribute('aria-label', expect.stringContaining('评论是点赞的 25%'));
   });
 });
 
@@ -189,23 +189,20 @@ const coverageFixture:Lifecycle={status:'AVAILABLE',asOf:'2026-01-03T00:00:00Z',
 describe('检查器紧凑披露保留数据含义',()=>{
   it('已知相等的220只披露一次，作者与分析资格分别保留',()=>{
     render(<MemoryRouter><LifecyclePanel lifecycle={{state:'ready',projection:coverageFixture}} params={new URLSearchParams()}/></MemoryRouter>);
-    const coverage=screen.getByLabelText('作品覆盖摘要');expect(coverage.textContent?.match(/220/g)).toHaveLength(1);
-    expect(coverage).toHaveTextContent('作者均已确认');expect(coverage).toHaveTextContent('当前均可分析');
+    const coverage=screen.getByLabelText('图表覆盖');expect(coverage.textContent?.match(/220/g)).toHaveLength(1);
+    expect(coverage).toHaveTextContent('全部 220 篇作品都在图中');
   });
   it.each([{linked:220,lowerBound:220,confirmed:200,eligible:180},{linked:null,lowerBound:220,confirmed:220,eligible:220},{linked:0,lowerBound:0,confirmed:0,eligible:0}])('差异、目录下限和已知零不被合并成全部：%j',counts=>{
     render(<MemoryRouter><LifecyclePanel lifecycle={{state:'ready',projection:{...coverageFixture,...counts}}} params={new URLSearchParams()}/></MemoryRouter>);
-    const coverage=screen.getByLabelText('作品覆盖摘要');expect(coverage).toHaveTextContent(`作者已确认 ${counts.confirmed} 篇`);
-    expect(coverage).toHaveTextContent(`当前可分析 ${counts.eligible} 篇`);expect(coverage).not.toHaveTextContent('均');
-    if(counts.linked===null)expect(coverage).toHaveTextContent('作品目录下限 ≥220');
+    const coverage=screen.getByLabelText('图表覆盖');expect(coverage).toHaveTextContent(`图中 ${counts.eligible} 篇作品`);
+    expect(coverage).not.toHaveTextContent('全部');
+    if(counts.linked===null)expect(coverage).toHaveTextContent('作品至少 220 篇');else expect(coverage).toHaveTextContent(`作品共 ${counts.linked} 篇`);
   });
-  it('复核读数仍直接可见，解释可按需展开，密度不重复作品总数',()=>{
+  it('关键数字直接可见，计算方式放在提示里，作品密度限定纳入图表的活跃时段',()=>{
     const point={publicRef:targetRef,title:'合成作品',published:'2026-01-01',date:'2026-01-01',epochMs:Date.parse('2026-01-01T00:00:00Z'),value:0,discussionRate:null,association:'AUTHOR_CONFIRMED',new:true};
-    const p={...coverageFixture,eligible:1,points:[point]};const {container}=render(<Review p={p} week={false} distribution={false} buckets={bucketPoints(p.points,false)}/>);
-    expect(screen.getByText('1.0 / 活跃月')).toBeVisible();expect(screen.getByText('1 篇')).toBeVisible();
-    const details=container.querySelector('.life-review-item details');expect(details).not.toHaveAttribute('open');
-    expect(screen.getByText(/只按当前可分析作品计算/)).not.toBeVisible();
-    fireEvent.click(container.querySelector('.life-review-item summary')!);
-    expect(screen.getByText(/只按当前可分析作品计算/)).toBeVisible();
+    const p={...coverageFixture,eligible:1,points:[point]};render(<Review p={p} week={false} distribution={false} buckets={bucketPoints(p.points,false)}/>);
+    expect(screen.getByText('1.0 篇 / 活跃月')).toBeVisible();expect(screen.getByText('1 篇')).toBeVisible();
+    expect(screen.getByText('图中作品密度').parentElement).toHaveAttribute('title',expect.stringContaining('只计算有作品计入图表的 1 个月'));
   });
 });
 
@@ -256,4 +253,17 @@ it.each([['baseline_not_ready','关键词建档尚未完成'],['stale_revision',
   render(<RuleReceipt receipt={{receiptRef:targetRef,outcome:'replay',reason,expectedRevision:1,recordedAt:'2026-01-01',appliedRuleRevisionRef:null}}/>);
   expect(screen.getByText(new RegExp(message))).toBeInTheDocument();
   expect(screen.queryByText('命令已应用')).not.toBeInTheDocument();
+});
+
+
+it('趋势柱与当前范围的中位数只描述计入图表的作品', () => {
+  const point = { publicRef: targetRef, title: '有点赞的作品', published: '2026-01-01', date: '2026-01-01',
+    epochMs: Date.parse('2026-01-01'), value: 10, discussionRate: null, association: 'AUTHOR_CONFIRMED', new: false };
+  const p = { ...coverageFixture, linked: 3, eligible: 1, points: [point],
+    exclusions: { ...coverageFixture.exclusions, metricUnknown: 2 } };
+  render(<MemoryRouter><Chart p={p} params={new URLSearchParams()} distribution={false} week={false} buckets={bucketPoints(p.points, false)} /></MemoryRouter>);
+  expect(screen.getByText('计入图表的作品数')).toBeInTheDocument();
+  expect(screen.getByText('图中作品中位数')).toBeInTheDocument();
+  expect(screen.getByRole('link', { name: /1 篇计入图表的作品/ })).toBeInTheDocument();
+  expect(screen.queryByText('发布作品数')).not.toBeInTheDocument();
 });

@@ -30,10 +30,12 @@
 .findings li[data-level='must'] { border-left-color: var(--lgi-danger); }
 .findings li[data-level='warn'] { border-left-color: var(--lgi-warning); }
 .fixes { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: var(--lgi-space-2); }
-.chip { font-size: var(--lgi-text-data); padding: 0 var(--lgi-space-2); border: 1px solid var(--lgi-border-strong); white-space: nowrap; }
-.findings li[data-level='must'] .chip { color: var(--lgi-danger); background: var(--lgi-danger-soft); border-color: var(--lgi-danger); }
-.findings li[data-level='warn'] .chip { color: var(--lgi-warning); background: var(--lgi-warning-soft); border-color: var(--lgi-warning); }
-.findings li[data-level='hint'] .chip { color: var(--lgi-muted); }
+.chip { display: inline-flex; align-items: center; gap: var(--lgi-badge-gap); color: var(--lgi-unknown); font-size: var(--lgi-badge-size); font-weight: var(--lgi-badge-weight); white-space: nowrap; }
+.chip::before { content: ''; flex: none; width: var(--lgi-badge-mark); height: var(--lgi-badge-mark); background: var(--lgi-unknown-dot); }
+.findings li[data-level='must'] .chip { color: var(--lgi-danger); }
+.findings li[data-level='must'] .chip::before { background: var(--lgi-danger-dot); }
+.findings li[data-level='warn'] .chip { color: var(--lgi-warning); }
+.findings li[data-level='warn'] .chip::before { background: var(--lgi-warning-dot); }
 .hint { color: var(--lgi-muted); font-size: var(--lgi-text-data); margin: 0; }
 .problem { color: var(--lgi-danger); background: var(--lgi-danger-soft); padding: var(--lgi-space-2) var(--lgi-space-3); margin: 0; }
 .actions { display: flex; flex-wrap: wrap; gap: var(--lgi-space-3); align-items: center; }

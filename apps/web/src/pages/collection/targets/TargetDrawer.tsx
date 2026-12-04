@@ -1,6 +1,6 @@
 import { IntelligenceIcon } from '../../../shared/IntelligenceIcon';
 import { createPortal } from 'react-dom';
-import { useEffect,useRef } from 'react';
+import { Fragment,useEffect,useRef } from 'react';
 import { Link,useNavigate } from 'react-router';
 import { decodeDrawer,type Drawer } from './api';
 import { useRead,listHref,type Commands } from './useWorkspace';
@@ -16,6 +16,7 @@ import { ObservationTracePanel } from './inspection/ObservationTracePanel';
 import { ResearchPanel } from './inspection/ResearchParts';
 import { RelatedWorksPanel } from './inspection/RelatedWorksPanel';
 import { KeywordRounds } from './inspection/KeywordRounds';
+import { TargetStatus } from './inspection/TargetStatus';
 import { ActionButton } from '../../../shared/ActionButton';
 import { InlineNotice } from '../../../shared/InlineNotice';
 import styles from './inspection/TargetResearch.module.css';
@@ -50,7 +51,7 @@ export function TargetDrawer({targetRef,params,commands,revision}:{targetRef:str
         <div className="c-dw-name-row"><h2 id="c-drawer-title" className="c-dw-title" tabIndex={-1} ref={heading}>{t?.name??error??'正在读取观察目标'}</h2>
           {t&&<span className="c-dw-watch-badge" data-state={t.lifecycle==='dismissed'?'stopped':t.lifecycle==='paused'?'paused':t.monitoring?'active':'inactive'}><i aria-hidden="true"/>{t.lifecycle==='dismissed'?'已停止观察':t.lifecycle==='paused'?'已暂停':t.monitoring?'观察中':'未开启观察'}</span>}
         </div>
-        {t&&<div className="c-dw-meta"><span>{t.platform==='xhs'?'小红书':t.platform}</span>{t.kind==='creator'?` · ${t.handle}`:''}<i className="c-dw-meta-dot" aria-hidden="true"/><span>{t.group}</span></div>}
+        {t&&<div className="c-dw-meta">{[t.platform==='xhs'?'小红书':t.platform,t.kind==='creator'?t.handle:null,t.group].filter((part):part is string=>Boolean(part)).map((part,index)=><Fragment key={index}>{index>0&&<i className="c-dw-meta-dot" aria-hidden="true"/>}<span className={index===1&&t.kind==='creator'?styles.handle:undefined}>{part}</span></Fragment>)}</div>}
       </div></div>
       <div className={`c-dw-actions ${styles.inspectorActions}`}>
         {t&&<ActionButton variant="primary" onClick={()=>navigate(listHref(params,{rule:targetRef}))}><IntelligenceIcon name="adjust" size={16}/>管理巡查</ActionButton>}
@@ -60,7 +61,7 @@ export function TargetDrawer({targetRef,params,commands,revision}:{targetRef:str
       </div>
     </div></div>
     {t&&<nav className="c-dw-tabs" aria-label="目标检查器页签">{[['overview','最近观察'],['works','作品'],['patrol','巡查']].map(([key,label])=><Link key={key} className={`c-dw-tab${tab===key?' c-dw-tab-on':''}`} aria-current={tab===key?'page':undefined} to={listHref(params,{dtab:key??'overview',inspect_panel:null,inspect_work:null})}>{label}</Link>)}</nav>}
-    <div className="c-dw-body">{!data?<p className="c-dw-empty">{error??'正在读取目标事实…'}</p>:<TargetResearchProvider key={`${targetRef}:${params.get('domain')??'all'}`} data={data} params={params}>
+    <div className="c-dw-body">{!data?<p className="c-dw-empty">{error??'正在读取…'}</p>:<TargetResearchProvider key={`${targetRef}:${params.get('domain')??'all'}`} data={data} params={params}>
       <DrawerContent data={data} params={params} commands={commands} tab={tab} worksView={worksView}/>
     </TargetResearchProvider>}</div>
   </aside>,document.body);
@@ -68,17 +69,17 @@ export function TargetDrawer({targetRef,params,commands,revision}:{targetRef:str
 
 function DrawerContent({data,params,commands,tab,worksView}:{data:Drawer;params:URLSearchParams;commands:Commands;tab:string;worksView:string}){
   const research=useTargetResearch();
-  if(research.panel==='rounds')return <ResearchPanel title="历史轮次"><KeywordRounds/><ResearchSelectionBar/></ResearchPanel>;
+  if(research.panel==='rounds')return <ResearchPanel title="历次巡查"><KeywordRounds/><ResearchSelectionBar/></ResearchPanel>;
   if(research.panel==='compare')return <WorkComparisonPanel/>;
   if(research.panel==='trace'&&research.focusedWork)return <ObservationTracePanel key={research.focusedWork} work={research.focusedWork}/>;
   if(research.panel==='similar'&&research.focusedWork&&data.target.kind==='creator')return <RelatedWorksPanel key={research.focusedWork} work={research.focusedWork}/>;
-  if(research.panel)return <InlineNotice tone="warning" action={<ActionButton onClick={()=>research.patch({inspect_panel:null,inspect_work:null})}>返回作品</ActionButton>}>当前展开条件已失效；已有作品和分析仍可查看。</InlineNotice>;
+  if(research.panel)return <InlineNotice tone="warning" action={<ActionButton onClick={()=>research.patch({inspect_panel:null,inspect_work:null})}>返回</ActionButton>}>这个页面已失效，请返回重新打开。</InlineNotice>;
   if(tab==='patrol')return <Patrol data={data} params={params} commands={commands}/>;
-  if(tab!=='works')return <><RecentObservation/><ResearchSelectionBar/></>;
+  if(tab!=='works')return <><TargetStatus data={data} params={params}/><RecentObservation/><ResearchSelectionBar/></>;
   const creator=data.target.kind==='creator';
   const keywordRounds=params.get('inspect_keyword_view')==='rounds'&&params.get('catalog_filter')!=='pending';
   return <>
-    <nav className="c-dw-view-tabs" aria-label="作品视图">{(creator?[['performance','图表'],['list','作品目录']]:[['catalog','作品目录'],['rounds','历史轮次']]).map(([key,label])=><Link key={key} className="c-dw-view-tab" aria-current={(creator?worksView===key:keywordRounds?key==='rounds':key==='catalog')?'page':undefined}
+    <nav className="c-dw-view-tabs" aria-label="作品视图">{(creator?[['performance','表现趋势'],['list','作品列表']]:[['catalog','作品列表'],['rounds','历次巡查']]).map(([key,label])=><Link key={key} className="c-dw-view-tab" aria-current={(creator?worksView===key:keywordRounds?key==='rounds':key==='catalog')?'page':undefined}
       to={listHref(params,creator?{wview:key??'list'}:{inspect_keyword_view:key??'rounds',catalog_filter:key==='rounds'?null:params.get('catalog_filter')})}>{label}</Link>)}</nav>
     {creator?(worksView==='performance'?<LifecyclePanel lifecycle={data.lifecycle} params={params}/>:<Works key={`${params.get('catalog_query')}:${params.get('catalog_filter')}`} data={data} params={params} commands={commands}/>):keywordRounds?<KeywordRounds/>:<Works key={`${params.get('catalog_query')}:${params.get('catalog_filter')}`} data={data} params={params} commands={commands}/>}
     <ResearchSelectionBar/>

@@ -525,7 +525,9 @@
 .body { flex:1;min-height:0;overflow:auto; }
 
 /* Object status is distinct from the tab's selection underline. */
-.tabStatus { display:inline-flex;align-items:center;gap:var(--lgi-space-1);margin-left:var(--lgi-space-1);font:var(--lgi-type-aux-size)/var(--lgi-type-aux-leading) var(--lgi-font-ui);color:var(--lgi-muted);white-space:nowrap; }
-.tabStatus::before { content:'';width:var(--lgi-space-1);height:var(--lgi-space-1);background:currentColor; }
+.tabStatus { display:inline-flex;align-items:center;gap:var(--lgi-badge-gap);margin-left:var(--lgi-space-1);font:var(--lgi-type-aux-size)/var(--lgi-type-aux-leading) var(--lgi-font-ui);color:var(--lgi-muted);white-space:nowrap; }
+.tabStatus::before { content:'';flex:none;width:var(--lgi-badge-mark);height:var(--lgi-badge-mark);background:var(--lgi-unknown-dot); }
 .tabStatus[data-tone='warning'] { color:var(--lgi-warning); }
+.tabStatus[data-tone='warning']::before { background:var(--lgi-warning-dot); }
 .tabStatus[data-tone='danger'] { color:var(--lgi-danger); }
+.tabStatus[data-tone='danger']::before { background:var(--lgi-danger-dot); }
