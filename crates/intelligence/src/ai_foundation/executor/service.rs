@@ -1,10 +1,9 @@
 //! The dedicated AI process. Its session heartbeat runs while claims and child calls await.
 use super::{ExecutorError, ExecutorSession, ocr_recognition, probe, queue, schema, writing};
 use crate::{
-    ai_foundation::{
-        TaskKey, batch_store::InputRef, comment_understanding::consolidation_queue::ConsolidationMode,
-    },
-    model_secrets::ModelSecretStore, model_worker_drain::ModelWorkerDrain,
+    ai_foundation::{TaskKey, comment_understanding::consolidation_queue::ConsolidationMode},
+    model_secrets::ModelSecretStore,
+    model_worker_drain::ModelWorkerDrain,
     pi_adapter::PiAdapter,
 };
 use linggan_contracts::ai_limits::AI_LIMITS;
@@ -351,8 +350,12 @@ async fn fill_slots(
                 TaskKey::WorkComparison => {
                     work_comparison::execute(&db, &item, secrets.as_ref(), &adapter).await
                 }
-                TaskKey::DirectionListDraft | TaskKey::DirectionProposal => operating_direction::execute(&db, &item, secrets.as_ref(), &adapter).await,
-                TaskKey::OpsTitleLabel => ops_title_label::execute(&db, &item, secrets.as_ref(), &adapter).await,
+                TaskKey::DirectionListDraft | TaskKey::DirectionProposal => {
+                    operating_direction::execute(&db, &item, secrets.as_ref(), &adapter).await
+                }
+                TaskKey::OpsTitleLabel => {
+                    ops_title_label::execute(&db, &item, secrets.as_ref(), &adapter).await
+                }
                 TaskKey::CommentProblemConsolidation => {
                     let mode = ConsolidationMode::configured();
                     comment_problem_consolidation::execute(&db, &item, secrets.as_ref(), &adapter, mode).await
@@ -371,15 +374,11 @@ async fn fill_slots(
                 }
                 _ => Err(ExecutorError::Invalid),
             };
-            let affects_opportunities = matches!(
-                item.input,
-                InputRef::CommentResearchUnit { .. }
-                    | InputRef::CommentProblemConsolidation {
-                        judgment_only: false,
-                        ..
-                    }
-            );
-            if result.is_ok() && affects_opportunities && let Some(sync) = opportunity_sync {
+            let affects_opportunities = matches!(item.task_key, TaskKey::CommentUnderstanding);
+            if result.is_ok()
+                && affects_opportunities
+                && let Some(sync) = opportunity_sync
+            {
                 let succeeded = sqlx::query_scalar(
                     "SELECT state='succeeded' FROM linggan_ai_batch_item_control WHERE item_ref=$1",
                 )

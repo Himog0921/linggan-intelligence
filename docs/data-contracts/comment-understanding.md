@@ -67,21 +67,20 @@
 
 重定向写入由触发器校验：同领域；`from` 与 `to` 都不能已有生效的重定向；按领域咨询锁串行化。因此图中不会成环。撤销写入 `linggan_comment_problem_redirect_revocation`。
 
-## 5. `comment-problem-consolidation.v1`
+## 5. 候选整理与人工归并
 
-模型对程序提出的需求配对给出 `same` / `different` / `narrower`，只有 `same` 可成为重定向；存活方由程序按"正式优先、作者多优先、创建早优先"决定，模型不选。没被问到的、重复的、格式不对的配对不产生任何决定。`0231` 注册 `comment_problem_consolidation`，支持 `automatic` 与 `interactive`。它初始停用、未配置预算、未绑定模型。派发前校验 `comment_material` 许可。同领域的整理和研究单元串行领取。
+执行器使用 `comment-problem-consolidation-review.v1` 对冻结配对产出建议。模型给出 `same`、`different`、`narrower` 或 `uncertain`，并为主体、目标和障碍分别给出关系与左右定义字段引用。程序校验每个引用对应的维度和字段存在性。仅当一方缺少主体字段时，可用该方明确指出主体的名称作为证据。消除缺失或错用的引用后，裁决与有效依据冲突时降为 `uncertain`。程序检查结构与引用，语义正确性通过复核验证。回执保留结构化依据、模型原裁决和较窄方向，不留模型自由文本。
 
 自动整理以研究批次为单位。全部单元终止且本次新建过候选时，最多创建一个自动整理批次。设置运行配置 `LINGGAN_COMMENT_CONSOLIDATION_PILOT_BATCH` 为一个源研究批次 UUID 时，停止自动入队，候选整理执行器只派发通过准入且与该批次关联的试跑任务。手动试跑要求源批次已结束、属于请求领域、产生过候选且未关联整理批次。试跑沿用候选整理的全部准入规则，向量闸门关闭时等待。配置值无效时暂停整理。配对由程序提出，分两种模式，派发记录的 `pairing_mode` 和回执 `pairingMode` 写明本次用了哪一种（Mog 2026-11-30 选择根治方案（G4））：
 
 - **向量配对（`vector`）**：`comment_embedding` 闸门开启时使用，与目录大小无关。范围是本次研究批次新建、当前仍为候选的需求；领域级手动整理为领域当前全部候选，新的在前。手动单批试跑只以指定研究批次新建且当前仍为候选的需求为起点，两种入口都在全领域当前需求中找近邻。每个候选取余弦相似度最高的 `PAIR_TOP_K`（8）个当前需求，相似度不低于 `PAIR_FLOOR`（0.45）。逐个候选加入，单次调用最多 400 个配对、200 个需求；装不下的候选计入回执 `deferredCandidates`，还没有向量的计入 `unvectoredCandidates`，都不会被配对。载荷额外列出 `pairs`（`pairKey`、`left`、`right`），模型只判断列出的配对。向量配对只读已存的定义向量，从不调用本机运行时。领域内还有当前定义缺向量时，整理条目以等待原因 `comment_vectors_pending` 延后，不计费，由执行器的维护步骤（§12）补齐后再领取，不退回全量模式。相似邻居在准备事务之前、不持有重定向锁时排好；准备事务在锁内只按当时的需求状态过滤并套用上限。
-- **全量配对（`full`）**：G4 之前的模式，只在 `comment_embedding` 闸门关闭时使用。读取完整 V2 目录，上限 150 个候选、200 个需求，超过上限以 `comment_catalog_too_large` 跳过。至少一方为候选的需求配对全部提出。
+- **全量配对（`full`）**：G4 之前的模式，只在 `comment_embedding` 闸门关闭时使用。读取完整 V2 目录，上限 150 个候选、200 个需求，超过上限以 `comment_catalog_too_large` 跳过。枚举至少一方为候选的需求对。超过每次 400 对的上限时整批以 `comment_catalog_too_large` 跳过。
 
-配对键为 `q<a>-<b>`（`a<b`，按载荷目录的序号），派发记录冻结每个别名对应的两个需求。没有可比较的配对时以 `comment_consolidation_no_pairs` 跳过，且无模型调用。请求载荷为需求定义、状态和短别名。正式整理的响应允许省略无结论的配对。
+配对键为 `q<a>-<b>`（`a<b`，按载荷目录的序号），派发记录冻结每个别名对应的两个需求。每次最多提出 400 对，零配对以 `comment_consolidation_no_pairs` 跳过。载荷使用需求名称、主体、目标、障碍和短别名。
 
-单批试跑只保存判定，包含 `same` 的回执也不会写重定向。试跑来源冻结在条目中，不占用源批次的正式整理位置。请求每个配对键恰好返回一次，允许显式 `uncertain`。有效响应的 `pairReceipts[]` 覆盖每个派发键，记录需求引用与状态 `decided`、`uncertain`、`omitted`、`filtered`。过滤项附错误码。无法映射到已派发键的响应项单独计为 `unmappedPairEntries`。整包格式错误沿用调用失败回执，逐对覆盖未知。通过校验的自由文本理由不留存。
+单批试跑写入逐对回执而不写重定向。指定源批次可分别提交一次普通向量试跑和一次固定对照。固定对照使用请求的 `evaluationPairs`，最多 16 对同领域当前需求，绕过向量检索。它不占用普通试跑位或正式整理位，`output.pairingMode` 为 `fixed`。既有派发表对非向量方式仍记录 `full`。人工预期和真实评论原文不进入模型载荷。有效回执覆盖全部派发键，区分 `decided`、`uncertain`、`omitted` 和 `filtered`。
 
-写重定向时重新检查两方仍是当前需求。成功的整理调用回执保存 `pairDecisions[]`，通过 `pairKey` 关联派发记录，并记录 `verdict` 和 `application`。后者包括 `redirect_applied`、`pair_no_longer_current`、`kept_separate`。回执省略模型自由文本理由。`revoke_redirect` 校验领域，在同一事务追加撤销和命令回执。同一命令重放返回原回执，重复撤销不新增记录。
-
+普通手动或历史自动整理同样只写判定回执。普通模式下，人工通过 `POST /redirects/approve` 确认一对有依据的 `same`。服务器在领域锁内校验成功调用、判定合同、冻结配对、人工操作范围、两方当前状态与撤回资格。每次确认只追加一条重定向及命令回执，由现有作者数和创建时间排序决定存活方。试跑与旧回复不可用作批准依据。撤销继续通过 `revoke_redirect` 追加异常处置事件。
 ## 6. 任务与失败码
 
 `comment_understanding` 已注册：生命周期 `active`，开关关闭，预算 `unconfigured`，未绑定模型，提示词 v1 为草案；批次只允许 `interactive`，外发材料类别为 `note_material` 与 `comment_material`，两类许可都要有才能派发。入队只通过 `comment_understanding::start`，不能走通用的批次创建。

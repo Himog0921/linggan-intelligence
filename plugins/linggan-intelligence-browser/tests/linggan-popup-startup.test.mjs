@@ -60,6 +60,7 @@ function executeFirstPopupRender(source, runtimeNotice) {
     '../extensionPublicPath.js': {},
     '../shared/constants.js': { MSG: { GET_STATS: 'GET_STATS' }, COMMENT_DEPTH_MODE: { ALL_REPLIES: 'all_replies', TWO_LEVEL: 'two_level' } },
     '../linggan/adapter.js': { formatLingganRuntimeNotice: runtimeNotice },
+    '../linggan/browserConfig.js': { PUBLIC_BROWSER_ORIGIN: '' },
     '../linggan/runtimeActions.js': { LINGGAN_RUNTIME_ACTION: {} },
     '../linggan/controlReceipt.js': { requireControlReceipt() {} },
     '../shared/brandAssets.js': { BRAND_ASSETS: { banner: 'banner' }, getBrandAssetUrl() { return ''; } },

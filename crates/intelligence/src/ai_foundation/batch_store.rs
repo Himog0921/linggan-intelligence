@@ -81,6 +81,8 @@ pub enum InputRef {
         pilot_batch_ref: Option<Uuid>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         judgment_only: bool,
+        #[serde(default)]
+        evaluation_pairs: Vec<[Uuid; 2]>,
     },
     WritingRequest {
         request_ref: Uuid,

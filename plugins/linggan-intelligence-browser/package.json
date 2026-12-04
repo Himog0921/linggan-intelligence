@@ -1,11 +1,12 @@
 {
   "name": "linggan-intelligence-browser",
-  "version": "0.8.66",
+  "version": "0.8.67",
   "type": "module",
   "description": "Linggan Intelligence 浏览器执行端（由灵感爆爆爆 v2.0.91 迁入）",
   "private": true,
   "scripts": {
     "build": "webpack --config webpack.config.cjs --mode production",
+    "build:public": "LINGGAN_BUILD_PUBLIC=1 webpack --config webpack.config.cjs --mode production",
     "dev": "webpack --config webpack.config.cjs --mode development --watch",
     "release:verify": "node scripts/verify-release-package.mjs",
     "release:manifest": "node scripts/write-release-manifest.mjs",

@@ -1,4 +1,7 @@
-export const LINGGAN_LOCAL_ORIGIN = 'http://localhost:3001';
+import { BROWSER_API, LINGGAN_ORIGIN, PUBLIC_BROWSER_ORIGIN } from './browserConfig.js';
+import { browserFetch, publicBrowserReadiness } from './browserConnection.js';
+
+export const LINGGAN_LOCAL_ORIGIN = LINGGAN_ORIGIN;
 const TASK_SPEC_VERSION = 'linggan.producer.task-spec.v2';
 const ATTEMPT_VERSION = 'linggan.producer.attempt.v1';
 const SUBMISSION_VERSION = 'linggan.producer.capture-package.v1';
@@ -13,7 +16,7 @@ export function formatLingganRuntimeNotice() {
 
 function producerRoute(value) {
   const path = String(value || '').trim();
-  return path.startsWith('/api/local/producer/') && !/[?#]/.test(path) ? path : null;
+  return path.startsWith(PUBLIC_BROWSER_ORIGIN ? BROWSER_API + '/' : '/api/local/producer/') && !/[?#]/.test(path) ? path : null;
 }
 
 function producerRoutesFromHealth(health) {
@@ -34,6 +37,7 @@ function isFullLocalProducerReadiness(health) {
 }
 
 export async function readLingganLocalReadiness(fetchImpl = globalThis.fetch) {
+  if (PUBLIC_BROWSER_ORIGIN) return publicBrowserReadiness;
   if (typeof fetchImpl !== 'function') {
     return { connected: false, message: '浏览器当前无法检查 Linggan 本机服务。' };
   }
@@ -84,7 +88,7 @@ export async function readLingganLocalReadiness(fetchImpl = globalThis.fetch) {
 /// 工位报到路由由 /health 通告，插件不写死路径——与 producer 路由同一套约定。
 function stationCheckInRoute(health) {
   const path = String(health?.routes?.station?.checkIn || '').trim();
-  return path.startsWith('/api/local/stations/') && !/[?#]/.test(path) ? path : null;
+  return path.startsWith(PUBLIC_BROWSER_ORIGIN ? BROWSER_API + '/' : '/api/local/stations/') && !/[?#]/.test(path) ? path : null;
 }
 
 export function stationCheckInRouteFromHealth(health) {
@@ -105,7 +109,7 @@ export async function checkInLingganStation({
   browserLabel = '',
   capabilities = [],
   origin = LINGGAN_LOCAL_ORIGIN,
-  fetchImpl = globalThis.fetch,
+  fetchImpl = PUBLIC_BROWSER_ORIGIN ? browserFetch : globalThis.fetch,
   health = null,
   // 报到时一并带上的结构自检快照；只有报到这条路需要它。
   selectorHealth = null,
@@ -180,7 +184,7 @@ function stationStateMessage(state) {
 /// 派发路由同样由 /health 通告，插件不写死。
 export function dispatchClaimRouteFromHealth(health) {
   const path = String(health?.routes?.dispatch?.claim || '').trim();
-  return path.startsWith('/api/local/dispatch/') && !/[?#]/.test(path) ? path : null;
+  return path.startsWith(PUBLIC_BROWSER_ORIGIN ? BROWSER_API + '/' : '/api/local/dispatch/') && !/[?#]/.test(path) ? path : null;
 }
 
 /// The failure route belongs to the same local dispatch contract as claim.
@@ -188,12 +192,12 @@ export function dispatchClaimRouteFromHealth(health) {
 /// route its currently applied schema can accept.
 export function dispatchFailureRouteFromHealth(health) {
   const path = String(health?.routes?.dispatch?.failure || '').trim();
-  return path.startsWith('/api/local/dispatch/') && !/[?#]/.test(path) ? path : null;
+  return path.startsWith(PUBLIC_BROWSER_ORIGIN ? BROWSER_API + '/' : '/api/local/dispatch/') && !/[?#]/.test(path) ? path : null;
 }
 
 export function detailPageSessionGrantRouteFromHealth(health) {
   const path = String(health?.routes?.dispatch?.detailPageSessionGrant || '').trim();
-  return path.startsWith('/api/local/dispatch/') && !/[?#]/.test(path) ? path : null;
+  return path.startsWith(PUBLIC_BROWSER_ORIGIN ? BROWSER_API + '/' : '/api/local/dispatch/') && !/[?#]/.test(path) ? path : null;
 }
 
 /**
@@ -248,17 +252,17 @@ export function normalizeDetailPageLanePreparation(value, { contractVersion, ses
 
 export function detailPageSessionNavigationRouteFromHealth(health) {
   const path = String(health?.routes?.dispatch?.detailPageSessionNavigation || '').trim();
-  return path.startsWith('/api/local/dispatch/') && !/[?#]/.test(path) ? path : null;
+  return path.startsWith(PUBLIC_BROWSER_ORIGIN ? BROWSER_API + '/' : '/api/local/dispatch/') && !/[?#]/.test(path) ? path : null;
 }
 
 export function detailPageRiskSignalRouteFromHealth(health) {
   const path = String(health?.routes?.dispatch?.detailPageRiskSignal || '').trim();
-  return path.startsWith('/api/local/dispatch/') && !/[?#]/.test(path) ? path : null;
+  return path.startsWith(PUBLIC_BROWSER_ORIGIN ? BROWSER_API + '/' : '/api/local/dispatch/') && !/[?#]/.test(path) ? path : null;
 }
 
 export async function reportLingganDetailPageRiskSignal({
   installKey, installationCredential, taskId, riskSignalId, detectorVersion,
-  origin = LINGGAN_LOCAL_ORIGIN, fetchImpl = globalThis.fetch, health = null,
+  origin = LINGGAN_LOCAL_ORIGIN, fetchImpl = PUBLIC_BROWSER_ORIGIN ? browserFetch : globalThis.fetch, health = null,
 } = {}) {
   const route = detailPageRiskSignalRouteFromHealth(health);
   if (typeof fetchImpl !== 'function' || !route || !String(installKey || '').trim()
@@ -292,7 +296,7 @@ export async function grantLingganDetailPageSession({
   grantRequestId,
   executionSourceUrl,
   origin = LINGGAN_LOCAL_ORIGIN,
-  fetchImpl = globalThis.fetch,
+  fetchImpl = PUBLIC_BROWSER_ORIGIN ? browserFetch : globalThis.fetch,
   health = null,
 } = {}) {
   const route = detailPageSessionGrantRouteFromHealth(health);
@@ -370,7 +374,7 @@ export async function reportLingganDetailPageSessionNavigation({
   kind = 'navigation_observed',
   stopReason = null,
   origin = LINGGAN_LOCAL_ORIGIN,
-  fetchImpl = globalThis.fetch,
+  fetchImpl = PUBLIC_BROWSER_ORIGIN ? browserFetch : globalThis.fetch,
   health = null,
 } = {}) {
   const route = detailPageSessionNavigationRouteFromHealth(health);
@@ -393,7 +397,7 @@ export async function reportLingganDetailPageSessionNavigation({
 
 export function accountEligibilityRouteFromHealth(health) {
   const path = String(health?.routes?.station?.eligibilityReport || '').trim();
-  return path.startsWith('/api/local/stations/') && !/[?#]/.test(path) ? path : null;
+  return path.startsWith(PUBLIC_BROWSER_ORIGIN ? BROWSER_API + '/' : '/api/local/stations/') && !/[?#]/.test(path) ? path : null;
 }
 
 /**
@@ -411,7 +415,7 @@ export function accountObservationAvailabilityFromHealth(health) {
 
 export function credentialActivationRouteFromHealth(health) {
   const path = String(health?.routes?.station?.credentialActivation || '').trim();
-  return path.startsWith('/api/local/stations/') && !/[?#]/.test(path) ? path : null;
+  return path.startsWith(PUBLIC_BROWSER_ORIGIN ? BROWSER_API + '/' : '/api/local/stations/') && !/[?#]/.test(path) ? path : null;
 }
 
 /**
@@ -423,7 +427,7 @@ export async function activateLingganInstallationCredential({
   credentialRef,
   installationCredential,
   origin = LINGGAN_LOCAL_ORIGIN,
-  fetchImpl = globalThis.fetch,
+  fetchImpl = PUBLIC_BROWSER_ORIGIN ? browserFetch : globalThis.fetch,
   health = null,
 } = {}) {
   const route = credentialActivationRouteFromHealth(health);
@@ -525,7 +529,7 @@ export async function reportLingganAccountEligibility({
   taskId = null,
   observation,
   origin = LINGGAN_LOCAL_ORIGIN,
-  fetchImpl = globalThis.fetch,
+  fetchImpl = PUBLIC_BROWSER_ORIGIN ? browserFetch : globalThis.fetch,
   health = null,
 } = {}) {
   const route = accountEligibilityRouteFromHealth(health);
@@ -590,8 +594,10 @@ export async function claimLingganDispatch({
   installKey,
   installationCredential,
   origin = LINGGAN_LOCAL_ORIGIN,
-  fetchImpl = globalThis.fetch,
+  fetchImpl = PUBLIC_BROWSER_ORIGIN ? browserFetch : globalThis.fetch,
   health = null,
+  browserFacts,
+  onBrowserPoll,
 } = {}) {
   if (typeof fetchImpl !== 'function') {
     return { mayExecute: false, decision: 'unavailable', message: '浏览器当前无法连接 Linggan。', nextPollAfterSeconds: 900 };
@@ -608,9 +614,11 @@ export async function claimLingganDispatch({
       method: 'POST',
       credentials: 'omit',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ installKey, installationCredential }),
+      body: JSON.stringify(PUBLIC_BROWSER_ORIGIN ? browserFacts : { installKey, installationCredential }),
     });
-    const body = await response.json().catch(() => null);
+    const reply = await response.json().catch(() => null);
+    if (PUBLIC_BROWSER_ORIGIN) await onBrowserPoll?.(reply, response.status);
+    const body = PUBLIC_BROWSER_ORIGIN && response.ok ? reply?.dispatch : reply;
     if (!response.ok) {
       return {
         mayExecute: false,
@@ -648,7 +656,7 @@ export async function claimLingganDispatch({
     }
   } catch {
     // 连不上时退避得久一些：Linggan 没开着是常态，不该每分钟敲一次。
-    return { mayExecute: false, decision: 'unavailable', message: 'Linggan 本机服务当前不可访问。', nextPollAfterSeconds: 900 };
+    return { mayExecute: false, decision: 'unavailable', message: PUBLIC_BROWSER_ORIGIN ? '公网服务当前不可访问。' : 'Linggan 本机服务当前不可访问。', nextPollAfterSeconds: 900 };
   }
 }
 
@@ -666,7 +674,7 @@ export async function reportLingganDispatchFailure({
   failureId,
   failureCode,
   origin = LINGGAN_LOCAL_ORIGIN,
-  fetchImpl = globalThis.fetch,
+  fetchImpl = PUBLIC_BROWSER_ORIGIN ? browserFetch : globalThis.fetch,
   health = null,
 } = {}) {
   if (typeof fetchImpl !== 'function') {
@@ -783,13 +791,15 @@ export async function claimLingganMediaAcquisition({
   installKey,
   installationCredential,
   origin = LINGGAN_LOCAL_ORIGIN,
-  fetchImpl = globalThis.fetch,
+  fetchImpl = PUBLIC_BROWSER_ORIGIN ? browserFetch : globalThis.fetch,
   health = null,
 } = {}) {
   if (typeof fetchImpl !== 'function') {
     return { mayExecute: false, decision: 'unavailable', nextPollAfterSeconds: 900 };
   }
-  const route = producerRoutesFromHealth(health)?.mediaAcquisitionClaim;
+  const route = PUBLIC_BROWSER_ORIGIN
+    ? publicBrowserReadiness.health.routes.localProducer.mediaAcquisitionClaim
+    : producerRoutesFromHealth(health)?.mediaAcquisitionClaim;
   if (!route || !String(installKey || '').trim() || !String(installationCredential || '').trim()) {
     return { mayExecute: false, decision: 'unavailable', nextPollAfterSeconds: 900 };
   }
@@ -963,7 +973,7 @@ export function createLocalSubmission({ producerInstanceId, taskId, attemptId, c
   return { contractVersion: SUBMISSION_VERSION, producerInstanceId, taskId, attemptId, submissionId, capturePackage };
 }
 
-export async function localPost(path, body, fetchImpl = globalThis.fetch) {
+export async function localPost(path, body, fetchImpl = PUBLIC_BROWSER_ORIGIN ? browserFetch : globalThis.fetch) {
   const response = await fetchImpl(`${LINGGAN_LOCAL_ORIGIN}${path}`, {
     method: 'POST', credentials: 'omit', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
   });
@@ -980,6 +990,7 @@ export function attemptStartIsAccepted(result) {
 }
 
 export function isTerminalLocalDeliveryResult(result) {
+  if (PUBLIC_BROWSER_ORIGIN && [401, 408, 425, 429, 503].includes(result?.status)) return false;
   return (result?.status >= 400 && result.status < 500) || result?.payload?.outcome === 'conflict';
 }
 

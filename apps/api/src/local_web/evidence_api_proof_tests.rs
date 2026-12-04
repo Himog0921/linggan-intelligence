@@ -91,6 +91,14 @@ async fn dead_controls_never_return_results_by_construction() {
         ] {
             assert_eq!(small[field], row[field], "changed {field}");
         }
+        assert_eq!(
+            small["media"]["cover"]["localAssetUrl"],
+            row["media"]["cover"]["localAssetUrl"]
+        );
+        assert_eq!(
+            small["media"]["cover"]["thumbnailUrl"],
+            row["media"]["cover"]["thumbnailUrl"]
+        );
         assert_eq!(small["media"]["imageCount"], 0);
         assert!(small["media"].get("images").is_none());
         let lanes = row["laneSummaries"].as_array().unwrap();

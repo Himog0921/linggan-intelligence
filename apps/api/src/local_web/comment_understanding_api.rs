@@ -26,6 +26,7 @@ pub(super) fn routes() -> Router<LocalWebState> {
         .route("/problems", get(problems))
         .route("/problems/{problem}", get(problem))
         .route("/consolidation", post(consolidate))
+        .route("/redirects/approve", post(approve))
         .route("/redirects/revoke", post(revoke))
 }
 
@@ -162,6 +163,16 @@ async fn consolidate(
         return ai_settings::unavailable();
     };
     ai_settings::respond(owner::start_consolidation(db, &body).await)
+}
+
+async fn approve(
+    State(state): State<LocalWebState>,
+    Json(body): Json<owner::ApproveConsolidation>,
+) -> Response {
+    let Some(db) = state.database.database() else {
+        return ai_settings::unavailable();
+    };
+    ai_settings::respond(owner::approve_consolidation(db, &body).await)
 }
 
 async fn revoke(

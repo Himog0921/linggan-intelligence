@@ -107,7 +107,7 @@ struct DetailPageRiskSignalBody {
 /// installation that owns the still-live `content_detail` claim.  This route
 /// never starts a browser, and an idempotent response is not evidence that
 /// Chrome navigated.
-async fn grant_detail_page_session_route(
+pub(super) async fn grant_detail_page_session_route(
     State(state): State<LocalWebState>,
     body: Bytes,
 ) -> Response {
@@ -231,7 +231,7 @@ fn detail_page_session_grant_error_code(error: &DetailPageSessionGrantError) -> 
     }
 }
 
-async fn report_detail_page_risk_signal_route(
+pub(super) async fn report_detail_page_risk_signal_route(
     State(state): State<LocalWebState>,
     body: Bytes,
 ) -> Response {
@@ -284,7 +284,7 @@ async fn report_detail_page_risk_signal_route(
 /// Chrome reports the durable progress of its locally consumed session. This
 /// route records observed navigation, pending delivery, or a terminal stop;
 /// it is never an API that can request or replay a browser action.
-async fn record_detail_page_session_navigation_route(
+pub(super) async fn record_detail_page_session_navigation_route(
     State(state): State<LocalWebState>,
     body: Bytes,
 ) -> Response {
@@ -490,7 +490,7 @@ impl AccountEligibilityObservationBody {
 
 /// Consume one closed producer observation. The raw platform id never leaves this stack frame;
 /// the evidence layer stores only its keyed digest and a server-owned eligibility projection.
-async fn report_account(State(state): State<LocalWebState>, body: Bytes) -> Response {
+pub(super) async fn report_account(State(state): State<LocalWebState>, body: Bytes) -> Response {
     let Some(database) = state.database.database() else {
         return local_read_json_error(
             axum::http::StatusCode::SERVICE_UNAVAILABLE,
@@ -632,7 +632,7 @@ struct FailureBody {
 /// page receipt. Record that fact and requeue only while the caller still owns
 /// this exact live claim. This endpoint never contacts a platform, accepts
 /// Evidence, or interprets raw browser error text.
-async fn failure(State(state): State<LocalWebState>, body: Bytes) -> Response {
+pub(super) async fn failure(State(state): State<LocalWebState>, body: Bytes) -> Response {
     let Some(database) = state.database.database() else {
         return local_read_json_error(
             axum::http::StatusCode::SERVICE_UNAVAILABLE,
@@ -713,7 +713,7 @@ fn failure_error_code(error: &DispatchFailureError) -> &'static str {
     }
 }
 
-fn payload(decision: &DispatchDecision) -> serde_json::Value {
+pub(super) fn payload(decision: &DispatchDecision) -> serde_json::Value {
     let mut payload = serde_json::json!({
         "decision": decision.code(),
         // The plugin must key off this and nothing else. A task body without
