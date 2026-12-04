@@ -1,6 +1,6 @@
 import { businessSettingsFixture } from '../settings/aiSettingsFixture.test-support';
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -261,6 +261,47 @@ describe("Topic React interaction and lifetime", () => {
     await userEvent.type(input, "材料 12{Enter}");
     await waitFor(() => expect(fetcher.mock.calls.filter(([path]) => path.includes("/overview?"))).toHaveLength(1));
     expect(await screen.findByRole("button", { name: "合成材料 12" })).toBeVisible();
+  });
+  it("charts known likes beyond the first batch and reads their material only on drill-down", async () => {
+    const works = [...Array.from({ length: 12 }, (_, index) => topicWork(index + 1)), { ...topicWork(0), likes: 48 }];
+    const all = topicSnapshot(works);
+    all.scope.materialsVersion = "synthetic-same-scope";
+    const first = {
+      ...all,
+      scope: { ...all.scope, loadedWorkCount: 12 },
+      works: works.slice(0, 12),
+      materialPage: { limit: 12, returned: 12, complete: false },
+      performanceSamples: { xhs: works.map(({ workRef, likes }) => [workRef, likes]) },
+    };
+    const fetcher = vi.fn(async (path: string) => jsonResponse(
+      path.includes("/summary?") ? first : path.includes("/overview?") ? all : defaultRead(path),
+    ));
+    vi.stubGlobal("fetch", fetcher);
+    page();
+    const chart = await screen.findByLabelText("已观察内容点赞分布");
+    const bar = within(chart).getByRole("button", { name: "21–99赞，1篇，查看作品" });
+    expect(fetcher.mock.calls.some(([path]) => path.includes("/overview?"))).toBe(false);
+    await userEvent.click(bar);
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByRole("button", { name: "合成材料 0" })).toBeVisible();
+    expect(document.querySelector('[data-action="load-next-materials"]')).toBeInTheDocument();
+  });
+  it("falls back to the original cover after a thumbnail load error", async () => {
+    const work = { ...topicWork(0), media: { cover: {
+      localAssetUrl: "/api/local/media/proof-original",
+      thumbnailUrl: "/api/local/derivative/proof-thumbnail",
+    } } };
+    const summary = { ...topicSnapshot([work]), materialPage: { limit: 12, returned: 1, complete: true } };
+    vi.stubGlobal("fetch", vi.fn(async (path: string) => jsonResponse(
+      path.includes("/summary?") ? summary : defaultRead(path),
+    )));
+    page();
+    const cover = await screen.findByRole("img", { name: "合成材料 0的已取得封面" });
+    expect(cover).toHaveAttribute("src", expect.stringContaining("/api/local/derivative/proof-thumbnail"));
+    fireEvent.error(cover);
+    expect(cover).toHaveAttribute("src", expect.stringContaining("/api/local/media/proof-original"));
+    fireEvent.error(cover);
+    expect(cover).not.toBeInTheDocument();
   });
   it("submits the editable manual form once with the exact selected source", async () => {
     const posts: Record<string, unknown>[] = [];

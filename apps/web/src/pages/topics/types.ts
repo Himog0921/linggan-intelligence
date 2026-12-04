@@ -327,7 +327,10 @@ export interface ScopeCounts {
   unclassifiedWorkCount: number;
 }
 
+export type PerformanceSample = Pick<Work, "workRef" | "platform" | "likes">;
+
 export interface Snapshot {
+  performanceSamples?: PerformanceSample[];
   domains: Domain[];
   topics: Topic[];
   works: Work[];

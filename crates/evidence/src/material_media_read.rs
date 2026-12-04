@@ -843,7 +843,7 @@ async fn read_derivative_rows(
              GROUP BY origin.content_public_ref,origin.slot_key \
          ), derivative_rows AS ( \
          SELECT requested_slots.content_public_ref,requested_slots.context_only,job.job_ref,job.slot_key,job.processor_kind,job.processor_version,job.input_scope,job.blob_sha256 AS input_blob_sha256,slot.ordinal AS slot_ordinal,job.created_at::text AS job_created_at, \
-             event.state,event.reason,derivative.derivative_ref,derivative.derivative_kind,derivative.storage_key, \
+             event.state,event.reason,derivative.derivative_ref,derivative.derivative_kind,derivative.storage_key,derivative.byte_size AS derivative_byte_size, \
              derived.display_text,derived.text_content AS research_text,derived.source_location AS derived_source_location,derived.language_state,derived.language_tag, \
              (restricted_slot.slot_key IS NOT NULL OR restricted_blob.blob_sha256 IS NOT NULL OR restricted_derivative.derivative_ref IS NOT NULL) AS disposition_restricted, \
              (retired.retired_job_ref IS NOT NULL) AS retired, \
@@ -944,6 +944,11 @@ fn project_derivative_rows(
             Value::Null
         };
         if kind == "thumbnail"
+            && row
+                .get::<Option<i64>, _>("derivative_byte_size")
+                .is_some_and(|bytes| {
+                    (1..=crate::material_storage_key::maximum_local_asset_bytes()).contains(&bytes)
+                })
             && let Some(location) = source_location.as_object_mut()
         {
             location.insert(

@@ -222,6 +222,12 @@ async fn creator_list_timings_preserve_json_and_have_only_fixed_numeric_phases()
         body["items"][0]["creatorKey"]
     );
     assert_eq!(cards["items"][0]["representativesDeferred"], true);
+    let card_work = &cards["items"][0]["representatives"][0];
+    assert!(card_work["relevance"].is_string());
+    assert_eq!(
+        card_work["relevance"],
+        body["items"][0]["representatives"][0]["relevance"]
+    );
     assert_eq!(
         cards["items"][0]["representatives"][0]["workRef"],
         body["items"][0]["representatives"][0]["workRef"]

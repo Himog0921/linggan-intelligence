@@ -605,8 +605,8 @@ fn compact_list_item(item: &mut serde_json::Map<String, Value>) {
             "state": media["state"],
             "cover": {
                 "state": media["cover"]["state"],
-                "localAssetUrl": media["cover"]["thumbnailUrl"].as_str()
-                    .or_else(|| media["cover"]["localAssetUrl"].as_str()),
+                "localAssetUrl": media["cover"]["localAssetUrl"],
+                "thumbnailUrl": media["cover"]["thumbnailUrl"],
             },
             "avatar": {
                 "state": media["avatar"]["state"],

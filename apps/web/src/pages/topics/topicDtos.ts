@@ -357,6 +357,15 @@ export const decodeMaterialBatch = (value: unknown) =>
     works: d.list(row, "works", work),
     nextCursor: nullable(row, "nextCursor", text),
   }));
+function performanceSamples(groups: Json): T.PerformanceSample[] {
+  return Object.entries(groups).flatMap(([platform, samples]) => {
+    if (!Array.isArray(samples)) throw new d.ShapeError("performanceSamples");
+    return samples.map((sample: unknown) => {
+      if (!Array.isArray(sample) || sample.length !== 2) throw new d.ShapeError("performanceSample");
+      return { platform, workRef: text(sample[0]), likes: sample[1] === null ? null : numeric(sample[1]) };
+    });
+  });
+}
 export const decodeSnapshot = (value: unknown): T.Snapshot =>
   d.decode(value, (row) => ({
     domains: d.list(row, "domains", (r) => ({
@@ -410,6 +419,7 @@ export const decodeSnapshot = (value: unknown): T.Snapshot =>
     })),
     methodVersion: d.str(row, "methodVersion"),
     sourceBoundary: d.str(row, "sourceBoundary"),
+    performanceSamples: optionalObject(row, "performanceSamples", performanceSamples),
     materialPage: optionalObject(row, "materialPage", (r) => ({
       limit: d.num(r, "limit"),
       returned: d.num(r, "returned"),

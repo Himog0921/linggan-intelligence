@@ -112,7 +112,10 @@ export function createTopicDialogs(context: TopicDialogsContext) {
     const source = activeDialog.snapshot || context.requireSnapshot();
     let ns = list(source.works);
     const refs = activeDialog.refs;
-    if (refs) ns = ns.filter((w) => refs.includes(w.workRef));
+    if (refs) {
+      const selected = new Set(refs);
+      ns = ns.filter((w) => selected.has(w.workRef));
+    }
     if (activeDialog.unassigned)
       ns = ns.filter((w) => !list(w.topicRefs).length);
     const q = activeDialog.query || "",

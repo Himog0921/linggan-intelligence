@@ -5,6 +5,7 @@ import { RouterProvider } from 'react-router/dom';
 import { ApiError } from '../shared/api';
 import { decode, obj, str } from '../shared/decode';
 import { NotFoundPage } from './NotFoundPage';
+import { PageLoadFailure } from './PageLoadFailure';
 import { OpportunityStatusProvider } from './OpportunityStatus';
 import { useTeamSession } from './useTeamSession';
 import { OPS_PATHS, COLLECTION_PATHS, CREATORS_PATH, EVIDENCE_PATH, COMMENTS_PATH, OPPORTUNITY_PATH, INVITATION_ACCEPT_PATH, PASSWORD_RESET_PATH, MODEL_SETTINGS_PATH, ACCOUNT_SETTINGS_PATH, TEAM_SETTINGS_PATH, WORKBENCH_PATH, TOPICS_PATH, OFFLINE_REVIEW_PATH } from './pages';
@@ -56,7 +57,7 @@ function CreationEntry() {
   return member.role === 'admin' ? <WorkbenchPage /> : <MemberWorkbench key={member.ref} memberRef={member.ref} />;
 }
 
-const router = createBrowserRouter([
+const router = createBrowserRouter([{ errorElement: <PageLoadFailure />, children: [
   { path: '/login', element: <Suspense fallback={<p role="status">正在打开工作台入口…</p>}><LoginPage /></Suspense> },
   { path: INVITATION_ACCEPT_PATH, HydrateFallback: () => <p role="status">正在打开团队邀请…</p>, lazy: async () => ({ Component: (await import('../pages/login/AcceptInvitationPage')).AcceptInvitationPage }) },
   { path: PASSWORD_RESET_PATH, HydrateFallback: () => <p role="status">正在打开密码重设…</p>, lazy: async () => ({ Component: (await import('../pages/login/PasswordResetPage')).PasswordResetPage }) },
@@ -74,7 +75,7 @@ const router = createBrowserRouter([
   { path: OFFLINE_REVIEW_PATH, HydrateFallback: () => <p role="status">正在打开离线预演…</p>, lazy: async () => ({ Component: (await import('../pages/topics/offline/OfflineReviewPage')).OfflineReviewPage }) },
   { path: '/topics/:canonical_key', HydrateFallback: () => <p role="status">正在打开 Topic 工作区…</p>, lazy: async () => ({ Component: (await import('../pages/topics/WorkspacePage')).WorkspacePage }) },
   { path: '*', element: <NotFoundPage /> },
-]);
+] }]);
 
 export function App() {
   return (

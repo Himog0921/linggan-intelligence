@@ -76,8 +76,7 @@ impl Entry {
             return Ok(Arc::clone(view));
         }
         let mut view = self.qualified.project(q)?;
-        view.scope["materialsVersion"] =
-            serde_json::json!(self.revision.materials_version(&key, &view)?);
+        view.material_query_key.clone_from(&key);
         let view = Arc::new(view);
         if views.len() >= 4 {
             views.pop_front();
@@ -231,44 +230,31 @@ impl TopicMapReadModel {
     }
 }
 
-impl SourceRevision {
-    fn materials_version(
-        &self,
-        query: &str,
-        view: &TopicMapSnapshot,
-    ) -> Result<String, TopicMapError> {
-        // Saving an alternative changes the saved-items dialog without changing the material list.
-        let material_tables: Vec<_> = self
-            .tables
-            .iter()
-            .filter(|(name, _)| {
-                !matches!(
-                    name.as_str(),
-                    "linggan_topic_map_alternative"
-                        | "linggan_topic_map_alternative_evidence"
-                        | "linggan_topic_map_receipt"
-                )
+impl TopicMapSnapshot {
+    /// Cache a digest of the exact qualified rows, their order and the chart statistics.
+    /// Counts-only readers do not need to serialize any material.
+    pub fn materials_version(&self) -> Result<&str, &str> {
+        self.material_version
+            .get_or_init(|| {
+                let encode_error = |error: serde_json::Error| error.to_string();
+                let mut row_bytes =
+                    serde_json::to_vec(&(&self.material_query_key, &self.statistics))
+                        .map_err(encode_error)?;
+                let mut digest = Sha256::new();
+                digest.update(&row_bytes);
+                for work in &self.works {
+                    row_bytes.clear();
+                    serde_json::to_writer(&mut row_bytes, work).map_err(encode_error)?;
+                    digest.update(b"\n");
+                    digest.update(&row_bytes);
+                }
+                Ok(format!("{:x}", digest.finalize()))
             })
-            .collect();
-        let authority = serde_json::to_vec(&(
-            &self.schema,
-            material_tables,
-            &self.topics,
-            &self.reading_authority,
-            query,
-        ))
-        .map_err(|err| TopicMapError::Source(err.to_string()))?;
-        let mut digest = Sha256::new();
-        digest.update(&authority);
-        for work in &view.works {
-            digest.update(work.work_ref.as_bytes());
-        }
-        Ok(digest
-            .finalize()
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect())
+            .as_deref()
+            .map_err(String::as_str)
     }
+}
+impl SourceRevision {
     /// Direction packets use work excerpts and accepted assignments. The caller
     /// separately checks the cutoff on appended comment-research rows.
     /// Current readings, research assignments and all other authority still require
@@ -693,6 +679,11 @@ pub(crate) async fn source_revision_in(
 /// audit/media details are supplied by the qualified evidence endpoint instead.
 pub fn overview(snapshot: &TopicMapSnapshot) -> Result<Value, serde_json::Error> {
     let mut value = serde_json::to_value(snapshot)?;
+    value["scope"]["materialsVersion"] = serde_json::json!(
+        snapshot
+            .materials_version()
+            .map_err(|msg| <serde_json::Error as serde::ser::Error>::custom(msg))?
+    );
     for work in value["works"].as_array_mut().into_iter().flatten() {
         if let Some(object) = work.as_object_mut() {
             object.remove("sourceManifest");
@@ -720,9 +711,32 @@ pub fn first_page(snapshot: &TopicMapSnapshot) -> Result<Value, serde_json::Erro
         .take(MATERIAL_PAGE_SIZE)
         .map(serde_json::to_value)
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(
-        serde_json::json!({"domains":snapshot.domains,"scope":scope,"topics":snapshot.topics,"works":works,"statistics":snapshot.statistics,"journey":snapshot.journey,"sources":snapshot.sources,"candidates":snapshot.candidates,"changes":snapshot.changes,"alternatives":snapshot.alternatives,"ownCreators":snapshot.own_creators,"methodVersion":snapshot.method_version,"sourceBoundary":snapshot.source_boundary,"materialPage":{"limit":MATERIAL_PAGE_SIZE,"returned":returned,"complete":returned==snapshot.works.len()}}),
-    )
+    let complete = returned == snapshot.works.len();
+    let mut page = serde_json::json!({
+        "domains": snapshot.domains, "scope": scope, "topics": snapshot.topics,
+        "works": works, "statistics": snapshot.statistics, "journey": snapshot.journey,
+        "sources": snapshot.sources, "candidates": snapshot.candidates, "changes": snapshot.changes,
+        "alternatives": snapshot.alternatives, "ownCreators": snapshot.own_creators,
+        "methodVersion": snapshot.method_version, "sourceBoundary": snapshot.source_boundary,
+        "materialPage": { "limit": MATERIAL_PAGE_SIZE, "returned": returned, "complete": complete }
+    });
+    if !complete {
+        page["scope"]["materialsVersion"] = serde_json::json!(
+            snapshot
+                .materials_version()
+                .map_err(|msg| <serde_json::Error as serde::ser::Error>::custom(msg))?
+        );
+        // Supply the chart and its drill-down without transferring content or media.
+        let mut samples = BTreeMap::<&str, Vec<_>>::new();
+        for work in &snapshot.works {
+            samples
+                .entry(&work.platform)
+                .or_default()
+                .push((work.work_ref, work.likes));
+        }
+        page["performanceSamples"] = serde_json::to_value(samples)?;
+    }
+    Ok(page)
 }
 
 #[cfg(test)]

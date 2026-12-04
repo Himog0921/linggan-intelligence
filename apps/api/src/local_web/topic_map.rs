@@ -264,7 +264,13 @@ async fn next_materials(
         Ok(snapshot) => snapshot,
         Err(response) => return response,
     };
-    if snapshot.scope["materialsVersion"].as_str() != Some(&version) {
+    let Ok(current_version) = snapshot.materials_version() else {
+        return error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "topic_map_read_unavailable",
+        );
+    };
+    if current_version != version {
         return error(StatusCode::CONFLICT, "topic_map_material_cursor_expired");
     }
     let Some(start) = snapshot
@@ -542,11 +548,11 @@ mod tests {
         let after_rebuild = model.read_page(&db, &query).await.unwrap();
         assert_ne!(before_rebuild.scope["asOf"], after_rebuild.scope["asOf"]);
         assert_eq!(
-            before_rebuild.scope["materialsVersion"],
-            after_rebuild.scope["materialsVersion"]
+            before_rebuild.materials_version().unwrap(),
+            after_rebuild.materials_version().unwrap()
         );
 
-        let app = super::super::app_with_database(db);
+        let app = super::super::app_with_database(db.clone());
         let summary = get(
             &app,
             &format!("/api/local/topic-map/summary?domainRef={domain}"),
@@ -558,6 +564,13 @@ mod tests {
         assert_eq!(summary.json["scope"]["totalWorkCount"], 14);
         let after = first.last().unwrap()["workRef"].as_str().unwrap();
         let version = summary.json["scope"]["materialsVersion"].as_str().unwrap();
+        assert_eq!(
+            summary.json["performanceSamples"]["xhs"]
+                .as_array()
+                .unwrap()
+                .len(),
+            14
+        );
         let saved = post(
             &app,
             "/api/local/topic-map/commands",
@@ -570,6 +583,15 @@ mod tests {
         )
         .await;
         assert_eq!(saved.status, StatusCode::OK, "{}", saved.text);
+        let other_domain = create_domain(&db, "合成其他领域").await;
+        seed_work(&db, other_domain, &Work::new("topic-other", "其他范围材料")).await;
+        let rebuilt = get(
+            &app,
+            &format!("/api/local/topic-map/summary/current?domainRef={domain}"),
+        )
+        .await;
+        assert_eq!(rebuilt.status, StatusCode::OK, "{}", rebuilt.text);
+        assert_eq!(rebuilt.json["scope"]["materialsVersion"], version);
         let next = get(
             &app,
             &format!("/api/local/topic-map/materials/{after}/{version}?domainRef={domain}"),
@@ -596,9 +618,23 @@ mod tests {
             .map(|work| &work["workRef"])
             .collect();
         assert_eq!(combined, full);
+        seed_work(
+            &db,
+            domain,
+            &Work::new("topic-list-new", "同一范围新增材料"),
+        )
+        .await;
+        let rebuilt = get(
+            &app,
+            &format!("/api/local/topic-map/summary/current?domainRef={domain}"),
+        )
+        .await;
+        assert_eq!(rebuilt.status, StatusCode::OK, "{}", rebuilt.text);
+        assert_eq!(rebuilt.json["scope"]["totalWorkCount"], 15);
+        assert_ne!(rebuilt.json["scope"]["materialsVersion"], version);
         let stale = get(
             &app,
-            &format!("/api/local/topic-map/materials/{after}/expired?domainRef={domain}"),
+            &format!("/api/local/topic-map/materials/{after}/{version}?domainRef={domain}"),
         )
         .await;
         assert_eq!(stale.status, StatusCode::CONFLICT);

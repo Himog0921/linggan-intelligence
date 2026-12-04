@@ -55,7 +55,9 @@ async fn read_in(
             if let Some(works) = item["representatives"].as_array_mut() {
                 works.truncate(1);
                 if let Some(work) = works.first_mut().and_then(Value::as_object_mut) {
-                    work.retain(|key, _| matches!(key.as_str(), "workRef" | "title" | "likes"));
+                    work.retain(|key, _| {
+                        matches!(key.as_str(), "workRef" | "title" | "likes" | "relevance")
+                    });
                 }
             }
             item["representativesDeferred"] = json!(true);

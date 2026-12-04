@@ -231,6 +231,7 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
   let nextMaterialCursor: string | null = null;
   let materialPageLoading = false;
   let materialPageError = "";
+  let subsetRead = 0;
   let snapshot: T.Snapshot | null = null,
     progress: TopicProgress | null = null,
     loading = false,
@@ -2131,7 +2132,34 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
       return;
     }
     if (action === "subset") {
-      openDialog("materials", { refs: id ? id.split(",") : [] });
+      const refs = id ? id.split(",") : [];
+      if (!currentSnapshot.performanceSamples || !nextMaterialCursor) {
+        openDialog("materials", { refs });
+        return;
+      }
+      const loaded = new Set(currentSnapshot.works.map(work => work.workRef));
+      if (refs.every(ref => loaded.has(ref))) {
+        openDialog("materials", { refs });
+        return;
+      }
+      const epoch = fetchEpoch, owner = dialogRevision, read = ++subsetRead;
+      const isCurrent = () => epoch === fetchEpoch && owner === dialogRevision && read === subsetRead;
+      notice = "正在读取所选材料…";
+      renderNotice();
+      try {
+        const full = await request(`/api/local/topic-map/overview?${query()}`, decodeSnapshot);
+        if (!isCurrent()) return;
+        if (full.scope.materialsVersion !== currentSnapshot.scope.materialsVersion) {
+          notice = "材料范围已更新，请重新读取图谱后查看。";
+        } else {
+          notice = "";
+          openDialog("materials", { refs, snapshot: full });
+        }
+      } catch (error) {
+        if (!isCurrent()) return;
+        notice = `所选材料读取失败：${caught(error).message}`;
+      }
+      renderNotice();
       return;
     }
     if (action === "unassigned") {

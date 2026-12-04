@@ -102,6 +102,7 @@ function parseListMedia(media: Json | null): ListMedia {
     state: optStr(source, 'state'),
     coverState: optStr(cover, 'state') ?? 'NOT_OBSERVED',
     coverUrl: imagePath(cover.localAssetUrl),
+    coverThumbnailUrl: imagePath(cover.thumbnailUrl),
     avatarState: optStr(avatar, 'state') ?? 'NOT_OBSERVED',
     avatarUrl: optStr(avatarBlob, 'deliveryState') === 'INLINE_SAFE' ? mediaPath(avatar.localAssetUrl) : null,
     imageCount: optNum(source, 'imageCount') ?? images.length,
