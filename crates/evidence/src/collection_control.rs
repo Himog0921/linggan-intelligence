@@ -2385,11 +2385,9 @@ fn closed_monitor_reason(value: &str) -> &'static str {
         .unwrap_or(MONITOR_COMMAND_REASON_NOT_RECOGNIZED)
 }
 
-/// 「一轮合格的关键词建档」这条判据本身。
-///
-/// 判据只有这一处定义，避免同一件事在两处各写一遍、日后各自漂移。比较运算符由调用方拼
-/// （`$target_predicate`）：目前只剩批量一个调用方，用 `= ANY($1)`。单目标那一版入口在
-/// `#280` 拆掉建档闸门后就没有生产调用方，已随本次清理一并删除。
+/// 已接纳的深度建档搜索可以证明完整搜索边界，也可以提供独立的巡查起始样本。
+/// 样本至少有 20 篇已接纳的不同作品，覆盖常用的一轮巡查规模。完成下拉预算或
+/// 页面停止加载时可以复用该样本，搜索包本身的覆盖结论仍由原始任务规格决定。
 macro_rules! keyword_baseline_sql {
     ($target_predicate:expr) => {
         concat!(
@@ -2409,9 +2407,19 @@ macro_rules! keyword_baseline_sql {
                AND receipt.material_admission='ACCEPTED' \
                AND receipt.execution_effect='COMPLETED_LIVE_STEP' \
                AND layer->>'capability'='discovery_search' \
-               AND ",
+               AND (",
             surface_scan_complete_sql!(),
-            " \
+            " OR (package.checkpoint #>> '{surfaceReceipt,stopReason}' IN ('scroll_budget_completed','no_progress') \
+                    AND (layer->>'failed')::integer=0 \
+                    AND (layer->>'notAttempted')::integer=0 \
+                    AND (layer->>'acquired')::integer>=20 \
+                    AND (SELECT count(DISTINCT finding.content_public_ref) \
+                         FROM linggan_material_discovery_finding finding \
+                         JOIN linggan_runtime_record_disposition disposition \
+                           ON disposition.package_ref=finding.package_ref \
+                          AND disposition.record_ordinal=finding.record_ordinal \
+                         WHERE finding.package_ref=package.package_ref \
+                           AND disposition.disposition='accepted_for_library_discovery')>=20)) \
                AND NOT EXISTS (SELECT 1 FROM linggan_runtime_record_disposition disposition \
                                WHERE disposition.package_ref=package.package_ref \
                                  AND disposition.disposition='quarantined')",
@@ -2468,21 +2476,8 @@ pub(crate) async fn keyword_archive_baseline_in(
 /// 没出现的是「还没建过」，不是「读不到」——读不到会以 `Err` 的形式浮上来，由调用方
 /// 决定怎么如实呈现，而不是在这里默默压成 false。
 ///
-/// 关键词没有建档生命周期：`0042` 用 CHECK 禁止它进入 `archiving`/`archived`，理由写在
-/// 那条迁移里——「Keyword observation has a monitor lifecycle, not a creator archive
-/// lifecycle」。所以这件事不存成状态，而是**每次读的时候从证据里查出来**，与本仓库
-/// 对生命周期的一贯理解一致：生命周期点不是第二份材料事实，是读取时的组合。
-///
-/// 要证明的事与博主基线相同——「这一轮把该翻的表面翻完了，而且没有一条材料被隔离」
-/// ——只是证据长在不同的包上：博主看 `author_profile`，关键词看 `discovery_search`。
-///
-/// **采完就算不够**：要么把这个词的搜索面翻到底，要么采满了工单给的篇数
-/// （`surface_scan_complete_sql!`）。中途因为失败或没尝试而停下的一轮不算建档——把它
-/// 算作完成，等于宣布一个没挖完的词已经建好档，之后所有基于它的判断都建立在一个不完整
-/// 的底座上，而且没人看得出来。
-///
-/// 只有一个入口。此前另有一个查单个目标的版本，在 `#280` 拆掉建档闸门后就没有生产调用
-/// 方了，只剩测试在调；同一个判据有两份入口，读的人就得先判断该信哪一个。
+/// 关键词没有建档生命周期（0042）。搜索基线实时读取已接纳的回执，
+/// 作品详情由独立判据判断。
 pub async fn keyword_baselines_qualified(
     database: &Database,
     target_refs: &[Uuid],

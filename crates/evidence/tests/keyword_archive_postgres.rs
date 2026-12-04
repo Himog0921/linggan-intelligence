@@ -208,6 +208,59 @@ async fn a_keyword_that_scanned_its_surface_to_the_bottom_counts_as_archived() {
     assert!(qualified, "翻到底且无隔离的一轮就是建档");
 }
 
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL 16 proof harness"]
+async fn an_accepted_keyword_starter_sample_reuses_search_evidence() {
+    let database = proof_database("keyword_archive_starter_sample").await;
+    for (keyword, stop_reason, records_count, acquired, expected) in [
+        ("starter-scroll", "scroll_budget_completed", 20, 20, true),
+        ("starter-stable", "no_progress", 20, 20, true),
+        ("starter-too-few", "scroll_budget_completed", 19, 19, false),
+        ("starter-missing-records", "scroll_budget_completed", 1, 20, false),
+        ("starter-risk", "risk_control", 20, 20, false),
+    ] {
+        let records = (0..records_count)
+            .map(|ordinal| {
+                let work = format!("{keyword}-{ordinal}");
+                discovery_card(
+                    &work,
+                    "建档样本",
+                    "12",
+                    &format!("https://www.xiaohongshu.com/search_result/{work}?xsec_token=ABstarter"),
+                )
+            })
+            .collect();
+        submit_package_for_domain(
+            &database,
+            PEER_DOMAIN,
+            keyword,
+            "deep_archive",
+            serde_json::json!({"query":keyword}),
+            FIXTURE_QUOTA,
+            "discovery_search",
+            search_coverage(keyword, acquired),
+            serde_json::json!({"surfaceReceipt":{"stopReason":stop_reason,"scrollActions":9}}),
+            records,
+        )
+        .await;
+        let target_ref = sqlx::query_scalar(
+            "SELECT target_ref FROM collection_observation_target WHERE identity_key=$1",
+        )
+        .bind(keyword)
+        .fetch_one(database.pool())
+        .await
+        .unwrap();
+        assert_eq!(
+            keyword_baselines_qualified(&database, &[target_ref])
+                .await
+                .unwrap()
+                .contains(&target_ref),
+            expected,
+            "{keyword}",
+        );
+    }
+}
+
 /// 历史巡查状态只允许修复**缺失**的搜索面。已经有合格搜索面的词即使尚欠详情，也必须
 /// 从具体作品的详情补采继续；不能借「补档」把整张搜索面重新跑一遍。
 #[tokio::test]
