@@ -298,6 +298,7 @@ export function ResearchRecords({ domain, runs, runRef, nav, close, expand }: {
                 {!item.judgmentOnly && item.reviewContract
                   ? ` · 当前确认 ${Object.values(item.pairReviews).filter(review => review === 'approved').length} 项`
                   : !item.judgmentOnly && item.redirects !== null ? ` · 合并 ${item.redirects} 项` : ''}{reason ? ` · ${why(reason)}` : ''}
+                {item.reviewFailure ? <p>回包校验失败{item.askedPairs == null ? '' : ` · 已派发 ${item.askedPairs} 对`} · {item.reviewFailure}</p> : null}
                 {item.pairReceipts ? <PairReceipts batch={item} definitions={runs.data.reviewDefinitions}
                   domain={domain} canReview={!runs.data.consolidationPilotOnly} refresh={() => {
                     void runs.refetch();

@@ -28,7 +28,7 @@ pub use accept::{
     TargetOutcome, UnitRejection, accept_unit,
 };
 pub(crate) use consolidation::{
-    CONSOLIDATION_CONTRACT, JUDGMENT_INSTRUCTION, assess_consolidation, consolidation_schema,
+    CONSOLIDATION_CONTRACT, CONSOLIDATION_WIRE, JUDGMENT_INSTRUCTION, assess_consolidation, consolidation_schema,
 };
 pub use context::work_context;
 pub use contract::{
