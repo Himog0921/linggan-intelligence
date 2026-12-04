@@ -8,6 +8,19 @@
 .drawer :global(.c-dw-kicker){display:none}
 .drawer :global(.c-dw-meta){flex-wrap:wrap}
 .drawer :global(.c-dw-identity){min-width:0;flex:1}
+/* Identity: the heading takes focus on open for screen readers; it is not a control, so no ring around the name. */
+.drawer :global(.c-dw-title:focus),.drawer :global(.c-dw-title:focus-visible){outline:none;box-shadow:none}
+.drawer :global(.c-dw-name-row){align-items:center;gap:var(--lgi-space-3)}
+.drawer :global(.c-dw-meta){gap:var(--lgi-space-2);margin-top:var(--lgi-space-1);font-size:var(--lgi-type-label-size)}
+.drawer :global(.c-dw-meta-dot){width:calc(var(--lgi-space-1) * .75);height:calc(var(--lgi-space-1) * .75);border-radius:0}
+.handle{font-family:var(--lgi-font-data);color:var(--lgi-body)}
+/* Watch state: a tinted tag with the same square dot as the status strip; no outline. */
+.drawer :global(.c-dw-watch-badge){gap:var(--lgi-space-2);padding:var(--lgi-space-1) var(--lgi-space-2);border:0;border-radius:0;background:var(--lgi-canvas-sunken);color:var(--lgi-muted);font:var(--lgi-weight-semibold) var(--lgi-type-aux-size)/var(--lgi-type-aux-leading) var(--lgi-font-ui);letter-spacing:0;white-space:nowrap}
+.drawer :global(.c-dw-watch-badge i){width:calc(var(--lgi-space-1) * 1.5);height:calc(var(--lgi-space-1) * 1.5);border-radius:0;background:var(--lgi-unknown-dot)}
+.drawer :global(.c-dw-watch-badge[data-state="active"]){background:var(--lgi-success-soft);color:var(--lgi-success)}
+.drawer :global(.c-dw-watch-badge[data-state="active"] i){background:var(--lgi-success-dot)}
+.drawer :global(.c-dw-watch-badge[data-state="paused"]){background:var(--lgi-warning-soft);color:var(--lgi-warning)}
+.drawer :global(.c-dw-watch-badge[data-state="paused"] i){background:var(--lgi-warning-dot)}
 .drawer .inspectorActions{flex-direction:row;flex-wrap:wrap;align-items:center;justify-content:flex-end;max-width:100%;gap:var(--lgi-space-2)}
 .sourceAction{text-decoration:none;white-space:nowrap}
 .sourceAction>span{display:inline-flex;align-items:center;gap:var(--lgi-space-2)}
@@ -211,15 +224,26 @@ button.recentTitle:hover{text-decoration:underline;text-decoration-color:var(--l
 
 /* ── 巡查 ─────────────────────────────────────────────────── */
 .patrol{min-width:0}
-.ruleGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--lgi-space-5);margin:0;padding:0;list-style:none}
-.ruleGrid>li{display:flex;min-width:0}
-.ruleGrid .card{flex:1}
-.ruleReadout{margin:0}
-.ruleReadout dt{color:var(--lgi-muted);font-size:var(--lgi-type-aux-size)}
-.ruleReadout dd{margin:var(--lgi-space-1) 0 0;font:var(--lgi-type-metric-weight) var(--lgi-type-metric-size)/var(--lgi-type-metric-leading) var(--lgi-font-ui)}
-.card[data-muted=true] .ruleReadout dd{color:var(--lgi-muted)}
-.card[data-muted=true] .facts{background:var(--lgi-canvas)}
-.ruleState{display:inline-flex;align-items:center;gap:var(--lgi-space-2);color:var(--lgi-muted);font-size:var(--lgi-type-aux-size);white-space:nowrap}
+/* Rules: one card, one row per rule. Labels are column heads, so each rule costs a single line. */
+.ruleCard{gap:var(--lgi-space-3);padding:var(--lgi-space-4) var(--lgi-space-5) var(--lgi-space-2)}
+.ruleTable{min-width:calc(var(--lgi-space-24) * 6)}
+.ruleColName{width:18%}
+.ruleColShort{width:9%}
+.ruleColTime{width:16%}
+.ruleColActions{width:calc(var(--lgi-space-24) * 1.25)}
+.ruleTable th,.ruleTable td{padding-left:var(--lgi-space-2);padding-right:var(--lgi-space-2)}
+.ruleTable td,.ruleTable tbody th{padding-top:var(--lgi-space-2);padding-bottom:var(--lgi-space-2)}
+.ruleTable th:first-child,.ruleTable td:first-child{padding-left:0}
+.ruleTable th:last-child,.ruleTable td:last-child{padding-right:0}
+.ruleTable tbody tr:hover td,.ruleTable tbody tr:hover th{background:none}
+.ruleTable tbody th{font-weight:var(--lgi-weight-regular)}
+.ruleTable tr[data-muted=true] td,.ruleTable tr[data-muted=true] .ruleName{color:var(--lgi-muted)}
+.ruleName{margin-right:var(--lgi-space-3);font-weight:var(--lgi-weight-semibold)}
+.ruleTable td.ruleScope{color:var(--lgi-body);white-space:normal;line-height:var(--lgi-type-aux-leading)}
+.ruleActions{display:flex;align-items:center;justify-content:flex-end;gap:var(--lgi-space-1)}
+.ruleConfirm td{padding-top:0;border-top:0;background:var(--lgi-signal-faint)}
+.ruleConfirm .ruleActions{padding:var(--lgi-space-2) var(--lgi-space-3)}
+.ruleState{display:inline-flex;vertical-align:middle;align-items:center;gap:var(--lgi-space-2);color:var(--lgi-muted);font-size:var(--lgi-type-aux-size);white-space:nowrap}
 .ruleState::before{content:"";width:calc(var(--lgi-space-1) * 1.5);height:calc(var(--lgi-space-1) * 1.5);background:var(--lgi-unknown-dot)}
 .ruleState[data-on=true]{color:var(--lgi-success)}
 .ruleState[data-on=true]::before{background:var(--lgi-success-dot)}
@@ -238,14 +262,24 @@ button.recentTitle:hover{text-decoration:underline;text-decoration-color:var(--l
 .compareGrid>li{display:flex;min-width:0}
 .compareGrid .card{flex:1}
 .compareGrid .card[data-primary=true]{border-color:var(--lgi-ink)}
-.compareReadout{margin:0;padding-top:var(--lgi-space-4);border-top:var(--lgi-action-border-width) solid var(--lgi-hairline)}
-.compareReadout dt{color:var(--lgi-muted);font-size:var(--lgi-type-aux-size)}
-.compareReadout dd{margin:var(--lgi-space-1) 0 0}
-.compareText{display:grid;gap:var(--lgi-space-2);justify-items:start}
+/* Compare cards are read side by side: tight rhythm, every number in one row. */
+.compareCard{gap:var(--lgi-space-3);padding:var(--lgi-space-4)}
+.compareCard .cardHead{min-height:0}
+.metricRow{display:grid;grid-template-columns:minmax(0,1.3fr) repeat(3,minmax(0,1fr));align-items:end;gap:var(--lgi-space-3);padding:var(--lgi-space-3) var(--lgi-space-4)}
+.metricRow>div{min-width:0}
+.metricRow dt{color:var(--lgi-muted);font-size:var(--lgi-type-aux-size);white-space:nowrap}
+.metricRow dd{margin:0;font-size:var(--lgi-type-label-size);font-weight:var(--lgi-weight-semibold);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.metricRow>[data-focus] dd{font-size:var(--lgi-type-object-size);line-height:var(--lgi-type-object-leading)}
+.compareCard[data-primary=true] .metricRow>[data-focus] dd{color:var(--lgi-signal-ink)}
+.meta[data-tone=warn]{color:var(--lgi-warning)}
+.dossierBar{display:flex;align-items:center;flex-wrap:wrap;gap:var(--lgi-space-1) var(--lgi-space-4);min-width:0}
+.compareCard .dossierBar{margin-top:auto}
+.replacePicker{display:inline-flex;align-items:center;gap:var(--lgi-space-1);min-width:0;max-width:60%;margin-left:auto;color:var(--lgi-muted);font-size:var(--lgi-type-aux-size);white-space:nowrap}
 .intro{display:flex;align-items:flex-start;gap:var(--lgi-space-3);min-width:0}
-.intro h3{margin:0;font:var(--lgi-weight-semibold) var(--lgi-type-body-size)/var(--lgi-type-body-leading) var(--lgi-font-ui);overflow-wrap:anywhere}
+.intro>div{min-width:0}
+.intro h3{display:-webkit-box;margin:0;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:2;font:var(--lgi-weight-semibold) var(--lgi-type-label-size)/var(--lgi-type-body-leading) var(--lgi-font-ui);overflow-wrap:anywhere}
 .intro p{margin:var(--lgi-space-1) 0 0}
-.cover{width:calc(var(--lgi-space-24) * .75);aspect-ratio:3/4;flex:0 0 auto;overflow:hidden;background:var(--lgi-canvas-low)}
+.cover{width:var(--lgi-space-12);aspect-ratio:3/4;flex:0 0 auto;overflow:hidden;background:var(--lgi-canvas-low)}
 .cover img{object-fit:contain;width:100%;height:100%}
 .metricValue{font:var(--lgi-type-metric-weight) var(--lgi-type-metric-size)/var(--lgi-type-metric-leading) var(--lgi-font-data);font-variant-numeric:tabular-nums}
 .metricValue[data-focus=true]{color:var(--lgi-signal-ink)}
@@ -285,7 +319,7 @@ button.recentTitle:hover{text-decoration:underline;text-decoration-color:var(--l
   .drawer :global(.c-dw-body){padding:var(--lgi-space-4)}
   .status{grid-template-columns:repeat(2,minmax(0,1fr))}
   .status>div:last-child{grid-column:1/-1}
-  .recentColumns,.ruleGrid{grid-template-columns:1fr}
+  .recentColumns{grid-template-columns:1fr}
   .catalogFilter{grid-template-columns:1fr auto}
   .catalogFilter>:last-child{grid-column:1/-1}
   .claimSources{grid-template-columns:1fr}

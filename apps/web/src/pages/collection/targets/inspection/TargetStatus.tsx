@@ -28,8 +28,7 @@ export function TargetStatus({data,params}:{data:Drawer;params:URLSearchParams})
     <div><dt>上次结果</dt><dd>{i.hits===null?'—':<>抓到 <b>{number(i.hits)}</b> 篇{i.latestNew!==null&&i.latestNew>0?<>，新 <b>{number(i.latestNew)}</b> 篇</>:''}</>}</dd></div>
     <div><dt>作品详情</dt><dd>{detailsKnown?<><b>{number(i.details)}</b> / {number(i.works)} 篇已取得</>:'—'}
       {i.missing!==null&&i.missing>0&&<Link className={styles.statusLink} to={pendingHref}>{number(i.missing)} 篇待补</Link>}
-      {i.blocked!==null&&i.blocked>0&&<span className={styles.statusSub} data-tone="warn">{number(i.blocked)} 篇无法采集</span>}
-      {i.quarantined!==null&&i.quarantined>0&&<span className={styles.statusSub} data-tone="warn">{number(i.quarantined)} 条待人工核对</span>}
+      {((i.blocked??0)>0||(i.quarantined??0)>0)&&<span className={styles.statusSub} data-tone="warn">{[(i.blocked??0)>0?`${number(i.blocked)} 篇无法采集`:null,(i.quarantined??0)>0?`${number(i.quarantined)} 条待人工核对`:null].filter(Boolean).join(' · ')}</span>}
     </dd></div>
   </dl>;
 }

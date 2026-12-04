@@ -1,6 +1,6 @@
 import { IntelligenceIcon } from '../../../shared/IntelligenceIcon';
 import { createPortal } from 'react-dom';
-import { useEffect,useRef } from 'react';
+import { Fragment,useEffect,useRef } from 'react';
 import { Link,useNavigate } from 'react-router';
 import { decodeDrawer,type Drawer } from './api';
 import { useRead,listHref,type Commands } from './useWorkspace';
@@ -51,7 +51,7 @@ export function TargetDrawer({targetRef,params,commands,revision}:{targetRef:str
         <div className="c-dw-name-row"><h2 id="c-drawer-title" className="c-dw-title" tabIndex={-1} ref={heading}>{t?.name??error??'正在读取观察目标'}</h2>
           {t&&<span className="c-dw-watch-badge" data-state={t.lifecycle==='dismissed'?'stopped':t.lifecycle==='paused'?'paused':t.monitoring?'active':'inactive'}><i aria-hidden="true"/>{t.lifecycle==='dismissed'?'已停止观察':t.lifecycle==='paused'?'已暂停':t.monitoring?'观察中':'未开启观察'}</span>}
         </div>
-        {t&&<div className="c-dw-meta"><span>{t.platform==='xhs'?'小红书':t.platform}</span>{t.kind==='creator'?` · ${t.handle}`:''}<i className="c-dw-meta-dot" aria-hidden="true"/><span>{t.group}</span></div>}
+        {t&&<div className="c-dw-meta">{[t.platform==='xhs'?'小红书':t.platform,t.kind==='creator'?t.handle:null,t.group].filter((part):part is string=>Boolean(part)).map((part,index)=><Fragment key={index}>{index>0&&<i className="c-dw-meta-dot" aria-hidden="true"/>}<span className={index===1&&t.kind==='creator'?styles.handle:undefined}>{part}</span></Fragment>)}</div>}
       </div></div>
       <div className={`c-dw-actions ${styles.inspectorActions}`}>
         {t&&<ActionButton variant="primary" onClick={()=>navigate(listHref(params,{rule:targetRef}))}><IntelligenceIcon name="adjust" size={16}/>管理巡查</ActionButton>}

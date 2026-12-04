@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { ActionButton } from '../../../shared/ActionButton';
 import type { Drawer } from './api';
@@ -43,47 +43,58 @@ export function Patrol({ data, params, commands }: { data: Drawer; params: URLSe
     <>
       <TargetStatus data={data} params={params} />
       <section className={`c-dw-section ${styles.patrol}`} aria-labelledby="patrol-rules-title">
-        <div className={styles.sectionHead}>
-          <h3 id="patrol-rules-title">巡查规则{rules?.length ? <span className={styles.count}>{rules.length}</span> : null}</h3>
-        </div>
-        {rules === null ? (
-          <p className={styles.empty}>巡查规则暂时读不到，请稍后刷新。</p>
-        ) : rules.length === 0 ? (
-          <p className={styles.empty}>还没有巡查规则，点右上角「管理巡查」添加。</p>
+        {rules === null || rules.length === 0 ? (
+          <>
+            <div className={styles.sectionHead}><h3 id="patrol-rules-title">巡查规则</h3></div>
+            <p className={styles.empty}>{rules === null ? '巡查规则暂时读不到，请稍后刷新。' : '还没有巡查规则，点右上角「管理巡查」添加。'}</p>
+          </>
         ) : (
-          <ul className={styles.ruleGrid}>
-            {rules.map((r) => (
-              <li key={r.ruleRef}>
-                <article className={styles.card} data-muted={!r.enabled} aria-labelledby={`rule-${r.ruleRef}`}>
-                  <div className={styles.cardHead}>
-                    <h4 id={`rule-${r.ruleRef}`} className={styles.cardTitle}>{ruleTitle(r.slot)}</h4>
-                    <span className={styles.ruleState} data-on={r.enabled}>{r.enabled ? '巡查中' : '已暂停'}</span>
-                  </div>
-                  <dl className={styles.ruleReadout}>
-                    <div><dt>频率</dt><dd>{frequency(r.interval)}</dd></div>
-                  </dl>
-                  <dl className={`${styles.facts} ${styles.factList}`}>
-                    <div><dt>采集范围</dt><dd>{scope(r)}</dd></div>
-                    <div><dt>下次巡查</dt><dd className={styles.moment}>{r.enabled ? r.next ?? '未排定' : '—'}</dd></div>
-                    <div><dt>上次成功</dt><dd className={styles.moment}>{r.last ?? '暂无'}</dd></div>
-                  </dl>
-                  {retiring === r.ruleRef ? (
-                    <div className={styles.cardActions} role="group" aria-label="确认移除规则">
-                      <span className={styles.confirmCopy}>移除后不再巡查</span>
-                      <ActionButton variant="quiet" onClick={() => setRetiring(null)}>取消</ActionButton>
-                      <ActionButton variant="danger" disabled={commands.busy} onClick={() => retire(r)}>确认移除</ActionButton>
-                    </div>
-                  ) : (
-                    <div className={styles.cardActions}>
-                      <ActionButton variant="quiet" onClick={() => navigate(listHref(params, { rule: t.targetRef, rule_slot: r.slot }))}>编辑</ActionButton>
-                      <ActionButton variant="quiet" disabled={commands.busy} onClick={() => send(r, r.enabled ? 'pause' : 'resume')}>{r.enabled ? '暂停' : '启用'}</ActionButton>
-                      {rules.length > 1 && <ActionButton variant="quiet" disabled={commands.busy} onClick={() => setRetiring(r.ruleRef)}>移除</ActionButton>}
-                    </div>
-                  )}
-                </article>
-              </li>
-            ))}
-          </ul>
+          <div className={`${styles.card} ${styles.ruleCard}`}>
+            <div className={styles.cardHead}>
+              <span className={styles.identifier} aria-hidden="true">{String(rules.length).padStart(2, '0')}</span>
+              <h3 id="patrol-rules-title" className={styles.cardTitle}>巡查规则</h3>
+            </div>
+            <div className={styles.tableScroll}>
+              <table className={`${styles.table} ${styles.ruleTable}`}>
+                <colgroup><col className={styles.ruleColName} /><col className={styles.ruleColShort} /><col /><col className={styles.ruleColTime} /><col className={styles.ruleColTime} /><col className={styles.ruleColActions} /></colgroup>
+                <thead><tr><th scope="col">规则</th><th scope="col">频率</th><th scope="col">采集范围</th><th scope="col">下次巡查</th><th scope="col">上次成功</th><th scope="col"><span className="v7-sr-only">操作</span></th></tr></thead>
+                <tbody>
+                  {rules.map((r) => (
+                    <Fragment key={r.ruleRef}>
+                      <tr data-muted={!r.enabled}>
+                        <th scope="row">
+                          <span className={styles.ruleName}>{ruleTitle(r.slot)}</span>
+                          <span className={styles.ruleState} data-on={r.enabled}>{r.enabled ? '巡查中' : '已暂停'}</span>
+                        </th>
+                        <td>{frequency(r.interval)}</td>
+                        <td className={styles.ruleScope} title={scope(r)}>{scope(r)}</td>
+                        <td className={styles.moment}>{r.enabled ? r.next ?? '未排定' : '—'}</td>
+                        <td className={styles.moment}>{r.last ?? '暂无'}</td>
+                        <td>
+                          <div className={styles.ruleActions}>
+                            <ActionButton variant="quiet" onClick={() => navigate(listHref(params, { rule: t.targetRef, rule_slot: r.slot }))}>编辑</ActionButton>
+                            <ActionButton variant="quiet" disabled={commands.busy} onClick={() => send(r, r.enabled ? 'pause' : 'resume')}>{r.enabled ? '暂停' : '启用'}</ActionButton>
+                            {rules.length > 1 && <ActionButton variant="quiet" disabled={commands.busy || retiring === r.ruleRef} onClick={() => setRetiring(r.ruleRef)}>移除</ActionButton>}
+                          </div>
+                        </td>
+                      </tr>
+                      {retiring === r.ruleRef && (
+                        <tr className={styles.ruleConfirm}>
+                          <td colSpan={6}>
+                            <div className={styles.ruleActions} role="group" aria-label="确认移除规则">
+                              <span className={styles.confirmCopy}>移除「{ruleTitle(r.slot)}」后不再按它巡查</span>
+                              <ActionButton variant="quiet" onClick={() => setRetiring(null)}>取消</ActionButton>
+                              <ActionButton variant="danger" disabled={commands.busy} onClick={() => retire(r)}>确认移除</ActionButton>
+                            </div>
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
         )}
       </section>
     </>

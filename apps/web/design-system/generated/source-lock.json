@@ -1,5 +1,5 @@
 {
-  "fingerprint": "9ebdb32c13a7760d65414231fae5322f5bbe722d28928ffe84a89210406f92cd",
+  "fingerprint": "33903f141a5469a6aa6f610c5527ce54baa9e3ad6f90c2f312d8e998dff39e0b",
   "inputs": [
     {
       "path": "AGENTS.md",
@@ -267,7 +267,7 @@
     },
     {
       "path": "apps/web/src/pages/collection/targets/TargetDrawer.tsx",
-      "sha256": "d1e3d5d3b612a34760a31d75e034d4d0c0931646088c7b35d5a3b02ba512ebd5"
+      "sha256": "c7b383beb86b0fe426336938c5db38d4aaa0355acca082cee17e0879c66633ee"
     },
     {
       "path": "apps/web/src/pages/collection/targets/TargetModals.tsx",
@@ -287,7 +287,7 @@
     },
     {
       "path": "apps/web/src/pages/collection/targets/inspection/InspectorSelect.tsx",
-      "sha256": "a58110e4dfe87b412a19c75df1f7e97617d59c24e7ea66f734a997e06ba3e051"
+      "sha256": "a79150835751b2b78bdfba5dedb47f4760caabf33d313a34b26cbd1f1e0582bf"
     },
     {
       "path": "apps/web/src/pages/collection/targets/inspection/KeywordRounds.tsx",
@@ -307,7 +307,7 @@
     },
     {
       "path": "apps/web/src/pages/collection/targets/inspection/WorkComparisonPanel.tsx",
-      "sha256": "ade2a055160407f2fcf0fbbdc743e730c58cfec44949d4f422b5ac7e5d7e2668"
+      "sha256": "2716ba8f19eb87e6c7c33d1fe887d5e552a34c7606d3c6887835a497716ad9fb"
     },
     {
       "path": "apps/web/src/pages/collection/tasks/RunDrawer.tsx",

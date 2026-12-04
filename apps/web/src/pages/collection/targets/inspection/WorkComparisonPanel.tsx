@@ -42,21 +42,26 @@ export function WorkComparisonPanel(){
     <ReadFeedback read={read}/>
     {context.selected.length<2?<div className={styles.empty}><strong>至少选择两篇作品</strong><p>返回作品列表继续勾选，已选的会保留。</p><ActionButton onClick={context.back}>返回选择</ActionButton></div>:data&&<>
       <div className={styles.compareScroll} tabIndex={0} aria-label="作品并排对比">
-        <ol className={styles.compareGrid} style={{'--compare-columns':data.items.length} as CSSProperties}>{data.items.map((item,index)=><li key={item.workRef}>
-          <article className={styles.card} data-primary={index===0} aria-label={index===0?'主作品':`对比 ${index}`}>
-            <div className={styles.cardHead}><span className={styles.identifier} data-tone={index===0?'primary':'plain'}>{index===0?'主作品':`对比 ${index}`}</span><span className={styles.cardHeadEnd}><ActionButton variant="quiet" onClick={()=>context.toggle(item.workRef)}>移出</ActionButton></span></div>
-            <WorkIntroduction item={item}/>
-            <dl className={styles.compareReadout}>
-              <div><dt>{metricLabels[metric]}</dt><dd className={styles.metricValue} data-focus={index===0}>{metricValue(item.metrics[metric])}</dd></div>
-            </dl>
-            <p className={styles.meta}><time className={styles.moment}>{moment(item.metrics[metric].observedAt)}</time>{age(item.metrics[metric],item.publishedEpochMs)&&<> · {age(item.metrics[metric],item.publishedEpochMs)}</>}</p>
-            {item.reasons.map(code=><p className={styles.meta} key={code}>{reason(code)}</p>)}
-            <dl className={`${styles.facts} ${styles.factList}`}>{METRICS.filter(key=>key!==metric).map(key=><div key={key}><dt>{metricLabels[key]}</dt><dd className={styles.value} title={moment(item.metrics[key].observedAt)}>{metricValue(item.metrics[key])}</dd></div>)}</dl>
-            <div className={styles.compareText}>{item.resource&&<DossierReadout work={item.workRef} cutoff={data.knowledgeCutoff}/>}<EvidenceLink work={item.workRef}>查看原文</EvidenceLink></div>
-            {context.data.catalog&&<TargetSelect name={`replace-${index}`} label="换一篇" value={item.workRef} onChange={value=>replace(index,value)}
-              options={context.data.catalog.map(work=>({value:work.publicRef,label:work.title??'无标题'}))}/>}
-          </article>
-        </li>)}</ol>
+        <ol className={styles.compareGrid} style={{'--compare-columns':data.items.length} as CSSProperties}>{data.items.map((item,index)=>{
+          const observed=item.metrics[metric];const since=age(observed,item.publishedEpochMs);
+          const tools=<>
+            <EvidenceLink work={item.workRef}>查看原文</EvidenceLink>
+            {context.data.catalog&&<span className={styles.replacePicker}><span aria-hidden="true">换一篇</span><TargetSelect compact name={`replace-${index}`} label="换一篇" value={item.workRef} onChange={value=>replace(index,value)}
+              options={context.data.catalog.map(work=>({value:work.publicRef,label:work.title??'无标题'}))}/></span>}
+          </>;
+          return <li key={item.workRef}>
+            <article className={`${styles.card} ${styles.compareCard}`} data-primary={index===0} aria-label={index===0?'主作品':`对比 ${index}`}>
+              <div className={styles.cardHead}><span className={styles.identifier} data-tone={index===0?'primary':'plain'}>{index===0?'主作品':`对比 ${index}`}</span><span className={styles.cardHeadEnd}><ActionButton variant="quiet" onClick={()=>context.toggle(item.workRef)}>移出</ActionButton></span></div>
+              <WorkIntroduction item={item}/>
+              <dl className={`${styles.facts} ${styles.metricRow}`}>
+                <div data-focus><dt>{metricLabels[metric]}</dt><dd className={styles.value}>{metricValue(observed)}</dd></div>
+                {METRICS.filter(key=>key!==metric).map(key=><div key={key}><dt>{metricLabels[key]}</dt><dd className={styles.value}>{metricValue(item.metrics[key])}</dd></div>)}
+              </dl>
+              <p className={styles.meta}>数据截至 <time className={styles.moment}>{moment(observed.observedAt)}</time>{since&&<> · {since}</>}</p>
+              {item.reasons.map(code=><p className={styles.meta} data-tone="warn" key={code}>{reason(code)}</p>)}
+              {item.resource?<DossierReadout work={item.workRef} cutoff={data.knowledgeCutoff} extra={tools}/>:<div className={styles.dossierBar}>{tools}</div>}
+            </article>
+          </li>;})}</ol>
       </div>
       {references&&references.count>0&&<p className={styles.referenceLine}>对比作品{metricLabels[metric]}中位数 <b>{number(references.median)}</b>，共 {references.count} 篇（不含主作品）</p>}
       {context.data.target.kind==='creator'&&<ContentComparisonPanel/>}
@@ -70,7 +75,7 @@ export function WorkIntroduction({item}:{item:Snapshot}){
   return <div className={styles.intro}>
     <MediaImage className={styles.cover} url={resource?.media.coverUrl??null} showStatus fallback="暂无封面"
       names={{loaded:`${title}的封面`,loading:'封面加载中',failed:'封面加载失败',absent:'暂无封面'}}/>
-    <div><h3>{title}</h3><p className={styles.meta}>{resource?.display.creatorName??'作者未知'}</p><time className={`${styles.meta} ${styles.moment}`}>{moment(resource?.display.publishedAt??null)}</time>
+    <div><h3 title={title}>{title}</h3><p className={styles.meta}>{resource?.display.creatorName??'作者未知'}{resource?.display.publishedAt&&<> · 发布于 <time className={styles.moment}>{moment(resource.display.publishedAt)}</time></>}</p>
       {!resource&&<p className={styles.meta}>这篇作品当前读不到。</p>}
       {limitation&&limitation!=='NONE'&&limitation!=='OTHER_LANES_NOT_EVALUATED'&&<p className={styles.meta}>{limitationCopy(limitation)}</p>}
     </div>
