@@ -40,7 +40,10 @@ module.exports = {
     ],
   },
   plugins: [
-    new DefinePlugin({ __LINGGAN_PUBLIC_BROWSER_ORIGIN__: JSON.stringify(publicOrigin) }),
+    new DefinePlugin({
+      __LINGGAN_PUBLIC_BROWSER_ORIGIN__: JSON.stringify(publicOrigin),
+      __LINGGAN_PILOT_CACHED_DETAIL_CONTINUATION__: Boolean(publicOrigin) && process.env.LINGGAN_PILOT_CACHED_DETAIL_CONTINUATION === '1',
+    }),
     new MiniCssExtractPlugin({
       filename: '[name].css',
     }),

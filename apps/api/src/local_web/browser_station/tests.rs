@@ -186,6 +186,12 @@ async fn public_browser_devices_pair_race_deliver_and_replace() {
     assert_eq!(paired_a["stationRef"], json!(station_a));
     assert_eq!(paired_b["stationRef"], json!(station_b));
     let poll_path = "/api/browser/v1/poll";
+    let mut unknown_receipt = facts();
+    unknown_receipt["continueAfterReceipt"] = json!(Uuid::new_v4());
+    let (unknown_status, unknown_result) = send(&app, poll_path, Some(&a), unknown_receipt).await;
+    assert_eq!(unknown_status, StatusCode::OK);
+    assert_eq!(unknown_result["dispatch"]["decision"], "nothing_waiting");
+    assert_eq!(unknown_result["dispatch"]["mayExecute"], false);
     assert_eq!(
         send(&app, poll_path, None, facts()).await.0,
         StatusCode::UNAUTHORIZED

@@ -23,7 +23,7 @@ import {
   unavailableLingganStats,
   validateTaskSpec,
 } from './adapter.js';
-import { BROWSER_API, PUBLIC_BROWSER_ORIGIN } from './browserConfig.js';
+import { BROWSER_API, PILOT_CACHED_DETAIL_CONTINUATION, PUBLIC_BROWSER_ORIGIN } from './browserConfig.js';
 import { browserConnection, browserFetch, pairBrowser, saveBrowserStatus, stationSnapshot } from './browserConnection.js';
 import { LINGGAN_RUNTIME_ACTION } from './runtimeActions.js';
 import {
@@ -150,6 +150,9 @@ export async function flushLocalOutboxOnce({
       });
       if (submitted.ok && ['acknowledged', 'replay'].includes(submitted.payload.delivery)) {
         await outbox.acknowledge(entry.submissionId, submitted.payload);
+        if (PILOT_CACHED_DETAIL_CONTINUATION && outbox === localProducerOutbox) {
+          void continueCachedDetailSession(entry.taskSpec).catch(() => {});
+        }
         if (PUBLIC_BROWSER_ORIGIN) {
           await saveBrowserStatus(entry.producerInstanceId, {
             lastReceipt: { at: Date.now(), receiptRef: submitted.payload.receiptRef,
@@ -1023,6 +1026,11 @@ async function queueCachedDetailPageSessionLane({ leaseRef, taskSpec } = {}) {
     throw error;
   }
   if (!entry) return null;
+  if (PILOT_CACHED_DETAIL_CONTINUATION && entry.collecting) {
+    // A normal patrol may replay a cached claim after the service worker restarts.
+    // Leave the mutable checkpoint alone until the page persists its final snapshot.
+    return { success: true, state: 'cached_page_session_collecting', executed: false, leaseRef };
+  }
   if (entry.alreadyQueued) {
     // A claim response can be replayed while its durable outbox item is still being delivered.
     // Do not create a second Attempt for the same server task.
@@ -1055,6 +1063,61 @@ async function queueCachedDetailPageSessionLane({ leaseRef, taskSpec } = {}) {
   };
 }
 
+const continuingDetailTasks = new Set();
+
+async function claimNextCachedDetailLane(receiptRef) {
+  const readiness = await readLingganLocalReadiness();
+  const installKey = await producerInstanceId();
+  return claimLingganDispatch({
+    installKey,
+    installationCredential: await installationCredentialFor(installKey),
+    health: readiness.health,
+    browserFacts: await publicBrowserFacts(),
+    continueAfterReceipt: receiptRef,
+  });
+}
+
+export async function continueCachedDetailSession(taskSpec, {
+  preparations = detailPageLanePreparationStore,
+  sessions = detailPageSessionStore,
+  outbox = localProducerOutbox,
+  claimNext = claimNextCachedDetailLane,
+  enqueueLane = queueCachedDetailPageSessionLane,
+} = {}) {
+  const capability = taskSpec.capabilitiesRequested[0];
+  if (!isDetailPageSessionCapability(capability)) return;
+  const preparation = await preparations.get(taskSpec.taskId);
+  if (!preparation) return;
+  const { leaseRef } = preparation;
+  const session = await sessions.getForTask({ leaseRef, taskSpec });
+  if (session?.captureFinalizedAt == null) return;
+  const nextCapability = session.plan.lanes[session.plan.lanes.indexOf(capability) + 1];
+  if (!nextCapability) return;
+  const entry = await outbox.getByIdempotencyKey(`detail-session:${taskSpec.taskId}:${capability}`);
+  if (entry?.status !== 'acknowledged' || entry.receipt?.executionEffect !== 'COMPLETED_LIVE_STEP'
+      || !entry.receipt.receiptRef || continuingDetailTasks.has(taskSpec.taskId)) return;
+
+  continuingDetailTasks.add(taskSpec.taskId);
+  try {
+    // The receipt may have been observed inside the current drain. Let it release
+    // the shared promise so enqueuing the successor starts a fresh drain.
+    await flushingOutbox;
+    const claim = await claimNext(entry.receipt.receiptRef);
+    if (!claim.mayExecute || claim.leaseRef !== leaseRef
+        || claim.taskSpec.target?.contentExternalId !== session.contentExternalId
+        || claim.taskSpec.capabilitiesRequested[0] !== nextCapability) return;
+    if (PILOT_CACHED_DETAIL_CONTINUATION) {
+      console.info('[linggan] cached_detail_continuation', {
+        taskId: claim.taskSpec.taskId,
+        readyToClaimMs: Date.now() - Math.max(session.captureFinalizedAt, entry.updatedAt),
+      });
+    }
+    await enqueueLane({ leaseRef, taskSpec: claim.taskSpec });
+  } finally {
+    continuingDetailTasks.delete(taskSpec.taskId);
+  }
+}
+
 async function storeDetailPageSessionFromPage(message = {}) {
   if (message.detailTaskId) {
     const prepared = await detailPageLanePreparationStore.get(message.detailTaskId);
@@ -1075,6 +1138,10 @@ async function storeDetailPageSessionFromPage(message = {}) {
     collecting: message.collecting === true,
   });
   void flushLocalOutbox();
+  if (PILOT_CACHED_DETAIL_CONTINUATION && !message.collecting && message.detailTaskId) {
+    const preparation = await detailPageLanePreparationStore.get(message.detailTaskId);
+    if (preparation?.taskSpec) void continueCachedDetailSession(preparation.taskSpec).catch(() => {});
+  }
   return { success: true, cacheKey: entry.cacheKey };
 }
 

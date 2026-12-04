@@ -10,6 +10,7 @@ use linggan_evidence::{
     PreparedLaneDelivery, ProducerRuntimeError, RuntimeAttemptOutcome, RuntimeSubmissionOutcome,
     RuntimeTaskOutcome, activate_installation_credential, apply_monitor_rule_command,
     bind_observation_account, check_in_installation, create_producer_task, decide_dispatch,
+    decide_dispatch_after_receipt,
     dispatch_schema_is_ready, expire_lapsed_leases, grant_authorization, grant_detail_page_session,
     grant_detail_page_session_with_lane_deliveries, issue_work_order_lease, open_claim_window,
     read_collection_task_timeline, read_detail_delivery_reconciliation, read_work_resources,
@@ -2755,12 +2756,85 @@ async fn report_session_progress(
     .expect("the owning installation reports its own session progress");
 }
 
+#[tokio::test]
+#[ignore = "requires an isolated PostgreSQL proof database"]
+async fn a_completed_detail_receipt_only_continues_its_own_cached_lanes() {
+    let database = proof_database_for("collection_dispatch_cached_detail").await;
+    let fixture = seed_creator_work_order(&database).await;
+    let mut urls = Vec::new();
+    for (index, external_id) in ["note-pilot-first", "note-pilot-second"].into_iter().enumerate() {
+        let url = format!(
+            "https://www.xiaohongshu.com/user/profile/creator-fixture/{external_id}?xsec_token=SIGNED_TEST%3D&xsec_source=pc_user"
+        );
+        submit_profile_discovery(&database, external_id, &url).await;
+        sqlx::query(
+            "INSERT INTO collection_work_order_material_target \
+                (work_order_ref,content_public_ref,ordinal,comment_limit,reply_expand_limit,acquire_media) \
+             SELECT $1,public_ref,$2,30,2,true FROM linggan_material_content \
+             WHERE platform='xhs' AND content_external_id=$3",
+        )
+        .bind(fixture.work_order_ref)
+        .bind(i32::try_from(index + 1).unwrap())
+        .bind(external_id)
+        .execute(database.pool())
+        .await
+        .unwrap();
+        urls.push(url);
+    }
+
+    let lease = issue_work_order_lease(&database, fixture.work_order_ref, 60)
+        .await
+        .unwrap();
+    let installation = &fixture.install_key;
+    let credential = &fixture.installation_credential;
+    assert!(matches!(
+        decide_dispatch_after_receipt(&database, installation, credential, Some(Uuid::new_v4())).await.unwrap(),
+        DispatchDecision::NothingWaiting
+    ));
+    assert_task_state(&database, lease.task_ids[0], "pending").await;
+    let initial = decide_dispatch(&database, installation, credential).await.unwrap();
+    assert_eq!(task_id(&initial), lease.task_ids[0]);
+    let DetailPageSessionGrant::Authorized { prepared_lanes, .. } =
+        grant_detail_page_session_with_lane_deliveries(
+            &database, installation, credential, lease.task_ids[0], Uuid::new_v4(), &urls[0],
+        )
+        .await
+        .unwrap()
+    else {
+        panic!("the first note must have a real page-session grant");
+    };
+    assert_eq!(prepared_lanes.len(), 4);
+    let mut receipt_ref = deliver_prepared_lane(&database, &fixture, &prepared_lanes[0]).await;
+    for lane in &prepared_lanes[1..] {
+        let fast = decide_dispatch_after_receipt(&database, installation, credential, Some(receipt_ref)).await.unwrap();
+        assert!(matches!(
+            fast,
+            DispatchDecision::Dispatch { task_id, lease_ref, execution_source_url: None, page_session_plan: None, .. }
+            if task_id==lane.task_id && lease_ref==lease.lease_ref
+        ));
+        let replay =
+            decide_dispatch_after_receipt(&database, installation, credential, Some(receipt_ref)).await.unwrap();
+        assert_eq!(task_id(&replay), lane.task_id, "the same receipt replays an in-progress cached task");
+        receipt_ref = deliver_prepared_lane(&database, &fixture, lane).await;
+    }
+    assert!(matches!(
+        decide_dispatch_after_receipt(&database, installation, credential, Some(receipt_ref)).await.unwrap(),
+        DispatchDecision::NothingWaiting
+    ));
+    assert_task_state(&database, lease.task_ids[4], "pending").await;
+    assert_eq!(
+        task_id(&decide_dispatch(&database, installation, credential).await.unwrap()),
+        lease.task_ids[4],
+        "only ordinary dispatch can start the second note"
+    );
+}
+
 /// 用导航前登记好的身份投递一个通道的包，并证明它换回了回执。
 async fn deliver_prepared_lane(
     database: &Database,
     fixture: &Fixture,
     lane: &PreparedLaneDelivery,
-) {
+) -> Uuid {
     let claimed = decide_dispatch(
         database,
         &fixture.install_key,
@@ -2799,11 +2873,10 @@ async fn deliver_prepared_lane(
     let outcome = submit_producer_package(database, &submission)
         .await
         .expect("a lane package is retained under its prepared identity");
-    assert!(
-        matches!(outcome, RuntimeSubmissionOutcome::Acknowledged { .. }),
-        "the {} lane must be acknowledged, got {outcome:?}",
-        lane.capability
-    );
+    match outcome {
+        RuntimeSubmissionOutcome::Acknowledged { receipt_ref, .. } => receipt_ref,
+        other => panic!("the {} lane must be acknowledged, got {other:?}", lane.capability),
+    }
 }
 
 #[tokio::test]

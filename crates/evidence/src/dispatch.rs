@@ -1700,6 +1700,15 @@ pub async fn decide_dispatch(
     install_key: &str,
     installation_credential: &str,
 ) -> Result<DispatchDecision, DispatchError> {
+    decide_dispatch_after_receipt(database, install_key, installation_credential, None).await
+}
+
+pub async fn decide_dispatch_after_receipt(
+    database: &Database,
+    install_key: &str,
+    installation_credential: &str,
+    continue_after_receipt: Option<Uuid>,
+) -> Result<DispatchDecision, DispatchError> {
     if !selected_collection_run::configured() && !crate::collection_governance_enabled() {
         return Ok(DispatchDecision::ControlBlocked {
             reason_code: "collection_upgrade_recovery_only".to_owned(),
@@ -1764,6 +1773,19 @@ pub async fn decide_dispatch(
         transaction.commit().await?;
         return Ok(DispatchDecision::InstallationNotClaimed);
     };
+
+    if let Some(receipt_ref) = continue_after_receipt {
+        let decision = continue_cached_detail_task(
+            &mut transaction,
+            receipt_ref,
+            installation_ref,
+            station_ref,
+            allowed_orders.as_deref(),
+        )
+        .await?;
+        transaction.commit().await?;
+        return Ok(decision);
+    }
 
     // A committed claim response can be lost. Serializing on the installation row and replaying
     // its same live task makes retry idempotent; without this, the task remains in progress until
@@ -1923,6 +1945,77 @@ pub async fn decide_dispatch(
     // 的」，而不是把一张还没跑的工单报成别的结论。
     transaction.commit().await?;
     Ok(DispatchDecision::NothingWaiting)
+}
+
+/// A committed receipt can advance only the next cached lane of the same live note.
+async fn continue_cached_detail_task(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    receipt_ref: Uuid,
+    installation_ref: Uuid,
+    station_ref: Uuid,
+    allowed_orders: Option<&[Uuid]>,
+) -> Result<DispatchDecision, sqlx::Error> {
+    let next: Option<(Uuid, Uuid, Value, String)> = sqlx::query_as(
+        "SELECT successor.task_id, lease.lease_ref, next_runtime.task_spec, successor.execution_state \
+         FROM linggan_runtime_submission_receipt receipt \
+         JOIN collection_work_order_lease_task prior ON prior.task_id=receipt.task_id \
+         JOIN plugin_installation owner ON owner.installation_ref=prior.claimed_by_installation_ref \
+              AND owner.install_key=receipt.producer_instance_id::text \
+         JOIN collection_work_order_lease lease ON lease.lease_ref=prior.lease_ref \
+         JOIN linggan_runtime_task prior_runtime ON prior_runtime.task_id=prior.task_id \
+         JOIN collection_work_order_lease_task successor ON successor.lease_ref=lease.lease_ref \
+              AND successor.sequence_no=prior.sequence_no+1 \
+         JOIN linggan_runtime_task next_runtime ON next_runtime.task_id=successor.task_id \
+         WHERE receipt.receipt_ref=$1 AND receipt.execution_effect='COMPLETED_LIVE_STEP' \
+           AND prior.claimed_by_installation_ref=$2 \
+           AND prior.execution_state='completed' AND lease.station_ref=$3 \
+           AND lease.released_at IS NULL AND lease.expires_at>scope_001_now() \
+           AND ($4::uuid[] IS NULL OR lease.work_order_ref=ANY($4)) \
+           AND prior_runtime.platform='xhs' AND next_runtime.platform='xhs' \
+           AND NULLIF(prior_runtime.task_spec #>> '{target,contentExternalId}','') \
+               = next_runtime.task_spec #>> '{target,contentExternalId}' \
+           AND next_runtime.task_spec #>> '{capabilitiesRequested,0}' IN ('media_slots','comments','replies') \
+           AND (successor.execution_state='pending' OR (successor.execution_state='in_progress' \
+                AND successor.claimed_by_installation_ref=$2)) \
+           AND NOT EXISTS (SELECT 1 FROM collection_work_order_lease_task active \
+               JOIN collection_work_order_lease active_lease USING(lease_ref) \
+               WHERE active.claimed_by_installation_ref=$2 AND active.execution_state='in_progress' \
+                 AND active_lease.released_at IS NULL AND active_lease.expires_at>scope_001_now() \
+                 AND active.task_id<>successor.task_id) \
+         FOR UPDATE OF successor",
+    )
+    .bind(receipt_ref)
+    .bind(installation_ref)
+    .bind(station_ref)
+    .bind(allowed_orders)
+    .fetch_optional(&mut **transaction)
+    .await?;
+    let Some((task_id, lease_ref, task_spec, execution_state)) = next else {
+        return Ok(DispatchDecision::NothingWaiting);
+    };
+    if let Some(reason_code) =
+        revalidate_dispatch_task(transaction, installation_ref, lease_ref, &task_spec).await?
+    {
+        return Ok(DispatchDecision::ControlBlocked { reason_code });
+    }
+    if execution_state == "pending" {
+        sqlx::query(
+            "UPDATE collection_work_order_lease_task \
+             SET execution_state='in_progress', claimed_at=scope_001_now(), claimed_by_installation_ref=$2 \
+             WHERE task_id=$1",
+        )
+        .bind(task_id)
+        .bind(installation_ref)
+        .execute(&mut **transaction)
+        .await?;
+    }
+    Ok(DispatchDecision::Dispatch {
+        task_id,
+        lease_ref,
+        task_spec,
+        execution_source_url: None,
+        page_session_plan: None,
+    })
 }
 
 /// 停掉一个缺执行输入的成员：台账记原因、收束它那一篇的其余通道、记一条停止事件。
