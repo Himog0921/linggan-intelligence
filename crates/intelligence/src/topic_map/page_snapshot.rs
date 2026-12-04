@@ -105,7 +105,8 @@ mod tests {
             .execute(&mut *tx)
             .await
             .unwrap();
-        let snapshot = PageSnapshot::export(&mut tx, &db).await.unwrap();
+        let readers = PageSnapshot::reader_pool(&db);
+        let snapshot = PageSnapshot::export(&mut tx, &readers).await.unwrap();
         sqlx::query("INSERT INTO probe VALUES (2)")
             .execute(db.pool())
             .await
@@ -115,9 +116,12 @@ mod tests {
                 0..PageSnapshot::MAX_READERS + 1,
                 |snapshot, index| async move {
                     let mut reader = snapshot.begin().await?;
-                    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM probe")
-                        .fetch_one(&mut *reader)
-                        .await?;
+                    let (count, statement_timeout, lock_timeout): (i64, String, String) =
+                        sqlx::query_as("SELECT count(*), current_setting('statement_timeout'), current_setting('lock_timeout') FROM probe")
+                            .fetch_one(&mut *reader)
+                            .await?;
+                    assert_eq!(statement_timeout, "12s");
+                    assert_eq!(lock_timeout, "2s");
                     reader.commit().await?;
                     Ok::<_, sqlx::Error>((index, count))
                 },
