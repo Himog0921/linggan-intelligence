@@ -207,6 +207,7 @@ const work = (row: Json): T.Work => ({
   media: {
     cover: optionalObject(d.obj(row, "media"), "cover", (c) => ({
       localAssetUrl: d.optStr(c, "localAssetUrl"),
+      thumbnailUrl: d.optStr(c, "thumbnailUrl"),
       url: d.optStr(c, "url"),
     })),
   },
@@ -343,6 +344,28 @@ const alternative = (row: Json): T.Alternative => ({
     citedRanges: d.list(r, "citedRanges", span),
   })),
 });
+const scopeCounts = (row: Json): T.ScopeCounts => ({
+  domainRef: nullable(row, "domainRef", text),
+  totalWorkCount: d.num(row, "totalWorkCount"),
+  unclassifiedWorkCount: d.num(row, "unclassifiedWorkCount"),
+});
+export const decodeScopeCounts = (value: unknown): T.ScopeCounts =>
+  d.decode(value, scopeCounts);
+export const decodeMaterialBatch = (value: unknown) =>
+  d.decode(value, row => ({
+    domainRef: nullable(row, "domainRef", text),
+    works: d.list(row, "works", work),
+    nextCursor: nullable(row, "nextCursor", text),
+  }));
+function performanceSamples(groups: Json): T.PerformanceSample[] {
+  return Object.entries(groups).flatMap(([platform, samples]) => {
+    if (!Array.isArray(samples)) throw new d.ShapeError("performanceSamples");
+    return samples.map((sample: unknown) => {
+      if (!Array.isArray(sample) || sample.length !== 2) throw new d.ShapeError("performanceSample");
+      return { platform, workRef: text(sample[0]), likes: sample[1] === null ? null : numeric(sample[1]) };
+    });
+  });
+}
 export const decodeSnapshot = (value: unknown): T.Snapshot =>
   d.decode(value, (row) => ({
     domains: d.list(row, "domains", (r) => ({
@@ -396,10 +419,15 @@ export const decodeSnapshot = (value: unknown): T.Snapshot =>
     })),
     methodVersion: d.str(row, "methodVersion"),
     sourceBoundary: d.str(row, "sourceBoundary"),
+    performanceSamples: optionalObject(row, "performanceSamples", performanceSamples),
+    materialPage: optionalObject(row, "materialPage", (r) => ({
+      limit: d.num(r, "limit"),
+      returned: d.num(r, "returned"),
+      complete: d.bool(r, "complete"),
+    })),
     scope: ((r) => ({
-      domainRef: nullable(r, "domainRef", text),
+      ...scopeCounts(r),
       topicRef: nullable(r, "topicRef", text),
-      totalWorkCount: d.num(r, "totalWorkCount"),
       readableWorkCount: d.num(r, "readableWorkCount"),
       operations: operations(r),
       progress: (() => {
@@ -413,7 +441,6 @@ export const decodeSnapshot = (value: unknown): T.Snapshot =>
           graph: { assigned: d.num(graph, "assigned"), unassigned: d.num(graph, "unassigned") },
         };
       })(),
-      unclassifiedWorkCount: d.num(r, "unclassifiedWorkCount"),
       asOf: d.str(r, "asOf"),
       ownIdentityState: d.str(r, "ownIdentityState"),
       ownHistoryPublishedCount: d.num(r, "ownHistoryPublishedCount"),
@@ -424,6 +451,7 @@ export const decodeSnapshot = (value: unknown): T.Snapshot =>
       ownHistoricalWorkRefs: strings(r, "ownHistoricalWorkRefs"),
       recentReferenceWorkRefs: strings(r, "recentReferenceWorkRefs"),
       loadedWorkCount: d.num(r, "loadedWorkCount"),
+      materialsVersion: optionalText(r, "materialsVersion"),
       canonicalWorkCount: d.num(r, "canonicalWorkCount"),
     }))(d.obj(row, "scope")),
   }));

@@ -213,6 +213,41 @@ async fn creator_list_timings_preserve_json_and_have_only_fixed_numeric_phases()
         serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await.unwrap()).unwrap();
     assert_eq!(body["total"], 1);
     assert_eq!(body["stats"]["works"], 1);
+    let (status, cards) =
+        get_json(&db, &format!("/api/local/creators/cards?domain={domain}")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(cards["stats"], body["stats"]);
+    assert_eq!(
+        cards["items"][0]["creatorKey"],
+        body["items"][0]["creatorKey"]
+    );
+    assert_eq!(cards["items"][0]["representativesDeferred"], true);
+    let card_work = &cards["items"][0]["representatives"][0];
+    assert!(card_work["relevance"].is_string());
+    assert_eq!(
+        card_work["relevance"],
+        body["items"][0]["representatives"][0]["relevance"]
+    );
+    assert_eq!(
+        cards["items"][0]["representatives"][0]["workRef"],
+        body["items"][0]["representatives"][0]["workRef"]
+    );
+    assert!(
+        cards["items"][0]["representatives"][0]
+            .get("analysis")
+            .is_none()
+    );
+    let key = cards["items"][0]["creatorKey"].as_str().unwrap();
+    let (status, detail) = get_json(
+        &db,
+        &format!("/api/local/creators?domain={domain}&creatorKey={key}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        detail["items"][0]["representatives"],
+        body["items"][0]["representatives"]
+    );
     assert_eq!(body["items"][0]["representatives"][0]["title"], "合成标题");
     assert!(
         body.get("timing").is_none(),

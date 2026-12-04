@@ -45,4 +45,24 @@ describe('station name overflow qualification', () => {
     view.rerender(<Name name="本机 Chrome-1" />);
     expect(screen.getByText('本机 Chrome-1')).not.toHaveAttribute('data-name-overflow');
   });
+
+  it('remeasures a clipped name when a web font arrives after render', () => {
+    let natural = 95;
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(176);
+    vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(() => natural);
+    const fonts = Object.assign(new EventTarget(), { ready: Promise.resolve() });
+    const descriptor = Object.getOwnPropertyDescriptor(document, 'fonts');
+    Object.defineProperty(document, 'fonts', { value: fonts, configurable: true });
+    try {
+      const view = render(<Name name="合成工位" />);
+      expect(screen.getByText('合成工位')).not.toHaveAttribute('data-name-overflow');
+      natural = 200;
+      act(() => fonts.dispatchEvent(new Event('loadingdone')));
+      expect(screen.getByText('合成工位')).toHaveAttribute('data-name-overflow');
+      view.unmount();
+    } finally {
+      if (descriptor) Object.defineProperty(document, 'fonts', descriptor);
+      else Reflect.deleteProperty(document, 'fonts');
+    }
+  });
 });

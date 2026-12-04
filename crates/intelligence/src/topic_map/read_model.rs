@@ -6,6 +6,7 @@ use super::{
 };
 use linggan_storage_postgres::Database;
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use sqlx::{Postgres, Row, Transaction};
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
@@ -74,7 +75,9 @@ impl Entry {
         if let Some((_, view)) = views.iter().find(|(cached, _)| *cached == key) {
             return Ok(Arc::clone(view));
         }
-        let view = Arc::new(self.qualified.project(q)?);
+        let mut view = self.qualified.project(q)?;
+        view.material_query_key.clone_from(&key);
+        let view = Arc::new(view);
         if views.len() >= 4 {
             views.pop_front();
         }
@@ -227,6 +230,34 @@ impl TopicMapReadModel {
     }
 }
 
+impl TopicMapSnapshot {
+    /// Cache a digest of the exact qualified rows, their order and the chart statistics.
+    /// Counts-only readers do not need to serialize any material.
+    pub fn materials_version(&self) -> Result<&str, &str> {
+        self.material_version
+            .get_or_init(|| {
+                let encode_error = |error: serde_json::Error| error.to_string();
+                let mut row_bytes =
+                    serde_json::to_vec(&(&self.material_query_key, &self.statistics))
+                        .map_err(encode_error)?;
+                let mut digest = Sha256::new();
+                digest.update(&row_bytes);
+                for work in &self.works {
+                    row_bytes.clear();
+                    serde_json::to_writer(&mut row_bytes, work).map_err(encode_error)?;
+                    digest.update(b"\n");
+                    digest.update(&row_bytes);
+                }
+                Ok(digest
+                    .finalize()
+                    .iter()
+                    .map(|byte| format!("{byte:02x}"))
+                    .collect())
+            })
+            .as_deref()
+            .map_err(String::as_str)
+    }
+}
 impl SourceRevision {
     /// Direction packets use work excerpts and accepted assignments. The caller
     /// separately checks the cutoff on appended comment-research rows.
@@ -652,6 +683,11 @@ pub(crate) async fn source_revision_in(
 /// audit/media details are supplied by the qualified evidence endpoint instead.
 pub fn overview(snapshot: &TopicMapSnapshot) -> Result<Value, serde_json::Error> {
     let mut value = serde_json::to_value(snapshot)?;
+    value["scope"]["materialsVersion"] = serde_json::json!(
+        snapshot
+            .materials_version()
+            .map_err(|msg| <serde_json::Error as serde::ser::Error>::custom(msg))?
+    );
     for work in value["works"].as_array_mut().into_iter().flatten() {
         if let Some(object) = work.as_object_mut() {
             object.remove("sourceManifest");
@@ -667,18 +703,44 @@ pub fn overview(snapshot: &TopicMapSnapshot) -> Result<Value, serde_json::Error>
 }
 
 /// The first page is bounded independently of the complete statistical scope.
+pub const MATERIAL_PAGE_SIZE: usize = 12;
+
 pub fn first_page(snapshot: &TopicMapSnapshot) -> Result<Value, serde_json::Error> {
     let mut scope = snapshot.scope.clone();
-    scope["loadedWorkCount"] = serde_json::json!(snapshot.works.len().min(12));
+    let returned = snapshot.works.len().min(MATERIAL_PAGE_SIZE);
+    scope["loadedWorkCount"] = serde_json::json!(returned);
     let works = snapshot
         .works
         .iter()
-        .take(12)
+        .take(MATERIAL_PAGE_SIZE)
         .map(serde_json::to_value)
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(
-        serde_json::json!({"domains":snapshot.domains,"scope":scope,"topics":snapshot.topics,"works":works,"statistics":snapshot.statistics,"journey":snapshot.journey,"sources":snapshot.sources,"candidates":snapshot.candidates,"changes":snapshot.changes,"alternatives":snapshot.alternatives,"ownCreators":snapshot.own_creators,"methodVersion":snapshot.method_version,"sourceBoundary":snapshot.source_boundary,"materialPage":{"limit":12,"returned":snapshot.works.len().min(12),"complete":snapshot.works.len()<=12}}),
-    )
+    let complete = returned == snapshot.works.len();
+    let mut page = serde_json::json!({
+        "domains": snapshot.domains, "scope": scope, "topics": snapshot.topics,
+        "works": works, "statistics": snapshot.statistics, "journey": snapshot.journey,
+        "sources": snapshot.sources, "candidates": snapshot.candidates, "changes": snapshot.changes,
+        "alternatives": snapshot.alternatives, "ownCreators": snapshot.own_creators,
+        "methodVersion": snapshot.method_version, "sourceBoundary": snapshot.source_boundary,
+        "materialPage": { "limit": MATERIAL_PAGE_SIZE, "returned": returned, "complete": complete }
+    });
+    if !complete {
+        page["scope"]["materialsVersion"] = serde_json::json!(
+            snapshot
+                .materials_version()
+                .map_err(|msg| <serde_json::Error as serde::ser::Error>::custom(msg))?
+        );
+        // Supply the chart and its drill-down without transferring content or media.
+        let mut samples = BTreeMap::<&str, Vec<_>>::new();
+        for work in &snapshot.works {
+            samples
+                .entry(&work.platform)
+                .or_default()
+                .push((work.work_ref, work.likes));
+        }
+        page["performanceSamples"] = serde_json::to_value(samples)?;
+    }
+    Ok(page)
 }
 
 #[cfg(test)]

@@ -6,6 +6,7 @@ import { OverviewDetails, OverviewPages, SupplyMeter } from "./OverviewSections"
 import desktop from "./OverviewSections.module.css";
 import { OverviewReadouts } from "./OverviewReadouts";
 import { OverviewDistribution } from "./OverviewDistribution";
+import { TopicCover } from "./TopicCover";
 import { ViewSwitch } from "../../shared/ViewSwitch";
 import { SelectField } from "../../shared/SelectField";
 import { FindField } from "../../shared/FindField";
@@ -55,7 +56,11 @@ export interface TopicOverviewContext {
   readonly selectedWorks: () => T.Work[];
   readonly topic: (ref: string | null | undefined) => T.Topic | undefined;
   readonly snapshot: T.Snapshot | null;
-  readonly domainScope: T.Snapshot["scope"] | undefined;
+  readonly domainScope: T.ScopeCounts | undefined;
+  readonly pagedBrowse: boolean;
+  readonly nextMaterialCursor: string | null;
+  readonly materialPageLoading: boolean;
+  readonly materialPageError: string;
   readonly loading: boolean;
   readonly readError: string;
   readonly requireSnapshot: () => T.Snapshot;
@@ -241,7 +246,6 @@ export function createTopicOverview(context: TopicOverviewContext) {
             <span>{"操作"}</span>
           </div>
           {ns.map((w) => {
-            const cover = coverUrl(w);
             const high = isHighWork(w);
             return (
                 <article className={cls("lgi-tm-evidence-row")} key={w.workRef}>
@@ -252,19 +256,7 @@ export function createTopicOverview(context: TopicOverviewContext) {
                     data-id={esc(w.workRef)}
                     aria-label={"打开" + String(esc(title(w)) ?? "")}
                   >
-                    {cover ? (
-                      <>
-                        <img
-                          src={esc(cover)}
-                          loading={"lazy"}
-                          alt={String(esc(title(w)) ?? "") + "的已取得封面"}
-                        />
-                      </>
-                    ) : (
-                      <>
-                        <span>{"封面"}<br />{"未载入"}</span>
-                      </>
-                    )}
+                    <TopicCover work={w} fallback={<span>封面<br />未载入</span>} />
                   </button>
                   <div className={cls("lgi-tm-evidence-copy")}>
                     <h3 title={esc(title(w))}>
@@ -339,7 +331,7 @@ export function createTopicOverview(context: TopicOverviewContext) {
   }
   function materialWorkspace() {
     const ns = workspaceWorks(),
-      limit = 12,
+      limit = context.pagedBrowse ? ns.length : 12,
       filtered = Boolean(context.state.query) || context.state.materialMode !== "latest",
       loaded = list(context.snapshot?.works).length,
       total = context.snapshot?.scope.totalWorkCount,
@@ -409,6 +401,15 @@ export function createTopicOverview(context: TopicOverviewContext) {
           ) : (
             emptyWorkspace()
           )}
+          {context.materialPageError && context.pagedBrowse ? (
+            <p role="alert">{context.materialPageError} {btn("重新读取", "refresh")}</p>
+          ) : null}
+          {context.pagedBrowse && context.nextMaterialCursor ? (
+            <div className={cls("lgi-tm-evidence-footer")}>
+              {btn(context.materialPageLoading ? "正在读取下一批…" : "读取下一批材料", "load-next-materials",
+                "", "lgi-tm-text-action", { disabled: context.materialPageLoading })}
+            </div>
+          ) : null}
         </section>
       </>
     );
@@ -582,7 +583,10 @@ export function createTopicOverview(context: TopicOverviewContext) {
   }
   function summary() {
     const activeSnapshot = context.requireSnapshot();
-    const works = context.selectedWorks();
+    const samples = activeSnapshot.performanceSamples ?? activeSnapshot.works;
+    const statistics = context.topic(context.state.topicRef)?.statistics || activeSnapshot.statistics;
+    const platform = plotPlatform(statistics);
+    const partial = samples.length < activeSnapshot.scope.totalWorkCount;
     const selected = context.topic(context.state.topicRef),
       parents = [],
       visited = new Set();
@@ -637,16 +641,17 @@ export function createTopicOverview(context: TopicOverviewContext) {
             data-readouts={2 + 2 * platformStats(selected?.statistics || activeSnapshot.statistics).filter((p) => p.workCount !== 0).length}
           >
             <OverviewReadouts
-              statistics={selected?.statistics || activeSnapshot.statistics}
+              statistics={statistics}
               scope={activeSnapshot.scope}
               domainScope={context.domainScope}
-              works={works}
+              works={samples}
             />
             <OverviewDistribution
               compact
-              works={works.filter((w) => w.platform === plotPlatform(selected?.statistics || activeSnapshot.statistics))}
-              platform={platformStats(selected?.statistics || activeSnapshot.statistics).find((p) => p.platform === plotPlatform(selected?.statistics || activeSnapshot.statistics))}
-              statistics={selected?.statistics || activeSnapshot.statistics}
+              works={samples.filter((w) => w.platform === platform)}
+              platform={platformStats(statistics).find((p) => p.platform === platform)}
+              partial={partial}
+              statistics={statistics}
               scope={activeSnapshot.scope}
               headControls={observedPlatforms(selected?.statistics || activeSnapshot.statistics).length > 1 ? plotSelect(selected?.statistics || activeSnapshot.statistics) : null}
             />
@@ -2568,21 +2573,6 @@ export function createTopicOverview(context: TopicOverviewContext) {
         );
     return filtered.sort((a, b) => publicationOrder(b) - publicationOrder(a));
   }
-  function coverUrl(w: T.Work) {
-    const value = w.media?.cover?.localAssetUrl;
-    if (typeof value !== "string") return "";
-    try {
-      const url = new URL(value, location.origin);
-      return url.origin === location.origin &&
-        ["/api/local/media/", "/api/local/derivative/"].some((prefix) =>
-          url.pathname.startsWith(prefix),
-        )
-        ? url.href
-        : "";
-    } catch {
-      return "";
-    }
-  }
   function avatar(name: string | null | undefined) {
     const initials = Array.from(typeof name === "string" ? name.trim() : "")
       .slice(0, 2)
@@ -2596,7 +2586,6 @@ export function createTopicOverview(context: TopicOverviewContext) {
     );
   }
   function card(w: T.Work) {
-    const cover = coverUrl(w);
     return (
       <>
         <article className={cls("lgi-tm-material")}>
@@ -2607,23 +2596,7 @@ export function createTopicOverview(context: TopicOverviewContext) {
             data-id={esc(w.workRef)}
             aria-label={"打开" + String(esc(title(w)) ?? "")}
           >
-            {cover ? (
-              <>
-                <img
-                  src={esc(cover)}
-                  loading={"lazy"}
-                  alt={String(esc(title(w)) ?? "") + "的已取得封面"}
-                />
-              </>
-            ) : (
-              <>
-                <span>
-                  {"▧"}
-                  <br />
-                  {"封面尚未采集"}
-                </span>
-              </>
-            )}
+            <TopicCover work={w} fallback={<span>▧<br />封面尚未采集</span>} />
           </button>
           <div className={cls("lgi-tm-row lgi-tm-card-meta")}>
             <span>{esc(platformName(w.platform))}</span>
@@ -3216,7 +3189,6 @@ export function createTopicOverview(context: TopicOverviewContext) {
     candidates,
     actionView,
     sortedMaterials,
-    coverUrl,
     avatar,
     card,
     journeyEntries,

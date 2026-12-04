@@ -69,6 +69,7 @@ function validateReceipt(path: string, body: Body, value: unknown) {
       throw new ShapeError("subjectRef");
     if (body.action === "saveAlternative" && !uuid(value.subjectRef))
       throw new ShapeError("alternativeRef");
+    if (body.action === "breakout") equal(value.subjectRef, body.workRef);
     if (body.action === "bindTopic" || body.action === "viewed")
       equal(value.subjectRef, body.topicRef);
     return;

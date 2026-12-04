@@ -1,16 +1,13 @@
-import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { lazy, Suspense } from 'react';
 import { createBrowserRouter, Link } from 'react-router';
 import { RouterProvider } from 'react-router/dom';
-import { ModelSettingsPage } from '../pages/settings/ModelSettingsPage';
-import { AccountSecurityPage } from '../pages/settings/AccountSecurityPage';
-import { TeamSettingsPage } from '../pages/settings/TeamSettingsPage';
-import { AcceptInvitationPage } from '../pages/login/AcceptInvitationPage';
-import { PasswordResetPage } from '../pages/login/PasswordResetPage';
-import { requestJson } from '../shared/api';
+import { ApiError } from '../shared/api';
 import { decode, obj, str } from '../shared/decode';
 import { NotFoundPage } from './NotFoundPage';
+import { PageLoadFailure } from './PageLoadFailure';
 import { OpportunityStatusProvider } from './OpportunityStatus';
+import { useTeamSession } from './useTeamSession';
 import { OPS_PATHS, COLLECTION_PATHS, CREATORS_PATH, EVIDENCE_PATH, COMMENTS_PATH, OPPORTUNITY_PATH, INVITATION_ACCEPT_PATH, PASSWORD_RESET_PATH, MODEL_SETTINGS_PATH, ACCOUNT_SETTINGS_PATH, TEAM_SETTINGS_PATH, WORKBENCH_PATH, TOPICS_PATH, OFFLINE_REVIEW_PATH } from './pages';
 
 const LoginPage = lazy(() => import('../pages/login/LoginPage').then(module => ({ default: module.LoginPage })));
@@ -38,12 +35,21 @@ const queryClient = new QueryClient({
 });
 
 function CreationEntry() {
-  const session = useQuery({
-    queryKey: ['auth', 'session'],
-    queryFn: ({ signal }) => requestJson('/api/local/auth/session', { signal }),
-  });
+  const session = useTeamSession();
   if (session.isPending) return <p role="status">正在核对团队身份…</p>;
-  if (session.isError) return <p role="alert">无法确认团队身份。<Link to="/login">去登录</Link></p>;
+  if (session.isError) {
+    const needsLogin = session.error instanceof ApiError
+      && session.error.failure.kind === 'http' && session.error.failure.status === 401;
+    return <div>
+      <p role="alert">{needsLogin ? '团队会话已失效，请登录。' : '无法确认团队身份。'}</p>
+      {!needsLogin && (
+        <button type="button" disabled={session.isFetching} onClick={() => void session.refetch()}>
+          {session.isFetching ? '正在核对团队身份…' : '重试'}
+        </button>
+      )}
+      {' '}<Link to="/login">去登录</Link>
+    </div>;
+  }
   const member = decode(session.data, root => {
     const identity = obj(root, 'member');
     return { ref: str(identity, 'ref'), role: str(identity, 'role') };
@@ -51,13 +57,13 @@ function CreationEntry() {
   return member.role === 'admin' ? <WorkbenchPage /> : <MemberWorkbench key={member.ref} memberRef={member.ref} />;
 }
 
-const router = createBrowserRouter([
+const router = createBrowserRouter([{ errorElement: <PageLoadFailure />, children: [
   { path: '/login', element: <Suspense fallback={<p role="status">正在打开工作台入口…</p>}><LoginPage /></Suspense> },
-  { path: INVITATION_ACCEPT_PATH, element: <AcceptInvitationPage /> },
-  { path: PASSWORD_RESET_PATH, element: <PasswordResetPage /> },
-  { path: MODEL_SETTINGS_PATH, element: <ModelSettingsPage /> },
-  { path: ACCOUNT_SETTINGS_PATH, element: <AccountSecurityPage /> },
-  { path: TEAM_SETTINGS_PATH, element: <TeamSettingsPage /> },
+  { path: INVITATION_ACCEPT_PATH, HydrateFallback: () => <p role="status">正在打开团队邀请…</p>, lazy: async () => ({ Component: (await import('../pages/login/AcceptInvitationPage')).AcceptInvitationPage }) },
+  { path: PASSWORD_RESET_PATH, HydrateFallback: () => <p role="status">正在打开密码重设…</p>, lazy: async () => ({ Component: (await import('../pages/login/PasswordResetPage')).PasswordResetPage }) },
+  { path: MODEL_SETTINGS_PATH, HydrateFallback: () => <p role="status">正在打开模型设置…</p>, lazy: async () => ({ Component: (await import('../pages/settings/ModelSettingsPage')).ModelSettingsPage }) },
+  { path: ACCOUNT_SETTINGS_PATH, HydrateFallback: () => <p role="status">正在打开账户安全…</p>, lazy: async () => ({ Component: (await import('../pages/settings/AccountSecurityPage')).AccountSecurityPage }) },
+  { path: TEAM_SETTINGS_PATH, HydrateFallback: () => <p role="status">正在打开团队与权限…</p>, lazy: async () => ({ Component: (await import('../pages/settings/TeamSettingsPage')).TeamSettingsPage }) },
   { path: WORKBENCH_PATH, element: <Suspense fallback={<p role="status">正在打开工作台…</p>}><CreationEntry /></Suspense> },
   { path: CREATORS_PATH, element: <Suspense fallback={<p role="status">正在打开创作者…</p>}><CreatorsPage /></Suspense> },
   { path: EVIDENCE_PATH, element: <Suspense fallback={<p role="status">正在打开证据库…</p>}><EvidencePage /></Suspense> },
@@ -69,7 +75,7 @@ const router = createBrowserRouter([
   { path: OFFLINE_REVIEW_PATH, HydrateFallback: () => <p role="status">正在打开离线预演…</p>, lazy: async () => ({ Component: (await import('../pages/topics/offline/OfflineReviewPage')).OfflineReviewPage }) },
   { path: '/topics/:canonical_key', HydrateFallback: () => <p role="status">正在打开 Topic 工作区…</p>, lazy: async () => ({ Component: (await import('../pages/topics/WorkspacePage')).WorkspacePage }) },
   { path: '*', element: <NotFoundPage /> },
-]);
+] }]);
 
 export function App() {
   return (

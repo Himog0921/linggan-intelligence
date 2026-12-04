@@ -27,7 +27,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const creatorsCalls = () => kit.of('GET', '/api/local/creators');
+const creatorsCalls = () => kit.of('GET', '/api/local/creators/cards');
 const lastCreatorsCall = () => creatorsCalls().at(-1);
 const table = () => screen.getByRole('table');
 const rowFor = (name: string) => screen.getByRole('button', { name }).closest('tr') as HTMLTableRowElement;
@@ -330,7 +330,7 @@ describe('创作者页 · 领域与读取失败', () => {
 
   it('领域外壳读取失败：如实说明并可重试，不发列表请求，不把失败变成空', async () => {
     kit.route('GET', '/api/local/corpus/shell', () => ({ status: 503, body: { operation: 'local_read', outcome: 'unavailable', code: 'domain_read_unavailable' } }), ok(shellJson()));
-    kit.route('GET', '/api/local/creators', ok(listJson()));
+    kit.route('GET', '/api/local/creators/cards', ok(listJson()));
     kit.route('GET', '/api/local/work-resources', ok({ items: [] }));
     const { user } = renderCreatorsPage();
     expect(await screen.findByText(/领域范围当前不可读/)).toBeInTheDocument();
@@ -343,7 +343,7 @@ describe('创作者页 · 领域与读取失败', () => {
   it('列表读取失败：读取失败 + 重试读取；没有旧表格', async () => {
     kit.route('GET', '/api/local/corpus/shell', ok(shellJson()));
     kit.route('GET', '/api/local/work-resources', ok({ items: [] }));
-    kit.route('GET', '/api/local/creators', () => ({ status: 503, body: { operation: 'local_read', outcome: 'unavailable', code: 'creator_read_unavailable' } }), ok(listJson()));
+    kit.route('GET', '/api/local/creators/cards', () => ({ status: 503, body: { operation: 'local_read', outcome: 'unavailable', code: 'creator_read_unavailable' } }), ok(listJson()));
     const { user } = renderCreatorsPage();
     expect(await screen.findByText('读取暂不可用，请稍后重试。')).toBeInTheDocument();
     expect(screen.getByText('读取失败')).toBeInTheDocument();
@@ -356,7 +356,7 @@ describe('创作者页 · 领域与读取失败', () => {
   it('未设爆款标准时选了爆款：说明并给「改看高赞线索」', async () => {
     kit.route('GET', '/api/local/corpus/shell', ok(shellJson()));
     kit.route('GET', '/api/local/work-resources', ok({ items: [] }));
-    kit.route('GET', '/api/local/creators', call => (call.search.get('viral') === 'true' ? { status: 400, body: { code: 'viral_threshold_unset' } } : { status: 200, body: listJson() }));
+    kit.route('GET', '/api/local/creators/cards', call => (call.search.get('viral') === 'true' ? { status: 400, body: { code: 'viral_threshold_unset' } } : { status: 200, body: listJson() }));
     const { user, location } = renderCreatorsPage(`/corpus/creators?domain=${DOMAIN}&viral=true&sort=viral_works`);
     expect(await screen.findByText(/当前未设爆款标准/)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '改看高赞线索' }));
@@ -369,7 +369,7 @@ describe('创作者页 · 领域与读取失败', () => {
   it('观察关系读不到又按观察关系筛选：说明并给「清除观察条件后重试」', async () => {
     kit.route('GET', '/api/local/corpus/shell', ok(shellJson()));
     kit.route('GET', '/api/local/work-resources', ok({ items: [] }));
-    kit.route('GET', '/api/local/creators', call => (call.search.get('observation') ? { status: 400, body: { code: 'observation_lookup_unavailable' } } : { status: 200, body: listJson() }));
+    kit.route('GET', '/api/local/creators/cards', call => (call.search.get('observation') ? { status: 400, body: { code: 'observation_lookup_unavailable' } } : { status: 200, body: listJson() }));
     const { user, location } = renderCreatorsPage(`/corpus/creators?domain=${DOMAIN}&observation=outside`);
     expect(await screen.findByText('观察关系暂时无法读取。')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '清除观察条件后重试' }));
@@ -380,7 +380,7 @@ describe('创作者页 · 领域与读取失败', () => {
   it('刷新失败但页面上仍是上一次读到的内容：明说不是最新，并可重试', async () => {
     defaultRoutes(kit, () => ({ status: 200, body: listJson() }));
     const { user } = await loaded();
-    kit.route('GET', '/api/local/creators', () => ({ status: 503, body: { code: 'creator_read_unavailable' } }), ok(listJson()));
+    kit.route('GET', '/api/local/creators/cards', () => ({ status: 503, body: { code: 'creator_read_unavailable' } }), ok(listJson()));
     await user.click(screen.getByRole('button', { name: '刷新' }));
     expect(await screen.findByText(/最新读取没有成功，下方仍是上一次读取到的内容/)).toBeInTheDocument();
     expect(screen.getByRole('table')).toBeInTheDocument();
@@ -422,7 +422,7 @@ describe('创作者页 · 领域与读取失败', () => {
       body: shellJson({ selectedDomain: call.search.get('domain') }),
     }));
     kit.route('GET', '/api/local/work-resources', ok({ items: [] }));
-    kit.route('GET', '/api/local/creators', call =>
+    kit.route('GET', '/api/local/creators/cards', call =>
       call.search.get('domain') === DOMAIN
         ? first.promise
         : { status: 200, body: { ...listJson({ items: [itemJson(9, { name: '第二领域作者' })] }), domain: { ...listJson().domain, domainRef: OTHER_DOMAIN, name: '合成领域二' } } },
@@ -553,7 +553,7 @@ describe('创作者页 · 筛选、快捷视图与重置', () => {
   it('范围统计与筛选结果分开：筛选后结果条变，快捷视图上的范围数字不变', async () => {
     kit.route('GET', '/api/local/corpus/shell', ok(shellJson()));
     kit.route('GET', '/api/local/work-resources', ok({ items: [] }));
-    kit.route('GET', '/api/local/creators', call => ({ status: 200, body: listJson({ items: call.search.get('traits') ? [itemJson(1)] : [itemJson(1), itemJson(2)] }) }));
+    kit.route('GET', '/api/local/creators/cards', call => ({ status: 200, body: listJson({ items: call.search.get('traits') ? [itemJson(1)] : [itemJson(1), itemJson(2)] }) }));
     const { user } = await loaded();
     expect(screen.getByText('2 位创作者')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '全部创作者 27' })).toBeInTheDocument();
@@ -755,7 +755,7 @@ describe('创作者页 · 搜索、排序、分页', () => {
   it('地址里的页码比现有总数还大：回到最后一页并替换历史，不循环请求', async () => {
     kit.route('GET', '/api/local/corpus/shell', ok(shellJson()));
     kit.route('GET', '/api/local/work-resources', ok({ items: [] }));
-    kit.route('GET', '/api/local/creators', call => ({ status: 200, body: listJson({ total: 60, pageSize: 25, page: Number(call.search.get('page')) }) }));
+    kit.route('GET', '/api/local/creators/cards', call => ({ status: 200, body: listJson({ total: 60, pageSize: 25, page: Number(call.search.get('page')) }) }));
     const { location } = renderCreatorsPage(`/corpus/creators?domain=${DOMAIN}&page=9&pageSize=25`);
     await waitFor(() => expect(location()).toBe(`/corpus/creators?domain=${DOMAIN}&page=2&pageSize=25`));
     await screen.findByText('共 60 位 · 第 3/3 页');
@@ -765,7 +765,7 @@ describe('创作者页 · 搜索、排序、分页', () => {
   it('总数为 0 而页码不为 0：回到第 0 页，不循环请求', async () => {
     kit.route('GET', '/api/local/corpus/shell', ok(shellJson()));
     kit.route('GET', '/api/local/work-resources', ok({ items: [] }));
-    kit.route('GET', '/api/local/creators', ok(listJson({ items: [], total: 0 })));
+    kit.route('GET', '/api/local/creators/cards', ok(listJson({ items: [], total: 0 })));
     const { location } = renderCreatorsPage(`/corpus/creators?domain=${DOMAIN}&page=4`);
     await waitFor(() => expect(location()).toBe(`/corpus/creators?domain=${DOMAIN}`));
     await screen.findByText('共 0 位 · 0 页');
@@ -776,7 +776,7 @@ describe('创作者页 · 搜索、排序、分页', () => {
     defaultRoutes(kit);
     const { user, location } = await loaded(`/corpus/creators?domain=${DOMAIN}&page=1&pageSize=25`);
     kit.calls.length = 0;
-    kit.route('GET', '/api/local/creators', ok(listJson({ total: 60, pageSize: 25 })));
+    kit.route('GET', '/api/local/creators/cards', ok(listJson({ total: 60, pageSize: 25 })));
     await user.click(screen.getByRole('button', { name: '刷新' }));
     await waitFor(() => expect(location()).toBe(`/corpus/creators?domain=${DOMAIN}&pageSize=25`));
     const before = creatorsCalls().length;

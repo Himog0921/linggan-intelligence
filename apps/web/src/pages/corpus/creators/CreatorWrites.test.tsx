@@ -40,7 +40,7 @@ const receipt = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 const error = (status: number, code: string): Reply => ({ status, body: { operation: 'local_read', outcome: 'unavailable', code } });
-const creators = () => kit.of('GET', '/api/local/creators');
+const creators = () => kit.of('GET', '/api/local/creators/cards');
 const cancel = () => {
   const dialog = screen.queryAllByRole('dialog').at(-1);
   if (dialog) {
@@ -80,7 +80,7 @@ describe('加入观察 · 先确认，回执后才显示结果', () => {
     const gate = deferred<Reply>();
     kit.route('POST', registerPath(1), () => gate.promise);
     const { user } = await page();
-    kit.route('GET', '/api/local/creators', ok(listJson({ items: [itemJson(1, { inDomain: true }), itemJson(2)] })));
+    kit.route('GET', '/api/local/creators/cards', ok(listJson({ items: [itemJson(1, { inDomain: true }), itemJson(2)] })));
     await user.click(within(row('合成作者 1')).getByRole('button', { name: '加入观察' }));
     const dialog = await screen.findByRole('dialog', { name: '加入观察目标' });
     await user.click(within(dialog).getByRole('button', { name: '确认加入' }));
@@ -199,7 +199,7 @@ describe('加入观察 · 先确认，回执后才显示结果', () => {
   it('从抽屉加入：确认对话框叠在抽屉上，成功后抽屉的提交栏随列表刷新变成「查看观察目标」', async () => {
     kit.route('POST', registerPath(1), ok(receipt()));
     const { user } = await page();
-    kit.route('GET', '/api/local/creators', ok(listJson({ items: [itemJson(1, { inDomain: true }), itemJson(2)] })));
+    kit.route('GET', '/api/local/creators/cards', ok(listJson({ items: [itemJson(1, { inDomain: true }), itemJson(2)] })));
     await user.click(screen.getByRole('button', { name: '合成作者 1' }));
     const drawer = await screen.findByRole('complementary', { name: '合成作者 1' });
     await user.click(within(drawer).getByRole('button', { name: '加入本领域观察' }));
@@ -237,7 +237,7 @@ describe('迟到的回执不改写之后打开的对话框（#384 发现 5）', 
     const dialogB = await screen.findByRole('dialog', { name: '加入观察目标' });
     expect(dialogB).toHaveTextContent('「合成作者 2」');
     const listCallsBefore = creators().length;
-    kit.route('GET', '/api/local/creators', ok(listJson({ items: [itemJson(1, { inDomain: true }), itemJson(2)] })));
+    kit.route('GET', '/api/local/creators/cards', ok(listJson({ items: [itemJson(1, { inDomain: true }), itemJson(2)] })));
 
     gateA.resolve({ status: 200, body: receipt() });
     await waitFor(() => expect(creators().length).toBe(listCallsBefore + 1));

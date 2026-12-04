@@ -7,11 +7,19 @@ use linggan_contracts::creator_discovery::CreatorScope;
 use linggan_evidence::creator_discovery::{self as discovery, DiscoveryError};
 use serde::Deserialize;
 use sqlx::Row;
+use tower_http::{CompressionLevel, compression::CompressionLayer};
 use uuid::Uuid;
 
 pub(super) fn routes() -> Router<LocalWebState> {
     Router::new()
-        .route("/api/local/creators", get(list))
+        .route(
+            "/api/local/creators",
+            get(list).layer(CompressionLayer::new().quality(CompressionLevel::Fastest)),
+        )
+        .route(
+            "/api/local/creators/cards",
+            get(cards).layer(CompressionLayer::new().quality(CompressionLevel::Fastest)),
+        )
         .route(
             "/api/local/creators/{key}/preview",
             get(preview).post(start_preview),
@@ -157,6 +165,14 @@ fn error(e: DiscoveryError) -> Response {
     local_read_json_error(status, code)
 }
 async fn list(State(state): State<LocalWebState>, Query(q): Query<CreatorScope>) -> Response {
+    creator_list(&state, &q, false).await
+}
+
+async fn cards(State(state): State<LocalWebState>, Query(q): Query<CreatorScope>) -> Response {
+    creator_list(&state, &q, true).await
+}
+
+async fn creator_list(state: &LocalWebState, q: &CreatorScope, cards: bool) -> Response {
     let Some(db) = state.database.database() else {
         return local_read_json_error(
             axum::http::StatusCode::SERVICE_UNAVAILABLE,
@@ -164,7 +180,12 @@ async fn list(State(state): State<LocalWebState>, Query(q): Query<CreatorScope>)
         );
     };
     let started = std::time::Instant::now();
-    match discovery::load_list_timed(db, &q).await {
+    let result = if cards {
+        discovery::load_card_list_timed(db, q).await
+    } else {
+        discovery::load_list_timed(db, q).await
+    };
+    match result {
         Ok((data, timing)) => {
             let response_started = std::time::Instant::now();
             let mut response = Json(data).into_response();

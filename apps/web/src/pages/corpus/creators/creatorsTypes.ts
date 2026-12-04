@@ -149,6 +149,7 @@ export interface CreatorItem {
   candidateHighLikeCount: number | null;
   matchedWorkRefs: string[];
   representatives: Work[];
+  representativesDeferred?: boolean;
 }
 
 export interface CreatorStats {

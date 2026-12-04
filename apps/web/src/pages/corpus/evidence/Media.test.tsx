@@ -36,6 +36,16 @@ describe('头像（F04：可访问名称随加载状态同步）', () => {
 });
 
 describe('封面预览', () => {
+  it('缩略图读失败后读取原封面，原图成功后再报告已显示', () => {
+    render(<CoverPreview title="合成作品" url="/api/local/media/original" thumbnailUrl="/api/local/derivative/thumbnail" state="AVAILABLE" />);
+    const loading = screen.getByRole('img', { name: '封面读取中' });
+    const image = loading.querySelector('img')!;
+    expect(image).toHaveAttribute('src', '/api/local/derivative/thumbnail');
+    fireEvent.error(image);
+    expect(image).toHaveAttribute('src', '/api/local/media/original');
+    fireEvent.load(image);
+    expect(screen.getByRole('img', { name: '合成作品的封面' })).toBeVisible();
+  });
   it('受控封面：图片完整显示；没有封面：显示状态词，名称写封面状态', () => {
     const { rerender } = render(<CoverPreview title="合成作品" url="/api/local/media/c/1" state="AVAILABLE" />);
     expect(screen.getByRole('img', { name: '封面读取中' }).querySelector('img')).toHaveAttribute('src', '/api/local/media/c/1');

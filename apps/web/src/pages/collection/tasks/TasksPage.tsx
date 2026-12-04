@@ -1,14 +1,14 @@
 import { IntelligenceIcon } from '../../../shared/IntelligenceIcon';
 import { useQuery } from '@tanstack/react-query';
-import { useRef, useState, type FormEvent } from 'react';
+import { lazy, Suspense, useRef, useState, type FormEvent } from 'react';
 import { useSearchParams } from 'react-router';
 import { ActionButton } from '../../../shared/ActionButton';
 import { RunLedger } from './RunLedger';
 import styles from './Tasks.module.css';
 import { CollectionFrame } from '../CollectionFrame';
 import { listRuns, errorText } from './tasksApi';
-import { RunCreationDialog } from './RunCreationDialog';
-import { RunDrawer } from './RunDrawer';
+const RunCreationDialog = lazy(async () => ({ default: (await import('./RunCreationDialog')).RunCreationDialog }));
+const RunDrawer = lazy(async () => ({ default: (await import('./RunDrawer')).RunDrawer }));
 
 const filters = [['all', '全部'], ['active', '进行中'], ['attention', '需我处理'], ['results', '已有成果'], ['ended', '已结束']] as const;
 export function TasksPage() {
@@ -46,7 +46,11 @@ export function TasksPage() {
       <RunLedger summary={`当前范围 ${query.data?.total ?? '—'} 次采集 · 第 ${page} 页 · 本页 ${query.data?.items.length ?? '—'} 条`} refresh={<ActionButton variant="quiet" busy={query.isFetching} onClick={() => void query.refetch()}><IntelligenceIcon name="refresh" size={16}/>刷新</ActionButton>} runs={query.data?.items ?? []} message={query.error ? `任务读取失败；不能据此认定没有任务。${errorText(query.error)}` : query.isPending ? '正在读取采集记录…' : '当前筛选没有采集记录。'} onOpen={run => update({ run: run.run_ref, runDomain: run.domain_ref })} />
       <div className={styles.pagination}><span>本页 {query.data?.items.length ?? '—'} 条 · 共 {query.data?.total ?? '—'} 次</span><ActionButton disabled={page <= 1 || query.isFetching} onClick={() => update({ page: String(page - 1) })}><IntelligenceIcon name="prev" size={16}/>上一页</ActionButton><ActionButton disabled={!query.data || query.data.total <= page * query.data.pageSize || query.isFetching} onClick={() => update({ page: String(page + 1) })}><IntelligenceIcon name="next" size={16}/>下一页</ActionButton></div>
     </section>
-    {creating && <RunCreationDialog params={params} onClose={closeCreation} onCreated={receipt => { setCreating(false); setParams({ domain: receipt.domainRef, run: receipt.runRef }); void query.refetch(); }} />}
-    {id && drawerDomain && drawerDomain !== 'all' && <RunDrawer key={`${drawerDomain}:${id}`} id={id} domain={drawerDomain} onClose={() => update({ run: null, runDomain: null })} />}
+    {creating && <Suspense fallback={<p role="status">正在打开采集表单…</p>}>
+      <RunCreationDialog params={params} onClose={closeCreation} onCreated={receipt => { setCreating(false); setParams({ domain: receipt.domainRef, run: receipt.runRef }); void query.refetch(); }} />
+    </Suspense>}
+    {id && drawerDomain && drawerDomain !== 'all' && <Suspense fallback={<p role="status">正在打开任务详情…</p>}>
+      <RunDrawer key={`${drawerDomain}:${id}`} id={id} domain={drawerDomain} onClose={() => update({ run: null, runDomain: null })} />
+    </Suspense>}
   </CollectionFrame>;
 }

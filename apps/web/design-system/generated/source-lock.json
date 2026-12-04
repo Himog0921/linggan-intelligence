@@ -1,5 +1,5 @@
 {
-  "fingerprint": "c4893b8c4d5c8676a54bf6f82a2dd0908000456a071a6e7b265306f0416c2025",
+  "fingerprint": "7c8c623c27d583285c26bb5299e4eaefa6cd61d5e5c1a1a1ad95aeae3a248af4",
   "inputs": [
     {
       "path": "AGENTS.md",
@@ -167,7 +167,7 @@
     },
     {
       "path": "apps/web/design-system/typography/fonts.css",
-      "sha256": "c37431155da6254d4348936301d7698499a24a665cf2bca5a0ce6bffaf00d629"
+      "sha256": "c6f8278bb24ee909702b5ba5cca67e32e4ba12165d8e7ce1838a8c239a101589"
     },
     {
       "path": "apps/web/design-system/typography/system.css",
@@ -315,7 +315,7 @@
     },
     {
       "path": "apps/web/src/pages/collection/tasks/TasksPage.tsx",
-      "sha256": "c7a724f8fa69bc4d26699e7f4c4a162689ecd10492790cde2fa880ae0d17955c"
+      "sha256": "61e23bbd7015d3e9e2fc5856636fe571aa9e55edccb63ce3ed132398b90649bf"
     },
     {
       "path": "apps/web/src/pages/corpus/comments/CommentsPage.tsx",
@@ -347,7 +347,7 @@
     },
     {
       "path": "apps/web/src/pages/corpus/creators/CreatorsPage.tsx",
-      "sha256": "2724057f563762ff246e87790e43e93795d5db8fd0f0139db8a9f60a318fef4a"
+      "sha256": "4b66379a11dfa324431a9e88067cadb412ed2531b5d6e7039f128a8b7ce8ce61"
     },
     {
       "path": "apps/web/src/pages/corpus/creators/FeedbackLine.tsx",
@@ -399,7 +399,7 @@
     },
     {
       "path": "apps/web/src/pages/ops/OpsPage.tsx",
-      "sha256": "8a5c90ffd9b1562b33bbd2a5544449bdb56243af80d36260555811b7574c1c6b"
+      "sha256": "e99cd0ba49ebc2b106319e6a40956140f8cd08d775e51f6c1bd51207923721d7"
     },
     {
       "path": "apps/web/src/pages/ops/OpsScopePicker.tsx",
@@ -435,7 +435,7 @@
     },
     {
       "path": "apps/web/src/pages/settings/AccountSecurityPage.tsx",
-      "sha256": "200003557ac3a017008910e181da6bf1b2462f17c3c7e0ad25abfae693f7070c"
+      "sha256": "a897fbeb270e7f78a4fc425a94180846dbb57dee29cfb8a1798abb2e034c0cc7"
     },
     {
       "path": "apps/web/src/pages/settings/AiSettingsExperience.tsx",
@@ -487,11 +487,11 @@
     },
     {
       "path": "apps/web/src/pages/topics/engine.tsx",
-      "sha256": "12e9f0f2806b2594377ff20d0b84ce329d3992062a96219690c8ce4c8867ba63"
+      "sha256": "74662955edf680f4da603c9a732b969f1e33276ab28d0c788032b41249f9d717"
     },
     {
       "path": "apps/web/src/pages/topics/topicOverview.tsx",
-      "sha256": "63f10cd03f8001867af2938ba34176a69b190e721fbd2dc3623653d155ed08cf"
+      "sha256": "0c6518a6204f55ded79cc329c8e18e0e9e2cacc57d8b5577da4ec63a866697b5"
     },
     {
       "path": "apps/web/src/pages/workbench/ImagePages.module.css",
@@ -503,7 +503,7 @@
     },
     {
       "path": "apps/web/src/pages/workbench/MaterialDesk.tsx",
-      "sha256": "278325a24d96938452caaba60d55fbe7acb59653416db1bc3f85538908068cf6"
+      "sha256": "30880b680ba8a64e2983c56a2d0ad7be3b993345281cf9fd7b3f14e83afa3027"
     },
     {
       "path": "apps/web/src/pages/workbench/TopicLibrary.tsx",
@@ -515,7 +515,7 @@
     },
     {
       "path": "apps/web/src/pages/workbench/WorkbenchPage.tsx",
-      "sha256": "3c2310838dec0ada3c8e0eec5978c409d8b3de5916497c2fd3c919693017d622"
+      "sha256": "8c19a9ff878658fcb5d02ee28601bf244660b613be4be0215c8f49fffc0c0c50"
     },
     {
       "path": "apps/web/src/shared/ActionButton.module.css",
@@ -650,8 +650,12 @@
       "sha256": "81c73150bb0507886bc5ccf9f8b5fadac94ea087a5055155d9f99ba48bdbaf66"
     },
     {
+      "path": "apps/web/src/styles/typography-controls.css",
+      "sha256": "f50e060ec3ab927aaaa4eb39c384a5d622034504f7ef8d057a6cfe68aae4684f"
+    },
+    {
       "path": "apps/web/src/styles/typography.css",
-      "sha256": "fa6bb30912bcb1ff60707ac8fa275ff1bdad7248e01faceea3aa39f6590bee30"
+      "sha256": "63fdb2bda12fe1d5511f0df06bea1ec4bdcebc77c714da1881da8ee160800314"
     },
     {
       "path": "codx.md",
@@ -723,7 +727,7 @@
     },
     {
       "path": "scripts/lids.mjs",
-      "sha256": "6e28b5273363a5d3f9c2ec5514a2cf61f61882694d5205540b61e2a447c5dd2f"
+      "sha256": "279a09793175b6de19cd5f926fd31fe8daffbb0a8e3c9446dbe6394d9903ad9e"
     },
     {
       "path": "scripts/lids.test.mjs",

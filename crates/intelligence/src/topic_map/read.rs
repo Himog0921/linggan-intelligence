@@ -572,6 +572,8 @@ impl QualifiedTopicMap {
         let candidates = super::candidate_groups::summarize(&self.candidates, &scoped_works);
         Ok(TopicMapSnapshot {
             domains: self.domains.clone(),
+            material_query_key: String::new(),
+            material_version: std::sync::OnceLock::new(),
             scope: json!({"operations":operations,"progress":progress,"domainRef":q.domain_ref,"topicRef":q.topic_ref,"platform":q.platform,"windowDays":q.window_days,"referenceWindowDays":reference_days,"asOf":self.as_of,"totalWorkCount":work_count,"loadedWorkCount":scoped_works.len(),"canonicalWorkCount":works.len(),"readableWorkCount":readable,"unclassifiedWorkCount":pending,"readLimit":null,"ownIdentityState":if !operation_facts.is_empty() || self.own_creators.iter().any(|v|v["active"]==true){"partial_observed"}else{"unknown"},"includeReference":q.include_reference,"ownHistoricalWorkRefs":history_own_refs,"ownHistoryPublishedCount":history_own_published,"ownHistoryPublicationUnknownCount":history_own_unknown,"recentReferenceWorkRefs":recent}),
             topics,
             works: scoped_works,

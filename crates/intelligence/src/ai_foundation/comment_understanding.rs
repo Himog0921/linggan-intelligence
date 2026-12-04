@@ -45,6 +45,7 @@ pub use start::{MAX_SELECTIONS, Receipt, Selection, Start, preview, start};
 pub use target::{
     CurrentSource, ParentContext, Target, current_source_in, read_in as read_target_in,
 };
+pub(super) use target::{current_source_target_in, work_title_at};
 
 pub use consolidation_queue::{StartConsolidation, start_consolidation};
 pub use redirect::{ApproveConsolidation, RevokeRedirect, approve_consolidation, revoke_redirect};

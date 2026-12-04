@@ -174,7 +174,7 @@ export interface Work {
   annotation: { rationale?: string } | null;
   research: WorkResearch | null;
   media: {
-    cover?: { localAssetUrl?: string | null; url?: string | null };
+    cover?: { localAssetUrl?: string | null; thumbnailUrl?: string | null; url?: string | null };
     [key: string]: unknown;
   };
   preview: { text?: string | null } | string;
@@ -321,7 +321,16 @@ export type ReadableAlternative = Alternative & {
   rationale: string;
   sourceState: "available" | "version_changed_available";
 };
+export interface ScopeCounts {
+  domainRef: string | null;
+  totalWorkCount: number;
+  unclassifiedWorkCount: number;
+}
+
+export type PerformanceSample = Pick<Work, "workRef" | "platform" | "likes">;
+
 export interface Snapshot {
+  performanceSamples?: PerformanceSample[];
   domains: Domain[];
   topics: Topic[];
   works: Work[];
@@ -338,14 +347,12 @@ export interface Snapshot {
   }[];
   methodVersion: string;
   sourceBoundary: string;
-  scope: {
-    domainRef: string | null;
+  materialPage?: { limit: number; returned: number; complete: boolean };
+  scope: ScopeCounts & {
     topicRef: string | null;
-    totalWorkCount: number;
     readableWorkCount: number;
     progress?: TopicProgress;
     operations?: OperationsCoverage;
-    unclassifiedWorkCount: number;
     asOf: string;
     ownIdentityState: string;
     ownHistoryPublishedCount?: number;
@@ -354,6 +361,7 @@ export interface Snapshot {
     recentReferenceWorkRefs: string[];
     readLimit?: number;
     loadedWorkCount?: number;
+    materialsVersion?: string;
     canonicalWorkCount?: number;
   };
 }

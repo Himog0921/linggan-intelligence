@@ -44,6 +44,7 @@ import type * as T from "./types";
 
 /** Read-only dialog projection inputs; commands stay in the controller. */
 export interface TopicDialogsContext {
+  readonly researchWorksUrl?: string;
   readonly researchProgress: T.TopicProgress | undefined;
   readonly researchRequest: (domain: string) => ResearchRequestState;
   readonly onResearchCompleted: () => void;
@@ -112,7 +113,10 @@ export function createTopicDialogs(context: TopicDialogsContext) {
     const source = activeDialog.snapshot || context.requireSnapshot();
     let ns = list(source.works);
     const refs = activeDialog.refs;
-    if (refs) ns = ns.filter((w) => refs.includes(w.workRef));
+    if (refs) {
+      const selected = new Set(refs);
+      ns = ns.filter((w) => selected.has(w.workRef));
+    }
     if (activeDialog.unassigned)
       ns = ns.filter((w) => !list(w.topicRefs).length);
     const q = activeDialog.query || "",
@@ -2041,7 +2045,12 @@ export function createTopicDialogs(context: TopicDialogsContext) {
     );
   }
   function researchDialog() {
-    return <TopicResearchFlow progress={context.researchProgress} requestState={context.researchRequest(context.state.domainRef)} onCompleted={context.onResearchCompleted} domain={context.state.domainRef} works={context.selectedWorks().map(work => ({ workRef: work.workRef, title: work.title }))} />;
+    const worksUrl = context.researchWorksUrl;
+    const works = worksUrl ? [] : context.selectedWorks().map(({ workRef, title }) => ({ workRef, title }));
+    return <TopicResearchFlow progress={context.researchProgress}
+      requestState={context.researchRequest(context.state.domainRef)}
+      onCompleted={context.onResearchCompleted} domain={context.state.domainRef}
+      works={works} worksUrl={worksUrl} />;
   }
   function moveDialog() {
     const activeDialog = context.requireDialog();

@@ -207,6 +207,23 @@ pub async fn current_source_in(
     tx: &mut Transaction<'_, Postgres>,
     request: Uuid,
 ) -> Result<CurrentSource, FoundationError> {
+    let (target, cutoff, input_hash) = current_source_target_in(tx, request).await?;
+    let title = work_title_at(tx, target.work_ref, &cutoff).await?;
+    Ok(CurrentSource {
+        source_ref: target.source_ref,
+        raw_sha256: content_hash(&target.raw_text),
+        raw_text: target.raw_text,
+        comment_external_id: target.comment_external_id,
+        work_ref: target.work_ref,
+        work_title: title,
+        input_hash,
+    })
+}
+
+pub(in crate::ai_foundation) async fn current_source_target_in(
+    tx: &mut Transaction<'_, Postgres>,
+    request: Uuid,
+) -> Result<(Target, String, String), FoundationError> {
     let row = sqlx::query("SELECT domain_ref,work_ref,source_ref,observation_role,input_hash,to_char(knowledge_cutoff AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS cutoff FROM linggan_comment_research_request WHERE request_ref=$1 AND method_version=$2")
         .bind(request)
         .bind(super::CONTRACT)
@@ -222,20 +239,19 @@ pub async fn current_source_in(
     let target = read_in(tx, domain, work, row.try_get("source_ref")?, role, &cutoff)
         .await?
         .map_err(|_| FoundationError::AdmissionDenied(vec!["ai_source_unavailable".into()]))?;
-    let title = read_titles(tx, &[work], &cutoff)
+    Ok((target, cutoff, row.try_get("input_hash")?))
+}
+
+pub(in crate::ai_foundation) async fn work_title_at(
+    tx: &mut Transaction<'_, Postgres>,
+    work: Uuid,
+    cutoff: &str,
+) -> Result<String, sqlx::Error> {
+    Ok(read_titles(tx, &[work], cutoff)
         .await?
         .remove(&work)
         .and_then(|title| title["displayTitle"].as_str().map(str::to_owned))
-        .unwrap_or_else(|| "未命名作品".to_owned());
-    Ok(CurrentSource {
-        source_ref: target.source_ref,
-        raw_sha256: content_hash(&target.raw_text),
-        raw_text: target.raw_text,
-        comment_external_id: target.comment_external_id,
-        work_ref: work,
-        work_title: title,
-        input_hash: row.try_get("input_hash")?,
-    })
+        .unwrap_or_else(|| "未命名作品".to_owned()))
 }
 
 #[cfg(test)]

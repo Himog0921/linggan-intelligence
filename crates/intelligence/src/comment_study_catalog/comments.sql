@@ -111,10 +111,20 @@
     SELECT (SELECT count(*) FROM matching WHERE readable AND cached_source_ref IS NOT NULL) AS indexed,
            count(*) FILTER (WHERE readable AND cached_source_ref IS NULL) AS pending
     FROM scoped
+), totals AS (
+    SELECT count(*) AS displayable,
+           count(*) FILTER (WHERE exclusion_reason IS NULL) AS eligible,
+           count(*) FILTER (WHERE effective_request_ref IS NOT NULL) AS studied,
+           count(*) FILTER (WHERE in_progress) AS in_progress,
+           count(*) FILTER (WHERE latest_state = 'needs_context') AS needs_context,
+           count(*) FILTER (WHERE latest_state = 'failed') AS failed,
+           count(*) FILTER (WHERE voice_role = 'creator') AS creator_voice,
+           count(*) FILTER (WHERE voice_role = 'unknown') AS unknown_identity
+    FROM visible
 )
 SELECT jsonb_build_object(
     -- Every row of the current filter the page draws from, ignoring the cursor position.
-    'totalCount', (SELECT count(*) FROM visible),
+    'totalCount', totals.displayable,
     'currentSource', (SELECT jsonb_build_object(
         'commentKey', jsonb_build_object('workRef', content_public_ref, 'commentExternalId', comment_external_id),
         'sourceRef', material_ref,
@@ -136,14 +146,14 @@ SELECT jsonb_build_object(
         'asOf', $2::text
     ) FROM coverage),
     'summary', jsonb_build_object(
-        'displayableCommentCount', (SELECT count(*) FROM visible),
-        'eligibleCommentCount', (SELECT count(*) FROM visible WHERE exclusion_reason IS NULL),
-        'studiedCommentCount', (SELECT count(*) FROM visible WHERE effective_request_ref IS NOT NULL),
-        'inProgressCommentCount', (SELECT count(*) FROM visible WHERE in_progress),
-        'needsContextCount', (SELECT count(*) FROM visible WHERE latest_state = 'needs_context'),
-        'failedCount', (SELECT count(*) FROM visible WHERE latest_state = 'failed'),
-        'creatorVoiceCount', (SELECT count(*) FROM visible WHERE voice_role = 'creator'),
-        'unknownIdentityCount', (SELECT count(*) FROM visible WHERE voice_role = 'unknown'),
+        'displayableCommentCount', totals.displayable,
+        'eligibleCommentCount', totals.eligible,
+        'studiedCommentCount', totals.studied,
+        'inProgressCommentCount', totals.in_progress,
+        'needsContextCount', totals.needs_context,
+        'failedCount', totals.failed,
+        'creatorVoiceCount', totals.creator_voice,
+        'unknownIdentityCount', totals.unknown_identity,
         'textNotResearchableCount', (SELECT count(*) FROM matching WHERE readable AND clean_state IN ('dropped', 'anomaly')),
         'sourceRestrictedCount', CASE WHEN $6::text IS NOT NULL THEN NULL ELSE (SELECT count(*) FROM scoped WHERE source_restricted) END,
         'bodyUnavailableCount', CASE WHEN $6::text IS NOT NULL THEN NULL ELSE (SELECT count(*) FROM scoped WHERE NOT source_restricted AND NOT readable) END
@@ -201,4 +211,4 @@ SELECT jsonb_build_object(
     ) ORDER BY CASE WHEN $14::text = 'like_desc' THEN page.like_count END DESC NULLS LAST,
                page.created_at DESC, page.content_public_ref, page.comment_external_id COLLATE "C")
       FROM page JOIN linggan_material_comment raw ON raw.material_ref = page.material_ref), '[]'::jsonb)
-);
+) FROM totals;

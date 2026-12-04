@@ -207,7 +207,19 @@ try {
     },
   );
   await step("material-first overview retains full statistics, local search, distribution drill-down and left navigation", async () => {
-    await go();
+    const overviewRequests = [];
+    const trackOverview = (request) => {
+      if (new URL(request.url()).pathname === "/api/local/topic-map/overview") overviewRequests.push(request);
+    };
+    page.on("request", trackOverview);
+    try {
+      await go();
+      await page.getByRole("button", { name: "读取下一批材料" }).waitFor();
+      assert.equal(await page.locator('[data-action="manual-save"]').count(), 12, "overview starts with exactly 12 works");
+      assert.equal(overviewRequests.length, 0, "initial overview must not transfer the full material corpus");
+    } finally {
+      page.off("request", trackOverview);
+    }
     const viewSwitch = page.getByRole("group", { name: "主题图谱视图" });
     assert.equal(await viewSwitch.count(), 1, "view switch lives in the content header");
     const sidebar = page.locator('aside[aria-label="主题图谱导航"]');
