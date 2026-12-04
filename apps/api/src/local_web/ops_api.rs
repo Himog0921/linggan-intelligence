@@ -3,9 +3,9 @@
 use super::*;
 use axum::http::HeaderMap;
 use linggan_intelligence::ops_ledger::read::{
-    OpsBusiness, OpsPublicationFilter, OpsReadError, read_ops_accounts_filtered, read_ops_accounts_scoped, read_ops_as_of,
-    read_ops_businesses_scoped, read_ops_daily_scoped, read_ops_publication_export_scoped,
-    read_ops_publications_scoped, read_ops_summary_scoped,
+    OpsBusiness, OpsPublicationFilter, OpsReadError, read_ops_accounts_filtered,
+    read_ops_accounts_scoped, read_ops_as_of, read_ops_businesses_scoped, read_ops_daily_scoped,
+    read_ops_publication_export_scoped, read_ops_publications_scoped, read_ops_summary_scoped,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -26,6 +26,8 @@ pub(super) fn routes() -> Router<LocalWebState> {
 struct ListQuery {
     domain: Option<String>,
     operator: Option<String>,
+    /// 账号管理 person tab: the currently responsible member (Mog 2026-12-04).
+    responsible: Option<Uuid>,
     platform: Option<String>,
     account: Option<String>,
     account_ref: Option<Uuid>,
@@ -94,8 +96,12 @@ async fn read_scope(
     headers: &HeaderMap,
 ) -> Result<Option<Vec<Uuid>>, Response> {
     let member = super::ops_auth::current_member(state, headers).await?;
-    let Some(database) = state.database.database() else { return Err(not_connected()) };
-    member_scope(database.pool(), &member).await.map_err(|error| read_error(OpsReadError::Database(error)))
+    let Some(database) = state.database.database() else {
+        return Err(not_connected());
+    };
+    member_scope(database.pool(), &member)
+        .await
+        .map_err(|error| read_error(OpsReadError::Database(error)))
 }
 
 pub(super) async fn member_scope<'e>(
@@ -135,8 +141,12 @@ async fn publication_scope(
     headers: &HeaderMap,
 ) -> Result<(Option<Vec<Uuid>>, Uuid), Response> {
     let member = super::ops_auth::current_member(state, headers).await?;
-    let Some(database) = state.database.database() else { return Err(not_connected()) };
-    let members = member_scope(database.pool(), &member).await.map_err(|error| read_error(OpsReadError::Database(error)))?;
+    let Some(database) = state.database.database() else {
+        return Err(not_connected());
+    };
+    let members = member_scope(database.pool(), &member)
+        .await
+        .map_err(|error| read_error(OpsReadError::Database(error)))?;
     Ok((members, member.member_ref))
 }
 
@@ -203,7 +213,10 @@ async fn publications(
         hit_views,
         page: query.page.unwrap_or(1),
     };
-    json(read_ops_publications_scoped(database, business, filter, scope.as_deref(), Some(viewer)).await)
+    json(
+        read_ops_publications_scoped(database, business, filter, scope.as_deref(), Some(viewer))
+            .await,
+    )
 }
 
 async fn accounts(
@@ -226,7 +239,7 @@ async fn accounts(
             read_ops_accounts_filtered(
                 database,
                 business,
-                query.operator.as_deref(),
+                query.responsible,
                 scope.as_deref(),
                 query.pending_from,
             )
@@ -328,9 +341,11 @@ async fn export(
         "accounts" => read_ops_accounts_scoped(database, business, None, scope.as_deref())
             .await
             .map(|page| super::ops_export::accounts(&page.items)),
-        "publications" => read_ops_publication_export_scoped(database, business, scope.as_deref(), Some(viewer))
-            .await
-            .map(|items| super::ops_export::publications(&items)),
+        "publications" => {
+            read_ops_publication_export_scoped(database, business, scope.as_deref(), Some(viewer))
+                .await
+                .map(|items| super::ops_export::publications(&items))
+        }
         "daily" => read_ops_daily_scoped(
             database,
             business,
@@ -362,7 +377,9 @@ async fn cover(
         return local_read_json_error(axum::http::StatusCode::NOT_FOUND, "local_media_not_found");
     };
     {
-        let Some(database) = state.database.database() else { return not_connected() };
+        let Some(database) = state.database.database() else {
+            return not_connected();
+        };
         let visible: Result<bool, sqlx::Error> = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM linggan_ops_publication p
                 LEFT JOIN linggan_ops_account a ON a.account_ref=p.account_ref

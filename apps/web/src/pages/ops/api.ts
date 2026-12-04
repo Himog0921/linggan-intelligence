@@ -230,7 +230,7 @@ export function accounts(value: unknown) {
     ...base(r),
     total: n(r, "total"),
     active: n(r, "active"),
-    operators: names(r, "operators"),
+    responsibles: d.list(r, "responsibles", (t) => ({ memberRef: s(t, "memberRef"), displayName: s(t, "displayName") })),
     items: d.list(r, "items", account),
   }));
 }

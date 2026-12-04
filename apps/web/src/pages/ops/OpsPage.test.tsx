@@ -41,7 +41,7 @@ beforeEach(() => {
     const result = endpoint === 'businesses' ? [{ domainRef: 'd1', name: '合成业务', accountCount: 1 }] : endpoint === 'summary' ? {
       asOf: nativeOnly ? null : asOf, nativeDataPresent: nativeOnly, month: '2026-10', activeAccounts: 1, ledgerAccounts: 1, monthPublished: 1,
       effectivePublication: { state: 'not_connected' }, monthFollowersGained: { value: null, scope: 'all_businesses' }, monthHits: null,
-    } : endpoint === 'accounts' ? { asOf: noAccounts ? null : asOf, total: 0, active: 0, operators: [], items: [] }
+    } : endpoint === 'accounts' ? { asOf: noAccounts ? null : asOf, total: 0, active: 0, responsibles: [{ memberRef: 'm-zhou', displayName: '周木' }], items: [] }
     : { asOf, page: Number(url.searchParams.get('page') || 1), pageSize: 50, total: 100, totalPages: 2, operators: ['甲'], items: [
       fieldConflict ? { ...publication, fieldAdoption: { ...publication.fieldAdoption, publishedAt: 'conflict' } }
       : persistedSync ? { ...publication, sync: { requestRef: 'sync-request', decision: 'accepted', state: 'queued' } } : publication,
@@ -214,4 +214,13 @@ it('shows the daily page as cross-business instead of offering a business switch
   const picker = await screen.findByLabelText('切换业务');
   await waitFor(() => expect(picker).toHaveTextContent('每日数据不分业务'));
   expect(picker).toHaveTextContent('全部业务');
+});
+
+it('filters accounts by the currently responsible member ref and keeps publication tabs on the publisher', async () => {
+  show('/ops/accounts?domain=d1');
+  const tabs = await screen.findByRole('navigation', { name: '当前负责人' });
+  fireEvent.click(await within(tabs).findByRole('button', { name: '周木' }));
+  await waitFor(() => expect(screen.getByLabelText('路由位置')).toHaveTextContent('responsible=m-zhou'));
+  await waitFor(() => expect(requests.some(url => url.pathname.endsWith('/accounts') && url.searchParams.get('responsible') === 'm-zhou')).toBe(true));
+  expect(requests.filter(url => url.pathname.endsWith('/accounts')).every(url => !url.searchParams.get('operator'))).toBe(true);
 });

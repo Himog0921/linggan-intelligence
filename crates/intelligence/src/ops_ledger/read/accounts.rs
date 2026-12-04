@@ -5,7 +5,7 @@ use serde::Serialize;
 use sqlx::Row;
 use uuid::Uuid;
 
-use super::{OpsAsOf, OpsBusiness, OpsReadError, ensure_business, names, read_ops_as_of};
+use super::{OpsAsOf, OpsBusiness, OpsReadError, ensure_business, read_ops_as_of};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct OpsHealth {
@@ -45,44 +45,56 @@ pub struct OpsAccountItem {
     pub notes: Option<String>,
 }
 
+/// A person tab on 账号管理: an active member who is currently responsible for at least one
+/// listed account. Tabs carry the member ref because display names are not unique.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpsResponsibleTab {
+    pub member_ref: Uuid,
+    pub display_name: String,
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OpsAccountPage {
     pub as_of: Option<OpsAsOf>,
+    /// Counts follow the same business, responsible-member and pending filters as `items`
+    /// (Mog 2026-12-04: 计数跟着页签走).
     pub total: i64,
+    /// 运营中: status `active` on a usable row. 养号中 is its own status and is not counted here,
+    /// so this number matches the status column (Mog 2026-12-04: 统一叫运营中).
     pub active: i64,
-    pub operators: Vec<String>,
+    pub responsibles: Vec<OpsResponsibleTab>,
     pub items: Vec<OpsAccountItem>,
 }
 
 pub async fn read_ops_accounts(
     database: &Database,
     business: OpsBusiness,
-    operator: Option<&str>,
+    responsible: Option<Uuid>,
 ) -> Result<OpsAccountPage, OpsReadError> {
-    read_ops_accounts_scoped(database, business, operator, None).await
+    read_ops_accounts_scoped(database, business, responsible, None).await
 }
 
 pub async fn read_ops_accounts_scoped(
     database: &Database,
     business: OpsBusiness,
-    operator: Option<&str>,
+    responsible: Option<Uuid>,
     member_refs: Option<&[Uuid]>,
 ) -> Result<OpsAccountPage, OpsReadError> {
-    read_ops_accounts_filtered(database, business, operator, member_refs, None).await
+    read_ops_accounts_filtered(database, business, responsible, member_refs, None).await
 }
 
 pub async fn read_ops_accounts_filtered(
     database: &Database,
     business: OpsBusiness,
-    operator: Option<&str>,
+    responsible: Option<Uuid>,
     member_refs: Option<&[Uuid]>,
     pending_from: Option<Uuid>,
 ) -> Result<OpsAccountPage, OpsReadError> {
     ensure_business(database, business).await?;
-    let operator = operator.map(str::trim).filter(|text| !text.is_empty());
     let scope = sqlx::query(
-        "SELECT count(*) AS total, count(*) FILTER (WHERE a.status IN ('active', 'warming')
+        "SELECT count(*) AS total, count(*) FILTER (WHERE a.status = 'active'
                AND (a.source_system='content_workbench' OR a.native_record_state='active')) AS active
            FROM linggan_ops_account a
            LEFT JOIN linggan_ops_member responsible ON responsible.member_ref=a.current_responsible_member_ref
@@ -90,11 +102,13 @@ pub async fn read_ops_accounts_filtered(
             AND ($1::uuid IS NULL OR a.domain_ref=$1)
             AND ($2::uuid[] IS NULL OR (responsible.state='active' AND responsible.member_ref=ANY($2)))
             AND ($3::uuid IS NULL OR (responsible.state='disabled' AND responsible.member_ref=$3
-              AND (a.source_system='content_workbench' OR a.native_record_state='active')))",
+              AND (a.source_system='content_workbench' OR a.native_record_state='active')))
+            AND ($4::uuid IS NULL OR (responsible.state='active' AND responsible.member_ref=$4))",
     )
     .bind(business.domain_ref())
     .bind(member_refs)
     .bind(pending_from)
+    .bind(responsible)
     .fetch_one(database.pool())
     .await?;
     let rows = sqlx::query(
@@ -111,14 +125,15 @@ pub async fn read_ops_accounts_filtered(
           WHERE ((account.source_system='content_workbench' AND account.ledger_state='in_ledger') \
              OR account.source_system='linggan_native') \
             AND ($1::uuid IS NULL OR account.domain_ref = $1) \
-            AND ($2::text IS NULL OR account.operator_name = $2) \
+            AND ($2::uuid IS NULL OR (responsible.state='active' AND responsible.member_ref = $2)) \
             AND ($3::uuid[] IS NULL OR (responsible.state='active' AND responsible.member_ref=ANY($3))) \
             AND ($4::uuid IS NULL OR (responsible.state='disabled' AND responsible.member_ref=$4 \
               AND (account.source_system='content_workbench' OR account.native_record_state='active'))) \
-          ORDER BY account.operator_name NULLS LAST, account.platform, account.account_name, account.account_ref",
+          ORDER BY CASE WHEN responsible.state='active' THEN responsible.display_name END NULLS LAST, \
+                   account.platform, account.account_name, account.account_ref",
     )
     .bind(business.domain_ref())
-    .bind(operator)
+    .bind(responsible)
     .bind(member_refs)
     .bind(pending_from)
     .fetch_all(database.pool())
@@ -153,29 +168,32 @@ pub async fn read_ops_accounts_filtered(
             })
         })
         .collect::<Result<Vec<_>, OpsReadError>>()?;
-    let operators = names(
-        sqlx::query(
-            "SELECT DISTINCT a.operator_name FROM linggan_ops_account a \
-                LEFT JOIN linggan_ops_member responsible ON responsible.member_ref=a.current_responsible_member_ref \
-              WHERE ((a.source_system='content_workbench' AND a.ledger_state='in_ledger') \
-                 OR a.source_system='linggan_native') \
-                AND a.operator_name IS NOT NULL \
-                AND ($1::uuid IS NULL OR a.domain_ref = $1) \
-                AND ($2::uuid[] IS NULL OR (responsible.state='active' AND responsible.member_ref=ANY($2))) \
-                AND ($3::uuid IS NULL OR (responsible.state='disabled' AND responsible.member_ref=$3 \
-                  AND (a.source_system='content_workbench' OR a.native_record_state='active'))) ORDER BY 1",
-        )
-        .bind(business.domain_ref())
-        .bind(member_refs)
-        .bind(pending_from)
-        .fetch_all(database.pool())
-        .await?,
-    )?;
+    // Tabs list who is responsible now, within the same business/scope/pending filters but
+    // ignoring the selected tab itself, so every person stays reachable after a handover.
+    let responsibles = sqlx::query_as::<_, (Uuid, String)>(
+        "SELECT DISTINCT responsible.member_ref, responsible.display_name FROM linggan_ops_account a \
+            JOIN linggan_ops_member responsible ON responsible.member_ref=a.current_responsible_member_ref \
+              AND responsible.state='active' \
+          WHERE ((a.source_system='content_workbench' AND a.ledger_state='in_ledger') \
+             OR a.source_system='linggan_native') \
+            AND ($1::uuid IS NULL OR a.domain_ref = $1) \
+            AND ($2::uuid[] IS NULL OR responsible.member_ref=ANY($2)) \
+            AND $3::uuid IS NULL \
+          ORDER BY 2, 1",
+    )
+    .bind(business.domain_ref())
+    .bind(member_refs)
+    .bind(pending_from)
+    .fetch_all(database.pool())
+    .await?
+    .into_iter()
+    .map(|(member_ref, display_name)| OpsResponsibleTab { member_ref, display_name })
+    .collect();
     Ok(OpsAccountPage {
         as_of: read_ops_as_of(database).await?,
         total: scope.try_get("total")?,
         active: scope.try_get("active")?,
-        operators,
+        responsibles,
         items,
     })
 }

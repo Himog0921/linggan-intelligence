@@ -131,6 +131,8 @@ export function LedgerPage({
 }) {
   const [params, setParams] = useSearchParams();
   const operator = params.get("operator") || "";
+  // 账号管理按当前负责人筛（成员编号，重名也能区分）；发布记录、每日数据仍按发布人/日报运营人。
+  const responsible = kind === "accounts" ? params.get("responsible") || "" : "";
   const pendingFrom = kind === "accounts" ? params.get("pending_from") || "" : "";
   const assignedTo = kind === "accounts" && role === "admin" ? params.get("assign_to") || "" : "";
   const accountTask = Boolean(assignedTo || pendingFrom);
@@ -167,10 +169,10 @@ export function LedgerPage({
   });
   const accounts = useQuery({
     // 发布记录页的运营人页签筛的是发布人，不能拿去缩小「新增发布」可选的账号。
-    queryKey: ["ops", "accounts", business, kind === "accounts" ? operator : "", pendingFrom],
+    queryKey: ["ops", "accounts", business, responsible, pendingFrom],
     queryFn: ({ signal }) =>
       api.get(
-        api.url("accounts", { domain: business, operator: kind === "accounts" ? operator : "", pending_from: pendingFrom }),
+        api.url("accounts", { domain: business, responsible, pending_from: pendingFrom }),
         api.accounts,
         signal,
       ),
@@ -233,7 +235,10 @@ export function LedgerPage({
       ? `${kind === "publications" ? "发布记录" : kind === "accounts" ? "账号" : "每日数据"}（${api.reason(result.error)}）`
       : "",
   ].filter(Boolean);
-  const operators = data?.operators || (operator ? [operator] : []);
+  const operators = kind === "accounts" ? [] : (pubs.data ?? daily.data)?.operators || (operator ? [operator] : []);
+  const responsibleTabs: [string, string][] = [["", "全部"], ...(accounts.data?.responsibles ?? []).map((tab, _, all) =>
+    [tab.memberRef, all.filter(other => other.displayName === tab.displayName).length > 1 ? `${tab.displayName}（${tab.memberRef.slice(0, 4)}）` : tab.displayName] as [string, string])];
+  if (responsible && !responsibleTabs.some(([value]) => value === responsible)) responsibleTabs.push([responsible, "已选负责人"]);
   const assignedMember = members.data?.find(member => member.memberRef === assignedTo);
   const accountItems = accounts.data?.items.filter(item =>
     !assignedTo || item.nativeState !== "archived" && (assignmentAll || !item.currentResponsibleMemberRef),
@@ -242,7 +247,7 @@ export function LedgerPage({
   const followerTop = Math.max(0, ...accountItems.map(item => item.followerCount ?? 0));
   const followerScale = followerTop > 0 ? Math.log10(followerTop + 1) : 0;
   const scopedAccount = accountRef ? accounts.data?.items.find(item => item.ref === accountRef) : null;
-  const awaitingAssignment = role === "operator" && business === "all" && !operator && accounts.isSuccess && accounts.data.items.length === 0;
+  const awaitingAssignment = role === "operator" && business === "all" && !operator && !responsible && accounts.isSuccess && accounts.data.items.length === 0;
   const columnList = accountTask ? taskColumns : ledgerColumns[kind];
   const columnTitles = columnList.map(col => col.title);
   if (awaitingAssignment && (kind === "accounts" || kind === "publications" && !filtered && pubs.isSuccess && pubs.data.total === 0)) {
@@ -363,10 +368,10 @@ export function LedgerPage({
         </div>
         {!accountTask ? <Tabs
           id="ops-operators"
-          label="运营人"
-          values={peopleTabs(operators)}
-          current={operator}
-          onSelect={(name) => update({ operator: name })}
+          label={kind === "accounts" ? "当前负责人" : "运营人"}
+          values={kind === "accounts" ? responsibleTabs : peopleTabs(operators)}
+          current={kind === "accounts" ? responsible : operator}
+          onSelect={(value) => update(kind === "accounts" ? { responsible: value } : { operator: value })}
         /> : null}
       </div>
       <Status

@@ -385,21 +385,43 @@ async fn operator_reads_own_records_and_lead_reads_only_current_group() {
     let historical_refs: Vec<Uuid> = sqlx::query_scalar(
         "SELECT publication_ref FROM linggan_ops_publication
            WHERE account_ref=$1 ORDER BY source_record_id",
-    ).bind(imported_account).fetch_all(database.pool()).await.unwrap();
-    sqlx::query("UPDATE linggan_ops_account SET current_responsible_member_ref=$2 WHERE account_ref=$1")
-        .bind(imported_account).bind(second).execute(database.pool()).await.unwrap();
-    let pending_url = format!("/api/local/ops/publications?account_ref={imported_account}&views=pending");
+    )
+    .bind(imported_account)
+    .fetch_all(database.pool())
+    .await
+    .unwrap();
+    sqlx::query(
+        "UPDATE linggan_ops_account SET current_responsible_member_ref=$2 WHERE account_ref=$1",
+    )
+    .bind(imported_account)
+    .bind(second)
+    .execute(database.pool())
+    .await
+    .unwrap();
+    let pending_url =
+        format!("/api/local/ops/publications?account_ref={imported_account}&views=pending");
     let (status, pending) = get(app.clone(), &pending_url, Some(&cookies[1])).await;
     assert_eq!(status, StatusCode::OK, "{pending}");
     assert_eq!(pending["total"], 1);
     assert_eq!(pending["items"][0]["ref"], historical_refs[0].to_string());
     for (idx, publication) in historical_refs.iter().enumerate() {
-        let (status, response) = post(app.clone(),
+        let (status, response) = post(
+            app.clone(),
             &format!("/api/local/ops/native/publications/{publication}/view-reports"),
-            Some(&cookies[1]), json!({"requestId":Uuid::new_v4(),"reportKind":"value",
+            Some(&cookies[1]),
+            json!({"requestId":Uuid::new_v4(),"reportKind":"value",
                 "viewCount":1200,"asOf":"2026-10-21T00:00:00Z"}),
-        ).await;
-        assert_eq!(status, if idx == 0 { StatusCode::CREATED } else { StatusCode::FORBIDDEN }, "{response}");
+        )
+        .await;
+        assert_eq!(
+            status,
+            if idx == 0 {
+                StatusCode::CREATED
+            } else {
+                StatusCode::FORBIDDEN
+            },
+            "{response}"
+        );
     }
     let (status, pending) = get(app.clone(), &pending_url, Some(&cookies[1])).await;
     assert_eq!(status, StatusCode::OK);
@@ -423,10 +445,20 @@ async fn operator_reads_own_records_and_lead_reads_only_current_group() {
           WHERE report.publication_ref=$1",
     ).bind(historical_refs[0]).fetch_one(database.pool()).await.unwrap();
     assert_eq!(recorded, (second, "合成甲".to_owned()));
-    sqlx::query("UPDATE linggan_ops_account SET current_responsible_member_ref=$2 WHERE account_ref=$1")
-        .bind(imported_account).bind(first).execute(database.pool()).await.unwrap();
-    let (status, after) = get(app.clone(),
-        &format!("/api/local/ops/publications?account_ref={imported_account}"), Some(&cookies[1])).await;
+    sqlx::query(
+        "UPDATE linggan_ops_account SET current_responsible_member_ref=$2 WHERE account_ref=$1",
+    )
+    .bind(imported_account)
+    .bind(first)
+    .execute(database.pool())
+    .await
+    .unwrap();
+    let (status, after) = get(
+        app.clone(),
+        &format!("/api/local/ops/publications?account_ref={imported_account}"),
+        Some(&cookies[1]),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(after["total"], 0);
     let first_account = first_account.unwrap();
@@ -580,20 +612,34 @@ async fn member_deactivation_revokes_sessions_and_leaves_current_accounts_pendin
         .unwrap();
     // A password/identity refresh does not make an emergency stop wait on a new preview.
     sqlx::query("UPDATE linggan_ops_member SET version=version+1 WHERE member_ref=$1")
-        .bind(departing).execute(database.pool()).await.unwrap();
+        .bind(departing)
+        .execute(database.pool())
+        .await
+        .unwrap();
     let request_id = Uuid::new_v4();
     let body = json!({"requestId":request_id,"expectedVersion":1,"reason":"合成离职停用"});
     let mut account_lock = database.pool().begin().await.unwrap();
     sqlx::query("SELECT account_ref FROM linggan_ops_account WHERE account_ref=$1 FOR UPDATE")
-        .bind(account_ref).execute(&mut *account_lock).await.unwrap();
+        .bind(account_ref)
+        .execute(&mut *account_lock)
+        .await
+        .unwrap();
     sqlx::query("SELECT session_ref FROM linggan_ops_session WHERE member_ref=$1 FOR SHARE")
-        .bind(admin).execute(&mut *account_lock).await.unwrap();
-    let (status, stopped) = tokio::time::timeout(std::time::Duration::from_secs(3), post(
-        app.clone(),
-        &format!("/api/local/auth/members/{departing}/deactivate"),
-        Some(&admin_cookie),
-        body.clone(),
-    )).await.expect("emergency stop must not wait for account processing or a shared admin session lock");
+        .bind(admin)
+        .execute(&mut *account_lock)
+        .await
+        .unwrap();
+    let (status, stopped) = tokio::time::timeout(
+        std::time::Duration::from_secs(3),
+        post(
+            app.clone(),
+            &format!("/api/local/auth/members/{departing}/deactivate"),
+            Some(&admin_cookie),
+            body.clone(),
+        ),
+    )
+    .await
+    .expect("emergency stop must not wait for account processing or a shared admin session lock");
     account_lock.rollback().await.unwrap();
     assert_eq!(status, StatusCode::OK);
     assert_eq!(stopped["outcome"], "accepted");
@@ -605,14 +651,25 @@ async fn member_deactivation_revokes_sessions_and_leaves_current_accounts_pendin
          WHERE member.member_ref=$1 AND account.account_ref=$2",
     ).bind(departing).bind(account_ref).fetch_one(database.pool()).await.unwrap();
     assert_eq!(state, ("disabled".to_owned(), Some(departing), 1, 1));
-    let (status, pending) = get(app.clone(),
-        &format!("/api/local/ops/accounts?pending_from={departing}"), Some(&admin_cookie)).await;
+    let (status, pending) = get(
+        app.clone(),
+        &format!("/api/local/ops/accounts?pending_from={departing}"),
+        Some(&admin_cookie),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(pending["total"], 1);
-    assert_eq!(pending["items"][0]["pendingFromMemberRef"], departing.to_string());
+    assert_eq!(
+        pending["items"][0]["pendingFromMemberRef"],
+        departing.to_string()
+    );
     assert!(pending["items"][0]["currentResponsibleMemberRef"].is_null());
-    let (status, lookup) = get(app.clone(),
-        &format!("/api/local/auth/deactivations/{request_id}"), Some(&admin_cookie)).await;
+    let (status, lookup) = get(
+        app.clone(),
+        &format!("/api/local/auth/deactivations/{request_id}"),
+        Some(&admin_cookie),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(lookup["requestId"], request_id.to_string());
     let (status, _) = get(
@@ -639,8 +696,12 @@ async fn planned_offboarding_requires_all_recipients_and_commits_once() {
     let url = std::env::var("LOCAL_001_PROOF_DATABASE_URL").unwrap();
     let schema = format!("ops_plan_stop_{}", Uuid::new_v4().simple());
     let database = linggan_storage_postgres::testing::isolated_proof_schema(
-        &url, &schema, full_schema_fixture::FULL_MIGRATIONS,
-    ).await.unwrap();
+        &url,
+        &schema,
+        full_schema_fixture::FULL_MIGRATIONS,
+    )
+    .await
+    .unwrap();
     let admin = member(database.pool(), "planner@example.test", "管理员", "admin").await;
     let departing = member(database.pool(), "outgoing@example.test", "离职组长", "lead").await;
     let first = member(database.pool(), "first@example.test", "接任甲", "operator").await;
@@ -648,14 +709,25 @@ async fn planned_offboarding_requires_all_recipients_and_commits_once() {
     let domain = Uuid::new_v4();
     let group = Uuid::new_v4();
     sqlx::query("INSERT INTO observation_domain (domain_ref,name) VALUES($1,'交接合成业务')")
-        .bind(domain).execute(database.pool()).await.unwrap();
+        .bind(domain)
+        .execute(database.pool())
+        .await
+        .unwrap();
     sqlx::query("INSERT INTO linggan_ops_group(group_ref,display_name,state) VALUES($1,'交接合成组','active')")
         .bind(group).execute(database.pool()).await.unwrap();
-    sqlx::query("INSERT INTO linggan_ops_group_membership_event
+    sqlx::query(
+        "INSERT INTO linggan_ops_group_membership_event
           (event_ref,group_ref,member_ref,action,acted_by_member_ref,reason,request_ref)
-        VALUES($1,$2,$3,'joined',$4,'synthetic',$5)")
-        .bind(Uuid::new_v4()).bind(group).bind(departing).bind(admin).bind(Uuid::new_v4())
-        .execute(database.pool()).await.unwrap();
+        VALUES($1,$2,$3,'joined',$4,'synthetic',$5)",
+    )
+    .bind(Uuid::new_v4())
+    .bind(group)
+    .bind(departing)
+    .bind(admin)
+    .bind(Uuid::new_v4())
+    .execute(database.pool())
+    .await
+    .unwrap();
 
     let app = app_with_database(database.clone());
     let admin_cookie = session(database.pool(), admin).await;
@@ -669,21 +741,38 @@ async fn planned_offboarding_requires_all_recipients_and_commits_once() {
         assert_eq!(status, StatusCode::CREATED, "{body}");
         accounts.push(uuid(&body["receipt"]["recordRef"]));
     }
-    let (status, preview) = get(app.clone(),
-        &format!("/api/local/auth/members/{departing}/offboarding-preview"), Some(&admin_cookie)).await;
+    let (status, preview) = get(
+        app.clone(),
+        &format!("/api/local/auth/members/{departing}/offboarding-preview"),
+        Some(&admin_cookie),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(preview["accounts"].as_array().unwrap().len(), 2);
     assert_eq!(preview["groupVacancyRef"], group.to_string());
     let path = format!("/api/local/auth/members/{departing}/deactivate");
-    let assignment = |index: usize, recipient: Uuid| json!({
-        "accountRef": accounts[index], "responsibilityVersion": 1, "nextMemberRef": recipient, "groupRef": null,
-    });
-    let (status, rejected) = post(app.clone(), &path, Some(&admin_cookie), json!({
-        "requestId":Uuid::new_v4(), "expectedVersion":1, "reason":"合成交接",
-        "assignments":[assignment(0,first),assignment(1,Uuid::new_v4())],
-    })).await;
+    let assignment = |index: usize, recipient: Uuid| {
+        json!({
+            "accountRef": accounts[index], "responsibilityVersion": 1, "nextMemberRef": recipient, "groupRef": null,
+        })
+    };
+    let (status, rejected) = post(
+        app.clone(),
+        &path,
+        Some(&admin_cookie),
+        json!({
+            "requestId":Uuid::new_v4(), "expectedVersion":1, "reason":"合成交接",
+            "assignments":[assignment(0,first),assignment(1,Uuid::new_v4())],
+        }),
+    )
+    .await;
     assert_eq!(status, StatusCode::CONFLICT, "{rejected}");
-    let (status, still_active) = get(app.clone(), "/api/local/ops/accounts", Some(&departing_cookie)).await;
+    let (status, still_active) = get(
+        app.clone(),
+        "/api/local/ops/accounts",
+        Some(&departing_cookie),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(still_active["total"], 2);
     let request_id = Uuid::new_v4();
@@ -696,7 +785,12 @@ async fn planned_offboarding_requires_all_recipients_and_commits_once() {
     let (status, replay) = post(app.clone(), &path, Some(&admin_cookie), plan).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(replay["replayed"], true);
-    let (status, _) = get(app.clone(), "/api/local/ops/accounts", Some(&departing_cookie)).await;
+    let (status, _) = get(
+        app.clone(),
+        "/api/local/ops/accounts",
+        Some(&departing_cookie),
+    )
+    .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     for (recipient, account) in [(first, accounts[0]), (second, accounts[1])] {
         let cookie = session(database.pool(), recipient).await;
@@ -1701,6 +1795,63 @@ async fn native_account_responsibility_is_versioned_idempotent_and_group_bounded
     );
     assert_eq!(rendered_account["currentResponsibleName"], "接任运营");
     assert_eq!(rendered_account["responsibilityVersion"], 2);
+    // 页签按当前负责人：另建一个仍归原负责人的账号，筛选与计数都只看当前负责人。
+    let (status, kept) = post(
+        app.clone(),
+        "/api/local/ops/native/accounts",
+        Some(&owner_cookie),
+        json!({
+            "requestId": Uuid::new_v4(), "domainRef": domain, "platform": "xhs",
+            "accountName": "仍归原负责人账号", "profileUrl": "https://example.test/xhs/kept",
+            "platformUserId": "0123456789abcdef01234568"
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let kept_ref = uuid(&kept["receipt"]["recordRef"]);
+    let (status, all_page) = get(
+        app.clone(),
+        &format!("/api/local/ops/accounts?domain={domain}"),
+        Some(&lead_cookie),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(all_page["total"], 2);
+    let tabs: Vec<(String, String)> = all_page["responsibles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tab| {
+            (
+                tab["memberRef"].as_str().unwrap().to_owned(),
+                tab["displayName"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect();
+    let mut expected_tabs = vec![
+        (owner.to_string(), "原负责人".to_owned()),
+        (successor.to_string(), "接任运营".to_owned()),
+    ];
+    expected_tabs.sort_by(|a, b| a.1.cmp(&b.1).then(a.0.cmp(&b.0)));
+    assert_eq!(
+        tabs, expected_tabs,
+        "tabs are the current responsibles, not the registrants"
+    );
+    for (who, only) in [(successor, account_ref), (owner, kept_ref)] {
+        let (status, page) = get(
+            app.clone(),
+            &format!("/api/local/ops/accounts?domain={domain}&responsible={who}"),
+            Some(&lead_cookie),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let items = page["items"].as_array().unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0]["ref"], only.to_string());
+        assert_eq!(page["total"], 1, "the count follows the selected tab");
+        let active = i64::from(items[0]["status"] == "active");
+        assert_eq!(page["active"], active, "运营中 counts status=active only");
+    }
     let (status, roster) = get(app.clone(), "/api/local/ops/members", Some(&lead_cookie)).await;
     assert_eq!(status, StatusCode::OK);
     assert!(roster.as_array().unwrap().iter().any(|item| {
@@ -1743,6 +1894,23 @@ async fn native_account_responsibility_is_versioned_idempotent_and_group_bounded
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(unassigned["receipt"]["resultingVersion"], 3);
+    let (status, after_unassign) = get(
+        app.clone(),
+        &format!("/api/local/ops/accounts?domain={domain}&responsible={successor}"),
+        Some(&admin_cookie),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(after_unassign["total"], 0);
+    assert!(after_unassign["items"].as_array().unwrap().is_empty());
+    assert!(
+        after_unassign["responsibles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|tab| tab["memberRef"] != successor.to_string()),
+        "a member who no longer holds an account loses the tab"
+    );
     sqlx::query("UPDATE linggan_ops_member SET state='disabled',disabled_at=scope_001_now() WHERE member_ref=$1")
         .bind(disabled)
         .execute(database.pool())
@@ -2045,20 +2213,37 @@ async fn publication_sync_requires_explicit_scope_and_then_uses_exact_collection
     assert_eq!(status, StatusCode::CONFLICT);
     assert_eq!(conflict["code"], "ops_sync_request_conflict");
 
-    let admin = member(database.pool(), "sync-admin@example.test", "同步管理员", "admin").await;
+    let admin = member(
+        database.pool(),
+        "sync-admin@example.test",
+        "同步管理员",
+        "admin",
+    )
+    .await;
     let admin_cookie = session(database.pool(), admin).await;
-    let (status, stopped) = post(app.clone(),
-        &format!("/api/local/auth/members/{owner}/deactivate"), Some(&admin_cookie),
+    let (status, stopped) = post(
+        app.clone(),
+        &format!("/api/local/auth/members/{owner}/deactivate"),
+        Some(&admin_cookie),
         json!({"requestId":Uuid::new_v4(),"expectedVersion":1,"reason":"合成同步发起人离职"}),
-    ).await;
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "{stopped}");
-    let (status, _) = post(app.clone(), "/api/local/ops/publication-syncs", Some(&owner_cookie),
+    let (status, _) = post(
+        app.clone(),
+        "/api/local/ops/publication-syncs",
+        Some(&owner_cookie),
         json!({"idempotencyKey":Uuid::new_v4(),"publicationRefs":[publication_ref]}),
-    ).await;
+    )
+    .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     let stored_actor: Uuid = sqlx::query_scalar(
         "SELECT actor_member_ref FROM linggan_ops_publication_sync_request WHERE request_ref=$1",
-    ).bind(accepted_request_ref).fetch_one(database.pool()).await.unwrap();
+    )
+    .bind(accepted_request_ref)
+    .fetch_one(database.pool())
+    .await
+    .unwrap();
     assert_eq!(stored_actor, owner);
     // This stays entirely inside the isolated proof database, but exercises the actual shared
     // queue → live claim → Attempt → Package → Receipt path rather than inserting a package.
