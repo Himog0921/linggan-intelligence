@@ -275,9 +275,10 @@ describe("Topic React interaction and lifetime", () => {
     };
     const fetcher = vi.fn(async (path: string) => jsonResponse(
       path.endsWith("/commands") ? {
-        action: "breakout", receiptRef: "synthetic-breakout", subjectRef: works.at(-1)!.workRef,
+        action: "breakout", receiptRef: "50000000-0000-4000-8000-000000000001", subjectRef: works.at(-1)!.workRef,
         revision: 1, persistedAt: all.scope.asOf,
       } : path.includes("/summary?") ? first : path.includes("/overview?") ? all :
+        path.includes("/topic-map/evidence?") ? { works: [works.at(-1)!] } :
         path.startsWith("/api/local/work-resources/") && !path.includes("/comments?")
           ? { item: { evidenceFragment: { text: "合成来源文字" } } }
           : defaultRead(path),
@@ -289,7 +290,7 @@ describe("Topic React interaction and lifetime", () => {
     expect(fetcher.mock.calls.some(([path]) => path.includes("/overview?"))).toBe(false);
     await userEvent.click(bar);
     const dialog = await screen.findByRole("dialog");
-    await userEvent.click(within(dialog).getByRole("button", { name: "合成材料 0", exact: true }));
+    await userEvent.click(within(dialog).getByRole("button", { name: "合成材料 0" }));
     await userEvent.click(await screen.findByRole("button", { name: "标记我方爆款" }));
     await screen.findByRole("button", { name: "取消我方爆款标记" });
     await userEvent.click(screen.getByRole("button", { name: "人工保留备选" }));

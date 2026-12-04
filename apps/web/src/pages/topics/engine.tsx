@@ -735,8 +735,16 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
             owner.savedAlternativeRef = result.subjectRef || undefined;
           if (payload.action === "bindTopic") domainScope = undefined;
           if (!pagedBrowse || payload.action !== "saveAlternative") await load();
-          if (dialogState === owner && owner)
+          if (dialogState === owner && owner) {
+            if (payload.action === "breakout" && typeof payload.marked === "boolean") {
+              const reader = owner.type === "judge" ? owner.inlineReader : owner;
+              if (reader?.work && reader.work.workRef === result.subjectRef) {
+                reader.work = { ...reader.work, ownBreakout: payload.marked };
+                drawDialog();
+              }
+            }
             dialogFeedback(`已保存 · 回执 ${result.receiptRef}`);
+          }
         },
       );
       return !disposed && state.domainRef === domain && dialogState === owner
@@ -2495,11 +2503,8 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
         { action: "breakout", workRef: id, marked },
         "我方爆款标记已保存",
       );
-      if (result && dialogState === current) {
-        if (reader?.work?.workRef === id) reader.work = { ...reader.work, ownBreakout: marked };
-        drawDialog();
-        dialogFeedback("手动标记已获得后端回执。未标记不等于表现低。");
-      } else if (dialogState === current) dialogFeedback(notice);
+      if (dialogState === current)
+        dialogFeedback(result ? "手动标记已获得后端回执。未标记不等于表现低。" : notice);
       return;
     }
     if (action === "own-remove") {
