@@ -23,7 +23,8 @@ function TopicCoverImage({ original, thumbnail, label, fallback }: {
   const [failedThumbnail, setFailedThumbnail] = useState(false);
   const [failed, setFailed] = useState(false);
   const src = failedThumbnail ? original : thumbnail ?? original;
-  if (!src || failed) return fallback;
+  if (failed) return <span>封面读取失败</span>;
+  if (!src) return fallback;
   return <img src={src} loading="lazy" alt={label} onError={() => {
     if (!failedThumbnail && original && thumbnail && original !== thumbnail) setFailedThumbnail(true);
     else setFailed(true);

@@ -101,7 +101,7 @@ async fn read_media_batch(
 
 fn project_media_for_read(
     slots: SlotReadProjection,
-    (derivatives, derivative_receipt, asr_state, derivative_restricted): (
+    (mut derivatives, derivative_receipt, asr_state, derivative_restricted): (
         Vec<Value>,
         Value,
         &'static str,
@@ -118,6 +118,16 @@ fn project_media_for_read(
     };
     if !overview {
         resource["ocr"]["resources"] = Value::Array(ocr.resources);
+    }
+    // The input hash qualifies cover choice only. The public inspector's
+    // derivatives also feed frozen source manifests and retain their original shape.
+    for derivative in &mut derivatives {
+        if let Some(location) = derivative
+            .get_mut("sourceLocation")
+            .and_then(Value::as_object_mut)
+        {
+            location.remove("inputBlobSha256");
+        }
     }
     MediaReadProjection {
         slots: slots.slots,
@@ -1109,7 +1119,27 @@ mod overview_tests {
             )],
         ]
         .concat();
-        let (with_thumbnail, _, _) = build_media_overview(&[cover], &eligible);
+        let mut expected_derivatives = eligible.clone();
+        for derivative in &mut expected_derivatives {
+            derivative["sourceLocation"]
+                .as_object_mut()
+                .unwrap()
+                .remove("inputBlobSha256");
+        }
+        let projection = project_media_for_read(
+            SlotReadProjection {
+                slots: vec![cover],
+                bytes_state: "AVAILABLE",
+                restriction_state: "UNKNOWN",
+                limitations: vec![],
+                receipt: Value::Null,
+            },
+            (eligible, Value::Null, "UNKNOWN", false),
+            canonical_ocr_projection(&[]),
+            true,
+        );
+        assert_eq!(projection.derivatives, expected_derivatives);
+        let with_thumbnail = projection.resource;
         assert_eq!(
             with_thumbnail["cover"]["thumbnailUrl"],
             "/api/local/derivative/current"

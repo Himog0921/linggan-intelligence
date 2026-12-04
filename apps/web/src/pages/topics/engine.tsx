@@ -2486,22 +2486,17 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
       return;
     }
     if (action === "breakout") {
-      const current = requireDialog(),
-        w = work(id);
-      if (!w) return;
+      const current = requireDialog();
+      const reader = current.type === "judge" ? current.inlineReader : current;
+      const w = reader?.work?.workRef === id ? reader.work : dialogWork(id);
+      if (!w?.own) return;
+      const marked = !w.ownBreakout;
       const result = await command(
-        { action: "breakout", workRef: id, marked: !w.ownBreakout },
+        { action: "breakout", workRef: id, marked },
         "我方爆款标记已保存",
       );
       if (result && dialogState === current) {
-        current.work = work(id);
-        const refreshed = work(id);
-        if (
-          current.type === "judge" &&
-          current.inlineReader?.work.workRef === id &&
-          refreshed
-        )
-          current.inlineReader.work = refreshed;
+        if (reader?.work?.workRef === id) reader.work = { ...reader.work, ownBreakout: marked };
         drawDialog();
         dialogFeedback("手动标记已获得后端回执。未标记不等于表现低。");
       } else if (dialogState === current) dialogFeedback(notice);

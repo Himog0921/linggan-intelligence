@@ -263,7 +263,7 @@ describe("Topic React interaction and lifetime", () => {
     expect(await screen.findByRole("button", { name: "合成材料 12" })).toBeVisible();
   });
   it("charts known likes beyond the first batch and reads their material only on drill-down", async () => {
-    const works = [...Array.from({ length: 12 }, (_, index) => topicWork(index + 1)), { ...topicWork(0), likes: 48 }];
+    const works = [...Array.from({ length: 12 }, (_, index) => topicWork(index + 1)), { ...topicWork(0), likes: 48, own: true }];
     const all = topicSnapshot(works);
     all.scope.materialsVersion = "synthetic-same-scope";
     const first = {
@@ -274,7 +274,10 @@ describe("Topic React interaction and lifetime", () => {
       performanceSamples: { xhs: works.map(({ workRef, likes }) => [workRef, likes]) },
     };
     const fetcher = vi.fn(async (path: string) => jsonResponse(
-      path.includes("/summary?") ? first : path.includes("/overview?") ? all :
+      path.endsWith("/commands") ? {
+        action: "breakout", receiptRef: "synthetic-breakout", subjectRef: works.at(-1)!.workRef,
+        revision: 1, persistedAt: all.scope.asOf,
+      } : path.includes("/summary?") ? first : path.includes("/overview?") ? all :
         path.startsWith("/api/local/work-resources/") && !path.includes("/comments?")
           ? { item: { evidenceFragment: { text: "合成来源文字" } } }
           : defaultRead(path),
@@ -287,7 +290,9 @@ describe("Topic React interaction and lifetime", () => {
     await userEvent.click(bar);
     const dialog = await screen.findByRole("dialog");
     await userEvent.click(within(dialog).getByRole("button", { name: "合成材料 0", exact: true }));
-    await userEvent.click(await screen.findByRole("button", { name: "人工保留备选" }));
+    await userEvent.click(await screen.findByRole("button", { name: "标记我方爆款" }));
+    await screen.findByRole("button", { name: "取消我方爆款标记" });
+    await userEvent.click(screen.getByRole("button", { name: "人工保留备选" }));
     expect(await screen.findByRole("textbox", { name: "切入角度" })).toBeVisible();
     expect(document.querySelector('[data-action="load-next-materials"]')).toBeInTheDocument();
   });
@@ -307,6 +312,7 @@ describe("Topic React interaction and lifetime", () => {
     expect(cover).toHaveAttribute("src", expect.stringContaining("/api/local/media/proof-original"));
     fireEvent.error(cover);
     expect(cover).not.toBeInTheDocument();
+    expect(screen.getByText("封面读取失败", { exact: true })).toBeInTheDocument();
   });
   it("submits the editable manual form once with the exact selected source", async () => {
     const posts: Record<string, unknown>[] = [];
