@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { decodeRoundComparison,decodeRoundResult,decodeRounds,inspectionUrl,type Round } from './inspectionApi';
-import { moment,ruleLabels } from './inspectionPresent';
+import { moment,ruleName } from './inspectionPresent';
 import { useTargetResearch } from './researchContext';
 import { useInspectionRead } from './useInspectionRead';
 
@@ -30,6 +30,6 @@ export function useObservationRounds(){
   const known=new Map((page.data?.rounds??[]).map(item=>[item.roundRef,item]));
   if(current)known.set(current.roundRef,current);
   const options=[...known.values()].sort((a,b)=>b.observedEpochMs-a.observedEpochMs).map(item=>({value:item.roundRef,
-    label:`${moment(item.observedAt)} · ${ruleLabels[item.slot??'']??'规则未记录'}${item.coverage==='complete'?'':' · 部分／未知覆盖'}`}));
+    label:`${moment(item.observedAt)} · ${ruleName(item.slot)}${item.coverage==='complete'?'':' · 未完成'}`}));
   return {page,result,compared,previous,options,rule,offset,right};
 }

@@ -89,29 +89,29 @@ it.each([['2026-01-03','2026-01-02'],['2026-01-02','2026-01-03']])('观察按真
   installReads();mount({inspect_panel:'trace',inspect_work:work});
   fireEvent.click(await screen.findByRole('checkbox',{name:new RegExp(first)}));
   fireEvent.click(await screen.findByRole('checkbox',{name:new RegExp(second)}));
-  expect(await screen.findByText(/↑ 9/)).toBeInTheDocument();expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(await screen.findByText('+9')).toBeInTheDocument();expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   expect(screen.getByRole('heading',{name:'合成作品'})).toBeInTheDocument();
 });
 it('跨页选择保留第一次观察时间，不因倒序列表产生无效比较',async()=>{
   installReads(true);mount({inspect_panel:'trace',inspect_work:work});
   fireEvent.click(await screen.findByRole('checkbox',{name:/2026-01-03/}));fireEvent.click(screen.getByRole('button',{name:'下一页'}));
   fireEvent.click(await screen.findByRole('checkbox',{name:/2026-01-01/}));
-  expect(await screen.findByText(/↑ 13/)).toBeInTheDocument();expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(await screen.findByText('+13')).toBeInTheDocument();expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 });
 it('切换较早本轮时重选其前一同规则观察，最早轮次不谎称仅有一轮',async()=>{
   installReads();mount({inspect_round_view:'compare',inspect_right_round:id(33),inspect_left_round:id(32)});
-  await screen.findByText('共同命中');fireEvent.click(screen.getByRole('combobox',{name:'本轮'}));fireEvent.click(screen.getByRole('option',{name:/2026-01-02/}));
+  await screen.findByText('两次都在');fireEvent.click(screen.getByRole('combobox',{name:'巡查时间'}));fireEvent.click(screen.getByRole('option',{name:/2026-01-02/}));
   await waitFor(()=>expect(requests.filter(u=>u.pathname.endsWith('/round-comparison')).at(-1)?.searchParams.get('left')).toBe(id(31)));
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('combobox',{name:'本轮'}));fireEvent.click(screen.getByRole('option',{name:/2026-01-01/}));
-  expect(await screen.findByText(/未找到本轮之前的同规则观察/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('combobox',{name:'巡查时间'}));fireEvent.click(screen.getByRole('option',{name:/2026-01-01/}));
+  expect(await screen.findByText(/这次巡查之前没有同一规则的记录/)).toBeInTheDocument();
   expect(screen.queryByText(/当前只有一轮/)).not.toBeInTheDocument();expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 });
 it('面板内研究导航不重读和卸载目标，返回恢复触发作品与滚动位置',async()=>{
   installReads();mount({inspect_right_round:id(33)});
   const opener=await screen.findByRole('button',{name:'合成作品'});const body=document.querySelector('.c-dw-body');
   if(!(body instanceof HTMLElement))throw new Error('missing drawer body');Object.defineProperty(body,'scrollHeight',{configurable:true,value:1000});body.scrollTop=120;opener.focus();fireEvent.click(opener);
-  await screen.findByRole('heading',{name:'观察轨迹'});fireEvent.click(screen.getByRole('button',{name:'返回'}));
+  await screen.findByRole('heading',{name:'数据变化'});fireEvent.click(screen.getByRole('button',{name:'返回'}));
   await waitFor(()=>expect(screen.getByRole('button',{name:'合成作品'})).toHaveFocus());
   expect(body.scrollTop).toBe(120);
   expect(requests.filter(u=>!u.pathname.includes('/inspection/'))).toHaveLength(1);
@@ -119,43 +119,43 @@ it('面板内研究导航不重读和卸载目标，返回恢复触发作品与�
 
 it('候选只有部分可读材料时不宣称详情已取得',async()=>{
   installReads(false,'creator');mount({inspect_panel:'similar',inspect_work:work});
-  expect(await screen.findByText('有可读材料')).toBeInTheDocument();expect(screen.queryByText('已取得详情')).not.toBeInTheDocument();
+  expect(within(await screen.findByRole('row',{name:/合成参照/})).getByText('有')).toBeInTheDocument();expect(screen.queryByText(/已取得/)).not.toBeInTheDocument();
 });
 
 it('刷新后的跨页单选无法确认时间时解释并允许清除，不发送倒置请求',async()=>{
   installReads(true);mount({inspect_panel:'trace',inspect_work:work,inspect_trace_offset:'50',inspect_left_observation:id(13)});
   fireEvent.click(await screen.findByRole('checkbox',{name:/2026-01-01/}));
-  expect(await screen.findByText(/刷新后无法确认其时间/)).toBeInTheDocument();
+  expect(await screen.findByText(/已选的记录不在这一页/)).toBeInTheDocument();
   expect(requests.filter(u=>u.pathname.endsWith('/observation-comparison'))).toHaveLength(0);
-  fireEvent.click(screen.getByRole('button',{name:'清除观察选择'}));
+  fireEvent.click(screen.getByRole('button',{name:'清除选择'}));
   fireEvent.click(screen.getByRole('checkbox',{name:/2026-01-01/}));fireEvent.click(screen.getByRole('button',{name:'上一页'}));
   fireEvent.click(await screen.findByRole('checkbox',{name:/2026-01-03/}));
-  expect(await screen.findByText(/↑ 13/)).toBeInTheDocument();
+  expect(await screen.findByText('+13')).toBeInTheDocument();
 });
 it('相同时间的不同观察保留原值，不编造顺序或变化量',async()=>{
   installReads(false,'keyword',true);mount({inspect_panel:'trace',inspect_work:work});
   const choices=await screen.findAllByRole('checkbox');fireEvent.click(choices[0]!);fireEvent.click(choices[1]!);
-  expect(await screen.findByText(/观察时点无法确立先后/)).toBeInTheDocument();
-  expect(screen.queryByRole('alert')).not.toBeInTheDocument();expect(screen.queryByText(/↑/)).not.toBeInTheDocument();
+  expect(await screen.findByText(/两次记录的时间先后无法确定/)).toBeInTheDocument();
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();expect(screen.queryByText(/^[+-]\d/)).not.toBeInTheDocument();
 });
 it('上轮不能选择同轮或较新的轮次',async()=>{
   installReads();mount({inspect_round_view:'compare',inspect_right_round:id(32),inspect_left_round:id(31)});
-  await screen.findByText('共同命中');fireEvent.click(screen.getByRole('combobox',{name:'上轮'}));
+  await screen.findByText('两次都在');fireEvent.click(screen.getByRole('combobox',{name:'上次'}));
   expect(screen.getByRole('option',{name:/2026-01-03/})).toHaveAttribute('aria-disabled','true');
   expect(screen.getByRole('option',{name:/2026-01-02/})).toHaveAttribute('aria-disabled','true');
   expect(screen.getByRole('option',{name:/2026-01-01/})).not.toHaveAttribute('aria-disabled');
 });
 it.each([false,true])('返回时等待列表高度，用户主动操作取消恢复 %s',async(cancel)=>{
   installReads();mount({inspect_right_round:id(33),inspect_works:work+','+id(4)});
-  await screen.findByRole('button',{name:'合成作品'});const opener=screen.getByRole('button',{name:'并排对照'});
+  await screen.findByRole('button',{name:'合成作品'});const opener=screen.getByRole('button',{name:'并排对比'});
   const body=document.querySelector('.c-dw-body');if(!(body instanceof HTMLElement))throw new Error('missing drawer body');
   Object.defineProperty(body,'scrollHeight',{configurable:true,get:()=>screen.queryByRole('button',{name:'合成作品'})?1000:0});
-  body.scrollTop=120;opener.focus();fireEvent.click(opener);await screen.findByRole('heading',{name:'作品并排对照'});
-  fireEvent.click(await screen.findByRole('button',{name:'返回原列表或图表'}));
+  body.scrollTop=120;opener.focus();fireEvent.click(opener);await screen.findByRole('heading',{name:'并排对比'});
+  fireEvent.click(await screen.findByRole('button',{name:'返回'}));
   body.scrollTop=0;if(cancel)fireEvent.wheel(body);
   await screen.findByRole('button',{name:'合成作品'});
   if(cancel){await new Promise(resolve=>setTimeout(resolve,30));expect(body.scrollTop).toBe(0);}
-  else{await waitFor(()=>expect(body.scrollTop).toBe(120));expect(screen.getByRole('button',{name:'并排对照'})).toHaveFocus();}
+  else{await waitFor(()=>expect(body.scrollTop).toBe(120));expect(screen.getByRole('button',{name:'并排对比'})).toHaveFocus();}
 });
 
 
@@ -163,9 +163,7 @@ it.each(['creator','keyword'])('默认首屏读取%s真实轮次，展示首次�
   installReads(false,kind,false,true);mount({dtab:'overview'});
   expect(await screen.findByRole('link',{name:'最近观察'})).toHaveAttribute('aria-current','page');
   expect(await screen.findByText('+19')).toBeInTheDocument();
-  expect(screen.getByText('比较受限')).toBeInTheDocument();
-  fireEvent.click(screen.getByText('比较受限'));
-  expect(screen.getByText('本轮只取得部分结果')).toBeInTheDocument();
+  expect(screen.getByText(/本次巡查没有完成/)).toBeInTheDocument();
   expect(await screen.findByRole('button',{name:'合成作品'})).toBeInTheDocument();
   expect(screen.queryByRole('button',{name:'变化作品1'})).not.toBeInTheDocument();
   expect(screen.queryByRole('button',{name:'变化作品2'})).not.toBeInTheDocument();
@@ -175,14 +173,14 @@ it.each(['creator','keyword'])('默认首屏读取%s真实轮次，展示首次�
 it('最近观察进入本轮明细与轨迹后返回原首屏，Esc先关闭共享下拉',async()=>{
   installReads(false,'creator',false,true);mount({dtab:'overview'});
   const workButton=await screen.findByRole('button',{name:'合成作品'});
-  workButton.focus();fireEvent.click(workButton);await screen.findByRole('heading',{name:'观察轨迹'});
+  workButton.focus();fireEvent.click(workButton);await screen.findByRole('heading',{name:'数据变化'});
   fireEvent.click(screen.getByRole('button',{name:'返回'}));
   await waitFor(()=>expect(screen.getByRole('button',{name:'合成作品'})).toHaveFocus());
-  fireEvent.click(screen.getByRole('combobox',{name:'选择观察轮次'}));
-  fireEvent.keyDown(screen.getByRole('combobox',{name:'选择观察轮次'}),{key:'Escape'});
+  fireEvent.click(screen.getByRole('combobox',{name:'巡查时间'}));
+  fireEvent.keyDown(screen.getByRole('combobox',{name:'巡查时间'}),{key:'Escape'});
   expect(screen.queryByRole('listbox')).not.toBeInTheDocument();expect(screen.getByRole('button',{name:'关闭'})).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button',{name:'本轮作品'}));
-  expect(await screen.findByRole('heading',{name:'历史轮次'})).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button',{name:'本次全部作品'}));
+  expect(await screen.findByRole('heading',{name:'历次巡查'})).toBeInTheDocument();
   expect(await screen.findByRole('button',{name:'合成作品'})).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button',{name:'返回'}));
   expect(await screen.findByRole('region',{name:'最近观察'})).toBeInTheDocument();
@@ -196,48 +194,49 @@ it('主作品切换重排请求并读取新的参照统计，24小时未知不�
   expect(await screen.findByText('13.5')).toBeInTheDocument();
   expect(requests.filter(u=>u.pathname.endsWith('/work-comparison')).at(-1)?.searchParams.get('works')).toBe([id(4),work,id(5)].join(','));
   fireEvent.click(screen.getByRole('button',{name:'发布后 24 小时'}));
-  expect(await screen.findAllByText('无发布后 24 小时附近的真实记录')).toHaveLength(3);
+  expect(await screen.findAllByText('没有发布后 24 小时左右的数据')).toHaveLength(3);
   expect(screen.queryByText('13.5')).not.toBeInTheDocument();
   expect(commands.run).not.toHaveBeenCalled();
 });
 
 it('作品分页与筛选保留跨页选择，不重新读取目标，巡查隐藏选择条',async()=>{
   installReads(false,'keyword',false,false,31);mount({inspect_keyword_view:'catalog'});
-  fireEvent.click(await screen.findByRole('checkbox',{name:'将合成作品加入对照'}));
+  fireEvent.click(await screen.findByRole('checkbox',{name:'将「合成作品」加入对比'}));
   fireEvent.click(screen.getByRole('button',{name:'下一页'}));
-  fireEvent.click(await screen.findByRole('checkbox',{name:'将目录作品26加入对照'}));
+  fireEvent.click(await screen.findByRole('checkbox',{name:'将「目录作品26」加入对比'}));
   fireEvent.change(screen.getByRole('searchbox'),{target:{value:'目录作品31'}});
-  fireEvent.click(screen.getByRole('button',{name:'筛选'}));
+  fireEvent.click(screen.getByRole('button',{name:'搜索'}));
   expect(await screen.findByRole('button',{name:'目录作品31'})).toBeInTheDocument();
-  expect(screen.getByLabelText('作品对照选择')).toHaveTextContent('已选 2 / 3 篇');
-  expect(screen.queryByRole('checkbox',{name:'将合成作品加入对照'})).not.toBeInTheDocument();
+  expect(screen.getByLabelText('对比选择')).toHaveTextContent('已选 2 / 3 篇');
+  expect(screen.queryByRole('checkbox',{name:'将「合成作品」加入对比'})).not.toBeInTheDocument();
   expect(requests.filter(u=>!u.pathname.includes('/inspection/'))).toHaveLength(1);
   fireEvent.click(screen.getByRole('link',{name:'巡查'}));
-  await screen.findByText('巡查规则');expect(screen.queryByLabelText('作品对照选择')).not.toBeInTheDocument();
+  await screen.findByText('巡查规则');expect(screen.queryByLabelText('对比选择')).not.toBeInTheDocument();
 });
 
-it('历史规则与入库先后未知时只说本目标首次发现，不自动比较未知规则',async()=>{
+it('历史规则与入库先后未知时只说首次发现，不自动比较未知规则',async()=>{
   installReads(false,'creator',false,true,1,'unknown');mount({dtab:'overview'});
   await screen.findByRole('button',{name:'合成作品'});
-  expect(screen.getByRole('heading',{name:'本目标首次发现'})).toBeInTheDocument();
-  expect(screen.getByText(/入库待核对/)).toBeInTheDocument();
-  expect(screen.queryByText(/库内已有/)).not.toBeInTheDocument();
+  expect(screen.getByRole('heading',{name:'首次发现'})).toBeInTheDocument();
+  expect(screen.queryByText(/库里已有|新入库/)).not.toBeInTheDocument();
   expect(requests.filter(u=>u.pathname.endsWith('/round-comparison'))).toHaveLength(0);
 });
-it.each(['overview','works'])('轮次分页%s选择新页首轮，不把旧本轮和跨页远轮比较',async dtab=>{
-  installReads(false,'keyword',false,true,1,'paged');mount({dtab,inspect_round_view:'compare'});
-  await screen.findByText(dtab==='overview'?'共同':'共同命中');fireEvent.click(screen.getByRole('button',{name:'更早轮次'}));
+it('轮次分页选择新页首轮，不把旧本轮和跨页远轮比较',async()=>{
+  installReads(false,'keyword',false,true,1,'paged');mount({dtab:'works',inspect_round_view:'compare'});
+  await screen.findByText('两次都在');fireEvent.click(screen.getByRole('button',{name:'更早的巡查'}));
   await waitFor(()=>expect(screen.getByLabelText('导航状态')).toHaveTextContent('inspect_right_round='+id(31)));
   expect(requests.filter(u=>u.pathname.endsWith('/round-comparison')).some(u=>u.searchParams.get('right')===id(33)&&u.searchParams.get('left')===id(31))).toBe(false);
 });
 
-it.each(['creator','keyword'])('检查器%s常用操作直接可达，管理巡查突出且导航不发送命令',async kind=>{
+it.each(['creator','keyword'])('检查器%s常用操作直接可达，规则管理在巡查页且导航不发送命令',async kind=>{
   installReads(false,kind,false,true);mount({dtab:'overview'});
-  const manage=await screen.findByRole('button',{name:'管理巡查'});
-  expect(manage).toHaveAttribute('data-variant','primary');
-  for(const name of ['管理巡查','立即采一次','关闭'])expect(screen.getByRole('button',{name})).toHaveAttribute('data-lids-component','C09');
+  await screen.findByRole('button',{name:'立即采一次'});
+  for(const name of ['立即采一次','关闭'])expect(screen.getByRole('button',{name})).toHaveAttribute('data-lids-component','C09');
   expect(screen.queryByRole('button',{name:'更多'})).not.toBeInTheDocument();
+  expect(screen.queryByRole('button',{name:'管理巡查'})).not.toBeInTheDocument();
   if(kind==='creator')expect(screen.getByRole('link',{name:'打开小红书'})).toHaveAttribute('rel','noreferrer');
+  fireEvent.click(screen.getByRole('link',{name:'巡查'}));
+  const manage=await screen.findByRole('button',{name:kind==='creator'?'管理巡查':'添加规则'});
   fireEvent.click(manage);
   expect(screen.getByLabelText('导航状态')).toHaveTextContent('rule='+target);
   expect(commands.run).not.toHaveBeenCalled();
@@ -245,9 +244,9 @@ it.each(['creator','keyword'])('检查器%s常用操作直接可达，管理巡�
 
 it('零差值与未知指标并存时限定可比记录，截断名单不概括整轮',async()=>{
   installReads(false,'creator',false,true,1,'mixed');mount({dtab:'overview'});
-  expect(await screen.findByText('可比记录未见变化')).toBeInTheDocument();
-  expect(await screen.findByText('当前名单无新发现')).toBeInTheDocument();
-  expect(screen.getByText('名单未完整取得')).toBeInTheDocument();
-  expect(screen.queryByText('本轮未见变化')).not.toBeInTheDocument();
+  expect(await screen.findByText('可对比的作品都没有变化')).toBeInTheDocument();
+  expect(await screen.findByText('已列出的作品中没有首次发现')).toBeInTheDocument();
+  expect(screen.getByText(/作品较多，只列出了一部分/)).toBeInTheDocument();
+  expect(screen.queryByText('两次之间没有变化')).not.toBeInTheDocument();
   expect(commands.run).not.toHaveBeenCalled();
 });

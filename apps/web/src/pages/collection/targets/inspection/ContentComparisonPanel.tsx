@@ -52,19 +52,19 @@ const relationNames:Record<string,string>={
   different_problem:'问题并不相同',undetermined:'目前无法确定',
 };
 const help:Record<string,string>={
-  daily_budget_unconfigured:'每日额度尚未配置',
-  model_configuration_unqualified:'模型配置尚不可用',
-  executor_off:'AI 执行器未开启',
-  global_off:'全局 AI 开关未开启',
-  task_work_comparison_off:'内容对照任务未开启',
-  task_not_connected:'尚未配置内容对照任务；仍可手动并排。',
-  egress_not_approved:'当前未获准发送该范围材料；可继续查看现有底稿。',
-  comparison_source_unavailable:'选中作品缺少足够可读材料；请先查看各篇底稿覆盖。',
-  comparison_source_changed:'来源材料已更新，需重新预览后再提交。',
-  comparison_requires_single_attempt:'当前任务重试策略不符合内容对照要求。',
-  comparison_not_admitted:'服务器未接纳此次研究。',
+  daily_budget_unconfigured:'还没有设置每日 AI 额度',
+  model_configuration_unqualified:'AI 模型还没有配置好',
+  executor_off:'AI 执行未开启',
+  global_off:'AI 功能未开启',
+  task_work_comparison_off:'内容对比任务未开启',
+  task_not_connected:'还没有配置内容对比任务',
+  egress_not_approved:'这些作品的内容未被允许发送给 AI',
+  comparison_source_unavailable:'所选作品缺少可读的正文',
+  comparison_source_changed:'正文已更新，请重新开始对比',
+  comparison_requires_single_attempt:'内容对比任务的重试设置不符合要求',
+  comparison_not_admitted:'这次对比没有被受理',
 };
-function explanation(value:string):string{return help[value]??'当前研究暂不能执行；请在 AI 设置核对任务和授权。';}
+function explanation(value:string):string{return help[value]??'暂时无法开始对比，请到 AI 设置检查';}
 
 export function ContentComparisonPanel(){
   const context=useTargetResearch();
@@ -95,7 +95,7 @@ function Comparison(){
     const input=preview.data;
     if(!previous){
       if(!input?.canStart||!input.taskConfigRef||input.taskRevision===null)return;
-      if(input.workRefs.join(',')!==works.join(',')){setError('选择已改变，请重新读取研究准备信息。');return;}
+      if(input.workRefs.join(',')!==works.join(',')){setError('所选作品已变化，请稍后再试。');return;}
     }
     const payload:ComparisonPayload|null=previous?.payload??(input?.taskConfigRef&&input.taskRevision!==null?{
       commandRef:crypto.randomUUID(),targetRef:input.targetRef,domainRef:context.scope.domain==='all'?null:context.scope.domain,
@@ -111,7 +111,7 @@ function Comparison(){
         {method:'POST',body:payload}
       );
       if(!isRecord(output)||typeof output.requestRef!=='string'
-        ||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(output.requestRef))throw new Error('服务器结果不可确认');
+        ||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(output.requestRef))throw new Error('无法确认提交结果');
       const id=output.requestRef;
       setComparisonIntent(key,{payload,state:'applied',requestRef:id});
       if(mounted.current)context.patch({inspect_comparison_request:id,inspect_comparison_command:null});
@@ -120,55 +120,56 @@ function Comparison(){
         const response=isRecord(caught.responseBody)?caught.responseBody:null;
         const reasons=response&&Array.isArray(response.reasons)?response.reasons.filter(v=>typeof v==='string') as string[]:[];
         setComparisonIntent(key,null);
-        if(mounted.current)setError(reasons.length?[...new Set(reasons.map(explanation))].join('；'):'本次内容对照未被接纳，当前作品指标与原文仍可继续查看。');
+        if(mounted.current)setError(reasons.length?`${[...new Set(reasons.map(explanation))].join('；')}。`:'这次对比没有被受理。');
       }else {
         // With an unknown response, keep the same command ID for an explicit retry.
         setComparisonIntent(key,{payload,state:'unknown'});
-        if(mounted.current)setError('提交结果尚未确认。重试将使用同一请求编号，不会创建另一份研究。');
+        if(mounted.current)setError('提交结果还没确认，可以重新提交，不会重复创建。');
       }
     }
   };
   const result=matched?read.data?.result:null;
-  return <section className={styles.contentResearch} aria-label="内容新增与重复表达对照">
+  const blocked=!requestRef&&preview.data&&!preview.data.canStart;
+  const stateName=(state:string)=>state==='succeeded'?'对比完成':state==='failed'?'对比失败':state==='cancelled'?'已取消':'已提交，等待执行';
+  return <section className={styles.contentResearch} aria-label="内容异同">
     <div className={styles.contentResearchHead}>
-      <div><h3>内容新增与重复表达</h3><p className={styles.meta}>仅比较所选作品的已取得内容；与点赞、收藏等表现对照独立。</p></div>
-      {!requestRef&&<ActionButton variant="outline" disabled={(!preview.data?.canStart&&!unknown)||pending||works.length<2} onClick={()=>{void begin();}}>
-        {pending?'正在提交…':unknown?'按原请求核对':'比较内容'}</ActionButton>}
-      {requestRef&&<><ActionButton variant="quiet" onClick={read.reload}>读取研究结果</ActionButton>
-        <ActionButton variant="quiet" onClick={()=>{setComparisonIntent(key,null);context.patch({inspect_comparison_request:null});}}>准备新的对照</ActionButton></>}
+      <div><h3>内容异同</h3><p className={styles.meta}>用 AI 对比所选作品的正文，找出重复和新增的内容。</p></div>
+      <div className={styles.rowActions}>
+        {!requestRef&&<ActionButton variant="outline" disabled={(!preview.data?.canStart&&!unknown)||pending||works.length<2} onClick={()=>{void begin();}}>
+          {pending?'正在提交…':unknown?'重新提交':'开始对比'}</ActionButton>}
+        {requestRef&&<><ActionButton variant="quiet" onClick={read.reload}>刷新结果</ActionButton>
+          <ActionButton variant="quiet" onClick={()=>{setComparisonIntent(key,null);context.patch({inspect_comparison_request:null});}}>重新对比</ActionButton></>}
+      </div>
     </div>
     {!requestRef&&<ReadFeedback read={preview}/>}
-    {preview.data?.partial&&<p className={styles.meta}>部分作品材料仍不完整；分析只可引用已取得内容。</p>}
-    {!requestRef&&preview.data&&!preview.data.canStart&&<p className={styles.meta}>
-      {[...new Set(preview.data.reasons.map(explanation))].join('；')||'当前没有可用的模型研究设置。'} 手动并排对照不受影响。
-    </p>}
+    {blocked&&<p className={styles.meta}>{`${[...new Set(preview.data!.reasons.map(explanation))].join('；')||'还没有可用的 AI 设置'}。`}</p>}
+    {preview.data?.partial&&!blocked&&<p className={styles.meta}>部分作品正文不完整，结果只基于已有内容。</p>}
     {error&&<InlineNotice tone={unknown?'warning':'error'}>{error}</InlineNotice>}
     {requestRef&&<><ReadFeedback read={read}/>
       {matched&&read.data&&<>
-        {read.data.outdated&&<InlineNotice tone="warning">研究基于当时的材料版本；已有材料更新，可重新选择作品并发起新的比较。</InlineNotice>}
-        <p className={styles.meta}>{read.data.state==='succeeded'?'研究完成':read.data.state==='failed'?'研究失败':read.data.state==='cancelled'?'研究已取消':'研究已提交，等待任务执行'}
-          {read.data.waitReason?' · 等待原因已记录':''}
-          {read.data.failureCode?' · 当前未得到可发布的对照结果':''}</p>
-        {result&&<><strong>{relationNames[result.relation]??'内容关系尚不确定'}</strong>
-          {result.claims.length===0?<p className={styles.meta}>没有可核验的双侧内容差异结论。</p>:result.claims.map((item,index)=>
+        {read.data.outdated&&<InlineNotice tone="warning">正文已有更新，这份结果基于旧版本，可以重新对比。</InlineNotice>}
+        <p className={styles.meta}>{stateName(read.data.state)}{read.data.failureCode?'，没有得出结果':''}</p>
+        {result&&<><strong className={styles.relation}>{relationNames[result.relation]??'暂时无法判断'}</strong>
+          {result.claims.length===0?<p className={styles.meta}>没有找到明确的内容差异。</p>:result.claims.map((item,index)=>
             <article className={styles.comparisonClaim} key={index}>
               <span className={styles.tag}>{kindNames[item.kind]??'内容差异'}</span>
               <p>{item.statement}</p>
               <div className={styles.claimSources}>
-                <div><b>当前作品依据</b>{item.targetCitations.map((citation,i)=><CitationExcerpt key={i} citation={citation} materials={read.data!.materials}/>)}</div>
-                <div><b>参照作品依据</b>{item.referenceCitations.map((citation,i)=><CitationExcerpt key={i} citation={citation} materials={read.data!.materials}/>)}</div>
+                <div><b>主作品原文</b>{item.targetCitations.map((citation,i)=><CitationExcerpt key={i} citation={citation} materials={read.data!.materials}/>)}</div>
+                <div><b>对比作品原文</b>{item.referenceCitations.map((citation,i)=><CitationExcerpt key={i} citation={citation} materials={read.data!.materials}/>)}</div>
               </div>
             </article>)}
           {result.limitations.map((limitation,index)=><p key={index} className={styles.meta}>{limitation}</p>)}
         </>}
         {read.data.materials.map(material=><DossierReadout key={material.workRef} work={material.workRef} cutoff={read.data!.knowledgeCutoff}/>)}
       </>}
-      {read.data&&!matched&&<InlineNotice tone="warning">本次研究所属作品已发生变化；旧请求结果不用于当前选择。</InlineNotice>}
+      {read.data&&!matched&&<InlineNotice tone="warning">所选作品已变化，这份结果不再适用，可以重新对比。</InlineNotice>}
     </>}
   </section>;
 }
 function CitationExcerpt({citation,materials}:{citation:Citation;materials:DossierView[]}){
   const source=materials.find(m=>m.workRef===citation.workRef)?.fragments.find(f=>f.citationId===citation.citationId);
-  if(!source)return <InlineNotice tone="error">此来源引用当前不可解析，请重新核对材料资格。</InlineNotice>;
-  return <div className={styles.claimExcerpt}><DossierBlocks blocks={[source.structure]} issues={source.issues}/><details><summary>来源版本与截点</summary><p className={styles.meta}>{source.sourceRef} · {source.sourceVersion} · {source.unitRef??'原生材料'} · {source.readingRef??'原生版本'} · {source.sourceLocation?.page!==null&&source.sourceLocation?.page!==undefined?`第 ${source.sourceLocation.page} 页 · `:''}{source.knowledgeCutoff}</p></details><EvidenceLink work={citation.workRef}>核对来源</EvidenceLink></div>;
+  if(!source)return <InlineNotice tone="error">无法定位这段引用。</InlineNotice>;
+  const page=source.sourceLocation?.page;
+  return <div className={styles.claimExcerpt}><DossierBlocks blocks={[source.structure]} issues={source.issues}/><p className={styles.meta}>{page!==null&&page!==undefined?`第 ${page} 页 · `:''}<EvidenceLink work={citation.workRef}>查看原文</EvidenceLink></p></div>;
 }

@@ -1,5 +1,5 @@
 {
-  "fingerprint": "7c8c623c27d583285c26bb5299e4eaefa6cd61d5e5c1a1a1ad95aeae3a248af4",
+  "fingerprint": "c3cffc2e4ddc6ccf588c0e007f4ce8c27dd9932bb025d88ec92d5695b4a282f7",
   "inputs": [
     {
       "path": "AGENTS.md",
@@ -267,7 +267,7 @@
     },
     {
       "path": "apps/web/src/pages/collection/targets/TargetDrawer.tsx",
-      "sha256": "eee214b806aa675fce0c82f5e5d0eb1863835b8d1e2dd81410f0f19eafc01595"
+      "sha256": "504a809201b68322a0cab675c7b7a884ec1a741fe89a6eed41713dd886c1c250"
     },
     {
       "path": "apps/web/src/pages/collection/targets/TargetModals.tsx",
@@ -279,11 +279,11 @@
     },
     {
       "path": "apps/web/src/pages/collection/targets/inspection/ContentComparisonPanel.tsx",
-      "sha256": "1af2b9060f5123d910c271858d0ad77a54c3448a0fd974409ebe356553600428"
+      "sha256": "97706578218a4b50aec3c77d140fc5485b244f98be7d219f1afbb9cd53ae7bb5"
     },
     {
       "path": "apps/web/src/pages/collection/targets/inspection/ExactDetailGaps.tsx",
-      "sha256": "31dcd0bf2bb6b5e765fc4210818f6a69f7e3ad623b806072f63b97a82731fd3c"
+      "sha256": "61ab341d4492df187364360c2667749dfc351fa374e17f85c976f1b785a74740"
     },
     {
       "path": "apps/web/src/pages/collection/targets/inspection/InspectorSelect.tsx",
@@ -291,23 +291,23 @@
     },
     {
       "path": "apps/web/src/pages/collection/targets/inspection/KeywordRounds.tsx",
-      "sha256": "5d32d3fd04a222d5616f9534154db5711e380d77c696d7372200692c2bfad27f"
+      "sha256": "2662cebca5ec5868993617c43ec9fc1c9f29893cc98d799d72d323089dfd3fd7"
     },
     {
       "path": "apps/web/src/pages/collection/targets/inspection/ObservationTracePanel.tsx",
-      "sha256": "4d827e1ae156ddbf1889a392152bd50a6f14ffa0507476cd8bd01dc621ccb9b9"
+      "sha256": "119e74c98b1837acf896defb89705ddbea5afe498bd1be68865a712dae36acc7"
     },
     {
       "path": "apps/web/src/pages/collection/targets/inspection/RelatedWorksPanel.tsx",
-      "sha256": "16c3020faa4eca486d12276bdb38f6f509b51d2998e22c91b1c880ccc9c987c7"
+      "sha256": "0399d22c226bbb34f6875447c5d8d2217c022421efd32fae738f28624e780ca6"
     },
     {
       "path": "apps/web/src/pages/collection/targets/inspection/ResearchParts.tsx",
-      "sha256": "7c1cbb1257ee8d531d043cbc9f8a831647f98c8dee96c5da392b405863417d4f"
+      "sha256": "eb6906ffbcb086c4826dda1ed90fa14e2d4d252af974b56199e735e33e75f0cf"
     },
     {
       "path": "apps/web/src/pages/collection/targets/inspection/WorkComparisonPanel.tsx",
-      "sha256": "278db9bb138534f6d1f832f1ea04840671ee6904cbe82cc3bea648eafa8c0c2f"
+      "sha256": "2eb899b231be09d528ecd40c2aa4f47d0d61316dafc8fd8c0f444d0fc0720a66"
     },
     {
       "path": "apps/web/src/pages/collection/tasks/RunDrawer.tsx",
