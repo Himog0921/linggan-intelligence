@@ -448,8 +448,9 @@ export function LedgerPage({
                   canTransfer={role === 'admin' || role === 'lead' && (members.data ?? []).some(member => member.memberRef !== item.currentResponsibleMemberRef)} />
               ))
             ) : kind === "daily" && daily.data?.items.length ? (
-              dailyGroups(daily.data.items).map((group, gi) => [
-                <DailyHeader key={`day-${group.date}`} group={group} columns={columnList.length} first={gi === 0} />,
+              dailyGroups(daily.data.items).map((group, gi, groups) => [
+                <DailyHeader key={`day-${group.date}`} group={group} columns={columnList.length} first={gi === 0}
+                  truncated={gi === groups.length - 1 && daily.data.items.length >= daily.data.limit} />,
                 ...group.items.map(item => (
                   <DailyRow key={item.ref} item={item} edit={setEditDaily} canEdit={item.operator === displayName} />
                 )),
@@ -885,7 +886,7 @@ function dailyGroups(items: api.Daily[]) {
   return groups;
 }
 /** 日期行只列完成人数和例外，已完成的不重复报。 */
-function DailyHeader({ group, columns, first }: { group: DayGroup; columns: number; first: boolean }) {
+function DailyHeader({ group, columns, first, truncated }: { group: DayGroup; columns: number; first: boolean; truncated: boolean }) {
   const done = group.items.filter(item => item.execution === "done" || item.execution === "praise").length;
   const exceptions = (["not_published", "pending_views", "not_filled"] as const)
     .map(key => [key, group.items.filter(item => item.execution === key).length] as const).filter(([, n]) => n > 0);
@@ -893,10 +894,10 @@ function DailyHeader({ group, columns, first }: { group: DayGroup; columns: numb
     <th scope="rowgroup" colSpan={columns}>
       <div>
         <strong className={c("ops-number")}>{group.date}</strong><span>{group.weekday}</span>
-        <span className={c("ops-day-summary")}>
+        {truncated ? <span className={c("ops-day-summary")}>已到显示上限，这一天可能未列全，不汇总</span> : <span className={c("ops-day-summary")}>
           <span className={c("ops-number")}>{done} / {group.items.length} 人完成</span>
           {exceptions.map(([key, n]) => <span key={key} className={c("ops-dot")} data-tone={execution[key][1]}>{execution[key][0]} <span className={c("ops-number")}>{n}</span></span>)}
-        </span>
+        </span>}
       </div>
     </th>
   </tr>;
