@@ -65,7 +65,7 @@ function installReads(paged=false,kind='keyword',equalTime=false,recent=false,ca
     if(u.pathname.endsWith('/round-comparison')){
       const left=availableRounds.find(o=>o.roundRef===u.searchParams.get('left')),right=availableRounds.find(o=>o.roundRef===u.searchParams.get('right'));
       if(!left||!right||left.observedEpochMs>right.observedEpochMs)return answer({code:'left_round_must_not_be_newer'},400);
-      return answer({targetRef:target,knowledgeCutoff:cutoff,methodVersion:'v1',left,right,comparisonState:recent&&roundVariant!=='mixed'?'limited':'comparable',reasons:recent&&roundVariant!=='mixed'?['right_round_incomplete']:[],rows:recent&&!empty?(roundVariant==='mixed'?[0,0,null]:[19,0,null]).map((delta,index)=>({workRef:id(50+index),membership:'common',discoveryLabel:'repeat',
+      return answer({targetRef:target,knowledgeCutoff:cutoff,methodVersion:'v1',left,right,comparisonState:recent&&roundVariant!=='mixed'?'limited':'comparable',reasons:recent&&roundVariant!=='mixed'?['right_round_incomplete']:[],rows:recent&&!empty?(roundVariant==='mixed'?[0,0,null]:roundVariant==='partial-no-change'?[0]:[19,0,null]).map((delta,index)=>({workRef:id(50+index),membership:'common',discoveryLabel:'repeat',
         left:{workRef:id(50+index),title:`变化作品${index}`,creator:null,position:1,metrics:observations[1]!.metrics,firstSeenInScope:false,libraryPresence:'existing',seenBeforeLeft:true},
         right:{workRef:id(50+index),title:`变化作品${index}`,creator:null,position:1,metrics:observations[0]!.metrics,firstSeenInScope:false,libraryPresence:'existing',seenBeforeLeft:true},
         metrics:Object.fromEntries(['likes','comments','collects','shares'].map(key=>[key,{left:observations[1]!.metrics.likes,right:observations[0]!.metrics.likes,delta,elapsedSeconds:86400,percent:null,comparable:delta!==null,reason:delta===null?'metric_not_observed':null}]))})):[],
@@ -287,4 +287,12 @@ it.each(['partial-empty', 'complete-empty'])('空结果依据巡查覆盖范围�
   expect(await screen.findByText(complete
     ? '两次巡查都没有抓到作品。'
     : '当前对比没有可展示的作品。')).toBeInTheDocument();
+});
+
+
+it('部分对比仅说明已经可比的作品无变化', async () => {
+  installReads(false, 'keyword', false, true, 1, 'partial-no-change');
+  mount({ dtab: 'overview' });
+  expect(await screen.findByText('可对比的作品都没有变化')).toBeInTheDocument();
+  expect(screen.queryByText('两次之间没有变化')).not.toBeInTheDocument();
 });

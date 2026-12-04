@@ -103,7 +103,9 @@ const { chromium } = createRequire(path.resolve('apps/web/package.json'))('playw
     const roundTable = page.getByRole('table').filter({ has: page.getByRole('columnheader', { name: '情况', exact: true }) });
     for (const work of populated.works.slice(0, 2)) {
       const checkbox = roundTable.getByRole('checkbox', { name: '将「' + work.title + '」加入对比', exact: true });
-      await checkbox.check();
+      await checkbox.click();
+      await page.waitForFunction(workRef => new URL(location.href).searchParams.get('inspect_works')?.split(',').includes(workRef), work.workRef);
+      await checkbox.and(page.locator(':checked')).waitFor();
     }
     assert.equal(await roundTable.locator('input:checked').count(), 2, 'two distinct persisted works must be selected');
     await page.getByRole('button', { name: '并排对比', exact: true }).click();

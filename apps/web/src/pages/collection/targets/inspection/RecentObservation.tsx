@@ -22,7 +22,10 @@ export function RecentObservation(){
   const changes=(compared.data?.rows??[]).filter(row=>row.metrics[metric].comparable&&row.metrics[metric].delta!==null&&row.metrics[metric].delta!==0)
     .sort((a,b)=>Math.abs(b.metrics[metric].delta??0)-Math.abs(a.metrics[metric].delta??0));
   const hasComparable=compared.data?.rows.some(row=>row.metrics[metric].comparable)??false;
-  const allComparable=compared.data?.rows.every(row=>row.metrics[metric].comparable)??false;
+  const comparison=compared.data;
+  const allComparable=comparison!==null&&comparison.comparisonState==='comparable'&&!comparison.truncated
+    &&comparison.left.coverage==='complete'&&comparison.right.coverage==='complete'
+    &&comparison.rows.every(row=>row.metrics[metric].comparable);
   const openRounds=(view:'latest'|'compare')=>context.open('rounds',undefined,view==='compare'?{inspect_round_view:'compare',inspect_left_round:previous?.roundRef??null}:{inspect_round_view:'latest'});
   const notes=[
     round&&round.coverage!=='complete'?'这次巡查没有完成，下面只是已取得的部分':null,
