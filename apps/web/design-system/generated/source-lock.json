@@ -1,5 +1,5 @@
 {
-  "fingerprint": "33903f141a5469a6aa6f610c5527ce54baa9e3ad6f90c2f312d8e998dff39e0b",
+  "fingerprint": "d48b55f6ea0060164c7ddeb330b564d861129958016a43caca815cbbf5403acc",
   "inputs": [
     {
       "path": "AGENTS.md",
@@ -291,7 +291,7 @@
     },
     {
       "path": "apps/web/src/pages/collection/targets/inspection/KeywordRounds.tsx",
-      "sha256": "2662cebca5ec5868993617c43ec9fc1c9f29893cc98d799d72d323089dfd3fd7"
+      "sha256": "e20d63b0b64d8e503d9f89f8ea32d48e0c8e2816e716753c8a2cc5b5b8d70018"
     },
     {
       "path": "apps/web/src/pages/collection/targets/inspection/ObservationTracePanel.tsx",

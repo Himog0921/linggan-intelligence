@@ -4,7 +4,7 @@ import { ActionButton } from '../../../../shared/ActionButton';
 import { InlineNotice } from '../../../../shared/InlineNotice';
 import { InspectorSelect as TargetSelect } from './InspectorSelect';
 import { decodeRoundComparison,decodeRoundResult,decodeRounds,inspectionUrl,METRICS,type MetricKey,type Round,type RoundWork } from './inspectionApi';
-import { discoveryLabels,metricLabels,metricValue,moment,number,reason,ruleName } from './inspectionPresent';
+import { discoveryLabels,metricLabels,metricValue,moment,number,reason,ruleLabels,ruleName } from './inspectionPresent';
 import { Cutoff,Delta,MetricPicker,ReadFeedback } from './ResearchParts';
 import { useTargetResearch } from './researchContext';
 import { useInspectionRead } from './useInspectionRead';
@@ -34,6 +34,7 @@ export function KeywordRounds(){
   const known=new Map((page.data?.rounds??[]).map(item=>[item.roundRef,item]));
   for(const item of [result.data?.round,compared.data?.left,compared.data?.right])if(item)known.set(item.roundRef,item);
   const options=[...known.values()].sort((a,b)=>b.observedEpochMs-a.observedEpochMs).map(item=>({value:item.roundRef,label:`${moment(item.observedAt)}${item.coverage==='complete'?'':' · 未完成'}`}));
+  const cutoff=comparing?compared.data?.knowledgeCutoff:result.data?.knowledgeCutoff;
   const refresh=()=>context.patch({inspect_as_of:null,inspect_left_round:null,inspect_right_round:null,inspect_round_offset:null});
   return <section className={styles.root} aria-label="历次巡查">
     <div className={styles.observationHead}>
@@ -52,13 +53,14 @@ export function KeywordRounds(){
       {comparing&&<span className={styles.meta} aria-hidden="true">→</span>}
       <TargetSelect name="inspection-right-round" label="巡查时间" value={right??''} onChange={value=>context.patch({inspect_right_round:value||null,inspect_left_round:null})} options={[{value:'',label:'选择巡查'},...options]}/>
       <MetricPicker value={metric} onChange={value=>context.patch({inspect_metric:value})}/>
+      {cutoff&&<span className={styles.toolbarEnd}><Cutoff value={cutoff}/></span>}
     </div>}
     {page.data?.rounds.length===0&&<p className={styles.empty}>还没有巡查记录。</p>}
     {comparing&&!left&&right&&<InlineNotice>这次巡查之前没有同一规则的记录，换一次巡查或查看单次结果。</InlineNotice>}
     {comparing?<><ReadFeedback read={compared}/>{compared.data&&<>
-      <div className={styles.inlineSummary}><span>两次都在 <b>{number(compared.data.commonCount)}</b></span><span>本次新出现 <b>{number(compared.data.enteredCount)}</b></span><span>本次未出现 <b>{number(compared.data.absentCount)}</b></span><Cutoff value={compared.data.knowledgeCutoff}/></div>
       {compared.data.reasons.length>0&&<InlineNotice tone="warning">{compared.data.reasons.map(reason).join('；')}。</InlineNotice>}
-      <RoundConditions left={compared.data.left} right={compared.data.right}/>
+      {conditions(compared.data.left)!==conditions(compared.data.right)&&<InlineNotice tone="warning">两次巡查设置不同，结果差异可能来自设置：上次 {conditions(compared.data.left)}；本次 {conditions(compared.data.right)}。</InlineNotice>}
+      <p className={styles.roundCaption}><span>两次都在 <b>{number(compared.data.commonCount)}</b> 篇</span><span>本次新出现 <b>{number(compared.data.enteredCount)}</b> 篇</span><span>本次未出现 <b>{number(compared.data.absentCount)}</b> 篇</span></p>
       <div className={styles.tableScroll} tabIndex={0} aria-label="两次巡查作品对比"><table className={styles.table}>
         <colgroup><col/><col className={styles.colTag}/><col className={styles.colNumber}/><col className={styles.colNumber}/><col className={styles.colDelta}/></colgroup>
         <thead><tr><th>作品</th><th>情况</th><th className={styles.alignEnd}>上次{metricLabels[metric]}</th><th className={styles.alignEnd}>本次{metricLabels[metric]}</th><th className={styles.alignEnd}>变化</th></tr></thead>
@@ -73,8 +75,7 @@ export function KeywordRounds(){
       </table></div>
       {compared.data.rows.length===0&&<p className={styles.empty}>两次巡查都没有抓到作品。</p>}
     </>}</>:<><ReadFeedback read={result}/>{result.data&&<>
-      <div className={styles.inlineSummary}><span>本次抓到 <b>{number(result.data.round.hits)}</b></span>{result.data.round.coverage!=='complete'&&<span>巡查未完成</span>}<Cutoff value={result.data.knowledgeCutoff}/></div>
-      <RoundConditions right={result.data.round}/>
+      <p className={styles.roundCaption}><span>抓到 <b>{number(result.data.round.hits)}</b> 篇</span>{conditions(result.data.round)&&<span>{conditions(result.data.round)}</span>}{result.data.round.coverage!=='complete'&&<span data-tone="warn">巡查未完成</span>}</p>
       {result.data.truncated&&<InlineNotice tone="warning">作品较多，只列出了一部分。</InlineNotice>}
       <SingleRound rows={result.data.works} metric={metric}/>
     </>}</>}
@@ -113,10 +114,8 @@ function SingleRound({rows,metric}:{rows:RoundWork[];metric:MetricKey}){
     </tr>)}</tbody>
   </table>{rows.length===0&&<p className={styles.empty}>这次巡查没有抓到作品。</p>}</div>;
 }
-function RoundConditions({left,right}:{left?:Round;right:Round}){
-  const show=(round:Round)=>{
-    const c=round.conditions;const val=(key:string)=>typeof c[key]==='number'||typeof c[key]==='string'?String(c[key]):null;
-    return [typeof c.ranking==='string'?ruleName(c.ranking):null,val('scrollRounds')&&`下滑 ${val('scrollRounds')} 屏`,val('maximumQuota')&&`最多 ${val('maximumQuota')} 篇`,val('publishedWithinDays')&&`近 ${val('publishedWithinDays')} 天发布`].filter(Boolean).join(' · ')||'—';
-  };
-  return <details className={styles.conditions}><summary>巡查设置</summary><dl>{left&&<><dt>上次 <time className={styles.moment}>{moment(left.observedAt)}</time></dt><dd>{show(left)}</dd></>}<dt>{left?'本次':'设置'} <time className={styles.moment}>{moment(right.observedAt)}</time></dt><dd>{show(right)}</dd></dl></details>;
+/** The settings a round ran with, as one plain phrase (empty when none were recorded). */
+function conditions(round:Round):string{
+  const c=round.conditions;const val=(key:string)=>typeof c[key]==='number'||typeof c[key]==='string'?String(c[key]):null;
+  return [typeof c.ranking==='string'&&c.ranking!=='primary'&&ruleLabels[c.ranking]?`按${ruleLabels[c.ranking]}`:null,val('scrollRounds')&&`下滑 ${val('scrollRounds')} 屏`,val('maximumQuota')&&`最多 ${val('maximumQuota')} 篇`,val('publishedWithinDays')&&`近 ${val('publishedWithinDays')} 天发布`].filter(Boolean).join(' · ');
 }

@@ -100,7 +100,7 @@ it('跨页选择保留第一次观察时间，不因倒序列表产生无效比�
 });
 it('切换较早本轮时重选其前一同规则观察，最早轮次不谎称仅有一轮',async()=>{
   installReads();mount({inspect_round_view:'compare',inspect_right_round:id(33),inspect_left_round:id(32)});
-  await screen.findByText('两次都在');fireEvent.click(screen.getByRole('combobox',{name:'巡查时间'}));fireEvent.click(screen.getByRole('option',{name:/2026-01-02/}));
+  await screen.findByText(/^两次都在/);fireEvent.click(screen.getByRole('combobox',{name:'巡查时间'}));fireEvent.click(screen.getByRole('option',{name:/2026-01-02/}));
   await waitFor(()=>expect(requests.filter(u=>u.pathname.endsWith('/round-comparison')).at(-1)?.searchParams.get('left')).toBe(id(31)));
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('combobox',{name:'巡查时间'}));fireEvent.click(screen.getByRole('option',{name:/2026-01-01/}));
@@ -140,7 +140,7 @@ it('相同时间的不同观察保留原值，不编造顺序或变化量',async
 });
 it('上轮不能选择同轮或较新的轮次',async()=>{
   installReads();mount({inspect_round_view:'compare',inspect_right_round:id(32),inspect_left_round:id(31)});
-  await screen.findByText('两次都在');fireEvent.click(screen.getByRole('combobox',{name:'上次'}));
+  await screen.findByText(/^两次都在/);fireEvent.click(screen.getByRole('combobox',{name:'上次'}));
   expect(screen.getByRole('option',{name:/2026-01-03/})).toHaveAttribute('aria-disabled','true');
   expect(screen.getByRole('option',{name:/2026-01-02/})).toHaveAttribute('aria-disabled','true');
   expect(screen.getByRole('option',{name:/2026-01-01/})).not.toHaveAttribute('aria-disabled');
@@ -223,7 +223,7 @@ it('历史规则与入库先后未知时只说首次发现，不自动比较未�
 });
 it('轮次分页选择新页首轮，不把旧本轮和跨页远轮比较',async()=>{
   installReads(false,'keyword',false,true,1,'paged');mount({dtab:'works',inspect_round_view:'compare'});
-  await screen.findByText('两次都在');fireEvent.click(screen.getByRole('button',{name:'更早的巡查'}));
+  await screen.findByText(/^两次都在/);fireEvent.click(screen.getByRole('button',{name:'更早的巡查'}));
   await waitFor(()=>expect(screen.getByLabelText('导航状态')).toHaveTextContent('inspect_right_round='+id(31)));
   expect(requests.filter(u=>u.pathname.endsWith('/round-comparison')).some(u=>u.searchParams.get('right')===id(33)&&u.searchParams.get('left')===id(31))).toBe(false);
 });
