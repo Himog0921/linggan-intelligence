@@ -5,6 +5,7 @@ mod core_read;
 pub(crate) mod direction_history;
 pub mod directions;
 mod operations;
+pub(crate) mod page_snapshot;
 #[path = "topic_map/read.rs"]
 mod read;
 #[path = "topic_map/saved.rs"]

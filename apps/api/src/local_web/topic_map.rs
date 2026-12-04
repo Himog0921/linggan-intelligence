@@ -25,7 +25,11 @@ use uuid::Uuid;
 pub(super) fn routes(
     _database: Option<linggan_storage_postgres::Database>,
 ) -> Router<LocalWebState> {
-    let model = Arc::new(TopicMapReadModel::default());
+    let model = Arc::new(
+        _database
+            .as_ref()
+            .map_or_else(TopicMapReadModel::default, TopicMapReadModel::new),
+    );
     #[cfg(not(test))]
     if let Some(db) = _database {
         let model = Arc::clone(&model);

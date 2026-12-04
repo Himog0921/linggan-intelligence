@@ -2,6 +2,7 @@
 //! Version fingerprints include deletes from the canonical readers’ source tables.
 use super::{
     TopicMapError, TopicMapQuery, TopicMapSnapshot,
+    page_snapshot::PageSnapshot,
     read::{QualifiedTopicMap, SourceScope, qualify_in, validate_query},
 };
 use linggan_storage_postgres::Database;
@@ -20,6 +21,7 @@ use uuid::Uuid;
 pub struct TopicMapReadModel {
     entries: Mutex<BTreeMap<SourceScope, Arc<Entry>>>,
     builds: Arc<Mutex<()>>,
+    page_readers: Option<Database>,
 }
 const REFRESH_AFTER: Duration = Duration::from_secs(60);
 const MAX_PAGE_AGE: Duration = Duration::from_secs(300);
@@ -27,6 +29,7 @@ const MAX_PAGE_AGE: Duration = Duration::from_secs(300);
 struct Entry {
     revision: SourceRevision,
     created: Instant,
+    verified_from: Instant,
     qualified: QualifiedTopicMap,
     views: Mutex<VecDeque<(String, Arc<TopicMapSnapshot>)>>,
 }
@@ -87,6 +90,14 @@ impl Entry {
 }
 
 impl TopicMapReadModel {
+    pub fn new(db: &Database) -> Self {
+        Self {
+            // Keep one budget across rebuilds, including queries still ending after cancellation.
+            page_readers: Some(PageSnapshot::reader_pool(db)),
+            ..Self::default()
+        }
+    }
+
     async fn reusable(
         &self,
         scope: &SourceScope,
@@ -108,11 +119,17 @@ impl TopicMapReadModel {
         db: &Database,
         q: &TopicMapQuery,
     ) -> Result<Arc<TopicMapSnapshot>, TopicMapError> {
+        let requested_at = Instant::now();
         validate_query(q)?;
         let scope = SourceScope::from_query(q);
-        let revision = source_revision(db).await?;
         let policy = SnapshotReuse::QualifiedPage(q.topic_ref);
-        if let Some(entry) = self.reusable(&scope, &revision, policy).await {
+        // On an empty cache, build validates the revision in its own snapshot.
+        // Skip a redundant full scan before waiting for the first builder.
+        let has_page = self.entries.lock().await.contains_key(&scope);
+        if has_page
+            && let revision = source_revision(db).await?
+            && let Some(entry) = self.reusable(&scope, &revision, policy).await
+        {
             if (entry.created.elapsed() >= REFRESH_AFTER || entry.revision != revision)
                 && let Ok(build) = Arc::clone(&self.builds).try_lock_owned()
             {
@@ -128,6 +145,23 @@ impl TopicMapReadModel {
             return entry.project(q).await;
         }
         let _build = self.builds.lock().await;
+        // An overview that saw no cached page can share a completed authority
+        // check that started during its request. A request that already checked
+        // authority must not fall back to a build that observed older sources.
+        if !has_page && q.topic_ref.is_none() {
+            let verified = self
+                .entries
+                .lock()
+                .await
+                .get(&scope)
+                .filter(|entry| {
+                    entry.verified_from >= requested_at && entry.created.elapsed() < MAX_PAGE_AGE
+                })
+                .cloned();
+            if let Some(entry) = verified {
+                return entry.project(q).await;
+            }
+        }
         self.build(db, scope, policy).await?.project(q).await
     }
 
@@ -171,13 +205,12 @@ impl TopicMapReadModel {
             domain_ref: Some(domain_ref),
             ..Default::default()
         });
-        let revision = source_revision(db).await?;
-        let warm = {
-            let entries = self.entries.lock().await;
-            entries.get(&scope).is_some_and(|entry| {
-                entry.revision == revision
-                    && entry.created.elapsed() < MAX_PAGE_AGE - Duration::from_secs(120)
-            })
+        let entry = self.entries.lock().await.get(&scope).cloned();
+        let warm = if let Some(entry) = entry {
+            entry.created.elapsed() < MAX_PAGE_AGE - Duration::from_secs(120)
+                && entry.revision == source_revision(db).await?
+        } else {
+            false
         };
         if !warm {
             self.build(db, scope, SnapshotReuse::Rebuild).await?;
@@ -201,8 +234,10 @@ impl TopicMapReadModel {
                 tx.commit().await?;
                 return Ok(entry);
             }
-            let qualified = qualify_in(&mut tx, &scope, Some(db)).await?;
+            let readers = self.page_readers.as_ref().unwrap_or(db);
+            let qualified = qualify_in(&mut tx, &scope, Some(readers)).await?;
             tx.commit().await?;
+            let verified_from = Instant::now();
             let after = source_revision(db).await?;
             if revision.same_source_authority(&after) {
                 let mut entries = self.entries.lock().await;
@@ -219,6 +254,7 @@ impl TopicMapReadModel {
                 let entry = Arc::new(Entry {
                     revision,
                     created: Instant::now(),
+                    verified_from,
                     qualified,
                     views: Mutex::default(),
                 });

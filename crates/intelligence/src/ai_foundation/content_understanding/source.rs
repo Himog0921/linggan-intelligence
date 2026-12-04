@@ -1,6 +1,6 @@
 use super::*;
 use crate::content_understanding::{ImageSource, Snapshot, TextSource};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -22,19 +22,29 @@ pub(crate) async fn load(
     work: Uuid,
     cutoff: &str,
 ) -> Result<Packet, FoundationError> {
-    let allowed: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM linggan_material_domain_usage WHERE domain_ref=$1 AND content_public_ref=$2 AND created_at<=$3::timestamptz)")
-        .bind(domain).bind(work).bind(cutoff).fetch_one(&mut **tx).await?;
-    if !allowed {
-        return Err(FoundationError::NotFound);
-    }
-    let mut d = linggan_evidence::research_dossier::read_in(tx, &[work], cutoff)
+    load_available(tx, domain, &[work], cutoff)
         .await?
         .remove(&work)
-        .ok_or(FoundationError::NotFound)?;
+        .ok_or(FoundationError::NotFound)
+}
+
+/// Read the same domain and captured-type authority for a bounded set of saved Core cards.
+pub(super) async fn load_available(
+    tx: &mut Transaction<'_, Postgres>,
+    domain: Uuid,
+    works: &[Uuid],
+    cutoff: &str,
+) -> Result<BTreeMap<Uuid, Packet>, FoundationError> {
+    let allowed: Vec<Uuid> = sqlx::query_scalar("SELECT DISTINCT content_public_ref FROM linggan_material_domain_usage WHERE domain_ref=$1 AND content_public_ref=ANY($2) AND created_at<=$3::timestamptz")
+        .bind(domain).bind(works).bind(cutoff).fetch_all(&mut **tx).await?;
+    if allowed.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let dossiers = linggan_evidence::research_dossier::read_in(tx, &allowed, cutoff).await?;
     // Video identity can be present in the accepted detail even when collection
     // did not produce a video media slot. Consult the captured type as of cutoff.
-    let source_type: Option<String> = sqlx::query_scalar(
-        "SELECT source_type FROM (SELECT CASE WHEN raw.payload->>'type' = 'video'
+    let captured_types = sqlx::query_as::<_, (Uuid, String)>(
+        "SELECT DISTINCT ON (content_public_ref) content_public_ref,source_type FROM (SELECT d.content_public_ref,CASE WHEN raw.payload->>'type' = 'video'
             OR (jsonb_typeof(raw.payload->'video') = 'string' AND btrim(raw.payload->>'video') <> '')
             OR (jsonb_typeof(raw.payload->'videoDownloadUrl') = 'string' AND btrim(raw.payload->>'videoDownloadUrl') <> '')
             OR (jsonb_typeof(raw.payload->'videoPlayUrl') = 'string' AND btrim(raw.payload->>'videoPlayUrl') <> '')
@@ -45,17 +55,26 @@ pub(crate) async fn load(
          JOIN linggan_runtime_submission_receipt r ON r.attempt_id=p.attempt_id
          JOIN linggan_runtime_record_disposition x ON x.package_ref=d.package_ref AND x.record_ordinal=d.record_ordinal
          CROSS JOIN LATERAL (SELECT p.payload->'records'->d.record_ordinal->'payload' AS payload) raw
-         WHERE d.content_public_ref=$1 AND d.created_at<=$2::timestamptz AND p.accepted_at<=$2::timestamptz
+         WHERE d.content_public_ref=ANY($1) AND d.created_at<=$2::timestamptz AND p.accepted_at<=$2::timestamptz
           AND r.material_admission='ACCEPTED' AND x.disposition<>'quarantined'
           AND (raw.payload->>'type' IN ('video','normal') OR jsonb_typeof(raw.payload->'video')='string'
             OR jsonb_typeof(raw.payload->'videoDownloadUrl')='string' OR jsonb_typeof(raw.payload->'videoPlayUrl')='string'
             OR jsonb_typeof(raw.payload->'videoStreams')='array')
-         ) typed ORDER BY (source_type='video') DESC, created_at DESC, material_ref DESC LIMIT 1",
-    ).bind(work).bind(cutoff).fetch_optional(&mut **tx).await?;
-    if source_type.as_deref() == Some("video") {
-        d.note["sourceContentType"] = json!("video");
-    }
-    from_dossier(d, cutoff)
+         ) typed ORDER BY content_public_ref,(source_type='video') DESC,created_at DESC,material_ref DESC",
+    ).bind(&allowed).bind(cutoff).fetch_all(&mut **tx).await?;
+    let videos: BTreeSet<_> = captured_types
+        .into_iter()
+        .filter_map(|(work, kind)| (kind == "video").then_some(work))
+        .collect();
+    dossiers
+        .into_iter()
+        .map(|(work, mut dossier)| {
+            if videos.contains(&work) {
+                dossier.note["sourceContentType"] = json!("video");
+            }
+            from_dossier(dossier, cutoff).map(|packet| (work, packet))
+        })
+        .collect()
 }
 
 /// The same material identity for single-work starts and bounded scope qualification.

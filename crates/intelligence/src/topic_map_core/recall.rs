@@ -25,9 +25,13 @@ pub(crate) async fn qualified_catalog_in(
     tx: &mut Transaction<'_, Postgres>,
     domain: Uuid,
 ) -> Result<(Value, super::source_qualification::QualifiedInputs), ModelError> {
-    let (unavailable, sources) =
-        super::qualify_definitions_and_inputs_in(tx, Some(domain), &std::collections::HashMap::new())
-            .await?;
+    let (unavailable, sources) = super::qualify_definitions_and_inputs_in(
+        tx,
+        Some(domain),
+        &std::collections::HashMap::new(),
+        None,
+    )
+    .await?;
     let mut catalog = catalog_with(&mut **tx, domain).await?;
     if let Some(rows) = catalog.as_array_mut() {
         rows.retain(|r| {
