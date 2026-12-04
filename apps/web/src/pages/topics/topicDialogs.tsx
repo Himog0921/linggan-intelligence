@@ -44,6 +44,7 @@ import type * as T from "./types";
 
 /** Read-only dialog projection inputs; commands stay in the controller. */
 export interface TopicDialogsContext {
+  readonly researchWorksUrl?: string;
   readonly researchProgress: T.TopicProgress | undefined;
   readonly researchRequest: (domain: string) => ResearchRequestState;
   readonly onResearchCompleted: () => void;
@@ -2044,14 +2045,12 @@ export function createTopicDialogs(context: TopicDialogsContext) {
     );
   }
   function researchDialog() {
-    const active = context.requireDialog();
-    if (active.loading) return <p role="status">正在读取当前范围的研究作品…</p>;
-    if (active.error) return <div role="alert">
-      <p>研究作品读取未完成。{active.error}</p>
-      {btn("重试", "dialog-retry")}
-    </div>;
-    const works = active.works ?? context.selectedWorks();
-    return <TopicResearchFlow progress={context.researchProgress} requestState={context.researchRequest(context.state.domainRef)} onCompleted={context.onResearchCompleted} domain={context.state.domainRef} works={works.map(work => ({ workRef: work.workRef, title: work.title }))} />;
+    const worksUrl = context.researchWorksUrl;
+    const works = worksUrl ? [] : context.selectedWorks().map(({ workRef, title }) => ({ workRef, title }));
+    return <TopicResearchFlow progress={context.researchProgress}
+      requestState={context.researchRequest(context.state.domainRef)}
+      onCompleted={context.onResearchCompleted} domain={context.state.domainRef}
+      works={works} worksUrl={worksUrl} />;
   }
   function moveDialog() {
     const activeDialog = context.requireDialog();

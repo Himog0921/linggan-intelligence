@@ -7,6 +7,8 @@ import { ApiError, isRecord, requestJson } from '../../shared/api';
 import { decode, list, optStr, str } from '../../shared/decode';
 import { c } from './styles';
 
+import { decodeSnapshot } from './topicDtos';
+import { topicRequest } from './topicRequest';
 import { parseTopicRuns as runs, type Run } from './topicResearchModel';
 const PHASES = ['讨论提炼', '讨论核验', '归属判断', '归属核验'];
 const STATES: Record<string, string> = { pending: '等待', running: '执行中', succeeded: '已通过', failed: '失败', skipped: '未执行', cancelled: '已取消' };
@@ -32,17 +34,38 @@ const ELIGIBILITY_REASONS: Record<string, string> = {
 type SubmissionReceipt = { runRef: string; skippedWorks: { workRef: string; reason: string | null }[] };
 export type ResearchSubmission = { commandRef: string; workRefs: string[]; inFlight: Promise<SubmissionReceipt> | null };
 export type ResearchRequestState = { get: () => ResearchSubmission | null; set: (value: ResearchSubmission | null) => void };
-type Props = { progress?: Progress; requestState?: ResearchRequestState; onCompleted?: () => void; domain: string; works: { workRef: string; title?: string | null }[] };
+type ResearchWork = { workRef: string; title?: string | null };
+type Props = { progress?: Progress; requestState?: ResearchRequestState; onCompleted?: () => void; domain: string; works: ResearchWork[]; worksUrl?: string };
 export function TopicResearchFlow(props: Props) {
   return <DomainResearchFlow key={props.domain} {...props} />;
 }
-function DomainResearchFlow({ domain, works, onCompleted, requestState, progress }: Props) {
+function DomainResearchFlow({ domain, works: immediateWorks, worksUrl, onCompleted, requestState, progress }: Props) {
+  const [workAttempt, setWorkAttempt] = useState(0);
+  const [workRead, setWorkRead] = useState<{ url: string; attempt: number; works: ResearchWork[] | null }>();
+  const readForScope = workRead?.url === worksUrl && workRead?.attempt === workAttempt ? workRead : undefined;
+  const works = worksUrl ? readForScope?.works ?? [] : immediateWorks;
+  const worksReady = !worksUrl || Boolean(readForScope?.works);
+  useEffect(() => {
+    if (!worksUrl) return;
+    const abort = new AbortController();
+    void topicRequest(worksUrl, decodeSnapshot, undefined, abort.signal).then(snapshot => {
+      if (snapshot.scope.domainRef !== domain || snapshot.works.length !== snapshot.scope.totalWorkCount)
+        throw new ApiError({ kind: 'invalid_response', status: 200 });
+      if (!abort.signal.aborted)
+        setWorkRead({ url: worksUrl, attempt: workAttempt, works: snapshot.works.map(({ workRef, title }) => ({ workRef, title })) });
+    }).catch(() => {
+      if (!abort.signal.aborted) setWorkRead({ url: worksUrl, attempt: workAttempt, works: null });
+    });
+    return () => abort.abort();
+  }, [domain, worksUrl, workAttempt]);
   const [localRequest] = useState<ResearchRequestState>(() => {
     let current: ResearchSubmission | null = null;
     return { get: () => current, set: value => { current = value; } };
   });
   const request = requestState ?? localRequest;
   const [selected, setSelected] = useState<string[]>(() => request.get()?.workRefs ?? []), [records, setRecords] = useState<Run[]>([]), [notice, setNotice] = useState(''), [busy, setBusy] = useState(Boolean(request.get()?.inFlight)), [uncertain, setUncertain] = useState(Boolean(request.get()));
+  const available = new Set(works.map(work => work.workRef));
+  const selection = uncertain ? selected : selected.filter(ref => available.has(ref));
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(0);
   const filtered = works.filter(work => (work.title || '未命名作品').toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()));
@@ -130,9 +153,10 @@ function DomainResearchFlow({ domain, works, onCompleted, requestState, progress
     if (pending) queueMicrotask(() => { if (mounted.current) void followSubmission(pending); });
   }, [followSubmission, request]);
   async function start() {
-    if (!selected.length) return;
+    const prior = request.get();
+    if (!prior && (!worksReady || !selection.length)) return;
     setBusy(true);
-    const submission = request.get() ?? { commandRef: crypto.randomUUID(), workRefs: [...selected], inFlight: null };
+    const submission = prior ?? { commandRef: crypto.randomUUID(), workRefs: selection, inFlight: null };
     request.set(submission);
     if (!submission.inFlight) {
       submission.inFlight = requestJson('/api/local/topic-research', { method: 'POST', body: { commandRef: submission.commandRef, domainRef: domain, workRefs: submission.workRefs } })
@@ -155,19 +179,23 @@ function DomainResearchFlow({ domain, works, onCompleted, requestState, progress
   }
   async function cancel(runRef: string) { setBusy(true); try { await requestJson('/api/local/topic-research/cancel', { method: 'POST', body: { commandRef: crypto.randomUUID(), domainRef: domain, runRef } }); setNotice('已请求取消'); await read(); } catch { setNotice('取消回执未知，请刷新进度核对。'); } finally { setBusy(false); } }
   return <section className={c('lgi-tm-section')} aria-label="主题研究流程"><h3>主题研究</h3><TopicProgress progress={progress} /><TopicAutomation domain={domain} onEnabledChange={setAutomaticEnabled} /><Link to="/settings/models?view=advanced&area=work&task=topic_research">去 AI 设置</Link>
-    <div className={c('lgi-tm-row')}><input type="search" aria-label="搜索研究作品" placeholder="搜索作品" value={search} onChange={event => { setSearch(event.target.value); setPage(0); }} /><span>已选 {selected.length} / 10</span></div>
-    <div className={c('lgi-tm-row')}><button className={c('lgi-tm-button')} type="button" disabled={busy || selected.length === 0} onClick={() => void start()}>{uncertain ? '重试同一请求' : '开始研究'}</button><button className={c('lgi-tm-button')} type="button" disabled={busy} onClick={() => void refresh()}>刷新进度</button></div>
+    <div className={c('lgi-tm-row')}><input type="search" aria-label="搜索研究作品" placeholder="搜索作品" value={search} disabled={!worksReady} onChange={event => { setSearch(event.target.value); setPage(0); }} /><span>已选 {selection.length} / 10</span></div>
+    <div className={c('lgi-tm-row')}><button className={c('lgi-tm-button')} type="button" disabled={busy || (!uncertain && !worksReady) || selection.length === 0} onClick={() => void start()}>{uncertain ? '重试同一请求' : '开始研究'}</button><button className={c('lgi-tm-button')} type="button" disabled={busy} onClick={() => void refresh()}>刷新进度</button></div>
+    {!worksReady && (readForScope
+      ? <div role="alert"><p>当前范围的研究作品读取未完成。</p>
+        <button className={c('lgi-tm-button')} type="button" onClick={() => setWorkAttempt(attempt => attempt + 1)}>重试读取作品</button></div>
+      : <p role="status">正在读取当前范围的研究作品…</p>)}
     <fieldset className={c('lgi-tm-research-works')} disabled={busy || uncertain}><legend>本次作品</legend>
       {visibleWorks.map(work => {
-        const checked = selected.includes(work.workRef);
+        const checked = selection.includes(work.workRef);
         const reason = eligibility.refs === visibleRefs ? eligibility.reasons?.get(work.workRef) : undefined;
         const note = reason ? ELIGIBILITY_REASONS[reason] ?? '当前无法研究' : '';
         return <label className={c('lgi-tm-check-label')} key={work.workRef}>
-          <input type="checkbox" checked={checked} disabled={!checked && (reason !== null || selected.length >= 10)} onChange={event => setSelected(old => event.target.checked ? [...old, work.workRef] : old.filter(ref => ref !== work.workRef))} />
+          <input type="checkbox" checked={checked} disabled={!checked && (reason !== null || selection.length >= 10)} onChange={event => setSelected(event.target.checked ? [...selection, work.workRef] : selection.filter(ref => ref !== work.workRef))} />
           <span>{work.title || '未命名作品'}{note && <small> · {note}</small>}</span>
         </label>;
       })}
-      {filtered.length === 0 ? <span>没有匹配作品</span> : null}
+      {worksReady && filtered.length === 0 ? <span>没有匹配作品</span> : null}
       {visibleRefs && eligibility.refs !== visibleRefs ? <span role="status">正在核对作品资格</span> : null}
       {visibleRefs && eligibility.refs === visibleRefs && !eligibility.reasons ? <span role="status">作品资格暂不可用。可刷新进度后重试。</span> : null}
     </fieldset>

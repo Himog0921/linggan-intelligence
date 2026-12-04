@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { TopicResearchFlow, type ResearchSubmission } from './TopicResearchFlow';
+import { topicDomain, topicSnapshot } from './topicTestFixture';
 vi.mock('./TopicAutomation', () => ({ TopicAutomation: ({ onEnabledChange }: { onEnabledChange: (enabled: boolean) => void }) => <button onClick={() => onEnabledChange(true)}>启用自动归并测试</button> }));
 const response = (pending: number, ref = 'run') => ({ runs: [{ runRef: ref, executionMode: 'single_pass', pendingStageCount: pending, failedStageCount: 0, windowCount: 1, stages: [] }] });
 const json = (value: unknown) => new Response(JSON.stringify(value), { headers: { 'Content-Type': 'application/json' } });
@@ -49,6 +50,43 @@ it('reads progress immediately after submitting and cancelling', async () => {
   await settle();
   expect(fetch).toHaveBeenCalledTimes(5);
 });
+it('keeps running research cancellable while the work list fails and retries independently', async () => {
+  const worksUrl = `/api/local/topic-map/overview?domainRef=${topicDomain}`;
+  let cancelled = false;
+  let failRead!: (response: Response) => void;
+  let readAttempts = 0;
+  const fetch = vi.fn(async (path: string, options: RequestInit) => {
+    if (path === worksUrl) {
+      readAttempts++;
+      return readAttempts === 1
+        ? new Promise<Response>(resolve => { failRead = resolve; })
+        : json(topicSnapshot());
+    }
+    if (path.endsWith('/cancel') && options.method === 'POST') {
+      cancelled = true;
+      return json({ outcome: 'cancelled' });
+    }
+    return json(response(cancelled ? 0 : 1));
+  });
+  stubFetch(fetch);
+  render(<MemoryRouter><TopicResearchFlow domain={topicDomain} works={[]} worksUrl={worksUrl} /></MemoryRouter>);
+  await settle();
+  expect(screen.getByText('正在读取当前范围的研究作品…')).toBeVisible();
+  expect(screen.getByRole('button', { name: '开始研究' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: '取消研究' })).toBeEnabled();
+  await act(async () => { failRead(new Response(null, { status: 503 })); });
+  expect(screen.getByRole('alert')).toHaveTextContent('当前范围的研究作品读取未完成');
+  fireEvent.click(screen.getByRole('button', { name: '取消研究' }));
+  await settle();
+  expect(cancelled).toBe(true);
+  expect(screen.getByText('已请求取消')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: '重试读取作品' }));
+  await settle();
+  expect(readAttempts).toBe(2);
+  expect(screen.getAllByRole('checkbox')).toHaveLength(2);
+  expect(screen.getByRole('button', { name: '刷新进度' })).toBeEnabled();
+});
+
 it('resets selection on domain change and ignores a late previous-domain response', async () => {
   let finish!: (value: Response) => void;
   const fetch = vi.fn().mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve; })).mockResolvedValue(json({ runs: [] }));

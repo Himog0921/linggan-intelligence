@@ -440,6 +440,11 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
   });
   const topicDialogs = createTopicDialogs({
     get researchProgress() { return snapshot?.scope.progress; },
+    get researchWorksUrl() {
+      return loading || readError || !snapshot || snapshot.works.length < snapshot.scope.totalWorkCount
+        ? `/api/local/topic-map/overview?${query()}`
+        : undefined;
+    },
     onResearchCompleted: () => { void load(true); },
     researchRequest: (domain: string) => {
       let request = researchRequests.get(domain);
@@ -1503,23 +1508,9 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
     }
   }
 
-  async function openResearch() {
+  function openResearch() {
     if (!state.domainRef) { notice = "先选择实际领域。"; renderNotice(); return; }
-    const needsWorks = loading || readError || !snapshot ||
-      snapshot.works.length < snapshot.scope.totalWorkCount;
-    openDialog("research", { loading: Boolean(needsWorks) }, dialogState?.type !== "research");
-    if (!needsWorks) return;
-    const current = requireDialog(), epoch = fetchEpoch;
-    try {
-      const full = await request(`/api/local/topic-map/overview?${query()}`, decodeSnapshot);
-      if (dialogState !== current || epoch !== fetchEpoch) return;
-      current.works = full.works;
-    } catch (error) {
-      if (dialogState !== current || epoch !== fetchEpoch) return;
-      current.error = caught(error).message;
-    }
-    current.loading = false;
-    drawDialog();
+    openDialog("research", {});
   }
 
   async function previewStructure(form: HTMLFormElement, data: FormData) {
@@ -1935,10 +1926,6 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
     }
     if (action === "dialog-back") {
       dialogBack();
-      return;
-    }
-    if (action === "dialog-retry" && dialogState?.type === "research") {
-      await openResearch();
       return;
     }
     const currentSnapshot = snapshot;
