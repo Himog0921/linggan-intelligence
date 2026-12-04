@@ -1,7 +1,7 @@
 import { ApiError } from '../../shared/api';
-import type { Tier } from './opportunityApi';
+import type { ProblemStatus } from './opportunityApi';
 
-const tierLabels: Record<Tier, string> = { candidate: '候选', established: '成立', significant: '显著' };
+const problemLabels: Record<ProblemStatus, string> = { candidate: '待支持', formal: '已核验' };
 const supplyLabels: Record<string, string> = { not_evaluated: '暂不判断', awaiting_understanding: '等待作品理解', insufficient_coverage: '供给侧覆盖不足', covered: '已有好内容', suspected_gap: '疑似供给缺口' };
 export const flagLabels: Record<string, string> = {
   insufficient_sample: '样本不足', not_calibrated: '重要性未校准', no_baseline: '基线不足',
@@ -9,14 +9,8 @@ export const flagLabels: Record<string, string> = {
   author_unknown_share_high: '作品作者未知占比较高', engagement_reference_missing: '互动参照不可用',
   collection_below_target: '采集量低于目标', collection_protocol_changed: '采集协议已变化',
 };
-const reasonLabels: Record<string, string> = {
-  protocol_unknown: '采集协议未知，无法确认两期可比', card_not_current_week: '卡片尚未更新到本周',
-  current_unavailable: '本周提及率未知', previous_unavailable: '上周提及率未知',
-};
-export const tierLabel = (tier: Tier) => tierLabels[tier];
+export const problemStatusLabel = (status: ProblemStatus | null) => status === null ? '状态待确认' : problemLabels[status];
 export const supplyLabel = (state: string) => supplyLabels[state] ?? state;
-export const protocolLabel = (version: number | null) => version === null ? '未知协议' : `采集协议 ${version}`;
-export const comparisonReason = (reason: string | null) => reason ? reasonLabels[reason] ?? reason : '数据不足，无法比较';
 export const formatValue = (value: number | null) => value === null ? '—' : new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 3 }).format(value);
 
 export function readableError(error: unknown): string {

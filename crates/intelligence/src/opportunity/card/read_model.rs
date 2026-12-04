@@ -14,6 +14,35 @@ pub(super) struct Card {
     pub flags: Vec<QualityFlag>,
     pub exclusions: Vec<Exclusion>,
     pub limitations: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence_summary: Option<EvidenceSummary>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct EvidenceSummary {
+    pub problem_status: Option<ProblemStatus>,
+    pub works: usize,
+    pub authors: Vec<AuthorMention>,
+    // Persist stable source references for withdrawal checks. The reader clears them before returning the card.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub source_refs: Vec<(Uuid, String)>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum ProblemStatus {
+    Candidate,
+    Formal,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct AuthorMention {
+    pub creator_id: String,
+    pub name: Option<String>,
+    pub mentioners: usize,
+    pub works: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

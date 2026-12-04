@@ -5,16 +5,12 @@ import { ActionButton } from '../../shared/ActionButton';
 import { EmptyState } from '../../shared/EmptyState';
 import { LoadingState } from '../../shared/LoadingState';
 import { humanMoment } from '../../shared/formatting';
-import { LIST_PAGE_SIZE, readCards, type Card } from './opportunityApi';
+import { LIST_PAGE_SIZE, readCards, type HomeCard } from './opportunityApi';
 import { Metric } from './presentation';
-import { readableError, supplyLabel } from './labels';
+import { readableError, problemStatusLabel } from './labels';
 import styles from './OpportunityHome.module.css';
 
-/**
- * 机会首页只做一件事：挑出值得深入的问题。
- * 服务端按跨协议去重的提及人数排序（D-068）；采集协议、比率、区间和质量标记留给机会卡详情。
- */
-interface Item { card: Card; rising: boolean; rank: number }
+interface Item { card: HomeCard; rank: number }
 
 const pad = (value: number) => String(value).padStart(2, '0');
 
@@ -33,31 +29,24 @@ function evidenceLinks(domain: string) {
   ];
 }
 
-/** 受众集中的作者：取服务端排序的第一组里有姓名的前两位；完整名单在详情里。 */
-function topAuthors(card: Card): string | null {
-  const ranked = card.channel.groups.find(group => group.ranked.length)?.ranked ?? [];
-  const names = ranked.slice(0, 3).flatMap(item => item.name === null ? [] : [item.name]).slice(0, 2);
-  return names.length ? names.join('、') : null;
-}
-
 function OpportunityCard({ item, domain }: { item: Item; domain: string }) {
-  const { card, rising, rank } = item;
+  const { card, rank } = item;
   const titleId = useId();
-  const authors = topAuthors(card);
+  const evidence = card.evidenceSummary;
   return <li>
     <article className={styles.card} aria-labelledby={titleId}>
       <div className={styles.cardHead}>
         <span className={styles.identifier}><span className="v7-sr-only">第 </span>{pad(rank)}<span className="v7-sr-only"> 位</span></span>
-        {rising ? <span className={styles.rising}>本周上升</span> : null}
+        <span className={styles.cardStatus}>{evidence ? problemStatusLabel(evidence.problemStatus) : '证据待生成'}</span>
       </div>
       <h3 className={styles.cardTitle} id={titleId}><Link className={styles.cardLink} to={`/opportunity?${new URLSearchParams({ domain, problem: card.problem.id })}`}>{card.problem.statement}</Link></h3>
       <dl className={styles.readout}>
-        <div><dt>提及人数</dt><dd><Metric value={card.demand.mentionersTotal} flags={[]} compactCount /></dd></div>
+        <div><dt>累计提及人数</dt><dd><Metric value={card.mentionersTotal} flags={[]} compactCount /></dd></div>
+        <div><dt>涉及作品</dt><dd><Metric value={evidence?.works ?? null} flags={[]} /></dd></div>
       </dl>
-      <dl className={styles.facts}>
-        <div><dt>受众集中的作者</dt><dd>{authors ?? <span className={styles.muted}>—</span>}</dd></div>
-        {card.supply.state !== 'not_evaluated' ? <div><dt>供给</dt><dd>{supplyLabel(card.supply.state)}</dd></div> : null}
-      </dl>
+      {evidence?.authors.length ? <dl className={styles.facts}>
+        <div><dt>有提及的作者</dt><dd>{evidence.authors.map(author => author.name ?? '姓名未知').join('、')}</dd></div>
+      </dl> : null}
       <div className={styles.cardFoot} aria-hidden="true"><span>打开机会卡</span><i>↗</i></div>
     </article>
   </li>;
@@ -73,14 +62,13 @@ export function OpportunityHome({ domain }: { domain: string }) {
   const query = useQuery({ queryKey: ['opportunity', 'list', domain, cursor], queryFn: ({ signal }) => readCards(domain, cursor, signal), gcTime: 0, refetchOnWindowFocus: true });
   const restart = () => { if (cursor === null) void query.refetch(); else setCursors([null]); };
   const offset = (cursors.length - 1) * LIST_PAGE_SIZE;
-  const all = query.data?.items.map((card, index) => ({
-    card, rising: query.data.comparisons[index]?.groups.some(group => group.status === 'rising') ?? false,
-  })) ?? [];
-  // 提及人数为 0 的问题收在本页末尾；人数未知（旧卡片待重建）的仍然列出。编号按显示顺序连续。
-  const shown = [...all.filter(item => item.card.demand.mentionersTotal !== 0), ...all.filter(item => item.card.demand.mentionersTotal === 0)];
-  const items: Item[] = shown.map((item, index) => ({ ...item, rank: offset + index + 1 }));
-  const active = items.filter(item => item.card.demand.mentionersTotal !== 0);
-  const silent = items.filter(item => item.card.demand.mentionersTotal === 0);
+  const cards = query.data?.items ?? [];
+  // Fold known zeroes at the end of the page. An unknown total still gets its own card.
+  const noEvidence = (card: HomeCard) => card.mentionersTotal === 0 && card.evidenceSummary?.works === 0;
+  const shown = [...cards.filter(card => !noEvidence(card)), ...cards.filter(noEvidence)];
+  const items: Item[] = shown.map((card, index) => ({ card, rank: offset + index + 1 }));
+  const active = items.filter(item => !noEvidence(item.card));
+  const silent = items.filter(item => noEvidence(item.card));
   const updating = items.some(item => item.card.flags.includes('stale_read_model'));
   const pager = (label: string) => query.data ? <Pagination label={label} canGoBack={cursors.length > 1} canGoNext={query.data.page.hasMore}
     onPrevious={() => setCursors(old => old.slice(0, -1))} onNext={() => { const next = query.data.page.nextCursor; if (next) setCursors(old => [...old, next]); }} /> : null;
@@ -88,7 +76,7 @@ export function OpportunityHome({ domain }: { domain: string }) {
     <header className={styles.head}>
       <div>
         <h1>机会首页</h1>
-        <p>按提及人数排序。点开问题查看原声、趋势和作者依据。</p>
+        <p>按累计提及人数排序。点开问题查看原声和来源。</p>
       </div>
       <nav className={styles.sources} aria-label="依据入口"><span>查看</span>{evidenceLinks(domain).map(item => <Link key={item.to} to={item.to}>{item.label}</Link>)}</nav>
     </header>

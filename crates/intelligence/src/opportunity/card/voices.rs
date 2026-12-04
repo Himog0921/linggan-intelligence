@@ -11,7 +11,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::{AssertSqlSafe, Postgres, Row, Transaction};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
 // This is the fixed maximum in the card response contract, not a metric threshold.
@@ -42,7 +42,8 @@ fn candidate_sql_for(problem_filter: &str, problem_column: &str) -> String {
          SELECT {problem_column}q.material_ref,q.content_public_ref,q.comment_external_id,q.exclusion_reason,\
            q.parent_comment_external_id,q.body_state,q.author_external_id,q.work_author_external_id,\
            q.observation_role,q.source_restricted,current.body_text,\
-           likes.like_count,original.body_text IS NOT DISTINCT FROM current.body_text AS same_body \
+           likes.like_count,first_package.payload->'collectionProtocol' AS collection_protocol,\
+           original.body_text IS NOT DISTINCT FROM current.body_text AS same_body \
          FROM qualified q JOIN eligible ON eligible.content_ref=q.content_public_ref \
            AND eligible.comment_external_id=q.comment_external_id \
          JOIN linggan_opportunity_current_comment_mention mention ON mention.content_ref=q.content_public_ref \
@@ -52,6 +53,13 @@ fn candidate_sql_for(problem_filter: &str, problem_column: &str) -> String {
            AND membership.signal_ordinal=mention.source_signal_ordinal AND membership.created_at<=$2::timestamptz \
          JOIN linggan_material_comment original ON original.material_ref=mention.source_material_ref \
          LEFT JOIN linggan_material_comment current ON current.material_ref=q.material_ref \
+         LEFT JOIN linggan_material_comment_first_admission admission \
+           ON admission.content_public_ref=q.content_public_ref AND admission.comment_external_id=q.comment_external_id \
+         LEFT JOIN linggan_runtime_capture_package first_package ON first_package.package_ref=admission.first_package_ref \
+           AND first_package.accepted_at<=$2::timestamptz \
+           AND EXISTS (SELECT 1 FROM linggan_material_comment observation \
+             WHERE observation.content_public_ref=q.content_public_ref AND observation.comment_external_id=q.comment_external_id \
+             AND observation.package_ref=first_package.package_ref AND observation.created_at<=$2::timestamptz) \
          LEFT JOIN like_heads likes ON likes.content_public_ref=q.content_public_ref \
            AND likes.comment_external_id=q.comment_external_id \
          ORDER BY {order_prefix}likes.like_count DESC NULLS LAST,eligible.first_observed_at,\
@@ -108,6 +116,7 @@ async fn select_rows(
 ) -> Result<SelectedVoices, CardError> {
     let mut voices = Vec::new();
     let mut excluded = BTreeMap::new();
+    let mut seen = BTreeSet::new();
     for row in rows {
         if let Some(reason) = row.try_get::<Option<String>, _>("exclusion_reason")? {
             *excluded.entry(reason).or_default() += 1;
@@ -121,6 +130,10 @@ async fn select_rows(
             continue;
         }
         let content_ref: Uuid = row.try_get("content_public_ref")?;
+        let comment_id: String = row.try_get("comment_external_id")?;
+        if seen.contains(&(content_ref, comment_id.clone())) {
+            continue;
+        }
         let source_ref: Uuid = row.try_get("material_ref")?;
         let Some(source) = selected_source_in(
             tx,
@@ -135,10 +148,11 @@ async fn select_rows(
             *excluded.entry("sourceUnavailable".to_owned()).or_default() += 1;
             continue;
         };
+        seen.insert((content_ref, comment_id.clone()));
         voices.push(model::Voice {
             comment_ref: model::CommentRef {
                 content_ref,
-                comment_external_id: row.try_get("comment_external_id")?,
+                comment_external_id: comment_id,
             },
             text: Some(source.raw_text),
             likes: row.try_get("like_count")?,
@@ -208,11 +222,38 @@ fn hash_item(hasher: &mut Sha256, item: &impl Serialize) -> Result<(), CardError
     Ok(())
 }
 
+#[derive(Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CollectionProtocol {
+    version: u32,
+    sort_mode: Option<String>,
+    #[serde(default, skip_serializing_if = "CollectionLimit::is_missing")]
+    single_run_limit: CollectionLimit,
+    trigger_source: Option<String>,
+}
+
+#[derive(Default, Serialize, serde::Deserialize)]
+#[serde(untagged)]
+enum CollectionLimit {
+    Count(u32),
+    Uncapped(()),
+    #[serde(skip)]
+    #[default]
+    Missing,
+}
+
+impl CollectionLimit {
+    fn is_missing(&self) -> bool {
+        matches!(self, Self::Missing)
+    }
+}
+
 #[derive(Default)]
 struct CandidateScan {
     hasher: Sha256,
     excluded: BTreeMap<String, usize>,
-    comments: Vec<(Uuid, model::Voice)>,
+    comments: Vec<(Uuid, model::Voice, Option<CollectionProtocol>)>,
+    comment_keys: BTreeSet<(Uuid, String)>,
     works: BTreeMap<Uuid, Uuid>,
     comment_count: usize,
 }
@@ -257,9 +298,20 @@ impl CandidateScan {
         };
         match kind {
             PageKind::Comments => {
-                hash_item(&mut self.hasher, &voice)?;
+                if !self
+                    .comment_keys
+                    .insert((content_ref, voice.comment_ref.comment_external_id.clone()))
+                {
+                    return Ok(());
+                }
+                let protocol = row
+                    .try_get::<Option<serde_json::Value>, _>("collection_protocol")?
+                    .filter(|value| !value.is_null())
+                    .map(serde_json::from_value::<CollectionProtocol>)
+                    .transpose()?;
+                hash_item(&mut self.hasher, &(&voice, &protocol))?;
                 if (start..end).contains(&self.comment_count) {
-                    self.comments.push((source_ref, voice));
+                    self.comments.push((source_ref, voice, protocol));
                 }
                 self.comment_count = self
                     .comment_count
@@ -327,11 +379,12 @@ pub(super) async fn select_page(
         comments,
         works,
         comment_count,
+        ..
     } = scan;
     let mut items = Vec::new();
     let total = match kind {
         PageKind::Comments => {
-            for (source_ref, voice) in comments {
+            for (source_ref, voice, protocol) in comments {
                 let source = selected_source_in(
                     tx,
                     scope.domain,
@@ -345,7 +398,9 @@ pub(super) async fn select_page(
                 if voice.text.as_deref() != Some(source.raw_text.as_str()) {
                     return Err(SourcePageError::SourceSelectionChanged);
                 }
-                items.push(serde_json::to_value(voice)?);
+                let mut item = serde_json::to_value(voice)?;
+                item["collectionProtocol"] = serde_json::to_value(protocol)?;
+                items.push(item);
             }
             comment_count
         }

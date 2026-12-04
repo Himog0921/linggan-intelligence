@@ -79,6 +79,8 @@ pub struct OpportunityListQuery {
     pub limit: Option<i64>,
     #[serde(default)]
     pub include_weekly_comparison: bool,
+    #[serde(default)]
+    pub summary: bool,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -87,6 +89,7 @@ pub enum EvidenceKind {
     Comments,
     Works,
     Creators,
+    CreatorMentions,
 }
 
 #[derive(Debug, Deserialize)]
@@ -372,6 +375,10 @@ async fn load_card(
 ) -> Result<StoredCard, OpportunityReadError> {
     let row = sqlx::query("SELECT p.domain_ref,c.payload,c.input_fingerprint,c.taxonomy_version,c.metric_def_version, \
         EXISTS(SELECT 1 FROM linggan_comment_problem_withdrawn_source x WHERE x.problem_ref=p.source_ref) AS withdrawn_definition, \
+        EXISTS(SELECT 1 FROM linggan_material_comment_restriction restriction \
+          JOIN jsonb_array_elements(c.payload#>'{evidenceSummary,sourceRefs}') source \
+            ON restriction.content_public_ref=(source->>0)::uuid AND restriction.comment_external_id=source->>1 \
+        ) AS summary_has_withdrawn_source, \
         to_char(c.as_of AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS as_of \
         FROM linggan_opportunity_opportunity_card c JOIN linggan_opportunity_problem p USING(problem_ref) WHERE c.problem_ref=$1")
         .bind(problem).fetch_optional(&mut **tx).await?.ok_or(OpportunityReadError::NotFound)?;
@@ -410,8 +417,26 @@ async fn load_card(
     if restricted {
         return Err(OpportunityReadError::SourceUnavailable);
     }
-    if row.try_get::<bool, _>("withdrawn_definition")? {
+    let withdrawn_definition: bool = row.try_get("withdrawn_definition")?;
+    if withdrawn_definition {
         card.problem.statement = "需求来源已撤回".into();
+    }
+    if card.evidence_summary.is_some()
+        && (withdrawn_definition || row.try_get::<bool, _>("summary_has_withdrawn_source")?)
+    {
+        // A restriction on any counted mention invalidates the aggregate until the next build.
+        card.evidence_summary = None;
+        card.demand.mentioners_total = None;
+        if !card
+            .flags
+            .iter()
+            .any(|flag| matches!(flag, read_model::QualityFlag::StaleReadModel))
+        {
+            card.flags.push(read_model::QualityFlag::StaleReadModel);
+        }
+    }
+    if let Some(summary) = &mut card.evidence_summary {
+        summary.source_refs.clear();
     }
     Ok(StoredCard {
         domain: row.try_get("domain_ref")?,
@@ -425,7 +450,7 @@ pub async fn read_card(
     database: &Database,
     requested: Uuid,
 ) -> Result<Value, OpportunityReadError> {
-    read_card_scoped(database, requested, None).await
+    read_card_scoped(database, requested, None, false).await
 }
 
 /// Read a card only when its current problem belongs to the requested domain.
@@ -434,13 +459,23 @@ pub async fn read_card_in_domain(
     domain: Uuid,
     requested: Uuid,
 ) -> Result<Value, OpportunityReadError> {
-    read_card_scoped(database, requested, Some(domain)).await
+    read_card_scoped(database, requested, Some(domain), false).await
+}
+
+/// Read the opportunity detail consumed by the simplified workspace.
+pub async fn read_card_summary_in_domain(
+    database: &Database,
+    domain: Uuid,
+    requested: Uuid,
+) -> Result<Value, OpportunityReadError> {
+    read_card_scoped(database, requested, Some(domain), true).await
 }
 
 async fn read_card_scoped(
     database: &Database,
     requested: Uuid,
     domain: Option<Uuid>,
+    summary: bool,
 ) -> Result<Value, OpportunityReadError> {
     let (mut tx, _) = begin_read_snapshot(database, CARD_READ_TABLES).await?;
     snapshot::require_visible_restrictions(&mut tx).await?;
@@ -453,6 +488,24 @@ async fn read_card_scoped(
     mark_stale_cards(&mut tx, std::slice::from_mut(&mut stored.card)).await?;
     snapshot::verify_for(&mut tx, CARD_READ_TABLES).await?;
     tx.commit().await?;
+    if summary {
+        let card = stored.card;
+        return Ok(json!({
+            "problem":card.problem,
+            "asOf":card.as_of,
+            "versions":card.versions,
+            "demand":{
+                "mentionersTotal":card.demand.mentioners_total,
+                "sampleVoices":card.demand.sample_voices,
+                "userMethods":card.demand.user_methods,
+                "importance":card.demand.importance
+            },
+            "evidenceSummary":card.evidence_summary,
+            "supply":{"state":card.supply.state,"judgmentStatus":card.supply.judgment_status},
+            "flags":card.flags,
+            "exclusions":card.exclusions
+        }));
+    }
     serde_json::to_value(stored.card).map_err(|_| OpportunityReadError::InvalidModel)
 }
 
@@ -606,12 +659,8 @@ fn compare_weekly_group(
     } else if previous_rate.is_none() {
         Some("previous_unavailable")
     } else {
-        None
-    };
-    let status = match (reason, current_rate, previous_rate) {
-        (None, Some(now), Some(before)) if now > before => "rising",
-        (None, Some(_), Some(_)) => "not_rising",
-        _ => "incomparable",
+        // A package version does not establish equal sampling coverage across weeks.
+        Some("sample_comparability_unverified")
     };
     WeeklyGroupComparison {
         protocol_version: group.protocol_version,
@@ -619,7 +668,7 @@ fn compare_weekly_group(
         previous_period_start: previous.to_owned(),
         current_rate_per_1k: current_rate,
         previous_rate_per_1k: previous_rate,
-        status,
+        status: "incomparable",
         reason,
     }
 }
@@ -709,6 +758,9 @@ pub async fn read_opportunities(
     if query.include_weekly_comparison {
         scope_value["includeWeeklyComparison"] = json!(true);
     }
+    if query.summary {
+        scope_value["summary"] = json!(true);
+    }
     let scope = scope(scope_value)?;
     let prior = previous("opportunity-list", query.cursor.as_deref(), &scope)?;
     let mut tables = LIST_READ_TABLES.to_vec();
@@ -788,6 +840,30 @@ pub async fn read_opportunities(
     };
     snapshot::verify_for(&mut tx, &tables).await?;
     tx.commit().await?;
+    let items = if query.summary {
+        Value::Array(
+            items
+                .iter()
+                .map(|card| {
+                    let evidence = card.evidence_summary.as_ref().map(|summary| {
+                        json!({
+                            "problemStatus":summary.problem_status,
+                            "works":summary.works,
+                            "authors":summary.authors.iter().take(2).collect::<Vec<_>>(),
+                        })
+                    });
+                    json!({
+                        "problem":{"id":card.problem.id,"statement":card.problem.statement},
+                        "mentionersTotal":card.demand.mentioners_total,
+                        "evidenceSummary":evidence,
+                        "flags":card.flags
+                    })
+                })
+                .collect(),
+        )
+    } else {
+        serde_json::to_value(items).map_err(|_| OpportunityReadError::InvalidModel)?
+    };
     let mut result = json!({"domainRef":domain,"items":items,"page":{"limit":limit,"hasMore":next.is_some(),"nextCursor":next,"asOf":as_of}});
     if query.period.is_some() {
         result["periodMatches"] = json!(matches);
@@ -888,6 +964,28 @@ fn creator_evidence_page(
     ))
 }
 
+fn author_mentions_page(
+    stored: &StoredCard,
+    start: usize,
+    limit: usize,
+) -> Result<EvidencePage, OpportunityReadError> {
+    let authors = &stored
+        .card
+        .evidence_summary
+        .as_ref()
+        .ok_or(OpportunityReadError::SourceUnavailable)?
+        .authors;
+    let backing_data = serde_json::to_vec(&json!({"card":stored.fingerprint,"authors":authors}))
+        .map_err(|_| OpportunityReadError::InvalidModel)?;
+    let items = authors
+        .iter()
+        .skip(start)
+        .take(limit)
+        .map(|author| serde_json::to_value(author).map_err(|_| OpportunityReadError::InvalidModel))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok((items, json!({}), fingerprint(&backing_data), authors.len()))
+}
+
 /// Return qualified comment sources, their works, or protocol-separated creator evidence.
 pub async fn read_evidence(
     database: &Database,
@@ -927,7 +1025,10 @@ async fn read_evidence_scoped(
         .copied()
         .filter(|table| *table != CARD_CHANGE_TABLE)
         .collect();
-    let tables = if matches!(query.kind, EvidenceKind::Creators) {
+    let tables = if matches!(
+        query.kind,
+        EvidenceKind::Creators | EvidenceKind::CreatorMentions
+    ) {
         creator_tables.as_slice()
     } else {
         &evidence_tables
@@ -949,6 +1050,7 @@ async fn read_evidence_scoped(
                 .await?
         }
         EvidenceKind::Creators => creator_evidence_page(&stored, start, limit)?,
+        EvidenceKind::CreatorMentions => author_mentions_page(&stored, start, limit)?,
     };
     if prior
         .as_ref()
@@ -985,7 +1087,7 @@ mod tests {
     use super::{compare_weekly_group, read_model};
 
     #[test]
-    fn weekly_comparison_requires_same_known_protocol_and_current_week() {
+    fn weekly_comparison_with_matching_protocol_still_requires_sampling_proof() {
         let mut card: read_model::Card = serde_json::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/tests/opportunity_metrics_postgres/p1-card.snapshot.json"
@@ -995,12 +1097,13 @@ mod tests {
         group.protocol_version = Some(1);
         group.current.rate_per_1k = Some(12.0);
         let rising = compare_weekly_group(group, "2026-11-09", "2026-11-02");
-        assert_eq!(rising.status, "rising");
+        assert_eq!(rising.status, "incomparable");
+        assert_eq!(rising.reason, Some("sample_comparability_unverified"));
         assert_eq!(rising.previous_rate_per_1k, Some(10.0));
         group.current.rate_per_1k = Some(9.0);
         assert_eq!(
             compare_weekly_group(group, "2026-11-09", "2026-11-02").status,
-            "not_rising"
+            "incomparable"
         );
         group.protocol_version = None;
         assert_eq!(

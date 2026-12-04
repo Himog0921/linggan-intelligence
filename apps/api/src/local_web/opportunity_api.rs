@@ -10,7 +10,8 @@ use axum::{
 };
 use linggan_intelligence::opportunity::{
     CardError, EvidenceQuery, OpportunityListQuery, OpportunityReadError, read_card,
-    read_card_in_domain, read_evidence, read_evidence_in_domain, read_opportunities,
+    read_card_in_domain, read_card_summary_in_domain, read_evidence, read_evidence_in_domain,
+    read_opportunities,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -210,6 +211,8 @@ async fn list(
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct CardQuery {
     as_of: Option<String>,
+    #[serde(default)]
+    summary: bool,
 }
 
 async fn card(
@@ -271,10 +274,12 @@ async fn scoped_card(
     let Some(database) = state.database.database() else {
         return local_read_json_error(StatusCode::SERVICE_UNAVAILABLE, "read_model_not_connected");
     };
-    reply(
-        &access,
-        read_card_in_domain(database, domain, problem).await,
-    )
+    let result = if query.summary {
+        read_card_summary_in_domain(database, domain, problem).await
+    } else {
+        read_card_in_domain(database, domain, problem).await
+    };
+    reply(&access, result)
 }
 
 async fn scoped_evidence(
@@ -475,6 +480,10 @@ mod tests {
         let (status, card) = call(app.clone(), "GET", &path).await;
         assert_eq!(status, StatusCode::OK, "{card}");
         payload["problem"]["id"] = json!(first);
+        payload["evidenceSummary"]
+            .as_object_mut()
+            .unwrap()
+            .remove("sourceRefs");
         assert_eq!(
             card, payload,
             "the HTTP card matches the approved P1 snapshot"
@@ -484,6 +493,16 @@ mod tests {
             call(app.clone(), "GET", &format!("{scoped}/card")).await.0,
             StatusCode::OK
         );
+        let (status, summary) =
+            call(app.clone(), "GET", &format!("{scoped}/card?summary=true")).await;
+        assert_eq!(status, StatusCode::OK, "{summary}");
+        assert_eq!(summary["evidenceSummary"], card["evidenceSummary"]);
+        assert_eq!(
+            summary["demand"]["mentionersTotal"],
+            card["demand"]["mentionersTotal"]
+        );
+        assert!(summary.get("channel").is_none());
+        assert!(summary["demand"].get("groups").is_none());
         let other_domain = "00000000-0000-4000-8000-000000000002";
         let other = format!("/api/local/opportunity/domains/{other_domain}/problems/{first}");
         assert_eq!(
