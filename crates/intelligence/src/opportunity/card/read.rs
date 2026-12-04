@@ -469,7 +469,8 @@ const LIST_SQL: &str = "SELECT p.problem_ref,c.input_fingerprint,(pending.proble
  AND NOT EXISTS(SELECT 1 FROM linggan_opportunity_problem_lineage l WHERE l.from_problem_ref=p.problem_ref AND l.relation IN ('merge','rename','split')) \
  AND ($4::text IS NULL OR c.payload#>>'{supply,state}'=$4) \
  AND ($2::text IS NOT NULL OR $3::text IS NULL OR EXISTS(SELECT 1 FROM jsonb_array_elements(c.payload#>'{demand,groups}') g WHERE g->>'evidenceTier'=$3)) \
- ORDER BY p.problem_ref";
+ ORDER BY (CASE WHEN jsonb_typeof(c.payload#>'{demand,mentionersTotal}')='number' \
+ THEN (c.payload#>>'{demand,mentionersTotal}')::numeric END) DESC NULLS LAST, p.problem_ref";
 
 fn validate_list_query(
     domain: Uuid,
@@ -741,9 +742,22 @@ pub async fn read_opportunities(
     {
         return Err(OpportunityReadError::PageChanged);
     }
-    let start = prior.as_ref().map_or(0, |prior| {
-        entries.partition_point(|(id, _)| *id <= prior.last.reference)
-    });
+    // D-068: the list is ordered by cross-protocol mentioners, so a cursor resumes at its offset.
+    // The fingerprint covers every card digest in order, so an unchanged fingerprint means the
+    // same ordering; the reference must still be the row just before the offset.
+    let start = match prior.as_ref() {
+        None => 0,
+        Some(prior) => {
+            let offset = usize::try_from(prior.last.offset)
+                .map_err(|_| OpportunityReadError::InvalidCursor)?;
+            if offset == 0
+                || entries.get(offset - 1).map(|(id, _)| *id) != Some(prior.last.reference)
+            {
+                return Err(OpportunityReadError::InvalidCursor);
+            }
+            offset
+        }
+    };
     let end = start.saturating_add(limit).min(entries.len());
     let mut items = Vec::with_capacity(end - start);
     let mut matches = Vec::new();
