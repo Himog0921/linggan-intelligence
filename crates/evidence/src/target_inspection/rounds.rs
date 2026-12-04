@@ -24,7 +24,9 @@ const ROUNDS_SQL: &str = concat!(
         'scrollRounds',task.task_spec->'scrollRounds','topByLikes',task.task_spec->'topByLikes', \
         'publishedWithinDays',task.task_spec->'publishedWithinDays', \
         'maximumQuota',task.task_spec->'maximumQuota','expectedCount',task.task_spec->'expectedCount', \
-        'ranking',revision.ranking_key) AS conditions, \
+        'stopReason',package.checkpoint #>> '{surfaceReceipt,stopReason}', \
+        'scrollActions',package.checkpoint #> '{surfaceReceipt,scrollActions}', \
+        'ranking',COALESCE(revision.ranking_key,task.task_spec->>'ranking')) AS conditions, \
       lease.capture_identity->>'accountRef' AS account_ref \
      FROM collection_work_order work_order \
      JOIN collection_work_order_lease lease USING(work_order_ref) \
