@@ -17,7 +17,8 @@ export interface CreatorGroup { protocolVersion: number | null; ranked: Creator[
 export interface Card {
   problem: { id: string; statement: string; level: number; parentId: string | null; redirectedFrom: string | null };
   asOf: string; versions: { taxonomy: number; metricDef: number; judgmentPrompt: string | null; model: string | null };
-  demand: { groups: DemandGroup[]; sampleVoices: Voice[]; userMethods: { status: string; reason: string | null; items: { label: string; mentioners: number }[] }; importance: { status: string } };
+  /** 跨采集协议去重的提及人数（D-068）；旧卡片尚未重建时为 null。 */
+  demand: { mentionersTotal: number | null; groups: DemandGroup[]; sampleVoices: Voice[]; userMethods: { status: string; reason: string | null; items: { label: string; mentioners: number }[] }; importance: { status: string } };
   supply: { state: string; judgmentStatus: string | null; coverage: Json | null; counts: Json | null; works: Json[] };
   channel: { windowDays: number; minN: number; groups: CreatorGroup[] };
   flags: string[]; exclusions: { reason: string; comments: number }[]; limitations: string[];
@@ -68,7 +69,7 @@ function card(root: Json): Card {
   return {
     problem: { id: str(problem, 'id'), statement: str(problem, 'statement'), level: num(problem, 'level'), parentId: nullableString(problem, 'parentId'), redirectedFrom: nullableString(problem, 'redirectedFrom') },
     asOf: str(root, 'asOf'), versions: { taxonomy: num(versions, 'taxonomy'), metricDef: num(versions, 'metricDef'), judgmentPrompt: nullableString(versions, 'judgmentPrompt'), model: nullableString(versions, 'model') },
-    demand: { groups: list(demand, 'groups', demandGroup), sampleVoices: list(demand, 'sampleVoices', voice),
+    demand: { mentionersTotal: optNum(demand, 'mentionersTotal'), groups: list(demand, 'groups', demandGroup), sampleVoices: list(demand, 'sampleVoices', voice),
       userMethods: { status: methodStatus, reason: methodStatus === 'unavailable' ? str(methods, 'reason') : null, items: methodStatus === 'available' ? list(methods, 'items', item => ({ label: str(item, 'label'), mentioners: num(item, 'mentioners') })) : [] },
       importance: { status: choice(importance, 'status', ['not_calibrated', 'calibrated']) } },
     supply: { state: choice(supply, 'state', ['not_evaluated', 'awaiting_understanding', 'insufficient_coverage', 'covered', 'suspected_gap']), judgmentStatus: nullableString(supply, 'judgmentStatus'), coverage: optObj(supply, 'coverage'), counts: optObj(supply, 'counts'), works: works as Json[] },
@@ -84,8 +85,9 @@ function page(row: Json): Page {
 function comparison(row: Json): Comparison {
   return { protocolVersion: nullableNumber(row, 'protocolVersion'), currentPeriodStart: str(row, 'currentPeriodStart'), previousPeriodStart: str(row, 'previousPeriodStart'), currentRatePer1k: nullableNumber(row, 'currentRatePer1k'), previousRatePer1k: nullableNumber(row, 'previousRatePer1k'), status: choice(row, 'status', ['rising', 'not_rising', 'incomparable']), reason: nullableString(row, 'reason') };
 }
+export const LIST_PAGE_SIZE = 48;
 export async function readCards(domain: string, cursor: string | null, signal: AbortSignal): Promise<CardList> {
-  const query = new URLSearchParams({ includeWeeklyComparison: 'true', limit: '50' });
+  const query = new URLSearchParams({ includeWeeklyComparison: 'true', limit: String(LIST_PAGE_SIZE) });
   if (cursor) query.set('cursor', cursor);
   const value = await requestJson(`/api/local/opportunity/domains/${encodeURIComponent(domain)}/opportunities?${query}`, { signal });
   return decode(value, root => {

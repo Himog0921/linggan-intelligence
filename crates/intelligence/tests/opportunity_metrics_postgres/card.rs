@@ -133,6 +133,60 @@ async fn pending_change_is_a_read_only_stale_flag_for_card_and_list() {
 
 #[tokio::test]
 #[ignore = "requires the disposable opportunity PostgreSQL proof"]
+async fn list_orders_by_cross_protocol_mentioners_and_pages_by_position() {
+    use linggan_intelligence::opportunity::{OpportunityListQuery, read_opportunities};
+    let (db, domain, digest) = prepare().await;
+    rebuild_opportunity_cards(&db, domain, &digest, CardRebuildMode::Full)
+        .await
+        .unwrap();
+    let whole = read_opportunities(&db, domain, &OpportunityListQuery::default())
+        .await
+        .unwrap();
+    let expected: Vec<(String, u64)> = whole["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| {
+            (
+                item["problem"]["id"].as_str().unwrap().to_owned(),
+                item["demand"]["mentionersTotal"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    assert!(
+        expected.len() >= 2,
+        "the fixture must have several problems"
+    );
+    assert!(
+        expected.windows(2).all(|pair| pair[0].1 >= pair[1].1),
+        "D-068: the list is ordered by cross-protocol mentioners, high to low: {expected:?}"
+    );
+    assert!(expected.windows(2).any(|pair| pair[0].1 > pair[1].1));
+    let mut query = OpportunityListQuery {
+        limit: Some(1),
+        ..Default::default()
+    };
+    let mut paged = Vec::new();
+    loop {
+        let page = read_opportunities(&db, domain, &query).await.unwrap();
+        let item = &page["items"][0];
+        paged.push((
+            item["problem"]["id"].as_str().unwrap().to_owned(),
+            item["demand"]["mentionersTotal"].as_u64().unwrap(),
+        ));
+        match page["page"]["nextCursor"].as_str() {
+            Some(next) => query.cursor = Some(next.to_owned()),
+            None => break,
+        }
+    }
+    assert_eq!(
+        paged, expected,
+        "one-row pages must walk the same order without gaps or repeats"
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires the disposable opportunity PostgreSQL proof"]
 async fn list_cursor_restarts_when_pending_card_state_changes() {
     use linggan_intelligence::opportunity::{
         OpportunityListQuery, OpportunityReadError, read_opportunities,
@@ -1424,6 +1478,34 @@ const MALFORMED_CARD_OBSERVATIONS: &str = r#"
         AND package.work_key='work-0' AND package.kind='comments';
     "#;
 
+/// Q-50: work-detail author names on works outside the domain, so attribution and metrics stay
+/// unchanged. C2 has no valid profile name; C1 has one, which must win.
+const DETAIL_NAME_FALLBACK: &str = r#"
+      INSERT INTO linggan_runtime_record_disposition(package_ref,record_ordinal,disposition,reason,created_at)
+      SELECT package_ref,ordinal,'accepted_for_library_content','synthetic name detail','2026-11-09T00:00:00Z'
+      FROM opportunity_seed_package CROSS JOIN (VALUES (3005),(3006),(3007),(3008),(3009)) ord(ordinal)
+      WHERE work_key='work-0' AND kind='comments';
+      INSERT INTO linggan_material_content(platform,content_external_id,public_ref,first_package_ref,created_at)
+      SELECT 'xhs','synthetic-name-'||ordinal,md5('synthetic-name-work:'||ordinal)::uuid,package_ref,'2026-11-09T00:00:00Z'
+      FROM opportunity_seed_package CROSS JOIN (VALUES (3005),(3006),(3007),(3008),(3009)) ord(ordinal)
+      WHERE work_key='work-0' AND kind='comments';
+      INSERT INTO linggan_material_content_detail(material_ref,content_public_ref,package_ref,record_ordinal,
+        observed_at,title,title_state,body_text,body_state,creator_display_name,creator_display_name_state,
+        published_at_source_text,published_at_source_text_state,searchable_text,author_external_id,created_at)
+      SELECT md5('synthetic-name-detail:'||detail.ordinal)::uuid,md5('synthetic-name-work:'||detail.ordinal)::uuid,
+        package.package_ref,detail.ordinal,detail.observed,NULL,'UNKNOWN',NULL,'UNKNOWN',detail.name,
+        CASE WHEN detail.name IS NULL THEN 'UNKNOWN' ELSE 'KNOWN' END,NULL,'UNKNOWN','seed',detail.creator,
+        detail.recorded::timestamptz
+      FROM opportunity_seed_package package CROSS JOIN (VALUES
+        (3005,'creator-C2','2026-11-06T00:00:00Z','SYNTHETIC detail name','2026-11-09T00:00:00Z'),
+        (3006,'creator-C2','2026-11-08T00:00:00Z',NULL,'2026-11-09T00:00:00Z'),
+        (3007,'creator-C2','not-a-time','SYNTHETIC unparseable detail name','2026-11-09T00:00:00Z'),
+        (3008,'creator-C2','2026-11-09T12:00:00Z','SYNTHETIC future detail name','2099-01-01T00:00:00Z'),
+        (3009,'creator-C1','2026-11-09T00:00:00Z','SYNTHETIC C1 detail name','2026-11-09T00:00:00Z')
+      ) detail(ordinal,creator,observed,name,recorded)
+      WHERE package.work_key='work-0' AND package.kind='comments';
+    "#;
+
 #[tokio::test]
 #[ignore = "requires the disposable opportunity PostgreSQL proof"]
 async fn malformed_observations_do_not_block_card_or_override_valid_sources() {
@@ -1437,6 +1519,10 @@ async fn malformed_observations_do_not_block_card_or_override_valid_sources() {
         .copied()
         .unwrap_or(0);
     sqlx::raw_sql(MALFORMED_CARD_OBSERVATIONS)
+        .execute(db.pool())
+        .await
+        .unwrap();
+    sqlx::raw_sql(DETAIL_NAME_FALLBACK)
         .execute(db.pool())
         .await
         .unwrap();
@@ -1494,13 +1580,19 @@ async fn malformed_observations_do_not_block_card_or_override_valid_sources() {
         .iter()
         .find(|creator| creator["creatorId"] == "creator-C1")
         .unwrap();
-    assert_eq!(c1["name"], "SYNTHETIC valid creator");
+    assert_eq!(
+        c1["name"], "SYNTHETIC valid creator",
+        "a known profile name wins over a work-detail name"
+    );
     assert_eq!(c1["followers"], 123);
     let c2 = creators
         .iter()
         .find(|creator| creator["creatorId"] == "creator-C2")
         .unwrap();
-    assert!(c2["name"].is_null() && c2["followers"].is_null());
+    // Q-50: the latest known work-detail name visible at as_of; a later unknown name, an
+    // unparseable observation time and a row recorded after as_of do not replace it.
+    assert_eq!(c2["name"], "SYNTHETIC detail name");
+    assert!(c2["followers"].is_null());
 }
 
 async fn payload_contains_comment(db: &linggan_storage_postgres::Database, content: Uuid) -> bool {

@@ -38,6 +38,8 @@ pub(super) struct Versions {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Demand {
+    /// Distinct people across all protocol groups (D-068); groups stay separate for rates.
+    pub mentioners_total: u64,
     pub groups: Vec<DemandGroup>,
     pub sample_voices: Vec<Voice>,
     pub user_methods: UnavailableMethods,

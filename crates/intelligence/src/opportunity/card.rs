@@ -338,8 +338,12 @@ async fn build_pending_cards(
     )
     .await?;
     let metric_exclusions = metrics.exclusions().to_vec();
+    let mut mentioners = metrics
+        .problem_mentioners(version, pending)
+        .ok_or(CardError::MissingMetrics)?;
     // Write phase.
     metrics.write(tx).await?;
+    let detail_names = groups::detail_names(tx, pending, taxonomy, version, as_of).await?;
     let inputs = CardInputs {
         domain,
         taxonomy,
@@ -349,10 +353,14 @@ async fn build_pending_cards(
         params,
         metric_exclusions: &metric_exclusions,
         context: &domain_context,
+        detail_names: &detail_names,
     };
     for &problem in pending {
         let selected = voices.remove(&problem).unwrap_or_default();
-        store_pending_card(tx, problem, &inputs, selected, report).await?;
+        let total = mentioners
+            .remove(&problem)
+            .ok_or(CardError::MissingMetrics)?;
+        store_pending_card(tx, problem, &inputs, selected, total, report).await?;
     }
     check_invariant_ids(tx, batch, super::invariants::AFTER_CARD_WRITES).await
 }
@@ -362,6 +370,7 @@ async fn store_pending_card(
     problem: Uuid,
     inputs: &CardInputs<'_>,
     selected: voices::SelectedVoices,
+    mentioners_total: u64,
     report: &mut CardRebuildReport,
 ) -> Result<(), CardError> {
     let current_revision: i64 = sqlx::query_scalar(
@@ -370,7 +379,7 @@ async fn store_pending_card(
     .bind(problem)
     .fetch_one(&mut **tx)
     .await?;
-    let (card, excluded) = assemble_card(tx, problem, inputs, selected).await?;
+    let (card, excluded) = assemble_card(tx, problem, inputs, selected, mentioners_total).await?;
     let flags: std::collections::BTreeSet<&str> = card
         .flags
         .iter()
@@ -634,6 +643,8 @@ struct CardInputs<'a> {
     params: &'a OpportunityMetricParams,
     metric_exclusions: &'a [MetricExclusion],
     context: &'a context::DomainContext,
+    /// Q-50: work-detail author names, used only when the profile has no known name.
+    detail_names: &'a BTreeMap<String, String>,
 }
 
 async fn assemble_card(
@@ -641,6 +652,7 @@ async fn assemble_card(
     problem: Uuid,
     inputs: &CardInputs<'_>,
     selected: voices::SelectedVoices,
+    mentioners_total: u64,
 ) -> Result<(model::Card, BTreeMap<String, usize>), CardError> {
     let CardInputs {
         taxonomy,
@@ -684,6 +696,7 @@ async fn assemble_card(
             model: None,
         },
         demand: model::Demand {
+            mentioners_total,
             groups: demand_groups,
             sample_voices,
             user_methods: model::UnavailableMethods {

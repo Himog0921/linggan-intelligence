@@ -121,6 +121,56 @@ pub(super) async fn demand(
     Ok(result)
 }
 
+/// Q-50 fallback: the author name a work's own detail page shows, for creators of these Problems.
+/// Profiles stay authoritative; this fills only creators whose latest profile has no known name.
+/// Uses the latest known name per author among detail observations visible at `as_of` (accepted
+/// package, recorded row and parseable observation time), one scan per batch. The observation
+/// time parser runs only on this batch's creators' rows: the candidate set is materialized first.
+pub(super) async fn detail_names(
+    tx: &mut Transaction<'_, Postgres>,
+    problems: &[Uuid],
+    taxonomy: i64,
+    version: i32,
+    as_of: &str,
+) -> Result<BTreeMap<String, String>, CardError> {
+    let rows = sqlx::query(
+        "WITH creators AS MATERIALIZED ( \
+           SELECT DISTINCT creator_id FROM linggan_opportunity_creator_problem_density \
+           WHERE problem_ref=ANY($1) AND taxonomy_version=$2 AND metric_def_version=$3 \
+             AND computed_as_of=$4::timestamptz), \
+         candidates AS MATERIALIZED ( \
+           SELECT detail.author_external_id,detail.creator_display_name,detail.observed_at, \
+             detail.created_at,detail.material_ref \
+           FROM linggan_material_content_detail detail \
+           JOIN creators ON creators.creator_id=detail.author_external_id \
+           JOIN linggan_material_content content ON content.public_ref=detail.content_public_ref AND content.platform='xhs' \
+           JOIN linggan_runtime_capture_package package ON package.package_ref=detail.package_ref \
+           WHERE detail.creator_display_name_state='KNOWN' AND NULLIF(btrim(detail.creator_display_name),'') IS NOT NULL \
+             AND detail.created_at<=$4::timestamptz AND package.accepted_at<=$4::timestamptz), \
+         timed AS (SELECT candidates.*,linggan_opportunity_observed_at(candidates.observed_at) AS observed \
+           FROM candidates) \
+         SELECT DISTINCT ON (author_external_id) author_external_id,creator_display_name \
+         FROM timed WHERE observed IS NOT NULL \
+         ORDER BY author_external_id,observed DESC,created_at DESC,material_ref DESC",
+    )
+    .bind(problems)
+    .bind(taxonomy)
+    .bind(version)
+    .bind(as_of)
+    .fetch_all(&mut **tx)
+    .await?;
+    rows.into_iter()
+        .map(|row| {
+            Ok((
+                row.try_get("author_external_id")?,
+                row.try_get::<String, _>("creator_display_name")?
+                    .trim()
+                    .to_owned(),
+            ))
+        })
+        .collect()
+}
+
 pub(super) async fn creators(
     tx: &mut Transaction<'_, Postgres>,
     problem: Uuid,
@@ -172,6 +222,7 @@ fn organize_creators(
         taxonomy,
         version,
         params,
+        detail_names,
         ..
     } = *inputs;
     let mut grouped: BTreeMap<Option<i32>, CreatorDensityGroup> = BTreeMap::new();
@@ -186,7 +237,9 @@ fn organize_creators(
         let sufficient: bool = row.try_get("sufficient")?;
         let creator = model::Creator {
             creator_id: creator_id.clone(),
-            name: row.try_get("display_name")?,
+            name: row
+                .try_get::<Option<String>, _>("display_name")?
+                .or_else(|| detail_names.get(&creator_id).cloned()),
             followers: row.try_get("follower_count")?,
             k,
             n,
@@ -327,8 +380,20 @@ mod tests {
             params: &definition.params,
             metric_exclusions: &[],
             context: &super::super::context::DomainContext::unused(),
+            detail_names: &std::collections::BTreeMap::from([(
+                "hidden".to_owned(),
+                "详情页作者名".to_owned(),
+            )]),
         };
         let groups = creators(&mut tx, problem, &inputs).await.unwrap();
+        let names = groups
+            .iter()
+            .flat_map(|group| group.ranked.iter().chain(&group.insufficient))
+            .map(|creator| (creator.creator_id.as_str(), creator.name.as_deref()))
+            .collect::<std::collections::BTreeMap<_, _>>();
+        // Q-50: without a known profile name the work-detail name fills in; otherwise unknown.
+        assert_eq!(names.get("hidden"), Some(&Some("详情页作者名")));
+        assert_eq!(names.get("visible"), Some(&None));
         let states = groups
             .iter()
             .flat_map(|group| group.ranked.iter().chain(&group.insufficient))

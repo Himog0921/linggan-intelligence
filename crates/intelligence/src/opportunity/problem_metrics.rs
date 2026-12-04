@@ -445,6 +445,29 @@ pub(super) async fn prepare_problem_metrics(
 }
 
 impl MetricPlan {
+    /// Cross-protocol distinct mentioners of the given Problems under one definition (D-068).
+    pub(super) fn problem_mentioners(
+        &self,
+        version: i32,
+        problems: &[Uuid],
+    ) -> Option<std::collections::BTreeMap<Uuid, u64>> {
+        let plan = self
+            .definitions
+            .iter()
+            .find(|plan| plan.definition.version == version)?;
+        Some(
+            problems
+                .iter()
+                .map(|&problem| {
+                    (
+                        problem,
+                        calculate::problem_mentioners(problem, &plan.inputs),
+                    )
+                })
+                .collect(),
+        )
+    }
+
     /// Domain exclusions of every prepared definition, available before any write.
     pub(super) fn exclusions(&self) -> &[MetricExclusion] {
         &self.report.exclusions
