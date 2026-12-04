@@ -267,6 +267,16 @@ async fn home_card_and_author_evidence_use_the_same_positive_mentions() {
         voices.len()
     );
     assert!(summary.get("sourceRefs").is_none());
+    assert_summary_withdrawn_with_off_preview_source(&db, id, &card, voices).await;
+}
+
+async fn assert_summary_withdrawn_with_off_preview_source(
+    db: &linggan_storage_postgres::Database,
+    id: Uuid,
+    card: &Value,
+    voices: &[Value],
+) {
+    use linggan_intelligence::opportunity::read_card;
     let displayed = card["demand"]["sampleVoices"].as_array().unwrap();
     let hidden = voices
         .iter()
@@ -280,7 +290,7 @@ async fn home_card_and_author_evidence_use_the_same_positive_mentions() {
         .bind(Uuid::parse_str(hidden["commentRef"]["contentRef"].as_str().unwrap()).unwrap())
         .bind(hidden["commentRef"]["commentExternalId"].as_str().unwrap())
         .execute(db.pool()).await.unwrap();
-    let hidden_card = read_card(&db, id).await.unwrap();
+    let hidden_card = read_card(db, id).await.unwrap();
     assert!(hidden_card.get("evidenceSummary").is_none());
     assert!(hidden_card["demand"].get("mentionersTotal").is_none());
     assert!(
@@ -1145,8 +1155,14 @@ async fn read_endpoints_share_card_sources_and_fail_closed_after_change() {
         Err(OpportunityReadError::PageChanged)
     ));
 
+    assert_legacy_linked_evidence(&db, problem).await;
+    assert_list_lineage_and_withdrawal(&db, domain, problem, &card).await;
+}
+
+async fn assert_legacy_linked_evidence(db: &linggan_storage_postgres::Database, problem: Uuid) {
+    use linggan_intelligence::opportunity::{EvidenceKind, EvidenceQuery, read_evidence};
     let works = read_evidence(
-        &db,
+        db,
         problem,
         &EvidenceQuery {
             kind: EvidenceKind::Works,
@@ -1165,7 +1181,7 @@ async fn read_endpoints_share_card_sources_and_fail_closed_after_change() {
             .all(|work| work["basis"] == "comment_mention")
     );
     let creators = read_evidence(
-        &db,
+        db,
         problem,
         &EvidenceQuery {
             kind: EvidenceKind::Creators,
@@ -1183,8 +1199,6 @@ async fn read_endpoints_share_card_sources_and_fail_closed_after_change() {
             .iter()
             .all(|creator| creator.get("protocolVersion").is_some())
     );
-
-    assert_list_lineage_and_withdrawal(&db, domain, problem, &card).await;
 }
 
 async fn assert_list_lineage_and_withdrawal(

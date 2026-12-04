@@ -326,15 +326,13 @@ impl CandidateScan {
     }
 }
 
-/// Preserve the shared qualification and complete-result fingerprint while limiting source
-/// context reads to the page. The ordered candidate scan is streamed in bounded batches.
-pub(super) async fn select_page(
+async fn scan_page_candidates(
     tx: &mut Transaction<'_, Postgres>,
     scope: &SourceScope<'_>,
     start: usize,
     limit: usize,
     kind: PageKind,
-) -> Result<SourcePage, SourcePageError> {
+) -> Result<CandidateScan, SourcePageError> {
     // The fingerprint consumes the complete cursor, even though source context is paged.
     sqlx::query("SET LOCAL cursor_tuple_fraction = 1.0")
         .execute(&mut **tx)
@@ -373,6 +371,19 @@ pub(super) async fn select_page(
     sqlx::query("CLOSE opportunity_voice_page")
         .execute(&mut **tx)
         .await?;
+    Ok(scan)
+}
+
+/// Preserve the shared qualification and complete-result fingerprint while limiting source
+/// context reads to the page. The ordered candidate scan is streamed in bounded batches.
+pub(super) async fn select_page(
+    tx: &mut Transaction<'_, Postgres>,
+    scope: &SourceScope<'_>,
+    start: usize,
+    limit: usize,
+    kind: PageKind,
+) -> Result<SourcePage, SourcePageError> {
+    let scan = scan_page_candidates(tx, scope, start, limit, kind).await?;
     let CandidateScan {
         mut hasher,
         excluded,

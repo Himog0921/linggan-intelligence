@@ -458,6 +458,23 @@ mod tests {
         assert_eq!(evidence["kind"], "comments");
     }
 
+    async fn assert_compact_card_matches_full(app: &Router, scoped: &str, card: &Value) {
+        assert_eq!(
+            call(app.clone(), "GET", &format!("{scoped}/card")).await.0,
+            StatusCode::OK
+        );
+        let (status, summary) =
+            call(app.clone(), "GET", &format!("{scoped}/card?summary=true")).await;
+        assert_eq!(status, StatusCode::OK, "{summary}");
+        assert_eq!(summary["evidenceSummary"], card["evidenceSummary"]);
+        assert_eq!(
+            summary["demand"]["mentionersTotal"],
+            card["demand"]["mentionersTotal"]
+        );
+        assert!(summary.get("channel").is_none());
+        assert!(summary["demand"].get("groups").is_none());
+    }
+
     #[tokio::test]
     #[ignore = "owned PostgreSQL proof; synthetic cards only"]
     async fn enabled_routes_return_cards_and_guard_changed_pages() {
@@ -489,20 +506,7 @@ mod tests {
             "the HTTP card matches the approved P1 snapshot"
         );
         let scoped = format!("/api/local/opportunity/domains/{domain}/problems/{first}");
-        assert_eq!(
-            call(app.clone(), "GET", &format!("{scoped}/card")).await.0,
-            StatusCode::OK
-        );
-        let (status, summary) =
-            call(app.clone(), "GET", &format!("{scoped}/card?summary=true")).await;
-        assert_eq!(status, StatusCode::OK, "{summary}");
-        assert_eq!(summary["evidenceSummary"], card["evidenceSummary"]);
-        assert_eq!(
-            summary["demand"]["mentionersTotal"],
-            card["demand"]["mentionersTotal"]
-        );
-        assert!(summary.get("channel").is_none());
-        assert!(summary["demand"].get("groups").is_none());
+        assert_compact_card_matches_full(&app, &scoped, &card).await;
         let other_domain = "00000000-0000-4000-8000-000000000002";
         let other = format!("/api/local/opportunity/domains/{other_domain}/problems/{first}");
         assert_eq!(

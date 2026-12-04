@@ -292,6 +292,30 @@ async fn check_invariant_ids(
     .into())
 }
 
+async fn load_problem_statuses(
+    tx: &mut Transaction<'_, Postgres>,
+    pending: &[Uuid],
+) -> Result<BTreeMap<Uuid, read_model::ProblemStatus>, CardError> {
+    sqlx::query_as::<_, (Uuid, String)>(
+        "SELECT p.problem_ref,source.state FROM linggan_opportunity_problem p
+         JOIN linggan_comment_problem_current source ON source.problem_ref=p.source_ref
+         WHERE p.problem_ref=ANY($1)",
+    )
+    .bind(pending)
+    .fetch_all(&mut **tx)
+    .await?
+    .into_iter()
+    .map(|(problem, state)| {
+        let status = match state.as_str() {
+            "candidate" => read_model::ProblemStatus::Candidate,
+            "formal" => read_model::ProblemStatus::Formal,
+            _ => return Err(CardError::InvalidMetrics),
+        };
+        Ok((problem, status))
+    })
+    .collect()
+}
+
 /// Read phase first: every domain-wide read happens before the first write. Readers sign the
 /// card, change-queue, mention and metric tables with NOWAIT, so the row-exclusive locks this
 /// batch takes are held only for the short write phase at the end.
@@ -348,24 +372,7 @@ async fn build_pending_cards(
         .collect::<std::collections::BTreeSet<_>>()
         .into_iter()
         .collect();
-    let problem_statuses = sqlx::query_as::<_, (Uuid, String)>(
-        "SELECT p.problem_ref,source.state FROM linggan_opportunity_problem p
-         JOIN linggan_comment_problem_current source ON source.problem_ref=p.source_ref
-         WHERE p.problem_ref=ANY($1)",
-    )
-    .bind(pending)
-    .fetch_all(&mut **tx)
-    .await?
-    .into_iter()
-    .map(|(problem, state)| {
-        let status = match state.as_str() {
-            "candidate" => read_model::ProblemStatus::Candidate,
-            "formal" => read_model::ProblemStatus::Formal,
-            _ => return Err(CardError::InvalidMetrics),
-        };
-        Ok((problem, status))
-    })
-    .collect::<Result<BTreeMap<_, _>, _>>()?;
+    let problem_statuses = load_problem_statuses(tx, pending).await?;
     // Write phase.
     metrics.write(tx).await?;
     let detail_names =

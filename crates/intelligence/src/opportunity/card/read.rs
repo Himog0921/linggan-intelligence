@@ -746,6 +746,22 @@ fn list_entries(
     Ok((entries, fingerprint(&key_data)))
 }
 
+fn home_card_json(card: &read_model::Card) -> Value {
+    let evidence = card.evidence_summary.as_ref().map(|summary| {
+        json!({
+            "problemStatus":summary.problem_status,
+            "works":summary.works,
+            "authors":summary.authors.iter().take(2).collect::<Vec<_>>(),
+        })
+    });
+    json!({
+        "problem":{"id":card.problem.id,"statement":card.problem.statement},
+        "mentionersTotal":card.demand.mentioners_total,
+        "evidenceSummary":evidence,
+        "flags":card.flags
+    })
+}
+
 /// List current cards using a stable, query-bound cursor.
 pub async fn read_opportunities(
     database: &Database,
@@ -841,26 +857,7 @@ pub async fn read_opportunities(
     snapshot::verify_for(&mut tx, &tables).await?;
     tx.commit().await?;
     let items = if query.summary {
-        Value::Array(
-            items
-                .iter()
-                .map(|card| {
-                    let evidence = card.evidence_summary.as_ref().map(|summary| {
-                        json!({
-                            "problemStatus":summary.problem_status,
-                            "works":summary.works,
-                            "authors":summary.authors.iter().take(2).collect::<Vec<_>>(),
-                        })
-                    });
-                    json!({
-                        "problem":{"id":card.problem.id,"statement":card.problem.statement},
-                        "mentionersTotal":card.demand.mentioners_total,
-                        "evidenceSummary":evidence,
-                        "flags":card.flags
-                    })
-                })
-                .collect(),
-        )
+        Value::Array(items.iter().map(home_card_json).collect())
     } else {
         serde_json::to_value(items).map_err(|_| OpportunityReadError::InvalidModel)?
     };
