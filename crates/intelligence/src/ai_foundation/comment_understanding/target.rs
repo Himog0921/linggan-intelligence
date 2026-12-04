@@ -220,6 +220,14 @@ pub async fn current_source_in(
     })
 }
 
+/// A reader that only gates a saved signal does not need the work's display title.
+pub(crate) async fn qualify_saved_source_in(
+    tx: &mut Transaction<'_, Postgres>,
+    request: Uuid,
+) -> Result<(), FoundationError> {
+    current_source_target_in(tx, request).await.map(|_| ())
+}
+
 pub(in crate::ai_foundation) async fn current_source_target_in(
     tx: &mut Transaction<'_, Postgres>,
     request: Uuid,

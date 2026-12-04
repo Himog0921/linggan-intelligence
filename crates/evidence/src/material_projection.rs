@@ -575,21 +575,23 @@ async fn enrich_media_batch(
     if items.is_empty() {
         return Ok(());
     }
-    enrich_media_batch_for_read(tx, items, as_of, false).await
+    enrich_media_batch_for_read(tx, items, as_of, None).await
 }
 
 async fn enrich_media_batch_for_read(
     tx: &mut Transaction<'_, Postgres>,
     items: &mut [MaterialLibraryItem],
     as_of: &str,
-    overview: bool,
+    overview_dossiers: Option<
+        &std::collections::BTreeMap<Uuid, crate::research_dossier::ResearchDossier>,
+    >,
 ) -> Result<(), sqlx::Error> {
     if items.is_empty() {
         return Ok(());
     }
     let refs: Vec<Uuid> = items.iter().map(|item| item.identity.public_ref).collect();
-    let mut media = if overview {
-        material_media_read::read_overview_batch(tx, &refs, as_of).await?
+    let mut media = if let Some(dossiers) = overview_dossiers {
+        material_media_read::read_overview_batch(tx, &refs, as_of, dossiers).await?
     } else {
         material_media_read::read_batch(tx, &refs, as_of).await?
     };
@@ -1178,7 +1180,7 @@ async fn enrich_current_batch(
         .collect();
     enrich_discovery_batch(tx, &mut items, as_of, &sources).await?;
     material_social_read::enrich_batch(tx, &mut items, text, as_of).await?;
-    enrich_media_batch_for_read(tx, &mut items, as_of, false).await?;
+    enrich_media_batch_for_read(tx, &mut items, as_of, None).await?;
     Ok(items)
 }
 
@@ -1217,6 +1219,6 @@ pub(crate) async fn read_work_overviews_in(
         .map(|row| material_item(row, None))
         .collect();
     crate::material_evidence_fragment::apply_dossiers(&mut items, None, &dossiers);
-    enrich_media_batch_for_read(tx, &mut items, as_of, true).await?;
+    enrich_media_batch_for_read(tx, &mut items, as_of, Some(&dossiers)).await?;
     Ok(crate::work_resource_read::WorkOverviewPage { items, dossiers })
 }

@@ -591,19 +591,32 @@ pub(crate) async fn core_cards_in(
     work: Uuid,
     cutoff: &str,
 ) -> Result<Vec<Value>, FoundationError> {
-    let rows = sqlx::query("SELECT core.result->'card' AS card,core.material_snapshot_identity,request.input_manifest FROM linggan_content_understanding_saved_core core JOIN linggan_content_understanding_request request USING(request_ref) WHERE core.work_ref=$1 AND core.method_version=$2 AND core.result IS NOT NULL AND core.created_at<=$3::timestamptz ORDER BY core.created_at DESC,core.request_ref DESC")
-        .bind(work).bind(METHOD).bind(cutoff).fetch_all(&mut **tx).await?;
+    Ok(core_cards_for_works_in(tx, domain, &[work], cutoff)
+        .await?
+        .remove(&work)
+        .unwrap_or_default())
+}
+
+pub(crate) async fn core_cards_for_works_in(
+    tx: &mut Transaction<'_, Postgres>,
+    domain: Uuid,
+    works: &[Uuid],
+    cutoff: &str,
+) -> Result<std::collections::BTreeMap<Uuid, Vec<Value>>, FoundationError> {
+    let rows = sqlx::query("SELECT core.work_ref,core.result->'card' AS card,core.material_snapshot_identity,request.input_manifest FROM linggan_content_understanding_saved_core core JOIN linggan_content_understanding_request request USING(request_ref) WHERE core.work_ref=ANY($1) AND core.method_version=$2 AND core.result IS NOT NULL AND core.created_at<=$3::timestamptz ORDER BY core.work_ref,core.created_at DESC,core.request_ref DESC")
+        .bind(works).bind(METHOD).bind(cutoff).fetch_all(&mut **tx).await?;
+    let mut cards = std::collections::BTreeMap::<Uuid, Vec<Value>>::new();
     if rows.is_empty() {
-        return Ok(vec![]);
+        return Ok(cards);
     }
-    let packet = match source::load(tx, domain, work, cutoff).await {
-        Ok(packet) => packet,
-        Err(FoundationError::NotFound) => return Ok(vec![]),
-        Err(error) => return Err(error),
-    };
-    let ready = packet.coverage["materialReadiness"]["state"] == "ready";
-    let mut cards = Vec::new();
+    let with_saved_cards: Vec<Uuid> = rows.iter().map(|row| row.get("work_ref")).collect();
+    let packets = source::load_available(tx, domain, &with_saved_cards, cutoff).await?;
     for row in rows {
+        let work = row.get("work_ref");
+        let Some(packet) = packets.get(&work) else {
+            continue;
+        };
+        let ready = packet.coverage["materialReadiness"]["state"] == "ready";
         let same = coverage::qualified(
             &row.get::<String, _>("material_snapshot_identity"),
             &packet.snapshot.material_snapshot_identity,
@@ -614,13 +627,13 @@ pub(crate) async fn core_cards_in(
         } else {
             match serde_json::from_value::<source::Packet>(row.get("input_manifest")) {
                 Ok(saved) => {
-                    source::saved_result_available(tx, work, cutoff, &saved, &packet).await?
+                    source::saved_result_available(tx, work, cutoff, &saved, packet).await?
                 }
                 Err(_) => false,
             }
         };
         if usable {
-            cards.push(row.get("card"));
+            cards.entry(work).or_default().push(row.get("card"));
         }
     }
     Ok(cards)

@@ -42,6 +42,7 @@ pub use plan::{
 pub use read::{read_latest, read_problem, read_problems};
 pub use run::{Cancel, cancel, read_run, read_runs};
 pub use start::{MAX_SELECTIONS, Receipt, Selection, Start, preview, start};
+pub(crate) use target::qualify_saved_source_in;
 pub use target::{
     CurrentSource, ParentContext, Target, current_source_in, read_in as read_target_in,
 };

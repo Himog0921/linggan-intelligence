@@ -1,4 +1,4 @@
-use super::*;
+use super::{page_snapshot::PageSnapshot, *};
 use crate::ai_foundation::content_understanding::{count_coverage, coverage_from_dossiers};
 use linggan_storage_postgres::Database;
 use serde_json::json;
@@ -137,39 +137,53 @@ pub(super) async fn qualify_in(
     let mut core_states = BTreeMap::new();
     let mut material_states = HashMap::new();
     let mut seen = HashSet::new();
-    // A second read connection may accelerate material pages, but it must see
-    // the very same PostgreSQL snapshot as the definitions, research and signature.
-    let imported_snapshot = if let Some(db) = page_database
-        && domain_batches.values().any(|rows| rows.len() > 500)
-    {
-        let snapshot: String = sqlx::query_scalar("SELECT quote_literal(pg_export_snapshot())")
-            .fetch_one(&mut **tx)
-            .await?;
-        Some((db, format!("SET TRANSACTION SNAPSHOT {snapshot}")))
-    } else {
-        None
+    // Concurrent reads see the same committed sources and restrictions as the main transaction.
+    let page_snapshot = match page_database {
+        Some(db) => {
+            // Preserve the planner settings that the inline material reader applies.
+            sqlx::query("SET LOCAL jit=off").execute(&mut **tx).await?;
+            sqlx::query("SET LOCAL plan_cache_mode=force_custom_plan")
+                .execute(&mut **tx)
+                .await?;
+            Some(PageSnapshot::export(tx, db).await?)
+        }
+        None => None,
     };
-    for (domain_ref, references) in domain_batches {
-        let page_size = if imported_snapshot.is_some() {
-            1000
+    const MATERIAL_BATCH_SIZE: usize = 500;
+    // Bound completed rich work resources as well as in-flight queries.
+    let mut material_groups = Vec::new();
+    for (domain, refs) in domain_batches {
+        for batch in refs.chunks(MATERIAL_BATCH_SIZE * PageSnapshot::MAX_READERS) {
+            material_groups.push((domain, batch.to_vec()));
+        }
+    }
+    for (domain_ref, references) in material_groups {
+        let pages = if let Some(snapshot) = &page_snapshot
+            && references.len() > MATERIAL_BATCH_SIZE
+        {
+            snapshot
+                .read_ordered(
+                    references.chunks(MATERIAL_BATCH_SIZE).map(<[Uuid]>::to_vec),
+                    |snapshot, references| {
+                        let cutoff = as_of.clone();
+                        async move {
+                            let mut tx = snapshot.begin().await?;
+                            let page =
+                                overview_page(&mut tx, domain_ref, &references, &cutoff).await?;
+                            tx.commit().await?;
+                            Ok::<_, TopicMapError>(page)
+                        }
+                    },
+                )
+                .await?
         } else {
-            500
+            let mut pages = Vec::new();
+            for batch in references.chunks(MATERIAL_BATCH_SIZE) {
+                pages.push(overview_page(tx, domain_ref, batch, &as_of).await?);
+            }
+            pages
         };
-        for pair in references.chunks(page_size) {
-            let (first, second) = pair.split_at(pair.len().min(500));
-            let (resources, states) = if let Some((db, import_sql)) = &imported_snapshot
-                && !second.is_empty()
-            {
-                let (mut primary, secondary) = tokio::try_join!(
-                    overview_page(tx, domain_ref, first, &as_of),
-                    overview_page_on_snapshot(db, import_sql, domain_ref, second, &as_of),
-                )?;
-                primary.0.extend(secondary.0);
-                primary.1.extend(secondary.1);
-                primary
-            } else {
-                overview_page(tx, domain_ref, first, &as_of).await?
-            };
+        for (resources, states) in pages {
             for (work, state) in states {
                 core_states.entry(work).or_insert(state);
             }
@@ -315,7 +329,14 @@ pub(super) async fn qualify_in(
             }
         }
     }
-    let candidates = attach_research(tx, scope.domain_ref, &mut works, &mut topics).await?;
+    let candidates = attach_research(
+        tx,
+        scope.domain_ref,
+        &mut works,
+        &mut topics,
+        page_snapshot.as_ref(),
+    )
+    .await?;
     // Accepted, evidenced classifications extend membership without replacing a definition.
     for t in &mut topics {
         for w in &works {
@@ -676,6 +697,7 @@ async fn attach_research(
     domain: Option<Uuid>,
     works: &mut [TopicMapWork],
     topics: &mut [TopicMapTopic],
+    page_snapshot: Option<&PageSnapshot>,
 ) -> Result<Vec<Value>, TopicMapError> {
     let installed: bool =
         sqlx::query_scalar("SELECT to_regclass('linggan_topic_research_result')IS NOT NULL")
@@ -776,33 +798,13 @@ async fn attach_research(
     if !installed {
         return Ok(candidates);
     }
-    super::core_read::attach_windows(tx, domain, works, topics).await
+    super::core_read::attach_windows(tx, domain, works, topics, page_snapshot).await
 }
 
 type OverviewPage = (
     Vec<linggan_evidence::WorkResource>,
     BTreeMap<Uuid, &'static str>,
 );
-
-async fn overview_page_on_snapshot(
-    database: &Database,
-    import_sql: &str,
-    domain: Uuid,
-    references: &[Uuid],
-    cutoff: &str,
-) -> Result<OverviewPage, TopicMapError> {
-    let mut tx = database.pool().begin().await?;
-    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
-        .execute(&mut *tx)
-        .await?;
-    // PostgreSQL quoted its own exported identifier; no request data enters SQL.
-    sqlx::query(sqlx::AssertSqlSafe(import_sql))
-        .execute(&mut *tx)
-        .await?;
-    let result = overview_page(&mut tx, domain, references, cutoff).await?;
-    tx.commit().await?;
-    Ok(result)
-}
 
 async fn overview_page(
     tx: &mut Transaction<'_, Postgres>,

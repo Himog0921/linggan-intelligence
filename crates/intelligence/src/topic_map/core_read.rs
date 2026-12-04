@@ -86,6 +86,7 @@ pub(super) async fn attach_windows(
     domain: Option<Uuid>,
     works: &mut [TopicMapWork],
     topics: &mut [TopicMapTopic],
+    page_snapshot: Option<&super::page_snapshot::PageSnapshot>,
 ) -> Result<Vec<Value>, TopicMapError> {
     let ready: bool =
         sqlx::query_scalar("SELECT to_regclass('linggan_topic_map_concept_rule')IS NOT NULL")
@@ -94,7 +95,8 @@ pub(super) async fn attach_windows(
     if !ready {
         return Ok(vec![]);
     }
-    let (unavailable, mut windows) = load::load_windows(tx, domain, works, topics).await?;
+    let (unavailable, mut windows) =
+        load::load_windows(tx, domain, works, topics, page_snapshot).await?;
     units::attach_rules(tx, domain, topics, &unavailable).await?;
     let mut candidates = Vec::new();
     for work in works {

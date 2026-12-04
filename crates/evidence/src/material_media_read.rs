@@ -1,8 +1,9 @@
 //! Read-only media enrichment for the work-level material projection.
 
+use crate::research_dossier::ResearchDossier;
 use serde_json::Value;
 use sqlx::{AssertSqlSafe, Postgres, Row, Transaction, postgres::PgRow};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use uuid::Uuid;
 
 // A standard XHS detail Attempt may carry the work media, one author avatar and up to 30
@@ -48,7 +49,7 @@ pub(crate) async fn read_batch(
     refs: &[Uuid],
     as_of: &str,
 ) -> Result<HashMap<Uuid, MediaReadProjection>, sqlx::Error> {
-    read_media_batch(tx, refs, as_of, false).await
+    read_media_batch(tx, refs, as_of, None).await
 }
 
 /// Keep the canonical preview and disposition checks without materializing reader payloads.
@@ -56,22 +57,31 @@ pub(crate) async fn read_overview_batch(
     tx: &mut Transaction<'_, Postgres>,
     refs: &[Uuid],
     as_of: &str,
+    dossiers: &BTreeMap<Uuid, ResearchDossier>,
 ) -> Result<HashMap<Uuid, MediaReadProjection>, sqlx::Error> {
-    read_media_batch(tx, refs, as_of, true).await
+    read_media_batch(tx, refs, as_of, Some(dossiers)).await
 }
 
 async fn read_media_batch(
     tx: &mut Transaction<'_, Postgres>,
     refs: &[Uuid],
     as_of: &str,
-    overview: bool,
+    overview_dossiers: Option<&BTreeMap<Uuid, ResearchDossier>>,
 ) -> Result<HashMap<Uuid, MediaReadProjection>, sqlx::Error> {
     if refs.is_empty() {
         return Ok(HashMap::new());
     }
     let mut slots = read_slots_batch(tx, refs, as_of).await?;
     let mut derivatives = read_derivatives_batch(tx, refs, as_of).await?;
-    let mut dossiers = crate::research_dossier::read_in(tx, refs, as_of).await?;
+    let overview = overview_dossiers.is_some();
+    let owned_dossiers;
+    let dossiers = match overview_dossiers {
+        Some(dossiers) => dossiers,
+        None => {
+            owned_dossiers = crate::research_dossier::read_in(tx, refs, as_of).await?;
+            &owned_dossiers
+        }
+    };
     Ok(refs
         .iter()
         .map(|content_ref| {
@@ -81,9 +91,8 @@ async fn read_media_batch(
             let mut derivatives = derivatives
                 .remove(content_ref)
                 .unwrap_or_else(|| project_derivative_rows(Vec::new()));
-            let dossier = dossiers.remove(content_ref);
-            let materials = dossier
-                .as_ref()
+            let materials = dossiers
+                .get(content_ref)
                 .map(|d| d.materials.as_slice())
                 .unwrap_or_default();
             let ocr = canonical_ocr_projection(materials);
