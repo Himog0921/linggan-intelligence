@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { readFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 
 // Importing the MV3 entrypoint intentionally exercises its real scheduling seam.  The initial
 // best-effort check-in is allowed to complete against this inert browser surface; the test below
@@ -67,7 +69,7 @@ test('same-note continuation needs both final cache and a completed live receipt
     taskId: 'media-task', target: { contentExternalId: 'note-1' }, capabilitiesRequested: ['media_slots'],
   };
   const session = { contentExternalId: 'note-1', plan: { lanes: ['content_detail', 'media_slots'] } };
-  const row = { status: 'acknowledged', receipt: { receiptRef: 'detail-receipt', executionEffect: 'COMPLETED_LIVE_STEP' } };
+  const row = { status: 'acknowledged', receipt: { receipt_ref: 'detail-receipt', execution_effect: 'COMPLETED_LIVE_STEP' } };
   const claim = { mayExecute: true, leaseRef: 'lease-1', taskSpec: successor };
   const calls = [];
   const dependencies = {
@@ -84,10 +86,10 @@ test('same-note continuation needs both final cache and a completed live receipt
   await continueCachedDetailSession(taskSpec, dependencies);
   assert.deepEqual(calls, [], 'final cache cannot advance an unacknowledged step');
   row.status = 'acknowledged';
-  row.receipt.executionEffect = 'LOST_AUTHORITY';
+  row.receipt.execution_effect = 'LOST_AUTHORITY';
   await continueCachedDetailSession(taskSpec, dependencies);
   assert.deepEqual(calls, [], 'late admitted material does not grant execution authority');
-  row.receipt.executionEffect = 'COMPLETED_LIVE_STEP';
+  row.receipt.execution_effect = 'COMPLETED_LIVE_STEP';
   claim.leaseRef = 'other-lease';
   await continueCachedDetailSession(taskSpec, dependencies);
   assert.deepEqual(calls.splice(0), ['detail-receipt']);
@@ -97,4 +99,13 @@ test('same-note continuation needs both final cache and a completed live receipt
     continueCachedDetailSession(taskSpec, dependencies),
   ]);
   assert.deepEqual(calls, ['detail-receipt', { leaseRef: 'lease-1', taskSpec: successor }]);
+});
+
+test('the pilot browser flag is supplied by the webpack build', async () => {
+  const require = createRequire(import.meta.url);
+  const source = await readFile(new URL('../src/linggan/browserConfig.js', import.meta.url), 'utf8');
+  const use = source.match(/typeof (__LINGGAN_PILOT_[A-Z_]+) === 'boolean'/);
+  assert.ok(use);
+  const definitions = require('../webpack.config.cjs').plugins.find(plugin => plugin.definitions).definitions;
+  assert.equal(typeof definitions[use[1]], 'boolean');
 });

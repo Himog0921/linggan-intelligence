@@ -1,7 +1,7 @@
 # Linggan Intelligence Browser
 
 > 状态: 自动观察与固定材料深化 Producer
-> 版本: `0.8.67`（新增正式工位构建；实际加载另行核对）
+> 版本: `0.8.68`（正式工位同页缓存续领）
 > 适用范围: `OBSERVATION-RUNTIME-001`、`MEDIA-ACQUISITION-001` 与 `MATERIAL-DEEPENING-001`（GitHub Issue #103）
 > 事实来源: 当前 package source、`MIGRATION-MAP.md`、构建与隔离检查输出
 > 冲突时以谁为准: 用户最新确认、仓库 `AGENTS.md`、当前代码和实际运行证明
@@ -16,6 +16,7 @@
 - `npm run build:public` 生成正式工位 `dist-public/`，连接 `https://intelligence.lingganboom.fun`。这份构建需要服务端应用 0254 迁移并显式开启 `LINGGAN_PUBLIC_BROWSER=enabled`。
 - 管理员在「执行工位」为指定工位生成连接码，正式插件在「配置」中连接。一个码 15 分钟内可连接一台浏览器。升级继续使用原安装，卸载前先提交或导出待交付材料。
 - 正式版使用设备凭据访问 `/api/browser/v1/` 执行服务端派单。空闲时一次轮询；待交付包使用原提交身份补发；媒体与文字回传分开执行。弹窗提供最近签到、领单和交付回执，以及本机未交付材料的导出。
+- 收到同页前一通道的成功回执，并持久化该页最终采集结果后，正式版可立即续领同一页的后继通道。
 - 正式包的主机权限只增加正式 Intelligence 地址，设备凭据保存在扩展来源的 IndexedDB。两个构建的待交付数据互相隔离。
 
 ## 评论末页扫描修复
@@ -321,7 +322,7 @@ URL 的 SHA-256，使相同 URL 以后不再被派发或重新打开；它不把
 
 `0.8.60` 在已有详情读取中保留页面实际观察到的作者主页链接；作者昵称、稳定 ID、头像候选仍与详情同次取得。主页链接只记录原始材料，不代表已独立采集作者资料。头像字节继续由已获授权的 `author.avatar` 媒体槽位单独取得、接纳和物化；旧包不补造媒体事实。
 
-当前候选发行包生成在 `releases/linggan-intelligence-browser-v0.8.60.zip`。打包器以
+当前本机版发行包由 `releases/release-manifest.json` 指定。打包器以
 固定 ZIP 时间戳和稳定文件顺序生成；`releases/release-manifest.json` 记录已提交
 ZIP 的 SHA-256。`npm run verify` 不会改写 release ZIP：它会以新的 `npm ci`、build
 和临时 ZIP 重新打包，并要求该 SHA-256 与已提交 ZIP 完全一致，然后运行已退役控制面隔离扫描。

@@ -278,7 +278,9 @@ async fn public_browser_devices_pair_race_deliver_and_replace() {
     assert_eq!(status, StatusCode::OK, "{replay}");
     assert_eq!(acknowledged["delivery"], "acknowledged");
     assert_eq!(replay["delivery"], "replay");
-    assert_eq!(acknowledged["receiptRef"], replay["receiptRef"]);
+    assert!(acknowledged["receipt_ref"].is_string());
+    assert_eq!(acknowledged["receipt_ref"], replay["receipt_ref"]);
+    assert_eq!(acknowledged["execution_effect"], "COMPLETED_LIVE_STEP");
     let receipts: i64 =
         sqlx::query_scalar("SELECT count(*) FROM linggan_runtime_submission_receipt")
             .fetch_one(database.pool())
