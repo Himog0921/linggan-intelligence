@@ -1,2 +1,7 @@
 .header{position:sticky;top:calc(-1 * var(--target-top-inset));z-index:var(--lgi-z-sticky);background:var(--lgi-canvas)}
 .headerViewport{overflow:hidden;container:target-table / inline-size}
+
+/* Status labels: coloured text + leading 6px square (LIDS「色字 + 前置方块」). The frozen
+ * CollectionSurface sheet sets colour per tone; this only brings mark size and type to the badge tokens. */
+.truth:global(.c-tg-truth){font-size:var(--lgi-badge-size);font-weight:var(--lgi-badge-weight)}
+.truth:global(.c-tg-truth)::before{flex:none;width:var(--lgi-badge-mark);height:var(--lgi-badge-mark);margin-right:var(--lgi-badge-gap)}

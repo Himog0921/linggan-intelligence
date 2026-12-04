@@ -63,3 +63,12 @@
 .capability :global(.c-cap-ready::before){background:var(--lgi-success-dot)}
 .capability :global(.c-cap-degraded){color:var(--lgi-danger)}
 .capability :global(.c-cap-degraded::before){background:var(--lgi-danger-dot)}
+
+/* Status labels: coloured text + leading 6px square (LIDS「色字 + 前置方块」). The frozen
+ * CollectionSurface sheet sets colour per tone; this only brings mark size and type to the badge tokens. */
+.truth:global(.c-tg-truth){font-size:var(--lgi-badge-size);font-weight:var(--lgi-badge-weight)}
+.truth:global(.c-tg-truth)::before{flex:none;width:var(--lgi-badge-mark);height:var(--lgi-badge-mark);margin-right:var(--lgi-badge-gap)}
+.domainStatus{display:inline-flex;align-items:center;gap:var(--lgi-badge-gap);color:var(--lgi-warning);font-size:var(--lgi-badge-size);font-weight:var(--lgi-badge-weight);white-space:nowrap}
+.domainStatus::before{content:"";flex:none;width:var(--lgi-badge-mark);height:var(--lgi-badge-mark);background:var(--lgi-warning-dot)}
+.domainStatus[data-active=true]{color:var(--lgi-success)}
+.domainStatus[data-active=true]::before{background:var(--lgi-success-dot)}

@@ -14,7 +14,8 @@
 .drawer :global(.c-dw-meta){gap:var(--lgi-space-2);margin-top:var(--lgi-space-1);font-size:var(--lgi-type-label-size)}
 .drawer :global(.c-dw-meta-dot){width:calc(var(--lgi-space-1) * .75);height:calc(var(--lgi-space-1) * .75);border-radius:0}
 .handle{font-family:var(--lgi-font-data);color:var(--lgi-body)}
-/* Watch state follows the LIDS badge rule: coloured text + a leading solid square, no fill, no outline. */
+/* Watch state follows the LIDS badge rule: coloured text + a leading solid square, no fill, no outline.
+ * (CollectionSurface.module.css is a frozen sheet, so the drawer narrows it here.) */
 .drawer :global(.c-dw-watch-badge){gap:var(--lgi-badge-gap);padding:0;border:0;border-radius:0;background:none;color:var(--lgi-unknown);font:var(--lgi-badge-weight) var(--lgi-badge-size)/var(--lgi-type-label-leading) var(--lgi-font-ui);letter-spacing:0;white-space:nowrap}
 .drawer :global(.c-dw-watch-badge i){width:var(--lgi-badge-mark);height:var(--lgi-badge-mark);border-radius:0;background:var(--lgi-unknown-dot)}
 .drawer :global(.c-dw-watch-badge[data-state="active"]){color:var(--lgi-success)}
@@ -184,9 +185,12 @@ button.recentTitle:hover{text-decoration:underline;text-decoration-color:var(--l
 .catalogFilter input[type=search]:focus-visible{outline:var(--lgi-action-rail-width) solid var(--lgi-focus);outline-offset:0}
 .catalogSummary{display:flex;align-items:center;justify-content:space-between;gap:var(--lgi-space-3);min-height:var(--lgi-space-12);color:var(--lgi-muted);font-size:var(--lgi-type-label-size)}
 .catalogSummary b{color:var(--lgi-ink);font-family:var(--lgi-font-data)}
-.detailState{font-weight:var(--lgi-weight-semibold);white-space:nowrap;color:var(--lgi-warning)}
+.detailState{display:inline-flex;align-items:center;gap:var(--lgi-badge-gap);font-size:var(--lgi-badge-size);font-weight:var(--lgi-badge-weight);white-space:nowrap;color:var(--lgi-warning)}
+.detailState::before{content:"";flex:none;width:var(--lgi-badge-mark);height:var(--lgi-badge-mark);background:var(--lgi-warning-dot)}
 .detailState[data-state=complete]{color:var(--lgi-success)}
-.detailState[data-state=pending]{color:var(--lgi-muted)}
+.detailState[data-state=complete]::before{background:var(--lgi-success-dot)}
+.detailState[data-state=pending]{color:var(--lgi-unknown)}
+.detailState[data-state=pending]::before{background:var(--lgi-unknown-dot)}
 .gapScope{margin-bottom:var(--lgi-space-5);padding:var(--lgi-space-3) var(--lgi-space-5);background:var(--lgi-canvas-low);clip-path:polygon(0 0,calc(100% - var(--lgi-space-3)) 0,100% var(--lgi-space-3),100% 100%,0 100%)}
 .gapHead{display:flex;align-items:center;justify-content:space-between;gap:var(--lgi-space-3)}
 .gapHead p{margin:0;font-size:var(--lgi-type-label-size)}

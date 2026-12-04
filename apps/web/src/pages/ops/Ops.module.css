@@ -341,33 +341,35 @@
   gap: var(--lgi-space-2);
   min-width: 0;
 }
-/* 状态标签：文字承载含义，颜色只做第二通道。 */
+/* 状态标签：色字 + 前置方块，不加底、不加框（LIDS primitives「色字 + 前置方块」）。
+ * 文字承载含义，颜色只做第二通道。 */
 .ops-tag {
   display: inline-flex;
   align-items: center;
-  gap: var(--lgi-space-1);
+  gap: var(--lgi-badge-gap);
   max-width: 100%;
-  padding: 0 var(--lgi-space-1);
-  font-size: var(--lgi-text-label);
+  padding: 0;
+  font-size: var(--lgi-badge-size);
   line-height: calc(var(--lgi-space-4) + var(--lgi-space-1) / 2);
-  font-weight: var(--lgi-weight-medium);
+  font-weight: var(--lgi-badge-weight);
   white-space: nowrap;
-  background: var(--lgi-unknown-soft);
   color: var(--lgi-unknown);
 }
-.ops-tag[data-tone="success"] {
-  background: var(--lgi-success-soft);
-  color: var(--lgi-success);
+.ops-tag::before {
+  content: "";
+  flex: none;
+  width: var(--lgi-badge-mark);
+  height: var(--lgi-badge-mark);
+  background: var(--lgi-unknown-dot);
 }
-.ops-tag[data-tone="warning"] {
-  background: var(--lgi-warning-soft);
-  color: var(--lgi-warning);
-}
-.ops-tag[data-tone="strong"] {
-  background: var(--lgi-warning-soft);
-  color: var(--lgi-ink);
-  box-shadow: inset calc(var(--lgi-space-1) / 2) 0 var(--lgi-warning-dot);
-}
+.ops-tag[data-tone="success"] { color: var(--lgi-success); }
+.ops-tag[data-tone="success"]::before { background: var(--lgi-success-dot); }
+.ops-tag[data-tone="warning"],
+.ops-tag[data-tone="strong"] { color: var(--lgi-warning); }
+.ops-tag[data-tone="warning"]::before,
+.ops-tag[data-tone="strong"]::before { background: var(--lgi-warning-dot); }
+/* 「满 7 天」比「待补」更急：同为待处理，用字重区分，不另造颜色。 */
+.ops-tag[data-tone="strong"] { font-weight: var(--lgi-weight-semibold); }
 .ops-main .ops-sync-status:not([data-action-button]) {
   height: auto;
   min-height: var(--lgi-space-6);
