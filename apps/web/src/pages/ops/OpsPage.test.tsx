@@ -243,13 +243,13 @@ it('counts each verified member once per day and only offers edits for the signe
   expect(within(summary).getByText('1 条日报未核对人员')).toBeInTheDocument();
   expect(within(summary).getByText(/未完成/)).toHaveTextContent('1');
   expect(within(summary).queryByText(/待补阅读量/)).not.toBeInTheDocument();
-  expect(screen.getAllByRole('button', { name: '编辑', exact: true })).toHaveLength(1);
+  expect(screen.getAllByRole('button', { name: '编辑' })).toHaveLength(1);
   expect(screen.getByRole('button', { name: '仅本人可编辑' })).toBeDisabled();
 });
 
 it('clears a responsible filter after the current response confirms there is no matching tab', async () => {
   show('/ops/accounts?domain=d1&responsible=former');
   await waitFor(() => expect(screen.getByLabelText('路由位置')).toHaveTextContent(/^\/ops\/accounts\?domain=d1$/));
-  expect(screen.getByRole('button', { name: '全部', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.getByRole('button', { name: '全部' })).toHaveAttribute('aria-pressed', 'true');
   expect(screen.queryByText('已选负责人')).not.toBeInTheDocument();
 });

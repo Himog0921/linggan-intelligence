@@ -28,6 +28,7 @@ it('opens the more menu, moves with arrows, closes on Escape and returns focus',
   fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: /归档账号/ }));
   expect(archive).toHaveBeenCalledOnce();
   expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+  expect(trigger).toHaveFocus();
 });
 
 it('keeps a disabled action reachable with its reason', () => {

@@ -1,5 +1,5 @@
 {
-  "fingerprint": "855a30d516b61c06aff6fac5c454d9a48ed4e0519e503f8cf1c0f104f1326825",
+  "fingerprint": "9e5b636407ec7f427ab8b16fd5d2b0bb66cd836675fe18fc6571b7f3e70fce19",
   "inputs": [
     {
       "path": "AGENTS.md",
@@ -403,7 +403,7 @@
     },
     {
       "path": "apps/web/src/pages/ops/OpsScopePicker.tsx",
-      "sha256": "158b76e1059c728ed4dba70603e36d08851985205fcb4b94da748b04341f464f"
+      "sha256": "0d8391096537aaa84083757722b870b3eeaa3ab396527f602b3fe90c3fcc9095"
     },
     {
       "path": "apps/web/src/pages/ops/OverviewBlocks.tsx",

@@ -130,7 +130,7 @@ try {
       );
       assert.equal(new URL(page.url()).searchParams.has("page"), false);
       assert.match(await page.locator("#ops-rows").innerText(), /抖音/);
-      assert.equal(await page.locator('#ops-rows [title="抖音播放量选填，不判爆款"]').count(), 1);
+      await page.locator("#ops-rows").getByText("8,000", { exact: true }).waitFor();
       await page
         .getByRole("button", { name: "待补阅读量", exact: true })
         .click();

@@ -20,8 +20,10 @@ export function OpsScopePicker({ options, value, onChange, disabled, loading, fa
       summary={
         <>
           <span>{loading ? '读取领域…' : failed ? '领域读取失败' : name}</span>
-          <small>{fixedAll ? fixedAll : creation ? '创作领域' : selected ? `${selected.accountCount ?? '—'} 个账号` : '全部账号'}</small>
-          <i aria-hidden="true" />
+          {fixedAll ? <span>{fixedAll}</span> : <>
+            <small>{creation ? '创作领域' : selected ? `${selected.accountCount ?? '—'} 个账号` : '全部账号'}</small>
+            <i aria-hidden="true" />
+          </>}
         </>
       }
     >
