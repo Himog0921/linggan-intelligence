@@ -1,0 +1,158 @@
+/* OPS-ROW-ACTION-001：参数只读 --lgi-row-action-*（control-material.json rowAction）。
+   运营页对原生 button 有高特异性的重置，这里用重复类名把特异性抬到其上，不改全局规则。 */
+.cell {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 0;
+}
+.group {
+  display: inline-flex;
+  align-items: stretch;
+  height: var(--lgi-row-action-height);
+  outline: 1px solid var(--lgi-row-action-rail);
+  outline-offset: -1px;
+  background: var(--lgi-canvas);
+}
+:global(tr):hover .group:not([data-disabled]) {
+  outline-color: var(--lgi-row-action-rail-hover);
+}
+.reserve {
+  flex: none;
+  width: var(--lgi-row-action-more);
+}
+.cell .group .action.action.action,
+.cell .group .more.more.more {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--lgi-row-action-gap);
+  height: 100%;
+  padding: 0 var(--lgi-row-action-pad-x);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--lgi-row-action-text-ink);
+  font: var(--lgi-weight-medium) var(--lgi-type-control-size)/1 var(--lgi-font-ui);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.cell .group .action.action.action {
+  min-width: var(--lgi-row-action-slot);
+}
+.cell .group .more.more.more {
+  width: var(--lgi-row-action-more);
+  padding: 0;
+  color: var(--lgi-row-action-icon-ink);
+}
+.cell .group > * + * {
+  box-shadow: inset 1px 0 var(--lgi-row-action-divider);
+}
+.icon {
+  flex: none;
+  width: var(--lgi-row-action-icon);
+  height: var(--lgi-row-action-icon);
+  color: var(--lgi-row-action-icon-ink);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.more .icon { fill: currentColor; stroke: none; }
+.cell .group .action.action.action:hover:not(:disabled),
+.cell .group .more.more.more:hover,
+.cell .group .more.more.more[aria-expanded="true"] {
+  background: var(--lgi-row-action-surface-hover);
+}
+.cell .group .action.action.action:hover:not(:disabled) .icon { color: currentColor; }
+.cell .group .action.action.action:active:not(:disabled),
+.cell .group .more.more.more:active {
+  transform: translateY(var(--lgi-row-action-press));
+}
+.cell .group .action.action.action:focus-visible,
+.cell .group .more.more.more:focus-visible {
+  position: relative;
+  z-index: 1;
+  outline: var(--lgi-row-action-focus-ring) solid var(--lgi-row-action-focus-ink);
+  outline-offset: var(--lgi-row-action-focus-offset);
+}
+/* 唯一的行内主动作（待分配账号）：信号色文字 + 浅底，不用实心填充。 */
+.group[data-cta] {
+  outline-color: var(--lgi-row-action-cta-rail);
+  background: var(--lgi-row-action-cta-surface);
+}
+:global(tr):hover .group[data-cta] { outline-color: var(--lgi-row-action-cta-ink); }
+.cell .group .action.action.action[data-tone="cta"],
+.cell .group .action.action.action[data-tone="cta"] .icon {
+  color: var(--lgi-row-action-cta-ink);
+}
+.cell .group .action.action.action[data-tone="cta"]:hover {
+  background: transparent;
+}
+/* 禁用：去掉外框只留淡字，不与可用操作争视线；原因在 title 里说明。 */
+.group[data-disabled] {
+  outline: 0;
+  background: transparent;
+}
+.cell .group[data-disabled] .action.action.action { min-width: 0; padding-right: 0; }
+.cell .group .action.action.action:disabled,
+.cell .group .action.action.action:disabled .icon {
+  color: var(--lgi-row-action-disabled-ink);
+  cursor: not-allowed;
+}
+.moreWrap {
+  position: relative;
+  display: inline-flex;
+}
+.menu {
+  position: absolute;
+  z-index: var(--lgi-z-overlay, 30);
+  top: calc(100% + var(--lgi-space-1));
+  right: 0;
+  width: var(--lgi-row-action-menu-width);
+  padding: var(--lgi-space-1) 0;
+  border: 1px solid var(--lgi-ink);
+  background: var(--lgi-canvas);
+  box-shadow: var(--lgi-row-action-menu-shadow);
+  text-align: left;
+}
+.menu .item.item.item {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--lgi-space-2);
+  width: 100%;
+  min-height: var(--lgi-row-action-menu-item);
+  height: auto;
+  padding: var(--lgi-space-2) var(--lgi-space-3);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--lgi-row-action-text-ink);
+  font: var(--lgi-weight-regular) var(--lgi-type-data-size)/var(--lgi-type-data-leading) var(--lgi-font-ui);
+  text-align: left;
+  text-decoration: none;
+  white-space: normal;
+  cursor: pointer;
+}
+.menu .item .icon { margin-top: calc(var(--lgi-space-1) * .75); }
+.menu .item.item.item:is(:hover, :focus-visible) {
+  background: var(--lgi-row-action-surface-hover);
+  outline: 0;
+}
+.menu .item.item.item[data-tone="danger"]:is(:hover, :focus-visible) {
+  background: var(--lgi-row-action-danger-surface);
+}
+.menu .item strong { display: block; font-weight: var(--lgi-weight-medium); }
+.menu .item[data-tone="danger"] strong,
+.menu .item[data-tone="danger"] .icon { color: var(--lgi-row-action-danger-ink); }
+.menu .item small {
+  display: block;
+  margin-top: calc(var(--lgi-space-1) / 2);
+  color: var(--lgi-muted);
+  font-size: var(--lgi-type-label-size);
+  line-height: var(--lgi-type-label-leading);
+}
+@media (prefers-reduced-motion: reduce) {
+  .cell .group :is(.action, .more):active { transform: none; }
+}

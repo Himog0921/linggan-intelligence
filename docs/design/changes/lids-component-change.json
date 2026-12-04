@@ -1,9 +1,9 @@
 {
-  "kind": "implementation_fix",
-  "reason": "Use the approved scope chevron with the existing combobox behavior",
-  "authorization": "Approved topic map demo and desktop content parity request",
+  "kind": "shared_standard",
+  "reason": "control-material.json 新增 rowAction（OPS-ROW-ACTION-001）行内操作 token；C09 ActionButton 参数与行为不变，仅因共享规则源更新指纹",
+  "authorization": "Mog 2026-12-04 对话：确认账号管理行内操作设计并要求注册新 token、推进真实代码落地",
   "componentFingerprints": {
-    "C09": "aeae573f6a3930a9a642ab28bbc745e0985ad3c87de461c8e16b70387c347692",
+    "C09": "1e179b82d373218766a61e0120a5e38f6cacf6b531f2e8e4de683938be006074",
     "C16": "f702e1ecdb4c66c8773e8b675459b0cc19790c6453496fd0f23aee76a2ae960e",
     "ICON-B-001": "5561180601213c88b2f1645e5b1e59e28b5de6dd2dccd560d7d6f2e715663e54",
     "C26": "0b623ec8bf9a75ae598681f059578649b71b0a8b5fe08f909bba9cdd0c3f8028",

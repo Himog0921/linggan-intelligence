@@ -24,6 +24,8 @@ pub struct OpsDailyItem {
     pub business_date: String,
     pub weekday: &'static str,
     pub operator: String,
+    /// Native identity or the latest confirmed historical owner. Unresolved rows stay visible.
+    pub member_ref: Option<Uuid>,
     pub published: i64,
     /// Null means the operator did not report this metric; it is distinct from a reported zero.
     pub links_opened: Option<i64>,
@@ -49,46 +51,62 @@ pub struct OpsDailyPage {
     pub items: Vec<OpsDailyItem>,
 }
 
-/// Published and hit counts are recounted from kept registrations by publisher name and day;
-/// running month totals are per operator. `$1` operator, `$2` hit threshold, `$3` row limit.
-const DAILY_SQL: &str = "per_day AS ( \
-    SELECT coalesce(p.publisher_name,publisher.display_name) AS publisher_name, \
-           coalesce(p.published_business_date,p.native_published_on) AS business_date, count(*) AS published, \
-           count(*) FILTER (WHERE p.platform = 'xhs' AND lv.view_count >= $2) AS hits, \
-           count(*) FILTER (WHERE p.platform = 'xhs' AND lv.view_count IS NULL \
-                              AND (now() AT TIME ZONE 'Asia/Shanghai')::date \
-                                  - coalesce(p.published_business_date,p.native_published_on) >= 7) AS pending_overdue \
+/// Resolved owners use stable member identity. Only unresolved historical rows are matched by
+/// stored display name. The native report takes precedence in cumulative metrics for a member-day.
+const DAILY_SQL: &str = "publication_owners AS ( \
+    SELECT coalesce(p.native_publisher_member_ref,historical.resolved_member_ref) AS member_ref, \
+           p.publisher_name AS unresolved_name, \
+           coalesce(p.published_business_date,p.native_published_on) AS business_date, \
+           p.platform, lv.view_count \
       FROM linggan_ops_publication p \
-      LEFT JOIN linggan_ops_member publisher ON publisher.member_ref = p.native_publisher_member_ref \
       LEFT JOIN latest_views lv ON lv.publication_ref = p.publication_ref \
+      LEFT JOIN LATERAL ( \
+          SELECT resolution.resolved_member_ref FROM linggan_ops_historical_owner_resolution resolution \
+           WHERE p.source_system='content_workbench' AND resolution.publication_ref=p.publication_ref \
+           ORDER BY resolution.decided_at DESC,resolution.resolution_ref DESC LIMIT 1 \
+      ) historical ON true \
      WHERE p.merged_into_ref IS NULL AND p.missing_since_batch_ref IS NULL \
-       AND (p.source_system <> 'linggan_native' OR p.native_record_state = 'active') \
-       AND coalesce(p.publisher_name,publisher.display_name) IS NOT NULL \
-       AND ($4::uuid[] IS NULL OR (p.source_system='linggan_native' AND p.native_publisher_member_ref=ANY($4)) \
-            OR (p.source_system='content_workbench' AND (SELECT resolution.resolved_member_ref \
-                 FROM linggan_ops_historical_owner_resolution resolution \
-                WHERE resolution.publication_ref=p.publication_ref \
-                ORDER BY resolution.decided_at DESC,resolution.resolution_ref DESC LIMIT 1)=ANY($4))) \
-     GROUP BY 1, 2), \
-  days AS ( \
-    SELECT d.daily_ref, d.source_record_id, d.source_system, d.native_version, d.business_date, d.operator_name, d.links_opened_count, d.followers_gained, \
-           coalesce(pd.published, 0) AS published, coalesce(pd.hits, 0) AS hits, \
-           coalesce(pd.pending_overdue, 0) AS pending_overdue \
+       AND (p.source_system <> 'linggan_native' OR p.native_record_state = 'active')), \
+  per_day AS ( \
+    SELECT member_ref, CASE WHEN member_ref IS NULL THEN unresolved_name END AS unresolved_name, \
+           business_date, count(*) AS published, \
+           count(*) FILTER (WHERE platform='xhs' AND view_count >= $2) AS hits, \
+           count(*) FILTER (WHERE platform='xhs' AND view_count IS NULL \
+                             AND (now() AT TIME ZONE 'Asia/Shanghai')::date - business_date >= 7) AS pending_overdue \
+      FROM publication_owners \
+     WHERE ($4::uuid[] IS NULL OR member_ref=ANY($4)) \
+       AND (member_ref IS NOT NULL OR unresolved_name IS NOT NULL) \
+     GROUP BY 1, 2, 3), \
+  report_owners AS ( \
+    SELECT d.daily_ref, d.source_record_id, d.source_system, d.native_version, d.business_date, \
+           d.operator_name, d.links_opened_count, d.followers_gained, \
+           coalesce(d.native_member_ref,historical.resolved_member_ref) AS member_ref \
       FROM linggan_ops_daily_report d \
-      LEFT JOIN per_day pd ON pd.publisher_name = d.operator_name AND pd.business_date = d.business_date \
-     WHERE d.missing_since_batch_ref IS NULL AND ($1::text IS NULL OR d.operator_name = $1) \
-       AND ($4::uuid[] IS NULL OR (d.source_system='linggan_native' AND d.native_member_ref=ANY($4)) \
-            OR (d.source_system='content_workbench' AND (SELECT resolution.resolved_member_ref \
-                 FROM linggan_ops_historical_owner_resolution resolution \
-                WHERE resolution.daily_ref=d.daily_ref \
-                ORDER BY resolution.decided_at DESC,resolution.resolution_ref DESC LIMIT 1)=ANY($4)))) \
+      LEFT JOIN LATERAL ( \
+          SELECT resolution.resolved_member_ref FROM linggan_ops_historical_owner_resolution resolution \
+           WHERE d.source_system='content_workbench' AND resolution.daily_ref=d.daily_ref \
+           ORDER BY resolution.decided_at DESC,resolution.resolution_ref DESC LIMIT 1 \
+      ) historical ON true \
+     WHERE d.missing_since_batch_ref IS NULL), \
+  days AS ( \
+    SELECT d.*, CASE WHEN d.member_ref IS NULL THEN d.operator_name END AS unresolved_name, \
+           coalesce(pd.published, 0) AS published, coalesce(pd.hits, 0) AS hits, \
+           coalesce(pd.pending_overdue, 0) AS pending_overdue, \
+           row_number() OVER (PARTITION BY d.member_ref, CASE WHEN d.member_ref IS NULL THEN d.operator_name END, d.business_date \
+                              ORDER BY (d.source_system='linggan_native') DESC, d.daily_ref) AS day_rank \
+      FROM report_owners d \
+      LEFT JOIN per_day pd ON pd.business_date=d.business_date \
+           AND (pd.member_ref=d.member_ref OR (d.member_ref IS NULL AND pd.unresolved_name=d.operator_name)) \
+     WHERE ($4::uuid[] IS NULL OR d.member_ref=ANY($4))), \
+  daily_totals AS ( \
   SELECT daily_ref, source_record_id, source_system, native_version, business_date::text AS business_date, extract(isodow FROM business_date)::int AS isodow, \
-         operator_name, links_opened_count, followers_gained, published, hits, pending_overdue, \
-         (sum(followers_gained) OVER month_window)::bigint AS month_followers, \
-         (sum(published) OVER month_window)::bigint AS month_published \
+         operator_name, member_ref, links_opened_count, followers_gained, published, hits, pending_overdue, \
+         (sum(followers_gained) FILTER (WHERE day_rank=1) OVER month_window)::bigint AS month_followers, \
+         (sum(published) FILTER (WHERE day_rank=1) OVER month_window)::bigint AS month_published \
     FROM days \
-  WINDOW month_window AS (PARTITION BY operator_name, date_trunc('month', business_date) \
-                          ORDER BY business_date ROWS UNBOUNDED PRECEDING) \
+  WINDOW month_window AS (PARTITION BY member_ref, unresolved_name, date_trunc('month', business_date) \
+                          ORDER BY business_date RANGE UNBOUNDED PRECEDING)) \
+  SELECT * FROM daily_totals WHERE ($1::text IS NULL OR operator_name=$1) \
    ORDER BY business_date DESC, operator_name, daily_ref \
    LIMIT $3";
 
@@ -162,6 +180,7 @@ fn item(row: &sqlx::postgres::PgRow) -> Result<OpsDailyItem, OpsReadError> {
         business_date: row.try_get("business_date")?,
         weekday: weekday(row.try_get("isodow")?),
         operator: row.try_get("operator_name")?,
+        member_ref: row.try_get("member_ref")?,
         published: row.try_get("published")?,
         links_opened: links,
         followers_gained: followers,

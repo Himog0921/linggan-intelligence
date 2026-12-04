@@ -59,7 +59,7 @@ export function ContentLensPage({ domain }: { domain:string }) {
   return <div className={css.board}>
     <div className={css.top}><div className={css.controls}>
       <ActionButton disabled={active || action.isPending} onClick={() => action.mutate('label')}>标注所有业务的待标标题</ActionButton>
-      <ActionButton disabled={active || action.isPending} onClick={() => action.mutate('snapshot')}>生成当前范围快照</ActionButton>
+      <ActionButton variant="primary" disabled={active || action.isPending} onClick={() => action.mutate('snapshot')}>生成当前范围快照</ActionButton>
     </div></div>
     {action.isError && <p role="alert">操作未完成（{reason(action.error)}）。</p>}
     {action.isSuccess && <p role="status">{action.data}</p>}

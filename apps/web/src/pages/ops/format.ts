@@ -41,7 +41,7 @@ export const platformLabel: Record<string, string> = {
   both: "双平台",
 };
 export const accountStatus: Record<string, string> = {
-  active: "使用中",
+  active: "运营中",
   violation_disabled: "违规停用",
   warming: "养号中",
   paused: "暂停",

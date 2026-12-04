@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import * as api from "./api";
-const page = { asOf: null, total: 0, active: 0, operators: [], items: [] };
+const page = { asOf: null, total: 0, active: 0, operators: [], responsibles: [], items: [] };
 it("validates payloads before rendering and preserves null coverage", () => {
   expect(api.accounts(page).asOf).toBeNull();
   expect(() => api.accounts({ ...page, active: "0" })).toThrow();
@@ -159,8 +159,9 @@ it("requires asOf to be present; explicit null alone means never imported", () =
   ).toThrow();
 });
 it("rejects null where the contract requires a string array", () => {
-  expect(() => api.accounts({ ...page, operators: null })).toThrow();
-  expect(() => api.accounts({ ...page, operators: [null] })).toThrow();
+  expect(() => api.accounts({ ...page, responsibles: null })).toThrow();
+  expect(() => api.accounts({ ...page, responsibles: [{ memberRef: "m", displayName: null }] })).toThrow();
+  expect(api.accounts({ ...page, responsibles: [{ memberRef: "m", displayName: "周木" }] }).responsibles).toEqual([{ memberRef: "m", displayName: "周木" }]);
 });
 it("requires explicit null for an absent current target", () => {
   const history = {

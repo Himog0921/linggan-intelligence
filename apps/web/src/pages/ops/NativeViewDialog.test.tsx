@@ -23,3 +23,12 @@ it("records an explicit zero as a value rather than clearing the reading", async
   expect(api.recordNativeView).toHaveBeenCalledWith("publication", expect.objectContaining({ reportKind: "value", viewCount: 0, asOf: expect.stringMatching(/Z$/) }));
   await waitFor(() => expect(close).toHaveBeenCalledOnce());
 });
+
+it("asks before closing after only the sample time was changed", () => {
+  const close = vi.fn();
+  render(<QueryClientProvider client={new QueryClient()}><NativeViewDialog publication={publication} close={close} /></QueryClientProvider>);
+  fireEvent.change(screen.getByLabelText("采样时间"), { target: { value: "2026-10-20T12:00" } });
+  fireEvent.click(screen.getByRole("button", { name: "取消" }));
+  expect(screen.getByRole("dialog", { name: "放弃未应用的修改？" })).toBeInTheDocument();
+  expect(close).not.toHaveBeenCalled();
+});

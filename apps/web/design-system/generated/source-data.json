@@ -276,7 +276,54 @@
         "V8_workbench"
       ],
       "runtimeMigrated": false,
-      "componentCertificationChanged": false
+      "componentCertificationChanged": false,
+      "rowAction": {
+        "id": "OPS-ROW-ACTION-001",
+        "status": "accepted",
+        "date": "2026-12-04",
+        "decision": "Mog 确认运营台账行内操作按钮组设计并要求注册新 token、推进代码落地",
+        "scope": "ledger_row_actions; ops accounts/daily first consumers; shared button role unchanged",
+        "size": {
+          "height": 28,
+          "slot": 68,
+          "more": 28,
+          "padX": 10,
+          "gap": 6,
+          "icon": 14,
+          "menuWidth": 208,
+          "menuItem": 36
+        },
+        "ink": {
+          "text": "body",
+          "icon": "secondary",
+          "cta": "signal",
+          "danger": "danger",
+          "disabled": "disabled",
+          "focus": "info"
+        },
+        "mix": {
+          "rail": 13,
+          "divider": 10,
+          "surfaceHover": 5,
+          "ctaSurface": 6,
+          "ctaRail": 55,
+          "dangerSurface": 8
+        },
+        "states": {
+          "rowHover": "rail_to_ink",
+          "press": 1,
+          "focusRing": 2,
+          "focusOffset": 2,
+          "disabled": "dashed_rail_no_fill",
+          "menu": "square_ink_structure_hard_shadow"
+        },
+        "rules": [
+          "fixed_slots_right_aligned; missing more keeps empty slot",
+          "one_cta_per_row_signal_only_when_unassigned",
+          "destructive_only_inside_more_menu_with_confirmation",
+          "no_texture_in_table_body"
+        ]
+      }
     },
     "shell-layout": {
       "id": "ALIGN-SHELL-007",
@@ -1550,7 +1597,7 @@
     },
     {
       "path": "docs/design/lids/control-material.json",
-      "sha256": "a1d3f83e01acbf1fdd94198365b4e1eeee8f0a3eb3082f39e167735a1f7a194a"
+      "sha256": "ef5443e06752a4226a54505c62d3bcdb3aaac8565979e60bbc62429f063e3dba"
     },
     {
       "path": "docs/design/lids/shell-layout.json",
@@ -1597,7 +1644,7 @@
     "interactions": 32,
     "businessBlocks": 41
   },
-  "fingerprint": "7c8c623c27d583285c26bb5299e4eaefa6cd61d5e5c1a1a1ad95aeae3a248af4",
+  "fingerprint": "9e5b636407ec7f427ab8b16fd5d2b0bb66cd836675fe18fc6571b7f3e70fce19",
   "sharedComponents": {
     "C09": {
       "name": "动作按钮",
