@@ -153,9 +153,9 @@ export function DomainDetail({ domain, read, reload, compact = false, onSaved, s
 }
 
 /** Dialog content: one domain (or `new`). The page itself renders DomainMatrix and DomainDrawer. */
-export function DomainManagementContent({ read, reload, onlyDomain, onSaved }: { read: DomainsRead; reload: () => void; onlyDomain: string; onSaved?: () => void }) {
+export function DomainManagementContent({ read, reload, onlyDomain, onSaved, stale }: { read: DomainsRead; reload: () => void | Promise<unknown>; onlyDomain: string; onSaved?: () => void; stale?: boolean }) {
   if (!read.readable) return <p className={styles.unreadable}>领域配置和关联关系当前读不到；页面未把未知状态显示为零。</p>;
-  if (onlyDomain === 'new') return <DomainForm returnTo={read.returnTo} reload={reload} onApplied={onSaved} />;
+  if (onlyDomain === 'new') return <DomainForm returnTo={read.returnTo} reload={reload} onApplied={onSaved} disabled={stale} />;
   const domain = read.domains.find(row => row.domainRef === onlyDomain);
-  return domain ? <DomainDetail domain={domain} read={read} reload={reload} compact onSaved={onSaved} /> : <p role="alert">该领域当前读不到。</p>;
+  return domain ? <DomainDetail domain={domain} read={read} reload={reload} compact onSaved={onSaved} stale={stale} /> : <p role="alert">该领域当前读不到。</p>;
 }

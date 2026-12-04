@@ -134,3 +134,33 @@ it('does not offer edits for an existing relation in a paused domain', async () 
   expect(panel).toHaveTextContent('领域已暂停');
   expect(within(panel).queryByRole('button')).not.toBeInTheDocument();
 });
+
+
+it('recovers the original assign receipt after a fresh read shows the relation', async () => {
+  let posted = '';
+  let verified = 0;
+  vi.stubGlobal('fetch', vi.fn(async (url: string, options?: RequestInit) => {
+    if (url.endsWith('/context')) return Response.json({ epoch: 'e' });
+    if (url.includes('/receipts/')) {
+      expect(url).toContain(posted);
+      verified++;
+      return Response.json({ requestRef: posted, action: 'domain-target', outcome: 'applied', code: null, location: null });
+    }
+    expect(posted).toBe('');
+    posted = (JSON.parse(String(options?.body)) as { requestRef: string }).requestRef;
+    throw new TypeError('lost reply');
+  }));
+  const props = { reload: vi.fn(), query: '', filter: 'all' as const, current: null, openDomain: null, onOpenDomain: vi.fn() };
+  const view = render(<DomainMatrix read={read()} {...props} />);
+  await userEvent.click(screen.getByRole('button', { name: '合成关键词 在 合成甲领域：未关联' }));
+  await userEvent.click(screen.getByRole('button', { name: '设为主研究' }));
+  await screen.findByRole('button', { name: '核实同一请求' });
+  view.rerender(<DomainMatrix read={read({ relations: [{ targetRef: 't2', name: '合成关键词', kindLabel: '关键词', domainRef: 'a', role: 'primary', lifecycleLabel: '巡检中' }] })} {...props} />);
+  await userEvent.click(screen.getByRole('button', { name: '合成关键词 在 合成甲领域：主研究' }));
+  await userEvent.click(screen.getByRole('button', { name: '合成关键词 在 合成甲领域：主研究' }));
+  expect(screen.getByRole('button', { name: '解除关联' })).toBeDisabled();
+  await userEvent.click(screen.getByRole('button', { name: '核实同一请求' }));
+  expect(await screen.findByText('已回执')).toBeInTheDocument();
+  expect(verified).toBe(1);
+  expect(props.reload).toHaveBeenCalledTimes(1);
+});

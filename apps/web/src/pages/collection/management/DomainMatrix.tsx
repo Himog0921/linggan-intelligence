@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
-import { CommandForm } from './CommandForm';
+import { CommandForm, hasPendingCommand } from './CommandForm';
 import { StatusTag } from './DomainManagementContent';
 import { isPaused, latest, matrixRows, roleLabel, roleText, unknown, type MatrixRow, type TargetFilter } from './domainModel';
 import type { DomainEntry, DomainsRead } from './managementApi';
@@ -7,6 +7,12 @@ import styles from './DomainMatrix.module.css';
 
 type Relation = DomainsRead['relations'][number];
 type Row = MatrixRow;
+const actions = ['assign', 'role', 'remove'] as const;
+type CellAction = typeof actions[number];
+
+function pendingAction(domainRef: string, targetRef: string) {
+  return actions.find(action => hasPendingCommand('domain-target', { domain_ref: domainRef, target_ref: targetRef, action }));
+}
 
 function CellPanel({ id, domain, row, relation, read, reload, onDone, onClose, onBusyChange, cell }: {
   id: string; domain: DomainEntry; row: Row; relation: Relation | undefined; read: DomainsRead; reload: () => void | Promise<unknown>;
@@ -15,9 +21,9 @@ function CellPanel({ id, domain, row, relation, read, reload, onDone, onClose, o
   const panel = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
   useEffect(() => { close.current = onClose; });
-  const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [busyAction, setBusyAction] = useState<CellAction | null>(null);
   const busy = busyAction !== null;
-  function actionBusy(action: string, pending: boolean) {
+  function actionBusy(action: CellAction, pending: boolean) {
     setBusyAction(pending ? action : null);
     onBusyChange(pending);
   }
@@ -41,35 +47,31 @@ function CellPanel({ id, domain, row, relation, read, reload, onDone, onClose, o
     event.stopPropagation(); onClose(); cell?.focus();
   }
   const paused = isPaused(domain.status);
+  const editable = read.relationsReadable && !paused;
+  const lockedAction = busyAction ?? pendingAction(domain.domainRef, row.targetRef);
   const fields = { domain_ref: domain.domainRef, target_ref: row.targetRef };
   return <div id={id} ref={panel} className={styles.panel} role="group" tabIndex={-1} aria-label={`${row.name} 在 ${domain.name} 的用途`} onKeyDown={keydown}>
     <p className={styles.panelHead}><b>{row.name}</b> · {domain.name}</p>
-    {!read.relationsReadable && !busy
-      ? <p className={styles.panelNote}>关联关系当前读不到，暂不能改动。</p>
-      : paused
-      ? <p className={styles.panelNote}>领域已暂停，不能新增关联。恢复领域后才能新增或更改关联；现有关系与历史保留。</p>
-      : relation
-      ? <>
-        <CommandForm action="domain-target" className={styles.panelForm} returnTo={read.returnTo} onWritten={reload} onApplied={onDone}
-          disabled={busyAction === 'remove'} onBusyChange={pending => actionBusy('role', pending)} fields={{ ...fields, action: 'role' }}>
-          {(['primary', 'reference'] as const).map(role => <button key={role} type="submit" name="role" value={role} className="c-btn-quiet" disabled={relation.role === role} aria-pressed={relation.role === role}>
-            {relation.role === role ? `当前：${roleText[role]}` : `改为${roleText[role]}`}
-          </button>)}
-        </CommandForm>
-        <CommandForm action="domain-target" className={styles.panelForm} returnTo={read.returnTo} onWritten={reload} onApplied={onDone}
-          disabled={busyAction === 'role'} onBusyChange={pending => actionBusy('remove', pending)} fields={{ ...fields, action: 'remove' }}>
-          <button type="submit" className={`c-btn-quiet ${styles.remove}`}>解除关联</button>
-        </CommandForm>
-        <p className={styles.panelNote}>{relation.kindLabel} · {relation.lifecycleLabel}。改动只影响今后的当前关系，已冻结的材料用途不改写。</p>
-      </>
-      : <>
-          <CommandForm action="domain-target" className={styles.panelForm} returnTo={read.returnTo} onWritten={reload} onApplied={onDone}
-            onBusyChange={pending => actionBusy('assign', pending)} fields={{ ...fields, action: 'assign' }}>
-            <button type="submit" name="role" value="primary" className="c-btn-secondary">设为主研究</button>
-            <button type="submit" name="role" value="reference" className="c-btn-quiet">设为参照</button>
-          </CommandForm>
-          <p className={styles.panelNote}>关联只改变今后的当前关系，不会自动排活或采集。</p>
-        </>}
+    {actions.map(action => {
+      const applicable = editable && (action === 'assign' ? !relation : !!relation);
+      if (!applicable && lockedAction !== action) return null;
+      return <CommandForm key={action} action="domain-target" className={styles.panelForm} returnTo={read.returnTo}
+        onWritten={reload} onApplied={onDone} disabled={!!lockedAction && lockedAction !== action}
+        onBusyChange={pending => actionBusy(action, pending)} fields={{ ...fields, action }}>
+        {action === 'assign' ? <>
+          <button type="submit" name="role" value="primary" className="c-btn-secondary">设为主研究</button>
+          <button type="submit" name="role" value="reference" className="c-btn-quiet">设为参照</button>
+        </> : action === 'role' ? (
+          (['primary', 'reference'] as const).map(role => <button key={role} type="submit" name="role" value={role} className="c-btn-quiet" disabled={relation?.role === role} aria-pressed={relation?.role === role}>
+            {relation?.role === role ? `当前：${roleText[role]}` : `改为${roleText[role]}`}
+          </button>)
+        ) : <button type="submit" className={`c-btn-quiet ${styles.remove}`}>解除关联</button>}
+      </CommandForm>;
+    })}
+    <p className={styles.panelNote}>{!read.relationsReadable ? '关联关系当前读不到，暂不能改动。'
+      : paused ? '领域已暂停，不能新增关联。恢复领域后才能新增或更改关联；现有关系与历史保留。'
+      : relation ? `${relation.kindLabel} · ${relation.lifecycleLabel}。改动只影响今后的当前关系，已冻结的材料用途不改写。`
+      : '关联只改变今后的当前关系，不会自动排活或采集。'}</p>
   </div>;
 }
 
@@ -83,7 +85,7 @@ function Cell({ domain, row, relation, read, reload, open, received, blocked, on
   const label = state === 'unknown' ? '未知' : relation ? roleLabel(relation.role) : state === 'locked' ? '—' : '＋ 关联';
   const spoken = state === 'unknown' ? '关联未知' : relation ? roleLabel(relation.role) : state === 'locked' ? '未关联，领域已暂停' : '未关联';
   return <td className={styles.cell} data-state={state}>
-    <button ref={setButton} type="button" className={styles.cellButton} disabled={state === 'unknown' || blocked}
+    <button ref={setButton} type="button" className={styles.cellButton} disabled={blocked || (state === 'unknown' && !pendingAction(domain.domainRef, row.targetRef))}
       aria-label={`${row.name} 在 ${domain.name}：${spoken}`} aria-expanded={open} aria-controls={open ? panelId : undefined}
       onClick={() => onToggle(!open)}>{label}</button>
     {received && <span className={styles.received} role="status">已回执</span>}
