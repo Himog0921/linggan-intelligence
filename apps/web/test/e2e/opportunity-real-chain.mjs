@@ -44,7 +44,7 @@ try {
       ['创作者', `/corpus/creators?domain=${domain}`],
     ]) assert.equal(await page.getByRole('navigation', { name: '依据入口' }).getByRole('link', { name, exact: true }).getAttribute('href'), expected);
     // D-068: one card per problem, ordered by the server's cross-protocol mentioners, high to low.
-    const counts = await list.locator('article > dl:first-of-type dd [title]').evaluateAll(nodes => nodes.map(node => Number(node.getAttribute('title'))));
+    const counts = await list.locator('article > dl:first-of-type > div:first-child dd [title]').evaluateAll(nodes => nodes.map(node => Number(node.getAttribute('title'))));
     assert.ok(counts.length > 0 && counts.every(Number.isInteger), `mentioner titles are exact counts: ${counts}`);
     assert.ok(counts.every((value, index) => index === 0 || counts[index - 1] >= value), `rows ordered by mentioners: ${counts}`);
     assert.equal(await list.getByText(/采集协议|不可比较|质量标记/u).count(), 0, 'protocol and quality detail stays on the card page');
@@ -83,7 +83,7 @@ try {
   }
   await step('P1 reads comment, work and creator evidence from the real API', async () => {
     await page.goto(`${origin}/opportunity?domain=${domain}&problem=${problems[0]}`, { waitUntil: 'networkidle' });
-    for (const [name, kind] of [['评论依据', 'comments'], ['作品依据', 'works'], ['作者依据', 'creators']]) {
+    for (const [name, kind] of [['评论依据', 'comments'], ['作品依据', 'works'], ['作者依据', 'creator_mentions']]) {
       const response = page.waitForResponse(r => r.url().includes(`/evidence?kind=${kind}`));
       await page.getByRole('button', { name }).click();
       const result = await response;

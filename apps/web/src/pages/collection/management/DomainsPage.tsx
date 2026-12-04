@@ -20,34 +20,35 @@ function returnDomain(returnTo: string): string | null {
   try { return new URL(returnTo, window.location.origin).searchParams.get('domain'); } catch { return null; }
 }
 
-function Toolbar({ read, query, onQuery, filter, onFilter, onCreate }: {
-  read: DomainsRead; query: string; onQuery: (value: string) => void; filter: TargetFilter; onFilter: (value: TargetFilter) => void; onCreate: () => void;
+function Toolbar({ read, query, onQuery, filter, onFilter, onCreate, busy }: {
+  read: DomainsRead; query: string; onQuery: (value: string) => void; filter: TargetFilter; onFilter: (value: TargetFilter) => void; onCreate: () => void; busy: boolean;
 }) {
   const active = read.domains.filter(domain => domain.status === 'active').length;
   const unassigned = unassignedCount(read);
   const targets = read.targetsReadable ? `${read.targets.length} 个观察目标` : '观察目标数未知';
   const options = [
-    { key: 'all', label: '全部' },
-    ...kindLabels(read).map(label => ({ key: `kind:${label}`, label })),
-    { key: 'unassigned', label: '未归属任何领域', count: unassigned ?? '未知', disabled: unassigned === null, reason: '目标或关联当前读不到' },
+    { key: 'all', label: '全部', disabled: busy },
+    ...kindLabels(read).map(label => ({ key: `kind:${label}`, label, disabled: busy })),
+    { key: 'unassigned', label: '未归属任何领域', count: unassigned ?? '未知', disabled: busy || unassigned === null, reason: '目标或关联当前读不到' },
   ];
   return <div className={`c-toolbar ${styles.toolbar}`}>
     <ManagementReturn returnTo={read.returnTo} />
     {read.readable && <>
-      <FindField className={styles.find} value={query} onCommit={onQuery} label="查找观察目标" placeholder="目标名称" trigger="debounce_250" />
+      <FindField disabled={busy} className={styles.find} value={query} onCommit={onQuery} label="查找观察目标" placeholder="目标名称" trigger="debounce_250" />
       <ViewSwitch label="观察目标范围" value={filter} options={options} onChange={onFilter} />
     </>}
     <p className={styles.result} aria-live="polite">
       {read.readable ? `${targets} · 未归属 ${unassigned ?? '未知'} · ${read.domains.length} 个领域（运行中 ${active} · 已暂停 ${read.domains.length - active}）` : '领域数量未知'}
       <span>读取于 {read.asOf ?? '时刻未知'}</span>
     </p>
-    {read.readable && <button type="button" className="c-btn-secondary" aria-haspopup="dialog" onClick={onCreate}><IntelligenceIcon name="add" size={16} />新建领域</button>}
+    {read.readable && <button type="button" className="c-btn-secondary" aria-haspopup="dialog" disabled={busy} onClick={onCreate}><IntelligenceIcon name="add" size={16} />新建领域</button>}
   </div>;
 }
 
 export function DomainsPage() {
   const read = useManagementRead(loadDomains);
   const [drawer, setDrawer] = useState<DomainSelection>(null);
+  const [cellBusy, setCellBusy] = useState(false);
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<TargetFilter>('all');
   // A created domain opens only once a fresh server read lists it under the submitted name.
@@ -57,8 +58,8 @@ export function DomainsPage() {
   const selection = drawer === 'new' && createdRef ? createdRef : drawer;
   function open(next: DomainSelection) { setCreated(null); setDrawer(next); }
   const phase = read.error ? 'stale_error' : data ? (read.refreshing ? 'refreshing' : 'ready') : read.loading ? 'initial' : 'ready';
-  const reload = () => void read.reload();
-  return <CollectionFrame section="domains" toolbar={data ? <Toolbar read={data} query={query} onQuery={setQuery} filter={filter} onFilter={setFilter} onCreate={() => open('new')} /> : undefined}>
+  const reload = () => read.reload();
+  return <CollectionFrame section="domains" toolbar={data ? <Toolbar busy={cellBusy} read={data} query={query} onQuery={value => { if (!cellBusy) setQuery(value); }} filter={filter} onFilter={setFilter} onCreate={() => open('new')} /> : undefined}>
     <LoadingState
       phase={phase}
       subject="领域配置"
@@ -76,9 +77,9 @@ export function DomainsPage() {
                 <span data-key="primary">主研究</span><span data-key="reference">参照</span><span data-key="locked">领域已暂停，不能新增关联</span>
                 <small>点格子关联或改用途，点列头查看领域详情。关联只改变今后的当前关系，不会自动排活或采集。</small>
               </p>
-              <DomainMatrix read={data} reload={reload} query={query} filter={filter} current={returnDomain(data.returnTo)} openDomain={selection === 'new' ? null : selection} onOpenDomain={open} />
+              <DomainMatrix read={data} reload={reload} query={query} filter={filter} current={returnDomain(data.returnTo)} openDomain={selection === 'new' ? null : selection} onOpenDomain={open} onBusyChange={setCellBusy} />
             </>}
-        {selection && data.readable && <DomainDrawer selection={selection} read={data} reload={reload} onClose={() => open(null)} onCreated={name => { if (name) setCreated(name); }} />}
+        {selection && data.readable && <DomainDrawer selection={selection} read={data} reload={reload} stale={read.refreshing || read.error} onClose={() => open(null)} onCreated={name => { if (name) setCreated(name); }} />}
       </section> : undefined}
     </LoadingState>
   </CollectionFrame>;

@@ -1,4 +1,4 @@
-import { useId, useRef, type ReactNode } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import { CommandForm } from './CommandForm';
 import { isPaused, latest, roleText, unknown } from './domainModel';
 import type { DomainEntry, DomainsRead } from './managementApi';
@@ -14,18 +14,18 @@ export function StatusTag({ status }: { status: string }) {
   return <span className={styles.status} data-status={isPaused(status) ? 'paused' : 'active'}>{statusText(status)}</span>;
 }
 
-export function DomainForm({ domain, returnTo, reload, onApplied, onCreated }: {
-  domain?: DomainEntry; returnTo: string; reload: () => void; onApplied?: () => void; onCreated?: (name: string) => void;
+export function DomainForm({ domain, returnTo, reload, onApplied, onCreated, disabled, onBusyChange }: {
+  domain?: DomainEntry; returnTo: string; reload: () => void | Promise<unknown>; onApplied?: () => void; onCreated?: (name: string) => void;
+  disabled?: boolean; onBusyChange?: (busy: boolean) => void;
 }) {
-  // The form resets before onApplied runs, so the submitted name is kept here for the caller to find the new domain.
-  const submitted = useRef('');
   return <CommandForm action="domain-save" resetOnApplied={!domain} className={`${domain ? 'domain-fields' : 'domain-create'} ${styles.form}`}
-    returnTo={returnTo} onWritten={reload} onApplied={() => { onApplied?.(); if (!domain) onCreated?.(submitted.current.trim()); }}
+    returnTo={returnTo} onWritten={reload} disabled={disabled} onBusyChange={onBusyChange}
+    onApplied={fields => { onApplied?.(); if (!domain && typeof fields.name === 'string') onCreated?.(fields.name.trim()); }}
     fields={domain ? { domain_ref: domain.domainRef } : {}}>
     {!domain && <p className={`${styles.wide} ${styles.lead}`}>只保存研究边界与说明，不会触发平台访问、搜索或采集。新建领域默认运行中，创建后矩阵会多出这一列。</p>}
     {/* Status has its own pause/resume action; saving settings keeps the status the read reported. */}
     <input type="hidden" name="status" value={domain?.status ?? 'active'} />
-    <label className={`${styles.field} ${styles.wide}`}><span>名称</span><input name="name" required maxLength={120} defaultValue={domain?.name ?? ''} onInput={event => { submitted.current = event.currentTarget.value; }} /></label>
+    <label className={`${styles.field} ${styles.wide}`}><span>名称</span><input name="name" required maxLength={120} defaultValue={domain?.name ?? ''} /></label>
     <label className={`${styles.field} ${styles.wide}`}><span>说明</span><input name="description" maxLength={1000} placeholder="暂无领域说明" defaultValue={domain?.description ?? ''} /></label>
     <label className={`${styles.field} ${styles.wide}`}><span>研究目标</span><input name="research_goal" maxLength={1000} placeholder="这个领域想回答的问题" defaultValue={domain?.researchGoal ?? ''} /></label>
     <div className={styles.formActions}>
@@ -36,9 +36,12 @@ export function DomainForm({ domain, returnTo, reload, onApplied, onCreated }: {
 }
 
 /** Pause/resume writes the same domain-save command with the read's current settings and the other status. */
-function StatusAction({ domain, returnTo, reload }: { domain: DomainEntry; returnTo: string; reload: () => void }) {
+function StatusAction({ domain, returnTo, reload, disabled, onBusyChange }: {
+  domain: DomainEntry; returnTo: string; reload: () => void | Promise<unknown>;
+  disabled: boolean; onBusyChange: (busy: boolean) => void;
+}) {
   const paused = isPaused(domain.status);
-  return <CommandForm action="domain-save" className={styles.statusAction} returnTo={returnTo} onWritten={reload}
+  return <CommandForm action="domain-save" className={styles.statusAction} returnTo={returnTo} onWritten={reload} disabled={disabled} onBusyChange={onBusyChange}
     fields={{ domain_ref: domain.domainRef, name: domain.name, description: domain.description ?? '', research_goal: domain.researchGoal ?? '', status: paused ? 'active' : 'paused' }}>
     <button className="c-btn-secondary" type="submit">{paused ? '恢复领域' : '暂停领域'}</button>
     <small>{paused ? '恢复后可重新接受新的关联与采集申请。' : '暂停只暂缓新工作；已认领的执行有界结束，历史材料保留。'}</small>
@@ -119,13 +122,22 @@ function Relations({ domain, read, reload }: { domain: DomainEntry; read: Domain
  * One domain's identity, status action, facts, lanes and settings. The page drawer leaves relations to the matrix;
  * the compact dialog (no matrix) keeps its own relation table and puts settings first because it opens to edit.
  */
-export function DomainDetail({ domain, read, reload, compact = false, onSaved }: { domain: DomainEntry; read: DomainsRead; reload: () => void; compact?: boolean; onSaved?: () => void }) {
-  const settings = <Section title="领域设置"><DomainForm domain={domain} returnTo={read.returnTo} reload={reload} onApplied={onSaved} /></Section>;
+export function DomainDetail({ domain, read, reload, compact = false, onSaved, stale = false, onBusyChange }: {
+  domain: DomainEntry; read: DomainsRead; reload: () => void | Promise<unknown>; compact?: boolean; onSaved?: () => void;
+  stale?: boolean; onBusyChange?: (busy: boolean) => void;
+}) {
+  const [activeForm, setActiveForm] = useState<'settings' | 'status' | null>(null);
+  function formBusy(form: 'settings' | 'status', busy: boolean) {
+    setActiveForm(busy ? form : null);
+    onBusyChange?.(busy);
+  }
+  const settings = <Section title="领域设置"><DomainForm domain={domain} returnTo={read.returnTo} reload={reload} onApplied={onSaved}
+    disabled={stale || activeForm === 'status'} onBusyChange={busy => formBusy('settings', busy)} /></Section>;
   return <article className={`domain-card ${styles.detail}`} data-domain-ref={domain.domainRef} data-compact={compact || undefined}>
     <div className={styles.identity}>
       <div className={styles.titleRow}><h2>{domain.name}</h2><StatusTag status={domain.status} /></div>
       <p className={styles.consequence}>{statusConsequence(domain.status)}</p>
-      <StatusAction domain={domain} returnTo={read.returnTo} reload={reload} />
+      <StatusAction domain={domain} returnTo={read.returnTo} reload={reload} disabled={stale || activeForm === 'settings'} onBusyChange={busy => formBusy('status', busy)} />
       <nav className={styles.links} aria-label={`${domain.name} 的相关页面`}>
         <a href={`/collection/targets?domain=${encodeURIComponent(domain.domainRef)}`}>查看该领域目标</a>
         <a href={`/corpus/evidence?domain=${encodeURIComponent(domain.domainRef)}`}>查看该领域材料</a>

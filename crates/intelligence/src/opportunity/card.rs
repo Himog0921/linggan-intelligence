@@ -22,7 +22,8 @@ use uuid::Uuid;
 
 pub use read::{
     EvidenceKind, EvidenceQuery, OpportunityListQuery, OpportunityReadError, read_card,
-    read_card_in_domain, read_evidence, read_evidence_in_domain, read_opportunities,
+    read_card_in_domain, read_card_summary_in_domain, read_evidence, read_evidence_in_domain,
+    read_opportunities,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -291,6 +292,30 @@ async fn check_invariant_ids(
     .into())
 }
 
+async fn load_problem_statuses(
+    tx: &mut Transaction<'_, Postgres>,
+    pending: &[Uuid],
+) -> Result<BTreeMap<Uuid, read_model::ProblemStatus>, CardError> {
+    sqlx::query_as::<_, (Uuid, String)>(
+        "SELECT p.problem_ref,source.state FROM linggan_opportunity_problem p
+         JOIN linggan_comment_problem_current source ON source.problem_ref=p.source_ref
+         WHERE p.problem_ref=ANY($1)",
+    )
+    .bind(pending)
+    .fetch_all(&mut **tx)
+    .await?
+    .into_iter()
+    .map(|(problem, state)| {
+        let status = match state.as_str() {
+            "candidate" => read_model::ProblemStatus::Candidate,
+            "formal" => read_model::ProblemStatus::Formal,
+            _ => return Err(CardError::InvalidMetrics),
+        };
+        Ok((problem, status))
+    })
+    .collect()
+}
+
 /// Read phase first: every domain-wide read happens before the first write. Readers sign the
 /// card, change-queue, mention and metric tables with NOWAIT, so the row-exclusive locks this
 /// batch takes are held only for the short write phase at the end.
@@ -338,12 +363,21 @@ async fn build_pending_cards(
     )
     .await?;
     let metric_exclusions = metrics.exclusions().to_vec();
-    let mut mentioners = metrics
-        .problem_mentioners(version, pending)
+    let mut evidence = metrics
+        .problem_evidence(version, pending)
         .ok_or(CardError::MissingMetrics)?;
+    let author_ids: Vec<_> = evidence
+        .values()
+        .flat_map(|item| item.authors.iter().map(|author| author.id.clone()))
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let problem_statuses = load_problem_statuses(tx, pending).await?;
     // Write phase.
     metrics.write(tx).await?;
-    let detail_names = groups::detail_names(tx, pending, taxonomy, version, as_of).await?;
+    let detail_names =
+        groups::detail_names(tx, pending, &author_ids, taxonomy, version, as_of).await?;
+    let evidence_names = groups::evidence_names(tx, &author_ids, as_of, &detail_names).await?;
     let inputs = CardInputs {
         domain,
         taxonomy,
@@ -357,10 +391,31 @@ async fn build_pending_cards(
     };
     for &problem in pending {
         let selected = voices.remove(&problem).unwrap_or_default();
-        let total = mentioners
-            .remove(&problem)
-            .ok_or(CardError::MissingMetrics)?;
-        store_pending_card(tx, problem, &inputs, selected, total, report).await?;
+        let evidence = evidence.remove(&problem).ok_or(CardError::MissingMetrics)?;
+        let summary = read_model::EvidenceSummary {
+            problem_status: problem_statuses.get(&problem).copied(),
+            works: evidence.works,
+            source_refs: evidence.source_refs,
+            authors: evidence
+                .authors
+                .into_iter()
+                .map(|author| read_model::AuthorMention {
+                    name: evidence_names.get(&author.id).cloned(),
+                    creator_id: author.id,
+                    mentioners: author.mentioners,
+                    works: author.works,
+                })
+                .collect(),
+        };
+        store_pending_card(
+            tx,
+            problem,
+            &inputs,
+            selected,
+            (evidence.mentioners_total, summary),
+            report,
+        )
+        .await?;
     }
     check_invariant_ids(tx, batch, super::invariants::AFTER_CARD_WRITES).await
 }
@@ -370,7 +425,7 @@ async fn store_pending_card(
     problem: Uuid,
     inputs: &CardInputs<'_>,
     selected: voices::SelectedVoices,
-    mentioners_total: u64,
+    evidence: (u64, read_model::EvidenceSummary),
     report: &mut CardRebuildReport,
 ) -> Result<(), CardError> {
     let current_revision: i64 = sqlx::query_scalar(
@@ -379,7 +434,7 @@ async fn store_pending_card(
     .bind(problem)
     .fetch_one(&mut **tx)
     .await?;
-    let (card, excluded) = assemble_card(tx, problem, inputs, selected, mentioners_total).await?;
+    let (card, excluded) = assemble_card(tx, problem, inputs, selected, evidence).await?;
     let flags: std::collections::BTreeSet<&str> = card
         .flags
         .iter()
@@ -652,7 +707,7 @@ async fn assemble_card(
     problem: Uuid,
     inputs: &CardInputs<'_>,
     selected: voices::SelectedVoices,
-    mentioners_total: u64,
+    evidence: (u64, read_model::EvidenceSummary),
 ) -> Result<(model::Card, BTreeMap<String, usize>), CardError> {
     let CardInputs {
         taxonomy,
@@ -672,6 +727,7 @@ async fn assemble_card(
     let demand_groups = groups::demand(tx, problem, taxonomy, version, as_of, params).await?;
     let creator_groups = groups::creators(tx, problem, inputs).await?;
     let (sample_voices, excluded) = selected;
+    let (mentioners_total, evidence_summary) = evidence;
     let (exclusions, flags) = context::exclusions_and_flags(
         domain_context,
         version,
@@ -722,6 +778,7 @@ async fn assemble_card(
         flags,
         exclusions,
         limitations,
+        evidence_summary,
     };
     Ok((card, excluded))
 }

@@ -6,6 +6,7 @@ import { ActionButton } from "../../shared/ActionButton";
 import * as api from "./api";
 import { Dialog } from "./ui";
 import { c } from "./styles";
+import { useOpsLeave } from "./useOpsLeave";
 
 const MAX_I32 = 2_147_483_647;
 
@@ -34,12 +35,18 @@ export function NativeDailyDialog({ close, item }: { close: () => void; item?: a
   const locked = submitting || retrySameRequest;
 
   function requestClose() {
+    if (submitting) return;
     if (retrySameRequest) {
       setMessage("本次结果尚未确认，请先重试同一请求；字段已锁定，避免换请求身份后重复登记。");
       return;
     }
     close();
   }
+  const dirty = businessDate !== (item?.businessDate || "") || linksOpened !== (item?.linksOpened?.toString() || "")
+    || followersGained !== (item?.followersGained?.toString() || "");
+  // 结果未确认时先拦住（保留同一请求身份）；有未提交的输入时再确认是否放弃。
+  const guard = useOpsLeave({ dirty: dirty && !retrySameRequest, pending: submitting || retrySameRequest, onClose: requestClose });
+  const leave = () => submitting || retrySameRequest ? requestClose() : guard.requestClose();
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
@@ -94,13 +101,13 @@ export function NativeDailyDialog({ close, item }: { close: () => void; item?: a
     }
   }
 
-  return <Dialog label={editing ? "修正原生日报" : "填写原生日报"} onClose={requestClose}><form className={c("ops-dialog-body")} onSubmit={submit}>
+  return <><Dialog label={editing ? "修正原生日报" : "填写原生日报"} onClose={leave}><form className={c("ops-dialog-body")} onSubmit={submit}>
     <h2><IntelligenceIcon name={editing ? "edit" : "add"} size={18}/> {editing ? "修正日报" : "填写日报"}</h2>
     <p className={c("ops-note")}>留空是“未填写”，填 0 才是“当天为零”。{editing ? "本次按读到的版本保存；若他人已更新，服务端会拒绝覆盖。" : "日报归属当前会话的运营人，服务端会拒绝覆盖已有版本。"}</p>
     <label>日期<input type="date" required value={businessDate} onChange={event => setBusinessDate(event.target.value)} disabled={locked || editing} /></label>
     <label>打开（可选）<input type="number" min="0" max={MAX_I32} step="1" inputMode="numeric" value={linksOpened} onChange={event => setLinksOpened(event.target.value)} disabled={locked} /></label>
     <label>加微（可选）<input type="number" min="0" max={MAX_I32} step="1" inputMode="numeric" value={followersGained} onChange={event => setFollowersGained(event.target.value)} disabled={locked} /></label>
     {message ? <p role="status">{message}</p> : null}
-    <footer><ActionButton type="button" onClick={requestClose} disabled={submitting}>取消</ActionButton><ActionButton type="submit" disabled={submitting}>{submitting ? "正在提交…" : retrySameRequest ? "重试同一请求" : editing ? "保存修正" : "登记日报"}</ActionButton></footer>
-  </form></Dialog>;
+    <footer><ActionButton type="button" onClick={leave} disabled={submitting}>取消</ActionButton><ActionButton type="submit" disabled={submitting}>{submitting ? "正在提交…" : retrySameRequest ? "重试同一请求" : editing ? "保存修正" : "登记日报"}</ActionButton></footer>
+  </form></Dialog>{guard.confirmation}</>;
 }

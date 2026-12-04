@@ -9,8 +9,8 @@ use axum::{
 };
 use linggan_evidence::{
     BrowserPairingError, CollectionControlError, InstallationCheckIn, PublicBrowserStation,
-    authenticate_public_browser, decide_dispatch, issue_browser_pairing_code, pair_public_browser,
-    record_dispatch_answer, touch_public_browser,
+    authenticate_public_browser, decide_dispatch_after_receipt, issue_browser_pairing_code,
+    pair_public_browser, record_dispatch_answer, touch_public_browser,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -203,16 +203,24 @@ async fn authenticate(
     }
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PollRequest {
+    #[serde(flatten)]
+    facts: BrowserFacts,
+    continue_after_receipt: Option<Uuid>,
+}
+
 async fn poll(
     State(state): State<LocalWebState>,
     headers: HeaderMap,
-    Json(input): Json<BrowserFacts>,
+    Json(input): Json<PollRequest>,
 ) -> Response {
     let (identity, station) = match authenticate(&state, &headers).await {
         Ok(result) => result,
         Err(response) => return response,
     };
-    if !input.is_valid() {
+    if !input.facts.is_valid() {
         return fail(StatusCode::UNPROCESSABLE_ENTITY, "browser_poll_invalid");
     }
     let Some(database) = state.database.database() else {
@@ -221,17 +229,31 @@ async fn poll(
     if touch_public_browser(
         database,
         &station,
-        &input.plugin_version,
-        &json!(input.capabilities),
+        &input.facts.plugin_version,
+        &json!(input.facts.capabilities),
     )
     .await
     .is_err()
     {
         return unavailable();
     }
-    match decide_dispatch(database, &identity.key, &identity.credential).await {
+    match decide_dispatch_after_receipt(
+        database,
+        &identity.key,
+        &identity.credential,
+        input.continue_after_receipt,
+    )
+    .await
+    {
         Ok(decision) => {
-            let _ = record_dispatch_answer(database, &identity.key, &decision).await;
+            if input.continue_after_receipt.is_none()
+                || matches!(
+                    decision,
+                    linggan_evidence::DispatchDecision::Dispatch { .. }
+                )
+            {
+                let _ = record_dispatch_answer(database, &identity.key, &decision).await;
+            }
             let media_pending = media::has_pending(database, station.installation_ref)
                 .await
                 .unwrap_or(false);

@@ -11225,7 +11225,7 @@
     "selected": "M2",
     "decision": "ALIGN-MATERIAL-006",
     "normativeSource": "docs/design/lids/control-material.json",
-    "sha256": "a1d3f83e01acbf1fdd94198365b4e1eeee8f0a3eb3082f39e167735a1f7a194a",
+    "sha256": "ef5443e06752a4226a54505c62d3bcdb3aaac8565979e60bbc62429f063e3dba",
     "currentEntryMode": "M2_only",
     "historicalCandidates": [
       "M1 ink with no static shadow",

@@ -24,7 +24,7 @@ globalThis.chrome = {
 };
 const mockChrome = globalThis.chrome;
 
-const { patrolAlarmSchedule, recoverPatrolWakeAfterLifecycleRestart } = await import('../src/linggan/background.js');
+const { continueCachedDetailSession, patrolAlarmSchedule, recoverPatrolWakeAfterLifecycleRestart } = await import('../src/linggan/background.js');
 globalThis.chrome = originalChrome;
 
 test('the local station recheck remains durable after MV3 worker collection', () => {
@@ -57,4 +57,44 @@ test('a lifecycle restart has a durable one-minute bootstrap before the first se
       periodInMinutes: 1,
     },
   }]);
+});
+
+test('same-note continuation needs both final cache and a completed live receipt', async () => {
+  const taskSpec = {
+    taskId: 'detail-task', target: { contentExternalId: 'note-1' }, capabilitiesRequested: ['content_detail'],
+  };
+  const successor = {
+    taskId: 'media-task', target: { contentExternalId: 'note-1' }, capabilitiesRequested: ['media_slots'],
+  };
+  const session = { contentExternalId: 'note-1', plan: { lanes: ['content_detail', 'media_slots'] } };
+  const row = { status: 'acknowledged', receipt: { receiptRef: 'detail-receipt', executionEffect: 'COMPLETED_LIVE_STEP' } };
+  const claim = { mayExecute: true, leaseRef: 'lease-1', taskSpec: successor };
+  const calls = [];
+  const dependencies = {
+    preparations: { get: async () => ({ leaseRef: 'lease-1' }) },
+    sessions: { getForTask: async () => session },
+    outbox: { getByIdempotencyKey: async () => row },
+    claimNext: async (receiptRef) => { calls.push(receiptRef); return claim; },
+    enqueueLane: async (value) => { calls.push(value); },
+  };
+  await continueCachedDetailSession(taskSpec, dependencies);
+  assert.deepEqual(calls, [], 'existing cache or an early body receipt is insufficient');
+  session.captureFinalizedAt = 100;
+  row.status = 'in_flight';
+  await continueCachedDetailSession(taskSpec, dependencies);
+  assert.deepEqual(calls, [], 'final cache cannot advance an unacknowledged step');
+  row.status = 'acknowledged';
+  row.receipt.executionEffect = 'LOST_AUTHORITY';
+  await continueCachedDetailSession(taskSpec, dependencies);
+  assert.deepEqual(calls, [], 'late admitted material does not grant execution authority');
+  row.receipt.executionEffect = 'COMPLETED_LIVE_STEP';
+  claim.leaseRef = 'other-lease';
+  await continueCachedDetailSession(taskSpec, dependencies);
+  assert.deepEqual(calls.splice(0), ['detail-receipt']);
+  claim.leaseRef = 'lease-1';
+  await Promise.all([
+    continueCachedDetailSession(taskSpec, dependencies),
+    continueCachedDetailSession(taskSpec, dependencies),
+  ]);
+  assert.deepEqual(calls, ['detail-receipt', { leaseRef: 'lease-1', taskSpec: successor }]);
 });

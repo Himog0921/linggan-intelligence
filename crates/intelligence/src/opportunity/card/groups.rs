@@ -129,6 +129,7 @@ pub(super) async fn demand(
 pub(super) async fn detail_names(
     tx: &mut Transaction<'_, Postgres>,
     problems: &[Uuid],
+    additional_authors: &[String],
     taxonomy: i64,
     version: i32,
     as_of: &str,
@@ -137,7 +138,8 @@ pub(super) async fn detail_names(
         "WITH creators AS MATERIALIZED ( \
            SELECT DISTINCT creator_id FROM linggan_opportunity_creator_problem_density \
            WHERE problem_ref=ANY($1) AND taxonomy_version=$2 AND metric_def_version=$3 \
-             AND computed_as_of=$4::timestamptz), \
+             AND computed_as_of=$4::timestamptz \
+           UNION SELECT unnest($5::text[])), \
          candidates AS MATERIALIZED ( \
            SELECT detail.author_external_id,detail.creator_display_name,detail.observed_at, \
              detail.created_at,detail.material_ref \
@@ -157,6 +159,7 @@ pub(super) async fn detail_names(
     .bind(taxonomy)
     .bind(version)
     .bind(as_of)
+    .bind(additional_authors)
     .fetch_all(&mut **tx)
     .await?;
     rows.into_iter()
@@ -169,6 +172,35 @@ pub(super) async fn detail_names(
             ))
         })
         .collect()
+}
+
+pub(super) async fn evidence_names(
+    tx: &mut Transaction<'_, Postgres>,
+    authors: &[String],
+    as_of: &str,
+    detail_names: &BTreeMap<String, String>,
+) -> Result<BTreeMap<String, String>, CardError> {
+    let rows = sqlx::query_as::<_, (String, Option<String>)>(
+        "SELECT author.id,profile.name FROM unnest($1::text[]) author(id)
+         LEFT JOIN LATERAL (
+           SELECT CASE WHEN p.display_name_state='KNOWN' THEN p.display_name END AS name
+           FROM linggan_material_author_profile p JOIN linggan_runtime_capture_package pkg USING(package_ref)
+           WHERE p.platform='xhs' AND p.author_external_id=author.id AND p.created_at<=$2::timestamptz
+             AND pkg.accepted_at<=$2::timestamptz AND linggan_opportunity_observed_at(p.observed_at) IS NOT NULL
+           ORDER BY linggan_opportunity_observed_at(p.observed_at) DESC,p.created_at DESC,p.material_ref DESC LIMIT 1
+         ) profile ON true",
+    )
+    .bind(authors)
+    .bind(as_of)
+    .fetch_all(&mut **tx)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(id, name)| {
+            let name = name.or_else(|| detail_names.get(&id).cloned())?;
+            Some((id, name))
+        })
+        .collect())
 }
 
 pub(super) async fn creators(

@@ -52,6 +52,25 @@ def generated():
         "action-lattice-light": f'repeating-conic-gradient(rgb(255 255 255 / {material["buttonOpacity"]}) 0% 25%,transparent 0% 50%)',
         "action-lattice-ink": f'repeating-conic-gradient(color-mix(in srgb,var(--lgi-ink) {material_source["geometry"]["secondaryMosaicInkOpacity"] * 100:g}%,transparent) 0% 25%,transparent 0% 50%)',
     })
+    row = material_source["rowAction"]
+    kebab = lambda name: re.sub(r"([A-Z])", lambda m: "-" + m[1].lower(), name)
+    role_var = {"body": "body", "secondary": "muted", "signal": "signal", "danger": "danger", "disabled": "ghost", "info": "focus"}
+    values.update({f"row-action-{kebab(k)}": f"{v}px" for k, v in row["size"].items()})
+    values.update({f"row-action-{kebab(k)}-ink": f"var(--lgi-{role_var[v]})" for k, v in row["ink"].items()})
+    mix = row["mix"]
+    values.update({
+        "row-action-rail": f'color-mix(in srgb,var(--lgi-ink) {mix["rail"]}%,transparent)',
+        "row-action-rail-hover": "var(--lgi-ink)",
+        "row-action-divider": f'color-mix(in srgb,var(--lgi-ink) {mix["divider"]}%,transparent)',
+        "row-action-surface-hover": f'color-mix(in srgb,var(--lgi-ink) {mix["surfaceHover"]}%,var(--lgi-canvas))',
+        "row-action-cta-surface": f'color-mix(in srgb,var(--lgi-signal) {mix["ctaSurface"]}%,var(--lgi-canvas))',
+        "row-action-cta-rail": f'color-mix(in srgb,var(--lgi-signal) {mix["ctaRail"]}%,transparent)',
+        "row-action-danger-surface": f'color-mix(in srgb,var(--lgi-danger) {mix["dangerSurface"]}%,var(--lgi-canvas))',
+        "row-action-press": f'{row["states"]["press"]}px',
+        "row-action-focus-ring": f'{row["states"]["focusRing"]}px',
+        "row-action-focus-offset": f'{row["states"]["focusOffset"]}px',
+        "row-action-menu-shadow": f'{material["menuShadow"]}px {material["menuShadow"]}px 0 var(--lgi-ink)',
+    })
     for key, width in ledger["widths"].items():
         values[f"ledger-col-{key}"] = f"{width}px"
     # These public aliases preserve existing consumers while moving them to one approved role.

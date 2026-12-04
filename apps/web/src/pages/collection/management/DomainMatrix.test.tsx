@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DomainMatrix } from './DomainMatrix';
@@ -40,6 +40,8 @@ describe('target × domain matrix', () => {
     expect(panel).toHaveTextContent('领域已暂停，不能新增关联');
     expect(within(panel).queryByRole('button')).not.toBeInTheDocument();
     await userEvent.keyboard('{Escape}');
+    expect(panel).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '合成关键词 在 合成暂停领域：未关联，领域已暂停' })).toHaveFocus();
   });
   it('assigns from a cell with the real command and reloads only after the server receipt', async () => {
     const calls: { path: string; body: { fields?: Record<string, unknown> } | null }[] = [];
@@ -87,4 +89,48 @@ describe('target × domain matrix', () => {
     await userEvent.click(screen.getByRole('button', { name: /合成暂停领域，已暂停，查看领域详情/ }));
     expect(onOpenDomain).toHaveBeenCalledWith('p');
   });
+});
+
+
+it('keeps the selected cell and its only active command until the receipt arrives', async () => {
+  let complete: (() => void) | undefined;
+  vi.stubGlobal('fetch', vi.fn(async (url: string, options?: RequestInit) => {
+    if (url.endsWith('/context')) return Response.json({ epoch: 'e' });
+    const { requestRef } = JSON.parse(String(options?.body)) as { requestRef: string };
+    await new Promise<void>(resolve => { complete = resolve; });
+    return Response.json({ requestRef, action: 'domain-target', outcome: 'applied', code: null, location: null });
+  }));
+  const reload = vi.fn();
+  show(read(), { reload });
+  const selected = screen.getByRole('button', { name: '合成博主 在 合成甲领域：参照' });
+  await userEvent.click(selected);
+  await userEvent.click(screen.getByRole('button', { name: '改为主研究' }));
+  await waitFor(() => expect(complete).toBeDefined());
+  expect(selected).toBeDisabled();
+  expect(screen.getByRole('button', { name: '合成关键词 在 合成甲领域：未关联' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: '解除关联' })).toBeDisabled();
+  await userEvent.click(selected);
+  expect(selected).toHaveAttribute('aria-expanded', 'true');
+  complete?.();
+  expect(await screen.findByText('已回执')).toBeInTheDocument();
+  expect(reload).toHaveBeenCalledTimes(1);
+  await waitFor(() => expect(selected).toHaveFocus());
+});
+
+it('removes mutation controls from an open cell when relation reads become unknown', async () => {
+  const props = { reload: vi.fn(), query: '', filter: 'all' as const, current: null, openDomain: null, onOpenDomain: vi.fn() };
+  const view = render(<DomainMatrix read={read()} {...props} />);
+  await userEvent.click(screen.getByRole('button', { name: '合成博主 在 合成甲领域：参照' }));
+  view.rerender(<DomainMatrix read={read({ relationsReadable: false, relations: [] })} {...props} />);
+  expect(screen.getByRole('group', { name: '合成博主 在 合成甲领域 的用途' })).toHaveTextContent('关联关系当前读不到');
+  expect(screen.queryByRole('button', { name: '设为主研究' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '解除关联' })).not.toBeInTheDocument();
+});
+
+it('does not offer edits for an existing relation in a paused domain', async () => {
+  show(read({ relations: [{ targetRef: 't1', name: '合成博主', kindLabel: '博主', domainRef: 'p', role: 'reference', lifecycleLabel: '巡检中' }] }));
+  await userEvent.click(screen.getByRole('button', { name: '合成博主 在 合成暂停领域：参照' }));
+  const panel = screen.getByRole('group', { name: '合成博主 在 合成暂停领域 的用途' });
+  expect(panel).toHaveTextContent('领域已暂停');
+  expect(within(panel).queryByRole('button')).not.toBeInTheDocument();
 });

@@ -56,3 +56,13 @@ for (const batchMode of [false, true]) for (const failure of [{ kind: "network" 
     expect(close).not.toHaveBeenCalled();
   });
 }
+
+it("asks before closing after only the publishing account was changed", () => {
+  const close = vi.fn();
+  const alternate = { ...account, ref: "alternate", name: "另一账号" };
+  render(<QueryClientProvider client={new QueryClient()}><NativePublicationDialog accounts={[account, alternate]} close={close} /></QueryClientProvider>);
+  fireEvent.change(screen.getByLabelText("账号"), { target: { value: alternate.ref } });
+  fireEvent.click(screen.getByRole("button", { name: "取消" }));
+  expect(screen.getByRole("dialog", { name: "放弃未应用的修改？" })).toBeInTheDocument();
+  expect(close).not.toHaveBeenCalled();
+});

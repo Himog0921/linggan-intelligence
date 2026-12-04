@@ -598,6 +598,7 @@ export async function claimLingganDispatch({
   health = null,
   browserFacts,
   onBrowserPoll,
+  continueAfterReceipt,
 } = {}) {
   if (typeof fetchImpl !== 'function') {
     return { mayExecute: false, decision: 'unavailable', message: '浏览器当前无法连接 Linggan。', nextPollAfterSeconds: 900 };
@@ -614,7 +615,9 @@ export async function claimLingganDispatch({
       method: 'POST',
       credentials: 'omit',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(PUBLIC_BROWSER_ORIGIN ? browserFacts : { installKey, installationCredential }),
+      body: JSON.stringify(PUBLIC_BROWSER_ORIGIN
+        ? { ...browserFacts, ...(continueAfterReceipt ? { continueAfterReceipt } : {}) }
+        : { installKey, installationCredential }),
     });
     const reply = await response.json().catch(() => null);
     if (PUBLIC_BROWSER_ORIGIN) await onBrowserPoll?.(reply, response.status);
@@ -641,7 +644,7 @@ export async function claimLingganDispatch({
       };
     }
     try {
-      return decodeAcquiredDispatch(body);
+      return decodeAcquiredDispatch(body, { cachedContinuation: Boolean(continueAfterReceipt) });
     } catch (error) {
       return {
         mayExecute: false,
@@ -727,7 +730,7 @@ function normalizePollSeconds(value, fallback = 300) {
  * A service response is input, not authority by itself: every identity and bounded plan is
  * checked here before background.js can open a window.
  */
-export function decodeAcquiredDispatch(body = {}) {
+export function decodeAcquiredDispatch(body = {}, { cachedContinuation = false } = {}) {
   if (body?.mayExecute !== true || String(body?.decision || '') !== 'dispatch') {
     throw new Error('dispatch_permission_invalid');
   }
@@ -736,7 +739,11 @@ export function decodeAcquiredDispatch(body = {}) {
   if (!leaseRef) throw new Error('dispatch_lease_required');
   const executionSourceUrl = String(body?.executionSourceUrl || '').trim();
   const capability = taskSpec.capabilitiesRequested[0];
-  if (['content_detail', 'comments', 'replies', 'media_slots'].includes(capability)
+  if (cachedContinuation && (!['media_slots', 'comments', 'replies'].includes(capability)
+      || executionSourceUrl || body.pageSessionPlan != null)) {
+    throw new Error('dispatch_cached_continuation_invalid');
+  }
+  if (!cachedContinuation && ['content_detail', 'comments', 'replies', 'media_slots'].includes(capability)
       && !executionSourceUrl) {
     throw new Error('dispatch_execution_source_required');
   }

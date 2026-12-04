@@ -8,53 +8,63 @@ import styles from './DomainMatrix.module.css';
 type Relation = DomainsRead['relations'][number];
 type Row = MatrixRow;
 
-function CellPanel({ id, domain, row, relation, read, reload, onDone, onClose, cell }: {
-  id: string; domain: DomainEntry; row: Row; relation: Relation | undefined; read: DomainsRead; reload: () => void;
-  onDone: () => void; onClose: () => void; cell: HTMLButtonElement | null;
+function CellPanel({ id, domain, row, relation, read, reload, onDone, onClose, onBusyChange, cell }: {
+  id: string; domain: DomainEntry; row: Row; relation: Relation | undefined; read: DomainsRead; reload: () => void | Promise<unknown>;
+  onDone: () => void; onClose: () => void; onBusyChange: (busy: boolean) => void; cell: HTMLButtonElement | null;
 }) {
   const panel = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
   useEffect(() => { close.current = onClose; });
-  const busy = () => Boolean(panel.current?.querySelector('form[aria-busy="true"]'));
+  const [busyAction, setBusyAction] = useState<string | null>(null);
+  const busy = busyAction !== null;
+  function actionBusy(action: string, pending: boolean) {
+    setBusyAction(pending ? action : null);
+    onBusyChange(pending);
+  }
   useEffect(() => {
     // The matrix scrolls both ways; bring the whole panel into view, not just its first button.
-    panel.current?.querySelector<HTMLButtonElement>('button:not([disabled])')?.focus({ preventScroll: true });
+    const first = panel.current?.querySelector<HTMLButtonElement>('button:not([disabled])') ?? panel.current;
+    first?.focus({ preventScroll: true });
     panel.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
   }, []);
   useEffect(() => {
     // An in-flight command keeps the panel open: closing it would drop the receipt this cell is waiting for.
     const outside = (event: PointerEvent) => {
-      const inPanel = panel.current?.querySelector('form[aria-busy="true"]') ?? null;
-      if (inPanel || !(event.target instanceof Node) || panel.current?.contains(event.target) || cell?.contains(event.target)) return;
+      if (busy || !(event.target instanceof Node) || panel.current?.contains(event.target) || cell?.contains(event.target)) return;
       close.current();
     };
     document.addEventListener('pointerdown', outside);
     return () => document.removeEventListener('pointerdown', outside);
-  }, [cell]);
+  }, [cell, busy]);
   function keydown(event: KeyboardEvent) {
-    if (event.key !== 'Escape' || busy()) return;
+    if (event.key !== 'Escape' || busy) return;
     event.stopPropagation(); onClose(); cell?.focus();
   }
   const paused = isPaused(domain.status);
   const fields = { domain_ref: domain.domainRef, target_ref: row.targetRef };
-  return <div id={id} ref={panel} className={styles.panel} role="group" aria-label={`${row.name} 在 ${domain.name} 的用途`} onKeyDown={keydown}>
+  return <div id={id} ref={panel} className={styles.panel} role="group" tabIndex={-1} aria-label={`${row.name} 在 ${domain.name} 的用途`} onKeyDown={keydown}>
     <p className={styles.panelHead}><b>{row.name}</b> · {domain.name}</p>
-    {relation
+    {!read.relationsReadable && !busy
+      ? <p className={styles.panelNote}>关联关系当前读不到，暂不能改动。</p>
+      : paused
+      ? <p className={styles.panelNote}>领域已暂停，不能新增关联。恢复领域后才能新增或更改关联；现有关系与历史保留。</p>
+      : relation
       ? <>
-        <CommandForm action="domain-target" className={styles.panelForm} returnTo={read.returnTo} onWritten={reload} onApplied={onDone} fields={{ ...fields, action: 'role' }}>
+        <CommandForm action="domain-target" className={styles.panelForm} returnTo={read.returnTo} onWritten={reload} onApplied={onDone}
+          disabled={busyAction === 'remove'} onBusyChange={pending => actionBusy('role', pending)} fields={{ ...fields, action: 'role' }}>
           {(['primary', 'reference'] as const).map(role => <button key={role} type="submit" name="role" value={role} className="c-btn-quiet" disabled={relation.role === role} aria-pressed={relation.role === role}>
             {relation.role === role ? `当前：${roleText[role]}` : `改为${roleText[role]}`}
           </button>)}
         </CommandForm>
-        <CommandForm action="domain-target" className={styles.panelForm} returnTo={read.returnTo} onWritten={reload} onApplied={onDone} fields={{ ...fields, action: 'remove' }}>
+        <CommandForm action="domain-target" className={styles.panelForm} returnTo={read.returnTo} onWritten={reload} onApplied={onDone}
+          disabled={busyAction === 'role'} onBusyChange={pending => actionBusy('remove', pending)} fields={{ ...fields, action: 'remove' }}>
           <button type="submit" className={`c-btn-quiet ${styles.remove}`}>解除关联</button>
         </CommandForm>
         <p className={styles.panelNote}>{relation.kindLabel} · {relation.lifecycleLabel}。改动只影响今后的当前关系，已冻结的材料用途不改写。</p>
       </>
-      : paused
-        ? <p className={styles.panelNote}>领域已暂停，不能新增关联。恢复领域后再关联；现有关系与历史保留。</p>
-        : <>
-          <CommandForm action="domain-target" className={styles.panelForm} returnTo={read.returnTo} onWritten={reload} onApplied={onDone} fields={{ ...fields, action: 'assign' }}>
+      : <>
+          <CommandForm action="domain-target" className={styles.panelForm} returnTo={read.returnTo} onWritten={reload} onApplied={onDone}
+            onBusyChange={pending => actionBusy('assign', pending)} fields={{ ...fields, action: 'assign' }}>
             <button type="submit" name="role" value="primary" className="c-btn-secondary">设为主研究</button>
             <button type="submit" name="role" value="reference" className="c-btn-quiet">设为参照</button>
           </CommandForm>
@@ -63,9 +73,9 @@ function CellPanel({ id, domain, row, relation, read, reload, onDone, onClose, c
   </div>;
 }
 
-function Cell({ domain, row, relation, read, reload, open, received, onToggle, onDone }: {
-  domain: DomainEntry; row: Row; relation: Relation | undefined; read: DomainsRead; reload: () => void;
-  open: boolean; received: boolean; onToggle: (open: boolean) => void; onDone: () => void;
+function Cell({ domain, row, relation, read, reload, open, received, blocked, onToggle, onDone, onBusyChange }: {
+  domain: DomainEntry; row: Row; relation: Relation | undefined; read: DomainsRead; reload: () => void | Promise<unknown>;
+  open: boolean; received: boolean; blocked: boolean; onToggle: (open: boolean) => void; onDone: () => void; onBusyChange: (busy: boolean) => void;
 }) {
   const panelId = useId();
   const [button, setButton] = useState<HTMLButtonElement | null>(null);
@@ -73,19 +83,20 @@ function Cell({ domain, row, relation, read, reload, open, received, onToggle, o
   const label = state === 'unknown' ? '未知' : relation ? roleLabel(relation.role) : state === 'locked' ? '—' : '＋ 关联';
   const spoken = state === 'unknown' ? '关联未知' : relation ? roleLabel(relation.role) : state === 'locked' ? '未关联，领域已暂停' : '未关联';
   return <td className={styles.cell} data-state={state}>
-    <button ref={setButton} type="button" className={styles.cellButton} disabled={state === 'unknown'}
+    <button ref={setButton} type="button" className={styles.cellButton} disabled={state === 'unknown' || blocked}
       aria-label={`${row.name} 在 ${domain.name}：${spoken}`} aria-expanded={open} aria-controls={open ? panelId : undefined}
       onClick={() => onToggle(!open)}>{label}</button>
     {received && <span className={styles.received} role="status">已回执</span>}
-    {open && <CellPanel id={panelId} domain={domain} row={row} relation={relation} read={read} reload={reload} cell={button} onDone={onDone} onClose={() => onToggle(false)} />}
+    {open && <CellPanel id={panelId} domain={domain} row={row} relation={relation} read={read} reload={reload} cell={button} onDone={() => { onDone(); requestAnimationFrame(() => button?.focus()); }} onBusyChange={onBusyChange} onClose={() => onToggle(false)} />}
   </td>;
 }
 
-export function DomainMatrix({ read, reload, query, filter, current, openDomain, onOpenDomain }: {
-  read: DomainsRead; reload: () => void; query: string; filter: TargetFilter;
-  current: string | null; openDomain: string | null; onOpenDomain: (domainRef: string) => void;
+export function DomainMatrix({ read, reload, query, filter, current, openDomain, onOpenDomain, onBusyChange }: {
+  read: DomainsRead; reload: () => void | Promise<unknown>; query: string; filter: TargetFilter;
+  current: string | null; openDomain: string | null; onOpenDomain: (domainRef: string) => void; onBusyChange?: (busy: boolean) => void;
 }) {
   const [openCell, setOpenCell] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   const [received, setReceived] = useState<string | null>(null);
   useEffect(() => {
     if (!received) return;
@@ -113,7 +124,7 @@ export function DomainMatrix({ read, reload, query, filter, current, openDomain,
         <thead><tr>
           <th scope="col" className={styles.corner}>观察目标</th>
           {read.domains.map(domain => <th key={domain.domainRef} scope="col" className={styles.head} data-domain-ref={domain.domainRef} aria-current={domain.domainRef === openDomain ? 'true' : undefined}>
-            <button type="button" onClick={() => onOpenDomain(domain.domainRef)} aria-haspopup="dialog" aria-label={`${domain.name}，${isPaused(domain.status) ? '已暂停' : '运行中'}，查看领域详情`}>
+            <button type="button" disabled={busy} onClick={() => onOpenDomain(domain.domainRef)} aria-haspopup="dialog" aria-label={`${domain.name}，${isPaused(domain.status) ? '已暂停' : '运行中'}，查看领域详情`}>
               <span className={styles.headTitle}><b>{domain.name}</b>{domain.domainRef === current && <small>当前</small>}<StatusTag status={domain.status} /></span>
               {/* Each fact is an unbreakable item, so a narrow column wraps between facts instead of inside a date. */}
               <span className={styles.headMeta}><span>{domain.targetCount} 目标</span><span>主研究 {domain.primaryTargetCount}</span><span>参照 {domain.referenceTargetCount}</span></span>
@@ -127,12 +138,13 @@ export function DomainMatrix({ read, reload, query, filter, current, openDomain,
             const count = read.relationsReadable ? memberships(row.targetRef) : null;
             const life = read.relations.find(item => item.targetRef === row.targetRef)?.lifecycleLabel;
             return <tr key={row.targetRef}>
-              <th scope="row" className={styles.target}>{row.name}<small>{life ? `${row.kindLabel} · ${life}` : row.kindLabel}</small></th>
+              <th scope="row" className={styles.target}>{row.name}<small>{row.kindLabel} · {life ?? '巡检状态未知'}</small></th>
               {read.domains.map(domain => {
                 const key = `${row.targetRef}|${domain.domainRef}`;
                 return <Cell key={key} domain={domain} row={row} relation={relations.get(key)} read={read} reload={reload}
-                  open={openCell === key} received={received === key}
-                  onToggle={open => setOpenCell(open ? key : null)} onDone={() => { setOpenCell(null); setReceived(key); }} />;
+                  open={openCell === key} received={received === key} blocked={busy}
+                  onBusyChange={pending => { setBusy(pending); onBusyChange?.(pending); }}
+                  onToggle={open => { if (!busy) setOpenCell(open ? key : null); }} onDone={() => { setOpenCell(null); setReceived(key); }} />;
               })}
               <td className={styles.member} data-unassigned={count === 0 || undefined}>{count === null ? '未知' : count === 0 ? '未归属 · 不能排活' : `${count} 个领域`}</td>
             </tr>;

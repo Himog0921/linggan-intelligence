@@ -14,40 +14,26 @@
 .reading button:disabled { color: var(--lgi-ghost); cursor: not-allowed; }
 .reading :is(a, button, summary, [tabindex]):focus-visible { outline: 2px solid var(--lgi-focus); outline-offset: 2px; }
 .header { display: flex; justify-content: space-between; align-items: start; gap: var(--lgi-space-4); padding-bottom: var(--lgi-space-5); }
-.header p, .muted, .metaLine { color: var(--lgi-muted); }
+.header p, .muted { color: var(--lgi-muted); }
 .section { padding-top: var(--lgi-space-4); border-top: 2px solid var(--lgi-ink); }
-.tableScroll { width: 100%; overflow-x: auto; border-top: 1px solid var(--lgi-hairline); }
-.series { width: 100%; border-collapse: collapse; text-align: left; }
-.series th, .series td { padding: var(--lgi-space-3); border-bottom: 1px solid var(--lgi-hairline); vertical-align: top; }
-.series thead th { color: var(--lgi-muted); font-size: var(--lgi-text-label); font-weight: var(--lgi-weight-medium); }
-.metaLine { display: block; font-size: var(--lgi-text-label); font-weight: var(--lgi-weight-regular); }
 .metricValue { font-family: var(--lgi-font-data); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .flags { display: flex; flex-wrap: wrap; gap: var(--lgi-space-1) var(--lgi-space-2); padding: 0; margin: var(--lgi-space-2) 0; list-style: none; }
 .flags li { padding: 0 var(--lgi-space-2); background: var(--lgi-canvas-sunken); color: var(--lgi-muted); font-size: var(--lgi-text-label); }
 .section summary { cursor: pointer; font-weight: var(--lgi-weight-semibold); }
 .pagination { display: flex; gap: var(--lgi-space-2); margin: var(--lgi-space-4) 0; }
-.protocolMetrics { margin: var(--lgi-space-6) 0; }
-.protocolMetrics h2 { font-size: var(--lgi-text-body); }
-.metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--lgi-space-4); border-top: 2px solid var(--lgi-ink); border-bottom: 1px solid var(--lgi-hairline); padding: var(--lgi-space-4) 0; }
+.metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--lgi-space-4); border-top: 2px solid var(--lgi-ink); border-bottom: 1px solid var(--lgi-hairline); padding: var(--lgi-space-4) 0; }
 .metrics dt { color: var(--lgi-muted); font-size: var(--lgi-text-label); }
 .metrics dd { margin: var(--lgi-space-1) 0 0; font-size: var(--lgi-type-metric-size); font-weight: var(--lgi-type-metric-weight); }
 .columns { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, .8fr) minmax(0, 1.3fr); gap: var(--lgi-space-6); align-items: start; }
 .column { min-width: 0; border-top: 2px solid var(--lgi-ink); padding-top: var(--lgi-space-4); }
-.protocol { padding: var(--lgi-space-2) 0 var(--lgi-space-4); border-bottom: 1px solid var(--lgi-hairline); }
 .notice { padding: var(--lgi-space-3); background: var(--lgi-canvas-low); }
 .supply { font-weight: var(--lgi-weight-semibold); }
-.series { min-width: calc(var(--lgi-space-24) * 3.75); font-size: var(--lgi-text-label); }
-.series th, .series td { padding: var(--lgi-space-2); }
 .evidenceList, .creators { list-style: none; margin: 0; padding: 0; }
 .evidenceList > li, .creator { padding: var(--lgi-space-3) 0; border-bottom: 1px solid var(--lgi-hairline); }
 .voice blockquote { margin: 0; font: var(--lgi-text-body)/var(--lgi-lh-body) var(--lgi-font-evidence); white-space: pre-wrap; overflow-wrap: anywhere; }
 .voiceMeta { margin-top: var(--lgi-space-1); color: var(--lgi-muted); font-size: var(--lgi-text-label); }
 .creator { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--lgi-space-1); }
-.creatorChart svg { display: block; width: 100%; height: var(--lgi-space-6); }
-.bar { fill: var(--lgi-unknown-soft); }
-.interval { stroke: var(--lgi-ink); stroke-width: 2; vector-effect: non-scaling-stroke; }
-.point { fill: var(--lgi-signal); }
-.creatorChart span, .creatorCount { color: var(--lgi-muted); font-size: var(--lgi-text-label); }
+.creatorCount { color: var(--lgi-muted); font-size: var(--lgi-text-label); }
 .evidenceTabs { display: flex; flex-wrap: wrap; gap: var(--lgi-space-2); margin: var(--lgi-space-4) 0; }
 .evidenceTabs button[aria-pressed='true'] { background: var(--lgi-ink); color: var(--lgi-on-dark); border-color: var(--lgi-ink); }
 @media (max-width: 1200px) { .columns { grid-template-columns: 1fr; } .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
