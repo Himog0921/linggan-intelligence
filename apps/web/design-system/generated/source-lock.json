@@ -1,5 +1,5 @@
 {
-  "fingerprint": "b0eaf25fe3fccc8719c9cf2ce433a6d873bc5c9e2c26ba67d29aebb762799217",
+  "fingerprint": "f3793ce6fae2098a0ac82ecc93dd98280079ea872fa3ff9bb63652f02de86d7b",
   "inputs": [
     {
       "path": "AGENTS.md",
@@ -255,7 +255,7 @@
     },
     {
       "path": "apps/web/src/pages/collection/management/DomainsPage.tsx",
-      "sha256": "d9f2fe6f3a5add24974a4c14e774daa805bb1043bcd602cf47c552415b8c4275"
+      "sha256": "a488b6101b346ef4a4f37b37a68e3ad8c16ac340fb0984951722e0c72cb79939"
     },
     {
       "path": "apps/web/src/pages/collection/management/RuntimeManagementDialog.tsx",

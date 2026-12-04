@@ -54,11 +54,19 @@ async function main() {
     assert.equal(receipt.action, action); assert.equal(receipt.outcome, expected, JSON.stringify(receipt));
     return receipt;
   }
-  // The page shows one domain at a time: the index selects it, the detail is the only .domain-card.
+  // The page is a target × domain matrix; a column head opens that domain in the Z05 drawer (the only .domain-card).
   const domainCard = name => page.locator('.domain-card').filter({ has: page.getByRole('heading', { name, exact: true }) });
+  const drawer = page.getByRole('dialog');
+  async function closeDrawer() { await page.getByRole('button', { name: '关闭领域详情', exact: true }).click(); await drawer.waitFor({ state: 'detached' }); }
   async function openDomain(name) {
-    await page.locator('nav[aria-label="领域列表"] button').filter({ has: page.getByText(name, { exact: true }) }).click();
+    await page.locator('th[data-domain-ref] button').filter({ has: page.getByText(name, { exact: true }) }).click();
     await domainCard(name).waitFor(); return domainCard(name);
+  }
+  // Each target × domain cell opens its own command panel; the cell's accessible name carries the current relation.
+  async function cellCommand(target, domain, state, button) {
+    await page.getByRole('button', { name: `${target} 在 ${domain}：${state}`, exact: true }).click();
+    const panel = page.getByRole('group', { name: `${target} 在 ${domain} 的用途`, exact: true }); await panel.waitFor();
+    await submit('domain-target', () => panel.getByRole('button', { name: button, exact: true }).click());
   }
   const stationRow = reference => page.locator(`[data-station-entry="${reference}"]`);
   async function manage(reference) {
@@ -80,33 +88,32 @@ async function main() {
     await submit('domain-save', () => create.getByRole('button', { name: '创建领域', exact: true }).click());
     const created = await eventually(() => get('domains'), value => value.domains.some(domain => domain.name === initialName));
     const domain = created.domains.find(domain => domain.name === initialName); assert(domain);
-    // A created domain is opened from the next server read; the create form is reopened empty for the duplicate check.
-    await domainCard(initialName).waitFor();
+    // A created domain is opened in the drawer from the next server read; the create form is reopened empty for the duplicate check.
+    await domainCard(initialName).waitFor(); await closeDrawer();
     await page.getByRole('button', { name: '新建领域', exact: true }).click(); assert.equal(await create.locator('[name=name]').inputValue(), '');
     await create.locator('[name=name]').fill(initialName); await create.locator('[name=research_goal]').fill('重复名称草稿必须保留');
     const duplicate = await submit('domain-save', () => create.getByRole('button', { name: '创建领域', exact: true }).click(), 'rejected');
     assert.equal(duplicate.code, 'name_taken'); assert.equal(await create.locator('[name=research_goal]').inputValue(), '重复名称草稿必须保留');
+    await closeDrawer();
     const finalName = `${initialName}-已编辑`; let card = await openDomain(initialName);
     await card.locator('.domain-fields [name=name]').fill(finalName);
     await card.locator('.domain-fields [name=research_goal]').fill('更新后的隔离研究目标');
     await submit('domain-save', () => card.getByRole('button', { name: '保存领域设置', exact: true }).click());
     await domainCard(finalName).waitFor(); card = domainCard(finalName);
-    for (const status of ['paused', 'active']) {
-      await card.locator('.domain-fields [name=status]').selectOption(status);
-      await submit('domain-save', () => card.getByRole('button', { name: '保存领域设置', exact: true }).click());
+    for (const [status, button] of [['paused', '暂停领域'], ['active', '恢复领域']]) {
+      await submit('domain-save', () => card.getByRole('button', { name: button, exact: true }).click());
       await eventually(() => get('domains'), value => value.domains.find(item => item.domainRef === domain.domainRef)?.status === status);
+      await card.getByRole('button', { name: status === 'paused' ? '恢复领域' : '暂停领域', exact: true }).waitFor();
     }
+    await closeDrawer();
     const current = await get('domains'); const target = current.targets[0]; assert(target, 'long-term synthetic target is available');
-    const add = card.locator('.domain-target-add');
-    await add.locator('[name=target_ref]').selectOption(target.targetRef); await add.locator('[name=role]').selectOption('reference');
-    await submit('domain-target', () => add.getByRole('button', { name: '关联目标', exact: true }).click());
+    await cellCommand(target.name, finalName, '未关联', '设为参照');
     await eventually(() => get('domains'), value => value.relations.some(row => row.domainRef === domain.domainRef && row.targetRef === target.targetRef && row.role === 'reference'));
-    const assigned = card.locator('tbody tr').filter({ hasText: target.name }); await assigned.waitFor();
-    await assigned.locator('[name=role]').selectOption('primary');
-    await submit('domain-target', () => assigned.getByRole('button', { name: '保存', exact: true }).click());
+    await cellCommand(target.name, finalName, '参照', '改为主研究');
     await eventually(() => get('domains'), value => value.relations.some(row => row.domainRef === domain.domainRef && row.targetRef === target.targetRef && row.role === 'primary'));
-    await submit('domain-target', () => assigned.getByRole('button', { name: `解除 ${target.name} 与本领域的关联`, exact: true }).click());
+    await cellCommand(target.name, finalName, '主研究', '解除关联');
     await eventually(() => get('domains'), value => !value.relations.some(row => row.domainRef === domain.domainRef && row.targetRef === target.targetRef));
+    await page.getByRole('button', { name: `${target.name} 在 ${finalName}：未关联`, exact: true }).waitFor();
     reports.push('domain UI create/update/pause/resume/reference/primary/remove and explicit rejection draft retention');
     await page.screenshot({ path: path.join(directory, 'management-domains-1440.png'), fullPage: false });
 
@@ -206,7 +213,7 @@ async function main() {
     assert.equal(await page.getByRole('dialog',{name:'工位管理',exact:true}).count(),0,'Back after manual close never reopens management');
     for (const [width, height] of [[1280, 720], [1024, 768], [390, 844]]) {
       await page.setViewportSize({ width, height });
-      await page.goto(endpoint('/collection/domains')); await page.locator('.domain-card').first().waitFor();
+      await page.goto(endpoint('/collection/domains')); await page.locator('.domain-management table').waitFor();
       await page.screenshot({ path: path.join(directory, `management-domains-${width}.png`), fullPage: false });
       await page.goto(endpoint('/collection/runtime')); await page.locator('[data-station-entry]').first().waitFor();
       await page.screenshot({ path: path.join(directory, `management-runtime-${width}.png`), fullPage: false });

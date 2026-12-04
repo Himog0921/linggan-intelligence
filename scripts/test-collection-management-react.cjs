@@ -127,7 +127,7 @@ async function main() {
   }
   try {
     await visit('/collection/domains', '.domain-management');
-    const domainRefs = await page.locator('nav[aria-label="领域列表"] button[data-domain-ref]').evaluateAll(rows => rows.map(row => row.getAttribute('data-domain-ref')));
+    const domainRefs = await page.locator('.domain-management th[data-domain-ref]').evaluateAll(rows => rows.map(row => row.getAttribute('data-domain-ref')));
     const domainIndex = refs.domainRef ? domainRefs.indexOf(refs.domainRef) : 0;
     assert(domainRefs.length > 0 && domainIndex >= 0, 'same-data domain is required for the edit dialog');
     await capture('domains');
