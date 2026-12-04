@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
-import { CommandForm, hasPendingCommand } from './CommandForm';
+import { CommandForm } from './CommandForm';
+import { hasPendingCommand } from './commandIntent';
 import { StatusTag } from './DomainManagementContent';
 import { isPaused, latest, matrixRows, roleLabel, roleText, unknown, type MatrixRow, type TargetFilter } from './domainModel';
 import type { DomainEntry, DomainsRead } from './managementApi';

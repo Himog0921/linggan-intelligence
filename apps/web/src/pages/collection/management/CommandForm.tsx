@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'rea
 import { ApiError } from '../../../shared/api';
 import { RequestIdentities } from '../../../shared/requestIdentity';
 import { executeCollectionCommand, readCollectionCommandReceipt } from '../collectionCommand';
+import { commandScope, unsettled, type PendingIntent } from './commandIntent';
 import styles from './Management.module.css';
 
 function rejectionText(code: string | null): string {
@@ -20,19 +21,7 @@ function rejectionText(code: string | null): string {
   return `${code ? explanations[code] ?? '本次操作没有完成。' : '本次操作没有完成。'}输入已保留。${code ? `（${code}）` : ''}`;
 }
 
-interface PendingIntent { fields: Record<string, unknown>; requestRef: string; draft: Record<string, string> }
-// Only unsettled management metadata lives here, in this document's memory. No local/session
-// storage, source material, account identity digest, or credential is retained.
-const unsettled = new Map<string, PendingIntent>();
 const unknownText = '结果未确认。请先读取回执核实，当前请求不会自动重发。';
-function commandScope(action: string, fields: Record<string, unknown>): string {
-  const objects = ['domain_ref', 'station_ref', 'installation_ref', 'target_ref'].map(name => [name, fields[name] ?? null]);
-  return JSON.stringify({ action, objects, relationAction: fields.action ?? null });
-}
-export function hasPendingCommand(action: string, fields: Record<string, unknown>): boolean {
-  return unsettled.has(commandScope(action, fields));
-}
-
 function restoreDraft(form: HTMLFormElement, draft: Record<string, string>) {
   for (const element of form.elements) {
     if (element instanceof HTMLInputElement || element instanceof HTMLSelectElement || element instanceof HTMLTextAreaElement) {
