@@ -67,7 +67,7 @@ test('same-note continuation needs both final cache and a completed live receipt
     taskId: 'media-task', target: { contentExternalId: 'note-1' }, capabilitiesRequested: ['media_slots'],
   };
   const session = { contentExternalId: 'note-1', plan: { lanes: ['content_detail', 'media_slots'] } };
-  const row = { status: 'acknowledged', receipt: { receiptRef: 'detail-receipt', executionEffect: 'COMPLETED_LIVE_STEP' } };
+  const row = { status: 'acknowledged', receipt: { receipt_ref: 'detail-receipt', execution_effect: 'COMPLETED_LIVE_STEP' } };
   const claim = { mayExecute: true, leaseRef: 'lease-1', taskSpec: successor };
   const calls = [];
   const dependencies = {
@@ -84,10 +84,10 @@ test('same-note continuation needs both final cache and a completed live receipt
   await continueCachedDetailSession(taskSpec, dependencies);
   assert.deepEqual(calls, [], 'final cache cannot advance an unacknowledged step');
   row.status = 'acknowledged';
-  row.receipt.executionEffect = 'LOST_AUTHORITY';
+  row.receipt.execution_effect = 'LOST_AUTHORITY';
   await continueCachedDetailSession(taskSpec, dependencies);
   assert.deepEqual(calls, [], 'late admitted material does not grant execution authority');
-  row.receipt.executionEffect = 'COMPLETED_LIVE_STEP';
+  row.receipt.execution_effect = 'COMPLETED_LIVE_STEP';
   claim.leaseRef = 'other-lease';
   await continueCachedDetailSession(taskSpec, dependencies);
   assert.deepEqual(calls.splice(0), ['detail-receipt']);

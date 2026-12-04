@@ -155,8 +155,8 @@ export async function flushLocalOutboxOnce({
         }
         if (PUBLIC_BROWSER_ORIGIN) {
           await saveBrowserStatus(entry.producerInstanceId, {
-            lastReceipt: { at: Date.now(), receiptRef: submitted.payload.receiptRef,
-              executionEffect: submitted.payload.executionEffect },
+            lastReceipt: { at: Date.now(), receiptRef: submitted.payload.receipt_ref,
+              executionEffect: submitted.payload.execution_effect },
           });
         }
       } else if (isTerminalLocalDeliveryResult(submitted)) {
@@ -1094,15 +1094,15 @@ export async function continueCachedDetailSession(taskSpec, {
   const nextCapability = session.plan.lanes[session.plan.lanes.indexOf(capability) + 1];
   if (!nextCapability) return;
   const entry = await outbox.getByIdempotencyKey(`detail-session:${taskSpec.taskId}:${capability}`);
-  if (entry?.status !== 'acknowledged' || entry.receipt?.executionEffect !== 'COMPLETED_LIVE_STEP'
-      || !entry.receipt.receiptRef || continuingDetailTasks.has(taskSpec.taskId)) return;
+  if (entry?.status !== 'acknowledged' || entry.receipt?.execution_effect !== 'COMPLETED_LIVE_STEP'
+      || !entry.receipt.receipt_ref || continuingDetailTasks.has(taskSpec.taskId)) return;
 
   continuingDetailTasks.add(taskSpec.taskId);
   try {
     // The receipt may have been observed inside the current drain. Let it release
     // the shared promise so enqueuing the successor starts a fresh drain.
     await flushingOutbox;
-    const claim = await claimNext(entry.receipt.receiptRef);
+    const claim = await claimNext(entry.receipt.receipt_ref);
     if (!claim.mayExecute || claim.leaseRef !== leaseRef
         || claim.taskSpec.target?.contentExternalId !== session.contentExternalId
         || claim.taskSpec.capabilitiesRequested[0] !== nextCapability) return;
