@@ -27,109 +27,85 @@ import { NativeViewBatchDialog } from "./NativeViewBatchDialog";
 import { AccountResponsibilityDialog } from "./AccountResponsibilityDialog";
 import { NativeAccountArchiveDialog, NativeAccountEditDialog } from "./NativeAccountLifecycleDialog";
 import { PublicationSyncDialog } from "./PublicationSyncDialog";
+import { RowActions, type RowAction, type RowMenuItem } from "./RowActions";
 import { FieldAdoptionTag, HistoricalOwnerTag, MediaTag, PublicationCover, PublicationDetail } from "./PublicationDetail";
 import type { LedgerKind } from "./OpsPage";
-const columns = {
+type Column = { title: string; name: string; numeric?: boolean; group?: string; pin?: "left" | "right" };
+// 列按用途分组：先识别对象，再看表现，再看归属与资料；操作固定在最右。
+const ledgerColumns: Record<LedgerKind, Column[]> = {
   publications: [
-    "日期",
-    "平台",
-    "标题",
-    "数据状态",
-    "发布链接",
-    "媒体",
-    "正文",
-    "账号",
-    "运营人",
-    "操作",
-    "阅读量",
-    "点赞",
-    "收藏",
-    "评论",
-    "封面点击率",
-    "复盘",
+    { title: "日期", name: "date", group: "发布", pin: "left" },
+    { title: "平台", name: "platform", group: "发布", pin: "left" },
+    { title: "标题", name: "title", group: "发布", pin: "left" },
+    { title: "阅读量", name: "views", numeric: true, group: "表现" },
+    { title: "点赞", name: "number", numeric: true, group: "表现" },
+    { title: "收藏", name: "number", numeric: true, group: "表现" },
+    { title: "评论", name: "number", numeric: true, group: "表现" },
+    { title: "封面点击率", name: "rate", numeric: true, group: "表现" },
+    { title: "账号", name: "account", group: "归属" },
+    { title: "运营人", name: "person", group: "归属" },
+    { title: "数据状态", name: "state", group: "归属" },
+    { title: "媒体", name: "media", group: "资料" },
+    { title: "发布链接", name: "link", group: "资料" },
+    { title: "正文", name: "body", group: "资料" },
+    { title: "复盘", name: "review", group: "资料" },
+    { title: "操作", name: "actions", pin: "right" },
   ],
   accounts: [
-    "序号",
-    "平台",
-    "账号名称",
-    "设备编号",
-    "粉丝",
-    "IP所在地",
-    "当前负责人 / 历史运营人",
-    "账号状态",
-    "账号健康",
-    "保留",
-    "账号备注",
-    "操作",
+    { title: "序号", name: "ordinal", numeric: true, group: "账号" },
+    { title: "平台", name: "platform", group: "账号" },
+    { title: "账号名称", name: "title", group: "账号" },
+    { title: "当前负责人 / 历史运营人", name: "person", group: "账号" },
+    { title: "账号状态", name: "status", group: "账号" },
+    { title: "粉丝", name: "followers", numeric: true, group: "运营" },
+    { title: "保留", name: "flag", group: "运营" },
+    { title: "账号健康", name: "health", group: "运营" },
+    { title: "设备编号", name: "code", group: "资料" },
+    { title: "IP所在地", name: "code", group: "资料" },
+    { title: "账号备注", name: "body", group: "资料" },
+    { title: "操作", name: "row-actions", pin: "right" },
   ],
   daily: [
-    "日期",
-    "星期",
-    "运营人",
-    "执行状态",
-    "发布",
-    "打开",
-    "加微",
-    "添加率",
-    "爆款",
-    "月累计加微",
-    "月累计发布",
-    "操作",
+    { title: "运营人", name: "person" },
+    { title: "执行状态", name: "execution" },
+    { title: "发布", name: "number", numeric: true, group: "当天" },
+    { title: "打开", name: "number", numeric: true, group: "当天" },
+    { title: "加微", name: "number", numeric: true, group: "当天" },
+    { title: "添加率", name: "rate-bar", numeric: true, group: "当天" },
+    { title: "爆款", name: "number", numeric: true, group: "当天" },
+    { title: "月累计加微", name: "number", numeric: true, group: "本月累计" },
+    { title: "月累计发布", name: "number", numeric: true, group: "本月累计" },
+    { title: "操作", name: "row-actions" },
   ],
 };
-const colNames = {
-  publications: [
-    "date",
-    "platform",
-    "title",
-    "state",
-    "link",
-    "media",
-    "body",
-    "account",
-    "person",
-    "actions",
-    "number",
-    "number",
-    "number",
-    "number",
-    "number",
-    "review",
-  ],
-  accounts: [
-    "ordinal",
-    "platform",
-    "title",
-    "code",
-    "number",
-    "code",
-    "person",
-    "state",
-    "state",
-    "flag",
-    "body",
-    "actions",
-  ],
-  daily: [
-    "date",
-    "platform",
-    "person",
-    "flag",
-    "number",
-    "number",
-    "number",
-    "number",
-    "number",
-    "number",
-    "number",
-    "actions",
-  ],
-};
-const numeric = {
-  publications: [10, 11, 12, 13, 14],
-  accounts: [0, 4],
-  daily: [4, 5, 6, 7, 8, 9, 10],
-};
+const taskColumns: Column[] = [
+  { title: "平台", name: "platform" },
+  { title: "账号名称", name: "account" },
+  { title: "当前负责人", name: "operator" },
+  { title: "操作", name: "actions" },
+];
+/** 数字列右对齐、组首加分隔线、固定列贴边；表头与单元格共用同一套类名。 */
+function cellClass(list: Column[], i: number, kind: LedgerKind, task = false) {
+  if (task) return undefined;
+  const col = list[i];
+  if (!col) return undefined;
+  const names = [
+    ...(col.numeric ? ["ops-number"] : []),
+    ...(i > 0 && col.group && list[i - 1]?.group !== col.group ? ["ops-group-start"] : []),
+    ...(col.pin ? [`ops-pin-${col.pin}`, `ops-pin-${kind}-${i}`] : []),
+  ];
+  return names.length ? c(...names) : undefined;
+}
+/** 把连续同组的列合成一个分组表头单元。 */
+function columnGroups(list: Column[]) {
+  const groups: { label: string; span: number; start: number }[] = [];
+  list.forEach((col, i) => {
+    const last = groups.at(-1);
+    if (last && col.group && last.label === col.group) last.span += 1;
+    else groups.push({ label: col.group ?? "", span: 1, start: i });
+  });
+  return groups;
+}
 const titles: Record<string, string> = {
   账号健康: "改为运营手动填写，录入功能上线后开放",
   执行状态:
@@ -261,10 +237,12 @@ export function LedgerPage({
   const accountItems = accounts.data?.items.filter(item =>
     !assignedTo || item.nativeState !== "archived" && (assignmentAll || !item.currentResponsibleMemberRef),
   ) ?? [];
+  const followerTop = Math.max(0, ...accountItems.map(item => item.followerCount ?? 0));
+  const followerScale = followerTop > 0 ? Math.log10(followerTop + 1) : 0;
   const scopedAccount = accountRef ? accounts.data?.items.find(item => item.ref === accountRef) : null;
   const awaitingAssignment = role === "operator" && business === "all" && !operator && accounts.isSuccess && accounts.data.items.length === 0;
-  const columnTitles = accountTask ? ["平台", "账号名称", "当前负责人", "操作"] : columns[kind];
-  const columnNames = accountTask ? ["platform", "account", "operator", "actions"] : colNames[kind];
+  const columnList = accountTask ? taskColumns : ledgerColumns[kind];
+  const columnTitles = columnList.map(col => col.title);
   if (awaitingAssignment && (kind === "accounts" || kind === "publications" && !filtered && pubs.isSuccess && pubs.data.total === 0)) {
     return <section className={c("ops-task-context")} aria-labelledby="ops-assignment-wait">
       <div><h2 id="ops-assignment-wait">等待分配运营账号</h2><p>账号已启用，等待管理员分配运营账号。分配后即可开始登记发布。</p></div>
@@ -356,6 +334,7 @@ export function LedgerPage({
               迁入自内容工作台 · 发布数按发布记录自动统计
             </span>
           )}
+          {kind === "accounts" && !accountTask && accountItems.length ? <StatusMix items={accountItems} /> : null}
           {accountRef && !scopedAccount ? <span>当前账号的发布</span> : null}
           {publicationRef ? <ActionButton type="button" onClick={() => update({ publication_ref: "" })}>查看全部发布记录</ActionButton> : null}
           {kind === "publications" ? (
@@ -419,24 +398,30 @@ export function LedgerPage({
         aria-label={`${kind === "publications" ? "发布记录" : kind === "accounts" ? "账号" : "每日数据"}表格，可横向滚动`}
         aria-busy={result.isFetching}
       >
-        <table className={c("ops-table", accountTask ? "ops-accounts-task" : `ops-${kind}`)}>
+        <table className={c("ops-table", accountTask ? "ops-accounts-task" : `ops-${kind}`)} data-grouped={!accountTask && columnList.some(col => col.group) || undefined}>
           <colgroup>
-            {columnNames.map((name, i) => (
-              <col key={i} className={c(`ops-col-${name}`)} />
+            {columnList.map((col, i) => (
+              <col key={i} className={c(`ops-col-${col.name}`)} />
             ))}
           </colgroup>
           <thead>
+            {!accountTask && columnList.some(col => col.group) ? <tr className={c("ops-group-row")}>
+              {columnGroups(columnList).map(group => (
+                <th key={group.start} scope={group.label ? "colgroup" : undefined} colSpan={group.span}
+                  className={c(...(group.start > 0 && group.label ? ["ops-group-start"] : []), ...(columnList[group.start]?.pin ? [`ops-pin-${columnList[group.start]?.pin}`, `ops-pin-${kind}-${group.start}`] : []))}>
+                  {group.label}
+                </th>
+              ))}
+            </tr> : null}
             <tr>
-              {columnTitles.map((title, i) => (
+              {columnList.map((col, i) => (
                 <th
-                  key={title}
+                  key={col.title}
                   scope="col"
-                  className={
-                    !accountTask && numeric[kind].includes(i) ? c("ops-number") : undefined
-                  }
-                  title={titles[title]}
+                  className={cellClass(columnList, i, kind, accountTask)}
+                  title={titles[col.title]}
                 >
-                  {title}
+                  {col.title}
                 </th>
               ))}
             </tr>
@@ -444,10 +429,12 @@ export function LedgerPage({
           <tbody id="ops-rows">
             {result.isError ? null : kind === "publications" &&
               pubs.data?.items.length ? (
-              pubs.data.items.map((item) => (
+              pubs.data.items.map((item, i, list) => (
                 <PublicationRow
                   key={item.ref}
                   item={item}
+                  repeatDate={i > 0 && list[i - 1]?.businessDate === item.businessDate}
+                  viewScale={viewScale(list)}
                   openCover={setCover}
                   openDetail={setDetail}
                   recordView={setViewPublication}
@@ -457,13 +444,16 @@ export function LedgerPage({
               ))
             ) : kind === "accounts" && accountItems.length ? (
               accountItems.map((item, i) => (
-                <AccountRow key={item.ref} item={item} index={i} transfer={setResponsibilityAccount} edit={setEditingAccount} lifecycle={(account, restore) => setLifecycleAccount({ account, restore })} task={accountTask} ready={members.isSuccess && (!assignedTo || !!assignedMember)}
+                <AccountRow key={item.ref} item={item} index={i} followerScale={followerScale} transfer={setResponsibilityAccount} edit={setEditingAccount} lifecycle={(account, restore) => setLifecycleAccount({ account, restore })} task={accountTask} ready={members.isSuccess && (!assignedTo || !!assignedMember)}
                   canTransfer={role === 'admin' || role === 'lead' && (members.data ?? []).some(member => member.memberRef !== item.currentResponsibleMemberRef)} />
               ))
             ) : kind === "daily" && daily.data?.items.length ? (
-              daily.data.items.map((item) => (
-                <DailyRow key={item.ref} item={item} edit={setEditDaily} canEdit={item.operator === displayName} />
-              ))
+              dailyGroups(daily.data.items).map((group, gi) => [
+                <DailyHeader key={`day-${group.date}`} group={group} columns={columnList.length} first={gi === 0} />,
+                ...group.items.map(item => (
+                  <DailyRow key={item.ref} item={item} edit={setEditDaily} canEdit={item.operator === displayName} />
+                )),
+              ])
             ) : data && !result.isFetching ? (
               <Empty
                 columns={columnTitles.length}
@@ -575,25 +565,39 @@ export function LedgerPage({
     </>
   );
 }
+/** 阅读量条按当前页最大值取对数，只作为同页比较的第二通道，数字本身仍是唯一读数。 */
+function viewScale(items: api.Publication[]) {
+  const top = Math.max(0, ...items.map(item => item.views.state === "value" ? item.views.value ?? 0 : 0));
+  return top > 0 ? Math.log10(top + 1) : 0;
+}
+function DataBar({ value, scale }: { value: number; scale: number }) {
+  const width = scale > 0 ? Math.min(100, (Math.log10(Math.max(value, 0) + 1) / scale) * 100) : 0;
+  return <span className={c("ops-bar")} aria-hidden="true"><i style={{ width: `${width}%` }} /></span>;
+}
 function PublicationRow({
   item,
+  repeatDate,
+  viewScale: scale,
   openCover, openDetail,
   recordView,
   openSync,
   showHistoricalOwner,
 }: {
   item: api.Publication;
+  repeatDate: boolean;
+  viewScale: number;
   showHistoricalOwner: boolean;
   openCover: (src: string) => void;
   openDetail: (item: api.Publication) => void;
   recordView: (item: api.Publication) => void;
   openSync?: (requestRef: string) => void;
 }) {
+  const pin = (i: number) => c("ops-pin-left", `ops-pin-publications-${i}`);
   return (
     <tr>
-      <td>
+      <td className={pin(0)}>
         <div className={c("ops-stack")}>
-          <span>{item.businessDate}</span>
+          <span className={c(...(repeatDate ? ["ops-repeat"] : []))} title={repeatDate ? `同上：${item.businessDate}` : undefined}>{item.businessDate}</span>
           {item.dateState === "suspect_year" ? (
             <Tag tone="warning" title="工作台里写成了 2024 年">
               日期存疑
@@ -601,14 +605,69 @@ function PublicationRow({
           ) : null}
         </div>
       </td>
-      <td>{f.platformLabel[item.platform]}</td>
-      <td>
+      <td className={pin(1)}><Platform value={item.platform} /></td>
+      <td className={c("ops-pin-left", "ops-pin-publications-2", "ops-pin-edge")}>
         <button type="button" onClick={() => openDetail(item)} aria-label={`查看发布记录：${item.title || '无标题'}`}
           className={c('ops-object', 'ops-clamp', ...(item.title ? [] : ['ops-secondary']))}
           title={item.title || (item.body ? '没有标题，显示正文开头' : '标题和正文未迁入，可查看记录详情')}>
           {item.title || item.body || '标题未迁入'}
         </button>
       </td>
+      <td className={c("ops-number", "ops-group-start")}>
+        <div className={c("ops-stack", "ops-stack-end")}>
+          {item.views.state === "value" ? (
+            <>
+              {item.views.hit ? (
+                <Tag tone="success" title="小红书阅读量不少于 5000">
+                  爆款
+                </Tag>
+              ) : null}
+              {item.views.value !== null ? <DataBar value={item.views.value} scale={scale} /> : null}
+              <span className={c("ops-figure")} title={f.count(item.views.value).title || undefined}>
+                {f.count(item.views.value).text}
+              </span>
+            </>
+          ) : item.views.state === "pending" ? (
+            <>
+              {item.views.overdue ? (
+                <Tag tone="strong" title="发布已满 7 天仍未填">
+                  满 7 天
+                </Tag>
+              ) : null}
+              <Tag tone="warning" title="小红书阅读量还没人填，不是 0">
+                待补
+              </Tag>
+            </>
+          ) : (
+            <Missing title="抖音播放量选填，不判爆款" />
+          )}
+        </div>
+      </td>
+      <NumberCell value={item.likes} />
+      <NumberCell value={item.collects} />
+      <NumberCell value={item.comments} />
+      <td className={c("ops-number")}>
+        {item.coverClickRate === null ? (
+          <Missing />
+        ) : (
+          <span>{f.percent(item.coverClickRate, 2)}</span>
+        )}
+      </td>
+      <td className={c("ops-group-start")}>
+        {item.account ? (
+          <div className={c("ops-stack")}>
+            <span className={c("ops-ellipsis")} title={item.account.name}>
+              {item.account.name}
+            </span>
+            {item.account.ledgerState === "absent_from_export" ? (
+              <Tag title="这个账号已在工作台删除，旧状态未知">已停用</Tag>
+            ) : null}
+          </div>
+        ) : (
+          <Missing title="工作台里这条记录没有关联账号">账号未知</Missing>
+        )}
+      </td>
+      <TextCell value={item.publisher} />
       <td>
         <div className={c("ops-stack")}>
           <SyncTag item={item} openSync={openSync} />
@@ -624,21 +683,7 @@ function PublicationRow({
           </span>
         </div>
       </td>
-      <td>
-        <div className={c("ops-stack")}>
-          <External href={item.url} title={item.url}>
-            {item.url}
-          </External>
-          {item.duplicates.length ? (
-            <Tag
-              title={`已合并的重复登记日期：${item.duplicates.map((d) => d.businessDate).join("、")}`}
-            >
-              另有 {item.duplicates.length} 条重复登记
-            </Tag>
-          ) : null}
-        </div>
-      </td>
-      <td>
+      <td className={c("ops-group-start")}>
         {item.cover.available ? (
           <button
             type="button"
@@ -666,67 +711,35 @@ function PublicationRow({
           </div>
         )}
       </td>
-      <TextCell value={item.body} />
       <td>
-        {item.account ? (
-          <div className={c("ops-stack")}>
-            <span className={c("ops-ellipsis")} title={item.account.name}>
-              {item.account.name}
-            </span>
-            {item.account.ledgerState === "absent_from_export" ? (
-              <Tag title="这个账号已在工作台删除，旧状态未知">已停用</Tag>
-            ) : null}
-          </div>
-        ) : (
-          <Missing title="工作台里这条记录没有关联账号">账号未知</Missing>
-        )}
-      </td>
-      <TextCell value={item.publisher} />
-      <td><ActionButton type="button" onClick={() => recordView(item)}>补阅读量</ActionButton></td>
-      <td className={c("ops-number")}>
-        <div className={c("ops-stack")} style={{ alignItems: "flex-end" }}>
-          {item.views.state === "value" ? (
-            <>
-              <span title={f.count(item.views.value).title || undefined}>
-                {f.count(item.views.value).text}
-              </span>
-              {item.views.hit ? (
-                <Tag tone="success" title="小红书阅读量不少于 5000">
-                  爆款
-                </Tag>
-              ) : null}
-            </>
-          ) : item.views.state === "pending" ? (
-            <>
-              <Tag tone="warning" title="小红书阅读量还没人填，不是 0">
-                待补
-              </Tag>
-              {item.views.overdue ? (
-                <Tag tone="strong" title="发布已满 7 天仍未填">
-                  满 7 天
-                </Tag>
-              ) : null}
-            </>
-          ) : (
-            <Missing title="抖音播放量选填，不判爆款" />
-          )}
+        <div className={c("ops-stack")}>
+          <External href={item.url} title={item.url}>
+            {item.url}
+          </External>
+          {item.duplicates.length ? (
+            <Tag
+              title={`已合并的重复登记日期：${item.duplicates.map((d) => d.businessDate).join("、")}`}
+            >
+              另有 {item.duplicates.length} 条重复登记
+            </Tag>
+          ) : null}
         </div>
       </td>
-      <NumberCell value={item.likes} />
-      <NumberCell value={item.collects} />
-      <NumberCell value={item.comments} />
-      <td className={c("ops-number")}>
-        {item.coverClickRate === null ? (
-          <Missing />
-        ) : (
-          <span>{f.percent(item.coverClickRate, 2)}</span>
-        )}
-      </td>
+      <TextCell value={item.body} />
       <td>
         <Missing title="选题池上线后指向对应选题" />
       </td>
+      <td className={c("ops-pin-right", "ops-pin-publications-15")}>
+        <RowActions reserve={false} label={`发布记录「${item.title || "无标题"}」`} actions={[{ key: "views", label: "补阅读量", icon: "edit", onClick: () => recordView(item) }]} />
+      </td>
     </tr>
   );
+}
+const platformMark: Record<string, string> = { xhs: "书", douyin: "抖", both: "双" };
+function Platform({ value }: { value: string }) {
+  return <span className={c("ops-platform")} data-platform={value}>
+    <i aria-hidden="true">{platformMark[value] ?? "·"}</i>{f.platformLabel[value] ?? value}
+  </span>;
 }
 
 const syncLabels: Record<api.Publication["sync"]["state"], string> = {
@@ -754,46 +767,81 @@ function SyncTag({ item, openSync }: { item: api.Publication; openSync?: (reques
     <Tag tone={tone}>{syncLabels[sync.state]}</Tag>
   </button>;
 }
-function AccountRow({ item, index, transfer, edit, lifecycle, ready, canTransfer, task }: { item: api.Account; index: number; transfer: (item: api.Account) => void; edit: (item: api.Account) => void; lifecycle: (item: api.Account, restore: boolean) => void; ready: boolean; canTransfer: boolean; task: boolean }) {
+/** 账号状态分布：按显示名称汇总当前列表；未填状态单独成段，不并入任何已知状态。 */
+function StatusMix({ items }: { items: api.Account[] }) {
+  const counts = new Map<string, { label: string; n: number; tone: string }>();
+  for (const item of items) {
+    const label = item.status ? f.accountStatus[item.status] || item.status : "未填";
+    const entry = counts.get(label) ?? { label, n: 0, tone: item.status ? toneOf(item.status) : "unknown" };
+    entry.n += 1;
+    counts.set(label, entry);
+  }
+  const parts = [...counts.values()].sort((x, y) => Number(x.tone === "unknown") - Number(y.tone === "unknown") || y.n - x.n);
+  return <figure className={c("ops-mix")} aria-label={`账号状态分布：${parts.map(p => `${p.label} ${p.n}`).join("，")}`}>
+    <figcaption>{parts.filter(p => p.tone !== "unknown").map(p => <span key={p.label} className={c("ops-dot")} data-tone={p.tone}>{p.label} <b className={c("ops-number")}>{p.n}</b></span>)}</figcaption>
+    <span className={c("ops-mix-bar")} aria-hidden="true">{parts.map(p => <i key={p.label} data-tone={p.tone} style={{ flexGrow: p.n }} />)}</span>
+  </figure>;
+}
+const statusTone: Record<string, string> = { active: "success", warming: "info", paused: "muted", violation_disabled: "danger", archived: "muted" };
+const toneOf = (status: string) => statusTone[status] ?? statusTone[Object.keys(f.accountStatus).find(key => f.accountStatus[key] === status) ?? ""] ?? (/运营|使用/.test(status) ? "success" : /养号/.test(status) ? "info" : /停用|违规/.test(status) ? "danger" : "muted");
+function AccountRow({ item, index, transfer, edit, lifecycle, ready, canTransfer, task, followerScale }: { item: api.Account; index: number; transfer: (item: api.Account) => void; edit: (item: api.Account) => void; lifecycle: (item: api.Account, restore: boolean) => void; ready: boolean; canTransfer: boolean; task: boolean; followerScale: number }) {
+  const native = item.source === "native" && item.nativeVersion !== null;
+  const archived = item.nativeState === "archived";
+  const transferLabel = item.currentResponsibleMemberRef ? "交接" : item.pendingFromMemberRef ? "接管" : "分配账号";
+  const actions: RowAction[] = [
+    ...(!task && native && !archived ? [{ key: "edit", label: "编辑", icon: "edit" as const, onClick: () => edit(item) }] : []),
+    ...(!task && native && archived ? [{ key: "restore", label: "恢复", icon: "restore" as const, onClick: () => lifecycle(item, true) }] : []),
+    ...(canTransfer && !archived ? [{
+      key: "transfer", label: transferLabel, icon: item.currentResponsibleMemberRef ? "transfer" as const : "assign" as const,
+      tone: item.currentResponsibleMemberRef ? undefined : "cta" as const,
+      disabled: !ready, title: ready ? "按当前权限与同组关系校验" : "正在读取可选成员", onClick: () => transfer(item),
+    }] : []),
+  ];
+  const menu: RowMenuItem[] = task ? [] : [
+    ...(item.platform === "xhs" && item.currentResponsibleMemberRef && !archived
+      ? [{ key: "views", label: "待补阅读量", description: "打开这个账号还没填阅读量的发布", icon: "publications" as const,
+        href: `/ops/publications?${new URLSearchParams({ account_ref: item.ref, views: "pending" })}` }] : []),
+    ...(native && !archived ? [{ key: "archive", label: "归档账号", description: "暂停使用并移出运营中统计，可随时恢复", icon: "archive" as const, tone: "danger" as const, onSelect: () => lifecycle(item, false) }] : []),
+  ];
   return (
-    <tr>
-      {!task ? <td className={c("ops-number")}>{index + 1}</td> : null}
-      <td>{f.platformLabel[item.platform]}</td>
-      <td>
-        {item.profileUrl ? (
-          <External href={item.profileUrl} title={item.name}>
-            {item.name}
-          </External>
-        ) : (
-          <span className={c("ops-ellipsis")} title={item.name}>
-            {item.name}
-          </span>
-        )}
-        {task && (item.handle || item.deviceCode) ? <small className={c("ops-account-identifier")}>{item.handle || `设备 ${item.deviceCode}`}</small> : null}
-        {item.source === "native" ? <Tag title="由运营台账原生创建">原生</Tag> : null}
-        {item.nativeState === "archived" ? <Tag tone="warning" title="归档账号保留以便恢复，不可继续登记发布">已归档</Tag> : null}
-      </td>
-      {!task ? <>
-        <TextCell value={item.deviceCode} />
-        <NumberCell value={item.followerCount} />
-        <TextCell value={item.ipLocation} />
-      </> : null}
+    <tr data-archived={archived || undefined}>
+      {!task ? <td className={c("ops-number", "ops-ordinal")}>{String(index + 1).padStart(2, "0")}</td> : null}
+      <td><Platform value={item.platform} /></td>
       <td>
         <div className={c("ops-stack")}>
-          {item.currentResponsibleName ? <span>{item.currentResponsibleName}</span> : <Missing title="当前没有有效负责人">{item.pendingFromMemberRef ? "原负责人已停用 · 待接管" : "未分配"}</Missing>}
+          {item.profileUrl ? (
+            <External href={item.profileUrl} title={item.name}>
+              {item.name}
+            </External>
+          ) : (
+            <span className={c("ops-ellipsis")} title={item.name}>
+              {item.name}
+            </span>
+          )}
+          {task && (item.handle || item.deviceCode) ? <small className={c("ops-account-identifier")}>{item.handle || `设备 ${item.deviceCode}`}</small> : null}
+          {item.source === "native" ? <Tag title="由运营台账原生创建">原生</Tag> : null}
+          {archived ? <Tag tone="warning" title="归档账号保留以便恢复，不可继续登记发布">已归档</Tag> : null}
+        </div>
+      </td>
+      <td>
+        <div className={c("ops-stack")}>
+          {item.currentResponsibleName ? <span>{item.currentResponsibleName}</span> : <span className={c("ops-unassigned")} title="当前没有有效负责人">{item.pendingFromMemberRef ? "原负责人已停用 · 待接管" : "未分配"}</span>}
           {item.operator ? <small className={c("ops-secondary")}>历史：{item.operator}</small> : null}
         </div>
       </td>
       {!task ? <>
       <td>
         {item.status ? (
-          <span>{f.accountStatus[item.status] || item.status}</span>
+          <span className={c("ops-dot")} data-tone={toneOf(item.status)}>{f.accountStatus[item.status] || item.status}</span>
         ) : (
-          <Missing />
+          <Missing title="工作台里没有填账号状态">未填</Missing>
         )}
       </td>
-      <td>
-        <Tag title="改为运营手动填写，录入功能上线后开放">未填</Tag>
+      <td className={c("ops-number", "ops-group-start")}>
+        {item.followerCount === null ? <Missing /> : <div className={c("ops-stack", "ops-stack-end")}>
+          <DataBar value={item.followerCount} scale={followerScale} />
+          <span className={c("ops-figure")} title={f.count(item.followerCount).title || undefined}>{f.count(item.followerCount).text}</span>
+        </div>}
       </td>
       <td>
         {item.isRetained === null ? (
@@ -802,22 +850,21 @@ function AccountRow({ item, index, transfer, edit, lifecycle, ready, canTransfer
           <span>{item.isRetained ? "是" : "否"}</span>
         )}
       </td>
+      <td>
+        <Missing title="改为运营手动填写，录入功能上线后开放">未填</Missing>
+      </td>
+      <td className={c("ops-group-start")}>{item.deviceCode ? <span className={c("ops-ellipsis", "ops-code")} title={item.deviceCode}>{item.deviceCode}</span> : <Missing />}</td>
+      <TextCell value={item.ipLocation} />
       <TextCell value={item.notes} />
       </> : null}
-      <td><div className={c("ops-stack")}>
-        {!task ? <>
-        {item.source === "native" && item.nativeVersion !== null && item.nativeState !== "archived" ? <><ActionButton type="button" onClick={() => edit(item)}><IntelligenceIcon name="edit" size={16}/>编辑</ActionButton><ActionButton type="button" onClick={() => lifecycle(item, false)}><IntelligenceIcon name="archive" size={16}/>归档</ActionButton></> : null}
-        {item.source === "native" && item.nativeVersion !== null && item.nativeState === "archived" ? <ActionButton type="button" onClick={() => lifecycle(item, true)}><IntelligenceIcon name="restore" size={16}/>恢复</ActionButton> : null}
-        {item.platform === "xhs" && item.currentResponsibleMemberRef && item.nativeState !== "archived"
-          ? <a href={`/ops/publications?${new URLSearchParams({ account_ref: item.ref, views: "pending" })}`}>待补阅读量</a> : null}
-        </> : null}
-        {canTransfer && item.nativeState !== "archived" ? <ActionButton type="button" disabled={!ready} title={ready ? "按当前权限与同组关系校验" : "正在读取可选成员"} onClick={() => transfer(item)}>{item.currentResponsibleMemberRef ? "交接" : item.pendingFromMemberRef ? "接管" : "分配账号"}</ActionButton> : null}
-      </div></td>
+      <td className={c(...(!task ? ["ops-pin-right", "ops-pin-accounts-11"] : []))}>
+        <RowActions label={`账号「${item.name}」`} actions={actions} menu={menu} />
+      </td>
     </tr>
   );
 }
 const execution = {
-  not_published: ["未完成", "warning", "当天没有这个运营人的发布登记"],
+  not_published: ["未完成", "danger", "当天没有这个运营人的发布登记"],
   not_filled: ["待补数据", "warning", "当天已有发布登记，但加微尚未填写"],
   praise: ["可表扬", "success", "当天有爆款或有加微"],
   pending_views: [
@@ -825,44 +872,75 @@ const execution = {
     "warning",
     "当天发的小红书帖子满 7 天还没填阅读量",
   ],
-  done: ["已完成", "", "当天有发布登记，没有待处理项"],
-};
+  done: ["已完成", "success-quiet", "当天有发布登记，没有待处理项"],
+} as const;
+type DayGroup = { date: string; weekday: string; items: api.Daily[] };
+function dailyGroups(items: api.Daily[]) {
+  const groups: DayGroup[] = [];
+  for (const item of items) {
+    const last = groups.at(-1);
+    if (last?.date === item.businessDate) last.items.push(item);
+    else groups.push({ date: item.businessDate, weekday: item.weekday, items: [item] });
+  }
+  return groups;
+}
+/** 日期行只列完成人数和例外，已完成的不重复报。 */
+function DailyHeader({ group, columns, first }: { group: DayGroup; columns: number; first: boolean }) {
+  const done = group.items.filter(item => item.execution === "done" || item.execution === "praise").length;
+  const exceptions = (["not_published", "pending_views", "not_filled"] as const)
+    .map(key => [key, group.items.filter(item => item.execution === key).length] as const).filter(([, n]) => n > 0);
+  return <tr className={c("ops-day", ...(first ? ["ops-day-first"] : []))}>
+    <th scope="rowgroup" colSpan={columns}>
+      <div>
+        <strong className={c("ops-number")}>{group.date}</strong><span>{group.weekday}</span>
+        <span className={c("ops-day-summary")}>
+          <span className={c("ops-number")}>{done} / {group.items.length} 人完成</span>
+          {exceptions.map(([key, n]) => <span key={key} className={c("ops-dot")} data-tone={execution[key][1]}>{execution[key][0]} <span className={c("ops-number")}>{n}</span></span>)}
+        </span>
+      </div>
+    </th>
+  </tr>;
+}
 function DailyRow({ item, edit, canEdit }: { item: api.Daily; edit: (item: api.Daily) => void; canEdit: boolean }) {
   const [label, tone, title] = execution[item.execution];
+  const editable = item.source === "native" && item.nativeVersion !== null && canEdit;
   return (
     <tr>
-      <td>{item.businessDate}</td>
-      <td>{item.weekday}</td>
       <TextCell value={item.operator} />
       <td>
-        <Tag tone={tone} title={title}>
+        <span className={c("ops-dot")} data-tone={tone} title={title}>
           {label}
-        </Tag>
+        </span>
       </td>
-      <NumberCell value={item.published} />
+      <td className={c("ops-number", "ops-group-start")}>{f.count(item.published).text}</td>
       <NumberCell value={item.linksOpened} />
       <NumberCell value={item.followersGained} />
       <td className={c("ops-number")}>
         {item.addRate === null ? (
           <Missing title="打开为 0 或打开/加微尚未填写时，没有添加率" />
         ) : (
-          <span>{f.percent(item.addRate * 100)}</span>
+          <div className={c("ops-stack", "ops-stack-end")}>
+            <span className={c("ops-bar")} aria-hidden="true"><i style={{ width: `${Math.min(100, item.addRate * 500)}%` }} /></span>
+            <span className={c("ops-figure")}>{f.percent(item.addRate * 100)}</span>
+          </div>
         )}
       </td>
-      <NumberCell value={item.hits} />
-      <NumberCell value={item.monthFollowersGained} />
-      <NumberCell value={item.monthPublished} />
+      <td className={c("ops-number")}>
+        {item.hits > 0 ? <Tag tone="success" title="当天爆款篇数">{item.hits}</Tag> : <span className={c("ops-secondary")}>0</span>}
+      </td>
+      <td className={c("ops-number", "ops-group-start", "ops-month")}><NumberText value={item.monthFollowersGained} /></td>
+      <td className={c("ops-number", "ops-month")}>{f.count(item.monthPublished).text}</td>
       <td>
-        {item.source === "native" && item.nativeVersion !== null && canEdit ? (
-          <ActionButton type="button" onClick={() => edit(item)} title="仅当前会话具备权限时可保存修正；并发更新不会被覆盖">
-            <IntelligenceIcon name="edit" size={16}/>编辑
-          </ActionButton>
-        ) : <ActionButton type="button" disabled title={item.source === "native" ? "仅本人可以修正日报" : "历史迁入日报保持来源只读"}>
-          {item.source === "native" ? "仅本人可编辑" : "历史只读"}
-        </ActionButton>}
+        <RowActions reserve={false} label={`${item.businessDate} ${item.operator} 的日报`} actions={[editable
+          ? { key: "edit", label: "编辑", icon: "edit", onClick: () => edit(item), title: "仅当前会话具备权限时可保存修正；并发更新不会被覆盖" }
+          : { key: "edit", label: item.source === "native" ? "仅本人可编辑" : "历史只读", disabled: true, title: item.source === "native" ? "仅本人可以修正日报" : "历史迁入日报保持来源只读" }]} />
       </td>
     </tr>
   );
+}
+function NumberText({ value }: { value: number | null }) {
+  const v = f.count(value);
+  return v.missing ? <Missing /> : <span title={v.title || undefined}>{v.text}</span>;
 }
 function DateDialog({
   from,
