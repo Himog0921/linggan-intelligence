@@ -2044,7 +2044,14 @@ export function createTopicDialogs(context: TopicDialogsContext) {
     );
   }
   function researchDialog() {
-    return <TopicResearchFlow progress={context.researchProgress} requestState={context.researchRequest(context.state.domainRef)} onCompleted={context.onResearchCompleted} domain={context.state.domainRef} works={context.selectedWorks().map(work => ({ workRef: work.workRef, title: work.title }))} />;
+    const active = context.requireDialog();
+    if (active.loading) return <p role="status">正在读取当前范围的研究作品…</p>;
+    if (active.error) return <div role="alert">
+      <p>研究作品读取未完成。{active.error}</p>
+      {btn("重试", "dialog-retry")}
+    </div>;
+    const works = active.works ?? context.selectedWorks();
+    return <TopicResearchFlow progress={context.researchProgress} requestState={context.researchRequest(context.state.domainRef)} onCompleted={context.onResearchCompleted} domain={context.state.domainRef} works={works.map(work => ({ workRef: work.workRef, title: work.title }))} />;
   }
   function moveDialog() {
     const activeDialog = context.requireDialog();

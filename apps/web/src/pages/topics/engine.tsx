@@ -1504,8 +1504,22 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
   }
 
   async function openResearch() {
-    if (!state.domainRef) { notice="先选择实际领域。"; renderNotice(); return; }
-    openDialog("research",{});
+    if (!state.domainRef) { notice = "先选择实际领域。"; renderNotice(); return; }
+    const needsWorks = loading || readError || !snapshot ||
+      snapshot.works.length < snapshot.scope.totalWorkCount;
+    openDialog("research", { loading: Boolean(needsWorks) }, dialogState?.type !== "research");
+    if (!needsWorks) return;
+    const current = requireDialog(), epoch = fetchEpoch;
+    try {
+      const full = await request(`/api/local/topic-map/overview?${query()}`, decodeSnapshot);
+      if (dialogState !== current || epoch !== fetchEpoch) return;
+      current.works = full.works;
+    } catch (error) {
+      if (dialogState !== current || epoch !== fetchEpoch) return;
+      current.error = caught(error).message;
+    }
+    current.loading = false;
+    drawDialog();
   }
 
   async function previewStructure(form: HTMLFormElement, data: FormData) {
