@@ -39,10 +39,41 @@ describe('collection management data boundaries', () => {
   });
   it('keeps unavailable material counts separate from observed zero and never invents a recent receipt', () => {
     render(<DomainManagementContent read={decodeDomains(domains({ targetsReadable: false }))} reload={vi.fn()} />);
-    expect(screen.getByText('未知 篇作品 · 未知 条评论')).toBeInTheDocument();
-    expect(screen.getByText('最近接纳：未知')).toBeInTheDocument();
-    expect(screen.getByText('0 个观察目标：博主 0 · 关键词 0')).toBeInTheDocument();
+    const facts = screen.getByText('作品').closest('dl')!;
+    expect(within(facts).getByText('作品').nextElementSibling).toHaveTextContent('未知');
+    expect(within(facts).getByText('评论').nextElementSibling).toHaveTextContent('未知');
+    expect(within(facts).getByText('最近接纳').nextElementSibling).toHaveTextContent('未知');
+    expect(within(facts).getByText('观察目标').nextElementSibling).toHaveTextContent('0博主 0 · 关键词 0');
     expect(screen.getByRole('button', { name: '关联目标' })).toBeDisabled();
+    expect(screen.getByText('观察目标列表当前读不到，暂不能关联。')).toBeInTheDocument();
+  });
+  it('lists domains in an index, opens the selected one and offers only targets not yet related', async () => {
+    const two = domains({
+      domains: [domains().domains[0], { ...domains().domains[0], domainRef: 'p', name: '合成暂停领域', status: 'paused', description: null }],
+      targets: [{ targetRef: 't1', name: '合成目标甲', kindLabel: '博主' }, { targetRef: 't2', name: '合成目标乙', kindLabel: '关键词' }],
+      relations: [{ targetRef: 't1', name: '合成目标甲', kindLabel: '博主', domainRef: 'd', role: 'reference', lifecycleLabel: '巡检中' }],
+    });
+    const onSelect = vi.fn();
+    const { rerender } = render(<DomainManagementContent read={decodeDomains(two)} reload={vi.fn()} selected="d" onSelect={onSelect} />);
+    const index = screen.getByRole('navigation', { name: '领域列表' });
+    expect(within(index).getByRole('button', { name: /合成领域/ })).toHaveAttribute('aria-current', 'true');
+    const detail = screen.getByRole('heading', { level: 2, name: '合成领域' }).closest('article')!;
+    expect(within(detail).getByRole('row', { name: /合成目标甲/ })).toHaveTextContent('巡检中');
+    const options = within(detail).getByRole('combobox', { name: '关联现有目标' }).querySelectorAll('option:not([disabled])');
+    expect([...options].map(option => option.textContent)).toEqual(['合成目标乙 · 关键词']);
+    await userEvent.click(within(index).getByRole('button', { name: /合成暂停领域/ }));
+    expect(onSelect).toHaveBeenCalledWith('p');
+    rerender(<DomainManagementContent read={decodeDomains(two)} reload={vi.fn()} selected="p" onSelect={onSelect} />);
+    expect(screen.getByRole('button', { name: '关联目标' })).toBeDisabled();
+    expect(screen.getByText('领域已暂停，不能关联新目标；现有关系与历史保留。')).toBeInTheDocument();
+    // An absent description stays empty instead of saving the placeholder text back as real configuration.
+    expect(screen.getByRole('textbox', { name: '说明' })).toHaveValue('');
+  });
+  it('opens the create form when there is no domain yet', () => {
+    render(<DomainManagementContent read={decodeDomains(domains({ domains: [] }))} reload={vi.fn()} />);
+    expect(screen.getByText('暂无领域。')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '创建领域' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '取消' })).not.toBeInTheDocument();
   });
   it('rejects malformed counts and preserves unreadable roster instead of turning it into no stations', () => {
     expect(() => decodeDomains(domains({ domains: [{ ...domains().domains[0], commentCount: -1 }] }))).toThrow();

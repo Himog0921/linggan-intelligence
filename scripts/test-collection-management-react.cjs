@@ -126,8 +126,8 @@ async function main() {
     cases.push({ name, scope, url: `${current.pathname}${current.search}`, containers: containers.map(({ geometry }) => geometry), frames });
   }
   try {
-    await visit('/collection/domains', '.domain-create');
-    const domainRefs = await page.locator('.domain-card').evaluateAll(rows => rows.map(row => row.getAttribute('data-domain-ref')));
+    await visit('/collection/domains', '.domain-management');
+    const domainRefs = await page.locator('nav[aria-label="领域列表"] button[data-domain-ref]').evaluateAll(rows => rows.map(row => row.getAttribute('data-domain-ref')));
     const domainIndex = refs.domainRef ? domainRefs.indexOf(refs.domainRef) : 0;
     assert(domainRefs.length > 0 && domainIndex >= 0, 'same-data domain is required for the edit dialog');
     await capture('domains');

@@ -54,7 +54,12 @@ async function main() {
     assert.equal(receipt.action, action); assert.equal(receipt.outcome, expected, JSON.stringify(receipt));
     return receipt;
   }
+  // The page shows one domain at a time: the index selects it, the detail is the only .domain-card.
   const domainCard = name => page.locator('.domain-card').filter({ has: page.getByRole('heading', { name, exact: true }) });
+  async function openDomain(name) {
+    await page.locator('nav[aria-label="领域列表"] button').filter({ has: page.getByText(name, { exact: true }) }).click();
+    await domainCard(name).waitFor(); return domainCard(name);
+  }
   const stationRow = reference => page.locator(`[data-station-entry="${reference}"]`);
   async function manage(reference) {
     const row=stationRow(reference);
@@ -65,7 +70,8 @@ async function main() {
   try {
     // Domain create/update/pause/resume are actual UI submissions and verified from a new read.
     await page.goto(endpoint(`/collection/domains?return_to=${encodeURIComponent(`/collection/tasks?domain=${fixture.domainRef}`)}`));
-    await page.locator('.domain-create').waitFor();
+    await page.locator('.domain-management').waitFor();
+    await page.getByRole('button', { name: '新建领域', exact: true }).click();
     const create = page.locator('.domain-create');
     const initialName = `合成管理领域-${randomUUID().slice(0, 8)}`;
     await create.locator('[name=name]').fill(initialName);
@@ -74,11 +80,13 @@ async function main() {
     await submit('domain-save', () => create.getByRole('button', { name: '创建领域', exact: true }).click());
     const created = await eventually(() => get('domains'), value => value.domains.some(domain => domain.name === initialName));
     const domain = created.domains.find(domain => domain.name === initialName); assert(domain);
-    await domainCard(initialName).waitFor(); assert.equal(await create.locator('[name=name]').inputValue(), '');
+    // A created domain is opened from the next server read; the create form is reopened empty for the duplicate check.
+    await domainCard(initialName).waitFor();
+    await page.getByRole('button', { name: '新建领域', exact: true }).click(); assert.equal(await create.locator('[name=name]').inputValue(), '');
     await create.locator('[name=name]').fill(initialName); await create.locator('[name=research_goal]').fill('重复名称草稿必须保留');
     const duplicate = await submit('domain-save', () => create.getByRole('button', { name: '创建领域', exact: true }).click(), 'rejected');
     assert.equal(duplicate.code, 'name_taken'); assert.equal(await create.locator('[name=research_goal]').inputValue(), '重复名称草稿必须保留');
-    const finalName = `${initialName}-已编辑`; let card = domainCard(initialName);
+    const finalName = `${initialName}-已编辑`; let card = await openDomain(initialName);
     await card.locator('.domain-fields [name=name]').fill(finalName);
     await card.locator('.domain-fields [name=research_goal]').fill('更新后的隔离研究目标');
     await submit('domain-save', () => card.getByRole('button', { name: '保存领域设置', exact: true }).click());
@@ -97,7 +105,7 @@ async function main() {
     await assigned.locator('[name=role]').selectOption('primary');
     await submit('domain-target', () => assigned.getByRole('button', { name: '保存', exact: true }).click());
     await eventually(() => get('domains'), value => value.relations.some(row => row.domainRef === domain.domainRef && row.targetRef === target.targetRef && row.role === 'primary'));
-    await submit('domain-target', () => assigned.getByRole('button', { name: '解除关联', exact: true }).click());
+    await submit('domain-target', () => assigned.getByRole('button', { name: `解除 ${target.name} 与本领域的关联`, exact: true }).click());
     await eventually(() => get('domains'), value => !value.relations.some(row => row.domainRef === domain.domainRef && row.targetRef === target.targetRef));
     reports.push('domain UI create/update/pause/resume/reference/primary/remove and explicit rejection draft retention');
     await page.screenshot({ path: path.join(directory, 'management-domains-1440.png'), fullPage: false });
