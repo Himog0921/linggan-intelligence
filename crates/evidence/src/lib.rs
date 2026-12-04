@@ -165,7 +165,7 @@ pub use dispatch::{
     DetailPageSessionGrant, DetailPageSessionGrantError, DetailPageSessionNavigationError,
     DetailPageSessionProgress, DispatchDecision, DispatchError, DispatchFailureCode,
     DispatchFailureError, DispatchFailureOutcome, PreparedLaneDelivery, decide_dispatch,
-    dispatch_schema_is_ready, grant_detail_page_session,
+    decide_dispatch_after_receipt, dispatch_schema_is_ready, grant_detail_page_session,
     grant_detail_page_session_with_lane_deliveries, record_detail_page_session_navigation,
     record_detail_page_session_progress, record_dispatch_answer, report_detail_page_risk_signal,
     requeue_failed_dispatch,

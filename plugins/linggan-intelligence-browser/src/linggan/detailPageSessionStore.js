@@ -213,7 +213,8 @@ export function createDetailPageSessionStore(table = database.sessions, now = ()
                 || existing.note.noteId !== note?.noteId || (detailPackage && JSON.stringify(existing.packages?.[detailTaskId]) !== JSON.stringify(detailPackage))) {
               throw new Error('detail_page_session_checkpoint_conflict');
             }
-            const updated = { ...existing, note: plain(note), commentResult: plain(commentResult), receipt: plain(receipt || {}), collecting, updatedAt: timestamp };
+            const updated = { ...existing, note: plain(note), commentResult: plain(commentResult), receipt: plain(receipt || {}),
+              collecting, captureFinalizedAt: collecting ? null : timestamp, updatedAt: timestamp };
             if (JSON.stringify(updated).length > MAX_SESSION_JSON_CHARS) throw new Error('detail_page_session_too_large');
             await table.put(updated);
             return updated;
@@ -233,6 +234,7 @@ export function createDetailPageSessionStore(table = database.sessions, now = ()
           note: plain(note),
           commentResult: plain(commentResult || { total: 0, comments: [], stopReason: 'not_observed' }),
           collecting,
+          captureFinalizedAt: collecting ? null : timestamp,
           receipt: plain(receipt || {}),
           packages: detailTaskId && detailPackage ? { [detailTaskId]: plain(detailPackage) } : {},
           observedAt: canonicalCaptureTimestamp(note?.observedAt)
