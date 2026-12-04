@@ -16,7 +16,11 @@ function CellPanel({ id, domain, row, relation, read, reload, onDone, onClose, c
   const close = useRef(onClose);
   useEffect(() => { close.current = onClose; });
   const busy = () => Boolean(panel.current?.querySelector('form[aria-busy="true"]'));
-  useEffect(() => { panel.current?.querySelector<HTMLButtonElement>('button:not([disabled])')?.focus(); }, []);
+  useEffect(() => {
+    // The matrix scrolls both ways; bring the whole panel into view, not just its first button.
+    panel.current?.querySelector<HTMLButtonElement>('button:not([disabled])')?.focus({ preventScroll: true });
+    panel.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  }, []);
   useEffect(() => {
     // An in-flight command keeps the panel open: closing it would drop the receipt this cell is waiting for.
     const outside = (event: PointerEvent) => {
@@ -102,16 +106,18 @@ export function DomainMatrix({ read, reload, query, filter, current, openDomain,
     {!read.targetsReadable && <p className={styles.notice} role="status">{read.relationsReadable ? '观察目标列表当前读不到；下面只列出已有关联的目标，未关联的目标暂时看不到。' : '观察目标与关联关系当前都读不到；不表示没有目标。'}</p>}
     {read.targetsReadable && !read.relationsReadable && <p className={styles.notice} role="status">关联关系当前读不到；格子显示“未知”，暂不能改动，以免重复关联。</p>}
     {/* overflow-x also clips vertically: an open panel reserves room below so a bottom-row panel is not cut off. */}
+    {/* Fixed layout splits the room equally between domain columns; the inline floor (corner + 归属 + one readable width per domain) scrolls instead of squeezing. */}
     <div className={styles.scroll} data-open={openCell ? true : undefined}>
-      <table className={styles.table}>
+      <table className={styles.table} style={{ minWidth: `calc(var(--lgi-space-24) * 3 + var(--lgi-space-6) + var(--lgi-space-8) + (var(--lgi-space-24) * 2 + var(--lgi-space-8)) * ${read.domains.length})` }}>
         <caption className="v7-sr-only">观察目标与领域的关联和研究用途</caption>
         <thead><tr>
           <th scope="col" className={styles.corner}>观察目标</th>
           {read.domains.map(domain => <th key={domain.domainRef} scope="col" className={styles.head} data-domain-ref={domain.domainRef} aria-current={domain.domainRef === openDomain ? 'true' : undefined}>
             <button type="button" onClick={() => onOpenDomain(domain.domainRef)} aria-haspopup="dialog" aria-label={`${domain.name}，${isPaused(domain.status) ? '已暂停' : '运行中'}，查看领域详情`}>
               <span className={styles.headTitle}><b>{domain.name}</b>{domain.domainRef === current && <small>当前</small>}<StatusTag status={domain.status} /></span>
-              <span className={styles.headMeta}>{domain.targetCount} 目标 · 主研究 {domain.primaryTargetCount} · 参照 {domain.referenceTargetCount}</span>
-              <span className={styles.headMeta}>{unknown(domain.sampleCount)} 篇作品 · 最近接纳 {latest(domain)}</span>
+              {/* Each fact is an unbreakable item, so a narrow column wraps between facts instead of inside a date. */}
+              <span className={styles.headMeta}><span>{domain.targetCount} 目标</span><span>主研究 {domain.primaryTargetCount}</span><span>参照 {domain.referenceTargetCount}</span></span>
+              <span className={styles.headMeta}><span>{unknown(domain.sampleCount)} 篇作品</span><span>最近接纳 {latest(domain)}</span></span>
             </button>
           </th>)}
           <th scope="col" className={styles.member}>归属</th>
