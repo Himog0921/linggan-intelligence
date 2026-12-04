@@ -63,7 +63,7 @@ function More({ label, items }: { label: string; items: RowMenuItem[] }) {
     document.addEventListener("pointerdown", away);
     return () => document.removeEventListener("pointerdown", away);
   }, [open]);
-  const close = (refocus = true) => { setOpen(false); if (refocus) trigger.current?.focus(); };
+  const close = () => { setOpen(false); trigger.current?.focus(); };
   return <span className={css.moreWrap}>
     <button ref={trigger} type="button" className={css.more} aria-label={`${label}：更多操作`} aria-haspopup="menu"
       aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => setOpen(value => !value)}>
@@ -85,7 +85,7 @@ function More({ label, items }: { label: string; items: RowMenuItem[] }) {
         return item.href
           ? <a key={item.key} role="menuitem" href={item.href} className={css.item} data-tone={item.tone} onClick={() => setOpen(false)}>{body}</a>
           : <button key={item.key} type="button" role="menuitem" className={css.item} data-tone={item.tone}
-            onClick={() => { close(false); item.onSelect?.(); }}>{body}</button>;
+            onClick={() => { close(); item.onSelect?.(); }}>{body}</button>;
       })}
     </div> : null}
   </span>;

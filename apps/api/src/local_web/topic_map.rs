@@ -4,7 +4,7 @@ use super::LocalWebState;
 use axum::{
     Extension, Json, Router,
     extract::{
-        Query, State,
+        Path, Query, State,
         rejection::{JsonRejection, QueryRejection},
     },
     http::StatusCode,
@@ -14,17 +14,22 @@ use axum::{
 };
 use directions::{preview_directions, read_directions, save_directions};
 use linggan_intelligence::topic_map::read_model::TopicMapReadModel;
-use linggan_intelligence::topic_map::{TopicMapCommand, TopicMapQuery};
+use linggan_intelligence::topic_map::{TopicMapCommand, TopicMapQuery, TopicMapSnapshot};
 use linggan_intelligence::topic_map_research::ResearchError;
 use serde::Deserialize;
 use serde_json::json;
 use std::sync::Arc;
+use tower_http::{CompressionLevel, compression::CompressionLayer};
 use uuid::Uuid;
 
 pub(super) fn routes(
     _database: Option<linggan_storage_postgres::Database>,
 ) -> Router<LocalWebState> {
-    let model = Arc::new(TopicMapReadModel::default());
+    let model = Arc::new(
+        _database
+            .as_ref()
+            .map_or_else(TopicMapReadModel::default, TopicMapReadModel::new),
+    );
     #[cfg(not(test))]
     if let Some(db) = _database {
         let model = Arc::clone(&model);
@@ -95,9 +100,22 @@ pub(super) fn routes(
         )
         .route("/api/local/topic-map", get(snapshot))
         .route("/api/local/topic-map/context", get(page_context))
-        .route("/api/local/topic-map/overview", get(overview))
-        .route("/api/local/topic-map/summary", get(summary))
-        .route("/api/local/topic-map/summary/current", get(current_summary))
+        .route("/api/local/topic-map/scope-counts", get(scope_counts))
+        .route(
+            "/api/local/topic-map/scope-counts/current",
+            get(current_scope_counts),
+        )
+        .merge(
+            Router::new()
+                .route("/api/local/topic-map/overview", get(overview))
+                .route(
+                    "/api/local/topic-map/materials/{after}/{version}",
+                    get(next_materials),
+                )
+                .route("/api/local/topic-map/summary", get(summary))
+                .route("/api/local/topic-map/summary/current", get(current_summary))
+                .layer(CompressionLayer::new().quality(CompressionLevel::Fastest)),
+        )
         .route("/api/local/topic-map/evidence", get(evidence))
         .route("/api/local/topic-map/alternative", get(saved_alternative))
         .route("/api/local/topic-map/commands", post(command))
@@ -204,21 +222,7 @@ async fn read_summary(
     query: Result<Query<TopicMapQuery>, QueryRejection>,
     current: bool,
 ) -> Response {
-    let Ok(Query(query)) = query else {
-        return error(StatusCode::BAD_REQUEST, "invalid_topic_map_query");
-    };
-    let db = match database(state) {
-        Ok(db) => db,
-        Err(response) => return response,
-    };
-    let snapshot = if current {
-        // A completion receipt already committed. Keep the page bounded while
-        // reading a snapshot that includes that publication.
-        model.read(db, &query).await
-    } else {
-        model.read_page(db, &query).await
-    };
-    match snapshot {
+    match read_qualified_page(state, model, query, current).await {
         Ok(snapshot) => match linggan_intelligence::topic_map::read_model::first_page(&snapshot) {
             Ok(value) => Json(value).into_response(),
             Err(_) => error(
@@ -226,8 +230,88 @@ async fn read_summary(
                 "topic_map_read_unavailable",
             ),
         },
-        Err(err) => map_error(err),
+        Err(response) => response,
     }
+}
+async fn scope_counts(
+    State(state): State<LocalWebState>,
+    Extension(model): Extension<Arc<TopicMapReadModel>>,
+    query: Result<Query<TopicMapQuery>, QueryRejection>,
+) -> Response {
+    scope_counts_response(read_qualified_page(&state, &model, query, false).await)
+}
+async fn current_scope_counts(
+    State(state): State<LocalWebState>,
+    Extension(model): Extension<Arc<TopicMapReadModel>>,
+    query: Result<Query<TopicMapQuery>, QueryRejection>,
+) -> Response {
+    scope_counts_response(read_qualified_page(&state, &model, query, true).await)
+}
+fn scope_counts_response(snapshot: Result<Arc<TopicMapSnapshot>, Response>) -> Response {
+    match snapshot {
+        Ok(snapshot) => Json(json!({
+            "domainRef": snapshot.scope["domainRef"],
+            "totalWorkCount": snapshot.scope["totalWorkCount"],
+            "unclassifiedWorkCount": snapshot.scope["unclassifiedWorkCount"],
+        }))
+        .into_response(),
+        Err(response) => response,
+    }
+}
+async fn next_materials(
+    State(state): State<LocalWebState>,
+    Extension(model): Extension<Arc<TopicMapReadModel>>,
+    Path((after, version)): Path<(Uuid, String)>,
+    query: Result<Query<TopicMapQuery>, QueryRejection>,
+) -> Response {
+    let snapshot = match read_qualified_page(&state, &model, query, false).await {
+        Ok(snapshot) => snapshot,
+        Err(response) => return response,
+    };
+    let Ok(current_version) = snapshot.materials_version() else {
+        return error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "topic_map_read_unavailable",
+        );
+    };
+    if current_version != version {
+        return error(StatusCode::CONFLICT, "topic_map_material_cursor_expired");
+    }
+    let Some(start) = snapshot
+        .works
+        .iter()
+        .position(|work| work.work_ref == after)
+        .map(|index| index + 1)
+    else {
+        return error(StatusCode::CONFLICT, "topic_map_material_cursor_expired");
+    };
+    let end = (start + linggan_intelligence::topic_map::read_model::MATERIAL_PAGE_SIZE)
+        .min(snapshot.works.len());
+    let works = &snapshot.works[start..end];
+    Json(json!({
+        "domainRef": snapshot.scope["domainRef"],
+        "works": works,
+        "nextCursor": works.last().filter(|_| end < snapshot.works.len()).map(|work| work.work_ref),
+    }))
+    .into_response()
+}
+async fn read_qualified_page(
+    state: &LocalWebState,
+    model: &Arc<TopicMapReadModel>,
+    query: Result<Query<TopicMapQuery>, QueryRejection>,
+    current: bool,
+) -> Result<Arc<TopicMapSnapshot>, Response> {
+    let Ok(Query(query)) = query else {
+        return Err(error(StatusCode::BAD_REQUEST, "invalid_topic_map_query"));
+    };
+    let db = database(state)?;
+    let snapshot = if current {
+        // A completion receipt already committed. Read a snapshot that includes it.
+        model.read(db, &query).await
+    } else {
+        model.read_page(db, &query).await
+    };
+    snapshot.map_err(map_error)
 }
 async fn overview(
     State(state): State<LocalWebState>,
@@ -383,6 +467,7 @@ mod tests {
         body::{Body, to_bytes},
         http::{Request, header},
     };
+    use flate2::read::GzDecoder;
     use serde_json::Value;
     use tower::ServiceExt;
     #[tokio::test]
@@ -405,6 +490,9 @@ mod tests {
         for path in [
             "/api/local/topic-map/context",
             "/api/local/topic-map/summary?domainRef=00000000-0000-4000-8000-000000000001",
+            "/api/local/topic-map/scope-counts?domainRef=00000000-0000-4000-8000-000000000001",
+            "/api/local/topic-map/scope-counts/current?domainRef=00000000-0000-4000-8000-000000000001",
+            "/api/local/topic-map/materials/00000000-0000-4000-8000-000000000002/proof?domainRef=00000000-0000-4000-8000-000000000001",
             "/api/local/topic-map/overview?domainRef=00000000-0000-4000-8000-000000000001",
             "/api/local/topic-map/evidence?domainRef=00000000-0000-4000-8000-000000000001&workRef=00000000-0000-4000-8000-000000000002",
         ] {
@@ -446,6 +534,117 @@ mod tests {
     }
     #[tokio::test]
     #[ignore = "requires disposable synthetic PostgreSQL proof"]
+    async fn topic_map_material_pages_follow_the_same_scope_and_reject_stale_anchors() {
+        use super::super::evidence_fixture::{Work, create_domain, get, isolated, post, seed_work};
+        let db = isolated("tm_page").await;
+        let domain = create_domain(&db, "合成图谱分页领域").await;
+        for index in 0..14 {
+            let external = format!("topic-list-{index}");
+            seed_work(&db, domain, &Work::new(&external, "合成图谱材料")).await;
+        }
+        let query = TopicMapQuery {
+            domain_ref: Some(domain),
+            ..Default::default()
+        };
+        let model = Arc::new(TopicMapReadModel::default());
+        let before_rebuild = model.read_page(&db, &query).await.unwrap();
+        model.refresh(&db, &query).await.unwrap();
+        let after_rebuild = model.read_page(&db, &query).await.unwrap();
+        assert_ne!(before_rebuild.scope["asOf"], after_rebuild.scope["asOf"]);
+        assert_eq!(
+            before_rebuild.materials_version().unwrap(),
+            after_rebuild.materials_version().unwrap()
+        );
+
+        let app = super::super::app_with_database(db.clone());
+        let summary = get(
+            &app,
+            &format!("/api/local/topic-map/summary?domainRef={domain}"),
+        )
+        .await;
+        assert_eq!(summary.status, StatusCode::OK);
+        let first = summary.json["works"].as_array().unwrap();
+        assert_eq!(first.len(), 12);
+        assert_eq!(summary.json["scope"]["totalWorkCount"], 14);
+        let after = first.last().unwrap()["workRef"].as_str().unwrap();
+        let version = summary.json["scope"]["materialsVersion"].as_str().unwrap();
+        assert_eq!(
+            summary.json["performanceSamples"]["xhs"]
+                .as_array()
+                .unwrap()
+                .len(),
+            14
+        );
+        let saved = post(
+            &app,
+            "/api/local/topic-map/commands",
+            Some(json!({
+                "action": "saveAlternative", "idempotencyKey": "keep-browsing",
+                "domainRef": domain, "title": "合成备选", "angle": "合成角度",
+                "rationale": "合成说明", "evidenceWorkRefs": [after],
+                "methodVersion": "topic-map.manual.v1",
+            })),
+        )
+        .await;
+        assert_eq!(saved.status, StatusCode::OK, "{}", saved.text);
+        let other_domain = create_domain(&db, "合成其他领域").await;
+        seed_work(&db, other_domain, &Work::new("topic-other", "其他范围材料")).await;
+        let rebuilt = get(
+            &app,
+            &format!("/api/local/topic-map/summary/current?domainRef={domain}"),
+        )
+        .await;
+        assert_eq!(rebuilt.status, StatusCode::OK, "{}", rebuilt.text);
+        assert_eq!(rebuilt.json["scope"]["materialsVersion"], version);
+        let next = get(
+            &app,
+            &format!("/api/local/topic-map/materials/{after}/{version}?domainRef={domain}"),
+        )
+        .await;
+        assert_eq!(next.status, StatusCode::OK, "{}", next.text);
+        let rest = next.json["works"].as_array().unwrap();
+        assert_eq!(rest.len(), 2);
+        assert!(next.json["nextCursor"].is_null());
+        let combined: Vec<_> = first
+            .iter()
+            .chain(rest)
+            .map(|work| &work["workRef"])
+            .collect();
+        let overview = get(
+            &app,
+            &format!("/api/local/topic-map/overview?domainRef={domain}"),
+        )
+        .await;
+        let full: Vec<_> = overview.json["works"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|work| &work["workRef"])
+            .collect();
+        assert_eq!(combined, full);
+        seed_work(
+            &db,
+            domain,
+            &Work::new("topic-list-new", "同一范围新增材料"),
+        )
+        .await;
+        let rebuilt = get(
+            &app,
+            &format!("/api/local/topic-map/summary/current?domainRef={domain}"),
+        )
+        .await;
+        assert_eq!(rebuilt.status, StatusCode::OK, "{}", rebuilt.text);
+        assert_eq!(rebuilt.json["scope"]["totalWorkCount"], 15);
+        assert_ne!(rebuilt.json["scope"]["materialsVersion"], version);
+        let stale = get(
+            &app,
+            &format!("/api/local/topic-map/materials/{after}/{version}?domainRef={domain}"),
+        )
+        .await;
+        assert_eq!(stale.status, StatusCode::CONFLICT);
+    }
+    #[tokio::test]
+    #[ignore = "requires disposable synthetic PostgreSQL proof"]
     async fn topic_map_http_persists_receipt_replays_and_rejects_foreign_origin() {
         let url = std::env::var("LOCAL_001_PROOF_DATABASE_URL").expect("disposable proof URL");
         let db = linggan_storage_postgres::testing::isolated_proof_schema(
@@ -457,7 +656,64 @@ mod tests {
         .unwrap();
         let application = super::super::app_with_database(db.clone());
         let domain = "00000000-0000-4000-8000-000000000001";
+        let mut expected_counts = None;
         for path in ["summary", "overview"] {
+            let uri = format!("/api/local/topic-map/{path}?domainRef={domain}");
+            let response = application
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .uri(&uri)
+                        .header(header::HOST, "localhost:3000")
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            assert!(response.headers().get(header::CONTENT_ENCODING).is_none());
+            let cache_control = response.headers().get(header::CACHE_CONTROL).cloned();
+            let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+            let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(value["scope"]["totalWorkCount"], 0);
+            assert!(value["works"].as_array().unwrap().is_empty());
+            if path == "summary" {
+                assert_eq!(
+                    value["materialPage"],
+                    json!({"limit": 12, "returned": 0, "complete": true})
+                );
+                expected_counts = Some(json!({
+                    "domainRef": value["scope"]["domainRef"],
+                    "totalWorkCount": value["scope"]["totalWorkCount"],
+                    "unclassifiedWorkCount": value["scope"]["unclassifiedWorkCount"],
+                }));
+            }
+
+            let compressed = application
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .uri(&uri)
+                        .header(header::HOST, "localhost:3000")
+                        .header(header::ACCEPT_ENCODING, "gzip")
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(compressed.status(), StatusCode::OK);
+            assert_eq!(compressed.headers()[header::CONTENT_ENCODING], "gzip");
+            assert_eq!(
+                compressed.headers().get(header::CACHE_CONTROL),
+                cache_control.as_ref()
+            );
+            let compressed_bytes = to_bytes(compressed.into_body(), usize::MAX).await.unwrap();
+            let decoded: Value =
+                serde_json::from_reader(GzDecoder::new(compressed_bytes.as_ref())).unwrap();
+            assert_eq!(decoded, value);
+        }
+        let expected_counts = expected_counts.unwrap();
+        for path in ["scope-counts", "scope-counts/current"] {
             let response = application
                 .clone()
                 .oneshot(
@@ -471,9 +727,8 @@ mod tests {
                 .unwrap();
             assert_eq!(response.status(), StatusCode::OK);
             let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
-            let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-            assert_eq!(value["scope"]["totalWorkCount"], 0);
-            assert!(value["works"].as_array().unwrap().is_empty());
+            let counts: Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(counts, expected_counts);
         }
         let response=application.clone().oneshot(Request::builder().uri(format!("/api/local/topic-map/evidence?domainRef={domain}&workRef=00000000-0000-4000-8000-000000000002")).header(header::HOST,"localhost:3000").body(Body::empty()).unwrap()).await.unwrap();
         assert_eq!(response.status(), StatusCode::NOT_FOUND);

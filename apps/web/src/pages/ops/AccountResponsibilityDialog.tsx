@@ -1,11 +1,13 @@
 import { useState, type FormEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { Link } from "react-router";
 import { ActionButton } from "../../shared/ActionButton";
 import { ApiError } from "../../shared/api";
 import * as api from "./api";
 import { Dialog } from "./ui";
 import { c } from "./styles";
 import { useOpsLeave } from "./useOpsLeave";
+import { savePendingResponsibility, type ResponsibilityAccount, type ResponsibilityRequest } from "./pendingResponsibility";
 
 function responsibilityError(code: string | null) {
   switch (code) {
@@ -18,9 +20,11 @@ function responsibilityError(code: string | null) {
 }
 
 export function AccountResponsibilityDialog({
-  account, members, close, suggestedRecipient, canUnassign, onSaved,
+  account, members, close, suggestedRecipient, canUnassign, onSaved, viewerRef = "", recovered = null,
 }: {
-  account: api.Account;
+  account: ResponsibilityAccount;
+  viewerRef?: string;
+  recovered?: ResponsibilityRequest | null;
   members: api.ActiveMember[];
   close: () => void;
   suggestedRecipient?: string;
@@ -28,29 +32,32 @@ export function AccountResponsibilityDialog({
   onSaved: (message: string) => void;
 }) {
   const client = useQueryClient();
+  const [loginRequired, setLoginRequired] = useState(false);
   // 默认不预选当前负责人：选自己等于没变，只会让确认按钮停在不可用。
   const initialRecipient = members.find(member => member.memberRef === suggestedRecipient && member.memberRef !== account.currentResponsibleMemberRef)?.memberRef ?? "";
-  const [recipient, setRecipient] = useState(initialRecipient);
-  const [reason, setReason] = useState("");
+  const [recipient, setRecipient] = useState(recovered ? recovered.command.nextMemberRef ?? "unassigned" : initialRecipient);
+  const [reason, setReason] = useState(recovered?.command.reason ?? "");
   const [submitting, setSubmitting] = useState(false);
-  const [pending, setPending] = useState<{
-    command: api.NativeAccountResponsibilityCommand & { requestId: string };
-    recipientName: string | null;
-  } | null>(null);
-  const [message, setMessage] = useState("");
+  const [pending, setPending] = useState(recovered);
+  const [message, setMessage] = useState(recovered ? "这次交接的结果还没确认，请核对并重试。" : "");
   const currentLabel = account.currentResponsibleName || (account.pendingFromMemberRef ? "待接管" : "未分配");
   const action = account.currentResponsibleMemberRef ? "交接账号" : account.pendingFromMemberRef ? "接管账号" : "分配账号";
   const selectedMember = members.find(member => member.memberRef === recipient);
   const mayUnassign = canUnassign && !!account.currentResponsibleMemberRef && recipient === "unassigned";
-  const [unconfirmed, setUnconfirmed] = useState(false);
-  // 结果未确认时不允许关窗：关掉会丢失同一请求身份，重开后会被版本校验拒绝，误以为没交接成功。
   function requestClose() {
     if (submitting) return;
-    if (unconfirmed) { setMessage("这次交接的结果还没确认。请先点「核对并重试」，系统会用同一请求核对结果。"); return; }
+    if (pending) {
+      setMessage("这次交接的结果还没确认。请先点「核对并重试」，系统会用同一请求核对结果。");
+      return;
+    }
     close();
   }
-  const guard = useOpsLeave({ dirty: !unconfirmed && (!!reason.trim() || recipient !== initialRecipient), onClose: requestClose });
-  const leave = () => unconfirmed ? requestClose() : guard.requestClose();
+  const guard = useOpsLeave({
+    dirty: !pending && (!!reason.trim() || recipient !== initialRecipient),
+    pending: !!pending,
+    onClose: requestClose,
+  });
+  const leave = () => pending ? requestClose() : guard.requestClose();
   const valid = !!reason.trim() && (mayUnassign || !!selectedMember && recipient !== account.currentResponsibleMemberRef);
 
   async function submit(event: FormEvent) {
@@ -65,14 +72,16 @@ export function AccountResponsibilityDialog({
       },
       recipientName: selectedMember?.displayName ?? null,
     };
+    savePendingResponsibility(viewerRef, account, request);
     setPending(request);
     setSubmitting(true);
+    setLoginRequired(false);
     setMessage("");
     try {
       const receipt = await api.transferNativeAccountResponsibility(account.ref, request.command);
-      setUnconfirmed(false);
+      savePendingResponsibility(viewerRef, account, null);
+      setPending(null);
       if (receipt.outcome !== "accepted" && receipt.outcome !== "unchanged") {
-        setPending(null);
         if (receipt.code === "ops_native_responsibility_version_stale") void client.invalidateQueries({ queryKey: ["ops", "accounts"] });
         setMessage(responsibilityError(receipt.code));
         return;
@@ -85,13 +94,15 @@ export function AccountResponsibilityDialog({
       ]);
       close();
     } catch (error) {
-      if (error instanceof ApiError && error.failure.kind === "http" && error.failure.status < 500) {
+      if (error instanceof ApiError && error.failure.kind === "http" && error.failure.status === 401) {
+        setLoginRequired(true);
+        setMessage("登录已失效。请重新登录后核对同一请求。");
+      } else if (error instanceof ApiError && error.failure.kind === "http" && error.failure.status < 500) {
+        savePendingResponsibility(viewerRef, account, null);
         setPending(null);
-        setUnconfirmed(false);
         if (error.failure.code === "ops_native_responsibility_version_stale") void client.invalidateQueries({ queryKey: ["ops", "accounts"] });
-        setMessage(error.failure.status === 401 ? "登录已失效。请重新登录后核对账号状态。" : responsibilityError(error.failure.code));
+        setMessage(responsibilityError(error.failure.code));
       } else {
-        setUnconfirmed(true);
         setMessage("结果暂未确认。再次提交会使用同一请求核对结果。");
       }
     } finally {
@@ -117,6 +128,7 @@ export function AccountResponsibilityDialog({
         </label>
         <p className={c("ops-note")}>历史发布继续显示原发布人。</p>
         {message ? <p className={c("ops-form-error")} role="alert">{message}</p> : null}
+        {loginRequired ? <Link to="/login?next=%2Fops%2Faccounts">重新登录</Link> : null}
       </div>
       <footer>
         <ActionButton onClick={leave} disabled={submitting}>取消</ActionButton>

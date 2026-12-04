@@ -57,6 +57,10 @@ Evidence Library 是首个消费者，不是接口 owner。后续选题、创作
 
 列表仍以固定页大小在同一 Work Resource Current owner 下读取。Media V2 enrichment 可以使用支持 `content_ref → slot → job/derivative/event` 的索引，但不得借性能优化建立页面私有的 Current、降级详情字段资格，或把列表超时伪装成空 Evidence。
 
+`GET /api/local/work-resources?projection=compact` 为列表提供媒体状态、原封面、合格缩略图与头像句柄以及媒体计数。缩略图加载失败时，列表使用原封面句柄。每条 lane 保留浏览列表所需的状态和留存数量。筛选、领域、查询截止时间和续页游标沿用同一个读取流程，详情继续由单品接口提供。省略 `projection` 的调用者仍取得原列表结构。
+
+创作者表格使用 `GET /api/local/creators/cards`，沿用原筛选、排序、分页和统计，每位作者最多返回一条代表作品摘要。打开作者后用同一筛选参数和该作者的 `creatorKey` 读取完整代表作品及其依据。代表作品的标题和媒体可用句柄仍由共享 Work Resource 接口返回。
+
 `GET /api/local/collection/targets/{targetRef}/lifecycle` 是窄化的派生读面，不是第二个 Work facts
 API：它只公开 target/window/as-of、Work public ref、规则版本、coverage/排除/scan receipt、分位与
 滚动中位；不公开 title、author、published-at 或 engagement Current。Collection 服务端渲染可以在

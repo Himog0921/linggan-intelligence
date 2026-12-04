@@ -2,9 +2,10 @@
 mod candidate_groups;
 #[path = "topic_map/core_read.rs"]
 mod core_read;
-pub mod directions;
 pub(crate) mod direction_history;
+pub mod directions;
 mod operations;
+pub(crate) mod page_snapshot;
 #[path = "topic_map/read.rs"]
 mod read;
 #[path = "topic_map/saved.rs"]
@@ -62,6 +63,10 @@ pub struct TopicMapSnapshot {
     pub own_creators: Vec<Value>,
     pub method_version: &'static str,
     pub source_boundary: &'static str,
+    #[serde(skip)]
+    material_query_key: String,
+    #[serde(skip)]
+    material_version: std::sync::OnceLock<Result<String, String>>,
 }
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]

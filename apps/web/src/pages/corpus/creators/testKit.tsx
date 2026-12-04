@@ -395,7 +395,7 @@ export type FetchKit = ReturnType<typeof createFetchMock>;
 /** 默认的只读路由：外壳、列表、作品资源、模型设置。写接口由各测试自己登记。 */
 export function defaultRoutes(kit: FetchKit, list: Responder = ok(listJson())) {
   kit.route('GET', '/api/local/corpus/shell', ok(shellJson()));
-  kit.route('GET', '/api/local/creators', list);
+  kit.route('GET', '/api/local/creators/cards', list);
   kit.route('GET', '/api/local/work-resources', ok({ items: [] }));
   for (let n=1; n<=40; n++) {
     kit.route('GET', `/api/local/creators/${creatorKeyFor(`author-${n}`)}/preview`,

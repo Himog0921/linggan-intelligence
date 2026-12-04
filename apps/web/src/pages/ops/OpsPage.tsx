@@ -1,5 +1,4 @@
-import { ContentLensPage } from "./content/ContentLensPage";
-import { useEffect } from "react";
+import { lazy, Suspense, useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Navigate, useLocation, useSearchParams } from "react-router";
 import { OpsFrame } from "./OpsFrame";
@@ -9,7 +8,10 @@ import { Status } from "./ui";
 import { c } from "./styles";
 import { LedgerPage } from "./LedgerPage";
 import { OverviewPage } from "./OverviewPage";
-import { requestJson } from "../../shared/api";
+import { useTeamSession } from "../../app/useTeamSession";
+const ContentLensPage = lazy(async () => ({
+  default: (await import("./content/ContentLensPage")).ContentLensPage,
+}));
 const entries = [['overview', '概览'], ['content', '内容回溯'], ['publications', '发布记录'], ['accounts', '账号管理'], ['daily', '每日数据']] as const;
 export type LedgerKind = "publications" | "accounts" | "daily";
 export function OpsPage() {
@@ -18,12 +20,9 @@ export function OpsPage() {
   return <OpsDataPage />;
 }
 function OpsDataPage() {
-  const session = useQuery({
-    queryKey: ['auth', 'session'],
-    queryFn: ({ signal }) => requestJson('/api/local/auth/session', { signal }),
-  });
-  const role = (session.data as { member?: { role?: string } } | undefined)?.member?.role;
-  const displayName = (session.data as { member?: { displayName?: string } } | undefined)?.member?.displayName;
+  const session = useTeamSession();
+  const member = (session.data as { member?: { ref?: string; role?: string } } | undefined)?.member;
+  const role = member?.role;
   const restricted = role !== 'admin';
   const location = useLocation();
   const [params, setParams] = useSearchParams();
@@ -68,10 +67,12 @@ function OpsDataPage() {
     : summary.isPending || summary.isError
       ? "数据截至时间未知"
       : "尚未迁入数据";
-  if (session.isPending) return <p role="status">正在核对团队身份…</p>;
-  // 概览与内容回溯只对管理员开放（后端同样校验）；其他角色直接进入发布记录，而不是看到读取失败。
+  if (session.isPending || (session.isError && session.isFetching)) return <p role="status">正在核对团队身份…</p>;
   if ((current[0] === "content" || current[0] === "overview") && session.isSuccess && restricted) return <Navigate replace to={`/ops/publications${location.search}`} />;
-  if (session.isError) return <p role="alert">团队身份读取失败，请刷新页面后重试。</p>;
+  if (session.isError) return <div>
+    <p role="alert">团队身份读取失败，可以重试。</p>
+    <button type="button" onClick={() => void session.refetch()}>重试</button>
+  </div>;
   return (
     <OpsFrame section="data" domain={business} foot={foot} restricted={restricted} manageTeam={role === 'admin'}
       scope={<OpsScopePicker options={options.data ?? []} value={business} loading={options.isPending} failed={options.isError}
@@ -100,16 +101,18 @@ function OpsDataPage() {
           ) : invalid || options.isPending ? (
             <Status>正在读取业务…</Status>
           ) : current[0] === "content" ? (
-            <ContentLensPage key={business} domain={business} />
+            <Suspense fallback={<Status>正在打开内容回溯…</Status>}>
+              <ContentLensPage key={business} domain={business} />
+            </Suspense>
           ) : current[0] === "overview" ? (
             <OverviewPage key={`overview:${business}`} business={business} />
           ) : (
             <LedgerPage
-              key={`${current[0]}:${business}`}
+              key={`${member?.ref ?? ""}:${current[0]}:${business}`}
               kind={current[0]}
               business={business}
               restricted={restricted}
-              displayName={displayName ?? ''}
+              viewerRef={member?.ref ?? ''}
               role={role ?? ''}
             />
           )}

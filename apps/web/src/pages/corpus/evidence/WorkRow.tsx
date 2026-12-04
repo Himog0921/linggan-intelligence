@@ -54,7 +54,7 @@ export function ResearchRow({ item, selected, tabStop, canCheck, checked, onSele
   return <li className={styles.row} data-selected={selected} data-checked={canCheck && checked}
     data-selecting={canCheck} data-work-ref={item.ref} onClick={() => onSelect(item)}>
     <article className={styles.article}>
-      <CoverPreview title={workTitle(item)} url={item.media.coverUrl} state={item.media.coverState} />
+      <CoverPreview title={workTitle(item)} url={item.media.coverUrl} thumbnailUrl={item.media.coverThumbnailUrl ?? null} state={item.media.coverState} />
       <div className={styles.identity}>
         <h2 className={styles.title}><SelectTitle item={item} selected={selected} tabStop={tabStop} /></h2>
         <QuoteBlock fragment={item.fragment} />

@@ -17,9 +17,11 @@ import {
   decodeComments,
   decodeCollectionProgress,
   decodeEvidence,
+  decodeMaterialBatch,
   decodePreview,
   decodeCollectionReceipt,
   decodeResource,
+  decodeScopeCounts,
   decodeSearch,
   decodeSnapshot,
   decodeStructure,
@@ -224,7 +226,12 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
   let progressError = "",
     progressLoading = false,
     progressEpoch = 0;
-  let domainScope: { query: string; value: T.Snapshot["scope"] } | undefined;
+  let domainScope: { query: string; value: T.ScopeCounts } | undefined;
+  let pagedBrowse = false;
+  let nextMaterialCursor: string | null = null;
+  let materialPageLoading = false;
+  let materialPageError = "";
+  let subsetRead = 0;
   let snapshot: T.Snapshot | null = null,
     progress: TopicProgress | null = null,
     loading = false,
@@ -259,6 +266,10 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
   const work = (ref: string | undefined | null) =>
     list(snapshot?.works).find((w) => w.workRef === ref) ||
     extraWorks.get(ref || "");
+  const dialogWork = (ref: string) =>
+    dialogState?.work?.workRef === ref
+      ? dialogState.work
+      : dialogState?.snapshot?.works.find(candidate => candidate.workRef === ref) ?? work(ref);
   const topicName = (ref: string) => topic(ref)?.displayName || "主题";
 
   function persist(replace = false) {
@@ -352,6 +363,10 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
     get domainScope() {
       return domainScope?.query === query({ topicRef: "" }) ? domainScope.value : undefined;
     },
+    get pagedBrowse() { return pagedBrowse; },
+    get nextMaterialCursor() { return nextMaterialCursor; },
+    get materialPageLoading() { return materialPageLoading; },
+    get materialPageError() { return materialPageError; },
     get loading() {
       return loading;
     },
@@ -402,6 +417,7 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
         state.tab = "content";
         persist();
         render();
+        if (state.query) void expandMaterialScope();
       };
     },
     get setMaterialMode() {
@@ -409,6 +425,7 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
         state.materialMode = mode;
         persist();
         render();
+        if (mode !== "latest") void expandMaterialScope();
       };
     },
     get treeQuery() {
@@ -423,6 +440,11 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
   });
   const topicDialogs = createTopicDialogs({
     get researchProgress() { return snapshot?.scope.progress; },
+    get researchWorksUrl() {
+      return loading || readError || !snapshot || snapshot.works.length < snapshot.scope.totalWorkCount
+        ? `/api/local/topic-map/overview?${query()}`
+        : undefined;
+    },
     onResearchCompleted: () => { void load(true); },
     researchRequest: (domain: string) => {
       let request = researchRequests.get(domain);
@@ -525,14 +547,21 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
     progressLoading = Boolean(state.domainRef);
     if (state.domainRef) void refreshReadiness(epoch, state.domainRef);
     loading = true;
+    pagedBrowse = false;
+    nextMaterialCursor = null;
+    materialPageLoading = false;
+    materialPageError = "";
     materialsLoading = false;
     materialsError = "";
     readError = "";
     const scopeQuery = query({ topicRef: "" });
     if (state.topicRef && (requireCurrent || domainScope?.query !== scopeQuery)) {
       domainScope = undefined;
-      void request(`/api/local/topic-map/summary${requireCurrent ? "/current" : ""}?${scopeQuery}`, decodeSnapshot)
-        .then(({ scope }) => {
+      void request(
+        `/api/local/topic-map/scope-counts${requireCurrent ? "/current" : ""}?${scopeQuery}`,
+        decodeScopeCounts,
+      )
+        .then((scope) => {
           if (epoch !== fetchEpoch) return;
           domainScope = { query: scopeQuery, value: scope };
           render();
@@ -569,25 +598,24 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
       if (!result.scope.topicRef) domainScope = { query: query({ topicRef: "" }), value: result.scope };
       persist(true);
       loading = false;
-      materialsLoading = true;
-      render();
-
-      const materials = await request(
-        `/api/local/topic-map/overview?${query()}`,
-        decodeSnapshot,
-      );
-      if (epoch !== fetchEpoch) return;
       if (
-        !materials ||
-        !Array.isArray(materials.works) ||
-        !materials.scope ||
-        !materials.statistics
-      )
-        throw new Error("材料读取合同不完整");
-      // Replace the whole version if authority changed between the two reads.
-      snapshot = materials;
-      if (!materials.scope.topicRef) domainScope = { query: query({ topicRef: "" }), value: materials.scope };
-      materialsLoading = false;
+        result.materialPage?.complete &&
+        result.materialPage.returned === result.works.length &&
+        result.scope.totalWorkCount === result.works.length
+      ) return;
+      if (
+        result.materialPage?.complete === false &&
+        result.materialPage.returned === result.materialPage.limit &&
+        result.materialPage.returned === result.works.length &&
+        result.scope.materialsVersion &&
+        state.view === "overview" && state.tab === "content" &&
+        state.materialMode === "latest" && !state.query
+      ) {
+        nextMaterialCursor = result.works.at(-1)?.workRef ?? null;
+        pagedBrowse = nextMaterialCursor !== null;
+        if (pagedBrowse) return;
+      }
+      await readFullMaterials(epoch);
     } catch (caughtError) {
       const error = caught(caughtError);
       if (
@@ -612,6 +640,73 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
     } finally {
       if (epoch === fetchEpoch) {
         loading = false;
+        render();
+      }
+    }
+  }
+  async function readFullMaterials(epoch: number) {
+    materialsLoading = true;
+    materialsError = "";
+    render();
+    const materials = await request(`/api/local/topic-map/overview?${query()}`, decodeSnapshot);
+    if (epoch !== fetchEpoch) return false;
+    // Replace the whole version if authority changed between the two reads.
+    snapshot = materials;
+    if (!materials.scope.topicRef) domainScope = { query: query({ topicRef: "" }), value: materials.scope };
+    materialsLoading = false;
+    pagedBrowse = false;
+    return true;
+  }
+  async function expandMaterialScope() {
+    if (!pagedBrowse) return true;
+    if (materialsLoading) return false;
+    const epoch = fetchEpoch;
+    try {
+      return await readFullMaterials(epoch);
+    } catch (error) {
+      if (epoch !== fetchEpoch) return false;
+      if ([403, 409].includes(errorStatus(error) ?? 0)) {
+        snapshot = null;
+        readError = caught(error).message;
+      } else {
+        materialsError = caught(error).message;
+      }
+      return false;
+    } finally {
+      if (epoch === fetchEpoch) {
+        materialsLoading = false;
+        render();
+      }
+    }
+  }
+  async function loadNextMaterialPage() {
+    if (!snapshot?.scope.materialsVersion || !pagedBrowse || !nextMaterialCursor || materialPageLoading || materialsLoading) return;
+    const epoch = fetchEpoch;
+    materialPageLoading = true;
+    materialPageError = "";
+    render();
+    try {
+      const batch = await request(
+        `/api/local/topic-map/materials/${encodeURIComponent(nextMaterialCursor)}/${encodeURIComponent(snapshot.scope.materialsVersion)}?${query()}`,
+        decodeMaterialBatch,
+      );
+      if (epoch !== fetchEpoch || !snapshot || !pagedBrowse) return;
+      const loaded = new Set(snapshot.works.map((work) => work.workRef));
+      const works = [...snapshot.works, ...batch.works.filter((work) => !loaded.has(work.workRef))];
+      snapshot = { ...snapshot, works, scope: { ...snapshot.scope, loadedWorkCount: works.length } };
+      nextMaterialCursor = batch.nextCursor;
+    } catch (error) {
+      if (epoch === fetchEpoch && pagedBrowse) {
+        if (errorStatus(error) === 403) {
+          snapshot = null;
+          readError = caught(error).message;
+        } else {
+          materialPageError = errorStatus(error) === 409 ? "材料范围已更新，请重新读取。" : caught(error).message;
+        }
+      }
+    } finally {
+      if (epoch === fetchEpoch) {
+        materialPageLoading = false;
         render();
       }
     }
@@ -644,9 +739,17 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
           if (owner?.type === "save" && payload.action === "saveAlternative")
             owner.savedAlternativeRef = result.subjectRef || undefined;
           if (payload.action === "bindTopic") domainScope = undefined;
-          await load();
-          if (dialogState === owner && owner)
+          if (!pagedBrowse || payload.action !== "saveAlternative") await load();
+          if (dialogState === owner && owner) {
+            if (payload.action === "breakout" && typeof payload.marked === "boolean") {
+              const reader = owner.type === "judge" ? owner.inlineReader : owner;
+              if (reader?.work && reader.work.workRef === result.subjectRef) {
+                reader.work = { ...reader.work, ownBreakout: payload.marked };
+                drawDialog();
+              }
+            }
             dialogFeedback(`已保存 · 回执 ${result.receiptRef}`);
+          }
         },
       );
       return !disposed && state.domainRef === domain && dialogState === owner
@@ -1115,8 +1218,7 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
   }
 
   async function readWork(ref: string, fragmentId?: string) {
-    const w =
-      work(ref) || dialogState?.snapshot?.works?.find((w) => w.workRef === ref);
+    const w = dialogWork(ref);
     if (!w) return;
     const domainRef = state.domainRef;
     openDialog("reader", {
@@ -1406,9 +1508,9 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
     }
   }
 
-  async function openResearch() {
-    if (!state.domainRef) { notice="先选择实际领域。"; renderNotice(); return; }
-    openDialog("research",{});
+  function openResearch() {
+    if (!state.domainRef) { notice = "先选择实际领域。"; renderNotice(); return; }
+    openDialog("research", {});
   }
 
   async function previewStructure(form: HTMLFormElement, data: FormData) {
@@ -1826,12 +1928,17 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
       dialogBack();
       return;
     }
-    if (action === "dialog-retry" && dialogState?.type === "research") {
-      await openResearch();
-      return;
-    }
     const currentSnapshot = snapshot;
     if (!currentSnapshot) return;
+    if (action === "load-next-materials") {
+      await loadNextMaterialPage();
+      return;
+    }
+    if (
+      (["scope-materials", "stage-materials", "materials"].includes(action) ||
+        (action === "unassigned" && !state.topicRef)) &&
+      !await expandMaterialScope()
+    ) return;
     if (action === "toggle-navigation") {
       state.navigationOpen = !state.navigationOpen;
       persist();
@@ -1876,7 +1983,7 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
       return;
     }
     if (action === "manual-save") {
-      const w = work(id);
+      const w = dialogWork(id);
       if (!w?.readable) return;
       openDialog("save", {
         manual: true,
@@ -1911,13 +2018,17 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
       if (state.changesOnly) state.tab = "structure";
       persist();
       if (viewChanged) await load();
-      else render();
+      else {
+        render();
+        if (state.changesOnly) await expandMaterialScope();
+      }
       return;
     }
     if (action === "tab") {
       state.tab = id;
       persist();
       render();
+      if (id !== "content") await expandMaterialScope();
       return;
     }
     if (action === "topic" || action === "topic-materials") {
@@ -1951,6 +2062,7 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
       state.materialMode = id;
       persist();
       render();
+      if (id !== "latest") await expandMaterialScope();
       return;
     }
     if (action === "stage") {
@@ -2032,7 +2144,34 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
       return;
     }
     if (action === "subset") {
-      openDialog("materials", { refs: id ? id.split(",") : [] });
+      const refs = id ? id.split(",") : [];
+      if (!currentSnapshot.performanceSamples || !nextMaterialCursor) {
+        openDialog("materials", { refs });
+        return;
+      }
+      const loaded = new Set(currentSnapshot.works.map(work => work.workRef));
+      if (refs.every(ref => loaded.has(ref))) {
+        openDialog("materials", { refs });
+        return;
+      }
+      const epoch = fetchEpoch, owner = dialogRevision, read = ++subsetRead;
+      const isCurrent = () => epoch === fetchEpoch && owner === dialogRevision && read === subsetRead;
+      notice = "正在读取所选材料…";
+      renderNotice();
+      try {
+        const full = await request(`/api/local/topic-map/overview?${query()}`, decodeSnapshot);
+        if (!isCurrent()) return;
+        if (full.scope.materialsVersion !== currentSnapshot.scope.materialsVersion) {
+          notice = "材料范围已更新，请重新读取图谱后查看。";
+        } else {
+          notice = "";
+          openDialog("materials", { refs, snapshot: full });
+        }
+      } catch (error) {
+        if (!isCurrent()) return;
+        notice = `所选材料读取失败：${caught(error).message}`;
+      }
+      renderNotice();
       return;
     }
     if (action === "unassigned") {
@@ -2356,25 +2495,17 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
       return;
     }
     if (action === "breakout") {
-      const current = requireDialog(),
-        w = work(id);
-      if (!w) return;
+      const current = requireDialog();
+      const reader = current.type === "judge" ? current.inlineReader : current;
+      const w = reader?.work?.workRef === id ? reader.work : dialogWork(id);
+      if (!w?.own) return;
+      const marked = !w.ownBreakout;
       const result = await command(
-        { action: "breakout", workRef: id, marked: !w.ownBreakout },
+        { action: "breakout", workRef: id, marked },
         "我方爆款标记已保存",
       );
-      if (result && dialogState === current) {
-        current.work = work(id);
-        const refreshed = work(id);
-        if (
-          current.type === "judge" &&
-          current.inlineReader?.work.workRef === id &&
-          refreshed
-        )
-          current.inlineReader.work = refreshed;
-        drawDialog();
-        dialogFeedback("手动标记已获得后端回执。未标记不等于表现低。");
-      } else if (dialogState === current) dialogFeedback(notice);
+      if (dialogState === current)
+        dialogFeedback(result ? "手动标记已获得后端回执。未标记不等于表现低。" : notice);
       return;
     }
     if (action === "own-remove") {
@@ -2563,6 +2694,7 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
       state.tab = "content";
       persist();
       render();
+      if (state.query) void expandMaterialScope();
     }
   }
   return {

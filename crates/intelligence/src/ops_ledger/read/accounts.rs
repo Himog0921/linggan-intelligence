@@ -93,24 +93,6 @@ pub async fn read_ops_accounts_filtered(
     pending_from: Option<Uuid>,
 ) -> Result<OpsAccountPage, OpsReadError> {
     ensure_business(database, business).await?;
-    let scope = sqlx::query(
-        "SELECT count(*) AS total, count(*) FILTER (WHERE a.status = 'active'
-               AND (a.source_system='content_workbench' OR a.native_record_state='active')) AS active
-           FROM linggan_ops_account a
-           LEFT JOIN linggan_ops_member responsible ON responsible.member_ref=a.current_responsible_member_ref
-          WHERE ((a.source_system='content_workbench' AND a.ledger_state='in_ledger') OR a.source_system='linggan_native')
-            AND ($1::uuid IS NULL OR a.domain_ref=$1)
-            AND ($2::uuid[] IS NULL OR (responsible.state='active' AND responsible.member_ref=ANY($2)))
-            AND ($3::uuid IS NULL OR (responsible.state='disabled' AND responsible.member_ref=$3
-              AND (a.source_system='content_workbench' OR a.native_record_state='active')))
-            AND ($4::uuid IS NULL OR (responsible.state='active' AND responsible.member_ref=$4))",
-    )
-    .bind(business.domain_ref())
-    .bind(member_refs)
-    .bind(pending_from)
-    .bind(responsible)
-    .fetch_one(database.pool())
-    .await?;
     let rows = sqlx::query(
         "SELECT account.account_ref, account.source_record_id, account.source_system, account.platform, account.account_name, \
                 account.profile_url, account.device_code, account.follower_count, account.ip_location, \
@@ -118,7 +100,9 @@ pub async fn read_ops_accounts_filtered(
                 CASE WHEN responsible.state='active' THEN responsible.display_name END AS current_responsible_name, \
                 CASE WHEN responsible.state='disabled' THEN responsible.member_ref END AS pending_from_member_ref, \
                 account.responsibility_version, account.native_version, account.native_record_state, account.handle, \
-                account.operator_name, account.status, account.is_retained, account.notes \
+                account.operator_name, \
+                CASE WHEN account.native_record_state='archived' THEN 'archived' ELSE account.status END AS status, \
+                account.is_retained, account.notes \
            FROM linggan_ops_account account \
            LEFT JOIN linggan_ops_member responsible \
              ON responsible.member_ref=account.current_responsible_member_ref \
@@ -191,8 +175,11 @@ pub async fn read_ops_accounts_filtered(
     .collect();
     Ok(OpsAccountPage {
         as_of: read_ops_as_of(database).await?,
-        total: scope.try_get("total")?,
-        active: scope.try_get("active")?,
+        total: items.len() as i64,
+        active: items
+            .iter()
+            .filter(|item| item.status.as_deref() == Some("active"))
+            .count() as i64,
         responsibles,
         items,
     })

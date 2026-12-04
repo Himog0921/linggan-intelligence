@@ -40,7 +40,7 @@ export function validateChange(record,fingerprints){
  if(record.kind==='page_exception'&&!record.exceptionScope?.trim())throw new Error('page_exception requires a bounded exceptionScope');
 }
 async function inputs(c){
- const files=new Set([...names.map(n=>`${LIDS}/${n}.json`),`${LIDS}/catalog-source.json`,`${LIDS}/component-contracts.json`,`${LIDS}/component-sync.md`,'docs/design/changes/lids-component-change.json','AGENTS.md','CLAUDE.md','codx.md','docs/governance/ui-design-execution.md','scripts/lids.mjs','scripts/lids.test.mjs','scripts/sync-lids-runtime.py','apps/web/package.json','apps/web/src/shared/SelectField.tsx','apps/web/src/shared/SelectField.module.css','apps/web/src/shared/inputMethod.ts','apps/web/src/styles/typography.css']);
+ const files=new Set([...names.map(n=>`${LIDS}/${n}.json`),`${LIDS}/catalog-source.json`,`${LIDS}/component-contracts.json`,`${LIDS}/component-sync.md`,'docs/design/changes/lids-component-change.json','AGENTS.md','CLAUDE.md','codx.md','docs/governance/ui-design-execution.md','scripts/lids.mjs','scripts/lids.test.mjs','scripts/sync-lids-runtime.py','apps/web/package.json','apps/web/src/shared/SelectField.tsx','apps/web/src/shared/SelectField.module.css','apps/web/src/shared/inputMethod.ts','apps/web/src/styles/typography.css','apps/web/src/styles/typography-controls.css']);
  const catalog=await readJson(`${LIDS}/catalog-source.json`);
  for(const page of catalog.pages)for(const source of page.implementationSources||[]){if(path.isAbsolute(source)||source.split('/').includes('..'))throw new Error('Page implementation source escapes project: '+source);files.add(source);}
  for(const row of Object.values(c.components))for(const p of [row.implementation,row.styles,...row.tests,...row.consumers])files.add(p);

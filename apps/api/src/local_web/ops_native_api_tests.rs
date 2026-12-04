@@ -1200,6 +1200,7 @@ async fn native_commands_are_session_bound_idempotent_and_versioned() {
         item.r#ref == daily_ref
             && item.source == "native"
             && item.native_version == Some(1)
+            && item.member_ref == Some(owner)
             && item.links_opened.is_none()
             && item.followers_gained.is_none()
             && item.month_followers_gained.is_none()
@@ -1226,7 +1227,7 @@ async fn native_commands_are_session_bound_idempotent_and_versioned() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(updated["receipt"]["resultingVersion"], 2);
     let stale = post(
-        app,
+        app.clone(),
         "/api/local/ops/native/daily-reports",
         Some(&owner_cookie),
         json!({ "requestId": Uuid::new_v4(), "businessDate": "2026-10-20", "linksOpenedCount": 1, "followersGained": 1, "expectedVersion": 1, "dailyRef": daily_ref }),
@@ -1253,6 +1254,43 @@ async fn native_commands_are_session_bound_idempotent_and_versioned() {
         2,
         "the stale write only adds its immutable receipt, not a revision"
     );
+    let same_name = member(
+        database.pool(),
+        "same-name@example.test",
+        "本人运营",
+        "operator",
+    )
+    .await;
+    let same_name_cookie = session(database.pool(), same_name).await;
+    let (status, same_name_report) = post(
+        app,
+        "/api/local/ops/native/daily-reports",
+        Some(&same_name_cookie),
+        json!({ "requestId": Uuid::new_v4(), "businessDate": "2026-10-20",
+                "linksOpenedCount": 0, "followersGained": 0, "expectedVersion": null }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let same_name_ref = uuid(&same_name_report["receipt"]["recordRef"]);
+    let daily = read_ops_daily(&database, OpsBusiness::All, Some("本人运营"), None)
+        .await
+        .unwrap();
+    assert!(
+        daily
+            .items
+            .iter()
+            .any(|item| item.r#ref == daily_ref && item.published > 0)
+    );
+    let other_daily = daily
+        .items
+        .iter()
+        .find(|item| item.r#ref == same_name_ref)
+        .unwrap();
+    assert_eq!(other_daily.member_ref, Some(same_name));
+    assert_eq!(other_daily.published, 0);
+    assert_eq!(other_daily.month_published, 0);
+    assert_eq!(other_daily.execution, "not_published");
+
     let accounts = read_ops_accounts(&database, OpsBusiness::All, None)
         .await
         .unwrap();
@@ -1531,6 +1569,13 @@ async fn native_account_lifecycle_is_versioned_idempotent_and_never_edits_import
     )
     .await;
     assert_eq!(archive_replay["receipt"]["replayed"], true);
+    let (status, archived_page) =
+        get(app.clone(), "/api/local/ops/accounts", Some(&owner_cookie)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(archived_page["items"][0]["ref"], account_ref.to_string());
+    assert_eq!(archived_page["items"][0]["status"], "archived");
+    assert_eq!(archived_page["total"], 1);
+    assert_eq!(archived_page["active"], 0);
     let archived_row: (String, String, Option<String>, i64) = sqlx::query_as(
         "SELECT native_record_state,ledger_state,native_archive_reason,native_version \
          FROM linggan_ops_account WHERE account_ref=$1",
@@ -1817,6 +1862,13 @@ async fn native_account_responsibility_is_versioned_idempotent_and_group_bounded
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(all_page["total"], 2);
+    let (status, _) = get(
+        app.clone(),
+        &format!("/api/local/ops/accounts?domain={domain}&operator=legacy"),
+        Some(&lead_cookie),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
     let tabs: Vec<(String, String)> = all_page["responsibles"]
         .as_array()
         .unwrap()

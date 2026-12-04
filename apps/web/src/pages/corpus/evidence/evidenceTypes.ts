@@ -65,6 +65,7 @@ export interface ListMedia {
   state: string | null;
   coverState: string;
   coverUrl: string | null;
+  coverThumbnailUrl?: string | null;
   avatarState: string;
   /** 头像只在 `INLINE_SAFE` 时才使用地址。 */
   avatarUrl: string | null;

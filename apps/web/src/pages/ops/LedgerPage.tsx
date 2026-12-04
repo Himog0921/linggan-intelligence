@@ -25,6 +25,7 @@ import { NativeDailyDialog } from "./NativeDailyDialog";
 import { NativeViewDialog } from "./NativeViewDialog";
 import { NativeViewBatchDialog } from "./NativeViewBatchDialog";
 import { AccountResponsibilityDialog } from "./AccountResponsibilityDialog";
+import { readPendingResponsibility, type ResponsibilityAccount } from "./pendingResponsibility";
 import { NativeAccountArchiveDialog, NativeAccountEditDialog } from "./NativeAccountLifecycleDialog";
 import { PublicationSyncDialog } from "./PublicationSyncDialog";
 import { RowActions, type RowAction, type RowMenuItem } from "./RowActions";
@@ -120,13 +121,13 @@ export function LedgerPage({
   kind,
   business,
   restricted = false,
-  displayName = '',
+  viewerRef = '',
   role = '',
 }: {
   kind: LedgerKind;
   business: string;
   restricted?: boolean;
-  displayName?: string;
+  viewerRef?: string;
   role?: string;
 }) {
   const [params, setParams] = useSearchParams();
@@ -142,14 +143,15 @@ export function LedgerPage({
   const [cover, setCover] = useState<string | null>(null);
   const [detail, setDetail] = useState<api.Publication | null>(null);
   const [newAccount, setNewAccount] = useState(false);
-  const [newPublication, setNewPublication] = useState(false);
+  const [newPublication, setNewPublication] = useState<api.Account[] | null>(null);
   const [syncPublications, setSyncPublications] = useState(false);
   const [syncRequestRef, setSyncRequestRef] = useState<string | null>(null);
   const [newDaily, setNewDaily] = useState(false);
   const [editDaily, setEditDaily] = useState<api.Daily | null>(null);
   const [viewPublication, setViewPublication] = useState<api.Publication | null>(null);
   const [batchViews, setBatchViews] = useState(false);
-  const [responsibilityAccount, setResponsibilityAccount] = useState<api.Account | null>(null);
+  const [recovery, setRecovery] = useState(() => kind === "accounts" ? readPendingResponsibility(viewerRef) : null);
+  const [responsibilityAccount, setResponsibilityAccount] = useState<ResponsibilityAccount | null>(recovery?.account ?? null);
   const [assignmentAll, setAssignmentAll] = useState(false);
   const [responsibilityNotice, setResponsibilityNotice] = useState<{ scope: string; message: string } | null>(null);
   const responsibilityScope = `${business}:${assignedTo}:${pendingFrom}`;
@@ -238,7 +240,15 @@ export function LedgerPage({
   const operators = kind === "accounts" ? [] : (pubs.data ?? daily.data)?.operators || (operator ? [operator] : []);
   const responsibleTabs: [string, string][] = [["", "全部"], ...(accounts.data?.responsibles ?? []).map((tab, _, all) =>
     [tab.memberRef, all.filter(other => other.displayName === tab.displayName).length > 1 ? `${tab.displayName}（${tab.memberRef.slice(0, 4)}）` : tab.displayName] as [string, string])];
-  if (responsible && !responsibleTabs.some(([value]) => value === responsible)) responsibleTabs.push([responsible, "已选负责人"]);
+  useEffect(() => {
+    if (accountTask || !responsible || !accounts.isSuccess || accounts.isFetching ||
+        accounts.data.responsibles.some(tab => tab.memberRef === responsible)) return;
+    setParams(previous => {
+      const next = new URLSearchParams(previous);
+      next.delete("responsible");
+      return next;
+    }, { replace: true });
+  }, [accountTask, accounts.data, accounts.isFetching, accounts.isSuccess, responsible, setParams]);
   const assignedMember = members.data?.find(member => member.memberRef === assignedTo);
   const accountItems = accounts.data?.items.filter(item =>
     !assignedTo || item.nativeState !== "archived" && (assignmentAll || !item.currentResponsibleMemberRef),
@@ -250,7 +260,7 @@ export function LedgerPage({
   const awaitingAssignment = role === "operator" && business === "all" && !operator && !responsible && accounts.isSuccess && accounts.data.items.length === 0;
   const columnList = accountTask ? taskColumns : ledgerColumns[kind];
   const columnTitles = columnList.map(col => col.title);
-  if (awaitingAssignment && (kind === "accounts" || kind === "publications" && !filtered && pubs.isSuccess && pubs.data.total === 0)) {
+  if (awaitingAssignment && !responsibilityAccount && (kind === "accounts" || kind === "publications" && !filtered && pubs.isSuccess && pubs.data.total === 0)) {
     return <section className={c("ops-task-context")} aria-labelledby="ops-assignment-wait">
       <div><h2 id="ops-assignment-wait">等待分配运营账号</h2><p>账号已启用，等待管理员分配运营账号。分配后即可开始登记发布。</p></div>
     </section>;
@@ -346,7 +356,7 @@ export function LedgerPage({
           {publicationRef ? <ActionButton type="button" onClick={() => update({ publication_ref: "" })}>查看全部发布记录</ActionButton> : null}
           {kind === "publications" ? (
             <>
-              <ActionButton type="button" disabled={!publishable.length} title={!publishable.length ? accounts.data?.items.length ? "当前业务的账号都已归档" : "当前业务没有可用账号" : undefined} onClick={() => setNewPublication(true)}>
+              <ActionButton type="button" disabled={!publishable.length} title={!publishable.length ? accounts.data?.items.length ? "当前业务的账号都已归档" : "当前业务没有可用账号" : undefined} onClick={() => setNewPublication(publishable)}>
                 <IntelligenceIcon name="add" size={16}/>新增发布
               </ActionButton>
               {!restricted ? <ActionButton type="button" disabled={!pubs.data?.items.length} title={!pubs.data?.items.length ? "当前筛选下没有可选择的发布记录" : undefined} onClick={() => setSyncPublications(true)}>
@@ -450,7 +460,7 @@ export function LedgerPage({
                 <DailyHeader key={`day-${group.date}`} group={group} columns={columnList.length} first={gi === 0}
                   truncated={gi === groups.length - 1 && daily.data.items.length >= daily.data.limit} />,
                 ...group.items.map(item => (
-                  <DailyRow key={item.ref} item={item} edit={setEditDaily} canEdit={item.operator === displayName} />
+                  <DailyRow key={item.ref} item={item} edit={setEditDaily} canEdit={!!viewerRef && item.memberRef === viewerRef} />
                 )),
               ])
             ) : data && !result.isFetching ? (
@@ -549,15 +559,16 @@ export function LedgerPage({
       ) : null}
       {detail ? <PublicationDetail detail={detail} isAdmin={role === "admin"} close={() => setDetail(null)} /> : null}
       {newAccount ? <NativeAccountDialog domainRef={business} close={() => setNewAccount(false)} /> : null}
-      {newPublication && publishable.length ? <NativePublicationDialog accounts={publishable} close={() => setNewPublication(false)} /> : null}
+      {newPublication ? <NativePublicationDialog accounts={newPublication} close={() => setNewPublication(null)} /> : null}
       {syncPublications && pubs.data ? <PublicationSyncDialog publications={pubs.data.items} requestRef={syncRequestRef || undefined} close={() => { setSyncPublications(false); setSyncRequestRef(null); }} /> : null}
       {newDaily ? <NativeDailyDialog close={() => setNewDaily(false)} /> : null}
       {editDaily ? <NativeDailyDialog item={editDaily} close={() => setEditDaily(null)} /> : null}
       {viewPublication ? <NativeViewDialog publication={viewPublication} close={() => setViewPublication(null)} /> : null}
       {batchViews && pubs.data ? <NativeViewBatchDialog publications={pubs.data.items} close={() => setBatchViews(false)} /> : null}
-      {responsibilityAccount && members.data ? <AccountResponsibilityDialog account={responsibilityAccount} members={members.data} suggestedRecipient={assignedTo} canUnassign={role === "admin"}
+      {responsibilityAccount && (members.data || recovery) ? <AccountResponsibilityDialog account={responsibilityAccount} members={members.data ?? []} suggestedRecipient={assignedTo} canUnassign={role === "admin"}
+        viewerRef={viewerRef} recovered={recovery?.request}
         onSaved={message => setResponsibilityNotice({ scope: responsibilityScope, message })}
-        close={() => setResponsibilityAccount(null)} /> : null}
+        close={() => { setResponsibilityAccount(null); setRecovery(null); }} /> : null}
       {editingAccount ? <NativeAccountEditDialog account={editingAccount} close={() => setEditingAccount(null)} /> : null}
       {lifecycleAccount ? <NativeAccountArchiveDialog account={lifecycleAccount.account} restore={lifecycleAccount.restore} close={() => setLifecycleAccount(null)} /> : null}
       {cover ? <PublicationCover src={cover} close={() => setCover(null)} /> : null}
@@ -771,7 +782,7 @@ function StatusMix({ items }: { items: api.Account[] }) {
   }
   const parts = [...counts.values()].sort((x, y) => Number(x.tone === "unknown") - Number(y.tone === "unknown") || y.n - x.n);
   return <figure className={c("ops-mix")} aria-label={`账号状态分布：${parts.map(p => `${p.label} ${p.n}`).join("，")}`}>
-    <figcaption>{parts.filter(p => p.tone !== "unknown").map(p => <span key={p.label} className={c("ops-dot")} data-tone={p.tone}>{p.label} <b className={c("ops-number")}>{p.n}</b></span>)}</figcaption>
+    <figcaption>{parts.map(p => <span key={p.label} className={c("ops-dot")} data-tone={p.tone}>{p.label} <b className={c("ops-number")}>{p.n}</b></span>)}</figcaption>
     <span className={c("ops-mix-bar")} aria-hidden="true">{parts.map(p => <i key={p.label} data-tone={p.tone} style={{ flexGrow: p.n }} />)}</span>
   </figure>;
 }
@@ -879,15 +890,26 @@ function dailyGroups(items: api.Daily[]) {
 }
 /** 日期行只列完成人数和例外，已完成的不重复报。 */
 function DailyHeader({ group, columns, first, truncated }: { group: DayGroup; columns: number; first: boolean; truncated: boolean }) {
-  const done = group.items.filter(item => item.execution === "done" || item.execution === "praise").length;
+  const byMember = new Map<string, api.Daily>();
+  let unverified = 0;
+  for (const item of group.items) {
+    if (!item.memberRef) {
+      unverified += 1;
+    } else if (item.source === "native" || !byMember.has(item.memberRef)) {
+      byMember.set(item.memberRef, item);
+    }
+  }
+  const reports = [...byMember.values()];
+  const done = reports.filter(item => item.execution === "done" || item.execution === "praise").length;
   const exceptions = (["not_published", "pending_views", "not_filled"] as const)
-    .map(key => [key, group.items.filter(item => item.execution === key).length] as const).filter(([, n]) => n > 0);
+    .map(key => [key, reports.filter(item => item.execution === key).length] as const).filter(([, n]) => n > 0);
   return <tr className={c("ops-day", ...(first ? ["ops-day-first"] : []))}>
     <th scope="rowgroup" colSpan={columns}>
       <div>
         <strong className={c("ops-number")}>{group.date}</strong><span>{group.weekday}</span>
         {truncated ? <span className={c("ops-day-summary")}>已到显示上限，这一天可能未列全，不汇总</span> : <span className={c("ops-day-summary")}>
-          <span className={c("ops-number")}>{done} / {group.items.length} 人完成</span>
+          {reports.length ? <span className={c("ops-number")}>{done} / {reports.length} 人完成</span> : null}
+          {unverified ? <span>{unverified} 条日报未核对人员</span> : null}
           {exceptions.map(([key, n]) => <span key={key} className={c("ops-dot")} data-tone={execution[key][1]}>{execution[key][0]} <span className={c("ops-number")}>{n}</span></span>)}
         </span>}
       </div>

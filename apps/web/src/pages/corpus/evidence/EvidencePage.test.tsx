@@ -60,11 +60,12 @@ describe('打开页面', () => {
     expect(document.title).toBe('证据库 · 语料');
   });
 
-  it('列表请求只带领域；没有排序、读取窗口这类已移除的参数（DR-1）', async () => {
+  it('列表请求使用轻量投影与领域，保持默认排序和读取窗口（DR-1）', async () => {
     pageRoutes(kit);
     await opened();
     const call = listCalls()[0]!;
-    expect([...call.search.keys()]).toEqual(['domain']);
+    expect([...call.search.keys()]).toEqual(['domain', 'projection']);
+    expect(call.search.get('projection')).toBe('compact');
     expect(call.search.get('domain')).toBe(DOMAIN);
   });
 

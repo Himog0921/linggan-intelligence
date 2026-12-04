@@ -153,7 +153,7 @@ fi
 if [[ "${WEB_APP_PROOF_SCOPE:-all}" == topics ]]; then
   mkdir -p "$proof_dir/topics"
   run_proof "$proof_dir/topics" cargo test -p linggan-api --bins --locked local_web::topic_workspace_tests -- --ignored --nocapture --test-threads=1
-  run_proof "$proof_dir/topics" cargo test -p linggan-api --bins --locked local_web::topic_browser_tests -- --ignored --nocapture --test-threads=1
+  run_proof "$proof_dir/topics" cargo test -p linggan-api --bins --locked -- local_web::topic_browser_tests topic_map_material_pages_follow_the_same_scope --ignored --nocapture --test-threads=1
   exit 0
 fi
 if [[ "${WEB_APP_PROOF_SCOPE:-all}" == opportunity ]]; then
@@ -227,8 +227,8 @@ mkdir -p "$proof_dir/topics"
 run_proof "$proof_dir/topics" cargo test -p linggan-api --bins --locked local_web::topic_workspace_tests -- --ignored --nocapture --test-threads=1
 run_proof "$proof_dir/topics" \
   cargo test -p linggan-api --bins --locked \
-  local_web::topic_browser_tests \
-  -- --ignored --nocapture --test-threads=1
+  -- local_web::topic_browser_tests topic_map_material_pages_follow_the_same_scope \
+  --ignored --nocapture --test-threads=1
 printf '%s\n' 'WEB-REACT-001 F Topics and Workspace real-chain proof passed (isolated database only)'
 
 mkdir -p "$proof_dir/research"

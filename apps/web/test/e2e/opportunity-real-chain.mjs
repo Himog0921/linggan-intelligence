@@ -34,23 +34,24 @@ try {
   await step('home reads cards and retains the selected domain in three entry links', async () => {
     await page.goto(`${origin}/opportunity?domain=${domain}`, { waitUntil: 'networkidle' });
     await page.getByRole('heading', { name: '机会首页', exact: true }).waitFor();
-    await page.getByText('本页没有观察到上升的问题。').waitFor();
-    const list = page.getByRole('list', { name: '本页其他观察与不可比较项' });
-    const card = list.getByRole('article', { name: 'synthetic P1', exact: true }).first();
-    const detailLink = card.getByRole('link', { name: 'synthetic P1', exact: true });
-    await card.waitFor({ state: 'visible' });
+    const list = page.getByRole('list', { name: '机会列表' });
+    const detailLink = list.getByRole('link', { name: 'synthetic P1', exact: true });
+    await detailLink.waitFor({ state: 'visible' });
     assert.equal(await detailLink.getAttribute('href'), `/opportunity?domain=${domain}&problem=${problems[0]}`);
     for (const [name, expected] of [
-      ['查看用户问题', `/corpus/comments?domain=${domain}&view=problems`],
-      ['查看作品依据', `/corpus/evidence?domain=${domain}`],
-      ['查看创作者', `/corpus/creators?domain=${domain}`],
-    ]) assert.equal(await page.getByRole('link', { name: new RegExp(name) }).getAttribute('href'), expected);
+      ['用户问题', `/corpus/comments?domain=${domain}&view=problems`],
+      ['作品依据', `/corpus/evidence?domain=${domain}`],
+      ['创作者', `/corpus/creators?domain=${domain}`],
+    ]) assert.equal(await page.getByRole('navigation', { name: '依据入口' }).getByRole('link', { name, exact: true }).getAttribute('href'), expected);
+    // D-068: one card per problem, ordered by the server's cross-protocol mentioners, high to low.
+    const counts = await list.locator('article > dl:first-of-type dd [title]').evaluateAll(nodes => nodes.map(node => Number(node.getAttribute('title'))));
+    assert.ok(counts.length > 0 && counts.every(Number.isInteger), `mentioner titles are exact counts: ${counts}`);
+    assert.ok(counts.every((value, index) => index === 0 || counts[index - 1] >= value), `rows ordered by mentioners: ${counts}`);
+    assert.equal(await list.getByText(/采集协议|不可比较|质量标记/u).count(), 0, 'protocol and quality detail stays on the card page');
+    // Cards must fit the narrow desktop workspace without horizontal scrolling.
     await page.setViewportSize({ width: 1024, height: 700 });
-    assert.ok(await list.evaluate(element => element.scrollWidth <= element.clientWidth), 'all cards fit without horizontal scrolling');
-    const mentioners = card.locator('dd [title]').first();
-    assert.match(await mentioners.getAttribute('title'), /^\d+(?:；|$)/u);
-    await mentioners.hover({ timeout: 5000 });
-    await page.getByRole('navigation', { name: '机会列表顶部翻页' }).waitFor();
+    assert.ok(await page.evaluate(() => { const main = document.querySelector('main'); return main.scrollWidth <= main.clientWidth + 1; }), 'no horizontal overflow at 1024px');
+    await page.getByRole('navigation', { name: '机会列表翻页' }).waitFor();
     // The fixed desktop shell must let a wheel user reach the end of a long list.
     const main = page.locator('main');
     await page.setViewportSize({ width: 1280, height: 480 });
@@ -60,7 +61,7 @@ try {
     await page.mouse.wheel(0, 100000);
     await page.waitForFunction(() => {
       const workspace = document.querySelector('main');
-      const footer = document.querySelector('nav[aria-label="机会列表底部翻页"]');
+      const footer = document.querySelector('nav[aria-label="机会列表翻页"]');
       return workspace && footer && workspace.scrollTop > 0 && footer.getBoundingClientRect().bottom <= innerHeight;
     });
     await page.setViewportSize({ width: 1440, height: 900 });

@@ -17,8 +17,14 @@ export function useStationNameOverflow(name: string, editing: boolean) {
     measure();
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
     if (label.parentElement) observer?.observe(label.parentElement);
-    void document.fonts?.ready.then(measure);
-    return () => { active = false; observer?.disconnect(); };
+    const fonts = document.fonts;
+    void fonts?.ready.then(measure);
+    fonts?.addEventListener('loadingdone', measure);
+    return () => {
+      active = false;
+      observer?.disconnect();
+      fonts?.removeEventListener('loadingdone', measure);
+    };
   }, [name, editing]);
   return ref;
 }

@@ -18,6 +18,7 @@ pub(super) async fn load_windows(
     domain: Option<Uuid>,
     works: &[TopicMapWork],
     topics: &[TopicMapTopic],
+    page_snapshot: Option<&crate::topic_map::page_snapshot::PageSnapshot>,
 ) -> Result<(HashSet<Uuid>, HashMap<Uuid, Vec<Window>>), TopicMapError> {
     let mut rows = sqlx::query(RESULTS)
         .bind(domain)
@@ -47,10 +48,14 @@ pub(super) async fn load_windows(
                 &manifest,
             ));
     }
-    let (unavailable, inputs) =
-        crate::topic_map_core::qualify_definitions_and_inputs_in(tx, domain, &scopes)
-            .await
-            .map_err(|e| TopicMapError::Source(e.to_string()))?;
+    let (unavailable, inputs) = crate::topic_map_core::qualify_definitions_and_inputs_in(
+        tx,
+        domain,
+        &scopes,
+        page_snapshot,
+    )
+    .await
+    .map_err(|e| TopicMapError::Source(e.to_string()))?;
     let mut windows = HashMap::<Uuid, Vec<Window>>::new();
     let mut window_counts = HashMap::<(Uuid, Uuid, Uuid, usize), usize>::new();
     let allowed: Vec<_> = topics.iter().map(|t| t.topic_ref).collect();

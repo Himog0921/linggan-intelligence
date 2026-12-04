@@ -234,6 +234,12 @@ async fn accounts(
     if query.pending_from.is_some() && scope.is_some() {
         return local_read_json_error(axum::http::StatusCode::FORBIDDEN, "ops_auth_forbidden");
     }
+    if query.operator.is_some() {
+        return local_read_json_error(
+            axum::http::StatusCode::BAD_REQUEST,
+            "ops_account_responsible_required",
+        );
+    }
     match OpsBusiness::parse(query.domain.as_deref()) {
         Ok(business) => json(
             read_ops_accounts_filtered(

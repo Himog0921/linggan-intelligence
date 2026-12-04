@@ -92,7 +92,7 @@ describe('选中与历史', () => {
     pageRoutes(kit);
     renderEvidencePage(pageUrl(`domain=${DOMAIN}&layout=zzz&tab=zzz&panel=zzz&view=zzz&lane=zzz&laneState=RETIRED&mediaKind=zzz&sort=relevance&window=last_7_days&work=not-a-uuid`));
     await screen.findByRole('button', { name: '合成作品 1' });
-    expect([...lastList().search.keys()]).toEqual(['domain']);
+    expect([...lastList().search.keys()]).toEqual(['domain', 'projection']);
     expect(screen.getByRole('tab', { name: '作品' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByRole('button', { name: '研读' })).toHaveAttribute('aria-pressed', 'true');
   });

@@ -35,6 +35,7 @@ export function NativeDailyDialog({ close, item }: { close: () => void; item?: a
   const locked = submitting || retrySameRequest;
 
   function requestClose() {
+    if (submitting) return;
     if (retrySameRequest) {
       setMessage("本次结果尚未确认，请先重试同一请求；字段已锁定，避免换请求身份后重复登记。");
       return;
@@ -44,8 +45,8 @@ export function NativeDailyDialog({ close, item }: { close: () => void; item?: a
   const dirty = businessDate !== (item?.businessDate || "") || linksOpened !== (item?.linksOpened?.toString() || "")
     || followersGained !== (item?.followersGained?.toString() || "");
   // 结果未确认时先拦住（保留同一请求身份）；有未提交的输入时再确认是否放弃。
-  const guard = useOpsLeave({ dirty: dirty && !retrySameRequest, onClose: requestClose });
-  const leave = () => retrySameRequest ? requestClose() : guard.requestClose();
+  const guard = useOpsLeave({ dirty: dirty && !retrySameRequest, pending: submitting || retrySameRequest, onClose: requestClose });
+  const leave = () => submitting || retrySameRequest ? requestClose() : guard.requestClose();
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();

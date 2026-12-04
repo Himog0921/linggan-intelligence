@@ -1,6 +1,7 @@
 //! Machine-induced concept text remains dependent on its qualified source window.
 use crate::{
     model_settings::ModelError,
+    topic_map::page_snapshot::PageSnapshot,
     topic_map_research::{self, ResearchInput},
 };
 use linggan_storage_postgres::Database;
@@ -36,7 +37,8 @@ pub(crate) async fn qualify_definitions_and_inputs(
     additional_scopes: &FrozenScopes,
 ) -> Result<(HashSet<Uuid>, QualifiedInputs), ModelError> {
     let mut tx = db.pool().begin().await?;
-    let result = qualify_definitions_and_inputs_in(&mut tx, domain, additional_scopes).await?;
+    let result =
+        qualify_definitions_and_inputs_in(&mut tx, domain, additional_scopes, None).await?;
     tx.commit().await?;
     Ok(result)
 }
@@ -44,7 +46,7 @@ pub(crate) async fn unavailable_definitions_in(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     domain: Option<Uuid>,
 ) -> Result<HashSet<Uuid>, ModelError> {
-    qualify_definitions_and_inputs_in(tx, domain, &HashMap::new())
+    qualify_definitions_and_inputs_in(tx, domain, &HashMap::new(), None)
         .await
         .map(|(u, _)| u)
 }
@@ -52,6 +54,7 @@ pub(crate) async fn qualify_definitions_and_inputs_in(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     domain: Option<Uuid>,
     additional_scopes: &FrozenScopes,
+    page_snapshot: Option<&PageSnapshot>,
 ) -> Result<(HashSet<Uuid>, QualifiedInputs), ModelError> {
     // A curated definition is qualified by its exact destination in a domain publication.
     // Rules without that authority must still qualify through their creation invocation.
@@ -81,17 +84,8 @@ pub(crate) async fn qualify_definitions_and_inputs_in(
                 work, &manifest,
             ));
     }
-    let mut frozen = HashMap::<FrozenScope, Vec<ResearchInput>>::new();
-    for ((domain, config, as_of), scope) in scopes {
-        let scope: Vec<_> = scope.into_iter().collect();
-        let loaded =
-            topic_map_research::load_inputs_for_works_at_in(tx, domain, config, &scope, &as_of)
-                .await
-                .map_err(source_error)?;
-        frozen.insert((domain, config, as_of), loaded);
-    }
-    // Current inventory supplies coverage denominators only. Frozen request
-    // restoration always selects the exact cutoff above, without a latest-source retry.
+    // Current inventory supplies coverage denominators only. Frozen restoration
+    // always uses the exact cutoff on each saved source.
     let mut current_scopes = HashMap::<(Uuid, Uuid), BTreeSet<Uuid>>::new();
     for ((domain, config, _), scope) in additional_scopes {
         current_scopes
@@ -99,14 +93,24 @@ pub(crate) async fn qualify_definitions_and_inputs_in(
             .or_default()
             .extend(scope);
     }
-    let mut current = HashMap::new();
-    for ((domain, config), scope) in current_scopes {
-        let scope: Vec<_> = scope.into_iter().collect();
-        let loaded = topic_map_research::load_inputs_for_works_in(tx, domain, config, &scope)
-            .await
-            .map_err(source_error)?;
-        current.insert((domain, config), loaded);
-    }
+    let inputs = if let Some(snapshot) = page_snapshot {
+        load_page_inputs(tx, snapshot, scopes, current_scopes).await?
+    } else {
+        let mut frozen = HashMap::new();
+        for (key, works) in scopes {
+            let loaded = load_input(tx, &key, works.into_iter().collect()).await?;
+            frozen.insert(key, loaded);
+        }
+        let mut current = HashMap::new();
+        for ((domain, config), scope) in current_scopes {
+            let works: Vec<_> = scope.into_iter().collect();
+            let loaded = topic_map_research::load_inputs_for_works_in(tx, domain, config, &works)
+                .await
+                .map_err(source_error)?;
+            current.insert((domain, config), loaded);
+        }
+        QualifiedInputs { current, frozen }
+    };
     let mut unavailable = legacy_unverifiable_definitions_in(tx, domain).await?;
     let mut dependencies = HashMap::new();
     for row in rows {
@@ -124,14 +128,85 @@ pub(crate) async fn qualify_definitions_and_inputs_in(
             definition_dependencies(&row.get::<Value, _>("definition_context")),
         );
         let qualified = topic_map_research::manifest_as_of(&manifest)
-            .and_then(|as_of| frozen.get(&(domain, config, as_of.to_owned())))
+            .and_then(|as_of| inputs.frozen.get(&(domain, config, as_of.to_owned())))
             .and_then(|inputs| topic_map_research::restore_scoped_window(inputs, work, &manifest));
         if qualified.is_none() {
             unavailable.insert(row.get("definition_ref"));
         }
     }
     propagate_unavailable(&mut unavailable, &dependencies);
-    Ok((unavailable, QualifiedInputs { current, frozen }))
+    Ok((unavailable, inputs))
+}
+
+enum PageInput {
+    Current(FrozenScope),
+    Frozen(FrozenScope),
+}
+
+impl PageInput {
+    fn scope(&self) -> &FrozenScope {
+        match self {
+            Self::Current(scope) | Self::Frozen(scope) => scope,
+        }
+    }
+}
+
+async fn load_page_inputs(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    snapshot: &PageSnapshot,
+    frozen: FrozenScopes,
+    current: HashMap<(Uuid, Uuid), BTreeSet<Uuid>>,
+) -> Result<QualifiedInputs, ModelError> {
+    const CURRENT_WORK_BATCH: usize = 24;
+    let mut jobs = Vec::new();
+    if !current.is_empty() {
+        let cutoff = linggan_evidence::research_dossier::cutoff_in(tx, None).await?;
+        for ((domain, config), scope) in current {
+            let works: Vec<_> = scope.into_iter().collect();
+            for batch in works.chunks(CURRENT_WORK_BATCH) {
+                jobs.push((
+                    PageInput::Current((domain, config, cutoff.clone())),
+                    batch.to_vec(),
+                ));
+            }
+        }
+    }
+    jobs.extend(
+        frozen
+            .into_iter()
+            .map(|(key, scope)| (PageInput::Frozen(key), scope.into_iter().collect())),
+    );
+    let reads = snapshot
+        .read_ordered(jobs, |snapshot, (input, works)| async move {
+            let mut tx = snapshot.begin().await?;
+            let loaded = load_input(&mut tx, input.scope(), works).await?;
+            tx.commit().await?;
+            Ok::<_, ModelError>((input, loaded))
+        })
+        .await?;
+    let mut current = HashMap::<_, Vec<_>>::new();
+    let mut frozen = HashMap::new();
+    for (input, loaded) in reads {
+        match input {
+            PageInput::Current((domain, config, _)) => {
+                current.entry((domain, config)).or_default().extend(loaded)
+            }
+            PageInput::Frozen(scope) => {
+                frozen.insert(scope, loaded);
+            }
+        }
+    }
+    Ok(QualifiedInputs { current, frozen })
+}
+
+async fn load_input(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    (domain, config, as_of): &FrozenScope,
+    works: Vec<Uuid>,
+) -> Result<Vec<ResearchInput>, ModelError> {
+    topic_map_research::load_inputs_for_works_at_in(tx, *domain, *config, &works, as_of)
+        .await
+        .map_err(source_error)
 }
 
 fn source_error(error: topic_map_research::ResearchError) -> ModelError {

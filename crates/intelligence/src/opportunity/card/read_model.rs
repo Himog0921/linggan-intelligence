@@ -38,6 +38,9 @@ pub(super) struct Versions {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct Demand {
+    /// Absent on cards built before D-068; such a card reads as unknown until it is rebuilt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mentioners_total: Option<u64>,
     pub groups: Vec<DemandGroup>,
     pub sample_voices: Vec<Voice>,
     pub user_methods: UserMethods,

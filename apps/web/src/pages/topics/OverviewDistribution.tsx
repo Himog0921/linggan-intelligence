@@ -1,16 +1,17 @@
 import { useState, type ReactNode } from "react";
 import { badge, btn } from "./topicElements";
 import { number, pct, platformName } from "./topicModel";
-import type { PlatformStatistics, Snapshot, Statistics, Work } from "./types";
+import type { PlatformStatistics, Snapshot, Statistics, PerformanceSample } from "./types";
 import s from "./Overview.module.css";
 import { materialLikeBins } from "./materialLikeBins";
 
-export function OverviewDistribution({ works, platform, statistics, scope, compact = false, headControls }: {
-  works: readonly Work[];
+export function OverviewDistribution({ works, platform, statistics, scope, compact = false, partial = false, headControls }: {
+  works: readonly Pick<PerformanceSample, "workRef" | "likes">[];
   platform: PlatformStatistics | undefined;
   statistics: Statistics;
   scope: Snapshot["scope"];
   compact?: boolean;
+  partial?: boolean;
   headControls?: ReactNode;
 }) {
   const [table, setTable] = useState(false);
@@ -27,6 +28,9 @@ export function OverviewDistribution({ works, platform, statistics, scope, compa
               aria-label="查看或调整样本爆款规则"
               title="点击查看或调整样本爆款规则">样本表现</button>
             <span>{platform ? platformName(platform.platform) + " · 点赞分布" : "点赞分布"}</span>
+            {partial ? (
+              <small>当前已载入 {number(works.length)} 篇</small>
+            ) : null}
           </div>
           <div className={s.compactSettings}>
           {platform?.highPerformanceThreshold != null ? (
@@ -43,7 +47,7 @@ export function OverviewDistribution({ works, platform, statistics, scope, compa
         </div>
         {!knownCount ? (
           <div className={s.compactEmpty}>
-            <strong>当前范围没有可绘制的分布</strong>
+            <strong>{partial ? "已载入的材料暂无可绘制数据" : "当前范围没有可绘制的分布"}</strong>
             {scope.topicRef ? <p>切回「全部方向」查看领域整体的样本表现。</p> : null}
           </div>
         ) : table ? (
@@ -77,7 +81,7 @@ export function OverviewDistribution({ works, platform, statistics, scope, compa
                 disabled={!bin.refs.length}
                 data-action="subset" data-id={bin.refs.join(",")}
                 aria-label={bin.label + "赞，" + number(bin.refs.length) + "篇，查看作品"}
-                title={bin.label + "赞 · " + number(bin.refs.length) + " 篇当前已载入作品" +
+                title={bin.label + "赞 · " + number(bin.refs.length) + (partial ? " 篇已载入作品" : " 篇当前范围作品") +
                   (bin.high ? " · 全区间符合当前平台已保存的高表现规则" : "")}
               >
                 <span className={s.compactBarSpace}>
@@ -98,7 +102,7 @@ export function OverviewDistribution({ works, platform, statistics, scope, compa
           </>
         )}
         <p className={s.visuallyHidden}>
-          图表仅统计当前载入的 {number(works.length)} 篇材料，点赞已知 {number(works.length - unknown.length)} 篇，
+          图表统计{partial ? "已载入的" : "当前范围的"} {number(works.length)} 篇材料，点赞已知 {number(works.length - unknown.length)} 篇，
           点赞未知 {number(unknown.length)} 篇；服务端该平台共有 {number(platform?.workCount)} 篇，
           点赞未知 {number(platform?.unknownLikeCount)} 篇。
           {platform?.highPerformanceThreshold == null

@@ -10,6 +10,7 @@ import type { CommentPage, WorkDetail, WorkList } from './evidenceTypes';
  */
 export async function fetchWorkList(domain: string, query: EvidenceQuery, cursor: string | null, signal?: AbortSignal): Promise<WorkList> {
   const params = toApiParams(domain, query, cursor);
+  params.set('projection', 'compact');
   return parseWorkList(await requestJson(`${API_ROOT}?${params}`, signal ? { signal } : {}));
 }
 

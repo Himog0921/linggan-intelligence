@@ -13,7 +13,7 @@ use crate::{
         control::BudgetPolicy,
         control_store::ControlScope,
         executor::ExecutorSession,
-        provider_store::MaterialClass,
+        provider_store::{MaterialClass, OutputMode},
         task_config::{ModelSelection, SaveTaskConfig, save_task_config},
     },
     comment_study_source::StudySourceRole,
@@ -55,7 +55,9 @@ async fn environment(name: &str, variant: &'static str) -> Env {
     let mut owner = ExecutorSession::acquire(&db, "synthetic-comment-understanding", 4)
         .await
         .unwrap();
-    let configured = setup::prepare_with_actual_probe(&db, &endpoint.url, &owner, &adapter).await;
+    let consolidation = variant.starts_with("consolidation");
+    let output_mode = if consolidation { OutputMode::JsonObject } else { OutputMode::PromptOnly };
+    let configured = setup::prepare_with_probe_profile(&db, &endpoint.url, &owner, &adapter, output_mode).await;
     owner.request_drain().await.unwrap();
     owner.complete_drain().await.unwrap();
     drop(owner);
@@ -66,7 +68,7 @@ async fn environment(name: &str, variant: &'static str) -> Env {
         &[MaterialClass::NoteMaterial, MaterialClass::CommentMaterial],
     )
     .await;
-    if variant == "consolidation" {
+    if consolidation {
         configure_comment_task(
             &db,
             &configured,
@@ -1809,7 +1811,7 @@ async fn consolidates_duplicate_candidates_once_and_restores_opportunity_on_revo
         3,
         "two research units and one consolidation"
     );
-    assert_eq!(requests[2]["contract"], super::CONSOLIDATION_CONTRACT);
+    assert_eq!(requests[2]["contract"], super::CONSOLIDATION_WIRE);
     assert!(requests[2].get("targets").is_none());
     assert!(!requests[2].to_string().contains("reader-"));
     assert_eq!(

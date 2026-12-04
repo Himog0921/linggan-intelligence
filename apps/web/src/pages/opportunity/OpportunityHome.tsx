@@ -1,16 +1,20 @@
-import { useId, useState, type ReactNode } from 'react';
+import { useId, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import { ActionButton } from '../../shared/ActionButton';
 import { EmptyState } from '../../shared/EmptyState';
 import { LoadingState } from '../../shared/LoadingState';
 import { humanMoment } from '../../shared/formatting';
-import { readCards, type Card, type Comparison, type DemandGroup, type Tier } from './opportunityApi';
-import { FocusAuthors, Metric, QualityFlags } from './presentation';
-import { comparisonReason, protocolLabel, readableError, supplyLabel, tierLabel } from './labels';
+import { LIST_PAGE_SIZE, readCards, type Card } from './opportunityApi';
+import { Metric } from './presentation';
+import { readableError, supplyLabel } from './labels';
 import styles from './OpportunityHome.module.css';
 
-interface Row { card: Card; group: DemandGroup; comparison: Comparison }
+/**
+ * 机会首页只做一件事：挑出值得深入的问题。
+ * 服务端按跨协议去重的提及人数排序（D-068）；采集协议、比率、区间和质量标记留给机会卡详情。
+ */
+interface Item { card: Card; rising: boolean; rank: number }
 
 const pad = (value: number) => String(value).padStart(2, '0');
 
@@ -23,62 +27,44 @@ function Pagination({ label, canGoBack, canGoNext, onPrevious, onNext }: { label
 
 function evidenceLinks(domain: string) {
   return [
-    { label: '查看用户问题', to: `/corpus/comments?${new URLSearchParams({ domain, view: 'problems' })}` },
-    { label: '查看作品依据', to: `/corpus/evidence?${new URLSearchParams({ domain })}` },
-    { label: '查看创作者', to: `/corpus/creators?${new URLSearchParams({ domain })}` },
+    { label: '用户问题', to: `/corpus/comments?${new URLSearchParams({ domain, view: 'problems' })}` },
+    { label: '作品依据', to: `/corpus/evidence?${new URLSearchParams({ domain })}` },
+    { label: '创作者', to: `/corpus/creators?${new URLSearchParams({ domain })}` },
   ];
 }
 
-/** 证据等级：文字 + 前置符号；候选空心菱形，成立空心方块，显著实心墨块。信号色只留给服务端的「上升」判定。 */
-function TierMark({ tier }: { tier: Tier }) {
-  return <span className={styles.tier} data-tier={tier}>{tierLabel(tier)}</span>;
+/** 受众集中的作者：取服务端排序的第一组里有姓名的前两位；完整名单在详情里。 */
+function topAuthors(card: Card): string | null {
+  const ranked = card.channel.groups.find(group => group.ranked.length)?.ranked ?? [];
+  const names = ranked.slice(0, 3).flatMap(item => item.name === null ? [] : [item.name]).slice(0, 2);
+  return names.length ? names.join('、') : null;
 }
 
-/** 周对比状态只复述服务端判定；不可比较项写出原因，不归入上升。 */
-function ComparisonMark({ comparison }: { comparison: Comparison }) {
-  if (comparison.status === 'incomparable') return <span className={styles.comparison} data-status="incomparable">不可比较：{comparisonReason(comparison.reason)}</span>;
-  return <span className={styles.comparison} data-status={comparison.status}>{comparison.status === 'rising' ? '观察到上升' : '本周未观察到上升'}</span>;
-}
-
-function OpportunityCard({ row, index, domain }: { row: Row; index: number; domain: string }) {
-  const { card, group, comparison } = row;
-  const flags = [...new Set([...card.flags, ...group.flags])];
-  const detail = `/opportunity?${new URLSearchParams({ domain, problem: card.problem.id })}`;
+function OpportunityCard({ item, domain }: { item: Item; domain: string }) {
+  const { card, rising, rank } = item;
   const titleId = useId();
+  const authors = topAuthors(card);
   return <li>
     <article className={styles.card} aria-labelledby={titleId}>
       <div className={styles.cardHead}>
-        <span className={styles.identifier}>OP {pad(index + 1)}</span>
-        <span className={styles.protocol}>{protocolLabel(group.protocolVersion)}</span>
-        <TierMark tier={group.evidenceTier} />
+        <span className={styles.identifier}><span className="v7-sr-only">第 </span>{pad(rank)}<span className="v7-sr-only"> 位</span></span>
+        {rising ? <span className={styles.rising}>本周上升</span> : null}
       </div>
-      <h3 className={styles.cardTitle} id={titleId}><Link className={styles.cardLink} to={detail}>{card.problem.statement}</Link></h3>
-      <QualityFlags flags={flags} className={styles.flags} />
-      <dl className={styles.readouts}>
-        <div className={styles.primaryReadout}><dt>提及人数</dt><dd><Metric value={group.mentionersTotal} flags={flags} compactCount /></dd></div>
-        <div><dt>本周提及率</dt><dd><Metric value={comparison.currentRatePer1k} flags={flags} /></dd></div>
-        <div><dt>上周提及率</dt><dd><Metric value={comparison.previousRatePer1k} flags={flags} /></dd></div>
+      <h3 className={styles.cardTitle} id={titleId}><Link className={styles.cardLink} to={`/opportunity?${new URLSearchParams({ domain, problem: card.problem.id })}`}>{card.problem.statement}</Link></h3>
+      <dl className={styles.readout}>
+        <div><dt>提及人数</dt><dd><Metric value={card.demand.mentionersTotal} flags={[]} compactCount /></dd></div>
       </dl>
-      <p className={styles.readoutNote}><ComparisonMark comparison={comparison} /><span>每千条评论 · 按作品发布周</span></p>
       <dl className={styles.facts}>
-        <div><dt>供给</dt><dd>{supplyLabel(card.supply.state)}</dd></div>
-        <div><dt>受众集中的作者</dt><dd><FocusAuthors groups={card.channel.groups} protocol={group.protocolVersion} /></dd></div>
+        <div><dt>受众集中的作者</dt><dd>{authors ?? <span className={styles.muted}>—</span>}</dd></div>
+        {card.supply.state !== 'not_evaluated' ? <div><dt>供给</dt><dd>{supplyLabel(card.supply.state)}</dd></div> : null}
       </dl>
       <div className={styles.cardFoot} aria-hidden="true"><span>打开机会卡</span><i>↗</i></div>
     </article>
   </li>;
 }
 
-function CardSection({ id, index, title, note, rows, offset, domain, empty }: { id: string; index: string; title: string; note: string; rows: Row[]; offset: number; domain: string; empty?: ReactNode }) {
-  return <section className={styles.section} aria-labelledby={id}>
-    <header className={styles.sectionHead}>
-      <span className={styles.sectionIndex} aria-hidden="true">{index}</span>
-      <h2 id={id}>{title}</h2>
-      <span className={styles.sectionCount}>{rows.length} 项</span>
-      <p>{note}</p>
-    </header>
-    {rows.length ? <ul className={styles.grid} aria-label={title}>{rows.map((row, i) => <OpportunityCard key={`${row.card.problem.id}:${row.group.protocolVersion ?? 'unknown'}`} row={row} index={offset + i} domain={domain} />)}</ul> : <p className={styles.quiet}>{empty}</p>}
-  </section>;
+function CardGrid({ label, items, domain }: { label: string; items: readonly Item[]; domain: string }) {
+  return <ul className={styles.grid} aria-label={label}>{items.map(item => <OpportunityCard key={item.card.problem.id} item={item} domain={domain} />)}</ul>;
 }
 
 export function OpportunityHome({ domain }: { domain: string }) {
@@ -86,33 +72,40 @@ export function OpportunityHome({ domain }: { domain: string }) {
   const cursor = cursors.at(-1) ?? null;
   const query = useQuery({ queryKey: ['opportunity', 'list', domain, cursor], queryFn: ({ signal }) => readCards(domain, cursor, signal), gcTime: 0, refetchOnWindowFocus: true });
   const restart = () => { if (cursor === null) void query.refetch(); else setCursors([null]); };
-  const rows: Row[] = query.data?.items.flatMap((card, index) => card.demand.groups.flatMap((group, groupIndex) => {
-    const comparison = query.data?.comparisons[index]?.groups[groupIndex];
-    return comparison ? [{ card, group, comparison }] : [];
+  const offset = (cursors.length - 1) * LIST_PAGE_SIZE;
+  const all = query.data?.items.map((card, index) => ({
+    card, rising: query.data.comparisons[index]?.groups.some(group => group.status === 'rising') ?? false,
   })) ?? [];
-  const rising = rows.filter(row => row.comparison.status === 'rising');
-  const other = rows.filter(row => row.comparison.status !== 'rising');
+  // 提及人数为 0 的问题收在本页末尾；人数未知（旧卡片待重建）的仍然列出。编号按显示顺序连续。
+  const shown = [...all.filter(item => item.card.demand.mentionersTotal !== 0), ...all.filter(item => item.card.demand.mentionersTotal === 0)];
+  const items: Item[] = shown.map((item, index) => ({ ...item, rank: offset + index + 1 }));
+  const active = items.filter(item => item.card.demand.mentionersTotal !== 0);
+  const silent = items.filter(item => item.card.demand.mentionersTotal === 0);
+  const updating = items.some(item => item.card.flags.includes('stale_read_model'));
   const pager = (label: string) => query.data ? <Pagination label={label} canGoBack={cursors.length > 1} canGoNext={query.data.page.hasMore}
     onPrevious={() => setCursors(old => old.slice(0, -1))} onNext={() => { const next = query.data.page.nextCursor; if (next) setCursors(old => [...old, next]); }} /> : null;
   return <div className={styles.page}>
-    <h1 className="v7-sr-only">机会首页</h1>
-    <div className={styles.results}>
-      <p className={styles.scope}>
-        {query.data && !query.isError ? <>
-          <span>本页 {query.data.items.length} 个问题；同一问题按采集协议分别展示。</span>
-          <span title={query.data.page.asOf}>读取于 {humanMoment(query.data.page.asOf)}（北京时间）</span>
-        </> : <span>围绕用户问题，查看讨论、作品和作者依据。</span>}
-      </p>
-      <nav className={styles.sources} aria-label="依据入口">{evidenceLinks(domain).map(item => <Link key={item.to} to={item.to}>{item.label}</Link>)}</nav>
-      {query.data && query.data.items.length && !query.isError ? pager('机会列表顶部翻页') : null}
-    </div>
+    <header className={styles.head}>
+      <div>
+        <h1>机会首页</h1>
+        <p>按提及人数排序。点开问题查看原声、趋势和作者依据。</p>
+      </div>
+      <nav className={styles.sources} aria-label="依据入口"><span>查看</span>{evidenceLinks(domain).map(item => <Link key={item.to} to={item.to}>{item.label}</Link>)}</nav>
+    </header>
     {query.isPending ? <LoadingState phase="initial" subject="机会列表" />
       : query.isError ? <LoadingState phase="stale_error" subject="机会列表" error={readableError(query.error)} retainsOld={false} action={<ActionButton onClick={restart}>从第一页重新读取</ActionButton>} />
-      : !query.data.items.length ? <EmptyState kind="no_material" title="当前领域尚无可读取的机会卡。">机会卡需要先有已归并的用户问题和对应周期的评论；空列表不代表领域里没有需求。</EmptyState>
+      : !query.data.items.length ? <EmptyState kind="no_material" title="当前领域还没有机会卡。">需要先在评论研究里归并出用户问题。</EmptyState>
       : <>
-        <CardSection id="rising-title" index="01" title="本周观察到上升的问题" note="同一已知采集协议的本周与上周提及率对比；这不是显著性或市场趋势判断。" rows={rising} offset={0} domain={domain} empty="本页没有观察到上升的问题。" />
-        {other.length ? <CardSection id="other-title" index="02" title="本页其他观察与不可比较项" note="这些问题仍可查看；不可比较的项目不会视为上升。" rows={other} offset={rising.length} domain={domain} /> : null}
-        <div className={styles.bottomPager}>{pager('机会列表底部翻页')}</div>
+        {updating ? <p className={styles.updating} role="status">部分问题的数据正在更新，数字可能稍后变化。</p> : null}
+        {active.length ? <CardGrid label="机会列表" items={active} domain={domain} /> : null}
+        {silent.length ? <details className={styles.silent}>
+          <summary>本页另有 {silent.length} 个问题当前没有提及</summary>
+          <CardGrid label="当前没有提及的问题" items={silent} domain={domain} />
+        </details> : null}
+        <footer className={styles.foot}>
+          <span title={query.data.page.asOf}>读取于 {humanMoment(query.data.page.asOf)}</span>
+          {pager('机会列表翻页')}
+        </footer>
       </>}
     <p className={styles.limitation}>提及人数反映讨论热度，不等于问题对用户的重要性；评论只代表愿意留言的人，且每篇作品只采集平台排序靠前的部分评论。</p>
   </div>;

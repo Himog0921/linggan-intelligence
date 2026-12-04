@@ -32,6 +32,15 @@ pub async fn declare(db: &Database, url: &str) -> Configured {
     declare_with_timeout(db, url, 30).await
 }
 pub async fn declare_with_timeout(db: &Database, url: &str, timeout_seconds: u64) -> Configured {
+    declare_profile(db, url, timeout_seconds, OutputMode::PromptOnly).await
+}
+
+async fn declare_profile(
+    db: &Database,
+    url: &str,
+    timeout_seconds: u64,
+    output_mode: OutputMode,
+) -> Configured {
     let connection = Uuid::new_v4();
     let version = Uuid::new_v4();
     let model = Uuid::new_v4();
@@ -72,7 +81,7 @@ pub async fn declare_with_timeout(db: &Database, url: &str, timeout_seconds: u64
             },
             compat: json!({"maxTokensField":"max_tokens"}),
             thinking_level_map: json!({}),
-            output_mode: OutputMode::PromptOnly,
+            output_mode,
             strict_schema: false,
         },
     )
@@ -235,11 +244,21 @@ pub async fn prepare_with_actual_probe(
     owner: &linggan_intelligence::ai_foundation::executor::ExecutorSession,
     adapter: &PiAdapter,
 ) -> Configured {
+    prepare_with_probe_profile(db, url, owner, adapter, OutputMode::PromptOnly).await
+}
+
+pub async fn prepare_with_probe_profile(
+    db: &Database,
+    url: &str,
+    owner: &linggan_intelligence::ai_foundation::executor::ExecutorSession,
+    adapter: &PiAdapter,
+    output_mode: OutputMode,
+) -> Configured {
     use linggan_intelligence::ai_foundation::{
         batch_store::{self, BatchInput, BatchKind, CreateBatch, InputRef, ProbeOperation},
         executor::{probe::execute_probe, queue::claim_next},
     };
-    let model = declare(db, url).await;
+    let model = declare_profile(db, url, 30, output_mode).await;
     for scope in [
         ControlScope::Global,
         ControlScope::Executor,

@@ -964,6 +964,7 @@ interface OpportunityCard {
   as_of: string;                       // ISO-8601 UTC
   versions: { taxonomy: number; metric_def: number; judgment_prompt: string | null; model: string | null };
   demand: {
+    mentioners_total?: number;         // 跨采集协议去重的提及人数，首页排序依据（D-068）；旧卡片缺省
     groups: Array<{
       protocol_version: number | null; // NULL 为未知协议，不跨组比较（D-043）
       mentioners_total: number;
@@ -1308,6 +1309,7 @@ interface CreatorDensity {
 
 - **前置**：T1.5
 - **目标**：实现机会首页：按任务开始的三个入口、本周上升的问题表、最近的研究集合（阶段 3 之前隐藏该区块）。
+- **D-068 更新**：首页列和排序以 D-068 为准，下列要求中与之冲突的部分已被替代。
 - **要求**：
   - 表格列依次为：用户问题、提及人数、提及率（每千条评论，含上期对比）、供给情况、受众集中的作者、证据等级。
   - 文案严格使用 §6.10。

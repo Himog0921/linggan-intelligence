@@ -225,22 +225,25 @@ async fn attach_cores_in(
     works: &[Uuid],
     cutoff: &str,
 ) -> Result<(), ResearchError> {
+    if works.is_empty() {
+        return Ok(());
+    }
+    let mut cards = crate::ai_foundation::content_understanding::core_cards_for_works_in(
+        tx, domain, works, cutoff,
+    )
+    .await
+    .map_err(|error| match error {
+        crate::ai_foundation::store::FoundationError::Database(error) => {
+            ResearchError::Database(error)
+        }
+        _ => ResearchError::Invalid("core_source_unavailable"),
+    })?;
     for input in inputs
         .iter_mut()
-        .filter(|i| works.contains(&i.work.work_ref))
+        .filter(|input| works.contains(&input.work.work_ref))
     {
-        let cards = crate::ai_foundation::content_understanding::core_cards_in(
-            tx,
-            domain,
-            input.work.work_ref,
-            cutoff,
-        )
-        .await
-        .map_err(|e| match e {
-            crate::ai_foundation::store::FoundationError::Database(e) => ResearchError::Database(e),
-            _ => ResearchError::Invalid("core_source_unavailable"),
-        })?;
-        input.coverage["availableCores"] = json!(cards);
+        input.coverage["availableCores"] =
+            json!(cards.remove(&input.work.work_ref).unwrap_or_default());
     }
     Ok(())
 }
@@ -330,7 +333,8 @@ async fn comment_lineage_in(
             .await?;
         for row in rows {
             let request: Uuid = row.get("request_ref");
-            match crate::ai_foundation::comment_understanding::current_source_in(tx, request).await
+            match crate::ai_foundation::comment_understanding::qualify_saved_source_in(tx, request)
+                .await
             {
                 Ok(_) => {}
                 Err(crate::ai_foundation::store::FoundationError::AdmissionDenied(_)) => continue,

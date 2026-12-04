@@ -12,7 +12,7 @@ mod list_read;
 mod material_read;
 mod read_timing;
 use crate::work_resource_current::WorkResourceCurrent;
-pub use list_read::{load_list, load_list_timed};
+pub use list_read::{load_card_list_timed, load_list, load_list_timed};
 pub use read_timing::ReadTimings;
 use std::time::Instant;
 

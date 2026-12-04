@@ -1,6 +1,6 @@
 import { businessSettingsFixture } from '../settings/aiSettingsFixture.test-support';
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -126,24 +126,33 @@ describe("Topic React interaction and lifetime", () => {
     await userEvent.click(within(journeyViews).getByRole("button", { name: "主题概览" }));
     await waitFor(() => expect(document.querySelector("#topic-map-root")).toHaveAttribute("data-view", "overview"));
   });
-  it("reads the domain-wide tree counts on a selected-topic link", async () => {
+  it("uses the lightweight domain counts and complete summary on a selected-topic link", async () => {
     window.history.replaceState(null, "", `/topics?tm=1&domainRef=${topicDomain}&topicRef=${topicRef}`);
-    const domainSnapshot = topicSnapshot();
-    domainSnapshot.scope.totalWorkCount = 80;
-    domainSnapshot.scope.unclassifiedWorkCount = 45;
     const selectedSnapshot = topicSnapshot();
     selectedSnapshot.scope.topicRef = topicRef;
-    vi.stubGlobal("fetch", vi.fn(async (path: string) => jsonResponse(
-      /\/(summary|overview)\?/.test(path)
-        ? (path.includes("topicRef=") ? selectedSnapshot : domainSnapshot)
+    selectedSnapshot.materialPage = { limit: 12, returned: 2, complete: true };
+    const fetcher = vi.fn(async (path: string) => jsonResponse(
+      path.includes("/scope-counts?")
+        ? { domainRef: topicDomain, totalWorkCount: 80, unclassifiedWorkCount: 45 }
+        : path.includes("/summary?")
+          ? selectedSnapshot
         : defaultRead(path),
-    )));
+    ));
+    vi.stubGlobal("fetch", fetcher);
     page();
     await screen.findByRole("heading", { name: "合成主题" });
     const tree = within(screen.getByLabelText("稳定主题结构"));
     expect(await tree.findByText("80")).toBeInTheDocument();
     expect(tree.getByText("45")).toBeInTheDocument();
     expect(screen.getByLabelText("基础概览指标")).toHaveTextContent("占全部方向 2.5%");
+    expect(await screen.findByRole("button", { name: "合成材料 1" })).toBeInTheDocument();
+    const topicReads = fetcher.mock.calls.map(([path]) => path).filter(
+      (path) => /\/(scope-counts|summary|overview)\?/.test(path),
+    );
+    expect(topicReads).toEqual([
+      `/api/local/topic-map/scope-counts?domainRef=${topicDomain}&referenceWindowDays=30`,
+      `/api/local/topic-map/summary?domainRef=${topicDomain}&topicRef=${topicRef}&referenceWindowDays=30`,
+    ]);
   });
   it("keeps keyboard focus on a topic when its children collapse and expand", async () => {
     const snapshot = topicSnapshot();
@@ -177,6 +186,7 @@ describe("Topic React interaction and lifetime", () => {
     const summary = topicSnapshot();
     summary.works = summary.works.slice(0, 1);
     summary.scope.loadedWorkCount = 1;
+    summary.materialPage = { limit: 12, returned: 1, complete: false };
     vi.stubGlobal(
       "fetch",
       vi.fn((path: string) =>
@@ -213,6 +223,97 @@ describe("Topic React interaction and lifetime", () => {
     expect(
       screen.queryByRole("button", { name: "合成材料 0" }),
     ).not.toBeInTheDocument();
+  });
+  it("loads one material batch at a time until a full-scope search needs the overview", async () => {
+    const all = topicSnapshot(Array.from({ length: 13 }, (_, index) => topicWork(index)));
+    const first = { ...all, works: all.works.slice(0, 12),
+      scope: { ...all.scope, loadedWorkCount: 12, materialsVersion: "synthetic-material-version" },
+      materialPage: { limit: 12, returned: 12, complete: false } };
+    const fetcher = vi.fn(async (path: string) => jsonResponse(
+      path.endsWith("/commands") ? { action: "saveAlternative", revision: 1, persistedAt: all.scope.asOf,
+        receiptRef: "50000000-0000-4000-8000-000000000001", subjectRef: "60000000-0000-4000-8000-000000000001" } :
+        path.includes("/summary?") ? first :
+        path.includes("/materials/") ? { domainRef: topicDomain, works: all.works.slice(12), nextCursor: null } :
+          path.includes("/overview?") ? all : defaultRead(path),
+    ));
+    vi.stubGlobal("fetch", fetcher);
+    page();
+    const next = await screen.findByRole("button", { name: "读取下一批材料" });
+    expect(screen.getByLabelText("基础概览指标")).toHaveTextContent("13");
+    expect(fetcher.mock.calls.some(([path]) => path.includes("/overview?"))).toBe(false);
+    await userEvent.click(next);
+    await screen.findByRole("button", { name: "合成材料 12" });
+    expect(fetcher.mock.calls.filter(([path]) => path.includes("/materials/"))).toHaveLength(1);
+    expect(fetcher.mock.calls.some(([path]) => path.includes("/overview?"))).toBe(false);
+    const save = document.querySelector<HTMLButtonElement>(`[data-action="manual-save"][data-id="${topicWork(12).workRef}"]`);
+    if (!save) throw new Error("second batch save action is missing");
+    await userEvent.click(save);
+    await userEvent.type(screen.getByRole("textbox", { name: "切入角度" }), "合成角度");
+    await userEvent.type(screen.getByRole("textbox", { name: "这篇要回答的问题" }), "合成问题");
+    await userEvent.click(screen.getByRole("button", { name: "保存到我的备选" }));
+    await screen.findByText(/已保存 · 回执/);
+    expect(fetcher.mock.calls.filter(([path]) => path.includes("/summary?"))).toHaveLength(1);
+    const close = document.querySelector<HTMLButtonElement>('dialog [data-action="dialog-close"]');
+    if (!close) throw new Error("saved alternative dialog could not close");
+    await userEvent.click(close);
+    expect(screen.getByRole("button", { name: "合成材料 12" })).toBeVisible();
+    const input = screen.getByRole("searchbox", { name: "查找材料与方向" });
+    await userEvent.type(input, "材料 12{Enter}");
+    await waitFor(() => expect(fetcher.mock.calls.filter(([path]) => path.includes("/overview?"))).toHaveLength(1));
+    expect(await screen.findByRole("button", { name: "合成材料 12" })).toBeVisible();
+  });
+  it("charts known likes beyond the first batch and reads their material only on drill-down", async () => {
+    const works = [...Array.from({ length: 12 }, (_, index) => topicWork(index + 1)), { ...topicWork(0), likes: 48, own: true }];
+    const all = topicSnapshot(works);
+    all.scope.materialsVersion = "synthetic-same-scope";
+    const first = {
+      ...all,
+      scope: { ...all.scope, loadedWorkCount: 12 },
+      works: works.slice(0, 12),
+      materialPage: { limit: 12, returned: 12, complete: false },
+      performanceSamples: { xhs: works.map(({ workRef, likes }) => [workRef, likes]) },
+    };
+    const fetcher = vi.fn(async (path: string) => jsonResponse(
+      path.endsWith("/commands") ? {
+        action: "breakout", receiptRef: "50000000-0000-4000-8000-000000000001", subjectRef: works.at(-1)!.workRef,
+        revision: 1, persistedAt: all.scope.asOf,
+      } : path.includes("/summary?") ? first : path.includes("/overview?") ? all :
+        path.includes("/topic-map/evidence?") ? { works: [works.at(-1)!] } :
+        path.startsWith("/api/local/work-resources/") && !path.includes("/comments?")
+          ? { item: { evidenceFragment: { text: "合成来源文字" } } }
+          : defaultRead(path),
+    ));
+    vi.stubGlobal("fetch", fetcher);
+    page();
+    const chart = await screen.findByLabelText("已观察内容点赞分布");
+    const bar = within(chart).getByRole("button", { name: "21–99赞，1篇，查看作品" });
+    expect(fetcher.mock.calls.some(([path]) => path.includes("/overview?"))).toBe(false);
+    await userEvent.click(bar);
+    const dialog = await screen.findByRole("dialog");
+    await userEvent.click(within(dialog).getByRole("button", { name: "合成材料 0" }));
+    await userEvent.click(await screen.findByRole("button", { name: "标记我方爆款" }));
+    await screen.findByRole("button", { name: "取消我方爆款标记" });
+    await userEvent.click(screen.getByRole("button", { name: "人工保留备选" }));
+    expect(await screen.findByRole("textbox", { name: "切入角度" })).toBeVisible();
+    expect(document.querySelector('[data-action="load-next-materials"]')).toBeInTheDocument();
+  });
+  it("falls back to the original cover after a thumbnail load error", async () => {
+    const work = { ...topicWork(0), media: { cover: {
+      localAssetUrl: "/api/local/media/proof-original",
+      thumbnailUrl: "/api/local/derivative/proof-thumbnail",
+    } } };
+    const summary = { ...topicSnapshot([work]), materialPage: { limit: 12, returned: 1, complete: true } };
+    vi.stubGlobal("fetch", vi.fn(async (path: string) => jsonResponse(
+      path.includes("/summary?") ? summary : defaultRead(path),
+    )));
+    page();
+    const cover = await screen.findByRole("img", { name: "合成材料 0的已取得封面" });
+    expect(cover).toHaveAttribute("src", expect.stringContaining("/api/local/derivative/proof-thumbnail"));
+    fireEvent.error(cover);
+    expect(cover).toHaveAttribute("src", expect.stringContaining("/api/local/media/proof-original"));
+    fireEvent.error(cover);
+    expect(cover).not.toBeInTheDocument();
+    expect(screen.getByText("封面读取失败", { exact: true })).toBeInTheDocument();
   });
   it("submits the editable manual form once with the exact selected source", async () => {
     const posts: Record<string, unknown>[] = [];

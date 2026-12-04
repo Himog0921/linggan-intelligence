@@ -105,6 +105,7 @@
     "windowDays": 90
   },
   "demand": {
+    "mentionersTotal": 14,
     "groups": [
       {
         "baseline": {

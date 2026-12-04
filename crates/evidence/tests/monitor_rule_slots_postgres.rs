@@ -14,8 +14,8 @@ use domain::{
 use fixture::proof_database;
 use linggan_evidence::{
     MonitorCommandActor, MonitorCommandKind, MonitorCommandOutcomeKind, MonitorRuleCommand,
-    MonitorRuleDraft, MonitorRuleMode, apply_monitor_rule_command, read_target_monitor_rules,
-    retire_monitor_rule,
+    MonitorRuleDraft, MonitorRuleMode, apply_monitor_rule_command,
+    apply_monitor_rule_command_with_first_run, read_target_monitor_rules, retire_monitor_rule,
 };
 use linggan_storage_postgres::Database;
 use uuid::Uuid;
@@ -245,10 +245,14 @@ async fn a_due_rule_freezes_its_own_sampling_into_the_work_order() {
     )
     .await
     .expect("the primary rule is saved");
-    let secondary =
-        apply_monitor_rule_command(&database, &save_rule(target_ref, "most_liked", 21_600, 0))
-            .await
-            .expect("the secondary rule is saved");
+    let secondary = apply_monitor_rule_command_with_first_run(
+        &database,
+        &save_rule(target_ref, "most_liked", 21_600, 0),
+        true,
+    )
+    .await
+    .expect("the secondary rule is saved with its first run due");
+    assert_eq!(secondary.outcome, MonitorCommandOutcomeKind::Applied);
 
     // 让目标进入监控，并签一份关键词巡检授权——没有授权时准入会拒绝，工单根本不会产生。
     sqlx::query(
@@ -271,7 +275,7 @@ async fn a_due_rule_freezes_its_own_sampling_into_the_work_order() {
     .await
     .expect("the target is monitoring");
 
-    // **只让点赞榜那条到期**，综合榜那条留在未来。
+    // 点赞榜已通过正式保存命令到期，综合榜固定留在未来。
     let secondary_rule_ref: Uuid = sqlx::query_scalar(
         "SELECT rule_ref FROM collection_monitor_rule \
          WHERE target_ref=$1 AND slot_key='most_liked' AND retired_at IS NULL",
@@ -282,16 +286,14 @@ async fn a_due_rule_freezes_its_own_sampling_into_the_work_order() {
     .expect("the secondary rule exists");
     sqlx::query(
         "UPDATE collection_monitor_rule \
-         SET monitor_next_run_at=CASE WHEN rule_ref=$2 \
-               THEN scope_001_now()-interval '1 second' \
-               ELSE scope_001_now()+interval '1 day' END \
-         WHERE target_ref=$1",
+         SET monitor_next_run_at=scope_001_now()+interval '1 day' \
+         WHERE target_ref=$1 AND rule_ref<>$2",
     )
     .bind(target_ref)
     .bind(secondary_rule_ref)
     .execute(database.pool())
     .await
-    .expect("only the secondary rule is due");
+    .expect("the other rule is in the future");
 
     let state: (String, bool, Option<String>) = sqlx::query_as(
         "SELECT lifecycle_state,monitoring_enabled, \
@@ -318,15 +320,19 @@ async fn a_due_rule_freezes_its_own_sampling_into_the_work_order() {
         tick.skipped
     );
 
-    let frozen: Option<Uuid> = sqlx::query_scalar(
-        "SELECT monitor_rule_revision_ref FROM collection_work_order \
-         WHERE target_ref=$1 AND lane='patrol' ORDER BY created_at DESC LIMIT 1",
+    let (frozen, dispatch_lane, retained_interval): (Option<Uuid>, String, bool) = sqlx::query_as(
+        "SELECT work.monitor_rule_revision_ref, work.dispatch_lane, \
+                rule.monitor_next_run_at=work.scheduled_for+interval '6 hours' \
+         FROM collection_work_order work JOIN collection_monitor_rule rule ON rule.rule_ref=$2 \
+         WHERE work.target_ref=$1 AND work.lane='patrol'",
     )
     .bind(target_ref)
-    .fetch_optional(database.pool())
+    .bind(secondary_rule_ref)
+    .fetch_one(database.pool())
     .await
-    .expect("the queued work order is readable")
-    .flatten();
+    .expect("the queued work order is readable");
+    assert_eq!(dispatch_lane, "scheduled");
+    assert!(retained_interval, "the first run keeps the full interval for the next one");
     assert_eq!(
         frozen, secondary.applied_rule_revision_ref,
         "到期的是点赞榜那条，冻进工单的就必须是它的版本——冻成另一条，插件会按综合排序去采"

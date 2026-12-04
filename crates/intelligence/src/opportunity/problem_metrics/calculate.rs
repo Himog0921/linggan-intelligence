@@ -56,6 +56,25 @@ fn collect_people(problem: Uuid, inputs: &MetricInputs) -> (PeriodPeople<'_>, Al
     (people, all_people)
 }
 
+/// Distinct people who mentioned the Problem across every collection protocol (D-068). Protocol
+/// groups keep their own rates and trends; a person counts once however their comments were
+/// collected.
+pub(super) fn problem_mentioners(problem: Uuid, inputs: &MetricInputs) -> u64 {
+    let mut people = BTreeSet::new();
+    if let Some(keys) = inputs.mentions.get(&problem) {
+        for key in keys {
+            if let Some(hash) = inputs
+                .eligible
+                .get(key)
+                .and_then(|comment| comment.hash.as_deref())
+            {
+                people.insert(hash);
+            }
+        }
+    }
+    people.len() as u64
+}
+
 pub(super) fn calculate(
     problem: Uuid,
     taxonomy_version: i64,
@@ -193,4 +212,52 @@ pub(super) fn fingerprint(
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+#[cfg(test)]
+mod mentioner_tests {
+    use super::super::inputs::{EligibleComment, MetricInputs};
+    use super::problem_mentioners;
+    use uuid::Uuid;
+
+    fn comment(protocol: Option<i32>, hash: Option<&str>) -> EligibleComment {
+        EligibleComment {
+            period: "2026-11-09".to_owned(),
+            protocol,
+            hash: hash.map(str::to_owned),
+            creator_id: "creator".to_owned(),
+            creator_in_window: Some(true),
+        }
+    }
+
+    #[test]
+    fn a_person_counts_once_across_collection_protocols() {
+        let problem = Uuid::from_u128(1);
+        let other = Uuid::from_u128(2);
+        let work = Uuid::from_u128(3);
+        let mut inputs = MetricInputs::default();
+        for (id, protocol, hash) in [
+            ("a", Some(1), Some("person-1")),
+            ("b", None, Some("person-1")),
+            ("c", None, Some("person-2")),
+            ("d", Some(1), None),
+        ] {
+            inputs
+                .eligible
+                .insert((work, id.to_owned()), comment(protocol, hash));
+            inputs
+                .mentions
+                .entry(problem)
+                .or_default()
+                .insert((work, id.to_owned()));
+        }
+        // A mention of a comment outside the eligible set does not count.
+        inputs
+            .mentions
+            .entry(problem)
+            .or_default()
+            .insert((work, "ineligible".to_owned()));
+        assert_eq!(problem_mentioners(problem, &inputs), 2);
+        assert_eq!(problem_mentioners(other, &inputs), 0);
+    }
 }

@@ -129,10 +129,8 @@ try {
         "platform filter",
       );
       assert.equal(new URL(page.url()).searchParams.has("page"), false);
-      assert.match(
-        await page.locator("#ops-rows").innerText(),
-        /抖音选填|阅读量已填/,
-      );
+      assert.match(await page.locator("#ops-rows").innerText(), /抖音/);
+      assert.equal(await page.locator('#ops-rows [title="抖音播放量选填，不判爆款"]').count(), 1);
       await page
         .getByRole("button", { name: "待补阅读量", exact: true })
         .click();
@@ -233,11 +231,13 @@ try {
     const zero = page
       .locator("#ops-rows > tr")
       .filter({ hasText: "SYNTHETIC 账号乙" });
-    assert.equal(await zero.locator("td").nth(4).innerText(), "0");
+    const followerColumn = (await page.locator("thead tr").last().locator("th").allTextContents()).indexOf("粉丝");
+    assert.ok(followerColumn >= 0);
+    assert.equal(await zero.getByRole("cell").nth(followerColumn).innerText(), "0");
     const unknown = page
       .locator("#ops-rows > tr")
       .filter({ hasText: "SYNTHETIC 账号丙" });
-    assert.equal(await unknown.locator("td").nth(4).innerText(), "—");
+    assert.equal(await unknown.getByRole("cell").nth(followerColumn).innerText(), "—");
     await page.getByRole("group").count();
     await page.getByText("全部业务", { exact: true }).first().click();
     await page.getByRole("button", { name: /合成业务二.*1 个账号/ }).click();
@@ -256,13 +256,13 @@ try {
       .getByRole("link", { name: /每日数据/ })
       .click();
     await wait(
-      async () => (await page.locator("#ops-rows > tr").count()) === 4,
-      "daily rows",
+      async () => (await page.locator("#ops-rows > tr:has(td)").count()) === 4,
+      "daily report rows",
     );
-    assert.match(
-      await page.locator("#ops-scope-note").innerText(),
-      /每日数据不分业务/,
-    );
+    await page.getByText("每日数据不分业务", { exact: true }).waitFor();
+    assert.ok(await page.getByRole("rowheader").filter({ hasText: "条日报未核对人员" }).count());
+    const picker = page.getByLabel("切换业务");
+    assert.equal(await picker.getAttribute("aria-disabled"), "true");
     const all = await json("/api/local/ops/daily?domain=all"),
       scoped = await json(`/api/local/ops/daily?domain=${domainTwo}`);
     assert.deepEqual(scoped.body.items, all.body.items);
@@ -637,15 +637,32 @@ try {
       const option = transfer.getByLabel("接任成员").locator("option:checked");
       assert.match(await option.innerText(), /合成接任运营/);
       await transfer.getByLabel("变更原因").fill("合成浏览器验证");
+      let originalHandover;
+      await page.route("**/api/local/ops/native/accounts/*/responsibility", async route => {
+        originalHandover = route.request().postDataJSON();
+        const accepted = await route.fetch();
+        assert.equal(accepted.status(), 200);
+        await route.abort();
+      }, { times: 1 });
       await transfer.getByRole("button", { name: "确认分配账号" }).click();
+      await transfer.getByText(/结果暂未确认/).waitFor();
+      page.once("dialog", dialog => dialog.accept());
+      await page.reload();
+      await transfer.getByRole("button", { name: "核对并重试" }).waitFor();
+      const replay = page.waitForResponse(response => response.url().endsWith("/responsibility"));
+      await transfer.getByRole("button", { name: "核对并重试" }).click();
+      const replayed = await replay;
+      assert.deepEqual(replayed.request().postDataJSON(), originalHandover);
+      assert.equal((await replayed.json()).receipt.replayed, true);
       await transfer.waitFor({ state: "hidden" });
 
       await memberPage.goto(`${origin}/ops/accounts`);
       const memberSidebar = memberPage.getByRole("complementary", { name: "运营导航" });
       await memberSidebar.getByRole("link", { name: "账号管理", exact: true }).waitFor();
       assert.equal(await memberSidebar.getByRole("link", { name: "团队与权限", exact: true }).count(), 0);
-      await memberPage.getByRole("row").filter({ hasText: "SYNTHETIC 账号甲" })
-        .getByRole("link", { name: "待补阅读量" }).click();
+      const assignedRow = memberPage.getByRole("row").filter({ hasText: "SYNTHETIC 账号甲" });
+      await assignedRow.getByRole("button", { name: /更多操作/ }).click();
+      await assignedRow.getByRole("menuitem", { name: /待补阅读量/ }).click();
       const oldPublication = memberPage.getByRole("row").filter({ hasText: "合成发布 00" });
       await oldPublication.getByRole("button", { name: "补阅读量", exact: true }).click();
       const manualViews = memberPage.getByRole("dialog", { name: "补充手工阅读量" });

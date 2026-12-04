@@ -18,21 +18,23 @@ export function NativeViewDialog({ publication, close }: { publication: api.Publ
   const requestId = useRef<string | null>(null);
   const [kind, setKind] = useState<"value" | "cleared">("value");
   const [viewCount, setViewCount] = useState(publication.views.value?.toString() || "");
-  const [asOf, setAsOf] = useState(localMinute);
+  const [initialAsOf] = useState(localMinute);
+  const [asOf, setAsOf] = useState(initialAsOf);
   const [submitting, setSubmitting] = useState(false);
   const [retrySameRequest, setRetrySameRequest] = useState(false);
   const [message, setMessage] = useState("");
   const locked = submitting || retrySameRequest;
   function requestClose() {
+    if (submitting) return;
     if (retrySameRequest) {
       setMessage("本次结果尚未确认，请先重试同一请求；字段已锁定，避免生成重复阅读量报告。");
       return;
     }
     close();
   }
-  const dirty = kind !== "value" || viewCount !== (publication.views.value?.toString() || "");
-  const guard = useOpsLeave({ dirty: dirty && !retrySameRequest, onClose: requestClose });
-  const leave = () => retrySameRequest ? requestClose() : guard.requestClose();
+  const dirty = kind !== "value" || viewCount !== (publication.views.value?.toString() || "") || asOf !== initialAsOf;
+  const guard = useOpsLeave({ dirty: dirty && !retrySameRequest, pending: submitting || retrySameRequest, onClose: requestClose });
+  const leave = () => submitting || retrySameRequest ? requestClose() : guard.requestClose();
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     if (submitting) return;

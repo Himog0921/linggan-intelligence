@@ -34,16 +34,17 @@ export function NativePublicationDialog({ accounts, close, draft }: {
     if (pending.current) { setMessage("提交结果未确认，请重试同一请求。"); return; }
     close();
   }
-  const [accountRef, setAccountRef] = useState(accounts[0]?.ref || "");
+  const [initialAccountRef] = useState(() => accounts[0]?.ref || "");
+  const [accountRef, setAccountRef] = useState(initialAccountRef);
   const [publicationUrl, setPublicationUrl] = useState("");
   const [publishedOn, setPublishedOn] = useState("");
   const [title, setTitle] = useState(draft?.title ?? "");
   const [batchUrls, setBatchUrls] = useState("");
   const [batchResults, setBatchResults] = useState<{ ordinal: number; status: number; code: string }[]>([]);
   const [submitting, setSubmitting] = useState(false); const [message, setMessage] = useState("");
-  const dirty = !!publicationUrl.trim() || !!publishedOn || title !== (draft?.title ?? "") || !!batchUrls.trim();
-  const guard = useOpsLeave({ dirty: dirty && !retrySameRequest, onClose: requestClose });
-  const leave = () => retrySameRequest ? requestClose() : guard.requestClose();
+  const dirty = accountRef !== initialAccountRef || !!publicationUrl.trim() || !!publishedOn || title !== (draft?.title ?? "") || !!batchUrls.trim();
+  const guard = useOpsLeave({ dirty: dirty && !retrySameRequest, pending: submitting || retrySameRequest, onClose: requestClose });
+  const leave = () => submitting || retrySameRequest ? requestClose() : guard.requestClose();
   async function submit(event: React.FormEvent) {
     event.preventDefault(); if (submitting) return; setSubmitting(true); setMessage("");
     const urls = draft ? [] : batchUrls.split("\n").map(value => value.trim()).filter(Boolean);

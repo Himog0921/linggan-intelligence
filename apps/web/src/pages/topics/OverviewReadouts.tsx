@@ -1,6 +1,6 @@
 import { Fragment, type ReactNode } from "react";
 import { known, number, pct, platformName, readoutNumber } from "./topicModel";
-import type { Snapshot, Statistics, Work } from "./types";
+import type { ScopeCounts, Snapshot, Statistics, PerformanceSample } from "./types";
 import s from "./Overview.module.css";
 
 /**
@@ -43,8 +43,8 @@ export function OverviewReadouts({
 }: {
   statistics: Statistics;
   scope: Snapshot["scope"];
-  domainScope?: Snapshot["scope"];
-  works?: readonly Work[];
+  domainScope?: ScopeCounts;
+  works?: readonly PerformanceSample[];
   controls?: ReactNode;
 }) {
   const platforms = stats.platforms.filter((p) => p.workCount !== 0);
@@ -84,7 +84,7 @@ export function OverviewReadouts({
               detail={<span>P90 <b>{readoutNumber(p.p90Likes)}</b> · {unknown.length ? (
                 <button type="button" className={s.detailLink}
                   data-action="subset" data-id={unknown.map(w => w.workRef).join(",")}
-                  aria-label={`查看已载入的点赞未知材料，${number(unknown.length)} 篇`}>
+                  aria-label={`查看点赞未知材料，${number(unknown.length)} 篇`}>
                   {unknownLabel}
                 </button>
               ) : unknownLabel}</span>}

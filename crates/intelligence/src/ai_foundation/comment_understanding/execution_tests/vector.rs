@@ -379,7 +379,7 @@ async fn vector_pairing_merges_the_runs_duplicate_and_the_backfill_counts_first(
     .unwrap();
     env.settle(batch).await;
     let request = env.unit_requests().last().unwrap().clone();
-    assert_eq!(request["contract"], super::super::CONSOLIDATION_CONTRACT);
+    assert_eq!(request["contract"], super::super::CONSOLIDATION_WIRE);
     let listed = request["pairs"]
         .as_array()
         .expect("vector mode lists its pairs");
@@ -1006,10 +1006,16 @@ async fn consolidation_pilot_enqueues_only_the_selected_terminal_batch() {
         .last()
         .expect("the synthetic pilot reached the fixture");
     assert_eq!(wire_request["pairs"].as_array().unwrap().len(), 1);
-    assert_eq!(
-        wire_request["instruction"],
-        crate::ai_foundation::comment_understanding::JUDGMENT_INSTRUCTION
-    );
+    assert!(wire_request.get("instruction").is_none());
+    assert_eq!(wire_request["contract"], crate::ai_foundation::comment_understanding::CONSOLIDATION_WIRE);
+    {
+        let requests = env.endpoint.requests.lock().unwrap();
+        let wire_request = requests.last().unwrap();
+        assert!(wire::text(wire_request, "system").contains(
+            crate::ai_foundation::comment_understanding::JUDGMENT_INSTRUCTION
+        ));
+        assert_eq!(wire_request["response_format"]["type"], "json_object");
+    }
     assert_eq!(
         count(&env.db, "SELECT count(*) FROM linggan_comment_problem_consolidation_batch").await,
         1
@@ -1063,4 +1069,51 @@ async fn consolidation_pilot_enqueues_only_the_selected_terminal_batch() {
         .await,
         0
     );
+}
+
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL and local loopback adapter"]
+async fn consolidation_bad_replies_keep_bounded_diagnostics_and_fail_the_batch() {
+    for (variant, expected, filtered) in [
+        ("consolidation_filtered", "no_usable_pair_judgments", true),
+        ("consolidation_bad_envelope", "invalid_response_pairs", false),
+    ] {
+        let env = environment(variant, variant).await;
+        let config: Uuid = sqlx::query_scalar(
+            "SELECT config_ref FROM linggan_model_config ORDER BY created_at LIMIT 1",
+        )
+        .fetch_one(env.db.pool())
+        .await
+        .unwrap();
+        let work = published_work_with_l1(&env, "bad-reply-work", config).await;
+        let old_comment = env.comment("bad-reply-work", "first", "我的孩子得提醒才开始", "reader-a").await;
+        let new_comment = env.comment("bad-reply-work", "second", "我家孩子要催促才动笔", "reader-b").await;
+        let (_, source) = env.run(&[selection(work, old_comment), selection(work, new_comment)], false).await;
+        env.settle(source).await;
+        consolidation_queue::tick_in_mode(&env.db, consolidation_queue::ConsolidationMode::Normal)
+            .await
+            .unwrap();
+        let batch: Uuid = sqlx::query_scalar(
+            "SELECT batch_ref FROM linggan_comment_problem_consolidation_batch WHERE research_batch_ref=$1",
+        )
+        .bind(source)
+        .fetch_one(env.db.pool())
+        .await
+        .unwrap();
+        env.settle(batch).await;
+        let runs = read_runs(&env.db, support::D).await.unwrap();
+        let outcome = runs["consolidations"].as_array().unwrap().iter()
+            .find(|row| row["batchRef"] == json!(batch)).unwrap();
+        assert_eq!(outcome["state"], "failed");
+        assert_eq!(outcome["failureCode"], "ai_output_invalid");
+        assert_eq!(outcome["reviewFailure"], expected);
+        assert_eq!(outcome["askedPairs"], 1);
+        if filtered {
+            assert_eq!(outcome["pairReceipts"][0]["status"], "filtered");
+            assert_eq!(outcome["pairReceipts"][0]["code"], "invalid_pair_barrier");
+        } else {
+            assert!(outcome["pairReceipts"].is_null());
+        }
+        assert_eq!(count(&env.db, "SELECT count(*) FROM linggan_comment_problem_redirect").await, 0);
+    }
 }

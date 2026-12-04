@@ -47,7 +47,7 @@ function Face({ front, item, title, index, titleTip }: { front: boolean; item: W
             {front ? (
               <Geometry kind={kind} />
             ) : cover !== null ? (
-              <MediaImage url={cover} className={styles.photoImage} showStatus fallback={stateMeta(item.media.coverState)[0]}
+              <MediaImage url={cover} thumbnailUrl={item.media.coverThumbnailUrl ?? null} className={styles.photoImage} showStatus fallback={stateMeta(item.media.coverState)[0]}
                 names={{ loaded: `${title}封面`, loading: '封面读取中', failed: '封面读取失败', absent: `封面${stateMeta(item.media.coverState)[0]}` }} />
             ) : (
               <strong className={styles.unavailable}>{stateMeta(item.media.coverState)[0]}</strong>

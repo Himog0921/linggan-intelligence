@@ -1,7 +1,10 @@
 //! Physical AI call preparation. Business modules own inputs, phases and publication rules.
 use super::super::{ExecutorError, budget, queue::ClaimedItem};
 use crate::{
-    ai_foundation::{prompt, store::FoundationError, transport::ResponseSchema, transport_store},
+    ai_foundation::{
+        TaskKey, comment_understanding::JUDGMENT_INSTRUCTION, prompt, store::FoundationError,
+        transport::ResponseSchema, transport_store,
+    },
     model_secrets::ModelSecretStore,
     pi_adapter::PiRequest,
     research_text::content_hash,
@@ -70,7 +73,10 @@ pub(super) async fn prepare_with_images_in(
         system.push_str("\n\n");
         system.push_str(&skill);
     }
-    if item.task_key == crate::ai_foundation::TaskKey::OpsTitleLabel {
+    if item.task_key == TaskKey::CommentProblemConsolidation {
+        system.push_str("\n\n");
+        system.push_str(JUDGMENT_INSTRUCTION);
+    } else if item.task_key == TaskKey::OpsTitleLabel {
         // Keep the blind material payload exactly taxonomy + titles, in that order.
         system.push_str("\n\n");
         system.push_str(&instruction);

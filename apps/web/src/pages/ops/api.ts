@@ -250,6 +250,7 @@ function dailyItem(r: R) {
     businessDate: s(r, "businessDate"),
     weekday: s(r, "weekday"),
     operator: s(r, "operator"),
+    memberRef: d.optStr(r, "memberRef"),
     published: n(r, "published"),
     linksOpened: nn(r, "linksOpened"),
     followersGained: nn(r, "followersGained"),

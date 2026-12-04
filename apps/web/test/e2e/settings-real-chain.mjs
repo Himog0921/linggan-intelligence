@@ -42,6 +42,24 @@ try {
     await goto('?view=capabilities');
     await page.getByRole('button', { name: '保存月度上限' }).waitFor();
   });
+  await step('the open browser can recover from a missing lazy asset and retry the identity read', async () => {
+    const recovery = await context.newPage();
+    const chunk = '**/ui-assets/AccountSecurityPage-*.js';
+    try {
+      await recovery.route(chunk, route => route.fulfill({ status: 404 }));
+      await recovery.goto(origin + '/settings/account');
+      await recovery.getByRole('alert').getByText('页面内容未能载入，请检查网络或重新加载页面。').waitFor();
+      await recovery.unroute(chunk);
+      await recovery.route('**/api/local/auth/session', route => route.fulfill({ status: 503 }), { times: 1 });
+      await recovery.getByRole('button', { name: '重新加载页面' }).click();
+      await recovery.getByRole('heading', { name: '修改密码', exact: true }).waitFor();
+      await recovery.getByRole('alert').getByText('无法核对团队身份。').waitFor();
+      await recovery.getByRole('button', { name: '重试身份核对' }).click();
+      await recovery.getByRole('link', { name: 'AI 设置' }).waitFor();
+    } finally {
+      await recovery.close();
+    }
+  });
   await step('new capability-first AI settings use real data and shared AppShell at two viewports', async () => {
     for (const [width, height] of [[1440, 900], [390, 844]]) {
       await page.setViewportSize({ width, height });
