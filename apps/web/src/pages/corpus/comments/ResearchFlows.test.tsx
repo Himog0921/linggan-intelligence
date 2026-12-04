@@ -89,6 +89,24 @@ describe('B-04 研究记录对话框', () => {
   expect(writes()).toHaveLength(1);
   expect(writes()[0]?.body).toMatchObject({domainRef:DOMAIN,invocationRef:'inv-review',pairKey:'q1-2'});
  });
+ it('shows dispatch count and failure diagnostics even when review has no usable judgments', async () => {
+  installFetch(url => url.pathname.endsWith('/v2/runs') ? json({
+   runs: [], consolidationTaskRevision: 1, consolidationPilotOnly: true,
+   consolidations: [
+    { batchRef: 'filtered-batch', createdAt: TIME, state: 'failed', judgmentOnly: true, fixedEvaluation: true,
+      reviewFailure: 'no_usable_pair_judgments', askedPairs: 1,
+      pairReceipts: [{ pairKey: 'q1-2', problemRefs: ['first', 'second'], status: 'filtered', code: 'invalid_pair_barrier' }] },
+    { batchRef: 'envelope-batch', createdAt: TIME, state: 'failed', judgmentOnly: true,
+      reviewFailure: 'invalid_response_pairs', askedPairs: 16, pairReceipts: null },
+   ],
+  }) : undefined);
+  renderPage(`domain=${DOMAIN}&view=runs`);
+  const dialog = within(await screen.findByRole('dialog', { name: '研究记录' }));
+  expect(await dialog.findByText('回包校验失败 · 已派发 16 对 · invalid_response_pairs')).toBeInTheDocument();
+  expect(dialog.getByText('回包校验失败 · 已派发 1 对 · no_usable_pair_judgments')).toBeInTheDocument();
+  await userEvent.click(dialog.getByText(/逐对回执 · 1 对/));
+  expect(dialog.getByText(/invalid_pair_barrier/)).toBeVisible();
+ });
  it('opens from the old view=runs link, shows "—" when the new run fields are missing, and expands unit detail', async () => {
   installFetch(url => {
    if (url.pathname.endsWith('/v2/runs')) return json({ domainRef: DOMAIN, runs: [run('batch-old')], consolidationTaskRevision: 1, consolidations: [] });

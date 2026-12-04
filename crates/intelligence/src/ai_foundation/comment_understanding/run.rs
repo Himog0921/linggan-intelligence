@@ -178,6 +178,9 @@ pub async fn read_runs(db: &Database, domain: Uuid) -> Result<Value, FoundationE
         "SELECT jsonb_build_object('batchRef',batch.batch_ref,
            'researchBatchRef',COALESCE(to_jsonb(scope.research_batch_ref),item.input_ref->'pilotBatchRef'),
            'judgmentOnly',item.input_ref->'judgmentOnly','pairReceipts',invocation.result->'pairReceipts',
+           'reviewFailure',invocation.result->'reviewFailure',
+           'askedPairs',COALESCE(invocation.result->'askedPairs',control.output->'askedPairs'),
+           'unmappedPairEntries',COALESCE(invocation.result->'unmappedPairEntries',control.output->'unmappedPairEntries'),
            'invocationRef',invocation.invocation_ref,'reviewContract',invocation.result->>'methodVersion'=$2,
            'fixedEvaluation',COALESCE(jsonb_array_length(item.input_ref->'evaluationPairs'),0)>0,
            'pairReviews',COALESCE((

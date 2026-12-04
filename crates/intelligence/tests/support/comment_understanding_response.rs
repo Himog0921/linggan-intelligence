@@ -82,7 +82,6 @@ pub fn consolidation(request: &Value) -> Value {
         };
         let [left, right] = [definition("left"), definition("right")];
         let labels = [left["label"].as_str().unwrap(), right["label"].as_str().unwrap()];
-        let actor_field = |row: &Value| if row["actor"].is_null() { "label" } else { "actor" };
         let matches = |term| labels.iter().any(|label| label.contains(term));
         let (verdict, barrier) = if matches("提醒") && matches("催促") {
             ("same", "match")
@@ -91,10 +90,8 @@ pub fn consolidation(request: &Value) -> Value {
         } else {
             ("narrower", "left_narrower")
         };
-        let basis = |relation, field| json!({"relation":relation,"leftField":field,"rightField":field});
         json!({"pairKey":entry["pairKey"],"verdict":verdict,
-            "basis":{"actor":{"relation":"match","leftField":actor_field(left),"rightField":actor_field(right)},
-                "goal":basis("match","goal"),"barrier":basis(barrier,"barrier")}})
+            "actor":"match","goal":"match","barrier":barrier})
     }).collect();
     json!({"contract":request["contract"],"pairs":pairs})
 }

@@ -19,8 +19,8 @@ use crate::{
         admission,
         batch_store::InputRef,
         comment_understanding::{
-            CONSOLIDATION_CONTRACT, JUDGMENT_INSTRUCTION, assess_consolidation, catalog,
-            consolidation_queue::ConsolidationMode,
+            CONSOLIDATION_CONTRACT, CONSOLIDATION_WIRE, JUDGMENT_INSTRUCTION, assess_consolidation,
+            catalog, consolidation_queue::ConsolidationMode,
             consolidation_schema, redirect,
             vector::{self, PAIR_FLOOR, PAIR_TOP_K, VectorError},
         },
@@ -350,7 +350,7 @@ fn payload(
         .iter()
         .map(|(key, [left, right])| json!({"pairKey":key,"left":alias[left],"right":alias[right]}))
         .collect();
-    json!({"contract":CONSOLIDATION_CONTRACT,"catalog":catalog,"pairs":listed,"instruction":JUDGMENT_INSTRUCTION})
+    json!({"contract":CONSOLIDATION_WIRE,"catalog":catalog,"pairs":listed})
 }
 
 /// Freezes the exact pairs and vector revision sent to the endpoint.
@@ -505,7 +505,7 @@ async fn prepare(
         return Ok(Preparation::Skip("comment_consolidation_no_pairs"));
     }
     let payload = payload(&shown, &pairs);
-    let fingerprint = content_hash(&json!([payload, pairs]).to_string());
+    let fingerprint = content_hash(&json!([payload, pairs, JUDGMENT_INSTRUCTION]).to_string());
     let call = research_call::prepare_in(
         &mut tx,
         item,
@@ -612,31 +612,40 @@ async fn settle(
     .await?;
     let assessment = response
         .filter(|response| allowed && response.ok)
-        .and_then(|response| response.text.as_deref())
-        .and_then(|text| assess_consolidation(text, &pairs, &prepared.definitions));
-    let success = assessment.is_some();
-    let failure = research_call::failure(response, allowed, success, "ai_source_unavailable");
+        .map(|response| assess_consolidation(response.text.as_deref().unwrap_or_default(), &pairs, &prepared.definitions));
     let mut result = response
         .map(safe_result)
         .unwrap_or_else(|| json!({"ok":false}));
     result["executorReceipt"] = json!(item.lease_token);
     result["promptVersion"] = json!(prepared.call.prompt_version_ref);
+    result["responseContract"] = json!(CONSOLIDATION_WIRE);
+    result["askedPairs"] = json!(pairs.len());
     let mut output = json!({
         "methodVersion":CONSOLIDATION_CONTRACT,
         "askedPairs":pairs.len(),
         "redirects":0,
     });
-    if let Some(report) = assessment {
-        output["decidedPairs"] = json!(
-            report
-                .receipts
-                .iter()
-                .filter(|pair| pair["status"] == "decided")
-                .count()
-        );
-        output["unmappedPairEntries"] = json!(report.unmapped_entries);
-        result["pairReceipts"] = json!(report.receipts);
-    }
+    let success = match assessment {
+        Some(Ok(report)) => {
+            let accepted = report.receipts.iter().any(|pair| pair["modelVerdict"].is_string());
+            if !accepted {
+                result["reviewFailure"] = json!("no_usable_pair_judgments");
+            }
+            output["decidedPairs"] = json!(
+                report.receipts.iter().filter(|pair| pair["status"] == "decided").count()
+            );
+            output["unmappedPairEntries"] = json!(report.unmapped_entries);
+            result["unmappedPairEntries"] = json!(report.unmapped_entries);
+            result["pairReceipts"] = json!(report.receipts);
+            accepted
+        }
+        Some(Err(code)) => {
+            result["reviewFailure"] = json!(code);
+            false
+        }
+        None => false,
+    };
+    let failure = research_call::failure(response, allowed, success, "ai_source_unavailable");
     receipt::observe_in(&mut tx, invocation, response).await?;
     finish_invocation_in(&mut tx, invocation, response, success, failure, &result).await?;
     if let (Value::Object(output), Value::Object(pairing)) = (&mut output, &prepared.pairing) {

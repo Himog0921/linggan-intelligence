@@ -122,13 +122,14 @@ export async function readRuns(domain: string, signal?: AbortSignal) {
       judgmentOnly: optBool(item, 'judgmentOnly') ?? false,
       invocationRef: optStr(item, 'invocationRef'), reviewContract: optBool(item, 'reviewContract') ?? false,
       fixedEvaluation: optBool(item, 'fixedEvaluation') ?? false,
+      reviewFailure: optStr(item, 'reviewFailure'), askedPairs: optNum(item, 'askedPairs'),
       pairReviews: optObj(item, 'pairReviews') ?? {},
       pairReceipts: item.pairReceipts == null ? null : list(item, 'pairReceipts', pair => ({
         pairKey: str(pair, 'pairKey'), problemRefs: strList(pair, 'problemRefs'),
         status: str(pair, 'status'), verdict: optStr(pair, 'verdict'), code: optStr(pair, 'code'), modelVerdict: optStr(pair, 'modelVerdict'),
         narrowerSide: optStr(pair, 'narrowerSide'), basis: pairBasis(optObj(pair, 'basis')),
       })),
-      unmappedPairEntries: optObj(item, 'output') ? optNum(obj(item, 'output'), 'unmappedPairEntries') : null,
+      unmappedPairEntries: optNum(item, 'unmappedPairEntries') ?? (optObj(item, 'output') ? optNum(obj(item, 'output'), 'unmappedPairEntries') : null),
       redirects: optObj(item, 'output') ? optNum(obj(item, 'output'), 'redirects') : null })),
   }));
 }
