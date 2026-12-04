@@ -26,23 +26,39 @@ function runtime(overrides: Record<string, unknown> = {}) {
 }
 afterEach(() => vi.unstubAllGlobals());
 describe('collection management data boundaries', () => {
-  it('keeps modal cards and create forms outside the full-page typography scope', () => {
+  it('renders one domain card or the create form for the dropdown dialog', () => {
     const read = decodeDomains(domains()), reload = vi.fn();
     const { container, rerender } = render(<DomainManagementContent read={read} reload={reload} onlyDomain="d" />);
     expect(container.firstElementChild).toHaveClass('domain-card');
-    expect(container.querySelector('.domain-management')).toBeNull();
     rerender(<DomainManagementContent read={read} reload={reload} onlyDomain="new" />);
     expect(container.firstElementChild).toHaveClass('domain-create');
-    expect(container.querySelector('.domain-management')).toBeNull();
-    rerender(<DomainManagementContent read={read} reload={reload} />);
-    expect(container.firstElementChild).toHaveClass('domain-management');
+    rerender(<DomainManagementContent read={read} reload={reload} onlyDomain="missing" />);
+    expect(screen.getByRole('alert')).toHaveTextContent('该领域当前读不到。');
   });
   it('keeps unavailable material counts separate from observed zero and never invents a recent receipt', () => {
-    render(<DomainManagementContent read={decodeDomains(domains({ targetsReadable: false }))} reload={vi.fn()} />);
-    expect(screen.getByText('未知 篇作品 · 未知 条评论')).toBeInTheDocument();
-    expect(screen.getByText('最近接纳：未知')).toBeInTheDocument();
-    expect(screen.getByText('0 个观察目标：博主 0 · 关键词 0')).toBeInTheDocument();
+    render(<DomainManagementContent read={decodeDomains(domains({ targetsReadable: false }))} reload={vi.fn()} onlyDomain="d" />);
+    const facts = screen.getByText('作品').closest('dl')!;
+    expect(within(facts).getByText('作品').nextElementSibling).toHaveTextContent('未知');
+    expect(within(facts).getByText('评论').nextElementSibling).toHaveTextContent('未知');
+    expect(within(facts).getByText('最近接纳').nextElementSibling).toHaveTextContent('未知');
+    expect(within(facts).getByText('观察目标').nextElementSibling).toHaveTextContent('0博主 0 · 关键词 0');
     expect(screen.getByRole('button', { name: '关联目标' })).toBeDisabled();
+    expect(screen.getByText('观察目标列表当前读不到，暂不能关联。')).toBeInTheDocument();
+  });
+  it('pauses through its own action and never saves the description placeholder as configuration', async () => {
+    const calls: { path: string; body: unknown }[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (path: string, options?: RequestInit) => {
+      calls.push({ path, body: options?.body ? JSON.parse(String(options.body)) : null });
+      if (path === '/api/collection/commands/context') return Response.json({ epoch: 'e' });
+      const { requestRef } = JSON.parse(String(options?.body)) as { requestRef: string };
+      return Response.json({ requestRef, action: 'domain-save', outcome: 'applied', code: null, location: null });
+    }));
+    render(<DomainManagementContent read={decodeDomains(domains())} reload={vi.fn()} onlyDomain="d" />);
+    expect(screen.getByRole('textbox', { name: '说明' })).toHaveValue('');
+    await userEvent.click(screen.getByRole('button', { name: '暂停领域' }));
+    await screen.findAllByText('已收到服务器回执。');
+    const sent = calls.find(call => call.path.endsWith('/domain-save'))?.body as { fields: Record<string, unknown> };
+    expect(sent.fields).toMatchObject({ domain_ref: 'd', name: '合成领域', description: '', research_goal: '', status: 'paused' });
   });
   it('rejects malformed counts and preserves unreadable roster instead of turning it into no stations', () => {
     expect(() => decodeDomains(domains({ domains: [{ ...domains().domains[0], commentCount: -1 }] }))).toThrow();

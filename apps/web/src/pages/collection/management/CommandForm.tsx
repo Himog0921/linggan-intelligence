@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'rea
 import { ApiError } from '../../../shared/api';
 import { RequestIdentities } from '../../../shared/requestIdentity';
 import { executeCollectionCommand, readCollectionCommandReceipt } from '../collectionCommand';
+import { commandScope, unsettled, type PendingIntent } from './commandIntent';
 import styles from './Management.module.css';
 
 function rejectionText(code: string | null): string {
@@ -20,15 +21,7 @@ function rejectionText(code: string | null): string {
   return `${code ? explanations[code] ?? '本次操作没有完成。' : '本次操作没有完成。'}输入已保留。${code ? `（${code}）` : ''}`;
 }
 
-interface PendingIntent { fields: Record<string, unknown>; requestRef: string; draft: Record<string, string> }
-// Only unsettled management metadata lives here, in this document's memory. No local/session
-// storage, source material, account identity digest, or credential is retained.
-const unsettled = new Map<string, PendingIntent>();
 const unknownText = '结果未确认。请先读取回执核实，当前请求不会自动重发。';
-function commandScope(action: string, fields: Record<string, unknown>): string {
-  const objects = ['domain_ref', 'station_ref', 'installation_ref', 'target_ref'].map(name => [name, fields[name] ?? null]);
-  return JSON.stringify({ action, objects, relationAction: fields.action ?? null });
-}
 function restoreDraft(form: HTMLFormElement, draft: Record<string, string>) {
   for (const element of form.elements) {
     if (element instanceof HTMLInputElement || element instanceof HTMLSelectElement || element instanceof HTMLTextAreaElement) {
@@ -42,13 +35,15 @@ interface Props {
   children: ReactNode;
   className?: string;
   fields?: Record<string, unknown>;
-  onWritten: () => void;
-  onApplied?: () => void;
+  onWritten: () => void | Promise<unknown>;
+  onApplied?: (submitted: Readonly<Record<string, unknown>>) => void;
+  onBusyChange?: (busy: boolean) => void;
+  disabled?: boolean;
   returnTo?: string;
   hidden?: boolean;
   resetOnApplied?: boolean;
 }
-function ScopedCommandForm({ action, children, className, fields = {}, onWritten, onApplied, returnTo, hidden, resetOnApplied = false, scope }: Props & { scope: string }) {
+function ScopedCommandForm({ action, children, className, fields = {}, onWritten, onApplied, onBusyChange, returnTo, hidden, disabled = false, resetOnApplied = false, scope }: Props & { scope: string }) {
   const [identities] = useState(() => new RequestIdentities());
   const [restored] = useState(() => unsettled.get(scope) ?? null);
   const [busy, setBusy] = useState(false);
@@ -68,8 +63,8 @@ function ScopedCommandForm({ action, children, className, fields = {}, onWritten
     identities.settle(action); pending.current = null;
   }
   async function send(payload: PendingIntent, verify = false) {
-    if (inFlight.current) return;
-    inFlight.current = true; setBusy(true); setFeedback(null);
+    if (disabled || inFlight.current) return;
+    inFlight.current = true; setBusy(true); onBusyChange?.(true); setFeedback(null);
     try {
       const receipt = verify ? await readCollectionCommandReceipt(action, payload.requestRef)
         : await executeCollectionCommand(action, payload.fields, payload.requestRef);
@@ -77,7 +72,14 @@ function ScopedCommandForm({ action, children, className, fields = {}, onWritten
       if (!mounted.current) return;
       setUnknown(false);
       if (receipt.outcome === 'applied') {
-        setFeedback('已收到服务器回执。'); if (resetOnApplied) form.current?.reset(); onWritten(); onApplied?.();
+        setFeedback('已收到服务器回执。');
+        if (resetOnApplied) form.current?.reset();
+        try {
+          await onWritten();
+        } catch {
+          if (mounted.current) setFeedback('已收到服务器回执，暂时读不到更新后的状态。');
+        }
+        onApplied?.(payload.fields);
       } else setFeedback(rejectionText(receipt.code));
     } catch (error) {
       if (error instanceof ApiError && error.answered) {
@@ -90,10 +92,14 @@ function ScopedCommandForm({ action, children, className, fields = {}, onWritten
         setUnknown(true);
         setFeedback(unknownText);
       }
-    } finally { inFlight.current = false; if (mounted.current) setBusy(false); }
+    } finally {
+      inFlight.current = false;
+      if (mounted.current) setBusy(false);
+      onBusyChange?.(false);
+    }
   }
   function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault(); if (busy || unknown || inFlight.current) return;
+    event.preventDefault(); if (disabled || busy || unknown || inFlight.current) return;
     const existing = unsettled.get(scope);
     if (existing) {
       pending.current = existing; setUnknown(true); setFeedback(unknownText); restoreDraft(event.currentTarget, existing.draft);
@@ -109,10 +115,10 @@ function ScopedCommandForm({ action, children, className, fields = {}, onWritten
     void send(intent);
   }
   return <form ref={form} className={className} onSubmit={submit} aria-busy={busy} hidden={hidden} data-command-unconfirmed={unknown}>
-    <fieldset className={styles.fields} disabled={busy || unknown}>{children}</fieldset>
+    <fieldset className={styles.fields} disabled={disabled || busy || unknown}>{children}</fieldset>
     {busy && <span role="status">正在等待服务器回执…</span>}
     {feedback && <p role={unknown ? 'alert' : 'status'} className="domain-feedback">{feedback}</p>}
-    {unknown && <button className="c-btn-quiet" type="button" disabled={busy} onClick={() => { if (pending.current) void send(pending.current, true); }}>核实同一请求</button>}
+    {unknown && <button className="c-btn-quiet" type="button" disabled={disabled || busy} onClick={() => { if (pending.current) void send(pending.current, true); }}>核实同一请求</button>}
   </form>;
 }
 
