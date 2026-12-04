@@ -25,6 +25,12 @@ WITH claimed AS MATERIALIZED (
     FROM keys JOIN linggan_opportunity_creator_problem_density density ON density.creator_id=keys.event_key
     WHERE keys.event_kind='creator'
     UNION ALL
+    SELECT card.problem_ref,keys.changed_at
+    FROM linggan_opportunity_opportunity_card card
+    CROSS JOIN LATERAL jsonb_array_elements(card.payload#>'{evidenceSummary,authors}') author
+    JOIN keys ON keys.event_kind='creator' AND keys.event_key=author.value->>'creatorId'
+    WHERE EXISTS (SELECT 1 FROM keys WHERE event_kind='creator')
+    UNION ALL
     SELECT problem.problem_ref,uuid_keys.changed_at
     FROM uuid_keys JOIN observation_domain_target relation ON relation.target_ref=uuid_keys.event_ref
     JOIN linggan_opportunity_problem problem ON problem.domain_ref=relation.domain_ref

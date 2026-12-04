@@ -187,6 +187,123 @@ async fn list_orders_by_cross_protocol_mentioners_and_pages_by_position() {
 
 #[tokio::test]
 #[ignore = "requires the disposable opportunity PostgreSQL proof"]
+async fn home_card_and_author_evidence_use_the_same_positive_mentions() {
+    use linggan_intelligence::opportunity::{
+        EvidenceKind, EvidenceQuery, OpportunityListQuery, read_card, read_card_summary_in_domain,
+        read_evidence, read_opportunities,
+    };
+    let (db, domain, digest) = prepare().await;
+    rebuild_opportunity_cards(&db, domain, &digest, CardRebuildMode::Full)
+        .await
+        .unwrap();
+    let list = read_opportunities(
+        &db,
+        domain,
+        &OpportunityListQuery {
+            summary: true,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let home = &list["items"][0];
+    let id = Uuid::parse_str(home["problem"]["id"].as_str().unwrap()).unwrap();
+    let card = read_card(&db, id).await.unwrap();
+    let summary = &card["evidenceSummary"];
+    let detail = read_card_summary_in_domain(&db, domain, id).await.unwrap();
+    assert_eq!(detail["evidenceSummary"], *summary);
+    assert!(detail.get("channel").is_none());
+    assert!(detail["demand"].get("groups").is_none());
+    let authors = summary["authors"].as_array().unwrap();
+    assert!(!authors.is_empty());
+    assert!(
+        authors
+            .iter()
+            .all(|author| author["mentioners"].as_u64().unwrap() > 0)
+    );
+    assert_eq!(
+        home["evidenceSummary"]["authors"],
+        serde_json::json!(&authors[..authors.len().min(2)])
+    );
+    assert_eq!(home["evidenceSummary"]["works"], summary["works"]);
+    assert_eq!(home["mentionersTotal"], card["demand"]["mentionersTotal"]);
+    assert!(home.get("channel").is_none());
+    assert!(list.get("weeklyComparisons").is_none());
+    let author_page = read_evidence(
+        &db,
+        id,
+        &EvidenceQuery {
+            kind: EvidenceKind::CreatorMentions,
+            cursor: None,
+            limit: Some(1),
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(author_page["items"][0], authors[0]);
+    let voices = read_evidence(
+        &db,
+        id,
+        &EvidenceQuery {
+            kind: EvidenceKind::Comments,
+            cursor: None,
+            limit: None,
+        },
+    )
+    .await
+    .unwrap();
+    let voices = voices["items"].as_array().unwrap();
+    assert!(
+        voices
+            .iter()
+            .all(|voice| voice.get("collectionProtocol").is_some())
+    );
+    assert_eq!(
+        voices
+            .iter()
+            .map(|voice| voice["commentRef"].to_string())
+            .collect::<std::collections::BTreeSet<_>>()
+            .len(),
+        voices.len()
+    );
+    assert!(summary.get("sourceRefs").is_none());
+    assert_summary_withdrawn_with_off_preview_source(&db, id, &card, voices).await;
+}
+
+async fn assert_summary_withdrawn_with_off_preview_source(
+    db: &linggan_storage_postgres::Database,
+    id: Uuid,
+    card: &Value,
+    voices: &[Value],
+) {
+    use linggan_intelligence::opportunity::read_card;
+    let displayed = card["demand"]["sampleVoices"].as_array().unwrap();
+    let hidden = voices
+        .iter()
+        .find(|source| {
+            !displayed
+                .iter()
+                .any(|sample| sample["commentRef"] == source["commentRef"])
+        })
+        .expect("the fixture must supply one source outside the preview");
+    sqlx::query("INSERT INTO linggan_material_comment_restriction(content_public_ref,comment_external_id,reason,restricted_at) VALUES($1,$2,'withdrawn source from outside preview','2026-11-09T00:00:00Z')")
+        .bind(Uuid::parse_str(hidden["commentRef"]["contentRef"].as_str().unwrap()).unwrap())
+        .bind(hidden["commentRef"]["commentExternalId"].as_str().unwrap())
+        .execute(db.pool()).await.unwrap();
+    let hidden_card = read_card(db, id).await.unwrap();
+    assert!(hidden_card.get("evidenceSummary").is_none());
+    assert!(hidden_card["demand"].get("mentionersTotal").is_none());
+    assert!(
+        hidden_card["flags"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|flag| flag == "stale_read_model")
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires the disposable opportunity PostgreSQL proof"]
 async fn list_cursor_restarts_when_pending_card_state_changes() {
     use linggan_intelligence::opportunity::{
         OpportunityListQuery, OpportunityReadError, read_opportunities,
@@ -985,7 +1102,12 @@ async fn read_endpoints_share_card_sources_and_fail_closed_after_change() {
         .await
         .unwrap();
     let card = read_card(&db, problem).await.unwrap();
-    assert_eq!(card, p1(&db).await);
+    let mut persisted = p1(&db).await;
+    persisted["evidenceSummary"]
+        .as_object_mut()
+        .unwrap()
+        .remove("sourceRefs");
+    assert_eq!(card, persisted);
 
     let mut query = EvidenceQuery {
         kind: EvidenceKind::Comments,
@@ -1033,8 +1155,14 @@ async fn read_endpoints_share_card_sources_and_fail_closed_after_change() {
         Err(OpportunityReadError::PageChanged)
     ));
 
+    assert_legacy_linked_evidence(&db, problem).await;
+    assert_list_lineage_and_withdrawal(&db, domain, problem, &card).await;
+}
+
+async fn assert_legacy_linked_evidence(db: &linggan_storage_postgres::Database, problem: Uuid) {
+    use linggan_intelligence::opportunity::{EvidenceKind, EvidenceQuery, read_evidence};
     let works = read_evidence(
-        &db,
+        db,
         problem,
         &EvidenceQuery {
             kind: EvidenceKind::Works,
@@ -1053,7 +1181,7 @@ async fn read_endpoints_share_card_sources_and_fail_closed_after_change() {
             .all(|work| work["basis"] == "comment_mention")
     );
     let creators = read_evidence(
-        &db,
+        db,
         problem,
         &EvidenceQuery {
             kind: EvidenceKind::Creators,
@@ -1071,8 +1199,6 @@ async fn read_endpoints_share_card_sources_and_fail_closed_after_change() {
             .iter()
             .all(|creator| creator.get("protocolVersion").is_some())
     );
-
-    assert_list_lineage_and_withdrawal(&db, domain, problem, &card).await;
 }
 
 async fn assert_list_lineage_and_withdrawal(

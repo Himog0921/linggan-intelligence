@@ -5,6 +5,7 @@ mod detect;
 mod inputs;
 mod store;
 pub use calculate::MetricPeriod;
+pub(super) use calculate::ProblemEvidence;
 pub use creator_density::{
     CreatorDensity, CreatorDensityGroup, CreatorWindowExclusions, sort_creator_density_group,
 };
@@ -445,12 +446,12 @@ pub(super) async fn prepare_problem_metrics(
 }
 
 impl MetricPlan {
-    /// Cross-protocol distinct mentioners of the given Problems under one definition (D-068).
-    pub(super) fn problem_mentioners(
+    /// Accumulated evidence under the same definition used to build the cards.
+    pub(super) fn problem_evidence(
         &self,
         version: i32,
         problems: &[Uuid],
-    ) -> Option<std::collections::BTreeMap<Uuid, u64>> {
+    ) -> Option<std::collections::BTreeMap<Uuid, ProblemEvidence>> {
         let plan = self
             .definitions
             .iter()
@@ -458,12 +459,7 @@ impl MetricPlan {
         Some(
             problems
                 .iter()
-                .map(|&problem| {
-                    (
-                        problem,
-                        calculate::problem_mentioners(problem, &plan.inputs),
-                    )
-                })
+                .map(|&problem| (problem, calculate::problem_evidence(problem, &plan.inputs)))
                 .collect(),
         )
     }
