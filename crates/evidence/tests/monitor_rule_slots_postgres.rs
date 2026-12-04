@@ -320,15 +320,19 @@ async fn a_due_rule_freezes_its_own_sampling_into_the_work_order() {
         tick.skipped
     );
 
-    let frozen: Option<Uuid> = sqlx::query_scalar(
-        "SELECT monitor_rule_revision_ref FROM collection_work_order \
-         WHERE target_ref=$1 AND lane='patrol' ORDER BY created_at DESC LIMIT 1",
+    let (frozen, dispatch_lane, retained_interval): (Option<Uuid>, String, bool) = sqlx::query_as(
+        "SELECT work.monitor_rule_revision_ref, work.dispatch_lane, \
+                rule.monitor_next_run_at=work.scheduled_for+interval '6 hours' \
+         FROM collection_work_order work JOIN collection_monitor_rule rule ON rule.rule_ref=$2 \
+         WHERE work.target_ref=$1 AND work.lane='patrol'",
     )
     .bind(target_ref)
-    .fetch_optional(database.pool())
+    .bind(secondary_rule_ref)
+    .fetch_one(database.pool())
     .await
-    .expect("the queued work order is readable")
-    .flatten();
+    .expect("the queued work order is readable");
+    assert_eq!(dispatch_lane, "scheduled");
+    assert!(retained_interval, "the first run keeps the full interval for the next one");
     assert_eq!(
         frozen, secondary.applied_rule_revision_ref,
         "到期的是点赞榜那条，冻进工单的就必须是它的版本——冻成另一条，插件会按综合排序去采"
@@ -337,14 +341,6 @@ async fn a_due_rule_freezes_its_own_sampling_into_the_work_order() {
         frozen, primary.applied_rule_revision_ref,
         "不得回落到另一条口径"
     );
-    let next_run_is_future: bool = sqlx::query_scalar(
-        "SELECT monitor_next_run_at > scope_001_now() FROM collection_monitor_rule WHERE rule_ref=$1",
-    )
-    .bind(secondary_rule_ref)
-    .fetch_one(database.pool())
-    .await
-    .expect("the first scheduled run advances the rule");
-    assert!(next_run_is_future);
 }
 
 /// **一个关键词配三条规则，再各改一次周期。**
