@@ -219,7 +219,7 @@ export function Chart({
       <div className="life-trend-legend" aria-label="趋势图图例">
         <span>
           <i className="life-legend-bar" />
-          发布作品数
+          计入图表的作品数
         </span>
         <span>
           <i className="life-legend-line" />
@@ -227,7 +227,7 @@ export function Chart({
         </span>
         <span>
           <i className="life-legend-dash" />
-          整体中位数
+          图中作品中位数
         </span>
         <span>
           <i className="life-legend-ring" />
@@ -243,7 +243,7 @@ export function Chart({
         >
           <title id="life-trend-chart-title">创作者作品表现趋势</title>
           <desc id="life-trend-chart-desc">
-            横轴{week ? '按周' : '按月'}，柱形表示发布作品数，墨线表示该时段{metric}中位数，虚线表示全部作品的{metric}中位数。橙红圆环表示该时段有巡查新发现的作品。
+            横轴{week ? '按周' : '按月'}，柱形表示计入图表的作品数，墨线表示该时段{metric}中位数，虚线表示当前时间范围内计入图表的作品的{metric}中位数。橙红圆环表示该时段有巡查新发现的作品。
           </desc>
           <defs>
             <linearGradient id="life-trend-area-gradient" x1="0" y1="0" x2="0" y2="1">
@@ -274,14 +274,14 @@ export function Chart({
             x={952}
             y={coordinate(y(median) - 7)}
             textAnchor="end"
-            aria-label={`整体中位数 ${median}`}
+            aria-label={`图中作品中位数 ${median}`}
           >
-            <title>整体中位数 {median}</title>整体中位 {compact(median)}
+            <title>图中作品中位数 {median}</title>图中中位 {compact(median)}
           </text>
           <path className="life-trend-line" d={line} />
           {buckets.map((b, i) => (
             <a key={b.label} href={listHref(params,{life_bucket:b.label,life_work:null},'creator-lifecycle')}
-              aria-label={`${b.label}，${b.points.length} 篇作品，${metric}中位数 ${medians[i] ?? 0}。选择后查看这段时间的作品。`}
+              aria-label={`${b.label}，${b.points.length} 篇计入图表的作品，${metric}中位数 ${medians[i] ?? 0}。选择后查看这段时间计入图表的作品。`}
               aria-current={params.get('life_bucket')===b.label?'true':undefined}
               className={params.get('life_bucket')===b.label?'life-trend-bucket-selected':undefined}>
               {b.points.some((v) => v.new) && (

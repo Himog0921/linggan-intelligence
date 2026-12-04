@@ -25,7 +25,7 @@ export function RelatedWorksPanel({work}:{work:string}){
       {read.data.truncated&&<InlineNotice tone="warning">作品较多，只查找了其中一部分。</InlineNotice>}
       {read.data.candidates.length>0&&<div className={styles.tableScroll} tabIndex={0} aria-label="相近旧作"><table className={styles.table}>
         <colgroup><col className={styles.colPick}/><col/><col className={styles.colTime}/><col className={styles.colTag}/></colgroup>
-        <thead><tr><th aria-label="选择"/><th>作品</th><th>发布时间</th><th>正文</th></tr></thead><tbody>
+        <thead><tr><th aria-label="选择"/><th>作品</th><th>发布时间</th><th>可读材料</th></tr></thead><tbody>
         {read.data.candidates.map(item=><tr key={item.workRef} data-selected={refs.includes(item.workRef)}>
           <td className={styles.pickCell}><input className={styles.check} type="checkbox" checked={refs.includes(item.workRef)} onChange={()=>select(item.workRef)} aria-label={`选择「${item.title??'无标题'}」`}/></td>
           <td><span className={styles.title}>{item.title??'无标题'}</span><div className={styles.subline}>{item.temporalRelation==='older'?'比当前作品早发布':'发布时间不确定'}<EvidenceLink work={item.workRef}/></div></td>

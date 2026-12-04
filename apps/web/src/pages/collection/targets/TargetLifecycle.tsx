@@ -76,9 +76,9 @@ export function LifecyclePanel({
           </aside>
         ) : <Review p={p} week={week} distribution={distribution} buckets={buckets} />)}
       </article>
-      {selectedBucket ? <section className={styles.lifeTable} aria-label={`${selectedBucket.label} 发布的作品`}>
-        <div className={styles.sectionHead}><h3>{selectedBucket.label} 发布的作品</h3>
-          <Link className={styles.link} to={listHref(viewParams,{life_bucket:null},'creator-lifecycle')}>返回最近发布</Link></div>
+      {selectedBucket ? <section className={styles.lifeTable} aria-label={`${selectedBucket.label} 计入图表的作品`}>
+        <div className={styles.sectionHead}><h3>{selectedBucket.label} 计入图表的作品</h3>
+          <Link className={styles.link} to={listHref(viewParams,{life_bucket:null},'creator-lifecycle')}>返回近期图中作品</Link></div>
         <table className={styles.table}>
           <thead><tr><th>作品</th><th className={styles.colTime}>发布时间</th><th className={`${styles.colNumber} ${styles.alignEnd}`}>{metric}</th><th className={`${styles.colActions} ${styles.alignEnd}`}>操作</th></tr></thead>
           <tbody>{selectedBucket.points.map(work=><tr key={work.publicRef}>
@@ -86,8 +86,8 @@ export function LifecyclePanel({
             <td className={styles.moment}>{work.date}</td><td className={`${styles.value} ${styles.alignEnd}`}>{exact(work.value)}</td><td className={styles.alignEnd}><WorkResearchActions work={work.publicRef} similar={false}/></td>
           </tr>)}</tbody>
         </table>
-      </section> : p.points.length > 0 && <section className={styles.lifeTable} aria-label="最近发布">
-        <div className={styles.sectionHead}><h3>最近发布</h3></div>
+      </section> : p.points.length > 0 && <section className={styles.lifeTable} aria-label="近期图中作品">
+        <div className={styles.sectionHead}><h3>近期图中作品</h3></div>
         <table className={styles.table}>
           <thead><tr><th>作品</th><th className={styles.colTime}>发布时间</th><th className={`${styles.colNumber} ${styles.alignEnd}`}>{metric}</th></tr></thead>
           <tbody>{recent.map((v) => <tr key={v.publicRef}>

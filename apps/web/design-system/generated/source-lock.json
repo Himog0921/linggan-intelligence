@@ -1,5 +1,5 @@
 {
-  "fingerprint": "3ab68f51f463f292b33308512b5491cc8b6058918ae51ca4720755a7882cfcbf",
+  "fingerprint": "517494c4ea9ff460e15efe5bb10923db7340685e89bb37df6671bf4b14dbfa85",
   "inputs": [
     {
       "path": "AGENTS.md",
@@ -279,7 +279,7 @@
     },
     {
       "path": "apps/web/src/pages/collection/targets/inspection/ContentComparisonPanel.tsx",
-      "sha256": "97706578218a4b50aec3c77d140fc5485b244f98be7d219f1afbb9cd53ae7bb5"
+      "sha256": "3dcb7b4885682a94aa418511c6ff559684538dabac519c6af26c028824d152aa"
     },
     {
       "path": "apps/web/src/pages/collection/targets/inspection/ExactDetailGaps.tsx",
@@ -291,7 +291,7 @@
     },
     {
       "path": "apps/web/src/pages/collection/targets/inspection/KeywordRounds.tsx",
-      "sha256": "e20d63b0b64d8e503d9f89f8ea32d48e0c8e2816e716753c8a2cc5b5b8d70018"
+      "sha256": "fa5665518c2c456e4eb88faf8f64c767981806c7a6d7ecc442b1b43d4d1cf388"
     },
     {
       "path": "apps/web/src/pages/collection/targets/inspection/ObservationTracePanel.tsx",
@@ -299,7 +299,7 @@
     },
     {
       "path": "apps/web/src/pages/collection/targets/inspection/RelatedWorksPanel.tsx",
-      "sha256": "21da6bdfe78838b96bd3193a7274a42748d486b4dee458227ab3224922f6cffb"
+      "sha256": "56fd2bc1a716c4a586be795e2097f75fa830f97bf45b0defc8ce6c7dfbbec4c9"
     },
     {
       "path": "apps/web/src/pages/collection/targets/inspection/ResearchParts.tsx",

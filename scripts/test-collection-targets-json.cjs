@@ -12,7 +12,7 @@ const { chromium } = createRequire(path.resolve('apps/web/package.json'))('playw
   const fixture = JSON.parse(await fs.readFile(path.join(directory, 'fixture.json'), 'utf8'));
   const origin = new URL(fixture.origin);
   assert(['127.0.0.1', 'localhost'].includes(origin.hostname));
-  assert(!['3000', '3107'].includes(origin.port), 'this proof must never write to normal runtime/preview');
+  assert(!['3000', '3001', '3107'].includes(origin.port), 'this proof must never write to normal runtime/preview');
   assert(fixture.domainRef && fixture.otherDomainRef, 'two isolated synthetic domains required');
   const browser = await chromium.launch({ headless: true });
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
@@ -83,33 +83,39 @@ const { chromium } = createRequire(path.resolve('apps/web/package.json'))('playw
     const populated={target:inspectionTarget,base,round,works:result.body.works};
     assert(populated, 'V4 browser proof requires a real accepted round with at least two works');
     await goto({ domain: inspectionDomain, drawer: populated.target.targetRef });
-    await page.getByRole('heading',{name:'观察结果',exact:true}).waitFor();
-    await page.getByRole('combobox',{name:'选择观察轮次',exact:true}).waitFor();
+    await page.getByRole('region',{name:'最近观察',exact:true}).waitFor();
+    await page.getByRole('combobox',{name:'巡查时间',exact:true}).waitFor();
     assert.equal(await page.getByRole('link',{name:'最近观察',exact:true}).getAttribute('aria-current'),'page');
-    await page.getByRole('combobox',{name:'选择观察轮次',exact:true}).click();
-    await page.getByRole('listbox',{name:'选择观察轮次',exact:true}).waitFor();
-    await page.getByRole('combobox',{name:'选择观察轮次',exact:true}).press('Escape');
-    assert.equal(await page.getByRole('listbox',{name:'选择观察轮次',exact:true}).count(),0);
+    await page.getByRole('combobox',{name:'巡查时间',exact:true}).click();
+    await page.getByRole('listbox',{name:'巡查时间',exact:true}).waitFor();
+    await page.getByRole('combobox',{name:'巡查时间',exact:true}).press('Escape');
+    assert.equal(await page.getByRole('listbox',{name:'巡查时间',exact:true}).count(),0);
     assert(await page.locator('#c-drawer').isVisible(),'Esc closes the selector before the inspector');
     assert.equal(writes.length,0,'default recent observations and shared dropdown never mutate');
     reports.push('default recent observations and shared historical selector stay read-only; Esc keeps inspector');
-    await goto({ domain: inspectionDomain, drawer: populated.target.targetRef, dtab: 'works', inspect_keyword_view:'rounds', inspect_right_round: populated.round.roundRef });
-    for(const work of populated.works.slice(0,2)){
-      const row=page.getByRole('row').filter({has:page.getByRole('button',{name:work.title,exact:true})});
-      await row.getByRole('button',{name:'加入对照',exact:true}).click();
-      await row.getByRole('button',{name:'移出对照',exact:true}).waitFor();
+    const allWorks = page.getByRole('button', { name: '本次全部作品', exact: true });
+    await allWorks.focus();
+    await allWorks.press('Enter');
+    await page.getByRole('heading', { name: '历次巡查', exact: true }).waitFor();
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => document.activeElement?.id === 'recent-rounds-latest');
+    await allWorks.press('Enter');
+    const roundTable = page.getByRole('table').filter({ has: page.getByRole('columnheader', { name: '情况', exact: true }) });
+    for (const work of populated.works.slice(0, 2)) {
+      const checkbox = roundTable.getByRole('checkbox', { name: '将「' + work.title + '」加入对比', exact: true });
+      await checkbox.check();
     }
-    assert.equal(await page.getByRole('button',{name:'移出对照',exact:true}).count(),2,'two distinct persisted works must be selected');
-    await page.getByRole('button', { name: '并排对照', exact: true }).click();
-    await page.getByRole('heading', { name: '作品并排对照', exact: true }).waitFor();
-    await page.getByRole('button', { name: '当前累计', exact: true }).waitFor();
+    assert.equal(await roundTable.locator('input:checked').count(), 2, 'two distinct persisted works must be selected');
+    await page.getByRole('button', { name: '并排对比', exact: true }).click();
+    await page.getByRole('heading', { name: '并排对比', exact: true }).waitFor();
+    await page.getByRole('button', { name: '最新数据', exact: true }).waitFor();
     // Exercise this toolbar before opening the long dossier below it. Scrolling an
     // ancestor dismisses an open shared selector, so automatic scrolling is not part of this choice.
     const [switched]=await Promise.all([
       page.waitForResponse(response=>response.url().includes('/inspection/work-comparison?')&&new URL(response.url()).searchParams.get('works')?.split(',')[0]===populated.works[1].workRef),
       (async()=>{
         await page.getByRole('combobox',{name:'主作品',exact:true}).click();
-        await page.getByRole('listbox',{name:'主作品',exact:true}).getByRole('option',{name:populated.works[1].title,exact:true}).click();
+        await page.getByRole('listbox',{name:'主作品',exact:true}).getByRole('option').nth(1).click();
       })(),
     ]);
     assert.equal(switched.status(),200);
@@ -117,11 +123,11 @@ const { chromium } = createRequire(path.resolve('apps/web/package.json'))('playw
     assert.equal(new URL(page.url()).searchParams.get('inspect_works').split(',')[0],populated.works[1].workRef);
     reports.push('shared primary-work selector reorders the actual persisted comparison request');
     const canonicalResponse = page.waitForResponse(response => response.url().includes('/api/local/work-resources/') && response.url().includes('/research-dossier?'));
-    await page.getByRole('button', { name: '展开已取得的底稿', exact: true }).first().click();
+    await page.getByRole('button', { name: '展开正文', exact: true }).first().click();
     const canonical = await canonicalResponse; assert.equal(canonical.status(), 200);
     const canonicalPayload = await canonical.json(); assert.equal(canonicalPayload.dossier.contract, 'research-dossier.v2');
     const canonicalUrl = new URL(canonical.url()); assert.equal(canonicalUrl.searchParams.get('asOf'), new URL(page.url()).searchParams.get('inspect_as_of'));
-    await page.getByText('以下按当前研究截点读取正式底稿。', { exact: true }).waitFor();
+    await page.getByRole('heading', { level: 4, name: canonicalPayload.dossier.note.displayTitle ?? '无标题' }).first().waitFor();
     await page.screenshot({ path: path.join(directory, 'targets-v4-canonical-dossier.png') });
     for(const width of [1440,1024,390]){
       await page.setViewportSize({width,height:900});
@@ -138,9 +144,9 @@ const { chromium } = createRequire(path.resolve('apps/web/package.json'))('playw
     const age = await get(`${populated.base}/work-comparison?domain=${inspectionDomain}&works=${v4Selected}&mode=age_24h`);
     assert.equal(age.status, 200); assert.equal(age.body.mode, 'age_24h'); assert.equal(age.body.items.length, 2);
     assert(age.body.items.every(item => item.metrics.likes.value === null), 'fixture has no qualified 24-hour observation; latest values must not fill history');
-    await page.getByRole('button', { name: '返回原列表或图表', exact: true }).click();
+    await page.getByRole('button', { name: '返回', exact: true }).click();
     await page.getByRole('button', { name: populated.works[0].title, exact: true }).click();
-    await page.getByRole('heading', { name: '观察轨迹', exact: true }).waitFor();
+    await page.getByRole('heading', { name: '数据变化', exact: true }).waitFor();
     const trace = await get(`${populated.base}/works/${populated.works[0].workRef}/observations?domain=${inspectionDomain}`);
     assert.equal(trace.status, 200); assert(trace.body.observations.length > 0);
     assert.equal(writes.length, 0, 'rounds, comparison and trace do not collect or invoke');
@@ -166,11 +172,11 @@ const { chromium } = createRequire(path.resolve('apps/web/package.json'))('playw
     reports.push('UI batch edit obtains server receipt and changes only selected target group');
 
     await goto({ domain: fixture.domainRef, drawer: creator.targetRef, dtab: 'works', wview: 'performance', life_window: 'invalid-window' });
-    await page.getByText('作品分布的查询条件无效', { exact: true }).waitFor();
+    await page.getByText('筛选条件无效', { exact: true }).waitFor();
     await page.screenshot({ path: path.join(directory, 'targets-invalid-lifecycle.png') });
     await goto({ domain: fixture.domainRef, drawer: creator.targetRef, dtab: 'works', wview: 'list' });
-    await page.getByRole('searchbox',{name:'搜索作品标题或作品 ID',exact:true}).waitFor();
-    assert((await page.locator('.c-dw-body').innerText()).includes('当前筛选没有匹配的作品'));
+    await page.getByRole('searchbox',{name:'搜索标题或作品 ID',exact:true}).waitFor();
+    assert((await page.locator('.c-dw-body').innerText()).includes('还没有作品。'));
     reports.push('URL refresh preserves creator works subview; invalid lifecycle query remains invalid');
 
     // A newly stored keyword is not qualified for patrol, even when saving disabled rules.
@@ -211,18 +217,23 @@ const { chromium } = createRequire(path.resolve('apps/web/package.json'))('playw
     assert.equal(panel.body.form.fixed_interval_seconds, '21600');
     reports.push('qualified keyword rule save preserves its ranking and fixed cadence');
 
-    // Add a second independent ranking, then retire it from the real per-rule table.
-    await openRule(qualifiedRef, 'new', qualifiedDomain);
+    // Add a second independent ranking from the existing rule table.
+    await goto({ domain: qualifiedDomain, drawer: qualifiedRef, dtab: 'patrol' });
+    await page.getByRole('button', { name: '添加规则', exact: true }).click();
+    assert.equal(new URL(page.url()).searchParams.get('rule_slot'), 'new');
+    await page.locator('.c-rule-form').waitFor();
     await page.getByRole('combobox',{name:'排序依据',exact:true}).click();
     await page.getByRole('listbox',{name:'排序依据',exact:true}).getByRole('option',{name:'最新',exact:true}).click();
     await mutate('rules', () => page.getByRole('button', { name: '保存新版本', exact: true }).click());
     let detail = await get(`/api/collection/workspace/target/${qualifiedRef}?domain=${qualifiedDomain}`);
     assert.equal(detail.body.rules.length, 2);
     await goto({ domain: qualifiedDomain, drawer: qualifiedRef, dtab: 'patrol' });
-    const rules = page.locator('.c-dw-rule-table tbody tr'); await rules.nth(1).waitFor();
-    await mutate('monitor-rules-retire', () => rules.nth(1).getByRole('button', { name: '停用', exact: true }).click());
+    const latest = page.getByRole('row').filter({ has: page.getByRole('rowheader', { name: /最新/ }) });
+    await latest.getByRole('button', { name: '移除', exact: true }).click();
+    const confirmation = page.getByRole('group', { name: '确认移除规则', exact: true });
+    await mutate('monitor-rules-retire', () => confirmation.getByRole('button', { name: '确认移除', exact: true }).click());
     detail = await get(`/api/collection/workspace/target/${qualifiedRef}?domain=${qualifiedDomain}`);
-    assert.equal(detail.body.rules.length, 1);
+    assert.deepEqual(detail.body.rules.map(rule => rule.slot), ['most_liked']);
     reports.push('multiple ranking slots stay separate; per-rule retirement preserves remaining rule');
 
     const rejected = await command('rules', { target_ref: qualifiedRef, rule_slot: 'most_liked', expected_revision: 999, idempotency_key: '00000000-0000-4000-8000-999999999991', command_kind: 'pause' });

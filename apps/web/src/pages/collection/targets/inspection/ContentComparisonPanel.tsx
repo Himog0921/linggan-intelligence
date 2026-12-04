@@ -171,5 +171,7 @@ function CitationExcerpt({citation,materials}:{citation:Citation;materials:Dossi
   const source=materials.find(m=>m.workRef===citation.workRef)?.fragments.find(f=>f.citationId===citation.citationId);
   if(!source)return <InlineNotice tone="error">无法定位这段引用。</InlineNotice>;
   const page=source.sourceLocation?.page;
-  return <div className={styles.claimExcerpt}><DossierBlocks blocks={[source.structure]} issues={source.issues}/><p className={styles.meta}>{page!==null&&page!==undefined?`第 ${page} 页 · `:''}<EvidenceLink work={citation.workRef}>查看原文</EvidenceLink></p></div>;
+  return <div className={styles.claimExcerpt}><DossierBlocks blocks={[source.structure]} issues={source.issues}/><p className={styles.meta}>{page!==null&&page!==undefined?`第 ${page} 页 · `:''}<EvidenceLink work={citation.workRef}>查看原文</EvidenceLink></p>
+    <details><summary>来源版本与截点</summary><p className={styles.meta}>{source.sourceRef} · {source.sourceVersion} · {source.unitRef??'原生材料'} · {source.readingRef??'原生版本'} · {source.knowledgeCutoff}</p></details>
+  </div>;
 }

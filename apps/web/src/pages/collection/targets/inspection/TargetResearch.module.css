@@ -45,7 +45,7 @@
 .identifier{flex:none;padding:var(--lgi-space-1) var(--lgi-space-2);background:var(--lgi-ink);color:var(--lgi-on-dark);font:var(--lgi-type-label-weight) var(--lgi-type-aux-size)/1 var(--lgi-font-data);letter-spacing:var(--lgi-ls-data);font-variant-numeric:tabular-nums}
 .identifier[data-tone=plain]{background:var(--lgi-canvas-sunken);color:var(--lgi-ink)}
 .cardList{display:grid;gap:var(--lgi-space-4);margin:0;padding:0;list-style:none}
-.cardFoot{display:inline-flex;align-self:flex-end;align-items:center;gap:var(--lgi-space-2);margin-top:auto;padding:0;border:0;background:none;color:var(--lgi-ink);font:var(--lgi-type-control-weight) var(--lgi-type-label-size)/1 var(--lgi-font-ui);cursor:pointer}
+.cardFoot{display:inline-flex;align-self:flex-end;align-items:center;gap:var(--lgi-space-2);margin-top:auto;min-height:var(--lgi-action-height);padding:0;border:0;background:none;color:var(--lgi-ink);font:var(--lgi-type-control-weight) var(--lgi-type-label-size)/1 var(--lgi-font-ui);cursor:pointer}
 .cardFoot i{color:var(--lgi-signal-ink);font-style:normal;font-size:var(--lgi-type-body-size);transition:transform var(--lgi-duration-state) var(--lgi-ease-ui)}
 .cardFoot:hover{text-decoration:underline;text-decoration-color:var(--lgi-border-strong);text-underline-offset:var(--lgi-space-1)}
 .cardFoot:hover i{transform:translate(var(--lgi-action-rail-width),calc(var(--lgi-action-rail-width) * -1))}

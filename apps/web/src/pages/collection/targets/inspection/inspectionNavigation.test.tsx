@@ -27,11 +27,18 @@ const rounds=observations.map(o=>({roundRef:o.roundRef,packageRef:o.packageRef,r
   observedEpochMs:o.observedEpochMs,acceptedAt:o.acceptedAt,coverage:'complete',hits:1,conditions:{ranking:'latest'}}));
 const requests:URL[]=[];
 function installReads(paged=false,kind='keyword',equalTime=false,recent=false,catalogCount=1,roundVariant='regular'){
-  const availableRounds=roundVariant==='unknown'?rounds.map(round=>({...round,ruleRef:null})):rounds;
+  const empty = roundVariant === 'partial-empty' || roundVariant === 'complete-empty';
+  const availableRounds = rounds.map(round => {
+    if (roundVariant === 'unknown') return { ...round, ruleRef: null };
+    if (empty) return { ...round, coverage: roundVariant === 'partial-empty' ? 'partial' : 'complete', hits: 0 };
+    return round;
+  });
   const observed=equalTime?observations.map(o=>({...o,observedAt:observations[0]!.observedAt,observedEpochMs:observations[0]!.observedEpochMs})):observations;
   vi.spyOn(globalThis,'fetch').mockImplementation(async (path,init)=>{
     expect(init?.method).toBe('GET');const u=new URL(String(path),'http://localhost');requests.push(u);
-    if(!u.pathname.includes('/inspection/'))return answer({...drawer,target:{...drawer.target,kind},catalog:Array.from({length:catalogCount},(_,index)=>({...drawer.catalog[0],publicRef:index===0?work:id(100+index),title:index===0?'合成作品':`目录作品${index+1}`}))});
+    if(!u.pathname.includes('/inspection/'))return answer({...drawer,target:{...drawer.target,kind},rules:roundVariant==='configured-rule'?[
+      {ruleRef:rule,slot:'latest',enabled:true,interval:86400,scroll:2,days:7,top:null,last:null,next:null,revision:1},
+    ]:drawer.rules,catalog:Array.from({length:catalogCount},(_,index)=>({...drawer.catalog[0],publicRef:index===0?work:id(100+index),title:index===0?'合成作品':`目录作品${index+1}`}))});
     if(u.pathname.endsWith('/work-comparison')){
       const values:Record<string,number>={[work]:9,[id(4)]:17,[id(5)]:18};
       const ordered=(u.searchParams.get('works')??'').split(',');
@@ -58,17 +65,17 @@ function installReads(paged=false,kind='keyword',equalTime=false,recent=false,ca
     if(u.pathname.endsWith('/round-comparison')){
       const left=availableRounds.find(o=>o.roundRef===u.searchParams.get('left')),right=availableRounds.find(o=>o.roundRef===u.searchParams.get('right'));
       if(!left||!right||left.observedEpochMs>right.observedEpochMs)return answer({code:'left_round_must_not_be_newer'},400);
-      return answer({targetRef:target,knowledgeCutoff:cutoff,methodVersion:'v1',left,right,comparisonState:recent&&roundVariant!=='mixed'?'limited':'comparable',reasons:recent&&roundVariant!=='mixed'?['right_round_incomplete']:[],rows:recent?(roundVariant==='mixed'?[0,0,null]:[19,0,null]).map((delta,index)=>({workRef:id(50+index),membership:'common',discoveryLabel:'repeat',
+      return answer({targetRef:target,knowledgeCutoff:cutoff,methodVersion:'v1',left,right,comparisonState:recent&&roundVariant!=='mixed'?'limited':'comparable',reasons:recent&&roundVariant!=='mixed'?['right_round_incomplete']:[],rows:recent&&!empty?(roundVariant==='mixed'?[0,0,null]:[19,0,null]).map((delta,index)=>({workRef:id(50+index),membership:'common',discoveryLabel:'repeat',
         left:{workRef:id(50+index),title:`变化作品${index}`,creator:null,position:1,metrics:observations[1]!.metrics,firstSeenInScope:false,libraryPresence:'existing',seenBeforeLeft:true},
         right:{workRef:id(50+index),title:`变化作品${index}`,creator:null,position:1,metrics:observations[0]!.metrics,firstSeenInScope:false,libraryPresence:'existing',seenBeforeLeft:true},
         metrics:Object.fromEntries(['likes','comments','collects','shares'].map(key=>[key,{left:observations[1]!.metrics.likes,right:observations[0]!.metrics.likes,delta,elapsedSeconds:86400,percent:null,comparable:delta!==null,reason:delta===null?'metric_not_observed':null}]))})):[],
-        commonCount:1,enteredCount:0,absentCount:0,truncated:false});
+        commonCount:empty?0:1,enteredCount:0,absentCount:0,truncated:false});
     }
     const current=availableRounds.find(r=>u.pathname.endsWith('/rounds/'+r.roundRef));
     if(current){
       await new Promise(resolve=>setTimeout(resolve,15));
       return answer({targetRef:target,knowledgeCutoff:cutoff,methodVersion:'v1',round:current,
-        works:[{workRef:work,title:'合成作品',creator:null,position:1,metrics:observations[0]!.metrics,firstSeenInScope:recent&&roundVariant!=='mixed',libraryPresence:roundVariant==='unknown'?'unknown':'existing',seenBeforeLeft:true}],truncated:roundVariant==='mixed'});
+        works:empty?[]:[{workRef:work,title:'合成作品',creator:null,position:1,metrics:observations[0]!.metrics,firstSeenInScope:recent&&roundVariant!=='mixed',libraryPresence:roundVariant==='unknown'?'unknown':'existing',seenBeforeLeft:true}],truncated:roundVariant==='mixed'});
     }
     throw new Error('Unexpected read: '+u.pathname);
   });
@@ -179,11 +186,14 @@ it('最近观察进入本轮明细与轨迹后返回原首屏，Esc先关闭共�
   fireEvent.click(screen.getByRole('combobox',{name:'巡查时间'}));
   fireEvent.keyDown(screen.getByRole('combobox',{name:'巡查时间'}),{key:'Escape'});
   expect(screen.queryByRole('listbox')).not.toBeInTheDocument();expect(screen.getByRole('button',{name:'关闭'})).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button',{name:'本次全部作品'}));
+  const allWorks = screen.getByRole('button',{name:'本次全部作品'});
+  allWorks.focus();
+  fireEvent.click(allWorks);
   expect(await screen.findByRole('heading',{name:'历次巡查'})).toBeInTheDocument();
   expect(await screen.findByRole('button',{name:'合成作品'})).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button',{name:'返回'}));
   expect(await screen.findByRole('region',{name:'最近观察'})).toBeInTheDocument();
+  await waitFor(() => expect(screen.getByRole('button',{name:'本次全部作品'})).toHaveFocus());
   expect(requests.filter(u=>!u.pathname.includes('/inspection/'))).toHaveLength(1);
 });
 it('主作品切换重排请求并读取新的参照统计，24小时未知不回退当前值',async()=>{
@@ -214,10 +224,11 @@ it('作品分页与筛选保留跨页选择，不重新读取目标，巡查隐�
   await screen.findByText('巡查规则');expect(screen.queryByLabelText('对比选择')).not.toBeInTheDocument();
 });
 
-it('历史规则与入库先后未知时只说首次发现，不自动比较未知规则',async()=>{
+it('历史规则与入库先后未知时保留待核对提示，不自动比较未知规则',async()=>{
   installReads(false,'creator',false,true,1,'unknown');mount({dtab:'overview'});
   await screen.findByRole('button',{name:'合成作品'});
   expect(screen.getByRole('heading',{name:'首次发现'})).toBeInTheDocument();
+  expect(screen.getByText('入库待核对')).toBeInTheDocument();
   expect(screen.queryByText(/库里已有|新入库/)).not.toBeInTheDocument();
   expect(requests.filter(u=>u.pathname.endsWith('/round-comparison'))).toHaveLength(0);
 });
@@ -243,8 +254,37 @@ it.each(['creator','keyword'])('检查器%s常用操作直接可达，管理巡�
 it('零差值与未知指标并存时限定可比记录，截断名单不概括整轮',async()=>{
   installReads(false,'creator',false,true,1,'mixed');mount({dtab:'overview'});
   expect(await screen.findByText('可对比的作品都没有变化')).toBeInTheDocument();
-  expect(await screen.findByText('已列出的作品中没有首次发现')).toBeInTheDocument();
+  expect(await screen.findByText('已列出的作品中没有确认的首次发现')).toBeInTheDocument();
   expect(screen.getByText(/作品较多，只列出了一部分/)).toBeInTheDocument();
   expect(screen.queryByText('两次之间没有变化')).not.toBeInTheDocument();
   expect(commands.run).not.toHaveBeenCalled();
+});
+
+
+it('已有关键词巡查规则时可进入新增规则表单，导航不提交命令', async () => {
+  installReads(false, 'keyword', false, false, 1, 'configured-rule');
+  mount({ dtab: 'patrol' });
+  expect(await screen.findByRole('button', { name: '编辑' })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '添加规则' }));
+  const state = screen.getByLabelText('导航状态');
+  expect(state).toHaveTextContent('rule=' + target);
+  expect(state).toHaveTextContent('rule_slot=new');
+  expect(commands.run).not.toHaveBeenCalled();
+});
+
+it.each(['partial-empty', 'complete-empty'])('空结果依据巡查覆盖范围表达：%s', async variant => {
+  const complete = variant === 'complete-empty';
+  installReads(false, 'keyword', false, true, 1, variant);
+  mount({ dtab: 'overview' });
+  expect(await screen.findByText(complete
+    ? '这次巡查没有首次发现的作品'
+    : '已列出的作品中没有确认的首次发现')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '本次全部作品' }));
+  expect(await screen.findByText(complete
+    ? '这次巡查没有抓到作品。'
+    : '当前结果没有可展示的作品。')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '与上次对比' }));
+  expect(await screen.findByText(complete
+    ? '两次巡查都没有抓到作品。'
+    : '当前对比没有可展示的作品。')).toBeInTheDocument();
 });

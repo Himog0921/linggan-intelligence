@@ -39,7 +39,7 @@ export function Review({
       ) : (
         <>
           <Figure label={`${metric}中位数`} value={compact(median)} hint={`图中作品${metric}的中位数：${exact(median)}`} />
-          <Figure label="发布频率" value={`${(p.eligible / Math.max(1, buckets.length)).toFixed(1)} 篇 / ${week ? '周' : '月'}`} hint={`只计算有发布的 ${buckets.length} 个${week ? '周' : '月'}`} />
+          <Figure label="图中作品密度" value={`${(p.eligible / Math.max(1, buckets.length)).toFixed(1)} 篇 / 活跃${week ? '周' : '月'}`} hint={`只计算有作品计入图表的 ${buckets.length} 个${week ? '周' : '月'}`} />
           <Figure label="巡查新发现" value={`${newCount} 篇`} hint="最近一次巡查新发现、且已计入图表的作品" />
         </>
       )}

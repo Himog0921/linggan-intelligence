@@ -53,6 +53,9 @@ export function Patrol({ data, params, commands }: { data: Drawer; params: URLSe
             <div className={styles.cardHead}>
               <span className={styles.identifier} aria-hidden="true">{String(rules.length).padStart(2, '0')}</span>
               <h3 id="patrol-rules-title" className={styles.cardTitle}>巡查规则</h3>
+              {t.kind === 'keyword' && (
+                <ActionButton className={styles.cardHeadEnd} onClick={() => navigate(listHref(params, { rule: t.targetRef, rule_slot: 'new' }))}>添加规则</ActionButton>
+              )}
             </div>
             <div className={styles.tableScroll}>
               <table className={`${styles.table} ${styles.ruleTable}`}>
@@ -64,7 +67,7 @@ export function Patrol({ data, params, commands }: { data: Drawer; params: URLSe
                       <tr data-muted={!r.enabled}>
                         <th scope="row">
                           <span className={styles.ruleName}>{ruleTitle(r.slot)}</span>
-                          <span className={styles.ruleState} data-on={r.enabled}>{r.enabled ? '巡查中' : '已暂停'}</span>
+                          <span className={styles.ruleState} data-on={r.enabled}>{r.enabled ? '已启用' : '已暂停'}</span>
                         </th>
                         <td>{frequency(r.interval)}</td>
                         <td className={styles.ruleScope} title={scope(r)}>{scope(r)}</td>

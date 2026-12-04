@@ -73,11 +73,20 @@ export function KeywordRounds(){
           <td className={styles.alignEnd}><Delta value={row.metrics[metric]}/></td>
         </tr>)}</tbody>
       </table></div>
-      {compared.data.rows.length===0&&<p className={styles.empty}>两次巡查都没有抓到作品。</p>}
+      {compared.data.rows.length===0&&<p className={styles.empty}>
+        {compared.data.left.coverage === 'complete' && compared.data.right.coverage === 'complete' && !compared.data.truncated
+          && compared.data.left.hits === 0 && compared.data.right.hits === 0
+          ? '两次巡查都没有抓到作品。'
+          : '当前对比没有可展示的作品。'}
+      </p>}
     </>}</>:<><ReadFeedback read={result}/>{result.data&&<>
       <p className={styles.roundCaption}><span>抓到 <b>{number(result.data.round.hits)}</b> 篇</span>{conditions(result.data.round)&&<span>{conditions(result.data.round)}</span>}{result.data.round.coverage!=='complete'&&<span data-tone="warn">巡查未完成</span>}</p>
       {result.data.truncated&&<InlineNotice tone="warning">作品较多，只列出了一部分。</InlineNotice>}
-      <SingleRound rows={result.data.works} metric={metric}/>
+      {result.data.works.length > 0
+        ? <SingleRound rows={result.data.works} metric={metric}/>
+        : <p className={styles.empty}>{result.data.round.coverage === 'complete' && result.data.round.hits === 0 && !result.data.truncated
+          ? '这次巡查没有抓到作品。'
+          : '当前结果没有可展示的作品。'}</p>}
     </>}</>}
     {page.data&&(offset>0||page.data.nextOffset!==null)&&<div className={styles.footer}><span/><div className={styles.rowActions}>
       <ActionButton variant="quiet" disabled={offset===0} onClick={()=>context.patch({inspect_round_offset:String(Math.max(0,offset-50)),inspect_right_round:null,inspect_left_round:null})}>较新的巡查</ActionButton>
@@ -98,9 +107,10 @@ function WorkCell({work,title,creator}:{work:string;title:string|null;creator:st
 }
 function presence(row:RoundWork){
   if(row.libraryPresence==='new')return '新入库';
+  if(row.libraryPresence==='unknown')return '入库待核对';
   if(row.firstSeenInScope===true)return '首次被该规则抓到';
   if(row.firstSeenInScope===false)return '再次出现';
-  return '—';
+  return '首次发现待核对';
 }
 function SingleRound({rows,metric}:{rows:RoundWork[];metric:MetricKey}){
   return <div className={styles.tableScroll} tabIndex={0} aria-label="本次巡查抓到的作品"><table className={styles.table}>
@@ -112,7 +122,7 @@ function SingleRound({rows,metric}:{rows:RoundWork[];metric:MetricKey}){
       <td className={`${styles.value} ${styles.alignEnd}`}>{metricValue(row.metrics[metric])}</td>
       <td><span className={styles.tag} data-new={row.libraryPresence==='new'}>{presence(row)}</span></td>
     </tr>)}</tbody>
-  </table>{rows.length===0&&<p className={styles.empty}>这次巡查没有抓到作品。</p>}</div>;
+  </table></div>;
 }
 /** The settings a round ran with, as one plain phrase (empty when none were recorded). */
 function conditions(round:Round):string{

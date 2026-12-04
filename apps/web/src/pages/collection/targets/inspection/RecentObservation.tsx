@@ -17,6 +17,8 @@ export function RecentObservation(){
   const metric:MetricKey=METRICS.includes(rawMetric as MetricKey)?rawMetric as MetricKey:'likes';
   const round=result.data?.round;
   const discoveries=result.data?.works.filter(work=>work.firstSeenInScope===true)??[];
+  const discoveryUnknown=result.data?.works.some(work=>work.firstSeenInScope===null)??false;
+  const discoveryLimited=round?.coverage!=='complete'||result.data?.truncated||discoveryUnknown;
   const changes=(compared.data?.rows??[]).filter(row=>row.metrics[metric].comparable&&row.metrics[metric].delta!==null&&row.metrics[metric].delta!==0)
     .sort((a,b)=>Math.abs(b.metrics[metric].delta??0)-Math.abs(a.metrics[metric].delta??0));
   const hasComparable=compared.data?.rows.some(row=>row.metrics[metric].comparable)??false;
@@ -53,13 +55,13 @@ export function RecentObservation(){
         {discoveries.length>0&&<ol className={styles.cardList}>{discoveries.slice(0,LIST_LIMIT).map(work=><li className={styles.recentWork} key={work.workRef}>
           <button id={`recent-${work.workRef}-trace`} type="button" className={styles.recentTitle} onClick={()=>context.open('trace',work.workRef)}>{work.title??'无标题'}</button>
           <div className={styles.recentMeta}>
-            <span>{[work.libraryPresence==='new'?'新入库':work.libraryPresence==='existing'?'库里已有':null,work.creator].filter(Boolean).join(' · ')}</span>
+            <span>{[work.libraryPresence==='new'?'新入库':work.libraryPresence==='existing'?'库里已有':'入库待核对',work.creator].filter(Boolean).join(' · ')}</span>
             <span className={styles.value}>{metricLabels[metric]} {metricValue(work.metrics[metric])}</span>
           </div>
         </li>)}</ol>}
         {discoveries.length>LIST_LIMIT&&<p className={styles.more}>另有 {discoveries.length-LIST_LIMIT} 篇</p>}
-        {!result.pending&&result.data&&discoveries.length===0&&<p className={styles.recentEmpty}>{result.data.truncated?'已列出的作品中没有首次发现':'这次巡查没有首次发现的作品'}</p>}
-        <button type="button" className={styles.cardFoot} onClick={()=>openRounds('latest')}>本次全部作品<i aria-hidden="true">↗</i></button>
+        {!result.pending&&result.data&&discoveries.length===0&&<p className={styles.recentEmpty}>{discoveryLimited?'已列出的作品中没有确认的首次发现':'这次巡查没有首次发现的作品'}</p>}
+        <button id="recent-rounds-latest" type="button" className={styles.cardFoot} onClick={()=>openRounds('latest')}>本次全部作品<i aria-hidden="true">↗</i></button>
       </section>
       <section className={styles.card} aria-labelledby="recent-change-title">
         <div className={styles.cardHead}><span className={styles.identifier} aria-hidden="true">{pad(changes.length)}</span><h3 id="recent-change-title" className={styles.cardTitle}>{metricLabels[metric]}变化最大</h3></div>
@@ -71,8 +73,8 @@ export function RecentObservation(){
           <b className={styles.delta} data-positive={(difference.delta??0)>0} data-negative={(difference.delta??0)<0}>{(difference.delta??0)>0?'+':''}{number(difference.delta)}</b>
         </li>;})}</ol>}
         {changes.length>LIST_LIMIT&&<p className={styles.more}>另有 {changes.length-LIST_LIMIT} 篇有变化</p>}
-        {!compared.pending&&changes.length===0&&<p className={styles.recentEmpty}>{!previous?'还没有可对比的上一次巡查':!compared.data?'—':hasComparable?(allComparable?'两次之间没有变化':'可对比的作品都没有变化'):'两次巡查都没取到这项数据'}</p>}
-        {compared.data&&<button type="button" className={styles.cardFoot} onClick={()=>openRounds('compare')}>逐篇对比<i aria-hidden="true">↗</i></button>}
+        {!compared.pending&&changes.length===0&&<p className={styles.recentEmpty}>{!previous?'还没有可对比的上一次巡查':!compared.data?'—':hasComparable?(allComparable?'两次之间没有变化':'可对比的作品都没有变化'):'这项指标暂无可比数据'}</p>}
+        {compared.data&&<button id="recent-rounds-compare" type="button" className={styles.cardFoot} onClick={()=>openRounds('compare')}>逐篇对比<i aria-hidden="true">↗</i></button>}
       </section>
     </div>}
   </section>;
