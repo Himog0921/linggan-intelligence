@@ -1678,13 +1678,25 @@ pub async fn apply_monitor_rule_command(
     database: &Database,
     command: &MonitorRuleCommand,
 ) -> Result<MonitorRuleCommandReceipt, MonitorRuleCommandError> {
+    apply_monitor_rule_command_with_first_run(database, command, false).await
+}
+
+/// An explicitly requested first run uses the normal scheduled lane and freezes this rule revision.
+pub async fn apply_monitor_rule_command_with_first_run(
+    database: &Database,
+    command: &MonitorRuleCommand,
+    first_run_now: bool,
+) -> Result<MonitorRuleCommandReceipt, MonitorRuleCommandError> {
     if command.kind == MonitorCommandKind::ManualObserve {
+        if first_run_now {
+            return Err(MonitorRuleCommandError::InvalidManualObserveCommand);
+        }
         return apply_manual_observe_command(database, command, 30).await;
     }
     if !collection_control_schema_is_ready(database).await? {
         return Err(MonitorRuleCommandError::SchemaUnavailable);
     }
-    let payload_digest = monitor_command_digest(command);
+    let payload_digest = monitor_command_digest(command, first_run_now);
     let mut transaction = database.pool().begin().await?;
     let target: Option<(String, String)> = sqlx::query_as(
         "SELECT target_kind,lifecycle_state \
@@ -1799,6 +1811,18 @@ pub async fn apply_monitor_rule_command(
     }
 
     let validation = validate_monitor_command(command, active_rule_ref, &lifecycle_state);
+    let validation = validation.and_then(|()| {
+        if first_run_now
+            && (command.kind != MonitorCommandKind::SaveRule
+                || command.actor != MonitorCommandActor::Person
+                || commanded_rule.is_some()
+                || target_kind != "keyword"
+                || !command.draft.as_ref().is_some_and(|draft| draft.automatic_enabled))
+        {
+            return Err("invalid_schedule");
+        }
+        Ok(())
+    });
     if let Err(reason_code) = validation {
         return finish_monitor_command(
             transaction,
@@ -1938,7 +1962,7 @@ pub async fn apply_monitor_rule_command(
             None => commanded_rule,
         };
         if let Some(rule_ref) = commanded_rule_ref {
-            let schedule_slot_seconds = automatic_enabled
+            let schedule_slot_seconds = (automatic_enabled && !first_run_now)
                 .then(|| monitor_schedule_slot_seconds(rule_ref, interval_seconds))
                 .unwrap_or(0);
             sqlx::query(
@@ -2055,7 +2079,7 @@ pub async fn apply_manual_observe_command(
     if !collection_control_schema_is_ready(database).await? {
         return Err(MonitorRuleCommandError::SchemaUnavailable);
     }
-    let payload_digest = monitor_command_digest(command);
+    let payload_digest = monitor_command_digest(command, false);
     let mut transaction = database.pool().begin().await?;
     let lifecycle_state: Option<String> = sqlx::query_scalar(
         "SELECT lifecycle_state FROM collection_observation_target WHERE target_ref=$1 FOR UPDATE",
@@ -2626,8 +2650,8 @@ fn valid_interval(value: i32) -> bool {
     matches!(value, 21_600 | 43_200 | 86_400 | 172_800 | 604_800)
 }
 
-fn monitor_command_digest(command: &MonitorRuleCommand) -> String {
-    let payload = serde_json::json!({
+fn monitor_command_digest(command: &MonitorRuleCommand, first_run_now: bool) -> String {
+    let mut payload = serde_json::json!({
         "targetRef": command.target_ref,
         "expectedRevision": command.expected_revision,
         "commandKind": command.kind.as_str(),
@@ -2635,6 +2659,9 @@ fn monitor_command_digest(command: &MonitorRuleCommand) -> String {
         "source": command.source,
         "draft": command.draft,
     });
+    if first_run_now {
+        payload["firstRunNow"] = serde_json::Value::Bool(true);
+    }
     sha256_hex(
         serde_json::to_vec(&payload)
             .expect("monitor command is serializable")

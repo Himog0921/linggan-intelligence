@@ -141,7 +141,7 @@ use linggan_evidence::{
     MonitorRuleCommandError, MonitorRuleDraft, MonitorRuleMode, ProducerRuntimeError,
     RequestLeaseError, RuntimeAttemptOutcome, RuntimeReadiness, RuntimeSubmissionOutcome,
     RuntimeTaskOutcome, StoreOutcome, TargetDeletionOutcome, WorkResourceReadError,
-    admit_media_blob, apply_monitor_rule_command, assign_target_domain,
+    admit_media_blob, apply_monitor_rule_command_with_first_run, assign_target_domain,
     bind_observation_account, check_in_installation, claim_installation, claim_media_acquisition,
      close_claim_window,  count_targets,
     create_manual_task, create_producer_task, delete_observation_target, dispatch_schema_is_ready,
@@ -2807,6 +2807,7 @@ struct MonitorRuleWire {
     idempotency_key: uuid::Uuid,
     command_kind: String,
     automatic_enabled: Option<String>,
+    first_run_now: Option<String>,
     creator_follow_details: Option<String>,
     fixed_interval_seconds: Option<String>,
     surface_key: Option<String>,
@@ -3107,7 +3108,8 @@ async fn collection_target_rule_command(
             })
             .flatten(),
     };
-    match apply_monitor_rule_command(database, &command).await {
+    let first_run_now = form.first_run_now.as_deref() == Some("on");
+    match apply_monitor_rule_command_with_first_run(database, &command, first_run_now).await {
         // **`Ok` 不等于「命令被接受了」。** 这套命令系统里 Rust 的 `Err` 只留给基础设施故障；
         // 「版本过期」「被拒」「重放」都是耐久事实，走 `Ok(receipt)` 带回执。只看 `Ok`/`Err`
         // 的话，规则台上那个按钮点下去撞了 `stale_revision` 也会跳回去一句不说——页面上这一行

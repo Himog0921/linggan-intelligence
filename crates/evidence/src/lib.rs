@@ -124,6 +124,7 @@ pub use collection_control::{
     MonitorCommandActor, MonitorCommandKind, MonitorCommandOutcomeKind, MonitorRuleCommand,
     MonitorRuleCommandError, MonitorRuleCommandReceipt, MonitorRuleDraft, MonitorRuleMode,
     activate_installation_credential, apply_manual_observe_command, apply_monitor_rule_command,
+    apply_monitor_rule_command_with_first_run,
     bind_observation_account, collection_control_schema_is_ready, dynamic_cadence,
     keyword_baselines_qualified, report_account_eligibility,
     report_claimed_task_account_eligibility, rotate_installation_credential, set_station_accepting,
