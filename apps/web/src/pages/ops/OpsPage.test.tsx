@@ -202,3 +202,16 @@ it('protects unapplied dates and restores the draft after cancelling a close', a
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   expect(screen.getByLabelText('路由位置')).not.toHaveTextContent('from=');
 });
+
+it('sends non-admin members from the admin-only overview to publications instead of a read failure', async () => {
+  sessionRole = 'operator'; show('/ops/overview?domain=d1');
+  await screen.findByRole('button', { name: '查看发布记录：测试发布标题' });
+  expect(screen.getByLabelText('路由位置')).toHaveTextContent('/ops/publications?domain=d1');
+});
+
+it('shows the daily page as cross-business instead of offering a business switch that changes nothing', async () => {
+  show('/ops/daily?domain=d1');
+  const picker = await screen.findByLabelText('切换业务');
+  await waitFor(() => expect(picker).toHaveTextContent('每日数据不分业务'));
+  expect(picker).toHaveTextContent('全部业务');
+});

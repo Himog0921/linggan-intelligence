@@ -69,11 +69,13 @@ function OpsDataPage() {
       ? "数据截至时间未知"
       : "尚未迁入数据";
   if (session.isPending) return <p role="status">正在核对团队身份…</p>;
-  if (current[0] === "content" && session.isSuccess && restricted) return <Navigate replace to="/ops/publications" />;
+  // 概览与内容回溯只对管理员开放（后端同样校验）；其他角色直接进入发布记录，而不是看到读取失败。
+  if ((current[0] === "content" || current[0] === "overview") && session.isSuccess && restricted) return <Navigate replace to={`/ops/publications${location.search}`} />;
   if (session.isError) return <p role="alert">团队身份读取失败，请刷新页面后重试。</p>;
   return (
     <OpsFrame section="data" domain={business} foot={foot} restricted={restricted} manageTeam={role === 'admin'}
       scope={<OpsScopePicker options={options.data ?? []} value={business} loading={options.isPending} failed={options.isError}
+        fixedAll={current[0] === "daily" ? "每日数据不分业务" : undefined}
         onChange={domain => {
           const next = new URLSearchParams({ domain });
           if (current[0] === "accounts") {

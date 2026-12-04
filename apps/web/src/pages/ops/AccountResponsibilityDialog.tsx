@@ -5,6 +5,7 @@ import { ApiError } from "../../shared/api";
 import * as api from "./api";
 import { Dialog } from "./ui";
 import { c } from "./styles";
+import { useOpsLeave } from "./useOpsLeave";
 
 function responsibilityError(code: string | null) {
   switch (code) {
@@ -27,10 +28,9 @@ export function AccountResponsibilityDialog({
   onSaved: (message: string) => void;
 }) {
   const client = useQueryClient();
-  const [recipient, setRecipient] = useState(
-    members.find(member => member.memberRef === suggestedRecipient)?.memberRef
-      ?? account.currentResponsibleMemberRef ?? "",
-  );
+  // 默认不预选当前负责人：选自己等于没变，只会让确认按钮停在不可用。
+  const initialRecipient = members.find(member => member.memberRef === suggestedRecipient && member.memberRef !== account.currentResponsibleMemberRef)?.memberRef ?? "";
+  const [recipient, setRecipient] = useState(initialRecipient);
   const [reason, setReason] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [pending, setPending] = useState<{
@@ -42,6 +42,15 @@ export function AccountResponsibilityDialog({
   const action = account.currentResponsibleMemberRef ? "交接账号" : account.pendingFromMemberRef ? "接管账号" : "分配账号";
   const selectedMember = members.find(member => member.memberRef === recipient);
   const mayUnassign = canUnassign && !!account.currentResponsibleMemberRef && recipient === "unassigned";
+  const [unconfirmed, setUnconfirmed] = useState(false);
+  // 结果未确认时不允许关窗：关掉会丢失同一请求身份，重开后会被版本校验拒绝，误以为没交接成功。
+  function requestClose() {
+    if (submitting) return;
+    if (unconfirmed) { setMessage("这次交接的结果还没确认。请先点「核对并重试」，系统会用同一请求核对结果。"); return; }
+    close();
+  }
+  const guard = useOpsLeave({ dirty: !unconfirmed && (!!reason.trim() || recipient !== initialRecipient), onClose: requestClose });
+  const leave = () => unconfirmed ? requestClose() : guard.requestClose();
   const valid = !!reason.trim() && (mayUnassign || !!selectedMember && recipient !== account.currentResponsibleMemberRef);
 
   async function submit(event: FormEvent) {
@@ -61,8 +70,10 @@ export function AccountResponsibilityDialog({
     setMessage("");
     try {
       const receipt = await api.transferNativeAccountResponsibility(account.ref, request.command);
+      setUnconfirmed(false);
       if (receipt.outcome !== "accepted" && receipt.outcome !== "unchanged") {
         setPending(null);
+        if (receipt.code === "ops_native_responsibility_version_stale") void client.invalidateQueries({ queryKey: ["ops", "accounts"] });
         setMessage(responsibilityError(receipt.code));
         return;
       }
@@ -76,15 +87,18 @@ export function AccountResponsibilityDialog({
     } catch (error) {
       if (error instanceof ApiError && error.failure.kind === "http" && error.failure.status < 500) {
         setPending(null);
+        setUnconfirmed(false);
+        if (error.failure.code === "ops_native_responsibility_version_stale") void client.invalidateQueries({ queryKey: ["ops", "accounts"] });
         setMessage(error.failure.status === 401 ? "登录已失效。请重新登录后核对账号状态。" : responsibilityError(error.failure.code));
       } else {
+        setUnconfirmed(true);
         setMessage("结果暂未确认。再次提交会使用同一请求核对结果。");
       }
     } finally {
       setSubmitting(false);
     }
   }
-  return <Dialog label={action} className="ops-responsibility-dialog" onClose={() => { if (!submitting) close(); }}>
+  return <><Dialog label={action} className="ops-responsibility-dialog" onClose={leave}>
     <header><h2>{action}</h2><p className={c("ops-responsibility-account")}>{account.name}</p></header>
     <form onSubmit={submit}>
       <div className={c("ops-dialog-body", "ops-responsibility-fields")}>
@@ -92,8 +106,8 @@ export function AccountResponsibilityDialog({
         <label>接任成员
           <select value={recipient} required onChange={event => setRecipient(event.target.value)} disabled={!!pending}>
             <option value="" disabled>选择接任成员</option>
-            {members.map(member => <option key={member.memberRef} value={member.memberRef}>
-              {member.displayName}（{member.role === "admin" ? "管理员" : member.role === "lead" ? "组长" : "运营"}）
+            {members.map(member => <option key={member.memberRef} value={member.memberRef} disabled={member.memberRef === account.currentResponsibleMemberRef}>
+              {member.displayName}（{member.role === "admin" ? "管理员" : member.role === "lead" ? "组长" : "运营"}）{member.memberRef === account.currentResponsibleMemberRef ? " · 当前负责人" : ""}
             </option>)}
             {canUnassign && account.currentResponsibleMemberRef ? <option value="unassigned">取消分配</option> : null}
           </select>
@@ -105,9 +119,9 @@ export function AccountResponsibilityDialog({
         {message ? <p className={c("ops-form-error")} role="alert">{message}</p> : null}
       </div>
       <footer>
-        <ActionButton onClick={close} disabled={submitting}>取消</ActionButton>
+        <ActionButton onClick={leave} disabled={submitting}>取消</ActionButton>
         <ActionButton variant="primary" type="submit" busy={submitting} disabled={!pending && !valid}>{pending ? "核对并重试" : `确认${action}`}</ActionButton>
       </footer>
     </form>
-  </Dialog>;
+  </Dialog>{guard.confirmation}</>;
 }

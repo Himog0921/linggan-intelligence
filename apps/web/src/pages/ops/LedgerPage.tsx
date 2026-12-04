@@ -166,10 +166,11 @@ export function LedgerPage({
     enabled: kind === "publications",
   });
   const accounts = useQuery({
-    queryKey: ["ops", "accounts", business, operator, pendingFrom],
+    // 发布记录页的运营人页签筛的是发布人，不能拿去缩小「新增发布」可选的账号。
+    queryKey: ["ops", "accounts", business, kind === "accounts" ? operator : "", pendingFrom],
     queryFn: ({ signal }) =>
       api.get(
-        api.url("accounts", { domain: business, operator, pending_from: pendingFrom }),
+        api.url("accounts", { domain: business, operator: kind === "accounts" ? operator : "", pending_from: pendingFrom }),
         api.accounts,
         signal,
       ),
@@ -237,6 +238,7 @@ export function LedgerPage({
   const accountItems = accounts.data?.items.filter(item =>
     !assignedTo || item.nativeState !== "archived" && (assignmentAll || !item.currentResponsibleMemberRef),
   ) ?? [];
+  const publishable = accounts.data?.items.filter(account => account.nativeState !== "archived") ?? [];
   const followerTop = Math.max(0, ...accountItems.map(item => item.followerCount ?? 0));
   const followerScale = followerTop > 0 ? Math.log10(followerTop + 1) : 0;
   const scopedAccount = accountRef ? accounts.data?.items.find(item => item.ref === accountRef) : null;
@@ -339,7 +341,7 @@ export function LedgerPage({
           {publicationRef ? <ActionButton type="button" onClick={() => update({ publication_ref: "" })}>查看全部发布记录</ActionButton> : null}
           {kind === "publications" ? (
             <>
-              <ActionButton type="button" disabled={!accounts.data?.items.length} title={!accounts.data?.items.length ? "当前业务没有可用账号" : undefined} onClick={() => setNewPublication(true)}>
+              <ActionButton type="button" disabled={!publishable.length} title={!publishable.length ? accounts.data?.items.length ? "当前业务的账号都已归档" : "当前业务没有可用账号" : undefined} onClick={() => setNewPublication(true)}>
                 <IntelligenceIcon name="add" size={16}/>新增发布
               </ActionButton>
               {!restricted ? <ActionButton type="button" disabled={!pubs.data?.items.length} title={!pubs.data?.items.length ? "当前筛选下没有可选择的发布记录" : undefined} onClick={() => setSyncPublications(true)}>
@@ -367,15 +369,6 @@ export function LedgerPage({
           onSelect={(name) => update({ operator: name })}
         /> : null}
       </div>
-      {kind === "daily" ? (
-        <p
-          id="ops-scope-note"
-          className={c("ops-scope-note")}
-          hidden={business === "all"}
-        >
-          每日数据不分业务，下面是全部业务的数据。
-        </p>
-      ) : null}
       <Status
         error={failures.length > 0}
         retry={
@@ -551,7 +544,7 @@ export function LedgerPage({
       ) : null}
       {detail ? <PublicationDetail detail={detail} isAdmin={role === "admin"} close={() => setDetail(null)} /> : null}
       {newAccount ? <NativeAccountDialog domainRef={business} close={() => setNewAccount(false)} /> : null}
-      {newPublication && accounts.data ? <NativePublicationDialog accounts={accounts.data.items.filter(account => account.nativeState !== "archived")} close={() => setNewPublication(false)} /> : null}
+      {newPublication && publishable.length ? <NativePublicationDialog accounts={publishable} close={() => setNewPublication(false)} /> : null}
       {syncPublications && pubs.data ? <PublicationSyncDialog publications={pubs.data.items} requestRef={syncRequestRef || undefined} close={() => { setSyncPublications(false); setSyncRequestRef(null); }} /> : null}
       {newDaily ? <NativeDailyDialog close={() => setNewDaily(false)} /> : null}
       {editDaily ? <NativeDailyDialog item={editDaily} close={() => setEditDaily(null)} /> : null}
@@ -675,13 +668,6 @@ function PublicationRow({
           <MediaTag media={item.media} />
           <FieldAdoptionTag adoption={item.fieldAdoption} />
           {showHistoricalOwner ? <HistoricalOwnerTag publication={item} /> : null}
-          <span className={c("ops-secondary")}>
-            {item.views.state === "value"
-              ? "阅读量已填"
-              : item.views.state === "pending"
-                ? "阅读量待补"
-                : "抖音选填"}
-          </span>
         </div>
       </td>
       <td className={c("ops-group-start")}>
@@ -731,7 +717,8 @@ function PublicationRow({
         <Missing title="选题池上线后指向对应选题" />
       </td>
       <td className={c("ops-pin-right", "ops-pin-publications-15")}>
-        <RowActions reserve={false} label={`发布记录「${item.title || "无标题"}」`} actions={[{ key: "views", label: "补阅读量", icon: "edit", onClick: () => recordView(item) }]} />
+        <RowActions reserve={false} label={`发布记录「${item.title || "无标题"}」`} actions={[{ key: "views", label: item.views.state === "value" ? "更新阅读量" : "补阅读量", icon: "edit", onClick: () => recordView(item),
+          title: item.views.state === "value" ? "追加一条新的手工报告；最新有效报告决定显示值" : undefined }]} />
       </td>
     </tr>
   );

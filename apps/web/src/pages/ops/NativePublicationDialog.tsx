@@ -5,6 +5,7 @@ import { ActionButton } from "../../shared/ActionButton";
 import * as api from "./api";
 import { Dialog } from "./ui";
 import { c } from "./styles";
+import { useOpsLeave } from "./useOpsLeave";
 
 type PublishingAccount = Pick<api.Account, "ref" | "name" | "platform">;
 type DraftRegistration = NonNullable<api.NativePublicationCommand["creation"]> & {
@@ -40,6 +41,9 @@ export function NativePublicationDialog({ accounts, close, draft }: {
   const [batchUrls, setBatchUrls] = useState("");
   const [batchResults, setBatchResults] = useState<{ ordinal: number; status: number; code: string }[]>([]);
   const [submitting, setSubmitting] = useState(false); const [message, setMessage] = useState("");
+  const dirty = !!publicationUrl.trim() || !!publishedOn || title !== (draft?.title ?? "") || !!batchUrls.trim();
+  const guard = useOpsLeave({ dirty: dirty && !retrySameRequest, onClose: requestClose });
+  const leave = () => retrySameRequest ? requestClose() : guard.requestClose();
   async function submit(event: React.FormEvent) {
     event.preventDefault(); if (submitting) return; setSubmitting(true); setMessage("");
     const urls = draft ? [] : batchUrls.split("\n").map(value => value.trim()).filter(Boolean);
@@ -80,7 +84,7 @@ export function NativePublicationDialog({ accounts, close, draft }: {
       }
     } finally { setSubmitting(false); }
   }
-  return <Dialog label="新增原生发布" onClose={requestClose}><form className={c("ops-dialog-body")} onSubmit={submit}>
+  return <><Dialog label="新增原生发布" onClose={leave}><form className={c("ops-dialog-body")} onSubmit={submit}>
     <h2>{draft ? "从稿件登记发布" : "新增发布"}</h2>
     <p className={c("ops-note")}>{draft ? "填写已发布的链接和日期，登记会关联本次保存的稿件版本。" : "只知道发布日期时不填时刻；平台与账号一致性由服务器复核。"}</p>
     <label>账号<select required value={accountRef} onChange={e => setAccountRef(e.target.value)} disabled={submitting || retrySameRequest || !!draft}>{accounts.map(a => <option key={a.ref} value={a.ref}>{a.name} · {a.platform}</option>)}</select></label>
@@ -89,6 +93,6 @@ export function NativePublicationDialog({ accounts, close, draft }: {
     <label>标题（可选）<input maxLength={1000} value={title} onChange={e => setTitle(e.target.value)} disabled={submitting || retrySameRequest || !!batchUrls.trim()} /></label>
     {draft ? null : <label>批量发布链接（可选，每行一条；同账号、同发布日期）<textarea value={batchUrls} onChange={e => { setBatchUrls(e.target.value); setBatchResults([]); }} disabled={submitting || retrySameRequest} rows={5} /></label>}
     {batchResults.length ? <ul aria-label="批量登记结果">{batchResults.map(item => <li key={item.ordinal}>第 {item.ordinal} 行：HTTP {item.status} · {item.code}</li>)}</ul> : null}
-    {message ? <p role="status">{message}</p> : null}<footer><ActionButton type="button" onClick={requestClose} disabled={submitting || retrySameRequest}>取消</ActionButton><ActionButton type="submit" disabled={submitting}>{submitting ? "正在提交…" : retrySameRequest ? "重试同一请求" : "登记发布"}</ActionButton></footer>
-  </form></Dialog>;
+    {message ? <p role="status">{message}</p> : null}<footer><ActionButton type="button" onClick={leave} disabled={submitting || retrySameRequest}>取消</ActionButton><ActionButton type="submit" disabled={submitting}>{submitting ? "正在提交…" : retrySameRequest ? "重试同一请求" : "登记发布"}</ActionButton></footer>
+  </form></Dialog>{guard.confirmation}</>;
 }
