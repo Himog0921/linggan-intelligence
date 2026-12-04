@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 import type { Lifecycle } from './api';
 import { listHref } from './useWorkspace';
@@ -79,12 +80,15 @@ export function Chart({
   distribution,
   week,
   buckets,
+  note,
 }: {
   p: Lifecycle;
   params: URLSearchParams;
   distribution: boolean;
   week: boolean;
   buckets: Bucket[];
+  /** Coverage line shown under the chart title. */
+  note?: ReactNode;
 }) {
   const metric = metricLabel(p.metric),
     selected = params.get('life_work');
@@ -101,6 +105,7 @@ export function Chart({
         <div className="life-trend-head">
           <div>
             <h2>作品表现分布</h2>
+            {note}
           </div>
           <ChartSwitch params={params} distribution week={week} />
         </div>
@@ -170,10 +175,9 @@ export function Chart({
             </text>
             <text
               className="life-axis-copy"
-              x={17}
-              y={222}
-              transform="rotate(-90 17 222)"
-              textAnchor="middle"
+              x={62}
+              y={12}
+              textAnchor="start"
             >
               {metric}
             </text>
@@ -208,6 +212,7 @@ export function Chart({
       <div className="life-trend-head">
         <div>
           <h2>作品表现趋势</h2>
+          {note}
         </div>
         <ChartSwitch params={params} distribution={false} week={week} />
       </div>
@@ -304,7 +309,7 @@ export function Chart({
               </text>
             ) : null,
           )}
-          <text className="life-trend-axis" x={17} y={222} transform="rotate(-90 17 222)" textAnchor="middle">
+          <text className="life-trend-axis" x={62} y={12} textAnchor="start">
             {metric}中位数
           </text>
         </svg>

@@ -42,28 +42,23 @@ export function WorkComparisonPanel(){
     <ReadFeedback read={read}/>
     {context.selected.length<2?<div className={styles.empty}><strong>至少选择两篇作品</strong><p>返回作品列表继续勾选，已选的会保留。</p><ActionButton onClick={context.back}>返回选择</ActionButton></div>:data&&<>
       <div className={styles.compareScroll} tabIndex={0} aria-label="作品并排对比">
-        <div className={styles.compareGrid} style={{'--compare-columns':data.items.length} as CSSProperties}>
-          <div className={styles.compareRow}>{data.items.map((item,index)=><div className={styles.compareCell} key={item.workRef}>
-            <div className={styles.compareCellHead}><span className={styles.tag} data-new={index===0}>{index===0?'主作品':`对比 ${index}`}</span><ActionButton variant="quiet" onClick={()=>context.toggle(item.workRef)}>移出</ActionButton></div>
+        <ol className={styles.compareGrid} style={{'--compare-columns':data.items.length} as CSSProperties}>{data.items.map((item,index)=><li key={item.workRef}>
+          <article className={styles.card} data-primary={index===0} aria-label={index===0?'主作品':`对比 ${index}`}>
+            <div className={styles.cardHead}><span className={styles.identifier} data-tone={index===0?'primary':'plain'}>{index===0?'主作品':`对比 ${index}`}</span><span className={styles.cardHeadEnd}><ActionButton variant="quiet" onClick={()=>context.toggle(item.workRef)}>移出</ActionButton></span></div>
             <WorkIntroduction item={item}/>
+            <dl className={styles.compareReadout}>
+              <div><dt>{metricLabels[metric]}</dt><dd className={styles.metricValue} data-focus={index===0}>{metricValue(item.metrics[metric])}</dd></div>
+            </dl>
+            <p className={styles.meta}><time className={styles.moment}>{moment(item.metrics[metric].observedAt)}</time>{age(item.metrics[metric],item.publishedEpochMs)&&<> · {age(item.metrics[metric],item.publishedEpochMs)}</>}</p>
+            {item.reasons.map(code=><p className={styles.meta} key={code}>{reason(code)}</p>)}
+            <dl className={`${styles.facts} ${styles.factList}`}>{METRICS.filter(key=>key!==metric).map(key=><div key={key}><dt>{metricLabels[key]}</dt><dd className={styles.value} title={moment(item.metrics[key].observedAt)}>{metricValue(item.metrics[key])}</dd></div>)}</dl>
+            <div className={styles.compareText}>{item.resource&&<DossierReadout work={item.workRef} cutoff={data.knowledgeCutoff}/>}<EvidenceLink work={item.workRef}>查看原文</EvidenceLink></div>
             {context.data.catalog&&<TargetSelect name={`replace-${index}`} label="换一篇" value={item.workRef} onChange={value=>replace(index,value)}
               options={context.data.catalog.map(work=>({value:work.publicRef,label:work.title??'无标题'}))}/>}
-          </div>)}</div>
-          <div className={styles.compareLabel}>{metricLabels[metric]}</div>
-          <div className={styles.compareRow}>{data.items.map((item,index)=><div className={styles.compareCell} key={item.workRef}>
-            <div className={styles.metricValue} data-focus={index===0}>{metricValue(item.metrics[metric])}</div>
-            <div className={styles.meta}><time className={styles.moment}>{moment(item.metrics[metric].observedAt)}</time>{age(item.metrics[metric],item.publishedEpochMs)&&<> · {age(item.metrics[metric],item.publishedEpochMs)}</>}</div>
-            {item.reasons.map(code=><p className={styles.meta} key={code}>{reason(code)}</p>)}
-          </div>)}</div>
-          <div className={styles.compareLabel}>其他指标</div>
-          <div className={styles.compareRow}>{data.items.map(item=><div className={styles.compareCell} key={item.workRef}><dl className={styles.metricList}>{METRICS.filter(key=>key!==metric).map(key=><div key={key}><dt>{metricLabels[key]}</dt><dd className={styles.value} title={moment(item.metrics[key].observedAt)}>{metricValue(item.metrics[key])}</dd></div>)}</dl></div>)}</div>
-          <div className={styles.compareLabel}>正文</div>
-          <div className={styles.compareRow}>{data.items.map(item=><div className={styles.compareCell} key={item.workRef}>
-            {item.resource&&<DossierReadout work={item.workRef} cutoff={data.knowledgeCutoff}/>}<p><EvidenceLink work={item.workRef}>查看原文</EvidenceLink></p>
-          </div>)}</div>
-        </div>
+          </article>
+        </li>)}</ol>
       </div>
-      {references&&references.count>0&&<div className={styles.inlineSummary}><span>对比作品{metricLabels[metric]}中位数 <b>{number(references.median)}</b></span><span>共 <b>{references.count}</b> 篇（不含主作品）</span></div>}
+      {references&&references.count>0&&<p className={styles.referenceLine}>对比作品{metricLabels[metric]}中位数 <b>{number(references.median)}</b>，共 {references.count} 篇（不含主作品）</p>}
       {context.data.target.kind==='creator'&&<ContentComparisonPanel/>}
     </>}
   </ResearchPanel>;

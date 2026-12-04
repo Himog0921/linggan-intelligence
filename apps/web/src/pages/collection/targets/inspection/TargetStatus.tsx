@@ -21,7 +21,7 @@ export function TargetStatus({data,params}:{data:Drawer;params:URLSearchParams})
   const execution=executionStates[i.execution];
   const pendingHref=listHref(params,{dtab:'works',wview:'list',catalog_filter:'pending',catalog_query:null,catalog_page:null,inspect_panel:null,inspect_work:null});
   const detailsKnown=i.works!==null&&i.details!==null;
-  return <dl className={styles.status} aria-label="目标状态">
+  return <dl className={`${styles.facts} ${styles.status}`} aria-label="目标状态">
     <div><dt>巡查</dt><dd><span className={styles.statusDot} data-tone={patrolTone}/>{patrol}{execution&&<span className={styles.statusSub} data-tone={execution[1]}>{execution[0]}</span>}</dd></div>
     <div><dt>上次成功</dt><dd className={styles.moment}>{i.last??'暂无'}</dd></div>
     <div><dt>下次巡查</dt><dd className={styles.moment}>{i.next??(i.patrol==='disabled'?'—':'未排定')}</dd></div>

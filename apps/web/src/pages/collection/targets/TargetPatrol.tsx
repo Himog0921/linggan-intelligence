@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { ActionButton } from '../../../shared/ActionButton';
-import { IntelligenceIcon } from '../../../shared/IntelligenceIcon';
 import type { Drawer } from './api';
 import { listHref, returnFields, type Commands } from './useWorkspace';
 import { TargetStatus } from './inspection/TargetStatus';
@@ -46,51 +45,45 @@ export function Patrol({ data, params, commands }: { data: Drawer; params: URLSe
       <section className={`c-dw-section ${styles.patrol}`} aria-labelledby="patrol-rules-title">
         <div className={styles.sectionHead}>
           <h3 id="patrol-rules-title">巡查规则{rules?.length ? <span className={styles.count}>{rules.length}</span> : null}</h3>
-          {t.kind === 'keyword'
-            ? <ActionButton onClick={() => navigate(listHref(params, { rule: t.targetRef, rule_slot: 'new' }))}><IntelligenceIcon name="add" size={16} />添加规则</ActionButton>
-            : <ActionButton onClick={() => navigate(listHref(params, { rule: t.targetRef }))}><IntelligenceIcon name="adjust" size={16} />管理巡查</ActionButton>}
         </div>
         {rules === null ? (
           <p className={styles.empty}>巡查规则暂时读不到，请稍后刷新。</p>
         ) : rules.length === 0 ? (
-          <p className={styles.empty}>还没有巡查规则。</p>
+          <p className={styles.empty}>还没有巡查规则，点右上角「管理巡查」添加。</p>
         ) : (
-          <div className={styles.tableScroll}>
-            <table className={styles.table}>
-              <caption className="v7-sr-only">这个目标的巡查规则</caption>
-              <colgroup><col className={styles.colRule} /><col className={styles.colRuleState} /><col className={styles.colFrequency} /><col /><col className={styles.colTime} /><col className={styles.colTime} /><col className={styles.colRuleActions} /></colgroup>
-              <thead>
-                <tr>{['规则', '状态', '频率', '采集范围', '下次巡查', '上次成功'].map((h) => <th scope="col" key={h}>{h}</th>)}<th scope="col" className={styles.alignEnd}>操作</th></tr>
-              </thead>
-              <tbody>
-                {rules.map((r) => (
-                  <tr key={r.ruleRef}>
-                    <th scope="row">{ruleTitle(r.slot)}</th>
-                    <td><span className={styles.ruleState} data-on={r.enabled}>{r.enabled ? '巡查中' : '已暂停'}</span></td>
-                    <td>{frequency(r.interval)}</td>
-                    <td className={styles.cellWrap}>{scope(r)}</td>
-                    <td className={styles.moment}>{r.enabled ? r.next ?? '未排定' : '—'}</td>
-                    <td className={styles.moment}>{r.last ?? '暂无'}</td>
-                    <td className={styles.alignEnd}>
-                      {retiring === r.ruleRef ? (
-                        <span className={styles.rowActions} role="group" aria-label="确认移除规则">
-                          <span className={styles.meta}>移除后不再巡查</span>
-                          <ActionButton variant="quiet" onClick={() => setRetiring(null)}>取消</ActionButton>
-                          <ActionButton variant="danger" disabled={commands.busy} onClick={() => retire(r)}>确认移除</ActionButton>
-                        </span>
-                      ) : (
-                        <span className={styles.rowActions}>
-                          <ActionButton variant="quiet" onClick={() => navigate(listHref(params, { rule: t.targetRef, rule_slot: r.slot }))}>编辑</ActionButton>
-                          <ActionButton variant="quiet" disabled={commands.busy} onClick={() => send(r, r.enabled ? 'pause' : 'resume')}>{r.enabled ? '暂停' : '启用'}</ActionButton>
-                          {rules.length > 1 && <ActionButton variant="quiet" disabled={commands.busy} onClick={() => setRetiring(r.ruleRef)}>移除</ActionButton>}
-                        </span>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <ul className={styles.ruleGrid}>
+            {rules.map((r) => (
+              <li key={r.ruleRef}>
+                <article className={styles.card} data-muted={!r.enabled} aria-labelledby={`rule-${r.ruleRef}`}>
+                  <div className={styles.cardHead}>
+                    <h4 id={`rule-${r.ruleRef}`} className={styles.cardTitle}>{ruleTitle(r.slot)}</h4>
+                    <span className={styles.ruleState} data-on={r.enabled}>{r.enabled ? '巡查中' : '已暂停'}</span>
+                  </div>
+                  <dl className={styles.ruleReadout}>
+                    <div><dt>频率</dt><dd>{frequency(r.interval)}</dd></div>
+                  </dl>
+                  <dl className={`${styles.facts} ${styles.factList}`}>
+                    <div><dt>采集范围</dt><dd>{scope(r)}</dd></div>
+                    <div><dt>下次巡查</dt><dd className={styles.moment}>{r.enabled ? r.next ?? '未排定' : '—'}</dd></div>
+                    <div><dt>上次成功</dt><dd className={styles.moment}>{r.last ?? '暂无'}</dd></div>
+                  </dl>
+                  {retiring === r.ruleRef ? (
+                    <div className={styles.cardActions} role="group" aria-label="确认移除规则">
+                      <span className={styles.confirmCopy}>移除后不再巡查</span>
+                      <ActionButton variant="quiet" onClick={() => setRetiring(null)}>取消</ActionButton>
+                      <ActionButton variant="danger" disabled={commands.busy} onClick={() => retire(r)}>确认移除</ActionButton>
+                    </div>
+                  ) : (
+                    <div className={styles.cardActions}>
+                      <ActionButton variant="quiet" onClick={() => navigate(listHref(params, { rule: t.targetRef, rule_slot: r.slot }))}>编辑</ActionButton>
+                      <ActionButton variant="quiet" disabled={commands.busy} onClick={() => send(r, r.enabled ? 'pause' : 'resume')}>{r.enabled ? '暂停' : '启用'}</ActionButton>
+                      {rules.length > 1 && <ActionButton variant="quiet" disabled={commands.busy} onClick={() => setRetiring(r.ruleRef)}>移除</ActionButton>}
+                    </div>
+                  )}
+                </article>
+              </li>
+            ))}
+          </ul>
         )}
       </section>
     </>

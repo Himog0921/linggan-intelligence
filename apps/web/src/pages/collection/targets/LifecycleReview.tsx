@@ -29,7 +29,7 @@ export function Review({
     high = percentile(values, 0.75) ?? 0,
     median = percentile(values, 0.5) ?? 0;
   return (
-    <dl className={styles.figures} aria-label="关键数字">
+    <dl className={`${styles.facts} ${styles.figures}`} aria-label="关键数字">
       {distribution ? (
         <>
           <Figure label={`${metric}常见区间`} value={`${compact(low)}–${compact(high)}`} hint={`中间一半作品的${metric}范围（第 25 到 75 百分位）：${exact(low)}–${exact(high)}`} />

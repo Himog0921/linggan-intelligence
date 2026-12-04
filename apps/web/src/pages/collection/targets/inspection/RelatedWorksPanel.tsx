@@ -18,7 +18,7 @@ export function RelatedWorksPanel({work}:{work:string}){
   const select=(id:string)=>{if(refs.includes(id)){setRefs(refs.filter(value=>value!==id));setMessage(null);}else if(refs.length<2){setRefs([...refs,id]);setMessage(null);}else setMessage('最多选两篇，请先取消一篇。');};
   const open=()=>{if(refs.length===0)return;context.patch({inspect_works:[work,...refs].join(','),inspect_panel:'compare',inspect_work:null});};
   return <ResearchPanel title="相近旧作" actions={<EvidenceLink work={work}>查看原文</EvidenceLink>}>
-    <h3 className={styles.panelSubject}>{title}</h3><DossierReadout work={work}/>
+    <div className={`${styles.facts} ${styles.subjectBlock}`}><h3 className={styles.panelSubject}>{title}</h3><DossierReadout work={work}/></div>
     <ReadFeedback read={read}/>{message&&<InlineNotice>{message}</InlineNotice>}
     {read.data&&<>
       <div className={styles.inlineSummary}><span>在该作者 <b>{read.data.scannedCount}</b> 篇作品中找到 <b>{read.data.candidates.length}</b> 篇相近内容</span><Cutoff value={read.data.knowledgeCutoff}/></div>

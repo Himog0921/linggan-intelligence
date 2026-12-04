@@ -45,6 +45,15 @@ export function LifecyclePanel({
   ] as [string, number][]).filter(([, count]) => count > 0);
   const excluded = exclusions.reduce((sum, [, count]) => sum + count, 0);
   const recent = p.points.slice(-4).reverse();
+  const coverage = (
+    <div className={styles.coverage} aria-label="图表覆盖">
+      <span>{p.linked!==null&&p.linked>0&&p.eligible===p.linked?<>全部 <b>{p.eligible}</b> 篇作品都在图中</>:<>图中 <b>{p.eligible}</b> 篇作品 · 作品{p.linked===null?`至少 ${p.lowerBound}`:`共 ${p.linked}`} 篇</>}</span>
+      {(excluded > 0 || p.receipt.truncated) && <details className={styles.inlineDetails}>
+        <summary>{excluded > 0 ? `${excluded} 篇未计入` : '作品未读完'}</summary>
+        <ul>{exclusions.map(([label, count]) => <li key={label}>{label} {count} 篇</li>)}{p.receipt.truncated && <li>还有作品没有读取</li>}</ul>
+      </details>}
+    </div>
+  );
   return (
     <section className={`c-dw-section life-panel ${styles.lifecycle}`} id="creator-lifecycle">
       <div className={styles.observationHead}>
@@ -54,25 +63,19 @@ export function LifecyclePanel({
         </div>
         <span className={styles.cutoff}>数据截至 <time className={styles.moment}>{p.asOf}</time></span>
       </div>
-      <div className={styles.coverage} aria-label="图表覆盖">
-        <span>{p.linked!==null&&p.linked>0&&p.eligible===p.linked?<>全部 <b>{p.eligible}</b> 篇作品都在图中</>:<>图中 <b>{p.eligible}</b> 篇作品 · 作品{p.linked===null?`至少 ${p.lowerBound}`:`共 ${p.linked}`} 篇</>}</span>
-        {(excluded > 0 || p.receipt.truncated) && <details className={styles.inlineDetails}>
-          <summary>{excluded > 0 ? `${excluded} 篇未计入` : '作品未读完'}</summary>
-          <ul>{exclusions.map(([label, count]) => <li key={label}>{label} {count} 篇</li>)}{p.receipt.truncated && <li>还有作品没有读取</li>}</ul>
-        </details>}
-      </div>
-      <div className="life-trend-panel">
+      <article className={`life-trend-panel ${styles.card} ${styles.chartCard}`}>
         {p.points.length ? (
-          <Chart p={p} params={viewParams} distribution={distribution} week={week} buckets={buckets} />
-        ) : <div className="life-state"><b>数据不足，暂时画不出图</b><p>作品需要有发布时间和{metric}数据。</p></div>}
-      </div>
-      {p.points.length > 0 && (distribution && selected ? (
-        <aside className={styles.selectedWork} aria-label="选中作品">
-          <div className={styles.sectionHead}><h3>{selected.title??'无标题'}</h3><Link className={styles.link} to={listHref(viewParams,{life_work:null},'creator-lifecycle')}>取消选择</Link></div>
-          <p className={styles.meta}><time className={styles.moment}>{selected.date}</time> · {metric} <span className={styles.value}>{exact(selected.value)}</span></p>
-          <div className={styles.rowActions}><WorkResearchActions work={selected.publicRef}/><Link className={styles.link} to={`/corpus/evidence?work=${selected.publicRef}`}>在证据库查看</Link></div>
-        </aside>
-      ) : <Review p={p} week={week} distribution={distribution} buckets={buckets} />)}
+          <Chart p={p} params={viewParams} distribution={distribution} week={week} buckets={buckets} note={coverage} />
+        ) : <><div className="life-trend-head"><div><h2>作品表现</h2>{coverage}</div></div>
+          <div className="life-state"><b>数据不足，暂时画不出图</b><p>作品需要有发布时间和{metric}数据。</p></div></>}
+        {p.points.length > 0 && (distribution && selected ? (
+          <aside className={`${styles.facts} ${styles.selectedWork}`} aria-label="选中作品">
+            <div className={styles.sectionHead}><h3>{selected.title??'无标题'}</h3><Link className={styles.link} to={listHref(viewParams,{life_work:null},'creator-lifecycle')}>取消选择</Link></div>
+            <p className={styles.meta}><time className={styles.moment}>{selected.date}</time> · {metric} <span className={styles.value}>{exact(selected.value)}</span></p>
+            <div className={styles.rowActions}><WorkResearchActions work={selected.publicRef}/><Link className={styles.link} to={`/corpus/evidence?work=${selected.publicRef}`}>在证据库查看</Link></div>
+          </aside>
+        ) : <Review p={p} week={week} distribution={distribution} buckets={buckets} />)}
+      </article>
       {selectedBucket ? <section className={styles.lifeTable} aria-label={`${selectedBucket.label} 发布的作品`}>
         <div className={styles.sectionHead}><h3>{selectedBucket.label} 发布的作品</h3>
           <Link className={styles.link} to={listHref(viewParams,{life_bucket:null},'creator-lifecycle')}>返回最近发布</Link></div>
@@ -95,7 +98,7 @@ export function LifecyclePanel({
         </table>
       </section>}
       {selected && !distribution && (
-        <aside className={styles.selectedWork} aria-label="选中作品">
+        <aside className={`${styles.facts} ${styles.selectedWork}`} aria-label="选中作品">
           <div className={styles.sectionHead}><h3>{selected.title ?? '无标题'}</h3><Link className={styles.link} to={listHref(viewParams,{life_work:null},'creator-lifecycle')}>取消选择</Link></div>
           <p className={styles.meta}><time className={styles.moment}>{selected.date}</time> · {metric} <span className={styles.value}>{exact(selected.value)}</span></p>
           <div className={styles.rowActions}><WorkResearchActions work={selected.publicRef}/><Link className={styles.link} to={`/corpus/evidence?work=${selected.publicRef}`}>在证据库查看</Link></div>

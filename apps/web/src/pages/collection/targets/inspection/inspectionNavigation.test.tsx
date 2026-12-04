@@ -228,15 +228,13 @@ it('轮次分页选择新页首轮，不把旧本轮和跨页远轮比较',async
   expect(requests.filter(u=>u.pathname.endsWith('/round-comparison')).some(u=>u.searchParams.get('right')===id(33)&&u.searchParams.get('left')===id(31))).toBe(false);
 });
 
-it.each(['creator','keyword'])('检查器%s常用操作直接可达，规则管理在巡查页且导航不发送命令',async kind=>{
+it.each(['creator','keyword'])('检查器%s常用操作直接可达，管理巡查突出且导航不发送命令',async kind=>{
   installReads(false,kind,false,true);mount({dtab:'overview'});
-  await screen.findByRole('button',{name:'立即采一次'});
-  for(const name of ['立即采一次','关闭'])expect(screen.getByRole('button',{name})).toHaveAttribute('data-lids-component','C09');
+  const manage=await screen.findByRole('button',{name:'管理巡查'});
+  expect(manage).toHaveAttribute('data-variant','primary');
+  for(const name of ['管理巡查','立即采一次','关闭'])expect(screen.getByRole('button',{name})).toHaveAttribute('data-lids-component','C09');
   expect(screen.queryByRole('button',{name:'更多'})).not.toBeInTheDocument();
-  expect(screen.queryByRole('button',{name:'管理巡查'})).not.toBeInTheDocument();
   if(kind==='creator')expect(screen.getByRole('link',{name:'打开小红书'})).toHaveAttribute('rel','noreferrer');
-  fireEvent.click(screen.getByRole('link',{name:'巡查'}));
-  const manage=await screen.findByRole('button',{name:kind==='creator'?'管理巡查':'添加规则'});
   fireEvent.click(manage);
   expect(screen.getByLabelText('导航状态')).toHaveTextContent('rule='+target);
   expect(commands.run).not.toHaveBeenCalled();
