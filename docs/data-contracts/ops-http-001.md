@@ -79,26 +79,26 @@
 | `duplicates` | 被合并进来的重复登记：`[{ "businessDate" }]` |
 | `cover` | `{ "available": true/false }`；为真时可读 `/ops/covers/{ref}` |
 
-### `GET /api/local/ops/accounts?domain=&operator=`
+### `GET /api/local/ops/accounts?domain=&responsible=`
 
-只列在台账的账号，按负责运营、平台、账号名升序。返回 `total`、`active`、`operators`、`items`。
+只列在台账的账号，按当前负责人、平台、账号名升序。`responsible` 为当前在职负责人的成员编号。账号接口对旧 `operator` 参数返回 400 `ops_account_responsible_required`，避免把旧的按人请求当成全部账号。`total` 与 `active` 从实际返回的 `items` 计数。`active` 仅数「运营中」，归档账号的状态为 `archived`。`responsibles` 返回当前业务和权限范围内的候选页签，每项含 `memberRef` 和 `displayName`。所选页签不影响候选集合。
 
 每条 `item`：`ref`、`source`（`imported` / `native`）、`platform`、`name`、`profileUrl`、`deviceCode`、`followerCount`、`ipLocation`、`operator`、`status`、`isRetained`、`notes`，以及固定为 `{ "state": "not_filled" }` 的 `health`。账号健康改为运营手动填写，D4b 前没有值。
 
 ### `GET /api/local/ops/daily?domain=&operator=`
 
-最近 200 行，按业务日从新到旧、同一天按运营人。返回 `scope`（固定 `all_businesses`）、`limit`、`operators`、`items`。
+最近 200 行，按业务日从新到旧、同一天按运营人。返回 `scope`（固定 `all_businesses`）、`limit`、`operators`、`items`。行内 `memberRef` 是原生日报的成员编号或迁入日报最近一次核对的归属，未核对归属时为 `null`。
 
 每条 `item`：
 
 | 字段 | 含义 |
 |---|---|
 | `ref`、`businessDate`、`weekday`、`operator` | 原值；星期按业务日计算 |
-| `published` | 该运营人当天的主记录条数（按发布人名） |
+| `published` | 该运营人当天的主记录条数。用原生成员编号或已核对的归属匹配，只有未核对人员的历史日报和历史发布按来源姓名匹配 |
 | `linksOpened`、`followersGained` | 原值；原生行的 `null` 为未填，`0` 才是确认零；历史迁入的 `0` 保留其旧时无法区分的语义。 |
 | `addRate` | `followersGained ÷ linksOpened`；打开为 0、或任一指标未填时为 `null` |
 | `hits` | 该运营人当天发布的小红书主记录中，最新阅读量 ≥ 5000 的条数 |
-| `monthFollowersGained`、`monthPublished` | 该运营人当月截至当天的累计 |
+| `monthFollowersGained`、`monthPublished` | 该运营人当月截至当天的累计。在姓名筛选前按成员编号计算，同一成员同日优先用原生日报。未核对人员的历史日报按来源姓名单独累计 |
 
 ### `GET /api/local/ops/export?kind=&format=&domain=`
 

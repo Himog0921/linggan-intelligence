@@ -70,5 +70,52 @@
     "V8_workbench"
   ],
   "runtimeMigrated": false,
-  "componentCertificationChanged": false
+  "componentCertificationChanged": false,
+  "rowAction": {
+    "id": "OPS-ROW-ACTION-001",
+    "status": "accepted",
+    "date": "2026-12-04",
+    "decision": "Mog 确认运营台账行内操作按钮组设计并要求注册新 token、推进代码落地",
+    "scope": "ledger_row_actions; ops accounts/daily first consumers; shared button role unchanged",
+    "size": {
+      "height": 28,
+      "slot": 68,
+      "more": 28,
+      "padX": 10,
+      "gap": 6,
+      "icon": 14,
+      "menuWidth": 208,
+      "menuItem": 36
+    },
+    "ink": {
+      "text": "body",
+      "icon": "secondary",
+      "cta": "signal",
+      "danger": "danger",
+      "disabled": "disabled",
+      "focus": "info"
+    },
+    "mix": {
+      "rail": 13,
+      "divider": 10,
+      "surfaceHover": 5,
+      "ctaSurface": 6,
+      "ctaRail": 55,
+      "dangerSurface": 8
+    },
+    "states": {
+      "rowHover": "rail_to_ink",
+      "press": 1,
+      "focusRing": 2,
+      "focusOffset": 2,
+      "disabled": "dashed_rail_no_fill",
+      "menu": "square_ink_structure_hard_shadow"
+    },
+    "rules": [
+      "fixed_slots_right_aligned; missing more keeps empty slot",
+      "one_cta_per_row_signal_only_when_unassigned",
+      "destructive_only_inside_more_menu_with_confirmation",
+      "no_texture_in_table_body"
+    ]
+  }
 }

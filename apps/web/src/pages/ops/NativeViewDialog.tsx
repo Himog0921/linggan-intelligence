@@ -5,6 +5,7 @@ import { ActionButton } from "../../shared/ActionButton";
 import * as api from "./api";
 import { Dialog } from "./ui";
 import { c } from "./styles";
+import { useOpsLeave } from "./useOpsLeave";
 
 function localMinute(date = new Date()) {
   const offset = date.getTimezoneOffset() * 60_000;
@@ -17,18 +18,23 @@ export function NativeViewDialog({ publication, close }: { publication: api.Publ
   const requestId = useRef<string | null>(null);
   const [kind, setKind] = useState<"value" | "cleared">("value");
   const [viewCount, setViewCount] = useState(publication.views.value?.toString() || "");
-  const [asOf, setAsOf] = useState(localMinute);
+  const [initialAsOf] = useState(localMinute);
+  const [asOf, setAsOf] = useState(initialAsOf);
   const [submitting, setSubmitting] = useState(false);
   const [retrySameRequest, setRetrySameRequest] = useState(false);
   const [message, setMessage] = useState("");
   const locked = submitting || retrySameRequest;
   function requestClose() {
+    if (submitting) return;
     if (retrySameRequest) {
       setMessage("本次结果尚未确认，请先重试同一请求；字段已锁定，避免生成重复阅读量报告。");
       return;
     }
     close();
   }
+  const dirty = kind !== "value" || viewCount !== (publication.views.value?.toString() || "") || asOf !== initialAsOf;
+  const guard = useOpsLeave({ dirty: dirty && !retrySameRequest, pending: submitting || retrySameRequest, onClose: requestClose });
+  const leave = () => submitting || retrySameRequest ? requestClose() : guard.requestClose();
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     if (submitting) return;
@@ -68,7 +74,7 @@ export function NativeViewDialog({ publication, close }: { publication: api.Publ
       }
     } finally { setSubmitting(false); }
   }
-  return <Dialog label="补充手工阅读量" onClose={requestClose}><form className={c("ops-dialog-body")} onSubmit={submit}>
+  return <><Dialog label="补充手工阅读量" onClose={leave}><form className={c("ops-dialog-body")} onSubmit={submit}>
     <h2>补充阅读量</h2>
     <p className={c("ops-note")}>{publication.title || "无标题发布"} · 这会追加一条手工报告；最新有效报告才决定当前显示。</p>
     <fieldset disabled={locked}><legend>报告内容</legend>
@@ -78,6 +84,6 @@ export function NativeViewDialog({ publication, close }: { publication: api.Publ
     <label>阅读量<input type="number" min="0" step="1" inputMode="numeric" required={kind === "value"} value={viewCount} onChange={event => setViewCount(event.target.value)} disabled={locked || kind === "cleared"} /></label>
     <label>采样时间<input type="datetime-local" required value={asOf} onChange={event => setAsOf(event.target.value)} disabled={locked} /></label>
     {message ? <p role="status">{message}</p> : null}
-    <footer><ActionButton type="button" onClick={requestClose} disabled={submitting}>取消</ActionButton><ActionButton type="submit" disabled={submitting}>{submitting ? "正在提交…" : retrySameRequest ? "重试同一请求" : "保存阅读量"}</ActionButton></footer>
-  </form></Dialog>;
+    <footer><ActionButton type="button" onClick={leave} disabled={submitting}>取消</ActionButton><ActionButton type="submit" disabled={submitting}>{submitting ? "正在提交…" : retrySameRequest ? "重试同一请求" : "保存阅读量"}</ActionButton></footer>
+  </form></Dialog>{guard.confirmation}</>;
 }

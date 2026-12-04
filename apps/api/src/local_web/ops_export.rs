@@ -182,7 +182,7 @@ pub(super) fn daily(items: &[OpsDailyItem]) -> ExportTable {
 
 pub(super) fn account_status(status: &str) -> &'static str {
     match status {
-        "active" => "使用中",
+        "active" => "运营中",
         "violation_disabled" => "违规停用",
         "warming" => "养号中",
         "paused" => "暂停",

@@ -1,5 +1,5 @@
 {
-  "fingerprint": "c0c7fe35017a70d20e1dc3b61b8d367c590b9038d9a445a47de44e327ccefe9c",
+  "fingerprint": "3ab68f51f463f292b33308512b5491cc8b6058918ae51ca4720755a7882cfcbf",
   "inputs": [
     {
       "path": "AGENTS.md",
@@ -387,11 +387,11 @@
     },
     {
       "path": "apps/web/src/pages/ops/LedgerPage.tsx",
-      "sha256": "dede843c1124953b54e1a3c94dc7eef07591b48c47f9d04bf5ec724f0968082e"
+      "sha256": "62352c20344ee79c1d1e463d714a2a87ebad660899d983afd49c7bbfec1eee2d"
     },
     {
       "path": "apps/web/src/pages/ops/Ops.module.css",
-      "sha256": "7cb155b3a8237942d74bb6bd1b64352d50a00dc9a7fb66df247beda17436c1ce"
+      "sha256": "f128ac95ebc33901f06464f0111c692410f6543157b5fc1beed9e6ec783db0d1"
     },
     {
       "path": "apps/web/src/pages/ops/OpsFrame.tsx",
@@ -399,11 +399,11 @@
     },
     {
       "path": "apps/web/src/pages/ops/OpsPage.tsx",
-      "sha256": "e99cd0ba49ebc2b106319e6a40956140f8cd08d775e51f6c1bd51207923721d7"
+      "sha256": "de55c76051a7b09a9ff9fd4e93aca3c25ad821ce5a8fa0cb26e76a8dc7b4cbca"
     },
     {
       "path": "apps/web/src/pages/ops/OpsScopePicker.tsx",
-      "sha256": "e5c94b2d96977252cd27d5265dd1a2b79a5d1b845de16d22f721716132561bb5"
+      "sha256": "0d8391096537aaa84083757722b870b3eeaa3ab396527f602b3fe90c3fcc9095"
     },
     {
       "path": "apps/web/src/pages/ops/OverviewBlocks.tsx",
@@ -412,6 +412,14 @@
     {
       "path": "apps/web/src/pages/ops/OverviewPage.tsx",
       "sha256": "8efc00b2e8e92c9c8e247a22fe8f74359b7165025e2720936b708cd80658fd56"
+    },
+    {
+      "path": "apps/web/src/pages/ops/RowActions.module.css",
+      "sha256": "decb605f3639f077b2d58ff191707c647561575897dc956deac3eef6b2819c88"
+    },
+    {
+      "path": "apps/web/src/pages/ops/RowActions.tsx",
+      "sha256": "99205d4799d700182fb58b66d033a468f02078e1f474253caaf1a516d13c9894"
     },
     {
       "path": "apps/web/src/pages/ops/TargetDialog.tsx",
@@ -663,11 +671,11 @@
     },
     {
       "path": "docs/design/changes/lids-component-change.json",
-      "sha256": "e787630d1b96ad1c539718ef4503322f199a7dac581f3f78a1c9517bb6004981"
+      "sha256": "3d73f1405fbaf45bc5bb9e34ea3d95de09b0a5499701eeb6122d1275111fd7d8"
     },
     {
       "path": "docs/design/lids/catalog-source.json",
-      "sha256": "63bd9a372a275b74bbf5f362797afcba60d294175c17bda733f02aa9f95cdd58"
+      "sha256": "ef4993d4f40a439a8bccc936f0858577a2390e5e11af447d4a2650d8172086de"
     },
     {
       "path": "docs/design/lids/color.json",
@@ -691,7 +699,7 @@
     },
     {
       "path": "docs/design/lids/control-material.json",
-      "sha256": "a1d3f83e01acbf1fdd94198365b4e1eeee8f0a3eb3082f39e167735a1f7a194a"
+      "sha256": "ef5443e06752a4226a54505c62d3bcdb3aaac8565979e60bbc62429f063e3dba"
     },
     {
       "path": "docs/design/lids/focus.json",
@@ -735,7 +743,7 @@
     },
     {
       "path": "scripts/sync-lids-runtime.py",
-      "sha256": "5b8061e4de80d5379a47efa4514329684ea61de4170d9d255cc41daca10a5a0b"
+      "sha256": "01e064f43588e5630e1f007ab237bb9d53650a30a022a7e7147972ef1e5893c4"
     }
   ]
 }

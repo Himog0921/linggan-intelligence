@@ -24,16 +24,20 @@ export function Quality({ snapshot: { quality: q }, open, spot }: { snapshot: Sn
 }
 export function Structure({ snapshot, open }: { snapshot: Snapshot; open: Open }) {
   const [dim, setDim] = useState<Dimension>('offer');
-  return <section className={css.section}><h2 className={css.heading}>内容结构</h2>
-    <Tabs label="结构维度" values={dimTabs} current={dim} onSelect={v => setDim(v as Dimension)} compact />
+  return <section className={css.section}><header className={css.heading}><h2>内容结构</h2>
+    <Tabs label="结构维度" values={dimTabs} current={dim} onSelect={v => setDim(v as Dimension)} compact /></header>
     <div className={css.distribution}>{snapshot.structure[dim].map(row => <button type="button" className={css.group} key={row.key}
       aria-label={row.name + '，' + row.publications + ' 篇'} onClick={() => open({ label: row.name, metric: 'publications', [dim]: row.key })}>
       <span>{row.name}</span><strong>{row.publications} 篇</strong><small>{percent(row.share)}</small>
-      <i aria-hidden="true" style={{ width: row.share === null ? 0 : percentCss(row.share) }} />
+      <i aria-hidden="true" style={{ width: row.share === null || !topShare(snapshot.structure[dim]) ? 0 : percentCss(row.share / topShare(snapshot.structure[dim])) }} />
     </button>)}</div>
   </section>;
 }
+/** 条长相对本维度最大组，百分比数字仍是全体占比。 */
+const topShare = (rows: { share: number | null }[]) => Math.max(0, ...rows.map(r => r.share ?? 0));
 const percentCss = (v: number) => new Intl.NumberFormat('en-US', { style: 'percent', maximumFractionDigits: 4 }).format(v);
+/** 色阶只表示篇数多少，不表示好坏。 */
+const heatLevel = (n: number) => n <= 0 ? 0 : n < 3 ? 1 : n < 6 ? 2 : n < 9 ? 3 : n < 11 ? 4 : 5;
 export function Coverage({ snapshot, open }: { snapshot: Snapshot; open: Open }) {
   const { coverage: { cells, sparse, empty, top10Share }, structure } = snapshot;
   const columns = [...new Set(cells.map(cell => cell.column))];
@@ -44,18 +48,18 @@ export function Coverage({ snapshot, open }: { snapshot: Snapshot; open: Open })
     rows.set(cell.row, row);
   }
   const names = (dim: Dimension, k: string) => structure[dim].find(v => v.key === k)?.name ?? k;
-  return <section className={css.section}><h2 className={css.heading}>选题内容 × 内容内核</h2>
-    <p>{empty} 个组合暂无记录 · {sparse} 个组合仅有 1–2 篇 · 发布最多的十个组合占 {percent(top10Share)}</p>
+  return <section className={css.section}><header className={css.heading}><h2>选题内容 × 内容内核</h2>
+    <p className={css.aside}>{empty} 个组合暂无记录 · {sparse} 个组合仅有 1–2 篇 · 发布最多的十个组合占 {percent(top10Share)}</p></header>
     <div className={css.tableScroll}><table className={css.grid}><caption className="v7-sr-only">各选题内容与内容内核组合的发布篇数</caption>
       <thead><tr><th scope="col">选题内容 / 内容内核</th>{columns.map(col => <th scope="col" key={col}>{names('offer',col)}</th>)}</tr></thead>
       <tbody>{[...rows].map(([key,row]) => <tr key={key}><th scope="row">{names('moment',key)}</th>{columns.map(col => {
         const cell = row.get(col);
         if (!cell) return <td key={col}>不适用</td>;
         const label = names('moment',key) + ' × ' + names('offer',col);
-        return <td key={col} data-state={cell.state}><button type="button" aria-label={label + '，' + cell.count + ' 篇'}
+        return <td key={col} data-state={cell.state} data-level={heatLevel(cell.count)}><button type="button" aria-label={label + '，' + cell.count + ' 篇'}
           onClick={() => open({ label, moment:key, offer:col, metric:'publications' })}>{cell.count}</button></td>;
       })}</tr>)}</tbody>
-    </table></div><p className={css.legend}><span data-state="empty">0 篇</span><span data-state="sparse">1–2 篇</span><span data-state="populated">3 篇及以上</span></p>
+    </table></div><p className={css.legend}><span data-state="empty">0 篇</span><span data-state="sparse">1–2 篇</span><span data-state="populated">3 篇及以上</span><small>颜色只表示篇数多少，不表示好坏</small></p>
   </section>;
 }
 function Interval({ rate:r, name, base, open }: { rate: Rate; name: string; base: Drill; open: Open }) {
@@ -74,8 +78,8 @@ export function Effects({ snapshot, open }: { snapshot: Snapshot; open: Open }) 
   const [dim, setDim] = useState<EffectDimension>('offer');
   const effect = snapshot.effect[dim];
   const labelFor = (k: string) => snapshot.structure[dim].find(v => v.key === k)?.name ?? k;
-  return <section className={css.section}><header className={css.heading}><h2>发布效果</h2><Tag>待验证的选题线索</Tag></header>
-    <Tabs label="效果维度" values={dimTabs.filter(([v]) => v !== 'situation')} current={dim} onSelect={v => setDim(v as EffectDimension)} compact />
+  return <section className={css.section}><header className={css.heading}><h2>发布效果</h2><Tag>待验证的选题线索</Tag>
+    <Tabs label="效果维度" values={dimTabs.filter(([v]) => v !== 'situation')} current={dim} onSelect={v => setDim(v as EffectDimension)} compact /></header>
     {!effect.available ? <p role="status">{labels[dim]}的复标一致率不足，暂不展示该维度的效果。</p> :
       <div className={css.effectTable}><table className={css.effects}><thead><tr><th>{labels[dim]}</th><th>过千率</th><th>评论活跃率</th><th>千次阅读评论数</th><th>阅读量中位数</th><th>爆款篇数</th><th>账号内阅读偏差</th></tr></thead>
         <tbody>{effect.rows.map(row => {

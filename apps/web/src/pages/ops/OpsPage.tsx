@@ -21,8 +21,8 @@ export function OpsPage() {
 }
 function OpsDataPage() {
   const session = useTeamSession();
-  const role = (session.data as { member?: { role?: string } } | undefined)?.member?.role;
-  const displayName = (session.data as { member?: { displayName?: string } } | undefined)?.member?.displayName;
+  const member = (session.data as { member?: { ref?: string; role?: string } } | undefined)?.member;
+  const role = member?.role;
   const restricted = role !== 'admin';
   const location = useLocation();
   const [params, setParams] = useSearchParams();
@@ -68,7 +68,7 @@ function OpsDataPage() {
       ? "数据截至时间未知"
       : "尚未迁入数据";
   if (session.isPending || (session.isError && session.isFetching)) return <p role="status">正在核对团队身份…</p>;
-  if (current[0] === "content" && session.isSuccess && restricted) return <Navigate replace to="/ops/publications" />;
+  if ((current[0] === "content" || current[0] === "overview") && session.isSuccess && restricted) return <Navigate replace to={`/ops/publications${location.search}`} />;
   if (session.isError) return <div>
     <p role="alert">团队身份读取失败，可以重试。</p>
     <button type="button" onClick={() => void session.refetch()}>重试</button>
@@ -76,6 +76,7 @@ function OpsDataPage() {
   return (
     <OpsFrame section="data" domain={business} foot={foot} restricted={restricted} manageTeam={role === 'admin'}
       scope={<OpsScopePicker options={options.data ?? []} value={business} loading={options.isPending} failed={options.isError}
+        fixedAll={current[0] === "daily" ? "每日数据不分业务" : undefined}
         onChange={domain => {
           const next = new URLSearchParams({ domain });
           if (current[0] === "accounts") {
@@ -107,11 +108,11 @@ function OpsDataPage() {
             <OverviewPage key={`overview:${business}`} business={business} />
           ) : (
             <LedgerPage
-              key={`${current[0]}:${business}`}
+              key={`${member?.ref ?? ""}:${current[0]}:${business}`}
               kind={current[0]}
               business={business}
               restricted={restricted}
-              displayName={displayName ?? ''}
+              viewerRef={member?.ref ?? ''}
               role={role ?? ''}
             />
           )}

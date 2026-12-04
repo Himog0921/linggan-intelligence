@@ -1710,3 +1710,125 @@
 .ops-accounts-task .ops-col-operator { width: 32%; }
 .ops-accounts-task .ops-col-actions { width: 16%; }
 .ops-account-identifier { display: block; color: var(--lgi-muted); overflow-wrap: anywhere; }
+
+/* ── 台账改版（发布记录 / 账号管理 / 每日数据）──
+   分组表头 + 组首分隔线；对象列左固定、操作列右固定；数据条只做同页比较的第二通道。 */
+.ops-table[data-grouped] thead tr:not(.ops-group-row) th { top: var(--lgi-space-6); }
+.ops-table .ops-group-row th {
+  height: var(--lgi-space-6);
+  background: var(--lgi-canvas);
+  color: var(--lgi-meta);
+  font-size: var(--lgi-type-label-size);
+  font-weight: var(--lgi-weight-medium);
+  border-bottom: 1px solid var(--lgi-hairline);
+}
+.ops-table thead tr:not(.ops-group-row) th { background: var(--lgi-canvas); border-bottom-color: var(--lgi-border-strong); }
+.ops-table .ops-group-start { box-shadow: inset 1px 0 var(--lgi-border); }
+.ops-table tbody tr:hover td { background: var(--lgi-canvas-low); }
+
+/* 固定列：表头层级高于单元格，悬停底色跟随行。 */
+.ops-table .ops-pin-left, .ops-table .ops-pin-right { position: sticky; z-index: 2; }
+.ops-table thead .ops-pin-left, .ops-table thead .ops-pin-right { z-index: calc(var(--lgi-z-stage) + 1); }
+.ops-table .ops-pin-right { right: 0; box-shadow: inset 1px 0 var(--lgi-border); }
+.ops-table .ops-pin-edge { box-shadow: inset -1px 0 var(--lgi-border); }
+.ops-pin-publications-0 { left: 0; }
+.ops-pin-publications-1 { left: var(--ops-w-date); }
+.ops-pin-publications-2 { left: calc(var(--ops-w-date) + var(--ops-w-platform)); }
+.ops-table td:has([role="menu"]) { position: sticky; z-index: 5; overflow: visible; }
+.ops-table td:not(.ops-pin-right):has([role="menu"]) { position: relative; }
+
+.ops-publications, .ops-accounts, .ops-daily {
+  --ops-w-date: calc(var(--lgi-space-24) + var(--lgi-space-2));
+  --ops-w-platform: calc(var(--lgi-space-16) + var(--lgi-space-5));
+  --ops-w-actions: calc(var(--lgi-row-action-slot) * 2 + var(--lgi-row-action-more) + var(--lgi-space-6));
+}
+.ops-publications { min-width: calc(var(--lgi-space-24) * 19); }
+.ops-accounts { min-width: calc(var(--lgi-space-24) * 15); }
+.ops-daily { min-width: calc(var(--lgi-space-24) * 10); }
+.ops-col-date { width: var(--ops-w-date); }
+.ops-col-platform { width: var(--ops-w-platform); }
+.ops-publications .ops-col-title { width: calc(var(--lgi-space-24) * 3); }
+.ops-accounts .ops-col-title { width: calc(var(--lgi-space-24) * 2 + var(--lgi-space-16)); }
+.ops-col-views { width: calc(var(--lgi-space-24) * 2); }
+.ops-col-rate { width: calc(var(--lgi-space-24) + var(--lgi-space-2)); }
+.ops-col-state { width: calc(var(--lgi-space-24) * 2 + var(--lgi-space-6)); }
+.ops-col-media { width: calc(var(--lgi-space-24) + var(--lgi-space-2)); }
+.ops-col-review { width: calc(var(--lgi-space-12) + var(--lgi-space-4)); }
+.ops-col-actions { width: calc(var(--lgi-space-24) + var(--lgi-space-12)); }
+.ops-col-row-actions { width: var(--ops-w-actions); }
+.ops-col-status { width: calc(var(--lgi-space-24) + var(--lgi-space-2)); }
+.ops-col-followers { width: calc(var(--lgi-space-24) + var(--lgi-space-12)); }
+.ops-col-health { width: calc(var(--lgi-space-24)); }
+.ops-col-execution { width: calc(var(--lgi-space-24) + var(--lgi-space-6)); }
+.ops-col-rate-bar { width: calc(var(--lgi-space-24) + var(--lgi-space-12)); }
+.ops-daily .ops-col-person { width: calc(var(--lgi-space-24) + var(--lgi-space-12)); }
+.ops-accounts .ops-col-person { width: calc(var(--lgi-space-24) + var(--lgi-space-16)); }
+
+/* 数字：表格数字字体、等宽、右对齐；重复日期淡化但仍可读。 */
+.ops-figure { min-width: calc(var(--lgi-space-12) - var(--lgi-space-1)); text-align: right; font-family: var(--lgi-font-data); font-variant-numeric: tabular-nums; }
+.ops-stack-end { justify-content: flex-end; }
+.ops-repeat { color: var(--lgi-ghost); }
+.ops-ordinal { color: var(--lgi-meta); }
+.ops-table td.ops-month { background: color-mix(in srgb, var(--lgi-canvas-low) 60%, var(--lgi-canvas)); }
+.ops-code { font-family: var(--lgi-font-data); color: var(--lgi-muted); }
+.ops-bar {
+  flex: none;
+  position: relative;
+  width: var(--lgi-space-12);
+  height: calc(var(--lgi-space-1) * .75);
+  background: var(--lgi-canvas-sunken);
+}
+.ops-bar i { position: absolute; inset: 0 auto 0 0; background: var(--lgi-body); }
+
+/* 平台：单字标 + 名称；颜色只是识别第二通道。 */
+.ops-platform { display: inline-flex; align-items: center; gap: var(--lgi-space-2); white-space: nowrap; }
+.ops-platform i {
+  display: inline-grid; place-items: center;
+  width: var(--lgi-space-5); height: var(--lgi-space-5);
+  font: var(--lgi-weight-semibold) var(--lgi-type-label-size)/1 var(--lgi-font-ui); font-style: normal;
+  color: var(--lgi-canvas); background: var(--lgi-ink);
+}
+.ops-platform[data-platform="xhs"] i { background: var(--lgi-signal); }
+
+/* 状态点：文字承载含义，点只做第二通道。 */
+.ops-dot { display: inline-flex; align-items: center; gap: var(--lgi-space-2); white-space: nowrap; }
+.ops-dot::before { content: ""; flex: none; width: calc(var(--lgi-space-1) * 1.5); height: calc(var(--lgi-space-1) * 1.5); border-radius: 50%; background: var(--lgi-ghost); }
+.ops-dot[data-tone="success"], .ops-dot[data-tone="success-quiet"] { color: inherit; }
+.ops-dot[data-tone="success"] { color: var(--lgi-success); }
+.ops-dot[data-tone="success"]::before, .ops-dot[data-tone="success-quiet"]::before { background: var(--lgi-success-dot); }
+.ops-dot[data-tone="warning"] { color: var(--lgi-warning); }
+.ops-dot[data-tone="warning"]::before { background: var(--lgi-warning-dot); }
+.ops-dot[data-tone="danger"] { color: var(--lgi-danger); }
+.ops-dot[data-tone="danger"]::before { background: var(--lgi-danger); }
+.ops-dot[data-tone="info"]::before { background: var(--lgi-info); }
+.ops-unassigned { color: var(--lgi-warning); font-weight: var(--lgi-weight-medium); }
+.ops-table tr[data-archived] td:not(:last-child) { color: var(--lgi-ghost); }
+.ops-table tr[data-archived] td:not(:last-child) :is(a, .ops-dot, .ops-platform i) { color: inherit; opacity: .7; }
+
+/* 账号状态分布：未填用斜纹，不混入已知状态。 */
+.ops-mix { margin: 0; display: grid; gap: var(--lgi-space-1); min-width: calc(var(--lgi-space-24) * 3); }
+.ops-mix figcaption { display: flex; gap: var(--lgi-space-3); font-size: var(--lgi-type-label-size); color: var(--lgi-muted); }
+.ops-mix figcaption b { color: var(--lgi-ink); font-weight: var(--lgi-weight-medium); }
+.ops-mix-bar { display: flex; gap: calc(var(--lgi-space-1) / 2); height: calc(var(--lgi-space-1) * .75); }
+.ops-mix-bar i { background: var(--lgi-ghost); }
+.ops-mix-bar i[data-tone="success"] { background: var(--lgi-success-dot); }
+.ops-mix-bar i[data-tone="info"] { background: var(--lgi-info); }
+.ops-mix-bar i[data-tone="danger"] { background: var(--lgi-danger); }
+.ops-mix-bar i[data-tone="muted"] { background: var(--lgi-border-strong); }
+.ops-mix-bar i[data-tone="unknown"] { background: repeating-linear-gradient(135deg, var(--lgi-border) 0 2px, transparent 2px 4px); }
+
+/* 每日数据：日期行分组，只报完成人数与例外。 */
+.ops-table .ops-day th {
+  position: static;
+  height: var(--lgi-space-10);
+  padding: var(--lgi-space-4) var(--lgi-space-3) 0;
+  background: var(--lgi-canvas);
+  color: var(--lgi-ink);
+  border-bottom: 1px solid var(--lgi-border);
+  font-weight: var(--lgi-weight-regular);
+}
+.ops-table .ops-day-first th { padding-top: 0; }
+.ops-day th > div { display: flex; align-items: baseline; gap: var(--lgi-space-3); }
+.ops-day strong { font-size: var(--lgi-type-reading-size); font-weight: var(--lgi-weight-semibold); }
+.ops-day th > div > span { color: var(--lgi-muted); font-size: var(--lgi-type-data-size); }
+.ops-day .ops-day-summary { margin-left: auto; display: flex; gap: var(--lgi-space-4); font-size: var(--lgi-type-label-size); }

@@ -497,6 +497,26 @@ test('page checkpoint survives a fresh store and freezes after discussion delive
   await assert.rejects(restarted.put({...options,collecting:false,commentResult:{total:2,comments:[{commentId:'c1'},{commentId:'c2'}]}}),/checkpoint_conflict/);
 });
 
+test('the final page snapshot marks readiness and preserves the captured comment and reply identities', async () => {
+  const store = createDetailPageSessionStore(memoryTable(), () => 1234);
+  const leaseRef = 'lease-final';
+  await store.put({ leaseRef, plan, note, collecting: true,
+    commentResult: { total: 1, comments: [commentResult.comments[0]] },
+  });
+  const draft = await store.getForTask({ leaseRef, taskSpec: task('comments') });
+  assert.equal(draft.captureFinalizedAt, null);
+  assert.equal(draft.commentResult.comments.length, 1);
+  await store.put({ leaseRef, plan, note, commentResult });
+  const final = await store.getForTask({ leaseRef, taskSpec: task('comments') });
+  assert.equal(final.captureFinalizedAt, 1234);
+  const comments = packageDetailPageSessionLane(final, task('comments'));
+  const replies = packageDetailPageSessionLane(final, task('replies'));
+  assert.equal(comments.records.length, 1);
+  assert.equal(replies.records.length, 1);
+  assert.equal(comments.records[0].payload.commentId, 'comment-1');
+  assert.equal(replies.records[0].payload.commentId, 'reply-1');
+});
+
 test('deep page retention is restricted to the same run and work and expires', async()=>{
  let time=1000;const store=createDetailPageNavigationGrantStore({table:navigationGrantTable(),transaction:work=>work(),now:()=>time,createRequestId:()=> 'request'});
  const spec={...task('content_detail'),collectionRunRef:'run-one'};

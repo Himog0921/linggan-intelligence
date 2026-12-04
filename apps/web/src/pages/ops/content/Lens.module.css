@@ -75,3 +75,54 @@
 .records :is(th,td):nth-child(n+3) { white-space:nowrap; font-variant-numeric:tabular-nums; }
 .records :is(th,td):nth-last-child(-n+2) { text-align:right; }
 .records :is(th,td):last-child { padding-right:0; }
+
+/* ── 内容回溯改版：统一 40 节奏、指标数字用数据字体、热力色阶只表示篇数 ── */
+.board > .section, .board > section { padding: var(--lgi-space-10) 0 0; border-bottom: 0; }
+.board h2 { font-size: var(--lgi-type-reading-size); line-height: var(--lgi-space-6); font-weight: var(--lgi-weight-semibold); }
+.heading { justify-content: flex-start; flex-wrap: wrap; gap: var(--lgi-space-3); padding-bottom: var(--lgi-space-2); margin-bottom: var(--lgi-space-3); border-bottom: 1px solid var(--lgi-border); }
+.heading > nav { margin-left: auto; }
+.heading .aside { margin: 0 0 0 auto; color: var(--lgi-muted); font-size: var(--lgi-type-label-size); }
+.top { padding: var(--lgi-space-3) 0; }
+
+.quality { background: var(--lgi-canvas); border-top: 2px solid var(--lgi-ink); border-bottom: 1px solid var(--lgi-border); }
+.quality > div { padding: var(--lgi-space-4) var(--lgi-space-5) var(--lgi-space-5); gap: var(--lgi-space-2); }
+.quality > div:first-child { padding-left: 0; }
+.quality > div > span { font-size: var(--lgi-type-label-size); }
+.quality strong { font-size: var(--lgi-type-metric-size); line-height: 1.2; font-weight: var(--lgi-weight-semibold); font-variant-numeric: tabular-nums; }
+
+.distribution { grid-template-columns: minmax(0, 1fr); gap: 0; margin-top: 0; }
+.board button.group { grid-template-columns: minmax(0, 9rem) minmax(0, 1fr) 4rem 4rem; gap: var(--lgi-space-4); min-height: var(--lgi-ledger-row); padding: 0 var(--lgi-space-2) 0 0; }
+.board button.group:hover { background: var(--lgi-canvas-low); }
+.group i { position: static; order: 2; grid-column: 2; grid-row: 1; height: var(--lgi-space-2); background: var(--lgi-border-strong); }
+.distribution .group:first-child i { background: var(--lgi-ink); }
+.group span { grid-column: 1; grid-row: 1; }
+.group strong { grid-column: 3; grid-row: 1; text-align: right; font-weight: var(--lgi-weight-semibold); }
+.group small { grid-column: 4; grid-row: 1; text-align: right; }
+
+.grid { border-collapse: separate; border-spacing: 3px; }
+.grid th, .grid td { border: 0; }
+.grid thead th { background: transparent; color: var(--lgi-muted); font-size: var(--lgi-type-label-size); }
+.grid tbody th { background: transparent; font-weight: var(--lgi-weight-medium); padding-right: var(--lgi-space-4); }
+.grid td button { min-height: var(--lgi-space-12); font-weight: var(--lgi-weight-medium); }
+.grid td[data-level] { color: var(--lgi-ink); background: var(--lgi-canvas); font-weight: var(--lgi-weight-medium); }
+.grid td[data-level="0"] { color: var(--lgi-ghost); background: repeating-linear-gradient(135deg, var(--lgi-canvas-sunken) 0 2px, var(--lgi-canvas) 2px 6px); }
+.grid td[data-level="1"] { background: color-mix(in srgb, var(--lgi-info) 12%, var(--lgi-canvas)); }
+.grid td[data-level="2"] { background: color-mix(in srgb, var(--lgi-info) 26%, var(--lgi-canvas)); }
+.grid td[data-level="3"] { background: color-mix(in srgb, var(--lgi-info) 42%, var(--lgi-canvas)); }
+.grid td[data-level="4"] { color: var(--lgi-canvas); background: color-mix(in srgb, var(--lgi-info) 78%, var(--lgi-canvas)); }
+.grid td[data-level="5"] { color: var(--lgi-canvas); background: color-mix(in srgb, var(--lgi-info) 70%, var(--lgi-ink)); }
+.legend { margin-top: var(--lgi-space-3); }
+.legend span { border: 0; }
+.legend [data-state="sparse"] { background: color-mix(in srgb, var(--lgi-info) 12%, var(--lgi-canvas)); }
+.legend [data-state="populated"] { color: var(--lgi-ink); background: color-mix(in srgb, var(--lgi-info) 42%, var(--lgi-canvas)); font-weight: var(--lgi-weight-medium); }
+.legend small { margin-left: var(--lgi-space-2); }
+
+.effects :is(th, td) { padding: var(--lgi-space-3); }
+.effects thead th { background: var(--lgi-canvas); border-bottom-color: var(--lgi-border-strong); }
+.effects tbody th { font-weight: var(--lgi-weight-semibold); }
+.rate strong { font-family: var(--lgi-font-data); font-size: var(--lgi-type-reading-size); }
+.interval .range { stroke: var(--lgi-border-strong); stroke-width: 4; }
+.interval .point { stroke: var(--lgi-ink); stroke-width: 3; }
+.analysis { margin-top: var(--lgi-space-10); padding: var(--lgi-space-3) 0; border-block: 1px solid var(--lgi-border); }
+.board > section.quality { padding: 0; }
+.board button.group { grid-template-columns: minmax(0, 9rem) minmax(0, 28rem) 4rem 4rem; justify-content: start; }

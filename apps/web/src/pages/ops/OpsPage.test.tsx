@@ -17,6 +17,12 @@ let nativeOnly = false;
 let persistedSync = false;
 let fieldConflict = false;
 let sessionRole = 'admin';
+const historicalDaily = {
+  ref: 'historical', source: 'imported', nativeVersion: null, businessDate: '2026-10-18',
+  weekday: '星期日', operator: '合成同名', memberRef: 'member-1', published: 1,
+  linksOpened: 0, followersGained: 0, addRate: null, hits: 0,
+  monthFollowersGained: 0, monthPublished: 1, execution: 'pending_views',
+};
 const requests: URL[] = [];
 const requestBodies: unknown[] = [];
 beforeEach(() => {
@@ -41,7 +47,13 @@ beforeEach(() => {
     const result = endpoint === 'businesses' ? [{ domainRef: 'd1', name: '合成业务', accountCount: 1 }] : endpoint === 'summary' ? {
       asOf: nativeOnly ? null : asOf, nativeDataPresent: nativeOnly, month: '2026-10', activeAccounts: 1, ledgerAccounts: 1, monthPublished: 1,
       effectivePublication: { state: 'not_connected' }, monthFollowersGained: { value: null, scope: 'all_businesses' }, monthHits: null,
-    } : endpoint === 'accounts' ? { asOf: noAccounts ? null : asOf, total: 0, active: 0, operators: [], items: [] }
+    } : endpoint === 'accounts' ? { asOf: noAccounts ? null : asOf, total: 0, active: 0, responsibles: [{ memberRef: 'm-zhou', displayName: '周木' }], items: [] }
+    : endpoint === 'daily' ? { asOf, operators: ['合成同名'], limit: 200, scope: 'all_businesses', items: [
+      historicalDaily,
+      { ...historicalDaily, ref: 'mine', source: 'native', nativeVersion: 1, execution: 'done' },
+      { ...historicalDaily, ref: 'other', source: 'native', nativeVersion: 1, memberRef: 'member-2', published: 0, execution: 'not_published' },
+      { ...historicalDaily, ref: 'unresolved', memberRef: null },
+    ] }
     : { asOf, page: Number(url.searchParams.get('page') || 1), pageSize: 50, total: 100, totalPages: 2, operators: ['甲'], items: [
       fieldConflict ? { ...publication, fieldAdoption: { ...publication.fieldAdoption, publishedAt: 'conflict' } }
       : persistedSync ? { ...publication, sync: { requestRef: 'sync-request', decision: 'accepted', state: 'queued' } } : publication,
@@ -201,4 +213,43 @@ it('protects unapplied dates and restores the draft after cancelling a close', a
   fireEvent.click(within(screen.getByRole('dialog', { name: '放弃未应用的修改？' })).getByRole('button', { name: '放弃修改' }));
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   expect(screen.getByLabelText('路由位置')).not.toHaveTextContent('from=');
+});
+
+it('sends non-admin members from the admin-only overview to publications instead of a read failure', async () => {
+  sessionRole = 'operator'; show('/ops/overview?domain=d1');
+  await screen.findByRole('button', { name: '查看发布记录：测试发布标题' });
+  expect(screen.getByLabelText('路由位置')).toHaveTextContent('/ops/publications?domain=d1');
+});
+
+it('shows the daily page as cross-business instead of offering a business switch that changes nothing', async () => {
+  show('/ops/daily?domain=d1');
+  const picker = await screen.findByLabelText('切换业务');
+  await waitFor(() => expect(picker).toHaveTextContent('每日数据不分业务'));
+  expect(picker).toHaveTextContent('全部业务');
+});
+
+it('filters accounts by the currently responsible member ref and keeps publication tabs on the publisher', async () => {
+  show('/ops/accounts?domain=d1');
+  const tabs = await screen.findByRole('navigation', { name: '当前负责人' });
+  fireEvent.click(await within(tabs).findByRole('button', { name: '周木' }));
+  await waitFor(() => expect(screen.getByLabelText('路由位置')).toHaveTextContent('responsible=m-zhou'));
+  await waitFor(() => expect(requests.some(url => url.pathname.endsWith('/accounts') && url.searchParams.get('responsible') === 'm-zhou')).toBe(true));
+  expect(requests.filter(url => url.pathname.endsWith('/accounts')).every(url => !url.searchParams.get('operator'))).toBe(true);
+});
+
+it('counts each verified member once per day and only offers edits for the signed-in owner', async () => {
+  show('/ops/daily?domain=d1');
+  const summary = await screen.findByRole('rowheader', { name: /1 \/ 2 人完成/ });
+  expect(within(summary).getByText('1 条日报未核对人员')).toBeInTheDocument();
+  expect(within(summary).getByText(/未完成/)).toHaveTextContent('1');
+  expect(within(summary).queryByText(/待补阅读量/)).not.toBeInTheDocument();
+  expect(screen.getAllByRole('button', { name: '编辑' })).toHaveLength(1);
+  expect(screen.getByRole('button', { name: '仅本人可编辑' })).toBeDisabled();
+});
+
+it('clears a responsible filter after the current response confirms there is no matching tab', async () => {
+  show('/ops/accounts?domain=d1&responsible=former');
+  await waitFor(() => expect(screen.getByLabelText('路由位置')).toHaveTextContent(/^\/ops\/accounts\?domain=d1$/));
+  expect(screen.getByRole('button', { name: '全部' })).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.queryByText('已选负责人')).not.toBeInTheDocument();
 });

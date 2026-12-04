@@ -230,7 +230,7 @@ export function accounts(value: unknown) {
     ...base(r),
     total: n(r, "total"),
     active: n(r, "active"),
-    operators: names(r, "operators"),
+    responsibles: d.list(r, "responsibles", (t) => ({ memberRef: s(t, "memberRef"), displayName: s(t, "displayName") })),
     items: d.list(r, "items", account),
   }));
 }
@@ -250,6 +250,7 @@ function dailyItem(r: R) {
     businessDate: s(r, "businessDate"),
     weekday: s(r, "weekday"),
     operator: s(r, "operator"),
+    memberRef: d.optStr(r, "memberRef"),
     published: n(r, "published"),
     linksOpened: nn(r, "linksOpened"),
     followersGained: nn(r, "followersGained"),
