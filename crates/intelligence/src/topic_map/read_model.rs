@@ -29,6 +29,7 @@ const MAX_PAGE_AGE: Duration = Duration::from_secs(300);
 struct Entry {
     revision: SourceRevision,
     created: Instant,
+    verified_from: Instant,
     qualified: QualifiedTopicMap,
     views: Mutex<VecDeque<(String, Arc<TopicMapSnapshot>)>>,
 }
@@ -118,6 +119,7 @@ impl TopicMapReadModel {
         db: &Database,
         q: &TopicMapQuery,
     ) -> Result<Arc<TopicMapSnapshot>, TopicMapError> {
+        let requested_at = Instant::now();
         validate_query(q)?;
         let scope = SourceScope::from_query(q);
         let policy = SnapshotReuse::QualifiedPage(q.topic_ref);
@@ -143,6 +145,23 @@ impl TopicMapReadModel {
             return entry.project(q).await;
         }
         let _build = self.builds.lock().await;
+        // An overview that saw no cached page can share a completed authority
+        // check that started during its request. A request that already checked
+        // authority must not fall back to a build that observed older sources.
+        if !has_page && q.topic_ref.is_none() {
+            let verified = self
+                .entries
+                .lock()
+                .await
+                .get(&scope)
+                .filter(|entry| {
+                    entry.verified_from >= requested_at && entry.created.elapsed() < MAX_PAGE_AGE
+                })
+                .cloned();
+            if let Some(entry) = verified {
+                return entry.project(q).await;
+            }
+        }
         self.build(db, scope, policy).await?.project(q).await
     }
 
@@ -218,6 +237,7 @@ impl TopicMapReadModel {
             let readers = self.page_readers.as_ref().unwrap_or(db);
             let qualified = qualify_in(&mut tx, &scope, Some(readers)).await?;
             tx.commit().await?;
+            let verified_from = Instant::now();
             let after = source_revision(db).await?;
             if revision.same_source_authority(&after) {
                 let mut entries = self.entries.lock().await;
@@ -234,6 +254,7 @@ impl TopicMapReadModel {
                 let entry = Arc::new(Entry {
                     revision,
                     created: Instant::now(),
+                    verified_from,
                     qualified,
                     views: Mutex::default(),
                 });

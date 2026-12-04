@@ -11,7 +11,7 @@ pub(crate) struct PageSnapshot {
 }
 
 impl PageSnapshot {
-    pub(super) const MAX_READERS: usize = 6;
+    pub(super) const MAX_READERS: usize = 7;
 
     pub(super) fn reader_pool(database: &Database) -> Database {
         database.dedicated(Self::MAX_READERS as u32, Duration::from_secs(5))
