@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { readFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 
 // Importing the MV3 entrypoint intentionally exercises its real scheduling seam.  The initial
 // best-effort check-in is allowed to complete against this inert browser surface; the test below
@@ -97,4 +99,13 @@ test('same-note continuation needs both final cache and a completed live receipt
     continueCachedDetailSession(taskSpec, dependencies),
   ]);
   assert.deepEqual(calls, ['detail-receipt', { leaseRef: 'lease-1', taskSpec: successor }]);
+});
+
+test('the pilot browser flag is supplied by the webpack build', async () => {
+  const require = createRequire(import.meta.url);
+  const source = await readFile(new URL('../src/linggan/browserConfig.js', import.meta.url), 'utf8');
+  const use = source.match(/typeof (__LINGGAN_PILOT_[A-Z_]+) === 'boolean'/);
+  assert.ok(use);
+  const definitions = require('../webpack.config.cjs').plugins.find(plugin => plugin.definitions).definitions;
+  assert.equal(typeof definitions[use[1]], 'boolean');
 });
