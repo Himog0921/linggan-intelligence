@@ -266,6 +266,10 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
   const work = (ref: string | undefined | null) =>
     list(snapshot?.works).find((w) => w.workRef === ref) ||
     extraWorks.get(ref || "");
+  const dialogWork = (ref: string) =>
+    dialogState?.work?.workRef === ref
+      ? dialogState.work
+      : dialogState?.snapshot?.works.find(candidate => candidate.workRef === ref) ?? work(ref);
   const topicName = (ref: string) => topic(ref)?.displayName || "主题";
 
   function persist(replace = false) {
@@ -1201,8 +1205,7 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
   }
 
   async function readWork(ref: string, fragmentId?: string) {
-    const w =
-      work(ref) || dialogState?.snapshot?.works?.find((w) => w.workRef === ref);
+    const w = dialogWork(ref);
     if (!w) return;
     const domainRef = state.domainRef;
     openDialog("reader", {
@@ -1971,7 +1974,7 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
       return;
     }
     if (action === "manual-save") {
-      const w = work(id);
+      const w = dialogWork(id);
       if (!w?.readable) return;
       openDialog("save", {
         manual: true,

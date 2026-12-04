@@ -1,11 +1,12 @@
 import { OperationsWorkBadge } from './OperationsCoverage';
 import { IntelligenceIcon } from '../../shared/IntelligenceIcon';
-import { Fragment, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { Fragment, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { TopicPatterns } from "./TopicPatterns";
 import { OverviewDetails, OverviewPages, SupplyMeter } from "./OverviewSections";
 import desktop from "./OverviewSections.module.css";
 import { OverviewReadouts } from "./OverviewReadouts";
 import { OverviewDistribution } from "./OverviewDistribution";
+import { TopicCover } from "./TopicCover";
 import { ViewSwitch } from "../../shared/ViewSwitch";
 import { SelectField } from "../../shared/SelectField";
 import { FindField } from "../../shared/FindField";
@@ -50,42 +51,6 @@ import type * as T from "./types";
 type ButtonAttrs = ButtonHTMLAttributes<HTMLButtonElement>;
 
 /** Read-only page projection inputs; commands stay in the controller. */
-function coverAssetUrl(value: unknown) {
-  if (typeof value !== "string") return null;
-  try {
-    const url = new URL(value, location.origin);
-    if (url.origin === location.origin &&
-      ["/api/local/media/", "/api/local/derivative/"].some(prefix => url.pathname.startsWith(prefix))) return url.href;
-  } catch {
-    // Invalid media handles are unavailable.
-  }
-  return null;
-}
-
-function TopicCoverImage({ original, thumbnail, label, fallback }: {
-  original: string | null;
-  thumbnail: string | null;
-  label: string;
-  fallback: ReactNode;
-}) {
-  const [failedThumbnail, setFailedThumbnail] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const src = failedThumbnail ? original : thumbnail ?? original;
-  if (!src || failed) return fallback;
-  return <img src={src} loading="lazy" alt={label} onError={() => {
-    if (!failedThumbnail && original && thumbnail && original !== thumbnail) setFailedThumbnail(true);
-    else setFailed(true);
-  }} />;
-}
-
-function coverImage(work: T.Work, fallback: ReactNode) {
-  const original = coverAssetUrl(work.media?.cover?.localAssetUrl);
-  const thumbnail = coverAssetUrl(work.media?.cover?.thumbnailUrl);
-  return <TopicCoverImage key={JSON.stringify([original, thumbnail])}
-    original={original} thumbnail={thumbnail}
-    label={String(esc(title(work)) ?? "") + "的已取得封面"} fallback={fallback} />;
-}
-
 export interface TopicOverviewContext {
   readonly state: Readonly<T.ViewState>;
   readonly selectedWorks: () => T.Work[];
@@ -291,7 +256,7 @@ export function createTopicOverview(context: TopicOverviewContext) {
                     data-id={esc(w.workRef)}
                     aria-label={"打开" + String(esc(title(w)) ?? "")}
                   >
-                    {coverImage(w, <span>封面<br />未载入</span>)}
+                    <TopicCover work={w} fallback={<span>封面<br />未载入</span>} />
                   </button>
                   <div className={cls("lgi-tm-evidence-copy")}>
                     <h3 title={esc(title(w))}>
@@ -2631,7 +2596,7 @@ export function createTopicOverview(context: TopicOverviewContext) {
             data-id={esc(w.workRef)}
             aria-label={"打开" + String(esc(title(w)) ?? "")}
           >
-            {coverImage(w, <span>▧<br />封面尚未采集</span>)}
+            <TopicCover work={w} fallback={<span>▧<br />封面尚未采集</span>} />
           </button>
           <div className={cls("lgi-tm-row lgi-tm-card-meta")}>
             <span>{esc(platformName(w.platform))}</span>

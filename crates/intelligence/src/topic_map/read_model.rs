@@ -248,7 +248,11 @@ impl TopicMapSnapshot {
                     digest.update(b"\n");
                     digest.update(&row_bytes);
                 }
-                Ok(format!("{:x}", digest.finalize()))
+                Ok(digest
+                    .finalize()
+                    .iter()
+                    .map(|byte| format!("{byte:02x}"))
+                    .collect())
             })
             .as_deref()
             .map_err(String::as_str)

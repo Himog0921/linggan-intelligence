@@ -274,7 +274,10 @@ describe("Topic React interaction and lifetime", () => {
       performanceSamples: { xhs: works.map(({ workRef, likes }) => [workRef, likes]) },
     };
     const fetcher = vi.fn(async (path: string) => jsonResponse(
-      path.includes("/summary?") ? first : path.includes("/overview?") ? all : defaultRead(path),
+      path.includes("/summary?") ? first : path.includes("/overview?") ? all :
+        path.startsWith("/api/local/work-resources/") && !path.includes("/comments?")
+          ? { item: { evidenceFragment: { text: "合成来源文字" } } }
+          : defaultRead(path),
     ));
     vi.stubGlobal("fetch", fetcher);
     page();
@@ -283,7 +286,9 @@ describe("Topic React interaction and lifetime", () => {
     expect(fetcher.mock.calls.some(([path]) => path.includes("/overview?"))).toBe(false);
     await userEvent.click(bar);
     const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByRole("button", { name: "合成材料 0" })).toBeVisible();
+    await userEvent.click(within(dialog).getByRole("button", { name: "合成材料 0", exact: true }));
+    await userEvent.click(await screen.findByRole("button", { name: "人工保留备选" }));
+    expect(await screen.findByRole("textbox", { name: "切入角度" })).toBeVisible();
     expect(document.querySelector('[data-action="load-next-materials"]')).toBeInTheDocument();
   });
   it("falls back to the original cover after a thumbnail load error", async () => {
