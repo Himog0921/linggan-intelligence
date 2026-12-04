@@ -18,13 +18,13 @@ export function TargetResearchProvider({data,params,children}:{data:Drawer;param
   const patch=(values:Record<string,string|null>,replace=false)=>navigate(listHref(params,values),{replace});
   const toggle=(work:string)=>{
     if(!uuid.test(work))return;
-    if(!valid){setMessage('对照选择无效，请清除后重新选择。');return;}
+    if(!valid){setMessage('所选作品有误，请清除后重选。');return;}
     if(selected.includes(work)){patch({inspect_works:selected.filter(v=>v!==work).join(',')||null,inspect_comparison_request:null});setMessage(null);return;}
-    if(selected.length===3){setMessage('最多同时对照 3 篇，请先移除或替换一篇。');return;}
+    if(selected.length===3){setMessage('最多同时对比 3 篇，请先移出一篇。');return;}
     patch({inspect_works:[...selected,work].join(','),inspect_comparison_request:null});setMessage(null);
   };
   const open=(panel:Panel,work?:string,values:Record<string,string|null>={})=>{
-    if(panel==='compare'&&(!valid||selected.length<2)){setMessage('请先选择 2—3 篇作品。');return;}
+    if(panel==='compare'&&(!valid||selected.length<2)){setMessage('请先选择 2–3 篇作品。');return;}
     if(work&&!uuid.test(work))return;
     const active=document.activeElement;
     returns.current.push({url:listHref(params),scroll:document.querySelector('.c-dw-body')?.scrollTop??0,focus:active instanceof HTMLElement?active.id:null});
@@ -58,27 +58,29 @@ export function TargetResearchProvider({data,params,children}:{data:Drawer;param
   },[params]);
   const cutoff=params.get('inspect_as_of');
   const value:ResearchContext={data,params,scope:{targetRef:data.target.targetRef,domain:params.get('domain')??'all',cutoff},selected:valid?selected:[],panel:params.get('inspect_panel'),focusedWork:focus&&uuid.test(focus)?focus:null,
-    message:message??(valid?null:'对照选择无效，请清除后重新选择。'),patch,toggle,open,back,
+    message:message??(valid?null:'所选作品有误，请清除后重选。'),patch,toggle,open,back,
     clear:()=>{setMessage(null);patch({inspect_works:null,inspect_comparison_request:null});},
     pinCutoff:(next)=>{if(!params.has('inspect_as_of'))patch({inspect_as_of:next},true);}};
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }
-export function WorkResearchActions({work,similar=true}:{work:string;similar?:boolean}){
+export function WorkResearchActions({work,similar=true,trace=true,compare=true}:{work:string;similar?:boolean;trace?:boolean;compare?:boolean}){
   const context=useOptionalTargetResearch();if(!context)return null;
+  const picked=context.selected.includes(work);
   return <span className={styles.rowActions}>
-    <ActionButton variant="quiet" aria-pressed={context.selected.includes(work)} onClick={()=>context.toggle(work)}>{context.selected.includes(work)?'移出对照':'加入对照'}</ActionButton>
+    {compare&&<ActionButton variant="quiet" aria-pressed={picked} onClick={()=>context.toggle(work)}>{picked?'移出对比':'加入对比'}</ActionButton>}
+    {trace&&<ActionButton id={`work-${work}-trace`} variant="quiet" onClick={()=>context.open('trace',work)}>数据变化</ActionButton>}
     {similar&&context.data.target.kind==='creator'&&<ActionButton id={`work-${work}-similar`} variant="quiet" onClick={()=>context.open('similar',work)}>相近旧作</ActionButton>}
-    <ActionButton id={`work-${work}-trace`} variant="quiet" onClick={()=>context.open('trace',work)}>观察轨迹</ActionButton>
   </span>;
 }
 export function ResearchSelectionBar(){
   const context=useTargetResearch();
   if(context.selected.length===0&&context.message===null)return null;
-  return <div className={styles.selection} aria-label="作品对照选择">
-    <span>已选 {context.selected.length} / 3 篇</span>
-    <div className={styles.selectedNames}>{context.selected.map((id,index)=><span key={id} title={context.data.catalog?.find(w=>w.publicRef===id)?.title??`作品 ${index+1}`}>{context.data.catalog?.find(w=>w.publicRef===id)?.title??`作品 ${index+1}`}</span>)}</div>
-    {context.message&&<span role="status">{context.message}</span>}
-    <ActionButton id="work-comparison-open" variant="outline" disabled={context.selected.length<2} onClick={()=>context.open('compare')}>并排对照</ActionButton>
-    <ActionButton variant="quiet" onClick={context.clear}>清除选择</ActionButton>
+  const title=(id:string,index:number)=>context.data.catalog?.find(w=>w.publicRef===id)?.title??`作品 ${index+1}`;
+  return <div className={styles.selection} aria-label="对比选择">
+    <span className={styles.selectionCount}>已选 <b>{context.selected.length}</b> / 3 篇</span>
+    <div className={styles.selectedNames}>{context.selected.map((id,index)=><span key={id} title={title(id,index)}>{title(id,index)}</span>)}</div>
+    {context.message&&<span role="status" className={styles.selectionMessage}>{context.message}</span>}
+    <ActionButton variant="quiet" onClick={context.clear}>清除</ActionButton>
+    <ActionButton id="work-comparison-open" variant="primary" disabled={context.selected.length<2} onClick={()=>context.open('compare')}>并排对比</ActionButton>
   </div>;
 }

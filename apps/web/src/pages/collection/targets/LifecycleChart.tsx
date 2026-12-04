@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 import type { Lifecycle } from './api';
 import { listHref } from './useWorkspace';
@@ -29,11 +30,8 @@ function ChartSwitch({
           </Link>
         ))}
       </nav>
-      {distribution ? (
-        <span className="life-trend-grain">复核信号 · 高讨论率 &gt; 20%</span>
-      ) : (
-        <nav className="life-grain-switch" aria-label="趋势粒度">
-          <span>粒度</span>
+      {distribution ? null : (
+        <nav className="life-grain-switch" aria-label="按月或按周">
           {[
             ['month', '按月'],
             ['week', '按周'],
@@ -65,9 +63,9 @@ function Grid({ max }: { max: number }) {
               x={50}
               y={y + 4}
               textAnchor="end"
-              aria-label={`精确数值 ${value}`}
+              aria-label={`${value}`}
             >
-              <title>精确数值 {value}</title>
+              <title>{value}</title>
               {compact(value)}
             </text>
           </g>
@@ -82,12 +80,15 @@ export function Chart({
   distribution,
   week,
   buckets,
+  note,
 }: {
   p: Lifecycle;
   params: URLSearchParams;
   distribution: boolean;
   week: boolean;
   buckets: Bucket[];
+  /** Coverage line shown under the chart title. */
+  note?: ReactNode;
 }) {
   const metric = metricLabel(p.metric),
     selected = params.get('life_work');
@@ -104,6 +105,7 @@ export function Chart({
         <div className="life-trend-head">
           <div>
             <h2>作品表现分布</h2>
+            {note}
           </div>
           <ChartSwitch params={params} distribution week={week} />
         </div>
@@ -114,11 +116,11 @@ export function Chart({
           </span>
           <span>
             <i className="life-legend-ring" />
-            高讨论率 &gt; 20%
+            评论超过点赞的 20%
           </span>
           <span>
             <i className="life-legend-new" />
-            最近巡查新增
+            最近巡查新发现
           </span>
         </div>
         <figure className="life-trend-figure">
@@ -130,9 +132,7 @@ export function Chart({
           >
             <title id="life-chart-title">创作者作品表现分布图</title>
             <desc id="life-chart-desc">
-              横轴为当前时间窗内合格作品的发布时间，纵轴为当前指标{metric}
-              的原始数值。每个可交互点代表一篇作品。橙红外圈表示评论／点赞超过 20%
-              的复核信号；评论或点赞未知、或点赞为零的作品不参与该信号。
+              横轴为发布时间，纵轴为{metric}。每个点代表一篇作品，橙红外圈表示评论数超过点赞数的 20%。
             </desc>
             <Grid max={maxY} />
             <line className="life-axis" x1={62} y1={416} x2={952} y2={416} />
@@ -141,7 +141,7 @@ export function Chart({
                 key={v.publicRef}
                 className={`life-point${v.new ? ' life-point-new' : ''}${v.discussionRate !== null && v.discussionRate > 0.2 ? ' life-point-high-discussion' : ''}${selected === v.publicRef ? ' life-point-selected' : ''}`}
                 href={listHref(params, { life_work: v.publicRef }, 'creator-lifecycle')}
-                aria-label={`${v.title ?? '标题未知'}，${v.date}，${metric} ${v.value}，${v.association === 'AUTHOR_CONFIRMED' ? '作者已确认' : '来自主页作品目录，详情作者待确认'}${v.new ? '，最近一次巡查新增' : ''}${v.discussionRate !== null && v.discussionRate > 0.2 ? `，评论／点赞 ${(v.discussionRate * 100).toFixed(0)}%（高讨论率复核信号）` : ''}`}
+                aria-label={`${v.title ?? '无标题'}，${v.date}，${metric} ${v.value}${v.new ? '，最近巡查新发现' : ''}${v.discussionRate !== null && v.discussionRate > 0.2 ? `，评论是点赞的 ${(v.discussionRate * 100).toFixed(0)}%` : ''}`}
                 aria-current={selected === v.publicRef ? 'true' : undefined}
               >
                 {v.discussionRate !== null && v.discussionRate > 0.2 && (
@@ -175,10 +175,9 @@ export function Chart({
             </text>
             <text
               className="life-axis-copy"
-              x={17}
-              y={222}
-              transform="rotate(-90 17 222)"
-              textAnchor="middle"
+              x={62}
+              y={12}
+              textAnchor="start"
             >
               {metric}
             </text>
@@ -213,13 +212,14 @@ export function Chart({
       <div className="life-trend-head">
         <div>
           <h2>作品表现趋势</h2>
+          {note}
         </div>
         <ChartSwitch params={params} distribution={false} week={week} />
       </div>
       <div className="life-trend-legend" aria-label="趋势图图例">
         <span>
           <i className="life-legend-bar" />
-          发布作品数
+          计入图表的作品数
         </span>
         <span>
           <i className="life-legend-line" />
@@ -227,11 +227,11 @@ export function Chart({
         </span>
         <span>
           <i className="life-legend-dash" />
-          当前窗口中位基准
+          图中作品中位数
         </span>
         <span>
           <i className="life-legend-ring" />
-          巡查新增
+          含巡查新发现
         </span>
       </div>
       <figure className="life-trend-figure">
@@ -243,8 +243,7 @@ export function Chart({
         >
           <title id="life-trend-chart-title">创作者作品表现趋势</title>
           <desc id="life-trend-chart-desc">
-            横轴为当前时间窗口的{week ? '按周' : '按月'}，柱形表示可分析作品数，墨线表示同一时间桶的{metric}
-            中位数，虚线表示当前窗口所有已纳入作品的{metric}中位数。橙红圆环仅表示该桶包含最近巡查新增作品。
+            横轴{week ? '按周' : '按月'}，柱形表示计入图表的作品数，墨线表示该时段{metric}中位数，虚线表示当前时间范围内计入图表的作品的{metric}中位数。橙红圆环表示该时段有巡查新发现的作品。
           </desc>
           <defs>
             <linearGradient id="life-trend-area-gradient" x1="0" y1="0" x2="0" y2="1">
@@ -275,14 +274,14 @@ export function Chart({
             x={952}
             y={coordinate(y(median) - 7)}
             textAnchor="end"
-            aria-label={`当前窗口精确中位数 ${median}`}
+            aria-label={`图中作品中位数 ${median}`}
           >
-            <title>当前窗口精确中位数 {median}</title>当前窗口中位 · {compact(median)}
+            <title>图中作品中位数 {median}</title>图中中位 {compact(median)}
           </text>
           <path className="life-trend-line" d={line} />
           {buckets.map((b, i) => (
             <a key={b.label} href={listHref(params,{life_bucket:b.label,life_work:null},'creator-lifecycle')}
-              aria-label={`${b.label}，${b.points.length} 篇当前可分析作品，${metric}中位数 ${medians[i] ?? 0}。选择后查看本桶作品并加入对照。`}
+              aria-label={`${b.label}，${b.points.length} 篇计入图表的作品，${metric}中位数 ${medians[i] ?? 0}。选择后查看这段时间计入图表的作品。`}
               aria-current={params.get('life_bucket')===b.label?'true':undefined}
               className={params.get('life_bucket')===b.label?'life-trend-bucket-selected':undefined}>
               {b.points.some((v) => v.new) && (
@@ -310,7 +309,7 @@ export function Chart({
               </text>
             ) : null,
           )}
-          <text className="life-trend-axis" x={17} y={222} transform="rotate(-90 17 222)" textAnchor="middle">
+          <text className="life-trend-axis" x={62} y={12} textAnchor="start">
             {metric}中位数
           </text>
         </svg>

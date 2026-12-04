@@ -1,27 +1,16 @@
 import type { Lifecycle } from './api';
 import { compact, exact, metricLabel, percentile, type Bucket } from './chartMath';
-function ReviewItem({
-  label,
-  emphasis,
-  value,
-  body,
-  exactLabel,
-}: {
-  label: string;
-  emphasis?: string;
-  value: string | number;
-  body: string;
-  exactLabel?: string;
-}) {
+import styles from './inspection/TargetResearch.module.css';
+
+function Figure({ label, value, hint }: { label: string; value: string | number; hint: string }) {
   return (
-    <div className="life-review-item">
-      <details>
-        <summary><span>{label}{emphasis&&` · ${emphasis}`}</span><strong title={exactLabel} aria-label={exactLabel}>{value}</strong></summary>
-        <p>{body}</p>
-      </details>
+    <div title={hint}>
+      <dt>{label}</dt>
+      <dd>{value}</dd>
     </div>
   );
 }
+/** Key readings for the current chart; each hint explains how the number is computed. */
 export function Review({
   p,
   week,
@@ -35,61 +24,25 @@ export function Review({
 }) {
   const values = p.points.map((v) => v.value),
     metric = metricLabel(p.metric),
-    newCount = p.points.filter((v) => v.new).length;
+    newCount = p.points.filter((v) => v.new).length,
+    low = percentile(values, 0.25) ?? 0,
+    high = percentile(values, 0.75) ?? 0,
+    median = percentile(values, 0.5) ?? 0;
   return (
-    <aside className="life-review" aria-label="复核摘要">
-      <div className="life-review-head">
-        <b>复核读数</b>
-      </div>
+    <dl className={`${styles.facts} ${styles.figures}`} aria-label="关键数字">
       {distribution ? (
         <>
-          <ReviewItem
-            label="典型区间"
-            exactLabel={`精确区间 ${exact(percentile(values, 0.25) ?? 0)}–${exact(percentile(values, 0.75) ?? 0)}`}
-            emphasis="25%–75%"
-            value={`${compact(percentile(values, 0.25) ?? 0)}–${compact(percentile(values, 0.75) ?? 0)}`}
-            body={`按当前纳入作品的${metric}第 25 至第 75 百分位计算，不表示行业常态或质量判断。`}
-          />
-          <ReviewItem
-            label="高讨论率"
-            emphasis="> 20%"
-            value={p.points.filter((v) => v.discussionRate !== null && v.discussionRate > 0.2).length}
-            body="只标记评论／点赞可判且超过 20% 的作品；它是复核信号，不改变纵轴指标。"
-          />
-          <ReviewItem
-            label="讨论率未可判"
-            value={p.points.filter((v) => v.discussionRate === null).length}
-            body="评论或点赞未知，或点赞为 0 时不计算比率，不写成低讨论率。"
-          />
+          <Figure label={`${metric}常见区间`} value={`${compact(low)}–${compact(high)}`} hint={`中间一半作品的${metric}范围（第 25 到 75 百分位）：${exact(low)}–${exact(high)}`} />
+          <Figure label="评论超过点赞 20%" value={`${p.points.filter((v) => v.discussionRate !== null && v.discussionRate > 0.2).length} 篇`} hint="评论数超过点赞数 20% 的作品，通常讨论较多" />
+          <Figure label="无法计算评论比例" value={`${p.points.filter((v) => v.discussionRate === null).length} 篇`} hint="缺少评论或点赞数据，或点赞为 0" />
         </>
       ) : (
         <>
-          <ReviewItem
-            label={`当前窗口中位${metric}`}
-            exactLabel={`精确中位数 ${exact(percentile(values, 0.5) ?? 0)}`}
-            value={compact(percentile(values, 0.5) ?? 0)}
-            body="只按当前可分析作品计算；缺少指标的作品不会以零参与中位数。"
-          />
-          <ReviewItem
-            label="发布密度"
-            value={`${(p.eligible / Math.max(1, buckets.length)).toFixed(1)} / ${week ? '活跃周' : '活跃月'}`}
-            body={`按当前可分析作品数除以 ${buckets.length} 个${week ? '活跃周' : '活跃月'}计算；没有发布的时间桶不参与分母。`}
-          />
-          <ReviewItem
-            label="最近巡查新增"
-            value={`${newCount} 篇`}
-            body="这里仅标记已进入当前可分析集的新增作品，未把读取未知写成零。"
-          />
+          <Figure label={`${metric}中位数`} value={compact(median)} hint={`图中作品${metric}的中位数：${exact(median)}`} />
+          <Figure label="图中作品密度" value={`${(p.eligible / Math.max(1, buckets.length)).toFixed(1)} 篇 / 活跃${week ? '周' : '月'}`} hint={`只计算有作品计入图表的 ${buckets.length} 个${week ? '周' : '月'}`} />
+          <Figure label="巡查新发现" value={`${newCount} 篇`} hint="最近一次巡查新发现、且已计入图表的作品" />
         </>
       )}
-      <details className="life-review-boundary">
-        <summary>复核边界</summary>
-        <p>
-          {distribution
-            ? '先点击具体作品查证其来源与语境；点的高低不等于内容价值。'
-            : '观察结果不等于结论。先查证单篇作品与其来源，再做解释。'}
-        </p>
-      </details>
-    </aside>
+    </dl>
   );
 }

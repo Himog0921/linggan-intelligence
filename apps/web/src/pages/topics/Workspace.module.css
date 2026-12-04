@@ -39,13 +39,18 @@
 }
 .topic-state {
   display: inline-flex;
-  align-items: baseline;
-  gap: var(--lgi-space-2);
-  padding: var(--lgi-space-2) var(--lgi-space-3);
-  border: calc(var(--lgi-space-1) * 0.25) solid var(--lgi-warning);
-  background: var(--lgi-warning-soft);
+  align-items: center;
+  gap: var(--lgi-badge-gap);
   color: var(--lgi-warning);
-  font: 700 var(--lgi-text-data) / 1 var(--lgi-font-sans);
+  font: var(--lgi-badge-weight) var(--lgi-badge-size) / 1 var(--lgi-font-sans);
+  white-space: nowrap;
+}
+.topic-state::before {
+  content: "";
+  flex: none;
+  width: var(--lgi-badge-mark);
+  height: var(--lgi-badge-mark);
+  background: var(--lgi-warning-dot);
 }
 .topic-definition h1 {
   margin: var(--lgi-space-5) 0 var(--lgi-space-3);
@@ -244,25 +249,26 @@
   font: 500 var(--lgi-text-label) / var(--lgi-lh-data) var(--lgi-font-mono);
 }
 .topic-role {
-  padding: var(--lgi-space-2) var(--lgi-space-3);
-  border: calc(var(--lgi-space-1) * 0.25) solid var(--lgi-border-strong);
-  font: 700 var(--lgi-text-label) / 1 var(--lgi-font-sans);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--lgi-badge-gap);
+  color: var(--lgi-body);
+  font: var(--lgi-badge-weight) var(--lgi-badge-size) / 1 var(--lgi-font-sans);
+  white-space: nowrap;
 }
-.topic-role[data-role="support"] {
-  border-color: var(--lgi-success);
-  background: var(--lgi-success-soft);
-  color: var(--lgi-success);
+.topic-role::before {
+  content: "";
+  flex: none;
+  width: var(--lgi-badge-mark);
+  height: var(--lgi-badge-mark);
+  background: var(--lgi-body);
 }
-.topic-role[data-role="challenge"] {
-  border-color: var(--lgi-danger);
-  background: var(--lgi-danger-soft);
-  color: var(--lgi-danger);
-}
-.topic-role[data-role="boundary"] {
-  border-color: var(--lgi-warning);
-  background: var(--lgi-warning-soft);
-  color: var(--lgi-warning);
-}
+.topic-role[data-role="support"] { color: var(--lgi-success); }
+.topic-role[data-role="support"]::before { background: var(--lgi-success-dot); }
+.topic-role[data-role="challenge"] { color: var(--lgi-danger); }
+.topic-role[data-role="challenge"]::before { background: var(--lgi-danger-dot); }
+.topic-role[data-role="boundary"] { color: var(--lgi-warning); }
+.topic-role[data-role="boundary"]::before { background: var(--lgi-warning-dot); }
 .topic-inspector {
   border-left: calc(var(--lgi-space-1) * 0.25) solid var(--lgi-border-solid);
 }

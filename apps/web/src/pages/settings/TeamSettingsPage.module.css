@@ -25,20 +25,31 @@
 .cellNote { display: block; color: var(--lgi-muted); font-size: var(--lgi-type-label-size); }
 .muted { color: var(--lgi-muted); }
 .selfTag {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--lgi-badge-gap);
   margin-inline-start: var(--lgi-space-2);
-  padding: 0 var(--lgi-space-1);
-  border: 1px solid var(--lgi-border);
-  color: var(--lgi-muted);
-  font-size: var(--lgi-type-label-size);
-  font-weight: normal;
+  color: var(--lgi-body);
+  font-size: var(--lgi-badge-size);
+  font-weight: var(--lgi-badge-weight);
+  vertical-align: middle;
+}
+.selfTag::before {
+  content: '';
+  flex: none;
+  width: var(--lgi-badge-mark);
+  height: var(--lgi-badge-mark);
+  background: var(--lgi-body);
 }
 .memberIdentity { display: grid; grid-template-columns: minmax(0, 1fr); }
 .memberIdentity small { color: var(--lgi-muted); font-size: var(--lgi-type-label-size); }
 .actions .consequence { color: var(--lgi-danger); }
-.memberStatus { display: inline-flex; align-items: center; gap: var(--lgi-space-2); white-space: nowrap; }
-.memberStatus::before { content: ''; width: var(--lgi-space-2); height: var(--lgi-space-2); border-radius: 50%; background: var(--lgi-muted); }
-.memberStatus[data-state='active']::before { background: var(--lgi-success); }
-.memberStatus[data-state='invited']::before { background: var(--lgi-signal); }
+.memberStatus { display: inline-flex; align-items: center; gap: var(--lgi-badge-gap); color: var(--lgi-unknown); font-size: var(--lgi-badge-size); font-weight: var(--lgi-badge-weight); white-space: nowrap; }
+.memberStatus::before { content: ''; flex: none; width: var(--lgi-badge-mark); height: var(--lgi-badge-mark); background: var(--lgi-unknown-dot); }
+.memberStatus[data-state='active'] { color: var(--lgi-success); }
+.memberStatus[data-state='active']::before { background: var(--lgi-success-dot); }
+.memberStatus[data-state='invited'] { color: var(--lgi-info); }
+.memberStatus[data-state='invited']::before { background: var(--lgi-info-dot); }
 .actions, .formActions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--lgi-space-3); }
 .members .actions { flex-wrap: nowrap; gap: var(--lgi-space-4); }
 .actions a { white-space: nowrap; }

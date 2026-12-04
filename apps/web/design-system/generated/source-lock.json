@@ -1,5 +1,5 @@
 {
-  "fingerprint": "a67449aeddc6c69072d9daac03f58a9079bbd871e3715997b368e80380dc8951",
+  "fingerprint": "ca85fd82c715da4b6f8f7c4820f62c4dc0ab2b15a36c47e2519a60f65f4d266e",
   "inputs": [
     {
       "path": "AGENTS.md",
@@ -267,7 +267,7 @@
     },
     {
       "path": "apps/web/src/pages/collection/targets/TargetDrawer.tsx",
-      "sha256": "eee214b806aa675fce0c82f5e5d0eb1863835b8d1e2dd81410f0f19eafc01595"
+      "sha256": "c7b383beb86b0fe426336938c5db38d4aaa0355acca082cee17e0879c66633ee"
     },
     {
       "path": "apps/web/src/pages/collection/targets/TargetModals.tsx",
@@ -279,35 +279,35 @@
     },
     {
       "path": "apps/web/src/pages/collection/targets/inspection/ContentComparisonPanel.tsx",
-      "sha256": "1af2b9060f5123d910c271858d0ad77a54c3448a0fd974409ebe356553600428"
+      "sha256": "3dcb7b4885682a94aa418511c6ff559684538dabac519c6af26c028824d152aa"
     },
     {
       "path": "apps/web/src/pages/collection/targets/inspection/ExactDetailGaps.tsx",
-      "sha256": "31dcd0bf2bb6b5e765fc4210818f6a69f7e3ad623b806072f63b97a82731fd3c"
+      "sha256": "61ab341d4492df187364360c2667749dfc351fa374e17f85c976f1b785a74740"
     },
     {
       "path": "apps/web/src/pages/collection/targets/inspection/InspectorSelect.tsx",
-      "sha256": "a58110e4dfe87b412a19c75df1f7e97617d59c24e7ea66f734a997e06ba3e051"
+      "sha256": "a79150835751b2b78bdfba5dedb47f4760caabf33d313a34b26cbd1f1e0582bf"
     },
     {
       "path": "apps/web/src/pages/collection/targets/inspection/KeywordRounds.tsx",
-      "sha256": "5d32d3fd04a222d5616f9534154db5711e380d77c696d7372200692c2bfad27f"
+      "sha256": "fa5665518c2c456e4eb88faf8f64c767981806c7a6d7ecc442b1b43d4d1cf388"
     },
     {
       "path": "apps/web/src/pages/collection/targets/inspection/ObservationTracePanel.tsx",
-      "sha256": "4d827e1ae156ddbf1889a392152bd50a6f14ffa0507476cd8bd01dc621ccb9b9"
+      "sha256": "119e74c98b1837acf896defb89705ddbea5afe498bd1be68865a712dae36acc7"
     },
     {
       "path": "apps/web/src/pages/collection/targets/inspection/RelatedWorksPanel.tsx",
-      "sha256": "16c3020faa4eca486d12276bdb38f6f509b51d2998e22c91b1c880ccc9c987c7"
+      "sha256": "56fd2bc1a716c4a586be795e2097f75fa830f97bf45b0defc8ce6c7dfbbec4c9"
     },
     {
       "path": "apps/web/src/pages/collection/targets/inspection/ResearchParts.tsx",
-      "sha256": "7c1cbb1257ee8d531d043cbc9f8a831647f98c8dee96c5da392b405863417d4f"
+      "sha256": "eb6906ffbcb086c4826dda1ed90fa14e2d4d252af974b56199e735e33e75f0cf"
     },
     {
       "path": "apps/web/src/pages/collection/targets/inspection/WorkComparisonPanel.tsx",
-      "sha256": "278db9bb138534f6d1f832f1ea04840671ee6904cbe82cc3bea648eafa8c0c2f"
+      "sha256": "2716ba8f19eb87e6c7c33d1fe887d5e552a34c7606d3c6887835a497716ad9fb"
     },
     {
       "path": "apps/web/src/pages/collection/tasks/RunDrawer.tsx",
@@ -391,7 +391,7 @@
     },
     {
       "path": "apps/web/src/pages/ops/Ops.module.css",
-      "sha256": "796f817060bce3cbe55d9b717262e7ed610151a8d0be9b5d629c84d7f2c2ca7f"
+      "sha256": "f128ac95ebc33901f06464f0111c692410f6543157b5fc1beed9e6ec783db0d1"
     },
     {
       "path": "apps/web/src/pages/ops/OpsFrame.tsx",
@@ -447,7 +447,7 @@
     },
     {
       "path": "apps/web/src/pages/settings/AiSettingsExperience.tsx",
-      "sha256": "f5d11580b9627434015d482eb2225414c9781d463fb30c2a2d2dd693bed1d786"
+      "sha256": "2e27aa00e6c780f58829949801138a19f36f5b6b7a276db66836edee3a49aa97"
     },
     {
       "path": "apps/web/src/pages/settings/AiSettingsFields.tsx",
@@ -467,7 +467,7 @@
     },
     {
       "path": "apps/web/src/pages/settings/TeamSettingsPage.module.css",
-      "sha256": "26af5f2ff16c3591a995b206423f64a13901584a8c9b8f342a67ea2f21f1bcdc"
+      "sha256": "6672241fbaedf9a4ea227636490013e3adbdb61b6a1929780af6c883a6c02d4d"
     },
     {
       "path": "apps/web/src/pages/settings/TeamSettingsPage.tsx",
@@ -487,7 +487,7 @@
     },
     {
       "path": "apps/web/src/pages/topics/Workspace.module.css",
-      "sha256": "71a428b22df8b12a2146de3a50eba011235da3920e34c766ecf72eb5b8d6a9f1"
+      "sha256": "92dd12cfea3d217c68ff6b343eb987310344c3319d706560e24ab9d9e517c8b2"
     },
     {
       "path": "apps/web/src/pages/topics/WorkspacePage.tsx",

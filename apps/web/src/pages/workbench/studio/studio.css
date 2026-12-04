@@ -91,15 +91,17 @@
 
 @keyframes lat{to{width:100%}}
 .gm-studio .btn svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.6}
-.gm-studio .chip{display:inline-flex;align-items:center;gap:var(--lgi-space-1);height:22px;padding:0 6px;border:1px solid var(--lgi-border);background:var(--lgi-canvas);font-size:var(--lgi-type-label-size);line-height:1;font-weight:500;color:var(--lgi-body);white-space:nowrap;vertical-align:middle}
-.gm-studio .chip.ok{border-color:transparent;background:var(--lgi-success-soft);color:var(--lgi-success)}
-.gm-studio .chip.warn{border-color:transparent;background:var(--lgi-warning-soft);color:var(--lgi-warning)}
-.gm-studio .chip.bad{border-color:transparent;background:var(--lgi-danger-soft);color:var(--lgi-danger)}
-.gm-studio .chip.info{border-color:transparent;background:var(--lgi-info-soft);color:var(--lgi-info)}
-.gm-studio .chip.unk{border-color:transparent;background:var(--lgi-unknown-soft);color:var(--lgi-unknown)}
-.gm-studio .chip.ink{border-color:var(--lgi-ink);background:var(--lgi-ink);color:var(--lgi-on-dark)}
-.gm-studio .chip.sig{border-color:transparent;background:var(--lgi-signal-soft);color:var(--lgi-signal)}
-.gm-studio .chip.demo{border-style:dashed;color:var(--lgi-muted);font-weight:400}
+/* Labels: coloured text + leading 6px square; no fill, no frame (LIDS primitives「色字 + 前置方块」). */
+.gm-studio .chip{display:inline-flex;align-items:center;gap:var(--lgi-badge-gap);padding:0;border:0;background:none;font-size:var(--lgi-badge-size);line-height:1.5;font-weight:var(--lgi-badge-weight);color:var(--lgi-body);white-space:nowrap;vertical-align:middle}
+.gm-studio .chip::before{content:"";flex:none;width:var(--lgi-badge-mark);height:var(--lgi-badge-mark);background:var(--lgi-body)}
+.gm-studio .chip.ok{color:var(--lgi-success)}.gm-studio .chip.ok::before{background:var(--lgi-success-dot)}
+.gm-studio .chip.warn{color:var(--lgi-warning)}.gm-studio .chip.warn::before{background:var(--lgi-warning-dot)}
+.gm-studio .chip.bad{color:var(--lgi-danger)}.gm-studio .chip.bad::before{background:var(--lgi-danger-dot)}
+.gm-studio .chip.info{color:var(--lgi-info)}.gm-studio .chip.info::before{background:var(--lgi-info-dot)}
+.gm-studio .chip.unk{color:var(--lgi-unknown)}.gm-studio .chip.unk::before{background:var(--lgi-unknown-dot)}
+.gm-studio .chip.ink{color:var(--lgi-ink)}.gm-studio .chip.ink::before{background:var(--lgi-ink)}
+.gm-studio .chip.sig{color:var(--lgi-signal-ink)}.gm-studio .chip.sig::before{background:var(--lgi-signal)}
+.gm-studio .chip.demo{color:var(--lgi-muted);font-weight:var(--lgi-weight-regular)}.gm-studio .chip.demo::before{background:var(--lgi-border-strong)}
 .gm-studio .dot{display:inline-block;width:6px;height:6px;flex:none}
 .gm-studio .dot.ok{background:var(--lgi-success-dot)}
 .gm-studio .dot.warn{background:var(--lgi-warning-dot)}
@@ -696,7 +698,7 @@
 .gm-studio .write .intent{gap:4px 8px;margin-bottom:8px;line-height:1.5}
 .gm-studio .write .intent>span:first-child{flex:0 0 48px}
 .gm-studio .write .intent>b{flex:0 1 calc(100% - 56px);min-width:0;overflow-wrap:anywhere}
-.gm-studio .write .intent .chip{height:20px;padding:0 4px}
+.gm-studio .write .intent .chip{height:20px;padding:0}
 .gm-studio .write .related{gap:4px 10px;padding:8px 10px;margin-bottom:12px;line-height:1.6}
 .gm-studio .write .cover-row{gap:16px;margin-bottom:16px}
 .gm-studio .write .cover-fields{min-width:0;gap:8px}
@@ -849,8 +851,9 @@
 .gm-studio .desk.has-insp .desk-hint{right:376px;max-width:calc(100% - 392px)}
 .gm-studio .desk .d-insp{border-left:1px solid var(--lgi-border);box-shadow:none}
 .gm-studio .desk .insp-head{min-height:52px;padding:10px 16px}
+.gm-studio .desk .insp-head .chip.ink::before{display:none}
 .gm-studio .desk .insp-head .chip.ink{padding:0;border:0;background:transparent;color:var(--lgi-ink);font-size:var(--lgi-type-body-size);font-weight:600}
-.gm-studio .desk .insp-head .chip.demo{border:0;background:var(--lgi-studio-hover-soft);color:var(--lgi-muted);font-size:var(--lgi-type-aux-size)}
+.gm-studio .desk .insp-head .chip.demo{border:0;background:none;color:var(--lgi-muted);font-size:var(--lgi-type-aux-size)}
 .gm-studio .desk .modal-x{border:0;background:transparent;color:var(--lgi-muted);width:28px;height:28px}
 .gm-studio .desk .modal-x:hover{background:var(--lgi-studio-hover-soft);color:var(--lgi-ink)}
 .gm-studio .desk .insp-body{padding:4px 20px 20px;gap:4px}
