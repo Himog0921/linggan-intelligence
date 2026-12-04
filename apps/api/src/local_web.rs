@@ -3108,7 +3108,7 @@ async fn collection_target_rule_command(
             })
             .flatten(),
     };
-    let first_run_now = form.first_run_now.as_deref() == Some("on");
+    let first_run_now = matches!(form.first_run_now.as_deref(), Some("on" | "true"));
     match apply_monitor_rule_command_with_first_run(database, &command, first_run_now).await {
         // **`Ok` 不等于「命令被接受了」。** 这套命令系统里 Rust 的 `Err` 只留给基础设施故障；
         // 「版本过期」「被拒」「重放」都是耐久事实，走 `Ok(receipt)` 带回执。只看 `Ok`/`Err`
