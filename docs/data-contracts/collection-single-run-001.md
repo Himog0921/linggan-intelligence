@@ -1,7 +1,7 @@
 # COLLECTION-SINGLE-RUN-001 · 一次采集的持久范围与读取合同
 
 > 状态: 代码事实优先
-> 最后核对: 2026-10-28（0180 增量：主页浅看、精选研究、none 评论模式；此前 2026-10-25 up_to 增量、控制探针锁争用修复候选）
+> 最后核对: 2026-12-05（`sample_30` 同页回复采样规则。其余范围沿用 2026-10-28 核对）
 > 适用范围: Issue #398 / Draft PR #406 的单次采集候选；0125 migration、Rust、正式插件 0.8.61
 > 事实来源: Mog 完整交接授权；本分支 collection_run、原 Request/Admission/WorkOrder/Lease/Package/Receipt 与共享材料代码
 > 冲突时以谁为准: 用户最新授权、可执行合同和真实运行结果；本合同不代表合并、业务库迁移或发布
@@ -28,7 +28,7 @@
 
 | 模式 | 用户范围 | 分段/恢复 |
 | --- | --- | --- |
-| sample_30 | 每篇最多 30 条唯一总记录，含回复；每主评论最多 2 回复 | 首段为原标准窗口；部分交付后扣除本轮原始稳定 ID，续段只派剩余额度，并带 knownReplyCounts 保留跨段每主评论回复额度 |
+| sample_30 | 同一详情页展开折叠回复，主评和回复按平台评论 ID 去重，合计每篇最多 30 条。平台显示总数不超过 30 时不限单楼，超过 30 或总数未知时每楼最多 2 条 | 部分交付后扣除本轮已接纳的原始稳定 ID，续段只派剩余额度。需要限制单楼时，执行端使用 `knownReplyCounts` 保留跨段的单楼额度 |
 | all_public | 尽量遍历本轮可访问主评论及回复，保留开始/结束与缺口 | newUniqueLimit=30 为一次执行的有界新增额度，maxScrollRounds/maxDurationSeconds 是执行预算；不是采全目标上限，没有每主评论 2 回复或总 30 上限 |
 | up_to（2026-10-23 新增，`commentTarget` 1–1000） | 每篇采到 `commentTarget` 条不重复记录（含回复）就停；评论区先走到尽头也结束 | 与 all_public 同一遍历（TaskSpec 对插件仍写 `all_public`，原意图另记 `commentTarget`），每段 `newUniqueLimit=min(30, 目标−本轮已接纳稳定 ID)`；本轮已接纳稳定 ID 达到目标即完成，否则按 all_public 的遍历判据收尾。只有它带 `commentTarget`，其余范围带了即 422；请求未带该字段时指纹与旧请求逐字节一致 |
 | none（0180 新增；页面只在主页浅看与文字版精选里使用） | 不采评论、不取媒体：浅看只做作者主页发现；文字版精选只取笔记详情正文 | TaskSpec 对插件仍写 `sample_30`，但详情阶段 commentLimit 与 replyExpandLimit 为 0、不请求媒体与识别；已有合格详情的作品直接复用、不新建工单，其余取到详情即以 `checkpoint.detailComplete` 收尾；run 在全部作品 detailComplete 后结束。服务端校验不按来源限制该取值，其他来源搭配 `none` 未经验证，不应使用 |
