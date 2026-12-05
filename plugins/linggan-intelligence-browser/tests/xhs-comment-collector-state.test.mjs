@@ -480,6 +480,72 @@ test('incremental actual DOM fallback excludes synthetic root and reply IDs', as
  assert.deepEqual(result.comments.map((c)=>c.commentId),['stable-root']); assert.equal(result.total,1);
 });
 
+test('standard detail unfolds replies on this page and applies the limit to unique comment IDs', async (t) => {
+  const saved = { window: globalThis.window, document: globalThis.document, chrome: globalThis.chrome };
+  t.after(() => Object.assign(globalThis, saved));
+  const comment = (id) => ({
+    dataset: { commentId: id }, innerText: `合成评论 ${id}`,
+    querySelector: () => null, querySelectorAll: () => [], getAttribute: () => null,
+  });
+  let publicCount;
+  let replies;
+  let clicks;
+  let hiddenReplies;
+  const trigger = {
+    textContent: '展开更多回复',
+    click() {
+      clicks++;
+      replies.push(comment('61c90b0f000000001803854f'), ...hiddenReplies);
+      hiddenReplies = [];
+    },
+  };
+  const root = comment('root');
+  const parent = {
+    querySelector: () => root,
+    querySelectorAll(selector) {
+      if (selector === '.comment-item.comment-item-sub') return replies;
+      return selector === 'div.show-more' && hiddenReplies.length ? [trigger] : [];
+    },
+  };
+  const container = {
+    get innerText() { return publicCount == null ? '评论 暂无回复 - THE END -' : `共 ${publicCount} 条评论 - THE END -`; },
+    getBoundingClientRect: () => ({ width: 300, height: 300 }),
+    querySelector: () => parent,
+    querySelectorAll(selector) {
+      if (selector === 'div.show-more') return parent.querySelectorAll(selector);
+      return selector === '.parent-comment' || selector === '.parent-comment, .comment-item' ? [parent] : [];
+    },
+  };
+  globalThis.window = {
+    location: { href: 'https://www.xiaohongshu.com/explore/standardfolded', pathname: '/explore/standardfolded' },
+    getComputedStyle: () => ({ display: 'block', visibility: 'visible', opacity: '1' }),
+  };
+  globalThis.document = {
+    body: { innerText: '' }, documentElement: container, querySelector: () => null,
+    querySelectorAll: (selector) => selector === '.comments-container' ? [container] : [],
+  };
+  globalThis.chrome = { runtime: { getURL: () => '' } };
+
+  for (const [shown, hidden, expectedTotal] of [[5, 3, 5], [30, 34, 30], [31, 34, 3], [null, 4, 3]]) {
+    publicCount = shown;
+    replies = [comment('comment-61c90b0f000000001803854f')];
+    hiddenReplies = Array.from({ length: hidden }, (_, i) => comment(`reply-${i + 2}`));
+    clicks = 0;
+    const result = await collectComments({
+      noteId: 'standardfolded', observedNoteId: 'standardfolded',
+      maxTotal: 30, maxSubComments: 2, expandSampledReplies: true,
+      publicCommentCount: shown === 5 ? 42 : shown == null ? 0 : null,
+      taskSpec: { commentMode: 'sample_30' }, executionPolicy: { minimumCooldownMs: 0 },
+      persist: false, emitReceipt: false,
+    });
+    assert.equal(clicks, 1, `page total ${shown ?? 'unknown'}`);
+    assert.equal(result.total, expectedTotal);
+    assert.equal(result.collectionReceipt.pageCommentCount, shown);
+    assert.equal(new Set(result.comments.map(({ commentId }) => commentId)).size, expectedTotal);
+    assert.equal(result.comments.filter(({ parentCommentId }) => parentCommentId === 'root').length, expectedTotal - 1);
+  }
+});
+
 test('DOM pagination arriving during a scan is consumed before THE END can close a segment', async (t) => {
   const saved = { window: globalThis.window, document: globalThis.document, chrome: globalThis.chrome };
   const node = (id) => ({
@@ -575,6 +641,19 @@ test('all_public progresses beyond 30 and two replies with traversal evidence', 
   assert.deepEqual(resumed.comments.map(c=>c.commentId),['deep-reply-1'],'a resumed sample preserves the total per-root two reply cap');
   const exhausted=await collectComments({noteId:'deep-api-fixture',observedNoteId:'deep-api-fixture',persist:false,emitReceipt:false,maxTotal:20,maxSubComments:2,executionPolicy:{minimumCooldownMs:0},taskSpec:{commentMode:'sample_30',incrementalCommentBudget:{knownCommentIds:['deep-root','deep-reply-0','deep-reply-1'],knownReplyCounts:{'deep-root':2},newUniqueLimit:20,maxScrollRounds:50,maxDurationSeconds:180}}});
   assert.equal(exhausted.total,0,'no third reply enters a standard sample after restart');
+
+  const aliasedId = '61c90b0f000000001803854f';
+  root.sub_comments = [`comment-${aliasedId}`, aliasedId, 'second-unique-reply']
+    .map(id => ({ id, content: '合成回复内容' }));
+  root.sub_comment_count = root.sub_comments.length;
+  const countedAfterDeduplication = await collectComments({
+    noteId: 'deep-api-fixture', observedNoteId: 'deep-api-fixture', publicCommentCount: 31,
+    maxTotal: 30, maxSubComments: 2, expandSampledReplies: true,
+    taskSpec: { commentMode: 'sample_30' }, executionPolicy: { minimumCooldownMs: 0 },
+    persist: false, emitReceipt: false,
+  });
+  assert.deepEqual(countedAfterDeduplication.comments.map(c => c.commentId),
+    ['deep-root', `comment-${aliasedId}`, 'second-unique-reply']);
 });
 
 

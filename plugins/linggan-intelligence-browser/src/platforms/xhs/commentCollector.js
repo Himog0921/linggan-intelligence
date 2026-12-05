@@ -432,8 +432,16 @@ export async function collectComments({
   publicCommentCount = null,
   observedNoteId = '',
   executionPolicy = {},
+  expandSampledReplies = false,
 } = {}) {
   const commentMode = taskSpec?.commentMode;
+  const readPublicCommentCount = () => {
+    if (!expandSampledReplies) return publicCommentCount;
+    const context = getActiveCommentsContext();
+    if (context.publicCommentCount != null) return context.publicCommentCount;
+    // A footer count of zero cannot establish an empty discussion when the page has comment rows.
+    return context.hasCommentItems && Number(publicCommentCount) === 0 ? null : publicCommentCount;
+  };
   if (taskSpec?.collectionRunRef) {
     const localPause=waitIfPaused,localStop=shouldStop;
     let controlBlocked=false;
@@ -453,10 +461,23 @@ export async function collectComments({
   const incrementalBudget = normalizeIncrementalCommentBudget(taskSpec?.incrementalCommentBudget, commentMode);
   if (onSnapshot && commentMode) {
     const persistSnapshot=onSnapshot;
-    onSnapshot=snapshot=>persistSnapshot(withCommentCollectionReceipt({...snapshot,commentMode}, {noteId,maxTotal,publicCommentCount,observedNoteId,incrementalBudget,commentMode}));
+    onSnapshot=snapshot=>persistSnapshot(withCommentCollectionReceipt({...snapshot,commentMode}, {noteId,maxTotal,publicCommentCount:readPublicCommentCount(),observedNoteId,incrementalBudget,commentMode}));
   }
   const budgetState = incrementalBudget ? { remainingRounds: incrementalBudget.maxScrollRounds, deadline: Date.now() + incrementalBudget.maxDurationSeconds * 1000, exhausted: false } : null;
   if (incrementalBudget) maxTotal = incrementalBudget.newUniqueLimit;
+  // The note counter and the page header both describe the public set. Prefer the
+  // active comment header when it arrives later, and retain the frozen per-root cap
+  // when the platform has supplied no usable count.
+  const sampleReplyLimit = expandSampledReplies && commentMode !== 'all_public'
+    ? () => {
+        const count = readPublicCommentCount();
+        const numericCount = count == null || String(count).trim() === '' ? NaN : Number(count);
+        return Number.isInteger(numericCount) && numericCount >= 0 && numericCount <= 30
+          ? 0
+          : maxSubComments;
+      }
+    : null;
+  if (sampleReplyLimit) maxTotal = Math.min(maxTotal || 30, 30);
   const diagnose = createCommentDiagnostics(budgetState, Boolean(taskSpec?.collectionRunRef));
   const budgetShouldStop = () => shouldStop() || Boolean(budgetState && Date.now() >= budgetState.deadline);
   const actionGate = createCommentActionGate({
@@ -474,6 +495,7 @@ export async function collectComments({
     budgetState,
     diagnose,
     maxSubComments,
+    sampleReplyLimit,
     onProgress,
     onSnapshot,
     shouldStop: budgetShouldStop,
@@ -491,7 +513,7 @@ export async function collectComments({
       stopReason: apiResult.stopReason,
       traversal: apiResult.traversal,
       commentMode,
-    }, { noteId, maxTotal, publicCommentCount, observedNoteId, incrementalBudget }), {
+    }, { noteId, maxTotal, publicCommentCount: readPublicCommentCount(), observedNoteId, incrementalBudget }), {
       noteId,
       apiProbe: apiResult.probe,
     });
@@ -518,6 +540,7 @@ export async function collectComments({
     budgetState,
     diagnose,
     maxSubComments,
+    sampleReplyLimit,
     onProgress,
     onSnapshot,
     shouldStop: budgetShouldStop,
@@ -535,7 +558,7 @@ export async function collectComments({
   const normalizedResult = withCommentCollectionReceipt(result, {
     noteId,
     maxTotal,
-    publicCommentCount,
+    publicCommentCount: readPublicCommentCount(),
     observedNoteId,
     incrementalBudget,
     commentMode,
@@ -573,7 +596,7 @@ function withCommentCollectionReceipt(result = {}, {
 } = {}) {
   const context = getActiveCommentsContext();
   const total = Number(result?.total ?? (Array.isArray(result?.comments) ? result.comments.length : 0)) || 0;
-  const explicitEmptyState = Boolean(context?.hasExplicitEmptyState);
+  const explicitEmptyState = total === 0 && !context?.hasCommentItems && context?.hasExplicitEmptyState === true;
   const stopReason = String(result?.stopReason || '').trim()
     || (explicitEmptyState ? 'explicit_empty_state' : 'collector_returned_partial');
   const targetIdentity = resolveXhsCommentTargetIdentity({
@@ -610,15 +633,19 @@ function withCommentCollectionReceipt(result = {}, {
 }
 
 function buildCommentSeenId(comment) {
-  return String(comment?.commentId || '').trim();
+  return String(comment?.platformCommentId || comment?.commentId || '').trim();
 }
 
-export function initializeCollectedComments(initialComments = []) {
+function normalizeXhsCommentId(id) {
+  return id.replace(/^comment-([0-9a-f]{24})$/i, '$1');
+}
+
+export function initializeCollectedComments(initialComments = [], normalizeId = id => id) {
   const allComments = [];
   const seenIds = new Set();
   const list = Array.isArray(initialComments) ? initialComments : [];
   list.forEach((comment) => {
-    const seenId = buildCommentSeenId(comment);
+    const seenId = normalizeId(buildCommentSeenId(comment));
     if (!seenId || seenIds.has(seenId)) return;
     seenIds.add(seenId);
     allComments.push(comment);
@@ -679,6 +706,7 @@ async function collectCommentsViaApi({
   noteUrl = '',
   maxTotal = 0,
   maxSubComments = BATCH_CONFIG.maxSubComments,
+  sampleReplyLimit = null,
   onProgress = null,
   onSnapshot = null,
   shouldStop = () => false,
@@ -697,8 +725,11 @@ async function collectCommentsViaApi({
   let container = resolveContainer();
 
   const allComments = [];
-  const seenIds = new Set(incrementalBudget?.knownCommentIds || []);
-  const replyCounts=new Map(Object.entries(incrementalBudget?.knownReplyCounts || {}));
+  const normalizeId = sampleReplyLimit ? normalizeXhsCommentId : id => id;
+  const requiresStableId = Boolean(incrementalBudget || sampleReplyLimit);
+  const seenIds = new Set((incrementalBudget?.knownCommentIds || []).map(normalizeId));
+  const replyCounts = new Map(Object.entries(incrementalBudget?.knownReplyCounts || {})
+    .map(([id, count]) => [normalizeId(id), count]));
   const depthMode = String(commentDepthMode || COMMENT_DEPTH_MODE.TWO_LEVEL).trim() || COMMENT_DEPTH_MODE.TWO_LEVEL;
   let noNewCount = 0;
   const maxNoNew = depthMode === COMMENT_DEPTH_MODE.ALL_REPLIES ? 8 : 4;
@@ -849,13 +880,15 @@ async function collectCommentsViaApi({
       apiObserved = apiObserved
         || hydratedSnapshot.pages.length > 0
         || hydratedSnapshot.subPages.length > 0;
+      const perRootLimit = sampleReplyLimit?.() ?? maxSubComments;
       const apiComments = buildXhsCommentsFromSnapshot(hydratedSnapshot, {
         noteId,
         noteUrl,
         url: noteUrl,
         contentId,
       }, {
-        maxSubComments: depthMode === COMMENT_DEPTH_MODE.ALL_REPLIES ? 0 : maxSubComments,
+        // Standard detail applies its per-root limit after merging API and DOM identities.
+        maxSubComments: sampleReplyLimit || depthMode === COMMENT_DEPTH_MODE.ALL_REPLIES ? 0 : maxSubComments,
         sortMode: 'unknown',
         collectionRunId,
         qualityMeta: hydrationDegraded
@@ -884,11 +917,17 @@ async function collectCommentsViaApi({
         await waitIfPaused();
         if (shouldStop()) break;
         if (maxTotal > 0 && allComments.length >= maxTotal) break;
-        const key = incrementalBudget ? String(comment.platformCommentId || comment.commentId || '') : `${comment.commentId}|${comment.parentCommentId || ''}|${comment.level || 1}`;
-        if (!comment.commentId || seenIds.has(key) || (incrementalBudget && comment.qualityReason === 'synthetic_comment_id')) continue;
-        const root=String(comment.rootCommentId || comment.parentCommentId || '');
-        if (comment.parentCommentId && incrementalBudget?.knownReplyCounts && (replyCounts.get(root)||0)>=2) continue;
-        if (comment.parentCommentId && incrementalBudget?.knownReplyCounts) replyCounts.set(root,(replyCounts.get(root)||0)+1);
+        const key = requiresStableId
+          ? normalizeId(buildCommentSeenId(comment))
+          : `${comment.commentId}|${comment.parentCommentId || ''}|${comment.level || 1}`;
+        if (!key || seenIds.has(key) || (requiresStableId && comment.qualityReason === 'synthetic_comment_id')) continue;
+        if (comment.parentCommentId) {
+          const root = normalizeId(String(comment.rootCommentId || comment.parentCommentId));
+          const limit = sampleReplyLimit ? perRootLimit : incrementalBudget?.knownReplyCounts ? 2 : 0;
+          const count = replyCounts.get(root) || 0;
+          if (limit > 0 && count >= limit) continue;
+          replyCounts.set(root, count + 1);
+        }
         seenIds.add(key);
         allComments.push(comment);
         foundNew = true;
@@ -1040,7 +1079,9 @@ async function collectCommentsViaApi({
       repliesExhausted: retainedSnapshot?.hydrationMeta?.pending === false && apiReplyTraversalExhausted(retainedSnapshot) && !finalSignals.hasExpandableReplies,
       identityReliable: !unreliableIdentitySeen && allComments.every(c => c.qualityReason !== 'synthetic_comment_id'),
     },
-    needsDomContinuation: (apiNeedsDomFallback && hasDomComments) || shouldContinueDomAfterApi({
+    needsDomContinuation: (apiNeedsDomFallback && hasDomComments)
+      || (Boolean(sampleReplyLimit) && allComments.length < maxTotal && finalSignals.hasExpandableReplies)
+      || shouldContinueDomAfterApi({
       depthMode,
       hydrationDegraded: hydrationDegradedEver,
       hasExpandableReplies: finalSignals.hasExpandableReplies,
@@ -1069,6 +1110,7 @@ async function collectCommentsFromDom({
   noteUrl = '',
   maxTotal = 0,
   maxSubComments = BATCH_CONFIG.maxSubComments,
+  sampleReplyLimit = null,
   onProgress = null,
   onSnapshot = null,
   shouldStop = () => false,
@@ -1092,16 +1134,25 @@ async function collectCommentsFromDom({
 
   await rewindCommentSurface(container, { actionGate, shouldStop, waitIfPaused });
 
-  const seeded = initializeCollectedComments(initialComments);
-  const allComments = seeded.allComments;
-  const seenIds = seeded.seenIds;
-  const replyCounts=new Map(Object.entries(incrementalBudget?.knownReplyCounts || {}));
-  for(const c of allComments) if(c.parentCommentId) replyCounts.set(c.rootCommentId,(replyCounts.get(c.rootCommentId)||0)+1);
-  for (const id of incrementalBudget?.knownCommentIds || []) seenIds.add(id);
+  const normalizeId = sampleReplyLimit ? normalizeXhsCommentId : id => id;
+  const seeded = initializeCollectedComments(initialComments, normalizeId);
+  const { allComments, seenIds } = seeded;
+  const replyCounts = new Map(Object.entries(incrementalBudget?.knownReplyCounts || {})
+    .map(([id, count]) => [normalizeId(id), count]));
+  const seededRootIds = new Map();
+  for (const comment of allComments) {
+    if (comment.parentCommentId) {
+      const root = normalizeId(comment.rootCommentId || comment.parentCommentId);
+      replyCounts.set(root, (replyCounts.get(root) || 0) + 1);
+    } else if (sampleReplyLimit) {
+      seededRootIds.set(normalizeId(comment.commentId), comment.commentId);
+    }
+  }
+  for (const id of incrementalBudget?.knownCommentIds || []) seenIds.add(normalizeId(id));
   const depthMode = String(commentDepthMode || COMMENT_DEPTH_MODE.TWO_LEVEL).trim() || COMMENT_DEPTH_MODE.TWO_LEVEL;
   let noNewCount = 0;
   const maxNoNew = depthMode === COMMENT_DEPTH_MODE.ALL_REPLIES ? 8 : DEFAULT_DOM_TOP_UP_MAX_NO_NEW;
-  const shouldExpandReplies = depthMode === COMMENT_DEPTH_MODE.ALL_REPLIES;
+  const shouldExpandReplies = Boolean(sampleReplyLimit) || depthMode === COMMENT_DEPTH_MODE.ALL_REPLIES;
   const stalledReplyControls = new WeakSet();
   const stalledReplySurfaces = new Set();
   let unreliableIdentitySeen = !initialIdentityReliable;
@@ -1139,6 +1190,8 @@ async function collectCommentsFromDom({
     diagnose('dom', { captured: allComments.length });
     const scannedSurface = getCommentSurfaceFingerprint(container);
     const parentComments = container.querySelectorAll('.parent-comment');
+    const perRootLimit = sampleReplyLimit?.() ?? maxSubComments;
+    const requiresStableId = Boolean(incrementalBudget || sampleReplyLimit);
     let foundNew = false;
 
     for (const parentEl of parentComments) {
@@ -1146,11 +1199,11 @@ async function collectCommentsFromDom({
       if (shouldStop()) break;
       if (maxTotal > 0 && allComments.length >= maxTotal) break;
 
-      const mainItemEl = parentEl.querySelector(':scope > .comment-item:not(.comment-item-sub)')
-        || parentEl.querySelector('.comment-item:not(.comment-item-sub)');
+      const mainItemEl = findMainCommentItem(parentEl);
       const mainComment = parseCommentNode(mainItemEl);
       unreliableIdentitySeen ||= Boolean(mainItemEl && (!mainComment || mainComment.qualityReason==='synthetic_comment_id'));
-      const mainIsNew = Boolean(mainComment?.commentId && (!incrementalBudget || mainComment.qualityReason !== 'synthetic_comment_id') && !seenIds.has(mainComment.commentId));
+      const mainId = normalizeId(mainComment?.commentId || '');
+      const mainIsNew = Boolean(mainId && (!requiresStableId || mainComment.qualityReason !== 'synthetic_comment_id') && !seenIds.has(mainId));
 
       if (mainComment) {
         mainComment.noteId = noteId;
@@ -1173,7 +1226,7 @@ async function collectCommentsFromDom({
 
       if (mainIsNew) {
         foundNew = true;
-        seenIds.add(mainComment.commentId);
+        seenIds.add(mainId);
         allComments.push(mainComment);
       }
 
@@ -1182,27 +1235,31 @@ async function collectCommentsFromDom({
 
       for (const subEl of subItems) {
         await waitIfPaused();
-        if (maxSubComments > 0 && subCount >= maxSubComments) break;
+        if (!sampleReplyLimit && perRootLimit > 0 && subCount >= perRootLimit) break;
         if (maxTotal > 0 && allComments.length >= maxTotal) break;
 
         const subComment = parseCommentNode(subEl);
-        unreliableIdentitySeen ||= !subComment || subComment.qualityReason==='synthetic_comment_id';
-        if (!subComment || (incrementalBudget && (subComment.qualityReason === 'synthetic_comment_id' || mainComment?.qualityReason === 'synthetic_comment_id')) || seenIds.has(subComment.commentId)) continue;
+        const subId = normalizeId(subComment?.commentId || '');
+        unreliableIdentitySeen ||= !subComment || subComment.qualityReason === 'synthetic_comment_id';
+        if (!subId || seenIds.has(subId) || (requiresStableId && (!mainComment
+          || subComment.qualityReason === 'synthetic_comment_id' || mainComment.qualityReason === 'synthetic_comment_id'))) continue;
 
-        const root=mainComment?.commentId || '';
-        if (incrementalBudget?.knownReplyCounts && (replyCounts.get(root)||0)>=2) continue;
-        if (incrementalBudget?.knownReplyCounts) replyCounts.set(root,(replyCounts.get(root)||0)+1);
-        seenIds.add(subComment.commentId);
+        const limit = sampleReplyLimit ? perRootLimit : incrementalBudget?.knownReplyCounts ? 2 : 0;
+        const count = replyCounts.get(mainId) || 0;
+        if (limit > 0 && count >= limit) break;
+        replyCounts.set(mainId, count + 1);
+        seenIds.add(subId);
         foundNew = true;
+        const parentId = seededRootIds.get(mainId) || mainComment?.commentId || '';
         subComment.noteId = noteId;
         subComment.noteUrl = noteUrl;
         subComment.contentId = contentId;
         subComment.commentEntityId = `xhs_${noteId}_${subComment.commentId}`;
         subComment.platformCommentId = subComment.commentId;
-        subComment.parentCommentId = mainComment?.commentId || '';
-        subComment.rootCommentId = mainComment?.commentId || subComment.commentId;
+        subComment.parentCommentId = parentId;
+        subComment.rootCommentId = parentId || subComment.commentId;
         subComment.level = 2;
-        subComment.replyToCommentId = mainComment?.commentId || '';
+        subComment.replyToCommentId = parentId;
         subComment.replyToUserName = subComment.replyToUserName || subComment.replyToNickname || mainComment?.author || '';
         subComment.sortMode = 'unknown';
         subComment.platform = 'xhs';
@@ -1240,8 +1297,15 @@ async function collectCommentsFromDom({
       }));
     }
 
-    if (shouldExpandReplies) {
-      const expandableTarget = findNextExpandableReplyTarget(container, { stalledReplyControls, stalledReplySurfaces });
+    if (shouldExpandReplies && (!maxTotal || allComments.length < maxTotal)) {
+      const expansionOptions = { stalledReplyControls, stalledReplySurfaces };
+      if (sampleReplyLimit && perRootLimit > 0) {
+        expansionOptions.mayExpandParent = (parent) => {
+          const rootId = normalizeId(readDomCommentId(findMainCommentItem(parent)));
+          return Boolean(rootId) && (replyCounts.get(rootId) || 0) < perRootLimit;
+        };
+      }
+      const expandableTarget = findNextExpandableReplyTarget(container, expansionOptions);
       if (expandableTarget) {
         onProgress?.(withPageCommentCount({
           status: 'collecting',
@@ -1275,7 +1339,7 @@ async function collectCommentsFromDom({
             current: allComments.length,
             message: `当前回复入口未产生新数据，继续检查其他楼层（已取得 ${allComments.length} 条）`,
           }, container));
-          if (findNextExpandableReplyTarget(container, { stalledReplyControls, stalledReplySurfaces })) continue;
+          if (findNextExpandableReplyTarget(container, expansionOptions)) continue;
         }
       }
     }
@@ -1710,15 +1774,22 @@ function extractMentionLinks(el, profileUrl = '') {
     .filter((url, index, list) => url && url !== currentProfile && list.indexOf(url) === index);
 }
 
+function findMainCommentItem(parent) {
+  return parent?.querySelector(':scope > .comment-item:not(.comment-item-sub)')
+    || parent?.querySelector('.comment-item:not(.comment-item-sub)');
+}
+
+function readDomCommentId(el) {
+  const platformId = el?.dataset?.commentId || el?.getAttribute?.('data-comment-id');
+  if (platformId) return String(platformId).trim();
+  const elementId = el?.dataset?.id || el?.getAttribute?.('data-id') || el?.id || '';
+  return String(elementId).trim();
+}
+
 export function parseCommentNode(el) {
   if (!el) return null;
 
-  const rawId = el.dataset?.commentId
-    || el.dataset?.id
-    || el.getAttribute?.('data-comment-id')
-    || el.getAttribute?.('data-id')
-    || el.id
-    || '';
+  const rawId = readDomCommentId(el);
   const authorEl = el.querySelector('.author-wrapper a.name')
     || el.querySelector('.author-wrapper a[href*="/user/profile/"]');
   const avatarLinkEl = el.querySelector('.avatar a') || authorEl;
@@ -1840,9 +1911,11 @@ function replyExpansionSurfaceKey(parentEl) {
 export function findNextExpandableReplyTarget(container, {
   stalledReplyControls = new WeakSet(),
   stalledReplySurfaces = new Set(),
+  mayExpandParent = () => true,
 } = {}) {
   if (!container?.querySelectorAll) return null;
   for (const parentEl of container.querySelectorAll('.parent-comment')) {
+    if (!mayExpandParent(parentEl)) continue;
     const surfaceKey = replyExpansionSurfaceKey(parentEl);
     if (surfaceKey && stalledReplySurfaces.has(surfaceKey)) continue;
     const control = [...parentEl.querySelectorAll('div.show-more')]

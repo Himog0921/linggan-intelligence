@@ -136,7 +136,9 @@ export function buildXhsDetailCaptureReceipt({
 } = {}) {
   const comments = commentResult && typeof commentResult === 'object' ? commentResult : {};
   const actual = nonNegative(comments.total) ?? (Array.isArray(comments.comments) ? comments.comments.length : 0);
-  const publicCount = knownPublicCommentCount(note);
+  const publicCount = Object.hasOwn(comments, 'publicCommentCount')
+    ? nonNegative(comments.publicCommentCount)
+    : knownPublicCommentCount(note);
   const requested = normalizeXhsDetailCommentLimit(requestedCommentLimit);
   const explicitEmptyState = comments.explicitEmptyState === true;
   const commentCollection = buildXhsCommentCollectionReceipt({

@@ -66,6 +66,15 @@ test('unknown public comment count stays unknown instead of becoming a complete 
   });
   assert.equal(detail.comments.pageCommentCount, null);
   assert.equal(detail.comments.state, XHS_COMMENT_COLLECTION_STATE.PARTIAL);
+
+  const contradictedZero = buildXhsDetailCaptureReceipt({
+    note: { noteId: 'unknown_count', publicCommentCountKnown: true, publicCommentCount: 0 },
+    commentResult: { total: 1, publicCommentCount: null, stopReason: 'comment_area_end' },
+  });
+  assert.equal(contradictedZero.comments.pageCommentCount, null);
+  assert.equal(contradictedZero.comments.expectedCount, 30);
+  assert.equal(contradictedZero.comments.uniqueCollectedCount, 1);
+  assert.equal(contradictedZero.comments.state, XHS_COMMENT_COLLECTION_STATE.PARTIAL);
 });
 
 test('detail receipt reports a short nonempty collection without fabricating completion', () => {

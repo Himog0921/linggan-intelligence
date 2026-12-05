@@ -430,6 +430,7 @@ export class BatchNoteController extends BaseBatchController {
       : 0;
     this._incrementalCommentBudget = settings.incrementalCommentBudget || null;
     this._commentSessionKey=settings.commentSessionKey || '';
+    this._expandSampledReplies = settings.expandSampledReplies === true;
     this._resumeCommentSessionKey=settings.resumeCommentSessionKey || '';
     this._commentDepthMode = String(settings.commentDepthMode || COMMENT_DEPTH_MODE.TWO_LEVEL).trim() === COMMENT_DEPTH_MODE.ALL_REPLIES
       ? COMMENT_DEPTH_MODE.ALL_REPLIES
@@ -906,6 +907,7 @@ export class BatchNoteController extends BaseBatchController {
       commentLimit: this._commentLimit,
       commentDepthMode: this._commentDepthMode,
       maxSubComments: this._maxSubComments,
+      expandSampledReplies: this._expandSampledReplies,
       taskSpec: this.taskSpec,
       deferLingganDelivery: this._deferLingganDelivery,
       onDetailReady: this._onDetailReady,
