@@ -435,9 +435,13 @@ export async function collectComments({
   expandSampledReplies = false,
 } = {}) {
   const commentMode = taskSpec?.commentMode;
-  const readPublicCommentCount = () => expandSampledReplies
-    ? getActiveCommentsContext().publicCommentCount ?? publicCommentCount
-    : publicCommentCount;
+  const readPublicCommentCount = () => {
+    if (!expandSampledReplies) return publicCommentCount;
+    const context = getActiveCommentsContext();
+    if (context.publicCommentCount != null) return context.publicCommentCount;
+    // A footer count of zero cannot establish an empty discussion when the page has comment rows.
+    return context.hasCommentItems && Number(publicCommentCount) === 0 ? null : publicCommentCount;
+  };
   if (taskSpec?.collectionRunRef) {
     const localPause=waitIfPaused,localStop=shouldStop;
     let controlBlocked=false;
@@ -592,7 +596,7 @@ function withCommentCollectionReceipt(result = {}, {
 } = {}) {
   const context = getActiveCommentsContext();
   const total = Number(result?.total ?? (Array.isArray(result?.comments) ? result.comments.length : 0)) || 0;
-  const explicitEmptyState = Boolean(context?.hasExplicitEmptyState);
+  const explicitEmptyState = total === 0 && !context?.hasCommentItems && context?.hasExplicitEmptyState === true;
   const stopReason = String(result?.stopReason || '').trim()
     || (explicitEmptyState ? 'explicit_empty_state' : 'collector_returned_partial');
   const targetIdentity = resolveXhsCommentTargetIdentity({
@@ -883,7 +887,8 @@ async function collectCommentsViaApi({
         url: noteUrl,
         contentId,
       }, {
-        maxSubComments: depthMode === COMMENT_DEPTH_MODE.ALL_REPLIES && !sampleReplyLimit ? 0 : perRootLimit,
+        // Standard detail applies its per-root limit after merging API and DOM identities.
+        maxSubComments: sampleReplyLimit || depthMode === COMMENT_DEPTH_MODE.ALL_REPLIES ? 0 : maxSubComments,
         sortMode: 'unknown',
         collectionRunId,
         qualityMeta: hydrationDegraded

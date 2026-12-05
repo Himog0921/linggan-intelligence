@@ -508,7 +508,7 @@ test('standard detail unfolds replies on this page and applies the limit to uniq
     },
   };
   const container = {
-    get innerText() { return publicCount == null ? '评论 - THE END -' : `共 ${publicCount} 条评论 - THE END -`; },
+    get innerText() { return publicCount == null ? '评论 暂无回复 - THE END -' : `共 ${publicCount} 条评论 - THE END -`; },
     getBoundingClientRect: () => ({ width: 300, height: 300 }),
     querySelector: () => parent,
     querySelectorAll(selector) {
@@ -534,7 +534,7 @@ test('standard detail unfolds replies on this page and applies the limit to uniq
     const result = await collectComments({
       noteId: 'standardfolded', observedNoteId: 'standardfolded',
       maxTotal: 30, maxSubComments: 2, expandSampledReplies: true,
-      publicCommentCount: shown === 5 ? 42 : null,
+      publicCommentCount: shown === 5 ? 42 : shown == null ? 0 : null,
       taskSpec: { commentMode: 'sample_30' }, executionPolicy: { minimumCooldownMs: 0 },
       persist: false, emitReceipt: false,
     });
@@ -641,6 +641,19 @@ test('all_public progresses beyond 30 and two replies with traversal evidence', 
   assert.deepEqual(resumed.comments.map(c=>c.commentId),['deep-reply-1'],'a resumed sample preserves the total per-root two reply cap');
   const exhausted=await collectComments({noteId:'deep-api-fixture',observedNoteId:'deep-api-fixture',persist:false,emitReceipt:false,maxTotal:20,maxSubComments:2,executionPolicy:{minimumCooldownMs:0},taskSpec:{commentMode:'sample_30',incrementalCommentBudget:{knownCommentIds:['deep-root','deep-reply-0','deep-reply-1'],knownReplyCounts:{'deep-root':2},newUniqueLimit:20,maxScrollRounds:50,maxDurationSeconds:180}}});
   assert.equal(exhausted.total,0,'no third reply enters a standard sample after restart');
+
+  const aliasedId = '61c90b0f000000001803854f';
+  root.sub_comments = [`comment-${aliasedId}`, aliasedId, 'second-unique-reply']
+    .map(id => ({ id, content: '合成回复内容' }));
+  root.sub_comment_count = root.sub_comments.length;
+  const countedAfterDeduplication = await collectComments({
+    noteId: 'deep-api-fixture', observedNoteId: 'deep-api-fixture', publicCommentCount: 31,
+    maxTotal: 30, maxSubComments: 2, expandSampledReplies: true,
+    taskSpec: { commentMode: 'sample_30' }, executionPolicy: { minimumCooldownMs: 0 },
+    persist: false, emitReceipt: false,
+  });
+  assert.deepEqual(countedAfterDeduplication.comments.map(c => c.commentId),
+    ['deep-root', `comment-${aliasedId}`, 'second-unique-reply']);
 });
 
 
