@@ -421,20 +421,24 @@ async fn vector_pairing_merges_the_runs_duplicate_and_the_backfill_counts_first(
     assert_no_comment_vector(db).await;
 }
 
-/// Stands in a real-provenance qualification for the duration of one test.
-struct RealQualification;
-impl RealQualification {
-    fn install() -> Self {
+/// Keeps isolated tests independent of the record bundled for release.
+struct QualificationOverride;
+impl QualificationOverride {
+    fn install(value: String) -> Self {
         super::super::recall::TEST_QUALIFICATION.with(|record| {
-            *record.borrow_mut() = Some(super::super::recall::test_record(
-                "REAL: isolated proof stand-in",
-                &[1; super::super::recall::REAL_EVALUATION_MIN_COMMENTS],
-            ));
+            *record.borrow_mut() = Some(value);
         });
         Self
     }
+
+    fn real() -> Self {
+        Self::install(super::super::recall::test_record(
+            "REAL: isolated proof stand-in",
+            &[1; super::super::recall::REAL_EVALUATION_MIN_COMMENTS],
+        ))
+    }
 }
-impl Drop for RealQualification {
+impl Drop for QualificationOverride {
     fn drop(&mut self) {
         super::super::recall::TEST_QUALIFICATION.with(|record| *record.borrow_mut() = None);
     }
@@ -518,7 +522,10 @@ async fn recall_needs_a_real_qualification_and_waits_for_maintained_vectors() {
     let (work, other, total) = oversized_catalog(&env).await;
     enable_embedding(&db, BudgetPolicy::Unlimited).await;
 
-    // The checked-in qualification is synthetic: the gate is open, but recall is not used.
+    // The embedding gate is open, but a synthetic record cannot admit recall.
+    let synthetic = QualificationOverride::install(
+        include_str!("../recall_reference/synthetic_qualification.json").into(),
+    );
     assert!(!recall_available(&db).await);
     let early = env
         .comment("recall-other", "c1", "我家孩子要催促才动笔", "reader-b")
@@ -531,10 +538,11 @@ async fn recall_needs_a_real_qualification_and_waits_for_maintained_vectors() {
         None,
     );
     assert_eq!(item_state(&db, unqualified).await, skipped);
+    drop(synthetic);
 
     // With a real qualification the unit waits, uncharged, until the executor's maintenance
     // step has filled every definition vector, then sees a recalled catalog.
-    let _real = RealQualification::install();
+    let _real = QualificationOverride::real();
     assert!(recall_available(&db).await);
     let reminder = env
         .comment("recall-work", "c2", "我家孩子也要提醒", "reader-c")
@@ -595,7 +603,7 @@ async fn a_failing_runtime_skips_once_then_backs_off_without_charging() {
     vector::backfill(&db, Some(&env.adapter), None)
         .await
         .unwrap();
-    let _real = RealQualification::install();
+    let _real = QualificationOverride::real();
     assert!(recall_available(&db).await);
 
     // The runtime fails on the unit's own comment: skipped before any model call, recorded.

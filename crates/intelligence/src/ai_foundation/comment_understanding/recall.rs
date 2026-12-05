@@ -8,9 +8,9 @@
 //! model revision, the definition text version and K; any mismatch keeps recall off.
 //!
 //! Only an evaluation over real, labelled comments qualifies (decided 2026-11-30 in review):
-//! the checked-in set is SYNTHETIC and self-authored, so it only proves the evaluation's
-//! integrity and stays a regression fixture. A real evaluation is produced locally from a
-//! private set that never enters Git; only its provenance, hash, counts and ranks are committed.
+//! the synthetic set and its record are regression fixtures. A real evaluation is produced
+//! locally from a private set that never enters Git. The release record contains only
+//! provenance, a hash, counts and ranks.
 use super::vector::{DEFINITION_TEXT_VERSION, RECALL_TOP_K};
 use crate::research_text::content_hash;
 use serde::{Deserialize, Serialize};
@@ -247,13 +247,21 @@ mod tests {
         }
     }
 
-    /// The checked-in qualification is the SYNTHETIC fixture: it must stay bound to the
-    /// checked-in reference set and the pinned runtime, and it must never qualify recall.
     #[test]
-    fn the_synthetic_qualification_is_intact_and_never_qualifies() {
+    fn the_synthetic_record_remains_bound_to_its_fixture_and_never_qualifies() {
         let revision = crate::pi_adapter::WEMM_REVISION;
-        assert_eq!(qualification_status(revision), Err("recall_synthetic_only"));
-        assert!(!recall_qualified(revision));
+        let synthetic = include_str!("recall_reference/synthetic_qualification.json");
+        assert_eq!(status_of(synthetic, revision), Err("recall_synthetic_only"));
+        assert_eq!(
+            status_of(synthetic, "0000000000000000000000000000000000000000"),
+            Err("recall_model_revision_mismatch")
+        );
+    }
+
+    #[test]
+    fn the_release_record_qualifies_the_pinned_model() {
+        let revision = crate::pi_adapter::WEMM_REVISION;
+        assert!(recall_qualified(revision));
         assert_eq!(
             qualification_status("0000000000000000000000000000000000000000"),
             Err("recall_model_revision_mismatch")
