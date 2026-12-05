@@ -328,6 +328,8 @@ async function collectApprovedDetailPageSession(message = {}) {
     commentSessionKey: message.commentSessionKey || '',
     resumeCommentSessionKey: message.resumeCommentSessionKey || '',
     maxSubComments: plan.commentMode === 'all_public' ? 0 : plan.replyExpandLimit,
+    expandSampledReplies: message.expandSampledReplies !== false
+      && plan.commentMode !== 'all_public' && plan.lanes.includes('replies'),
     taskSpec: plan.commentMode ? { ...taskSpec, commentMode: plan.commentMode, incrementalCommentBudget: plan.incrementalCommentBudget } : taskSpec,
     deferLingganDelivery: true,
     onDetailReady: queueDetailBeforeComments,

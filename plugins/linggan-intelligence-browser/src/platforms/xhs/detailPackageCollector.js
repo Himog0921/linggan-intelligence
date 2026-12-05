@@ -102,6 +102,7 @@ export async function collectXhsNoteDetailPackage(wd = window, options = {}) {
         publicCommentCount: note.publicCommentCount ?? note.commentCount ?? note.comments,
         observedNoteId: note.noteId,
         maxSubComments: options.maxSubComments,
+        expandSampledReplies: options.expandSampledReplies,
         taskSpec: options.taskSpec,
         commentSessionKey:options.commentSessionKey,
         resumeCommentSessionKey:options.resumeCommentSessionKey,
