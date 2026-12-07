@@ -15,8 +15,8 @@ pub const TITLED_PUBLICATIONS_CTE: &str = r#"titled_publications AS (
         (SELECT CASE WHEN f.disposition='adopted' THEN f.value_text END
          FROM linggan_ops_publication_field_adoption f
          WHERE f.publication_ref=p.publication_ref AND f.field_name='title'
-           AND f.publication_version IS NOT DISTINCT FROM p.native_version
-         ORDER BY f.observed_at::timestamptz DESC,f.created_at DESC,f.adoption_ref DESC LIMIT 1) END AS title
+           AND (f.publication_version IS NOT DISTINCT FROM p.native_version OR f.source_kind='native_registration')
+         ORDER BY (f.publication_version IS NOT DISTINCT FROM p.native_version) DESC, f.observed_at::timestamptz DESC,f.created_at DESC,f.adoption_ref DESC LIMIT 1) END AS title
     FROM linggan_ops_publication p
     LEFT JOIN linggan_ops_publication_operator_current edit USING(publication_ref)
     WHERE p.platform='xhs' AND linggan_ops_publication_visible(p,NULL::linggan_ops_account,NULL,NULL)

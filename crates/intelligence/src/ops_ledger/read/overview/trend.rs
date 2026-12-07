@@ -67,7 +67,7 @@ pub async fn read_ops_overview_trend(
                          UNION ALL \
                          SELECT coalesce(p.published_business_date,p.native_published_on) FROM linggan_ops_publication p \
                           LEFT JOIN linggan_ops_account a ON a.account_ref=p.account_ref \
-                          WHERE p.source_system='linggan_native' AND p.merged_into_ref IS NULL \
+                          WHERE p.source_system='linggan_native' AND p.native_record_state='active' AND p.merged_into_ref IS NULL \
                             AND p.missing_since_batch_ref IS NULL AND ($4::uuid IS NULL OR a.domain_ref=$4) \
                       ) native_dates) AS native_latest_business_date), \
          b AS (SELECT g::date AS start FROM t, generate_series( \
@@ -92,7 +92,7 @@ pub async fn read_ops_overview_trend(
                  FROM linggan_ops_publication p \
                  LEFT JOIN linggan_ops_account a ON a.account_ref = p.account_ref \
                  JOIN latest_views lv ON lv.publication_ref = p.publication_ref, t \
-                WHERE p.merged_into_ref IS NULL AND p.missing_since_batch_ref IS NULL \
+                WHERE linggan_ops_publication_visible(p,NULL::linggan_ops_account,NULL,NULL) \
                   AND p.platform = 'xhs' AND lv.view_count >= $3 \
                   AND coalesce(p.published_business_date,p.native_published_on) BETWEEN (SELECT min(start) FROM b) AND t.today \
                   AND (p.source_system='linggan_native' OR (t.complete_through IS NOT NULL AND coalesce(p.published_business_date,p.native_published_on) <= t.complete_through)) \
@@ -103,7 +103,7 @@ pub async fn read_ops_overview_trend(
                              AND d.business_date BETWEEN (SELECT min(start) FROM b) AND t.today GROUP BY 1), \
          native_publication AS (SELECT date_trunc($2,coalesce(p.published_business_date,p.native_published_on)::timestamp)::date AS start \
                                   FROM linggan_ops_publication p LEFT JOIN linggan_ops_account a ON a.account_ref=p.account_ref, t \
-                                 WHERE p.source_system='linggan_native' AND p.merged_into_ref IS NULL AND p.missing_since_batch_ref IS NULL \
+                                 WHERE p.source_system='linggan_native' AND p.native_record_state='active' AND p.merged_into_ref IS NULL AND p.missing_since_batch_ref IS NULL \
                                    AND coalesce(p.published_business_date,p.native_published_on) BETWEEN (SELECT min(start) FROM b) AND t.today \
                                    AND ($4::uuid IS NULL OR a.domain_ref=$4) GROUP BY 1), \
          native_bucket AS (SELECT start FROM native_daily UNION SELECT start FROM native_publication) \

@@ -19,6 +19,7 @@ function usePublicationCommand({ publication, close, saved }: PublicationDialogP
   const inFlight = useRef(false);
   const [busy, setBusy] = useState(false);
   const [retry, setRetry] = useState(false);
+  const [loginRequired, setLoginRequired] = useState(false);
   const [stale, setStale] = useState(false);
   const [message, setMessage] = useState("");
   async function submit(action: api.PublicationCommand["action"], changes: api.PublicationChanges = {}) {
@@ -28,6 +29,7 @@ function usePublicationCommand({ publication, close, saved }: PublicationDialogP
     inFlight.current = true;
     setBusy(true);
     setMessage("");
+    setLoginRequired(false);
     try {
       const receipt = await api.changeNativePublication(publication.ref, pending.current);
       if (receipt.outcome === "accepted" && receipt.recordRef !== publication.ref) throw new Error("publication receipt mismatch");
@@ -39,7 +41,7 @@ function usePublicationCommand({ publication, close, saved }: PublicationDialogP
         saved(action === "delete" ? "已删除发布登记。可在「已删除」中恢复。" :
           action === "restore" ? "已恢复发布登记。" : "已保存发布记录。");
         close();
-      } else if (receipt.outcome === "stale") {
+      } else if (receipt.outcome === "stale" || receipt.code === "ops_native_publication_account_changed") {
         setStale(true);
         setMessage("记录已更新。请关闭后重新打开，核对最新值。");
         await client.invalidateQueries({ queryKey: ["ops", "publications"] });
@@ -54,7 +56,11 @@ function usePublicationCommand({ publication, close, saved }: PublicationDialogP
         setMessage(errors[receipt.code] || "保存失败。请核对填写内容后重试。");
       }
     } catch (error) {
-      if (!(error instanceof ApiError) || !error.answered
+      if (error instanceof ApiError && error.failure.kind === "http" && error.failure.status === 401) {
+        setLoginRequired(true);
+        setRetry(true);
+        setMessage("登录已失效。请在新标签页用原账号登录，再回来重试同一请求。");
+      } else if (!(error instanceof ApiError) || !error.answered
         || (error.failure.kind === "http" && error.failure.status >= 500)) {
         setRetry(true);
         setMessage("提交结果待确认。请重试同一请求。");
@@ -68,7 +74,11 @@ function usePublicationCommand({ publication, close, saved }: PublicationDialogP
       setBusy(false);
     }
   }
-  return { submit, busy, retry, stale, message, blocked: busy || retry };
+  return { submit, busy, retry, stale, message, loginRequired, blocked: busy || retry };
+}
+
+function PublicationLoginLink() {
+  return <a href="/login?next=%2Fops%2Fpublications" target="_blank" rel="noreferrer">重新登录</a>;
 }
 
 const metrics = [
@@ -183,7 +193,7 @@ export function NativePublicationEditDialog(props: PublicationDialogProps & { ac
           </fieldset>
         </div>
         <footer>
-          {error || command.message ? <p role="alert">{error || command.message}</p> : null}
+          {error || command.message ? <p role="alert">{error || command.message} {command.loginRequired ? <PublicationLoginLink /> : null}</p> : null}
           <ActionButton disabled={command.blocked} onClick={guard.requestClose}>取消</ActionButton>
           <ActionButton type="submit" variant="primary" busy={command.busy} disabled={command.stale || !dirty}>
             {command.retry ? "重试同一请求" : "保存"}
@@ -206,7 +216,7 @@ export function NativePublicationLifecycleDialog(props: PublicationDialogProps) 
       <p>{publication.title || "无标题发布"}</p>
       <p className={c("ops-note")}>{publication.account?.name ?? "账号待核实"} · {publication.businessDate}</p>
       <p className={c("ops-note")}>{publication.deleted ? "恢复后重新计入发布统计。" : "确认后从发布记录移除，并更新统计。可在「已删除」中恢复。"}</p>
-      {command.message ? <p role="alert">{command.message}</p> : null}
+      {command.message ? <p role="alert">{command.message} {command.loginRequired ? <PublicationLoginLink /> : null}</p> : null}
       <footer>
         <ActionButton autoFocus disabled={command.blocked} onClick={close}>取消</ActionButton>
         <ActionButton type="submit" variant={publication.deleted ? "primary" : "danger"} busy={command.busy} disabled={command.stale}>

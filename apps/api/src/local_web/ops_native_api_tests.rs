@@ -196,7 +196,7 @@ async fn publication_operator_edit_is_atomic_versioned_and_reversible() {
         "/api/local/ops/native/publications",
         Some(&cookie),
         json!({
-            "requestId": Uuid::new_v4(), "accountRef": accounts[0], "title": "原登记标题",
+            "requestId": Uuid::new_v4(), "accountRef": accounts[0], "title": "原登记标题", "body": "原登记正文",
             "publicationUrl": "https://www.xiaohongshu.com/explore/65a1b2c3d4e5f60718293a91",
             "publishedAt": "2026-10-20T04:30:00+08:00",
         }),
@@ -221,9 +221,19 @@ async fn publication_operator_edit_is_atomic_versioned_and_reversible() {
             "requestId": Uuid::new_v4(), "action": action, "expectedVersion": version,
         })
     };
-    let mut change = command("edit", 1);
-    change["changes"] = json!({"accountRef": accounts[1], "title": "更正后标题", "publishedOn": "2026-10-21",
-        "views": {"value": 0, "asOf": "2026-10-22T08:00:00+08:00"}, "rateBps": 1234, "likes": 7});
+    let mut move_account = command("edit", 1);
+    move_account["changes"] = json!({"accountRef": accounts[1]});
+    let (status, moved) = post(app.clone(), &path, Some(&cookie), move_account).await;
+    assert_eq!(status, StatusCode::OK, "{moved}");
+    let moved = read(false).await["items"][0].clone();
+    assert_eq!(uuid(&moved["accountRef"]), accounts[1]);
+    assert_eq!(moved["title"], "原登记标题");
+    assert_eq!(moved["body"], "原登记正文");
+    assert_eq!(moved["fieldAdoption"]["title"], "adopted");
+
+    let mut change = command("edit", 2);
+    change["changes"] = json!({"title": "更正后标题", "publishedOn": "2026-10-21",
+        "views": {"value": 6001, "asOf": "2026-10-22T08:00:00+08:00"}, "rateBps": 1234, "likes": 7});
     let (status, rejection) = post(app.clone(), &path, Some(&other_cookie), change.clone()).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{rejection}");
     let mut invalid = change.clone();
@@ -240,14 +250,14 @@ async fn publication_operator_edit_is_atomic_versioned_and_reversible() {
     change["requestId"] = json!(Uuid::new_v4());
     let (status, receipt) = post(app.clone(), &path, Some(&cookie), change.clone()).await;
     assert_eq!(status, StatusCode::OK, "{receipt}");
-    assert_eq!(receipt["receipt"]["resultingVersion"], 2);
+    assert_eq!(receipt["receipt"]["resultingVersion"], 3);
     let (_, replay) = post(app.clone(), &path, Some(&cookie), change).await;
     assert_eq!(replay["receipt"]["replayed"], true);
     let row = read(false).await["items"][0].clone();
     assert_eq!(row["title"], "更正后标题");
     assert_eq!(row["businessDate"], "2026-10-21");
     assert_eq!(uuid(&row["accountRef"]), accounts[1]);
-    assert_eq!(row["views"]["value"], 0);
+    assert_eq!(row["views"]["value"], 6001);
     assert_eq!(row["coverClickRate"], 12.34);
     assert_eq!(row["likes"], 7);
     assert_eq!(row["manualFields"], json!(["likes", "title"]));
@@ -276,12 +286,48 @@ async fn publication_operator_edit_is_atomic_versioned_and_reversible() {
             .map(|row| row.published)
             .sum::<i64>()
     };
+    let overview_counts = || async {
+        let overview = read_ops_overview(
+            &db,
+            OpsBusiness::Domain(domain),
+            &OpsOverviewQuery {
+                slice: OverviewSlice::Custom {
+                    from: "2026-10-21".into(),
+                    to: "2026-10-21".into(),
+                },
+                today: Some("2026-10-23".into()),
+            },
+        )
+        .await
+        .unwrap();
+        let trend = read_ops_overview_trend(
+            &db,
+            OpsBusiness::Domain(domain),
+            Some("day"),
+            Some("2026-10-23"),
+        )
+        .await
+        .unwrap();
+        let hits = trend
+            .points
+            .iter()
+            .find(|day| day.start == "2026-10-21")
+            .unwrap()
+            .hits;
+        (
+            overview.native_facts.published,
+            overview.native_facts.hits,
+            hits,
+        )
+    };
     assert_eq!(day_count().await, 1);
-    let (status, deleted) = post(app.clone(), &path, Some(&cookie), command("delete", 2)).await;
+    assert_eq!(overview_counts().await, (1, 1, Some(1)));
+    let (status, deleted) = post(app.clone(), &path, Some(&cookie), command("delete", 3)).await;
     assert_eq!(status, StatusCode::OK, "{deleted}");
     assert_eq!(read(false).await["total"], 0);
     assert_eq!(read(true).await["items"][0]["deleted"], true);
     assert_eq!(day_count().await, 0);
+    assert_eq!(overview_counts().await, (0, 0, None));
     let hidden = get(
         app.clone(),
         &format!("{list}&deleted=true"),
@@ -289,17 +335,18 @@ async fn publication_operator_edit_is_atomic_versioned_and_reversible() {
     )
     .await;
     assert_eq!(hidden.1["total"], 0);
-    let (status, restored) = post(app.clone(), &path, Some(&cookie), command("restore", 3)).await;
+    let (status, restored) = post(app.clone(), &path, Some(&cookie), command("restore", 4)).await;
     assert_eq!(status, StatusCode::OK, "{restored}");
     assert_eq!(read(true).await["total"], 0);
     assert_eq!(read(false).await["items"][0]["title"], "更正后标题");
     assert_eq!(day_count().await, 1);
+    assert_eq!(overview_counts().await, (1, 1, Some(1)));
     let counts: (i64,i64,i64) = sqlx::query_as(
         "SELECT (SELECT count(*) FROM linggan_ops_publication_operator_change WHERE publication_ref=$1),
                 (SELECT count(*) FROM linggan_ops_view_report WHERE publication_ref=$1),
                 (SELECT count(*) FROM linggan_ops_cover_click_rate_report WHERE publication_ref=$1)"
     ).bind(publication).fetch_one(db.pool()).await.unwrap();
-    assert_eq!(counts, (3, 1, 1));
+    assert_eq!(counts, (4, 1, 1));
 }
 
 #[tokio::test]
@@ -462,10 +509,23 @@ async fn draft_registration_is_atomic_and_later_views_use_the_same_record() {
         .0,
         StatusCode::CREATED
     );
-    let (status, filled) = get(app, &list, Some(&cookie)).await;
+    let (status, filled) = get(app.clone(), &list, Some(&cookie)).await;
     assert_eq!(status, StatusCode::OK, "{filled}");
     assert_eq!(uuid(&filled["items"][0]["ref"]), publication);
     assert_eq!(filled["items"][0]["views"]["value"], 1234);
+
+    let edit_path = format!("/api/local/ops/native/publications/{publication}/operator-changes");
+    for (version, title) in [(1, Some("核对后的登记标题")), (2, None)] {
+        let (status, result) = post(app.clone(), &edit_path, Some(&cookie), json!({
+            "requestId": Uuid::new_v4(), "expectedVersion": version, "action": "edit", "changes": {"title": title},
+        })).await;
+        assert_eq!(status, StatusCode::OK, "{result}");
+        let links =
+            linggan_intelligence::creation_assets::publication_links(&database, draft.work_id)
+                .await
+                .unwrap();
+        assert_eq!(links[0].title.as_deref(), title);
+    }
 
     let (saved_work, saved_revision, link_actor): (Uuid, Uuid, Uuid) = sqlx::query_as(
         "SELECT work_ref, revision_ref, linked_by_member_ref FROM linggan_creation_publication_link WHERE publication_ref=$1"

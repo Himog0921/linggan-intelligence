@@ -185,6 +185,22 @@ async fn write(
     let scope = super::super::ops_api::member_scope(&mut *tx, &member)
         .await
         .map_err(|_| WriteError::Unavailable)?;
+    // Imports and creation links both lock accounts before publication rows.
+    let account_before_lock: Option<Uuid> = sqlx::query_scalar(
+        "SELECT account_ref FROM linggan_ops_publication WHERE publication_ref=$1",
+    )
+    .bind(publication_ref)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|_| WriteError::Unavailable)?
+    .flatten();
+    let requested_account = edit.as_ref().and_then(|edit| edit.account);
+    let accounts: Vec<_> = [account_before_lock, requested_account]
+        .into_iter()
+        .flatten()
+        .collect();
+    sqlx::query("SELECT account_ref FROM linggan_ops_account WHERE account_ref=ANY($1) ORDER BY account_ref FOR SHARE")
+        .bind(accounts).fetch_all(&mut *tx).await.map_err(|_| WriteError::Unavailable)?;
     let row = sqlx::query(
         "SELECT p.account_ref,p.source_system,p.native_record_state,p.native_business_domain_ref,
                 p.platform,
@@ -220,6 +236,20 @@ async fn write(
         )
         .await;
     };
+    if row.account_ref != account_before_lock {
+        return rejected(
+            tx,
+            request,
+            kind,
+            &member,
+            &digest,
+            Some(publication_ref),
+            None,
+            "ops_native_publication_account_changed",
+            StatusCode::CONFLICT,
+        )
+        .await;
+    }
     let Some(account_ref) = row.account_ref else {
         return rejected(
             tx,
@@ -297,10 +327,7 @@ async fn write(
         )
         .await;
     }
-    let account = edit
-        .as_ref()
-        .and_then(|edit| edit.account)
-        .filter(|account| *account != account_ref);
+    let account = requested_account.filter(|account| *account != account_ref);
     if let Some(account) = account {
         let compatible = account_for_publication(&mut tx, account)
             .await?

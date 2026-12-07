@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import * as api from "./api";
+import { ApiError } from "../../shared/api";
 import { NativePublicationEditDialog } from "./NativePublicationEditDialog";
 
 vi.mock("./api", async () => ({ ...(await vi.importActual<typeof import("./api")>("./api")), changeNativePublication: vi.fn() }));
@@ -33,4 +34,23 @@ it("asks before closing after only the sample time was changed", () => {
   fireEvent.click(screen.getByRole("button", { name: "取消" }));
   expect(screen.getByRole("dialog", { name: "放弃未应用的修改？" })).toBeInTheDocument();
   expect(close).not.toHaveBeenCalled();
+});
+
+it("retries the same edit after a lost response and an expired session", async () => {
+  const close = vi.fn();
+  const submit = vi.mocked(api.changeNativePublication);
+  submit.mockReset().mockRejectedValueOnce(new ApiError({ kind: "network" }))
+    .mockRejectedValueOnce(new ApiError({ kind: "http", status: 401, code: "ops_auth_session_required" }))
+    .mockResolvedValueOnce({ requestRef: "request", outcome: "accepted", code: "accepted", recordRef: "publication", resultingVersion: 2, replayed: true });
+  render(<QueryClientProvider client={new QueryClient()}><NativePublicationEditDialog publication={publication}
+    close={close} accounts={[]} saved={vi.fn()} /></QueryClientProvider>);
+  fireEvent.change(screen.getByRole("textbox", { name: "封面点击率", exact: true }), { target: { value: "12.34" } });
+  fireEvent.click(screen.getByRole("button", { name: "保存" }));
+  fireEvent.click(await screen.findByRole("button", { name: "重试同一请求" }));
+  expect(await screen.findByRole("link", { name: "重新登录" })).toHaveAttribute("target", "_blank");
+  fireEvent.click(screen.getByRole("button", { name: "重试同一请求" }));
+  await waitFor(() => expect(close).toHaveBeenCalledOnce());
+  expect(submit.mock.calls).toHaveLength(3);
+  expect(submit.mock.calls[1]).toEqual(submit.mock.calls[0]);
+  expect(submit.mock.calls[2]).toEqual(submit.mock.calls[0]);
 });

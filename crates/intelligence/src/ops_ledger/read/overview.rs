@@ -194,7 +194,7 @@ async fn native_facts(
              FROM linggan_ops_publication p \
              LEFT JOIN linggan_ops_account a ON a.account_ref=p.account_ref \
              LEFT JOIN latest_views lv ON lv.publication_ref=p.publication_ref \
-            WHERE p.source_system='linggan_native' AND p.merged_into_ref IS NULL \
+            WHERE p.source_system='linggan_native' AND p.native_record_state='active' AND p.merged_into_ref IS NULL \
               AND p.missing_since_batch_ref IS NULL \
               AND coalesce(p.published_business_date,p.native_published_on) BETWEEN $3::date AND $4::date \
               AND ($2::uuid IS NULL OR a.domain_ref=$2)), \
