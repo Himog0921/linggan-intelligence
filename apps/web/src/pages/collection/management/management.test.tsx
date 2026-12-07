@@ -19,7 +19,7 @@ function runtime(overrides: Record<string, unknown> = {}) {
       meta: { vacantStations: 0, unclaimedInstallations: 0 },
       board: { state: '运行状态读不到', tone: 'unknown', badge: '读不到', headNote: '通道数未知', metrics: [] }, lanes: null,
       stations: [{ stationRef: 's', name: '合成工位', stateLabel: '失联', stateTone: 'c-tg-warn', pluginVersion: 'synthetic', lastSeen: null, dailyUsed: 0, dailyQuota: 200, quotaExhausted: false, litSegments: 0, claimWindowOpen: false, dispatchLabel: '从未问过活', dispatchHint: '先确认插件安装', dispatchAt: null, capSummary: '读不到', capTone: 'c-tg-neutral', capabilities: null, account: null, selectorHealth: [] }],
-      unclaimed: [], accountObservationAvailable: false, staffedCount: 1, running: [], schedule: [],
+      unclaimed: [], accountObservationAvailable: false, onlineCount: 0, staffedCount: 1, running: [], schedule: [],
       drawer: { coverage: '0 / 1 台工位有读数', readCount: 0, picked: 0, capabilityFailures: 0, executionFailures: 0, oldest: null, pauses: null, dispatched: '读不到', succeeded: '读不到' }, ...overrides,
     },
   };
@@ -66,7 +66,14 @@ describe('collection management data boundaries', () => {
     if (!read.projection) throw new Error('missing synthetic projection');
     render(<RuntimeContent data={read.projection} reload={vi.fn()} />);
     expect(screen.getByText('工位列表当前读不到，不能据此认定没有工位或全部离线。')).toBeInTheDocument();
-    expect(screen.queryByText(/还没有登记任何工位/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/尚未登记工位/)).not.toBeInTheDocument();
+  });
+  it('counts the connected stations from the server heartbeat projection', () => {
+    const read = decodeRuntime(runtime());
+    if (!read.projection) throw new Error('missing fixture projection');
+    render(<RuntimeContent data={read.projection} reload={vi.fn()} />);
+    expect(screen.getByText('0 台在岗 · 共 1 台')).toBeInTheDocument();
+    expect(screen.getByText('失联')).toBeInTheDocument();
   });
   it('retains the station management actions and explicit unknown capability/account states', async () => {
     const read = decodeRuntime(runtime());
