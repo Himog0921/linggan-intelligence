@@ -2,8 +2,10 @@
 CREATE VIEW linggan_opportunity_v2_mention_source AS
 SELECT problem.domain_ref, resolved.current_ref AS problem_ref, mention.content_ref,
        mention.comment_external_id, mention.source_material_ref, mention.commenter_hash,
-       mention.excluded_reason
-FROM linggan_opportunity_current_comment_mention mention
+       mention.excluded_reason, active.problem_ref IS NOT NULL AS is_current
+FROM linggan_opportunity_comment_mention mention
+LEFT JOIN linggan_opportunity_current_comment_mention active
+  USING (content_ref, comment_external_id, problem_ref, taxonomy_version)
 JOIN linggan_opportunity_problem problem USING (problem_ref)
 JOIN linggan_comment_problem_resolution resolved ON resolved.problem_ref = problem.source_ref
 JOIN linggan_opportunity_taxonomy_version taxonomy

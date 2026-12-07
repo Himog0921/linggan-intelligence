@@ -20,6 +20,7 @@ mod full_schema {
 }
 
 type VoiceState = (String, Option<String>, bool, Option<Uuid>);
+type Readouts = (Option<i64>, Option<i64>, Option<i64>);
 
 #[tokio::test]
 #[ignore = "requires scripts/test-opportunity-postgres.sh and an isolated PostgreSQL proof database"]
@@ -70,6 +71,7 @@ async fn refreshes_v2_demand_and_retains_safe_tombstones() {
     assert_rollback(&db, domain, &before_withdrawal).await;
     assert_tombstone_snapshot(&db, domain).await;
     assert_merge_refreshes_canonical_problem(&db, domain).await;
+    assert_known_zero_and_unknown_readouts(&db, domain).await;
 }
 
 async fn seed(db: &Database, domain: Uuid) {
@@ -106,12 +108,13 @@ async fn snapshot_bytes(db: &Database) -> String {
     .unwrap()
 }
 
-async fn voices(db: &Database) -> Vec<VoiceState> {
+async fn voices(db: &Database, problem: i32) -> Vec<VoiceState> {
     sqlx::query_as(
         "SELECT comment_external_id, time_basis, tombstone, readable_ref
          FROM linggan_opportunity_v2_snapshot_voice
-         WHERE problem_ref=md5('v2-problem:1')::uuid ORDER BY ordinal",
+         WHERE problem_ref=md5('v2-problem:' || $1::integer)::uuid ORDER BY ordinal",
     )
+    .bind(problem)
     .fetch_all(db.pool())
     .await
     .unwrap()
@@ -153,7 +156,7 @@ async fn assert_initial_facts(db: &Database) {
     }
     assert_eq!(row.get::<Option<i32>, _>("valid_angles"), None);
     assert!(row.get::<bool, _>("angles_pending"));
-    let voice_rows = voices(db).await;
+    let voice_rows = voices(db, 1).await;
     assert_eq!(
         voice_rows
             .iter()
@@ -246,12 +249,12 @@ async fn withdraw_definition_source(db: &Database) {
         "INSERT INTO linggan_material_comment_restriction(content_public_ref, comment_external_id, restricted_at, reason)
          SELECT content_public_ref, comment_external_id, '2026-11-10T00:02:00Z', 'synthetic'
          FROM linggan_material_comment
-         WHERE comment_external_id = 'c-work-0-201'",
+         WHERE comment_external_id IN ('c-work-0-201', 'c-work-0-308', 'c-work-0-313', 'c-work-0-314')",
     )
     .execute(db.pool())
     .await
     .unwrap();
-    let voice_rows = voices(db).await;
+    let voice_rows = voices(db, 1).await;
     assert_eq!(voice_rows.len(), 3);
     let withdrawn = voice_rows.iter().find(|v| v.0 == "c-work-0-201").unwrap();
     assert!(
@@ -293,52 +296,48 @@ async fn assert_rollback(db: &Database, domain: Uuid, before: &str) {
 }
 
 async fn assert_tombstone_snapshot(db: &Database, domain: Uuid) {
+    let as_of = Some("2026-11-10T00:03:00Z");
+    let report = refresh_at(db, domain, as_of).await.unwrap();
     assert_eq!(
-        refresh_at(db, domain, Some("2026-11-10T00:03:00Z"))
-            .await
-            .unwrap(),
+        report,
         SnapshotRefresh {
             changed: true,
-            cards: 37
+            cards: 35
         }
     );
-    let withdrawn: (Option<i64>, Option<i64>, Option<i64>, Option<i32>) = sqlx::query_as(
-        "SELECT total, recent_new, works, rank_position FROM linggan_opportunity_v2_snapshot
-         WHERE problem_ref=md5('v2-problem:1')::uuid",
+    let states: Vec<(String, bool)> = sqlx::query_as(
+        "SELECT p.state, s.problem_ref IS NOT NULL
+         FROM linggan_comment_problem_current p LEFT JOIN linggan_opportunity_v2_snapshot s USING (problem_ref)
+         WHERE p.problem_ref IN (md5('v2-problem:1')::uuid, md5('v2-problem:4')::uuid)
+         ORDER BY p.state",
     )
-    .fetch_one(db.pool())
+    .fetch_all(db.pool())
     .await
     .unwrap();
     assert_eq!(
-        withdrawn,
-        (None, None, None, None),
-        "withdrawn sources never contribute to counts or ranking"
+        states,
+        [("candidate".into(), false), ("formal".into(), false)]
     );
-    let voice_rows = voices(db).await;
-    assert_eq!(voice_rows.len(), 1);
-    assert!(voice_rows.iter().all(|v| v.2 && v.3.is_none()));
-    let state: String = sqlx::query_scalar(
-        "SELECT state FROM linggan_comment_problem_current WHERE problem_ref=md5('v2-problem:1')::uuid",
-    ).fetch_one(db.pool()).await.unwrap();
-    assert_eq!(
-        state, "formal",
-        "withdrawing the definition source still removes the card's ranking"
-    );
-    let batches: i64 = sqlx::query_scalar(
-        "SELECT count(DISTINCT (snapshot_ref, computed_at)) FROM linggan_opportunity_v2_snapshot",
-    )
-    .fetch_one(db.pool())
-    .await
-    .unwrap();
-    assert_eq!(batches, 1, "all replacement rows use one generation");
-    let before = snapshot_bytes(db).await;
+    let retained = voices(db, 2).await;
+    assert_eq!(retained.iter().filter(|v| !v.2 && v.3.is_some()).count(), 2);
     assert!(
-        !refresh_at(db, domain, Some("2026-11-10T00:03:30Z"))
-            .await
-            .unwrap()
-            .changed
+        retained
+            .iter()
+            .any(|v| v.0 == "c-work-0-308" && v.2 && v.3.is_none())
     );
-    assert_eq!(before, snapshot_bytes(db).await);
+
+    let before = snapshot_bytes(db).await;
+    assert!(!refresh_at(db, domain, as_of).await.unwrap().changed);
+    sqlx::query("DELETE FROM linggan_opportunity_v2_snapshot")
+        .execute(db.pool())
+        .await
+        .unwrap();
+    assert!(refresh_at(db, domain, as_of).await.unwrap().changed);
+    assert_eq!(
+        before,
+        snapshot_bytes(db).await,
+        "rebuilds tombstones from source after dropping the snapshot"
+    );
 }
 
 async fn assert_merge_refreshes_canonical_problem(db: &Database, domain: Uuid) {
@@ -369,7 +368,7 @@ async fn assert_merge_refreshes_canonical_problem(db: &Database, domain: Uuid) {
         merged,
         SnapshotRefresh {
             changed: true,
-            cards: 36
+            cards: 34
         }
     );
     let actual: (i64, i64, i32) = sqlx::query_as(
@@ -379,7 +378,7 @@ async fn assert_merge_refreshes_canonical_problem(db: &Database, domain: Uuid) {
     .fetch_one(db.pool())
     .await
     .unwrap();
-    assert_eq!(actual, (10, 9, 1));
+    assert_eq!(actual, (9, 8, 1));
     let legacy_left: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT FROM linggan_opportunity_v2_snapshot
                         WHERE problem_ref=md5('v2-problem:3')::uuid)",
@@ -388,4 +387,51 @@ async fn assert_merge_refreshes_canonical_problem(db: &Database, domain: Uuid) {
     .await
     .unwrap();
     assert!(!legacy_left);
+}
+
+async fn assert_known_zero_and_unknown_readouts(db: &Database, domain: Uuid) {
+    sqlx::raw_sql(
+        "UPDATE linggan_opportunity_comment_mention SET excluded_reason='marketing'
+         WHERE problem_ref=md5('v2-problem:5')::uuid;
+         UPDATE linggan_opportunity_comment_mention SET commenter_hash=NULL, excluded_reason='commenter_unknown'
+         WHERE problem_ref=md5('v2-problem:6')::uuid",
+    )
+    .execute(db.pool()).await.unwrap();
+    refresh_at(db, domain, Some("2026-11-10T00:05:00Z"))
+        .await
+        .unwrap();
+    let readouts = "SELECT total, recent_new, works FROM linggan_opportunity_v2_snapshot
+                   WHERE problem_ref=md5('v2-problem:' || $1::integer)::uuid";
+    let excluded: Readouts = sqlx::query_as(readouts)
+        .bind(5)
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+    assert_eq!(excluded, (Some(0), Some(0), Some(0)));
+    let anonymous: Readouts = sqlx::query_as(readouts)
+        .bind(6)
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+    assert_eq!(anonymous, (None, None, Some(1)));
+
+    sqlx::raw_sql(
+        "BEGIN;
+         SET LOCAL session_replication_role = replica;
+         UPDATE linggan_material_content_detail SET author_external_id=NULL
+         WHERE content_public_ref = '00000000-0000-4000-8000-000000000100';
+         COMMIT;",
+    )
+    .execute(db.pool())
+    .await
+    .unwrap();
+    refresh_at(db, domain, Some("2026-11-10T00:06:00Z"))
+        .await
+        .unwrap();
+    let unqualified: Readouts = sqlx::query_as(readouts)
+        .bind(7)
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+    assert_eq!(unqualified, (None, None, None));
 }

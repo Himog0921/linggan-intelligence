@@ -7,10 +7,12 @@ formal AS MATERIALIZED (
           SELECT 1 FROM linggan_comment_problem_withdrawn_source withdrawn
           WHERE withdrawn.problem_ref = c.problem_ref
       )
-), projected AS MATERIALIZED (
+), source_mentions AS MATERIALIZED (
     SELECT source.*
     FROM linggan_opportunity_v2_mention_source source JOIN formal USING (problem_ref)
     WHERE source.domain_ref = $1
+), projected AS MATERIALIZED (
+    SELECT * FROM source_mentions WHERE is_current
 ), projection_ready AS MATERIALIZED (
     -- A result can commit between the worker's projection and refresh transactions.
     -- Keep the old generation until every current formal support pair has a projection.
@@ -22,30 +24,45 @@ formal AS MATERIALIZED (
                 = (s.problem_ref, s.work_ref, s.comment_external_id)
         )
     ) AS ready
-), eligible AS MATERIALIZED (
+), eligibility AS MATERIALIZED (
     SELECT e.content_ref, e.comment_external_id,
            coalesce(e.period_anchor_at, e.first_observed_at) AS commented_at,
-           platform.precision
+           platform.precision,
+           CASE
+               WHEN e.exclusion_reason IS NULL THEN 'eligible'
+               -- Missing platform time precedes the observed-time and self-comment checks.
+               WHEN e.exclusion_reason = 'comment_time_unknown' AND e.first_observed_at IS NOT NULL THEN
+                   CASE WHEN e.commenter_external_id = e.work_author_external_id THEN 'excluded' ELSE 'eligible' END
+               WHEN e.exclusion_reason IN ('not_in_domain_primary', 'restricted', 'creator_self') THEN 'excluded'
+               ELSE 'unknown'
+           END AS qualification
     FROM linggan_opportunity_comment_eligibility($1, $2::timestamptz, 'Asia/Shanghai', 'comment_published') e
     LEFT JOIN linggan_opportunity_platform_time_at($2::timestamptz) platform
       ON (platform.content_public_ref, platform.comment_external_id) = (e.content_ref, e.comment_external_id)
-    WHERE exclusion_reason IS NULL
-       -- Missing platform time precedes the observed-time and self-comment exclusions in
-       -- the shared selector. Preserve those two checks when accepting the fallback.
-       OR (exclusion_reason = 'comment_time_unknown' AND first_observed_at IS NOT NULL
-           AND (commenter_external_id IS NULL OR commenter_external_id <> work_author_external_id))
+), readout_coverage AS (
+    SELECT form.problem_ref,
+           bool_or(e.qualification IS NULL OR e.qualification = 'unknown')
+               FILTER (WHERE source.problem_ref IS NOT NULL AND source.excluded_reason IS DISTINCT FROM 'marketing')
+               AS qualification_unknown,
+           bool_or(source.commenter_hash IS NULL)
+               FILTER (WHERE e.qualification = 'eligible' AND source.excluded_reason IS DISTINCT FROM 'marketing')
+               AS identity_unknown
+    FROM formal form
+    LEFT JOIN projected source USING (problem_ref)
+    LEFT JOIN eligibility e USING (content_ref, comment_external_id)
+    GROUP BY form.problem_ref
 ), mentions AS MATERIALIZED (
     SELECT source.problem_ref, source.content_ref, source.comment_external_id,
-           source.source_material_ref, source.commenter_hash, eligible.commented_at,
-           eligible.precision, q.material_ref AS current_material_ref,
+           source.source_material_ref, source.commenter_hash, e.commented_at,
+           e.precision, q.material_ref AS current_material_ref,
            q.exclusion_reason AS source_exclusion, likes.like_count
     FROM projected source
-    JOIN eligible USING (content_ref, comment_external_id)
+    JOIN eligibility e USING (content_ref, comment_external_id)
     LEFT JOIN qualified q
       ON (q.content_public_ref, q.comment_external_id) = (source.content_ref, source.comment_external_id)
     LEFT JOIN like_heads likes
       ON (likes.content_public_ref, likes.comment_external_id) = (source.content_ref, source.comment_external_id)
-    WHERE source.excluded_reason IS DISTINCT FROM 'marketing'
+    WHERE source.excluded_reason IS DISTINCT FROM 'marketing' AND e.qualification = 'eligible'
 ), first_mentions AS (
     SELECT problem_ref,
            min(commented_at) FILTER (WHERE precision IS DISTINCT FROM 'day') AS first_exact,
@@ -77,19 +94,28 @@ formal AS MATERIALIZED (
     SELECT problem_ref, snapshot_ref
     FROM linggan_opportunity_v2_snapshot WHERE domain_ref = $1
 ), tombstones AS (
-    SELECT DISTINCT ON (resolved.current_ref, voice.content_ref, voice.comment_external_id)
-           resolved.current_ref AS problem_ref, voice.stored_ref, voice.ordinal,
-           voice.content_ref, voice.comment_external_id
-    FROM linggan_opportunity_v2_snapshot_voice voice
-    JOIN linggan_comment_problem_resolution resolved ON resolved.problem_ref = voice.problem_ref
-    WHERE voice.domain_ref = $1 AND voice.tombstone
-    ORDER BY resolved.current_ref, voice.content_ref, voice.comment_external_id, voice.ordinal, voice.stored_ref
+    -- Use source provenance so the same tombstones can be rebuilt after dropping the snapshot.
+    SELECT DISTINCT ON (s.problem_ref, s.content_ref, s.comment_external_id)
+           s.problem_ref, s.source_material_ref, s.content_ref, s.comment_external_id
+    FROM source_mentions s
+    JOIN linggan_material_comment original ON original.material_ref = s.source_material_ref
+    LEFT JOIN linggan_material_comment_current current
+      ON (current.content_public_ref, current.comment_external_id) = (s.content_ref, s.comment_external_id)
+    WHERE s.excluded_reason IS DISTINCT FROM 'marketing' AND (
+        EXISTS (
+            SELECT 1 FROM linggan_material_comment_restriction restriction
+            WHERE (restriction.content_public_ref, restriction.comment_external_id) =
+                  (s.content_ref, s.comment_external_id)
+        ) OR (s.is_current AND (current.body_state IS DISTINCT FROM 'KNOWN'
+                          OR current.body_text IS DISTINCT FROM original.body_text))
+    )
+    ORDER BY s.problem_ref, s.content_ref, s.comment_external_id, s.source_material_ref
 ), ordered_voices AS (
     SELECT problem_ref, source_material_ref AS material_ref, true AS live,
-           like_count, commented_at, 0::bigint AS prior_ordinal, content_ref, comment_external_id
+           like_count, commented_at, content_ref, comment_external_id
     FROM live_voices
     UNION ALL
-    SELECT t.problem_ref, t.stored_ref, false, NULL, NULL, t.ordinal, t.content_ref, t.comment_external_id
+    SELECT t.problem_ref, t.source_material_ref, false, NULL, NULL, t.content_ref, t.comment_external_id
     FROM tombstones t
     WHERE NOT EXISTS (
         SELECT 1 FROM live_voices v
@@ -99,24 +125,33 @@ formal AS MATERIALIZED (
 ), numbered_voices AS (
     SELECT problem_ref, material_ref, live,
            row_number() OVER (PARTITION BY problem_ref ORDER BY live DESC, like_count DESC NULLS LAST,
-               commented_at, prior_ordinal, content_ref, comment_external_id, material_ref) AS position
+               commented_at, content_ref, comment_external_id, material_ref) AS position
     FROM ordered_voices
 ), voices AS (
     SELECT problem_ref, bool_or(live) AS has_live_voice,
            array_agg(material_ref ORDER BY position) AS voice_material_refs
     FROM numbered_voices WHERE position <= $7 GROUP BY problem_ref
-), ranked AS (
-    SELECT v.problem_ref, (row_number() OVER (
-        ORDER BY p.recent_new DESC NULLS LAST, p.total DESC NULLS LAST, v.problem_ref
-    ))::integer AS rank_position
-    FROM voices v LEFT JOIN people p USING (problem_ref) WHERE v.has_live_voice
-), desired AS MATERIALIZED (
-    SELECT problem_ref, r.rank_position, p.total, p.recent_new, w.works,
-           coalesce(v.voice_material_refs, '{}'::uuid[]) AS voice_material_refs
-    FROM (SELECT problem_ref FROM formal UNION SELECT problem_ref FROM voices) problems
-    LEFT JOIN ranked r USING (problem_ref)
+), readouts AS MATERIALIZED (
+    SELECT problem_ref,
+           CASE WHEN NOT (c.qualification_unknown IS TRUE OR c.identity_unknown IS TRUE)
+                THEN coalesce(p.total, 0) END AS total,
+           CASE WHEN NOT (c.qualification_unknown IS TRUE OR c.identity_unknown IS TRUE)
+                THEN coalesce(p.recent_new, 0) END AS recent_new,
+           CASE WHEN c.qualification_unknown IS NOT TRUE THEN coalesce(w.works, 0) END AS works
+    FROM formal
+    JOIN readout_coverage c USING (problem_ref)
     LEFT JOIN people p USING (problem_ref)
     LEFT JOIN involved w USING (problem_ref)
+), ranked AS (
+    SELECT v.problem_ref, (row_number() OVER (
+        ORDER BY r.recent_new DESC NULLS LAST, r.total DESC NULLS LAST, v.problem_ref
+    ))::integer AS rank_position
+    FROM voices v JOIN readouts r USING (problem_ref) WHERE v.has_live_voice
+), desired AS MATERIALIZED (
+    SELECT problem_ref, r.rank_position, counts.total, counts.recent_new, counts.works,
+           coalesce(v.voice_material_refs, '{}'::uuid[]) AS voice_material_refs
+    FROM readouts counts
+    LEFT JOIN ranked r USING (problem_ref)
     LEFT JOIN voices v USING (problem_ref)
 ), generation AS MATERIALIZED (
     -- Versions cover the pageable evidence as well as the aggregate values. Exclude commenter

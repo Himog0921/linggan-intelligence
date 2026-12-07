@@ -8,7 +8,7 @@ use crate::opportunity::{
     CARD_BATCH_PROBLEMS, CommenterDigest, MentionSyncReport, current_as_of,
     enqueue_period_index_repairs, enqueue_source_events, load_current_metric_definition,
     project_comment_mentions_for_domain, queue_metric_changes, rebuild_due_card_batch,
-    refresh_v2_snapshot, sync_comment_mentions_for_domain,
+    sync_comment_mentions_for_domain,
 };
 use linggan_storage_postgres::Database;
 use sqlx::{Postgres, pool::PoolConnection};
@@ -21,7 +21,9 @@ use tokio::{sync::Mutex, time::Instant};
 use uuid::Uuid;
 
 mod failure_log;
+mod v2;
 use failure_log::FailureLog;
+use v2::SnapshotSchedule;
 
 /// A round stops starting new card batches after this budget; the next tick continues.
 const CARD_ROUND_BUDGET: Duration = Duration::from_secs(120);
@@ -30,7 +32,6 @@ const CARD_ROUND_BUDGET: Duration = Duration::from_secs(120);
 const CARD_BATCH_PAUSE: Duration = Duration::from_secs(1);
 /// The reconciliation report scans every mention twice; projection alone runs every refresh.
 const MENTION_DIAGNOSTICS_INTERVAL: Duration = Duration::from_secs(60 * 60);
-const V2_SNAPSHOT_INTERVAL: Duration = Duration::from_secs(60 * 60);
 
 pub(super) struct OpportunitySync {
     pending: AtomicBool,
@@ -40,7 +41,7 @@ pub(super) struct OpportunitySync {
     needs_catchup: AtomicBool,
     next_metrics: Mutex<Instant>,
     next_mention_diagnostics: Mutex<Instant>,
-    next_v2_snapshot: Option<Mutex<Instant>>,
+    v2_snapshot: Option<SnapshotSchedule>,
 }
 
 impl OpportunitySync {
@@ -61,7 +62,7 @@ impl OpportunitySync {
             needs_catchup: AtomicBool::new(true),
             next_metrics: Mutex::new(Instant::now()),
             next_mention_diagnostics: Mutex::new(Instant::now()),
-            next_v2_snapshot: v2_enabled.then(|| Mutex::new(Instant::now())),
+            v2_snapshot: v2_enabled.then(SnapshotSchedule::new),
         }
     }
 
@@ -70,13 +71,18 @@ impl OpportunitySync {
     }
 
     pub(super) fn v2_enabled(&self) -> bool {
-        self.next_v2_snapshot.is_some()
+        self.v2_snapshot.is_some()
     }
 
-    async fn v2_due(&self, requested: bool) -> bool {
-        match &self.next_v2_snapshot {
-            Some(next) => requested || Instant::now() >= *next.lock().await,
-            None => false,
+    pub(super) fn request_v2(&self) {
+        if let Some(snapshot) = &self.v2_snapshot {
+            snapshot.request();
+        }
+    }
+
+    pub(super) async fn run_v2_if_pending(&self, database: &Database) {
+        if let Some(snapshot) = &self.v2_snapshot {
+            snapshot.run_if_due(database).await;
         }
     }
 
@@ -179,7 +185,6 @@ impl OpportunitySync {
         }
         let requested = self.pending.swap(false, Ordering::AcqRel);
         let due = Instant::now() >= *self.next_metrics.lock().await;
-        let refresh_v2 = self.v2_due(requested).await;
         match enqueue_source_events(database).await {
             Ok(true) => {}
             Ok(false) => {
@@ -197,7 +202,7 @@ impl OpportunitySync {
                 return;
             }
         };
-        if !requested && !due && !refresh_v2 && card_domains.is_empty() {
+        if !requested && !due && card_domains.is_empty() {
             return;
         }
         let digest = match CommenterDigest::load() {
@@ -209,8 +214,8 @@ impl OpportunitySync {
         };
         let result = async {
             let mut failures = Vec::new();
-            if (requested || due || refresh_v2)
-                && let Err(error) = self.refresh_metrics(database, &digest, refresh_v2).await
+            if (requested || due)
+                && let Err(error) = self.refresh_metrics(database, &digest).await
             {
                 failures.push(error);
             }
@@ -332,7 +337,6 @@ impl OpportunitySync {
         &self,
         database: &Database,
         digest: &CommenterDigest,
-        refresh_v2: bool,
     ) -> Result<(), String> {
         let definition = load_current_metric_definition(database)
             .await
@@ -345,17 +349,12 @@ impl OpportunitySync {
         .await
         .map_err(|e| e.to_string())?;
         let mut failures = 0_usize;
-        let adhd_domain = crate::comment_study_source::ADHD_DOMAIN_REF
-            .parse::<Uuid>()
-            .map_err(|error| error.to_string())?;
-        let mut adhd_projection_ready = true;
         let diagnostics = Instant::now() >= *self.next_mention_diagnostics.lock().await;
         for domain in domains {
             if let Err(error) = self
                 .sync_mentions(database, digest, domain, diagnostics)
                 .await
             {
-                adhd_projection_ready &= domain != adhd_domain;
                 failures += 1;
                 if self.failures.detail_due() {
                     eprintln!("opportunity mention refresh deferred: domain={domain} {error}");
@@ -376,22 +375,6 @@ impl OpportunitySync {
                     }
                 }
             }
-        }
-        if refresh_v2
-            && adhd_projection_ready
-            && let Some(next) = &self.next_v2_snapshot
-        {
-            let start = Instant::now();
-            let report = refresh_v2_snapshot(database, adhd_domain)
-                .await
-                .map_err(|error| format!("opportunity v2 snapshot: {error}"))?;
-            *next.lock().await = Instant::now() + V2_SNAPSHOT_INTERVAL;
-            eprintln!(
-                "opportunity v2 snapshot refresh: cards={} changed={} elapsed_ms={}",
-                report.cards,
-                report.changed,
-                start.elapsed().as_millis()
-            );
         }
         if failures != 0 {
             return Err(format!("{failures} domains need retry"));
@@ -435,25 +418,6 @@ mod tests {
             env!("CARGO_MANIFEST_DIR"),
             "/../../apps/api/src/local_web/full_schema_fixture.rs"
         ));
-    }
-
-    #[tokio::test]
-    async fn v2_scheduler_runs_on_startup_hourly_or_after_publication() {
-        let disabled = OpportunitySync::new(false);
-        assert!(!disabled.v2_due(true).await);
-        let enabled = OpportunitySync::new(true);
-        assert!(enabled.v2_due(false).await);
-        let next = enabled.next_v2_snapshot.as_ref().unwrap();
-        *next.lock().await = Instant::now() + V2_SNAPSHOT_INTERVAL;
-        assert!(!enabled.v2_due(false).await);
-        enabled.request();
-        assert!(
-            enabled
-                .v2_due(enabled.pending.swap(false, Ordering::AcqRel))
-                .await
-        );
-        *next.lock().await = Instant::now() - V2_SNAPSHOT_INTERVAL;
-        assert!(enabled.v2_due(false).await);
     }
 
     #[tokio::test]

@@ -196,6 +196,9 @@ async fn work_loop(
                             ).await.is_err() {
                                 sync.defer(&"projection timed out");
                             }
+                            if !opportunity_drain.is_requested() {
+                                sync.run_v2_if_pending(&db).await;
+                            }
                         });
                     }
                     if lens_enabled && lens_jobs.is_empty() {
@@ -386,9 +389,15 @@ async fn fill_slots(
                 .fetch_one(db.pool())
                 .await;
                 match succeeded {
-                    Ok(true) => sync.request(),
+                    Ok(true) => {
+                        if item.task_key == TaskKey::CommentUnderstanding {
+                            sync.request();
+                        }
+                        sync.request_v2();
+                    }
                     Ok(false) => {}
-                    Err(error) => sync.defer(&error),
+                    Err(error) if item.task_key == TaskKey::CommentUnderstanding => sync.defer(&error),
+                    Err(error) => eprintln!("opportunity v2 publication check deferred: {error}"),
                 }
             }
             result

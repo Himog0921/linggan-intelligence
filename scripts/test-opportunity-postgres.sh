@@ -109,6 +109,7 @@ docker exec "$proof_container" createdb -U "$proof_user" "$proof_database"
 proof_database_created=1
 export OPPORTUNITY_PROOF_DATABASE_URL="postgresql://${proof_user}:${proof_password}@127.0.0.1:${proof_port}/${proof_database}"
 
+cargo test -p linggan-intelligence --lib --locked -- opportunity_sync::v2::tests::
 cargo test -p linggan-intelligence --lib --locked -- --ignored --exact \
   opportunity::v2_refresh::tests::refreshes_v2_demand_and_retains_safe_tombstones --test-threads=1 --nocapture
 if [[ "${1:-}" == --v2-snapshot ]]; then
