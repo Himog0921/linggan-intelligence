@@ -715,3 +715,10 @@
 - 本机 3001 使用独立发布源的受控切换脚本：部署前零活动采集租约、非终态工单和运行中的 AI 项；部署回执输出 `revision=1110844b`、`readiness=ready`、媒体进程 PID 16367 不变、AI 执行器未加载。前后模型调用总数均为 3927；迁移账本与 241 个文件及 SHA-256 一致，没有执行迁移。
 - 真实 3001 浏览器：无参进入 ADHD，首页 50 个问题/100 个协议行；滚轮到列表底部（`scrollTop=13250`、`max=13250`），底部分页显示下一页 3 个问题；卡片详情及评论依据可读取。`curl` 健康检查返回 web、数据库和 readiness 均 ready；主题图谱摘要 HTTP 200，耗时 25.447476 秒，单次计时不代表性能分位数。
 - 具体部署输出同时保存在 PR #649。生产迁移、真实采集和模型外发未执行；主题图谱冷读取性能及历史来源受限问题仍需后续处理。
+
+## 2026-12-07 v2 交接包落库（V0.3 不依赖裁定的部分）
+
+- 新增 [playbook-v2.md](playbook-v2.md)（草案，待 V0.1 裁定）与 [v2-demo/](v2-demo/README.md)（前端定稿演示 1796623632-b50b，只作参考，不进构建、不进测试）；旧 playbook.md 顶部注明“v1，阶段 D 完成后归档”，正文未改；HANDOFF.md 新增 §0 v2 阅读顺序；docs/README.md 登记两项入口。
+- 交接包的演示构建脚本依赖 esbuild，但 `apps/web` 当前依赖（Vite 8.3.4）里没有 esbuild；改为调用 `apps/web/node_modules` 的 Vite 与 React 插件，页面外壳 `index.html` 从 `dist/` 移到演示目录，字体直接引用 `apps/web/public/fonts/lids/`。`docs/opportunity/v2-demo/dist/` 加入 `.gitignore` 并登记到生成物登记册。
+- 实际验证：`node docs/opportunity/v2-demo/build.mjs` → exit 0；Chromium 1440×900 打开首页与 `#o1` 详情页，控制台错误 0；临时 tsconfig 对演示源码做 `tsc` → exit 2，全部为 `noUncheckedIndexedAccess` 的“可能为 undefined”，无组件接口不匹配（已写入 v2-demo/README.md，复刻时处理）；`bash scripts/ci-preflight.sh origin/main` → exit 0。
+- 仍未完成：V0.3 的字段级接口定义依赖 V0.1 裁定；V0.1（负责人）和 V0.2（本机只读核实，需要本机库）未开始。未运行迁移、真实采集或模型外发。

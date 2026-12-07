@@ -1,0 +1,6 @@
+/* 演示用字体声明：直接引用 apps/web/public/fonts/lids/ 的同一批文件，由构建复制，不另存副本。 */
+@font-face{font-family:"Linggan Albert";src:url('../../../apps/web/public/fonts/lids/albertsans/AlbertSans[wght].woff2') format('woff2');font-style:normal;font-weight:100 900;font-display:swap}
+@font-face{font-family:"Linggan Alumni";src:url('../../../apps/web/public/fonts/lids/alumnisans/AlumniSans[wght].woff2') format('woff2');font-style:normal;font-weight:100 900;font-display:swap}
+@font-face{font-family:"Linggan Manrope";src:url('../../../apps/web/public/fonts/lids/manrope/Manrope[wght].woff2') format('woff2');font-style:normal;font-weight:200 800;font-display:swap}
+@font-face{font-family:"Linggan Mono";src:url('../../../apps/web/public/fonts/lids/jetbrainsmono/JetBrainsMono[wght].woff2') format('woff2');font-style:normal;font-weight:100 800;font-display:swap}
+@font-face{font-family:"Linggan UI Digits";src:url('../../../apps/web/public/fonts/lids/manrope/Manrope[wght].woff2') format('woff2');font-style:normal;font-weight:200 800;font-display:swap;unicode-range:U+0030-0039}

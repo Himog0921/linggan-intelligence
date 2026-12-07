@@ -30,7 +30,9 @@
 
 ## 2026-11-12 · 机会卡（Opportunity Card）
 
-- [实施手册](opportunity/playbook.md)：v1.3，T0.1b 至 T3 与采集侧 Stage C 的任务卡、规格与验收。
+- [Playbook v2 提案](opportunity/playbook-v2.md)：草案，待负责人裁定（V0.1）；机会卡 v2 的产品合同、架构、前端规格、硬约束、迁移路径与 V0–D 实施任务卡。定稿后取代 v1 手册。
+- [v2 前端定稿演示](opportunity/v2-demo/README.md)：版本 1796623632-b50b 的参考源码与构建说明，不进构建、不进测试。
+- [实施手册](opportunity/playbook.md)：v1.3，T0.1b 至 T3 与采集侧 Stage C 的任务卡、规格与验收；阶段 D 完成后归档。
 - [裁定记录](opportunity/DECISIONS.md)：D-001 至 D-034，与实施手册同等约束。
 - [术语表](opportunity/GLOSSARY.md)：机会卡术语、代码标识与数据库命名。
 - [勘察报告](opportunity/RECON.md)：T0.1、T0.1b 与 C1 的代码库事实、差异与补充勘察。
