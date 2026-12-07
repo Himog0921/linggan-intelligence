@@ -396,6 +396,96 @@ fn result_of<'a>(results: &'a [(String, Option<Value>, Option<String>)], id: &st
 
 #[tokio::test]
 #[ignore = "owned isolated PostgreSQL and loopback provider only"]
+async fn topic_queue_prefers_recent_comments_and_reserves_history_slots() {
+    use crate::ai_foundation::topic_research_automation::{Change, change};
+
+    let env = environment("topic_comment_priority", "normal").await;
+    let l1_config: Uuid = sqlx::query_scalar(
+        "SELECT config_ref FROM linggan_model_config ORDER BY created_at LIMIT 1",
+    )
+    .fetch_one(env.db.pool())
+    .await
+    .unwrap();
+    let work = env.work_with_l1("priority-work", l1_config).await;
+    let mut selections = Vec::new();
+    let mut historical = Vec::new();
+    for i in 0..9 {
+        let comment = env
+            .comment(
+                "priority-work",
+                &format!("priority-{i}"),
+                "我家孩子每天都要提醒才动笔",
+                &format!("reader-{i}"),
+            )
+            .await;
+        selections.push(selection(work, comment));
+        if i < 3 {
+            historical.push(comment);
+        }
+    }
+    // Age only these synthetic first admissions. Research for both groups will finish today.
+    let mut tx = env.db.pool().begin().await.unwrap();
+    sqlx::query(
+        "ALTER TABLE linggan_runtime_capture_package DISABLE TRIGGER linggan_runtime_package_is_append_only",
+    )
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    sqlx::query(
+        "UPDATE linggan_runtime_capture_package SET accepted_at=statement_timestamp()-interval '2 days'
+         WHERE package_ref IN (
+           SELECT f.first_package_ref FROM linggan_material_comment m
+           JOIN linggan_material_comment_first_admission f USING(content_public_ref,comment_external_id)
+           WHERE m.material_ref=ANY($1))",
+    )
+    .bind(&historical)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    sqlx::query(
+        "ALTER TABLE linggan_runtime_capture_package ENABLE TRIGGER linggan_runtime_package_is_append_only",
+    )
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    let (_, batch) = env.run(&selections, false).await;
+    env.settle(batch).await;
+    change(
+        &env.db,
+        &Change {
+            command_ref: Uuid::new_v4(),
+            domain_ref: support::D,
+            expected_revision: 0,
+            enabled: true,
+        },
+    )
+    .await
+    .unwrap();
+
+    let ranked: Vec<(Uuid, Uuid, bool)> = sqlx::query_as(include_str!(
+        "../topic_research_automation/comment_candidates.sql"
+    ))
+    .bind(None::<Uuid>)
+    .bind(None::<Uuid>)
+    .bind(None::<Uuid>)
+    .bind(None::<Uuid>)
+    .fetch_all(env.db.pool())
+    .await
+    .unwrap();
+    assert!(ranked.iter().all(|(domain, _, _)| *domain == support::D));
+    assert_eq!(
+        ranked
+            .into_iter()
+            .map(|(_, _, recent)| recent)
+            .collect::<Vec<_>>(),
+        [true, true, true, false, true, true, true, false]
+    );
+}
+
+#[tokio::test]
+#[ignore = "owned isolated PostgreSQL and loopback provider only"]
 async fn one_call_per_work_places_every_comment_and_the_next_unit_reuses_the_catalog() {
     let env = environment("cu_flow", "normal").await;
     let l1_config: Uuid = sqlx::query_scalar(

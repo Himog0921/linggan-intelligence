@@ -12,7 +12,7 @@ pub struct CursorState {
     collection_run_ref: Option<Uuid>,
     cores: BTreeMap<Uuid, CoreCursor>,
     definitions: Option<(Uuid, Uuid)>,
-    comments: Option<(Uuid, Uuid)>,
+    comments: super::comments::Cursor,
     retries: Option<Uuid>,
     retry_first: bool,
 }

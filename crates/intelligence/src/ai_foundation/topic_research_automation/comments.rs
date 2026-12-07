@@ -11,27 +11,43 @@ use serde_json::json;
 use sqlx::Row;
 use uuid::Uuid;
 
-pub(super) async fn tick(
-    db: &Database,
-    cursor: &mut Option<(Uuid, Uuid)>,
-) -> Result<usize, FoundationError> {
+#[derive(Default)]
+pub(super) struct Cursor {
+    recent: Option<(Uuid, Uuid)>,
+    historical: Option<(Uuid, Uuid)>,
+}
+
+pub(super) async fn tick(db: &Database, cursor: &mut Cursor) -> Result<usize, FoundationError> {
     let rows = sqlx::query(include_str!("comment_candidates.sql"))
-        .bind(cursor.map(|v| v.0))
-        .bind(cursor.map(|v| v.1))
+        .bind(cursor.recent.map(|v| v.0))
+        .bind(cursor.recent.map(|v| v.1))
+        .bind(cursor.historical.map(|v| v.0))
+        .bind(cursor.historical.map(|v| v.1))
         .fetch_all(db.pool())
         .await?;
-    if rows.is_empty() {
-        *cursor = None;
-    }
     let mut queued = 0;
     for row in rows {
-        *cursor = Some((row.get("domain_ref"), row.get("request_ref")));
-        match enqueue(db, row.get("domain_ref"), row.get("request_ref")).await {
+        let domain = row.get("domain_ref");
+        let request = row.get("request_ref");
+        match enqueue(db, domain, request).await {
             Ok(Some(_)) => queued += 1,
             Ok(None) => {}
             Err(FoundationError::Database(e)) => return Err(e.into()),
+            Err(FoundationError::AdmissionDenied(reasons))
+                if reasons
+                    .iter()
+                    .any(|reason| reason == "topic_automatic_queue_full") =>
+            {
+                continue;
+            }
             Err(_) => {}
         }
+        let position = if row.get("recent") {
+            &mut cursor.recent
+        } else {
+            &mut cursor.historical
+        };
+        *position = Some((domain, request));
     }
     Ok(queued)
 }
