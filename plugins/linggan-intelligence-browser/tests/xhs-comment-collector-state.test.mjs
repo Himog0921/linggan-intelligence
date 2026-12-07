@@ -546,6 +546,75 @@ test('standard detail unfolds replies on this page and applies the limit to uniq
   }
 });
 
+test('standard detail retries a stalled fold once before moving on or ending the page', async (t) => {
+  const saved = { window: globalThis.window, document: globalThis.document, chrome: globalThis.chrome };
+  t.after(() => Object.assign(globalThis, saved));
+  const comment = (id) => ({
+    dataset: { commentId: id }, innerText: `合成评论 ${id}`,
+    querySelector: () => null, querySelectorAll: () => [], getAttribute: () => null,
+  });
+  for (const retrySucceeds of [true, false]) {
+    const clicks = [0, 0];
+    const parents = Array.from({ length: 5 }, (_, index) => {
+      const root = comment(`root-${index}`);
+      const replies = index < 2 ? [comment(`reply-${index}-0`)] : [];
+      let folded = index < 2;
+      const control = () => ({
+        textContent: '展开 2 条回复',
+        click() {
+          clicks[index]++;
+          if (index === 0 && !(retrySucceeds && clicks[index] === 2)) {
+            trigger = control();
+            return;
+          }
+          replies.push(comment(`reply-${index}-1`), comment(`reply-${index}-2`));
+          folded = false;
+        },
+      });
+      let trigger = control();
+      return {
+        querySelector: () => root,
+        querySelectorAll(selector) {
+          if (selector === '.comment-item.comment-item-sub') return replies;
+          return selector === 'div.show-more' && folded ? [trigger] : [];
+        },
+      };
+    });
+    const container = {
+      innerText: '共 11 条评论 - THE END -',
+      getBoundingClientRect: () => ({ width: 300, height: 300 }),
+      querySelector: () => parents[0],
+      querySelectorAll(selector) {
+        if (selector === 'div.show-more') return parents.flatMap((parent) => parent.querySelectorAll(selector));
+        return selector === '.parent-comment' || selector === '.parent-comment, .comment-item' ? parents : [];
+      },
+    };
+    globalThis.window = {
+      location: { href: 'https://www.xiaohongshu.com/explore/fold-retry', pathname: '/explore/fold-retry' },
+      getComputedStyle: () => ({ display: 'block', visibility: 'visible', opacity: '1' }),
+    };
+    globalThis.document = {
+      body: { innerText: '' }, documentElement: container, querySelector: () => null,
+      querySelectorAll: (selector) => selector === '.comments-container' ? [container] : [],
+    };
+    globalThis.chrome = { runtime: { getURL: () => '' } };
+    const result = await collectComments({
+      noteId: 'fold-retry', observedNoteId: 'fold-retry',
+      maxTotal: 30, maxSubComments: 2, expandSampledReplies: true, publicCommentCount: 11,
+      taskSpec: { commentMode: 'sample_30' }, executionPolicy: { minimumCooldownMs: 0 },
+      persist: false, emitReceipt: false,
+    });
+    const ids = result.comments.map(({ commentId }) => commentId);
+    assert.deepEqual(clicks, [2, 1]);
+    assert.equal(ids.length, retrySucceeds ? 11 : 9);
+    assert.equal(new Set(ids).size, ids.length);
+    assert.equal(ids.includes('reply-0-1'), retrySucceeds);
+    assert.equal(ids.includes('reply-0-2'), retrySucceeds);
+    assert.equal(ids.includes('reply-1-2'), true);
+    assert.equal(result.collectionReceipt.state, retrySucceeds ? 'complete' : 'partial');
+  }
+});
+
 test('DOM pagination arriving during a scan is consumed before THE END can close a segment', async (t) => {
   const saved = { window: globalThis.window, document: globalThis.document, chrome: globalThis.chrome };
   const node = (id) => ({

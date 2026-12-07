@@ -1155,6 +1155,7 @@ async function collectCommentsFromDom({
   const shouldExpandReplies = Boolean(sampleReplyLimit) || depthMode === COMMENT_DEPTH_MODE.ALL_REPLIES;
   const stalledReplyControls = new WeakSet();
   const stalledReplySurfaces = new Set();
+  const retriedSampleReplySurfaces = new Set();
   let unreliableIdentitySeen = !initialIdentityReliable;
   let bottomNudgeCount = 0;
   let riskStopped = false;
@@ -1332,6 +1333,13 @@ async function collectCommentsFromDom({
           continue;
         }
         if (expanded.reason === 'reply_expand_no_progress') {
+          // Re-scan before retrying so the next action uses the current control on this page.
+          if (sampleReplyLimit && expandableTarget.surfaceKey
+            && !retriedSampleReplySurfaces.has(expandableTarget.surfaceKey)) {
+            retriedSampleReplySurfaces.add(expandableTarget.surfaceKey);
+            noNewCount = 0;
+            continue;
+          }
           stalledReplyControls.add(expandableTarget.control);
           if (expandableTarget.surfaceKey) stalledReplySurfaces.add(expandableTarget.surfaceKey);
           onProgress?.(withPageCommentCount({
