@@ -757,3 +757,12 @@
 - `bash scripts/ci-preflight.sh origin/main` → exit 0，Node 54 项、Python 3 项通过，核对状态机 17 列和 1 个枚举。迁移 SHA-256 与 API fixture 登记一致。
 - 独立只读审阅 `a2ae9fab` 发现历史 WhyFacts 缺少结构检查、无限日期绕过周次约束、外键允许跨领域关联。修复提交 `7b403a5b`，原审阅者复核增量，三项关闭，无新增发现。
 - A2 按同一批次的 `snapshot_ref` 和 `computed_at` 在一个事务内替换快照。已合并问题用评论研究解析后的当前 ID，历史决策保留原 ID。需求侧先写计数和原声引用，未知计数保留 NULL。平台时间缺失时按 V0.3 回退至首次入档时间。运行库与生产库未执行本迁移。
+
+## 2026-12-07 A2 快照刷新作业
+
+- `0258_opportunity_v2_refresh_sources.sql` 新增当前提及映射与原声状态视图，登记到运行迁移链和 API fixture。双开关启用时，现有机会卡作业在 ADHD 提及投影成功后刷新 v2。首次启动、每小时及评论理解或合并成功后触发。投影与当前问题支持不一致时等下次重试，保留上一代。
+- SQL 复用现有提及哈希、评论资格、平台时间和点赞投影。每个问题按评论者去重，按首次提及统计近 30 天，再按近期新增、累计人数和问题 ID 排序。日精度用上海日期判断窗口；缺少平台时间时回退首次入档，原声状态返回 `time_basis`。供给读数保留 NULL。
+- 一次事务替换当前快照。候选内容相同时保留代际和时间戳。代表原声、分页证据或近期归属变化时换代，哪怕总量相同。撤回定义来源的卡片退出排名，上一代快照选中的受限原声只剩墓碑。A3/A5 消费快照时仍要核对当前限制，原声正文和点赞只在可读来源下解析。
+- 实际验证：`bash scripts/test-opportunity-postgres.sh --v2-snapshot` → exit 0，1 个隔离 PostgreSQL 测试通过。合成规模为 37 张卡、115 条支持，首次计算与替换 197.587 ms，同数据复跑 206.838 ms。逐字节一致包含代际和生成时间。覆盖少于 3 人、未知读数、精确和日精度边界、首次入档回退、部分撤回、分页换代、合并、待投影与失败回滚。
+- `cargo test -p linggan-intelligence --lib --locked -- --exact ai_foundation::executor::service::opportunity_sync::tests::v2_scheduler_runs_on_startup_hourly_or_after_publication` → exit 0，1 项通过；`bash scripts/test-local-runtime-schema.sh` → exit 0，完整迁移链首跑、复跑、A1 18 项断言和评论研究切换回归通过；`node scripts/check-opportunity-clippy.mjs` → exit 0，机会卡诊断 0；`bash scripts/ci-preflight.sh origin/main` → exit 0，Node 54 项、Python 3 项通过。
+- 独立审阅 `5565b6be` 发现撤回定义来源、日精度窗口和分页代际三项问题。修复提交 `b64474d8`，原审阅者复核增量，三项关闭。未迁移运行库、部署、采集或外发模型。
