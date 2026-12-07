@@ -44,7 +44,7 @@ it("retries the same edit after a lost response and an expired session", async (
     .mockResolvedValueOnce({ requestRef: "request", outcome: "accepted", code: "accepted", recordRef: "publication", resultingVersion: 2, replayed: true });
   render(<QueryClientProvider client={new QueryClient()}><NativePublicationEditDialog publication={publication}
     close={close} accounts={[]} saved={vi.fn()} /></QueryClientProvider>);
-  fireEvent.change(screen.getByRole("textbox", { name: "封面点击率", exact: true }), { target: { value: "12.34" } });
+  fireEvent.change(screen.getByRole("textbox", { name: "封面点击率" }), { target: { value: "12.34" } });
   fireEvent.click(screen.getByRole("button", { name: "保存" }));
   fireEvent.click(await screen.findByRole("button", { name: "重试同一请求" }));
   expect(await screen.findByRole("link", { name: "重新登录" })).toHaveAttribute("target", "_blank");
