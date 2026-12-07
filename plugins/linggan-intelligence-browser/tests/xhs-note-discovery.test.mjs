@@ -493,6 +493,40 @@ for (const initiallyReady of [true, false]) test(initiallyReady
   }
 });
 
+test('risk detected while waiting for search cards takes precedence over an expired budget', async () => {
+  const originalDocument = globalThis.document;
+  const originalWindow = globalThis.window;
+  const body = { innerText: '', scrollHeight: 800, clientHeight: 800, scrollTop: 0 };
+  let positiveMovementCalls = 0;
+  globalThis.document = {
+    body,
+    documentElement: { ...body },
+    querySelector: () => null,
+    querySelectorAll: () => [],
+  };
+  globalThis.window = {
+    location: { href: 'https://www.xiaohongshu.com/search_result?keyword=review' },
+    innerHeight: 800,
+    scrollY: 0,
+    scrollTo({ top }) { if (top > 0) positiveMovementCalls++; },
+  };
+  const challenge = setTimeout(() => { body.innerText = '请完成验证'; }, 200);
+  try {
+    const records = await discoverWithScroll('.feeds-container', 3, {
+      expectedCount: 20,
+      incrementalSearchBudget: { maxScrollRounds: 3, maxDurationSeconds: 1, candidateQuota: 20 },
+    });
+    assert.equal(records.length, 0);
+    assert.equal(records.discoveryMeta.stopReason, 'risk_control');
+    assert.equal(records.discoveryMeta.scrollActions, 0);
+    assert.equal(positiveMovementCalls, 0);
+  } finally {
+    clearTimeout(challenge);
+    globalThis.document = originalDocument;
+    globalThis.window = originalWindow;
+  }
+});
+
 for (const [testName, stalledWrappers, canScrollParent] of [
   ['search scroll commands that do not move the page cannot claim the scroll budget completed', 1, false],
   ['search locates a moving ancestor after one immovable wrapper', 1, true],

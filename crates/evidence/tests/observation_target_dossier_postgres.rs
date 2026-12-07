@@ -1154,6 +1154,7 @@ async fn a_rejected_signed_link_waits_for_fresh_discovery_before_detail_is_sched
     let preview = linggan_evidence::target_inspection::preview_detail_gaps(&database, &scope).await.unwrap();
     assert_eq!(preview.works.len(), 1);
     assert_eq!(preview.works[0].status, "locator_unavailable");
+    assert_eq!(preview.works[0].external_id, "creator-rejected-link-partial-0");
     assert!(preview.eligible_refs.is_empty());
     assert!(run_progressive_archives(&database).await.unwrap().queued.is_empty());
 

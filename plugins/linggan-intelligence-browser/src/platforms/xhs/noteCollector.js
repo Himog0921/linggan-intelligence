@@ -1729,10 +1729,11 @@ export async function discoverWithScroll(containerSelector, maxScrolls = 10, opt
   }
 
   for (let i = 0; i < plan.maxRounds; i++) {
-    if (deadline && Date.now() >= deadline) { stopReason = 'time_budget'; break; }
+    const riskDetected = isRiskControlPage();
+    if (!riskDetected && deadline && Date.now() >= deadline) { stopReason = 'time_budget'; break; }
     roundsUsed = i + 1;
     scrollTarget = getDiscoveryScrollTarget(containerSelector, stalledSearchElements);
-    if (isRiskControlPage()) {
+    if (riskDetected) {
       stopReason = 'risk_control';
       recordScrollTrace({
         round: roundsUsed,

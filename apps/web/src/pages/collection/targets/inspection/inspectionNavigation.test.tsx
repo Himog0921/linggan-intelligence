@@ -296,3 +296,43 @@ it('部分对比仅说明已经可比的作品无变化', async () => {
   expect(await screen.findByText('可对比的作品都没有变化')).toBeInTheDocument();
   expect(screen.queryByText('两次之间没有变化')).not.toBeInTheDocument();
 });
+
+it('按平台作品 ID 区分同名作品并只确认所选作品失效', async () => {
+  const other = id(60);
+  const works = [
+    { workRef: work, externalId: 'xhs-same-title-1', status: 'locator_unavailable' },
+    { workRef: other, externalId: 'xhs-same-title-2', status: 'requestable' },
+  ];
+  vi.mocked(commands.run).mockClear();
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (path) => {
+    if (String(path).includes('/detail-gaps')) {
+      return answer({ targetRef: target, domainRef: id(61), works, eligibleRefs: [other], truncated: false });
+    }
+    return answer({
+      ...drawer,
+      target: { ...drawer.target, kind: 'creator' },
+      catalog: works.map((entry) => ({
+        ...drawer.catalog[0],
+        publicRef: entry.workRef,
+        externalId: entry.externalId,
+        title: '同名作品',
+        complete: false,
+        detailState: 'pending',
+      })),
+    });
+  });
+  mount({ wview: 'list' });
+  fireEvent.click(await screen.findByRole('button', { name: '补采详情' }));
+  expect(await screen.findByText('xhs-same-title-1')).toBeInTheDocument();
+  expect(screen.getByText('xhs-same-title-2')).toBeInTheDocument();
+  const first = screen.getByRole('checkbox', { name: /确认「同名作品」.*xhs-same-title-1/ });
+  const second = screen.getByRole('checkbox', { name: /确认「同名作品」.*xhs-same-title-2/ });
+  expect(first).not.toBeChecked();
+  fireEvent.click(first);
+  expect(second).not.toBeChecked();
+  fireEvent.click(screen.getByRole('button', { name: '确认失效 1 篇' }));
+  expect(commands.run).toHaveBeenCalledWith('retire-materials', expect.objectContaining({
+    row_target_ref: target,
+    content_public_ref: [work],
+  }));
+});

@@ -1,5 +1,5 @@
 {
-  "fingerprint": "1520bc331dd7412fee67ed8de1f8eefc258eb804fa5688e9b390e259db3bccfc",
+  "fingerprint": "d92d6e8c1222c15189f199324478f3cc837f2e806d08707c71366ea56ee90522",
   "inputs": [
     {
       "path": "AGENTS.md",
@@ -283,7 +283,7 @@
     },
     {
       "path": "apps/web/src/pages/collection/targets/inspection/ExactDetailGaps.tsx",
-      "sha256": "2770a47703e23c1090975515a53b298e9b07e7b04d1703a89256a7198b579fd4"
+      "sha256": "c16a8eb40149e692c68600d3c746b8f0b93b7958a02fe4f8725c2a4ec5021527"
     },
     {
       "path": "apps/web/src/pages/collection/targets/inspection/InspectorSelect.tsx",

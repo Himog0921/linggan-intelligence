@@ -11,13 +11,13 @@ import styles from './TargetResearch.module.css';
 
 interface Preview {
   targetRef:string;domainRef:string;
-  works:{workRef:string;status:string}[];
+  works:{workRef:string;externalId:string;status:string}[];
   eligibleRefs:string[];truncated:boolean;
 }
 function decode(value:unknown):Preview{
   const r=record(value);return {
     targetRef:ref(r.targetRef),domainRef:ref(r.domainRef),
-    works:array(r.works,value=>{const w=record(value);return {workRef:ref(w.workRef),status:str(w.status)};}),
+    works:array(r.works,value=>{const w=record(value);return {workRef:ref(w.workRef),externalId:str(w.externalId),status:str(w.status)};}),
     eligibleRefs:array(r.eligibleRefs,ref),truncated:flag(r.truncated),
   };
 }
@@ -49,13 +49,16 @@ export function ExactDetailGaps({data,params,commands,pending}:{data:Drawer;para
         {result.truncated&&<InlineNotice tone="warning">只列出了前 200 篇，补采完成后可以再次补采剩下的。</InlineNotice>}
         {result.works.length>0&&<div className={styles.previewList}><ul>{result.works.map(row=>{
           const work=data.catalog?.find(item=>item.publicRef===row.workRef);
-          const title=work?.title??work?.externalId??'标题待采集';
+          const title=work?.title??'标题待采集';
           return <li key={row.workRef}>
-            <span title={title}>{title}</span>
+            <div className={styles.gapWork}>
+              <span title={title}>{title}</span>
+              <span className={styles.meta}>{row.externalId}</span>
+            </div>
             <span className={styles.rowActions}>
               <span className={styles.meta}>{statusNames[row.status]??'—'}</span>
               {row.status!=='in_flight'&&<input type="checkbox" className={styles.check} checked={selected.includes(row.workRef)}
-                disabled={commands.busy} aria-label={`确认「${title}」已失效`}
+                disabled={commands.busy} aria-label={`确认「${title}」已失效，作品 ID ${row.externalId}`}
                 onChange={event=>setRetiring(event.target.checked?[...retiring,row.workRef]:retiring.filter(ref=>ref!==row.workRef))}/>}
             </span>
           </li>;

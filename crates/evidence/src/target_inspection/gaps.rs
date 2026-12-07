@@ -16,6 +16,7 @@ use uuid::Uuid;
 #[serde(rename_all = "camelCase")]
 pub struct MissingDetail {
     pub work_ref: Uuid,
+    pub external_id: String,
     pub status: &'static str,
 }
 #[derive(Debug, Serialize)]
@@ -59,10 +60,10 @@ async fn missing_in(
     tx: &mut Transaction<'_, Postgres>,
     target: Uuid,
     domain: Uuid,
-) -> Result<Vec<(Uuid, bool, bool)>, Error> {
+) -> Result<Vec<(Uuid, String, bool, bool)>, Error> {
     let statement=concat!(
         "WITH ",crate::archive_ledger::directory_works_sql!("target.target_ref=$1","true"),
-        r#" SELECT directory_work.content_public_ref,
+        r#" SELECT directory_work.content_public_ref,content.content_external_id,
              EXISTS(
                 SELECT 1 FROM collection_work_order scoped_order
                 JOIN collection_work_order_material_target scope USING(work_order_ref)
@@ -85,20 +86,21 @@ async fn missing_in(
            ORDER BY directory_work.content_public_ref LIMIT 201"#,
     ).replace("/*executable*/",&crate::execution_input_eligibility::has_executable_locator_predicate("content.content_external_id"));
     Ok(
-        sqlx::query_as::<_, (Uuid, bool, bool)>(AssertSqlSafe(statement))
+        sqlx::query_as::<_, (Uuid, String, bool, bool)>(AssertSqlSafe(statement))
             .bind(target)
             .bind(domain)
             .fetch_all(&mut **tx)
             .await?,
     )
 }
-fn make_preview(target: Uuid, domain: Uuid, rows: Vec<(Uuid, bool, bool)>) -> DetailGapPreview {
+fn make_preview(target: Uuid, domain: Uuid, rows: Vec<(Uuid, String, bool, bool)>) -> DetailGapPreview {
     let truncated = rows.len() > LIMIT;
     let works = rows
         .into_iter()
         .take(LIMIT)
-        .map(|(work_ref, in_flight, executable)| MissingDetail {
+        .map(|(work_ref, external_id, in_flight, executable)| MissingDetail {
             work_ref,
+            external_id,
             status: if in_flight {
                 "in_flight"
             } else if !executable {
