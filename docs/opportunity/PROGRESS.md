@@ -749,3 +749,11 @@
 - playbook-v2 新增“接口定义”：本周入选与结果、机会详情、评论和作品分页、领取、纠正、撤销、判错四个命令及回执、读写错误码，并附覆盖核对表，逐项对应“卡片读模型需要的字段”和页面级字段。v2 使用独立开关 `LINGGAN_OPPORTUNITY_V2` 和 `/api/local/opportunity/v2/` 路径，v1 接口不改。playbook-v2 状态改为活跃计划，作为 v2 唯一规格。
 - 按 V0.2 结论更新任务卡：新增 B0「外部回答匹配任务」排在 B1 前（主题图谱匹配全为空）；A2 的评论时间回退到首次入档时间，提及映射收在一个视图里；GA 记录合格问题数和候补数；D2 先把提及投影改挂到评论研究问题 ID，再删 v1 问题登记。
 - 实际验证：`bash scripts/ci-preflight.sh origin/main` → exit 0。本次只改文档，未改代码、未运行迁移、未外发。
+
+## 2026-12-07 A1 快照表与决策表
+
+- `0257_opportunity_v2_snapshot_and_decision.sql` 新增 `linggan_opportunity_v2_snapshot` 和 `linggan_opportunity_v2_decision`，登记到运行迁移链和 API 全量 fixture。快照每个评论研究问题一行，保留批次、时间、需求和供给计数、角度事实与有序原声引用。决策保存事件、入选状态、上海周一、操作人、请求身份、创作及历史事实。
+- 实际验证：`bash scripts/test-local-runtime-schema.sh` → exit 0，完整迁移链首跑及重复执行、评论研究 cutover 回归、A1 专项 18 项通过。专项覆盖拒绝 UPDATE、DELETE、TRUNCATE、重复请求、无限周次、错误历史事实、跨领域关联，以及合成合并后快照替换和历史保留。隔离容器及数据卷已清理。
+- `bash scripts/ci-preflight.sh origin/main` → exit 0，Node 54 项、Python 3 项通过，核对状态机 17 列和 1 个枚举。迁移 SHA-256 与 API fixture 登记一致。
+- 独立只读审阅 `a2ae9fab` 发现历史 WhyFacts 缺少结构检查、无限日期绕过周次约束、外键允许跨领域关联。修复提交 `7b403a5b`，原审阅者复核增量，三项关闭，无新增发现。
+- A2 按同一批次的 `snapshot_ref` 和 `computed_at` 在一个事务内替换快照。已合并问题用评论研究解析后的当前 ID，历史决策保留原 ID。需求侧先写计数和原声引用，未知计数保留 NULL。平台时间缺失时按 V0.3 回退至首次入档时间。运行库与生产库未执行本迁移。
