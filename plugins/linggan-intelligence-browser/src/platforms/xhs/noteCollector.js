@@ -1451,14 +1451,14 @@ function isScrollableElement(element) {
   return clientHeight > 0 && scrollHeight > clientHeight + 24;
 }
 
-function getDiscoveryScrollTarget(containerSelector, stalledElement = null) {
+function getDiscoveryScrollTarget(containerSelector, stalledElements = null) {
   if (typeof document === 'undefined' || typeof document.querySelector !== 'function') {
     return getWindowScrollTarget();
   }
 
   let node = document.querySelector(containerSelector);
   while (node && node !== document.body && node !== document.documentElement) {
-    if (node !== stalledElement && isScrollableElement(node)) {
+    if (!stalledElements?.has(node) && isScrollableElement(node)) {
       return { type: 'element', element: node };
     }
     node = node.parentElement;
@@ -1702,7 +1702,7 @@ export async function discoverWithScroll(containerSelector, maxScrolls = 10, opt
   let stopReason = 'max_rounds_reached';
   let lastMetrics = null;
   let scrollTarget = getDiscoveryScrollTarget(containerSelector);
-  let stalledSearchElement = null;
+  const stalledSearchElements = new Set();
   const plan = buildDiscoveryPlan(containerSelector, {
     maxScrolls,
     expectedCount: options.expectedCount,
@@ -1715,10 +1715,23 @@ export async function discoverWithScroll(containerSelector, maxScrolls = 10, opt
     scrollTrace.push(entry);
   };
 
+  // A filtered search can show its page shell before the first result cards.
+  // Let those cards settle before taking a scroll measurement or choosing a wrapper.
+  let firstSearchCards = null;
+  if (!plan.isProfileMode && !isRiskControlPage()) {
+    firstSearchCards = discoverNotesFromDOM(containerSelector);
+    if (firstSearchCards.length === 0) {
+      const initialWait = 2 * plan.settleDelay;
+      const remaining = deadline === null ? initialWait : Math.min(initialWait, deadline - Date.now());
+      await waitForDiscoverySettle(containerSelector, 0, remaining, false);
+      firstSearchCards = discoverNotesFromDOM(containerSelector);
+    }
+  }
+
   for (let i = 0; i < plan.maxRounds; i++) {
     if (deadline && Date.now() >= deadline) { stopReason = 'time_budget'; break; }
     roundsUsed = i + 1;
-    scrollTarget = getDiscoveryScrollTarget(containerSelector, stalledSearchElement);
+    scrollTarget = getDiscoveryScrollTarget(containerSelector, stalledSearchElements);
     if (isRiskControlPage()) {
       stopReason = 'risk_control';
       recordScrollTrace({
@@ -1729,7 +1742,7 @@ export async function discoverWithScroll(containerSelector, maxScrolls = 10, opt
       });
       break;
     }
-    const found = discoverNotesFromDOM(containerSelector);
+    const found = (i === 0 ? firstSearchCards : null) ?? discoverNotesFromDOM(containerSelector);
     let newlyDiscovered = 0;
 
     for (const note of found) {
@@ -1836,29 +1849,39 @@ export async function discoverWithScroll(containerSelector, maxScrolls = 10, opt
       plan.settleDelay,
       plan.isProfileMode,
     );
-    // A search wrapper can report overflow without moving. Try its ancestor or
-    // the document once, and count only movement on the actual scrolling surface.
-    if (!plan.isProfileMode && !stalledSearchElement && isElementScrollTarget(scrollTarget)
-        && !metrics.atBottom && getScrollMetrics(scrollTarget).scrollTop <= metrics.scrollTop + 1
-        && !isRiskControlPage() && (!deadline || Date.now() < deadline)) {
-      const fallback = getDiscoveryScrollTarget(containerSelector, scrollTarget.element);
-      const fallbackMetrics = getScrollMetrics(fallback);
-      if (!fallbackMetrics.atBottom) {
-        stalledSearchElement = scrollTarget.element;
-        scrollTarget = fallback;
-        metrics = fallbackMetrics;
-        lastMetrics = metrics;
-        roundTrace.scrollTarget = scrollTarget.type;
-        roundTrace.before = summarizeScrollMetrics(metrics);
-        step = Math.round(metrics.viewportHeight * plan.stepRatio);
-        await performDiscoveryScroll(scrollTarget, {
-          currentTop: metrics.scrollTop,
-          nextTop: Math.min(metrics.maxTop, metrics.scrollTop + step),
-          step,
-        });
-        if (!isRiskControlPage()) {
-          settle = await waitForDiscoverySettle(containerSelector, discoverySnapshot, plan.settleDelay, false);
+    // Nested search wrappers can report overflow without moving. Keep walking
+    // toward the document until a surface actually advances; count at most one
+    // movement for this round. Remember skipped wrappers only after a move.
+    if (!plan.isProfileMode && isElementScrollTarget(scrollTarget)
+        && !metrics.atBottom && getScrollMetrics(scrollTarget).scrollTop <= metrics.scrollTop + 1) {
+      const skipped = new Set(stalledSearchElements);
+      skipped.add(scrollTarget.element);
+      while (!isRiskControlPage() && (!deadline || Date.now() < deadline)) {
+        const fallback = getDiscoveryScrollTarget(containerSelector, skipped);
+        const before = getScrollMetrics(fallback);
+        const fallbackStep = Math.round(before.viewportHeight * plan.stepRatio);
+        if (!before.atBottom) {
+          await performDiscoveryScroll(fallback, {
+            currentTop: before.scrollTop,
+            nextTop: Math.min(before.maxTop, before.scrollTop + fallbackStep),
+            step: fallbackStep,
+          });
+          if (!isRiskControlPage()) {
+            settle = await waitForDiscoverySettle(containerSelector, discoverySnapshot, plan.settleDelay, false);
+          }
+          if (getScrollMetrics(fallback).scrollTop > before.scrollTop + 1) {
+            for (const element of skipped) stalledSearchElements.add(element);
+            scrollTarget = fallback;
+            metrics = before;
+            lastMetrics = before;
+            roundTrace.scrollTarget = fallback.type;
+            roundTrace.before = summarizeScrollMetrics(before);
+            step = fallbackStep;
+            break;
+          }
         }
+        if (!isElementScrollTarget(fallback)) break;
+        skipped.add(fallback.element);
       }
     }
     if (isRiskControlPage()) {

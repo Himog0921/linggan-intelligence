@@ -432,12 +432,16 @@ test('search discovery does not stop before its scroll budget when cards have no
   }), false);
 });
 
-test('three search scrolls execute despite two unchanged card reads', async () => {
+for (const initiallyReady of [true, false]) test(initiallyReady
+  ? 'three search scrolls execute despite two unchanged card reads'
+  : 'delayed first search cards do not consume one of three measured scrolls', async () => {
   const originalDocument = globalThis.document;
   const originalWindow = globalThis.window;
   const originalNow = Date.now;
   let top = 0;
   let clock = 0;
+  let firstCardsReady = initiallyReady;
+  let emptyReads = 0;
   const sections = Array.from({ length: 20 }, (_, index) => ({
     querySelector(selector) {
       if (selector === 'a.cover') return {
@@ -454,7 +458,7 @@ test('three search scrolls execute despite two unchanged card reads', async () =
   }));
   const scroller = {
     get scrollTop() { return top; },
-    set scrollTop(value) { top = Number(value); },
+    set scrollTop(value) { if (firstCardsReady) top = Number(value); },
     clientHeight: 1000,
     scrollHeight: 10000,
     parentElement: null,
@@ -463,15 +467,23 @@ test('three search scrolls execute despite two unchanged card reads', async () =
     documentElement: { scrollTop: 0, clientHeight: 1000, scrollHeight: 1000 },
     body: { scrollTop: 0, clientHeight: 1000, scrollHeight: 1000 },
     querySelector(selector) { return selector === '.feeds-container' ? scroller : null; },
-    querySelectorAll(selector) { return selector === '.feeds-container section' ? sections : []; },
+    querySelectorAll(selector) {
+      if (selector !== '.feeds-container section') return [];
+      if (!firstCardsReady && ++emptyReads < 3) return [];
+      firstCardsReady = true;
+      return sections;
+    },
   };
   globalThis.window = { scrollY: 0, innerHeight: 1000, scrollTo() {}, scrollBy() {} };
-  Date.now = () => { clock += 5000; return clock; };
+  Date.now = () => { clock += initiallyReady ? 5000 : 300; return clock; };
   try {
     const records = await discoverWithScroll('.feeds-container', 3, { expectedCount: 200 });
     assert.equal(records.length, 20);
     assert.equal(records.discoveryMeta.stopReason, 'scroll_budget_completed');
     assert.equal(records.discoveryMeta.scrollActions, 3);
+    assert.equal(records.discoveryMeta.scrollTrace[0].visibleCards, 20);
+    assert.equal(records.discoveryMeta.scrollTrace[0].before.scrollTop, 0);
+    assert.ok(records.discoveryMeta.scrollTrace[0].after.scrollTop > 0);
     assert.equal(buildDiscoveryExecutionSummary(records.discoveryMeta).scrollActions, 3);
     assert.equal(records.discoveryMeta.scrollTrace.filter((entry) => entry.action === 'scroll').length, 3);
   } finally {
@@ -481,9 +493,11 @@ test('three search scrolls execute despite two unchanged card reads', async () =
   }
 });
 
-for (const canScrollParent of [false, true]) test(canScrollParent
-  ? 'search falls back to the scrolling ancestor when the result container cannot move'
-  : 'search scroll commands that do not move the page cannot claim the scroll budget completed', async () => {
+for (const [testName, stalledWrappers, canScrollParent] of [
+  ['search scroll commands that do not move the page cannot claim the scroll budget completed', 1, false],
+  ['search locates a moving ancestor after one immovable wrapper', 1, true],
+  ['search locates a moving ancestor after two immovable wrappers', 2, true],
+]) test(testName, async () => {
   const originalDocument = globalThis.document;
   const originalWindow = globalThis.window;
   const originalNow = Date.now;
@@ -503,19 +517,22 @@ for (const canScrollParent of [false, true]) test(canScrollParent
     },
     getBoundingClientRect() { return { top: index * 10, left: 0 }; },
   }));
-  const scroller = {
-    scrollTop: 0,
-    clientHeight: 150,
-    scrollHeight: 555,
-    parentElement: canScrollParent ? {
-      clientHeight: 600,
-      scrollHeight: 4000,
-      get scrollTop() { return parentTop; },
-      set scrollTop(top) { parentTop = top; },
-      parentElement: null,
-    } : null,
-  };
-  Object.defineProperty(scroller, 'scrollTop', { get: () => 0, set() {} });
+  let scroller = canScrollParent ? {
+    clientHeight: 600,
+    scrollHeight: 4000,
+    get scrollTop() { return parentTop; },
+    set scrollTop(top) { parentTop = top; },
+    parentElement: null,
+  } : null;
+  for (let i = 0; i < stalledWrappers; i++) {
+    scroller = {
+      clientHeight: 150,
+      scrollHeight: 555,
+      get scrollTop() { return 0; },
+      set scrollTop(_) {},
+      parentElement: scroller,
+    };
+  }
   globalThis.document = {
     documentElement: { scrollTop: 0, clientHeight: 1000, scrollHeight: 1000 },
     body: { scrollTop: 0, clientHeight: 1000, scrollHeight: 1000 },
@@ -530,6 +547,9 @@ for (const canScrollParent of [false, true]) test(canScrollParent
     assert.equal(records.discoveryMeta.stopReason, canScrollParent ? 'scroll_budget_completed' : 'no_progress');
     assert.equal(records.discoveryMeta.scrollActions, canScrollParent ? 3 : 0);
     assert.equal(records.discoveryMeta.scrollTrace.filter((entry) => entry.action === 'scroll').length, canScrollParent ? 3 : 0);
+    assert.ok(records.discoveryMeta.scrollTrace
+      .filter((entry) => entry.action === 'scroll')
+      .every((entry) => entry.after.scrollTop > entry.before.scrollTop));
   } finally {
     globalThis.document = originalDocument;
     globalThis.window = originalWindow;

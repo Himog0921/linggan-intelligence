@@ -419,9 +419,10 @@ async fn run(state: &LocalWebState, action: &str, id: Uuid, fields: Value) -> (S
             return (status, value);
         }
     }
+    let location = (action != "retire-materials").then_some(location);
     (
         StatusCode::OK,
-        answer(id, action, "applied", code.as_deref(), Some(location)),
+        answer(id, action, "applied", code.as_deref(), location),
     )
 }
 

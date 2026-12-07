@@ -10,11 +10,13 @@ import { listHref,type Commands } from './useWorkspace';
 import styles from './inspection/TargetResearch.module.css';
 
 const PAGE_SIZE=25;
-const detailStates:Record<string,string>={complete:'已取得',pending:'待采集',retry_pending:'稍后重试',input_blocked:'无法采集',budget_exhausted:'已停止重试'};
+const detailStates:Record<string,string>={complete:'已取得',pending:'待采集',retry_pending:'稍后重试',input_blocked:'链接受阻',budget_exhausted:'已停重试',retired:'已失效'};
 const filters=[{value:'all',label:'全部作品'},{value:'pending',label:'详情未取得'},{value:'complete',label:'详情已取得'},{value:'patrol_new',label:'巡查新发现'}];
 
+function needsDetail(work:CatalogWork) { return !work.complete && work.detailState !== 'retired'; }
+
 function matches(work:CatalogWork,filter:string,needle:string){
-  const kept=filter==='pending'?!work.complete:filter==='complete'?work.complete:filter==='patrol_new'?work.source==='patrol':true;
+  const kept=filter==='pending'?needsDetail(work):filter==='complete'?work.complete:filter==='patrol_new'?work.source==='patrol':true;
   return kept&&(!needle||work.externalId.toLowerCase().includes(needle)||(work.title?.toLowerCase().includes(needle)??false));
 }
 
@@ -31,7 +33,7 @@ export function Works({data,params,commands}:{data:Drawer;params:URLSearchParams
   const pages=Math.max(1,Math.ceil(matching.length/PAGE_SIZE));
   const page=Math.min(Math.max(0,Math.floor(Number(params.get('catalog_page'))||0)),pages-1);
   const visible=matching.slice(page*PAGE_SIZE,(page+1)*PAGE_SIZE);
-  const pending=works.filter(work=>!work.complete).length;
+  const pending=works.filter(needsDetail).length;
   const domain=params.get('domain');
   const evidenceHref=(work:string)=>`/corpus/evidence?${domain&&domain!=='all'?`domain=${encodeURIComponent(domain)}&`:''}work=${work}`;
   const filtered=filter!=='all'||needle!=='';

@@ -3038,8 +3038,12 @@ const CANONICAL_DIRECTORY_CTE: &str = "WITH canonical_directory_package AS ( \
 ///
 /// 判据本身住在 `qualified_detail.rs`：**合格详情材料**（材料本体 + 已接纳来源 + 未被隔离），
 /// 与观察目标列表、抽屉、关键词补齐四处读到的是同一句话。
-const MISSING_DETAIL_PREDICATE: &str =
-    qualified_detail_missing_sql!("current_directory.content_public_ref");
+const MISSING_DETAIL_PREDICATE: &str = concat!(
+    qualified_detail_missing_sql!("current_directory.content_public_ref"),
+    " AND NOT EXISTS (SELECT 1 FROM collection_material_retirement retired
+                       WHERE retired.target_ref=$1
+                         AND retired.content_public_ref=current_directory.content_public_ref)"
+);
 
 /// 目录里**可以排进下一批**的成员：还欠详情、此刻解析得出执行地址、没有在途工单、
 /// 没有被判定读不出来，且预算还允许。
@@ -3074,12 +3078,15 @@ const MISSING_DETAIL_CANDIDATE_SQL: &str = "SELECT current_directory.content_pub
            ON unavailable_runtime.task_id=unavailable_task.task_id \
          WHERE unavailable_order.target_ref=$1 \
            AND unavailable_content.public_ref=current_directory.content_public_ref \
-           -- An explicitly absent page and a bounded pre-Attempt read
-           -- failure both remain unresolved details. Neither may be
-           -- silently reintroduced by the automatic progressive worker;
-           -- a later retry requires a new, explicit acquisition decision.
+           -- Keep the per-work stop for explicit absence or exhausted retries.
+           -- A rejected signed URL is checked against the current input.
            AND unavailable_task.execution_state IN ('unavailable','blocked') \
-           AND unavailable_runtime.task_spec #>> '{target,contentExternalId}'=unavailable_content.content_external_id) \
+           AND unavailable_runtime.task_spec #>> '{capabilitiesRequested,0}'='content_detail' \
+           AND unavailable_runtime.task_spec #>> '{target,contentExternalId}'=unavailable_content.content_external_id \
+           AND NOT EXISTS (SELECT 1 FROM collection_work_order_lease_task_dispatch_failure failure \
+                           WHERE failure.task_id=unavailable_task.task_id \
+                             AND failure.failure_code='detail_page_url_invalid' \
+                             AND failure.failure_disposition='blocked')) \
        -- 台账上的页面失败预算：用尽（停止）或还在退避里（等一下）都不再自动排新工作。
        -- 上面那条按**本目标内某一张工单的成员状态**排除，管不住「另一张工单正在退避」：
        -- 预算记在需求范围的当前资格行上，跨工单累计，所以判据也必须是跨工单的那一条。

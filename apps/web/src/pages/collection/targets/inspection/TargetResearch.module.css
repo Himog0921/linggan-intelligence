@@ -200,7 +200,7 @@ button.recentTitle:hover{text-decoration:underline;text-decoration-color:var(--l
 .previewList{max-height:calc(var(--lgi-space-24) * 2.5);overflow:auto;padding:var(--lgi-space-1) var(--lgi-space-3);background:var(--lgi-canvas)}
 .previewList ul{display:grid;gap:var(--lgi-space-1);margin:0;padding:0;list-style:none}
 .previewList li{display:flex;gap:var(--lgi-space-4);justify-content:space-between;padding:var(--lgi-space-1) 0;font-size:var(--lgi-type-label-size)}
-.previewList li span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.previewList li>span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
 /* ── 表现趋势 ─────────────────────────────────────────────── */
 .lifecycle{display:block}

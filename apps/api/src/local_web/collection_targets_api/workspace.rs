@@ -105,7 +105,7 @@ fn archive_state(
         {
             ("neutral", "尚未建立")
         }
-        TargetArchiveRead::Known(Some(v)) if v.has_actionable_problems() => ("warn", "档案有问题"),
+        TargetArchiveRead::Known(Some(v)) if v.has_actionable_problems() => ("warn", "档案异常"),
         TargetArchiveRead::Known(Some(v)) if v.work_in_progress => ("warn", "建档中"),
         TargetArchiveRead::Known(Some(v))
             if v.directory_baseline == ArchiveDirectoryBaseline::HistoricalDirectory =>
@@ -127,7 +127,7 @@ fn archive_state(
         {
             ("ok", "档案已建立")
         }
-        TargetArchiveRead::Known(Some(v)) if v.started || v.attempted => ("warn", "档案有问题"),
+        TargetArchiveRead::Known(Some(v)) if v.started || v.attempted => ("warn", "档案异常"),
         TargetArchiveRead::Known(Some(v)) if v.works_listed > 0 => ("warn", "详情有缺口"),
         TargetArchiveRead::Known(Some(_)) => ("neutral", "等待作品目录"),
     }
@@ -157,7 +157,7 @@ fn row(
         Some(PatrolReadState::Waiting) => ("neutral", "等待巡查"),
         Some(PatrolReadState::Running) => ("info", "巡查中"),
         Some(PatrolReadState::Normal) => ("ok", "正常"),
-        Some(PatrolReadState::Partial) => ("warn", "最近巡查未完成"),
+        Some(PatrolReadState::Partial) => ("warn", "覆盖不足"),
         Some(PatrolReadState::Blocked) => ("warn", "受阻"),
         _ => target_drawer::lifecycle_patrol_copy(target),
     };
@@ -262,6 +262,7 @@ fn catalog_work(v: &CatalogWork) -> Value {
     let (detail_label, detail_state) =
         match (v.detail_state, v.execution_state.as_ref().map(|v| v.kind)) {
             (CatalogDetailState::Complete, _) => ("已完成", "complete"),
+            (CatalogDetailState::Retired, _) => ("已失效", "retired"),
             (_, Some(MaterialExecutionKind::RetryPending)) => ("延迟重试", "retry_pending"),
             (_, Some(MaterialExecutionKind::InputBlocked)) => ("输入不可执行", "input_blocked"),
             (_, Some(MaterialExecutionKind::BudgetExhausted)) => {
