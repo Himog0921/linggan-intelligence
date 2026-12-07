@@ -396,6 +396,152 @@ fn result_of<'a>(results: &'a [(String, Option<Value>, Option<String>)], id: &st
 
 #[tokio::test]
 #[ignore = "owned isolated PostgreSQL and loopback provider only"]
+async fn topic_queue_prefers_recent_comments_and_reserves_history_slots() {
+    use crate::ai_foundation::topic_research_automation::{Change, change};
+
+    let env = environment("topic_comment_priority", "normal").await;
+    let l1_config: Uuid = sqlx::query_scalar(
+        "SELECT config_ref FROM linggan_model_config ORDER BY created_at LIMIT 1",
+    )
+    .fetch_one(env.db.pool())
+    .await
+    .unwrap();
+    let work = env.work_with_l1("priority-work", l1_config).await;
+    let mut selections = Vec::new();
+    let mut historical = Vec::new();
+    for i in 0..10 {
+        let comment = env
+            .comment(
+                "priority-work",
+                &format!("priority-{i}"),
+                "我家孩子每天都要提醒才动笔",
+                &format!("reader-{i}"),
+            )
+            .await;
+        selections.push(selection(work, comment));
+        if i < 3 {
+            historical.push(comment);
+        }
+    }
+    // Age only these synthetic first admissions. Research for both groups will finish today.
+    let mut tx = env.db.pool().begin().await.unwrap();
+    sqlx::query(
+        "ALTER TABLE linggan_runtime_capture_package DISABLE TRIGGER linggan_runtime_package_is_append_only",
+    )
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    sqlx::query(
+        "UPDATE linggan_runtime_capture_package SET accepted_at=statement_timestamp()-interval '2 days'
+         WHERE package_ref IN (
+           SELECT f.first_package_ref FROM linggan_material_comment m
+           JOIN linggan_material_comment_first_admission f USING(content_public_ref,comment_external_id)
+           WHERE m.material_ref=ANY($1))",
+    )
+    .bind(&historical)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    sqlx::query(
+        "ALTER TABLE linggan_runtime_capture_package ENABLE TRIGGER linggan_runtime_package_is_append_only",
+    )
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    let (_, batch) = env.run(&selections, false).await;
+    env.settle(batch).await;
+    let other_domains = [
+        Uuid::from_u128(support::D.as_u128() + 1),
+        Uuid::from_u128(support::D.as_u128() + 2),
+    ];
+    // Give the other fixture domains an equally deep queue. Only the scheduling query
+    // is exercised for these copies, so they need no additional provider dispatch.
+    sqlx::query(
+        "WITH copies AS (
+           INSERT INTO linggan_comment_research_request
+             (request_ref,command_ref,domain_ref,work_ref,source_ref,observation_role,
+              knowledge_cutoff,input_hash,input_fingerprint,task_config_ref,batch_ref,method_version)
+           SELECT md5(r.request_ref::text||d.domain_ref::text)::uuid,r.command_ref,d.domain_ref,
+                  r.work_ref,r.source_ref,r.observation_role,r.knowledge_cutoff,r.input_hash,
+                  r.input_fingerprint,r.task_config_ref,r.batch_ref,r.method_version
+           FROM linggan_comment_research_request r CROSS JOIN unnest($1::uuid[]) d(domain_ref)
+           WHERE r.batch_ref=$2
+           RETURNING request_ref,domain_ref)
+         INSERT INTO linggan_comment_research_result(request_ref,invocation_ref,result,failure_code)
+         SELECT copies.request_ref,x.invocation_ref,x.result,x.failure_code
+         FROM linggan_comment_research_request r JOIN linggan_comment_research_result x USING(request_ref)
+         JOIN copies ON copies.request_ref=md5(r.request_ref::text||copies.domain_ref::text)::uuid
+         WHERE r.batch_ref=$2",
+    )
+    .bind(other_domains.as_slice())
+    .bind(batch)
+    .execute(env.db.pool())
+    .await
+    .unwrap();
+
+    async fn page(
+        db: &Database,
+        cursors: &Value,
+        last_domain: Option<Uuid>,
+    ) -> Vec<(Uuid, Uuid, bool)> {
+        sqlx::query_as(include_str!(
+            "../topic_research_automation/comment_candidates.sql"
+        ))
+        .bind(cursors)
+        .bind(last_domain)
+        .fetch_all(db.pool())
+        .await
+        .unwrap()
+    }
+
+    let mut cursors = json!({});
+    let mut last_domain = None;
+    let mut first_page = Vec::new();
+    for domain in [support::D, other_domains[0], other_domains[1]] {
+        change(
+            &env.db,
+            &Change {
+                command_ref: Uuid::new_v4(),
+                domain_ref: domain,
+                expected_revision: 0,
+                enabled: true,
+            },
+        )
+        .await
+        .unwrap();
+    }
+    for domain in [support::D, other_domains[0], other_domains[1]] {
+        let ranked = page(&env.db, &cursors, last_domain).await;
+        assert!(ranked.iter().all(|(d, _, _)| *d == domain));
+        assert_eq!(
+            ranked
+                .iter()
+                .map(|(_, _, recent)| *recent)
+                .collect::<Vec<_>>(),
+            [true, true, true, false, true, true, true, false]
+        );
+        cursors[domain.to_string()] = json!({"recent": ranked[6].1, "historical": ranked[7].1});
+        last_domain = Some(domain);
+        if domain == support::D {
+            first_page = ranked;
+        }
+    }
+    let wrapped = page(&env.db, &cursors, last_domain).await;
+    assert!(wrapped.iter().all(|(domain, _, _)| *domain == support::D));
+    assert!(
+        !first_page.contains(&wrapped[0]),
+        "recent cursor advances in the first domain"
+    );
+    assert!(
+        !first_page.contains(&wrapped[3]),
+        "historical cursor advances in the first domain"
+    );
+}
+
+#[tokio::test]
+#[ignore = "owned isolated PostgreSQL and loopback provider only"]
 async fn one_call_per_work_places_every_comment_and_the_next_unit_reuses_the_catalog() {
     let env = environment("cu_flow", "normal").await;
     let l1_config: Uuid = sqlx::query_scalar(
