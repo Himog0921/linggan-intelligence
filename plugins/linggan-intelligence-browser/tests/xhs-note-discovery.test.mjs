@@ -481,11 +481,14 @@ test('three search scrolls execute despite two unchanged card reads', async () =
   }
 });
 
-test('search scroll commands that do not move the page cannot claim the scroll budget completed', async () => {
+for (const canScrollParent of [false, true]) test(canScrollParent
+  ? 'search falls back to the scrolling ancestor when the result container cannot move'
+  : 'search scroll commands that do not move the page cannot claim the scroll budget completed', async () => {
   const originalDocument = globalThis.document;
   const originalWindow = globalThis.window;
   const originalNow = Date.now;
   let clock = 0;
+  let parentTop = 0;
   const sections = Array.from({ length: 20 }, (_, index) => ({
     querySelector(selector) {
       if (selector === 'a.cover') return {
@@ -502,9 +505,15 @@ test('search scroll commands that do not move the page cannot claim the scroll b
   }));
   const scroller = {
     scrollTop: 0,
-    clientHeight: 1000,
-    scrollHeight: 10000,
-    parentElement: null,
+    clientHeight: 150,
+    scrollHeight: 555,
+    parentElement: canScrollParent ? {
+      clientHeight: 600,
+      scrollHeight: 4000,
+      get scrollTop() { return parentTop; },
+      set scrollTop(top) { parentTop = top; },
+      parentElement: null,
+    } : null,
   };
   Object.defineProperty(scroller, 'scrollTop', { get: () => 0, set() {} });
   globalThis.document = {
@@ -518,9 +527,9 @@ test('search scroll commands that do not move the page cannot claim the scroll b
   try {
     const records = await discoverWithScroll('.feeds-container', 3, { expectedCount: 200 });
     assert.equal(records.length, 20);
-    assert.equal(records.discoveryMeta.stopReason, 'no_progress');
-    assert.equal(records.discoveryMeta.scrollActions, 0);
-    assert.equal(records.discoveryMeta.scrollTrace.filter((entry) => entry.action === 'scroll').length, 0);
+    assert.equal(records.discoveryMeta.stopReason, canScrollParent ? 'scroll_budget_completed' : 'no_progress');
+    assert.equal(records.discoveryMeta.scrollActions, canScrollParent ? 3 : 0);
+    assert.equal(records.discoveryMeta.scrollTrace.filter((entry) => entry.action === 'scroll').length, canScrollParent ? 3 : 0);
   } finally {
     globalThis.document = originalDocument;
     globalThis.window = originalWindow;

@@ -668,11 +668,18 @@ async function patrolTick() {
       }
       if (await localProducerOutbox.pendingCount()) void flushLocalOutbox().catch(() => {});
       const result = await runDispatchedTask();
+      // MV3 can suspend the worker between alarms. Store the gateway retry interval with the installation status.
+      const gatewayRetrySeconds = result?.gatewayUnavailable
+        ? Math.min(900, Math.max(result.nextPollAfterSeconds, (connection.status?.gatewayRetrySeconds ?? 0) * 2))
+        : null;
+      const nextPollAfterSeconds = gatewayRetrySeconds ?? result?.nextPollAfterSeconds ?? 300;
+      await scheduleNextClaim(nextPollAfterSeconds);
       if (result?.state === 'unavailable') {
-        await saveBrowserStatus(connection.installKey, { stationState: 'unavailable', authorized: false, authorizationMessage: result.message });
+        await saveBrowserStatus(connection.installKey, {
+          stationState: 'unavailable', authorized: false, authorizationMessage: result.message, gatewayRetrySeconds,
+        });
       }
-      await scheduleNextClaim(result?.nextPollAfterSeconds ?? 300);
-      return result;
+      return { ...result, nextPollAfterSeconds };
     }
     const station = await checkInStationOnce();
     let result = station?.authorized && station?.registered
@@ -1235,13 +1242,17 @@ async function publicBrowserFacts() {
 
 async function receivePublicBrowserPoll(reply, statusCode, installKey) {
   if (statusCode === 401) {
-    await saveBrowserStatus(installKey, { stationState: 'credential_invalid', authorized: false, authorizationMessage: '连接凭据已失效，请重新连接工位。' });
+    await saveBrowserStatus(installKey, {
+      stationState: 'credential_invalid', authorized: false,
+      authorizationMessage: '连接凭据已失效，请重新连接工位。', gatewayRetrySeconds: null,
+    });
     finishPublicPoll?.();
     return;
   }
   if (!reply?.station || !reply?.dispatch) {
     await saveBrowserStatus(installKey, {
-      stationState: 'unavailable', authorized: false, authorizationMessage: '公网服务暂未确认工位状态。',
+      stationState: 'unavailable', authorized: false,
+      authorizationMessage: '公网服务暂未确认工位状态。', gatewayRetrySeconds: null,
     });
     finishPublicPoll?.();
     return;
@@ -1249,6 +1260,7 @@ async function receivePublicBrowserPoll(reply, statusCode, installKey) {
   await scheduleNextClaim(Number(reply.dispatch.nextPollAfterSeconds ?? 300));
   const status = stationSnapshot(reply.station, reply.dispatch.decision, reply.dispatch.reason);
   status.lastPollAt = Date.now();
+  status.gatewayRetrySeconds = null;
   if (reply.dispatch.mayExecute === true) status.lastClaimAt = Date.now();
   await saveBrowserStatus(installKey, status);
   finishPublicPoll?.();
@@ -1291,6 +1303,7 @@ async function runDispatchedTask() {
       executed: false,
       message: claim.message,
       nextPollAfterSeconds: claim.nextPollAfterSeconds,
+      ...(claim.gatewayUnavailable ? { gatewayUnavailable: true } : {}),
     };
   }
 

@@ -1451,14 +1451,14 @@ function isScrollableElement(element) {
   return clientHeight > 0 && scrollHeight > clientHeight + 24;
 }
 
-function getDiscoveryScrollTarget(containerSelector) {
+function getDiscoveryScrollTarget(containerSelector, stalledElement = null) {
   if (typeof document === 'undefined' || typeof document.querySelector !== 'function') {
     return getWindowScrollTarget();
   }
 
   let node = document.querySelector(containerSelector);
   while (node && node !== document.body && node !== document.documentElement) {
-    if (isScrollableElement(node)) {
+    if (node !== stalledElement && isScrollableElement(node)) {
       return { type: 'element', element: node };
     }
     node = node.parentElement;
@@ -1702,6 +1702,7 @@ export async function discoverWithScroll(containerSelector, maxScrolls = 10, opt
   let stopReason = 'max_rounds_reached';
   let lastMetrics = null;
   let scrollTarget = getDiscoveryScrollTarget(containerSelector);
+  let stalledSearchElement = null;
   const plan = buildDiscoveryPlan(containerSelector, {
     maxScrolls,
     expectedCount: options.expectedCount,
@@ -1717,7 +1718,7 @@ export async function discoverWithScroll(containerSelector, maxScrolls = 10, opt
   for (let i = 0; i < plan.maxRounds; i++) {
     if (deadline && Date.now() >= deadline) { stopReason = 'time_budget'; break; }
     roundsUsed = i + 1;
-    scrollTarget = getDiscoveryScrollTarget(containerSelector);
+    scrollTarget = getDiscoveryScrollTarget(containerSelector, stalledSearchElement);
     if (isRiskControlPage()) {
       stopReason = 'risk_control';
       recordScrollTrace({
@@ -1743,7 +1744,7 @@ export async function discoverWithScroll(containerSelector, maxScrolls = 10, opt
     }
 
     const hasNew = newlyDiscovered > 0;
-    const metrics = getScrollMetrics(scrollTarget);
+    let metrics = getScrollMetrics(scrollTarget);
     lastMetrics = metrics;
     const roundTrace = {
       round: roundsUsed,
@@ -1808,7 +1809,7 @@ export async function discoverWithScroll(containerSelector, maxScrolls = 10, opt
 
     if (deadline && Date.now() >= deadline) { stopReason = 'time_budget'; break; }
     // Each round uses one finite, container-height-based page-load action.
-    const step = Math.round(metrics.viewportHeight * plan.stepRatio);
+    let step = Math.round(metrics.viewportHeight * plan.stepRatio);
     const nextTop = Math.min(metrics.maxTop, metrics.scrollTop + step);
     if (nextTop > metrics.scrollTop + 1 || !metrics.atBottom) {
       await performDiscoveryScroll(scrollTarget, {
@@ -1829,12 +1830,37 @@ export async function discoverWithScroll(containerSelector, maxScrolls = 10, opt
       });
       break;
     }
-    const settle = await waitForDiscoverySettle(
+    let settle = await waitForDiscoverySettle(
       containerSelector,
       discoverySnapshot,
       plan.settleDelay,
       plan.isProfileMode,
     );
+    // A search wrapper can report overflow without moving. Try its ancestor or
+    // the document once, and count only movement on the actual scrolling surface.
+    if (!plan.isProfileMode && !stalledSearchElement && isElementScrollTarget(scrollTarget)
+        && !metrics.atBottom && getScrollMetrics(scrollTarget).scrollTop <= metrics.scrollTop + 1
+        && !isRiskControlPage() && (!deadline || Date.now() < deadline)) {
+      const fallback = getDiscoveryScrollTarget(containerSelector, scrollTarget.element);
+      const fallbackMetrics = getScrollMetrics(fallback);
+      if (!fallbackMetrics.atBottom) {
+        stalledSearchElement = scrollTarget.element;
+        scrollTarget = fallback;
+        metrics = fallbackMetrics;
+        lastMetrics = metrics;
+        roundTrace.scrollTarget = scrollTarget.type;
+        roundTrace.before = summarizeScrollMetrics(metrics);
+        step = Math.round(metrics.viewportHeight * plan.stepRatio);
+        await performDiscoveryScroll(scrollTarget, {
+          currentTop: metrics.scrollTop,
+          nextTop: Math.min(metrics.maxTop, metrics.scrollTop + step),
+          step,
+        });
+        if (!isRiskControlPage()) {
+          settle = await waitForDiscoverySettle(containerSelector, discoverySnapshot, plan.settleDelay, false);
+        }
+      }
+    }
     if (isRiskControlPage()) {
       stopReason = 'risk_control';
       const afterMetrics = getScrollMetrics(scrollTarget);

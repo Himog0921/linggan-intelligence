@@ -254,7 +254,7 @@ fn station_state(station: &StationOverview, now_minutes: i64) -> (&'static str, 
         .as_deref()
         .and_then(minutes_since_epoch)
     else {
-        return ("在岗", "c-tg-neutral");
+        return ("心跳未知", "c-tg-neutral");
     };
     if now_minutes - seen > i64::from(CONTROL_FRESHNESS_MINUTES) {
         ("失联", "c-tg-warn")
@@ -371,11 +371,16 @@ fn moment_or_never(value: Option<&str>) -> String {
     )
 }
 
-fn work_order_state_label(value: Option<&str>) -> &'static str {
+fn work_order_state_label(value: Option<&str>, scan_coverage: Option<&str>) -> &'static str {
     match value {
         Some("queued") => "等待领取",
         Some("leased") => "执行中",
-        Some("completed") => "已完成",
+        Some("completed") => match scan_coverage {
+            Some("complete") => "已回传 · 覆盖通过",
+            Some("partial") => "已回传 · 覆盖未通过",
+            Some(_) => "已回传 · 覆盖未知",
+            None => "已结束 · 暂无可用发现结果",
+        },
         Some("cancelled") => "已取消",
         Some("legacy") => "历史状态",
         _ => "还没排过",
@@ -552,6 +557,13 @@ pub(super) fn runtime_projection(
 ) -> serde_json::Value {
     use serde_json::json;
     let lanes = lane_rows(control, overview);
+    let online_stations = roster.map(|(stations, _)| {
+        let online = stations
+            .iter()
+            .filter(|station| station_state(station, now_minutes).0 == "在岗")
+            .count();
+        (online, stations.len())
+    });
     let station_rows = roster.map(|(stations, _)| {
         stations
             .iter()
@@ -597,7 +609,7 @@ pub(super) fn runtime_projection(
     let schedule = overview.map(|overview| overview.monitor_rule_schedules.iter().map(|rule| json!({
         "target": rule.target_label,
         "interval": interval_label(rule.interval_seconds),
-        "state": work_order_state_label(rule.latest_work_order_state.as_deref()),
+        "state": work_order_state_label(rule.latest_work_order_state.as_deref(), rule.latest_scan_coverage.as_deref()),
         "last": moment_or_never(rule.last_receipt_at.as_deref().or(rule.last_attempt_started_at.as_deref())),
         "next": moment_or_never(rule.next_run_at.as_deref())
     })).collect::<Vec<_>>());
@@ -606,7 +618,7 @@ pub(super) fn runtime_projection(
             "vacantStations": overview.map(|overview| overview.registered_stations - overview.staffed_stations),
             "unclaimedInstallations": roster.map(|(_,rows)| rows.iter().filter(|row| installation_is_recent(&row.first_seen_at, now_minutes)).count())
         },
-        "board": board_projection(overview, lanes.as_ref()),
+        "board": board_projection(overview, lanes.as_ref(), online_stations),
         "lanes": lanes.as_ref().map(|rows| rows.iter().map(lane_projection).collect::<Vec<_>>()),
         "stations": station_rows,
         "unclaimed": unclaimed,
@@ -621,6 +633,7 @@ pub(super) fn runtime_projection(
 fn board_projection(
     overview: Option<&RuntimeCapacityOverview>,
     lanes: Option<&Vec<LaneRow>>,
+    online_stations: Option<(usize, usize)>,
 ) -> serde_json::Value {
     use serde_json::json;
     let (state, tone) = verdict_state(lanes);
@@ -661,13 +674,8 @@ fn board_projection(
     let metrics = [
         (
             "在线工位",
-            overview
-                .map(|overview| {
-                    format!(
-                        "{}/{}",
-                        overview.staffed_stations, overview.registered_stations
-                    )
-                })
+            online_stations
+                .map(|(online, registered)| format!("{online}/{registered}"))
                 .unwrap_or_else(|| "读不到".to_owned()),
         ),
         ("执行中", backlog(|row| row.leased_work_orders)),
@@ -953,6 +961,48 @@ mod projection_tests {
         assert_eq!(empty["meta"]["unclaimedInstallations"], 0);
         assert!(empty["meta"]["vacantStations"].is_null());
         assert_eq!(unreadable["board"]["state"], "运行状态读不到");
+    }
+
+    #[test]
+    fn runtime_board_counts_fresh_heartbeats_only() {
+        let current = station();
+        let mut expired = station();
+        expired.active_last_seen_at = Some("2026-10-16 08:59".to_owned());
+        let mut missing = station();
+        missing.active_last_seen_at = None;
+        let mut vacant = station();
+        vacant.active_plugin_version = None;
+        let now = minutes_since_epoch("2026-10-16 09:00").expect("synthetic time")
+            + i64::from(CONTROL_FRESHNESS_MINUTES);
+        for (roster, online) in [
+            (None, "读不到"),
+            (Some((&[][..], &[][..])), "0/0"),
+            (Some((&[current, expired, missing, vacant][..], &[][..])), "1/4"),
+        ] {
+            let value = runtime_projection(None, roster, &CapabilityMatrix::new(), None, now);
+            assert_eq!(value["board"]["metrics"][0]["value"], online);
+        }
+    }
+
+    #[test]
+    fn schedule_labels_keep_delivery_and_coverage_distinct() {
+        assert_eq!(
+            work_order_state_label(Some("completed"), Some("complete")),
+            "已回传 · 覆盖通过"
+        );
+        assert_eq!(
+            work_order_state_label(Some("completed"), Some("partial")),
+            "已回传 · 覆盖未通过"
+        );
+        assert_eq!(
+            work_order_state_label(Some("completed"), Some("unknown")),
+            "已回传 · 覆盖未知"
+        );
+        assert_eq!(
+            work_order_state_label(Some("completed"), None),
+            "已结束 · 暂无可用发现结果"
+        );
+        assert_eq!(work_order_state_label(Some("queued"), None), "等待领取");
     }
 
     #[test]

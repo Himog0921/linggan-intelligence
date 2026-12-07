@@ -9,6 +9,7 @@
 //! 这个模块只读，不建立也不改变任何东西。
 
 use crate::acquisition_chain::read_capacity;
+use crate::directory_boundary::patrol_scan_qualified_sql;
 use crate::execution_station::StationError;
 use linggan_contracts::Capacity;
 use linggan_storage_postgres::Database;
@@ -142,6 +143,7 @@ pub struct MonitorRuleSchedule {
     pub latest_work_order_state: Option<String>,
     pub next_run_at: Option<String>,
     pub last_receipt_at: Option<String>,
+    pub latest_scan_coverage: Option<String>,
 }
 
 impl PatrolOutlook {
@@ -322,25 +324,20 @@ pub async fn read_runtime_capacity(
     .map(DispatchLaneBacklog::from)
     .collect();
 
-    let monitor_rule_schedules = sqlx::query_as::<_, MonitorRuleScheduleRow>(
+    let monitor_rule_schedules = sqlx::query_as::<_, MonitorRuleScheduleRow>(concat!(
         // 一条规则一行。一个关键词可以同时盯几个榜，各有各的周期——按目标一行会把其中
         // 两条藏起来。名字带上口径，否则同一个词的三行在页面上分不出谁是谁。
         "SELECT coalesce(target.display_name,target.identity_key) \
                   || CASE WHEN rule_identity.slot_key='primary' THEN '' \
                           ELSE ' · ' || rule_identity.slot_key END, \
                 rule.fixed_interval_seconds, \
-                linggan_human_moment((SELECT max(work_order.scheduled_for) FROM collection_work_order work_order \
-                         WHERE work_order.monitor_rule_revision_ref=rule.rule_revision_ref)), \
+                linggan_human_moment(latest_order.scheduled_for), \
                 linggan_human_moment((SELECT max(attempt.started_at) FROM linggan_runtime_attempt attempt \
                          JOIN collection_work_order_lease_task lease_task \
                            ON lease_task.task_id=attempt.task_id \
                          JOIN collection_work_order_lease lease USING(lease_ref) \
-                         JOIN collection_work_order work_order USING(work_order_ref) \
-                         WHERE work_order.monitor_rule_revision_ref=rule.rule_revision_ref)), \
-                (SELECT work_order.queue_state FROM collection_work_order work_order \
-                 WHERE work_order.monitor_rule_revision_ref=rule.rule_revision_ref \
-                 ORDER BY work_order.scheduled_for DESC NULLS LAST,work_order.created_at DESC \
-                 LIMIT 1), \
+                         WHERE lease.work_order_ref=latest_order.work_order_ref)), \
+                latest_order.queue_state, \
                 linggan_human_moment(rule_identity.monitor_next_run_at), \
                 linggan_human_moment((SELECT max(receipt.received_at) \
                          FROM linggan_runtime_submission_receipt receipt \
@@ -348,16 +345,46 @@ pub async fn read_runtime_capacity(
                          JOIN collection_work_order_lease_task lease_task \
                            ON lease_task.task_id=package.task_id \
                          JOIN collection_work_order_lease lease USING(lease_ref) \
-                         JOIN collection_work_order work_order USING(work_order_ref) \
-                         WHERE work_order.monitor_rule_revision_ref=rule.rule_revision_ref)) \
+                         WHERE lease.work_order_ref=latest_order.work_order_ref)), \
+                latest_scan.coverage \
          FROM collection_monitor_rule rule_identity \
          JOIN collection_observation_target target USING(target_ref) \
          JOIN collection_monitor_rule_revision rule \
            ON rule.rule_revision_ref=rule_identity.active_revision_ref \
+         LEFT JOIN LATERAL ( \
+             SELECT work_order_ref,scheduled_for,queue_state FROM collection_work_order \
+             WHERE monitor_rule_revision_ref=rule.rule_revision_ref AND dispatch_lane='scheduled' \
+             ORDER BY scheduled_for DESC NULLS LAST,created_at DESC,work_order_ref DESC LIMIT 1 \
+         ) latest_order ON true \
+         LEFT JOIN LATERAL ( \
+             SELECT CASE WHEN layer IS NULL THEN 'unknown' \
+                         WHEN receipt.execution_effect='COMPLETED_LIVE_STEP' AND ",
+        patrol_scan_qualified_sql!(),
+        " THEN 'complete' ELSE 'partial' END AS coverage \
+             FROM collection_work_order_lease lease \
+             JOIN collection_work_order_lease_task lease_task USING(lease_ref) \
+             JOIN linggan_runtime_task task ON task.task_id=lease_task.task_id \
+             JOIN linggan_runtime_capture_package package ON package.task_id=task.task_id \
+             JOIN linggan_runtime_submission_receipt receipt USING(package_ref) \
+             CROSS JOIN LATERAL ( \
+                 SELECT CASE WHEN count(*)=1 THEN jsonb_agg(candidate)->0 END AS layer \
+                 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(package.coverage->'layers')='array' \
+                     THEN package.coverage->'layers' ELSE '[]'::jsonb END) candidate \
+                 WHERE candidate->>'capability'=package.package_kind \
+             ) scan_layer \
+             WHERE lease.work_order_ref=latest_order.work_order_ref \
+               AND package.package_kind=CASE WHEN target.target_kind='creator' \
+                                             THEN 'profile_discovery' ELSE 'discovery_search' END \
+               AND package.platform=task.platform \
+               AND task.task_spec->'capabilitiesRequested' ? package.package_kind \
+               AND receipt.material_admission='ACCEPTED' \
+             ORDER BY (receipt.execution_effect='COMPLETED_LIVE_STEP') DESC, \
+                      receipt.received_at DESC,package.package_ref DESC LIMIT 1 \
+         ) latest_scan ON true \
          WHERE rule_identity.retired_at IS NULL \
            AND target.monitoring_enabled AND rule.automatic_enabled AND rule.mode='fixed' \
          ORDER BY rule_identity.monitor_next_run_at,rule_identity.rule_ref LIMIT 100",
-    )
+    ))
     .fetch_all(database.pool())
     .await?
     .into_iter()
@@ -480,6 +507,7 @@ type MonitorRuleScheduleRow = (
     Option<String>,
     Option<String>,
     Option<String>,
+    Option<String>,
 );
 
 impl From<MonitorRuleScheduleRow> for MonitorRuleSchedule {
@@ -492,6 +520,7 @@ impl From<MonitorRuleScheduleRow> for MonitorRuleSchedule {
             latest_work_order_state: row.4,
             next_run_at: row.5,
             last_receipt_at: row.6,
+            latest_scan_coverage: row.7,
         }
     }
 }

@@ -17,6 +17,9 @@ use linggan_storage_postgres::{Database, testing::isolated_proof_schema};
 use sqlx::Row;
 use uuid::Uuid;
 
+#[path = "../../../apps/api/src/local_web/full_schema_fixture.rs"]
+mod current_schema;
+
 const DIGEST_KEY: &[u8] = b"collection-control-runtime-proof-digest-key-v1";
 
 const MIGRATIONS: &str = concat!(
@@ -507,6 +510,51 @@ async fn runtime_scale_projection_reads_policy_lanes_and_persisted_rule_schedule
         "runtime-scale-rule"
     );
     assert!(overview.monitor_rule_schedules[0].next_run_at.is_some());
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable PostgreSQL 16 proof database"]
+async fn runtime_schedule_reads_coverage_from_the_latest_automatic_order_only() {
+    let database = proof_database_from_migrations(
+        "control_runtime_schedule_coverage",
+        current_schema::FULL_MIGRATIONS,
+    )
+    .await;
+    let installation = ready_installation(&database, "runtime-coverage").await;
+    let target_ref = seed_target(&database, "creator", "paused", "runtime-coverage-rule").await;
+    authorize(&database, "patrol", "定时巡检", 1).await;
+    apply_monitor_rule_command(&database, &save_rule(target_ref, 0, true, Uuid::new_v4()))
+        .await
+        .expect("the rule is saved");
+
+    for lead_seconds in [30, 1] {
+        sqlx::query(
+            "UPDATE collection_monitor_rule SET monitor_next_run_at=scope_001_now()-make_interval(secs=>$2)
+             WHERE target_ref=$1",
+        )
+        .bind(target_ref)
+        .bind(f64::from(lead_seconds))
+        .execute(database.pool())
+        .await
+        .expect("the rule is due");
+        let tick = run_due_patrols(&database).await.expect("the rule runs");
+        assert_eq!(tick.queued.len(), 1);
+
+        if lead_seconds == 30 {
+            complete_creator_tasks(&database, &installation, CoverageCase::ScanLimited).await;
+            let view = read_runtime_capacity(&database).await.expect("the runtime is readable");
+            let rule = &view.monitor_rule_schedules[0];
+            assert_eq!(rule.latest_work_order_state.as_deref(), Some("completed"));
+            assert!(rule.last_receipt_at.is_some());
+            assert_eq!(rule.latest_scan_coverage.as_deref(), Some("partial"));
+        } else {
+            let view = read_runtime_capacity(&database).await.expect("the runtime is readable");
+            let rule = &view.monitor_rule_schedules[0];
+            assert_eq!(rule.latest_work_order_state.as_deref(), Some("queued"));
+            assert!(rule.last_receipt_at.is_none());
+            assert!(rule.latest_scan_coverage.is_none());
+        }
+    }
 }
 
 #[tokio::test]
@@ -1549,10 +1597,14 @@ async fn assert_capacity(database: &Database, expected_reason: &str) {
 }
 
 async fn proof_database(schema: &str) -> Database {
+    proof_database_from_migrations(schema, MIGRATIONS).await
+}
+
+async fn proof_database_from_migrations(schema: &str, migrations: &str) -> Database {
     let url = std::env::var("COLLECTION_CONTROL_PROOF_DATABASE_URL")
         .or_else(|_| std::env::var("COLLECTION_DISPATCH_PROOF_DATABASE_URL"))
         .expect("a disposable PostgreSQL proof URL is supplied");
-    isolated_proof_schema(&url, schema, MIGRATIONS)
+    isolated_proof_schema(&url, schema, migrations)
         .await
-        .expect("complete migrations through 0036 apply")
+        .expect("proof migrations apply")
 }
