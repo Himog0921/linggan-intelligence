@@ -619,6 +619,15 @@ export async function claimLingganDispatch({
         ? { ...browserFacts, ...(continueAfterReceipt ? { continueAfterReceipt } : {}) }
         : { installKey, installationCredential }),
     });
+    if (PUBLIC_BROWSER_ORIGIN && [502, 503, 504].includes(response.status)) {
+      return {
+        mayExecute: false,
+        decision: 'unavailable',
+        gatewayUnavailable: true,
+        message: `Linggan 返回 ${response.status}。`,
+        nextPollAfterSeconds: 60,
+      };
+    }
     const reply = await response.json().catch(() => null);
     if (PUBLIC_BROWSER_ORIGIN) await onBrowserPoll?.(reply, response.status);
     const body = PUBLIC_BROWSER_ORIGIN && response.ok ? reply?.dispatch : reply;
