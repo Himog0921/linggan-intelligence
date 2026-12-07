@@ -217,7 +217,7 @@ async fn owner_mismatches(
         "SELECT a.account_name, a.operator_name AS account_operator, p.publisher_name, count(*) AS registrations \
            FROM linggan_ops_publication p \
            JOIN linggan_ops_account a ON a.account_ref = p.account_ref \
-          WHERE p.merged_into_ref IS NULL AND p.missing_since_batch_ref IS NULL \
+          WHERE linggan_ops_publication_visible(p,NULL::linggan_ops_account,NULL,NULL) \
             AND p.published_business_date BETWEEN $2::date AND $3::date \
             AND a.operator_name IS NOT NULL AND p.publisher_name IS NOT NULL \
             AND a.operator_name <> p.publisher_name \

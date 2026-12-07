@@ -14,6 +14,9 @@ use sha2::{Digest, Sha256};
 use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
+#[path = "ops_publication_operator_edit.rs"]
+mod publication_edit;
+
 pub(super) fn routes() -> Router<LocalWebState> {
     Router::new()
         .route(
@@ -47,6 +50,14 @@ pub(super) fn routes() -> Router<LocalWebState> {
         .route(
             "/api/local/ops/native/publications/{publication_ref}/view-reports",
             axum::routing::post(record_view_report),
+        )
+        .route(
+            "/api/local/ops/native/publications/{publication_ref}/cover-click-rate-reports",
+            axum::routing::post(record_cover_click_rate_report),
+        )
+        .route(
+            "/api/local/ops/native/publications/{publication_ref}/operator-changes",
+            axum::routing::post(publication_edit::change_publication),
         )
         .route(
             "/api/local/ops/native/view-reports/batch",
@@ -165,6 +176,14 @@ struct RecordViewBody {
     report_kind: String,
     view_count: Option<i64>,
     as_of: String,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RecordCoverClickRateBody {
+    request_id: Uuid,
+    report_kind: String,
+    rate_bps: Option<i32>,
 }
 
 #[derive(Deserialize)]
@@ -395,6 +414,26 @@ async fn record_view_report(
         return super::ops_api::not_connected();
     };
     match write_view_report(database, member, publication_ref, body).await {
+        Ok((status, receipt)) => receipt_response(status, receipt),
+        Err(error) => write_error(error),
+    }
+}
+
+async fn record_cover_click_rate_report(
+    State(state): State<LocalWebState>,
+    headers: HeaderMap,
+    Path(publication_ref): Path<Uuid>,
+    Json(body): Json<RecordCoverClickRateBody>,
+) -> Response {
+    let member = match super::ops_auth::current_member(&state, &headers).await {
+        Ok(member) => member,
+        Err(response) => return response,
+    };
+    let Some(database) = state.database.database() else {
+        return super::ops_api::not_connected();
+    };
+    let result = write_cover_click_rate_report(database, member, publication_ref, body).await;
+    match result {
         Ok((status, receipt)) => receipt_response(status, receipt),
         Err(error) => write_error(error),
     }
@@ -1785,6 +1824,73 @@ async fn write_view_report(
         "viewCount": report.view_count,
         "asOf": report.as_of,
     }));
+    write_publication_report(
+        database,
+        member,
+        publication_ref,
+        request_id,
+        payload,
+        PublicationReport::Views(report),
+    )
+    .await
+}
+
+async fn write_cover_click_rate_report(
+    database: &linggan_storage_postgres::Database,
+    member: super::ops_auth::AuthenticatedMember,
+    publication_ref: Uuid,
+    body: RecordCoverClickRateBody,
+) -> Result<(StatusCode, CommandReceipt), WriteError> {
+    let request_id = body.request_id;
+    let kind = body.report_kind.trim();
+    let valid = match (kind, body.rate_bps) {
+        ("value", Some(rate)) => (0..=10_000).contains(&rate),
+        ("cleared", None) => true,
+        _ => false,
+    };
+    if !valid {
+        let raw_payload = digest(json!({ "publicationRef": publication_ref, "body": &body }));
+        return reject_invalid_input(
+            database,
+            &member,
+            request_id,
+            "cover_click_rate_record",
+            &raw_payload,
+            "ops_native_cover_click_rate_invalid",
+        )
+        .await;
+    }
+    let payload = digest(json!({
+        "publicationRef": publication_ref, "reportKind": kind, "rateBps": body.rate_bps,
+    }));
+    write_publication_report(
+        database,
+        member,
+        publication_ref,
+        request_id,
+        payload,
+        PublicationReport::CoverClickRate(body.rate_bps),
+    )
+    .await
+}
+
+enum PublicationReport {
+    Views(PreparedViewReport),
+    CoverClickRate(Option<i32>),
+}
+
+async fn write_publication_report(
+    database: &linggan_storage_postgres::Database,
+    member: super::ops_auth::AuthenticatedMember,
+    publication_ref: Uuid,
+    request_id: Uuid,
+    payload: [u8; 32],
+    report: PublicationReport,
+) -> Result<(StatusCode, CommandReceipt), WriteError> {
+    let command_kind = match &report {
+        PublicationReport::Views(_) => "view_report_record",
+        PublicationReport::CoverClickRate(_) => "cover_click_rate_record",
+    };
     let mut transaction = database
         .pool()
         .begin()
@@ -1793,8 +1899,8 @@ async fn write_view_report(
     require_current_writer(&mut transaction, &member).await?;
     if let Some(receipt) = replay(
         &mut transaction,
-        report.request_id,
-        "view_report_record",
+        request_id,
+        command_kind,
         &member,
         &payload,
     )
@@ -1818,8 +1924,8 @@ async fn write_view_report(
     let Some(account_ref) = account_ref else {
         return rejected(
             transaction,
-            report.request_id,
-            "view_report_record",
+            request_id,
+            command_kind,
             &member,
             &payload,
             Some(publication_ref),
@@ -1832,8 +1938,8 @@ async fn write_view_report(
     let Some(account_ref) = account_ref else {
         return rejected(
             transaction,
-            report.request_id,
-            "view_report_record",
+            request_id,
+            command_kind,
             &member,
             &payload,
             Some(publication_ref),
@@ -1846,7 +1952,8 @@ async fn write_view_report(
     // Hold the current account row while applying D02's publication predicate.
     let can_report = can_write_account(&mut transaction, &member, account_ref).await?;
     let scope = super::ops_api::member_scope(&mut *transaction, &member)
-        .await.map_err(|_| WriteError::Unavailable)?;
+        .await
+        .map_err(|_| WriteError::Unavailable)?;
     let visible: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM linggan_ops_publication p
              JOIN linggan_ops_account a ON a.account_ref=p.account_ref
@@ -1856,8 +1963,8 @@ async fn write_view_report(
     if !can_report || !visible {
         return rejected(
             transaction,
-            report.request_id,
-            "view_report_record",
+            request_id,
+            command_kind,
             &member,
             &payload,
             Some(publication_ref),
@@ -1867,36 +1974,60 @@ async fn write_view_report(
         )
         .await;
     }
-    let report_ref = Uuid::new_v4();
     let receipt = accepted(
-        report.request_id,
-        "view_report_record",
+        request_id,
+        command_kind,
         &member,
         &payload,
         publication_ref,
         1,
     );
     insert_receipt(&mut transaction, &receipt).await?;
-    sqlx::query(
-        "INSERT INTO linggan_ops_view_report \
-         (report_ref,publication_ref,report_kind,view_count,source_kind,as_of,reported_by_member_ref,request_ref) \
-         VALUES($1,$2,$3,$4,'linggan_ops_manual',$5::timestamptz,$6,$7)",
-    )
-    .bind(report_ref)
-    .bind(publication_ref)
-    .bind(&report.report_kind)
-    .bind(report.view_count)
-    .bind(&report.as_of)
-    .bind(member.member_ref)
-    .bind(report.request_id)
-    .execute(&mut *transaction)
-    .await
-    .map_err(|_| WriteError::Unavailable)?;
+    insert_publication_report(&mut transaction, publication_ref, request_id, member.member_ref, report).await?;
     transaction
         .commit()
         .await
         .map_err(|_| WriteError::Unavailable)?;
     Ok((StatusCode::CREATED, receipt.receipt))
+}
+
+async fn insert_publication_report(
+    transaction: &mut Transaction<'_, Postgres>, publication_ref: Uuid, request_id: Uuid, actor: Uuid,
+    report: PublicationReport,
+) -> Result<(), WriteError> {
+    match report {
+        PublicationReport::Views(report) => {
+            sqlx::query(
+                "INSERT INTO linggan_ops_view_report \
+                 (report_ref,publication_ref,report_kind,view_count,source_kind,as_of,reported_by_member_ref,request_ref) \
+                 VALUES($1,$2,$3,$4,'linggan_ops_manual',$5::timestamptz,$6,$7)",
+            )
+            .bind(Uuid::new_v4())
+            .bind(publication_ref)
+            .bind(&report.report_kind)
+            .bind(report.view_count)
+            .bind(&report.as_of)
+            .bind(actor)
+            .bind(request_id)
+            .execute(&mut **transaction)
+            .await
+            .map_err(|_| WriteError::Unavailable)?;
+        }
+        PublicationReport::CoverClickRate(rate_bps) => {
+            sqlx::query(
+                "INSERT INTO linggan_ops_cover_click_rate_report \
+                 (publication_ref,rate_bps,reported_by_member_ref,request_ref) VALUES($1,$2,$3,$4)",
+            )
+            .bind(publication_ref)
+            .bind(rate_bps)
+            .bind(actor)
+            .bind(request_id)
+            .execute(&mut **transaction)
+            .await
+            .map_err(|_| WriteError::Unavailable)?;
+        }
+    }
+    Ok(())
 }
 
 async fn write_daily_report(
@@ -2687,7 +2818,6 @@ impl PreparedPublication {
 }
 
 struct PreparedViewReport {
-    request_id: Uuid,
     report_kind: String,
     view_count: Option<i64>,
     as_of: String,
@@ -2705,7 +2835,6 @@ impl PreparedViewReport {
             return Err(WriteError::Invalid("ops_native_as_of_invalid"));
         }
         Ok(Self {
-            request_id: body.request_id,
             report_kind,
             view_count: body.view_count,
             as_of: body.as_of.trim().to_owned(),

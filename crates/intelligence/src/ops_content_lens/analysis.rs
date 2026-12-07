@@ -51,6 +51,7 @@ pub enum CountSource {
     ViewReport(Uuid),
     Publication(Uuid),
     FieldAdoption(Uuid),
+    OperatorChange(Uuid),
 }
 
 #[derive(Debug, Serialize, Deserialize)]

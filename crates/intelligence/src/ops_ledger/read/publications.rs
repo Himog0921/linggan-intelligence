@@ -30,6 +30,7 @@ pub struct OpsPublicationFilter {
     /// `OpsViews::hit`. Cannot be combined with `pending_views`: a hit has views, a pending one has none.
     pub hit_views: bool,
     pub page: i64,
+    pub deleted: bool,
 }
 
 impl OpsPublicationFilter {
@@ -108,6 +109,12 @@ pub struct OpsPublicationItem {
     pub collects: Option<i64>,
     pub comments: Option<i64>,
     pub cover_click_rate: Option<f64>,
+    pub cover_click_rate_source: Option<&'static str>,
+    pub edit_version: i64,
+    pub account_ref: Option<Uuid>,
+    pub registration_domain_ref: Option<Uuid>,
+    pub manual_fields: Vec<String>,
+    pub deleted: bool,
     pub system_check: &'static str,
     /// The newest explicit Operations sync command for this publication.  It is a read of the
     /// shared collection chain, not a mutation of the ledger or a claim that fields were adopted.
@@ -197,7 +204,7 @@ pub struct OpsPublicationPage {
 
 /// Rows of the current business that the filters keep. `$1` business domain, `$2` operator,
 /// `$3` platform, `$4` account pattern, `$5`/`$6` date range, `$7` pending views only, `$8` visible
-/// members, `$9` viewer, `$10` account, `$11` exact publication, `$12` hit views only, `$13` the hit line.
+/// members, `$9` viewer, `$10` account, `$11` exact publication, `$12` hit views only, `$13` the hit line, `$14` deleted records.
 const FILTERED: &str = "kept AS ( \
     SELECT p.*, a.account_name, a.ledger_state, publisher.display_name AS native_publisher_name, \
            lv.view_count, lv.views_as_of, sync.request_ref AS sync_request_ref, \
@@ -244,6 +251,7 @@ const FILTERED: &str = "kept AS ( \
              LEFT JOIN linggan_runtime_submission_receipt receipt ON receipt.package_ref=package.package_ref \
              LEFT JOIN linggan_ops_publication_material_projection projection ON projection.receipt_ref=receipt.receipt_ref \
             WHERE item.requested_publication_ref=p.publication_ref \
+              AND (item.publication_version IS NULL OR item.publication_version=p.native_version) \
             ORDER BY item.created_at DESC,item.ordinal DESC LIMIT 1 \
       ) sync ON true \
       LEFT JOIN LATERAL ( \
@@ -251,13 +259,13 @@ const FILTERED: &str = "kept AS ( \
              (SELECT CASE WHEN field.disposition='adopted' THEN field.value_text END \
                 FROM linggan_ops_publication_field_adoption field \
                WHERE field.publication_ref=p.publication_ref AND field.field_name='title' \
-                 AND field.publication_version IS NOT DISTINCT FROM p.native_version \
-               ORDER BY field.observed_at::timestamptz DESC,field.created_at DESC,field.adoption_ref DESC LIMIT 1) AS title, \
+                 AND (field.publication_version IS NOT DISTINCT FROM p.native_version OR field.source_kind='native_registration') \
+               ORDER BY (field.publication_version IS NOT DISTINCT FROM p.native_version) DESC, field.observed_at::timestamptz DESC,field.created_at DESC,field.adoption_ref DESC LIMIT 1) AS title, \
              (SELECT CASE WHEN field.disposition='adopted' THEN field.value_text END \
                 FROM linggan_ops_publication_field_adoption field \
                WHERE field.publication_ref=p.publication_ref AND field.field_name='body' \
-                 AND field.publication_version IS NOT DISTINCT FROM p.native_version \
-               ORDER BY field.observed_at::timestamptz DESC,field.created_at DESC,field.adoption_ref DESC LIMIT 1) AS body, \
+                 AND (field.publication_version IS NOT DISTINCT FROM p.native_version OR field.source_kind='native_registration') \
+               ORDER BY (field.publication_version IS NOT DISTINCT FROM p.native_version) DESC, field.observed_at::timestamptz DESC,field.created_at DESC,field.adoption_ref DESC LIMIT 1) AS body, \
              (SELECT CASE WHEN field.disposition='adopted' THEN field.value_count END \
                 FROM linggan_ops_publication_field_adoption field \
                WHERE field.publication_ref=p.publication_ref AND field.field_name='like_count' \
@@ -276,13 +284,13 @@ const FILTERED: &str = "kept AS ( \
              coalesce((SELECT field.disposition \
                 FROM linggan_ops_publication_field_adoption field \
                WHERE field.publication_ref=p.publication_ref AND field.field_name='title' \
-                 AND field.publication_version IS NOT DISTINCT FROM p.native_version \
-               ORDER BY field.observed_at::timestamptz DESC,field.created_at DESC,field.adoption_ref DESC LIMIT 1), 'not_provided') AS title_state, \
+                 AND (field.publication_version IS NOT DISTINCT FROM p.native_version OR field.source_kind='native_registration') \
+               ORDER BY (field.publication_version IS NOT DISTINCT FROM p.native_version) DESC, field.observed_at::timestamptz DESC,field.created_at DESC,field.adoption_ref DESC LIMIT 1), 'not_provided') AS title_state, \
              coalesce((SELECT field.disposition \
                 FROM linggan_ops_publication_field_adoption field \
                WHERE field.publication_ref=p.publication_ref AND field.field_name='body' \
-                 AND field.publication_version IS NOT DISTINCT FROM p.native_version \
-               ORDER BY field.observed_at::timestamptz DESC,field.created_at DESC,field.adoption_ref DESC LIMIT 1), 'not_provided') AS body_state, \
+                 AND (field.publication_version IS NOT DISTINCT FROM p.native_version OR field.source_kind='native_registration') \
+               ORDER BY (field.publication_version IS NOT DISTINCT FROM p.native_version) DESC, field.observed_at::timestamptz DESC,field.created_at DESC,field.adoption_ref DESC LIMIT 1), 'not_provided') AS body_state, \
              coalesce((SELECT field.disposition \
                 FROM linggan_ops_publication_field_adoption field \
                WHERE field.publication_ref=p.publication_ref AND field.field_name='like_count' \
@@ -304,7 +312,11 @@ const FILTERED: &str = "kept AS ( \
                  AND field.publication_version IS NOT DISTINCT FROM p.native_version \
                ORDER BY field.observed_at::timestamptz DESC,field.created_at DESC,field.adoption_ref DESC LIMIT 1), 'not_provided') AS published_at_state \
       ) adoption ON true \
-     WHERE linggan_ops_publication_visible(p,a,$8::uuid[],$9::uuid) \
+     WHERE CASE WHEN $14::boolean THEN \
+             p.source_system='linggan_native' AND p.native_record_state='revoked' \
+             AND ($8::uuid[] IS NULL OR p.native_publisher_member_ref=ANY($8) \
+                  OR a.current_responsible_member_ref=ANY($8)) \
+           ELSE linggan_ops_publication_visible(p,a,$8::uuid[],$9::uuid) END \
        AND ($1::uuid IS NULL OR a.domain_ref = $1) \
        AND ($2::text IS NULL OR coalesce(p.publisher_name,publisher.display_name) = $2) \
        AND ($3::text IS NULL OR p.platform = $3) \
@@ -348,6 +360,7 @@ pub async fn read_ops_publications_scoped(
         .bind(filter.publication_ref)
         .bind(filter.hit_views)
         .bind(XHS_HIT_VIEW_THRESHOLD)
+        .bind(filter.deleted)
         .fetch_one(database.pool())
         .await?;
     let items = read_page(
@@ -404,8 +417,11 @@ async fn read_page(
                 coalesce(kept.published_business_date,kept.native_published_on)::text AS business_date, \
                 coalesce(to_char(kept.published_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), \
                          kept.native_published_on::text) AS published, \
-                kept.published_date_state, kept.platform, kept.adopted_title AS title, \
-                kept.adopted_body AS body, kept.publication_url, \
+                kept.published_date_state, kept.platform, \
+                CASE WHEN edit.field_overrides ? 'title' THEN edit.field_overrides->>'title' ELSE kept.adopted_title END AS title, \
+                kept.adopted_body AS body, kept.publication_url, kept.account_ref, kept.native_business_domain_ref, \
+                coalesce(edit.version,1) AS edit_version, coalesce(kept.native_record_state='revoked',false) AS deleted, \
+                ARRAY(SELECT jsonb_object_keys(edit.field_overrides) ORDER BY 1) AS manual_fields, \
                 kept.account_name, kept.ledger_state, \
                 coalesce(kept.publisher_name,kept.native_publisher_name) AS publisher_name, \
                 CASE WHEN kept.source_system = 'content_workbench' THEN ( \
@@ -415,11 +431,17 @@ async fn read_page(
                 ) END AS historical_owner_state, \
                 kept.view_count, kept.views_as_of, \
                 ((now() AT TIME ZONE 'Asia/Shanghai')::date - coalesce(kept.published_business_date,kept.native_published_on)) >= 7 AS aged, \
-                kept.adopted_like_count AS like_count, \
-                kept.adopted_collect_count AS collect_count, \
-                kept.adopted_comment_count AS comment_count, kept.cover_click_rate, \
-                kept.title_state,kept.body_state,kept.like_count_state,kept.collect_count_state, \
-                kept.comment_count_state,kept.published_at_state, \
+                CASE WHEN edit.field_overrides ? 'likes' THEN (edit.field_overrides->>'likes')::bigint ELSE kept.adopted_like_count END AS like_count, \
+                CASE WHEN edit.field_overrides ? 'collects' THEN (edit.field_overrides->>'collects')::bigint ELSE kept.adopted_collect_count END AS collect_count, \
+                CASE WHEN edit.field_overrides ? 'comments' THEN (edit.field_overrides->>'comments')::bigint ELSE kept.adopted_comment_count END AS comment_count, \
+                CASE WHEN ctr.report_sequence IS NOT NULL THEN ctr.rate_bps::double precision / 100 \
+                     ELSE kept.cover_click_rate END AS cover_click_rate, \
+                ctr.report_sequence IS NOT NULL AS cover_click_rate_manual, \
+                CASE WHEN edit.field_overrides ? 'title' THEN CASE WHEN edit.field_overrides->>'title' IS NULL THEN 'not_provided' ELSE 'adopted' END ELSE kept.title_state END AS title_state, \
+                CASE WHEN edit.field_overrides ? 'likes' THEN CASE WHEN edit.field_overrides->>'likes' IS NULL THEN 'not_provided' ELSE 'adopted' END ELSE kept.like_count_state END AS like_count_state, \
+                CASE WHEN edit.field_overrides ? 'collects' THEN CASE WHEN edit.field_overrides->>'collects' IS NULL THEN 'not_provided' ELSE 'adopted' END ELSE kept.collect_count_state END AS collect_count_state, \
+                CASE WHEN edit.field_overrides ? 'comments' THEN CASE WHEN edit.field_overrides->>'comments' IS NULL THEN 'not_provided' ELSE 'adopted' END ELSE kept.comment_count_state END AS comment_count_state, \
+                kept.body_state,kept.published_at_state, \
                 kept.sync_request_ref, kept.sync_decision, coalesce(kept.sync_state,'not_requested') AS sync_state, \
                 cover.publication_ref IS NOT NULL AS has_cover, \
                 draft.work_ref AS draft_work_ref, draft.domain_ref AS draft_domain_ref, \
@@ -427,6 +449,11 @@ async fn read_page(
                 draft.registered_with_draft AS draft_registered_with_draft, \
                 media.media_state,media.observed_media,media.available_media,media.failed_media,media.unavailable_media \
            FROM kept LEFT JOIN linggan_ops_publication_cover cover ON cover.publication_ref = kept.publication_ref \
+           LEFT JOIN linggan_ops_publication_operator_current edit ON edit.publication_ref=kept.publication_ref \
+           LEFT JOIN LATERAL ( \
+             SELECT report_sequence, rate_bps FROM linggan_ops_cover_click_rate_report \
+             WHERE publication_ref = kept.publication_ref ORDER BY report_sequence DESC LIMIT 1 \
+           ) ctr ON true \
            LEFT JOIN LATERAL ( \
              SELECT l.work_ref, w.domain_ref, l.revision_ref, l.link_ref, (l.linked_by='member') AS registered_with_draft \
                FROM linggan_creation_publication_link l JOIN linggan_creation_work w ON w.work_ref=l.work_ref \
@@ -508,7 +535,7 @@ async fn read_page(
           ORDER BY CASE WHEN $7 THEN coalesce(kept.published_at,kept.native_published_on::timestamp) END ASC, \
                    CASE WHEN NOT $7 THEN coalesce(kept.published_at,kept.native_published_on::timestamp) END DESC, \
                    kept.source_created_at DESC NULLS LAST, kept.publication_ref DESC \
-          LIMIT $15 OFFSET $14"
+          LIMIT $16 OFFSET $15"
     );
     let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(business.domain_ref())
@@ -524,6 +551,7 @@ async fn read_page(
         .bind(filter.publication_ref)
         .bind(filter.hit_views)
         .bind(XHS_HIT_VIEW_THRESHOLD)
+        .bind(filter.deleted)
         .bind((filter.page - 1) * OPS_PAGE_SIZE)
         .bind(limit)
         .fetch_all(database.pool())
@@ -577,6 +605,12 @@ fn item(row: &sqlx::postgres::PgRow) -> Result<OpsPublicationItem, OpsReadError>
             })
         })
         .transpose()?;
+    let cover_click_rate: Option<f64> = row.try_get("cover_click_rate")?;
+    let cover_click_rate_source = if row.try_get("cover_click_rate_manual")? {
+        Some("manual")
+    } else {
+        cover_click_rate.map(|_| "imported")
+    };
     Ok(OpsPublicationItem {
         r#ref: row.try_get("publication_ref")?,
         source_id: row.try_get("source_record_id")?,
@@ -597,7 +631,13 @@ fn item(row: &sqlx::postgres::PgRow) -> Result<OpsPublicationItem, OpsReadError>
         likes: row.try_get("like_count")?,
         collects: row.try_get("collect_count")?,
         comments: row.try_get("comment_count")?,
-        cover_click_rate: row.try_get("cover_click_rate")?,
+        cover_click_rate,
+        cover_click_rate_source,
+        edit_version: row.try_get("edit_version")?,
+        account_ref: row.try_get("account_ref")?,
+        registration_domain_ref: row.try_get("native_business_domain_ref")?,
+        manual_fields: row.try_get("manual_fields")?,
+        deleted: row.try_get("deleted")?,
         system_check: "not_checked",
         sync: OpsPublicationSync {
             request_ref: row.try_get("sync_request_ref")?,

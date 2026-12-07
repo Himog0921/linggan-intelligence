@@ -1,7 +1,7 @@
 import type { Template } from './assets/structuralTemplatesApi';
 import type { WritingTemplateRef } from './workbenchModel';
 import { IntelligenceIcon } from '../../shared/IntelligenceIcon';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useQueries, useQuery } from '@tanstack/react-query';
 import * as api from './workbenchApi';
 import { GROUPS, WorkbenchContractError, type CanvasBlock, type CanvasGroup, type Citation, type IdeaBoxSummary, type OpenedIdeaDrafts, type SourceItem, type WorkDocument, type WorkSummary } from './workbenchModel';
@@ -50,7 +50,10 @@ interface Frame {
   accountName: string | null;
   title: string;
 }
-interface SpotBox { left: number; right: number; top: number }
+interface InspectorAnchor {
+  element: Element | null;
+  trigger: HTMLElement;
+}
 interface Props {
   domain: string;
   works: WorkSummary[];
@@ -161,16 +164,66 @@ function Editable({ value, editable, className, label, onCommit }: {
 
 const shortDate = (value: string) => new Date(value).toLocaleDateString('zh-CN', { month: '2-digit', day: '2-digit' });
 
-function spotOf(element: Element | null): SpotBox | null {
-  const rect = element?.getBoundingClientRect();
-  return rect ? { left: rect.left, right: rect.right, top: rect.top } : null;
-}
-function inspectorStyle(spot: SpotBox | null, height: number, width = 320) {
-  if (!spot) return undefined;
-  let left = spot.right + 12;
-  if (left + width > window.innerWidth - 16) left = spot.left - width - 12;
-  if (left < 16) left = Math.max(16, Math.min(spot.left, window.innerWidth - width - 16));
-  return { left, top: Math.max(16, Math.min(spot.top, window.innerHeight - Math.max(height, 240) - 16)) };
+function DeskInspector({ title, name = title, closeLabel = '收起编辑', anchor, width = 320, onClose, children }: {
+  title: string;
+  name?: string;
+  closeLabel?: string;
+  anchor?: InspectorAnchor | null;
+  width?: number;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  const inspector = useRef<HTMLElement>(null);
+  const dismiss = () => {
+    if (anchor?.trigger.isConnected) anchor.trigger.focus({ preventScroll: true });
+    onClose();
+  };
+  useLayoutEffect(() => {
+    const panel = inspector.current;
+    const viewport = panel?.parentElement;
+    if (!panel || !viewport) return;
+    const inset = 16;
+    const gap = 12;
+    const position = () => {
+      const bounds = viewport.getBoundingClientRect();
+      const spot = anchor?.element?.getBoundingClientRect();
+      const firstLeft = Math.max(0, -bounds.left) + inset;
+      const firstTop = Math.max(0, -bounds.top) + inset;
+      const rightEdge = Math.min(viewport.clientWidth, window.innerWidth - bounds.left) - inset;
+      const bottomEdge = Math.min(viewport.clientHeight, window.innerHeight - bounds.top) - inset;
+      const panelWidth = Math.max(0, Math.min(width, rightEdge - firstLeft));
+      panel.style.width = `${panelWidth}px`;
+      panel.style.maxHeight = `${Math.max(0, bottomEdge - firstTop)}px`;
+      const lastLeft = rightEdge - panelWidth;
+      const rightOfAnchor = spot ? spot.right - bounds.left + gap : lastLeft;
+      const leftOfAnchor = spot ? spot.left - bounds.left - panelWidth - gap : lastLeft;
+      const left = rightOfAnchor <= lastLeft ? rightOfAnchor : leftOfAnchor >= firstLeft ? leftOfAnchor : lastLeft;
+      panel.style.left = `${Math.max(firstLeft, Math.min(left, lastLeft))}px`;
+      panel.style.top = `${Math.max(firstTop, Math.min((spot?.top ?? bounds.top) - bounds.top, bottomEdge - panel.offsetHeight))}px`;
+    };
+    position();
+    const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(position);
+    resize?.observe(viewport);
+    resize?.observe(panel);
+    window.addEventListener('resize', position);
+    const focused = panel.querySelector<HTMLElement>('.modal-x');
+    focused?.focus({ preventScroll: true });
+    return () => {
+      resize?.disconnect();
+      window.removeEventListener('resize', position);
+    };
+  }, [anchor, width]);
+  return <section ref={inspector} className="desk-editor d-insp" role="region" aria-label={name} onKeyDown={event => {
+    if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return;
+    event.preventDefault();
+    event.stopPropagation();
+    dismiss();
+  }}>
+    <div className="insp-head"><b>{title}</b><span className="grow" />
+      <button type="button" className="modal-x" aria-label={closeLabel} onClick={dismiss}><IntelligenceIcon name="close" size={16}/></button>
+    </div>
+    {children}
+  </section>;
 }
 
 export function MaterialDesk({
@@ -231,17 +284,12 @@ export function MaterialDesk({
   // The frame being dragged or resized; it stays under the pointer and settles clear of the others when released.
   const [held, setHeld] = useState<string | null>(null);
   const [saveFailed, setSaveFailed] = useState(false);
-  const [editor, setEditor] = useState<{ kind: 'memo' | 'role' | 'source'; blockId: string; anchor: SpotBox | null } | null>(null);
+  const [editor, setEditor] = useState<{ kind: 'memo' | 'role' | 'source'; blockId: string; anchor: InspectorAnchor } | null>(null);
   const [settingsFor, setSettingsFor] = useState<string | null>(null);
-  const [settingsAnchor, setSettingsAnchor] = useState<SpotBox | null>(null);
+  const [settingsAnchor, setSettingsAnchor] = useState<InspectorAnchor | null>(null);
   const [picked, setPicked] = useState<string[]>([]);
   const [opening, setOpening] = useState(false);
   const [outcome, setOutcome] = useState<DraftOutcome | null>(null);
-  const inspector = useRef<HTMLElement | null>(null);
-  const [inspectorHeight, setInspectorHeight] = useState(0);
-  useLayoutEffect(() => {
-    setInspectorHeight(inspector.current?.offsetHeight ?? 0);
-  }, [editor, settingsFor]);
   const accountOf = useCallback((ref: string | null | undefined) => ref ? accounts.find(item => item.ref === ref)?.name ?? '账号未知' : null, [accounts]);
   const docOf = (work: WorkSummary, index: number) => work.workId === currentWorkId ? currentDocument : documents[index]?.data?.revision.document;
   const savedSpots: Record<string, Spot> = {};
@@ -393,20 +441,6 @@ export function MaterialDesk({
     box.addEventListener('wheel', onWheel, { passive: false });
     return () => box.removeEventListener('wheel', onWheel);
   }, [hasWorks, zoomAt]);
-
-  // Escape puts away the panel that is open. A menu open inside it (or a field that keeps the key for itself) takes the
-  // key first and cancels the event, so one Escape closes only the innermost thing.
-  const panelOpen = editor !== null || settingsFor !== null;
-  useEffect(() => {
-    if (!panelOpen) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
-      setEditor(null);
-      setSettingsFor(null);
-    };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [panelOpen]);
 
   const beginPan = (event: React.PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
@@ -568,12 +602,13 @@ export function MaterialDesk({
 
   const openCard = (card: Card, kind: 'memo' | 'role' | 'source', event: React.MouseEvent<HTMLElement> | React.KeyboardEvent<HTMLElement>) => {
     setSettingsFor(null);
-    const spot = spotOf((event.currentTarget as HTMLElement).closest('.mcard'));
-    setEditor(previous => previous?.kind === kind && previous.blockId === card.id ? null : { kind, blockId: card.id, anchor: spot });
+    const trigger = event.currentTarget;
+    setEditor(previous => previous?.kind === kind && previous.blockId === card.id ? null : { kind, blockId: card.id, anchor: { element: trigger.closest('.mcard'), trigger } });
   };
   const openSettings = (frame: Frame, event: React.MouseEvent<HTMLElement>) => {
     setEditor(null);
-    setSettingsAnchor(spotOf((event.currentTarget as HTMLElement).closest('.frame')));
+    const trigger = event.currentTarget;
+    setSettingsAnchor({ element: trigger.closest('.frame'), trigger });
     // A result belongs to the panel it was shown in.
     setOutcome(null);
     setSettingsFor(frame.work.workId);
@@ -687,7 +722,7 @@ export function MaterialDesk({
                 if (cardDragged.current) { cardDragged.current = false; return; }
                 openCard(card, 'memo', event);
               }}
-              onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); openCard(card, 'memo', event); } }}>
+              onKeyDown={event => { if (event.target === event.currentTarget && event.key === 'Enter') { event.preventDefault(); openCard(card, 'memo', event); } }}>
               <button type="button" className="card-expand" onClick={event => { event.stopPropagation(); openCard(card, 'source', event); }}>展开原文</button>
               <div className="mcard-type">
                 <span className={`dot ${card.dot}`} />{card.kind}<span className="grow" />
@@ -713,15 +748,13 @@ export function MaterialDesk({
         </button>
         <span><button type="button" className="btn sm primary" onClick={() => onOpenWork(focused.work.workId)}>去稿件</button></span>
       </div> : null}
-      {sourceFocus ? <section className="desk-editor d-insp" role="region" aria-label="来源原文">
-        <div className="insp-head"><b>来源原文</b><span className="grow" /><button type="button" className="modal-x" aria-label="收起原文" onClick={onClearSourceFocus}><IntelligenceIcon name="close" size={16}/></button></div>
+      {sourceFocus ? <DeskInspector title="来源原文" closeLabel="收起原文" onClose={onClearSourceFocus}>
         <div className="insp-body">
           <p className="insp-source">{currentDocument.excerpts.find(item => item.citation.sourceRef === sourceFocus.sourceRef && item.citation.sourceVersion === sourceFocus.sourceVersion && item.citation.start === sourceFocus.start && item.citation.end === sourceFocus.end)?.selectedText ?? '这段原文暂时读不到。'}</p>
           <p className="insp-source-meta">{kindLabel[sourceFocus.sourceKind] ?? '来源'} · 采集于 {new Date(sourceFocus.asOf).toLocaleDateString('zh-CN')}</p>
         </div>
-      </section> : null}
-      {editorCard && editor?.kind === 'memo' && !sourceFocus ? <section className="desk-editor d-insp" role="region" aria-label="材料思路" ref={inspector} style={inspectorStyle(editor.anchor, inspectorHeight)}>
-        <div className="insp-head"><b>材料思路</b><span className="grow" /><button type="button" className="modal-x" aria-label="收起编辑" onClick={() => setEditor(null)}><IntelligenceIcon name="close" size={16}/></button></div>
+      </DeskInspector> : null}
+      {editorCard && editor?.kind === 'memo' && !sourceFocus ? <DeskInspector title="材料思路" anchor={editor.anchor} onClose={() => setEditor(null)}>
         <div className="insp-body">
           <p className="editor-caption">{editorCard.text}</p>
           {editorCard.note ? <>
@@ -731,26 +764,23 @@ export function MaterialDesk({
           <label className="sr" htmlFor="desk-card-memo">材料思路</label>
           <textarea className="input" id="desk-card-memo" rows={4} placeholder="这张材料准备怎么用？" value={editorCard.memo} onChange={event => onUpdateCard(editorCard.id, { note: event.target.value })} />
         </div>
-        <div className="insp-foot"><button type="button" className="btn sm" onClick={() => setEditor(null)}>完成</button></div>
-      </section> : null}
-      {editorCard && editor?.kind === 'role' && !sourceFocus ? <section className="desk-editor d-insp" role="region" aria-label="材料用途" ref={inspector} style={inspectorStyle(editor.anchor, inspectorHeight)}>
-        <div className="insp-head"><b>材料用途</b><span className="grow" /><button type="button" className="modal-x" aria-label="收起编辑" onClick={() => setEditor(null)}><IntelligenceIcon name="close" size={16}/></button></div>
+        <div className="insp-foot"><button type="button" className="btn sm" onClick={() => { editor.anchor.trigger.focus({ preventScroll: true }); setEditor(null); }}>完成</button></div>
+      </DeskInspector> : null}
+      {editorCard && editor?.kind === 'role' && !sourceFocus ? <DeskInspector title="材料用途" anchor={editor.anchor} onClose={() => setEditor(null)}>
         <div className="insp-body">
           <p className="editor-caption">{editorCard.text}</p>
           <div className="role-picks" role="group" aria-label="材料用途">
             {GROUPS.map(item => <button key={item.id} type="button" aria-pressed={editorCard.group === item.id} onClick={() => onUpdateCard(editorCard.id, { group: item.id })}>{item.label}</button>)}
           </div>
         </div>
-      </section> : null}
-      {editorCard && editor?.kind === 'source' && !sourceFocus ? <section className="desk-editor d-insp" role="region" aria-label="原文与来源" ref={inspector} style={inspectorStyle(editor.anchor, inspectorHeight, 440)}>
-        <div className="insp-head"><b>{editorCard.kind} · 原文与来源</b><span className="grow" /><button type="button" className="modal-x" aria-label="收起编辑" onClick={() => setEditor(null)}><IntelligenceIcon name="close" size={16}/></button></div>
+      </DeskInspector> : null}
+      {editorCard && editor?.kind === 'source' && !sourceFocus ? <DeskInspector title={`${editorCard.kind} · 原文与来源`} name="原文与来源" anchor={editor.anchor} width={440} onClose={() => setEditor(null)}>
         <div className="insp-body">
           <div className="insp-source">{editorCard.text}</div>
           <div className="insp-source-meta">{editorCard.meta}</div>
         </div>
-      </section> : null}
-      {settingsFrame && !sourceFocus && !editorCard ? <section className="desk-editor d-insp" role="region" aria-label="选题框设置" ref={inspector} style={inspectorStyle(settingsAnchor, inspectorHeight, 340)}>
-        <div className="insp-head"><b>选题框设置</b><span className="grow" /><button type="button" className="modal-x" aria-label="关闭设置" onClick={() => setSettingsFor(null)}><IntelligenceIcon name="close" size={16}/></button></div>
+      </DeskInspector> : null}
+      {settingsFrame && !sourceFocus && !editorCard ? <DeskInspector title="选题框设置" closeLabel="关闭设置" anchor={settingsAnchor} width={340} onClose={() => setSettingsFor(null)}>
         <div className="insp-body">
           {settingsFrame.work.workId === currentWorkId ? <>
             <p className="editor-caption">改完自动保存到这篇稿件。</p>
@@ -799,7 +829,7 @@ export function MaterialDesk({
         {settingsFrame.work.workId === currentWorkId && idea && idea.anchorWorkId === currentWorkId
           ? <div className="insp-foot"><IdeaDraftsAction count={chosen.length} cards={settingsFrame.cards.length} opening={opening} onOpen={() => void openDrafts()} /></div>
           : null}
-      </section> : null}
+      </DeskInspector> : null}
       <div className="desk-tools">
         <div className="desk-tool-group material-tools" role="group" aria-label="材料与选题">
           <span className="desk-current">{current ? <>取材到 <b>{current.title}</b></> : '选一个选题框，开始组料'}</span>

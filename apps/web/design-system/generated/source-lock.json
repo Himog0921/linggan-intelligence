@@ -1,5 +1,5 @@
 {
-  "fingerprint": "a10fdf3b4e597a84322f0f61093a100d389f7f22378f0546768fea2fbd03b844",
+  "fingerprint": "b5a73bfba1dd1306a031fe10fca9a9f47b546f71f3e743cb3fcca9b16318005f",
   "inputs": [
     {
       "path": "AGENTS.md",
@@ -387,11 +387,11 @@
     },
     {
       "path": "apps/web/src/pages/ops/LedgerPage.tsx",
-      "sha256": "3642bc29bd4bbb569fa5cdb86ea7e0f277a8331f94dd5bbe9e4cbd114d4375bf"
+      "sha256": "3559ca4e049cb56f1c77da010e110606e1aef8184a04feb675c4c1f71aeeb609"
     },
     {
       "path": "apps/web/src/pages/ops/Ops.module.css",
-      "sha256": "99e1155df8939beaeb9f4c5b4adf88bda4b40ff735eb3498abf83618bb134a18"
+      "sha256": "75040c82f9cfcad758bfa815faeb70a4f3b049e8017c736e0606058ed323260e"
     },
     {
       "path": "apps/web/src/pages/ops/OpsFrame.tsx",
@@ -399,7 +399,7 @@
     },
     {
       "path": "apps/web/src/pages/ops/OpsPage.tsx",
-      "sha256": "c5902f20dfeeab6fe9c3c61fd04914fead7bd72e6895a7991283e1f416815485"
+      "sha256": "7da8c407305291ddc07cb73633760bf0b2c5b6b9ac8b89f57e86cae8084471f2"
     },
     {
       "path": "apps/web/src/pages/ops/OpsScopePicker.tsx",
@@ -415,11 +415,11 @@
     },
     {
       "path": "apps/web/src/pages/ops/RowActions.module.css",
-      "sha256": "decb605f3639f077b2d58ff191707c647561575897dc956deac3eef6b2819c88"
+      "sha256": "4193fb64c8fcdfc18d99986680b700affd0ed69a8dc58e9cb6ee598edcd040c2"
     },
     {
       "path": "apps/web/src/pages/ops/RowActions.tsx",
-      "sha256": "99205d4799d700182fb58b66d033a468f02078e1f474253caaf1a516d13c9894"
+      "sha256": "128d99adcdb370e2428243f7b20ad4df28d958612e642e180e9c1decdb642321"
     },
     {
       "path": "apps/web/src/pages/ops/TargetDialog.tsx",
@@ -431,7 +431,7 @@
     },
     {
       "path": "apps/web/src/pages/ops/ui.tsx",
-      "sha256": "1fffdf63ef323475af3ff52f64d82e346ec6ff8ff5afe53e4e3dc37e101e1c8f"
+      "sha256": "36ba826d843e63a10bd646bb21dbdb8178ce9d927e9556dedc0cef55a9a9ee14"
     },
     {
       "path": "apps/web/src/pages/ops/useOpsLeave.tsx",
@@ -459,7 +459,7 @@
     },
     {
       "path": "apps/web/src/pages/settings/OffboardingPanel.tsx",
-      "sha256": "321e562d09b8bed7ec963c3da501af5d156aef7313a09c6275a99aa21bc8d8ea"
+      "sha256": "7a93193be3830f024f15dfb77ff7ca5d6dc4037dfad8f992905c8464d9027f6e"
     },
     {
       "path": "apps/web/src/pages/settings/SettingsSideNav.tsx",
@@ -471,7 +471,7 @@
     },
     {
       "path": "apps/web/src/pages/settings/TeamSettingsPage.tsx",
-      "sha256": "5677cd42a9ed8a0e58835e88248aee016fb4d75cd72dd6ecfdec11ce7ac87572"
+      "sha256": "5a02e812820f5df17062922bf1b268b34ba7a0aa8e10efd90bcc7b834fc04abb"
     },
     {
       "path": "apps/web/src/pages/settings/teamSettingsApi.ts",
@@ -511,7 +511,7 @@
     },
     {
       "path": "apps/web/src/pages/workbench/MaterialDesk.tsx",
-      "sha256": "30880b680ba8a64e2983c56a2d0ad7be3b993345281cf9fd7b3f14e83afa3027"
+      "sha256": "6935f195d163cef3a1f86131804c5edacafb42ae5f2c602ab724bbbf2c5ecaab"
     },
     {
       "path": "apps/web/src/pages/workbench/TopicLibrary.tsx",

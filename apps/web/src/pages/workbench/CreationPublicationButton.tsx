@@ -3,6 +3,7 @@ import { Link } from 'react-router';
 import { ActionButton } from '../../shared/ActionButton';
 import { NativePublicationDialog } from '../ops/NativePublicationDialog';
 import { creationPublicationHref, type Account } from '../ops/api';
+import { OpsConfirmDialog } from '../ops/ui';
 
 type SavedDraft = {
   revisionId: string;
@@ -21,6 +22,7 @@ export function CreationPublicationButton({ workId, domainRef, disabled, saveCur
   const [publicationRef, setPublicationRef] = useState<string | null>(null);
   const [message, setMessage] = useState('');
   const [saving, setSaving] = useState(false);
+  const [confirming, setConfirming] = useState(false);
   const savingDraft = useRef(false);
 
   async function open() {
@@ -44,11 +46,17 @@ export function CreationPublicationButton({ workId, domainRef, disabled, saveCur
   }
 
   return <>
-    <ActionButton variant="quiet" disabled={disabled || saving} onClick={() => void open()}>
+    <ActionButton variant="quiet" disabled={disabled || saving} onClick={() => setConfirming(true)}>
       {saving ? '正在保存稿件…' : '登记发布'}
     </ActionButton>
     {message ? <span role="status">{message}</span> : null}
     {publicationRef ? <Link to={creationPublicationHref(domainRef, publicationRef)}>查看发布记录</Link> : null}
+    {confirming ? <OpsConfirmDialog title="从稿件登记发布" confirmLabel="保存稿件并继续" onCancel={() => setConfirming(false)} onConfirm={() => {
+      setConfirming(false);
+      if (!disabled) void open();
+    }}>
+      继续后会先保存当前稿件版本，再打开发布登记表。发布记录将在你填好链接和日期并提交后创建。
+    </OpsConfirmDialog> : null}
     {draft?.account ? <NativePublicationDialog
       accounts={[draft.account]}
       close={() => setDraft(null)}

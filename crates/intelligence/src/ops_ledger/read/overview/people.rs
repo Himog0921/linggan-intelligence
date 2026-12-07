@@ -146,7 +146,7 @@ async fn publication_rows(
            FROM linggan_ops_publication p \
            LEFT JOIN linggan_ops_account a ON a.account_ref = p.account_ref \
            LEFT JOIN latest_views lv ON lv.publication_ref = p.publication_ref \
-          WHERE p.merged_into_ref IS NULL AND p.missing_since_batch_ref IS NULL \
+          WHERE linggan_ops_publication_visible(p,NULL::linggan_ops_account,NULL,NULL) \
             AND p.publisher_name IS NOT NULL AND ($1::uuid IS NULL OR a.domain_ref = $1) \
           GROUP BY 1"
     )))

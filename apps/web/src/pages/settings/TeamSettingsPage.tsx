@@ -1,8 +1,9 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useMemo, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ModalDialog } from '../../corpus/ModalDialog';
 import { OpsFrame } from '../ops/OpsFrame';
-import { Empty, Status, Tabs } from '../ops/ui';
+import { Empty, OpsConfirmDialog, Status, Tabs } from '../ops/ui';
+import { useOpsLeave } from '../ops/useOpsLeave';
 import { c } from '../ops/styles';
 import { IntelligenceIcon } from '../../shared/IntelligenceIcon';
 import { ActionButton } from '../../shared/ActionButton';
@@ -71,16 +72,34 @@ function errorText(error: unknown, action: 'invite' | 'deactivate') {
   return '服务器暂时无法完成此操作，请稍后重试。';
 }
 
-function InviteForm({ onCreated, busy, onBusy, groups }: {
+function GuardedTeamDialog({ labelledBy, restoreFocus, onClose, children }: {
+  labelledBy: string;
+  restoreFocus?: () => HTMLElement | null;
+  onClose: () => void;
+  children: (requestClose: () => void, setDirty: (dirty: boolean) => void, setLocked: (locked: boolean) => void) => ReactNode;
+}) {
+  const [dirty, setDirty] = useState(false);
+  const [locked, setLocked] = useState(false);
+  const guard = useOpsLeave({ dirty: dirty || locked, onClose });
+  const requestClose = () => { if (!locked) guard.requestClose(); };
+  return <><ModalDialog labelledBy={labelledBy} className={styles.modal} onClose={requestClose} restoreFocus={restoreFocus}>
+    {children(requestClose, setDirty, setLocked)}
+  </ModalDialog>{guard.confirmation}</>;
+}
+
+function InviteForm({ onCreated, busy, onBusy, groups, onDirty }: {
   onCreated: (receipt: api.InvitationReceipt, name: string, groupNotice: string) => void;
   busy: boolean;
   onBusy: (busy: boolean) => void;
   groups: api.TeamGroup[];
+  onDirty: (dirty: boolean) => void;
 }) {
   const [email, setEmail] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [role, setRole] = useState<api.TeamMember['role']>('operator');
   const [groupRef, setGroupRef] = useState('');
+  const dirty = Boolean(email || displayName || groupRef || role !== 'operator');
+  useEffect(() => onDirty(dirty), [dirty, onDirty]);
   const [notice, setNotice] = useState('');
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -141,6 +160,7 @@ export function TeamSettingsPage() {
   const [pendingAccess, setPendingAccess] = useState<ReadonlyMap<string, PendingAccess>>(() => new Map());
   const savingAccess = useRef(new Set<string>());
   const [creatingGroup, setCreatingGroup] = useState(false);
+  const [memberAction, setMemberAction] = useState<{ member: api.TeamMember; kind: 'reset' | 'reissue' | 'revoke' } | null>(null);
   const [resetBusy, setResetBusy] = useState<string | null>(null);
   const [deactivating, setDeactivating] = useState<api.TeamMember | null>(null);
   const [resumeOverride, setResumeOverride] = useState<{ actor: string; stop: ReturnType<typeof readPendingStop> } | null>(null);
@@ -319,10 +339,10 @@ export function TeamSettingsPage() {
             <td><div className={styles.actions}>
               {member.state === 'active' ? <a href={`/ops/accounts?assign_to=${encodeURIComponent(member.memberRef)}`}>分配账号</a> : null}
               {member.state !== 'disabled' ? <ActionButton variant="quiet" onClick={() => openAccess(member)}>角色与分组</ActionButton> : null}
-              {member.state === 'active' && member.memberRef !== actor ? <ActionButton variant="quiet" busy={resetBusy === member.memberRef} disabled={resetBusy !== null && resetBusy !== member.memberRef} onClick={() => void issueReset(member)}>重设密码</ActionButton> : null}
-              {member.state === 'invited' ? <ActionButton variant="quiet" busy={inviteBusy} onClick={() => void updateInvitation(member, false)}>重新生成邀请</ActionButton> : null}
+              {member.state === 'active' && member.memberRef !== actor ? <ActionButton variant="quiet" busy={resetBusy === member.memberRef} disabled={resetBusy !== null && resetBusy !== member.memberRef} onClick={() => setMemberAction({ member, kind: 'reset' })}>重设密码</ActionButton> : null}
+              {member.state === 'invited' ? <ActionButton variant="quiet" busy={inviteBusy} onClick={() => setMemberAction({ member, kind: 'reissue' })}>重新生成邀请</ActionButton> : null}
               {member.state === 'invited' && member.invitationState === 'pending' && member.invitationRef
-                ? <ActionButton variant="quiet" disabled={inviteBusy} onClick={() => void updateInvitation(member, true)}>撤销邀请</ActionButton> : null}
+                ? <ActionButton variant="quiet" disabled={inviteBusy} onClick={() => setMemberAction({ member, kind: 'revoke' })}>撤销邀请</ActionButton> : null}
               {member.state === 'disabled' && member.currentAccountCount > 0 ? <a href={pendingAccountsUrl(member.memberRef)}>去接管</a> : null}
               {member.latestDeactivationRef ? <ActionButton variant="quiet" onClick={() => setViewingReceipt(member.latestDeactivationRef)}>查看停用回执</ActionButton> : null}
               {member.state === 'active' && member.memberRef !== actor ? <ActionButton variant="quiet" className={styles.consequence} onClick={() => openStop(member)}>办理离职</ActionButton> : null}
@@ -331,11 +351,26 @@ export function TeamSettingsPage() {
         </table>
       </div> : null}
     </main>
-    {showInvite || link ? <ModalDialog labelledBy="invite-title" className={styles.modal} onClose={closeInvite}>
+    {memberAction ? <OpsConfirmDialog
+      title={memberAction.kind === 'reset' ? '生成重设密码链接？' : memberAction.kind === 'reissue' ? '重新生成邀请？' : '撤销邀请？'}
+      confirmLabel={memberAction.kind === 'revoke' ? '确认撤销' : '生成链接'}
+      onCancel={() => setMemberAction(null)} onConfirm={() => {
+        setMemberAction(null);
+        if (memberAction.kind === 'reset') void issueReset(memberAction.member);
+        else void updateInvitation(memberAction.member, memberAction.kind === 'revoke');
+      }}>
+      {memberAction.kind === 'reset'
+        ? `为「${memberAction.member.displayName}」生成一次性链接。旧重设链接会失效。对方用新链接设好密码后，其他设备将退出登录。`
+        : memberAction.kind === 'reissue'
+          ? `为「${memberAction.member.displayName}」生成新的邀请链接，旧邀请链接将失效。`
+          : `撤销「${memberAction.member.displayName}」的待签收邀请，已发出的邀请链接将失效。`}
+    </OpsConfirmDialog> : null}
+    {showInvite || link ? <GuardedTeamDialog labelledBy="invite-title" onClose={closeInvite}>
+      {(close, setDirty, setLocked) => <>
       <header className={styles.modalHeader}>
         <div><h2 id="invite-title">{link ? (link.kind === 'invite' ? '邀请链接已生成' : '重设密码链接已生成') : '邀请成员'}</h2>
           <p>{link ? `尚未发送邮件。复制链接并通过团队渠道交给${link.name}。` : '受邀人用链接设置密码后即可登录，随后可为其分配运营账号。'}</p></div>
-        <ActionButton onClick={closeInvite} disabled={inviteBusy} aria-label="关闭邀请">关闭</ActionButton>
+        <ActionButton onClick={close} disabled={inviteBusy} aria-label="关闭邀请">关闭</ActionButton>
       </header>
       {link ? <div className={styles.form}>
         <label>{link.kind === 'invite' ? '一次性设密链接' : '一次性重设链接'}<input id="invite-link" readOnly value={linkFor(link).url} onFocus={event => event.currentTarget.select()} /></label>
@@ -345,39 +380,47 @@ export function TeamSettingsPage() {
           : '对方设好新密码后，其他设备上的登录会全部退出。'}</p>
         {linkNotice ? <p className={styles.error} role="status">{linkNotice}</p> : null}
         <footer className={styles.formActions}><span role="status">{copyNotice}</span><ActionButton variant="primary" onClick={() => void copyInvitation(linkFor(link).url)}>复制链接</ActionButton></footer>
-      </div> : <InviteForm busy={inviteBusy} onBusy={setInviteBusy} groups={groups.data ?? []} onCreated={(created, name, groupNotice) => {
-        setLinkNotice(groupNotice); setLink({ kind: 'invite', name, receipt: created }); void refresh();
+      </div> : <InviteForm busy={inviteBusy} onDirty={setDirty} onBusy={busy => { setLocked(busy); setInviteBusy(busy); }} groups={groups.data ?? []} onCreated={(created, name, groupNotice) => {
+        setDirty(false); setLinkNotice(groupNotice); setLink({ kind: 'invite', name, receipt: created }); void refresh();
       }} />}
-    </ModalDialog> : null}
-    {editing ? <ModalDialog labelledBy="access-title" className={styles.modal} onClose={() => { setEditing(null); void refresh(); }}>
+      </>}
+    </GuardedTeamDialog> : null}
+    {editing ? <GuardedTeamDialog key={editing.member.memberRef} labelledBy="access-title" onClose={() => { setEditing(null); void refresh(); }}>
+      {(close, setDirty) => <>
       <header className={styles.modalHeader}>
         <div><h2 id="access-title">角色与分组 · {editing.member.displayName}</h2><p>调整立即生效：对方下一次操作时就按新角色和分组核对权限。</p></div>
-        <ActionButton onClick={() => { setEditing(null); void refresh(); }} aria-label="关闭角色与分组">关闭</ActionButton>
+        <ActionButton onClick={close} aria-label="关闭角色与分组">关闭</ActionButton>
       </header>
       {groups.isError ? <p className={styles.notice} role="alert">分组列表暂不可读取，暂时只能调整角色。</p> : null}
       {groups.isPending ? <p className={styles.notice} role="status">正在读取分组…</p> : <MemberAccessDialogBody key={editing.member.memberRef} member={editing.member} groups={groups.data ?? []}
         groupsAvailable={!groups.isError} isSelf={editing.member.memberRef === actor} pending={pendingAccess.get(editing.member.memberRef)}
-        onSave={request => saveAccess(editing, request)} />}
-    </ModalDialog> : null}
-    {creatingGroup ? <ModalDialog labelledBy="group-title" className={styles.modal} onClose={() => setCreatingGroup(false)}>
+        onDirty={setDirty} onSave={request => saveAccess(editing, request)} />}
+      </>}
+    </GuardedTeamDialog> : null}
+    {creatingGroup ? <GuardedTeamDialog labelledBy="group-title" onClose={() => setCreatingGroup(false)}>
+      {(close, setDirty, setLocked) => <>
       <header className={styles.modalHeader}>
         <div><h2 id="group-title">新建分组</h2><p>{groups.data?.length ? `已有分组：${groups.data.map(group => `${group.displayName}（${group.memberCount} 人${group.leadNames.length ? `，组长 ${group.leadNames.join('、')}` : '，暂无组长'}）`).join('；')}` : '还没有分组。组长只能看到自己所在分组成员的数据。'}</p></div>
-        <ActionButton onClick={() => setCreatingGroup(false)} aria-label="关闭新建分组">关闭</ActionButton>
+        <ActionButton onClick={close} aria-label="关闭新建分组">关闭</ActionButton>
       </header>
-      <GroupCreateForm onCreated={group => { setCreatingGroup(false); setInviteNotice(`已创建分组「${group.displayName}」。`); void refresh(); }} />
-    </ModalDialog> : null}
-    {deactivating || resume ? <ModalDialog labelledBy="deactivate-title" className={styles.modal} restoreFocus={() => document.getElementById('team-settings-title')} onClose={() => {
+      <GroupCreateForm onDirty={setDirty} onLocked={setLocked} onCreated={group => { setCreatingGroup(false); setInviteNotice(`已创建分组「${group.displayName}」。`); void refresh(); }} />
+      </>}
+    </GuardedTeamDialog> : null}
+    {deactivating || resume ? <GuardedTeamDialog key={deactivating?.memberRef ?? resume?.memberRef} labelledBy="deactivate-title"
+      restoreFocus={() => document.getElementById('team-settings-title')} onClose={() => {
       setDeactivating(null);
       if (actor) setResumeOverride({ actor, stop: null });
     }}>
+      {(close, setDirty) => <>
       <header className={styles.modalHeader}>
         <div><h2 id="deactivate-title">{deactivating ? `办理离职 · ${deactivating.displayName}` : '继续办理离职'}</h2></div>
-        <ActionButton onClick={() => { setDeactivating(null); if (actor) setResumeOverride({ actor, stop: null }); }} aria-label="关闭离职">关闭</ActionButton>
+        <ActionButton onClick={close} aria-label="关闭离职">关闭</ActionButton>
       </header>
       <OffboardingPanel key={deactivating?.memberRef ?? resume?.memberRef} actor={actor}
         member={deactivating ?? members.find(item => item.memberRef === resume?.memberRef) ?? null}
-        members={members} resume={deactivating ? null : resume} onDone={() => void refresh()} />
-    </ModalDialog> : null}
+        members={members} resume={deactivating ? null : resume} onDirty={setDirty} onDone={() => void refresh()} />
+      </>}
+    </GuardedTeamDialog> : null}
     {viewingReceipt ? <ModalDialog labelledBy="stop-receipt-title" className={styles.modal} onClose={() => setViewingReceipt(null)}>
       <header className={styles.modalHeader}><h2 id="stop-receipt-title">离职回执</h2><ActionButton onClick={() => setViewingReceipt(null)} data-initial-focus>关闭回执</ActionButton></header>
       {pastReceipt.data ? <StopReceipt receipt={pastReceipt.data} members={members} /> : null}

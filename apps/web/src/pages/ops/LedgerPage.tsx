@@ -9,6 +9,7 @@ import * as api from "./api";
 import * as f from "./format";
 import {
   Dialog,
+  CoverClickRate,
   Empty,
   External,
   Missing,
@@ -22,7 +23,7 @@ import { c, peopleTabs } from "./styles";
 import { NativeAccountDialog } from "./NativeAccountDialog";
 import { NativePublicationBatchDialog } from "./NativePublicationBatchDialog";
 import { NativeDailyDialog } from "./NativeDailyDialog";
-import { NativeViewDialog } from "./NativeViewDialog";
+import { NativePublicationEditDialog, NativePublicationLifecycleDialog } from "./NativePublicationEditDialog";
 import { NativeViewBatchDialog } from "./NativeViewBatchDialog";
 import { AccountResponsibilityDialog } from "./AccountResponsibilityDialog";
 import { readPendingResponsibility, type ResponsibilityAccount } from "./pendingResponsibility";
@@ -50,7 +51,7 @@ const ledgerColumns: Record<LedgerKind, Column[]> = {
     { title: "发布链接", name: "link", group: "资料" },
     { title: "正文", name: "body", group: "资料" },
     { title: "复盘", name: "review", group: "资料" },
-    { title: "操作", name: "actions", pin: "right" },
+    { title: "操作", name: "publication-actions", pin: "right" },
   ],
   accounts: [
     { title: "序号", name: "ordinal", numeric: true, group: "账号" },
@@ -85,14 +86,13 @@ const taskColumns: Column[] = [
   { title: "当前负责人", name: "operator" },
   { title: "操作", name: "actions" },
 ];
-/** 数字列右对齐、组首加分隔线、固定列贴边；表头与单元格共用同一套类名。 */
+/** 数字列右对齐，固定列贴边。 */
 function cellClass(list: Column[], i: number, kind: LedgerKind, task = false) {
   if (task) return undefined;
   const col = list[i];
   if (!col) return undefined;
   const names = [
     ...(col.numeric ? ["ops-number"] : []),
-    ...(i > 0 && col.group && list[i - 1]?.group !== col.group ? ["ops-group-start"] : []),
     ...(col.pin ? [`ops-pin-${col.pin}`, `ops-pin-${kind}-${i}`] : []),
   ];
   return names.length ? c(...names) : undefined;
@@ -147,7 +147,10 @@ export function LedgerPage({
   const [sync, setSync] = useState<{ publications: readonly api.Publication[]; requestRef?: string } | null>(null);
   const [newDaily, setNewDaily] = useState(false);
   const [editDaily, setEditDaily] = useState<api.Daily | null>(null);
-  const [viewPublication, setViewPublication] = useState<api.Publication | null>(null);
+  const deletedPublications = kind === "publications" && params.get("deleted") === "true";
+  const [editedPublication, setEditedPublication] = useState<api.Publication | null>(null);
+  const [publicationLifecycle, setPublicationLifecycle] = useState<api.Publication | null>(null);
+  const [publicationNotice, setPublicationNotice] = useState("");
   const [batchViews, setBatchViews] = useState<readonly api.Publication[] | null>(null);
   const [recovery, setRecovery] = useState(() => kind === "accounts" ? readPendingResponsibility(viewerRef) : null);
   const [responsibilityAccount, setResponsibilityAccount] = useState<ResponsibilityAccount | null>(recovery?.account ?? null);
@@ -203,6 +206,7 @@ export function LedgerPage({
     "account",
     "account_ref",
     "publication_ref",
+    "deleted",
     "from",
     "to",
     "views",
@@ -290,6 +294,7 @@ export function LedgerPage({
         </div>
       </section> : null}
       {kind === "accounts" && responsibilityNotice?.scope === responsibilityScope ? <p className={c("ops-task-result")} role="status">{responsibilityNotice.message}</p> : null}
+      {kind === "publications" && publicationNotice ? <p className={c("ops-task-result")} role="status">{publicationNotice}</p> : null}
       {scopedAccount ? <section className={c("ops-task-context")} aria-label="当前账号">
         <div><strong>{scopedAccount.name}</strong><p>当前负责 · {scopedAccount.currentResponsibleName ?? "待分配"}</p></div>
         <a href="/ops/accounts">返回账号管理</a>
@@ -297,6 +302,7 @@ export function LedgerPage({
       <div
         className={c(
           "ops-toolbar",
+          "ops-ledger-toolbar",
           ...(kind === "publications" ? ["ops-toolbar-stacked"] : []),
         )}
       >
@@ -366,6 +372,11 @@ export function LedgerPage({
           {publicationRef ? <ActionButton type="button" onClick={() => update({ publication_ref: "" })}>查看全部发布记录</ActionButton> : null}
           {kind === "publications" ? (
             <>
+              <ActionButton type="button" aria-pressed={deletedPublications}
+                onClick={() => { setPublicationNotice(""); update({ deleted: deletedPublications ? "" : "true", views: "" }); }}>
+                {deletedPublications ? "返回发布记录" : "已删除"}
+              </ActionButton>
+              {!deletedPublications ? <>
               <ActionButton type="button" disabled={!publishable.length} title={!publishable.length ? accounts.data?.items.length ? "当前业务的账号都已归档" : "当前业务没有可用账号" : undefined} onClick={() => setNewPublication(publishable)}>
                 <IntelligenceIcon name="add" size={16}/>新增发布
               </ActionButton>
@@ -375,6 +386,7 @@ export function LedgerPage({
               <ActionButton type="button" disabled={!pubs.data?.items.length} title={!pubs.data?.items.length ? "当前筛选下没有可选择的发布记录" : undefined} onClick={() => { if (pubs.data) setBatchViews(pubs.data.items); }}>
                 批量补阅读量
               </ActionButton>
+              </> : null}
             </>
           ) : kind === "accounts" && !accountTask ? (
             addAccountButton
@@ -414,7 +426,7 @@ export function LedgerPage({
         aria-label={`${kind === "publications" ? "发布记录" : kind === "accounts" ? "账号" : "每日数据"}表格，可横向滚动`}
         aria-busy={result.isFetching}
       >
-        <table className={c("ops-table", accountTask ? "ops-accounts-task" : `ops-${kind}`)} data-grouped={!accountTask && columnList.some(col => col.group) || undefined}>
+        <table className={c("ops-table", "ops-ledger-table", accountTask ? "ops-accounts-task" : `ops-${kind}`)} data-grouped={!accountTask && columnList.some(col => col.group) || undefined}>
           <colgroup>
             {columnList.map((col, i) => (
               <col key={i} className={c(`ops-col-${col.name}`)} />
@@ -424,7 +436,7 @@ export function LedgerPage({
             {!accountTask && columnList.some(col => col.group) ? <tr className={c("ops-group-row")}>
               {columnGroups(columnList).map(group => (
                 <th key={group.start} scope={group.label ? "colgroup" : undefined} colSpan={group.span}
-                  className={c(...(group.start > 0 && group.label ? ["ops-group-start"] : []), ...(columnList[group.start]?.pin ? [`ops-pin-${columnList[group.start]?.pin}`, `ops-pin-${kind}-${group.start}`] : []))}>
+                  className={c(...(columnList[group.start]?.pin ? [`ops-pin-${columnList[group.start]?.pin}`, `ops-pin-${kind}-${group.start}`] : []))}>
                   {group.label}
                 </th>
               ))}
@@ -453,7 +465,8 @@ export function LedgerPage({
                   viewScale={viewScale(list)}
                   openCover={setCover}
                   openDetail={setDetail}
-                  recordView={setViewPublication}
+                  edit={item => { setPublicationNotice(""); setEditedPublication(item); }}
+                  lifecycle={item => { setPublicationNotice(""); setPublicationLifecycle(item); }}
                   showHistoricalOwner={role === "admin"}
                   openSync={restricted ? undefined : requestRef => setSync({ publications: list, requestRef })}
                 />
@@ -571,7 +584,13 @@ export function LedgerPage({
       {sync ? <PublicationSyncDialog publications={sync.publications} requestRef={sync.requestRef} close={() => setSync(null)} /> : null}
       {newDaily ? <NativeDailyDialog close={() => setNewDaily(false)} /> : null}
       {editDaily ? <NativeDailyDialog item={editDaily} close={() => setEditDaily(null)} /> : null}
-      {viewPublication ? <NativeViewDialog publication={viewPublication} close={() => setViewPublication(null)} /> : null}
+      {editedPublication ? <NativePublicationEditDialog publication={editedPublication} accounts={publishable}
+        close={() => setEditedPublication(null)} saved={setPublicationNotice} /> : null}
+      {publicationLifecycle ? <NativePublicationLifecycleDialog publication={publicationLifecycle}
+        close={() => setPublicationLifecycle(null)} saved={message => {
+          setPublicationNotice(message);
+          requestAnimationFrame(() => wrap.current?.focus());
+        }} /> : null}
       {batchViews ? <NativeViewBatchDialog publications={batchViews} close={() => setBatchViews(null)} /> : null}
       {responsibilityAccount && (members.data || recovery) ? <AccountResponsibilityDialog account={responsibilityAccount} members={members.data ?? []} suggestedRecipient={assignedTo} canUnassign={role === "admin"}
         viewerRef={viewerRef} recovered={recovery?.request}
@@ -597,7 +616,8 @@ function PublicationRow({
   repeatDate,
   viewScale: scale,
   openCover, openDetail,
-  recordView,
+  edit,
+  lifecycle,
   openSync,
   showHistoricalOwner,
 }: {
@@ -607,7 +627,8 @@ function PublicationRow({
   showHistoricalOwner: boolean;
   openCover: (src: string) => void;
   openDetail: (item: api.Publication) => void;
-  recordView: (item: api.Publication) => void;
+  edit: (item: api.Publication) => void;
+  lifecycle: (item: api.Publication) => void;
   openSync?: (requestRef: string) => void;
 }) {
   const pin = (i: number) => c("ops-pin-left", `ops-pin-publications-${i}`);
@@ -624,14 +645,14 @@ function PublicationRow({
         </div>
       </td>
       <td className={pin(1)}><Platform value={item.platform} /></td>
-      <td className={c("ops-pin-left", "ops-pin-publications-2", "ops-pin-edge")}>
+      <td className={c("ops-pin-left", "ops-pin-publications-2")}>
         <button type="button" onClick={() => openDetail(item)} aria-label={`查看发布记录：${item.title || '无标题'}`}
           className={c('ops-object', 'ops-clamp', ...(item.title ? [] : ['ops-secondary']))}
           title={item.title || (item.body ? '没有标题，显示正文开头' : '标题和正文未迁入，可查看记录详情')}>
           {item.title || item.body || '标题未迁入'}
         </button>
       </td>
-      <td className={c("ops-number", "ops-group-start")}>
+      <td className={c("ops-number")}>
         <div className={c("ops-stack", "ops-stack-end")}>
           {item.views.state === "value" ? (
             <>
@@ -661,17 +682,13 @@ function PublicationRow({
           )}
         </div>
       </td>
-      <NumberCell value={item.likes} />
-      <NumberCell value={item.collects} />
-      <NumberCell value={item.comments} />
+      <NumberCell value={item.likes} manual={item.manualFields.includes("likes")} />
+      <NumberCell value={item.collects} manual={item.manualFields.includes("collects")} />
+      <NumberCell value={item.comments} manual={item.manualFields.includes("comments")} />
       <td className={c("ops-number")}>
-        {item.coverClickRate === null ? (
-          <Missing />
-        ) : (
-          <span>{f.percent(item.coverClickRate, 2)}</span>
-        )}
+        <CoverClickRate value={item.coverClickRate} source={item.coverClickRateSource} />
       </td>
-      <td className={c("ops-group-start")}>
+      <td>
         {item.account ? (
           <div className={c("ops-stack")}>
             <span className={c("ops-ellipsis")} title={item.account.name}>
@@ -694,7 +711,7 @@ function PublicationRow({
           {showHistoricalOwner ? <HistoricalOwnerTag publication={item} /> : null}
         </div>
       </td>
-      <td className={c("ops-group-start")}>
+      <td>
         {item.cover.available ? (
           <button
             type="button"
@@ -741,13 +758,18 @@ function PublicationRow({
         <Missing title="选题池上线后指向对应选题" />
       </td>
       <td className={c("ops-pin-right", "ops-pin-publications-15")}>
-        <RowActions reserve={false} label={`发布记录「${item.title || "无标题"}」`} actions={[{ key: "views", label: item.views.state === "value" ? "更新阅读量" : "补阅读量", icon: "edit", onClick: () => recordView(item),
-          title: item.views.state === "value" ? "追加一条新的手工报告；最新有效报告决定显示值" : undefined }]} />
+        <RowActions reserve={false} iconOnly label={`发布记录「${item.title || "无标题"}」`} actions={item.deleted ? [
+          { key: "restore", label: "恢复", icon: "restore", onClick: () => lifecycle(item) },
+        ] : [
+          { key: "edit", label: "编辑", icon: "edit", disabled: !item.account, onClick: () => edit(item) },
+          { key: "delete", label: "删除", icon: "trash", tone: "danger", onClick: () => lifecycle(item),
+            disabled: item.source !== "native", title: item.source === "native" ? "删除发布登记" : "历史迁入登记只读" },
+        ]} />
       </td>
     </tr>
   );
 }
-const platformMark: Record<string, string> = { xhs: "书", douyin: "抖", both: "双" };
+const platformMark: Record<string, string> = { xhs: "红", douyin: "抖", both: "双" };
 function Platform({ value }: { value: string }) {
   return <span className={c("ops-platform")} data-platform={value}>
     <i aria-hidden="true">{platformMark[value] ?? "·"}</i>{f.platformLabel[value] ?? value}
@@ -849,7 +871,7 @@ function AccountRow({ item, index, transfer, edit, lifecycle, ready, canTransfer
           <Missing title="工作台里没有填账号状态">未填</Missing>
         )}
       </td>
-      <td className={c("ops-number", "ops-group-start")}>
+      <td className={c("ops-number")}>
         {item.followerCount === null ? <Missing /> : <div className={c("ops-stack", "ops-stack-end")}>
           <DataBar value={item.followerCount} scale={followerScale} />
           <span className={c("ops-figure")} title={f.count(item.followerCount).title || undefined}>{f.count(item.followerCount).text}</span>
@@ -865,7 +887,7 @@ function AccountRow({ item, index, transfer, edit, lifecycle, ready, canTransfer
       <td>
         <Missing title="改为运营手动填写，录入功能上线后开放">未填</Missing>
       </td>
-      <td className={c("ops-group-start")}>{item.deviceCode ? <span className={c("ops-ellipsis", "ops-code")} title={item.deviceCode}>{item.deviceCode}</span> : <Missing />}</td>
+      <td>{item.deviceCode ? <span className={c("ops-ellipsis", "ops-code")} title={item.deviceCode}>{item.deviceCode}</span> : <Missing />}</td>
       <TextCell value={item.ipLocation} />
       <TextCell value={item.notes} />
       </> : null}
@@ -935,7 +957,7 @@ function DailyRow({ item, edit, canEdit }: { item: api.Daily; edit: (item: api.D
           {label}
         </span>
       </td>
-      <td className={c("ops-number", "ops-group-start")}>{f.count(item.published).text}</td>
+      <td className={c("ops-number")}>{f.count(item.published).text}</td>
       <NumberCell value={item.linksOpened} />
       <NumberCell value={item.followersGained} />
       <td className={c("ops-number")}>
@@ -951,8 +973,8 @@ function DailyRow({ item, edit, canEdit }: { item: api.Daily; edit: (item: api.D
       <td className={c("ops-number")}>
         {item.hits > 0 ? <Tag tone="success" title="当天爆款篇数">{item.hits}</Tag> : <span className={c("ops-secondary")}>0</span>}
       </td>
-      <td className={c("ops-number", "ops-group-start", "ops-month")}><NumberText value={item.monthFollowersGained} /></td>
-      <td className={c("ops-number", "ops-month")}>{f.count(item.monthPublished).text}</td>
+      <td className={c("ops-number")}><NumberText value={item.monthFollowersGained} /></td>
+      <td className={c("ops-number")}>{f.count(item.monthPublished).text}</td>
       <td>
         <RowActions reserve={false} label={`${item.businessDate} ${item.operator} 的日报`} actions={[editable
           ? { key: "edit", label: "编辑", icon: "edit", onClick: () => edit(item), title: "仅当前会话具备权限时可保存修正；并发更新不会被覆盖" }

@@ -44,6 +44,9 @@ it('registers an existing structured draft using its saved revision without savi
   show('mine', true);
   expect(screen.queryByRole('button', { name: '保存稿件' })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: '登记发布' }));
+  expect(operations.createNativePublication).not.toHaveBeenCalled();
+  expect(creation.save).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: '保存稿件并继续' }));
   const dialog = within(await screen.findByRole('dialog', { name: '新增原生发布' }));
   fireEvent.change(dialog.getByLabelText('发布链接'), { target: { value: 'https://example.test/post' } });
   fireEvent.change(dialog.getByLabelText('发布日期'), { target: { value: '2026-11-22' } });

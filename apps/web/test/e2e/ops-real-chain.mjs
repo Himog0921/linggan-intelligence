@@ -31,7 +31,8 @@ const writesAllowed = [
   /^\/api\/local\/auth\/invitations(?:\/accept)?$/,
   /^\/api\/local\/auth\/members\/[0-9a-f-]+\/deactivate$/,
   /^\/api\/local\/ops\/native\/accounts\/[0-9a-f-]+\/responsibility$/,
-  /^\/api\/local\/ops\/native\/publications\/[0-9a-f-]+\/view-reports$/,
+  /^\/api\/local\/ops\/native\/publications\/[0-9a-f-]+\/operator-changes$/,
+  /^\/api\/local\/ops\/native\/publications$/,
 ];
 function guard(route) {
   const request = route.request();
@@ -567,6 +568,86 @@ try {
       await page.unroute("**/api/local/ops/publications?*", slow);
     },
   );
+  await step("manual cover click rate validates and returns a persisted value to the ledger", async () => {
+    await go("publications", `domain=all&publication_ref=${cover}`);
+    const row = page.getByRole("row").filter({ hasText: "合成发布 00" });
+    await row.getByText("红", { exact: true }).waitFor();
+    const rateHeader = await page.getByRole("columnheader", { name: "封面点击率", exact: true }).boundingBox();
+    const actionHeader = await page.getByRole("columnheader", { name: "操作", exact: true }).boundingBox();
+    assert.ok(rateHeader && actionHeader && rateHeader.x + rateHeader.width <= actionHeader.x + 1,
+      "the pinned actions leave the complete cover click rate column visible at 1440px");
+    assert.ok(await row.getByRole("button", { name: "删除", exact: true }).isDisabled());
+    await row.getByRole("button", { name: "编辑", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "编辑发布记录" });
+    const input = dialog.getByRole("textbox", { name: "封面点击率", exact: true });
+    const save = dialog.getByRole("button", { name: "保存", exact: true });
+    const writesBefore = report.writes.length;
+    await input.fill("100.01");
+    await save.click();
+    await dialog.getByRole("alert").getByText(/请填 0 到 100/).waitFor();
+    assert.equal(report.writes.length, writesBefore);
+    await input.fill("12.34％");
+    await page.screenshot({ path: path.join(dir, "1440-cover-click-rate-edit.png") });
+    const response = page.waitForResponse(res => res.url().endsWith("/operator-changes"));
+    await save.click();
+    const recorded = await response;
+    assert.equal(recorded.status(), 200);
+    assert.equal(recorded.request().postDataJSON().changes.rateBps, 1234);
+    await dialog.waitFor({ state: "hidden" });
+    await page.getByRole("status").filter({ hasText: "已保存发布记录。" }).waitFor();
+    const rate = row.getByRole("cell").filter({ hasText: /^12\.34%\s*手填$/ });
+    await rate.waitFor();
+    await page.screenshot({ path: path.join(dir, "1440-cover-click-rate-feedback.png") });
+    await page.reload({ waitUntil: "networkidle" });
+    await rate.waitFor();
+    await row.getByRole("button", { name: "编辑", exact: true }).waitFor();
+    await page.screenshot({ path: path.join(dir, "1440-cover-click-rate-saved.png") });
+  });
+  await step("native publication edits apply together, and a confirmed deletion can be restored", async () => {
+    const accounts = await json("/api/local/ops/accounts?domain=all");
+    const account = accounts.body.items.find(item => item.name === "SYNTHETIC 账号甲");
+    const created = await json("/api/local/ops/native/publications", {
+      requestId: crypto.randomUUID(), accountRef: account.ref, publishedOn: "2026-10-04",
+      publicationUrl: "https://www.xiaohongshu.com/explore/6650a1b2c3d4e5f607182ab1", title: "合成待修正发布",
+    });
+    assert.equal(created.status, 201, JSON.stringify(created.body));
+    const ref = created.body.receipt.recordRef;
+    await go("publications", `domain=all&publication_ref=${ref}`);
+    const original = page.getByRole("row").filter({ hasText: "合成待修正发布" });
+    await original.getByRole("button", { name: "编辑", exact: true }).click();
+    const editor = page.getByRole("dialog", { name: "编辑发布记录" });
+    await editor.getByLabel("标题", { exact: true }).fill("合成已修正发布");
+    await editor.getByLabel("发布日期", { exact: true }).fill("2026-10-05");
+    await editor.getByLabel("阅读量", { exact: true }).fill("0");
+    await editor.getByLabel("点赞", { exact: true }).fill("26");
+    await editor.getByRole("textbox", { name: "封面点击率", exact: true }).fill("13.25");
+    await page.screenshot({ path: path.join(dir, "1440-publication-editor.png") });
+    await editor.getByRole("button", { name: "保存", exact: true }).click();
+    await editor.waitFor({ state: "hidden" });
+    const changed = page.getByRole("row").filter({ hasText: "合成已修正发布" });
+    await changed.getByText("2026-10-05", { exact: true }).waitFor();
+    await changed.getByRole("cell").filter({ hasText: /^13\.25%\s*手填$/ }).waitFor();
+    const details = await json(`/api/local/ops/publications?publication_ref=${ref}`);
+    assert.equal(details.body.items[0].views.value, 0);
+    assert.equal(details.body.items[0].likes, 26);
+    const writesBefore = report.writes.length;
+    await changed.getByRole("button", { name: "删除", exact: true }).click();
+    const deletion = page.getByRole("dialog", { name: "删除发布登记" });
+    await page.screenshot({ path: path.join(dir, "1440-publication-delete.png") });
+    await deletion.getByRole("button", { name: "取消", exact: true }).click();
+    await deletion.waitFor({ state: "hidden" });
+    assert.equal(report.writes.length, writesBefore);
+    await changed.getByRole("button", { name: "删除", exact: true }).click();
+    await deletion.getByRole("button", { name: "确认删除", exact: true }).click();
+    await changed.waitFor({ state: "hidden" });
+    await page.getByRole("button", { name: "已删除", exact: true }).click();
+    await changed.getByRole("button", { name: "恢复", exact: true }).click();
+    const restore = page.getByRole("dialog", { name: "恢复发布登记" });
+    await restore.getByRole("button", { name: "确认恢复", exact: true }).click();
+    await changed.waitFor({ state: "hidden" });
+    await page.getByRole("button", { name: "返回发布记录", exact: true }).click();
+    await changed.getByRole("button", { name: "删除", exact: true }).waitFor();
+  });
   await step(
     "four viewports, four data pages and dialog keyboard navigation",
     async () => {
@@ -664,10 +745,10 @@ try {
       await assignedRow.getByRole("button", { name: /更多操作/ }).click();
       await assignedRow.getByRole("menuitem", { name: /待补阅读量/ }).click();
       const oldPublication = memberPage.getByRole("row").filter({ hasText: "合成发布 00" });
-      await oldPublication.getByRole("button", { name: "补阅读量", exact: true }).click();
-      const manualViews = memberPage.getByRole("dialog", { name: "补充手工阅读量" });
+      await oldPublication.getByRole("button", { name: "编辑", exact: true }).click();
+      const manualViews = memberPage.getByRole("dialog", { name: "编辑发布记录" });
       await manualViews.getByLabel("阅读量", { exact: true }).fill("1200");
-      await manualViews.getByRole("button", { name: "保存阅读量" }).click();
+      await manualViews.getByRole("button", { name: "保存", exact: true }).click();
       await manualViews.waitFor({ state: "hidden" });
       await oldPublication.waitFor({ state: "hidden" });
 

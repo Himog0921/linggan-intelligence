@@ -254,6 +254,8 @@ it('keeps a conflicting session frozen until the user closes it and regenerates 
   expect(dialog.getByRole('alert')).toHaveTextContent('生成当前范围快照');
   fireEvent.click(dialog.getByRole('button',{name:'关闭'}));
   fireEvent.click(screen.getByRole('button',{name:'生成当前范围快照'}));
+  expect(current).toBe('snapshot-1');
+  fireEvent.click(screen.getByRole('button',{name:'生成快照'}));
   await screen.findByText('快照已生成');
   fireEvent.click(screen.getByRole('button',{name:'查看人工抽看样本'}));
   const reopened = within(await screen.findByRole('dialog'));

@@ -27,6 +27,32 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals(); });
 
 describe('团队成员设置页', () => {
+  it('取消重设确认时保留成员原状，也不生成链接', async () => {
+    queued.mockResolvedValueOnce(response(roster));
+    mount(); await screen.findByText('Admin');
+    fireEvent.click(screen.getByRole('button', { name: '重设密码' }));
+    const confirm = within(screen.getByRole('dialog', { name: '生成重设密码链接？' }));
+    expect(confirm.getByText(/Admin/)).toBeVisible();
+    expect(queued).toHaveBeenCalledTimes(1);
+    fireEvent.click(confirm.getByRole('button', { name: '取消' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(queued).toHaveBeenCalledTimes(1);
+  });
+
+  it('退出角色与分组时确认是否保留未提交的调整', async () => {
+    queued.mockResolvedValueOnce(response(roster)).mockResolvedValueOnce(response({ groups: [] }));
+    mount(); await screen.findByText('Admin');
+    const row = within(screen.getByText('Admin').closest('tr')!);
+    fireEvent.click(row.getByRole('button', { name: '角色与分组' }));
+    const reason = await screen.findByLabelText('调整原因');
+    fireEvent.input(reason, { target: { value: '调整草稿' } });
+    fireEvent.click(screen.getByRole('button', { name: '关闭角色与分组' }));
+    const prompt = within(screen.getByRole('dialog', { name: '放弃未应用的修改？' }));
+    fireEvent.click(prompt.getByRole('button', { name: '继续编辑' }));
+    expect(reason).toHaveValue('调整草稿');
+    expect(queued).toHaveBeenCalledTimes(2);
+  });
+
   it('用完整服务器名册展示生命周期和账号责任，而非把未读到的值补零', async () => {
     queued.mockResolvedValueOnce(response(roster));
     mount();

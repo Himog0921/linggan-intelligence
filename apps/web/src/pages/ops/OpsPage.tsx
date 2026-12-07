@@ -102,7 +102,8 @@ function OpsDataPage() {
             <Status>正在读取业务…</Status>
           ) : current[0] === "content" ? (
             <Suspense fallback={<Status>正在打开内容回溯…</Status>}>
-              <ContentLensPage key={business} domain={business} />
+              <ContentLensPage key={business} domain={business}
+                scopeLabel={business === "all" ? "全部业务" : options.data?.find(item => item.domainRef === business)?.name} />
             </Suspense>
           ) : current[0] === "overview" ? (
             <OverviewPage key={`overview:${business}`} business={business} />

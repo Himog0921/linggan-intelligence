@@ -11,12 +11,14 @@ use uuid::Uuid;
 /// decides the title, including a latest conflict/empty superseding an older adoption.
 pub const TITLED_PUBLICATIONS_CTE: &str = r#"titled_publications AS (
     SELECT p.publication_ref,
+        CASE WHEN edit.field_overrides ? 'title' THEN edit.field_overrides->>'title' ELSE
         (SELECT CASE WHEN f.disposition='adopted' THEN f.value_text END
          FROM linggan_ops_publication_field_adoption f
          WHERE f.publication_ref=p.publication_ref AND f.field_name='title'
-           AND f.publication_version IS NOT DISTINCT FROM p.native_version
-         ORDER BY f.observed_at::timestamptz DESC,f.created_at DESC,f.adoption_ref DESC LIMIT 1) AS title
+           AND (f.publication_version IS NOT DISTINCT FROM p.native_version OR f.source_kind='native_registration')
+         ORDER BY (f.publication_version IS NOT DISTINCT FROM p.native_version) DESC, f.observed_at::timestamptz DESC,f.created_at DESC,f.adoption_ref DESC LIMIT 1) END AS title
     FROM linggan_ops_publication p
+    LEFT JOIN linggan_ops_publication_operator_current edit USING(publication_ref)
     WHERE p.platform='xhs' AND linggan_ops_publication_visible(p,NULL::linggan_ops_account,NULL,NULL)
 )"#;
 
@@ -30,7 +32,8 @@ pub(super) async fn read_input(
         r#"WITH {TITLED_PUBLICATIONS_CTE},{LATEST_VIEWS_CTE}
         SELECT p.publication_ref,p.account_ref,coalesce(p.published_business_date,p.native_published_on)::text AS day,
           CASE WHEN t.title ~ '[^[:space:]]' THEN linggan_ops_lens_title_key(t.title) END AS key,
-          v.report_ref,v.view_count,comment.adoption_ref,comment.value
+          v.report_ref,v.view_count,comment.adoption_ref,manual.request_ref AS manual_comments_ref,
+          CASE WHEN manual.request_ref IS NOT NULL THEN manual.value ELSE comment.value END AS comments
         FROM titled_publications t JOIN linggan_ops_publication p USING(publication_ref)
         LEFT JOIN linggan_ops_account a ON a.account_ref=p.account_ref
         LEFT JOIN latest_views v USING(publication_ref)
@@ -38,6 +41,11 @@ pub(super) async fn read_input(
           FROM linggan_ops_publication_field_adoption f WHERE f.publication_ref=p.publication_ref AND f.field_name='comment_count'
             AND f.publication_version IS NOT DISTINCT FROM p.native_version
           ORDER BY f.observed_at::timestamptz DESC,f.created_at DESC,f.adoption_ref DESC LIMIT 1) comment ON true
+        LEFT JOIN LATERAL (
+          SELECT c.request_ref,(c.changes->'fields'->>'comments')::bigint AS value
+          FROM linggan_ops_publication_operator_change c
+          WHERE c.publication_ref=p.publication_ref AND (c.changes->'fields') ? 'comments'
+          ORDER BY c.version DESC LIMIT 1) manual ON true
         WHERE ($1::uuid IS NULL OR a.domain_ref=$1)
           AND ($2::text IS NULL OR coalesce(p.published_business_date,p.native_published_on)>=$2::text::date)
           AND ($3::text IS NULL OR coalesce(p.published_business_date,p.native_published_on)<=$3::text::date)
@@ -58,7 +66,13 @@ pub(super) async fn read_input(
         };
         titles.insert(key.clone());
         let reading = row.try_get::<Option<i64>, _>("view_count")?;
-        let comments = row.try_get::<Option<i64>, _>("value")?;
+        let comments = row.try_get::<Option<i64>, _>("comments")?;
+        let comment_source = row
+            .try_get::<Option<Uuid>, _>("manual_comments_ref")?
+            .map(CountSource::OperatorChange)
+            .or(row
+                .try_get::<Option<Uuid>, _>("adoption_ref")?
+                .map(CountSource::FieldAdoption));
         publications.insert(
             row.try_get("publication_ref")?,
             PublicationInput {
@@ -75,9 +89,7 @@ pub(super) async fn read_input(
                 },
                 comments: SourcedCount {
                     value: comments.map(|v| v as u64),
-                    source: row
-                        .try_get::<Option<Uuid>, _>("adoption_ref")?
-                        .map(CountSource::FieldAdoption),
+                    source: comment_source,
                 },
             },
         );

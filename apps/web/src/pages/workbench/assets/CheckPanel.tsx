@@ -5,6 +5,7 @@ import { ActionButton } from '../../../shared/ActionButton';
 import { ApiError } from '../../../shared/api';
 import { RequestIdentities } from '../../../shared/requestIdentity';
 import { ModalDialog } from '../../../corpus/ModalDialog';
+import { OpsConfirmDialog } from '../../ops/ui';
 import type { Citation, Revision, WorkDocument } from '../workbenchModel';
 import { readWork } from '../workbenchApi';
 import * as api from './assetsApi';
@@ -80,6 +81,7 @@ export function CheckPanel({ workId, domainRef, document, revision, saveState, c
   }, [permitted]);
   const [identityOpen, setIdentityOpen] = useState(false);
   const [bioConfirm, setBioConfirm] = useState(false);
+  const [bridgeConfirm, setBridgeConfirm] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
   const accountSelect = useRef<HTMLSpanElement>(null);
   const bridgeText = useRef<HTMLTextAreaElement>(null);
@@ -131,10 +133,11 @@ export function CheckPanel({ workId, domainRef, document, revision, saveState, c
   const bridgeSummary = document.bridge?.skip ? '这篇不植入' : document.bridge?.sentence ? `${reportOk ? state === 'ready' ? '已放入' : '已选，当前不放入' : report.isError ? '已选，核验失败' : '已选，等待核验'}：${document.bridge.sentence.text}` : '尚未放入衔接句';
 
   useEffect(() => {
-    if (!active || !reportOk || state !== 'ready' || !report.data?.findings.some(f => f.rule === 'R-M4') || locked || busy || copying || skipChosen.current || document.bridge?.skip || document.bridge?.sentence || !usable.data?.items.length) return;
+    if (!active || !reportOk || state !== 'ready' || !report.data?.findings.some(f => f.rule === 'R-M4') || locked || busy || copying
+      || bridgeConfirm !== null || skipChosen.current || document.bridge?.skip || document.bridge?.sentence || !usable.data?.items.length) return;
     const first = usable.data.items[0];
     if (first) edit(withBridge(document, { skip: false, sentence: bridgeFromSentence(first) }));
-  }, [active, reportOk, report.data, state, locked, busy, copying, document, usable.data, edit]);
+  }, [active, reportOk, report.data, state, locked, busy, copying, bridgeConfirm, document, usable.data, edit]);
 
   function reload() {
     void queryClient.invalidateQueries({ queryKey: ['creation-assets'] });
@@ -193,7 +196,7 @@ export function CheckPanel({ workId, domainRef, document, revision, saveState, c
     setNotice('');
     try {
       switch (action.action) {
-        case 'skipBridge': skipChosen.current = true; return edit(withBridge(document, { skip: true }));
+        case 'skipBridge': return setBridgeConfirm(true);
         case 'autoPickBridge': return await pick(false);
         case 'swapBridge': return await pick(true);
         case 'chooseAccount': if (settings.current) settings.current.open = true; return accountSelect.current?.querySelector('button')?.focus();
@@ -379,7 +382,9 @@ export function CheckPanel({ workId, domainRef, document, revision, saveState, c
       {accounts.isError ? <p role="alert" className={styles.problem}>账号读取失败，可以<ActionButton variant="quiet" onClick={() => void accounts.refetch()}>重试</ActionButton></p> : null}
       {account ? <p className={styles.hint}>{account.identity ? '' : '这个号的身份还没有填写。'}<ActionButton variant="quiet" disabled={locked} onClick={() => setIdentityOpen(true)}>编辑账号身份</ActionButton></p> : null}
     </div>
-    <BridgeSlot state={report.data ? state : null} document={document} usable={usable.data?.items ?? null} disabled={!fixable} textRef={bridgeText} onChange={next => { skipChosen.current = next.bridge?.skip === true; edit(next); }} onSaveBack={sentence => void saveBack(sentence)} />
+    <BridgeSlot state={report.data ? state : null} document={document} usable={usable.data?.items ?? null} disabled={!fixable} textRef={bridgeText}
+      onChange={next => { skipChosen.current = next.bridge?.skip === true; edit(next); }}
+      onSkipChange={setBridgeConfirm} onSaveBack={sentence => void saveBack(sentence)} />
     {state === 'ready' && usable.isPending ? <p>正在读取可用衔接句…</p> : null}
     {state === 'ready' && usable.isError ? <p role="alert" className={styles.problem}>衔接句读取失败。<ActionButton variant="quiet" onClick={() => void usable.refetch()}>重试</ActionButton></p> : null}
     </details>
@@ -399,6 +404,15 @@ export function CheckPanel({ workId, domainRef, document, revision, saveState, c
     </section>
     {copyContainer ? createPortal(copyPanel, copyContainer) : copyPanel}
     {titleContainer ? createPortal(<ActionButton variant="outline" className={styles.titleCopy} disabled={!document.title.trim() || !canCopy} onClick={() => void copyTitle()}>复制标题</ActionButton>, titleContainer) : null}
+    {bridgeConfirm !== null ? <OpsConfirmDialog title={bridgeConfirm ? '这篇不植入？' : '恢复本篇衔接？'}
+      confirmLabel={bridgeConfirm ? '确认不植入' : '确认恢复'} onCancel={() => setBridgeConfirm(null)} onConfirm={() => {
+        setBridgeConfirm(null);
+        if (!fixable) return;
+        skipChosen.current = bridgeConfirm;
+        edit(withBridge(document, { skip: bridgeConfirm }));
+      }}>
+      {bridgeConfirm ? '确认后会自动保存这篇稿件的衔接设置。本篇不会放入衔接句，可在「账号与衔接设置」里恢复。' : '确认后会自动保存这篇稿件的衔接设置，并重新核对当前账号是否可以使用衔接句。'}
+    </OpsConfirmDialog> : null}
     {identityOpen && document.accountRef && account ? <ModalDialog labelledBy={`${uid}-identity`} className={styles.dialog} onClose={() => setIdentityOpen(false)}>
       <IdentityForm accountRef={account.accountRef} accountName={account.accountName} identity={account.identity}
         onSaved={() => { setIdentityOpen(false); reload(); }} onStale={reload} onCancel={() => setIdentityOpen(false)} />

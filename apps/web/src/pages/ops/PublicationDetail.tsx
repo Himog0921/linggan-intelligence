@@ -8,7 +8,7 @@ import { readRevision } from '../workbench/workbenchApi';
 import * as api from './api';
 import * as f from './format';
 import { c } from './styles';
-import { Dialog, External, Status, Tag } from './ui';
+import { CoverClickRate, Dialog, External, Status, Tag } from './ui';
 
 export type PublicationCreationLink = {
   linkRef: string;
@@ -62,7 +62,8 @@ export function PublicationDetail({ detail, isAdmin, snapshotLinks, close }: {
           <External href={detail.url} title="原发布链接"><IntelligenceIcon name="external" size={16}/> 查看原发布链接</External>
           <dl className={c('ops-detail-facts')}>
             <div><dt>阅读量</dt><dd>{detail.views.state === 'value' ? f.count(detail.views.value).text : detail.views.state === 'pending' ? '待补' : '选填，未知'}</dd></div>
-            <div><dt>点赞</dt><dd>{f.count(detail.likes).text}</dd></div><div><dt>收藏</dt><dd>{f.count(detail.collects).text}</dd></div><div><dt>评论</dt><dd>{f.count(detail.comments).text}</dd></div>
+            <div><dt>点赞</dt><dd>{f.count(detail.likes).text}{detail.manualFields.includes("likes") ? <small className={c("ops-metric-source")}>手填</small> : null}</dd></div><div><dt>收藏</dt><dd>{f.count(detail.collects).text}{detail.manualFields.includes("collects") ? <small className={c("ops-metric-source")}>手填</small> : null}</dd></div><div><dt>评论</dt><dd>{f.count(detail.comments).text}{detail.manualFields.includes("comments") ? <small className={c("ops-metric-source")}>手填</small> : null}</dd></div>
+            <div><dt>封面点击率</dt><dd><CoverClickRate value={detail.coverClickRate} source={detail.coverClickRateSource} /></dd></div>
           </dl>
           <p className={c('ops-note')}>
             采集媒体：{mediaLabels[detail.media.state]}{detail.media.observed ? `（已观察 ${detail.media.observed}，本地可用 ${detail.media.available}，失败 ${detail.media.failed}，当前不可用 ${detail.media.unavailable}）` : ''}
