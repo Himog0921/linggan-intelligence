@@ -521,6 +521,7 @@ try {
       const card = page.locator(".mcard").filter({ hasText: "SYNTHETIC ONLY" });
       await card.waitFor();
       assert.equal((await savedCanvas).status(), 200);
+      await source.getByText("已在这个框里", { exact: true }).waitFor();
       assert.equal(await shelf.getByRole("button", { name: "放进框", exact: true }).count(), 1, "adding body must not mark the separate title fragment as placed");
       await shelf.getByRole("button", { name: "收起找材料", exact: true }).click();
       await card.click();
