@@ -786,7 +786,7 @@ interface CommandReceipt {
 
 下面几条每张卡都适用，卡片里不再重复。
 
-- 迁移只做前向，编号从 0255 起，按合并顺序分配。新迁移同时登记到 scripts/local-runtime.sh 和 apps/api/src/local\_web/full\_schema\_fixture.rs，并用 scripts/test-local-runtime-schema.sh 验证。
+- 迁移只做前向，编号接在 main 的链头之后，按合并顺序分配（2026-12-07 main 已用到 0256，所以 v2 从 0257 起；开工和合并前都要重新核对）。新迁移同时登记到 scripts/local-runtime.sh 和 apps/api/src/local\_web/full\_schema\_fixture.rs，并用 scripts/test-local-runtime-schema.sh 验证。
 - 新接口和新页面都放在现有机会卡开关之后（opportunity\_api.rs 的 routes(enabled)）。D 阶段之前，v1 的路由、页面和表都不改不删。
 - 真实采集、模型外发、本机运行库和生产环境迁移、对外发布、删表，都需要单独的明确授权。任务卡写了“要做”，不等于已经授权。
 - 验证证据写进 PROGRESS.md，格式和现有记录一致：命令、退出码、通过数。遇到旧 playbook §3.3 的停止条件，写入 QUESTIONS.md 并停下。
