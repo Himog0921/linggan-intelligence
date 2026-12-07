@@ -1,5 +1,5 @@
 {
-  "fingerprint": "f5ba696626aaa13729268002c3717a7275a6ea0ffb4f4638900d8d1a9f885363",
+  "fingerprint": "8c26add3e36efd744eca1d80d71d9f036b5ce3c81431b40a002452ba25500f93",
   "inputs": [
     {
       "path": "AGENTS.md",
@@ -511,7 +511,7 @@
     },
     {
       "path": "apps/web/src/pages/workbench/MaterialDesk.tsx",
-      "sha256": "c2c963d573682a0557b4bca44c48686e0865e4ad589720836d8825a35a108819"
+      "sha256": "6935f195d163cef3a1f86131804c5edacafb42ae5f2c602ab724bbbf2c5ecaab"
     },
     {
       "path": "apps/web/src/pages/workbench/TopicLibrary.tsx",

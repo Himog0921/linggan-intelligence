@@ -198,7 +198,7 @@ function DeskInspector({ title, name = title, closeLabel = '收起编辑', ancho
       const rightOfAnchor = spot ? spot.right - bounds.left + gap : lastLeft;
       const leftOfAnchor = spot ? spot.left - bounds.left - panelWidth - gap : lastLeft;
       const left = rightOfAnchor <= lastLeft ? rightOfAnchor : leftOfAnchor >= firstLeft ? leftOfAnchor : lastLeft;
-      panel.style.left = `${Math.max(firstLeft, left)}px`;
+      panel.style.left = `${Math.max(firstLeft, Math.min(left, lastLeft))}px`;
       panel.style.top = `${Math.max(firstTop, Math.min((spot?.top ?? bounds.top) - bounds.top, bottomEdge - panel.offsetHeight))}px`;
     };
     position();
