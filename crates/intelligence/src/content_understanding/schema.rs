@@ -147,22 +147,26 @@ pub fn response_schema() -> Value {
     schema
 }
 
+pub(crate) const IMAGE_READING_ORDER: &str = "先完成 core、evidenceCandidates 和 imageContributions，最后填写 imageReadings；每张图片遵守本次字数上限，放不下时标 deferred，必须结束为完整 JSON。";
+
+/// Reserve most of the model output for the core and reasoning.
+pub(crate) fn image_reading_max_chars(image_count: usize, output_tokens: usize) -> Option<usize> {
+    (image_count > 0).then(|| (output_tokens / 3 / image_count).min(3_000))
+}
+
 /// Reserve most of the model output for the core and reasoning; do not emit a
 /// truncated image reading as though it were complete. This is an instruction
 /// and schema bound, not a guarantee that a provider respects its token cap.
 pub(crate) fn response_schema_for_images(image_count: usize, output_tokens: usize) -> Value {
     let mut schema = response_schema();
-    if image_count > 0 {
-        let max_chars = (output_tokens / 3 / image_count).min(3_000);
+    if let Some(max_chars) = image_reading_max_chars(image_count, output_tokens) {
         let text = &mut schema["properties"]["imageReadings"]["items"]["properties"]["text"];
         text["maxLength"] = json!(max_chars);
         let original = text["description"].as_str().unwrap_or("").to_owned();
         text["description"] = json!(format!(
             "{original} 本次每图最多 {max_chars} 字；若无法完整记录整图，不得截断冒充完整，请用 deferred 且 text 为空。"
         ));
-        schema["description"] = json!(
-            "先完成 core、evidenceCandidates 和 imageContributions，最后填写 imageReadings；每张图片遵守本次字数上限，放不下时标 deferred，必须结束为完整 JSON。"
-        );
+        schema["description"] = json!(IMAGE_READING_ORDER);
     }
     schema
 }

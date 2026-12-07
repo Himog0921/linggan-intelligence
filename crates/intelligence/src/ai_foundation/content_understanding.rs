@@ -59,9 +59,77 @@ pub struct Receipt {
 async fn configuration(tx: &mut Transaction<'_, Postgres>) -> Result<(Uuid, i64), FoundationError> {
     Ok(sqlx::query_as("SELECT current_config_ref,revision FROM linggan_ai_task_setting WHERE task_key='content_understanding'").fetch_one(&mut **tx).await?)
 }
-pub(crate) fn payload(p: &Packet) -> Value {
-    json!({"draftProtocol":contract::model_draft::PROTOCOL,"material":contract::model_draft::material(&p.snapshot),"imageInventory":p.inventory,"resultSchema":contract::response_schema()})
+pub(crate) fn payload(p: &Packet, output_tokens: usize) -> Value {
+    let mut payload = json!({
+        "draftProtocol": contract::model_draft::PROTOCOL,
+        "material": contract::model_draft::material(&p.snapshot),
+        "imageInventory": p.inventory,
+        "resultSchema": contract::response_schema()
+    });
+    if let Some(max_chars) =
+        contract::image_reading_max_chars(p.snapshot.images.len(), output_tokens)
+    {
+        payload["imageReadingBudget"] = json!({
+            "maxCharsPerImage": max_chars,
+            "instruction": format!(
+                "{} 每张图的 imageReadings.text 最多 {} 字；无法完整记录整图时用 deferred，且 text 为空，不得截断冒充完整。",
+                contract::IMAGE_READING_ORDER, max_chars
+            )
+        });
+    }
+    payload
 }
+
+/// Send shared rules before any work-specific data so the provider can reuse the prefix.
+pub(crate) fn render_prompt(payload: &Value) -> Result<String, serde_json::Error> {
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct OrderedPrompt<'a> {
+        draft_protocol: &'a Value,
+        instruction: &'a Value,
+        result_schema: &'a Value,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        image_reading_budget: Option<&'a Value>,
+        image_inventory: &'a Value,
+        material: &'a Value,
+    }
+    serde_json::to_string(&OrderedPrompt {
+        draft_protocol: &payload["draftProtocol"],
+        instruction: &payload["instruction"],
+        result_schema: &payload["resultSchema"],
+        image_reading_budget: payload.get("imageReadingBudget"),
+        image_inventory: &payload["imageInventory"],
+        material: &payload["material"],
+    })
+}
+
+#[cfg(test)]
+#[test]
+fn l1_prompt_keeps_the_shared_prefix_when_material_and_image_budget_change() {
+    let first = json!({
+        "draftProtocol": "synthetic",
+        "instruction": "Use the schema and cite the material.",
+        "resultSchema": contract::response_schema(),
+        "imageReadingBudget": {"maxCharsPerImage": 1000},
+        "imageInventory": ["first image"],
+        "material": {"texts": ["first work"]}
+    });
+    let mut second = first.clone();
+    second["imageReadingBudget"] = json!({"maxCharsPerImage": 600});
+    second["imageInventory"] = json!(["a different image"]);
+    second["material"] = json!({"texts": ["a different work"]});
+    let first_wire = render_prompt(&first).unwrap();
+    let second_wire = render_prompt(&second).unwrap();
+    let (prefix, _) = first_wire.split_once(r#","imageReadingBudget":"#).unwrap();
+    assert!(prefix.contains(r#""instruction":"#));
+    assert!(prefix.contains(r#""resultSchema":"#));
+    assert!(!prefix.contains(r#""imageInventory":"#));
+    assert!(!prefix.contains(r#""material":"#));
+    assert!(second_wire.starts_with(prefix));
+    assert_eq!(serde_json::from_str::<Value>(&first_wire).unwrap(), first);
+    assert_eq!(serde_json::from_str::<Value>(&second_wire).unwrap(), second);
+}
+
 // A reconciliation supplements the immutable failure. It only applies to
 // the exact invocation, domain and frozen snapshot recorded in the receipt.
 const DISPATCH_RECONCILIATION_JOIN: &str = "
@@ -112,9 +180,9 @@ async fn reasons(
     {
         reasons.push("no_readable_material".into());
     }
-    let limits: Option<(String,i32)> = sqlx::query_as("SELECT m.thinking_level,m.input_token_limit FROM linggan_ai_task_config c JOIN linggan_model_config m ON m.config_ref=c.model_config_ref WHERE c.task_config_ref=$1")
+    let limits: Option<(String,i32,i32)> = sqlx::query_as("SELECT m.thinking_level,m.input_token_limit,m.output_token_limit FROM linggan_ai_task_config c JOIN linggan_model_config m ON m.config_ref=c.model_config_ref WHERE c.task_config_ref=$1")
         .bind(config).fetch_optional(&mut **tx).await?;
-    if let Some((thinking, limit)) = limits {
+    if let Some((thinking, input_limit, output_limit)) = limits {
         if thinking != "high" {
             reasons.push("content_understanding_requires_high".into());
         }
@@ -124,11 +192,15 @@ async fn reasons(
             system.push_str("\n\n");
             system.push_str(&skill);
         }
-        let mut body = payload(p);
+        let mut body = payload(
+            p,
+            usize::try_from(output_limit).map_err(|_| FoundationError::Invalid)?,
+        );
         body["instruction"] = json!(instruction);
-        if super::transport::estimate_input_tokens(&system, &body.to_string())
+        let prompt = render_prompt(&body).map_err(|_| FoundationError::Invalid)?;
+        if super::transport::estimate_input_tokens(&system, &prompt)
             + p.snapshot.images.len() as u64 * 1024
-            > limit as u64
+            > input_limit as u64
         {
             reasons.push("input_too_large".into());
         }

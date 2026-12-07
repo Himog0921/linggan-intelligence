@@ -56,12 +56,9 @@ async fn prepare(
     let images = owner::images_in(&mut tx, &packet).await?;
     let output_limit: i32 = sqlx::query_scalar("SELECT model.output_token_limit FROM linggan_ai_task_config task JOIN linggan_model_config model ON model.config_ref=task.model_config_ref WHERE task.task_config_ref=$1")
         .bind(item.task_config_ref).fetch_one(&mut *tx).await?;
-    let schema = contract::response_schema_for_images(
-        images.len(),
-        usize::try_from(output_limit).map_err(|_| ExecutorError::Invalid)?,
-    );
-    let mut payload = owner::payload(&packet);
-    payload["resultSchema"] = schema.clone();
+    let output_limit = usize::try_from(output_limit).map_err(|_| ExecutorError::Invalid)?;
+    let schema = contract::response_schema_for_images(images.len(), output_limit);
+    let payload = owner::payload(&packet, output_limit);
     let call = super::research_call::prepare_with_images_in(
         &mut tx,
         item,
