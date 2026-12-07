@@ -75,6 +75,11 @@ expected_head="$(sed -n 's/^  apply_migration_once "\([^"]*\)" .*/\1/p' "$projec
 [[ -n "$expected_head" && "$head" == "$expected_head" ]] || { echo "Migration head $head is not the last registered migration $expected_head" >&2; exit 1; }
 printf '{"head":"%s","retiredTables":%s,"freshAndRepeatPassed":true,"scope":"ordered schema migration only"}\n' "$head" "$legacy" > "$proof_dir/result.json"
 echo 'Fresh and repeat runtime schema migration passed; retired tables absent.'
+if ! psql_in_container < "$project_root/scripts/sql/opportunity-v2-a1-proof.sql" > "$proof_dir/opportunity-v2-a1.log" 2>&1; then
+  cat "$proof_dir/opportunity-v2-a1.log" >&2
+  exit 1
+fi
+cat "$proof_dir/opportunity-v2-a1.log"
 fresh_database="$proof_database"
 psql_in_container -c "CREATE DATABASE ${fresh_database}_cutover" >/dev/null
 proof_database="${fresh_database}_cutover"
