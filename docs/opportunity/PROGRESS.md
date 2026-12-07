@@ -722,3 +722,10 @@
 - 交接包的演示构建脚本依赖 esbuild，但 `apps/web` 当前依赖（Vite 8.3.4）里没有 esbuild；改为调用 `apps/web/node_modules` 的 Vite 与 React 插件，页面外壳 `index.html` 从 `dist/` 移到演示目录，字体直接引用 `apps/web/public/fonts/lids/`。`docs/opportunity/v2-demo/dist/` 加入 `.gitignore` 并登记到生成物登记册。
 - 实际验证：`node docs/opportunity/v2-demo/build.mjs` → exit 0；Chromium 1440×900 打开首页与 `#o1` 详情页，控制台错误 0；临时 tsconfig 对演示源码做 `tsc` → exit 2，全部为 `noUncheckedIndexedAccess` 的“可能为 undefined”，无组件接口不匹配（已写入 v2-demo/README.md，复刻时处理）；`bash scripts/ci-preflight.sh origin/main` → exit 0。
 - 仍未完成：V0.3 的字段级接口定义依赖 V0.1 裁定；V0.1（负责人）和 V0.2（本机只读核实，需要本机库）未开始。未运行迁移、真实采集或模型外发。
+
+## 2026-12-07 F1 共享样式修正（部分完成）
+
+- 分类：按 [component-sync.md](../design/lids/component-sync.md) 声明为 implementation_fix。`CreatorDialogs.module.css` 的 `.body :is(input:not(...), select)` 同时排除 radio，单选框不再被拉成整行 40px；文本输入与下拉不变。该样式不在 LIDS 组件指纹输入内（C09/C16 等），未改正式 JSON、Token 或组件合同，所以没有运行 `lids:record`，`lids:check` 随构建通过。
+- 受影响：仓库内只有“加入观察目标”对话框（`CreatorJoinDialog`）在该样式下使用单选框；机会卡 v2 演示里的 `.dialog input[type='radio']` 页面补丁在复刻时可以去掉。
+- 实际验证：用真实 `CreatorJoinDialog` 组件的隔离页面（合成作者，无接口调用）在 Chromium 1024×768 测量两个单选框，修正前 13×40px，修正后 13×13px，控制台错误 0；前后截图保存在本次会话的临时目录，不入 Git。`npx vitest run src/pages/corpus/creators` → 15 个文件、238 项通过；`npm run lint` → exit 0；`npm run build`（含 `lids:check`）→ exit 0。
+- 未做：读数条与分段条的共享组件申请。[component-promotion.md](../design/components/component-promotion.md) 第 1 条硬门要求“已在第二个独立页面被验证”，而 v2 页面目前只是演示、尚未在 `apps/web` 实现；申请改在 A6/A7 落地后提交，届时两者先按 playbook-v2 放在页面内实现。
