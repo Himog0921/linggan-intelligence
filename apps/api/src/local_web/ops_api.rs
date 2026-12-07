@@ -3,9 +3,10 @@
 use super::*;
 use axum::http::HeaderMap;
 use linggan_intelligence::ops_ledger::read::{
-    OpsBusiness, OpsPublicationFilter, OpsReadError, read_ops_accounts_filtered,
-    read_ops_accounts_scoped, read_ops_as_of, read_ops_businesses_scoped, read_ops_daily_scoped,
-    read_ops_publication_export_scoped, read_ops_publications_scoped, read_ops_summary_scoped,
+    OpsBusiness, OpsPublicationFilter, OpsReadError, read_ops_account_creation_businesses,
+    read_ops_accounts_filtered, read_ops_accounts_scoped, read_ops_as_of,
+    read_ops_businesses_scoped, read_ops_daily_scoped, read_ops_publication_export_scoped,
+    read_ops_publications_scoped, read_ops_summary_scoped,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -13,6 +14,10 @@ use uuid::Uuid;
 pub(super) fn routes() -> Router<LocalWebState> {
     Router::new()
         .route("/api/local/ops/businesses", get(businesses))
+        .route(
+            "/api/local/ops/account-creation-businesses",
+            get(account_creation_businesses),
+        )
         .route("/api/local/ops/summary", get(summary))
         .route("/api/local/ops/publications", get(publications))
         .route("/api/local/ops/accounts", get(accounts))
@@ -159,6 +164,38 @@ async fn businesses(State(state): State<LocalWebState>, headers: HeaderMap) -> R
         return not_connected();
     };
     json(read_ops_businesses_scoped(database, scope.as_deref()).await)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AccountCreationBusiness {
+    domain_ref: Uuid,
+    name: String,
+}
+
+async fn account_creation_businesses(
+    State(state): State<LocalWebState>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(response) = super::ops_auth::current_member(&state, &headers).await {
+        return response;
+    }
+    let Some(database) = state.database.database() else {
+        return not_connected();
+    };
+    json(
+        read_ops_account_creation_businesses(database)
+            .await
+            .map(|options| {
+                options
+                    .into_iter()
+                    .map(|option| AccountCreationBusiness {
+                        domain_ref: option.domain_ref,
+                        name: option.name,
+                    })
+                    .collect::<Vec<_>>()
+            }),
+    )
 }
 
 async fn summary(

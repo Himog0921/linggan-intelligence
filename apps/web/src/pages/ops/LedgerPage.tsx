@@ -260,10 +260,21 @@ export function LedgerPage({
   const awaitingAssignment = role === "operator" && business === "all" && !operator && !responsible && accounts.isSuccess && accounts.data.items.length === 0;
   const columnList = accountTask ? taskColumns : ledgerColumns[kind];
   const columnTitles = columnList.map(col => col.title);
+  const noAccountGuidance = "新增运营账号或由管理员分配后，即可登记发布。";
+  const addAccountButton = <ActionButton type="button" onClick={() => setNewAccount(true)}>
+    <IntelligenceIcon name="add" size={16}/>新增账号
+  </ActionButton>;
+  const accountDialog = newAccount
+    ? <NativeAccountDialog domainRef={business} close={() => setNewAccount(false)} />
+    : null;
   if (awaitingAssignment && !responsibilityAccount && (kind === "accounts" || kind === "publications" && !filtered && pubs.isSuccess && pubs.data.total === 0)) {
-    return <section className={c("ops-task-context")} aria-labelledby="ops-assignment-wait">
-      <div><h2 id="ops-assignment-wait">等待分配运营账号</h2><p>账号已启用，等待管理员分配运营账号。分配后即可开始登记发布。</p></div>
-    </section>;
+    return <>
+      <section className={c("ops-task-context")} aria-labelledby="ops-assignment-wait">
+        <div><h2 id="ops-assignment-wait">暂无负责的运营账号</h2><p>{noAccountGuidance}</p></div>
+        {kind === "accounts" && !accountTask ? addAccountButton : null}
+      </section>
+      {accountDialog}
+    </>;
   }
 
   return (
@@ -367,9 +378,7 @@ export function LedgerPage({
               </ActionButton>
             </>
           ) : kind === "accounts" && !accountTask ? (
-            <ActionButton type="button" disabled={business === "all"} title={business === "all" ? "请先选择一个业务" : undefined} onClick={() => setNewAccount(true)}>
-              <IntelligenceIcon name="add" size={16}/>新增账号
-            </ActionButton>
+            addAccountButton
           ) : kind === "daily" ? (
             <ActionButton type="button" onClick={() => setNewDaily(true)}>
               <IntelligenceIcon name="add" size={16}/>填写日报
@@ -468,7 +477,7 @@ export function LedgerPage({
                 columns={columnTitles.length}
                 text={
                   awaitingAssignment
-                    ? "账号已启用，等待管理员分配运营账号。分配后即可开始登记发布。"
+                    ? noAccountGuidance
                     : !data.asOf && !assignedTo && !pendingFrom
                     ? "还没有迁入数据。"
                     : kind === "publications"
@@ -558,7 +567,7 @@ export function LedgerPage({
         />
       ) : null}
       {detail ? <PublicationDetail detail={detail} isAdmin={role === "admin"} close={() => setDetail(null)} /> : null}
-      {newAccount ? <NativeAccountDialog domainRef={business} close={() => setNewAccount(false)} /> : null}
+      {accountDialog}
       {newPublication ? <NativePublicationDialog accounts={newPublication} close={() => setNewPublication(null)} /> : null}
       {syncPublications && pubs.data ? <PublicationSyncDialog publications={pubs.data.items} requestRef={syncRequestRef || undefined} close={() => { setSyncPublications(false); setSyncRequestRef(null); }} /> : null}
       {newDaily ? <NativeDailyDialog close={() => setNewDaily(false)} /> : null}

@@ -13,6 +13,7 @@ const publication = {
 };
 let failPublications = false;
 let noAccounts = false;
+let noVisibleBusinesses = false;
 let nativeOnly = false;
 let persistedSync = false;
 let fieldConflict = false;
@@ -26,12 +27,19 @@ const historicalDaily = {
 const requests: URL[] = [];
 const requestBodies: unknown[] = [];
 beforeEach(() => {
-  requests.length = 0; requestBodies.length = 0; failPublications = false; noAccounts = false; nativeOnly = false; persistedSync = false; fieldConflict = false; sessionRole = 'admin';
+  requests.length = 0; requestBodies.length = 0; failPublications = false; noAccounts = false; noVisibleBusinesses = false; nativeOnly = false; persistedSync = false; fieldConflict = false; sessionRole = 'admin';
   vi.stubGlobal('fetch', vi.fn(async (path: string, options?: RequestInit) => {
     const url = new URL(path, 'http://localhost'); requests.push(url);
     if (options?.body) requestBodies.push(JSON.parse(String(options.body)));
     const endpoint = url.pathname.split('/').at(-1);
     if (endpoint === 'session') return new Response(JSON.stringify({ member: { ref: 'member-1', displayName: '合成成员', role: sessionRole } }), { headers: { 'Content-Type': 'application/json' } });
+    if (url.pathname === '/api/local/ops/native/accounts' && options?.method === 'POST') {
+      const input = JSON.parse(String(options.body));
+      return new Response(JSON.stringify({ receipt: {
+        requestRef: input.requestId, outcome: 'accepted', code: 'accepted',
+        recordRef: 'created-account', resultingVersion: 1, replayed: false,
+      } }), { status: 201, headers: { 'Content-Type': 'application/json' } });
+    }
     if (endpoint === 'publication-syncs') return new Response(JSON.stringify({
       requestRef: 'sync-request', selectedCount: 1, replayed: false, items: [{
         publicationRef: 'pub', decision: 'accepted', code: 'accepted', acquisitionRequestRef: 'request', workOrderRef: 'work-order',
@@ -44,7 +52,9 @@ beforeEach(() => {
         execution: { state: 'material_projected', taskId: 'task', attemptId: 'attempt', packageRef: 'package', receiptRef: 'receipt', receiptEffect: 'COMPLETED_LIVE_STEP', materialRef: 'material' },
       }],
     }), { status: 200, headers: { 'Content-Type': 'application/json' } });
-    const result = endpoint === 'businesses' ? [{ domainRef: 'd1', name: '合成业务', accountCount: 1 }] : endpoint === 'summary' ? {
+    const result = endpoint === 'businesses' ? (noVisibleBusinesses ? [] : [{ domainRef: 'd1', name: '合成业务', accountCount: 1 }])
+    : endpoint === 'account-creation-businesses' ? [{ domainRef: 'd1', name: '合成业务' }, { domainRef: 'd2', name: '另一业务' }]
+    : endpoint === 'summary' ? {
       asOf: nativeOnly ? null : asOf, nativeDataPresent: nativeOnly, month: '2026-10', activeAccounts: 1, ledgerAccounts: 1, monthPublished: 1,
       effectivePublication: { state: 'not_connected' }, monthFollowersGained: { value: null, scope: 'all_businesses' }, monthHits: null,
     } : endpoint === 'accounts' ? { asOf: noAccounts ? null : asOf, total: 0, active: 0, responsibles: [{ memberRef: 'm-zhou', displayName: '周木' }], items: [] }
@@ -96,6 +106,23 @@ it('opens creation for the operator while keeping restricted operations unavaila
   expect(screen.queryByRole('button', { name: '同步数据' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: '等待分派' })).not.toBeInTheDocument();
   expect(screen.getByText('等待分派')).toBeInTheDocument();
+});
+it('lets an operator without accounts create a first account from all businesses', async () => {
+  sessionRole = 'operator';
+  noVisibleBusinesses = true;
+  show('/ops/accounts?domain=all');
+  fireEvent.click(await screen.findByRole('button', { name: '新增账号' }));
+  const dialog = within(screen.getByRole('dialog', { name: '新增原生账号' }));
+  const business = dialog.getByRole('combobox', { name: '业务' });
+  const submit = dialog.getByRole('button', { name: '创建账号' });
+  await dialog.findByRole('option', { name: '另一业务' });
+  expect(submit).toBeDisabled();
+  fireEvent.change(business, { target: { value: 'd2' } });
+  fireEvent.change(dialog.getByRole('textbox', { name: '账号名称' }), { target: { value: '首个账号' } });
+  fireEvent.click(submit);
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: '新增原生账号' })).not.toBeInTheDocument());
+  expect(requestBodies).toContainEqual(expect.objectContaining({ domainRef: 'd2', accountName: '首个账号' }));
+  expect(screen.getByLabelText('路由位置')).toHaveTextContent('/ops/accounts?domain=all');
 });
 it.each(['assign_to', 'pending_from'])('preserves %s when switching the business on the accounts page', async key => {
   show(`/ops/accounts?domain=all&${key}=member-1`);
