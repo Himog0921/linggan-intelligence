@@ -2662,10 +2662,10 @@ async fn execution_source_url_is_rejected(
     transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     execution_source_url: &str,
 ) -> Result<bool, sqlx::Error> {
-    sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM collection_detail_page_session \
-         WHERE execution_source_url_sha256=$1 AND stop_reason='detail_page_url_invalid')",
-    )
+    sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT {}",
+        crate::execution_input_eligibility::rejected_locator_predicate("$1")
+    )))
     .bind(execution_source_url_sha256(execution_source_url))
     .fetch_one(&mut **transaction)
     .await

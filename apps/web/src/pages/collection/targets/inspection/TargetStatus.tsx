@@ -6,11 +6,11 @@ import styles from './TargetResearch.module.css';
 
 type Tone='ok'|'busy'|'warn'|'idle';
 const patrolStates:Record<string,[string,Tone]>={
-  disabled:['未开启','idle'],waiting:['等待首次巡查','busy'],queued:['排队中','busy'],awaiting_producer:['等待采集工位','busy'],
-  running:['巡查中','busy'],normal:['运行正常','ok'],partial:['上次巡查未完成','warn'],blocked:['巡查受阻','warn'],
+  disabled:['未开启','idle'],waiting:['待巡查','busy'],queued:['排队中','busy'],awaiting_producer:['待领单','busy'],
+  running:['巡查中','busy'],normal:['正常','ok'],partial:['覆盖不足','warn'],blocked:['巡查受阻','warn'],
 };
 const executionStates:Record<string,[string,Tone]>={
-  queued:['有任务排队中','busy'],awaiting_producer:['任务等待采集工位','busy'],running:['任务执行中','busy'],blocked:['任务受阻','warn'],
+  queued:['排队中','busy'],awaiting_producer:['待领单','busy'],running:['执行中','busy'],blocked:['任务受阻','warn'],
 };
 
 /** One line answering “how is this target doing now”, from the inspector fields the drawer already reads. */
@@ -28,7 +28,7 @@ export function TargetStatus({data,params}:{data:Drawer;params:URLSearchParams})
     <div><dt>上次结果</dt><dd>{i.hits===null?'—':<>抓到 <b>{number(i.hits)}</b> 篇{i.latestNew!==null&&i.latestNew>0?<>，新 <b>{number(i.latestNew)}</b> 篇</>:''}</>}</dd></div>
     <div><dt>作品详情</dt><dd>{detailsKnown?<><b>{number(i.details)}</b> / {number(i.works)} 篇已取得</>:'—'}
       {i.missing!==null&&i.missing>0&&<Link className={styles.statusLink} to={pendingHref}>{number(i.missing)} 篇待补</Link>}
-      {((i.blocked??0)>0||(i.quarantined??0)>0)&&<span className={styles.statusSub} data-tone="warn">{[(i.blocked??0)>0?`${number(i.blocked)} 篇无法采集`:null,(i.quarantined??0)>0?`${number(i.quarantined)} 条待人工核对`:null].filter(Boolean).join(' · ')}</span>}
+      {((i.blocked??0)>0||(i.quarantined??0)>0)&&<span className={styles.statusSub} data-tone="warn">{[(i.blocked??0)>0?`${number(i.blocked)} 篇曾受阻`:null,(i.quarantined??0)>0?`${number(i.quarantined)} 条待核对`:null].filter(Boolean).join(' · ')}</span>}
     </dd></div>
   </dl>;
 }

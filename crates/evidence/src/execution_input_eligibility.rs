@@ -162,7 +162,21 @@ pub(crate) fn unchanged_input_block_predicate(
 /// 排过队的对象没有台账行，但一样可能没有地址。
 pub(crate) fn has_executable_locator_predicate(content_external_id_expression: &str) -> String {
     let locator = candidate_locator_sql(content_external_id_expression);
-    format!("(SELECT locator.url FROM ({locator}) locator) IS NOT NULL")
+    let fingerprint = locator_fingerprint_sql("locator.url");
+    format!(
+        "EXISTS (SELECT 1 FROM ({locator}) locator
+                 WHERE locator.url IS NOT NULL AND NOT {})",
+        rejected_locator_predicate(&fingerprint),
+    )
+}
+
+/// The rejection belongs to the exact URL fingerprint, so fresh discovery can supply a new input.
+pub(crate) fn rejected_locator_predicate(fingerprint_expression: &str) -> String {
+    format!(
+        "EXISTS (SELECT 1 FROM collection_detail_page_session rejected_session
+                 WHERE rejected_session.execution_source_url_sha256={fingerprint_expression}
+                   AND rejected_session.stop_reason='detail_page_url_invalid')"
+    )
 }
 
 /// 这张工单里已经因为缺输入停过、且输入未变的成员。

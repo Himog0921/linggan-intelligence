@@ -77,7 +77,7 @@ export function TargetTable({
             '详情进度',
             '巡查状态',
             '最近新增',
-            '上次巡查',
+            '上次成功',
             '下次巡查',
             '操作',
           ].map((h, i) => (
@@ -147,7 +147,7 @@ export function TargetTable({
               </div>
               <div className="c-tg-cell c-tg-change" data-has-new={target.recentNew !== null && target.recentNew > 0 ? 'true' : undefined} role="cell">
                 {target.recentNew === null
-                  ? '尚无成功巡查'
+                  ? '暂无成功'
                   : creator
                     ? target.recentNew === 0
                       ? '无新增'
@@ -155,7 +155,7 @@ export function TargetTable({
                     : `+${target.recentNew}`}
               </div>
               <time className="c-tg-cell c-tg-time" role="cell">
-                {target.last?.replace(/^\d{4}-/, '') ?? '尚未巡查'}
+                {target.last?.replace(/^\d{4}-/, '') ?? '—'}
               </time>
               <time className="c-tg-cell c-tg-time" role="cell">
                 {nextMoment(target)}

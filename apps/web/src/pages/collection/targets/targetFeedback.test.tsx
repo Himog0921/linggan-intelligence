@@ -55,8 +55,8 @@ describe('观察目标回执呈现', () => {
     const { rerender } = render(<TargetFeedback commands={commands()} code="archive_requested" />);
     expect(screen.getByRole('status')).not.toHaveTextContent('排在最前面');
     rerender(<TargetFeedback commands={commands()} code="material_retirement_done" />);
-    expect(screen.getByRole('status')).toHaveTextContent('已记下这几篇不存在了');
-    expect(screen.getByRole('status')).toHaveTextContent('作品若日后恢复并采到详情，会自动按已有详情算。');
+    expect(screen.getByRole('status')).toHaveTextContent('已标记失效');
+    expect(screen.getByRole('status')).toHaveTextContent('保留目录，停止补采。');
     rerender(<TargetFeedback commands={commands()} code="future_unrecognised_error" />);
     expect(screen.getByRole('status')).toHaveTextContent('上一次动作没有完成。');
     expect(screen.getByRole('status')).toHaveClass('c-src-failure');

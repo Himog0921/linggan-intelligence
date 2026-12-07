@@ -20,6 +20,7 @@ pub enum CatalogSource {
 pub enum CatalogDetailState {
     Complete,
     Pending,
+    Retired,
 }
 
 #[derive(Debug, Clone)]
@@ -272,6 +273,9 @@ async fn read_catalog(
                 first_discovery.lane, \
                 first_discovery.recorded_type, \
                 detail.content_public_ref AS qualified_detail_ref, \
+                EXISTS (SELECT 1 FROM collection_material_retirement retired
+                        WHERE retired.target_ref=$1
+                          AND retired.content_public_ref=first_discovery.content_public_ref) AS is_retired, \
                 detail.title AS detail_title, \
                 linggan_human_moment(detail.published_at) AS detail_published_at, \
                 linggan_human_moment(detail.observed_at) AS detail_observed_at, \
@@ -320,6 +324,8 @@ async fn read_catalog(
                 // 抽屉里显示成还欠一篇，括号里的覆盖统计却已经把它算作取得。
                 let detail_state = if row.get::<Option<Uuid>, _>("qualified_detail_ref").is_some() {
                     CatalogDetailState::Complete
+                } else if row.get("is_retired") {
+                    CatalogDetailState::Retired
                 } else {
                     CatalogDetailState::Pending
                 };

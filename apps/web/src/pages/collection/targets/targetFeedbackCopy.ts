@@ -192,8 +192,8 @@ const messages: Record<string, { className: string; title: string; explanation: 
   },
   "material_retirement_done": {
     "className": "c-src-feedback c-src-feedback-ok",
-    "title": "已记下这几篇不存在了",
-    "explanation": "它们仍留在作品目录里——博主当时确实发过——只是不再计入待补齐。作品若日后恢复并采到详情，会自动按已有详情算。"
+    "title": "已标记失效",
+    "explanation": "保留目录，停止补采。"
   },
   "material_retirement_empty": {
     "className": "c-src-failure",

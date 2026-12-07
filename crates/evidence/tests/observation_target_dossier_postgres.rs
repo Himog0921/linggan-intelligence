@@ -1014,6 +1014,14 @@ async fn a_retired_work_stays_in_the_directory_and_leaves_the_pending_count() {
     .fetch_one(database.pool())
     .await
     .unwrap();
+    let other_target = seed_creator_target(&database, "creator-unrelated-retirement").await;
+    assert_eq!(
+        retire_materials(&database, other_target, &[gone], "page_gone")
+            .await
+            .unwrap(),
+        0,
+        "a retirement must belong to the selected creator directory",
+    );
     let written = retire_materials(&database, target_ref, &[gone], "page_gone")
         .await
         .unwrap();
@@ -1027,6 +1035,16 @@ async fn a_retired_work_stays_in_the_directory_and_leaves_the_pending_count() {
     );
     assert_eq!(after.details_captured, 0, "确认失效不是取得详情");
     assert_eq!(after.retired_works, 1);
+
+    let directory = read_creator_directory(&database, target_ref, None)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        directory.works.iter().find(|work| work.public_ref == gone).unwrap().detail_state,
+        CatalogDetailState::Retired,
+        "confirmed hidden or deleted works stay visible without looking pending",
+    );
 
     // 再点一次是同一个结论，不该变成第二条事实。
     let again = retire_materials(&database, target_ref, &[gone], "page_gone")
@@ -1053,6 +1071,121 @@ async fn a_retired_work_stays_in_the_directory_and_leaves_the_pending_count() {
         !scope.contains(&gone),
         "an explicit gap retry must respect material retirement"
     );
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable PostgreSQL 16 proof database"]
+async fn progressive_archive_closes_without_scheduling_retired_directory_works() {
+    let database = proof_database("dossier_close_retired_directory").await;
+    let installation = ready_installation(&database, "dossier-close-retired").await;
+    let target_ref = seed_creator_target(&database, "creator-close-retired").await;
+    grant_deep_archive(&database, "建立创作者档案", 200).await;
+    request_progressive_archive_and_lease(&database, target_ref, "建立创作者档案", "person", 30)
+        .await
+        .unwrap();
+    complete_progressive_root_with_partial_directory(&database, &installation, 3, "surface_ended")
+        .await;
+    let works: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT DISTINCT content_public_ref FROM linggan_material_discovery_finding",
+    )
+    .fetch_all(database.pool())
+    .await
+    .unwrap();
+    assert_eq!(works.len(), 3);
+    assert_eq!(retire_materials(&database, target_ref, &works, "page_gone").await.unwrap(), 3);
+
+    let tick = run_progressive_archives(&database).await.unwrap();
+    assert!(tick.queued.is_empty());
+    let root_status: String = sqlx::query_scalar(
+        "SELECT stop_conditions #>> '{progressiveArchive,status}'
+         FROM collection_work_order WHERE target_ref=$1
+           AND stop_conditions #>> '{progressiveArchive,rootWorkOrderRef}'=work_order_ref::text",
+    )
+    .bind(target_ref)
+    .fetch_one(database.pool())
+    .await
+    .unwrap();
+    assert_eq!(root_status, "completed");
+    let detail_orders: i64 = sqlx::query_scalar("SELECT count(*) FROM collection_work_order_material_target")
+        .fetch_one(database.pool())
+        .await
+        .unwrap();
+    assert_eq!(detail_orders, 0);
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable PostgreSQL 16 proof database"]
+async fn a_rejected_signed_link_waits_for_fresh_discovery_before_detail_is_scheduled() {
+    let database = proof_database("dossier_rejected_signed_link").await;
+    let installation = ready_installation(&database, "dossier-rejected-link").await;
+    let target_ref = seed_creator_target(&database, "creator-rejected-link").await;
+    grant_deep_archive(&database, "建立创作者档案", 200).await;
+    request_progressive_archive_and_lease(&database, target_ref, "建立创作者档案", "person", 30)
+        .await
+        .unwrap();
+    complete_progressive_root_with_partial_directory(&database, &installation, 1, "surface_ended")
+        .await;
+    assert!(run_progressive_archives(&database).await.unwrap().queued.contains(&target_ref));
+    let DispatchDecision::Dispatch { task_id, execution_source_url: Some(old_url), .. } =
+        decide_dispatch(&database, &installation.install_key, &installation.secret).await.unwrap()
+    else {
+        panic!("the initial detail must be leased with its signed locator");
+    };
+    assert!(matches!(
+        linggan_evidence::grant_detail_page_session(
+            &database, &installation.install_key, &installation.secret, task_id, Uuid::new_v4(),
+            &old_url,
+        ).await.unwrap(),
+        linggan_evidence::DetailPageSessionGrant::Authorized { .. }
+    ));
+    assert_eq!(
+        requeue_failed_dispatch(
+            &database, &installation.install_key, &installation.secret, task_id, Uuid::new_v4(),
+            DispatchFailureCode::DetailPageUrlInvalid,
+        ).await.unwrap(),
+        DispatchFailureOutcome::Blocked
+    );
+
+    let scope = linggan_evidence::target_inspection::Scope {
+        target_ref,
+        domain_ref: None,
+        knowledge_cutoff: None,
+    };
+    let preview = linggan_evidence::target_inspection::preview_detail_gaps(&database, &scope).await.unwrap();
+    assert_eq!(preview.works.len(), 1);
+    assert_eq!(preview.works[0].status, "locator_unavailable");
+    assert_eq!(preview.works[0].external_id, "creator-rejected-link-partial-0");
+    assert!(preview.eligible_refs.is_empty());
+    assert!(run_progressive_archives(&database).await.unwrap().queued.is_empty());
+
+    grant_patrol(&database, "更新作品链接").await;
+    submit_patrol_round(&database, &installation, target_ref, "更新作品链接", PatrolRound::FreshDirectoryLink).await;
+    let refreshed = linggan_evidence::target_inspection::preview_detail_gaps(&database, &scope).await.unwrap();
+    assert_eq!(refreshed.eligible_refs, vec![preview.works[0].work_ref]);
+    let resumed = run_progressive_archives(&database).await.unwrap();
+    assert!(resumed.queued.contains(&target_ref), "{resumed:?}");
+    let DispatchDecision::Dispatch { execution_source_url: Some(fresh_url), .. } =
+        decide_dispatch(&database, &installation.install_key, &installation.secret).await.unwrap()
+    else {
+        panic!("a fresh signed locator must be dispatched for the same work");
+    };
+    assert_ne!(fresh_url, old_url);
+    assert!(fresh_url.contains("xsec_token=FRESH_FIXTURE"));
+
+    seed_detail_observation_with_comment_count(
+        &database,
+        preview.works[0].work_ref,
+        "creator-rejected-link-partial-0",
+        Some("creator-rejected-link"),
+        1,
+        "2026-09-04T00:00:00Z",
+        None,
+    )
+    .await;
+    let archive = read_archive_completeness(&database, "xhs").await.unwrap();
+    let archive = &archive["creator-rejected-link"];
+    assert_eq!((archive.details_captured, archive.pending_details, archive.blocked_details), (1, 0, 0));
+    assert!(!archive.has_actionable_problems());
 }
 
 #[tokio::test]
@@ -3826,6 +3959,7 @@ async fn set_proof_clock(database: &Database, at: &str) {
 enum PatrolRound {
     OneUsableWork,
     OneUnlinkedWork,
+    FreshDirectoryLink,
     ThreeUsableWorks,
     ValidZeroNew,
     AllQuarantined,
@@ -3924,6 +4058,18 @@ async fn submit_patrol_round(
                 "payload":{"title":"patrol work without a signed address"}
             })],
         ),
+        PatrolRound::FreshDirectoryLink => {
+            let external_id = format!("{identity}-partial-0");
+            (1, 1, 1, 0, "surface_ended", vec![serde_json::json!({
+                "kind":"profile_discovery_card",
+                "resultPosition":1,
+                "sourceObject":{"platform":"xhs","type":"content","externalId":external_id},
+                "payload":{
+                    "title":"current directory work",
+                    "url":format!("https://www.xiaohongshu.com/explore/{external_id}?xsec_token=FRESH_FIXTURE&xsec_source=pc_user")
+                }
+            })])
+        }
         PatrolRound::ThreeUsableWorks => (
             3,
             3,

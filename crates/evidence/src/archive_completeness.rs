@@ -282,20 +282,20 @@ pub async fn read_archive_completeness(
              JOIN collection_work_order_lease lease USING(work_order_ref) \
              JOIN collection_work_order_lease_task lease_task USING(lease_ref) \
              JOIN linggan_runtime_task runtime ON runtime.task_id=lease_task.task_id \
+             JOIN linggan_material_content blocked_content \
+               ON blocked_content.platform=runtime.platform AND blocked_content.content_external_id=runtime.task_spec #>> '{target,contentExternalId}' \
              WHERE lease_task.execution_state='blocked' \
                AND runtime.task_spec #>> '{capabilitiesRequested,0}'='content_detail' \
-               AND NULLIF(runtime.task_spec #>> '{target,contentExternalId}','') IS NOT NULL \
+               AND ",
+            qualified_detail_missing_sql!("blocked_content.public_ref"),
+            " \
                -- 人已经确认这篇在平台上没了，它就不再是待处理项。受阻记录本身保留——
                -- 那次读取失败确实发生过——但它不该继续把整个档案标成「有问题」。
                AND NOT EXISTS ( \
                  SELECT 1 FROM collection_material_retirement retired \
-                 JOIN linggan_material_content content \
-                   ON content.public_ref=retired.content_public_ref \
-                 JOIN collection_observation_target target \
-                   ON target.target_ref=retired.target_ref \
+                 JOIN collection_observation_target target ON target.target_ref=retired.target_ref \
                  WHERE target.identity_key=scoped.author_external_id \
-                   AND content.content_external_id \
-                       =runtime.task_spec #>> '{target,contentExternalId}') \
+                   AND retired.content_public_ref=blocked_content.public_ref) \
              GROUP BY scoped.author_external_id \
          ), ",
             directory_works_sql!("target.platform=$1 AND target.target_kind='creator'", "true"),
@@ -580,17 +580,19 @@ pub async fn retire_materials(
     if content_public_refs.is_empty() || !matches!(reason_code, "page_gone" | "page_unreadable") {
         return Ok(0);
     }
-    let inserted = sqlx::query(
-        "INSERT INTO collection_material_retirement \
+    let inserted = sqlx::query(concat!(
+        "WITH ",
+        directory_works_sql!("target.target_ref=$1 AND target.target_kind='creator'", "true"),
+        " INSERT INTO collection_material_retirement \
              (retirement_ref,target_ref,content_public_ref,reason_code,decided_by) \
          SELECT gen_random_uuid(),$1,candidate.content_public_ref,$3,'person' \
          FROM unnest($2::uuid[]) AS candidate(content_public_ref) \
-         WHERE EXISTS (SELECT 1 FROM linggan_material_content content \
-                       WHERE content.public_ref=candidate.content_public_ref) \
+         WHERE EXISTS (SELECT 1 FROM directory_work work \
+                       WHERE work.target_ref=$1 AND work.content_public_ref=candidate.content_public_ref) \
            AND NOT EXISTS (SELECT 1 FROM linggan_material_content_detail detail \
                            WHERE detail.content_public_ref=candidate.content_public_ref) \
          ON CONFLICT (target_ref,content_public_ref) DO NOTHING",
-    )
+    ))
     .bind(target_ref)
     .bind(content_public_refs)
     .bind(reason_code)
