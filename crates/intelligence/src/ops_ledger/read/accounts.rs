@@ -23,6 +23,7 @@ pub struct OpsAccountItem {
     pub source: &'static str,
     pub platform: String,
     pub name: String,
+    pub domain_ref: Uuid,
     pub profile_url: Option<String>,
     pub device_code: Option<String>,
     pub follower_count: Option<i64>,
@@ -94,7 +95,7 @@ pub async fn read_ops_accounts_filtered(
 ) -> Result<OpsAccountPage, OpsReadError> {
     ensure_business(database, business).await?;
     let rows = sqlx::query(
-        "SELECT account.account_ref, account.source_record_id, account.source_system, account.platform, account.account_name, \
+        "SELECT account.account_ref, account.source_record_id, account.source_system, account.platform, account.account_name, account.domain_ref, \
                 account.profile_url, account.device_code, account.follower_count, account.ip_location, \
                 CASE WHEN responsible.state='active' THEN responsible.member_ref END AS current_responsible_member_ref, \
                 CASE WHEN responsible.state='active' THEN responsible.display_name END AS current_responsible_name, \
@@ -131,6 +132,7 @@ pub async fn read_ops_accounts_filtered(
                 source: source(row.try_get("source_system")?)?,
                 platform: row.try_get("platform")?,
                 name: row.try_get("account_name")?,
+                domain_ref: row.try_get("domain_ref")?,
                 profile_url: row.try_get("profile_url")?,
                 device_code: row.try_get("device_code")?,
                 follower_count: row.try_get("follower_count")?,

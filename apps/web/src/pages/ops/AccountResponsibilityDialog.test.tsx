@@ -12,7 +12,7 @@ vi.mock("./api", async () => ({
 
 it("replays the original assignment when the recipient disappears from the list after a lost response", async () => {
   const account: api.Account = {
-    ref: "account", source: "imported", platform: "xhs", name: "育儿日记", profileUrl: null,
+    ref: "account", source: "imported", platform: "xhs", name: "育儿日记", domainRef: null, profileUrl: null,
     deviceCode: null, followerCount: null, ipLocation: null, currentResponsibleMemberRef: null,
     currentResponsibleName: null, pendingFromMemberRef: null, responsibilityVersion: 1,
     nativeVersion: null, nativeState: null, handle: null, operator: null, status: null,
@@ -41,7 +41,7 @@ it("replays the original assignment when the recipient disappears from the list 
 });
 
 const owned: api.Account = {
-  ref: "owned", source: "imported", platform: "xhs", name: "专注力研究所", profileUrl: null,
+  ref: "owned", source: "imported", platform: "xhs", name: "专注力研究所", domainRef: null, profileUrl: null,
   deviceCode: null, followerCount: null, ipLocation: null, currentResponsibleMemberRef: "zhou",
   currentResponsibleName: "周木", pendingFromMemberRef: null, responsibilityVersion: 3,
   nativeVersion: null, nativeState: null, handle: null, operator: null, status: null,

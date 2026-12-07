@@ -42,6 +42,7 @@ struct ListQuery {
     to: Option<String>,
     views: Option<String>,
     page: Option<i64>,
+    deleted: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -249,6 +250,7 @@ async fn publications(
         pending_views,
         hit_views,
         page: query.page.unwrap_or(1),
+        deleted: query.deleted.unwrap_or(false),
     };
     json(
         read_ops_publications_scoped(database, business, filter, scope.as_deref(), Some(viewer))

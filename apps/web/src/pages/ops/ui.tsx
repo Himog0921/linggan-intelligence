@@ -1,7 +1,14 @@
 import { ActionButton } from '../../shared/ActionButton';
 import { useEffect, useId, useRef, type ReactNode } from "react";
 import { c } from "./styles";
-import { count, safeHref } from "./format";
+import { count, percent, safeHref } from "./format";
+export function CoverClickRate({ value, source }: { value: number | null; source: "manual" | "imported" | null }) {
+  if (value === null) return <Missing title={source === "manual" ? "已手工清除为未填" : "封面点击率未填"} />;
+  return <span className={c("ops-cover-rate-value")} title={source === "imported" ? "历史迁入" : undefined}>
+    {percent(value, 2)}
+    {source === "manual" ? <small>手填</small> : null}
+  </span>;
+}
 export function Missing({
   title = "没有值或未知",
   children = "—",
@@ -30,7 +37,7 @@ export function Tag({
     </span>
   );
 }
-export function NumberCell({ value }: { value: number | null }) {
+export function NumberCell({ value, manual = false }: { value: number | null; manual?: boolean }) {
   const f = count(value);
   return (
     <td className={c("ops-number")}>
@@ -39,6 +46,7 @@ export function NumberCell({ value }: { value: number | null }) {
       ) : (
         <span title={f.title || undefined}>{f.text}</span>
       )}
+      {manual ? <small className={c("ops-metric-source")}>手填</small> : null}
     </td>
   );
 }

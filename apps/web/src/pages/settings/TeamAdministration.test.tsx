@@ -48,6 +48,8 @@ describe('团队管理：重设密码、角色与分组', () => {
     const row = (await screen.findByText('运营乙')).closest('tr')!;
     expect(within(screen.getByText('管理员甲').closest('tr')!).queryByRole('button', { name: '重设密码' })).toBeNull();
     fireEvent.click(within(row).getByRole('button', { name: '重设密码' }));
+    const confirmation = await screen.findByRole('dialog', { name: '生成重设密码链接？' });
+    fireEvent.click(within(confirmation).getByRole('button', { name: '生成链接' }));
     const dialog = await screen.findByRole('dialog', { name: '重设密码链接已生成' });
     expect(within(dialog).getByLabelText('一次性重设链接')).toHaveValue('https://intelligence.example.com/password-reset#token=reset-token');
     expect(within(dialog).getByText(/有效期为 60 分钟/)).toBeVisible();
@@ -63,6 +65,8 @@ describe('团队管理：重设密码、角色与分组', () => {
     });
     mount();
     fireEvent.click(within((await screen.findByText('运营乙')).closest('tr')!).getByRole('button', { name: '重设密码' }));
+    const confirmation = await screen.findByRole('dialog', { name: '生成重设密码链接？' });
+    fireEvent.click(within(confirmation).getByRole('button', { name: '生成链接' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('同事的电脑打不开');
   });
 

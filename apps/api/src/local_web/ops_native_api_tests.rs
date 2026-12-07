@@ -29,6 +29,281 @@ mod ops_export;
 
 #[tokio::test]
 #[ignore = "isolated PostgreSQL; scripts/test-web-app-postgres.sh"]
+async fn manual_cover_click_rate_is_audited_and_read_back_without_changing_views() {
+    let url = std::env::var("LOCAL_001_PROOF_DATABASE_URL").unwrap();
+    let schema = format!("ops_cover_rate_{}", Uuid::new_v4().simple());
+    let db = linggan_storage_postgres::testing::isolated_proof_schema(
+        &url,
+        &schema,
+        full_schema_fixture::FULL_MIGRATIONS,
+    )
+    .await
+    .unwrap();
+    let mut export = ops_export::first_export();
+    export
+        .publications
+        .iter_mut()
+        .find(|row| row["id"] == "pub-1")
+        .unwrap()["coverClickRate"] = json!(18.5);
+    let request = export.request("2026-10-12T22:43:00+08:00");
+    let preview = preview_ops_import(&db, &request).await.unwrap();
+    apply_ops_import(&db, &request, &preview.preview_hash)
+        .await
+        .unwrap();
+    let publication: Uuid = sqlx::query_scalar(
+        "SELECT publication_ref FROM linggan_ops_publication WHERE source_record_id='pub-1'",
+    )
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    let admin = member(db.pool(), "cover-admin@example.test", "合成管理员", "admin").await;
+    let other = member(
+        db.pool(),
+        "cover-other@example.test",
+        "合成运营",
+        "operator",
+    )
+    .await;
+    let cookie = session(db.pool(), admin).await;
+    let other_cookie = session(db.pool(), other).await;
+    let app = app_with_database(db.clone());
+    let list = format!("/api/local/ops/publications?domain=all&publication_ref={publication}");
+    let path = format!("/api/local/ops/native/publications/{publication}/cover-click-rate-reports");
+    let read = || async {
+        let (status, body) = get(app.clone(), &list, Some(&cookie)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["total"], 1, "{body}");
+        body["items"][0].clone()
+    };
+    let imported = read().await;
+    assert_eq!(imported["coverClickRate"], 18.5);
+    assert_eq!(imported["coverClickRateSource"], "imported");
+
+    let request_id = Uuid::new_v4();
+    let value =
+        |request_id, rate| json!({"requestId": request_id, "reportKind": "value", "rateBps": rate});
+    let (status, receipt) = post(app.clone(), &path, Some(&cookie), value(request_id, 1234)).await;
+    assert_eq!(status, StatusCode::CREATED, "{receipt}");
+    assert_eq!(uuid(&receipt["receipt"]["recordRef"]), publication);
+    let (status, replayed) = post(app.clone(), &path, Some(&cookie), value(request_id, 1234)).await;
+    assert_eq!(status, StatusCode::OK, "{replayed}");
+    assert_eq!(replayed["receipt"]["replayed"], true);
+    for (identity, body, expected) in [
+        (Some(&cookie), value(request_id, 1235), StatusCode::CONFLICT),
+        (
+            Some(&cookie),
+            value(Uuid::new_v4(), 10001),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        (
+            Some(&cookie),
+            value(Uuid::new_v4(), -1),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        (
+            Some(&other_cookie),
+            value(Uuid::new_v4(), 800),
+            StatusCode::FORBIDDEN,
+        ),
+        (None, value(Uuid::new_v4(), 800), StatusCode::UNAUTHORIZED),
+    ] {
+        let (status, body) = post(app.clone(), &path, identity.map(String::as_str), body).await;
+        assert_eq!(status, expected, "{body}");
+    }
+    let edited = read().await;
+    assert_eq!(edited["coverClickRate"], 12.34);
+    assert_eq!(edited["coverClickRateSource"], "manual");
+    let (status, receipt) = post(app.clone(), &path, Some(&cookie), value(Uuid::new_v4(), 0)).await;
+    assert_eq!(status, StatusCode::CREATED, "{receipt}");
+    assert_eq!(read().await["coverClickRate"].as_f64(), Some(0.0));
+
+    let (status, receipt) = post(
+        app.clone(),
+        &path,
+        Some(&cookie),
+        json!({
+            "requestId": Uuid::new_v4(), "reportKind": "cleared", "rateBps": null,
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{receipt}");
+    let cleared = read().await;
+    assert!(cleared["coverClickRate"].is_null());
+    assert_eq!(cleared["coverClickRateSource"], "manual");
+    assert_eq!(cleared["views"], imported["views"]);
+    let reports: Vec<(Option<i32>, Uuid)> = sqlx::query_as(
+        "SELECT rate_bps, reported_by_member_ref FROM linggan_ops_cover_click_rate_report
+         WHERE publication_ref=$1 ORDER BY report_sequence",
+    )
+    .bind(publication)
+    .fetch_all(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(
+        reports,
+        [(Some(1234), admin), (Some(0), admin), (None, admin)]
+    );
+    let original: f64 = sqlx::query_scalar(
+        "SELECT cover_click_rate FROM linggan_ops_publication WHERE publication_ref=$1",
+    )
+    .bind(publication)
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(original, 18.5);
+}
+
+#[tokio::test]
+#[ignore = "isolated PostgreSQL; scripts/test-web-app-postgres.sh"]
+async fn publication_operator_edit_is_atomic_versioned_and_reversible() {
+    let url = std::env::var("LOCAL_001_PROOF_DATABASE_URL").unwrap();
+    let schema = format!("ops_edit_{}", Uuid::new_v4().simple());
+    let db = linggan_storage_postgres::testing::isolated_proof_schema(
+        &url,
+        &schema,
+        full_schema_fixture::FULL_MIGRATIONS,
+    )
+    .await
+    .unwrap();
+    let domain = ops_export::ADHD_DOMAIN;
+    let admin = member(
+        db.pool(),
+        "publication-admin@example.test",
+        "合成管理员",
+        "admin",
+    )
+    .await;
+    let stranger = member(
+        db.pool(),
+        "publication-other@example.test",
+        "合成其他成员",
+        "operator",
+    )
+    .await;
+    let cookie = session(db.pool(), admin).await;
+    let other_cookie = session(db.pool(), stranger).await;
+    let app = app_with_database(db.clone());
+    let mut accounts = Vec::new();
+    for name in ["合成登记账号", "合成更正账号"] {
+        let (status, account) = post(app.clone(), "/api/local/ops/native/accounts", Some(&cookie), json!({
+            "requestId": Uuid::new_v4(), "domainRef": domain, "platform": "xhs", "accountName": name,
+        })).await;
+        assert_eq!(status, StatusCode::CREATED, "{account}");
+        accounts.push(uuid(&account["receipt"]["recordRef"]));
+    }
+    let (status, result) = post(
+        app.clone(),
+        "/api/local/ops/native/publications",
+        Some(&cookie),
+        json!({
+            "requestId": Uuid::new_v4(), "accountRef": accounts[0], "title": "原登记标题",
+            "publicationUrl": "https://www.xiaohongshu.com/explore/65a1b2c3d4e5f60718293a91",
+            "publishedAt": "2026-10-20T04:30:00+08:00",
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{result}");
+    let publication = uuid(&result["receipt"]["recordRef"]);
+    let list = format!("/api/local/ops/publications?domain={domain}&publication_ref={publication}");
+    let path = format!("/api/local/ops/native/publications/{publication}/operator-changes");
+    let read = |deleted| {
+        let query = format!("{list}&deleted={deleted}");
+        let app = app.clone();
+        let cookie = &cookie;
+        async move {
+            let (status, body) = get(app, &query, Some(cookie)).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            body
+        }
+    };
+    let command = |action, version| {
+        json!({
+            "requestId": Uuid::new_v4(), "action": action, "expectedVersion": version,
+        })
+    };
+    let mut change = command("edit", 1);
+    change["changes"] = json!({"accountRef": accounts[1], "title": "更正后标题", "publishedOn": "2026-10-21",
+        "views": {"value": 0, "asOf": "2026-10-22T08:00:00+08:00"}, "rateBps": 1234, "likes": 7});
+    let (status, rejection) = post(app.clone(), &path, Some(&other_cookie), change.clone()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{rejection}");
+    let mut invalid = change.clone();
+    invalid["requestId"] = json!(Uuid::new_v4());
+    invalid["changes"]["rateBps"] = json!(10001);
+    assert_eq!(
+        post(app.clone(), &path, Some(&cookie), invalid).await.0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    let original = read(false).await;
+    assert_eq!(original["items"][0]["title"], "原登记标题");
+    assert!(original["items"][0]["coverClickRate"].is_null());
+
+    change["requestId"] = json!(Uuid::new_v4());
+    let (status, receipt) = post(app.clone(), &path, Some(&cookie), change.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{receipt}");
+    assert_eq!(receipt["receipt"]["resultingVersion"], 2);
+    let (_, replay) = post(app.clone(), &path, Some(&cookie), change).await;
+    assert_eq!(replay["receipt"]["replayed"], true);
+    let row = read(false).await["items"][0].clone();
+    assert_eq!(row["title"], "更正后标题");
+    assert_eq!(row["businessDate"], "2026-10-21");
+    assert_eq!(uuid(&row["accountRef"]), accounts[1]);
+    assert_eq!(row["views"]["value"], 0);
+    assert_eq!(row["coverClickRate"], 12.34);
+    assert_eq!(row["likes"], 7);
+    assert_eq!(row["manualFields"], json!(["likes", "title"]));
+
+    let (status, stale) = post(app.clone(), &path, Some(&cookie), command("delete", 1)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{stale}");
+    assert_eq!(stale["receipt"]["outcome"], "stale");
+    let (status, daily) = post(
+        app.clone(),
+        "/api/local/ops/native/daily-reports",
+        Some(&cookie),
+        json!({
+            "requestId": Uuid::new_v4(), "businessDate": "2026-10-21",
+            "linksOpenedCount": 0, "followersGained": 0,
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{daily}");
+    let day_count = || async {
+        read_ops_daily(&db, OpsBusiness::Domain(domain), None, None)
+            .await
+            .unwrap()
+            .items
+            .into_iter()
+            .filter(|row| row.business_date == "2026-10-21")
+            .map(|row| row.published)
+            .sum::<i64>()
+    };
+    assert_eq!(day_count().await, 1);
+    let (status, deleted) = post(app.clone(), &path, Some(&cookie), command("delete", 2)).await;
+    assert_eq!(status, StatusCode::OK, "{deleted}");
+    assert_eq!(read(false).await["total"], 0);
+    assert_eq!(read(true).await["items"][0]["deleted"], true);
+    assert_eq!(day_count().await, 0);
+    let hidden = get(
+        app.clone(),
+        &format!("{list}&deleted=true"),
+        Some(&other_cookie),
+    )
+    .await;
+    assert_eq!(hidden.1["total"], 0);
+    let (status, restored) = post(app.clone(), &path, Some(&cookie), command("restore", 3)).await;
+    assert_eq!(status, StatusCode::OK, "{restored}");
+    assert_eq!(read(true).await["total"], 0);
+    assert_eq!(read(false).await["items"][0]["title"], "更正后标题");
+    assert_eq!(day_count().await, 1);
+    let counts: (i64,i64,i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM linggan_ops_publication_operator_change WHERE publication_ref=$1),
+                (SELECT count(*) FROM linggan_ops_view_report WHERE publication_ref=$1),
+                (SELECT count(*) FROM linggan_ops_cover_click_rate_report WHERE publication_ref=$1)"
+    ).bind(publication).fetch_one(db.pool()).await.unwrap();
+    assert_eq!(counts, (3, 1, 1));
+}
+
+#[tokio::test]
+#[ignore = "isolated PostgreSQL; scripts/test-web-app-postgres.sh"]
 async fn draft_registration_is_atomic_and_later_views_use_the_same_record() {
     use linggan_intelligence::content_workbench::{CreateRequest, WorkDocument, create_work_as_in};
 

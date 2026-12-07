@@ -1,5 +1,5 @@
 {
-  "fingerprint": "8c26add3e36efd744eca1d80d71d9f036b5ce3c81431b40a002452ba25500f93",
+  "fingerprint": "b5a73bfba1dd1306a031fe10fca9a9f47b546f71f3e743cb3fcca9b16318005f",
   "inputs": [
     {
       "path": "AGENTS.md",
@@ -387,11 +387,11 @@
     },
     {
       "path": "apps/web/src/pages/ops/LedgerPage.tsx",
-      "sha256": "3642bc29bd4bbb569fa5cdb86ea7e0f277a8331f94dd5bbe9e4cbd114d4375bf"
+      "sha256": "3559ca4e049cb56f1c77da010e110606e1aef8184a04feb675c4c1f71aeeb609"
     },
     {
       "path": "apps/web/src/pages/ops/Ops.module.css",
-      "sha256": "77a472ea83bfd1c30eba54b6b1ce4f2ec5df5c9ced9eafeedee1db81dfa26c67"
+      "sha256": "75040c82f9cfcad758bfa815faeb70a4f3b049e8017c736e0606058ed323260e"
     },
     {
       "path": "apps/web/src/pages/ops/OpsFrame.tsx",
@@ -415,11 +415,11 @@
     },
     {
       "path": "apps/web/src/pages/ops/RowActions.module.css",
-      "sha256": "decb605f3639f077b2d58ff191707c647561575897dc956deac3eef6b2819c88"
+      "sha256": "4193fb64c8fcdfc18d99986680b700affd0ed69a8dc58e9cb6ee598edcd040c2"
     },
     {
       "path": "apps/web/src/pages/ops/RowActions.tsx",
-      "sha256": "99205d4799d700182fb58b66d033a468f02078e1f474253caaf1a516d13c9894"
+      "sha256": "128d99adcdb370e2428243f7b20ad4df28d958612e642e180e9c1decdb642321"
     },
     {
       "path": "apps/web/src/pages/ops/TargetDialog.tsx",
@@ -431,7 +431,7 @@
     },
     {
       "path": "apps/web/src/pages/ops/ui.tsx",
-      "sha256": "47fa9aaaee941f4d44ed2d6f4372ac8417cd95bdeea6f1f5866301ce77b0fefe"
+      "sha256": "36ba826d843e63a10bd646bb21dbdb8178ce9d927e9556dedc0cef55a9a9ee14"
     },
     {
       "path": "apps/web/src/pages/ops/useOpsLeave.tsx",

@@ -110,7 +110,19 @@ function publication(r: R) {
     likes: nn(r, "likes"),
     collects: nn(r, "collects"),
     comments: nn(r, "comments"),
+    editVersion: d.optNum(r, "editVersion") ?? 1,
+    accountRef: d.optStr(r, "accountRef"),
+    registrationDomainRef: d.optStr(r, "registrationDomainRef"),
+    deleted: d.optBool(r, "deleted") ?? false,
+    manualFields: (() => {
+      const fields = r.manualFields ?? [];
+      if (!Array.isArray(fields) || !fields.every((value): value is string => typeof value === "string"))
+        throw new d.ShapeError("manualFields");
+      return fields;
+    })(),
     coverClickRate: nn(r, "coverClickRate"),
+    coverClickRateSource: r.coverClickRateSource == null ? null :
+      enumeration(r, "coverClickRateSource", ["manual", "imported"]),
     systemCheck: enumeration(r, "systemCheck", ["not_checked"]),
     sync: {
       requestRef: sn(sync, "requestRef"),
@@ -211,6 +223,7 @@ function account(r: R) {
     source: enumeration(r, "source", ["imported", "native"]),
     platform: platform(r),
     name: s(r, "name"),
+    domainRef: d.optStr(r, "domainRef"),
     profileUrl: sn(r, "profileUrl"),
     deviceCode: sn(r, "deviceCode"),
     followerCount: nn(r, "followerCount"),
@@ -462,12 +475,28 @@ export async function recordNativeDaily(command: NativeDailyCommand & { requestI
   return nativeCommand("/api/local/ops/native/daily-reports", command, command.requestId);
 }
 
+export type PublicationChanges = {
+  accountRef?: string;
+  publishedOn?: string;
+  title?: string | null;
+  views?: { value: number | null; asOf: string };
+  rateBps?: number | null;
+  likes?: number | null;
+  collects?: number | null;
+  comments?: number | null;
+};
+export type PublicationCommand = {
+  requestId: string;
+  expectedVersion: number;
+} & ({ action: "edit"; changes: PublicationChanges } | { action: "delete" | "restore" });
+
+export function changeNativePublication(publicationRef: string, command: PublicationCommand) {
+  return nativeCommand(`/api/local/ops/native/publications/${encodeURIComponent(publicationRef)}/operator-changes`, command, command.requestId);
+}
+
 export type NativeViewCommand = {
   reportKind: "value" | "cleared"; viewCount: number | null; asOf: string;
 };
-export async function recordNativeView(publicationRef: string, command: NativeViewCommand & { requestId: string }) {
-  return nativeCommand(`/api/local/ops/native/publications/${encodeURIComponent(publicationRef)}/view-reports`, command, command.requestId);
-}
 export type NativeViewBatchReport = NativeViewCommand & { requestId: string; publicationRef: string };
 /** The server isolates each report; this decoder preserves that per-row result boundary. */
 export async function recordNativeViewBatch(reports: readonly NativeViewBatchReport[]) {
@@ -717,6 +746,10 @@ export function reason(error: unknown) {
       ops_parameter_invalid: "筛选条件无效",
       read_model_not_connected: "本机服务没有连上数据库",
       ops_target_request_conflict: "这次保存的内容和之前的不一致",
+      ops_native_request_conflict: "这次保存的内容和之前的不一致",
+      ops_native_cover_click_rate_invalid: "请填 0 到 100 的百分数，最多两位小数",
+      ops_native_account_unassigned: "这条发布记录还没有核实所属账号",
+      ops_native_publication_not_found: "找不到这条发布记录",
     };
     return reasons[f.code || ""] || `本机服务返回 ${f.status}`;
   }

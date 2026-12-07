@@ -45,6 +45,14 @@
   padding: 0;
   color: var(--lgi-row-action-icon-ink);
 }
+/* Compact icon actions are used by the publication ledger. */
+.cell .group[data-icons] .action.action.action {
+  min-width: var(--lgi-space-8);
+  padding-inline: var(--lgi-space-1);
+}
+.cell .group[data-icons] .action[data-tone="danger"]:not(:disabled):hover .icon {
+  color: var(--lgi-danger);
+}
 .cell .group > * + * {
   box-shadow: inset 1px 0 var(--lgi-row-action-divider);
 }
