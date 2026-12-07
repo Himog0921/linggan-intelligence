@@ -1,10 +1,12 @@
-import { useState } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { ApiError } from "../../shared/api";
 import { ActionButton } from "../../shared/ActionButton";
 import * as api from "./api";
-import { Dialog } from "./ui";
-import { c } from "./styles";
+import { publicationBatchTitle } from "./format";
+import styles from "./PublicationBatchDialog.module.css";
+import { PublicationBatchDialog, PublicationIdentity } from "./PublicationBatchDialog";
+import { useOpsLeave } from "./useOpsLeave";
 
 function localMinute(date = new Date()) {
   const offset = date.getTimezoneOffset() * 60_000;
@@ -12,6 +14,7 @@ function localMinute(date = new Date()) {
 }
 
 type Values = Record<string, string>;
+type RowResult = { saved: boolean; text: string };
 
 /**
  * A batch represents multiple independently durable reports, not one bulk
@@ -20,15 +23,26 @@ type Values = Record<string, string>;
  */
 export function NativeViewBatchDialog({ publications, close }: { publications: readonly api.Publication[]; close: () => void }) {
   const client = useQueryClient();
+  const pending = useRef<api.NativeViewBatchReport[] | null>(null);
   const [selected, setSelected] = useState<Values>({});
-  const [requestIds, setRequestIds] = useState<Values>({});
-  const [asOf, setAsOf] = useState(localMinute);
+  const [initialTime] = useState(localMinute);
+  const [asOf, setAsOf] = useState(initialTime);
   const [submitting, setSubmitting] = useState(false);
   const [retrySameRequest, setRetrySameRequest] = useState(false);
   const [message, setMessage] = useState("");
-  const [results, setResults] = useState<{ ordinal: number; status: number; code: string }[]>([]);
+  const [results, setResults] = useState<Record<string, RowResult>>({});
   const locked = submitting || retrySameRequest;
   const entries = publications.filter(item => Object.hasOwn(selected, item.ref));
+  const guard = useOpsLeave({ dirty: entries.length > 0 || asOf !== initialTime, pending: locked, onClose: close });
+
+  function clearError(ref: string) {
+    setResults(current => {
+      const next = { ...current };
+      delete next[ref];
+      return next;
+    });
+    setMessage("");
+  }
 
   function toggle(item: api.Publication, checked: boolean) {
     if (locked) return;
@@ -38,80 +52,122 @@ export function NativeViewBatchDialog({ publications, close }: { publications: r
       else delete next[item.ref];
       return next;
     });
-    setResults([]); setMessage("");
+    clearError(item.ref);
   }
   function changeValue(ref: string, value: string) {
     if (locked) return;
     setSelected(current => ({ ...current, [ref]: value }));
-    setResults([]); setMessage("");
+    clearError(ref);
   }
   function requestClose() {
-    if (retrySameRequest) {
-      setMessage("本次结果尚未确认，请保持选择和数值不变并重试同一批请求。");
-      return;
-    }
-    close();
+    if (!locked) guard.requestClose();
   }
-  async function submit(event: React.FormEvent) {
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (submitting) return;
-    if (!entries.length) { setMessage("请至少选择一条当前页发布记录。"); return; }
-    if (entries.length > 100) { setMessage("单次最多补充 100 条阅读量。请缩小筛选范围后继续。 "); return; }
-    const asOfInstant = new Date(asOf);
-    if (Number.isNaN(asOfInstant.getTime())) { setMessage("请选择有效的采样时间。"); return; }
-    const invalid = entries.find(item => !selected[item.ref]!.trim() || !Number.isSafeInteger(Number(selected[item.ref])) || Number(selected[item.ref]) < 0);
-    if (invalid) { setMessage(`“${invalid.title || "无标题发布"}”的阅读量必须是非负整数；0 是有效实际值。`); return; }
-    const ids = { ...requestIds };
-    for (const item of entries) ids[item.ref] ||= crypto.randomUUID();
-    setRequestIds(ids); setSubmitting(true); setMessage("");
-    try {
-      const result = await api.recordNativeViewBatch(entries.map(item => ({
-        publicationRef: item.ref, requestId: ids[item.ref]!, reportKind: "value",
-        viewCount: Number(selected[item.ref]), asOf: asOfInstant.toISOString(),
-      })));
-      const failed = result.items.filter(item => item.outcome !== "accepted" && item.outcome !== "unchanged");
-      setResults(result.items.map(item => ({ ordinal: item.ordinal, status: item.status, code: item.code })));
-      if (!failed.length) {
-        await invalidateViewFacts(client);
-        close(); return;
+    if (submitting || (pending.current && !retrySameRequest)) return;
+    if (!pending.current) {
+      if (!entries.length) { setMessage("请至少选择一条当前页发布记录。"); return; }
+      if (entries.length > 100) { setMessage("单次最多补充 100 条阅读量。请缩小筛选范围后继续。"); return; }
+      const asOfInstant = new Date(asOf);
+      if (Number.isNaN(asOfInstant.getTime())) {
+        setMessage("请选择有效的采样时间。");
+        const field = event.currentTarget.elements.namedItem("asOf");
+        if (field instanceof HTMLElement) field.focus();
+        return;
       }
-      const failedRefs = new Set(failed.map(item => entries[item.ordinal - 1]!.ref));
-      setSelected(current => Object.fromEntries(Object.entries(current).filter(([ref]) => failedRefs.has(ref))));
-      // The server has answered these attempts. A correction must be a new fact
-      // request rather than mutating the durable rejected request identity.
-      setRequestIds({}); setRetrySameRequest(false);
-      setMessage(`已写入 ${entries.length - failed.length} 条；失败项已保留，可修正后仅重试它们。`);
+      const invalid = entries.find(item => !selected[item.ref]!.trim() || !Number.isSafeInteger(Number(selected[item.ref])) || Number(selected[item.ref]) < 0);
+      if (invalid) {
+        const text = "阅读量必须是非负整数。";
+        setResults(current => ({ ...current, [invalid.ref]: { saved: false, text } }));
+        setMessage(text);
+        const field = event.currentTarget.elements.namedItem(`view-${invalid.ref}`);
+        if (field instanceof HTMLElement) field.focus();
+        return;
+      }
+      pending.current = entries.map(item => ({
+        publicationRef: item.ref, requestId: crypto.randomUUID(), reportKind: "value",
+        viewCount: Number(selected[item.ref]), asOf: asOfInstant.toISOString(),
+      }));
+    }
+    const reports = pending.current;
+    setSubmitting(true);
+    setMessage("");
+    try {
+      const receipt = await api.recordNativeViewBatch(reports);
+      const next: Record<string, RowResult> = {};
+      const failed = new Set<string>();
+      for (const [index, item] of receipt.items.entries()) {
+        const ref = reports[index]!.publicationRef;
+        const saved = item.outcome === "accepted" || item.outcome === "unchanged";
+        const text = saved ? "已保存"
+          : item.code === "ops_native_as_of_invalid" ? "采样时间无效，请检查。"
+          : item.code === "ops_native_forbidden" ? "没有修改该条阅读量的权限。"
+          : "未能保存，请核对阅读量后重试。";
+        next[ref] = { saved, text };
+        if (!saved) failed.add(ref);
+      }
+      const count = reports.length - failed.size;
+      pending.current = null;
+      setRetrySameRequest(false);
+      setResults(current => ({ ...current, ...next }));
+      setSelected(current => Object.fromEntries(Object.entries(current).filter(([ref]) => failed.has(ref))));
+      if (count) await invalidateViewFacts(client);
+      if (!failed.size) { close(); return; }
+      setMessage(`已写入 ${count} 条，${failed.size} 条待修正。失败项已保留。`);
     } catch (error) {
       if (!(error instanceof ApiError) || !error.answered || (error.failure.kind === "http" && error.failure.status >= 500)) {
         setRetrySameRequest(true);
         setMessage("提交结果未确认。请保持选择、数值和采样时间不变并重试同一批请求，系统会按每条原请求身份返回既有结果。");
       } else {
-        setRequestIds({}); setRetrySameRequest(false);
+        pending.current = null;
+        setRetrySameRequest(false);
         setMessage(`服务器拒绝：${api.reason(error)}`);
       }
     } finally { setSubmitting(false); }
   }
 
-  return <Dialog label="批量补充阅读量" onClose={requestClose}><form className={c("ops-dialog-body")} onSubmit={submit}>
-    <h2>批量补充阅读量</h2>
-    <p className={c("ops-note")}>仅对当前筛选页的已展示记录生效。每条都是独立、可追溯的手工报告；这里只能填写实际值，清除为未知请逐条操作。</p>
-    <fieldset disabled={locked}><legend>选择发布记录并填写阅读量</legend>
-      <ul aria-label="当前页阅读量录入">
-        {publications.map(item => {
-          const label = item.title || item.url;
+  return <>
+    <PublicationBatchDialog title="批量补充阅读量" description="勾选本页记录后填写实际阅读量。实际值可以为 0。清除为未知请逐条操作。"
+      onClose={requestClose} closeDisabled={locked} onSubmit={submit}
+      controls={<div className={styles.controls}>
+        <label>统一采样时间<input type="datetime-local" name="asOf" required value={asOf} disabled={locked}
+          onChange={event => { setAsOf(event.target.value); setMessage(""); }} /></label>
+        <span className={`${styles.push} ${styles.meta}`}>本页 {publications.length} 条</span>
+      </div>}
+      status={<span role="status">{message || `已选 ${entries.length} 条`}</span>}
+      actions={<>
+        <ActionButton onClick={requestClose} disabled={locked}>取消</ActionButton>
+        <ActionButton type="submit" variant="primary" disabled={!entries.length} busy={submitting}>
+          {retrySameRequest ? "重试同一批请求" : "保存批量阅读量"}
+        </ActionButton>
+      </>}>
+      <table className={styles.table} aria-label="当前页阅读量录入">
+        <colgroup><col className={styles.index} /><col /><col className={styles.date} /><col className={styles.reading} /></colgroup>
+        <thead><tr><th scope="col" className={styles.index}>选择</th><th scope="col">发布记录</th><th scope="col">发布日期</th><th scope="col">实际阅读量</th></tr></thead>
+        <tbody>{publications.map(item => {
+          const label = publicationBatchTitle(item);
           const checked = Object.hasOwn(selected, item.ref);
-          return <li key={item.ref}>
-            <label><input type="checkbox" checked={checked} onChange={event => toggle(item, event.target.checked)} />选择：{label}</label>
-            <label>阅读量：{label}<input type="number" required={checked} min="0" step="1" inputMode="numeric" value={selected[item.ref] || ""} onChange={event => changeValue(item.ref, event.target.value)} disabled={!checked || locked} /></label>
-          </li>;
-        })}
-      </ul>
-    </fieldset>
-    <label>统一采样时间<input type="datetime-local" required value={asOf} onChange={event => setAsOf(event.target.value)} disabled={locked} /></label>
-    {results.length ? <ul aria-label="批量阅读量结果">{results.map(item => <li key={item.ordinal}>第 {item.ordinal} 条：HTTP {item.status} · {item.code}</li>)}</ul> : null}
-    {message ? <p role="status">{message}</p> : null}
-    <footer><ActionButton type="button" onClick={requestClose} disabled={submitting}>取消</ActionButton><ActionButton type="submit" disabled={submitting}>{submitting ? "正在提交…" : retrySameRequest ? "重试同一批请求" : "保存批量阅读量"}</ActionButton></footer>
-  </form></Dialog>;
+          const result = results[item.ref];
+          const errorId = `view-feedback-${item.ref}`;
+          return <tr key={item.ref} className={checked ? styles.editing : undefined}>
+            <td className={styles.index}><input type="checkbox" className={styles.checkbox} aria-label={`选择：${label}`}
+              checked={checked} disabled={locked || result?.saved} onChange={event => toggle(item, event.target.checked)} /></td>
+            <th scope="row"><PublicationIdentity item={item} /></th>
+            <td className={styles.meta}>{item.businessDate}</td>
+            <td>
+              <input type="number" name={`view-${item.ref}`} className={styles.numeric} aria-label={`阅读量：${label}`}
+                required={checked} min="0" step="1" inputMode="numeric" value={selected[item.ref] ?? ""}
+                placeholder={item.views.value?.toString() ?? "待填"} aria-invalid={!!result && !result.saved}
+                aria-describedby={result ? errorId : undefined} disabled={!checked || locked}
+                onChange={event => changeValue(item.ref, event.target.value)} />
+              {result ? <span id={errorId} className={`${styles.feedback} ${result.saved ? styles.success : styles.error}`}>{result.text}</span> : null}
+            </td>
+          </tr>;
+        })}</tbody>
+      </table>
+    </PublicationBatchDialog>
+    {guard.confirmation}
+  </>;
 }
 
 async function invalidateViewFacts(client: ReturnType<typeof useQueryClient>) {

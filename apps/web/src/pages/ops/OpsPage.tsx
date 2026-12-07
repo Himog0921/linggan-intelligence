@@ -90,7 +90,7 @@ function OpsDataPage() {
       dataPageKey={current[0]}
       page={current[1]}
       meta={current[0] === "content" ? undefined : <><span>可录入台账</span><span>历史迁入数据只读</span></>}>
-        <main className={c("ops-main")} aria-labelledby="ops-title">
+        <main className={c("ops-main", current[0] === "publications" ? "ops-publications-page" : "")} aria-labelledby="ops-title">
           <h1 id="ops-title" className="v7-sr-only">
             {current[1]}
           </h1>

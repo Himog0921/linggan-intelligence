@@ -27,10 +27,10 @@ it("retains only answered failed view reports for a corrected targeted retry", a
   fireEvent.change(screen.getByLabelText("阅读量：第二条"), { target: { value: "12" } });
   fireEvent.click(screen.getByRole("button", { name: "保存批量阅读量" }));
   await waitFor(() => expect(api.recordNativeViewBatch).toHaveBeenCalledOnce());
-  expect(screen.getByRole("status")).toHaveTextContent("已写入 1 条；失败项已保留");
+  expect(screen.getByRole("status")).toHaveTextContent("已写入 1 条，1 条待修正。失败项已保留。");
   expect(screen.getByLabelText("选择：第一条")).not.toBeChecked();
   expect(screen.getByLabelText("选择：第二条")).toBeChecked();
-  expect(screen.getByLabelText("批量阅读量结果")).toHaveTextContent("ops_native_view_count_invalid");
+  expect(screen.getByText("未能保存，请核对阅读量后重试。")).toBeInTheDocument();
 });
 
 for (const failure of [{ kind: "network" } as const, { kind: "http", status: 503, code: "unavailable" } as const]) it(`locks a ${failure.kind} batch and retries each original request identity`, async () => {
@@ -60,4 +60,15 @@ it("does not convert an untouched unknown reading into a zero report", async () 
   fireEvent.submit(input.closest("form")!);
   expect(api.recordNativeViewBatch).not.toHaveBeenCalled();
   expect(screen.getByRole("status")).toHaveTextContent("必须是非负整数");
+});
+
+it("preserves entered values after cancelling a close", () => {
+  const close = vi.fn();
+  render(<QueryClientProvider client={new QueryClient()}><NativeViewBatchDialog publications={[publication("one", "第一条")]} close={close} /></QueryClientProvider>);
+  fireEvent.click(screen.getByLabelText("选择：第一条"));
+  fireEvent.change(screen.getByLabelText("阅读量：第一条"), { target: { value: "0" } });
+  fireEvent.click(screen.getByRole("button", { name: "取消" }));
+  fireEvent.click(screen.getByRole("button", { name: "继续编辑" }));
+  expect(screen.getByLabelText("阅读量：第一条")).toHaveValue(0);
+  expect(close).not.toHaveBeenCalled();
 });

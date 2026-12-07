@@ -1,8 +1,12 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { ApiError } from "../../shared/api";
 import { ActionButton } from "../../shared/ActionButton";
 import * as api from "./api";
+import { publicationBatchTitle } from "./format";
+import styles from "./PublicationBatchDialog.module.css";
+import { PublicationBatchDialog, PublicationIdentity } from "./PublicationBatchDialog";
 import { c } from "./styles";
-import { Dialog, Tag } from "./ui";
+import { Tag } from "./ui";
 
 const decisionLabel: Record<api.PublicationSyncReceipt["items"][number]["decision"], string> = {
   accepted: "已建立采集工作",
@@ -36,80 +40,119 @@ function tone(item: api.PublicationSyncReceipt["items"][number]) {
 function ref(value: string | null) { return value ? value.slice(0, 8) : null; }
 
 export function PublicationSyncDialog({ publications, requestRef, close }: { publications: readonly api.Publication[]; requestRef?: string; close: () => void }) {
-  const [selected, setSelected] = useState<readonly string[]>([]);
+  const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
+  const pending = useRef<{ refs: string[]; key: ReturnType<typeof crypto.randomUUID> } | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [unconfirmed, setUnconfirmed] = useState(false);
   const [refreshing, setRefreshing] = useState(() => Boolean(requestRef));
   const [receipt, setReceipt] = useState<api.PublicationSyncReceipt | null>(null);
   const [message, setMessage] = useState("");
+  const selecting = !receipt && !requestRef;
+  const locked = submitting || unconfirmed;
+  const allSelected = selected.size > 0 && selected.size === publications.length;
+  const partlySelected = selected.size > 0 && !allSelected;
+
   useEffect(() => {
     if (!requestRef) return;
-    let live = true;
-    void api.publicationSync(requestRef).then(value => {
-      if (live) setReceipt(value);
+    const controller = new AbortController();
+    void api.publicationSync(requestRef, controller.signal).then(value => {
+      if (!controller.signal.aborted) setReceipt(value);
     }).catch(error => {
-      if (live) setMessage(`状态暂时无法读取：${api.reason(error)}`);
+      if (!controller.signal.aborted) setMessage(`状态暂时无法读取：${api.reason(error)}`);
     }).finally(() => {
-      if (live) setRefreshing(false);
+      if (!controller.signal.aborted) setRefreshing(false);
     });
-    return () => { live = false; };
+    return () => controller.abort();
   }, [requestRef]);
-  function toggle(publicationRef: string) {
-    setSelected(current => current.includes(publicationRef) ? current.filter(ref => ref !== publicationRef) : [...current, publicationRef]);
+
+  function toggle(publicationRef: string, checked: boolean) {
+    setSelected(current => {
+      const next = new Set(current);
+      if (checked) next.add(publicationRef);
+      else next.delete(publicationRef);
+      return next;
+    });
   }
-  async function submit(event: React.FormEvent) {
+  function leave() {
+    if (!locked) close();
+  }
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!selected.length || submitting) return;
-    setSubmitting(true); setMessage("");
+    if (!selecting || !selected.size || submitting || (pending.current && !unconfirmed)) return;
+    pending.current ??= { refs: publications.filter(item => selected.has(item.ref)).map(item => item.ref), key: crypto.randomUUID() };
+    const request = pending.current;
+    setSubmitting(true);
+    setMessage("");
     try {
-      setReceipt(await api.createPublicationSync(selected));
+      setReceipt(await api.createPublicationSync(request.refs, request.key));
+      pending.current = null;
+      setUnconfirmed(false);
     } catch (error) {
-      setMessage(`命令未确认：${api.reason(error)}`);
+      if (error instanceof ApiError && error.failure.kind === "http" && error.failure.status < 500) {
+        pending.current = null;
+        setUnconfirmed(false);
+        setMessage(`同步请求未受理：${api.reason(error)}`);
+      } else {
+        setUnconfirmed(true);
+        setMessage("提交结果待核实。请重试原请求，系统会核对同一批记录。");
+      }
     } finally { setSubmitting(false); }
   }
   async function refresh() {
-    if (!receipt || refreshing) return;
+    const currentRef = receipt?.requestRef ?? requestRef;
+    if (!currentRef || refreshing) return;
     setRefreshing(true); setMessage("");
-    try { setReceipt(await api.publicationSync(receipt.requestRef)); }
+    try { setReceipt(await api.publicationSync(currentRef)); }
     catch (error) { setMessage(`状态暂时无法读取：${api.reason(error)}`); }
     finally { setRefreshing(false); }
   }
-  return <Dialog label="同步已登记发布" onClose={close} className="ops-sync-dialog">
-    <form onSubmit={submit}>
-      <header>
-        <h2>同步已登记发布</h2>
-        <small>只为选中的精确发布申请采集；不会自动发现、不会改写台账字段。</small>
-      </header>
-      <div className={c("ops-dialog-body")}>
-        {!receipt && !requestRef ? <>
-          <p className={c("ops-note", "ops-sync-intro")}>先选择本页记录。提交只会写入受控命令；是否能够排入既有采集链，由服务端逐条给出决定。</p>
-          <fieldset className={c("ops-sync-list")} disabled={submitting}>
-            <legend>本页发布记录（最多选择 200 条）</legend>
-            {publications.map(item => <label key={item.ref} className={c("ops-sync-choice")}>
-              <input type="checkbox" checked={selected.includes(item.ref)} onChange={() => toggle(item.ref)} />
-              <span><strong>{item.title || "无标题发布"}</strong><small>{item.businessDate} · {item.platform === "xhs" ? "小红书" : "抖音"} · {item.account?.name || "账号未知"}</small></span>
-            </label>)}
-          </fieldset>
-          {message ? <p role="status" className={c("ops-sync-error")}>{message}</p> : null}
-        </> : receipt ? <SyncResult receipt={receipt} refreshing={refreshing} /> : <p role="status" className={c("ops-note")}>{refreshing ? "正在读取同步状态…" : "同步状态暂时无法读取。"}</p>}
-        {receipt && message ? <p role="status" className={c("ops-sync-error")}>{message}</p> : null}
-      </div>
-      <footer>
-        <ActionButton type="button" onClick={close} disabled={submitting}>{receipt ? "关闭" : "取消"}</ActionButton>
-        {!receipt && !requestRef ? <ActionButton type="submit" disabled={!selected.length} busy={submitting}>{selected.length ? `提交 ${selected.length} 条` : "提交"}</ActionButton> : <ActionButton type="button" onClick={refresh} disabled={!receipt} busy={refreshing}>刷新执行状态</ActionButton>}
-      </footer>
-    </form>
-  </Dialog>;
+
+  return <PublicationBatchDialog title="同步已登记发布"
+    description="只为选中的本页发布申请采集。能否进入采集队列以逐条回执为准。"
+    onClose={leave} closeDisabled={locked} onSubmit={submit}
+    controls={selecting ? <div className={styles.controls}>
+      <label><input className={styles.checkbox} type="checkbox" checked={allSelected}
+        ref={element => { if (element) element.indeterminate = partlySelected; }}
+        disabled={locked || !publications.length}
+        onChange={event => setSelected(new Set(event.target.checked ? publications.map(item => item.ref) : []))} />全选本页</label>
+      <ActionButton variant="quiet" onClick={() => setSelected(new Set())} disabled={locked || !selected.size}>取消全选</ActionButton>
+      <span className={`${styles.push} ${styles.meta}`} aria-live="polite">本页 {publications.length} 条 · 已选 {selected.size} 条</span>
+    </div> : undefined}
+    status={<span role="status">{message || (refreshing ? "正在读取同步状态…" : "")}</span>}
+    actions={<>
+      <ActionButton onClick={leave} disabled={locked}>{selecting ? "取消" : "关闭"}</ActionButton>
+      {selecting ? <ActionButton type="submit" variant="primary" disabled={!selected.size} busy={submitting}>
+        {unconfirmed ? "重试同一批请求" : selected.size ? `提交同步（${selected.size}）` : "提交同步"}
+      </ActionButton> : <ActionButton onClick={refresh} busy={refreshing}>刷新执行状态</ActionButton>}
+    </>}>
+    {selecting ? <table className={styles.table} aria-label="本页发布记录">
+      <colgroup><col className={styles.index} /><col /><col className={styles.date} /></colgroup>
+      <thead><tr><th scope="col" className={styles.index}>选择</th><th scope="col">发布记录</th><th scope="col">发布日期</th></tr></thead>
+      <tbody>{publications.map(item => <tr key={item.ref} className={selected.has(item.ref) ? styles.editing : undefined}>
+        <td className={styles.index}><input className={styles.checkbox} type="checkbox" checked={selected.has(item.ref)}
+          aria-label={`选择：${publicationBatchTitle(item)}`} disabled={locked}
+          onChange={event => toggle(item.ref, event.target.checked)} /></td>
+        <th scope="row"><PublicationIdentity item={item} /></th>
+        <td className={styles.meta}>{item.businessDate}</td>
+      </tr>)}</tbody>
+    </table> : receipt ? <SyncResult receipt={receipt} publications={publications} /> : null}
+  </PublicationBatchDialog>;
 }
 
-function SyncResult({ receipt, refreshing }: { receipt: api.PublicationSyncReceipt; refreshing: boolean }) {
-  return <section className={c("ops-sync-result")} aria-live="polite">
+function SyncResult({ receipt, publications }: { receipt: api.PublicationSyncReceipt; publications: readonly api.Publication[] }) {
+  const origins = new Map(publications.map(item => [item.ref, item]));
+  return <section className={`${styles.receipt} ${c("ops-sync-result")}`} aria-live="polite">
     <p className={c("ops-sync-receipt")}>命令回执 {ref(receipt.requestRef)} · {receipt.replayed ? "已重放原命令" : "已写入本次命令"} · 共 {receipt.selectedCount} 条</p>
-    <p className={c("ops-note")}>“已关联材料”只表示 Receipt→Material 关联成立；运营字段和媒体仍未采用。{refreshing ? " 正在刷新…" : ""}</p>
+    <p className={c("ops-note")}>已关联材料的记录仍需等待台账字段和媒体更新。</p>
     <ul>
-      {receipt.items.map(item => <li key={item.publicationRef}>
-        <div><Tag tone={tone(item)}>{decisionLabel[item.decision]}</Tag><strong>{executionLabel[item.execution.state]}</strong></div>
-        <small>{item.code}{item.workOrderRef ? ` · 工作单 ${ref(item.workOrderRef)}` : ""}{item.execution.receiptRef ? ` · 回执 ${ref(item.execution.receiptRef)}` : ""}</small>
-      </li>)}
+      {receipt.items.map(item => {
+        const origin = origins.get(item.publicationRef);
+        return <li key={item.publicationRef}>
+          {origin ? <PublicationIdentity item={origin} /> : null}
+          <div><Tag tone={tone(item)}>{decisionLabel[item.decision]}</Tag><strong>{executionLabel[item.execution.state]}</strong></div>
+          <small>{item.code}{item.workOrderRef ? ` · 工作单 ${ref(item.workOrderRef)}` : ""}{item.execution.receiptRef ? ` · 回执 ${ref(item.execution.receiptRef)}` : ""}</small>
+        </li>;
+      })}
     </ul>
   </section>;
 }

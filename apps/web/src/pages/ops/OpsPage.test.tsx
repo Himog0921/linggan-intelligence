@@ -16,6 +16,8 @@ let noAccounts = false;
 let nativeOnly = false;
 let persistedSync = false;
 let fieldConflict = false;
+let twoPublications = false;
+let dropFirstSyncReply = false;
 let sessionRole = 'admin';
 const historicalDaily = {
   ref: 'historical', source: 'imported', nativeVersion: null, businessDate: '2026-10-18',
@@ -26,11 +28,15 @@ const historicalDaily = {
 const requests: URL[] = [];
 const requestBodies: unknown[] = [];
 beforeEach(() => {
-  requests.length = 0; requestBodies.length = 0; failPublications = false; noAccounts = false; nativeOnly = false; persistedSync = false; fieldConflict = false; sessionRole = 'admin';
+  requests.length = 0; requestBodies.length = 0; failPublications = false; noAccounts = false; nativeOnly = false; persistedSync = false; fieldConflict = false; twoPublications = false; dropFirstSyncReply = false; sessionRole = 'admin';
   vi.stubGlobal('fetch', vi.fn(async (path: string, options?: RequestInit) => {
     const url = new URL(path, 'http://localhost'); requests.push(url);
     if (options?.body) requestBodies.push(JSON.parse(String(options.body)));
     const endpoint = url.pathname.split('/').at(-1);
+    if (endpoint === 'publication-syncs' && dropFirstSyncReply) {
+      dropFirstSyncReply = false;
+      throw new TypeError('network disconnected');
+    }
     if (endpoint === 'session') return new Response(JSON.stringify({ member: { ref: 'member-1', displayName: '合成成员', role: sessionRole } }), { headers: { 'Content-Type': 'application/json' } });
     if (endpoint === 'publication-syncs') return new Response(JSON.stringify({
       requestRef: 'sync-request', selectedCount: 1, replayed: false, items: [{
@@ -57,6 +63,7 @@ beforeEach(() => {
     : { asOf, page: Number(url.searchParams.get('page') || 1), pageSize: 50, total: 100, totalPages: 2, operators: ['甲'], items: [
       fieldConflict ? { ...publication, fieldAdoption: { ...publication.fieldAdoption, publishedAt: 'conflict' } }
       : persistedSync ? { ...publication, sync: { requestRef: 'sync-request', decision: 'accepted', state: 'queued' } } : publication,
+      ...(twoPublications ? [{ ...publication, ref: 'pub-two', title: '第二篇发布' }] : []),
     ] };
     return new Response(JSON.stringify(failPublications && endpoint === 'publications' ? { error: 'unavailable' } : result), {
       status: failPublications && endpoint === 'publications' ? 503 : 200, headers: { 'Content-Type': 'application/json' },
@@ -176,14 +183,24 @@ it('does not label native-only Operations facts as an absent import', async () =
 });
 
 it('submits only explicitly selected publications and refreshes shared execution facts', async () => {
+  twoPublications = true;
   show();
   await screen.findByRole('button', { name: '查看发布记录：测试发布标题' });
   fireEvent.click(screen.getByRole('button', { name: '同步数据' }));
   const dialog = screen.getByRole('dialog', { name: '同步已登记发布' });
-  expect(within(dialog).getByText('只为选中的精确发布申请采集；不会自动发现、不会改写台账字段。')).toBeInTheDocument();
-  expect(within(dialog).getByRole('button', { name: '提交' })).toBeDisabled();
-  fireEvent.click(within(dialog).getByRole('checkbox'));
-  fireEvent.click(within(dialog).getByRole('button', { name: '提交 1 条' }));
+  const selectAll = within(dialog).getByRole('checkbox', { name: '全选本页' });
+  const first = within(dialog).getByRole('checkbox', { name: '选择：测试发布标题' });
+  const second = within(dialog).getByRole('checkbox', { name: '选择：第二篇发布' });
+  expect(within(dialog).getByRole('button', { name: '提交同步' })).toBeDisabled();
+  fireEvent.click(selectAll);
+  expect(first).toBeChecked();
+  expect(second).toBeChecked();
+  fireEvent.click(within(dialog).getByRole('button', { name: '取消全选' }));
+  expect(first).not.toBeChecked();
+  expect(second).not.toBeChecked();
+  fireEvent.click(first);
+  expect(selectAll).toBePartiallyChecked();
+  fireEvent.click(within(dialog).getByRole('button', { name: '提交同步（1）' }));
   await within(dialog).findByText('等待分派');
   expect(requestBodies).toContainEqual(expect.objectContaining({ publicationRefs: ['pub'] }));
   fireEvent.click(within(dialog).getByRole('button', { name: '刷新执行状态' }));
@@ -198,6 +215,21 @@ it('keeps a persisted sync status on the row and can reopen its request after re
   const dialog = screen.getByRole('dialog', { name: '同步已登记发布' });
   await within(dialog).findByText('已关联材料（字段尚未采用）');
   expect(requests.some(url => url.pathname === '/api/local/ops/publication-syncs/sync-request')).toBe(true);
+});
+
+it('reuses the exact sync request after a missing reply', async () => {
+  dropFirstSyncReply = true;
+  show();
+  await screen.findByRole('button', { name: '查看发布记录：测试发布标题' });
+  fireEvent.click(screen.getByRole('button', { name: '同步数据' }));
+  const dialog = within(screen.getByRole('dialog', { name: '同步已登记发布' }));
+  const selectAll = dialog.getByRole('checkbox', { name: '全选本页' });
+  fireEvent.click(selectAll);
+  fireEvent.click(dialog.getByRole('button', { name: '提交同步（1）' }));
+  fireEvent.click(await dialog.findByRole('button', { name: '重试同一批请求' }));
+  await dialog.findByText('等待分派');
+  expect(requestBodies).toHaveLength(2);
+  expect(requestBodies[0]).toEqual(requestBodies[1]);
 });
 
 it('protects unapplied dates and restores the draft after cancelling a close', async () => {

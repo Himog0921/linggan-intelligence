@@ -5,8 +5,16 @@ import type {
   TrendPoint,
   Window,
   AsOf,
+  Publication,
 } from "./api";
 export const missing = "—";
+export function publicationBatchTitle(item: Pick<Publication, "title" | "url">) {
+  if (item.title?.trim()) return item.title;
+  // Show a short locator for untitled works without repeating the URL or tracking parameters.
+  const normalized = safeHref(item.url);
+  const locator = normalized ? new URL(normalized).pathname.split("/").filter(Boolean).at(-1) : undefined;
+  return locator ? `标题未迁入 · ${locator}` : "标题未迁入";
+}
 export function count(value: number | null | undefined) {
   if (value == null)
     return { text: missing, title: "没有值或未知", missing: true };
