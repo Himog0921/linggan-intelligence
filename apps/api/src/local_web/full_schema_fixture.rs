@@ -386,6 +386,8 @@ pub(super) const FULL_MIGRATIONS: &str = concat!(
     "\n",
     include_str!("../../../../database/migrations/0256_ops_publication_operator_edit.sql"),
     "\n",
+    include_str!("../../../../database/migrations/0257_opportunity_v2_snapshot_and_decision.sql"),
+    "\n",
     "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES\n",
     "('0001_scope_001_capture_evidence', 'a0deb8d5bf6cbd3bc0b8343691167fe02170abe7469f7ba270017dada442cd98'),\n",
     "('0002_local_001_discovery', '26ae29e0e00bddd2804aebc5576e8868936af746858e61cc24769579333ecdbe'),\n",
@@ -580,4 +582,5 @@ pub(super) const FULL_MIGRATIONS: &str = concat!(
     "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0253_ops_team_administration','6fa390e4e57af375118e027c97841577ea6d97d07493063faf4e44b15972ebbb');\n",
     "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0255_ops_manual_cover_click_rate','c2e79925b96f7da0b45e90ab24d906854c22bccb73dd317d8911ba5679939498');\n",
     "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0256_ops_publication_operator_edit','e65b2a143e4202a62f9249d47201f51b5a72848e97454ab1e50cc0eb910c8dbb');\n",
+    "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0257_opportunity_v2_snapshot_and_decision','4d252aa1992b104fe0436b37d2f1a65f6d2787afd4b8e585acf2232807126bc5');\n",
 );
