@@ -623,6 +623,7 @@ pub(super) fn runtime_projection(
         "stations": station_rows,
         "unclaimed": unclaimed,
         "accountObservationAvailable": control.is_none_or(|control| control.account_observation_available),
+        "onlineCount": online_stations.map(|(online, _)| online),
         "staffedCount": roster.map(|(stations,_)| stations.iter().filter(|station| station.active_plugin_version.is_some()).count()),
         "running": running,
         "schedule": schedule,
@@ -974,13 +975,18 @@ mod projection_tests {
         vacant.active_plugin_version = None;
         let now = minutes_since_epoch("2026-10-16 09:00").expect("synthetic time")
             + i64::from(CONTROL_FRESHNESS_MINUTES);
-        for (roster, online) in [
-            (None, "读不到"),
-            (Some((&[][..], &[][..])), "0/0"),
-            (Some((&[current, expired, missing, vacant][..], &[][..])), "1/4"),
+        for (roster, ratio, online) in [
+            (None, "读不到", None),
+            (Some((&[][..], &[][..])), "0/0", Some(0)),
+            (
+                Some((&[current, expired, missing, vacant][..], &[][..])),
+                "1/4",
+                Some(1),
+            ),
         ] {
             let value = runtime_projection(None, roster, &CapabilityMatrix::new(), None, now);
-            assert_eq!(value["board"]["metrics"][0]["value"], online);
+            assert_eq!(value["board"]["metrics"][0]["value"], ratio);
+            assert_eq!(value["onlineCount"], serde_json::json!(online));
         }
     }
 
