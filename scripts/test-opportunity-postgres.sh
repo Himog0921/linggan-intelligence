@@ -5,8 +5,8 @@ project_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$project_root"
 case "${1:-}" in
   '') [[ $# == 0 ]] || exit 2 ;;
-  --v2-snapshot) [[ $# == 1 ]] || exit 2 ;;
-  *) printf 'Usage: %s [--v2-snapshot]\n' "$0" >&2; exit 2 ;;
+  --v2-snapshot|--v2-selection) [[ $# == 1 ]] || exit 2 ;;
+  *) printf 'Usage: %s [--v2-snapshot|--v2-selection]\n' "$0" >&2; exit 2 ;;
 esac
 
 proof_suffix="$(date -u +%Y%m%d%H%M%S)_$$_$(openssl rand -hex 4)"
@@ -109,10 +109,19 @@ docker exec "$proof_container" createdb -U "$proof_user" "$proof_database"
 proof_database_created=1
 export OPPORTUNITY_PROOF_DATABASE_URL="postgresql://${proof_user}:${proof_password}@127.0.0.1:${proof_port}/${proof_database}"
 
-cargo test -p linggan-intelligence --lib --locked -- opportunity_sync::v2::tests::
-cargo test -p linggan-intelligence --lib --locked -- --ignored --exact \
-  opportunity::v2_refresh::tests::refreshes_v2_demand_and_retains_safe_tombstones --test-threads=1 --nocapture
+if [[ "${1:-}" != --v2-selection ]]; then
+  cargo test -p linggan-intelligence --lib --locked -- opportunity_sync::v2::tests::
+  cargo test -p linggan-intelligence --lib --locked -- --ignored --exact \
+    opportunity::v2_refresh::tests::refreshes_v2_demand_and_retains_safe_tombstones --test-threads=1 --nocapture
+fi
 if [[ "${1:-}" == --v2-snapshot ]]; then
+  exit 0
+fi
+
+cargo test -p linggan-intelligence --lib --locked -- opportunity::weekly_selection::protection::tests::
+cargo test -p linggan-intelligence --lib --locked -- --ignored --exact \
+  opportunity::weekly_selection::tests::selects_once_in_rank_order_and_rechecks_readiness --test-threads=1 --nocapture
+if [[ "${1:-}" == --v2-selection ]]; then
   exit 0
 fi
 

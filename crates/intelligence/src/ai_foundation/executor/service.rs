@@ -123,6 +123,9 @@ async fn work_loop(
     corpus_jobs.spawn(scan_corpus_automation(db.clone(), drain.clone(), false));
     corpus_jobs.spawn(scan_corpus_automation(db.clone(), drain.clone(), true));
     let mut opportunity_jobs = JoinSet::new();
+    let mut opportunity_weekly_jobs = JoinSet::new();
+    let mut next_opportunity_weekly = Instant::now();
+    let opportunity_weekly_enabled = opportunity_sync.as_ref().is_some_and(|sync| sync.v2_enabled());
     let mut selection_jobs = JoinSet::new();
     let mut lens_jobs = JoinSet::new();
     let mut vector_jobs = JoinSet::new();
@@ -165,6 +168,11 @@ async fn work_loop(
                     if let Some(sync)=&opportunity_sync { sync.defer(&error); }
                 }
             },
+            result=opportunity_weekly_jobs.join_next(),if !opportunity_weekly_jobs.is_empty()=>{
+                if let Some(Err(error)) = result {
+                    eprintln!("opportunity v2 weekly selection interrupted: {error}");
+                }
+            },
             result=lens_jobs.join_next(),if !lens_jobs.is_empty()=>{
                 if let Some(Err(error))=result {
                     eprintln!("content lens refresh interrupted: {error}");
@@ -181,6 +189,22 @@ async fn work_loop(
             },
             _=poll.tick()=>{
                 if drain.is_requested(){continue;}
+                if opportunity_weekly_enabled && opportunity_weekly_jobs.is_empty()
+                    && Instant::now() >= next_opportunity_weekly
+                {
+                    next_opportunity_weekly = Instant::now() + Duration::from_secs(60);
+                    let db = db.clone();
+                    opportunity_weekly_jobs.spawn(async move {
+                        match tokio::time::timeout(
+                            Duration::from_secs(AI_LIMITS.drain_grace_seconds()),
+                            crate::opportunity::tick_weekly_selection(&db),
+                        ).await {
+                            Ok(Ok(())) => {}
+                            Ok(Err(error)) => eprintln!("opportunity v2 weekly selection deferred: {error}"),
+                            Err(_) => eprintln!("opportunity v2 weekly selection timed out"),
+                        }
+                    });
+                }
                 if !scoped && Instant::now() >= automation_scan {
                     if opportunity_jobs.is_empty() && let Some(sync) = &opportunity_sync {
                         let sync = sync.clone();

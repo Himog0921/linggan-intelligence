@@ -1,12 +1,6 @@
 -- Appended to the shared catalog qualification and comment-like CTEs.
 formal AS MATERIALIZED (
-    SELECT c.problem_ref FROM linggan_comment_problem_current c
-    JOIN linggan_comment_problem_definition definition USING (definition_ref)
-    WHERE c.domain_ref = $1 AND c.state = 'formal' AND definition.origin_invocation_ref IS NOT NULL
-      AND NOT EXISTS (
-          SELECT 1 FROM linggan_comment_problem_withdrawn_source withdrawn
-          WHERE withdrawn.problem_ref = c.problem_ref
-      )
+    SELECT problem_ref FROM linggan_opportunity_v2_current_problem WHERE domain_ref = $1
 ), source_mentions AS MATERIALIZED (
     SELECT source.*
     FROM linggan_opportunity_v2_mention_source source JOIN formal USING (problem_ref)
@@ -194,5 +188,14 @@ formal AS MATERIALIZED (
         snapshot_ref = EXCLUDED.snapshot_ref, computed_at = EXCLUDED.computed_at,
         rank_position = EXCLUDED.rank_position, total = EXCLUDED.total, recent_new = EXCLUDED.recent_new,
         works = EXCLUDED.works, voice_material_refs = EXCLUDED.voice_material_refs
+), validated AS (
+    INSERT INTO linggan_opportunity_v2_snapshot_validation (
+        domain_ref, snapshot_ref, verified_at, source_signature, projection_pending
+    )
+    SELECT $1, g.snapshot_ref, $2::timestamptz, linggan_opportunity_v2_source_signature($1), false
+    FROM generation g CROSS JOIN projection_ready WHERE ready
+    ON CONFLICT (domain_ref) DO UPDATE SET snapshot_ref = EXCLUDED.snapshot_ref,
+        verified_at = EXCLUDED.verified_at, source_signature = EXCLUDED.source_signature,
+        projection_pending = false
 )
 SELECT ready, changed, (SELECT count(*) FROM desired) FROM different CROSS JOIN projection_ready
