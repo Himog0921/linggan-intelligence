@@ -12,11 +12,11 @@
 
 ## 0. 机会卡 v2 的阅读顺序（2026-12-07 起）
 
-机会卡已提出 v2 重新定义（[playbook-v2.md](playbook-v2.md)，草案，待负责人裁定 V0.1）。推进 v2 时按以下顺序读，不再从下面 §1 的 v1 顺序开始：
+机会卡已改为 v2（[playbook-v2.md](playbook-v2.md)，2026-12-07 定稿，V0.1 裁定见 D-071 至 D-078）。推进 v2 时按以下顺序读，不再从下面 §1 的 v1 顺序开始：
 
 1. `AGENTS.md` —— 协作、分支、worktree 与安全硬规则。
 2. `docs/opportunity/playbook-v2.md` —— v2 唯一规格来源。先读“结论先行”到“迁移路径”，再读“实施任务卡”的通用约束、依赖表和本次领到的卡。
-3. `docs/opportunity/DECISIONS.md` —— v2 的裁定从 D-071 起（V0.1）；V0.1 定稿前，playbook-v2 与 v1 规格冲突时以本文件为准。
+3. `docs/opportunity/DECISIONS.md` —— v2 的裁定从 D-071 起（V0.1）；与 playbook-v2 冲突时以本文件为准。
 4. `docs/opportunity/v2-demo/README.md` —— 前端定稿演示（参考实现，不进构建）；做 A6、A7、A8 前读，并对照 playbook-v2 的“前端复刻对照清单”。
 5. `docs/opportunity/RECON.md` 与 `PROGRESS.md` —— 代码事实与验证证据；V0.2 的勘察写入 RECON.md “§8 v2 补充勘察”。
 6. `docs/opportunity/playbook.md` —— v1 规格，阶段 D 完成后归档；只在核对 v1 表、作业与保留能力（评论者哈希、提及投影、平台时间投影、墓碑）时查阅。

@@ -1,12 +1,12 @@
-# 机会卡 Playbook v2：重新定义提案
+# 机会卡 Playbook v2
 
-> 状态: 草案
+> 状态: 活跃计划
 > 最后核对: 2026-12-07
-> 版本: v2 提案，2026-12-07；V0.1 已于 2026-12-07 裁定（DECISIONS D-071 至 D-078），待 V0.3 补全字段级接口定义后定稿
-> 适用范围: 机会卡 v2 的产品合同、架构、前端与实施任务卡
-> 事实来源: 仓库 main@5406529 的代码与文档（未连接数据库）；真实数据数字注明原记录日期
+> 版本: v2，2026-12-07 定稿。V0.1 裁定见 DECISIONS D-071 至 D-078；V0.2 本机核实见 RECON.md「§8 v2 补充勘察」；V0.3 字段级接口定义见“接口定义”
+> 适用范围: 机会卡 v2 的产品合同、架构、前端、接口与实施任务卡；v2 唯一规格来源
+> 事实来源: 仓库 main@5406529 的代码与文档；负责人 2026-12-07 裁定；V0.2 本机只读核实（2026-12-07）；其余真实数据数字注明原记录日期
 > 前端定稿: 机会卡 v2 演示 1796623632-b50b，源码见 [v2-demo/](v2-demo/README.md)
-> 冲突时以谁为准: 本文定稿后取代 playbook.md；定稿前两者冲突以 DECISIONS.md 为准
+> 冲突时以谁为准: DECISIONS.md 的裁定；本文取代 playbook.md 作为 v2 规格，v1 代码在阶段 D 前仍按 playbook.md 运行
 
 ## 结论先行
 
@@ -353,7 +353,7 @@ flowchart LR
 
 ### 动作与接口
 
-演示用一个 reducer 承载全部用户动作，每个动作对应一个后端命令。界面只在命令回执确认后改变状态。
+演示用一个 reducer 承载全部用户动作，每个动作对应一个后端命令。界面只在命令回执确认后改变状态。字段级定义见“接口定义”一节。
 
 | 前端动作 | 状态变化 | 需要的接口 |
 | --- | --- | --- |
@@ -373,6 +373,353 @@ flowchart LR
 - 用 `#编号` 做的页内跳转，真实环境沿用 `?problem=` 路由。
 - 中文字体回退：演示没有打包 OPPO Sans，真实环境自带。
 - 列表上方的“示例列出 N 条”：真实页面列出全部记录并分页，不需要这句。
+
+## 接口定义
+
+本节是 V0.3 的字段级接口定义，A1 的表字段、A4 的命令和 A5 的读接口都以它为准。写法沿用旧 playbook §6.7，并遵守 D-004：路径在 `/api/local/opportunity/` 下；线上字段一律 camelCase，枚举值保持 snake_case；请求体严格解码，拒绝多余字段；读错误用 `local_read_json_error` 的 `{ operation, outcome, code }` 格式。前端只能用这里列出的字段（R4），不自己计算人数、排名、命中率或机会类型。
+
+### 公共约定
+
+- **开关。** v1 的 `LINGGAN_OPPORTUNITY_CARD` 关闭时，v2 的路由和 v1 一样返回 404 `opportunity_card_disabled`（D-006）。v2 另有一个开关 `LINGGAN_OPPORTUNITY_V2`，取值严格等于 `enabled` 才开启；关闭时 v2 路由返回 404 `opportunity_v2_disabled`，页面继续显示 v1。`GET /api/local/opportunity/v2/status` 是唯一在关闭时也返回 200 的 v2 接口，响应 `{ "enabled": boolean }`；它只在两个开关都开启时为 true。v1 的 status 接口不改。D1 切换默认时，改这个开关的默认值。
+- **身份。** `problemRef` 是评论研究的问题 ID（`linggan_comment_problem_*`），不是 v1 的 `linggan_opportunity_problem`。请求的是已合并的旧 ID 时，服务端按评论研究的合并解析返回当前问题，并在响应里填 `redirectedFrom`（RECON「§8 v2 补充勘察」8.4）。`pickRef` 是一次入选决定的 ID，同一个问题在不同周入选是不同的 `pickRef`。`decisionRef` 是决策表的行 ID。
+- **周次。** `week` 用上海时区的周一日期表示，格式 `YYYY-MM-DD`；`current` 表示当前周。`weekLabel` 由服务端给出，例如“第 49 周”。
+- **未知与零。** 所有计数和读数在未知时为 `null`，已知为零时为 `0`（R5）。前端对 `null` 显示“—”或对应的未知文案，不显示 0。
+- **隐私。** 响应、日志和导出中都不出现评论者身份、昵称或哈希（R9）。撤回或受限的评论只返回墓碑：`text`、`likes` 为 `null`，`tombstone` 为 `true`（R10）。
+- **时间。** 时间戳为 ISO-8601 UTC。评论时间是日精度日期（D-034），并标明依据：`platform` 是平台时间，`first_observed` 是没有平台时间时回退的首次入档时间（D-007）。
+- **分页。** `cursor` + `limit`，响应 `page { limit, hasMore, nextCursor, asOf }`（D-004）。游标绑定 `snapshotRef`；快照已经替换时，不报错，从第一页返回，并在 `page.restarted` 写 `true`。
+- **规则参数。** 页面上出现的阈值和配额都从响应的 `rules` 读取，前端不写死数字。
+
+### 共用类型
+
+```ts
+type OpportunityKind =
+  | "unanswered"              // 无人回答
+  | "weakly_answered"         // 回答不够好
+  | "external_hit_adaptable"  // 外部爆款可改编
+  | "own_hit_reusable";       // 我方爆款可复用
+
+type PickStatus =
+  | "awaiting_claim"   // 待领取
+  | "writing"          // 写作中
+  | "published"        // 已发布，阅读尚未达到命中判断条件
+  | "hit"              // 命中：阅读 ≥ 我方爆款线
+  | "miss"             // 未命中
+  | "withdrawn";       // 已撤回：未发布时被标记选错或被护栏拦下
+
+type IneligibleReason =
+  | "cooling_down"        // 冷却期内（D-075）
+  | "guardrail_blocked"   // 草稿被内容护栏拦下
+  | "no_valid_angle"      // 没有通过引文校验的角度（B4 之后生效）
+  | "no_live_voice"       // 没有未撤回的代表原声
+  | "handed_to_reuse";    // 已命中，移交复用通道（D-075）
+
+type AnswerStatus = "direct" | "partial" | "not_applicable" | "unmatched" | "unknown"; // 与主题图谱 §8.3 同一套词
+type JudgementSource = "ai" | "human";   // 有人工结论时以人工为准（R7）
+
+type CorrectionReason =
+  | "wrong_merge"           // 问题归并错了 → 退回评论研究重新归并
+  | "not_target_audience"   // 不是目标人群 → 调整入选资格
+  | "angle_unfit"           // 角度不合适 → 只重新生成角度，问题留在候补
+  | "recently_done"         // 近期做过类似选题 → 延长这个问题的冷却期
+  | "other";                // 其他 → 必须写一句说明
+
+type DisputeKind =
+  | "not_answering_this_problem"  // 其实没回答这个问题
+  | "wrong_answer_status";        // 回答类型判错了
+
+type Actor = { type: "system" } | { type: "human"; memberRef: string; displayName: string };
+
+interface CommentRef { contentRef: string; commentExternalId: string }  // D-011
+
+interface Voice {
+  commentRef: CommentRef;
+  text: string | null;          // 墓碑为 null
+  likes: number | null;
+  commentedOn: string | null;   // 日期；未知为 null
+  timeBasis: "platform" | "first_observed" | null;
+  work: { workRef: string; title: string | null };
+  tombstone: boolean;
+}
+
+interface WhyFacts {               // 只给事实，句子由前端同一个模板模块组装（B3）
+  demand: { recentNew: number | null; total: number | null };
+  gap: {
+    kind: OpportunityKind | null;  // null = 已有内容尚未判断
+    externalCount: number | null;
+    externalTopLikes: number | null;
+    ownCount: number | null;
+    ownTopReads: number | null;
+  };
+  feasible: {
+    validAngles: number | null;    // B4 之前为 null，并在 anglesPending 写 true
+    anglesPending: boolean;
+    draft: "passed" | "blocked" | "not_generated";
+  };
+  rank: { position: number; quota: number; inQueue: boolean };
+  backfill: null | {               // 仅递补时
+    replacedPickRef: string;
+    replacedProblem: string;
+    replacedRank: number;
+    cause: "marked_wrong" | "guardrail_blocked";
+    reason: CorrectionReason | null;
+    note: string | null;
+  };
+}
+
+interface Rules {
+  policyVersion: string;
+  recentWindowDays: number;        // 30
+  sampleSmallThreshold: number;    // 3
+  voicesPerCard: number;           // 3
+  externalHitLikes: number;        // 200，引用 DEC-0009
+  ownHitReads: number;             // 5000，引用 DEC-0009
+  quota: number;                   // 本周配额
+  minExploration: number;          // 最低探索比例（个/周）
+  cooldownWeeks: number;           // 4
+  maturityDays: number;            // 7，D-076
+  rankRule: "recent_new_desc_then_total_desc";
+}
+```
+
+### 读：本周入选与结果
+
+`GET /api/local/opportunity/v2/domains/{domainRef}/weeks/{week}`
+
+往期周次从决策表读取，不依赖快照（A5）；当前周的人数和排名来自快照。
+
+```ts
+interface WeekPage {
+  domain: { domainRef: string; name: string };
+  week: {
+    week: string;                  // 周一日期
+    weekLabel: string;
+    range: { start: string; end: string };
+    isCurrent: boolean;
+    pickedAt: string | null;       // 本周选择运行时间；未运行为 null
+    nextPickAt: string;
+  };
+  availableWeeks: Array<{ week: string; weekLabel: string }>;  // 有决策记录的周，倒序，最多 26 周
+  rules: Rules;
+  data: {
+    snapshotRef: string | null;
+    asOf: string | null;           // 快照生成时间；前端显示“x 小时前更新”
+    state: "ready" | "refreshing" | "unavailable";
+  };
+  weekStats: {
+    validPicks: number;            // 有效入选（不含已撤回）
+    quota: number;
+    claimed: number;
+    published: number;
+    backfills: number;
+    shortfall: number;             // 候补用完导致本周少的个数
+  };
+  performance: {                   // 近 4 周，D-076 口径
+    window: { start: string; end: string };
+    opportunity: { hits: number; published: number; hitRate: number | null; pendingMaturity: number };
+    otherSources: { hits: number | null; published: number | null; hitRate: number | null; label: string };
+    weeks: Array<{
+      week: string; weekLabel: string;
+      picked: number; hit: number; publishedMiss: number; withdrawnUnpublished: number;
+    }>;
+  };
+  autoProtection:
+    | { state: "not_triggered" }
+    | { state: "not_evaluable"; reason: "no_published_data" | "below_min_published" }
+    | { state: "triggered"; triggeredAt: string; rule: "gap_10pp_two_weeks" | "zero_hits_15"; detail: string };
+  handled: Array<{                 // 已自动处理：护栏拦截、人工纠正、递补
+    decisionRef: string;
+    at: string;
+    kind: "guardrail_blocked" | "marked_wrong" | "recorded_wrong" | "backfilled" | "undone";
+    problem: string;
+    rank: number | null;
+    actor: Actor;
+    backfillProblem: string | null;
+    reason: CorrectionReason | null;
+    undoable: boolean;             // 撤销入口在这一行；递补已被领取时为 false
+  }>;
+  picks: PickCard[];               // 按排名；不含已撤回的入选，撤回记录见 handled
+  queue: Array<{ problemRef: string; problem: string; rank: number; recentNew: number | null; total: number | null; nextBackfill: boolean }>;
+  ineligible: Array<{ problemRef: string; problem: string; reason: IneligibleReason; until: string | null }>;
+  ineligibleTotal: number;         // ineligible 最多返回 200 条
+}
+
+interface PickCard {
+  pickRef: string;
+  problemRef: string;
+  problem: string;
+  rank: number;
+  kind: OpportunityKind | null;
+  status: PickStatus;
+  total: number | null;            // 累计提及人数
+  recentNew: number | null;        // 近 30 天新增
+  works: number | null;            // 涉及作品
+  sampleSmall: boolean;            // total < sampleSmallThreshold
+  why: WhyFacts;                   // 首页用短版：gap + rank
+  owner: { memberRef: string; displayName: string } | null;
+  reads: number | null;            // 当前阅读；未发布或未回填为 null
+  backfill: boolean;
+  lastPickedWeek: string | null;   // 上次入选周；从未入选为 null
+  correction: null | { decisionRef: string; kind: "recorded_wrong"; reason: CorrectionReason; undoable: true };
+  draft: null | { creationIdeaRef: string; creationWorkRef: string | null };
+  actions: Array<"claim" | "open_draft" | "mark_wrong" | "record_wrong" | "undo">;  // 服务端按状态给出
+}
+```
+
+- 往期周次的 `picks` 只有决策表能给的字段：`total`、`recentNew`、`works` 取入选时记录的值，`why` 取入选时的事实。
+- 本周没有入选时 `picks` 为空数组，页面显示空态；选择还没运行时 `week.pickedAt` 为 `null`。
+- `actions` 由服务端给出，前端不自己判断某个按钮能不能出现。例如递补已被领取时，不出现 `undo`（A8）。
+
+### 读：机会详情
+
+`GET /api/local/opportunity/v2/domains/{domainRef}/problems/{problemRef}?week=`
+
+`week` 省略时取当前周；问题在该周没有入选时，`pick` 为 `null`，其余字段照常返回。
+
+```ts
+interface OpportunityDetail {
+  problemRef: string;
+  redirectedFrom: string | null;
+  problem: string;
+  rules: Rules;
+  data: { snapshotRef: string; asOf: string };
+  readouts: { total: number | null; recentNew: number | null; works: number | null; externalAnswers: number | null };
+  kind: OpportunityKind | null;
+  sampleSmall: boolean;
+  pick: PickCard | null;
+  why: WhyFacts;
+  voices: Voice[];                 // 代表原声，最多 voicesPerCard 条，高赞优先
+  angles: Array<{
+    angleRef: string;
+    title: string;
+    rationale: string;
+    citation: { commentRef: CommentRef; quote: string | null; tombstone: boolean };
+    adoptedByDraft: boolean;
+  }>;                              // B4 之前为空数组，why.feasible.anglesPending 为 true
+  existing: {
+    external: Array<{
+      workRef: string;
+      title: string | null;
+      author: { creatorId: string; name: string | null };   // 姓名未知为 null（D-046）
+      likes: number | null;
+      status: AnswerStatus;
+      source: JudgementSource;
+      excerpt: string | null;       // 回答片段，来自通过引文校验的片段
+      disputable: boolean;
+    }> | null;                      // B1 之前为 null，表示尚未判断
+    own: Array<{
+      publicationRef: string;
+      title: string | null;
+      week: string | null;
+      reads: number | null;
+    }> | null;                      // B2 之前为 null
+  };
+  history: Array<{
+    week: string; weekLabel: string;
+    pickRef: string;
+    status: PickStatus;
+    reads: number | null;
+    corrections: Array<{ decisionRef: string; kind: "marked_wrong" | "recorded_wrong"; reason: CorrectionReason; at: string }>;
+  }>;
+}
+```
+
+### 读：评论与涉及作品
+
+`GET /api/local/opportunity/v2/domains/{domainRef}/problems/{problemRef}/comments?scope=all|recent&sort=likes|newest&cursor=&limit=`
+
+- `limit` 默认 10，范围 1–50。`scope=recent` 按 `rules.recentWindowDays`。
+- 响应 `{ items: Voice[]; total: number; page }`。`total` 是当前范围内的评论条数。
+
+`GET /api/local/opportunity/v2/domains/{domainRef}/problems/{problemRef}/works?cursor=&limit=`
+
+- 按本问题提及人数降序，人数相同按 `workRef`。`limit` 默认 10，范围 1–50。
+- 响应 `{ items: Array<{ workRef: string; title: string | null; author: { creatorId: string; name: string | null }; likes: number | null; mentioners: number; answer: { status: AnswerStatus; source: JudgementSource } | null }>; total: number; page }`。`answer` 为 `null` 表示尚未判断。
+
+### 命令
+
+四个命令都是 `POST`，只追加决策行，不改不删（A4）。操作人取自服务端登录会话（`ops_auth::current_member`），不信任请求体（RECON「§8 v2 补充勘察」8.6）。每个请求带 `requestRef`（UUID）：同一个 `requestRef` 和相同请求体重复提交，返回同一回执；同一个 `requestRef` 配不同请求体，返回 409 `request_identity_conflict`。
+
+| 命令 | 路径 | 请求体 |
+| --- | --- | --- |
+| 领取 | `/api/local/opportunity/v2/picks/{pickRef}/claim` | `{ requestRef }` |
+| 纠正 | `/api/local/opportunity/v2/picks/{pickRef}/corrections` | `{ requestRef, reason: CorrectionReason, note: string \| null }` |
+| 撤销 | `/api/local/opportunity/v2/corrections/{decisionRef}/undo` | `{ requestRef }` |
+| 判错 | `/api/local/opportunity/v2/problems/{problemRef}/supply-disputes` | `{ requestRef, workRef: string, kind: DisputeKind, note: string \| null }` |
+
+回执：
+
+```ts
+interface CommandReceipt {
+  requestRef: string;
+  outcome: "applied" | "rejected";
+  code: string | null;             // 成功时为 null，或补充说明，例如 "already_claimed_by_you"
+  decisionRef: string | null;
+  actor: Actor;
+  pick: PickCard | null;           // 命令后的入选状态
+  backfill: null | { pickRef: string; problemRef: string; problem: string; rank: number };
+  shortfall: boolean;              // 候补用完，本周少 1 个
+  effectiveWeek: string | null;    // 判错：生效的周一
+}
+```
+
+- **领取：** 只允许 `awaiting_claim`。自己重复领取返回 `applied` 和 `already_claimed_by_you`，不追加新行。已被他人领取时拒绝，回执里 `pick.owner` 是当前负责人。
+- **纠正：** 是否已发布由服务端按发布关联判断。未发布的选题写“标记选错”，撤回草稿；所在周是当前周时，按排名递补候补第 1 位，候补用完时 `shortfall` 为 `true`；往期未发布的只撤回，不递补。已发布的写“记为选错”，不撤回、不递补。`reason = "other"` 时 `note` 必须是非空的一句话，长度 1–200 字。
+- **撤销：** 目标是“标记选错”时，只有递补还没被领取才允许：原选题恢复，递补退回候补。目标是“记为选错”时随时允许。
+- **判错：** 记录判错类型；`effectiveWeek` 是下一个周一，本周不重算（B6）。
+
+### 错误码
+
+读接口：
+
+| HTTP | code | 场景 |
+| --- | --- | --- |
+| 404 | `opportunity_card_disabled` | v1 开关关闭（D-006） |
+| 404 | `opportunity_v2_disabled` | v2 开关关闭 |
+| 404 | `domain_not_found` | 领域不存在或不在本机范围 |
+| 404 | `problem_not_found` | 问题不存在，或不属于该领域 |
+| 400 | `week_invalid` | 周次不是周一日期，也不是 `current` |
+| 400 | `query_invalid` | `scope`、`sort` 或 `limit` 不合法 |
+| 400 | `invalid_cursor` | 游标签名不对或已损坏 |
+| 503 | `opportunity_snapshot_unavailable` | 还没有生成过任何快照 |
+
+命令（409 和 422 的回执是 `CommandReceipt`，`outcome = "rejected"`）：
+
+| HTTP | code | 场景 |
+| --- | --- | --- |
+| 401 | `not_authenticated` | 没有有效登录会话 |
+| 404 | `pick_not_found` / `decision_not_found` / `problem_not_found` | 目标不存在 |
+| 409 | `request_identity_conflict` | 同一个 `requestRef` 配了不同请求体 |
+| 409 | `claimed_by_other` | 已被他人领取 |
+| 409 | `pick_not_claimable` | 状态不是待领取 |
+| 409 | `pick_withdrawn` | 选题已撤回，不能再纠正 |
+| 409 | `already_corrected` | 已有未撤销的纠正 |
+| 409 | `backfill_already_claimed` | 递补已被领取，不能撤销 |
+| 409 | `not_undoable` | 目标不是可撤销的纠正 |
+| 422 | `correction_note_required` | 选“其他”但没写说明，或说明超长 |
+| 422 | `dispute_target_invalid` | 判错的作品不在该问题的外部回答里 |
+
+### 覆盖核对
+
+“卡片读模型需要的字段”和页面级字段（见“动作与接口”）与本节的对应关系：
+
+| 需要的字段 | 接口字段 |
+| --- | --- |
+| 排名、问题、机会类型 | `PickCard.rank`、`problem`、`kind` |
+| 累计与近 30 天提及人数、涉及作品 | `total`、`recentNew`、`works`；详情 `readouts` |
+| 已有内容摘要、为什么选它的事实 | `why.gap`、`why`（`WhyFacts`） |
+| 状态、负责运营、当前阅读 | `status`、`owner`、`reads` |
+| 递补来源、上次入选 | `why.backfill`、`backfill`、`lastPickedWeek` |
+| 评论列表（分页，范围与排序） | `.../comments` |
+| 涉及作品列表（本问题提及人数、是否回答） | `.../works` 的 `mentioners`、`answer` |
+| 外部回答、我方相关笔记 | `existing.external`、`existing.own` |
+| 角度（含草稿采用） | `angles[].adoptedByDraft` |
+| 历史 | `history` |
+| 周次与日期、配额、数据截至 | `week`、`rules.quota`、`data.asOf` |
+| 近 4 周每周入选、已发布、命中 | `performance.weeks` |
+| 同期其他来源命中率 | `performance.otherSources` |
+| 自动保护状态 | `autoProtection` |
+| 已自动处理的事件 | `handled` |
+| 候补列表、不符合资格的问题及原因 | `queue`、`ineligible` |
 
 ## 必须保留的硬约束
 
@@ -423,7 +770,7 @@ flowchart LR
 - [x] **自动化边界：** 系统是否也自动生成完整草稿（创作模块已经能做正文、封面和内页）？发布到小红书是否继续由运营手动执行？按 AGENTS.md，自动对外发布需要单独授权。 → D-077：系统出完整草稿，运营手动发布。
 - [x] **范围：** 第一版是否只服务 ADHD 领域？ → D-078：只服务 ADHD。
 
-以下几点本文没有核实，需要在本机库上确认：整表重建的实际耗时；当前已核验问题的数量；主题图谱的问题与回答匹配是否已有真实结果；以及评论研究自身的问题合并关系。
+以下几点已由 V0.2 在本机库上只读核实（RECON.md「§8 v2 补充勘察」，2026-12-07）：需求侧重建聚合约 330–350ms；ADHD 已核验问题 37 个，都有未撤回原声；主题图谱的问题与回答匹配没有真实结果，匹配条目也不带评论研究的问题 ID，D-072 的复用前提不成立，改走 B0；评论研究自带问题合并跳转，A1 可以直接用它的问题 ID。
 
 ## 实施任务卡
 
@@ -460,7 +807,8 @@ flowchart LR
 | A6 前端首页 | A5（可先对接口桩开发） | A7 |
 | A7 前端详情页 | A5（同上） | A6 |
 | A8 前端动作接线 | A4、A6、A7 | 无 |
-| B1 外部供给 | V0.1 第 2 件、A2 | B2、B4 |
+| B0 外部回答匹配任务 | A2、模型外发授权 | B2、B4 |
+| B1 外部供给 | V0.1 第 2 件、A2、B0 | B2、B4 |
 | B2 我方供给 | A2 | B1、B4 |
 | B3 机会类型与理由事实 | B1、B2 | B4 |
 | B4 建议角度 | A2 | B1、B2、B3 |
@@ -503,6 +851,7 @@ flowchart LR
 
 #### V0.3 规格定稿与文档落库
 
+- **状态：** 2026-12-07 完成。文档落库、旧 playbook 标注和 HANDOFF 阅读顺序见 PR #708；字段级接口定义见“接口定义”一节。
 - **前置：** V0.1
 - **目标：**
   - 本文定稿为 docs/opportunity/playbook-v2.md。按旧 §6.7 的写法补全字段级接口定义：本周入选、机会详情、评论和作品列表、四个命令的请求与回执、错误码。
@@ -527,12 +876,13 @@ flowchart LR
 
 - **前置：** V0.1 第 1–3 件、V0.2
 - **目标：** 新增迁移，建两张表，表名用 linggan\_opportunity\_v2\_ 前缀，和 v1 的 17 张表区分开。
-  - 快照表：每张卡一行，字段按 playbook-v2 的卡片读模型，带 snapshot\_ref 和 computed\_at；整表在一个事务里替换。
+  - 快照表：每张卡一行，字段按“接口定义”里 `PickCard`、`WhyFacts` 和详情 `readouts` 需要的事实，带 snapshot\_ref 和 computed\_at；整表在一个事务里替换。
   - 决策表：只追加。每行一个决定：周次、问题、结果（入选、候补、冷却中、不合格、撤回、递补、领取、纠正、撤销、判错）、命中规则、策略版本、操作人类型（系统或人）和操作人、请求身份、关联创作备选、原因。
 - **要求：**
   - 用触发器禁止决策表的 UPDATE 和 DELETE，写法参照 0252 的 immutable 触发器。
   - 请求身份加唯一约束，保证命令幂等。
-  - 问题身份用评论研究的问题 ID，不引用 linggan\_opportunity\_problem（D 阶段要删）。如果 V0.2 证明评论研究没有合并关系，按 §3.3 停下询问。
+  - 问题身份用评论研究的问题 ID，不引用 linggan\_opportunity\_problem（D 阶段要删）。V0.2 已证实评论研究有合并解析（`linggan_comment_problem_resolution`），但本机没有真实合并边，合并跳转用合成数据测试。
+  - 决策表的结果枚举、纠正原因和判错类型与“接口定义”的 `PickStatus`、`IneligibleReason`、`CorrectionReason`、`DisputeKind` 一致。
 - **验收：** 迁移在隔离库通过；test-local-runtime-schema.sh 通过；有测试证明决策表的 UPDATE、DELETE 和重复请求身份都会被拒绝。
 - **禁止：** ALTER v1 的表；在本机运行库执行迁移。
 
@@ -541,13 +891,13 @@ flowchart LR
 - **前置：** A1
 - **目标：** 定时作业每小时重建一次快照，评论研究发布新结果后补跑一次。本卡只算需求侧：累计提及人数、近 30 天新增、涉及作品、3 条代表原声、排名。
 - **要求：**
-  - 提及人数复用现有提及投影和评论者哈希，不另写一套资格判断。
-  - 近 30 天按平台评论时间计算，窗口取 V0.1 定下的参数。
+  - 提及人数复用现有提及投影和评论者哈希，不另写一套资格判断。现有提及投影按 v1 的问题登记建键，v2 读取时把“v1 问题 ID → 评论研究问题 ID”的映射收在一个视图里，D2 改挂时只换这个视图。
+  - 近 30 天按评论时间计算：有平台时间用平台时间，没有就回退到首次入档时间（D-007），并记录依据（`timeBasis`）。不能把没有平台时间的评论直接排除：V0.2 的只读计算这样做后，114 个问题与评论者组合里有 86 个被排除，近 30 天新增全为 0。窗口取 V0.1 定下的参数。
   - 排名按统一排序规则，全部合格问题一起排。
   - 供给字段写 NULL 表示未知（R5），不写 0。
   - 重建在一个事务里替换整表；同一份数据重复运行，结果相同。
   - 撤回和受限的评论只留墓碑（R10）；快照里不出现评论者身份（R9）。
-- **验收：** 同一份数据连续重建两次，结果逐字节一致；在 V0.2 规模的合成数据上记录重建耗时，写入 PROGRESS；墓碑、未知值、样本少（不到 3 人）各有测试。
+- **验收：** 同一份数据连续重建两次，结果逐字节一致；在 V0.2 规模的合成数据上记录重建耗时，写入 PROGRESS；墓碑、未知值、样本少（不到 3 人）、无平台时间回退到首次入档时间各有测试。
 - **禁止：** 在 Rust 和 SQL 里各算一遍同一个指标。
 
 #### A3 每周选择策略
@@ -629,18 +979,30 @@ flowchart LR
 - 无人介入，连续每周一按时产出入选名单和创作备选。周数由负责人确认，建议至少 2 周。
 - 决策表能回答每张卡为什么入选、谁领取了、有没有被纠正。
 - 前 4 个完整选择周的纠正率不超过 30%（D-073）；超过时退回建议模式，进入 B 阶段前由负责人重新确认。
+- 记录每周合格问题数和候补数。V0.2 时 ADHD 只有 37 个已核验问题，按每周 8 个、冷却 4 周大约一个月轮一遍；如果近 30 天新增仍普遍为 0、排名区分度很低，提前按 D-075 复核配额。
 - 本机发布单独授权，部署回执写进 PROGRESS。
 
 ### 阶段 B：补上供给
 
+#### B0 外部回答匹配任务
+
+- **前置：** A2；模型外发授权
+- **来源：** V0.2 第 3 项核实，主题图谱 229 份研究结果的问题与回答匹配全为空，匹配条目也不带评论研究的问题 ID。按 D-072 的预案，先建这个任务，B1 再接入它的结果。
+- **目标：** 对每个合格问题，召回候选外部作品，用 AI 判断作品是否回答了这个问题，产出问题级的回答判断。
+- **要求：**
+  - 候选作品用 0252 的问题定义向量召回；每个问题的候选数和单次预算写进参数，走现有 AI 队列，沿用已有的预算和许可控制。
+  - 判断状态用主题图谱 §8.3 的同一套词（`direct`、`partial`、`not_applicable`、`unmatched`、`unknown`），并写明回应了哪部分、还剩什么。
+  - 每条判断带作品里的回答片段引文；结构校验或引文校验不通过就丢弃（R15）；记录模型和提示词版本（R2）。
+  - 结果按评论研究的问题 ID 存储，只追加；人工判错（B6）覆盖 AI 结论（R7）。结果设计成主题图谱以后也能直接读取的问题级事实，不再各建一套供给判断。
+- **验收：** 校验失败被丢弃、引文找不到、召回为空（未知，不是 0）、人工覆盖各有测试；在合成数据上记录单问题的调用次数和耗时。
+- **禁止：** 未经授权的模型外发；复制或改写主题图谱现有的研究结果。
+
 #### B1 外部供给接入
 
-- **前置：** V0.1 第 2 件、V0.2 第 3 项、A2
+- **前置：** V0.1 第 2 件、V0.2 第 3 项、A2、B0
 - **目标：** 快照补上外部回答篇数和最高点赞，详情页“已有内容”补上外部回答列表。
 - **要求：**
-  - 可以复用时：直接读主题图谱手册 §8.3 的问题与回答匹配结果，不复制、不重算。还没有匹配结果的问题，提交到现有 AI 队列，沿用已有的预算和许可控制。
-  - 不能复用时：停下，先补一张“新建带引文校验的匹配任务”的卡，再动手。
-  - 候选作品用 0252 的问题定义向量召回。
+  - 读 B0 产出的问题级回答判断（V0.2 已证实主题图谱 §8.3 的匹配不能直接复用），不复制、不重算。还没有判断结果的问题为未知。
   - 每条判断标明来自 AI 还是人工；有人工结论时以人工为准（R7）。
 - **验收：** 有匹配、无匹配、尚未判断（未知）三种情况各有测试；未知不写 0。
 - **禁止：** 未经授权的模型外发。
@@ -718,6 +1080,7 @@ flowchart LR
 - **前置：** D1；按 AGENTS.md 取得删表的明确授权
 - **目标：** 用前向迁移删除周期指标、作者密度、卡片变更队列与周期索引、来源事件与守卫、影子指标；自建的问题登记按 A1 的替代方案删除。
 - **要求：** 评论者哈希、提及投影、平台时间投影、墓碑机制保留；删除前把表结构清单和行数导出到 PROGRESS。
+  - 提及投影（`linggan_opportunity_comment_mention`）现在用外键引用 v1 的问题登记、分类版本和指标定义表。删登记前，先用前向迁移把提及投影改挂到评论研究的问题 ID，并替换 A2 的映射视图；改挂没完成就不删这三张表。
 - **验收：** test-local-runtime-schema.sh 的“retired tables absent”覆盖被删的表；保留的四项能力回归通过。
 
 #### D3 清理前端与文档
