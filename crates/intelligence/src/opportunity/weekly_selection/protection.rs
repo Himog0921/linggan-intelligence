@@ -90,10 +90,13 @@ pub(super) fn evaluate(
             rule: ProtectionRule::ZeroHits15,
         };
     }
-    let previous_gap = previous
-        .filter(|previous| previous.lifetime_published >= MIN_PUBLISHED)
-        .and_then(|previous| previous.window)
-        .and_then(gap);
+    let previous_gap = previous.and_then(|previous| {
+        if previous.lifetime_published < MIN_PUBLISHED {
+            Some(false)
+        } else {
+            previous.window.and_then(gap)
+        }
+    });
     match (gap(window), previous_gap) {
         (Some(true), Some(true)) => AutoProtection::Triggered {
             rule: ProtectionRule::GapTwoWeeks,
@@ -159,11 +162,9 @@ mod tests {
     #[test]
     fn gap_requires_two_consecutive_weeks_and_includes_exact_ten_points() {
         let bad = window(1, 10, 2, 10);
-        assert_ne!(
+        assert_eq!(
             evaluate(evaluated(20, bad), evaluated(19, bad)),
-            AutoProtection::Triggered {
-                rule: ProtectionRule::GapTwoWeeks
-            }
+            AutoProtection::NotTriggered
         );
         assert_eq!(
             evaluate(evaluated(20, bad), evaluated(20, bad)),

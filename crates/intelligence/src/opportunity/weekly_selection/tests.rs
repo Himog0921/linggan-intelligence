@@ -69,6 +69,7 @@ async fn selects_once_in_rank_order_and_rechecks_readiness() {
     );
     let first_report = assert_first_batch(&db, domain).await;
     assert_second_batch(&db, domain, &first_report).await;
+    assert_expiry_and_missing_voice(&db, domain).await;
     assert_withdrawal_keeps_pick(&db, domain, first_report).await;
 }
 
@@ -139,6 +140,34 @@ async fn assert_second_batch(db: &Database, domain: Uuid, first_report: &Report)
             .unwrap(),
         Selection::Existing(report)
     );
+}
+
+async fn assert_expiry_and_missing_voice(db: &Database, domain: Uuid) {
+    let at = Some("2026-12-06T16:00:00Z");
+    refresh_at(db, domain, at).await.unwrap();
+    sqlx::query(
+        "UPDATE linggan_opportunity_v2_snapshot SET voice_material_refs='{}'
+         WHERE rank_position=(SELECT max(rank_position) FROM linggan_opportunity_v2_snapshot)",
+    )
+    .execute(db.pool())
+    .await
+    .unwrap();
+    let Selection::Selected(report) = select_week(db, domain, at, 0).await.unwrap() else {
+        panic!("expected a batch at the four-week boundary");
+    };
+    assert_eq!(
+        (report.week.as_str(), report.eligible, report.ineligible),
+        ("2026-12-07", 36, 1)
+    );
+    let (cooling, unvoiced): (i64, i64) = sqlx::query_as(
+        "SELECT count(*) FILTER (WHERE result='cooling_down'),
+                count(*) FILTER (WHERE result='ineligible' AND ineligible_reason='no_live_voice')
+         FROM linggan_opportunity_v2_decision WHERE week='2026-12-07'",
+    )
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    assert_eq!((cooling, unvoiced), (0, 1));
 }
 
 async fn select_concurrently(db: &Database, domain: Uuid, at: &str, quota: i32) -> Report {

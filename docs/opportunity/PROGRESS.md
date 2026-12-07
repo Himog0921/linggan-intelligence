@@ -774,3 +774,13 @@
 - 已知无合格提及写 0。资格证据未知保留 NULL。合格匿名提及仍能计入已知作品数，人数与新增保持未知。已知作者自评即使时间缺失，也属于明确排除。日精度窗口沿用 D-034 的上海日期边界。
 - 实际验证：`bash scripts/test-opportunity-postgres.sh --v2-snapshot` → exit 0，2 项调度单测、1 项隔离 PostgreSQL 集成测试通过。合成规模 37 张卡、115 条支持，首次计算与原子替换 300.021 ms，重复刷新 296.290 ms。完整迁移链首跑和复跑、A1 18 项断言、评论研究切换回归通过（`bash scripts/test-local-runtime-schema.sh` → exit 0）。
 - `bash scripts/ci-preflight.sh origin/main` → exit 0，Node 54 项、Python 3 项通过。机会卡定向 Clippy → exit 0，目标诊断 0。独立只读复核 `a36219cf` 与自评时间边界增量，无新增合并阻断。
+
+## 2026-12-07 A3 每周选择策略
+
+- 工作包 OPPORTUNITY-V2-A3，对应 PR #716。Q-52～Q-54 的裁定写入 QUESTIONS.md，并同步 playbook-v2 和 D-076。上海周一开始后，只从最近 90 分钟内经 A2 验证且投影就绪的快照选择，周一未完成时在同周补跑。
+- 0259 追加快照验证记录、当前问题视图和不可变周回执，登记运行迁移链和 API fixture。周级事务按快照排名写入入选、候补、冷却和不合格结果。8 个固定名额，冷却 4 周。入选和空白创作备选同事务，决策记录快照代际、策略版本、规则及角度、护栏和命中移交未接入。备选名称只含周次和排名。撤回定义时保留已完成的周回执和配额。
+- 进程重启和同周重跑使用同一周锁与已提交的周回执。提交前复核快照与来源；已开始写入来源时推迟。A3 的开关和重试路径与 v1、A2 各自分开。熔断按 D-076 判断，C1 接入真实发布数据后可通过既有 macOS 通知渠道告警。
+- 独立只读审阅初版 `51b3dcc0`。修复 `3673cacc` 收紧来源可见性、提交前候选复核和时钟边界，修正两周熔断门槛、回执规则编码及决策审计顺位。原审阅者复核后关闭发现。最后的验证增量覆盖四周到期、无原声和已有数据但上周刚好未达到门槛。
+- 实际验证：`bash scripts/test-opportunity-postgres.sh --v2-selection` → exit 0，3 项熔断单测与 1 项隔离 PostgreSQL 集成测试通过。同周并发选出 1 批，覆盖零配额、冷却与到期、候补顺序、无原声、未知读数、空或过期快照、来源写入冲突、失败回滚、换代后重放和撤回保留。37 张合成卡、115 条支持中，37 张合格，8 张入选，29 张候补，1 张读数包含 NULL。计时从两个并发选择开始到均返回，407.450 ms。
+- 回归及预检：`bash scripts/test-opportunity-postgres.sh --v2-snapshot` → exit 0，2 项 A2 调度单测与 1 项 PostgreSQL 集成测试通过。`bash scripts/test-local-runtime-schema.sh` → exit 0，迁移链首跑和复跑、18 项 A1 专项断言以及评论研究切换回归通过。`bash scripts/ci-preflight.sh origin/main` → exit 0，Node 54 项、Python 3 项通过，状态机核对 17 列和 1 个枚举。机会卡 Clippy 检查 → exit 0，目标诊断 0。
+- 迁移只用于隔离库。没有迁移运行库、部署、真实采集、模型外发或自动发布。PR 最新提交的 Delivery 结果见 GitHub。
