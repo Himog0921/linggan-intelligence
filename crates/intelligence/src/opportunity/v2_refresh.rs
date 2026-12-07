@@ -68,7 +68,6 @@ async fn refresh_at(
         .bind(None::<String>)
         .bind(RECENT_WINDOW_DAYS)
         .bind(VOICES_PER_CARD)
-        .bind(Uuid::new_v4())
         .fetch_one(&mut *tx)
         .await?;
     if !ready {

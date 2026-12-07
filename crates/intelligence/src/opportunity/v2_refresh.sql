@@ -3,6 +3,10 @@ formal AS MATERIALIZED (
     SELECT c.problem_ref FROM linggan_comment_problem_current c
     JOIN linggan_comment_problem_definition definition USING (definition_ref)
     WHERE c.domain_ref = $1 AND c.state = 'formal' AND definition.origin_invocation_ref IS NOT NULL
+      AND NOT EXISTS (
+          SELECT 1 FROM linggan_comment_problem_withdrawn_source withdrawn
+          WHERE withdrawn.problem_ref = c.problem_ref
+      )
 ), projected AS MATERIALIZED (
     SELECT source.*
     FROM linggan_opportunity_v2_mention_source source JOIN formal USING (problem_ref)
@@ -19,8 +23,12 @@ formal AS MATERIALIZED (
         )
     ) AS ready
 ), eligible AS MATERIALIZED (
-    SELECT content_ref, comment_external_id, coalesce(period_anchor_at, first_observed_at) AS commented_at
-    FROM linggan_opportunity_comment_eligibility($1, $2::timestamptz, 'Asia/Shanghai', 'comment_published')
+    SELECT e.content_ref, e.comment_external_id,
+           coalesce(e.period_anchor_at, e.first_observed_at) AS commented_at,
+           platform.precision
+    FROM linggan_opportunity_comment_eligibility($1, $2::timestamptz, 'Asia/Shanghai', 'comment_published') e
+    LEFT JOIN linggan_opportunity_platform_time_at($2::timestamptz) platform
+      ON (platform.content_public_ref, platform.comment_external_id) = (e.content_ref, e.comment_external_id)
     WHERE exclusion_reason IS NULL
        -- Missing platform time precedes the observed-time and self-comment exclusions in
        -- the shared selector. Preserve those two checks when accepting the fallback.
@@ -28,37 +36,45 @@ formal AS MATERIALIZED (
            AND (commenter_external_id IS NULL OR commenter_external_id <> work_author_external_id))
 ), mentions AS MATERIALIZED (
     SELECT source.problem_ref, source.content_ref, source.comment_external_id,
-           source.source_material_ref, source.commenter_hash, eligible.commented_at
+           source.source_material_ref, source.commenter_hash, eligible.commented_at,
+           eligible.precision, q.material_ref AS current_material_ref,
+           q.exclusion_reason AS source_exclusion, likes.like_count
     FROM projected source
     JOIN eligible USING (content_ref, comment_external_id)
+    LEFT JOIN qualified q
+      ON (q.content_public_ref, q.comment_external_id) = (source.content_ref, source.comment_external_id)
+    LEFT JOIN like_heads likes
+      ON (likes.content_public_ref, likes.comment_external_id) = (source.content_ref, source.comment_external_id)
     WHERE source.excluded_reason IS DISTINCT FROM 'marketing'
 ), first_mentions AS (
-    SELECT problem_ref, min(commented_at) AS first_at
+    SELECT problem_ref,
+           min(commented_at) FILTER (WHERE precision IS DISTINCT FROM 'day') AS first_exact,
+           min((commented_at AT TIME ZONE 'Asia/Shanghai')::date) FILTER (WHERE precision = 'day') AS first_day
     FROM mentions WHERE commenter_hash IS NOT NULL
     GROUP BY problem_ref, commenter_hash
+), bounds AS (
+    SELECT $2::timestamptz AS as_of, $2::timestamptz - make_interval(secs => $6::integer * 86400) AS cutoff
 ), people AS (
     SELECT problem_ref, count(*) AS total,
            count(*) FILTER (
-               WHERE first_at >= $2::timestamptz - make_interval(secs => $6::integer * 86400)
-                 AND first_at <= $2::timestamptz
+               WHERE (first_exact IS NULL OR first_exact >= cutoff)
+                 AND (first_day IS NULL OR first_day >= (cutoff AT TIME ZONE 'Asia/Shanghai')::date)
+                 AND (first_exact <= as_of OR first_day <= (as_of AT TIME ZONE 'Asia/Shanghai')::date)
            ) AS recent_new
-    FROM first_mentions GROUP BY problem_ref
+    FROM first_mentions CROSS JOIN bounds GROUP BY problem_ref
 ), involved AS (
     SELECT problem_ref, count(DISTINCT content_ref) AS works FROM mentions GROUP BY problem_ref
 ), live_voices AS MATERIALIZED (
     SELECT DISTINCT ON (m.problem_ref, m.content_ref, m.comment_external_id)
            m.problem_ref, m.content_ref, m.comment_external_id, m.source_material_ref,
-           likes.like_count, m.commented_at
+           m.like_count, m.commented_at
     FROM mentions m
-    JOIN qualified q ON (q.content_public_ref, q.comment_external_id) = (m.content_ref, m.comment_external_id)
     JOIN linggan_material_comment original ON original.material_ref = m.source_material_ref
-    JOIN linggan_material_comment current ON current.material_ref = q.material_ref
-    LEFT JOIN like_heads likes
-      ON (likes.content_public_ref, likes.comment_external_id) = (m.content_ref, m.comment_external_id)
-    WHERE q.exclusion_reason IS NULL AND original.body_text = current.body_text
+    JOIN linggan_material_comment current ON current.material_ref = m.current_material_ref
+    WHERE m.source_exclusion IS NULL AND original.body_text = current.body_text
     ORDER BY m.problem_ref, m.content_ref, m.comment_external_id, m.source_material_ref
 ), prior AS MATERIALIZED (
-    SELECT problem_ref, rank_position, total, recent_new, works, voice_material_refs
+    SELECT problem_ref, snapshot_ref
     FROM linggan_opportunity_v2_snapshot WHERE domain_ref = $1
 ), tombstones AS (
     SELECT DISTINCT ON (resolved.current_ref, voice.content_ref, voice.comment_external_id)
@@ -102,10 +118,28 @@ formal AS MATERIALIZED (
     LEFT JOIN people p USING (problem_ref)
     LEFT JOIN involved w USING (problem_ref)
     LEFT JOIN voices v USING (problem_ref)
+), generation AS MATERIALIZED (
+    -- Versions cover the pageable evidence as well as the aggregate values. Exclude commenter
+    -- hashes and raw content from the version input. Normalize timestamps across sessions.
+    SELECT left(encode(sha256(convert_to(jsonb_build_array(
+        (SELECT jsonb_agg(to_jsonb(d) ORDER BY d.problem_ref) FROM desired d),
+        (SELECT jsonb_agg(jsonb_build_array(
+            problem_ref, content_ref, comment_external_id, source_material_ref, current_material_ref,
+            extract(epoch FROM commented_at), precision, source_exclusion, like_count,
+            CASE WHEN precision = 'day' THEN (commented_at AT TIME ZONE 'Asia/Shanghai')::date BETWEEN
+                (cutoff AT TIME ZONE 'Asia/Shanghai')::date AND (as_of AT TIME ZONE 'Asia/Shanghai')::date
+                ELSE commented_at BETWEEN cutoff AND as_of END
+        ) ORDER BY problem_ref, content_ref, comment_external_id, source_material_ref)
+         FROM mentions CROSS JOIN bounds),
+        (SELECT jsonb_agg(jsonb_build_array(problem_ref, material_ref)
+                          ORDER BY problem_ref, position)
+         FROM numbered_voices WHERE position <= $7 AND NOT live)
+    )::text, 'UTF8')), 'hex'), 32)::uuid AS snapshot_ref
 ), different AS MATERIALIZED (
     SELECT EXISTS (
         SELECT 1 FROM desired d FULL JOIN prior p USING (problem_ref)
-        WHERE ROW(d.*) IS DISTINCT FROM ROW(p.*)
+        WHERE p.snapshot_ref IS DISTINCT FROM
+            (CASE WHEN d.problem_ref IS NOT NULL THEN (SELECT snapshot_ref FROM generation) END)
     ) AS changed
 ), removed AS (
     DELETE FROM linggan_opportunity_v2_snapshot s
@@ -116,7 +150,7 @@ formal AS MATERIALIZED (
         problem_ref, domain_ref, snapshot_ref, computed_at, rank_position, total, recent_new, works,
         voice_material_refs
     )
-    SELECT problem_ref, $1, $8, $2::timestamptz, rank_position, total, recent_new, works,
+    SELECT problem_ref, $1, (SELECT snapshot_ref FROM generation), $2::timestamptz, rank_position, total, recent_new, works,
            voice_material_refs
     FROM desired WHERE (SELECT changed FROM different) AND (SELECT ready FROM projection_ready)
     ON CONFLICT (problem_ref) DO UPDATE SET

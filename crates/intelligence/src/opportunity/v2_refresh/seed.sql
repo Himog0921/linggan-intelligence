@@ -10,14 +10,16 @@ FROM (
     SELECT problem_no, 'c-work-0-' || (300 + problem_no * 3 + voice_no), voice_no
     FROM generate_series(2, 37) AS problem_no CROSS JOIN generate_series(0, 2) AS voice_no
     UNION ALL
-    SELECT 3, 'c-work-0-' || extra, 0 FROM generate_series(501, 504) AS extra
+    SELECT 3, 'c-work-0-' || extra, 0 FROM generate_series(501, 505) AS extra
 ) AS voices(problem_no, comment_id, likes);
 
 -- These upstream synthetic records stand in for successful calls. New migration and all
 -- projection and refresh writes still exercise normal PostgreSQL constraints and triggers.
 SET LOCAL session_replication_role = replica;
 UPDATE linggan_material_comment c SET body_text = 'Synthetic parent voice', body_state = 'KNOWN',
-    author_external_id = CASE WHEN c.comment_external_id = 'c-work-0-202' THEN 'commenter-work-0-201'
+    author_external_id = CASE c.comment_external_id
+                              WHEN 'c-work-0-202' THEN 'commenter-work-0-201'
+                              WHEN 'c-work-0-505' THEN 'commenter-work-0-309'
                               ELSE c.author_external_id END
 FROM v2_refresh_seed s WHERE c.comment_external_id = s.comment_id;
 INSERT INTO linggan_model_entry(model_ref, connection_version_ref, model_id, origin)
@@ -53,13 +55,13 @@ FROM v2_refresh_seed ORDER BY problem_no, comment_id;
 SET LOCAL session_replication_role = origin;
 INSERT INTO linggan_comment_research_result (request_ref, invocation_ref, result, created_at)
 SELECT request_ref, md5('v2-invocation')::uuid, '{}', '2026-11-09T00:00:00Z'
-FROM v2_refresh_seed;
+FROM v2_refresh_seed WHERE comment_id <> 'c-work-0-505';
 
 INSERT INTO linggan_comment_problem_membership (
     request_ref, signal_ordinal, definition_ref, origin_invocation_ref, created_at
 )
 SELECT request_ref, 0, definition_ref, md5('v2-invocation')::uuid, '2026-11-09T00:00:00Z'
-FROM v2_refresh_seed;
+FROM v2_refresh_seed WHERE comment_id <> 'c-work-0-505';
 
 INSERT INTO linggan_comment_clean_cache (
     source_ref, cleaner_version, raw_sha256, research_text, clean_state, clean_reasons, created_at
@@ -76,13 +78,21 @@ ON CONFLICT (material_ref) DO NOTHING;
 
 INSERT INTO linggan_material_comment_platform_time (
     content_public_ref, comment_external_id, published_at, precision, source_package_ref,
-    protocol_version, created_at
+    protocol_version, created_at, source_kind
 )
 SELECT c.content_public_ref, c.comment_external_id,
        CASE c.comment_external_id WHEN 'c-work-0-201' THEN '2026-10-01T00:00:00Z'::timestamptz
-                                 ELSE '2026-11-05T00:00:00Z'::timestamptz END,
-       'millisecond', c.package_ref, 1, '2026-11-09T00:00:00Z'
-FROM linggan_material_comment c WHERE c.comment_external_id IN ('c-work-0-201', 'c-work-1-201');
+                                 WHEN 'c-work-0-309' THEN '2026-10-01T00:00:00Z'::timestamptz
+                                 WHEN 'c-work-0-505' THEN '2026-10-11T00:01:45Z'::timestamptz
+                                 WHEN 'c-work-1-201' THEN '2026-11-05T00:00:00Z'::timestamptz
+                                 ELSE '2026-10-10T16:00:00Z'::timestamptz END,
+       CASE WHEN c.comment_external_id = 'c-work-0-312' THEN 'day' ELSE 'millisecond' END,
+       c.package_ref, 1, '2026-11-09T00:00:00Z',
+       CASE WHEN c.comment_external_id = 'c-work-0-312' THEN 'display_full_date' ELSE 'epoch' END
+FROM linggan_material_comment c
+WHERE c.comment_external_id IN (
+    'c-work-0-201', 'c-work-1-201', 'c-work-0-312', 'c-work-0-313', 'c-work-0-309', 'c-work-0-505'
+);
 
 -- Force one projected v1 problem to use a different ID from the comment research identity.
 INSERT INTO linggan_opportunity_problem (problem_ref, source_ref, source_definition_ref, domain_ref, label)
