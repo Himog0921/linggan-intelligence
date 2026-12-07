@@ -406,6 +406,15 @@ export type NativePublicationCommand = {
 export async function createNativePublication(command: NativePublicationCommand & { requestId: string }) {
   return nativeCommand("/api/local/ops/native/publications", { ...command, publishedAt: null }, command.requestId);
 }
+
+export function nativeBatchFailure(error: unknown): "session_expired" | "rejected" | "unconfirmed" {
+  if (!(error instanceof ApiError) || error.failure.kind !== "http") return "unconfirmed";
+  // A session can expire between independently committed rows. Keep the original IDs on 401.
+  const { status } = error.failure;
+  if (status === 401) return "session_expired";
+  return status >= 400 && status < 500 ? "rejected" : "unconfirmed";
+}
+
 /**
  * Batch writes still carry a receipt for every caller-owned request identity.
  * The transport response is not evidence of success unless every returned

@@ -8,12 +8,13 @@ import type {
   Publication,
 } from "./api";
 export const missing = "—";
-export function publicationBatchTitle(item: Pick<Publication, "title" | "url">) {
+export function publicationBatchTitle(item: Pick<Publication, "source" | "title" | "url">) {
   if (item.title?.trim()) return item.title;
   // Show a short locator for untitled works without repeating the URL or tracking parameters.
   const normalized = safeHref(item.url);
   const locator = normalized ? new URL(normalized).pathname.split("/").filter(Boolean).at(-1) : undefined;
-  return locator ? `标题未迁入 · ${locator}` : "标题未迁入";
+  const missingTitle = item.source === "imported" ? "标题未迁入" : "暂无标题";
+  return locator ? `${missingTitle} · ${locator}` : missingTitle;
 }
 export function count(value: number | null | undefined) {
   if (value == null)

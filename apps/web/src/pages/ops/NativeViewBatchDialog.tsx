@@ -1,6 +1,5 @@
 import { useRef, useState, type FormEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { ApiError } from "../../shared/api";
 import { ActionButton } from "../../shared/ActionButton";
 import * as api from "./api";
 import { publicationBatchTitle } from "./format";
@@ -14,7 +13,8 @@ function localMinute(date = new Date()) {
 }
 
 type Values = Record<string, string>;
-type RowResult = { saved: boolean; text: string };
+type RowResult = { saved: true; viewCount: number } | { saved: false; text: string };
+type ViewReport = api.NativeViewBatchReport & { reportKind: "value"; viewCount: number };
 
 /**
  * A batch represents multiple independently durable reports, not one bulk
@@ -23,7 +23,7 @@ type RowResult = { saved: boolean; text: string };
  */
 export function NativeViewBatchDialog({ publications, close }: { publications: readonly api.Publication[]; close: () => void }) {
   const client = useQueryClient();
-  const pending = useRef<api.NativeViewBatchReport[] | null>(null);
+  const pending = useRef<ViewReport[] | null>(null);
   const [selected, setSelected] = useState<Values>({});
   const [initialTime] = useState(localMinute);
   const [asOf, setAsOf] = useState(initialTime);
@@ -97,14 +97,16 @@ export function NativeViewBatchDialog({ publications, close }: { publications: r
       const next: Record<string, RowResult> = {};
       const failed = new Set<string>();
       for (const [index, item] of receipt.items.entries()) {
-        const ref = reports[index]!.publicationRef;
-        const saved = item.outcome === "accepted" || item.outcome === "unchanged";
-        const text = saved ? "已保存"
-          : item.code === "ops_native_as_of_invalid" ? "采样时间无效，请检查。"
+        const { publicationRef, viewCount } = reports[index]!;
+        if (item.outcome === "accepted" || item.outcome === "unchanged") {
+          next[publicationRef] = { saved: true, viewCount };
+          continue;
+        }
+        const text = item.code === "ops_native_as_of_invalid" ? "采样时间无效，请检查。"
           : item.code === "ops_native_forbidden" ? "没有修改该条阅读量的权限。"
           : "未能保存，请核对阅读量后重试。";
-        next[ref] = { saved, text };
-        if (!saved) failed.add(ref);
+        next[publicationRef] = { saved: false, text };
+        failed.add(publicationRef);
       }
       const count = reports.length - failed.size;
       pending.current = null;
@@ -115,13 +117,16 @@ export function NativeViewBatchDialog({ publications, close }: { publications: r
       if (!failed.size) { close(); return; }
       setMessage(`已写入 ${count} 条，${failed.size} 条待修正。失败项已保留。`);
     } catch (error) {
-      if (!(error instanceof ApiError) || !error.answered || (error.failure.kind === "http" && error.failure.status >= 500)) {
-        setRetrySameRequest(true);
-        setMessage("提交结果未确认。请保持选择、数值和采样时间不变并重试同一批请求，系统会按每条原请求身份返回既有结果。");
-      } else {
+      const failure = api.nativeBatchFailure(error);
+      if (failure === "rejected") {
         pending.current = null;
         setRetrySameRequest(false);
         setMessage(`服务器拒绝：${api.reason(error)}`);
+      } else {
+        setRetrySameRequest(true);
+        setMessage(failure === "session_expired"
+          ? "登录已失效，提交结果未确认。请用原账号重新登录，再重试同一批请求。"
+          : "提交结果未确认。请保持选择、数值和采样时间不变并重试同一批请求，系统会按每条原请求身份返回既有结果。");
       }
     } finally { setSubmitting(false); }
   }
@@ -156,11 +161,11 @@ export function NativeViewBatchDialog({ publications, close }: { publications: r
             <td className={styles.meta}>{item.businessDate}</td>
             <td>
               <input type="number" name={`view-${item.ref}`} className={styles.numeric} aria-label={`阅读量：${label}`}
-                required={checked} min="0" step="1" inputMode="numeric" value={selected[item.ref] ?? ""}
+                required={checked} min="0" step="1" inputMode="numeric" value={result?.saved ? result.viewCount : selected[item.ref] ?? ""}
                 placeholder={item.views.value?.toString() ?? "待填"} aria-invalid={!!result && !result.saved}
                 aria-describedby={result ? errorId : undefined} disabled={!checked || locked}
                 onChange={event => changeValue(item.ref, event.target.value)} />
-              {result ? <span id={errorId} className={`${styles.feedback} ${result.saved ? styles.success : styles.error}`}>{result.text}</span> : null}
+              {result ? <span id={errorId} className={`${styles.feedback} ${result.saved ? styles.success : styles.error}`}>{result.saved ? "已保存" : result.text}</span> : null}
             </td>
           </tr>;
         })}</tbody>

@@ -1,6 +1,5 @@
 import { useRef, useState, type FormEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { ApiError } from "../../shared/api";
 import { ActionButton } from "../../shared/ActionButton";
 import * as api from "./api";
 import { platformLabel, safeHref } from "./format";
@@ -146,13 +145,16 @@ export function NativePublicationBatchDialog({ accounts, close }: {
       setUnconfirmed(false);
       if (count) await Promise.all(["publications", "daily", "summary"].map(key => client.invalidateQueries({ queryKey: ["ops", key] })));
     } catch (error) {
-      if (error instanceof ApiError && error.failure.kind === "http" && error.failure.status < 500) {
+      const failure = api.nativeBatchFailure(error);
+      if (failure === "rejected") {
         pending.current = null;
         setUnconfirmed(false);
         setMessage(`登记未受理：${api.reason(error)}`);
       } else {
         setUnconfirmed(true);
-        setMessage("登记结果待核实。请重试原请求，已登记记录不会重复写入。");
+        setMessage(failure === "session_expired"
+          ? "登录已失效，登记结果待核实。请用原账号重新登录，再重试同一批请求。"
+          : "登记结果待核实。请重试原请求，已登记记录不会重复写入。");
       }
     } finally {
       setSubmitting(false);

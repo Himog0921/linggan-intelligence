@@ -29,11 +29,15 @@ it("retains only answered failed view reports for a corrected targeted retry", a
   await waitFor(() => expect(api.recordNativeViewBatch).toHaveBeenCalledOnce());
   expect(screen.getByRole("status")).toHaveTextContent("已写入 1 条，1 条待修正。失败项已保留。");
   expect(screen.getByLabelText("选择：第一条")).not.toBeChecked();
+  expect(screen.getByLabelText("阅读量：第一条")).toHaveValue(0);
   expect(screen.getByLabelText("选择：第二条")).toBeChecked();
   expect(screen.getByText("未能保存，请核对阅读量后重试。")).toBeInTheDocument();
 });
 
-for (const failure of [{ kind: "network" } as const, { kind: "http", status: 503, code: "unavailable" } as const]) it(`locks a ${failure.kind} batch and retries each original request identity`, async () => {
+for (const failure of [
+  { kind: "network" } as const, { kind: "http", status: 503, code: "unavailable" } as const,
+  { kind: "http", status: 401, code: "ops_auth_session_required" } as const,
+]) it(`locks a ${failure.kind === "http" ? failure.status : failure.kind} batch and retries each original request identity`, async () => {
   const close = vi.fn();
   vi.mocked(api.recordNativeViewBatch)
     .mockRejectedValueOnce(new ApiError(failure))
@@ -43,6 +47,7 @@ for (const failure of [{ kind: "network" } as const, { kind: "http", status: 503
   fireEvent.change(screen.getByLabelText("阅读量：第一条"), { target: { value: "0" } });
   fireEvent.click(screen.getByRole("button", { name: "保存批量阅读量" }));
   await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("提交结果未确认"));
+  if (failure.kind === "http" && failure.status === 401) expect(screen.getByRole("status")).toHaveTextContent("请用原账号重新登录");
   expect(screen.getByLabelText("阅读量：第一条")).toBeDisabled();
   fireEvent.click(screen.getByRole("button", { name: "重试同一批请求" }));
   await waitFor(() => expect(api.recordNativeViewBatch).toHaveBeenCalledTimes(2));

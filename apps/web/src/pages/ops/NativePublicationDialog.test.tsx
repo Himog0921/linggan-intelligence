@@ -56,8 +56,12 @@ it("submits independently editable accounts, dates and titles, then retries only
   expect(submit.mock.calls[1]?.[0][0]?.requestId).not.toEqual(submit.mock.calls[0]?.[0][1]?.requestId);
 });
 
-for (const batchMode of [false, true]) for (const failure of [{ kind: "network" } as const, { kind: "http", status: 503, code: "unavailable" } as const]) {
-  it(`replays the frozen ${batchMode ? "batch" : "single"} publication after ${failure.kind} uncertainty`, async () => {
+const sessionFailure = { kind: "http", status: 401, code: "ops_auth_session_required" } as const;
+for (const batchMode of [false, true]) for (const failure of [
+  { kind: "network" } as const, { kind: "http", status: 503, code: "unavailable" } as const,
+  ...(batchMode ? [sessionFailure] : []),
+]) {
+  it(`replays the frozen ${batchMode ? "batch" : "single"} publication after ${failure.kind === "http" ? failure.status : failure.kind} uncertainty`, async () => {
     const close = vi.fn();
     const command = vi.mocked(batchMode ? api.createNativePublicationBatch : api.createNativePublication);
     command.mockRejectedValue(new ApiError(failure));
@@ -71,6 +75,7 @@ for (const batchMode of [false, true]) for (const failure of [{ kind: "network" 
     fireEvent.change(url, { target: { value: "https://example.test/one" } });
     fireEvent.click(screen.getByRole("button", { name: batchMode ? "登记 1 条" : "登记发布" }));
     await screen.findByRole("button", { name: retryLabel });
+    if (failure === sessionFailure) expect(screen.getByRole("status")).toHaveTextContent("请用原账号重新登录");
     expect(date).toBeDisabled();
     expect(url).toBeDisabled();
     const original = command.mock.calls.at(-1)![0];
