@@ -998,7 +998,12 @@ async fn stopped_and_running_runs_settle_expired_leases_differently() {
             // Upgrading can encounter a queued row left by the older stop path.
             sqlx::query("UPDATE collection_work_order SET queue_state='queued' WHERE work_order_ref IN (SELECT work_order_ref FROM collection_run_order WHERE run_ref=$1)")
                 .bind(run).execute(db.pool()).await.unwrap();
-            assert_eq!(linggan_evidence::reconcile_collection_work_orders(&db).await.unwrap(), 1);
+            assert_eq!(
+                linggan_evidence::reconcile_collection_work_orders(&db)
+                    .await
+                    .unwrap(),
+                1
+            );
             assert_eq!(sqlx::query_scalar::<_, String>("SELECT queue_state FROM collection_run_order JOIN collection_work_order USING(work_order_ref) WHERE run_ref=$1").bind(run).fetch_one(db.pool()).await.unwrap(), "cancelled");
         }
         assert_eq!(
@@ -1617,6 +1622,81 @@ async fn legacy_grouping_keeps_archive_rounds_supplements_and_unknown_history_se
         assert_eq!(row["comment_mode"], serde_json::Value::Null);
         assert_eq!(row["new_comments"], serde_json::Value::Null);
     }
+
+    sqlx::query(
+        "UPDATE collection_work_order SET queue_state='legacy' WHERE work_order_ref IN ($1,$2)",
+    )
+    .bind(archive)
+    .bind(unknown)
+    .execute(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(read_run(&db, unknown, d).await.unwrap()["ended"], true);
+    // A historical root still has active work while its grouped child is queued.
+    assert_eq!(read_run(&db, archive, d).await.unwrap()["ended"], false);
+    let mut query = RunQuery {
+        domain_ref: Some(d),
+        filter: Some("active".into()),
+        ..Default::default()
+    };
+    let active = list_runs(&db, &query).await.unwrap();
+    assert_eq!(active["total"], 4);
+    assert_eq!(active["items"].as_array().unwrap().len(), 4);
+
+    let station_ref = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO execution_station(station_ref,display_name) VALUES($1,'合成历史工位')",
+    )
+    .bind(station_ref)
+    .execute(db.pool())
+    .await
+    .unwrap();
+    sqlx::query("UPDATE collection_work_order SET queue_state='leased' WHERE work_order_ref=$1")
+        .bind(child)
+        .execute(db.pool())
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO collection_work_order_lease(lease_ref,work_order_ref,station_ref,capture_identity,expires_at) VALUES($1,$2,$3,'{}',scope_001_now()+interval '1 hour')")
+        .bind(Uuid::new_v4())
+        .bind(child)
+        .bind(station_ref)
+        .execute(db.pool())
+        .await
+        .unwrap();
+    assert_eq!(read_run(&db, archive, d).await.unwrap()["live_leases"], 1);
+    sqlx::query("UPDATE collection_work_order_lease SET released_at=scope_001_now(),release_reason='completed' WHERE work_order_ref=$1")
+        .bind(child)
+        .execute(db.pool())
+        .await
+        .unwrap();
+    sqlx::query("UPDATE collection_work_order SET queue_state='completed' WHERE work_order_ref=$1")
+        .bind(child)
+        .execute(db.pool())
+        .await
+        .unwrap();
+
+    let ended_archive = read_run(&db, archive, d).await.unwrap();
+    assert_eq!(ended_archive["ended"], true);
+    assert_eq!(ended_archive["live_leases"], 0);
+
+    sqlx::query("UPDATE collection_work_order SET expires_at=scope_001_now()-interval '1 hour' WHERE work_order_ref=$1").bind(explicit).execute(db.pool()).await.unwrap();
+    assert_eq!(read_run(&db, explicit, d).await.unwrap()["ended"], true);
+    assert_eq!(
+        sqlx::query_scalar::<_, String>(
+            "SELECT queue_state FROM collection_work_order WHERE work_order_ref=$1"
+        )
+        .bind(explicit)
+        .fetch_one(db.pool())
+        .await
+        .unwrap(),
+        "queued",
+        "the view does not cancel expired orders"
+    );
+
+    query.filter = Some("ended".into());
+    let ended = list_runs(&db, &query).await.unwrap();
+    assert_eq!(ended["total"], 3);
+    assert_eq!(ended["items"].as_array().unwrap().len(), 3);
     assert_eq!(
         sqlx::query_scalar::<_, i64>("SELECT count(*) FROM linggan_runtime_task")
             .fetch_one(db.pool())
