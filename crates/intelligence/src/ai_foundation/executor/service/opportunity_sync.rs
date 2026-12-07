@@ -21,7 +21,9 @@ use tokio::{sync::Mutex, time::Instant};
 use uuid::Uuid;
 
 mod failure_log;
+mod v2;
 use failure_log::FailureLog;
+use v2::SnapshotSchedule;
 
 /// A round stops starting new card batches after this budget; the next tick continues.
 const CARD_ROUND_BUDGET: Duration = Duration::from_secs(120);
@@ -39,6 +41,7 @@ pub(super) struct OpportunitySync {
     needs_catchup: AtomicBool,
     next_metrics: Mutex<Instant>,
     next_mention_diagnostics: Mutex<Instant>,
+    v2_snapshot: Option<SnapshotSchedule>,
 }
 
 impl OpportunitySync {
@@ -46,7 +49,12 @@ impl OpportunitySync {
         if std::env::var("LINGGAN_OPPORTUNITY_CARD").as_deref() != Ok("enabled") {
             return None;
         }
-        Some(Arc::new(Self {
+        let v2_enabled = std::env::var("LINGGAN_OPPORTUNITY_V2").as_deref() == Ok("enabled");
+        Some(Arc::new(Self::new(v2_enabled)))
+    }
+
+    fn new(v2_enabled: bool) -> Self {
+        Self {
             pending: AtomicBool::new(true),
             failures: FailureLog::default(),
             gate_active: AtomicBool::new(false),
@@ -54,11 +62,28 @@ impl OpportunitySync {
             needs_catchup: AtomicBool::new(true),
             next_metrics: Mutex::new(Instant::now()),
             next_mention_diagnostics: Mutex::new(Instant::now()),
-        }))
+            v2_snapshot: v2_enabled.then(SnapshotSchedule::new),
+        }
     }
 
     pub(super) fn request(&self) {
         self.pending.store(true, Ordering::Release);
+    }
+
+    pub(super) fn v2_enabled(&self) -> bool {
+        self.v2_snapshot.is_some()
+    }
+
+    pub(super) fn request_v2(&self) {
+        if let Some(snapshot) = &self.v2_snapshot {
+            snapshot.request();
+        }
+    }
+
+    pub(super) async fn run_v2_if_pending(&self, database: &Database) {
+        if let Some(snapshot) = &self.v2_snapshot {
+            snapshot.run_if_due(database).await;
+        }
     }
 
     pub(super) fn gate_active(&self) -> bool {
@@ -419,15 +444,7 @@ mod tests {
             .execute(db.pool())
             .await
             .unwrap();
-        let sync = OpportunitySync {
-            pending: AtomicBool::new(false),
-            failures: FailureLog::default(),
-            gate_active: AtomicBool::new(true),
-            gate_connection: Mutex::new(None),
-            needs_catchup: AtomicBool::new(false),
-            next_metrics: Mutex::new(Instant::now()),
-            next_mention_diagnostics: Mutex::new(Instant::now()),
-        };
+        let sync = OpportunitySync::new(false);
         assert!(sync.due_card_domains(&db, false).await.unwrap().is_empty());
         assert!(sync.due_card_domains(&db, true).await.unwrap().is_empty());
         let queued: bool = sqlx::query_scalar(
