@@ -9,6 +9,12 @@ mod definition_repair;
 pub use comments::{Retry as RetryCommentAssignment, retry as retry_comment_assignment};
 mod producer;
 pub use producer::tick;
+
+#[derive(Default, Serialize)]
+struct AgeCursor {
+    recent: Option<Uuid>,
+    historical: Option<Uuid>,
+}
 pub(super) const RETRY_CANDIDATES: &str = concat!(
     "WITH reentry AS (",
     include_str!("topic_research_automation/assignment_reentry.sql"),
