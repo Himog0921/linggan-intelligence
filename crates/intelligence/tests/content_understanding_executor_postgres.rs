@@ -701,12 +701,26 @@ async fn l1_round_trip(late: bool) {
         baseline["properties"]["evidenceCandidates"]
     );
     let image_count = packet["material"]["images"].as_array().unwrap().len();
-    let max_chars =
-        schema["properties"]["imageReadings"]["items"]["properties"]["text"]["maxLength"]
-            .as_u64()
-            .unwrap() as usize;
+    let max_chars = packet["imageReadingBudget"]["maxCharsPerImage"]
+        .as_u64()
+        .unwrap() as usize;
     assert!(image_count > 0 && max_chars * image_count <= 4096 / 3);
-    assert!(schema["description"].as_str().unwrap().contains("deferred"));
+    assert_eq!(schema, &baseline);
+    assert!(
+        packet["imageReadingBudget"]["instruction"]
+            .as_str()
+            .unwrap()
+            .contains("deferred")
+    );
+    let prompt = wire::text(request, "user");
+    assert!(
+        prompt.find(r#""resultSchema":"#).unwrap()
+            < prompt.find(r#""imageReadingBudget":"#).unwrap()
+    );
+    assert!(
+        prompt.find(r#""imageReadingBudget":"#).unwrap()
+            < prompt.find(r#""imageInventory":"#).unwrap()
+    );
     assert!(serde_json::from_str::<Value>(&raw).is_err());
     let repair: String = sqlx::query_scalar(
         "SELECT result->>'replyRepair' FROM linggan_model_invocation WHERE invocation_ref=$1",

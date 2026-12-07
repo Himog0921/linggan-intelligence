@@ -96,10 +96,16 @@ pub(super) async fn prepare_with_images_in(
         ])
         .into());
     }
+    let user_prompt = if item.task_key == TaskKey::ContentUnderstanding {
+        crate::ai_foundation::content_understanding::render_prompt(&input.payload)
+            .map_err(|_| ExecutorError::Invalid)?
+    } else {
+        input.payload.to_string()
+    };
     let mut request = model.request(
         secrets.get(workspace, model.secret_ref)?,
         system,
-        input.payload.to_string(),
+        user_prompt,
         Some(input.response_schema),
     );
     request.images = images;
