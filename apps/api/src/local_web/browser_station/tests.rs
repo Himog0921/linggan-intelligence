@@ -210,7 +210,31 @@ async fn public_browser_devices_pair_race_deliver_and_replace() {
             .0,
         StatusCode::FORBIDDEN
     );
-    bind(&database, &a, &paired_a, "synthetic-browser-a").await;
+    let observation_path = "/api/browser/v1/account-observation";
+    let observation = json!({
+        "installationRef": paired_a["installationRef"],
+        "installationCredential": a.credential,
+        "observation": {
+            "signal": "authenticated_observed",
+            "rawPlatformAccountId": "synthetic-browser-a"
+        }
+    });
+    let (status, rejected) = send(&app, observation_path, Some(&b), observation.clone()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{rejected}");
+    let (status, receipt) = send(&app, observation_path, Some(&a), observation).await;
+    assert_eq!(status, StatusCode::OK, "{receipt}");
+    assert_eq!(receipt["outcome"], "observed");
+    assert_eq!(receipt["installationRef"], paired_a["installationRef"]);
+    assert_eq!(receipt["eligibilityState"], "usable");
+    assert_eq!(receipt["bindingRequired"], true);
+    bind_observation_account(
+        &database,
+        serde_json::from_value(receipt["accountRef"].clone()).unwrap(),
+        serde_json::from_value(receipt["installationRef"].clone()).unwrap(),
+        "person",
+    )
+    .await
+    .unwrap();
     bind(&database, &b, &paired_b, "synthetic-browser-b").await;
 
     let query = "公网工位竞领测试";

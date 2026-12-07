@@ -302,7 +302,32 @@ macro_rules! dispatch_operation {
     };
 }
 
-dispatch_operation!(account_observation, report_account);
+async fn account_observation(
+    State(state): State<LocalWebState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let (identity, station) = match authenticate(&state, &headers).await {
+        Ok(authenticated) => authenticated,
+        Err(response) => return response,
+    };
+    let Ok(mut fields) = serde_json::from_slice::<serde_json::Map<String, Value>>(&body) else {
+        return fail(StatusCode::UNPROCESSABLE_ENTITY, "browser_request_invalid");
+    };
+    if fields.get("installationRef") != Some(&json!(station.installation_ref)) {
+        return fail(StatusCode::FORBIDDEN, "browser_producer_mismatch");
+    }
+    // Preserve the account handler's closed request keyed by the installation reference.
+    fields.insert(
+        "installationCredential".to_owned(),
+        Value::String(identity.credential),
+    );
+    match serde_json::to_vec(&fields) {
+        Ok(body) => collection_dispatch::report_account(State(state), Bytes::from(body)).await,
+        Err(_) => unavailable(),
+    }
+}
+
 dispatch_operation!(dispatch_failure, failure);
 dispatch_operation!(detail_grant, grant_detail_page_session_route);
 dispatch_operation!(
