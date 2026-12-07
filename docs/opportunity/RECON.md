@@ -714,3 +714,373 @@ multi_identities|28423  admitted_after_work_first_package|11643
 - 机会列表、卡片和依据的现有读取位于 `crates/intelligence/src/opportunity/card/read.rs:493,345,657`，路由和状态开关位于 `apps/api/src/local_web/opportunity_api.rs:64`。列表目前按问题 ID 分页，不返回同协议周对比；需求周期由 `crates/intelligence/src/opportunity/card/groups.rs:17` 按时间正序组装。
 - 页面和服务器入口分别登记在 `apps/web/src/app/pages.ts` 与 `apps/api/src/local_web/web_app.rs:22`；全局壳为 `apps/web/src/app/AppShell.tsx:44`，现有领域上下文与选择器为 `apps/web/src/corpus/useCorpusShell.ts:8` 和 `apps/web/src/corpus/DomainPicker.tsx:20`。
 - `apps/web/src/app/navigation.ts:11` 的“洞察”目前禁用；用户问题、证据库和创作者的现有路径为 `/corpus/comments?view=problems`、`/corpus/evidence`、`/corpus/creators`。开关关闭时原导航必须保持原状。
+
+## §8 v2 补充勘察
+
+2026-12-07，本机开发库。规格基线为 PR #708 的 `ab58cba8`。数据库迁移账本按编号最后一条是 `0254_public_browser_pairing`。复跑时把各节 SQL 放在连接命令的末行 `SQL` 之前，在同一个强制只读会话执行。
+
+```bash
+docker exec -i -e PGOPTIONS='-c default_transaction_read_only=on -c statement_timeout=120000' linggan-intelligence-postgres-1 psql -X -v ON_ERROR_STOP=1 -U linggan_dev_admin -d linggan_intelligence_dev <<'SQL'
+\pset format unaligned
+\pset footer off
+\set adhd 00000000-0000-4000-8000-000000000001
+SELECT current_database(), current_setting('transaction_read_only'), current_setting('TimeZone'), now();
+SELECT migration_id FROM linggan_local_schema_migration ORDER BY migration_id DESC LIMIT 1;
+SQL
+```
+
+```text
+current_database|current_setting|current_setting|now
+linggan_intelligence_dev|on|Etc/UTC|2026-12-07 09:26:09.218323+00
+migration_id
+0254_public_browser_pairing
+```
+
+### 8.1 ADHD 已核验问题与未撤回原声
+
+**37 个已核验问题，37 个至少有一条未撤回原声。** 评论研究 `state = 'formal'` 对应机会卡的「已核验」。当前支持视图已经排除受限来源并沿问题合并关系归并。原声计数进一步要求当前仍有可读评论，且正文与研究时的来源一致。正文比较只在库内执行。
+
+```sql
+SELECT state, count(*) FROM linggan_comment_problem_current
+WHERE domain_ref = :'adhd' GROUP BY state ORDER BY state;
+
+WITH formal AS MATERIALIZED (
+  SELECT problem_ref FROM linggan_comment_problem_current
+  WHERE domain_ref = :'adhd' AND state = 'formal'
+), voices AS (
+  SELECT DISTINCT s.problem_ref
+  FROM linggan_comment_problem_support s
+  JOIN formal f USING (problem_ref)
+  JOIN linggan_comment_research_request r USING (request_ref)
+  JOIN linggan_material_comment original ON original.material_ref = r.source_ref
+  JOIN linggan_material_comment_current c
+    ON (c.content_public_ref, c.comment_external_id) = (s.work_ref, s.comment_external_id)
+  WHERE s.domain_ref = :'adhd'
+    AND c.body_state = 'KNOWN' AND c.body_text = original.body_text
+)
+SELECT count(*) AS formal, count(v.problem_ref) AS with_voice
+FROM formal f LEFT JOIN voices v USING (problem_ref);
+```
+
+```text
+state|count
+candidate|170
+formal|37
+formal|with_voice
+37|37
+```
+
+核对命令 `rg -n 'linggan_comment_problem_(current|support)|formal' database/migrations/0230_comment_understanding.sql crates/intelligence/src/opportunity/card.rs`。定位到 0230 的当前支持和状态视图，以及机会卡从评论研究读取 `formal` 状态的代码。
+
+### 8.2 快照重建计算耗时
+
+同一只读会话对同一条聚合连续执行三次，耗时 **348.522、328.133、328.211 ms**，中位数 **328.211 ms**。每次均排出 37 张需求侧候选卡，共选出 94 条代表原声，20 张卡各有 3 条。查询按当前分类版本复用提及投影和评论者哈希，跨采集协议去重。排名依次按近 30 天新增人数和累计人数降序。完全并列以问题 ID 固定顺序，原声点赞并列以稳定评论标识固定顺序。这两个顺序只用于本次测量。角度校验、策略资格、墓碑输出及快照写入留给实施卡验证。
+
+近 30 天按平台评论时间和 PostgreSQL 会话的 UTC 时钟计算。问题内有一条未定时提及的评论者，其首次提及时间无法完整确认，本次保守排除该评论者的新增计数。114 个问题内去重计数中有 86 个受此影响，确认新增为 0。该结果不足以判断真实新增人数为 0。A2 在隔离库补测写入和重复重建。
+
+先校验当前正式问题的支持信号是否有提及投影，再在同一会话打开 `\timing on`，把后一条 SQL 连续执行三次，最后执行 `\timing off`。最外层只返回聚合。
+
+```sql
+WITH formal AS MATERIALIZED (
+  SELECT problem_ref FROM linggan_comment_problem_current
+  WHERE domain_ref = :'adhd' AND state = 'formal'
+), active_mentions AS MATERIALIZED (
+  SELECT m.content_ref, m.comment_external_id, m.source_request_ref, m.source_signal_ordinal,
+         m.commenter_hash, p.source_ref AS problem_ref
+  FROM linggan_opportunity_current_comment_mention m
+  JOIN linggan_opportunity_problem p USING (problem_ref)
+  JOIN formal f ON f.problem_ref = p.source_ref
+  JOIN linggan_opportunity_taxonomy_version v
+    ON v.domain_ref = p.domain_ref AND v.version = m.taxonomy_version
+  WHERE p.domain_ref = :'adhd' AND m.excluded_reason IS DISTINCT FROM 'marketing'
+)
+SELECT count(*) AS support_signals,
+       count(m.source_request_ref) AS projected_signals,
+       count(m.commenter_hash) AS projected_signals_with_hash
+FROM linggan_comment_problem_support s JOIN formal f USING (problem_ref)
+LEFT JOIN active_mentions m ON m.problem_ref = s.problem_ref
+  AND (m.source_request_ref, m.source_signal_ordinal) = (s.request_ref, s.signal_ordinal)
+WHERE s.domain_ref = :'adhd';
+
+WITH formal AS MATERIALIZED (
+  SELECT problem_ref FROM linggan_comment_problem_current
+  WHERE domain_ref = :'adhd' AND state = 'formal'
+), mentions AS MATERIALIZED (
+  SELECT p.source_ref AS problem_ref, m.content_ref, m.comment_external_id,
+         m.commenter_hash, m.source_material_ref
+  FROM linggan_opportunity_current_comment_mention m
+  JOIN linggan_opportunity_problem p USING (problem_ref)
+  JOIN formal f ON f.problem_ref = p.source_ref
+  JOIN linggan_opportunity_taxonomy_version v
+    ON v.domain_ref = p.domain_ref AND v.version = m.taxonomy_version
+  WHERE p.domain_ref = :'adhd' AND m.excluded_reason IS DISTINCT FROM 'marketing'
+), timed AS MATERIALIZED (
+  SELECT m.*, t.published_at
+  FROM mentions m LEFT JOIN linggan_material_comment_platform_time_current t
+    ON (t.content_public_ref, t.comment_external_id) = (m.content_ref, m.comment_external_id)
+), first_mention AS (
+  SELECT problem_ref, commenter_hash,
+         min(published_at) AS first_at, bool_or(published_at IS NULL) AS undated
+  FROM timed WHERE commenter_hash IS NOT NULL GROUP BY problem_ref, commenter_hash
+), people AS (
+  SELECT problem_ref, count(*) AS total_people,
+         count(*) FILTER (WHERE NOT undated
+           AND first_at >= statement_timestamp() - interval '30 days'
+           AND first_at <= statement_timestamp()) AS new_people,
+         count(*) FILTER (WHERE undated) AS people_with_undated_mention
+  FROM first_mention GROUP BY problem_ref
+), works AS (
+  SELECT problem_ref, count(DISTINCT content_ref) AS work_count
+  FROM mentions GROUP BY problem_ref
+), voice_source AS MATERIALIZED (
+  SELECT DISTINCT m.problem_ref, m.content_ref, m.comment_external_id
+  FROM mentions m
+  JOIN linggan_material_comment original ON original.material_ref = m.source_material_ref
+  JOIN linggan_material_comment_current c
+    ON (c.content_public_ref, c.comment_external_id) = (m.content_ref, m.comment_external_id)
+  WHERE c.body_state = 'KNOWN' AND c.body_text = original.body_text
+    AND NOT EXISTS (
+      SELECT 1 FROM linggan_material_comment_restriction r
+      WHERE (r.content_public_ref, r.comment_external_id) = (m.content_ref, m.comment_external_id)
+    )
+), like_heads AS (
+  SELECT DISTINCT ON (c.content_public_ref, c.comment_external_id)
+         c.content_public_ref, c.comment_external_id, e.like_count
+  FROM (SELECT DISTINCT content_ref, comment_external_id FROM voice_source) v
+  JOIN linggan_material_comment c
+    ON (c.content_public_ref, c.comment_external_id) = (v.content_ref, v.comment_external_id)
+  JOIN linggan_material_comment_engagement e USING (material_ref)
+  JOIN linggan_runtime_capture_package pack ON pack.package_ref = c.package_ref
+  WHERE e.like_count_state = 'KNOWN'
+    AND pack.accepted_at <= statement_timestamp() AND c.created_at <= statement_timestamp()
+    AND e.created_at <= statement_timestamp()
+    AND linggan_opportunity_observed_at(c.observed_at) IS NOT NULL
+  ORDER BY c.content_public_ref, c.comment_external_id,
+           linggan_opportunity_observed_at(c.observed_at) DESC, c.created_at DESC, c.material_ref DESC
+), picked AS (
+  SELECT v.problem_ref, v.content_ref, v.comment_external_id,
+         row_number() OVER (PARTITION BY v.problem_ref
+           ORDER BY l.like_count DESC NULLS LAST, v.content_ref, v.comment_external_id) AS voice_rank
+  FROM voice_source v LEFT JOIN like_heads l
+    ON (l.content_public_ref, l.comment_external_id) = (v.content_ref, v.comment_external_id)
+), voices AS (
+  SELECT problem_ref, count(*) AS voice_count,
+         array_agg(ROW(content_ref, comment_external_id) ORDER BY voice_rank) AS voice_refs
+  FROM picked WHERE voice_rank <= 3 GROUP BY problem_ref
+), ranked AS (
+  SELECT v.voice_count, v.voice_refs, w.work_count, p.total_people, p.new_people,
+         p.people_with_undated_mention,
+         row_number() OVER (ORDER BY p.new_people DESC NULLS LAST,
+           p.total_people DESC NULLS LAST, v.problem_ref) AS position
+  FROM voices v JOIN works w USING (problem_ref) LEFT JOIN people p USING (problem_ref)
+)
+SELECT count(*) AS ranked, max(position) AS max_rank, sum(work_count) AS problem_work_pairs,
+       sum(total_people) AS problem_person_pairs, sum(new_people) AS new_pairs,
+       sum(people_with_undated_mention) AS pairs_with_undated_mention,
+       sum(cardinality(voice_refs)) AS selected_voices,
+       count(*) FILTER (WHERE voice_count = 3) AS with_three_voices
+FROM ranked;
+```
+
+```text
+support_signals|projected_signals|projected_signals_with_hash
+115|115|115
+
+ranked|max_rank|problem_work_pairs|problem_person_pairs|new_pairs|pairs_with_undated_mention|selected_voices|with_three_voices
+37|37|73|114|0|86|94|20
+Time: 348.522 ms
+37|37|73|114|0|86|94|20
+Time: 328.133 ms
+37|37|73|114|0|86|94|20
+Time: 328.211 ms
+```
+
+### 8.3 主题图谱问题与回答匹配
+
+**未找到真实匹配结果，覆盖 0 个评论研究问题，D-072 的复用前提未成立。** 229 份已落库的主题图谱研究结果均来自 ADHD，且 `responseMatches` 都是空数组。另在 237 行阶段结果中查找标准字段 `responseMatches` 和紧凑字段 `rm`，未找到含状态的匹配条目。
+
+`ResponseMatch` 只有 `status`、`unanswered` 和 `evidence`。引文只带窗口片段标识和偏移；匹配条目没有评论研究的 `problem_ref`，也没有指向同一结果中讨论单元的键。按 [D-072](DECISIONS.md#d-072-供给判断复用主题图谱的问题与回答匹配) 和 [B1](playbook-v2.md#b1-外部供给接入) 停下，先补一张「新建带引文校验的匹配任务」卡，再做 B1。供给仍为未知。
+
+代码核对命令 `rg -A 6 'pub struct (ResponseMatch|Citation)' crates/intelligence/src/topic_map_research_analysis.rs` 和 `rg -n 'INSERT INTO linggan_topic_research_result|decode_compact_output' crates/intelligence/src/ai_foundation/topic_research_packet.rs crates/intelligence/src/ai_foundation/topic_research_packet/single_pass.rs`。输出定位到上述结构、标准结果写入处及紧凑输出解码处。
+
+```sql
+WITH results AS MATERIALIZED (
+  SELECT run.domain_ref, r.output_json
+  FROM linggan_topic_research_result r
+  JOIN linggan_topic_research_window w USING (window_ref)
+  JOIN linggan_topic_research_run run USING (run_ref)
+), matches AS (
+  SELECT r.domain_ref, m.value->>'status' AS status
+  FROM results r CROSS JOIN LATERAL jsonb_array_elements(r.output_json->'responseMatches') m
+)
+SELECT count(*) AS all_results, count(*) FILTER (WHERE domain_ref = :'adhd') AS adhd_results,
+       count(*) FILTER (WHERE output_json->'responseMatches' = '[]'::jsonb) AS empty_arrays,
+       (SELECT count(*) FROM matches) AS all_matches,
+       (SELECT count(*) FROM matches WHERE domain_ref = :'adhd') AS adhd_matches,
+       (SELECT count(*) FROM matches WHERE status = 'direct') AS direct,
+       (SELECT count(*) FROM matches WHERE status = 'partial') AS partial,
+       (SELECT count(*) FROM matches WHERE status = 'not_applicable') AS not_applicable,
+       (SELECT count(*) FROM matches WHERE status = 'unmatched') AS unmatched,
+       (SELECT count(*) FROM matches WHERE status = 'unknown') AS unknown
+FROM results;
+
+SELECT count(*) AS stage_rows,
+       count(*) FILTER (WHERE jsonb_path_exists(output, '$.**.responseMatches[*] ? (@.status != null)')) AS with_long_match_key,
+       count(*) FILTER (WHERE jsonb_path_exists(output, '$.**.rm[*] ? (@.status != null || @.st != null)')) AS with_short_match_key
+FROM linggan_topic_research_stage_result;
+```
+
+```text
+all_results|adhd_results|empty_arrays|all_matches|adhd_matches|direct|partial|not_applicable|unmatched|unknown
+229|229|229|0|0|0|0|0|0|0
+stage_rows|with_long_match_key|with_short_match_key
+237|0|0
+```
+
+### 8.4 评论研究的问题合并跳转
+
+**评论研究内置合并跳转，A1 可以使用评论研究的问题 ID。** 0230 的 `linggan_comment_problem_redirect` 保存问题间的合并边，撤销表排除已撤销的边，`linggan_comment_problem_resolution` 递归求当前问题。当前问题支持视图已经使用该解析结果。对 v2 的评论研究问题 ID，合并跳转可以用这条路径。v1 的 lineage 还定义了 `rename`、`split`，这两类边不在评论研究的合并解析合同内。
+
+**真实跳转样例未找到。** 本机评论研究重定向表有 0 条边，ADHD 当前发生跳转的问题有 0 个；v1 的 lineage 查询也返回 0 行。本次只能验证 schema、读取路径和空集，无法在本机验证一条真实历史跳转。A1 的停工条件是缺少合并关系机制，本次未触发。
+
+核对命令 `rg -n 'CREATE (TABLE|VIEW) linggan_comment_problem_(redirect|active_redirect|resolution|support)|relation IN' database/migrations/0230_comment_understanding.sql database/migrations/0205_opportunity_problem_taxonomy.sql`。输出定位到评论研究的合并及撤销表、有效边、递归解析和支持视图，以及 v1 的三种关系约束。
+
+```sql
+SELECT count(*) AS total, count(*) FILTER (WHERE a.redirect_ref IS NOT NULL) AS active,
+       count(*) FILTER (WHERE a.redirect_ref IS NULL) AS revoked,
+       count(*) FILTER (WHERE d.domain_ref = :'adhd') AS adhd_total,
+       count(*) FILTER (WHERE d.domain_ref = :'adhd' AND a.redirect_ref IS NOT NULL) AS adhd_active
+FROM linggan_comment_problem_redirect r
+JOIN linggan_comment_problem_definition d ON d.problem_ref = r.from_problem_ref
+LEFT JOIN linggan_comment_problem_active_redirect a USING (redirect_ref);
+
+SELECT count(*) FILTER (WHERE r.problem_ref <> r.current_ref) AS redirected_adhd
+FROM linggan_comment_problem_resolution r
+JOIN linggan_comment_problem_definition d USING (problem_ref)
+WHERE d.domain_ref = :'adhd';
+
+SELECT l.relation, count(*) AS edges,
+       count(*) FILTER (WHERE f.domain_ref = :'adhd') AS adhd_edges,
+       count(*) FILTER (WHERE a.current_ref = b.current_ref) AS same_comment_problem_destination
+FROM linggan_opportunity_problem_lineage l
+JOIN linggan_opportunity_problem f ON f.problem_ref = l.from_problem_ref
+JOIN linggan_opportunity_problem t ON t.problem_ref = l.to_problem_ref
+LEFT JOIN linggan_comment_problem_resolution a ON a.problem_ref = f.source_ref
+LEFT JOIN linggan_comment_problem_resolution b ON b.problem_ref = t.source_ref
+GROUP BY l.relation ORDER BY l.relation;
+```
+
+```text
+total|active|revoked|adhd_total|adhd_active
+0|0|0|0|0
+redirected_adhd
+0
+relation|edges|adhd_edges|same_comment_problem_destination
+（0 行）
+```
+
+### 8.5 创作备选、我方发布与阅读量
+
+关联键依次为 `idea_box.anchor_work_ref = creation_work.work_ref = publication_link.work_ref`、`publication_link.publication_ref = ops_publication.publication_ref`、`ops_publication.publication_ref = ops_view_report.publication_ref`。发布关联引用当时的 `(work_ref, revision_ref)`。读取沿用创作发布的可用性规则，排除已解除关联、已合并、缺失或已撤销的发布，并检查版本的账号归属。阅读量取每篇发布 `report_sequence` 最大的一条。无报告或最新报告为清除时，阅读量为未知。
+
+**完整真实链路未找到。** 本机创作备选 0 条，发布关联表有 2 条，起于备选的关联为 0。第二条查询选择最新可用的创作发布关联作为下游样例，读到 1 条创作、1 条关联、1 条发布、1 条阅读报告，最新阅读量 2。该样例从创作作品开始，备选节点无真实记录。
+
+核对命令 `rg -n 'anchor_work_ref|FOREIGN KEY \(work_ref,revision_ref\)|ORDER BY publication_ref, report_sequence DESC|AS available' database/migrations/0184_creation_idea_boxes.sql database/migrations/0186_creation_publication_links.sql crates/intelligence/src/ops_ledger/read.rs crates/intelligence/src/creation_assets/publications.rs`。输出定位到备选锚点、版本外键、最新阅读规则和发布可用条件。
+
+```sql
+WITH links AS MATERIALIZED (
+  SELECT i.idea_ref, i.domain_ref, l.link_ref, l.linked_at, p.publication_ref,
+         u.link_ref IS NULL AS active_link,
+         coalesce(p.merged_into_ref IS NULL AND p.missing_since_batch_ref IS NULL
+           AND (p.source_system <> 'linggan_native' OR p.native_record_state = 'active')
+           AND p.platform = 'xhs' AND p.account_ref::text = r.document->>'accountRef'
+           AND a.domain_ref = w.domain_ref AND a.ledger_state IN ('in_ledger', 'native_active')
+           AND a.platform = 'xhs', false) AS available,
+         latest.view_count
+  FROM linggan_creation_idea_box i
+  JOIN linggan_creation_work w ON w.work_ref = i.anchor_work_ref AND w.domain_ref = i.domain_ref
+  JOIN linggan_creation_publication_link l ON l.work_ref = w.work_ref
+  JOIN linggan_creation_revision r ON (r.work_ref, r.revision_ref) = (l.work_ref, l.revision_ref)
+  LEFT JOIN linggan_creation_publication_unlink u USING (link_ref)
+  JOIN linggan_ops_publication p USING (publication_ref)
+  LEFT JOIN linggan_ops_account a USING (account_ref)
+  LEFT JOIN LATERAL (
+    SELECT v.view_count FROM linggan_ops_view_report v
+    WHERE v.publication_ref = p.publication_ref ORDER BY v.report_sequence DESC LIMIT 1
+  ) latest ON true
+), sample AS (
+  SELECT * FROM links WHERE active_link AND available
+  ORDER BY (domain_ref = :'adhd') DESC, (view_count IS NOT NULL) DESC, linked_at DESC, link_ref
+  LIMIT 1
+)
+SELECT
+  (SELECT count(*) FROM linggan_creation_idea_box) AS all_ideas,
+  (SELECT count(*) FROM linggan_creation_idea_box WHERE domain_ref = :'adhd') AS adhd_ideas,
+  (SELECT count(*) FROM linggan_creation_publication_link) AS all_publication_links,
+  (SELECT count(*) FROM links) AS idea_links,
+  (SELECT count(*) FROM links WHERE active_link AND available) AS available_links,
+  (SELECT count(*) FROM links WHERE active_link AND available AND domain_ref = :'adhd') AS adhd_available_links,
+  (SELECT count(*) FROM links WHERE active_link AND available AND view_count IS NOT NULL) AS links_with_views,
+  count(DISTINCT s.idea_ref) AS sample_ideas, count(DISTINCT s.link_ref) AS sample_links,
+  count(DISTINCT s.publication_ref) AS sample_publications,
+  count(s.view_count) AS sample_known_readings, max(s.view_count) AS sample_latest_views,
+  (SELECT count(*) FROM linggan_ops_view_report v JOIN sample s USING (publication_ref)) AS sample_reports
+FROM sample s;
+
+WITH sample AS (
+  SELECT l.work_ref, l.link_ref, l.publication_ref
+  FROM linggan_creation_publication_link l
+  JOIN linggan_creation_revision r ON (r.work_ref, r.revision_ref) = (l.work_ref, l.revision_ref)
+  JOIN linggan_creation_work w ON w.work_ref = l.work_ref
+  JOIN linggan_ops_publication p USING (publication_ref)
+  JOIN linggan_ops_account a USING (account_ref)
+  WHERE NOT EXISTS (SELECT 1 FROM linggan_creation_publication_unlink u WHERE u.link_ref = l.link_ref)
+    AND p.merged_into_ref IS NULL AND p.missing_since_batch_ref IS NULL
+    AND (p.source_system <> 'linggan_native' OR p.native_record_state = 'active')
+    AND p.platform = 'xhs' AND p.account_ref::text = r.document->>'accountRef'
+    AND a.domain_ref = w.domain_ref AND a.ledger_state IN ('in_ledger', 'native_active')
+    AND a.platform = 'xhs'
+  ORDER BY l.linked_at DESC, l.link_ref LIMIT 1
+)
+SELECT count(DISTINCT s.work_ref) AS works, count(DISTINCT s.link_ref) AS links,
+       count(DISTINCT s.publication_ref) AS publications,
+       (SELECT count(*) FROM linggan_ops_view_report v JOIN sample USING (publication_ref)) AS reports,
+       count(latest.view_count) AS known_readings, max(latest.view_count) AS latest_views
+FROM sample s LEFT JOIN LATERAL (
+  SELECT v.view_count FROM linggan_ops_view_report v
+  WHERE v.publication_ref = s.publication_ref ORDER BY v.report_sequence DESC LIMIT 1
+) latest ON true;
+```
+
+```text
+all_ideas|adhd_ideas|all_publication_links|idea_links|available_links|adhd_available_links|links_with_views|sample_ideas|sample_links|sample_publications|sample_known_readings|sample_latest_views|sample_reports
+0|0|2|0|0|0|0|0|0|0|0||0
+works|links|publications|reports|known_readings|latest_views
+1|1|1|1|1|2
+```
+
+### 8.6 登录操作人与熔断告警
+
+- **A4 操作人。** 在命令 handler 中用 `ops_auth::current_member(&state, &headers)` 从已验证的会话取得 `member_ref`。鉴权同时检查会话未撤销、未过期及成员启用状态，后续写命令沿用现有事务内身份复核。操作人来自服务端会话。该 helper 还会更新 `last_seen_at`，因此本次只读核对代码和会话聚合，未调用会话 API。本机有 3 名启用成员、2 条有效会话。
+- **C2 通知。** 复用自动化就绪巡检的 macOS 用户通知渠道 `macos_user_notification`，实现通过 `/usr/bin/osascript` 投递，并写结构化日志。本机巡检通知账本已有 6 次 `sent` 回执。本次未发送测试通知，回执证明已有渠道记录过发送。
+
+核对命令 `rg -n 'auth/session|async fn current_member|last_seen_at|async fn lock_active_member' apps/api/src/local_web/ops_auth.rs` 和 `rg -n 'osascript|macos_user_notification|LINGGAN_READINESS_NOTIFY' crates/intelligence/src/automation_readiness docs/runbooks/local-runtime-deployment.md`。输出定位到登录路由、会话活动更新、事务复核入口、macOS 投递和渠道开关。
+
+```sql
+SELECT count(*) AS active_members
+FROM linggan_ops_member WHERE state = 'active';
+SELECT count(*) AS active_sessions
+FROM linggan_ops_session s JOIN linggan_ops_member m USING (member_ref)
+WHERE s.revoked_at IS NULL AND s.expires_at > statement_timestamp() AND m.state = 'active';
+SELECT channel, outcome, count(*) FROM linggan_automation_readiness_notification
+GROUP BY channel, outcome ORDER BY channel, outcome;
+```
+
+```text
+active_members
+3
+active_sessions
+2
+channel|outcome|count
+macos_user_notification|sent|6
+```
