@@ -16,7 +16,7 @@ WITH verified AS MATERIALIZED (
     SELECT problem_ref, bool_or(readable_ref IS NOT NULL AND NOT tombstone) AS has_live_voice
     FROM linggan_opportunity_v2_snapshot_voice WHERE domain_ref = $1 GROUP BY problem_ref
 )
-SELECT s.problem_ref, s.snapshot_ref, problem.label, s.rank_position, s.total,
+SELECT s.problem_ref, s.snapshot_ref, s.rank_position, s.total,
        s.recent_new, s.works, to_char(cooldown.until, 'YYYY-MM-DD') AS ineligible_until,
        coalesce(live_voices.has_live_voice, false) AS has_live_voice,
        jsonb_build_object('kind', s.kind, 'externalCount', s.external_count,

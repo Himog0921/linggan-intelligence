@@ -12,7 +12,7 @@ use linggan_storage_postgres::Database;
 use protection::AutoProtection;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sqlx::{Postgres, Row, Transaction, postgres::PgRow};
+use sqlx::{FromRow, Postgres, Row, Transaction, postgres::PgRow};
 use uuid::Uuid;
 
 const POLICY_VERSION: &str = "opportunity-v2-a3.v1";
@@ -98,10 +98,7 @@ async fn select_week(
     quota: i32,
 ) -> Result<Selection, SelectionError> {
     let mut tx = db.pool().begin().await?;
-    let (week, as_of): (String, String) = sqlx::query_as(
-        "SELECT to_char(date_trunc('week', clock.at AT TIME ZONE 'Asia/Shanghai'), 'YYYY-MM-DD'),
-                clock.at::text FROM (SELECT coalesce($1::timestamptz, clock_timestamp()) AS at) clock",
-    ).bind(at).fetch_one(&mut *tx).await?;
+    let (week, _) = selection_clock(&mut tx, at).await?;
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))")
         .bind(format!("opportunity_v2_week:{domain}:{week}"))
         .execute(&mut *tx)
@@ -113,35 +110,20 @@ async fn select_week(
         return Ok(Selection::Existing(serde_json::from_value(report)?));
     }
 
-    // Serialize selection with the start of A2's projection and validation publication.
-    // A2 may refresh while A3 waits for the week lock, so check readiness after both locks.
-    sqlx::query(
-        "SELECT domain_ref FROM linggan_opportunity_v2_snapshot_validation
-                 WHERE domain_ref=$1 FOR SHARE",
-    )
-    .bind(domain)
-    .execute(&mut *tx)
-    .await?;
-    let candidates = sqlx::query(include_str!("weekly_selection/candidates.sql"))
-        .bind(domain)
-        .bind(&week)
-        .bind(&as_of)
-        .bind(COOLDOWN_WEEKS * 7)
-        .bind(SNAPSHOT_MAX_AGE_MINUTES)
-        .fetch_all(&mut *tx)
-        .await?;
+    let (current_week, as_of) = selection_clock(&mut tx, at).await?;
+    if week != current_week {
+        return Ok(Selection::Deferred);
+    }
+
+    let candidates = load_candidates(&mut tx, domain, &week, &as_of).await?;
     let Some(first) = candidates.first() else {
         return Ok(Selection::Deferred);
     };
-    let snapshot_ref = first.try_get("snapshot_ref")?;
-    for candidate in &candidates {
-        if candidate.try_get::<bool, _>("has_live_voice")?
-            && candidate
-                .try_get::<Option<i32>, _>("rank_position")?
-                .is_none()
-        {
-            return Ok(Selection::Deferred);
-        }
+    if candidates
+        .iter()
+        .any(|card| card.has_live_voice && card.rank_position.is_none())
+    {
+        return Ok(Selection::Deferred);
     }
     let report = persist_choices(
         &mut tx,
@@ -149,12 +131,112 @@ async fn select_week(
         week,
         &as_of,
         quota,
-        snapshot_ref,
-        candidates,
+        first.snapshot_ref,
+        &candidates,
     )
     .await?;
+    if !freeze_selection_inputs(&mut tx, domain).await? {
+        tx.rollback().await?;
+        return Ok(Selection::Deferred);
+    }
+    let (current_week, checked_at) = selection_clock(&mut tx, at).await?;
+    if current_week != report.week
+        || load_candidates(&mut tx, domain, &report.week, &checked_at).await? != candidates
+    {
+        tx.rollback().await?;
+        return Ok(Selection::Deferred);
+    }
     tx.commit().await?;
     Ok(Selection::Selected(report))
+}
+
+async fn selection_clock(
+    tx: &mut Transaction<'_, Postgres>,
+    at: Option<&str>,
+) -> Result<(String, String), sqlx::Error> {
+    sqlx::query_as(
+        "SELECT to_char(date_trunc('week', clock.at AT TIME ZONE 'Asia/Shanghai'), 'YYYY-MM-DD'),
+                clock.at::text FROM (SELECT coalesce($1::timestamptz, clock_timestamp()) AS at) clock",
+    ).bind(at).fetch_one(&mut **tx).await
+}
+
+/// Keep A2 and source writers free during selection. Hold these locks only over
+/// the final recheck and commit. Under contention the scheduler tries again.
+async fn freeze_selection_inputs(
+    tx: &mut Transaction<'_, Postgres>,
+    domain: Uuid,
+) -> Result<bool, sqlx::Error> {
+    let locked = async {
+        let validation = sqlx::query_scalar::<_, Uuid>(
+            "SELECT domain_ref FROM linggan_opportunity_v2_snapshot_validation
+             WHERE domain_ref=$1 FOR SHARE NOWAIT",
+        )
+        .bind(domain)
+        .fetch_optional(&mut **tx)
+        .await?;
+        if validation.is_none() {
+            return Ok(false);
+        }
+        // PostgreSQL recursively locks these views' base relations, including source
+        // restrictions and research/merge publications. Reads can continue.
+        sqlx::query(
+            "LOCK TABLE linggan_opportunity_v2_current_problem,
+                                linggan_opportunity_v2_snapshot_voice IN SHARE MODE NOWAIT",
+        )
+        .execute(&mut **tx)
+        .await?;
+        Ok(true)
+    }
+    .await;
+    match locked {
+        Err(sqlx::Error::Database(error)) if error.code().as_deref() == Some("55P03") => Ok(false),
+        result => result,
+    }
+}
+
+#[derive(PartialEq, Eq)]
+struct Candidate {
+    problem_ref: Uuid,
+    snapshot_ref: Uuid,
+    rank_position: Option<i32>,
+    total: Option<i64>,
+    recent_new: Option<i64>,
+    works: Option<i64>,
+    ineligible_until: Option<String>,
+    has_live_voice: bool,
+    gap: Value,
+}
+
+impl FromRow<'_, PgRow> for Candidate {
+    fn from_row(row: &PgRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            problem_ref: row.try_get("problem_ref")?,
+            snapshot_ref: row.try_get("snapshot_ref")?,
+            rank_position: row.try_get("rank_position")?,
+            total: row.try_get("total")?,
+            recent_new: row.try_get("recent_new")?,
+            works: row.try_get("works")?,
+            ineligible_until: row.try_get("ineligible_until")?,
+            has_live_voice: row.try_get("has_live_voice")?,
+            gap: row.try_get("gap")?,
+        })
+    }
+}
+
+async fn load_candidates(
+    tx: &mut Transaction<'_, Postgres>,
+    domain: Uuid,
+    week: &str,
+    as_of: &str,
+) -> Result<Vec<Candidate>, sqlx::Error> {
+    sqlx::query_as(include_str!("weekly_selection/candidates.sql"))
+        .bind(domain)
+        .bind(week)
+        .bind(as_of)
+        .bind(COOLDOWN_WEEKS * 7)
+        .bind(SNAPSHOT_MAX_AGE_MINUTES)
+        .fetch_all(&mut **tx)
+        .await
 }
 
 struct Decision<'a> {
@@ -182,14 +264,14 @@ fn classify<'a>(has_live: bool, until: Option<&'a str>, quota: i32, picked: usiz
     } else if picked < quota as usize {
         Decision {
             result: "picked",
-            matched_rule: "snapshot_rank_within_quota",
+            matched_rule: "eligible_rank_within_quota",
             reason: None,
             until: None,
         }
     } else {
         Decision {
             result: "queued",
-            matched_rule: "snapshot_rank_over_quota",
+            matched_rule: "eligible_rank_over_quota",
             reason: None,
             until: None,
         }
@@ -203,7 +285,7 @@ async fn persist_choices(
     as_of: &str,
     quota: i32,
     snapshot_ref: Uuid,
-    candidates: Vec<PgRow>,
+    candidates: &[Candidate],
 ) -> Result<Report, SelectionError> {
     // C1 supplies real outcomes later. The durable receipt records that data is unavailable.
     let mut report = Report {
@@ -214,18 +296,17 @@ async fn persist_choices(
         queued: 0,
         ineligible: 0,
         unknown_readouts: 0,
-        protection: protection::evaluate(None, None, None),
+        protection: protection::evaluate(None, None),
     };
-    for candidate in &candidates {
-        let total: Option<i64> = candidate.try_get("total")?;
-        let recent: Option<i64> = candidate.try_get("recent_new")?;
-        let works: Option<i64> = candidate.try_get("works")?;
-        report.unknown_readouts +=
-            usize::from(total.is_none() || recent.is_none() || works.is_none());
-        let until: Option<String> = candidate.try_get("ineligible_until")?;
+    for candidate in candidates {
+        report.unknown_readouts += usize::from(
+            candidate.total.is_none()
+                || candidate.recent_new.is_none()
+                || candidate.works.is_none(),
+        );
         let decision = classify(
-            candidate.try_get("has_live_voice")?,
-            until.as_deref(),
+            candidate.has_live_voice,
+            candidate.ineligible_until.as_deref(),
             quota,
             report.picked,
         );
@@ -258,50 +339,52 @@ async fn record_choice(
     tx: &mut Transaction<'_, Postgres>,
     domain: Uuid,
     report: &Report,
-    row: &PgRow,
+    row: &Candidate,
     decision: &Decision<'_>,
     quota: i32,
     as_of: &str,
 ) -> Result<(), SelectionError> {
-    let rank: Option<i32> = row.try_get("rank_position")?;
-    let total: Option<i64> = row.try_get("total")?;
-    let recent: Option<i64> = row.try_get("recent_new")?;
-    let works: Option<i64> = row.try_get("works")?;
-    let gap: Value = row.try_get("gap")?;
+    let rank = row.rank_position;
     let picked = decision.result == "picked";
-    let idea = if picked {
-        Some(create_idea(tx, domain, row.try_get("label")?).await?)
+    let idea = if let (true, Some(rank)) = (picked, rank) {
+        // The label is revocable comment evidence. A5 resolves it at read time.
+        let name = format!("机会卡 {} · 第 {} 名", report.week, rank);
+        Some(create_idea(tx, domain, name).await?)
     } else {
         None
     };
     let why = rank.map(|position| {
         json!({
-            "demand":{"recentNew":recent,"total":total},
-            "gap":gap,
+            "demand":{"recentNew":row.recent_new,"total":row.total},
+            "gap":row.gap,
             "feasible":{"validAngles":null,"anglesPending":true,"draft":"not_generated"},
             "rank":{"position":position,"quota":quota,"inQueue":decision.result=="queued"},
             "backfill":null
         })
     });
     let note = json!({
-        "snapshotRef":report.snapshot_ref, "angles":"未接入", "guardrail":"未接入", "hitHandoff":"未接入"
+        "snapshotRef":report.snapshot_ref, "angles":"未接入", "guardrail":"未接入", "hitHandoff":"未接入",
+        "eligiblePosition": match decision.result {
+            "picked" | "queued" => Some(report.picked + report.queued + 1),
+            _ => None,
+        }
     }).to_string();
     sqlx::query(
         "INSERT INTO linggan_opportunity_v2_decision
          (decision_ref,request_ref,domain_ref,problem_ref,week,decided_at,result,pick_status,matched_rule,
           policy_version,actor_type,creation_idea_ref,ineligible_reason,ineligible_until,note,rank_position,works,why_facts)
          VALUES (gen_random_uuid(),$1,$2,$3,$4::date,$5::timestamptz,$6,$7,$8,$9,'system',$10,$11,$12::date,$13,$14,$15,$16)",
-    ).bind(Uuid::new_v4()).bind(domain).bind(row.try_get::<Uuid,_>("problem_ref")?)
+    ).bind(Uuid::new_v4()).bind(domain).bind(row.problem_ref)
         .bind(&report.week).bind(as_of).bind(decision.result).bind(picked.then_some("awaiting_claim"))
         .bind(decision.matched_rule).bind(POLICY_VERSION).bind(idea).bind(decision.reason)
-        .bind(decision.until).bind(note).bind(rank).bind(works).bind(why).execute(&mut **tx).await?;
+        .bind(decision.until).bind(note).bind(rank).bind(row.works).bind(why).execute(&mut **tx).await?;
     Ok(())
 }
 
 async fn create_idea(
     tx: &mut Transaction<'_, Postgres>,
     domain: Uuid,
-    problem: String,
+    name: String,
 ) -> Result<Uuid, WorkbenchError> {
     let idea_ref = Uuid::new_v4();
     create_work_as_in(
@@ -311,7 +394,7 @@ async fn create_idea(
             domain_ref: domain,
             document: WorkDocument {
                 idea_ref: Some(idea_ref),
-                idea_name: Some(problem),
+                idea_name: Some(name),
                 ..WorkDocument::default()
             },
         },

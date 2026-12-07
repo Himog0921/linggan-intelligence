@@ -48,14 +48,34 @@ async fn selects_once_in_rank_order_and_rechecks_readiness() {
         .await
         .unwrap();
     assert_failed_batch_rolls_back(&db, domain).await;
-    let before = snapshot_bytes(&db).await;
-    let start = Instant::now();
-    let Selection::Selected(report) = select_week(&db, domain, Some(FIRST), MIN_EXPLORATION)
+    let mut writer = db.pool().begin().await.unwrap();
+    sqlx::query("LOCK TABLE linggan_material_comment_restriction IN ROW EXCLUSIVE MODE")
+        .execute(&mut *writer)
         .await
-        .unwrap()
-    else {
-        panic!("current verified snapshot should produce a weekly result");
-    };
+        .unwrap();
+    assert_eq!(
+        select_week(&db, domain, Some(FIRST), MIN_EXPLORATION)
+            .await
+            .unwrap(),
+        Selection::Deferred
+    );
+    writer.rollback().await.unwrap();
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM linggan_creation_idea_box")
+            .fetch_one(db.pool())
+            .await
+            .unwrap(),
+        0
+    );
+    let first_report = assert_first_batch(&db, domain).await;
+    assert_second_batch(&db, domain, &first_report).await;
+    assert_withdrawal_keeps_pick(&db, domain, first_report).await;
+}
+
+async fn assert_first_batch(db: &Database, domain: Uuid) -> Report {
+    let before = snapshot_bytes(db).await;
+    let start = Instant::now();
+    let report = select_concurrently(db, domain, FIRST, MIN_EXPLORATION).await;
     eprintln!(
         "A3 isolated 37 cards / 115 supports: selection_ms={:.3}, eligible={}, queued={}, unknown_readouts={}",
         start.elapsed().as_secs_f64() * 1000.0,
@@ -63,7 +83,7 @@ async fn selects_once_in_rank_order_and_rechecks_readiness() {
         report.queued,
         report.unknown_readouts
     );
-    assert_eq!(before, snapshot_bytes(&db).await);
+    assert_eq!(before, snapshot_bytes(db).await);
     assert_eq!(report.week, "2026-11-09");
     assert_eq!(report.picked, 8);
     assert_eq!(report.eligible + report.ineligible, 37);
@@ -87,33 +107,24 @@ async fn selects_once_in_rank_order_and_rechecks_readiness() {
         queued_ranks,
         (9..=report.eligible as i32).collect::<Vec<_>>()
     );
+    report
+}
 
+async fn assert_second_batch(db: &Database, domain: Uuid, first_report: &Report) {
     // The start of the Shanghai week is Sunday at 16:00 UTC.
     assert_eq!(
-        select_week(&db, domain, Some(SECOND), 0).await.unwrap(),
+        select_week(db, domain, Some(SECOND), 0).await.unwrap(),
         Selection::Deferred
     );
-    refresh_at(&db, domain, Some(SECOND)).await.unwrap();
-    assert_eq!(
-        select_week(&db, domain, Some("2026-11-15T15:59:59Z"), MIN_EXPLORATION)
+    refresh_at(db, domain, Some(SECOND)).await.unwrap();
+    assert!(matches!(
+        select_week(db, domain, Some("2026-11-15T15:59:59Z"), MIN_EXPLORATION)
             .await
             .unwrap(),
-        Selection::Existing(report.clone())
-    );
+        Selection::Existing(old) if &old == first_report
+    ));
 
-    let (a, b) = tokio::join!(
-        select_week(&db, domain, Some(SECOND), 0),
-        select_week(&db, domain, Some(SECOND), 0),
-    );
-    let report = match (a.unwrap(), b.unwrap()) {
-        (Selection::Selected(report), Selection::Existing(replay))
-        | (Selection::Existing(replay), Selection::Selected(report))
-            if report == replay =>
-        {
-            report
-        }
-        other => panic!("expected one committed batch: {other:?}"),
-    };
+    let report = select_concurrently(db, domain, SECOND, 0).await;
     assert_eq!((report.week.as_str(), report.picked), ("2026-11-16", 0));
     let (decisions, cooling, ideas): (i64, i64, i64) = sqlx::query_as(
         "SELECT count(*), count(*) FILTER (WHERE result='cooling_down' AND ineligible_until='2026-12-07'),
@@ -123,14 +134,32 @@ async fn selects_once_in_rank_order_and_rechecks_readiness() {
     assert_eq!((decisions, cooling, ideas), (37, 8, 8));
     assert_eq!(report.queued, report.eligible);
     assert_eq!(
-        select_week(&db, domain, Some(SECOND), MIN_EXPLORATION)
+        select_week(db, domain, Some(SECOND), MIN_EXPLORATION)
             .await
             .unwrap(),
-        Selection::Existing(report.clone())
+        Selection::Existing(report)
     );
-    // A withdrawal before the next batch invalidates the previous verification, but
-    // a completed batch still replays its original receipt after the source is restricted.
-    sqlx::query(
+}
+
+async fn select_concurrently(db: &Database, domain: Uuid, at: &str, quota: i32) -> Report {
+    let (a, b) = tokio::join!(
+        select_week(db, domain, Some(at), quota),
+        select_week(db, domain, Some(at), quota),
+    );
+    match (a.unwrap(), b.unwrap()) {
+        (Selection::Selected(report), Selection::Existing(replay))
+        | (Selection::Existing(replay), Selection::Selected(report))
+            if report == replay =>
+        {
+            report
+        }
+        other => panic!("expected one committed batch: {other:?}"),
+    }
+}
+
+async fn assert_withdrawal_keeps_pick(db: &Database, domain: Uuid, first_report: Report) {
+    // A completed batch still replays its original picks after their sources are restricted.
+    let removed = sqlx::query(
         "INSERT INTO linggan_material_comment_restriction
             (content_public_ref, comment_external_id, restricted_at, reason)
          SELECT c.content_public_ref, c.comment_external_id, $1::timestamptz, 'synthetic'
@@ -140,15 +169,28 @@ async fn selects_once_in_rank_order_and_rechecks_readiness() {
          JOIN linggan_material_comment c ON c.material_ref=r.source_ref
          WHERE d.result='picked' ORDER BY d.rank_position LIMIT 1",
     )
-    .bind(SECOND)
+    .bind("2026-11-10T00:05:00Z")
     .execute(db.pool())
     .await
     .unwrap();
+    assert_eq!(removed.rows_affected(), 1);
+    let (ideas, safe_names): (i64, bool) = sqlx::query_as(
+        "SELECT count(*), bool_and(r.document->>'ideaName' LIKE '机会卡 2026-11-09 · 第 % 名')
+         FROM linggan_opportunity_v2_decision d
+         JOIN linggan_creation_idea_box i ON i.idea_ref=d.creation_idea_ref
+         JOIN linggan_creation_work w ON w.work_ref=i.anchor_work_ref
+         JOIN linggan_creation_revision r ON r.revision_ref=w.current_revision_ref
+         WHERE d.week='2026-11-09' AND d.result='picked'",
+    )
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    assert_eq!((ideas, safe_names), (8, true));
     assert_eq!(
-        select_week(&db, domain, Some(SECOND), MIN_EXPLORATION)
+        select_week(db, domain, Some("2026-11-10T00:06:00Z"), MIN_EXPLORATION)
             .await
             .unwrap(),
-        Selection::Existing(report),
+        Selection::Existing(first_report),
     );
 }
 
