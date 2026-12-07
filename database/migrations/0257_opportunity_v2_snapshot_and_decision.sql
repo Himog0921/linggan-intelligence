@@ -30,6 +30,42 @@ CREATE TABLE linggan_opportunity_v2_snapshot (
 CREATE INDEX opportunity_v2_snapshot_domain_rank
     ON linggan_opportunity_v2_snapshot (domain_ref, rank_position, problem_ref);
 
+-- A picked card's historical facts must remain readable after the current snapshot is replaced.
+-- Strict mode and IS TRUE reject absent fields as well as incorrectly typed values.
+CREATE FUNCTION linggan_opportunity_v2_valid_why_facts(facts jsonb) RETURNS boolean
+LANGUAGE sql IMMUTABLE STRICT AS $$
+    SELECT jsonb_path_match(facts, $path$
+        strict
+        $.type() == "object" &&
+        $.demand.type() == "object" &&
+        ($.demand.recentNew.type() == "number" || $.demand.recentNew.type() == "null") &&
+        ($.demand.total.type() == "number" || $.demand.total.type() == "null") &&
+        $.gap.type() == "object" &&
+        ($.gap.kind.type() == "null" || $.gap.kind == "unanswered" || $.gap.kind == "weakly_answered" ||
+         $.gap.kind == "external_hit_adaptable" || $.gap.kind == "own_hit_reusable") &&
+        ($.gap.externalCount.type() == "number" || $.gap.externalCount.type() == "null") &&
+        ($.gap.externalTopLikes.type() == "number" || $.gap.externalTopLikes.type() == "null") &&
+        ($.gap.ownCount.type() == "number" || $.gap.ownCount.type() == "null") &&
+        ($.gap.ownTopReads.type() == "number" || $.gap.ownTopReads.type() == "null") &&
+        $.feasible.type() == "object" &&
+        ($.feasible.validAngles.type() == "number" || $.feasible.validAngles.type() == "null") &&
+        $.feasible.anglesPending.type() == "boolean" &&
+        ($.feasible.draft == "passed" || $.feasible.draft == "blocked" ||
+         $.feasible.draft == "not_generated") &&
+        $.rank.type() == "object" && $.rank.position.type() == "number" &&
+        $.rank.quota.type() == "number" && $.rank.inQueue.type() == "boolean" &&
+        ($.backfill.type() == "null" ||
+         ($.backfill.type() == "object" &&
+          $.backfill.replacedPickRef.type() == "string" && $.backfill.replacedProblem.type() == "string" &&
+          $.backfill.replacedRank.type() == "number" &&
+          ($.backfill.cause == "marked_wrong" || $.backfill.cause == "guardrail_blocked") &&
+          ($.backfill.reason.type() == "null" || $.backfill.reason == "wrong_merge" ||
+           $.backfill.reason == "not_target_audience" || $.backfill.reason == "angle_unfit" ||
+           $.backfill.reason == "recently_done" || $.backfill.reason == "other") &&
+          ($.backfill.note.type() == "string" || $.backfill.note.type() == "null")))
+    $path$, '{}'::jsonb, true) IS TRUE
+$$;
+
 -- Keep the original problem identity after a merge. Read current identities through
 -- linggan_comment_problem_resolution without rewriting the ledger.
 CREATE TABLE linggan_opportunity_v2_decision (
@@ -37,7 +73,7 @@ CREATE TABLE linggan_opportunity_v2_decision (
     request_ref uuid NOT NULL UNIQUE,
     domain_ref uuid NOT NULL REFERENCES observation_domain(domain_ref),
     problem_ref uuid NOT NULL REFERENCES linggan_comment_problem_definition(problem_ref),
-    week date NOT NULL CHECK (extract(isodow FROM week) = 1),
+    week date NOT NULL CHECK (isfinite(week) AND extract(isodow FROM week) = 1),
     decided_at timestamptz NOT NULL DEFAULT scope_001_now(),
     result text NOT NULL CHECK (result IN (
         'picked', 'queued', 'cooling_down', 'ineligible', 'withdrawn',
@@ -51,8 +87,8 @@ CREATE TABLE linggan_opportunity_v2_decision (
     actor_member_ref uuid REFERENCES linggan_ops_member(member_ref),
     creation_idea_ref uuid REFERENCES linggan_creation_idea_box(idea_ref),
     -- A pick or backfill's own decision_ref is its pickRef. Subsequent events can reference it.
-    pick_ref uuid REFERENCES linggan_opportunity_v2_decision(decision_ref),
-    related_decision_ref uuid REFERENCES linggan_opportunity_v2_decision(decision_ref),
+    pick_ref uuid,
+    related_decision_ref uuid,
     ineligible_reason text CHECK (ineligible_reason IN (
         'cooling_down', 'guardrail_blocked', 'no_valid_angle', 'no_live_voice', 'handed_to_reuse'
     )),
@@ -66,7 +102,15 @@ CREATE TABLE linggan_opportunity_v2_decision (
     rank_position integer CHECK (rank_position > 0),
     works bigint CHECK (works >= 0),
     -- Freeze WhyFacts at selection for historical reads. A5 reads past weeks without a snapshot.
-    why_facts jsonb CHECK (jsonb_typeof(why_facts) = 'object'),
+    why_facts jsonb,
+    UNIQUE (domain_ref, decision_ref),
+    CONSTRAINT opportunity_v2_decision_pick_domain_fk
+        FOREIGN KEY (domain_ref, pick_ref) REFERENCES linggan_opportunity_v2_decision(domain_ref, decision_ref),
+    CONSTRAINT opportunity_v2_decision_related_domain_fk
+        FOREIGN KEY (domain_ref, related_decision_ref) REFERENCES linggan_opportunity_v2_decision(domain_ref, decision_ref),
+    CONSTRAINT opportunity_v2_decision_why_facts CHECK (
+        why_facts IS NULL OR linggan_opportunity_v2_valid_why_facts(why_facts)
+    ),
     CONSTRAINT opportunity_v2_decision_actor CHECK ((actor_type = 'human') = (actor_member_ref IS NOT NULL)),
     CONSTRAINT opportunity_v2_decision_ineligibility CHECK (
         CASE result
@@ -88,7 +132,10 @@ CREATE TABLE linggan_opportunity_v2_decision (
         AND (result = 'disputed') = (disputed_work_ref IS NOT NULL)
     ),
     CONSTRAINT opportunity_v2_decision_pick_facts CHECK (
-        result NOT IN ('picked', 'backfilled') OR (rank_position IS NOT NULL AND why_facts IS NOT NULL)
+        result NOT IN ('picked', 'backfilled') OR (
+            rank_position IS NOT NULL AND why_facts IS NOT NULL
+            AND why_facts #> '{rank,position}' = to_jsonb(rank_position)
+        )
     )
 );
 
@@ -101,7 +148,7 @@ CREATE INDEX opportunity_v2_decision_pick
 
 -- The source has a unique problem_ref. The guard validates the accompanying domain without
 -- adding a composite key to the comment research table.
-CREATE FUNCTION linggan_opportunity_v2_check_problem_domain() RETURNS trigger
+CREATE FUNCTION linggan_opportunity_v2_check_domain_refs() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
     IF EXISTS (
@@ -110,16 +157,24 @@ BEGIN
     ) THEN
         RAISE EXCEPTION 'opportunity problem belongs to a different domain' USING ERRCODE = '23514';
     END IF;
+    IF TG_TABLE_NAME = 'linggan_opportunity_v2_decision' THEN
+        IF EXISTS (
+            SELECT 1 FROM linggan_creation_idea_box i
+            WHERE i.idea_ref = NEW.creation_idea_ref AND i.domain_ref <> NEW.domain_ref
+        ) THEN
+            RAISE EXCEPTION 'opportunity creation idea belongs to a different domain' USING ERRCODE = '23514';
+        END IF;
+    END IF;
     RETURN NEW;
 END
 $$;
 
 CREATE TRIGGER opportunity_v2_snapshot_problem_domain
     BEFORE INSERT OR UPDATE OF problem_ref, domain_ref ON linggan_opportunity_v2_snapshot
-    FOR EACH ROW EXECUTE FUNCTION linggan_opportunity_v2_check_problem_domain();
+    FOR EACH ROW EXECUTE FUNCTION linggan_opportunity_v2_check_domain_refs();
 CREATE TRIGGER opportunity_v2_decision_problem_domain
     BEFORE INSERT ON linggan_opportunity_v2_decision
-    FOR EACH ROW EXECUTE FUNCTION linggan_opportunity_v2_check_problem_domain();
+    FOR EACH ROW EXECUTE FUNCTION linggan_opportunity_v2_check_domain_refs();
 
 CREATE TRIGGER opportunity_v2_decision_immutable
     BEFORE UPDATE OR DELETE ON linggan_opportunity_v2_decision
