@@ -75,7 +75,7 @@ for (const batchMode of [false, true]) for (const failure of [
     fireEvent.change(url, { target: { value: "https://example.test/one" } });
     fireEvent.click(screen.getByRole("button", { name: batchMode ? "登记 1 条" : "登记发布" }));
     await screen.findByRole("button", { name: retryLabel });
-    if (failure === sessionFailure) expect(screen.getByRole("status")).toHaveTextContent("请用原账号重新登录");
+    if (failure === sessionFailure) expect(screen.getByRole("status")).toHaveTextContent("请在新标签页用原账号重新登录");
     expect(date).toBeDisabled();
     expect(url).toBeDisabled();
     const original = command.mock.calls.at(-1)![0];

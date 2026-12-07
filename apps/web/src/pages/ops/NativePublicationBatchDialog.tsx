@@ -153,7 +153,7 @@ export function NativePublicationBatchDialog({ accounts, close }: {
       } else {
         setUnconfirmed(true);
         setMessage(failure === "session_expired"
-          ? "登录已失效，登记结果待核实。请用原账号重新登录，再重试同一批请求。"
+          ? "登录已失效，登记结果待核实。请在新标签页用原账号重新登录，再回到本页重试同一批请求。"
           : "登记结果待核实。请重试原请求，已登记记录不会重复写入。");
       }
     } finally {

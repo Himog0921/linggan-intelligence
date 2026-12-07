@@ -47,7 +47,7 @@ for (const failure of [
   fireEvent.change(screen.getByLabelText("阅读量：第一条"), { target: { value: "0" } });
   fireEvent.click(screen.getByRole("button", { name: "保存批量阅读量" }));
   await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("提交结果未确认"));
-  if (failure.kind === "http" && failure.status === 401) expect(screen.getByRole("status")).toHaveTextContent("请用原账号重新登录");
+  if (failure.kind === "http" && failure.status === 401) expect(screen.getByRole("status")).toHaveTextContent("请在新标签页用原账号重新登录");
   expect(screen.getByLabelText("阅读量：第一条")).toBeDisabled();
   fireEvent.click(screen.getByRole("button", { name: "重试同一批请求" }));
   await waitFor(() => expect(api.recordNativeViewBatch).toHaveBeenCalledTimes(2));

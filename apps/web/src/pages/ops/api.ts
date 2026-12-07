@@ -44,6 +44,13 @@ export function businesses(value: unknown) {
     })),
   );
 }
+export function accountCreationBusinesses(value: unknown) {
+  if (!Array.isArray(value))
+    throw new ApiError({ kind: "invalid_response", status: 200 });
+  return value.map((item) =>
+    d.decode(item, (r) => ({ domainRef: s(r, "domainRef"), name: s(r, "name") })),
+  );
+}
 export function summary(value: unknown) {
   return d.decode(value, (r) => ({
     ...base(r),

@@ -125,7 +125,7 @@ export function NativeViewBatchDialog({ publications, close }: { publications: r
       } else {
         setRetrySameRequest(true);
         setMessage(failure === "session_expired"
-          ? "登录已失效，提交结果未确认。请用原账号重新登录，再重试同一批请求。"
+          ? "登录已失效，提交结果未确认。请在新标签页用原账号重新登录，再回到本页重试同一批请求。"
           : "提交结果未确认。请保持选择、数值和采样时间不变并重试同一批请求，系统会按每条原请求身份返回既有结果。");
       }
     } finally { setSubmitting(false); }
