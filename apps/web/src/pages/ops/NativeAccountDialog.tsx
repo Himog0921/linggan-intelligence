@@ -5,6 +5,7 @@ import { ApiError } from "../../shared/api";
 import * as api from "./api";
 import { Dialog } from "./ui";
 import { c } from "./styles";
+import { useOpsLeave } from "./useOpsLeave";
 
 /** Minimal, receipt-bound account entry. More fields remain server-owned until their edit flows exist. */
 export function NativeAccountDialog({ domainRef, close }: { domainRef: string; close: () => void }) {
@@ -28,6 +29,17 @@ export function NativeAccountDialog({ domainRef, close }: { domainRef: string; c
   const [retrySameRequest, setRetrySameRequest] = useState(false);
   const [message, setMessage] = useState("");
   const locked = submitting || retrySameRequest;
+  const dirty = Boolean(accountName || profileUrl || platformUserId
+    || (selectedDomain && selectedDomain !== defaultDomain) || platform !== "xhs");
+  const guard = useOpsLeave({ dirty, pending: locked, onClose: close });
+  const leave = () => {
+    if (submitting) return;
+    if (retrySameRequest) {
+      setMessage("创建结果未确认。请重试同一请求后再关闭。");
+      return;
+    }
+    guard.requestClose();
+  };
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     if (submitting || !selected) return;
@@ -63,7 +75,7 @@ export function NativeAccountDialog({ domainRef, close }: { domainRef: string; c
       }
     } finally { setSubmitting(false); }
   }
-  return <Dialog label="新增原生账号" onClose={close}>
+  return <><Dialog label="新增原生账号" onClose={leave}>
     <form className={c("ops-dialog-body")} onSubmit={submit}>
       <h2>新增账号</h2>
       <label>业务<select required value={selected?.domainRef ?? ""} onChange={e => setSelectedDomain(e.target.value)} disabled={locked || !options.length}>
@@ -78,7 +90,7 @@ export function NativeAccountDialog({ domainRef, close }: { domainRef: string; c
       <label>主页链接<input type="url" value={profileUrl} onChange={e => setProfileUrl(e.target.value)} disabled={locked} /></label>
       <label>平台用户编号<input value={platformUserId} onChange={e => setPlatformUserId(e.target.value)} disabled={locked} /></label>
       {message ? <p role="status">{message}</p> : null}
-      <footer><ActionButton type="button" onClick={close} disabled={submitting}>取消</ActionButton><ActionButton type="submit" disabled={submitting || !selected}>{submitting ? "正在提交…" : retrySameRequest ? "重试同一请求" : "创建账号"}</ActionButton></footer>
+      <footer><ActionButton type="button" onClick={leave} disabled={submitting || retrySameRequest}>取消</ActionButton><ActionButton type="submit" disabled={submitting || !selected}>{submitting ? "正在提交…" : retrySameRequest ? "重试同一请求" : "创建账号"}</ActionButton></footer>
     </form>
-  </Dialog>;
+  </Dialog>{guard.confirmation}</>;
 }

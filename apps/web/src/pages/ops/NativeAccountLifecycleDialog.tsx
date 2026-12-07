@@ -6,6 +6,7 @@ import { ApiError } from "../../shared/api";
 import * as api from "./api";
 import { Dialog } from "./ui";
 import { c } from "./styles";
+import { useOpsLeave } from "./useOpsLeave";
 
 function nullable(value: string) { return value.trim() || null; }
 function count(value: string): number | null | undefined {
@@ -39,38 +40,77 @@ function useReceiptCommand(close: () => void) {
       } else { requestId.current = null; setRetry(false); setMessage(`操作未完成：${api.reason(error)}`); }
     } finally { setSubmitting(false); }
   }
-  return { submitting, retry, message, locked: submitting || retry, submit };
+  function leave(requestClose: () => void) {
+    if (submitting) return;
+    if (retry) {
+      setMessage("提交结果未确认。请重试同一请求后再关闭。");
+      return;
+    }
+    requestClose();
+  }
+  return { submitting, retry, message, locked: submitting || retry, submit, leave };
 }
 
 export function NativeAccountEditDialog({ account, close }: { account: api.Account; close: () => void }) {
+  const initialStatus = account.status === "warming" || account.status === "paused" ? account.status : "active";
   const [name, setName] = useState(account.name); const [profileUrl, setProfileUrl] = useState(account.profileUrl || "");
-  const [handle, setHandle] = useState(account.handle || ""); const [status, setStatus] = useState<"active" | "warming" | "paused">(account.status === "warming" || account.status === "paused" ? account.status : "active");
+  const [handle, setHandle] = useState(account.handle || ""); const [status, setStatus] = useState<"active" | "warming" | "paused">(initialStatus);
   const [retained, setRetained] = useState(account.isRetained ?? true); const [followers, setFollowers] = useState(account.followerCount?.toString() || "");
   const [deviceCode, setDeviceCode] = useState(account.deviceCode || ""); const [ipLocation, setIpLocation] = useState(account.ipLocation || ""); const [notes, setNotes] = useState(account.notes || "");
   const command = useReceiptCommand(close);
+  const dirty = name !== account.name || profileUrl !== (account.profileUrl || "") || handle !== (account.handle || "")
+    || status !== initialStatus || retained !== (account.isRetained ?? true)
+    || followers !== (account.followerCount?.toString() || "") || deviceCode !== (account.deviceCode || "")
+    || ipLocation !== (account.ipLocation || "") || notes !== (account.notes || "");
+  const guard = useOpsLeave({ dirty, pending: command.locked, onClose: close });
+  const leave = () => command.leave(guard.requestClose);
   function onSubmit(event: React.FormEvent) {
     event.preventDefault(); const followerCount = count(followers);
     if (followerCount === undefined) return;
     void command.submit(requestId => api.updateNativeAccount(account.ref, { requestId, expectedVersion: account.nativeVersion!, accountName: name, profileUrl: nullable(profileUrl), handle: nullable(handle), status, isRetained: retained, followerCount, deviceCode: nullable(deviceCode), ipLocation: nullable(ipLocation), notes: nullable(notes) }));
   }
-  return <Dialog label="编辑原生账号" onClose={close}><form className={c("ops-dialog-body")} onSubmit={onSubmit}>
-    <h2><IntelligenceIcon name="edit" size={18}/> 编辑账号资料</h2><p className={c("ops-note")}>平台和平台账号身份不能在普通编辑中变更；这会避免把历史归属或外部身份一起改掉。</p>
-    <label>账号名称<input required maxLength={512} value={name} onChange={e => setName(e.target.value)} disabled={command.locked} /></label>
-    <label>主页链接<input type="url" value={profileUrl} onChange={e => setProfileUrl(e.target.value)} disabled={command.locked} /></label><label>账号号 / Handle<input maxLength={512} value={handle} onChange={e => setHandle(e.target.value)} disabled={command.locked} /></label>
-    <label>账号状态<select value={status} onChange={e => setStatus(e.target.value as typeof status)} disabled={command.locked}><option value="active">运营中</option><option value="warming">养号中</option><option value="paused">暂停</option></select></label>
-    <label>粉丝数（可选）<input type="number" min="0" step="1" value={followers} onChange={e => setFollowers(e.target.value)} disabled={command.locked} /></label><label>设备编号<input maxLength={512} value={deviceCode} onChange={e => setDeviceCode(e.target.value)} disabled={command.locked} /></label><label>IP 所在地<input maxLength={512} value={ipLocation} onChange={e => setIpLocation(e.target.value)} disabled={command.locked} /></label>
-    <label><input type="checkbox" checked={retained} onChange={e => setRetained(e.target.checked)} disabled={command.locked} /> 保留账号</label><label>备注<textarea maxLength={4000} value={notes} onChange={e => setNotes(e.target.value)} disabled={command.locked} /></label>
-    {command.message ? <p role="status">{command.message}</p> : null}<footer><ActionButton type="button" onClick={close} disabled={command.submitting}>取消</ActionButton><ActionButton type="submit" disabled={command.submitting}>{command.submitting ? "正在保存…" : command.retry ? "重试同一请求" : "保存资料"}</ActionButton></footer>
-  </form></Dialog>;
+  return <><Dialog label="编辑原生账号" className="ops-account-edit" onClose={leave}>
+    <form className={c("ops-account-edit-form")} onSubmit={onSubmit}>
+      <header>
+        <h2><IntelligenceIcon name="edit" size={18}/> 编辑账号资料</h2>
+        <p className={c("ops-note")}>平台和平台账号身份沿用当前记录，历史归属据此保留。</p>
+      </header>
+      <div className={c("ops-account-edit-scroll")}>
+        <fieldset>
+          <legend>账号基础</legend>
+          <label>账号名称<input required maxLength={512} value={name} onChange={e => setName(e.target.value)} disabled={command.locked} /></label>
+          <label>主页链接<input type="url" value={profileUrl} onChange={e => setProfileUrl(e.target.value)} disabled={command.locked} /></label>
+          <label>账号号 / Handle<input maxLength={512} value={handle} onChange={e => setHandle(e.target.value)} disabled={command.locked} /></label>
+        </fieldset>
+        <fieldset>
+          <legend>运营信息</legend>
+          <label>账号状态<select value={status} onChange={e => setStatus(e.target.value as typeof status)} disabled={command.locked}><option value="active">运营中</option><option value="warming">养号中</option><option value="paused">暂停</option></select></label>
+          <label>粉丝数（可选）<input type="number" min="0" step="1" value={followers} onChange={e => setFollowers(e.target.value)} disabled={command.locked} /></label>
+          <label>设备编号<input maxLength={512} value={deviceCode} onChange={e => setDeviceCode(e.target.value)} disabled={command.locked} /></label>
+          <label>IP 所在地<input maxLength={512} value={ipLocation} onChange={e => setIpLocation(e.target.value)} disabled={command.locked} /></label>
+          <label className={c("ops-account-retained")}><input type="checkbox" checked={retained} onChange={e => setRetained(e.target.checked)} disabled={command.locked} /> 保留账号</label>
+          <label>备注<textarea maxLength={4000} value={notes} onChange={e => setNotes(e.target.value)} disabled={command.locked} /></label>
+        </fieldset>
+      </div>
+      <footer>
+        {command.message ? <p role="status">{command.message}</p> : null}
+        <ActionButton type="button" onClick={leave} disabled={command.locked}>取消</ActionButton>
+        <ActionButton type="submit" variant="primary" disabled={command.submitting}>{command.submitting ? "正在保存…" : command.retry ? "重试同一请求" : "保存资料"}</ActionButton>
+      </footer>
+    </form>
+  </Dialog>{guard.confirmation}</>;
 }
 
 export function NativeAccountArchiveDialog({ account, restore, close }: { account: api.Account; restore: boolean; close: () => void }) {
-  const [reason, setReason] = useState(""); const command = useReceiptCommand(close);
+  const [reason, setReason] = useState("");
+  const command = useReceiptCommand(close);
+  const guard = useOpsLeave({ dirty: reason !== "", pending: command.locked, onClose: close });
+  const leave = () => command.leave(guard.requestClose);
   function onSubmit(event: React.FormEvent) { event.preventDefault(); void command.submit(requestId => (restore ? api.restoreNativeAccount : api.archiveNativeAccount)(account.ref, { requestId, expectedVersion: account.nativeVersion!, reason })); }
   const verb = restore ? "恢复" : "归档";
-  return <Dialog label={`${verb}原生账号`} onClose={close}><form className={c("ops-dialog-body")} onSubmit={onSubmit}>
+  return <><Dialog label={`${verb}原生账号`} onClose={leave}><form className={c("ops-dialog-body")} onSubmit={onSubmit}>
     <h2><IntelligenceIcon name={restore ? "restore" : "archive"} size={18}/> {verb}账号</h2><p className={c("ops-note")}>{restore ? "恢复后可再次登记发布；不会补造历史发布或责任记录。" : "归档后不再可登记发布或编辑；历史记录和原生回执保留。"}</p>
     <label>{verb}原因<input required maxLength={1000} value={reason} onChange={e => setReason(e.target.value)} disabled={command.locked} /></label>{command.message ? <p role="status">{command.message}</p> : null}
-    <footer><ActionButton type="button" onClick={close} disabled={command.submitting}>取消</ActionButton><ActionButton type="submit" disabled={command.submitting}>{command.submitting ? "正在提交…" : command.retry ? "重试同一请求" : `确认${verb}`}</ActionButton></footer>
-  </form></Dialog>;
+    <footer><ActionButton type="button" onClick={leave} disabled={command.locked}>取消</ActionButton><ActionButton type="submit" disabled={command.submitting}>{command.submitting ? "正在提交…" : command.retry ? "重试同一请求" : `确认${verb}`}</ActionButton></footer>
+  </form></Dialog>{guard.confirmation}</>;
 }

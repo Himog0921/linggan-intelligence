@@ -908,7 +908,7 @@
 .gm-studio .immersive-desk button:is(.role-chip,.gm-studio .mnote):focus-visible{outline:2px solid var(--lgi-ink);outline-offset:2px}
 .gm-studio .immersive-desk .card-expand{display:none;position:absolute;right:-1px;top:-30px;height:25px;padding:0 8px;border:1px solid var(--lgi-ink);background:var(--lgi-canvas);color:var(--lgi-ink);font-size:var(--lgi-type-aux-size)}
 .gm-studio .immersive-desk .mcard.sel .card-expand{display:block}
-.gm-studio .immersive-desk .desk-editor{display:grid;position:fixed;inset:auto;z-index:85;width:320px;max-height:calc(100dvh - 32px);grid-template-rows:auto minmax(0,1fr) auto;border:1px solid var(--lgi-ink);box-shadow:var(--lgi-shadow-hard);background:var(--lgi-canvas);color:var(--lgi-ink)}
+.gm-studio .immersive-desk .desk-editor{display:grid;position:absolute;inset:auto;z-index:85;width:320px;max-height:calc(100dvh - 32px);grid-template-rows:auto minmax(0,1fr) auto;border:1px solid var(--lgi-ink);box-shadow:var(--lgi-shadow-hard);background:var(--lgi-canvas);color:var(--lgi-ink)}
 .gm-studio .immersive-desk .desk-editor .insp-body{overflow:auto;overscroll-behavior:contain;padding:12px 16px 16px}
 .gm-studio .immersive-desk .desk-editor .insp-head{min-height:44px;padding:8px 16px}
 .gm-studio .immersive-desk .desk-editor .insp-foot{padding:10px 16px}

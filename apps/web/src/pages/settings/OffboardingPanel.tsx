@@ -37,11 +37,12 @@ export function StopReceipt({ receipt, members }: { receipt: api.DeactivationRec
   </div>;
 }
 
-export function OffboardingPanel({ actor, member, members, resume, onDone }: {
+export function OffboardingPanel({ actor, member, members, resume, onDirty, onDone }: {
   actor: string | null;
   member: api.TeamMember | null;
   members: api.TeamMember[];
   resume: PendingStop | null;
+  onDirty: (dirty: boolean) => void;
   onDone: () => void;
 }) {
   const [mode, setMode] = useState<'planned' | 'immediate' | null>(
@@ -56,6 +57,8 @@ export function OffboardingPanel({ actor, member, members, resume, onDone }: {
   const [receipt, setReceipt] = useState<api.DeactivationReceipt | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
+  const dirty = !pending && !receipt && (mode !== null || reason !== '');
+  useEffect(() => onDirty(dirty), [dirty, onDirty]);
   const preview = useQuery({
     queryKey: ['offboarding-preview', member?.memberRef],
     queryFn: ({ signal }) => api.fetchOffboardingPreview(member?.memberRef ?? '', signal),

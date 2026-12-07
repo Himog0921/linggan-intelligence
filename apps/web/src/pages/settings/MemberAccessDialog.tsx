@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ActionButton } from '../../shared/ActionButton';
 import { ApiError } from '../../shared/api';
 import * as api from './teamSettingsApi';
@@ -10,12 +10,13 @@ export interface PendingAccess {
   busy: boolean;
 }
 
-export function MemberAccessDialogBody({ member, groups, groupsAvailable, isSelf, pending, onSave }: {
+export function MemberAccessDialogBody({ member, groups, groupsAvailable, isSelf, pending, onDirty, onSave }: {
   member: api.TeamMember;
   groups: api.TeamGroup[];
   groupsAvailable: boolean;
   isSelf: boolean;
   pending?: PendingAccess;
+  onDirty: (dirty: boolean) => void;
   onSave: (request: api.ChangeMemberAccessRequest) => Promise<string | undefined>;
 }) {
   const [role, setRole] = useState(pending?.request.role ?? member.role);
@@ -23,11 +24,13 @@ export function MemberAccessDialogBody({ member, groups, groupsAvailable, isSelf
   const [reason, setReason] = useState(pending?.request.reason ?? '');
   const [notice, setNotice] = useState('');
   const locked = pending !== undefined;
+  const roleChanged = role !== member.role;
+  const groupChanged = (groupRef || null) !== member.groupRef;
+  const dirty = !locked && (roleChanged || groupChanged || reason !== '');
+  useEffect(() => onDirty(dirty), [dirty, onDirty]);
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (pending?.busy) return;
-    const roleChanged = role !== member.role;
-    const groupChanged = (groupRef || null) !== member.groupRef;
     if (!pending && !roleChanged && !groupChanged) { setNotice('角色和分组都没有变化。'); return; }
     if (!pending && !reason.trim()) { setNotice('请填写调整原因，便于日后追溯。'); return; }
     setNotice('');
@@ -65,12 +68,20 @@ export function MemberAccessDialogBody({ member, groups, groupsAvailable, isSelf
   </form>;
 }
 
-export function GroupCreateForm({ onCreated }: { onCreated: (group: { groupRef: string; displayName: string }) => void }) {
+export function GroupCreateForm({ onCreated, onDirty, onLocked }: {
+  onCreated: (group: { groupRef: string; displayName: string }) => void;
+  onDirty: (dirty: boolean) => void;
+  onLocked: (locked: boolean) => void;
+}) {
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
   const [unconfirmed, setUnconfirmed] = useState(false);
   const [notice, setNotice] = useState('');
   const request = useRef<string | null>(null);
+  const dirty = name !== '';
+  const locked = busy || unconfirmed;
+  useEffect(() => onDirty(dirty), [dirty, onDirty]);
+  useEffect(() => onLocked(locked), [locked, onLocked]);
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (busy) return;

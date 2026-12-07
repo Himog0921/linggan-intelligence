@@ -1,5 +1,5 @@
 import { ActionButton } from '../../shared/ActionButton';
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useId, useRef, type ReactNode } from "react";
 import { c } from "./styles";
 import { count, safeHref } from "./format";
 export function Missing({
@@ -226,4 +226,21 @@ export function Dialog({
       {children}
     </dialog>
   );
+}
+
+export function OpsConfirmDialog({ title, children, confirmLabel, onCancel, onConfirm }: {
+  title: string;
+  children: ReactNode;
+  confirmLabel: string;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const heading = useId();
+  return <Dialog title={heading} onClose={onCancel}>
+    <div className={c("ops-dialog-body")}><h2 id={heading}>{title}</h2><p>{children}</p></div>
+    <footer>
+      <ActionButton autoFocus onClick={onCancel}>取消</ActionButton>
+      <ActionButton variant="primary" onClick={onConfirm}>{confirmLabel}</ActionButton>
+    </footer>
+  </Dialog>;
 }

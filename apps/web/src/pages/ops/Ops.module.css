@@ -555,6 +555,63 @@
   border-top: 1px solid var(--lgi-border);
   background: var(--lgi-canvas-low);
 }
+.ops-dialog.ops-account-edit {
+  --account-edit-height: min(100dvh - var(--lgi-space-12), var(--lgi-space-24) * 8);
+  width: min(var(--lgi-space-24) * 6, 100vw - var(--lgi-space-12));
+  max-height: var(--account-edit-height);
+  overflow: clip;
+}
+.ops-account-edit-form {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  max-height: calc(var(--account-edit-height) - var(--lgi-action-border-width) * 2);
+}
+.ops-account-edit-scroll {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  padding: var(--lgi-space-4) var(--lgi-space-5);
+}
+.ops-account-edit-scroll fieldset {
+  border: 0;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--lgi-space-3);
+}
+.ops-account-edit-scroll fieldset + fieldset {
+  margin-top: var(--lgi-space-5);
+}
+.ops-account-edit-scroll legend {
+  padding: 0 0 var(--lgi-space-2);
+  font-weight: var(--lgi-weight-semibold);
+}
+.ops-account-edit-scroll label {
+  display: grid;
+  gap: var(--lgi-space-2);
+}
+.ops-account-edit-scroll .ops-account-retained {
+  grid-auto-flow: column;
+  justify-content: start;
+  align-items: center;
+}
+.ops-dialog .ops-account-edit-scroll .ops-account-retained input {
+  width: var(--lgi-space-4);
+  min-width: 0;
+  height: var(--lgi-space-4);
+  padding: 0;
+  margin: 0;
+  accent-color: var(--lgi-ink);
+}
+.ops-account-edit-form footer {
+  align-items: center;
+}
+.ops-account-edit-form footer p {
+  flex: 1;
+  margin: 0 auto 0 0;
+}
 .ops-sync-result { display: grid; gap: var(--lgi-space-3); }
 .ops-sync-result p { margin: 0; }
 .ops-sync-receipt { font-variant-numeric: tabular-nums; font-size: var(--lgi-text-data); font-weight: var(--lgi-weight-semibold); }

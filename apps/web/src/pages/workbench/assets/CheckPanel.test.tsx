@@ -221,6 +221,7 @@ describe('fixes', () => {
   });
 
   it('skips the bridge, removes a repeated topic and jumps to the cover headline', async () => {
+    vi.mocked(api.candidates).mockResolvedValue({ state: 'ready', group: 'parent', items: [] });
     vi.mocked(api.checkDraft).mockResolvedValue(report([
       finding({ rule: 'R-M4', level: 'must', message: '还没选衔接句', fixes: [{ label: '这篇不植入', action: 'skipBridge' }] }),
       finding({ rule: 'R-W7', level: 'warn', message: '话题重复', location: { kind: 'tag', index: 1 }, fixes: [{ label: '删掉重复的', action: 'removeTag' }] }),
@@ -228,7 +229,13 @@ describe('fixes', () => {
     ]));
     const { edit, onTagsChange, onGoCover } = show({ tagsDraft: 'ADHD adhd 放手' });
     await ready();
+    const editsBeforeConfirm = edit.mock.calls.length;
     fireEvent.click(screen.getByRole('button', { name: '这篇不植入' }));
+    expect(edit).toHaveBeenCalledTimes(editsBeforeConfirm);
+    fireEvent.click(within(screen.getByRole('dialog', { name: '这篇不植入？' })).getByRole('button', { name: '取消' }));
+    expect(edit).toHaveBeenCalledTimes(editsBeforeConfirm);
+    fireEvent.click(screen.getByRole('button', { name: '这篇不植入' }));
+    fireEvent.click(screen.getByRole('button', { name: '确认不植入' }));
     expect(edit).toHaveBeenLastCalledWith(expect.objectContaining({ bridge: { skip: true, sentence: null, afterParagraph: null } }));
     fireEvent.click(screen.getByRole('button', { name: '删掉重复的' }));
     expect(onTagsChange).toHaveBeenCalledWith('ADHD 放手');
@@ -567,6 +574,7 @@ describe('account and bridge slot', () => {
     chooseOption('衔接句的位置', '第 1 段之后');
     expect(edit.mock.calls.at(-1)?.[0].bridge.afterParagraph).toBe(P1);
     fireEvent.click(within(slot).getByRole('button', { name: '这篇不植入' }));
+    fireEvent.click(screen.getByRole('button', { name: '确认不植入' }));
     expect(edit.mock.calls.at(-1)?.[0].bridge.skip).toBe(true);
   });
 
@@ -585,6 +593,8 @@ describe('account and bridge slot', () => {
     const { edit } = show({ document: doc({ bridge: { skip: true, sentence: null, afterParagraph: null } }) });
     await ready();
     fireEvent.click(await screen.findByRole('button', { name: '恢复衔接' }));
+    expect(edit).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '确认恢复' }));
     expect(edit.mock.calls.at(-1)?.[0].bridge.skip).toBe(false);
   });
 });

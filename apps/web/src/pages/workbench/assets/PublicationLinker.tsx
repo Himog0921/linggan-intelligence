@@ -7,6 +7,7 @@ import { ActionButton } from '../../../shared/ActionButton';
 import { ApiError } from '../../../shared/api';
 import { RequestIdentities } from '../../../shared/requestIdentity';
 import { creationPublicationHref } from '../../ops/api';
+import { OpsConfirmDialog } from '../../ops/ui';
 import type { Revision } from '../workbenchModel';
 import * as api from './assetsApi';
 import styles from './Assets.module.css';
@@ -25,6 +26,7 @@ export function PublicationLinker({ workId, domainRef, saveCurrent, disabled, pe
   const pendingLink = pending?.kind === 'link' ? pending.command : null;
   const pendingUnlink = pending?.kind === 'unlink' ? pending : null;
   const [open, setOpen] = useState(false);
+  const [confirming, setConfirming] = useState(false);
   const [revision, setRevision] = useState<string | null>(null);
   const [selected, setSelected] = useState('');
   const [busy, setBusy] = useState(false);
@@ -36,6 +38,7 @@ export function PublicationLinker({ workId, domainRef, saveCurrent, disabled, pe
   async function start() {
     setOpen(true); setNotice('');
     if (pendingLink) { setRevision(pendingLink.expectedRevision); setSelected(pendingLink.publicationRef); return; }
+    if (pendingUnlink) { setRevision(null); setSelected(''); return; }
     setBusy(true); setRevision(null); setSelected('');
     try { setRevision((await saveCurrent()).id); }
     catch { setNotice('保存未完成，暂不能关联发布记录。'); }
@@ -78,7 +81,16 @@ export function PublicationLinker({ workId, domainRef, saveCurrent, disabled, pe
       else setNotice('撤销结果尚未确认，请沿用原请求重试。');
     } finally { setBusy(false); }
   }
-  return <><ActionButton variant="quiet" disabled={disabled && !pending} onClick={() => void start()}><IntelligenceIcon name="link" size={16}/>关联发布记录</ActionButton>
+  return <><ActionButton variant="quiet" disabled={disabled && !pending} onClick={() => {
+    if (pending) void start();
+    else setConfirming(true);
+  }}><IntelligenceIcon name="link" size={16}/>关联发布记录</ActionButton>
+    {confirming ? <OpsConfirmDialog title="关联运营发布记录" confirmLabel="保存稿件并继续" onCancel={() => setConfirming(false)} onConfirm={() => {
+      setConfirming(false);
+      if (!disabled) void start();
+    }}>
+      继续后会先保存当前稿件版本，再打开关联表。选定发布记录并确认后，才会建立关联。
+    </OpsConfirmDialog> : null}
     {open ? <ModalDialog labelledBy={`${uid}-title`} className={styles.dialog} onClose={() => { if (!busy) setOpen(false); }}>
       <h2 id={`${uid}-title`}><IntelligenceIcon name="link" size={18}/> 关联运营发布记录</h2>{blocked ? <p role="alert">关联操作结果未确认，请先留在此稿并重试。 <button type="button" onClick={onResetBlock}>返回稿件</button></p> : null}
       <p>选择此账号已经登记的发布记录，并关联到当前保存版本。这个操作不会发布笔记。</p>

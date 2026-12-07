@@ -11,9 +11,10 @@ import { SelectField } from '../../../shared/SelectField';
  * sentence may be used, lets the writer swap, rewrite, move or skip it. Sentences come from the
  * library; nothing here writes one for the writer.
  */
-export function BridgeSlot({ state, document, usable, disabled, textRef, onChange, onSaveBack }: {
+export function BridgeSlot({ state, document, usable, disabled, textRef, onChange, onSkipChange, onSaveBack }: {
   state: BridgeState | null; document: WorkDocument; usable: readonly Sentence[] | null; disabled: boolean;
   textRef: Ref<HTMLTextAreaElement>; onChange: (next: WorkDocument) => void;
+  onSkipChange: (skip: boolean) => void;
   onSaveBack: (sentence: { group: 'parent' | 'coach'; text: string }) => void;
 }) {
   const bridge = document.bridge;
@@ -27,7 +28,7 @@ export function BridgeSlot({ state, document, usable, disabled, textRef, onChang
   return <section className={styles.slot} aria-label="衔接位">
     <h3>衔接位</h3>
     <p>{state ? bridgeStateText[state] : '正在读取账号身份…'}</p>
-    {skipped ? <ActionButton variant="quiet" disabled={disabled} onClick={() => onChange(withBridge(document, { skip: false }))}>恢复衔接</ActionButton> : null}
+    {skipped ? <ActionButton variant="quiet" disabled={disabled} onClick={() => onSkipChange(false)}>恢复衔接</ActionButton> : null}
     {state === 'ready' && !skipped ? <>
       {used ? <>
         <label>{groupLabel[used.group]} · {used.sentenceCode}{used.edited ? ' · 本篇已改写' : ''}
@@ -46,7 +47,7 @@ export function BridgeSlot({ state, document, usable, disabled, textRef, onChang
             onClick={() => onChange(withBridge(document, { sentence: bridgeFromSentence(library) }))}>用回库里的</ActionButton> : null}
           {used.edited && used.text.trim() ? <ActionButton variant="outline" disabled={disabled}
             onClick={() => onSaveBack({ group: used.group, text: used.text.trim() })}>存回衔接句库（待审）</ActionButton> : null}
-          <ActionButton variant="quiet" disabled={disabled} onClick={() => onChange(withBridge(document, { skip: true }))}>这篇不植入</ActionButton>
+          <ActionButton variant="quiet" disabled={disabled} onClick={() => onSkipChange(true)}>这篇不植入</ActionButton>
         </div>
       </> : usable?.length === 0 ? <p>这个身份还没有审核通过的衔接句，先去资产库的“衔接句”里添加并审核。</p> : null}
     </> : null}

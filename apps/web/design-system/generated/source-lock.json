@@ -1,5 +1,5 @@
 {
-  "fingerprint": "a10fdf3b4e597a84322f0f61093a100d389f7f22378f0546768fea2fbd03b844",
+  "fingerprint": "f5ba696626aaa13729268002c3717a7275a6ea0ffb4f4638900d8d1a9f885363",
   "inputs": [
     {
       "path": "AGENTS.md",
@@ -391,7 +391,7 @@
     },
     {
       "path": "apps/web/src/pages/ops/Ops.module.css",
-      "sha256": "99e1155df8939beaeb9f4c5b4adf88bda4b40ff735eb3498abf83618bb134a18"
+      "sha256": "77a472ea83bfd1c30eba54b6b1ce4f2ec5df5c9ced9eafeedee1db81dfa26c67"
     },
     {
       "path": "apps/web/src/pages/ops/OpsFrame.tsx",
@@ -399,7 +399,7 @@
     },
     {
       "path": "apps/web/src/pages/ops/OpsPage.tsx",
-      "sha256": "c5902f20dfeeab6fe9c3c61fd04914fead7bd72e6895a7991283e1f416815485"
+      "sha256": "7da8c407305291ddc07cb73633760bf0b2c5b6b9ac8b89f57e86cae8084471f2"
     },
     {
       "path": "apps/web/src/pages/ops/OpsScopePicker.tsx",
@@ -431,7 +431,7 @@
     },
     {
       "path": "apps/web/src/pages/ops/ui.tsx",
-      "sha256": "1fffdf63ef323475af3ff52f64d82e346ec6ff8ff5afe53e4e3dc37e101e1c8f"
+      "sha256": "47fa9aaaee941f4d44ed2d6f4372ac8417cd95bdeea6f1f5866301ce77b0fefe"
     },
     {
       "path": "apps/web/src/pages/ops/useOpsLeave.tsx",
@@ -459,7 +459,7 @@
     },
     {
       "path": "apps/web/src/pages/settings/OffboardingPanel.tsx",
-      "sha256": "321e562d09b8bed7ec963c3da501af5d156aef7313a09c6275a99aa21bc8d8ea"
+      "sha256": "7a93193be3830f024f15dfb77ff7ca5d6dc4037dfad8f992905c8464d9027f6e"
     },
     {
       "path": "apps/web/src/pages/settings/SettingsSideNav.tsx",
@@ -471,7 +471,7 @@
     },
     {
       "path": "apps/web/src/pages/settings/TeamSettingsPage.tsx",
-      "sha256": "5677cd42a9ed8a0e58835e88248aee016fb4d75cd72dd6ecfdec11ce7ac87572"
+      "sha256": "5a02e812820f5df17062922bf1b268b34ba7a0aa8e10efd90bcc7b834fc04abb"
     },
     {
       "path": "apps/web/src/pages/settings/teamSettingsApi.ts",
@@ -511,7 +511,7 @@
     },
     {
       "path": "apps/web/src/pages/workbench/MaterialDesk.tsx",
-      "sha256": "30880b680ba8a64e2983c56a2d0ad7be3b993345281cf9fd7b3f14e83afa3027"
+      "sha256": "c2c963d573682a0557b4bca44c48686e0865e4ad589720836d8825a35a108819"
     },
     {
       "path": "apps/web/src/pages/workbench/TopicLibrary.tsx",

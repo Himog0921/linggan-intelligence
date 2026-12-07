@@ -4,14 +4,14 @@ import { ActionButton } from '../../../shared/ActionButton';
 import { ApiError } from '../../../shared/api';
 import { RequestIdentities } from '../../../shared/requestIdentity';
 import { reason } from '../api';
-import { Status } from '../ui';
+import { OpsConfirmDialog, Status } from '../ui';
 import { generate, getSnapshot, percent, submitRun, useLensStatus, type Drill, type Snapshot } from './api';
 import { Coverage, Effects, Quality, Structure } from './LensSections';
 import { PublicationList } from './LensDetails';
 import { SpotList } from './SpotList';
 import css from './Lens.module.css';
 
-export function ContentLensPage({ domain }: { domain:string }) {
+export function ContentLensPage({ domain, scopeLabel = domain === 'all' ? '全部业务' : '当前业务' }: { domain: string; scopeLabel?: string }) {
   const client = useQueryClient();
   const status = useLensStatus(true, true, domain);
   const active = status.data?.run?.inProgress;
@@ -37,6 +37,7 @@ export function ContentLensPage({ domain }: { domain:string }) {
     }
   }, [client, domain, latestSnapshotRef]);
   const [ids] = useState(() => new RequestIdentities());
+  const [confirm, setConfirm] = useState<'label' | 'snapshot' | null>(null);
   const [detail,setDetail] = useState<{ref:string; drill:Drill|'spot'; domain:string} | null>(null);
   const action = useMutation({
     mutationFn: async (name:'label'|'snapshot') => {
@@ -58,9 +59,18 @@ export function ContentLensPage({ domain }: { domain:string }) {
   const open = (drill:Drill) => current && setDetail({domain,ref:current.ref,drill});
   return <div className={css.board}>
     <div className={css.top}><div className={css.controls}>
-      <ActionButton disabled={active || action.isPending} onClick={() => action.mutate('label')}>标注所有业务的待标标题</ActionButton>
-      <ActionButton variant="primary" disabled={active || action.isPending} onClick={() => action.mutate('snapshot')}>生成当前范围快照</ActionButton>
+      <ActionButton disabled={active || action.isPending} onClick={() => setConfirm('label')}>标注所有业务的待标标题</ActionButton>
+      <ActionButton variant="primary" disabled={active || action.isPending} onClick={() => setConfirm('snapshot')}>生成当前范围快照</ActionButton>
     </div></div>
+    {confirm ? <OpsConfirmDialog title={confirm === 'label' ? '提交全业务标题标注？' : '生成当前范围快照？'}
+      confirmLabel={confirm === 'label' ? '提交标注' : '生成快照'} onCancel={() => setConfirm(null)} onConfirm={() => {
+        setConfirm(null);
+        if (!active && !action.isPending) action.mutate(confirm);
+      }}>
+      {confirm === 'label'
+        ? '范围是全部业务，确认后将为待标标题发起标注任务。提交后可在本页查看进度。'
+        : `范围：${scopeLabel}。确认后会根据该范围已有的标注数据生成新的快照。`}
+    </OpsConfirmDialog> : null}
     {action.isError && <p role="alert">操作未完成（{reason(action.error)}）。</p>}
     {action.isSuccess && <p role="status">{action.data}</p>}
     {active && run && phase ? <section className={css.section} aria-live="polite"><h2>{run.audit ? '独立复标进行中' : '标注进行中'}</h2>
