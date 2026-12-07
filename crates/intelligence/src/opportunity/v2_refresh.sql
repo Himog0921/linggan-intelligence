@@ -30,10 +30,12 @@ formal AS MATERIALIZED (
            platform.precision,
            CASE
                WHEN e.exclusion_reason IS NULL THEN 'eligible'
-               -- Missing platform time precedes the observed-time and self-comment checks.
-               WHEN e.exclusion_reason = 'comment_time_unknown' AND e.first_observed_at IS NOT NULL THEN
-                   CASE WHEN e.commenter_external_id = e.work_author_external_id THEN 'excluded' ELSE 'eligible' END
                WHEN e.exclusion_reason IN ('not_in_domain_primary', 'restricted', 'creator_self') THEN 'excluded'
+               -- The shared selector checks time before self-comments. A known self-comment
+               -- remains excluded even if its time cannot be recovered.
+               WHEN e.exclusion_reason IN ('comment_time_unknown', 'observed_at_unparseable')
+                 AND e.commenter_external_id = e.work_author_external_id THEN 'excluded'
+               WHEN e.exclusion_reason = 'comment_time_unknown' AND e.first_observed_at IS NOT NULL THEN 'eligible'
                ELSE 'unknown'
            END AS qualification
     FROM linggan_opportunity_comment_eligibility($1, $2::timestamptz, 'Asia/Shanghai', 'comment_published') e

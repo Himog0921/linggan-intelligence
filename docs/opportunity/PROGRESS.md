@@ -766,3 +766,11 @@
 - 实际验证：`bash scripts/test-opportunity-postgres.sh --v2-snapshot` → exit 0，1 个隔离 PostgreSQL 测试通过。合成规模为 37 张卡、115 条支持，首次计算与替换 197.587 ms，同数据复跑 206.838 ms。逐字节一致包含代际和生成时间。覆盖少于 3 人、未知读数、精确和日精度边界、首次入档回退、部分撤回、分页换代、合并、待投影与失败回滚。
 - `cargo test -p linggan-intelligence --lib --locked -- --exact ai_foundation::executor::service::opportunity_sync::tests::v2_scheduler_runs_on_startup_hourly_or_after_publication` → exit 0，1 项通过；`bash scripts/test-local-runtime-schema.sh` → exit 0，完整迁移链首跑、复跑、A1 18 项断言和评论研究切换回归通过；`node scripts/check-opportunity-clippy.mjs` → exit 0，机会卡诊断 0；`bash scripts/ci-preflight.sh origin/main` → exit 0，Node 54 项、Python 3 项通过。
 - 独立审阅 `5565b6be` 发现撤回定义来源、日精度窗口和分页代际三项问题。修复提交 `b64474d8`，原审阅者复核增量，三项关闭。未迁移运行库、部署、采集或外发模型。
+
+### PR #713 负责人审阅后的修复
+
+- v2 单独维护触发标记、小时周期、失败计数和 60 秒重试。v2 超时或投影未齐只重试 ADHD 数据，v1 的投影、指标和卡片仍走原有调度。
+- 当前快照仅纳入定义来源仍有效的已核验问题。降回候选或撤回定义的行退出快照。仍合格问题的墓碑从提及来源重建，清空快照后仍能得到相同结果。
+- 已知无合格提及写 0。资格证据未知保留 NULL。合格匿名提及仍能计入已知作品数，人数与新增保持未知。已知作者自评即使时间缺失，也属于明确排除。日精度窗口沿用 D-034 的上海日期边界。
+- 实际验证：`bash scripts/test-opportunity-postgres.sh --v2-snapshot` → exit 0，2 项调度单测、1 项隔离 PostgreSQL 集成测试通过。合成规模 37 张卡、115 条支持，首次计算与原子替换 300.021 ms，重复刷新 296.290 ms。完整迁移链首跑和复跑、A1 18 项断言、评论研究切换回归通过（`bash scripts/test-local-runtime-schema.sh` → exit 0）。
+- `bash scripts/ci-preflight.sh origin/main` → exit 0，Node 54 项、Python 3 项通过。机会卡定向 Clippy → exit 0，目标诊断 0。独立只读复核 `a36219cf` 与自评时间边界增量，无新增合并阻断。

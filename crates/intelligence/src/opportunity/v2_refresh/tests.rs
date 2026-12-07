@@ -418,6 +418,27 @@ async fn assert_known_zero_and_unknown_readouts(db: &Database, domain: Uuid) {
     sqlx::raw_sql(
         "BEGIN;
          SET LOCAL session_replication_role = replica;
+         DELETE FROM linggan_material_comment_first_admission WHERE comment_external_id = 'c-work-0-324';
+         UPDATE linggan_material_comment SET observed_at='unknown', author_external_id='author-work-0'
+         WHERE comment_external_id = 'c-work-0-324';
+         COMMIT;",
+    )
+    .execute(db.pool())
+    .await
+    .unwrap();
+    refresh_at(db, domain, Some("2026-11-10T00:05:30Z"))
+        .await
+        .unwrap();
+    let known_self: Readouts = sqlx::query_as(readouts)
+        .bind(8)
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+    assert_eq!(known_self, (Some(2), Some(2), Some(1)));
+
+    sqlx::raw_sql(
+        "BEGIN;
+         SET LOCAL session_replication_role = replica;
          UPDATE linggan_material_content_detail SET author_external_id=NULL
          WHERE content_public_ref = '00000000-0000-4000-8000-000000000100';
          COMMIT;",
