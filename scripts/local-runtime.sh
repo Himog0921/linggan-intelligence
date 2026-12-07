@@ -569,7 +569,8 @@ migrate() {
   apply_migration_once "0255_ops_manual_cover_click_rate" "$project_root/database/migrations/0255_ops_manual_cover_click_rate.sql"
   apply_migration_once "0256_ops_publication_operator_edit" "$project_root/database/migrations/0256_ops_publication_operator_edit.sql"
   apply_migration_once "0257_opportunity_v2_snapshot_and_decision" "$project_root/database/migrations/0257_opportunity_v2_snapshot_and_decision.sql"
-  apply_migration_once "0258_collection_history_queue_projection" "$project_root/database/migrations/0258_collection_history_queue_projection.sql"
+  apply_migration_once "0258_opportunity_v2_refresh_sources" "$project_root/database/migrations/0258_opportunity_v2_refresh_sources.sql"
+  apply_migration_once "0259_collection_history_queue_projection" "$project_root/database/migrations/0259_collection_history_queue_projection.sql"
 }
 
 case "$command_name" in
