@@ -110,6 +110,22 @@ pub async fn read_ops_businesses_scoped(
     database: &Database,
     member_refs: Option<&[Uuid]>,
 ) -> Result<Vec<OpsBusinessOption>, OpsReadError> {
+    list_ops_businesses(database, member_refs, false).await
+}
+
+/// Only active businesses already used in the Operations ledger are offered for account entry.
+/// This list is independent of account visibility so a member can create their first account.
+pub async fn read_ops_account_creation_businesses(
+    database: &Database,
+) -> Result<Vec<OpsBusinessOption>, OpsReadError> {
+    list_ops_businesses(database, None, true).await
+}
+
+async fn list_ops_businesses(
+    database: &Database,
+    member_refs: Option<&[Uuid]>,
+    active_only: bool,
+) -> Result<Vec<OpsBusinessOption>, OpsReadError> {
     let rows = sqlx::query(
         "SELECT d.domain_ref, d.name, count(*) AS account_count \
            FROM observation_domain d \
@@ -118,10 +134,12 @@ pub async fn read_ops_businesses_scoped(
             AND ((a.source_system='content_workbench' AND a.ledger_state='in_ledger') \
               OR (a.source_system='linggan_native' AND a.native_record_state='active')) \
             AND ($1::uuid[] IS NULL OR a.current_responsible_member_ref=ANY($1)) \
+          WHERE (NOT $2 OR d.status='active') \
           GROUP BY d.domain_ref, d.name, d.created_at \
           ORDER BY d.created_at, d.domain_ref",
     )
     .bind(member_refs)
+    .bind(active_only)
     .fetch_all(database.pool())
     .await?;
     rows.into_iter()

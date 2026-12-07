@@ -39,6 +39,10 @@
 
 可选业务：`[{ "domainRef", "name", "accountCount" }]`，按领域创建时间排序。`accountCount` 只数在台账的账号（不含已在工作台删除的账号），与账号管理的「总账号」一致。
 
+### `GET /api/local/ops/account-creation-businesses`
+
+已启用的团队成员可读取新增账号所用的业务选项。只返回已有运营台账账号的启用业务，每项包含 `domainRef` 和 `name`。台账筛选、账号数量及明细仍按当前成员的可见范围读取。
+
 ### `GET /api/local/ops/summary?domain=`
 
 发布记录页读数条：

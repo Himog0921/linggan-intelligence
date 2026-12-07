@@ -160,6 +160,7 @@ fn member_path(method: &Method, path: &str) -> bool {
                 | "/settings/account"
                 | "/api/local/auth/session"
                 | "/api/local/ops/businesses"
+                | "/api/local/ops/account-creation-businesses"
                 | "/api/local/ops/summary"
                 | "/api/local/ops/publications"
                 | "/api/local/ops/accounts"

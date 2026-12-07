@@ -269,6 +269,22 @@ async fn operator_reads_own_records_and_lead_reads_only_current_group() {
     let mut first_account = None;
     let mut first_publication = None;
     for (index, cookie) in cookies.iter().enumerate() {
+        if index == 1 {
+            let (status, scoped) =
+                get(app.clone(), "/api/local/ops/businesses", Some(cookie)).await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(scoped, json!([]));
+            let (status, options) = get(
+                app.clone(),
+                "/api/local/ops/account-creation-businesses",
+                Some(cookie),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(options.as_array().unwrap().len(), 1);
+            assert_eq!(options[0]["domainRef"], json!(domain));
+            assert!(options[0].get("accountCount").is_none());
+        }
         let (status, account) = post(
             app.clone(),
             "/api/local/ops/native/accounts",
