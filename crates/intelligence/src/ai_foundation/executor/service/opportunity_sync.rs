@@ -8,7 +8,7 @@ use crate::opportunity::{
     CARD_BATCH_PROBLEMS, CommenterDigest, MentionSyncReport, current_as_of,
     enqueue_period_index_repairs, enqueue_source_events, load_current_metric_definition,
     project_comment_mentions_for_domain, queue_metric_changes, rebuild_due_card_batch,
-    sync_comment_mentions_for_domain,
+    refresh_v2_snapshot, sync_comment_mentions_for_domain,
 };
 use linggan_storage_postgres::Database;
 use sqlx::{Postgres, pool::PoolConnection};
@@ -30,6 +30,7 @@ const CARD_ROUND_BUDGET: Duration = Duration::from_secs(120);
 const CARD_BATCH_PAUSE: Duration = Duration::from_secs(1);
 /// The reconciliation report scans every mention twice; projection alone runs every refresh.
 const MENTION_DIAGNOSTICS_INTERVAL: Duration = Duration::from_secs(60 * 60);
+const V2_SNAPSHOT_INTERVAL: Duration = Duration::from_secs(60 * 60);
 
 pub(super) struct OpportunitySync {
     pending: AtomicBool,
@@ -39,6 +40,7 @@ pub(super) struct OpportunitySync {
     needs_catchup: AtomicBool,
     next_metrics: Mutex<Instant>,
     next_mention_diagnostics: Mutex<Instant>,
+    next_v2_snapshot: Option<Mutex<Instant>>,
 }
 
 impl OpportunitySync {
@@ -46,7 +48,12 @@ impl OpportunitySync {
         if std::env::var("LINGGAN_OPPORTUNITY_CARD").as_deref() != Ok("enabled") {
             return None;
         }
-        Some(Arc::new(Self {
+        let v2_enabled = std::env::var("LINGGAN_OPPORTUNITY_V2").as_deref() == Ok("enabled");
+        Some(Arc::new(Self::new(v2_enabled)))
+    }
+
+    fn new(v2_enabled: bool) -> Self {
+        Self {
             pending: AtomicBool::new(true),
             failures: FailureLog::default(),
             gate_active: AtomicBool::new(false),
@@ -54,11 +61,23 @@ impl OpportunitySync {
             needs_catchup: AtomicBool::new(true),
             next_metrics: Mutex::new(Instant::now()),
             next_mention_diagnostics: Mutex::new(Instant::now()),
-        }))
+            next_v2_snapshot: v2_enabled.then(|| Mutex::new(Instant::now())),
+        }
     }
 
     pub(super) fn request(&self) {
         self.pending.store(true, Ordering::Release);
+    }
+
+    pub(super) fn v2_enabled(&self) -> bool {
+        self.next_v2_snapshot.is_some()
+    }
+
+    async fn v2_due(&self, requested: bool) -> bool {
+        match &self.next_v2_snapshot {
+            Some(next) => requested || Instant::now() >= *next.lock().await,
+            None => false,
+        }
     }
 
     pub(super) fn gate_active(&self) -> bool {
@@ -160,6 +179,7 @@ impl OpportunitySync {
         }
         let requested = self.pending.swap(false, Ordering::AcqRel);
         let due = Instant::now() >= *self.next_metrics.lock().await;
+        let refresh_v2 = self.v2_due(requested).await;
         match enqueue_source_events(database).await {
             Ok(true) => {}
             Ok(false) => {
@@ -177,7 +197,7 @@ impl OpportunitySync {
                 return;
             }
         };
-        if !requested && !due && card_domains.is_empty() {
+        if !requested && !due && !refresh_v2 && card_domains.is_empty() {
             return;
         }
         let digest = match CommenterDigest::load() {
@@ -189,8 +209,8 @@ impl OpportunitySync {
         };
         let result = async {
             let mut failures = Vec::new();
-            if (requested || due)
-                && let Err(error) = self.refresh_metrics(database, &digest).await
+            if (requested || due || refresh_v2)
+                && let Err(error) = self.refresh_metrics(database, &digest, refresh_v2).await
             {
                 failures.push(error);
             }
@@ -312,6 +332,7 @@ impl OpportunitySync {
         &self,
         database: &Database,
         digest: &CommenterDigest,
+        refresh_v2: bool,
     ) -> Result<(), String> {
         let definition = load_current_metric_definition(database)
             .await
@@ -324,12 +345,17 @@ impl OpportunitySync {
         .await
         .map_err(|e| e.to_string())?;
         let mut failures = 0_usize;
+        let adhd_domain = crate::comment_study_source::ADHD_DOMAIN_REF
+            .parse::<Uuid>()
+            .map_err(|error| error.to_string())?;
+        let mut adhd_projection_ready = true;
         let diagnostics = Instant::now() >= *self.next_mention_diagnostics.lock().await;
         for domain in domains {
             if let Err(error) = self
                 .sync_mentions(database, digest, domain, diagnostics)
                 .await
             {
+                adhd_projection_ready &= domain != adhd_domain;
                 failures += 1;
                 if self.failures.detail_due() {
                     eprintln!("opportunity mention refresh deferred: domain={domain} {error}");
@@ -350,6 +376,22 @@ impl OpportunitySync {
                     }
                 }
             }
+        }
+        if refresh_v2
+            && adhd_projection_ready
+            && let Some(next) = &self.next_v2_snapshot
+        {
+            let start = Instant::now();
+            let report = refresh_v2_snapshot(database, adhd_domain)
+                .await
+                .map_err(|error| format!("opportunity v2 snapshot: {error}"))?;
+            *next.lock().await = Instant::now() + V2_SNAPSHOT_INTERVAL;
+            eprintln!(
+                "opportunity v2 snapshot refresh: cards={} changed={} elapsed_ms={}",
+                report.cards,
+                report.changed,
+                start.elapsed().as_millis()
+            );
         }
         if failures != 0 {
             return Err(format!("{failures} domains need retry"));
@@ -396,6 +438,25 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn v2_scheduler_runs_on_startup_hourly_or_after_publication() {
+        let disabled = OpportunitySync::new(false);
+        assert!(!disabled.v2_due(true).await);
+        let enabled = OpportunitySync::new(true);
+        assert!(enabled.v2_due(false).await);
+        let next = enabled.next_v2_snapshot.as_ref().unwrap();
+        *next.lock().await = Instant::now() + V2_SNAPSHOT_INTERVAL;
+        assert!(!enabled.v2_due(false).await);
+        enabled.request();
+        assert!(
+            enabled
+                .v2_due(enabled.pending.swap(false, Ordering::AcqRel))
+                .await
+        );
+        *next.lock().await = Instant::now() - V2_SNAPSHOT_INTERVAL;
+        assert!(enabled.v2_due(false).await);
+    }
+
+    #[tokio::test]
     #[ignore = "requires the disposable opportunity PostgreSQL proof"]
     async fn scheduled_period_index_repair_discovers_legacy_writer() {
         let url = std::env::var("OPPORTUNITY_PROOF_DATABASE_URL").expect("disposable proof URL");
@@ -419,15 +480,7 @@ mod tests {
             .execute(db.pool())
             .await
             .unwrap();
-        let sync = OpportunitySync {
-            pending: AtomicBool::new(false),
-            failures: FailureLog::default(),
-            gate_active: AtomicBool::new(true),
-            gate_connection: Mutex::new(None),
-            needs_catchup: AtomicBool::new(false),
-            next_metrics: Mutex::new(Instant::now()),
-            next_mention_diagnostics: Mutex::new(Instant::now()),
-        };
+        let sync = OpportunitySync::new(false);
         assert!(sync.due_card_domains(&db, false).await.unwrap().is_empty());
         assert!(sync.due_card_domains(&db, true).await.unwrap().is_empty());
         let queued: bool = sqlx::query_scalar(

@@ -374,10 +374,10 @@ async fn fill_slots(
                 }
                 _ => Err(ExecutorError::Invalid),
             };
-            let affects_opportunities = matches!(item.task_key, TaskKey::CommentUnderstanding);
             if result.is_ok()
-                && affects_opportunities
                 && let Some(sync) = opportunity_sync
+                && (item.task_key == TaskKey::CommentUnderstanding
+                    || (sync.v2_enabled() && item.task_key == TaskKey::CommentProblemConsolidation))
             {
                 let succeeded = sqlx::query_scalar(
                     "SELECT state='succeeded' FROM linggan_ai_batch_item_control WHERE item_ref=$1",

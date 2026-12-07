@@ -9,6 +9,7 @@ mod metric_definition;
 mod platform_time;
 mod problem_metrics;
 mod stats;
+mod v2_refresh;
 
 pub use card::{
     CARD_BATCH_PROBLEMS, CardError, CardRebuildMode, CardRebuildReport, EvidenceKind,
@@ -41,3 +42,4 @@ pub use stats::{
     EvidenceTier, Interval, StatsError, TierInput, TierParams, evidence_tier, rate_per_1k,
     wilson_interval,
 };
+pub(crate) use v2_refresh::refresh_v2_snapshot;

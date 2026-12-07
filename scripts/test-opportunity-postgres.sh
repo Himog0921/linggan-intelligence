@@ -3,6 +3,11 @@ set -euo pipefail
 
 project_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$project_root"
+case "${1:-}" in
+  '') [[ $# == 0 ]] || exit 2 ;;
+  --v2-snapshot) [[ $# == 1 ]] || exit 2 ;;
+  *) printf 'Usage: %s [--v2-snapshot]\n' "$0" >&2; exit 2 ;;
+esac
 
 proof_suffix="$(date -u +%Y%m%d%H%M%S)_$$_$(openssl rand -hex 4)"
 proof_database="linggan_intelligence_proof_${proof_suffix}"
@@ -103,6 +108,12 @@ fi
 docker exec "$proof_container" createdb -U "$proof_user" "$proof_database"
 proof_database_created=1
 export OPPORTUNITY_PROOF_DATABASE_URL="postgresql://${proof_user}:${proof_password}@127.0.0.1:${proof_port}/${proof_database}"
+
+cargo test -p linggan-intelligence --lib --locked -- --ignored --exact \
+  opportunity::v2_refresh::tests::refreshes_v2_demand_and_retains_safe_tombstones --test-threads=1 --nocapture
+if [[ "${1:-}" == --v2-snapshot ]]; then
+  exit 0
+fi
 
 LOCAL_001_PROOF_DATABASE_URL="$OPPORTUNITY_PROOF_DATABASE_URL" \
   cargo test -p linggan-intelligence --test comment_study_catalog_read_postgres \
