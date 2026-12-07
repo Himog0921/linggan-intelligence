@@ -715,3 +715,37 @@
 - 本机 3001 使用独立发布源的受控切换脚本：部署前零活动采集租约、非终态工单和运行中的 AI 项；部署回执输出 `revision=1110844b`、`readiness=ready`、媒体进程 PID 16367 不变、AI 执行器未加载。前后模型调用总数均为 3927；迁移账本与 241 个文件及 SHA-256 一致，没有执行迁移。
 - 真实 3001 浏览器：无参进入 ADHD，首页 50 个问题/100 个协议行；滚轮到列表底部（`scrollTop=13250`、`max=13250`），底部分页显示下一页 3 个问题；卡片详情及评论依据可读取。`curl` 健康检查返回 web、数据库和 readiness 均 ready；主题图谱摘要 HTTP 200，耗时 25.447476 秒，单次计时不代表性能分位数。
 - 具体部署输出同时保存在 PR #649。生产迁移、真实采集和模型外发未执行；主题图谱冷读取性能及历史来源受限问题仍需后续处理。
+
+## 2026-12-07 v2 交接包落库（V0.3 不依赖裁定的部分）
+
+- 新增 [playbook-v2.md](playbook-v2.md)（草案，待 V0.1 裁定）与 [v2-demo/](v2-demo/README.md)（前端定稿演示 1796623632-b50b，只作参考，不进构建、不进测试）；旧 playbook.md 顶部注明“v1，阶段 D 完成后归档”，正文未改；HANDOFF.md 新增 §0 v2 阅读顺序；docs/README.md 登记两项入口。
+- 交接包的演示构建脚本依赖 esbuild，但 `apps/web` 当前依赖（Vite 8.3.4）里没有 esbuild；改为调用 `apps/web/node_modules` 的 Vite 与 React 插件，页面外壳 `index.html` 从 `dist/` 移到演示目录，字体直接引用 `apps/web/public/fonts/lids/`。`docs/opportunity/v2-demo/dist/` 加入 `.gitignore` 并登记到生成物登记册。
+- 实际验证：`node docs/opportunity/v2-demo/build.mjs` → exit 0；Chromium 1440×900 打开首页与 `#o1` 详情页，控制台错误 0；临时 tsconfig 对演示源码做 `tsc` → exit 2，全部为 `noUncheckedIndexedAccess` 的“可能为 undefined”，无组件接口不匹配（已写入 v2-demo/README.md，复刻时处理）；`bash scripts/ci-preflight.sh origin/main` → exit 0。
+- 仍未完成：V0.3 的字段级接口定义依赖 V0.1 裁定；V0.1（负责人）和 V0.2（本机只读核实，需要本机库）未开始。未运行迁移、真实采集或模型外发。
+
+## 2026-12-07 F1 共享样式修正（部分完成）
+
+- 分类：按 [component-sync.md](../design/lids/component-sync.md) 声明为 implementation_fix。`CreatorDialogs.module.css` 的 `.body :is(input:not(...), select)` 同时排除 radio，单选框不再被拉成整行 40px；文本输入与下拉不变。该样式不在 LIDS 组件指纹输入内（C09/C16 等），未改正式 JSON、Token 或组件合同，所以没有运行 `lids:record`，`lids:check` 随构建通过。
+- 受影响：仓库内只有“加入观察目标”对话框（`CreatorJoinDialog`）在该样式下使用单选框；机会卡 v2 演示里的 `.dialog input[type='radio']` 页面补丁在复刻时可以去掉。
+- 实际验证：用真实 `CreatorJoinDialog` 组件的隔离页面（合成作者，无接口调用）在 Chromium 1024×768 测量两个单选框，修正前 13×40px，修正后 13×13px，控制台错误 0；前后截图保存在本次会话的临时目录，不入 Git。`npx vitest run src/pages/corpus/creators` → 15 个文件、238 项通过；`npm run lint` → exit 0；`npm run build`（含 `lids:check`）→ exit 0。
+- 未做：读数条与分段条的共享组件申请。[component-promotion.md](../design/components/component-promotion.md) 第 1 条硬门要求“已在第二个独立页面被验证”，而 v2 页面目前只是演示、尚未在 `apps/web` 实现；申请改在 A6/A7 落地后提交，届时两者先按 playbook-v2 放在页面内实现。
+
+## 2026-12-07 V0.1 负责人裁定落库
+
+- 负责人在对话中同意执行 Agent 对 8 件事的全部建议，写入 DECISIONS.md D-071 至 D-078：独立入口并定位为选题池来源；供给复用主题图谱 §8.3（以 V0.2 第 3 项核实为前提）；删除提及率与协议分组、时点回放推迟，并列出受影响的旧决定编号；阈值引用 DEC-0009；最低探索比例与初始份额每周 8 个、冷却 4 周、份额上限 20%；熔断线；系统出完整草稿、运营手动发布；首版只服务 ADHD。
+- 同步：DEC-0009 加注机会卡来源的拍板口径；QUESTIONS.md 的 Q-45 标为不再适用；playbook-v2 勾选 8 件事并注明编号，参数个数统一为 8 个，补充命中率分母与命中问题的去向，GA 门槛加入纠正率条件。
+- V0.1 验收核对：8 件事各有一条 D 记录；参数都有数值和单位；QUESTIONS.md 没有与这 8 件相关的未答问题。
+- 仍未完成：V0.2（需要本机库只读核实）；V0.3 的字段级接口定义。本次只改文档，未改代码、未运行迁移、未外发。
+
+## 2026-12-07 V0.2 本机只读核实
+
+- 以未合并的 PR #708 为规格基线，在独立分支 `codex/opportunity-v02-recon` 核实六项本机事实。查询、输出和口径见 [RECON §8](RECON.md#8-v2-补充勘察)。只在只读 PostgreSQL 会话执行 SELECT，无代码修改、真实库写入、迁移、采集、模型外发或告警发送。
+- 实际验证：`docker exec -i … psql -X -v ON_ERROR_STOP=1 …` → exit 0，六项核实及补查返回聚合。ADHD 已核验 37 个、37 个有未撤回原声；快照需求侧计算三次均排出 37 张，耗时 328.133–348.522 ms。
+- A1 可使用评论研究的原生合并解析路径。本机合并边和创作备选均无真实样例。B1 暂停，依 D-072 先补「新建带引文校验的匹配任务」卡。发布回流核实到下游链路，完整备选链路待真实记录。
+- `bash scripts/ci-preflight.sh origin/main` → exit 0，Node 54 项、Python 3 项通过，状态机核对 17 列和 1 个枚举。
+
+## 2026-12-07 V0.3 接口定义与 playbook-v2 定稿
+
+- playbook-v2 新增“接口定义”：本周入选与结果、机会详情、评论和作品分页、领取、纠正、撤销、判错四个命令及回执、读写错误码，并附覆盖核对表，逐项对应“卡片读模型需要的字段”和页面级字段。v2 使用独立开关 `LINGGAN_OPPORTUNITY_V2` 和 `/api/local/opportunity/v2/` 路径，v1 接口不改。playbook-v2 状态改为活跃计划，作为 v2 唯一规格。
+- 按 V0.2 结论更新任务卡：新增 B0「外部回答匹配任务」排在 B1 前（主题图谱匹配全为空）；A2 的评论时间回退到首次入档时间，提及映射收在一个视图里；GA 记录合格问题数和候补数；D2 先把提及投影改挂到评论研究问题 ID，再删 v1 问题登记。
+- 实际验证：`bash scripts/ci-preflight.sh origin/main` → exit 0。本次只改文档，未改代码、未运行迁移、未外发。

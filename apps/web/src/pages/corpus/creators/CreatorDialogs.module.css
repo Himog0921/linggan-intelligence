@@ -153,7 +153,8 @@
   font-size:var(--lgi-type-label-size);
 }
 
-.body :is(input:not([type='checkbox']), select) {
+/* 单选框和复选框保持原生尺寸，只有文本输入与下拉撑满整行（实现修正，机会卡 v2 F1）。 */
+.body :is(input:not([type='checkbox'], [type='radio']), select) {
   width: 100%;
   height: var(--lgi-space-10);
 }

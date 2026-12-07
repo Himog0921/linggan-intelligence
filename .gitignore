@@ -17,6 +17,7 @@
 /apps/pi-adapter/node_modules/
 /apps/web/node_modules/
 /apps/web/dist/
+/docs/opportunity/v2-demo/dist/
 /apps/comment-semantics/.venv/
 /apps/comment-semantics/**/__pycache__/
 /apps/comment-semantics/.pytest_cache/
