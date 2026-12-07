@@ -20,7 +20,7 @@ import {
 } from "./ui";
 import { c, peopleTabs } from "./styles";
 import { NativeAccountDialog } from "./NativeAccountDialog";
-import { NativePublicationDialog } from "./NativePublicationDialog";
+import { NativePublicationBatchDialog } from "./NativePublicationBatchDialog";
 import { NativeDailyDialog } from "./NativeDailyDialog";
 import { NativeViewDialog } from "./NativeViewDialog";
 import { NativeViewBatchDialog } from "./NativeViewBatchDialog";
@@ -144,12 +144,11 @@ export function LedgerPage({
   const [detail, setDetail] = useState<api.Publication | null>(null);
   const [newAccount, setNewAccount] = useState(false);
   const [newPublication, setNewPublication] = useState<api.Account[] | null>(null);
-  const [syncPublications, setSyncPublications] = useState(false);
-  const [syncRequestRef, setSyncRequestRef] = useState<string | null>(null);
+  const [sync, setSync] = useState<{ publications: readonly api.Publication[]; requestRef?: string } | null>(null);
   const [newDaily, setNewDaily] = useState(false);
   const [editDaily, setEditDaily] = useState<api.Daily | null>(null);
   const [viewPublication, setViewPublication] = useState<api.Publication | null>(null);
-  const [batchViews, setBatchViews] = useState(false);
+  const [batchViews, setBatchViews] = useState<readonly api.Publication[] | null>(null);
   const [recovery, setRecovery] = useState(() => kind === "accounts" ? readPendingResponsibility(viewerRef) : null);
   const [responsibilityAccount, setResponsibilityAccount] = useState<ResponsibilityAccount | null>(recovery?.account ?? null);
   const [assignmentAll, setAssignmentAll] = useState(false);
@@ -370,10 +369,10 @@ export function LedgerPage({
               <ActionButton type="button" disabled={!publishable.length} title={!publishable.length ? accounts.data?.items.length ? "当前业务的账号都已归档" : "当前业务没有可用账号" : undefined} onClick={() => setNewPublication(publishable)}>
                 <IntelligenceIcon name="add" size={16}/>新增发布
               </ActionButton>
-              {!restricted ? <ActionButton type="button" disabled={!pubs.data?.items.length} title={!pubs.data?.items.length ? "当前筛选下没有可选择的发布记录" : undefined} onClick={() => setSyncPublications(true)}>
+              {!restricted ? <ActionButton type="button" disabled={!pubs.data?.items.length} title={!pubs.data?.items.length ? "当前筛选下没有可选择的发布记录" : undefined} onClick={() => { if (pubs.data) setSync({ publications: pubs.data.items }); }}>
                 <IntelligenceIcon name="refresh" size={16}/>同步数据
               </ActionButton> : null}
-              <ActionButton type="button" disabled={!pubs.data?.items.length} title={!pubs.data?.items.length ? "当前筛选下没有可选择的发布记录" : undefined} onClick={() => setBatchViews(true)}>
+              <ActionButton type="button" disabled={!pubs.data?.items.length} title={!pubs.data?.items.length ? "当前筛选下没有可选择的发布记录" : undefined} onClick={() => { if (pubs.data) setBatchViews(pubs.data.items); }}>
                 批量补阅读量
               </ActionButton>
             </>
@@ -456,7 +455,7 @@ export function LedgerPage({
                   openDetail={setDetail}
                   recordView={setViewPublication}
                   showHistoricalOwner={role === "admin"}
-                  openSync={restricted ? undefined : requestRef => { setSyncRequestRef(requestRef); setSyncPublications(true); }}
+                  openSync={restricted ? undefined : requestRef => setSync({ publications: list, requestRef })}
                 />
               ))
             ) : kind === "accounts" && accountItems.length ? (
@@ -568,12 +567,12 @@ export function LedgerPage({
       ) : null}
       {detail ? <PublicationDetail detail={detail} isAdmin={role === "admin"} close={() => setDetail(null)} /> : null}
       {accountDialog}
-      {newPublication ? <NativePublicationDialog accounts={newPublication} close={() => setNewPublication(null)} /> : null}
-      {syncPublications && pubs.data ? <PublicationSyncDialog publications={pubs.data.items} requestRef={syncRequestRef || undefined} close={() => { setSyncPublications(false); setSyncRequestRef(null); }} /> : null}
+      {newPublication ? <NativePublicationBatchDialog accounts={newPublication} close={() => setNewPublication(null)} /> : null}
+      {sync ? <PublicationSyncDialog publications={sync.publications} requestRef={sync.requestRef} close={() => setSync(null)} /> : null}
       {newDaily ? <NativeDailyDialog close={() => setNewDaily(false)} /> : null}
       {editDaily ? <NativeDailyDialog item={editDaily} close={() => setEditDaily(null)} /> : null}
       {viewPublication ? <NativeViewDialog publication={viewPublication} close={() => setViewPublication(null)} /> : null}
-      {batchViews && pubs.data ? <NativeViewBatchDialog publications={pubs.data.items} close={() => setBatchViews(false)} /> : null}
+      {batchViews ? <NativeViewBatchDialog publications={batchViews} close={() => setBatchViews(null)} /> : null}
       {responsibilityAccount && (members.data || recovery) ? <AccountResponsibilityDialog account={responsibilityAccount} members={members.data ?? []} suggestedRecipient={assignedTo} canUnassign={role === "admin"}
         viewerRef={viewerRef} recovered={recovery?.request}
         onSaved={message => setResponsibilityNotice({ scope: responsibilityScope, message })}

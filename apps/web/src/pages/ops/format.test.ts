@@ -4,6 +4,7 @@ import {
   percent,
   delta,
   safeHref,
+  publicationBatchTitle,
   blockEmptyText,
   trendPointNote,
   windowLine,
@@ -34,6 +35,11 @@ describe("OPS-HTTP-001 display contracts", () => {
     expect(safeHref("javascript:alert(1)")).toBeNull();
     expect(safeHref("//external.test")).toBeNull();
     expect(safeHref("https://example.test/")).toBe("https://example.test/");
+  });
+  it("uses a source-appropriate missing title and omits URL tracking parameters", () => {
+    const url = "https://example.test/explore/123?token=tracking";
+    expect(publicationBatchTitle({ title: null, source: "native", url })).toBe("暂无标题 · 123");
+    expect(publicationBatchTitle({ title: null, source: "imported", url })).toBe("标题未迁入 · 123");
   });
   it("does not infer a comparison for unknown or a bar for unknown/zero", () => {
     expect(delta(null).text).toBe("环比 —");

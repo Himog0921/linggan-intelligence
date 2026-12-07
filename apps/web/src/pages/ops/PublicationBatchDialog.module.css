@@ -1,0 +1,279 @@
+dialog.dialog {
+  --batch-dialog-height: calc(100dvh - var(--lgi-space-12));
+  width: min(calc(var(--lgi-space-24) * 9), calc(100vw - var(--lgi-space-12)));
+  max-height: var(--batch-dialog-height);
+  overflow: clip;
+}
+
+dialog.wide {
+  width: min(calc(var(--lgi-space-24) * 11), calc(100vw - var(--lgi-space-12)));
+}
+
+.form {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  max-height: calc(var(--batch-dialog-height) - var(--lgi-action-border-width) * 2);
+}
+
+.dialog .header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--lgi-space-4);
+  padding: var(--lgi-space-5) var(--lgi-space-6) var(--lgi-space-4);
+}
+
+.dialog .header h2 {
+  font-size: var(--lgi-type-section-size);
+  line-height: var(--lgi-type-section-leading);
+}
+
+.header p {
+  color: var(--lgi-muted);
+  margin: var(--lgi-space-1) 0 0;
+}
+
+.dialog .header .close {
+  display: grid;
+  width: var(--lgi-space-8);
+  height: var(--lgi-space-8);
+  padding: 0;
+  place-items: center;
+  border: 0;
+  background: transparent;
+}
+
+.dialog .header .close:hover {
+  background: var(--lgi-canvas-low);
+}
+
+.workspace {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--lgi-space-2) var(--lgi-space-3);
+  padding: var(--lgi-space-3) var(--lgi-space-6);
+}
+
+.controls label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--lgi-space-2);
+  color: var(--lgi-muted);
+  font-size: var(--lgi-type-control-size);
+}
+
+.controls select {
+  max-width: calc(var(--lgi-space-24) * 2);
+}
+
+.push {
+  margin-inline-start: auto;
+}
+
+.scroll {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0 var(--lgi-space-6);
+  scrollbar-gutter: stable;
+  scroll-padding-block-start: var(--lgi-space-12);
+}
+
+.table {
+  width: 100%;
+  border-spacing: 0;
+  table-layout: fixed;
+  font-size: var(--lgi-type-control-size);
+}
+
+.table th,
+.table td {
+  text-align: start;
+  padding: var(--lgi-space-2) var(--lgi-space-3);
+  border-bottom: 1px solid var(--lgi-hairline);
+}
+
+.table thead th {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  background: var(--lgi-canvas-low);
+  border-top: 1px solid var(--lgi-border);
+  border-bottom-color: var(--lgi-border);
+  color: var(--lgi-muted);
+  font-weight: var(--lgi-type-label-weight);
+}
+
+.table tbody th {
+  font-weight: inherit;
+}
+
+.table .index {
+  width: var(--lgi-space-12);
+  padding-inline: 0;
+  text-align: center;
+}
+
+.table .date {
+  width: calc(var(--lgi-space-24) + var(--lgi-space-12));
+}
+
+.table .reading {
+  width: calc(var(--lgi-space-24) * 2);
+}
+
+.table .account {
+  width: calc(var(--lgi-space-24) * 2);
+}
+
+.table .action {
+  width: var(--lgi-space-16);
+}
+
+.table .editing,
+.table .editing:focus-within {
+  background: var(--lgi-canvas-low);
+}
+
+.table .saved {
+  color: var(--lgi-muted);
+}
+
+.identity {
+  min-width: 0;
+  display: grid;
+  gap: var(--lgi-space-1);
+  line-height: var(--lgi-type-control-leading);
+}
+
+.title {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: var(--lgi-type-control-weight);
+}
+
+.meta {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--lgi-muted);
+  font-size: var(--lgi-type-label-size);
+}
+
+.dialog .checkbox {
+  width: var(--lgi-space-4);
+  height: var(--lgi-space-4);
+  padding: 0;
+  margin: 0;
+  accent-color: var(--lgi-ink);
+  vertical-align: middle;
+}
+
+.dialog .table input:not([type="checkbox"]),
+.dialog .table select {
+  width: 100%;
+  min-width: 0;
+}
+
+.dialog .form :is(input:not([type="checkbox"]), select, textarea) {
+  box-sizing: border-box;
+  min-height: var(--ops-control);
+  padding: var(--lgi-space-1) var(--lgi-space-2);
+  border: 1px solid var(--lgi-border-strong);
+  border-radius: var(--lgi-radius-none);
+  background: var(--lgi-canvas);
+  color: var(--lgi-ink);
+  font: inherit;
+}
+
+.dialog .form :is(input, select, textarea):disabled {
+  background: var(--lgi-canvas-low);
+  color: var(--lgi-muted);
+}
+
+.dialog .form [aria-invalid="true"] {
+  border-color: var(--lgi-danger);
+}
+
+.numeric {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.paste {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--lgi-space-2) var(--lgi-space-3);
+  align-items: end;
+  padding: var(--lgi-space-3);
+  margin: 0 0 var(--lgi-space-3);
+  background: var(--lgi-canvas-low);
+}
+
+.paste label {
+  display: grid;
+  gap: var(--lgi-space-1);
+}
+
+.paste textarea {
+  width: 100%;
+  min-width: 0;
+  resize: vertical;
+}
+
+.feedback {
+  display: block;
+  margin-top: var(--lgi-space-1);
+  font-size: var(--lgi-type-label-size);
+}
+
+.error {
+  color: var(--lgi-danger);
+}
+
+.success {
+  color: var(--lgi-success);
+}
+
+.dialog .footer {
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--lgi-space-4);
+  padding: var(--lgi-space-3) var(--lgi-space-6);
+  background: var(--lgi-canvas);
+}
+
+.actions {
+  display: flex;
+  gap: var(--lgi-space-2);
+  margin-inline-start: auto;
+}
+
+.status {
+  color: var(--lgi-muted);
+  font-size: var(--lgi-type-control-size);
+  overflow-wrap: anywhere;
+}
+
+.receipt {
+  margin: var(--lgi-space-3) 0;
+}
+
+.dialog [data-action-button][data-variant="outline"]::before {
+  display: none;
+}
+
+.dialog [data-action-button]:disabled:not([data-loading]) {
+  border-style: solid;
+  border-color: var(--lgi-border);
+  background: var(--lgi-canvas-low);
+  color: var(--lgi-muted);
+}
