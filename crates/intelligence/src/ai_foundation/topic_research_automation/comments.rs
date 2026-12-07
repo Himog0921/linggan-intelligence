@@ -1,5 +1,5 @@
 //! Saved comment semantics enter the same assignment queue; no semantic stage is fabricated.
-use super::FoundationError;
+use super::{AgeCursor, FoundationError};
 use crate::ai_foundation::{
     batch_store::{self, BatchInput, BatchKind, InputRef},
     store::Command,
@@ -9,26 +9,26 @@ use crate::ai_foundation::{
 use linggan_storage_postgres::Database;
 use serde_json::json;
 use sqlx::Row;
+use std::collections::BTreeMap;
 use uuid::Uuid;
 
 #[derive(Default)]
 pub(super) struct Cursor {
-    recent: Option<(Uuid, Uuid)>,
-    historical: Option<(Uuid, Uuid)>,
+    last_domain: Option<Uuid>,
+    by_domain: BTreeMap<Uuid, AgeCursor>,
 }
 
-pub(super) async fn tick(db: &Database, cursor: &mut Cursor) -> Result<usize, FoundationError> {
+pub(super) async fn tick(db: &Database, positions: &mut Cursor) -> Result<usize, FoundationError> {
     let rows = sqlx::query(include_str!("comment_candidates.sql"))
-        .bind(cursor.recent.map(|v| v.0))
-        .bind(cursor.recent.map(|v| v.1))
-        .bind(cursor.historical.map(|v| v.0))
-        .bind(cursor.historical.map(|v| v.1))
+        .bind(json!(positions.by_domain))
+        .bind(positions.last_domain)
         .fetch_all(db.pool())
         .await?;
     let mut queued = 0;
     for row in rows {
         let domain = row.get("domain_ref");
         let request = row.get("request_ref");
+        positions.last_domain = Some(domain);
         match enqueue(db, domain, request).await {
             Ok(Some(_)) => queued += 1,
             Ok(None) => {}
@@ -42,12 +42,12 @@ pub(super) async fn tick(db: &Database, cursor: &mut Cursor) -> Result<usize, Fo
             }
             Err(_) => {}
         }
-        let position = if row.get("recent") {
-            &mut cursor.recent
+        let cursor = positions.by_domain.entry(domain).or_default();
+        if row.get("recent") {
+            cursor.recent = Some(request);
         } else {
-            &mut cursor.historical
-        };
-        *position = Some((domain, request));
+            cursor.historical = Some(request);
+        }
     }
     Ok(queued)
 }

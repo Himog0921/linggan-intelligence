@@ -40,13 +40,21 @@ WITH cutoff AS (
  WHERE result.result IS NOT NULL AND r.method_version='comment-understanding.v1'
  AND COALESCE(pending.total,0)<8
  ORDER BY r.domain_ref,r.work_ref,m.comment_external_id,r.created_at DESC,r.request_ref DESC
+), eligible AS (
+ SELECT * FROM latest WHERE jsonb_array_length(result->'signals')>0
+), next_domain AS (
+ -- Rotate domains before applying the page limit so each can admit history.
+ SELECT domain_ref FROM eligible
+ GROUP BY domain_ref
+ ORDER BY COALESCE(domain_ref>$2::uuid,true) DESC,domain_ref
+ LIMIT 1
 ), ranked AS (
  SELECT domain_ref,request_ref,recent,
         row_number() OVER(PARTITION BY domain_ref,recent ORDER BY
-          COALESCE(CASE WHEN recent THEN (domain_ref,request_ref)>($1::uuid,$2::uuid)
-                        ELSE (domain_ref,request_ref)>($3::uuid,$4::uuid) END,true) DESC,
+          COALESCE(request_ref > ($1::jsonb->domain_ref::text->>CASE
+           WHEN recent THEN 'recent' ELSE 'historical' END)::uuid,true) DESC,
           request_ref) + CASE WHEN recent THEN pending_recent ELSE pending_historical END AS lane_position
- FROM latest WHERE jsonb_array_length(result->'signals')>0
+ FROM eligible JOIN next_domain USING(domain_ref)
 )
 SELECT domain_ref,request_ref,recent FROM ranked
 -- 1,2,3,5,6,7… for recent and 4,8,12… for history. Pending admissions count

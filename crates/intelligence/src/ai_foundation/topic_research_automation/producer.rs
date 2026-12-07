@@ -1,7 +1,6 @@
-use super::FoundationError;
+use super::{AgeCursor, FoundationError};
 use crate::ai_foundation::{batch_store::BatchKind, selected_collection_scope, topic_research};
 use linggan_storage_postgres::Database;
-use serde::Serialize;
 use sqlx::Row;
 use std::collections::BTreeMap;
 use uuid::Uuid;
@@ -10,16 +9,11 @@ use uuid::Uuid;
 #[derive(Default)]
 pub struct CursorState {
     collection_run_ref: Option<Uuid>,
-    cores: BTreeMap<Uuid, CoreCursor>,
+    cores: BTreeMap<Uuid, AgeCursor>,
     definitions: Option<(Uuid, Uuid)>,
     comments: super::comments::Cursor,
     retries: Option<Uuid>,
     retry_first: bool,
-}
-#[derive(Default, Serialize)]
-struct CoreCursor {
-    recent: Option<Uuid>,
-    historical: Option<Uuid>,
 }
 pub type Cursor = Option<CursorState>;
 /// Queue a bounded page of existing Core versions; no model or collection call happens here.

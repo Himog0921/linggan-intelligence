@@ -409,7 +409,7 @@ async fn topic_queue_prefers_recent_comments_and_reserves_history_slots() {
     let work = env.work_with_l1("priority-work", l1_config).await;
     let mut selections = Vec::new();
     let mut historical = Vec::new();
-    for i in 0..9 {
+    for i in 0..10 {
         let comment = env
             .comment(
                 "priority-work",
@@ -452,35 +452,91 @@ async fn topic_queue_prefers_recent_comments_and_reserves_history_slots() {
 
     let (_, batch) = env.run(&selections, false).await;
     env.settle(batch).await;
-    change(
-        &env.db,
-        &Change {
-            command_ref: Uuid::new_v4(),
-            domain_ref: support::D,
-            expected_revision: 0,
-            enabled: true,
-        },
+    let other_domains = [
+        Uuid::from_u128(support::D.as_u128() + 1),
+        Uuid::from_u128(support::D.as_u128() + 2),
+    ];
+    // Give the other fixture domains an equally deep queue. Only the scheduling query
+    // is exercised for these copies, so they need no additional provider dispatch.
+    sqlx::query(
+        "WITH copies AS (
+           INSERT INTO linggan_comment_research_request
+             (request_ref,command_ref,domain_ref,work_ref,source_ref,observation_role,
+              knowledge_cutoff,input_hash,input_fingerprint,task_config_ref,batch_ref,method_version)
+           SELECT md5(r.request_ref::text||d.domain_ref::text)::uuid,r.command_ref,d.domain_ref,
+                  r.work_ref,r.source_ref,r.observation_role,r.knowledge_cutoff,r.input_hash,
+                  r.input_fingerprint,r.task_config_ref,r.batch_ref,r.method_version
+           FROM linggan_comment_research_request r CROSS JOIN unnest($1::uuid[]) d(domain_ref)
+           WHERE r.batch_ref=$2
+           RETURNING request_ref,domain_ref)
+         INSERT INTO linggan_comment_research_result(request_ref,invocation_ref,result,failure_code)
+         SELECT copies.request_ref,x.invocation_ref,x.result,x.failure_code
+         FROM linggan_comment_research_request r JOIN linggan_comment_research_result x USING(request_ref)
+         JOIN copies ON copies.request_ref=md5(r.request_ref::text||copies.domain_ref::text)::uuid
+         WHERE r.batch_ref=$2",
     )
+    .bind(other_domains.as_slice())
+    .bind(batch)
+    .execute(env.db.pool())
     .await
     .unwrap();
 
-    let ranked: Vec<(Uuid, Uuid, bool)> = sqlx::query_as(include_str!(
-        "../topic_research_automation/comment_candidates.sql"
-    ))
-    .bind(None::<Uuid>)
-    .bind(None::<Uuid>)
-    .bind(None::<Uuid>)
-    .bind(None::<Uuid>)
-    .fetch_all(env.db.pool())
-    .await
-    .unwrap();
-    assert!(ranked.iter().all(|(domain, _, _)| *domain == support::D));
-    assert_eq!(
-        ranked
-            .into_iter()
-            .map(|(_, _, recent)| recent)
-            .collect::<Vec<_>>(),
-        [true, true, true, false, true, true, true, false]
+    async fn page(
+        db: &Database,
+        cursors: &Value,
+        last_domain: Option<Uuid>,
+    ) -> Vec<(Uuid, Uuid, bool)> {
+        sqlx::query_as(include_str!(
+            "../topic_research_automation/comment_candidates.sql"
+        ))
+        .bind(cursors)
+        .bind(last_domain)
+        .fetch_all(db.pool())
+        .await
+        .unwrap()
+    }
+
+    let mut cursors = json!({});
+    let mut last_domain = None;
+    let mut first_page = Vec::new();
+    for domain in [support::D, other_domains[0], other_domains[1]] {
+        change(
+            &env.db,
+            &Change {
+                command_ref: Uuid::new_v4(),
+                domain_ref: domain,
+                expected_revision: 0,
+                enabled: true,
+            },
+        )
+        .await
+        .unwrap();
+    }
+    for domain in [support::D, other_domains[0], other_domains[1]] {
+        let ranked = page(&env.db, &cursors, last_domain).await;
+        assert!(ranked.iter().all(|(d, _, _)| *d == domain));
+        assert_eq!(
+            ranked
+                .iter()
+                .map(|(_, _, recent)| *recent)
+                .collect::<Vec<_>>(),
+            [true, true, true, false, true, true, true, false]
+        );
+        cursors[domain.to_string()] = json!({"recent": ranked[6].1, "historical": ranked[7].1});
+        last_domain = Some(domain);
+        if domain == support::D {
+            first_page = ranked;
+        }
+    }
+    let wrapped = page(&env.db, &cursors, last_domain).await;
+    assert!(wrapped.iter().all(|(domain, _, _)| *domain == support::D));
+    assert!(
+        !first_page.contains(&wrapped[0]),
+        "recent cursor advances in the first domain"
+    );
+    assert!(
+        !first_page.contains(&wrapped[3]),
+        "historical cursor advances in the first domain"
     );
 }
 
