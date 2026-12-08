@@ -75,13 +75,12 @@ LEFT JOIN LATERAL (
 CROSS JOIN LATERAL (
     SELECT EXISTS (
         SELECT 1
-        FROM linggan_creation_work w
-        JOIN linggan_creation_revision r ON r.revision_ref=w.current_revision_ref
-        JOIN linggan_creation_publication_link l ON l.work_ref=w.work_ref
-        JOIN linggan_creation_revision linked ON linked.revision_ref=l.revision_ref
+        -- A publication proves the linked revision, even if the live draft later changes its idea.
+        FROM linggan_creation_publication_link l
+        JOIN linggan_creation_revision linked ON linked.revision_ref=l.revision_ref AND linked.work_ref=l.work_ref
         JOIN linggan_ops_publication pub ON pub.publication_ref=l.publication_ref
         JOIN linggan_ops_account account ON account.account_ref=pub.account_ref
-        WHERE w.domain_ref=p.domain_ref AND r.document->>'ideaRef'=p.creation_idea_ref::text
+        WHERE linked.document->>'ideaRef'=p.creation_idea_ref::text
           AND pub.platform='xhs' AND account.platform='xhs' AND account.domain_ref=p.domain_ref
           AND account.ledger_state IN ('in_ledger','native_active')
           AND pub.account_ref::text=linked.document->>'accountRef'

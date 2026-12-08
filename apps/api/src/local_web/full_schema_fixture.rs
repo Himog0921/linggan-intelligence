@@ -602,5 +602,5 @@ pub(super) const FULL_MIGRATIONS: &str = concat!(
     "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0261_opportunity_v2_page_snapshot','3571dfe8cc9487cd095bab64b9530c42fa6ce15a0382e6b179cc4991777f3c1b');\n",
     "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0262_ops_team_daily_rollout','030b4e72299b5c1661c09488c72d6dd2ccc62458e7febc787ec9cf8fb5c6ae6a');\n",
     "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0263_ops_daily_push_cards','2607d2b88fa4ba036bc9b39dac1b6290c22ed4781f375fd1950acc438aeee291');\n",
-    "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0264_opportunity_v2_commands','6a7449600a7857851d2d5a2c6a4a9f2aaa61ba028b3b2c7718e00a9d18408b32');\n",
+    "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0264_opportunity_v2_commands','abc5d6136ed6ab6291e8a555b5585eac5d9cd3faed8a5b22df422467f9dd01bb');\n",
 );

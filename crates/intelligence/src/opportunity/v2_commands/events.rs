@@ -14,7 +14,7 @@ struct Pick {
     correction: Option<Uuid>,
     published: bool,
     rank: i32,
-    label: String,
+    current_problem: Uuid,
     version: String,
 }
 
@@ -23,13 +23,10 @@ async fn pick(tx: &mut Tx<'_>, domain: Uuid, id: Uuid) -> Result<Option<Pick>, s
         "SELECT s.problem_ref,to_char(s.week,'YYYY-MM-DD') AS week,
                 s.week=date_trunc('week',statement_timestamp() AT TIME ZONE 'Asia/Shanghai')::date AS current,
                 s.status,s.owner_ref,s.correction_ref,s.is_published,d.rank_position,d.policy_version,
-                CASE WHEN EXISTS(SELECT 1 FROM linggan_comment_problem_withdrawn_source w
-                            WHERE w.problem_ref IN (s.problem_ref,res.current_ref))
-                     THEN '来源已撤回' ELSE def.label END AS label
+                res.current_ref
          FROM linggan_opportunity_v2_pick_state s
          JOIN linggan_opportunity_v2_decision d ON d.decision_ref=s.pick_ref
          JOIN linggan_comment_problem_resolution res ON res.problem_ref=s.problem_ref
-         JOIN linggan_comment_problem_definition def ON def.problem_ref=res.current_ref
          WHERE s.domain_ref=$1 AND s.pick_ref=$2",
     ).bind(domain).bind(id).fetch_optional(&mut **tx).await?;
     row.map(|r| {
@@ -43,7 +40,7 @@ async fn pick(tx: &mut Tx<'_>, domain: Uuid, id: Uuid) -> Result<Option<Pick>, s
             correction: r.try_get("correction_ref")?,
             published: r.try_get("is_published")?,
             rank: r.try_get("rank_position")?,
-            label: r.try_get("label")?,
+            current_problem: r.try_get("current_ref")?,
             version: r.try_get("policy_version")?,
         })
     })
@@ -80,15 +77,15 @@ pub(super) async fn apply(
             reason,
             note,
         } => {
-            // Keep the effective publication link stable through the correction commit.
-            lock_publication_links(tx).await?;
+            // A correction and changes to the evidence of publication must have a definite order.
+            lock_publication_inputs(tx).await?;
             let Some(row) = pick(tx, domain, *id).await? else {
                 return Ok(Outcome::rejected(404, "pick_not_found", None));
             };
             correct(tx, &ctx, &row, *reason, note.as_deref()).await
         }
         Command::Undo { correction } => {
-            lock_publication_links(tx).await?;
+            lock_publication_inputs(tx).await?;
             undo(tx, &ctx, *correction).await
         }
         Command::Dispute { problem, .. } => {
@@ -105,10 +102,15 @@ pub(super) async fn apply(
     }
 }
 
-async fn lock_publication_links(tx: &mut Tx<'_>) -> Result<(), sqlx::Error> {
+async fn lock_publication_inputs(tx: &mut Tx<'_>) -> Result<(), sqlx::Error> {
+    // Linked revisions are immutable. Refuse to wait on in-flight edits to publication evidence.
     sqlx::query(
-        "LOCK TABLE linggan_creation_publication_link,linggan_creation_publication_unlink IN SHARE MODE",
-    ).execute(&mut **tx).await?;
+        "LOCK TABLE linggan_ops_account,linggan_ops_publication,
+                    linggan_creation_publication_link,linggan_creation_publication_unlink
+         IN SHARE MODE NOWAIT",
+    )
+    .execute(&mut **tx)
+    .await?;
     Ok(())
 }
 
@@ -311,7 +313,9 @@ async fn backfill(
     )
     .await?;
     queued.facts["rank"]["inQueue"] = json!(false);
-    queued.facts["backfill"] = json!({"replacedPickRef":row.id,"replacedProblem":row.label,
+    // Resolve the title at read time; the decision may outlive permission to display it.
+    queued.facts["backfill"] = json!({"replacedPickRef":row.id,"replacedProblem":"",
+        "replacedProblemRef":row.current_problem,
         "replacedRank":row.rank,"cause":"marked_wrong","reason":reason,"note":note});
     let id=sqlx::query_scalar(
         "INSERT INTO linggan_opportunity_v2_decision

@@ -855,3 +855,5 @@ OpportunityDetail 的空排名与未知读数：
 - 实际验证：`bash scripts/test-opportunity-postgres.sh --v2-read` → exit 0，2 项 A2 调度单测、1 项 A2 快照集成测试、1 项 HTTP 开关测试、1 项 A5 读接口集成测试和 1 项 A4 命令集成测试通过。命令验证覆盖并发领取、纠正与撤销、同一身份重放和冲突、递补恢复、周页及详情与命令回执一致、撤回来源占位与回执重放遮盖。
 - `bash scripts/test-local-runtime-schema.sh` → exit 0，完整迁移链首跑与复跑、18 项 A1 断言、评论研究切换回归通过。`bash scripts/ci-preflight.sh origin/main` → exit 0，54 项 Node 检查与 3 项 Python 测试通过。机会卡定向 Clippy 检查 → exit 0，目标诊断 0。
 - 迁移和命令只在隔离库验证。未迁移运行库，未部署，未调用模型或真实采集。
+- 独立只读审阅候选 `20c949e5`，发现两项阻断。修复保留回执当时输出的定义引用，用于检查后来撤回的来源。递补账本只保留来源引用，按读取时的权限解析标题。发布以已关联的不可变版本为准，纠正与撤销避开同时写入的运营发布证据。
+- 整合 main 后重跑 `bash scripts/test-opportunity-postgres.sh --v2-read` → exit 0，6 项通过。新增样例覆盖撤销合并后限制原目标，以及运营恢复发布时拒绝并发纠正、恢复后只记为选错。

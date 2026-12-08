@@ -241,26 +241,40 @@ async fn mask_withdrawn_sources(
     domain: Uuid,
     mut response: Value,
 ) -> Result<Value, sqlx::Error> {
-    if let Some(pick) = receipt_pick_ref(&response["pick"])
-        && let Some(current) = pick_card(tx, domain, pick).await?
-    {
-        if current["problem"] == WITHDRAWN_LABEL && response["pick"]["problem"] != WITHDRAWN_LABEL {
+    if let Some(pick) = receipt_ref(&response["pick"], "pickRef") {
+        let current = pick_card(tx, domain, pick).await?.unwrap_or(Value::Null);
+        if current["problem"] == WITHDRAWN_LABEL
+            || prior_problem_restricted(tx, &response["pick"]).await?
+        {
             response["pick"] = current;
         } else if current["why"]["backfill"]["replacedProblem"] == WITHDRAWN_LABEL {
             response["pick"]["why"]["backfill"] = current["why"]["backfill"].clone();
         }
     }
-    if let Some(pick) = receipt_pick_ref(&response["backfill"])
-        && let Some(current) = backfill_link(tx, domain, pick).await?
-        && current["problem"] == WITHDRAWN_LABEL
-    {
-        response["backfill"] = current;
+    if let Some(pick) = receipt_ref(&response["backfill"], "pickRef") {
+        let current = backfill_link(tx, domain, pick)
+            .await?
+            .unwrap_or(Value::Null);
+        if current["problem"] == WITHDRAWN_LABEL
+            || prior_problem_restricted(tx, &response["backfill"]).await?
+        {
+            response["backfill"] = current;
+        }
     }
     Ok(response)
 }
 
-fn receipt_pick_ref(card: &Value) -> Option<Uuid> {
-    Uuid::parse_str(card["pickRef"].as_str()?).ok()
+fn receipt_ref(card: &Value, key: &str) -> Option<Uuid> {
+    Uuid::parse_str(card[key].as_str()?).ok()
+}
+
+async fn prior_problem_restricted(tx: &mut Tx<'_>, card: &Value) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM linggan_comment_problem_withdrawn_source WHERE problem_ref=$1)",
+    )
+    .bind(receipt_ref(card, "problemRef"))
+    .fetch_one(&mut **tx)
+    .await
 }
 
 async fn backfill_link(

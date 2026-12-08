@@ -74,7 +74,8 @@ WITH week_decisions AS MATERIALIZED (
                     'inQueue',CASE WHEN NOT d.restricted AND NOT $4 THEN (d.why_facts #>> '{rank,inQueue}')::boolean ELSE false END),
             'backfill',CASE WHEN d.backfill AND NOT d.restricted THEN jsonb_build_object(
                  'replacedPickRef',d.why_facts #> '{backfill,replacedPickRef}',
-                 'replacedProblem',CASE WHEN replaced_hidden.problem_ref IS NOT NULL THEN $5 ELSE d.why_facts #>> '{backfill,replacedProblem}' END,
+                 'replacedProblem',CASE WHEN replaced_hidden.problem_ref IS NOT NULL THEN $5
+                                        ELSE coalesce(replaced_definition.label,$5) END,
                  'replacedRank',d.why_facts #> '{backfill,replacedRank}',
                  'cause',d.why_facts #> '{backfill,cause}',
                  'reason',d.why_facts #> '{backfill,reason}',
@@ -93,9 +94,12 @@ WITH week_decisions AS MATERIALIZED (
     FROM week_decisions d
     LEFT JOIN linggan_opportunity_v2_decision parent_correction ON parent_correction.decision_ref=d.backfill_correction_ref
     LEFT JOIN linggan_comment_problem_resolution replaced ON replaced.problem_ref=parent_correction.problem_ref
+
+    LEFT JOIN linggan_comment_problem_definition replaced_definition
+        ON replaced_definition.problem_ref::text=coalesce(d.why_facts #>> '{backfill,replacedProblemRef}',replaced.current_ref::text)
     LEFT JOIN LATERAL (
         SELECT w.problem_ref FROM linggan_comment_problem_withdrawn_source w
-        WHERE w.problem_ref IN (replaced.problem_ref,replaced.current_ref) LIMIT 1
+        WHERE w.problem_ref IN (replaced.problem_ref,replaced.current_ref,replaced_definition.problem_ref) LIMIT 1
     ) replaced_hidden ON true
     WHERE d.result IN ('picked','backfilled')
       AND ($7::uuid IS NULL OR d.decision_ref=$7)

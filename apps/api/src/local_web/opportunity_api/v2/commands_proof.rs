@@ -113,7 +113,9 @@ async fn command_receipts_match_week_and_serialize_writes() {
     );
     assert_ne!(backfill, json!(case.first));
     assert_nested_backfills_return_with_the_original_slot(&case, &cookie).await;
+    assert_revoked_merge_hides_old_display_source(&case, &cookie).await;
     assert_dispute_and_q59(&case, actor, &cookie).await;
+    assert_publication_restore_is_serialized(&case, &cookie).await;
 }
 
 async fn assert_claim(case: &Case) -> (Uuid, String) {
@@ -264,13 +266,7 @@ async fn assert_dispute_and_q59(case: &Case, member: Uuid, cookie: &str) {
         .await;
     assert_eq!(before_withdrawal.0, StatusCode::OK);
     assert_ne!(before_withdrawal.1["pick"]["problem"], "来源已撤回");
-    sqlx::query(
-        "INSERT INTO linggan_material_comment_restriction(content_public_ref,comment_external_id,reason)
-         SELECT m.content_public_ref,m.comment_external_id,'synthetic'
-         FROM linggan_comment_problem_definition p
-         JOIN linggan_comment_research_request r ON r.request_ref=p.source_request_ref
-         JOIN linggan_material_comment m ON m.material_ref=r.source_ref WHERE p.problem_ref=md5('v2-problem:1')::uuid",
-    ).execute(case.db.pool()).await.unwrap();
+    restrict_problem(&case.db, "v2-problem:1").await;
     let page = case.week().await;
     assert_eq!(page["picks"][0]["problem"], "来源已撤回");
     assert_eq!(page["picks"][0]["actions"], json!([]));
@@ -337,4 +333,94 @@ async fn mark_wrong(case: &Case, cookie: &str, pick: &str) -> Value {
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     body
+}
+
+async fn restrict_problem(db: &Database, key: &str) {
+    sqlx::query(
+        "INSERT INTO linggan_material_comment_restriction(content_public_ref,comment_external_id,reason)
+         SELECT m.content_public_ref,m.comment_external_id,'synthetic'
+         FROM linggan_comment_problem_definition p
+         JOIN linggan_comment_research_request r ON r.request_ref=p.source_request_ref
+         JOIN linggan_material_comment m ON m.material_ref=r.source_ref WHERE p.problem_ref=md5($1)::uuid",
+    ).bind(key).execute(db.pool()).await.unwrap();
+}
+
+async fn assert_revoked_merge_hides_old_display_source(case: &Case, cookie: &str) {
+    sqlx::raw_sql(
+        "INSERT INTO linggan_comment_problem_redirect(redirect_ref,from_problem_ref,to_problem_ref,decision_invocation_ref)
+         VALUES(md5('a4-redirect')::uuid,md5('v2-problem:1')::uuid,md5('v2-problem:4')::uuid,md5('v2-invocation')::uuid)",
+    ).execute(case.db.pool()).await.unwrap();
+    let path = format!("/picks/{}/corrections", case.first);
+    let request = json!({"requestRef":Uuid::new_v4(),"reason":"other","note":"Synthetic note from the former merge"});
+    let (status, receipt) = case.post(&path, Some(cookie), request.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{receipt}");
+    let old_title = receipt["pick"]["problem"].as_str().unwrap();
+    assert_ne!(old_title, "来源已撤回");
+    assert_eq!(
+        case.week().await["picks"][0]["why"]["backfill"]["replacedProblem"],
+        old_title
+    );
+    sqlx::raw_sql(
+        "INSERT INTO linggan_ai_command(command_ref,operation,payload,receipt)
+         VALUES(md5('a4-revoke')::uuid,'synthetic_redirect_revocation','{}','{}');
+         INSERT INTO linggan_comment_problem_redirect_revocation(redirect_ref,command_ref)
+         VALUES(md5('a4-redirect')::uuid,md5('a4-revoke')::uuid)",
+    )
+    .execute(case.db.pool())
+    .await
+    .unwrap();
+    restrict_problem(&case.db, "v2-problem:4").await;
+    let replay = case.post(&path, Some(cookie), request).await;
+    assert_eq!(replay.0, StatusCode::OK);
+    assert_eq!(replay.1["decisionRef"], receipt["decisionRef"]);
+    assert!(!replay.1.to_string().contains(old_title));
+    let week = case.week().await;
+    assert_eq!(
+        week["picks"][0]["why"]["backfill"]["replacedProblem"],
+        "来源已撤回"
+    );
+    assert!(week["picks"][0]["why"]["backfill"]["note"].is_null());
+
+    let path = format!(
+        "/corrections/{}/undo",
+        receipt["decisionRef"].as_str().unwrap()
+    );
+    assert_eq!(
+        case.post(&path, Some(cookie), json!({"requestRef":Uuid::new_v4()}))
+            .await
+            .0,
+        StatusCode::OK
+    );
+}
+
+async fn assert_publication_restore_is_serialized(case: &Case, cookie: &str) {
+    let replacement = mark_wrong(case, cookie, &case.first.to_string()).await;
+    let pick = replacement["backfill"]["pickRef"].as_str().unwrap();
+    sqlx::raw_sql(include_str!("commands_publication_fixture.sql"))
+        .execute(case.db.pool())
+        .await
+        .unwrap();
+
+    let mut restore = case.db.pool().begin().await.unwrap();
+    sqlx::query(
+        "UPDATE linggan_ops_publication SET native_record_state='active',native_version=3,
+                     native_revoked_at=NULL,native_revoked_by_member_ref=NULL,native_revocation_reason=NULL
+                 WHERE publication_ref=md5('a4-recoverable-publication')::uuid",
+    )
+    .execute(&mut *restore)
+    .await
+    .unwrap();
+    let route = format!("/picks/{pick}/corrections");
+    let request =
+        json!({"requestRef":Uuid::new_v4(),"reason":"other","note":"Synthetic correction"});
+    let blocked = case.post(&route, Some(cookie), request.clone()).await;
+    assert_eq!(blocked.0, StatusCode::SERVICE_UNAVAILABLE, "{}", blocked.1);
+    restore.commit().await.unwrap();
+
+    let (status, receipt) = case.post(&route, Some(cookie), request).await;
+    assert_eq!(status, StatusCode::OK, "{receipt}");
+    assert_eq!(receipt["pick"]["status"], "published");
+    assert_eq!(receipt["pick"]["correction"]["kind"], "recorded_wrong");
+    assert!(receipt["backfill"].is_null());
+    assert_eq!(case.week().await["picks"][0], receipt["pick"]);
 }
