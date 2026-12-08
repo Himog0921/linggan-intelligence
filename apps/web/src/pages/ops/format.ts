@@ -47,11 +47,12 @@ export function safeHref(value: string) {
 export function accountProfileHref(value: string | null, platform: string) {
   const text = value?.trim();
   if (!text) return null;
-  const href = safeHref(text);
-  if (href || platform !== "douyin") return href;
+  if (platform !== "douyin") return safeHref(text);
 
   // Imported profiles can contain the full Douyin share text.
-  const links = text.split(/\s+/).filter((token) => /^https:\/\/v\.douyin\.com\/[a-z0-9_-]+\/?$/i.test(token));
+  const tokens = text.split(/\s+/);
+  if (tokens.length === 1) return safeHref(text);
+  const links = tokens.filter((token) => /^https:\/\/v\.douyin\.com\/[a-z0-9_-]+\/?$/i.test(token));
   return links.length === 1 ? links[0] : null;
 }
 export const platformLabel: Record<string, string> = {

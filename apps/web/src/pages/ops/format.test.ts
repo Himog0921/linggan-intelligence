@@ -40,7 +40,9 @@ describe("OPS-HTTP-001 display contracts", () => {
   it("opens an imported Douyin profile when the share text contains one Douyin short link", () => {
     const link = "https://v.douyin.com/SYN-profile/";
     expect(accountProfileHref("打开抖音查看主页 " + link, "douyin")).toBe(link);
+    expect(accountProfileHref(link + " 打开抖音查看主页", "douyin")).toBe(link);
     expect(accountProfileHref(link, "douyin")).toBe(link);
+    expect(accountProfileHref(link + " https://v.douyin.com/SYN-other/", "douyin")).toBeNull();
     expect(accountProfileHref("打开抖音查看主页 " + link, "xhs")).toBeNull();
     expect(accountProfileHref("打开抖音查看主页 https://example.test/SYN-profile/", "douyin")).toBeNull();
     expect(accountProfileHref("打开抖音查看主页 " + link + " " + link, "douyin")).toBeNull();
