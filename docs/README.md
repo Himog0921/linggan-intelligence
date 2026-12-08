@@ -542,7 +542,7 @@ Mog 2026-10-15 决定所有正式网页统一为一个 React + TypeScript 应用
 ## TOPIC-MAP-V41-001
 
 - [评论研究与主题归属架构诊断报告](audits/comment-topic-architecture-audit-2026-12-07.md)：ADHD 实际运行的调用用量、重复目录输入、职责边界与合批对照建议。
-- [TOPIC-ASSIGNMENT-SPLIT-001 作品研究要点与主题归属拆分实施方案](plans/active/topic-assignment-split-001.md)：发现的问题 F1–F8、P0–P3 实施细节与验收；Mog 2026-12-07 确认实施 P2，合并、迁移、部署与真实调用另行授权。
+- [TOPIC-ASSIGNMENT-SPLIT-001 作品研究要点与主题归属拆分实施方案](plans/active/topic-assignment-split-001.md)：发现的问题 F1–F8、P0–P3 实施细节与验收；D1–D6 已由 Mog 确认（2026-12-07、12-08），P1 隔离对照已授权；合并、迁移、部署与其他真实调用另行授权。
 - [接入统一内容理解的主题图谱实施手册](plans/active/topic-map-implementation-handbook.md)：PR #572 后的能力分工、接入合同、交付顺序与验收；D01=B 已确认，作者内容建立方向，用户评论研究归语料库。
 - [主题图谱 × 统一理解 HTML 决策页](design/changes/topic-map-content-understanding-decision.html)：默认展示已确认的 B 方案，保留虚构示例 A/B 对比；切换不改变正式决定。
 - [主题图谱产品与上线准备度审查](audits/topic-map-product-readiness-2026-11-11.md)：本机页面、配置、读取性能和业务断点；历史审查，下一步以接入实施手册为准。
