@@ -1,11 +1,18 @@
--- One immutable reply per command request, including business rejections and no-op claims.
+-- Immutable command facts. Card content is projected from current sources at read time.
 CREATE TABLE linggan_opportunity_v2_command_receipt (
     request_ref uuid PRIMARY KEY,
     actor_member_ref uuid NOT NULL REFERENCES linggan_ops_member(member_ref),
     request_fingerprint text NOT NULL CHECK (request_fingerprint ~ '^[0-9a-f]{64}$'),
     http_status smallint NOT NULL CHECK (http_status IN (200,404,409,422)),
-    response jsonb NOT NULL CHECK (jsonb_typeof(response)='object'),
-    recorded_at timestamptz NOT NULL DEFAULT scope_001_now()
+    outcome text NOT NULL CHECK (outcome IN ('applied','rejected')),
+    code text CHECK (code ~ '^[a-z0-9_]+$'),
+    decision_ref uuid REFERENCES linggan_opportunity_v2_decision(decision_ref),
+    pick_ref uuid REFERENCES linggan_opportunity_v2_decision(decision_ref),
+    backfill_pick_ref uuid REFERENCES linggan_opportunity_v2_decision(decision_ref),
+    shortfall boolean NOT NULL,
+    effective_week date CHECK (isfinite(effective_week) AND extract(isodow FROM effective_week)=1),
+    CHECK ((outcome='applied')=(http_status=200)),
+    CHECK (outcome='applied' OR code IS NOT NULL)
 );
 CREATE TRIGGER opportunity_v2_command_receipt_immutable
     BEFORE UPDATE OR DELETE ON linggan_opportunity_v2_command_receipt
@@ -134,6 +141,12 @@ SELECT DISTINCT ON (q.domain_ref,q.week,r.current_ref)
 FROM linggan_opportunity_v2_decision q
 JOIN linggan_comment_problem_resolution r ON r.problem_ref=q.problem_ref
 WHERE q.result='queued'
+  -- Historical lists use the recorded queue. Only the current week can backfill.
+  AND (q.week<>date_trunc('week',statement_timestamp() AT TIME ZONE 'Asia/Shanghai')::date
+       OR EXISTS (
+           SELECT 1 FROM linggan_opportunity_v2_current_problem eligible
+           WHERE eligible.domain_ref=q.domain_ref AND eligible.problem_ref=r.current_ref
+       ))
   AND NOT EXISTS (
       SELECT 1 FROM linggan_comment_problem_withdrawn_source w
       WHERE w.problem_ref IN (q.problem_ref,r.current_ref)

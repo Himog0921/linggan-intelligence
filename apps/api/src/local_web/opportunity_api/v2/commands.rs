@@ -8,7 +8,7 @@ use axum::{
     routing::post,
 };
 use linggan_intelligence::opportunity::v2_commands::{
-    Command, CorrectionReason, DisputeKind, execute_in,
+    Command, CommandError, CorrectionReason, DisputeKind, Reply, execute_in,
 };
 use serde::Deserialize;
 use uuid::Uuid;
@@ -92,11 +92,22 @@ async fn execute(
     .await
     {
         Ok(reply) => reply,
+        Err(CommandError::Busy) => {
+            return respond(Reply::busy(
+                request,
+                member.member_ref,
+                &member.display_name,
+            ));
+        }
         Err(_) => return unavailable(),
     };
     if tx.commit().await.is_err() {
         return unavailable();
     }
+    respond(reply)
+}
+
+fn respond(reply: Reply) -> Response {
     match StatusCode::from_u16(reply.status) {
         Ok(status) => (status, Json(reply.body)).into_response(),
         Err(_) => unavailable(),

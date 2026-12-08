@@ -102,7 +102,7 @@ pub(super) async fn apply(
     }
 }
 
-async fn lock_publication_inputs(tx: &mut Tx<'_>) -> Result<(), sqlx::Error> {
+async fn lock_publication_inputs(tx: &mut Tx<'_>) -> Result<(), CommandError> {
     // Linked revisions are immutable. Refuse to wait on in-flight edits to publication evidence.
     sqlx::query(
         "LOCK TABLE linggan_ops_account,linggan_ops_publication,
@@ -110,7 +110,19 @@ async fn lock_publication_inputs(tx: &mut Tx<'_>) -> Result<(), sqlx::Error> {
          IN SHARE MODE NOWAIT",
     )
     .execute(&mut **tx)
-    .await?;
+    .await
+    .map_err(|error| {
+        if error
+            .as_database_error()
+            .and_then(|err| err.code())
+            .as_deref()
+            == Some("55P03")
+        {
+            CommandError::Busy
+        } else {
+            error.into()
+        }
+    })?;
     Ok(())
 }
 
@@ -121,7 +133,7 @@ async fn claim(tx: &mut Tx<'_>, ctx: &CommandContext, row: &Pick) -> Result<Outc
     if let Some(owner) = row.owner {
         return Ok(if owner == ctx.member {
             let mut result = Outcome::applied(row.id, None);
-            result.code = Some("already_claimed_by_you");
+            result.code = Some("already_claimed_by_you".into());
             result
         } else {
             Outcome::rejected(409, "claimed_by_other", Some(row.id))

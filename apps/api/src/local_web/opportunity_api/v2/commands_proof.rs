@@ -115,7 +115,8 @@ async fn command_receipts_match_week_and_serialize_writes() {
     assert_nested_backfills_return_with_the_original_slot(&case, &cookie).await;
     assert_revoked_merge_hides_old_display_source(&case, &cookie).await;
     assert_dispute_and_q59(&case, actor, &cookie).await;
-    assert_publication_restore_is_serialized(&case, &cookie).await;
+    let replacement = assert_backfill_skips_demoted_problem(&case, &cookie).await;
+    assert_publication_restore_is_serialized(&case, &cookie, &replacement).await;
 }
 
 async fn assert_claim(case: &Case) -> (Uuid, String) {
@@ -155,7 +156,10 @@ async fn assert_claim(case: &Case) -> (Uuid, String) {
     .await;
     assert_eq!(detail["pick"], winner.1["pick"]);
     assert_eq!(loser.1["pick"], week["picks"][0]);
-    assert_eq!(case.post(&path, Some(&cookie), body.clone()).await, winner);
+    let replay = case.post(&path, Some(&cookie), body.clone()).await;
+    assert_same_result(&winner, &replay);
+    assert_eq!(replay.1["pick"], week["picks"][0]);
+    assert_receipt_stores_only_ledger_facts(case, &winner.1).await;
 
     let no_op = case
         .post(&path, Some(&cookie), json!({"requestRef":Uuid::new_v4()}))
@@ -283,14 +287,14 @@ async fn assert_dispute_and_q59(case: &Case, member: Uuid, cookie: &str) {
     let replay = case
         .post(&claim, Some(cookie), replay_identity.clone())
         .await;
-    assert_eq!(replay.0, StatusCode::OK);
-    assert_eq!(replay.1["code"], before_withdrawal.1["code"]);
+    assert_same_result(&before_withdrawal, &replay);
     assert_eq!(replay.1["pick"], page["picks"][0]);
 
     let later = mark_wrong(case, cookie, &case.first.to_string()).await;
     assert_eq!(later["pick"]["status"], "withdrawn");
     let repeated = case.post(&claim, Some(cookie), replay_identity).await;
-    assert_eq!(repeated, replay);
+    assert_same_result(&replay, &repeated);
+    assert_eq!(repeated.1["pick"], later["pick"]);
     let undo = format!(
         "/corrections/{}/undo",
         later["decisionRef"].as_str().unwrap()
@@ -410,9 +414,85 @@ async fn assert_revoked_merge_hides_old_display_source(case: &Case, cookie: &str
     );
 }
 
-async fn assert_publication_restore_is_serialized(case: &Case, cookie: &str) {
+async fn assert_backfill_skips_demoted_problem(case: &Case, cookie: &str) -> String {
+    let queue = case.week().await["queue"].clone();
+    assert_eq!(queue[0]["problemRef"], json!(case.queued));
+    let second = &queue[1]["problemRef"];
+    assert!(second.is_string());
+    // Remove two supporting authors while keeping the definition source visible.
+    sqlx::query(
+        "INSERT INTO linggan_material_comment_restriction(content_public_ref,comment_external_id,reason)
+         SELECT content_public_ref,comment_external_id,'synthetic'
+         FROM linggan_material_comment
+         WHERE comment_external_id IN ('c-work-0-307','c-work-0-308')",
+    )
+    .execute(case.db.pool())
+    .await
+    .unwrap();
+    let state: String = sqlx::query_scalar(
+        "SELECT state FROM linggan_comment_problem_current WHERE problem_ref=$1",
+    )
+    .bind(case.queued)
+    .fetch_one(case.db.pool())
+    .await
+    .unwrap();
+    assert_eq!(state, "candidate");
+
     let replacement = mark_wrong(case, cookie, &case.first.to_string()).await;
-    let pick = replacement["backfill"]["pickRef"].as_str().unwrap();
+    assert_eq!(replacement["backfill"]["problemRef"], *second);
+    assert_eq!(case.week().await["picks"][0]["problemRef"], *second);
+    replacement["backfill"]["pickRef"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+async fn assert_receipt_stores_only_ledger_facts(case: &Case, reply: &Value) {
+    let request = Uuid::parse_str(reply["requestRef"].as_str().unwrap()).unwrap();
+    let stored: Value = sqlx::query_scalar(
+        "SELECT to_jsonb(receipt) FROM linggan_opportunity_v2_command_receipt receipt
+         WHERE request_ref=$1",
+    )
+    .bind(request)
+    .fetch_one(case.db.pool())
+    .await
+    .unwrap();
+    let mut fields: Vec<_> = stored
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    fields.sort_unstable();
+    assert_eq!(
+        fields,
+        [
+            "actor_member_ref",
+            "backfill_pick_ref",
+            "code",
+            "decision_ref",
+            "effective_week",
+            "http_status",
+            "outcome",
+            "pick_ref",
+            "request_fingerprint",
+            "request_ref",
+            "shortfall",
+        ]
+    );
+    assert_eq!(stored["actor_member_ref"], reply["actor"]["memberRef"]);
+    assert_eq!(stored["decision_ref"], reply["decisionRef"]);
+    assert_eq!(stored["pick_ref"], reply["pick"]["pickRef"]);
+}
+
+fn assert_same_result(first: &(StatusCode, Value), replay: &(StatusCode, Value)) {
+    assert_eq!(replay.0, first.0);
+    for field in ["outcome", "code", "decisionRef", "shortfall"] {
+        assert_eq!(first.1[field], replay.1[field], "{field}");
+    }
+}
+
+async fn assert_publication_restore_is_serialized(case: &Case, cookie: &str, pick: &str) {
     sqlx::raw_sql(include_str!("commands_publication_fixture.sql"))
         .execute(case.db.pool())
         .await
@@ -431,7 +511,19 @@ async fn assert_publication_restore_is_serialized(case: &Case, cookie: &str) {
     let request =
         json!({"requestRef":Uuid::new_v4(),"reason":"other","note":"Synthetic correction"});
     let blocked = case.post(&route, Some(cookie), request.clone()).await;
-    assert_eq!(blocked.0, StatusCode::SERVICE_UNAVAILABLE, "{}", blocked.1);
+    assert_eq!(blocked.0, StatusCode::CONFLICT, "{}", blocked.1);
+    assert_eq!(blocked.1["code"], "opportunity_command_busy");
+    assert_eq!(blocked.1["outcome"], "rejected");
+    let request_ref = Uuid::parse_str(request["requestRef"].as_str().unwrap()).unwrap();
+    let persisted: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM linggan_opportunity_v2_command_receipt WHERE request_ref=$1)
+             OR EXISTS (SELECT 1 FROM linggan_opportunity_v2_decision WHERE request_ref=$1)",
+    )
+    .bind(request_ref)
+    .fetch_one(case.db.pool())
+    .await
+    .unwrap();
+    assert!(!persisted);
     restore.commit().await.unwrap();
 
     let (status, receipt) = case.post(&route, Some(cookie), request).await;

@@ -279,7 +279,6 @@ pub async fn read_detail(
         Some(problem),
         week["isCurrent"] == true,
         None,
-        None,
     )
     .await?;
     let pick = choices["picks"].as_array().and_then(|picks| picks.first());
