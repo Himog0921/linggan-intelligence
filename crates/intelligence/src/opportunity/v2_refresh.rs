@@ -5,8 +5,8 @@ use linggan_storage_postgres::Database;
 use sqlx::AssertSqlSafe;
 use uuid::Uuid;
 
-const RECENT_WINDOW_DAYS: i32 = 30;
-const VOICES_PER_CARD: i64 = 3;
+pub(super) const RECENT_WINDOW_DAYS: i32 = 30;
+pub(super) const VOICES_PER_CARD: i64 = 3;
 
 #[cfg(test)]
 pub(super) mod tests;

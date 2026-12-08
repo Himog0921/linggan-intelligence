@@ -9,6 +9,7 @@ mod metric_definition;
 mod platform_time;
 mod problem_metrics;
 mod stats;
+pub mod v2_read;
 mod v2_refresh;
 mod weekly_selection;
 

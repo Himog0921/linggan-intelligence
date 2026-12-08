@@ -7,7 +7,7 @@ const GAP_PERCENTAGE_POINTS: i128 = 10;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
-pub(super) enum AutoProtection {
+pub(in crate::opportunity) enum AutoProtection {
     NotEvaluable { reason: NotEvaluable },
     NotTriggered,
     WaitingForSecondWeek,
@@ -16,14 +16,14 @@ pub(super) enum AutoProtection {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub(super) enum NotEvaluable {
+pub(in crate::opportunity) enum NotEvaluable {
     NoPublishedData,
     BelowMinPublished,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub(super) enum ProtectionRule {
+pub(in crate::opportunity) enum ProtectionRule {
     #[serde(rename = "gap_10pp_two_weeks")]
     GapTwoWeeks,
     #[serde(rename = "zero_hits_15")]

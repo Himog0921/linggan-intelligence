@@ -1,4 +1,6 @@
 //! Read-only opportunity endpoints. They never start a worker, model or collection.
+mod v2;
+
 use super::{LocalWebState, comment_study, local_read_json_error};
 use axum::{
     Extension, Json, Router,
@@ -62,7 +64,7 @@ impl OpportunityAccess {
     }
 }
 
-pub(super) fn routes(enabled: bool) -> Router<LocalWebState> {
+pub(super) fn routes(enabled: bool, v2_enabled: bool) -> Router<LocalWebState> {
     let access = Arc::new(OpportunityAccess::new(enabled));
     let protected = Router::new()
         .route(
@@ -93,6 +95,7 @@ pub(super) fn routes(enabled: bool) -> Router<LocalWebState> {
     Router::new()
         .route("/api/local/opportunity/status", get(status))
         .merge(protected)
+        .merge(v2::routes(enabled, v2_enabled))
         .layer(Extension(access))
         .layer(middleware::from_fn(
             comment_study::local_comment_study_guard,
@@ -317,7 +320,7 @@ mod tests {
     use tower::ServiceExt;
 
     fn app(enabled: bool) -> Router {
-        routes(enabled).with_state(LocalWebState {
+        routes(enabled, false).with_state(LocalWebState {
             database: LocalDatabaseState::NotConfigured,
             active_media_sessions: Arc::new(tokio::sync::Mutex::new(BTreeSet::new())),
             account_digest_key: None,
@@ -488,7 +491,7 @@ mod tests {
         .unwrap();
         let domain = Uuid::parse_str("00000000-0000-4000-8000-000000000001").unwrap();
         let (first, mut payload) = insert_synthetic_cards(&db, domain).await;
-        let app = routes(true).with_state(LocalWebState {
+        let app = routes(true, false).with_state(LocalWebState {
             database: LocalDatabaseState::Ready(Arc::new(db.clone())),
             active_media_sessions: Arc::new(tokio::sync::Mutex::new(BTreeSet::new())),
             account_digest_key: None,
