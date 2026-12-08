@@ -177,11 +177,11 @@ pub async fn execute_in(
     lock(tx, &format!("opportunity_v2_commands:{domain}")).await?;
     let outcome = events::apply(tx, domain, member, request, command).await?;
     let pick = match outcome.pick {
-        Some(pick) => pick_card(tx, domain, pick).await?,
+        Some(pick) => pick_card(tx, domain, pick, None).await?.0,
         None => None,
     };
     let backfill = match outcome.backfill {
-        Some(pick) => backfill_link(tx, domain, pick).await?,
+        Some(pick) => backfill_link(tx, domain, pick, None).await?.0,
         None => None,
     };
     let status = outcome.status;
@@ -216,7 +216,8 @@ async fn pick_card(
     tx: &mut Tx<'_>,
     domain: Uuid,
     pick: Uuid,
-) -> Result<Option<Value>, sqlx::Error> {
+    prior_problem: Option<Uuid>,
+) -> Result<(Option<Value>, bool), sqlx::Error> {
     let week: Option<(String, bool)> = sqlx::query_as(
         "SELECT to_char(week,'YYYY-MM-DD'),
                 week=date_trunc('week',statement_timestamp() AT TIME ZONE 'Asia/Shanghai')::date
@@ -227,12 +228,22 @@ async fn pick_card(
     .fetch_optional(&mut **tx)
     .await?;
     let Some((week, is_current)) = week else {
-        return Ok(None);
+        return Ok((None, prior_problem.is_some()));
     };
-    let model = decisions(tx, domain, &week, None, is_current, Some(pick)).await?;
-    Ok(model["picks"]
+    let model = decisions(
+        tx,
+        domain,
+        &week,
+        None,
+        is_current,
+        Some(pick),
+        prior_problem,
+    )
+    .await?;
+    let card = model["picks"]
         .as_array()
-        .and_then(|picks| picks.first().cloned()))
+        .and_then(|picks| picks.first().cloned());
+    Ok((card, model["priorProblemRestricted"] == true))
 }
 
 // Keep the original outcome on replay. Q-54/Q-55 still govern source content.
@@ -242,9 +253,15 @@ async fn mask_withdrawn_sources(
     mut response: Value,
 ) -> Result<Value, sqlx::Error> {
     if let Some(pick) = receipt_ref(&response["pick"], "pickRef") {
-        // At READ COMMITTED, never select the replacement card before checking the old source.
-        let prior_restricted = prior_problem_restricted(tx, &response["pick"]).await?;
-        let current = pick_card(tx, domain, pick).await?.unwrap_or(Value::Null);
+        // Read the prior source restriction and current display in one PostgreSQL snapshot.
+        let (current, prior_restricted) = pick_card(
+            tx,
+            domain,
+            pick,
+            receipt_ref(&response["pick"], "problemRef"),
+        )
+        .await?;
+        let current = current.unwrap_or(Value::Null);
         if prior_restricted || current["problem"] == WITHDRAWN_LABEL {
             keep_visible_pick_fields(&mut response["pick"], &current);
         } else if current["why"]["backfill"]["replacedProblem"] == WITHDRAWN_LABEL {
@@ -252,10 +269,14 @@ async fn mask_withdrawn_sources(
         }
     }
     if let Some(pick) = receipt_ref(&response["backfill"], "pickRef") {
-        let prior_restricted = prior_problem_restricted(tx, &response["backfill"]).await?;
-        let current = backfill_link(tx, domain, pick)
-            .await?
-            .unwrap_or(Value::Null);
+        let (current, prior_restricted) = backfill_link(
+            tx,
+            domain,
+            pick,
+            receipt_ref(&response["backfill"], "problemRef"),
+        )
+        .await?;
+        let current = current.unwrap_or(Value::Null);
         if prior_restricted || current["problem"] == WITHDRAWN_LABEL {
             response["backfill"] = current;
         }
@@ -289,24 +310,17 @@ fn receipt_ref(card: &Value, key: &str) -> Option<Uuid> {
     Uuid::parse_str(card[key].as_str()?).ok()
 }
 
-async fn prior_problem_restricted(tx: &mut Tx<'_>, card: &Value) -> Result<bool, sqlx::Error> {
-    sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM linggan_comment_problem_withdrawn_source WHERE problem_ref=$1)",
-    )
-    .bind(receipt_ref(card, "problemRef"))
-    .fetch_one(&mut **tx)
-    .await
-}
-
 async fn backfill_link(
     tx: &mut Tx<'_>,
     domain: Uuid,
     pick: Uuid,
-) -> Result<Option<Value>, sqlx::Error> {
-    let rank: i32=sqlx::query_scalar(
+    prior_problem: Option<Uuid>,
+) -> Result<(Option<Value>, bool), sqlx::Error> {
+    let rank: i32 = sqlx::query_scalar(
         "SELECT rank_position FROM linggan_opportunity_v2_decision WHERE domain_ref=$1 AND decision_ref=$2",
     ).bind(domain).bind(pick).fetch_one(&mut **tx).await?;
-    Ok(pick_card(tx,domain,pick).await?.map(|card|json!({
+    let (card, prior_restricted) = pick_card(tx, domain, pick, prior_problem).await?;
+    Ok((card.map(|card|json!({
         "pickRef":card["pickRef"],"problemRef":card["problemRef"],"problem":card["problem"],"rank":rank
-    })))
+    })), prior_restricted))
 }

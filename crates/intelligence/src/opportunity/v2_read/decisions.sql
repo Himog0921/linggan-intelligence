@@ -145,6 +145,9 @@ WITH week_decisions AS MATERIALIZED (
     FROM week_decisions WHERE result IN ('ineligible','cooling_down') AND NOT restricted
 )
 SELECT jsonb_build_object(
+    'priorProblemRestricted',EXISTS (
+        SELECT 1 FROM linggan_comment_problem_withdrawn_source WHERE problem_ref=$8::uuid
+    ),
     'picks',coalesce((SELECT jsonb_agg(payload ORDER BY rank_position,problem_ref,decision_ref) FROM picks),'[]'::jsonb),
     'queue',coalesce((SELECT jsonb_agg(jsonb_build_object('problemRef',current_ref,'problem',label,
                          'rank',rank_position,'total',total,'recentNew',recent,'nextBackfill',queue_position=1)

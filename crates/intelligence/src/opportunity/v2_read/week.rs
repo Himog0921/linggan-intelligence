@@ -34,7 +34,7 @@ pub async fn read_week(db: &Database, domain: Uuid, requested: &str) -> Result<V
     let choices = if is_planning {
         json!({"picks":[],"queue":[],"ineligible":[],"ineligibleTotal":0,"handled":[],"validPicks":0,"claimed":0,"backfills":0,"shortfall":0})
     } else {
-        decisions(&mut tx, domain, week, None, is_current, None).await?
+        decisions(&mut tx, domain, week, None, is_current, None, None).await?
     };
     let snapshot = if is_current {
         generation(&mut tx, domain).await?
@@ -69,6 +69,7 @@ pub(in crate::opportunity) async fn decisions(
     problem: Option<Uuid>,
     is_current: bool,
     pick_ref: Option<Uuid>,
+    prior_problem_ref: Option<Uuid>,
 ) -> Result<Value, sqlx::Error> {
     sqlx::query_scalar(include_str!("decisions.sql"))
         .bind(domain)
@@ -78,6 +79,7 @@ pub(in crate::opportunity) async fn decisions(
         .bind(WITHDRAWN_LABEL)
         .bind(SAMPLE_SMALL)
         .bind(pick_ref)
+        .bind(prior_problem_ref)
         .fetch_one(&mut **tx)
         .await
 }
