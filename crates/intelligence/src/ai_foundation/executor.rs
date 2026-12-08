@@ -34,6 +34,8 @@ pub enum ExecutorError {
     ReceiptTimedOut,
     #[error("ai_executor_heartbeat_timed_out")]
     HeartbeatTimedOut,
+    #[error("daily_budget_exhausted")]
+    DailyBudgetExhausted { retry_at: String },
     #[error("ai_executor_database_unavailable")]
     Database(#[from] sqlx::Error),
     #[error(transparent)]
@@ -54,6 +56,7 @@ impl ExecutorError {
             Self::TaskFailed => "ai_executor_task_failed",
             Self::ReceiptTimedOut => "ai_executor_receipt_timed_out",
             Self::HeartbeatTimedOut => "ai_executor_heartbeat_timed_out",
+            Self::DailyBudgetExhausted { .. } => "daily_budget_exhausted",
             Self::Database(_) => "ai_executor_database_unavailable",
             Self::Configuration(_) => "ai_executor_configuration_unavailable",
             Self::Model(error) => error.code(),

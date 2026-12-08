@@ -1,3 +1,4 @@
+import { dailyBudgetWaitText } from '../../../shared/aiBudgetWait';
 import { useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
 import { Fragment, useRef, useState } from 'react';
 import { ActionButton } from '../../../shared/ActionButton';
@@ -142,7 +143,7 @@ function RunDetail({ domain, batch, nav, refreshList }: { domain: string; batch:
         <td>{status === 'completed' ? <span className={c('records-unit-results')}>{unit.outcomes ? `有信号 ${num(unit.outcomes.signals)} · 需要语境 ${num(unit.outcomes.needsContext)} · 无信号 ${num(unit.outcomes.noSignal)}` : '结果已写入评论'}</span>
           : status === 'failed' ? <span className={c('records-unit-error')}>{unit.failureCode ? why(unit.failureCode) : '该单元未完成，可重试失败项。'}</span>
           : status === 'cancelled' ? <span className={c('records-unit-muted')}>{STATES[unit.state] ?? '未执行'}</span>
-          : <span className={c('records-unit-muted')}>{status === 'running' ? '正在研究该作品的评论，结果生成后会更新。' : '等待执行，尚未生成本次研究结果。'}</span>}</td>
+          : <span className={c('records-unit-muted')}>{status === 'running' ? '正在研究该作品的评论，结果生成后会更新。' : (dailyBudgetWaitText(unit.state, unit.waitReason, unit.nextAttemptAt) ?? '等待执行，尚未生成本次研究结果。')}</span>}</td>
       </tr>; })}</tbody></table>
     <div className={c('records-usage')}>
       <span>模型调用 <b>{num(data.usage.calls)}</b> 次</span><span>输入 <b>{num(data.usage.input)}</b> Token</span><span>输出 <b>{num(data.usage.output)}</b> Token</span>
@@ -289,7 +290,8 @@ export function ResearchRecords({ domain, runs, runRef, nav, close, expand }: {
           <CommentAutomation key={domain} domain={domain} nav={nav} showingSettings={settings} closeSettings={() => setSettings(false)} />
           {runs.data ? <section aria-label="候选整理记录"><h3>候选整理</h3>
             {runs.data.consolidations.length ? <ul>{runs.data.consolidations.map(item => {
-              const reason = item.failureCode ?? item.waitReason;
+              const reason = item.failureCode ?? (item.state === 'pending' ? item.waitReason : null);
+              const waiting = dailyBudgetWaitText(item.state, item.waitReason, item.nextAttemptAt);
               const kind = item.fixedEvaluation ? '固定对照' : item.researchBatchRef && item.kind === 'interactive'
                 ? `${item.judgmentOnly ? '单批判定' : '单批试跑'} ${shortRef(item.researchBatchRef)}`
                 : item.researchBatchRef ? '自动整理' : '手动整理';
@@ -297,7 +299,7 @@ export function ResearchRecords({ domain, runs, runRef, nav, close, expand }: {
                 {studyTime(item.createdAt)} · {kind} · {consolidationState(item.state)}
                 {!item.judgmentOnly && item.reviewContract
                   ? ` · 当前确认 ${Object.values(item.pairReviews).filter(review => review === 'approved').length} 项`
-                  : !item.judgmentOnly && item.redirects !== null ? ` · 合并 ${item.redirects} 项` : ''}{reason ? ` · ${why(reason)}` : ''}
+                  : !item.judgmentOnly && item.redirects !== null ? ` · 合并 ${item.redirects} 项` : ''}{reason ? ` · ${waiting ?? why(reason)}` : ''}
                 {item.reviewFailure ? <p>回包校验失败{item.askedPairs == null ? '' : ` · 已派发 ${item.askedPairs} 对`} · {item.reviewFailure}</p> : null}
                 {item.pairReceipts ? <PairReceipts batch={item} definitions={runs.data.reviewDefinitions}
                   domain={domain} canReview={!runs.data.consolidationPilotOnly} refresh={() => {

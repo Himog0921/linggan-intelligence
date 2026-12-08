@@ -1,14 +1,29 @@
-SELECT q.content_public_ref, q.comment_external_id, q.material_ref
-FROM qualified q
-JOIN linggan_material_comment_first_admission first USING (content_public_ref, comment_external_id)
-JOIN linggan_runtime_capture_package package ON package.package_ref = first.first_package_ref
-WHERE q.exclusion_reason IS NULL AND q.observation_role = 'primary' AND NOT q.in_progress
-  AND q.effective_raw_same IS DISTINCT FROM true
-  AND package.accepted_at >= $6::timestamptz AND package.accepted_at <= $2::timestamptz
-  AND NOT EXISTS (
-      SELECT 1 FROM linggan_comment_research_selection_target target
-      WHERE target.domain_ref = $1 AND target.work_ref = q.content_public_ref
-        AND target.comment_external_id = q.comment_external_id
-  )
-ORDER BY package.accepted_at, q.content_public_ref, q.comment_external_id
+, automation_candidates AS (
+  SELECT q.content_public_ref, q.comment_external_id, q.material_ref, package.accepted_at,
+         package.accepted_at >= $2::timestamptz - interval '24 hours' AS recent
+  FROM qualified q
+  JOIN linggan_material_comment_first_admission first USING (content_public_ref, comment_external_id)
+  JOIN linggan_runtime_capture_package package ON package.package_ref = first.first_package_ref
+  WHERE q.exclusion_reason IS NULL AND q.observation_role = 'primary' AND NOT q.in_progress
+    AND q.effective_raw_same IS DISTINCT FROM true
+    AND package.accepted_at >= $6::timestamptz AND package.accepted_at <= $2::timestamptz
+    AND NOT EXISTS (
+        SELECT 1 FROM linggan_comment_research_selection_target target
+        WHERE target.domain_ref = $1 AND target.work_ref = q.content_public_ref
+          AND target.comment_external_id = q.comment_external_id
+    )
+), by_work AS (
+  SELECT *, min(accepted_at) OVER (PARTITION BY recent, content_public_ref) AS work_first
+  FROM automation_candidates
+), ranked AS (
+  SELECT *, row_number() OVER (
+    PARTITION BY recent ORDER BY work_first, content_public_ref, accepted_at, comment_external_id
+  ) AS lane_position
+  FROM by_work
+)
+SELECT content_public_ref, comment_external_id, material_ref
+FROM ranked
+-- Reserve every fourth position for history while both lanes have entries. A shorter
+-- lane leaves gaps in the sort keys, so the other lane can fill the remaining limit.
+ORDER BY CASE WHEN recent THEN lane_position + (lane_position - 1) / 3 ELSE lane_position * 4 END
 LIMIT $7

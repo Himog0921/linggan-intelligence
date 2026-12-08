@@ -22,13 +22,16 @@ function optionalCount(value: string): number | null | undefined {
  * A blank metric intentionally becomes null.  It is never coerced to zero:
  * zero is an explicit operational fact with different reporting semantics.
  */
-export function NativeDailyDialog({ close, item }: { close: () => void; item?: api.Daily }) {
+export function NativeDailyDialog({ close, item, pushCardsOnly = false }: {
+  close: () => void; item?: api.Daily; pushCardsOnly?: boolean;
+}) {
   const client = useQueryClient();
   const requestId = useRef<string | null>(null);
   const editing = item !== undefined;
   const [businessDate, setBusinessDate] = useState(item?.businessDate || "");
   const [linksOpened, setLinksOpened] = useState(item?.linksOpened?.toString() || "");
   const [followersGained, setFollowersGained] = useState(item?.followersGained?.toString() || "");
+  const [pushCards, setPushCards] = useState(item?.pushCardsCount?.toString() ?? "");
   const [submitting, setSubmitting] = useState(false);
   const [retrySameRequest, setRetrySameRequest] = useState(false);
   const [message, setMessage] = useState("");
@@ -43,7 +46,8 @@ export function NativeDailyDialog({ close, item }: { close: () => void; item?: a
     close();
   }
   const dirty = businessDate !== (item?.businessDate || "") || linksOpened !== (item?.linksOpened?.toString() || "")
-    || followersGained !== (item?.followersGained?.toString() || "");
+    || followersGained !== (item?.followersGained?.toString() || "")
+    || pushCards !== (item?.pushCardsCount?.toString() ?? "");
   // 结果未确认时先拦住（保留同一请求身份）；有未提交的输入时再确认是否放弃。
   const guard = useOpsLeave({ dirty: dirty && !retrySameRequest, pending: submitting || retrySameRequest, onClose: requestClose });
   const leave = () => submitting || retrySameRequest ? requestClose() : guard.requestClose();
@@ -51,8 +55,13 @@ export function NativeDailyDialog({ close, item }: { close: () => void; item?: a
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     if (submitting) return;
-    const linksOpenedCount = optionalCount(linksOpened);
-    const followersGainedCount = optionalCount(followersGained);
+    const pushCardsCount = pushCardsOnly ? optionalCount(pushCards) : null;
+    if (pushCardsOnly && pushCardsCount == null) {
+      setMessage("请填写推卡数。没有推卡时填 0。");
+      return;
+    }
+    const linksOpenedCount = pushCardsOnly ? null : optionalCount(linksOpened);
+    const followersGainedCount = pushCardsOnly ? null : optionalCount(followersGained);
     if (linksOpenedCount === undefined || followersGainedCount === undefined) {
       setMessage("打开和加微只能填写 0 到 2147483647 的整数；留空表示未填写。");
       return;
@@ -68,6 +77,7 @@ export function NativeDailyDialog({ close, item }: { close: () => void; item?: a
         businessDate,
         linksOpenedCount,
         followersGained: followersGainedCount,
+        ...(pushCardsCount != null ? { pushCardsCount } : {}),
         expectedVersion: item?.nativeVersion || null,
       });
       requestId.current = null;
@@ -103,10 +113,13 @@ export function NativeDailyDialog({ close, item }: { close: () => void; item?: a
 
   return <><Dialog label={editing ? "修正原生日报" : "填写原生日报"} onClose={leave}><form className={c("ops-dialog-body")} onSubmit={submit}>
     <h2><IntelligenceIcon name={editing ? "edit" : "add"} size={18}/> {editing ? "修正日报" : "填写日报"}</h2>
-    <p className={c("ops-note")}>留空是“未填写”，填 0 才是“当天为零”。{editing ? "本次按读到的版本保存；若他人已更新，服务端会拒绝覆盖。" : "日报归属当前会话的运营人，服务端会拒绝覆盖已有版本。"}</p>
+    <p className={c("ops-note")}>{pushCardsOnly ? "没有推卡时填 0。" : "留空是“未填写”，填 0 才是“当天为零”。"}{editing ? "本次按读到的版本保存；若他人已更新，服务端会拒绝覆盖。" : "日报归属当前会话的运营人，服务端会拒绝覆盖已有版本。"}</p>
     <label>日期<input type="date" required value={businessDate} onChange={event => setBusinessDate(event.target.value)} disabled={locked || editing} /></label>
+    {pushCardsOnly ? <label>推卡数<input type="number" min="0" max={MAX_I32} step="1" inputMode="numeric"
+      required value={pushCards} onChange={event => setPushCards(event.target.value)} disabled={locked} /></label> : <>
     <label>打开（可选）<input type="number" min="0" max={MAX_I32} step="1" inputMode="numeric" value={linksOpened} onChange={event => setLinksOpened(event.target.value)} disabled={locked} /></label>
     <label>加微（可选）<input type="number" min="0" max={MAX_I32} step="1" inputMode="numeric" value={followersGained} onChange={event => setFollowersGained(event.target.value)} disabled={locked} /></label>
+    </>}
     {message ? <p role="status">{message}</p> : null}
     <footer><ActionButton type="button" onClick={leave} disabled={submitting}>取消</ActionButton><ActionButton type="submit" disabled={submitting}>{submitting ? "正在提交…" : retrySameRequest ? "重试同一请求" : editing ? "保存修正" : "登记日报"}</ActionButton></footer>
   </form></Dialog>{guard.confirmation}</>;

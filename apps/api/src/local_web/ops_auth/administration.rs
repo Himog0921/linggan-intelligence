@@ -143,8 +143,8 @@ pub(super) async fn accept_password_reset(
     let result = async {
         let mut tx = database.pool().begin().await?;
         // Member before token, matching invitation acceptance and offboarding.
-        let member = sqlx::query_as::<_, (Uuid, String, String, String, String)>(
-            "SELECT member_ref, display_name, role, state, email_normalized FROM linggan_ops_member
+        let member = sqlx::query_as::<_, (Uuid, String, String, String, String, bool)>(
+            "SELECT member_ref, display_name, role, state, email_normalized, push_cards_only FROM linggan_ops_member
               WHERE member_ref=$1 FOR UPDATE",
         )
         .bind(target)
@@ -184,7 +184,7 @@ pub(super) async fn accept_password_reset(
         issue_session_transaction(&mut tx, target, &session).await?;
         tx.commit().await?;
         Ok(ResetAcceptance::Accepted(
-            member_identity((member.0, member.1, member.2, String::new())),
+            member_identity(member.0, member.1, member.2, member.5),
             member.4,
         ))
     }

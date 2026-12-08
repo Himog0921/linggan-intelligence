@@ -19,6 +19,34 @@ use serde_json::{Value, json};
 use sqlx::Row;
 use uuid::Uuid;
 
+const PROBE_SYSTEM: &str =
+    "Return only the JSON object requested by the synthetic test. Do not use tools.";
+const PROBE_PROMPT: &str =
+    r#"{"contract":"ai-probe.synthetic.v1","respondWith":{"lingganProbe":"ok"}}"#;
+const PROBE_DEFAULT_OUTPUT_TOKENS: i32 = 1024;
+
+pub(super) fn reservation(input: &InputRef) -> Result<Option<i64>, ExecutorError> {
+    let InputRef::Probe {
+        operation, profile, ..
+    } = input
+    else {
+        return Ok(None);
+    };
+    if *operation != ProbeOperation::Probe {
+        return Ok(Some(0));
+    }
+    let output = profile
+        .as_ref()
+        .map_or(u64::from(PROBE_DEFAULT_OUTPUT_TOKENS as u32), |profile| {
+            profile.limits.output_tokens
+        });
+    let tokens = crate::ai_foundation::transport::estimate_input_tokens(PROBE_SYSTEM, PROBE_PROMPT);
+    Ok(Some(
+        i64::try_from(tokens.checked_add(output).ok_or(ExecutorError::Invalid)?)
+            .map_err(|_| ExecutorError::Invalid)?,
+    ))
+}
+
 struct Prepared {
     invocation: Uuid,
     request: PiRequest,
@@ -91,12 +119,9 @@ async fn prepare(
         api_key: key,
         model_id: model_id.clone().unwrap_or_default(),
         timeout_ms: 10_000,
-        max_output_tokens: 1024,
-        system: "Return only the JSON object requested by the synthetic test. Do not use tools."
-            .into(),
-        prompt:
-            "{\"contract\":\"ai-probe.synthetic.v1\",\"respondWith\":{\"lingganProbe\":\"ok\"}}"
-                .into(),
+        max_output_tokens: PROBE_DEFAULT_OUTPUT_TOKENS,
+        system: PROBE_SYSTEM.into(),
+        prompt: PROBE_PROMPT.into(),
         execution: None,
     };
     let mut tested_profile = Value::Null;
@@ -123,13 +148,7 @@ async fn prepare(
         request.execution = Some(execution);
     }
     request.wire_bytes()?;
-    let reservation = if operation == ProbeOperation::Probe {
-        crate::ai_foundation::transport::estimate_input_tokens(&request.system, &request.prompt)
-            .checked_add(request.max_output_tokens as u64)
-            .ok_or(ExecutorError::Invalid)?
-    } else {
-        0
-    };
+    let reservation = reservation(&item.input)?.ok_or(ExecutorError::Invalid)? as u64;
     let admitted_at =
         super::budget::admit_in(&mut tx, item.task_key, item.task_config_ref, reservation).await?;
     let price =

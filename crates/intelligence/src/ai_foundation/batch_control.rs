@@ -13,6 +13,8 @@ pub struct CancelBatch {
     pub batch_ref: Uuid,
     pub expected_revision: i64,
     pub reason: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replacement_task_config_ref: Option<Uuid>,
 }
 #[derive(Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -33,8 +35,8 @@ pub async fn cancel_batch(
     if let Some(receipt) = command.replay()? {
         return Ok(receipt);
     }
-    let revision: i64 = sqlx::query_scalar(
-        "SELECT revision FROM linggan_ai_batch_control WHERE batch_ref=$1 FOR UPDATE",
+    let (revision, state): (i64, String) = sqlx::query_as(
+        "SELECT revision,state FROM linggan_ai_batch_control WHERE batch_ref=$1 FOR UPDATE",
     )
     .bind(request.batch_ref)
     .fetch_optional(&mut *command.tx)
@@ -43,6 +45,19 @@ pub async fn cancel_batch(
     if revision != request.expected_revision {
         return Err(FoundationError::Conflict);
     }
+    if let Some(replacement) = request.replacement_task_config_ref {
+        let ready: bool =
+            sqlx::query_scalar("SELECT linggan_comment_consolidation_replacement_ready($1,$2)")
+                .bind(request.batch_ref)
+                .bind(replacement)
+                .fetch_one(&mut *command.tx)
+                .await?;
+        if state != "open" || !ready {
+            return Err(FoundationError::AdmissionDenied(vec![
+                "comment_consolidation_replacement_ineligible".into(),
+            ]));
+        }
+    }
     super::batch_store::cancel_in(&mut command.tx, request.batch_ref).await?;
     let row = sqlx::query(
         "SELECT revision,state,cancel_requested FROM linggan_ai_batch_control WHERE batch_ref=$1",
@@ -50,11 +65,17 @@ pub async fn cancel_batch(
     .bind(request.batch_ref)
     .fetch_one(&mut *command.tx)
     .await?;
+    let state: String = row.get("state");
+    if request.replacement_task_config_ref.is_some() && state != "cancelled" {
+        return Err(FoundationError::AdmissionDenied(vec![
+            "comment_consolidation_replacement_ineligible".into(),
+        ]));
+    }
     command
         .finish(CancelReceipt {
             batch_ref: request.batch_ref,
             revision: row.get("revision"),
-            state: row.get("state"),
+            state,
             cancel_requested: row.get("cancel_requested"),
         })
         .await

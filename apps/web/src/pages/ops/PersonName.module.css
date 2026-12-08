@@ -1,0 +1,22 @@
+.person {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+  gap: var(--lgi-space-2);
+  max-width: 100%;
+  min-width: 0;
+}
+.portrait {
+  flex: none;
+  width: var(--lgi-space-5);
+  height: var(--lgi-space-5);
+  border-radius: 50%;
+  background-color: var(--lgi-canvas-sunken);
+  background-size: 400% 400%;
+}
+.name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

@@ -1,3 +1,4 @@
+import { PersonName } from "./PersonName";
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router';
@@ -51,7 +52,7 @@ export function PublicationDetail({ detail, isAdmin, snapshotLinks, close }: {
             {detail.source === "native" ? "运营台账原生登记" : "工作台历史迁入"}
             {' · '}系统尚未核对平台发布状态
           </p>
-          {detail.publisher ? <p className={c("ops-note")}>原发布人 · {detail.publisher}</p> : null}
+          {detail.publisher ? <p className={c("ops-note")}>原发布人 · <PersonName name={detail.publisher} memberRef={detail.publisherMemberRef} /></p> : null}
           {isAdmin ? <HistoricalOwnerTag publication={detail} /> : null}
           {snapshotLinks !== undefined && !snapshotMatch ? <p className={c('ops-note')}>
             {snapshotLinks.length === 0 ? '此快照未记录稿件关联。' : '快照中的稿件关联在当前台账已不可用。'}
@@ -62,7 +63,9 @@ export function PublicationDetail({ detail, isAdmin, snapshotLinks, close }: {
           <External href={detail.url} title="原发布链接"><IntelligenceIcon name="external" size={16}/> 查看原发布链接</External>
           <dl className={c('ops-detail-facts')}>
             <div><dt>阅读量</dt><dd>{detail.views.state === 'value' ? f.count(detail.views.value).text : detail.views.state === 'pending' ? '待补' : '选填，未知'}</dd></div>
-            <div><dt>点赞</dt><dd>{f.count(detail.likes).text}{detail.manualFields.includes("likes") ? <small className={c("ops-metric-source")}>手填</small> : null}</dd></div><div><dt>收藏</dt><dd>{f.count(detail.collects).text}{detail.manualFields.includes("collects") ? <small className={c("ops-metric-source")}>手填</small> : null}</dd></div><div><dt>评论</dt><dd>{f.count(detail.comments).text}{detail.manualFields.includes("comments") ? <small className={c("ops-metric-source")}>手填</small> : null}</dd></div>
+            <div><dt>点赞</dt><dd>{f.count(detail.likes).text}</dd></div>
+            <div><dt>收藏</dt><dd>{f.count(detail.collects).text}</dd></div>
+            <div><dt>评论</dt><dd>{f.count(detail.comments).text}</dd></div>
             <div><dt>封面点击率</dt><dd><CoverClickRate value={detail.coverClickRate} source={detail.coverClickRateSource} /></dd></div>
           </dl>
           <p className={c('ops-note')}>

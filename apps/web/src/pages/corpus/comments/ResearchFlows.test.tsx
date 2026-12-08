@@ -182,6 +182,7 @@ describe('B-04 研究记录对话框', () => {
   await user.click(await screen.findByRole('button', { name: '自动化设置' }));
   const settings = within(screen.getByRole('dialog', { name: '评论研究自动化设置' }));
   await user.click(await settings.findByRole('checkbox', { name: '启用定时生成清单' }));
+  expect(settings.getByText(/每 3 条近 24 小时的新评论穿插 1 条更早的评论/)).toBeVisible();
   const limit = settings.getByRole('spinbutton', { name: '每份清单最多评论数' });
   await user.clear(limit); await user.type(limit, '25');
   await user.click(settings.getByRole('button', { name: '保存设置' }));
@@ -400,4 +401,22 @@ describe('B-04 抽屉与用户问题', () => {
   expect(candidate.querySelector('[class*="_pa-card-desc_"]')).toBeNull();
   expect(candidate.querySelectorAll('[class*="_filled_"]')).toHaveLength(1);
  });
+});
+
+it('shows the next Shanghai budget day for a waiting consolidation', async () => {
+  installFetch(url => {
+    if (url.pathname.endsWith('/v2/runs')) return json({
+      runs: [], consolidationTaskRevision: 1, consolidations: [{
+        batchRef: 'waiting-consolidation', kind: 'automatic', createdAt: TIME, state: 'pending',
+        waitReason: 'daily_budget_exhausted', nextAttemptAt: '2026-12-08T16:00:00Z',
+      }, {
+        batchRef: 'cancelled-consolidation', kind: 'automatic', createdAt: TIME, state: 'cancelled',
+        waitReason: 'daily_budget_exhausted', nextAttemptAt: '2026-12-08T16:00:00Z',
+      }],
+    });
+    return undefined;
+  });
+  renderPage(`domain=${DOMAIN}&view=runs`);
+  expect(await screen.findByText(/因任务日额度不足延期，最早可在北京时间 12月9日\s+00:00 重新领取/)).toBeVisible();
+  expect(screen.getAllByText(/重新领取/)).toHaveLength(1);
 });

@@ -48,7 +48,7 @@ pub async fn cancel(db: &Database, request: &Cancel) -> Result<Value, Foundation
 /// What a run is doing and what it cost.
 pub async fn read_run(db: &Database, domain: Uuid, batch: Uuid) -> Result<Value, FoundationError> {
     let mut tx = super::start::read_only_tx(db).await?;
-    let units = sqlx::query("SELECT u.unit_ref,u.work_ref,c.state,c.failure_code,(SELECT count(*) FROM linggan_comment_research_unit_target t WHERE t.unit_ref=u.unit_ref) AS targets,CASE WHEN c.state='succeeded' THEN (SELECT jsonb_build_object('signals',count(*) FILTER(WHERE x.result->>'outcome'='signals'),'needsContext',count(*) FILTER(WHERE x.result->>'outcome'='needs_context'),'noSignal',count(*) FILTER(WHERE x.result->>'outcome'='no_signal')) FROM linggan_comment_research_unit_target t JOIN linggan_comment_research_result x USING(request_ref) WHERE t.unit_ref=u.unit_ref) END AS outcomes FROM linggan_comment_research_unit u JOIN linggan_ai_batch_item i ON i.item_ref=u.item_ref JOIN linggan_ai_batch_item_control c ON c.item_ref=u.item_ref WHERE i.batch_ref=$1 AND u.domain_ref=$2 ORDER BY i.position")
+    let units = sqlx::query("SELECT u.unit_ref,u.work_ref,c.state,c.failure_code,c.wait_reason,to_jsonb(c.next_attempt_at) #>> '{}' AS next_attempt_at,(SELECT count(*) FROM linggan_comment_research_unit_target t WHERE t.unit_ref=u.unit_ref) AS targets,CASE WHEN c.state='succeeded' THEN (SELECT jsonb_build_object('signals',count(*) FILTER(WHERE x.result->>'outcome'='signals'),'needsContext',count(*) FILTER(WHERE x.result->>'outcome'='needs_context'),'noSignal',count(*) FILTER(WHERE x.result->>'outcome'='no_signal')) FROM linggan_comment_research_unit_target t JOIN linggan_comment_research_result x USING(request_ref) WHERE t.unit_ref=u.unit_ref) END AS outcomes FROM linggan_comment_research_unit u JOIN linggan_ai_batch_item i ON i.item_ref=u.item_ref JOIN linggan_ai_batch_item_control c ON c.item_ref=u.item_ref WHERE i.batch_ref=$1 AND u.domain_ref=$2 ORDER BY i.position")
         .bind(batch)
         .bind(domain)
         .fetch_all(&mut *tx)
@@ -107,6 +107,8 @@ pub async fn read_run(db: &Database, domain: Uuid, batch: Uuid) -> Result<Value,
             "workRef": row.try_get::<Uuid, _>("work_ref")?,
             "state": row.try_get::<String, _>("state")?,
             "failureCode": row.try_get::<Option<String>, _>("failure_code")?,
+            "waitReason": row.try_get::<Option<String>, _>("wait_reason")?,
+            "nextAttemptAt": row.try_get::<Option<String>, _>("next_attempt_at")?,
             "targetCount": row.try_get::<i64, _>("targets")?,
             "workTitle": titles
                 .get(&row.try_get::<Uuid, _>("work_ref")?)
@@ -193,7 +195,7 @@ pub async fn read_runs(db: &Database, domain: Uuid) -> Result<Value, FoundationE
               LEFT JOIN linggan_comment_problem_redirect_revocation revocation USING(redirect_ref)
            ),'{}'::jsonb),
            'createdAt',batch.created_at,'kind',batch.kind,'state',control.state,
-           'failureCode',control.failure_code,'waitReason',control.wait_reason,'output',control.output)
+           'failureCode',control.failure_code,'waitReason',control.wait_reason,'nextAttemptAt',control.next_attempt_at,'output',control.output)
          FROM linggan_comment_problem_consolidation_batch scope
          JOIN linggan_ai_batch batch USING(batch_ref)
          JOIN linggan_ai_batch_item item USING(batch_ref)

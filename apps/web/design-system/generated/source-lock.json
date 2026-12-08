@@ -1,5 +1,5 @@
 {
-  "fingerprint": "05fc6eded7c49bb759b29296dd336ed1d343d561d6bf48537c00e441102d2ec8",
+  "fingerprint": "2fc39cb988bfbea2e6e1dec3842bcf897be5e9000d01caac1726e7ff0d2be55a",
   "inputs": [
     {
       "path": "AGENTS.md",
@@ -387,11 +387,11 @@
     },
     {
       "path": "apps/web/src/pages/ops/LedgerPage.tsx",
-      "sha256": "3559ca4e049cb56f1c77da010e110606e1aef8184a04feb675c4c1f71aeeb609"
+      "sha256": "fbc107921fedca83699a93ca3833ff109754c0bf5727f83fd877e0ffd890fe39"
     },
     {
       "path": "apps/web/src/pages/ops/Ops.module.css",
-      "sha256": "75040c82f9cfcad758bfa815faeb70a4f3b049e8017c736e0606058ed323260e"
+      "sha256": "4b74f7c3d10fd3de41f9ae9b15447b50efbb042097ad35e3dda651fde9da3e59"
     },
     {
       "path": "apps/web/src/pages/ops/OpsFrame.tsx",
@@ -399,7 +399,7 @@
     },
     {
       "path": "apps/web/src/pages/ops/OpsPage.tsx",
-      "sha256": "7da8c407305291ddc07cb73633760bf0b2c5b6b9ac8b89f57e86cae8084471f2"
+      "sha256": "7562df1947f27417d39aa126234ba7f621de34535a7cbc96679e5b36cbdb6928"
     },
     {
       "path": "apps/web/src/pages/ops/OpsScopePicker.tsx",
@@ -431,7 +431,7 @@
     },
     {
       "path": "apps/web/src/pages/ops/ui.tsx",
-      "sha256": "36ba826d843e63a10bd646bb21dbdb8178ce9d927e9556dedc0cef55a9a9ee14"
+      "sha256": "e0474f2995c9fb65df6feaa2715d415b0a4a53e0c1f1a741ea55de645ec9d90e"
     },
     {
       "path": "apps/web/src/pages/ops/useOpsLeave.tsx",
@@ -471,11 +471,11 @@
     },
     {
       "path": "apps/web/src/pages/settings/TeamSettingsPage.tsx",
-      "sha256": "5a02e812820f5df17062922bf1b268b34ba7a0aa8e10efd90bcc7b834fc04abb"
+      "sha256": "99c038f1d1e1485d73c17b8aed4f34e60206472871417b38fcfccad88497836e"
     },
     {
       "path": "apps/web/src/pages/settings/teamSettingsApi.ts",
-      "sha256": "b8dc567d1f422ece9855c0ce7a488b460df4c55782666117379991c3bfbf8b53"
+      "sha256": "6ec26e3de0653661de22f1393beafc869e2530261598b0d5797d6284c116da46"
     },
     {
       "path": "apps/web/src/pages/topics/Topics.module.css",

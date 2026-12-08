@@ -51,6 +51,33 @@ function useReceiptCommand(close: () => void) {
   return { submitting, retry, message, locked: submitting || retry, submit, leave };
 }
 
+export function ImportedAccountDeviceDialog({ account, close }: { account: api.Account; close: () => void }) {
+  const [deviceCode, setDeviceCode] = useState(account.deviceCode ?? "");
+  const command = useReceiptCommand(close);
+  const guard = useOpsLeave({ dirty: deviceCode !== (account.deviceCode ?? ""), pending: command.locked, onClose: close });
+  const leave = () => command.leave(guard.requestClose);
+  return <><Dialog label="编辑设备编号" onClose={leave}>
+    <form className={c("ops-dialog-body")} onSubmit={event => {
+      event.preventDefault();
+      void command.submit(requestId => api.updateImportedDeviceCode(account.ref, {
+        requestId, expectedVersion: account.deviceCodeVersion, deviceCode: nullable(deviceCode),
+      }));
+    }}>
+      <h2>编辑设备编号</h2>
+      <p>{account.name}</p>
+      <label>设备编号<input maxLength={512} value={deviceCode} disabled={command.locked}
+        onChange={event => setDeviceCode(event.target.value)} /></label>
+      {command.message ? <p role="status">{command.message}</p> : null}
+      <footer>
+        <ActionButton type="button" onClick={leave} disabled={command.locked}>取消</ActionButton>
+        <ActionButton type="submit" variant="primary" disabled={command.submitting}>
+          {command.submitting ? "正在保存…" : command.retry ? "重试同一请求" : "保存设备编号"}
+        </ActionButton>
+      </footer>
+    </form>
+  </Dialog>{guard.confirmation}</>;
+}
+
 export function NativeAccountEditDialog({ account, close }: { account: api.Account; close: () => void }) {
   const initialStatus = account.status === "warming" || account.status === "paused" ? account.status : "active";
   const [name, setName] = useState(account.name); const [profileUrl, setProfileUrl] = useState(account.profileUrl || "");

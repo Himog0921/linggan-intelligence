@@ -17,13 +17,13 @@ RETURNS timestamptz LANGUAGE sql STABLE AS $$
 $$;
 
 -- A timezone edit keeps the current quota window until its original boundary.
--- The first window in the new timezone counts only time at or after that boundary.
+-- When the new timezone applies, count all selections in its current civil day.
 CREATE FUNCTION linggan_comment_research_quota_window(
     p_now timestamptz, p_zone text, p_held_start timestamptz, p_held_end timestamptz
 ) RETURNS TABLE (starts_at timestamptz, ends_at timestamptz) LANGUAGE sql STABLE AS $$
     WITH local_day AS (SELECT (p_now AT TIME ZONE p_zone)::date AS day)
     SELECT CASE WHEN p_now < p_held_end THEN p_held_start
-                ELSE greatest(linggan_comment_research_midnight(day,p_zone),p_held_end) END,
+                ELSE linggan_comment_research_midnight(day,p_zone) END,
            CASE WHEN p_now < p_held_end THEN p_held_end
                 ELSE linggan_comment_research_midnight(day+1,p_zone) END
     FROM local_day

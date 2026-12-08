@@ -105,7 +105,7 @@ async fn publication_list_shows_kept_records_newest_first_with_their_states() {
     assert_eq!(by_id("pub-6").date_state, "suspect_year");
     assert_eq!(by_id("pub-1").system_check, "not_checked");
     assert!(!by_id("pub-1").cover.available);
-    assert_eq!(page.operators, ["运营甲"]);
+    assert!(page.operators.is_empty(), "historical names alone do not enter the active roster");
 }
 
 #[tokio::test]

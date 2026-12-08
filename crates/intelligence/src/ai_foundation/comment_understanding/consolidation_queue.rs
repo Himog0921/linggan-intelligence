@@ -103,7 +103,7 @@ pub(super) async fn start_in_mode(
         request.command_ref,
         config,
         request.domain_ref,
-        request.research_batch_ref,
+        request.research_batch_ref.map(|origin| (origin, 1)),
         BatchKind::Interactive,
         evaluation_pairs,
     )
@@ -229,8 +229,7 @@ pub(super) async fn tick_in_mode(
            AND NOT EXISTS(SELECT 1 FROM linggan_ai_batch_item item
              JOIN linggan_ai_batch_item_control item_control USING(item_ref)
              WHERE item.batch_ref=batch.batch_ref AND item_control.state IN ('pending','running'))
-           AND NOT EXISTS(SELECT 1 FROM linggan_comment_problem_consolidation_batch consolidation
-             WHERE consolidation.research_batch_ref=batch.batch_ref)
+           AND linggan_comment_consolidation_next_registration(batch.batch_ref) IS NOT NULL
          ORDER BY control.finished_at,batch.batch_ref LIMIT 1",
     )
     .fetch_optional(db.pool())
@@ -247,27 +246,26 @@ pub(super) async fn tick_in_mode(
         .bind(origin)
         .execute(&mut *command.tx)
         .await?;
-    let already_queued: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM linggan_comment_problem_consolidation_batch WHERE research_batch_ref=$1)",
-    )
-    .bind(origin)
-    .fetch_one(&mut *command.tx)
-    .await?;
-    if already_queued {
-        return Ok(());
-    }
     let config = sqlx::query_scalar(
         "SELECT current_config_ref FROM linggan_ai_task_setting WHERE task_key=$1 FOR SHARE",
     )
     .bind(TASK.as_str())
     .fetch_one(&mut *command.tx)
     .await?;
+    let registration: Option<i16> =
+        sqlx::query_scalar("SELECT linggan_comment_consolidation_next_registration($1)")
+            .bind(origin)
+            .fetch_one(&mut *command.tx)
+            .await?;
+    let Some(registration) = registration else {
+        return Ok(());
+    };
     match enqueue_in(
         &mut command.tx,
         command_ref,
         config,
         domain,
-        Some(origin),
+        Some((origin, registration)),
         BatchKind::Automatic,
         Vec::new(),
     )
@@ -288,15 +286,14 @@ async fn enqueue_in(
     command: Uuid,
     config: Uuid,
     domain: Uuid,
-    origin: Option<Uuid>,
+    origin: Option<(Uuid, i16)>,
     kind: BatchKind,
     evaluation_pairs: Vec<[Uuid; 2]>,
 ) -> Result<Uuid, FoundationError> {
-    let pilot_batch_ref = if kind == BatchKind::Interactive {
-        origin
-    } else {
-        None
-    };
+    let (source, registration) = origin.map_or((None, 1), |(source, registration)| {
+        (Some(source), registration)
+    });
+    let pilot_batch_ref = source.filter(|_| kind == BatchKind::Interactive);
     let inputs = [BatchInput {
         item_key: domain.to_string(),
         input: InputRef::CommentProblemConsolidation {
@@ -309,14 +306,15 @@ async fn enqueue_in(
     let hash = batch_store::input_hash(TASK, &inputs, false)?;
     let batch = batch_store::insert_batch(tx, command, TASK, config, kind, &inputs, &hash).await?;
     let changed = sqlx::query(
-        "INSERT INTO linggan_comment_problem_consolidation_batch(batch_ref,domain_ref,research_batch_ref)
-         SELECT $1,domain_ref,$3 FROM observation_domain WHERE domain_ref=$2",
+        "INSERT INTO linggan_comment_problem_consolidation_batch(batch_ref,domain_ref,research_batch_ref,registration_no)
+         SELECT $1,domain_ref,$3,$4 FROM observation_domain WHERE domain_ref=$2",
     )
     .bind(batch)
     .bind(domain)
     // The pilot's source is frozen in the item. It does not claim the source's formal
     // consolidation slot, which is used to select the automatic backlog.
-    .bind(origin.filter(|_| pilot_batch_ref.is_none()))
+    .bind(source.filter(|_| pilot_batch_ref.is_none()))
+    .bind(registration)
     .execute(&mut **tx)
     .await?;
     if changed.rows_affected() == 0 {

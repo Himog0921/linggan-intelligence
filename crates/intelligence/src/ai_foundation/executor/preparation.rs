@@ -12,6 +12,9 @@ pub(super) async fn handle(
     error: ExecutorError,
 ) -> Result<(), ExecutorError> {
     match error {
+        ExecutorError::DailyBudgetExhausted { retry_at } => {
+            item.defer_until(db, "daily_budget_exhausted", &retry_at).await
+        }
         ExecutorError::Model(ModelError::SecretUnavailable) => {
             item.defer(db, "model_secret_unavailable").await
         }

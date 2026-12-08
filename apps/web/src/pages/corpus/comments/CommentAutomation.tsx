@@ -54,8 +54,9 @@ function AutomationForm({ current, saved, reload, close }: {
   return <form onSubmit={event => void save(event)}>
     <div className={c('automation-form')}>
       <p>{incremental
-        ? '按设定间隔选取本领域的新增评论。当天达到上限后，剩余评论留待次日。'
-        : '每天按首次接纳时间从早到晚选取本领域的新增评论。超出本批上限的评论留到下一次。'}</p>
+        ? '按设定间隔生成清单。当日达到评论数上限后，下一次可用名额在当地次日。'
+        : '每天生成一次清单，超出本批上限的评论留到后续清单。'}</p>
+      <p>按首次入库时间选取。每 3 条近 24 小时的新评论穿插 1 条更早的评论，一边不足时由另一边补齐。</p>
       <fieldset disabled={busy || retry !== null}>
         <label className={c('check')}><input type="checkbox" checked={enabled} onChange={event => setEnabled(event.target.checked)} /> 启用定时生成清单</label>
         <label className={c('check')}><input type="checkbox" checked={enabled && autoSubmit} disabled={!enabled} onChange={event => setAutoSubmit(event.target.checked)} /> 自动提交符合条件的评论</label>

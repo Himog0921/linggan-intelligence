@@ -119,6 +119,7 @@ struct TeamMemberView {
     group_name: Option<String>,
     group_has_active_lead: Option<bool>,
     latest_deactivation_ref: Option<Uuid>,
+    ops_test_member: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -127,6 +128,7 @@ pub(super) struct AuthenticatedMember {
     pub(super) member_ref: Uuid,
     pub(super) display_name: String,
     pub(super) role: String,
+    pub(super) push_cards_only: bool,
 }
 
 async fn login(
@@ -162,8 +164,8 @@ async fn login(
             return Ok(None);
         }
         let mut transaction = database.pool().begin().await.map_err(|_| ())?;
-        let member = sqlx::query_as::<_, (Uuid, String, String, String)>(
-            "SELECT member_ref, display_name, role, password_hash \
+        let member = sqlx::query_as::<_, (Uuid, String, String, String, bool)>(
+            "SELECT member_ref, display_name, role, password_hash, push_cards_only \
              FROM linggan_ops_member \
              WHERE email_normalized=$1 AND state='active' FOR SHARE",
         )
@@ -175,7 +177,7 @@ async fn login(
         if member.3 != hash { return Ok(None) }
         issue_session_transaction(&mut transaction, member.0, &token).await.map_err(|_| ())?;
         transaction.commit().await.map_err(|_| ())?;
-        Ok(Some(member_identity(member)))
+        Ok(Some(member_identity(member.0, member.1, member.2, member.4)))
     }
     .await;
     match result {
@@ -216,7 +218,7 @@ async fn list_members(State(state): State<LocalWebState>, headers: HeaderMap) ->
     let Some(database) = state.database.database() else {
         return auth_error(StatusCode::SERVICE_UNAVAILABLE, "ops_auth_unavailable");
     };
-    type RosterRow = (Uuid, String, String, String, String, i64, i64, Option<Uuid>, Option<String>, Option<Uuid>, Option<String>, Option<bool>, Option<Uuid>);
+    type RosterRow = (Uuid, String, String, String, String, i64, i64, Option<Uuid>, Option<String>, Option<Uuid>, Option<String>, Option<bool>, Option<Uuid>, bool);
     let members = sqlx::query_as::<_, RosterRow>(
         "SELECT member.member_ref, member.email_normalized AS email, member.display_name,
                 member.role, member.state, member.version,
@@ -239,7 +241,7 @@ async fn list_members(State(state): State<LocalWebState>, headers: HeaderMap) ->
                 ) END,
                 (SELECT request_ref FROM linggan_ops_member_deactivation_request stop
                   WHERE stop.target_member_ref=member.member_ref AND stop.outcome='accepted'
-                  ORDER BY created_at DESC, request_ref DESC LIMIT 1)
+                  ORDER BY created_at DESC, request_ref DESC LIMIT 1), member.ops_test_member
            FROM linggan_ops_member member
            LEFT JOIN LATERAL (
                 SELECT invite_ref, CASE
@@ -268,9 +270,9 @@ async fn list_members(State(state): State<LocalWebState>, headers: HeaderMap) ->
         Ok(rows) => {
             let members = rows.into_iter().map(|(member_ref, email, display_name, role, state,
                 version, current_account_count, invitation_ref, invitation_state, group_ref, group_name,
-                group_has_active_lead, latest_deactivation_ref)| TeamMemberView {
+                group_has_active_lead, latest_deactivation_ref, ops_test_member)| TeamMemberView {
                 member_ref, email, display_name, role, state, version, current_account_count,
-                invitation_ref, invitation_state, group_ref, group_name, group_has_active_lead, latest_deactivation_ref,
+                invitation_ref, invitation_state, group_ref, group_name, group_has_active_lead, latest_deactivation_ref, ops_test_member,
             }).collect::<Vec<_>>();
             management_json(StatusCode::OK, json!({"members":members,"actorMemberRef":actor.member_ref}))
         }
@@ -673,8 +675,8 @@ pub(super) async fn current_member(
         return Err(session_required());
     };
     let digest = token_digest(&token);
-    let member = sqlx::query_as::<_, (Uuid, String, String, Uuid)>(
-        "SELECT member.member_ref, member.display_name, member.role, session.session_ref \
+    let member = sqlx::query_as::<_, (Uuid, String, String, Uuid, bool)>(
+        "SELECT member.member_ref, member.display_name, member.role, session.session_ref, member.push_cards_only \
          FROM linggan_ops_session AS session \
          JOIN linggan_ops_member AS member ON member.member_ref=session.member_ref \
          WHERE session.token_sha256=$1 AND session.revoked_at IS NULL \
@@ -703,6 +705,7 @@ pub(super) async fn current_member(
     .map_err(|_| auth_error(StatusCode::SERVICE_UNAVAILABLE, "ops_auth_unavailable"))?;
     Ok(AuthenticatedMember {
         session_ref: Some(member.3),
+        push_cards_only: member.4,
         member_ref: member.0,
         display_name: member.1,
         role: member.2,
@@ -847,13 +850,8 @@ async fn issue_session_transaction(
     .map(|_| ())
 }
 
-fn member_identity(member: (Uuid, String, String, String)) -> AuthenticatedMember {
-    AuthenticatedMember {
-        session_ref: None,
-        member_ref: member.0,
-        display_name: member.1,
-        role: member.2,
-    }
+fn member_identity(member_ref: Uuid, display_name: String, role: String, push_cards_only: bool) -> AuthenticatedMember {
+    AuthenticatedMember { session_ref: None, push_cards_only, member_ref, display_name, role }
 }
 
 fn member_json(member: &AuthenticatedMember) -> Value {
@@ -862,6 +860,7 @@ fn member_json(member: &AuthenticatedMember) -> Value {
             "ref": member.member_ref,
             "displayName": member.display_name,
             "role": member.role,
+            "pushCardsOnly": member.push_cards_only,
         }
     })
 }

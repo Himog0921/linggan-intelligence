@@ -118,7 +118,7 @@ export async function readRuns(domain: string, signal?: AbortSignal) {
     })),
     consolidations: list(row, 'consolidations', item => ({ batchRef: str(item, 'batchRef'), createdAt: str(item, 'createdAt'),
       state: str(item, 'state'), failureCode: optStr(item, 'failureCode'), researchBatchRef: optStr(item, 'researchBatchRef'),
-      kind: optStr(item, 'kind'), waitReason: optStr(item, 'waitReason'),
+      kind: optStr(item, 'kind'), waitReason: optStr(item, 'waitReason'), nextAttemptAt: optStr(item, 'nextAttemptAt'),
       judgmentOnly: optBool(item, 'judgmentOnly') ?? false,
       invocationRef: optStr(item, 'invocationRef'), reviewContract: optBool(item, 'reviewContract') ?? false,
       fixedEvaluation: optBool(item, 'fixedEvaluation') ?? false,
@@ -146,7 +146,8 @@ export async function readRun(domain: string, batch: string, signal?: AbortSigna
         const outcomes = optObj(item, 'outcomes');
         const results = outcomes && [optNum(outcomes, 'signals'), optNum(outcomes, 'needsContext'), optNum(outcomes, 'noSignal')];
         return { unitRef: str(item, 'unitRef'), workRef: str(item, 'workRef'), workTitle: optStr(item, 'workTitle'), state: str(item, 'state'),
-          failureCode: optStr(item, 'failureCode'), targetCount: num(item, 'targetCount'),
+          failureCode: optStr(item, 'failureCode'), waitReason: optStr(item, 'waitReason'),
+          nextAttemptAt: optStr(item, 'nextAttemptAt'), targetCount: num(item, 'targetCount'),
           outcomes: results && results.every(value => value != null) ? { signals: results[0]!, needsContext: results[1]!, noSignal: results[2]! } : null };
       }),
       targets: list(row, 'targets', item => ({ state: str(item, 'state'), failureCode: optStr(item, 'failureCode'), count: num(item, 'count') })),
