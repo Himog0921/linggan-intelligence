@@ -1,0 +1,238 @@
+export type OpportunityKind =
+  | "unanswered"
+  | "weakly_answered"
+  | "external_hit_adaptable"
+  | "own_hit_reusable";
+
+export type PickStatus =
+  | "awaiting_claim"
+  | "writing"
+  | "published"
+  | "hit"
+  | "miss"
+  | "withdrawn";
+
+export type IneligibleReason =
+  | "cooling_down"
+  | "guardrail_blocked"
+  | "no_valid_angle"
+  | "no_live_voice"
+  | "handed_to_reuse";
+
+export type AnswerStatus = "direct" | "partial" | "not_applicable" | "unmatched" | "unknown";
+export type JudgementSource = "ai" | "human";
+
+export type CorrectionReason =
+  | "wrong_merge"
+  | "not_target_audience"
+  | "angle_unfit"
+  | "recently_done"
+  | "other";
+
+export type DisputeKind =
+  | "not_answering_this_problem"
+  | "wrong_answer_status";
+
+export type Actor = { type: "system" } | { type: "human"; memberRef: string; displayName: string };
+
+export interface CommentRef { contentRef: string; commentExternalId: string }
+
+export interface Voice {
+  commentRef: CommentRef;
+  text: string | null;
+  likes: number | null;
+  commentedOn: string | null;
+  timeBasis: "platform" | "first_observed" | null;
+  work: { workRef: string; title: string | null };
+  tombstone: boolean;
+}
+
+export interface WhyFacts {
+  demand: { recentNew: number | null; total: number | null };
+  gap: {
+    kind: OpportunityKind | null;
+    externalCount: number | null;
+    externalTopLikes: number | null;
+    ownCount: number | null;
+    ownTopReads: number | null;
+  };
+  feasible: {
+    validAngles: number | null;
+    anglesPending: boolean;
+    draft: "passed" | "blocked" | "not_generated";
+  };
+  rank: { position: number | null; quota: number; inQueue: boolean };
+  backfill: null | {
+    replacedPickRef: string;
+    replacedProblem: string;
+    replacedRank: number;
+    cause: "marked_wrong" | "guardrail_blocked";
+    reason: CorrectionReason | null;
+    note: string | null;
+  };
+}
+
+export interface Rules {
+  policyVersion: string;
+  recentWindowDays: number;
+  sampleSmallThreshold: number;
+  voicesPerCard: number;
+  externalHitLikes: number;
+  ownHitReads: number;
+  quota: number;
+  minExploration: number;
+  cooldownWeeks: number;
+  maturityDays: number;
+  rankRule: "recent_new_desc_then_total_desc";
+}
+
+export interface WeekPage {
+  domain: { domainRef: string; name: string };
+  week: {
+    week: string;
+    weekLabel: string;
+    range: { start: string; end: string };
+    isCurrent: boolean;
+    pickedAt: string | null;
+    nextPickAt: string;
+  };
+  availableWeeks: Array<{ week: string; weekLabel: string }>;
+  rules: Rules;
+  data: {
+    snapshotRef: string | null;
+    asOf: string | null;
+    state: "ready" | "refreshing" | "unavailable";
+    reason?: string;
+  };
+  weekStats: {
+    validPicks: number;
+    quota: number;
+    claimed: number;
+    published: number | null;
+    backfills: number;
+    shortfall: number;
+  };
+  performance: {
+    window: { start: string; end: string };
+    opportunity: { hits: number | null; published: number | null; hitRate: number | null; pendingMaturity: number | null };
+    otherSources: { hits: number | null; published: number | null; hitRate: number | null; label: string };
+    weeks: Array<{
+      week: string; weekLabel: string;
+      picked: number | null; hit: number | null; publishedMiss: number | null; withdrawnUnpublished: number | null;
+    }>;
+  };
+  autoProtection:
+    | { state: "not_triggered" }
+    | { state: "not_evaluable"; reason: "no_published_data" | "below_min_published" | "waiting_for_second_week" }
+    | { state: "triggered"; triggeredAt: string; rule: "gap_10pp_two_weeks" | "zero_hits_15"; detail: string };
+  handled: Array<{
+    decisionRef: string;
+    at: string;
+    kind: "guardrail_blocked" | "marked_wrong" | "recorded_wrong" | "backfilled" | "undone";
+    problem: string;
+    rank: number | null;
+    actor: Actor;
+    backfillProblem: string | null;
+    reason: CorrectionReason | null;
+    undoable: boolean;
+  }>;
+  picks: PickCard[];
+  queue: Array<{ problemRef: string; problem: string; rank: number; recentNew: number | null; total: number | null; nextBackfill: boolean }>;
+  ineligible: Array<{ problemRef: string; problem: string; reason: IneligibleReason; until: string | null }>;
+  ineligibleTotal: number;
+}
+
+export interface PickCard {
+  pickRef: string;
+  problemRef: string;
+  problem: string;
+  rank: number | null;
+  kind: OpportunityKind | null;
+  status: PickStatus;
+  total: number | null;
+  recentNew: number | null;
+  works: number | null;
+  sampleSmall: boolean | null;
+  why: WhyFacts;
+  owner: { memberRef: string; displayName: string } | null;
+  reads: number | null;
+  backfill: boolean;
+  lastPickedWeek: string | null;
+  correction: null | { decisionRef: string; kind: "recorded_wrong"; reason: CorrectionReason; undoable: true };
+  draft: null | { creationIdeaRef: string; creationWorkRef: string | null };
+  actions: Array<"claim" | "open_draft" | "mark_wrong" | "record_wrong" | "undo">;
+}
+
+export interface OpportunityDetail {
+  problemRef: string;
+  redirectedFrom: string | null;
+  problem: string;
+  rules: Rules;
+  data: { snapshotRef: string; asOf: string };
+  readouts: { total: number | null; recentNew: number | null; works: number | null; externalAnswers: number | null };
+  kind: OpportunityKind | null;
+  sampleSmall: boolean | null;
+  pick: PickCard | null;
+  why: WhyFacts;
+  voices: Voice[];
+  angles: Array<{
+    angleRef: string;
+    title: string;
+    rationale: string;
+    citation: { commentRef: CommentRef; quote: string | null; tombstone: boolean };
+    adoptedByDraft: boolean;
+  }>;
+  existing: {
+    external: Array<{
+      workRef: string;
+      title: string | null;
+      author: { creatorId: string; name: string | null };
+      likes: number | null;
+      status: AnswerStatus;
+      source: JudgementSource;
+      excerpt: string | null;
+      disputable: boolean;
+    }> | null;
+    own: Array<{
+      publicationRef: string;
+      title: string | null;
+      week: string | null;
+      reads: number | null;
+    }> | null;
+  };
+  history: Array<{
+    week: string; weekLabel: string;
+    pickRef: string;
+    status: PickStatus;
+    reads: number | null;
+    corrections: Array<{ decisionRef: string; kind: "marked_wrong" | "recorded_wrong"; reason: CorrectionReason; at: string }>;
+  }>;
+}
+
+export interface OpportunityPageInfo {
+  limit: number;
+  hasMore: boolean;
+  nextCursor: string | null;
+  asOf: string;
+  restarted: boolean;
+}
+
+export interface SourcePage<T> {
+  items: T[];
+  total: number;
+  page: OpportunityPageInfo;
+  redirectedFrom?: string;
+}
+
+export interface MentionedWork {
+  workRef: string;
+  title: string | null;
+  author: { creatorId: string; name: string | null };
+  likes: number | null;
+  mentioners: number | null;
+  answer: { status: AnswerStatus; source: JudgementSource } | null;
+}
+
+export type CommentScope = 'all' | 'recent';
+export type CommentSort = 'likes' | 'newest';
+export type PickAction = PickCard['actions'][number];
