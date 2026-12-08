@@ -132,6 +132,11 @@ elif tool == "psql":
     if sql == "SHOW data_directory": print("/var/lib/postgresql/data")
     elif "to_regclass('linggan_ai_executor_current')" in sql: print("1,1")
     elif "'ai-drain-snapshot.v1'" in sql: print(json.dumps(state["snapshot"]))
+    elif sql == "-q":
+        guard = sys.stdin.read()
+        if "to_regclass('linggan_ai_returned_response')" not in guard or "saved.local_state IS NULL" not in guard: fail()
+        if state.get("external_unreconciled_response"):
+            print("ai_drain_has_unreconciled_returned_response", file=sys.stderr); sys.exit(2)
     else: fail()
     sys.exit(0)
 elif tool == "cargo":

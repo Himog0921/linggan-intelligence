@@ -360,6 +360,10 @@ migrate_external() (
   unset POSTGRES_DB POSTGRES_USER POSTGRES_PASSWORD POSTGRES_PORT LINGGAN_POSTGRES_CONTAINER LINGGAN_LOCAL_PORT
   source "$runtime_dir/.env"
   verify_database_env
+  if [[ ! "$POSTGRES_PASSWORD" =~ ^[0-9a-f]+$ ]]; then
+    echo "POSTGRES_PASSWORD must be a lowercase hexadecimal local secret for the runtime database URI" >&2
+    exit 1
+  fi
   database_name="$POSTGRES_DB"
   if [[ ! "$database_name" =~ ^[A-Za-z0-9_.-]+$ || ! "${LINGGAN_POSTGRES_CONTAINER:-}" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]]; then
     echo "external migration requires a database name and LINGGAN_POSTGRES_CONTAINER in the installed runtime .env" >&2
@@ -395,9 +399,29 @@ migrate_external() (
   snapshot_sql="$(python3 "$guard" snapshot-query "$presence")"
   snapshot="$(PGOPTIONS="$drain_pgoptions" migration_psql -qAtc "$snapshot_sql")"
   printf '%s\n' "$snapshot" | python3 "$guard" check-permit "$drain_dir/migration-permit" "$running_revision" "$target_revision"
+  PGOPTIONS="$drain_pgoptions" verify_no_unreconciled_returned_response
   # Use the same default schema as the verified snapshot, without read-only mode.
   PGOPTIONS= apply_migrations
 )
+
+verify_no_unreconciled_returned_response() {
+  # A terminal unknown dispatch can still have a local receipt awaiting reconciliation.
+  migration_psql -q >/dev/null <<'SQL'
+DO $outstanding$
+BEGIN
+  IF to_regclass('linggan_ai_returned_response') IS NOT NULL THEN
+    IF EXISTS (
+      SELECT FROM linggan_ai_batch_item_control ctl
+      JOIN linggan_ai_returned_response saved USING (item_ref, invocation_ref)
+      WHERE ctl.failure_code = 'ai_dispatch_unknown' AND saved.local_state IS NULL
+    ) THEN
+      RAISE EXCEPTION 'ai_drain_has_unreconciled_returned_response';
+    END IF;
+  END IF;
+END
+$outstanding$;
+SQL
+}
 
 apply_migrations() {
   ensure_migration_ledger
