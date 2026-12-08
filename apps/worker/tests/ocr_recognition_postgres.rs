@@ -857,6 +857,7 @@ async fn manual_ocr_cancel_and_attempted_lease_recovery_are_read_without_resend(
     let cancelled = cancel_batch(
         &db,
         &CancelBatch {
+            replacement_task_config_ref: None,
             command_ref: Uuid::new_v4(),
             batch_ref: batch,
             expected_revision: 0,
@@ -902,6 +903,7 @@ async fn manual_ocr_cancel_and_attempted_lease_recovery_are_read_without_resend(
     cancel_batch(
         &db,
         &CancelBatch {
+            replacement_task_config_ref: None,
             command_ref: Uuid::new_v4(),
             batch_ref: resumed_batch,
             expected_revision: 0,

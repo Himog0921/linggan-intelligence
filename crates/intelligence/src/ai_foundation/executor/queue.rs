@@ -9,6 +9,8 @@ use sqlx::Row;
 use std::collections::BTreeSet;
 use uuid::Uuid;
 const LEASE_SECONDS: i32 = 30;
+const PRIORITY_MAX_BATCH_ITEMS: i32 = 8;
+const PRIORITY_MAX_RUNNING: i32 = 2;
 #[derive(Debug, Clone)]
 pub struct ClaimedItem {
     pub item_ref: Uuid,
@@ -91,6 +93,24 @@ impl ClaimedItem {
         Ok(())
     }
     pub async fn defer(&self, db: &Database, reason: &str) -> Result<(), ExecutorError> {
+        self.defer_at(db, reason, None).await
+    }
+
+    pub(super) async fn defer_until(
+        &self,
+        db: &Database,
+        reason: &str,
+        retry_at: &str,
+    ) -> Result<(), ExecutorError> {
+        self.defer_at(db, reason, Some(retry_at)).await
+    }
+
+    async fn defer_at(
+        &self,
+        db: &Database,
+        reason: &str,
+        retry_at: Option<&str>,
+    ) -> Result<(), ExecutorError> {
         if reason.is_empty()
             || reason.len() > 80
             || !reason.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
@@ -99,13 +119,17 @@ impl ClaimedItem {
         }
         let mut tx = self.owner.begin(db, false).await?;
         self.lock_in(&mut tx).await?;
-        let changed=sqlx::query("UPDATE linggan_ai_batch_item_control c SET state=CASE WHEN b.cancel_requested THEN 'cancelled' ELSE 'pending' END,usable=CASE WHEN b.cancel_requested THEN false ELSE NULL END,finished_at=CASE WHEN b.cancel_requested THEN scope_001_now() ELSE NULL END,lease_token=NULL,lease_expires_at=NULL,lease_instance_ref=NULL,lease_instance_generation=NULL,wait_reason=$4,next_attempt_at=clock_timestamp()+interval '5 seconds' FROM linggan_ai_batch_item item JOIN linggan_ai_batch_control b USING(batch_ref) WHERE c.item_ref=$1 AND item.item_ref=c.item_ref AND c.state='running' AND c.lease_generation=$2 AND c.lease_token=$3 AND c.lease_instance_ref=$5 AND c.lease_instance_generation=$6 AND c.attempt_count=0 AND c.invocation_ref IS NULL AND c.lease_expires_at>clock_timestamp()")
-            .bind(self.item_ref).bind(self.lease_generation).bind(self.lease_token).bind(reason).bind(self.owner.instance_ref()).bind(self.owner.generation()).execute(&mut *tx).await?;
-        if changed.rows_affected() != 1 {
-            return Err(ExecutorError::FenceLost);
-        }
+        let pending: Option<bool>=sqlx::query_scalar("UPDATE linggan_ai_batch_item_control c SET state=CASE WHEN b.cancel_requested THEN 'cancelled' ELSE 'pending' END,usable=CASE WHEN b.cancel_requested THEN false ELSE NULL END,finished_at=CASE WHEN b.cancel_requested THEN scope_001_now() ELSE NULL END,lease_token=NULL,lease_expires_at=NULL,lease_instance_ref=NULL,lease_instance_generation=NULL,wait_reason=$4,next_attempt_at=COALESCE($7::text::timestamptz,clock_timestamp()+interval '5 seconds') FROM linggan_ai_batch_item item JOIN linggan_ai_batch_control b USING(batch_ref) WHERE c.item_ref=$1 AND item.item_ref=c.item_ref AND c.state='running' AND c.lease_generation=$2 AND c.lease_token=$3 AND c.lease_instance_ref=$5 AND c.lease_instance_generation=$6 AND c.attempt_count=0 AND c.invocation_ref IS NULL AND c.lease_expires_at>clock_timestamp() RETURNING c.state='pending'")
+            .bind(self.item_ref).bind(self.lease_generation).bind(self.lease_token).bind(reason).bind(self.owner.instance_ref()).bind(self.owner.generation()).bind(retry_at).fetch_optional(&mut *tx).await?;
+        let pending = pending.ok_or(ExecutorError::FenceLost)?;
         rounds::evaluate_in(&mut tx, self.batch_ref).await?;
         tx.commit().await?;
+        if pending && let Some(retry_at) = retry_at {
+            eprintln!("{}", json!({
+                "event":"ai_item_deferred", "taskKey":self.task_key.as_str(),
+                "itemRef":self.item_ref, "waitReason":reason, "nextAttemptAt":retry_at,
+            }));
+        }
         Ok(())
     }
 }
@@ -139,19 +163,26 @@ async fn claim_in(
         return Ok(None);
     }
     const CLAIM_BASE: &str = concat!(
-        "SELECT item.item_ref,item.batch_ref,item.position,item.input_ref,b.task_key,b.task_config_ref,b.kind,c.lease_generation FROM linggan_ai_batch_item_control c JOIN linggan_ai_batch_item item USING(item_ref) JOIN linggan_ai_batch b USING(batch_ref) JOIN linggan_ai_batch_control bc USING(batch_ref) JOIN linggan_ai_task t ON t.task_key=b.task_key JOIN linggan_ai_task_config cfg ON cfg.task_config_ref=b.task_config_ref WHERE c.state='pending' AND c.next_attempt_at<=clock_timestamp() AND bc.state='open' AND NOT bc.cancel_requested AND t.lifecycle='active' AND t.task_key IN ('content_understanding','content_understanding_deep','model_probe','writing_legacy','creation_title','ocr_recognition','work_comparison','creator_research','comment_understanding','comment_problem_consolidation','direction_list_draft','direction_proposal','ops_title_label','creator_account_research','topic_research') AND (b.task_key NOT IN ('direction_list_draft','direction_proposal') OR item.input_ref->>'kind'='operating_direction') AND (b.task_key<>'ops_title_label' OR $3) AND cfg.execution_contract=t.handler_contract AND c.attempt_count<$1 AND item.position<(bc.last_round_no+1)*$2 AND NOT EXISTS(SELECT 1 FROM linggan_ai_control switch WHERE switch.scope_key IN ('global','executor','task:'||b.task_key) AND NOT switch.enabled) AND (b.task_key<>'ocr_recognition' OR NOT EXISTS(SELECT 1 FROM linggan_ai_batch_item previous JOIN linggan_ai_batch_item_control previous_control USING(item_ref) WHERE previous.batch_ref=b.batch_ref AND previous.position<item.position AND (previous_control.state NOT IN('succeeded','failed','skipped','cancelled') OR previous_control.failure_code='ai_dispatch_unknown')))",
+        "SELECT item.item_ref,item.batch_ref,item.position,item.input_ref,b.task_key,b.task_config_ref,b.kind,c.lease_generation,priority.small_interactive AS claim_priority,CASE WHEN c.started_at IS NULL THEN (EXTRACT(EPOCH FROM (scope_001_now()-b.created_at))*1000)::bigint END AS first_claim_wait_ms FROM linggan_ai_batch_item_control c JOIN linggan_ai_batch_item item USING(item_ref) JOIN linggan_ai_batch b USING(batch_ref) JOIN linggan_ai_batch_control bc USING(batch_ref) JOIN linggan_ai_task t ON t.task_key=b.task_key JOIN linggan_ai_task_config cfg ON cfg.task_config_ref=b.task_config_ref
+         CROSS JOIN LATERAL (SELECT b.kind='interactive' AND b.item_count<=$4 AS small_interactive) priority
+         WHERE c.state='pending' AND c.next_attempt_at<=scope_001_now() AND bc.state='open' AND NOT bc.cancel_requested AND t.lifecycle='active' AND t.task_key IN ('content_understanding','content_understanding_deep','model_probe','writing_legacy','creation_title','ocr_recognition','work_comparison','creator_research','comment_understanding','comment_problem_consolidation','direction_list_draft','direction_proposal','ops_title_label','creator_account_research','topic_research') AND (b.task_key NOT IN ('direction_list_draft','direction_proposal') OR item.input_ref->>'kind'='operating_direction') AND (b.task_key<>'ops_title_label' OR $3) AND cfg.execution_contract=t.handler_contract AND c.attempt_count<$1 AND item.position<(bc.last_round_no+1)*$2 AND NOT EXISTS(SELECT 1 FROM linggan_ai_control switch WHERE switch.scope_key IN ('global','executor','task:'||b.task_key) AND NOT switch.enabled) AND (b.task_key<>'ocr_recognition' OR NOT EXISTS(SELECT 1 FROM linggan_ai_batch_item previous JOIN linggan_ai_batch_item_control previous_control USING(item_ref) WHERE previous.batch_ref=b.batch_ref AND previous.position<item.position AND (previous_control.state NOT IN('succeeded','failed','skipped','cancelled') OR previous_control.failure_code='ai_dispatch_unknown')))",
         " AND NOT EXISTS(SELECT 1 FROM linggan_model_config mc
           JOIN linggan_model_entry me ON me.model_ref=mc.model_ref
           JOIN linggan_model_connection_version mv ON mv.version_ref=me.connection_version_ref
           WHERE mc.config_ref=cfg.model_config_ref AND linggan_ai_billing_paused(mv.connection_ref))",
+        " AND (NOT priority.small_interactive OR (
+            SELECT count(*) FROM linggan_ai_batch_item running_item
+            JOIN linggan_ai_batch_item_control running_control USING(item_ref)
+            WHERE running_item.batch_ref=b.batch_ref AND running_control.state='running'
+          )<$5)",
         include_str!("topic_resolution_order.sql"),
         include_str!("comment_understanding_order.sql"),
     );
-    const CLAIM_ORDER: &str = " ORDER BY b.created_at,b.batch_ref,item.position FOR UPDATE OF c SKIP LOCKED LIMIT 1";
+    const CLAIM_ORDER: &str = " ORDER BY claim_priority DESC,b.created_at,b.batch_ref,item.position FOR UPDATE OF c SKIP LOCKED LIMIT 1";
     let scoped = selected.collection_run_ref.is_some();
     let sql = if scoped {
         format!(
-            "WITH selected_collection AS (SELECT $4::uuid AS run_ref,$5::uuid AS domain_ref,$6::uuid[] AS work_refs) {CLAIM_BASE}{}{}",
+            "WITH selected_collection AS (SELECT $6::uuid AS run_ref,$7::uuid AS domain_ref,$8::uuid[] AS work_refs) {CLAIM_BASE}{}{}",
             include_str!("selected_collection_item.sql"), CLAIM_ORDER
         )
     } else {
@@ -160,7 +191,9 @@ async fn claim_in(
     let query = sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(AI_LIMITS.max_attempts as i32)
         .bind(AI_LIMITS.round_size as i32)
-        .bind(lens_enabled);
+        .bind(lens_enabled)
+        .bind(PRIORITY_MAX_BATCH_ITEMS)
+        .bind(PRIORITY_MAX_RUNNING);
     let query = if scoped {
         query
             .bind(selected.collection_run_ref)
@@ -171,7 +204,14 @@ async fn claim_in(
     };
     let row = query.fetch_optional(&mut *tx).await?;
     let Some(row) = row else { return Ok(None) };
-    lease_row(tx, owner, row, None).await.map(Some)
+    let priority: bool = row.get("claim_priority");
+    let first_claim_wait_ms: Option<i64> = row.get("first_claim_wait_ms");
+    let item = lease_row(tx, owner, row, None).await?;
+    eprintln!(
+        "ai executor claimed task={} batch={} kind={} item={} priority={priority} first_claim_wait_ms={first_claim_wait_ms:?}",
+        item.task_key.as_str(), item.batch_ref, item.kind, item.item_ref,
+    );
+    Ok(Some(item))
 }
 
 pub(super) async fn lease_row(

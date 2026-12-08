@@ -353,6 +353,9 @@ async fn fill_slots(
             opportunity_sync.clone(),
         );
         tasks.spawn(async move {
+            if let Err(error) = super::budget::preflight(&db, &item).await {
+                return super::preparation::handle(&db, &item, error).await;
+            }
             let result = match item.task_key {
                 TaskKey::ContentUnderstanding => {
                     content_understanding::execute(&db, &item, secrets.as_ref(), &adapter).await

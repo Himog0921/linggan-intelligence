@@ -575,7 +575,9 @@ migrate() {
   apply_migration_once "0261_opportunity_v2_page_snapshot" "$project_root/database/migrations/0261_opportunity_v2_page_snapshot.sql"
   apply_migration_once "0262_ops_team_daily_rollout" "$project_root/database/migrations/0262_ops_team_daily_rollout.sql"
   apply_migration_once "0263_ops_daily_push_cards" "$project_root/database/migrations/0263_ops_daily_push_cards.sql"
-  apply_migration_once "0264_opportunity_v2_commands" "$project_root/database/migrations/0264_opportunity_v2_commands.sql"
+  apply_migration_once "0270_comment_research_incremental" "$project_root/database/migrations/0270_comment_research_incremental.sql"
+  apply_migration_once "0271_comment_consolidation_registration" "$project_root/database/migrations/0271_comment_consolidation_registration.sql"
+  apply_migration_once "0272_opportunity_v2_commands" "$project_root/database/migrations/0272_opportunity_v2_commands.sql"
 }
 
 case "$command_name" in

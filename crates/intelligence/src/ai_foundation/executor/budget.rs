@@ -1,9 +1,62 @@
 //! Serialize each task's day admission and bind insertion to that same database instant.
 //! A midnight boundary cannot make the reservation read one day and charge another.
-use super::ExecutorError;
+use super::{ExecutorError, probe, queue::ClaimedItem};
 use crate::ai_foundation::{TaskKey, store::FoundationError};
-use sqlx::{Postgres, Row, Transaction};
+use linggan_storage_postgres::Database;
+use sqlx::{PgConnection, Postgres, Transaction};
 use uuid::Uuid;
+
+pub(super) async fn preflight(db: &Database, item: &ClaimedItem) -> Result<(), ExecutorError> {
+    // Probes freeze different limits in the input. Catalogue listing has no reservation.
+    let probe_reservation = probe::reservation(&item.input)?;
+    let mut conn = db.pool().acquire().await?;
+    let (at, _, exhausted) = check_in(
+        &mut conn,
+        item.task_key,
+        item.task_config_ref,
+        probe_reservation,
+    )
+    .await?;
+    if exhausted {
+        return Err(exhausted_at(&mut conn, &at).await?);
+    }
+    Ok(())
+}
+
+async fn check_in(
+    conn: &mut PgConnection,
+    task: TaskKey,
+    config: Uuid,
+    reservation: Option<i64>,
+) -> Result<(String, String, bool), ExecutorError> {
+    Ok(sqlx::query_as(
+        "WITH instant AS MATERIALIZED (SELECT scope_001_now() AS at)
+         SELECT instant.at::text,cfg.budget_mode,
+           COALESCE(cfg.budget_mode='capped' AND (
+             SELECT COALESCE(sum(usage.charged_tokens),0) FROM linggan_ai_budget_usage usage
+             WHERE usage.task_key=cfg.task_key AND usage.budget_day=linggan_ai_budget_day(instant.at)
+           ) + COALESCE($3, model.input_token_limit::bigint + model.output_token_limit) > cfg.daily_token_limit,false)
+         FROM linggan_ai_task_config cfg CROSS JOIN instant
+         LEFT JOIN linggan_model_config model ON model.config_ref=cfg.model_config_ref
+         WHERE cfg.task_config_ref=$1 AND cfg.task_key=$2",
+    )
+    .bind(config)
+    .bind(task.as_str())
+    .bind(reservation)
+    .fetch_one(conn)
+    .await?)
+}
+
+async fn exhausted_at(conn: &mut PgConnection, at: &str) -> Result<ExecutorError, ExecutorError> {
+    let retry_at = sqlx::query_scalar(
+        "SELECT ((linggan_ai_budget_day($1::text::timestamptz)+1)::timestamp
+                 AT TIME ZONE 'Asia/Shanghai')::text",
+    )
+    .bind(at)
+    .fetch_one(conn)
+    .await?;
+    Ok(ExecutorError::DailyBudgetExhausted { retry_at })
+}
 
 pub(super) async fn admit_in(
     tx: &mut Transaction<'_, Postgres>,
@@ -13,35 +66,19 @@ pub(super) async fn admit_in(
 ) -> Result<String, ExecutorError> {
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended(current_database()||':'||current_schema()||':ai-budget:'||$1,4540139))")
         .bind(task.as_str()).execute(&mut **tx).await?;
-    let admitted_at: String = sqlx::query_scalar("SELECT scope_001_now()::text")
-        .fetch_one(&mut **tx)
-        .await?;
-    let config=sqlx::query("SELECT budget_mode,daily_token_limit FROM linggan_ai_task_config WHERE task_config_ref=$1 AND task_key=$2")
-        .bind(config).bind(task.as_str()).fetch_one(&mut **tx).await?;
-    let held:String=sqlx::query_scalar("SELECT COALESCE(sum(charged_tokens),0)::text FROM linggan_ai_budget_usage WHERE task_key=$1 AND budget_day=linggan_ai_budget_day($2::text::timestamptz)")
-        .bind(task.as_str()).bind(&admitted_at).fetch_one(&mut **tx).await?;
-    let total = held
-        .parse::<u64>()
-        .ok()
-        .and_then(|held| held.checked_add(reservation))
-        .filter(|n| *n <= i64::MAX as u64)
-        .ok_or(ExecutorError::Invalid)?;
-    let mode: String = config.get("budget_mode");
-    if mode == "unconfigured"
-        || (mode == "capped" && total > config.get::<i64, _>("daily_token_limit") as u64)
-    {
-        return Err(FoundationError::AdmissionDenied(vec![
-            if mode == "unconfigured" {
-                "daily_budget_unconfigured"
-            } else {
-                "daily_budget_exhausted"
-            }
-            .into(),
-        ])
-        .into());
+    let reservation = i64::try_from(reservation).map_err(|_| ExecutorError::Invalid)?;
+    let (admitted_at, mode, exhausted) = check_in(tx, task, config, Some(reservation)).await?;
+    if mode == "unconfigured" {
+        return Err(
+            FoundationError::AdmissionDenied(vec!["daily_budget_unconfigured".into()]).into(),
+        );
+    }
+    if exhausted {
+        return Err(exhausted_at(tx, &admitted_at).await?);
     }
     Ok(admitted_at)
 }
+
 pub(super) async fn latest_price_in(
     tx: &mut Transaction<'_, Postgres>,
     model: Option<Uuid>,

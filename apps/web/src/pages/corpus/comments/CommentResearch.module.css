@@ -422,7 +422,7 @@
 .automation-form fieldset{border:0;margin:0;padding:0;display:grid;gap:var(--lgi-space-3)}
 .automation-form label{display:grid;gap:var(--lgi-space-1);font-size:var(--lgi-text-label);color:var(--lgi-muted)}
 .automation-form label.check{display:flex;align-items:center;gap:var(--lgi-space-2);color:var(--lgi-ink)}
-.automation-form input:not([type=checkbox]){height:var(--lgi-action-height);border:var(--lgi-action-border-width) solid var(--lgi-ink);border-radius:0;background:var(--lgi-canvas);padding:0 var(--lgi-space-3);color:var(--lgi-ink);font:var(--lgi-type-control-weight) var(--lgi-type-control-size)/1 var(--lgi-font-sans)}
+.automation-form :is(select,input:not([type=checkbox])){height:var(--lgi-action-height);border:var(--lgi-action-border-width) solid var(--lgi-ink);border-radius:0;background:var(--lgi-canvas);padding:0 var(--lgi-space-3);color:var(--lgi-ink);font:var(--lgi-type-control-weight) var(--lgi-type-control-size)/1 var(--lgi-font-sans)}
 .automation-dialog{width:min(calc(var(--lgi-space-1) * 130),calc(100vw - var(--lgi-space-16)))}
 .confirm-dialog{width:min(calc(var(--lgi-space-1) * 120),calc(100vw - var(--lgi-space-16)))}
 .confirm-dialog .dialog-body p{margin:0;font-size:var(--lgi-text-body)}
