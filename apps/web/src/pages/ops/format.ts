@@ -44,6 +44,16 @@ export function safeHref(value: string) {
     return null;
   }
 }
+export function accountProfileHref(value: string | null, platform: string) {
+  const text = value?.trim();
+  if (!text) return null;
+  const href = safeHref(text);
+  if (href || platform !== "douyin") return href;
+
+  // Imported profiles can contain the full Douyin share text.
+  const links = text.split(/\s+/).filter((token) => /^https:\/\/v\.douyin\.com\/[a-z0-9_-]+\/?$/i.test(token));
+  return links.length === 1 ? links[0] : null;
+}
 export const platformLabel: Record<string, string> = {
   xhs: "小红书",
   douyin: "抖音",

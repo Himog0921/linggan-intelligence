@@ -128,7 +128,7 @@ pub(super) struct AuthenticatedMember {
     pub(super) member_ref: Uuid,
     pub(super) display_name: String,
     pub(super) role: String,
-    pub(super) return_cards_only: bool,
+    pub(super) push_cards_only: bool,
 }
 
 async fn login(
@@ -165,7 +165,7 @@ async fn login(
         }
         let mut transaction = database.pool().begin().await.map_err(|_| ())?;
         let member = sqlx::query_as::<_, (Uuid, String, String, String, bool)>(
-            "SELECT member_ref, display_name, role, password_hash, return_cards_only \
+            "SELECT member_ref, display_name, role, password_hash, push_cards_only \
              FROM linggan_ops_member \
              WHERE email_normalized=$1 AND state='active' FOR SHARE",
         )
@@ -676,7 +676,7 @@ pub(super) async fn current_member(
     };
     let digest = token_digest(&token);
     let member = sqlx::query_as::<_, (Uuid, String, String, Uuid, bool)>(
-        "SELECT member.member_ref, member.display_name, member.role, session.session_ref, member.return_cards_only \
+        "SELECT member.member_ref, member.display_name, member.role, session.session_ref, member.push_cards_only \
          FROM linggan_ops_session AS session \
          JOIN linggan_ops_member AS member ON member.member_ref=session.member_ref \
          WHERE session.token_sha256=$1 AND session.revoked_at IS NULL \
@@ -705,7 +705,7 @@ pub(super) async fn current_member(
     .map_err(|_| auth_error(StatusCode::SERVICE_UNAVAILABLE, "ops_auth_unavailable"))?;
     Ok(AuthenticatedMember {
         session_ref: Some(member.3),
-        return_cards_only: member.4,
+        push_cards_only: member.4,
         member_ref: member.0,
         display_name: member.1,
         role: member.2,
@@ -850,8 +850,8 @@ async fn issue_session_transaction(
     .map(|_| ())
 }
 
-fn member_identity(member_ref: Uuid, display_name: String, role: String, return_cards_only: bool) -> AuthenticatedMember {
-    AuthenticatedMember { session_ref: None, return_cards_only, member_ref, display_name, role }
+fn member_identity(member_ref: Uuid, display_name: String, role: String, push_cards_only: bool) -> AuthenticatedMember {
+    AuthenticatedMember { session_ref: None, push_cards_only, member_ref, display_name, role }
 }
 
 fn member_json(member: &AuthenticatedMember) -> Value {
@@ -860,7 +860,7 @@ fn member_json(member: &AuthenticatedMember) -> Value {
             "ref": member.member_ref,
             "displayName": member.display_name,
             "role": member.role,
-            "returnCardsOnly": member.return_cards_only,
+            "pushCardsOnly": member.push_cards_only,
         }
     })
 }

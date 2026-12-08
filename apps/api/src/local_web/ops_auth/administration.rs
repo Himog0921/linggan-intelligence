@@ -144,7 +144,7 @@ pub(super) async fn accept_password_reset(
         let mut tx = database.pool().begin().await?;
         // Member before token, matching invitation acceptance and offboarding.
         let member = sqlx::query_as::<_, (Uuid, String, String, String, String, bool)>(
-            "SELECT member_ref, display_name, role, state, email_normalized, return_cards_only FROM linggan_ops_member
+            "SELECT member_ref, display_name, role, state, email_normalized, push_cards_only FROM linggan_ops_member
               WHERE member_ref=$1 FOR UPDATE",
         )
         .bind(target)

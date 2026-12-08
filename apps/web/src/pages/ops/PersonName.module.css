@@ -1,6 +1,7 @@
 .person {
   display: inline-flex;
   align-items: center;
+  vertical-align: middle;
   gap: var(--lgi-space-2);
   max-width: 100%;
   min-width: 0;
@@ -14,6 +15,7 @@
   background-size: 400% 400%;
 }
 .name {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

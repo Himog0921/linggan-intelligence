@@ -4,6 +4,7 @@ import {
   percent,
   delta,
   safeHref,
+  accountProfileHref,
   publicationBatchTitle,
   blockEmptyText,
   trendPointNote,
@@ -35,6 +36,15 @@ describe("OPS-HTTP-001 display contracts", () => {
     expect(safeHref("javascript:alert(1)")).toBeNull();
     expect(safeHref("//external.test")).toBeNull();
     expect(safeHref("https://example.test/")).toBe("https://example.test/");
+  });
+  it("opens an imported Douyin profile when the share text contains one Douyin short link", () => {
+    const link = "https://v.douyin.com/SYN-profile/";
+    expect(accountProfileHref("打开抖音查看主页 " + link, "douyin")).toBe(link);
+    expect(accountProfileHref(link, "douyin")).toBe(link);
+    expect(accountProfileHref("打开抖音查看主页 " + link, "xhs")).toBeNull();
+    expect(accountProfileHref("打开抖音查看主页 https://example.test/SYN-profile/", "douyin")).toBeNull();
+    expect(accountProfileHref("打开抖音查看主页 " + link + " " + link, "douyin")).toBeNull();
+    expect(accountProfileHref(null, "douyin")).toBeNull();
   });
   it("uses a source-appropriate missing title and omits URL tracking parameters", () => {
     const url = "https://example.test/explore/123?token=tracking";
