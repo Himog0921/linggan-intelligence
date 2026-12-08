@@ -34,6 +34,16 @@ npm test --prefix apps/pi-adapter
 
 真实评论外发、费用和语义质量仅在用户主动开始一轮研究后产生；部署、保存策略、调用测试和本 runbook 不构成此授权。供应商测试应使用最小 synthetic input；真实材料需遵守当前用途、最小样本与输出边界。
 
+## 评论研究派发的连接诊断
+
+当前 `comment_understanding` 的外部调用回执可在 `linggan_model_invocation.result.diagnostic.connection` 查看。`startedAtUnixMs` 用于对齐本机日志，其余毫秒字段按同一调用内的单调时钟计时。缺失的阶段保留为 `null`。旧回执和未进入外部请求的调用没有连接诊断对象。
+
+- `fetchStartedMs` 表示本地开始请求。`socketWriteStartedMs` 表示 HTTP 客户端已拿到套接字、即将写请求头。`requestBodySentMs` 表示客户端已写完请求体。这些事件均不能证明上游收到请求。
+- `responseHeadersMs`、`firstBodyByteMs`、`bodyCompletedMs` 表示适配器收到响应头、首个非空响应块、正常读完响应体的时点。`terminalFrameMs` 只记录实际观察到的终帧。如果正常读完且未见终帧，可以与中途断开的流区分。
+- `failureMs` 记录观察到的传输异常，`errorCode` 只保留预先允许的 Node 网络错误码。套接字只记录 `IPv4` 或 `IPv6`，回执没有地址、URL、请求头、原始错误或材料正文。
+
+取证沿用现有 Node fetch 和 Pi SDK，评论研究每个条目仍只尝试一次。这些回执可以定位停在套接字分配前、等待 HTTP 响应、读取响应体或等待终帧。现有 HTTP 客户端的请求事件无法归属到底层 VPN、代理或上游服务中的哪一个节点中断，也无法可靠地把连接池事件拆成单笔 DNS、TCP、TLS 耗时。需要定位线路时，结合供应商或代理侧的时间记录复核。
+
 ## 验证边界
 
 - `bash scripts/test-comment-research-postgres.sh`：随机隔离 PostgreSQL 的 V1 schema、queue、poison isolation、结果与 route proof；不访问共享数据库或 provider。

@@ -299,6 +299,7 @@ fn not_sent() -> PiResponse {
             usage_known: false,
             sdk_error_type: None,
             retry_class: "never".into(),
+            connection: None,
         }),
     }
 }
