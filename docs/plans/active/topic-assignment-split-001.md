@@ -127,6 +127,7 @@
 | 新视图 `linggan_topic_research_window_outcome` | 按窗口给出 `state`、`failure_code`、`wait_reason`、`finished_at`：以 `linggan_ai_research_item_outcome` 为底，窗口失败表覆盖为 `failed`。条目已成功但窗口既无结果也无失败记录时为 `failed / topic_assignment_source_missing` |
 | 失败码 | `topic_assignment_unit_invalid`（整体不可解析或合同不符）、`topic_assignment_source_missing`（某来源决定缺失）、`topic_assignment_source_invalid`（某来源决定不合法或引用越界） |
 | 不可变 | 新表沿用 `linggan_plugin_runtime_forbid_mutation()` 触发器 |
+| 提示词切换 | 仿照 `0251_topic_assignment_catalog.sql`：为 `topic_research` 新增一个提示词版本与种子配置并设为当前，系统文本改为按来源逐个判定，指令文本改为 `按 packet.contract=topic-map.assignment-unit.v1 与 outputSchema 输出，逐个覆盖 input.sources 及其 units`；更新 `linggan_ai_selectable_prompt_version`，旧的 assignment.v2 提示词不再可选。已排队的旧条目按现有 `task_retired` 规则处理 |
 
 所有改动只放宽约束或新增结构，历史行不改写。迁移前检查存在未结算的主题派发时拒绝执行，写法同 `0250`。
 
@@ -175,6 +176,19 @@
 7. 自动待处理按条目计数，达到 8 时停止入队。
 
 真实对照（D4 已授权，2026-12-08）：PR #715 的 18 条评论在验证环境按 K=6 执行，预计约 3 次调用，结果只留在验证环境、不写生产，固定已接纳信号、48 项目录版本和模型配置，逐条对比归属状态、主题、证据引用以及调用数、token 和完成时间。变化条目逐条人工复核，重点核对样本 1-2 和 2-6。
+
+### 4.7 提示词与 Skill 变更清单
+
+| 对象 | 是否改动 | 内容 |
+|---|---|---|
+| L1 内容理解（`content_understanding`）的 Skill、提示词、Core 合同 | 不改 | 2.2 |
+| 评论理解（`comment_understanding`）的提示词与合同 | 不改 | 只消费其已保存信号 |
+| 主题归属（`topic_research`）数据库提示词 | P1 改 | 4.1"提示词切换"：系统、指令文本适配按来源合批的新合同；判定标准不在这里 |
+| 主题归属判定标准（代码内 `assignment_criteria.txt`） | P1 拆分 | 作者版文字不变；新增评论版 `assignment_criteria_comment.txt`，只把判断对象改为"已保存的评论信号及其原文片段"，状态定义和 D01=B 约束不变 |
+| 作者模式的研究要点指令（代码内 `researchInstructions`） | P2 移走 | 从主题归属载荷中删除，原样移入新任务 `topic_work_research_points` 的种子提示词；不新增要求，不改字段含义 |
+| Skill 绑定 | 不改 | `topic_research` 沿用部署中现有的 Skill 绑定（`linggan_skill_binding`，0172），切换提示词时随配置带过去，做法同 0251；新任务的种子配置不绑定 Skill，是否允许绑定与 `topic_research` 一致 |
+
+提示词种子写在 migration 中；运营在 AI 设置里自定义过的旧版本保留为历史，但不能用于新合同。
 
 ## 5. P2 作品研究要点与作者归属合批
 
