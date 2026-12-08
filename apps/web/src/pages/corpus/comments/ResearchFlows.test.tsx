@@ -210,6 +210,41 @@ describe('B-04 研究记录对话框', () => {
 });
 
 describe('B-04 研究预览', () => {
+ it('requires explicit automatic submission before enabling incremental scheduling', async () => {
+  let setting = { domainRef: DOMAIN, enabled: false, autoSubmit: false, cadence: 'daily',
+   intervalMinutes: 30, minuteOfDay: 540, timeZone: 'Asia/Shanghai', selectionLimit: 300,
+   revision: 0, enabledFrom: null, nextRunAt: null };
+  installFetch((url, request) => {
+   if (!url.pathname.endsWith('/v2/automation')) return undefined;
+   if (request.method === 'POST') {
+    setting = { ...setting, ...JSON.parse(String(request.body)), revision: 1 };
+    return json(setting);
+   }
+   return json({ setting, nextBefore: null, selections: [] });
+  });
+  renderPage(`domain=${DOMAIN}&view=runs`);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole('button', { name: '自动化设置' }));
+  const settings = within(screen.getByRole('dialog', { name: '评论研究自动化设置' }));
+  await user.selectOptions(await settings.findByRole('combobox', { name: '运行方式' }), 'incremental');
+  await user.click(settings.getByRole('checkbox', { name: '启用定时生成清单' }));
+  const save = settings.getByRole('button', { name: '保存设置' });
+  expect(save).toBeDisabled();
+  expect(settings.getByText('开启自动提交后才能启用持续增量。')).toBeInTheDocument();
+  expect(settings.queryByText('每天生成时间')).not.toBeInTheDocument();
+  const interval = settings.getByRole('spinbutton', { name: '运行间隔（分钟）' });
+  expect(interval).toHaveValue(30);
+  await user.clear(interval);
+  await user.type(interval, '45');
+  expect(settings.getByRole('spinbutton', { name: '每天最多评论数' })).toHaveValue(300);
+  await user.click(settings.getByRole('checkbox', { name: '自动提交符合条件的评论' }));
+  await user.click(save);
+  expect(writes()[0]?.body).toMatchObject({
+   cadence: 'incremental', intervalMinutes: 45, enabled: true, autoSubmit: true, minuteOfDay: 540,
+  });
+  expect(await screen.findByText('每 45 分钟 · Asia/Shanghai · 每天最多 300 条 · 自动提交已开启')).toBeInTheDocument();
+ });
+
  it('leads with what will be submitted, lists what will not, and lets the operator rerun researched comments', async () => {
   installFetch((url, request) => {
    if (url.pathname.endsWith('/v2/preview')) {

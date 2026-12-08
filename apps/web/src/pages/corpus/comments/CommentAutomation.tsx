@@ -15,6 +15,8 @@ function AutomationForm({ current, saved, reload, close }: {
 }) {
   const [enabled, setEnabled] = useState(current.enabled);
   const [autoSubmit, setAutoSubmit] = useState(current.autoSubmit);
+  const [cadence, setCadence] = useState(current.cadence);
+  const [interval, setInterval] = useState(String(current.intervalMinutes));
   const [time, setTime] = useState(asTime(current.minuteOfDay));
   const [timeZone, setTimeZone] = useState(current.timeZone);
   const [limit, setLimit] = useState(String(current.selectionLimit));
@@ -22,13 +24,17 @@ function AutomationForm({ current, saved, reload, close }: {
   const [notice, setNotice] = useState('');
   const [retry, setRetry] = useState<CommentAutomationChange | null>(null);
 
+  const incremental = cadence === 'incremental';
+  const needsAutoSubmit = enabled && incremental && !autoSubmit;
+
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy) return;
+    if (busy || needsAutoSubmit) return;
     const [hour = 0, minute = 0] = time.split(':').map(Number);
     const change = retry ?? {
       commandRef: crypto.randomUUID(), domainRef: current.domainRef, expectedRevision: current.revision,
-      enabled, autoSubmit: enabled && autoSubmit, minuteOfDay: hour * 60 + minute, timeZone: timeZone.trim(), selectionLimit: Number(limit),
+      enabled, autoSubmit: enabled && autoSubmit, cadence, intervalMinutes: incremental ? Number(interval) : current.intervalMinutes,
+      minuteOfDay: hour * 60 + minute, timeZone: timeZone.trim(), selectionLimit: Number(limit),
     };
     setBusy(true); setNotice('');
     try {
@@ -47,15 +53,28 @@ function AutomationForm({ current, saved, reload, close }: {
 
   return <form onSubmit={event => void save(event)}>
     <div className={c('automation-form')}>
-      <p>启用后，每天按首次接纳时间从早到晚选取本领域的新增评论。超出本批上限的评论留到下一次。</p>
+      <p>{incremental
+        ? '按设定间隔选取本领域的新增评论。当天达到上限后，剩余评论留待次日。'
+        : '每天按首次接纳时间从早到晚选取本领域的新增评论。超出本批上限的评论留到下一次。'}</p>
       <fieldset disabled={busy || retry !== null}>
         <label className={c('check')}><input type="checkbox" checked={enabled} onChange={event => setEnabled(event.target.checked)} /> 启用定时生成清单</label>
         <label className={c('check')}><input type="checkbox" checked={enabled && autoSubmit} disabled={!enabled} onChange={event => setAutoSubmit(event.target.checked)} /> 自动提交符合条件的评论</label>
-        <label>每天生成时间<input type="time" required value={time} onChange={event => setTime(event.target.value)} /></label>
+        <label>运行方式<select value={cadence} onChange={event => setCadence(event.target.value === 'incremental' ? 'incremental' : 'daily')}>
+          <option value="daily">每天一次</option>
+          <option value="incremental">持续增量</option>
+        </select></label>
+        {incremental
+          ? <label>运行间隔（分钟）<input type="number" required min={10} max={720} step={1} value={interval} onChange={event => setInterval(event.target.value)} /></label>
+          : <label>每天生成时间<input type="time" required value={time} onChange={event => setTime(event.target.value)} /></label>}
         <label>时区<input required maxLength={128} value={timeZone} onChange={event => setTimeZone(event.target.value)} placeholder="Asia/Shanghai" /></label>
-        <label>每份清单最多评论数<input type="number" required min={1} max={1000} step={1} value={limit} onChange={event => setLimit(event.target.value)} /></label>
+        <label>{incremental ? '每天最多评论数' : '每份清单最多评论数'}<input type="number" required min={1} max={1000} step={1} value={limit} onChange={event => setLimit(event.target.value)} /></label>
       </fieldset>
-      <p>{enabled && autoSubmit
+      {incremental && timeZone.trim() !== current.timeZone
+        ? <p>保存后，评论每日上限从原时区的下一个自然日开始按新时区计算。</p>
+        : null}
+      <p>{needsAutoSubmit
+        ? '开启自动提交后才能启用持续增量。'
+        : enabled && autoSubmit
         ? '保存后，新清单中的合格评论会使用本领域已授权的材料与任务模型自动提交。缺少作品底稿的评论将在条件满足后接续。'
         : '清单可在研究记录中预览并手动提交。'}</p>
       {notice ? <p role="alert" className={c('inline-alert')}>{notice}</p> : null}
@@ -64,7 +83,7 @@ function AutomationForm({ current, saved, reload, close }: {
       <div className={c('actions')}>
         {notice && !retry ? <ActionButton disabled={busy} onClick={reload}>重新读取设置</ActionButton> : null}
         <ActionButton disabled={busy} onClick={close}>取消</ActionButton>
-        <ActionButton type="submit" variant="ink" disabled={busy}>{retry ? '重试保存' : '保存设置'}</ActionButton>
+        <ActionButton type="submit" variant="ink" disabled={busy || needsAutoSubmit}>{retry ? '重试保存' : '保存设置'}</ActionButton>
       </div>
     </footer>
   </form>;
@@ -109,11 +128,17 @@ export function CommentAutomation({ domain, nav, showingSettings, closeSettings 
   const setting = automation.data?.setting;
   const nextBefore = automation.data?.nextBefore;
   const settingsTitle = 'comment-automation-title';
+  const schedule = setting?.cadence === 'incremental'
+    ? `每 ${setting.intervalMinutes} 分钟 · ${setting.timeZone} · 每天最多 ${setting.selectionLimit} 条`
+    : setting && `每天 ${asTime(setting.minuteOfDay)} · ${setting.timeZone} · 每批最多 ${setting.selectionLimit} 条`;
 
   return <>
     {setting && (setting.enabled || automation.data?.selections.length || before) ? <section aria-label="自动研究清单">
       <h3>自动研究清单</h3>
-      <p>{setting.enabled ? `每天 ${asTime(setting.minuteOfDay)} · ${setting.timeZone} · 每批最多 ${setting.selectionLimit} 条${setting.autoSubmit ? " · 自动提交已开启" : ""}` : '已暂停生成新清单'}</p>
+      <p>{setting.enabled ? `${schedule}${setting.autoSubmit ? ' · 自动提交已开启' : ''}` : '已暂停生成新清单'}</p>
+      {setting.enabled && setting.cadence === 'incremental' && setting.quotaTimeZoneEffectiveAt
+        ? <p>每日上限从北京时间 {studyTime(setting.quotaTimeZoneEffectiveAt)} 起按新时区计算。</p>
+        : null}
       {automation.data?.selections.length ? <ul>{automation.data.selections.map(item => {
         const submission = submissionSummary(item.submissionCounts);
         const reasons = [...new Set(item.submissionReasons.flatMap(value => value.split(',')).map(why))];

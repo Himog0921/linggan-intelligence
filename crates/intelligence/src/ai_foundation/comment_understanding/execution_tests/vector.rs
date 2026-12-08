@@ -668,6 +668,8 @@ async fn a_runtime_skip_is_readmitted_only_after_its_backoff() {
         expected_revision: 0,
         enabled: true,
         auto_submit: Some(true),
+        cadence: None,
+        interval_minutes: None,
         minute_of_day: 540,
         time_zone: "Asia/Shanghai".into(),
         selection_limit: 10,

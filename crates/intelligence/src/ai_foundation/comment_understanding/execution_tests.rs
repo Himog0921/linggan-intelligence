@@ -1074,6 +1074,8 @@ async fn a_cut_off_response_fails_every_comment_of_its_unit_and_nothing_else() {
             expected_revision: 0,
             enabled: true,
             auto_submit: Some(true),
+            cadence: None,
+            interval_minutes: None,
             minute_of_day: 540,
             time_zone: "Asia/Shanghai".into(),
             selection_limit: 16,
@@ -1238,6 +1240,8 @@ async fn scheduled_selections_are_ordered_bounded_and_do_not_enqueue_models() {
         expected_revision: 0,
         enabled: true,
         auto_submit: None,
+        cadence: None,
+        interval_minutes: None,
         minute_of_day: 540,
         time_zone: "Asia/Shanghai".into(),
         selection_limit: 1,
@@ -2225,6 +2229,8 @@ async fn scheduled_submission_waits_for_core_respects_pause_and_starts_once() {
         expected_revision: 0,
         enabled: true,
         auto_submit: Some(true),
+        cadence: None,
+        interval_minutes: None,
         minute_of_day: 540,
         time_zone: "Asia/Shanghai".into(),
         selection_limit: 12,
@@ -2268,9 +2274,11 @@ async fn scheduled_submission_waits_for_core_respects_pause_and_starts_once() {
         command_ref: Uuid::new_v4(),
         expected_revision: 2,
         auto_submit: Some(true),
+        cadence: Some(automation::Cadence::Incremental),
         ..pause
     };
-    automation::change(db, &resume).await.unwrap();
+    let settings = automation::change(db, &resume).await.unwrap();
+    assert_eq!(settings["cadence"], "incremental");
     use crate::ai_foundation::control_store::{Actor, ChangeControl, change_control};
     let scope = ControlScope::Task(TaskKey::CommentUnderstanding);
     let revision = sqlx::query_scalar("SELECT revision FROM linggan_ai_control WHERE scope_key=$1")
@@ -2360,6 +2368,8 @@ async fn targets_skipped_for_an_oversized_catalog_wait_and_return() {
         expected_revision: 0,
         enabled: true,
         auto_submit: Some(true),
+        cadence: None,
+        interval_minutes: None,
         minute_of_day: 540,
         time_zone: "Asia/Shanghai".into(),
         selection_limit: 10,
@@ -2528,6 +2538,8 @@ async fn only_a_scheduled_unattempted_catalog_skip_is_readmitted() {
         expected_revision: 0,
         enabled: true,
         auto_submit: Some(true),
+        cadence: None,
+        interval_minutes: None,
         minute_of_day: 540,
         time_zone: "Asia/Shanghai".into(),
         selection_limit: 10,
@@ -2626,4 +2638,5 @@ async fn only_a_scheduled_unattempted_catalog_skip_is_readmitted() {
     assert!(batch.is_some_and(|batch| batch != scheduled && batch != manual));
 }
 
+mod incremental;
 mod vector;
