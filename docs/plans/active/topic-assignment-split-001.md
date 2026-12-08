@@ -3,14 +3,14 @@
 > 状态: 活跃计划
 > 最后核对: 2026-12-08
 > 适用范围: 主题图谱作者内容的作品研究要点、作者与评论的主题归属调用、定义变化后的重判，以及相关派发、读取与界面命名。不改变 L1 Core 合同、评论理解合同和主题目录发布规则。
-> 事实来源: main `24dc820` 代码与 migration；[评论研究与主题归属架构诊断报告](../../audits/comment-topic-architecture-audit-2026-12-07.md)的生产聚合；[主题图谱实施手册](topic-map-implementation-handbook.md) §3、§4、§11；Mog 2026-12-07 确认推进本方案并实施 P2；2026-12-08 确认 D2–D6（命名为"作品研究要点""主题归属"，授权 P1 隔离对照），以及 D7、D8 按建议、D9 先实测。
+> 事实来源: main `630ad54c` 代码与 migration；[评论研究与主题归属架构诊断报告](../../audits/comment-topic-architecture-audit-2026-12-07.md)的生产聚合；[主题图谱实施手册](topic-map-implementation-handbook.md) §3、§4、§11；Mog 2026-12-07 确认推进本方案并实施 P2；2026-12-08 确认 D2–D6（命名为"作品研究要点""主题归属"，授权 P1 隔离对照），以及 D7、D8 按建议、D9 先实测。
 > 冲突时以谁为准: Mog 最新明确决定；实现事实以代码、migration 与隔离 PostgreSQL 测试为准。第 9 节的决定不由实现者改变；新出现的产品选择回到 Mog。
 
 ## 决策摘要
 
-**主题图谱没有重复做基础理解，但作者内容的一次调用承担了两件互不依赖的事：按领域生成作品研究要点，以及对照主题目录判定归属。** 两者绑定，导致作者归属不能合批、两边方法升级相互连带全量重跑，界面上也像"图谱又研究了一遍笔记"。评论挂靠和定义重判不带研究要点，却也逐个调用，而且同一领域的主题条目被派发规则强制串行。
+**主题图谱没有重复做基础理解，但作者内容的一次调用承担了两件分别校验和保存的事：按领域生成作品研究要点，以及对照主题目录判定归属。** 两者绑定，导致作者归属不能合批、方法版本切换会使旧窗口退出首轮去重判断，界面上也像"图谱又研究了一遍笔记"。评论挂靠和定义重判不带研究要点，却也逐个调用，而且同一领域的主题条目被派发规则强制串行。
 
-本方案分四步：P0 只读核对；P1 纯归属合批并解除不必要的串行派发；P2 把作品研究要点拆成独立任务，作者归属并入合批；P3 界面命名。**Mog 已于 2026-12-07 确认推进并实施 P2**（原 D1）。P1 是 P2 作者归属合批的前置，一并实施。
+本方案分四步：P0 只读核对；P1 纯归属合批并验证后解除主题条目的领域互斥；P2 把作品研究要点拆成独立任务，作者归属并入合批；P3 界面命名。**Mog 已于 2026-12-07 确认推进并实施 P2**（原 D1）。P1 是 P2 作者归属合批的前置，一并实施。
 
 2026-12-08 补做了[全链路提效诊断](../../audits/work-pipeline-efficiency-audit-2026-12-08.md)。主题图谱以外还有三处等待：执行器不分交互与自动任务、评论研究每日只跑一次、评论研究单元同领域串行。Mog 已于 2026-12-08 确认 D7、D8 按建议实施（第 7 节，PR E），D9 先实测再定（第 8 节）。PR E 与 P1–P3 互不阻塞。
 
@@ -32,31 +32,31 @@
 
 ## 1. 发现的问题
 
-以下均为 main `24dc820` 的代码事实，除非注明"待 P0 核实"。
+以下均为 main `630ad54c` 的代码事实，除非注明"待 P0 核实"。
 
 | 编号 | 问题 | 依据 | 影响 |
 |---|---|---|---|
-| F1 | 作者首轮调用同时生成作品研究要点和目录归属，研究要点不依赖目录 | 见 1.1 | 作者归属无法合批；界面误解为二次研究 |
+| F1 | 作者首轮调用同时生成作品研究要点和目录归属，研究要点校验不读取目录 | 见 1.1 | 作者归属目前按单篇派发；界面误解为二次研究 |
 | F2 | 作品研究要点按领域生成 | 作者载荷含领域名称、说明、研究目标（`crates/evidence/src/creator_discovery.rs` 读取 `observation_domain`） | 不能并入跨领域共享的 L1 Core（见 2.2） |
-| F3 | 研究要点与归属共用方法版本 | 作者首轮以 (领域, Core, `topic-map.research.v6`) 判断是否已研究（`topic_research_automation/candidates.sql`） | 升级归属方法会全量重做研究要点；反之亦然 |
+| F3 | 研究要点与归属共用方法版本 | 作者首轮按 (领域, Core, 窗口方法版本) 排除已经登记的窗口，不要求有结果（`topic_research_automation/candidates.sql`） | 切换方法版本会使仍符合准入的旧 Core 重新成为候选，重新消耗两项研究 |
 | F4 | 评论挂靠、定义重判逐个调用，每次附完整目录 | `comments.rs`、`definition_repair.rs` 各建一个 run/window/batch；`build_packet` 每次写入完整目录 | PR #715 样本：18 次调用，图谱占该批 90.1% token |
 | F5 | 同一领域的主题条目强制串行派发 | `executor/topic_resolution_order.sql`：同领域已有一个 `topic_research` 条目在运行时，其他条目不能被领取 | 18 条评论只能一个接一个执行；PR #715 记录的约 30 分钟跨度与此一致（待 P0 用调用时间戳核实） |
 | F6 | 评论挂靠沿用作者口径的归属规则 | `assignment_criteria.txt` 写"逐项判断已保存的 L1 要点"，三种模式共用 | 规则对象与输入不符 |
-| F7 | 一个窗口只能对应一个条目、一次调用、一行结果 | `0176_topic_research_execution.sql`：`stage.item_ref` 为主键；`dispatch`、`result` 的 `invocation_ref` 唯一 | 合批必须改存储结构 |
+| F7 | 每个阶段条目只能指向一个窗口，一次调用只能落一份窗口结果 | `0176_topic_research_execution.sql`：`stage.item_ref` 为主键，`(window_ref, stage_number)` 唯一，旧窗口可有多个阶段；最终结果的 `window_ref` 与 `invocation_ref` 都唯一 | 合批需放宽条目到窗口的关系和结果调用约束 |
 | F8 | 图谱"未匹配"线索不回到语料复核 | 诊断报告 §2 样本 2-6 | 不在本方案内，单独立包 |
 
-### 1.1 F1 的证据：研究要点不依赖目录
+### 1.1 F1 的证据：研究要点可与归属分开校验
 
 - 研究要点字段（`scenes`、`journey`、`angles`、`productOpportunities`、`limitations`）没有主题引用；`responseMatches` 被强制为空（`topic_map_research_analysis/schema.rs`）。
 - 研究要点校验传入空的主题列表：`validate_output(&projected, fragments, &[])`（`topic_research_packet/assignment.rs` 的 `full_author_research`）。
-- 研究要点校验失败时归属照常保存，只记"附属研究未通过校验"（`assignment.rs` 的 `resolve`）。
+- 部分研究要点证据校验失败时归属可以继续保存，只记"附属研究未通过校验"（`assignment.rs` 的 `resolve`）。
 - 定义重判复用已保存研究要点（`reassessment_projection`；手册 §11 第 5 步）。
 - 读取端注明主题归属与旅程阶段相互独立（`topic_map/read.rs`）。
 - 旧四阶段的研究要点由不含目录的第 0 阶段生成（`e1aea26` 版 `topic_research_packet.rs`）。2026-11-11 合并为单次调用是为了减少阶段（手册 §11）。
 
 待 P0 核实：同一提示词中的目录是否隐性影响了内容角度的措辞。
 
-### 1.2 F5 的串行规则已无必要
+### 1.2 F5 的上游依赖和解除条件
 
 该规则注释为 "Only one in-flight assignment may change a domain's topic catalog"。现行接纳逻辑已经保证目录一致：
 
@@ -64,14 +64,16 @@
 - 归属合同下，接纳时在领域锁与命令锁内比较冻结目录与当前目录，不一致返回 `Conflict`，执行器记为 `topic_catalog_changed`。
 - 目录发布按同样顺序取这两把锁（`topic_catalog.rs`）。
 
-因此派发阶段的串行只拖慢执行，不再保护数据。P1 移除该规则，由接纳锁继续保证一致性。
+现有锁和目录比较可以保护不同来源的归属写入，但完整目录比较仅在 `recall.assignmentContract == topic-map.assignment.v2` 时走集合相等分支，其余走子集判断。P1 新合同必须显式继承完整目录相等校验、来源与配置复核、调用回执栅栏；同一来源继续阻止未决调用重复入队。拆掉的是不同来源间的领域派发互斥。接纳仍按领域锁、全局命令锁的顺序执行。
+
+目录变化时按来源类型走已确认派发并结算后的重入队。现行定义重判只从已有作者结果出发；首次作者归属、首次评论归属以及已有定义重判各自要有可证明的回补路径，未知送达仍不重发。发布仅新增或替换目录的对照分别验证；新增情况下子集仍成立，可以检出误走旧分支。
 
 ## 2. 目标分工
 
 | 层 | 负责 | 身份 | 模型调用 |
 |---|---|---|---|
 | 单篇理解 | L1 Core（作品）、评论理解（评论），L2 Deep 按需 | 现状不变 | 现状不变 |
-| 作品研究要点（P2 新增） | 作品在某领域研究目标下的场景、旅程、内容角度、产品机会、限制 | (领域, Core 请求, 研究要点方法版本) | 每个身份一次，与目录无关 |
+| 作品研究要点（P2 新增） | 作品在某领域研究目标下的场景、旅程、内容角度、产品机会、限制 | (领域, Core 请求, Core 修订, 研究要点方法版本) | 每个身份一次，与目录无关 |
 | 主题归属 | 已保存单元或信号对照当前目录的判定与理由 | 来源窗口 + 目录快照 + 归属方法 | 同领域、同目录快照、同来源类型合批 |
 | 聚合视图 | 主题下的作品、旅程分布、内容格局、选题素材 | 读取时计算 | 不调用模型 |
 
@@ -87,7 +89,7 @@
 ### 2.2 为什么不并入 L1
 
 1. 研究要点按领域研究目标生成（F2），L1 Core 跨领域共享（[Content Card 合同](../../data-contracts/content-card.md) §2）。
-2. L1 的读取与自动入队都按 `content-understanding.l1.v1` 过滤（`content_understanding/automation.rs` 等），给 Core 加字段需要升级方法版本，等于全部作品重做 L1。
+2. L1 的读取与自动入队按现行方法版本和材料版本判断复用。用全新 L1 方法承载领域字段会使旧 Core 退出复用条件；本包沿用 L1 合同。
 3. Core 九字段由统一理解工作包负责，本包不修改。
 
 ### 2.3 作品研究要点用在哪里
@@ -109,15 +111,15 @@
 不调用模型，不写生产。在受控环境产出一份数据截面，结论写回本计划第 12 节：
 
 1. 按 `executionMode`、`inputContract`、`definitionReassessment` 统计各领域窗口数、调用数和 token（命中、未命中、输出、推理）。
-2. 用 PR #715 样本的调用开始与结束时间，核实 F5 串行造成的等待占比。
+2. 用 PR #715 样本的调用开始与结束时间，把首领等待、调用耗时及与同领域其他调用重叠的等待分开统计；重叠是可能受串行影响的时间，精确归因缺少历史逐次领取日志时记未知。
 3. 核实目录发布退役主题后，受影响作者作品走的是重判还是重做首轮（`definition_candidates.sql` 对已归档结果的过滤与 `candidates.sql` 的已研究判断）。
-4. 抽 10 篇作者回包，对比研究要点的内容角度与目录措辞，判断隐性影响。
+4. 抽 10 篇作者已接纳结果及冻结定义对比内容角度与目录措辞；原始回包若已按保存期限清理，用已存结果并注明边界。
 5. 统计作者单元数、评论信号数的分布和每来源平均 token，确定 K 与单元 token 上限的初值。
 6. 按[全链路提效诊断](../../audits/work-pipeline-efficiency-audit-2026-12-08.md)第 6 节，取最近 7 天各领域入库→L1→评论研究→主题归属各段耗时的中位数与 P90、执行器按任务和批次类型的等待数、评论单元单次耗时与候选被合并比例，作为 D7–D9 的依据。
 
 ## 4. P1 纯归属合批与解除串行
 
-### 4.1 迁移（暂定 `0258_topic_assignment_unit.sql`，编号以合并时为准）
+### 4.1 迁移（`topic_assignment_unit`，按实施分支合并时下一个可用编号登记）
 
 | 变更 | 内容 |
 |---|---|
@@ -127,19 +129,19 @@
 | 改 `linggan_topic_research_stage` | 主键改为 `(window_ref, stage_number)`；`item_ref` 改为非唯一外键。同一条目可挂多个窗口 |
 | 改 `linggan_topic_research_dispatch`、`stage_result` | `item_ref` 外键改指 `linggan_ai_batch_item`（原指 stage 主键） |
 | 改 `linggan_topic_research_result` | 去掉 `invocation_ref` 唯一约束，一次调用可写多行，`window_ref` 仍唯一 |
-| 新视图 `linggan_topic_research_window_outcome` | 按窗口给出 `state`、`failure_code`、`wait_reason`、`finished_at`：以 `linggan_ai_research_item_outcome` 为底，窗口失败表覆盖为 `failed`。条目已成功但窗口既无结果也无失败记录时为 `failed / topic_assignment_source_missing` |
+| 新视图 `linggan_topic_research_window_outcome` | 新单元以 `linggan_ai_research_item_outcome` 为底，窗口失败表覆盖为 `failed`。只有新单元条目已成功且该窗口无结果也无失败记录时，记 `topic_assignment_source_missing`。旧窗口保留旧阶段及迟到回执语义，按窗口列结果时先由现有合同确定有效阶段，仍需阶段明细的读取保留阶段级口径 |
 | 失败码 | `topic_assignment_unit_invalid`（整体不可解析或合同不符）、`topic_assignment_source_missing`（某来源决定缺失）、`topic_assignment_source_invalid`（某来源决定不合法或引用越界） |
 | 不可变 | 新表沿用 `linggan_plugin_runtime_forbid_mutation()` 触发器 |
-| 提示词切换 | 仿照 `0251_topic_assignment_catalog.sql`：为 `topic_research` 新增一个提示词版本与种子配置并设为当前，系统文本改为按来源逐个判定，指令文本改为 `按 packet.contract=topic-map.assignment-unit.v1 与 outputSchema 输出，逐个覆盖 input.sources 及其 units`；更新 `linggan_ai_selectable_prompt_version`，旧的 assignment.v2 提示词不再可选。已排队的旧条目按现有 `task_retired` 规则处理 |
+| 提示词切换 | 仿照 `0251_topic_assignment_catalog.sql`：为 `topic_research` 新增一个提示词版本与种子配置并设为当前，系统文本改为按来源逐个判定，指令文本改为 `按 packet.contract=topic-map.assignment-unit.v1 与 outputSchema 输出，逐个覆盖 input.sources 及其 units`；更新 `linggan_ai_selectable_prompt_version`，B 阶段保留 assignment.v2 作者合同及可用配置，通过输入类型选择适配的提示词和配置。待 C 切完作者新入口并证明旧队列可恢复后再退役；仅未派发的旧条目进入 `task_retired` 回补 |
 
-所有改动只放宽约束或新增结构，历史行不改写。迁移前检查存在未结算的主题派发时拒绝执行，写法同 `0250`。
+所有改动只放宽约束或新增结构，历史行不改写。迁移前检查存在未结算的主题派发时拒绝执行，检查规则参照 `0250` 与 `0251` 的在途检查和派发锁，包括已经保存回包但未完成应用的条目。旧交互条目在退役前保留兼容路径或等待正常结算，因为现行 `assignment_reentry.sql` 只恢复自动条目。main 已占用原拟的 0258–0260，B、C、E 均按落地时的编号同步完整 schema fixture。
 
 ### 4.2 派发与队列
 
 - **移除串行**：删除 `executor/topic_resolution_order.sql` 的同领域互斥条件。同步更新 `tests/support/topic_resolution_order.rs` 与 `tests/topic_research_executor_postgres.rs` 中的串行断言，并新增"两条同领域归属并行、目录发布插入时一条返回 `topic_catalog_changed`"的测试。
 - **新输入类型**：`batch_store::InputRef::TopicAssignmentUnit { unit_ref, collection_run_ref }`。`admission.rs` 的 `check_queue_input_scope` 对 `TopicResearch` 任务放行该类型；`executor/selected_collection_item.sql` 增加对单元窗口的范围判断。
-- **执行器**：`executor/service.rs` 中 `TaskKey::TopicResearch` 按输入类型分派；单元路径新建 `executor/service/topic_assignment_unit.rs`，结构仿照现有 `topic_research.rs` 的 prepare / settle。
-- **队列上限**：同领域自动待处理上限从按窗口计数改为按条目计数，常量仍为 8。涉及 `comments.rs`、`definition_repair.rs` 的 `pending` 查询，以及 `comment_candidates.sql`、`candidates.sql` 的 `pending_windows` CTE。
+- **执行器**：`executor/service.rs` 中 `TaskKey::TopicResearch` 按输入类型分派；单元路径新建 `executor/service/topic_assignment_unit.rs`，结构仿照现有 `topic_research.rs` 的 prepare / settle，同时更新 `executor/service/returned.rs` 的已保存回包恢复分派，从冻结的输入合同恢复，验证一次写回且零二次外发。
+- **队列上限**：同领域自动待处理上限从按窗口计数改为按条目计数，常量仍为 8。涉及 `comments.rs`、`definition_repair.rs` 的 `pending` 查询，以及 `comment_candidates.sql`、`candidates.sql`、`retry_candidates.sql`、`topic_research_automation/producer.rs` 和 `topic_research.rs` 的准入及已选采集范围口径；按可执行条目去重，窗口与来源数另计，并保留近期与历史的来源配额。已选采集单元的所有来源均须满足冻结范围，领取与实际派发均检查。
 
 ### 4.3 编组（生产端）
 
@@ -155,16 +157,16 @@
 
 - **新合同** `topic-map.assignment-unit.v1`（新文件 `topic_research_packet/assignment_unit.rs`）。载荷：`domain`、`definitions`（只出现一次）、`definitionDefaults`、`assignmentCriteria`（按来源类型选择）、`sources[]`。每个来源为 `{sourceKey: "s1", units: [...]}`，单元结构沿用 `build_packet` 现有字段，`workRef` 改为本地别名。
 - **输出结构**：`{contract, sources: [{sourceKey, decisions: [...]}]}`。每个来源的决定数必须等于其单元数，决定字段沿用 `topic-map.assignment.v2`。
-- **校验**：整体解析失败或合同不符时整个条目失败（`topic_assignment_unit_invalid`）。逐来源复用现有 `resolve`，某来源缺失或不合法时只记该窗口失败，其他来源继续。
-- **写回**：每个来源一个保存点，调用现有 `publish_in`，成功写 `linggan_topic_research_result`，失败写窗口失败表。目录 `Conflict` 对整个单元生效（同一目录快照），条目记 `topic_catalog_changed`，由定义重判重新入队。
+- **校验**：整体解析失败或合同不符时整个条目失败（`topic_assignment_unit_invalid`）。逐来源复用现有 `resolve`，某来源缺失或不合法时只记该窗口失败，其他来源继续；数据库操作错误沿现行结算路径上抛，不归类为模型的来源无效。
+- **写回**：每个来源一个保存点，调用现有 `publish_in`，成功写 `linggan_topic_research_result`，失败写窗口失败表。目录 `Conflict` 对整个单元生效，同一事务保留一致的失败回执并撤回该单元结果，条目记 `topic_catalog_changed`。用各来源对应的恢复生产入口重新入队，首次来源不得依赖已有结果的定义重判。
 - **评论规则**：新增 `assignment_criteria_comment.txt`，判断对象写为"已保存的评论信号及其原文片段"。状态定义与 D01=B 约束不变，作者规则文件不改。
 
 ### 4.5 读取与兼容
 
 - 以下位置经 stage 读取条目状态（`linggan_ai_research_item_outcome` 或 `linggan_ai_batch_item_control`），改为按窗口读取 `linggan_topic_research_window_outcome`：`topic_comment_source/read.sql`、`comment_retry_eligible.sql`、`retry_candidates.sql`、`definition_candidates.sql`、`comments.rs`（`previous`、冲突检查）、`definition_repair.rs`（冲突检查）、`ai_foundation/topic_research.rs`（运行列表、进度汇总、待处理计数）、`topic_research/eligibility.rs`。
-- `assignment_reentry.sql` 按条目判断目录竞争与配置退役，对整个单元生效，保持条目级不变。
+- `assignment_reentry.sql` 保持条目级认证，恢复生产端再按窗口筛选。取消批次、队列容量、准备和结算应按条目去重。核对 `topic_research.rs` 的取消与手动作者入口、`topic_research_automation/producer.rs`、`admission.rs`、`selected_collection_item.sql`、可选采集证明与已保存回包恢复。解码或读取依赖 `invocation_ref` 的地方明确它是调用身份，单来源结果用 `window_ref` 或 `result_ref`。
 - `topic_map/read_model.rs` 的表清单加入新表，保证读取缓存失效覆盖到新表。
-- 旧窗口没有单元记录，按原路径读取。方法版本 `topic-map.research.v6` 不变，评论与作者都不因 P1 重跑。
+- 旧窗口没有单元记录，按原路径读取，包括非终步阶段成功、失败或跳过，以及迟到回包。仅有阶段回执时保持原有状态，待单元窗口才使用新覆盖规则。方法版本 `topic-map.research.v6` 不变，评论与作者都不因 P1 重跑。
 
 ### 4.6 验收
 
@@ -173,10 +175,10 @@
 1. 同领域 13 条评论被编为 6+6+1 三个单元，每个单元一次派发，每个窗口各一行结果。
 2. 单元内一个来源缺决定：该窗口记 `topic_assignment_source_missing`，其余正常保存；该窗口可单独重试，重试生成单来源单元。
 3. 整体输出不可解析：所有窗口失败，条目只计一次失败；派发结果未知时不重发。
-4. 目录在派发后发布：单元返回 `topic_catalog_changed`，定义重判重新入队。
+4. 目录在派发后变化：单元返回 `topic_catalog_changed`，各来源由相应生产入口恢复。覆盖只新增定义、替换定义、首次来源无既有结果和未知送达。
 5. 两个同领域单元可以并行运行（F5 移除后）。
 6. 旧单窗口记录的进度、重试和评论来源读取不变。
-7. 自动待处理按条目计数，达到 8 时停止入队。
+7. 自动待处理按条目计数，达到 8 时停止入队；单元多窗口取消只取消一次。仅应用 B 的版本仍能执行新建、已排队及合法恢复的旧作者任务。
 
 真实对照（D4 已授权，2026-12-08）：PR #715 的 18 条评论在验证环境按 K=6 执行，预计约 3 次调用，结果只留在验证环境、不写生产，固定已接纳信号、48 项目录版本和模型配置，逐条对比归属状态、主题、证据引用以及调用数、token 和完成时间。变化条目逐条人工复核，重点核对样本 1-2 和 2-6。
 
@@ -200,10 +202,10 @@
 | 位置 | 改动 |
 |---|---|
 | `ai_foundation.rs` | `TaskKey::TopicWorkResearchPoints`，键名 `topic_work_research_points` |
-| 迁移（暂定 `0259_topic_work_research_points.sql`） | 新增 `linggan_ai_task`（标签"作品研究要点"，`handler_contract = topic-map.work-research-points.v1`）、种子提示词版本（系统文本取自现 `assignment.rs` 的研究要点指令与说话人规则）、种子任务配置（`budget_mode = unconfigured`）、`linggan_ai_task_setting`；在材料类别约束中允许 `note_material`；新增失败码 |
+| 迁移（`topic_work_research_points`，登记可用编号） | 新增 `linggan_ai_task`（标签"作品研究要点"，`handler_contract = topic-map.work-research-points.v1`）、种子提示词版本（系统文本取自现 `assignment.rs` 的研究要点指令与说话人规则）、种子任务配置（`budget_mode = unconfigured`）、`linggan_ai_task_setting`；登记任务开关、轮次状态与空 Skill 绑定，更新 `ai_batch_task_kind_valid` 的允许项和 `note_material` 范围，新增失败码并同步完整 schema fixture |
 | `prompt.rs`、`provider_store.rs`、`task_config.rs`、`catalog.rs` | 按现有任务模式登记 |
 | `executor/queue.rs` | 领取 SQL 的任务键清单加入 `topic_work_research_points` |
-| `executor/service.rs` | 分派到新文件 `executor/service/topic_work_research_points.rs` |
+| `executor/service.rs` | 分派到新文件 `executor/service/topic_work_research_points.rs`；`executor/service/returned.rs` 识别并恢复已保存回包 |
 | `admission.rs` | 新输入类型 `InputRef::TopicWorkResearchPoints { request_ref, collection_run_ref }` 的范围检查 |
 | `apps/web/src/pages/settings/AiSettingsExperience.tsx` | 新任务条目"作品研究要点"；`topic_research` 的说明改为"主题归属" |
 
@@ -211,10 +213,10 @@
 
 | 表 | 内容 |
 |---|---|
-| `linggan_topic_work_research_points_request` | `request_ref` PK、`command_ref`、`domain_ref`、`work_ref`、`core_request_ref`、`core_revision_ref`（可空）、`method_version`、`input_hash`、`input_manifest`、`batch_ref`、`item_ref`（UNIQUE）、`created_at`；同一 (领域, Core, Core 修订, 方法) 同时只允许一个未决或成功请求，规则仿照 L1 请求 |
+| `linggan_topic_work_research_points_request` | `request_ref` PK、`command_ref`、`domain_ref`、`work_ref`、`core_request_ref`、`core_revision_ref`（可空）、`method_version`、`input_hash`、`input_manifest`、`batch_ref`、`item_ref`（UNIQUE）、`created_at`；同一 (领域, Core, Core 修订, 方法) 同时只允许一个未决或成功请求，规则仿照 L1 请求；无修订的 NULL 也计为同一身份 |
 | `linggan_topic_work_research_points_result` | `request_ref` PK、`invocation_ref`、`research_points jsonb`、`failure_code`，二者恰有一个非空 |
 
-两张表都不可变。Core 读取沿用研究底稿的"查询时点最新修订"。按 D6，Core 发布人工修订后，生产端以新修订入队重做该作品的研究要点；旧研究要点保留为历史，读取优先当前修订的结果，新结果未完成前继续显示旧结果并标明来自修订前版本。
+两张表都不可变。按 D6，生产端发现已发布的新修订后按新身份入队。候选查询、派发冻结、回包接纳、缓存失效及读取均解析同一个确切修订。当前图谱公用读取只查基础 Core，需要明确接入修订卡及该修订的证据版本。旧研究要点继续作历史读取，在当前所用证据仍合格时可标注旧版作为回退。
 
 ### 5.3 调用合同 `topic-map.work-research-points.v1`
 
@@ -233,13 +235,14 @@
 ### 5.5 作者归属改为纯判定
 
 - 作者首轮不再生成研究要点：作者来源进入 4.3 的编组，`source_kind = author`。
-- **方法版本**：作者归属升级为 `topic-map.research.v7`。`candidates.sql` 的已研究判断同时接受 v6 与 v7，**已有 v6 结果的 (领域, Core) 不重新入队**。只有新 Core 走 v7。
+- **方法版本**：作者归属用独立的 v7 版本键，评论及其历史回补继续用原版本。初次切换时已有合格 v6 归属结果的 (领域, Core) 继续可读。新 Core 走 v7，定义重判、退休目录及重入队需认识旧 v6 和新 v7 的结果及合同。仅有 v6 窗口却无合格结果不得用作成功证明。
+- **DECISION_REQUIRED**：切换时，旧 Core 没有可读 v6 归属或作品研究要点（含失败、未研究、旧结果仅归属成功）时，是保留明确待处理状态等授权补跑，还是纳入有上限的历史补齐。启动时避免给所有旧 Core 自动制造新请求。D6 已发布修订的重做继续生效。
 - `assignment.rs` 中作者模式的研究要点分支（`researchInstructions`、`full_author` 输出结构、`resolve` 中的 `research` 处理）只保留给 v6 回包解码与离线重放（`replay_author`），新派发不再使用。
 
 ### 5.6 读取兼容
 
-- **研究要点来源优先级**（`topic_map/core_read/projection.rs`）：同一 (领域, 作品) 先取当前 Core 的新研究要点；没有时回退到该作品 v6 作者窗口 `output_json` 中的研究要点；仍没有时显示"待生成研究要点"（沿用 `partial::pending_journey` 的未知语义）。旅程汇总（`work_summary.rs`、`read.rs::journey`）不改算法，只换来源。
-- **备选与产品机会的引用**（`topic_map/store.rs`）：现有 `researchResultRef` + 下标继续可写可校验。新增 `researchPointsRef` + 下标，二者恰有一个。`research_manifest` 记录研究要点身份；`direction_history.rs` 同时识别两种引用。
+- **研究要点来源优先级**（`topic_map/core_read/projection.rs`）：同一 (领域, 作品) 先取当前 Core 的新研究要点；没有时先回退到同基础 Core 的上一个仍合格且明确标为旧修订的独立结果，再回退到合格 v6 作者窗口的 `output_json`；按作品独立选取研究要点与归属结果，保留已有比较结果的原范围；仍没有时显示"待生成研究要点"（沿用 `partial::pending_journey` 的未知语义）。旅程汇总（`work_summary.rs`、`read.rs::journey`）不改算法，只换来源；`read_model.rs` 追踪修订和两张新表的变化。新归属仍满足发布与读取的原有证据结构，兼容壳使用已保存的 Core 单元。
+- **备选与产品机会的引用**（`topic_map/store.rs`）：现有 `researchResultRef` + 下标继续可写可校验。新增 `researchPointsRef` + 下标，模型生成的备选恰有一个引用，人工备选继续支持两者皆空。同步 API DTO、`topic_map.rs` manifest 白名单、`saved.rs` 的回读与来源复核，以及现有交接入口。运营方向历史的归属凭据继续使用归属结果，作品研究要点引用仅用于选题证据。
 - **前端**：`topicDtos.ts`、`types.ts` 增加 `researchPointsRef`；`topicModel.tsx`、`engine.tsx` 提交时原样回传条目带的引用，不在前端推断。
 - **进度**：`topic_research.rs` 的研究进度拆为"作品研究要点"和"主题归属"两组计数，旧窗口归入归属；缺字段时显示未知。
 
@@ -249,7 +252,7 @@
 
 1. 新 Core 同时产生一个研究要点请求和一个作者归属来源；两者互不等待，任一失败不阻塞另一个。
 2. 升级归属方法（v7→v8 模拟）只重跑归属；升级研究要点方法只重跑研究要点。
-3. v6 历史作品不入队；页面的旅程、场景、内容角度与改造前一致（快照对比）。
+3. 有合格 v6 历史结果的作品完成切换且不自动重跑；覆盖归属已完成但研究要点缺失、只有窗口无结果，以及新归属覆盖旧窗口后研究要点仍可读的情况。
 4. 用旧引用和新引用分别保存备选角度、产品机会，都能校验来源并读回；来源撤回时两种引用都拒绝。
 5. 同一 Core 在两个领域各生成一次研究要点，内容按各自领域保存。
 6. Core 发布人工修订后重做研究要点；新结果完成前页面继续显示旧结果并标明来自修订前版本，完成后改读新结果，旧结果仍可回读。
@@ -267,40 +270,41 @@
 
 ### 7.1 交互任务优先领取（E4）
 
-现状：`executor/queue.rs` 的 `CLAIM_ORDER` 只按 `b.created_at,b.batch_ref,item.position` 排序。早上自动生成的评论批次、L1 批次排在前面，之后人工发起的运营方向、创作标题、作品对照要等前面本轮可领取的条目领完。
+现状：`executor/queue.rs` 的 `CLAIM_ORDER` 只按 `b.created_at,b.batch_ref,item.position` 排序。目前所有通过领取条件的条目按该顺序竞争槽位。较早的自动批次可以排在后发的交互任务前面，已经运行的任务继续执行。额度预留及材料外发准入在领取之后检查。
 
-`kind='interactive'` 不能直接当优先级：评论清单人工提交（`comment_understanding/start.rs`）、标题打标（`ops_content_lens/label/run.rs`）也是交互批次，可能有几百条。因此按"人工单次操作"定义优先：
+`kind='interactive'` 不能直接当优先级：评论清单人工提交（`comment_understanding/start.rs`）、标题打标（`ops_content_lens/label/run.rs`）也是交互批次，可能有几百条。因此按"人工单次操作"的近似值定义优先，`item_count` 统计不可变的批次执行条目，例如评论理解的一条目可以包含多条评论：
 
-1. **优先条件**：`b.kind='interactive' AND b.item_count<=8`，并且该批次运行中的条目少于 2 个。三个阈值写成 `queue.rs` 常量，不进配置。
-2. **排序**：`CLAIM_ORDER` 改为先按优先条件降序，再按原有 `b.created_at,b.batch_ref,item.position`。只改排序，不改 `CLAIM_BASE` 的任何领取条件：任务开关、预算、轮次、`comment_understanding_order.sql` 与 `topic_resolution_order.sql` 的领域规则照旧生效，优先条目也不能越过它们。
+1. **优先条件**：`b.kind='interactive' AND b.item_count<=8`。对这类批次，运行中已有 2 条时该批次剩余条目暂不可领；放回先进先出仍会领到第 3 条，达不到 D7。沿用领取事务的锁和运行状态计数。8 与 2 为 D7 已确认的实施初值，与每轮 50 条是不同口径。用小批次的规模、等待 P50/P90 及自动队列老化检验阈值。
+2. **排序**：对已经符合领取资格的条目按优先级降序，再按 `b.created_at,b.batch_ref,item.position`。现有任务开关、轮次位置限制、余额暂停、领域规则与领后的预算准入继续生效。选中采集专用路径共享排序，但范围 SQL 只允许冻结范围内的自动 L1 和作者主题条目，交互任务依然不可领。回包恢复继续走自身路径。
 3. **不预留槽位**：本期不为交互任务保留并发位，避免没有人工操作时自动任务少用一个槽。P0 第 6 项和上线后的等待数据若显示仍需等满一次长调用，再单独提出预留方案。
-4. **可观察**：执行记录的领取日志增加 `priority` 布尔字段，用于上线后统计交互任务的等待时间。
+4. **可观察**：执行记录的领取日志增加 `priority`。统计交互和自动任务的首领等待，以及最老可领取自动条目的年龄。
+5. **DECISION_REQUIRED**：交互任务持续补入时，各批最多 2 条也无法保证自动任务被领取。可先沿用严格优先并观察最长自动等待，或由 Mog 决定等待到期的自动条目何时恢复优先。两种做法都保留 D7 的单批上限和无预留槽位。
 
 验收（隔离 PostgreSQL）：
 
 - 较早的自动批次有待领取条目时，较晚创建的 1 条交互批次先被领取；
 - 超过 8 条的交互批次按原先进先出；
-- 优先批次已有 2 条运行中时，其余条目回到先进先出；
+- 优先批次已有 2 条运行中时，第 3 条暂不可领取，即使队列没有其他候选；有空位后恢复；
 - 同领域已有运行中的评论单元或主题条目时，优先条目仍按领域规则等待；
-- `selected_collection_item.sql` 那条领取路径同样适用新排序。
+- `selected_collection_item.sql` 的自动条目仍按原顺序领取，范围内外的交互条目都不会经专用路径派发；轮次未开、已被余额暂停及已有回包恢复路径保持原口径。
 
 ### 7.2 评论研究增量入队（E5）
 
-现状：`linggan_comment_research_automation` 每个领域每天在 `minute_of_day` 生成一份清单，每份最多 `selection_limit` 条评论（默认 300），清单按评论首次入库时间选取。开启自动提交时，提交端每次扫描最多提交 16 条，L1 未完成的目标记为 `waiting_l1`，5 分钟后复查。
+现状：`linggan_comment_research_automation` 每个领域每天在 `minute_of_day` 生成一份清单，每份最多 `selection_limit` 条评论（默认 300），清单按评论首次入库时间选取。开启自动提交时，提交端每次扫描从一份清单最多处理 16 个到期待办，L1 未完成的目标记为 `waiting_l1`，最早 5 分钟后可再查。实际会受扫描顺序、积压、目录与准入状态影响。
 
 改动：
 
-1. **迁移**（暂定 `0260_comment_research_incremental.sql`，编号以合并时为准；同步 `apps/api/src/local_web/full_schema_fixture.rs`）：
+1. **迁移**（`comment_research_incremental`，使用可用编号并同步 `apps/api/src/local_web/full_schema_fixture.rs`）：
    - 新增 `cadence text NOT NULL DEFAULT 'daily' CHECK (cadence IN ('daily','incremental'))`；
    - 新增 `interval_minutes integer NOT NULL DEFAULT 30 CHECK (interval_minutes BETWEEN 10 AND 720)`；
-   - 新增 `CHECK (cadence='daily' OR auto_submit)`：增量模式必须自动提交，否则清单只会堆在待人工提交状态；
-   - 已有领域保持 `daily`，迁移不改任何现有设置。
+   - 新增 `CHECK (NOT enabled OR cadence='daily' OR auto_submit)`，只有启用中的增量设置要求自动提交；延续 `NOT auto_submit OR enabled` 的停用语义，暂停保留 cadence；
+   - 已有领域保持 `daily`，迁移不改任何现有设置。配置更新与扫描在同一领域设置行锁下计算 `next_run_at`，启用时按 cadence 调度，禁用时保留 NULL 约束。
 2. **生成**（`comment_understanding/automation.rs` 的 `generate`）：
-   - 增量模式下，`next_run_at` 设为本次生成时间加 `interval_minutes`；
-   - `selection_limit` 在增量模式下表示**每个本地自然日的累计上限**：本次可选数量为上限减去当天已生成的目标数，为 0 时跳过本次，只推进 `next_run_at`；
-   - 选择截止时间取本次生成时间减 10 分钟，让同一次采集的评论落在同一份清单里，按作品组成的研究单元不被拆小；
+   - 增量模式下，已完成或空槽的 `next_run_at` 设为本次结束时点加 `interval_minutes`；仍在分页清洗的槽保留原 `scheduled_at`。生成、计数和推进沿用既有领域行锁与事务，维护 `UNIQUE(domain_ref, scheduled_at)`；
+   - `selection_limit` 在增量模式下表示**每个本地自然日的累计上限**：按设置的 IANA 时区从 `generated_at` 归属自然日，在领域行锁下统计该日已生成的目标数；当地当日零点和次日零点分别转成 UTC，夏令时日按实际边界。目标上限为剩余额度且最多 1000，延续同领域、作品、评论的全局去重。模型 token 预算仍由独立的 Asia/Shanghai 账日计算；额度为 0 时只推进调度。时区变更何时影响自然日额度见下方待决定项；
+   - 增量槽以锁定的 `scheduled_at` 减去 10 分钟作为共同截止点，分别传给 `refresh_clean_cache_in`、事实查询和首次接纳过滤。延续清洗每页满 200 时继续当前槽的规则。结算窗口有助于同一采集波次靠拢；自然日上限、16 条的提交截面、等待 L1 和研究单元容量仍可将评论拆到不同批次；
    - 没有新评论时不写空清单，只推进 `next_run_at`。
-3. **提交**：沿用 `automation/submission.rs`，不改。L1 完成后最多 5 分钟被复查提交；预算与准入拒绝继续记为 `admission_blocked` 并复查。
+3. **提交**：沿用 `automation/submission.rs` 的状态机。L1 还未完成的目标在到期且被扫描到时复查。已有清单与待提交目标跨模式切换后仍在原清单受检查，预算与准入拒绝继续记为 `admission_blocked`。
 4. **接口与页面**：`Change` 增加 `cadence`、`intervalMinutes`；`CommentAutomation.tsx` 增加"每天一次 / 持续增量"选择，增量时显示间隔和"每天最多评论数"，并说明必须开启自动提交。按 [UI Agent 渐进执行标准](../../governance/ui-design-execution.md) 执行。
 5. **上线后切换**：部署后由 Mog 在页面上把需要的领域切到增量模式，或授权实施者代为切换；切换前后各取一天的 P0 第 6 项分段耗时对比。
 
@@ -308,20 +312,24 @@
 
 - `daily` 模式行为和现有测试结果不变；
 - 增量模式按间隔生成，没有新评论时不写空清单；
-- 当日累计上限跨时区边界正确，用满后当天不再选取；
+- 当日累计上限在 UTC 跨日和夏令时长短日正确，用满后当天不再选取，并保持固定的模型预算口径；
 - 结算窗口内入库的评论留到下一次；
-- 未开自动提交时无法保存增量模式；
-- 待 L1 的目标在 L1 发布后的下一次复查被提交。
+- 运行中的增量模式要求自动提交；停用后保留增量配置，恢复需重新调度；
+- 待 L1 的目标在 L1 发布后达到复查时点且通过准入时被提交；测试积压与普通复查。
 
-风险：间隔太短时每份清单评论少，单元更小、调用更多，每轮结束触发的候选整理次数也会增加。默认 30 分钟加结算窗口用来控制这一点；上线后对比单元平均评论数和每日候选整理调用数，必要时调大间隔。
+风险：自动候选整理按已结算的评论研究**批次**触发，通常还需要该批产生新候选及任务开启。每份清单可拆成多批，每个来源批次最多登记一次整理。有无实际模型调用另看可用配对和派发。上线对比每个研究批次的目标数、每次调用的评论数、满足整理条件的批次数与真实整理调用数。30 分钟与结算窗口只控制选择频率，实际费用以对照为准。
+
+**DECISION_REQUIRED**：当天修改领域时区时，可按新时区的自然日立即重算，或让额度从下一个原时区自然日边界起调整。建议后者，避免调时区使一个运营日重复释放额度。D8 的增量授权和每日上限保持。
 
 ## 8. D9 实测：评论研究单元同领域并发
 
 D9 已确认先实测，再决定是否实施。现状是 `executor/comment_understanding_order.sql` 让同领域的评论研究单元和候选整理一次只跑一个。这么做是因为后一个单元能看到前一个单元新建的用户问题，写入时还有 `comment-understanding-domain:{domain}` 领域锁（`comment_understanding/publish.rs`）。
 
-1. **只读实测**（P0 第 6 项，不调用模型）：统计评论单元单次耗时分布，并统计同领域排队造成的等待占全程比例；统计每轮新建问题候选在后续候选整理中被判为重复并归并的比例，作为基线。
+1. **只读实测**（P0 第 6 项，不调用模型）：按 `linggan_comment_research_unit.item_ref` 连接条目和 `linggan_ai_execution_attempt`，有持久回包时以 `dispatch_admitted_at → received_at` 估算派发到回包时长，另取 `finished_at` 衡量到结算的时间，单列无调用跳过、未知与仍在运行。以 `batch.created_at → item_control.started_at` 统计首领等待。同领域评论单元与候选整理在这段时间的运行重叠只是一项代理指标，无法重建每次等待原因或历史每小时真实 pending/running 快照。
+
+   以问题定义的 `origin_invocation_ref` 追到创建批次；用回执 `output.newCandidates` 核对批次候选口径。分别统计后来出现在结算配对 `pairReceipts` 中并经校验判 `same` 的问题，以及实际人工确认的有效重定向（单列撤销）。注明观察期、覆盖率、尚未配对数；同一问题去重，未配对或无可用判断记未知。
 2. **判断**：等待占比低，或重复比例已经偏高时，维持串行，本项结束。否则提出隔离对照：同一批评论分别以串行和同领域并发 2 运行，比较新建候选数、重复候选数、候选整理调用数和总时长。对照的真实调用规模在第 1 步之后另报 Mog 授权。
-3. **实施（PR F）**：只有对照显示重复增加可控时才做。改动限于 `comment_understanding_order.sql` 的并发上限，以及发布时对同名新问题的合并处理。
+3. **实施（PR F）**：只有对照显示重复增加可控时才做。范围需在实测后确认。候选相似或同名作为审核线索，正式归并保留现有人工确认路径。
 
 ## 9. Mog 的决定
 
@@ -335,15 +343,15 @@ D9 已确认先实测，再决定是否实施。现状是 `executor/comment_unde
 | D6 | Core 发布人工修订后，是否重做该作品的研究要点 | 重做 / 沿用旧版 | **已确认（2026-12-08）：重做** | 研究要点引用的单元和证据与修订后的 Core 一致，页面不出现引用已被修订内容的角度；代价是每次修订多一次调用 |
 | D7 | 执行器是否让交互任务优先领取（全链路 E4） | 交互优先排序 / 每实例保留 1 个交互槽位 / 不改 | **已确认（2026-12-08）：交互优先排序**，只对 ≤8 条的交互批次生效，单批最多 2 条同时运行，不预留槽位（7.1） | 运营方向、创作标题等人工操作不再被早上的自动大批次挡住 |
 | D8 | 评论研究是否改为 L1 完成后增量入队（全链路 E5） | 增量入队 / 增加每日时段 / 维持每日一次 | **已确认（2026-12-08）：增量入队**，按领域开启，保留每日累计上限和预算准入（7.2） | 新作品评论进入研究的等待从 0–24 小时降到分钟到小时级 |
-| D9 | 评论研究单元是否允许同领域有限并发（全链路 E6） | 先做 P0 实测再定 / 直接并发 2 / 维持串行 | **已确认（2026-12-08）：先实测**；只读统计后再报对照规模（第 8 节） | 评论研究总时长最多减半；代价是更多重复候选交给候选整理 |
+| D9 | 评论研究单元是否允许同领域有限并发（全链路 E6） | 先做 P0 实测再定 / 直接并发 2 / 维持串行 | **已确认（2026-12-08）：先实测**；只读统计后再报对照规模（第 8 节） | 对照验证耗时、重复候选和候选整理开销 |
 
 ## 10. 交付顺序与 PR 拆分
 
 | PR | 内容 | 依赖 |
 |---|---|---|
 | A | P0 数据截面写回本计划（只读） | 无 |
-| B | P1：迁移 0258、单元派发与写回、移除串行、评论规则、读取改按窗口结果 | A 确定 K 与 token 上限 |
-| C | P2：新任务、迁移 0259、研究要点生产与读取、作者归属 v7 并入合批、引用兼容 | B |
+| B | P1：归属迁移、单元派发与写回、移除串行、评论规则、读取改按窗口结果 | A 确定 K 与 token 上限 |
+| C | P2：新任务、研究要点迁移、研究要点生产与读取、作者归属 v7 并入合批、引用兼容 | B |
 | D | P3：命名与进度展示 | C |
 | E | 第 7 节：执行器交互优先、评论研究增量入队（全链路 E4、E5），不依赖 B–D，可并行 | 无；上线后切换领域用 A 的分段耗时作对比 |
 | F | 第 8 节：评论研究单元同领域有限并发，仅在实测与对照支持时实施（全链路 E6） | A 的实测结果；对照调用另行授权 |
@@ -355,8 +363,8 @@ D9 已确认先实测，再决定是否实施。现状是 `executor/comment_unde
 | 风险 | 应对 |
 |---|---|
 | 合批后不同来源相互影响判定 | 决定只能引用本来源证据，逐来源校验；对照中逐条复核变化条目 |
-| 移除串行后并发接纳争锁 | 接纳已在领域锁内串行写入；并发只发生在模型调用阶段。测试覆盖发布插入场景 |
-| 放宽 stage 主键影响依赖"一条目一窗口"的查询 | 4.5 列出的所有位置改为按窗口读取；旧窗口保持一条目一窗口 |
+| 移除串行后并发接纳争锁 | 接纳已在领域锁内串行写入；模型调用可并发。测试覆盖目录追加、替换及冲突恢复，接纳时仍持领域锁和命令锁 |
+| 放宽 stage 主键影响依赖"一条目一窗口"的查询 | 按第 4.5 节区分窗口、阶段与条目级读取；旧窗口的阶段回执保持可读 |
 | 研究要点拆分后旧引用失效 | 历史结果只读保留，读取与校验同时支持新旧引用 |
 | 拆分后研究要点内容变化 | P0 先查隐性影响；P2 验收对比同篇研究要点 |
 | 迁移遇到未结算派发 | 迁移前检查，存在则拒绝执行 |
