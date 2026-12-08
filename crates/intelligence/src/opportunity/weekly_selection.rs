@@ -1,5 +1,6 @@
 //! A3's once-per-Shanghai-week selection transaction and readiness receipt.
 mod protection;
+mod readiness;
 #[cfg(test)]
 mod tests;
 
@@ -9,7 +10,8 @@ use crate::{
     content_workbench::{CreateRequest, WorkDocument, WorkbenchError, create_work_as_in},
 };
 use linggan_storage_postgres::Database;
-use protection::AutoProtection;
+use protection::{AutoProtection, NotEvaluable};
+use readiness::{DeferredAttempt, DeferredReason, SelectionClock};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{FromRow, Postgres, Row, Transaction, postgres::PgRow};
@@ -35,7 +37,7 @@ struct Report {
 
 #[derive(Debug, PartialEq, Eq)]
 enum Selection {
-    Deferred,
+    Deferred(DeferredAttempt),
     Existing(Report),
     Selected(Report),
 }
@@ -57,7 +59,10 @@ pub(crate) async fn tick_weekly_selection(database: &Database) -> Result<(), Sel
     let domain = ADHD_DOMAIN_REF.parse::<Uuid>()?;
     let result = select_week(database, domain, None, MIN_EXPLORATION).await?;
     let report = match result {
-        Selection::Deferred => return Ok(()),
+        Selection::Deferred(attempt) => {
+            readiness::record_attempt(database, &attempt).await?;
+            return Ok(());
+        }
         Selection::Existing(report) => report,
         Selection::Selected(report) => {
             eprintln!(
@@ -68,7 +73,13 @@ pub(crate) async fn tick_weekly_selection(database: &Database) -> Result<(), Sel
         }
     };
     let (state, summary) = match report.protection {
-        AutoProtection::NotEvaluable { .. } => (SignalState::Unknown, "缺少可判断的发布数据"),
+        AutoProtection::NotEvaluable {
+            reason: NotEvaluable::NoPublishedData,
+        } => (SignalState::Unknown, "缺少可判断的发布数据"),
+        AutoProtection::NotEvaluable {
+            reason: NotEvaluable::BelowMinPublished,
+        } => (SignalState::Unknown, "累计发布量尚未达到熔断门槛"),
+        AutoProtection::WaitingForSecondWeek => (SignalState::Warn, "等待第二周评估"),
         AutoProtection::NotTriggered => (SignalState::Ok, "自动保护未触发"),
         AutoProtection::Triggered { .. } => (
             SignalState::Alert,
@@ -77,14 +88,17 @@ pub(crate) async fn tick_weekly_selection(database: &Database) -> Result<(), Sel
     };
     record_transitions(
         database,
-        &[Signal {
-            key: "opportunity_v2_auto_protection",
-            stage: "opportunity_weekly_selection",
-            state,
-            summary: summary.into(),
-            evidence: json!({"week":report.week,"protection":report.protection}),
-            since: None,
-        }],
+        &[
+            readiness::completed(&report.week),
+            Signal {
+                key: "opportunity_v2_auto_protection",
+                stage: "opportunity_weekly_selection",
+                state,
+                summary: summary.into(),
+                evidence: json!({"week":report.week,"protection":report.protection}),
+                since: None,
+            },
+        ],
         "opportunity_v2_weekly_selection",
     )
     .await?;
@@ -98,38 +112,40 @@ async fn select_week(
     quota: i32,
 ) -> Result<Selection, SelectionError> {
     let mut tx = db.pool().begin().await?;
-    let (week, _) = selection_clock(&mut tx, at).await?;
+    let original = SelectionClock::read(&mut tx, at).await?;
+    let week = &original.week;
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))")
         .bind(format!("opportunity_v2_week:{domain}:{week}"))
         .execute(&mut *tx)
         .await?;
     if let Some(report) = sqlx::query_scalar::<_, Value>(
         "SELECT report FROM linggan_opportunity_v2_selection_week WHERE domain_ref=$1 AND week=$2::date",
-    ).bind(domain).bind(&week).fetch_optional(&mut *tx).await? {
+    ).bind(domain).bind(week).fetch_optional(&mut *tx).await? {
         tx.commit().await?;
         return Ok(Selection::Existing(serde_json::from_value(report)?));
     }
 
-    let (current_week, as_of) = selection_clock(&mut tx, at).await?;
-    if week != current_week {
-        return Ok(Selection::Deferred);
+    let clock = SelectionClock::read(&mut tx, at).await?;
+    if *week != clock.week {
+        return Ok(clock.defer(DeferredReason::WeekChanged));
     }
 
-    let candidates = load_candidates(&mut tx, domain, &week, &as_of).await?;
+    let candidates = load_candidates(&mut tx, domain, week, &clock.as_of).await?;
     let Some(first) = candidates.first() else {
-        return Ok(Selection::Deferred);
+        let reason = readiness::diagnose_snapshot(&mut tx, domain, &clock).await?;
+        return Ok(clock.defer(reason));
     };
     if candidates
         .iter()
         .any(|card| card.has_live_voice && card.rank_position.is_none())
     {
-        return Ok(Selection::Deferred);
+        return Ok(clock.defer(DeferredReason::InvalidRank));
     }
     let report = persist_choices(
         &mut tx,
         domain,
-        week,
-        &as_of,
+        clock.week.clone(),
+        &clock.as_of,
         quota,
         first.snapshot_ref,
         &candidates,
@@ -137,27 +153,22 @@ async fn select_week(
     .await?;
     if !freeze_selection_inputs(&mut tx, domain).await? {
         tx.rollback().await?;
-        return Ok(Selection::Deferred);
+        return Ok(clock.defer(DeferredReason::InputsBusy));
     }
-    let (current_week, checked_at) = selection_clock(&mut tx, at).await?;
-    if current_week != report.week
-        || load_candidates(&mut tx, domain, &report.week, &checked_at).await? != candidates
-    {
+    let checked = SelectionClock::read(&mut tx, at).await?;
+    let changed = if checked.week != report.week {
+        Some(DeferredReason::WeekChanged)
+    } else if load_candidates(&mut tx, domain, &report.week, &checked.as_of).await? != candidates {
+        Some(DeferredReason::InputsChanged)
+    } else {
+        None
+    };
+    if let Some(reason) = changed {
         tx.rollback().await?;
-        return Ok(Selection::Deferred);
+        return Ok(checked.defer(reason));
     }
     tx.commit().await?;
     Ok(Selection::Selected(report))
-}
-
-async fn selection_clock(
-    tx: &mut Transaction<'_, Postgres>,
-    at: Option<&str>,
-) -> Result<(String, String), sqlx::Error> {
-    sqlx::query_as(
-        "SELECT to_char(date_trunc('week', clock.at AT TIME ZONE 'Asia/Shanghai'), 'YYYY-MM-DD'),
-                clock.at::text FROM (SELECT coalesce($1::timestamptz, clock_timestamp()) AS at) clock",
-    ).bind(at).fetch_one(&mut **tx).await
 }
 
 /// Keep A2 and source writers free during selection. Hold these locks only over
@@ -177,11 +188,15 @@ async fn freeze_selection_inputs(
         if validation.is_none() {
             return Ok(false);
         }
-        // PostgreSQL recursively locks these views' base relations, including source
-        // restrictions and research/merge publications. Reads can continue.
+        // Fence explicit withdrawals and research changes through commit. Hot observation
+        // tables are read at the final recheck using ordinary MVCC, without a writer lock.
         sqlx::query(
-            "LOCK TABLE linggan_opportunity_v2_current_problem,
-                                linggan_opportunity_v2_snapshot_voice IN SHARE MODE NOWAIT",
+            "LOCK TABLE linggan_material_comment_restriction,
+                        linggan_comment_problem_definition,
+                        linggan_comment_problem_membership,
+                        linggan_comment_problem_redirect,
+                        linggan_comment_problem_redirect_revocation,
+                        linggan_comment_research_result IN SHARE MODE NOWAIT",
         )
         .execute(&mut **tx)
         .await?;

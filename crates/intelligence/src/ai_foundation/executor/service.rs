@@ -189,7 +189,7 @@ async fn work_loop(
             },
             _=poll.tick()=>{
                 if drain.is_requested(){continue;}
-                if opportunity_weekly_enabled && opportunity_weekly_jobs.is_empty()
+                if !scoped && opportunity_weekly_enabled && opportunity_weekly_jobs.is_empty()
                     && Instant::now() >= next_opportunity_weekly
                 {
                     next_opportunity_weekly = Instant::now() + Duration::from_secs(60);

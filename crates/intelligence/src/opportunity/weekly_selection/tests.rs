@@ -21,26 +21,26 @@ async fn selects_once_in_rank_order_and_rechecks_readiness() {
     .await
     .unwrap();
     seed(&db, domain).await;
-    assert_eq!(
+    assert!(matches!(
         select_week(&db, domain, Some(FIRST), MIN_EXPLORATION)
             .await
             .unwrap(),
-        Selection::Deferred
-    );
+        Selection::Deferred(attempt) if attempt.reason == DeferredReason::SnapshotMissing
+    ));
     refresh_at(&db, domain, Some(FIRST)).await.unwrap();
-    assert_eq!(
+    assert!(matches!(
         select_week(&db, domain, Some("2026-11-10T01:31:00Z"), MIN_EXPLORATION)
             .await
             .unwrap(),
-        Selection::Deferred
-    );
+        Selection::Deferred(attempt) if attempt.reason == DeferredReason::SnapshotStale
+    ));
     mark_v2_projection_pending(&db, domain).await.unwrap();
-    assert_eq!(
+    assert!(matches!(
         select_week(&db, domain, Some(FIRST), MIN_EXPLORATION)
             .await
             .unwrap(),
-        Selection::Deferred
-    );
+        Selection::Deferred(attempt) if attempt.reason == DeferredReason::ProjectionPending
+    ));
     assert!(!refresh_at(&db, domain, Some(FIRST)).await.unwrap().changed);
 
     sqlx::query("UPDATE linggan_opportunity_v2_snapshot SET total=NULL WHERE rank_position=1")
@@ -53,12 +53,12 @@ async fn selects_once_in_rank_order_and_rechecks_readiness() {
         .execute(&mut *writer)
         .await
         .unwrap();
-    assert_eq!(
+    assert!(matches!(
         select_week(&db, domain, Some(FIRST), MIN_EXPLORATION)
             .await
             .unwrap(),
-        Selection::Deferred
-    );
+        Selection::Deferred(attempt) if attempt.reason == DeferredReason::InputsBusy
+    ));
     writer.rollback().await.unwrap();
     assert_eq!(
         sqlx::query_scalar::<_, i64>("SELECT count(*) FROM linggan_creation_idea_box")
@@ -67,10 +67,55 @@ async fn selects_once_in_rank_order_and_rechecks_readiness() {
             .unwrap(),
         0
     );
+    assert_readiness_lifecycle(&db).await;
+    let mut collector = db.pool().begin().await.unwrap();
+    sqlx::query("LOCK TABLE linggan_material_comment IN ROW EXCLUSIVE MODE")
+        .execute(&mut *collector)
+        .await
+        .unwrap();
+    sqlx::query("LOCK TABLE linggan_opportunity_comment_fact IN SHARE UPDATE EXCLUSIVE MODE")
+        .execute(&mut *collector)
+        .await
+        .unwrap();
     let first_report = assert_first_batch(&db, domain).await;
+    collector.rollback().await.unwrap();
     assert_second_batch(&db, domain, &first_report).await;
     assert_expiry_and_missing_voice(&db, domain).await;
     assert_withdrawal_keeps_pick(&db, domain, first_report).await;
+}
+
+async fn assert_readiness_lifecycle(db: &Database) {
+    use crate::automation_readiness::record_transitions;
+    let mut tx = db.pool().begin().await.unwrap();
+    let before = SelectionClock::read(&mut tx, Some("2026-11-09T03:59:59Z"))
+        .await
+        .unwrap();
+    let noon = SelectionClock::read(&mut tx, Some("2026-11-09T04:00:00Z"))
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    for clock in [before, noon] {
+        let Selection::Deferred(attempt) = clock.defer(DeferredReason::ProjectionPending) else {
+            unreachable!();
+        };
+        readiness::record_attempt(db, &attempt).await.unwrap();
+        readiness::record_attempt(db, &attempt).await.unwrap();
+    }
+    record_transitions(
+        db,
+        &[readiness::completed("2026-11-09")],
+        "opportunity_test",
+    )
+    .await
+    .unwrap();
+    let states: Vec<String> = sqlx::query_scalar(
+        "SELECT to_state FROM linggan_automation_readiness_transition
+         WHERE signal_key='opportunity_v2_weekly_selection' ORDER BY signal_revision",
+    )
+    .fetch_all(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(states, ["warn", "alert", "ok"]);
 }
 
 async fn assert_first_batch(db: &Database, domain: Uuid) -> Report {
@@ -113,10 +158,10 @@ async fn assert_first_batch(db: &Database, domain: Uuid) -> Report {
 
 async fn assert_second_batch(db: &Database, domain: Uuid, first_report: &Report) {
     // The start of the Shanghai week is Sunday at 16:00 UTC.
-    assert_eq!(
+    assert!(matches!(
         select_week(db, domain, Some(SECOND), 0).await.unwrap(),
-        Selection::Deferred
-    );
+        Selection::Deferred(attempt) if attempt.reason == DeferredReason::SnapshotStale
+    ));
     refresh_at(db, domain, Some(SECOND)).await.unwrap();
     assert!(matches!(
         select_week(db, domain, Some("2026-11-15T15:59:59Z"), MIN_EXPLORATION)

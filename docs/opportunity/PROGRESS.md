@@ -785,3 +785,10 @@
 - 回归及预检：`bash scripts/test-opportunity-postgres.sh --v2-snapshot` → exit 0，2 项 A2 调度单测与 1 项 PostgreSQL 集成测试通过。`bash scripts/test-local-runtime-schema.sh` → exit 0，迁移链首跑和复跑、18 项 A1 专项断言以及评论研究切换回归通过。`bash scripts/ci-preflight.sh origin/main` → exit 0，Node 54 项、Python 3 项通过，状态机核对 17 列和 1 个枚举。机会卡 Clippy 检查 → exit 0，目标诊断 0。
 - 迁移只用于隔离库。没有迁移运行库、部署、真实采集、模型外发或自动发布。PR 最新提交的 Delivery 结果见 GitHub。
 - 合并前核对发现 main 的 #714 已占用 0259。在同一 PR 整合 `199c3a4a` 并把 A3 迁移顺延至 0260。迁移 SQL 内容和 SHA-256 保持一致，运行登记和隔离 fixture 都按 0258、0259、0260 顺序执行。
+
+### A3 合并后的调度可靠性复核
+
+- 推迟尝试记录缺快照、投影未完成、过期、来源变化、输入忙或资格变化等原因。重复日志限频为 15 分钟。上海周一 12:00 起仍无名单时经既有就绪渠道告警，选出后恢复。告警时间只影响可见性，周内仍按原规则补跑。
+- 最后复核对验证行、明确撤回和研究、归并变更保留提交保护。评论采集及其事实投影通过最终一致性复核读取。调度显式受单次采集模式限制。熔断内部结果区分缺发布数据和等待第二周。
+- 实际验证：`bash scripts/test-opportunity-postgres.sh --v2-selection` → exit 0，3 项熔断单测、1 项隔离 PostgreSQL 集成测试通过。覆盖上海正午就绪信号变化、重复记录去重和恢复，以及评论采集写锁和事实表 vacuum 型锁同时存在时仍能选出名单。原声撤回写锁仍使选择推迟，事务没有留下创作备选。37 张合成卡并发验证耗时 477.922 ms。没有执行实际通知投递或运行库迁移。
+- `bash scripts/ci-preflight.sh origin/main` → exit 0，Node 54 项和 Python 3 项通过。
