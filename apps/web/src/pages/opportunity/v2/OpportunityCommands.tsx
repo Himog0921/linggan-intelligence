@@ -11,7 +11,7 @@ import type { CommandReceipt, OpportunityCommand, OpportunityDetail, WeekPage } 
 import styles from './OpportunityV2.module.css';
 
 type Attempt = { command: OpportunityCommand; requestRef: string };
-type Feedback = { message: string; archive?: string };
+type Feedback = { message: string; archive?: string; owner?: string };
 function appliedFeedback(command: OpportunityCommand, receipt: CommandReceipt, domain: string): Feedback {
   switch (command.type) {
     case 'claim': return { message: receipt.code === 'already_claimed_by_you' ? '这张机会卡已由你领取。' : '已领取。' };
@@ -44,7 +44,9 @@ function updateCaches(client: QueryClient, domain: string, week: string, receipt
   });
 }
 
-export function OpportunityCommands({ domain, week, children }: { domain: string; week: string; children: ReactNode }) {
+export function OpportunityCommands({ domain, week, readFailed, children }: {
+  domain: string; week: string; readFailed: boolean; children: ReactNode;
+}) {
   const client = useQueryClient();
   const active = useRef(false);
   const announcement = useRef<HTMLDivElement>(null);
@@ -53,6 +55,7 @@ export function OpportunityCommands({ domain, week, children }: { domain: string
   const [retry, setRetry] = useState<Attempt | null>(null);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
   const [replacement, setReplacement] = useState<Replacement | null>(null);
+  const visibleDialog = readFailed ? null : dialog;
 
   async function send(attempt: Attempt) {
     if (active.current) return;
@@ -64,7 +67,7 @@ export function OpportunityCommands({ domain, week, children }: { domain: string
       const receipt = await sendV2Command(attempt.command, attempt.requestRef);
       if (receipt.outcome === 'rejected') {
         const owner = receipt.code === 'claimed_by_other' ? receipt.pick?.owner?.displayName : null;
-        setFeedback({ message: owner ? `这个机会已由${owner}领取。` : opportunityCommandError(receipt.code) });
+        setFeedback({ message: opportunityCommandError(receipt.code), owner: owner ?? undefined });
         if (receipt.code === 'opportunity_command_busy') setRetry(attempt);
         return;
       }
@@ -74,12 +77,9 @@ export function OpportunityCommands({ domain, week, children }: { domain: string
       setReplacement(receipt.pick?.status === 'withdrawn' ? receipt.backfill : null);
       setDialog(null);
       setFeedback(appliedFeedback(attempt.command, receipt, domain));
-      try {
-        await Promise.all(queries.map(query => client.invalidateQueries(query)));
-      } finally {
-        // The reload owns the full list, including the order and any indirect backfills.
-        setReplacement(null);
-      }
+      // The reload owns the full list, including the order and any indirect backfills.
+      await Promise.all(queries.map(query => client.invalidateQueries(query)));
+      setReplacement(null);
     } catch (error) {
       const code = readV2ErrorCode(error);
       const retryable = !(error instanceof ApiError) || error.failure.kind !== 'http'
@@ -96,12 +96,12 @@ export function OpportunityCommands({ domain, week, children }: { domain: string
     if (!active.current && retry === null) void send({ command, requestRef: crypto.randomUUID() });
   }
 
-  const notice = <><div ref={dialog ? undefined : announcement} role="status" aria-live="polite" tabIndex={-1}
+  const notice = <><div ref={visibleDialog ? undefined : announcement} role="status" aria-live="polite" tabIndex={-1}
     className={feedback ? undefined : 'v7-sr-only'}>
-    {feedback ? <span>{feedback.message}</span> : null}
-    {feedback?.archive ? <> <Link to={feedback.archive}>去评论研究核对归并</Link></> : null}
+    {feedback ? <span>{feedback.owner && !readFailed ? `这个机会已由${feedback.owner}领取。` : feedback.message}</span> : null}
+    {feedback?.archive && !readFailed ? <> <Link to={feedback.archive}>去评论研究核对归并</Link></> : null}
   </div>
-    {retry ? <div className={styles.row}>
+    {retry && !readFailed ? <div className={styles.row}>
       <ActionButton disabled={busy} onClick={() => void send(retry)}>重试操作</ActionButton>
       <ActionButton variant="quiet" onClick={() => { setRetry(null); setFeedback(null); }}>关闭重试提示</ActionButton>
     </div> : null}</>;
@@ -111,9 +111,9 @@ export function OpportunityCommands({ domain, week, children }: { domain: string
     setFeedback(null);
     setDialog(target);
   }, run }}>
-    {dialog ? null : notice}
+    {visibleDialog ? null : notice}
     {children}
-    {dialog ? <OpportunityCommandDialog target={dialog} busy={busy} retrying={retry !== null} notice={notice}
+    {visibleDialog ? <OpportunityCommandDialog target={visibleDialog} busy={busy} retrying={retry !== null} notice={notice}
       close={() => setDialog(null)} fallback={() => announcement.current} submit={run} /> : null}
   </Commands.Provider>;
 }

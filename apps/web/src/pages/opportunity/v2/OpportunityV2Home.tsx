@@ -148,12 +148,14 @@ export function OpportunityV2Home({ domain, week }: { domain: string; week: stri
       return Number.isFinite(nextWeek) ? Math.max(60_000, nextWeek - Date.now()) : false;
     },
   });
+  const page = query.data;
+  const content = query.isError ? <div role="alert"><h1>机会首页</h1><p>{opportunityV2ErrorMessage(query.error)}</p>
+    <ActionButton onClick={() => void query.refetch()}>重试</ActionButton></div>
+    : page ? <WeekContent page={page} domain={domain} week={week} />
+      : <p role="status">正在读取机会名单…</p>;
   return <div className={`${cards.page} ${styles.homePage}`}>
-    {query.isError ? <div role="alert"><h1>机会首页</h1><p>{opportunityV2ErrorMessage(query.error)}</p>
-      <ActionButton onClick={() => void query.refetch()}>重试</ActionButton></div>
-      : query.isPending ? <p role="status">正在读取机会名单…</p>
-      : query.data ? <OpportunityCommands key={query.data.week.week} domain={domain} week={query.data.week.week}>
-        <WeekContent page={query.data} domain={domain} week={week} />
-      </OpportunityCommands> : null}
+    {page ? <OpportunityCommands key={page.week.week} domain={domain} week={page.week.week} readFailed={query.isError}>
+      {content}
+    </OpportunityCommands> : content}
   </div>;
 }

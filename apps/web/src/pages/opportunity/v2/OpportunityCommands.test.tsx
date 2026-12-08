@@ -220,6 +220,22 @@ describe('机会卡 v2 命令', () => {
     expect(screen.getByRole('button', { name: '重试' })).toBeEnabled();
   });
 
+  it('已收到纠正回执时，读取失败保留成功通知，恢复后才显示归并链接', async () => {
+    const { user, readWeek } = setup({ post: (_, requestRef) => {
+      readWeek.mockImplementationOnce(() => Response.json({ code: 'opportunity_snapshot_unavailable' }, { status: 503 }));
+      return Response.json({ requestRef, ...reply({ pick: pickCard({ status: 'withdrawn', actions: [] }) }) });
+    } });
+    const dialog = await openCorrection(user, '标记选错');
+    await user.click(within(dialog).getByRole('radio', { name: '问题归并错了' }));
+    await user.click(within(dialog).getByRole('button', { name: '确认标记选错' }));
+    expect(await screen.findByText('机会卡数据尚未生成。')).toBeVisible();
+    expect(screen.getByText('已标记选错。')).toBeVisible();
+    expect(screen.queryByRole('link', { name: '去评论研究核对归并' })).toBeNull();
+    readWeek.mockReturnValue(weekPageFixture({ picks: [] }));
+    await user.click(screen.getByRole('button', { name: '重试' }));
+    expect(await screen.findByRole('link', { name: '去评论研究核对归并' })).toBeVisible();
+  });
+
   it('等待回执时用 Esc 关闭，焦点落在回执状态区', async () => {
     const { user } = setup({ post: () => new Promise<Response>(() => {}) });
     const dialog = await openCorrection(user, '标记选错');

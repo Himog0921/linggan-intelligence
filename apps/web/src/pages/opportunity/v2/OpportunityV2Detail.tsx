@@ -41,17 +41,20 @@ export function OpportunityV2DetailRoute({ domain, problem, week }: { domain: st
     void query.refetch();
   }
 
+  const data = query.data;
+  const content = unavailable || readV2ErrorCode(query.error) === 'problem_not_found'
+    ? <p role="alert">这个问题的详情已不可查看。问题可能已降为候选，或来源已撤回。</p>
+    : query.isError ? <div role="alert"><p>{opportunityV2ErrorMessage(query.error)}</p>
+      <ActionButton onClick={() => void query.refetch()}>重试</ActionButton></div>
+      : data ? <Detail key={data.problemRef} data={data} domain={domain} problem={problem}
+        updating={updating} onEvidence={observeEvidence} onUnavailable={() => setUnavailable(true)} />
+        : <p role="status">正在读取机会详情…</p>;
+
   return <section className={styles.page}>
     <Link className={styles.back} to={opportunityV2Link(domain, week)}>返回机会首页</Link>
-    {unavailable || readV2ErrorCode(query.error) === 'problem_not_found'
-      ? <p role="alert">这个问题的详情已不可查看。问题可能已降为候选，或来源已撤回。</p>
-      : query.isError ? <div role="alert"><p>{opportunityV2ErrorMessage(query.error)}</p>
-        <ActionButton onClick={() => void query.refetch()}>重试</ActionButton></div>
-      : query.isPending ? <p role="status">正在读取机会详情…</p>
-      : query.data ? <OpportunityCommands key={query.data.week} domain={domain} week={query.data.week}>
-        <Detail key={query.data.problemRef} data={query.data} domain={domain} problem={problem}
-          updating={updating} onEvidence={observeEvidence} onUnavailable={() => setUnavailable(true)} />
-      </OpportunityCommands> : null}
+    {data ? <OpportunityCommands key={data.week} domain={domain} week={data.week} readFailed={unavailable || query.isError}>
+      {content}
+    </OpportunityCommands> : content}
   </section>;
 }
 

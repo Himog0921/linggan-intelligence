@@ -30,8 +30,11 @@ export function OpportunityCommandDialog({ target, busy, retrying, notice, close
   const label = target.type === 'correct' ? (target.published ? '记为选错' : '标记选错') : '判错了';
   const disabled = busy || retrying;
 
+  const effect = target.type === 'dispute' ? '从下周一起生效。本周的选择结果保持原样。'
+    : target.published ? '保留原卡和发布结果。记录纠正原因，可从卡片撤销。'
+      : '撤回原卡。本周有可用候补时，按排名递补。';
   return <ModalDialog labelledBy={heading} className={dialogs.dialog} onClose={close} restoreFocus={fallback}>
-    <form onSubmit={event => {
+    <form className={dialogs.form} onSubmit={event => {
       event.preventDefault();
       if (!valid || disabled) return;
       const explanation = trimmed || null;
@@ -41,31 +44,35 @@ export function OpportunityCommandDialog({ target, busy, retrying, notice, close
         submit({ type: 'dispute', problemRef: target.problemRef, workRef: target.workRef, kind, note: explanation });
       }
     }}>
-      <div className={dialogs.head}><h2 id={heading}>{label}</h2></div>
+      <header className={dialogs.head}>
+        <div><small>{target.title}</small><h2 id={heading}>{label}</h2></div>
+        <button type="button" className={dialogs.textButton} onClick={close}>关闭</button>
+      </header>
       <div className={dialogs.body}>
-        <p>{target.title}</p>
-        <fieldset disabled={disabled}>
+        <p className={dialogs.help}>{effect}</p>
+        <fieldset className={dialogs.roles} disabled={disabled}>
           <legend>{target.type === 'correct' ? '纠正原因' : '判错类型'}</legend>
           {target.type === 'correct'
-            ? reasons.map(([value, name], index) => <label className={dialogs.check} key={value}>
-              <input type="radio" name={group} data-initial-focus={index === 0 || undefined}
-                checked={reason === value} onChange={() => setReason(value)} />{name}
+            ? reasons.map(([value, name], index) => <label key={value}>
+              <input type="radio" name={group} value={value} data-initial-focus={index === 0 || undefined}
+                checked={reason === value} onChange={() => setReason(value)} /><b>{name}</b>
             </label>)
-            : disputeKinds.map(([value, name], index) => <label className={dialogs.check} key={value}>
-              <input type="radio" name={group} data-initial-focus={index === 0 || undefined}
-                checked={kind === value} onChange={() => setKind(value)} />{name}
+            : disputeKinds.map(([value, name], index) => <label key={value}>
+              <input type="radio" name={group} value={value} data-initial-focus={index === 0 || undefined}
+                checked={kind === value} onChange={() => setKind(value)} /><b>{name}</b>
             </label>)}
-          <label>{reason === 'other' ? '说明（必填，1～200 字）' : '说明（选填，最多 200 字）'}
-            <input type="text" value={note} onChange={event => setNote(event.target.value)} aria-invalid={tooLong || undefined} />
-          </label>
-          {tooLong ? <p>说明最多填写 200 字。</p> : null}
         </fieldset>
+        <label>{reason === 'other' ? '说明（必填，1～200 字）' : '说明（选填，最多 200 字）'}
+          <input type="text" disabled={disabled} value={note} onChange={event => setNote(event.target.value)} aria-invalid={tooLong || undefined} />
+        </label>
+        {tooLong ? <p className={dialogs.help}>说明最多填写 200 字。</p> : null}
         {notice}
       </div>
-      <div className={dialogs.foot}>
+      <footer className={dialogs.foot}>
+        <span className={dialogs.spacer} />
         <ActionButton variant="quiet" onClick={close}>取消</ActionButton>
-        {retrying ? null : <ActionButton type="submit" disabled={!valid || busy}>确认{label}</ActionButton>}
-      </div>
+        {retrying ? null : <ActionButton type="submit" variant="primary" disabled={!valid || busy}>确认{label}</ActionButton>}
+      </footer>
     </form>
   </ModalDialog>;
 }
