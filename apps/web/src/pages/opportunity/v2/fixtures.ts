@@ -1,5 +1,5 @@
 // Synthetic A5/A4 response shapes for API and page proofs.
-import type { OpportunityDetail, PickCard, Rules, WeekPage, WhyFacts } from './types';
+import type { MentionedWork, OpportunityDetail, PickCard, Rules, SourcePage, Voice, WeekPage, WhyFacts } from './types';
 
 export const domainRef = '00000000-0000-4000-8000-000000000001';
 const monday = '2026-12-07';
@@ -56,3 +56,19 @@ export function detailFixture(): OpportunityDetail {
     kind: null, sampleSmall: null, pick: card, why: card.why, voices: [], angles: [], existing: { external: null, own: null }, history: [],
   };
 }
+
+export function sourcePageFixture<T>(items: T[], overrides: Partial<SourcePage<T>['page']> = {}, total = items.length): SourcePage<T> {
+  return { items, total, page: { limit: 10, hasMore: false, nextCursor: null, asOf: '2026-12-07T01:00:00Z', restarted: false, ...overrides } };
+}
+
+export const commentFixture: Voice = {
+  commentRef: { contentRef: 'synthetic-work', commentExternalId: 'synthetic-comment' },
+  text: '合成评论：每天和孩子一起把任务写在纸上。', likes: null,
+  commentedOn: '2026-11-29', timeBasis: 'first_observed',
+  work: { workRef: 'synthetic-work', title: '合成的作品' }, tombstone: false,
+};
+
+export const workFixtures: MentionedWork[] = [
+  { workRef: 'synthetic-work', title: '合成的作品', author: { creatorId: 'synthetic-creator', name: '合成作者' }, likes: 0, mentioners: 4, answer: null },
+  { workRef: 'synthetic-unknown-work', title: '人数未知的合成作品', author: { creatorId: 'synthetic-unknown-creator', name: null }, likes: null, mentioners: null, answer: null },
+];

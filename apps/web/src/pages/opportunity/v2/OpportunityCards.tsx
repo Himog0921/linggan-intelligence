@@ -22,12 +22,12 @@ export function OpportunityBadge({ tone, children }: { tone?: string; children: 
   return <span className={styles.badge} data-tone={tone}>{children}</span>;
 }
 
-function PickStatusBadge({ status }: { status: PickStatus }) {
+export function PickStatusBadge({ status }: { status: PickStatus }) {
   const [label, tone] = statusLabels[status];
   return <OpportunityBadge tone={tone}>{label}</OpportunityBadge>;
 }
 
-function PickActions({ card, domain, hintId }: { card: PickCard; domain: string; hintId: string }) {
+export function PickActions({ card, domain, hintId }: { card: PickCard; domain: string; hintId: string }) {
   return <span className={styles.row}>
     {card.actions.map(action => {
       const [label, variant] = actionLabels[action];

@@ -5,7 +5,7 @@ import { createServer } from 'node:http';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
-import { domainRef, pickCard, weekPageFixture, whyFacts } from '../../src/pages/opportunity/v2/fixtures.ts';
+import { commentFixture, detailFixture, domainRef, pickCard, sourcePageFixture, weekPageFixture, whyFacts, workFixtures } from '../../src/pages/opportunity/v2/fixtures.ts';
 
 const appDist = new URL('../../dist/', import.meta.url);
 const demoDist = new URL('../../../../docs/opportunity/v2-demo/dist/', import.meta.url);
@@ -56,6 +56,24 @@ const past = weekPageFixture({
   week: { ...base.week, ...base.availableWeeks[1], isCurrent: false, range: { start: '2026-11-30', end: '2026-12-06' } },
 });
 
+const detailPick = picks[1];
+const evidencePath = `/api/local/opportunity/v2/domains/${domainRef}/problems/${detailPick.problemRef}`;
+const detail = {
+  ...detailFixture(), problemRef: detailPick.problemRef, problem: detailPick.problem, why: detailPick.why, pick: detailPick,
+  readouts: { total: detailPick.total, recentNew: detailPick.recentNew, works: 2, externalAnswers: null },
+  history: [{ week: '2026-11-23', weekLabel: '第 48 周', pickRef: 'previous-pick', status: 'withdrawn', reads: null,
+    corrections: [{ decisionRef: 'historic-correction', kind: 'marked_wrong', reason: 'recently_done', at: '2026-11-26T01:00:00Z' }] }],
+};
+const detailComments = sourcePageFixture([
+  commentFixture,
+  { ...commentFixture, commentRef: { ...commentFixture.commentRef, commentExternalId: 'platform' },
+    text: '合成评论：放学后留一点空白时间，晚些再一起讨论。', timeBasis: 'platform', commentedOn: '2026-12-02', likes: 3 },
+  { ...commentFixture, commentRef: { ...commentFixture.commentRef, commentExternalId: 'withdrawn' }, tombstone: true, text: null },
+]);
+const detailTabs = [
+  ['comments', /^评论/], ['works', /^涉及作品/], ['existing', /^已有内容/], ['history', /^历史/],
+];
+
 const mime = { html: 'text/html', js: 'text/javascript', css: 'text/css', json: 'application/json', woff2: 'font/woff2', svg: 'image/svg+xml' };
 const server = createServer(async (request, response) => {
   const pathname = new URL(request.url, 'http://localhost').pathname;
@@ -96,6 +114,9 @@ try {
     },
     [`/api/local/opportunity/v2/domains/${domainRef}/weeks/current`]: current,
     [`/api/local/opportunity/v2/domains/${domainRef}/weeks/2026-11-30`]: past,
+    [evidencePath]: detail,
+    [`${evidencePath}/comments`]: detailComments,
+    [`${evidencePath}/works`]: sourcePageFixture(workFixtures),
   };
   await page.route('**/*', async route => {
     const url = new URL(route.request().url());
@@ -155,6 +176,79 @@ try {
   await page.getByRole('option', { name: '第 49 周' }).click();
   await page.getByRole('table', { name: '往期入选' }).waitFor();
   await screenshot('candidate-history');
+  const readouts = page.getByRole('group', { name: /^关键读数/ });
+  const decision = page.getByRole('complementary', { name: '选题决策' });
+  const capturePart = (locator, name) => locator.screenshot({ path: resolve(output, `${name}.png`), animations: 'disabled' });
+  const captureDetail = async label => {
+    await readouts.waitFor();
+    await page.getByRole('tabpanel', { name: /^评论/ }).getByRole('table').waitFor();
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+    await screenshot(`${label}-detail-1440`);
+    await capturePart(readouts, `${label}-detail-readouts`);
+    await capturePart(decision, `${label}-detail-decision`);
+    for (const [tab, name] of detailTabs) {
+      await page.getByRole('tab', { name }).click();
+      const panel = page.getByRole('tabpanel', { name });
+      await panel.locator('table, .notice, h2, h3, [class*="notice"]').first().waitFor();
+      await capturePart(panel, `${label}-detail-${tab}`);
+    }
+    const method = page.locator('summary').filter({ hasText: '数字怎么算' });
+    await method.click();
+    await capturePart(method.locator('..'), `${label}-detail-method`);
+  };
+
+  await page.goto(`${origin}/demo/`);
+  await waitForHome();
+  await page.getByRole('list', { name: '本周入选', exact: true }).getByRole('heading', { level: 3 }).nth(3).getByRole('link').click();
+  await captureDetail('demo');
+
+  await page.goto(`${origin}/opportunity?domain=${domainRef}&problem=${detailPick.problemRef}`);
+  await page.getByRole('heading', { name: detailPick.problem }).waitFor();
+  await captureDetail('candidate');
+  await page.getByRole('button', { name: /近 30 天新增/ }).click();
+  const selected = page.getByRole('tab', { name: '评论', selected: true });
+  assert(await selected.evaluate(element => document.activeElement === element));
+  await page.keyboard.press('End');
+  assert(await page.getByRole('tab', { name: '历史', selected: true }).evaluate(element => document.activeElement === element));
+  await page.keyboard.press('Home');
+  assert(await selected.evaluate(element => document.activeElement === element));
+  await page.getByRole('table', { name: '评论', exact: true }).waitFor();
+  const detailMeasurements = [];
+  for (const width of [1440, 1280, 1101, 1099, 1024, 720, 390]) {
+    await page.setViewportSize({ width, height: 1120 });
+    const layout = await decision.evaluate(element => {
+      const main = element.closest('main');
+      const readoutsGroup = main.querySelector('[aria-label="关键读数"]');
+      return {
+        viewport: document.documentElement.clientWidth, document: document.documentElement.scrollWidth,
+        main: main.clientWidth, mainScroll: main.scrollWidth,
+        decisionAbove: element.getBoundingClientRect().top < readoutsGroup.getBoundingClientRect().top,
+        position: getComputedStyle(element).position,
+      };
+    });
+    assert(layout.document <= layout.viewport && layout.mainScroll <= layout.main, `Detail overflow at ${width}px: ${JSON.stringify(layout)}`);
+    assert.equal(layout.decisionAbove, width < 1100, `Decision placement at ${width}px`);
+    assert.equal(layout.position, 'static');
+    const panelWidths = {};
+    for (const [tab, name] of detailTabs.slice(1)) {
+      await page.getByRole('tab', { name }).click();
+      const panel = page.getByRole('tabpanel', { name });
+      await panel.locator('table, h2').first().waitFor();
+      panelWidths[tab] = await panel.evaluate(element => {
+        const main = element.closest('main');
+        return { document: document.documentElement.scrollWidth, mainScroll: main.scrollWidth };
+      });
+      assert(panelWidths[tab].document <= layout.viewport && panelWidths[tab].mainScroll <= layout.main,
+        `Detail ${tab} overflow at ${width}px: ${JSON.stringify(panelWidths[tab])}`);
+    }
+    detailMeasurements.push({ width, ...layout, panelWidths });
+    await page.getByRole('tab', { name: '评论', exact: true }).click();
+    await page.getByRole('table', { name: '评论', exact: true }).waitFor();
+    await page.locator('main').evaluate(element => { element.scrollTop = 0; window.scrollTo(0, 0); });
+    await screenshot(`candidate-detail-width-${width}`);
+  }
+  await writeFile(resolve(output, 'detail-measurements.json'), `${JSON.stringify(detailMeasurements, null, 2)}\n`);
+  console.table(detailMeasurements.map(({ panelWidths: _panels, ...layout }) => layout));
   assert.deepEqual(errors, []);
   await writeFile(resolve(output, 'measurements.json'), `${JSON.stringify(measurements, null, 2)}\n`);
   console.table(measurements);
