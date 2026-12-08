@@ -113,6 +113,20 @@ try {
         await page.locator("#ops-page-summary").innerText(),
         /共 67 条/,
       );
+      const people = [
+        page.getByRole("navigation", { name: "运营人", exact: true }).getByText("运营甲", { exact: true }),
+        page.locator("#ops-rows").getByText("运营甲", { exact: true }).first(),
+      ];
+      for (const name of people) {
+        const positions = await name.evaluate((label) => {
+          const center = (element) => {
+            const { top, height } = element.getBoundingClientRect();
+            return top + height / 2;
+          };
+          return [center(label), center(label.previousElementSibling), center(label.closest("button, td"))];
+        });
+        assert.ok(positions.every(y => Math.abs(y - positions[0]) <= 1), positions.join(", "));
+      }
       await page.getByRole("button", { name: "下一页", exact: true }).click();
       await wait(
         async () =>
@@ -240,6 +254,8 @@ try {
       .locator("#ops-rows > tr")
       .filter({ hasText: "SYNTHETIC 账号丙" });
     assert.equal(await unknown.getByRole("cell").nth(followerColumn).innerText(), "—");
+    assert.equal(await zero.getByRole("link", { name: "SYNTHETIC 账号乙", exact: true }).getAttribute("href"), "https://v.douyin.com/SYN/");
+    assert.equal(await unknown.getByRole("link", { name: "SYNTHETIC 账号丙", exact: true }).count(), 0);
     await page.getByRole("group").count();
     await page.getByText("全部业务", { exact: true }).first().click();
     await page.getByRole("button", { name: /合成业务二.*1 个账号/ }).click();
@@ -596,7 +612,7 @@ try {
     assert.equal(recorded.request().postDataJSON().changes.rateBps, 1234);
     await dialog.waitFor({ state: "hidden" });
     await page.getByRole("status").filter({ hasText: "已保存发布记录。" }).waitFor();
-    const rate = row.getByRole("cell").filter({ hasText: /^12\.34%\s*手填$/ });
+    const rate = row.getByRole("cell").filter({ hasText: /^12\.34%$/ });
     await rate.waitFor();
     await page.screenshot({ path: path.join(dir, "1440-cover-click-rate-feedback.png") });
     await page.reload({ waitUntil: "networkidle" });
@@ -621,13 +637,18 @@ try {
     await editor.getByLabel("发布日期", { exact: true }).fill("2026-10-05");
     await editor.getByLabel("阅读量", { exact: true }).fill("0");
     await editor.getByLabel("点赞", { exact: true }).fill("26");
+    await editor.getByLabel("收藏", { exact: true }).fill("27");
+    await editor.getByLabel("评论", { exact: true }).fill("28");
     await editor.getByRole("textbox", { name: "封面点击率", exact: true }).fill("13.25");
     await page.screenshot({ path: path.join(dir, "1440-publication-editor.png") });
     await editor.getByRole("button", { name: "保存", exact: true }).click();
     await editor.waitFor({ state: "hidden" });
     const changed = page.getByRole("row").filter({ hasText: "合成已修正发布" });
     await changed.getByText("2026-10-05", { exact: true }).waitFor();
-    await changed.getByRole("cell").filter({ hasText: /^13\.25%\s*手填$/ }).waitFor();
+    for (const value of ["26", "27", "28", "13.25%"]) {
+      await changed.getByRole("cell", { name: value, exact: true }).waitFor();
+    }
+    assert.equal(await changed.getByText("手填", { exact: true }).count(), 0);
     const details = await json(`/api/local/ops/publications?publication_ref=${ref}`);
     assert.equal(details.body.items[0].views.value, 0);
     assert.equal(details.body.items[0].likes, 26);

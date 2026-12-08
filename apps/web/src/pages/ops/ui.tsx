@@ -4,10 +4,7 @@ import { c } from "./styles";
 import { count, percent, safeHref } from "./format";
 export function CoverClickRate({ value, source }: { value: number | null; source: "manual" | "imported" | null }) {
   if (value === null) return <Missing title={source === "manual" ? "已手工清除为未填" : "封面点击率未填"} />;
-  return <span className={c("ops-cover-rate-value")} title={source === "imported" ? "历史迁入" : undefined}>
-    {percent(value, 2)}
-    {source === "manual" ? <small>手填</small> : null}
-  </span>;
+  return <span title={source === "imported" ? "历史迁入" : undefined}>{percent(value, 2)}</span>;
 }
 export function Missing({
   title = "没有值或未知",
@@ -37,7 +34,7 @@ export function Tag({
     </span>
   );
 }
-export function NumberCell({ value, manual = false }: { value: number | null; manual?: boolean }) {
+export function NumberCell({ value }: { value: number | null }) {
   const f = count(value);
   return (
     <td className={c("ops-number")}>
@@ -46,7 +43,6 @@ export function NumberCell({ value, manual = false }: { value: number | null; ma
       ) : (
         <span title={f.title || undefined}>{f.text}</span>
       )}
-      {manual ? <small className={c("ops-metric-source")}>手填</small> : null}
     </td>
   );
 }

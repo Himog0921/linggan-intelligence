@@ -276,8 +276,8 @@ function dailyItem(r: R) {
     published: n(r, "published"),
     linksOpened: nn(r, "linksOpened"),
     followersGained: nn(r, "followersGained"),
-    returnCardsCount: d.optNum(r, "returnCardsCount"),
-    returnCardsOnly: d.optBool(r, "returnCardsOnly") === true,
+    pushCardsCount: d.optNum(r, "pushCardsCount"),
+    pushCardsOnly: d.optBool(r, "pushCardsOnly") === true,
     addRate: nn(r, "addRate"),
     hits: n(r, "hits"),
     monthFollowersGained: nn(r, "monthFollowersGained"),
@@ -285,7 +285,7 @@ function dailyItem(r: R) {
     execution: enumeration(r, "execution", [
       "not_published",
       "not_filled",
-      "return_cards_pending",
+      "push_cards_pending",
       "praise",
       "pending_views",
       "done",
@@ -478,7 +478,7 @@ export async function createNativePublicationBatch(commands: readonly (NativePub
 
 export type NativeDailyCommand = {
   dailyRef?: string | null;
-  businessDate: string; linksOpenedCount: number | null; followersGained: number | null; returnCardsCount?: number;
+  businessDate: string; linksOpenedCount: number | null; followersGained: number | null; pushCardsCount?: number;
   expectedVersion: number | null;
 };
 export async function recordNativeDaily(command: NativeDailyCommand & { requestId: string }) {
