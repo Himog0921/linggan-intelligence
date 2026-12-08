@@ -107,6 +107,12 @@ elif tool == "launchctl":
         state["loaded"][label] = True; save(); sys.exit(0)
     fail()
 elif tool == "docker":
+    if args == ["port", "synthetic_external", "5432/tcp"]:
+        print("127.0.0.1:54322" if state.get("external_port_mismatch") else "127.0.0.1:54321"); sys.exit(0)
+    if args[:4] == ["inspect", "--type", "container", "--format"] and args[-1] == "synthetic_external":
+        if not state.get("external_mount_mismatch"):
+            print("/var/lib/postgresql/data")
+        sys.exit(0)
     if args[:3] != ["exec", "--env", "PGPASSWORD"] or state["password"] in " ".join(args): fail()
     if os.environ.get("PGPASSWORD") != state["password"]: fail()
     if "default_transaction_read_only=on" not in os.environ.get("PGOPTIONS", "") or os.environ.get("PGCONNECT_TIMEOUT") != "5": fail()
@@ -116,6 +122,16 @@ elif tool == "docker":
     elif "'ai-drain-snapshot.v1'" in sql: print(json.dumps(state["snapshot"]))
     elif "SELECT count(*) FROM linggan_model_invocation" in sql: print(state["snapshot"]["runningInvocations"])
     elif "SELECT migration_id FROM" in sql: print("0131_ai_gen1_provider\n0140_ai_gen1_writing")
+    else: fail()
+    sys.exit(0)
+elif tool == "psql":
+    if args[:12] != ["-X", "-w", "-v", "ON_ERROR_STOP=1", "-h", "127.0.0.1", "-p", "54321", "-U", "linggan_dev_admin", "-d", "synthetic_owned"]: fail()
+    if os.environ.get("PGPASSWORD") != state["password"] or os.environ.get("PGHOSTADDR") != "127.0.0.1": fail()
+    if "default_transaction_read_only=on" not in os.environ.get("PGOPTIONS", ""): fail()
+    sql = args[-1]
+    if sql == "SHOW data_directory": print("/var/lib/postgresql/data")
+    elif "to_regclass('linggan_ai_executor_current')" in sql: print("1,1")
+    elif "'ai-drain-snapshot.v1'" in sql: print(json.dumps(state["snapshot"]))
     else: fail()
     sys.exit(0)
 elif tool == "cargo":

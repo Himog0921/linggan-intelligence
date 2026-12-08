@@ -35,20 +35,20 @@ created=1
 for _ in {1..30};do docker exec "$proof_container" pg_isready -h 127.0.0.1 -p 5432 -U "$proof_user" -d "$proof_database" >/dev/null 2>&1 && break;sleep 1;done
 docker exec "$proof_container" pg_isready -h 127.0.0.1 -p 5432 -U "$proof_user" -d "$proof_database" >/dev/null 2>&1 || { echo 'runtime schema proof PostgreSQL did not become TCP-ready within 30 seconds' >&2; exit 1; }
 psql_in_container(){ docker exec -i "$proof_container" psql -X -v ON_ERROR_STOP=1 -U "$proof_user" -d "$proof_database" "$@"; }
+migration_psql(){ psql_in_container "$@"; }
 # Evaluate the source functions, with only the migration body's connection/startup
 # preamble omitted. Production ordering, historical scaffold and checksums are unchanged.
 python3 - "$project_root/scripts/local-runtime.sh" > "$proof_dir/migration-functions.sh" <<'PY'
 import re,sys
 source=open(sys.argv[1]).read()
-for name in ['prepare_historical_comment_schema','apply_migration_once','migrate']:
+for name in ['prepare_historical_comment_schema','ensure_migration_ledger','apply_migration_once','apply_migrations']:
  match=re.search(r'^'+name+r'\(\) \{\n.*?^\}',source,re.M|re.S)
  if not match:raise SystemExit('missing runtime function '+name)
  body=match.group()
- if name=='migrate':
-  start=body.index('  ensure_migration_ledger\n')
-  body='migrate() {\n'+body[start:]
+ if name=='apply_migrations':
+  body=body.replace('apply_migrations() {','migrate() {',1)
  print(body)
- if name=='migrate':
+ if name=='apply_migrations':
   boundary='  apply_migration_once "0196_content_understanding" '
   if boundary not in body:raise SystemExit('missing content understanding migration boundary')
   prefix=body[:body.index(boundary)]
@@ -59,10 +59,6 @@ for name in ['prepare_historical_comment_schema','apply_migration_once','migrate
   prefix=body[:body.index(boundary)]
   print(prefix.replace('migrate() {','migrate_before_comment_cutover() {',1)+'}')
 PY
-ensure_migration_ledger(){ psql_in_container >/dev/null <<'SQL'
-CREATE TABLE IF NOT EXISTS linggan_local_schema_migration(migration_id text PRIMARY KEY,migration_sha256 text NOT NULL CHECK(migration_sha256 ~ '^[0-9a-f]{64}$'),applied_at timestamptz NOT NULL DEFAULT clock_timestamp());
-SQL
-}
 # shellcheck disable=SC1090
 source "$proof_dir/migration-functions.sh"
 migrate > "$proof_dir/first.log" 2>&1
