@@ -10,7 +10,7 @@ use sqlx::Row;
 
 use super::super::{LATEST_VIEWS_CTE, OpsBusiness, OpsReadError};
 use super::attention::OverviewAttention;
-use super::{OverviewWindow, PENDING_VIEWS_OVERDUE_DAYS, ratio_pct};
+use super::{OVERVIEW_PUBLICATIONS_CTE, OverviewWindow, PENDING_VIEWS_OVERDUE_DAYS, ratio_pct};
 use crate::ops_ledger::XHS_HIT_VIEW_THRESHOLD;
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -43,11 +43,11 @@ pub struct OverviewRankingRow {
     pub platform: Option<&'static str>,
     pub sparkline: Vec<Option<i64>>,
     pub responsible_accounts: i64,
-    pub published: i64,
+    pub published: Option<i64>,
     pub links_opened: Option<i64>,
     pub followers_gained: Option<i64>,
     pub conversion_rate: Option<f64>,
-    pub hits: i64,
+    pub hits: Option<i64>,
     pub pending_views: i64,
     /// The most severe item this operator has in 今日必须处理: severity, kind and, for a drop, the
     /// metric that fell.
@@ -103,9 +103,12 @@ pub(super) async fn operators(
         }
     }
     let accounts = sqlx::query(
-        "SELECT operator_name AS operator, count(*) AS accounts FROM linggan_ops_account \
-          WHERE ledger_state = 'in_ledger' AND operator_name IS NOT NULL \
-            AND ($1::uuid IS NULL OR domain_ref = $1) \
+        "SELECT m.display_name AS operator, count(*) AS accounts \
+           FROM linggan_ops_account a \
+           JOIN linggan_ops_member m ON m.member_ref=a.current_responsible_member_ref AND m.state='active' \
+          WHERE ((a.source_system='content_workbench' AND a.ledger_state='in_ledger') \
+              OR (a.source_system='linggan_native' AND a.native_record_state='active')) \
+            AND ($1::uuid IS NULL OR a.domain_ref=$1) \
           GROUP BY 1",
     )
     .bind(business.domain_ref())
@@ -121,43 +124,41 @@ pub(super) async fn operators(
 }
 
 /// Counted current and previous figures by publisher, plus the overdue-view backlog, which does
-/// not depend on the window. With nothing migrated in the window the ranges are NULL and only the
-/// backlog counts.
+/// not depend on the window. Current figures include registered publications beyond the import cutoff.
 async fn publication_rows(
     database: &Database,
     business: OpsBusiness,
     window: &OverviewWindow,
 ) -> Result<Vec<sqlx::postgres::PgRow>, sqlx::Error> {
-    let counted = window.counted();
-    let (current, previous) = (counted.map(|(c, _)| c), counted.map(|(_, p)| p));
+    let current = &window.current;
+    let previous = window.previous.as_ref();
     sqlx::query(sqlx::AssertSqlSafe(format!(
-        "WITH {LATEST_VIEWS_CTE} \
-         SELECT p.publisher_name AS operator, \
-                count(*) FILTER (WHERE p.published_business_date BETWEEN $3::date AND $4::date) AS cur_published, \
-                count(*) FILTER (WHERE p.published_business_date BETWEEN $5::date AND $6::date) AS prev_published, \
+        "WITH {LATEST_VIEWS_CTE}, {OVERVIEW_PUBLICATIONS_CTE} \
+         SELECT p.operator, \
+                count(*) FILTER (WHERE p.business_date BETWEEN $3::date AND $4::date) AS cur_published, \
+                count(*) FILTER (WHERE p.business_date BETWEEN $5::date AND $6::date) AS prev_published, \
                 count(*) FILTER (WHERE p.platform = 'xhs' AND lv.view_count >= $2 \
-                                   AND p.published_business_date BETWEEN $3::date AND $4::date) AS cur_hits, \
-                bool_or(p.platform = 'xhs') FILTER (WHERE p.published_business_date BETWEEN $3::date AND $4::date) AS cur_xhs, \
-                bool_or(p.platform = 'douyin') FILTER (WHERE p.published_business_date BETWEEN $3::date AND $4::date) AS cur_douyin, \
+                                   AND p.business_date BETWEEN $3::date AND $4::date) AS cur_hits, \
+                bool_or(p.platform = 'xhs') FILTER (WHERE p.business_date BETWEEN $3::date AND $4::date) AS cur_xhs, \
+                bool_or(p.platform = 'douyin') FILTER (WHERE p.business_date BETWEEN $3::date AND $4::date) AS cur_douyin, \
                 count(*) FILTER (WHERE p.platform = 'xhs' AND lv.view_count IS NULL \
-                                   AND $7::date - p.published_business_date >= $8) AS pending_views, \
-                min(p.published_business_date) FILTER (WHERE p.platform = 'xhs' AND lv.view_count IS NULL \
-                                   AND $7::date - p.published_business_date >= $8)::text AS oldest_pending \
-           FROM linggan_ops_publication p \
-           LEFT JOIN linggan_ops_account a ON a.account_ref = p.account_ref \
-           LEFT JOIN latest_views lv ON lv.publication_ref = p.publication_ref \
-          WHERE linggan_ops_publication_visible(p,NULL::linggan_ops_account,NULL,NULL) \
-            AND p.publisher_name IS NOT NULL AND ($1::uuid IS NULL OR a.domain_ref = $1) \
+                                   AND $7::date - p.business_date >= $8) AS pending_views, \
+                min(p.business_date) FILTER (WHERE p.platform = 'xhs' AND lv.view_count IS NULL \
+                                   AND $7::date - p.business_date >= $8)::text AS oldest_pending \
+           FROM overview_publications p LEFT JOIN latest_views lv USING (publication_ref) \
+          WHERE p.operator IS NOT NULL AND ($1::uuid IS NULL OR p.domain_ref=$1) \
+            AND (p.source_system='linggan_native' OR p.business_date <= $9::date) \
           GROUP BY 1"
     )))
     .bind(business.domain_ref())
     .bind(XHS_HIT_VIEW_THRESHOLD)
-    .bind(current.map(|range| range.from.as_str()))
-    .bind(current.map(|range| range.to.as_str()))
+    .bind(&current.from)
+    .bind(&current.to)
     .bind(previous.map(|range| range.from.as_str()))
     .bind(previous.map(|range| range.to.as_str()))
     .bind(&window.today)
     .bind(PENDING_VIEWS_OVERDUE_DAYS)
+    .bind(window.complete_through.as_deref())
     .fetch_all(database.pool())
     .await
 }
@@ -166,9 +167,8 @@ async fn daily_rows(
     database: &Database,
     window: &OverviewWindow,
 ) -> Result<Vec<sqlx::postgres::PgRow>, sqlx::Error> {
-    let Some((current, previous)) = window.counted() else {
-        return Ok(Vec::new());
-    };
+    let current = &window.current;
+    let previous = window.previous.as_ref();
     sqlx::query(
         "SELECT operator_name AS operator, \
                 count(*) FILTER (WHERE business_date BETWEEN $1::date AND $2::date) AS cur_rows, \
@@ -178,13 +178,16 @@ async fn daily_rows(
                 sum(followers_gained) FILTER (WHERE business_date BETWEEN $3::date AND $4::date)::bigint AS prev_followers \
            FROM linggan_ops_daily_report \
           WHERE missing_since_batch_ref IS NULL \
-            AND business_date BETWEEN least($1::date, $3::date) AND greatest($2::date, $4::date) \
+            AND (links_opened_count IS NOT NULL OR followers_gained IS NOT NULL) \
+            AND (source_system='linggan_native' OR business_date <= $5::date) \
+            AND (business_date BETWEEN $1::date AND $2::date OR business_date BETWEEN $3::date AND $4::date) \
           GROUP BY 1",
     )
     .bind(&current.from)
     .bind(&current.to)
-    .bind(&previous.from)
-    .bind(&previous.to)
+    .bind(previous.map(|day| day.from.as_str()))
+    .bind(previous.map(|day| day.to.as_str()))
+    .bind(window.complete_through.as_deref())
     .fetch_all(database.pool())
     .await
 }
@@ -197,7 +200,9 @@ async fn sparkline_rows(
         "SELECT operator_name AS operator, (business_date - ($1::date - 6))::int AS day_index, followers_gained \
            FROM linggan_ops_daily_report \
           WHERE missing_since_batch_ref IS NULL \
-            AND business_date BETWEEN $1::date - 6 AND $1::date AND business_date <= $2::date",
+            AND business_date BETWEEN $1::date - 6 AND $1::date \
+            AND (source_system='linggan_native' OR business_date <= $2::date) \
+            AND followers_gained IS NOT NULL",
     )
     .bind(&window.today)
     .bind(window.complete_through.as_deref())
@@ -209,12 +214,14 @@ async fn sparkline_rows(
 pub(super) fn ranking(
     operators: &[OperatorFigures],
     attention: &OverviewAttention,
+    has_covered_days: bool,
 ) -> Vec<OverviewRankingRow> {
     let mut rows: Vec<OverviewRankingRow> = operators
         .iter()
         .filter(|figures| figures.current_published > 0 || figures.current_daily_rows > 0)
         .map(|figures| {
             let risk = attention.risk_of(&figures.name);
+            let observed_publications = has_covered_days || figures.current_published > 0;
             OverviewRankingRow {
                 operator: figures.name.clone(),
                 platform: match (figures.xhs, figures.douyin) {
@@ -225,11 +232,11 @@ pub(super) fn ranking(
                 },
                 sparkline: figures.sparkline.clone(),
                 responsible_accounts: figures.responsible_accounts,
-                published: figures.current_published,
+                published: observed_publications.then_some(figures.current_published),
                 links_opened: figures.current_links,
                 followers_gained: figures.current_followers,
                 conversion_rate: ratio_pct(figures.current_followers, figures.current_links),
-                hits: figures.current_hits,
+                hits: observed_publications.then_some(figures.current_hits),
                 pending_views: figures.pending_views,
                 risk: risk.map(|item| item.severity),
                 risk_kind: risk.map(|item| item.kind),

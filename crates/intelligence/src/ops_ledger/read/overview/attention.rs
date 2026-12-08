@@ -210,7 +210,7 @@ async fn owner_mismatches(
     business: OpsBusiness,
     window: &OverviewWindow,
 ) -> Result<Vec<OverviewAttentionItem>, OpsReadError> {
-    let Some((covered, _)) = window.counted() else {
+    let Some(covered) = &window.covered else {
         return Ok(Vec::new());
     };
     let rows = sqlx::query(
@@ -299,7 +299,7 @@ mod tests {
             total_count: all.len(),
             all,
         };
-        let rows = ranking(&[figures], &attention);
+        let rows = ranking(&[figures], &attention, true);
         assert_eq!(
             (rows[0].risk, rows[0].risk_kind, rows[0].risk_metric),
             (Some("high"), Some("drop"), Some("published"))

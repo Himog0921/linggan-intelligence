@@ -620,6 +620,18 @@ try {
     await row.getByRole("button", { name: "编辑", exact: true }).waitFor();
     await page.screenshot({ path: path.join(dir, "1440-cover-click-rate-saved.png") });
   });
+  await step("a recorded publication after import coverage is visible in the overview", async () => {
+    const accounts = await json("/api/local/ops/accounts?domain=all");
+    const account = accounts.body.items.find(item => item.name === "SYNTHETIC 账号甲");
+    const created = await json("/api/local/ops/native/publications", {
+      requestId: crypto.randomUUID(), accountRef: account.ref, publishedOn: "2026-10-20",
+      publicationUrl: "https://www.xiaohongshu.com/explore/6650a1b2c3d4e5f607182ab9",
+    });
+    assert.equal(created.status, 201, JSON.stringify(created.body));
+    await go("overview", "domain=all&slice=custom&from=2026-10-20&to=2026-10-20");
+    await page.getByRole("img", { name: "小红书 1 篇，抖音 0 篇" }).waitFor();
+    assert.match(await page.locator("#ops-window").innerText(), /原生登记 2026-10-20/);
+  });
   await step("native publication edits apply together, and a confirmed deletion can be restored", async () => {
     const accounts = await json("/api/local/ops/accounts?domain=all");
     const account = accounts.body.items.find(item => item.name === "SYNTHETIC 账号甲");

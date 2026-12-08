@@ -106,7 +106,7 @@ export function OverviewPage({ business }: { business: string }) {
         />
         <div className={c("ops-tools", "ops-window-tools")}>
           <span id="ops-window" className={c("ops-counts")} aria-live="polite">
-            {data ? f.windowLine(data.window, data.asOf) : ""}
+            {data ? f.windowLine(data.window, data.asOf, data.nativeFacts.latestBusinessDate) : ""}
           </span>
         </div>
       </div>
@@ -130,11 +130,6 @@ export function OverviewPage({ business }: { business: string }) {
       >
         {data ? (
           <>
-            {data.nativeFacts.observed ? (
-              <p className={c("ops-scope-note")}>
-                原生当前事实（非连续覆盖）· 最晚登记日 {data.nativeFacts.latestBusinessDate || "未知"}：发布 {f.number(data.nativeFacts.published)} · 打开 {f.number(data.nativeFacts.linksOpened)} · 加微 {f.number(data.nativeFacts.followersGained)} · 小红书爆款 {f.number(data.nativeFacts.hits)}。
-              </p>
-            ) : null}
             <section className={c("ops-hero-v2")} aria-label="经营结果与加微目标">
               <div className={c("ops-results-v2")}>
                 <div className={c("ops-lead-readout-v2")}>
@@ -145,7 +140,7 @@ export function OverviewPage({ business }: { business: string }) {
                   <div className={c("ops-hero-number-v2")}>
                     <strong
                       data-state={data.kpi.current.followersGained === null ? "unknown" : undefined}
-                      title={data.kpi.current.followersGained === null ? "这段时间未迁入每日数据，未知不等于零" : ""}
+                      title={data.kpi.current.followersGained === null ? "所选时段未记录加微数" : ""}
                     >
                       {f.number(data.kpi.current.followersGained)}
                     </strong>
@@ -155,7 +150,7 @@ export function OverviewPage({ business }: { business: string }) {
                     <span>
                       {data.window.previous
                         ? `上期同天数 ${f.number(data.kpi.previous.followersGained)}`
-                        : "本期尚无完整迁入日，不比上期"}
+                        : "暂无可比的上期数据"}
                     </span>
                     <Delta value={data.kpi.delta.followersGainedPct} />
                   </div>
