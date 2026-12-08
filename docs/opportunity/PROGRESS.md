@@ -913,3 +913,10 @@ OpportunityDetail 的空排名与未知读数：
 - `bash scripts/ci-preflight.sh origin/main` → exit 0，54 项 Node 检查和 3 项 Python 测试通过。 `node scripts/check-opportunity-clippy.mjs` → exit 0，机会卡范围诊断 0 条。无迁移文件变更，未运行迁移链专项。
 - `node docs/opportunity/v2-demo/build.mjs && node apps/web/test/e2e/opportunity-v2-visual.mjs` → exit 0。合成 Chromium 验证对话框首项聚焦、Esc 及焦点返回。一次合成领取从点击到卡片 DOM 更新 14 ms，从点击到绘制后的一帧 38 ms。截图和 `a8-interaction.json` 随 `opportunity-v2-visual` CI 证据保留。浏览器只请求临时回环接口桩。
 - 运行库未连接或迁移，未部署，线上开关未变更，未真实采集或调用模型。
+
+## 2026-12-08 GA 计划
+
+- 状态：done（仅文档）
+- 新增 [GA_PLAN_V2.md](GA_PLAN_V2.md)：负责人授权本机迁移、部署并打开 v2 开关；周中上线的当周记为第 0 周，不计入前 4 个完整选择周；含上线前后核对、纠正率口径、每周只读查询和退路。
+- 第 5.3 节的两段只读查询已逐列对照 0249、0257、0260、0272 的表和视图定义，以及周回执的序列化字段；尚未在真实库执行。
+- 没有改代码，没有迁移或部署。
