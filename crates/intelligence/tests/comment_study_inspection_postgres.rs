@@ -323,6 +323,6 @@ async fn versions_pagination_is_not_comment_count_and_cursors_cannot_cross_resou
     query.limit = Some(101);
     assert!(matches!(
         read_comment_history(&db, &query).await,
-        Err(StudyCatalogError::InvalidLimit)
+        Err(StudyCatalogError::InvalidLimit { max: 100 })
     ));
 }

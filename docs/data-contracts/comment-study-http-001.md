@@ -28,7 +28,7 @@ HTTP 只负责参数、来源 guard 和 DTO。业务入口是 Rust `start_study_
 
 错误响应固定：`{error:{code,message,retryable,details},requestRef}`。details 只包含安全数量与状态；禁止 SQL、DSN、secret、provider 原始正文或真实评论。code 见 §12。没有请求 UUID 时 requestRef 可 NULL。
 
-列表默认 limit=50，允许 1–100；单次 Run 仍 ≤100 篇、≤3000 Target。page 不是提交上限；能浏览全部作品，不意味着一次研究全站。
+列表默认 limit=50。除评论目录 `/comments` 允许 1–200 外，其余列表允许 1–100。单次 Run 仍 ≤100 篇、≤3000 Target。page 不是提交上限；能浏览全部作品，不意味着一次研究全站。
 
 ### 1.2 稳定分页
 
@@ -60,7 +60,7 @@ costSummary 恰含 recordingState(`full/legacy_partial/unavailable`)、tokenLimi
 | GET `/catalog-summary` | 同目录筛选（含 minLikes、postUsage、problemRef；不含 sort），但无 cursor/limit | 当前原声、可研究、身份未知、作者声音、无效、待清洗数量及 asOf |
 | POST `/selection-preview` | 与启动命令相同的 domainRef/policyRef/scope/mode/limits，不含 requestRef | 不持久化样本、不占位、不外发；返回可预估的选择数量和限制 |
 
-数字分页：`/comments` 可传 `offset`（0–100000，默认不传）。传入 `offset` 时，服务端忽略 `cursor`，以新的 asOf 按同一排序跳过前 `offset` 行，并在 `page.offset` 回显该值。`offset` 与 `limit` 一样不进入 scopeHash。响应 `page.totalCount` 为当前筛选下可翻页的总行数，等于 `summary.displayableCommentCount`，两种分页方式都返回。`nextCursor` 仍按本页末行生成，可继续使用游标翻页。
+数字分页：`/comments` 的接口默认 limit=50，允许 1–200。可传 `offset`（0–100000，默认不传）。传入 `offset` 时，服务端忽略 `cursor`，以新的 asOf 按同一排序跳过前 `offset` 行，并在 `page.offset` 回显该值。`offset` 与 `limit` 一样不进入 scopeHash。响应 `page.totalCount` 为当前筛选下可翻页的总行数，等于 `summary.displayableCommentCount`，两种分页方式都返回。`nextCursor` 仍按本页末行生成，可继续使用游标翻页。
 
 按需求筛选：`/comments` 与 `/catalog-summary` 可传 `problemRef`。只保留当前有效研究结果中有信号归属该需求的评论。传入的需求若已被合并，按有效重定向解析到当前需求后再筛选，因此用被合并方和合并后的需求筛选结果相同。归属读取 `linggan_comment_problem_support`，与需求详情代表原声同口径，已受限评论不计入。需求不存在、属于其他领域、不是 V2 需求，或当前需求的定义来源已撤回时，返回空列表，不报错。`problemRef` 可与其他筛选及 `offset` 同用，`page.totalCount` 与 `summary` 都按筛选后计算。`problemRef` 进入 scopeHash，不带该筛选时发出的游标不能用于带筛选的读取；反之亦然。nil UUID 视为无效查询。
 

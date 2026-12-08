@@ -1,7 +1,8 @@
 import type { CommentItem } from './commentDtos';
 import { label, signalKindLabel, targetStateLabel } from './labels';
 
-export const PAGE_SIZES = ['10', '20', '50'] as const;
+export const PAGE_SIZES = ['20', '50', '100', '200'] as const;
+export const DEFAULT_PAGE_SIZE = PAGE_SIZES[0];
 export type PageSize = typeof PAGE_SIZES[number];
 export interface CommentFilters {
   q: string; searchScope: 'comment' | 'work'; studyState: string; signalKind: string | null; voiceRole: string; sort: string; minLikes: string | null; postUsage: string;
@@ -23,7 +24,7 @@ export function commentFilters(params: URLSearchParams, saved?: CommentFilters |
     sort: valueIn(params.get('sort'), ['received_desc', 'like_desc'], 'like_desc'), minLikes: positive(params.get('minLikes')),
     postUsage: valueIn(params.get('postUsage'), ['all', 'unused', 'used'], 'all'), cursor, history: saved?.cursor === cursor ? saved.history : [],
     workLabel: saved?.workLabel ?? '', workChoices: saved?.workChoices ?? [],
-    page: Number(positive(params.get('page')) ?? 1), size: valueIn(params.get('size'), [...PAGE_SIZES], '10') as PageSize,
+    page: Number(positive(params.get('page')) ?? 1), size: valueIn(params.get('size'), [...PAGE_SIZES], DEFAULT_PAGE_SIZE) as PageSize,
     supportOf: params.get('supportOf'),
   };
 }

@@ -5,10 +5,11 @@ import { ActionButton } from '../../../shared/ActionButton';
 import { SelectField } from '../../../shared/SelectField';
 import { PostUsageControl } from './CommentCells';
 import { parseComments, type CommentItem } from './commentDtos';
-import { commentEligibility, commentFilters, commentStatus, commentStatusInfo, PAGE_SIZES, shortBeijingDate, type CommentFilters, type PageSize } from './commentModel';
+import { commentEligibility, commentFilters, commentStatus, commentStatusInfo, DEFAULT_PAGE_SIZE, PAGE_SIZES, shortBeijingDate, type CommentFilters, type PageSize } from './commentModel';
 import { CrIcon } from './CrIcon';
 import { errorText, num, studyTime } from './format';
-import { signalKindLabel, workTitleSourceLabel } from './labels';
+import { signalKindLabel } from './labels';
+import { CommentWorkCell } from './CommentWorkCell';
 import { parseWorkCatalog } from './methodDtos';
 import { commentIdentity, studyRead, useStudyRead, type SelectedComment, type StudyNavigation } from './studyApi';
 import { previewSelection, readProblem, type PreviewPlan } from './understandingApi';
@@ -83,7 +84,7 @@ export function CommentsView({ domain, nav, selected, onSelected, requestRefs }:
     url.searchParams.set('view', 'comments'); url.searchParams.set('domain', domain);
     const fields = [['q', next.q], ['searchScope', next.searchScope === 'comment' ? null : next.searchScope], ['workRef', next.workRef], ['state', next.studyState === 'all' ? null : next.studyState],
       ['signalKind', next.signalKind], ['cursor', next.cursor], ['voiceRole', next.voiceRole === 'reader_and_unknown' ? null : next.voiceRole], ['sort', next.sort === 'like_desc' ? null : next.sort],
-      ['minLikes', next.minLikes], ['postUsage', next.postUsage === 'all' ? null : next.postUsage], ['page', next.page > 1 ? String(next.page) : null], ['size', next.size === '10' ? null : next.size], ['supportOf', next.supportOf]] as const;
+      ['minLikes', next.minLikes], ['postUsage', next.postUsage === 'all' ? null : next.postUsage], ['page', next.page > 1 ? String(next.page) : null], ['size', next.size === DEFAULT_PAGE_SIZE ? null : next.size], ['supportOf', next.supportOf]] as const;
     for (const [key, value] of fields) { if (value) url.searchParams.set(key, value); else url.searchParams.delete(key); }
     for (const key of ['problemRef', 'runRef', 'panel', 'targetRef', 'signalRef']) url.searchParams.delete(key);
     void navigate(url.pathname + url.search, { replace, state: { ...state, commentDomain: domain, commentFilter: next } });
@@ -270,14 +271,13 @@ export function CommentsView({ domain, nav, selected, onSelected, requestRefs }:
           const key = commentIdentity(item.commentKey), eligible = canSelect(item), checked = selectedIds.has(key);
           const capped = !checked && (selected.length >= MAX_SELECTED || (!selectedWorks.has(item.commentKey.workRef) && selectedWorks.size >= MAX_WORKS));
           const status = commentStatusInfo(item), kinds = item.signalKinds.filter(kind => Object.hasOwn(signalKindLabel, kind));
-          const workTitle = item.workTitle ? (item.workTitleSource === 'platform_title' ? item.workTitle : `${item.workTitle} · ${workTitleSourceLabel[item.workTitleSource || ''] || '标题来源未记录'}`) : '未命名作品';
           return <tr key={key} className={c(checked && 'selected')} data-comment-id={item.commentKey.commentExternalId}>
             {selecting ? <td className={c('check-cell')}><input className={c('table-check')} type="checkbox" aria-label="选择这条评论" data-select-comment data-eligible={eligible}
               title={!eligible ? commentEligibility(item) : capped ? '本次选择已达到评论或作品数量上限' : undefined} checked={checked} disabled={bulkLoading || !eligible || capped}
               onChange={event => { if (event.target.checked && eligible && !capped) onSelected([...selected, selectionFor(item)]); else onSelected(selected.filter(row => commentIdentity(row.commentKey) !== key)); }} /></td> : null}
             <td><button type="button" className={c('voice-link')} title={item.commentText || '评论原声不可用'} data-comment-work={item.commentKey.workRef} data-comment-id={item.commentKey.commentExternalId} onClick={() => nav.comment(item.commentKey)}>{item.commentText || '评论原声不可用'}</button></td>
             <td className={c('numeric')} title={item.likeCount == null ? '点赞数未知：采集时没有取得这条评论的点赞' : `${num(item.likeCount)} 次点赞`}>{num(item.likeCount)}</td>
-            <td title={workTitle}>{item.workTitle || '未命名作品'}</td>
+            <CommentWorkCell domain={domain} item={item} />
             <td title={eligible ? commentStatus(item) : `${commentStatus(item)} · ${commentEligibility(item)}`}><span className={c('state', status.tone)}>{status.label}</span></td>
             <td title={kinds.map(kind => signalKindLabel[kind]).join('、') || '无当前有效标签'}>{kinds[0] ? <span className={c('pill')}>{signalKindLabel[kinds[0]]}</span> : <span className={c('muted')}>—</span>}</td>
             <td title={item.authorDisplayName || '作者未记录'}>{item.authorDisplayName || '—'}</td>

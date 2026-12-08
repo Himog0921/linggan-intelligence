@@ -1,5 +1,5 @@
 {
-  "fingerprint": "d92d6e8c1222c15189f199324478f3cc837f2e806d08707c71366ea56ee90522",
+  "fingerprint": "05fc6eded7c49bb759b29296dd336ed1d343d561d6bf48537c00e441102d2ec8",
   "inputs": [
     {
       "path": "AGENTS.md",
@@ -323,7 +323,7 @@
     },
     {
       "path": "apps/web/src/pages/corpus/comments/CommentsView.tsx",
-      "sha256": "2632fced37e0b741ed89dbef4e7e7ead8b8e6906cb83c9fb79751dd628a4b59c"
+      "sha256": "cfc968b0ae75c8cfb6b209b09849b81cd0a3c09956b4c20451207e7d33e80753"
     },
     {
       "path": "apps/web/src/pages/corpus/comments/ObservationSeries.tsx",

@@ -50,8 +50,9 @@ impl WorkCatalogQuery {
             return Err(StudyCatalogError::InvalidQuery);
         }
         let limit = self.limit.unwrap_or(50);
-        if !(1..=100).contains(&limit) {
-            return Err(StudyCatalogError::InvalidLimit);
+        const MAX_LIMIT: i64 = 100;
+        if !(1..=MAX_LIMIT).contains(&limit) {
+            return Err(StudyCatalogError::InvalidLimit { max: MAX_LIMIT });
         }
         let q = self.q.as_deref().unwrap_or("");
         if q.contains('\0') {
@@ -221,7 +222,10 @@ mod tests {
         let mut q = query();
         for limit in [0, -1, 101] {
             q.limit = Some(limit);
-            assert!(matches!(q.validate(), Err(StudyCatalogError::InvalidLimit)));
+            assert!(matches!(
+                q.validate(),
+                Err(StudyCatalogError::InvalidLimit { max: 100 })
+            ));
         }
         q.limit = None;
         q.study_state = CatalogStudyState::InputChanged;

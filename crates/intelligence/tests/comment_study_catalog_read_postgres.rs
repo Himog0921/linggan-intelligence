@@ -52,10 +52,10 @@ async fn cache(db: &Database) {
 
 #[tokio::test]
 #[ignore = "random isolated PostgreSQL proof; no shared database"]
-async fn catalog_paginates_more_than_100_comments_without_a_run_and_searches_literally() {
+async fn catalog_paginates_more_than_200_comments_without_a_run_and_searches_literally() {
     let db = database("catalog_read_pagination").await;
     detail_with_author(&db, "catalog-page", "SYNTHETIC 分页作品", Some("creator")).await;
-    for index in 0..123 {
+    for index in 0..223 {
         add_comment(
             &db,
             "catalog-page",
@@ -75,19 +75,19 @@ async fn catalog_paginates_more_than_100_comments_without_a_run_and_searches_lit
     .await;
     cache(&db).await;
     let mut request = query();
-    request.limit = Some(31);
+    request.limit = Some(37);
     let mut seen = BTreeSet::new();
     let mut original_as_of = None;
     for page_number in 0..8 {
         let response = read_comment_catalog(&db, &request).await.unwrap();
-        assert_eq!(response["summary"]["displayableCommentCount"], 124);
+        assert_eq!(response["summary"]["displayableCommentCount"], 224);
         let as_of = response["page"]["asOf"].as_str().unwrap().to_owned();
         if let Some(expected) = &original_as_of {
             assert_eq!(&as_of, expected);
         } else {
             original_as_of = Some(as_of);
         }
-        assert_eq!(response["indexCoverage"]["indexedCount"], 124);
+        assert_eq!(response["indexCoverage"]["indexedCount"], 224);
         for row in response["items"].as_array().unwrap() {
             assert_eq!(row["observationRole"], "primary");
             assert!(
@@ -106,10 +106,31 @@ async fn catalog_paginates_more_than_100_comments_without_a_run_and_searches_lit
             break;
         }
         assert!(page_number < 7, "pagination did not terminate");
-        request.limit = Some(27); // Page size is deliberately not part of scopeHash.
+        request.limit = Some(38); // Page size is deliberately not part of scopeHash.
     }
-    assert_eq!(seen.len(), 124);
+    assert_eq!(seen.len(), 224);
     request.cursor = None;
+    request.limit = Some(200);
+    let full_page = read_comment_catalog(&db, &request).await.unwrap();
+    assert_eq!(full_page["items"].as_array().unwrap().len(), 200);
+    assert_eq!(full_page["page"]["totalCount"], 224);
+    request.offset = Some(200);
+    let tail = read_comment_catalog(&db, &request).await.unwrap();
+    assert_eq!(tail["items"].as_array().unwrap().len(), 24);
+    for item in full_page["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .chain(tail["items"].as_array().unwrap())
+    {
+        assert!(
+            seen.remove(item["commentKey"]["commentExternalId"].as_str().unwrap()),
+            "offset pagination returned a duplicate or unexpected item"
+        );
+    }
+    assert!(seen.is_empty());
+
+    request.offset = None;
     request.q = Some(r"50%_\".to_owned());
     let result = read_comment_catalog(&db, &request).await.unwrap();
     assert_eq!(result["items"].as_array().unwrap().len(), 1);

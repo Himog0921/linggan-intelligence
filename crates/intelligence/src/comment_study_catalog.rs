@@ -70,8 +70,8 @@ pub enum StudyCatalogError {
     CacheConflict,
     #[error("unsupported comment-study domain")]
     UnsupportedDomain,
-    #[error("catalog limit must be between 1 and 100")]
-    InvalidLimit,
+    #[error("catalog limit must be between 1 and {max}")]
+    InvalidLimit { max: i64 },
     #[error("invalid catalog cursor")]
     InvalidCursor,
     #[error("catalog cursor belongs to a different query")]
