@@ -139,11 +139,12 @@ fn week_ranking_share_and_matrix(week: &OpsOverview) {
             first.published,
             first.followers_gained
         ),
-        ("运营甲", Some("both"), 4, Some(4))
+        ("运营甲", Some("both"), Some(4), Some(4))
     );
     assert_eq!(
         (first.responsible_accounts, first.pending_views, first.hits),
-        (3, 1, 1)
+        (0, 1, Some(1)),
+        "imported operator names alone do not establish a current assignment"
     );
     assert_eq!(
         first.sparkline,

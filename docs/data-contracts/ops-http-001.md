@@ -118,7 +118,7 @@
 
 - 时间段参数：`slice=yesterday|week|month|custom`；`custom` 时必须带 `from`、`to`（`YYYY-MM-DD`，北京时间的业务日，含首尾，最长 366 天）。参数不合法返回 400。
 - 上期与本期天数相同，算法见 PAGE-OPS-002 §2。
-- **只算已迁入的完整日子**：`completeThrough` 是最近一次迁入的导出日（北京时间）的前一天。本期只算到这一天（`covered`），上期按 `covered` 的天数对齐；本期一天都没迁入时 `covered`、`previous` 为 `null`，本期数字为 `null`（未知），不出下降提醒和自动结论。规则见 PAGE-OPS-002 §2.1。
+- `completeThrough` 记录最近一次导出前的最后一个完整业务日，限定历史值的取数。所选日期内的原生登记直接进入本期。原生登记超出历史覆盖时，本期总量仍返回，上期和环比为空。没有历史覆盖或对应登记的指标保持未知。
 - 「不分业务」的数字带 `dailyScope: "all_businesses"`。
 - 接口只返回数字、名称和状态，结论文字由页面拼出。
 - 未知一律为 `null`，不写 0。
@@ -131,26 +131,28 @@
 |---|---|
 | `asOf` | 最近一次迁入的批次与导出时间（国际时间和北京时间）；还没迁入过时为 `null` |
 | `businessSelected` | 是否选了某个业务 |
-| `window` | `slice`、`today`、本周与本月的周期写法（`thisWeek`、`thisMonth`，供设定目标用）、`completeThrough`、`current`（日历上的本期）、`covered`（本期中已迁入的部分）、`previous`（与 `covered` 同样天数的上期）；后三者都是 `{from, to, days}` |
+| `window` | `slice`、`today`、本周与本月的周期写法（`thisWeek`、`thisMonth`，供设定目标用）、`completeThrough`、`current`（日历上的本期）、`covered`（本期中已迁入的部分）、`previous`（存在可比完整天数时的匹配上期）；后三者都是 `{from, to, days}` |
+| `nativeFacts` | 所选期间是否有原生指标或发布、最近登记日、原生发布数、链接打开、加微和小红书爆款数。登记与历史完整覆盖独立计量。 |
 | `kpi` | 本期、上期：发布、链接打开、加微、转化率、爆款；有效发布为 `{"state": "not_connected"}`；各项环比（任一边未知或上期为 0 时为 `null`）；`dailyScope` |
 | `funnel` | 发布 → 打开、打开 → 加微的转化率，本期与上期；选了业务时 `publishToOpenAvailable` 为 `false`（链接打开不分业务） |
-| `target` | `state`：`set`（周期起止、目标值、按已迁入天数算的本期已完成、完成率、时间进度、每日还需、预计周期末、节奏 `achieved` / `on_track` / `behind`、最新修改记录）、`not_set`、`not_applicable`（自定义时段）；昨日与本周都按 `window.today` 所在 ISO 周读取，本月按今天所在月份，与对话框的 `thisWeek` / `thisMonth` 一致；目标周期没有已迁入完整日时完成情况为 `null` |
+| `target` | `state`：`set`（周期起止、目标值、按已登记加微计算的本期完成量和完成率、可比天数的时间进度、每日还需、预计周期末、节奏 `achieved` / `on_track` / `behind`、最新修改记录）、`not_set`、`not_applicable`（自定义时段）；昨日与本周都按 `window.today` 所在 ISO 周读取，本月按今天所在月份，与对话框的 `thisWeek` / `thisMonth` 一致；仅有原生登记时仍返回完成量，节奏和预测在缺少连续覆盖时为空，已达到目标时仍可识别 |
 | `insights` | 自动结论的材料（类别 `pace` / `drag` / `review` 与相应数字、名单），最多 3 条 |
 | `attention` | 今日必须处理：`items`（类别 `drop` / `zero_report` / `pending_views` / `owner_mismatch`、程度、运营人、账号、指标、本期与上期值、降幅、`count`、最早日期、`zeroMetrics`），只含排在前面的 5 项；`rest` 是其余各项（同样排序，页面折叠、点开在原处显示）；`hiddenCount` 等于 `rest` 的条数；`totalCount`。`count` 对待补阅读量是篇数，对负责人不一致是登记条数，对 `zero_report` 是本期有每日数据的天数；`zeroMetrics` 只在 `zero_report` 里有内容：本期每天都记 0 的指标及其上期值 |
-| `ranking` / `rankingCovered` | 运营人排行各列；`rankingCovered` 表示本期是否有已迁入完整日，与 `window.covered !== null` 一致。未覆盖时排行为空但表示未知，页面写「这段时间还没有迁入的数据」；已覆盖且无人时才写「当期没有运营数据」。近 7 天加微为 7 个值（没有每日数据的那天为 `null`）；`risk`、`riskKind`、`riskMetric` 取自这个运营人在 `attention` 里最严重的一项 |
-| `dailyOutput` | `days`（本期每一天）、`coveredTo`、`operators`、每天每人按平台的发布数、每天每人的加微 |
-| `platformShare` | 按登记平台统计的发布数 `{xhs, douyin}`；本期未覆盖时整个字段为 `null`，不写 0/0 |
-| `matrix` | `covered` 表示本期是否有已迁入完整日；运营人 × 账号的发布数与爆款数；账号带平台与是否已在工作台删除。未覆盖时数组为空、`covered: false`，页面写「这段时间还没有迁入的数据」；已覆盖且无登记时才写「当期无矩阵数据」 |
+| `ranking` / `rankingCovered` | 排行覆盖表示已有完整历史天数或可展示的运营数据。发布和爆款可为空，负责账号取有效当前负责人。仅填推卡数的日报本身不进入加微排行。近 7 天加微保留未填和零的区别。风险字段取自运营人最严重的提醒。 |
+| `dailyOutput` | `days`、历史 `coveredTo`、运营人列表及逐日的登记发布数和已填写加微数。原生登记可出现在历史覆盖之后。 |
+| `platformShare` | 所选时段已登记发布按平台汇总为 `{xhs, douyin}`。既没有已覆盖日也没有已登记发布时为 `null`。 |
+| `matrix` | 按发布人和账号汇总登记发布与爆款。已有历史覆盖日或矩阵记录时 `covered` 为真；已移出台账或归档的账号标记为 `retired`。 |
 
 ### `GET /api/local/ops/overview/trend?domain=&granularity=day|week|month`
 
-长趋势：按日近 90 天、按周近 12 周（ISO 周）、按月近 6 月，保留排到今天的时间桶；数字只累计到今天与 `completeThrough` 中较早的一天。回包另带 `asOf`、`completeThrough`、`dailyScope`。每点包括：
+长趋势：按日近 90 天、按周近 12 周（ISO 周）、按月近 6 月，保留排到今天的时间桶；历史数值累计至 `completeThrough`，另计今天及以前的原生登记。回包另带 `asOf`、`completeThrough`、`nativeLatestBusinessDate`、`dailyScope`。每点包括：
 
 - `start` / `label`：桶起始业务日与日期标签。
 - `coverage`：`full`（截至今天应有的桶内日子均已迁入）、`partial`（只迁入部分）、`not_migrated`（桶内一天都没迁入，包括从未导入）。
 - `coveredTo`：实际计算截至日；未覆盖为 `null`。周/月部分覆盖的数值只说明这一部分，页面可见说明「按 YYYY-MM-DD 及以前计算」，图的可访问名同样包含该说明，不外推整周/整月；今天之后的日期不参与覆盖判断。
-- `followersGained`：不分业务；未覆盖或这一部分没有每日数据时为 `null`。
-- `hits`：按发布日；未覆盖为 `null`，已覆盖且没有爆款才为 0。页面把未覆盖桶画成「还没迁入」，不画成 0。
+- `followersGained` 不分业务，桶内没有已登记的加微数时为 `null`。
+- `hits` 按发布日汇总。桶内既无历史覆盖也无原生发布时为 `null`。
+- `nativeFacts` 表示桶中有原生登记。
 
 ### `GET /api/local/ops/targets?periodType=week|month&periodKey=`
 

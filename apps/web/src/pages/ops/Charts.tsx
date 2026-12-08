@@ -279,7 +279,7 @@ export function OutputChart({
       120,
     );
     content =
-      output.coveredTo === null ? (
+      output.coveredTo === null && output.published.length === 0 ? (
         <p className={c("ops-chart-empty")}>这段时间还没有迁入的数据</p>
       ) : !totals.some((t) => t.xhs + t.douyin > 0) ? (
         <p className={c("ops-chart-empty")}>当期无发布</p>
@@ -288,7 +288,7 @@ export function OutputChart({
           width={width}
           columns={output.days.map((day, i) => ({
             label: i % every === 0 ? day.slice(5) : "",
-            unknown: migrated(day) ? "" : `${day} 还没有迁入`,
+            unknown: migrated(day) || (totals[i]?.xhs ?? 0) + (totals[i]?.douyin ?? 0) > 0 ? "" : `${day} 没有发布记录`,
             parts: [
               {
                 height: height(totals[i]?.xhs ?? null),
@@ -317,11 +317,7 @@ export function OutputChart({
         width={width}
         columns={output.days.map((day, i) => ({
           label: i % every === 0 ? day.slice(5) : "",
-          unknown: !migrated(day)
-            ? `${day} 还没有迁入`
-            : values[i] == null
-              ? `${day} 没有每日数据`
-              : "",
+          unknown: values[i] == null ? `${day} 没有加微数据` : "",
           parts: [
             {
               height: height(values[i] ?? null),

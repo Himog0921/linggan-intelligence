@@ -77,6 +77,7 @@ describe("OPS-HTTP-001 display contracts", () => {
       "这段时间还没有迁入的数据",
     );
     expect(windowLine(window, null)).toContain("还没有迁入数据");
+    expect(windowLine(window, null, "2026-10-16")).toContain("最新原生登记 2026-10-16");
     expect(
       blockEmptyText(
         {

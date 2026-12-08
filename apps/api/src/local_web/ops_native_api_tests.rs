@@ -884,8 +884,8 @@ async fn native_only_summary_is_available_without_forging_an_import_batch() {
         .unwrap();
     let app = app_with_database(database.clone());
     let cookie = session(database.pool(), owner).await;
-    let (status, _) = post(
-        app,
+    let (status, account) = post(
+        app.clone(),
         "/api/local/ops/native/accounts",
         Some(&cookie),
         json!({
@@ -914,6 +914,49 @@ async fn native_only_summary_is_available_without_forging_an_import_batch() {
         (Some(0), Some(0))
     );
     assert_eq!(summary.month_followers_gained.value, None);
+
+    let account_ref = uuid(&account["receipt"]["recordRef"]);
+    let (status, result) = post(
+        app.clone(), "/api/local/ops/native/publications", Some(&cookie),
+        json!({
+            "requestId": Uuid::new_v4(), "accountRef": account_ref,
+            "publicationUrl": "https://www.xiaohongshu.com/explore/6650a1b2c3d4e5f60718293a",
+            "publishedOn": "2026-12-07"
+        }),
+    ).await;
+    assert_eq!(status, StatusCode::CREATED, "{result}");
+    let (status, result) = post(
+        app.clone(), "/api/local/ops/native/daily-reports", Some(&cookie),
+        json!({"requestId": Uuid::new_v4(), "businessDate": "2026-12-07", "linksOpenedCount": 6}),
+    ).await;
+    assert_eq!(status, StatusCode::CREATED, "{result}");
+    let page = read_ops_overview(&database, OpsBusiness::All, &OpsOverviewQuery {
+        slice: OverviewSlice::Yesterday, today: Some("2026-12-08".into()),
+    }).await.unwrap();
+    assert_eq!(page.native_facts.links_opened, Some(6));
+    assert_eq!(page.kpi.current.links_opened, Some(6), "the headline includes the saved report");
+    assert_eq!(page.kpi.current.published, Some(1));
+    assert_eq!(page.kpi.current.followers_gained, None);
+    assert_eq!(page.kpi.current.conversion_rate, None);
+    assert!(page.window.covered.is_none() && page.window.previous.is_none());
+    assert_eq!(page.ranking[0].links_opened, Some(6));
+    assert_eq!(page.ranking[0].responsible_accounts, 1);
+    assert_eq!(page.daily_output.published.first().map(|row| row.xhs), Some(1));
+    assert_eq!(page.platform_share.unwrap().xhs, 1);
+    assert_eq!(page.matrix.cells.first().map(|row| row.published), Some(1));
+    assert!(!page.matrix.accounts[0].retired, "an active native account is still in use");
+
+    let (status, result) = post(
+        app, "/api/local/ops/native/daily-reports", Some(&cookie),
+        json!({"requestId": Uuid::new_v4(), "businessDate": "2026-12-08", "followersGained": 0}),
+    ).await;
+    assert_eq!(status, StatusCode::CREATED, "{result}");
+    let week = read_ops_overview(&database, OpsBusiness::All, &OpsOverviewQuery {
+        slice: OverviewSlice::Week, today: Some("2026-12-08".into()),
+    }).await.unwrap();
+    assert_eq!(week.kpi.current.followers_gained, Some(0));
+    assert_eq!(week.target.period_followers, Some(0));
+    assert!(week.target.elapsed_days.is_none() && week.target.projected_end.is_none());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -2364,6 +2407,75 @@ async fn native_account_responsibility_is_versioned_idempotent_and_group_bounded
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "isolated PostgreSQL; scripts/test-web-app-postgres.sh"]
+async fn publication_sync_reuses_a_registered_signed_link_without_granting_access() {
+    let url = std::env::var("LOCAL_001_PROOF_DATABASE_URL").unwrap();
+    let schema = format!("ops_signed_sync_{}", Uuid::new_v4().simple());
+    let database = linggan_storage_postgres::testing::isolated_proof_schema(
+        &url, &schema, full_schema_fixture::FULL_MIGRATIONS,
+    ).await.unwrap();
+    let owner = member(database.pool(), "signed-sync@example.test", "同步测试", "operator").await;
+    let domain = Uuid::new_v4();
+    sqlx::query("INSERT INTO observation_domain (domain_ref,name) VALUES($1,'同步测试业务')")
+        .bind(domain).execute(database.pool()).await.unwrap();
+    let app = app_with_database(database.clone());
+    let cookie = session(database.pool(), owner).await;
+    let (status, account) = post(
+        app.clone(), "/api/local/ops/native/accounts", Some(&cookie),
+        json!({
+            "requestId": Uuid::new_v4(), "domainRef": domain, "platform": "xhs",
+            "accountName": "同步测试账号",
+            "profileUrl": "https://www.xiaohongshu.com/user/profile/0123456789abcdef01234567",
+        }),
+    ).await;
+    assert_eq!(status, StatusCode::CREATED, "{account}");
+    let account_ref = uuid(&account["receipt"]["recordRef"]);
+    for publication_url in [
+        "https://xiaohongshu.com/explore/6650a1b2c3d4e5f60718293b?xsec_token=SYNTHETIC",
+        "https://www.xiaohongshu.com/explore/6650a1b2c3d4e5f60718293c#?xsec_token=SYNTHETIC",
+    ] {
+        let (status, publication) = post(
+            app.clone(), "/api/local/ops/native/publications", Some(&cookie),
+            json!({
+                "requestId": Uuid::new_v4(), "accountRef": account_ref,
+                "publicationUrl": publication_url, "publishedOn": "2026-12-07"
+            }),
+        ).await;
+        assert_eq!(status, StatusCode::CREATED, "{publication}");
+        let publication_ref = uuid(&publication["receipt"]["recordRef"]);
+        let (status, receipt) = post(
+            app.clone(), "/api/local/ops/publication-syncs", Some(&cookie),
+            json!({"idempotencyKey": Uuid::new_v4(), "publicationRefs": [publication_ref]}),
+        ).await;
+        assert_eq!(status, StatusCode::CREATED, "{receipt}");
+        assert_eq!(receipt["items"][0]["code"], "ops_sync_execution_locator_unavailable");
+    }
+    let (status, publication) = post(
+        app.clone(), "/api/local/ops/native/publications", Some(&cookie),
+        json!({
+            "requestId": Uuid::new_v4(), "accountRef": account_ref,
+            "publicationUrl": "https://www.xiaohongshu.com/explore/6650a1b2c3d4e5f60718293a?xsec_token=SYNTHETIC_SAVED_LINK",
+            "publishedOn": "2026-12-07"
+        }),
+    ).await;
+    assert_eq!(status, StatusCode::CREATED, "{publication}");
+    let publication_ref = uuid(&publication["receipt"]["recordRef"]);
+    let (status, receipt) = post(
+        app, "/api/local/ops/publication-syncs", Some(&cookie),
+        json!({"idempotencyKey": Uuid::new_v4(), "publicationRefs": [publication_ref]}),
+    ).await;
+    assert_eq!(status, StatusCode::CREATED, "{receipt}");
+    assert_eq!(receipt["items"][0]["decision"], "blocked");
+    assert_eq!(receipt["items"][0]["code"], "authorization_missing");
+    assert!(receipt["items"][0]["workOrderRef"].is_null());
+    assert!(!receipt.to_string().contains("SYNTHETIC_SAVED_LINK"));
+    let source: (String, String, i64) = sqlx::query_as(
+        "SELECT expected_content_id,expected_author_id,publication_version FROM linggan_ops_publication_execution_locator WHERE publication_ref=$1",
+    ).bind(publication_ref).fetch_one(database.pool()).await.unwrap();
+    assert_eq!(source, ("6650a1b2c3d4e5f60718293a".into(), "0123456789abcdef01234567".into(), 1));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "isolated PostgreSQL; scripts/test-web-app-postgres.sh"]
 async fn publication_sync_requires_explicit_scope_and_then_uses_exact_collection_work() {
     let url = std::env::var("LOCAL_001_PROOF_DATABASE_URL").unwrap();
     let schema = format!("ops_sync_http_{}", Uuid::new_v4().simple());
@@ -2447,7 +2559,7 @@ async fn publication_sync_requires_explicit_scope_and_then_uses_exact_collection
     assert_eq!(first["items"][0]["decision"], "blocked");
     assert_eq!(
         first["items"][0]["code"],
-        "ops_sync_content_identity_unresolved"
+        "ops_sync_execution_locator_unavailable"
     );
     assert!(first["items"][0]["acquisitionRequestRef"].is_null());
     assert_eq!(

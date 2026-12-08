@@ -123,13 +123,6 @@ pub struct OverviewNativeFacts {
     pub hits: i64,
 }
 
-impl OverviewWindow {
-    /// The counted current days and the previous window, both present or both absent.
-    pub(super) fn counted(&self) -> Option<(&DateRange, &DateRange)> {
-        Some((self.covered.as_ref()?, self.previous.as_ref()?))
-    }
-}
-
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OpsOverview {
@@ -150,26 +143,44 @@ pub struct OpsOverview {
     pub matrix: OverviewMatrix,
 }
 
+const OVERVIEW_PUBLICATIONS_CTE: &str =
+    "overview_publications AS ( \
+        SELECT p.publication_ref,p.account_ref,p.platform,p.source_system, \
+               coalesce(p.publisher_name,publisher.display_name) AS operator, \
+               coalesce(p.published_business_date,p.native_published_on) AS business_date, \
+               coalesce(p.native_business_domain_ref,a.domain_ref) AS domain_ref \
+          FROM linggan_ops_publication p LEFT JOIN linggan_ops_account a ON a.account_ref=p.account_ref \
+          LEFT JOIN linggan_ops_member publisher ON publisher.member_ref=p.native_publisher_member_ref \
+         WHERE linggan_ops_publication_visible(p,NULL::linggan_ops_account,NULL,NULL))";
+
 pub async fn read_ops_overview(
     database: &Database,
     business: OpsBusiness,
     query: &OpsOverviewQuery,
 ) -> Result<OpsOverview, OpsReadError> {
     ensure_business(database, business).await?;
-    let window = resolve_window(database, query).await?;
+    let mut window = resolve_window(database, query).await?;
     let native_facts = native_facts(database, business, &window).await?;
+    // Additional registrations after the last complete day make the historical comparison
+    // shorter than the current total. Keep the known totals without publishing that comparison.
+    if native_facts.latest_business_date.as_ref().is_some_and(|latest| {
+        window.complete_through.as_ref().is_none_or(|complete| latest > complete)
+    }) {
+        window.previous = None;
+    }
     let kpi = figures::kpi(database, business, &window).await?;
     let funnel = figures::funnel(&kpi, business);
     let target = figures::target(database, &window).await?;
     let operators = people::operators(database, business, &window).await?;
     let attention = attention::attention(database, business, &window, &operators).await?;
     let insights = figures::insights(&kpi, &target, &attention);
+    let ranking = people::ranking(&operators, &attention, window.covered.is_some());
     Ok(OpsOverview {
         as_of: read_ops_as_of(database).await?,
         business_selected: business.domain_ref().is_some(),
         native_facts,
-        ranking: people::ranking(&operators, &attention),
-        ranking_covered: window.covered.is_some(),
+        ranking_covered: window.covered.is_some() || !ranking.is_empty(),
+        ranking,
         daily_output: output::daily_output(database, business, &window).await?,
         platform_share: output::platform_share(database, business, &window).await?,
         matrix: output::matrix(database, business, &window).await?,
@@ -197,11 +208,12 @@ async fn native_facts(
             WHERE p.source_system='linggan_native' AND p.native_record_state='active' AND p.merged_into_ref IS NULL \
               AND p.missing_since_batch_ref IS NULL \
               AND coalesce(p.published_business_date,p.native_published_on) BETWEEN $3::date AND $4::date \
-              AND ($2::uuid IS NULL OR a.domain_ref=$2)), \
+              AND ($2::uuid IS NULL OR coalesce(p.native_business_domain_ref,a.domain_ref)=$2)), \
          native_daily AS ( \
            SELECT business_date,links_opened_count,followers_gained \
              FROM linggan_ops_daily_report \
             WHERE source_system='linggan_native' AND missing_since_batch_ref IS NULL \
+              AND (links_opened_count IS NOT NULL OR followers_gained IS NOT NULL) \
               AND business_date BETWEEN $3::date AND $4::date), \
          native_dates AS (SELECT business_date FROM native_publications UNION ALL SELECT business_date FROM native_daily) \
          SELECT EXISTS(SELECT 1 FROM native_dates) AS observed, \
