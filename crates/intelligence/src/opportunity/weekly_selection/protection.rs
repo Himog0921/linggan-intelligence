@@ -10,6 +10,7 @@ const GAP_PERCENTAGE_POINTS: i128 = 10;
 pub(super) enum AutoProtection {
     NotEvaluable { reason: NotEvaluable },
     NotTriggered,
+    WaitingForSecondWeek,
     Triggered { rule: ProtectionRule },
 }
 
@@ -102,6 +103,7 @@ pub(super) fn evaluate(
             rule: ProtectionRule::GapTwoWeeks,
         },
         (Some(false), _) | (Some(true), Some(false)) => AutoProtection::NotTriggered,
+        (Some(true), None) => AutoProtection::WaitingForSecondWeek,
         _ => AutoProtection::NotEvaluable {
             reason: NotEvaluable::NoPublishedData,
         },
@@ -162,6 +164,10 @@ mod tests {
     #[test]
     fn gap_requires_two_consecutive_weeks_and_includes_exact_ten_points() {
         let bad = window(1, 10, 2, 10);
+        assert_eq!(
+            evaluate(evaluated(20, bad), None),
+            AutoProtection::WaitingForSecondWeek
+        );
         assert_eq!(
             evaluate(evaluated(20, bad), evaluated(19, bad)),
             AutoProtection::NotTriggered

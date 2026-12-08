@@ -21,28 +21,30 @@ async fn selects_once_in_rank_order_and_rechecks_readiness() {
     .await
     .unwrap();
     seed(&db, domain).await;
-    assert_eq!(
+    assert!(matches!(
         select_week(&db, domain, Some(FIRST), MIN_EXPLORATION)
             .await
             .unwrap(),
-        Selection::Deferred
-    );
+        Selection::Deferred(attempt) if attempt.reason == DeferredReason::SnapshotMissing
+    ));
     refresh_at(&db, domain, Some(FIRST)).await.unwrap();
-    assert_eq!(
+    assert!(matches!(
         select_week(&db, domain, Some("2026-11-10T01:31:00Z"), MIN_EXPLORATION)
             .await
             .unwrap(),
-        Selection::Deferred
-    );
+        Selection::Deferred(attempt) if attempt.reason == DeferredReason::SnapshotStale
+    ));
     mark_v2_projection_pending(&db, domain).await.unwrap();
-    assert_eq!(
+    assert!(matches!(
         select_week(&db, domain, Some(FIRST), MIN_EXPLORATION)
             .await
             .unwrap(),
-        Selection::Deferred
-    );
+        Selection::Deferred(attempt) if attempt.reason == DeferredReason::ProjectionPending
+    ));
     assert!(!refresh_at(&db, domain, Some(FIRST)).await.unwrap().changed);
 
+    assert_readiness_lifecycle(&db, domain).await;
+    assert_failed_tick_alerts(&db, domain).await;
     sqlx::query("UPDATE linggan_opportunity_v2_snapshot SET total=NULL WHERE rank_position=1")
         .execute(db.pool())
         .await
@@ -53,12 +55,12 @@ async fn selects_once_in_rank_order_and_rechecks_readiness() {
         .execute(&mut *writer)
         .await
         .unwrap();
-    assert_eq!(
+    assert!(matches!(
         select_week(&db, domain, Some(FIRST), MIN_EXPLORATION)
             .await
             .unwrap(),
-        Selection::Deferred
-    );
+        Selection::Deferred(attempt) if attempt.reason == DeferredReason::InputsBusy
+    ));
     writer.rollback().await.unwrap();
     assert_eq!(
         sqlx::query_scalar::<_, i64>("SELECT count(*) FROM linggan_creation_idea_box")
@@ -67,10 +69,143 @@ async fn selects_once_in_rank_order_and_rechecks_readiness() {
             .unwrap(),
         0
     );
+    let mut collector = db.pool().begin().await.unwrap();
+    sqlx::query("LOCK TABLE linggan_material_comment IN ROW EXCLUSIVE MODE")
+        .execute(&mut *collector)
+        .await
+        .unwrap();
+    sqlx::query("LOCK TABLE linggan_opportunity_comment_fact IN SHARE UPDATE EXCLUSIVE MODE")
+        .execute(&mut *collector)
+        .await
+        .unwrap();
     let first_report = assert_first_batch(&db, domain).await;
+    collector.rollback().await.unwrap();
     assert_second_batch(&db, domain, &first_report).await;
     assert_expiry_and_missing_voice(&db, domain).await;
+    assert_late_failure_preserves_ready(&db, domain, &first_report.week).await;
     assert_withdrawal_keeps_pick(&db, domain, first_report).await;
+}
+
+async fn assert_readiness_lifecycle(db: &Database, domain: Uuid) {
+    let mut tx = db.pool().begin().await.unwrap();
+    let before = SelectionClock::read(&mut tx, Some("2026-11-09T03:59:59Z"))
+        .await
+        .unwrap();
+    let noon = SelectionClock::read(&mut tx, Some("2026-11-09T04:00:00Z"))
+        .await
+        .unwrap();
+    let following_noon = SelectionClock::read(&mut tx, Some("2026-11-16T04:00:00Z"))
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    for clock in [before, noon, following_noon] {
+        let Selection::Deferred(attempt) = clock.defer(DeferredReason::ProjectionPending) else {
+            unreachable!();
+        };
+        readiness::record_attempt(db, domain, &attempt)
+            .await
+            .unwrap();
+        readiness::record_attempt(db, domain, &attempt)
+            .await
+            .unwrap();
+    }
+    readiness::record_completed(db, "2026-11-16").await.unwrap();
+    let states: Vec<String> = sqlx::query_scalar(
+        "SELECT to_state FROM linggan_automation_readiness_transition
+         WHERE signal_key='opportunity_v2_weekly_selection' ORDER BY signal_revision",
+    )
+    .fetch_all(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(states, ["warn", "alert", "unknown", "alert", "ok"]);
+}
+
+async fn assert_failed_tick_alerts(db: &Database, domain: Uuid) {
+    let after_noon = Some("2026-11-09T04:00:00Z");
+    refresh_at(db, domain, after_noon).await.unwrap();
+    install_rejecting_trigger(db).await;
+    assert!(
+        run_selection_attempt(db, domain, after_noon, Duration::from_secs(15))
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("synthetic decision write failure")
+    );
+    sqlx::query("DROP TRIGGER test_fail_decision ON linggan_opportunity_v2_decision")
+        .execute(db.pool())
+        .await
+        .unwrap();
+    let mut blocker = db.pool().begin().await.unwrap();
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))")
+        .bind(format!("opportunity_v2_week:{domain}:2026-11-16"))
+        .execute(&mut *blocker)
+        .await
+        .unwrap();
+    assert!(matches!(
+        run_selection_attempt(
+            db,
+            domain,
+            Some("2026-11-16T04:00:00Z"),
+            Duration::from_millis(100)
+        )
+        .await,
+        Err(SelectionError::TimedOut)
+    ));
+    blocker.rollback().await.unwrap();
+    let reasons: Vec<String> = sqlx::query_scalar(
+        "SELECT evidence #>> '{attempt,reason}'
+         FROM linggan_automation_readiness_transition
+         WHERE signal_key='opportunity_v2_weekly_selection' AND to_state='alert'
+           AND evidence #>> '{attempt,reason}' IN ('selection_failed','selection_timed_out')
+         ORDER BY signal_revision",
+    )
+    .fetch_all(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(reasons, ["selection_failed", "selection_timed_out"]);
+    refresh_at(db, domain, Some(FIRST)).await.unwrap();
+}
+
+async fn assert_late_failure_preserves_ready(db: &Database, domain: Uuid, week: &str) {
+    let publishing_week = "2026-12-14";
+    let mut publisher = db.pool().begin().await.unwrap();
+    readiness::lock_receipt_boundary(&mut publisher, domain, publishing_week)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO linggan_opportunity_v2_selection_week
+            (domain_ref,week,snapshot_ref,policy_version,quota,picked_at,report)
+         SELECT domain_ref,$3::date,snapshot_ref,policy_version,quota,picked_at,report
+         FROM linggan_opportunity_v2_selection_week WHERE domain_ref=$1 AND week=$2::date",
+    )
+    .bind(domain)
+    .bind(week)
+    .bind(publishing_week)
+    .execute(&mut *publisher)
+    .await
+    .unwrap();
+
+    let attempt = DeferredAttempt {
+        week: publishing_week.into(),
+        overdue: true,
+        reason: DeferredReason::SelectionTimedOut,
+    };
+    let observation = readiness::record_attempt(db, domain, &attempt);
+    tokio::pin!(observation);
+    tokio::select! {
+        result = &mut observation => panic!("readiness ran before the publication committed: {result:?}"),
+        () = tokio::time::sleep(Duration::from_millis(100)) => {}
+    }
+    publisher.commit().await.unwrap();
+    observation.await.unwrap();
+    let state: String = sqlx::query_scalar(
+        "SELECT to_state FROM linggan_automation_readiness_transition
+         WHERE signal_key='opportunity_v2_weekly_selection' ORDER BY signal_revision DESC LIMIT 1",
+    )
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(state, "ok");
 }
 
 async fn assert_first_batch(db: &Database, domain: Uuid) -> Report {
@@ -113,10 +248,10 @@ async fn assert_first_batch(db: &Database, domain: Uuid) -> Report {
 
 async fn assert_second_batch(db: &Database, domain: Uuid, first_report: &Report) {
     // The start of the Shanghai week is Sunday at 16:00 UTC.
-    assert_eq!(
+    assert!(matches!(
         select_week(db, domain, Some(SECOND), 0).await.unwrap(),
-        Selection::Deferred
-    );
+        Selection::Deferred(attempt) if attempt.reason == DeferredReason::SnapshotStale
+    ));
     refresh_at(db, domain, Some(SECOND)).await.unwrap();
     assert!(matches!(
         select_week(db, domain, Some("2026-11-15T15:59:59Z"), MIN_EXPLORATION)
@@ -224,15 +359,7 @@ async fn assert_withdrawal_keeps_pick(db: &Database, domain: Uuid, first_report:
 }
 
 async fn assert_failed_batch_rolls_back(db: &Database, domain: Uuid) {
-    sqlx::raw_sql(
-        "CREATE FUNCTION test_fail_decision() RETURNS trigger LANGUAGE plpgsql AS
-         $$ BEGIN RAISE EXCEPTION 'synthetic decision write failure'; END $$;
-         CREATE TRIGGER test_fail_decision BEFORE INSERT ON linggan_opportunity_v2_decision
-         FOR EACH ROW EXECUTE FUNCTION test_fail_decision()",
-    )
-    .execute(db.pool())
-    .await
-    .unwrap();
+    install_rejecting_trigger(db).await;
     let error = select_week(db, domain, Some(FIRST), MIN_EXPLORATION)
         .await
         .unwrap_err();
@@ -255,4 +382,16 @@ async fn assert_failed_batch_rolls_back(db: &Database, domain: Uuid) {
         .execute(db.pool())
         .await
         .unwrap();
+}
+
+async fn install_rejecting_trigger(db: &Database) {
+    sqlx::raw_sql(
+        "CREATE OR REPLACE FUNCTION test_fail_decision() RETURNS trigger LANGUAGE plpgsql AS
+         $$ BEGIN RAISE EXCEPTION 'synthetic decision write failure'; END $$;
+         CREATE TRIGGER test_fail_decision BEFORE INSERT ON linggan_opportunity_v2_decision
+         FOR EACH ROW EXECUTE FUNCTION test_fail_decision()",
+    )
+    .execute(db.pool())
+    .await
+    .unwrap();
 }
