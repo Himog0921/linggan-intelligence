@@ -610,6 +610,18 @@ D9 原定先实测，再决定是否实施。现状是 `executor/comment_underst
 
 创作标题、创作者账号核定、创作者研究、方向列表草稿、方向立项、模型探测、运营标题标注、作品对照及旧创作的当前任务设置为 `unconfigured`，单列为额度未配置。探测另按冻结的探测输入预留。创作月度美元预算仍按独立规则处理。 [任务日预算](https://github.com/Himog0921/linggan-intelligence/blob/7491bd9a/crates/intelligence/src/ai_foundation/executor/budget.rs#L19-L41)
 
+### 12.9 PR E 生产恢复验证
+
+2026-12-08 北京时间 16:24，生产独立 PostgreSQL 在四个服务排空后应用 `0270_comment_research_incremental`、`0271_comment_consolidation_registration`。数据库台账与发布版本校验和一致。16:25，四个服务运行在 `ceb46a4f`，网页和数据库健康检查通过，执行器开始新一代领取。ADHD 评论研究保持每日自动提交。 [PR #725](https://github.com/Himog0921/linggan-intelligence/pull/725) · [交付检查](https://github.com/Himog0921/linggan-intelligence/actions/runs/48014176284)
+
+旧配置下实际观察到 3 个候选整理条目和 8 个主题研究条目的下一次尝试统一排到 12 月 9 日 00:00。16:26 发布候选整理日上限 1,500,000 token，单次上限保持输入 64,000、输出 40,000 token。通过任务设置接口取消了 53 个 ADHD 旧整理批次。每个批次都具备正式取消回执，且旧批次无已派发或派发未知的模型调用。其他任务额度保持原值。
+
+截至北京时间 16:39，53 个来源批次均已各重新登记一次，全部冻结到新配置。53 个替换条目仍在等待领取，未观察到正式归并。ADHD 还有 121 个较早的评论研究自动条目处于待处理或运行，同领域继续按入队顺序串行。此截面已验证重新登记，整理的真实派发和结算待验。
+
+发布后，15 个此前未获领取的评论研究条目获得首次领取。评论研究共派发 22 次，12 次完成，接纳 ADHD 评论结果 49 条，其中 46 条有语义信号。另 10 次供应商调用失败，4 次网络错误，6 次流式响应中断，未见连接欠费暂停。12 次有用量的输入共 69,895 token，其中缓存命中 10,880，按输入 token 加权为 15.57%。用量未知的失败调用不计入命中率。
+
+观察期无新的 ADHD 主领域作品或评论首次入库。主题研究当日已计 9,911,406 token，剩余 88,594 低于单次预留 120,000。8 个窗口继续等北京时间 12 月 9 日 00:00，观察期内没有评论入图。ADHD 下次每日清单为 12 月 9 日 09:00。生产在 16:31 后更新至包含 PR E 的 `55f4d6df`，复核网页健康、迁移台账及新整理配置均有效。增量模式的生产对照按 7.6 顺序等待前述验收。
+
 ## 核对依据
 
 - 归属与研究要点：`crates/intelligence/src/ai_foundation/topic_research_packet/assignment.rs`、`assignment_criteria.txt`、`topic_research_packet.rs`（`publish_in`）
