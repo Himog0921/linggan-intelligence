@@ -1,16 +1,145 @@
+import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { useNavigate } from 'react-router';
+import { ActionButton } from '../../../shared/ActionButton';
+import { EmptyState } from '../../../shared/EmptyState';
+import { InlineNotice } from '../../../shared/InlineNotice';
+import { SelectField } from '../../../shared/SelectField';
+import cards from '../OpportunityHome.module.css';
 import { opportunityV2ErrorMessage, readV2Week } from './api';
+import { OpportunityBadge, OpportunityCards, OpportunityPastWeek, OpportunityQueue } from './OpportunityCards';
+import { OpportunityPerformance } from './OpportunityPerformance';
+import { opportunityV2Link } from './routes';
+import type { OpportunityKind, WeekPage } from './types';
+import { correctionReasons, opportunityKinds, readout } from './why';
+import styles from './OpportunityV2.module.css';
+
+type KindFilter = 'all' | OpportunityKind;
+const kindOptions = [
+  { value: 'all' as const, label: '全部机会类型' },
+  ...Object.entries(opportunityKinds).map(([value, label]) => ({ value: value as OpportunityKind, label })),
+];
+const date = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: 'long', day: 'numeric' });
+const dateTime = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: 'long', day: 'numeric', weekday: 'short', hour: '2-digit', minute: '2-digit' });
+const relative = new Intl.RelativeTimeFormat('zh-CN', { numeric: 'auto' });
+
+function safeDate(value: string | null, formatter: Intl.DateTimeFormat): string {
+  if (value === null) return '—';
+  const time = Date.parse(value);
+  return Number.isFinite(time) ? formatter.format(time) : '—';
+}
+
+function refreshedAt(asOf: string | null, now: number): string {
+  if (asOf === null) return '数据截至 —';
+  const time = Date.parse(asOf);
+  if (!Number.isFinite(time)) return '数据截至 —';
+  const hours = Math.floor(Math.max(0, now - time) / 3_600_000);
+  return hours === 0 ? '数据在一小时内更新' : `${relative.format(-hours, 'hour')}更新`;
+}
+
+function useNow() {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  return now;
+}
+
+const eventLabels: Record<WeekPage['handled'][number]['kind'], string> = {
+  guardrail_blocked: '被内容护栏拦下', marked_wrong: '已标记选错', recorded_wrong: '已记为选错', backfilled: '已递补', undone: '已撤销纠正',
+};
+
+function Handled({ events }: { events: WeekPage['handled'] }) {
+  if (!events.length) return null;
+  return <ul className={styles.events} aria-label="已自动处理">
+    {events.map(event => <li key={event.decisionRef}>
+      <OpportunityBadge tone="warning">已自动处理</OpportunityBadge>
+      <span>{event.rank === null ? '' : `第 ${readout(event.rank)} 名 `}「{event.problem}」{eventLabels[event.kind]}
+        {event.reason === null ? '' : `（${correctionReasons[event.reason]}）`}
+        {event.backfillProblem === null ? '' : `，「${event.backfillProblem}」已递补`}。</span>
+      {event.undoable ? <span title="此操作暂未接入"><ActionButton variant="quiet" disabled aria-label="撤销（暂未接入）">撤销</ActionButton></span> : null}
+    </li>)}
+  </ul>;
+}
+
+function WeekResult({ page, visible }: { page: WeekPage; visible: number | null }) {
+  const stats = page.weekStats;
+  const { range } = page.week;
+  if (!page.week.isCurrent) {
+    const historical = page.performance.weeks.find(item => item.week === page.week.week);
+    return <p className={styles.result}>
+      <span>{safeDate(range.start, date)}—{safeDate(range.end, date)}</span>
+      <span>入选 <b>{readout(historical?.picked ?? stats.validPicks)}</b></span>
+      <span>已发布 <b>{readout(stats.published)}</b></span>
+      <span>命中 <b>{readout(historical?.hit ?? null)}</b></span>
+    </p>;
+  }
+  return <p className={styles.result} aria-live="polite">
+    <span>{safeDate(range.start, date)}—{safeDate(range.end, date)}</span>
+    <span>有效入选 <b>{readout(stats.validPicks)} / {readout(stats.quota)}</b></span>
+    <span>已领取 <b>{readout(stats.claimed)}</b></span>
+    <span>已发布 <b>{readout(stats.published)}</b></span>
+    <span>递补 <b>{readout(stats.backfills)}</b></span>
+    {stats.shortfall > 0 ? <span>少于配额 <b>{readout(stats.shortfall)}</b></span> : null}
+    {visible === null ? null : <span>当前显示 <b>{readout(visible)}</b> 个</span>}
+  </p>;
+}
+
+function WeekContent({ page, domain, week }: { page: WeekPage; domain: string; week: string }) {
+  const navigate = useNavigate();
+  const [kind, setKind] = useState<KindFilter>('all');
+  const now = useNow();
+  const planning = page.week.isCurrent && page.week.pickedAt === null;
+  const overdue = planning && now >= Date.parse(`${page.week.week}T12:00:00+08:00`);
+  const filtered = kind === 'all' ? page.picks : page.picks.filter(card => card.kind === kind);
+  const weekOptions = [{ value: 'current', label: page.week.isCurrent ? `本周 · ${page.week.weekLabel}` : '本周' },
+    ...page.availableWeeks.filter(item => !page.week.isCurrent || item.week !== page.week.week)
+      .map(item => ({ value: item.week, label: item.weekLabel }))];
+  if (!page.week.isCurrent && !weekOptions.some(option => option.value === week)) weekOptions.push({ value: week, label: page.week.weekLabel });
+  return <>
+    <OpportunityPerformance page={page} header={<div>
+      <h1>机会首页</h1>
+      <p>每周一自动选题，选错可以纠正，名额自动递补。下次选题：{safeDate(page.week.nextPickAt, dateTime)} · {refreshedAt(page.data.asOf, now)}</p>
+    </div>} />
+    {page.autoProtection.state === 'triggered' ? <InlineNotice tone="error">自动保护已触发：{page.autoProtection.detail}。</InlineNotice> : null}
+    {page.data.state === 'refreshing' && !planning ? <InlineNotice>部分机会的数据正在更新，数字可能稍后变化。</InlineNotice> : null}
+    {page.data.state === 'unavailable' && page.week.isCurrent && !planning ? <p className={styles.note} role="status">本周快照暂不可用。</p> : null}
+    <Handled events={page.handled} />
+    <div className={styles.toolbar} role="group" aria-label="机会筛选">
+      <div className={styles.field}>
+        <SelectField label="周次" value={page.week.isCurrent ? 'current' : week} options={weekOptions} compact
+          onChange={value => { setKind('all'); void navigate(opportunityV2Link(domain, value)); }} />
+      </div>
+      {page.week.isCurrent ? <div className={styles.field}><SelectField<KindFilter> label="机会类型" value={kind} options={kindOptions} onChange={setKind} compact /></div> : null}
+      {!planning ? <WeekResult page={page} visible={page.week.isCurrent && kind !== 'all' ? filtered.length : null} /> : null}
+    </div>
+    {planning ? <div className={overdue ? styles.overdue : undefined} role={overdue ? 'alert' : 'status'}>
+      <EmptyState title="本周名单生成中">{overdue ? '已过上海时间周一中午，系统尚未生成本周名单。' : undefined}</EmptyState>
+    </div> : null}
+    {!planning && page.week.isCurrent ? <>
+      {filtered.length ? <OpportunityCards page={page} picks={filtered} week={week} />
+        : <EmptyState title={kind === 'all' ? '本周没有机会入选。' : '本周没有该类型的入选。'}>
+          {kind !== 'all' ? '可以切换到全部机会类型。' : undefined}
+        </EmptyState>}
+      <OpportunityQueue page={page} week={week} />
+    </> : null}
+    {!page.week.isCurrent ? (page.picks.length ? <OpportunityPastWeek page={page} week={week} /> : <EmptyState title="该周没有入选记录。" />) : null}
+    <p className={styles.limitation}>提及人数反映讨论热度。评论只代表愿意留言的人，每篇作品只采集平台排序靠前的部分评论。</p>
+  </>;
+}
 
 export function OpportunityV2Home({ domain, week }: { domain: string; week: string }) {
   const query = useQuery({
     queryKey: ['opportunity', 'v2', 'week', domain, week],
     queryFn: ({ signal }) => readV2Week(domain, week, signal),
     retry: false,
+    refetchInterval: current => current.state.data?.data.state === 'refreshing' ? 60_000 : false,
   });
-  return <section>
-    <h1>机会首页</h1>
-    {query.isError ? <p role="alert">{opportunityV2ErrorMessage(query.error)}</p>
+  return <div className={`${cards.page} ${styles.homePage}`}>
+    {query.isError ? <div role="alert"><h1>机会首页</h1><p>{opportunityV2ErrorMessage(query.error)}</p>
+      <ActionButton onClick={() => void query.refetch()}>重试</ActionButton></div>
       : query.isPending ? <p role="status">正在读取机会名单…</p>
-      : <p>{query.data.week.weekLabel} · {query.data.weekStats.validPicks} 个有效入选</p>}
-  </section>;
+      : <WeekContent page={query.data} domain={domain} week={week} />}
+  </div>;
 }

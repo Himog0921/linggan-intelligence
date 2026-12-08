@@ -36,7 +36,7 @@ export function OpportunityV2Workspace() {
   return <AppShell active="opportunity" boundaryLabel="本机服务状态" contextBar={{ breadcrumb, meta: selected?.name ?? '请选择领域' }}>
     <title>{title} · Linggan Intelligence</title>
     <div className="v7-shell">
-      <Sidebar aria-label="洞察导航" title="洞察工作区" foot={selected ? `观察领域 · ${selected.name}` : undefined}
+      <Sidebar aria-label="洞察导航" eyebrow="INSIGHT / NAV" title="洞察工作区" foot={selected ? `观察领域 · ${selected.name}` : undefined}
         items={[{ id: 'home', label: '机会首页', index: '01', icon: 'overview', href: home }]} activeId="home" />
       <main className={shared.main}>
         {shell.isPending ? <p role="status">正在读取领域…</p>
