@@ -793,3 +793,56 @@
 - 实际验证：`bash scripts/test-opportunity-postgres.sh --v2-selection` → exit 0，3 项熔断单测、1 项隔离 PostgreSQL 集成测试通过。覆盖上海正午就绪信号变化、重复记录去重和恢复，以及评论采集写锁和事实表 vacuum 型锁同时存在时仍能选出名单。原声撤回写锁仍使选择推迟，事务没有留下创作备选。37 张合成卡并发验证耗时 420.963 ms。覆盖持续失败、超时、跨周重新告警，以及就绪信号等待在途周回执提交后正确恢复。没有执行实际通知投递或运行库迁移。
 - `bash scripts/ci-preflight.sh origin/main` → exit 0，Node 54 项和 Python 3 项通过。
 - `bash scripts/test-automation-readiness-postgres.sh` → exit 0，9 项现有就绪、账本和通知回归通过。独立复核确认失败与超时、跨周和已提交回执被误报的三个告警边界已处理。
+
+
+## 2026-12-07 A5 机会卡 v2 读接口
+
+- Q-55～Q-58 已裁定并同步到接口定义。A5 提供版本开关、周页、详情和两种来源分页。A4 尚未合并，入选状态、负责运营、动作、领取数、纠正与撤销和递补推导留待接入。已发布与命中读数等 C1 接入后再填。
+- 0261 新增当前代分页输入，由 A2 同事务发布。读接口使用一致数据库快照和签名游标，换代从第一页重开。原声和评论读取检查最新可见的限制；撤回定义的入选只留占位卡和周占用。往期名单仍使用决策事实。
+- 实际验证：`bash scripts/test-opportunity-postgres.sh --v2-read` → exit 0，2 项 A2 调度单测、1 项 A2 隔离集成测试、1 项 HTTP 开关测试和 1 项 HTTP 隔离集成测试。
+
+- `bash scripts/test-opportunity-postgres.sh --v2-selection` → exit 0，3 项熔断单测和 1 项 A3 隔离集成测试通过。`bash scripts/test-local-runtime-schema.sh` → exit 0，完整迁移链首跑与复跑、18 项 A1 断言和评论研究切换回归通过。`bash scripts/ci-preflight.sh origin/main` → exit 0，54 项 Node 检查和 3 项 Python 测试通过。机会卡定向 Clippy 检查通过，目标诊断 0。
+- 独立只读审阅初版 `29c39df7`，发现已撤回的合并源仍可能产生可访问引用、单独补作品资料无法换代。审阅后保留受限原引用并隔离目标读模型、限制往期 WhyFacts 字段、补齐作品展示代际输入。独立复核关闭两项发现，隔离回归通过。
+
+### 合成响应示例
+
+WeekPage 的往期撤回占位：
+
+```json
+{
+  "autoProtection": {"reason": "waiting_for_second_week", "state": "not_evaluable"},
+  "availableWeeks": [{"week": "2026-12-07", "weekLabel": "第 50 周"}, {"week": "2026-11-09", "weekLabel": "第 46 周"}],
+  "data": {"asOf": null, "snapshotRef": "1a54b9cc-e629-44a3-a4df-dbc7b8de8599", "state": "ready"},
+  "domain": {"domainRef": "00000000-0000-4000-8000-000000000001", "name": "ADHD"},
+  "handled": [],
+  "ineligible": [],
+  "ineligibleTotal": 0,
+  "performance": {"opportunity": {"hitRate": null, "hits": null, "pendingMaturity": null, "published": null}, "otherSources": {"hitRate": null, "hits": null, "label": "外部爆款改写与我方复用", "published": null}, "weeks": [{"hit": null, "picked": null, "publishedMiss": null, "week": "2026-10-19", "weekLabel": "第 43 周", "withdrawnUnpublished": null}, {"hit": null, "picked": null, "publishedMiss": null, "week": "2026-10-26", "weekLabel": "第 44 周", "withdrawnUnpublished": null}, {"hit": null, "picked": null, "publishedMiss": null, "week": "2026-11-02", "weekLabel": "第 45 周", "withdrawnUnpublished": null}, {"hit": null, "picked": 1, "publishedMiss": null, "week": "2026-11-09", "weekLabel": "第 46 周", "withdrawnUnpublished": null}], "window": {"end": "2026-11-15", "start": "2026-10-19"}},
+  "picks": [{"draft": null, "kind": null, "lastPickedWeek": null, "pickRef": "345454c3-63e1-45ac-98c4-9e6ba2d3cf9e", "problem": "来源已撤回", "problemRef": "2b4cd814-62db-8a22-9fba-f3b86294427b", "rank": null, "reads": null, "recentNew": null, "sampleSmall": null, "total": null, "why": {"backfill": null, "demand": {"recentNew": null, "total": null}, "feasible": {"anglesPending": true, "draft": "not_generated", "validAngles": null}, "gap": {"externalCount": null, "externalTopLikes": null, "kind": null, "ownCount": null, "ownTopReads": null}, "rank": {"inQueue": false, "position": null, "quota": 8}}, "works": null}],
+  "queue": [],
+  "rules": {"cooldownWeeks": 4, "externalHitLikes": 200, "maturityDays": 7, "minExploration": 8, "ownHitReads": 5000, "policyVersion": "synthetic-policy", "quota": 8, "rankRule": "recent_new_desc_then_total_desc", "recentWindowDays": 30, "sampleSmallThreshold": 3, "voicesPerCard": 3},
+  "week": {"isCurrent": false, "nextPickAt": "2026-12-13T16:00:00Z", "pickedAt": "2026-11-10T00:00:00Z", "range": {"end": "2026-11-15", "start": "2026-11-09"}, "week": "2026-11-09", "weekLabel": "第 46 周"},
+  "weekStats": {"published": null, "quota": 8, "validPicks": 1}
+}
+```
+
+OpportunityDetail 的空排名与未知读数：
+
+```json
+{
+  "angles": [],
+  "data": {"asOf": "2026-11-10T00:00:00Z", "snapshotRef": "1a54b9cc-e629-44a3-a4df-dbc7b8de8599"},
+  "existing": {"external": null, "own": null},
+  "history": [{"pickRef": "345454c3-63e1-45ac-98c4-9e6ba2d3cf9e", "reads": null, "week": "2026-11-09", "weekLabel": "第 46 周"}],
+  "kind": null,
+  "pick": null,
+  "problem": "Synthetic problem 1",
+  "problemRef": "2b4cd814-62db-8a22-9fba-f3b86294427b",
+  "readouts": {"externalAnswers": null, "recentNew": null, "total": null, "works": 2},
+  "redirectedFrom": null,
+  "rules": {"cooldownWeeks": 4, "externalHitLikes": 200, "maturityDays": 7, "minExploration": 8, "ownHitReads": 5000, "policyVersion": "opportunity-v2-a3.v1", "quota": 8, "rankRule": "recent_new_desc_then_total_desc", "recentWindowDays": 30, "sampleSmallThreshold": 3, "voicesPerCard": 3},
+  "sampleSmall": null,
+  "voices": [{"commentRef": {"commentExternalId": "c-work-0-201", "contentRef": "00000000-0000-4000-8000-000000000100"}, "commentedOn": "2026-11-10", "likes": 15, "text": "Synthetic parent voice", "timeBasis": "first_observed", "tombstone": false, "work": {"title": "seed title", "workRef": "00000000-0000-4000-8000-000000000100"}}, {"commentRef": {"commentExternalId": "c-work-0-202", "contentRef": "00000000-0000-4000-8000-000000000100"}, "commentedOn": "2026-11-10", "likes": 50, "text": "Synthetic parent voice", "timeBasis": "first_observed", "tombstone": false, "work": {"title": "seed title", "workRef": "00000000-0000-4000-8000-000000000100"}}],
+  "why": {"backfill": null, "demand": {"recentNew": null, "total": null}, "feasible": {"anglesPending": true, "draft": "not_generated", "validAngles": null}, "gap": {"externalCount": null, "externalTopLikes": null, "kind": null, "ownCount": null, "ownTopReads": null}, "rank": {"inQueue": false, "position": null, "quota": 8}}
+}
+```

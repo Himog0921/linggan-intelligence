@@ -386,7 +386,7 @@ flowchart LR
 - **未知与零。** 所有计数和读数在未知时为 `null`，已知为零时为 `0`（R5）。前端对 `null` 显示“—”或对应的未知文案，不显示 0。
 - **隐私。** 响应、日志和导出中都不出现评论者身份、昵称或哈希（R9）。撤回或受限的评论只返回墓碑：`text`、`likes` 为 `null`，`tombstone` 为 `true`（R10）。
 - **时间。** 时间戳为 ISO-8601 UTC。评论时间是日精度日期（D-034），并标明依据：`platform` 是平台时间，`first_observed` 是没有平台时间时回退的首次入档时间（D-007）。
-- **分页。** `cursor` + `limit`，响应 `page { limit, hasMore, nextCursor, asOf }`（D-004）。游标绑定 `snapshotRef`；快照已经替换时，不报错，从第一页返回，并在 `page.restarted` 写 `true`。
+- **分页。** `cursor` + `limit`，响应 `page { limit, hasMore, nextCursor, asOf }`（D-004）。游标绑定 `snapshotRef`；快照已经替换时，不报错，从第一页返回，并在 `page.restarted` 写 `true`。详情或来源分页发生合并跳转时填写 `redirectedFrom`。
 - **规则参数。** 页面上出现的阈值和配额都从响应的 `rules` 读取，前端不写死数字。
 
 ### 共用类型
@@ -455,7 +455,7 @@ interface WhyFacts {               // 只给事实，句子由前端同一个模
     anglesPending: boolean;
     draft: "passed" | "blocked" | "not_generated";
   };
-  rank: { position: number; quota: number; inQueue: boolean };
+  rank: { position: number | null; quota: number; inQueue: boolean };
   backfill: null | {               // 仅递补时
     replacedPickRef: string;
     replacedProblem: string;
@@ -504,27 +504,28 @@ interface WeekPage {
     snapshotRef: string | null;
     asOf: string | null;           // 快照生成时间；前端显示“x 小时前更新”
     state: "ready" | "refreshing" | "unavailable";
+    reason?: string;              // 当前周推迟原因，未知时为「生成中」
   };
   weekStats: {
     validPicks: number;            // 有效入选（不含已撤回）
     quota: number;
     claimed: number;
-    published: number;
+    published: number | null;
     backfills: number;
     shortfall: number;             // 候补用完导致本周少的个数
   };
   performance: {                   // 近 4 周，D-076 口径
     window: { start: string; end: string };
-    opportunity: { hits: number; published: number; hitRate: number | null; pendingMaturity: number };
+    opportunity: { hits: number | null; published: number | null; hitRate: number | null; pendingMaturity: number | null };
     otherSources: { hits: number | null; published: number | null; hitRate: number | null; label: string };
     weeks: Array<{
       week: string; weekLabel: string;
-      picked: number; hit: number; publishedMiss: number; withdrawnUnpublished: number;
+      picked: number | null; hit: number | null; publishedMiss: number | null; withdrawnUnpublished: number | null;
     }>;
   };
   autoProtection:
     | { state: "not_triggered" }
-    | { state: "not_evaluable"; reason: "no_published_data" | "below_min_published" }
+    | { state: "not_evaluable"; reason: "no_published_data" | "below_min_published" | "waiting_for_second_week" }
     | { state: "triggered"; triggeredAt: string; rule: "gap_10pp_two_weeks" | "zero_hits_15"; detail: string };
   handled: Array<{                 // 已自动处理：护栏拦截、人工纠正、递补
     decisionRef: string;
@@ -547,13 +548,13 @@ interface PickCard {
   pickRef: string;
   problemRef: string;
   problem: string;
-  rank: number;
+  rank: number | null;
   kind: OpportunityKind | null;
   status: PickStatus;
   total: number | null;            // 累计提及人数
   recentNew: number | null;        // 近 30 天新增
   works: number | null;            // 涉及作品
-  sampleSmall: boolean;            // total < sampleSmallThreshold
+  sampleSmall: boolean | null;            // total < sampleSmallThreshold
   why: WhyFacts;                   // 首页用短版：gap + rank
   owner: { memberRef: string; displayName: string } | null;
   reads: number | null;            // 当前阅读；未发布或未回填为 null
@@ -568,6 +569,10 @@ interface PickCard {
 - 往期周次的 `picks` 只有决策表能给的字段：`total`、`recentNew`、`works` 取入选时记录的值，`why` 取入选时的事实。
 - 本周没有入选时 `picks` 为空数组，页面显示空态；选择还没运行时 `week.pickedAt` 为 `null`。
 - `actions` 由服务端给出，前端不自己判断某个按钮能不能出现。例如递补已被领取时，不出现 `undo`（A8）。
+
+- Q-55 / Q-56：名单次序取周决策，当前排名缺失时为 `null`，往期使用冻结排名。定义来源撤回后保留占位卡和配额，标题为「来源已撤回」，详情及分页按 `problem_not_found` 返回。
+- A4 未接入时，入选状态、负责运营、递补、纠正、动作、领取数和撤销字段延后；有入选事实仍可读取。C1 未接入时，发布和命中相关的读数为 `null`。从未生成快照且本周还没结果时，周页仍返回生成中的空周。详情和分页用 `opportunity_snapshot_unavailable` 表示尚无代际。
+- Q-57：`not_evaluable.waiting_for_second_week` 表示初次差额达到阈值，连续两周判断尚未完成。
 
 ### 读：机会详情
 
@@ -584,7 +589,7 @@ interface OpportunityDetail {
   data: { snapshotRef: string; asOf: string };
   readouts: { total: number | null; recentNew: number | null; works: number | null; externalAnswers: number | null };
   kind: OpportunityKind | null;
-  sampleSmall: boolean;
+  sampleSmall: boolean | null;
   pick: PickCard | null;
   why: WhyFacts;
   voices: Voice[];                 // 代表原声，最多 voicesPerCard 条，高赞优先
@@ -628,12 +633,12 @@ interface OpportunityDetail {
 `GET /api/local/opportunity/v2/domains/{domainRef}/problems/{problemRef}/comments?scope=all|recent&sort=likes|newest&cursor=&limit=`
 
 - `limit` 默认 10，范围 1–50。`scope=recent` 按 `rules.recentWindowDays`。
-- 响应 `{ items: Voice[]; total: number; page }`。`total` 是当前范围内的评论条数。
+- 响应 `{ items: Voice[]; total: number; page; redirectedFrom?: string }`。`total` 是当前范围内的评论条数。
 
 `GET /api/local/opportunity/v2/domains/{domainRef}/problems/{problemRef}/works?cursor=&limit=`
 
-- 按本问题提及人数降序，人数相同按 `workRef`。`limit` 默认 10，范围 1–50。
-- 响应 `{ items: Array<{ workRef: string; title: string | null; author: { creatorId: string; name: string | null }; likes: number | null; mentioners: number; answer: { status: AnswerStatus; source: JudgementSource } | null }>; total: number; page }`。`answer` 为 `null` 表示尚未判断。
+- 按本问题提及人数降序，未知排末尾，人数相同按 `workRef`（Q-58）。`limit` 默认 10，范围 1–50。
+- 响应 `{ items: Array<{ workRef: string; title: string | null; author: { creatorId: string; name: string | null }; likes: number | null; mentioners: number | null; answer: { status: AnswerStatus; source: JudgementSource } | null }>; total: number; page; redirectedFrom?: string }`。`answer` 为 `null` 表示尚未判断。
 
 ### 命令
 

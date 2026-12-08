@@ -1,5 +1,5 @@
 //! A3's once-per-Shanghai-week selection transaction and readiness receipt.
-mod protection;
+pub(super) mod protection;
 mod readiness;
 #[cfg(test)]
 mod tests;
@@ -18,9 +18,9 @@ use sqlx::{FromRow, Postgres, Row, Transaction, postgres::PgRow};
 use std::time::Duration;
 use uuid::Uuid;
 
-const POLICY_VERSION: &str = "opportunity-v2-a3.v1";
-const MIN_EXPLORATION: i32 = 8;
-const COOLDOWN_WEEKS: i32 = 4;
+pub(super) const POLICY_VERSION: &str = "opportunity-v2-a3.v1";
+pub(super) const MIN_EXPLORATION: i32 = 8;
+pub(super) const COOLDOWN_WEEKS: i32 = 4;
 const SNAPSHOT_MAX_AGE_MINUTES: i32 = 90;
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]

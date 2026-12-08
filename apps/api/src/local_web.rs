@@ -421,6 +421,7 @@ fn router_with_public_access(
         .merge(comment_study::routes())
         .merge(opportunity_api::routes(
             std::env::var("LINGGAN_OPPORTUNITY_CARD").as_deref() == Ok("enabled"),
+            std::env::var("LINGGAN_OPPORTUNITY_V2").as_deref() == Ok("enabled"),
         ))
         .merge(model_settings::routes())
         .merge(ai_settings::routes())
