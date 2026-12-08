@@ -495,12 +495,13 @@ async fn l1_and_topic_scans_make_independent_progress() {
     let observed = tokio::time::timeout(Duration::from_secs(15), async {
         loop {
             sqlx::query("SELECT pg_stat_clear_snapshot()").execute(&mut *locks).await.unwrap();
-            let count: i64 = sqlx::query_scalar("SELECT count(DISTINCT a.pid) FROM pg_locks l JOIN pg_stat_activity a USING(pid)
-                WHERE NOT l.granted AND l.locktype='relation' AND
-                ((l.relation='linggan_topic_research_result'::regclass AND a.query LIKE '%w.input_hash,w.input_refs%')
-                 OR (l.relation='linggan_content_understanding_automation'::regclass AND a.query LIKE '%SELECT DISTINCT a.domain_ref,u.content_public_ref%'))")
+            let independent: bool = sqlx::query_scalar("SELECT count(DISTINCT l.pid)=2 AND count(DISTINCT l.relation)=2
+                FROM pg_locks l JOIN pg_stat_activity a USING(pid)
+                WHERE NOT l.granted AND l.locktype='relation' AND a.datname=current_database()
+                  AND l.relation IN ('linggan_topic_research_result'::regclass,
+                                     'linggan_content_understanding_automation'::regclass)")
                 .fetch_one(&mut *locks).await.unwrap();
-            if count == 2 { break; }
+            if independent { break; }
             tokio::time::sleep(Duration::from_millis(40)).await;
         }
     }).await;

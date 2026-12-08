@@ -520,12 +520,15 @@ async fn topic_queue_prefers_recent_comments_and_reserves_history_slots() {
                 .iter()
                 .map(|(_, _, recent)| *recent)
                 .collect::<Vec<_>>(),
-            [true, true, true, false, true, true, true, false]
+            [true, true, true, false, true, true, true, false, true, false]
         );
-        cursors[domain.to_string()] = json!({"recent": ranked[6].1, "historical": ranked[7].1});
+        // A scan can now carry more than one source per slot. Simulate a
+        // partially consumed scan so the remaining sources lead each lane.
+        let consumed = &ranked[..8];
+        cursors[domain.to_string()] = json!({"recent": consumed[6].1, "historical": consumed[7].1});
         last_domain = Some(domain);
         if domain == support::D {
-            first_page = ranked;
+            first_page = consumed.to_vec();
         }
     }
     let wrapped = page(&env.db, &cursors, last_domain).await;
