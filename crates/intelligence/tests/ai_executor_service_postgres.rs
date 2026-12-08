@@ -149,6 +149,7 @@ async fn cancel_batch_during_service_calls_retains_actual_usage_and_discards_out
     let receipt = cancel_batch(
         &db,
         &CancelBatch {
+            replacement_task_config_ref: None,
             command_ref: Uuid::new_v4(),
             batch_ref: batch,
             expected_revision: revision,

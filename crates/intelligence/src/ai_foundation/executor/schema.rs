@@ -46,6 +46,8 @@ const MIGRATIONS: &[(&str, &str)] = &[
     migration!("0250_retire_topic_review_stages"),
     migration!("0251_topic_assignment_catalog"),
     migration!("0252_comment_problem_definition_vector"),
+    migration!("0270_comment_research_incremental"),
+    migration!("0271_comment_consolidation_registration"),
 ];
 
 pub(super) async fn require_ready(db: &Database) -> Result<(), ExecutorError> {

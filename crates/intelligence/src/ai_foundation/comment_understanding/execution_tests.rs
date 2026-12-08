@@ -1074,6 +1074,8 @@ async fn a_cut_off_response_fails_every_comment_of_its_unit_and_nothing_else() {
             expected_revision: 0,
             enabled: true,
             auto_submit: Some(true),
+            cadence: None,
+            interval_minutes: None,
             minute_of_day: 540,
             time_zone: "Asia/Shanghai".into(),
             selection_limit: 16,
@@ -1238,6 +1240,8 @@ async fn scheduled_selections_are_ordered_bounded_and_do_not_enqueue_models() {
         expected_revision: 0,
         enabled: true,
         auto_submit: None,
+        cadence: None,
+        interval_minutes: None,
         minute_of_day: 540,
         time_zone: "Asia/Shanghai".into(),
         selection_limit: 1,
@@ -1896,7 +1900,7 @@ async fn consolidates_duplicate_candidates_once_and_restores_opportunity_on_revo
         .await;
     let queued = || async {
         sqlx::query_scalar::<_, Uuid>(
-            "SELECT batch_ref FROM linggan_comment_problem_consolidation_batch WHERE research_batch_ref=$1",
+            "SELECT batch_ref FROM linggan_comment_problem_consolidation_batch WHERE research_batch_ref=$1 AND registration_no=1",
         )
         .bind(research_batch)
         .fetch_optional(env.db.pool())
@@ -1947,10 +1951,52 @@ async fn consolidates_duplicate_candidates_once_and_restores_opportunity_on_revo
 
     setup::enable(&env.db, scope).await;
     consolidation_queue::tick(&env.db).await.unwrap();
-    let consolidation_batch = queued().await.expect("one batch for the completed run");
+    let original = queued().await.expect("one batch for the completed run");
     consolidation_queue::tick(&env.db).await.unwrap();
-    assert_eq!(queued().await, Some(consolidation_batch));
+    assert_eq!(queued().await, Some(original));
+
+    let mut tx = env.db.pool().begin().await.unwrap();
+    let revised = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO linggan_ai_task_config(task_config_ref,task_key,model_config_ref,execution_contract,
+             skill_version_ref,material_columns,budget_mode,daily_token_limit,origin,prompt_version_ref)
+         SELECT $1,cfg.task_key,cfg.model_config_ref,cfg.execution_contract,cfg.skill_version_ref,
+           cfg.material_columns,cfg.budget_mode,cfg.daily_token_limit,'seed',cfg.prompt_version_ref
+         FROM linggan_ai_task_config cfg JOIN linggan_ai_batch b USING(task_config_ref)
+         WHERE b.batch_ref=$2",
+    ).bind(revised).bind(original).execute(&mut *tx).await.unwrap();
+    sqlx::query("UPDATE linggan_ai_task_setting SET current_config_ref=$1,revision=revision+1 WHERE task_key='comment_problem_consolidation'")
+        .bind(revised).execute(&mut *tx).await.unwrap();
+    tx.commit().await.unwrap();
+    let revision = sqlx::query_scalar("SELECT revision FROM linggan_ai_batch_control WHERE batch_ref=$1")
+        .bind(original).fetch_one(env.db.pool()).await.unwrap();
+    let cancelled = crate::ai_foundation::batch_control::cancel_batch(
+        &env.db,
+        &crate::ai_foundation::batch_control::CancelBatch {
+            command_ref: Uuid::new_v4(),
+            batch_ref: original,
+            expected_revision: revision,
+            reason: "SYNTHETIC replacement with the new configuration".into(),
+            replacement_task_config_ref: Some(revised),
+        },
+    ).await.unwrap();
+    assert_eq!(cancelled.state, "cancelled");
+
+    let (first_tick, second_tick) = tokio::join!(consolidation_queue::tick(&env.db), consolidation_queue::tick(&env.db));
+    first_tick.unwrap();
+    second_tick.unwrap();
+    let (consolidation_batch, new_config): (Uuid, Uuid) = sqlx::query_as(
+        "SELECT batch_ref,task_config_ref FROM linggan_comment_problem_consolidation_batch
+         JOIN linggan_ai_batch USING(batch_ref) WHERE research_batch_ref=$1 AND registration_no=2",
+    ).bind(research_batch).fetch_one(env.db.pool()).await.unwrap();
+    assert_eq!(new_config, revised);
+    assert_eq!(queued().await, Some(original), "the first registration remains readable");
     env.settle(consolidation_batch).await;
+    consolidation_queue::tick(&env.db).await.unwrap();
+    let count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM linggan_comment_problem_consolidation_batch WHERE research_batch_ref=$1",
+    ).bind(research_batch).fetch_one(env.db.pool()).await.unwrap();
+    assert_eq!(count, 2);
     let requests = env.unit_requests();
     assert_eq!(
         requests.len(),
@@ -2225,6 +2271,8 @@ async fn scheduled_submission_waits_for_core_respects_pause_and_starts_once() {
         expected_revision: 0,
         enabled: true,
         auto_submit: Some(true),
+        cadence: None,
+        interval_minutes: None,
         minute_of_day: 540,
         time_zone: "Asia/Shanghai".into(),
         selection_limit: 12,
@@ -2268,9 +2316,11 @@ async fn scheduled_submission_waits_for_core_respects_pause_and_starts_once() {
         command_ref: Uuid::new_v4(),
         expected_revision: 2,
         auto_submit: Some(true),
+        cadence: Some(automation::Cadence::Incremental),
         ..pause
     };
-    automation::change(db, &resume).await.unwrap();
+    let settings = automation::change(db, &resume).await.unwrap();
+    assert_eq!(settings["cadence"], "incremental");
     use crate::ai_foundation::control_store::{Actor, ChangeControl, change_control};
     let scope = ControlScope::Task(TaskKey::CommentUnderstanding);
     let revision = sqlx::query_scalar("SELECT revision FROM linggan_ai_control WHERE scope_key=$1")
@@ -2360,6 +2410,8 @@ async fn targets_skipped_for_an_oversized_catalog_wait_and_return() {
         expected_revision: 0,
         enabled: true,
         auto_submit: Some(true),
+        cadence: None,
+        interval_minutes: None,
         minute_of_day: 540,
         time_zone: "Asia/Shanghai".into(),
         selection_limit: 10,
@@ -2528,6 +2580,8 @@ async fn only_a_scheduled_unattempted_catalog_skip_is_readmitted() {
         expected_revision: 0,
         enabled: true,
         auto_submit: Some(true),
+        cadence: None,
+        interval_minutes: None,
         minute_of_day: 540,
         time_zone: "Asia/Shanghai".into(),
         selection_limit: 10,
@@ -2626,4 +2680,5 @@ async fn only_a_scheduled_unattempted_catalog_skip_is_readmitted() {
     assert!(batch.is_some_and(|batch| batch != scheduled && batch != manual));
 }
 
+mod incremental;
 mod vector;

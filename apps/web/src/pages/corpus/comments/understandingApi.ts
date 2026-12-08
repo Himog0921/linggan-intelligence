@@ -118,7 +118,7 @@ export async function readRuns(domain: string, signal?: AbortSignal) {
     })),
     consolidations: list(row, 'consolidations', item => ({ batchRef: str(item, 'batchRef'), createdAt: str(item, 'createdAt'),
       state: str(item, 'state'), failureCode: optStr(item, 'failureCode'), researchBatchRef: optStr(item, 'researchBatchRef'),
-      kind: optStr(item, 'kind'), waitReason: optStr(item, 'waitReason'),
+      kind: optStr(item, 'kind'), waitReason: optStr(item, 'waitReason'), nextAttemptAt: optStr(item, 'nextAttemptAt'),
       judgmentOnly: optBool(item, 'judgmentOnly') ?? false,
       invocationRef: optStr(item, 'invocationRef'), reviewContract: optBool(item, 'reviewContract') ?? false,
       fixedEvaluation: optBool(item, 'fixedEvaluation') ?? false,
@@ -146,7 +146,8 @@ export async function readRun(domain: string, batch: string, signal?: AbortSigna
         const outcomes = optObj(item, 'outcomes');
         const results = outcomes && [optNum(outcomes, 'signals'), optNum(outcomes, 'needsContext'), optNum(outcomes, 'noSignal')];
         return { unitRef: str(item, 'unitRef'), workRef: str(item, 'workRef'), workTitle: optStr(item, 'workTitle'), state: str(item, 'state'),
-          failureCode: optStr(item, 'failureCode'), targetCount: num(item, 'targetCount'),
+          failureCode: optStr(item, 'failureCode'), waitReason: optStr(item, 'waitReason'),
+          nextAttemptAt: optStr(item, 'nextAttemptAt'), targetCount: num(item, 'targetCount'),
           outcomes: results && results.every(value => value != null) ? { signals: results[0]!, needsContext: results[1]!, noSignal: results[2]! } : null };
       }),
       targets: list(row, 'targets', item => ({ state: str(item, 'state'), failureCode: optStr(item, 'failureCode'), count: num(item, 'count') })),
@@ -216,14 +217,25 @@ export async function submitL1(plan: Awaited<ReturnType<typeof planL1>>, command
   row => ({ reused: bool(row, 'reused'), requestRef: str(row, 'requestRef') }));
 }
 
+export type CommentAutomationCadence = 'daily' | 'incremental';
+
 function automationSetting(row: Record<string, unknown>) {
+  // An idempotent replay may return the receipt saved before cadence was introduced.
+  const cadence: CommentAutomationCadence = row.cadence === undefined ? 'daily' : automationCadence(row.cadence);
   return {
     domainRef: str(row, 'domainRef'), enabled: bool(row, 'enabled'), revision: num(row, 'revision'),
     autoSubmit: optBool(row, 'autoSubmit') ?? false,
+    cadence, intervalMinutes: row.intervalMinutes === undefined ? 30 : num(row, 'intervalMinutes'),
+    quotaTimeZoneEffectiveAt: optStr(row, 'quotaTimeZoneEffectiveAt'),
     minuteOfDay: num(row, 'minuteOfDay'), timeZone: str(row, 'timeZone'), selectionLimit: num(row, 'selectionLimit'),
     enabledFrom: optStr(row, 'enabledFrom'), nextRunAt: optStr(row, 'nextRunAt'),
   };
 }
+function automationCadence(value: unknown): CommentAutomationCadence {
+  if (value === 'daily' || value === 'incremental') return value;
+  throw new Error('评论研究自动化运行方式无效');
+}
+
 export type CommentAutomationSetting = ReturnType<typeof automationSetting>;
 export async function readAutomation(domain: string, before: string | null, signal?: AbortSignal) {
   return decode(await read('/automation', domain, before ? { before } : {}, signal), row => {
@@ -244,6 +256,7 @@ export async function readAutomation(domain: string, before: string | null, sign
 export interface CommentAutomationChange {
   commandRef: string; domainRef: string; expectedRevision: number; enabled: boolean;
   minuteOfDay: number; timeZone: string; selectionLimit: number; autoSubmit: boolean;
+  cadence: CommentAutomationCadence; intervalMinutes: number;
 }
 export async function changeAutomation(change: CommentAutomationChange) {
   return decode(await post('/automation', change), row => {
