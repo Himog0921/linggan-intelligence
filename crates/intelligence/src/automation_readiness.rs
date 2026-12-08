@@ -24,6 +24,7 @@ use serde_json::Value;
 pub use alert::Notifier;
 pub use delivery::{AlertSender, Delivery, OsascriptSender, deliver_pending};
 pub use host::{EVALUATION_INTERVAL, run};
+pub(crate) use ledger::record_transitions_in_period;
 pub use ledger::{Transition, record_transitions};
 
 /// Process facts the database cannot answer. Read from the evaluating process's environment;

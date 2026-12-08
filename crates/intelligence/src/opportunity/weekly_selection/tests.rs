@@ -43,6 +43,8 @@ async fn selects_once_in_rank_order_and_rechecks_readiness() {
     ));
     assert!(!refresh_at(&db, domain, Some(FIRST)).await.unwrap().changed);
 
+    assert_readiness_lifecycle(&db).await;
+    assert_failed_tick_alerts(&db, domain).await;
     sqlx::query("UPDATE linggan_opportunity_v2_snapshot SET total=NULL WHERE rank_position=1")
         .execute(db.pool())
         .await
@@ -67,7 +69,6 @@ async fn selects_once_in_rank_order_and_rechecks_readiness() {
             .unwrap(),
         0
     );
-    assert_readiness_lifecycle(&db).await;
     let mut collector = db.pool().begin().await.unwrap();
     sqlx::query("LOCK TABLE linggan_material_comment IN ROW EXCLUSIVE MODE")
         .execute(&mut *collector)
@@ -85,7 +86,6 @@ async fn selects_once_in_rank_order_and_rechecks_readiness() {
 }
 
 async fn assert_readiness_lifecycle(db: &Database) {
-    use crate::automation_readiness::record_transitions;
     let mut tx = db.pool().begin().await.unwrap();
     let before = SelectionClock::read(&mut tx, Some("2026-11-09T03:59:59Z"))
         .await
@@ -93,21 +93,18 @@ async fn assert_readiness_lifecycle(db: &Database) {
     let noon = SelectionClock::read(&mut tx, Some("2026-11-09T04:00:00Z"))
         .await
         .unwrap();
+    let following_noon = SelectionClock::read(&mut tx, Some("2026-11-16T04:00:00Z"))
+        .await
+        .unwrap();
     tx.commit().await.unwrap();
-    for clock in [before, noon] {
+    for clock in [before, noon, following_noon] {
         let Selection::Deferred(attempt) = clock.defer(DeferredReason::ProjectionPending) else {
             unreachable!();
         };
         readiness::record_attempt(db, &attempt).await.unwrap();
         readiness::record_attempt(db, &attempt).await.unwrap();
     }
-    record_transitions(
-        db,
-        &[readiness::completed("2026-11-09")],
-        "opportunity_test",
-    )
-    .await
-    .unwrap();
+    readiness::record_completed(db, "2026-11-16").await.unwrap();
     let states: Vec<String> = sqlx::query_scalar(
         "SELECT to_state FROM linggan_automation_readiness_transition
          WHERE signal_key='opportunity_v2_weekly_selection' ORDER BY signal_revision",
@@ -115,7 +112,45 @@ async fn assert_readiness_lifecycle(db: &Database) {
     .fetch_all(db.pool())
     .await
     .unwrap();
-    assert_eq!(states, ["warn", "alert", "ok"]);
+    assert_eq!(states, ["warn", "alert", "unknown", "alert", "ok"]);
+}
+
+async fn assert_failed_tick_alerts(db: &Database, domain: Uuid) {
+    let after_noon = Some("2026-11-09T04:00:00Z");
+    refresh_at(db, domain, after_noon).await.unwrap();
+    install_rejecting_trigger(db).await;
+    assert!(
+        run_selection_attempt(db, domain, after_noon, Duration::from_secs(15))
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("synthetic decision write failure")
+    );
+    sqlx::query("DROP TRIGGER test_fail_decision ON linggan_opportunity_v2_decision")
+        .execute(db.pool())
+        .await
+        .unwrap();
+    let mut blocker = db.pool().begin().await.unwrap();
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))")
+        .bind(format!("opportunity_v2_week:{domain}:2026-11-09"))
+        .execute(&mut *blocker)
+        .await
+        .unwrap();
+    assert!(matches!(
+        run_selection_attempt(db, domain, after_noon, Duration::from_millis(100)).await,
+        Err(SelectionError::TimedOut)
+    ));
+    blocker.rollback().await.unwrap();
+    let (state, reason): (String, String) = sqlx::query_as(
+        "SELECT to_state, evidence #>> '{attempt,reason}'
+         FROM linggan_automation_readiness_transition WHERE signal_key='opportunity_v2_weekly_selection'
+         ORDER BY signal_revision DESC LIMIT 1",
+    ).fetch_one(db.pool()).await.unwrap();
+    assert_eq!(
+        (state.as_str(), reason.as_str()),
+        ("alert", "selection_failed")
+    );
+    refresh_at(db, domain, Some(FIRST)).await.unwrap();
 }
 
 async fn assert_first_batch(db: &Database, domain: Uuid) -> Report {
@@ -269,15 +304,7 @@ async fn assert_withdrawal_keeps_pick(db: &Database, domain: Uuid, first_report:
 }
 
 async fn assert_failed_batch_rolls_back(db: &Database, domain: Uuid) {
-    sqlx::raw_sql(
-        "CREATE FUNCTION test_fail_decision() RETURNS trigger LANGUAGE plpgsql AS
-         $$ BEGIN RAISE EXCEPTION 'synthetic decision write failure'; END $$;
-         CREATE TRIGGER test_fail_decision BEFORE INSERT ON linggan_opportunity_v2_decision
-         FOR EACH ROW EXECUTE FUNCTION test_fail_decision()",
-    )
-    .execute(db.pool())
-    .await
-    .unwrap();
+    install_rejecting_trigger(db).await;
     let error = select_week(db, domain, Some(FIRST), MIN_EXPLORATION)
         .await
         .unwrap_err();
@@ -300,4 +327,16 @@ async fn assert_failed_batch_rolls_back(db: &Database, domain: Uuid) {
         .execute(db.pool())
         .await
         .unwrap();
+}
+
+async fn install_rejecting_trigger(db: &Database) {
+    sqlx::raw_sql(
+        "CREATE OR REPLACE FUNCTION test_fail_decision() RETURNS trigger LANGUAGE plpgsql AS
+         $$ BEGIN RAISE EXCEPTION 'synthetic decision write failure'; END $$;
+         CREATE TRIGGER test_fail_decision BEFORE INSERT ON linggan_opportunity_v2_decision
+         FOR EACH ROW EXECUTE FUNCTION test_fail_decision()",
+    )
+    .execute(db.pool())
+    .await
+    .unwrap();
 }

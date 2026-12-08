@@ -1,5 +1,5 @@
 use super::{SNAPSHOT_MAX_AGE_MINUTES, Selection};
-use crate::automation_readiness::{Signal, SignalState, record_transitions};
+use crate::automation_readiness::{Signal, SignalState, record_transitions_in_period};
 use linggan_storage_postgres::Database;
 use serde::Serialize;
 use serde_json::json;
@@ -27,6 +27,8 @@ pub(super) enum DeferredReason {
     InputsBusy,
     InputsChanged,
     WeekChanged,
+    SelectionFailed,
+    SelectionTimedOut,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -106,8 +108,21 @@ fn signal(week: &str, state: SignalState, summary: &str, evidence: serde_json::V
     }
 }
 
-pub(super) fn completed(week: &str) -> Signal {
-    signal(week, SignalState::Ok, "本周机会卡名单已生成", json!(null))
+async fn record(db: &Database, signal: Signal) -> Result<bool, sqlx::Error> {
+    Ok(
+        !record_transitions_in_period(db, &[signal], KEY, Some("week"))
+            .await?
+            .is_empty(),
+    )
+}
+
+pub(super) async fn record_completed(db: &Database, week: &str) -> Result<(), sqlx::Error> {
+    record(
+        db,
+        signal(week, SignalState::Ok, "本周机会卡名单已生成", json!(null)),
+    )
+    .await?;
+    Ok(())
 }
 
 pub(super) async fn record_attempt(
@@ -143,13 +158,13 @@ pub(super) async fn record_attempt(
     if logged {
         log();
     }
-    if !record_transitions(db, &[signal], KEY).await?.is_empty() && !logged {
+    if record(db, signal).await? && !logged {
         log();
     }
     Ok(())
 }
 
-fn admit_deferred_log() -> bool {
+pub(super) fn admit_deferred_log() -> bool {
     let Ok(mut last) = LAST_DEFERRED_LOG.lock() else {
         return false;
     };

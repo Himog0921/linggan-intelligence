@@ -15,6 +15,7 @@ use readiness::{DeferredAttempt, DeferredReason, SelectionClock};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{FromRow, Postgres, Row, Transaction, postgres::PgRow};
+use std::time::Duration;
 use uuid::Uuid;
 
 const POLICY_VERSION: &str = "opportunity-v2-a3.v1";
@@ -52,12 +53,49 @@ pub(crate) enum SelectionError {
     Receipt(#[from] serde_json::Error),
     #[error(transparent)]
     Domain(#[from] uuid::Error),
+    #[error("weekly selection timed out")]
+    TimedOut,
 }
 
-/// Run one scheduled attempt. When a week is already committed, only alert bookkeeping runs.
-pub(crate) async fn tick_weekly_selection(database: &Database) -> Result<(), SelectionError> {
-    let domain = ADHD_DOMAIN_REF.parse::<Uuid>()?;
-    let result = select_week(database, domain, None, MIN_EXPLORATION).await?;
+/// Run a bounded selection and report its result through the existing readiness channel.
+pub(crate) async fn tick_weekly_selection(database: &Database, timeout: Duration) {
+    let outcome = tokio::time::timeout(Duration::from_secs(5) + timeout, async {
+        let domain = ADHD_DOMAIN_REF.parse::<Uuid>()?;
+        run_selection_attempt(database, domain, None, timeout).await
+    })
+    .await;
+    if !matches!(outcome, Ok(Ok(()))) && readiness::admit_deferred_log() {
+        eprintln!("opportunity v2 weekly selection failed or timed out");
+    }
+}
+
+async fn run_selection_attempt(
+    database: &Database,
+    domain: Uuid,
+    at: Option<&str>,
+    timeout: Duration,
+) -> Result<(), SelectionError> {
+    let selection =
+        tokio::time::timeout(timeout, select_week(database, domain, at, MIN_EXPLORATION)).await;
+    let result = match selection {
+        Ok(Ok(result)) => result,
+        failure => {
+            let (reason, error) = match failure {
+                Ok(Err(error)) => (DeferredReason::SelectionFailed, error),
+                _ => (DeferredReason::SelectionTimedOut, SelectionError::TimedOut),
+            };
+            if report_failed_attempt(database, domain, at, reason)
+                .await
+                .is_err()
+                && readiness::admit_deferred_log()
+            {
+                eprintln!(
+                    "opportunity v2 weekly selection: readiness record unavailable ({reason:?})"
+                );
+            }
+            return Err(error);
+        }
+    };
     let report = match result {
         Selection::Deferred(attempt) => {
             readiness::record_attempt(database, &attempt).await?;
@@ -86,23 +124,49 @@ pub(crate) async fn tick_weekly_selection(database: &Database) -> Result<(), Sel
             "机会卡自动保护触发，当前维持最低探索份额",
         ),
     };
+    readiness::record_completed(database, &report.week).await?;
     record_transitions(
         database,
-        &[
-            readiness::completed(&report.week),
-            Signal {
-                key: "opportunity_v2_auto_protection",
-                stage: "opportunity_weekly_selection",
-                state,
-                summary: summary.into(),
-                evidence: json!({"week":report.week,"protection":report.protection}),
-                since: None,
-            },
-        ],
+        &[Signal {
+            key: "opportunity_v2_auto_protection",
+            stage: "opportunity_weekly_selection",
+            state,
+            summary: summary.into(),
+            evidence: json!({"week":report.week,"protection":report.protection}),
+            since: None,
+        }],
         "opportunity_v2_weekly_selection",
     )
     .await?;
     Ok(())
+}
+
+async fn report_failed_attempt(
+    db: &Database,
+    domain: Uuid,
+    at: Option<&str>,
+    reason: DeferredReason,
+) -> Result<(), sqlx::Error> {
+    let mut tx = db.pool().begin().await?;
+    let clock = SelectionClock::read(&mut tx, at).await?;
+    let completed = week_receipt(&mut tx, domain, &clock.week).await?.is_some();
+    tx.commit().await?;
+    if completed {
+        readiness::record_completed(db, &clock.week).await?;
+    } else if let Selection::Deferred(attempt) = clock.defer(reason) {
+        readiness::record_attempt(db, &attempt).await?;
+    }
+    Ok(())
+}
+
+async fn week_receipt(
+    tx: &mut Transaction<'_, Postgres>,
+    domain: Uuid,
+    week: &str,
+) -> Result<Option<Value>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT report FROM linggan_opportunity_v2_selection_week WHERE domain_ref=$1 AND week=$2::date",
+    ).bind(domain).bind(week).fetch_optional(&mut **tx).await
 }
 
 async fn select_week(
@@ -118,9 +182,7 @@ async fn select_week(
         .bind(format!("opportunity_v2_week:{domain}:{week}"))
         .execute(&mut *tx)
         .await?;
-    if let Some(report) = sqlx::query_scalar::<_, Value>(
-        "SELECT report FROM linggan_opportunity_v2_selection_week WHERE domain_ref=$1 AND week=$2::date",
-    ).bind(domain).bind(week).fetch_optional(&mut *tx).await? {
+    if let Some(report) = week_receipt(&mut tx, domain, week).await? {
         tx.commit().await?;
         return Ok(Selection::Existing(serde_json::from_value(report)?));
     }

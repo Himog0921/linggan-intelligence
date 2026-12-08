@@ -195,14 +195,10 @@ async fn work_loop(
                     next_opportunity_weekly = Instant::now() + Duration::from_secs(60);
                     let db = db.clone();
                     opportunity_weekly_jobs.spawn(async move {
-                        match tokio::time::timeout(
+                        crate::opportunity::tick_weekly_selection(
+                            &db,
                             Duration::from_secs(AI_LIMITS.drain_grace_seconds()),
-                            crate::opportunity::tick_weekly_selection(&db),
-                        ).await {
-                            Ok(Ok(())) => {}
-                            Ok(Err(error)) => eprintln!("opportunity v2 weekly selection deferred: {error}"),
-                            Err(_) => eprintln!("opportunity v2 weekly selection timed out"),
-                        }
+                        ).await;
                     });
                 }
                 if !scoped && Instant::now() >= automation_scan {
