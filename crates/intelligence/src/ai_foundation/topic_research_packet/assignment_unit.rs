@@ -36,9 +36,7 @@ pub(crate) fn assemble(sources: &[(Uuid, Packet)]) -> Result<Packet, FoundationE
             return Err(invalid());
         }
         let source_key = format!("s{}", i + 1);
-        let units = source.payload["input"]["units"]
-            .as_array()
-            .ok_or_else(invalid)?;
+        let units = wire_units(source)?;
         max_decisions = max_decisions.max(units.len());
         wire.push(json!({"sourceKey":source_key,"units":units}));
         let mut context = source.context.clone();
@@ -74,6 +72,27 @@ pub(crate) fn assemble(sources: &[(Uuid, Packet)]) -> Result<Packet, FoundationE
         schema,
         context: json!({"contract":CONTRACT,"candidates":first.context["candidates"],"sources":frozen}),
     })
+}
+
+fn wire_units(source: &Packet) -> Result<Vec<Value>, FoundationError> {
+    let mut units = source.payload["input"]["units"]
+        .as_array()
+        .ok_or_else(invalid)?
+        .clone();
+    let mut aliases = BTreeMap::new();
+    for unit in &mut units {
+        for citation in unit["evidence"].as_array_mut().ok_or_else(invalid)? {
+            let index = citation["fragmentIndex"].as_u64().ok_or_else(invalid)?;
+            let reference = citation["sourceRef"].as_str().ok_or_else(invalid)?;
+            let next = aliases.len() + 1;
+            let alias = aliases.entry(reference.to_owned()).or_insert(next);
+            // Comment fragment IDs embed the work and platform comment IDs.
+            // Their original values are required only for local acceptance.
+            citation["fragmentId"] = json!(format!("f{}", index + 1));
+            citation["sourceRef"] = json!(format!("m{alias}"));
+        }
+    }
+    Ok(units)
 }
 
 pub(crate) fn within_targets(packet: &Packet, system: &str, instruction: &str) -> bool {

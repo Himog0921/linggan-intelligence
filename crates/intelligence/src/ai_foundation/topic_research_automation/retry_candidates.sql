@@ -43,6 +43,8 @@ WHERE r.domain_ref NOT IN (SELECT domain_ref FROM full_domains)
   AND w.input_refs->>'inputContract'='topic-map.core-source.v1'
   AND w.input_refs->>'methodVersion'=$2
   AND w.input_refs->>'executionMode'='single_pass'
+  -- Reassessment and assignment-unit recovery belong to their own producers.
+  AND NOT (w.input_refs ? 'definitionReassessment' OR w.input_refs ? 'assignmentUnitRef')
   AND b.kind='automatic'
   AND (
       reentry.item_ref IS NOT NULL OR

@@ -19,6 +19,12 @@ async fn invalid_envelopes_count_one_failure_per_invocation() {
     exercise_assignment_units("invalid").await;
 }
 
+#[tokio::test]
+#[ignore = "owned isolated PostgreSQL; compare author admission with multiple comment windows"]
+async fn pending_comment_windows_do_not_block_author_capacity() {
+    exercise_assignment_units("capacity").await;
+}
+
 async fn exercise_assignment_units(mode: &str) {
     let (db, model) = support::setup(&format!("comment_units_{}", Uuid::new_v4().simple())).await;
     let work_names = ["sample-a", "sample-b", "sample-c"];
@@ -87,6 +93,27 @@ async fn exercise_assignment_units(mode: &str) {
     .unwrap();
     assert_eq!(works_per_unit, [1, 1, 1]);
 
+    if mode == "capacity" {
+        let work = support::work(&db, "sample-author", "SYNTHETIC 作者研究。").await;
+        crate::ai_foundation::content_understanding::topic_tests::seed_core(
+            &db, work, model, false,
+        )
+        .await;
+        assert_eq!(automation::tick(&db, &mut None).await.unwrap(), 1);
+        let author_items: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM linggan_topic_research_window w
+             JOIN linggan_topic_research_stage s USING(window_ref)
+             JOIN linggan_ai_batch_item_control c USING(item_ref)
+             WHERE w.work_ref=$1 AND c.state='pending'",
+        )
+        .bind(work)
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+        assert_eq!(author_items, 1);
+        return;
+    }
+
     let script =
         std::env::temp_dir().join(format!("linggan-topic-unit-fixture-{}.mjs", Uuid::new_v4()));
     std::fs::write(&script,r#"
@@ -95,6 +122,8 @@ const request=JSON.parse(fs.readFileSync(0,'utf8'));
 const packet=JSON.parse(request.prompt).packet;
 if (packet.contract!=='topic-map.assignment-unit.v1' || !Array.isArray(packet.input.definitions)) process.exit(8);
 const sourceList=packet.input.sources;
+if (sourceList.some(source=>source.units.some(unit=>unit.evidence.some(citation=>
+    !/^f[0-9]+$/.test(citation.fragmentId) || !/^m[0-9]+$/.test(citation.sourceRef))))) process.exit(9);
 const mode='FIXTURE_MODE';
 const sources=sourceList.slice(0,mode==='missing' && sourceList.length===6?5:sourceList.length).map(source=>({
   sourceKey:source.sourceKey,

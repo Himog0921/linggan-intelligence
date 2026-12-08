@@ -331,42 +331,10 @@ async fn saved_comments_match_only_existing_topics_and_keep_unmatched() {
 }
 
 async fn enable_topic_fixture(db: &Database, model_config: Uuid) {
-    // Seed selected configurations in this isolated fixture, not live settings.
-    let settings: Vec<(String,Uuid)> = sqlx::query_as("SELECT task_key,current_config_ref FROM linggan_ai_task_setting WHERE task_key LIKE 'topic_research%' OR task_key='content_understanding'").fetch_all(db.pool()).await.unwrap();
-    for (task, previous) in settings {
-        let config = Uuid::new_v4();
-        sqlx::query("INSERT INTO linggan_ai_task_config(task_config_ref,task_key,model_config_ref,execution_contract,material_columns,budget_mode,origin,prompt_version_ref) SELECT $1,task_key,$2,execution_contract,material_columns,'unlimited','seed',prompt_version_ref FROM linggan_ai_task_config WHERE task_config_ref=$3")
-            .bind(config).bind(model_config).bind(previous).execute(db.pool()).await.unwrap();
-        sqlx::query("UPDATE linggan_ai_task_setting SET current_config_ref=$1,revision=revision+1 WHERE task_key=$2").bind(config).bind(task).execute(db.pool()).await.unwrap();
-    }
-    use crate::ai_foundation::control_store::{Actor, ChangeControl, ControlScope, change_control};
-    for scope in [ControlScope::Global, ControlScope::Executor]
-        .into_iter()
-        .chain(super::super::topic_research::CURRENT_TASKS.map(ControlScope::Task))
-    {
-        let revision =
-            sqlx::query_scalar("SELECT revision FROM linggan_ai_control WHERE scope_key=$1")
-                .bind(scope.key())
-                .fetch_one(db.pool())
-                .await
-                .unwrap();
-        change_control(
-            db,
-            &ChangeControl {
-                command_ref: Uuid::new_v4(),
-                scope,
-                expected_revision: revision,
-                enabled: true,
-                reason: "SYNTHETIC isolated fixture".into(),
-            },
-            Actor::Human,
-        )
-        .await
-        .unwrap();
-    }
-    sqlx::query("INSERT INTO linggan_model_invocation(invocation_ref,connection_version_ref,model_ref,config_ref,operation,request_hash,state,reserved_tokens,charged_tokens,result,finished_at) SELECT $1,m.connection_version_ref,m.model_ref,$2,'probe',$3,'succeeded',0,0,'{\"modelCallable\":true,\"synthetic\":true}',scope_001_now() FROM linggan_model_config c JOIN linggan_model_entry m USING(model_ref) WHERE c.config_ref=$2")
-        .bind(Uuid::new_v4()).bind(model_config).bind("b".repeat(64)).execute(db.pool()).await.unwrap();
-    sqlx::query("INSERT INTO linggan_model_egress_event(event_ref,endpoint_ref,task_key,material_class,allowed,actor_kind,reason) SELECT gen_random_uuid(),cap.endpoint_ref,t.task_key,material.class,true,'human','SYNTHETIC isolated fixture, no network' FROM linggan_ai_task t CROSS JOIN (VALUES('note_material'),('comment_material')) material(class) CROSS JOIN linggan_model_config c JOIN linggan_model_capability cap USING(capability_ref) WHERE c.config_ref=$1 AND t.task_key LIKE 'topic_research%'")
+    crate::ai_foundation::content_understanding::topic_tests::configure_tasks_for_test(db, model_config).await;
+    sqlx::query("INSERT INTO linggan_model_egress_event(event_ref,endpoint_ref,task_key,material_class,allowed,actor_kind,reason)
+        SELECT gen_random_uuid(),cap.endpoint_ref,'topic_research','comment_material',true,'human','SYNTHETIC isolated fixture'
+        FROM linggan_model_config c JOIN linggan_model_capability cap USING(capability_ref) WHERE c.config_ref=$1")
         .bind(model_config).execute(db.pool()).await.unwrap();
 }
 

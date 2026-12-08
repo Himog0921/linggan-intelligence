@@ -484,11 +484,16 @@ async fn exercise(variant: &'static str) {
     }
     if matches!(variant,"normal"|"empty_catalog") || automatic_retry {
         let system = wire::text(&requests[2], "system");
-        assert!(
-            system.contains("packet.input.assignmentCriteria") && system.contains("SKILL V2"),
-            "{system}"
-        );
+        assert!(system.contains("SKILL V2"), "{system}");
         assert!(!system.contains("METHOD V1") && !system.contains("SKILL V1"));
+        if variant == "empty_catalog" {
+            let packet: serde_json::Value =
+                serde_json::from_str(&wire::text(&requests[2], "user")).unwrap();
+            assert_eq!(packet["packet"]["contract"], "topic-map.assignment-unit.v1");
+            assert!(system.contains("METHOD V2"), "{system}");
+        } else {
+            assert!(system.contains("packet.input.assignmentCriteria"), "{system}");
+        }
     }
     drain.request();
     running.await.unwrap().unwrap();

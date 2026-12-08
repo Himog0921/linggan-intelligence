@@ -28,7 +28,7 @@ pub(super) async fn tick(db: &Database, positions: &mut Cursor) -> Result<usize,
     let domain: Uuid = first.get("domain_ref");
     positions.last_domain = Some(domain);
     let works: Vec<Uuid> = rows.iter().map(|row| row.get("work_ref")).collect();
-    let order = group_by_work(&works);
+    let order = group_by_work(&works, first.get::<i32, _>("free_slots") as usize);
     let sources: Vec<Uuid> = order.iter().map(|&i| rows[i].get("request_ref")).collect();
     let mut consumed = 0;
     let mut queued = 0;
@@ -70,9 +70,15 @@ pub(super) async fn tick(db: &Database, positions: &mut Cursor) -> Result<usize,
     Ok(queued)
 }
 
-fn group_by_work(works: &[Uuid]) -> Vec<usize> {
+fn group_by_work(works: &[Uuid], free_slots: usize) -> Vec<usize> {
+    if free_slots <= 1 {
+        return (0..works.len()).collect();
+    }
+    // Select the lane-balanced prefix before optimizing its packing. When
+    // only one item fits, preserve lane rank even if the token cap shrinks it.
+    let prefix = works.len().min(free_slots * assignment_unit::MAX_SOURCES);
     let mut by_work = BTreeMap::<Uuid, Vec<usize>>::new();
-    for (index, work) in works.iter().enumerate() {
+    for (index, work) in works.iter().take(prefix).enumerate() {
         by_work.entry(*work).or_default().push(index);
     }
     let mut groups: Vec<_> = by_work.into_values().collect();
@@ -86,19 +92,30 @@ fn group_by_work(works: &[Uuid]) -> Vec<usize> {
     }
     // Keep a full work together before filling groups from smaller remainders.
     full.extend(remainder);
+    full.extend(prefix..works.len());
     full
 }
 
 #[cfg(test)]
 #[test]
-fn work_grouping_keeps_each_works_selected_source_order() {
+fn grouping_preserves_source_order_within_each_work() {
     let first = Uuid::from_u128(2);
     let second = Uuid::from_u128(1);
     let third = Uuid::from_u128(3);
     assert_eq!(
-        group_by_work(&[first, second, first, third, second, first]),
+        group_by_work(&[first, second, first, third, second, first], 8),
         [0, 2, 5, 1, 4, 3],
     );
+}
+
+#[cfg(test)]
+#[test]
+fn one_free_slot_preserves_the_lane_prefix_across_works() {
+    let recent = Uuid::from_u128(1);
+    let old = Uuid::from_u128(2);
+    let mut works = vec![recent, old, recent];
+    works.extend([old; 6]);
+    assert_eq!(group_by_work(&works, 1), (0..9).collect::<Vec<_>>());
 }
 
 #[derive(Debug, serde::Serialize, serde::Deserialize)]

@@ -141,11 +141,23 @@ async fn source_window(
     ).bind(source).bind(domain).fetch_optional(&mut **tx).await?
         .ok_or_else(||FoundationError::AdmissionDenied(vec!["topic_dependency_failed".into()]))?;
     let hash: String = row.get("input_hash");
-    let conflict:bool=sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM linggan_topic_research_window w
-         JOIN linggan_topic_research_run r USING(run_ref) JOIN linggan_topic_research_window_outcome c USING(window_ref)
-         WHERE r.domain_ref=$1 AND w.input_hash=$2 AND (c.state IN('pending','running') OR c.failure_code='ai_dispatch_unknown'))",
-    ).bind(domain).bind(&hash).fetch_one(&mut **tx).await?;
+    let conflict: bool = sqlx::query_scalar(
+        "SELECT EXISTS(
+         SELECT FROM linggan_topic_research_window w
+         JOIN linggan_topic_research_run r USING(run_ref)
+         JOIN linggan_topic_research_window_outcome c USING(window_ref)
+         LEFT JOIN linggan_topic_assignment_unit_window link USING(window_ref)
+         LEFT JOIN linggan_topic_assignment_unit unit USING(unit_ref)
+         WHERE r.domain_ref=$1 AND w.input_hash=$2
+           AND (c.state IN('pending','running') OR c.failure_code='ai_dispatch_unknown'
+             OR (unit.source_kind='reassignment' AND unit.catalog_versions=$3 AND unit.method_version=$4)))",
+    )
+    .bind(domain)
+    .bind(&hash)
+    .bind(topic_comment_source::catalog_versions(catalog))
+    .bind(crate::topic_map_research_analysis::METHOD_VERSION)
+    .fetch_one(&mut **tx)
+    .await?;
     if conflict {
         return Err(FoundationError::AdmissionDenied(vec![
             "ai_prior_dispatch_unresolved".into(),

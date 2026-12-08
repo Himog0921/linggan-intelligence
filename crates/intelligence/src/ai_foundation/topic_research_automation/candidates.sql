@@ -12,7 +12,7 @@ WITH cutoff AS (
     FROM linggan_topic_research_run r JOIN linggan_topic_research_window w USING(run_ref)
     WHERE w.input_refs->>'methodVersion'=$2
 ), pending_windows AS (
-    SELECT DISTINCT r.domain_ref, w.window_ref, w.work_ref, w.input_refs#>>'{coverage,coreRef}' AS core_ref
+    SELECT DISTINCT r.domain_ref, s.item_ref, w.window_ref, w.work_ref, w.input_refs#>>'{coverage,coreRef}' AS core_ref
     FROM linggan_topic_research_run r
     JOIN linggan_topic_research_window w USING(run_ref)
     JOIN linggan_topic_research_stage s USING(window_ref)
@@ -22,15 +22,16 @@ WITH cutoff AS (
     WHERE b.kind='automatic' AND c.state IN('pending','running')
       AND i.input_ref->>'collectionRunRef' IS NOT DISTINCT FROM $5::uuid::text
 ), pending AS (
-    SELECT w.domain_ref, count(*) AS total,
-           count(*) FILTER (WHERE core.created_at >= cutoff.recent_since) AS recent
+    SELECT w.domain_ref, count(DISTINCT w.item_ref) AS total,
+           count(DISTINCT w.window_ref) FILTER (WHERE core.created_at >= cutoff.recent_since) AS recent,
+           count(DISTINCT w.window_ref) FILTER (WHERE core.created_at < cutoff.recent_since) AS historical
     FROM pending_windows w CROSS JOIN cutoff
     LEFT JOIN saved_cores core ON core.work_ref=w.work_ref AND core.request_ref::text=w.core_ref
     GROUP BY w.domain_ref
 ), eligible AS (
     SELECT DISTINCT a.domain_ref,core.request_ref,core.work_ref,
            core.created_at >= cutoff.recent_since AS recent,
-           COALESCE(p.total,0) AS pending_total, COALESCE(p.recent,0) AS pending_recent,
+           COALESCE(p.recent,0) AS pending_recent, COALESCE(p.historical,0) AS pending_historical,
            md5('topic-auto:'||a.domain_ref::text||':'||core.request_ref::text||':'||$2)::uuid AS command_ref
     FROM linggan_topic_research_automation a
     JOIN observation_domain d USING(domain_ref)
@@ -51,7 +52,7 @@ WITH cutoff AS (
         PARTITION BY domain_ref,recent
         ORDER BY COALESCE(request_ref > ($1::jsonb->domain_ref::text->>CASE
             WHEN recent THEN 'recent' ELSE 'historical' END)::uuid,true) DESC, request_ref
-    ) + CASE WHEN recent THEN pending_recent ELSE pending_total-pending_recent END AS lane_position
+    ) + CASE WHEN recent THEN pending_recent ELSE pending_historical END AS lane_position
     FROM eligible
 )
 SELECT domain_ref,request_ref,work_ref,command_ref,recent
