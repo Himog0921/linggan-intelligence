@@ -1,26 +1,32 @@
-# TOPIC-ASSIGNMENT-SPLIT-001：作品投影与主题归属拆分实施方案
+# TOPIC-ASSIGNMENT-SPLIT-001：作品研究要点与主题归属拆分实施方案
 
 > 状态: 活跃计划
-> 最后核对: 2026-12-07
-> 适用范围: 主题图谱作者内容的研究投影、作者与评论的主题归属调用、定义变化后的重判，以及相关派发、读取与界面命名。不改变 L1 Core 合同、评论理解合同和主题目录发布规则。
-> 事实来源: main `24dc820` 代码与 migration；[评论研究与主题归属架构诊断报告](../../audits/comment-topic-architecture-audit-2026-12-07.md)的生产聚合；[主题图谱实施手册](topic-map-implementation-handbook.md) §3、§4、§11；Mog 2026-12-07 确认推进本方案并实施 P2。
+> 最后核对: 2026-12-08
+> 适用范围: 主题图谱作者内容的作品研究要点、作者与评论的主题归属调用、定义变化后的重判，以及相关派发、读取与界面命名。不改变 L1 Core 合同、评论理解合同和主题目录发布规则。
+> 事实来源: main `24dc820` 代码与 migration；[评论研究与主题归属架构诊断报告](../../audits/comment-topic-architecture-audit-2026-12-07.md)的生产聚合；[主题图谱实施手册](topic-map-implementation-handbook.md) §3、§4、§11；Mog 2026-12-07 确认推进本方案并实施 P2；2026-12-08 确认命名为"作品研究要点"。
 > 冲突时以谁为准: Mog 最新明确决定；实现事实以代码、migration 与隔离 PostgreSQL 测试为准。第 7 节未决事项不由实现者自行选择。
 
 ## 决策摘要
 
-**主题图谱没有重复做基础理解，但作者内容的一次调用承担了两件互不依赖的事：按领域生成作品的研究投影，以及对照主题目录判定归属。** 两者绑定，导致作者归属不能合批、两边方法升级相互连带全量重跑，界面上也像"图谱又研究了一遍笔记"。评论挂靠和定义重判不带投影，却也逐个调用，而且同一领域的主题条目被派发规则强制串行。
+**主题图谱没有重复做基础理解，但作者内容的一次调用承担了两件互不依赖的事：按领域生成作品研究要点，以及对照主题目录判定归属。** 两者绑定，导致作者归属不能合批、两边方法升级相互连带全量重跑，界面上也像"图谱又研究了一遍笔记"。评论挂靠和定义重判不带研究要点，却也逐个调用，而且同一领域的主题条目被派发规则强制串行。
 
-本方案分四步：P0 只读核对；P1 纯归属合批并解除不必要的串行派发；P2 把研究投影拆成独立的"作品领域投影"任务，作者归属并入合批；P3 界面命名。**Mog 已于 2026-12-07 确认推进并实施 P2**（原 D1）。P1 是 P2 作者归属合批的前置，一并实施。
+本方案分四步：P0 只读核对；P1 纯归属合批并解除不必要的串行派发；P2 把作品研究要点拆成独立任务，作者归属并入合批；P3 界面命名。**Mog 已于 2026-12-07 确认推进并实施 P2**（原 D1）。P1 是 P2 作者归属合批的前置，一并实施。
 
 工作包信息：
 
 | 项 | 内容 |
 |---|---|
-| 用户结果 | 每份材料只理解一次；投影与归属各自生成、各自升级；同目录的归属合批执行；界面能区分两类调用 |
-| 不可接受 | 历史投影或归属丢失、被改写或被静默重跑；评论创建主题或改变作者归属（D01=B）；新调用合同下出现 `semanticVerification.passed=true` 一类伪造回执 |
+| 用户结果 | 每份材料只理解一次；研究要点与归属各自生成、各自升级；同目录的归属合批执行；界面能区分两类调用 |
+| 不可接受 | 历史研究要点或归属丢失、被改写或被静默重跑；评论创建主题或改变作者归属（D01=B）；新调用合同下出现 `semanticVerification.passed=true` 一类伪造回执 |
 | 风险车道 | 保护车道：migration、执行器合同、新 AI 任务、读取合同 |
 | 授权边界 | 代码与隔离验证已授权推进。合并、迁移、部署、真实模型调用（含 P1 对照）分别需要 Mog 授权 |
 | 审阅 | 每个 PR 候选完成后一次独立审阅；审阅记录关联实际 head |
+
+## 术语
+
+**作品研究要点**：主题图谱针对一篇作品、站在某个领域研究目标上整理的五项材料——场景、五阶段旅程、内容角度、产品机会、限制。它回答"这篇对本领域的研究和选题有什么用"，区别于 L1 的"这篇写了什么"和主题归属的"这篇放进哪个主题"。
+
+现有代码沿用 `projection` 命名：作者窗口 `output_json` 中的 `scenes/journey/angles/productOpportunities/limitations`，以及 `full_author_research`、`reassessment_projection`。另一个同名的 `saved_projection` 只是把 L1 已保存的知识单元转换成归属判定的输入格式，不调用模型，不属于作品研究要点。本方案新增的标识统一使用 `research_points`。
 
 ## 1. 发现的问题
 
@@ -28,23 +34,23 @@
 
 | 编号 | 问题 | 依据 | 影响 |
 |---|---|---|---|
-| F1 | 作者首轮调用同时生成研究投影和目录归属，投影不依赖目录 | 见 1.1 | 作者归属无法合批；界面误解为二次研究 |
-| F2 | 研究投影按领域生成 | 作者载荷含领域名称、说明、研究目标（`crates/evidence/src/creator_discovery.rs` 读取 `observation_domain`） | 不能并入跨领域共享的 L1 Core（见 2.2） |
-| F3 | 投影与归属共用方法版本 | 作者首轮以 (领域, Core, `topic-map.research.v6`) 判断是否已研究（`topic_research_automation/candidates.sql`） | 升级归属方法会全量重做投影；反之亦然 |
+| F1 | 作者首轮调用同时生成作品研究要点和目录归属，研究要点不依赖目录 | 见 1.1 | 作者归属无法合批；界面误解为二次研究 |
+| F2 | 作品研究要点按领域生成 | 作者载荷含领域名称、说明、研究目标（`crates/evidence/src/creator_discovery.rs` 读取 `observation_domain`） | 不能并入跨领域共享的 L1 Core（见 2.2） |
+| F3 | 研究要点与归属共用方法版本 | 作者首轮以 (领域, Core, `topic-map.research.v6`) 判断是否已研究（`topic_research_automation/candidates.sql`） | 升级归属方法会全量重做研究要点；反之亦然 |
 | F4 | 评论挂靠、定义重判逐个调用，每次附完整目录 | `comments.rs`、`definition_repair.rs` 各建一个 run/window/batch；`build_packet` 每次写入完整目录 | PR #715 样本：18 次调用，图谱占该批 90.1% token |
 | F5 | 同一领域的主题条目强制串行派发 | `executor/topic_resolution_order.sql`：同领域已有一个 `topic_research` 条目在运行时，其他条目不能被领取 | 18 条评论只能一个接一个执行；PR #715 记录的约 30 分钟跨度与此一致（待 P0 用调用时间戳核实） |
 | F6 | 评论挂靠沿用作者口径的归属规则 | `assignment_criteria.txt` 写"逐项判断已保存的 L1 要点"，三种模式共用 | 规则对象与输入不符 |
 | F7 | 一个窗口只能对应一个条目、一次调用、一行结果 | `0176_topic_research_execution.sql`：`stage.item_ref` 为主键；`dispatch`、`result` 的 `invocation_ref` 唯一 | 合批必须改存储结构 |
 | F8 | 图谱"未匹配"线索不回到语料复核 | 诊断报告 §2 样本 2-6 | 不在本方案内，单独立包 |
 
-### 1.1 F1 的证据：投影不依赖目录
+### 1.1 F1 的证据：研究要点不依赖目录
 
-- 投影字段（`scenes`、`journey`、`angles`、`productOpportunities`、`limitations`）没有主题引用；`responseMatches` 被强制为空（`topic_map_research_analysis/schema.rs`）。
-- 投影校验传入空的主题列表：`validate_output(&projected, fragments, &[])`（`topic_research_packet/assignment.rs` 的 `full_author_research`）。
-- 投影校验失败时归属照常保存，只记"附属研究未通过校验"（`assignment.rs` 的 `resolve`）。
-- 定义重判复用已保存投影（`reassessment_projection`；手册 §11 第 5 步）。
+- 研究要点字段（`scenes`、`journey`、`angles`、`productOpportunities`、`limitations`）没有主题引用；`responseMatches` 被强制为空（`topic_map_research_analysis/schema.rs`）。
+- 研究要点校验传入空的主题列表：`validate_output(&projected, fragments, &[])`（`topic_research_packet/assignment.rs` 的 `full_author_research`）。
+- 研究要点校验失败时归属照常保存，只记"附属研究未通过校验"（`assignment.rs` 的 `resolve`）。
+- 定义重判复用已保存研究要点（`reassessment_projection`；手册 §11 第 5 步）。
 - 读取端注明主题归属与旅程阶段相互独立（`topic_map/read.rs`）。
-- 旧四阶段的投影由不含目录的第 0 阶段生成（`e1aea26` 版 `topic_research_packet.rs`）。2026-11-11 合并为单次调用是为了减少阶段（手册 §11）。
+- 旧四阶段的研究要点由不含目录的第 0 阶段生成（`e1aea26` 版 `topic_research_packet.rs`）。2026-11-11 合并为单次调用是为了减少阶段（手册 §11）。
 
 待 P0 核实：同一提示词中的目录是否隐性影响了内容角度的措辞。
 
@@ -63,24 +69,38 @@
 | 层 | 负责 | 身份 | 模型调用 |
 |---|---|---|---|
 | 单篇理解 | L1 Core（作品）、评论理解（评论），L2 Deep 按需 | 现状不变 | 现状不变 |
-| 作品领域投影（P2 新增） | 作品在某领域研究目标下的场景、旅程、内容角度、产品机会、限制 | (领域, Core 请求, 投影方法版本) | 每个身份一次，与目录无关 |
+| 作品研究要点（P2 新增） | 作品在某领域研究目标下的场景、旅程、内容角度、产品机会、限制 | (领域, Core 请求, 研究要点方法版本) | 每个身份一次，与目录无关 |
 | 主题归属 | 已保存单元或信号对照当前目录的判定与理由 | 来源窗口 + 目录快照 + 归属方法 | 同领域、同目录快照、同来源类型合批 |
 | 聚合视图 | 主题下的作品、旅程分布、内容格局、选题素材 | 读取时计算 | 不调用模型 |
 
 ### 2.1 版本规则
 
-- 目录变化：只重判受影响的归属，不重做投影。
-- 归属方法升级：只重跑归属，可合批，投影保留。
-- 投影方法升级：只重跑投影，归属保留。
-- 新 Core：投影与归属各自入队，互不等待。归属读取 Core 单元，不依赖投影。
+- 目录变化：只重判受影响的归属，不重做研究要点。
+- 归属方法升级：只重跑归属，可合批，研究要点保留。
+- 研究要点方法升级：只重跑研究要点，归属保留。
+- 新 Core：研究要点与归属各自入队，互不等待。归属读取 Core 单元，不依赖研究要点。
 - 只有评论变化：只影响评论挂靠（D01=B）。
 - 本方案上线不触发任何历史作品、评论的重跑（见 4.5）。
 
 ### 2.2 为什么不并入 L1
 
-1. 投影按领域研究目标生成（F2），L1 Core 跨领域共享（[Content Card 合同](../../data-contracts/content-card.md) §2）。
+1. 研究要点按领域研究目标生成（F2），L1 Core 跨领域共享（[Content Card 合同](../../data-contracts/content-card.md) §2）。
 2. L1 的读取与自动入队都按 `content-understanding.l1.v1` 过滤（`content_understanding/automation.rs` 等），给 Core 加字段需要升级方法版本，等于全部作品重做 L1。
 3. Core 九字段由统一理解工作包负责，本包不修改。
+
+### 2.3 作品研究要点用在哪里
+
+| 页面位置 | 用到的字段 | 作用 |
+|---|---|---|
+| 主题页"旅程"视图（`topicOverview.tsx` 的 `journey`，后端 `topic_map/read.rs::journey`） | 旅程主阶段、涉及阶段、受阻与反复/环境转换 | 五阶段矩阵：全域或某个主题下，各阶段有多少作品、占比多少；按阶段下钻作品 |
+| 旅程视图的场景分组（`sceneGroups`） | 场景 | 把作品按"晚饭后写作业"这类具体情境归组，带原文引用 |
+| 作品阅读面板"模型解释 / 已保存版本"（`topicDialogs.tsx`） | 旅程理由、阶段、限制 | 说明这篇为何归在该阶段、这篇不能证明什么 |
+| 方向判断对话框"角度与标题"标签（`anglesView`） | 内容角度 | 列出可做的选题角度、标题和"这篇要回答什么"，可保存为备选 |
+| "查看有限产品机会"（`product_research` 备选） | 产品机会 | 需求、假设、验证问题与替代解释，可保存为产品研究备选 |
+| 备选交接内容工作台（`content_workbench/topic_handoff.rs`） | 已保存的角度或产品机会 | 一个备选变成创作模块里的一个选题想法盒 |
+| 作品搜索（`topicOverview.tsx`） | 场景标签 | 搜索词可以命中场景 |
+
+主题归属决定"哪些作品属于这个主题"，作品研究要点提供"这些作品在讲什么阶段、什么场景、能做什么选题"。主题页的旅程、场景和选题功能都依赖它；缺少时页面显示"阶段解释未取得"或空列表，不影响主题归属本身。
 
 ## 3. P0 只读核对
 
@@ -89,7 +109,7 @@
 1. 按 `executionMode`、`inputContract`、`definitionReassessment` 统计各领域窗口数、调用数和 token（命中、未命中、输出、推理）。
 2. 用 PR #715 样本的调用开始与结束时间，核实 F5 串行造成的等待占比。
 3. 核实目录发布退役主题后，受影响作者作品走的是重判还是重做首轮（`definition_candidates.sql` 对已归档结果的过滤与 `candidates.sql` 的已研究判断）。
-4. 抽 10 篇作者回包，对比投影的内容角度与目录措辞，判断隐性影响。
+4. 抽 10 篇作者回包，对比研究要点的内容角度与目录措辞，判断隐性影响。
 5. 统计作者单元数、评论信号数的分布和每来源平均 token，确定 K 与单元 token 上限的初值。
 
 ## 4. P1 纯归属合批与解除串行
@@ -156,82 +176,82 @@
 
 真实对照（需 D4 授权）：PR #715 的 18 条评论在验证环境按 K=6 执行，固定已接纳信号、48 项目录版本和模型配置，逐条对比归属状态、主题、证据引用以及调用数、token 和完成时间。变化条目逐条人工复核，重点核对样本 1-2 和 2-6。
 
-## 5. P2 作品领域投影与作者归属合批
+## 5. P2 作品研究要点与作者归属合批
 
-### 5.1 新任务 `topic_work_projection`
+### 5.1 新任务 `topic_work_research_points`
 
 | 位置 | 改动 |
 |---|---|
-| `ai_foundation.rs` | `TaskKey::TopicWorkProjection`，键名 `topic_work_projection` |
-| 迁移（暂定 `0259_topic_work_projection.sql`） | 新增 `linggan_ai_task`（标签"作品投影"，`handler_contract = topic-map.work-projection.v1`）、种子提示词版本（系统文本取自现 `assignment.rs` 的投影指令与说话人规则）、种子任务配置（`budget_mode = unconfigured`）、`linggan_ai_task_setting`；在材料类别约束中允许 `note_material`；新增失败码 |
+| `ai_foundation.rs` | `TaskKey::TopicWorkResearchPoints`，键名 `topic_work_research_points` |
+| 迁移（暂定 `0259_topic_work_research_points.sql`） | 新增 `linggan_ai_task`（标签"作品研究要点"，`handler_contract = topic-map.work-research-points.v1`）、种子提示词版本（系统文本取自现 `assignment.rs` 的研究要点指令与说话人规则）、种子任务配置（`budget_mode = unconfigured`）、`linggan_ai_task_setting`；在材料类别约束中允许 `note_material`；新增失败码 |
 | `prompt.rs`、`provider_store.rs`、`task_config.rs`、`catalog.rs` | 按现有任务模式登记 |
-| `executor/queue.rs` | 领取 SQL 的任务键清单加入 `topic_work_projection` |
-| `executor/service.rs` | 分派到新文件 `executor/service/topic_work_projection.rs` |
-| `admission.rs` | 新输入类型 `InputRef::TopicWorkProjection { request_ref, collection_run_ref }` 的范围检查 |
-| `apps/web/src/pages/settings/AiSettingsExperience.tsx` | 新任务条目"作品投影"；`topic_research` 的说明改为"主题归属" |
+| `executor/queue.rs` | 领取 SQL 的任务键清单加入 `topic_work_research_points` |
+| `executor/service.rs` | 分派到新文件 `executor/service/topic_work_research_points.rs` |
+| `admission.rs` | 新输入类型 `InputRef::TopicWorkResearchPoints { request_ref, collection_run_ref }` 的范围检查 |
+| `apps/web/src/pages/settings/AiSettingsExperience.tsx` | 新任务条目"作品研究要点"；`topic_research` 的说明改为"主题归属" |
 
 ### 5.2 存储
 
 | 表 | 内容 |
 |---|---|
-| `linggan_topic_work_projection_request` | `request_ref` PK、`command_ref`、`domain_ref`、`work_ref`、`core_request_ref`、`method_version`、`input_hash`、`input_manifest`、`batch_ref`、`item_ref`（UNIQUE）、`created_at`；同一 (领域, Core, 方法) 同时只允许一个未决或成功请求，规则仿照 L1 请求 |
-| `linggan_topic_work_projection_result` | `request_ref` PK、`invocation_ref`、`projection jsonb`、`failure_code`，二者恰有一个非空 |
+| `linggan_topic_work_research_points_request` | `request_ref` PK、`command_ref`、`domain_ref`、`work_ref`、`core_request_ref`、`method_version`、`input_hash`、`input_manifest`、`batch_ref`、`item_ref`（UNIQUE）、`created_at`；同一 (领域, Core, 方法) 同时只允许一个未决或成功请求，规则仿照 L1 请求 |
+| `linggan_topic_work_research_points_result` | `request_ref` PK、`invocation_ref`、`research_points jsonb`、`failure_code`，二者恰有一个非空 |
 
-两张表都不可变。Core 修订沿用研究底稿的"查询时点最新修订"读取；修订后是否重做投影列为 D6。
+两张表都不可变。Core 修订沿用研究底稿的"查询时点最新修订"读取；修订后是否重做研究要点列为 D6。
 
-### 5.3 调用合同 `topic-map.work-projection.v1`
+### 5.3 调用合同 `topic-map.work-research-points.v1`
 
 - **输入**：领域定义、Core 摘要与内容类型、已保存知识单元及其证据（与现 `author_packet` 相同的单元编码）。不带目录、归属规则和决定字段。
-- **输出**：现有紧凑投影结构 `s/j/rm/a/p/l`，`rm` 上限 0。
-- **校验**：把 `full_author_research` 及相关解码移到共享模块（如 `topic_map_research_analysis/projection.rs`），两条路径共用。失败时记失败码，不写部分投影。
-- **调用粒度**：每个请求一篇作品。多篇合批投影等首版实测后再议。
+- **输出**：现有紧凑研究要点结构 `s/j/rm/a/p/l`，`rm` 上限 0。
+- **校验**：把 `full_author_research` 及相关解码移到共享模块（如 `topic_map_research_analysis/research_points.rs`），两条路径共用。失败时记失败码，不写部分研究要点。
+- **调用粒度**：每个请求一篇作品。多篇合批研究要点等首版实测后再议。
 
 ### 5.4 生产端
 
-- 新文件 `topic_research_automation/projection.rs` 与 `projection_candidates.sql`：对开启主题自动化的领域，按 `domain_research` 用途的最新 Core 入队。与归属分开计数，独立队列上限，初值 8。
-- 领域自动化开关沿用 `linggan_topic_research_automation.enabled`；AI 总开关与任务开关按 `task:topic_work_projection` 判断。
+- 新文件 `topic_research_automation/research_points.rs` 与 `research_points_candidates.sql`：对开启主题自动化的领域，按 `domain_research` 用途的最新 Core 入队。与归属分开计数，独立队列上限，初值 8。
+- 领域自动化开关沿用 `linggan_topic_research_automation.enabled`；AI 总开关与任务开关按 `task:topic_work_research_points` 判断。
 - 选中采集范围（`collection_run_ref`）与作者归属一致处理。
 
 ### 5.5 作者归属改为纯判定
 
-- 作者首轮不再生成投影：作者来源进入 4.3 的编组，`source_kind = author`。
+- 作者首轮不再生成研究要点：作者来源进入 4.3 的编组，`source_kind = author`。
 - **方法版本**：作者归属升级为 `topic-map.research.v7`。`candidates.sql` 的已研究判断同时接受 v6 与 v7，**已有 v6 结果的 (领域, Core) 不重新入队**。只有新 Core 走 v7。
-- `assignment.rs` 中作者模式的投影分支（`researchInstructions`、`full_author` 输出结构、`resolve` 中的 `research` 处理）只保留给 v6 回包解码与离线重放（`replay_author`），新派发不再使用。
+- `assignment.rs` 中作者模式的研究要点分支（`researchInstructions`、`full_author` 输出结构、`resolve` 中的 `research` 处理）只保留给 v6 回包解码与离线重放（`replay_author`），新派发不再使用。
 
 ### 5.6 读取兼容
 
-- **投影来源优先级**（`topic_map/core_read/projection.rs`）：同一 (领域, 作品) 先取当前 Core 的新投影；没有时回退到该作品 v6 作者窗口 `output_json` 中的投影；仍没有时显示"待投影"（沿用 `partial::pending_journey` 的未知语义）。旅程汇总（`work_summary.rs`、`read.rs::journey`）不改算法，只换来源。
-- **备选与产品机会的引用**（`topic_map/store.rs`）：现有 `researchResultRef` + 下标继续可写可校验。新增 `researchProjectionRef` + 下标，二者恰有一个。`research_manifest` 记录投影身份；`direction_history.rs` 同时识别两种引用。
-- **前端**：`topicDtos.ts`、`types.ts` 增加 `researchProjectionRef`；`topicModel.tsx`、`engine.tsx` 提交时原样回传条目带的引用，不在前端推断。
-- **进度**：`topic_research.rs` 的研究进度拆为"投影"和"归属"两组计数，旧窗口归入归属；缺字段时显示未知。
+- **研究要点来源优先级**（`topic_map/core_read/projection.rs`）：同一 (领域, 作品) 先取当前 Core 的新研究要点；没有时回退到该作品 v6 作者窗口 `output_json` 中的研究要点；仍没有时显示"待生成研究要点"（沿用 `partial::pending_journey` 的未知语义）。旅程汇总（`work_summary.rs`、`read.rs::journey`）不改算法，只换来源。
+- **备选与产品机会的引用**（`topic_map/store.rs`）：现有 `researchResultRef` + 下标继续可写可校验。新增 `researchPointsRef` + 下标，二者恰有一个。`research_manifest` 记录研究要点身份；`direction_history.rs` 同时识别两种引用。
+- **前端**：`topicDtos.ts`、`types.ts` 增加 `researchPointsRef`；`topicModel.tsx`、`engine.tsx` 提交时原样回传条目带的引用，不在前端推断。
+- **进度**：`topic_research.rs` 的研究进度拆为"作品研究要点"和"主题归属"两组计数，旧窗口归入归属；缺字段时显示未知。
 
 ### 5.7 验收
 
 隔离 PostgreSQL 与真实应用链：
 
-1. 新 Core 同时产生一个投影请求和一个作者归属来源；两者互不等待，任一失败不阻塞另一个。
-2. 升级归属方法（v7→v8 模拟）只重跑归属；升级投影方法只重跑投影。
+1. 新 Core 同时产生一个研究要点请求和一个作者归属来源；两者互不等待，任一失败不阻塞另一个。
+2. 升级归属方法（v7→v8 模拟）只重跑归属；升级研究要点方法只重跑研究要点。
 3. v6 历史作品不入队；页面的旅程、场景、内容角度与改造前一致（快照对比）。
 4. 用旧引用和新引用分别保存备选角度、产品机会，都能校验来源并读回；来源撤回时两种引用都拒绝。
-5. 同一 Core 在两个领域各生成一次投影，内容按各自领域保存。
+5. 同一 Core 在两个领域各生成一次研究要点，内容按各自领域保存。
 6. 作者归属与现状逐条对照：用同一批作者作品，在验证环境比较 v6 与 v7 的归属结果（需 D4 一类的真实调用授权），变化条目人工复核。
 
 ## 6. P3 命名与界面
 
-- 主题页"主题研究"入口改为"主题归属"，新增"作品投影"进度（`TopicResearchFlow.tsx`、`engine.tsx`、`topicDialogs.tsx`）。
-- 执行记录标明每次调用属于投影还是归属，单元调用列出所含来源数。
+- 主题页"主题研究"入口改为"主题归属"，新增"作品研究要点"进度（`TopicResearchFlow.tsx`、`engine.tsx`、`topicDialogs.tsx`）。
+- 执行记录标明每次调用属于研究要点还是归属，单元调用列出所含来源数。
 - 按 [UI Agent 渐进执行标准](../../governance/ui-design-execution.md) 执行；只改文字和进度分组时属快车道。
 
 ## 7. 待 Mog 决定
 
-| 编号 | 问题 | 建议 |
-|---|---|---|
-| D1 | 是否做 P2 | **已确认（2026-12-07）：做** |
-| D2 | 投影是否保持按领域生成 | 保持；改为跨领域通用会改变内容角度与产品机会的语义 |
-| D3 | 一个归属单元能否混合不同作品的来源 | 允许，按同领域、同目录快照、同来源类型分组 |
-| D4 | 授权 P1、P2 的隔离对照真实模型调用 | P1：18 条评论约 3 次调用；P2：作者对照规模在 P0 后提出 |
-| D5 | 界面名称"作品投影""主题归属" | 可改名，不影响实现 |
-| D6 | Core 发布人工修订后，是否重做该作品的投影 | 重做：投影引用的单元来自修订后的 Core |
+| 编号 | 问题 | 选项 | 建议 | 收益 |
+|---|---|---|---|---|
+| D1 | 是否做 P2 | 做 / 只做 P1 | **已确认（2026-12-07）：做** | 研究要点与归属各自升级，作者归属可合批 |
+| D2 | 作品研究要点是否继续按领域生成 | 按领域 / 跨领域通用一份 | 按领域 | 内容角度和产品机会保持贴合各领域的研究目标；跨领域通用可省调用，但会降低选题价值（例如同一篇笔记在两个领域得到同一组角度） |
+| D3 | 一个归属单元能否混合不同作品的来源 | 允许跨作品 / 只限同一作品 | 允许，同领域、同目录快照、同来源类型分组，同作品优先 | 自动入队时同一作品的新评论常常不足一组，跨作品才能稳定凑满；PR #715 样本是 3 篇作品共 18 条 |
+| D4 | 授权隔离对照的真实模型调用 | P1：18 条评论约 3 次；P2：作者对照规模在 P0 后提出 | 批准 P1 的对照；P2 规模待 P0 后再批 | 上线前用真实数据确认合批不降低归属质量，并得到实际省下的 token 和时间 |
+| D5 | 界面名称 | — | **已确认（2026-12-08）："作品研究要点"**；另一项建议叫"主题归属" | 用户能分清"这篇有什么用"和"这篇放进哪个主题"两类结果和用量 |
+| D6 | Core 发布人工修订后，是否重做该作品的研究要点 | 重做 / 沿用旧版 | 重做 | 研究要点引用的单元和证据与修订后的 Core 一致，页面不出现引用已被修订内容的角度；代价是每次修订多一次调用 |
 
 ## 8. 交付顺序与 PR 拆分
 
@@ -239,7 +259,7 @@
 |---|---|---|
 | A | P0 数据截面写回本计划（只读） | 无 |
 | B | P1：迁移 0258、单元派发与写回、移除串行、评论规则、读取改按窗口结果 | A 确定 K 与 token 上限 |
-| C | P2：新任务、迁移 0259、投影生产与读取、作者归属 v7 并入合批、引用兼容 | B |
+| C | P2：新任务、迁移 0259、研究要点生产与读取、作者归属 v7 并入合批、引用兼容 | B |
 | D | P3：命名与进度展示 | C |
 
 每个 PR 提交前运行 `bash scripts/ci-preflight.sh origin/main` 及受影响模块的隔离 PostgreSQL 测试；B、C 额外跑真实应用链。合并、迁移、部署、真实调用按工作包授权边界分别报告。
@@ -251,8 +271,8 @@
 | 合批后不同来源相互影响判定 | 决定只能引用本来源证据，逐来源校验；对照中逐条复核变化条目 |
 | 移除串行后并发接纳争锁 | 接纳已在领域锁内串行写入；并发只发生在模型调用阶段。测试覆盖发布插入场景 |
 | 放宽 stage 主键影响依赖"一条目一窗口"的查询 | 4.5 列出的所有位置改为按窗口读取；旧窗口保持一条目一窗口 |
-| 投影拆分后旧引用失效 | 历史结果只读保留，读取与校验同时支持新旧引用 |
-| 拆分后投影内容变化 | P0 先查隐性影响；P2 验收对比同篇投影 |
+| 研究要点拆分后旧引用失效 | 历史结果只读保留，读取与校验同时支持新旧引用 |
+| 拆分后研究要点内容变化 | P0 先查隐性影响；P2 验收对比同篇研究要点 |
 | 迁移遇到未结算派发 | 迁移前检查，存在则拒绝执行 |
 
 ## 10. P0 结果
@@ -261,8 +281,8 @@
 
 ## 核对依据
 
-- 归属与投影：`crates/intelligence/src/ai_foundation/topic_research_packet/assignment.rs`、`assignment_criteria.txt`、`topic_research_packet.rs`（`publish_in`）
-- 投影结构与校验：`crates/intelligence/src/topic_map_research_analysis/schema.rs`、`topic_map_research_analysis.rs`
+- 归属与研究要点：`crates/intelligence/src/ai_foundation/topic_research_packet/assignment.rs`、`assignment_criteria.txt`、`topic_research_packet.rs`（`publish_in`）
+- 研究要点结构与校验：`crates/intelligence/src/topic_map_research_analysis/schema.rs`、`topic_map_research_analysis.rs`
 - 入队：`topic_research_automation/candidates.sql`、`comments.rs`、`comment_candidates.sql`、`definition_repair.rs`、`definition_candidates.sql`
 - 派发与执行：`ai_foundation/executor/queue.rs`、`executor/topic_resolution_order.sql`、`executor/service/topic_research.rs`、`admission.rs`、`batch_store.rs`
 - 接纳与目录：`crates/intelligence/src/topic_map_core/acceptance.rs`、`crates/intelligence/src/topic_catalog.rs`
