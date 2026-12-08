@@ -94,7 +94,7 @@ export function PublicationDetail({ detail, isAdmin, snapshotLinks, close }: {
         </>}
       </div>
     </Dialog>
-    {previewOpen ? <PublicationCover src={previewUrl(detail)} label={previewLabel(detail)} close={() => setPreviewOpen(false)} /> : null}
+    {previewOpen ? <PublicationCover publication={detail} close={() => setPreviewOpen(false)} /> : null}
   </>;
 }
 
@@ -117,10 +117,10 @@ function LinkedRevision({ workId, revisionId }: { workId: string; revisionId: st
   </section>;
 }
 
-export function previewUrl(publication: api.Publication) {
+function previewUrl(publication: api.Publication) {
   return `/ops/covers/${encodeURIComponent(publication.ref)}`;
 }
-export function previewLabel(publication: api.Publication) {
+function previewLabel(publication: api.Publication) {
   return publication.cover.source === 'collected_image' ? '正文图片预览' : '封面';
 }
 export function PublicationPreview({ publication, onOpen }: { publication: api.Publication; onOpen: () => void }) {
@@ -135,8 +135,9 @@ export function PublicationPreview({ publication, onOpen }: { publication: api.P
   </button>;
 }
 
-export function PublicationCover({ src, label = '封面', close }: { src: string; label?: string; close: () => void }) {
+export function PublicationCover({ publication, close }: { publication: api.Publication; close: () => void }) {
   const [failed, setFailed] = useState(false);
+  const label = previewLabel(publication);
   const title = label === '封面' ? '封面大图' : label;
   return <Dialog label={title} outsideClose className="ops-cover-dialog" onClose={close}>
     <form method="dialog" onSubmit={event => { event.preventDefault(); close(); }}>
@@ -144,7 +145,7 @@ export function PublicationCover({ src, label = '封面', close }: { src: string
     </form>
     {failed ? <div role="status"><p>{label}暂时无法读取，原记录仍保留。</p>
       <ActionButton onClick={() => setFailed(false)}>重新加载图片</ActionButton>
-    </div> : <img id="ops-cover-large" src={src} alt={title} onError={() => setFailed(true)} />}
+    </div> : <img id="ops-cover-large" src={previewUrl(publication)} alt={title} onError={() => setFailed(true)} />}
   </Dialog>;
 }
 

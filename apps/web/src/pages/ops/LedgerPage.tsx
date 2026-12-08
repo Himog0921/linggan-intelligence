@@ -31,7 +31,7 @@ import { ImportedAccountDeviceDialog, NativeAccountArchiveDialog, NativeAccountE
 import { PersonName } from "./PersonName";
 import { PublicationSyncDialog } from "./PublicationSyncDialog";
 import { RowActions, type RowAction, type RowMenuItem } from "./RowActions";
-import { FieldAdoptionTag, HistoricalOwnerTag, MediaTag, PublicationCover, PublicationDetail, PublicationPreview, previewLabel, previewUrl } from "./PublicationDetail";
+import { FieldAdoptionTag, HistoricalOwnerTag, MediaTag, PublicationCover, PublicationDetail, PublicationPreview } from "./PublicationDetail";
 import type { LedgerKind } from "./OpsPage";
 type Column = { title: string; name: string; numeric?: boolean; group?: string; pin?: "left" | "right" };
 // 列按用途分组：先识别对象，再看表现，再看归属与资料；操作固定在最右。
@@ -611,7 +611,7 @@ export function LedgerPage({
         ? <ImportedAccountDeviceDialog account={editingAccount} close={() => setEditingAccount(null)} />
         : editingAccount ? <NativeAccountEditDialog account={editingAccount} close={() => setEditingAccount(null)} /> : null}
       {lifecycleAccount ? <NativeAccountArchiveDialog account={lifecycleAccount.account} restore={lifecycleAccount.restore} close={() => setLifecycleAccount(null)} /> : null}
-      {cover ? <PublicationCover src={previewUrl(cover)} label={previewLabel(cover)} close={() => setCover(null)} /> : null}
+      {cover ? <PublicationCover publication={cover} close={() => setCover(null)} /> : null}
     </>
   );
 }
