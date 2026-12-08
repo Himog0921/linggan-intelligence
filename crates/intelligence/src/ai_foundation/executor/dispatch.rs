@@ -1,6 +1,9 @@
 //! A lost item lease stops publication; it does not discard an already-started bounded call.
 use super::queue::ClaimedItem;
-use crate::pi_adapter::{PiAdapter, PiRequest, PiResponse};
+use crate::{
+    ai_foundation::TaskKey,
+    pi_adapter::{PiAdapter, PiRequest, PiResponse},
+};
 use linggan_storage_postgres::Database;
 use std::time::Duration;
 
@@ -20,7 +23,11 @@ pub(super) async fn call_with_submitted(
     request: &PiRequest,
     submitted: Option<tokio::sync::oneshot::Sender<()>>,
 ) -> Option<PiResponse> {
-    let response = adapter.call_with_submitted(request, submitted);
+    let response = adapter.call_with_submitted(
+        request,
+        submitted,
+        item.task_key == TaskKey::CommentUnderstanding,
+    );
     let renewal = async {
         loop {
             tokio::time::sleep(Duration::from_secs(5)).await;

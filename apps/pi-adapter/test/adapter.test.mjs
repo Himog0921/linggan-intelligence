@@ -14,7 +14,8 @@ const request=(baseUrl,extra={})=>({version:VERSION,operation:'probe',api:'opena
 const DIAGNOSTIC_KEYS=['elapsedMs','finishReason','httpStatus','limitKind','receivedBytes','requestSent','responseStarted','retryClass','schemaVersion','sdkErrorType','stage','terminalReceived','usageKnown'];
 function assertDiagnostic(result,expected={}) {
   const d=result.diagnostic;
-  assert.deepEqual(Object.keys(d).sort(), [...DIAGNOSTIC_KEYS, ...(d.providerReturnedModel === undefined ? [] : ['providerReturnedModel'])].sort());
+  const optional = ['providerReturnedModel', 'connection'].filter(key => d[key] !== undefined);
+  assert.deepEqual(Object.keys(d).sort(), [...DIAGNOSTIC_KEYS, ...optional].sort());
   if (d.providerReturnedModel !== undefined) assert.equal(d.providerReturnedModel, 'synthetic-model');
   assert.equal(d.schemaVersion,1);
   assert.equal(typeof d.requestSent,'boolean');
@@ -39,7 +40,92 @@ test('actual Pi AI and Agent SDK use explicit key, no tools, one request, record
     const body=JSON.parse(Buffer.concat(chunks));assert.equal(body.model,'synthetic-model');
     assert.ok(!body.tools?.length);assert.equal(body.stream,true);success(res);
   });
-  try{const result=await execute(request(s.url));assert.equal(result.ok,true);assert.equal(result.text,'{"ok":true}');assert.deepEqual(result.usage,{inputTokens:17,outputTokens:5,cachedInputTokens:null,cachedWriteTokens:null,reasoningTokens:null,costUsd:null});assert.equal(calls,1);const d=assertDiagnostic(result,{stage:'terminal',httpStatus:200,responseStarted:true,terminalReceived:true,finishReason:'stop',usageKnown:true,sdkErrorType:null,retryClass:'never'});assert.ok(d.receivedBytes>0);}finally{await s.close();}
+  try{const result=await execute(request(s.url));assert.equal(result.ok,true);assert.equal(result.text,'{"ok":true}');assert.deepEqual(result.usage,{inputTokens:17,outputTokens:5,cachedInputTokens:null,cachedWriteTokens:null,reasoningTokens:null,costUsd:null});assert.equal(calls,1);const d=assertDiagnostic(result,{stage:'terminal',httpStatus:200,responseStarted:true,terminalReceived:true,finishReason:'stop',usageKnown:true,sdkErrorType:null,retryClass:'never'});assert.ok(d.receivedBytes>0);assert.equal(d.connection,undefined);}finally{await s.close();}
+});
+
+function assertConnection(result, latest) {
+  const connection = assertDiagnostic(result).connection;
+  assert.ok(connection);
+  assert.ok(connection.startedAtUnixMs <= Date.now());
+  assert.ok(connection.startedAtUnixMs > Date.now() - 60_000);
+  const milestones = ['fetchStartedMs', 'socketWriteStartedMs', 'requestBodySentMs',
+    'responseHeadersMs', 'firstBodyByteMs', 'terminalFrameMs'];
+  let previous = 0;
+  for (const [index, field] of milestones.entries()) {
+    const value = connection[field];
+    if (index > milestones.indexOf(latest)) assert.equal(value, null, field);
+    else {
+      assert.ok(Number.isSafeInteger(value) && value >= previous && value <= connection.elapsedMs, field);
+      previous = value;
+    }
+  }
+  return connection;
+}
+
+test('connection receipt separates refusal from a socket closed before response headers', async () => {
+  const listener = await server(() => assert.fail('closed fixture cannot receive HTTP'));
+  await listener.close();
+  const refused = await execute(request(listener.url), true);
+  assert.equal(refused.failureCode, 'provider_network_error');
+  const unconnected = assertConnection(refused, 'fetchStartedMs');
+  assert.equal(unconnected.errorCode, 'ECONNREFUSED');
+  assert.equal(unconnected.socketFamily, null);
+  assert.ok(unconnected.failureMs >= unconnected.fetchStartedMs);
+
+  let calls = 0;
+  const dropped = await server(async (req, res) => {
+    calls++;
+    for await (const _ of req) { /* discard the synthetic request body */ }
+    res.socket.destroy();
+  });
+  try {
+    const result = await execute(request(dropped.url), true);
+    assert.equal(result.failureCode, 'provider_network_error');
+    const connection = assertConnection(result, 'requestBodySentMs');
+    assert.equal(connection.errorCode, 'UND_ERR_SOCKET');
+    assert.equal(connection.socketFamily, 'IPv4');
+    assert.ok(connection.failureMs >= connection.requestBodySentMs);
+    assert.equal(calls, 1);
+    assert.ok(!JSON.stringify(connection).includes(dropped.url));
+  } finally { await dropped.close(); }
+});
+
+test('connection receipt separates partial SSE, a stream without terminal, and a terminal frame', async () => {
+  const first = { id: 'synthetic-response', object: 'chat.completion.chunk',
+    choices: [{ index: 0, delta: { role: 'assistant', content: '{"ok":true}' }, finish_reason: null }] };
+  let calls = 0;
+  const s = await server((req, res) => {
+    calls++;
+    res.setHeader('X-Synthetic-Secret', 'synthetic-credential-only');
+    if (calls === 3) { success(res); return; }
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    res.write(`data: ${JSON.stringify(first)}\n\n`);
+    if (calls === 1) setTimeout(() => res.socket.destroy(), 20);
+    else res.end();
+  });
+  try {
+    const interrupted = await execute(request(s.url), true);
+    assert.equal(interrupted.failureCode, 'provider_stream_interrupted');
+    const partial = assertConnection(interrupted, 'firstBodyByteMs');
+    assert.equal(partial.errorCode, 'UND_ERR_SOCKET');
+    assert.ok(partial.failureMs >= partial.firstBodyByteMs);
+    assert.equal(partial.bodyCompletedMs, null);
+
+    const unterminated = await execute(request(s.url), true);
+    assert.equal(unterminated.failureCode, 'provider_terminal_missing');
+    const complete = assertConnection(unterminated, 'firstBodyByteMs');
+    assert.ok(Number.isSafeInteger(complete.bodyCompletedMs) && complete.bodyCompletedMs >= complete.firstBodyByteMs);
+    assert.equal(complete.errorCode, null);
+
+    const final = await execute(request(s.url), true);
+    assert.equal(final.ok, true);
+    const terminal = assertConnection(final, 'terminalFrameMs');
+    assert.equal(terminal.errorCode, null);
+    assert.equal(calls, 3);
+    for (const trace of [partial, complete, terminal]) {
+      assert.doesNotMatch(JSON.stringify(trace), /synthetic-credential-only|synthetic-response|127\.0\.0\.1/);
+    }
+  } finally { await s.close(); }
 });
 test('omitted provider usage remains unknown and catalog is an account endpoint list',async()=>{
   const s=await server((req,res)=>{if(req.url.endsWith('/models')){res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify({data:[{id:'synthetic-model'}]}));}else success(res,'{"ok":true}',false);});

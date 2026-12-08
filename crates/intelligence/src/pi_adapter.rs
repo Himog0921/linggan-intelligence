@@ -104,6 +104,74 @@ pub struct PiDiagnostic {
     pub usage_known: bool,
     pub sdk_error_type: Option<String>,
     pub retry_class: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connection: Option<PiConnectionDiagnostic>,
+}
+
+#[derive(Debug, Deserialize, Serialize, Clone)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PiConnectionDiagnostic {
+    pub started_at_unix_ms: u64,
+    pub fetch_started_ms: u64,
+    pub socket_write_started_ms: Option<u64>,
+    pub request_body_sent_ms: Option<u64>,
+    pub response_headers_ms: Option<u64>,
+    pub first_body_byte_ms: Option<u64>,
+    pub body_completed_ms: Option<u64>,
+    pub terminal_frame_ms: Option<u64>,
+    pub failure_ms: Option<u64>,
+    pub socket_family: Option<String>,
+    pub error_code: Option<String>,
+    pub elapsed_ms: u64,
+}
+
+impl PiConnectionDiagnostic {
+    fn valid(&self) -> bool {
+        let milestones = [
+            self.socket_write_started_ms,
+            self.request_body_sent_ms,
+            self.response_headers_ms,
+            self.first_body_byte_ms,
+            self.body_completed_ms,
+            self.terminal_frame_ms,
+            self.failure_ms,
+        ];
+        self.started_at_unix_ms <= 253_402_300_799_999
+            && self.elapsed_ms <= 86_400_000
+            && self.fetch_started_ms <= self.elapsed_ms
+            && milestones
+                .into_iter()
+                .flatten()
+                .all(|time| (self.fetch_started_ms..=self.elapsed_ms).contains(&time))
+            && self.socket_family.as_deref().is_none_or(|family| {
+                self.socket_write_started_ms.is_some() && matches!(family, "IPv4" | "IPv6")
+            })
+            && self.error_code.as_deref().is_none_or(|code| {
+                self.failure_ms.is_some()
+                    && matches!(
+                        code,
+                        "EAI_AGAIN"
+                            | "ENOTFOUND"
+                            | "ECONNREFUSED"
+                            | "ECONNRESET"
+                            | "EHOSTUNREACH"
+                            | "ENETUNREACH"
+                            | "EPIPE"
+                            | "EPROTO"
+                            | "ETIMEDOUT"
+                            | "CERT_HAS_EXPIRED"
+                            | "DEPTH_ZERO_SELF_SIGNED_CERT"
+                            | "ERR_TLS_CERT_ALTNAME_INVALID"
+                            | "SELF_SIGNED_CERT_IN_CHAIN"
+                            | "UNABLE_TO_VERIFY_LEAF_SIGNATURE"
+                            | "UND_ERR_ABORTED"
+                            | "UND_ERR_BODY_TIMEOUT"
+                            | "UND_ERR_CONNECT_TIMEOUT"
+                            | "UND_ERR_HEADERS_TIMEOUT"
+                            | "UND_ERR_SOCKET"
+                    )
+            })
+    }
 }
 impl PiDiagnostic {
     pub fn valid(&self) -> bool {
@@ -173,6 +241,10 @@ impl PiDiagnostic {
                 self.retry_class.as_str(),
                 "never" | "after_cooldown" | "manual_review" | "unknown"
             )
+            && self
+                .connection
+                .as_ref()
+                .is_none_or(|connection| self.request_sent == Some(true) && connection.valid())
     }
     pub fn process_timeout(elapsed_ms: u64) -> Self {
         Self {
@@ -190,6 +262,7 @@ impl PiDiagnostic {
             usage_known: false,
             sdk_error_type: Some("timeout".into()),
             retry_class: "manual_review".into(),
+            connection: None,
         }
     }
 }
@@ -561,7 +634,7 @@ impl PiAdapter {
     }
 
     pub async fn call(&self, request: &PiRequest) -> Result<PiResponse, ModelError> {
-        self.call_with_submitted(request, None).await
+        self.call_with_submitted(request, None, false).await
     }
 
     /// Signal only when the adapter has started the provider transport, never from input handoff.
@@ -569,6 +642,7 @@ impl PiAdapter {
         &self,
         request: &PiRequest,
         submitted: Option<tokio::sync::oneshot::Sender<()>>,
+        capture_connection: bool,
     ) -> Result<PiResponse, ModelError> {
         let input = request.wire_bytes()?;
         let limits = &linggan_contracts::ai_limits::AI_LIMITS;
@@ -579,6 +653,9 @@ impl PiAdapter {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .kill_on_drop(true);
+        if capture_connection {
+            command.env("LINGGAN_CONNECTION_DIAGNOSTICS", "1");
+        }
         if submitted.is_some() {
             command
                 .env("LINGGAN_DISPATCH_SIGNAL", "1")
@@ -648,6 +725,7 @@ impl PiAdapter {
             if response.version != PI_PROTOCOL
                 || response.diagnostic.as_ref().is_some_and(|d| {
                     !d.valid()
+                        || (!capture_connection && d.connection.is_some())
                         || d.usage_known
                             != (response.usage.input_tokens.is_some()
                                 && response.usage.output_tokens.is_some())
@@ -754,6 +832,36 @@ mod diagnostic_tests {
         let mut value = serde_json::to_value(PiDiagnostic::process_timeout(1)).unwrap();
         value["headers"] = serde_json::json!({"authorization":"synthetic"});
         assert!(serde_json::from_value::<PiDiagnostic>(value).is_err());
+    }
+
+    #[test]
+    fn connection_receipt_validates_optional_milestones_and_whitelisted_codes() {
+        let mut encoded = serde_json::to_value(PiDiagnostic::process_timeout(10)).unwrap();
+        assert!(encoded.get("connection").is_none());
+        encoded["requestSent"] = true.into();
+        let connection = serde_json::json!({
+            "startedAtUnixMs": 1_783_000_000_000u64,
+            "fetchStartedMs": 2,
+            "failureMs": 9,
+            "errorCode": "ECONNREFUSED",
+            "elapsedMs": 10,
+        });
+        encoded["connection"] = connection.clone();
+        let valid =
+            |value: Value| serde_json::from_value::<PiDiagnostic>(value).is_ok_and(|d| d.valid());
+        assert!(valid(encoded.clone()));
+        for (field, value) in [
+            ("errorCode", serde_json::json!("opaque message with secret")),
+            ("failureMs", serde_json::json!(11)),
+            ("socketFamily", serde_json::json!("127.0.0.1")),
+            ("rawError", serde_json::json!("unapproved metadata")),
+        ] {
+            encoded["connection"][field] = value;
+            assert!(!valid(encoded.clone()), "accepted invalid {field}");
+            encoded["connection"] = connection.clone();
+        }
+        encoded["requestSent"] = false.into();
+        assert!(!valid(encoded));
     }
 
     #[test]
