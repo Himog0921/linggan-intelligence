@@ -17,6 +17,7 @@ let noVisibleBusinesses = false;
 let nativeOnly = false;
 let persistedSync = false;
 let fieldConflict = false;
+let collectedPreview = false;
 let twoPublications = false;
 let dropFirstSyncReply = false;
 let sessionRole = 'admin';
@@ -37,6 +38,7 @@ beforeEach(() => {
   nativeOnly = false;
   persistedSync = false;
   fieldConflict = false;
+  collectedPreview = false;
   twoPublications = false;
   dropFirstSyncReply = false;
   sessionRole = 'admin';
@@ -82,6 +84,8 @@ beforeEach(() => {
     ] }
     : { asOf, page: Number(url.searchParams.get('page') || 1), pageSize: 50, total: 100, totalPages: 2, operators: ['甲'], items: [
       fieldConflict ? { ...publication, fieldAdoption: { ...publication.fieldAdoption, publishedAt: 'conflict' } }
+      : collectedPreview ? { ...publication, cover: { available: true, source: 'collected_image' },
+        media: { state: 'partial', observed: 2, available: 1, failed: 1, unavailable: 0 } }
       : persistedSync ? { ...publication, sync: { requestRef: 'sync-request', decision: 'accepted', state: 'queued' } } : publication,
       ...(twoPublications ? [{ ...publication, ref: 'pub-two', title: '第二篇发布' }] : []),
     ] };
@@ -188,9 +192,19 @@ it('opens full publication content, preserves unknown vs zero, and restores focu
 it('keeps a receipt field conflict visible instead of treating it as an absent value', async () => {
   fieldConflict = true; show();
   const opener = await screen.findByRole('button', { name: '查看发布记录：测试发布标题' });
-  expect(screen.getByText('字段待核实')).toBeInTheDocument();
+  expect(screen.getByRole('img', { name: '字段待核实' })).toBeInTheDocument();
   fireEvent.click(opener);
   expect(within(screen.getByRole('dialog', { name: '发布记录详情' })).getByText(/发布时间待核实；当前保留原登记/)).toBeInTheDocument();
+});
+it('labels the body-image preview and keeps a partial-media warning visible', async () => {
+  collectedPreview = true;
+  show();
+  const preview = await screen.findByRole('button', { name: '查看正文图片预览' });
+  expect(screen.getByRole('img', { name: '媒体部分可用' })).toBeInTheDocument();
+  fireEvent.error(within(preview).getByRole('img', { name: '正文图片预览' }));
+  expect(within(preview).getByText('失效')).toBeInTheDocument();
+  fireEvent.click(await screen.findByRole('button', { name: '查看发布记录：测试发布标题' }));
+  expect(within(screen.getByRole('dialog', { name: '发布记录详情' })).getByText('正文图片预览')).toBeInTheDocument();
 });
 it('keeps scope picker in the breadcrumb and clears filters when switching business', async () => {
   show('/ops/publications?domain=d1&platform=xhs&page=2');
@@ -241,7 +255,7 @@ it('submits only explicitly selected publications and refreshes shared execution
   await within(dialog).findByText('等待分派');
   expect(requestBodies).toContainEqual(expect.objectContaining({ publicationRefs: ['pub'] }));
   fireEvent.click(within(dialog).getByRole('button', { name: '刷新执行状态' }));
-  await within(dialog).findByText('已关联材料（字段尚未采用）');
+  await within(dialog).findByText('已关联材料');
   expect(requests.some(url => url.pathname === '/api/local/ops/publication-syncs/sync-request')).toBe(true);
 });
 
@@ -250,7 +264,7 @@ it('keeps a persisted sync status on the row and can reopen its request after re
   await screen.findByRole('button', { name: '等待分派' });
   fireEvent.click(screen.getByRole('button', { name: '等待分派' }));
   const dialog = screen.getByRole('dialog', { name: '同步已登记发布' });
-  await within(dialog).findByText('已关联材料（字段尚未采用）');
+  await within(dialog).findByText('已关联材料');
   expect(requests.some(url => url.pathname === '/api/local/ops/publication-syncs/sync-request')).toBe(true);
 });
 

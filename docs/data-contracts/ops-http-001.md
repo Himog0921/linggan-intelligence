@@ -81,7 +81,7 @@
 | `likes`、`collects`、`comments`、`coverClickRate` | 迁入旧值或 `null` |
 | `systemCheck` | 固定 `not_checked`，D5 前不给其他值 |
 | `duplicates` | 被合并进来的重复登记：`[{ "businessDate" }]` |
-| `cover` | `{ "available": true/false }`；为真时可读 `/ops/covers/{ref}` |
+| `cover` | `{ "available": true/false }`；为真时可读 `/ops/covers/{ref}`；source 为 imported、collected_cover、collected_image 或 null。 |
 
 ### `GET /api/local/ops/accounts?domain=&responsible=`
 
@@ -110,7 +110,7 @@
 
 ### `GET /ops/covers/{ref}`
 
-返回这条发布登记已迁入的历史封面原图。只能读封面表登记过的文件：文件放在本机媒体目录下，读取时核对大小与类型；没有封面返回 404。
+返回该发布的本地图片。优先展示历史迁入封面，其次使用当前登记版本经合格回执关联的本地封面，再使用首张可用正文图片。正文图片作为预览展示。发布记录权限和本地媒体交付校验均适用。没有合格图片时返回 404。
 
 ## 4. 总览与目标（D3）
 
