@@ -19,7 +19,7 @@ formal AS MATERIALIZED (
         )
     ) AS ready
 ), eligibility AS MATERIALIZED (
-    SELECT e.content_ref, e.comment_external_id,
+    SELECT e.content_ref, e.comment_external_id, e.work_author_external_id,
            coalesce(e.period_anchor_at, e.first_observed_at) AS commented_at,
            platform.precision,
            CASE
@@ -49,7 +49,7 @@ formal AS MATERIALIZED (
     GROUP BY form.problem_ref
 ), mentions AS MATERIALIZED (
     SELECT source.problem_ref, source.content_ref, source.comment_external_id,
-           source.source_material_ref, source.commenter_hash, e.commented_at,
+           source.source_material_ref, source.commenter_hash, e.work_author_external_id, e.commented_at,
            e.precision, q.material_ref AS current_material_ref,
            q.exclusion_reason AS source_exclusion, likes.like_count
     FROM projected source
@@ -149,6 +149,49 @@ formal AS MATERIALIZED (
     FROM readouts counts
     LEFT JOIN ranked r USING (problem_ref)
     LEFT JOIN voices v USING (problem_ref)
+), comment_page_input AS MATERIALIZED (
+    SELECT DISTINCT ON (problem_ref, content_ref, comment_external_id)
+           problem_ref, content_ref, comment_external_id, source_material_ref,
+           commented_at, CASE WHEN precision IS NOT NULL THEN 'platform'
+                              WHEN commented_at IS NOT NULL THEN 'first_observed' END AS time_basis,
+           like_count AS likes,
+           coalesce(CASE WHEN precision = 'day' THEN (commented_at AT TIME ZONE 'Asia/Shanghai')::date
+                       BETWEEN (cutoff AT TIME ZONE 'Asia/Shanghai')::date AND (as_of AT TIME ZONE 'Asia/Shanghai')::date
+                   ELSE commented_at BETWEEN cutoff AND as_of END, false) AS is_recent
+    FROM mentions CROSS JOIN bounds
+    ORDER BY problem_ref, content_ref, comment_external_id, source_material_ref
+), comment_page AS MATERIALIZED (
+    SELECT * FROM comment_page_input
+    UNION ALL
+    SELECT t.problem_ref, t.content_ref, t.comment_external_id, t.source_material_ref,
+           coalesce(platform.published_at, fact.first_observed_at) AS commented_at,
+           CASE WHEN platform.published_at IS NOT NULL THEN 'platform'
+                WHEN fact.first_observed_at IS NOT NULL THEN 'first_observed' END,
+           NULL::bigint,
+           coalesce(CASE WHEN platform.precision = 'day' THEN (platform.published_at AT TIME ZONE 'Asia/Shanghai')::date
+                        BETWEEN (cutoff AT TIME ZONE 'Asia/Shanghai')::date AND (as_of AT TIME ZONE 'Asia/Shanghai')::date
+                    ELSE coalesce(platform.published_at, fact.first_observed_at) BETWEEN cutoff AND as_of END, false)
+    FROM tombstones t CROSS JOIN bounds
+    LEFT JOIN linggan_opportunity_platform_time_at($2::timestamptz) platform
+      ON (platform.content_public_ref, platform.comment_external_id) = (t.content_ref, t.comment_external_id)
+    LEFT JOIN linggan_opportunity_comment_fact_at($2::timestamptz) fact
+      ON (fact.content_ref, fact.comment_external_id) = (t.content_ref, t.comment_external_id)
+    WHERE NOT EXISTS (
+        SELECT 1 FROM comment_page_input l
+        WHERE (l.problem_ref, l.content_ref, l.comment_external_id) = (t.problem_ref, t.content_ref, t.comment_external_id)
+    )
+), work_coverage AS MATERIALIZED (
+    SELECT s.problem_ref, s.content_ref,
+           bool_or(e.qualification IS NULL OR e.qualification = 'unknown') AS unknown
+    FROM projected s LEFT JOIN eligibility e USING (content_ref, comment_external_id)
+    WHERE s.excluded_reason IS DISTINCT FROM 'marketing'
+    GROUP BY s.problem_ref, s.content_ref
+), work_page AS MATERIALIZED (
+    SELECT m.problem_ref, m.content_ref, min(m.work_author_external_id) AS creator_id,
+           CASE WHEN NOT wc.unknown AND NOT bool_or(m.commenter_hash IS NULL)
+                THEN count(DISTINCT m.commenter_hash) END AS mentioners
+    FROM mentions m JOIN work_coverage wc USING (problem_ref, content_ref)
+    GROUP BY m.problem_ref, m.content_ref, wc.unknown
 ), generation AS MATERIALIZED (
     -- Versions cover the pageable evidence as well as the aggregate values. Exclude commenter
     -- hashes and raw content from the version input. Normalize timestamps across sessions.
@@ -164,10 +207,17 @@ formal AS MATERIALIZED (
          FROM mentions CROSS JOIN bounds),
         (SELECT jsonb_agg(jsonb_build_array(problem_ref, material_ref)
                           ORDER BY problem_ref, position)
-         FROM numbered_voices WHERE position <= $7 AND NOT live)
+         FROM numbered_voices WHERE position <= $7 AND NOT live),
+        (SELECT jsonb_agg(jsonb_build_array(problem_ref, content_ref, comment_external_id,
+            source_material_ref, extract(epoch FROM commented_at), time_basis, likes, is_recent)
+            ORDER BY problem_ref, content_ref, comment_external_id) FROM comment_page),
+        (SELECT jsonb_agg(to_jsonb(w) ORDER BY w.problem_ref, w.content_ref) FROM work_page w)
     )::text, 'UTF8')), 'hex'), 32)::uuid AS snapshot_ref
 ), different AS MATERIALIZED (
-    SELECT EXISTS (
+    SELECT NOT EXISTS (
+        SELECT 1 FROM linggan_opportunity_v2_page_generation pg CROSS JOIN generation g
+        WHERE pg.domain_ref = $1 AND pg.snapshot_ref = g.snapshot_ref
+    ) OR EXISTS (
         SELECT 1 FROM desired d FULL JOIN prior p USING (problem_ref)
         WHERE p.snapshot_ref IS DISTINCT FROM
             (CASE WHEN d.problem_ref IS NOT NULL THEN (SELECT snapshot_ref FROM generation) END)
@@ -188,6 +238,40 @@ formal AS MATERIALIZED (
         snapshot_ref = EXCLUDED.snapshot_ref, computed_at = EXCLUDED.computed_at,
         rank_position = EXCLUDED.rank_position, total = EXCLUDED.total, recent_new = EXCLUDED.recent_new,
         works = EXCLUDED.works, voice_material_refs = EXCLUDED.voice_material_refs
+), removed_page_comments AS (
+    DELETE FROM linggan_opportunity_v2_page_comment p
+    WHERE p.domain_ref = $1 AND (SELECT changed FROM different) AND (SELECT ready FROM projection_ready)
+      AND NOT EXISTS (
+        SELECT 1 FROM comment_page c
+        WHERE (c.problem_ref, c.content_ref, c.comment_external_id) = (p.problem_ref, p.content_ref, p.comment_external_id)
+    )
+), replaced_page_comments AS (
+    INSERT INTO linggan_opportunity_v2_page_comment
+        (domain_ref, problem_ref, content_ref, comment_external_id, source_material_ref,
+         snapshot_ref, commented_at, time_basis, likes, is_recent)
+    SELECT $1, problem_ref, content_ref, comment_external_id, source_material_ref,
+           (SELECT snapshot_ref FROM generation), commented_at, time_basis, likes, is_recent
+    FROM comment_page WHERE (SELECT changed FROM different) AND (SELECT ready FROM projection_ready)
+    ON CONFLICT (problem_ref, content_ref, comment_external_id) DO UPDATE SET
+        snapshot_ref=excluded.snapshot_ref, source_material_ref=excluded.source_material_ref,
+        commented_at=excluded.commented_at, time_basis=excluded.time_basis,
+        likes=excluded.likes, is_recent=excluded.is_recent
+), removed_page_works AS (
+    DELETE FROM linggan_opportunity_v2_page_work p
+    WHERE p.domain_ref = $1 AND (SELECT changed FROM different) AND (SELECT ready FROM projection_ready)
+      AND NOT EXISTS (SELECT 1 FROM work_page w WHERE (w.problem_ref,w.content_ref)=(p.problem_ref,p.content_ref))
+), replaced_page_works AS (
+    INSERT INTO linggan_opportunity_v2_page_work
+        (domain_ref, problem_ref, content_ref, snapshot_ref, creator_id, mentioners)
+    SELECT $1, problem_ref, content_ref, (SELECT snapshot_ref FROM generation), creator_id, mentioners
+    FROM work_page WHERE (SELECT changed FROM different) AND (SELECT ready FROM projection_ready)
+    ON CONFLICT (problem_ref,content_ref) DO UPDATE SET snapshot_ref=excluded.snapshot_ref,
+        creator_id=excluded.creator_id, mentioners=excluded.mentioners
+), published_page AS (
+    INSERT INTO linggan_opportunity_v2_page_generation (domain_ref,snapshot_ref,computed_at)
+    SELECT $1,snapshot_ref,$2::timestamptz FROM generation
+    WHERE (SELECT changed FROM different) AND (SELECT ready FROM projection_ready)
+    ON CONFLICT (domain_ref) DO UPDATE SET snapshot_ref=excluded.snapshot_ref,computed_at=excluded.computed_at
 ), validated AS (
     INSERT INTO linggan_opportunity_v2_snapshot_validation (
         domain_ref, snapshot_ref, verified_at, source_signature, projection_pending

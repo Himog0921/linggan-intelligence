@@ -5,8 +5,8 @@ project_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$project_root"
 case "${1:-}" in
   '') [[ $# == 0 ]] || exit 2 ;;
-  --v2-snapshot|--v2-selection) [[ $# == 1 ]] || exit 2 ;;
-  *) printf 'Usage: %s [--v2-snapshot|--v2-selection]\n' "$0" >&2; exit 2 ;;
+  --v2-snapshot|--v2-selection|--v2-read) [[ $# == 1 ]] || exit 2 ;;
+  *) printf 'Usage: %s [--v2-snapshot|--v2-selection|--v2-read]\n' "$0" >&2; exit 2 ;;
 esac
 
 proof_suffix="$(date -u +%Y%m%d%H%M%S)_$$_$(openssl rand -hex 4)"
@@ -115,6 +115,15 @@ if [[ "${1:-}" != --v2-selection ]]; then
     opportunity::v2_refresh::tests::refreshes_v2_demand_and_retains_safe_tombstones --test-threads=1 --nocapture
 fi
 if [[ "${1:-}" == --v2-snapshot ]]; then
+  exit 0
+fi
+
+if [[ "${1:-}" != --v2-selection ]]; then
+  cargo test -p linggan-api --locked -- --exact local_web::opportunity_api::v2::tests::flags_are_independent
+  cargo test -p linggan-api --locked -- --ignored --exact \
+    local_web::opportunity_api::v2::tests::postgres_read_routes --test-threads=1 --nocapture
+fi
+if [[ "${1:-}" == --v2-read ]]; then
   exit 0
 fi
 

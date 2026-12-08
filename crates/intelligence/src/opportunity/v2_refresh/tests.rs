@@ -67,6 +67,7 @@ async fn refreshes_v2_demand_and_retains_safe_tombstones() {
     );
 
     assert_initial_facts(&db).await;
+    assert_page_projection(&db).await;
     assert_pagination_generation_changes(&db, domain).await;
     let before_withdrawal = snapshot_bytes(&db).await;
     withdraw_definition_source(&db).await;
@@ -74,6 +75,25 @@ async fn refreshes_v2_demand_and_retains_safe_tombstones() {
     assert_tombstone_snapshot(&db, domain).await;
     assert_merge_refreshes_canonical_problem(&db, domain).await;
     assert_known_zero_and_unknown_readouts(&db, domain).await;
+}
+
+async fn assert_page_projection(db: &Database) {
+    let (comments, works, matching): (i64, i64, bool) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM linggan_opportunity_v2_page_comment
+                  WHERE problem_ref=md5('v2-problem:1')::uuid),
+                (SELECT count(*) FROM linggan_opportunity_v2_page_work
+                  WHERE problem_ref=md5('v2-problem:1')::uuid),
+                NOT EXISTS (
+                  SELECT 1 FROM linggan_opportunity_v2_page_comment c
+                  JOIN linggan_opportunity_v2_page_generation g USING(domain_ref)
+                  JOIN linggan_opportunity_v2_snapshot s ON s.problem_ref=c.problem_ref
+                  WHERE c.snapshot_ref<>g.snapshot_ref OR c.snapshot_ref<>s.snapshot_ref
+                )",
+    )
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    assert_eq!((comments, works, matching), (3, 2, true));
 }
 
 pub(in crate::opportunity) async fn seed(db: &Database, domain: Uuid) {
@@ -416,6 +436,10 @@ async fn assert_known_zero_and_unknown_readouts(db: &Database, domain: Uuid) {
         .await
         .unwrap();
     assert_eq!(anonymous, (None, None, Some(1)));
+    let works: Vec<Option<i64>> = sqlx::query_scalar(
+        "SELECT mentioners FROM linggan_opportunity_v2_page_work WHERE problem_ref=md5('v2-problem:6')::uuid",
+    ).fetch_all(db.pool()).await.unwrap();
+    assert_eq!(works, [None]);
 
     sqlx::raw_sql(
         "BEGIN;
