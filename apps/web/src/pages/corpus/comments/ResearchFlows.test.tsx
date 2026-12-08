@@ -339,16 +339,16 @@ describe('B-04 抽屉与用户问题', () => {
 
  it('filters the comment list by problemRef together with other filters and paging, replayable from the URL', async () => {
   installFetch(url => url.pathname.endsWith('/comment-study/comments')
-   ? json({ domainRef: DOMAIN, items: [comment()], summary: { displayableCommentCount: 23, eligibleCommentCount: 23 }, indexCoverage: { indexedCount: 23, pendingCount: 0 }, page: { nextCursor: null, totalCount: 23 } })
+   ? json({ domainRef: DOMAIN, items: [comment()], summary: { displayableCommentCount: 43, eligibleCommentCount: 43 }, indexCoverage: { indexedCount: 43, pendingCount: 0 }, page: { nextCursor: null, totalCount: 43 } })
    : routes(url));
   const { router } = renderPage(`domain=${DOMAIN}&view=comments&supportOf=problem-1&state=studied&page=2`);
   expect(await screen.findByText('支持问题：合成问题：作业启动困难')).toBeInTheDocument();
   const list = () => calls.filter(call => call.url.pathname.endsWith('/comment-study/comments')).at(-1)!.url.searchParams;
   await waitFor(() => expect(list().get('problemRef')).toBe('problem-1'));
-  expect(list().get('studyState')).toBe('studied'); expect(list().get('offset')).toBe('10');
-  expect(await screen.findByText('第 11–20 条 · 共 23 条')).toBeInTheDocument();
+  expect(list().get('studyState')).toBe('studied'); expect(list().get('offset')).toBe('20');
+  expect(await screen.findByText('第 21–40 条 · 共 43 条')).toBeInTheDocument();
   await userEvent.click(screen.getByRole('button', { name: '第 3 页' }));
-  await waitFor(() => expect(list().get('offset')).toBe('20'));
+  await waitFor(() => expect(list().get('offset')).toBe('40'));
   expect(list().get('problemRef')).toBe('problem-1');
   await userEvent.click(screen.getByRole('button', { name: '取消问题筛选' }));
   await waitFor(() => expect(new URLSearchParams(router.state.location.search).get('supportOf')).toBeNull());

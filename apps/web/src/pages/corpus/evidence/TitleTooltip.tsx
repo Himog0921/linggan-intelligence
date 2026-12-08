@@ -12,6 +12,8 @@ export interface TitleTooltipOptions {
   delay?: number;
   /** 最大宽度，默认沿用证据库的宽度。 */
   maxWidth?: number;
+  /** 非交互式提示内容，可包含封面预览。 */
+  content?: ReactNode;
 }
 
 export interface TitleTooltipController<T extends HTMLElement> {
@@ -96,11 +98,11 @@ export function useTitleTooltip<T extends HTMLElement>(text: string, truncation:
 
   // 字体、视口或外层布局变化后重新判断是否截断；元素自身宽度由下方的 ResizeObserver 负责。
   useEffect(() => {
-    if (typeof window === 'undefined') return;
+    if (always || typeof window === 'undefined') return;
     const onResize = () => measureTruncated();
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
-  }, [measureTruncated]);
+  }, [always, measureTruncated]);
 
   const updatePosition = useCallback(() => {
     const anchor = anchorRef.current;
@@ -231,7 +233,7 @@ export function useTitleTooltip<T extends HTMLElement>(text: string, truncation:
   // Width changes (inspector width, table local scroll, font swap) re-check truncation and move the hint.
   useEffect(() => {
     const anchor = anchorRef.current;
-    if (!anchor || typeof ResizeObserver === 'undefined') return;
+    if (always || !anchor || typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(() => {
       measureTruncated();
       if (!isTruncated()) {
@@ -242,7 +244,7 @@ export function useTitleTooltip<T extends HTMLElement>(text: string, truncation:
     });
     observer.observe(anchor);
     return () => observer.disconnect();
-  }, [close, isTruncated, measureTruncated, text, updatePosition]);
+  }, [always, close, isTruncated, measureTruncated, text, updatePosition]);
 
   const tooltip = open && typeof document !== 'undefined'
     ? createPortal(
@@ -264,11 +266,11 @@ export function useTitleTooltip<T extends HTMLElement>(text: string, truncation:
         onPointerDown={event => event.stopPropagation()}
         onMouseDown={event => event.stopPropagation()}
       >
-        {text}
+        {options.content ?? text}
       </div>,
       document.body,
     )
     : null;
 
-  return { anchorRef, onEnter, onLeave, onFocus, onBlur, onPointerDown, close, truncated, tooltip };
+  return { anchorRef, onEnter, onLeave, onFocus, onBlur, onPointerDown, close, truncated: always || truncated, tooltip };
 }

@@ -142,8 +142,9 @@ impl CommentCatalogQuery {
             return Err(StudyCatalogError::UnsupportedDomain);
         }
         let limit = self.limit.unwrap_or(50);
-        if !(1..=100).contains(&limit) {
-            return Err(StudyCatalogError::InvalidLimit);
+        const MAX_LIMIT: i64 = 200;
+        if !(1..=MAX_LIMIT).contains(&limit) {
+            return Err(StudyCatalogError::InvalidLimit { max: MAX_LIMIT });
         }
         if self.work_ref.is_some_and(|value| value.is_nil())
             || self.problem_ref.is_some_and(|value| value.is_nil())
@@ -494,8 +495,10 @@ mod tests {
         assert_eq!(original.voice, "reader_and_unknown");
         assert_eq!(original.study, "all");
         assert_eq!(original.limit, 50);
-        query.limit = Some(1);
-        assert_eq!(query.validate().unwrap().hash, original.hash);
+        query.limit = Some(200);
+        let expanded = query.validate().unwrap();
+        assert_eq!(expanded.limit, 200);
+        assert_eq!(expanded.hash, original.hash);
         query.q = Some(String::new());
         assert_eq!(query.validate().unwrap().hash, original.hash);
         query.q = Some("药".to_owned());
@@ -505,11 +508,11 @@ mod tests {
     #[test]
     fn query_rejects_unbounded_or_unimplemented_filters_instead_of_guessing() {
         let mut query = query();
-        for limit in [0, -1, 101] {
+        for limit in [0, -1, 201] {
             query.limit = Some(limit);
             assert!(matches!(
                 query.validate(),
-                Err(StudyCatalogError::InvalidLimit)
+                Err(StudyCatalogError::InvalidLimit { max: 200 })
             ));
         }
         query.limit = None;

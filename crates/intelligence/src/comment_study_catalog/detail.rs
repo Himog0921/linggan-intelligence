@@ -180,8 +180,9 @@ async fn read_collection(
     let detail = query.detail();
     detail.validate()?;
     let limit = query.limit.unwrap_or(50);
-    if !(1..=100).contains(&limit) {
-        return Err(StudyCatalogError::InvalidLimit);
+    const MAX_LIMIT: i64 = 100;
+    if !(1..=MAX_LIMIT).contains(&limit) {
+        return Err(StudyCatalogError::InvalidLimit { max: MAX_LIMIT });
     }
     let hash = collection_hash(&detail, collection)?;
     let previous = query

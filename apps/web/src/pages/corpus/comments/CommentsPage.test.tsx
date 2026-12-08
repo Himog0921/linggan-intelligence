@@ -1,6 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { detailJson, mediaHandle, workRef } from '../evidence/evidenceFixtures';
 import { calls, comment, DOMAIN, installFetch, json, plan, renderPage, WORK, writes } from './testKit';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -142,23 +143,59 @@ describe('B-04 用户评论', () => {
   await waitFor(() => expect(commentReads().at(-1)?.url.searchParams.get('signalKind')).toBe('promotion'));
  });
 
- it('pages by offset when the server reports totalCount and falls back to cursors when it does not', async () => {
+ it('defaults to 20 comments and resets the offset for each available page size', async () => {
   installFetch(url => {
    if (!url.pathname.endsWith('/comments')) return undefined;
-   const offset = Number(url.searchParams.get('offset') || 0);
-   return page(Array.from({ length: 10 }, (_, i) => comment(`n${offset + i}`)), { totalCount: 24, nextCursor: 'next-cursor', ...(url.searchParams.has('offset') ? { offset } : {}) });
+   const offset = Number(url.searchParams.get('offset') ?? 0);
+   const limit = Number(url.searchParams.get('limit'));
+   const totalCount = 424;
+   return page(Array.from({ length: Math.min(limit, totalCount - offset) }, (_, i) => comment(`n${offset + i}`)), { totalCount });
   });
-  const { router } = renderPage(`domain=${DOMAIN}&view=comments`); await screen.findByRole('table');
-  expect(screen.getByText('第 1–10 条 · 共 24 条')).toBeInTheDocument();
-  expect(commentReads()[0]?.url.searchParams.get('limit')).toBe('10');
-  expect(commentReads()[0]?.url.searchParams.has('offset')).toBe(false);
+  const { router } = renderPage(`domain=${DOMAIN}&view=comments`);
+  const table = await screen.findByRole('table');
+  expect(within(table).getAllByRole('row')).toHaveLength(21);
+  expect(screen.getByText('第 1–20 条 · 共 424 条')).toBeInTheDocument();
+  expect(commentReads()[0]?.url.searchParams.get('limit')).toBe('20');
+  for (const [previousSize, nextSize] of [[20, 50], [50, 100], [100, 200]] as const) {
+   await userEvent.click(screen.getByRole('button', { name: '下一页' }));
+   expect(await screen.findByText(`第 ${previousSize + 1}–${previousSize * 2} 条 · 共 424 条`)).toBeInTheDocument();
+   expect(commentReads().at(-1)?.url.searchParams.get('offset')).toBe(String(previousSize));
+   const select = screen.getByRole('combobox', { name: '每页条数' });
+   await userEvent.click(select);
+   expect(screen.getAllByRole('option')).toHaveLength(4);
+   for (const size of [20, 50, 100, 200]) expect(screen.getByRole('option', { name: `${size} 条/页` })).toBeInTheDocument();
+   await userEvent.click(screen.getByRole('option', { name: `${nextSize} 条/页` }));
+   expect(await screen.findByText(`第 1–${nextSize} 条 · 共 424 条`)).toBeInTheDocument();
+   expect(within(screen.getByRole('table')).getAllByRole('row')).toHaveLength(nextSize + 1);
+   expect(commentReads().at(-1)?.url.searchParams.get('limit')).toBe(String(nextSize));
+   expect(commentReads().at(-1)?.url.searchParams.has('offset')).toBe(false);
+  }
   await userEvent.click(screen.getByRole('button', { name: '第 3 页' }));
-  await waitFor(() => expect(commentReads().at(-1)?.url.searchParams.get('offset')).toBe('20'));
-  expect(await screen.findByText('第 21–24 条 · 共 24 条')).toBeInTheDocument();
-  expect(router.state.location.search).toContain('page=3');
-  await userEvent.click(screen.getByRole('combobox', { name: '每页条数' })); await userEvent.click(screen.getByRole('option', { name: '20 条/页' }));
-  await waitFor(() => expect(commentReads().at(-1)?.url.searchParams.get('limit')).toBe('20'));
-  expect(commentReads().at(-1)?.url.searchParams.has('offset')).toBe(false);
+  expect(await screen.findByText('第 401–424 条 · 共 424 条')).toBeInTheDocument();
+  expect(within(screen.getByRole('table')).getAllByRole('row')).toHaveLength(25);
+  expect(new URLSearchParams(router.state.location.search).get('page')).toBe('3');
+ });
+
+ it('reads the matching cover on hover and links the work to evidence in the same domain', async () => {
+  const work = workRef(2);
+  const item = comment();
+  installFetch(url => {
+   if (url.pathname.endsWith('/comments')) return page([{ ...item, commentKey: { ...item.commentKey, workRef: work } }]);
+   if (url.pathname === `/api/local/work-resources/${work}`) return json(detailJson(2, { media: { cover: 'available' } }));
+   return undefined;
+  });
+  renderPage(`domain=${DOMAIN}&view=comments`);
+  const link = await screen.findByRole('link', { name: '合成作品' });
+  expect(link).toHaveAttribute('href', `/corpus/evidence?domain=${DOMAIN}&work=${work}`);
+  const detailReads = () => calls.filter(call => call.url.pathname === `/api/local/work-resources/${work}`);
+  expect(detailReads()).toHaveLength(0);
+  await userEvent.hover(link);
+  await waitFor(() => expect(document.querySelector('[data-title-tooltip] img')).toHaveAttribute('src', mediaHandle(20)));
+  expect(detailReads()).toHaveLength(1);
+  expect(detailReads()[0]?.url.searchParams.get('domain')).toBe(DOMAIN);
+  await userEvent.keyboard('{Escape}');
+  await waitFor(() => expect(document.querySelector('[data-title-tooltip]')).toBeNull());
+  expect(writes()).toEqual([]);
  });
 
  it('keeps cursor paging when totalCount is absent', async () => {

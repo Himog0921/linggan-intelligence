@@ -169,12 +169,14 @@ fn response(result: Result<Value, StudyCatalogError>) -> Response {
             "当前评论研究不支持这个领域。",
             false,
         ),
-        StudyCatalogError::InvalidLimit => (
-            StatusCode::BAD_REQUEST,
-            "invalid_limit",
-            "每页数量必须在 1–100 之间。",
-            false,
-        ),
+        StudyCatalogError::InvalidLimit { max } => {
+            return error(
+                StatusCode::BAD_REQUEST,
+                "invalid_limit",
+                &format!("每页数量必须在 1–{max} 之间。"),
+                false,
+            );
+        }
         StudyCatalogError::InvalidQuery => return invalid_query(),
         StudyCatalogError::InvalidCursor => (
             StatusCode::BAD_REQUEST,
