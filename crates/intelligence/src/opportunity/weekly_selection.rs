@@ -457,7 +457,7 @@ async fn record_choice(
     Ok(())
 }
 
-async fn create_idea(
+pub(super) async fn create_idea(
     tx: &mut Transaction<'_, Postgres>,
     domain: Uuid,
     name: String,

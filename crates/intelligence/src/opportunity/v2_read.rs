@@ -1,6 +1,6 @@
 //! Read-only opportunity v2 endpoints consume one PostgreSQL snapshot per response.
 mod evidence;
-mod week;
+pub(super) mod week;
 
 pub use evidence::{CommentQuery, PageQuery, read_comments, read_detail, read_works};
 pub use week::read_week;
@@ -19,7 +19,7 @@ use super::{
 const SAMPLE_SMALL: i64 = 3;
 const EXTERNAL_HIT_LIKES: i64 = 200; // DEC-0009
 const MATURITY_DAYS: i64 = 7; // D-076
-const WITHDRAWN_LABEL: &str = "来源已撤回";
+pub(super) const WITHDRAWN_LABEL: &str = "来源已撤回";
 
 #[derive(Debug, thiserror::Error)]
 pub enum ReadError {

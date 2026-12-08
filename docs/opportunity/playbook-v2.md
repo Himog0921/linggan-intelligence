@@ -570,7 +570,7 @@ interface PickCard {
 - 本周没有入选时 `picks` 为空数组，页面显示空态；选择还没运行时 `week.pickedAt` 为 `null`。
 - `actions` 由服务端给出，前端不自己判断某个按钮能不能出现。例如递补已被领取时，不出现 `undo`（A8）。
 
-- Q-55 / Q-56：名单次序取周决策，当前排名缺失时为 `null`，往期使用冻结排名。定义来源撤回后保留占位卡和配额，标题为「来源已撤回」，详情及分页按 `problem_not_found` 返回。
+- Q-55 / Q-56：名单次序取周决策，当前排名缺失时为 `null`，往期使用冻结排名。定义来源撤回后保留占位卡和配额，标题为「来源已撤回」，详情及分页按 `problem_not_found` 返回。Q-59 规定占位卡的 `actions` 为空，直接提交的命令按账本和授权处理。
 - A4 未接入时，入选状态、负责运营、递补、纠正、动作、领取数和撤销字段延后；有入选事实仍可读取。C1 未接入时，发布和命中相关的读数为 `null`。从未生成快照且本周还没结果时，周页仍返回生成中的空周。详情和分页用 `opportunity_snapshot_unavailable` 表示尚无代际。
 - Q-57：`not_evaluable.waiting_for_second_week` 表示初次差额达到阈值，连续两周判断尚未完成。
 
@@ -642,7 +642,7 @@ interface OpportunityDetail {
 
 ### 命令
 
-四个命令都是 `POST`，只追加决策行，不改不删（A4）。操作人取自服务端登录会话（`ops_auth::current_member`），不信任请求体（RECON「§8 v2 补充勘察」8.6）。每个请求带 `requestRef`（UUID）：同一个 `requestRef` 和相同请求体重复提交，返回同一回执；同一个 `requestRef` 配不同请求体，返回 409 `request_identity_conflict`。
+四个命令都是 `POST`，只追加决策行，不改不删（A4）。操作人取自服务端登录会话（`ops_auth::current_member`），不信任请求体（RECON「§8 v2 补充勘察」8.6）。每个请求带 `requestRef`（UUID）：同一个 `requestRef` 和相同请求体重复提交，返回同一回执（展示内容仍按 Q-54、Q-55 屏蔽撤回来源）；同一个 `requestRef` 配不同请求体，返回 409 `request_identity_conflict`。
 
 | 命令 | 路径 | 请求体 |
 | --- | --- | --- |

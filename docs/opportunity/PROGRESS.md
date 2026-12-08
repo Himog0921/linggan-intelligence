@@ -846,3 +846,12 @@ OpportunityDetail 的空排名与未知读数：
   "why": {"backfill": null, "demand": {"recentNew": null, "total": null}, "feasible": {"anglesPending": true, "draft": "not_generated", "validAngles": null}, "gap": {"externalCount": null, "externalTopLikes": null, "kind": null, "ownCount": null, "ownTopReads": null}, "rank": {"inQueue": false, "position": null, "quota": 8}}
 }
 ```
+
+## 2026-12-07 A4 机会卡 v2 命令与周页账本接入
+
+- A4 基于已包含 A5 的 main。0258、0260、0261、0262 之后加 0263，登记本机迁移链和 API 隔离 fixture。迁移新增不可变命令回执和账本投影视图。周页、详情的 pick 与命令回执共用 PickCard 查询。保留决策冻结的名次，纠正与撤销进入 handled。
+- 领取记录登录会话内的成员。纠正按发布关联决定是否撤回，当前周按冻结顺序递补。撤销恢复原入选，未承诺的递补回到候补。同一请求身份重放不会追加决定。Q-59 隐藏撤回来源占位卡的所有动作，直接命令继续按账本处理，回执重放继续遮盖已撤回的来源内容。
+- 外部回答判断由 B1 提供，判错生效由 B6 接入。当前无法验证作品与问题之间的外部回答关联，判错入口返回 `dispute_target_invalid`。撤回草稿在机会卡账本生效，创作工作台保留原记录。纠正原因已记录，重新研究、角度生成及资格策略的后续处理等相应模块接入。
+- 实际验证：`bash scripts/test-opportunity-postgres.sh --v2-read` → exit 0，2 项 A2 调度单测、1 项 A2 快照集成测试、1 项 HTTP 开关测试、1 项 A5 读接口集成测试和 1 项 A4 命令集成测试通过。命令验证覆盖并发领取、纠正与撤销、同一身份重放和冲突、递补恢复、周页及详情与命令回执一致、撤回来源占位与回执重放遮盖。
+- `bash scripts/test-local-runtime-schema.sh` → exit 0，完整迁移链首跑与复跑、18 项 A1 断言、评论研究切换回归通过。`bash scripts/ci-preflight.sh origin/main` → exit 0，54 项 Node 检查与 3 项 Python 测试通过。机会卡定向 Clippy 检查 → exit 0，目标诊断 0。
+- 迁移和命令只在隔离库验证。未迁移运行库，未部署，未调用模型或真实采集。
