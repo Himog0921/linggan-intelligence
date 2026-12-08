@@ -117,6 +117,39 @@ describe('机会卡 v2 命令', () => {
     expect(writes[2]?.path).toBe(`/api/local/opportunity/v2${test.target}`);
   });
 
+  it.each([
+    { label: '领取', status: 401, code: 'not_authenticated', text: '请先登录再操作。' },
+    { label: '领取', status: 404, code: 'pick_not_found', text: '找不到这条入选记录。' },
+    { label: '领取', status: 404, code: 'opportunity_card_disabled', text: '机会卡当前未启用。' },
+    { label: '领取', status: 404, code: 'opportunity_v2_disabled', text: '机会卡新版当前未启用。' },
+    { label: '领取', status: 409, code: 'request_identity_conflict', text: '请求标识已用于另一项操作。' },
+    { label: '撤销', status: 404, code: 'decision_not_found', text: '找不到这条决定。' },
+    { label: '撤销', status: 409, code: 'not_undoable', text: '这条决定当前无法撤销。' },
+    { label: '标记选错', status: 422, code: 'correction_note_required', text: '请选择原因并按要求填写说明。' },
+    { label: '判错了', status: 404, code: 'problem_not_found', text: '这个问题的详情已不可查看。问题可能已降为候选，或来源已撤回。' },
+  ])('$code：显示错误，保留原卡片', async ({ label, status, code, text }) => {
+    const { user, writes } = setup({
+      page: weekPageFixture({ handled: [handling] }),
+      detail: label === '判错了' ? withAnswer : undefined,
+      post: (_, requestRef) => Response.json(status === 409 || status === 422
+        ? { requestRef, ...reply({ outcome: 'rejected', code }) } : { code }, { status }),
+    });
+    if (label === '判错了') await user.click(await screen.findByRole('tab', { name: '已有内容' }));
+    const opener = await screen.findByRole('button', { name: label });
+    await user.click(opener);
+    if (label === '标记选错' || label === '判错了') {
+      const dialog = screen.getByRole('dialog');
+      await user.click(within(dialog).getAllByRole('radio')[0]!);
+      await user.click(within(dialog).getByRole('button', { name: `确认${label}` }));
+      expect(await within(dialog).findByText(text)).toBeVisible();
+    } else {
+      expect(await screen.findByText(text)).toBeVisible();
+    }
+    expect(writes).toHaveLength(1);
+    expect(screen.getAllByText('待领取')[0]).toBeVisible();
+    expect(screen.queryByRole('button', { name: '重试操作' })).toBeNull();
+  });
+
   it('同时展示当前负责人并保留失败前的待领取卡片', async () => {
     const { user } = setup({ post: (_, requestRef) => Response.json({ requestRef, ...reply({
       outcome: 'rejected', code: 'claimed_by_other', pick: pickCard({ status: 'writing', owner }),
