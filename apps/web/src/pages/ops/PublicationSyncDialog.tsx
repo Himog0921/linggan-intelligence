@@ -28,7 +28,7 @@ const executionLabel: Record<api.PublicationSyncReceipt["items"][number]["execut
   receipt_accepted_projection_pending: "回执合格，等待材料关联",
   receipt_lost_authority: "回执失去授权",
   receipt_accepted: "回执已接受",
-  material_projected: "已关联材料（字段尚未采用）",
+  material_projected: "已关联材料",
   no_qualified_result: "未得到合格结果",
   stopped: "执行已停止",
   chain_unavailable: "执行链状态暂不可读",
@@ -162,7 +162,6 @@ function SyncResult({ receipt, publications }: { receipt: api.PublicationSyncRec
   const queued = receipt.items.filter(item => item.decision === "accepted" || item.decision === "existing").length;
   return <section className={`${styles.receipt} ${c("ops-sync-result")}`} aria-live="polite">
     <p className={c("ops-sync-receipt")}>命令回执 {ref(receipt.requestRef)} · {receipt.replayed ? "已重放原命令" : "已写入本次命令"} · 进入采集链 {queued} / {receipt.selectedCount} 条</p>
-    <p className={c("ops-note")}>已关联材料的记录仍需等待台账字段和媒体更新。</p>
     <ul>
       {receipt.items.map(item => {
         const origin = origins.get(item.publicationRef);

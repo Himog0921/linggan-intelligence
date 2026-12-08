@@ -154,7 +154,11 @@ function publication(r: R) {
     duplicates: d.list(r, "duplicates", (item) => ({
       businessDate: s(item, "businessDate"),
     })),
-    cover: { available: b(d.obj(r, "cover"), "available") },
+    cover: (() => {
+      const cover = d.obj(r, "cover");
+      const source = cover.source == null ? undefined : enumeration(cover, "source", ["imported", "collected_cover", "collected_image"]);
+      return { available: b(cover, "available"), ...(source ? { source } : {}) };
+    })(),
   };
 }
 export function publications(value: unknown) {

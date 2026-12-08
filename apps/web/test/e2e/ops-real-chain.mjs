@@ -235,6 +235,30 @@ try {
       );
     },
   );
+  await step("publication detail fits desktop and mobile and preserves its close target", async () => {
+    await go("publications", "domain=all&publication_ref=" + cover);
+    const opener = page.getByRole("button", { name: /^查看发布记录：/ });
+    await opener.click();
+    const detail = page.getByRole("dialog", { name: "发布记录详情" });
+    const bounds = await detail.boundingBox();
+    assert.ok(bounds && bounds.width >= 700, "desktop detail uses a reading-width dialog");
+    await detail.getByRole("heading", { name: "发布正文" }).waitFor();
+    await wait(
+      () => detail.getByRole("img", { name: "封面", exact: true }).evaluate(img => img.complete && img.naturalWidth > 0),
+      "detail cover decoded",
+    );
+    await page.screenshot({ path: path.join(dir, "1440-publication-detail.png") });
+    const desktop = page.viewportSize();
+    await page.setViewportSize({ width: 390, height: 844 });
+    assert.ok(await detail.evaluate(el => el.scrollWidth <= el.clientWidth), "mobile detail has no sideways overflow");
+    const title = await detail.getByRole("heading", { level: 2 }).boundingBox();
+    const close = await detail.getByRole("button", { name: "关闭详情" }).boundingBox();
+    assert.ok(title && close && close.y < title.y + Math.min(title.height, 44), "close stays beside a long title");
+    await page.screenshot({ path: path.join(dir, "390-publication-detail.png") });
+    await page.setViewportSize(desktop);
+    await detail.getByRole("button", { name: "关闭详情" }).click();
+    assert.equal(await opener.evaluate(el => document.activeElement === el), true);
+  });
   await step("accounts, daily and business all/domain scopes", async () => {
     const first = await json(`/api/local/ops/publications?domain=${domainOne}`);
     const second = await json(
