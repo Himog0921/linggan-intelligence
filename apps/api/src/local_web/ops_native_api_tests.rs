@@ -7,7 +7,8 @@ use axum::{
 use linggan_contracts::{parse_producer_attempt, parse_producer_submission};
 use linggan_evidence::{
     AccountEligibilityObservation, DispatchDecision, activate_installation_credential,
-    admit_media_blob, bind_observation_account, decide_dispatch, report_account_eligibility,
+    admit_media_blob, bind_observation_account, decide_dispatch,
+    grant_detail_page_session_with_lane_deliveries, report_account_eligibility,
     rotate_installation_credential, set_station_accepting, start_producer_attempt,
     submit_producer_package,
 };
@@ -2822,7 +2823,10 @@ async fn publication_sync_requires_explicit_scope_and_then_uses_exact_collection
         .await
         .unwrap();
     let DispatchDecision::Dispatch {
-        task_id, task_spec, ..
+        task_id,
+        task_spec,
+        execution_source_url: Some(execution_source_url),
+        ..
     } = dispatch
     else {
         panic!("the exact Ops work must dispatch through the shared live-claim path: {dispatch:?}");
@@ -2830,7 +2834,24 @@ async fn publication_sync_requires_explicit_scope_and_then_uses_exact_collection
     assert_eq!(task_spec["source"], "scheduled");
     assert_eq!(task_spec["capabilitiesRequested"][0], "content_detail");
     assert_eq!(task_spec["target"]["contentExternalId"], note);
-    let attempt_id = Uuid::new_v4();
+    let detail_session = grant_detail_page_session_with_lane_deliveries(
+        &database,
+        &installation_ref.to_string(),
+        &credential,
+        task_id,
+        Uuid::new_v4(),
+        &execution_source_url,
+    )
+    .await
+    .expect("the claimed exact publication must receive a detail page session");
+    let linggan_evidence::DetailPageSessionGrant::Authorized { prepared_lanes, .. } =
+        detail_session
+    else {
+        panic!("the browser must be authorized to prepare detail and media delivery");
+    };
+    assert_eq!(prepared_lanes.len(), 2);
+    assert_eq!(prepared_lanes[0].task_id, task_id);
+    let attempt_id = prepared_lanes[0].attempt_id;
     let attempt = parse_producer_attempt(
         &json!({
             "contractVersion":"linggan.producer.attempt.v1", "taskId":task_id,
@@ -2959,7 +2980,8 @@ async fn publication_sync_requires_explicit_scope_and_then_uses_exact_collection
     };
     assert_eq!(media_task_spec["capabilitiesRequested"][0], "media_slots");
     assert_eq!(media_task_spec["target"]["contentExternalId"], note);
-    let media_attempt_id = Uuid::new_v4();
+    assert_eq!(prepared_lanes[1].task_id, media_task_id);
+    let media_attempt_id = prepared_lanes[1].attempt_id;
     let media_attempt = parse_producer_attempt(
         &json!({
             "contractVersion":"linggan.producer.attempt.v1", "taskId":media_task_id,

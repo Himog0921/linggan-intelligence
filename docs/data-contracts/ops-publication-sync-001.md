@@ -52,7 +52,7 @@ XHS 原生发布可先通过 `POST /api/local/ops/native/publications/{publicati
 
 `0160_ops_exact_publication_work_scope` 已新增 `collection_work_order_ops_publication_target`。它是一个 Work Order 的不可变、逐条精确发布范围：只绑定发布、发布版本、平台作品/作者身份与受保护 locator 的引用；它不能容纳 material、discovery finding、package 或原始签名 URL，也不为既有 Authorization 默认追加 `ops_publication_sync` 模板——没有这份显式授权的同步仍必须阻断。0160 时代已形成的 scope 保持详情-only（评论、回复、媒体、OCR、ASR 均为零/false）；`0165_ops_publication_media_projection` 只让**新建**的精确 scope 追加同页 `media_slots`，仍保持评论、回复、OCR 与 ASR 为零。历史 scope 不会因升级被放宽。
 
-`0161_ops_exact_publication_detail_session` 使既有详情页会话在“material / 跨行业样本 / 精确运营发布”三种互斥来源中准确绑定一种。精确发布会话只在租约中的同一发布范围和同一 locator 仍可解析时授权；它不能借 material 的会话唯一键、也不能用相同作品 ID 匹配到别的 Work Order。
+`0161_ops_exact_publication_detail_session` 为详情页会话增加精确运营发布来源。`0272_ops_publication_detail_session_source` 移除整合库中沿用的 material 列非空约束，保留 material 与精确运营发布两种来源恰好有一种的检查。精确发布会话只在租约中的同一发布范围和同一 locator 仍可解析时授权；它不能借 material 的会话唯一键、也不能用相同作品 ID 匹配到别的 Work Order。
 
 `0162_ops_publication_execution_input_eligibility` 将精确运营发布纳入既有执行输入资格台账。若其绑定 locator 此后被判为不可用，系统按 publication 身份记录一次 `input_blocked`，收束同一发布待执行的 lane，并在重新发租时跳过它；不会释放整单并无止境地重新排队。它不把 publication 伪装成 material，也不把 URL 变化自动当作扩大采集范围的授权。
 
