@@ -14,6 +14,8 @@ export interface TitleTooltipOptions {
   maxWidth?: number;
   /** 非交互式提示内容，可包含封面预览。 */
   content?: ReactNode;
+  /** 调整特定内容的浮层尺寸与内边距。 */
+  className?: string;
 }
 
 export interface TitleTooltipController<T extends HTMLElement> {
@@ -250,7 +252,7 @@ export function useTitleTooltip<T extends HTMLElement>(text: string, truncation:
     ? createPortal(
       <div
         ref={tipRef}
-        className={styles.tooltip}
+        className={options.className ? `${styles.tooltip} ${options.className}` : styles.tooltip}
         data-title-tooltip=""
         aria-hidden="true"
         style={{ top: coords?.top ?? 0, left: coords?.left ?? 0, visibility: coords ? 'visible' : 'hidden', ...(maxWidth ? { maxWidth: `${maxWidth}px` } : {}) }}

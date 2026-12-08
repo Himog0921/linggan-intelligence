@@ -190,7 +190,10 @@ describe('B-04 用户评论', () => {
   const detailReads = () => calls.filter(call => call.url.pathname === `/api/local/work-resources/${work}`);
   expect(detailReads()).toHaveLength(0);
   await userEvent.hover(link);
-  await waitFor(() => expect(document.querySelector('[data-title-tooltip] img')).toHaveAttribute('src', mediaHandle(20)));
+  expect(detailReads()).toHaveLength(0);
+  expect(document.querySelector('[data-title-tooltip]')).toBeNull();
+  await waitFor(() => expect(document.querySelector('[data-title-tooltip] img')).toHaveAttribute('src', mediaHandle(20)), { timeout: 1800 });
+  expect(document.querySelector('[data-title-tooltip]')).not.toHaveTextContent('合成作品');
   expect(detailReads()).toHaveLength(1);
   expect(detailReads()[0]?.url.searchParams.get('domain')).toBe(DOMAIN);
   await userEvent.keyboard('{Escape}');
