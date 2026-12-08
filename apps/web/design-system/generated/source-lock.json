@@ -1,5 +1,5 @@
 {
-  "fingerprint": "dc01dec2962233689cd0a55cebe46011dfb9530e19a46b79a1cfcbe0a1b87b58",
+  "fingerprint": "6a854d8155897285df3a4bfbd77e1db4aa4c288075be6c18ce494fe75010d82c",
   "inputs": [
     {
       "path": "AGENTS.md",
@@ -671,7 +671,7 @@
     },
     {
       "path": "docs/design/changes/lids-component-change.json",
-      "sha256": "63b25eb18987352119718d23fe4c2c1b0d3be82ef5d63a6036fb43d75d9dcaf9"
+      "sha256": "8a83cff9ac6b239aaedccf5ebffa9b14d97adcc76281a29c741a9953ec14b5b8"
     },
     {
       "path": "docs/design/lids/catalog-source.json",

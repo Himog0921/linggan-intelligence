@@ -29,19 +29,13 @@ function appliedFeedback(command: OpportunityCommand, receipt: CommandReceipt, d
   }
 }
 
-function updateCaches(client: QueryClient, domain: string, week: string, command: OpportunityCommand, receipt: CommandReceipt) {
+function updateCaches(client: QueryClient, domain: string, week: string, receipt: CommandReceipt) {
   const { pick, backfill } = receipt;
   if (!pick) return;
   client.setQueriesData<WeekPage>({ queryKey: ['opportunity', 'v2', 'week', domain] }, page => {
     if (!page || page.week.week !== week) return page;
-    const known = page.picks.some(item => item.pickRef === pick.pickRef);
-    const picks = page.picks
-      .filter(item => !(command.type === 'undo' && item.why.backfill?.replacedPickRef === pick.pickRef))
-      .flatMap(item => item.pickRef !== pick.pickRef ? [item] : pick.status === 'withdrawn' ? [] : [pick]);
-    if (!known && command.type === 'undo' && pick.status !== 'withdrawn') {
-      const next = picks.findIndex(item => item.rank !== null && pick.rank !== null && item.rank > pick.rank);
-      picks.splice(next < 0 ? picks.length : next, 0, pick);
-    }
+    const picks = page.picks.flatMap(item =>
+      item.pickRef !== pick.pickRef ? [item] : pick.status === 'withdrawn' ? [] : [pick]);
     return { ...page, picks, queue: page.queue.filter(item => item.problemRef !== backfill?.problemRef) };
   });
   client.setQueriesData<OpportunityDetail>({ queryKey: ['opportunity', 'v2', 'detail', domain] }, data => {
@@ -76,12 +70,16 @@ export function OpportunityCommands({ domain, week, children }: { domain: string
       }
       const queries = ['week', 'detail'].map(surface => ({ queryKey: ['opportunity', 'v2', surface, domain] }));
       await Promise.all(queries.map(query => client.cancelQueries(query)));
-      updateCaches(client, domain, week, attempt.command, receipt);
+      updateCaches(client, domain, week, receipt);
       setReplacement(receipt.pick?.status === 'withdrawn' ? receipt.backfill : null);
       setDialog(null);
       setFeedback(appliedFeedback(attempt.command, receipt, domain));
-      void Promise.all(queries.map(query => client.invalidateQueries(query, { throwOnError: true })))
-        .then(() => setReplacement(current => current?.pickRef === receipt.backfill?.pickRef ? null : current), () => undefined);
+      try {
+        await Promise.all(queries.map(query => client.invalidateQueries(query)));
+      } finally {
+        // The reload owns the full list, including the order and any indirect backfills.
+        setReplacement(null);
+      }
     } catch (error) {
       const code = readV2ErrorCode(error);
       const retryable = !(error instanceof ApiError) || error.failure.kind !== 'http'

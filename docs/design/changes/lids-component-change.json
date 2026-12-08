@@ -1,6 +1,6 @@
 {
   "kind": "implementation_fix",
-  "reason": "A8 机会卡命令复用 C09 操作按钮和 S1 对话框。创作工作台按服务端标记展示已撤回，保留原有操作。",
+  "reason": "A8 机会卡命令复用 C09 和 S1。触发按钮不可聚焦时恢复焦点到回执状态区。工作台按服务端标记展示已撤回。",
   "authorization": "Mog A8 工作包与 Q-60、Q-63、Q-64 裁定",
   "componentFingerprints": {
     "C09": "1e179b82d373218766a61e0120a5e38f6cacf6b531f2e8e4de683938be006074",

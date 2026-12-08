@@ -149,7 +149,7 @@ export function OpportunityV2Home({ domain, week }: { domain: string; week: stri
     },
   });
   return <div className={`${cards.page} ${styles.homePage}`}>
-    {query.isError && !query.data ? <div role="alert"><h1>机会首页</h1><p>{opportunityV2ErrorMessage(query.error)}</p>
+    {query.isError ? <div role="alert"><h1>机会首页</h1><p>{opportunityV2ErrorMessage(query.error)}</p>
       <ActionButton onClick={() => void query.refetch()}>重试</ActionButton></div>
       : query.isPending ? <p role="status">正在读取机会名单…</p>
       : query.data ? <OpportunityCommands key={query.data.week.week} domain={domain} week={query.data.week.week}>

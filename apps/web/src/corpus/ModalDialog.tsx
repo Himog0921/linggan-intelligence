@@ -8,7 +8,7 @@ interface ModalDialogProps {
   closeOnBackdrop?: boolean;
   /** Esc 或其他原生取消动作。由调用方决定是否真的关闭；默认直接关闭。 */
   onClose: () => void;
-  /** 关闭后默认回到打开前的焦点；打开者已不在页面上时用它指定落点。 */
+  /** 关闭后默认回到打开前的焦点；打开者无法聚焦时用它指定落点。 */
   restoreFocus?: () => HTMLElement | null;
   /** 打开之后需要对 `<dialog>` 做的额外设置（例如按页头高度定位抽屉）；返回清理函数。 */
   setup?: (dialog: HTMLDialogElement) => void | (() => void);
@@ -34,8 +34,8 @@ export function ModalDialog({ labelledBy, className, closeOnBackdrop = false, on
     return () => {
       cleanup?.();
       if (dialog?.open) dialog.close();
-      const target = opener?.isConnected ? opener : (fallback?.() ?? null);
-      target?.focus({ preventScroll: true });
+      if (opener?.isConnected) opener.focus({ preventScroll: true });
+      if (document.activeElement !== opener) fallback?.()?.focus({ preventScroll: true });
     };
   }, [opener, fallback, configure]);
 

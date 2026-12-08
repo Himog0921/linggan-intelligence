@@ -45,7 +45,7 @@ export function OpportunityV2DetailRoute({ domain, problem, week }: { domain: st
     <Link className={styles.back} to={opportunityV2Link(domain, week)}>返回机会首页</Link>
     {unavailable || readV2ErrorCode(query.error) === 'problem_not_found'
       ? <p role="alert">这个问题的详情已不可查看。问题可能已降为候选，或来源已撤回。</p>
-      : query.isError && !query.data ? <div role="alert"><p>{opportunityV2ErrorMessage(query.error)}</p>
+      : query.isError ? <div role="alert"><p>{opportunityV2ErrorMessage(query.error)}</p>
         <ActionButton onClick={() => void query.refetch()}>重试</ActionButton></div>
       : query.isPending ? <p role="status">正在读取机会详情…</p>
       : query.data ? <OpportunityCommands key={query.data.week} domain={domain} week={query.data.week}>

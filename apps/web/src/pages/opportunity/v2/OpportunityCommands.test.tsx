@@ -25,7 +25,7 @@ function setup({ page = weekPageFixture(), detail, post }: {
 }) {
   const user = userEvent.setup();
   const writes: Array<{ path: string; body: unknown }> = [];
-  const readWeek = vi.fn(() => page);
+  const readWeek = vi.fn<() => WeekPage | Response | Promise<Response>>(() => page);
   vi.stubGlobal('fetch', vi.fn(async (input: string, options?: RequestInit) => {
     const url = new URL(input, 'http://localhost');
     if (options?.method === 'POST' && typeof options.body === 'string') {
@@ -33,7 +33,10 @@ function setup({ page = weekPageFixture(), detail, post }: {
       writes.push({ path: url.pathname, body });
       return post(writes.length, body.requestRef);
     }
-    if (url.pathname.endsWith('/weeks/current')) return Response.json(readWeek());
+    if (url.pathname.endsWith('/weeks/current')) {
+      const readout = await readWeek();
+      return readout instanceof Response ? readout : Response.json(readout);
+    }
     if (url.pathname.endsWith('/comments')) return Response.json(sourcePageFixture([commentFixture]));
     return Response.json(detail);
   }));
@@ -181,6 +184,52 @@ describe('机会卡 v2 命令', () => {
     expect(await screen.findByRole('button', { name: '撤销' })).toBeEnabled();
     expect(screen.getByText('阅读 600', { exact: false })).toBeVisible();
     expect(screen.queryByText(/候补已用完/)).toBeNull();
+  });
+
+  it('撤销等待权威周页再恢复冻结顺序及间接递补', async () => {
+    const original = pickCard({ rank: null });
+    const lastReplacement = pickCard({ pickRef: 'third', problemRef: 'third', problem: '第二层递补', rank: 9, backfill: true,
+      why: { ...original.why, backfill: { replacedPickRef: 'second', replacedProblem: '第一层递补',
+        replacedRank: 8, cause: 'marked_wrong', reason: 'wrong_merge', note: null } } });
+    let finishRead!: (value: Response) => void;
+    const { user, readWeek } = setup({
+      page: weekPageFixture({ picks: [lastReplacement], handled: [handling] }),
+      post: (_, requestRef) => {
+        readWeek.mockImplementation(() => new Promise<Response>(resolve => { finishRead = resolve; }));
+        return Response.json({ requestRef, ...reply({ pick: original }) });
+      },
+    });
+    await user.click(await screen.findByRole('button', { name: '撤销' }));
+    expect(await screen.findByText('已撤销纠正。')).toBeVisible();
+    const list = screen.getByRole('list', { name: '本周入选' });
+    expect(within(list).queryByRole('link', { name: original.problem })).toBeNull();
+    expect(within(list).getByRole('button', { name: '领取' })).toBeDisabled();
+    finishRead(Response.json(weekPageFixture({ picks: [original] })));
+    expect(await within(list).findByRole('link', { name: original.problem })).toBeVisible();
+    expect(within(list).queryByRole('link', { name: lastReplacement.problem })).toBeNull();
+  });
+
+  it('重读返回开关关闭时隐藏旧卡片并提供重试入口', async () => {
+    const { user, readWeek } = setup({ post: (_, requestRef) => {
+      readWeek.mockImplementation(() => Response.json({ code: 'opportunity_v2_disabled' }, { status: 404 }));
+      return Response.json({ requestRef, ...reply({ pick: pickCard({ status: 'writing', owner }) }) });
+    } });
+    await user.click(await screen.findByRole('button', { name: '领取' }));
+    expect(await screen.findByText('机会卡新版当前未启用。')).toBeVisible();
+    expect(screen.queryByRole('link', { name: pickCard().problem })).toBeNull();
+    expect(screen.getByRole('button', { name: '重试' })).toBeEnabled();
+  });
+
+  it('等待回执时用 Esc 关闭，焦点落在回执状态区', async () => {
+    const { user } = setup({ post: () => new Promise<Response>(() => {}) });
+    const dialog = await openCorrection(user, '标记选错');
+    await user.click(within(dialog).getByRole('radio', { name: '问题归并错了' }));
+    await user.click(within(dialog).getByRole('button', { name: '确认标记选错' }));
+    fireEvent(dialog, new Event('cancel', { cancelable: true }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    const active = document.activeElement;
+    expect(active).toHaveAttribute('aria-live', 'polite');
+    expect(active).toHaveAttribute('tabindex', '-1');
   });
 
   it('对话框 Esc 回到触发按钮，其他必须填写一句说明', async () => {
