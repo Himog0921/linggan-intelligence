@@ -9,7 +9,7 @@ const RECENT_WINDOW_DAYS: i32 = 30;
 const VOICES_PER_CARD: i64 = 3;
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 /// Outcome of one atomic refresh; unchanged facts retain their original generation.
 #[derive(Debug, PartialEq, Eq)]
@@ -39,7 +39,21 @@ pub(crate) async fn refresh_v2_snapshot(
     refresh_at(database, domain, None).await
 }
 
-async fn refresh_at(
+pub(crate) async fn mark_v2_projection_pending(
+    database: &Database,
+    domain: Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO linggan_opportunity_v2_snapshot_validation(domain_ref, projection_pending)
+                 VALUES($1, true) ON CONFLICT(domain_ref) DO UPDATE SET projection_pending=true",
+    )
+    .bind(domain)
+    .execute(database.pool())
+    .await?;
+    Ok(())
+}
+
+pub(super) async fn refresh_at(
     database: &Database,
     domain: Uuid,
     as_of: Option<&str>,

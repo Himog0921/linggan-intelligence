@@ -3,7 +3,10 @@
 use super::FailureLog;
 use crate::{
     comment_study_source::ADHD_DOMAIN_REF,
-    opportunity::{CommenterDigest, project_comment_mentions_for_domain, refresh_v2_snapshot},
+    opportunity::{
+        CommenterDigest, mark_v2_projection_pending, project_comment_mentions_for_domain,
+        refresh_v2_snapshot,
+    },
 };
 use linggan_contracts::ai_limits::AI_LIMITS;
 use linggan_storage_postgres::Database;
@@ -78,6 +81,9 @@ impl SnapshotSchedule {
         let refresh = async {
             let domain = ADHD_DOMAIN_REF
                 .parse::<Uuid>()
+                .map_err(|error| error.to_string())?;
+            mark_v2_projection_pending(database, domain)
+                .await
                 .map_err(|error| error.to_string())?;
             let digest = CommenterDigest::load().map_err(|error| error.to_string())?;
             project_comment_mentions_for_domain(database, &digest, domain)

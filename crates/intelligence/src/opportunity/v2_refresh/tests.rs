@@ -19,6 +19,8 @@ mod full_schema {
     ));
 }
 
+pub(in crate::opportunity) const FULL_MIGRATIONS: &str = full_schema::FULL_MIGRATIONS;
+
 type VoiceState = (String, Option<String>, bool, Option<Uuid>);
 type Readouts = (Option<i64>, Option<i64>, Option<i64>);
 
@@ -74,7 +76,7 @@ async fn refreshes_v2_demand_and_retains_safe_tombstones() {
     assert_known_zero_and_unknown_readouts(&db, domain).await;
 }
 
-async fn seed(db: &Database, domain: Uuid) {
+pub(in crate::opportunity) async fn seed(db: &Database, domain: Uuid) {
     opportunity_dataset::build(db).await.unwrap();
     let mut tx = db.pool().begin().await.unwrap();
     sqlx::raw_sql(include_str!("seed.sql"))
@@ -98,7 +100,7 @@ async fn seed(db: &Database, domain: Uuid) {
     assert_eq!(report.inserted, 115);
 }
 
-async fn snapshot_bytes(db: &Database) -> String {
+pub(in crate::opportunity) async fn snapshot_bytes(db: &Database) -> String {
     sqlx::query_scalar(
         "SELECT coalesce(jsonb_agg(to_jsonb(s) ORDER BY problem_ref), '[]'::jsonb)::text
          FROM linggan_opportunity_v2_snapshot s",

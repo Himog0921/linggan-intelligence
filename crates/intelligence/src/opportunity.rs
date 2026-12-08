@@ -10,6 +10,7 @@ mod platform_time;
 mod problem_metrics;
 mod stats;
 mod v2_refresh;
+mod weekly_selection;
 
 pub use card::{
     CARD_BATCH_PROBLEMS, CardError, CardRebuildMode, CardRebuildReport, EvidenceKind,
@@ -42,4 +43,5 @@ pub use stats::{
     EvidenceTier, Interval, StatsError, TierInput, TierParams, evidence_tier, rate_per_1k,
     wilson_interval,
 };
-pub(crate) use v2_refresh::refresh_v2_snapshot;
+pub(crate) use v2_refresh::{mark_v2_projection_pending, refresh_v2_snapshot};
+pub(crate) use weekly_selection::tick_weekly_selection;

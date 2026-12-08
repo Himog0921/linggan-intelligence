@@ -571,6 +571,7 @@ migrate() {
   apply_migration_once "0257_opportunity_v2_snapshot_and_decision" "$project_root/database/migrations/0257_opportunity_v2_snapshot_and_decision.sql"
   apply_migration_once "0258_opportunity_v2_refresh_sources" "$project_root/database/migrations/0258_opportunity_v2_refresh_sources.sql"
   apply_migration_once "0259_collection_history_queue_projection" "$project_root/database/migrations/0259_collection_history_queue_projection.sql"
+  apply_migration_once "0260_opportunity_v2_selection_week" "$project_root/database/migrations/0260_opportunity_v2_selection_week.sql"
 }
 
 case "$command_name" in
