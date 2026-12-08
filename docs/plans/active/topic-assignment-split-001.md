@@ -622,6 +622,86 @@ D9 原定先实测，再决定是否实施。现状是 `executor/comment_underst
 
 观察期无新的 ADHD 主领域作品或评论首次入库。主题研究当日已计 9,911,406 token，剩余 88,594 低于单次预留 120,000。8 个窗口继续等北京时间 12 月 9 日 00:00，观察期内没有评论入图。ADHD 下次每日清单为 12 月 9 日 09:00。生产在 16:31 后更新至包含 PR E 的 `55f4d6df`，复核网页健康、迁移台账及新整理配置均有效。增量模式的生产对照按 7.6 顺序等待前述验收。
 
+### 12.10 PR E 上线验收与只读排查
+
+2026-12-08 北京时间 17:13 截面。生产证据取执行回执、日预算账本与本机日志。以下日预算均为系统内 token 占用，供应商实付需另按用量和价格核对。
+
+#### 12.10.1 评论研究的 10 笔失败
+
+复取部署后最早 22 笔已确认发起的评论研究调用，调用创建时间为 16:26:42–16:38:20，与 §12.9 的 12 成功、10 失败一致。项目账本上都是 `ai_provider_failed`。下表保留适配器原始分类，时长取回执的 `elapsed_ms`，接收字节取响应体字节回执。没有回执的量记未知。
+
+| 批内序号、回执前缀 | 发起时间 | 适配器失败码 | 耗时 ms | 接收字节 | 输出 token | 尝试次数 / 自动重试 | 日预算占用 |
+|---|---|---|---:|---:|---:|---|---:|
+| 9 · `6c184cef-d38` | 16:33:05.005 | `provider_stream_interrupted` | 25,865 | 23,325 | 未知 | 1 / 否 | 104,000 |
+| 11 · `198cf21b-d85` | 16:34:07.302 | `provider_network_error` | 5,214 | 未知 | 未知 | 1 / 否 | 104,000 |
+| 12 · `0329aa9b-18a` | 16:34:15.992 | `provider_network_error` | 5,221 | 未知 | 未知 | 1 / 否 | 104,000 |
+| 14 · `6cf81379-0ff` | 16:34:44.440 | `provider_stream_interrupted` | 36,571 | 370,413 | 未知 | 1 / 否 | 104,000 |
+| 15 · `2b8e9260-65b` | 16:35:25.704 | `provider_network_error` | 5,214 | 未知 | 未知 | 1 / 否 | 104,000 |
+| 17 · `d0ac175c-772` | 16:36:02.706 | `provider_stream_interrupted` | 33,216 | 242,758 | 未知 | 1 / 否 | 104,000 |
+| 18 · `18028979-9e1` | 16:36:38.263 | `provider_stream_interrupted` | 29,712 | 266,675 | 未知 | 1 / 否 | 104,000 |
+| 19 · `bace84bc-571` | 16:37:15.997 | `provider_stream_interrupted` | 35,450 | 358,070 | 未知 | 1 / 否 | 104,000 |
+| 21 · `096b4c53-3ed` | 16:38:10.240 | `provider_network_error` | 5,304 | 未知 | 未知 | 1 / 否 | 104,000 |
+| 22 · `ef63e92d-9af` | 16:38:20.312 | `provider_stream_interrupted` | 28,499 | 165,795 | 未知 | 1 / 否 | 104,000 |
+
+4 笔网络错误在取得 HTTP 响应头前结束。6 笔流中断收到 HTTP 200 和部分响应体，未得到可确认的终帧。冻结的超时为 3,600 秒，适配器子进程另有 1 秒退出余量。SSE 上限为 `min(67,108,864, 262,144 + 40,000 × 2,048) = 67,108,864` 字节，非 SSE 响应上限为 16,777,216 字节。已记录的最大响应体是 370,413 字节，最长耗时 36.571 秒，且未出现 `response_too_large`、`output_limit` 或 `provider_timeout`。本地流大小、输出 token 限制和本地调用超时均无触发证据。网络错误集中在约 5.2 秒，仍无法确定是否为上游网络设备的超时。 [传输限制](https://github.com/Himog0921/linggan-intelligence/blob/55f4d6df/crates/contracts/src/ai_limits.json#L5) · [流字节与超时处理](https://github.com/Himog0921/linggan-intelligence/blob/55f4d6df/apps/pi-adapter/src/adapter.mjs#L101) · [终帧分类](https://github.com/Himog0921/linggan-intelligence/blob/55f4d6df/apps/pi-adapter/src/diagnostic.mjs#L143)
+
+查 16:32:30–16:39:05 的 Shadowrocket／MacPacketTunnel 系统日志，共 108 条。同段有 XPC 连接中断和隐去目标的网络路径记录，未找到与模型上游目标或调用回执可一一对应的连接记录。Cloudflare Tunnel 日志属于服务入口，不能作为模型外连证据。适配器启动清空环境变量，代码没有显式读取系统 HTTP 代理配置，这也无法排除系统 VPN 在路由层转发。现有证据只能定位到 HTTP 回应前的传输失败和 HTTP 200 后失去完整响应，供应商与网络代理之间仍缺逐连接证据。 [适配器子进程](https://github.com/Himog0921/linggan-intelligence/blob/55f4d6df/crates/intelligence/src/pi_adapter.rs#L568)
+
+10 笔诊断均为 `manual_review`，冻结配置只允许 1 次尝试，SDK 的 `maxRetries=0`，终态条目也不满足再次领取条件。未确认供应商实际收费的情况下，共占系统日预算 **1,040,000 token**。每笔输入、输出不全时，账本取预留额、已有占用和已知用量之和的最大值，本批实际都是 `64,000 + 40,000 = 104,000`。 [单次准入](https://github.com/Himog0921/linggan-intelligence/blob/55f4d6df/crates/intelligence/src/ai_foundation/executor/service/research_call.rs#L46) · [SDK 重试设置](https://github.com/Himog0921/linggan-intelligence/blob/55f4d6df/apps/pi-adapter/src/adapter.mjs#L188) · [账本触发器](https://github.com/Himog0921/linggan-intelligence/blob/55f4d6df/database/migrations/0138_ai_gen1_invocation.sql#L223)
+
+#### 12.10.2 主题研究的账日与 P1、P2 规模估算
+
+按 `linggan_ai_budget_usage.budget_day = 2026-12-08` 入组，通过执行尝试、stage 和 window 归类。存在 `definitionReassessment` 的窗口先判为定义重判，其余按 `semanticRequestRef` 区分评论和作者。成功输入的未命中部分用输入减缓存读命中计算。失败已测量单列，其输出和推理不重复加总。
+
+| 窗口来源 | 确认派发 / 派发未知 | 成功调用 | 成功未命中输入 | 成功命中输入 | 成功输出 | 失败已测量 | 未知按预留 | 合计占用 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 作者 | 280 / 1 | 276 | 2,026,083 | 3,334,397 | 3,810,627 | 129,192 | 120,000 | 9,420,299 |
+| 评论 | 33 / 0 | 32 | 31,207 | 376,960 | 63,142 | 19,798 | 0 | 491,107 |
+| 定义重判 | 0 / 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 合计 | 313 / 1 | 308 | 2,057,290 | 3,711,357 | 3,873,769 | 148,990 | 120,000 | **9,911,406** |
+
+失败已测量是 5 笔，仍按输入加输出结算。另 1 笔是作者窗口、派发未知、占满 120,000 预留。缓存读命中的输入全额计入日预算。缓存价格只影响另算的金额。余 88,594，低于 120,000 的下次预留。 [账本与金额](https://github.com/Himog0921/linggan-intelligence/blob/55f4d6df/database/migrations/0138_ai_gen1_invocation.sql#L223) · [预算准入](https://github.com/Himog0921/linggan-intelligence/blob/55f4d6df/crates/intelligence/src/ai_foundation/executor/budget.rs#L25) · [定义重判标识](https://github.com/Himog0921/linggan-intelligence/blob/55f4d6df/crates/intelligence/src/ai_foundation/topic_research_automation/definition_repair.rs#L165)
+
+同日成功的 308 笔都携带同一份 48 项主题目录。用冻结的派发目录重建模型字段，紧凑 JSON 为 47,698 字节，项目估算器读数 18,421。它高于该日评论调用的整个实测平均输入 12,755，不能直接当作供应商计量。以下以每次重复目录及公共前缀 **10,000 token** 为情景参数，给出同等工作量的一天。作者、评论实测平均缓存读命中分别约 12,081 和 11,780，提供量级参照，无法精确拆出目录成本。 [主题载荷](https://github.com/Himog0921/linggan-intelligence/blob/55f4d6df/crates/intelligence/src/ai_foundation/topic_research_packet/assignment.rs#L159) · [模型字段裁剪](https://github.com/Himog0921/linggan-intelligence/blob/55f4d6df/crates/intelligence/src/ai_foundation/topic_research_packet.rs#L105) · [输入估算器](https://github.com/Himog0921/linggan-intelligence/blob/55f4d6df/crates/intelligence/src/ai_foundation/transport.rs#L119)
+
+| 同等工作量情景 | K=3 | K=6 |
+|---|---:|---:|
+| P1 评论归属，32 个窗口合批后的调用数 | 11 | 6 |
+| P1 少发重复公共输入 | 210,000 | 260,000 |
+| P2 作者归属，276 个窗口合批后的调用数 | 92 | 46 |
+| P2 少发重复公共输入，拆分净额计算前 | 1,840,000 | 2,300,000 |
+| P2 同时计入作品研究要点的新调用，每个旧作者窗口净增加 6,000 token 的情景 | 净省 184,000 | 净省 644,000 |
+
+P2 的 6,000 是敏感性参数，涵盖重复发送的作品证据、独立提示和输出变化，需同篇对照验证。按上表参数，P2 净额的盈亏线约为每旧作者窗口 6,667 / 8,333 token。P1 与 P2 合计情景为每日约 **39.4 万 / 90.4 万**，实际取决于合批填充率、上限触发和输出变化。这里只计算成功样本，失败预留节省、重判避开重新生成研究要点及任务间额度迁移均未计入。分别看 `topic_research` 和新增研究要点账本，以及二者合计，才能区分额度转移与净节省。
+
+#### 12.10.3 评论研究请求的前缀
+
+执行器先以冻结系统提示构造单独的系统消息，配置有 Skill 时把 Skill 附在系统提示之后。本样本 22 笔使用同一任务配置，Skill 为空。可编辑的任务指令放在用户 JSON 内。当前 serde_json 未启用 `preserve_order`，用户消息实际按键名序列化为 `catalog → contract → instruction → responseRequirements → targets → workContext`。适配器的新 Agent 每次收这两部分，`cacheRetention='none'` 表示没有显式请求 SDK 缓存保留，供应商返回的缓存命中仍由用量回执记录。 [请求组装](https://github.com/Himog0921/linggan-intelligence/blob/55f4d6df/crates/intelligence/src/ai_foundation/executor/service/research_call.rs#L70) · [序列化载荷字段](https://github.com/Himog0921/linggan-intelligence/blob/55f4d6df/crates/intelligence/src/ai_foundation/comment_understanding/contract.rs#L54) · [适配器消息](https://github.com/Himog0921/linggan-intelligence/blob/55f4d6df/apps/pi-adapter/src/adapter.mjs#L188)
+
+领域目录不超过 200 条时用全量、按定义创建顺序排列。超过上限时，实际目录取评论向量召回和同作品已有支持问题的选集，再保留原目录顺序。22 笔都是召回模式，展示 25–130 条，22 份有序问题引用集合两两不同。作品语境来自该单元的冻结 L1，包含摘要和选定知识单元，同一 L1 可以复用。目标数组中的清洗评论、父评论语境和局部别名随单元而变。把变量最早的目录放在用户消息前面，让固定指令和固定结构要求落在许多不同的前缀之后。 [全量目录与顺序](https://github.com/Himog0921/linggan-intelligence/blob/55f4d6df/crates/intelligence/src/ai_foundation/comment_understanding/catalog.rs#L35) · [召回选集](https://github.com/Himog0921/linggan-intelligence/blob/55f4d6df/crates/intelligence/src/ai_foundation/executor/service/comment_understanding.rs#L318) · [冻结作品语境](https://github.com/Himog0921/linggan-intelligence/blob/55f4d6df/crates/intelligence/src/ai_foundation/comment_understanding/context.rs#L18)
+
+建议先用显式顺序序列化固定合同、任务指令、响应要求，再放目录、作品语境、目标评论。保留目录集合、别名映射和检查合同，避免为扩大缓存故意塞回复杂的全量目录。用冻结问题引用重建原有目录，并离线比较前后 22 个请求的可共用前缀。12 笔有用量的样本中，首笔之外的 11 笔各多出约 1,103 个估算单位，合计约 12,133。若供应商实际新增命中其中四分之一至一半，以原 69,895 输入为分母，15.57% 可达到约 **19.9%–24.3%**。这是情景预估，实际依赖缓存分块、命中有效期和模型端点，现有用量无法证实收益。优先比较完成率、语义结果与样本内加权命中率。
+
+#### 12.10.4 部署脚本的端口校验
+
+运行态使用独立容器、外置数据卷和回环端口 55433。默认 `local-runtime.sh migrate` 却会先启动 Compose 的 `postgres`，再把该服务的发布端口与运行态 `POSTGRES_PORT` 比较。实测新启动的 Compose 容器没有发布该端口，校验在读写迁移台账之前中止。这是迁移入口选择了另一套数据库，保留端口校验有助于避免误写。同步脚本已能按 `LINGGAN_POSTGRES_CONTAINER` 读取独立库的迁移台账。 [默认迁移入口](https://github.com/Himog0921/linggan-intelligence/blob/55f4d6df/scripts/local-runtime.sh#L307) · [端口校验](https://github.com/Himog0921/linggan-intelligence/blob/55f4d6df/scripts/local-runtime.sh#L92) · [运行同步检查](https://github.com/Himog0921/linggan-intelligence/blob/55f4d6df/scripts/runtime/sync.sh#L79)
+
+建议给迁移命令增加显式的外置运行库入口，由选定的发布 checkout 读取运行态合同并验证回环端口、容器数据挂载、数据库身份和排空凭证。统一复用原有迁移顺序、单文件事务及校验和台账。Compose 路径仍从 Compose 读取端口和凭据。手册按入口写明备份、排空、迁移、安装和身份复核，外置入口失败时保留诊断。可先更新手册把当前维护步骤记录下来。脚本实现后，用独立的可丢弃数据库证明错误目标会在写入前拒绝，同一迁移重复执行能核对台账。
+
+#### 12.10.5 次日核验与 Mog 决定
+
+17:13 截面有 63 个候选整理自动条目待领取，含 53 个新配置替换条目。替换条目派发与结算均为 0。三个旧整理条目的午夜退避见 §12.9，新配置尚无预算拒绝实证。8 个 ADHD 主题窗口均定到 12 月 9 日 00:00，按窗口清单保留此基线。评论研究下次每日清单是 12 月 9 日 09:00。该时点尚未到，实际清单 3:1 和入图结果待次日核查。
+
+- 晨间每日清单用持久化的 `generated_at` 作截止点。按首次入库包时间重分前 24 小时与历史，逐位置检查前三新后一旧、队内首次入库与同作品相邻、一侧不足补齐。分别报告首次入库数、入选数及提交状态。
+- 候选整理按来源批次与登记号核查真实派发、结算和延期。如果未触发预算拒绝，将该分支标为未触发。关联午夜等待的八个主题窗口核查 12 月 9 日派发及结论，评论只有写出实际主题归属时才计入图。 [每日清单截止点](https://github.com/Himog0921/linggan-intelligence/blob/55f4d6df/crates/intelligence/src/ai_foundation/comment_understanding/automation.rs#L277) · [评论清单排序](https://github.com/Himog0921/linggan-intelligence/blob/55f4d6df/crates/intelligence/src/ai_foundation/comment_understanding/automation.sql#L15)
+
+| 决定 | 可选项与建议 |
+|---|---|
+| 供应商故障定位 | 可以只看后续自然调用，或授权采集不含正文与密钥的连接、首字节、断开原因和终帧关联。建议先保留单次尝试并做关联取证，拿到逐连接证据再决定是否调整线路或重试。 |
+| 缓存与主题额度 | 可以先批准固定指令前置对照，或维持现行顺序只观测。建议固定样本对照，同时优先验证完成率。P1 合批按已定范围推进对照，P2 在同篇双任务实测前仅作容量估算。预算调整仍单独确认。 |
+| 下次迁移 | 可以先补手册，或补手册同时授权独立迁移入口的实现与隔离测试。建议后者，关闭本次已复现的目标选择缺口。 |
+| 持续增量 | 可以按 §7.6 留在每日模式等待实测，或在领取和整理均稳定后另行授权试点。建议先完成次日实测。正式归并继续由人工确认。 |
+
 ## 核对依据
 
 - 归属与研究要点：`crates/intelligence/src/ai_foundation/topic_research_packet/assignment.rs`、`assignment_criteria.txt`、`topic_research_packet.rs`（`publish_in`）
