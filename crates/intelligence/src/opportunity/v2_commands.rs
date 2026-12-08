@@ -242,26 +242,47 @@ async fn mask_withdrawn_sources(
     mut response: Value,
 ) -> Result<Value, sqlx::Error> {
     if let Some(pick) = receipt_ref(&response["pick"], "pickRef") {
+        // At READ COMMITTED, never select the replacement card before checking the old source.
+        let prior_restricted = prior_problem_restricted(tx, &response["pick"]).await?;
         let current = pick_card(tx, domain, pick).await?.unwrap_or(Value::Null);
-        if current["problem"] == WITHDRAWN_LABEL
-            || prior_problem_restricted(tx, &response["pick"]).await?
-        {
-            response["pick"] = current;
+        if prior_restricted || current["problem"] == WITHDRAWN_LABEL {
+            keep_visible_pick_fields(&mut response["pick"], &current);
         } else if current["why"]["backfill"]["replacedProblem"] == WITHDRAWN_LABEL {
             response["pick"]["why"]["backfill"] = current["why"]["backfill"].clone();
         }
     }
     if let Some(pick) = receipt_ref(&response["backfill"], "pickRef") {
+        let prior_restricted = prior_problem_restricted(tx, &response["backfill"]).await?;
         let current = backfill_link(tx, domain, pick)
             .await?
             .unwrap_or(Value::Null);
-        if current["problem"] == WITHDRAWN_LABEL
-            || prior_problem_restricted(tx, &response["backfill"]).await?
-        {
+        if prior_restricted || current["problem"] == WITHDRAWN_LABEL {
             response["backfill"] = current;
         }
     }
     Ok(response)
+}
+
+fn keep_visible_pick_fields(receipt: &mut Value, current: &Value) {
+    if current.is_null() {
+        *receipt = Value::Null;
+        return;
+    }
+    for key in [
+        "problemRef",
+        "problem",
+        "rank",
+        "total",
+        "recentNew",
+        "works",
+        "kind",
+        "sampleSmall",
+        "draft",
+        "why",
+    ] {
+        receipt[key] = current[key].clone();
+    }
+    receipt["actions"] = json!([]);
 }
 
 fn receipt_ref(card: &Value, key: &str) -> Option<Uuid> {

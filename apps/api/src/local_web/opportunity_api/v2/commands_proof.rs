@@ -280,10 +280,27 @@ async fn assert_dispute_and_q59(case: &Case, member: Uuid, cookie: &str) {
         .await;
     assert_eq!(response.0, StatusCode::OK);
     assert_eq!(response.1["pick"], page["picks"][0]);
-    let replay = case.post(&claim, Some(cookie), replay_identity).await;
+    let replay = case
+        .post(&claim, Some(cookie), replay_identity.clone())
+        .await;
     assert_eq!(replay.0, StatusCode::OK);
     assert_eq!(replay.1["code"], before_withdrawal.1["code"]);
     assert_eq!(replay.1["pick"], page["picks"][0]);
+
+    let later = mark_wrong(case, cookie, &case.first.to_string()).await;
+    assert_eq!(later["pick"]["status"], "withdrawn");
+    let repeated = case.post(&claim, Some(cookie), replay_identity).await;
+    assert_eq!(repeated, replay);
+    let undo = format!(
+        "/corrections/{}/undo",
+        later["decisionRef"].as_str().unwrap()
+    );
+    assert_eq!(
+        case.post(&undo, Some(cookie), json!({"requestRef":Uuid::new_v4()}))
+            .await
+            .0,
+        StatusCode::OK
+    );
 }
 
 async fn assert_nested_backfills_return_with_the_original_slot(case: &Case, cookie: &str) {
