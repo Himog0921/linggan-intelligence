@@ -542,7 +542,7 @@ Mog 2026-10-15 决定所有正式网页统一为一个 React + TypeScript 应用
 ## TOPIC-MAP-V41-001
 
 - [评论研究与主题归属架构诊断报告](audits/comment-topic-architecture-audit-2026-12-07.md)：ADHD 实际运行的调用用量、重复目录输入、职责边界与合批对照建议。
-- [TOPIC-ASSIGNMENT-SPLIT-001 作品研究要点与主题归属拆分实施方案](plans/active/topic-assignment-split-001.md)：发现的问题 F1–F8、P0–P3 实施细节与验收；D1–D11 已由 Mog 确认（2026-12-07、12-08，D9 为维持串行）；P1 隔离对照已授权；PR E 覆盖交互优先领取、评论研究增量入队、预算拒绝退避、评论清单新评论优先与整理旧批次重新登记，上线按方案 7.6 分步；合并、迁移、部署与其他真实调用另行授权。
+- [TOPIC-ASSIGNMENT-SPLIT-001 作品研究要点与主题归属拆分实施方案](plans/active/topic-assignment-split-001.md)：发现的问题 F1–F8、P0–P3 实施细节与验收；D1–D11 已由 Mog 确认（2026-12-07、12-08，D9 为维持串行）；P1 隔离对照已授权；PR E 覆盖交互优先领取、评论研究增量入队、预算拒绝退避、评论清单新评论优先与整理旧批次重新登记，PR E 已上线（PR #725）；2026-12-08 Mog 一次性授权推进 P1–P3 及后续小项（方案 10.1）；合并、迁移、部署与其他真实调用另行授权。
 - [一篇作品的全链路流程与提效诊断](audits/work-pipeline-efficiency-audit-2026-12-08.md)：采集→L0→L1→评论研究→主题图谱→运营方向、创作工作台、机会卡的流程图与等待点；E1–E3 并入上方方案；D7、D8、D10、D11 已确认按建议（方案第 7 节 PR E），D9 维持串行。
 - [接入统一内容理解的主题图谱实施手册](plans/active/topic-map-implementation-handbook.md)：PR #572 后的能力分工、接入合同、交付顺序与验收；D01=B 已确认，作者内容建立方向，用户评论研究归语料库。
 - [主题图谱 × 统一理解 HTML 决策页](design/changes/topic-map-content-understanding-decision.html)：默认展示已确认的 B 方案，保留虚构示例 A/B 对比；切换不改变正式决定。
