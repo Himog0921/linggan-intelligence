@@ -74,7 +74,7 @@ const ledgerColumns: Record<LedgerKind, Column[]> = {
     { title: "发布", name: "number", numeric: true, group: "当天" },
     { title: "打开", name: "number", numeric: true, group: "当天" },
     { title: "加微", name: "number", numeric: true, group: "当天" },
-    { title: "退卡数", name: "number", numeric: true, group: "当天" },
+    { title: "推卡数", name: "number", numeric: true, group: "当天" },
     { title: "添加率", name: "rate-bar", numeric: true, group: "当天" },
     { title: "爆款", name: "number", numeric: true, group: "当天" },
     { title: "月累计加微", name: "number", numeric: true, group: "本月累计" },
@@ -124,14 +124,14 @@ export function LedgerPage({
   business,
   restricted = false,
   viewerRef = '',
-  returnCardsOnly = false,
+  pushCardsOnly = false,
   role = '',
 }: {
   kind: LedgerKind;
   business: string;
   restricted?: boolean;
   viewerRef?: string;
-  returnCardsOnly?: boolean;
+  pushCardsOnly?: boolean;
   role?: string;
 }) {
   const [params, setParams] = useSearchParams();
@@ -268,7 +268,7 @@ export function LedgerPage({
   const followerScale = followerTop > 0 ? Math.log10(followerTop + 1) : 0;
   const scopedAccount = accountRef ? accounts.data?.items.find(item => item.ref === accountRef) : null;
   const awaitingAssignment = role === "operator" && business === "all" && !operator && !responsible && accounts.isSuccess && accounts.data.items.length === 0;
-  const columnList = accountTask ? taskColumns : kind === "daily" && returnCardsOnly
+  const columnList = accountTask ? taskColumns : kind === "daily" && pushCardsOnly
     ? ledgerColumns.daily.filter(column => !["打开", "加微", "添加率", "月累计加微"].includes(column.title))
     : ledgerColumns[kind];
   const columnTitles = columnList.map(col => col.title);
@@ -493,7 +493,7 @@ export function LedgerPage({
                 <DailyHeader key={`day-${group.date}`} group={group} columns={columnList.length} first={gi === 0}
                   truncated={gi === groups.length - 1 && daily.data.items.length >= daily.data.limit} />,
                 ...group.items.map(item => (
-                  <DailyRow key={item.ref} item={item} edit={setEditDaily} viewerReturnCardsOnly={returnCardsOnly} canEdit={!!viewerRef && item.memberRef === viewerRef} />
+                  <DailyRow key={item.ref} item={item} edit={setEditDaily} viewerPushCardsOnly={pushCardsOnly} canEdit={!!viewerRef && item.memberRef === viewerRef} />
                 )),
               ])
             ) : data && !result.isFetching ? (
@@ -576,7 +576,7 @@ export function LedgerPage({
         <p className={c("ops-footnote")}>
           {kind === "accounts"
             ? "只列在台账的账号；已在工作台删除的账号只出现在发布记录里，标「已停用」。账号健康改为运营手动填写，录入功能上线后开放。"
-            : returnCardsOnly ? "显示最近 200 行。退卡数填 0 表示当天没有退卡。" : "显示最近 200 行。迁入记录中的打开、加微保留工作台原值。"}
+            : pushCardsOnly ? "显示最近 200 行。推卡数填 0 表示当天没有推卡。" : "显示最近 200 行。迁入记录中的打开、加微保留工作台原值。"}
         </p>
       )}
       {dates ? (
@@ -594,8 +594,8 @@ export function LedgerPage({
       {accountDialog}
       {newPublication ? <NativePublicationBatchDialog accounts={newPublication} close={() => setNewPublication(null)} /> : null}
       {sync ? <PublicationSyncDialog publications={sync.publications} requestRef={sync.requestRef} close={() => setSync(null)} /> : null}
-      {newDaily ? <NativeDailyDialog returnCardsOnly={returnCardsOnly} close={() => setNewDaily(false)} /> : null}
-      {editDaily ? <NativeDailyDialog item={editDaily} returnCardsOnly={returnCardsOnly} close={() => setEditDaily(null)} /> : null}
+      {newDaily ? <NativeDailyDialog pushCardsOnly={pushCardsOnly} close={() => setNewDaily(false)} /> : null}
+      {editDaily ? <NativeDailyDialog item={editDaily} pushCardsOnly={pushCardsOnly} close={() => setEditDaily(null)} /> : null}
       {editedPublication ? <NativePublicationEditDialog publication={editedPublication} accounts={publishable}
         close={() => setEditedPublication(null)} saved={setPublicationNotice} /> : null}
       {publicationLifecycle ? <NativePublicationLifecycleDialog publication={publicationLifecycle}
@@ -696,9 +696,9 @@ function PublicationRow({
           )}
         </div>
       </td>
-      <NumberCell value={item.likes} manual={item.manualFields.includes("likes")} />
-      <NumberCell value={item.collects} manual={item.manualFields.includes("collects")} />
-      <NumberCell value={item.comments} manual={item.manualFields.includes("comments")} />
+      <NumberCell value={item.likes} />
+      <NumberCell value={item.collects} />
+      <NumberCell value={item.comments} />
       <td className={c("ops-number")}>
         <CoverClickRate value={item.coverClickRate} source={item.coverClickRateSource} />
       </td>
@@ -716,7 +716,9 @@ function PublicationRow({
           <Missing title="工作台里这条记录没有关联账号">账号未知</Missing>
         )}
       </td>
-      <td>{item.publisher ? <PersonName name={item.publisher} memberRef={item.publisherMemberRef} /> : <Missing />}</td>
+      <td><div className={c("ops-stack")}>
+        {item.publisher ? <PersonName name={item.publisher} memberRef={item.publisherMemberRef} /> : <Missing />}
+      </div></td>
       <td>
         <div className={c("ops-stack")}>
           <SyncTag item={item} openSync={openSync} />
@@ -835,6 +837,7 @@ const toneOf = (status: string) => statusTone[status] ?? statusTone[Object.keys(
 function AccountRow({ item, index, transfer, edit, lifecycle, ready, canTransfer, canEdit, task, followerScale }: { item: api.Account; index: number; transfer: (item: api.Account) => void; edit: (item: api.Account) => void; lifecycle: (item: api.Account, restore: boolean) => void; ready: boolean; canTransfer: boolean; canEdit: boolean; task: boolean; followerScale: number }) {
   const native = item.source === "native" && item.nativeVersion !== null;
   const archived = item.nativeState === "archived";
+  const profileHref = f.accountProfileHref(item.profileUrl, item.platform);
   const transferLabel = item.currentResponsibleMemberRef ? "交接" : item.pendingFromMemberRef ? "接管" : "分配账号";
   const actions: RowAction[] = [
     ...(!task && canEdit && !archived ? [{ key: "edit", label: "编辑", icon: "edit" as const,
@@ -858,12 +861,12 @@ function AccountRow({ item, index, transfer, edit, lifecycle, ready, canTransfer
       <td><Platform value={item.platform} /></td>
       <td>
         <div className={c("ops-stack")}>
-          {item.profileUrl ? (
-            <External href={item.profileUrl} title={item.name}>
+          {profileHref ? (
+            <External href={profileHref} title={item.name}>
               {item.name}
             </External>
           ) : (
-            <span className={c("ops-ellipsis")} title={item.name}>
+            <span className={c("ops-ellipsis")} title={item.name + " · 缺少可打开的主页链接"}>
               {item.name}
             </span>
           )}
@@ -914,7 +917,7 @@ function AccountRow({ item, index, transfer, edit, lifecycle, ready, canTransfer
 const execution = {
   not_published: ["未完成", "danger", "当天没有这个运营人的发布登记"],
   not_filled: ["待补数据", "warning", "当天已有发布登记，但加微尚未填写"],
-  return_cards_pending: ["待填退卡数", "warning", "日报尚未填写退卡数"],
+  push_cards_pending: ["待填推卡数", "warning", "日报尚未填写推卡数"],
   praise: ["可表扬", "success", "当天有爆款或有加微"],
   pending_views: [
     "待补阅读量",
@@ -946,7 +949,7 @@ function DailyHeader({ group, columns, first, truncated }: { group: DayGroup; co
   }
   const reports = [...byMember.values()];
   const done = reports.filter(item => item.execution === "done" || item.execution === "praise").length;
-  const exceptions = (["not_published", "pending_views", "not_filled", "return_cards_pending"] as const)
+  const exceptions = (["not_published", "pending_views", "not_filled", "push_cards_pending"] as const)
     .map(key => [key, reports.filter(item => item.execution === key).length] as const).filter(([, n]) => n > 0);
   return <tr className={c("ops-day", ...(first ? ["ops-day-first"] : []))}>
     <th scope="rowgroup" colSpan={columns}>
@@ -961,28 +964,28 @@ function DailyHeader({ group, columns, first, truncated }: { group: DayGroup; co
     </th>
   </tr>;
 }
-function DailyRow({ item, edit, canEdit, viewerReturnCardsOnly }: {
-  item: api.Daily; edit: (item: api.Daily) => void; canEdit: boolean; viewerReturnCardsOnly: boolean;
+function DailyRow({ item, edit, canEdit, viewerPushCardsOnly }: {
+  item: api.Daily; edit: (item: api.Daily) => void; canEdit: boolean; viewerPushCardsOnly: boolean;
 }) {
   const [label, tone, reason] = execution[item.execution];
-  const title = item.returnCardsOnly && item.execution === "done" ? "已填退卡数" : reason;
+  const title = item.pushCardsOnly && item.execution === "done" ? "已填推卡数" : reason;
   const editable = item.source === "native" && item.nativeVersion !== null && canEdit;
   return (
     <tr>
-      <td><PersonName name={item.operator} memberRef={item.memberRef} /></td>
+      <td><div className={c("ops-stack")}><PersonName name={item.operator} memberRef={item.memberRef} /></div></td>
       <td>
         <span className={c("ops-dot")} data-tone={tone} title={title}>
           {label}
         </span>
       </td>
       <td className={c("ops-number")}>{f.count(item.published).text}</td>
-      {!viewerReturnCardsOnly ? <>
+      {!viewerPushCardsOnly ? <>
         <NumberCell value={item.linksOpened} />
         <NumberCell value={item.followersGained} />
       </> : null}
-      {item.returnCardsOnly ? <NumberCell value={item.returnCardsCount} />
-        : <td className={c("ops-number")}><Missing title="此日报不考核退卡数" /></td>}
-      {!viewerReturnCardsOnly ? <td className={c("ops-number")}>
+      {item.pushCardsOnly ? <NumberCell value={item.pushCardsCount} />
+        : <td className={c("ops-number")}><Missing title="此日报不考核推卡数" /></td>}
+      {!viewerPushCardsOnly ? <td className={c("ops-number")}>
         {item.addRate === null ? (
           <Missing title="打开为 0 或打开/加微尚未填写时，没有添加率" />
         ) : (
@@ -995,7 +998,7 @@ function DailyRow({ item, edit, canEdit, viewerReturnCardsOnly }: {
       <td className={c("ops-number")}>
         {item.hits > 0 ? <Tag tone="success" title="当天爆款篇数">{item.hits}</Tag> : <span className={c("ops-secondary")}>0</span>}
       </td>
-      {!viewerReturnCardsOnly ? <td className={c("ops-number")}><NumberText value={item.monthFollowersGained} /></td> : null}
+      {!viewerPushCardsOnly ? <td className={c("ops-number")}><NumberText value={item.monthFollowersGained} /></td> : null}
       <td className={c("ops-number")}>{f.count(item.monthPublished).text}</td>
       <td>
         <RowActions reserve={false} label={`${item.businessDate} ${item.operator} 的日报`} actions={[editable

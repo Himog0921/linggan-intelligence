@@ -131,6 +131,9 @@
   flex: 1 1 auto;
 }
 .ops-main .ops-tabs button:not([data-action-button]) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex: none;
   position: relative;
   height: var(--lgi-space-10);
@@ -271,7 +274,7 @@
   width: calc(var(--lgi-space-24) + var(--lgi-space-12));
 }
 .ops-col-person {
-  width: calc(var(--lgi-space-24) + var(--lgi-space-2));
+  width: calc(var(--lgi-space-24) + var(--lgi-space-6));
 }
 .ops-col-actions {
   width: calc(var(--lgi-space-24) + var(--lgi-space-16));
@@ -674,11 +677,6 @@
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: var(--lgi-space-2);
-}
-.ops-cover-rate-value small, .ops-metric-source {
-  display: block;
-  color: var(--lgi-muted);
-  font: var(--lgi-text-label) / var(--lgi-lh-body) var(--lgi-font-ui);
 }
 .ops-sync-result { display: grid; gap: var(--lgi-space-3); }
 .ops-sync-result p { margin: 0; }
@@ -1819,6 +1817,7 @@
 }
 .ops-table thead tr:not(.ops-group-row) th { background: var(--lgi-canvas); border-bottom-color: var(--lgi-border-strong); }
 .ops-ledger-table tbody td { border-bottom: 0; }
+.ops-publications tbody td { white-space: nowrap; }
 .ops-ledger-table tbody tr:nth-child(even) td { background: var(--lgi-canvas-low); }
 .ops-ledger-table tbody tr:hover td,
 .ops-ledger-table tbody tr:focus-within td { background: var(--lgi-canvas-sunken); }

@@ -3245,13 +3245,17 @@ async fn operations_rollout_preserves_history_and_enforces_current_writes() {
     })).await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
     let report = uuid(&body["receipt"]["recordRef"]);
-    sqlx::query("UPDATE linggan_ops_member SET return_cards_only=true WHERE member_ref=$1")
+    sqlx::query("UPDATE linggan_ops_member SET push_cards_only=true WHERE member_ref=$1")
         .bind(assistant).execute(db.pool()).await.unwrap();
     let (_, identity) = get(app.clone(), "/api/local/auth/session", Some(&assistant_cookie)).await;
-    assert_eq!(identity["member"]["returnCardsOnly"], true);
+    assert_eq!(identity["member"]["pushCardsOnly"], true);
+    let (status, _) = post(app.clone(), daily, Some(&assistant_cookie), json!({
+        "requestId":Uuid::new_v4(),"businessDate":"2026-12-08","returnCardsCount":1
+    })).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "a stale form must not submit the previous metric");
     for (cookie, update) in [
-        (&operator_cookie, json!({"returnCardsCount":1})),
-        (&assistant_cookie, json!({"followersGained":0, "returnCardsCount":1})),
+        (&operator_cookie, json!({"pushCardsCount":1})),
+        (&assistant_cookie, json!({"followersGained":0, "pushCardsCount":1})),
         (&assistant_cookie, json!({})),
     ] {
         let mut payload = json!({"requestId":Uuid::new_v4(),"businessDate":"2026-12-08"});
@@ -3261,28 +3265,28 @@ async fn operations_rollout_preserves_history_and_enforces_current_writes() {
         assert_eq!(body["receipt"]["code"],"ops_native_daily_metrics_not_applicable");
     }
     let (_, reports) = get(app.clone(), "/api/local/ops/daily", Some(&assistant_cookie)).await;
-    assert_eq!(reports["items"][0]["execution"], "return_cards_pending");
+    assert_eq!(reports["items"][0]["execution"], "push_cards_pending");
     let (status, body) = post(app.clone(), daily, Some(&assistant_cookie), json!({
         "requestId":Uuid::new_v4(),"businessDate":"2026-12-07","dailyRef":report,
-        "expectedVersion":1,"returnCardsCount":0
+        "expectedVersion":1,"pushCardsCount":0
     })).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let (_, exported) = get(app.clone(), "/api/local/ops/export?kind=daily&format=json", Some(&assistant_cookie)).await;
     let row = &exported["items"][0];
-    assert_eq!(row["returnCardsCount"], 0);
+    assert_eq!(row["pushCardsCount"], 0);
     assert_eq!(row["execution"], "done");
     assert_eq!(row["linksOpened"], 6);
     assert!(row["followersGained"].is_null());
     let audited: (Option<i32>, Option<i32>) = sqlx::query_as(
-        "SELECT links_opened_count,return_cards_count FROM linggan_ops_daily_report_revision WHERE daily_ref=$1 AND resulting_version=2",
+        "SELECT links_opened_count,push_cards_count FROM linggan_ops_daily_report_revision WHERE daily_ref=$1 AND resulting_version=2",
     ).bind(report).fetch_one(db.pool()).await.unwrap();
     assert_eq!(audited, (Some(6), Some(0)));
     let (status, body) = post(app.clone(), daily, Some(&assistant_cookie), json!({
-        "requestId":Uuid::new_v4(),"businessDate":"2026-12-08","returnCardsCount":3
+        "requestId":Uuid::new_v4(),"businessDate":"2026-12-08","pushCardsCount":3
     })).await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
     let (_, reports) = get(app.clone(), "/api/local/ops/daily", Some(&assistant_cookie)).await;
-    assert_eq!(reports["items"][0]["returnCardsCount"], 3);
+    assert_eq!(reports["items"][0]["pushCardsCount"], 3);
     assert_eq!(reports["items"][0]["execution"], "done");
     assert!(reports["items"][0]["linksOpened"].is_null());
 

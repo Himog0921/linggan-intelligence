@@ -116,7 +116,7 @@ function OpsDataPage() {
               business={business}
               restricted={restricted}
               viewerRef={memberRef}
-              returnCardsOnly={member?.returnCardsOnly === true}
+              pushCardsOnly={member?.pushCardsOnly === true}
               role={role}
             />
           )}

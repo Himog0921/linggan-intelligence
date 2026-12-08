@@ -31,14 +31,14 @@ pub struct OpsDailyItem {
     pub links_opened: Option<i64>,
     /// Null means the operator did not report this metric; it is distinct from a reported zero.
     pub followers_gained: Option<i64>,
-    pub return_cards_count: Option<i64>,
-    pub return_cards_only: bool,
+    pub push_cards_count: Option<i64>,
+    pub push_cards_only: bool,
     pub add_rate: Option<f64>,
     pub hits: i64,
     /// Null means there are no reported follower values for this operator-month yet.
     pub month_followers_gained: Option<i64>,
     pub month_published: i64,
-    /// 执行状态 (PAGE-OPS-002 §4): `not_published`, `not_filled`, `return_cards_pending`, `praise`,
+    /// 执行状态 (PAGE-OPS-002 §4): `not_published`, `not_filled`, `push_cards_pending`, `praise`,
     /// `pending_views` or `done`.
     pub execution: &'static str,
 }
@@ -81,8 +81,8 @@ const DAILY_SQL: &str = "publication_owners AS ( \
      GROUP BY 1, 2, 3), \
   report_owners AS ( \
     SELECT d.daily_ref, d.source_record_id, d.source_system, d.native_version, d.business_date, \
-           d.operator_name, d.links_opened_count, d.followers_gained,d.return_cards_count, \
-           (d.return_cards_count IS NOT NULL OR coalesce(member.return_cards_only,false)) AS return_cards_only, \
+           d.operator_name, d.links_opened_count, d.followers_gained,d.push_cards_count, \
+           (d.push_cards_count IS NOT NULL OR coalesce(member.push_cards_only,false)) AS push_cards_only, \
            coalesce(d.native_member_ref,historical.resolved_member_ref) AS member_ref \
       FROM linggan_ops_daily_report d \
       LEFT JOIN linggan_ops_member member ON member.member_ref=d.native_member_ref \
@@ -104,7 +104,7 @@ const DAILY_SQL: &str = "publication_owners AS ( \
      WHERE ($4::uuid[] IS NULL OR d.member_ref=ANY($4))), \
   daily_totals AS ( \
   SELECT daily_ref, source_record_id, source_system, native_version, business_date::text AS business_date, extract(isodow FROM business_date)::int AS isodow, \
-         operator_name, member_ref, links_opened_count, followers_gained, return_cards_count, return_cards_only, published, hits, pending_overdue, \
+         operator_name, member_ref, links_opened_count, followers_gained, push_cards_count, push_cards_only, published, hits, pending_overdue, \
          (sum(followers_gained) FILTER (WHERE day_rank=1) OVER month_window)::bigint AS month_followers, \
          (sum(published) FILTER (WHERE day_rank=1) OVER month_window)::bigint AS month_published \
     FROM days \
@@ -177,8 +177,8 @@ fn item(row: &sqlx::postgres::PgRow) -> Result<OpsDailyItem, OpsReadError> {
     let followers: Option<i32> = row.try_get("followers_gained")?;
     let links = links.map(i64::from);
     let followers = followers.map(i64::from);
-    let return_cards: Option<i32> = row.try_get("return_cards_count")?;
-    let return_cards_only: bool = row.try_get("return_cards_only")?;
+    let push_cards: Option<i32> = row.try_get("push_cards_count")?;
+    let push_cards_only: bool = row.try_get("push_cards_only")?;
     Ok(OpsDailyItem {
         r#ref: row.try_get("daily_ref")?,
         source_id: row.try_get("source_record_id")?,
@@ -195,14 +195,14 @@ fn item(row: &sqlx::postgres::PgRow) -> Result<OpsDailyItem, OpsReadError> {
         published: row.try_get("published")?,
         links_opened: links,
         followers_gained: followers,
-        return_cards_count: return_cards.map(i64::from),
-        return_cards_only,
+        push_cards_count: push_cards.map(i64::from),
+        push_cards_only,
         add_rate: add_rate(followers, links),
         hits: row.try_get("hits")?,
         month_followers_gained: row.try_get("month_followers")?,
         month_published: row.try_get("month_published")?,
-        execution: if return_cards_only {
-            if return_cards.is_some() { "done" } else { "return_cards_pending" }
+        execution: if push_cards_only {
+            if push_cards.is_some() { "done" } else { "push_cards_pending" }
         } else {
             execution(row.try_get("published")?,row.try_get("hits")?,followers,row.try_get("pending_overdue")?)
         },

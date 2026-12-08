@@ -35,6 +35,7 @@ async fn operations_five_pages_real_chain_browser_proof() {
     .domain_ref;
     let mut export = ops::first_export();
     export.accounts[1]["followerCount"] = json!(0);
+    export.accounts[1]["profileUrl"] = json!("打开抖音查看主页 https://v.douyin.com/SYN/");
     export.accounts[0]["accountName"] = json!("SYNTHETIC 账号甲");
     for index in 0..60 {
         let id = format!("page-{index:02}");
