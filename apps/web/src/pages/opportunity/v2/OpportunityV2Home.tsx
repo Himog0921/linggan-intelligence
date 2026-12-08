@@ -154,7 +154,7 @@ export function OpportunityV2Home({ domain, week }: { domain: string; week: stri
     : page ? <WeekContent page={page} domain={domain} week={week} />
       : <p role="status">正在读取机会名单…</p>;
   return <div className={`${cards.page} ${styles.homePage}`}>
-    {page ? <OpportunityCommands key={page.week.week} domain={domain} week={page.week.week} readFailed={query.isError}>
+    {page ? <OpportunityCommands key={page.week.week} domain={domain} week={page.week.week} surface={page} readFailed={query.isError}>
       {content}
     </OpportunityCommands> : content}
   </div>;

@@ -45,7 +45,7 @@ function setup({ page = weekPageFixture(), detail, post }: {
     ? <OpportunityV2DetailRoute domain={domainRef} problem={detail.problemRef} week="current" />
     : <OpportunityV2Home domain={domainRef} week="current" />}
   </MemoryRouter></QueryClientProvider>);
-  return { user, writes, readWeek };
+  return { user, writes, readWeek, client };
 }
 
 async function openCorrection(user: ReturnType<typeof userEvent.setup>, label: string) {
@@ -148,7 +148,7 @@ describe('机会卡 v2 命令', () => {
     const { user, readWeek } = setup({ post: (index, requestRef) => {
       if (index === 1) {
         readWeek.mockReturnValue(weekPageFixture({ picks: [backfill], handled: [handling] }));
-        return Response.json({ requestRef, ...reply({ pick: pickCard({
+        return Response.json({ requestRef, ...reply({ decisionRef: handling.decisionRef, pick: pickCard({
           problemRef: 'resolved', status: 'withdrawn', actions: [],
         }), backfill: replaced }) });
       }
@@ -220,8 +220,8 @@ describe('机会卡 v2 命令', () => {
     expect(screen.getByRole('button', { name: '重试' })).toBeEnabled();
   });
 
-  it('已收到纠正回执时，读取失败保留成功通知，恢复后才显示归并链接', async () => {
-    const { user, readWeek } = setup({ post: (_, requestRef) => {
+  it('已收到纠正回执时，读取失败保留成功通知，恢复后按纠正可见性显示归并链接', async () => {
+    const { user, readWeek, client } = setup({ post: (_, requestRef) => {
       readWeek.mockImplementationOnce(() => Response.json({ code: 'opportunity_snapshot_unavailable' }, { status: 503 }));
       return Response.json({ requestRef, ...reply({ pick: pickCard({ status: 'withdrawn', actions: [] }) }) });
     } });
@@ -231,9 +231,30 @@ describe('机会卡 v2 命令', () => {
     expect(await screen.findByText('机会卡数据尚未生成。')).toBeVisible();
     expect(screen.getByText('已标记选错。')).toBeVisible();
     expect(screen.queryByRole('link', { name: '去评论研究核对归并' })).toBeNull();
-    readWeek.mockReturnValue(weekPageFixture({ picks: [] }));
+    readWeek.mockReturnValue(weekPageFixture({ picks: [], handled: [{ ...handling, decisionRef: 'decision' }] }));
     await user.click(screen.getByRole('button', { name: '重试' }));
     expect(await screen.findByRole('link', { name: '去评论研究核对归并' })).toBeVisible();
+
+    readWeek.mockReturnValue(weekPageFixture({ picks: [], handled: [{
+      ...handling, decisionRef: 'decision', problem: '来源已撤回', undoable: false,
+    }] }));
+    await client.invalidateQueries({ queryKey: ['opportunity', 'v2', 'week', domainRef] });
+    await waitFor(() => expect(screen.queryByRole('link', { name: '去评论研究核对归并' })).toBeNull());
+  });
+
+  it('读回遇到来源撤回时关闭旧对话框且不会重新开放旧操作', async () => {
+    const { user, readWeek, client, writes } = setup({ post: () => { throw new Error('Unexpected write'); } });
+    expect(await openCorrection(user, '标记选错')).toBeVisible();
+    readWeek.mockImplementationOnce(() => Response.json({ code: 'opportunity_snapshot_unavailable' }, { status: 503 }));
+    await client.invalidateQueries({ queryKey: ['opportunity', 'v2', 'week', domainRef] });
+    expect(await screen.findByText('机会卡数据尚未生成。')).toBeVisible();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    readWeek.mockReturnValue(weekPageFixture({ picks: [pickCard({ problem: '来源已撤回', actions: [] })] }));
+    await user.click(screen.getByRole('button', { name: '重试' }));
+    expect(await screen.findByText('来源已撤回')).toBeVisible();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByText(pickCard().problem)).toBeNull();
+    expect(writes).toEqual([]);
   });
 
   it('等待回执时用 Esc 关闭，焦点落在回执状态区', async () => {

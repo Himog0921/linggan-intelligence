@@ -11,7 +11,26 @@ import type { CommandReceipt, OpportunityCommand, OpportunityDetail, WeekPage } 
 import styles from './OpportunityV2.module.css';
 
 type Attempt = { command: OpportunityCommand; requestRef: string };
-type Feedback = { message: string; archive?: string; owner?: string };
+type Feedback = { message: string; archive?: { href: string; decisionRef: string }; owner?: string };
+type Surface = WeekPage | OpportunityDetail;
+
+function availableDialog(surface: Surface, target: CommandDialog): CommandDialog | null {
+  if (target.type === 'dispute') {
+    if ('picks' in surface || surface.problemRef !== target.problemRef) return null;
+    const work = surface.existing.external?.find(item => item.workRef === target.workRef && item.disputable);
+    return work ? { ...target, title: work.title ?? '这篇作品' } : null;
+  }
+  const card = 'picks' in surface ? surface.picks.find(item => item.pickRef === target.pickRef) : surface.pick;
+  if (card?.pickRef !== target.pickRef || card.problem === '来源已撤回') return null;
+  return card.actions.includes(target.published ? 'record_wrong' : 'mark_wrong') ? { ...target, title: card.problem } : null;
+}
+
+function correctionVisible(surface: Surface, decisionRef: string) {
+  return 'handled' in surface
+    ? surface.handled.some(event => event.decisionRef === decisionRef && event.problem !== '来源已撤回')
+    : surface.history.some(item => item.corrections.some(event => event.decisionRef === decisionRef));
+}
+
 function appliedFeedback(command: OpportunityCommand, receipt: CommandReceipt, domain: string): Feedback {
   switch (command.type) {
     case 'claim': return { message: receipt.code === 'already_claimed_by_you' ? '这张机会卡已由你领取。' : '已领取。' };
@@ -22,9 +41,9 @@ function appliedFeedback(command: OpportunityCommand, receipt: CommandReceipt, d
       const message = receipt.shortfall ? '已标记选错。候补已用完，本周少 1 个。'
         : receipt.backfill !== null ? '已标记选错，候补已递补。'
           : pick?.status === 'withdrawn' ? '已标记选错。' : '已提交纠正。';
-      if (command.reason !== 'wrong_merge' || !pick || pick.problem === '来源已撤回') return { message };
+      if (command.reason !== 'wrong_merge' || !receipt.decisionRef || !pick || pick.problem === '来源已撤回') return { message };
       const query = new URLSearchParams({ domain, view: 'problems', detail: 'problem', problemRef: pick.problemRef });
-      return { message, archive: `${COMMENTS_PATH}?${query}` };
+      return { message, archive: { href: `${COMMENTS_PATH}?${query}`, decisionRef: receipt.decisionRef } };
     }
   }
 }
@@ -44,8 +63,8 @@ function updateCaches(client: QueryClient, domain: string, week: string, receipt
   });
 }
 
-export function OpportunityCommands({ domain, week, readFailed, children }: {
-  domain: string; week: string; readFailed: boolean; children: ReactNode;
+export function OpportunityCommands({ domain, week, surface, readFailed, children }: {
+  domain: string; week: string; surface: Surface; readFailed: boolean; children: ReactNode;
 }) {
   const client = useQueryClient();
   const active = useRef(false);
@@ -55,7 +74,11 @@ export function OpportunityCommands({ domain, week, readFailed, children }: {
   const [retry, setRetry] = useState<Attempt | null>(null);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
   const [replacement, setReplacement] = useState<Replacement | null>(null);
-  const visibleDialog = readFailed ? null : dialog;
+  const visibleDialog = dialog && !readFailed ? availableDialog(surface, dialog) : null;
+  if (dialog && !visibleDialog) setDialog(null);
+
+  const archive = feedback?.archive;
+  const archiveVisible = archive && !readFailed && (busy || correctionVisible(surface, archive.decisionRef));
 
   async function send(attempt: Attempt) {
     if (active.current) return;
@@ -99,7 +122,7 @@ export function OpportunityCommands({ domain, week, readFailed, children }: {
   const notice = <><div ref={visibleDialog ? undefined : announcement} role="status" aria-live="polite" tabIndex={-1}
     className={feedback ? undefined : 'v7-sr-only'}>
     {feedback ? <span>{feedback.owner && !readFailed ? `这个机会已由${feedback.owner}领取。` : feedback.message}</span> : null}
-    {feedback?.archive && !readFailed ? <> <Link to={feedback.archive}>去评论研究核对归并</Link></> : null}
+    {archiveVisible ? <> <Link to={archive.href}>去评论研究核对归并</Link></> : null}
   </div>
     {retry && !readFailed ? <div className={styles.row}>
       <ActionButton disabled={busy} onClick={() => void send(retry)}>重试操作</ActionButton>

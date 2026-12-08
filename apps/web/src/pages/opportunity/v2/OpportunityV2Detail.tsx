@@ -52,7 +52,7 @@ export function OpportunityV2DetailRoute({ domain, problem, week }: { domain: st
 
   return <section className={styles.page}>
     <Link className={styles.back} to={opportunityV2Link(domain, week)}>返回机会首页</Link>
-    {data ? <OpportunityCommands key={data.week} domain={domain} week={data.week} readFailed={unavailable || query.isError}>
+    {data ? <OpportunityCommands key={data.week} domain={domain} week={data.week} surface={data} readFailed={unavailable || query.isError}>
       {content}
     </OpportunityCommands> : content}
   </section>;
