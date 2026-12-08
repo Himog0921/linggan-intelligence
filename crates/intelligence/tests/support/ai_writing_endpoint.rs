@@ -51,6 +51,17 @@ impl Endpoint {
                             if let Some((seen,release))=waiting {seen.send(()).unwrap();release.await.unwrap();}
                             let comment_input=serde_json::from_str::<Value>(&prompt).ok();
                             let understanding=comment_input.as_ref().filter(|v|v["contract"]=="comment-understanding.v1");
+                            if understanding.is_some() && variant=="comment_transport_reentry" {
+                                if prompt.contains("REENTRY_NETWORK_FAILURE") {
+                                    socket.shutdown().await.unwrap();
+                                    return;
+                                }
+                                if prompt.contains("REENTRY_STREAM_FAILURE") {
+                                    socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: 120\r\nConnection: close\r\n\r\ndata: {}\n\n").await.unwrap();
+                                    socket.shutdown().await.unwrap();
+                                    return;
+                                }
+                            }
                             let consolidation=comment_input.as_ref().filter(|v|v["contract"]=="comment-problem-pair-judgment.v2");
                             let lens=comment_input.as_ref().and_then(|v|v["titles"].as_array());
                             let directions=comment_input.as_ref().filter(|v|matches!(v["task"].as_str(),Some("direction_list_draft"|"direction_proposal")));

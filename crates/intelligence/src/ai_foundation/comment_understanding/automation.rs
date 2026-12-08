@@ -307,7 +307,7 @@ pub(super) async fn generate(
             comment_study_catalog::facts_sql(),
             include_str!("automation.sql")
         );
-        let targets: Vec<(Uuid, String, Uuid)> = sqlx::query_as(AssertSqlSafe(select_sql))
+        let targets: Vec<(Uuid, String, Uuid, bool)> = sqlx::query_as(AssertSqlSafe(select_sql))
             .bind(due.domain_ref)
             .bind(&cutoff)
             .bind(CLEANER_VERSION)
@@ -315,6 +315,7 @@ pub(super) async fn generate(
             .bind(Option::<String>::None)
             .bind(&due.enabled_from)
             .bind(limit)
+            .bind(due.auto_submit)
             .fetch_all(&mut *tx)
             .await?;
         if !due.incremental || !targets.is_empty() {
@@ -361,7 +362,7 @@ async fn store_selection_in(
     tx: &mut Transaction<'_, Postgres>,
     due: &Due,
     generated_at: &str,
-    targets: Vec<(Uuid, String, Uuid)>,
+    targets: Vec<(Uuid, String, Uuid, bool)>,
 ) -> Result<(), sqlx::Error> {
     let selection = Uuid::new_v4();
     sqlx::query(
@@ -377,17 +378,20 @@ async fn store_selection_in(
     let mut works = Vec::with_capacity(targets.len());
     let mut comments = Vec::with_capacity(targets.len());
     let mut sources = Vec::with_capacity(targets.len());
-    for (work, external_id, source) in targets {
+    let mut retries = Vec::with_capacity(targets.len());
+    for (work, external_id, source, is_retry) in targets {
         works.push(work);
         comments.push(external_id);
         sources.push(source);
+        retries.push(is_retry);
     }
     sqlx::query(
         "INSERT INTO linggan_comment_research_selection_target
-            (domain_ref,selection_ref,position,work_ref,comment_external_id,source_ref,submission_state,next_check_at)
-         SELECT $1,$2,t.position::integer,t.work_ref,t.comment_external_id,t.source_ref,CASE WHEN $6 THEN 'pending' ELSE 'manual' END, CASE WHEN $6 THEN scope_001_now() END
-         FROM unnest($3::uuid[],$4::text[],$5::uuid[]) WITH ORDINALITY
-            AS t(work_ref,comment_external_id,source_ref,position)",
+            (domain_ref,selection_ref,position,work_ref,comment_external_id,source_ref,submission_state,next_check_at,is_retry)
+         SELECT $1,$2,t.position::integer,t.work_ref,t.comment_external_id,t.source_ref,
+                CASE WHEN $6 THEN 'pending' ELSE 'manual' END,CASE WHEN $6 THEN scope_001_now() END,t.is_retry
+         FROM unnest($3::uuid[],$4::text[],$5::uuid[],$7::boolean[]) WITH ORDINALITY
+            AS t(work_ref,comment_external_id,source_ref,is_retry,position)",
     )
     .bind(due.domain_ref)
     .bind(selection)
@@ -395,6 +399,7 @@ async fn store_selection_in(
     .bind(comments)
     .bind(sources)
     .bind(due.auto_submit)
+    .bind(retries)
     .execute(&mut **tx)
     .await?;
     Ok(())

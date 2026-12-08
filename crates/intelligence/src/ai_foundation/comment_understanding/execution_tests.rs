@@ -2681,4 +2681,5 @@ async fn only_a_scheduled_unattempted_catalog_skip_is_readmitted() {
 }
 
 mod incremental;
+mod reentry;
 mod vector;

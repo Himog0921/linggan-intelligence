@@ -578,6 +578,7 @@ migrate() {
   apply_migration_once "0270_comment_research_incremental" "$project_root/database/migrations/0270_comment_research_incremental.sql"
   apply_migration_once "0271_comment_consolidation_registration" "$project_root/database/migrations/0271_comment_consolidation_registration.sql"
   apply_migration_once "0273_ops_publication_detail_session_source" "$project_root/database/migrations/0273_ops_publication_detail_session_source.sql"
+  apply_migration_once "0275_comment_research_automatic_retry" "$project_root/database/migrations/0275_comment_research_automatic_retry.sql"
 }
 
 case "$command_name" in
