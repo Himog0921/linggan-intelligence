@@ -573,6 +573,7 @@ migrate() {
   apply_migration_once "0259_collection_history_queue_projection" "$project_root/database/migrations/0259_collection_history_queue_projection.sql"
   apply_migration_once "0260_opportunity_v2_selection_week" "$project_root/database/migrations/0260_opportunity_v2_selection_week.sql"
   apply_migration_once "0261_opportunity_v2_page_snapshot" "$project_root/database/migrations/0261_opportunity_v2_page_snapshot.sql"
+  apply_migration_once "0262_ops_team_daily_rollout" "$project_root/database/migrations/0262_ops_team_daily_rollout.sql"
 }
 
 case "$command_name" in

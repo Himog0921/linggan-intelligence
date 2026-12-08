@@ -14,6 +14,9 @@ use sha2::{Digest, Sha256};
 use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
+#[path = "ops_imported_account_device.rs"]
+mod imported_account_device;
+
 #[path = "ops_publication_operator_edit.rs"]
 mod publication_edit;
 
@@ -26,6 +29,10 @@ pub(super) fn routes() -> Router<LocalWebState> {
         .route(
             "/api/local/ops/native/accounts/{account_ref}",
             axum::routing::post(update_account),
+        )
+        .route(
+            "/api/local/ops/native/accounts/{account_ref}/device-code",
+            axum::routing::post(imported_account_device::update),
         )
         .route(
             "/api/local/ops/native/accounts/{account_ref}/archive",
@@ -215,6 +222,8 @@ struct RecordDailyBody {
     business_date: String,
     links_opened_count: Option<i32>,
     followers_gained: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    return_cards_count: Option<i32>,
     expected_version: Option<i64>,
 }
 
@@ -2052,13 +2061,17 @@ async fn write_daily_report(
         }
         Err(error) => return Err(error),
     };
-    let payload = digest(json!({
+    let mut fields = json!({
         "businessDate": report.business_date,
         "linksOpenedCount": report.links_opened_count,
         "followersGained": report.followers_gained,
         "expectedVersion": report.expected_version,
         "dailyRef": report.daily_ref,
-    }));
+    });
+    if let Some(return_cards) = report.return_cards_count {
+        fields["returnCardsCount"] = json!(return_cards);
+    }
+    let payload = digest(fields);
     let mut transaction = database
         .pool()
         .begin()
@@ -2079,6 +2092,17 @@ async fn write_daily_report(
             .await
             .map_err(|_| WriteError::Unavailable)?;
         return Ok((status_for(&receipt), receipt));
+    }
+    let invalid_metrics = if member.return_cards_only {
+        report.links_opened_count.is_some() || report.followers_gained.is_some() || report.return_cards_count.is_none()
+    } else {
+        report.return_cards_count.is_some()
+    };
+    if invalid_metrics {
+        return rejected(
+            transaction, report.request_id, "daily_report_record", &member, &payload,
+            None, None, "ops_native_daily_metrics_not_applicable", StatusCode::UNPROCESSABLE_ENTITY,
+        ).await;
     }
     lock_daily(&mut transaction, member.member_ref, &report.business_date).await?;
     let existing =
@@ -2140,8 +2164,8 @@ async fn create_daily(
     sqlx::query(
         "INSERT INTO linggan_ops_daily_report \
          (daily_ref,source_system,source_record_id,operator_name,business_date,links_opened_count,followers_gained,\
-          review_status,native_member_ref,native_version,native_created_by_member_ref,native_updated_by_member_ref) \
-         VALUES($1,'linggan_native',$1::text,$2,$3::date,$4,$5,'confirmed',$6,1,$6,$6)",
+          review_status,native_member_ref,native_version,native_created_by_member_ref,native_updated_by_member_ref,return_cards_count) \
+         VALUES($1,'linggan_native',$1::text,$2,$3::date,$4,$5,'confirmed',$6,1,$6,$6,$7)",
     )
     .bind(daily_ref)
     .bind(&member.display_name)
@@ -2149,6 +2173,7 @@ async fn create_daily(
     .bind(report.links_opened_count)
     .bind(report.followers_gained)
     .bind(member.member_ref)
+    .bind(report.return_cards_count)
     .execute(&mut *transaction)
     .await
     .map_err(|_| WriteError::Unavailable)?;
@@ -2187,8 +2212,11 @@ async fn update_daily(
 ) -> Result<(StatusCode, CommandReceipt), WriteError> {
     let next = current + 1;
     sqlx::query(
-        "UPDATE linggan_ops_daily_report SET links_opened_count=$2,followers_gained=$3,native_version=$4,\
-         native_updated_by_member_ref=$5 WHERE daily_ref=$1 AND native_version=$6",
+        "UPDATE linggan_ops_daily_report SET \
+         links_opened_count=CASE WHEN $7::integer IS NULL THEN $2 ELSE links_opened_count END, \
+         followers_gained=CASE WHEN $7::integer IS NULL THEN $3 ELSE followers_gained END, \
+         native_version=$4,native_updated_by_member_ref=$5,return_cards_count=$7 \
+         WHERE daily_ref=$1 AND native_version=$6",
     )
     .bind(daily_ref)
     .bind(report.links_opened_count)
@@ -2196,6 +2224,7 @@ async fn update_daily(
     .bind(next)
     .bind(member.member_ref)
     .bind(current)
+    .bind(report.return_cards_count)
     .execute(&mut *transaction)
     .await
     .map_err(|_| WriteError::Unavailable)?;
@@ -2235,14 +2264,14 @@ async fn append_daily_revision(
     sqlx::query(
         "INSERT INTO linggan_ops_daily_report_revision \
          (revision_ref,daily_ref,previous_version,resulting_version,links_opened_count,followers_gained,\
-          changed_by_member_ref,request_ref) VALUES($1,$2,$3,$4,$5,$6,$7,$8)",
+          changed_by_member_ref,request_ref,return_cards_count) \
+         SELECT $1,daily_ref,$3,$4,links_opened_count,followers_gained,$5,$6,return_cards_count \
+           FROM linggan_ops_daily_report WHERE daily_ref=$2",
     )
     .bind(Uuid::new_v4())
     .bind(daily_ref)
     .bind(previous)
     .bind(resulting)
-    .bind(report.links_opened_count)
-    .bind(report.followers_gained)
     .bind(member_ref)
     .bind(report.request_id)
     .execute(&mut **transaction)
@@ -2848,6 +2877,7 @@ struct PreparedDailyReport {
     business_date: String,
     links_opened_count: Option<i32>,
     followers_gained: Option<i32>,
+    return_cards_count: Option<i32>,
     expected_version: Option<i64>,
 }
 
@@ -2857,6 +2887,7 @@ impl PreparedDailyReport {
         if !is_date(&business_date)
             || body.links_opened_count.is_some_and(|value| value < 0)
             || body.followers_gained.is_some_and(|value| value < 0)
+            || body.return_cards_count.is_some_and(|value| value < 0)
             || body.expected_version.is_some_and(|value| value < 1)
             || (body.expected_version.is_some() != body.daily_ref.is_some())
         {
@@ -2868,6 +2899,7 @@ impl PreparedDailyReport {
             business_date,
             links_opened_count: body.links_opened_count,
             followers_gained: body.followers_gained,
+            return_cards_count: body.return_cards_count,
             expected_version: body.expected_version,
         })
     }

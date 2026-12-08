@@ -26,6 +26,7 @@ pub struct OpsAccountItem {
     pub domain_ref: Uuid,
     pub profile_url: Option<String>,
     pub device_code: Option<String>,
+    pub device_code_version: i64,
     pub follower_count: Option<i64>,
     pub ip_location: Option<String>,
     /// The Linggan member responsible now. This is deliberately separate from the historical
@@ -96,7 +97,8 @@ pub async fn read_ops_accounts_filtered(
     ensure_business(database, business).await?;
     let rows = sqlx::query(
         "SELECT account.account_ref, account.source_record_id, account.source_system, account.platform, account.account_name, account.domain_ref, \
-                account.profile_url, account.device_code, account.follower_count, account.ip_location, \
+                account.profile_url, CASE WHEN device.version IS NULL THEN account.device_code ELSE device.device_code END AS device_code, \
+                coalesce(device.version,1) AS device_code_version, account.follower_count, account.ip_location, \
                 CASE WHEN responsible.state='active' THEN responsible.member_ref END AS current_responsible_member_ref, \
                 CASE WHEN responsible.state='active' THEN responsible.display_name END AS current_responsible_name, \
                 CASE WHEN responsible.state='disabled' THEN responsible.member_ref END AS pending_from_member_ref, \
@@ -107,6 +109,10 @@ pub async fn read_ops_accounts_filtered(
            FROM linggan_ops_account account \
            LEFT JOIN linggan_ops_member responsible \
              ON responsible.member_ref=account.current_responsible_member_ref \
+           LEFT JOIN LATERAL ( \
+             SELECT version,device_code FROM linggan_ops_imported_account_device_change \
+              WHERE account_ref=account.account_ref ORDER BY version DESC LIMIT 1 \
+           ) device ON account.source_system='content_workbench' \
           WHERE ((account.source_system='content_workbench' AND account.ledger_state='in_ledger') \
              OR account.source_system='linggan_native') \
             AND ($1::uuid IS NULL OR account.domain_ref = $1) \
@@ -135,6 +141,7 @@ pub async fn read_ops_accounts_filtered(
                 domain_ref: row.try_get("domain_ref")?,
                 profile_url: row.try_get("profile_url")?,
                 device_code: row.try_get("device_code")?,
+                device_code_version: row.try_get("device_code_version")?,
                 follower_count: row.try_get("follower_count")?,
                 ip_location: row.try_get("ip_location")?,
                 current_responsible_member_ref: row.try_get("current_responsible_member_ref")?,
@@ -159,7 +166,7 @@ pub async fn read_ops_accounts_filtered(
     let responsibles = sqlx::query_as::<_, (Uuid, String)>(
         "SELECT DISTINCT responsible.member_ref, responsible.display_name FROM linggan_ops_account a \
             JOIN linggan_ops_member responsible ON responsible.member_ref=a.current_responsible_member_ref \
-              AND responsible.state='active' \
+              AND responsible.state='active' AND NOT responsible.ops_test_member \
           WHERE ((a.source_system='content_workbench' AND a.ledger_state='in_ledger') \
              OR a.source_system='linggan_native') \
             AND ($1::uuid IS NULL OR a.domain_ref = $1) \

@@ -108,7 +108,7 @@ pub(super) fn accounts(items: &[OpsAccountItem]) -> ExportTable {
         "设备编号",
         "粉丝",
         "IP所在地",
-        "运营人",
+        "当前负责人",
         "账号状态",
         "账号健康",
         "保留",
@@ -125,7 +125,7 @@ pub(super) fn accounts(items: &[OpsAccountItem]) -> ExportTable {
                 text(item.device_code.as_deref()),
                 number(item.follower_count),
                 text(item.ip_location.as_deref()),
-                text(item.operator.as_deref()),
+                text(item.current_responsible_name.as_deref()),
                 text(item.status.as_deref().map(account_status)),
                 text(Some("未填")),
                 text(item.is_retained.map(yes_no)),
@@ -137,7 +137,11 @@ pub(super) fn accounts(items: &[OpsAccountItem]) -> ExportTable {
     ExportTable {
         headers: HEADERS,
         rows,
-        json: serde_json::to_value(items).unwrap_or_default(),
+        json: serde_json::to_value(items.iter().map(|item| {
+            let mut value = serde_json::to_value(item).unwrap_or_default();
+            if let Some(row) = value.as_object_mut() { row.remove("operator"); }
+            value
+        }).collect::<Vec<_>>()).unwrap_or_default(),
     }
 }
 
@@ -149,6 +153,7 @@ pub(super) fn daily(items: &[OpsDailyItem]) -> ExportTable {
         "发布",
         "打开",
         "加微",
+        "退卡数",
         "添加率",
         "爆款",
         "月累计加微",
@@ -165,6 +170,7 @@ pub(super) fn daily(items: &[OpsDailyItem]) -> ExportTable {
                 number(Some(item.published)),
                 number(item.links_opened),
                 number(item.followers_gained),
+                number(item.return_cards_count),
                 number(item.add_rate.map(|rate| format!("{:.4}", rate))),
                 number(Some(item.hits)),
                 number(item.month_followers_gained),

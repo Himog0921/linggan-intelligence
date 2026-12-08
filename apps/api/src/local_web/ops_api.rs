@@ -307,7 +307,7 @@ async fn members(State(state): State<LocalWebState>, headers: HeaderMap) -> Resp
     };
     let members: Result<Vec<(Uuid, String, String)>, sqlx::Error> = sqlx::query_as(
         "SELECT member_ref,display_name,role FROM linggan_ops_member \
-         WHERE state='active' AND ($1::uuid[] IS NULL OR member_ref=ANY($1)) ORDER BY display_name,member_ref",
+         WHERE state='active' AND NOT ops_test_member AND ($1::uuid[] IS NULL OR member_ref=ANY($1)) ORDER BY display_name,member_ref",
     )
     .bind(scope.as_deref())
     .fetch_all(database.pool())

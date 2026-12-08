@@ -119,7 +119,7 @@ export function Tabs({
   compact = false,
 }: {
   label: string;
-  values: readonly (readonly [string, string])[];
+  values: readonly (readonly [string, ReactNode])[];
   current: string;
   onSelect: (value: string) => void;
   id?: string;

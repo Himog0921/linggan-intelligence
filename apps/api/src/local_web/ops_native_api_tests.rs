@@ -3156,3 +3156,146 @@ async fn hostile_post(app: Router, path: &str, body: Value) -> StatusCode {
 fn uuid(value: &Value) -> Uuid {
     Uuid::parse_str(value.as_str().unwrap()).unwrap()
 }
+
+#[tokio::test]
+#[ignore = "isolated PostgreSQL; scripts/test-web-app-postgres.sh"]
+async fn operations_rollout_preserves_history_and_enforces_current_writes() {
+    let url = std::env::var("LOCAL_001_PROOF_DATABASE_URL").unwrap();
+    let schema = format!("ops_rollout_{}", Uuid::new_v4().simple());
+    let db = linggan_storage_postgres::testing::isolated_proof_schema(
+        &url, &schema, full_schema_fixture::FULL_MIGRATIONS,
+    ).await.unwrap();
+    let operator = member(db.pool(), "rollout-self@example.test", "运营甲", "operator").await;
+    let assistant = member(db.pool(), "rollout-helper@example.test", "合成助理", "operator").await;
+    let admin = member(db.pool(), "rollout-admin@example.test", "合成管理员", "admin").await;
+    let former = member(db.pool(), "rollout-former@example.test", "合成离职人员", "operator").await;
+    let testing = member(db.pool(), "rollout-test@example.test", "合成验收写手", "operator").await;
+    sqlx::query("UPDATE linggan_ops_member SET state='disabled', disabled_at=scope_001_now() WHERE member_ref=$1")
+        .bind(former).execute(db.pool()).await.unwrap();
+    sqlx::query("UPDATE linggan_ops_member SET ops_test_member=true WHERE member_ref=$1")
+        .bind(testing).execute(db.pool()).await.unwrap();
+    let mut export = ops_export::first_export();
+    for (record, name) in [
+        ("rollout-former", "合成离职人员"),
+        ("rollout-test", "合成验收写手"),
+    ] {
+        let mut publication = ops_export::publication(
+            record, Some(("acc-1", "SYNTHETIC 账号甲")), "xhs",
+            &format!("https://xhslink.com/a/{record}"), "2026-09-10T02:00:00.000Z", None,
+        );
+        publication["publisherName"] = json!(name);
+        export.publications.push(publication);
+        let mut daily = ops_export::daily(record, name, "2026-09-10", 0, 0, 0);
+        daily["operatorName"] = json!(name);
+        export.daily.push(daily);
+    }
+    let request = export.request("2026-10-12T22:43:00+08:00");
+    let preview = preview_ops_import(&db, &request).await.unwrap();
+    apply_ops_import(&db, &request, &preview.preview_hash).await.unwrap();
+
+    let admin_cookie = session(db.pool(), admin).await;
+    let operator_cookie = session(db.pool(), operator).await;
+    let assistant_cookie = session(db.pool(), assistant).await;
+    let app = app_with_database(db.clone());
+    let account: Uuid = sqlx::query_scalar("SELECT account_ref FROM linggan_ops_account WHERE source_record_id='acc-1'")
+        .fetch_one(db.pool()).await.unwrap();
+    let transfer = format!("/api/local/ops/native/accounts/{account}/responsibility");
+    let (status, body) = post(app.clone(), &transfer, Some(&admin_cookie), json!({
+        "requestId":Uuid::new_v4(), "expectedVersion":1, "nextMemberRef":operator, "reason":"验收分配"
+    })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let device = format!("/api/local/ops/native/accounts/{account}/device-code");
+    let update = json!({"requestId":Uuid::new_v4(),"expectedVersion":1,"deviceCode":"NEW-02"});
+    let (status, body) = post(app.clone(), &device, Some(&assistant_cookie), json!({
+        "requestId":Uuid::new_v4(),"expectedVersion":1,"deviceCode":"WRONG"
+    })).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let (status, _) = post(app.clone(), &device, Some(&operator_cookie), json!({
+        "requestId":Uuid::new_v4(),"expectedVersion":1
+    })).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "an omitted field must not clear the device code");
+    let (status, body) = post(app.clone(), &device, Some(&operator_cookie), update.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["receipt"]["resultingVersion"], 2);
+    let (_, replayed) = post(app.clone(), &device, Some(&operator_cookie), update).await;
+    assert_eq!(replayed["receipt"]["replayed"], true);
+    let (status, stale) = post(app.clone(), &device, Some(&operator_cookie), json!({
+        "requestId":Uuid::new_v4(),"expectedVersion":1,"deviceCode":"STALE"
+    })).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{stale}");
+    let (_, exported) = get(app.clone(), "/api/local/ops/export?kind=accounts&format=json", Some(&operator_cookie)).await;
+    assert_eq!(exported["items"][0]["deviceCode"], "NEW-02");
+    assert_eq!(exported["items"][0]["currentResponsibleName"], "运营甲");
+    assert!(exported["items"][0].get("operator").is_none());
+    let (status, body) = post(app.clone(), &device, Some(&operator_cookie), json!({
+        "requestId":Uuid::new_v4(),"expectedVersion":2,"deviceCode":null
+    })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, accounts) = get(app.clone(), "/api/local/ops/accounts", Some(&operator_cookie)).await;
+    assert!(accounts["items"][0]["deviceCode"].is_null());
+    assert_eq!(accounts["items"][0]["deviceCodeVersion"], 3);
+    let original: String = sqlx::query_scalar("SELECT device_code FROM linggan_ops_account WHERE account_ref=$1")
+        .bind(account).fetch_one(db.pool()).await.unwrap();
+    assert_eq!(original, "SYN-01");
+
+    let daily = "/api/local/ops/native/daily-reports";
+    let (status, body) = post(app.clone(), daily, Some(&assistant_cookie), json!({
+        "requestId":Uuid::new_v4(),"businessDate":"2026-12-07","linksOpenedCount":6
+    })).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let report = uuid(&body["receipt"]["recordRef"]);
+    sqlx::query("UPDATE linggan_ops_member SET return_cards_only=true WHERE member_ref=$1")
+        .bind(assistant).execute(db.pool()).await.unwrap();
+    let (_, identity) = get(app.clone(), "/api/local/auth/session", Some(&assistant_cookie)).await;
+    assert_eq!(identity["member"]["returnCardsOnly"], true);
+    for (cookie, update) in [
+        (&operator_cookie, json!({"returnCardsCount":1})),
+        (&assistant_cookie, json!({"followersGained":0, "returnCardsCount":1})),
+        (&assistant_cookie, json!({})),
+    ] {
+        let mut payload = json!({"requestId":Uuid::new_v4(),"businessDate":"2026-12-08"});
+        payload.as_object_mut().unwrap().extend(update.as_object().unwrap().clone());
+        let (status, body) = post(app.clone(), daily, Some(cookie), payload).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        assert_eq!(body["receipt"]["code"],"ops_native_daily_metrics_not_applicable");
+    }
+    let (_, reports) = get(app.clone(), "/api/local/ops/daily", Some(&assistant_cookie)).await;
+    assert_eq!(reports["items"][0]["execution"], "return_cards_pending");
+    let (status, body) = post(app.clone(), daily, Some(&assistant_cookie), json!({
+        "requestId":Uuid::new_v4(),"businessDate":"2026-12-07","dailyRef":report,
+        "expectedVersion":1,"returnCardsCount":0
+    })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, exported) = get(app.clone(), "/api/local/ops/export?kind=daily&format=json", Some(&assistant_cookie)).await;
+    let row = &exported["items"][0];
+    assert_eq!(row["returnCardsCount"], 0);
+    assert_eq!(row["execution"], "done");
+    assert_eq!(row["linksOpened"], 6);
+    assert!(row["followersGained"].is_null());
+    let audited: (Option<i32>, Option<i32>) = sqlx::query_as(
+        "SELECT links_opened_count,return_cards_count FROM linggan_ops_daily_report_revision WHERE daily_ref=$1 AND resulting_version=2",
+    ).bind(report).fetch_one(db.pool()).await.unwrap();
+    assert_eq!(audited, (Some(6), Some(0)));
+    let (status, body) = post(app.clone(), daily, Some(&assistant_cookie), json!({
+        "requestId":Uuid::new_v4(),"businessDate":"2026-12-08","returnCardsCount":3
+    })).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let (_, reports) = get(app.clone(), "/api/local/ops/daily", Some(&assistant_cookie)).await;
+    assert_eq!(reports["items"][0]["returnCardsCount"], 3);
+    assert_eq!(reports["items"][0]["execution"], "done");
+    assert!(reports["items"][0]["linksOpened"].is_null());
+
+
+    for path in ["/api/local/ops/publications", "/api/local/ops/daily"] {
+        let (status, result) = get(app.clone(), path, Some(&admin_cookie)).await;
+        assert_eq!(status, StatusCode::OK, "{result}");
+        for name in ["合成离职人员", "合成验收写手"] {
+            assert!(!result["operators"].as_array().unwrap().iter().any(|value| value==name));
+            assert!(result["items"].as_array().unwrap().iter().any(|item|
+                item["publisher"]==name || item["operator"]==name));
+        }
+    }
+    let (_, members) = get(app, "/api/local/ops/members", Some(&admin_cookie)).await;
+    assert!(!members.as_array().unwrap().iter().any(|item| item["displayName"]=="合成验收写手"));
+}

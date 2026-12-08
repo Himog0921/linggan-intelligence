@@ -103,6 +103,7 @@ pub struct OpsPublicationItem {
     pub url: String,
     pub account: Option<OpsAccountRef>,
     pub publisher: Option<String>,
+    pub publisher_member_ref: Option<Uuid>,
     pub historical_owner_state: Option<String>,
     pub views: OpsViews,
     pub likes: Option<i64>,
@@ -378,8 +379,17 @@ pub async fn read_ops_publications_scoped(
                FROM linggan_ops_publication p \
                LEFT JOIN linggan_ops_account a ON a.account_ref = p.account_ref \
                LEFT JOIN linggan_ops_member publisher ON publisher.member_ref = p.native_publisher_member_ref \
-              WHERE linggan_ops_publication_visible(p,a,$2::uuid[],$3::uuid) \
-                AND coalesce(p.publisher_name,publisher.display_name) IS NOT NULL \
+               LEFT JOIN LATERAL ( \
+                   SELECT resolved_member_ref FROM linggan_ops_historical_owner_resolution \
+                    WHERE p.source_system='content_workbench' AND publication_ref=p.publication_ref \
+                    ORDER BY decided_at DESC,resolution_ref DESC LIMIT 1 \
+               ) historical ON true \
+              WHERE coalesce(p.publisher_name,publisher.display_name) IS NOT NULL \
+                AND linggan_ops_publication_visible(p,a,$2::uuid[],$3::uuid) \
+                AND EXISTS (SELECT 1 FROM linggan_ops_member active WHERE active.state='active' AND NOT active.ops_test_member \
+                  AND (active.member_ref=coalesce(p.native_publisher_member_ref,historical.resolved_member_ref) \
+                    OR (p.source_system='content_workbench' AND historical.resolved_member_ref IS NULL \
+                      AND active.display_name=p.publisher_name))) \
                 AND ($1::uuid IS NULL OR a.domain_ref = $1) \
                 AND ($4::uuid IS NULL OR p.account_ref = $4) \
               ORDER BY 1",
@@ -424,11 +434,8 @@ async fn read_page(
                 ARRAY(SELECT jsonb_object_keys(edit.field_overrides) ORDER BY 1) AS manual_fields, \
                 kept.account_name, kept.ledger_state, \
                 coalesce(kept.publisher_name,kept.native_publisher_name) AS publisher_name, \
-                CASE WHEN kept.source_system = 'content_workbench' THEN ( \
-                    SELECT resolution.state FROM linggan_ops_historical_owner_resolution resolution \
-                    WHERE resolution.publication_ref = kept.publication_ref \
-                    ORDER BY resolution.decided_at DESC, resolution.resolution_ref DESC LIMIT 1 \
-                ) END AS historical_owner_state, \
+                coalesce(kept.native_publisher_member_ref,historical.resolved_member_ref) AS publisher_member_ref, \
+                historical.state AS historical_owner_state, \
                 kept.view_count, kept.views_as_of, \
                 ((now() AT TIME ZONE 'Asia/Shanghai')::date - coalesce(kept.published_business_date,kept.native_published_on)) >= 7 AS aged, \
                 CASE WHEN edit.field_overrides ? 'likes' THEN (edit.field_overrides->>'likes')::bigint ELSE kept.adopted_like_count END AS like_count, \
@@ -450,6 +457,11 @@ async fn read_page(
                 media.media_state,media.observed_media,media.available_media,media.failed_media,media.unavailable_media \
            FROM kept LEFT JOIN linggan_ops_publication_cover cover ON cover.publication_ref = kept.publication_ref \
            LEFT JOIN linggan_ops_publication_operator_current edit ON edit.publication_ref=kept.publication_ref \
+           LEFT JOIN LATERAL ( \
+             SELECT state,resolved_member_ref FROM linggan_ops_historical_owner_resolution \
+              WHERE kept.source_system='content_workbench' AND publication_ref=kept.publication_ref \
+              ORDER BY decided_at DESC,resolution_ref DESC LIMIT 1 \
+           ) historical ON true \
            LEFT JOIN LATERAL ( \
              SELECT report_sequence, rate_bps FROM linggan_ops_cover_click_rate_report \
              WHERE publication_ref = kept.publication_ref ORDER BY report_sequence DESC LIMIT 1 \
@@ -626,6 +638,7 @@ fn item(row: &sqlx::postgres::PgRow) -> Result<OpsPublicationItem, OpsReadError>
             .zip(ledger_state)
             .map(|(name, ledger_state)| OpsAccountRef { name, ledger_state }),
         publisher: row.try_get("publisher_name")?,
+        publisher_member_ref: row.try_get("publisher_member_ref")?,
         historical_owner_state: row.try_get("historical_owner_state")?,
         views,
         likes: row.try_get("like_count")?,

@@ -1,3 +1,4 @@
+import { PersonName } from "./PersonName";
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router';
@@ -51,7 +52,7 @@ export function PublicationDetail({ detail, isAdmin, snapshotLinks, close }: {
             {detail.source === "native" ? "运营台账原生登记" : "工作台历史迁入"}
             {' · '}系统尚未核对平台发布状态
           </p>
-          {detail.publisher ? <p className={c("ops-note")}>原发布人 · {detail.publisher}</p> : null}
+          {detail.publisher ? <p className={c("ops-note")}>原发布人 · <PersonName name={detail.publisher} memberRef={detail.publisherMemberRef} /></p> : null}
           {isAdmin ? <HistoricalOwnerTag publication={detail} /> : null}
           {snapshotLinks !== undefined && !snapshotMatch ? <p className={c('ops-note')}>
             {snapshotLinks.length === 0 ? '此快照未记录稿件关联。' : '快照中的稿件关联在当前台账已不可用。'}

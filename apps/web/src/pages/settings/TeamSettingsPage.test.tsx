@@ -59,11 +59,13 @@ describe('团队成员设置页', () => {
     expect(await screen.findByText('admin@example.com')).toHaveAttribute('title', 'admin@example.com');
     expect(screen.getByText('Admin')).toHaveAttribute('title', 'Admin');
     expect(within(screen.getByRole('table')).getByText('可登录')).toBeVisible();
-    expect(screen.getByText('待签收')).toBeVisible();
     expect(screen.getByRole('columnheader', { name: '负责账号' })).toBeVisible();
     expect(within(screen.getByText('Admin').closest('tr')!).getByRole('cell', { name: '1' })).toBeVisible();
     expect(within(screen.getByText('Admin').closest('tr')!).getByRole('cell', { name: '未分组' })).toBeVisible();
     expect(screen.getByRole('heading', { name: '团队与权限' })).toBeVisible();
+    expect(screen.queryByText('待签收')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '待激活 1' }));
+    expect(screen.getByText('待签收')).toBeVisible();
   });
 
   it('明确把邀请定义为受控交接链接，不把创建结果描述为已发邮件', async () => {
@@ -151,4 +153,19 @@ describe('团队成员设置页', () => {
     expect(screen.getByLabelText('停用原因')).toHaveValue('已确认交接');
     expect(await screen.findByRole('combobox', { name: /育儿日记/ })).toHaveValue('operator');
   });
+});
+
+it('只在测试页签显示验收身份，默认名册不显示离职成员', async () => {
+  const identities = [
+    { ...roster.members[0], memberRef: 'former', displayName: '已离职成员', email: 'former@example.test', state: 'disabled' },
+    { ...roster.members[0], memberRef: 'test', displayName: '验收写手', email: 'proof@example.test', state: 'disabled', opsTestMember: true },
+  ];
+  queued.mockResolvedValueOnce(response({ ...roster, members: [...roster.members, ...identities] }));
+  mount();
+  await screen.findByText('Admin');
+  expect(screen.queryByText('已离职成员')).not.toBeInTheDocument();
+  expect(screen.queryByText('验收写手')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '测试账号 1' }));
+  expect(screen.getByText('验收写手')).toBeVisible();
+  expect(screen.queryByText('已离职成员')).not.toBeInTheDocument();
 });
