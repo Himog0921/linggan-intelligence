@@ -146,8 +146,10 @@
 .voice-link:hover{color:var(--lgi-signal)}
 .work-link{display:inline-block;vertical-align:middle;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:inherit;text-decoration:none}
 .work-link:is(:hover,:focus-visible){color:var(--lgi-signal);text-decoration:underline}
-.work-preview-popover[data-title-tooltip]{min-width:0;padding:var(--lgi-space-1)}
+.work-preview-popover[data-title-tooltip]{min-width:0;padding:0}
 .work-preview{width:calc(var(--lgi-space-12) * 2)}
+.work-preview>[data-media-state]{border:0}
+.work-preview>[data-media-state]>img{object-fit:cover}
 .work-preview-status{display:grid;place-items:center;aspect-ratio:3/4;background:var(--lgi-canvas-low);color:var(--lgi-muted);text-align:center}
 .state{display:inline-flex;align-items:center;gap:var(--lgi-badge-gap);font-size:var(--lgi-badge-size);font-weight:var(--lgi-badge-weight);color:var(--lgi-unknown);white-space:nowrap}
 .state:before{content:"";flex:none;width:var(--lgi-badge-mark);height:var(--lgi-badge-mark);background:var(--lgi-unknown-dot)}
