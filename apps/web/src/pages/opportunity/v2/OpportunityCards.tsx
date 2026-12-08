@@ -47,6 +47,7 @@ function OpportunityCard({ card, domain, week, rules, hintId }: { card: PickCard
   const heading = useId();
   const restricted = card.problem === withdrawnSource;
   const replaced = restricted ? null : whyBackfill(card.why.backfill);
+  const showReads = card.reads !== null || card.status === 'published' || card.status === 'hit' || card.status === 'miss';
   return <li><article className={`${cards.card} ${styles.card}${restricted ? ` ${styles.withdrawn}` : ''}`} aria-labelledby={heading}>
     <div className={styles.cardHead}>
       <span className={cards.identifier} title={card.rank === null ? '排名未知' : `本周排名第 ${card.rank} 名`}>{card.rank === null ? '—' : String(card.rank).padStart(2, '0')}</span>
@@ -66,7 +67,7 @@ function OpportunityCard({ card, domain, week, rules, hintId }: { card: PickCard
     <p className={styles.cardWhy}>{restricted ? '保留本周入选名额。' : whyShort(card.why, rules)}</p>
     {replaced ? <p className={styles.replaced}>{replaced}</p> : null}
     {!restricted ? <div className={styles.cardActions}>
-      <span className={styles.owner}>{card.owner?.displayName ?? '—'}{card.reads === null ? '' : ` · 阅读 ${readout(card.reads)}`}</span>
+      <span className={styles.owner}>{card.owner?.displayName ?? '—'}{showReads ? ` · 阅读 ${readout(card.reads)}` : ''}</span>
       <PickActions card={card} domain={domain} hintId={hintId} />
     </div> : null}
   </article></li>;

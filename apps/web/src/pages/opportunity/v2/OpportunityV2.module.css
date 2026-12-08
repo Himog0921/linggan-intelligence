@@ -34,7 +34,7 @@
 .weeks li > :last-child { justify-self: end; color: var(--lgi-ink); }
 .weeks b { font-family: var(--lgi-font-data); font-variant-numeric: tabular-nums; }
 .rail { display: flex; height: var(--lgi-cr-rail); overflow: hidden; background: var(--lgi-canvas-sunken); }
-.rail i { display: block; height: 100%; flex-basis: 0; }
+.rail i { display: block; height: 100%; flex: none; }
 .hit { background: var(--lgi-success-dot); }
 .miss { background: var(--lgi-body); }
 .unpub { background: var(--lgi-canvas-sunken); box-shadow: inset 0 0 0 1px var(--lgi-border); }

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -45,6 +45,7 @@ function setup({ page = weekPageFixture(), enabled = true, search = '', past }: 
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 describe('机会卡 v2 首页', () => {
@@ -116,6 +117,41 @@ describe('机会卡 v2 首页', () => {
     expect(link).toHaveAttribute('href', `/ops/creation?domain=${domainRef}&work=synthetic-draft&view=body`);
     const list = screen.getByRole('list', { name: '本周入选' });
     expect(within(list).getAllByRole('article')[0]).toHaveTextContent('被替换的合成问题');
+  });
+
+  it('显示其他来源的口径，并区分已发布卡片的未知阅读与零阅读', async () => {
+    setup({ page: weekPageFixture({ picks: [
+      pickCard({ status: 'published', reads: null, actions: [] }),
+      pickCard({ pickRef: 'known-zero', problemRef: 'known-zero', problem: '合成已发布问题', status: 'published', reads: 0, actions: [] }),
+    ] }) });
+    expect(await screen.findByText(/阅读 —/)).toBeVisible();
+    expect(screen.getByText(/阅读 0/)).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: '每周明细' }));
+    expect(screen.getByText('其他来源包括外部爆款改写与我方复用')).toBeVisible();
+  });
+
+  it('每周条形图为未知结果留出空间', async () => {
+    const base = weekPageFixture();
+    setup({ page: { ...base, performance: { ...base.performance, weeks: [
+      { week: base.week.week, weekLabel: base.week.weekLabel, picked: 8, hit: 1, publishedMiss: 0, withdrawnUnpublished: null },
+    ] } } });
+    await userEvent.click(await screen.findByRole('button', { name: '每周明细' }));
+    const rail = screen.getByRole('img', { name: '命中 1，发布未命中 0，撤回未发布 —' });
+    expect(within(rail).getByTitle('命中 1')).toHaveStyle({ width: '12.5%' });
+    expect(within(rail).queryByTitle('发布未命中 0')).toBeNull();
+  });
+
+  it('周日晚保持打开的首页在跨周后读取新名单', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    vi.setSystemTime(new Date('2026-12-13T15:59:00Z'));
+    const page = weekPageFixture();
+    const { requests } = setup({ page });
+    expect(await screen.findByRole('list', { name: '本周入选' })).toBeVisible();
+    page.week = { ...page.week, week: '2026-12-14', weekLabel: '第 51 周', pickedAt: null };
+    page.data = { ...page.data, state: 'refreshing' };
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(await screen.findByText('本周名单生成中')).toBeVisible();
+    expect(requests.filter(url => url.pathname.endsWith('/weeks/current'))).toHaveLength(2);
   });
 
   it('按周切换，往期详情 404 显示说明并可回到原周', async () => {

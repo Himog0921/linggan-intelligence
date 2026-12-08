@@ -125,7 +125,7 @@ function WeekContent({ page, domain, week }: { page: WeekPage; domain: string; w
       <OpportunityQueue page={page} week={week} />
     </> : null}
     {!page.week.isCurrent ? (page.picks.length ? <OpportunityPastWeek page={page} week={week} /> : <EmptyState title="该周没有入选记录。" />) : null}
-    <p className={styles.limitation}>提及人数反映讨论热度。评论只代表愿意留言的人，每篇作品只采集平台排序靠前的部分评论。</p>
+    <p className={styles.limitation}>提及人数反映讨论热度。判断问题对用户的重要性还要结合其他证据。评论只代表愿意留言的人，每篇作品只采集平台排序靠前的部分评论。</p>
   </>;
 }
 
@@ -134,7 +134,14 @@ export function OpportunityV2Home({ domain, week }: { domain: string; week: stri
     queryKey: ['opportunity', 'v2', 'week', domain, week],
     queryFn: ({ signal }) => readV2Week(domain, week, signal),
     retry: false,
-    refetchInterval: current => current.state.data?.data.state === 'refreshing' ? 60_000 : false,
+    refetchOnWindowFocus: week === 'current',
+    refetchInterval: current => {
+      const page = current.state.data;
+      if (week !== 'current' || !page) return false;
+      if (page.data.state === 'refreshing') return 60_000;
+      const nextWeek = Date.parse(page.week.nextPickAt);
+      return Number.isFinite(nextWeek) ? Math.max(60_000, nextWeek - Date.now()) : false;
+    },
   });
   return <div className={`${cards.page} ${styles.homePage}`}>
     {query.isError ? <div role="alert"><h1>机会首页</h1><p>{opportunityV2ErrorMessage(query.error)}</p>
