@@ -6,6 +6,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { commentFixture, detailFixture, domainRef, pickCard, sourcePageFixture, weekPageFixture, whyFacts, workFixtures } from '../../src/pages/opportunity/v2/fixtures.ts';
+import { detailJson, dossierCommentsJson, dossierJson, listItemJson, listJson, workRef } from '../../src/pages/corpus/evidence/evidenceFixtures.ts';
 
 const appDist = new URL('../../dist/', import.meta.url);
 const demoDist = new URL('../../../../docs/opportunity/v2-demo/dist/', import.meta.url);
@@ -57,6 +58,9 @@ const past = weekPageFixture({
 });
 
 const detailPick = picks[1];
+const evidenceWork = workRef(1);
+const evidenceList = '/api/local/work-resources';
+const evidenceDetail = `${evidenceList}/${evidenceWork}`;
 const evidencePath = `/api/local/opportunity/v2/domains/${domainRef}/problems/${detailPick.problemRef}`;
 const detail = {
   ...detailFixture(), problemRef: detailPick.problemRef, problem: detailPick.problem, why: detailPick.why, pick: detailPick,
@@ -80,7 +84,7 @@ const server = createServer(async (request, response) => {
   const target = pathname.startsWith('/demo/') ? new URL(pathname.slice(6) || 'index.html', demoDist)
     : pathname.startsWith('/ui-assets/') ? new URL(pathname.slice(11), appDist)
       : pathname.startsWith('/fonts/') ? new URL(pathname.slice(1), appDist)
-        : pathname === '/opportunity' ? new URL('index.html', appDist) : null;
+        : ['/opportunity', '/corpus/evidence'].includes(pathname) ? new URL('index.html', appDist) : null;
   if (!target || ![appDist.href, demoDist.href].some(root => target.href.startsWith(root))) {
     response.writeHead(404).end();
     return;
@@ -116,12 +120,27 @@ try {
     [`/api/local/opportunity/v2/domains/${domainRef}/weeks/2026-11-30`]: past,
     [evidencePath]: detail,
     [`${evidencePath}/comments`]: detailComments,
-    [`${evidencePath}/works`]: sourcePageFixture(workFixtures),
+    [`${evidencePath}/works`]: sourcePageFixture([{ ...workFixtures[0], workRef: evidenceWork }, workFixtures[1]]),
+    '/api/local/content-understanding/latest': {
+      contract: 'content-understanding.read.v1', workRef: evidenceWork, analysis: null,
+      materialReadiness: { state: 'ready', kind: 'image_text', gaps: [], scopeNote: null },
+    },
+    [evidenceList]: listJson([listItemJson(1)]),
+    [evidenceDetail]: detailJson(1),
+    [`${evidenceDetail}/research-dossier`]: dossierJson(1, {
+      note: { platformTitle: '合成作品 1', displayTitle: '合成作品 1' },
+      bodyText: '合成作品正文：放学后先休息一会儿，再讨论下一步。',
+    }),
+    [`${evidenceDetail}/research-dossier/comments`]: dossierCommentsJson(0),
+    [`${evidenceDetail}/ocr-recognition`]: { runRef: null, workRef: evidenceWork, state: 'unavailable',
+      completedImages: 0, totalImages: 0, currentStage: '尚未配置 OCR 模型。', modelLabel: null,
+      unavailableReason: '尚未配置 OCR 模型。', batchRef: null, batchRevision: null, cancelRequested: false,
+      scope: null, images: [], pendingCount: 0, failureCode: null },
   };
   await page.route('**/*', async route => {
     const url = new URL(route.request().url());
     if (url.origin !== origin) return route.abort();
-    if (url.pathname in replies) return route.fulfill({ json: replies[url.pathname] });
+    if (route.request().method() === 'GET' && url.pathname in replies) return route.fulfill({ json: replies[url.pathname] });
     if (url.pathname.startsWith('/api/')) errors.push(`Unexpected API request: ${url.pathname}`);
     return route.continue();
   });
@@ -248,7 +267,14 @@ try {
     await screenshot(`candidate-detail-width-${width}`);
   }
   await writeFile(resolve(output, 'detail-measurements.json'), `${JSON.stringify(detailMeasurements, null, 2)}\n`);
-  console.table(detailMeasurements.map(({ panelWidths: _panels, ...layout }) => layout));
+  console.table(detailMeasurements, ['width', 'viewport', 'document', 'main', 'mainScroll', 'decisionAbove', 'position']);
+  await page.getByRole('tab', { name: '涉及作品', exact: true }).click();
+  await page.getByRole('link', { name: '打开作品' }).first().click();
+  await page.waitForURL(url => url.pathname === '/corpus/evidence' && url.searchParams.get('work') === evidenceWork);
+  const drawer = page.locator('aside[data-drawer-open="true"]');
+  await drawer.getByRole('tablist', { name: '作品证据详情' }).waitFor();
+  await drawer.getByRole('heading', { name: '合成作品 1', level: 3 }).waitFor();
+  await screenshot('candidate-detail-narrow-work-drawer');
   assert.deepEqual(errors, []);
   await writeFile(resolve(output, 'measurements.json'), `${JSON.stringify(measurements, null, 2)}\n`);
   console.table(measurements);

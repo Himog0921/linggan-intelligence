@@ -4,7 +4,9 @@ import type { OpportunityDetail, Rules } from './types';
 import { correctionReasons, readout, whyBackfill, whyFull } from './why';
 import styles from './OpportunityV2Detail.module.css';
 
-export function DetailDecision({ data, domain }: { data: OpportunityDetail; domain: string }) {
+export function DetailDecision({ data, domain, unpickedStatus, updating }: {
+  data: OpportunityDetail; domain: string; unpickedStatus: string; updating: boolean;
+}) {
   const hint = useId();
   const { pick, why, rules, angles } = data;
   const facts = whyFull(why, rules);
@@ -15,7 +17,7 @@ export function DetailDecision({ data, domain }: { data: OpportunityDetail; doma
     <section className={styles.decisionHead} aria-label="状态与操作">
       <p className={styles.row}>
         {pick ? <PickStatusBadge status={pick.status} />
-          : <OpportunityBadge tone="unknown">{why.rank.inQueue ? '候补' : '该周未入选'}</OpportunityBadge>}
+          : <OpportunityBadge tone={unpickedStatus === '已撤回' ? 'warning' : 'unknown'}>{unpickedStatus}</OpportunityBadge>}
         {pick?.owner ? <span>负责运营 {pick.owner.displayName}</span> : null}
         {showReads ? <span>阅读 {readout(pick.reads)}</span> : null}
       </p>
@@ -27,14 +29,14 @@ export function DetailDecision({ data, domain }: { data: OpportunityDetail; doma
     </section>
     <section className={styles.decisionBlock}>
       <h2>为什么选它</h2>
-      <dl className={styles.reasons}>
+      {updating ? <p className={styles.muted}>正在读取最新读数…</p> : <dl className={styles.reasons}>
         <div><dt>需求</dt><dd>{facts.demand}</dd></div>
         <div><dt>缺口</dt><dd>{gapSplit === -1 ? facts.gap
           : <><strong>{facts.gap.slice(0, gapSplit)}</strong>{facts.gap.slice(gapSplit + 1)}</>}</dd></div>
         <div><dt>可行性</dt><dd>{facts.feasible}</dd></div>
         <div><dt>排名</dt><dd>{facts.rank}<small>排序规则 · {facts.rankRule}</small></dd></div>
         {backfill ? <div><dt>递补</dt><dd>{backfill}</dd></div> : null}
-      </dl>
+      </dl>}
     </section>
     <section className={styles.decisionBlock}>
       <h2>选定角度</h2>
@@ -55,6 +57,6 @@ export function DetailMethod({ rules, asOf }: { rules: Rules; asOf: string }) {
     <summary>数字怎么算</summary>
     <p>提及人数按评论者去重，只统计已核验问题下的有效评论。近 {rules.recentWindowDays} 天按评论时间计算，缺少平台时间时使用首次入档日期。</p>
     <p>已有内容覆盖已采集作品。外部爆款线为 {readout(rules.externalHitLikes)} 赞，我方爆款线为 {readout(rules.ownHitReads)} 阅读。</p>
-    <p>数据截至 {asOf}（上海时间）。每篇作品只采集平台排序靠前的部分评论。评论代表愿意留言的人，提及人数反映讨论热度。</p>
+    <p>数据截至 {asOf}（上海时间）。每篇作品只采集平台排序靠前的部分评论。评论代表愿意留言的人。提及人数反映讨论热度，判断问题对用户的重要性还要结合其他证据。</p>
   </details>;
 }

@@ -12,11 +12,12 @@ import { readout } from './why';
 import styles from './OpportunityV2Detail.module.css';
 
 const pageSize = 10;
-type EvidenceProps = { domain: string; problem: string; onUnavailable: () => void };
+type EvidenceProps = { domain: string; problem: string; onEvidence: (asOf: string) => void; onUnavailable: () => void };
 
-function EvidencePages<T>({ scopeKey, load, onUnavailable, noun, empty, children }: {
+function EvidencePages<T>({ scopeKey, load, onEvidence, onUnavailable, noun, empty, children }: {
   scopeKey: string;
   load: (cursor: string | null, signal: AbortSignal) => Promise<SourcePage<T>>;
+  onEvidence: EvidenceProps['onEvidence'];
   onUnavailable: () => void;
   noun: string;
   empty: string;
@@ -29,7 +30,9 @@ function EvidencePages<T>({ scopeKey, load, onUnavailable, noun, empty, children
     queryKey: ['opportunity', 'v2', 'evidence', scopeKey, cursor],
     queryFn: async ({ signal }) => {
       const response = await load(cursor, signal);
-      if (!signal.aborted && cursor !== null && response.page.restarted) {
+      if (signal.aborted) return response;
+      onEvidence(response.page.asOf);
+      if (cursor !== null && response.page.restarted) {
         client.setQueryData(['opportunity', 'v2', 'evidence', scopeKey, null], response);
         setCursors(stack => stack.at(-1) === cursor ? [null] : stack);
       }
@@ -93,7 +96,7 @@ function CommentRows({ domain, items }: { domain: string; items: Voice[] }) {
 
 const commentSortOptions = [{ value: 'likes', label: '点赞最多' }, { value: 'newest', label: '最新' }] as const;
 
-export function CommentsPanel({ domain, problem, scope, sort, onScope, onSort, recentDays, readouts, onUnavailable }: EvidenceProps & {
+export function CommentsPanel({ domain, problem, scope, sort, onScope, onSort, recentDays, readouts, onEvidence, onUnavailable }: EvidenceProps & {
   scope: CommentScope; sort: CommentSort; onScope: (value: CommentScope) => void; onSort: (value: CommentSort) => void;
   recentDays: number; readouts: OpportunityDetail['readouts'];
 }) {
@@ -112,7 +115,7 @@ export function CommentsPanel({ domain, problem, scope, sort, onScope, onSort, r
     </div>
     <EvidencePages key={scopeKey} scopeKey={scopeKey}
       load={(cursor, signal) => readV2Comments(domain, problem, { cursor, scope, sort, limit: pageSize }, signal)}
-      onUnavailable={onUnavailable} noun="评论" empty={recent ? `近 ${recentDays} 天暂无评论。` : '暂无评论。'}>
+      onEvidence={onEvidence} onUnavailable={onUnavailable} noun="评论" empty={recent ? `近 ${recentDays} 天暂无评论。` : '暂无评论。'}>
       {items => <CommentRows domain={domain} items={items} />}
     </EvidencePages>
   </>;
@@ -131,19 +134,19 @@ function WorkRows({ domain, items }: { domain: string; items: MentionedWork[] })
         <td className={styles.num}>{readout(item.likes)}</td>
         <td className={styles.num}>{item.mentioners === null ? '—' : `${readout(item.mentioners)} 人`}</td>
         <td><AnswerBadge status={item.answer?.status ?? null} /></td>
-        <td><Link className={styles.sourceLink} to={opportunityWorkLink(domain, item.workRef)}>打开作品</Link></td>
+        <td><Link className={styles.sourceLink} to={opportunityWorkLink(domain, item.workRef)} reloadDocument>打开作品</Link></td>
       </tr>)}</tbody>
     </table>
   </div>;
 }
 
-export function WorksPanel({ domain, problem, total, onUnavailable }: EvidenceProps & { total: number | null }) {
+export function WorksPanel({ domain, problem, total, onEvidence, onUnavailable }: EvidenceProps & { total: number | null }) {
   const scopeKey = JSON.stringify([domain, problem, 'works']);
   return <>
     <p className={styles.workResult}>共 {readout(total)} 篇作品的评论区提到这个问题</p>
     <EvidencePages scopeKey={scopeKey}
       load={(cursor, signal) => readV2Works(domain, problem, { cursor, limit: pageSize }, signal)}
-      onUnavailable={onUnavailable} noun="作品" empty="暂无涉及作品。">
+      onEvidence={onEvidence} onUnavailable={onUnavailable} noun="作品" empty="暂无涉及作品。">
       {items => <WorkRows domain={domain} items={items} />}
     </EvidencePages>
   </>;

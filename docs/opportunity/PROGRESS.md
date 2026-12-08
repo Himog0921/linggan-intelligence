@@ -891,3 +891,5 @@ OpportunityDetail 的空排名与未知读数：
 - `bash scripts/ci-preflight.sh origin/main` → exit 0，54 项 Node 检查与 3 项 Python 测试通过。
 - `node docs/opportunity/v2-demo/build.mjs && node apps/web/test/e2e/opportunity-v2-visual.mjs` → exit 0，演示对照覆盖读数、评论、涉及作品、已有内容、历史、决策栏与统计说明。1440、1280、1024、720、390px 五档的页面和工作区无横向溢出。在 1101px 决策栏居右，1099px 已移到读数上方，所有宽度保持静态定位。
 - 已有内容与角度按接口显示未接入，历史只呈现服务端已有的入选记录、阅读和纠正。浏览器使用合成接口桩。未连接或迁移运行库，未部署，未变更线上开关。
+- 独立只读审阅初版 `5fa37478`，发现 4 项。修复窄屏作品直达抽屉、本周有关撤回的真实账本状态、按合并前请求引用复查评论与作品可见性，以及快照换代后同步刷新详情读数。撤回展示使用既有周页日期和历史状态，暂无可核对结果时显示「状态待确认」。
+- 审阅修复后 `cd apps/web && npm run verify` → exit 0，194 个测试文件、2,132 项测试通过，其中机会卡定向 51 项。 `bash scripts/ci-preflight.sh origin/main` → exit 0，54 项 Node 检查及 3 项 Python 测试通过。合成浏览器增加 390px 点击「打开作品」并读回证据库抽屉中选中作品的验证。

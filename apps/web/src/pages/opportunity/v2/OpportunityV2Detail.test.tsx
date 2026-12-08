@@ -3,7 +3,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { commentFixture, detailFixture, domainRef, pickCard, sourcePageFixture, workFixtures } from './fixtures';
+import { commentFixture, detailFixture, domainRef, pickCard, sourcePageFixture, weekPageFixture, workFixtures } from './fixtures';
 import { OpportunityV2DetailRoute } from './OpportunityV2Detail';
 import type { OpportunityDetail } from './types';
 
@@ -16,14 +16,14 @@ const tombstone = {
 function json(value: unknown, status = 200) { return Response.json(value, { status }); }
 const missing = () => json({ code: 'problem_not_found' }, 404);
 
-function mount({ data = detailFixture(), replies }: {
-  data?: OpportunityDetail; replies?: (url: URL) => Response | undefined;
+function mount({ data = detailFixture(), week = '2026-11-30', problem = 'synthetic-problem', replies }: {
+  data?: OpportunityDetail; week?: string; problem?: string; replies?: (url: URL) => Response | Promise<Response | undefined> | undefined;
 } = {}) {
   const requests: URL[] = [];
   vi.stubGlobal('fetch', vi.fn(async (path: string) => {
     const url = new URL(path, 'http://localhost');
     requests.push(url);
-    const reply = replies?.(url);
+    const reply = await replies?.(url);
     if (reply) return reply;
     if (url.pathname.endsWith('/comments')) return json(sourcePageFixture([voice, tombstone]));
     if (url.pathname.endsWith('/works')) return json(sourcePageFixture(workFixtures));
@@ -31,8 +31,8 @@ function mount({ data = detailFixture(), replies }: {
   }));
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const router = createMemoryRouter([{ path: '/opportunity',
-    element: <OpportunityV2DetailRoute domain={domainRef} problem="synthetic-problem" week="2026-11-30" />,
-  }], { initialEntries: ['/opportunity?problem=synthetic-problem'] });
+    element: <OpportunityV2DetailRoute domain={domainRef} problem={problem} week={week} />,
+  }], { initialEntries: [`/opportunity?problem=${problem}`] });
   render(<QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>);
   return { requests, user: userEvent.setup() };
 }
@@ -110,23 +110,33 @@ describe('机会卡 v2 详情页', () => {
       `/corpus/evidence?domain=${domainRef}&work=synthetic-unknown-work`);
   });
 
-  it('游标原样回传，分页重开时清除旧页栈并静默回到第一页', async () => {
+  it('游标原样回传，重开时清除旧页栈并同步刷新详情读数', async () => {
     const old = 'signed-old+/%&';
     const fresh = 'signed-new+/%&';
+    const base = detailFixture();
+    const before = { ...base, readouts: { ...base.readouts, total: 18 } };
+    const asOf = '2026-12-08T01:00:00Z';
     let replaced = false;
+    let finishDetail: (response: Response) => void = () => {};
+    const refreshed = new Promise<Response>(resolve => { finishDetail = resolve; });
     const { user, requests } = mount({ replies: url => {
-      if (!url.pathname.endsWith('/comments')) return undefined;
+      if (!url.pathname.endsWith('/comments')) return replaced ? refreshed : json(before);
       const cursor = url.searchParams.get('cursor');
       if (cursor === old) replaced = true;
       const next = replaced ? fresh : old;
       return json(sourcePageFixture([{ ...voice, text: replaced ? '新快照首条合成评论' : '旧快照首条合成评论' }],
-        { hasMore: true, nextCursor: next, restarted: cursor === old }, 12));
+        { hasMore: true, nextCursor: next, restarted: cursor === old, asOf: replaced ? asOf : before.data.asOf }, 12));
     } });
+    expect(await screen.findByRole('button', { name: /18.*累计提及人数/ })).toBeVisible();
     await user.click(await screen.findByRole('button', { name: '下一页' }));
     expect(await screen.findByText('新快照首条合成评论')).toBeVisible();
     expect(screen.getByRole('button', { name: '上一页' })).toBeDisabled();
     expect(screen.getByText('第 1 页 · 共 12 条')).toBeVisible();
+    expect(screen.queryByRole('button', { name: /18.*累计提及人数/ })).toBeNull();
+    expect(screen.getByRole('button', { name: /—.*累计提及人数/ })).toBeVisible();
     expect(screen.queryByRole('alert')).toBeNull();
+    finishDetail(json({ ...before, data: { snapshotRef: 'next', asOf }, readouts: { ...before.readouts, total: 26 } }));
+    expect(await screen.findByRole('button', { name: /26.*累计提及人数/ })).toBeVisible();
     await user.click(screen.getByRole('button', { name: '下一页' }));
     await waitFor(() => expect(requests.filter(url => url.pathname.endsWith('/comments') && url.searchParams.has('cursor'))
       .map(url => url.searchParams.get('cursor'))).toEqual([old, fresh]));
@@ -138,14 +148,35 @@ describe('机会卡 v2 详情页', () => {
     expect(screen.getByRole('link', { name: '返回机会首页' })).toHaveAttribute('href', `/opportunity?domain=${domainRef}&week=2026-11-30`);
   });
 
-  it('分页发现来源撤回时隐藏已显示的详情', async () => {
-    const { user } = mount({ replies: url => {
-      if (!url.pathname.endsWith('/comments')) return undefined;
-      return url.searchParams.has('cursor') ? missing() : json(sourcePageFixture([voice], { hasMore: true, nextCursor: 'signed' }, 12));
-    } });
+  it('保留旧问题引用，分页发现合并来源已撤回时隐藏详情', async () => {
+    const original = 'old-problem';
+    const { user, requests } = mount({
+      problem: original, data: { ...detailFixture(), redirectedFrom: original, problemRef: 'merged-problem' },
+      replies: url => {
+        if (!url.pathname.endsWith('/comments')) return undefined;
+        if (url.searchParams.has('cursor') && url.pathname.includes(`/problems/${original}/`)) return missing();
+        return json(sourcePageFixture([voice], { hasMore: true, nextCursor: 'signed' }, 12));
+      },
+    });
     await user.click(await screen.findByRole('button', { name: '下一页' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('来源已撤回');
     expect(screen.queryByRole('heading', { name: '合成的用户问题' })).toBeNull();
+    expect(requests.filter(url => url.pathname.endsWith('/comments'))
+      .every(url => url.pathname.includes(`/problems/${original}/`))).toBe(true);
+  });
+
+  it('周页给出的本周日期用于识别只有账本历史的撤回', async () => {
+    const page = weekPageFixture();
+    const detail = detailFixture();
+    const { requests } = mount({ week: 'current', data: { ...detail, pick: null,
+      history: [{ week: page.week.week, weekLabel: page.week.weekLabel, pickRef: 'withdrawn-pick',
+        status: 'withdrawn', reads: null, corrections: [] }],
+    }, replies: url => url.pathname.endsWith('/weeks/current') ? json(page) : undefined });
+    const decision = await screen.findByRole('complementary', { name: '选题决策' });
+    expect(await within(decision).findByText('已撤回')).toBeVisible();
+    expect(within(decision).queryByText('该周未入选')).toBeNull();
+    expect(within(decision).queryByRole('link', { name: '打开草稿' })).toBeNull();
+    expect(requests.some(url => url.pathname.endsWith('/weeks/current'))).toBe(true);
   });
 
   it('撤回的卡片没有草稿入口，空排名保留横线，历史未知阅读保留横线', async () => {
