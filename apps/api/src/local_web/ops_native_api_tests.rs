@@ -940,9 +940,11 @@ async fn native_only_summary_is_available_without_forging_an_import_batch() {
     assert_eq!(page.kpi.current.conversion_rate, None);
     assert!(page.window.covered.is_none() && page.window.previous.is_none());
     assert_eq!(page.ranking[0].links_opened, Some(6));
+    assert_eq!(page.ranking[0].responsible_accounts, 1);
     assert_eq!(page.daily_output.published.first().map(|row| row.xhs), Some(1));
     assert_eq!(page.platform_share.unwrap().xhs, 1);
     assert_eq!(page.matrix.cells.first().map(|row| row.published), Some(1));
+    assert!(!page.matrix.accounts[0].retired, "an active native account is still in use");
 
     let (status, result) = post(
         app, "/api/local/ops/native/daily-reports", Some(&cookie),
@@ -2426,10 +2428,31 @@ async fn publication_sync_reuses_a_registered_signed_link_without_granting_acces
         }),
     ).await;
     assert_eq!(status, StatusCode::CREATED, "{account}");
+    let account_ref = uuid(&account["receipt"]["recordRef"]);
+    for publication_url in [
+        "https://xiaohongshu.com/explore/6650a1b2c3d4e5f60718293b?xsec_token=SYNTHETIC",
+        "https://www.xiaohongshu.com/explore/6650a1b2c3d4e5f60718293c#?xsec_token=SYNTHETIC",
+    ] {
+        let (status, publication) = post(
+            app.clone(), "/api/local/ops/native/publications", Some(&cookie),
+            json!({
+                "requestId": Uuid::new_v4(), "accountRef": account_ref,
+                "publicationUrl": publication_url, "publishedOn": "2026-12-07"
+            }),
+        ).await;
+        assert_eq!(status, StatusCode::CREATED, "{publication}");
+        let publication_ref = uuid(&publication["receipt"]["recordRef"]);
+        let (status, receipt) = post(
+            app.clone(), "/api/local/ops/publication-syncs", Some(&cookie),
+            json!({"idempotencyKey": Uuid::new_v4(), "publicationRefs": [publication_ref]}),
+        ).await;
+        assert_eq!(status, StatusCode::CREATED, "{receipt}");
+        assert_eq!(receipt["items"][0]["code"], "ops_sync_execution_locator_unavailable");
+    }
     let (status, publication) = post(
         app.clone(), "/api/local/ops/native/publications", Some(&cookie),
         json!({
-            "requestId": Uuid::new_v4(), "accountRef": uuid(&account["receipt"]["recordRef"]),
+            "requestId": Uuid::new_v4(), "accountRef": account_ref,
             "publicationUrl": "https://www.xiaohongshu.com/explore/6650a1b2c3d4e5f60718293a?xsec_token=SYNTHETIC_SAVED_LINK",
             "publishedOn": "2026-12-07"
         }),

@@ -2939,16 +2939,15 @@ fn required_url(value: &str) -> Result<String, WriteError> {
 /// Keep the token out of all API receipts and require a non-empty value rather than accepting a
 /// bare detail URL that the Producer cannot actually open.
 pub(super) fn has_xhs_signature(value: &str) -> bool {
-    value
-        .split_once('?')
-        .map(|(_, query)| {
-            query.split('&').any(|entry| {
-                entry
-                    .split_once('=')
-                    .is_some_and(|(key, token)| key == "xsec_token" && !token.is_empty())
-            })
-        })
-        .unwrap_or(false)
+    let Some((_, query)) = value.split('#').next()
+        .filter(|url| url.starts_with("https://www.xiaohongshu.com/"))
+        .and_then(|url| url.split_once('?'))
+    else {
+        return false;
+    };
+    query.split('&').any(|entry| {
+        entry.split_once('=').is_some_and(|(key, token)| key == "xsec_token" && !token.is_empty())
+    })
 }
 
 fn optional_url(value: Option<String>) -> Result<Option<String>, WriteError> {

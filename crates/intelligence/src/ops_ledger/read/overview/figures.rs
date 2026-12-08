@@ -284,12 +284,7 @@ pub(super) async fn target(
         .as_ref()
         .map(|revision| i64::from(revision.target_value));
     if let (Some(goal), Some(done)) = (goal, period_followers) {
-        target.achieved_pct = Some((done as f64 / goal as f64 * 1000.0).round() / 10.0);
-        if let Some(elapsed) = elapsed_days.filter(|_| !incomplete_followers) {
-            progress(&mut target, goal, done, elapsed, total_days);
-        } else if done >= goal {
-            target.pace = Some("achieved");
-        }
+        progress(&mut target, goal, done, elapsed_days.filter(|_| !incomplete_followers), total_days);
     }
     Ok(target)
 }
@@ -312,8 +307,13 @@ fn not_applicable() -> OverviewTarget {
 }
 
 /// Pace and projection use the contiguous covered days.
-fn progress(target: &mut OverviewTarget, goal: i64, done: i64, elapsed: i64, total: i64) {
+fn progress(target: &mut OverviewTarget, goal: i64, done: i64, elapsed: Option<i64>, total: i64) {
     let achieved = (done as f64 / goal as f64 * 1000.0).round() / 10.0;
+    target.achieved_pct = Some(achieved);
+    let Some(elapsed) = elapsed else {
+        target.pace = (done >= goal).then_some("achieved");
+        return;
+    };
     let time = (elapsed as f64 / total as f64 * 1000.0).round() / 10.0;
     let remaining_days = total - elapsed;
     target.time_progress_pct = Some(time);
@@ -403,7 +403,7 @@ mod tests {
 
     fn set(goal: i64, done: i64, elapsed: i64, total: i64) -> OverviewTarget {
         let mut target = not_applicable();
-        progress(&mut target, goal, done, elapsed, total);
+        progress(&mut target, goal, done, Some(elapsed), total);
         target
     }
 

@@ -174,7 +174,7 @@ pub async fn read_ops_overview(
     let operators = people::operators(database, business, &window).await?;
     let attention = attention::attention(database, business, &window, &operators).await?;
     let insights = figures::insights(&kpi, &target, &attention);
-    let ranking = people::ranking(&operators, &attention);
+    let ranking = people::ranking(&operators, &attention, window.covered.is_some());
     Ok(OpsOverview {
         as_of: read_ops_as_of(database).await?,
         business_selected: business.domain_ref().is_some(),

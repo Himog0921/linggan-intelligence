@@ -310,7 +310,7 @@ export function Share({ data }: { data: Overview }) {
   const total = share ? share.xhs + share.douyin : 0;
   return (
     <div id="ops-platform-share">
-      {!data.window.covered || !share ? (
+      {!share ? (
         <p className={c("ops-chart-empty")}>
           {f.blockEmptyText(data.window, "当期无发布")}
         </p>

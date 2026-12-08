@@ -43,11 +43,11 @@ pub struct OverviewRankingRow {
     pub platform: Option<&'static str>,
     pub sparkline: Vec<Option<i64>>,
     pub responsible_accounts: i64,
-    pub published: i64,
+    pub published: Option<i64>,
     pub links_opened: Option<i64>,
     pub followers_gained: Option<i64>,
     pub conversion_rate: Option<f64>,
-    pub hits: i64,
+    pub hits: Option<i64>,
     pub pending_views: i64,
     /// The most severe item this operator has in 今日必须处理: severity, kind and, for a drop, the
     /// metric that fell.
@@ -103,9 +103,12 @@ pub(super) async fn operators(
         }
     }
     let accounts = sqlx::query(
-        "SELECT operator_name AS operator, count(*) AS accounts FROM linggan_ops_account \
-          WHERE ledger_state = 'in_ledger' AND operator_name IS NOT NULL \
-            AND ($1::uuid IS NULL OR domain_ref = $1) \
+        "SELECT m.display_name AS operator, count(*) AS accounts \
+           FROM linggan_ops_account a \
+           JOIN linggan_ops_member m ON m.member_ref=a.current_responsible_member_ref AND m.state='active' \
+          WHERE ((a.source_system='content_workbench' AND a.ledger_state='in_ledger') \
+              OR (a.source_system='linggan_native' AND a.native_record_state='active')) \
+            AND ($1::uuid IS NULL OR a.domain_ref=$1) \
           GROUP BY 1",
     )
     .bind(business.domain_ref())
@@ -175,6 +178,7 @@ async fn daily_rows(
                 sum(followers_gained) FILTER (WHERE business_date BETWEEN $3::date AND $4::date)::bigint AS prev_followers \
            FROM linggan_ops_daily_report \
           WHERE missing_since_batch_ref IS NULL \
+            AND (links_opened_count IS NOT NULL OR followers_gained IS NOT NULL) \
             AND (source_system='linggan_native' OR business_date <= $5::date) \
             AND (business_date BETWEEN $1::date AND $2::date OR business_date BETWEEN $3::date AND $4::date) \
           GROUP BY 1",
@@ -210,12 +214,14 @@ async fn sparkline_rows(
 pub(super) fn ranking(
     operators: &[OperatorFigures],
     attention: &OverviewAttention,
+    has_covered_days: bool,
 ) -> Vec<OverviewRankingRow> {
     let mut rows: Vec<OverviewRankingRow> = operators
         .iter()
         .filter(|figures| figures.current_published > 0 || figures.current_daily_rows > 0)
         .map(|figures| {
             let risk = attention.risk_of(&figures.name);
+            let observed_publications = has_covered_days || figures.current_published > 0;
             OverviewRankingRow {
                 operator: figures.name.clone(),
                 platform: match (figures.xhs, figures.douyin) {
@@ -226,11 +232,11 @@ pub(super) fn ranking(
                 },
                 sparkline: figures.sparkline.clone(),
                 responsible_accounts: figures.responsible_accounts,
-                published: figures.current_published,
+                published: observed_publications.then_some(figures.current_published),
                 links_opened: figures.current_links,
                 followers_gained: figures.current_followers,
                 conversion_rate: ratio_pct(figures.current_followers, figures.current_links),
-                hits: figures.current_hits,
+                hits: observed_publications.then_some(figures.current_hits),
                 pending_views: figures.pending_views,
                 risk: risk.map(|item| item.severity),
                 risk_kind: risk.map(|item| item.kind),

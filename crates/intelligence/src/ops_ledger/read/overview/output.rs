@@ -187,7 +187,7 @@ pub(super) async fn matrix(
     let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "WITH {LATEST_VIEWS_CTE}, {OVERVIEW_PUBLICATIONS_CTE} \
          SELECT p.operator, a.account_ref, a.account_name, a.platform, \
-                a.ledger_state <> 'in_ledger' AS retired, count(*) AS published, \
+                a.ledger_state IN ('absent_from_export','native_archived') AS retired, count(*) AS published, \
                 count(*) FILTER (WHERE p.platform = 'xhs' AND lv.view_count >= $2) AS hits \
            FROM overview_publications p \
            JOIN linggan_ops_account a ON a.account_ref = p.account_ref \
