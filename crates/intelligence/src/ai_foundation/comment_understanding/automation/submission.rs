@@ -57,7 +57,8 @@ pub(super) async fn advance(db: &Database) -> Result<(), FoundationError> {
            SELECT CASE WHEN bool_or(c.state IN ('pending','running')) THEN 'already_queued'
                        WHEN bool_or(c.failure_code='ai_dispatch_unknown' OR i.dispatch_state='unknown') THEN 'dispatch_unresolved'
                        WHEN bool_or(x.result IS NOT NULL) THEN 'already_researched'
-                       WHEN bool_or(i.dispatch_state='started') THEN 'previous_dispatch' END
+                       WHEN bool_or(i.dispatch_state='started' AND i.invocation_ref IS DISTINCT FROM retry.invocation_ref)
+                            OR (t.is_retry AND retry.invocation_ref IS NULL) THEN 'previous_dispatch' END
            FROM linggan_comment_research_request r
            JOIN linggan_material_comment m ON m.material_ref=r.source_ref
            JOIN linggan_comment_research_unit_target u USING(request_ref)
@@ -68,6 +69,9 @@ pub(super) async fn advance(db: &Database) -> Result<(), FoundationError> {
            WHERE r.domain_ref=t.domain_ref AND r.work_ref=t.work_ref
              AND m.comment_external_id=t.comment_external_id AND r.method_version='comment-understanding.v1')
          FROM linggan_comment_research_selection_target t
+         LEFT JOIN linggan_comment_research_automatic_retry_source retry ON t.is_retry
+           AND retry.domain_ref=t.domain_ref AND retry.work_ref=t.work_ref
+           AND retry.comment_external_id=t.comment_external_id
          WHERE t.selection_ref=$1 AND t.next_check_at<=scope_001_now()
          ORDER BY t.next_check_at,t.position LIMIT $2"
     ).bind(selection).bind(LIMIT).fetch_all(&mut *tx).await?;
