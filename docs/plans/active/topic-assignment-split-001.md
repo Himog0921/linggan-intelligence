@@ -445,6 +445,8 @@ D9 已确认先实测，再决定是否实施。现状是 `executor/comment_unde
 
 **建议另立对照，P1 保持完整目录，PR E 只调整排程。** 按现行代码，主题归属用完整合格目录作为判断输入和接纳快照；旧主题内核有本地 WeMM 混合召回的历史设计，但当前合同已改用完整目录。先对照同输入同目录的合批，才能测出请求数、推理 token 与队列改动带来的收益。若把召回同时切换成子集，难以判定未匹配或归属变化出自合批还是候选漏召回。这个风险在本批有实际例子，1-2 和 2-6 均需要区分「全目录确无匹配」与「可能有主题未进入候选」。
 
+运行库只读核对显示，旧主题向量缓存已在 `0179` 退役；仍有评论 G4 的用户问题定义向量表。两者索引对象各自独立。因此 Topic G4 若进入当前链路，需要为主题定义版本建立自己的召回资料和验收口径。可复用本地编码运行时与回执机制。 [主题缓存退役迁移](https://github.com/Himog0921/linggan-intelligence/blob/630ad54c/database/migrations/0179_retire_research_relations.sql#L40) · [评论 G4 合同](../../data-contracts/comment-understanding.md#12-需求定义向量与-comment_embeddingg4)
+
 独立阶段可以先把 G4 用于候选排序或隔离旁路对照，以完整目录、边界主题与未匹配结果为基线，再决定是否缩短发送目录和何时回退完整判断。本批目录只有 48 项，近七天评论输入缓存命中约 92%，优先测合批后的真实收益。 [当前请求构建](https://github.com/Himog0921/linggan-intelligence/blob/630ad54c/crates/intelligence/src/ai_foundation/topic_research_packet/assignment.rs#L159) · [当前目录接纳](https://github.com/Himog0921/linggan-intelligence/blob/630ad54c/crates/intelligence/src/topic_map_core/acceptance.rs#L60) · [旧主题内核设计](topic-map-core-001.md)
 
 ## 核对依据
