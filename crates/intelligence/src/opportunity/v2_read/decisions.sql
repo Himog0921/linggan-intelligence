@@ -19,11 +19,11 @@ WITH week_decisions AS MATERIALIZED (
       ON $4 AND w.problem_ref IS NULL AND target.problem_ref IS NULL
      AND s.problem_ref=r.current_ref AND s.domain_ref=d.domain_ref
     LEFT JOIN linggan_creation_idea_box idea ON idea.idea_ref=d.creation_idea_ref
-    WHERE d.domain_ref=$1 AND d.week=$2::date AND ($3::uuid IS NULL OR r.current_ref=$3)
+    WHERE d.domain_ref=$1 AND d.week=$2::date AND ($3::uuid IS NULL OR (r.current_ref=$3 AND w.problem_ref IS NULL AND target.problem_ref IS NULL))
       AND d.result IN ('picked','queued','ineligible','cooling_down')
 ), picks AS (
     SELECT d.*, jsonb_build_object(
-        'pickRef',d.decision_ref,'problemRef',d.current_ref,'problem',d.label,
+        'pickRef',d.decision_ref,'problemRef',CASE WHEN d.restricted THEN d.problem_ref ELSE d.current_ref END,'problem',d.label,
         'rank',CASE WHEN d.restricted THEN NULL ELSE d.current_rank END,
         'total',CASE WHEN d.restricted THEN NULL ELSE d.total END,
         'recentNew',CASE WHEN d.restricted THEN NULL ELSE d.recent END,
@@ -39,17 +39,33 @@ WITH week_decisions AS MATERIALIZED (
         ),'YYYY-MM-DD'),
         'draft',CASE WHEN NOT d.restricted AND d.creation_idea_ref IS NOT NULL THEN
             jsonb_build_object('creationIdeaRef',d.creation_idea_ref,'creationWorkRef',d.anchor_work_ref) END,
-        'why',CASE WHEN d.restricted OR $4 THEN jsonb_build_object(
+        'why',jsonb_build_object(
             'demand',jsonb_build_object('total',CASE WHEN NOT d.restricted THEN d.total END,
                                         'recentNew',CASE WHEN NOT d.restricted THEN d.recent END),
-            'gap',jsonb_build_object('kind',CASE WHEN NOT d.restricted THEN d.kind END,'externalCount',d.external_count,
-                 'externalTopLikes',d.external_top_likes,'ownCount',d.own_count,'ownTopReads',d.own_top_reads),
-            'feasible',jsonb_build_object('validAngles',d.valid_angles,'anglesPending',coalesce(d.angles_pending,true),
-                                          'draft',coalesce(d.draft_status,'not_generated')),
+            'gap',jsonb_build_object(
+                'kind',CASE WHEN NOT d.restricted THEN d.kind END,
+                'externalCount',CASE WHEN NOT d.restricted THEN
+                    CASE WHEN $4 THEN to_jsonb(d.external_count) ELSE d.why_facts #> '{gap,externalCount}' END END,
+                'externalTopLikes',CASE WHEN NOT d.restricted THEN
+                    CASE WHEN $4 THEN to_jsonb(d.external_top_likes) ELSE d.why_facts #> '{gap,externalTopLikes}' END END,
+                'ownCount',CASE WHEN NOT d.restricted THEN
+                    CASE WHEN $4 THEN to_jsonb(d.own_count) ELSE d.why_facts #> '{gap,ownCount}' END END,
+                'ownTopReads',CASE WHEN NOT d.restricted THEN
+                    CASE WHEN $4 THEN to_jsonb(d.own_top_reads) ELSE d.why_facts #> '{gap,ownTopReads}' END END
+            ),
+            'feasible',jsonb_build_object(
+                'validAngles',CASE WHEN NOT d.restricted THEN
+                    CASE WHEN $4 THEN to_jsonb(d.valid_angles) ELSE d.why_facts #> '{feasible,validAngles}' END END,
+                'anglesPending',CASE WHEN d.restricted THEN true WHEN $4 THEN coalesce(d.angles_pending,true)
+                    ELSE (d.why_facts #>> '{feasible,anglesPending}')::boolean END,
+                'draft',CASE WHEN d.restricted THEN 'not_generated' WHEN $4 THEN coalesce(d.draft_status,'not_generated')
+                    ELSE d.why_facts #>> '{feasible,draft}' END
+            ),
             'rank',jsonb_build_object('position',CASE WHEN NOT d.restricted THEN d.current_rank END,
-                    'quota',(d.why_facts #>> '{rank,quota}')::int,'inQueue',false),
+                    'quota',(d.why_facts #>> '{rank,quota}')::int,
+                    'inQueue',CASE WHEN NOT d.restricted AND NOT $4 THEN (d.why_facts #>> '{rank,inQueue}')::boolean ELSE false END),
             'backfill',NULL
-        ) ELSE d.why_facts END
+        )
     ) AS payload
     FROM week_decisions d WHERE result='picked'
 ), ineligible AS (

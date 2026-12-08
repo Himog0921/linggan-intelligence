@@ -799,7 +799,10 @@
 
 - Q-55～Q-58 已裁定并同步到接口定义。A5 提供版本开关、周页、详情和两种来源分页。A4 尚未合并，入选状态、负责运营、动作、领取数、纠正与撤销和递补推导留待接入。已发布与命中读数等 C1 接入后再填。
 - 0261 新增当前代分页输入，由 A2 同事务发布。读接口使用一致数据库快照和签名游标，换代从第一页重开。原声和评论读取检查最新可见的限制；撤回定义的入选只留占位卡和周占用。往期名单仍使用决策事实。
-- 初步隔离验证：`bash scripts/test-opportunity-postgres.sh --v2-read` 通过 2 项 A2 调度单测、1 项 A2 隔离集成测试、1 项 HTTP 开关测试和 1 项 HTTP 隔离集成测试。
+- 实际验证：`bash scripts/test-opportunity-postgres.sh --v2-read` → exit 0，2 项 A2 调度单测、1 项 A2 隔离集成测试、1 项 HTTP 开关测试和 1 项 HTTP 隔离集成测试。
+
+- `bash scripts/test-opportunity-postgres.sh --v2-selection` → exit 0，3 项熔断单测和 1 项 A3 隔离集成测试通过。`bash scripts/test-local-runtime-schema.sh` → exit 0，完整迁移链首跑与复跑、18 项 A1 断言和评论研究切换回归通过。`bash scripts/ci-preflight.sh origin/main` → exit 0，54 项 Node 检查和 3 项 Python 测试通过。机会卡定向 Clippy 检查通过，目标诊断 0。
+- 独立只读审阅初版 `29c39df7`，发现已撤回的合并源仍可能产生可访问引用、单独补作品资料无法换代。审阅后保留受限原引用并隔离目标读模型、限制往期 WhyFacts 字段、补齐作品展示代际输入。独立复核关闭两项发现，隔离回归通过。
 
 ### 合成响应示例
 

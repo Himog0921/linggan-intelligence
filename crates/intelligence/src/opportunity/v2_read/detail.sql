@@ -23,6 +23,7 @@ WITH selected AS (
     FROM linggan_opportunity_v2_decision d
     JOIN linggan_comment_problem_resolution r USING(problem_ref)
     WHERE d.domain_ref=$1 AND r.current_ref=$2 AND d.result='picked'
+      AND NOT EXISTS (SELECT 1 FROM linggan_comment_problem_withdrawn_source w WHERE w.problem_ref=d.problem_ref)
 )
 SELECT coalesce(selected.policy_version,$7) AS policy_version,
        coalesce(selected.quota,$6) AS quota,
@@ -36,7 +37,9 @@ SELECT coalesce(selected.policy_version,$7) AS policy_version,
          'rank',jsonb_build_object('position',s.rank_position,'quota',coalesce(selected.quota,$6),
                 'inQueue',EXISTS (SELECT 1 FROM linggan_opportunity_v2_decision d
                      JOIN linggan_comment_problem_resolution r USING(problem_ref)
-                     WHERE d.domain_ref=$1 AND d.week=$5::date AND r.current_ref=$2 AND d.result='queued')),
+                     WHERE d.domain_ref=$1 AND d.week=$5::date AND r.current_ref=$2 AND d.result='queued'
+                       AND NOT EXISTS (SELECT 1 FROM linggan_comment_problem_withdrawn_source w
+                                       WHERE w.problem_ref=d.problem_ref))),
          'backfill',NULL
        ) AS why,
        coalesce((SELECT jsonb_agg(voice ORDER BY ordinal) FROM voices),'[]'::jsonb) AS voices,

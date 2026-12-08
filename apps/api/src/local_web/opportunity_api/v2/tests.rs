@@ -152,6 +152,7 @@ async fn postgres_read_routes() {
     assert!(historical["picks"][0].get("owner").is_none());
     eprintln!("A5 synthetic WeekPage: {historical}");
     eprintln!("A5 synthetic OpportunityDetail: {detail}");
+    assert_withdrawn_merge_source_cannot_open_target(&app, &db, &domain_path).await;
 }
 
 async fn assert_current_picked(app: &Router, db: &Database, uri: &str) {
@@ -266,7 +267,7 @@ async fn publish_snapshot(db: &Database, problem: Uuid) {
     .await
     .unwrap();
     let why = json!({
-        "demand":{"total":2,"recentNew":1},
+        "demand":{"total":2,"recentNew":1,"commenterHash":"synthetic-must-stay-private"},
         "gap":{"kind":null,"externalCount":null,"externalTopLikes":null,"ownCount":null,"ownTopReads":null},
         "feasible":{"validAngles":null,"anglesPending":true,"draft":"not_generated"},
         "rank":{"position":1,"quota":8,"inQueue":false},"backfill":null
@@ -374,6 +375,11 @@ async fn assert_merge_and_withdrawal(
     let historical = ok(app, &format!("{domain}/weeks/{PAST}")).await;
     assert_eq!(historical["picks"][0]["total"], 2);
     assert_eq!(historical["picks"][0]["rank"], 1);
+    assert!(
+        !historical
+            .to_string()
+            .contains("synthetic-must-stay-private")
+    );
     sqlx::query(
         "INSERT INTO linggan_material_comment_restriction(content_public_ref,comment_external_id,reason)
          SELECT m.content_public_ref,m.comment_external_id,'synthetic'
@@ -392,4 +398,43 @@ async fn assert_merge_and_withdrawal(
     }
     sqlx::raw_sql("DELETE FROM linggan_opportunity_v2_snapshot; DELETE FROM linggan_opportunity_v2_page_generation;")
         .execute(db.pool()).await.unwrap();
+}
+
+async fn assert_withdrawn_merge_source_cannot_open_target(
+    app: &Router,
+    db: &Database,
+    route: &str,
+) {
+    let (source, target): (Uuid, Uuid) =
+        sqlx::query_as("SELECT md5('v2-problem:3')::uuid,md5('v2-problem:4')::uuid")
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+    let mut tx = db.pool().begin().await.unwrap();
+    sqlx::raw_sql(include_str!("withdrawn_merge_fixture.sql"))
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    let week = "2026-11-16";
+    let page = ok(app, &format!("{route}/weeks/{week}")).await;
+    assert_eq!(page["picks"][0]["problemRef"], json!(source));
+    assert_eq!(page["picks"][0]["problem"], "来源已撤回");
+    assert_eq!(page["picks"][1]["problemRef"], json!(target));
+    let source_path = format!("{route}/problems/{source}");
+    for suffix in ["", "/comments", "/works"] {
+        error(
+            app,
+            &format!("{source_path}{suffix}"),
+            StatusCode::NOT_FOUND,
+            "problem_not_found",
+        )
+        .await;
+    }
+    let detail = ok(app, &format!("{route}/problems/{target}?week={week}")).await;
+    assert_eq!(detail["pick"]["pickRef"], page["picks"][1]["pickRef"]);
+    assert_eq!(detail["history"].as_array().unwrap().len(), 1);
+    let current = ok(app, &format!("{route}/problems/{target}")).await;
+    assert_eq!(current["why"]["rank"]["inQueue"], false);
 }

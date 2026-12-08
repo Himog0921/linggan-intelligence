@@ -68,6 +68,7 @@ async fn refreshes_v2_demand_and_retains_safe_tombstones() {
 
     assert_initial_facts(&db).await;
     assert_page_projection(&db).await;
+    assert_work_likes_publish_new_generation(&db, domain).await;
     assert_pagination_generation_changes(&db, domain).await;
     let before_withdrawal = snapshot_bytes(&db).await;
     withdraw_definition_source(&db).await;
@@ -94,6 +95,46 @@ async fn assert_page_projection(db: &Database) {
     .await
     .unwrap();
     assert_eq!((comments, works, matching), (3, 2, true));
+}
+
+async fn assert_work_likes_publish_new_generation(db: &Database, domain: Uuid) {
+    use crate::opportunity::v2_read::{PageQuery, read_works};
+    let problem = sqlx::query_scalar("SELECT md5('v2-problem:1')::uuid")
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+    let before = snapshot_bytes(db).await;
+    let old_works = read_works(db, domain, problem, &PageQuery::default())
+        .await
+        .unwrap();
+    sqlx::raw_sql(
+        "BEGIN;
+         SET LOCAL session_replication_role = replica;
+         UPDATE linggan_material_content_detail SET like_count=987654,like_count_state='KNOWN'
+         WHERE content_public_ref='00000000-0000-4000-8000-000000000100';
+         COMMIT;",
+    )
+    .execute(db.pool())
+    .await
+    .unwrap();
+    assert!(
+        refresh_at(db, domain, Some("2026-11-10T00:01:05Z"))
+            .await
+            .unwrap()
+            .changed
+    );
+    let after = read_works(db, domain, problem, &PageQuery::default())
+        .await
+        .unwrap();
+    assert!(
+        after["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|work| work["likes"] == 987654)
+    );
+    assert_eq!(old_works["total"], after["total"]);
+    assert_ne!(before, snapshot_bytes(db).await);
 }
 
 pub(in crate::opportunity) async fn seed(db: &Database, domain: Uuid) {

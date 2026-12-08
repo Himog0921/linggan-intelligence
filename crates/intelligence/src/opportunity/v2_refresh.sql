@@ -192,6 +192,21 @@ formal AS MATERIALIZED (
                 THEN count(DISTINCT m.commenter_hash) END AS mentioners
     FROM mentions m JOIN work_coverage wc USING (problem_ref, content_ref)
     GROUP BY m.problem_ref, m.content_ref, wc.unknown
+), display_work_refs AS (
+    SELECT content_ref FROM comment_page UNION SELECT content_ref FROM work_page
+), display_work_heads AS (
+    SELECT refs.content_ref, detail.material_ref, engagement.like_count
+    FROM display_work_refs refs
+    LEFT JOIN LATERAL (
+        SELECT d.material_ref FROM linggan_material_content_detail d
+        WHERE d.content_public_ref=refs.content_ref AND d.created_at<=$2::timestamptz
+        ORDER BY d.created_at DESC,d.material_ref DESC LIMIT 1
+    ) detail ON true
+    LEFT JOIN LATERAL (
+        SELECT e.like_count FROM linggan_material_engagement_observation e
+        WHERE e.content_public_ref=refs.content_ref AND e.created_at<=$2::timestamptz
+        ORDER BY e.created_at DESC,e.package_ref DESC,e.source_lane,e.like_count DESC NULLS LAST LIMIT 1
+    ) engagement ON true
 ), generation AS MATERIALIZED (
     -- Versions cover the pageable evidence as well as the aggregate values. Exclude commenter
     -- hashes and raw content from the version input. Normalize timestamps across sessions.
@@ -211,7 +226,8 @@ formal AS MATERIALIZED (
         (SELECT jsonb_agg(jsonb_build_array(problem_ref, content_ref, comment_external_id,
             source_material_ref, extract(epoch FROM commented_at), time_basis, likes, is_recent)
             ORDER BY problem_ref, content_ref, comment_external_id) FROM comment_page),
-        (SELECT jsonb_agg(to_jsonb(w) ORDER BY w.problem_ref, w.content_ref) FROM work_page w)
+        (SELECT jsonb_agg(to_jsonb(w) ORDER BY w.problem_ref, w.content_ref) FROM work_page w),
+        (SELECT jsonb_agg(to_jsonb(h) ORDER BY h.content_ref) FROM display_work_heads h)
     )::text, 'UTF8')), 'hex'), 32)::uuid AS snapshot_ref
 ), different AS MATERIALIZED (
     SELECT NOT EXISTS (

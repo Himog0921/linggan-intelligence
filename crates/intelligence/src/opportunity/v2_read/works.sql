@@ -21,5 +21,5 @@ LEFT JOIN LATERAL (
 LEFT JOIN LATERAL (
     SELECT e.like_count FROM linggan_material_engagement_observation e
     WHERE e.content_public_ref=page.content_ref AND e.created_at<=$4::timestamptz
-    ORDER BY e.created_at DESC,e.package_ref DESC,e.source_lane LIMIT 1
+    ORDER BY e.created_at DESC,e.package_ref DESC,e.source_lane,e.like_count DESC NULLS LAST LIMIT 1
 ) engagement ON true
