@@ -185,13 +185,19 @@ async fn publication_operator_edit_is_atomic_versioned_and_reversible() {
     let other_cookie = session(db.pool(), stranger).await;
     let app = app_with_database(db.clone());
     let mut accounts = Vec::new();
-    for name in ["合成登记账号", "合成更正账号"] {
+    for name in ["合成登记账号", "合成更正账号", "合成他人账号"] {
         let (status, account) = post(app.clone(), "/api/local/ops/native/accounts", Some(&cookie), json!({
             "requestId": Uuid::new_v4(), "domainRef": domain, "platform": "xhs", "accountName": name,
         })).await;
         assert_eq!(status, StatusCode::CREATED, "{account}");
         accounts.push(uuid(&account["receipt"]["recordRef"]));
     }
+    sqlx::query("UPDATE linggan_ops_account SET current_responsible_member_ref=$1 WHERE account_ref=$2")
+        .bind(stranger)
+        .bind(accounts[2])
+        .execute(db.pool())
+        .await
+        .unwrap();
     let (status, result) = post(
         app.clone(),
         "/api/local/ops/native/publications",
@@ -222,6 +228,12 @@ async fn publication_operator_edit_is_atomic_versioned_and_reversible() {
             "requestId": Uuid::new_v4(), "action": action, "expectedVersion": version,
         })
     };
+    let mut foreign_account = command("edit", 1);
+    foreign_account["changes"] = json!({"accountRef": accounts[2]});
+    let (status, rejected) = post(app.clone(), &path, Some(&cookie), foreign_account).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{rejected}");
+    assert_eq!(rejected["receipt"]["code"], "ops_native_publication_account_invalid");
+
     let mut move_account = command("edit", 1);
     move_account["changes"] = json!({"accountRef": accounts[1]});
     let (status, moved) = post(app.clone(), &path, Some(&cookie), move_account).await;
@@ -3009,8 +3021,8 @@ async fn publication_sync_requires_explicit_scope_and_then_uses_exact_collection
                     "verified":0,"failed":0,"notAttempted":0,"unknown":0,
                     "stoppedReason":"media_acquisition_not_started"
                 }]},
-                "records":[{"kind":"media_slot","slotKey":format!("xhs:{note}:cover:1"),
-                    "observationRef":observation_ref,"slot":{"role":"cover","ordinal":1},
+                "records":[{"kind":"media_slot","slotKey":format!("xhs:{note}:image:1"),
+                    "observationRef":observation_ref,"slot":{"role":"image","ordinal":1},
                     "observation":{"externalUri":"https://media.example/ops-sync-cover.jpg",
                         "candidateUris":["https://media.example/ops-sync-cover.jpg"],"observedAt":"2026-10-23T08:01:00Z"},
                     "sourceObject":{"platform":"xhs","type":"content","externalId":note}}]
@@ -3046,7 +3058,7 @@ async fn publication_sync_requires_explicit_scope_and_then_uses_exact_collection
             publication_ref,
             media_package_ref,
             observation_ref,
-            format!("xhs:{note}:cover:1")
+            format!("xhs:{note}:image:1")
         )
     );
     assert_eq!(
@@ -3060,13 +3072,20 @@ async fn publication_sync_requires_explicit_scope_and_then_uses_exact_collection
         1,
         "an observed Ops slot is handed to the shared byte-acquisition lifecycle, not a parallel downloader"
     );
+    let image_bytes = super::evidence_fixture::png_bytes(12, 16, [232, 238, 247]);
+    let blob_hash = hex::encode(Sha256::digest(&image_bytes));
+    let storage_key = format!("blobs/ops-sync-{observation_ref}.png");
+    let media_root = std::env::var_os("LINGGAN_LOCAL_MEDIA_ROOT").expect("isolated media root");
+    let preview_file = std::path::PathBuf::from(media_root).join(&storage_key);
+    std::fs::create_dir_all(preview_file.parent().unwrap()).unwrap();
+    std::fs::write(&preview_file, &image_bytes).unwrap();
     admit_media_blob(
         &database,
         observation_ref,
-        &"a".repeat(64),
-        "image/jpeg",
-        12,
-        "blobs/ops-sync-cover.jpg",
+        &blob_hash,
+        "image/png",
+        image_bytes.len().try_into().unwrap(),
+        &storage_key,
     )
     .await
     .unwrap();
@@ -3117,7 +3136,7 @@ async fn publication_sync_requires_explicit_scope_and_then_uses_exact_collection
         "replay remains idempotent for the media projection"
     );
     let (status, receipt) = get(
-        app,
+        app.clone(),
         &format!("/api/local/ops/publication-syncs/{accepted_request_ref}"),
         Some(&admin_cookie),
     )
@@ -3183,6 +3202,21 @@ async fn publication_sync_requires_explicit_scope_and_then_uses_exact_collection
         "a qualified Receipt exposes its field-adoption decisions independently from the values"
     );
     assert_eq!(row.media.state, "available");
+    assert!(row.cover.available, "a verified body image should be usable as a preview");
+    assert_eq!(row.cover.source.as_deref(), Some("collected_image"));
+    let preview_route = format!("/ops/covers/{publication_ref}");
+    let preview_request = Request::builder()
+        .uri(preview_route.as_str())
+        .header(header::HOST, "127.0.0.1:3000")
+        .header(header::COOKIE, admin_cookie.as_str())
+        .body(Body::empty())
+        .unwrap();
+    let response = app.clone().oneshot(preview_request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()[header::CONTENT_TYPE], "image/png");
+    assert_eq!(to_bytes(response.into_body(), 65_536).await.unwrap().as_ref(), &image_bytes);
+    assert_eq!(get(app, &preview_route, None).await.0, StatusCode::UNAUTHORIZED);
+    std::fs::remove_file(preview_file).unwrap();
     assert_eq!(
         (row.media.observed, row.media.available, row.media.failed),
         (1, 1, 0)

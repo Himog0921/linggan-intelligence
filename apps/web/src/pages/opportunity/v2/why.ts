@@ -1,0 +1,64 @@
+import type { CorrectionReason, OpportunityKind, Rules, WhyFacts } from './types';
+
+export const opportunityKinds: Record<OpportunityKind, string> = {
+  unanswered: '无人回答', weakly_answered: '回答不够好', external_hit_adaptable: '外部爆款可改编', own_hit_reusable: '我方爆款可复用',
+};
+
+export const correctionReasons: Record<CorrectionReason, string> = {
+  wrong_merge: '问题归并错了', not_target_audience: '不是目标人群', angle_unfit: '角度不合适', recently_done: '近期做过类似选题', other: '其他',
+};
+
+const numberFormat = new Intl.NumberFormat('zh-CN');
+export function readout(value: number | null): string {
+  return value === null ? '—' : numberFormat.format(value);
+}
+
+function gapLines(gap: WhyFacts['gap'], rules: Rules) {
+  const externalSize = readout(gap.externalCount);
+  const externalTop = readout(gap.externalTopLikes);
+  const externalLine = readout(rules.externalHitLikes);
+  const ownLine = readout(rules.ownHitReads);
+  const notDone = gap.ownCount === 0 ? '，我方没做过' : '';
+  switch (gap.kind) {
+    case 'unanswered':
+      return { short: '没人回答过', full: '已采集作品里没有回答这个问题的内容' };
+    case 'weakly_answered':
+      return { short: `现有回答未过 ${externalLine} 赞`, full: `外部 ${externalSize} 篇回答，最高 ${externalTop} 赞，未过 ${externalLine} 赞爆款线` };
+    case 'external_hit_adaptable':
+      return { short: `外部已过 ${externalLine} 赞${notDone}`, full: `外部 ${externalSize} 篇回答，最高 ${externalTop} 赞，已过 ${externalLine} 赞爆款线${notDone}` };
+    case 'own_hit_reusable':
+      return { short: `我方已过 ${ownLine} 阅读，可再做`, full: `我方发过 ${readout(gap.ownCount)} 篇，最高阅读 ${readout(gap.ownTopReads)}，已过 ${ownLine} 阅读爆款线` };
+    case null:
+      return { short: '已有内容尚未判断', full: '已有内容尚未判断' };
+  }
+}
+
+export function whyBackfill(backfill: WhyFacts['backfill']): string | null {
+  if (backfill === null) return null;
+  const reason = backfill.cause === 'guardrail_blocked' ? '草稿被内容护栏拦下'
+    : backfill.reason === null ? '被标记选错' : `被标记选错（${correctionReasons[backfill.reason]}）`;
+  return `替换第 ${readout(backfill.replacedRank)} 名「${backfill.replacedProblem}」，原因：${reason}`;
+}
+
+function rankPhrase(rank: WhyFacts['rank']) {
+  return rank.position === null ? '排名 —' : `排第 ${readout(rank.position)} 名`;
+}
+
+export function whyShort(facts: WhyFacts, rules: Rules): string {
+  const rank = facts.rank.inQueue ? '在候补中' : rankPhrase(facts.rank);
+  return `${gapLines(facts.gap, rules).short}；${rank}${facts.backfill === null ? '' : '，递补入选'}`;
+}
+
+export function whyFull(facts: WhyFacts, rules: Rules) {
+  const gap = gapLines(facts.gap, rules).full;
+  const angles = facts.feasible.anglesPending ? '角度校验未接入' : `${readout(facts.feasible.validAngles)} 个角度通过引文校验`;
+  const draft = { passed: '草稿已通过内容护栏', blocked: '草稿被内容护栏拦下', not_generated: '草稿尚未生成' }[facts.feasible.draft];
+  return {
+    demand: `近 ${rules.recentWindowDays} 天新增 ${readout(facts.demand.recentNew)} 人，累计 ${readout(facts.demand.total)} 人`,
+    gap: facts.gap.kind === null ? gap : `${opportunityKinds[facts.gap.kind]}：${gap}`,
+    feasible: `${angles}；${draft}`,
+    rank: `${rankPhrase(facts.rank)}${facts.rank.inQueue ? '，在候补中' : ''}，配额 ${readout(facts.rank.quota)} 个`,
+    rankRule: `按近 ${rules.recentWindowDays} 天新增提及人数排序，相同时比累计提及人数`,
+    backfill: whyBackfill(facts.backfill),
+  };
+}

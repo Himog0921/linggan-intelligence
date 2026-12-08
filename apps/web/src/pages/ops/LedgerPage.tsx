@@ -31,7 +31,7 @@ import { ImportedAccountDeviceDialog, NativeAccountArchiveDialog, NativeAccountE
 import { PersonName } from "./PersonName";
 import { PublicationSyncDialog } from "./PublicationSyncDialog";
 import { RowActions, type RowAction, type RowMenuItem } from "./RowActions";
-import { FieldAdoptionTag, HistoricalOwnerTag, MediaTag, PublicationCover, PublicationDetail } from "./PublicationDetail";
+import { FieldAdoptionTag, HistoricalOwnerTag, MediaTag, PublicationCover, PublicationDetail, PublicationPreview } from "./PublicationDetail";
 import type { LedgerKind } from "./OpsPage";
 type Column = { title: string; name: string; numeric?: boolean; group?: string; pin?: "left" | "right" };
 // 列按用途分组：先识别对象，再看表现，再看归属与资料；操作固定在最右。
@@ -144,7 +144,7 @@ export function LedgerPage({
   const accountRef = kind === "publications" ? params.get("account_ref") : null;
   const publicationRef = kind === "publications" ? params.get("publication_ref") : null;
   const [dates, setDates] = useState(false);
-  const [cover, setCover] = useState<string | null>(null);
+  const [cover, setCover] = useState<api.Publication | null>(null);
   const [detail, setDetail] = useState<api.Publication | null>(null);
   const [newAccount, setNewAccount] = useState(false);
   const [newPublication, setNewPublication] = useState<api.Account[] | null>(null);
@@ -471,7 +471,6 @@ export function LedgerPage({
                   key={item.ref}
                   item={item}
                   repeatDate={i > 0 && list[i - 1]?.businessDate === item.businessDate}
-                  viewScale={viewScale(list)}
                   openCover={setCover}
                   openDetail={setDetail}
                   edit={item => { setPublicationNotice(""); setEditedPublication(item); }}
@@ -596,7 +595,7 @@ export function LedgerPage({
       {sync ? <PublicationSyncDialog publications={sync.publications} requestRef={sync.requestRef} close={() => setSync(null)} /> : null}
       {newDaily ? <NativeDailyDialog pushCardsOnly={pushCardsOnly} close={() => setNewDaily(false)} /> : null}
       {editDaily ? <NativeDailyDialog item={editDaily} pushCardsOnly={pushCardsOnly} close={() => setEditDaily(null)} /> : null}
-      {editedPublication ? <NativePublicationEditDialog publication={editedPublication} accounts={publishable}
+      {editedPublication ? <NativePublicationEditDialog publication={editedPublication} accounts={publishable} viewerRef={viewerRef}
         close={() => setEditedPublication(null)} saved={setPublicationNotice} /> : null}
       {publicationLifecycle ? <NativePublicationLifecycleDialog publication={publicationLifecycle}
         close={() => setPublicationLifecycle(null)} saved={message => {
@@ -612,14 +611,9 @@ export function LedgerPage({
         ? <ImportedAccountDeviceDialog account={editingAccount} close={() => setEditingAccount(null)} />
         : editingAccount ? <NativeAccountEditDialog account={editingAccount} close={() => setEditingAccount(null)} /> : null}
       {lifecycleAccount ? <NativeAccountArchiveDialog account={lifecycleAccount.account} restore={lifecycleAccount.restore} close={() => setLifecycleAccount(null)} /> : null}
-      {cover ? <PublicationCover src={cover} close={() => setCover(null)} /> : null}
+      {cover ? <PublicationCover publication={cover} close={() => setCover(null)} /> : null}
     </>
   );
-}
-/** 阅读量条按当前页最大值取对数，只作为同页比较的第二通道，数字本身仍是唯一读数。 */
-function viewScale(items: api.Publication[]) {
-  const top = Math.max(0, ...items.map(item => item.views.state === "value" ? item.views.value ?? 0 : 0));
-  return top > 0 ? Math.log10(top + 1) : 0;
 }
 function DataBar({ value, scale }: { value: number; scale: number }) {
   const width = scale > 0 ? Math.min(100, (Math.log10(Math.max(value, 0) + 1) / scale) * 100) : 0;
@@ -628,7 +622,6 @@ function DataBar({ value, scale }: { value: number; scale: number }) {
 function PublicationRow({
   item,
   repeatDate,
-  viewScale: scale,
   openCover, openDetail,
   edit,
   lifecycle,
@@ -637,9 +630,8 @@ function PublicationRow({
 }: {
   item: api.Publication;
   repeatDate: boolean;
-  viewScale: number;
   showHistoricalOwner: boolean;
-  openCover: (src: string) => void;
+  openCover: (publication: api.Publication) => void;
   openDetail: (item: api.Publication) => void;
   edit: (item: api.Publication) => void;
   lifecycle: (item: api.Publication) => void;
@@ -675,7 +667,6 @@ function PublicationRow({
                   爆款
                 </Tag>
               ) : null}
-              {item.views.value !== null ? <DataBar value={item.views.value} scale={scale} /> : null}
               <span className={c("ops-figure")} title={f.count(item.views.value).title || undefined}>
                 {f.count(item.views.value).text}
               </span>
@@ -720,40 +711,17 @@ function PublicationRow({
         {item.publisher ? <PersonName name={item.publisher} memberRef={item.publisherMemberRef} /> : <Missing />}
       </div></td>
       <td>
-        <div className={c("ops-stack")}>
+        <div className={c("ops-publication-status")}>
           <SyncTag item={item} openSync={openSync} />
-          <MediaTag media={item.media} />
           <FieldAdoptionTag adoption={item.fieldAdoption} />
-          {showHistoricalOwner ? <HistoricalOwnerTag publication={item} /> : null}
+          {showHistoricalOwner ? <HistoricalOwnerTag publication={item} compact /> : null}
         </div>
       </td>
       <td>
-        {item.cover.available ? (
-          <button
-            type="button"
-            className={c("ops-cover")}
-            aria-label="查看封面大图"
-            onClick={() =>
-              openCover(`/ops/covers/${encodeURIComponent(item.ref)}`)
-            }
-          >
-            <img
-              src={`/ops/covers/${encodeURIComponent(item.ref)}`}
-              alt="封面"
-              loading="lazy"
-            />
-          </button>
-        ) : (
-          <div
-            className={c("ops-cover-missing")}
-            title="这条记录在工作台没有封面，或封面还没拷来"
-          >
-            <span className={c("ops-cover-glyph")} aria-hidden="true">
-              ▧
-            </span>
-            <span>封面未迁入</span>
-          </div>
-        )}
+        {item.cover.available ? <div className={c("ops-publication-status")}>
+          <PublicationPreview publication={item} onOpen={() => openCover(item)} />
+          <MediaTag media={item.media} besidePreview />
+        </div> : <MediaTag media={item.media} />}
       </td>
       <td>
         <div className={c("ops-stack")}>
@@ -808,13 +776,29 @@ const syncLabels: Record<api.Publication["sync"]["state"], string> = {
   stopped: "执行已停止",
   chain_unavailable: "状态暂不可读",
 };
+const compactSyncLabels: Partial<typeof syncLabels> = {
+  not_requested: "未同步",
+  not_submitted: "未受理",
+  waiting_execution: "等待工位",
+  awaiting_collection: "等待采集",
+  package_pending_receipt: "待核验",
+  receipt_accepted_projection_pending: "等待关联",
+  receipt_lost_authority: "授权失效",
+  receipt_accepted: "已收回执",
+  material_projected: "已关联",
+  no_qualified_result: "无结果",
+  stopped: "已停止",
+  chain_unavailable: "状态未知",
+};
 function SyncTag({ item, openSync }: { item: api.Publication; openSync?: (requestRef: string) => void }) {
   const { sync } = item;
   const requestRef = sync.requestRef;
+  const label = syncLabels[sync.state];
+  const compact = compactSyncLabels[sync.state] ?? label;
   const tone = sync.state === "material_projected" ? "success" : ["receipt_lost_authority", "no_qualified_result", "stopped"].includes(sync.state) ? "warning" : undefined;
-  if (!requestRef || !openSync) return <Tag title={openSync ? "尚未为这条发布提交同步命令" : "本次团队开放阶段不提供发布同步回执"}>{syncLabels[sync.state]}</Tag>;
-  return <button type="button" className={c("ops-sync-status")} onClick={() => openSync(requestRef)} title="打开这次同步的真实执行状态">
-    <Tag tone={tone}>{syncLabels[sync.state]}</Tag>
+  if (!requestRef || !openSync) return <Tag tone={tone} title={label}>{compact}</Tag>;
+  return <button type="button" className={c("ops-sync-status")} onClick={() => openSync(requestRef)} aria-label={label} title={label}>
+    <Tag tone={tone}>{compact}</Tag>
   </button>;
 }
 /** 账号状态分布：按显示名称汇总当前列表；未填状态单独成段，不并入任何已知状态。 */
