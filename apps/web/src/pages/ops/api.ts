@@ -105,6 +105,7 @@ function publication(r: R) {
       ]),
     })),
     publisher: sn(r, "publisher"),
+    publisherMemberRef: d.optStr(r, "publisherMemberRef"),
     historicalOwnerState: d.optStr(r, "historicalOwnerState"),
     views: { state, value, overdue: b(views, "overdue"), hit: b(views, "hit") },
     likes: nn(r, "likes"),
@@ -226,6 +227,7 @@ function account(r: R) {
     domainRef: d.optStr(r, "domainRef"),
     profileUrl: sn(r, "profileUrl"),
     deviceCode: sn(r, "deviceCode"),
+    deviceCodeVersion: d.optNum(r, "deviceCodeVersion") ?? 1,
     followerCount: nn(r, "followerCount"),
     ipLocation: sn(r, "ipLocation"),
     currentResponsibleMemberRef: sn(r, "currentResponsibleMemberRef"),
@@ -274,6 +276,8 @@ function dailyItem(r: R) {
     published: n(r, "published"),
     linksOpened: nn(r, "linksOpened"),
     followersGained: nn(r, "followersGained"),
+    returnCardsCount: d.optNum(r, "returnCardsCount"),
+    returnCardsOnly: d.optBool(r, "returnCardsOnly") === true,
     addRate: nn(r, "addRate"),
     hits: n(r, "hits"),
     monthFollowersGained: nn(r, "monthFollowersGained"),
@@ -281,6 +285,7 @@ function dailyItem(r: R) {
     execution: enumeration(r, "execution", [
       "not_published",
       "not_filled",
+      "return_cards_pending",
       "praise",
       "pending_views",
       "done",
@@ -396,6 +401,11 @@ export type NativeAccountUpdateCommand = {
 export async function updateNativeAccount(accountRef: string, command: NativeAccountUpdateCommand & { requestId: string }) {
   return nativeCommand(`/api/local/ops/native/accounts/${encodeURIComponent(accountRef)}`, command, command.requestId);
 }
+export async function updateImportedDeviceCode(accountRef: string, command: {
+  requestId: string; expectedVersion: number; deviceCode: string | null;
+}) {
+  return nativeCommand(`/api/local/ops/native/accounts/${encodeURIComponent(accountRef)}/device-code`, command, command.requestId);
+}
 export type NativeAccountLifecycleCommand = { expectedVersion: number; reason: string };
 export async function archiveNativeAccount(accountRef: string, command: NativeAccountLifecycleCommand & { requestId: string }) {
   return nativeCommand(`/api/local/ops/native/accounts/${encodeURIComponent(accountRef)}/archive`, command, command.requestId);
@@ -468,7 +478,7 @@ export async function createNativePublicationBatch(commands: readonly (NativePub
 
 export type NativeDailyCommand = {
   dailyRef?: string | null;
-  businessDate: string; linksOpenedCount: number | null; followersGained: number | null;
+  businessDate: string; linksOpenedCount: number | null; followersGained: number | null; returnCardsCount?: number;
   expectedVersion: number | null;
 };
 export async function recordNativeDaily(command: NativeDailyCommand & { requestId: string }) {

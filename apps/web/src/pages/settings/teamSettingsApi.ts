@@ -15,6 +15,7 @@ export interface TeamMember {
   groupName: string | null;
   groupHasActiveLead: boolean | null;
   latestDeactivationRef: string | null;
+  opsTestMember?: boolean;
 }
 
 export const ROLE_OPTIONS: readonly { value: TeamMember['role']; label: string; hint: string }[] = [
@@ -93,6 +94,7 @@ export function parseRoster(value: unknown): TeamMember[] {
     groupName: d.optStr(member, 'groupName'),
     groupHasActiveLead: d.optBool(member, 'groupHasActiveLead'),
     latestDeactivationRef: d.optStr(member, 'latestDeactivationRef'),
+    opsTestMember: d.optBool(member, 'opsTestMember') === true,
   })));
 }
 

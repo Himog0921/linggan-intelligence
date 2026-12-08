@@ -1,3 +1,4 @@
+import { PersonName } from "../ops/PersonName";
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ModalDialog } from '../../corpus/ModalDialog';
@@ -153,7 +154,7 @@ export function TeamSettingsPage() {
   const roster = useQuery({ queryKey: ROSTER_KEY, queryFn: ({ signal }) => api.fetchRoster(signal), retry: false, refetchOnWindowFocus: false });
   const [showInvite, setShowInvite] = useState(false);
   const [copyNotice, setCopyNotice] = useState('');
-  const [filter, setFilter] = useState<api.TeamMember['state'] | 'all'>('all');
+  const [filter, setFilter] = useState<api.TeamMember['state'] | 'test'>('active');
   const [link, setLink] = useState<LinkReceipt | null>(null);
   const [linkNotice, setLinkNotice] = useState('');
   const [editing, setEditing] = useState<MemberAccessEditor | null>(null);
@@ -190,9 +191,11 @@ export function TeamSettingsPage() {
     queryFn: ({ signal }) => api.fetchDeactivation(viewingReceipt ?? '', signal),
     enabled: viewingReceipt !== null, retry: false,
   });
-  const current = members.filter(member => member.state === 'active').length;
-  const waiting = members.filter(member => member.state === 'invited').length;
-  const visibleMembers = members.filter(member => filter === 'all' || member.state === filter);
+  const staff = members.filter(member => !member.opsTestMember);
+  const tests = members.filter(member => member.opsTestMember);
+  const current = staff.filter(member => member.state === 'active').length;
+  const waiting = staff.filter(member => member.state === 'invited').length;
+  const visibleMembers = filter === 'test' ? tests : staff.filter(member => member.state === filter);
   function closeInvite() {
     if (inviteBusy) return;
     setShowInvite(false);
@@ -308,10 +311,10 @@ export function TeamSettingsPage() {
           <ActionButton busy={roster.isFetching && !roster.isPending} onClick={() => void roster.refetch()}><IntelligenceIcon name="refresh" size={16}/>刷新</ActionButton>
         </div>
         {roster.data ? <Tabs label="成员状态" current={filter} onSelect={value => setFilter(value as typeof filter)} values={[
-          ['all', `全部 ${members.length}`],
           ['active', `可登录 ${current}`],
           ['invited', `待激活 ${waiting}`],
-          ['disabled', `已停用 ${members.length - current - waiting}`],
+          ['disabled', `已停用 ${staff.length - current - waiting}`],
+          ...(tests.length ? [['test', `测试账号 ${tests.length}`] as const] : []),
         ]} /> : null}
       </div>
       {roster.isPending ? <Status>正在读取成员名册…</Status> : null}
@@ -326,7 +329,7 @@ export function TeamSettingsPage() {
           <tbody>{visibleMembers.length ? visibleMembers.map(member => <tr key={member.memberRef}>
             <th scope="row">
               <div className={styles.memberIdentity}>
-                <b className={c('ops-ellipsis')} title={member.displayName}>{member.displayName}{member.memberRef === actor ? <span className={styles.selfTag}>当前登录</span> : null}</b>
+                <b className={c('ops-ellipsis')} title={member.displayName}><PersonName name={member.displayName} memberRef={member.memberRef} />{member.memberRef === actor ? <span className={styles.selfTag}>当前登录</span> : null}</b>
                 <small className={c('ops-ellipsis')} title={member.email}>{member.email}</small>
               </div>
             </th>
@@ -337,7 +340,7 @@ export function TeamSettingsPage() {
             <td><span className={styles.memberStatus} data-state={member.state}>{memberStatus(member)}</span></td>
             <td className={c('ops-number')}>{member.currentAccountCount}{member.state === 'disabled' && member.currentAccountCount > 0 ? <small className={styles.cellNote}>待接管</small> : null}</td>
             <td><div className={styles.actions}>
-              {member.state === 'active' ? <a href={`/ops/accounts?assign_to=${encodeURIComponent(member.memberRef)}`}>分配账号</a> : null}
+              {member.state === 'active' && !member.opsTestMember ? <a href={`/ops/accounts?assign_to=${encodeURIComponent(member.memberRef)}`}>分配账号</a> : null}
               {member.state !== 'disabled' ? <ActionButton variant="quiet" onClick={() => openAccess(member)}>角色与分组</ActionButton> : null}
               {member.state === 'active' && member.memberRef !== actor ? <ActionButton variant="quiet" busy={resetBusy === member.memberRef} disabled={resetBusy !== null && resetBusy !== member.memberRef} onClick={() => setMemberAction({ member, kind: 'reset' })}>重设密码</ActionButton> : null}
               {member.state === 'invited' ? <ActionButton variant="quiet" busy={inviteBusy} onClick={() => setMemberAction({ member, kind: 'reissue' })}>重新生成邀请</ActionButton> : null}

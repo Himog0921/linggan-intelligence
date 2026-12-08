@@ -31,6 +31,7 @@ const writesAllowed = [
   /^\/api\/local\/auth\/invitations(?:\/accept)?$/,
   /^\/api\/local\/auth\/members\/[0-9a-f-]+\/deactivate$/,
   /^\/api\/local\/ops\/native\/accounts\/[0-9a-f-]+\/responsibility$/,
+  /^\/api\/local\/ops\/native\/accounts\/[0-9a-f-]+\/device-code$/,
   /^\/api\/local\/ops\/native\/publications\/[0-9a-f-]+\/operator-changes$/,
   /^\/api\/local\/ops\/native\/publications$/,
 ];
@@ -742,6 +743,15 @@ try {
       await memberSidebar.getByRole("link", { name: "账号管理", exact: true }).waitFor();
       assert.equal(await memberSidebar.getByRole("link", { name: "团队与权限", exact: true }).count(), 0);
       const assignedRow = memberPage.getByRole("row").filter({ hasText: "SYNTHETIC 账号甲" });
+      await assignedRow.getByRole("button", { name: "编辑", exact: true }).click();
+      const device = memberPage.getByRole("dialog", { name: "编辑设备编号" });
+      await device.getByLabel("设备编号").fill("SYN-NEW-DEVICE");
+      await device.getByRole("button", { name: "保存设备编号" }).click();
+      await device.waitFor({ state: "hidden" });
+      await assignedRow.getByText("SYN-NEW-DEVICE", { exact: true }).waitFor();
+      await memberPage.reload();
+      await assignedRow.getByText("SYN-NEW-DEVICE", { exact: true }).waitFor();
+
       await assignedRow.getByRole("button", { name: /更多操作/ }).click();
       await assignedRow.getByRole("menuitem", { name: /待补阅读量/ }).click();
       const oldPublication = memberPage.getByRole("row").filter({ hasText: "合成发布 00" });
@@ -764,7 +774,7 @@ try {
         await route.abort();
       }, { times: 1 });
       await page.getByRole("button", { name: "立即停用", exact: true }).click();
-      await page.getByRole("button", { name: "重试同一停用请求" }).waitFor();
+      await page.getByText("结果未确认。可以查询或重试同一停用请求。", { exact: true }).waitFor();
       await page.reload();
       await page.getByRole("heading", { name: "合成接任运营已停用" }).waitFor();
       await page.getByRole("dialog").getByRole("link", { name: "去接管", exact: true }).click();

@@ -8,6 +8,7 @@ import { Status } from "./ui";
 import { c } from "./styles";
 import { LedgerPage } from "./LedgerPage";
 import { OverviewPage } from "./OverviewPage";
+import { isRecord } from "../../shared/api";
 import { useTeamSession } from "../../app/useTeamSession";
 const ContentLensPage = lazy(async () => ({
   default: (await import("./content/ContentLensPage")).ContentLensPage,
@@ -21,8 +22,9 @@ export function OpsPage() {
 }
 function OpsDataPage() {
   const session = useTeamSession();
-  const member = (session.data as { member?: { ref?: string; role?: string } } | undefined)?.member;
-  const role = member?.role;
+  const member = isRecord(session.data) && isRecord(session.data.member) ? session.data.member : null;
+  const memberRef = typeof member?.ref === "string" ? member.ref : "";
+  const role = typeof member?.role === "string" ? member.role : "";
   const restricted = role !== 'admin';
   const location = useLocation();
   const [params, setParams] = useSearchParams();
@@ -89,7 +91,7 @@ function OpsDataPage() {
         }} />}
       dataPageKey={current[0]}
       page={current[1]}
-      meta={current[0] === "content" ? undefined : <><span>可录入台账</span><span>历史迁入数据只读</span></>}>
+      meta={current[0] === "content" ? undefined : <><span>可录入台账</span><span>{current[0] === "accounts" ? "迁入账号可维护设备编号" : "保留历史迁入记录"}</span></>}>
         <main className={c("ops-main", current[0] === "publications" ? "ops-publications-page" : "")} aria-labelledby="ops-title">
           <h1 id="ops-title" className="v7-sr-only">
             {current[1]}
@@ -109,12 +111,13 @@ function OpsDataPage() {
             <OverviewPage key={`overview:${business}`} business={business} />
           ) : (
             <LedgerPage
-              key={`${member?.ref ?? ""}:${current[0]}:${business}`}
+              key={`${memberRef}:${current[0]}:${business}`}
               kind={current[0]}
               business={business}
               restricted={restricted}
-              viewerRef={member?.ref ?? ''}
-              role={role ?? ''}
+              viewerRef={memberRef}
+              returnCardsOnly={member?.returnCardsOnly === true}
+              role={role}
             />
           )}
         </main>

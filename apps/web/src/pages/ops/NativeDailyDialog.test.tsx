@@ -39,11 +39,26 @@ it("uses the displayed native version when correcting a daily report", async () 
   vi.mocked(api.recordNativeDaily).mockResolvedValue({
     requestRef: "request", outcome: "accepted", code: "accepted", recordRef: "daily", resultingVersion: 3, replayed: false,
   });
-  const item = { ref: "daily", source: "native" as const, nativeVersion: 2, businessDate: "2026-10-23", weekday: "五", operator: "甲", memberRef: "member", published: 0, linksOpened: null, followersGained: 0, addRate: null, hits: 0, monthFollowersGained: 0, monthPublished: 0, execution: "not_published" as const };
+  const item = { ref: "daily", source: "native" as const, nativeVersion: 2, businessDate: "2026-10-23", weekday: "五", operator: "甲", memberRef: "member", published: 0, linksOpened: null, followersGained: 0, returnCardsCount: null, returnCardsOnly: false, addRate: null, hits: 0, monthFollowersGained: 0, monthPublished: 0, execution: "not_published" as const };
   render(<QueryClientProvider client={new QueryClient()}><NativeDailyDialog item={item} close={vi.fn()} /></QueryClientProvider>);
   expect(screen.getByLabelText("日期")).toBeDisabled();
   expect(screen.getByLabelText("加微（可选）")).toHaveValue(0);
   fireEvent.click(screen.getByRole("button", { name: "保存修正" }));
   await waitFor(() => expect(api.recordNativeDaily).toHaveBeenCalledOnce());
   expect(api.recordNativeDaily).toHaveBeenCalledWith(expect.objectContaining({ businessDate: "2026-10-23", linksOpenedCount: null, followersGained: 0, expectedVersion: 2 }));
+});
+
+it("only requests returned cards for an assistant and accepts zero", async () => {
+  vi.mocked(api.recordNativeDaily).mockResolvedValue({
+    requestRef: "request", outcome: "accepted", code: "accepted", recordRef: "daily", resultingVersion: 1, replayed: false,
+  });
+  render(<QueryClientProvider client={new QueryClient()}><NativeDailyDialog returnCardsOnly close={vi.fn()} /></QueryClientProvider>);
+  expect(screen.queryByLabelText("打开（可选）")).not.toBeInTheDocument();
+  expect(screen.queryByLabelText("加微（可选）")).not.toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("日期"), { target: { value: "2026-12-08" } });
+  fireEvent.change(screen.getByLabelText("退卡数"), { target: { value: "0" } });
+  fireEvent.click(screen.getByRole("button", { name: "登记日报" }));
+  await waitFor(() => expect(api.recordNativeDaily).toHaveBeenCalledWith(expect.objectContaining({
+    businessDate: "2026-12-08", returnCardsCount: 0, linksOpenedCount: null, followersGained: null,
+  })));
 });
