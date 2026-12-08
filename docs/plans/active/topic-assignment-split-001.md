@@ -449,6 +449,61 @@ D9 已确认先实测，再决定是否实施。现状是 `executor/comment_unde
 
 独立阶段可以先把 G4 用于候选排序或隔离旁路对照，以完整目录、边界主题与未匹配结果为基线，再决定是否缩短发送目录和何时回退完整判断。本批目录只有 48 项，近七天评论输入缓存命中约 92%，优先测合批后的真实收益。 [当前请求构建](https://github.com/Himog0921/linggan-intelligence/blob/630ad54c/crates/intelligence/src/ai_foundation/topic_research_packet/assignment.rs#L159) · [当前目录接纳](https://github.com/Himog0921/linggan-intelligence/blob/630ad54c/crates/intelligence/src/topic_map_core/acceptance.rs#L60) · [旧主题内核设计](topic-map-core-001.md)
 
+### 12.7 未首领原因与新入库固定队列复核
+
+沿用 §12 的七天窗和 12 月 8 日 13:28 截面，时间均为北京时间。另用当日 13:55:45–13:56:08 的 12 次只读快照验证当时仍在发生的领取行为。执行器版本取截面和快照所在的 `630ad54c`。历史判定使用开关事件、命令回执、轮次和用量账本。条目控制表只保留首领、结算和当前状态，无法补出七天内每次领取的拒绝原因。
+
+#### 12.7.1 评论研究与候选整理为什么没有被领取
+
+184 条自动评论研究中 128 条未首领（69.6%），55 条自动候选整理中 45 条未首领（81.8%）。173 条都来自 ADHD，使用同一个模型连接。候选整理未首领条目的入队时间为 12 月 7 日 15:03:35–15:22:46，评论研究为 12 月 7 日 15:03:32 至 12 月 8 日 09:01:45。复核时全部仍为 `pending`、已到领取时间、尝试数为 0，均无各自的延期原因。
+
+| 领取条件 | 评论研究 / 候选整理 | 时间与证据 |
+|---|---:|---|
+| 指定采集范围或 blocked | 0 / 0 条有指定范围标记。无证据确认历史拦截 | 复核时 `/health.selectedCollectionRun = null`，当前启动文件与运行环境、12 月 3–4 日留存配置均无 `LINGGAN_SELECTED_COLLECTION_RUN`，留存日志无历史健康状态记录。12 月 5 日 00:55 有 3 条指定作品采集运行记录，未关联到七天内的 AI 范围条目。此时全局开关关闭，且早于本组入队。12 月 7–8 日两类自动生产本身证明对应产出时刻执行器未配置限定范围。其余历史时刻缺少配置或健康快照。 |
+| `batch_control.state`、`cancel_requested` | 0 / 0 | 截面前无本组取消回执，复核均为 `open`，且未请求取消。 |
+| 模型连接计费暂停 | 曾覆盖 69 / 45，截面为 0 / 0 | 12 月 7 日 15:45:59 记录 HTTP 402，18:30:41 同连接探测成功。59 条评论研究在恢复后才入队。这是可确认的一段中断。 |
+| `linggan_ai_control` | 0 / 0 | 两类条目从各自入队到截面的全局、执行器和对应任务开关均开启。全局先前于 12 月 3 日 13:46:54 至 12 月 5 日 10:07:09 关闭，候选整理于 12 月 7 日 15:02:35 重开，均早于本组。 |
+| 支持的任务、`lifecycle`、合同 | 0 / 0 | 两个任务均在允许列表且为 `active`，批次冻结的 `execution_contract` 与任务 `handler_contract` 一致。运营与 OCR 的附加筛选只针对各自任务。 |
+| `attempt_count`、`next_attempt_at` 和轮次 | 0 / 0 | 本组尝试数一直是 0，采样时均已到期。按截面前轮次回执及当前控制分别复核，均满足 `item.position < (last_round_no+1)*50`。 |
+| 同领域评论串行与旧条目优先 | 快照中 128 / 45 | 11 次快照中，三条已首领的旧候选整理轮流为 `running`，同域规则每次挡住全部 173 条。另一次没有运行中的同领域条目，但全部 173 条前面仍有已到期的旧重试。12 次的基础条件全部通过。 |
+
+指定采集有效时，`selected_collection_item.sql` 仅放行带相应范围标记的自动 L1 和符合合同的作者主题条目。范围 blocked 时领取直接返回，主题生产器在限定范围内跳过评论归属和定义重判，执行器也跳过自动评论清单与候选整理扫描。上述是代码行为，历史启用时段标记为 `SOURCE_INCOMPLETE`。 [领取与排序](https://github.com/Himog0921/linggan-intelligence/blob/630ad54c/crates/intelligence/src/ai_foundation/executor/queue.rs#L119-L163) · [指定范围过滤](https://github.com/Himog0921/linggan-intelligence/blob/630ad54c/crates/intelligence/src/ai_foundation/executor/selected_collection_item.sql#L1-L23) · [健康端点](https://github.com/Himog0921/linggan-intelligence/blob/630ad54c/apps/api/src/local_web.rs#L695-L712) · [执行器生产条件](https://github.com/Himog0921/linggan-intelligence/blob/630ad54c/crates/intelligence/src/ai_foundation/executor/service.rs#L204-L246) · [主题生产器](https://github.com/Himog0921/linggan-intelligence/blob/630ad54c/crates/intelligence/src/ai_foundation/topic_research_automation/producer.rs#L20-L36)
+
+**已观察到的持续卡点是旧整理条目的预算重试。** 同一领域的 `running` 检查从领取开始生效。观测的旧条目在 12 月 7 日 15:02:44–15:03:02 入队，比 173 条都早。它们反复递增领取代数，在 `running`（已领取、模型尝试仍为 0）和 `pending / daily_budget_exhausted` 间切换。预算只在领取后、派发前检查，拒绝后延 5 秒即重新参与原 FIFO。整个历史区间中这个机制占了多少秒不可恢复。 [同领域检查](https://github.com/Himog0921/linggan-intelligence/blob/630ad54c/crates/intelligence/src/ai_foundation/executor/comment_understanding_order.sql#L1-L14) · [整理延期](https://github.com/Himog0921/linggan-intelligence/blob/630ad54c/crates/intelligence/src/ai_foundation/executor/service/comment_problem_consolidation.rs#L535-L559) · [五秒退避](https://github.com/Himog0921/linggan-intelligence/blob/630ad54c/crates/intelligence/src/ai_foundation/executor/queue.rs#L93-L107)
+
+该组整理任务的冻结日上限为 110,000 token，每次要预留 104,000（64,000 输入加 40,000 输出）。12 月 7 日首笔于 15:24:34 结算 22,235 token，下一笔至少需要 126,235。12 月 8 日首笔于 00:00:43 结算 7,206 token，下一笔至少需要 111,206。两个预算日首笔结算后均无法再次通过相同额度校验。12 月 8 日截至截面，评论研究自己的日上限为 10,000,000，账本仅用 49,541，预留 104,000 仍足够。另有已经首领的条目在等向量（评论研究 15、候选整理 5），以及评论研究因向量不可用跳过 24 条、派发结果不明结束 2 条。这些属于领取后的问题，未计入 173 条。 [预留计算](https://github.com/Himog0921/linggan-intelligence/blob/630ad54c/crates/intelligence/src/ai_foundation/executor/service/research_call.rs#L119-L128) · [任务日预算](https://github.com/Himog0921/linggan-intelligence/blob/630ad54c/crates/intelligence/src/ai_foundation/executor/budget.rs#L19-L41) · [预算日时区](https://github.com/Himog0921/linggan-intelligence/blob/630ad54c/database/migrations/0131_ai_gen1_provider.sql#L192-L193)
+
+#### 12.7.2 固定新增作品队列的三段等待
+
+固定队列按作品的首次采集包接纳时间入组，只取截面前已有领域研究主用关系的作品。ADHD 904 篇，另两个活动领域合计 148 篇且无 L1 请求。下表只统计 ADHD，等待单位为分钟。尚无终点的条目保留计数，不纳入分位数。各子段分位数分别计算。
+
+| 路段 | 可观测或可重建的时点 | 样本 | P50 / P90 |
+|---|---|---:|---:|
+| 入库 → L1 | 首次接纳 → L0 就绪代理 | 877 | 305.87 / 830.31 |
+| 入库 → L1 | L0 就绪代理 → 自动开关首次同时满足 | 877 | 3,633.64 / 4,189.24 |
+| 入库 → L1 | 自动开关通过后首个估算空位 → 实际自动入队 | 877 | 282.45 / 614.00 |
+| 入库 → L1 | 实际自动入队 → 首份 L1 结论 | 868 | 6.00 / 7.52 |
+| L1 → 评论研究 | 自动清单准入 → 自动入队／实际自动入队 → 接纳 | 0 / 0 | 无终点 |
+| L1 → 评论研究 | 所用 L1 与评论材料均已接纳 → 实际交互入队 | 54 | 3.14 / 137.64 |
+| L1 → 评论研究 | 实际交互入队 → 评论结果接纳 | 36 | 2.58 / 3.49 |
+| 评论接纳 → 图谱 | 评论结果接纳 → 自动开关通过 | 36 | 1,516.42 / 3,034.19 |
+| 评论接纳 → 图谱 | 自动开关通过后首个估算空位 → 实际自动入队 | 21 | 224.41 / 314.99 |
+| 评论接纳 → 图谱 | 实际自动入队 → 图谱归属结论 | 21 | 6.71 / 9.37 |
+
+**L1 的天级等待主要发生在自动开关生效前。** 904 篇中有 882 篇首次自动入队、6 篇首次交互入队、16 篇无 L1 请求。已有请求中的 14 篇截至截面无首份结论。868 篇有自动结论，首次入库到该结论的 P50 / P90 为 4,404.97 / 4,953.37 分钟。就绪代理用首份冻结输入对应的持久证据重建，图文取可读正文或已校验图片，视频取冻结转录中最后就绪的版本，再与首次接纳和领域主用时点取较晚者。882 份自动请求中 877 份可定位证据，748 份在 12 月 7 日 14:58:43 重开前已就绪。领域 L1 在 12 月 5 日 10:07:09 至重开期间关闭，12 月 7 日 18:30:37–18:35:19 又短暂停过。开关通过后按待执行和运行中的自动条目估算首个未满时点，扫描每 5 秒运行，页长 40，每个采集范围的 `QUEUE_LIMIT = 20`，扫描完一轮可休眠 60 秒。877 篇中 770 篇在开关通过至入队间遇到满队，满队区间约占这些样本累计等待的 47.0%。空位可先给较早扫描到的作品，历史游标与逐篇预检结果未持久化。16 篇无请求没有冻结输入，无法用同一方法重建就绪时刻。 [材料条件](https://github.com/Himog0921/linggan-intelligence/blob/630ad54c/crates/evidence/src/research_dossier/readiness.rs#L49-L146) · [L1 扫描与容量](https://github.com/Himog0921/linggan-intelligence/blob/630ad54c/crates/intelligence/src/ai_foundation/content_understanding/automation.rs#L166-L211) · [扫描循环](https://github.com/Himog0921/linggan-intelligence/blob/630ad54c/crates/intelligence/src/ai_foundation/executor/service.rs#L292-L312)
+
+**自动评论的固定新增队列卡在生成清单。** ADHD 有 706 篇作品带已接纳的 9,923 条评论，其中 87 篇在 12 月 7 日 15:00 后首次接纳了 1,311 条。评论自动研究从 11 月 30 日 21:59:21 停到 12 月 7 日 14:58:43。复核窗内实际生成两份清单（12 月 7 日 15:03:00 与 12 月 8 日 09:00:03），各满 300 条。清单 SQL 从符合初筛条件的评论按首次接纳由旧到新选取，两份名单的 600 条都首次接纳于 11 月 28 日 00:31–03:26，新增作品队列的清单目标为 0。逐条的清洗资格或首次排进历史名额的时刻无法从未入选快照重建。已入选旧目标在复核时分别有 4、5 条处于 `waiting_l1`，`admission_blocked` 均为 0；这是后续提交状态，且会覆写，没有证据把新增队列等待归到这两个状态。固定队列只看到 6 篇的 54 条交互评论请求，36 条接纳，余 18 条截至截面无接纳结果。 [清单生成及刷新](https://github.com/Himog0921/linggan-intelligence/blob/630ad54c/crates/intelligence/src/ai_foundation/comment_understanding/automation.rs#L182-L242) · [选取顺序与上限](https://github.com/Himog0921/linggan-intelligence/blob/630ad54c/crates/intelligence/src/ai_foundation/comment_understanding/automation.sql#L1-L14) · [等待 L1 与准入](https://github.com/Himog0921/linggan-intelligence/blob/630ad54c/crates/intelligence/src/ai_foundation/comment_understanding/automation/submission.rs#L119-L165)
+
+**图谱的长等待主要在入队前，剩余积压已碰到主题任务自己的预算。** 对每条评论取截面前该领域、作品、评论身份最新的已接纳研究结果，36 条都有语义信号。图谱候选查询要求领域与任务开启、最新结果含信号，并限制领域全部自动窗口（含作者）中待执行和运行的数量小于 8。领域图谱自动化 12 月 5 日 10:07:09 关闭，至 12 月 7 日 15:00:55 重开。36 条开关放行时均有估算空位，等待中均遇过满队。以入队或观察截面截断，满队累计 177.67 条目小时，占 427.65 条目小时的 41.5%。21 条生成窗口并给出归属结论，另 15 条在截面前无窗口。最新来源、去重与接纳在实际写入时复核，历史扫描游标与未入队的逐请求拒绝原因未留存，首个空位是资格代理，无法确定每个请求当时排到哪一轮。12 月 8 日 07:31:53 最后一笔主题派发后，当日账本最终占用 9,911,406，余 88,594 低于下一笔预留的 120,000。13:28 截面已有 8 个待处理窗口，主题预算限制继续派发，队列满又阻止后续入队。21 条的端到端 P50 / P90 为 230.99 / 3,356.69 分钟。 [候选、容量与排序](https://github.com/Himog0921/linggan-intelligence/blob/630ad54c/crates/intelligence/src/ai_foundation/topic_research_automation/comment_candidates.sql#L9-L64) · [入队时复核](https://github.com/Himog0921/linggan-intelligence/blob/630ad54c/crates/intelligence/src/ai_foundation/topic_research_automation/comments.rs#L205-L227)
+
+#### 12.7.3 PR E 上线条件与待 Mog 确认事项
+
+1. **增量上线顺序。** 建议先修领取链路，再启用 PR E 的增量入队。PR E 可以独立审查。每日清单的 300 条门槛解释了新增没进自动研究，预算重试解释了已入队的研究又无法首领。先启用增量会让更多材料进入同一个受阻的领取队列。建议让确知当日无法预留的旧整理条目退出当日短间隔重试，并验证同领域后续合格评论可以首领、次一预算日整理任务可以继续领取，保留现有领域串行和人工正式归并。另一选项是先批准调整整理额度或单次预留，经代表性样本校验后再启用增量。这个选项可能改变花费或输出能力，也需要处理已入队批次的冻结配置。两条路径都可以先用隔离测试验证。
+2. **D9 待 Mog 确认（`DECISION_REQUIRED`），建议维持串行，不做 PR F。** §12.5 的 2.63% 是 56 个已首领自动评论条目的累计首领等待中，与同领域其他已确认评论研究或整理调用的派发至结算区间重合的比例，仅能用于解释这一小部分观察到的等待。§12.7.1 确认了模型派发前的预算重试也能造成长等待，优先修正重试。保留“修复后重测，再评估 PR F”为另一选项，样本需覆盖实际运行占用与候选重复判断。
+3. **D7 仍待数据。** 继续采用已确认的小批优先规则，等领取恢复后再用真正可领取的自动任务衡量等待，届时决定等待阈值。对照同时记录新增评论从首次接纳到清单、入队、首领和结果的数量，及候选整理的实际派发次数。
+
+本次核查只读取生产记录、启动配置及健康响应。正式归并仍由人工确认。
+
 ## 核对依据
 
 - 归属与研究要点：`crates/intelligence/src/ai_foundation/topic_research_packet/assignment.rs`、`assignment_criteria.txt`、`topic_research_packet.rs`（`publish_in`）
