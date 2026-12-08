@@ -870,3 +870,4 @@ OpportunityDetail 的空排名与未知读数：
 - `bash scripts/test-local-runtime-schema.sh` → exit 0，完整迁移链首跑与复跑、18 项 A1 断言和评论研究切换回归通过。TRUNCATE 证明包含外键引用表。子事务中暂时停用回执表的 TRUNCATE 触发器，以单独证明决策表触发器拒绝清空。
 - `bash scripts/ci-preflight.sh origin/main` → exit 0，54 项 Node 检查、3 项 Python 测试通过。 `node scripts/check-opportunity-clippy.mjs` → exit 0，机会卡目标诊断 0。
 - 验证使用隔离库。未迁移运行库，未部署。
+- `44ae09d4` 的 GitHub Delivery 14 个作业通过。收尾复核时 main 已合并 #727，整合基线更新为 `174c27dd`。#727 使用 0273，与 A4 的 0272 无撞号。运行链与 API fixture 按 0271、0272、0273 登记，两条 SQL 及其 SHA-256 均保持合并前的值。
