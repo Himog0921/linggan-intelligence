@@ -149,7 +149,8 @@ async fn postgres_read_routes() {
         "waiting_for_second_week"
     );
     assert!(historical["picks"][0]["rank"].is_null());
-    assert!(historical["picks"][0].get("owner").is_none());
+    assert!(historical["picks"][0]["owner"].is_null());
+    assert_eq!(historical["picks"][0]["actions"], json!([]));
     eprintln!("A5 synthetic WeekPage: {historical}");
     eprintln!("A5 synthetic OpportunityDetail: {detail}");
     assert_withdrawn_merge_source_cannot_open_target(&app, &db, &domain_path).await;
@@ -438,3 +439,6 @@ async fn assert_withdrawn_merge_source_cannot_open_target(
     let current = ok(app, &format!("{route}/problems/{target}")).await;
     assert_eq!(current["why"]["rank"]["inQueue"], false);
 }
+
+#[path = "commands_proof.rs"]
+mod command_tests;

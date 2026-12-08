@@ -692,6 +692,7 @@ apply_migrations() {
   apply_migration_once "0263_ops_daily_push_cards" "$project_root/database/migrations/0263_ops_daily_push_cards.sql"
   apply_migration_once "0270_comment_research_incremental" "$project_root/database/migrations/0270_comment_research_incremental.sql"
   apply_migration_once "0271_comment_consolidation_registration" "$project_root/database/migrations/0271_comment_consolidation_registration.sql"
+  apply_migration_once "0272_opportunity_v2_commands" "$project_root/database/migrations/0272_opportunity_v2_commands.sql"
   apply_migration_once "0273_ops_publication_detail_session_source" "$project_root/database/migrations/0273_ops_publication_detail_session_source.sql"
 }
 

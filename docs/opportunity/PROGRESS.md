@@ -846,3 +846,28 @@ OpportunityDetail 的空排名与未知读数：
   "why": {"backfill": null, "demand": {"recentNew": null, "total": null}, "feasible": {"anglesPending": true, "draft": "not_generated", "validAngles": null}, "gap": {"externalCount": null, "externalTopLikes": null, "kind": null, "ownCount": null, "ownTopReads": null}, "rank": {"inQueue": false, "position": null, "quota": 8}}
 }
 ```
+
+## 2026-12-07 A4 机会卡 v2 命令与周页账本接入
+
+- A4 基于已包含 A5 的 main。main 的 #723 占用 0263 后，A4 顺延到 0264，登记本机迁移链和 API 隔离 fixture。迁移新增不可变命令回执和账本投影视图。周页、详情的 pick 与命令回执共用 PickCard 查询。保留决策冻结的名次，纠正与撤销进入 handled。
+- 领取记录登录会话内的成员。纠正按发布关联决定是否撤回，当前周按冻结顺序递补。撤销恢复原入选，未承诺的递补回到候补。同一请求身份重放不会追加决定。Q-59 隐藏撤回来源占位卡的所有动作，直接命令继续按账本处理，回执重放继续遮盖已撤回的来源内容。
+- 外部回答判断由 B1 提供，判错生效由 B6 接入。当前无法验证作品与问题之间的外部回答关联，判错入口返回 `dispute_target_invalid`。撤回草稿在机会卡账本生效，创作工作台保留原记录。纠正原因已记录，重新研究、角度生成及资格策略的后续处理等相应模块接入。
+- 实际验证：`bash scripts/test-opportunity-postgres.sh --v2-read` → exit 0，2 项 A2 调度单测、1 项 A2 快照集成测试、1 项 HTTP 开关测试、1 项 A5 读接口集成测试和 1 项 A4 命令集成测试通过。命令验证覆盖并发领取、纠正与撤销、同一身份重放和冲突、递补恢复、周页及详情与命令回执一致、撤回来源占位与回执重放遮盖。
+- `bash scripts/test-local-runtime-schema.sh` → exit 0，完整迁移链首跑与复跑、18 项 A1 断言、评论研究切换回归通过。`bash scripts/ci-preflight.sh origin/main` → exit 0，54 项 Node 检查与 3 项 Python 测试通过。机会卡定向 Clippy 检查 → exit 0，目标诊断 0。
+- 迁移和命令只在隔离库验证。未迁移运行库，未部署，未调用模型或真实采集。
+- 独立只读审阅候选 `20c949e5`，发现两项阻断。修复保留回执当时输出的定义引用，用于检查后来撤回的来源。递补账本只保留来源引用，按读取时的权限解析标题。发布以已关联的不可变版本为准，纠正与撤销避开同时写入的运营发布证据。
+- 整合 main 后重跑 `bash scripts/test-opportunity-postgres.sh --v2-read` → exit 0，6 项通过。新增样例覆盖撤销合并后限制原目标，以及运营恢复发布时拒绝并发纠正、恢复后只记为选错。
+- 对 `83907629` 的增量复核确认发布竞态已解决，并发现重放要在同一条查询中核对旧来源撤回状态和替代展示字段。重放保留原回执的账本状态，只遮盖来源字段和动作。追加用例在后续纠正已改变入选状态时复放旧领取回执，并检查状态仍与原回执一致。
+- GitHub 创作工作台回归定位到标题种子测试在构造隔离库时移除了两条发布关联迁移，导致 A4 的发布视图无表可读。测试改为只跳过自身的 0185，保留发布时间线依赖及原有断言。
+- 实际验证：夹具修复后 `bash scripts/test-content-workbench-postgres.sh` → exit 0，131 项通过，其中创作资产 41 项。GitHub Delivery 在 `54edd1d6` 通过。随后 main 合并 #725 并推进到 0271，A4 整合 `ceb46a4f`，顺延至 0272。迁移内容保持原 SHA-256，登记依次为 0263、0270、0271、0272。
+
+## 2026-12-08 A4 合并前审阅修复
+
+- 从 `667e9dd4` 整合 main `55f4d6df`，链头为 0271。直接更新尚未合并的 0272 及 API fixture 的 SHA-256。不可变回执只保存 11 个账本事实字段，首次响应与重放共用实时 PickCard 查询。重放保留原命令结果，卡片按当前账本和 Q-54、Q-55、Q-59 可见性生成。
+- 发布关联锁冲突返回 409 `opportunity_command_busy`，事务失败不持久化决定或回执。同一个 `requestRef` 在锁释放后可重试。当前周递补按取候补时的资格跳过已降回候选的问题。独立复核指出取候补后评论研究仍可改变资格，读接口继续按读取时的可见性处理。
+- Q-60 登记工作台草稿撤回及 C1 的发布计数口径。Q-61 登记纠正原因后果待接入，等待负责人裁定。
+- 实际验证按顺序执行。 `bash scripts/test-opportunity-postgres.sh --v2-read` → exit 0，6 项通过。覆盖回执事实列直查、重放结果稳定、撤回遮盖、忙时无写入及同请求重试、次位递补。
+- `bash scripts/test-local-runtime-schema.sh` → exit 0，完整迁移链首跑与复跑、18 项 A1 断言和评论研究切换回归通过。TRUNCATE 证明包含外键引用表。子事务中暂时停用回执表的 TRUNCATE 触发器，以单独证明决策表触发器拒绝清空。
+- `bash scripts/ci-preflight.sh origin/main` → exit 0，54 项 Node 检查、3 项 Python 测试通过。 `node scripts/check-opportunity-clippy.mjs` → exit 0，机会卡目标诊断 0。
+- 验证使用隔离库。未迁移运行库，未部署。
+- `44ae09d4` 的 GitHub Delivery 14 个作业通过。收尾复核时 main 已合并 #727，整合基线更新为 `174c27dd`。#727 使用 0273，与 A4 的 0272 无撞号。运行链与 API fixture 按 0271、0272、0273 登记，两条 SQL 及其 SHA-256 均保持合并前的值。

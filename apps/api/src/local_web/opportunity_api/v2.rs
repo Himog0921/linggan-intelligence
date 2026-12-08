@@ -1,4 +1,5 @@
-//! HTTP boundary for the independent v2 read version.
+//! HTTP boundary for opportunity v2.
+mod commands;
 use super::{LocalWebState, OpportunityAccess, local_read_json_error, reply};
 use axum::{
     Extension, Json, Router,
@@ -46,6 +47,7 @@ pub(super) fn routes(v1: bool, v2: bool) -> Router<LocalWebState> {
             "/api/local/opportunity/v2/domains/{domain}/problems/{problem}/works",
             get(works),
         )
+        .merge(commands::routes())
         .layer(middleware::from_fn_with_state(gate.clone(), guard));
     Router::new()
         .route("/api/local/opportunity/v2/status", get(status))
