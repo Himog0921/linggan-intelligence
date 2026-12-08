@@ -12,6 +12,7 @@ import uuid
 sys.dont_write_bytecode = True
 SOURCE_ROOT = Path(__file__).resolve().parents[3]
 LABELS = ["com.linggan-intelligence." + part for part in ("local-runtime", "patrol-worker", "media-worker", "ai-executor")]
+SYNTHETIC_PASSWORD = "0123456789abcdef" * 3
 
 
 class InstallFlow(unittest.TestCase):
@@ -24,6 +25,7 @@ class InstallFlow(unittest.TestCase):
             folder.mkdir()
         for base in (self.source, self.runtime):
             folder = base / "scripts/runtime"; folder.mkdir(parents=True)
+            shutil.copy2(SOURCE_ROOT / "scripts/local-runtime.sh", base / "scripts/local-runtime.sh")
             for name in ("install.sh", "sync.sh", "launch.sh", "drain.zsh", "plist.zsh", "ai_guard.py", "ai_snapshot.py"):
                 shutil.copy2(SOURCE_ROOT / "scripts/runtime" / name, folder / name)
             for name in ("prepare-web.sh", "prepare-pi-adapter.sh"):
@@ -32,17 +34,17 @@ class InstallFlow(unittest.TestCase):
             shutil.copy2(SOURCE_ROOT / "crates/contracts/src/ai_limits.json", resource)
             migrations = base / "database/migrations"; migrations.mkdir(parents=True)
             for name in ("0131_ai_gen1_provider", "0140_ai_gen1_writing"): (migrations / (name + ".sql")).write_text("-- synthetic migration name only\n")
-            (base / ".env").write_text("POSTGRES_USER=linggan_dev_admin\nPOSTGRES_PASSWORD=SYNTHETIC-NOT-A-SHARED-CREDENTIAL\nPOSTGRES_DB=synthetic_owned\nPOSTGRES_PORT=54321\nLINGGAN_LOCAL_PORT=3001\n")
+            (base / ".env").write_text(f"POSTGRES_USER=linggan_dev_admin\nPOSTGRES_PASSWORD={SYNTHETIC_PASSWORD}\nPOSTGRES_DB=synthetic_owned\nPOSTGRES_PORT=54321\nLINGGAN_LOCAL_PORT=3001\n")
             worker = base / "apps/worker/src/shutdown.rs"; worker.parent.mkdir(parents=True)
             worker.write_text("// synthetic marker: write_drain_ack\n")
         fixture = SOURCE_ROOT / "scripts/runtime/tests/fake_commands.py"
-        for command in ("git", "launchctl", "docker", "cargo", "plutil", "pgrep", "lsof", "sleep"):
+        for command in ("git", "launchctl", "docker", "cargo", "plutil", "pgrep", "lsof", "sleep", "psql"):
             file = self.bin / command; shutil.copy2(fixture, file); file.chmod(0o700)
         child = subprocess.Popen(["/usr/bin/true"]); pid = child.pid; child.wait()
         row = {"instanceRef": str(uuid.uuid4()), "generation": "7", "processId": pid, "sourceRevision": "a" * 40, "state": "running"}
         self.state = {"source": str(self.source), "runtime": str(self.runtime), "support": str(self.support),
                       "head": "a" * 40, "target": "b" * 40, "trace": str(self.root / "trace.jsonl"), "pid": pid,
-                      "password": "SYNTHETIC-NOT-A-SHARED-CREDENTIAL", "loaded": {label: True for label in LABELS},
+                      "password": SYNTHETIC_PASSWORD, "loaded": {label: True for label in LABELS},
                       "disabled": {LABELS[1]: True, LABELS[2]: True, LABELS[3]: False},
                       "snapshot": {"contract": "ai-drain-snapshot.v1", "databaseKey": "synthetic-cluster:owned:123:public",
                                    "runningInvocations": 0, "runningItems": 0, "sessionLockHeld": True, "executor": row}}
@@ -231,10 +233,59 @@ class InstallFlow(unittest.TestCase):
         self.assertFalse(self.state["loaded"][LABELS[3]])
         self.assertTrue((self.agents / (LABELS[3] + ".plist")).is_file())
 
-    def test_migration_preparation_stops_all_four_without_reset_build_bootstrap_or_permit(self):
+    def test_migration_preparation_stops_all_four_and_issues_only_migration_permit(self):
         result = self.execute("--prepare-migration"); self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
         self.assert_no_switch(); self.assertFalse(any(self.state["loaded"].values()))
         self.assertFalse((self.support / "runtime-drain/worker-update-permit").exists())
+        permit = json.loads((self.support / "runtime-drain/migration-permit").read_text())
+        self.assertEqual(permit["from"], "a" * 40)
+        self.assertEqual(permit["target"], "b" * 40)
+        self.assertEqual(permit["databaseKey"], self.state["snapshot"]["databaseKey"])
+        self.assertEqual(permit["ai"]["state"], "drained")
+
+    def test_external_migration_rejects_invalid_target_or_unsettled_work(self):
+        for checkout in (self.source, self.runtime):
+            with (checkout / ".env").open("a") as env:
+                env.write("LINGGAN_POSTGRES_CONTAINER=synthetic_external\n")
+        result = self.execute("--prepare-migration")
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        for fault, diagnostic in (("port", "does not publish the installed loopback port"),
+                                  ("mount", "is not a container bind mount"),
+                                  ("database", "ai_drain_database_mismatch"),
+                                  ("inflight", "ai_drain_not_settled"),
+                                  ("unreconciled", "ai_drain_has_unreconciled_returned_response"),
+                                  ("credential", "must be a lowercase hexadecimal local secret")):
+            with self.subTest(fault=fault):
+                state = json.loads(json.dumps(self.state))
+                if fault in ("port", "mount"):
+                    state[f"external_{fault}_mismatch"] = True
+                if fault == "database":
+                    state["snapshot"]["databaseKey"] = "other-cluster:owned:123:public"
+                if fault == "inflight":
+                    state["snapshot"]["runningInvocations"] = 1
+                if fault == "unreconciled":
+                    state["external_unreconciled_response"] = True
+                if fault == "credential":
+                    state["password"] = SYNTHETIC_PASSWORD + "@"
+                    for checkout in (self.source, self.runtime):
+                        env = checkout / ".env"
+                        env.write_text(env.read_text().replace(SYNTHETIC_PASSWORD, state["password"]))
+                self.state_file.write_text(json.dumps(state))
+                trace_path = self.root / "trace.jsonl"
+                trace_path.unlink()
+                result = subprocess.run(["/bin/bash", str(self.source / "scripts/local-runtime.sh"), "migrate-external"],
+                                        env=self.environment, text=True, capture_output=True, timeout=15)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(diagnostic, result.stderr)
+                trace = [json.loads(line) for line in trace_path.read_text().splitlines()] if trace_path.exists() else []
+                self.assertFalse(any(row[:2] == ["docker", "compose"] for row in trace))
+                self.assertFalse(any(row[0] == "psql" and row[-2] != "-qAtc" and row[-1] != "-q" for row in trace))
+                self.assertFalse(any(state["password"] in part for row in trace for part in row))
+                if fault == "unreconciled":
+                    self.assertTrue(any(row[0] == "psql" and row[-1] == "-q" for row in trace))
+                if fault == "credential":
+                    self.assertFalse(any(row[0] == "psql" for row in trace))
+                    self.assertNotIn(state["password"], result.stderr)
 
     def test_failed_stale_and_wrong_database_receipts_never_switch_code(self):
         for fault in ("ack_source", "ack_generation", "failed_ack", "inflight", "database"):

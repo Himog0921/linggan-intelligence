@@ -92,7 +92,7 @@ if applied="$(PGPASSWORD="$POSTGRES_PASSWORD" docker exec --env PGPASSWORD \
   done
   if (( ${#pending} > 0 )); then
     log "拒绝启动：有 ${#pending} 个迁移未应用 —— ${pending[*]}"
-    log "请先执行：./scripts/local-runtime.sh migrate"
+    log "按部署手册排空后执行 ./scripts/local-runtime.sh migrate（Compose）或 migrate-external（外置运行库）。"
     exit 1
   fi
   log "迁移台账已是最新"

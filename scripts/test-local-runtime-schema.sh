@@ -35,20 +35,21 @@ created=1
 for _ in {1..30};do docker exec "$proof_container" pg_isready -h 127.0.0.1 -p 5432 -U "$proof_user" -d "$proof_database" >/dev/null 2>&1 && break;sleep 1;done
 docker exec "$proof_container" pg_isready -h 127.0.0.1 -p 5432 -U "$proof_user" -d "$proof_database" >/dev/null 2>&1 || { echo 'runtime schema proof PostgreSQL did not become TCP-ready within 30 seconds' >&2; exit 1; }
 psql_in_container(){ docker exec -i "$proof_container" psql -X -v ON_ERROR_STOP=1 -U "$proof_user" -d "$proof_database" "$@"; }
+migration_psql(){ psql_in_container "$@"; }
 # Evaluate the source functions, with only the migration body's connection/startup
 # preamble omitted. Production ordering, historical scaffold and checksums are unchanged.
 python3 - "$project_root/scripts/local-runtime.sh" > "$proof_dir/migration-functions.sh" <<'PY'
 import re,sys
 source=open(sys.argv[1]).read()
-for name in ['prepare_historical_comment_schema','apply_migration_once','migrate']:
+for name in ['verify_no_unreconciled_returned_response','prepare_historical_comment_schema',
+             'ensure_migration_ledger','apply_migration_once','apply_migrations']:
  match=re.search(r'^'+name+r'\(\) \{\n.*?^\}',source,re.M|re.S)
  if not match:raise SystemExit('missing runtime function '+name)
  body=match.group()
- if name=='migrate':
-  start=body.index('  ensure_migration_ledger\n')
-  body='migrate() {\n'+body[start:]
+ if name=='apply_migrations':
+  body=body.replace('apply_migrations() {','migrate() {',1)
  print(body)
- if name=='migrate':
+ if name=='apply_migrations':
   boundary='  apply_migration_once "0196_content_understanding" '
   if boundary not in body:raise SystemExit('missing content understanding migration boundary')
   prefix=body[:body.index(boundary)]
@@ -59,12 +60,9 @@ for name in ['prepare_historical_comment_schema','apply_migration_once','migrate
   prefix=body[:body.index(boundary)]
   print(prefix.replace('migrate() {','migrate_before_comment_cutover() {',1)+'}')
 PY
-ensure_migration_ledger(){ psql_in_container >/dev/null <<'SQL'
-CREATE TABLE IF NOT EXISTS linggan_local_schema_migration(migration_id text PRIMARY KEY,migration_sha256 text NOT NULL CHECK(migration_sha256 ~ '^[0-9a-f]{64}$'),applied_at timestamptz NOT NULL DEFAULT clock_timestamp());
-SQL
-}
 # shellcheck disable=SC1090
 source "$proof_dir/migration-functions.sh"
+verify_no_unreconciled_returned_response
 migrate > "$proof_dir/first.log" 2>&1
 migrate > "$proof_dir/repeat.log" 2>&1
 legacy="$(psql_in_container -Atc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public' AND (table_name LIKE 'linggan_comment_study_%' OR table_name LIKE 'linggan_topic_map_research_%' OR table_name IN('linggan_creator_discovery_policy','linggan_creator_discovery_work_analysis','linggan_creator_discovery_author_analysis','linggan_comment_research_stage','linggan_comment_problem_dispatch','linggan_comment_problem_stage_result'))")"
@@ -75,6 +73,38 @@ expected_head="$(sed -n 's/^  apply_migration_once "\([^"]*\)" .*/\1/p' "$projec
 [[ -n "$expected_head" && "$head" == "$expected_head" ]] || { echo "Migration head $head is not the last registered migration $expected_head" >&2; exit 1; }
 printf '{"head":"%s","retiredTables":%s,"freshAndRepeatPassed":true,"scope":"ordered schema migration only"}\n' "$head" "$legacy" > "$proof_dir/result.json"
 echo 'Fresh and repeat runtime schema migration passed; retired tables absent.'
+# Real table shapes with synthetic terminal controls, so the check has no dependencies
+# on providers, request bodies, or an executor running a model.
+psql_in_container > "$proof_dir/drain-seed.log" 2>&1 <<'SQL'
+BEGIN;
+SET LOCAL session_replication_role=replica;
+INSERT INTO linggan_ai_batch_item_control (item_ref, invocation_ref, state, usable, failure_code, finished_at)
+VALUES ('00000000-0000-4000-8000-000000000001','00000000-0000-4000-8000-000000000011','failed',false,'ai_dispatch_unknown',now()),
+       ('00000000-0000-4000-8000-000000000002','00000000-0000-4000-8000-000000000012','failed',false,'ai_dispatch_unknown',now());
+INSERT INTO linggan_ai_returned_response (item_ref, invocation_ref, publication, response, lease_token, reconciled_at, local_state)
+VALUES ('00000000-0000-4000-8000-000000000002','00000000-0000-4000-8000-000000000012','{}','',gen_random_uuid(),now(),'failed');
+COMMIT;
+SQL
+verify_no_unreconciled_returned_response
+psql_in_container > "$proof_dir/drain-unreconciled-seed.log" 2>&1 <<'SQL'
+BEGIN;
+SET LOCAL session_replication_role=replica;
+INSERT INTO linggan_ai_returned_response (item_ref, invocation_ref, publication, response, lease_token)
+VALUES ('00000000-0000-4000-8000-000000000001','00000000-0000-4000-8000-000000000011','{}','',gen_random_uuid());
+COMMIT;
+SQL
+if verify_no_unreconciled_returned_response 2> "$proof_dir/drain-unreconciled.log"; then
+  echo 'External migration guard accepted a saved but unreconciled dispatch' >&2; exit 1
+fi
+grep -Fq 'ai_drain_has_unreconciled_returned_response' "$proof_dir/drain-unreconciled.log"
+psql_in_container > "$proof_dir/drain-cleanup.log" 2>&1 <<'SQL'
+BEGIN;
+SET LOCAL session_replication_role=replica;
+DELETE FROM linggan_ai_returned_response WHERE invocation_ref IN ('00000000-0000-4000-8000-000000000011','00000000-0000-4000-8000-000000000012');
+DELETE FROM linggan_ai_batch_item_control WHERE item_ref IN ('00000000-0000-4000-8000-000000000001','00000000-0000-4000-8000-000000000002');
+COMMIT;
+SQL
+echo 'External migration guard distinguished unsettled responses from terminal unknowns.'
 if ! psql_in_container < "$project_root/scripts/sql/opportunity-v2-a1-proof.sql" > "$proof_dir/opportunity-v2-a1.log" 2>&1; then
   cat "$proof_dir/opportunity-v2-a1.log" >&2
   exit 1

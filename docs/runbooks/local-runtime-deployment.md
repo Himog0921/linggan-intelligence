@@ -174,18 +174,31 @@ curl -s http://127.0.0.1:3000/health | python3 -c 'import json,sys; print(json.l
 
 这条约束从旧模式沿用，理由没变：**一个开机自启的服务不该顺手改数据库结构**。
 
-但代码现在会自动跟到 main，所以同步脚本必须主动检查——否则新代码撞上没跑的迁移，
-报出来的是一堆 SQL 错误，而不是一句「该迁移了」。检查到有未应用迁移时服务拒绝启动，
-日志里会列出是哪几个，处置方式固定：
+同步脚本会核对固定发布版本的迁移列表和数据库台账。发现待应用迁移时，服务拒绝启动并在日志中列出对应迁移。Compose 数据库按以下顺序维护，`target_sha` 为本次发布的完整提交 SHA。
 
 ```bash
-cd /Users/moglenny/proma/linggan-intelligence
-./scripts/runtime/install.sh --prepare-migration
+./scripts/runtime/install.sh --prepare-migration --target-sha "$target_sha"
 ./scripts/local-runtime.sh migrate
-./scripts/runtime/install.sh
+./scripts/runtime/install.sh --target-sha "$target_sha"
 ```
 
-`--prepare-migration` 会先通过旧巡检 worker 的 drain 回执，再停止 API 与媒体 worker；该模式不切换代码、不重启服务。持久数据库的 `migrate` 会检查三个 launchd 服务、对应进程和 3000 端口都已停止，否则拒绝继续。增量迁移成功后再用普通 `install.sh` 同步并启动三个服务。不要在服务运行时直接调用 `migrate`。
+`--prepare-migration` 核对巡检和 AI 排空后退出四个运行服务，并记录独立的迁移凭证。运行目录和启动版本保持在原版本。持久数据库的两个迁移入口都检查四个 launchd 服务、对应进程和已配置的 API 监听端口。迁移完成后用普通 `install.sh` 同步并启动已启用的服务。
+
+### 使用独立容器的外置运行库
+
+在目标已进入 `origin/main` 的干净发布 checkout 操作。发布目录和已安装运行目录的 `.env` 应使用同一套数据库、容器和 API 端口设置。数据库密码须沿用运行时数据库 URI 支持的小写十六进制格式。用 `LINGGAN_POSTGRES_CONTAINER` 指定外置容器，并确认容器以 bind mount 挂载 PostgreSQL 数据目录，只把数据库端口发布到 `127.0.0.1` 的 `POSTGRES_PORT`。操作终端须能调用 `psql`。开始维护前核对加密备份及校验回执。
+
+将 `target_sha` 设置为本次发布的完整提交 SHA，然后依次执行：
+
+```bash
+./scripts/runtime/install.sh --prepare-migration --target-sha "$target_sha"
+./scripts/local-runtime.sh migrate-external
+./scripts/runtime/install.sh --target-sha "$target_sha"
+```
+
+外置入口通过运行态的回环连接认证，核对实际数据目录挂载、排空凭证中的源码版本和数据库身份，以及当前在途派发。它复用 Compose 入口的迁移顺序、单文件事务和 SHA-256 台账，可以在同一次排空窗口重复执行并核对已登记迁移。Compose 数据库继续使用 `migrate`。
+
+端口、挂载、排空凭证、数据库身份或已登记校验和不匹配时，在写入相关迁移前中止并保留错误回执。若发现未结算派发，或发现 `ai_dispatch_unknown` 已保存回执但仍待对账，在写迁移台账前暂停发布并交由 Mog 确认。安装后复核运行目录、健康接口和四个服务的启动身份，核对迁移台账头与发布版本。
 
 **已知边界**：开机时 API 可能比 Docker PostgreSQL 先起来。此时读不到台账，脚本会记录
 「读不到迁移台账」并**跳过检查继续启动**——硬拦会让服务在数据库没起来时永远起不来。
