@@ -1,6 +1,6 @@
 use super::*;
 use crate::ai_foundation::{
-    batch_store::{self, BatchInput, BatchKind},
+    batch_store::{self, BatchInput, BatchKind, CreateBatch},
     content_understanding::topic_tests::configure_tasks_for_test,
     executor::ExecutorSession,
     store::Command,
@@ -20,13 +20,16 @@ async fn selected_collection_claim_skips_backlog_and_survives_worker_restart() {
     let outside = support::work(&db, "old-queued-work", "SYNTHETIC unrelated source").await;
     let selected = support::work(&db, "selected-work", "SYNTHETIC selected source").await;
     let collection_run = Uuid::new_v4();
-    let old_l1 = queue_l1(&db, outside, None).await;
+    let old_l1 = queue_l1(&db, outside, None, BatchKind::Automatic).await;
+    let interactive_outside = queue_l1(&db, outside, None, BatchKind::Interactive).await;
+    let interactive_inside =
+        queue_l1(&db, selected, Some(collection_run), BatchKind::Interactive).await;
     let old = queue_topic(&db, outside, None, "[]").await;
     let old_selected = queue_topic(&db, selected, None, "[]").await;
     let mislabeled = queue_topic(&db, outside, Some(collection_run), "[]").await;
     let comment = queue_topic(&db, selected, Some(collection_run), "[{}]").await;
     let approved = queue_topic(&db, selected, Some(collection_run), "[]").await;
-    let selected_l1 = queue_l1(&db, selected, Some(collection_run)).await;
+    let selected_l1 = queue_l1(&db, selected, Some(collection_run), BatchKind::Automatic).await;
     let mut owner = ExecutorSession::acquire(
         &db,
         "synthetic-before-restart",
@@ -54,7 +57,9 @@ async fn selected_collection_claim_skips_backlog_and_survives_worker_restart() {
         .expect("selected author Core remains claimable after higher-priority exclusions");
     assert_eq!(item.item_ref, approved);
     let mut tx = fence.begin(&db, true).await.unwrap();
-    for denied in [old_l1, old, old_selected, mislabeled, comment] {
+    for denied in [
+        old_l1, old, old_selected, mislabeled, comment, interactive_inside, interactive_outside,
+    ] {
         assert!(
             !selected_item_allowed_in(&mut tx, denied, &filter)
                 .await
@@ -177,7 +182,12 @@ async fn queue_topic(
     item
 }
 
-async fn queue_l1(db: &Database, work: Uuid, collection_run: Option<Uuid>) -> Uuid {
+async fn queue_l1(
+    db: &Database,
+    work: Uuid,
+    collection_run: Option<Uuid>,
+    kind: BatchKind,
+) -> Uuid {
     let command_ref = Uuid::new_v4();
     let mut command = Command::begin(
         db,
@@ -208,7 +218,7 @@ async fn queue_l1(db: &Database, work: Uuid, collection_run: Option<Uuid>) -> Uu
         command_ref,
         task,
         config,
-        BatchKind::Automatic,
+        kind,
         &inputs,
         &hash,
     )
@@ -225,4 +235,76 @@ async fn queue_l1(db: &Database, work: Uuid, collection_run: Option<Uuid>) -> Uu
         .bind(config).bind(batch).bind(item).execute(&mut *command.tx).await.unwrap();
     command.finish(json!({"itemRef":item})).await.unwrap();
     item
+}
+
+#[tokio::test]
+#[ignore = "owned isolated PostgreSQL; no model dispatch"]
+async fn small_interactive_claims_take_priority_and_stop_at_two_running() {
+    let (db, model) = support::setup("small_interactive_claim_priority").await;
+    let model_config = Uuid::new_v4();
+    sqlx::query("INSERT INTO linggan_model_config(config_ref,model_ref,capability_ref,input_token_limit,output_token_limit,timeout_seconds,max_attempts,thinking_level) SELECT $1,model_ref,capability_ref,input_token_limit,output_token_limit,timeout_seconds,max_attempts,'high' FROM linggan_model_config WHERE config_ref=$2")
+        .bind(model_config).bind(model).execute(db.pool()).await.unwrap();
+    configure_tasks_for_test(&db, model_config).await;
+    let automatic = queue_l1_batch(&db, BatchKind::Automatic, 1).await;
+    let large = queue_l1_batch(&db, BatchKind::Interactive, 9).await;
+    let small = queue_l1_batch(&db, BatchKind::Interactive, 8).await;
+    let single = queue_l1_batch(&db, BatchKind::Interactive, 1).await;
+    let owner = ExecutorSession::acquire(&db, "synthetic-priority", 4).await.unwrap();
+    let claim = || claim_next(&db, owner.fence());
+
+    let (first, second) = tokio::join!(claim(), claim());
+    let first = first.unwrap().unwrap();
+    let second = second.unwrap().unwrap();
+    assert_eq!((first.batch_ref, second.batch_ref), (small, small));
+    assert_eq!(claim().await.unwrap().unwrap().batch_ref, single);
+    let older = claim().await.unwrap().unwrap();
+    assert_eq!(older.batch_ref, automatic);
+    older.skip_unattempted(&db, "synthetic_done").await.unwrap();
+    let fifo = claim().await.unwrap().unwrap();
+    assert_eq!(fifo.batch_ref, large);
+    first.skip_unattempted(&db, "synthetic_done").await.unwrap();
+    let resumed = claim().await.unwrap().unwrap();
+    assert_eq!((resumed.batch_ref, resumed.position), (small, 2));
+
+    fifo.skip_unattempted(&db, "synthetic_done").await.unwrap();
+    let mut last = claim().await.unwrap().unwrap();
+    for pos in 1..9 {
+        assert_eq!((last.batch_ref, last.position), (large, pos));
+        last.skip_unattempted(&db, "synthetic_done").await.unwrap();
+        if pos < 8 {
+            last = claim().await.unwrap().unwrap();
+        }
+    }
+    assert!(claim().await.unwrap().is_none(), "a free slot cannot take a third item from the priority batch");
+}
+
+async fn queue_l1_batch(db: &Database, kind: BatchKind, count: usize) -> Uuid {
+    let (task_config_ref, expected_task_revision): (Uuid, i64) = sqlx::query_as(
+        "SELECT current_config_ref,revision FROM linggan_ai_task_setting WHERE task_key='content_understanding'",
+    )
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    batch_store::create_batch(
+        db,
+        &CreateBatch {
+            command_ref: Uuid::new_v4(),
+            task_key: TaskKey::ContentUnderstanding,
+            expected_task_revision,
+            task_config_ref,
+            kind,
+            items: (0..count)
+                .map(|position| BatchInput {
+                    item_key: position.to_string(),
+                    input: InputRef::ContentUnderstanding {
+                        request_ref: Uuid::new_v4(),
+                        collection_run_ref: None,
+                    },
+                })
+                .collect(),
+        },
+    )
+    .await
+    .unwrap()
+    .batch_ref
 }
