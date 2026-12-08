@@ -231,26 +231,35 @@ pub fn topic_response(prompt: &str) -> Option<Value> {
             json!({"contract":"comment-problem-review.v1","checks":packet["proposal"]["decisions"].as_array()?.iter().map(|d|json!({"signalOrdinal":d["signalOrdinal"],"verdict":"pass","reason":"synthetic pairwise review"})).collect::<Vec<_>>()}),
         ),
         "topic-map.assignment.v2" => {
-            let input=&packet["input"];
-            let units=input["units"].as_array()?;
-            let candidate=input["definitions"].as_array()?.first();
-            let mut decisions=Vec::new();
-            for unit in units {
-                let has_evidence=unit["evidence"].as_array().is_some_and(|rows|!rows.is_empty());
-                let matched=candidate.filter(|_| has_evidence && unit["sourceUnitId"] != "u2");
-                let status=if matched.is_some() { "matched" } else if has_evidence { "unmatched" } else { "uncertain" };
-                decisions.push(json!({"discussionIndex":unit["discussionIndex"],"status":status,
-                    "matches":matched.map(|d|vec![json!({"topicRef":d["topicRef"],"definitionRef":d["definitionRef"],"reason":"合成证据命中"})]).unwrap_or_default(),
-                    "reason":"SYNTHETIC 来源要点及其对应边界","candidateLabel":(status=="unmatched").then_some("正文末尾的核对方法")}));
-            }
-            let research=if input["mode"]=="author" {
-                let first=units.first()?["evidence"].as_array()?.first()?;
-                let cite=json!([{"f":first["fragmentIndex"],"q":first["text"]}]);
+            let input = &packet["input"];
+            let units = input["units"].as_array()?;
+            let candidate = input["definitions"].as_array()?.first();
+            let decisions = assignment_decisions(units, candidate);
+            let research = if input["mode"] == "author" {
+                let first = units.first()?["evidence"].as_array()?.first()?;
+                let cite = json!([{"f":first["fragmentIndex"],"q":first["text"]}]);
                 json!({"s":[{"l":"核对正文","e":cite}],"j":{"m":"begin_practice","s":[],"o":[],"p":"unknown","r":"合成实践陈述","e":cite},"rm":[],
                     "a":[{"l":"合成角度","t":"如何核对正文末尾","q":"逐句核对保留的内容","e":cite}],
                     "p":[{"n":"核对正文","h":"可能需要核对工具","q":"是否需要工具","x":"可能只是提醒","e":cite}],"l":["合成夹具"]})
-            } else {Value::Null};
-            Some(json!({"contract":"topic-map.assignment.v2","research":research,"decisions":decisions}))
+            } else {
+                Value::Null
+            };
+            Some(
+                json!({"contract":"topic-map.assignment.v2","research":research,"decisions":decisions}),
+            )
+        }
+        "topic-map.assignment-unit.v1" => {
+            let input = &packet["input"];
+            let candidate = input["definitions"].as_array()?.first();
+            let sources: Option<Vec<Value>> = input["sources"]
+                .as_array()?
+                .iter()
+                .map(|source| {
+                    let decisions = assignment_decisions(source["units"].as_array()?, candidate);
+                    Some(json!({"sourceKey":source["sourceKey"],"decisions":decisions}))
+                })
+                .collect();
+            Some(json!({"contract":packet["contract"],"sources":sources?}))
         }
         "topic-map.extract.quotes.v1" => {
             let fragments = packet["input"]["fragments"].as_array()?;
@@ -276,4 +285,25 @@ pub fn topic_response(prompt: &str) -> Option<Value> {
         }
         _ => None,
     }
+}
+
+fn assignment_decisions(units: &[Value], candidate: Option<&Value>) -> Vec<Value> {
+    let mut decisions = Vec::new();
+    for unit in units {
+        let has_evidence = unit["evidence"]
+            .as_array()
+            .is_some_and(|rows| !rows.is_empty());
+        let matched = candidate.filter(|_| has_evidence && unit["sourceUnitId"] != "u2");
+        let status = if matched.is_some() {
+            "matched"
+        } else if has_evidence {
+            "unmatched"
+        } else {
+            "uncertain"
+        };
+        decisions.push(json!({"discussionIndex":unit["discussionIndex"],"status":status,
+                    "matches":matched.map(|d|vec![json!({"topicRef":d["topicRef"],"definitionRef":d["definitionRef"],"reason":"合成证据命中"})]).unwrap_or_default(),
+                    "reason":"SYNTHETIC 来源要点及其对应边界","candidateLabel":(status=="unmatched").then_some("正文末尾的核对方法")}));
+    }
+    decisions
 }

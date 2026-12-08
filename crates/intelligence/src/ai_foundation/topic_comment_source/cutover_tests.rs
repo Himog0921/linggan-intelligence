@@ -85,7 +85,31 @@ async fn author_and_comment_automatic_cutover_reentry() {
     assert_eq!(automation::tick(&db, &mut None).await.unwrap(), 2);
     let next = pending(&db).await;
     assert_eq!(next.len(), 2);
-    assert!(next.iter().all(|(_, c)| *c == current));
+    let configs: Vec<(bool, Uuid)> = sqlx::query_as(
+        "SELECT i.input_ref->>'kind'='topic_assignment_unit',b.task_config_ref
+         FROM linggan_ai_batch_item i JOIN linggan_ai_batch b USING(batch_ref)
+         WHERE i.item_ref=ANY($1) ORDER BY 1",
+    )
+    .bind(next.iter().map(|(item, _)| *item).collect::<Vec<_>>())
+    .fetch_all(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(configs[1], (true, current));
+    assert!(!configs[0].0);
+    let matches_legacy: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM linggan_topic_research_v2_config v
+         JOIN linggan_ai_task_config cfg USING(task_config_ref)
+         JOIN linggan_ai_task_config active ON active.task_config_ref=$2
+         WHERE v.task_config_ref=$1
+           AND cfg.model_config_ref=active.model_config_ref
+           AND cfg.budget_mode=active.budget_mode)",
+    )
+    .bind(configs[0].1)
+    .bind(current)
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    assert!(matches_legacy);
     assert_eq!(automation::tick(&db, &mut None).await.unwrap(), 0);
     let executor =
         crate::ai_foundation::executor::ExecutorSession::acquire(&db, "synthetic-cutover", 4)

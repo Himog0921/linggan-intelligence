@@ -473,11 +473,11 @@ async fn exercise(variant: &'static str) {
     }
     let requests = endpoint.requests.lock().unwrap().clone();
     assert_eq!(requests.len(), if matches!(variant,"normal"|"empty_catalog") || automatic_retry { 3 } else { 2 });
-    // The first run is pinned to V1 even after the setting advances; the later run starts on V2.
+    // Author v6 keeps its compatible prompt. Each batch still pins its own Skill revision.
     for request in &requests[1..2] {
         let system = wire::text(request, "system");
         assert!(
-            system.contains("METHOD V1") && system.contains("SKILL V1"),
+            system.contains("packet.input.assignmentCriteria") && system.contains("SKILL V1"),
             "{system}"
         );
         assert!(!system.contains("METHOD V2") && !system.contains("SKILL V2"));
@@ -485,7 +485,7 @@ async fn exercise(variant: &'static str) {
     if matches!(variant,"normal"|"empty_catalog") || automatic_retry {
         let system = wire::text(&requests[2], "system");
         assert!(
-            system.contains("METHOD V2") && system.contains("SKILL V2"),
+            system.contains("packet.input.assignmentCriteria") && system.contains("SKILL V2"),
             "{system}"
         );
         assert!(!system.contains("METHOD V1") && !system.contains("SKILL V1"));

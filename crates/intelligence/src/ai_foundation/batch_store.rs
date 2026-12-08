@@ -64,14 +64,24 @@ pub enum InputRef {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         collection_run_ref: Option<Uuid>,
     },
+    TopicAssignmentUnit {
+        unit_ref: Uuid,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        collection_run_ref: Option<Uuid>,
+    },
     CreatorAccountResearch {
         request_ref: Uuid,
     },
     CreatorWorkResearch {
         request_ref: Uuid,
     },
-    OperatingDirection { run_ref: Uuid },
-    OpsTitleLabel { run_ref: Uuid, shard_index: u32 },
+    OperatingDirection {
+        run_ref: Uuid,
+    },
+    OpsTitleLabel {
+        run_ref: Uuid,
+        shard_index: u32,
+    },
     CommentResearchUnit {
         unit_ref: Uuid,
     },
@@ -133,11 +143,17 @@ impl InputRef {
             Self::TopicResearch { stage_number, .. } => {
                 task == TaskKey::TopicResearch && *stage_number == 0 && !trial
             }
+            Self::TopicAssignmentUnit { .. } => task == TaskKey::TopicResearch && !trial,
             Self::CreatorAccountResearch { .. } => {
                 task == TaskKey::CreatorAccountResearch && !trial
             }
             Self::CreatorWorkResearch { .. } => task == TaskKey::CreatorResearch && !trial,
-            Self::OperatingDirection { .. } => matches!(task, TaskKey::DirectionListDraft | TaskKey::DirectionProposal) && !trial,
+            Self::OperatingDirection { .. } => {
+                matches!(
+                    task,
+                    TaskKey::DirectionListDraft | TaskKey::DirectionProposal
+                ) && !trial
+            }
             Self::OpsTitleLabel { .. } => task == TaskKey::OpsTitleLabel && !trial,
             Self::CommentResearchUnit { .. } => task == TaskKey::CommentUnderstanding && !trial,
             Self::CommentProblemConsolidation { .. } => {
@@ -155,10 +171,13 @@ impl InputRef {
                 task == TaskKey::ContentUnderstandingDeep && !trial
             }
             Self::Note { .. } => task == TaskKey::NoteInterpretation,
-            Self::DirectionSample { .. } => trial && matches!(
-                task,
-                TaskKey::DirectionListDraft | TaskKey::DirectionProposal
-            ),
+            Self::DirectionSample { .. } => {
+                trial
+                    && matches!(
+                        task,
+                        TaskKey::DirectionListDraft | TaskKey::DirectionProposal
+                    )
+            }
             Self::PublicAuthor { .. } => task == TaskKey::AuthorOrgIdentity,
             Self::WritingSession { .. } => task == TaskKey::WritingAssistant,
         }
@@ -195,7 +214,9 @@ impl BatchKind {
         }
         match task {
             TaskKey::ModelProbe => self == Self::Probe,
-            TaskKey::ContentUnderstanding | TaskKey::CommentUnderstanding | TaskKey::CommentProblemConsolidation => {
+            TaskKey::ContentUnderstanding
+            | TaskKey::CommentUnderstanding
+            | TaskKey::CommentProblemConsolidation => {
                 matches!(self, Self::Interactive | Self::Automatic)
             }
             TaskKey::ContentUnderstandingDeep
@@ -315,6 +336,18 @@ pub(crate) async fn insert_batch(
             super::admission::check_queue_input_scope(tx, task, config, &item.input).await?;
         }
     }
+    insert_batch_records(tx, command, task, config, kind, items, hash).await
+}
+
+pub(super) async fn insert_batch_records(
+    tx: &mut Transaction<'_, Postgres>,
+    command: Uuid,
+    task: TaskKey,
+    config: Uuid,
+    kind: BatchKind,
+    items: &[BatchInput],
+    hash: &str,
+) -> Result<Uuid, FoundationError> {
     let batch = Uuid::new_v4();
     sqlx::query("INSERT INTO linggan_ai_batch(batch_ref,task_key,task_config_ref,kind,inputs_sha256,item_count,command_ref) VALUES($1,$2,$3,$4,$5,$6,$7)")
         .bind(batch).bind(task.as_str()).bind(config).bind(kind.as_str()).bind(hash).bind(items.len() as i32).bind(command).execute(&mut **tx).await?;
@@ -348,7 +381,13 @@ pub async fn create_batch(
     {
         return Err(FoundationError::Invalid);
     }
-    if request.items.iter().any(|i| matches!(i.input, InputRef::OperatingDirection {..})) {return Err(FoundationError::Invalid);}
+    if request
+        .items
+        .iter()
+        .any(|i| matches!(i.input, InputRef::OperatingDirection { .. }))
+    {
+        return Err(FoundationError::Invalid);
+    }
     let hash = input_hash(request.task_key, &request.items, false)?;
     let payload = json!({"task":request.task_key,"expectedTaskRevision":request.expected_task_revision,"config":request.task_config_ref,"kind":request.kind,"inputsHash":hash});
     let mut command = Command::begin(db, request.command_ref, "batch", &payload).await?;

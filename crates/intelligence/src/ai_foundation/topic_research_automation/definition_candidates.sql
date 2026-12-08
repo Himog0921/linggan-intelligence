@@ -64,6 +64,6 @@ SELECT * FROM changed c
 WHERE ($2::uuid IS NULL OR (c.domain_ref,c.window_ref)>($2::uuid,$3::uuid))
  AND NOT EXISTS(SELECT 1 FROM linggan_ai_command cmd WHERE cmd.command_ref=c.command_ref)
  AND NOT EXISTS(SELECT 1 FROM linggan_topic_research_window w JOIN linggan_topic_research_run r USING(run_ref)
-  JOIN linggan_topic_research_stage s USING(window_ref) JOIN linggan_ai_batch_item_control ctl USING(item_ref)
-  WHERE r.domain_ref=c.domain_ref AND w.input_hash=c.input_hash AND ctl.state IN('pending','running'))
-ORDER BY c.domain_ref,c.window_ref LIMIT 8
+  JOIN linggan_topic_research_window_outcome ctl USING(window_ref)
+  WHERE r.domain_ref=c.domain_ref AND w.input_hash=c.input_hash AND (ctl.state IN('pending','running') OR ctl.failure_code='ai_dispatch_unknown'))
+ORDER BY c.domain_ref,c.window_ref LIMIT 48

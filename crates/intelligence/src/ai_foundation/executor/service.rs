@@ -29,6 +29,7 @@ mod ops_title_label;
 mod operating_direction;
 mod research_call;
 mod returned;
+mod topic_assignment_unit;
 mod topic_research;
 mod work_comparison;
 #[derive(Debug, Serialize)]
@@ -396,7 +397,14 @@ async fn fill_slots(
                     creator_research::execute(&db, &item, secrets.as_ref(), &adapter).await
                 }
                 TaskKey::TopicResearch => {
-                    topic_research::execute(&db, &item, secrets.as_ref(), &adapter).await
+                    if matches!(
+                        &item.input,
+                        super::super::batch_store::InputRef::TopicAssignmentUnit { .. }
+                    ) {
+                        topic_assignment_unit::execute(&db, &item, secrets.as_ref(), &adapter).await
+                    } else {
+                        topic_research::execute(&db, &item, secrets.as_ref(), &adapter).await
+                    }
                 }
                 _ => Err(ExecutorError::Invalid),
             };

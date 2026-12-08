@@ -12,6 +12,18 @@ pub(crate) async fn check_queue_input_scope(
     config: Uuid,
     input: &InputRef,
 ) -> Result<(), FoundationError> {
+    if let InputRef::TopicAssignmentUnit { unit_ref, .. } = input {
+        if task != TaskKey::TopicResearch {
+            return Err(FoundationError::Invalid);
+        }
+        let kind: String = sqlx::query_scalar(
+            "SELECT source_kind FROM linggan_topic_assignment_unit WHERE unit_ref=$1",
+        )
+        .bind(unit_ref)
+        .fetch_one(&mut **tx)
+        .await?;
+        return check_topic_assignment_scope(tx, config, kind == "comment").await;
+    }
     if task == TaskKey::OpsTitleLabel {
         if !matches!(input, InputRef::OpsTitleLabel {..}) {
             return Err(FoundationError::Invalid);
@@ -97,6 +109,26 @@ pub(crate) async fn check_queue_input_scope(
                 "author_bio_egress_not_approved".into(),
             ]));
         }
+    }
+    Ok(())
+}
+
+pub(super) async fn check_topic_assignment_scope(
+    tx: &mut Transaction<'_, Postgres>,
+    config: Uuid,
+    comments: bool,
+) -> Result<(), FoundationError> {
+    let task = TaskKey::TopicResearch;
+    require_egress(tx, task, config, "note_material", "egress_not_approved").await?;
+    if comments {
+        require_egress(
+            tx,
+            task,
+            config,
+            "comment_material",
+            "comment_egress_not_approved",
+        )
+        .await?;
     }
     Ok(())
 }

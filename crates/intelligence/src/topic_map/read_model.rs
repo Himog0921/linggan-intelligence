@@ -336,6 +336,9 @@ impl SourceRevision {
                     | "linggan_topic_research_stage"
                     | "linggan_topic_research_stage_result"
                     | "linggan_topic_research_result"
+                    | "linggan_topic_assignment_unit"
+                    | "linggan_topic_assignment_unit_window"
+                    | "linggan_topic_assignment_window_failure"
                     | "linggan_topic_map_discussion_unit"
                     | "linggan_topic_map_unit_resolution"
                     | "linggan_topic_map_unit_assignment"
@@ -553,6 +556,9 @@ const SOURCE_TABLES: &[&str] = &[
     "linggan_topic_map_viewed",
     "linggan_topic_map_work_annotation",
     "linggan_topic_material_member",
+    "linggan_topic_assignment_unit",
+    "linggan_topic_assignment_unit_window",
+    "linggan_topic_assignment_window_failure",
     "linggan_topic_research_dispatch",
     "linggan_topic_research_result",
     "linggan_topic_research_run",

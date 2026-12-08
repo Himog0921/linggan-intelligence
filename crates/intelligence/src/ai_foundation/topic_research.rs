@@ -77,6 +77,44 @@ pub(super) async fn retry_automatic(
     .await
 }
 
+/// Author v6 keeps the old prompt contract during P1, while the provider,
+/// Skill and quota come from the same revision of the current task setting.
+async fn author_v2_config_in(
+    tx: &mut Transaction<'_, Postgres>,
+    active: Uuid,
+) -> Result<Uuid, FoundationError> {
+    let selects_unit_prompt: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM linggan_ai_task_config cfg
+         JOIN linggan_ai_selectable_prompt_version prompt ON prompt.version_ref=cfg.prompt_version_ref
+         WHERE cfg.task_config_ref=$1)",
+    ).bind(active).fetch_one(&mut **tx).await?;
+    if !selects_unit_prompt {
+        return Ok(active);
+    }
+    let legacy: Uuid = sqlx::query_scalar(
+        "SELECT cfg.prompt_version_ref FROM linggan_topic_research_v2_config compatible
+         JOIN linggan_ai_task_config cfg USING(task_config_ref)
+         JOIN linggan_ai_prompt_version prompt ON prompt.version_ref=cfg.prompt_version_ref
+         ORDER BY prompt.version_no DESC LIMIT 1",
+    )
+    .fetch_one(&mut **tx)
+    .await?;
+    let configuration: Uuid = sqlx::query_scalar(
+        "SELECT md5('topic-assignment-v2-config:'||$1::uuid::text||':'||$2::uuid::text)::uuid",
+    )
+    .bind(active)
+    .bind(legacy)
+    .fetch_one(&mut **tx)
+    .await?;
+    sqlx::query("INSERT INTO linggan_ai_task_config(task_config_ref,task_key,model_config_ref,skill_version_ref,
+         execution_contract,material_columns,budget_mode,daily_token_limit,allowed_tools,origin,prompt_version_ref)
+        SELECT $1,task_key,model_config_ref,skill_version_ref,execution_contract,material_columns,
+               budget_mode,daily_token_limit,allowed_tools,'seed',$2
+        FROM linggan_ai_task_config WHERE task_config_ref=$3 ON CONFLICT(task_config_ref) DO NOTHING")
+        .bind(configuration).bind(legacy).bind(active).execute(&mut **tx).await?;
+    Ok(configuration)
+}
+
 async fn start_inner(
     db: &Database,
     request: &Start,
@@ -137,7 +175,8 @@ async fn start_inner(
                 .bind(task.as_str())
                 .fetch_one(&mut *command.tx)
                 .await?;
-        configurations.push(lock_setting(&mut command.tx, task, revision).await?);
+        let active = lock_setting(&mut command.tx, task, revision).await?;
+        configurations.push(author_v2_config_in(&mut command.tx, active).await?);
     }
     let cutoff = linggan_evidence::research_dossier::cutoff_in(&mut command.tx, None).await?;
     if let Some(core) = expected_core.filter(|_| collection_run_ref.is_some()) {
@@ -213,7 +252,7 @@ async fn start_inner(
         }
     }
     if kind == BatchKind::Automatic {
-        let pending: i64 = sqlx::query_scalar("SELECT count(DISTINCT w.window_ref) FROM linggan_topic_research_run r JOIN linggan_topic_research_window w USING(run_ref) JOIN linggan_topic_research_stage s USING(window_ref) JOIN linggan_ai_batch_item i USING(item_ref) JOIN linggan_ai_batch b USING(batch_ref) JOIN linggan_ai_batch_item_control c USING(item_ref) WHERE r.domain_ref=$1 AND b.kind='automatic' AND c.state IN('pending','running') AND i.input_ref->>'collectionRunRef' IS NOT DISTINCT FROM $2::uuid::text")
+        let pending: i64 = sqlx::query_scalar("SELECT count(DISTINCT s.item_ref) FROM linggan_topic_research_run r JOIN linggan_topic_research_window w USING(run_ref) JOIN linggan_topic_research_stage s USING(window_ref) JOIN linggan_ai_batch_item i USING(item_ref) JOIN linggan_ai_batch b USING(batch_ref) JOIN linggan_ai_batch_item_control c USING(item_ref) WHERE r.domain_ref=$1 AND b.kind='automatic' AND c.state IN('pending','running') AND i.input_ref->>'collectionRunRef' IS NOT DISTINCT FROM $2::uuid::text")
             .bind(request.domain_ref).bind(collection_run_ref).fetch_one(&mut *command.tx).await?;
         if pending >= 8 {
             return Err(FoundationError::AdmissionDenied(vec![
@@ -277,7 +316,7 @@ pub(crate) async fn frozen_in(
     tx: &mut Transaction<'_, Postgres>,
     window: Uuid,
 ) -> Result<ResearchInput, FoundationError> {
-    let row=sqlx::query("SELECT w.work_ref,w.input_refs,r.domain_ref,COALESCE(w.input_refs->>'configRef',r.configurations->>0)::uuid AS config_ref,to_char(r.knowledge_cutoff AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS cutoff FROM linggan_topic_research_window w JOIN linggan_topic_research_run r USING(run_ref) WHERE window_ref=$1").bind(window).fetch_optional(&mut **tx).await?.ok_or(FoundationError::NotFound)?;
+    let row=sqlx::query("SELECT w.work_ref,w.input_refs,r.domain_ref,COALESCE(w.input_refs->>'configRef',r.configurations->>0)::uuid AS config_ref,COALESCE(w.input_refs->>'assignmentSourceCutoff',to_char(r.knowledge_cutoff AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')) AS cutoff FROM linggan_topic_research_window w JOIN linggan_topic_research_run r USING(run_ref) WHERE window_ref=$1").bind(window).fetch_optional(&mut **tx).await?.ok_or(FoundationError::NotFound)?;
     let manifest: Value = row.get("input_refs");
     if manifest["inputContract"] == super::topic_comment_source::CONTRACT {
         let request = serde_json::from_value(manifest["semanticRequestRef"].clone())
@@ -318,9 +357,9 @@ fn single_manifest(input: &ResearchInput) -> Value {
     manifest
 }
 pub async fn read(db: &Database, domain: Uuid) -> Result<Value, FoundationError> {
-    let rows=sqlx::query("SELECT r.run_ref,r.work_refs,r.created_at::text AS created_at,count(DISTINCT w.window_ref) AS windows,bool_and(w.input_refs->>'executionMode'='single_pass') AS single_pass,count(*) FILTER(WHERE c.state='succeeded') AS succeeded,count(*) FILTER(WHERE c.state='failed' OR (c.state='skipped' AND c.failure_code IS DISTINCT FROM 'topic_assignment_not_required')) AS failed,count(*) FILTER(WHERE c.state IN('pending','running')) AS pending,jsonb_agg(jsonb_build_object('windowRef',w.window_ref,'workRef',w.work_ref,'stageNumber',s.stage_number,'taskKey',b.task_key,'state',c.state,'failureCode',c.failure_code,'waitReason',c.wait_reason,'nextAttemptAt',schedule.next_attempt_at,'researchFailure',(SELECT result.core_json->>'researchFailure' FROM linggan_topic_research_result result WHERE result.window_ref=w.window_ref),'rejectedUnitCount',coalesce((SELECT jsonb_array_length(result.core_json->'rejectedUnits') FROM linggan_topic_research_result result WHERE result.window_ref=w.window_ref AND w.input_refs->>'executionMode'='single_pass'),0),'batchRef',b.batch_ref) ORDER BY w.window_ref,s.stage_number) AS stages FROM linggan_topic_research_run r JOIN linggan_topic_research_window w USING(run_ref) JOIN linggan_topic_research_stage s USING(window_ref) JOIN linggan_ai_batch_item item USING(item_ref) JOIN linggan_ai_batch b USING(batch_ref) JOIN linggan_ai_research_item_outcome c USING(item_ref) JOIN linggan_ai_batch_item_control schedule USING(item_ref) WHERE r.domain_ref=$1 GROUP BY r.run_ref ORDER BY r.created_at DESC,r.run_ref DESC LIMIT 30")
+    let rows=sqlx::query(concat!(include_str!("topic_research/observed_stages.sql"), "SELECT r.run_ref,r.work_refs,r.created_at::text AS created_at,count(DISTINCT w.window_ref) AS windows,bool_and(w.input_refs->>'executionMode'='single_pass') AS single_pass,count(*) FILTER(WHERE c.state='succeeded') AS succeeded,count(*) FILTER(WHERE c.state='failed' OR (c.state='skipped' AND c.failure_code IS DISTINCT FROM 'topic_assignment_not_required')) AS failed,count(*) FILTER(WHERE c.state IN('pending','running')) AS pending,jsonb_agg(jsonb_build_object('windowRef',w.window_ref,'workRef',w.work_ref,'stageNumber',c.stage_number,'taskKey',b.task_key,'state',c.state,'failureCode',c.failure_code,'waitReason',c.wait_reason,'nextAttemptAt',schedule.next_attempt_at,'researchFailure',(SELECT result.core_json->>'researchFailure' FROM linggan_topic_research_result result WHERE result.window_ref=w.window_ref),'rejectedUnitCount',coalesce((SELECT jsonb_array_length(result.core_json->'rejectedUnits') FROM linggan_topic_research_result result WHERE result.window_ref=w.window_ref AND w.input_refs->>'executionMode'='single_pass'),0),'batchRef',b.batch_ref) ORDER BY w.window_ref,c.stage_number) AS stages FROM observed_stages c JOIN linggan_topic_research_run r USING(run_ref) JOIN linggan_topic_research_window w USING(window_ref) JOIN linggan_ai_batch_item item USING(item_ref) JOIN linggan_ai_batch b USING(batch_ref) JOIN linggan_ai_batch_item_control schedule USING(item_ref) WHERE r.domain_ref=$1 GROUP BY r.run_ref ORDER BY r.created_at DESC,r.run_ref DESC LIMIT 30"))
         .bind(domain).fetch_all(db.pool()).await?;
-    let summary:Value=sqlx::query_scalar("SELECT jsonb_build_object('pendingStageCount',count(*) FILTER(WHERE c.state IN('pending','running')),'succeededStageCount',count(*) FILTER(WHERE c.state='succeeded'),'failedStageCount',count(*) FILTER(WHERE c.state='failed' OR (c.state='skipped' AND c.failure_code IS DISTINCT FROM 'topic_assignment_not_required'))) FROM linggan_topic_research_run r JOIN linggan_topic_research_window w USING(run_ref) JOIN linggan_topic_research_stage s USING(window_ref) JOIN linggan_ai_research_item_outcome c USING(item_ref) WHERE r.domain_ref=$1").bind(domain).fetch_one(db.pool()).await?;
+    let summary:Value=sqlx::query_scalar(concat!(include_str!("topic_research/observed_stages.sql"), "SELECT jsonb_build_object('pendingStageCount',count(*) FILTER(WHERE c.state IN('pending','running')),'succeededStageCount',count(*) FILTER(WHERE c.state='succeeded'),'failedStageCount',count(*) FILTER(WHERE c.state='failed' OR (c.state='skipped' AND c.failure_code IS DISTINCT FROM 'topic_assignment_not_required'))) FROM observed_stages c WHERE c.domain_ref=$1")).bind(domain).fetch_one(db.pool()).await?;
     Ok(
         json!({"summary":summary,"domainRef":domain,"methodVersion":CONTRACT,"runs":rows.iter().map(|r|json!({"runRef":r.get::<Uuid,_>("run_ref"),"executionMode":if r.get::<Option<bool>,_>("single_pass")==Some(true){"single_pass"}else{"legacy_four_stage"},"workRefs":r.get::<Vec<Uuid>,_>("work_refs"),"createdAt":r.get::<String,_>("created_at"),"windowCount":r.get::<i64,_>("windows"),"succeededStageCount":r.get::<i64,_>("succeeded"),"failedStageCount":r.get::<i64,_>("failed"),"pendingStageCount":r.get::<i64,_>("pending"),"stages":r.get::<Value,_>("stages")})).collect::<Vec<_>>()}),
     )
@@ -343,7 +382,7 @@ pub async fn cancel(db: &Database, request: &Cancel) -> Result<Value, Foundation
     if !exists {
         return Err(FoundationError::NotFound);
     }
-    let batches:Vec<Uuid>=sqlx::query_scalar("SELECT i.batch_ref FROM linggan_topic_research_window w JOIN linggan_topic_research_stage s USING(window_ref) JOIN linggan_ai_batch_item i USING(item_ref) WHERE w.run_ref=$1 ORDER BY i.batch_ref").bind(request.run_ref).fetch_all(&mut *command.tx).await?;
+    let batches:Vec<Uuid>=sqlx::query_scalar("SELECT DISTINCT i.batch_ref FROM linggan_topic_research_window w JOIN linggan_topic_research_stage s USING(window_ref) JOIN linggan_ai_batch_item i USING(item_ref) WHERE w.run_ref=$1 ORDER BY i.batch_ref").bind(request.run_ref).fetch_all(&mut *command.tx).await?;
     for batch in batches {
         batch_store::cancel_in(&mut command.tx, batch).await?;
     }
