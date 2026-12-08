@@ -1,4 +1,4 @@
-use super::{SNAPSHOT_MAX_AGE_MINUTES, Selection};
+use super::{SNAPSHOT_MAX_AGE_MINUTES, Selection, week_receipt};
 use crate::automation_readiness::{Signal, SignalState, record_transitions_in_period};
 use linggan_storage_postgres::Database;
 use serde::Serialize;
@@ -108,60 +108,72 @@ fn signal(week: &str, state: SignalState, summary: &str, evidence: serde_json::V
     }
 }
 
-async fn record(db: &Database, signal: Signal) -> Result<bool, sqlx::Error> {
-    Ok(
-        !record_transitions_in_period(db, &[signal], KEY, Some("week"))
-            .await?
-            .is_empty(),
-    )
+pub(super) async fn lock_receipt_boundary(
+    tx: &mut Transaction<'_, Postgres>,
+    domain: Uuid,
+    week: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))")
+        .bind(format!("opportunity_v2_receipt:{domain}:{week}"))
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
+}
+
+fn completed(week: &str) -> Signal {
+    signal(week, SignalState::Ok, "本周机会卡名单已生成", json!(null))
 }
 
 pub(super) async fn record_completed(db: &Database, week: &str) -> Result<(), sqlx::Error> {
-    record(
-        db,
-        signal(week, SignalState::Ok, "本周机会卡名单已生成", json!(null)),
-    )
-    .await?;
-    Ok(())
+    let mut tx = db.pool().begin().await?;
+    record_transitions_in_period(&mut tx, &[completed(week)], KEY, Some("week")).await?;
+    tx.commit().await
 }
 
 pub(super) async fn record_attempt(
     db: &Database,
+    domain: Uuid,
     attempt: &DeferredAttempt,
 ) -> Result<(), sqlx::Error> {
+    let mut tx = db.pool().begin().await?;
+    lock_receipt_boundary(&mut tx, domain, &attempt.week).await?;
+    let has_receipt = week_receipt(&mut tx, domain, &attempt.week)
+        .await?
+        .is_some();
     let state = if attempt.overdue {
         SignalState::Alert
     } else {
         SignalState::Warn
     };
-    let summary = if attempt.overdue {
-        format!("上海周一中午后尚无本周机会卡名单 ({})", attempt.week)
+    let signal = if has_receipt {
+        completed(&attempt.week)
     } else {
-        "本周机会卡选择等待重试".into()
+        let summary = if attempt.overdue {
+            format!("上海周一中午后尚无本周机会卡名单 ({})", attempt.week)
+        } else {
+            "本周机会卡选择等待重试".into()
+        };
+        signal(
+            &attempt.week,
+            state,
+            &summary,
+            json!({"reason":attempt.reason}),
+        )
     };
-    let signal = signal(
-        &attempt.week,
-        state,
-        &summary,
-        json!({"reason":attempt.reason}),
-    );
-    let log = || {
+    let transitions = record_transitions_in_period(&mut tx, &[signal], KEY, Some("week")).await;
+    if !has_receipt
+        && (admit_deferred_log() || transitions.as_ref().is_ok_and(|rows| !rows.is_empty()))
+    {
         eprintln!(
             "{}",
             json!({
                 "event":"opportunity_v2_weekly_selection_deferred",
                 "week":attempt.week, "reason":attempt.reason, "state":state
             })
-        )
-    };
-    let logged = admit_deferred_log();
-    if logged {
-        log();
+        );
     }
-    if record(db, signal).await? && !logged {
-        log();
-    }
-    Ok(())
+    transitions?;
+    tx.commit().await
 }
 
 pub(super) fn admit_deferred_log() -> bool {

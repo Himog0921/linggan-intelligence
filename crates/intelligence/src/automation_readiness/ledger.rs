@@ -53,32 +53,34 @@ pub async fn record_transitions(
     signals: &[Signal],
     evaluator: &str,
 ) -> Result<Vec<Transition>, sqlx::Error> {
-    record_transitions_in_period(database, signals, evaluator, None).await
+    let mut tx = database.pool().begin().await?;
+    let written = record_transitions_in_period(&mut tx, signals, evaluator, None).await?;
+    tx.commit().await?;
+    Ok(written)
 }
 
 /// An alert can start a new episode when its period changes, even if its state repeats.
 /// The caller supplies the evidence field carrying the period for each signal in this call.
 pub(crate) async fn record_transitions_in_period(
-    database: &Database,
+    tx: &mut Transaction<'_, Postgres>,
     signals: &[Signal],
     evaluator: &str,
     period_field: Option<&str>,
 ) -> Result<Vec<Transition>, sqlx::Error> {
-    let mut tx = database.pool().begin().await?;
     sqlx::query("SET LOCAL statement_timeout='5s'")
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
     sqlx::query(
         "SELECT pg_advisory_xact_lock(hashtextextended('linggan_automation_readiness_ledger',0))",
     )
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await?;
     let latest: Vec<(String, i64, String, Option<Value>)> = sqlx::query_as(
         "SELECT DISTINCT ON(signal_key) signal_key,signal_revision,to_state,evidence->($1::text) \
          FROM linggan_automation_readiness_transition ORDER BY signal_key,signal_revision DESC",
     )
     .bind(period_field)
-    .fetch_all(&mut *tx)
+    .fetch_all(&mut **tx)
     .await?;
     let mut written = Vec::new();
     for signal in signals {
@@ -99,14 +101,12 @@ pub(crate) async fn record_transitions_in_period(
                 summary: "上一告警周期已结束，开始重新评估".into(),
                 ..signal.clone()
             };
-            written
-                .push(append_transition(&mut tx, &reset, evaluator, revision, from_state).await?);
+            written.push(append_transition(tx, &reset, evaluator, revision, from_state).await?);
             revision += 1;
             from_state = Some(SignalState::Unknown.code());
         }
-        written.push(append_transition(&mut tx, signal, evaluator, revision, from_state).await?);
+        written.push(append_transition(tx, signal, evaluator, revision, from_state).await?);
     }
-    tx.commit().await?;
     Ok(written)
 }
 

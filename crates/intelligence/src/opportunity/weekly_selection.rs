@@ -98,7 +98,7 @@ async fn run_selection_attempt(
     };
     let report = match result {
         Selection::Deferred(attempt) => {
-            readiness::record_attempt(database, &attempt).await?;
+            readiness::record_attempt(database, domain, &attempt).await?;
             return Ok(());
         }
         Selection::Existing(report) => report,
@@ -149,12 +149,9 @@ async fn report_failed_attempt(
 ) -> Result<(), sqlx::Error> {
     let mut tx = db.pool().begin().await?;
     let clock = SelectionClock::read(&mut tx, at).await?;
-    let completed = week_receipt(&mut tx, domain, &clock.week).await?.is_some();
     tx.commit().await?;
-    if completed {
-        readiness::record_completed(db, &clock.week).await?;
-    } else if let Selection::Deferred(attempt) = clock.defer(reason) {
-        readiness::record_attempt(db, &attempt).await?;
+    if let Selection::Deferred(attempt) = clock.defer(reason) {
+        readiness::record_attempt(db, domain, &attempt).await?;
     }
     Ok(())
 }
@@ -213,6 +210,8 @@ async fn select_week(
         &candidates,
     )
     .await?;
+    // Readiness takes the same barrier while confirming the week has no committed result.
+    readiness::lock_receipt_boundary(&mut tx, domain, week).await?;
     if !freeze_selection_inputs(&mut tx, domain).await? {
         tx.rollback().await?;
         return Ok(clock.defer(DeferredReason::InputsBusy));
