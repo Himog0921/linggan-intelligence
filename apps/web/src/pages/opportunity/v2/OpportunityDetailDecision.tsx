@@ -1,4 +1,3 @@
-import { useId } from 'react';
 import { OpportunityBadge, PickActions, PickStatusBadge } from './OpportunityCards';
 import type { OpportunityDetail, Rules } from './types';
 import { correctionReasons, readout, whyBackfill, whyFull } from './why';
@@ -7,7 +6,6 @@ import styles from './OpportunityV2Detail.module.css';
 export function DetailDecision({ data, domain, unpickedStatus, updating }: {
   data: OpportunityDetail; domain: string; unpickedStatus: string; updating: boolean;
 }) {
-  const hint = useId();
   const { pick, why, rules, angles } = data;
   const facts = whyFull(why, rules);
   const backfill = facts.backfill ?? whyBackfill(pick?.why.backfill ?? null);
@@ -22,10 +20,7 @@ export function DetailDecision({ data, domain, unpickedStatus, updating }: {
         {showReads ? <span>阅读 {readout(pick.reads)}</span> : null}
       </p>
       {pick?.correction ? <p className={styles.muted}>已记为选错（{correctionReasons[pick.correction.reason]}）</p> : null}
-      {pick?.actions.length ? <>
-        <PickActions card={pick} domain={domain} hintId={hint} />
-        {pick.actions.some(action => action !== 'open_draft') ? <p className={styles.muted} id={hint}>领取、纠正与撤销操作暂未接入。</p> : null}
-      </> : null}
+      {pick?.actions.length ? <PickActions card={pick} domain={domain} /> : null}
     </section>
     <section className={styles.decisionBlock}>
       <h2>为什么选它</h2>

@@ -23,7 +23,7 @@ WITH selected AS (
            coalesce((SELECT jsonb_agg(jsonb_build_object(
                      'decisionRef',c.decision_ref,
                      'kind',CASE WHEN c.withdrew THEN 'marked_wrong' ELSE 'recorded_wrong' END,
-                     'reason',c.correction_reason,
+                     'reason',c.correction_reason,'undone',NOT c.active,
                      'at',(to_jsonb(event.decided_at AT TIME ZONE 'UTC') #>> '{}') || 'Z')
                      ORDER BY event.decided_at,event.decision_ref)
                     FROM linggan_opportunity_v2_correction_state c

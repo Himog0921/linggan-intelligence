@@ -8,6 +8,8 @@ import { SelectField } from '../../../shared/SelectField';
 import cards from '../OpportunityHome.module.css';
 import { opportunityV2ErrorMessage, readV2Week } from './api';
 import { OpportunityBadge, OpportunityCards, OpportunityPastWeek, OpportunityQueue } from './OpportunityCards';
+import { OpportunityCommands } from './OpportunityCommands';
+import { useOpportunityCommands } from './commandContext';
 import { OpportunityPerformance } from './OpportunityPerformance';
 import { opportunityV2Link } from './routes';
 import type { OpportunityKind, WeekPage } from './types';
@@ -51,6 +53,7 @@ const eventLabels: Record<WeekPage['handled'][number]['kind'], string> = {
 };
 
 function Handled({ events }: { events: WeekPage['handled'] }) {
+  const commands = useOpportunityCommands();
   if (!events.length) return null;
   return <ul className={styles.events} aria-label="已自动处理">
     {events.map(event => <li key={event.decisionRef}>
@@ -58,7 +61,8 @@ function Handled({ events }: { events: WeekPage['handled'] }) {
       <span>{event.rank === null ? '' : `第 ${readout(event.rank)} 名 `}「{event.problem}」{eventLabels[event.kind]}
         {event.reason === null ? '' : `（${correctionReasons[event.reason]}）`}
         {event.backfillProblem === null ? '' : `，「${event.backfillProblem}」已递补`}。</span>
-      {event.undoable ? <span title="此操作暂未接入"><ActionButton variant="quiet" disabled aria-label="撤销（暂未接入）">撤销</ActionButton></span> : null}
+      {event.undoable && event.problem !== '来源已撤回' && commands ? <ActionButton variant="quiet" disabled={commands.blocked}
+        onClick={() => commands.run({ type: 'undo', decisionRef: event.decisionRef })}>撤销</ActionButton> : null}
     </li>)}
   </ul>;
 }
@@ -92,6 +96,7 @@ function WeekContent({ page, domain, week }: { page: WeekPage; domain: string; w
   const now = useNow();
   const planning = page.week.isCurrent && page.week.pickedAt === null;
   const overdue = planning && now >= Date.parse(`${page.week.week}T12:00:00+08:00`);
+  const replacement = useOpportunityCommands()?.replacement;
   const filtered = kind === 'all' ? page.picks : page.picks.filter(card => card.kind === kind);
   const weekOptions = [{ value: 'current', label: page.week.isCurrent ? `本周 · ${page.week.weekLabel}` : '本周' },
     ...page.availableWeeks.filter(item => !page.week.isCurrent || item.week !== page.week.week)
@@ -118,7 +123,7 @@ function WeekContent({ page, domain, week }: { page: WeekPage; domain: string; w
       <EmptyState title="本周名单生成中">{overdue ? '已过上海时间周一中午，系统尚未生成本周名单。' : undefined}</EmptyState>
     </div> : null}
     {!planning && page.week.isCurrent ? <>
-      {filtered.length ? <OpportunityCards page={page} picks={filtered} week={week} />
+      {filtered.length || (kind === 'all' && replacement) ? <OpportunityCards page={page} picks={filtered} week={week} showReplacement={kind === 'all'} />
         : <EmptyState title={kind === 'all' ? '本周没有机会入选。' : '本周没有该类型的入选。'}>
           {kind !== 'all' ? '可以切换到全部机会类型。' : undefined}
         </EmptyState>}
@@ -144,9 +149,11 @@ export function OpportunityV2Home({ domain, week }: { domain: string; week: stri
     },
   });
   return <div className={`${cards.page} ${styles.homePage}`}>
-    {query.isError ? <div role="alert"><h1>机会首页</h1><p>{opportunityV2ErrorMessage(query.error)}</p>
+    {query.isError && !query.data ? <div role="alert"><h1>机会首页</h1><p>{opportunityV2ErrorMessage(query.error)}</p>
       <ActionButton onClick={() => void query.refetch()}>重试</ActionButton></div>
       : query.isPending ? <p role="status">正在读取机会名单…</p>
-      : <WeekContent page={query.data} domain={domain} week={week} />}
+      : query.data ? <OpportunityCommands key={query.data.week.week} domain={domain} week={query.data.week.week}>
+        <WeekContent page={query.data} domain={domain} week={week} />
+      </OpportunityCommands> : null}
   </div>;
 }

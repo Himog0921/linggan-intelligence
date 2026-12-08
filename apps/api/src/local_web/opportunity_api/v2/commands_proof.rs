@@ -180,6 +180,15 @@ async fn assert_claim(case: &Case) -> (Uuid, String) {
 }
 
 async fn assert_correct_and_undo(case: &Case, cookie: &str) -> Value {
+    let before = case.week().await;
+    let selected = &before["picks"][0];
+    let idea: Uuid = serde_json::from_value(selected["draft"]["creationIdeaRef"].clone()).unwrap();
+    let detail_path = format!(
+        "{}/problems/{}?week=current",
+        case.domain_path,
+        selected["problemRef"].as_str().unwrap()
+    );
+    assert!(!workbench_withdrawn(case, idea).await);
     let path = format!("/picks/{}/corrections", case.first);
     let bad = case
         .post(
@@ -205,6 +214,14 @@ async fn assert_correct_and_undo(case: &Case, cookie: &str) -> Value {
     assert_eq!(winner.0, StatusCode::OK, "{}", winner.1);
     assert_eq!(loser.0, StatusCode::CONFLICT, "{}", loser.1);
     assert_eq!(case.post(&path, Some(cookie), body).await, winner);
+
+    let withdrawn = ok(&case.router, &detail_path).await;
+    assert_eq!(withdrawn["week"], before["week"]["week"]);
+    assert_eq!(withdrawn["pick"]["status"], "withdrawn");
+    assert_eq!(withdrawn["pick"]["draft"], Value::Null);
+    assert_eq!(withdrawn["pick"]["actions"], json!([]));
+    assert_eq!(withdrawn["history"][0]["corrections"][0]["undone"], false);
+    assert!(workbench_withdrawn(case, idea).await);
 
     let replacement = winner.1["backfill"]["pickRef"].clone();
     let week = case.week().await;
@@ -253,7 +270,21 @@ async fn assert_correct_and_undo(case: &Case, cookie: &str) -> Value {
             .iter()
             .any(|event| event["kind"] == "undone" && event["undoable"] == false)
     );
+    let detail = ok(&case.router, &detail_path).await;
+    assert_eq!(detail["pick"], restored["picks"][0]);
+    assert_eq!(detail["history"][0]["corrections"][0]["undone"], true);
+    assert!(!workbench_withdrawn(case, idea).await);
     replacement
+}
+
+async fn workbench_withdrawn(case: &Case, idea: Uuid) -> bool {
+    linggan_intelligence::content_workbench::list_idea_boxes(&case.db, DOMAIN.parse().unwrap())
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|entry| entry.idea_ref == idea)
+        .unwrap()
+        .opportunity_withdrawn
 }
 
 async fn assert_dispute_and_q59(case: &Case, member: Uuid, cookie: &str) {

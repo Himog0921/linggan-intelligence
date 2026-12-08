@@ -3,6 +3,7 @@ import { Link } from 'react-router';
 import { ActionButton, type ActionVariant } from '../../../shared/ActionButton';
 import actionStyles from '../../../shared/ActionButton.module.css';
 import cards from '../OpportunityHome.module.css';
+import { useOpportunityCommands } from './commandContext';
 import { opportunityDraftLink, opportunityV2Link } from './routes';
 import type { PickAction, PickCard, PickStatus, Rules, WeekPage } from './types';
 import { opportunityKinds, readout, whyBackfill, whyShort } from './why';
@@ -27,7 +28,9 @@ export function PickStatusBadge({ status }: { status: PickStatus }) {
   return <OpportunityBadge tone={tone}>{label}</OpportunityBadge>;
 }
 
-export function PickActions({ card, domain, hintId }: { card: PickCard; domain: string; hintId: string }) {
+export function PickActions({ card, domain }: { card: PickCard; domain: string }) {
+  const commands = useOpportunityCommands();
+  if (card.problem === withdrawnSource) return null;
   return <span className={styles.row}>
     {card.actions.map(action => {
       const [label, variant] = actionLabels[action];
@@ -38,12 +41,18 @@ export function PickActions({ card, domain, hintId }: { card: PickCard; domain: 
           <span className={actionStyles.label}>{label}</span>
         </Link> : null;
       }
-      return <span key={action} title="此操作暂未接入"><ActionButton variant={variant} disabled aria-describedby={hintId}>{label}</ActionButton></span>;
+      if (!commands || (action === 'undo' && !card.correction?.undoable)) return null;
+      return <ActionButton key={action} variant={variant} disabled={commands.blocked} onClick={() => {
+        if (action === 'claim') commands.run({ type: 'claim', pickRef: card.pickRef });
+        else if (action === 'undo') {
+          if (card.correction) commands.run({ type: 'undo', decisionRef: card.correction.decisionRef });
+        } else commands.open({ type: 'correct', pickRef: card.pickRef, title: card.problem, published: action === 'record_wrong' });
+      }}>{label}</ActionButton>;
     })}
   </span>;
 }
 
-function OpportunityCard({ card, domain, week, rules, hintId }: { card: PickCard; domain: string; week: string; rules: Rules; hintId: string }) {
+function OpportunityCard({ card, domain, week, rules }: { card: PickCard; domain: string; week: string; rules: Rules }) {
   const heading = useId();
   const restricted = card.problem === withdrawnSource;
   const replaced = restricted ? null : whyBackfill(card.why.backfill);
@@ -68,20 +77,25 @@ function OpportunityCard({ card, domain, week, rules, hintId }: { card: PickCard
     {replaced ? <p className={styles.replaced}>{replaced}</p> : null}
     {!restricted ? <div className={styles.cardActions}>
       <span className={styles.owner}>{card.owner?.displayName ?? '—'}{showReads ? ` · 阅读 ${readout(card.reads)}` : ''}</span>
-      <PickActions card={card} domain={domain} hintId={hintId} />
+      <PickActions card={card} domain={domain} />
     </div> : null}
   </article></li>;
 }
 
-export function OpportunityCards({ page, picks, week }: { page: WeekPage; picks: PickCard[]; week: string }) {
-  const hintId = useId();
-  return <>
-    <p className="v7-sr-only" id={hintId}>此操作暂未接入。</p>
-    <ul className={styles.cards} aria-label="本周入选">
-      {picks.map(card => <OpportunityCard key={card.pickRef} card={card} rules={page.rules} domain={page.domain.domainRef}
-        week={week} hintId={hintId} />)}
-    </ul>
-  </>;
+export function OpportunityCards({ page, picks, week, showReplacement }: { page: WeekPage; picks: PickCard[]; week: string; showReplacement: boolean }) {
+  const replacement = useOpportunityCommands()?.replacement;
+  const loadingReplacement = showReplacement && replacement && !page.picks.some(card => card.pickRef === replacement.pickRef);
+  return <ul className={styles.cards} aria-label="本周入选">
+    {picks.map(card => <OpportunityCard key={card.pickRef} card={card} rules={page.rules} domain={page.domain.domainRef} week={week} />)}
+    {loadingReplacement ? <li><article className={`${cards.card} ${styles.card}`}>
+      <div className={styles.cardHead}>
+        <span className={cards.identifier}>{readout(replacement.rank)}</span>
+        <OpportunityBadge tone="warning">递补</OpportunityBadge>
+      </div>
+      <h3 className={styles.cardTitle}>{replacement.problem === withdrawnSource ? replacement.problem
+        : <Link className={cards.cardLink} to={opportunityV2Link(page.domain.domainRef, week, replacement.problemRef)}>{replacement.problem}</Link>}</h3>
+    </article></li> : null}
+  </ul>;
 }
 
 export function OpportunityPastWeek({ page, week }: { page: WeekPage; week: string }) {

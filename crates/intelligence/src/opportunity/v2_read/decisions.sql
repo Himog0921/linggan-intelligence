@@ -11,7 +11,7 @@ WITH week_decisions AS MATERIALIZED (
            s.valid_angles,s.angles_pending,s.draft_status,
            idea.anchor_work_ref,life.status,life.owner_ref,life.owner_name,life.correction_ref,
            life.correction_reason AS active_correction_reason,life.correction_withdrew,
-           life.backfill,life.backfill_correction_ref
+           life.backfill,life.backfill_correction_ref,life.is_returned
     FROM linggan_opportunity_v2_decision d
     JOIN linggan_comment_problem_resolution r USING(problem_ref)
     JOIN linggan_comment_problem_definition p ON p.problem_ref=r.current_ref
@@ -103,7 +103,8 @@ WITH week_decisions AS MATERIALIZED (
     ) replaced_hidden ON true
     WHERE d.result IN ('picked','backfilled')
       AND ($7::uuid IS NULL OR d.decision_ref=$7)
-      AND (d.status<>'withdrawn' OR $7::uuid IS NOT NULL)
+      AND (d.status<>'withdrawn' OR $7::uuid IS NOT NULL
+           OR ($3::uuid IS NOT NULL AND NOT d.is_returned))
 ), queue AS (
     SELECT d.*, row_number() OVER (ORDER BY d.rank_position,d.problem_ref,d.decision_ref) AS queue_position
     FROM week_decisions d JOIN linggan_opportunity_v2_available_queue q USING(decision_ref)
@@ -145,7 +146,7 @@ WITH week_decisions AS MATERIALIZED (
     FROM week_decisions WHERE result IN ('ineligible','cooling_down') AND NOT restricted
 )
 SELECT jsonb_build_object(
-    'picks',coalesce((SELECT jsonb_agg(payload ORDER BY rank_position,problem_ref,decision_ref) FROM picks),'[]'::jsonb),
+    'picks',coalesce((SELECT jsonb_agg(payload ORDER BY (status='withdrawn'),rank_position,problem_ref,decision_ref) FROM picks),'[]'::jsonb),
     'queue',coalesce((SELECT jsonb_agg(jsonb_build_object('problemRef',current_ref,'problem',label,
                          'rank',rank_position,'total',total,'recentNew',recent,'nextBackfill',queue_position=1)
                        ORDER BY queue_position) FROM queue),'[]'::jsonb),
