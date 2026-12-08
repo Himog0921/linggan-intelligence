@@ -867,6 +867,6 @@ OpportunityDetail 的空排名与未知读数：
 - 发布关联锁冲突返回 409 `opportunity_command_busy`，事务失败不持久化决定或回执。同一个 `requestRef` 在锁释放后可重试。当前周递补按取候补时的资格跳过已降回候选的问题。独立复核指出取候补后评论研究仍可改变资格，读接口继续按读取时的可见性处理。
 - Q-60 登记工作台草稿撤回及 C1 的发布计数口径。Q-61 登记纠正原因后果待接入，等待负责人裁定。
 - 实际验证按顺序执行。 `bash scripts/test-opportunity-postgres.sh --v2-read` → exit 0，6 项通过。覆盖回执事实列直查、重放结果稳定、撤回遮盖、忙时无写入及同请求重试、次位递补。
-- `bash scripts/test-local-runtime-schema.sh` → exit 0，完整迁移链首跑与复跑、18 项 A1 断言和评论研究切换回归通过。TRUNCATE 证明包含外键引用表，使测试走到不可变触发器。
+- `bash scripts/test-local-runtime-schema.sh` → exit 0，完整迁移链首跑与复跑、18 项 A1 断言和评论研究切换回归通过。TRUNCATE 证明包含外键引用表。子事务中暂时停用回执表的 TRUNCATE 触发器，以单独证明决策表触发器拒绝清空。
 - `bash scripts/ci-preflight.sh origin/main` → exit 0，54 项 Node 检查、3 项 Python 测试通过。 `node scripts/check-opportunity-clippy.mjs` → exit 0，机会卡目标诊断 0。
 - 验证使用隔离库。未迁移运行库，未部署。

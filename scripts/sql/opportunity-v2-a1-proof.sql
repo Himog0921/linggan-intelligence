@@ -88,7 +88,10 @@ BEGIN
     END;
     RAISE NOTICE 'ok - decision DELETE is rejected';
     BEGIN
-        -- Include the referencing table so the proof reaches the decision append-only trigger.
+        -- The exception rolls this subtransaction back, including the temporary trigger change.
+        -- Disable the receipt guard here so only the decision guard can satisfy the assertion.
+        ALTER TABLE linggan_opportunity_v2_command_receipt
+            DISABLE TRIGGER opportunity_v2_command_receipt_no_truncate;
         TRUNCATE linggan_opportunity_v2_decision, linggan_opportunity_v2_command_receipt;
         RAISE EXCEPTION 'decision TRUNCATE unexpectedly succeeded';
     EXCEPTION WHEN raise_exception THEN
