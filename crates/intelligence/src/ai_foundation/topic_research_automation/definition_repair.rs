@@ -9,11 +9,18 @@ use serde_json::{Value, json};
 use sqlx::{Postgres, Row, Transaction, postgres::PgRow};
 use uuid::Uuid;
 
+pub(super) const CANDIDATES_SQL: &str = concat!(
+    "WITH reentry AS (",
+    include_str!("assignment_reentry.sql"),
+    "), ",
+    include_str!("definition_candidates.sql"),
+);
+
 pub(super) async fn tick(
     db: &Database,
     cursor: &mut Option<(Uuid, Uuid)>,
 ) -> Result<usize, FoundationError> {
-    let rows = sqlx::query(include_str!("definition_candidates.sql"))
+    let rows = sqlx::query(CANDIDATES_SQL)
         .bind(crate::topic_map_research_analysis::METHOD_VERSION)
         .bind(cursor.map(|v| v.0))
         .bind(cursor.map(|v| v.1))

@@ -27,8 +27,7 @@ WITH cutoff AS (
  GROUP BY w.domain_ref
 ), latest AS (
  SELECT DISTINCT ON(r.domain_ref,r.work_ref,m.comment_external_id)
- r.domain_ref,r.work_ref,r.request_ref,result.result,
- (8-COALESCE(pending.total,0))::integer AS free_slots,
+ r.domain_ref,r.request_ref,result.result,
  COALESCE(p.accepted_at >= cutoff.recent_since,false) AS recent,
  COALESCE(pending.recent,0) AS pending_recent,COALESCE(pending.historical,0) AS pending_historical
  FROM active_domains d JOIN linggan_comment_research_request r USING(domain_ref)
@@ -50,14 +49,14 @@ WITH cutoff AS (
  ORDER BY COALESCE(domain_ref>$2::uuid,true) DESC,domain_ref
  LIMIT 1
 ), ranked AS (
- SELECT domain_ref,work_ref,request_ref,recent,free_slots,
+ SELECT domain_ref,request_ref,recent,
         row_number() OVER(PARTITION BY domain_ref,recent ORDER BY
           COALESCE(request_ref > ($1::jsonb->domain_ref::text->>CASE
            WHEN recent THEN 'recent' ELSE 'historical' END)::uuid,true) DESC,
           request_ref) + CASE WHEN recent THEN pending_recent ELSE pending_historical END AS lane_position
  FROM eligible JOIN next_domain USING(domain_ref)
 )
-SELECT domain_ref,work_ref,request_ref,recent,free_slots FROM ranked
+SELECT domain_ref,request_ref,recent FROM ranked
 -- 1,2,3,5,6,7… for recent and 4,8,12… for history. Pending admissions count
 -- toward the same proportions when only one queue slot becomes available.
 ORDER BY CASE WHEN recent THEN lane_position+(lane_position-1)/3 ELSE lane_position*4 END,

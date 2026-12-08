@@ -1,5 +1,5 @@
 -- V1 and matched answers retain exact dependencies. A v2 no-fit has compared the full catalog.
-WITH latest AS (
+latest AS (
  SELECT DISTINCT ON(r.domain_ref,w.work_ref,w.input_hash)
   r.domain_ref,w.window_ref,w.work_ref,w.input_hash,w.input_refs,result.core_json
  FROM linggan_topic_research_result result
@@ -62,7 +62,16 @@ WITH latest AS (
 )
 SELECT * FROM changed c
 WHERE ($2::uuid IS NULL OR (c.domain_ref,c.window_ref)>($2::uuid,$3::uuid))
- AND NOT EXISTS(SELECT 1 FROM linggan_ai_command cmd WHERE cmd.command_ref=c.command_ref)
+ AND NOT EXISTS(
+  SELECT FROM linggan_ai_command cmd WHERE cmd.command_ref=c.command_ref
+   AND NOT EXISTS (
+    SELECT FROM linggan_topic_research_run attempt
+    JOIN linggan_topic_research_window prior USING(run_ref)
+    JOIN linggan_topic_research_stage stage ON stage.window_ref=prior.window_ref AND stage.stage_number=0
+    JOIN reentry ON reentry.item_ref=stage.item_ref
+    WHERE attempt.command_ref=cmd.command_ref AND reentry.reason='topic_catalog_changed'
+   )
+ )
  AND NOT EXISTS(SELECT 1 FROM linggan_topic_research_window w JOIN linggan_topic_research_run r USING(run_ref)
   JOIN linggan_topic_research_window_outcome ctl USING(window_ref)
   WHERE r.domain_ref=c.domain_ref AND w.input_hash=c.input_hash AND (ctl.state IN('pending','running') OR ctl.failure_code='ai_dispatch_unknown'))

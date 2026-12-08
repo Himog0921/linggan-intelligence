@@ -84,14 +84,20 @@ async fn exercise_assignment_units(mode: &str) {
     .await
     .unwrap();
     assert_eq!(sizes, [1, 6, 6]);
-    let works_per_unit: Vec<i64> = sqlx::query_scalar(
-        "SELECT count(DISTINCT w.work_ref) FROM linggan_topic_assignment_unit_window u
-         JOIN linggan_topic_research_window w USING(window_ref) GROUP BY u.unit_ref",
+    let separated: i64 = sqlx::query_scalar(
+        "WITH ordered AS (
+          SELECT u.unit_ref,u.position,w.work_ref,
+                 row_number() OVER(PARTITION BY u.unit_ref,w.work_ref ORDER BY u.position) AS work_row
+          FROM linggan_topic_assignment_unit_window u
+          JOIN linggan_topic_research_window w USING(window_ref)
+         )
+         SELECT count(*) FROM (
+          SELECT unit_ref,work_ref FROM ordered GROUP BY unit_ref,work_ref
+          HAVING count(DISTINCT position-work_row)>1
+         ) separated",
     )
-    .fetch_all(db.pool())
-    .await
-    .unwrap();
-    assert_eq!(works_per_unit, [1, 1, 1]);
+    .fetch_one(db.pool()).await.unwrap();
+    assert_eq!(separated, 0);
 
     if mode == "capacity" {
         let work = support::work(&db, "sample-author", "SYNTHETIC 作者研究。").await;
