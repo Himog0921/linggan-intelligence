@@ -1,4 +1,3 @@
-import { useQuery } from '@tanstack/react-query';
 import { Link, Navigate, useSearchParams } from 'react-router';
 import { AppShell } from '../../../app/AppShell';
 import { OPPORTUNITY_PATH } from '../../../app/pages';
@@ -9,7 +8,7 @@ import { ActionButton } from '../../../shared/ActionButton';
 import { ContextBreadcrumb } from '../../../shared/ContextBar';
 import { Sidebar } from '../../../shared/Sidebar';
 import shared from '../Opportunity.module.css';
-import { opportunityV2ErrorMessage, readV2Detail } from './api';
+import { OpportunityV2DetailRoute } from './OpportunityV2Detail';
 import { OpportunityV2Home } from './OpportunityV2Home';
 import { opportunityV2Link } from './routes';
 
@@ -42,23 +41,9 @@ export function OpportunityV2Workspace() {
         {shell.isPending ? <p role="status">正在读取领域…</p>
           : shell.isError ? <div role="alert"><p>领域信息读取失败。</p><ActionButton onClick={() => void shell.refetch()}>重试</ActionButton></div>
           : !domain ? <p>请先在页头选择观察领域。</p>
-          : problem ? <OpportunityV2DetailRoute domain={domain} problem={problem} week={week} />
+          : problem ? <OpportunityV2DetailRoute key={JSON.stringify([domain, problem, week])} domain={domain} problem={problem} week={week} />
           : <OpportunityV2Home key={domain} domain={domain} week={week} />}
       </main>
     </div>
   </AppShell>;
-}
-
-function OpportunityV2DetailRoute({ domain, problem, week }: { domain: string; problem: string; week: string }) {
-  const query = useQuery({
-    queryKey: ['opportunity', 'v2', 'detail', domain, problem, week],
-    queryFn: ({ signal }) => readV2Detail(domain, problem, week, signal),
-    retry: false,
-  });
-  return <section>
-    <Link to={opportunityV2Link(domain, week)}>返回机会首页</Link>
-    {query.isError ? <p role="alert">{opportunityV2ErrorMessage(query.error)}</p>
-      : query.isPending ? <p role="status">正在读取机会详情…</p>
-      : <><h1>{query.data.problem}</h1><p>完整详情尚未接入。</p></>}
-  </section>;
 }
