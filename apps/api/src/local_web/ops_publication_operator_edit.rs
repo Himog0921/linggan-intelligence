@@ -331,10 +331,13 @@ async fn write(
     if let Some(account) = account {
         let compatible = account_for_publication(&mut tx, account)
             .await?
-            .is_some_and(|(platform, domain, active)| {
-                active && platform == row.platform && Some(domain) == row.native_business_domain_ref
+            .is_some_and(|(platform, domain, active, responsible)| {
+                active
+                    && platform == row.platform
+                    && Some(domain) == row.native_business_domain_ref
+                    && responsible == Some(member.member_ref)
             });
-        if !compatible || !can_write_account(&mut tx, &member, account).await? {
+        if !compatible {
             return rejected(
                 tx,
                 request,

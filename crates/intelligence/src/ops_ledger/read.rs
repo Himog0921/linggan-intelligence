@@ -171,23 +171,52 @@ pub async fn read_ops_as_of(database: &Database) -> Result<Option<OpsAsOf>, OpsR
     .transpose()
 }
 
-/// A registered historical cover file, as the read route needs it to stream the bytes.
+/// Shared preview candidate rule for the list and the existing publication image route.
+const COLLECTED_PREVIEW: &str = "SELECT materialization.materialization_ref, blob.sha256, blob.mime_type,
+        blob.byte_size, blob.storage_key, slot.role
+    FROM linggan_ops_publication_media_projection projection
+    JOIN linggan_media_slot slot USING(slot_key)
+    JOIN linggan_media_download_attempt attempt ON attempt.media_observation_ref=projection.observation_ref
+    JOIN linggan_media_materialization materialization USING(download_attempt_ref)
+    JOIN linggan_media_blob blob ON blob.sha256=materialization.blob_sha256
+    WHERE projection.publication_ref=kept.publication_ref
+      AND projection.publication_version=kept.native_version
+      AND slot.role IN ('cover','image')
+      AND blob.mime_type IN ('image/jpeg','image/png','image/webp')
+      AND NOT EXISTS (
+          SELECT 1 FROM linggan_current_material_media_disposition disposition
+          WHERE disposition.slot_key=projection.slot_key
+             OR disposition.materialization_ref=materialization.materialization_ref
+             OR disposition.blob_sha256=materialization.blob_sha256
+      )
+    ORDER BY (slot.role='cover') DESC, slot.ordinal, projection.created_at DESC, materialization.materialization_ref
+    LIMIT 1";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpsCoverFile {
     pub storage_key: String,
     pub sha256: String,
     pub byte_size: i64,
     pub mime_type: String,
+    pub materialization_ref: Option<Uuid>,
 }
 
 pub async fn read_ops_cover(
     database: &Database,
     publication_ref: Uuid,
 ) -> Result<Option<OpsCoverFile>, OpsReadError> {
-    let row = sqlx::query(
-        "SELECT storage_key, content_sha256, byte_size, mime_type \
-           FROM linggan_ops_publication_cover WHERE publication_ref = $1",
-    )
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT coalesce(cover.storage_key, preview.storage_key) AS storage_key,
+                coalesce(cover.content_sha256, preview.sha256) AS content_sha256,
+                coalesce(cover.byte_size, preview.byte_size) AS byte_size,
+                coalesce(cover.mime_type, preview.mime_type) AS mime_type,
+                preview.materialization_ref
+         FROM linggan_ops_publication kept
+         LEFT JOIN linggan_ops_publication_cover cover USING(publication_ref)
+         LEFT JOIN LATERAL ({COLLECTED_PREVIEW}) preview ON cover.publication_ref IS NULL
+         WHERE kept.publication_ref=$1
+           AND (cover.publication_ref IS NOT NULL OR preview.materialization_ref IS NOT NULL)"
+    )))
     .bind(publication_ref)
     .fetch_optional(database.pool())
     .await?;
@@ -197,6 +226,7 @@ pub async fn read_ops_cover(
             sha256: row.try_get("content_sha256")?,
             byte_size: row.try_get("byte_size")?,
             mime_type: row.try_get("mime_type")?,
+            materialization_ref: row.try_get("materialization_ref")?,
         })
     })
     .transpose()

@@ -1090,7 +1090,7 @@ async fn write_publication(
         return Ok((status_for(&receipt), receipt));
     }
     let account = account_for_publication(&mut transaction, publication.account_ref).await?;
-    let Some((platform, domain_ref, active)) = account else {
+    let Some((platform, domain_ref, active, _)) = account else {
         return rejected(
             transaction,
             publication.request_id,
@@ -2561,10 +2561,11 @@ async fn lock_platform_identity(
 async fn account_for_publication(
     transaction: &mut Transaction<'_, Postgres>,
     account_ref: Uuid,
-) -> Result<Option<(String, Uuid, bool)>, WriteError> {
+) -> Result<Option<(String, Uuid, bool, Option<Uuid>)>, WriteError> {
     sqlx::query_as(
         "SELECT platform,domain_ref,(source_system='linggan_native' AND native_record_state='active') \
-         OR (source_system='content_workbench' AND ledger_state='in_ledger') AS active \
+         OR (source_system='content_workbench' AND ledger_state='in_ledger') AS active, \
+         current_responsible_member_ref \
          FROM linggan_ops_account WHERE account_ref=$1 FOR SHARE",
     )
     .bind(account_ref)

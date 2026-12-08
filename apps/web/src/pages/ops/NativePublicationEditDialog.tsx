@@ -1,8 +1,10 @@
 import { useRef, useState, type FormEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { ActionButton } from "../../shared/ActionButton";
+import { IntelligenceIcon } from "../../shared/IntelligenceIcon";
 import { ApiError } from "../../shared/api";
 import * as api from "./api";
+import { platformLabel } from "./format";
 import { c } from "./styles";
 import { Dialog } from "./ui";
 import { useOpsLeave } from "./useOpsLeave";
@@ -49,7 +51,7 @@ function usePublicationCommand({ publication, close, saved }: PublicationDialogP
         const errors: Record<string, string> = {
           ops_native_forbidden: "当前成员无权更改这条发布记录。",
           ops_native_publication_import_readonly: "历史迁入登记只能补录阅读量和封面点击率。",
-          ops_native_publication_account_invalid: "请选择同一业务和平台内有权限的运营账号。",
+          ops_native_publication_account_invalid: "请选择同一业务和平台内你当前负责的账号。",
           ops_native_publication_not_found: "这条发布记录已不可用。",
           ops_native_account_unassigned: "请先核实这条发布所属的账号。",
         };
@@ -103,8 +105,8 @@ function localMinute() {
   return new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 }
 
-export function NativePublicationEditDialog(props: PublicationDialogProps & { accounts: readonly api.Account[] }) {
-  const { publication, accounts, close } = props;
+export function NativePublicationEditDialog(props: PublicationDialogProps & { accounts: readonly api.Account[]; viewerRef: string }) {
+  const { publication, accounts, viewerRef, close } = props;
   const native = publication.source === "native";
   const initial = {
     account: publication.accountRef ?? "", date: publication.businessDate, title: publication.title ?? "",
@@ -119,8 +121,10 @@ export function NativePublicationEditDialog(props: PublicationDialogProps & { ac
   const command = usePublicationCommand(props);
   const dirty = Object.keys(initial).some(key => draft[key as keyof typeof draft] !== initial[key as keyof typeof draft]) || asOf !== initialAsOf;
   const guard = useOpsLeave({ dirty, pending: command.blocked, onClose: close });
-  const choices = accounts.filter(account => account.platform === publication.platform && account.nativeState !== "archived"
-    && account.domainRef === publication.registrationDomainRef);
+  const choices = accounts.filter(account => viewerRef && account.currentResponsibleMemberRef === viewerRef
+    && account.platform === publication.platform && account.domainRef === publication.registrationDomainRef
+    && account.nativeState !== "archived");
+  const selectedOffer = choices.some(account => account.ref === draft.account);
   function change(key: keyof typeof draft, value: string) {
     setDraft(previous => ({ ...previous, [key]: value }));
     setError("");
@@ -133,7 +137,13 @@ export function NativePublicationEditDialog(props: PublicationDialogProps & { ac
     }
     const changes: api.PublicationChanges = {};
     if (native) {
-      if (draft.account !== initial.account && draft.account) changes.accountRef = draft.account;
+      if (draft.account !== initial.account && draft.account) {
+        if (!selectedOffer) {
+          setError("该账号已不在你当前负责的名单里，请重新选择。");
+          return;
+        }
+        changes.accountRef = draft.account;
+      }
       if (draft.date !== initial.date && draft.date) changes.publishedOn = draft.date;
       if (draft.title !== initial.title) changes.title = draft.title.trim() || null;
       for (const metric of metrics) {
@@ -162,22 +172,32 @@ export function NativePublicationEditDialog(props: PublicationDialogProps & { ac
   return <>
     <Dialog label="编辑发布记录" className="ops-publication-editor" onClose={() => { if (!command.blocked) guard.requestClose(); }}>
       <form onSubmit={submit}>
-        <header><h2>编辑发布记录</h2>
-          <p className={c("ops-note")}>{publication.account?.name ?? "账号待核实"} · {publication.businessDate}</p>
+        <header className={c("ops-detail-head")}>
+          <div className={c("ops-detail-identity")}>
+            <h2>编辑发布记录</h2>
+            <div className={c("ops-detail-meta")}>
+              <span>{platformLabel[publication.platform]}</span>
+              <span>{publication.account?.name ?? "账号待核实"}</span>
+              <time dateTime={publication.businessDate}>{publication.businessDate}</time>
+            </div>
+          </div>
+          <ActionButton variant="quiet" onClick={guard.requestClose} disabled={command.blocked}
+            aria-label="关闭编辑" title="关闭编辑"><IntelligenceIcon name="close" size={16} /></ActionButton>
         </header>
         <div className={c("ops-publication-edit-scroll")}>
-          <fieldset disabled={command.blocked || !native}>
-            <legend>发布登记</legend>
-            {!native ? <p className={c("ops-note")}>历史迁入登记，仅支持补录阅读量和封面点击率。</p> : null}
+          {native ? <fieldset disabled={command.blocked}>
+            <legend>发布信息</legend>
             <div className={c("ops-publication-edit-grid")}>
-              <label>账号<select value={draft.account} onChange={event => change("account", event.target.value)}>
-                {!choices.some(account => account.ref === initial.account) ? <option value={initial.account}>{publication.account?.name ?? "账号待核实"}</option> : null}
+              {choices.length ? <label>账号<select value={selectedOffer ? draft.account : ""} onChange={event => change("account", event.target.value || initial.account)}>
+                {!choices.some(account => account.ref === initial.account) ? <option value="">保持当前账号</option> : null}
                 {choices.map(account => <option key={account.ref} value={account.ref}>{account.name}</option>)}
-              </select></label>
-              <label>发布日期<input required={native} type="date" value={draft.date} onChange={event => change("date", event.target.value)} /></label>
+              </select></label> : <div className={c("ops-edit-readonly-account")}>
+                <span>账号</span><strong>{publication.account?.name ?? "账号待核实"}</strong>
+              </div>}
+              <label>发布日期<input required type="date" value={draft.date} onChange={event => change("date", event.target.value)} /></label>
             </div>
             <label>标题<input maxLength={1000} value={draft.title} onChange={event => change("title", event.target.value)} /></label>
-          </fieldset>
+          </fieldset> : <p className={c("ops-note", "ops-edit-import-note")}>历史记录可补录阅读量和封面点击率。</p>}
           <fieldset disabled={command.blocked}>
             <legend>运营指标</legend>
             <p className={c("ops-note")}>清空已填写的数值会标为未填。实际为零时填 0。</p>

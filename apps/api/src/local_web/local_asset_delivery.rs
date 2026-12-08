@@ -17,7 +17,7 @@ pub(super) enum QualifiedAssetRequest {
     Derivative {
         derivative_ref: uuid::Uuid,
     },
-    /// OPS-MIGRATION-001 D2: a historical cover registered to one publication registration.
+    /// Historical cover or receipt-qualified local preview of one Operations publication.
     OpsCover {
         publication_ref: uuid::Uuid,
     },
@@ -55,23 +55,29 @@ pub(super) async fn deliver(state: LocalWebState, request: QualifiedAssetRequest
     }
 }
 
-/// Only files registered in `linggan_ops_publication_cover` are served; the same root
-/// confinement and size check as Evidence assets apply.
+/// Publication previews use the same root confinement and byte checks as Evidence assets.
 async fn ops_cover(
     database: &Database,
     publication_ref: uuid::Uuid,
 ) -> Result<Option<LocalMaterialAsset>, sqlx::Error> {
     use linggan_intelligence::ops_ledger::read::{OpsReadError, read_ops_cover};
     match read_ops_cover(database, publication_ref).await {
-        Ok(cover) => Ok(cover.map(|cover| LocalMaterialAsset {
-            mime_type: cover.mime_type.clone(),
-            storage_key: cover.storage_key,
-            expected_sha256: cover.sha256,
-            expected_byte_size: Some(cover.byte_size),
-            maximum_byte_size: 20 * 1024 * 1024,
-            delivery_mime_type: cover.mime_type,
-            inline_safe: true,
-        })),
+        Ok(Some(cover)) => {
+            if let Some(materialization_ref) = cover.materialization_ref {
+                return read_local_materialization(database, materialization_ref, &cover.sha256)
+                    .await;
+            }
+            Ok(Some(LocalMaterialAsset {
+                mime_type: cover.mime_type.clone(),
+                storage_key: cover.storage_key,
+                expected_sha256: cover.sha256,
+                expected_byte_size: Some(cover.byte_size),
+                maximum_byte_size: 20 * 1024 * 1024,
+                delivery_mime_type: cover.mime_type,
+                inline_safe: true,
+            }))
+        }
+        Ok(None) => Ok(None),
         Err(OpsReadError::Database(error)) => Err(error),
         Err(_) => Ok(None),
     }
