@@ -160,10 +160,14 @@ export function scale(values: (number | null)[], height: number) {
 }
 export const span = (r: { from: string; to: string }) =>
   r.from === r.to ? r.from : `${r.from} ~ ${r.to}`;
-export function windowLine(w: Window, asOf: AsOf) {
+export function windowLine(w: Window, asOf: AsOf, latestNative?: string | null) {
   const through = asOf
     ? `数据截至 ${asOf.exportedAtBeijing.slice(5)}，按 ${w.completeThrough?.slice(5)} 及以前计算`
     : "还没有迁入数据";
+  if (latestNative && (!w.covered || latestNative > w.covered.to)) {
+    const history = w.covered ? `历史迁入至 ${w.covered.to} · ` : "";
+    return `${span(w.current)} · ${history}最新原生登记 ${latestNative}`;
+  }
   if (!w.covered)
     return `${span(w.current)} · 这段时间还没有迁入的数据（${through}）`;
   const counted =

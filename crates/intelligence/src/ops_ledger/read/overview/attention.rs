@@ -210,7 +210,7 @@ async fn owner_mismatches(
     business: OpsBusiness,
     window: &OverviewWindow,
 ) -> Result<Vec<OverviewAttentionItem>, OpsReadError> {
-    let Some((covered, _)) = window.counted() else {
+    let Some(covered) = &window.covered else {
         return Ok(Vec::new());
     };
     let rows = sqlx::query(

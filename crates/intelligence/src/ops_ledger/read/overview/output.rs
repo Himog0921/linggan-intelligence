@@ -8,7 +8,7 @@ use sqlx::Row;
 use uuid::Uuid;
 
 use super::super::{LATEST_VIEWS_CTE, OpsBusiness, OpsReadError};
-use super::OverviewWindow;
+use super::{OVERVIEW_PUBLICATIONS_CTE, OverviewWindow};
 use crate::ops_ledger::XHS_HIT_VIEW_THRESHOLD;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -88,30 +88,21 @@ pub(super) async fn daily_output(
     .fetch_all(database.pool())
     .await?;
     let covered_to = window.covered.as_ref().map(|range| range.to.clone());
-    let Some(covered) = &window.covered else {
-        return Ok(OverviewDailyOutput {
-            days,
-            covered_to,
-            operators: Vec::new(),
-            published: Vec::new(),
-            followers: Vec::new(),
-        });
-    };
-    let published = sqlx::query(
-        "SELECT p.published_business_date::text AS day, p.publisher_name AS operator, \
-                count(*) FILTER (WHERE p.platform = 'xhs') AS xhs, \
-                count(*) FILTER (WHERE p.platform = 'douyin') AS douyin \
-           FROM linggan_ops_publication p \
-           LEFT JOIN linggan_ops_account a ON a.account_ref = p.account_ref \
-          WHERE linggan_ops_publication_visible(p,NULL::linggan_ops_account,NULL,NULL) \
-            AND p.publisher_name IS NOT NULL \
-            AND p.published_business_date BETWEEN $2::date AND $3::date \
-            AND ($1::uuid IS NULL OR a.domain_ref = $1) \
-          GROUP BY 1, 2 ORDER BY 1, 2",
-    )
+    let published = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "WITH {OVERVIEW_PUBLICATIONS_CTE} \
+         SELECT p.business_date::text AS day, p.operator, \
+                count(*) FILTER (WHERE p.platform='xhs') AS xhs, \
+                count(*) FILTER (WHERE p.platform='douyin') AS douyin \
+           FROM overview_publications p \
+          WHERE p.operator IS NOT NULL AND p.business_date BETWEEN $2::date AND $3::date \
+            AND ($1::uuid IS NULL OR p.domain_ref=$1) \
+            AND (p.source_system='linggan_native' OR p.business_date <= $4::date) \
+          GROUP BY 1,2 ORDER BY 1,2"
+    )))
     .bind(business.domain_ref())
-    .bind(&covered.from)
-    .bind(&covered.to)
+    .bind(&window.current.from)
+    .bind(&window.current.to)
+    .bind(window.complete_through.as_deref())
     .fetch_all(database.pool())
     .await?
     .iter()
@@ -128,10 +119,12 @@ pub(super) async fn daily_output(
         "SELECT business_date::text AS day, operator_name AS operator, followers_gained \
            FROM linggan_ops_daily_report \
           WHERE missing_since_batch_ref IS NULL AND business_date BETWEEN $1::date AND $2::date \
-          ORDER BY 1, 2",
+            AND (source_system='linggan_native' OR business_date <= $3::date) \
+            AND followers_gained IS NOT NULL ORDER BY 1,2",
     )
-    .bind(&covered.from)
-    .bind(&covered.to)
+    .bind(&window.current.from)
+    .bind(&window.current.to)
+    .bind(window.complete_through.as_deref())
     .fetch_all(database.pool())
     .await?
     .iter()
@@ -164,30 +157,22 @@ pub(super) async fn platform_share(
     business: OpsBusiness,
     window: &OverviewWindow,
 ) -> Result<Option<OverviewPlatformShare>, OpsReadError> {
-    let Some(covered) = &window.covered else {
-        return Ok(None);
-    };
-    let row = sqlx::query(
-        "SELECT count(*) FILTER (WHERE p.platform = 'xhs') AS xhs, \
-                count(*) FILTER (WHERE p.platform = 'douyin') AS douyin \
-           FROM linggan_ops_publication p \
-           LEFT JOIN linggan_ops_account a ON a.account_ref = p.account_ref \
-          WHERE linggan_ops_publication_visible(p,NULL::linggan_ops_account,NULL,NULL) \
-            AND p.published_business_date BETWEEN $2::date AND $3::date \
-            AND ($1::uuid IS NULL OR a.domain_ref = $1)",
-    )
+    let (xhs, douyin): (i64, i64) = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "WITH {OVERVIEW_PUBLICATIONS_CTE} \
+         SELECT count(*) FILTER (WHERE p.platform='xhs'), count(*) FILTER (WHERE p.platform='douyin') \
+           FROM overview_publications p \
+          WHERE p.business_date BETWEEN $2::date AND $3::date AND ($1::uuid IS NULL OR p.domain_ref=$1) \
+            AND (p.source_system='linggan_native' OR p.business_date <= $4::date)"
+    )))
     .bind(business.domain_ref())
-    .bind(&covered.from)
-    .bind(&covered.to)
+    .bind(&window.current.from)
+    .bind(&window.current.to)
+    .bind(window.complete_through.as_deref())
     .fetch_one(database.pool())
     .await?;
-    Ok(Some(OverviewPlatformShare {
-        xhs: row.try_get("xhs")?,
-        douyin: row.try_get("douyin")?,
-    }))
+    Ok((window.covered.is_some() || xhs + douyin > 0).then_some(OverviewPlatformShare { xhs, douyin }))
 }
 
-/// Rows are publishers, columns the accounts that published in the window.
 pub(super) async fn matrix(
     database: &Database,
     business: OpsBusiness,
@@ -199,28 +184,25 @@ pub(super) async fn matrix(
         accounts: Vec::new(),
         cells: Vec::new(),
     };
-    let Some(covered) = &window.covered else {
-        return Ok(matrix);
-    };
     let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "WITH {LATEST_VIEWS_CTE} \
-         SELECT p.publisher_name AS operator, a.account_ref, a.account_name, a.platform, \
+        "WITH {LATEST_VIEWS_CTE}, {OVERVIEW_PUBLICATIONS_CTE} \
+         SELECT p.operator, a.account_ref, a.account_name, a.platform, \
                 a.ledger_state <> 'in_ledger' AS retired, count(*) AS published, \
                 count(*) FILTER (WHERE p.platform = 'xhs' AND lv.view_count >= $2) AS hits \
-           FROM linggan_ops_publication p \
+           FROM overview_publications p \
            JOIN linggan_ops_account a ON a.account_ref = p.account_ref \
            LEFT JOIN latest_views lv ON lv.publication_ref = p.publication_ref \
-          WHERE linggan_ops_publication_visible(p,NULL::linggan_ops_account,NULL,NULL) \
-            AND p.publisher_name IS NOT NULL \
-            AND p.published_business_date BETWEEN $3::date AND $4::date \
-            AND ($1::uuid IS NULL OR a.domain_ref = $1) \
+          WHERE p.operator IS NOT NULL AND p.business_date BETWEEN $3::date AND $4::date \
+            AND ($1::uuid IS NULL OR p.domain_ref=$1) \
+            AND (p.source_system='linggan_native' OR p.business_date <= $5::date) \
           GROUP BY 1, 2, 3, 4, 5 \
           ORDER BY a.platform DESC, a.account_name, a.account_ref, 1"
     )))
     .bind(business.domain_ref())
     .bind(XHS_HIT_VIEW_THRESHOLD)
-    .bind(&covered.from)
-    .bind(&covered.to)
+    .bind(&window.current.from)
+    .bind(&window.current.to)
+    .bind(window.complete_through.as_deref())
     .fetch_all(database.pool())
     .await?;
     for row in &rows {
@@ -244,6 +226,7 @@ pub(super) async fn matrix(
             hits: row.try_get("hits")?,
         });
     }
+    matrix.covered |= !matrix.cells.is_empty();
     matrix.operators.sort();
     Ok(matrix)
 }

@@ -4,6 +4,7 @@
 //! Request → Admission → Work Order references in this same transaction.  It never invents a
 //! Material, discovery finding, Package, or a second queue.
 use super::*;
+use linggan_intelligence::ops_ledger::{xhs_note_id, xhs_profile_id};
 use axum::{
     Json, Router,
     extract::{Path, State},
@@ -13,7 +14,7 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest, Sha256};
-use sqlx::{Postgres, Transaction};
+use sqlx::{Postgres, Row, Transaction};
 use uuid::Uuid;
 
 pub(super) fn routes() -> Router<LocalWebState> {
@@ -240,7 +241,10 @@ struct FrozenPublication {
     publication_version: Option<i64>,
     locator_ref: Option<Uuid>,
     locator_sha256: Option<Vec<u8>>,
-    execution_locator_ready: bool,
+    is_native: bool,
+    registered_url: String,
+    canonical_url: String,
+    profile_url: Option<String>,
     active: bool,
 }
 
@@ -248,26 +252,15 @@ async fn publication_snapshot(
     transaction: &mut Transaction<'_, Postgres>,
     publication_ref: Uuid,
 ) -> Result<Option<FrozenPublication>, SyncError> {
-    let row: Option<(
-        Uuid,
-        Option<Uuid>,
-        Option<Uuid>,
-        String,
-        Option<String>,
-        String,
-        Option<String>,
-        Option<i64>,
-        Option<Uuid>,
-        Option<Vec<u8>>,
-        bool,
-        bool,
-    )> = sqlx::query_as(
+    let row = sqlx::query(
         "SELECT publication.publication_ref,publication.account_ref, \
                 COALESCE(publication.native_business_domain_ref,account.domain_ref) AS domain_ref, \
                 publication.platform,COALESCE(locator.expected_content_id,publication.platform_content_id) AS content_id, \
                 CASE WHEN locator.locator_ref IS NULL THEN publication.content_id_state ELSE 'operator_execution_locator' END AS content_id_state, \
                 COALESCE(locator.expected_author_id,account.platform_user_id) AS author_id,publication.native_version AS publication_version, \
-                locator.locator_ref,locator.locator_sha256,locator.locator_ref IS NOT NULL AS execution_locator_ready, \
+                locator.locator_ref,locator.locator_sha256, \
+                publication.source_system='linggan_native' AS is_native, \
+                publication.publication_url AS registered_url,publication.canonical_url,account.profile_url, \
                 CASE WHEN publication.source_system='linggan_native' \
                      THEN publication.native_record_state='active' \
                      ELSE publication.legacy_effective_publication END AS active \
@@ -286,35 +279,110 @@ async fn publication_snapshot(
     .fetch_optional(&mut **transaction)
     .await
     .map_err(|_| SyncError::Unavailable)?;
-    Ok(row.map(
-        |(
-            publication_ref,
-            account_ref,
-            domain_ref,
-            platform,
-            content_id,
-            content_id_state,
-            author_id,
-            publication_version,
-            locator_ref,
-            locator_sha256,
-            execution_locator_ready,
-            active,
-        )| FrozenPublication {
-            publication_ref,
-            account_ref,
-            domain_ref,
-            platform,
-            content_id,
-            content_id_state,
-            author_id,
-            publication_version,
-            locator_ref,
-            locator_sha256,
-            execution_locator_ready,
-            active,
-        },
-    ))
+    row.map(|row| {
+        Ok(FrozenPublication {
+            publication_ref: row.try_get("publication_ref")?,
+            account_ref: row.try_get("account_ref")?,
+            domain_ref: row.try_get("domain_ref")?,
+            platform: row.try_get("platform")?,
+            content_id: row.try_get("content_id")?,
+            content_id_state: row.try_get("content_id_state")?,
+            author_id: row.try_get("author_id")?,
+            publication_version: row.try_get("publication_version")?,
+            locator_ref: row.try_get("locator_ref")?,
+            locator_sha256: row.try_get("locator_sha256")?,
+            is_native: row.try_get("is_native")?,
+            registered_url: row.try_get("registered_url")?,
+            canonical_url: row.try_get("canonical_url")?,
+            profile_url: row.try_get("profile_url")?,
+            active: row.try_get("active")?,
+        })
+    }).transpose().map_err(|_: sqlx::Error| SyncError::Unavailable)
+}
+
+/// The operator's sync click selects a saved publication. A signed registration link can be
+/// frozen like an explicitly entered locator; the browser still has to prove both identities.
+async fn prepare_saved_locator(
+    transaction: &mut Transaction<'_, Postgres>,
+    member_ref: Uuid,
+    account_ref: Uuid,
+    frozen: &mut FrozenPublication,
+) -> Result<(), SyncError> {
+    if !frozen.is_native || frozen.locator_ref.is_some() {
+        return Ok(());
+    }
+    let registered_id = xhs_note_id(&frozen.registered_url);
+    let canonical_id = xhs_note_id(&frozen.canonical_url);
+    let Some(content) = registered_id.as_ref().or(canonical_id.as_ref()) else {
+        return Ok(());
+    };
+    if registered_id.iter().chain(&canonical_id).chain(&frozen.content_id).any(|known| known != content) {
+        frozen.content_id_state = "conflict".into();
+        return Ok(());
+    }
+    frozen.content_id = Some(content.clone());
+    frozen.content_id_state = if registered_id.is_some() {
+        "parsed_publication_url"
+    } else {
+        "parsed_canonical_url"
+    }.into();
+    if frozen.author_id.is_none() {
+        frozen.author_id = frozen.profile_url.as_deref().and_then(xhs_profile_id);
+    }
+    let Some(author) = frozen.author_id.as_deref() else {
+        return Ok(());
+    };
+    let Some(version) = frozen.publication_version else {
+        return Ok(());
+    };
+    let signed = [&frozen.registered_url, &frozen.canonical_url].into_iter().find(|url| {
+        super::ops_native_api::has_xhs_signature(url) && xhs_note_id(url).as_ref() == Some(content)
+    });
+    let Some(signed) = signed else {
+        return Ok(());
+    };
+    let digest = Sha256::digest(signed.as_bytes());
+    let locator = sqlx::query_scalar::<_, Uuid>(
+        "INSERT INTO linggan_ops_publication_execution_locator
+         (locator_ref,publication_ref,account_ref,platform,expected_content_id,expected_author_id,
+          publication_version,locator_url,locator_sha256,provided_by_member_ref,validation_state)
+         VALUES($1,$2,$3,'xhs',$4,$5,$6,$7,$8,$9,'accepted_xhs_signed_locator')
+         ON CONFLICT (publication_ref,locator_sha256) DO NOTHING RETURNING locator_ref",
+    )
+    .bind(Uuid::new_v4())
+    .bind(frozen.publication_ref)
+    .bind(account_ref)
+    .bind(content)
+    .bind(author)
+    .bind(version)
+    .bind(signed.as_str())
+    .bind(digest.as_slice())
+    .bind(member_ref)
+    .fetch_optional(&mut **transaction)
+    .await
+    .map_err(|_| SyncError::Unavailable)?;
+    if let Some(locator_ref) = locator {
+        frozen.locator_ref = Some(locator_ref);
+        frozen.locator_sha256 = Some(digest.to_vec());
+    } else {
+        // A duplicate for an earlier publication version cannot be reused for the current scope.
+        frozen.locator_ref = sqlx::query_scalar(
+            "SELECT locator_ref FROM linggan_ops_publication_execution_locator
+             WHERE publication_ref=$1 AND publication_version=$2 AND locator_sha256=$3
+               AND account_ref=$4 AND expected_content_id=$5 AND expected_author_id=$6",
+        )
+        .bind(frozen.publication_ref)
+        .bind(version)
+        .bind(digest.as_slice())
+        .bind(account_ref)
+        .bind(content)
+        .bind(author)
+        .fetch_optional(&mut **transaction)
+        .await
+        .map_err(|_| SyncError::Unavailable)?;
+        frozen.locator_sha256 = frozen.locator_ref.map(|_| digest.to_vec());
+    }
+    Ok(())
 }
 
 struct Decision {
@@ -337,10 +405,10 @@ async fn decide(
     member: &super::ops_auth::AuthenticatedMember,
     frozen: Option<FrozenPublication>,
 ) -> Result<Decision, SyncError> {
-    let Some(frozen) = frozen else {
+    let Some(mut frozen) = frozen else {
         return Ok(Decision::invalid("ops_sync_publication_not_found"));
     };
-    let base = Decision {
+    let mut base = Decision {
         publication_ref: Some(frozen.publication_ref),
         account_ref: frozen.account_ref,
         domain_ref: frozen.domain_ref,
@@ -387,6 +455,17 @@ async fn decide(
             ..base
         });
     }
+    prepare_saved_locator(transaction, member.member_ref, account_ref, &mut frozen).await?;
+    base.content_id = frozen.content_id.clone();
+    base.author_id = frozen.author_id.clone();
+    base.locator_sha256 = frozen.locator_sha256.clone();
+    if frozen.content_id_state == "conflict" {
+        return Ok(Decision {
+            decision: "conflict",
+            code: "ops_sync_content_identity_conflict",
+            ..base
+        });
+    }
     if frozen.content_id_state != "parsed_publication_url"
         && frozen.content_id_state != "parsed_canonical_url"
         && frozen.content_id_state != "operator_execution_locator"
@@ -402,7 +481,7 @@ async fn decide(
             ..base
         });
     }
-    if !frozen.execution_locator_ready {
+    if frozen.locator_ref.is_none() {
         return Ok(Decision {
             code: "ops_sync_execution_locator_unavailable",
             ..base

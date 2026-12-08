@@ -1,5 +1,5 @@
 {
-  "fingerprint": "2fc39cb988bfbea2e6e1dec3842bcf897be5e9000d01caac1726e7ff0d2be55a",
+  "fingerprint": "999f161986cc366da37499db304f5ae0a7cb33bf125c9aedc4f38b7c6cc92476",
   "inputs": [
     {
       "path": "AGENTS.md",
@@ -383,7 +383,7 @@
     },
     {
       "path": "apps/web/src/pages/ops/Charts.tsx",
-      "sha256": "30dbf9c066dc4daddd4a58cdcd269feb2441c80bca72696dbc0680c260458b0b"
+      "sha256": "22cd2ed45a1a248f49ff85dba6c45496c407da9637d2e87fccf69168dff324cd"
     },
     {
       "path": "apps/web/src/pages/ops/LedgerPage.tsx",
@@ -407,11 +407,11 @@
     },
     {
       "path": "apps/web/src/pages/ops/OverviewBlocks.tsx",
-      "sha256": "20af41a1a4a96cc4ed385c4a7c3609425467e76224717861b5973faad0de3a11"
+      "sha256": "33e38d2a828364c90a6db06d6651de5d0116aa620d8484c9118396076c0073a5"
     },
     {
       "path": "apps/web/src/pages/ops/OverviewPage.tsx",
-      "sha256": "8efc00b2e8e92c9c8e247a22fe8f74359b7165025e2720936b708cd80658fd56"
+      "sha256": "dda8a16316c575beb6f9626576f3126495e62c1998340e835b56201c3a26d300"
     },
     {
       "path": "apps/web/src/pages/ops/RowActions.module.css",

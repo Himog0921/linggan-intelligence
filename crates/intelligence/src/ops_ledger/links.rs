@@ -85,7 +85,7 @@ pub(super) fn profile_identity(
         return (ProfileLinkState::Missing, None);
     };
     let user_id = (platform == Platform::Xhs)
-        .then(|| xhs_path_id(url, &[&["user", "profile"]]))
+        .then(|| xhs_profile_id(url))
         .flatten();
     match user_id {
         Some(id) => (ProfileLinkState::Parsed, Some(id)),
@@ -97,6 +97,11 @@ pub(super) fn profile_identity(
 /// platform. Short links deliberately do not pass this boundary.
 pub fn xhs_note_id(url: &str) -> Option<String> {
     xhs_path_id(url, &[&["explore"], &["discovery", "item"]])
+}
+
+/// Parses the stable author identity from a full Xiaohongshu profile URL.
+pub fn xhs_profile_id(url: &str) -> Option<String> {
+    xhs_path_id(url, &[&["user", "profile"]])
 }
 
 /// Returns the 24-character lowercase hex id that directly follows one of the path prefixes on a

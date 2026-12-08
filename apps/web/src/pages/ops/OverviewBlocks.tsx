@@ -63,7 +63,6 @@ export function Target({
   const t = data.target;
   const rev = t.revision;
   const period = t.periodType === "month" ? "本月目标" : "本周目标";
-  const known = t.periodFollowers !== null && t.elapsedDays !== null;
   return (
     <div className={c("ops-target")} id="ops-target" aria-label="加微目标">
       {t.state === "not_applicable" ? (
@@ -116,13 +115,13 @@ export function Target({
                 {[
                   [
                     "本期已完成",
-                    known
+                    t.periodFollowers !== null
                       ? `${f.number(t.periodFollowers)}（${f.percent(t.achievedPct)}）`
-                      : "还没有迁入的数据",
+                      : "这段时间未记录加微数",
                   ],
                   [
                     "时间进度",
-                    known
+                    t.timeProgressPct !== null
                       ? `${f.percent(t.timeProgressPct)}（按已迁入 ${t.elapsedDays} 天）`
                       : "—",
                   ],

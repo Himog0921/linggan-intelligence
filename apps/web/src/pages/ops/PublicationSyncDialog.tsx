@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { ApiError } from "../../shared/api";
 import { ActionButton } from "../../shared/ActionButton";
 import * as api from "./api";
@@ -32,6 +33,18 @@ const executionLabel: Record<api.PublicationSyncReceipt["items"][number]["execut
   stopped: "执行已停止",
   chain_unavailable: "执行链状态暂不可读",
 };
+const decisionDetail: Record<string, string> = {
+  within_authorization: "本条发布已通过采集授权检查。",
+  authorization_missing: "缺少发布同步专用的采集授权，请联系管理员。",
+  authorization_scope_mismatch: "现有采集授权未覆盖本条发布的同步范围。",
+  authorization_work_unit_limit_reached: "本次授权的采集额度已用完。",
+  ops_sync_douyin_execution_not_ready: "抖音发布自动回写尚未接入。",
+  ops_sync_content_identity_unresolved: "无法确认作品，请核对登记的完整小红书笔记链接。",
+  ops_sync_content_identity_conflict: "登记链接和规范链接指向不同作品，请先核对发布记录。",
+  ops_sync_author_identity_unresolved: "缺少作者身份，请核对账号管理中的完整小红书主页链接。",
+  ops_sync_execution_locator_unavailable: "需要当前作品的完整小红书分享链接。短链和裸详情地址不可用。",
+  ops_sync_publication_version_unavailable: "这条历史登记暂不支持精确同步。",
+};
 function tone(item: api.PublicationSyncReceipt["items"][number]) {
   if (item.execution.state === "material_projected") return "success";
   if (["blocked", "forbidden", "invalid", "conflict"].includes(item.decision) || ["receipt_lost_authority", "stopped", "no_qualified_result"].includes(item.execution.state)) return "warning";
@@ -40,6 +53,7 @@ function tone(item: api.PublicationSyncReceipt["items"][number]) {
 function ref(value: string | null) { return value ? value.slice(0, 8) : null; }
 
 export function PublicationSyncDialog({ publications, requestRef, close }: { publications: readonly api.Publication[]; requestRef?: string; close: () => void }) {
+  const client = useQueryClient();
   const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
   const pending = useRef<{ refs: string[]; key: ReturnType<typeof crypto.randomUUID> } | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -85,6 +99,7 @@ export function PublicationSyncDialog({ publications, requestRef, close }: { pub
     setMessage("");
     try {
       setReceipt(await api.createPublicationSync(request.refs, request.key));
+      void client.invalidateQueries({ queryKey: ["ops", "publications"] });
       pending.current = null;
       setUnconfirmed(false);
     } catch (error) {
@@ -102,13 +117,16 @@ export function PublicationSyncDialog({ publications, requestRef, close }: { pub
     const currentRef = receipt?.requestRef ?? requestRef;
     if (!currentRef || refreshing) return;
     setRefreshing(true); setMessage("");
-    try { setReceipt(await api.publicationSync(currentRef)); }
+    try {
+      setReceipt(await api.publicationSync(currentRef));
+      void client.invalidateQueries({ queryKey: ["ops", "publications"] });
+    }
     catch (error) { setMessage(`状态暂时无法读取：${api.reason(error)}`); }
     finally { setRefreshing(false); }
   }
 
   return <PublicationBatchDialog title="同步已登记发布"
-    description="只为选中的本页发布申请采集。能否进入采集队列以逐条回执为准。"
+    description="选择本页需要同步的小红书发布。提交后可查看逐条执行状态。抖音暂未接入自动回写。"
     onClose={leave} closeDisabled={locked} onSubmit={submit}
     controls={selecting ? <div className={styles.controls}>
       <label><input className={styles.checkbox} type="checkbox" checked={allSelected}
@@ -141,8 +159,9 @@ export function PublicationSyncDialog({ publications, requestRef, close }: { pub
 
 function SyncResult({ receipt, publications }: { receipt: api.PublicationSyncReceipt; publications: readonly api.Publication[] }) {
   const origins = new Map(publications.map(item => [item.ref, item]));
+  const queued = receipt.items.filter(item => item.decision === "accepted" || item.decision === "existing").length;
   return <section className={`${styles.receipt} ${c("ops-sync-result")}`} aria-live="polite">
-    <p className={c("ops-sync-receipt")}>命令回执 {ref(receipt.requestRef)} · {receipt.replayed ? "已重放原命令" : "已写入本次命令"} · 共 {receipt.selectedCount} 条</p>
+    <p className={c("ops-sync-receipt")}>命令回执 {ref(receipt.requestRef)} · {receipt.replayed ? "已重放原命令" : "已写入本次命令"} · 进入采集链 {queued} / {receipt.selectedCount} 条</p>
     <p className={c("ops-note")}>已关联材料的记录仍需等待台账字段和媒体更新。</p>
     <ul>
       {receipt.items.map(item => {
@@ -150,7 +169,7 @@ function SyncResult({ receipt, publications }: { receipt: api.PublicationSyncRec
         return <li key={item.publicationRef}>
           {origin ? <PublicationIdentity item={origin} /> : null}
           <div><Tag tone={tone(item)}>{decisionLabel[item.decision]}</Tag><strong>{executionLabel[item.execution.state]}</strong></div>
-          <small>{item.code}{item.workOrderRef ? ` · 工作单 ${ref(item.workOrderRef)}` : ""}{item.execution.receiptRef ? ` · 回执 ${ref(item.execution.receiptRef)}` : ""}</small>
+          <small title={item.code}>{decisionDetail[item.code] ?? item.code}{item.workOrderRef ? ` · 工作单 ${ref(item.workOrderRef)}` : ""}{item.execution.receiptRef ? ` · 回执 ${ref(item.execution.receiptRef)}` : ""}</small>
         </li>;
       })}
     </ul>

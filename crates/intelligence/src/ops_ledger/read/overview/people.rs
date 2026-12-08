@@ -10,7 +10,7 @@ use sqlx::Row;
 
 use super::super::{LATEST_VIEWS_CTE, OpsBusiness, OpsReadError};
 use super::attention::OverviewAttention;
-use super::{OverviewWindow, PENDING_VIEWS_OVERDUE_DAYS, ratio_pct};
+use super::{OVERVIEW_PUBLICATIONS_CTE, OverviewWindow, PENDING_VIEWS_OVERDUE_DAYS, ratio_pct};
 use crate::ops_ledger::XHS_HIT_VIEW_THRESHOLD;
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -121,43 +121,41 @@ pub(super) async fn operators(
 }
 
 /// Counted current and previous figures by publisher, plus the overdue-view backlog, which does
-/// not depend on the window. With nothing migrated in the window the ranges are NULL and only the
-/// backlog counts.
+/// not depend on the window. Current figures include registered publications beyond the import cutoff.
 async fn publication_rows(
     database: &Database,
     business: OpsBusiness,
     window: &OverviewWindow,
 ) -> Result<Vec<sqlx::postgres::PgRow>, sqlx::Error> {
-    let counted = window.counted();
-    let (current, previous) = (counted.map(|(c, _)| c), counted.map(|(_, p)| p));
+    let current = &window.current;
+    let previous = window.previous.as_ref();
     sqlx::query(sqlx::AssertSqlSafe(format!(
-        "WITH {LATEST_VIEWS_CTE} \
-         SELECT p.publisher_name AS operator, \
-                count(*) FILTER (WHERE p.published_business_date BETWEEN $3::date AND $4::date) AS cur_published, \
-                count(*) FILTER (WHERE p.published_business_date BETWEEN $5::date AND $6::date) AS prev_published, \
+        "WITH {LATEST_VIEWS_CTE}, {OVERVIEW_PUBLICATIONS_CTE} \
+         SELECT p.operator, \
+                count(*) FILTER (WHERE p.business_date BETWEEN $3::date AND $4::date) AS cur_published, \
+                count(*) FILTER (WHERE p.business_date BETWEEN $5::date AND $6::date) AS prev_published, \
                 count(*) FILTER (WHERE p.platform = 'xhs' AND lv.view_count >= $2 \
-                                   AND p.published_business_date BETWEEN $3::date AND $4::date) AS cur_hits, \
-                bool_or(p.platform = 'xhs') FILTER (WHERE p.published_business_date BETWEEN $3::date AND $4::date) AS cur_xhs, \
-                bool_or(p.platform = 'douyin') FILTER (WHERE p.published_business_date BETWEEN $3::date AND $4::date) AS cur_douyin, \
+                                   AND p.business_date BETWEEN $3::date AND $4::date) AS cur_hits, \
+                bool_or(p.platform = 'xhs') FILTER (WHERE p.business_date BETWEEN $3::date AND $4::date) AS cur_xhs, \
+                bool_or(p.platform = 'douyin') FILTER (WHERE p.business_date BETWEEN $3::date AND $4::date) AS cur_douyin, \
                 count(*) FILTER (WHERE p.platform = 'xhs' AND lv.view_count IS NULL \
-                                   AND $7::date - p.published_business_date >= $8) AS pending_views, \
-                min(p.published_business_date) FILTER (WHERE p.platform = 'xhs' AND lv.view_count IS NULL \
-                                   AND $7::date - p.published_business_date >= $8)::text AS oldest_pending \
-           FROM linggan_ops_publication p \
-           LEFT JOIN linggan_ops_account a ON a.account_ref = p.account_ref \
-           LEFT JOIN latest_views lv ON lv.publication_ref = p.publication_ref \
-          WHERE linggan_ops_publication_visible(p,NULL::linggan_ops_account,NULL,NULL) \
-            AND p.publisher_name IS NOT NULL AND ($1::uuid IS NULL OR a.domain_ref = $1) \
+                                   AND $7::date - p.business_date >= $8) AS pending_views, \
+                min(p.business_date) FILTER (WHERE p.platform = 'xhs' AND lv.view_count IS NULL \
+                                   AND $7::date - p.business_date >= $8)::text AS oldest_pending \
+           FROM overview_publications p LEFT JOIN latest_views lv USING (publication_ref) \
+          WHERE p.operator IS NOT NULL AND ($1::uuid IS NULL OR p.domain_ref=$1) \
+            AND (p.source_system='linggan_native' OR p.business_date <= $9::date) \
           GROUP BY 1"
     )))
     .bind(business.domain_ref())
     .bind(XHS_HIT_VIEW_THRESHOLD)
-    .bind(current.map(|range| range.from.as_str()))
-    .bind(current.map(|range| range.to.as_str()))
+    .bind(&current.from)
+    .bind(&current.to)
     .bind(previous.map(|range| range.from.as_str()))
     .bind(previous.map(|range| range.to.as_str()))
     .bind(&window.today)
     .bind(PENDING_VIEWS_OVERDUE_DAYS)
+    .bind(window.complete_through.as_deref())
     .fetch_all(database.pool())
     .await
 }
@@ -166,9 +164,8 @@ async fn daily_rows(
     database: &Database,
     window: &OverviewWindow,
 ) -> Result<Vec<sqlx::postgres::PgRow>, sqlx::Error> {
-    let Some((current, previous)) = window.counted() else {
-        return Ok(Vec::new());
-    };
+    let current = &window.current;
+    let previous = window.previous.as_ref();
     sqlx::query(
         "SELECT operator_name AS operator, \
                 count(*) FILTER (WHERE business_date BETWEEN $1::date AND $2::date) AS cur_rows, \
@@ -178,13 +175,15 @@ async fn daily_rows(
                 sum(followers_gained) FILTER (WHERE business_date BETWEEN $3::date AND $4::date)::bigint AS prev_followers \
            FROM linggan_ops_daily_report \
           WHERE missing_since_batch_ref IS NULL \
-            AND business_date BETWEEN least($1::date, $3::date) AND greatest($2::date, $4::date) \
+            AND (source_system='linggan_native' OR business_date <= $5::date) \
+            AND (business_date BETWEEN $1::date AND $2::date OR business_date BETWEEN $3::date AND $4::date) \
           GROUP BY 1",
     )
     .bind(&current.from)
     .bind(&current.to)
-    .bind(&previous.from)
-    .bind(&previous.to)
+    .bind(previous.map(|day| day.from.as_str()))
+    .bind(previous.map(|day| day.to.as_str()))
+    .bind(window.complete_through.as_deref())
     .fetch_all(database.pool())
     .await
 }
@@ -197,7 +196,9 @@ async fn sparkline_rows(
         "SELECT operator_name AS operator, (business_date - ($1::date - 6))::int AS day_index, followers_gained \
            FROM linggan_ops_daily_report \
           WHERE missing_since_batch_ref IS NULL \
-            AND business_date BETWEEN $1::date - 6 AND $1::date AND business_date <= $2::date",
+            AND business_date BETWEEN $1::date - 6 AND $1::date \
+            AND (source_system='linggan_native' OR business_date <= $2::date) \
+            AND followers_gained IS NOT NULL",
     )
     .bind(&window.today)
     .bind(window.complete_through.as_deref())

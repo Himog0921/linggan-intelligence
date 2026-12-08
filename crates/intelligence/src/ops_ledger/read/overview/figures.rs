@@ -7,7 +7,7 @@ use sqlx::Row;
 
 use super::super::{LATEST_VIEWS_CTE, OpsBusiness, OpsReadError};
 use super::attention::OverviewAttention;
-use super::{DateRange, OverviewWindow, change_pct, ratio_pct};
+use super::{DateRange, OVERVIEW_PUBLICATIONS_CTE, OverviewWindow, change_pct, ratio_pct};
 use crate::ops_ledger::XHS_HIT_VIEW_THRESHOLD;
 use crate::ops_ledger::targets::{OpsTargetRevision, TargetPeriod, current_target};
 
@@ -19,7 +19,7 @@ const DRAG_PCT: f64 = -20.0;
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct KpiFigures {
-    /// `None` when none of the window has been migrated yet.
+    /// `None` when there are neither covered days nor recorded publications.
     pub published: Option<i64>,
     /// `None` when no daily report falls in the window: unknown, not 0.
     pub links_opened: Option<i64>,
@@ -118,10 +118,7 @@ pub(super) async fn kpi(
     business: OpsBusiness,
     window: &OverviewWindow,
 ) -> Result<OverviewKpi, OpsReadError> {
-    let (current, previous) = match window.counted() {
-        Some((current, previous)) => counted_kpi(database, business, current, previous).await?,
-        None => (UNKNOWN, UNKNOWN),
-    };
+    let (current, previous) = recorded_kpi(database, business, window).await?;
     Ok(OverviewKpi {
         delta: KpiDelta {
             published_pct: change_pct(current.published, previous.published),
@@ -138,32 +135,34 @@ pub(super) async fn kpi(
     })
 }
 
-async fn counted_kpi(
+async fn recorded_kpi(
     database: &Database,
     business: OpsBusiness,
-    current: &DateRange,
-    previous: &DateRange,
+    window: &OverviewWindow,
 ) -> Result<(KpiFigures, KpiFigures), OpsReadError> {
+    let current = &window.current;
+    let previous_from = window.previous.as_ref().map(|date| date.from.as_str());
+    let previous_to = window.previous.as_ref().map(|date| date.to.as_str());
     let publications = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "WITH {LATEST_VIEWS_CTE} \
-         SELECT count(*) FILTER (WHERE p.published_business_date BETWEEN $3::date AND $4::date) AS cur_published, \
-                count(*) FILTER (WHERE p.published_business_date BETWEEN $5::date AND $6::date) AS prev_published, \
-                count(*) FILTER (WHERE p.platform = 'xhs' AND lv.view_count >= $2 \
-                                   AND p.published_business_date BETWEEN $3::date AND $4::date) AS cur_hits, \
-                count(*) FILTER (WHERE p.platform = 'xhs' AND lv.view_count >= $2 \
-                                   AND p.published_business_date BETWEEN $5::date AND $6::date) AS prev_hits \
-           FROM linggan_ops_publication p \
-           LEFT JOIN linggan_ops_account a ON a.account_ref = p.account_ref \
-           LEFT JOIN latest_views lv ON lv.publication_ref = p.publication_ref \
-          WHERE linggan_ops_publication_visible(p,NULL::linggan_ops_account,NULL,NULL) \
-            AND ($1::uuid IS NULL OR a.domain_ref = $1)"
+        "WITH {LATEST_VIEWS_CTE}, {OVERVIEW_PUBLICATIONS_CTE} \
+         SELECT count(*) FILTER (WHERE p.business_date BETWEEN $3::date AND $4::date) AS cur_published, \
+                count(*) FILTER (WHERE p.business_date BETWEEN $5::date AND $6::date) AS prev_published, \
+                count(*) FILTER (WHERE p.platform='xhs' AND lv.view_count >= $2 \
+                                   AND p.business_date BETWEEN $3::date AND $4::date) AS cur_hits, \
+                count(*) FILTER (WHERE p.platform='xhs' AND lv.view_count >= $2 \
+                                   AND p.business_date BETWEEN $5::date AND $6::date) AS prev_hits \
+           FROM overview_publications p LEFT JOIN latest_views lv USING (publication_ref) \
+          WHERE ($1::uuid IS NULL OR p.domain_ref=$1) \
+            AND (p.source_system='linggan_native' OR p.business_date <= $7::date) \
+            AND (p.business_date BETWEEN $3::date AND $4::date OR p.business_date BETWEEN $5::date AND $6::date)"
     )))
     .bind(business.domain_ref())
     .bind(XHS_HIT_VIEW_THRESHOLD)
     .bind(&current.from)
     .bind(&current.to)
-    .bind(&previous.from)
-    .bind(&previous.to)
+    .bind(previous_from)
+    .bind(previous_to)
+    .bind(window.complete_through.as_deref())
     .fetch_one(database.pool())
     .await?;
     let daily = sqlx::query(
@@ -171,26 +170,34 @@ async fn counted_kpi(
                 sum(followers_gained) FILTER (WHERE business_date BETWEEN $1::date AND $2::date)::bigint AS cur_followers, \
                 sum(links_opened_count) FILTER (WHERE business_date BETWEEN $3::date AND $4::date)::bigint AS prev_links, \
                 sum(followers_gained) FILTER (WHERE business_date BETWEEN $3::date AND $4::date)::bigint AS prev_followers \
-           FROM linggan_ops_daily_report WHERE missing_since_batch_ref IS NULL",
+           FROM linggan_ops_daily_report WHERE missing_since_batch_ref IS NULL \
+            AND (source_system='linggan_native' OR business_date <= $5::date) \
+            AND (business_date BETWEEN $1::date AND $2::date OR business_date BETWEEN $3::date AND $4::date)",
     )
     .bind(&current.from)
     .bind(&current.to)
-    .bind(&previous.from)
-    .bind(&previous.to)
+    .bind(previous_from)
+    .bind(previous_to)
+    .bind(window.complete_through.as_deref())
     .fetch_one(database.pool())
     .await?;
-    let figures = |prefix: &str| -> Result<KpiFigures, sqlx::Error> {
+    let figures = |prefix: &str, covered: bool| -> Result<KpiFigures, sqlx::Error> {
         let links: Option<i64> = daily.try_get(format!("{prefix}_links").as_str())?;
         let followers: Option<i64> = daily.try_get(format!("{prefix}_followers").as_str())?;
+        let published: i64 = publications.try_get(format!("{prefix}_published").as_str())?;
+        let hits: i64 = publications.try_get(format!("{prefix}_hits").as_str())?;
+        let observed_publications = covered || published > 0;
         Ok(KpiFigures {
-            published: Some(publications.try_get(format!("{prefix}_published").as_str())?),
+            published: observed_publications.then_some(published),
             links_opened: links,
             followers_gained: followers,
             conversion_rate: ratio_pct(followers, links),
-            hits: Some(publications.try_get(format!("{prefix}_hits").as_str())?),
+            hits: observed_publications.then_some(hits),
         })
     };
-    Ok((figures("cur")?, figures("prev")?))
+    let current = figures("cur", window.covered.is_some())?;
+    let previous = if window.previous.is_some() { figures("prev", true)? } else { UNKNOWN };
+    Ok((current, previous))
 }
 
 pub(super) fn funnel(kpi: &OverviewKpi, business: OpsBusiness) -> OverviewFunnel {
@@ -225,18 +232,23 @@ pub(super) async fn target(
                                 ELSE date_trunc('week', $1::date::timestamp) END)::date AS period_from, \
                           (CASE WHEN $2 = 'month' THEN date_trunc('month', $1::date::timestamp) + interval '1 month' \
                                 ELSE date_trunc('week', $1::date::timestamp) + interval '1 week' END)::date - 1 AS period_to), \
-              e AS (SELECT *, least($3::date, period_to, $4::date) AS upto FROM p) \
+              e AS (SELECT *, least($1::date, period_to) AS upto FROM p) \
          SELECT period_key, period_from::text AS period_from, period_to::text AS period_to, \
-                period_to - period_from + 1 AS total_days, upto - period_from + 1 AS elapsed_days, \
-                (SELECT sum(d.followers_gained)::bigint FROM linggan_ops_daily_report d \
-                  WHERE d.missing_since_batch_ref IS NULL \
-                    AND d.business_date BETWEEN e.period_from AND e.upto) AS period_followers \
-           FROM e",
+                period_to - period_from + 1 AS total_days, \
+                CASE WHEN $3::date IS NOT NULL THEN least(upto,$3::date) - period_from + 1 END AS elapsed_days, \
+                daily.period_followers, daily.incomplete_followers \
+           FROM e CROSS JOIN LATERAL ( \
+                SELECT sum(d.followers_gained)::bigint AS period_followers, \
+                       coalesce(bool_or($3::date IS NULL OR d.business_date > $3::date), false) AS incomplete_followers \
+                  FROM linggan_ops_daily_report d \
+                 WHERE d.missing_since_batch_ref IS NULL AND d.followers_gained IS NOT NULL \
+                   AND d.business_date BETWEEN e.period_from AND e.upto \
+                   AND (d.source_system='linggan_native' OR d.business_date <= $3::date) \
+           ) daily",
     )
     .bind(&window.today)
     .bind(period_type)
-    .bind(&window.today)
-    .bind(window.complete_through.as_deref().unwrap_or("0001-01-01"))
+    .bind(window.complete_through.as_deref())
     .fetch_one(database.pool())
     .await?;
     let period_key: String = row.try_get("period_key")?;
@@ -245,12 +257,10 @@ pub(super) async fn target(
     let revision = current_target(database.pool(), &period).await?;
     let total_days = i64::from(row.try_get::<i32, _>("total_days")?);
     // Days of the period the mirror holds complete; none yet means progress is unknown.
-    let elapsed_days =
-        Some(i64::from(row.try_get::<i32, _>("elapsed_days")?)).filter(|days| *days >= 1);
-    let period_followers: Option<i64> = elapsed_days
-        .map(|_| row.try_get("period_followers"))
-        .transpose()?
-        .flatten();
+    let elapsed_days = row.try_get::<Option<i32>, _>("elapsed_days")?
+        .map(i64::from).filter(|days| *days >= 1);
+    let period_followers: Option<i64> = row.try_get("period_followers")?;
+    let incomplete_followers: bool = row.try_get("incomplete_followers")?;
     let mut target = OverviewTarget {
         state: if revision.is_some() { "set" } else { "not_set" },
         period_type: Some(period_type),
@@ -273,8 +283,13 @@ pub(super) async fn target(
         .revision
         .as_ref()
         .map(|revision| i64::from(revision.target_value));
-    if let (Some(goal), Some(done), Some(elapsed)) = (goal, period_followers, elapsed_days) {
-        progress(&mut target, goal, done, elapsed, total_days);
+    if let (Some(goal), Some(done)) = (goal, period_followers) {
+        target.achieved_pct = Some((done as f64 / goal as f64 * 1000.0).round() / 10.0);
+        if let Some(elapsed) = elapsed_days.filter(|_| !incomplete_followers) {
+            progress(&mut target, goal, done, elapsed, total_days);
+        } else if done >= goal {
+            target.pace = Some("achieved");
+        }
     }
     Ok(target)
 }
@@ -296,12 +311,11 @@ fn not_applicable() -> OverviewTarget {
     }
 }
 
-/// Progress against a set target; nothing here is estimated when no target exists.
+/// Pace and projection use the contiguous covered days.
 fn progress(target: &mut OverviewTarget, goal: i64, done: i64, elapsed: i64, total: i64) {
     let achieved = (done as f64 / goal as f64 * 1000.0).round() / 10.0;
     let time = (elapsed as f64 / total as f64 * 1000.0).round() / 10.0;
     let remaining_days = total - elapsed;
-    target.achieved_pct = Some(achieved);
     target.time_progress_pct = Some(time);
     target.daily_needed = (remaining_days > 0).then(|| {
         let gap = (goal - done).max(0);

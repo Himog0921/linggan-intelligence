@@ -2938,7 +2938,7 @@ fn required_url(value: &str) -> Result<String, WriteError> {
 /// A note ID names the work; this signed locator is only its short-lived execution input.
 /// Keep the token out of all API receipts and require a non-empty value rather than accepting a
 /// bare detail URL that the Producer cannot actually open.
-fn has_xhs_signature(value: &str) -> bool {
+pub(super) fn has_xhs_signature(value: &str) -> bool {
     value
         .split_once('?')
         .map(|(_, query)| {
