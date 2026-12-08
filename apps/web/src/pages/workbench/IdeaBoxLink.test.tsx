@@ -42,6 +42,15 @@ describe('选题框关联', () => {
     fireEvent.click(screen.getByRole('button', { name: '去材料桌' }));
     expect(onOpenDesk).toHaveBeenCalledOnce();
   });
+  it('显示服务端的已撤回标记，仍允许打开选题框', () => {
+    const document = { ...newDocument('笔记标题'), ideaRef: idea.ideaRef };
+    const open = vi.fn();
+    render(<IdeaBoxLink name="" onNameChange={() => {}} compose={() => {}} document={document}
+      ideas={[{ ...idea, opportunityWithdrawn: true }]} state="success" edit={() => {}} openAnchor={open} />);
+    expect(screen.getByText('已撤回')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: '打开选题框' }));
+    expect(open).toHaveBeenCalledWith(idea.anchorWorkId);
+  });
   it('keeps editing, changing and creating inside a panel under the tag instead of a row of their own', () => {
     const document = { ...newDocument('笔记标题'), ideaRef: idea.ideaRef, ideaName: '作业启动', angle: '写作业前先把第一步变小' };
     const { container } = render(<IdeaBoxLink name="" onNameChange={() => {}} compose={() => {}} document={document} ideas={[idea]} state="success" edit={() => {}} openAnchor={() => {}} />);

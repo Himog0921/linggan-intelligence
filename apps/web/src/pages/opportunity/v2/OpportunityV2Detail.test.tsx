@@ -3,7 +3,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { commentFixture, detailFixture, domainRef, pickCard, sourcePageFixture, weekPageFixture, workFixtures } from './fixtures';
+import { commentFixture, detailFixture, domainRef, pickCard, sourcePageFixture, workFixtures } from './fixtures';
 import { OpportunityV2DetailRoute } from './OpportunityV2Detail';
 import type { OpportunityDetail } from './types';
 
@@ -165,18 +165,15 @@ describe('机会卡 v2 详情页', () => {
       .every(url => url.pathname.includes(`/problems/${original}/`))).toBe(true);
   });
 
-  it('周页给出的本周日期用于识别只有账本历史的撤回', async () => {
-    const page = weekPageFixture();
+  it('使用详情接口返回的撤回状态，不为此读取周页', async () => {
     const detail = detailFixture();
-    const { requests } = mount({ week: 'current', data: { ...detail, pick: null,
-      history: [{ week: page.week.week, weekLabel: page.week.weekLabel, pickRef: 'withdrawn-pick',
-        status: 'withdrawn', reads: null, corrections: [] }],
-    }, replies: url => url.pathname.endsWith('/weeks/current') ? json(page) : undefined });
+    const { requests } = mount({ week: 'current', data: { ...detail,
+      pick: pickCard({ status: 'withdrawn', actions: [], draft: null }),
+    } });
     const decision = await screen.findByRole('complementary', { name: '选题决策' });
     expect(await within(decision).findByText('已撤回')).toBeVisible();
-    expect(within(decision).queryByText('该周未入选')).toBeNull();
     expect(within(decision).queryByRole('link', { name: '打开草稿' })).toBeNull();
-    expect(requests.some(url => url.pathname.endsWith('/weeks/current'))).toBe(true);
+    expect(requests.some(url => url.pathname.includes('/weeks/'))).toBe(false);
   });
 
   it('撤回的卡片没有草稿入口，空排名保留横线，历史未知阅读保留横线', async () => {
@@ -186,7 +183,7 @@ describe('机会卡 v2 详情页', () => {
       pick: pickCard({ status: 'withdrawn', rank: null, actions: ['open_draft'],
         draft: { creationIdeaRef: 'old-idea', creationWorkRef: 'old-work' } }),
       history: [{ week: '2026-11-23', weekLabel: '第 48 周', pickRef: 'previous', status: 'withdrawn', reads: null, corrections: [
-        { decisionRef: 'correction', kind: 'marked_wrong', reason: 'wrong_merge', at: '2026-11-25T00:00:00Z' },
+        { decisionRef: 'correction', kind: 'marked_wrong', reason: 'wrong_merge', at: '2026-11-25T00:00:00Z', undone: true },
       ] }],
     } });
     const decision = await screen.findByRole('complementary', { name: '选题决策' });
@@ -196,15 +193,16 @@ describe('机会卡 v2 详情页', () => {
     const history = screen.getByRole('table', { name: '入选历史' });
     expect(history).toHaveTextContent('第 48 周');
     expect(history).toHaveTextContent('归并');
+    expect(history).toHaveTextContent('已撤销');
     expect(history).toHaveTextContent('—');
   });
 
-  it('可用草稿链接使用工作台地址，A8 动作为禁用按钮', async () => {
+  it('可用草稿链接使用工作台地址，可以标记选错', async () => {
     const { pick, ...data } = detailFixture();
     mount({ data: { ...data, pick: pickCard({ ...pick, status: 'writing', actions: ['open_draft', 'mark_wrong'],
       draft: { creationIdeaRef: 'synthetic-idea', creationWorkRef: 'synthetic-draft' } }) } });
     expect(await screen.findByRole('link', { name: '打开草稿' })).toHaveAttribute('href',
       `/ops/creation?domain=${domainRef}&work=synthetic-draft&view=body`);
-    expect(screen.getByRole('button', { name: '标记选错' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '标记选错' })).toBeEnabled();
   });
 });

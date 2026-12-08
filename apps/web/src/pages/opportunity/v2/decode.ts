@@ -1,5 +1,5 @@
 import { bool, field, list, num, obj, ShapeError, str, type Json } from '../../../shared/decode';
-import type { Actor, MentionedWork, OpportunityDetail, PickAction, PickCard, Rules, SourcePage, Voice, WeekPage, WhyFacts } from './types';
+import type { Actor, CommandReceipt, MentionedWork, OpportunityDetail, PickAction, PickCard, Rules, SourcePage, Voice, WeekPage, WhyFacts } from './types';
 
 const kinds = ['unanswered', 'weakly_answered', 'external_hit_adaptable', 'own_hit_reusable'] as const;
 const statuses = ['awaiting_claim', 'writing', 'published', 'hit', 'miss', 'withdrawn'] as const;
@@ -154,7 +154,7 @@ export function opportunityDetail(row: Json): OpportunityDetail {
   const readouts = obj(row, 'readouts');
   const existing = obj(row, 'existing');
   return {
-    problemRef: str(row, 'problemRef'), redirectedFrom: text(row, 'redirectedFrom'), problem: str(row, 'problem'),
+    week: str(row, 'week'), problemRef: str(row, 'problemRef'), redirectedFrom: text(row, 'redirectedFrom'), problem: str(row, 'problem'),
     rules: rules(obj(row, 'rules')), data: { snapshotRef: str(data, 'snapshotRef'), asOf: str(data, 'asOf') },
     readouts: { ...demand(readouts), works: count(readouts, 'works'), externalAnswers: count(readouts, 'externalAnswers') },
     kind: kind(row, 'kind'), sampleSmall: nullable(row, 'sampleSmall', bool), pick: nullableObject(row, 'pick', pick), why: why(obj(row, 'why')),
@@ -178,7 +178,7 @@ export function opportunityDetail(row: Json): OpportunityDetail {
     },
     history: list(row, 'history', item => ({ ...weekLabel(item), pickRef: str(item, 'pickRef'), status: choice(item, 'status', statuses), reads: count(item, 'reads'),
       corrections: list(item, 'corrections', event => ({ decisionRef: str(event, 'decisionRef'), kind: choice(event, 'kind', ['marked_wrong', 'recorded_wrong']),
-        reason: reason(event, 'reason'), at: str(event, 'at') })) })),
+        reason: reason(event, 'reason'), at: str(event, 'at'), undone: bool(event, 'undone') })) })),
   };
 }
 
@@ -190,4 +190,16 @@ export function sourcePage<T>(row: Json, parse: (item: Json) => T): SourcePage<T
   return { items: list(row, 'items', parse), total: num(row, 'total'),
     page: { limit: num(info, 'limit'), hasMore, nextCursor, asOf: str(info, 'asOf'), restarted: bool(info, 'restarted') },
     ...('redirectedFrom' in row ? { redirectedFrom: str(row, 'redirectedFrom') } : {}) };
+}
+
+export function commandReceipt(row: Json): CommandReceipt {
+  return {
+    requestRef: str(row, 'requestRef'), outcome: choice(row, 'outcome', ['applied', 'rejected']),
+    code: text(row, 'code'), decisionRef: text(row, 'decisionRef'), actor: actor(obj(row, 'actor')),
+    pick: nullableObject(row, 'pick', pick),
+    backfill: nullableObject(row, 'backfill', item => ({
+      pickRef: str(item, 'pickRef'), problemRef: str(item, 'problemRef'), problem: str(item, 'problem'), rank: num(item, 'rank'),
+    })),
+    shortfall: bool(row, 'shortfall'), effectiveWeek: text(row, 'effectiveWeek'),
+  };
 }

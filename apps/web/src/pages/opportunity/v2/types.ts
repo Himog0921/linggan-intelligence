@@ -164,6 +164,7 @@ export interface PickCard {
 }
 
 export interface OpportunityDetail {
+  week: string;
   problemRef: string;
   redirectedFrom: string | null;
   problem: string;
@@ -205,7 +206,7 @@ export interface OpportunityDetail {
     pickRef: string;
     status: PickStatus;
     reads: number | null;
-    corrections: Array<{ decisionRef: string; kind: "marked_wrong" | "recorded_wrong"; reason: CorrectionReason; at: string }>;
+    corrections: Array<{ decisionRef: string; kind: "marked_wrong" | "recorded_wrong"; reason: CorrectionReason; at: string; undone: boolean }>;
   }>;
 }
 
@@ -236,3 +237,21 @@ export interface MentionedWork {
 export type CommentScope = 'all' | 'recent';
 export type CommentSort = 'likes' | 'newest';
 export type PickAction = PickCard['actions'][number];
+
+export type OpportunityCommand =
+  | { type: 'claim'; pickRef: string }
+  | { type: 'correct'; pickRef: string; reason: CorrectionReason; note: string | null }
+  | { type: 'undo'; decisionRef: string }
+  | { type: 'dispute'; problemRef: string; workRef: string; kind: DisputeKind; note: string | null };
+
+export interface CommandReceipt {
+  requestRef: string;
+  outcome: 'applied' | 'rejected';
+  code: string | null;
+  decisionRef: string | null;
+  actor: Actor;
+  pick: PickCard | null;
+  backfill: null | { pickRef: string; problemRef: string; problem: string; rank: number };
+  shortfall: boolean;
+  effectiveWeek: string | null;
+}

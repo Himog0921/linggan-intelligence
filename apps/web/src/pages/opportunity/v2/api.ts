@@ -1,7 +1,7 @@
 import { ApiError, requestJson } from '../../../shared/api';
 import { bool, decode, type Json } from '../../../shared/decode';
-import { mentionedWork, opportunityDetail, sourcePage, voice, weekPage } from './decode';
-import type { CommentScope, CommentSort, MentionedWork, OpportunityDetail, SourcePage, Voice, WeekPage } from './types';
+import { commandReceipt, mentionedWork, opportunityDetail, sourcePage, voice, weekPage } from './decode';
+import type { CommandReceipt, CommentScope, CommentSort, MentionedWork, OpportunityCommand, OpportunityDetail, SourcePage, Voice, WeekPage } from './types';
 
 const base = '/api/local/opportunity/v2';
 const domainPath = (domain: string) => `${base}/domains/${encodeURIComponent(domain)}`;
@@ -81,4 +81,44 @@ export function opportunityV2ErrorMessage(error: unknown): string {
   const code = readV2ErrorCode(error);
   const message = code !== null && Object.hasOwn(messages, code) ? messages[code] : undefined;
   return message ?? '暂时无法读取机会卡，请重试。';
+}
+
+function commandRequest(command: OpportunityCommand, requestRef: string) {
+  const { type } = command;
+  switch (type) {
+    case 'claim':
+      return { path: `${base}/picks/${encodeURIComponent(command.pickRef)}/claim`, body: { requestRef } };
+    case 'correct':
+      return { path: `${base}/picks/${encodeURIComponent(command.pickRef)}/corrections`,
+        body: { requestRef, reason: command.reason, note: command.note } };
+    case 'undo':
+      return { path: `${base}/corrections/${encodeURIComponent(command.decisionRef)}/undo`, body: { requestRef } };
+    case 'dispute':
+      return { path: `${base}/problems/${encodeURIComponent(command.problemRef)}/supply-disputes`,
+        body: { requestRef, workRef: command.workRef, kind: command.kind, note: command.note } };
+  }
+}
+
+export async function sendV2Command(command: OpportunityCommand, requestRef: string): Promise<CommandReceipt> {
+  const { path, body } = commandRequest(command, requestRef);
+  let raw: unknown;
+  try {
+    raw = await requestJson(path, { method: 'POST', body });
+  } catch (error) {
+    if (!(error instanceof ApiError) || error.failure.kind !== 'http' || ![409, 422].includes(error.failure.status)) throw error;
+    try {
+      const receipt = decode(error.responseBody, commandReceipt);
+      if (receipt.requestRef === requestRef && receipt.outcome === 'rejected') return receipt;
+    } catch {
+      // Error responses without a command receipt still carry the transport error code.
+    }
+    throw error;
+  }
+  const receipt = decode(raw, commandReceipt);
+  if (receipt.requestRef !== requestRef || receipt.outcome !== 'applied') throw new ApiError({ kind: 'invalid_response', status: 200 });
+  return receipt;
+}
+
+export function opportunityCommandError(code: string | null): string {
+  return (code !== null && Object.hasOwn(messages, code) ? messages[code] : undefined) ?? '暂时无法确认操作结果，请重试。';
 }

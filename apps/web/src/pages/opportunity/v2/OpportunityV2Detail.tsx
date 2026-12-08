@@ -2,8 +2,9 @@ import { useId, useRef, useState, type KeyboardEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import { ActionButton } from '../../../shared/ActionButton';
-import { opportunityV2ErrorMessage, readV2Detail, readV2ErrorCode, readV2Week } from './api';
+import { opportunityV2ErrorMessage, readV2Detail, readV2ErrorCode } from './api';
 import { OpportunityBadge, PickStatusBadge } from './OpportunityCards';
+import { OpportunityCommands } from './OpportunityCommands';
 import { DetailDecision, DetailMethod } from './OpportunityDetailDecision';
 import { CommentsPanel, WorksPanel } from './OpportunityDetailEvidence';
 import { ExistingPanel, HistoryPanel } from './OpportunityDetailHistory';
@@ -40,20 +41,25 @@ export function OpportunityV2DetailRoute({ domain, problem, week }: { domain: st
     void query.refetch();
   }
 
+  const data = query.data;
+  const content = unavailable || readV2ErrorCode(query.error) === 'problem_not_found'
+    ? <p role="alert">这个问题的详情已不可查看。问题可能已降为候选，或来源已撤回。</p>
+    : query.isError ? <div role="alert"><p>{opportunityV2ErrorMessage(query.error)}</p>
+      <ActionButton onClick={() => void query.refetch()}>重试</ActionButton></div>
+      : data ? <Detail key={data.problemRef} data={data} domain={domain} problem={problem}
+        updating={updating} onEvidence={observeEvidence} onUnavailable={() => setUnavailable(true)} />
+        : <p role="status">正在读取机会详情…</p>;
+
   return <section className={styles.page}>
     <Link className={styles.back} to={opportunityV2Link(domain, week)}>返回机会首页</Link>
-    {unavailable || readV2ErrorCode(query.error) === 'problem_not_found'
-      ? <p role="alert">这个问题的详情已不可查看。问题可能已降为候选，或来源已撤回。</p>
-      : query.isError ? <div role="alert"><p>{opportunityV2ErrorMessage(query.error)}</p>
-        <ActionButton onClick={() => void query.refetch()}>重试</ActionButton></div>
-      : query.isPending ? <p role="status">正在读取机会详情…</p>
-      : <Detail key={query.data.problemRef} data={query.data} domain={domain} problem={problem} week={week}
-        updating={updating} onEvidence={observeEvidence} onUnavailable={() => setUnavailable(true)} />}
+    {data ? <OpportunityCommands key={data.week} domain={domain} week={data.week} surface={data} readFailed={unavailable || query.isError}>
+      {content}
+    </OpportunityCommands> : content}
   </section>;
 }
 
-function Detail({ data, domain, problem, week, updating, onEvidence, onUnavailable }: {
-  data: OpportunityDetail; domain: string; problem: string; week: string;
+function Detail({ data, domain, problem, updating, onEvidence, onUnavailable }: {
+  data: OpportunityDetail; domain: string; problem: string;
   updating: boolean; onEvidence: (asOf: string) => void; onUnavailable: () => void;
 }) {
   const id = useId();
@@ -63,17 +69,7 @@ function Detail({ data, domain, problem, week, updating, onEvidence, onUnavailab
   const buttons = useRef<Partial<Record<Tab, HTMLButtonElement | null>>>({});
   const { rules, pick, why } = data;
   const readouts = updating ? { total: null, recentNew: null, works: null, externalAnswers: null } : data.readouts;
-  const hasWithdrawn = pick === null && data.history.some(item => item.status === 'withdrawn');
-  const currentWeek = useQuery({
-    queryKey: ['opportunity', 'v2', 'week', domain, 'current'],
-    queryFn: ({ signal }) => readV2Week(domain, 'current', signal),
-    enabled: week === 'current' && hasWithdrawn && !why.rank.inQueue, retry: false,
-  });
-  const resolvedCurrentWeek = currentWeek.isSuccess && !currentWeek.isFetching ? currentWeek.data.week.week : undefined;
-  const selectedWeek = week === 'current' ? resolvedCurrentWeek : week;
-  const withdrawn = data.history.some(item => item.status === 'withdrawn' && item.week === selectedWeek);
-  const unpickedStatus = why.rank.inQueue ? '候补' : withdrawn ? '已撤回'
-    : hasWithdrawn && !selectedWeek ? '状态待确认' : '该周未入选';
+  const unpickedStatus = why.rank.inQueue ? '候补' : '该周未入选';
   const recentLabel = `近 ${rules.recentWindowDays} 天新增`;
   const timestamp = Date.parse(data.data.asOf);
   const asOf = !updating && Number.isFinite(timestamp) ? cutoff.format(timestamp) : '—';
@@ -130,7 +126,7 @@ function Detail({ data, domain, problem, week, updating, onEvidence, onUnavailab
             : item.id === 'comments' ? <CommentsPanel domain={domain} problem={problem} scope={scope} sort={sort}
               onScope={setScope} onSort={setSort} recentDays={rules.recentWindowDays} readouts={readouts} onEvidence={onEvidence} onUnavailable={onUnavailable} />
             : item.id === 'works' ? <WorksPanel domain={domain} problem={problem} total={readouts.works} onEvidence={onEvidence} onUnavailable={onUnavailable} />
-            : item.id === 'existing' ? <ExistingPanel existing={data.existing} />
+            : item.id === 'existing' ? <ExistingPanel existing={data.existing} problemRef={data.problemRef} />
             : <HistoryPanel history={data.history} />}
         </section>)}
       </div>

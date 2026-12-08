@@ -1,5 +1,5 @@
 {
-  "fingerprint": "87159b9058fbb500569c06907d98d6c0ef9536f9b28c447a6892e1edcf6569ca",
+  "fingerprint": "6a854d8155897285df3a4bfbd77e1db4aa4c288075be6c18ce494fe75010d82c",
   "inputs": [
     {
       "path": "AGENTS.md",
@@ -515,7 +515,7 @@
     },
     {
       "path": "apps/web/src/pages/workbench/TopicLibrary.tsx",
-      "sha256": "2e391c0897a05cc5bad6ca865eb5679559032ddfba5b9c768b97f2e8f55b95fa"
+      "sha256": "3228541c02301cb3155d7c00965bde4864f4486f5133c1b8b27114595827cede"
     },
     {
       "path": "apps/web/src/pages/workbench/WorkbenchPage.module.css",
@@ -671,7 +671,7 @@
     },
     {
       "path": "docs/design/changes/lids-component-change.json",
-      "sha256": "3d73f1405fbaf45bc5bb9e34ea3d95de09b0a5499701eeb6122d1275111fd7d8"
+      "sha256": "8a83cff9ac6b239aaedccf5ebffa9b14d97adcc76281a29c741a9953ec14b5b8"
     },
     {
       "path": "docs/design/lids/catalog-source.json",

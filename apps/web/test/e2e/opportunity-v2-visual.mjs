@@ -66,7 +66,7 @@ const detail = {
   ...detailFixture(), problemRef: detailPick.problemRef, problem: detailPick.problem, why: detailPick.why, pick: detailPick,
   readouts: { total: detailPick.total, recentNew: detailPick.recentNew, works: 2, externalAnswers: null },
   history: [{ week: '2026-11-23', weekLabel: '第 48 周', pickRef: 'previous-pick', status: 'withdrawn', reads: null,
-    corrections: [{ decisionRef: 'historic-correction', kind: 'marked_wrong', reason: 'recently_done', at: '2026-11-26T01:00:00Z' }] }],
+    corrections: [{ decisionRef: 'historic-correction', kind: 'marked_wrong', reason: 'recently_done', at: '2026-11-26T01:00:00Z', undone: false }] }],
 };
 const detailComments = sourcePageFixture([
   commentFixture,
@@ -137,10 +137,22 @@ try {
       unavailableReason: '尚未配置 OCR 模型。', batchRef: null, batchRevision: null, cancelRequested: false,
       scope: null, images: [], pendingCount: 0, failureCode: null },
   };
+  const weekPath = `/api/local/opportunity/v2/domains/${domainRef}/weeks/current`;
+  const claimPath = '/api/local/opportunity/v2/picks/pick-1/claim';
+  const operator = { memberRef: 'synthetic-operator', displayName: 'A8 合成运营' };
+  let syntheticCommands = false;
   await page.route('**/*', async route => {
     const url = new URL(route.request().url());
     if (url.origin !== origin) return route.abort();
     if (route.request().method() === 'GET' && url.pathname in replies) return route.fulfill({ json: replies[url.pathname] });
+    if (syntheticCommands && route.request().method() === 'POST' && url.pathname === claimPath) {
+      const { requestRef } = route.request().postDataJSON();
+      assert.match(requestRef, /^[a-f0-9-]{36}$/i);
+      const pick = { ...current.picks[0], status: 'writing', owner: operator, actions: ['mark_wrong'] };
+      replies[weekPath] = { ...current, picks: [pick, ...current.picks.slice(1)] };
+      return route.fulfill({ json: { requestRef, outcome: 'applied', code: null, decisionRef: 'a8-claim',
+        actor: { type: 'human', ...operator }, pick, backfill: null, shortfall: false, effectiveWeek: null } });
+    }
     if (url.pathname.startsWith('/api/')) errors.push(`Unexpected API request: ${url.pathname}`);
     return route.continue();
   });
@@ -275,6 +287,47 @@ try {
   await drawer.getByRole('tablist', { name: '作品证据详情' }).waitFor();
   await drawer.getByRole('heading', { name: '合成作品 1', level: 3 }).waitFor();
   await screenshot('candidate-detail-narrow-work-drawer');
+  syntheticCommands = true;
+  await page.setViewportSize({ width: 1440, height: 1120 });
+  await page.goto(`${origin}/opportunity?domain=${domainRef}`);
+  await waitForHome();
+  const firstCard = page.getByRole('list', { name: '本周入选' }).getByRole('article').first();
+  const correction = firstCard.getByRole('button', { name: '标记选错' });
+  await correction.focus();
+  await page.keyboard.press('Enter');
+  const dialog = page.getByRole('dialog', { name: '标记选错' });
+  await dialog.waitFor();
+  assert.equal(await dialog.getByRole('radio').first().evaluate(element => element === document.activeElement), true);
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'detached' });
+  assert.equal(await correction.evaluate(element => element === document.activeElement), true);
+
+  const claim = firstCard.getByRole('button', { name: '领取', exact: true });
+  await claim.evaluate(element => {
+    const card = element.closest('article');
+    const result = new Promise(resolve => {
+      element.addEventListener('click', () => {
+        const dispatch = performance.now();
+        const observer = new MutationObserver(() => {
+          if (!card.textContent.includes('A8 合成运营')) return;
+          observer.disconnect();
+          const rendered = performance.now();
+          // The first callback precedes paint. The second observes the next frame.
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve({
+            clickToDomMs: rendered - dispatch, clickToPaintMs: performance.now() - dispatch,
+          })));
+        });
+        observer.observe(card, { childList: true, subtree: true, characterData: true });
+      }, { once: true });
+    });
+    window.a8ClaimTimings = result;
+  });
+  await claim.click();
+  await firstCard.getByText('A8 合成运营').waitFor();
+  const interaction = await page.evaluate(() => window.a8ClaimTimings);
+  await writeFile(resolve(output, 'a8-interaction.json'), `${JSON.stringify(interaction, null, 2)}\n`);
+  console.log('A8 synthetic claim:', interaction);
+  await screenshot('candidate-a8-claimed');
   assert.deepEqual(errors, []);
   await writeFile(resolve(output, 'measurements.json'), `${JSON.stringify(measurements, null, 2)}\n`);
   console.table(measurements);

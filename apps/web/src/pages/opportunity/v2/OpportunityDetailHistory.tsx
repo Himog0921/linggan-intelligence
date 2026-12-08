@@ -1,3 +1,5 @@
+import { ActionButton } from '../../../shared/ActionButton';
+import { useOpportunityCommands } from './commandContext';
 import { EmptyState } from '../../../shared/EmptyState';
 import { OpportunityBadge, PickStatusBadge } from './OpportunityCards';
 import type { AnswerStatus, OpportunityDetail } from './types';
@@ -14,7 +16,8 @@ export function AnswerBadge({ status }: { status: AnswerStatus | null }) {
   return <OpportunityBadge tone={tone}>{label}</OpportunityBadge>;
 }
 
-export function ExistingPanel({ existing }: { existing: OpportunityDetail['existing'] }) {
+export function ExistingPanel({ existing, problemRef }: { existing: OpportunityDetail['existing']; problemRef: string }) {
+  const commands = useOpportunityCommands();
   const { external, own } = existing;
   return <>
     <h2 className={styles.subhead}>外部回答</h2>
@@ -25,7 +28,9 @@ export function ExistingPanel({ existing }: { existing: OpportunityDetail['exist
           <tbody>{external.map(work => <tr key={work.workRef}>
             <td><strong>{work.title ?? '—'}</strong>{work.excerpt === null ? null : <q className={styles.excerpt}>{work.excerpt}</q>}</td>
             <td>{work.author.name ?? '—'}</td><td className={styles.num}>{readout(work.likes)}</td>
-            <td><AnswerBadge status={work.status} /><span className={styles.meta}>{work.source === 'ai' ? 'AI 判断' : '人工确认'}</span></td>
+            <td><AnswerBadge status={work.status} /><span className={styles.meta}>{work.source === 'ai' ? 'AI 判断' : '人工确认'}</span>
+              {work.disputable && commands ? <ActionButton variant="quiet" disabled={commands.blocked}
+                onClick={() => commands.open({ type: 'dispute', problemRef, workRef: work.workRef, title: work.title ?? '这篇作品' })}>判错了</ActionButton> : null}</td>
           </tr>)}</tbody>
         </table>
       </div> : <p className={styles.notice}>已采集作品中暂无外部回答。</p>}
@@ -52,7 +57,7 @@ export function HistoryPanel({ history }: { history: OpportunityDetail['history'
         <td><PickStatusBadge status={item.status} /></td><td className={styles.num}>{readout(item.reads)}</td>
         <td>{item.corrections.length ? <ul className={styles.corrections}>
           {item.corrections.map(event => <li key={event.decisionRef}>
-            {event.kind === 'marked_wrong' ? '标记选错' : '记为选错'}（{correctionReasons[event.reason]}）
+            {event.kind === 'marked_wrong' ? '标记选错' : '记为选错'}（{correctionReasons[event.reason]}）{event.undone ? ' · 已撤销' : ''}
           </li>)}
         </ul> : '—'}</td>
       </tr>)}</tbody>

@@ -18,9 +18,10 @@ use sqlx::{FromRow, Postgres, Row, Transaction, postgres::PgRow};
 use std::time::Duration;
 use uuid::Uuid;
 
-pub(super) const POLICY_VERSION: &str = "opportunity-v2-a3.v1";
+pub(super) const POLICY_VERSION: &str = "opportunity-v2-a3.v2";
 pub(super) const MIN_EXPLORATION: i32 = 8;
 pub(super) const COOLDOWN_WEEKS: i32 = 4;
+const RECENTLY_DONE_COOLDOWN_WEEKS: i32 = 8;
 const SNAPSHOT_MAX_AGE_MINUTES: i32 = 90;
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -239,6 +240,17 @@ async fn freeze_selection_inputs(
     domain: Uuid,
 ) -> Result<bool, sqlx::Error> {
     let locked = async {
+        // A correction or undo can change eligibility. Fence the same domain
+        // lock used by the command ledger through the final recheck.
+        if !sqlx::query_scalar::<_, bool>(
+            "SELECT pg_try_advisory_xact_lock(hashtextextended($1,0))",
+        )
+        .bind(super::v2_commands::domain_lock_key(domain))
+        .fetch_one(&mut **tx)
+        .await?
+        {
+            return Ok(false);
+        }
         let validation = sqlx::query_scalar::<_, Uuid>(
             "SELECT domain_ref FROM linggan_opportunity_v2_snapshot_validation
              WHERE domain_ref=$1 FOR SHARE NOWAIT",
@@ -311,6 +323,7 @@ async fn load_candidates(
         .bind(as_of)
         .bind(COOLDOWN_WEEKS * 7)
         .bind(SNAPSHOT_MAX_AGE_MINUTES)
+        .bind(RECENTLY_DONE_COOLDOWN_WEEKS * 7)
         .fetch_all(&mut **tx)
         .await
 }

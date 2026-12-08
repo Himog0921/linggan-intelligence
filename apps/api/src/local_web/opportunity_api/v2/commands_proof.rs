@@ -180,6 +180,15 @@ async fn assert_claim(case: &Case) -> (Uuid, String) {
 }
 
 async fn assert_correct_and_undo(case: &Case, cookie: &str) -> Value {
+    let before = case.week().await;
+    let selected = &before["picks"][0];
+    let idea: Uuid = serde_json::from_value(selected["draft"]["creationIdeaRef"].clone()).unwrap();
+    let detail_path = format!(
+        "{}/problems/{}?week=current",
+        case.domain_path,
+        selected["problemRef"].as_str().unwrap()
+    );
+    assert!(!workbench_withdrawn(case, idea, cookie).await);
     let path = format!("/picks/{}/corrections", case.first);
     let bad = case
         .post(
@@ -205,6 +214,14 @@ async fn assert_correct_and_undo(case: &Case, cookie: &str) -> Value {
     assert_eq!(winner.0, StatusCode::OK, "{}", winner.1);
     assert_eq!(loser.0, StatusCode::CONFLICT, "{}", loser.1);
     assert_eq!(case.post(&path, Some(cookie), body).await, winner);
+
+    let withdrawn = ok(&case.router, &detail_path).await;
+    assert_eq!(withdrawn["week"], before["week"]["week"]);
+    assert_eq!(withdrawn["pick"]["status"], "withdrawn");
+    assert_eq!(withdrawn["pick"]["draft"], Value::Null);
+    assert_eq!(withdrawn["pick"]["actions"], json!([]));
+    assert_eq!(withdrawn["history"][0]["corrections"][0]["undone"], false);
+    assert!(workbench_withdrawn(case, idea, cookie).await);
 
     let replacement = winner.1["backfill"]["pickRef"].clone();
     let week = case.week().await;
@@ -253,7 +270,56 @@ async fn assert_correct_and_undo(case: &Case, cookie: &str) -> Value {
             .iter()
             .any(|event| event["kind"] == "undone" && event["undoable"] == false)
     );
+    let detail = ok(&case.router, &detail_path).await;
+    assert_eq!(detail["pick"], restored["picks"][0]);
+    assert_eq!(detail["history"][0]["corrections"][0]["undone"], true);
+    assert!(!workbench_withdrawn(case, idea, cookie).await);
     replacement
+}
+
+async fn workbench_withdrawn(case: &Case, idea: Uuid, cookie: &str) -> bool {
+    let entry =
+        linggan_intelligence::content_workbench::list_idea_boxes(&case.db, DOMAIN.parse().unwrap())
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|entry| entry.idea_ref == idea)
+            .unwrap();
+    let app = crate::local_web::app_with_database(case.db.clone());
+    let query = format!("/api/local/ops/creation/works?domainRef={DOMAIN}&mine=false");
+    let list = read_member_workbench(&app, &query, cookie).await;
+    let work_id = json!(entry.anchor_work_id);
+    let work = list["works"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|work| work["workId"] == work_id)
+        .unwrap();
+    assert_eq!(work["opportunityWithdrawn"], entry.opportunity_withdrawn);
+    let path = format!("/api/local/ops/creation/works/{}", entry.anchor_work_id);
+    let draft = read_member_workbench(&app, &path, cookie).await;
+    assert_eq!(draft["opportunityWithdrawn"], entry.opportunity_withdrawn);
+    entry.opportunity_withdrawn
+}
+
+async fn read_member_workbench(app: &Router, path: &str, cookie: &str) -> Value {
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(path)
+                .header("Host", "127.0.0.1:3001")
+                .header("Cookie", format!("linggan_ops_session={cookie}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), 1 << 20).await.unwrap();
+    let json: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(status, StatusCode::OK, "{path}: {json}");
+    json
 }
 
 async fn assert_dispute_and_q59(case: &Case, member: Uuid, cookie: &str) {

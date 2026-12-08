@@ -102,7 +102,7 @@ describe('机会卡 v2 首页', () => {
     expect(within(active).getByText('累计提及').parentElement).toHaveTextContent('—');
     expect(within(active).getByText('近 30 天').parentElement).toHaveTextContent('+0');
     expect(within(active).getByTitle('排名未知')).toHaveTextContent('—');
-    expect(within(active).getByRole('button', { name: '领取' })).toBeDisabled();
+    expect(within(active).getByRole('button', { name: '领取' })).toBeEnabled();
   });
 
   it('用真实草稿链接，并保留 API 给出的入选顺序及递补来源', async () => {

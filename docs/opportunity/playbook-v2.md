@@ -578,13 +578,14 @@ interface PickCard {
 
 `GET /api/local/opportunity/v2/domains/{domainRef}/problems/{problemRef}?week=`
 
-`week` 省略时取当前周；问题在该周没有入选时，`pick` 为 `null`，其余字段照常返回。
+`week` 省略时取当前周，详情返回服务端解析后的上海周一日期。问题在该周没有入选时，`pick` 为 `null`。该周已撤回的入选仍返回 `pick`，状态为 `withdrawn`，`actions` 为空。已退回候补的递补不作为入选返回。Q-55 的来源撤回仍返回 404。
 
 ```ts
 interface OpportunityDetail {
   problemRef: string;
   redirectedFrom: string | null;
   problem: string;
+  week: string;                   // 解析后的上海周一日期
   rules: Rules;
   data: { snapshotRef: string; asOf: string };
   readouts: { total: number | null; recentNew: number | null; works: number | null; externalAnswers: number | null };
@@ -623,7 +624,7 @@ interface OpportunityDetail {
     pickRef: string;
     status: PickStatus;
     reads: number | null;
-    corrections: Array<{ decisionRef: string; kind: "marked_wrong" | "recorded_wrong"; reason: CorrectionReason; at: string }>;
+    corrections: Array<{ decisionRef: string; kind: "marked_wrong" | "recorded_wrong"; reason: CorrectionReason; at: string; undone: boolean }>;
   }>;
 }
 ```
@@ -982,8 +983,9 @@ interface CommandReceipt {
   - 结果通过 aria-live 播报；递补已被领取时不显示撤销按钮。
   - Q-60：机会卡撤回的草稿在创作工作台显示「已撤回」；撤回后的卡片不再提供「打开草稿」。
   - Q-61：
-    - 「归并错了」提供人工处理入口，移交评论研究复核归并；
+    - Q-63：「归并错了」提交成功后显示「去评论研究核对归并」，直达当前问题档案。无归并配对编号时，运营结合定义和支持原声跟进。
     - 同一 PR 补 A3 冷却查询的后端增量：未撤销的 `recently_done` 纠正，让该问题从那次入选所在周起冷却共 8 周，并补测试。
+  - Q-64：未发布的「标记选错」退出名单，按回执显示递补或短缺。已发布的「记为选错」保留原卡和发布结果，按回执显示撤销入口。
 - **验收：** 每个动作都有成功、失败、重复点击的测试；对话框键盘测试；交互到绘制的时间记录进 PROGRESS（演示实测约 30ms，可作参照）。
 
 #### GA 阶段 A 门槛

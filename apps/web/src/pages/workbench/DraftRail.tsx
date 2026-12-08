@@ -86,9 +86,14 @@ export function DraftRail({ drafts, ideas = [], status, currentId, onOpen, onOpe
           <div className="q-sec">{group.label} <span className="data">{items.length}</span></div>
           {items.map(item => {
             const check = results[item.workId];
+            const linkedIdea = ideas.find(idea => idea.ideaRef === item.ideaRef);
             return <button type="button" key={item.workId} className="q-item" aria-current={item.workId === currentId ? 'page' : undefined} onClick={() => onOpen(item.workId)}>
               <span className="q-title">{item.title || '未命名稿件'}</span>
-              <span className="q-meta"><span>{item.ideaRef ? ideas.find(idea => idea.ideaRef === item.ideaRef)?.name ?? '选题读取中' : '无选题框'}</span><span>{humanMoment(item.savedAt)}</span></span>
+              <span className="q-meta">
+                <span>{item.ideaRef ? linkedIdea?.name ?? '选题读取中' : '无选题框'}</span>
+                {linkedIdea?.opportunityWithdrawn ? <span>已撤回</span> : null}
+                <span>{humanMoment(item.savedAt)}</span>
+              </span>
               <span className="q-state"><span className={`dot ${GROUP_DOT[group.key]}`} />{stateText(item, check, group.key)}</span>
             </button>;
           })}

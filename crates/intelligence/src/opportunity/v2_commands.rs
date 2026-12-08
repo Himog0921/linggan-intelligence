@@ -168,6 +168,10 @@ fn actor(member: Uuid, member_name: &str) -> Value {
     json!({"type":"human","memberRef":member,"displayName":member_name})
 }
 
+pub(super) fn domain_lock_key(domain: Uuid) -> String {
+    format!("opportunity_v2_commands:{domain}")
+}
+
 async fn lock(tx: &mut Tx<'_>, key: &str) -> Result<(), sqlx::Error> {
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))")
         .bind(key)
@@ -227,7 +231,7 @@ pub async fn execute_in(
         }
     } else {
         // Corrections compete for the same ranked queue, including commands on different picks.
-        lock(tx, &format!("opportunity_v2_commands:{domain}")).await?;
+        lock(tx, &domain_lock_key(domain)).await?;
         let outcome = events::apply(tx, domain, member, request, command).await?;
         sqlx::query(
             "INSERT INTO linggan_opportunity_v2_command_receipt

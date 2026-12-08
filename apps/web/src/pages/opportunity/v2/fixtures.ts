@@ -50,7 +50,7 @@ export function weekPageFixture(overrides: Partial<WeekPage> = {}): WeekPage {
 export function detailFixture(): OpportunityDetail {
   const card = pickCard();
   return {
-    problemRef: card.problemRef, redirectedFrom: null, problem: card.problem, rules,
+    week: '2026-12-07', problemRef: card.problemRef, redirectedFrom: null, problem: card.problem, rules,
     data: { snapshotRef: 'synthetic-snapshot', asOf: '2026-12-07T01:00:00Z' },
     readouts: { total: null, recentNew: 0, works: null, externalAnswers: null },
     kind: null, sampleSmall: null, pick: card, why: card.why, voices: [], angles: [], existing: { external: null, own: null }, history: [],

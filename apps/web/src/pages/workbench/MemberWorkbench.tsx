@@ -111,6 +111,7 @@ export function MemberWorkbench({ memberRef }: { memberRef: string }) {
               workspace.data?.ideas.length === 0 ? <p>当前领域还没有已保存的选题。</p> : null}
             {workspace.data?.ideas.map(idea => <article key={idea.ideaRef}>
               <h2><button type="button" onClick={() => open(idea.anchorWorkId)}>{idea.name}</button></h2>
+              {idea.opportunityWithdrawn ? <p>已撤回</p> : null}
               <p>{idea.intent}</p>
             </article>)}
             <Link to={`/ops/creation?${new URLSearchParams({ domain, section: 'works' })}`}>去我的创作</Link>
@@ -129,7 +130,7 @@ export function MemberWorkbench({ memberRef }: { memberRef: string }) {
             <div className={styles.workList}>{workspace.data?.works.map(item =>
               <button type="button" key={item.workId} onClick={() => open(item.workId)}>
                 {item.title || '未命名稿件'}
-                <small>{item.ownership === 'unknown' ? '创建人未知' : item.ownership === 'mine' ? '我创建的稿件' : '团队成员创建'}{item.publishedRevisionId ? ' · 已登记发布' : ''}</small>
+                <small>{item.ownership === 'unknown' ? '创建人未知' : item.ownership === 'mine' ? '我创建的稿件' : '团队成员创建'}{item.publishedRevisionId ? ' · 已登记发布' : ''}{item.opportunityWithdrawn ? ' · 已撤回' : ''}</small>
               </button>)}</div>
             {workspace.data && !workspace.data.works.length ? <p>这里还没有稿件。</p> : null}
           </>}
@@ -219,6 +220,7 @@ export function MemberDraft({ draft, accounts, refresh }: { draft: Draft; accoun
   return <article>
     <h1>{draft.editable ? '编辑稿件' : draft.document.title || '未命名稿件'}</h1>
     {draft.ownership === 'unknown' ? <p>创建人未知</p> : null}
+    {draft.opportunityWithdrawn ? <p>已撤回</p> : null}
     {blocker.state === 'blocked' ? <div role="alert" className={styles.warning}>
       <p>{busy || unknown ? '稿件保存结果尚未确认，请留在当前页面。' : '稿件有未保存的编辑。'}</p>
       <ActionButton onClick={() => blocker.reset()}>继续编辑</ActionButton>
