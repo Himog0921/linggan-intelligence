@@ -31,14 +31,11 @@ UPDATE collection_observation_target target
    AND NOT EXISTS (
        SELECT 1 FROM observation_domain_target relation
         WHERE relation.target_ref = target.target_ref
-          AND (
-              relation.updated_at <> relation.created_at
-              OR (relation.created_at <= (
+          AND (GREATEST(relation.updated_at, relation.created_at) <= (
                   SELECT min(request.requested_at) FROM collection_acquisition_request request
                    WHERE request.target_ref = relation.target_ref AND request.domain_ref = relation.domain_ref
                      AND request.purpose = 'ops_publication_sync'
               )) IS NOT TRUE
-          )
    );
 
 CREATE OR REPLACE FUNCTION topic_map_temporary_target_no_monitor() RETURNS trigger LANGUAGE plpgsql AS $$

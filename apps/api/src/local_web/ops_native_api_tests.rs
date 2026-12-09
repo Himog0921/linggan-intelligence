@@ -2420,6 +2420,51 @@ async fn native_account_responsibility_is_versioned_idempotent_and_group_bounded
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "isolated PostgreSQL; scripts/test-web-app-postgres.sh"]
+async fn publication_sync_target_migration_preserves_manually_updated_domains() {
+    let migration = include_str!("../../../../database/migrations/0274_ops_account_profile_and_sync_target.sql");
+    let (previous, _) = full_schema_fixture::FULL_MIGRATIONS.split_once(migration).unwrap();
+    let url = std::env::var("LOCAL_001_PROOF_DATABASE_URL").unwrap();
+    let schema = format!("ops_target_upgrade_{}", Uuid::new_v4().simple());
+    let db = linggan_storage_postgres::testing::isolated_proof_schema(&url, &schema, previous)
+        .await.unwrap();
+    sqlx::raw_sql(
+        "INSERT INTO observation_domain(domain_ref,name)
+             VALUES ('00000000-0000-4000-8000-000000000098','合成同步领域');
+         INSERT INTO collection_observation_target(target_ref,platform,target_kind,identity_key,source)
+             SELECT gen_random_uuid(),'xhs','creator',key,'manual'
+               FROM (VALUES ('sync-only'),('manually-enrolled')) AS targets(key);
+         INSERT INTO collection_observation_target_transition
+             (transition_ref,target_ref,to_state,actor,reason_code)
+             SELECT gen_random_uuid(),target_ref,'pending_decision','person','ops_publication_sync_control_target'
+               FROM collection_observation_target WHERE identity_key IN ('sync-only','manually-enrolled');
+         INSERT INTO observation_domain_target(domain_ref,target_ref,role,created_at,updated_at)
+             SELECT '00000000-0000-4000-8000-000000000098',target_ref,'primary',
+                    '2026-12-09 08:00:00+08', '2026-12-09 08:00:00.000003+08'
+               FROM collection_observation_target WHERE identity_key IN ('sync-only','manually-enrolled');
+         INSERT INTO collection_acquisition_request
+             (request_ref,target_ref,domain_ref,observation_role,lane,purpose,requested_by,requested_at)
+             SELECT gen_random_uuid(),target_ref,'00000000-0000-4000-8000-000000000098','primary',
+                    'deep_archive','ops_publication_sync','person','2026-12-09 08:00:00.000010+08'
+               FROM collection_observation_target WHERE identity_key IN ('sync-only','manually-enrolled');
+         UPDATE observation_domain_target SET updated_at='2026-12-09 08:10:00+08'
+          WHERE target_ref=(SELECT target_ref FROM collection_observation_target WHERE identity_key='manually-enrolled');",
+    ).execute(db.pool()).await.unwrap();
+    sqlx::raw_sql(migration).execute(db.pool()).await.unwrap();
+    let purposes: Vec<(String, String)> = sqlx::query_as(
+        "SELECT identity_key,purpose_kind FROM collection_observation_target
+          WHERE identity_key IN ('sync-only','manually-enrolled') ORDER BY identity_key",
+    ).fetch_all(db.pool()).await.unwrap();
+    assert_eq!(purposes, [
+        ("manually-enrolled".to_owned(), "long_term".to_owned()),
+        ("sync-only".to_owned(), "ops_publication_sync".to_owned()),
+    ]);
+    assert_eq!(sqlx::query_scalar::<_, i64>(
+        "SELECT count(*) FROM collection_acquisition_request WHERE purpose='ops_publication_sync'",
+    ).fetch_one(db.pool()).await.unwrap(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "isolated PostgreSQL; scripts/test-web-app-postgres.sh"]
 async fn publication_sync_reuses_a_registered_signed_link_without_granting_access() {
     let url = std::env::var("LOCAL_001_PROOF_DATABASE_URL").unwrap();
     let schema = format!("ops_signed_sync_{}", Uuid::new_v4().simple());
