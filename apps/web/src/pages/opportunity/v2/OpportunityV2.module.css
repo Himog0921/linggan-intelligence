@@ -18,7 +18,7 @@
 /* 页头：左标题与说明，右侧一行近 4 周表现。 */
 .head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: var(--lgi-space-2) var(--lgi-space-6); }
 .head h1 { margin: 0; font: var(--lgi-type-page-weight) var(--lgi-type-page-size) / var(--lgi-type-page-leading) var(--lgi-font-ui); }
-.headMeta { display: flex; flex-wrap: wrap; gap: var(--lgi-space-1) var(--lgi-space-4); margin: var(--lgi-space-1) 0 0; color: var(--lgi-muted); font-size: var(--lgi-type-label-size); }
+.headMeta { display: flex; flex-wrap: wrap; gap: var(--lgi-space-1) var(--lgi-space-4); margin: 0; color: var(--lgi-muted); font-size: var(--lgi-type-label-size); }
 .note { display: block; margin-top: var(--lgi-space-1); }
 .notices { display: grid; gap: var(--lgi-space-2); }
 .notices > * { margin: 0; }

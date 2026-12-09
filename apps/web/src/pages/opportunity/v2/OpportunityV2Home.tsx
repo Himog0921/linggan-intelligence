@@ -118,7 +118,7 @@ function WeekContent({ page, domain, week }: { page: WeekPage; domain: string; w
     : `候补 ${readout(page.queue.length)} 个，不符合资格 ${readout(page.ineligibleTotal)} 个，原因见下方列表。`;
   return <>
     <OpportunityPerformance page={page} header={<div>
-      <h1>机会首页</h1>
+      <h1 className="v7-sr-only">机会首页</h1>
       <p className={styles.headMeta}>
         <span>{page.week.weekLabel} · {safeDate(range.start, date)}—{safeDate(range.end, date)}</span>
         <span>{dataCutoff(page.data.asOf)}</span>
@@ -170,7 +170,7 @@ export function OpportunityV2Home({ domain, week }: { domain: string; week: stri
   });
   const page = query.data;
   const content = query.isError ? <div className={styles.failure}>
-    <header className={styles.head}><div><h1>机会首页</h1></div></header>
+    <h1 className="v7-sr-only">机会首页</h1>
     <div role="alert"><p>{opportunityV2ErrorMessage(query.error)}</p>
       <ActionButton onClick={() => void query.refetch()}>重试</ActionButton></div>
   </div>
