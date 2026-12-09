@@ -77,7 +77,8 @@ pub async fn read_creator_observation_record(
            LEFT JOIN collection_monitor_rule_revision revision \
              ON revision.rule_revision_ref=rule.active_revision_ref \
            WHERE rule.target_ref=target.target_ref AND rule.retired_at IS NULL) rules ON true \
-         WHERE target.platform=$2 AND target.target_kind='creator' AND target.identity_key=$3",
+         WHERE target.platform=$2 AND target.target_kind='creator' AND target.identity_key=$3 \
+           AND target.purpose_kind <> 'ops_publication_sync'",
     )
     .bind(domain)
     .bind(&platform)

@@ -2485,6 +2485,18 @@ async fn publication_sync_reuses_a_registered_signed_link_without_granting_acces
         "SELECT expected_content_id,expected_author_id,publication_version FROM linggan_ops_publication_execution_locator WHERE publication_ref=$1",
     ).bind(publication_ref).fetch_one(database.pool()).await.unwrap();
     assert_eq!(source, ("6650a1b2c3d4e5f60718293a".into(), "0123456789abcdef01234567".into(), 1));
+    let (target_ref, purpose): (Uuid, String) = sqlx::query_as(
+        "SELECT target_ref,purpose_kind FROM collection_observation_target WHERE identity_key=$1",
+    ).bind(&source.1).fetch_one(database.pool()).await.unwrap();
+    assert_eq!(purpose, "ops_publication_sync");
+    let identity = linggan_contracts::TargetIdentity::creator("xhs", &source.1).unwrap();
+    let (enrolled, _) = linggan_evidence::store_pending_target(
+        &database, &identity, linggan_contracts::TargetSource::Manual, Some("手动观察"), None, Some(domain),
+    ).await.unwrap();
+    assert_eq!(enrolled.target_ref, target_ref);
+    assert_eq!(sqlx::query_scalar::<_, String>(
+        "SELECT purpose_kind FROM collection_observation_target WHERE target_ref=$1"
+    ).bind(target_ref).fetch_one(database.pool()).await.unwrap(), "long_term");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -3384,6 +3396,7 @@ async fn operations_rollout_preserves_history_and_enforces_current_writes() {
     sqlx::query("UPDATE linggan_ops_member SET ops_test_member=true WHERE member_ref=$1")
         .bind(testing).execute(db.pool()).await.unwrap();
     let mut export = ops_export::first_export();
+    export.accounts[0]["profileUrl"] = json!("https://xhslink.cn/a/SYNTHETIC_PROFILE");
     for (record, name) in [
         ("rollout-former", "合成离职人员"),
         ("rollout-test", "合成验收写手"),
@@ -3447,6 +3460,42 @@ async fn operations_rollout_preserves_history_and_enforces_current_writes() {
     let original: String = sqlx::query_scalar("SELECT device_code FROM linggan_ops_account WHERE account_ref=$1")
         .bind(account).fetch_one(db.pool()).await.unwrap();
     assert_eq!(original, "SYN-01");
+
+    let profile = "https://www.xiaohongshu.com/user/profile/0123456789abcdef01234567";
+    let profile_update = json!({
+        "requestId": Uuid::new_v4(), "expectedVersion": 3, "deviceCode": null,
+        "profileUrl": format!("{profile}?share_source=SYNTHETIC")
+    });
+    let (status, _) = post(app.clone(), &device, Some(&assistant_cookie), profile_update.clone()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let mut command = profile_update;
+    command["requestId"] = json!(Uuid::new_v4());
+    let (status, body) = post(app.clone(), &device, Some(&operator_cookie), command).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["receipt"]["resultingVersion"], 4);
+    let (status, body) = post(app.clone(), &device, Some(&operator_cookie), json!({
+        "requestId": Uuid::new_v4(), "expectedVersion": 4, "deviceCode": "SYN-03"
+    })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, accounts) = get(app.clone(), "/api/local/ops/accounts", Some(&operator_cookie)).await;
+    assert_eq!(accounts["items"][0]["profileUrl"], profile);
+    assert_eq!(accounts["items"][0]["deviceCode"], "SYN-03");
+    assert_eq!(sqlx::query_scalar::<_, String>("SELECT profile_url FROM linggan_ops_account WHERE account_ref=$1")
+        .bind(account).fetch_one(db.pool()).await.unwrap(), "https://xhslink.cn/a/SYNTHETIC_PROFILE");
+    let (status, publication) = post(app.clone(), "/api/local/ops/native/publications", Some(&operator_cookie), json!({
+        "requestId": Uuid::new_v4(), "accountRef": account, "publishedOn": "2026-12-08",
+        "publicationUrl": "https://www.xiaohongshu.com/explore/abcdefabcdefabcdefabcdef?xsec_token=SYNTHETIC",
+    })).await;
+    assert_eq!(status, StatusCode::CREATED, "{publication}");
+    let publication_ref = uuid(&publication["receipt"]["recordRef"]);
+    let (status, receipt) = post(app.clone(), "/api/local/ops/publication-syncs", Some(&operator_cookie), json!({
+        "idempotencyKey": Uuid::new_v4(), "publicationRefs": [publication_ref],
+    })).await;
+    assert_eq!(status, StatusCode::CREATED, "{receipt}");
+    assert_eq!(receipt["items"][0]["code"], "authorization_missing");
+    assert_eq!(sqlx::query_scalar::<_, String>(
+        "SELECT expected_author_id FROM linggan_ops_publication_execution_locator WHERE publication_ref=$1",
+    ).bind(publication_ref).fetch_one(db.pool()).await.unwrap(), "0123456789abcdef01234567");
 
     let daily = "/api/local/ops/native/daily-reports";
     let (status, body) = post(app.clone(), daily, Some(&assistant_cookie), json!({

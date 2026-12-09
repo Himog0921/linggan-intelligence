@@ -97,7 +97,8 @@ pub async fn read_ops_accounts_filtered(
     ensure_business(database, business).await?;
     let rows = sqlx::query(
         "SELECT account.account_ref, account.source_record_id, account.source_system, account.platform, account.account_name, account.domain_ref, \
-                account.profile_url, CASE WHEN device.version IS NULL THEN account.device_code ELSE device.device_code END AS device_code, \
+                CASE WHEN profile.version IS NULL THEN account.profile_url ELSE profile.profile_url END AS profile_url, \
+                CASE WHEN device.version IS NULL THEN account.device_code ELSE device.device_code END AS device_code, \
                 coalesce(device.version,1) AS device_code_version, account.follower_count, account.ip_location, \
                 CASE WHEN responsible.state='active' THEN responsible.member_ref END AS current_responsible_member_ref, \
                 CASE WHEN responsible.state='active' THEN responsible.display_name END AS current_responsible_name, \
@@ -109,6 +110,7 @@ pub async fn read_ops_accounts_filtered(
            FROM linggan_ops_account account \
            LEFT JOIN linggan_ops_member responsible \
              ON responsible.member_ref=account.current_responsible_member_ref \
+           LEFT JOIN linggan_ops_imported_account_profile_current profile USING (account_ref) \
            LEFT JOIN LATERAL ( \
              SELECT version,device_code FROM linggan_ops_imported_account_device_change \
               WHERE account_ref=account.account_ref ORDER BY version DESC LIMIT 1 \
