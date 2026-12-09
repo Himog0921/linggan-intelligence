@@ -349,6 +349,18 @@ export function createTopicDialogs(context: TopicDialogsContext) {
           <aside className={cls("lgi-tm-analysis")}>
             {context.readerDiscussions(qualifiedWork, raw)}
             <h4>{"模型解释 / 已保存版本"}</h4>
+            {!reader.loading && !reader.qualificationError && (
+              <>
+                {qualifiedWork.authorResearchStatus?.assignmentPending &&
+                  <p className={cls("lgi-tm-note")}>待完成主题归属</p>}
+                {qualifiedWork.authorResearchStatus?.researchPointsPending &&
+                  <p className={cls("lgi-tm-note")}>待生成研究要点</p>}
+              </>
+            )}
+            {qualifiedWork.research?.researchPoints?.some(
+              (points) => points.domainRef === context.state.domainRef &&
+                points.state === "previous_revision",
+            ) && <p className={cls("lgi-tm-note")}>当前显示 Core 修订前的作品研究要点。</p>}
             {reader.qualificationError ? (
               <>
                 <p className={cls("lgi-tm-read-error")}>

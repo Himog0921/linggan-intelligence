@@ -1,14 +1,25 @@
 -- V1 and matched answers retain exact dependencies. A v2 no-fit has compared the full catalog.
 latest AS (
  SELECT DISTINCT ON(r.domain_ref,w.work_ref,w.input_hash)
-  r.domain_ref,w.window_ref,w.work_ref,w.input_hash,w.input_refs,result.core_json
+  r.domain_ref,w.window_ref,w.work_ref,w.input_hash,w.input_refs,result.core_json,w.input_refs->>'methodVersion' AS method_version
  FROM linggan_topic_research_result result
  JOIN linggan_topic_research_window w USING(window_ref)
  JOIN linggan_topic_research_run r USING(run_ref)
  JOIN linggan_topic_research_automation a ON a.domain_ref=r.domain_ref AND a.enabled
  JOIN observation_domain d ON d.domain_ref=r.domain_ref AND d.status='active'
  WHERE w.input_refs->>'inputContract'='topic-map.core-source.v1'
-  AND w.input_refs->>'methodVersion'=$1
+  AND w.input_refs->>'methodVersion'=ANY($1::text[])
+  -- A v7 decision supersedes a legacy decision for the same base Core.
+  -- Keep the v6 result available as a research-points fallback.
+  AND NOT EXISTS (
+    SELECT 1 FROM linggan_topic_research_window newer
+    JOIN linggan_topic_research_run newer_run USING(run_ref)
+    JOIN linggan_topic_research_result current USING(window_ref)
+    WHERE newer_run.domain_ref=r.domain_ref AND newer.work_ref=w.work_ref
+      AND newer.input_refs#>>'{coverage,coreRef}'=w.input_refs#>>'{coverage,coreRef}'
+      AND newer.input_refs->>'methodVersion'=($1::text[])[2]
+      AND w.input_refs->>'methodVersion'=($1::text[])[1]
+  )
   -- A reviewed catalog replacement archives earlier research for this domain.
   -- A window may start before publication and accept its result under the new catalog.
   AND NOT EXISTS (

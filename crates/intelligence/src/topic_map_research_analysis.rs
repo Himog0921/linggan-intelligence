@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use uuid::Uuid;
 
+pub(crate) mod research_points;
 mod resolution;
 pub(crate) use resolution::candidate_versions;
 mod schema;
@@ -24,6 +25,7 @@ pub use transport::{
 };
 
 pub const METHOD_VERSION: &str = "topic-map.research.v6";
+pub(crate) const AUTHOR_ASSIGNMENT_METHOD: &str = "topic-map.author-assignment.v7";
 pub const EXTRACT_CONTRACT: &str = "topic-map.research.v6";
 pub const RESOLVE_CONTRACT: &str = "topic-map.resolve.v2";
 pub const MAX_DISCUSSIONS: usize = 24;

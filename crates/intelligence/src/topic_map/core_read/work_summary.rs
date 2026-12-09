@@ -99,11 +99,14 @@ pub(super) fn author_journey(part: &Window) -> Option<&Value> {
     if part.is_comparison() || part.is_partial() {
         return None;
     }
-    let journey = &part.output["journey"];
+    author_journey_from(&part.output["journey"], &part.input.fragments)
+}
+
+pub(super) fn author_journey_from<'a>(journey: &'a Value, fragments: &[Fragment]) -> Option<&'a Value> {
     let author_only = journey["evidence"].as_array().is_some_and(|refs| {
         !refs.is_empty()
             && refs.iter().all(|c| {
-                part.input.fragments.iter().any(|f| {
+                fragments.iter().any(|f| {
                     c["fragmentId"].as_str() == Some(&f.fragment_id)
                         && crate::topic_map_research_analysis::fragment_role(f) == "author"
                 })
@@ -137,9 +140,12 @@ pub(super) struct Journey {
 impl Journey {
     pub(super) fn add(&mut self, part: &Window) {
         // A commenter's stage and an unfinished draft are not the author's stage.
-        let Some(journey) = author_journey(part) else {
-            return;
-        };
+        if let Some(journey) = author_journey(part) {
+            self.add_value(journey);
+        }
+    }
+
+    pub(super) fn add_value(&mut self, journey: &Value) {
         if let Some(stage) = journey["mainStage"].as_str() {
             self.stages.insert(stage.to_owned());
         }

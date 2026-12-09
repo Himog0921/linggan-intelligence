@@ -1,6 +1,7 @@
 //! The topic executor consumes one packet and one source-bound decision contract.
 mod assignment;
 pub(crate) mod assignment_unit;
+pub(crate) mod work_research_points;
 mod single_pass;
 pub(crate) use assignment::{CONTRACT as ASSIGNMENT_CONTRACT, prepare};
 
@@ -328,7 +329,12 @@ pub(crate) async fn publish_in(
     if let Some(rejected) = parsed.get("rejectedUnits") {
         core["rejectedUnits"] = rejected.clone();
     }
+    let method = if input.coverage["assignmentMethodVersion"] == analysis::AUTHOR_ASSIGNMENT_METHOD {
+        analysis::AUTHOR_ASSIGNMENT_METHOD
+    } else {
+        analysis::METHOD_VERSION
+    };
     sqlx::query("INSERT INTO linggan_topic_research_result(result_ref,window_ref,invocation_ref,output_json,core_json,method_version) VALUES($1,$2,$3,$4,$5,$6)")
-        .bind(Uuid::new_v4()).bind(window).bind(invocation).bind(output).bind(core).bind(analysis::METHOD_VERSION).execute(&mut **tx).await?;
+        .bind(Uuid::new_v4()).bind(window).bind(invocation).bind(output).bind(core).bind(method).execute(&mut **tx).await?;
     Ok(())
 }

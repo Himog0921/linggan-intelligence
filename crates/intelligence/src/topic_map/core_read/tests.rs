@@ -64,6 +64,7 @@ fn work(id: u128, readable: bool) -> TopicMapWork {
         path: "unknown".into(),
         annotation: None,
         research: None,
+        author_research_status: None,
         media: json!({}),
         preview: json!({}),
         evidence_fragment: None,

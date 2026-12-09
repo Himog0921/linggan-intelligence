@@ -161,7 +161,7 @@ pub(crate) fn validate_source(
     let per_source = json!({"contract":assignment::CONTRACT,"decisions":decisions,"research":null});
     let parsed = assignment::validate(&per_source.to_string(), input, context)
         .map_err(|_| "topic_assignment_source_invalid")?;
-    if parsed.get("rejectedUnits").is_some() {
+    if parsed.get("rejectedUnits").is_some() && context["mode"] != "author_assignment" {
         return Err("topic_assignment_source_invalid");
     }
     Ok(parsed)

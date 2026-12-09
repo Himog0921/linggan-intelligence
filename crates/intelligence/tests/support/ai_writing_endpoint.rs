@@ -108,6 +108,27 @@ impl Endpoint {
                                     }
                                 }
                             }
+                            if !probe {
+                                let root: Value = serde_json::from_str(&prompt).unwrap();
+                                if root["packet"]["contract"] == "topic-map.assignment-unit.v1" {
+                                    for source in output["sources"].as_array_mut().unwrap() {
+                                        let decisions = source["decisions"].as_array_mut().unwrap();
+                                        match variant {
+                                            "invalid_output" => decisions.clear(),
+                                            "invalid_creation" => {
+                                                for decision in decisions {
+                                                    decision["status"] = json!("new");
+                                                }
+                                            }
+                                            "partial_assignment" => decisions[1]["status"] = json!("new"),
+                                            _ => {}
+                                        }
+                                    }
+                                }
+                                if root["contract"] == "topic-map.work-research-points.v1" && variant == "invalid_research_quote" {
+                                    output["s"][0]["e"][0]["q"] = json!("不存在的合成逐字引文");
+                                }
+                            }
                             if consolidation.is_some() {
                                 match variant {
                                     "consolidation_filtered" => {
@@ -222,6 +243,9 @@ pub(crate) async fn respond_finish(socket: &mut TcpStream, text: &str, finish: &
 
 pub fn topic_response(prompt: &str) -> Option<Value> {
     let root: Value = serde_json::from_str(prompt).ok()?;
+    if root["contract"] == "topic-map.work-research-points.v1" {
+        return compact_author_research(root["input"]["units"].as_array()?);
+    }
     let packet = &root["packet"];
     match packet["contract"].as_str()? {
         "comment-problem-resolution.v1" => Some(
@@ -236,11 +260,7 @@ pub fn topic_response(prompt: &str) -> Option<Value> {
             let candidate = input["definitions"].as_array()?.first();
             let decisions = assignment_decisions(units, candidate);
             let research = if input["mode"] == "author" {
-                let first = units.first()?["evidence"].as_array()?.first()?;
-                let cite = json!([{"f":first["fragmentIndex"],"q":first["text"]}]);
-                json!({"s":[{"l":"核对正文","e":cite}],"j":{"m":"begin_practice","s":[],"o":[],"p":"unknown","r":"合成实践陈述","e":cite},"rm":[],
-                    "a":[{"l":"合成角度","t":"如何核对正文末尾","q":"逐句核对保留的内容","e":cite}],
-                    "p":[{"n":"核对正文","h":"可能需要核对工具","q":"是否需要工具","x":"可能只是提醒","e":cite}],"l":["合成夹具"]})
+                compact_author_research(units)?
             } else {
                 Value::Null
             };
@@ -285,6 +305,14 @@ pub fn topic_response(prompt: &str) -> Option<Value> {
         }
         _ => None,
     }
+}
+
+fn compact_author_research(units: &[Value]) -> Option<Value> {
+    let first = units.first()?["evidence"].as_array()?.first()?;
+    let cite = json!([{"f":first["fragmentIndex"],"q":first["text"]}]);
+    Some(json!({"s":[{"l":"核对正文","e":cite}],"j":{"m":"begin_practice","s":[],"o":[],"p":"unknown","r":"合成实践陈述","e":cite},"rm":[],
+        "a":[{"l":"合成角度","t":"如何核对正文末尾","q":"逐句核对保留的内容","e":cite}],
+        "p":[{"n":"核对正文","h":"可能需要核对工具","q":"是否需要工具","x":"可能只是提醒","e":cite}],"l":["合成夹具"]}))
 }
 
 fn assignment_decisions(units: &[Value], candidate: Option<&Value>) -> Vec<Value> {

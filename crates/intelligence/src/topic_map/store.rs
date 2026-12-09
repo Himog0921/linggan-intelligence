@@ -249,6 +249,7 @@ pub async fn save_topic_map_command(
             evidence_work_refs,
             method_version,
             research_result_ref,
+            research_points_ref,
             research_angle_index,
             research_opportunity_index,
             ..
@@ -261,6 +262,7 @@ pub async fn save_topic_map_command(
                 (None, None)
                     if method_version == "topic-map.manual.v1"
                         && research_result_ref.is_none()
+                        && research_points_ref.is_none()
                         && research_angle_index.is_none()
                         && research_opportunity_index.is_none() => {}
                 _ => {
@@ -282,12 +284,14 @@ pub async fn save_topic_map_command(
             for reference in &refs {
                 work(&mut tx, domain_ref, *reference).await?;
             }
+            let collection = if research_opportunity_index.is_some() { "productOpportunities" } else { "angles" };
             let mut research_manifest = match (
                 research_result_ref,
+                research_points_ref,
                 research_angle_index,
                 research_opportunity_index,
             ) {
-                (Some(result), Some(index), None) | (Some(result), None, Some(index)) => {
+                (Some(result), None, Some(index), None) | (Some(result), None, None, Some(index)) => {
                     if research_sources_current != Some(true) {
                         return Err(TopicMapError::Invalid(
                             "research source changed or unavailable",
@@ -302,21 +306,31 @@ pub async fn save_topic_map_command(
                         ));
                     }
                     let output: Value = row.get("output_json");
-                    let collection = if research_opportunity_index.is_some() {
-                        "productOpportunities"
-                    } else {
-                        "angles"
-                    };
                     let angle = output[collection]
                         .as_array()
                         .and_then(|angles| angles.get(*index))
                         .ok_or(TopicMapError::Invalid("research angle does not exist"))?;
                     json!({"resultRef":result,"angleIndex":research_angle_index,"opportunityIndex":research_opportunity_index,"citations":angle["evidence"],"inputRefs":row.get::<Value,_>("input_refs")})
                 }
-                (None, None, None) => json!({}),
+                (None, Some(reference), Some(index), None) | (None, Some(reference), None, Some(index)) => {
+                    let points = crate::ai_foundation::topic_work_research_points::read_reference_in(
+                        &mut tx, domain_ref, *reference,
+                    ).await.map_err(|error| TopicMapError::Source(error.to_string()))?
+                        .ok_or(TopicMapError::Invalid("research source changed or unavailable"))?;
+                    if refs.len() != 1 || !refs.contains(&points.work_ref) || points.method != *method_version {
+                        return Err(TopicMapError::Invalid("alternative research lineage mismatch"));
+                    }
+                    let item = points.output[collection].as_array().and_then(|items| items.get(*index))
+                        .ok_or(TopicMapError::Invalid("research angle does not exist"))?;
+                    json!({"researchPointsRef":reference,"angleIndex":research_angle_index,
+                        "opportunityIndex":research_opportunity_index,"citations":item["evidence"],
+                        "coreRef":points.core_ref,"coreRevisionRef":points.revision_ref,
+                        "inputRefs":{"workRef":points.work_ref,"methodVersion":points.method,"domain":domain_ref}})
+                }
+                (None, None, None, None) if method_version == "topic-map.manual.v1" => json!({}),
                 _ => {
                     return Err(TopicMapError::Invalid(
-                        "research result requires exactly one angle or opportunity index",
+                        "research alternative requires one source reference and one angle or opportunity index",
                     ));
                 }
             };

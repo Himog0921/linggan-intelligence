@@ -43,6 +43,12 @@ pub(crate) async fn check_queue_input_scope(
         )
         .await;
     }
+    if task == TaskKey::TopicWorkResearchPoints {
+        if !matches!(input, InputRef::TopicWorkResearchPoints { .. }) {
+            return Err(FoundationError::Invalid);
+        }
+        return require_egress(tx, task, config, "note_material", "egress_not_approved").await;
+    }
     if task != TaskKey::TopicResearch
         && task != TaskKey::WorkComparison
         && task != TaskKey::CreatorResearch

@@ -428,7 +428,9 @@ export function researchItems(
         ...item,
         workRef: work.workRef,
         evidenceWorkRefs: evidenceWorks(item, work.workRef),
-        researchResultRef: item.researchResultRef || work.research?.resultRef,
+        researchResultRef: item.researchPointsRef
+          ? null
+          : item.researchResultRef || work.research?.resultRef,
         researchMethodVersion:
           item.researchMethodVersion || work.research?.methodVersion,
         [indexField]: Number.isInteger(item[indexField])
@@ -438,12 +440,9 @@ export function researchItems(
       })),
     )
     .filter((item) => {
-      if (typeof item.researchResultRef !== "string" || !item.researchResultRef)
-        return false;
-      const identity = JSON.stringify([
-        item.researchResultRef,
-        item[indexField],
-      ]);
+      const reference = item.researchPointsRef || item.researchResultRef;
+      if (!reference) return false;
+      const identity = JSON.stringify([reference, item[indexField]]);
       if (seen.has(identity)) return false;
       seen.add(identity);
       return true;

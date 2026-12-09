@@ -131,7 +131,10 @@ pub(crate) async fn assert_definition_repair(
             // The old one-window command had the same d1→d2 delta before and
             // after an unrelated definition changed during its dispatch.
             let legacy = sqlx::query(definition_repair::CANDIDATES_SQL)
-                .bind(crate::topic_map_research_analysis::METHOD_VERSION)
+                .bind([
+                    crate::topic_map_research_analysis::METHOD_VERSION,
+                    crate::topic_map_research_analysis::AUTHOR_ASSIGNMENT_METHOD,
+                ].as_slice())
                 .bind(Option::<Uuid>::None)
                 .bind(Option::<Uuid>::None)
                 .fetch_one(db.pool())

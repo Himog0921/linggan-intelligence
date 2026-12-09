@@ -1689,14 +1689,11 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
           methodVersion:
             a.researchMethodVersion || requireSnapshot().methodVersion,
           researchResultRef: a.researchResultRef || null,
+          researchPointsRef: a.researchPointsRef || null,
           researchAngleIndex:
-            a.researchResultRef && activeDialog.kind !== "product_research"
-              ? a.researchAngleIndex
-              : null,
+            activeDialog.kind !== "product_research" ? a.researchAngleIndex : null,
           researchOpportunityIndex:
-            a.researchResultRef && activeDialog.kind === "product_research"
-              ? a.researchOpportunityIndex
-              : null,
+            activeDialog.kind === "product_research" ? a.researchOpportunityIndex : null,
         },
         "备选已保存到后端，不启用跟踪",
       );

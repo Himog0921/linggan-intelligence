@@ -50,6 +50,7 @@ impl MaterialClass {
                     | TaskKey::WorkComparison
                     | TaskKey::CreatorResearch
                     | TaskKey::CreatorAccountResearch
+                    | TaskKey::TopicWorkResearchPoints
                     | TaskKey::CommentUnderstanding
                     | TaskKey::TopicResearch
                     | TaskKey::DirectionListDraft
