@@ -3542,6 +3542,50 @@ async fn operations_rollout_preserves_history_and_enforces_current_writes() {
         "SELECT expected_author_id FROM linggan_ops_publication_execution_locator WHERE publication_ref=$1",
     ).bind(publication_ref).fetch_one(db.pool()).await.unwrap(), "0123456789abcdef01234567");
 
+    let operating_status = format!("/api/local/ops/native/accounts/{account}/operating-status");
+    let previous_status: Option<String> = sqlx::query_scalar(
+        "SELECT status FROM linggan_ops_account WHERE account_ref=$1",
+    )
+    .bind(account)
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    let new_status = if previous_status.as_deref() == Some("paused") { "active" } else { "paused" };
+    let (status, _) = post(app.clone(), &operating_status, Some(&assistant_cookie), json!({
+        "requestId": Uuid::new_v4(), "expectedVersion": 1, "status": new_status,
+    })).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = post(app.clone(), &operating_status, Some(&operator_cookie), json!({
+        "requestId": Uuid::new_v4(), "expectedVersion": 1, "status": "archived",
+    })).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let change = json!({"requestId": Uuid::new_v4(), "expectedVersion": 1, "status": new_status});
+    let (status, accepted) = post(app.clone(), &operating_status, Some(&operator_cookie), change.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{accepted}");
+    assert_eq!(accepted["receipt"]["resultingVersion"], 2);
+    let (_, replayed) = post(app.clone(), &operating_status, Some(&operator_cookie), change).await;
+    assert_eq!(replayed["receipt"]["replayed"], true);
+    let (status, _) = post(app.clone(), &operating_status, Some(&operator_cookie), json!({
+        "requestId": Uuid::new_v4(), "expectedVersion": 1, "status": new_status,
+    })).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let (_, accounts) = get(app.clone(), "/api/local/ops/accounts", Some(&operator_cookie)).await;
+    assert_eq!(accounts["items"][0]["status"], new_status);
+    assert_eq!(accounts["items"][0]["statusVersion"], 2);
+    assert_eq!(accounts["items"][0]["deviceCodeVersion"], 5);
+    assert_eq!(accounts["active"], i64::from(new_status == "active"));
+    let (_, exported) = get(app.clone(), "/api/local/ops/export?kind=accounts&format=json", Some(&operator_cookie)).await;
+    assert_eq!(exported["items"][0]["status"], new_status);
+    let (original_status, history_count): (Option<String>, i64) = sqlx::query_as(
+        "SELECT status, (SELECT count(*) FROM linggan_ops_imported_account_status_change WHERE account_ref=$1) \
+         FROM linggan_ops_account WHERE account_ref=$1",
+    )
+    .bind(account)
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    assert_eq!((original_status, history_count), (previous_status, 1));
+
     let daily = "/api/local/ops/native/daily-reports";
     let (status, body) = post(app.clone(), daily, Some(&assistant_cookie), json!({
         "requestId":Uuid::new_v4(),"businessDate":"2026-12-07","linksOpenedCount":6

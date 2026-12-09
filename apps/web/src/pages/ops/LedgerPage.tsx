@@ -27,7 +27,7 @@ import { NativePublicationEditDialog, NativePublicationLifecycleDialog } from ".
 import { NativeViewBatchDialog } from "./NativeViewBatchDialog";
 import { AccountResponsibilityDialog } from "./AccountResponsibilityDialog";
 import { readPendingResponsibility, type ResponsibilityAccount } from "./pendingResponsibility";
-import { ImportedAccountEditDialog, NativeAccountArchiveDialog, NativeAccountEditDialog } from "./NativeAccountLifecycleDialog";
+import { ImportedAccountEditDialog, ImportedAccountStatusDialog, NativeAccountArchiveDialog, NativeAccountEditDialog } from "./NativeAccountLifecycleDialog";
 import { PersonName } from "./PersonName";
 import { PublicationSyncDialog } from "./PublicationSyncDialog";
 import { RowActions, type RowAction, type RowMenuItem } from "./RowActions";
@@ -160,6 +160,7 @@ export function LedgerPage({
   const [responsibilityNotice, setResponsibilityNotice] = useState<{ scope: string; message: string } | null>(null);
   const responsibilityScope = `${business}:${assignedTo}:${pendingFrom}`;
   const [editingAccount, setEditingAccount] = useState<api.Account | null>(null);
+  const [statusAccount, setStatusAccount] = useState<api.Account | null>(null);
   const [lifecycleAccount, setLifecycleAccount] = useState<{ account: api.Account; restore: boolean } | null>(null);
   const wrap = useRef<HTMLDivElement>(null);
   const query = Object.fromEntries(params);
@@ -489,7 +490,7 @@ export function LedgerPage({
               ))
             ) : kind === "accounts" && accountItems.length ? (
               accountItems.map((item, i) => (
-                <AccountRow key={item.ref} item={item} index={i} followerScale={followerScale} transfer={setResponsibilityAccount} edit={setEditingAccount} lifecycle={(account, restore) => setLifecycleAccount({ account, restore })} task={accountTask} ready={members.isSuccess && (!assignedTo || !!assignedMember)}
+                <AccountRow key={item.ref} item={item} index={i} followerScale={followerScale} transfer={setResponsibilityAccount} edit={setEditingAccount} editStatus={setStatusAccount} lifecycle={(account, restore) => setLifecycleAccount({ account, restore })} task={accountTask} ready={members.isSuccess && (!assignedTo || !!assignedMember)}
                   canEdit={canManageAccount(item)}
                   canTransfer={role === 'admin' || role === 'lead' && (members.data ?? []).some(member => member.memberRef !== item.currentResponsibleMemberRef)} />
               ))
@@ -616,6 +617,7 @@ export function LedgerPage({
       {editingAccount?.source === "imported"
         ? <ImportedAccountEditDialog account={editingAccount} close={() => setEditingAccount(null)} />
         : editingAccount ? <NativeAccountEditDialog account={editingAccount} close={() => setEditingAccount(null)} /> : null}
+      {statusAccount?.statusVersion != null ? <ImportedAccountStatusDialog account={statusAccount} version={statusAccount.statusVersion} close={() => setStatusAccount(null)} /> : null}
       {lifecycleAccount ? <NativeAccountArchiveDialog account={lifecycleAccount.account} restore={lifecycleAccount.restore} close={() => setLifecycleAccount(null)} /> : null}
       {cover ? <PublicationCover publication={cover} close={() => setCover(null)} /> : null}
     </>
@@ -824,10 +826,14 @@ function StatusMix({ items }: { items: api.Account[] }) {
 }
 const statusTone: Record<string, string> = { active: "success", warming: "info", paused: "muted", violation_disabled: "danger", archived: "muted" };
 const toneOf = (status: string) => statusTone[status] ?? statusTone[Object.keys(f.accountStatus).find(key => f.accountStatus[key] === status) ?? ""] ?? (/运营|使用/.test(status) ? "success" : /养号/.test(status) ? "info" : /停用|违规/.test(status) ? "danger" : "muted");
-function AccountRow({ item, index, transfer, edit, lifecycle, ready, canTransfer, canEdit, task, followerScale }: { item: api.Account; index: number; transfer: (item: api.Account) => void; edit: (item: api.Account) => void; lifecycle: (item: api.Account, restore: boolean) => void; ready: boolean; canTransfer: boolean; canEdit: boolean; task: boolean; followerScale: number }) {
+function AccountRow({ item, index, transfer, edit, editStatus, lifecycle, ready, canTransfer, canEdit, task, followerScale }: { item: api.Account; index: number; transfer: (item: api.Account) => void; edit: (item: api.Account) => void; editStatus: (item: api.Account) => void; lifecycle: (item: api.Account, restore: boolean) => void; ready: boolean; canTransfer: boolean; canEdit: boolean; task: boolean; followerScale: number }) {
   const native = item.source === "native" && item.nativeVersion !== null;
   const archived = item.nativeState === "archived";
   const profileHref = f.accountProfileHref(item.profileUrl, item.platform);
+  const statusLabel = item.status ? f.accountStatus[item.status] ?? item.status : "未填";
+  const statusMark = item.status
+    ? <span className={c("ops-dot")} data-tone={toneOf(item.status)}>{statusLabel}</span>
+    : <Missing title="尚未填写账号状态">未填</Missing>;
   const transferLabel = item.currentResponsibleMemberRef ? "交接" : item.pendingFromMemberRef ? "接管" : "分配账号";
   const actions: RowAction[] = [
     ...(!task && canEdit && !archived ? [{ key: "edit", label: "编辑", icon: "edit" as const,
@@ -849,7 +855,7 @@ function AccountRow({ item, index, transfer, edit, lifecycle, ready, canTransfer
     <tr data-archived={archived || undefined}>
       {!task ? <td className={c("ops-number", "ops-ordinal")}>{String(index + 1).padStart(2, "0")}</td> : null}
       <td><Platform value={item.platform} /></td>
-      <td>
+      <td className={c("ops-account-name")}>
         <div className={c("ops-stack")}>
           {profileHref ? (
             <External href={profileHref} title={item.name}>
@@ -872,11 +878,10 @@ function AccountRow({ item, index, transfer, edit, lifecycle, ready, canTransfer
       </td>
       {!task ? <>
       <td>
-        {item.status ? (
-          <span className={c("ops-dot")} data-tone={toneOf(item.status)}>{f.accountStatus[item.status] || item.status}</span>
-        ) : (
-          <Missing title="工作台里没有填账号状态">未填</Missing>
-        )}
+        {canEdit && !archived && (native || item.statusVersion !== null)
+          ? <button type="button" className={c("ops-status-edit")} aria-label={`编辑${item.name}的运营状态：${statusLabel}`}
+              onClick={() => native ? edit(item) : editStatus(item)}>{statusMark}<IntelligenceIcon name="edit" size={12} /></button>
+          : statusMark}
       </td>
       <td className={c("ops-number")}>
         {item.followerCount === null ? <Missing /> : <div className={c("ops-stack", "ops-stack-end")}>
