@@ -132,11 +132,12 @@ function publication(r: R) {
         return value === null ? null : enumeration(sync, "decision", ["blocked", "forbidden", "invalid", "conflict", "accepted", "existing"] as const);
       })(),
       state: syncState(sync, "state"),
+      ...(sync.observedAuthor === undefined ? {} : { observedAuthor: d.optStr(sync, "observedAuthor") }),
     },
     media: (() => {
       const media = d.obj(r, "media");
       return {
-        state: enumeration(media, "state", ["not_requested", "waiting_for_slots", "processing", "partial", "available", "failed", "unavailable"] as const),
+        state: enumeration(media, "state", ["not_requested", "waiting_for_slots", "processing", "partial", "available", "failed", "unavailable", "author_mismatch"] as const),
         observed: n(media, "observed"),
         available: n(media, "available"),
         failed: n(media, "failed"),
@@ -184,6 +185,7 @@ const syncState = (r: R, key: string) => enumeration(r, key, [
   "receipt_lost_authority",
   "receipt_accepted",
   "material_projected",
+  "author_mismatch",
   "no_qualified_result",
   "stopped",
   "chain_unavailable",
@@ -209,6 +211,7 @@ function syncReceipt(value: unknown) {
           receiptRef: sn(execution, "receiptRef"),
           receiptEffect: sn(execution, "receiptEffect"),
           materialRef: sn(execution, "materialRef"),
+          ...(execution.observedAuthor === undefined ? {} : { observedAuthor: d.optStr(execution, "observedAuthor") }),
         },
       };
     }),
@@ -474,6 +477,25 @@ export function nativeBatchReceipts(value: unknown, requestIds: readonly string[
     return { items };
   });
 }
+export async function checkPublicationLinks(rows: readonly { accountRef: string; publicationUrl: string }[], signal?: AbortSignal) {
+  const response = await requestJson("/api/local/ops/native/publications/link-check", {
+    method: "POST", body: rows, signal,
+  });
+  return d.decode(response, value => {
+    const codes = d.field(value, "codes");
+    if (!Array.isArray(codes) || codes.length !== rows.length ||
+        !codes.every((code): code is string | null => code === null || typeof code === "string")) {
+      throw new d.ShapeError("codes");
+    }
+    return codes;
+  });
+}
+
+export function publicationLinkError(code: string | null | undefined) {
+  if (code === "ops_native_note_other_account") return "此笔记已登记在其他账号名下，请核对发布链接。";
+  if (code === "ops_native_note_url_invalid") return "请粘贴小红书笔记链接。";
+}
+
 export async function createNativePublicationBatch(commands: readonly (NativePublicationCommand & { requestId: string })[]) {
   return nativeBatchReceipts(await requestJson("/api/local/ops/native/publications/batch", {
     method: "POST", body: { publications: commands.map(command => ({ ...command, publishedAt: null })) },
@@ -490,6 +512,7 @@ export async function recordNativeDaily(command: NativeDailyCommand & { requestI
 }
 
 export type PublicationChanges = {
+  publicationUrl?: string;
   accountRef?: string;
   publishedOn?: string;
   title?: string | null;

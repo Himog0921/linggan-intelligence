@@ -804,6 +804,10 @@ async fn project_exact_ops_publication_media_after_receipt(
                 AND task.source='scheduled' \
                 AND task.platform=publication.platform \
                 AND publication.native_version=scope.publication_version \
+                AND EXISTS (SELECT 1 FROM linggan_ops_publication_material_projection verified \
+                            WHERE verified.work_order_ref=work_order.work_order_ref \
+                              AND verified.publication_ref=scope.publication_ref \
+                              AND verified.publication_version=scope.publication_version) \
                 AND task.task_spec->'capabilitiesRequested'->>0='media_slots' \
                 AND task.task_spec->'target'->>'contentExternalId'=scope.content_external_id \
                 AND package.coverage->'target'->>'contentExternalId'=scope.content_external_id \

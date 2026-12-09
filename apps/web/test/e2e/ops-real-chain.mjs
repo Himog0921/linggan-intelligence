@@ -33,7 +33,8 @@ const writesAllowed = [
   /^\/api\/local\/ops\/native\/accounts\/[0-9a-f-]+\/responsibility$/,
   /^\/api\/local\/ops\/native\/accounts\/[0-9a-f-]+\/device-code$/,
   /^\/api\/local\/ops\/native\/publications\/[0-9a-f-]+\/operator-changes$/,
-  /^\/api\/local\/ops\/native\/publications$/,
+  /^\/api\/local\/ops\/native\/publications(?:\/link-check)?$/,
+  /^\/api\/local\/ops\/publication-syncs$/,
 ];
 function guard(route) {
   const request = route.request();
@@ -215,6 +216,21 @@ try {
         );
         button = page.getByRole("button", { name: "查看封面大图" }).first();
       }
+      await button.hover();
+      const thumbnail = await button.boundingBox();
+      assert.ok(thumbnail && Math.abs(thumbnail.width / thumbnail.height - 0.75) < 0.04,
+        "the thumbnail uses a portrait 3:4 frame");
+      const enlarged = page.locator('[data-side][aria-hidden="true"]').filter({ has: page.locator("img") });
+      await enlarged.waitFor();
+      const preview = await enlarged.boundingBox();
+      const viewport = page.viewportSize();
+      assert.ok(preview && viewport && thumbnail && preview.width > thumbnail.width * 3 &&
+        preview.y >= 0 && preview.y + preview.height <= viewport.height &&
+        preview.x >= 0 && preview.x + preview.width <= viewport.width,
+      "the hover preview is enlarged and stays within the viewport");
+      await page.screenshot({ path: path.join(dir, "1440-publication-cover-hover.png") });
+      await page.keyboard.press("Escape");
+      await enlarged.waitFor({ state: "hidden" });
       await button.click();
       await page.getByRole("dialog", { name: "封面大图" }).waitFor();
       await wait(
@@ -669,6 +685,8 @@ try {
     const original = page.getByRole("row").filter({ hasText: "合成待修正发布" });
     await original.getByRole("button", { name: "编辑", exact: true }).click();
     const editor = page.getByRole("dialog", { name: "编辑发布记录" });
+    const newUrl = "https://www.xiaohongshu.com/explore/6650a1b2c3d4e5f607182ab3?xsec_token=fixture";
+    await editor.getByLabel("发布链接", { exact: true }).fill(newUrl);
     await editor.getByLabel("标题", { exact: true }).fill("合成已修正发布");
     await editor.getByLabel("发布日期", { exact: true }).fill("2026-10-05");
     await editor.getByLabel("阅读量", { exact: true }).fill("0");
@@ -687,6 +705,15 @@ try {
     assert.equal(await changed.getByText("手填", { exact: true }).count(), 0);
     const details = await json(`/api/local/ops/publications?publication_ref=${ref}`);
     assert.equal(details.body.items[0].views.value, 0);
+    assert.equal(details.body.items[0].url, newUrl);
+    await page.getByRole("button", { name: "同步此条", exact: true }).click();
+    const singleSync = page.getByRole("dialog", { name: "同步已登记发布" });
+    const syncRequest = page.waitForRequest(request =>
+      request.method() === "POST" && new URL(request.url()).pathname === "/api/local/ops/publication-syncs");
+    await singleSync.getByRole("button", { name: "提交同步（1）", exact: true }).click();
+    assert.deepEqual((await syncRequest).postDataJSON().publicationRefs, [ref]);
+    await singleSync.getByRole("button", { name: "关闭", exact: true }).last().click();
+
     assert.equal(details.body.items[0].likes, 26);
     const writesBefore = report.writes.length;
     await changed.getByRole("button", { name: "删除", exact: true }).click();

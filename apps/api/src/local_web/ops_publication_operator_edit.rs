@@ -21,6 +21,8 @@ struct Registration {
     native_record_state: Option<String>,
     native_business_domain_ref: Option<Uuid>,
     platform: String,
+    url: String,
+    canonical_url: String,
     previous_registration: Value,
     active_visible: bool,
 }
@@ -28,6 +30,7 @@ struct Registration {
 struct Edit {
     account: Option<Uuid>,
     date: Option<String>,
+    url: Option<String>,
     fields: Map<String, Value>,
     views: Option<PreparedViewReport>,
     rate: Option<Option<i32>>,
@@ -38,6 +41,7 @@ impl Edit {
         let mut edit = Self {
             account: None,
             date: None,
+            url: None,
             fields: Map::new(),
             views: None,
             rate: None,
@@ -52,6 +56,11 @@ impl Edit {
                     if edit.account.is_none() {
                         return Err(WriteError::Invalid(INVALID));
                     }
+                }
+                "publicationUrl" => {
+                    edit.url = Some(required_url(
+                        value.as_str().ok_or(WriteError::Invalid(INVALID))?,
+                    )?);
                 }
                 "publishedOn" => {
                     let date = value.as_str().ok_or(WriteError::Invalid(INVALID))?;
@@ -106,7 +115,10 @@ impl Edit {
     }
 
     fn changes_registration_or_adopted_metrics(&self) -> bool {
-        self.account.is_some() || self.date.is_some() || !self.fields.is_empty()
+        self.account.is_some()
+            || self.date.is_some()
+            || self.url.is_some()
+            || !self.fields.is_empty()
     }
 }
 
@@ -203,9 +215,10 @@ async fn write(
         .bind(accounts).fetch_all(&mut *tx).await.map_err(|_| WriteError::Unavailable)?;
     let row = sqlx::query(
         "SELECT p.account_ref,p.source_system,p.native_record_state,p.native_business_domain_ref,
-                p.platform,
+                p.platform,p.publication_url,p.canonical_url,
                 jsonb_build_object('accountRef',p.account_ref,'publishedOn',p.native_published_on,
-                  'publishedAt',p.published_at,'state',p.native_record_state) AS previous_registration,
+                  'publishedAt',p.published_at,'state',p.native_record_state,
+                  'publicationUrl',p.publication_url,'canonicalUrl',p.canonical_url) AS previous_registration,
                 coalesce(linggan_ops_publication_visible(p,a,$2::uuid[],$3::uuid),false) AS active_visible
          FROM linggan_ops_publication p LEFT JOIN linggan_ops_account a ON a.account_ref=p.account_ref
          WHERE p.publication_ref=$1 AND p.merged_into_ref IS NULL AND p.missing_since_batch_ref IS NULL
@@ -218,6 +231,8 @@ async fn write(
         native_record_state: row.try_get("native_record_state")?,
         native_business_domain_ref: row.try_get("native_business_domain_ref")?,
         platform: row.try_get("platform")?,
+        url: row.try_get("publication_url")?,
+        canonical_url: row.try_get("canonical_url")?,
         previous_registration: row.try_get("previous_registration")?,
         active_visible: row.try_get("active_visible")?,
     }))
@@ -352,20 +367,81 @@ async fn write(
             .await;
         }
     }
+    let url = edit
+        .as_ref()
+        .and_then(|edit| edit.url.clone())
+        .filter(|url| *url != row.url);
+    let note = if restoring || account.is_some() || url.is_some() {
+        let (next_url, next_canonical) = url
+            .as_deref()
+            .map_or((row.url.as_str(), row.canonical_url.as_str()), |url| {
+                (url, url)
+            });
+        let note = match xhs_publication_note(&row.platform, next_url, next_canonical) {
+            Ok(note) => note,
+            Err(code) => {
+                return rejected(
+                    tx,
+                    request,
+                    kind,
+                    &member,
+                    &digest,
+                    Some(publication_ref),
+                    Some(current),
+                    code,
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                )
+                .await;
+            }
+        };
+        if let Some((note_id, _)) = &note {
+            lock_platform_identity(&mut tx, "xhs:note", note_id).await?;
+            if xhs_note_registered_elsewhere(
+                &mut tx,
+                account.unwrap_or(account_ref),
+                Some(publication_ref),
+                note_id,
+            )
+            .await?
+            {
+                return rejected(
+                    tx,
+                    request,
+                    kind,
+                    &member,
+                    &digest,
+                    Some(publication_ref),
+                    Some(current),
+                    NOTE_ACCOUNT_CONFLICT,
+                    StatusCode::CONFLICT,
+                )
+                .await;
+            }
+        }
+        note
+    } else {
+        None
+    };
     let next = current + 1;
     let receipt = accepted(request, kind, &member, &digest, publication_ref, next);
     insert_receipt(&mut tx, &receipt).await?;
 
     if let Some(edit) = edit {
-        if account.is_some() || edit.date.is_some() {
+        if account.is_some() || edit.date.is_some() || url.is_some() {
             sqlx::query(
                 "UPDATE linggan_ops_publication SET account_ref=coalesce($2,account_ref),
-                    native_version=native_version+CASE WHEN $2::uuid IS NULL THEN 0 ELSE 1 END,
+                    native_version=native_version+CASE WHEN $2::uuid IS NOT NULL OR $4::text IS NOT NULL THEN 1 ELSE 0 END,
+                    publication_url=coalesce($4,publication_url),
+                    canonical_url=coalesce($4,canonical_url),
+                    platform_content_id=CASE WHEN $4::text IS NULL THEN platform_content_id ELSE $5 END,
+                    content_id_state=CASE WHEN $4::text IS NULL THEN content_id_state ELSE $6 END,
                     native_published_on=coalesce($3::date,native_published_on),
                     native_published_precision=CASE WHEN $3::date IS NULL THEN native_published_precision ELSE 'day' END,
                     published_at=CASE WHEN $3::date IS NULL THEN published_at ELSE NULL END
                  WHERE publication_ref=$1",
-            ).bind(publication_ref).bind(account).bind(edit.date)
+            ).bind(publication_ref).bind(account).bind(edit.date).bind(url.as_deref())
+             .bind(note.as_ref().map(|(id, _)| id.as_str()))
+             .bind(note.as_ref().map_or("pending_match", |(_, state)| *state))
              .execute(&mut *tx).await.map_err(|_| WriteError::Unavailable)?;
         }
         for field in OVERRIDES {
