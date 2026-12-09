@@ -443,11 +443,10 @@ try {
   await step(
     "manual alternative saves real frozen sources, reopens and exports exact references",
     async () => {
-      await go();
-      const manual = page.locator('[data-action="manual-save"]').first();
-      const selectedRef = await manual.getAttribute("data-id");
-      assert(workRefs.includes(selectedRef));
-      await manual.click();
+      // Work 2 deliberately has no title. Use a fixture with both source fragments.
+      const selectedRef = workRefs[0];
+      await go(`&query=${encodeURIComponent("合成材料 00")}`);
+      await action("manual-save", selectedRef);
       const form = page.locator('form[data-form="save"]');
       await form.locator('[name="title"]').fill("合成浏览器备选");
       await form.locator('[name="angle"]').fill("只保留这条明确材料");
@@ -510,14 +509,16 @@ try {
       const savePath = `/ops/api/creation/works/${target.workId}/save`;
       commandPaths.add(savePath);
       const savedCanvas = page.waitForResponse(r => r.request().method() === "POST" && new URL(r.url()).pathname === savePath);
-      const source = shelf.locator(".d-res-item").filter({ hasText: "SYNTHETIC ONLY" }).first();
+      const source = shelf.locator(".d-res-item").filter({ hasText: "SYNTHETIC ONLY" });
       await source.waitFor();
+      assert.equal(await shelf.getByRole("button", { name: "放进框", exact: true }).count(), 2, "fixture must expose both title and body fragments");
       const anchored = page.waitForResponse(r => r.request().method() === "POST" && new URL(r.url()).pathname === "/ops/api/creation/sources/validate");
       await source.getByRole("button", { name: "放进框", exact: true }).click();
       const anchorResponse = await anchored;
       assert.equal(anchorResponse.status(), 200);
       const anchor = await anchorResponse.json();
       assert.equal(anchor.citation.workRef, selectedRef);
+      assert.equal(anchor.citation.field, "body");
       const card = page.locator(".mcard").filter({ hasText: "SYNTHETIC ONLY" });
       await card.waitFor();
       assert.equal((await savedCanvas).status(), 200);
