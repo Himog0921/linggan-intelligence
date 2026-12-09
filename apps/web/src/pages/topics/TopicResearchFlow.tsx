@@ -10,7 +10,7 @@ import { c } from './styles';
 
 import { decodeSnapshot } from './topicDtos';
 import { topicRequest } from './topicRequest';
-import { parseTopicRuns as runs, type Run } from './topicResearchModel';
+import { parseTopicRunPage, type ResearchCounts, type Run } from './topicResearchModel';
 const PHASES = ['讨论提炼', '讨论核验', '归属判断', '归属核验'];
 const STATES: Record<string, string> = { pending: '等待', running: '执行中', succeeded: '已通过', failed: '失败', skipped: '未执行', cancelled: '已取消' };
 function message(error: unknown) {
@@ -20,7 +20,7 @@ function message(error: unknown) {
 }
 const REASONS: Record<string,string> = {
   topic_assignment_not_required:'没有待归属的讨论，此阶段无需执行', topic_dependency_failed:'前置阶段未通过',
-  topic_catalog_changed:'归并期间主题目录已更新，此次判断未写入',
+  topic_catalog_changed:'主题目录已更新，此次归属未保存',
   topic_publication_withheld:'来源、许可或控制状态已变化',ai_output_invalid:'模型结果未通过校验',ai_provider_failed:'模型调用失败',
   ai_dispatch_unknown:'发送结果未知，请先核对调用记录',ai_input_limit_before_dispatch:'完整输入超过模型额度，未发送',ai_source_unavailable:'来源当前不可读取',
 };
@@ -96,21 +96,29 @@ function DomainResearchFlow({ domain, works: immediateWorks, worksUrl, onComplet
   const readVersion = useRef(0);
   const pendingRuns = useRef(new Set<string>());
   const observedRuns = useRef(new Set<string>());
+  const previouslyCompletedPointReceipts = useRef<number | null>(null);
   const completedCallback = useRef(onCompleted);
   useEffect(() => { completedCallback.current = onCompleted; }, [onCompleted]);
+  const [workResearchPoints, setWorkResearchPoints] = useState<ResearchCounts | null>(null);
   const [poll, setPoll] = useState(false);
   const [automaticEnabled, setAutomaticEnabled] = useState(false);
   const read = useCallback(async () => {
     const version = ++readVersion.current;
     try {
-      const next = runs(await requestJson(`/api/local/topic-research/runs?${new URLSearchParams({ domainRef: domain })}`));
+      const { runs: next, workResearchPoints: points } = parseTopicRunPage(await requestJson(`/api/local/topic-research/runs?${new URLSearchParams({ domainRef: domain })}`));
       if (mounted.current && version === readVersion.current) {
         const completed = next.some(run => run.pending === 0 && (!observedRuns.current.has(run.runRef) || pendingRuns.current.has(run.runRef)));
         for (const run of next) observedRuns.current.add(run.runRef);
         pendingRuns.current = new Set(next.filter(run => run.pending > 0).map(run => run.runRef));
         setRecords(next);
-        if (completed) completedCallback.current?.();
-        setPoll(next.some(run => run.pending > 0));
+        setWorkResearchPoints(points);
+        const completedPoints = points?.completedReceiptCount ?? null;
+        const priorPoints = previouslyCompletedPointReceipts.current;
+        if (completedPoints != null) previouslyCompletedPointReceipts.current = completedPoints;
+        if (completed || (completedPoints != null && priorPoints != null && completedPoints > priorPoints)) {
+          completedCallback.current?.();
+        }
+        setPoll(next.some(run => run.pending > 0) || (points?.pendingStageCount ?? 0) > 0);
       }
     } catch (error) {
       if (mounted.current && version === readVersion.current) setNotice(message(error));
@@ -144,7 +152,7 @@ function DomainResearchFlow({ domain, works: immediateWorks, worksUrl, onComplet
         setEligibilityRevision(value => value + 1);
       }
       const reasons = [...new Set(skippedWorks.map(work => ELIGIBILITY_REASONS[work.reason ?? ''] ?? '材料资格已变化'))];
-      setUncertain(false); setNotice(reasons.length ? `已提交可研究作品。跳过 ${skippedWorks.length} 篇（${reasons.join('、')}）` : '已提交'); setPoll(true); await read();
+      setUncertain(false); setNotice(reasons.length ? `已提交可归属作品。跳过 ${skippedWorks.length} 篇（${reasons.join('、')}）` : '已提交'); setPoll(true); await read();
     } catch (error) {
       if (mounted.current) { setNotice(message(error)); setUncertain(Boolean(request.get())); }
     } finally { if (mounted.current) setBusy(false); }
@@ -179,18 +187,23 @@ function DomainResearchFlow({ domain, works: immediateWorks, worksUrl, onComplet
     await followSubmission(submission.inFlight);
   }
   async function cancel(runRef: string) { setBusy(true); try { await requestJson('/api/local/topic-research/cancel', { method: 'POST', body: { commandRef: crypto.randomUUID(), domainRef: domain, runRef } }); setNotice('已请求取消'); await read(); } catch { setNotice('取消回执未知，请刷新进度核对。'); } finally { setBusy(false); } }
-  return <section className={c('lgi-tm-section')} aria-label="主题研究流程"><h3>主题研究</h3><TopicProgress progress={progress} /><TopicAutomation domain={domain} onEnabledChange={setAutomaticEnabled} /><Link to="/settings/models?view=advanced&area=work&task=topic_research">去 AI 设置</Link>
-    <div className={c('lgi-tm-row')}><input type="search" aria-label="搜索研究作品" placeholder="搜索作品" value={search} disabled={!worksReady} onChange={event => { setSearch(event.target.value); setPage(0); }} /><span>已选 {selection.length} / 10</span></div>
-    <div className={c('lgi-tm-row')}><button className={c('lgi-tm-button')} type="button" disabled={busy || (!uncertain && !worksReady) || selection.length === 0} onClick={() => void start()}>{uncertain ? '重试同一请求' : '开始研究'}</button><button className={c('lgi-tm-button')} type="button" disabled={busy} onClick={() => void refresh()}>刷新进度</button></div>
+  return <section className={c('lgi-tm-section')} aria-label="主题归属流程">
+    <TopicProgress progress={progress} workResearchPoints={workResearchPoints} />
+    <div className={c('lgi-tm-row')}>
+      <TopicAutomation domain={domain} onEnabledChange={setAutomaticEnabled} />
+      <Link to="/settings/models?view=advanced&area=work&task=topic_research">去 AI 设置</Link>
+    </div>
+    <div className={c('lgi-tm-row')}><input type="search" aria-label="搜索归属作品" placeholder="搜索作品" value={search} disabled={!worksReady} onChange={event => { setSearch(event.target.value); setPage(0); }} /><span>已选 {selection.length} / 10</span></div>
+    <div className={c('lgi-tm-row')}><button className={c('lgi-tm-button')} type="button" disabled={busy || (!uncertain && !worksReady) || selection.length === 0} onClick={() => void start()}>{uncertain ? '重试同一请求' : '开始归属'}</button><button className={c('lgi-tm-button')} type="button" disabled={busy} onClick={() => void refresh()}>刷新进度</button></div>
     {!worksReady && (readForScope
-      ? <div role="alert"><p>当前范围的研究作品读取未完成。</p>
+      ? <div role="alert"><p>当前范围的归属作品读取未完成。</p>
         <button className={c('lgi-tm-button')} type="button" onClick={() => setWorkAttempt(attempt => attempt + 1)}>重试读取作品</button></div>
-      : <p role="status">正在读取当前范围的研究作品…</p>)}
+      : <p role="status">正在读取当前范围的归属作品…</p>)}
     <fieldset className={c('lgi-tm-research-works')} disabled={busy || uncertain}><legend>本次作品</legend>
       {visibleWorks.map(work => {
         const checked = selection.includes(work.workRef);
         const reason = eligibility.refs === visibleRefs ? eligibility.reasons?.get(work.workRef) : undefined;
-        const note = reason ? ELIGIBILITY_REASONS[reason] ?? '当前无法研究' : '';
+        const note = reason ? ELIGIBILITY_REASONS[reason] ?? '当前无法归属' : '';
         return <label className={c('lgi-tm-check-label')} key={work.workRef}>
           <input type="checkbox" checked={checked} disabled={!checked && (reason !== null || selection.length >= 10)} onChange={event => setSelected(event.target.checked ? [...selection, work.workRef] : selection.filter(ref => ref !== work.workRef))} />
           <span>{work.title || '未命名作品'}{note && <small> · {note}</small>}</span>
@@ -200,7 +213,7 @@ function DomainResearchFlow({ domain, works: immediateWorks, worksUrl, onComplet
       {visibleRefs && eligibility.refs !== visibleRefs ? <span role="status">正在核对作品资格</span> : null}
       {visibleRefs && eligibility.refs === visibleRefs && !eligibility.reasons ? <span role="status">作品资格暂不可用。可刷新进度后重试。</span> : null}
     </fieldset>
-    {pages > 1 ? <nav className={c('lgi-tm-row')} aria-label="研究作品分页"><button className={c('lgi-tm-button')} type="button" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>上一页</button><span>{currentPage + 1} / {pages}</span><button className={c('lgi-tm-button')} type="button" disabled={currentPage + 1 === pages} onClick={() => setPage(currentPage + 1)}>下一页</button></nav> : null}
-    {notice ? <p role="status">{notice}</p> : null}{records.map(run => <article key={run.runRef}><h4>{run.pending ? '研究进行中' : run.failed ? '研究未完成' : run.stages.some(stage => stage.state === 'cancelled') ? '研究已取消' : run.stages.some(stage => stage.researchFailure || stage.rejectedUnitCount) ? '研究部分完成' : '研究完成'} · {run.windows} 个窗口</h4>{run.pending ? <button className={c('lgi-tm-button')} type="button" disabled={busy} onClick={() => void cancel(run.runRef)}>取消研究</button> : null}<ul>{run.stages.map(stage => <li key={stage.window + stage.phase}>窗口 {Array.from(new Set(run.stages.map(item => item.window))).indexOf(stage.window) + 1} · {run.executionMode === 'single_pass' ? '主题归并' : PHASES[stage.phase] ?? '阶段未知'}：{run.executionMode === 'single_pass' && stage.state === 'succeeded' ? '已完成' : STATES[stage.state] ?? stage.state}{stage.researchFailure ? ` · 附属研究未通过校验（${stage.researchFailure}）` : ''}{stage.rejectedUnitCount ? ` · 部分接纳，${stage.rejectedUnitCount} 项判断未入图` : ''}{stage.failure ? ` · ${REASONS[stage.failure] ?? '请查看 AI 调用记录'}` : stage.state === 'pending' && stage.wait ? ` · ${dailyBudgetWaitText(stage.state, stage.wait, stage.nextAttemptAt) ?? '等待运行条件满足'}` : ''}</li>)}</ul></article>)}
+    {pages > 1 ? <nav className={c('lgi-tm-row')} aria-label="归属作品分页"><button className={c('lgi-tm-button')} type="button" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>上一页</button><span>{currentPage + 1} / {pages}</span><button className={c('lgi-tm-button')} type="button" disabled={currentPage + 1 === pages} onClick={() => setPage(currentPage + 1)}>下一页</button></nav> : null}
+    {notice ? <p role="status">{notice}</p> : null}{records.map(run => <article key={run.runRef}><h4>{run.pending ? '归属进行中' : run.failed ? '归属未完成' : run.stages.some(stage => stage.state === 'cancelled') ? '归属已取消' : run.stages.some(stage => stage.researchFailure || stage.rejectedUnitCount) ? '归属部分完成' : '归属完成'} · {run.windows} 个窗口</h4>{run.pending ? <button className={c('lgi-tm-button')} type="button" disabled={busy} onClick={() => void cancel(run.runRef)}>取消归属</button> : null}<ul>{run.stages.map(stage => <li key={stage.window + stage.phase}>窗口 {Array.from(new Set(run.stages.map(item => item.window))).indexOf(stage.window) + 1} · {run.executionMode === 'single_pass' ? '主题归属' : PHASES[stage.phase] ?? '阶段未知'}：{run.executionMode === 'single_pass' && stage.state === 'succeeded' ? '已完成' : STATES[stage.state] ?? stage.state}{stage.sourceCount != null ? ` · 同单元 ${stage.sourceCount} 个来源` : ''}{stage.researchFailure ? ` · 附属研究未通过校验（${stage.researchFailure}）` : ''}{stage.rejectedUnitCount ? ` · 部分接纳，${stage.rejectedUnitCount} 项判断未入图` : ''}{stage.failure ? ` · ${REASONS[stage.failure] ?? '请查看 AI 调用记录'}` : stage.state === 'pending' && stage.wait ? ` · ${dailyBudgetWaitText(stage.state, stage.wait, stage.nextAttemptAt) ?? '等待运行条件满足'}` : ''}</li>)}</ul></article>)}
   </section>;
 }

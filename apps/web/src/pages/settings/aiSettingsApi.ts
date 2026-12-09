@@ -1,5 +1,5 @@
 import { ApiError, requestJson } from '../../shared/api';
-import { bool, decimal, integer, json, list, nullable, object, parseAiSettings, parseComparison, parseSamples, text } from './aiSettingsModel';
+import { bool, decimal, integer, json, list, nullable, object, optional, parseAiSettings, parseComparison, parseSamples, text } from './aiSettingsModel';
 
 const ROOT = '/api/local/ai-settings';
 export const AI_SETTINGS_KEY = ['ai-settings'] as const;
@@ -64,6 +64,7 @@ const history = object({ contract: text, pageSize: integer, hasMore: bool, nextC
   usageState: text, dispatchState: text, budgetDay: text, inputTokens: nullable(decimal), outputTokens: nullable(decimal),
   measuredTokens: nullable(decimal), cachedInputTokens: nullable(decimal), cacheWriteTokens: nullable(decimal),
   reasoningTokens: nullable(decimal), quotaHeldTokens: decimal, legacyChargedTokens: nullable(decimal),
+  sourceCount: optional(nullable(integer)),
   quotePicoUsd: nullable(decimal), failureCode: nullable(text), createdAt: text, finishedAt: nullable(text) })) });
 export async function fetchHistory(taskKey: string, before: string, signal?: AbortSignal) {
   const query = new URLSearchParams(); if (taskKey) query.set('taskKey', taskKey); if (before) query.set('before', before);

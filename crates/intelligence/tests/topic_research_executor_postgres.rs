@@ -415,6 +415,19 @@ async fn exercise(variant: &'static str) {
                 .author_research_status.as_ref().unwrap();
             assert!(!status.assignment_pending);
             assert_eq!(status.research_points_pending, !has_points);
+            let progress = research::read(&db, dossier::DOMAIN).await.unwrap();
+            assert_eq!(progress["progress"]["workResearchPoints"]["completedReceiptCount"],
+                usize::from(has_points));
+            use linggan_intelligence::ai_foundation::invocation_read::{HistoryQuery, read_history};
+            for task in [TaskKey::TopicResearch, TaskKey::TopicWorkResearchPoints] {
+                let history = read_history(&db, &HistoryQuery {
+                    task_key: Some(task), ..Default::default()
+                }).await.unwrap();
+                let records = history["items"].as_array().unwrap();
+                assert_eq!(records.len(), 1);
+                assert_eq!(records[0]["taskKey"], task.as_str());
+                assert_eq!(records[0]["sourceCount"], 1);
+            }
         }
         for field in ["angles", "productOpportunities", "scenes"] {
             assert_eq!(research["output"][field].as_array().unwrap().len(),usize::from(has_points),"{field}");
