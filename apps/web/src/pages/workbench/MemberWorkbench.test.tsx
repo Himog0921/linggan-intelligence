@@ -58,6 +58,21 @@ it('registers an existing structured draft using its saved revision without savi
   }));
 });
 
+it('成员打开创作时优先选择有权访问的 ADHD 领域', async () => {
+  vi.mocked(creation.readDomains).mockResolvedValue([
+    { domainRef: 'other', name: '其他领域' },
+    { domainRef: 'adhd', name: 'ADHD' },
+  ]);
+  vi.mocked(creation.readWorkspace).mockClear().mockResolvedValue({ works: [], ideas: [], accounts: [] });
+  const router = createMemoryRouter([{ path: '/ops/creation', element: <MemberWorkbench memberRef="operator" /> }],
+    { initialEntries: ['/ops/creation'] });
+  render(<QueryClientProvider client={new QueryClient()}><RouterProvider router={router} /></QueryClientProvider>);
+
+  expect(await screen.findByRole('heading', { name: '今日选题' })).toBeVisible();
+  expect(screen.getByLabelText('创作领域')).toHaveTextContent('ADHD');
+  expect(creation.readWorkspace).toHaveBeenCalledExactlyOnceWith('adhd', true, expect.any(AbortSignal));
+});
+
 it('成员的选题、稿件列表及详情都显示撤回，同时保留打开和登记发布', async () => {
   vi.mocked(creation.readDomains).mockResolvedValue([{ domainRef: draft.domainRef, name: '合成领域' }]);
   vi.mocked(creation.readWorkspace).mockResolvedValue({

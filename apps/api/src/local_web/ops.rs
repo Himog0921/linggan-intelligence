@@ -24,7 +24,7 @@ pub(super) struct BusinessQuery {
     pub(super) domain: Option<String>,
 }
 
-/// WEB-REACT-001 C: 运营默认进入正式创作工作区；台账五页由同一 React 应用提供。
+/// 管理员默认进入数据概览，其他活动成员进入发布记录。
 async fn entry(
     State(state): State<LocalWebState>,
     headers: HeaderMap,
@@ -35,7 +35,7 @@ async fn entry(
         Err(response) => return response,
     };
     let destination = if member.role == "admin" {
-        "creation"
+        "overview"
     } else {
         "publications"
     };
