@@ -1,5 +1,5 @@
 {
-  "fingerprint": "6c8cbaae1b010fd800de860061c0d5f2eb162d172020a3c808e401555642770c",
+  "fingerprint": "955c4fe610fa8b8dfae57d3026759d38dd91774857cdf38ec71d35585669ea3e",
   "inputs": [
     {
       "path": "AGENTS.md",
@@ -531,7 +531,7 @@
     },
     {
       "path": "apps/web/src/shared/ActionButton.module.css",
-      "sha256": "907329146d1e7e679f68dd027657f3f18282622253da903ab6cfbe68469150df"
+      "sha256": "0d3c15d85b4500cbad7e525fd9bc7ea520e607a744c484b16b97fd067ab2b307"
     },
     {
       "path": "apps/web/src/shared/ActionButton.test.tsx",
@@ -679,7 +679,7 @@
     },
     {
       "path": "docs/design/changes/lids-component-change.json",
-      "sha256": "9e29a494b1c1c5cf74de3552028fbe09dc7cb6292841933b82a51381253ad5df"
+      "sha256": "3a40f3169129dd63b278d3c8c2aa4a95ab479ae83a3281236a0269835d82aa1b"
     },
     {
       "path": "docs/design/lids/catalog-source.json",
