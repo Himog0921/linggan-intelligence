@@ -262,12 +262,14 @@ async fn publication_snapshot(
                 COALESCE(locator.expected_author_id,account.platform_user_id) AS author_id,publication.native_version AS publication_version, \
                 locator.locator_ref,locator.locator_sha256, \
                 publication.source_system='linggan_native' AS is_native, \
-                publication.publication_url AS registered_url,publication.canonical_url,account.profile_url, \
+                publication.publication_url AS registered_url,publication.canonical_url, \
+                CASE WHEN profile.version IS NULL THEN account.profile_url ELSE profile.profile_url END AS profile_url, \
                 CASE WHEN publication.source_system='linggan_native' \
                      THEN publication.native_record_state='active' \
                      ELSE publication.legacy_effective_publication END AS active \
          FROM linggan_ops_publication publication \
          LEFT JOIN linggan_ops_account account ON account.account_ref=publication.account_ref \
+         LEFT JOIN linggan_ops_imported_account_profile_current profile ON profile.account_ref=account.account_ref \
          LEFT JOIN LATERAL ( \
              SELECT source.locator_ref,source.expected_content_id,source.expected_author_id,source.locator_sha256 \
                FROM linggan_ops_publication_execution_locator source \

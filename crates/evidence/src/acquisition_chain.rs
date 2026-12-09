@@ -433,8 +433,8 @@ pub async fn request_and_admit_exact_ops_publication_in_transaction(
     let proposed_target_ref = Uuid::new_v4();
     let inserted_target: Option<Uuid> = sqlx::query_scalar(
         "INSERT INTO collection_observation_target \
-             (target_ref,platform,target_kind,identity_key,display_name,source) \
-         VALUES($1,'xhs','creator',$2,NULL,'manual') \
+             (target_ref,platform,target_kind,identity_key,display_name,source,purpose_kind) \
+         VALUES($1,'xhs','creator',$2,NULL,'manual','ops_publication_sync') \
          ON CONFLICT(platform,target_kind,identity_key) DO NOTHING \
          RETURNING target_ref",
     )

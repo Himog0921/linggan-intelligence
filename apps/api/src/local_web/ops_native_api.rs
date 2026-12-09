@@ -7,7 +7,7 @@ use axum::{
     extract::{Path, State},
     http::{HeaderMap, StatusCode},
 };
-use linggan_intelligence::{creation_assets, ops_ledger::xhs_note_id};
+use linggan_intelligence::{creation_assets, ops_ledger::{xhs_note_id, xhs_profile_id}};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -16,6 +16,8 @@ use uuid::Uuid;
 
 #[path = "ops_imported_account_device.rs"]
 mod imported_account_device;
+#[path = "ops_account_profile.rs"]
+mod account_profile;
 
 #[path = "ops_publication_operator_edit.rs"]
 mod publication_edit;
@@ -543,7 +545,7 @@ async fn write_account(
 ) -> Result<(StatusCode, CommandReceipt), WriteError> {
     let raw_payload = raw_payload(&body)?;
     let request_id = body.request_id;
-    let account = match PreparedAccount::parse(body) {
+    let mut account = match PreparedAccount::parse(body) {
         Ok(account) => account,
         Err(WriteError::Invalid(code)) => {
             return reject_invalid_input(
@@ -613,6 +615,23 @@ async fn write_account(
             StatusCode::UNPROCESSABLE_ENTITY,
         )
         .await;
+    }
+    account.profile_url = match account_profile::profile_for_save(&account.platform, account.profile_url).await {
+        Ok(profile) => profile,
+        Err(code) => return rejected(
+            transaction, request_id, "account_create", &member, &payload, None, None,
+            code, StatusCode::UNPROCESSABLE_ENTITY,
+        ).await,
+    };
+    if let Some(profile_id) = account.profile_url.as_deref().and_then(xhs_profile_id)
+        && account.platform == "xhs"
+    {
+        if account.platform_user_id.as_ref().is_some_and(|id| id != &profile_id) {
+            return rejected(
+                transaction, request_id, "account_create", &member, &payload, None, None,
+                "ops_native_platform_identity_conflict", StatusCode::CONFLICT,
+            ).await;
+        }
     }
     if let Some(identity) = account.platform_user_id.as_deref() {
         lock_platform_identity(&mut transaction, &account.platform, identity).await?;
@@ -690,7 +709,7 @@ async fn write_account_update(
 ) -> Result<(StatusCode, CommandReceipt), WriteError> {
     let raw_payload = raw_payload(&json!({ "accountRef": account_ref, "body": body }))?;
     let request_id = body.request_id;
-    let account = match PreparedAccountUpdate::parse(body) {
+    let mut account = match PreparedAccountUpdate::parse(body) {
         Ok(account) => account,
         Err(WriteError::Invalid(code)) => {
             return reject_invalid_input(
@@ -732,8 +751,8 @@ async fn write_account_update(
             .map_err(|_| WriteError::Unavailable)?;
         return Ok((status_for(&receipt), receipt));
     }
-    let current: Option<(String, Option<i64>, Option<String>, String, Option<String>, Option<String>, String, bool, Option<i64>, Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
-        "SELECT source_system,native_version,native_record_state,account_name,profile_url,handle,status,is_retained,follower_count,device_code,ip_location,notes \
+    let current: Option<(String, Option<i64>, Option<String>, String, Option<String>, Option<String>, String, bool, Option<i64>, Option<String>, Option<String>, Option<String>, String, Option<String>)> = sqlx::query_as(
+        "SELECT source_system,native_version,native_record_state,account_name,profile_url,handle,status,is_retained,follower_count,device_code,ip_location,notes,platform,platform_user_id \
          FROM linggan_ops_account WHERE account_ref=$1 FOR UPDATE",
     )
     .bind(account_ref)
@@ -753,6 +772,8 @@ async fn write_account_update(
         device_code,
         ip_location,
         notes,
+        platform,
+        platform_user_id,
     )) = current
     else {
         return rejected(
@@ -822,6 +843,27 @@ async fn write_account_update(
             "ops_native_version_stale",
         )
         .await;
+    }
+    if account.profile_url != profile_url {
+        account.profile_url = match account_profile::profile_for_save(&platform, account.profile_url).await {
+            Ok(profile) => profile,
+            Err(code) => return rejected(
+                transaction, request_id, "account_update", &member, &payload, Some(account_ref),
+                Some(current_version), code, StatusCode::UNPROCESSABLE_ENTITY,
+            ).await,
+        };
+        if platform == "xhs"
+            && let (Some(current_id), Some(profile_id)) = (
+                platform_user_id.as_deref(),
+                account.profile_url.as_deref().and_then(xhs_profile_id),
+            )
+            && current_id != profile_id
+        {
+            return rejected(
+                transaction, request_id, "account_update", &member, &payload, Some(account_ref),
+                Some(current_version), "ops_native_platform_identity_conflict", StatusCode::CONFLICT,
+            ).await;
+        }
     }
     if (
         account_name,
@@ -1626,12 +1668,14 @@ async fn write_execution_locator(
             .map_err(|_| WriteError::Unavailable)?;
         return Ok((status_for(&receipt), receipt));
     }
-    let publication: Option<(Uuid, String, Option<i64>, bool, Option<String>, String, String, Option<String>)> = sqlx::query_as(
+    let publication: Option<(Uuid, String, Option<i64>, bool, Option<String>, String, String, Option<String>, Option<String>)> = sqlx::query_as(
         "SELECT publication.account_ref,publication.platform,publication.native_version, \
                 publication.source_system='linggan_native' AND publication.native_record_state='active' AS active, \
-                account.platform_user_id,publication.publication_url,publication.canonical_url,publication.platform_content_id \
+                account.platform_user_id,publication.publication_url,publication.canonical_url,publication.platform_content_id, \
+                CASE WHEN profile.version IS NULL THEN account.profile_url ELSE profile.profile_url END \
            FROM linggan_ops_publication publication \
            JOIN linggan_ops_account account ON account.account_ref=publication.account_ref \
+           LEFT JOIN linggan_ops_imported_account_profile_current profile ON profile.account_ref=account.account_ref \
           WHERE publication.publication_ref=$1 FOR SHARE OF publication",
     )
     .bind(publication_ref)
@@ -1647,6 +1691,7 @@ async fn write_execution_locator(
         registered_url,
         canonical_url,
         registered_id,
+        profile_url,
     )) = publication
     else {
         return rejected(
@@ -1726,7 +1771,8 @@ async fn write_execution_locator(
         )
         .await;
     }
-    let Some(author_id) = author_id.filter(|value| !value.trim().is_empty()) else {
+    let Some(author_id) = author_id.filter(|value| !value.trim().is_empty())
+        .or_else(|| profile_url.as_deref().and_then(xhs_profile_id)) else {
         return rejected(
             transaction,
             request_id,

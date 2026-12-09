@@ -55,7 +55,7 @@ export function NativeAccountDialog({ domainRef, close }: { domainRef: string; c
       });
       if (result.outcome !== "accepted" && result.outcome !== "unchanged") {
         requestId.current = null; setRetrySameRequest(false);
-        setMessage(`未创建：${result.code}`); return;
+        setMessage(api.profileLinkProblem(result.code) ?? `未创建：${result.code}`); return;
       }
       requestId.current = null; setRetrySameRequest(false);
       await Promise.all([

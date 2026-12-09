@@ -9,6 +9,18 @@ pub(super) struct DeviceUpdate {
     expected_version: i64,
     #[serde(deserialize_with = "Deserialize::deserialize")]
     device_code: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "provided_profile",
+        skip_serializing_if = "Option::is_none"
+    )]
+    profile_url: Option<Option<String>>,
+}
+
+fn provided_profile<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Option<String>>, D::Error> {
+    Option::<String>::deserialize(deserializer).map(Some)
 }
 
 pub(super) async fn update(
@@ -52,9 +64,13 @@ async fn write(
             .await;
         }
     };
-    let payload = digest(json!({
+    let mut command_payload = json!({
         "accountRef": account_ref, "expectedVersion": body.expected_version, "deviceCode": device_code,
-    }));
+    });
+    if let Some(profile) = &body.profile_url {
+        command_payload["profileUrl"] = json!(profile);
+    }
+    let payload = digest(command_payload);
     let mut tx = database
         .pool()
         .begin()
@@ -65,15 +81,21 @@ async fn write(
         tx.commit().await.map_err(|_| WriteError::Unavailable)?;
         return Ok((status_for(&receipt), receipt));
     }
-    // The existing account row serializes device edits with account handovers.
-    let base_code = sqlx::query_scalar::<_, Option<String>>(
-        "SELECT device_code FROM linggan_ops_account WHERE account_ref=$1          AND source_system='content_workbench' AND ledger_state='in_ledger' FOR UPDATE",
+    // The account row serializes the imported details command with handovers.
+    let base = sqlx::query_as::<_, (Option<String>, Option<String>, String, Option<String>)>(
+        "SELECT account.device_code, \
+                CASE WHEN profile.version IS NULL THEN account.profile_url ELSE profile.profile_url END, \
+                account.platform, account.platform_user_id \
+           FROM linggan_ops_account account \
+           LEFT JOIN linggan_ops_imported_account_profile_current profile USING (account_ref) \
+          WHERE account.account_ref=$1 AND account.source_system='content_workbench' \
+            AND account.ledger_state='in_ledger' FOR UPDATE OF account",
     )
     .bind(account_ref)
     .fetch_optional(&mut *tx)
     .await
     .map_err(|_| WriteError::Unavailable)?;
-    let Some(base_code) = base_code else {
+    let Some((base_code, previous_profile, platform, platform_user_id)) = base else {
         return rejected(
             tx,
             request_id,
@@ -122,7 +144,60 @@ async fn write(
         )
         .await;
     }
-    if previous_code == device_code {
+    let profile = if let Some(input) = body.profile_url {
+        let result = match optional_url(input) {
+            Ok(url) => account_profile::profile_for_save(&platform, url).await,
+            Err(_) => Err("ops_native_account_profile_invalid"),
+        };
+        match result {
+            Ok(value)
+                if platform != "xhs"
+                    || value.is_none()
+                    || value.as_deref().and_then(xhs_profile_id).is_some() =>
+            {
+                value
+            }
+            failure => {
+                return rejected(
+                    tx,
+                    request_id,
+                    COMMAND,
+                    &member,
+                    &payload,
+                    Some(account_ref),
+                    Some(version),
+                    failure.err().unwrap_or("ops_xhs_profile_link_invalid"),
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                )
+                .await;
+            }
+        }
+    } else {
+        previous_profile.clone()
+    };
+    let profile_changed = profile != previous_profile;
+    if profile_changed
+        && platform == "xhs"
+        && let (Some(current_id), Some(profile_id)) = (
+            platform_user_id.as_deref(),
+            profile.as_deref().and_then(xhs_profile_id),
+        )
+        && current_id != profile_id
+    {
+        return rejected(
+            tx,
+            request_id,
+            COMMAND,
+            &member,
+            &payload,
+            Some(account_ref),
+            Some(version),
+            "ops_native_platform_identity_conflict",
+            StatusCode::CONFLICT,
+        )
+        .await;
+    }
+    if previous_code == device_code && !profile_changed {
         let receipt = unchanged(
             request_id,
             COMMAND,
@@ -146,13 +221,18 @@ async fn write(
     );
     insert_receipt(&mut tx, &receipt).await?;
     sqlx::query(
-        "INSERT INTO linggan_ops_imported_account_device_change          (account_ref,version,previous_device_code,device_code,request_ref) VALUES($1,$2,$3,$4,$5)",
+        "INSERT INTO linggan_ops_imported_account_device_change \
+         (account_ref,version,previous_device_code,device_code,request_ref,profile_changed,previous_profile_url,profile_url) \
+         VALUES($1,$2,$3,$4,$5,$6,$7,$8)",
     )
     .bind(account_ref)
     .bind(version + 1)
     .bind(previous_code)
     .bind(device_code)
     .bind(request_id)
+    .bind(profile_changed)
+    .bind(previous_profile.filter(|_| profile_changed))
+    .bind(profile.filter(|_| profile_changed))
     .execute(&mut *tx)
     .await
     .map_err(|_| WriteError::Unavailable)?;

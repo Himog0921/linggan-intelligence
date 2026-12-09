@@ -364,6 +364,18 @@ pub async fn store_pending_target(
         assign_target_domain(database, stored.target_ref, domain_ref).await?;
     }
 
+    if inserted.is_none() && matches!(source, TargetSource::Manual) {
+        sqlx::query(
+            "UPDATE collection_observation_target SET purpose_kind='long_term', \
+                    display_name=COALESCE($2,display_name) \
+             WHERE target_ref=$1 AND purpose_kind='ops_publication_sync'",
+        )
+        .bind(stored.target_ref)
+        .bind(display_name)
+        .execute(database.pool())
+        .await?;
+    }
+
     if inserted.is_some() {
         record_transition(
             database,
@@ -1214,6 +1226,15 @@ pub async fn register_discovered_creator(
     let inserted:Option<Uuid>=sqlx::query_scalar("INSERT INTO collection_observation_target(target_ref,platform,target_kind,identity_key,display_name,source) VALUES($1,$2,'creator',$3,$4,'manual') ON CONFLICT(platform,target_kind,identity_key) DO NOTHING RETURNING target_ref").bind(proposed).bind(identity.platform()).bind(identity.key()).bind(&work.display_name).fetch_optional(&mut *tx).await?;
     let target=sqlx::query("SELECT target_ref,lifecycle_state,monitoring_enabled FROM collection_observation_target WHERE platform=$1 AND target_kind='creator' AND identity_key=$2 FOR UPDATE").bind(identity.platform()).bind(identity.key()).fetch_one(&mut *tx).await?;
     let target_ref: Uuid = target.get("target_ref");
+    sqlx::query(
+        "UPDATE collection_observation_target SET purpose_kind='long_term', \
+                display_name=COALESCE($2,display_name) \
+         WHERE target_ref=$1 AND purpose_kind='ops_publication_sync'",
+    )
+    .bind(target_ref)
+    .bind(&work.display_name)
+    .execute(&mut *tx)
+    .await?;
     let existing_role:Option<String>=sqlx::query_scalar("SELECT role FROM observation_domain_target WHERE domain_ref=$1 AND target_ref=$2 FOR UPDATE").bind(domain).bind(target_ref).fetch_optional(&mut *tx).await?;
     if existing_role.is_none() && usage_role == "primary" {
         let other_primary:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM observation_domain_target relation WHERE relation.target_ref=$1 AND relation.domain_ref<>$2 AND relation.role='primary')").bind(target_ref).bind(domain).fetch_one(&mut *tx).await?;
