@@ -2424,7 +2424,7 @@ async fn publication_sync_target_migration_preserves_manually_updated_domains() 
     let migration = include_str!("../../../../database/migrations/0274_ops_account_profile_and_sync_target.sql");
     let (previous, _) = full_schema_fixture::FULL_MIGRATIONS.split_once(migration).unwrap();
     let url = std::env::var("LOCAL_001_PROOF_DATABASE_URL").unwrap();
-    let schema = format!("ops_target_upgrade_{}", Uuid::new_v4().simple());
+    let schema = format!("ops_tgt_{}", Uuid::new_v4().simple());
     let db = linggan_storage_postgres::testing::isolated_proof_schema(&url, &schema, previous)
         .await.unwrap();
     sqlx::raw_sql(
