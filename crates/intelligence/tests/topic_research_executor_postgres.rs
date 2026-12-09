@@ -564,7 +564,7 @@ async fn assert_research_points_references(
         let item = &research["output"][key][0];
         assert_eq!(item["researchPointsRef"], serde_json::json!(reference));
         assert!(item.get("researchResultRef").is_none());
-        let receipt = save_topic_map_command(db, &TopicMapCommand::SaveAlternative {
+        let command = TopicMapCommand::SaveAlternative {
             idempotency_key: format!("synthetic-research-points-{key}"),
             domain_ref: dossier::DOMAIN,
             topic_ref: Some(topic),
@@ -578,7 +578,17 @@ async fn assert_research_points_references(
             research_points_ref: Some(reference),
             research_angle_index: (!product).then_some(0),
             research_opportunity_index: product.then_some(0),
-        }).await.unwrap();
+        };
+        let mut missing_source = command.clone();
+        if let TopicMapCommand::SaveAlternative {
+            research_points_ref, research_angle_index, research_opportunity_index, ..
+        } = &mut missing_source {
+            *research_points_ref = None;
+            *research_angle_index = None;
+            *research_opportunity_index = None;
+        }
+        assert!(save_topic_map_command(db, &missing_source).await.is_err());
+        let receipt = save_topic_map_command(db, &command).await.unwrap();
         let saved = read_saved_alternative(db, dossier::DOMAIN, receipt.subject_ref.unwrap()).await.unwrap();
         assert_eq!(saved.research_manifest["researchPointsRef"], serde_json::json!(reference));
         assert_eq!(saved.kind, if product { "product_research" } else { "angle" });

@@ -327,7 +327,14 @@ pub async fn save_topic_map_command(
                         "coreRef":points.core_ref,"coreRevisionRef":points.revision_ref,
                         "inputRefs":{"workRef":points.work_ref,"methodVersion":points.method,"domain":domain_ref}})
                 }
-                (None, None, None, None) if method_version == "topic-map.manual.v1" => json!({}),
+                // A manually saved angle tied to a definition could already use a
+                // caller-supplied method label. Only the new points method claims a
+                // model result that must carry its source reference.
+                (None, None, None, None)
+                    if method_version != crate::ai_foundation::topic_work_research_points::METHOD =>
+                {
+                    json!({})
+                }
                 _ => {
                     return Err(TopicMapError::Invalid(
                         "research alternative requires one source reference and one angle or opportunity index",
