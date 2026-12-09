@@ -414,6 +414,7 @@ async fn ops_ledger_and_creation_routes_require_an_active_team_session() {
     .await
     .unwrap();
     active_member(database.pool(), "ops@example.test", "operator").await;
+    active_member(database.pool(), "admin@example.test", "admin").await;
     let app = app_with_database(database);
 
     let protected = [
@@ -512,6 +513,24 @@ async fn ops_ledger_and_creation_routes_require_an_active_team_session() {
         StatusCode::UNAUTHORIZED,
         "the machine producer contract must not inherit browser-session auth"
     );
+
+    let admin_cookie = login_cookie(app.clone(), "admin@example.test").await;
+    let domain = Uuid::new_v4();
+    for (path, location) in [
+        ("/ops".to_owned(), "/ops/overview".to_owned()),
+        (
+            format!("/ops?domain={domain}"),
+            format!("/ops/overview?domain={domain}"),
+        ),
+    ] {
+        let redirect = app
+            .clone()
+            .oneshot(session_request(&path, &admin_cookie, "GET"))
+            .await
+            .unwrap();
+        assert_eq!(redirect.status(), StatusCode::SEE_OTHER);
+        assert_eq!(redirect.headers()[header::LOCATION], location);
+    }
 
     let cookie = login_cookie(app.clone(), "ops@example.test").await;
     let redirect = app

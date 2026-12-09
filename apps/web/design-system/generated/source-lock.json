@@ -1,5 +1,5 @@
 {
-  "fingerprint": "53ff6eb4c93c626732a3b6383748acd0bc0dae111b373bf5e737ab144fecddf8",
+  "fingerprint": "0efa56552bb0f06eab57c38e10007a7526d54bc2dd6043576803e930ebed0fb1",
   "inputs": [
     {
       "path": "AGENTS.md",
@@ -395,7 +395,7 @@
     },
     {
       "path": "apps/web/src/pages/ops/OpsFrame.tsx",
-      "sha256": "b35c295253113a2daea6045949a327a46a2cfa02ed000bcb49f00d57d498eb21"
+      "sha256": "317e9a7da9cbcdcdef0f5bcc9d361fcd43a5748c1284e6e36dfddf4c673b4a4c"
     },
     {
       "path": "apps/web/src/pages/ops/OpsPage.tsx",
@@ -523,7 +523,7 @@
     },
     {
       "path": "apps/web/src/pages/workbench/WorkbenchPage.tsx",
-      "sha256": "8c19a9ff878658fcb5d02ee28601bf244660b613be4be0215c8f49fffc0c0c50"
+      "sha256": "3391f31ca2dc2a85cef091ab28e6a6ec69955d310cd3f3b88fff83ed054f2c28"
     },
     {
       "path": "apps/web/src/shared/ActionButton.module.css",

@@ -120,7 +120,7 @@ it('shows team management for admins and preserves selected business in the side
   await screen.findByRole('button', { name: '查看发布记录：测试发布标题' });
   const side = screen.getByLabelText('运营导航');
   expect(within(side).getByRole('link', { name: '数据' })).toHaveAttribute('href', '/ops/overview?domain=d1');
-  expect(within(side).getByRole('link', { name: '创作' })).toHaveAttribute('href', '/ops/creation?domain=d1');
+  expect(within(side).getByRole('link', { name: '创作' })).toHaveAttribute('href', '/ops/creation');
   expect(within(side).getByRole('link', { name: '团队与权限' })).toHaveAttribute('href', '/settings/team');
   fireEvent.click(within(side).getByRole('button', { name: '展开创作子页面' }));
   expect(within(side).getByRole('link', { name: '今日选题' })).toHaveAttribute('href', '/ops/creation?domain=d1&section=today');
@@ -135,7 +135,7 @@ it('shows team management for admins and preserves selected business in the side
 it('opens creation for the operator while keeping restricted operations unavailable on localhost', async () => {
   sessionRole = 'operator'; persistedSync = true; foreignSync = true; show();
   await screen.findByRole('button', { name: '查看发布记录：测试发布标题' });
-  expect(within(screen.getByLabelText('运营导航')).getByRole('link', { name: '创作' })).toHaveAttribute('href', '/ops/creation?domain=d1');
+  expect(within(screen.getByLabelText('运营导航')).getByRole('link', { name: '创作' })).toHaveAttribute('href', '/ops/creation');
   expect(within(screen.getByLabelText('运营导航')).queryByRole('link', { name: '团队与权限' })).not.toBeInTheDocument();
   expect(within(screen.getByRole('navigation', { name: '页面导航' })).getAllByRole('link').map(link => link.getAttribute('aria-label') ?? link.textContent)).toEqual(['数据', '发布记录', '账号管理', '每日数据', '创作']);
   expect(screen.getByRole('button', { name: '同步数据' })).toBeDisabled();

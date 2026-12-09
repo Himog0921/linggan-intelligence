@@ -119,7 +119,6 @@ function Modal({
 }
 export function WorkbenchPage() {
   const [params, setParams] = useSearchParams();
-  const domain = params.get('domain') ?? '';
   const work = params.get('work');
   const sectionParam = params.get('section');
   const section: 'today' | 'works' = work || sectionParam === 'works' ? 'works' : 'today';
@@ -163,6 +162,7 @@ export function WorkbenchPage() {
     }) => api.domains(signal),
     staleTime: 0
   });
+  const domain = params.get('domain') ?? (work ? '' : domainQuery.data?.find(option => option.name === 'ADHD')?.domainRef ?? '');
   const validDomain = domainQuery.data?.some(option => option.domainRef === domain) === true;
   useEffect(() => { window.document.title = `${work ? '作品编辑' : SECTION_TITLE[section]} · 运营`; }, [work, section]);
   const works = useQuery({
@@ -257,7 +257,7 @@ export function WorkbenchPage() {
     creationPageKey={section}
     // Route pending operations through the app blocker. Open drafts otherwise retain their beforeunload guard.
     onCreationPageSelect={hasNavigationBlocker || (!work && !creating && !createUnknown)
-      ? next => setParams({ domain, section: next })
+      ? next => setParams(next ? { domain, section: next } : {})
       : undefined}
     page={view === 'desk' && work ? '选题与材料' : undefined}
     // The desk is left through a frame's own 去稿件; a second "back to writing" up here only repeated it.

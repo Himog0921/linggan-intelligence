@@ -35,7 +35,6 @@ export function MemberWorkbench({ memberRef }: { memberRef: string }) {
   const pending = useRef<(Submission & { domainRef: string }) | null>(null);
   const hasPendingCreation = useCallback(() => pending.current !== null, []);
   const client = useQueryClient();
-  const domain = params.get('domain') ?? '';
   const work = params.get('work');
   const section = work || params.get('section') === 'works' ? 'works' : 'today';
   const domains = useQuery({
@@ -43,6 +42,7 @@ export function MemberWorkbench({ memberRef }: { memberRef: string }) {
     queryFn: ({ signal }) => api.readDomains(signal),
     gcTime: 0,
   });
+  const domain = params.get('domain') ?? (work ? '' : domains.data?.find(option => option.name === 'ADHD')?.domainRef ?? '');
   const activeDomain = domains.data?.some(item => item.domainRef === domain) === true;
   const workspace = useQuery({
     queryKey: ['member-creation', memberRef, 'workspace', domain, filter],
