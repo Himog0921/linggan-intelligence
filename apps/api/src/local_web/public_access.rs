@@ -169,6 +169,10 @@ fn member_path(method: &Method, path: &str) -> bool {
                 | "/api/local/ops/export"
         ))
         || (method == Method::GET && path.starts_with("/ops/covers/"))
+        || (method == Method::POST && path == "/api/local/ops/publication-syncs")
+        || (method == Method::GET
+            && path.strip_prefix("/api/local/ops/publication-syncs/")
+                .is_some_and(|reference| uuid::Uuid::parse_str(reference).is_ok()))
         || (method == Method::POST && path == "/api/local/auth/password/change")
         || (method == Method::POST && path.starts_with("/api/local/ops/native/"))
         || super::creation_members::public_member_path(method, path)

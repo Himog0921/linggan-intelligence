@@ -117,10 +117,10 @@ runtime_drain_ai() {
 }
 
 runtime_write_permit() {
-  local before="$1" after="$2" patrol="$3" snapshot
+  local before="$1" after="$2" patrol="$3" permit="${4:-$worker_update_permit}" snapshot
   runtime_no_binary_processes || return 1
   snapshot="$(runtime_ai_snapshot)" || return 1
-  print -r -- "$snapshot" | python3 "$ai_guard" permit "$worker_update_permit" \
+  print -r -- "$snapshot" | python3 "$ai_guard" permit "$permit" \
     "$before" "$after" "$patrol" "$ai_drain_proof" "$disabled_snapshot"
 }
 

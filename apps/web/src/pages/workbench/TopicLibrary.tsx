@@ -108,7 +108,8 @@ export function TopicLibrary({
         <div className={styles.topicWall}>
           {rows.map(({ work, envelope, loading, failed, legacy }, index) => {
             const d = envelope?.revision.document;
-            const ideaUnavailable = !!work.ideaRef && !ideas.some(idea => idea.ideaRef === work.ideaRef);
+            const linkedIdea = ideas.find(idea => idea.ideaRef === work.ideaRef);
+            const ideaUnavailable = !!work.ideaRef && !linkedIdea;
             return (
               <button
                 className={styles.topicCard}
@@ -119,6 +120,7 @@ export function TopicLibrary({
                 <div className={styles.topicArt}>
                   <small>{String(index + 1).padStart(2, "0")}</small>
                   <strong>{work.title || "未命名选题"}</strong>
+                  {linkedIdea?.opportunityWithdrawn ? <span className="aux">已撤回</span> : null}
                 </div>
                 <div className={styles.topicCopy}>
                   <h2>
@@ -152,6 +154,7 @@ export function TopicLibrary({
               <button key={work.workId} onClick={() => onOpen(work.workId)}>
                 <div>
                   <strong>{work.title || "未命名选题"}</strong>
+                  {ideas.some(idea => idea.ideaRef === work.ideaRef && idea.opportunityWithdrawn) ? <span className="aux">已撤回</span> : null}
                   <p>
                     {d
                       ? d.paragraphs.find((p) => p.text.trim())?.text ||

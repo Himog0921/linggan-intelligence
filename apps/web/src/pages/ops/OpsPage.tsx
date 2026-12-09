@@ -114,7 +114,6 @@ function OpsDataPage() {
               key={`${memberRef}:${current[0]}:${business}`}
               kind={current[0]}
               business={business}
-              restricted={restricted}
               viewerRef={memberRef}
               pushCardsOnly={member?.pushCardsOnly === true}
               role={role}

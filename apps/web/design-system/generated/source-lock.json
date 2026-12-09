@@ -1,5 +1,5 @@
 {
-  "fingerprint": "e36a5cdbd293d6e7f3e129a069e0c5735472a51897afab94949c6ee425bb33b0",
+  "fingerprint": "34b118cf651adbd4faca991f74f97a843d52b8fe192d10f699dbc204aa836bfd",
   "inputs": [
     {
       "path": "AGENTS.md",
@@ -387,19 +387,19 @@
     },
     {
       "path": "apps/web/src/pages/ops/LedgerPage.tsx",
-      "sha256": "fbc107921fedca83699a93ca3833ff109754c0bf5727f83fd877e0ffd890fe39"
+      "sha256": "d58c75ef763e5df1a2d821382edbe1103b9d6c7368748532263c785e1e4e1edc"
     },
     {
       "path": "apps/web/src/pages/ops/Ops.module.css",
-      "sha256": "4b74f7c3d10fd3de41f9ae9b15447b50efbb042097ad35e3dda651fde9da3e59"
+      "sha256": "7da09fd84a47f95c794bc2d046577c7ec238138816e6cb287a5c6abaca057c43"
     },
     {
       "path": "apps/web/src/pages/ops/OpsFrame.tsx",
-      "sha256": "b35c295253113a2daea6045949a327a46a2cfa02ed000bcb49f00d57d498eb21"
+      "sha256": "317e9a7da9cbcdcdef0f5bcc9d361fcd43a5748c1284e6e36dfddf4c673b4a4c"
     },
     {
       "path": "apps/web/src/pages/ops/OpsPage.tsx",
-      "sha256": "7562df1947f27417d39aa126234ba7f621de34535a7cbc96679e5b36cbdb6928"
+      "sha256": "5ee23d1906bfda5bc4d81b44113d61ec4d74ffdf1ae9cb4c81ead42817ae9f91"
     },
     {
       "path": "apps/web/src/pages/ops/OpsScopePicker.tsx",
@@ -515,7 +515,7 @@
     },
     {
       "path": "apps/web/src/pages/workbench/TopicLibrary.tsx",
-      "sha256": "2e391c0897a05cc5bad6ca865eb5679559032ddfba5b9c768b97f2e8f55b95fa"
+      "sha256": "3228541c02301cb3155d7c00965bde4864f4486f5133c1b8b27114595827cede"
     },
     {
       "path": "apps/web/src/pages/workbench/WorkbenchPage.module.css",
@@ -523,7 +523,7 @@
     },
     {
       "path": "apps/web/src/pages/workbench/WorkbenchPage.tsx",
-      "sha256": "8c19a9ff878658fcb5d02ee28601bf244660b613be4be0215c8f49fffc0c0c50"
+      "sha256": "3391f31ca2dc2a85cef091ab28e6a6ec69955d310cd3f3b88fff83ed054f2c28"
     },
     {
       "path": "apps/web/src/shared/ActionButton.module.css",
@@ -671,7 +671,7 @@
     },
     {
       "path": "docs/design/changes/lids-component-change.json",
-      "sha256": "3d73f1405fbaf45bc5bb9e34ea3d95de09b0a5499701eeb6122d1275111fd7d8"
+      "sha256": "8a83cff9ac6b239aaedccf5ebffa9b14d97adcc76281a29c741a9953ec14b5b8"
     },
     {
       "path": "docs/design/lids/catalog-source.json",

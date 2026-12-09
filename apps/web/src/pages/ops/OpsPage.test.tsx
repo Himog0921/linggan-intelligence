@@ -6,8 +6,8 @@ import { OpsPage } from './OpsPage';
 vi.mock('./OverviewPage', () => ({ OverviewPage: () => <p>概览内容</p> }));
 const asOf = { exportedAt: '2026-10-19T02:00:00Z', exportedAtBeijing: '2026-10-19 10:00', batchRef: 'batch' };
 const publication = {
-  ref: 'pub', source: 'imported', businessDate: '2026-10-18', dateState: 'as_recorded', platform: 'xhs', title: '测试发布标题', body: '完整正文\n保留第二段',
-  url: 'https://example.com/post', account: { name: '合成账号', ledgerState: 'in_ledger' }, publisher: '甲',
+  ref: 'pub', source: 'native', businessDate: '2026-10-18', dateState: 'as_recorded', platform: 'xhs', title: '测试发布标题', body: '完整正文\n保留第二段',
+  url: 'https://example.com/post', accountRef: 'my-xhs', account: { name: '合成账号', ledgerState: 'in_ledger' }, publisher: '甲',
   views: { state: 'pending', value: null, overdue: false, hit: false }, likes: null, collects: 0, comments: null,
   coverClickRate: null, systemCheck: 'not_checked', sync: { requestRef: null, decision: null, state: 'not_requested' }, media: { state: 'not_requested', observed: 0, available: 0, failed: 0, unavailable: 0 }, fieldAdoption: { title: 'adopted', body: 'adopted', likes: 'not_provided', collects: 'adopted', comments: 'not_provided', publishedAt: 'adopted' }, duplicates: [], cover: { available: true },
 };
@@ -16,7 +16,18 @@ let noAccounts = false;
 let noVisibleBusinesses = false;
 let nativeOnly = false;
 let persistedSync = false;
+let foreignSync = false;
+let accountFixture = false;
+const ownAccount = {
+  ref: 'my-xhs', source: 'native', platform: 'xhs', name: '合成账号', domainRef: 'd1',
+  profileUrl: null, deviceCode: null, followerCount: null, ipLocation: null,
+  currentResponsibleMemberRef: 'member-1', currentResponsibleName: '合成成员',
+  responsibilityVersion: 1, nativeVersion: 1, nativeState: 'active',
+  handle: null, operator: null, status: 'active', health: { state: 'not_filled' },
+  isRetained: true, notes: null,
+};
 let fieldConflict = false;
+let collectedPreview = false;
 let twoPublications = false;
 let dropFirstSyncReply = false;
 let sessionRole = 'admin';
@@ -36,7 +47,10 @@ beforeEach(() => {
   noVisibleBusinesses = false;
   nativeOnly = false;
   persistedSync = false;
+  foreignSync = false;
+  accountFixture = false;
   fieldConflict = false;
+  collectedPreview = false;
   twoPublications = false;
   dropFirstSyncReply = false;
   sessionRole = 'admin';
@@ -73,7 +87,7 @@ beforeEach(() => {
     : endpoint === 'summary' ? {
       asOf: nativeOnly ? null : asOf, nativeDataPresent: nativeOnly, month: '2026-10', activeAccounts: 1, ledgerAccounts: 1, monthPublished: 1,
       effectivePublication: { state: 'not_connected' }, monthFollowersGained: { value: null, scope: 'all_businesses' }, monthHits: null,
-    } : endpoint === 'accounts' ? { asOf: noAccounts ? null : asOf, total: 0, active: 0, responsibles: [{ memberRef: 'm-zhou', displayName: '周木' }], items: [] }
+    } : endpoint === 'accounts' ? { asOf: noAccounts ? null : asOf, total: 0, active: 0, responsibles: [{ memberRef: 'm-zhou', displayName: '周木' }], items: accountFixture ? [ownAccount] : [] }
     : endpoint === 'daily' ? { asOf, operators: ['合成同名'], limit: 200, scope: 'all_businesses', items: [
       historicalDaily,
       { ...historicalDaily, ref: 'mine', source: 'native', nativeVersion: 1, execution: 'done' },
@@ -82,8 +96,12 @@ beforeEach(() => {
     ] }
     : { asOf, page: Number(url.searchParams.get('page') || 1), pageSize: 50, total: 100, totalPages: 2, operators: ['甲'], items: [
       fieldConflict ? { ...publication, fieldAdoption: { ...publication.fieldAdoption, publishedAt: 'conflict' } }
-      : persistedSync ? { ...publication, sync: { requestRef: 'sync-request', decision: 'accepted', state: 'queued' } } : publication,
-      ...(twoPublications ? [{ ...publication, ref: 'pub-two', title: '第二篇发布' }] : []),
+      : collectedPreview ? { ...publication, cover: { available: true, source: 'collected_image' },
+        media: { state: 'partial', observed: 2, available: 1, failed: 1, unavailable: 0 } }
+      : persistedSync ? { ...publication, sync: { requestRef: foreignSync ? null : 'sync-request', decision: 'accepted', state: 'queued' } } : publication,
+      ...(twoPublications ? [{ ...publication, ref: 'pub-two', accountRef: 'somebody-else', title: '第二篇发布' }] : []),
+      ...(accountFixture ? [{ ...publication, ref: 'imported-pub', source: 'imported', title: '历史迁入发布' },
+        { ...publication, ref: 'douyin-pub', platform: 'douyin', title: '抖音发布' }] : []),
     ] };
     return new Response(JSON.stringify(failPublications && endpoint === 'publications' ? { error: 'unavailable' } : result), {
       status: failPublications && endpoint === 'publications' ? 503 : 200, headers: { 'Content-Type': 'application/json' },
@@ -102,7 +120,7 @@ it('shows team management for admins and preserves selected business in the side
   await screen.findByRole('button', { name: '查看发布记录：测试发布标题' });
   const side = screen.getByLabelText('运营导航');
   expect(within(side).getByRole('link', { name: '数据' })).toHaveAttribute('href', '/ops/overview?domain=d1');
-  expect(within(side).getByRole('link', { name: '创作' })).toHaveAttribute('href', '/ops/creation?domain=d1');
+  expect(within(side).getByRole('link', { name: '创作' })).toHaveAttribute('href', '/ops/creation');
   expect(within(side).getByRole('link', { name: '团队与权限' })).toHaveAttribute('href', '/settings/team');
   fireEvent.click(within(side).getByRole('button', { name: '展开创作子页面' }));
   expect(within(side).getByRole('link', { name: '今日选题' })).toHaveAttribute('href', '/ops/creation?domain=d1&section=today');
@@ -115,14 +133,32 @@ it('shows team management for admins and preserves selected business in the side
   expect(within(nav).getByRole('link', { name: '账号管理' })).toHaveAttribute('href', '/ops/accounts?domain=d1');
 });
 it('opens creation for the operator while keeping restricted operations unavailable on localhost', async () => {
-  sessionRole = 'operator'; persistedSync = true; show();
+  sessionRole = 'operator'; persistedSync = true; foreignSync = true; show();
   await screen.findByRole('button', { name: '查看发布记录：测试发布标题' });
-  expect(within(screen.getByLabelText('运营导航')).getByRole('link', { name: '创作' })).toHaveAttribute('href', '/ops/creation?domain=d1');
+  expect(within(screen.getByLabelText('运营导航')).getByRole('link', { name: '创作' })).toHaveAttribute('href', '/ops/creation');
   expect(within(screen.getByLabelText('运营导航')).queryByRole('link', { name: '团队与权限' })).not.toBeInTheDocument();
   expect(within(screen.getByRole('navigation', { name: '页面导航' })).getAllByRole('link').map(link => link.getAttribute('aria-label') ?? link.textContent)).toEqual(['数据', '发布记录', '账号管理', '每日数据', '创作']);
-  expect(screen.queryByRole('button', { name: '同步数据' })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '同步数据' })).toBeDisabled();
   expect(screen.queryByRole('button', { name: '等待分派' })).not.toBeInTheDocument();
   expect(screen.getByText('等待分派')).toBeInTheDocument();
+});
+it('lets an operator submit their own visible Xiaohongshu publication and reopen the receipt', async () => {
+  sessionRole = 'operator'; accountFixture = true; persistedSync = true; twoPublications = true;
+  show();
+  const sync = await screen.findByRole('button', { name: '同步数据' });
+  await waitFor(() => expect(sync).toBeEnabled());
+  fireEvent.click(sync);
+  const dialog = within(screen.getByRole('dialog', { name: '同步已登记发布' }));
+  expect(dialog.queryByRole('checkbox', { name: '选择：第二篇发布' })).not.toBeInTheDocument();
+  expect(dialog.queryByRole('checkbox', { name: '选择：历史迁入发布' })).not.toBeInTheDocument();
+  expect(dialog.queryByRole('checkbox', { name: '选择：抖音发布' })).not.toBeInTheDocument();
+  fireEvent.click(dialog.getByRole('checkbox', { name: '选择：测试发布标题' }));
+  fireEvent.click(dialog.getByRole('button', { name: '提交同步（1）' }));
+  await dialog.findByText('等待分派');
+  expect(requestBodies).toContainEqual(expect.objectContaining({ publicationRefs: ['pub'] }));
+  fireEvent.click(dialog.getByRole('button', { name: '关闭' }));
+  fireEvent.click(await screen.findByRole('button', { name: '等待分派' }));
+  await within(screen.getByRole('dialog', { name: '同步已登记发布' })).findByText('已关联材料');
 });
 it('lets an operator without accounts create a first account from all businesses', async () => {
   sessionRole = 'operator';
@@ -188,9 +224,19 @@ it('opens full publication content, preserves unknown vs zero, and restores focu
 it('keeps a receipt field conflict visible instead of treating it as an absent value', async () => {
   fieldConflict = true; show();
   const opener = await screen.findByRole('button', { name: '查看发布记录：测试发布标题' });
-  expect(screen.getByText('字段待核实')).toBeInTheDocument();
+  expect(screen.getByRole('img', { name: '字段待核实' })).toBeInTheDocument();
   fireEvent.click(opener);
   expect(within(screen.getByRole('dialog', { name: '发布记录详情' })).getByText(/发布时间待核实；当前保留原登记/)).toBeInTheDocument();
+});
+it('labels the body-image preview and keeps a partial-media warning visible', async () => {
+  collectedPreview = true;
+  show();
+  const preview = await screen.findByRole('button', { name: '查看正文图片预览' });
+  expect(screen.getByRole('img', { name: '媒体部分可用' })).toBeInTheDocument();
+  fireEvent.error(within(preview).getByRole('img', { name: '正文图片预览' }));
+  expect(within(preview).getByText('失效')).toBeInTheDocument();
+  fireEvent.click(await screen.findByRole('button', { name: '查看发布记录：测试发布标题' }));
+  expect(within(screen.getByRole('dialog', { name: '发布记录详情' })).getByText('正文图片预览')).toBeInTheDocument();
 });
 it('keeps scope picker in the breadcrumb and clears filters when switching business', async () => {
   show('/ops/publications?domain=d1&platform=xhs&page=2');
@@ -241,7 +287,7 @@ it('submits only explicitly selected publications and refreshes shared execution
   await within(dialog).findByText('等待分派');
   expect(requestBodies).toContainEqual(expect.objectContaining({ publicationRefs: ['pub'] }));
   fireEvent.click(within(dialog).getByRole('button', { name: '刷新执行状态' }));
-  await within(dialog).findByText('已关联材料（字段尚未采用）');
+  await within(dialog).findByText('已关联材料');
   expect(requests.some(url => url.pathname === '/api/local/ops/publication-syncs/sync-request')).toBe(true);
 });
 
@@ -250,7 +296,7 @@ it('keeps a persisted sync status on the row and can reopen its request after re
   await screen.findByRole('button', { name: '等待分派' });
   fireEvent.click(screen.getByRole('button', { name: '等待分派' }));
   const dialog = screen.getByRole('dialog', { name: '同步已登记发布' });
-  await within(dialog).findByText('已关联材料（字段尚未采用）');
+  await within(dialog).findByText('已关联材料');
   expect(requests.some(url => url.pathname === '/api/local/ops/publication-syncs/sync-request')).toBe(true);
 });
 

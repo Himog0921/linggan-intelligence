@@ -17,7 +17,7 @@ use linggan_intelligence::ops_ledger::{
     read::{
         OpsBusiness, OpsOverviewQuery, OpsPublicationFilter, OverviewSlice, read_ops_accounts,
         read_ops_businesses, read_ops_daily, read_ops_overview, read_ops_overview_trend,
-        read_ops_publications, read_ops_summary,
+        read_ops_publications, read_ops_publications_scoped, read_ops_summary,
     },
 };
 use serde_json::{Value, json};
@@ -185,13 +185,19 @@ async fn publication_operator_edit_is_atomic_versioned_and_reversible() {
     let other_cookie = session(db.pool(), stranger).await;
     let app = app_with_database(db.clone());
     let mut accounts = Vec::new();
-    for name in ["合成登记账号", "合成更正账号"] {
+    for name in ["合成登记账号", "合成更正账号", "合成他人账号"] {
         let (status, account) = post(app.clone(), "/api/local/ops/native/accounts", Some(&cookie), json!({
             "requestId": Uuid::new_v4(), "domainRef": domain, "platform": "xhs", "accountName": name,
         })).await;
         assert_eq!(status, StatusCode::CREATED, "{account}");
         accounts.push(uuid(&account["receipt"]["recordRef"]));
     }
+    sqlx::query("UPDATE linggan_ops_account SET current_responsible_member_ref=$1 WHERE account_ref=$2")
+        .bind(stranger)
+        .bind(accounts[2])
+        .execute(db.pool())
+        .await
+        .unwrap();
     let (status, result) = post(
         app.clone(),
         "/api/local/ops/native/publications",
@@ -222,6 +228,12 @@ async fn publication_operator_edit_is_atomic_versioned_and_reversible() {
             "requestId": Uuid::new_v4(), "action": action, "expectedVersion": version,
         })
     };
+    let mut foreign_account = command("edit", 1);
+    foreign_account["changes"] = json!({"accountRef": accounts[2]});
+    let (status, rejected) = post(app.clone(), &path, Some(&cookie), foreign_account).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{rejected}");
+    assert_eq!(rejected["receipt"]["code"], "ops_native_publication_account_invalid");
+
     let mut move_account = command("edit", 1);
     move_account["changes"] = json!({"accountRef": accounts[1]});
     let (status, moved) = post(app.clone(), &path, Some(&cookie), move_account).await;
@@ -2408,6 +2420,51 @@ async fn native_account_responsibility_is_versioned_idempotent_and_group_bounded
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "isolated PostgreSQL; scripts/test-web-app-postgres.sh"]
+async fn publication_sync_target_migration_preserves_manually_updated_domains() {
+    let migration = include_str!("../../../../database/migrations/0274_ops_account_profile_and_sync_target.sql");
+    let (previous, _) = full_schema_fixture::FULL_MIGRATIONS.split_once(migration).unwrap();
+    let url = std::env::var("LOCAL_001_PROOF_DATABASE_URL").unwrap();
+    let schema = format!("ops_tgt_{}", Uuid::new_v4().simple());
+    let db = linggan_storage_postgres::testing::isolated_proof_schema(&url, &schema, previous)
+        .await.unwrap();
+    sqlx::raw_sql(
+        "INSERT INTO observation_domain(domain_ref,name)
+             VALUES ('00000000-0000-4000-8000-000000000098','合成同步领域');
+         INSERT INTO collection_observation_target(target_ref,platform,target_kind,identity_key,source)
+             SELECT gen_random_uuid(),'xhs','creator',key,'manual'
+               FROM (VALUES ('sync-only'),('manually-enrolled')) AS targets(key);
+         INSERT INTO collection_observation_target_transition
+             (transition_ref,target_ref,to_state,actor,reason_code)
+             SELECT gen_random_uuid(),target_ref,'pending_decision','person','ops_publication_sync_control_target'
+               FROM collection_observation_target WHERE identity_key IN ('sync-only','manually-enrolled');
+         INSERT INTO observation_domain_target(domain_ref,target_ref,role,created_at,updated_at)
+             SELECT '00000000-0000-4000-8000-000000000098',target_ref,'primary',
+                    '2026-12-09 08:00:00+08', '2026-12-09 08:00:00.000003+08'
+               FROM collection_observation_target WHERE identity_key IN ('sync-only','manually-enrolled');
+         INSERT INTO collection_acquisition_request
+             (request_ref,target_ref,domain_ref,observation_role,lane,purpose,requested_by,requested_at)
+             SELECT gen_random_uuid(),target_ref,'00000000-0000-4000-8000-000000000098','primary',
+                    'deep_archive','ops_publication_sync','person','2026-12-09 08:00:00.000010+08'
+               FROM collection_observation_target WHERE identity_key IN ('sync-only','manually-enrolled');
+         UPDATE observation_domain_target SET updated_at='2026-12-09 08:10:00+08'
+          WHERE target_ref=(SELECT target_ref FROM collection_observation_target WHERE identity_key='manually-enrolled');",
+    ).execute(db.pool()).await.unwrap();
+    sqlx::raw_sql(migration).execute(db.pool()).await.unwrap();
+    let purposes: Vec<(String, String)> = sqlx::query_as(
+        "SELECT identity_key,purpose_kind FROM collection_observation_target
+          WHERE identity_key IN ('sync-only','manually-enrolled') ORDER BY identity_key",
+    ).fetch_all(db.pool()).await.unwrap();
+    assert_eq!(purposes, [
+        ("manually-enrolled".to_owned(), "long_term".to_owned()),
+        ("sync-only".to_owned(), "ops_publication_sync".to_owned()),
+    ]);
+    assert_eq!(sqlx::query_scalar::<_, i64>(
+        "SELECT count(*) FROM collection_acquisition_request WHERE purpose='ops_publication_sync'",
+    ).fetch_one(db.pool()).await.unwrap(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "isolated PostgreSQL; scripts/test-web-app-postgres.sh"]
 async fn publication_sync_reuses_a_registered_signed_link_without_granting_access() {
     let url = std::env::var("LOCAL_001_PROOF_DATABASE_URL").unwrap();
     let schema = format!("ops_signed_sync_{}", Uuid::new_v4().simple());
@@ -2473,6 +2530,18 @@ async fn publication_sync_reuses_a_registered_signed_link_without_granting_acces
         "SELECT expected_content_id,expected_author_id,publication_version FROM linggan_ops_publication_execution_locator WHERE publication_ref=$1",
     ).bind(publication_ref).fetch_one(database.pool()).await.unwrap();
     assert_eq!(source, ("6650a1b2c3d4e5f60718293a".into(), "0123456789abcdef01234567".into(), 1));
+    let (target_ref, purpose): (Uuid, String) = sqlx::query_as(
+        "SELECT target_ref,purpose_kind FROM collection_observation_target WHERE identity_key=$1",
+    ).bind(&source.1).fetch_one(database.pool()).await.unwrap();
+    assert_eq!(purpose, "ops_publication_sync");
+    let identity = linggan_contracts::TargetIdentity::creator("xhs", &source.1).unwrap();
+    let (enrolled, _) = linggan_evidence::store_pending_target(
+        &database, &identity, linggan_contracts::TargetSource::Manual, Some("手动观察"), None, Some(domain),
+    ).await.unwrap();
+    assert_eq!(enrolled.target_ref, target_ref);
+    assert_eq!(sqlx::query_scalar::<_, String>(
+        "SELECT purpose_kind FROM collection_observation_target WHERE target_ref=$1"
+    ).bind(target_ref).fetch_one(database.pool()).await.unwrap(), "long_term");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -2661,17 +2730,58 @@ async fn publication_sync_requires_explicit_scope_and_then_uses_exact_collection
     .execute(database.pool())
     .await
     .unwrap();
-    let (status, accepted_sync) = post(
-        app.clone(),
-        "/api/local/ops/publication-syncs",
-        Some(&owner_cookie),
-        json!({ "idempotencyKey": Uuid::new_v4(), "publicationRefs": [publication_ref] }),
-    )
-    .await;
+    let public_app = router_with_public_access(
+        LocalWebState {
+            database: LocalDatabaseState::Ready(Arc::new(database.clone())),
+            active_media_sessions: Arc::new(tokio::sync::Mutex::new(BTreeSet::new())),
+            account_digest_key: None,
+        },
+        public_access::PublicAccess::parse("https://intelligence.example.com").unwrap(),
+    );
+    let public_sync = |cookie: &str| {
+        Request::builder()
+            .method("POST")
+            .uri("/api/local/ops/publication-syncs")
+            .header(header::HOST, "intelligence.example.com")
+            .header("x-forwarded-proto", "https")
+            .header(header::ORIGIN, "https://intelligence.example.com")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::COOKIE, cookie)
+            .body(Body::from(json!({
+                "idempotencyKey": Uuid::new_v4(), "publicationRefs": [publication_ref]
+            }).to_string()))
+            .unwrap()
+    };
+    let accepted = public_app.clone().oneshot(public_sync(&owner_cookie)).await.unwrap();
+    let status = accepted.status();
+    let accepted_sync: Value = serde_json::from_slice(
+        &to_bytes(accepted.into_body(), 65_536).await.unwrap(),
+    ).unwrap();
     assert_eq!(status, StatusCode::CREATED);
     assert_eq!(accepted_sync["items"][0]["decision"], "accepted");
     assert_eq!(accepted_sync["items"][0]["code"], "within_authorization");
     let accepted_request_ref = uuid(&accepted_sync["requestRef"]);
+    let forbidden = public_app.oneshot(public_sync(&other_cookie)).await.unwrap();
+    assert_eq!(forbidden.status(), StatusCode::CREATED);
+    let forbidden: Value = serde_json::from_slice(
+        &to_bytes(forbidden.into_body(), 65_536).await.unwrap(),
+    ).unwrap();
+    assert_eq!(forbidden["items"][0]["decision"], "forbidden");
+    assert!(forbidden["items"][0]["workOrderRef"].is_null());
+
+    let publication_filter = OpsPublicationFilter {
+        publication_ref: Some(publication_ref),
+        page: 1,
+        ..Default::default()
+    };
+    for (viewer, expected_receipt) in [(owner, Some(accepted_request_ref)), (other, None)] {
+        let visible = read_ops_publications_scoped(
+            &database, OpsBusiness::Domain(domain), publication_filter.clone(), Some(&[owner]), Some(viewer),
+        ).await.unwrap();
+        assert_eq!(visible.items.len(), 1);
+        assert_eq!(visible.items[0].sync.state, "queued");
+        assert_eq!(visible.items[0].sync.request_ref, expected_receipt);
+    }
     let collection_request_ref = uuid(&accepted_sync["items"][0]["acquisitionRequestRef"]);
     let work_order_ref = uuid(&accepted_sync["items"][0]["workOrderRef"]);
     assert_eq!(
@@ -3009,8 +3119,8 @@ async fn publication_sync_requires_explicit_scope_and_then_uses_exact_collection
                     "verified":0,"failed":0,"notAttempted":0,"unknown":0,
                     "stoppedReason":"media_acquisition_not_started"
                 }]},
-                "records":[{"kind":"media_slot","slotKey":format!("xhs:{note}:cover:1"),
-                    "observationRef":observation_ref,"slot":{"role":"cover","ordinal":1},
+                "records":[{"kind":"media_slot","slotKey":format!("xhs:{note}:image:1"),
+                    "observationRef":observation_ref,"slot":{"role":"image","ordinal":1},
                     "observation":{"externalUri":"https://media.example/ops-sync-cover.jpg",
                         "candidateUris":["https://media.example/ops-sync-cover.jpg"],"observedAt":"2026-10-23T08:01:00Z"},
                     "sourceObject":{"platform":"xhs","type":"content","externalId":note}}]
@@ -3046,7 +3156,7 @@ async fn publication_sync_requires_explicit_scope_and_then_uses_exact_collection
             publication_ref,
             media_package_ref,
             observation_ref,
-            format!("xhs:{note}:cover:1")
+            format!("xhs:{note}:image:1")
         )
     );
     assert_eq!(
@@ -3060,13 +3170,20 @@ async fn publication_sync_requires_explicit_scope_and_then_uses_exact_collection
         1,
         "an observed Ops slot is handed to the shared byte-acquisition lifecycle, not a parallel downloader"
     );
+    let image_bytes = super::evidence_fixture::png_bytes(12, 16, [232, 238, 247]);
+    let blob_hash = hex::encode(Sha256::digest(&image_bytes));
+    let storage_key = format!("blobs/ops-sync-{observation_ref}.png");
+    let media_root = std::env::var_os("LINGGAN_LOCAL_MEDIA_ROOT").expect("isolated media root");
+    let preview_file = std::path::PathBuf::from(media_root).join(&storage_key);
+    std::fs::create_dir_all(preview_file.parent().unwrap()).unwrap();
+    std::fs::write(&preview_file, &image_bytes).unwrap();
     admit_media_blob(
         &database,
         observation_ref,
-        &"a".repeat(64),
-        "image/jpeg",
-        12,
-        "blobs/ops-sync-cover.jpg",
+        &blob_hash,
+        "image/png",
+        image_bytes.len().try_into().unwrap(),
+        &storage_key,
     )
     .await
     .unwrap();
@@ -3117,7 +3234,7 @@ async fn publication_sync_requires_explicit_scope_and_then_uses_exact_collection
         "replay remains idempotent for the media projection"
     );
     let (status, receipt) = get(
-        app,
+        app.clone(),
         &format!("/api/local/ops/publication-syncs/{accepted_request_ref}"),
         Some(&admin_cookie),
     )
@@ -3183,6 +3300,21 @@ async fn publication_sync_requires_explicit_scope_and_then_uses_exact_collection
         "a qualified Receipt exposes its field-adoption decisions independently from the values"
     );
     assert_eq!(row.media.state, "available");
+    assert!(row.cover.available, "a verified body image should be usable as a preview");
+    assert_eq!(row.cover.source.as_deref(), Some("collected_image"));
+    let preview_route = format!("/ops/covers/{publication_ref}");
+    let preview_request = Request::builder()
+        .uri(preview_route.as_str())
+        .header(header::HOST, "127.0.0.1:3000")
+        .header(header::COOKIE, admin_cookie.as_str())
+        .body(Body::empty())
+        .unwrap();
+    let response = app.clone().oneshot(preview_request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()[header::CONTENT_TYPE], "image/png");
+    assert_eq!(to_bytes(response.into_body(), 65_536).await.unwrap().as_ref(), &image_bytes);
+    assert_eq!(get(app, &preview_route, None).await.0, StatusCode::UNAUTHORIZED);
+    std::fs::remove_file(preview_file).unwrap();
     assert_eq!(
         (row.media.observed, row.media.available, row.media.failed),
         (1, 1, 0)
@@ -3309,6 +3441,7 @@ async fn operations_rollout_preserves_history_and_enforces_current_writes() {
     sqlx::query("UPDATE linggan_ops_member SET ops_test_member=true WHERE member_ref=$1")
         .bind(testing).execute(db.pool()).await.unwrap();
     let mut export = ops_export::first_export();
+    export.accounts[0]["profileUrl"] = json!("https://xhslink.cn/a/SYNTHETIC_PROFILE");
     for (record, name) in [
         ("rollout-former", "合成离职人员"),
         ("rollout-test", "合成验收写手"),
@@ -3372,6 +3505,42 @@ async fn operations_rollout_preserves_history_and_enforces_current_writes() {
     let original: String = sqlx::query_scalar("SELECT device_code FROM linggan_ops_account WHERE account_ref=$1")
         .bind(account).fetch_one(db.pool()).await.unwrap();
     assert_eq!(original, "SYN-01");
+
+    let profile = "https://www.xiaohongshu.com/user/profile/0123456789abcdef01234567";
+    let profile_update = json!({
+        "requestId": Uuid::new_v4(), "expectedVersion": 3, "deviceCode": null,
+        "profileUrl": format!("{profile}?share_source=SYNTHETIC")
+    });
+    let (status, _) = post(app.clone(), &device, Some(&assistant_cookie), profile_update.clone()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let mut command = profile_update;
+    command["requestId"] = json!(Uuid::new_v4());
+    let (status, body) = post(app.clone(), &device, Some(&operator_cookie), command).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["receipt"]["resultingVersion"], 4);
+    let (status, body) = post(app.clone(), &device, Some(&operator_cookie), json!({
+        "requestId": Uuid::new_v4(), "expectedVersion": 4, "deviceCode": "SYN-03"
+    })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, accounts) = get(app.clone(), "/api/local/ops/accounts", Some(&operator_cookie)).await;
+    assert_eq!(accounts["items"][0]["profileUrl"], profile);
+    assert_eq!(accounts["items"][0]["deviceCode"], "SYN-03");
+    assert_eq!(sqlx::query_scalar::<_, String>("SELECT profile_url FROM linggan_ops_account WHERE account_ref=$1")
+        .bind(account).fetch_one(db.pool()).await.unwrap(), "https://xhslink.cn/a/SYNTHETIC_PROFILE");
+    let (status, publication) = post(app.clone(), "/api/local/ops/native/publications", Some(&operator_cookie), json!({
+        "requestId": Uuid::new_v4(), "accountRef": account, "publishedOn": "2026-12-08",
+        "publicationUrl": "https://www.xiaohongshu.com/explore/abcdefabcdefabcdefabcdef?xsec_token=SYNTHETIC",
+    })).await;
+    assert_eq!(status, StatusCode::CREATED, "{publication}");
+    let publication_ref = uuid(&publication["receipt"]["recordRef"]);
+    let (status, receipt) = post(app.clone(), "/api/local/ops/publication-syncs", Some(&operator_cookie), json!({
+        "idempotencyKey": Uuid::new_v4(), "publicationRefs": [publication_ref],
+    })).await;
+    assert_eq!(status, StatusCode::CREATED, "{receipt}");
+    assert_eq!(receipt["items"][0]["code"], "authorization_missing");
+    assert_eq!(sqlx::query_scalar::<_, String>(
+        "SELECT expected_author_id FROM linggan_ops_publication_execution_locator WHERE publication_ref=$1",
+    ).bind(publication_ref).fetch_one(db.pool()).await.unwrap(), "0123456789abcdef01234567");
 
     let daily = "/api/local/ops/native/daily-reports";
     let (status, body) = post(app.clone(), daily, Some(&assistant_cookie), json!({

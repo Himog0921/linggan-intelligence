@@ -13,6 +13,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
@@ -28,6 +29,31 @@ jobs:
           npm --prefix apps/web run lint
           npm --prefix apps/web run test
           npm --prefix apps/web run build
+      - name: Check whether the opportunity v2 visual proof is needed
+        id: opportunity-visual
+        if: github.event_name == 'pull_request'
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          changed="$(git diff --name-only "$PR_BASE" HEAD -- apps/web/src/pages/opportunity apps/web/test/e2e/opportunity-v2-visual.mjs docs/opportunity/v2-demo)"
+          if [[ -n "$changed" ]]; then
+            echo 'needed=true' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Opportunity v2 synthetic screenshot comparison
+        if: steps.opportunity-visual.outputs.needed == 'true'
+        env:
+          OPPORTUNITY_V2_VISUAL_DIR: ${{ runner.temp }}/opportunity-v2-visual
+        run: |
+          npx --prefix apps/web playwright install --with-deps chromium
+          node docs/opportunity/v2-demo/build.mjs
+          node apps/web/test/e2e/opportunity-v2-visual.mjs
+      - name: Retain opportunity v2 comparison
+        if: always() && steps.opportunity-visual.outputs.needed == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: opportunity-v2-visual
+          path: ${{ runner.temp }}/opportunity-v2-visual
+          retention-days: 7
       - name: LIDS sources and offline examples stay synchronized
         run: npm --prefix apps/web run lids:verify
       - name: Runtime preparation script reuses a matching build

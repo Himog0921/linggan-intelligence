@@ -188,7 +188,7 @@ v2 里的“机会”是一个已核验的用户问题，配上它的供给对�
 - **未发布的选题（待领取、写作中）：** 动作叫“标记选错”。草稿撤回，系统立即从候补里按排名递补下一名，名额保持不变。候补用完时本周少 1 个，并在首页说明。
 - **已发布的选题：** 动作叫“记为选错”。笔记不撤回，也不递补，只作为调整规则的输入。
 - **护栏拦截：** 和“标记选错”走同一条递补路径，由系统自动触发。
-- **纠正原因：** 每个原因都写明后果。归并错了退回评论研究；不是目标人群调整资格；角度不合适只重新生成角度；近期做过就延长冷却期；选“其他”时必须写一句说明。
+- **纠正原因：** 每个原因都写明后果。归并错了退回评论研究；不是目标人群调整资格；角度不合适只重新生成角度；近期做过就延长冷却期（从该次入选周起共 8 周，Q-61）；选“其他”时必须写一句说明。
 - **撤销：** 递补的选题还没被领取时可以撤销，撤销后递补退回候补；递补已被领取时不能撤销。“记为选错”随时可以撤销。
 - **“判错了”（已有内容判断）：** 要选择是“其实没回答这个问题”还是“回答类型判错了”；只影响下周的选择，不重算本周。
 
@@ -570,7 +570,7 @@ interface PickCard {
 - 本周没有入选时 `picks` 为空数组，页面显示空态；选择还没运行时 `week.pickedAt` 为 `null`。
 - `actions` 由服务端给出，前端不自己判断某个按钮能不能出现。例如递补已被领取时，不出现 `undo`（A8）。
 
-- Q-55 / Q-56：名单次序取周决策，当前排名缺失时为 `null`，往期使用冻结排名。定义来源撤回后保留占位卡和配额，标题为「来源已撤回」，详情及分页按 `problem_not_found` 返回。
+- Q-55 / Q-56：名单次序取周决策，当前排名缺失时为 `null`，往期使用冻结排名。定义来源撤回后保留占位卡和配额，标题为「来源已撤回」，详情及分页按 `problem_not_found` 返回。Q-59 规定占位卡的 `actions` 为空，直接提交的命令按账本和授权处理。
 - A4 未接入时，入选状态、负责运营、递补、纠正、动作、领取数和撤销字段延后；有入选事实仍可读取。C1 未接入时，发布和命中相关的读数为 `null`。从未生成快照且本周还没结果时，周页仍返回生成中的空周。详情和分页用 `opportunity_snapshot_unavailable` 表示尚无代际。
 - Q-57：`not_evaluable.waiting_for_second_week` 表示初次差额达到阈值，连续两周判断尚未完成。
 
@@ -578,13 +578,14 @@ interface PickCard {
 
 `GET /api/local/opportunity/v2/domains/{domainRef}/problems/{problemRef}?week=`
 
-`week` 省略时取当前周；问题在该周没有入选时，`pick` 为 `null`，其余字段照常返回。
+`week` 省略时取当前周，详情返回服务端解析后的上海周一日期。问题在该周没有入选时，`pick` 为 `null`。该周已撤回的入选仍返回 `pick`，状态为 `withdrawn`，`actions` 为空。已退回候补的递补不作为入选返回。Q-55 的来源撤回仍返回 404。
 
 ```ts
 interface OpportunityDetail {
   problemRef: string;
   redirectedFrom: string | null;
   problem: string;
+  week: string;                   // 解析后的上海周一日期
   rules: Rules;
   data: { snapshotRef: string; asOf: string };
   readouts: { total: number | null; recentNew: number | null; works: number | null; externalAnswers: number | null };
@@ -623,7 +624,7 @@ interface OpportunityDetail {
     pickRef: string;
     status: PickStatus;
     reads: number | null;
-    corrections: Array<{ decisionRef: string; kind: "marked_wrong" | "recorded_wrong"; reason: CorrectionReason; at: string }>;
+    corrections: Array<{ decisionRef: string; kind: "marked_wrong" | "recorded_wrong"; reason: CorrectionReason; at: string; undone: boolean }>;
   }>;
 }
 ```
@@ -642,7 +643,7 @@ interface OpportunityDetail {
 
 ### 命令
 
-四个命令都是 `POST`，只追加决策行，不改不删（A4）。操作人取自服务端登录会话（`ops_auth::current_member`），不信任请求体（RECON「§8 v2 补充勘察」8.6）。每个请求带 `requestRef`（UUID）：同一个 `requestRef` 和相同请求体重复提交，返回同一回执；同一个 `requestRef` 配不同请求体，返回 409 `request_identity_conflict`。
+四个命令都是 `POST`，只追加决策行，不改不删（A4）。操作人取自服务端登录会话（`ops_auth::current_member`），不信任请求体（RECON「§8 v2 补充勘察」8.6）。每个请求带 `requestRef`（UUID）：同一个 `requestRef` 和相同请求体重复提交，返回同一命令结果（`outcome`、`code`、`decisionRef`、`shortfall`）。回执表只保存账本事实，每次响应的卡片按当前账本和可见性生成，按 Q-54、Q-55、Q-59 处理撤回来源。同一个 `requestRef` 配不同请求体，返回 409 `request_identity_conflict`。
 
 | 命令 | 路径 | 请求体 |
 | --- | --- | --- |
@@ -668,7 +669,7 @@ interface CommandReceipt {
 ```
 
 - **领取：** 只允许 `awaiting_claim`。自己重复领取返回 `applied` 和 `already_claimed_by_you`，不追加新行。已被他人领取时拒绝，回执里 `pick.owner` 是当前负责人。
-- **纠正：** 是否已发布由服务端按发布关联判断。未发布的选题写“标记选错”，撤回草稿；所在周是当前周时，按排名递补候补第 1 位，候补用完时 `shortfall` 为 `true`；往期未发布的只撤回，不递补。已发布的写“记为选错”，不撤回、不递补。`reason = "other"` 时 `note` 必须是非空的一句话，长度 1–200 字。
+- **纠正：** 是否已发布由服务端按发布关联判断。未发布的选题写“标记选错”，撤回草稿；所在周是当前周时，按排名递补仍为已核验的首位候补，候补用完时 `shortfall` 为 `true`；往期未发布的只撤回，不递补。已发布的写“记为选错”，不撤回、不递补。`reason = "other"` 时 `note` 必须是非空的一句话，长度 1–200 字。
 - **撤销：** 目标是“标记选错”时，只有递补还没被领取才允许：原选题恢复，递补退回候补。目标是“记为选错”时随时允许。
 - **判错：** 记录判错类型；`effectiveWeek` 是下一个周一，本周不重算（B6）。
 
@@ -694,6 +695,7 @@ interface CommandReceipt {
 | 401 | `not_authenticated` | 没有有效登录会话 |
 | 404 | `pick_not_found` / `decision_not_found` / `problem_not_found` | 目标不存在 |
 | 409 | `request_identity_conflict` | 同一个 `requestRef` 配了不同请求体 |
+| 409 | `opportunity_command_busy` | 发布关联证据被并发写入。事务回滚，无持久化回执，稍后用同一个 `requestRef` 重试 |
 | 409 | `claimed_by_other` | 已被他人领取 |
 | 409 | `pick_not_claimable` | 状态不是待领取 |
 | 409 | `pick_withdrawn` | 选题已撤回，不能再纠正 |
@@ -931,7 +933,7 @@ interface CommandReceipt {
   - 撤销：递补还没被领取时，恢复原选题，递补退回候补；已被领取时拒绝。“记为选错”随时可以撤销。
   - 判错：记录判错类型，到下周一的运行才生效。
   - 纠正原因用固定枚举，选“其他”必须带一句说明；每个原因的后果按 playbook-v2 执行。
-  - 每个命令带请求身份，重复提交返回同一回执。命令只追加决策行。
+  - 每个命令带请求身份。重复提交返回原命令结果，卡片按当前账本和可见性生成。命令只追加决策行。
 - **验收：** 每个命令都有成功、重复提交、并发冲突（两人同时领取、同时纠正）三类测试，并发测试在真实 PostgreSQL 上跑。
 - **禁止：** 只在前端做的校验；物理删除任何行。
 
@@ -976,9 +978,14 @@ interface CommandReceipt {
 - **前置：** A4、A6、A7
 - **目标：** 领取、标记选错、记为选错、撤销、判错接到命令接口。
 - **要求：**
-  - 收到命令回执后才改界面；失败时说明原因，保留原状态。
+  - 收到命令回执后才改界面；失败时说明原因，保留原状态。收到 `opportunity_command_busy` 时提示「稍后重试」，沿用原 `requestRef`。
   - 纠正和判错用 ModalDialog，按 S1：首项聚焦、Esc 关闭、焦点回到触发按钮。
   - 结果通过 aria-live 播报；递补已被领取时不显示撤销按钮。
+  - Q-60：机会卡撤回的草稿在创作工作台显示「已撤回」；撤回后的卡片不再提供「打开草稿」。
+  - Q-61：
+    - Q-63：「归并错了」提交成功后显示「去评论研究核对归并」，直达当前问题档案。无归并配对编号时，运营结合定义和支持原声跟进。
+    - 同一 PR 补 A3 冷却查询的后端增量：未撤销的 `recently_done` 纠正，让该问题从那次入选所在周起冷却共 8 周，并补测试。
+  - Q-64：未发布的「标记选错」退出名单，按回执显示递补或短缺。已发布的「记为选错」保留原卡和发布结果，按回执显示撤销入口。
 - **验收：** 每个动作都有成功、失败、重复点击的测试；对话框键盘测试；交互到绘制的时间记录进 PROGRESS（演示实测约 30ms，可作参照）。
 
 #### GA 阶段 A 门槛

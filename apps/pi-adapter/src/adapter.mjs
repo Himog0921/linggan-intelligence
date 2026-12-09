@@ -2,6 +2,7 @@ import { pinnedSdkAvailable } from './sdk-version.mjs';
 import { LIMITS, PROTOCOL, executionPolicy, completeSchema, structuredPayload, boundedPayload } from './execution.mjs';
 import { emptyUsage, recordWireUsage } from './usage.mjs';
 import { embed, EmbeddingError } from './embeddings.mjs';
+import { connectionFailure, createConnection, observeFetch } from './connection-diagnostic.mjs';
 import { Agent } from '@earendil-works/pi-agent-core';
 import { createModels, createProvider } from '@earendil-works/pi-ai';
 import { openAICompletionsApi } from '@earendil-works/pi-ai/api/openai-completions.lazy';
@@ -108,10 +109,12 @@ function scopedFetch(base,signal,usage,failure,observation,maxOutputTokens,api) 
     if(url.origin!==base.origin||!(url.pathname===prefix||url.pathname.startsWith(prefix+'/')))throw new Rejected('endpoint_rejected');
     requestSent(observation);
     let response;try{
-      const pending=fetch(input,{...init,redirect:'manual',signal:AbortSignal.any([signal,...(init.signal?[init.signal]:[])])});
+      const pending=observeFetch(observation.connection, () =>
+        fetch(input,{...init,redirect:'manual',signal:AbortSignal.any([signal,...(init.signal?[init.signal]:[])])}));
       if(!signalled && process.env.LINGGAN_DISPATCH_SIGNAL==='1'){signalled=true;process.stderr.write('LGI_DISPATCH_STARTED\n');}
       response=await pending;
-    }catch{
+    }catch(error){
+      connectionFailure(observation.connection,error);
       failure.code=signal.aborted?'provider_timeout':'provider_network_error';
       throw new Rejected(failure.code);
     }
@@ -137,10 +140,10 @@ function scopedFetch(base,signal,usage,failure,observation,maxOutputTokens,api) 
     return new Response(body,{status:response.status,headers:response.headers});
   };
 }
-export async function execute(r) {
+export async function execute(r, captureConnection = process.env.LINGGAN_CONNECTION_DIAGNOSTICS === '1') {
   let timer,agent,abort;const usage=emptyUsage();
   const started=Date.now();
-  const observation=createObservation(),failure={code:null};
+  const observation=createObservation(captureConnection ? createConnection(started) : null),failure={code:null};
   const response=payload=>({...payload,diagnostic:completeDiagnostic(observation,usage,started)});
   try {
     if(!pinnedSdkAvailable())throw new Rejected('adapter_version_mismatch');

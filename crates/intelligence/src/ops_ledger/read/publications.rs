@@ -8,8 +8,8 @@ use sqlx::Row;
 use uuid::Uuid;
 
 use super::{
-    LATEST_VIEWS_CTE, OpsAsOf, OpsBusiness, OpsReadError, ensure_business, like_contains, names,
-    read_ops_as_of,
+    COLLECTED_PREVIEW, LATEST_VIEWS_CTE, OpsAsOf, OpsBusiness, OpsReadError, ensure_business,
+    like_contains, names, read_ops_as_of,
 };
 use crate::ops_ledger::XHS_HIT_VIEW_THRESHOLD;
 
@@ -144,6 +144,7 @@ pub struct OpsPublicationCreation {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OpsPublicationSync {
+    /// The full batch receipt is only visible to its submitter and administrators.
     pub request_ref: Option<Uuid>,
     pub decision: Option<String>,
     pub state: &'static str,
@@ -186,9 +187,10 @@ pub struct OpsDuplicate {
     pub business_date: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct OpsCoverState {
     pub available: bool,
+    pub source: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -208,7 +210,8 @@ pub struct OpsPublicationPage {
 /// members, `$9` viewer, `$10` account, `$11` exact publication, `$12` hit views only, `$13` the hit line, `$14` deleted records.
 const FILTERED: &str = "kept AS ( \
     SELECT p.*, a.account_name, a.ledger_state, publisher.display_name AS native_publisher_name, \
-           lv.view_count, lv.views_as_of, sync.request_ref AS sync_request_ref, \
+           lv.view_count, lv.views_as_of, \
+           CASE WHEN $8::uuid[] IS NULL OR sync.actor_member_ref=$9::uuid THEN sync.request_ref END AS sync_request_ref, \
            sync.decision AS sync_decision, sync.sync_state, adoption.title AS adopted_title, \
            adoption.body AS adopted_body, adoption.like_count AS adopted_like_count, \
            adoption.collect_count AS adopted_collect_count, adoption.comment_count AS adopted_comment_count, \
@@ -219,7 +222,7 @@ const FILTERED: &str = "kept AS ( \
       LEFT JOIN linggan_ops_member publisher ON publisher.member_ref = p.native_publisher_member_ref \
       LEFT JOIN latest_views lv ON lv.publication_ref = p.publication_ref \
       LEFT JOIN LATERAL ( \
-           SELECT item.request_ref,item.decision, \
+           SELECT item.request_ref,item.decision,command.actor_member_ref, \
                   CASE \
                     WHEN item.decision NOT IN ('accepted','existing') THEN 'not_submitted' \
                     WHEN projection.content_public_ref IS NOT NULL THEN 'material_projected' \
@@ -236,6 +239,7 @@ const FILTERED: &str = "kept AS ( \
                     ELSE 'chain_unavailable' \
                   END AS sync_state \
              FROM linggan_ops_publication_sync_item item \
+             JOIN linggan_ops_publication_sync_request command USING(request_ref) \
              LEFT JOIN collection_work_order work ON work.work_order_ref=item.work_order_ref \
              LEFT JOIN LATERAL ( \
                   SELECT lease_task.task_id,lease_task.execution_state \
@@ -251,7 +255,7 @@ const FILTERED: &str = "kept AS ( \
              LEFT JOIN linggan_runtime_capture_package package ON package.attempt_id=attempt.attempt_id \
              LEFT JOIN linggan_runtime_submission_receipt receipt ON receipt.package_ref=package.package_ref \
              LEFT JOIN linggan_ops_publication_material_projection projection ON projection.receipt_ref=receipt.receipt_ref \
-            WHERE item.requested_publication_ref=p.publication_ref \
+            WHERE item.requested_publication_ref=p.publication_ref AND item.decision<>'forbidden' \
               AND (item.publication_version IS NULL OR item.publication_version=p.native_version) \
             ORDER BY item.created_at DESC,item.ordinal DESC LIMIT 1 \
       ) sync ON true \
@@ -450,12 +454,15 @@ async fn read_page(
                 CASE WHEN edit.field_overrides ? 'comments' THEN CASE WHEN edit.field_overrides->>'comments' IS NULL THEN 'not_provided' ELSE 'adopted' END ELSE kept.comment_count_state END AS comment_count_state, \
                 kept.body_state,kept.published_at_state, \
                 kept.sync_request_ref, kept.sync_decision, coalesce(kept.sync_state,'not_requested') AS sync_state, \
-                cover.publication_ref IS NOT NULL AS has_cover, \
+                CASE WHEN cover.publication_ref IS NOT NULL THEN 'imported' \
+                     WHEN preview.role='cover' THEN 'collected_cover' \
+                     WHEN preview.role='image' THEN 'collected_image' END AS cover_source, \
                 draft.work_ref AS draft_work_ref, draft.domain_ref AS draft_domain_ref, \
                 draft.revision_ref AS draft_revision_ref, draft.link_ref AS draft_link_ref, \
                 draft.registered_with_draft AS draft_registered_with_draft, \
                 media.media_state,media.observed_media,media.available_media,media.failed_media,media.unavailable_media \
            FROM kept LEFT JOIN linggan_ops_publication_cover cover ON cover.publication_ref = kept.publication_ref \
+           LEFT JOIN LATERAL ({COLLECTED_PREVIEW}) preview ON cover.publication_ref IS NULL \
            LEFT JOIN linggan_ops_publication_operator_current edit ON edit.publication_ref=kept.publication_ref \
            LEFT JOIN LATERAL ( \
              SELECT state,resolved_member_ref FROM linggan_ops_historical_owner_resolution \
@@ -623,6 +630,7 @@ fn item(row: &sqlx::postgres::PgRow) -> Result<OpsPublicationItem, OpsReadError>
     } else {
         cover_click_rate.map(|_| "imported")
     };
+    let cover_source: Option<String> = row.try_get("cover_source")?;
     Ok(OpsPublicationItem {
         r#ref: row.try_get("publication_ref")?,
         source_id: row.try_get("source_record_id")?,
@@ -675,7 +683,8 @@ fn item(row: &sqlx::postgres::PgRow) -> Result<OpsPublicationItem, OpsReadError>
         creation,
         duplicates: Vec::new(),
         cover: OpsCoverState {
-            available: row.try_get("has_cover")?,
+            available: cover_source.is_some(),
+            source: cover_source,
         },
     })
 }

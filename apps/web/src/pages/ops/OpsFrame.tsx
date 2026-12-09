@@ -41,7 +41,7 @@ export function OpsFrame({
   page?: string;
   dataPageKey?: string;
   creationPageKey?: 'today' | 'works';
-  onCreationPageSelect?: (page: 'today' | 'works') => void;
+  onCreationPageSelect?: (page?: 'today' | 'works') => void;
   onNavigate?: (href: string) => void;
   children: ReactNode;
 }) {
@@ -74,7 +74,7 @@ export function OpsFrame({
       label: '创作',
       index: '02',
       icon: 'creation',
-      ...entryLink('/ops/creation' + selectedDomain, onCreationPageSelect ? () => onCreationPageSelect('today') : undefined),
+      ...entryLink('/ops/creation', onCreationPageSelect ? () => onCreationPageSelect() : undefined),
       children: [
         {
           id: 'creation-today',

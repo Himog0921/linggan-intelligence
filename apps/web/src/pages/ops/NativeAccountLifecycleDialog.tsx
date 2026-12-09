@@ -32,7 +32,7 @@ function useReceiptCommand(close: () => void) {
         close(); return;
       }
       requestId.current = null; setRetry(false);
-      setMessage(receipt.outcome === "stale" ? "记录已被其他操作更新，未覆盖。列表已刷新，请重新核对。" : `服务器拒绝：${receipt.code}`);
+      setMessage(receipt.outcome === "stale" ? "记录已被其他操作更新，未覆盖。列表已刷新，请重新核对。" : api.profileLinkProblem(receipt.code) ?? `服务器拒绝：${receipt.code}`);
       if (receipt.outcome === "stale") await client.invalidateQueries({ queryKey: ["ops", "accounts"] });
     } catch (error) {
       if (error instanceof ApiError && !error.answered) {
@@ -51,27 +51,33 @@ function useReceiptCommand(close: () => void) {
   return { submitting, retry, message, locked: submitting || retry, submit, leave };
 }
 
-export function ImportedAccountDeviceDialog({ account, close }: { account: api.Account; close: () => void }) {
+export function ImportedAccountEditDialog({ account, close }: { account: api.Account; close: () => void }) {
   const [deviceCode, setDeviceCode] = useState(account.deviceCode ?? "");
+  const [profileUrl, setProfileUrl] = useState(account.profileUrl ?? "");
+  const profileChanged = nullable(profileUrl) !== account.profileUrl;
+  const dirty = nullable(deviceCode) !== account.deviceCode || profileChanged;
   const command = useReceiptCommand(close);
-  const guard = useOpsLeave({ dirty: deviceCode !== (account.deviceCode ?? ""), pending: command.locked, onClose: close });
+  const guard = useOpsLeave({ dirty, pending: command.locked, onClose: close });
   const leave = () => command.leave(guard.requestClose);
-  return <><Dialog label="编辑设备编号" onClose={leave}>
+  return <><Dialog label="编辑迁入账号资料" onClose={leave}>
     <form className={c("ops-dialog-body")} onSubmit={event => {
       event.preventDefault();
-      void command.submit(requestId => api.updateImportedDeviceCode(account.ref, {
+      void command.submit(requestId => api.updateImportedAccount(account.ref, {
         requestId, expectedVersion: account.deviceCodeVersion, deviceCode: nullable(deviceCode),
+        ...(profileChanged ? { profileUrl: nullable(profileUrl) } : {}),
       }));
     }}>
-      <h2>编辑设备编号</h2>
+      <h2>编辑账号资料</h2>
       <p>{account.name}</p>
+      <label>主页链接<input type="text" inputMode="url" maxLength={4096} value={profileUrl}
+        disabled={command.locked} onChange={event => setProfileUrl(event.target.value)} /></label>
       <label>设备编号<input maxLength={512} value={deviceCode} disabled={command.locked}
         onChange={event => setDeviceCode(event.target.value)} /></label>
       {command.message ? <p role="status">{command.message}</p> : null}
       <footer>
         <ActionButton type="button" onClick={leave} disabled={command.locked}>取消</ActionButton>
-        <ActionButton type="submit" variant="primary" disabled={command.submitting}>
-          {command.submitting ? "正在保存…" : command.retry ? "重试同一请求" : "保存设备编号"}
+        <ActionButton type="submit" variant="primary" disabled={!dirty || command.submitting}>
+          {command.submitting ? "正在保存…" : command.retry ? "重试同一请求" : "保存资料"}
         </ActionButton>
       </footer>
     </form>

@@ -154,7 +154,11 @@ function publication(r: R) {
     duplicates: d.list(r, "duplicates", (item) => ({
       businessDate: s(item, "businessDate"),
     })),
-    cover: { available: b(d.obj(r, "cover"), "available") },
+    cover: (() => {
+      const cover = d.obj(r, "cover");
+      const source = cover.source == null ? undefined : enumeration(cover, "source", ["imported", "collected_cover", "collected_image"]);
+      return { available: b(cover, "available"), ...(source ? { source } : {}) };
+    })(),
   };
 }
 export function publications(value: unknown) {
@@ -401,8 +405,8 @@ export type NativeAccountUpdateCommand = {
 export async function updateNativeAccount(accountRef: string, command: NativeAccountUpdateCommand & { requestId: string }) {
   return nativeCommand(`/api/local/ops/native/accounts/${encodeURIComponent(accountRef)}`, command, command.requestId);
 }
-export async function updateImportedDeviceCode(accountRef: string, command: {
-  requestId: string; expectedVersion: number; deviceCode: string | null;
+export async function updateImportedAccount(accountRef: string, command: {
+  requestId: string; expectedVersion: number; deviceCode: string | null; profileUrl?: string | null;
 }) {
   return nativeCommand(`/api/local/ops/native/accounts/${encodeURIComponent(accountRef)}/device-code`, command, command.requestId);
 }
@@ -745,6 +749,17 @@ export async function get<T>(
 ) {
   return parse(await requestJson(path, { ...(signal ? { signal } : {}) }));
 }
+export function profileLinkProblem(code: string): string | undefined {
+  switch (code) {
+    case "ops_xhs_profile_link_invalid":
+      return "请输入小红书个人主页链接或主页分享短链。";
+    case "ops_xhs_profile_link_unavailable":
+      return "小红书主页短链暂时无法打开。请重试或粘贴浏览器地址栏里的完整主页链接。";
+    case "ops_native_platform_identity_conflict":
+      return "主页链接指向其他平台账号，请核对后再保存。";
+  }
+}
+
 export function reason(error: unknown) {
   if (error instanceof ApiError) {
     const f = error.failure;

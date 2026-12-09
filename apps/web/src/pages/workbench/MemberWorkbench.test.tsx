@@ -23,7 +23,7 @@ vi.mock('./memberWorkbenchApi', async original => ({
 
 const draft: creation.Draft = {
   workId: 'draft', domainRef: 'domain', revisionId: 'saved-revision',
-  editable: false, ownership: 'mine', restricted: false, publications: [],
+  editable: false, ownership: 'mine', restricted: false, publications: [], opportunityWithdrawn: false,
   document: { title: '已有结构化稿', accountRef: 'account', tags: [], paragraphs: [] },
 };
 const account = { ref: 'account', name: '责任账号', platform: 'xhs' as const, canPublish: true };
@@ -56,6 +56,42 @@ it('registers an existing structured draft using its saved revision without savi
   expect(operations.createNativePublication).toHaveBeenCalledWith(expect.objectContaining({
     accountRef: 'account', creation: { workId: 'draft', expectedRevision: 'saved-revision' },
   }));
+});
+
+it('成员打开创作时优先选择有权访问的 ADHD 领域', async () => {
+  vi.mocked(creation.readDomains).mockResolvedValue([
+    { domainRef: 'other', name: '其他领域' },
+    { domainRef: 'adhd', name: 'ADHD' },
+  ]);
+  vi.mocked(creation.readWorkspace).mockClear().mockResolvedValue({ works: [], ideas: [], accounts: [] });
+  const router = createMemoryRouter([{ path: '/ops/creation', element: <MemberWorkbench memberRef="operator" /> }],
+    { initialEntries: ['/ops/creation'] });
+  render(<QueryClientProvider client={new QueryClient()}><RouterProvider router={router} /></QueryClientProvider>);
+
+  expect(await screen.findByRole('heading', { name: '今日选题' })).toBeVisible();
+  expect(screen.getByLabelText('创作领域')).toHaveTextContent('ADHD');
+  expect(creation.readWorkspace).toHaveBeenCalledExactlyOnceWith('adhd', true, expect.any(AbortSignal));
+});
+
+it('成员的选题、稿件列表及详情都显示撤回，同时保留打开和登记发布', async () => {
+  vi.mocked(creation.readDomains).mockResolvedValue([{ domainRef: draft.domainRef, name: '合成领域' }]);
+  vi.mocked(creation.readWorkspace).mockResolvedValue({
+    works: [{ workId: draft.workId, title: draft.document.title, ownership: 'mine', publishedRevisionId: null, opportunityWithdrawn: true }],
+    ideas: [{ ideaRef: 'idea', anchorWorkId: draft.workId, anchorRevisionId: draft.revisionId,
+      savedAt: '2026-12-07', name: '已关联选题', intent: '合成选题意图', opportunityWithdrawn: true }],
+    accounts: [account],
+  });
+  vi.mocked(creation.readDraft).mockResolvedValue({ ...draft, opportunityWithdrawn: true });
+  const router = createMemoryRouter([{ path: '/ops/creation', element: <MemberWorkbench memberRef="operator" /> }],
+    { initialEntries: ['/ops/creation?domain=domain'] });
+  render(<QueryClientProvider client={new QueryClient()}><RouterProvider router={router} /></QueryClientProvider>);
+  expect(await screen.findByText('已撤回')).toBeVisible();
+  expect(screen.getByRole('button', { name: '已关联选题' })).toBeEnabled();
+  fireEvent.click(screen.getByRole('link', { name: '去我的创作' }));
+  const work = await screen.findByRole('button', { name: /已有结构化稿.*已撤回/ });
+  fireEvent.click(work);
+  expect(await screen.findByText('已撤回')).toBeVisible();
+  expect(screen.getByRole('button', { name: '登记发布' })).toBeEnabled();
 });
 
 it.each([['team', true], ['mine', false]] as const)(

@@ -128,6 +128,7 @@ pub async fn list_idea_boxes_in(
 ) -> Result<Vec<IdeaBoxSummary>, WorkbenchError> {
     let rows = sqlx::query("SELECT idea_ref,anchor_work_ref FROM linggan_creation_idea_box WHERE domain_ref=$1 ORDER BY created_at DESC,idea_ref")
         .bind(domain).fetch_all(&mut **tx).await?;
+    let withdrawn = withdrawn_opportunity_ideas_in(tx, domain, None).await?;
     let mut result = Vec::new();
     for row in rows {
         let idea_ref: Uuid = row.try_get("idea_ref")?;
@@ -151,9 +152,28 @@ pub async fn list_idea_boxes_in(
             saved_at: revision.saved_at,
             name,
             intent: revision.document.angle,
+            opportunity_withdrawn: withdrawn.contains(&idea_ref),
         });
     }
     Ok(result)
+}
+
+/// Read the opportunity ledger's state for workbench idea summaries and member drafts.
+pub async fn withdrawn_opportunity_ideas_in(
+    tx: &mut Transaction<'_, Postgres>,
+    domain: Uuid,
+    idea: Option<Uuid>,
+) -> Result<std::collections::HashSet<Uuid>, WorkbenchError> {
+    let ideas = sqlx::query_scalar(
+        "SELECT creation_idea_ref FROM linggan_opportunity_v2_pick_state
+         WHERE domain_ref=$1 AND status='withdrawn' AND creation_idea_ref IS NOT NULL
+           AND ($2::uuid IS NULL OR creation_idea_ref=$2)",
+    )
+    .bind(domain)
+    .bind(idea)
+    .fetch_all(&mut **tx)
+    .await?;
+    Ok(ideas.into_iter().collect())
 }
 
 pub async fn desk_positions(

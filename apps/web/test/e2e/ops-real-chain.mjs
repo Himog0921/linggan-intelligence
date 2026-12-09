@@ -235,6 +235,30 @@ try {
       );
     },
   );
+  await step("publication detail fits desktop and mobile and preserves its close target", async () => {
+    await go("publications", "domain=all&publication_ref=" + cover);
+    const opener = page.getByRole("button", { name: /^查看发布记录：/ });
+    await opener.click();
+    const detail = page.getByRole("dialog", { name: "发布记录详情" });
+    const bounds = await detail.boundingBox();
+    assert.ok(bounds && bounds.width >= 700, "desktop detail uses a reading-width dialog");
+    await detail.getByRole("heading", { name: "发布正文" }).waitFor();
+    await wait(
+      () => detail.getByRole("img", { name: "封面", exact: true }).evaluate(img => img.complete && img.naturalWidth > 0),
+      "detail cover decoded",
+    );
+    await page.screenshot({ path: path.join(dir, "1440-publication-detail.png") });
+    const desktop = page.viewportSize();
+    await page.setViewportSize({ width: 390, height: 844 });
+    assert.ok(await detail.evaluate(el => el.scrollWidth <= el.clientWidth), "mobile detail has no sideways overflow");
+    const title = await detail.getByRole("heading", { level: 2 }).boundingBox();
+    const close = await detail.getByRole("button", { name: "关闭详情" }).boundingBox();
+    assert.ok(title && close && close.y < title.y + Math.min(title.height, 44), "close stays beside a long title");
+    await page.screenshot({ path: path.join(dir, "390-publication-detail.png") });
+    await page.setViewportSize(desktop);
+    await detail.getByRole("button", { name: "关闭详情" }).click();
+    assert.equal(await opener.evaluate(el => document.activeElement === el), true);
+  });
   await step("accounts, daily and business all/domain scopes", async () => {
     const first = await json(`/api/local/ops/publications?domain=${domainOne}`);
     const second = await json(
@@ -776,14 +800,23 @@ try {
       await memberSidebar.getByRole("link", { name: "账号管理", exact: true }).waitFor();
       assert.equal(await memberSidebar.getByRole("link", { name: "团队与权限", exact: true }).count(), 0);
       const assignedRow = memberPage.getByRole("row").filter({ hasText: "SYNTHETIC 账号甲" });
+      const assignedProfile = assignedRow.getByRole("link", { name: "SYNTHETIC 账号甲", exact: true });
+      const originalProfile = await assignedProfile.getAttribute("href");
+      assert.match(originalProfile, /^http:\/\/www\.xiaohongshu\.com\/user\/profile\//);
+      const profile = originalProfile.replace("http:", "https:");
       await assignedRow.getByRole("button", { name: "编辑", exact: true }).click();
-      const device = memberPage.getByRole("dialog", { name: "编辑设备编号" });
-      await device.getByLabel("设备编号").fill("SYN-NEW-DEVICE");
-      await device.getByRole("button", { name: "保存设备编号" }).click();
-      await device.waitFor({ state: "hidden" });
+      const details = memberPage.getByRole("dialog", { name: "编辑迁入账号资料" });
+      await details.getByLabel("设备编号").fill("SYN-NEW-DEVICE");
+      await details.getByLabel("主页链接").fill(profile.replace("/user/profile/", "/explore/"));
+      await details.getByRole("button", { name: "保存资料" }).click();
+      await details.getByText("请输入小红书个人主页链接或主页分享短链。").waitFor();
+      await details.getByLabel("主页链接").fill(`${profile}?source=SYNTHETIC`);
+      await details.getByRole("button", { name: "保存资料" }).click();
+      await details.waitFor({ state: "hidden" });
       await assignedRow.getByText("SYN-NEW-DEVICE", { exact: true }).waitFor();
       await memberPage.reload();
       await assignedRow.getByText("SYN-NEW-DEVICE", { exact: true }).waitFor();
+      assert.equal(await assignedProfile.getAttribute("href"), profile);
 
       await assignedRow.getByRole("button", { name: /更多操作/ }).click();
       await assignedRow.getByRole("menuitem", { name: /待补阅读量/ }).click();

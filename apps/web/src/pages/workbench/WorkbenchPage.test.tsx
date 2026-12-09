@@ -1075,6 +1075,25 @@ it('reports a current configuration read failure without asserting output qualif
 });
 
 
+it('opens an explicit creation domain until the main creation link is selected', async () => {
+  const adhd = '00000000-0000-4000-8000-000000000005';
+  vi.mocked(api.domains).mockResolvedValue([
+    { domainRef: domain, name: '合成领域' },
+    { domainRef: adhd, name: 'ADHD' },
+  ]);
+  const client = new QueryClient();
+  render(<QueryClientProvider client={client}>
+    <TestRouter initialEntries={[`/ops/creation?domain=${domain}&section=works`]}><WorkbenchPage /></TestRouter>
+  </QueryClientProvider>);
+
+  await waitFor(() => expect(api.listWorks).toHaveBeenCalledWith(domain, expect.any(AbortSignal)));
+  expect(screen.getByLabelText('创作领域')).toHaveTextContent('合成领域');
+  fireEvent.click(screen.getByRole('link', { name: '创作' }));
+  await screen.findByLabelText('新选题标题');
+  expect(screen.getByLabelText('创作领域')).toHaveTextContent('ADHD');
+  expect(api.listWorks).toHaveBeenLastCalledWith(adhd, expect.any(AbortSignal));
+});
+
 it('uses the standard creation shell with a single breadcrumb, keeps empty scope explicit, and never loads works for all', async () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<QueryClientProvider client={client}><TestRouter initialEntries={['/ops/creation?domain=all']}><WorkbenchPage/></TestRouter></QueryClientProvider>);

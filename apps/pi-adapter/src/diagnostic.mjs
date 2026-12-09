@@ -1,3 +1,5 @@
+import { connectionEvent, connectionReceipt } from './connection-diagnostic.mjs';
+
 const RETRY_AFTER_COOLDOWN = new Set(['provider_rate_limited', 'provider_unavailable']);
 const RETRY_MANUAL_REVIEW = new Set([
   'provider_timeout',
@@ -7,8 +9,9 @@ const RETRY_MANUAL_REVIEW = new Set([
   'provider_failed',
 ]);
 
-export function createObservation() {
+export function createObservation(connection = null) {
   return {
+    connection,
     bodyCompleted: false,
     requestSent: false,
     diagnostic: {
@@ -36,6 +39,7 @@ export function requestSent(observation) {
 }
 
 export function responseStarted(observation, httpStatus) {
+  connectionEvent(observation.connection, 'responseHeadersMs');
   const diagnostic = observation.diagnostic;
   diagnostic.stage = 'response_started';
   diagnostic.httpStatus = httpStatus;
@@ -43,12 +47,14 @@ export function responseStarted(observation, httpStatus) {
 }
 
 export function receivedChunk(observation, byteLength) {
+  if (byteLength > 0) connectionEvent(observation.connection, 'firstBodyByteMs');
   const diagnostic = observation.diagnostic;
   diagnostic.stage = 'streaming';
   diagnostic.receivedBytes = (diagnostic.receivedBytes ?? 0) + byteLength;
 }
 
 export function bodyCompleted(observation) {
+  connectionEvent(observation.connection, 'bodyCompletedMs');
   observation.bodyCompleted = true;
   if (observation.diagnostic.receivedBytes === null) observation.diagnostic.receivedBytes = 0;
 }
@@ -78,7 +84,8 @@ function normalizeFinishReason(value) {
   }
 }
 
-export function terminalReceived(observation, reason) {
+export function terminalReceived(observation, reason, fromFrame = false) {
+  if (fromFrame) connectionEvent(observation.connection, 'terminalFrameMs');
   const diagnostic = observation.diagnostic;
   diagnostic.stage = 'terminal';
   diagnostic.terminalReceived = true;
@@ -152,6 +159,8 @@ export function completeDiagnostic(observation, usage, startedAt) {
   const diagnostic = observation.diagnostic;
   diagnostic.elapsedMs = Math.max(0, Date.now() - startedAt);
   diagnostic.usageKnown = usage.inputTokens !== null && usage.outputTokens !== null;
+  const connection = connectionReceipt(observation.connection);
+  if (connection) diagnostic.connection = connection;
   return diagnostic;
 }
 
@@ -161,13 +170,13 @@ export function finishReasonForStopReason(stopReason) {
 
 export function observeSseLine(observation, line, usage, recordUsage) {
   if (line === 'event: message_stop') {
-    terminalReceived(observation, null);
+    terminalReceived(observation, null, true);
     return;
   }
   if (!line.startsWith('data:')) return;
   const data = line.slice(5).trimStart();
   if (data === '[DONE]') {
-    terminalReceived(observation, null);
+    terminalReceived(observation, null, true);
     return;
   }
   let value;
@@ -184,9 +193,9 @@ export function observeSseLine(observation, line, usage, recordUsage) {
   const choice = Array.isArray(value?.choices)
     ? value.choices.find((candidate) => candidate?.finish_reason != null)
     : null;
-  if (choice) terminalReceived(observation, choice.finish_reason);
-  if (value?.type === 'message_stop') terminalReceived(observation, null);
-  if (value?.type === 'response.completed') terminalReceived(observation, 'stop');
-  if (value?.type === 'response.incomplete') terminalReceived(observation, 'length');
-  if (value?.type === 'response.failed' || value?.type === 'response.cancelled') terminalReceived(observation, 'unknown');
+  if (choice) terminalReceived(observation, choice.finish_reason, true);
+  if (value?.type === 'message_stop') terminalReceived(observation, null, true);
+  if (value?.type === 'response.completed') terminalReceived(observation, 'stop', true);
+  if (value?.type === 'response.incomplete') terminalReceived(observation, 'length', true);
+  if (value?.type === 'response.failed' || value?.type === 'response.cancelled') terminalReceived(observation, 'unknown', true);
 }

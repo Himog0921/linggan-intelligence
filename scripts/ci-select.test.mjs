@@ -115,6 +115,7 @@ test('page-local UI changes avoid OCR and PostgreSQL proofs; shared and API chan
     ['apps/web/src/pages/corpus/evidence/DossierUnderstanding.tsx', ['web', 'web_real_chain']],
     ['apps/web/src/pages/opportunity/OpportunityDetail.tsx', ['web', 'web_real_chain']],
     ['apps/web/test/e2e/opportunity-real-chain.mjs', ['web', 'web_real_chain']],
+    ['docs/opportunity/v2-demo/OpportunityV2.tsx', ['web']],
     ['apps/web/test/e2e/content-understanding-real-chain.mjs', ['web', 'web_real_chain']],
     ['apps/web/test/e2e/workbench-real-chain.mjs', ['web', 'web_real_chain']],
     ['apps/web/test/e2e/settings-real-chain.mjs', ['web', 'web_real_chain']],
@@ -170,14 +171,18 @@ test('every current browser script has an explicit proof or manual-only classifi
     'opportunity-real-chain.mjs',
   ];
   const ocrAudit = ['ocr-recognition-real-chain.mjs'];
+  const webVisual = ['opportunity-v2-visual.mjs'];
   const manualOnly = [
     'ops-visual.mjs', 'ops-content-lens.mjs', 'ops-content-lens-adjudication.mjs', 'team-member-scroll.mjs',
     'topics-performance.mjs', 'topics-pixels.py', 'topics-visual.mjs',
   ];
   assert.deepEqual(readdirSync(join(root, 'apps/web/test/e2e')).sort(),
-    [...realChain, ...ocrAudit, ...manualOnly].sort(), 'new scripts need a deliberate CI route');
+    [...realChain, ...ocrAudit, ...webVisual, ...manualOnly].sort(), 'new scripts need a deliberate CI route');
   for (const name of realChain) {
     assert.ok(selected([`apps/web/test/e2e/${name}`]).includes('web_real_chain'), name);
+  }
+  for (const name of webVisual) {
+    assert.deepEqual(selected([`apps/web/test/e2e/${name}`]), ['web'], name);
   }
   for (const name of ocrAudit) {
     assert.ok(selected([`apps/web/test/e2e/${name}`]).includes('ocr_recognition'), name);

@@ -45,7 +45,7 @@
 
 ### 编辑、撤销和恢复发布登记
 
-`POST /api/local/ops/native/publications/{publication_ref}/operator-changes` 接收 `requestId`、`expectedVersion` 与 `action`。编辑传 `action=edit` 和明确改动的 `changes`。原生登记支持改账号、业务日、标题、阅读量、封面点击率、点赞、收藏和评论。阅读量使用 `views: { value, asOf }`。阅读量、点击率和互动量中的 `null` 表示清除为未填。账号须匹配发布平台和登记业务，并验证当前成员对新旧账号的写入权限。日期改为仅知业务日时，当前登记的精确时刻移入审计历史。更换账号会递增采集版本。
+`POST /api/local/ops/native/publications/{publication_ref}/operator-changes` 接收 `requestId`、`expectedVersion` 与 `action`。编辑传 `action=edit` 和明确改动的 `changes`。原生登记支持改账号、业务日、标题、阅读量、封面点击率、点赞、收藏和评论。阅读量使用 `views: { value, asOf }`。阅读量、点击率和互动量中的 `null` 表示清除为未填。账号须匹配发布平台和登记业务。修改现有发布须具备原账号的写权限，更换账号的目标须由当前登录成员负责。日期改为仅知业务日时，当前登记的精确时刻移入审计历史。更换账号会递增采集版本。
 
 `action=delete` 撤销原生发布登记，默认列表、导出和按发布登记计算的统计排除该记录。`GET /api/local/ops/publications?deleted=true` 按原有人员和业务范围展示已撤销原生登记，`action=restore` 恢复登记。两项命令采用同一会话、写权限和版本检查。历史迁入登记保留来源，只开放阅读量和封面点击率追加报告。
 

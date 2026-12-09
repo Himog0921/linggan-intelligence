@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import * as api from "./api";
 import { ApiError } from "../../shared/api";
@@ -17,7 +17,7 @@ const publication = {
 it("records an explicit zero as a value rather than clearing the reading", async () => {
   const close = vi.fn();
   vi.mocked(api.changeNativePublication).mockResolvedValue({ requestRef: "request", outcome: "accepted", code: "accepted", recordRef: "publication", resultingVersion: 1, replayed: false });
-  render(<QueryClientProvider client={new QueryClient()}><NativePublicationEditDialog publication={publication} close={close} accounts={[]} saved={vi.fn()} /></QueryClientProvider>);
+  render(<QueryClientProvider client={new QueryClient()}><NativePublicationEditDialog publication={publication} close={close} accounts={[]} viewerRef="operator" saved={vi.fn()} /></QueryClientProvider>);
   fireEvent.change(screen.getByLabelText("阅读量"), { target: { value: "0" } });
   fireEvent.click(screen.getByRole("button", { name: "保存" }));
   await waitFor(() => expect(api.changeNativePublication).toHaveBeenCalledOnce());
@@ -29,7 +29,7 @@ it("records an explicit zero as a value rather than clearing the reading", async
 
 it("asks before closing after only the sample time was changed", () => {
   const close = vi.fn();
-  render(<QueryClientProvider client={new QueryClient()}><NativePublicationEditDialog publication={publication} close={close} accounts={[]} saved={vi.fn()} /></QueryClientProvider>);
+  render(<QueryClientProvider client={new QueryClient()}><NativePublicationEditDialog publication={publication} close={close} accounts={[]} viewerRef="operator" saved={vi.fn()} /></QueryClientProvider>);
   fireEvent.change(screen.getByLabelText("阅读量采样时间"), { target: { value: "2026-10-20T12:00" } });
   fireEvent.click(screen.getByRole("button", { name: "取消" }));
   expect(screen.getByRole("dialog", { name: "放弃未应用的修改？" })).toBeInTheDocument();
@@ -43,7 +43,7 @@ it("retries the same edit after a lost response and an expired session", async (
     .mockRejectedValueOnce(new ApiError({ kind: "http", status: 401, code: "ops_auth_session_required" }))
     .mockResolvedValueOnce({ requestRef: "request", outcome: "accepted", code: "accepted", recordRef: "publication", resultingVersion: 2, replayed: true });
   render(<QueryClientProvider client={new QueryClient()}><NativePublicationEditDialog publication={publication}
-    close={close} accounts={[]} saved={vi.fn()} /></QueryClientProvider>);
+    close={close} accounts={[]} viewerRef="operator" saved={vi.fn()} /></QueryClientProvider>);
   fireEvent.change(screen.getByRole("textbox", { name: "封面点击率" }), { target: { value: "12.34" } });
   fireEvent.click(screen.getByRole("button", { name: "保存" }));
   fireEvent.click(await screen.findByRole("button", { name: "重试同一请求" }));
@@ -53,4 +53,28 @@ it("retries the same edit after a lost response and an expired session", async (
   expect(submit.mock.calls).toHaveLength(3);
   expect(submit.mock.calls[1]).toEqual(submit.mock.calls[0]);
   expect(submit.mock.calls[2]).toEqual(submit.mock.calls[0]);
+});
+
+it("lists only the viewer's usable accounts in the publication's business and platform", () => {
+  const own: api.Account = {
+    ref: "own", source: "native", platform: "xhs", name: "本人账号", domainRef: "business",
+    profileUrl: null, deviceCode: null, deviceCodeVersion: 1, followerCount: null, ipLocation: null,
+    currentResponsibleMemberRef: "operator", currentResponsibleName: null, pendingFromMemberRef: null,
+    responsibilityVersion: 1, nativeVersion: 1, nativeState: "active", handle: null,
+    operator: null, status: null, health: "not_filled", isRetained: null, notes: null,
+  };
+  const candidates: api.Account[] = [
+    own,
+    { ...own, ref: "peer", name: "同组其他人账号", currentResponsibleMemberRef: "peer" },
+    { ...own, ref: "other-business", name: "其他业务账号", domainRef: "other" },
+    { ...own, ref: "other-platform", name: "其他平台账号", platform: "douyin" },
+    { ...own, ref: "archived", name: "已归档账号", nativeState: "archived" },
+  ];
+  render(<QueryClientProvider client={new QueryClient()}>
+    <NativePublicationEditDialog publication={{ ...publication, accountRef: "peer", registrationDomainRef: "business" }}
+      accounts={candidates} viewerRef="operator" close={vi.fn()} saved={vi.fn()} />
+  </QueryClientProvider>);
+  const options = within(screen.getByRole("combobox", { name: "账号" })).getAllByRole("option");
+  expect(options.map(option => option.textContent)).toEqual(["保持当前账号", "本人账号"]);
+  expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
 });

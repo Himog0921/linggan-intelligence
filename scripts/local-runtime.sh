@@ -7,8 +7,10 @@ cd "$project_root"
 usage() {
   cat >&2 <<'EOF'
 usage: ./scripts/local-runtime.sh {migrate|repair-password|bootstrap-ops-admin|serve} [--database database_name]
+       ./scripts/local-runtime.sh migrate-external
 
   migrate          apply the approved local Linggan migrations exactly once
+  migrate-external apply them to the installed external database after release drain
   repair-password  explicitly align the local persistent database role with .env
   bootstrap-ops-admin
                    create exactly one invited first Ops administrator from controlled console input
@@ -29,13 +31,17 @@ ensure_env() {
   if [[ -n "$requested_port" ]]; then
     export LINGGAN_LOCAL_PORT="$requested_port"
   fi
+  verify_database_env
+}
+
+verify_database_env() {
   if [[ -n "${LINGGAN_RUSTUP_BIN_DIR:-}" ]]; then
     [[ -x "$LINGGAN_RUSTUP_BIN_DIR/cargo" ]] \
       || { echo "LINGGAN_RUSTUP_BIN_DIR has no cargo executable" >&2; exit 1; }
     export PATH="$LINGGAN_RUSTUP_BIN_DIR:$PATH"
   fi
 
-  if [[ "${POSTGRES_PASSWORD:-}" == replace-* || "${#POSTGRES_PASSWORD}" -lt 24 ]]; then
+  if [[ -z "${POSTGRES_PASSWORD:-}" || "$POSTGRES_PASSWORD" == replace-* || "${#POSTGRES_PASSWORD}" -lt 24 ]]; then
     echo "POSTGRES_PASSWORD must be a non-placeholder local secret with at least 24 characters" >&2
     exit 1
   fi
@@ -69,6 +75,15 @@ command_name="$1"
 
 psql_in_container() {
   docker compose exec -T postgres psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$database_name" "$@"
+}
+
+migration_psql() {
+  if [[ "$command_name" == migrate-external ]]; then
+    PGPASSWORD="$POSTGRES_PASSWORD" PGHOSTADDR=127.0.0.1 PGCONNECT_TIMEOUT=5 psql -X -w -v ON_ERROR_STOP=1 \
+      -h 127.0.0.1 -p "$POSTGRES_PORT" -U "$POSTGRES_USER" -d "$database_name" "$@"
+  else
+    psql_in_container "$@"
+  fi
 }
 
 local_database_url() {
@@ -122,7 +137,7 @@ verify_application_database_credentials() {
 }
 
 verify_persistent_runtime_is_stopped_for_migration() {
-  local label launchctl_result
+  local label launchctl_result process sockets
   [[ "$database_name" == "$POSTGRES_DB" ]] || return 0
   if ! command -v launchctl >/dev/null 2>&1; then
     echo "cannot verify local runtime services are stopped; refusing persistent database migration" >&2
@@ -144,6 +159,9 @@ verify_persistent_runtime_is_stopped_for_migration() {
     if pgrep -x "$process" >/dev/null 2>&1; then
       echo "${process} is still running; refusing persistent database migration" >&2
       exit 1
+    elif [[ "$?" != 1 ]]; then
+      echo "cannot confirm $process is stopped; refusing persistent database migration" >&2
+      exit 1
     fi
   done
   local application_port="${LINGGAN_LOCAL_PORT:-3000}"
@@ -151,8 +169,11 @@ verify_persistent_runtime_is_stopped_for_migration() {
     echo "LINGGAN_LOCAL_PORT must be a valid non-zero TCP port" >&2
     exit 1
   fi
-  if lsof -nP -iTCP:"$application_port" -sTCP:LISTEN >/dev/null 2>&1; then
+  if sockets="$(lsof -nP -iTCP:"$application_port" -sTCP:LISTEN 2>&1)"; then
     echo "port ${application_port} is still serving; refusing persistent database migration" >&2
+    exit 1
+  elif [[ "$?" != 1 || -n "$sockets" ]]; then
+    echo "cannot confirm port ${application_port} is closed; refusing persistent database migration" >&2
     exit 1
   fi
 }
@@ -161,9 +182,9 @@ prepare_historical_comment_schema() {
   # Historical deltas 0107–0178 require this scaffold. It is removed by 0179 and
   # must never be recreated on a current or already-upgraded database.
   local legacy_count
-  legacy_count="$(psql_in_container -Atc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public' AND table_name LIKE 'linggan_comment_study_%'")"
+  legacy_count="$(migration_psql -Atc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public' AND table_name LIKE 'linggan_comment_study_%'")"
   if [[ "$legacy_count" == 0 ]]; then
-    { printf 'BEGIN;\n'; cat "$project_root/database/bootstrap/comment-study-001.sql"; printf '\nCOMMIT;\n'; } | psql_in_container >/dev/null
+    { printf 'BEGIN;\n'; cat "$project_root/database/bootstrap/comment-study-001.sql"; printf '\nCOMMIT;\n'; } | migration_psql >/dev/null
   fi
 }
 
@@ -270,7 +291,7 @@ SQL
 }
 
 ensure_migration_ledger() {
-  docker compose exec -T postgres psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$database_name" >/dev/null <<'SQL'
+  migration_psql >/dev/null <<'SQL'
     CREATE TABLE IF NOT EXISTS linggan_local_schema_migration (
       migration_id text PRIMARY KEY,
       migration_sha256 text NOT NULL CHECK (migration_sha256 ~ '^[0-9a-f]{64}$'),
@@ -284,7 +305,7 @@ apply_migration_once() {
   local migration_path="$2"
   local expected_hash existing_hash
   expected_hash="$(shasum -a 256 "$migration_path" | awk '{print $1}')"
-  existing_hash="$(psql_in_container -At -c "SELECT migration_sha256 FROM linggan_local_schema_migration WHERE migration_id = '${migration_id}'")"
+  existing_hash="$(migration_psql -At -c "SELECT migration_sha256 FROM linggan_local_schema_migration WHERE migration_id = '${migration_id}'")"
 
   if [[ -n "$existing_hash" ]]; then
     if [[ "$existing_hash" != "$expected_hash" ]]; then
@@ -300,7 +321,7 @@ apply_migration_once() {
     cat "$migration_path"
     printf "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('%s', '%s');\n" "$migration_id" "$expected_hash"
     printf 'COMMIT;\n'
-  } | psql_in_container >/dev/null
+  } | migration_psql >/dev/null
   echo "migration ${migration_id} applied"
 }
 
@@ -309,6 +330,100 @@ migrate() {
   "$project_root/scripts/dev-db.sh" up >/dev/null
   verify_runtime_port_binding
   verify_application_database_credentials
+  apply_migrations
+}
+
+migrate_external() (
+  local support_dir="${LINGGAN_SUPPORT_DIR:-$HOME/Library/Application Support/Linggan Intelligence}"
+  local runtime_dir="${LINGGAN_RUNTIME_DIR:-$support_dir/runtime-main}"
+  local drain_dir="$support_dir/runtime-drain" guard="$project_root/scripts/runtime/ai_guard.py"
+  local target_revision running_revision published_port data_directory bind_mounts presence snapshot_sql snapshot
+
+  if [[ -n "$database_name" || ! -f "$project_root/.env" || ! -f "$runtime_dir/.env" ]]; then
+    echo "external migration requires the release and installed runtime .env files; --database is not allowed" >&2
+    exit 1
+  fi
+  target_revision="$(git rev-parse HEAD)"
+  running_revision="$(git -C "$runtime_dir" rev-parse HEAD)"
+  if ! git merge-base --is-ancestor "$target_revision" origin/main || ! git diff --quiet "$target_revision" --; then
+    echo "external migration requires a clean release checkout at a commit on origin/main" >&2
+    exit 1
+  fi
+  if ! mkdir "$drain_dir/install.lock" 2>/dev/null; then
+    echo "runtime maintenance lock unavailable; use install.sh --prepare-migration before migrating" >&2
+    exit 1
+  fi
+  trap 'rmdir "$drain_dir/install.lock"' EXIT
+
+  # Read the actual installed connection settings. The installer later copies the
+  # release .env, so its database and API port must agree with the stopped runtime.
+  unset POSTGRES_DB POSTGRES_USER POSTGRES_PASSWORD POSTGRES_PORT LINGGAN_POSTGRES_CONTAINER LINGGAN_LOCAL_PORT
+  source "$runtime_dir/.env"
+  verify_database_env
+  if [[ ! "$POSTGRES_PASSWORD" =~ ^[0-9a-f]+$ ]]; then
+    echo "POSTGRES_PASSWORD must be a lowercase hexadecimal local secret for the runtime database URI" >&2
+    exit 1
+  fi
+  database_name="$POSTGRES_DB"
+  if [[ ! "$database_name" =~ ^[A-Za-z0-9_.-]+$ || ! "${LINGGAN_POSTGRES_CONTAINER:-}" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]]; then
+    echo "external migration requires a database name and LINGGAN_POSTGRES_CONTAINER in the installed runtime .env" >&2
+    exit 1
+  fi
+  if ! (
+    expected_db="$POSTGRES_DB" expected_user="$POSTGRES_USER" expected_password="$POSTGRES_PASSWORD"
+    expected_port="$POSTGRES_PORT" expected_container="$LINGGAN_POSTGRES_CONTAINER" expected_api_port="${LINGGAN_LOCAL_PORT:-3000}"
+    unset POSTGRES_DB POSTGRES_USER POSTGRES_PASSWORD POSTGRES_PORT LINGGAN_POSTGRES_CONTAINER LINGGAN_LOCAL_PORT
+    source "$project_root/.env" || exit 1
+    [[ "${POSTGRES_DB:-}" == "$expected_db" && "${POSTGRES_USER:-}" == "$expected_user" &&
+       "${POSTGRES_PASSWORD:-}" == "$expected_password" && "${POSTGRES_PORT:-}" == "$expected_port" &&
+       "${LINGGAN_POSTGRES_CONTAINER:-}" == "$expected_container" && "${LINGGAN_LOCAL_PORT:-3000}" == "$expected_api_port" ]]
+  ); then
+    echo "release and installed runtime database or API port settings differ; no migration applied" >&2
+    exit 1
+  fi
+  verify_persistent_runtime_is_stopped_for_migration
+  if ! published_port="$(docker port "$LINGGAN_POSTGRES_CONTAINER" 5432/tcp)" || [[ "$published_port" != "127.0.0.1:$POSTGRES_PORT" ]]; then
+    echo "the external PostgreSQL container does not publish the installed loopback port" >&2
+    exit 1
+  fi
+
+  local drain_pgoptions="-c default_transaction_read_only=on -c statement_timeout=5000 -c lock_timeout=5000"
+  data_directory="$(PGOPTIONS="$drain_pgoptions" migration_psql -qAtc 'SHOW data_directory')"
+  bind_mounts="$(docker inspect --type container --format '{{range .Mounts}}{{if eq .Type "bind"}}{{println .Destination}}{{end}}{{end}}' "$LINGGAN_POSTGRES_CONTAINER")"
+  if [[ -z "$data_directory" ]] || ! grep -Fxq -- "$data_directory" <<< "$bind_mounts"; then
+    echo "the external PostgreSQL data directory is not a container bind mount" >&2
+    exit 1
+  fi
+
+  presence="$(PGOPTIONS="$drain_pgoptions" migration_psql -qAtc "SELECT (to_regclass('linggan_ai_executor_current') IS NOT NULL)::int::text||','||(to_regclass('linggan_model_invocation') IS NOT NULL)::int::text")"
+  snapshot_sql="$(python3 "$guard" snapshot-query "$presence")"
+  snapshot="$(PGOPTIONS="$drain_pgoptions" migration_psql -qAtc "$snapshot_sql")"
+  printf '%s\n' "$snapshot" | python3 "$guard" check-permit "$drain_dir/migration-permit" "$running_revision" "$target_revision"
+  PGOPTIONS="$drain_pgoptions" verify_no_unreconciled_returned_response
+  # Use the same default schema as the verified snapshot, without read-only mode.
+  PGOPTIONS= apply_migrations
+)
+
+verify_no_unreconciled_returned_response() {
+  # A terminal unknown dispatch can still have a local receipt awaiting reconciliation.
+  migration_psql -q >/dev/null <<'SQL'
+DO $outstanding$
+BEGIN
+  IF to_regclass('linggan_ai_returned_response') IS NOT NULL THEN
+    IF EXISTS (
+      SELECT FROM linggan_ai_batch_item_control ctl
+      JOIN linggan_ai_returned_response saved USING (item_ref, invocation_ref)
+      WHERE ctl.failure_code = 'ai_dispatch_unknown' AND saved.local_state IS NULL
+    ) THEN
+      RAISE EXCEPTION 'ai_drain_has_unreconciled_returned_response';
+    END IF;
+  END IF;
+END
+$outstanding$;
+SQL
+}
+
+apply_migrations() {
   ensure_migration_ledger
   apply_migration_once "0001_scope_001_capture_evidence" "$project_root/database/migrations/0001_scope_001_capture_evidence.sql"
   apply_migration_once "0002_local_001_discovery" "$project_root/database/migrations/0002_local_001_discovery.sql"
@@ -417,7 +532,7 @@ migrate() {
   apply_migration_once "0104_unified_domain_schema_cleanup" "$project_root/database/migrations/0104_unified_domain_schema_cleanup.sql"
   apply_migration_once "0105_reply_disposition_requalification" "$project_root/database/migrations/0105_reply_disposition_requalification.sql"
   apply_migration_once "0106_reply_disposition_quota_requalification" "$project_root/database/migrations/0106_reply_disposition_quota_requalification.sql"
-  if [[ "$(psql_in_container -Atc "SELECT EXISTS(SELECT 1 FROM linggan_local_schema_migration WHERE migration_id='0107_comment_study_productization_schema')")" != t ]]; then prepare_historical_comment_schema; fi
+  if [[ "$(migration_psql -Atc "SELECT EXISTS(SELECT 1 FROM linggan_local_schema_migration WHERE migration_id='0107_comment_study_productization_schema')")" != t ]]; then prepare_historical_comment_schema; fi
   apply_migration_once "0107_comment_study_productization_schema" "$project_root/database/migrations/0107_comment_study_productization_schema.sql"
   apply_migration_once "0108_comment_study_policy_constraints" "$project_root/database/migrations/0108_comment_study_policy_constraints.sql"
   apply_migration_once "0109_comment_study_start_constraints" "$project_root/database/migrations/0109_comment_study_start_constraints.sql"
@@ -577,8 +692,10 @@ migrate() {
   apply_migration_once "0263_ops_daily_push_cards" "$project_root/database/migrations/0263_ops_daily_push_cards.sql"
   apply_migration_once "0270_comment_research_incremental" "$project_root/database/migrations/0270_comment_research_incremental.sql"
   apply_migration_once "0271_comment_consolidation_registration" "$project_root/database/migrations/0271_comment_consolidation_registration.sql"
+  apply_migration_once "0272_opportunity_v2_commands" "$project_root/database/migrations/0272_opportunity_v2_commands.sql"
   apply_migration_once "0273_ops_publication_detail_session_source" "$project_root/database/migrations/0273_ops_publication_detail_session_source.sql"
-  apply_migration_once "0274_topic_assignment_unit" "$project_root/database/migrations/0274_topic_assignment_unit.sql"
+  apply_migration_once "0274_ops_account_profile_and_sync_target" "$project_root/database/migrations/0274_ops_account_profile_and_sync_target.sql"
+  apply_migration_once "0276_topic_assignment_unit" "$project_root/database/migrations/0276_topic_assignment_unit.sql"
 }
 
 case "$command_name" in
@@ -586,6 +703,9 @@ case "$command_name" in
     ensure_env
     database_name="${database_name:-$POSTGRES_DB}"
     migrate
+    ;;
+  migrate-external)
+    migrate_external
     ;;
   repair-password)
     ensure_env

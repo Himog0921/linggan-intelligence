@@ -278,11 +278,12 @@ pub async fn read_detail(
         date,
         Some(problem),
         week["isCurrent"] == true,
+        None,
     )
     .await?;
     let pick = choices["picks"].as_array().and_then(|picks| picks.first());
     Ok(json!({
-        "problemRef":problem,"redirectedFrom":(problem!=requested).then_some(requested),"problem":label,
+        "problemRef":problem,"redirectedFrom":(problem!=requested).then_some(requested),"problem":label,"week":date,
         "rules":rules(row.try_get::<&str,_>("policy_version")?,row.try_get("quota")?),
         "data":{"snapshotRef":generation.id,"asOf":generation.as_of},
         "readouts":row.try_get::<Value,_>("readouts")?,

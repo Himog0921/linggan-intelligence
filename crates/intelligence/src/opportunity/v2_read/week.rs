@@ -13,7 +13,6 @@ use uuid::Uuid;
 
 #[derive(Deserialize)]
 struct ChoiceReport {
-    picked: u64,
     protection: AutoProtection,
 }
 
@@ -33,9 +32,9 @@ pub async fn read_week(db: &Database, domain: Uuid, requested: &str) -> Result<V
         .transpose()?;
     let is_planning = is_current && receipt.is_none();
     let choices = if is_planning {
-        json!({"picks":[],"queue":[],"ineligible":[],"ineligibleTotal":0})
+        json!({"picks":[],"queue":[],"ineligible":[],"ineligibleTotal":0,"handled":[],"validPicks":0,"claimed":0,"backfills":0,"shortfall":0})
     } else {
-        decisions(&mut tx, domain, week, None, is_current).await?
+        decisions(&mut tx, domain, week, None, is_current, None).await?
     };
     let snapshot = if is_current {
         generation(&mut tx, domain).await?
@@ -55,19 +54,21 @@ pub async fn read_week(db: &Database, domain: Uuid, requested: &str) -> Result<V
         "availableWeeks":row.try_get::<Value,_>("available_weeks")?,
         "rules":rules(policy.as_deref().unwrap_or(POLICY_VERSION),quota),
         "data":data,
-        "weekStats":{"validPicks":receipt.as_ref().map_or(0, |r|r.picked),"quota":quota,"published":null},
+        "weekStats":{"validPicks":choices["validPicks"],"quota":quota,"published":null,
+                     "claimed":choices["claimed"],"backfills":choices["backfills"],"shortfall":choices["shortfall"]},
         "performance":performance, "autoProtection":protection,
-        "handled":[], "picks":choices["picks"], "queue":choices["queue"],
+        "handled":choices["handled"], "picks":choices["picks"], "queue":choices["queue"],
         "ineligible":choices["ineligible"], "ineligibleTotal":choices["ineligibleTotal"]
     }))
 }
 
-pub(super) async fn decisions(
+pub(in crate::opportunity) async fn decisions(
     tx: &mut Tx<'_>,
     domain: Uuid,
     week: &str,
     problem: Option<Uuid>,
     is_current: bool,
+    pick_ref: Option<Uuid>,
 ) -> Result<Value, sqlx::Error> {
     sqlx::query_scalar(include_str!("decisions.sql"))
         .bind(domain)
@@ -76,6 +77,7 @@ pub(super) async fn decisions(
         .bind(is_current)
         .bind(WITHDRAWN_LABEL)
         .bind(SAMPLE_SMALL)
+        .bind(pick_ref)
         .fetch_one(&mut **tx)
         .await
 }

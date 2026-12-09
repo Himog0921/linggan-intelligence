@@ -20,6 +20,7 @@ agents_dir="${LINGGAN_LAUNCH_AGENTS_DIR:-$HOME/Library/LaunchAgents}"
 drain_dir="$support_dir/runtime-drain"
 worker_drain_ack="$drain_dir/worker-drain-ack"
 worker_update_permit="$drain_dir/worker-update-permit"
+migration_permit="$drain_dir/migration-permit"
 worker_label="com.linggan-intelligence.patrol-worker"
 ai_drain_ack="$drain_dir/ai-drain-ack"
 ai_drain_proof="$drain_dir/ai-drain-proof.json"
@@ -178,7 +179,7 @@ source "$release_dir/scripts/runtime/drain.zsh"
 source "$release_dir/scripts/runtime/plist.zsh"
 drain_grace_seconds="$(python3 "$ai_guard" grace "$release_dir/crates/contracts/src/ai_limits.json" "$runtime_dir/crates/contracts/src/ai_limits.json")"
 log "固定部署目标：$target_revision"
-rm -f -- "$worker_update_permit"
+rm -f -- "$worker_update_permit" "$migration_permit"
 runtime_capture_disabled
 
 # The runtime stays detached; its update permit remains bound to this exact target.
@@ -202,6 +203,7 @@ request_worker_drain
 runtime_drain_ai "$runtime_revision"
 runtime_stop_all
 if (( prepare_migration )); then
+  runtime_write_permit "$runtime_revision" "$target_revision" "$patrol_drain_state" "$migration_permit"
   log "巡检/AI已核对排空，四服务已停止；未切换代码或启动服务，可在授权窗口单独迁移。"
   exit 0
 fi
@@ -238,6 +240,6 @@ write_plist media-worker  linggan-media-worker media-worker
 write_plist ai-executor   linggan-ai-worker    ai-worker
 
 log "配置更新完成；已启用服务固定到 $target_revision，原禁用服务与新AI初始禁用保持。"
-log "若有未应用的迁移，服务会拒绝启动；届时执行：./scripts/local-runtime.sh migrate"
+log "若有未应用的迁移，服务会拒绝启动。按手册排空后，对 Compose 使用 migrate，对外置运行库使用 migrate-external。"
 
 }

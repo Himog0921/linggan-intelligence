@@ -17,6 +17,7 @@ export function IdeaBoxLink({ document, ideas, state, edit, openAnchor, onOpenDe
   if (document.ideaRef) return <div className="idea-link">
     <small>选题框</small>
     <strong>{ownName ?? linked?.name ?? (state === 'error' ? '读取失败' : '读取中…')}</strong>
+    {linked?.opportunityWithdrawn ? <span className="aux">已撤回</span> : null}
     <span className="aux">{document.canvas.length} 张材料</span>
     {onOpenDesk ? <button type="button" className="idea-desk" aria-label="去材料桌" onClick={onOpenDesk}>↗</button> : null}
     {ownName === null && linked ? <button type="button" className="btn quiet sub" onClick={() => openAnchor(linked.anchorWorkId)}>打开选题框</button> : null}
