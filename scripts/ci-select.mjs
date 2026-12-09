@@ -54,7 +54,7 @@ const paths = {
     'scripts/runtime/tests/test_ai_guard.py',
   ],
   web: [
-    'apps/web/**', 'docs/design/lids/**', 'docs/design/changes/lids-component-change.json',
+    'apps/web/**', 'docs/design/lids/**', 'docs/design/changes/lids-component-change.json', 'docs/opportunity/v2-demo/**',
     'scripts/lids*', 'scripts/sync-lids*', 'apps/api/src/**',
     'scripts/check-web-react-*', 'scripts/login-anatomy/**', 'apps/api/Cargo.toml',
     'scripts/runtime/prepare-web.sh', 'scripts/test-web-app-postgres.sh',
@@ -120,7 +120,7 @@ const paths = {
 const frontendOnlyWebPatterns = new Set([
   'apps/web/**', 'docs/design/lids/**', 'docs/design/changes/lids-component-change.json',
   'scripts/lids*', 'scripts/sync-lids*', 'scripts/check-web-react-*',
-  'scripts/login-anatomy/**',
+  'scripts/login-anatomy/**', 'docs/opportunity/v2-demo/**',
 ]);
 paths.web_real_chain = [
   ...paths.web.filter(pattern => !frontendOnlyWebPatterns.has(pattern)),

@@ -270,7 +270,7 @@ export interface WorkSummary {
   publicationUnavailable?: boolean;
   ideaRef?: string | null;
 }
-export interface IdeaBoxSummary { ideaRef: string; anchorWorkId: string; anchorRevisionId: string; savedAt: string; name: string; intent: string }
+export interface IdeaBoxSummary { ideaRef: string; anchorWorkId: string; anchorRevisionId: string; savedAt: string; name: string; intent: string; opportunityWithdrawn?: boolean }
 export interface AssetRecord {
   id: string;
   workId: string;
@@ -705,6 +705,7 @@ export const parseWorkList = shape<{
 });
 export const parseIdeaBoxList = shape<{ items: IdeaBoxSummary[] }>({ items: array(shape<IdeaBoxSummary>({
   ideaRef: uuid, anchorWorkId: uuid, anchorRevisionId: uuid, savedAt: str, name: str, intent: str,
+  opportunityWithdrawn: value => value === undefined ? undefined : bool(value),
 })) });
 /** An idea is written for at most this many accounts; the server enforces the same number. */
 export const IDEA_ACCOUNT_LIMIT = 3;

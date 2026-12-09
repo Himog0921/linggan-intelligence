@@ -1030,19 +1030,7 @@ async fn publication_link_is_explicit_idempotent_and_tracks_record_qualification
 #[ignore = "random isolated PostgreSQL proof; no shared database"]
 async fn title_seed_preserves_an_existing_same_name_skill() {
     let source = include_str!("../../../database/migrations/0185_creation_title_task.sql");
-    let ledger = "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0185_creation_title_task','058344a4fa949e8704f08e071bf725c9ae257e951072e6b56d89713dd9d52ede');\n";
-    let links = include_str!("../../../database/migrations/0186_creation_publication_links.sql");
-    let link_ledger = "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0186_creation_publication_links','bdfbc5f78c25a6ac37718a08315978a3906e70a323e21a9b6b128531c62e775a');\n";
-    let schema = full_schema::FULL_MIGRATIONS
-        .replace(source, "")
-        .replace(ledger, "")
-        .replace(links, "")
-        .replace(link_ledger, "");
-    let schema = without_migration(
-        &schema,
-        "0238_creation_publication_member",
-        include_str!("../../../database/migrations/0238_creation_publication_member.sql"),
-    );
+    let schema = without_migration(full_schema::FULL_MIGRATIONS, "0185_creation_title_task", source);
     let url = std::env::var("LOCAL_001_PROOF_DATABASE_URL").unwrap();
     let db = linggan_storage_postgres::testing::isolated_proof_schema(
         &url,

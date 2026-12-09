@@ -1,7 +1,7 @@
 {
-  "kind": "shared_standard",
-  "reason": "control-material.json 新增 rowAction（OPS-ROW-ACTION-001）行内操作 token；C09 ActionButton 参数与行为不变，仅因共享规则源更新指纹",
-  "authorization": "Mog 2026-12-04 对话：确认账号管理行内操作设计并要求注册新 token、推进真实代码落地",
+  "kind": "implementation_fix",
+  "reason": "A8 机会卡命令复用 C09 和 S1。触发按钮不可聚焦时恢复焦点到回执状态区。工作台按服务端标记展示已撤回。",
+  "authorization": "Mog A8 工作包与 Q-60、Q-63、Q-64 裁定",
   "componentFingerprints": {
     "C09": "1e179b82d373218766a61e0120a5e38f6cacf6b531f2e8e4de683938be006074",
     "C16": "f702e1ecdb4c66c8773e8b675459b0cc19790c6453496fd0f23aee76a2ae960e",

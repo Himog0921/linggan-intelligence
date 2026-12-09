@@ -1,5 +1,5 @@
 import { ApiError, requestJson } from '../../shared/api';
-import { ShapeError, bool, decode, field, list, obj, optObj, optStr, str, strList, type Json } from '../../shared/decode';
+import { ShapeError, bool, decode, field, list, obj, optBool, optObj, optStr, str, strList, type Json } from '../../shared/decode';
 import { decodeExperiences, decodePersonaFacts, decodePublicationLinks, parseIdentity } from './assets/assetsModel';
 import { parseIdeaBoxList, parseSaveReceipt, uuid, type WorkDocument } from './workbenchModel';
 
@@ -22,6 +22,7 @@ function parseWorkspace(value: unknown) {
     works: list(root, 'works', item => ({
       workId: uuid(str(item, 'workId')), title: str(item, 'title'), ownership: ownership(item),
       publishedRevisionId: optStr(item, 'publishedRevisionId'),
+      opportunityWithdrawn: optBool(item, 'opportunityWithdrawn') ?? false,
     })),
     ideas: parseIdeaBoxList({ items: field(root, 'ideas') }).items,
     accounts: list(root, 'accounts', item => ({
@@ -37,6 +38,7 @@ function parseDraft(value: unknown) {
     return {
       workId: uuid(str(root, 'workId')), domainRef: uuid(str(root, 'domainRef')), revisionId: uuid(str(root, 'revisionId')),
       editable: bool(root, 'editable'), ownership: ownership(root),
+      opportunityWithdrawn: optBool(root, 'opportunityWithdrawn') ?? false,
       publications: decodePublicationLinks({ items: field(root, 'publications') }),
       document: {
         title: str(draft, 'title'), accountRef: optStr(draft, 'accountRef'), tags: strList(draft, 'tags'),

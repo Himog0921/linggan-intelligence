@@ -30,6 +30,7 @@ pub use store::{
     desk_positions, list_idea_boxes, list_idea_boxes_in, list_works, list_works_in, lock_save_in,
     place, read_revision_in, read_work, reset_withdrawn, restore, revision, revision_index,
     revisions, save, save_as_in, save_desk_card_position, save_desk_position,
+    withdrawn_opportunity_ideas_in,
 };
 pub use types::*;
 pub(crate) use validation::document as validate_document;

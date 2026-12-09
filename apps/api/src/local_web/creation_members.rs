@@ -173,10 +173,16 @@ async fn list(
     )
     .bind(scope.domain_ref).bind(member.role == "admin").bind(member.member_ref).bind(members.as_deref())
     .fetch_all(&mut *tx).await.map_err(|_| unavailable())?;
+    let withdrawn_ideas: std::collections::HashSet<_> = ideas
+        .iter()
+        .filter(|idea| idea.opportunity_withdrawn)
+        .map(|idea| idea.idea_ref)
+        .collect();
     let works = drafts.iter().map(|draft| {
         let owner = owners.get(&draft.work_id).copied().flatten();
         json!({
             "workId": draft.work_id, "title": draft.title, "savedAt": draft.saved_at,
+            "opportunityWithdrawn": draft.idea_ref.is_some_and(|idea| withdrawn_ideas.contains(&idea)),
             "ownership": ownership(owner, &member), "publishedRevisionId": draft.published_revision_id.filter(|_| owner == Some(member.member_ref)),
         })
     }).collect::<Vec<_>>();
@@ -291,6 +297,13 @@ async fn read(
     workbench::redact_revision_in(&mut tx, domain, &mut revision)
         .await
         .map_err(content_workbench_api::error)?;
+    let opportunity_withdrawn = match revision.document.idea_ref {
+        Some(idea) => !workbench::withdrawn_opportunity_ideas_in(&mut tx, domain, Some(idea))
+            .await
+            .map_err(content_workbench_api::error)?
+            .is_empty(),
+        None => false,
+    };
     let draft = project(revision.document, account_allowed);
     let mut publications = Vec::new();
     if owner == Some(member.member_ref) {
@@ -329,6 +342,7 @@ async fn read(
     Ok(Json(json!({
         "workId": work, "domainRef": domain, "revisionId": revision.id, "draft": draft,
         "ownership": ownership(owner, &member), "editable": editable, "publications": publications,
+        "opportunityWithdrawn": opportunity_withdrawn,
     })))
 }
 

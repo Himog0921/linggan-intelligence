@@ -19,10 +19,20 @@ WITH selected AS (
     ) title ON true
     WHERE v.domain_ref=$1 AND v.problem_ref=$2
 ), history AS (
-    SELECT d.week,d.decision_ref
+    SELECT d.week,d.decision_ref,life.status,
+           coalesce((SELECT jsonb_agg(jsonb_build_object(
+                     'decisionRef',c.decision_ref,
+                     'kind',CASE WHEN c.withdrew THEN 'marked_wrong' ELSE 'recorded_wrong' END,
+                     'reason',c.correction_reason,'undone',NOT c.active,
+                     'at',(to_jsonb(event.decided_at AT TIME ZONE 'UTC') #>> '{}') || 'Z')
+                     ORDER BY event.decided_at,event.decision_ref)
+                    FROM linggan_opportunity_v2_correction_state c
+                    JOIN linggan_opportunity_v2_decision event ON event.decision_ref=c.decision_ref
+                    WHERE c.pick_ref=d.decision_ref),'[]'::jsonb) AS corrections
     FROM linggan_opportunity_v2_decision d
     JOIN linggan_comment_problem_resolution r USING(problem_ref)
-    WHERE d.domain_ref=$1 AND r.current_ref=$2 AND d.result='picked'
+    JOIN linggan_opportunity_v2_pick_state life ON life.pick_ref=d.decision_ref
+    WHERE d.domain_ref=$1 AND r.current_ref=$2 AND NOT life.is_returned
       AND NOT EXISTS (SELECT 1 FROM linggan_comment_problem_withdrawn_source w WHERE w.problem_ref=d.problem_ref)
 )
 SELECT coalesce(selected.policy_version,$7) AS policy_version,
@@ -35,16 +45,13 @@ SELECT coalesce(selected.policy_version,$7) AS policy_version,
                                   'ownCount',s.own_count,'ownTopReads',s.own_top_reads),
          'feasible',jsonb_build_object('validAngles',s.valid_angles,'anglesPending',s.angles_pending,'draft',s.draft_status),
          'rank',jsonb_build_object('position',s.rank_position,'quota',coalesce(selected.quota,$6),
-                'inQueue',EXISTS (SELECT 1 FROM linggan_opportunity_v2_decision d
-                     JOIN linggan_comment_problem_resolution r USING(problem_ref)
-                     WHERE d.domain_ref=$1 AND d.week=$5::date AND r.current_ref=$2 AND d.result='queued'
-                       AND NOT EXISTS (SELECT 1 FROM linggan_comment_problem_withdrawn_source w
-                                       WHERE w.problem_ref=d.problem_ref))),
+                'inQueue',EXISTS (SELECT 1 FROM linggan_opportunity_v2_available_queue q
+                     WHERE q.domain_ref=$1 AND q.week=$5::date AND q.current_ref=$2)),
          'backfill',NULL
        ) AS why,
        coalesce((SELECT jsonb_agg(voice ORDER BY ordinal) FROM voices),'[]'::jsonb) AS voices,
        coalesce((SELECT jsonb_agg(jsonb_build_object('week',to_char(week,'YYYY-MM-DD'),
                  'weekLabel','第 ' || extract(week FROM week)::int || ' 周',
-                 'pickRef',decision_ref,'reads',NULL) ORDER BY week DESC,decision_ref) FROM history),'[]'::jsonb) AS history
+                 'pickRef',decision_ref,'status',status,'reads',NULL,'corrections',corrections) ORDER BY week DESC,decision_ref) FROM history),'[]'::jsonb) AS history
 FROM linggan_opportunity_v2_snapshot s LEFT JOIN selected ON true
 WHERE s.domain_ref=$1 AND s.problem_ref=$2 AND s.snapshot_ref=$3

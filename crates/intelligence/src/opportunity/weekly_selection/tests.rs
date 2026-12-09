@@ -83,6 +83,7 @@ async fn selects_once_in_rank_order_and_rechecks_readiness() {
     assert_second_batch(&db, domain, &first_report).await;
     assert_expiry_and_missing_voice(&db, domain).await;
     assert_late_failure_preserves_ready(&db, domain, &first_report.week).await;
+    assert_recent_correction_cooldown(&db, domain).await;
     assert_withdrawal_keeps_pick(&db, domain, first_report).await;
 }
 
@@ -303,6 +304,99 @@ async fn assert_expiry_and_missing_voice(db: &Database, domain: Uuid) {
     .await
     .unwrap();
     assert_eq!((cooling, unvoiced), (0, 1));
+}
+
+async fn assert_recent_correction_cooldown(db: &Database, domain: Uuid) {
+    use crate::opportunity::v2_commands::{Command, CorrectionReason, execute_in};
+
+    let (pick, problem): (Uuid, Uuid) = sqlx::query_as(
+        "SELECT decision_ref,problem_ref FROM linggan_opportunity_v2_decision
+         WHERE domain_ref=$1 AND week='2026-11-09' AND result='picked' AND rank_position=1",
+    )
+    .bind(domain)
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    let member = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO linggan_ops_member(member_ref,email_normalized,display_name,role,state,password_hash,activated_at)
+         VALUES($1,$2,'Synthetic operator','operator','active','fixture-no-login',now())",
+    )
+    .bind(member)
+    .bind(format!("{member}@test.invalid"))
+    .execute(db.pool())
+    .await
+    .unwrap();
+
+    let mut tx = db.pool().begin().await.unwrap();
+    let applied = execute_in(
+        &mut tx,
+        member,
+        "Synthetic operator",
+        Uuid::new_v4(),
+        &Command::Correct {
+            pick,
+            reason: CorrectionReason::RecentlyDone,
+            note: None,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(applied.status, 200, "{}", applied.body);
+    let correction = serde_json::from_value(applied.body["decisionRef"].clone()).unwrap();
+    tx.commit().await.unwrap();
+
+    for (week, at, expected) in [
+        ("2026-12-07", "2026-12-06T16:00:00Z", Some("2027-01-04")),
+        ("2026-12-28", "2026-12-27T16:00:00Z", Some("2027-01-04")),
+        ("2027-01-04", "2027-01-03T16:00:00Z", None),
+    ] {
+        assert_eq!(
+            cooldown_at(db, domain, problem, week, at).await.as_deref(),
+            expected
+        );
+    }
+
+    let mut tx = db.pool().begin().await.unwrap();
+    let applied = execute_in(
+        &mut tx,
+        member,
+        "Synthetic operator",
+        Uuid::new_v4(),
+        &Command::Undo { correction },
+    )
+    .await
+    .unwrap();
+    assert_eq!(applied.status, 200, "{}", applied.body);
+    tx.commit().await.unwrap();
+    assert_eq!(
+        cooldown_at(db, domain, problem, "2026-11-30", "2026-11-29T16:00:00Z")
+            .await
+            .as_deref(),
+        Some("2026-12-07")
+    );
+    assert_eq!(
+        cooldown_at(db, domain, problem, "2026-12-07", "2026-12-06T16:00:00Z").await,
+        None
+    );
+}
+
+async fn cooldown_at(
+    db: &Database,
+    domain: Uuid,
+    problem: Uuid,
+    week: &str,
+    at: &str,
+) -> Option<String> {
+    refresh_at(db, domain, Some(at)).await.unwrap();
+    let mut tx = db.pool().begin().await.unwrap();
+    let candidates = load_candidates(&mut tx, domain, week, at).await.unwrap();
+    tx.rollback().await.unwrap();
+    candidates
+        .into_iter()
+        .find(|candidate| candidate.problem_ref == problem)
+        .unwrap()
+        .ineligible_until
 }
 
 async fn select_concurrently(db: &Database, domain: Uuid, at: &str, quota: i32) -> Report {

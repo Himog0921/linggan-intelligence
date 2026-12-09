@@ -149,7 +149,8 @@ async fn postgres_read_routes() {
         "waiting_for_second_week"
     );
     assert!(historical["picks"][0]["rank"].is_null());
-    assert!(historical["picks"][0].get("owner").is_none());
+    assert!(historical["picks"][0]["owner"].is_null());
+    assert_eq!(historical["picks"][0]["actions"], json!([]));
     eprintln!("A5 synthetic WeekPage: {historical}");
     eprintln!("A5 synthetic OpportunityDetail: {detail}");
     assert_withdrawn_merge_source_cannot_open_target(&app, &db, &domain_path).await;
@@ -157,19 +158,41 @@ async fn postgres_read_routes() {
 
 async fn assert_current_picked(app: &Router, db: &Database, uri: &str) {
     let mut tx = db.pool().begin().await.unwrap();
-    sqlx::raw_sql(
+    let idea = Uuid::new_v4();
+    use linggan_intelligence::content_workbench::{CreateRequest, WorkDocument, create_work_as_in};
+    create_work_as_in(
+        &mut tx,
+        &CreateRequest {
+            request_id: Uuid::new_v4(),
+            domain_ref: DOMAIN.parse().unwrap(),
+            document: WorkDocument {
+                idea_ref: Some(idea),
+                idea_name: Some("Synthetic opportunity".into()),
+                ..WorkDocument::default()
+            },
+        },
+        None,
+    )
+    .await
+    .unwrap();
+    sqlx::query(
         "INSERT INTO linggan_opportunity_v2_selection_week
          SELECT domain_ref,date_trunc('week',now() AT TIME ZONE 'Asia/Shanghai')::date,
                 snapshot_ref,policy_version,quota,now(),report
-         FROM linggan_opportunity_v2_selection_week;
-         INSERT INTO linggan_opportunity_v2_decision
+         FROM linggan_opportunity_v2_selection_week",
+    )
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO linggan_opportunity_v2_decision
            (decision_ref,request_ref,domain_ref,problem_ref,week,result,pick_status,matched_rule,
-            policy_version,actor_type,rank_position,works,why_facts)
+            policy_version,actor_type,rank_position,works,why_facts,creation_idea_ref)
          SELECT gen_random_uuid(),gen_random_uuid(),domain_ref,problem_ref,
                 date_trunc('week',now() AT TIME ZONE 'Asia/Shanghai')::date,result,pick_status,matched_rule,
-                policy_version,actor_type,rank_position,works,why_facts
+                policy_version,actor_type,rank_position,works,why_facts,$1
          FROM linggan_opportunity_v2_decision",
-    ).execute(&mut *tx).await.unwrap();
+    ).bind(idea).execute(&mut *tx).await.unwrap();
     tx.commit().await.unwrap();
     let page = ok(app, uri).await;
     assert_eq!(page["weekStats"]["validPicks"], 1);
@@ -438,3 +461,6 @@ async fn assert_withdrawn_merge_source_cannot_open_target(
     let current = ok(app, &format!("{route}/problems/{target}")).await;
     assert_eq!(current["why"]["rank"]["inQueue"], false);
 }
+
+#[path = "commands_proof.rs"]
+mod command_tests;
