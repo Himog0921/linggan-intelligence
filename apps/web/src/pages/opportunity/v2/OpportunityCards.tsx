@@ -1,12 +1,13 @@
 import { useId } from 'react';
 import { Link } from 'react-router';
 import { ActionButton, type ActionVariant } from '../../../shared/ActionButton';
+import { actionClassName } from '../../../shared/actionClassName';
 import actionStyles from '../../../shared/ActionButton.module.css';
 import cards from '../OpportunityHome.module.css';
 import { useOpportunityCommands } from './commandContext';
 import { opportunityDraftLink, opportunityV2Link } from './routes';
 import type { PickAction, PickCard, PickStatus, Rules, WeekPage } from './types';
-import { opportunityKinds, readout, whyBackfill, whyShort } from './why';
+import { correctionReasons, opportunityKinds, readout, whyBackfill, whyShort } from './why';
 import styles from './OpportunityV2.module.css';
 
 const statusLabels: Record<PickStatus, [string, string?]> = {
@@ -28,25 +29,38 @@ export function PickStatusBadge({ status }: { status: PickStatus }) {
   return <OpportunityBadge tone={tone}>{label}</OpportunityBadge>;
 }
 
+/** 已记为选错的说明行；撤销跟在说明后面，用户知道撤销的是哪一条纠正。 */
+export function CorrectionLine({ card, className }: { card: PickCard; className?: string }) {
+  const commands = useOpportunityCommands();
+  const correction = card.correction;
+  if (!correction || card.problem === withdrawnSource) return null;
+  return <p className={className ?? styles.correction}>
+    <span>已记为选错 · {correctionReasons[correction.reason]}</span>
+    {correction.undoable && card.actions.includes('undo') && commands ? <ActionButton size="compact" variant="quiet" disabled={commands.blocked}
+      onClick={() => commands.run({ type: 'undo', decisionRef: correction.decisionRef })}>撤销</ActionButton> : null}
+  </p>;
+}
+
+/** 卡片与决策栏共用的动作组：紧凑尺寸；撤销由 CorrectionLine 承载。 */
 export function PickActions({ card, domain }: { card: PickCard; domain: string }) {
   const commands = useOpportunityCommands();
   if (card.problem === withdrawnSource) return null;
+  const actions = card.actions.filter(action => action !== 'undo');
+  if (!actions.length) return null;
   return <span className={styles.row}>
-    {card.actions.map(action => {
+    {actions.map(action => {
       const [label, variant] = actionLabels[action];
       if (action === 'open_draft') {
         const work = card.status === 'withdrawn' ? null : card.draft?.creationWorkRef;
         return work ? <Link key={action} to={opportunityDraftLink(domain, work)}
-          className={`${actionStyles.action} ${actionStyles.outline}`} data-action-button="v8" data-lids-component="C09" data-variant="outline">
+          className={actionClassName('outline', 'compact')} data-action-button="v8" data-lids-component="C09" data-variant="outline" data-size="compact">
           <span className={actionStyles.label}>{label}</span>
         </Link> : null;
       }
-      if (!commands || (action === 'undo' && !card.correction?.undoable)) return null;
-      return <ActionButton key={action} variant={variant} disabled={commands.blocked} onClick={() => {
+      if (!commands) return null;
+      return <ActionButton key={action} size="compact" variant={variant} disabled={commands.blocked} onClick={() => {
         if (action === 'claim') commands.run({ type: 'claim', pickRef: card.pickRef });
-        else if (action === 'undo') {
-          if (card.correction) commands.run({ type: 'undo', decisionRef: card.correction.decisionRef });
-        } else commands.open({ type: 'correct', pickRef: card.pickRef, title: card.problem, published: action === 'record_wrong' });
+        else commands.open({ type: 'correct', pickRef: card.pickRef, title: card.problem, published: action === 'record_wrong' });
       }}>{label}</ActionButton>;
     })}
   </span>;
@@ -57,6 +71,7 @@ function OpportunityCard({ card, domain, week, rules }: { card: PickCard; domain
   const restricted = card.problem === withdrawnSource;
   const replaced = restricted ? null : whyBackfill(card.why.backfill);
   const showReads = card.reads !== null || card.status === 'published' || card.status === 'hit' || card.status === 'miss';
+  const meta = [card.owner?.displayName, showReads ? `阅读 ${readout(card.reads)}` : null].filter(Boolean).join(' · ');
   return <li><article className={`${cards.card} ${styles.card}${restricted ? ` ${styles.withdrawn}` : ''}`} aria-labelledby={heading}>
     <div className={styles.cardHead}>
       <span className={cards.identifier} title={card.rank === null ? '排名未知' : `本周排名第 ${card.rank} 名`}>{card.rank === null ? '—' : String(card.rank).padStart(2, '0')}</span>
@@ -75,10 +90,11 @@ function OpportunityCard({ card, domain, week, rules }: { card: PickCard; domain
     </p>
     <p className={styles.cardWhy}>{restricted ? '保留本周入选名额。' : whyShort(card.why, rules)}</p>
     {replaced ? <p className={styles.replaced}>{replaced}</p> : null}
-    {!restricted ? <div className={styles.cardActions}>
-      <span className={styles.owner}>{card.owner?.displayName ?? '—'}{showReads ? ` · 阅读 ${readout(card.reads)}` : ''}</span>
+    {restricted ? null : <div className={styles.cardFoot}>
+      <CorrectionLine card={card} />
+      {meta ? <p className={styles.owner}>{meta}</p> : null}
       <PickActions card={card} domain={domain} />
-    </div> : null}
+    </div>}
   </article></li>;
 }
 
@@ -113,6 +129,13 @@ export function OpportunityPastWeek({ page, week }: { page: WeekPage; week: stri
   </div>;
 }
 
+const monthDayFormat = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: 'long', day: 'numeric' });
+/** 日期统一写成“12月28日”；无法识别时原样显示。 */
+function monthDay(value: string): string {
+  const time = Date.parse(`${value}T00:00:00+08:00`);
+  return Number.isFinite(time) ? monthDayFormat.format(time) : value;
+}
+
 const ineligibleReasons = {
   cooling_down: '冷却中', guardrail_blocked: '草稿被内容护栏拦下', no_valid_angle: '没有合格角度',
   no_live_voice: '没有未撤回原声', handed_to_reuse: '已移交复用',
@@ -134,11 +157,11 @@ export function OpportunityQueue({ page, week }: { page: WeekPage; week: string 
           {!page.queue.length ? <tr><td /><td colSpan={3}>当前没有候补。</td></tr> : null}
           {page.ineligible.map(item => <tr key={item.problemRef}>
             <td className={styles.num}>—</td><td>{item.problem}</td>
-            <td colSpan={2}>{ineligibleReasons[item.reason]}{item.until === null ? '' : ` · 至 ${item.until}`}</td>
+            <td colSpan={2}>{ineligibleReasons[item.reason]}{item.until === null ? '' : ` · 至 ${monthDay(item.until)}`}</td>
           </tr>)}
         </tbody>
       </table>
     </div>
-    {page.ineligibleTotal > page.ineligible.length ? <p className={styles.note}>不符合资格列表显示前 {readout(page.ineligible.length)} 条。</p> : null}
+    {page.ineligibleTotal > page.ineligible.length ? <p className={styles.tableNote}>不符合资格的问题只列出前 {readout(page.ineligible.length)} 个。</p> : null}
   </details>;
 }

@@ -44,9 +44,9 @@ function rankPhrase(rank: WhyFacts['rank']) {
   return rank.position === null ? '排名 —' : `排第 ${readout(rank.position)} 名`;
 }
 
+/** 卡片理由只说缺口；排名由卡片编号表达，递补由徽标和替换说明表达。 */
 export function whyShort(facts: WhyFacts, rules: Rules): string {
-  const rank = facts.rank.inQueue ? '在候补中' : rankPhrase(facts.rank);
-  return `${gapLines(facts.gap, rules).short}；${rank}${facts.backfill === null ? '' : '，递补入选'}`;
+  return gapLines(facts.gap, rules).short;
 }
 
 export function whyFull(facts: WhyFacts, rules: Rules) {

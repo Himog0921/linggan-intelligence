@@ -323,6 +323,24 @@
           "destructive_only_inside_more_menu_with_confirmation",
           "no_texture_in_table_body"
         ]
+      },
+      "compactAction": {
+        "id": "C09-COMPACT-001",
+        "status": "accepted",
+        "date": "2026-12-09",
+        "decision": "Mog 认为机会卡的领取、打开草稿按钮过大，要求界面简洁、清晰、有重点，并确认新建一档合适的共享 token",
+        "scope": "C09 size=compact; dense surfaces such as cards and side decision panels; default size and every variant role unchanged",
+        "size": {
+          "height": 32,
+          "padX": 12,
+          "tail": 16,
+          "quietHeight": 24
+        },
+        "rules": [
+          "same_variants_material_and_states_as_default",
+          "use_inside_cards_lists_and_side_panels; dialogs_forms_and_page_level_actions_keep_default",
+          "one_size_per_action_group"
+        ]
       }
     },
     "shell-layout": {
@@ -1597,7 +1615,7 @@
     },
     {
       "path": "docs/design/lids/control-material.json",
-      "sha256": "ef5443e06752a4226a54505c62d3bcdb3aaac8565979e60bbc62429f063e3dba"
+      "sha256": "402303bee6350ad05c30eaad76d2e5267f6cf60f915e604e8161a6f6f22e7230"
     },
     {
       "path": "docs/design/lids/shell-layout.json",
@@ -1644,7 +1662,7 @@
     "interactions": 32,
     "businessBlocks": 41
   },
-  "fingerprint": "34b118cf651adbd4faca991f74f97a843d52b8fe192d10f699dbc204aa836bfd",
+  "fingerprint": "e86c66d1453849e5a416e2fbaff4a02049d86a69d97f853721c2d103c2828d8e",
   "sharedComponents": {
     "C09": {
       "name": "动作按钮",
@@ -1663,6 +1681,10 @@
         "quiet",
         "loading"
       ],
+      "sizes": [
+        "default",
+        "compact"
+      ],
       "states": [
         "idle",
         "focus",
@@ -1674,7 +1696,8 @@
       "owns": [
         "原生button与显式type",
         "忙碌禁用与aria-busy",
-        "M2材质和标签宽度"
+        "M2材质和标签宽度",
+        "default与compact两档尺寸（compact参数见control-material.json的C09-COMPACT-001）"
       ],
       "excludes": [
         "导航资格",
@@ -1693,7 +1716,9 @@
         "apps/web/src/pages/collection/tasks/TasksPage.tsx",
         "apps/web/src/pages/ops/LedgerPage.tsx",
         "apps/web/src/pages/ops/TargetDialog.tsx",
-        "apps/web/src/pages/workbench/WorkbenchPage.tsx"
+        "apps/web/src/pages/workbench/WorkbenchPage.tsx",
+        "apps/web/src/pages/opportunity/v2/OpportunityCards.tsx",
+        "apps/web/src/shared/actionClassName.ts"
       ],
       "certified": false,
       "nativeStates": [

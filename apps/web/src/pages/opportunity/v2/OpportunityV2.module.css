@@ -18,44 +18,52 @@
 /* 页头：左标题与说明，右侧一行近 4 周表现。 */
 .head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: var(--lgi-space-2) var(--lgi-space-6); }
 .head h1 { margin: 0; font: var(--lgi-type-page-weight) var(--lgi-type-page-size) / var(--lgi-type-page-leading) var(--lgi-font-ui); }
-.head p { margin: var(--lgi-space-1) 0 0; color: var(--lgi-muted); font-size: var(--lgi-type-label-size); }
+.headMeta { display: flex; flex-wrap: wrap; gap: var(--lgi-space-1) var(--lgi-space-4); margin: var(--lgi-space-1) 0 0; color: var(--lgi-muted); font-size: var(--lgi-type-label-size); }
 .note { display: block; margin-top: var(--lgi-space-1); }
+.notices { display: grid; gap: var(--lgi-space-2); }
+.notices > * { margin: 0; }
+.failure { display: grid; gap: var(--lgi-space-4); }
+.failure [role="alert"] { display: grid; justify-items: start; gap: var(--lgi-space-3); }
+.failure [role="alert"] p { margin: 0; }
 
-/* 近 4 周表现：页头右侧一行读数，「每周明细」展开分段条（沿用评论研究的 research-bar 语言）。 */
+/* 近 4 周表现：页头右侧一行读数，「每周明细」展开为紧凑小表。 */
 .pulse { display: flex; flex-wrap: wrap; align-items: center; gap: var(--lgi-space-1) var(--lgi-space-4); margin: 0; color: var(--lgi-muted); font-size: var(--lgi-type-label-size); }
 .pulse b { color: var(--lgi-ink); font-family: var(--lgi-font-data); font-weight: var(--lgi-weight-semibold); }
 .pulse > span { display: inline-flex; align-items: center; gap: var(--lgi-space-1); white-space: nowrap; }
 .textToggle { border: 0; padding: 0; background: transparent; color: var(--lgi-ink); font: inherit; text-decoration: underline; text-decoration-color: var(--lgi-border-strong); text-underline-offset: var(--lgi-space-1); cursor: pointer; }
 .textToggle:hover { color: var(--lgi-signal-ink); text-decoration-color: currentColor; }
 .textToggle:focus-visible { outline: 2px solid var(--lgi-focus); outline-offset: var(--lgi-space-1); }
-.perfWeeks { padding: var(--lgi-space-4); background: var(--lgi-canvas-low); }
-.weeks { display: grid; gap: var(--lgi-space-2); max-width: calc(var(--lgi-space-24) * 7); margin: 0; padding: 0; list-style: none; }
-.weeks li { display: grid; grid-template-columns: var(--lgi-space-16) minmax(0, 1fr) var(--lgi-space-12); gap: var(--lgi-space-3); align-items: center; color: var(--lgi-muted); font-size: var(--lgi-text-label); }
-.weeks li > :last-child { justify-self: end; color: var(--lgi-ink); }
-.weeks b { font-family: var(--lgi-font-data); font-variant-numeric: tabular-nums; }
-.rail { display: flex; height: var(--lgi-cr-rail); overflow: hidden; background: var(--lgi-canvas-sunken); }
-.rail i { display: block; height: 100%; flex: none; }
-.hit { background: var(--lgi-success-dot); }
-.miss { background: var(--lgi-body); }
-.unpub { background: var(--lgi-canvas-sunken); box-shadow: inset 0 0 0 1px var(--lgi-border); }
-.legend { display: flex; flex-wrap: wrap; align-items: center; gap: var(--lgi-space-1) var(--lgi-space-3); margin-top: var(--lgi-space-3); color: var(--lgi-muted); font-size: var(--lgi-text-calibration); }
-.legend > span { display: inline-flex; align-items: center; gap: var(--lgi-space-1); white-space: nowrap; }
-.legend i { display: inline-block; width: var(--lgi-space-2); height: var(--lgi-space-2); }
-.legend b { color: var(--lgi-ink); font-family: var(--lgi-font-data); font-weight: var(--lgi-weight-semibold); }
+.perfWeeks { display: grid; justify-items: end; gap: var(--lgi-space-2); }
+.perfWeeks[hidden] { display: none; }
+.perfWeeks .weekTable { width: auto; }
+.weekTable th[scope="row"] { border-bottom: 0; color: var(--lgi-muted); font-weight: var(--lgi-type-label-weight); text-align: left; padding: var(--lgi-space-2) var(--lgi-space-6) var(--lgi-space-2) 0; }
+.weekTable .num { padding-left: var(--lgi-space-6); }
+.pending { color: var(--lgi-muted); }
+.tableNote { margin: 0; color: var(--lgi-muted); font-size: var(--lgi-type-label-size); }
 
 /* Z04-T 工作工具栏：功能页 C 型，在当前工作区内吸顶。
    top 取负的工作区上内边距，吸顶时贴住可视区顶边；不再用负外边距，避免盖住上方内容。 */
-.toolbar { position: sticky; top: calc(var(--lgi-space-6) * -1); z-index: var(--lgi-z-sticky); display: flex; flex-wrap: wrap; align-items: center; gap: var(--lgi-space-3); padding: var(--lgi-space-2) 0; background: var(--lgi-canvas); }
+.toolbar { position: sticky; top: calc(var(--lgi-space-6) * -1); z-index: var(--lgi-z-sticky); display: grid; gap: var(--lgi-space-2); padding: var(--lgi-space-2) 0; background: var(--lgi-canvas); }
+.toolbarRow { display: flex; flex-wrap: wrap; align-items: center; gap: var(--lgi-space-3); }
 .toolbar .result { margin-left: var(--lgi-space-2); }
+
+/* 操作回执：吸顶工具栏下方一条轻提示，滚动时仍在视野里；无回执时只保留读屏播报区。 */
+.feedback { display: flex; flex-wrap: wrap; align-items: center; gap: var(--lgi-space-2) var(--lgi-space-4); padding: var(--lgi-space-2) var(--lgi-space-3); background: var(--lgi-canvas-low); font-size: var(--lgi-type-label-size); }
+.feedbackText { color: var(--lgi-ink); }
+.feedbackText:focus { outline: none; }
+.feedbackText a { color: var(--lgi-ink); text-underline-offset: var(--lgi-space-1); }
 .field { width: var(--lgi-cr-filter-width); min-width: 0; max-width: 100%; }
 
 /* Z04-R 结果与范围：小字摘要，不做大读数。 */
 .result { display: flex; flex-wrap: wrap; gap: var(--lgi-space-1) var(--lgi-space-4); margin: 0; color: var(--lgi-muted); font-size: var(--lgi-text-label); }
 .result b { color: var(--lgi-ink); font-family: var(--lgi-font-data); font-weight: var(--lgi-weight-semibold); }
 
-/* 已自动处理：每件一行，徽标 + 句子，不用提示框。 */
-.events { display: grid; gap: var(--lgi-space-1); margin: 0; padding: 0; list-style: none; font-size: var(--lgi-type-label-size); }
-.events li { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--lgi-space-1) var(--lgi-space-3); overflow-wrap: anywhere; }
+/* 本周变动：每件一句话，徽标或运营名字在句首，撤销跟在句尾；窄屏时整句自然折行。 */
+.events { display: grid; gap: var(--lgi-space-1); margin: 0; padding: 0; list-style: none; color: var(--lgi-body); font-size: var(--lgi-type-label-size); line-height: var(--lgi-type-label-leading); }
+.events li { overflow-wrap: anywhere; }
+.events li > :first-child { margin-right: var(--lgi-space-1); }
+.events li button { margin-left: var(--lgi-space-2); vertical-align: baseline; }
+.actor { color: var(--lgi-ink); font-weight: var(--lgi-weight-semibold); }
 
 /* 紧凑卡片：沿用 P04 外框（边框、硬投影、整卡入口、编号块），内边距 16，内容五行，组内只靠间距。
    4 / 3 / 2 / 1 列随工作区宽度变化。 */
@@ -70,14 +78,16 @@
 .cardNums span { display: inline-flex; align-items: baseline; gap: var(--lgi-space-1); }
 .cardNums b { color: var(--lgi-ink); font: var(--lgi-type-section-weight) var(--lgi-type-section-size) / var(--lgi-type-section-leading) var(--lgi-font-data); font-variant-numeric: tabular-nums; }
 .cardWhy { display: -webkit-box; margin: 0; overflow: hidden; color: var(--lgi-body); font-size: var(--lgi-type-label-size); line-height: var(--lgi-type-label-leading); -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
-.owner { min-width: 0; overflow: hidden; color: var(--lgi-muted); font-size: var(--lgi-type-label-size); text-overflow: ellipsis; white-space: nowrap; }
+.owner { min-width: 0; margin: 0; overflow: hidden; color: var(--lgi-muted); font-size: var(--lgi-type-label-size); text-overflow: ellipsis; white-space: nowrap; }
+.correction { display: flex; flex-wrap: wrap; align-items: center; gap: var(--lgi-space-1) var(--lgi-space-2); margin: 0; color: var(--lgi-warning); font-size: var(--lgi-type-label-size); }
 .limitation { margin: 0; color: var(--lgi-muted); font-size: var(--lgi-type-label-size); }
 @container (max-width: 1080px) { .cards { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @container (max-width: 800px) { .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @container (max-width: 520px) { .cards { grid-template-columns: minmax(0, 1fr); } }
 
-/* 卡片内动作压在整卡链接之上（链接 ::after 为 z-index 1）。 */
-.cardActions { position: relative; z-index: var(--lgi-z-stage); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--lgi-space-2); margin-top: auto; padding-top: var(--lgi-space-1); }
+/* 卡片底部：纠正说明、负责人与阅读、动作各占一行并贴底，同排卡片动作对齐。
+   压在整卡链接之上（链接 ::after 为 z-index 1）。 */
+.cardFoot { position: relative; z-index: var(--lgi-z-stage); display: grid; justify-items: start; gap: var(--lgi-space-2); margin-top: auto; padding-top: var(--lgi-space-2); }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--lgi-space-2); }
 .withdrawn .cardTitle { color: var(--lgi-muted); }
 
@@ -97,5 +107,5 @@
 
 @media (max-width: 820px) {
   .toolbar { position: static; }
-  .toolbar .result { margin-left: 0; }
+  .toolbar .result { flex-basis: 100%; margin-left: 0; }
 }

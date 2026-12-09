@@ -73,7 +73,7 @@ function EvidencePages<T>({ scopeKey, load, onEvidence, onUnavailable, noun, emp
 
 function CommentRows({ domain, items }: { domain: string; items: Voice[] }) {
   return <div className={styles.scroll} role="region" aria-label="评论表格" tabIndex={0}>
-    <table className={styles.table} aria-label="评论">
+    <table className={`${styles.table} ${styles.stack}`} aria-label="评论">
       <thead><tr>
         <th scope="col">原声</th><th scope="col" className={styles.num}>点赞</th><th scope="col">评论时间</th>
         <th scope="col">所在作品</th><th scope="col"><span className="v7-sr-only">操作</span></th>
@@ -82,11 +82,11 @@ function CommentRows({ domain, items }: { domain: string; items: Voice[] }) {
         {item.tombstone ? <td colSpan={5} className={styles.muted}>已撤回</td> : <>
           <td className={styles.quote}>{item.text ?? '—'}</td>
           <td className={styles.num}>{readout(item.likes)}</td>
-          <td>{item.commentedOn === null ? '—' : <>
+          <td className={styles.time}>{item.commentedOn === null ? '—' : <>
             <time dateTime={item.commentedOn}>{item.commentedOn}</time>
             <span className={styles.meta}>{item.timeBasis === 'platform' ? '平台时间' : item.timeBasis === 'first_observed' ? '首次入档' : '依据未知'}</span>
           </>}</td>
-          <td>{item.work.title ?? '—'}</td>
+          <td className={styles.workCell}>{item.work.title ?? '—'}</td>
           <td><Link className={styles.sourceLink} to={opportunityCommentLink(domain, item.commentRef)}>查看原评论</Link></td>
         </>}
       </tr>)}</tbody>

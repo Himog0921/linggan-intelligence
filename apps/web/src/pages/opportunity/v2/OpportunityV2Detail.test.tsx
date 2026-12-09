@@ -197,6 +197,15 @@ describe('机会卡 v2 详情页', () => {
     expect(history).toHaveTextContent('—');
   });
 
+  it('未入选的问题把决策依据称为排名依据，状态只在决策栏出现一次', async () => {
+    const detail = detailFixture();
+    mount({ data: { ...detail, pick: null, why: { ...detail.why, rank: { ...detail.why.rank, position: 11, inQueue: true } } } });
+    const decision = await screen.findByRole('complementary', { name: '选题决策' });
+    expect(within(decision).getByRole('heading', { name: '排名依据' })).toBeVisible();
+    expect(within(decision).queryByRole('heading', { name: '为什么选它' })).toBeNull();
+    expect(screen.getAllByText('候补')).toHaveLength(1);
+  });
+
   it('可用草稿链接使用工作台地址，可以标记选错', async () => {
     const { pick, ...data } = detailFixture();
     mount({ data: { ...data, pick: pickCard({ ...pick, status: 'writing', actions: ['open_draft', 'mark_wrong'],

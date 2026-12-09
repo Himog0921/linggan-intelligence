@@ -51,7 +51,8 @@ afterEach(() => {
 describe('机会卡 v2 首页', () => {
   it('显示已完成选择后的空名单', async () => {
     setup({ page: weekPageFixture({ picks: [], weekStats: { ...weekPageFixture().weekStats, validPicks: 0 } }) });
-    expect(await screen.findByText('本周没有机会入选。')).toBeVisible();
+    expect(await screen.findByText('本周没有机会入选')).toBeVisible();
+    expect(screen.getByText(/没有可选的问题。下次选题/)).toBeVisible();
     expect(screen.queryByText('本周名单生成中')).toBeNull();
   });
 
@@ -61,13 +62,14 @@ describe('机会卡 v2 首页', () => {
       const base = weekPageFixture();
       setup({ page: { ...base, picks: [], week: { ...base.week, pickedAt: null },
         data: { ...base.data, state: 'refreshing', reason: '过时的内部原因' } } });
-      expect(await screen.findByText('本周名单生成中')).toBeVisible();
+      expect(await screen.findByText(late ? '本周名单还没生成' : '本周名单生成中')).toBeVisible();
       expect(screen.queryByText('过时的内部原因')).toBeNull();
+      expect(screen.queryByRole('combobox', { name: '机会类型' })).toBeNull();
       expect(Boolean(screen.queryByText('已过上海时间周一中午，系统尚未生成本周名单。'))).toBe(late);
     },
   );
 
-  it('支持已触发与更新中，同时逐行显示已自动处理', async () => {
+  it('支持已触发与更新中，同时逐行显示本周变动', async () => {
     const base = weekPageFixture();
     setup({ page: { ...base, data: { ...base.data, state: 'refreshing' },
       autoProtection: { state: 'triggered', rule: 'zero_hits_15', detail: '窗口达到发布门槛且未命中', triggeredAt: '2026-12-07T01:00:00Z' },
@@ -75,9 +77,18 @@ describe('机会卡 v2 首页', () => {
         problem: '合成的纠正问题', rank: 2, actor: { type: 'system' }, backfillProblem: null, reason: 'other', undoable: true }] } });
     expect(await screen.findByText('自动保护已触发：窗口达到发布门槛且未命中。')).toBeVisible();
     expect(screen.getByText('部分机会的数据正在更新，数字可能稍后变化。')).toBeVisible();
-    const events = screen.getByRole('list', { name: '已自动处理' });
-    expect(within(events).getByRole('listitem')).toHaveTextContent('合成的纠正问题');
+    const events = screen.getByRole('list', { name: '本周变动' });
+    expect(within(events).getByRole('listitem')).toHaveTextContent('自动处理 标记第 2 名「合成的纠正问题」选错');
     expect(events.querySelector('[data-lids-component="C43"]')).toBeNull();
+  });
+
+  it('人工纠正写运营名字，不标为自动处理', async () => {
+    setup({ page: weekPageFixture({ handled: [{ decisionRef: 'human-event', at: '2026-12-07T01:00:00Z', kind: 'marked_wrong',
+      problem: '合成的纠正问题', rank: 3, actor: { type: 'human', memberRef: 'm', displayName: '合成运营' },
+      backfillProblem: '合成递补', reason: 'other', undoable: false }] }) });
+    const events = await screen.findByRole('list', { name: '本周变动' });
+    expect(within(events).getByRole('listitem')).toHaveTextContent('合成运营 标记第 3 名「合成的纠正问题」选错，由「合成递补」递补');
+    expect(within(events).queryByText('自动处理')).toBeNull();
   });
 
   it.each([
@@ -127,18 +138,19 @@ describe('机会卡 v2 首页', () => {
     expect(await screen.findByText(/阅读 —/)).toBeVisible();
     expect(screen.getByText(/阅读 0/)).toBeVisible();
     await userEvent.click(screen.getByRole('button', { name: '每周明细' }));
-    expect(screen.getByText('其他来源包括外部爆款改写与我方复用')).toBeVisible();
+    expect(screen.getByText(/其他来源包括外部爆款改写与我方复用/)).toBeVisible();
   });
 
-  it('每周条形图为未知结果留出空间', async () => {
+  it('每周明细用小表区分已知零、未知和待成熟', async () => {
     const base = weekPageFixture();
     setup({ page: { ...base, performance: { ...base.performance, weeks: [
-      { week: base.week.week, weekLabel: base.week.weekLabel, picked: 8, hit: 1, publishedMiss: 0, withdrawnUnpublished: null },
+      { week: '2026-11-30', weekLabel: '第 49 周', picked: 8, hit: 1, publishedMiss: 0, withdrawnUnpublished: null },
+      { week: base.week.week, weekLabel: base.week.weekLabel, picked: 8, hit: null, publishedMiss: null, withdrawnUnpublished: null },
     ] } } });
     await userEvent.click(await screen.findByRole('button', { name: '每周明细' }));
-    const rail = screen.getByRole('img', { name: '命中 1，发布未命中 0，撤回未发布 —' });
-    expect(within(rail).getByTitle('命中 1')).toHaveStyle({ width: '12.5%' });
-    expect(within(rail).queryByTitle('发布未命中 0')).toBeNull();
+    const table = screen.getByRole('table', { name: '近 4 周每周结果' });
+    expect(within(table).getByRole('row', { name: /第 49 周/ })).toHaveTextContent('第 49 周810—');
+    expect(within(table).getByRole('row', { name: /第 50 周/ })).toHaveTextContent('第 50 周8待成熟');
   });
 
   it('周日晚保持打开的首页在跨周后读取新名单', async () => {

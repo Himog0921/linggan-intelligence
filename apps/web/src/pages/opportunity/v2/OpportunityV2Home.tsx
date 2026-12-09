@@ -13,7 +13,7 @@ import { useOpportunityCommands } from './commandContext';
 import { OpportunityPerformance } from './OpportunityPerformance';
 import { opportunityV2Link } from './routes';
 import type { OpportunityKind, WeekPage } from './types';
-import { correctionReasons, opportunityKinds, readout } from './why';
+import { opportunityKinds, readout } from './why';
 import styles from './OpportunityV2.module.css';
 
 type KindFilter = 'all' | OpportunityKind;
@@ -23,7 +23,6 @@ const kindOptions = [
 ];
 const date = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: 'long', day: 'numeric' });
 const dateTime = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: 'long', day: 'numeric', weekday: 'short', hour: '2-digit', minute: '2-digit' });
-const relative = new Intl.RelativeTimeFormat('zh-CN', { numeric: 'auto' });
 
 function safeDate(value: string | null, formatter: Intl.DateTimeFormat): string {
   if (value === null) return '—';
@@ -31,12 +30,11 @@ function safeDate(value: string | null, formatter: Intl.DateTimeFormat): string 
   return Number.isFinite(time) ? formatter.format(time) : '—';
 }
 
-function refreshedAt(asOf: string | null, now: number): string {
-  if (asOf === null) return '数据截至 —';
-  const time = Date.parse(asOf);
-  if (!Number.isFinite(time)) return '数据截至 —';
-  const hours = Math.floor(Math.max(0, now - time) / 3_600_000);
-  return hours === 0 ? '数据在一小时内更新' : `${relative.format(-hours, 'hour')}更新`;
+const cutoff = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+
+/** 首页与详情统一写成“数据截至 12月9日 09:00”。 */
+function dataCutoff(asOf: string | null): string {
+  return `数据截至 ${safeDate(asOf, cutoff)}`;
 }
 
 function useNow() {
@@ -48,39 +46,44 @@ function useNow() {
   return now;
 }
 
-const eventLabels: Record<WeekPage['handled'][number]['kind'], string> = {
-  guardrail_blocked: '被内容护栏拦下', marked_wrong: '已标记选错', recorded_wrong: '已记为选错', backfilled: '已递补', undone: '已撤销纠正',
-};
+/** 一件事一句话；原因留在卡片上。人工事件直接写运营名字，系统事件标“自动处理”。 */
+function eventSentence(event: WeekPage['handled'][number]): string {
+  const rank = event.rank === null ? '' : `第 ${readout(event.rank)} 名`;
+  const backfill = event.backfillProblem === null ? '' : `，由「${event.backfillProblem}」递补`;
+  switch (event.kind) {
+    case 'marked_wrong': return `标记${rank}「${event.problem}」选错${backfill}`;
+    case 'recorded_wrong': return `将${rank}「${event.problem}」记为选错`;
+    case 'guardrail_blocked': return `${rank}「${event.problem}」被内容护栏拦下${backfill}`;
+    case 'backfilled': return `${rank}「${event.problem}」已递补`;
+    case 'undone': return `撤销了${rank}「${event.problem}」的纠正`;
+  }
+}
 
 function Handled({ events }: { events: WeekPage['handled'] }) {
   const commands = useOpportunityCommands();
   if (!events.length) return null;
-  return <ul className={styles.events} aria-label="已自动处理">
+  return <ul className={styles.events} aria-label="本周变动">
     {events.map(event => <li key={event.decisionRef}>
-      <OpportunityBadge tone="warning">已自动处理</OpportunityBadge>
-      <span>{event.rank === null ? '' : `第 ${readout(event.rank)} 名 `}「{event.problem}」{eventLabels[event.kind]}
-        {event.reason === null ? '' : `（${correctionReasons[event.reason]}）`}
-        {event.backfillProblem === null ? '' : `，「${event.backfillProblem}」已递补`}。</span>
-      {event.undoable && event.problem !== '来源已撤回' && commands ? <ActionButton variant="quiet" disabled={commands.blocked}
-        onClick={() => commands.run({ type: 'undo', decisionRef: event.decisionRef })}>撤销</ActionButton> : null}
+      {event.actor.type === 'human' ? <b className={styles.actor}>{event.actor.displayName}</b>
+        : <OpportunityBadge tone="unknown">自动处理</OpportunityBadge>}
+      {' '}{eventSentence(event)}
+      {event.undoable && event.problem !== '来源已撤回' && commands ? <> <ActionButton size="compact" variant="quiet" disabled={commands.blocked}
+        onClick={() => commands.run({ type: 'undo', decisionRef: event.decisionRef })}>撤销</ActionButton></> : null}
     </li>)}
   </ul>;
 }
 
 function WeekResult({ page, visible }: { page: WeekPage; visible: number | null }) {
   const stats = page.weekStats;
-  const { range } = page.week;
   if (!page.week.isCurrent) {
     const historical = page.performance.weeks.find(item => item.week === page.week.week);
     return <p className={styles.result}>
-      <span>{safeDate(range.start, date)}—{safeDate(range.end, date)}</span>
       <span>入选 <b>{readout(historical?.picked ?? stats.validPicks)}</b></span>
       <span>已发布 <b>{readout(stats.published)}</b></span>
       <span>命中 <b>{readout(historical?.hit ?? null)}</b></span>
     </p>;
   }
   return <p className={styles.result} aria-live="polite">
-    <span>{safeDate(range.start, date)}—{safeDate(range.end, date)}</span>
     <span>有效入选 <b>{readout(stats.validPicks)} / {readout(stats.quota)}</b></span>
     <span>已领取 <b>{readout(stats.claimed)}</b></span>
     <span>已发布 <b>{readout(stats.published)}</b></span>
@@ -96,41 +99,58 @@ function WeekContent({ page, domain, week }: { page: WeekPage; domain: string; w
   const now = useNow();
   const planning = page.week.isCurrent && page.week.pickedAt === null;
   const overdue = planning && now >= Date.parse(`${page.week.week}T12:00:00+08:00`);
-  const replacement = useOpportunityCommands()?.replacement;
+  const commands = useOpportunityCommands();
+  const replacement = commands?.replacement;
+  const notice = commands?.notice ?? null;
   const filtered = kind === 'all' ? page.picks : page.picks.filter(card => card.kind === kind);
   const weekOptions = [{ value: 'current', label: page.week.isCurrent ? `本周 · ${page.week.weekLabel}` : '本周' },
     ...page.availableWeeks.filter(item => !page.week.isCurrent || item.week !== page.week.week)
       .map(item => ({ value: item.week, label: item.weekLabel }))];
   if (!page.week.isCurrent && !weekOptions.some(option => option.value === week)) weekOptions.push({ value: week, label: page.week.weekLabel });
+  const { range } = page.week;
+  const notices = [
+    page.autoProtection.state === 'triggered' ? <InlineNotice key="protection" tone="error">自动保护已触发：{page.autoProtection.detail}。</InlineNotice> : null,
+    page.data.state === 'refreshing' && !planning ? <InlineNotice key="refreshing">部分机会的数据正在更新，数字可能稍后变化。</InlineNotice> : null,
+    page.data.state === 'unavailable' && page.week.isCurrent && !planning ? <InlineNotice key="unavailable" tone="warning">本周快照暂不可用。</InlineNotice> : null,
+  ].filter(Boolean);
+  const nextPick = safeDate(page.week.nextPickAt, dateTime);
+  const emptyReason = page.queue.length === 0 && page.ineligibleTotal === 0 ? '没有可选的问题。'
+    : `候补 ${readout(page.queue.length)} 个，不符合资格 ${readout(page.ineligibleTotal)} 个，原因见下方列表。`;
   return <>
     <OpportunityPerformance page={page} header={<div>
       <h1>机会首页</h1>
-      <p>每周一自动选题，选错可以纠正，名额自动递补。下次选题：{safeDate(page.week.nextPickAt, dateTime)} · {refreshedAt(page.data.asOf, now)}</p>
+      <p className={styles.headMeta}>
+        <span>{page.week.weekLabel} · {safeDate(range.start, date)}—{safeDate(range.end, date)}</span>
+        <span>{dataCutoff(page.data.asOf)}</span>
+        {page.week.isCurrent ? <span>下次选题 {nextPick}</span> : null}
+      </p>
     </div>} />
-    {page.autoProtection.state === 'triggered' ? <InlineNotice tone="error">自动保护已触发：{page.autoProtection.detail}。</InlineNotice> : null}
-    {page.data.state === 'refreshing' && !planning ? <InlineNotice>部分机会的数据正在更新，数字可能稍后变化。</InlineNotice> : null}
-    {page.data.state === 'unavailable' && page.week.isCurrent && !planning ? <p className={styles.note} role="status">本周快照暂不可用。</p> : null}
+    {notices.length ? <div className={styles.notices}>{notices}</div> : null}
     <Handled events={page.handled} />
     <div className={styles.toolbar} role="group" aria-label="机会筛选">
-      <div className={styles.field}>
-        <SelectField label="周次" value={page.week.isCurrent ? 'current' : week} options={weekOptions} compact
-          onChange={value => { setKind('all'); void navigate(opportunityV2Link(domain, value)); }} />
+      <div className={styles.toolbarRow}>
+        <div className={styles.field}>
+          <SelectField label="周次" value={page.week.isCurrent ? 'current' : week} options={weekOptions} compact
+            onChange={value => { setKind('all'); void navigate(opportunityV2Link(domain, value)); }} />
+        </div>
+        {page.week.isCurrent && !planning ? <div className={styles.field}><SelectField<KindFilter> label="机会类型" value={kind} options={kindOptions} onChange={setKind} compact /></div> : null}
+        {!planning ? <WeekResult page={page} visible={page.week.isCurrent && kind !== 'all' ? filtered.length : null} /> : null}
       </div>
-      {page.week.isCurrent ? <div className={styles.field}><SelectField<KindFilter> label="机会类型" value={kind} options={kindOptions} onChange={setKind} compact /></div> : null}
-      {!planning ? <WeekResult page={page} visible={page.week.isCurrent && kind !== 'all' ? filtered.length : null} /> : null}
+      {notice}
     </div>
     {planning ? <div className={overdue ? styles.overdue : undefined} role={overdue ? 'alert' : 'status'}>
-      <EmptyState title="本周名单生成中">{overdue ? '已过上海时间周一中午，系统尚未生成本周名单。' : undefined}</EmptyState>
+      <EmptyState title={overdue ? '本周名单还没生成' : '本周名单生成中'}>
+        {overdue ? '已过上海时间周一中午，系统尚未生成本周名单。' : `名单生成后会出现在这里。下次选题 ${nextPick}。`}
+      </EmptyState>
     </div> : null}
     {!planning && page.week.isCurrent ? <>
       {filtered.length || (kind === 'all' && replacement) ? <OpportunityCards page={page} picks={filtered} week={week} showReplacement={kind === 'all'} />
-        : <EmptyState title={kind === 'all' ? '本周没有机会入选。' : '本周没有该类型的入选。'}>
-          {kind !== 'all' ? '可以切换到全部机会类型。' : undefined}
-        </EmptyState>}
+        : kind === 'all' ? <EmptyState title="本周没有机会入选">{emptyReason}下次选题 {nextPick}。</EmptyState>
+          : <EmptyState title="本周没有该类型的入选">可以切换到全部机会类型。</EmptyState>}
       <OpportunityQueue page={page} week={week} />
     </> : null}
-    {!page.week.isCurrent ? (page.picks.length ? <OpportunityPastWeek page={page} week={week} /> : <EmptyState title="该周没有入选记录。" />) : null}
-    <p className={styles.limitation}>提及人数反映讨论热度。判断问题对用户的重要性还要结合其他证据。评论只代表愿意留言的人，每篇作品只采集平台排序靠前的部分评论。</p>
+    {!page.week.isCurrent ? (page.picks.length ? <OpportunityPastWeek page={page} week={week} /> : <EmptyState title="该周没有入选记录" />) : null}
+    <p className={styles.limitation}>每周一自动选题，选错可以纠正，名额自动递补。提及人数反映讨论热度，判断问题对用户的重要性还要结合其他证据。评论只代表愿意留言的人，每篇作品只采集平台排序靠前的部分评论。</p>
   </>;
 }
 
@@ -149,8 +169,11 @@ export function OpportunityV2Home({ domain, week }: { domain: string; week: stri
     },
   });
   const page = query.data;
-  const content = query.isError ? <div role="alert"><h1>机会首页</h1><p>{opportunityV2ErrorMessage(query.error)}</p>
-    <ActionButton onClick={() => void query.refetch()}>重试</ActionButton></div>
+  const content = query.isError ? <div className={styles.failure}>
+    <header className={styles.head}><div><h1>机会首页</h1></div></header>
+    <div role="alert"><p>{opportunityV2ErrorMessage(query.error)}</p>
+      <ActionButton onClick={() => void query.refetch()}>重试</ActionButton></div>
+  </div>
     : page ? <WeekContent page={page} domain={domain} week={week} />
       : <p role="status">正在读取机会名单…</p>;
   return <div className={`${cards.page} ${styles.homePage}`}>

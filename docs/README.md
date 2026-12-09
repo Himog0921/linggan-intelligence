@@ -32,7 +32,7 @@
 
 - [Playbook v2](opportunity/playbook-v2.md)：v2 唯一规格来源，2026-12-07 定稿；产品合同、架构、前端规格、字段级接口定义、硬约束、迁移路径与 V0–D 实施任务卡。取代 v1 手册。
 - [v2 GA 计划](opportunity/GA_PLAN_V2.md)：阶段 A 合并后的本机上线、试运行周、观察期统计口径、每周只读查询与 GA 判定。
-- [机会卡 v2 界面走查](audits/opportunity-v2-ui-walkthrough-2026-12-09.md)：2026-12-09 合成数据下的审美与排版走查；6 条应修、13 条排版细节、3 项待拍板，尚未修改。
+- [机会卡 v2 界面走查](audits/opportunity-v2-ui-walkthrough-2026-12-09.md)：2026-12-09 合成数据下的审美与排版走查；6 条应修、13 条排版细节、3 项裁定及修改结果；C09 新增紧凑尺寸。
 - [v2 前端定稿演示](opportunity/v2-demo/README.md)：版本 1796623632-b50b 的参考源码与构建说明，不进构建、不进测试。
 - [实施手册](opportunity/playbook.md)：v1.3，T0.1b 至 T3 与采集侧 Stage C 的任务卡、规格与验收；阶段 D 完成后归档。
 - [裁定记录](opportunity/DECISIONS.md)：D-001 至 D-078（D-071 至 D-078 为 v2 开工裁定），与实施手册同等约束。

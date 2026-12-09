@@ -169,6 +169,8 @@ describe('机会卡 v2 命令', () => {
     await user.click(await screen.findByRole('button', { name: '重试操作' }));
     await user.click(await screen.findByRole('button', { name: '重试操作' }));
     expect(await screen.findByText('已领取。')).toBeVisible();
+    // 回执放在吸顶工具栏下方，而不是页面标题上方。
+    expect(within(screen.getByRole('group', { name: '机会筛选' })).getByText('已领取。')).toBeVisible();
     expect(writes).toEqual([writes[0], writes[0], writes[0]]);
   });
 
@@ -215,6 +217,7 @@ describe('机会卡 v2 命令', () => {
     await user.click(within(dialog).getByRole('radio', { name: '近期做过类似选题' }));
     await user.click(within(dialog).getByRole('button', { name: '确认记为选错' }));
     expect(await screen.findByRole('button', { name: '撤销' })).toBeEnabled();
+    expect(screen.getByText('已记为选错 · 近期做过类似选题')).toBeVisible();
     expect(screen.getByText('阅读 600', { exact: false })).toBeVisible();
     expect(screen.queryByText(/候补已用完/)).toBeNull();
   });
