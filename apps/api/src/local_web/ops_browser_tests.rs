@@ -37,6 +37,10 @@ async fn operations_five_pages_real_chain_browser_proof() {
     export.accounts[1]["followerCount"] = json!(0);
     export.accounts[1]["profileUrl"] = json!("打开抖音查看主页 https://v.douyin.com/SYN/");
     export.accounts[0]["accountName"] = json!("SYNTHETIC 账号甲");
+    export.accounts[0]["profileUrl"] = json!(format!(
+        "http://www.xiaohongshu.com/user/profile/{}",
+        ops::NOTE_1
+    ));
     for index in 0..60 {
         let id = format!("page-{index:02}");
         let mut row = ops::publication(

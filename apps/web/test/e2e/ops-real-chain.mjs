@@ -827,14 +827,23 @@ try {
       await memberSidebar.getByRole("link", { name: "账号管理", exact: true }).waitFor();
       assert.equal(await memberSidebar.getByRole("link", { name: "团队与权限", exact: true }).count(), 0);
       const assignedRow = memberPage.getByRole("row").filter({ hasText: "SYNTHETIC 账号甲" });
+      const assignedProfile = assignedRow.getByRole("link", { name: "SYNTHETIC 账号甲", exact: true });
+      const originalProfile = await assignedProfile.getAttribute("href");
+      assert.match(originalProfile, /^http:\/\/www\.xiaohongshu\.com\/user\/profile\//);
+      const profile = originalProfile.replace("http:", "https:");
       await assignedRow.getByRole("button", { name: "编辑", exact: true }).click();
-      const device = memberPage.getByRole("dialog", { name: "编辑设备编号" });
-      await device.getByLabel("设备编号").fill("SYN-NEW-DEVICE");
-      await device.getByRole("button", { name: "保存设备编号" }).click();
-      await device.waitFor({ state: "hidden" });
+      const details = memberPage.getByRole("dialog", { name: "编辑迁入账号资料" });
+      await details.getByLabel("设备编号").fill("SYN-NEW-DEVICE");
+      await details.getByLabel("主页链接").fill(profile.replace("/user/profile/", "/explore/"));
+      await details.getByRole("button", { name: "保存资料" }).click();
+      await details.getByText("请输入小红书个人主页链接或主页分享短链。").waitFor();
+      await details.getByLabel("主页链接").fill(`${profile}?source=SYNTHETIC`);
+      await details.getByRole("button", { name: "保存资料" }).click();
+      await details.waitFor({ state: "hidden" });
       await assignedRow.getByText("SYN-NEW-DEVICE", { exact: true }).waitFor();
       await memberPage.reload();
       await assignedRow.getByText("SYN-NEW-DEVICE", { exact: true }).waitFor();
+      assert.equal(await assignedProfile.getAttribute("href"), profile);
 
       await assignedRow.getByRole("button", { name: /更多操作/ }).click();
       await assignedRow.getByRole("menuitem", { name: /待补阅读量/ }).click();

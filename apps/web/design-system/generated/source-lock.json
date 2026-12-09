@@ -1,5 +1,5 @@
 {
-  "fingerprint": "05d77b4757d81a96bd05d9b989bb64aa0318f80f406a2ce22b1bf0323cbf9061",
+  "fingerprint": "303e7306330195fd7d534bea2d10a9d247af8834dd392462feed87b497f84fd8",
   "inputs": [
     {
       "path": "AGENTS.md",
@@ -387,7 +387,7 @@
     },
     {
       "path": "apps/web/src/pages/ops/LedgerPage.tsx",
-      "sha256": "3afdd6f4d085979c005cf933511890d4b066654985fa038ca645173f9bac382e"
+      "sha256": "3d381fb9b23146440b0c16ca09c54bd675f799e1efc2cb9bbb605ca063faa5ae"
     },
     {
       "path": "apps/web/src/pages/ops/Ops.module.css",

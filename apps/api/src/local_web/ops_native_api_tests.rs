@@ -2420,6 +2420,51 @@ async fn native_account_responsibility_is_versioned_idempotent_and_group_bounded
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "isolated PostgreSQL; scripts/test-web-app-postgres.sh"]
+async fn publication_sync_target_migration_preserves_manually_updated_domains() {
+    let migration = include_str!("../../../../database/migrations/0274_ops_account_profile_and_sync_target.sql");
+    let (previous, _) = full_schema_fixture::FULL_MIGRATIONS.split_once(migration).unwrap();
+    let url = std::env::var("LOCAL_001_PROOF_DATABASE_URL").unwrap();
+    let schema = format!("ops_tgt_{}", Uuid::new_v4().simple());
+    let db = linggan_storage_postgres::testing::isolated_proof_schema(&url, &schema, previous)
+        .await.unwrap();
+    sqlx::raw_sql(
+        "INSERT INTO observation_domain(domain_ref,name)
+             VALUES ('00000000-0000-4000-8000-000000000098','合成同步领域');
+         INSERT INTO collection_observation_target(target_ref,platform,target_kind,identity_key,source)
+             SELECT gen_random_uuid(),'xhs','creator',key,'manual'
+               FROM (VALUES ('sync-only'),('manually-enrolled')) AS targets(key);
+         INSERT INTO collection_observation_target_transition
+             (transition_ref,target_ref,to_state,actor,reason_code)
+             SELECT gen_random_uuid(),target_ref,'pending_decision','person','ops_publication_sync_control_target'
+               FROM collection_observation_target WHERE identity_key IN ('sync-only','manually-enrolled');
+         INSERT INTO observation_domain_target(domain_ref,target_ref,role,created_at,updated_at)
+             SELECT '00000000-0000-4000-8000-000000000098',target_ref,'primary',
+                    '2026-12-09 08:00:00+08', '2026-12-09 08:00:00.000003+08'
+               FROM collection_observation_target WHERE identity_key IN ('sync-only','manually-enrolled');
+         INSERT INTO collection_acquisition_request
+             (request_ref,target_ref,domain_ref,observation_role,lane,purpose,requested_by,requested_at)
+             SELECT gen_random_uuid(),target_ref,'00000000-0000-4000-8000-000000000098','primary',
+                    'deep_archive','ops_publication_sync','person','2026-12-09 08:00:00.000010+08'
+               FROM collection_observation_target WHERE identity_key IN ('sync-only','manually-enrolled');
+         UPDATE observation_domain_target SET updated_at='2026-12-09 08:10:00+08'
+          WHERE target_ref=(SELECT target_ref FROM collection_observation_target WHERE identity_key='manually-enrolled');",
+    ).execute(db.pool()).await.unwrap();
+    sqlx::raw_sql(migration).execute(db.pool()).await.unwrap();
+    let purposes: Vec<(String, String)> = sqlx::query_as(
+        "SELECT identity_key,purpose_kind FROM collection_observation_target
+          WHERE identity_key IN ('sync-only','manually-enrolled') ORDER BY identity_key",
+    ).fetch_all(db.pool()).await.unwrap();
+    assert_eq!(purposes, [
+        ("manually-enrolled".to_owned(), "long_term".to_owned()),
+        ("sync-only".to_owned(), "ops_publication_sync".to_owned()),
+    ]);
+    assert_eq!(sqlx::query_scalar::<_, i64>(
+        "SELECT count(*) FROM collection_acquisition_request WHERE purpose='ops_publication_sync'",
+    ).fetch_one(db.pool()).await.unwrap(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "isolated PostgreSQL; scripts/test-web-app-postgres.sh"]
 async fn publication_sync_reuses_a_registered_signed_link_without_granting_access() {
     let url = std::env::var("LOCAL_001_PROOF_DATABASE_URL").unwrap();
     let schema = format!("ops_signed_sync_{}", Uuid::new_v4().simple());
@@ -2485,6 +2530,18 @@ async fn publication_sync_reuses_a_registered_signed_link_without_granting_acces
         "SELECT expected_content_id,expected_author_id,publication_version FROM linggan_ops_publication_execution_locator WHERE publication_ref=$1",
     ).bind(publication_ref).fetch_one(database.pool()).await.unwrap();
     assert_eq!(source, ("6650a1b2c3d4e5f60718293a".into(), "0123456789abcdef01234567".into(), 1));
+    let (target_ref, purpose): (Uuid, String) = sqlx::query_as(
+        "SELECT target_ref,purpose_kind FROM collection_observation_target WHERE identity_key=$1",
+    ).bind(&source.1).fetch_one(database.pool()).await.unwrap();
+    assert_eq!(purpose, "ops_publication_sync");
+    let identity = linggan_contracts::TargetIdentity::creator("xhs", &source.1).unwrap();
+    let (enrolled, _) = linggan_evidence::store_pending_target(
+        &database, &identity, linggan_contracts::TargetSource::Manual, Some("手动观察"), None, Some(domain),
+    ).await.unwrap();
+    assert_eq!(enrolled.target_ref, target_ref);
+    assert_eq!(sqlx::query_scalar::<_, String>(
+        "SELECT purpose_kind FROM collection_observation_target WHERE target_ref=$1"
+    ).bind(target_ref).fetch_one(database.pool()).await.unwrap(), "long_term");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -3384,6 +3441,7 @@ async fn operations_rollout_preserves_history_and_enforces_current_writes() {
     sqlx::query("UPDATE linggan_ops_member SET ops_test_member=true WHERE member_ref=$1")
         .bind(testing).execute(db.pool()).await.unwrap();
     let mut export = ops_export::first_export();
+    export.accounts[0]["profileUrl"] = json!("https://xhslink.cn/a/SYNTHETIC_PROFILE");
     for (record, name) in [
         ("rollout-former", "合成离职人员"),
         ("rollout-test", "合成验收写手"),
@@ -3448,6 +3506,42 @@ async fn operations_rollout_preserves_history_and_enforces_current_writes() {
         .bind(account).fetch_one(db.pool()).await.unwrap();
     assert_eq!(original, "SYN-01");
 
+    let profile = "https://www.xiaohongshu.com/user/profile/0123456789abcdef01234567";
+    let profile_update = json!({
+        "requestId": Uuid::new_v4(), "expectedVersion": 3, "deviceCode": null,
+        "profileUrl": format!("{profile}?share_source=SYNTHETIC")
+    });
+    let (status, _) = post(app.clone(), &device, Some(&assistant_cookie), profile_update.clone()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let mut command = profile_update;
+    command["requestId"] = json!(Uuid::new_v4());
+    let (status, body) = post(app.clone(), &device, Some(&operator_cookie), command).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["receipt"]["resultingVersion"], 4);
+    let (status, body) = post(app.clone(), &device, Some(&operator_cookie), json!({
+        "requestId": Uuid::new_v4(), "expectedVersion": 4, "deviceCode": "SYN-03"
+    })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, accounts) = get(app.clone(), "/api/local/ops/accounts", Some(&operator_cookie)).await;
+    assert_eq!(accounts["items"][0]["profileUrl"], profile);
+    assert_eq!(accounts["items"][0]["deviceCode"], "SYN-03");
+    assert_eq!(sqlx::query_scalar::<_, String>("SELECT profile_url FROM linggan_ops_account WHERE account_ref=$1")
+        .bind(account).fetch_one(db.pool()).await.unwrap(), "https://xhslink.cn/a/SYNTHETIC_PROFILE");
+    let (status, publication) = post(app.clone(), "/api/local/ops/native/publications", Some(&operator_cookie), json!({
+        "requestId": Uuid::new_v4(), "accountRef": account, "publishedOn": "2026-12-08",
+        "publicationUrl": "https://www.xiaohongshu.com/explore/abcdefabcdefabcdefabcdef?xsec_token=SYNTHETIC",
+    })).await;
+    assert_eq!(status, StatusCode::CREATED, "{publication}");
+    let publication_ref = uuid(&publication["receipt"]["recordRef"]);
+    let (status, receipt) = post(app.clone(), "/api/local/ops/publication-syncs", Some(&operator_cookie), json!({
+        "idempotencyKey": Uuid::new_v4(), "publicationRefs": [publication_ref],
+    })).await;
+    assert_eq!(status, StatusCode::CREATED, "{receipt}");
+    assert_eq!(receipt["items"][0]["code"], "authorization_missing");
+    assert_eq!(sqlx::query_scalar::<_, String>(
+        "SELECT expected_author_id FROM linggan_ops_publication_execution_locator WHERE publication_ref=$1",
+    ).bind(publication_ref).fetch_one(db.pool()).await.unwrap(), "0123456789abcdef01234567");
+
     let operating_status = format!("/api/local/ops/native/accounts/{account}/operating-status");
     let previous_status: Option<String> = sqlx::query_scalar(
         "SELECT status FROM linggan_ops_account WHERE account_ref=$1",
@@ -3478,7 +3572,7 @@ async fn operations_rollout_preserves_history_and_enforces_current_writes() {
     let (_, accounts) = get(app.clone(), "/api/local/ops/accounts", Some(&operator_cookie)).await;
     assert_eq!(accounts["items"][0]["status"], new_status);
     assert_eq!(accounts["items"][0]["statusVersion"], 2);
-    assert_eq!(accounts["items"][0]["deviceCodeVersion"], 3);
+    assert_eq!(accounts["items"][0]["deviceCodeVersion"], 5);
     assert_eq!(accounts["active"], i64::from(new_status == "active"));
     let (_, exported) = get(app.clone(), "/api/local/ops/export?kind=accounts&format=json", Some(&operator_cookie)).await;
     assert_eq!(exported["items"][0]["status"], new_status);

@@ -27,7 +27,7 @@ import { NativePublicationEditDialog, NativePublicationLifecycleDialog } from ".
 import { NativeViewBatchDialog } from "./NativeViewBatchDialog";
 import { AccountResponsibilityDialog } from "./AccountResponsibilityDialog";
 import { readPendingResponsibility, type ResponsibilityAccount } from "./pendingResponsibility";
-import { ImportedAccountDeviceDialog, ImportedAccountStatusDialog, NativeAccountArchiveDialog, NativeAccountEditDialog } from "./NativeAccountLifecycleDialog";
+import { ImportedAccountEditDialog, ImportedAccountStatusDialog, NativeAccountArchiveDialog, NativeAccountEditDialog } from "./NativeAccountLifecycleDialog";
 import { PersonName } from "./PersonName";
 import { PublicationSyncDialog } from "./PublicationSyncDialog";
 import { RowActions, type RowAction, type RowMenuItem } from "./RowActions";
@@ -615,7 +615,7 @@ export function LedgerPage({
         onSaved={message => setResponsibilityNotice({ scope: responsibilityScope, message })}
         close={() => { setResponsibilityAccount(null); setRecovery(null); }} /> : null}
       {editingAccount?.source === "imported"
-        ? <ImportedAccountDeviceDialog account={editingAccount} close={() => setEditingAccount(null)} />
+        ? <ImportedAccountEditDialog account={editingAccount} close={() => setEditingAccount(null)} />
         : editingAccount ? <NativeAccountEditDialog account={editingAccount} close={() => setEditingAccount(null)} /> : null}
       {statusAccount?.statusVersion != null ? <ImportedAccountStatusDialog account={statusAccount} version={statusAccount.statusVersion} close={() => setStatusAccount(null)} /> : null}
       {lifecycleAccount ? <NativeAccountArchiveDialog account={lifecycleAccount.account} restore={lifecycleAccount.restore} close={() => setLifecycleAccount(null)} /> : null}
@@ -837,7 +837,7 @@ function AccountRow({ item, index, transfer, edit, editStatus, lifecycle, ready,
   const transferLabel = item.currentResponsibleMemberRef ? "交接" : item.pendingFromMemberRef ? "接管" : "分配账号";
   const actions: RowAction[] = [
     ...(!task && canEdit && !archived ? [{ key: "edit", label: "编辑", icon: "edit" as const,
-      title: item.source === "imported" ? "编辑设备编号" : "编辑账号资料", onClick: () => edit(item) }] : []),
+      title: "编辑账号资料", onClick: () => edit(item) }] : []),
     ...(!task && native && archived ? [{ key: "restore", label: "恢复", icon: "restore" as const, onClick: () => lifecycle(item, true) }] : []),
     ...(canTransfer && !archived ? [{
       key: "transfer", label: transferLabel, icon: item.currentResponsibleMemberRef ? "transfer" as const : "assign" as const,
