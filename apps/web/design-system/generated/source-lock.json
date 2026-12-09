@@ -1,5 +1,5 @@
 {
-  "fingerprint": "303e7306330195fd7d534bea2d10a9d247af8834dd392462feed87b497f84fd8",
+  "fingerprint": "69f791e83cf8b0cb2939f38e13fbe3ee38615f9a77f16e23d9b7b3929cb5b1c6",
   "inputs": [
     {
       "path": "AGENTS.md",
@@ -387,11 +387,11 @@
     },
     {
       "path": "apps/web/src/pages/ops/LedgerPage.tsx",
-      "sha256": "3d381fb9b23146440b0c16ca09c54bd675f799e1efc2cb9bbb605ca063faa5ae"
+      "sha256": "24f8b368b5d40b6c5276eaa5acb9c70e96bd15f049e695616be7ba2ed8bd9efd"
     },
     {
       "path": "apps/web/src/pages/ops/Ops.module.css",
-      "sha256": "5fa3b2836fe0de1acb37378fa518efef7449623ff729d4ec9c0683eeb0f0b0f0"
+      "sha256": "6b8e4a62e61953b7bd1f056ef78745432168d8ed461afe608bdf12a7bb3d6df7"
     },
     {
       "path": "apps/web/src/pages/ops/OpsFrame.tsx",
@@ -431,7 +431,7 @@
     },
     {
       "path": "apps/web/src/pages/ops/ui.tsx",
-      "sha256": "e0474f2995c9fb65df6feaa2715d415b0a4a53e0c1f1a741ea55de645ec9d90e"
+      "sha256": "b14599a62c2da4271191823bcd8e8b6ed68282de6f07143c16c4662a22133f1c"
     },
     {
       "path": "apps/web/src/pages/ops/useOpsLeave.tsx",

@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { ActionButton } from "../../shared/ActionButton";
 import * as api from "./api";
@@ -38,6 +38,15 @@ function invalidField(row: Row): { field: keyof Fields; feedback: string } | und
   if (!row.publishedOn) return { field: "publishedOn", feedback: "请选择发布日期。" };
 }
 
+function xhsNoteId(raw: string) {
+  const url = safeHref(raw);
+  if (!url) return;
+  const { hostname, pathname } = new URL(url);
+  if (hostname === "xiaohongshu.com" || hostname === "www.xiaohongshu.com") {
+    return /^\/(?:explore|discovery\/item)\/([0-9a-f]{24})\/?$/.exec(pathname)?.[1];
+  }
+}
+
 export function NativePublicationBatchDialog({ accounts, close }: {
   accounts: readonly Account[];
   close: () => void;
@@ -55,8 +64,44 @@ export function NativePublicationBatchDialog({ accounts, close }: {
   const [submitting, setSubmitting] = useState(false);
   const [unconfirmed, setUnconfirmed] = useState(false);
   const [message, setMessage] = useState("");
+  const [linkWarnings, setLinkWarnings] = useState<{ key: string; values: Map<number, string> }>();
+  const checkedLinks = useMemo(() => rows.filter(row => !row.saved && safeHref(row.publicationUrl))
+    .filter(row => accounts.some(account => account.ref === row.accountRef && account.platform === "xhs"))
+    .map(({ id, accountRef, publicationUrl }) => ({ id, accountRef, publicationUrl })), [accounts, rows]);
+  // Use URL and account identity so an earlier check can never annotate a corrected row.
+  const linksKey = JSON.stringify(checkedLinks);
+  useEffect(() => {
+    const links: { id: number; accountRef: string; publicationUrl: string }[] = JSON.parse(linksKey);
+    if (!links.length) return;
+    const controller = new AbortController();
+    const check = window.setTimeout(() => {
+      void api.checkPublicationLinks(links.map(({ accountRef, publicationUrl }) => ({ accountRef, publicationUrl })), controller.signal)
+        .then(codes => {
+          const values = new Map<number, string>();
+          codes.forEach((code, index) => {
+            const message = api.publicationLinkError(code);
+            if (message) values.set(links[index]!.id, message);
+          });
+          if (!controller.signal.aborted) setLinkWarnings({ key: linksKey, values });
+        }).catch(() => { /* The registration command repeats validation if this check is unavailable. */ });
+    }, 300);
+    return () => { window.clearTimeout(check); controller.abort(); };
+  }, [linksKey]);
   const active = rows.filter(row => !row.saved);
+  const noteRows = rows.flatMap(row => {
+    if (accounts.find(account => account.ref === row.accountRef)?.platform !== "xhs") return [];
+    const note = xhsNoteId(row.publicationUrl);
+    return note ? [{ id: row.id, accountRef: row.accountRef, note }] : [];
+  });
+  const duplicateFeedback = new Map(noteRows.flatMap(row => {
+    const original = noteRows.find(other => other.note === row.note && other.accountRef !== row.accountRef);
+    const account = original && accounts.find(candidate => candidate.ref === original.accountRef);
+    return account
+      ? [[row.id, `「${account.name}」也填写了这篇笔记，请核对发布链接。`] as const] : [];
+  }));
   const savedCount = rows.length - active.length;
+  const linkWarning = (id: number) => duplicateFeedback.get(id)
+    ?? (linkWarnings?.key === linksKey ? linkWarnings.values.get(id) : undefined);
   const locked = submitting || unconfirmed;
   const dirty = !!paste.trim() || !!defaultDate || !!defaultAccount ||
     active.some(row => row.publicationUrl.trim() || row.publishedOn || row.title || row.accountRef !== initialAccount);
@@ -111,7 +156,8 @@ export function NativePublicationBatchDialog({ accounts, close }: {
     if (submitting || !active.length || (pending.current && !unconfirmed)) return;
     if (!pending.current) {
       for (const row of active) {
-        const problem = invalidField(row);
+        const duplicate = linkWarning(row.id);
+        const problem = duplicate ? { field: "publicationUrl" as const, feedback: duplicate } : invalidField(row);
         if (!problem) continue;
         setInvalid({ id: row.id, field: problem.field });
         setRows(current => current.map(item => item.id === row.id ? { ...item, feedback: problem.feedback } : item));
@@ -138,7 +184,7 @@ export function NativePublicationBatchDialog({ accounts, close }: {
         if (!item) return row;
         if (item.outcome === "accepted") return { ...row, saved: true, feedback: "已登记" };
         if (item.outcome === "unchanged") return { ...row, saved: true, feedback: "已有登记" };
-        return { ...row, feedback: rejectionText[item.code] || "未登记，请核对后重试。" };
+        return { ...row, feedback: api.publicationLinkError(item.code) || rejectionText[item.code] || "未登记，请核对后重试。" };
       }));
       setMessage(count === request.rows.length ? `本批 ${count} 条已登记。` : `已登记 ${count} 条，${request.rows.length - count} 条待修正。`);
       pending.current = null;
@@ -198,13 +244,14 @@ export function NativePublicationBatchDialog({ accounts, close }: {
           const number = index + 1;
           const disabled = locked || !!row.saved;
           const errorId = `publication-feedback-${row.id}`;
+          const feedback = row.feedback ?? linkWarning(row.id);
           return <tr key={row.id} className={row.saved ? styles.saved : undefined}>
             <th scope="row" className={styles.index}>{number}</th>
             <td>
               <input type="url" name={rowName(row.id, "publicationUrl")} aria-label={`第 ${number} 行发布链接`} placeholder="粘贴发布链接" required
-                value={row.publicationUrl} disabled={disabled} aria-invalid={invalid?.id === row.id && invalid.field === "publicationUrl"}
-                aria-describedby={row.feedback ? errorId : undefined} onChange={event => edit(row.id, "publicationUrl", event.target.value)} />
-              {row.feedback ? <span id={errorId} className={`${styles.feedback} ${row.saved ? styles.success : styles.error}`}>{row.feedback}</span> : null}
+                value={row.publicationUrl} disabled={disabled} aria-invalid={!!feedback && !row.saved && (!invalid || invalid.id !== row.id || invalid.field === "publicationUrl")}
+                aria-describedby={feedback ? errorId : undefined} onChange={event => edit(row.id, "publicationUrl", event.target.value)} />
+              {feedback ? <span id={errorId} className={`${styles.feedback} ${row.saved ? styles.success : styles.error}`}>{feedback}</span> : null}
             </td>
             <td><select name={rowName(row.id, "accountRef")} aria-label={`第 ${number} 行账号`} value={row.accountRef} disabled={disabled} required
               aria-invalid={invalid?.id === row.id && invalid.field === "accountRef"} aria-describedby={invalid?.id === row.id && invalid.field === "accountRef" ? errorId : undefined}

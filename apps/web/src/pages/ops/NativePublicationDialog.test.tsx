@@ -10,6 +10,7 @@ vi.mock("./api", async () => ({
   ...(await vi.importActual<typeof import("./api")>("./api")),
   createNativePublicationBatch: vi.fn(),
   createNativePublication: vi.fn(),
+  checkPublicationLinks: vi.fn().mockResolvedValue([]),
 }));
 
 const account = {
@@ -94,4 +95,17 @@ it("asks before closing after only the publishing account was changed", () => {
   fireEvent.click(screen.getByRole("button", { name: "取消" }));
   expect(screen.getByRole("dialog", { name: "放弃未应用的修改？" })).toBeInTheDocument();
   expect(close).not.toHaveBeenCalled();
+});
+
+it("shows a server link conflict on the exact row before registration", async () => {
+  vi.mocked(api.checkPublicationLinks).mockResolvedValueOnce(["ops_native_note_other_account"])
+    .mockResolvedValueOnce([null]);
+  render(<QueryClientProvider client={new QueryClient()}><NativePublicationBatchDialog accounts={[account]} close={vi.fn()} /></QueryClientProvider>);
+  const field = screen.getByLabelText("第 1 行发布链接");
+  fireEvent.change(field, { target: { value: "https://www.xiaohongshu.com/explore/6650a1b2c3d4e5f60718293a" } });
+  expect(await screen.findByText("此笔记已登记在其他账号名下，请核对发布链接。")).toBeInTheDocument();
+  expect(field).toHaveAttribute("aria-invalid", "true");
+  expect(api.createNativePublicationBatch).not.toHaveBeenCalled();
+  fireEvent.change(field, { target: { value: "https://www.xiaohongshu.com/explore/6650a1b2c3d4e5f60718293b" } });
+  expect(field).toHaveAttribute("aria-invalid", "false");
 });

@@ -4,6 +4,7 @@ import { expect, it, vi } from "vitest";
 import * as api from "./api";
 import { ApiError } from "../../shared/api";
 import { NativePublicationEditDialog } from "./NativePublicationEditDialog";
+import { PublicationDetail } from "./PublicationDetail";
 
 vi.mock("./api", async () => ({ ...(await vi.importActual<typeof import("./api")>("./api")), changeNativePublication: vi.fn() }));
 
@@ -77,4 +78,18 @@ it("lists only the viewer's usable accounts in the publication's business and pl
   const options = within(screen.getByRole("combobox", { name: "账号" })).getAllByRole("option");
   expect(options.map(option => option.textContent)).toEqual(["保持当前账号", "本人账号"]);
   expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
+});
+
+it("explains the author mismatch and offers the link correction action", () => {
+  const correctLink = vi.fn();
+  render(<PublicationDetail detail={{
+    ...publication, account: { name: "登记者", ledgerState: "native_active" },
+    sync: { decision: "accepted", requestRef: "sync", state: "author_mismatch", observedAuthor: "实际作者" },
+    media: { ...publication.media, state: "author_mismatch" },
+  }} isAdmin={false} close={vi.fn()} correctLink={correctLink} />);
+  expect(screen.getByText("作者不匹配", { exact: true })).toBeVisible();
+  expect(screen.getByText(/登记账号为「登记者」。实际作者为「实际作者」。/)).toBeVisible();
+  expect(screen.getByText("作者不匹配，图片未采用")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "修改链接" }));
+  expect(correctLink).toHaveBeenCalledOnce();
 });
