@@ -14,8 +14,8 @@ use sha2::{Digest, Sha256};
 use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
-#[path = "ops_imported_account_device.rs"]
-mod imported_account_device;
+#[path = "ops_imported_account_edit.rs"]
+mod imported_account_edit;
 
 #[path = "ops_publication_operator_edit.rs"]
 mod publication_edit;
@@ -32,7 +32,11 @@ pub(super) fn routes() -> Router<LocalWebState> {
         )
         .route(
             "/api/local/ops/native/accounts/{account_ref}/device-code",
-            axum::routing::post(imported_account_device::update),
+            axum::routing::post(imported_account_edit::update_device),
+        )
+        .route(
+            "/api/local/ops/native/accounts/{account_ref}/operating-status",
+            axum::routing::post(imported_account_edit::update_status),
         )
         .route(
             "/api/local/ops/native/accounts/{account_ref}/archive",

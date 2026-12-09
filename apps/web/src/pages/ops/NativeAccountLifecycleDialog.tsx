@@ -4,6 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { ActionButton } from "../../shared/ActionButton";
 import { ApiError } from "../../shared/api";
 import * as api from "./api";
+import { accountStatus } from "./format";
 import { Dialog } from "./ui";
 import { c } from "./styles";
 import { useOpsLeave } from "./useOpsLeave";
@@ -19,6 +20,7 @@ function useReceiptCommand(close: () => void) {
   const requestId = useRef<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [retry, setRetry] = useState(false);
+  const [stale, setStale] = useState(false);
   const [message, setMessage] = useState("");
   async function submit(run: (requestId: string) => ReturnType<typeof api.updateNativeAccount>) {
     if (submitting) return;
@@ -32,6 +34,7 @@ function useReceiptCommand(close: () => void) {
         close(); return;
       }
       requestId.current = null; setRetry(false);
+      setStale(receipt.outcome === "stale");
       setMessage(receipt.outcome === "stale" ? "记录已被其他操作更新，未覆盖。列表已刷新，请重新核对。" : `服务器拒绝：${receipt.code}`);
       if (receipt.outcome === "stale") await client.invalidateQueries({ queryKey: ["ops", "accounts"] });
     } catch (error) {
@@ -48,7 +51,7 @@ function useReceiptCommand(close: () => void) {
     }
     requestClose();
   }
-  return { submitting, retry, message, locked: submitting || retry, submit, leave };
+  return { submitting, retry, stale, message, locked: submitting || retry, submit, leave };
 }
 
 export function ImportedAccountDeviceDialog({ account, close }: { account: api.Account; close: () => void }) {
@@ -72,6 +75,41 @@ export function ImportedAccountDeviceDialog({ account, close }: { account: api.A
         <ActionButton type="button" onClick={leave} disabled={command.locked}>取消</ActionButton>
         <ActionButton type="submit" variant="primary" disabled={command.submitting}>
           {command.submitting ? "正在保存…" : command.retry ? "重试同一请求" : "保存设备编号"}
+        </ActionButton>
+      </footer>
+    </form>
+  </Dialog>{guard.confirmation}</>;
+}
+
+export function ImportedAccountStatusDialog({ account, version, close }: { account: api.Account; version: number; close: () => void }) {
+  const initial = api.operatingStatuses.find(value => value === account.status) ?? "";
+  const [status, setStatus] = useState<api.OperatingStatus | "">(initial);
+  const command = useReceiptCommand(close);
+  const guard = useOpsLeave({ dirty: status !== initial, pending: command.locked, onClose: close });
+  const leave = () => command.leave(guard.requestClose);
+  return <><Dialog label="编辑运营状态" onClose={leave}>
+    <form className={c("ops-dialog-body")} onSubmit={event => {
+      event.preventDefault();
+      if (status && status !== initial && !command.stale) {
+        void command.submit(requestId => api.updateImportedAccountStatus(account.ref, {
+          requestId, expectedVersion: version, status,
+        }));
+      }
+    }}>
+      <h2>编辑运营状态</h2>
+      <p>{account.name} · 当前{account.status ? accountStatus[account.status] ?? account.status : "未填"}</p>
+      <label>运营状态
+        <select required value={status} disabled={command.locked || command.stale}
+          onChange={event => setStatus(api.operatingStatuses.find(value => value === event.target.value) ?? "")}>
+          <option value="" disabled>选择运营状态</option>
+          {api.operatingStatuses.map(value => <option key={value} value={value}>{accountStatus[value]}</option>)}
+        </select>
+      </label>
+      {command.message ? <p role="status">{command.stale ? "记录已被其他操作更新。请关闭后重新打开编辑，核对最新状态。" : command.message}</p> : null}
+      <footer>
+        <ActionButton type="button" onClick={leave} disabled={command.locked}>取消</ActionButton>
+        <ActionButton type="submit" variant="primary" disabled={command.submitting || command.stale || !status || status === initial}>
+          {command.submitting ? "正在保存…" : command.retry ? "重试同一请求" : "保存状态"}
         </ActionButton>
       </footer>
     </form>

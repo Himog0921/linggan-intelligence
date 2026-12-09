@@ -694,6 +694,7 @@ apply_migrations() {
   apply_migration_once "0271_comment_consolidation_registration" "$project_root/database/migrations/0271_comment_consolidation_registration.sql"
   apply_migration_once "0272_opportunity_v2_commands" "$project_root/database/migrations/0272_opportunity_v2_commands.sql"
   apply_migration_once "0273_ops_publication_detail_session_source" "$project_root/database/migrations/0273_ops_publication_detail_session_source.sql"
+  apply_migration_once "0274_ops_imported_account_status" "$project_root/database/migrations/0274_ops_imported_account_status.sql"
 }
 
 case "$command_name" in

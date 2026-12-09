@@ -42,6 +42,7 @@ pub struct OpsAccountItem {
     pub handle: Option<String>,
     pub operator: Option<String>,
     pub status: Option<String>,
+    pub status_version: Option<i64>,
     pub health: OpsHealth,
     pub is_retained: Option<bool>,
     pub notes: Option<String>,
@@ -104,7 +105,8 @@ pub async fn read_ops_accounts_filtered(
                 CASE WHEN responsible.state='disabled' THEN responsible.member_ref END AS pending_from_member_ref, \
                 account.responsibility_version, account.native_version, account.native_record_state, account.handle, \
                 account.operator_name, \
-                CASE WHEN account.native_record_state='archived' THEN 'archived' ELSE account.status END AS status, \
+                CASE WHEN account.native_record_state='archived' THEN 'archived' ELSE coalesce(operating.status,account.status) END AS status, \
+                CASE WHEN account.source_system='content_workbench' THEN coalesce(operating.version,1) END AS status_version, \
                 account.is_retained, account.notes \
            FROM linggan_ops_account account \
            LEFT JOIN linggan_ops_member responsible \
@@ -113,6 +115,8 @@ pub async fn read_ops_accounts_filtered(
              SELECT version,device_code FROM linggan_ops_imported_account_device_change \
               WHERE account_ref=account.account_ref ORDER BY version DESC LIMIT 1 \
            ) device ON account.source_system='content_workbench' \
+           LEFT JOIN linggan_ops_imported_account_status_current operating \
+             ON operating.account_ref=account.account_ref AND account.source_system='content_workbench' \
           WHERE ((account.source_system='content_workbench' AND account.ledger_state='in_ledger') \
              OR account.source_system='linggan_native') \
             AND ($1::uuid IS NULL OR account.domain_ref = $1) \
@@ -153,6 +157,7 @@ pub async fn read_ops_accounts_filtered(
                 handle: row.try_get("handle")?,
                 operator: row.try_get("operator_name")?,
                 status: row.try_get("status")?,
+                status_version: row.try_get("status_version")?,
                 health: OpsHealth {
                     state: "not_filled",
                 },

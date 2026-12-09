@@ -32,6 +32,7 @@ const writesAllowed = [
   /^\/api\/local\/auth\/members\/[0-9a-f-]+\/deactivate$/,
   /^\/api\/local\/ops\/native\/accounts\/[0-9a-f-]+\/responsibility$/,
   /^\/api\/local\/ops\/native\/accounts\/[0-9a-f-]+\/device-code$/,
+  /^\/api\/local\/ops\/native\/accounts\/[0-9a-f-]+\/operating-status$/,
   /^\/api\/local\/ops\/native\/publications\/[0-9a-f-]+\/operator-changes$/,
   /^\/api\/local\/ops\/native\/publications$/,
 ];
@@ -268,6 +269,15 @@ try {
     assert.equal(second.body.total, 1);
     await go("accounts");
     assert.equal(await page.locator("#ops-rows > tr").count(), 3);
+    assert.equal(await page.getByRole("link", { name: "SYNTHETIC 账号乙", exact: true })
+      .evaluate(el => getComputedStyle(el).fontWeight), "600");
+    const headers = page.locator("#ops-rows").locator("..").locator("thead");
+    assert.equal(await headers.getByRole("columnheader", { name: "粉丝", exact: true })
+      .evaluate(el => getComputedStyle(el).color), "rgb(11, 15, 18)");
+    assert.deepEqual(await headers.locator("tr").evaluateAll(rows =>
+      rows.map(row => row.getBoundingClientRect().height)), [20, 32]);
+    assert.equal((await page.locator("#ops-rows > tr").first().boundingBox()).height, 36);
+    await page.screenshot({ path: path.join(dir, "1440-accounts-type.png") });
     const zero = page
       .locator("#ops-rows > tr")
       .filter({ hasText: "SYNTHETIC 账号乙" });
@@ -336,19 +346,35 @@ try {
     "overview covered/unknown windows, charts, custom dates and reduced motion",
     async () => {
       await go("overview");
-      assert.match(await page.locator("#ops-window").innerText(), /还没有迁入/);
+      const windowLabel = page.locator("#ops-window");
+      const dateRange = /^\d{4}-\d{2}-\d{2}( ~ \d{4}-\d{2}-\d{2})?$/;
+      assert.match(await windowLabel.innerText(), dateRange);
       assert.match(await page.locator("#ops-target").innerText(), /未设定/);
+      await page.getByRole("button", { name: "昨日", exact: true }).click();
+      await page.getByRole("heading", { name: "昨日加微", exact: true }).waitFor();
+      assert.match(await windowLabel.innerText(), /^\d{4}-\d{2}-\d{2}$/);
       await page.getByRole("button", { name: "本月", exact: true }).click();
       await wait(
         async () =>
           (await page.locator("#ops-hero-title").innerText()) === "本月加微",
         "month",
       );
+      assert.match(await windowLabel.innerText(), dateRange);
       // Visual reorganization is data-only: no action list, but all analysis sections remain.
       assert.equal(await page.getByRole("heading", { name: "今日必须处理" }).count(), 0);
       assert.match(await page.locator("[data-ops-overview]").innerText(), /有发布账号/);
       assert.match(await page.locator("[data-ops-overview]").innerText(), /运营人表现/);
       assert.match(await page.locator("[data-ops-overview]").innerText(), /账号矩阵/);
+      for (const name of ["内容规模与效率", "长期经营趋势", "本期每日产出", "运营人表现", "平台发布结构", "运营人 × 账号矩阵"]) {
+        const title = page.getByRole("heading", { name, exact: true });
+        const style = await title.evaluate(el => {
+          const { fontSize, fontWeight } = getComputedStyle(el);
+          const titleLeft = el.getBoundingClientRect().left;
+          const headerLeft = el.parentElement.getBoundingClientRect().left;
+          return { fontSize, fontWeight, alignment: titleLeft - headerLeft };
+        });
+        assert.deepEqual(style, { fontSize: "12px", fontWeight: "500", alignment: 0 }, name);
+      }
       for (const name of ["按周", "按月", "按日"]) {
         await page.getByRole("button", { name, exact: true }).click();
         await wait(
@@ -384,7 +410,8 @@ try {
       );
       assert.match(page.url(), /from=2026-09-01/);
       await page.reload({ waitUntil: "networkidle" });
-      assert.match(await page.locator("#ops-window").innerText(), /2026-09-01/);
+      assert.equal(await windowLabel.innerText(), "2026-09-01 ~ 2026-10-11");
+      await page.screenshot({ path: path.join(dir, "1440-overview-type.png") });
     },
   );
   await step(
@@ -654,7 +681,7 @@ try {
     assert.equal(created.status, 201, JSON.stringify(created.body));
     await go("overview", "domain=all&slice=custom&from=2026-10-20&to=2026-10-20");
     await page.getByRole("img", { name: "小红书 1 篇，抖音 0 篇" }).waitFor();
-    assert.match(await page.locator("#ops-window").innerText(), /原生登记 2026-10-20/);
+    assert.equal(await page.locator("#ops-window").innerText(), "2026-10-20");
   });
   await step("native publication edits apply together, and a confirmed deletion can be restored", async () => {
     const accounts = await json("/api/local/ops/accounts?domain=all");
@@ -841,6 +868,52 @@ try {
     } finally {
       await recipient.close();
     }
+  });
+  await step("imported account operating status saves from the ledger and survives reload", async () => {
+    await go("accounts");
+    const row = page.locator("#ops-rows > tr").filter({ hasText: "SYNTHETIC 账号甲" });
+    await row.getByRole("button", { name: /编辑SYNTHETIC 账号甲的运营状态/ }).click();
+    const dialog = page.getByRole("dialog", { name: "编辑运营状态" });
+    const control = dialog.getByRole("combobox", { name: "运营状态", exact: true });
+    const next = (await control.inputValue()) === "paused" ? "warming" : "paused";
+    await control.selectOption(next);
+    const saved = page.waitForResponse(response => response.url().endsWith("/operating-status"));
+    await dialog.getByRole("button", { name: "保存状态" }).click();
+    const response = await saved;
+    assert.equal(response.status(), 200);
+    assert.equal((await response.json()).receipt.resultingVersion, 2);
+    await dialog.waitFor({ state: "hidden" });
+    await page.reload();
+    await row.getByRole("button", { name: new RegExp(next === "paused" ? "运营状态：暂停" : "运营状态：养号中") }).waitFor();
+  });
+  await step("weekly goal labels and metric values align on the desktop overview", async () => {
+    await go("overview", "domain=all&slice=week");
+    const metrics = page.getByRole("region", { name: "经营结果与加微目标" });
+    const goal = metrics.locator("#ops-target");
+    const labels = [
+      metrics.getByRole("heading", { name: "本周加微", exact: true }),
+      metrics.getByText("链接打开", { exact: true }),
+      metrics.getByText("加微 / 打开", { exact: true }),
+      goal.getByText(/^本周目标（/),
+    ];
+    await page.evaluate(() => document.fonts.ready);
+    const labelTop = async () => Promise.all(labels.map(label =>
+      label.evaluate(el => el.getBoundingClientRect().top)));
+    const unsetTops = await labelTop();
+    assert.ok(Math.max(...unsetTops) - Math.min(...unsetTops) <= 1, unsetTops.join(", "));
+    await openTarget();
+    await targetValue().fill("120");
+    await save();
+    await page.getByRole("dialog").waitFor({ state: "hidden" });
+    const goalValue = goal.getByText("120", { exact: true });
+    await goalValue.waitFor();
+    const setTops = await labelTop();
+    assert.ok(Math.max(...setTops) - Math.min(...setTops) <= 1, setTops.join(", "));
+    const secondaryValues = await metrics.locator("strong").evaluateAll(elements =>
+      elements.slice(1).map(el => el.getBoundingClientRect().top));
+    const valueTops = [(await goalValue.boundingBox()).y, ...secondaryValues];
+    assert.ok(Math.max(...valueTops) - Math.min(...valueTops) <= 1, valueTops.join(", "));
+    await page.screenshot({ path: path.join(dir, "1440-overview-week-aligned.png") });
   });
   assert.deepEqual(report.errors, []);
   assert.deepEqual(report.blocked, []);

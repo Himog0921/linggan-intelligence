@@ -91,7 +91,7 @@ function OpsDataPage() {
         }} />}
       dataPageKey={current[0]}
       page={current[1]}
-      meta={current[0] === "content" ? undefined : <><span>可录入台账</span><span>{current[0] === "accounts" ? "迁入账号可维护设备编号" : "保留历史迁入记录"}</span></>}>
+      meta={current[0] === "content" ? undefined : <><span>可录入台账</span><span>{current[0] === "accounts" ? "迁入账号可维护设备编号和运营状态" : "保留历史迁入记录"}</span></>}>
         <main className={c("ops-main", current[0] === "publications" ? "ops-publications-page" : "")} aria-labelledby="ops-title">
           <h1 id="ops-title" className="v7-sr-only">
             {current[1]}
