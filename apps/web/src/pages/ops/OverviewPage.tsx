@@ -106,7 +106,7 @@ export function OverviewPage({ business }: { business: string }) {
         />
         <div className={c("ops-tools", "ops-window-tools")}>
           <span id="ops-window" className={c("ops-counts")} aria-live="polite">
-            {data ? f.windowLine(data.window, data.asOf, data.nativeFacts.latestBusinessDate) : ""}
+            {data ? f.span(data.window.current) : ""}
           </span>
         </div>
       </div>
@@ -191,9 +191,9 @@ export function OverviewPage({ business }: { business: string }) {
               </div>
             </section>
 
-            <section className={c("ops-efficiency-v2")} aria-label="内容规模与账号效率">
+            <section className={c("ops-efficiency-v2")} aria-labelledby="ops-efficiency-title">
               <div className={c("ops-section-kicker-v2")}>
-                <span>内容规模与效率</span>
+                <h2 id="ops-efficiency-title">内容规模与效率</h2>
                 <span>发布与阅读量按所选业务 · 加微按全部业务</span>
               </div>
               <div className={c("ops-efficiency-grid-v2")}>
@@ -254,10 +254,7 @@ export function OverviewPage({ business }: { business: string }) {
             <section className={c("ops-analytics-v2")} aria-label="长期经营趋势及本期产出">
               <div className={c("ops-analysis-panel-v2")}>
                 <div className={c("ops-section-head-v2")}>
-                  <div className={c("ops-section-heading-v2")}>
-                    <OpsGlyph name="trend" />
-                    <h2 id="ops-trend-title">长期经营趋势</h2>
-                  </div>
+                  <h2 id="ops-trend-title">长期经营趋势</h2>
                   <Tabs
                     label="趋势粒度" id="ops-granularity" compact
                     values={[[ "day", "按日" ], [ "week", "按周" ], [ "month", "按月" ]]}
@@ -290,10 +287,7 @@ export function OverviewPage({ business }: { business: string }) {
               </div>
               <div className={c("ops-analysis-panel-v2")}>
                 <div className={c("ops-section-head-v2")}>
-                  <div className={c("ops-section-heading-v2")}>
-                    <OpsGlyph name="publish" />
-                    <h2>本期每日产出</h2>
-                  </div>
+                  <h2>本期每日产出</h2>
                   <Tabs
                     label="产出指标" id="ops-output-metric" compact
                     values={[[ "published", "发布" ], [ "followers", "加微" ]]}
@@ -320,10 +314,7 @@ export function OverviewPage({ business }: { business: string }) {
 
             <section className={c("ops-platform-v2")} aria-labelledby="ops-platform-title">
               <div className={c("ops-section-head-v2")}>
-                <div className={c("ops-section-heading-v2")}>
-                  <OpsGlyph name="platform" />
-                  <h2 id="ops-platform-title">平台发布结构</h2>
-                </div>
+                <h2 id="ops-platform-title">平台发布结构</h2>
                 <span className={c("ops-section-aside-v2")}>仅统计发布，无法将加微归属平台</span>
               </div>
               <Share data={data} />
@@ -331,10 +322,7 @@ export function OverviewPage({ business }: { business: string }) {
 
             <section className={c("ops-matrix-section-v2")} aria-labelledby="ops-matrix-title">
               <div className={c("ops-section-head-v2")}>
-                <div className={c("ops-section-heading-v2")}>
-                  <OpsGlyph name="matrix" />
-                  <h2 id="ops-matrix-title">运营人 × 账号矩阵</h2>
-                </div>
+                <h2 id="ops-matrix-title">运营人 × 账号矩阵</h2>
                 <span className={c("ops-section-aside-v2")}>
                   单元格为发布数，括号内为爆款数 · 横向滚动
                 </span>

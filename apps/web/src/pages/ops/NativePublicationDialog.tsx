@@ -53,7 +53,7 @@ export function NativePublicationDialog({ accounts, close, draft }: {
       const saved = result.outcome === "accepted" || result.outcome === "unchanged";
       if (saved && !result.recordRef) throw new Error("publication receipt missing record");
       pending.current = null; setRetrySameRequest(false);
-      if (!saved) { setMessage(draftErrors[result.code] ?? `未登记：${result.code}`); return; }
+      if (!saved) { setMessage(api.publicationLinkError(result.code) ?? draftErrors[result.code] ?? `未登记：${result.code}`); return; }
       await Promise.all([client.invalidateQueries({ queryKey: ["ops", "publications"] }), client.invalidateQueries({ queryKey: ["ops", "daily"] }), client.invalidateQueries({ queryKey: ["ops", "summary"] })]);
       if (result.recordRef) draft.onRegistered(result.recordRef);
       close();

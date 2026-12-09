@@ -28,7 +28,7 @@ export function DetailDecision({ data, domain, unpickedStatus, updating }: {
       {pick ? <CorrectionLine card={pick} className={styles.correction} /> : null}
       {pick?.actions.some(action => action !== 'undo') ? <PickActions card={pick} domain={domain} /> : null}
       {notice}
-      <p className={styles.summary}>{facts.gap}</p>
+      <p className={styles.summary}>{updating ? '正在读取最新读数…' : facts.gap}</p>
       <button type="button" className={styles.expand} aria-expanded={expanded} aria-controls={id}
         onClick={() => setExpanded(!expanded)}>{expanded ? '收起依据' : '展开依据与角度'}</button>
     </section>

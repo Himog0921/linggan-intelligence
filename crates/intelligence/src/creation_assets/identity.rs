@@ -227,11 +227,12 @@ pub async fn list_accounts(
     db: &Database,
     domain: Option<Uuid>,
 ) -> Result<Vec<AccountView>, AssetsError> {
-    let rows = sqlx::query("SELECT a.account_ref AS account_ref_a,a.account_name,a.platform,a.status AS account_status,a.operator_name,
+    let rows = sqlx::query("SELECT a.account_ref AS account_ref_a,a.account_name,a.platform,coalesce(operating.status,a.status) AS account_status,a.operator_name,
                 i.account_ref,i.revision_number,i.org_relation,i.bio_discloses_relation,i.bio_checked_at::text AS bio_checked_at,i.bio_checked_by,i.has_real_person,i.backing_person_role,i.can_provide_experience,EXISTS(SELECT 1 FROM linggan_creation_account_person p WHERE p.account_ref=i.account_ref) AS has_known_person,(SELECT a.subject_ref FROM linggan_creation_person_assignment a WHERE a.identity_ref=i.identity_ref) AS person_ref,i.saved_at::text AS saved_at,i.saved_by
          FROM linggan_ops_account a
          LEFT JOIN LATERAL (SELECT * FROM linggan_creation_account_identity WHERE account_ref=a.account_ref ORDER BY revision_number DESC LIMIT 1) i ON true
-         WHERE a.platform='xhs' AND a.ledger_state IN ('in_ledger','native_active') AND a.status IN ('active','warming') AND ($1::uuid IS NULL OR a.domain_ref=$1)
+         LEFT JOIN linggan_ops_imported_account_status_current operating ON operating.account_ref=a.account_ref AND a.source_system='content_workbench'
+         WHERE a.platform='xhs' AND a.ledger_state IN ('in_ledger','native_active') AND coalesce(operating.status,a.status) IN ('active','warming') AND ($1::uuid IS NULL OR a.domain_ref=$1)
          ORDER BY a.account_name,a.account_ref")
     .bind(domain)
     .fetch_all(db.pool())

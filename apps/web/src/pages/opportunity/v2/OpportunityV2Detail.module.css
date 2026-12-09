@@ -59,7 +59,7 @@
 /* 宽屏时依据始终展开；摘要与展开按钮只在决策栏移到上方时出现。 */
 .summary, .expand { display: none; }
 .summary { margin: 0; color: var(--lgi-body); font-size: var(--lgi-type-label-size); }
-.expand { justify-self: start; border: 0; padding: 0; background: transparent; color: var(--lgi-ink); font: inherit; font-size: var(--lgi-type-label-size); text-decoration: underline; text-decoration-color: var(--lgi-border-strong); text-underline-offset: var(--lgi-space-1); cursor: pointer; }
+.expand { justify-self: start; min-height: var(--lgi-action-compact-quiet-height); border: 0; padding: 0; background: transparent; color: var(--lgi-ink); font: inherit; font-size: var(--lgi-type-label-size); text-decoration: underline; text-decoration-color: var(--lgi-border-strong); text-underline-offset: var(--lgi-space-1); cursor: pointer; }
 .expand:focus-visible { outline: var(--lgi-focus-inset) solid var(--lgi-focus); outline-offset: var(--lgi-focus-inset); }
 .decisionHead { display: grid; gap: var(--lgi-space-3); }
 .decisionBlock { display: grid; gap: var(--lgi-space-4); }
@@ -84,7 +84,7 @@
   .detail { grid-template-columns: minmax(0, 1fr); grid-template-areas: "decision" "main"; }
   .decision { gap: var(--lgi-space-6); padding: var(--lgi-space-4) var(--lgi-space-5); }
   .summary, .expand { display: block; }
-  .decision:not([data-expanded]) .decisionBody { display: none; }
+  .decision:not([data-expanded]) .decisionBody, .decision[data-expanded] .summary { display: none; }
 }
 @container (max-width: 520px) {
   .readouts { grid-template-columns: repeat(2, minmax(0, 1fr)); }

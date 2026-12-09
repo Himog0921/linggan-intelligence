@@ -114,7 +114,8 @@ describe('机会卡 v2 详情页', () => {
     const old = 'signed-old+/%&';
     const fresh = 'signed-new+/%&';
     const base = detailFixture();
-    const before = { ...base, readouts: { ...base.readouts, total: 18 } };
+    const before: OpportunityDetail = { ...base, readouts: { ...base.readouts, total: 18 },
+      why: { ...base.why, gap: { ...base.why.gap, kind: 'weakly_answered', externalCount: 3, externalTopLikes: 120 } } };
     const asOf = '2026-12-08T01:00:00Z';
     let replaced = false;
     let finishDetail: (response: Response) => void = () => {};
@@ -134,9 +135,13 @@ describe('机会卡 v2 详情页', () => {
     expect(screen.getByText('第 1 页 · 共 12 条')).toBeVisible();
     expect(screen.queryByRole('button', { name: /18.*累计提及人数/ })).toBeNull();
     expect(screen.getByRole('button', { name: /—.*累计提及人数/ })).toBeVisible();
+    expect(screen.queryByText(/外部 3 篇回答/)).toBeNull();
+    expect(screen.getAllByText('正在读取最新读数…').length).toBeGreaterThan(0);
     expect(screen.queryByRole('alert')).toBeNull();
-    finishDetail(json({ ...before, data: { snapshotRef: 'next', asOf }, readouts: { ...before.readouts, total: 26 } }));
+    finishDetail(json({ ...before, data: { snapshotRef: 'next', asOf }, readouts: { ...before.readouts, total: 26 },
+      why: { ...before.why, gap: { ...before.why.gap, externalCount: 4, externalTopLikes: 156 } } }));
     expect(await screen.findByRole('button', { name: /26.*累计提及人数/ })).toBeVisible();
+    expect(screen.getByText(/回答不够好：外部 4 篇回答，最高 156 赞/)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '下一页' }));
     await waitFor(() => expect(requests.filter(url => url.pathname.endsWith('/comments') && url.searchParams.has('cursor'))
       .map(url => url.searchParams.get('cursor'))).toEqual([old, fresh]));

@@ -119,6 +119,7 @@ export function OpportunityCommands({ domain, week, surface, readFailed, childre
     if (!active.current && retry === null) void send({ command, requestRef: crypto.randomUUID() });
   }
 
+  const retrySize = visibleDialog ? 'default' : 'compact';
   const notice = <div className={feedback || (retry && !readFailed) ? styles.feedback : undefined}>
     <div ref={visibleDialog ? undefined : announcement} role="status" aria-live="polite" tabIndex={-1}
       className={feedback ? styles.feedbackText : 'v7-sr-only'}>
@@ -126,8 +127,8 @@ export function OpportunityCommands({ domain, week, surface, readFailed, childre
       {archiveVisible ? <> <Link to={archive.href}>去评论研究核对归并</Link></> : null}
     </div>
     {retry && !readFailed ? <div className={styles.row}>
-      <ActionButton size="compact" disabled={busy} onClick={() => void send(retry)}>重试操作</ActionButton>
-      <ActionButton size="compact" variant="quiet" onClick={() => { setRetry(null); setFeedback(null); }}>关闭重试提示</ActionButton>
+      <ActionButton size={retrySize} disabled={busy} onClick={() => void send(retry)}>重试操作</ActionButton>
+      <ActionButton size={retrySize} variant="quiet" onClick={() => { setRetry(null); setFeedback(null); }}>关闭重试提示</ActionButton>
     </div> : null}
   </div>;
   // 正常时回执跟随页面工具栏或决策栏；读取失败时页面主体已换成错误区，回执留在错误区上方。

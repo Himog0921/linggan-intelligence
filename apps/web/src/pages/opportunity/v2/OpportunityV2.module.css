@@ -38,7 +38,6 @@
 .perfWeeks .weekTable { width: auto; }
 .weekTable th[scope="row"] { border-bottom: 0; color: var(--lgi-muted); font-weight: var(--lgi-type-label-weight); text-align: left; padding: var(--lgi-space-2) var(--lgi-space-6) var(--lgi-space-2) 0; }
 .weekTable .num { padding-left: var(--lgi-space-6); }
-.pending { color: var(--lgi-muted); }
 .tableNote { margin: 0; color: var(--lgi-muted); font-size: var(--lgi-type-label-size); }
 
 /* Z04-T 工作工具栏：功能页 C 型，在当前工作区内吸顶。

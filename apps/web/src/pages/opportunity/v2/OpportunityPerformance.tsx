@@ -19,7 +19,7 @@ function rate(value: number | null) {
   return value === null ? '—' : percent.format(value);
 }
 
-/** 近 4 周表现：页头一行读数；展开为紧凑小表，未成熟的周写“待成熟”。 */
+/** 近 4 周表现：页头一行读数；展开为紧凑小表，没有结果的指标保留未知。 */
 export function OpportunityPerformance({ page, header }: { page: WeekPage; header: ReactNode }) {
   const id = useId();
   const [open, setOpen] = useState(false);
@@ -40,18 +40,13 @@ export function OpportunityPerformance({ page, header }: { page: WeekPage; heade
           <th scope="col">周次</th><th scope="col" className={styles.num}>入选</th><th scope="col" className={styles.num}>命中</th>
           <th scope="col" className={styles.num}>发布未命中</th><th scope="col" className={styles.num}>撤回未发布</th>
         </tr></thead>
-        <tbody>{performance.weeks.map(week => {
-          const pending = week.hit === null && week.publishedMiss === null && week.withdrawnUnpublished === null;
-          return <tr key={week.week}>
-            <th scope="row">{week.weekLabel}</th>
-            <td className={styles.num}>{readout(week.picked)}</td>
-            {pending ? <td colSpan={3} className={`${styles.num} ${styles.pending}`}>待成熟</td> : <>
-              <td className={styles.num}>{readout(week.hit)}</td>
-              <td className={styles.num}>{readout(week.publishedMiss)}</td>
-              <td className={styles.num}>{readout(week.withdrawnUnpublished)}</td>
-            </>}
-          </tr>;
-        })}</tbody>
+        <tbody>{performance.weeks.map(week => <tr key={week.week}>
+          <th scope="row">{week.weekLabel}</th>
+          <td className={styles.num}>{readout(week.picked)}</td>
+          <td className={styles.num}>{readout(week.hit)}</td>
+          <td className={styles.num}>{readout(week.publishedMiss)}</td>
+          <td className={styles.num}>{readout(week.withdrawnUnpublished)}</td>
+        </tr>)}</tbody>
       </table>
       <p className={styles.tableNote}>阅读 ≥ {readout(page.rules.ownHitReads)} 记为命中；发布满 {readout(page.rules.maturityDays)} 天后计入。其他来源包括{performance.otherSources.label}。</p>
     </section>

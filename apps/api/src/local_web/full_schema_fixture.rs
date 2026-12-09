@@ -406,6 +406,8 @@ pub(super) const FULL_MIGRATIONS: &str = concat!(
     "\n",
     include_str!("../../../../database/migrations/0274_ops_account_profile_and_sync_target.sql"),
     "\n",
+    include_str!("../../../../database/migrations/0275_ops_imported_account_status.sql"),
+    "\n",
     "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES\n",
     "('0001_scope_001_capture_evidence', 'a0deb8d5bf6cbd3bc0b8343691167fe02170abe7469f7ba270017dada442cd98'),\n",
     "('0002_local_001_discovery', '26ae29e0e00bddd2804aebc5576e8868936af746858e61cc24769579333ecdbe'),\n",
@@ -612,4 +614,5 @@ pub(super) const FULL_MIGRATIONS: &str = concat!(
     "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0272_opportunity_v2_commands','e71a08fcf19014dee8d842190cad8a8822328a8464cf94dbfbd50fe4e4dd4acb');\n",
     "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0273_ops_publication_detail_session_source','87ee194533c6d70511a7226760bb740833dfe68bd9c19737304c83e2977a86a0');\n",
     "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0274_ops_account_profile_and_sync_target','5ec84c7ade8e604581526b69a96aaf2b0e8503a2d782bb66c820dd6ec7e75501');\n",
+    "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0275_ops_imported_account_status','fd46b084d3c62948d166535e0802ba5e63873fe3b585c22966addd70349bfd0b');\n",
 );

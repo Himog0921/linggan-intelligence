@@ -82,4 +82,5 @@
 
 - `POST /api/local/ops/native/accounts/{accountRef}/device-code` 仅维护仍在台账中的迁入账号设备编号，参数为 `requestId`、`expectedVersion` 和 `deviceCode`。已有账号私有字段、来源、平台身份与历史负责人不由此命令编辑。管理员、当前负责人和同组组长沿用现有账号写权限。
 - 账号设备编号编辑版本初始为 1。每次有效变更将上一值、新值（`null` 表示明确清除）和写入回执追加到设备变更记录。列表和导出取最新有效版本，原迁入值保留。
+- `POST /api/local/ops/native/accounts/{accountRef}/operating-status` 允许管理员、当前负责人及符合已有账号写权限的组长手动设置台账内迁入账号的运营状态。参数为 `requestId`、`expectedVersion`、`status`，状态支持 `active`、`warming`、`paused`。独立的 `statusVersion` 初始为 1，每次有效更改追加上一值、新值和写入回执。账号列表、导出、运营汇总及按运营状态筛选的创作账号使用最新手填值，首次填写前沿用原迁入值。
 - `POST /api/local/ops/native/daily-reports` 可提交 `pushCardsCount`。服务端按当前会话成员的推卡填报配置校验。助理必填非负整数推卡数，打开和加微必须为空。其他成员继续用原有日报字段。0 是已报告零张，历史日报不会推断推卡数。本人补填推卡时保留此前已保存的打开和加微值，实际结果一并进入日报修订。

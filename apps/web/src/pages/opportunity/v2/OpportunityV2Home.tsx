@@ -62,8 +62,13 @@ function eventSentence(event: WeekPage['handled'][number]): string {
 function Handled({ events }: { events: WeekPage['handled'] }) {
   const commands = useOpportunityCommands();
   if (!events.length) return null;
+  const describedBackfills = new Set(events.flatMap(event =>
+    event.kind === 'marked_wrong' && event.backfillProblem !== null && event.backfillDecisionRef
+      ? [event.backfillDecisionRef] : [],
+  ));
+  const displayedEvents = events.filter(event => event.kind !== 'backfilled' || !describedBackfills.has(event.decisionRef));
   return <ul className={styles.events} aria-label="本周变动">
-    {events.map(event => <li key={event.decisionRef}>
+    {displayedEvents.map(event => <li key={event.decisionRef}>
       {event.actor.type === 'human' ? <b className={styles.actor}>{event.actor.displayName}</b>
         : <OpportunityBadge tone="unknown">自动处理</OpportunityBadge>}
       {' '}{eventSentence(event)}

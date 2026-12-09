@@ -109,7 +109,16 @@ describe('机会卡 v2 命令', () => {
     expect(await screen.findByText(test.explanation)).toBeVisible();
     await user.click(confirm);
     expect(await screen.findByText('当前正在写入关联数据，请稍后重试。')).toBeVisible();
-    await user.click(screen.getByRole('button', { name: '重试操作' }));
+    const retryButton = screen.getByRole('button', { name: '重试操作' });
+    const retryDialog = screen.queryByRole('dialog');
+    if (retryDialog) {
+      expect(within(retryDialog).getByRole('button', { name: '重试操作' })).toBe(retryButton);
+      expect(retryButton).not.toHaveAttribute('data-size');
+      expect(within(retryDialog).getByRole('button', { name: '关闭重试提示' })).not.toHaveAttribute('data-size');
+    } else {
+      expect(retryButton).toHaveAttribute('data-size', 'compact');
+    }
+    await user.click(retryButton);
     expect(await screen.findByText(test.feedback)).toBeVisible();
     expect(writes).toHaveLength(3);
     expect(writes[2]).toEqual(writes[1]);
