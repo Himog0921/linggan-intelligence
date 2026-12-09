@@ -39,7 +39,7 @@ async fn public_team_access_requires_live_session_and_preserves_inner_origin_gua
         },
         public_access::PublicAccess::parse("https://intelligence.example.com").unwrap(),
     );
-    let public_request = |method: &str, path: &str, cookie: Option<&str>, body: &'static str| {
+    let public_request = |method: &str, path: &str, cookie: Option<&str>, body: &str| {
         let mut builder = Request::builder()
             .method(method)
             .uri(path)
@@ -50,7 +50,7 @@ async fn public_team_access_requires_live_session_and_preserves_inner_origin_gua
         if let Some(cookie) = cookie {
             builder = builder.header(header::COOKIE, cookie.split(';').next().unwrap());
         }
-        builder.body(Body::from(body)).unwrap()
+        builder.body(Body::from(body.to_owned())).unwrap()
     };
 
     let anonymous = public_request("GET", "/api/local/auth/session", None, "");
@@ -97,19 +97,34 @@ async fn public_team_access_requires_live_session_and_preserves_inner_origin_gua
         app.clone().oneshot(operator_ledger).await.unwrap().status(),
         StatusCode::OK
     );
-    for (method, path) in [
-        ("POST", "/api/local/ops/publication-syncs"),
-        (
-            "GET",
-            "/api/local/ops/publication-syncs/00000000-0000-0000-0000-000000000001",
-        ),
-    ] {
-        let blocked = public_request(method, path, Some(&operator_cookie), "{}");
-        assert_eq!(
-            app.clone().oneshot(blocked).await.unwrap().status(),
-            StatusCode::FORBIDDEN
-        );
-    }
+    let sync_path = "/api/local/ops/publication-syncs";
+    let publication = Uuid::new_v4();
+    let command = |request| serde_json::json!({
+        "idempotencyKey": request, "publicationRefs": [publication],
+    }).to_string();
+    let operator_request = Uuid::new_v4();
+    let operator_sync = public_request(
+        "POST", sync_path, Some(&operator_cookie), &command(operator_request),
+    );
+    let operator_sync = app.clone().oneshot(operator_sync).await.unwrap();
+    assert_eq!(operator_sync.status(), StatusCode::CREATED);
+    let receipt_path = format!("{sync_path}/{operator_request}");
+    let own_receipt = public_request("GET", &receipt_path, Some(&operator_cookie), "");
+    assert_eq!(app.clone().oneshot(own_receipt).await.unwrap().status(), StatusCode::OK);
+
+    let admin_request = Uuid::new_v4();
+    let admin_sync = public_request("POST", sync_path, Some(&admin_cookie), &command(admin_request));
+    assert_eq!(app.clone().oneshot(admin_sync).await.unwrap().status(), StatusCode::CREATED);
+    let admin_receipt = format!("{sync_path}/{admin_request}");
+    let foreign_receipt = public_request("GET", &admin_receipt, Some(&operator_cookie), "");
+    assert_eq!(app.clone().oneshot(foreign_receipt).await.unwrap().status(), StatusCode::NOT_FOUND);
+    let administrator_receipt = public_request("GET", &receipt_path, Some(&admin_cookie), "");
+    assert_eq!(app.clone().oneshot(administrator_receipt).await.unwrap().status(), StatusCode::OK);
+    let mut cross_origin = public_request("POST", sync_path, Some(&operator_cookie), &command(Uuid::new_v4()));
+    cross_origin.headers_mut().insert(header::ORIGIN, HeaderValue::from_static("https://outside.example.com"));
+    assert_eq!(app.clone().oneshot(cross_origin).await.unwrap().status(), StatusCode::FORBIDDEN);
+    let sync_admin_path = public_request("POST", "/api/local/collection/authorizations", Some(&operator_cookie), "{}");
+    assert_eq!(app.clone().oneshot(sync_admin_path).await.unwrap().status(), StatusCode::FORBIDDEN);
     let operator_unsafe = public_request(
         "POST",
         "/api/local/comment-research/v2/preview",

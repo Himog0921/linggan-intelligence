@@ -17,7 +17,7 @@ use linggan_intelligence::ops_ledger::{
     read::{
         OpsBusiness, OpsOverviewQuery, OpsPublicationFilter, OverviewSlice, read_ops_accounts,
         read_ops_businesses, read_ops_daily, read_ops_overview, read_ops_overview_trend,
-        read_ops_publications, read_ops_summary,
+        read_ops_publications, read_ops_publications_scoped, read_ops_summary,
     },
 };
 use serde_json::{Value, json};
@@ -2673,17 +2673,58 @@ async fn publication_sync_requires_explicit_scope_and_then_uses_exact_collection
     .execute(database.pool())
     .await
     .unwrap();
-    let (status, accepted_sync) = post(
-        app.clone(),
-        "/api/local/ops/publication-syncs",
-        Some(&owner_cookie),
-        json!({ "idempotencyKey": Uuid::new_v4(), "publicationRefs": [publication_ref] }),
-    )
-    .await;
+    let public_app = router_with_public_access(
+        LocalWebState {
+            database: LocalDatabaseState::Ready(Arc::new(database.clone())),
+            active_media_sessions: Arc::new(tokio::sync::Mutex::new(BTreeSet::new())),
+            account_digest_key: None,
+        },
+        public_access::PublicAccess::parse("https://intelligence.example.com").unwrap(),
+    );
+    let public_sync = |cookie: &str| {
+        Request::builder()
+            .method("POST")
+            .uri("/api/local/ops/publication-syncs")
+            .header(header::HOST, "intelligence.example.com")
+            .header("x-forwarded-proto", "https")
+            .header(header::ORIGIN, "https://intelligence.example.com")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::COOKIE, cookie)
+            .body(Body::from(json!({
+                "idempotencyKey": Uuid::new_v4(), "publicationRefs": [publication_ref]
+            }).to_string()))
+            .unwrap()
+    };
+    let accepted = public_app.clone().oneshot(public_sync(&owner_cookie)).await.unwrap();
+    let status = accepted.status();
+    let accepted_sync: Value = serde_json::from_slice(
+        &to_bytes(accepted.into_body(), 65_536).await.unwrap(),
+    ).unwrap();
     assert_eq!(status, StatusCode::CREATED);
     assert_eq!(accepted_sync["items"][0]["decision"], "accepted");
     assert_eq!(accepted_sync["items"][0]["code"], "within_authorization");
     let accepted_request_ref = uuid(&accepted_sync["requestRef"]);
+    let forbidden = public_app.oneshot(public_sync(&other_cookie)).await.unwrap();
+    assert_eq!(forbidden.status(), StatusCode::CREATED);
+    let forbidden: Value = serde_json::from_slice(
+        &to_bytes(forbidden.into_body(), 65_536).await.unwrap(),
+    ).unwrap();
+    assert_eq!(forbidden["items"][0]["decision"], "forbidden");
+    assert!(forbidden["items"][0]["workOrderRef"].is_null());
+
+    let publication_filter = OpsPublicationFilter {
+        publication_ref: Some(publication_ref),
+        page: 1,
+        ..Default::default()
+    };
+    for (viewer, expected_receipt) in [(owner, Some(accepted_request_ref)), (other, None)] {
+        let visible = read_ops_publications_scoped(
+            &database, OpsBusiness::Domain(domain), publication_filter.clone(), Some(&[owner]), Some(viewer),
+        ).await.unwrap();
+        assert_eq!(visible.items.len(), 1);
+        assert_eq!(visible.items[0].sync.state, "queued");
+        assert_eq!(visible.items[0].sync.request_ref, expected_receipt);
+    }
     let collection_request_ref = uuid(&accepted_sync["items"][0]["acquisitionRequestRef"]);
     let work_order_ref = uuid(&accepted_sync["items"][0]["workOrderRef"]);
     assert_eq!(

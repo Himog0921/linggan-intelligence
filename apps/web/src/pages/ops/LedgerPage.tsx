@@ -122,14 +122,12 @@ const titles: Record<string, string> = {
 export function LedgerPage({
   kind,
   business,
-  restricted = false,
   viewerRef = '',
   pushCardsOnly = false,
   role = '',
 }: {
   kind: LedgerKind;
   business: string;
-  restricted?: boolean;
   viewerRef?: string;
   pushCardsOnly?: boolean;
   role?: string;
@@ -264,6 +262,14 @@ export function LedgerPage({
     !assignedTo || item.nativeState !== "archived" && (assignmentAll || !item.currentResponsibleMemberRef),
   ) ?? [];
   const publishable = accounts.data?.items.filter(account => account.nativeState !== "archived") ?? [];
+  const canManageAccount = (account: api.Account) => role === "admin" || Boolean(account.currentResponsibleMemberRef &&
+    (account.currentResponsibleMemberRef === viewerRef || role === "lead" &&
+      members.data?.some(member => member.memberRef === account.currentResponsibleMemberRef)));
+  const syncAccountRefs = new Set(accountItems.filter(canManageAccount).map(item => item.ref));
+  const syncPublications = pubs.data?.items.filter(item =>
+    item.platform === "xhs" && item.source === "native" && item.accountRef &&
+      (role === "admin" || syncAccountRefs.has(item.accountRef)),
+  ) ?? [];
   const followerTop = Math.max(0, ...accountItems.map(item => item.followerCount ?? 0));
   const followerScale = followerTop > 0 ? Math.log10(followerTop + 1) : 0;
   const scopedAccount = accountRef ? accounts.data?.items.find(item => item.ref === accountRef) : null;
@@ -389,9 +395,11 @@ export function LedgerPage({
               <ActionButton type="button" disabled={!publishable.length} title={!publishable.length ? accounts.data?.items.length ? "当前业务的账号都已归档" : "当前业务没有可用账号" : undefined} onClick={() => setNewPublication(publishable)}>
                 <IntelligenceIcon name="add" size={16}/>新增发布
               </ActionButton>
-              {!restricted ? <ActionButton type="button" disabled={!pubs.data?.items.length} title={!pubs.data?.items.length ? "当前筛选下没有可选择的发布记录" : undefined} onClick={() => { if (pubs.data) setSync({ publications: pubs.data.items }); }}>
+              <ActionButton type="button" disabled={!syncPublications.length}
+                title={!syncPublications.length ? "当前筛选下没有可同步的站内登记小红书发布" : undefined}
+                onClick={() => setSync({ publications: syncPublications })}>
                 <IntelligenceIcon name="refresh" size={16}/>同步数据
-              </ActionButton> : null}
+              </ActionButton>
               <ActionButton type="button" disabled={!pubs.data?.items.length} title={!pubs.data?.items.length ? "当前筛选下没有可选择的发布记录" : undefined} onClick={() => { if (pubs.data) setBatchViews(pubs.data.items); }}>
                 批量补阅读量
               </ActionButton>
@@ -476,15 +484,13 @@ export function LedgerPage({
                   edit={item => { setPublicationNotice(""); setEditedPublication(item); }}
                   lifecycle={item => { setPublicationNotice(""); setPublicationLifecycle(item); }}
                   showHistoricalOwner={role === "admin"}
-                  openSync={restricted ? undefined : requestRef => setSync({ publications: list, requestRef })}
+                  openSync={requestRef => setSync({ publications: list, requestRef })}
                 />
               ))
             ) : kind === "accounts" && accountItems.length ? (
               accountItems.map((item, i) => (
                 <AccountRow key={item.ref} item={item} index={i} followerScale={followerScale} transfer={setResponsibilityAccount} edit={setEditingAccount} lifecycle={(account, restore) => setLifecycleAccount({ account, restore })} task={accountTask} ready={members.isSuccess && (!assignedTo || !!assignedMember)}
-                  canEdit={role === "admin" || Boolean(item.currentResponsibleMemberRef &&
-                    (item.currentResponsibleMemberRef === viewerRef || role === "lead" &&
-                      members.data?.some(member => member.memberRef === item.currentResponsibleMemberRef)))}
+                  canEdit={canManageAccount(item)}
                   canTransfer={role === 'admin' || role === 'lead' && (members.data ?? []).some(member => member.memberRef !== item.currentResponsibleMemberRef)} />
               ))
             ) : kind === "daily" && daily.data?.items.length ? (

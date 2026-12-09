@@ -14,7 +14,7 @@
 
 公网入口必须是另一个独立域名，Tunnel 指向 `http://127.0.0.1:3001`，保留浏览器原始 Host，并向本机 API 传递 `X-Forwarded-Proto: https`。域名和团队访问策略确定后，在私有 `.env` 同时设置精确的 `LINGGAN_PUBLIC_ORIGIN=https://<hostname>` 与 `LINGGAN_OPS_COOKIE_SECURE=1`，再逐项验收公网登录。API 仍只监听 loopback；公网 Host 仅在该配置下开放，跨站来源、未知 Host、插件写入、工位接口、旧采集授权/归档/租约/深化接口和公网 `/health` 拒绝访问。（本句原写“公网首阶段仅允许 active admin 会话”，已由下方 2026-10-26 团队开放增量替代，现行成员可访问范围以 `apps/api/src/local_web/public_access.rs` 的 `member_path` 为准。）Cloudflare Tunnel 的路由与访问策略是独立配置，应用环境变量不会自动创建它们。
 
-**2026-10-26 团队开放增量（覆盖上一段的管理员专属阶段）：**部署此增量后，已获授权的 9 位在用运营成员应可经 `intelligence.lingganboom.fun` 用内容工作台现有邮箱和密码登录。公网普通成员只开放发布记录、账号管理、每日数据的读取及原生录入，以及账户安全；发布采集同步的提交和回执本阶段仍限管理员。服务端读取按本人当前责任或魏东有效组范围限制，原生命令继续逐条核对写权限。另 12 位预置成员保持不可登录。部署后分别核对旧密码登录、本人录入、组长组内视图、跨组拒绝及公网其他模块拒绝；凭据导入是一次性快照，两系统后续改密不会自动同步。
+**2026-10-26 团队开放增量（覆盖上一段的管理员专属阶段）：**部署此增量后，已获授权的 9 位在用运营成员应可经 `intelligence.lingganboom.fun` 用内容工作台现有邮箱和密码登录。公网普通成员只开放发布记录、账号管理、每日数据的读取及原生录入，以及账户安全；此阶段的发布同步限管理员，当前规则见[运营日常小红书发布同步](#运营日常小红书发布同步)。服务端读取按本人当前责任或魏东有效组范围限制，原生命令继续逐条核对写权限。另 12 位预置成员保持不可登录。部署后分别核对旧密码登录、本人录入、组长组内视图、跨组拒绝及公网其他模块拒绝；凭据导入是一次性快照，两系统后续改密不会自动同步。
 
 **2026-12-02 团队自助管理增量（OPS-TEAM-ADMIN-002，源码合同，部署前须迁移 `0253_ops_team_administration`）：**管理员可在「团队与权限」邀请时选择角色与分组、调整他人角色与分组、新建分组，并为他人生成 1 小时一次性重设密码链接；成员在 `/password-reset` 设新密码。邀请与重设链接优先使用 `LINGGAN_PUBLIC_ORIGIN`；未配置该变量时页面在本机地址下会明确提示“同事打不开”，所以生成链接前先确认公网入口已配置。登录对同一邮箱 15 分钟内 10 次失败、同一隧道来源 50 次失败返回 429，计数只在 API 进程内存。部署后补核：重设链接签收、角色调整后的即时生效、组长按新分组的可见范围、429 提示。
 
@@ -203,6 +203,19 @@ curl -s http://127.0.0.1:3000/health | python3 -c 'import json,sys; print(json.l
 **已知边界**：开机时 API 可能比 Docker PostgreSQL 先起来。此时读不到台账，脚本会记录
 「读不到迁移台账」并**跳过检查继续启动**——硬拦会让服务在数据库没起来时永远起不来。
 因此开机后第一次启动不保证迁移检查生效；手工重启一次即可获得完整检查。
+
+### 运营日常小红书发布同步
+
+管理员在安装主机上为运行库启用一次日常授权。运营仍从「发布记录 → 同步数据」提交自己有权操作的站内登记小红书笔记。每张工单最多读一篇笔记的详情和同页图片，并沿用工位的每日额度。启用操作只登记授权，历史拒绝仍保留，运营可以按需重新选择未同步的记录。
+
+```bash
+runtime_dir="$HOME/Library/Application Support/Linggan Intelligence/runtime-main"
+bash scripts/runtime/ops-publication-sync-authorization.sh "$runtime_dir" status
+bash scripts/runtime/ops-publication-sync-authorization.sh "$runtime_dir" enable 2027-12-09
+bash scripts/runtime/ops-publication-sync-authorization.sh "$runtime_dir" disable
+```
+
+启用日期按北京时间计算，截止日当天仍有效。再次指定相同或更早的截止日会沿用现有授权，指定更晚的日期会新增一条批准记录，已入队的工单仍引用原批准。停用会撤销当前有效的日常授权。工单仍按既有规则核验授权、领取和收尾。这项配置无需迁移或重启服务。 [发布同步数据合同](../data-contracts/ops-publication-sync-001.md)
 
 ### 回复 TaskSpec v2 的一次切换（COLLECTION-REPLIES-CONTRACT-001）
 

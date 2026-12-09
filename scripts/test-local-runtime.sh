@@ -40,6 +40,7 @@ fi
 
 cleanup() {
   local exit_code=$?
+  if [[ -n "${ops_sync_proof_runtime:-}" ]]; then rm -f "$ops_sync_proof_runtime/.env"; fi
   if [[ -n "$server_pid" ]] && kill -0 "$server_pid" 2>/dev/null; then
     kill "$server_pid" 2>/dev/null || true
     wait "$server_pid" 2>/dev/null || true
@@ -202,6 +203,42 @@ legacy_count="$(docker compose exec -T postgres psql -X -v ON_ERROR_STOP=1 -At \
   -U "$POSTGRES_USER" -d "$proof_database" \
   -c "SELECT count(*) FROM information_schema.tables WHERE table_schema='public' AND table_name LIKE 'linggan_comment_study_%';")"
 [[ "$legacy_count" == 0 ]] || { echo 'Retired Comment Study tables were recreated' >&2; exit 1; }
+
+# Exercise the host administrator command against the disposable database. The
+# inherited runtime configuration must not override the selected proof database.
+ops_sync_proof_runtime="$proof_directory/ops-sync-runtime"
+mkdir -m 700 "$ops_sync_proof_runtime"
+(
+  umask 077
+  printf 'POSTGRES_DB=%s\nPOSTGRES_USER=%s\nPOSTGRES_PORT=%s\nPOSTGRES_PASSWORD=%s\n' \
+    "$proof_database" "$POSTGRES_USER" "$POSTGRES_PORT" "$POSTGRES_PASSWORD" \
+    >"$ops_sync_proof_runtime/.env"
+)
+ops_sync_authorization="$project_root/scripts/runtime/ops-publication-sync-authorization.sh"
+ops_sync_proof_query() {
+  docker compose exec -T postgres psql -X -v ON_ERROR_STOP=1 -At \
+    -U "$POSTGRES_USER" -d "$proof_database" -c "$1"
+}
+ops_sync_dates="$(ops_sync_proof_query "
+  SELECT ((scope_001_now() AT TIME ZONE 'Asia/Shanghai')::date + 30)::text || ' ' ||
+         ((scope_001_now() AT TIME ZONE 'Asia/Shanghai')::date + 60)::text;")"
+read -r ops_sync_initial_end ops_sync_extended_end <<< "$ops_sync_dates"
+bash "$ops_sync_authorization" "$ops_sync_proof_runtime" enable "$ops_sync_initial_end"
+bash "$ops_sync_authorization" "$ops_sync_proof_runtime" enable "$ops_sync_initial_end"
+[[ "$(ops_sync_proof_query "SELECT count(*) FROM collection_acquisition_authorization
+                              WHERE purpose='运营日常小红书发布同步';")" == 1 ]]
+bash "$ops_sync_authorization" "$ops_sync_proof_runtime" enable "$ops_sync_extended_end"
+[[ "$(ops_sync_proof_query "SELECT count(*) FROM collection_acquisition_authorization
+                              WHERE purpose='运营日常小红书发布同步'
+                                AND platform='xhs' AND target_kind='creator' AND lane='deep_archive'
+                                AND max_works_per_target=1 AND max_work_units=1
+                                AND allowed_task_templates=ARRAY['ops_publication_sync']
+                                AND allowed_dispatch_lanes=ARRAY['batch'] AND revoked_at IS NULL;")" == 2 ]]
+[[ "$(ops_sync_proof_query 'SELECT count(*) FROM collection_work_order;')" == 0 ]]
+bash "$ops_sync_authorization" "$ops_sync_proof_runtime" disable
+[[ "$(ops_sync_proof_query "SELECT count(*) FROM collection_acquisition_authorization
+                              WHERE purpose='运营日常小红书发布同步' AND revoked_at IS NOT NULL;")" == 2 ]]
+echo 'Operations routine publication authorization proof passed'
 
 # The first Ops administrator is a controlled console bootstrap, never a browser registration.
 # Use only a synthetic token and address inside this disposable database, then prove it cannot

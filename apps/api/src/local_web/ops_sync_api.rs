@@ -96,13 +96,15 @@ async fn read(
     headers: HeaderMap,
     Path(request_ref): Path<Uuid>,
 ) -> Response {
-    if let Err(response) = super::ops_auth::current_member(&state, &headers).await {
-        return response;
-    }
+    let member = match super::ops_auth::current_member(&state, &headers).await {
+        Ok(member) => member,
+        Err(response) => return response,
+    };
     let Some(database) = state.database.database() else {
         return super::ops_api::not_connected();
     };
-    let receipt = match read_receipt(database.pool(), request_ref, false).await {
+    let actor_scope = (member.role != "admin").then_some(member.member_ref);
+    let receipt = match read_receipt(database.pool(), request_ref, actor_scope).await {
         Ok(Some(receipt)) => receipt,
         Ok(None) => {
             return secure(
@@ -145,7 +147,7 @@ async fn create_in_database(
         if actor != member.member_ref || stored_payload != payload {
             return Err(SyncError::Conflict);
         }
-        let receipt = read_receipt_in(&mut transaction, body.idempotency_key, true).await?;
+        let receipt = read_receipt_in(&mut transaction, body.idempotency_key, true, None).await?;
         transaction.commit().await.map_err(|_| SyncError::Unavailable)?;
         return Ok((StatusCode::OK, receipt.expect("existing request has receipt rows")));
     }
@@ -192,7 +194,7 @@ async fn create_in_database(
         .await
         .map_err(|_| SyncError::Unavailable)?;
     }
-    let receipt = read_receipt_in(&mut transaction, body.idempotency_key, false)
+    let receipt = read_receipt_in(&mut transaction, body.idempotency_key, false, None)
         .await?
         .expect("new request has receipt rows");
     transaction
@@ -590,10 +592,10 @@ async fn can_write_account(
 async fn read_receipt(
     pool: &sqlx::PgPool,
     request_ref: Uuid,
-    replayed: bool,
+    actor_scope: Option<Uuid>,
 ) -> Result<Option<SyncReceipt>, ()> {
     let mut transaction = pool.begin().await.map_err(|_| ())?;
-    let receipt = read_receipt_in(&mut transaction, request_ref, replayed)
+    let receipt = read_receipt_in(&mut transaction, request_ref, false, actor_scope)
         .await
         .map_err(|_| ())?;
     transaction.commit().await.map_err(|_| ())?;
@@ -604,11 +606,14 @@ async fn read_receipt_in(
     transaction: &mut Transaction<'_, Postgres>,
     request_ref: Uuid,
     replayed: bool,
+    actor_scope: Option<Uuid>,
 ) -> Result<Option<SyncReceipt>, SyncError> {
     let selected_count: Option<i32> = sqlx::query_scalar(
-        "SELECT selected_count FROM linggan_ops_publication_sync_request WHERE request_ref=$1",
+        "SELECT selected_count FROM linggan_ops_publication_sync_request \
+         WHERE request_ref=$1 AND ($2::uuid IS NULL OR actor_member_ref=$2)",
     )
     .bind(request_ref)
+    .bind(actor_scope)
     .fetch_optional(&mut **transaction)
     .await
     .map_err(|_| SyncError::Unavailable)?;
