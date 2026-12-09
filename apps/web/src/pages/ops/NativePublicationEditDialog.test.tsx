@@ -62,7 +62,7 @@ it("lists only the viewer's usable accounts in the publication's business and pl
     profileUrl: null, deviceCode: null, deviceCodeVersion: 1, followerCount: null, ipLocation: null,
     currentResponsibleMemberRef: "operator", currentResponsibleName: null, pendingFromMemberRef: null,
     responsibilityVersion: 1, nativeVersion: 1, nativeState: "active", handle: null,
-    operator: null, status: null, health: "not_filled", isRetained: null, notes: null,
+    operator: null, status: null, statusVersion: null, health: "not_filled", isRetained: null, notes: null,
   };
   const candidates: api.Account[] = [
     own,

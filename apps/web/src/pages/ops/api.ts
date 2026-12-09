@@ -249,6 +249,7 @@ function account(r: R) {
     handle: sn(r, "handle"),
     operator: sn(r, "operator"),
     status: sn(r, "status"),
+    statusVersion: d.optNum(r, "statusVersion"),
     health: enumeration(d.obj(r, "health"), "state", ["not_filled"]),
     isRetained: bn(r, "isRetained"),
     notes: sn(r, "notes"),
@@ -402,7 +403,7 @@ export async function createNativeAccount(command: NativeAccountCommand & { requ
 
 export type NativeAccountUpdateCommand = {
   expectedVersion: number; accountName: string; profileUrl: string | null; handle: string | null;
-  status: "active" | "warming" | "paused"; isRetained: boolean; followerCount: number | null;
+  status: OperatingStatus; isRetained: boolean; followerCount: number | null;
   deviceCode: string | null; ipLocation: string | null; notes: string | null;
 };
 export async function updateNativeAccount(accountRef: string, command: NativeAccountUpdateCommand & { requestId: string }) {
@@ -413,6 +414,15 @@ export async function updateImportedAccount(accountRef: string, command: {
 }) {
   return nativeCommand(`/api/local/ops/native/accounts/${encodeURIComponent(accountRef)}/device-code`, command, command.requestId);
 }
+export const operatingStatuses = ["active", "warming", "paused"] as const;
+export type OperatingStatus = (typeof operatingStatuses)[number];
+
+export async function updateImportedAccountStatus(accountRef: string, command: {
+  requestId: string; expectedVersion: number; status: OperatingStatus;
+}) {
+  return nativeCommand(`/api/local/ops/native/accounts/${encodeURIComponent(accountRef)}/operating-status`, command, command.requestId);
+}
+
 export type NativeAccountLifecycleCommand = { expectedVersion: number; reason: string };
 export async function archiveNativeAccount(accountRef: string, command: NativeAccountLifecycleCommand & { requestId: string }) {
   return nativeCommand(`/api/local/ops/native/accounts/${encodeURIComponent(accountRef)}/archive`, command, command.requestId);
@@ -741,7 +751,6 @@ export function trend(value: unknown) {
   }));
 }
 export type Summary = ReturnType<typeof summary>;
-export type AsOf = Summary["asOf"];
 export type Publication = ReturnType<typeof publications>["items"][number];
 export type PublicationSyncReceipt = ReturnType<typeof syncReceipt>;
 export type Account = ReturnType<typeof accounts>["items"][number];

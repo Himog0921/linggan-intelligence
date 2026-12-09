@@ -12,9 +12,7 @@ type OpsGlyphName =
   | "accounts"
   | "yield"
   | "hits"
-  | "platform"
-  | "trend"
-  | "matrix";
+  | "platform";
 
 /** Lightweight LIDS-style geometric glyphs; decorative only, never encode status alone. */
 export function OpsGlyph({ name }: { name: OpsGlyphName }) {
@@ -27,8 +25,6 @@ export function OpsGlyph({ name }: { name: OpsGlyphName }) {
     yield: ["M4 20V14h4v6M10 20v-9h4v9M16 20V4h4v16", "M3 6h7m-3-3 3 3-3 3"],
     hits: ["M12 2l2.8 6.6L22 12l-7.2 3.4L12 22l-2.8-6.6L2 12l7.2-3.4z", "M9 12h6"],
     platform: ["M3 5h18M3 10h18M3 15h18M3 20h18", "M3 10h12"],
-    trend: ["M3 19V4M3 19h18M5 15c3-6 5-6 8-3s4 1 7-7", "M16 5h4v4"],
-    matrix: ["M3 3h18v18H3zM9 3v18M15 3v18M3 9h18M3 15h18", "M9 9h6v6H9z"],
   };
   const [frame, signal] = paths[name];
   return (
