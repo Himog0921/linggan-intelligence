@@ -156,7 +156,7 @@ try {
   await single.getByRole('button',{name:'刷新研究状态',exact:true}).click();
   await single.getByText('单篇研究已完成，判断和依据已更新。',{exact:true}).waitFor();
  });
- await step('topic single-pass research publishes the accepted assignment',async()=>{
+ await step('author topic assignment publishes without ancillary research',async()=>{
   await page.goto(`${origin}/topics?tm=1&domainRef=${domain}`);
   await page.locator('[data-action="research"]').first().click();
   const flow=page.getByRole('region',{name:'主题研究流程',exact:true});
@@ -171,9 +171,9 @@ try {
   const graph=await get(`/api/local/topic-map?domainRef=${domain}`);assert.equal(graph.topics.length,1);
   const authorResearch=graph.works.find(item=>item.workRef===work)?.research?.output;
   assert.equal(authorResearch.discussions[0].sourceUnitId,'u1');
-  assert.equal(authorResearch.angles[0].title,'如何核对正文末尾');
-  assert.equal(authorResearch.productOpportunities[0].need,'核对正文');
-  assert.equal(authorResearch.scenes[0].label,'核对正文');
+  assert.deepEqual(authorResearch.angles,[]);
+  assert.deepEqual(authorResearch.productOpportunities,[]);
+  assert.deepEqual(authorResearch.scenes,[]);
   assert.ok(graph.works.find(item=>item.workRef===work)?.topicRefs.length>0);
   assert.equal(graph.scope.unclassifiedWorkCount,0);
   assert.deepEqual(graph.scope.progress.graph,{assigned:1,unassigned:0});
@@ -205,7 +205,7 @@ try {
   await types.getByRole('button',{name:'核对原文',exact:true}).click();
   await page.getByRole('dialog').getByText(/结尾不能丢失/).first().waitFor();
  });
- await step('comment semantics attach to existing topics and reopen the exact original comment',async()=>{
+ await step('automatic comments attach and independent work research points become readable',async()=>{
   const endpoint=`/api/local/topic-map/comment-assignments?${new URLSearchParams({domainRef:domain,workRef:work})}`;
   const before=await get(endpoint);assert.equal(before.items.length,2);
   assert.ok(before.items.every(item=>item.assignmentState==='not_analyzed'));
@@ -218,6 +218,16 @@ try {
   await post(toggle,'/api/local/topic-research/automation');
   const assigned=await until(endpoint,r=>r.items.length===2&&r.items.every(item=>item.assignmentState==='complete'));
   assert.ok(assigned.items.every(item=>item.sourceAvailable&&item.signals.length===1&&item.signals[0].assignment.status==='matched'));
+  const settledPoints=await until(`/api/local/topic-research/runs?domainRef=${domain}`,
+   r=>r.progress?.workResearchPoints?.succeededStageCount===1);
+  assert.equal(settledPoints.progress.workResearchPoints.failedStageCount,0);
+  const graph=await get(`/api/local/topic-map?domainRef=${domain}`);
+  const research=graph.works.find(item=>item.workRef===work)?.research;
+  assert.ok(research?.researchPoints?.some(points=>points.domainRef===domain&&points.state==='current'));
+  assert.equal(research.output.angles[0].title,'如何核对正文末尾');
+  assert.equal(research.output.productOpportunities[0].need,'核对正文');
+  assert.equal(research.output.scenes[0].label,'核对正文');
+  assert.ok(research.output.angles[0].researchPointsRef);
   await post(toggle,'/api/local/topic-research/automation');
   await page.keyboard.press('Escape');
   await page.goto(`${origin}/topics?tm=1&domainRef=${domain}`);

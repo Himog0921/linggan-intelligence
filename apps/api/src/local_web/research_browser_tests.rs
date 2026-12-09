@@ -135,6 +135,7 @@ async fn unified_research_real_chain_browser_proof() {
     for task in [
         TaskKey::CommentUnderstanding,
         TaskKey::TopicResearch,
+        TaskKey::TopicWorkResearchPoints,
         TaskKey::CreatorResearch,
         TaskKey::CreatorAccountResearch,
     ] {
@@ -260,7 +261,7 @@ async fn unified_research_real_chain_browser_proof() {
     .await
     .unwrap();
     if !status.success() {
-        let reasons:Vec<serde_json::Value>=sqlx::query_scalar("SELECT jsonb_build_object('task',task_key,'state',state,'failure',failure_code,'rule',result->>'validationReason') FROM linggan_model_invocation WHERE task_key LIKE 'topic_research%'").fetch_all(db.pool()).await.unwrap();
+        let reasons:Vec<serde_json::Value>=sqlx::query_scalar("SELECT jsonb_build_object('task',task_key,'state',state,'failure',failure_code,'rule',result->>'validationReason') FROM linggan_model_invocation WHERE task_key IN ('topic_research','topic_work_research_points')").fetch_all(db.pool()).await.unwrap();
         eprintln!("topic validation diagnostics: {:?}", reasons);
         eprintln!(
             "research diagnostics: {}",
