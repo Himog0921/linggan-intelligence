@@ -535,6 +535,7 @@ interface WeekPage {
     rank: number | null;
     actor: Actor;
     backfillProblem: string | null;
+    backfillDecisionRef?: string | null; // 纠正事件对应的递补决策。旧接口可省略。
     reason: CorrectionReason | null;
     undoable: boolean;             // 撤销入口在这一行；递补已被领取时为 false
   }>;

@@ -346,6 +346,8 @@
 
 .roles input {
   margin: var(--lgi-space-1) 0 0;
+  /* 与对话框复选框一致用墨色，不用浏览器默认蓝（实现修正，机会卡 v2 界面走查 P9）。 */
+  accent-color: var(--lgi-ink);
 }
 
 .roles b {

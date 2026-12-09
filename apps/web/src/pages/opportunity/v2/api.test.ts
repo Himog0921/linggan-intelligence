@@ -63,7 +63,7 @@ describe('为什么选它', () => {
     facts.gap.kind = 'external_hit_adaptable';
     facts.rank.position = null;
     const custom = { ...rules, externalHitLikes: 731, recentWindowDays: 17 };
-    expect(whyShort(facts, custom)).toBe('外部已过 731 赞；排名 —');
+    expect(whyShort(facts, custom)).toBe('外部已过 731 赞');
     expect(whyFull(facts, custom)).toMatchObject({
       gap: '外部爆款可改编：外部 — 篇回答，最高 — 赞，已过 731 赞爆款线',
       demand: '近 17 天新增 0 人，累计 — 人',

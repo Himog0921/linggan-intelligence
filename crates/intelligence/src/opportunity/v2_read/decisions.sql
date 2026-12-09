@@ -122,6 +122,7 @@ WITH week_decisions AS MATERIALIZED (
            CASE WHEN event.actor_type='system' THEN jsonb_build_object('type','system')
                 ELSE jsonb_build_object('type','human','memberRef',event.actor_member_ref,'displayName',actor.display_name)
            END AS actor,
+           c.backfill_ref AS backfill_decision_ref,
            coalesce(c.active AND (NOT c.withdrew OR NOT c.backfill_committed),false) AS undoable
     FROM linggan_opportunity_v2_decision event
     JOIN linggan_comment_problem_resolution r ON r.problem_ref=event.problem_ref
@@ -157,7 +158,8 @@ SELECT jsonb_build_object(
     'handled',coalesce((SELECT jsonb_agg(jsonb_build_object(
         'decisionRef',decision_ref,'at',(to_jsonb(decided_at AT TIME ZONE 'UTC') #>> '{}') || 'Z',
         'kind',event_kind,'problem',label,'rank',rank_position,'actor',actor,
-        'backfillProblem',backfill_label,'reason',correction_reason,'undoable',undoable)
+        'backfillProblem',backfill_label,'backfillDecisionRef',backfill_decision_ref,
+        'reason',correction_reason,'undoable',undoable)
         ORDER BY decided_at,decision_ref) FROM handled),'[]'::jsonb),
     'validPicks',(SELECT count(*) FROM picks WHERE status<>'withdrawn'),
     'claimed',(SELECT count(*) FROM picks WHERE status<>'withdrawn' AND owner_ref IS NOT NULL),

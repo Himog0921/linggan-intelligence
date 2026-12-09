@@ -109,7 +109,16 @@ describe('机会卡 v2 命令', () => {
     expect(await screen.findByText(test.explanation)).toBeVisible();
     await user.click(confirm);
     expect(await screen.findByText('当前正在写入关联数据，请稍后重试。')).toBeVisible();
-    await user.click(screen.getByRole('button', { name: '重试操作' }));
+    const retryButton = screen.getByRole('button', { name: '重试操作' });
+    const retryDialog = screen.queryByRole('dialog');
+    if (retryDialog) {
+      expect(within(retryDialog).getByRole('button', { name: '重试操作' })).toBe(retryButton);
+      expect(retryButton).not.toHaveAttribute('data-size');
+      expect(within(retryDialog).getByRole('button', { name: '关闭重试提示' })).not.toHaveAttribute('data-size');
+    } else {
+      expect(retryButton).toHaveAttribute('data-size', 'compact');
+    }
+    await user.click(retryButton);
     expect(await screen.findByText(test.feedback)).toBeVisible();
     expect(writes).toHaveLength(3);
     expect(writes[2]).toEqual(writes[1]);
@@ -169,6 +178,8 @@ describe('机会卡 v2 命令', () => {
     await user.click(await screen.findByRole('button', { name: '重试操作' }));
     await user.click(await screen.findByRole('button', { name: '重试操作' }));
     expect(await screen.findByText('已领取。')).toBeVisible();
+    // 回执放在吸顶工具栏下方，而不是页面标题上方。
+    expect(within(screen.getByRole('group', { name: '机会筛选' })).getByText('已领取。')).toBeVisible();
     expect(writes).toEqual([writes[0], writes[0], writes[0]]);
   });
 
@@ -215,6 +226,7 @@ describe('机会卡 v2 命令', () => {
     await user.click(within(dialog).getByRole('radio', { name: '近期做过类似选题' }));
     await user.click(within(dialog).getByRole('button', { name: '确认记为选错' }));
     expect(await screen.findByRole('button', { name: '撤销' })).toBeEnabled();
+    expect(screen.getByText('已记为选错 · 近期做过类似选题')).toBeVisible();
     expect(screen.getByText('阅读 600', { exact: false })).toBeVisible();
     expect(screen.queryByText(/候补已用完/)).toBeNull();
   });

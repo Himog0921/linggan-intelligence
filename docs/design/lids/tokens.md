@@ -578,6 +578,10 @@ L3 GEOMETRY   间距 / 字号 / 线宽 / 圆角 / 动效 五套阶梯
   --lgi-row-action-focus-ring: 2px;
   --lgi-row-action-focus-offset: 2px;
   --lgi-row-action-menu-shadow: 2px 2px 0 var(--lgi-ink);
+  --lgi-action-compact-height: 32px;
+  --lgi-action-compact-pad-x: 12px;
+  --lgi-action-compact-tail: 16px;
+  --lgi-action-compact-quiet-height: 24px;
   --lgi-ledger-col-name: 144px;
   --lgi-ledger-col-id: 132px;
   --lgi-ledger-col-domain: 100px;
