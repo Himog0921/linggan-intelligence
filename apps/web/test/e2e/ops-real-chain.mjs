@@ -35,6 +35,7 @@ const writesAllowed = [
   /^\/api\/local\/ops\/native\/accounts\/[0-9a-f-]+\/operating-status$/,
   /^\/api\/local\/ops\/native\/publications\/[0-9a-f-]+\/operator-changes$/,
   /^\/api\/local\/ops\/native\/publications(?:\/link-check)?$/,
+  /^\/api\/local\/ops\/native\/daily-reports$/,
   /^\/api\/local\/ops\/publication-syncs$/,
 ];
 function guard(route) {
@@ -938,11 +939,25 @@ try {
     const unsetTops = await labelTop();
     assert.ok(Math.max(...unsetTops) - Math.min(...unsetTops) <= 1, unsetTops.join(", "));
     await openTarget();
-    await targetValue().fill("120");
+    await targetValue().fill("200");
     await save();
     await page.getByRole("dialog").waitFor({ state: "hidden" });
-    const goalValue = goal.getByText("120", { exact: true });
+    const goalValue = goal.getByText("200", { exact: true });
     await goalValue.waitFor();
+    const stats = goal.locator("dl");
+    assert.deepEqual(await stats.locator("dd").allTextContents(), ["—", "—", "—", "—"]);
+
+    const overview = await json("/api/local/ops/overview?domain=all&slice=week");
+    const daily = await json("/api/local/ops/native/daily-reports", {
+      requestId: crypto.randomUUID(),
+      businessDate: overview.body.window.current.to,
+      linksOpenedCount: 42,
+      followersGained: 18,
+    });
+    assert.equal(daily.body.receipt.outcome, "accepted");
+    await page.reload();
+    await goal.getByText("18（9%）", { exact: true }).waitFor();
+    assert.deepEqual(await stats.locator("dd").allTextContents(), ["18（9%）", "—", "—", "—"]);
     const setTops = await labelTop();
     assert.ok(Math.max(...setTops) - Math.min(...setTops) <= 1, setTops.join(", "));
     const secondaryValues = await metrics.locator("strong").evaluateAll(elements =>
@@ -950,7 +965,6 @@ try {
     const valueTops = [(await goalValue.boundingBox()).y, ...secondaryValues];
     assert.ok(Math.max(...valueTops) - Math.min(...valueTops) <= 1, valueTops.join(", "));
     const progress = goal.getByRole("img", { name: /^完成 .*时间进度/ });
-    const stats = goal.locator("dl");
     const [bar, readouts, result, leftFooter] = await Promise.all([
       progress.boundingBox(),
       stats.boundingBox(),
@@ -967,7 +981,7 @@ try {
     const [termTops, definitionTops] = await Promise.all(["dt", "dd"].map(tag =>
       stats.locator(tag).evaluateAll(elements => elements.map(el => el.getBoundingClientRect().top))));
     assert.equal(new Set(termTops).size, 1, "four goal readouts fit on one row at a wide viewport");
-    assert.equal(new Set(definitionTops).size, 1, "goal values align even when one wraps");
+    assert.equal(new Set(definitionTops).size, 1, "goal values share a baseline in the wide layout");
     await page.screenshot({ path: path.join(dir, "1920-overview-week-compact.png") });
 
     await page.setViewportSize({ width: 390, height: 844 });
@@ -975,6 +989,15 @@ try {
     assert.ok(mobileStats.y >= mobileBar.y + mobileBar.height, "the readouts can wrap below the bar");
     assert.ok(await goal.evaluate(el => el.scrollWidth <= el.clientWidth), "the mobile goal fits its panel");
     await page.screenshot({ path: path.join(dir, "390-overview-week-compact.png") });
+
+    await page.setViewportSize({ width: 1251, height: 900 });
+    await openTarget();
+    await targetValue().fill("1000000");
+    await save();
+    const maximum = goal.getByText("1,000,000", { exact: true });
+    await maximum.waitFor();
+    const [largeValue, adjacentStats] = await Promise.all([maximum.boundingBox(), stats.boundingBox()]);
+    assert.ok(largeValue.x + largeValue.width <= adjacentStats.x, "the maximum target fits beside the readouts");
     await page.setViewportSize(desktop);
   });
   assert.deepEqual(report.errors, []);

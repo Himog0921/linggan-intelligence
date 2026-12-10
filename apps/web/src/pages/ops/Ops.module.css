@@ -1539,7 +1539,7 @@
 }
 .ops-overview-v2 .ops-target-body {
   display: grid;
-  grid-template-columns: minmax(var(--lgi-space-16), 1fr) minmax(0, 3fr);
+  grid-template-columns: minmax(max-content, 1fr) minmax(0, 3fr);
   align-items: start;
   gap: var(--lgi-space-4);
 }
@@ -1570,21 +1570,31 @@
 .ops-overview-v2 .ops-target-grid {
   grid-template-columns: repeat(4, minmax(0, 1fr));
   align-self: center;
-  gap: var(--lgi-space-2) var(--lgi-space-3);
+  gap: var(--lgi-space-2) 0;
   overflow-wrap: anywhere;
 }
-.ops-overview-v2 .ops-target-grid div {
-  display: flex;
-  flex-direction: column;
-  justify-content: start;
-  gap: 0;
+.ops-overview-v2 .ops-target-grid > div {
+  display: grid;
+  align-content: start;
+  gap: var(--lgi-space-1);
+  min-width: 0;
+  padding-inline: var(--lgi-space-3);
+  border-inline-start: 1px solid var(--lgi-hairline);
 }
 .ops-overview-v2 .ops-target-grid dt {
-  color: var(--lgi-body);
+  color: var(--lgi-muted);
+  font: var(--lgi-type-label-weight) var(--lgi-type-label-size)/var(--lgi-type-label-leading) var(--lgi-font-ui);
 }
 .ops-overview-v2 .ops-target-grid dd {
   color: var(--lgi-ink);
-  font: var(--lgi-weight-semibold) var(--lgi-text-data)/var(--lgi-lh-data) var(--lgi-font-data);
+  font: var(--lgi-type-section-weight) var(--lgi-type-section-size)/var(--lgi-type-metric-leading) var(--lgi-font-data);
+}
+.ops-overview-v2 .ops-target-grid dd[data-state="unknown"] {
+  color: var(--lgi-unknown);
+}
+.ops-overview-v2 .ops-target-grid small {
+  color: var(--lgi-muted);
+  font: var(--lgi-type-label-weight) var(--lgi-type-label-size)/var(--lgi-type-label-leading) var(--lgi-font-ui);
 }
 @container ops-goal (max-width: 28rem) {
   .ops-overview-v2 .ops-target-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }

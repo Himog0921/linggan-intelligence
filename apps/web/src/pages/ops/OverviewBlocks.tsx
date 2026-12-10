@@ -105,29 +105,32 @@ export function Target({
                   }
                 >
                   <i />
-                  <b />
+                  {t.timeProgressPct !== null && <b />}
                 </div>
               </div>
               <dl className={c("ops-target-grid")}>
                 {[
-                  [
-                    "本期已完成",
-                    t.periodFollowers !== null
-                      ? `${f.number(t.periodFollowers)}（${f.percent(t.achievedPct)}）`
-                      : "这段时间未记录加微数",
-                  ],
-                  [
-                    "时间进度",
-                    t.timeProgressPct !== null
-                      ? `${f.percent(t.timeProgressPct)}（按已迁入 ${t.elapsedDays} 天）`
-                      : "—",
-                  ],
-                  ["每日还需", f.number(t.dailyNeeded)],
-                  ["预计周期末", f.number(t.projectedEnd)],
-                ].map(([label, value]) => (
+                  {
+                    label: "本期已完成",
+                    value: t.periodFollowers,
+                    text: f.number(t.periodFollowers),
+                    note: t.achievedPct !== null ? `（${f.percent(t.achievedPct)}）` : null,
+                  },
+                  {
+                    label: "时间进度",
+                    value: t.timeProgressPct,
+                    text: f.percent(t.timeProgressPct),
+                    note: t.elapsedDays !== null ? `（按已迁入 ${t.elapsedDays} 天）` : null,
+                  },
+                  { label: "每日还需", value: t.dailyNeeded, text: f.number(t.dailyNeeded) },
+                  { label: "预计周期末", value: t.projectedEnd, text: f.number(t.projectedEnd) },
+                ].map(({ label, value, text, note }) => (
                   <div key={label}>
                     <dt>{label}</dt>
-                    <dd>{value}</dd>
+                    <dd data-state={value === null ? "unknown" : undefined}>
+                      {text}
+                      {value !== null && note && <small>{note}</small>}
+                    </dd>
                   </div>
                 ))}
               </dl>
