@@ -85,27 +85,28 @@ export function Target({
                 </svg>
               </button>
             </div>
-            <b data-state={t.state === "not_set" ? "unknown" : undefined}>
-              {t.state === "set" ? f.number(rev?.targetValue) : "未设定"}
-            </b>
+            {t.state === "not_set" && <b data-state="unknown">未设定</b>}
           </div>
           {t.state === "not_set" ? (
             <p className={c("ops-note-line")}>没设目标时不估算、不判断节奏。</p>
           ) : (
-            <>
-              <div
-                className={c("ops-progress")}
-                role="img"
-                aria-label={`完成 ${f.percent(t.achievedPct)}，时间进度 ${f.percent(t.timeProgressPct)}`}
-                style={
-                  {
-                    "--ops-fill": `${Math.min(t.achievedPct || 0, 100)}%`,
-                    "--ops-time": `${Math.min(t.timeProgressPct || 0, 100)}%`,
-                  } as CSSProperties
-                }
-              >
-                <i />
-                <b />
+            <div className={c("ops-target-body")}>
+              <div className={c("ops-target-meter")}>
+                <b className={c("ops-target-value")}>{f.number(rev?.targetValue)}</b>
+                <div
+                  className={c("ops-progress")}
+                  role="img"
+                  aria-label={`完成 ${f.percent(t.achievedPct)}，时间进度 ${f.percent(t.timeProgressPct)}`}
+                  style={
+                    {
+                      "--ops-fill": `${Math.min(t.achievedPct || 0, 100)}%`,
+                      "--ops-time": `${Math.min(t.timeProgressPct || 0, 100)}%`,
+                    } as CSSProperties
+                  }
+                >
+                  <i />
+                  <b />
+                </div>
               </div>
               <dl className={c("ops-target-grid")}>
                 {[
@@ -130,9 +131,8 @@ export function Target({
                   </div>
                 ))}
               </dl>
-            </>
+            </div>
           )}
-
         </>
       )}
     </div>

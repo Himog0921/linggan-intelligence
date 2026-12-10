@@ -922,7 +922,7 @@ try {
     await page.reload();
     await row.getByRole("button", { name: new RegExp(next === "paused" ? "运营状态：暂停" : "运营状态：养号中") }).waitFor();
   });
-  await step("weekly goal labels and metric values align on the desktop overview", async () => {
+  await step("weekly goal is compact and reflows with the overview", async () => {
     await go("overview", "domain=all&slice=week");
     const metrics = page.getByRole("region", { name: "经营结果与加微目标" });
     const goal = metrics.locator("#ops-target");
@@ -949,7 +949,33 @@ try {
       elements.slice(1).map(el => el.getBoundingClientRect().top));
     const valueTops = [(await goalValue.boundingBox()).y, ...secondaryValues];
     assert.ok(Math.max(...valueTops) - Math.min(...valueTops) <= 1, valueTops.join(", "));
+    const progress = goal.getByRole("img", { name: /^完成 .*时间进度/ });
+    const stats = goal.locator("dl");
+    const [bar, readouts, result, leftFooter] = await Promise.all([
+      progress.boundingBox(),
+      stats.boundingBox(),
+      metrics.boundingBox(),
+      metrics.getByText("每日记录 · 不分业务", { exact: true }).boundingBox(),
+    ]);
+    assert.ok(readouts.x >= bar.x + bar.width, "goal readouts are beside the progress bar");
+    assert.ok(result.y + result.height - (leftFooter.y + leftFooter.height) <= 48,
+      "the goal does not open a large gap beneath the left metrics");
     await page.screenshot({ path: path.join(dir, "1440-overview-week-aligned.png") });
+
+    const desktop = page.viewportSize();
+    await page.setViewportSize({ width: 1920, height: 900 });
+    const [termTops, definitionTops] = await Promise.all(["dt", "dd"].map(tag =>
+      stats.locator(tag).evaluateAll(elements => elements.map(el => el.getBoundingClientRect().top))));
+    assert.equal(new Set(termTops).size, 1, "four goal readouts fit on one row at a wide viewport");
+    assert.equal(new Set(definitionTops).size, 1, "goal values align even when one wraps");
+    await page.screenshot({ path: path.join(dir, "1920-overview-week-compact.png") });
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    const [mobileBar, mobileStats] = await Promise.all([progress.boundingBox(), stats.boundingBox()]);
+    assert.ok(mobileStats.y >= mobileBar.y + mobileBar.height, "the readouts can wrap below the bar");
+    assert.ok(await goal.evaluate(el => el.scrollWidth <= el.clientWidth), "the mobile goal fits its panel");
+    await page.screenshot({ path: path.join(dir, "390-overview-week-compact.png") });
+    await page.setViewportSize(desktop);
   });
   assert.deepEqual(report.errors, []);
   assert.deepEqual(report.blocked, []);
