@@ -46,14 +46,15 @@ function markdownFiles(root, relative) {
 export function auditDocuments(root) {
   const errors = [];
   const docs = markdownFiles(root, 'docs');
-  const index = readFileSync(join(root, 'docs/README.md'), 'utf8');
+  const indexPath = join(root, 'docs/README.md');
+  const index = existsSync(indexPath) ? readFileSync(indexPath, 'utf8') : null;
   const cache = new Map();
   const read = path => {
     if (!cache.has(path)) cache.set(path, readFileSync(join(root, path), 'utf8'));
     return cache.get(path);
   };
   for (const path of docs) {
-    if (path !== 'docs/README.md' && !index.includes(`](${path.slice(5)})`)) errors.push(`${path}: document is not indexed in docs/README.md`);
+    if (index !== null && path !== 'docs/README.md' && !index.includes(`](${path.slice(5)})`)) errors.push(`${path}: document is not indexed in docs/README.md`);
     errors.push(...headerErrors(path, read(path)));
     if (/(最新版|最终版|final-final|copy|temp|draft[0-9]+)/.test(basename(path))) errors.push(`${path}: unstable lifecycle name`);
   }

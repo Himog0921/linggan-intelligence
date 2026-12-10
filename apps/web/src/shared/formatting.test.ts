@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { countOrUnknown, humanMoment } from './formatting';
+import { countOrUnknown, formatCountBoundary, humanMoment } from './formatting';
 
 describe('humanMoment（与 linggan_human_moment 同一写法）', () => {
   it('把 ISO 时间换成北京时间的 YYYY-MM-DD HH:MM', () => {
@@ -34,5 +34,16 @@ describe('countOrUnknown', () => {
     expect(countOrUnknown(undefined)).toBe('未知');
     expect(countOrUnknown(0)).toBe('0');
     expect(countOrUnknown(1024)).toBe('1024');
+  });
+});
+
+describe('formatCountBoundary', () => {
+  it('严格区分已确认零值、缺失未知、常规整数与万级缩写并保留精确值', () => {
+    expect(formatCountBoundary(null)).toEqual({ display: '—', exact: null });
+    expect(formatCountBoundary(undefined)).toEqual({ display: '—', exact: null });
+    expect(formatCountBoundary(Number.NaN)).toEqual({ display: '—', exact: null });
+    expect(formatCountBoundary(0)).toEqual({ display: '0', exact: '0' });
+    expect(formatCountBoundary(9439)).toEqual({ display: '9,439', exact: '9,439' });
+    expect(formatCountBoundary(1234567)).toEqual({ display: '123.5万', exact: '1,234,567' });
   });
 });

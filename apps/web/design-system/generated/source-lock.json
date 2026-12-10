@@ -1,14 +1,6 @@
 {
-  "fingerprint": "4e021585bdbce268b9d4ee88b29a6df7f3faf4006eb61d379964e5689343043b",
+  "fingerprint": "95b293b52cac16d4a37a9e18576f37bb76f1bab49199a830d38f8d05a07937b5",
   "inputs": [
-    {
-      "path": "AGENTS.md",
-      "sha256": "4269c2c401175c914048d34a06c40cd52cac3021917383d32e281f10efa80848"
-    },
-    {
-      "path": "CLAUDE.md",
-      "sha256": "f3bbfe55495be1c19c1cb761827815bff3b6134f31df5754c5db91da3312ed85"
-    },
     {
       "path": "apps/web/design-system/compositionReview/CompositionReview.jsx",
       "sha256": "cc275b8ff956858af586912a4fea463c4dde0f99a8debe277d32cae0190429d9"
@@ -674,10 +666,6 @@
       "sha256": "63fdb2bda12fe1d5511f0df06bea1ec4bdcebc77c714da1881da8ee160800314"
     },
     {
-      "path": "codx.md",
-      "sha256": "c9c7aa9853686f6a316503e2f9a330df01dad7ada8afe653167bf2e7e7ff1b57"
-    },
-    {
       "path": "docs/design/changes/lids-component-change.json",
       "sha256": "3a40f3169129dd63b278d3c8c2aa4a95ab479ae83a3281236a0269835d82aa1b"
     },
@@ -696,10 +684,6 @@
     {
       "path": "docs/design/lids/component-reuse.json",
       "sha256": "1cec37240e0b68a4834232ba47d2d46ede3692056bd77e5a4740b280eac6c40f"
-    },
-    {
-      "path": "docs/design/lids/component-sync.md",
-      "sha256": "b3c2ee193359c0b0119ad1dfcc9ba9c5cb9402d87c2dd1f767482e15fcbe015d"
     },
     {
       "path": "docs/design/lids/composition-layout.json",
@@ -738,12 +722,8 @@
       "sha256": "b1126738fdcd52ed294b766ef8fbd0114074aa33a91c7796a9ad7d75eefaed5c"
     },
     {
-      "path": "docs/governance/ui-design-execution.md",
-      "sha256": "eb15c61719e496811095740bd8386d1350061ac04879b10da95ac1d4482716c8"
-    },
-    {
       "path": "scripts/lids.mjs",
-      "sha256": "b254ca252bce1a90b8f58a0d8b5528911a2510c6ecb1ae9e6ac612f7cd4d6ef0"
+      "sha256": "d4980b2e538bb5b45c0a8764854cf3a8cb772637495a5a86a3248edb26ec669f"
     },
     {
       "path": "scripts/lids.test.mjs",

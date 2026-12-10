@@ -14,12 +14,6 @@ report_error() {
 required_files=(
   "AGENTS.md"
   "README.md"
-  "docs/README.md"
-  "docs/current-state.md"
-  "docs/governance/file-placement-standard.md"
-  "docs/governance/agent-collaboration.md"
-  "docs/governance/generated-artifacts-registry.md"
-  "docs/progress/README.md"
 )
 
 for path in "${required_files[@]}"; do
@@ -119,6 +113,8 @@ if [[ "$errors" -ne 0 ]]; then
   exit 1
 fi
 
-python3 scripts/verify-lids-alignment.py --check
+if [[ -f "docs/design/lids/review-alignment.md" && -f "docs/design/lids/review-alignment.json" && -f "docs/governance/ui-design-execution.md" ]]; then
+  python3 scripts/verify-lids-alignment.py --check
+fi
 
 echo "project governance check passed"

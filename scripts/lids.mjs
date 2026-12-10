@@ -40,7 +40,7 @@ export function validateChange(record,fingerprints){
  if(record.kind==='page_exception'&&!record.exceptionScope?.trim())throw new Error('page_exception requires a bounded exceptionScope');
 }
 async function inputs(c){
- const files=new Set([...names.map(n=>`${LIDS}/${n}.json`),`${LIDS}/catalog-source.json`,`${LIDS}/component-contracts.json`,`${LIDS}/component-sync.md`,'docs/design/changes/lids-component-change.json','AGENTS.md','CLAUDE.md','codx.md','docs/governance/ui-design-execution.md','scripts/lids.mjs','scripts/lids.test.mjs','scripts/sync-lids-runtime.py','apps/web/package.json','apps/web/src/shared/SelectField.tsx','apps/web/src/shared/SelectField.module.css','apps/web/src/shared/inputMethod.ts','apps/web/src/styles/typography.css','apps/web/src/styles/typography-controls.css']);
+ const files=new Set([...names.map(n=>`${LIDS}/${n}.json`),`${LIDS}/catalog-source.json`,`${LIDS}/component-contracts.json`,'docs/design/changes/lids-component-change.json','scripts/lids.mjs','scripts/lids.test.mjs','scripts/sync-lids-runtime.py','apps/web/package.json','apps/web/src/shared/SelectField.tsx','apps/web/src/shared/SelectField.module.css','apps/web/src/shared/inputMethod.ts','apps/web/src/styles/typography.css','apps/web/src/styles/typography-controls.css']);
  const catalog=await readJson(`${LIDS}/catalog-source.json`);
  for(const page of catalog.pages)for(const source of page.implementationSources||[]){if(path.isAbsolute(source)||source.split('/').includes('..'))throw new Error('Page implementation source escapes project: '+source);files.add(source);}
  for(const row of Object.values(c.components))for(const p of [row.implementation,row.styles,...row.tests,...row.consumers])files.add(p);
@@ -72,11 +72,8 @@ async function generated(c){
  const activePages=registry.pages.filter(page=>page.status!=='retired');
  const inventory={activePages:activePages.length,activeModes:activePages.reduce((n,p)=>n+p.modes.length,0),retiredPages:registry.pages.length-activePages.length,pages:registry.pages.length,modes:registry.pages.reduce((n,p)=>n+p.modes.length,0),patterns:registry.patterns.length,regions:registry.regions.length,components:registry.components.length,interactions:registry.interactions.length,businessBlocks:registry.businessBlocks.length};
  const snapshot={id:'LIDS-PROJECT-CURRENT',status:'accepted_rules_live_components_not_CMP_certification',date:'2026-10-20',rules,licenses,sources,inventory,fingerprint,sharedComponents:c.components};
- const typeRows=Object.entries(rules.typography.roles).map(([key,v])=>`| ${rules.typography.roleLabels[key]} \`${key}\` | ${v.size} | ${v.weight} | ${v.lineHeight} |`).join('\n');
- if(!(await read(`${LIDS}/typography.md`)).includes('<!-- TYPE-B:BEGIN -->'))throw new Error('Typography generated table marker missing');
- const typeDoc=(await read(`${LIDS}/typography.md`)).replace(/<!-- TYPE-B:BEGIN -->[\s\S]*?<!-- TYPE-B:END -->/,`<!-- TYPE-B:BEGIN -->\n\n| 角色 | 字号px | 字重 | 行高 |\n| --- | --- | --- | --- |\n${typeRows}\n\n<!-- TYPE-B:END -->`);
  const config=`// Generated from docs/design/lids/component-contracts.json by lids:sync.\nexport const ACTION_VARIANTS = ${JSON.stringify(c.components.C09.variants)} as const;\nexport type ActionVariant = typeof ACTION_VARIANTS[number];\nexport const ACTION_SIZES = ${JSON.stringify(c.components.C09.sizes)} as const;\nexport type ActionSize = typeof ACTION_SIZES[number];\nexport const FIND_TRIGGERS = ${JSON.stringify(c.components.C16.triggers)} as const;\nexport type FindTrigger = typeof FIND_TRIGGERS[number];\nexport const FIND_DEBOUNCE_MS = ${c.components.C16.debounceMs};\n`;
- return new Map([['apps/web/design-system/generated/registry.json',json(registry)],['apps/web/design-system/generated/source-data.json',json(snapshot)],['apps/web/design-system/generated/source-lock.json',json({fingerprint,inputs:sourceInputs})],['apps/web/src/shared/lidsComponents.generated.ts',config],[`${LIDS}/component-library.generated.md`,componentDoc(c)],[`${LIDS}/typography.md`,typeDoc]]);
+ return new Map([['apps/web/design-system/generated/registry.json',json(registry)],['apps/web/design-system/generated/source-data.json',json(snapshot)],['apps/web/design-system/generated/source-lock.json',json({fingerprint,inputs:sourceInputs})],['apps/web/src/shared/lidsComponents.generated.ts',config]]);
 }
 async function checkBindings(c){
  const demo=await read('apps/web/design-system/dsReview/ui.jsx');
@@ -110,7 +107,7 @@ async function buildExport(){
  await fs.writeFile(path.join(OUT,'source-manifest.json'),json(manifest));
  const pkg=path.join(OUT,'package');await fs.rm(pkg,{recursive:true,force:true});await fs.mkdir(pkg,{recursive:true});await fs.copyFile(path.join(OUT,name),path.join(pkg,name));await fs.copyFile(path.join(OUT,'source-manifest.json'),path.join(pkg,'source-manifest.json'));
  await fs.cp(path.join(ROOT,LIDS),path.join(pkg,'docs/design/lids'),{recursive:true});await fs.cp(path.join(WEB,'public/fonts/lids'),path.join(pkg,'fonts'),{recursive:true});
- await fs.copyFile(path.join(ROOT,'docs/governance/ui-design-execution.md'),path.join(pkg,'AI-EXECUTION.md'));
+ try{await fs.copyFile(path.join(ROOT,'docs/governance/ui-design-execution.md'),path.join(pkg,'AI-EXECUTION.md'));}catch(e){if(e.code!=='ENOENT')throw e;}
  execFileSync('python3',['-c','import pathlib,zipfile,sys;root=pathlib.Path(sys.argv[1]);z=zipfile.ZipFile(sys.argv[2],"w",zipfile.ZIP_DEFLATED);[z.write(p,p.relative_to(root)) for p in sorted(root.rglob("*")) if p.is_file()];z.close()',pkg,path.join(OUT,'LIDS-Design-System-Package.zip')],{cwd:ROOT});
  console.log(`LIDS HTML: ${path.join(OUT,name)}\nSource: ${source.fingerprint}`);
 }

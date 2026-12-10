@@ -202,7 +202,7 @@ export function selectSuites(changedPaths) {
       full = true;
       continue;
     }
-    if (/^(?:\.github\/|AGENTS\.md$|CLAUDE\.md$|codx\.md$|Cargo\.(?:toml|lock)$|\.nvmrc$|rust-toolchain(?:\.toml)?$|docs\/(?:governance|agents)\/|scripts\/(?:ci-|check-project-governance|verify-ui-design-handbook|verify-lids-alignment))/.test(path)) {
+    if (/^(?:\.github\/|AGENTS\.md$|CLAUDE\.md$|codx\.md$|Cargo\.(?:toml|lock)$|\.nvmrc$|rust-toolchain(?:\.toml)?$|docs\/(?:governance|agents)\/|scripts\/(?:ci-|check-project-governance|check-crate-architecture|check-repo-invariants|check-web-react-boundary|verify-ui-design-handbook|verify-lids-alignment))/.test(path)) {
       full = true;
       continue;
     }

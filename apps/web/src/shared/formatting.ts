@@ -44,3 +44,31 @@ export function humanMoment(value: string | null | undefined): string {
 export function countOrUnknown(value: number | null | undefined): string {
   return value === null || value === undefined ? '未知' : String(value);
 }
+
+export interface FormattedCountBoundary {
+  /** Display string: '0' for verified zero, '—' for unknown/null, '123.5万' for >= 10,000. */
+  readonly display: string;
+  /** Exact grouped integer for tooltips/aria, or null when the underlying count is unknown. */
+  readonly exact: string | null;
+}
+
+const groupedInteger = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
+
+/**
+ * Executable encoding of the data-boundary count contract:
+ * - null / undefined / non-finite -> display '—', exact null (never coerced to 0)
+ * - 0 -> display '0', exact '0'
+ * - |n| < 10_000 -> exact grouped integer
+ * - |n| >= 10_000 -> abbreviated '万' with 1 decimal place while preserving exact value
+ */
+export function formatCountBoundary(value: number | null | undefined): FormattedCountBoundary {
+  if (value === null || value === undefined || !Number.isFinite(value)) {
+    return { display: '—', exact: null };
+  }
+  const rounded = Math.trunc(value);
+  const exact = groupedInteger.format(rounded);
+  if (Math.abs(rounded) >= 10_000) {
+    return { display: `${(rounded / 10_000).toFixed(1)}万`, exact };
+  }
+  return { display: exact, exact };
+}

@@ -11,10 +11,36 @@ const SIZED_PROPERTY =
   /^(margin|padding|gap|row-gap|column-gap|font|font-size|line-height|letter-spacing|inset|top|right|bottom|left|width|height|min-width|min-height|max-width|max-height|border-radius)(-[a-z-]+)?$/;
 const LITERAL_LENGTH = /(?<![\w-])\d*\.?\d+(px|rem|em)\b/;
 const COLOR_LITERAL = /#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(/;
+const L1_PRIMITIVE_REF = /var\(\s*(--(?:ink|paper|signal|canvas|slate|zinc|gray)-\d+)/g;
 // main.tsx imports this canonical runtime source directly. A var() with an invented
 // name is not compliant: its declaration can disappear and leave invisible UI.
 const runtimeTokens = readFileSync(path.resolve(process.cwd(), 'src/styles/lids_tokens.css'), 'utf8');
 const definedTokens = new Set([...runtimeTokens.matchAll(/(--lgi-[\w-]+)\s*:/g)].map(match => match[1]));
+
+// Page stylesheets consume --lgi-* rather than declaring new ones (replaces docs/design/lids/tokens.md §1).
+// Single documented compact-button tail override using an existing spacing token:
+const ALLOWED_LGI_OVERRIDES = new Set(['Records.module.css:--lgi-control-tail']);
+
+function forbiddenTokenDeclarations(file: string, css: string): string[] {
+  const source = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  const base = path.basename(file);
+  const bad: string[] = [];
+  for (const match of source.matchAll(/(--lgi-[\w-]+)\s*:\s*([^;{}]+)(?=[;}])/g)) {
+    const name = match[1] ?? '';
+    const value = (match[2] ?? '').trim();
+    if (!definedTokens.has(name)) {
+      bad.push(`undeclared token ${name}: ${value}`);
+    } else if (!ALLOWED_LGI_OVERRIDES.has(`${base}:${name}`) || !value.startsWith('var(--lgi-')) {
+      bad.push(`redeclared token ${name}: ${value}`);
+    }
+  }
+  return bad;
+}
+
+function l1PrimitiveReferences(css: string): string[] {
+  const source = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  return [...new Set([...source.matchAll(L1_PRIMITIVE_REF)].map(match => match[1] ?? ''))].sort();
+}
 
 function unknownTokenReferences(css: string): string[] {
   const source = css.replace(/\/\*[\s\S]*?\*\//g, '');
@@ -74,6 +100,22 @@ describe('页面样式只用 LIDS Token', () => {
 
   it.each(files)('所有 LIDS 引用均有运行时定义：%s', file => {
     expect(unknownTokenReferences(readFileSync(file, 'utf8'))).toEqual([]);
+  });
+
+  it.each(files)('页面样式不私自声明 --lgi-* 或直引 L1 原色：%s', file => {
+    const source = readFileSync(file, 'utf8');
+    expect(forbiddenTokenDeclarations(file, source)).toEqual([]);
+    expect(l1PrimitiveReferences(source)).toEqual([]);
+  });
+
+  it('私自声明 --lgi-* 或直引 L1 原色必须失败', () => {
+    expect(forbiddenTokenDeclarations('Demo.module.css', '.a { --lgi-custom: 1px; }')).toEqual([
+      'undeclared token --lgi-custom: 1px',
+    ]);
+    expect(forbiddenTokenDeclarations('Demo.module.css', '.a { --lgi-ink: #000; }')).toEqual([
+      'redeclared token --lgi-ink: #000',
+    ]);
+    expect(l1PrimitiveReferences('.a { color: var(--ink-950); }')).toEqual(['--ink-950']);
   });
 
   it('未知 var() 反例必须失败，即使写有合法回退；注释与已定义引用不误报', () => {
