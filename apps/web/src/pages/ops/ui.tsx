@@ -34,12 +34,12 @@ export function Tag({
     </span>
   );
 }
-export function NumberCell({ value }: { value: number | null }) {
+export function NumberCell({ value, missingTitle }: { value: number | null; missingTitle?: string }) {
   const f = count(value);
   return (
     <td className={c("ops-number")}>
       {f.missing ? (
-        <Missing />
+        <Missing title={missingTitle} />
       ) : (
         <span title={f.title || undefined}>{f.text}</span>
       )}

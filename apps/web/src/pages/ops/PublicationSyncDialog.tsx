@@ -29,6 +29,7 @@ const executionLabel: Record<api.PublicationSyncReceipt["items"][number]["execut
   receipt_lost_authority: "回执失去授权",
   receipt_accepted: "回执已接受",
   material_projected: "已关联材料",
+  author_mismatch: "作者不匹配",
   no_qualified_result: "未得到合格结果",
   stopped: "执行已停止",
   chain_unavailable: "执行链状态暂不可读",
@@ -46,15 +47,16 @@ const decisionDetail: Record<string, string> = {
   ops_sync_publication_version_unavailable: "这条历史登记暂不支持精确同步。",
 };
 function tone(item: api.PublicationSyncReceipt["items"][number]) {
+  if (item.execution.state === "author_mismatch") return "danger";
   if (item.execution.state === "material_projected") return "success";
   if (["blocked", "forbidden", "invalid", "conflict"].includes(item.decision) || ["receipt_lost_authority", "stopped", "no_qualified_result"].includes(item.execution.state)) return "warning";
   return undefined;
 }
 function ref(value: string | null) { return value ? value.slice(0, 8) : null; }
 
-export function PublicationSyncDialog({ publications, requestRef, close }: { publications: readonly api.Publication[]; requestRef?: string; close: () => void }) {
+export function PublicationSyncDialog({ publications, requestRef, preselect, close }: { publications: readonly api.Publication[]; requestRef?: string; preselect?: boolean; close: () => void }) {
   const client = useQueryClient();
-  const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
+  const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set(preselect ? publications.map(item => item.ref) : []));
   const pending = useRef<{ refs: string[]; key: ReturnType<typeof crypto.randomUUID> } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [unconfirmed, setUnconfirmed] = useState(false);
@@ -168,6 +170,9 @@ function SyncResult({ receipt, publications }: { receipt: api.PublicationSyncRec
         return <li key={item.publicationRef}>
           {origin ? <PublicationIdentity item={origin} /> : null}
           <div><Tag tone={tone(item)}>{decisionLabel[item.decision]}</Tag><strong>{executionLabel[item.execution.state]}</strong></div>
+          {item.execution.state === "author_mismatch" ? <small>
+            {item.execution.observedAuthor ? `实际作者为「${item.execution.observedAuthor}」。` : "笔记作者与登记账号不一致。"}请修改发布链接。
+          </small> : null}
           <small title={item.code}>{decisionDetail[item.code] ?? item.code}{item.workOrderRef ? ` · 工作单 ${ref(item.workOrderRef)}` : ""}{item.execution.receiptRef ? ` · 回执 ${ref(item.execution.receiptRef)}` : ""}</small>
         </li>;
       })}

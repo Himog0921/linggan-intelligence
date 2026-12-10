@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import { ActionButton } from '../../../shared/ActionButton';
 import { opportunityV2ErrorMessage, readV2Detail, readV2ErrorCode } from './api';
-import { OpportunityBadge, PickStatusBadge } from './OpportunityCards';
+import { OpportunityBadge } from './OpportunityCards';
 import { OpportunityCommands } from './OpportunityCommands';
 import { DetailDecision, DetailMethod } from './OpportunityDetailDecision';
 import { CommentsPanel, WorksPanel } from './OpportunityDetailEvidence';
@@ -20,7 +20,7 @@ const tabs = [
 type Tab = typeof tabs[number]['id'];
 
 const cutoff = new Intl.DateTimeFormat('zh-CN', {
-  timeZone: 'Asia/Shanghai', year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit',
+  timeZone: 'Asia/Shanghai', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
 });
 
 export function OpportunityV2DetailRoute({ domain, problem, week }: { domain: string; problem: string; week: string }) {
@@ -67,7 +67,7 @@ function Detail({ data, domain, problem, updating, onEvidence, onUnavailable }: 
   const [scope, setScope] = useState<CommentScope>('all');
   const [sort, setSort] = useState<CommentSort>('likes');
   const buttons = useRef<Partial<Record<Tab, HTMLButtonElement | null>>>({});
-  const { rules, pick, why } = data;
+  const { rules, why } = data;
   const readouts = updating ? { total: null, recentNew: null, works: null, externalAnswers: null } : data.readouts;
   const unpickedStatus = why.rank.inQueue ? '候补' : '该周未入选';
   const recentLabel = `近 ${rules.recentWindowDays} 天新增`;
@@ -99,20 +99,18 @@ function Detail({ data, domain, problem, updating, onEvidence, onUnavailable }: 
   return <>
     <header className={styles.head}>
       <h1>{data.problem}</h1>
-      <div className={styles.row}>
-        {data.kind === null ? null : <OpportunityBadge>{opportunityKinds[data.kind]}</OpportunityBadge>}
-        {pick?.backfill ? <OpportunityBadge tone="warning">递补</OpportunityBadge> : null}
-        {pick ? <PickStatusBadge status={pick.status} /> : why.rank.inQueue ? <OpportunityBadge tone="unknown">候补</OpportunityBadge> : null}
+      <p className={styles.headMeta}>
+        {data.kind === null ? null : <span>{opportunityKinds[data.kind]}</span>}
         {data.sampleSmall === true ? <OpportunityBadge tone="warning">样本少</OpportunityBadge> : null}
-        <span className={styles.muted}>数据截至 {asOf}</span>
-      </div>
+        <span>数据截至 {asOf}</span>
+      </p>
     </header>
     <div className={styles.detail}>
       <div className={styles.mainCol}>
         <div className={styles.readouts} role="group" aria-label="关键读数">
           {metrics.map(item => <button key={item.label} type="button" aria-controls={`${id}-panel-${item.tab}`}
             onClick={() => activate(item.tab, item.scope)}>
-            <strong>{item.value}</strong><span>{item.label}</span><em aria-hidden="true">查看</em>
+            <strong>{item.value}</strong><span>{item.label}</span>
           </button>)}
         </div>
         <div role="tablist" aria-label="机会详情分区" className={styles.tabs} onKeyDown={onTabKeyDown}>

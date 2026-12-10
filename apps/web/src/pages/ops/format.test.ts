@@ -8,7 +8,7 @@ import {
   publicationBatchTitle,
   blockEmptyText,
   trendPointNote,
-  windowLine,
+  span,
   scale,
 } from "./format";
 import type { Window } from "./api";
@@ -76,8 +76,6 @@ describe("OPS-HTTP-001 display contracts", () => {
     expect(blockEmptyText(window, "当期无发布")).toBe(
       "这段时间还没有迁入的数据",
     );
-    expect(windowLine(window, null)).toContain("还没有迁入数据");
-    expect(windowLine(window, null, "2026-10-16")).toContain("最新原生登记 2026-10-16");
     expect(
       blockEmptyText(
         {
@@ -87,6 +85,10 @@ describe("OPS-HTTP-001 display contracts", () => {
         "当期无发布",
       ),
     ).toBe("当期无发布");
+  });
+  it("formats single and multiple days using only dates", () => {
+    expect(span(window.current)).toBe("2026-10-12 ~ 2026-10-16");
+    expect(span({ from: "2026-10-12", to: "2026-10-12" })).toBe("2026-10-12");
   });
   it("retains partial trend cutoffs", () => {
     expect(

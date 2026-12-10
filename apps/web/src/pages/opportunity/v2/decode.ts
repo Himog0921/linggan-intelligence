@@ -108,6 +108,7 @@ export function weekPage(row: Json): WeekPage {
     handled: list(row, 'handled', item => ({
       decisionRef: str(item, 'decisionRef'), at: str(item, 'at'), kind: choice(item, 'kind', ['guardrail_blocked', 'marked_wrong', 'recorded_wrong', 'backfilled', 'undone']),
       problem: str(item, 'problem'), rank: count(item, 'rank'), actor: actor(obj(item, 'actor')), backfillProblem: text(item, 'backfillProblem'),
+      backfillDecisionRef: 'backfillDecisionRef' in item ? text(item, 'backfillDecisionRef') : null,
       reason: nullable(item, 'reason', reason), undoable: bool(item, 'undoable'),
     })),
     picks: list(row, 'picks', pick),

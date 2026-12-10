@@ -168,6 +168,14 @@ try {
   };
   const captureDetails = async label => {
     await page.getByRole('button', { name: '每周明细' }).click();
+    if (label === 'candidate') {
+      const table = page.getByRole('table', { name: '近 4 周每周结果' });
+      const rows = table.getByRole('row').filter({ has: page.getByRole('rowheader') });
+      assert.equal(await rows.count(), 4);
+      for (const row of await rows.all()) {
+        assert.deepEqual((await row.getByRole('cell').allTextContents()).slice(1), ['—', '—', '—']);
+      }
+    }
     await screenshot(`${label}-performance`);
     await page.getByRole('button', { name: '收起每周' }).click();
     const summary = page.locator('summary').filter({ hasText: '没有入选的问题' });
@@ -260,6 +268,14 @@ try {
     assert(layout.document <= layout.viewport && layout.mainScroll <= layout.main, `Detail overflow at ${width}px: ${JSON.stringify(layout)}`);
     assert.equal(layout.decisionAbove, width < 1100, `Decision placement at ${width}px`);
     assert.equal(layout.position, 'static');
+    if (width === 1099) {
+      const expand = decision.getByRole('button', { name: '展开依据与角度' });
+      const { width: hitWidth, height: hitHeight } = await expand.boundingBox();
+      assert(hitWidth >= 24 && hitHeight >= 24, `Decision toggle hit area: ${hitWidth}×${hitHeight}`);
+      await expand.click();
+      await decision.getByRole('heading', { name: '为什么选它' }).waitFor();
+      await decision.getByRole('button', { name: '收起依据' }).click();
+    }
     const panelWidths = {};
     for (const [tab, name] of detailTabs.slice(1)) {
       await page.getByRole('tab', { name }).click();

@@ -132,11 +132,12 @@ function publication(r: R) {
         return value === null ? null : enumeration(sync, "decision", ["blocked", "forbidden", "invalid", "conflict", "accepted", "existing"] as const);
       })(),
       state: syncState(sync, "state"),
+      ...(sync.observedAuthor === undefined ? {} : { observedAuthor: d.optStr(sync, "observedAuthor") }),
     },
     media: (() => {
       const media = d.obj(r, "media");
       return {
-        state: enumeration(media, "state", ["not_requested", "waiting_for_slots", "processing", "partial", "available", "failed", "unavailable"] as const),
+        state: enumeration(media, "state", ["not_requested", "waiting_for_slots", "processing", "partial", "available", "failed", "unavailable", "author_mismatch"] as const),
         observed: n(media, "observed"),
         available: n(media, "available"),
         failed: n(media, "failed"),
@@ -184,6 +185,7 @@ const syncState = (r: R, key: string) => enumeration(r, key, [
   "receipt_lost_authority",
   "receipt_accepted",
   "material_projected",
+  "author_mismatch",
   "no_qualified_result",
   "stopped",
   "chain_unavailable",
@@ -209,6 +211,7 @@ function syncReceipt(value: unknown) {
           receiptRef: sn(execution, "receiptRef"),
           receiptEffect: sn(execution, "receiptEffect"),
           materialRef: sn(execution, "materialRef"),
+          ...(execution.observedAuthor === undefined ? {} : { observedAuthor: d.optStr(execution, "observedAuthor") }),
         },
       };
     }),
@@ -246,6 +249,7 @@ function account(r: R) {
     handle: sn(r, "handle"),
     operator: sn(r, "operator"),
     status: sn(r, "status"),
+    statusVersion: d.optNum(r, "statusVersion"),
     health: enumeration(d.obj(r, "health"), "state", ["not_filled"]),
     isRetained: bn(r, "isRetained"),
     notes: sn(r, "notes"),
@@ -399,7 +403,7 @@ export async function createNativeAccount(command: NativeAccountCommand & { requ
 
 export type NativeAccountUpdateCommand = {
   expectedVersion: number; accountName: string; profileUrl: string | null; handle: string | null;
-  status: "active" | "warming" | "paused"; isRetained: boolean; followerCount: number | null;
+  status: OperatingStatus; isRetained: boolean; followerCount: number | null;
   deviceCode: string | null; ipLocation: string | null; notes: string | null;
 };
 export async function updateNativeAccount(accountRef: string, command: NativeAccountUpdateCommand & { requestId: string }) {
@@ -410,6 +414,15 @@ export async function updateImportedAccount(accountRef: string, command: {
 }) {
   return nativeCommand(`/api/local/ops/native/accounts/${encodeURIComponent(accountRef)}/device-code`, command, command.requestId);
 }
+export const operatingStatuses = ["active", "warming", "paused"] as const;
+export type OperatingStatus = (typeof operatingStatuses)[number];
+
+export async function updateImportedAccountStatus(accountRef: string, command: {
+  requestId: string; expectedVersion: number; status: OperatingStatus;
+}) {
+  return nativeCommand(`/api/local/ops/native/accounts/${encodeURIComponent(accountRef)}/operating-status`, command, command.requestId);
+}
+
 export type NativeAccountLifecycleCommand = { expectedVersion: number; reason: string };
 export async function archiveNativeAccount(accountRef: string, command: NativeAccountLifecycleCommand & { requestId: string }) {
   return nativeCommand(`/api/local/ops/native/accounts/${encodeURIComponent(accountRef)}/archive`, command, command.requestId);
@@ -474,6 +487,25 @@ export function nativeBatchReceipts(value: unknown, requestIds: readonly string[
     return { items };
   });
 }
+export async function checkPublicationLinks(rows: readonly { accountRef: string; publicationUrl: string }[], signal?: AbortSignal) {
+  const response = await requestJson("/api/local/ops/native/publications/link-check", {
+    method: "POST", body: rows, signal,
+  });
+  return d.decode(response, value => {
+    const codes = d.field(value, "codes");
+    if (!Array.isArray(codes) || codes.length !== rows.length ||
+        !codes.every((code): code is string | null => code === null || typeof code === "string")) {
+      throw new d.ShapeError("codes");
+    }
+    return codes;
+  });
+}
+
+export function publicationLinkError(code: string | null | undefined) {
+  if (code === "ops_native_note_other_account") return "此笔记已登记在其他账号名下，请核对发布链接。";
+  if (code === "ops_native_note_url_invalid") return "请粘贴小红书笔记链接。";
+}
+
 export async function createNativePublicationBatch(commands: readonly (NativePublicationCommand & { requestId: string })[]) {
   return nativeBatchReceipts(await requestJson("/api/local/ops/native/publications/batch", {
     method: "POST", body: { publications: commands.map(command => ({ ...command, publishedAt: null })) },
@@ -490,6 +522,7 @@ export async function recordNativeDaily(command: NativeDailyCommand & { requestI
 }
 
 export type PublicationChanges = {
+  publicationUrl?: string;
   accountRef?: string;
   publishedOn?: string;
   title?: string | null;
@@ -718,7 +751,6 @@ export function trend(value: unknown) {
   }));
 }
 export type Summary = ReturnType<typeof summary>;
-export type AsOf = Summary["asOf"];
 export type Publication = ReturnType<typeof publications>["items"][number];
 export type PublicationSyncReceipt = ReturnType<typeof syncReceipt>;
 export type Account = ReturnType<typeof accounts>["items"][number];

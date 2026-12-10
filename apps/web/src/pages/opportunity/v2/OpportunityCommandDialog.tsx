@@ -21,6 +21,7 @@ export function OpportunityCommandDialog({ target, busy, retrying, notice, close
 }) {
   const heading = useId();
   const group = useId();
+  const counter = useId();
   const [reason, setReason] = useState<CorrectionReason | null>(null);
   const [kind, setKind] = useState<DisputeKind | null>(null);
   const [note, setNote] = useState('');
@@ -62,10 +63,11 @@ export function OpportunityCommandDialog({ target, busy, retrying, notice, close
                 checked={kind === value} onChange={() => setKind(value)} /><b>{name}</b>
             </label>)}
         </fieldset>
-        <label>{reason === 'other' ? '说明（必填，1～200 字）' : '说明（选填，最多 200 字）'}
-          <input type="text" disabled={disabled} value={note} onChange={event => setNote(event.target.value)} aria-invalid={tooLong || undefined} />
+        <label>{target.type === 'correct' && reason === 'other' ? '说明（必填）' : '说明（选填）'}
+          <textarea rows={3} disabled={disabled} value={note} onChange={event => setNote(event.target.value)}
+            aria-invalid={tooLong || undefined} aria-describedby={counter} />
         </label>
-        {tooLong ? <p className={dialogs.help}>说明最多填写 200 字。</p> : null}
+        <p id={counter} className={dialogs.help}>{tooLong ? '说明最多填写 200 字。' : `${Array.from(trimmed).length} / 200 字`}</p>
         {notice}
       </div>
       <footer className={dialogs.foot}>

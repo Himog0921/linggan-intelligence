@@ -235,10 +235,15 @@ async fn assert_correct_and_undo(case: &Case, cookie: &str) -> Value {
     assert_eq!(week["queue"], json!([]));
     assert_eq!(week["weekStats"]["backfills"], 1);
     let handled = week["handled"].as_array().unwrap();
+    let correction = handled
+        .iter()
+        .find(|event| event["kind"] == "marked_wrong" && event["undoable"] == true)
+        .expect("the week includes the correction");
+    assert_eq!(correction["backfillDecisionRef"], replacement);
     assert!(
         handled
             .iter()
-            .any(|e| e["kind"] == "marked_wrong" && e["undoable"] == true)
+            .any(|event| event["kind"] == "backfilled" && event["decisionRef"] == replacement)
     );
     let undo = format!(
         "/corrections/{}/undo",

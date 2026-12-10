@@ -27,7 +27,7 @@ import { NativePublicationEditDialog, NativePublicationLifecycleDialog } from ".
 import { NativeViewBatchDialog } from "./NativeViewBatchDialog";
 import { AccountResponsibilityDialog } from "./AccountResponsibilityDialog";
 import { readPendingResponsibility, type ResponsibilityAccount } from "./pendingResponsibility";
-import { ImportedAccountEditDialog, NativeAccountArchiveDialog, NativeAccountEditDialog } from "./NativeAccountLifecycleDialog";
+import { ImportedAccountEditDialog, ImportedAccountStatusDialog, NativeAccountArchiveDialog, NativeAccountEditDialog } from "./NativeAccountLifecycleDialog";
 import { PersonName } from "./PersonName";
 import { PublicationSyncDialog } from "./PublicationSyncDialog";
 import { RowActions, type RowAction, type RowMenuItem } from "./RowActions";
@@ -146,13 +146,14 @@ export function LedgerPage({
   const [detail, setDetail] = useState<api.Publication | null>(null);
   const [newAccount, setNewAccount] = useState(false);
   const [newPublication, setNewPublication] = useState<api.Account[] | null>(null);
-  const [sync, setSync] = useState<{ publications: readonly api.Publication[]; requestRef?: string } | null>(null);
+  const [sync, setSync] = useState<{ publications: readonly api.Publication[]; requestRef?: string; preselect?: boolean } | null>(null);
   const [newDaily, setNewDaily] = useState(false);
   const [editDaily, setEditDaily] = useState<api.Daily | null>(null);
   const deletedPublications = kind === "publications" && params.get("deleted") === "true";
-  const [editedPublication, setEditedPublication] = useState<api.Publication | null>(null);
+  const [editedPublication, setEditedPublication] = useState<{ item: api.Publication; focusLink?: boolean } | null>(null);
   const [publicationLifecycle, setPublicationLifecycle] = useState<api.Publication | null>(null);
   const [publicationNotice, setPublicationNotice] = useState("");
+  const [correctedPublication, setCorrectedPublication] = useState<api.Publication | null>(null);
   const [batchViews, setBatchViews] = useState<readonly api.Publication[] | null>(null);
   const [recovery, setRecovery] = useState(() => kind === "accounts" ? readPendingResponsibility(viewerRef) : null);
   const [responsibilityAccount, setResponsibilityAccount] = useState<ResponsibilityAccount | null>(recovery?.account ?? null);
@@ -160,6 +161,7 @@ export function LedgerPage({
   const [responsibilityNotice, setResponsibilityNotice] = useState<{ scope: string; message: string } | null>(null);
   const responsibilityScope = `${business}:${assignedTo}:${pendingFrom}`;
   const [editingAccount, setEditingAccount] = useState<api.Account | null>(null);
+  const [statusAccount, setStatusAccount] = useState<api.Account | null>(null);
   const [lifecycleAccount, setLifecycleAccount] = useState<{ account: api.Account; restore: boolean } | null>(null);
   const wrap = useRef<HTMLDivElement>(null);
   const query = Object.fromEntries(params);
@@ -309,7 +311,12 @@ export function LedgerPage({
         </div>
       </section> : null}
       {kind === "accounts" && responsibilityNotice?.scope === responsibilityScope ? <p className={c("ops-task-result")} role="status">{responsibilityNotice.message}</p> : null}
-      {kind === "publications" && publicationNotice ? <p className={c("ops-task-result")} role="status">{publicationNotice}</p> : null}
+      {kind === "publications" && publicationNotice ? <div className={c("ops-task-result", "ops-link-correction")}>
+        <span role="status">{publicationNotice}</span>
+        {correctedPublication ? <ActionButton onClick={() => setSync({
+          publications: [correctedPublication], preselect: true,
+        })}>同步此条</ActionButton> : null}
+      </div> : null}
       {scopedAccount ? <section className={c("ops-task-context")} aria-label="当前账号">
         <div><strong>{scopedAccount.name}</strong><p>当前负责 · {scopedAccount.currentResponsibleName ? <PersonName name={scopedAccount.currentResponsibleName} memberRef={scopedAccount.currentResponsibleMemberRef} /> : "待分配"}</p></div>
         <a href="/ops/accounts">返回账号管理</a>
@@ -481,15 +488,15 @@ export function LedgerPage({
                   repeatDate={i > 0 && list[i - 1]?.businessDate === item.businessDate}
                   openCover={setCover}
                   openDetail={setDetail}
-                  edit={item => { setPublicationNotice(""); setEditedPublication(item); }}
-                  lifecycle={item => { setPublicationNotice(""); setPublicationLifecycle(item); }}
+                  edit={item => { setPublicationNotice(""); setCorrectedPublication(null); setEditedPublication({ item }); }}
+                  lifecycle={item => { setPublicationNotice(""); setCorrectedPublication(null); setPublicationLifecycle(item); }}
                   showHistoricalOwner={role === "admin"}
                   openSync={requestRef => setSync({ publications: list, requestRef })}
                 />
               ))
             ) : kind === "accounts" && accountItems.length ? (
               accountItems.map((item, i) => (
-                <AccountRow key={item.ref} item={item} index={i} followerScale={followerScale} transfer={setResponsibilityAccount} edit={setEditingAccount} lifecycle={(account, restore) => setLifecycleAccount({ account, restore })} task={accountTask} ready={members.isSuccess && (!assignedTo || !!assignedMember)}
+                <AccountRow key={item.ref} item={item} index={i} followerScale={followerScale} transfer={setResponsibilityAccount} edit={setEditingAccount} editStatus={setStatusAccount} lifecycle={(account, restore) => setLifecycleAccount({ account, restore })} task={accountTask} ready={members.isSuccess && (!assignedTo || !!assignedMember)}
                   canEdit={canManageAccount(item)}
                   canTransfer={role === 'admin' || role === 'lead' && (members.data ?? []).some(member => member.memberRef !== item.currentResponsibleMemberRef)} />
               ))
@@ -595,14 +602,25 @@ export function LedgerPage({
           }}
         />
       ) : null}
-      {detail ? <PublicationDetail detail={detail} isAdmin={role === "admin"} close={() => setDetail(null)} /> : null}
+      {detail ? <PublicationDetail detail={detail} isAdmin={role === "admin"} close={() => setDetail(null)}
+        correctLink={detail.source === "native" && !detail.deleted && detail.account &&
+          (role === "admin" || publishable.some(account => account.ref === detail.accountRef)) ? () => {
+            setDetail(null);
+            setPublicationNotice("");
+            setCorrectedPublication(null);
+            setEditedPublication({ item: detail, focusLink: true });
+          } : undefined} /> : null}
       {accountDialog}
       {newPublication ? <NativePublicationBatchDialog accounts={newPublication} close={() => setNewPublication(null)} /> : null}
-      {sync ? <PublicationSyncDialog publications={sync.publications} requestRef={sync.requestRef} close={() => setSync(null)} /> : null}
+      {sync ? <PublicationSyncDialog publications={sync.publications} requestRef={sync.requestRef} preselect={sync.preselect} close={() => setSync(null)} /> : null}
       {newDaily ? <NativeDailyDialog pushCardsOnly={pushCardsOnly} close={() => setNewDaily(false)} /> : null}
       {editDaily ? <NativeDailyDialog item={editDaily} pushCardsOnly={pushCardsOnly} close={() => setEditDaily(null)} /> : null}
-      {editedPublication ? <NativePublicationEditDialog publication={editedPublication} accounts={publishable} viewerRef={viewerRef}
-        close={() => setEditedPublication(null)} saved={setPublicationNotice} /> : null}
+      {editedPublication ? <NativePublicationEditDialog publication={editedPublication.item} focusLink={editedPublication.focusLink} accounts={publishable} viewerRef={viewerRef}
+        close={() => setEditedPublication(null)} saved={(message, url) => {
+          setPublicationNotice(message);
+          setCorrectedPublication(url && editedPublication.item.platform === "xhs"
+            ? { ...editedPublication.item, url } : null);
+        }} /> : null}
       {publicationLifecycle ? <NativePublicationLifecycleDialog publication={publicationLifecycle}
         close={() => setPublicationLifecycle(null)} saved={message => {
           setPublicationNotice(message);
@@ -616,6 +634,7 @@ export function LedgerPage({
       {editingAccount?.source === "imported"
         ? <ImportedAccountEditDialog account={editingAccount} close={() => setEditingAccount(null)} />
         : editingAccount ? <NativeAccountEditDialog account={editingAccount} close={() => setEditingAccount(null)} /> : null}
+      {statusAccount?.statusVersion != null ? <ImportedAccountStatusDialog account={statusAccount} version={statusAccount.statusVersion} close={() => setStatusAccount(null)} /> : null}
       {lifecycleAccount ? <NativeAccountArchiveDialog account={lifecycleAccount.account} restore={lifecycleAccount.restore} close={() => setLifecycleAccount(null)} /> : null}
       {cover ? <PublicationCover publication={cover} close={() => setCover(null)} /> : null}
     </>
@@ -693,9 +712,9 @@ function PublicationRow({
           )}
         </div>
       </td>
-      <NumberCell value={item.likes} />
-      <NumberCell value={item.collects} />
-      <NumberCell value={item.comments} />
+      <NumberCell value={item.likes} missingTitle={metricMissingTitle(item, "likes")} />
+      <NumberCell value={item.collects} missingTitle={metricMissingTitle(item, "collects")} />
+      <NumberCell value={item.comments} missingTitle={metricMissingTitle(item, "comments")} />
       <td className={c("ops-number")}>
         <CoverClickRate value={item.coverClickRate} source={item.coverClickRateSource} />
       </td>
@@ -718,14 +737,14 @@ function PublicationRow({
       </div></td>
       <td>
         <div className={c("ops-publication-status")}>
-          <SyncTag item={item} openSync={openSync} />
+          <SyncTag item={item} openSync={openSync} openDetail={() => openDetail(item)} />
           <FieldAdoptionTag adoption={item.fieldAdoption} />
           {showHistoricalOwner ? <HistoricalOwnerTag publication={item} compact /> : null}
         </div>
       </td>
       <td>
         {item.cover.available ? <div className={c("ops-publication-status")}>
-          <PublicationPreview publication={item} onOpen={() => openCover(item)} />
+          <PublicationPreview publication={item} onOpen={() => openCover(item)} enlargeOnHover />
           <MediaTag media={item.media} besidePreview />
         </div> : <MediaTag media={item.media} />}
       </td>
@@ -778,6 +797,7 @@ const syncLabels: Record<api.Publication["sync"]["state"], string> = {
   receipt_lost_authority: "回执失去授权",
   receipt_accepted: "回执已接受",
   material_projected: "已关联材料",
+  author_mismatch: "作者不匹配",
   no_qualified_result: "未得到合格结果",
   stopped: "执行已停止",
   chain_unavailable: "状态暂不可读",
@@ -796,9 +816,25 @@ const compactSyncLabels: Partial<typeof syncLabels> = {
   stopped: "已停止",
   chain_unavailable: "状态未知",
 };
-function SyncTag({ item, openSync }: { item: api.Publication; openSync?: (requestRef: string) => void }) {
+function metricMissingTitle(item: api.Publication, metric: "likes" | "collects" | "comments") {
+  return item.sync.state === "material_projected" && item.fieldAdoption[metric] === "not_provided"
+    ? "本次未获取" : undefined;
+}
+function SyncTag({ item, openSync, openDetail }: {
+  item: api.Publication;
+  openSync?: (requestRef: string) => void;
+  openDetail: () => void;
+}) {
   const { sync } = item;
   const requestRef = sync.requestRef;
+  if (sync.state === "author_mismatch") {
+    return <button type="button" className={c("ops-sync-status")} onClick={openDetail}>
+      <Tag tone="danger">作者不匹配</Tag>
+    </button>;
+  }
+  if (sync.state === "not_requested" && item.platform === "xhs" && item.source === "native" && !item.deleted) {
+    return <Tag tone="warning" title="同步后核验笔记作者">待核验</Tag>;
+  }
   const label = syncLabels[sync.state];
   const compact = compactSyncLabels[sync.state] ?? label;
   const tone = sync.state === "material_projected" ? "success" : ["receipt_lost_authority", "no_qualified_result", "stopped"].includes(sync.state) ? "warning" : undefined;
@@ -824,10 +860,14 @@ function StatusMix({ items }: { items: api.Account[] }) {
 }
 const statusTone: Record<string, string> = { active: "success", warming: "info", paused: "muted", violation_disabled: "danger", archived: "muted" };
 const toneOf = (status: string) => statusTone[status] ?? statusTone[Object.keys(f.accountStatus).find(key => f.accountStatus[key] === status) ?? ""] ?? (/运营|使用/.test(status) ? "success" : /养号/.test(status) ? "info" : /停用|违规/.test(status) ? "danger" : "muted");
-function AccountRow({ item, index, transfer, edit, lifecycle, ready, canTransfer, canEdit, task, followerScale }: { item: api.Account; index: number; transfer: (item: api.Account) => void; edit: (item: api.Account) => void; lifecycle: (item: api.Account, restore: boolean) => void; ready: boolean; canTransfer: boolean; canEdit: boolean; task: boolean; followerScale: number }) {
+function AccountRow({ item, index, transfer, edit, editStatus, lifecycle, ready, canTransfer, canEdit, task, followerScale }: { item: api.Account; index: number; transfer: (item: api.Account) => void; edit: (item: api.Account) => void; editStatus: (item: api.Account) => void; lifecycle: (item: api.Account, restore: boolean) => void; ready: boolean; canTransfer: boolean; canEdit: boolean; task: boolean; followerScale: number }) {
   const native = item.source === "native" && item.nativeVersion !== null;
   const archived = item.nativeState === "archived";
   const profileHref = f.accountProfileHref(item.profileUrl, item.platform);
+  const statusLabel = item.status ? f.accountStatus[item.status] ?? item.status : "未填";
+  const statusMark = item.status
+    ? <span className={c("ops-dot")} data-tone={toneOf(item.status)}>{statusLabel}</span>
+    : <Missing title="尚未填写账号状态">未填</Missing>;
   const transferLabel = item.currentResponsibleMemberRef ? "交接" : item.pendingFromMemberRef ? "接管" : "分配账号";
   const actions: RowAction[] = [
     ...(!task && canEdit && !archived ? [{ key: "edit", label: "编辑", icon: "edit" as const,
@@ -849,7 +889,7 @@ function AccountRow({ item, index, transfer, edit, lifecycle, ready, canTransfer
     <tr data-archived={archived || undefined}>
       {!task ? <td className={c("ops-number", "ops-ordinal")}>{String(index + 1).padStart(2, "0")}</td> : null}
       <td><Platform value={item.platform} /></td>
-      <td>
+      <td className={c("ops-account-name")}>
         <div className={c("ops-stack")}>
           {profileHref ? (
             <External href={profileHref} title={item.name}>
@@ -872,11 +912,10 @@ function AccountRow({ item, index, transfer, edit, lifecycle, ready, canTransfer
       </td>
       {!task ? <>
       <td>
-        {item.status ? (
-          <span className={c("ops-dot")} data-tone={toneOf(item.status)}>{f.accountStatus[item.status] || item.status}</span>
-        ) : (
-          <Missing title="工作台里没有填账号状态">未填</Missing>
-        )}
+        {canEdit && !archived && (native || item.statusVersion !== null)
+          ? <button type="button" className={c("ops-status-edit")} aria-label={`编辑${item.name}的运营状态：${statusLabel}`}
+              onClick={() => native ? edit(item) : editStatus(item)}>{statusMark}<IntelligenceIcon name="edit" size={12} /></button>
+          : statusMark}
       </td>
       <td className={c("ops-number")}>
         {item.followerCount === null ? <Missing /> : <div className={c("ops-stack", "ops-stack-end")}>

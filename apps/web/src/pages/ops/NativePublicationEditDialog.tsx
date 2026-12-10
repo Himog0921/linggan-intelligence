@@ -12,7 +12,7 @@ import { useOpsLeave } from "./useOpsLeave";
 type PublicationDialogProps = {
   publication: api.Publication;
   close: () => void;
-  saved: (message: string) => void;
+  saved: (message: string, correctedUrl?: string) => void;
 };
 
 function usePublicationCommand({ publication, close, saved }: PublicationDialogProps) {
@@ -33,7 +33,8 @@ function usePublicationCommand({ publication, close, saved }: PublicationDialogP
     setMessage("");
     setLoginRequired(false);
     try {
-      const receipt = await api.changeNativePublication(publication.ref, pending.current);
+      const submitted = pending.current;
+      const receipt = await api.changeNativePublication(publication.ref, submitted);
       if (receipt.outcome === "accepted" && receipt.recordRef !== publication.ref) throw new Error("publication receipt mismatch");
       pending.current = null;
       setRetry(false);
@@ -41,7 +42,8 @@ function usePublicationCommand({ publication, close, saved }: PublicationDialogP
         await Promise.all(["publications", "daily", "summary", "overview", "trend"].map(key =>
           client.invalidateQueries({ queryKey: ["ops", key] })));
         saved(action === "delete" ? "已删除发布登记。可在「已删除」中恢复。" :
-          action === "restore" ? "已恢复发布登记。" : "已保存发布记录。");
+          action === "restore" ? "已恢复发布登记。" : "已保存发布记录。",
+          submitted.action === "edit" ? submitted.changes.publicationUrl : undefined);
         close();
       } else if (receipt.outcome === "stale" || receipt.code === "ops_native_publication_account_changed") {
         setStale(true);
@@ -51,11 +53,12 @@ function usePublicationCommand({ publication, close, saved }: PublicationDialogP
         const errors: Record<string, string> = {
           ops_native_forbidden: "当前成员无权更改这条发布记录。",
           ops_native_publication_import_readonly: "历史迁入登记只能补录阅读量和封面点击率。",
+          ops_native_url_invalid: "请输入完整的发布链接。",
           ops_native_publication_account_invalid: "请选择同一业务和平台内你当前负责的账号。",
           ops_native_publication_not_found: "这条发布记录已不可用。",
           ops_native_account_unassigned: "请先核实这条发布所属的账号。",
         };
-        setMessage(errors[receipt.code] || "保存失败。请核对填写内容后重试。");
+        setMessage(api.publicationLinkError(receipt.code) || errors[receipt.code] || "保存失败。请核对填写内容后重试。");
       }
     } catch (error) {
       if (error instanceof ApiError && error.failure.kind === "http" && error.failure.status === 401) {
@@ -105,11 +108,16 @@ function localMinute() {
   return new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 }
 
-export function NativePublicationEditDialog(props: PublicationDialogProps & { accounts: readonly api.Account[]; viewerRef: string }) {
+export function NativePublicationEditDialog(props: PublicationDialogProps & {
+  accounts: readonly api.Account[];
+  viewerRef: string;
+  focusLink?: boolean;
+}) {
   const { publication, accounts, viewerRef, close } = props;
   const native = publication.source === "native";
   const initial = {
     account: publication.accountRef ?? "", date: publication.businessDate, title: publication.title ?? "",
+    url: publication.url,
     views: publication.views.value?.toString() ?? "", rate: publication.coverClickRate?.toString() ?? "",
     likes: publication.likes?.toString() ?? "", collects: publication.collects?.toString() ?? "",
     comments: publication.comments?.toString() ?? "",
@@ -144,6 +152,7 @@ export function NativePublicationEditDialog(props: PublicationDialogProps & { ac
         }
         changes.accountRef = draft.account;
       }
+      if (draft.url.trim() !== initial.url) changes.publicationUrl = draft.url.trim();
       if (draft.date !== initial.date && draft.date) changes.publishedOn = draft.date;
       if (draft.title !== initial.title) changes.title = draft.title.trim() || null;
       for (const metric of metrics) {
@@ -196,6 +205,8 @@ export function NativePublicationEditDialog(props: PublicationDialogProps & { ac
               </div>}
               <label>发布日期<input required type="date" value={draft.date} onChange={event => change("date", event.target.value)} /></label>
             </div>
+            <label>发布链接<input type="url" required maxLength={4096} value={draft.url}
+              autoFocus={props.focusLink} onChange={event => change("url", event.target.value)} /></label>
             <label>标题<input maxLength={1000} value={draft.title} onChange={event => change("title", event.target.value)} /></label>
           </fieldset> : <p className={c("ops-note", "ops-edit-import-note")}>历史记录可补录阅读量和封面点击率。</p>}
           <fieldset disabled={command.blocked}>

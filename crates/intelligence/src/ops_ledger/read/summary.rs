@@ -92,12 +92,14 @@ pub async fn read_ops_summary_scoped(
         });
     }
     let accounts = sqlx::query(
-        "SELECT count(*) FILTER (WHERE status IN ('active', 'warming')) AS active, count(*) AS total \
-           FROM linggan_ops_account \
-          WHERE ((source_system='content_workbench' AND ledger_state='in_ledger') \
-             OR (source_system='linggan_native' AND native_record_state='active')) \
-            AND ($1::uuid IS NULL OR domain_ref = $1) \
-            AND ($2::uuid[] IS NULL OR current_responsible_member_ref=ANY($2))",
+        "SELECT count(*) FILTER (WHERE coalesce(operating.status,account.status) IN ('active', 'warming')) AS active, count(*) AS total \
+           FROM linggan_ops_account account \
+           LEFT JOIN linggan_ops_imported_account_status_current operating \
+             ON operating.account_ref=account.account_ref AND account.source_system='content_workbench' \
+          WHERE ((account.source_system='content_workbench' AND account.ledger_state='in_ledger') \
+             OR (account.source_system='linggan_native' AND account.native_record_state='active')) \
+            AND ($1::uuid IS NULL OR account.domain_ref = $1) \
+            AND ($2::uuid[] IS NULL OR account.current_responsible_member_ref=ANY($2))",
     )
     .bind(business.domain_ref())
     .bind(member_refs)

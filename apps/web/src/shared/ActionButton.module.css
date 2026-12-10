@@ -66,5 +66,11 @@
 @keyframes cellLit { 0%,24% { opacity: 1; } 25%,100% { opacity: var(--lgi-action-cell-dim); } }
 @media (prefers-reduced-motion:reduce) { .action,.action::before { transition: none; transform:none!important; } .cells i { animation: none; opacity: 1; } }
 
+/* C09-COMPACT-001：同一材质与状态的紧凑尺寸，参数只读 --lgi-action-compact-*。 */
+.compact:not(.quiet) { height: var(--lgi-action-compact-height); padding: 0 var(--lgi-action-compact-pad-x); }
+.compact:is(.primary,.ink) { padding-right: calc(var(--lgi-action-compact-tail) + var(--lgi-space-2)); }
+.compact:is(.primary,.ink):not([data-loading])::before { width: var(--lgi-action-compact-tail); }
+.compact.quiet { height: var(--lgi-action-compact-quiet-height); }
+
 /* The label inherits this control, including inside older dialog footer rules. */
 .action :is(.label,.cells){color:inherit}
