@@ -127,6 +127,22 @@ pub(crate) async fn assert_definition_repair(
             .await
             .unwrap();
         }
+        if round == 0 {
+            // The old one-window command had the same d1→d2 delta before and
+            // after an unrelated definition changed during its dispatch.
+            let legacy = sqlx::query(definition_repair::CANDIDATES_SQL)
+                .bind(crate::topic_map_research_analysis::METHOD_VERSION)
+                .bind(Option::<Uuid>::None)
+                .bind(Option::<Uuid>::None)
+                .fetch_one(db.pool())
+                .await
+                .unwrap();
+            let command_ref: Uuid = legacy.get("command_ref");
+            let legacy_run = queue_legacy_reassessment(db, command_ref, window).await;
+            assert_eq!(poll(db).await, 0);
+            change_definition(db, extra).await;
+            record_legacy_catalog_failure(db, model, &executor, legacy_run).await;
+        }
         assert_eq!(poll(db).await, 1);
         assert_eq!(poll(db).await, 0);
         let repaired:Uuid=sqlx::query_scalar("SELECT window_ref FROM linggan_topic_research_window WHERE input_refs#>>'{definitionReassessment,sourceWindow}'=$1 ORDER BY created_at DESC LIMIT 1").bind(previous.to_string()).fetch_one(db.pool()).await.unwrap();
@@ -206,6 +222,122 @@ pub(crate) async fn assert_definition_repair(
         assert!(owner::frozen(db, previous).await.is_err());
         assert_eq!(poll(db).await, 0);
     }
+}
+
+async fn queue_legacy_reassessment(db: &Database, command: Uuid, source: Uuid) -> Uuid {
+    use crate::ai_foundation::{
+        TaskKey,
+        batch_store::{self, BatchInput, BatchKind, InputRef},
+        store::Command,
+    };
+    let run = Uuid::new_v4();
+    let window = Uuid::new_v4();
+    let mut command_tx = Command::begin(
+        db,
+        command,
+        "topic_definition_repair",
+        &json!({"sourceWindow":source}),
+    )
+    .await
+    .unwrap();
+    let config: Uuid = sqlx::query_scalar(
+        "SELECT b.task_config_ref FROM linggan_topic_research_stage s
+         JOIN linggan_ai_batch_item i USING(item_ref) JOIN linggan_ai_batch b USING(batch_ref)
+         WHERE s.window_ref=$1 AND s.stage_number=0",
+    )
+    .bind(source)
+    .fetch_one(&mut *command_tx.tx)
+    .await
+    .unwrap();
+    let input = [BatchInput {
+        item_key: window.to_string(),
+        input: InputRef::TopicResearch {
+            window_ref: window,
+            stage_number: 0,
+            collection_run_ref: None,
+        },
+    }];
+    let task = TaskKey::TopicResearch;
+    let batch = batch_store::insert_batch_records(
+        &mut command_tx.tx,
+        command,
+        task,
+        config,
+        BatchKind::Automatic,
+        &input,
+        &batch_store::input_hash(task, &input, false).unwrap(),
+    )
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO linggan_topic_research_run(run_ref,command_ref,domain_ref,work_refs,knowledge_cutoff,configurations)
+        SELECT $1,$2,r.domain_ref,r.work_refs,r.knowledge_cutoff,r.configurations FROM linggan_topic_research_run r
+        JOIN linggan_topic_research_window w USING(run_ref) WHERE w.window_ref=$3")
+        .bind(run).bind(command).bind(source).execute(&mut *command_tx.tx).await.unwrap();
+    sqlx::query("INSERT INTO linggan_topic_research_window(window_ref,run_ref,work_ref,input_hash,input_refs)
+        SELECT $1,$2,work_ref,input_hash,input_refs||jsonb_build_object('definitionReassessment',jsonb_build_object('sourceWindow',window_ref))
+        FROM linggan_topic_research_window WHERE window_ref=$3")
+        .bind(window).bind(run).bind(source).execute(&mut *command_tx.tx).await.unwrap();
+    sqlx::query(
+        "INSERT INTO linggan_topic_research_stage(item_ref,window_ref,stage_number)
+        SELECT item_ref,$2,0 FROM linggan_ai_batch_item WHERE batch_ref=$1",
+    )
+    .bind(batch)
+    .bind(window)
+    .execute(&mut *command_tx.tx)
+    .await
+    .unwrap();
+    command_tx.finish(json!({"runRef":run})).await.unwrap();
+    run
+}
+
+async fn record_legacy_catalog_failure(
+    db: &Database,
+    model: Uuid,
+    executor: &crate::ai_foundation::executor::ExecutorSession,
+    run: Uuid,
+) {
+    let item: Uuid = sqlx::query_scalar(
+        "SELECT item_ref FROM linggan_topic_research_stage
+         JOIN linggan_topic_research_window USING(window_ref) WHERE run_ref=$1",
+    )
+    .bind(run)
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    let invocation = Uuid::new_v4();
+    let mut tx = executor.fence().begin(db, true).await.unwrap();
+    sqlx::query("INSERT INTO linggan_model_invocation(invocation_ref,connection_version_ref,model_ref,config_ref,
+         operation,request_hash,state,reserved_tokens,charged_tokens,result,finished_at,failure_code,dispatch_state)
+         SELECT $1,m.connection_version_ref,m.model_ref,$2,'analyze',$3,'failed',0,0,'{}',scope_001_now(),
+           'topic_catalog_changed','started' FROM linggan_model_config c JOIN linggan_model_entry m USING(model_ref)
+         WHERE c.config_ref=$2")
+        .bind(invocation).bind(model).bind(linggan_evidence::creator_discovery::hash(&invocation.to_string()))
+        .execute(&mut *tx).await.unwrap();
+    sqlx::query("UPDATE linggan_ai_batch_item_control SET state='running',lease_generation=1,lease_token=$2,
+         lease_instance_ref=$3,lease_instance_generation=$4,lease_expires_at=clock_timestamp()+interval '1 minute'
+         WHERE item_ref=$1")
+        .bind(item).bind(Uuid::new_v4()).bind(executor.fence().instance_ref()).bind(executor.fence().generation())
+        .execute(&mut *tx).await.unwrap();
+    sqlx::query("UPDATE linggan_ai_batch_item_control ctl SET invocation_ref=$2,attempt_count=1,
+         executed_config_ref=cfg.task_config_ref,executed_skill_version_ref=cfg.skill_version_ref,
+         execution_contract=cfg.execution_contract
+         FROM linggan_ai_batch_item i JOIN linggan_ai_batch b USING(batch_ref) JOIN linggan_ai_task_config cfg USING(task_config_ref)
+         WHERE ctl.item_ref=i.item_ref AND i.item_ref=$1")
+        .bind(item).bind(invocation).execute(&mut *tx).await.unwrap();
+    sqlx::query(
+        "INSERT INTO linggan_topic_research_stage_result(item_ref,invocation_ref,failure_code)
+         VALUES($1,$2,'topic_catalog_changed')",
+    )
+    .bind(item)
+    .bind(invocation)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE linggan_ai_batch_item_control SET state='failed',usable=false,failure_code='topic_catalog_changed',
+         finished_at=scope_001_now()-interval '2 minutes',lease_token=NULL,lease_expires_at=NULL,
+         lease_instance_ref=NULL,lease_instance_generation=NULL WHERE item_ref=$1")
+        .bind(item).execute(&mut *tx).await.unwrap();
+    tx.commit().await.unwrap();
 }
 
 async fn settle_window(

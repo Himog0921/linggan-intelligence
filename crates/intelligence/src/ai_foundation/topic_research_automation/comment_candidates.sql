@@ -7,7 +7,7 @@ WITH cutoff AS (
  AND NOT EXISTS(SELECT 1 FROM linggan_ai_control c WHERE c.scope_key IN('global','executor','task:topic_research') AND NOT c.enabled)
  AND NOT EXISTS(SELECT 1 FROM linggan_ai_task_setting s JOIN linggan_ai_task_config cfg ON cfg.task_config_ref=s.current_config_ref WHERE s.task_key='topic_research' AND cfg.budget_mode='unconfigured')
 ), pending_windows AS MATERIALIZED (
- SELECT DISTINCT r.domain_ref,w.window_ref,w.input_refs->>'semanticRequestRef' AS semantic_ref
+ SELECT DISTINCT r.domain_ref,w.window_ref,s.item_ref,w.input_refs->>'semanticRequestRef' AS semantic_ref
  FROM active_domains d JOIN linggan_topic_research_run r USING(domain_ref)
  JOIN linggan_topic_research_window w USING(run_ref)
  JOIN linggan_topic_research_stage s USING(window_ref)
@@ -15,9 +15,9 @@ WITH cutoff AS (
  JOIN linggan_ai_batch_item_control c USING(item_ref)
  WHERE b.kind='automatic' AND c.state IN('pending','running')
 ), pending AS (
- SELECT w.domain_ref,count(*) AS total,
-        count(*) FILTER(WHERE p.accepted_at >= cutoff.recent_since) AS recent,
-        count(*) FILTER(WHERE w.semantic_ref IS NOT NULL
+ SELECT w.domain_ref,count(DISTINCT w.item_ref) AS total,
+        count(DISTINCT w.window_ref) FILTER(WHERE p.accepted_at >= cutoff.recent_since) AS recent,
+        count(DISTINCT w.window_ref) FILTER(WHERE w.semantic_ref IS NOT NULL
                          AND (p.accepted_at >= cutoff.recent_since) IS NOT TRUE) AS historical
  FROM pending_windows w CROSS JOIN cutoff
  LEFT JOIN linggan_comment_research_request q ON q.request_ref=w.semantic_ref::uuid
@@ -61,4 +61,4 @@ SELECT domain_ref,request_ref,recent FROM ranked
 -- toward the same proportions when only one queue slot becomes available.
 ORDER BY CASE WHEN recent THEN lane_position+(lane_position-1)/3 ELSE lane_position*4 END,
          domain_ref,request_ref
-LIMIT 8
+LIMIT 48

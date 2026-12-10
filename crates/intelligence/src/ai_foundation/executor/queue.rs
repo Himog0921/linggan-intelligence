@@ -54,6 +54,9 @@ impl ClaimedItem {
             } | InputRef::TopicResearch {
                 collection_run_ref: Some(_),
                 ..
+            } | InputRef::TopicAssignmentUnit {
+                collection_run_ref: Some(_),
+                ..
             }
         );
         if !selected_item && !selected_collection_run::configured() {
@@ -175,7 +178,6 @@ async fn claim_in(
             JOIN linggan_ai_batch_item_control running_control USING(item_ref)
             WHERE running_item.batch_ref=b.batch_ref AND running_control.state='running'
           )<$5)",
-        include_str!("topic_resolution_order.sql"),
         include_str!("comment_understanding_order.sql"),
     );
     const CLAIM_ORDER: &str = " ORDER BY claim_priority DESC,b.created_at,b.batch_ref,item.position FOR UPDATE OF c SKIP LOCKED LIMIT 1";

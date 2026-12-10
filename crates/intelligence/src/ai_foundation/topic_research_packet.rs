@@ -1,5 +1,6 @@
 //! The topic executor consumes one packet and one source-bound decision contract.
 mod assignment;
+pub(crate) mod assignment_unit;
 mod single_pass;
 pub(crate) use assignment::{CONTRACT as ASSIGNMENT_CONTRACT, prepare};
 
@@ -16,6 +17,7 @@ use sqlx::{Postgres, Transaction};
 use std::collections::HashMap;
 use uuid::Uuid;
 
+#[derive(Clone)]
 pub(crate) struct Packet {
     pub payload: Value,
     pub schema: Value,

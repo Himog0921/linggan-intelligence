@@ -59,7 +59,9 @@ pub(crate) async fn accept_in(
     };
     let frozen = versions(batch.candidates)?;
     let current = versions(&current)?;
-    if batch.recall["assignmentContract"] == crate::ai_foundation::ASSIGNMENT_CONTRACT {
+    if batch.recall["assignmentContract"] == crate::ai_foundation::ASSIGNMENT_CONTRACT
+        || batch.recall["assignmentContract"] == crate::ai_foundation::ASSIGNMENT_UNIT_CONTRACT
+    {
         if frozen != current {
             return Err(ModelError::Conflict);
         }

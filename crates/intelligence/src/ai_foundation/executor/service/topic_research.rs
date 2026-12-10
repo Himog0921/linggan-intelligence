@@ -55,8 +55,8 @@ async fn prepare(
     // A queued batch freezes its configuration. A later settings cutover
     // does not change that reference; retire the item before reserving a call.
     let compatible: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT FROM linggan_ai_task_config c JOIN linggan_ai_selectable_prompt_version p
-         ON p.version_ref=c.prompt_version_ref WHERE c.task_config_ref=$1 AND p.task_key='topic_research')",
+        "SELECT EXISTS(SELECT FROM linggan_ai_task_config c JOIN linggan_topic_research_v2_config p
+         ON p.task_config_ref=c.task_config_ref WHERE c.task_config_ref=$1 AND c.task_key='topic_research')",
     )
     .bind(item.task_config_ref)
     .fetch_one(&mut *tx)
@@ -251,13 +251,18 @@ pub(super) async fn settle(
                 .await?;
             match error {
                 crate::model_settings::ModelError::Database(e) => return Err(e.into()),
-                crate::model_settings::ModelError::Conflict => { catalog_changed = true; parsed = None; }
+                crate::model_settings::ModelError::Conflict => {
+                    catalog_changed = true;
+                    parsed = None;
+                }
                 _ => parsed = None,
             }
         }
     }
     let success = allowed && parsed.is_some();
-    let failure = if catalog_changed { Some("topic_catalog_changed") } else {
+    let failure = if catalog_changed {
+        Some("topic_catalog_changed")
+    } else {
         super::research_call::failure(response, allowed, success, "topic_publication_withheld")
     };
     let mut result = response
@@ -301,7 +306,10 @@ pub(super) async fn settle(
             cancelled,
             output: success.then_some(&safe_output),
             failure,
-            counts_as_failure: !success && allowed && !catalog_changed && !receipt::not_dispatched(response),
+            counts_as_failure: !success
+                && allowed
+                && !catalog_changed
+                && !receipt::not_dispatched(response),
         },
     )
     .await?;

@@ -21,6 +21,15 @@ pub(crate) async fn prepare(
             crate::model_settings::ModelError::Database(error) => FoundationError::Database(error),
             _ => invalid(),
         })?;
+    prepare_with_catalog(tx, window, input, catalog).await
+}
+
+pub(super) async fn prepare_with_catalog(
+    tx: &mut Transaction<'_, Postgres>,
+    window: Uuid,
+    input: &ResearchInput,
+    catalog: Value,
+) -> Result<Packet, FoundationError> {
     let (mode, projection, original_failure) = if comments::is_comment(input) {
         ("comment", None, None)
     } else if input.coverage["reusedExtractionWindow"].is_string() {

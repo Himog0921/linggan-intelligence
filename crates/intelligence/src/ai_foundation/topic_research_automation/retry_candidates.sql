@@ -13,7 +13,7 @@ repeated_cores AS MATERIALIZED (
     JOIN linggan_ai_batch_item_control c USING(item_ref)
     WHERE b.kind='automatic' AND c.state IN ('pending','running')
       AND i.input_ref->>'collectionRunRef' IS NOT DISTINCT FROM $4::uuid::text
-    GROUP BY r.domain_ref HAVING count(DISTINCT w.window_ref)>=8
+    GROUP BY r.domain_ref HAVING count(DISTINCT s.item_ref)>=8
 )
 SELECT r.domain_ref, w.work_ref, w.window_ref,
        (w.input_refs#>>'{coverage,coreRef}')::uuid AS core_ref,
@@ -25,9 +25,10 @@ JOIN observation_domain d ON d.domain_ref=r.domain_ref AND d.status='active'
 JOIN linggan_topic_research_stage s ON s.window_ref=w.window_ref AND s.stage_number=0
 JOIN linggan_ai_batch_item i USING(item_ref)
 JOIN linggan_ai_batch b USING(batch_ref)
-JOIN linggan_ai_batch_item_control c USING(item_ref)
-LEFT JOIN reentry USING(item_ref)
-LEFT JOIN linggan_topic_research_stage_result receipt USING(item_ref)
+JOIN linggan_ai_batch_item_control control USING(item_ref)
+JOIN linggan_topic_research_window_outcome c ON c.window_ref=w.window_ref AND c.item_ref=s.item_ref
+LEFT JOIN reentry ON reentry.item_ref=s.item_ref
+LEFT JOIN linggan_topic_research_stage_result receipt ON receipt.item_ref=s.item_ref
 LEFT JOIN linggan_model_invocation invocation ON invocation.invocation_ref=receipt.invocation_ref
 JOIN LATERAL (
     SELECT request_ref FROM linggan_content_understanding_saved_core
@@ -42,6 +43,8 @@ WHERE r.domain_ref NOT IN (SELECT domain_ref FROM full_domains)
   AND w.input_refs->>'inputContract'='topic-map.core-source.v1'
   AND w.input_refs->>'methodVersion'=$2
   AND w.input_refs->>'executionMode'='single_pass'
+  -- Reassessment and assignment-unit recovery belong to their own producers.
+  AND NOT (w.input_refs ? 'definitionReassessment' OR w.input_refs ? 'assignmentUnitRef')
   AND b.kind='automatic'
   AND (
       reentry.item_ref IS NOT NULL OR
@@ -51,7 +54,7 @@ WHERE r.domain_ref NOT IN (SELECT domain_ref FROM full_domains)
        AND invocation.dispatch_state='started')
       OR
       (c.state='skipped' AND c.failure_code='ai_input_limit_before_dispatch'
-       AND c.attempt_count=0 AND c.invocation_ref IS NULL AND receipt.item_ref IS NULL
+       AND control.attempt_count=0 AND c.invocation_ref IS NULL AND receipt.item_ref IS NULL
        AND w.input_refs->>'singlePassPacketVersion' IS NULL)
   )
   AND c.finished_at<=scope_001_now()-interval '1 minute'

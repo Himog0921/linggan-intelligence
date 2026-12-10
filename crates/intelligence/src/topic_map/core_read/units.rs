@@ -13,7 +13,7 @@ pub(super) async fn attach_rules(
                r.method_version AS induction_method,
                coalesce(l1.input_manifest#>'{snapshot,texts}' @> '[{"kind":"frame_text"}]',false) AS uses_retired_frame_text
         FROM linggan_topic_map_concept_rule c
-        LEFT JOIN linggan_topic_research_result r ON r.invocation_ref=c.invocation_ref
+        LEFT JOIN linggan_topic_research_result r ON r.invocation_ref=c.invocation_ref AND NOT EXISTS(SELECT 1 FROM linggan_topic_assignment_unit_window unit WHERE unit.window_ref=r.window_ref)
         LEFT JOIN linggan_topic_research_window w USING(window_ref)
         LEFT JOIN linggan_content_understanding_request l1
             ON l1.request_ref::text=coalesce(w.input_refs#>>'{source,coverage,coreRef}',w.input_refs#>>'{coverage,coreRef}')
@@ -172,15 +172,31 @@ pub(super) fn current_unit(
             })
         });
     // An unmatched decision covers the whole domain catalog, including an empty catalog.
-    let catalog_current = unit["status"] != "unmatched" || domain.is_some_and(|domain| {
-        let compared: HashSet<_> = unit["comparedDefinitionRefs"].as_array().into_iter()
-            .flatten().filter_map(|id| id.as_str()?.parse::<Uuid>().ok()).collect();
-        let current = topics.iter().filter(|t| t.domain_ref == Some(domain)
-            && t.lifecycle_state != "superseded" && !unavailable.contains(&t.definition_ref))
-            .map(|t| t.definition_ref).collect();
-        compared == current
-    });
-    if withdrawn || !references_current || !compared_current || !catalog_current || !hierarchy_current {
+    let catalog_current = unit["status"] != "unmatched"
+        || domain.is_some_and(|domain| {
+            let compared: HashSet<_> = unit["comparedDefinitionRefs"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|id| id.as_str()?.parse::<Uuid>().ok())
+                .collect();
+            let current = topics
+                .iter()
+                .filter(|t| {
+                    t.domain_ref == Some(domain)
+                        && t.lifecycle_state != "superseded"
+                        && !unavailable.contains(&t.definition_ref)
+                })
+                .map(|t| t.definition_ref)
+                .collect();
+            compared == current
+        });
+    if withdrawn
+        || !references_current
+        || !compared_current
+        || !catalog_current
+        || !hierarchy_current
+    {
         unit["status"] = json!("uncertain");
         unit["reason"] = json!(if withdrawn {
             "比较所依赖的主题定义来源当前不可用，保留原讨论，归属等待重新判断。"
