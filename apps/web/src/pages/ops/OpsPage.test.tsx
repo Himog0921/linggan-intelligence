@@ -16,12 +16,15 @@ let noAccounts = false;
 let noVisibleBusinesses = false;
 let nativeOnly = false;
 let persistedSync = false;
+let missingAuthor = false;
+let priorWriteback = false;
+let homepageRepaired = false;
 let foreignSync = false;
 let accountFixture = false;
 let importedOperatingStatus: "active" | "paused" | null = null;
 const ownAccount = {
   ref: 'my-xhs', source: 'native', platform: 'xhs', name: '合成账号', domainRef: 'd1',
-  profileUrl: null, deviceCode: null, followerCount: null, ipLocation: null,
+  profileUrl: null, syncIdentity: 'homepage_required', deviceCode: null, followerCount: null, ipLocation: null,
   currentResponsibleMemberRef: 'member-1', currentResponsibleName: '合成成员',
   responsibilityVersion: 1, nativeVersion: 1, nativeState: 'active',
   handle: null, operator: null, status: 'active', health: { state: 'not_filled' },
@@ -48,6 +51,9 @@ beforeEach(() => {
   noVisibleBusinesses = false;
   nativeOnly = false;
   persistedSync = false;
+  missingAuthor = false;
+  priorWriteback = false;
+  homepageRepaired = false;
   foreignSync = false;
   accountFixture = false;
   importedOperatingStatus = null;
@@ -100,7 +106,7 @@ beforeEach(() => {
     } : endpoint === 'accounts' ? { asOf: noAccounts ? null : asOf, total: 0, active: 0, responsibles: [{ memberRef: 'm-zhou', displayName: '周木' }], items: importedOperatingStatus ? [{
       ...ownAccount, source: 'imported', nativeVersion: null, nativeState: null,
       status: importedOperatingStatus, statusVersion: importedOperatingStatus === 'active' ? 1 : 2,
-    }] : accountFixture ? [ownAccount] : [] }
+    }] : accountFixture ? [{ ...ownAccount, ...(homepageRepaired ? { syncIdentity: 'identified' } : {}) }] : [] }
     : endpoint === 'daily' ? { asOf, operators: ['合成同名'], limit: 200, scope: 'all_businesses',
       progress: [{ date: historicalDaily.businessDate, weekday: historicalDaily.weekday, expected: 3, submitted: 2, missing: ['合成未填成员'] }], items: [
       historicalDaily,
@@ -112,7 +118,14 @@ beforeEach(() => {
       fieldConflict ? { ...publication, fieldAdoption: { ...publication.fieldAdoption, publishedAt: 'conflict' } }
       : collectedPreview ? { ...publication, cover: { available: true, source: 'collected_image' },
         media: { state: 'partial', observed: 2, available: 1, failed: 1, unavailable: 0 } }
-      : persistedSync ? { ...publication, sync: { requestRef: foreignSync ? null : 'sync-request', decision: 'accepted', state: 'queued' } } : publication,
+      : missingAuthor ? { ...publication, sync: {
+        requestRef: 'sync-request', decision: 'blocked', state: 'not_submitted',
+        decisionCode: 'ops_sync_author_identity_unresolved', submittedAt: '2026-10-18T03:00:00Z',
+      } }
+      : persistedSync ? { ...publication, sync: {
+        requestRef: foreignSync ? null : 'sync-request', decision: 'accepted', state: 'queued',
+        ...(priorWriteback ? { submittedAt: '2026-10-18T03:00:00Z', lastProjectedAt: '2026-10-18T01:00:00Z' } : {}),
+      } } : publication,
       ...(twoPublications ? [{ ...publication, ref: 'pub-two', accountRef: 'somebody-else', title: '第二篇发布' }] : []),
       ...(accountFixture ? [{ ...publication, ref: 'imported-pub', source: 'imported', title: '历史迁入发布' },
         { ...publication, ref: 'douyin-pub', platform: 'douyin', title: '抖音发布' }] : []),
@@ -398,4 +411,46 @@ it('edits the operating status directly on an imported account and reads the sav
   expect(await screen.findByRole('button', { name: '编辑合成账号的运营状态：暂停' })).toBeInTheDocument();
   expect(requestBodies).toContainEqual({ requestId: expect.any(String), status: 'paused', expectedVersion: 1 });
   expect(screen.queryByRole('dialog', { name: '编辑运营状态' })).toBeNull();
+});
+
+it('shows current sync and its earlier verified writeback without removing the cover', async () => {
+  persistedSync = true;
+  priorWriteback = true;
+  show();
+  await screen.findByRole('button', { name: '最新同步 等待分派 · 上次回写 2026-10-18 09:00' });
+  fireEvent.click(screen.getByRole('button', { name: '查看发布记录：测试发布标题' }));
+  const detail = screen.getByRole('dialog', { name: '发布记录详情' });
+  expect(within(detail).getByText(/最新同步 等待分派/)).toHaveTextContent('2026-10-18 11:00');
+  expect(within(detail).getByText(/上次成功回写/)).toHaveTextContent('2026-10-18 09:00');
+  expect(within(detail).getByRole('button', { name: /查看封面/ })).toBeInTheDocument();
+});
+
+it('opens the owned account editor from the missing-author status', async () => {
+  missingAuthor = true;
+  accountFixture = true;
+  sessionRole = 'operator';
+  show();
+  fireEvent.click(await screen.findByRole('button', { name: '缺少作者身份' }));
+  const detail = screen.getByRole('dialog', { name: '发布记录详情' });
+  fireEvent.click(await within(detail).findByRole('button', { name: '补全账号主页' }));
+  const editor = screen.getByRole('dialog', { name: '编辑原生账号' });
+  expect(within(editor).getByDisplayValue('合成账号')).toBeInTheDocument();
+  expect(within(editor).getByLabelText('主页链接')).toBeInTheDocument();
+});
+
+it('preselects only the affected publication after its account homepage is repaired', async () => {
+  missingAuthor = true;
+  accountFixture = true;
+  homepageRepaired = true;
+  twoPublications = true;
+  show();
+  fireEvent.click(await screen.findByRole('button', { name: '缺少作者身份' }));
+  const detail = screen.getByRole('dialog', { name: '发布记录详情' });
+  expect(within(detail).getByText('账号主页已补齐，可以重新提交这条发布。')).toBeInTheDocument();
+  fireEvent.click(within(detail).getByRole('button', { name: '重试这条发布' }));
+  const sync = screen.getByRole('dialog', { name: '同步已登记发布' });
+  expect(within(sync).getByText('测试发布标题')).toBeInTheDocument();
+  expect(within(sync).queryByText('第二篇发布')).not.toBeInTheDocument();
+  expect(within(sync).getByRole('button', { name: '提交同步（1）' })).toBeEnabled();
+  expect(requestBodies).toEqual([]);
 });

@@ -3479,6 +3479,9 @@ async fn exercise_publication_sync_author(author_matches: bool) {
     assert_eq!(row.sync.request_ref, Some(accepted_request_ref));
     assert_eq!(row.sync.decision.as_deref(), Some("accepted"));
     assert_eq!(row.sync.state, "material_projected");
+    assert_eq!(row.sync.decision_code.as_deref(), Some("within_authorization"));
+    assert!(row.sync.submitted_at.is_some());
+    assert!(row.sync.last_projected_at.is_some());
     assert_eq!(row.title.as_deref(), Some("隔离运营回填标题"));
     assert_eq!(row.body.as_deref(), Some("隔离运营回填正文"));
     assert_eq!(
@@ -3721,6 +3724,7 @@ async fn operations_rollout_preserves_history_and_enforces_current_writes() {
     assert_eq!(status, StatusCode::OK, "{body}");
     let (_, accounts) = get(app.clone(), "/api/local/ops/accounts", Some(&operator_cookie)).await;
     assert_eq!(accounts["items"][0]["profileUrl"], profile);
+    assert_eq!(accounts["items"][0]["syncIdentity"], "identified");
     assert_eq!(accounts["items"][0]["deviceCode"], "SYN-03");
     assert_eq!(sqlx::query_scalar::<_, String>("SELECT profile_url FROM linggan_ops_account WHERE account_ref=$1")
         .bind(account).fetch_one(db.pool()).await.unwrap(), "https://xhslink.cn/a/SYNTHETIC_PROFILE");

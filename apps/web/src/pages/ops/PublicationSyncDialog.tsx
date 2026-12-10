@@ -3,9 +3,10 @@ import { useQueryClient } from "@tanstack/react-query";
 import { ApiError } from "../../shared/api";
 import { ActionButton } from "../../shared/ActionButton";
 import * as api from "./api";
-import { publicationBatchTitle } from "./format";
+import { publicationBatchTitle, syncLabels } from "./format";
 import styles from "./PublicationBatchDialog.module.css";
 import { PublicationBatchDialog, PublicationIdentity } from "./PublicationBatchDialog";
+import type { PublicationAuthorAction } from "./PublicationDetail";
 import { c } from "./styles";
 import { Tag } from "./ui";
 
@@ -17,23 +18,6 @@ const decisionLabel: Record<api.PublicationSyncReceipt["items"][number]["decisio
   invalid: "发布记录不可用",
   conflict: "当前记录冲突",
 };
-const executionLabel: Record<api.PublicationSyncReceipt["items"][number]["execution"]["state"], string> = {
-  not_requested: "尚未提交同步",
-  not_submitted: "未进入采集链",
-  queued: "等待分派",
-  waiting_execution: "等待执行工位",
-  awaiting_collection: "已分派，等待采集",
-  collecting: "正在采集",
-  package_pending_receipt: "回包等待核验",
-  receipt_accepted_projection_pending: "回执合格，等待材料关联",
-  receipt_lost_authority: "回执失去授权",
-  receipt_accepted: "回执已接受",
-  material_projected: "已关联材料",
-  author_mismatch: "作者不匹配",
-  no_qualified_result: "未得到合格结果",
-  stopped: "执行已停止",
-  chain_unavailable: "执行链状态暂不可读",
-};
 const decisionDetail: Record<string, string> = {
   within_authorization: "本条发布已通过采集授权检查。",
   authorization_missing: "缺少发布同步专用的采集授权，请联系管理员。",
@@ -42,7 +26,7 @@ const decisionDetail: Record<string, string> = {
   ops_sync_douyin_execution_not_ready: "抖音发布自动回写尚未接入。",
   ops_sync_content_identity_unresolved: "无法确认作品，请核对登记的完整小红书笔记链接。",
   ops_sync_content_identity_conflict: "登记链接和规范链接指向不同作品，请先核对发布记录。",
-  ops_sync_author_identity_unresolved: "缺少作者身份，请核对账号管理中的完整小红书主页链接。",
+  [api.missingSyncAuthorCode]: "缺少作者身份，请核对账号管理中的完整小红书主页链接。",
   ops_sync_execution_locator_unavailable: "需要当前作品的完整小红书分享链接。短链和裸详情地址不可用。",
   ops_sync_publication_version_unavailable: "这条历史登记暂不支持精确同步。",
 };
@@ -54,7 +38,15 @@ function tone(item: api.PublicationSyncReceipt["items"][number]) {
 }
 function ref(value: string | null) { return value ? value.slice(0, 8) : null; }
 
-export function PublicationSyncDialog({ publications, requestRef, preselect, close }: { publications: readonly api.Publication[]; requestRef?: string; preselect?: boolean; close: () => void }) {
+type AuthorAction = (publication: api.Publication) => PublicationAuthorAction | undefined;
+
+export function PublicationSyncDialog({ publications, requestRef, preselect, close, authorAction }: {
+  publications: readonly api.Publication[];
+  requestRef?: string;
+  preselect?: boolean;
+  close: () => void;
+  authorAction?: AuthorAction;
+}) {
   const client = useQueryClient();
   const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set(preselect ? publications.map(item => item.ref) : []));
   const pending = useRef<{ refs: string[]; key: ReturnType<typeof crypto.randomUUID> } | null>(null);
@@ -155,11 +147,15 @@ export function PublicationSyncDialog({ publications, requestRef, preselect, clo
         <th scope="row"><PublicationIdentity item={item} /></th>
         <td className={styles.meta}>{item.businessDate}</td>
       </tr>)}</tbody>
-    </table> : receipt ? <SyncResult receipt={receipt} publications={publications} /> : null}
+    </table> : receipt ? <SyncResult receipt={receipt} publications={publications} authorAction={authorAction} /> : null}
   </PublicationBatchDialog>;
 }
 
-function SyncResult({ receipt, publications }: { receipt: api.PublicationSyncReceipt; publications: readonly api.Publication[] }) {
+function SyncResult({ receipt, publications, authorAction }: {
+  receipt: api.PublicationSyncReceipt;
+  publications: readonly api.Publication[];
+  authorAction?: AuthorAction;
+}) {
   const origins = new Map(publications.map(item => [item.ref, item]));
   const queued = receipt.items.filter(item => item.decision === "accepted" || item.decision === "existing").length;
   return <section className={`${styles.receipt} ${c("ops-sync-result")}`} aria-live="polite">
@@ -167,13 +163,15 @@ function SyncResult({ receipt, publications }: { receipt: api.PublicationSyncRec
     <ul>
       {receipt.items.map(item => {
         const origin = origins.get(item.publicationRef);
+        const correct = origin && item.code === api.missingSyncAuthorCode ? authorAction?.(origin) : undefined;
         return <li key={item.publicationRef}>
           {origin ? <PublicationIdentity item={origin} /> : null}
-          <div><Tag tone={tone(item)}>{decisionLabel[item.decision]}</Tag><strong>{executionLabel[item.execution.state]}</strong></div>
+          <div><Tag tone={tone(item)}>{decisionLabel[item.decision]}</Tag><strong>{syncLabels[item.execution.state]}</strong></div>
           {item.execution.state === "author_mismatch" ? <small>
             {item.execution.observedAuthor ? `实际作者为「${item.execution.observedAuthor}」。` : "笔记作者与登记账号不一致。"}请修改发布链接。
           </small> : null}
-          <small title={item.code}>{decisionDetail[item.code] ?? item.code}{item.workOrderRef ? ` · 工作单 ${ref(item.workOrderRef)}` : ""}{item.execution.receiptRef ? ` · 回执 ${ref(item.execution.receiptRef)}` : ""}</small>
+          <small title={item.code}>{correct?.label === "重试这条发布" ? "上次缺少作者身份，账号主页已补齐。" : decisionDetail[item.code] ?? item.code}{item.workOrderRef ? ` · 工作单 ${ref(item.workOrderRef)}` : ""}{item.execution.receiptRef ? ` · 回执 ${ref(item.execution.receiptRef)}` : ""}</small>
+          {correct ? <ActionButton variant="quiet" onClick={correct.run}>{correct.label}</ActionButton> : null}
         </li>;
       })}
     </ul>

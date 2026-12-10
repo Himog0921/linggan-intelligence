@@ -180,3 +180,21 @@ export function trendAccessibleLabel(
       .map((p) => `${p.label} · ${trendPointNote(p)}`),
   ].join("；");
 }
+
+export const syncLabels: Record<Publication["sync"]["state"], string> = {
+  not_requested: "未提交同步",
+  not_submitted: "未进入采集链",
+  queued: "等待分派",
+  waiting_execution: "等待执行工位",
+  awaiting_collection: "已分派，等待采集",
+  collecting: "正在采集",
+  package_pending_receipt: "回包等待核验",
+  receipt_accepted_projection_pending: "回执合格，等待材料关联",
+  receipt_lost_authority: "回执失去授权",
+  receipt_accepted: "回执已接受",
+  material_projected: "已关联材料",
+  author_mismatch: "作者不匹配",
+  no_qualified_result: "未得到合格结果",
+  stopped: "执行已停止",
+  chain_unavailable: "状态暂不可读",
+};

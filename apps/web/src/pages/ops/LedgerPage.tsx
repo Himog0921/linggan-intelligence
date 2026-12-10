@@ -1,6 +1,7 @@
 import { IntelligenceIcon } from '../../shared/IntelligenceIcon';
 import { useOpsLeave } from './useOpsLeave';
 import { ActionButton } from '../../shared/ActionButton';
+import { humanMoment } from '../../shared/formatting';
 import { FindField } from '../../shared/FindField';
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -31,7 +32,7 @@ import { ImportedAccountEditDialog, ImportedAccountStatusDialog, NativeAccountAr
 import { PersonName } from "./PersonName";
 import { PublicationSyncDialog } from "./PublicationSyncDialog";
 import { RowActions, type RowAction, type RowMenuItem } from "./RowActions";
-import { FieldAdoptionTag, HistoricalOwnerTag, MediaTag, PublicationCover, PublicationDetail, PublicationPreview } from "./PublicationDetail";
+import { FieldAdoptionTag, HistoricalOwnerTag, MediaTag, PublicationCover, PublicationDetail, PublicationPreview, type PublicationAuthorAction } from "./PublicationDetail";
 import type { LedgerKind } from "./OpsPage";
 type Column = { title: string; name: string; numeric?: boolean; group?: string; pin?: "left" | "right" };
 // 列按用途分组：先识别对象，再看表现，再看归属与资料；操作固定在最右。
@@ -268,6 +269,21 @@ export function LedgerPage({
     (account.currentResponsibleMemberRef === viewerRef || role === "lead" &&
       members.data?.some(member => member.memberRef === account.currentResponsibleMemberRef)));
   const syncAccountRefs = new Set(accountItems.filter(canManageAccount).map(item => item.ref));
+  function recoverAuthor(publication: api.Publication): PublicationAuthorAction | undefined {
+    const account = publishable.find(item => item.ref === publication.accountRef && canManageAccount(item));
+    if (!account || publication.deleted || publication.source !== "native") return undefined;
+    if (account.syncIdentity === "identified" || account.syncIdentity === "duplicate") {
+      return { label: "重试这条发布", run: () => {
+        setDetail(null);
+        setSync({ publications: [publication], preselect: true });
+      } };
+    }
+    return { label: "补全账号主页", run: () => {
+      setDetail(null);
+      setSync(null);
+      setEditingAccount(account);
+    } };
+  }
   const syncPublications = pubs.data?.items.filter(item =>
     item.platform === "xhs" && item.source === "native" && item.accountRef &&
       (role === "admin" || syncAccountRefs.has(item.accountRef)),
@@ -603,6 +619,7 @@ export function LedgerPage({
         />
       ) : null}
       {detail ? <PublicationDetail detail={detail} isAdmin={role === "admin"} close={() => setDetail(null)}
+        authorAction={detail.sync.decisionCode === api.missingSyncAuthorCode ? recoverAuthor(detail) : undefined}
         correctLink={detail.source === "native" && !detail.deleted && detail.account &&
           (role === "admin" || publishable.some(account => account.ref === detail.accountRef)) ? () => {
             setDetail(null);
@@ -612,7 +629,8 @@ export function LedgerPage({
           } : undefined} /> : null}
       {accountDialog}
       {newPublication ? <NativePublicationBatchDialog accounts={newPublication} close={() => setNewPublication(null)} /> : null}
-      {sync ? <PublicationSyncDialog publications={sync.publications} requestRef={sync.requestRef} preselect={sync.preselect} close={() => setSync(null)} /> : null}
+      {sync ? <PublicationSyncDialog key={sync.requestRef ?? (sync.preselect ? sync.publications[0]?.ref : "batch")} publications={sync.publications} requestRef={sync.requestRef} preselect={sync.preselect}
+        close={() => setSync(null)} authorAction={recoverAuthor} /> : null}
       {newDaily ? <NativeDailyDialog pushCardsOnly={pushCardsOnly} close={() => setNewDaily(false)} /> : null}
       {editDaily ? <NativeDailyDialog item={editDaily} pushCardsOnly={pushCardsOnly} close={() => setEditDaily(null)} /> : null}
       {editedPublication ? <NativePublicationEditDialog publication={editedPublication.item} focusLink={editedPublication.focusLink} accounts={publishable} viewerRef={viewerRef}
@@ -785,24 +803,7 @@ function Platform({ value }: { value: string }) {
   </span>;
 }
 
-const syncLabels: Record<api.Publication["sync"]["state"], string> = {
-  not_requested: "未提交同步",
-  not_submitted: "未进入采集链",
-  queued: "等待分派",
-  waiting_execution: "等待执行工位",
-  awaiting_collection: "已分派，等待采集",
-  collecting: "正在采集",
-  package_pending_receipt: "回包等待核验",
-  receipt_accepted_projection_pending: "回执合格，等待材料关联",
-  receipt_lost_authority: "回执失去授权",
-  receipt_accepted: "回执已接受",
-  material_projected: "已关联材料",
-  author_mismatch: "作者不匹配",
-  no_qualified_result: "未得到合格结果",
-  stopped: "执行已停止",
-  chain_unavailable: "状态暂不可读",
-};
-const compactSyncLabels: Partial<typeof syncLabels> = {
+const compactSyncLabels: Partial<typeof f.syncLabels> = {
   not_requested: "未同步",
   not_submitted: "未受理",
   waiting_execution: "等待工位",
@@ -827,6 +828,11 @@ function SyncTag({ item, openSync, openDetail }: {
 }) {
   const { sync } = item;
   const requestRef = sync.requestRef;
+  if (sync.decisionCode === api.missingSyncAuthorCode) {
+    return <button type="button" className={c("ops-sync-status")} onClick={openDetail}>
+      <Tag tone="warning">缺少作者身份</Tag>
+    </button>;
+  }
   if (sync.state === "author_mismatch") {
     return <button type="button" className={c("ops-sync-status")} onClick={openDetail}>
       <Tag tone="danger">作者不匹配</Tag>
@@ -835,11 +841,14 @@ function SyncTag({ item, openSync, openDetail }: {
   if (sync.state === "not_requested" && item.platform === "xhs" && item.source === "native" && !item.deleted) {
     return <Tag tone="warning" title="同步后核验笔记作者">待核验</Tag>;
   }
-  const label = syncLabels[sync.state];
+  const label = f.syncLabels[sync.state];
   const compact = compactSyncLabels[sync.state] ?? label;
+  const title = sync.lastProjectedAt && sync.state !== "material_projected"
+    ? `最新同步 ${label} · 上次回写 ${humanMoment(sync.lastProjectedAt)}`
+    : label;
   const tone = sync.state === "material_projected" ? "success" : ["receipt_lost_authority", "no_qualified_result", "stopped"].includes(sync.state) ? "warning" : undefined;
-  if (!requestRef || !openSync) return <Tag tone={tone} title={label}>{compact}</Tag>;
-  return <button type="button" className={c("ops-sync-status")} onClick={() => openSync(requestRef)} aria-label={label} title={label}>
+  if (!requestRef || !openSync) return <Tag tone={tone} title={title}>{compact}</Tag>;
+  return <button type="button" className={c("ops-sync-status")} onClick={() => openSync(requestRef)} aria-label={title} title={title}>
     <Tag tone={tone}>{compact}</Tag>
   </button>;
 }
@@ -860,6 +869,13 @@ function StatusMix({ items }: { items: api.Account[] }) {
 }
 const statusTone: Record<string, string> = { active: "success", warming: "info", paused: "muted", violation_disabled: "danger", archived: "muted" };
 const toneOf = (status: string) => statusTone[status] ?? statusTone[Object.keys(f.accountStatus).find(key => f.accountStatus[key] === status) ?? ""] ?? (/运营|使用/.test(status) ? "success" : /养号/.test(status) ? "info" : /停用|违规/.test(status) ? "danger" : "muted");
+const syncIdentityLabel = {
+  homepage_required: "待补主页",
+  short_link: "短链待确认",
+  identified: "已识别身份",
+  duplicate: "身份重复",
+} as const;
+
 function AccountRow({ item, index, transfer, edit, editStatus, lifecycle, ready, canTransfer, canEdit, task, followerScale }: { item: api.Account; index: number; transfer: (item: api.Account) => void; edit: (item: api.Account) => void; editStatus: (item: api.Account) => void; lifecycle: (item: api.Account, restore: boolean) => void; ready: boolean; canTransfer: boolean; canEdit: boolean; task: boolean; followerScale: number }) {
   const native = item.source === "native" && item.nativeVersion !== null;
   const archived = item.nativeState === "archived";
@@ -901,6 +917,10 @@ function AccountRow({ item, index, transfer, edit, editStatus, lifecycle, ready,
             </span>
           )}
           {task && (item.handle || item.deviceCode) ? <small className={c("ops-account-identifier")}>{item.handle || `设备 ${item.deviceCode}`}</small> : null}
+          {!task && !archived && item.syncIdentity !== "not_applicable" ? (
+            <Tag tone={item.syncIdentity === "identified" ? undefined : "warning"}
+              title="小红书发布同步所用账号身份">{syncIdentityLabel[item.syncIdentity]}</Tag>
+          ) : null}
           {item.source === "native" ? <Tag title="由运营台账原生创建">原生</Tag> : null}
           {archived ? <Tag tone="warning" title="归档账号保留以便恢复，不可继续登记发布">已归档</Tag> : null}
         </div>
