@@ -6,6 +6,7 @@ const s = d.str,
   b = d.bool;
 // Rust serializes these keys on every response. Null has a contract meaning; a missing key
 // is a malformed answer, never evidence that the value is unknown or no import exists.
+export const missingSyncAuthorCode = "ops_sync_author_identity_unresolved";
 const sn = (r: R, key: string) => (d.field(r, key) === null ? null : s(r, key));
 const nn = (r: R, key: string) => (d.field(r, key) === null ? null : n(r, key));
 const bn = (r: R, key: string) => (d.field(r, key) === null ? null : b(r, key));
@@ -132,6 +133,9 @@ function publication(r: R) {
         return value === null ? null : enumeration(sync, "decision", ["blocked", "forbidden", "invalid", "conflict", "accepted", "existing"] as const);
       })(),
       state: syncState(sync, "state"),
+      decisionCode: d.optStr(sync, "decisionCode"),
+      submittedAt: d.optStr(sync, "submittedAt"),
+      lastProjectedAt: d.optStr(sync, "lastProjectedAt"),
       ...(sync.observedAuthor === undefined ? {} : { observedAuthor: d.optStr(sync, "observedAuthor") }),
     },
     media: (() => {
@@ -233,6 +237,8 @@ function account(r: R) {
     name: s(r, "name"),
     domainRef: d.optStr(r, "domainRef"),
     profileUrl: sn(r, "profileUrl"),
+    syncIdentity: r.syncIdentity === undefined ? "not_applicable" as const
+      : enumeration(r, "syncIdentity", ["not_applicable", "homepage_required", "short_link", "identified", "duplicate"]),
     deviceCode: sn(r, "deviceCode"),
     deviceCodeVersion: d.optNum(r, "deviceCodeVersion") ?? 1,
     followerCount: nn(r, "followerCount"),

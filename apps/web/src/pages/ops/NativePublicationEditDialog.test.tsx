@@ -12,7 +12,7 @@ const publication = {
   ref: "publication", source: "native" as const, businessDate: "2026-10-20", dateState: "as_recorded" as const,
   platform: "xhs" as const, title: "测试发布", body: null, url: "https://example.test/post", account: null, publisher: null, publisherMemberRef: null, historicalOwnerState: null, creation: null,
   views: { state: "pending" as const, value: null, overdue: false, hit: false }, likes: null, collects: null, comments: null,
-  coverClickRate: null, coverClickRateSource: null, editVersion: 1, accountRef: null, registrationDomainRef: null, deleted: false, manualFields: [], systemCheck: "not_checked" as const, sync: { requestRef: null, decision: null, state: "not_requested" as const }, media: { state: "not_requested" as const, observed: 0, available: 0, failed: 0, unavailable: 0 }, fieldAdoption: { title: "adopted" as const, body: "not_provided" as const, likes: "not_provided" as const, collects: "not_provided" as const, comments: "not_provided" as const, publishedAt: "adopted" as const }, duplicates: [], cover: { available: false },
+  coverClickRate: null, coverClickRateSource: null, editVersion: 1, accountRef: null, registrationDomainRef: null, deleted: false, manualFields: [], systemCheck: "not_checked" as const, sync: { decisionCode: null, submittedAt: null, lastProjectedAt: null, requestRef: null, decision: null, state: "not_requested" as const }, media: { state: "not_requested" as const, observed: 0, available: 0, failed: 0, unavailable: 0 }, fieldAdoption: { title: "adopted" as const, body: "not_provided" as const, likes: "not_provided" as const, collects: "not_provided" as const, comments: "not_provided" as const, publishedAt: "adopted" as const }, duplicates: [], cover: { available: false },
 };
 
 it("records an explicit zero as a value rather than clearing the reading", async () => {
@@ -59,7 +59,7 @@ it("retries the same edit after a lost response and an expired session", async (
 it("lists only the viewer's usable accounts in the publication's business and platform", () => {
   const own: api.Account = {
     ref: "own", source: "native", platform: "xhs", name: "本人账号", domainRef: "business",
-    profileUrl: null, deviceCode: null, deviceCodeVersion: 1, followerCount: null, ipLocation: null,
+    profileUrl: null, syncIdentity: "homepage_required", deviceCode: null, deviceCodeVersion: 1, followerCount: null, ipLocation: null,
     currentResponsibleMemberRef: "operator", currentResponsibleName: null, pendingFromMemberRef: null,
     responsibilityVersion: 1, nativeVersion: 1, nativeState: "active", handle: null,
     operator: null, status: null, statusVersion: null, health: "not_filled", isRetained: null, notes: null,
@@ -84,7 +84,7 @@ it("explains the author mismatch and offers the link correction action", () => {
   const correctLink = vi.fn();
   render(<PublicationDetail detail={{
     ...publication, account: { name: "登记者", ledgerState: "native_active" },
-    sync: { decision: "accepted", requestRef: "sync", state: "author_mismatch", observedAuthor: "实际作者" },
+    sync: { decisionCode: null, submittedAt: null, lastProjectedAt: null, decision: "accepted", requestRef: "sync", state: "author_mismatch", observedAuthor: "实际作者" },
     media: { ...publication.media, state: "author_mismatch" },
   }} isAdmin={false} close={vi.fn()} correctLink={correctLink} />);
   expect(screen.getByText("作者不匹配", { exact: true })).toBeVisible();
