@@ -147,6 +147,9 @@ pub struct OpsPublicationSync {
     /// The full batch receipt is only visible to its submitter and administrators.
     pub request_ref: Option<Uuid>,
     pub decision: Option<String>,
+    pub decision_code: Option<String>,
+    pub submitted_at: Option<String>,
+    pub last_projected_at: Option<String>,
     pub state: &'static str,
     pub observed_author: Option<String>,
 }
@@ -215,7 +218,10 @@ fn filtered_sql() -> String {
     SELECT p.*, a.account_name, a.ledger_state, publisher.display_name AS native_publisher_name, \
            lv.view_count, lv.views_as_of, \
            CASE WHEN $8::uuid[] IS NULL OR sync.actor_member_ref=$9::uuid THEN sync.request_ref END AS sync_request_ref, \
-           sync.decision AS sync_decision, sync.sync_state,sync.observed_author, adoption.title AS adopted_title, \
+           sync.decision AS sync_decision,sync.decision_code AS sync_decision_code, \
+           to_char(sync.submitted_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS sync_submitted_at, \
+           to_char(last_projection.created_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS last_projected_at, \
+           sync.sync_state,sync.observed_author, adoption.title AS adopted_title, \
            adoption.body AS adopted_body, adoption.like_count AS adopted_like_count, \
            adoption.collect_count AS adopted_collect_count, adoption.comment_count AS adopted_comment_count, \
            adoption.title_state,adoption.body_state,adoption.like_count_state,adoption.collect_count_state, \
@@ -225,7 +231,8 @@ fn filtered_sql() -> String {
       LEFT JOIN linggan_ops_member publisher ON publisher.member_ref = p.native_publisher_member_ref \
       LEFT JOIN latest_views lv ON lv.publication_ref = p.publication_ref \
       LEFT JOIN LATERAL ( \
-           SELECT item.request_ref,item.decision,command.actor_member_ref,author_conflict.observed_name AS observed_author, \
+           SELECT item.request_ref,item.decision,item.decision_code,command.actor_member_ref,command.submitted_at, \
+                  author_conflict.observed_name AS observed_author, \
                   CASE \
                     WHEN item.decision NOT IN ('accepted','existing') THEN 'not_submitted' \
                     WHEN projection.content_public_ref IS NOT NULL THEN 'material_projected' \
@@ -264,6 +271,12 @@ fn filtered_sql() -> String {
               AND (item.publication_version IS NULL OR item.publication_version=p.native_version) \
             ORDER BY item.created_at DESC,item.ordinal DESC LIMIT 1 \
       ) sync ON true \
+      LEFT JOIN LATERAL ( \
+           SELECT projection.created_at \
+             FROM linggan_ops_publication_material_projection projection \
+            WHERE projection.publication_ref=p.publication_ref AND projection.publication_version=p.native_version \
+            ORDER BY projection.created_at DESC LIMIT 1 \
+      ) last_projection ON true \
       LEFT JOIN LATERAL ( \
            SELECT \
              (SELECT CASE WHEN field.disposition='adopted' THEN field.value_text END \
@@ -462,7 +475,8 @@ async fn read_page(
                 CASE WHEN edit.field_overrides ? 'collects' THEN CASE WHEN edit.field_overrides->>'collects' IS NULL THEN 'not_provided' ELSE 'adopted' END ELSE kept.collect_count_state END AS collect_count_state, \
                 CASE WHEN edit.field_overrides ? 'comments' THEN CASE WHEN edit.field_overrides->>'comments' IS NULL THEN 'not_provided' ELSE 'adopted' END ELSE kept.comment_count_state END AS comment_count_state, \
                 kept.body_state,kept.published_at_state, \
-                kept.sync_request_ref, kept.sync_decision, kept.observed_author, coalesce(kept.sync_state,'not_requested') AS sync_state, \
+                kept.sync_request_ref, kept.sync_decision, kept.sync_decision_code, kept.sync_submitted_at, kept.last_projected_at, \
+                kept.observed_author, coalesce(kept.sync_state,'not_requested') AS sync_state, \
                 CASE WHEN cover.publication_ref IS NOT NULL THEN 'imported' \
                      WHEN preview.role='cover' THEN 'collected_cover' \
                      WHEN preview.role='image' THEN 'collected_image' END AS cover_source, \
@@ -677,6 +691,9 @@ fn item(row: &sqlx::postgres::PgRow) -> Result<OpsPublicationItem, OpsReadError>
         sync: OpsPublicationSync {
             request_ref: row.try_get("sync_request_ref")?,
             decision: row.try_get("sync_decision")?,
+            decision_code: row.try_get("sync_decision_code")?,
+            submitted_at: row.try_get("sync_submitted_at")?,
+            last_projected_at: row.try_get("last_projected_at")?,
             observed_author: row.try_get("observed_author")?,
             state: sync_state(&row.try_get::<String, _>("sync_state")?)?,
         },

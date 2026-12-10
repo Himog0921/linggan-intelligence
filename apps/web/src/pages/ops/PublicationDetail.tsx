@@ -18,17 +18,25 @@ export type PublicationCreationLink = {
   revisionId: string;
 };
 
-export function PublicationDetail({ detail, isAdmin, snapshotLinks, close, correctLink }: {
+export type PublicationAuthorAction = {
+  label: '补全账号主页' | '重试这条发布';
+  run: () => void;
+};
+
+export function PublicationDetail({ detail, isAdmin, snapshotLinks, close, correctLink, authorAction }: {
   detail: api.Publication;
   isAdmin: boolean;
   snapshotLinks?: PublicationCreationLink[];
   close: () => void;
   correctLink?: () => void;
+  authorAction?: PublicationAuthorAction;
 }) {
   const [previewOpen, setPreviewOpen] = useState(false);
   const [viewRevision, setViewRevision] = useState(false);
   const creation = detail.creation;
   const authorMismatch = detail.sync.state === 'author_mismatch';
+  const missingAuthor = detail.sync.decisionCode === api.missingSyncAuthorCode;
+  const syncLabel = missingAuthor ? '缺少作者身份' : f.syncLabels[detail.sync.state];
   // The lens uses frozen membership and counts, while the ledger fields are read live.
   // Require the same immutable link, including when an unlink is followed by a re-link.
   const snapshotMatch = snapshotLinks === undefined || (creation && snapshotLinks.some(link =>
@@ -86,14 +94,26 @@ export function PublicationDetail({ detail, isAdmin, snapshotLinks, close, corre
               </div>
             </section>
           </div>
-          <details className={c('ops-detail-status')} open={authorMismatch || conflictingFields(detail.fieldAdoption).length > 0}>
-            <summary>登记与采集状态 {authorMismatch ? <Tag tone="danger">作者不匹配</Tag> : <MediaTag media={detail.media} />}</summary>
+          <details className={c('ops-detail-status')} open={authorMismatch || missingAuthor || conflictingFields(detail.fieldAdoption).length > 0}>
+            <summary>登记与采集状态 {authorMismatch ? <Tag tone="danger">作者不匹配</Tag> : missingAuthor ? <Tag tone="warning">缺少作者身份</Tag> : <MediaTag media={detail.media} />}</summary>
             {authorMismatch ? <div className={c('ops-link-correction')}>
               <p>登记账号为「{detail.account?.name ?? '未知'}」。
                 {detail.sync.observedAuthor ? `实际作者为「${detail.sync.observedAuthor}」。` : '采集核验发现笔记属于其他账号。'}
                 请核对发布链接。</p>
               {correctLink ? <ActionButton onClick={correctLink}>修改链接</ActionButton> : null}
             </div> : null}
+            {missingAuthor ? <div className={c('ops-link-correction')}>
+              <p>{authorAction?.label === '重试这条发布'
+                ? '账号主页已补齐，可以重新提交这条发布。'
+                : `请补全「${detail.account?.name ?? '登记账号'}」的小红书主页，再同步这条发布。`}</p>
+              {authorAction ? <ActionButton onClick={authorAction.run}>{authorAction.label}</ActionButton> : null}
+            </div> : null}
+            {detail.sync.submittedAt ? <p className={c('ops-note')}>
+              最新同步 {syncLabel} · <time dateTime={detail.sync.submittedAt}>{humanMoment(detail.sync.submittedAt)}</time>
+            </p> : null}
+            {detail.sync.lastProjectedAt ? <p className={c('ops-note')}>
+              上次成功回写 <time dateTime={detail.sync.lastProjectedAt}>{humanMoment(detail.sync.lastProjectedAt)}</time>
+            </p> : null}
             <p className={c('ops-note')}>{detail.source === 'native' ? '运营台账登记' : '工作台历史迁入'} · 平台发布状态未核验</p>
             {isAdmin ? <HistoricalOwnerTag publication={detail} /> : null}
             <p className={c('ops-note')}>{mediaLabels[detail.media.state]}{detail.media.observed ? `（已观察 ${detail.media.observed}，本地可用 ${detail.media.available}，失败 ${detail.media.failed}，当前不可用 ${detail.media.unavailable}）` : ''}</p>

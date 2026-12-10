@@ -1,9 +1,13 @@
 //! 账号管理 list (OPS-HTTP-001 §3): accounts in the ledger, ordered like the workbench.
 
+use std::collections::HashMap;
+
 use linggan_storage_postgres::Database;
 use serde::Serialize;
 use sqlx::Row;
 use uuid::Uuid;
+
+use crate::ops_ledger::xhs_profile_id;
 
 use super::{OpsAsOf, OpsBusiness, OpsReadError, ensure_business, read_ops_as_of};
 
@@ -25,6 +29,8 @@ pub struct OpsAccountItem {
     pub name: String,
     pub domain_ref: Uuid,
     pub profile_url: Option<String>,
+    /// Readiness of the stored author identity for publication synchronization.
+    pub sync_identity: &'static str,
     pub device_code: Option<String>,
     pub device_code_version: i64,
     pub follower_count: Option<i64>,
@@ -135,17 +141,23 @@ pub async fn read_ops_accounts_filtered(
     .bind(pending_from)
     .fetch_all(database.pool())
     .await?;
+    let identities = read_xhs_identities(database, member_refs).await?;
     let items = rows
         .into_iter()
         .map(|row| {
+            let account_ref = row.try_get("account_ref")?;
             Ok(OpsAccountItem {
-                r#ref: row.try_get("account_ref")?,
+                r#ref: account_ref,
                 source_id: row.try_get("source_record_id")?,
                 source: source(row.try_get("source_system")?)?,
                 platform: row.try_get("platform")?,
                 name: row.try_get("account_name")?,
                 domain_ref: row.try_get("domain_ref")?,
                 profile_url: row.try_get("profile_url")?,
+                sync_identity: identities
+                    .get(&account_ref)
+                    .copied()
+                    .unwrap_or("not_applicable"),
                 device_code: row.try_get("device_code")?,
                 device_code_version: row.try_get("device_code_version")?,
                 follower_count: row.try_get("follower_count")?,
@@ -198,6 +210,75 @@ pub async fn read_ops_accounts_filtered(
             .count() as i64,
         responsibles,
         items,
+    })
+}
+
+async fn read_xhs_identities(
+    database: &Database,
+    member_refs: Option<&[Uuid]>,
+) -> Result<HashMap<Uuid, &'static str>, sqlx::Error> {
+    let rows: Vec<(Uuid, Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT a.account_ref,a.platform_user_id, \
+                CASE WHEN profile.version IS NULL THEN a.profile_url ELSE profile.profile_url END \
+           FROM linggan_ops_account a \
+           LEFT JOIN linggan_ops_imported_account_profile_current profile USING(account_ref) \
+           LEFT JOIN linggan_ops_member responsible ON responsible.member_ref=a.current_responsible_member_ref \
+          WHERE a.platform='xhs' AND ((a.source_system='content_workbench' AND a.ledger_state='in_ledger') \
+              OR (a.source_system='linggan_native' AND a.native_record_state='active')) \
+            AND ($1::uuid[] IS NULL OR (responsible.state='active' AND responsible.member_ref=ANY($1)))",
+    )
+    .bind(member_refs)
+    .fetch_all(database.pool())
+    .await?;
+    let parsed: Vec<_> = rows
+        .iter()
+        .map(|(account, saved, profile)| {
+            (
+                *account,
+                author_identity(saved.as_deref(), profile.as_deref()),
+                profile.as_deref(),
+            )
+        })
+        .collect();
+    let mut counts = HashMap::new();
+    for (_, identity, _) in &parsed {
+        if let Some(identity) = identity {
+            *counts.entry(identity.as_str()).or_insert(0) += 1;
+        }
+    }
+    Ok(parsed
+        .iter()
+        .map(|(account, identity, profile)| {
+            let status = match identity {
+                Some(id) if counts[id.as_str()] > 1 => "duplicate",
+                Some(_) => "identified",
+                None if profile.is_some_and(is_xhs_profile_short_link) => "short_link",
+                None => "homepage_required",
+            };
+            (*account, status)
+        })
+        .collect())
+}
+
+fn author_identity(saved: Option<&str>, profile: Option<&str>) -> Option<String> {
+    if let Some(id) = saved.filter(|id| {
+        id.len() == 24
+            && id
+                .bytes()
+                .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+    }) {
+        return Some(id.to_owned());
+    }
+    profile.and_then(xhs_profile_id)
+}
+
+fn is_xhs_profile_short_link(value: &str) -> bool {
+    url::Url::parse(value).is_ok_and(|url| {
+        matches!(url.scheme(), "http" | "https")
+            && matches!(
+                url.host_str(),
+                Some("xhslink.cn" | "www.xhslink.cn" | "xhslink.com" | "www.xhslink.com")
+            )
     })
 }
 
