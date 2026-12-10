@@ -80,6 +80,7 @@
 | `views` | `{ "state", "value", "asOf", "overdue", "hit" }`。`state` 取值：`value` 已填；`pending` 小红书未填；`optional` 抖音未填。`overdue` 表示小红书未填且发布已满 7 天，`hit` 表示小红书且 `value` ≥ 5000 |
 | `likes`、`collects`、`comments`、`coverClickRate` | 迁入旧值或 `null` |
 | `systemCheck` | 固定 `not_checked`，D5 前不给其他值 |
+| `sync` | 当前登记版本所见的最新同步状态 `state`、准入决定 `decision`、决定代码 `decisionCode`、命令提交时刻 `submittedAt`、同版本上次详情回写时刻 `lastProjectedAt`。时刻采用 UTC ISO 8601。完整回执的 `requestRef` 仅发起人和管理员可见。 |
 | `duplicates` | 被合并进来的重复登记：`[{ "businessDate" }]` |
 | `cover` | `{ "available": true/false }`；为真时可读 `/ops/covers/{ref}`；source 为 imported、collected_cover、collected_image 或 null。 |
 
@@ -88,6 +89,8 @@
 只列在台账的账号，按当前负责人、平台、账号名升序。`responsible` 为当前在职负责人的成员编号。账号接口对旧 `operator` 参数返回 400 `ops_account_responsible_required`，避免把旧的按人请求当成全部账号。`total` 与 `active` 从实际返回的 `items` 计数。`active` 仅数「运营中」，归档账号的状态为 `archived`。`responsibles` 返回当前业务和权限范围内的候选页签，每项含 `memberRef` 和 `displayName`。所选页签不影响候选集合。
 
 每条 `item`：`ref`、`source`（`imported` / `native`）、`platform`、`name`、`profileUrl`、`deviceCode`、`followerCount`、`ipLocation`、`operator`、`status`、`isRetained`、`notes`，以及固定为 `{ "state": "not_filled" }` 的 `health`。账号健康改为运营手动填写，D4b 前没有值。
+
+`syncIdentity` 是小红书账号在发布同步中的身份准备情况。`identified` 表示能从平台 ID 或有效主页识别作者，`duplicate` 表示当前用户可见的台账中多个有效账号使用同一作者身份。查重范围独立于业务和负责人页签。`short_link` 表示待展开主页短链，`homepage_required` 表示待补完整主页。`not_applicable` 用于抖音和归档的原生账号。
 
 ### `GET /api/local/ops/daily?domain=&operator=`
 
