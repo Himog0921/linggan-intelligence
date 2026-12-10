@@ -1,5 +1,6 @@
 //! Run the complete assignment-unit path against isolated PostgreSQL and a synthetic child.
 use super::*;
+use std::collections::BTreeMap;
 
 #[tokio::test]
 #[ignore = "owned isolated PostgreSQL and a synthetic subprocess, no external provider"]
@@ -25,6 +26,36 @@ async fn pending_comment_windows_do_not_block_author_capacity() {
     exercise_assignment_units("capacity").await;
 }
 
+#[tokio::test]
+#[ignore = "owned isolated PostgreSQL with a synthetic adapter checking the comment policy"]
+async fn comment_boundary_policy_keeps_scope_candidates_and_uncertainty_separate() {
+    exercise_assignment_units("boundaries").await;
+}
+
+const BOUNDARY_COMMENTS: [&[&str]; 3] = [
+    &["闲聊时问别人是否也喜欢某种颜色。"],
+    &["每次收拾厨房都觉得费劲。"],
+    &[
+        "反问学习优势能否掩盖长期生活困难。",
+        "觉得光维持日常状态就很累。",
+    ],
+];
+
+fn boundary_signals(source: Uuid, quotes: &[&str]) -> Value {
+    let mut start = 0;
+    let mut signals = Vec::new();
+    for quote in quotes {
+        let end = start + quote.chars().count();
+        signals.push(json!({
+            "kind":"experience","proposition":quote,"sourceRef":source,
+            "evidenceSpan":{"start":start,"end":end},"problemFrame":null,
+            "eligibilityState":"not_applicable","eligibilityReason":null
+        }));
+        start = end;
+    }
+    json!({"contract":"comment-understanding.v1","signals":signals})
+}
+
 async fn exercise_assignment_units(mode: &str) {
     let (db, model) = support::setup(&format!("comment_units_{}", Uuid::new_v4().simple())).await;
     let work_names = ["sample-a", "sample-b", "sample-c"];
@@ -48,9 +79,16 @@ async fn exercise_assignment_units(mode: &str) {
         crate::ai_foundation::executor::ExecutorSession::acquire(&db, "fixture-seeding", 4)
             .await
             .unwrap();
-    for index in 0..13 {
-        let work_index = if index == 12 { 2 } else { index % 2 };
-        let raw = format!("孩子每天开始作业前需要提醒。我喜欢蓝色笔盒。编号 {index}");
+    let boundary_mode = mode == "boundaries";
+    let size = if boundary_mode { BOUNDARY_COMMENTS.len() } else { 13 };
+    for index in 0..size {
+        let work_index = if boundary_mode || index == 12 { index.min(2) } else { index % 2 };
+        let quotes = if boundary_mode { BOUNDARY_COMMENTS[index] } else { &[] };
+        let raw = if boundary_mode {
+            quotes.concat()
+        } else {
+            format!("孩子每天开始作业前需要提醒。我喜欢蓝色笔盒。编号 {index}")
+        };
         let source = support::comments::comment_with_author(
             &db,
             work_names[work_index],
@@ -60,7 +98,13 @@ async fn exercise_assignment_units(mode: &str) {
             "2026-10-14T00:00:00Z",
         )
         .await;
-        let semantic = seed_semantic(&db, model, works[work_index], source, &raw, false).await;
+        let semantic = if boundary_mode {
+            seed_semantic_result(
+                &db, model, works[work_index], source, &raw, Some(boundary_signals(source, quotes)),
+            ).await
+        } else {
+            seed_semantic(&db, model, works[work_index], source, &raw, false).await
+        };
         let item: Uuid = sqlx::query_scalar(
             "SELECT item_ref FROM linggan_ai_batch_item i
             JOIN linggan_comment_research_request r USING(batch_ref) WHERE r.request_ref=$1",
@@ -75,7 +119,9 @@ async fn exercise_assignment_units(mode: &str) {
     fixture.complete_drain().await.unwrap();
     drop(fixture);
     let queued = automation::tick(&db, &mut None).await.unwrap();
-    assert_eq!(queued, 3);
+    let expected_sizes: &[i64] = if boundary_mode { &[3] } else { &[1, 6, 6] };
+    let expected_calls = expected_sizes.len();
+    assert_eq!(queued, expected_calls);
     let sizes: Vec<i64> = sqlx::query_scalar(
         "SELECT count(*) FROM linggan_topic_assignment_unit_window
         GROUP BY unit_ref ORDER BY count(*)",
@@ -83,7 +129,7 @@ async fn exercise_assignment_units(mode: &str) {
     .fetch_all(db.pool())
     .await
     .unwrap();
-    assert_eq!(sizes, [1, 6, 6]);
+    assert_eq!(sizes, expected_sizes);
     let separated: i64 = sqlx::query_scalar(
         "WITH ordered AS (
           SELECT u.unit_ref,u.position,w.work_ref,
@@ -131,10 +177,22 @@ const sourceList=packet.input.sources;
 if (sourceList.some(source=>source.units.some(unit=>unit.evidence.some(citation=>
     !/^f[0-9]+$/.test(citation.fragmentId) || !/^m[0-9]+$/.test(citation.sourceRef))))) process.exit(9);
 const mode='FIXTURE_MODE';
-const sources=sourceList.slice(0,mode==='missing' && sourceList.length===6?5:sourceList.length).map(source=>({
-  sourceKey:source.sourceKey,
-  decisions:source.units.map((unit,discussionIndex)=>({discussionIndex,status:'out_of_scope',
-    matches:[],reason:'SYNTHETIC 独立验收',candidateLabel:null}))
+const boundaryCases = new Map([
+  ['闲聊时问别人是否也喜欢某种颜色。', 'out_of_scope'],
+  ['每次收拾厨房都觉得费劲。', 'uncertain'],
+  ['反问学习优势能否掩盖长期生活困难。', 'unmatched'],
+  ['觉得光维持日常状态就很累。', 'uncertain'],
+]);
+const seesBoundaryPolicy = mode === 'boundaries' &&
+  ['明确的披露意图', '质疑或反问', '具体日常事务'].every(rule => packet.input.assignmentCriteria.includes(rule));
+const sources = sourceList.slice(0, mode === 'missing' && sourceList.length === 6 ? 5 : sourceList.length).map(source => ({
+  sourceKey: source.sourceKey,
+  decisions: source.units.map((unit, discussionIndex) => {
+    const status = seesBoundaryPolicy ? boundaryCases.get(unit.statement) : 'out_of_scope';
+    if (!status) throw new Error('Unknown synthetic signal');
+    return {discussionIndex, status, matches: [], reason: 'SYNTHETIC 独立验收',
+      candidateLabel: status === 'unmatched' ? '优势补偿与困难掩饰' : null};
+  }),
 }));
 process.stderr.write('LGI_DISPATCH_STARTED\n');
 process.stdout.write(JSON.stringify({version:request.version,ok:true,text:mode==='invalid'?'invalid envelope':JSON.stringify({contract:packet.contract,sources}),
@@ -158,13 +216,33 @@ process.stdout.write(JSON.stringify({version:request.version,ok:true,text:mode==
         drain.clone(),
     ));
     tokio::select! {
-        () = wait_for_unit_calls(&db,3) => {}
+        () = wait_for_unit_calls(&db,expected_calls as i64) => {}
         result = &mut running => panic!("topic unit executor exited: {result:?}"),
     }
     let (ok, missing, invoked):(i64,i64,i64)=sqlx::query_as("SELECT count(*) FILTER(WHERE state='succeeded'),
         count(*) FILTER(WHERE failure_code='topic_assignment_source_missing'),count(DISTINCT invocation_ref)
         FROM linggan_topic_research_window_outcome").fetch_one(db.pool()).await.unwrap();
-    if mode == "missing" {
+    if boundary_mode {
+        assert_eq!((ok, missing, invoked), (3, 0, 1));
+        let decisions: BTreeMap<String, (String, Option<String>)> =
+            sqlx::query_as::<_, (String, String, Option<String>)>(
+                "SELECT unit->>'statement',unit->>'status',unit->>'candidateLabel'
+                 FROM linggan_topic_research_result r
+                 CROSS JOIN LATERAL jsonb_array_elements(r.core_json->'units') unit",
+            )
+            .fetch_all(db.pool())
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|(statement, status, candidate)| (statement, (status, candidate)))
+            .collect();
+        assert_eq!(decisions, BTreeMap::from([
+            (BOUNDARY_COMMENTS[0][0].into(), ("out_of_scope".into(), None)),
+            (BOUNDARY_COMMENTS[1][0].into(), ("uncertain".into(), None)),
+            (BOUNDARY_COMMENTS[2][0].into(), ("unmatched".into(), Some("优势补偿与困难掩饰".into()))),
+            (BOUNDARY_COMMENTS[2][1].into(), ("uncertain".into(), None)),
+        ]));
+    } else if mode == "missing" {
         assert_eq!((ok, missing, invoked), (11, 2, 3));
         let window: Uuid = sqlx::query_scalar(
             "SELECT window_ref FROM linggan_topic_research_window_outcome
