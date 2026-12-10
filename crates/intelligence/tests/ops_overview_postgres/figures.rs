@@ -269,19 +269,19 @@ async fn a_month_so_far_compares_the_same_days_and_flags_real_drops_only() {
     let target = &set.target;
     assert_eq!(
         (target.state, target.period_followers, target.elapsed_days),
-        ("set", Some(1), Some(2))
+        ("set", Some(1), Some(1))
     );
     assert_eq!(
         (target.achieved_pct, target.time_progress_pct, target.pace),
-        (Some(3.3), Some(6.5), Some("on_track"))
+        (Some(3.3), Some(3.2), Some("on_track"))
     );
     assert_eq!(
         (target.daily_needed, target.projected_end),
-        (Some(1), Some(16))
+        (Some(1), Some(31))
     );
     assert_eq!(
         (set.insights[0].kind, set.insights[0].projected_pct),
-        ("pace", Some(53.0))
+        ("pace", Some(103.0))
     );
 }
 

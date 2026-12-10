@@ -132,7 +132,7 @@ pub async fn read_ops_summary_scoped(
     // unknown rather than zero.
     let followers: Option<i64> = sqlx::query_scalar(
         "SELECT sum(followers_gained)::bigint FROM linggan_ops_daily_report \
-          WHERE missing_since_batch_ref IS NULL AND to_char(business_date, 'YYYY-MM') = $1 \
+          WHERE missing_since_batch_ref IS NULL AND push_cards_count IS NULL AND to_char(business_date, 'YYYY-MM') = $1 \
             AND ($2::uuid[] IS NULL OR (source_system='linggan_native' AND native_member_ref=ANY($2)) \
                  OR (source_system='content_workbench' AND (SELECT resolution.resolved_member_ref \
                       FROM linggan_ops_historical_owner_resolution resolution \

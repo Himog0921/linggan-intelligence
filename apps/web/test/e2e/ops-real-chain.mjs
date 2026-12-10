@@ -945,9 +945,13 @@ try {
     const goalValue = goal.getByText("200", { exact: true });
     await goalValue.waitFor();
     const stats = goal.locator("dl");
-    assert.deepEqual(await stats.locator("dd").allTextContents(), ["—", "—", "—", "—"]);
-
     const overview = await json("/api/local/ops/overview?domain=all&slice=week");
+    const elapsed = (Date.parse(overview.body.window.current.to) - Date.parse(overview.body.window.current.from)) / 86400000;
+    const time = Number((elapsed * 100 / 7).toFixed(1));
+    const calendarProgress = `${time}%`;
+    assert.equal(await stats.getByText("时间进度", { exact: true }).getAttribute("title"), `已过 ${elapsed} 个完整自然日`);
+    assert.deepEqual(await stats.locator("dd").allTextContents(), ["—", calendarProgress, "—", "—"]);
+
     const daily = await json("/api/local/ops/native/daily-reports", {
       requestId: crypto.randomUUID(),
       businessDate: overview.body.window.current.to,
@@ -957,7 +961,8 @@ try {
     assert.equal(daily.body.receipt.outcome, "accepted");
     await page.reload();
     await goal.getByText("18（9%）", { exact: true }).waitFor();
-    assert.deepEqual(await stats.locator("dd").allTextContents(), ["18（9%）", "—", "—", "—"]);
+    const dailyNeeded = Math.ceil((200 - 18) / (7 - elapsed));
+    assert.deepEqual(await stats.locator("dd").allTextContents(), ["18（9%）", calendarProgress, `${dailyNeeded}（含今天）`, "—"]);
     const setTops = await labelTop();
     assert.ok(Math.max(...setTops) - Math.min(...setTops) <= 1, setTops.join(", "));
     const secondaryValues = await metrics.locator("strong").evaluateAll(elements =>

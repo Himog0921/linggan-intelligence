@@ -91,7 +91,9 @@
 
 ### `GET /api/local/ops/daily?domain=&operator=`
 
-最近 200 行，按业务日从新到旧、同一天按运营人。返回 `scope`（固定 `all_businesses`）、`limit`、`operators`、`items`。行内 `memberRef` 是原生日报的成员编号或迁入日报最近一次核对的归属，未核对归属时为 `null`。
+最近 200 行，按业务日从新到旧、同一天按运营人。返回 `scope`（固定 `all_businesses`）、`limit`、`operators`、`items` 与 `progress`。行内 `memberRef` 是原生日报的成员编号或迁入日报最近一次核对的归属，未核对归属时为 `null`。
+
+填写进度 `progress` 按北京时间的原生填报日期分组，包括原生填报开始后的今天和昨天。每组返回 `date`、`weekday`、应填人数 `expected`、已填人数 `submitted` 和未填报姓名 `missing`。依据当前可见的正式运营名单，包含已激活的在营账号负责人及配置为只填推卡数的成员。正式运营填打开或加微，助理填推卡数，各自填写了适用指标即计入已填；明确填 0 有效。发布状态独立，历史迁入日报不填补原生日期的提交状态。历史日期按当前运营名单回看。
 
 每条 `item`：
 
@@ -100,9 +102,9 @@
 | `ref`、`businessDate`、`weekday`、`operator` | 原值；星期按业务日计算 |
 | `published` | 该运营人当天的主记录条数。用原生成员编号或已核对的归属匹配，只有未核对人员的历史日报和历史发布按来源姓名匹配 |
 | `linksOpened`、`followersGained` | 原值；原生行的 `null` 为未填，`0` 才是确认零；历史迁入的 `0` 保留其旧时无法区分的语义。 |
-| `addRate` | `followersGained ÷ linksOpened`；打开为 0、或任一指标未填时为 `null` |
+| `addRate` | `followersGained ÷ linksOpened`；打开为 0、任一指标未填或此日报已按推卡数填报时为 `null` |
 | `hits` | 该运营人当天发布的小红书主记录中，最新阅读量 ≥ 5000 的条数 |
-| `monthFollowersGained`、`monthPublished` | 该运营人当月截至当天的累计。在姓名筛选前按成员编号计算，同一成员同日优先用原生日报。未核对人员的历史日报按来源姓名单独累计 |
+| `monthFollowersGained`、`monthPublished` | 当月截至该日按成员编号累计。加微同一成员同日优先用原生日报；已填推卡数的日报保留原值供审计，既有打开、加微字段不进入统计。累计发布从主发布记录计算，包含没有日报的发布日。未核对人员的历史值按来源姓名单独累计 |
 
 ### `GET /api/local/ops/export?kind=&format=&domain=`
 
@@ -135,7 +137,7 @@
 | `nativeFacts` | 所选期间是否有原生指标或发布、最近登记日、原生发布数、链接打开、加微和小红书爆款数。登记与历史完整覆盖独立计量。 |
 | `kpi` | 本期、上期：发布、链接打开、加微、转化率、爆款；有效发布为 `{"state": "not_connected"}`；各项环比（任一边未知或上期为 0 时为 `null`）；`dailyScope` |
 | `funnel` | 发布 → 打开、打开 → 加微的转化率，本期与上期；选了业务时 `publishToOpenAvailable` 为 `false`（链接打开不分业务） |
-| `target` | `state`：`set`（周期起止、目标值、按已登记加微计算的本期完成量和完成率、可比天数的时间进度、每日还需、预计周期末、节奏 `achieved` / `on_track` / `behind`、最新修改记录）、`not_set`、`not_applicable`（自定义时段）；昨日与本周都按 `window.today` 所在 ISO 周读取，本月按今天所在月份，与对话框的 `thisWeek` / `thisMonth` 一致；仅有原生登记时仍返回完成量，节奏和预测在缺少连续覆盖时为空，已达到目标时仍可识别 |
+| `target` | `state`：`set`（周期起止、目标值、按已登记加微计算的本期完成量和完成率、已结束自然日的时间进度、按已登记加微计算的每日还需（剩余天数含今天）、预计周期末、节奏 `achieved` / `on_track` / `behind`、最新修改记录）、`not_set`、`not_applicable`（自定义时段）；昨日与本周都按 `window.today` 所在 ISO 周读取，本月按今天所在月份，与对话框的 `thisWeek` / `thisMonth` 一致；完成量计至今天，节奏和预测使用连续覆盖的已结束天数及其加微总量。原生日期需每位应填加微的成员都有有效加微数，历史日期沿用导出覆盖。预测结合今日已登记数，结果以已登记累计为下限。缺少完整覆盖时预测为空，已达到目标时仍可识别 |
 | `insights` | 自动结论的材料（类别 `pace` / `drag` / `review` 与相应数字、名单），最多 3 条 |
 | `attention` | 今日必须处理：`items`（类别 `drop` / `zero_report` / `pending_views` / `owner_mismatch`、程度、运营人、账号、指标、本期与上期值、降幅、`count`、最早日期、`zeroMetrics`），只含排在前面的 5 项；`rest` 是其余各项（同样排序，页面折叠、点开在原处显示）；`hiddenCount` 等于 `rest` 的条数；`totalCount`。`count` 对待补阅读量是篇数，对负责人不一致是登记条数，对 `zero_report` 是本期有每日数据的天数；`zeroMetrics` 只在 `zero_report` 里有内容：本期每天都记 0 的指标及其上期值 |
 | `ranking` / `rankingCovered` | 排行覆盖表示已有完整历史天数或可展示的运营数据。发布和爆款可为空，负责账号取有效当前负责人。仅填推卡数的日报本身不进入加微排行。近 7 天加微保留未填和零的区别。风险字段取自运营人最严重的提醒。 |

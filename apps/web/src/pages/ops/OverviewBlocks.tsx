@@ -120,13 +120,18 @@ export function Target({
                     label: "时间进度",
                     value: t.timeProgressPct,
                     text: f.percent(t.timeProgressPct),
-                    note: t.elapsedDays !== null ? `（按已迁入 ${t.elapsedDays} 天）` : null,
+                    title: t.elapsedDays !== null ? `已过 ${t.elapsedDays} 个完整自然日` : undefined,
                   },
-                  { label: "每日还需", value: t.dailyNeeded, text: f.number(t.dailyNeeded) },
+                  {
+                    label: "每日还需",
+                    value: t.dailyNeeded,
+                    text: f.number(t.dailyNeeded),
+                    note: t.dailyNeeded !== null ? "（含今天）" : null,
+                  },
                   { label: "预计周期末", value: t.projectedEnd, text: f.number(t.projectedEnd) },
-                ].map(({ label, value, text, note }) => (
+                ].map(({ label, value, text, note, title }) => (
                   <div key={label}>
-                    <dt>{label}</dt>
+                    <dt title={title}>{label}</dt>
                     <dd data-state={value === null ? "unknown" : undefined}>
                       {text}
                       {value !== null && note && <small>{note}</small>}

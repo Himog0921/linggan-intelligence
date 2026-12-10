@@ -112,7 +112,7 @@ function columnGroups(list: Column[]) {
 const titles: Record<string, string> = {
   账号健康: "改为运营手动填写，录入功能上线后开放",
   执行状态:
-    "未完成：当天没有发布登记；可表扬：有爆款或有加微；待补阅读量：当天的小红书帖子满 7 天还没填阅读量",
+    "日报填写状态和发布状态分别显示。待补阅读量表示当天的小红书帖子满 7 天仍未填写阅读量。",
   发布: "该运营人当天的发布登记条数，重复登记只算一次",
   打开: "工作台原值；工作台默认填 0，0 和没填分不开",
   加微: "工作台原值；工作台默认填 0，0 和没填分不开",
@@ -500,8 +500,8 @@ export function LedgerPage({
                   canEdit={canManageAccount(item)}
                   canTransfer={role === 'admin' || role === 'lead' && (members.data ?? []).some(member => member.memberRef !== item.currentResponsibleMemberRef)} />
               ))
-            ) : kind === "daily" && daily.data?.items.length ? (
-              dailyGroups(daily.data.items).map((group, gi, groups) => [
+            ) : kind === "daily" && daily.data && (daily.data.items.length > 0 || daily.data.progress.length > 0) ? (
+              dailyGroups(daily.data).map((group, gi, groups) => [
                 <DailyHeader key={`day-${group.date}`} group={group} columns={columnList.length} first={gi === 0}
                   truncated={gi === groups.length - 1 && daily.data.items.length >= daily.data.limit} />,
                 ...group.items.map(item => (
@@ -944,8 +944,8 @@ function AccountRow({ item, index, transfer, edit, editStatus, lifecycle, ready,
   );
 }
 const execution = {
-  not_published: ["未完成", "danger", "当天没有这个运营人的发布登记"],
-  not_filled: ["待补数据", "warning", "当天已有发布登记，但加微尚未填写"],
+  not_published: ["无发布登记", "muted", "当天没有这个运营人的发布登记"],
+  not_filled: ["待补加微", "warning", "当天加微尚未填写"],
   push_cards_pending: ["待填推卡数", "warning", "日报尚未填写推卡数"],
   praise: ["可表扬", "success", "当天有爆款或有加微"],
   pending_views: [
@@ -953,42 +953,37 @@ const execution = {
     "warning",
     "当天发的小红书帖子满 7 天还没填阅读量",
   ],
-  done: ["已完成", "success-quiet", "当天有发布登记，没有待处理项"],
+  done: ["已填报", "success-quiet", "日报已填报"],
 } as const;
-type DayGroup = { date: string; weekday: string; items: api.Daily[] };
-function dailyGroups(items: api.Daily[]) {
-  const groups: DayGroup[] = [];
-  for (const item of items) {
-    const last = groups.at(-1);
-    if (last?.date === item.businessDate) last.items.push(item);
-    else groups.push({ date: item.businessDate, weekday: item.weekday, items: [item] });
+type DailyProgress = ReturnType<typeof api.daily>["progress"][number];
+type DayGroup = { date: string; weekday: string; items: api.Daily[]; progress?: DailyProgress };
+function dailyGroups(data: ReturnType<typeof api.daily>) {
+  const groups = new Map<string, DayGroup>();
+  for (const progress of data.progress) {
+    groups.set(progress.date, { date: progress.date, weekday: progress.weekday, items: [], progress });
   }
-  return groups;
+  for (const item of data.items) {
+    const group = groups.get(item.businessDate);
+    if (group) group.items.push(item);
+    else groups.set(item.businessDate, { date: item.businessDate, weekday: item.weekday, items: [item] });
+  }
+  return [...groups.values()].sort((a, b) => b.date.localeCompare(a.date));
 }
-/** 日期行只列完成人数和例外，已完成的不重复报。 */
 function DailyHeader({ group, columns, first, truncated }: { group: DayGroup; columns: number; first: boolean; truncated: boolean }) {
-  const byMember = new Map<string, api.Daily>();
-  let unverified = 0;
-  for (const item of group.items) {
-    if (!item.memberRef) {
-      unverified += 1;
-    } else if (item.source === "native" || !byMember.has(item.memberRef)) {
-      byMember.set(item.memberRef, item);
-    }
-  }
-  const reports = [...byMember.values()];
-  const done = reports.filter(item => item.execution === "done" || item.execution === "praise").length;
-  const exceptions = (["not_published", "pending_views", "not_filled", "push_cards_pending"] as const)
-    .map(key => [key, reports.filter(item => item.execution === key).length] as const).filter(([, n]) => n > 0);
+  const { progress } = group;
+  const unverified = group.items.filter(item => !item.memberRef).length;
   return <tr className={c("ops-day", ...(first ? ["ops-day-first"] : []))}>
     <th scope="rowgroup" colSpan={columns}>
       <div>
         <strong className={c("ops-number")}>{group.date}</strong><span>{group.weekday}</span>
-        {truncated ? <span className={c("ops-day-summary")}>已到显示上限，这一天可能未列全，不汇总</span> : <span className={c("ops-day-summary")}>
-          {reports.length ? <span className={c("ops-number")}>{done} / {reports.length} 人完成</span> : null}
-          {unverified ? <span>{unverified} 条日报未核对人员</span> : null}
-          {exceptions.map(([key, n]) => <span key={key} className={c("ops-dot")} data-tone={execution[key][1]}>{execution[key][0]} <span className={c("ops-number")}>{n}</span></span>)}
-        </span>}
+        <span className={c("ops-day-summary")}>
+          {progress && <>
+            <span className={c("ops-number")} title="按当前运营名单与本人可见范围统计">{progress.submitted} / {progress.expected} 人已填报</span>
+            {progress.missing.length > 0 && <span className={c("ops-dot")} data-tone="warning">未填报 {progress.missing.join("、")}</span>}
+          </>}
+          {unverified > 0 && <span>{unverified} 条日报未核对人员</span>}
+          {truncated && <span>已到显示上限，这一天可能未列全</span>}
+        </span>
       </div>
     </th>
   </tr>;
@@ -997,25 +992,31 @@ function DailyRow({ item, edit, canEdit, viewerPushCardsOnly }: {
   item: api.Daily; edit: (item: api.Daily) => void; canEdit: boolean; viewerPushCardsOnly: boolean;
 }) {
   const [label, tone, reason] = execution[item.execution];
-  const title = item.pushCardsOnly && item.execution === "done" ? "已填推卡数" : reason;
+  const reported = item.pushCardsOnly
+    ? item.pushCardsCount !== null
+    : item.linksOpened !== null || item.followersGained !== null;
+  const showExecution = item.execution !== "done" && item.execution !== "push_cards_pending";
   const editable = item.source === "native" && item.nativeVersion !== null && canEdit;
   return (
     <tr>
       <td><div className={c("ops-stack")}><PersonName name={item.operator} memberRef={item.memberRef} /></div></td>
       <td>
-        <span className={c("ops-dot")} data-tone={tone} title={title}>
-          {label}
-        </span>
+        <div className={c("ops-stack")}>
+          <span className={c("ops-dot")} data-tone={reported ? "success-quiet" : "warning"}>
+            {item.source === "imported" ? "历史日报" : reported ? "已填报" : item.pushCardsOnly ? "待填推卡数" : "未填报"}
+          </span>
+          {showExecution && <span className={c("ops-dot")} data-tone={tone} title={reason}>{label}</span>}
+        </div>
       </td>
       <td className={c("ops-number")}>{f.count(item.published).text}</td>
       {!viewerPushCardsOnly ? <>
-        <NumberCell value={item.linksOpened} />
-        <NumberCell value={item.followersGained} />
+        <NumberCell value={item.pushCardsCount === null ? item.linksOpened : null} />
+        <NumberCell value={item.pushCardsCount === null ? item.followersGained : null} />
       </> : null}
       {item.pushCardsOnly ? <NumberCell value={item.pushCardsCount} />
         : <td className={c("ops-number")}><Missing title="此日报不考核推卡数" /></td>}
       {!viewerPushCardsOnly ? <td className={c("ops-number")}>
-        {item.addRate === null ? (
+        {item.addRate === null || item.pushCardsCount !== null ? (
           <Missing title="打开为 0 或打开/加微尚未填写时，没有添加率" />
         ) : (
           <div className={c("ops-stack", "ops-stack-end")}>
