@@ -32,7 +32,7 @@ pub(crate) use source::{
 #[cfg(test)]
 pub(crate) use windows::{input_identity, with_comparison_context};
 pub(crate) use windows::{
-    is_research_evidence, reference_manifest, research_window_count, research_windows,
+    is_research_evidence, author_assignment_manifest, reference_manifest, research_window_count, research_windows,
 };
 #[cfg(test)]
 #[path = "topic_map_research/tests.rs"]

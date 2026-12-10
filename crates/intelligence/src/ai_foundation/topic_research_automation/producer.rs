@@ -1,8 +1,12 @@
 use super::{AgeCursor, FoundationError};
-use crate::ai_foundation::{batch_store::BatchKind, selected_collection_scope, topic_research};
+use crate::{
+    ai_foundation::{selected_collection_scope, topic_research},
+    topic_map_research_analysis::{AUTHOR_ASSIGNMENT_METHOD, METHOD_VERSION},
+};
 use linggan_storage_postgres::Database;
 use sqlx::Row;
 use std::collections::BTreeMap;
+use serde_json::json;
 use uuid::Uuid;
 
 /// A scan position only, not a second task ledger. Restarting safely rescans existing command IDs.
@@ -12,6 +16,7 @@ pub struct CursorState {
     cores: BTreeMap<Uuid, AgeCursor>,
     definitions: Option<(Uuid, Uuid)>,
     comments: super::comments::Cursor,
+    research_points: Option<(Uuid, Uuid)>,
     retries: Option<Uuid>,
     retry_first: bool,
 }
@@ -48,7 +53,8 @@ pub async fn tick(db: &Database, cursor: &mut Cursor) -> Result<usize, Foundatio
     if retried + new > 0 {
         position.retry_first = !position.retry_first;
     }
-    Ok(repaired + retried + new)
+    let points = super::research_points::tick(db, &selected, &mut position.research_points).await?;
+    Ok(repaired + retried + new + points)
 }
 
 async fn queue_new_cores(
@@ -58,41 +64,49 @@ async fn queue_new_cores(
 ) -> Result<usize, FoundationError> {
     let rows = sqlx::query(include_str!("candidates.sql"))
         .bind(serde_json::json!(&position.cores))
-        .bind(crate::topic_map_research_analysis::METHOD_VERSION)
+        .bind(AUTHOR_ASSIGNMENT_METHOD)
         .bind(selected.domain)
         .bind(selected.works.as_deref())
         .bind(selected.collection_run_ref)
+        .bind(METHOD_VERSION)
         .fetch_all(db.pool())
         .await?;
-    let mut queued = 0;
+    let mut domains: BTreeMap<Uuid, Vec<(Uuid, Uuid, bool)>> = BTreeMap::new();
     for row in rows {
-        let domain: Uuid = row.get("domain_ref");
-        let core: Uuid = row.get("request_ref");
+        domains.entry(row.get("domain_ref")).or_default().push((
+            row.get("work_ref"), row.get("request_ref"), row.get("recent"),
+        ));
+    }
+    let mut queued = 0;
+    for (domain, sources) in domains {
+        let expected: Vec<_> = sources.iter().map(|(work, core, _)| (*work, *core)).collect();
+        let mut identity = expected.clone();
+        identity.sort_unstable();
+        let command_key = json!([domain, AUTHOR_ASSIGNMENT_METHOD, selected.collection_run_ref, identity]);
+        let hash = linggan_evidence::creator_discovery::hash(&command_key.to_string());
+        let command_ref = Uuid::parse_str(&hash[..32]).map_err(|_| FoundationError::Invalid)?;
         let request = topic_research::Start {
-            command_ref: row.get("command_ref"),
+            command_ref,
             domain_ref: domain,
-            work_refs: vec![row.get("work_ref")],
+            work_refs: expected.iter().map(|(work, _)| *work).collect(),
         };
-        match topic_research::start_with_kind(db, &request, BatchKind::Automatic, Some(core)).await
-        {
-            Ok(_) => queued += 1,
-            // A full queue must not move the scan past work it could not admit.
+        match topic_research::start_author_group(db, &request, &expected).await {
+            Ok(receipt) => queued += receipt.stage_count,
             Err(FoundationError::AdmissionDenied(reasons))
-                if reasons
-                    .iter()
-                    .any(|reason| reason == "topic_automatic_queue_full") =>
+                if reasons.iter().any(|reason| reason == "topic_automatic_queue_full") =>
             {
                 continue;
             }
             Err(FoundationError::Database(error)) => return Err(error.into()),
             Err(_) => {}
         }
-        // Domains and age groups wrap independently without forgetting another lane's progress.
         let cursor = position.cores.entry(domain).or_default();
-        if row.get("recent") {
-            cursor.recent = Some(core);
-        } else {
-            cursor.historical = Some(core);
+        for (_, core, recent) in sources {
+            if recent {
+                cursor.recent = Some(core);
+            } else {
+                cursor.historical = Some(core);
+            }
         }
     }
     Ok(queued)
@@ -105,7 +119,7 @@ async fn retry_eligible_windows(
 ) -> Result<usize, FoundationError> {
     let repairs = sqlx::query(super::RETRY_CANDIDATES)
         .bind(Option::<Uuid>::None)
-        .bind(crate::topic_map_research_analysis::METHOD_VERSION)
+        .bind(AUTHOR_ASSIGNMENT_METHOD)
         .bind(*position)
         .bind(selected.collection_run_ref)
         .bind(selected.domain)

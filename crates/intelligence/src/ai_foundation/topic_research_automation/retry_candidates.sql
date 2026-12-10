@@ -29,7 +29,7 @@ JOIN linggan_ai_batch_item_control control USING(item_ref)
 JOIN linggan_topic_research_window_outcome c ON c.window_ref=w.window_ref AND c.item_ref=s.item_ref
 LEFT JOIN reentry ON reentry.item_ref=s.item_ref
 LEFT JOIN linggan_topic_research_stage_result receipt ON receipt.item_ref=s.item_ref
-LEFT JOIN linggan_model_invocation invocation ON invocation.invocation_ref=receipt.invocation_ref
+LEFT JOIN linggan_model_invocation invocation ON invocation.invocation_ref=c.invocation_ref
 JOIN LATERAL (
     SELECT request_ref FROM linggan_content_understanding_saved_core
     WHERE work_ref=w.work_ref AND result IS NOT NULL
@@ -43,15 +43,21 @@ WHERE r.domain_ref NOT IN (SELECT domain_ref FROM full_domains)
   AND w.input_refs->>'inputContract'='topic-map.core-source.v1'
   AND w.input_refs->>'methodVersion'=$2
   AND w.input_refs->>'executionMode'='single_pass'
-  -- Reassessment and assignment-unit recovery belong to their own producers.
-  AND NOT (w.input_refs ? 'definitionReassessment' OR w.input_refs ? 'assignmentUnitRef')
+  -- Definition reassessment still owns its own recovery.
+  AND NOT (w.input_refs ? 'definitionReassessment')
   AND b.kind='automatic'
   AND (
       reentry.item_ref IS NOT NULL OR
-      (c.state='failed' AND c.failure_code='ai_output_invalid'
-       AND c.invocation_ref=receipt.invocation_ref AND receipt.failure_code=c.failure_code
-       AND invocation.state='failed' AND invocation.failure_code=c.failure_code
-       AND invocation.dispatch_state='started')
+      (c.state='failed' AND invocation.dispatch_state='started' AND (
+        (c.failure_code IN ('ai_output_invalid','topic_assignment_unit_invalid')
+         AND c.invocation_ref=receipt.invocation_ref AND receipt.failure_code=c.failure_code
+         AND invocation.state='failed' AND invocation.failure_code=c.failure_code)
+        OR (c.failure_code IN ('topic_assignment_source_invalid','topic_assignment_source_missing')
+         AND EXISTS(SELECT 1 FROM linggan_topic_assignment_window_failure failure
+             WHERE failure.window_ref=w.window_ref AND failure.invocation_ref=c.invocation_ref
+               AND failure.failure_code=c.failure_code)
+         AND (invocation.state='succeeded'
+              OR (invocation.state='failed' AND invocation.failure_code='topic_assignment_source_invalid')))))
       OR
       (c.state='skipped' AND c.failure_code='ai_input_limit_before_dispatch'
        AND control.attempt_count=0 AND c.invocation_ref IS NULL AND receipt.item_ref IS NULL

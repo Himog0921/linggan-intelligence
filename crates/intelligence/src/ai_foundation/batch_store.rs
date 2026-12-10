@@ -64,6 +64,11 @@ pub enum InputRef {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         collection_run_ref: Option<Uuid>,
     },
+    TopicWorkResearchPoints {
+        request_ref: Uuid,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        collection_run_ref: Option<Uuid>,
+    },
     TopicAssignmentUnit {
         unit_ref: Uuid,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -144,6 +149,7 @@ impl InputRef {
                 task == TaskKey::TopicResearch && *stage_number == 0 && !trial
             }
             Self::TopicAssignmentUnit { .. } => task == TaskKey::TopicResearch && !trial,
+            Self::TopicWorkResearchPoints { .. } => task == TaskKey::TopicWorkResearchPoints && !trial,
             Self::CreatorAccountResearch { .. } => {
                 task == TaskKey::CreatorAccountResearch && !trial
             }
@@ -367,7 +373,7 @@ pub async fn create_batch(
         return Err(FoundationError::Invalid);
     }
     // These tasks freeze their material scope through their owning commands.
-    if request.task_key == TaskKey::TopicResearch
+    if matches!(request.task_key, TaskKey::TopicResearch | TaskKey::TopicWorkResearchPoints)
         || matches!(
             request.task_key,
             TaskKey::ContentUnderstandingDeep

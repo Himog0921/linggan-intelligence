@@ -70,7 +70,10 @@ fn current_identity(input: &ResearchInput, manifest: &Value) -> Option<()> {
     let contract = manifest["inputContract"].as_str()?;
     let method = manifest["methodVersion"].as_str()?;
     if ![INPUT_CONTRACT, super::CORE_INPUT_CONTRACT].contains(&contract)
-        || method != crate::topic_map_research_analysis::METHOD_VERSION
+        || (method != crate::topic_map_research_analysis::METHOD_VERSION
+            && !(contract == super::CORE_INPUT_CONTRACT
+                && method == crate::topic_map_research_analysis::AUTHOR_ASSIGNMENT_METHOD
+                && manifest["coverage"]["assignmentMethodVersion"] == method))
         || manifest["workRef"] != json!(input.work.work_ref)
         || manifest["configRef"] != input.coverage["configRef"]
         || manifest["coverage"]["asOf"] != input.coverage["asOf"]

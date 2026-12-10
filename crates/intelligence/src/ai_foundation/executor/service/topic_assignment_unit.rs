@@ -163,14 +163,16 @@ async fn load_sources(
             let now = linggan_evidence::research_dossier::cutoff_in(tx, None)
                 .await
                 .map_err(FoundationError::from)?;
-            crate::ai_foundation::content_understanding::check_selected_video_core_in(
-                tx,
-                domain,
-                input.work.work_ref,
-                core,
-                &now,
-            )
-            .await?;
+            match crate::ai_foundation::content_understanding::check_selected_video_core_in(
+                tx, domain, input.work.work_ref, core, &now,
+            ).await {
+                Ok(()) => {}
+                Err(FoundationError::AdmissionDenied(_)) => {
+                    unavailable.push(window);
+                    continue;
+                }
+                Err(error) => return Err(error.into()),
+            }
         }
         match assignment_unit::source_packet(tx, window, &input, &catalog).await {
             Ok(packet) => sources.push((window, packet)),

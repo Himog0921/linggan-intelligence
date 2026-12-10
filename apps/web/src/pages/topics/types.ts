@@ -85,6 +85,7 @@ export interface ResearchItem {
   evidenceWorkRefs?: string[];
   evidence?: Citation[];
   researchResultRef?: string | null;
+  researchPointsRef?: string | null;
   researchMethodVersion?: string;
   researchAngleIndex?: number;
   researchOpportunityIndex?: number;
@@ -137,6 +138,11 @@ export interface WorkResearch {
   methodVersion?: string;
   resultRef?: string | null;
   resultRefs?: string[];
+  researchPoints?: {
+    domainRef: string;
+    state: string;
+    researchPointsRef?: string | null;
+  }[];
   state?: string;
   fragments: Fragment[];
   output: ResearchOutput;
@@ -173,6 +179,10 @@ export interface Work {
   path: string;
   annotation: { rationale?: string } | null;
   research: WorkResearch | null;
+  authorResearchStatus?: {
+    assignmentPending: boolean;
+    researchPointsPending: boolean;
+  };
   media: {
     cover?: { localAssetUrl?: string | null; thumbnailUrl?: string | null; url?: string | null };
     [key: string]: unknown;

@@ -1,6 +1,6 @@
 //! Research responses are saved independently of their slower material qualification.
 //! Only the original attempt writes a response. Recovery never constructs a Pi request.
-use super::{content_understanding, operating_direction, topic_assignment_unit, topic_research};
+use super::{content_understanding, operating_direction, topic_assignment_unit, topic_research, topic_work_research_points};
 use crate::{
     ai_foundation::{
         TaskKey,
@@ -147,6 +147,13 @@ pub(super) async fn publish(
                 saved.terminal_unknown,
             )
             .await
+        }
+        TaskKey::TopicWorkResearchPoints => {
+            let publication =
+                serde_json::from_value(saved.publication).map_err(|_| ExecutorError::Invalid)?;
+            topic_work_research_points::settle(
+                db, item, &publication, Some(&response), saved.terminal_unknown,
+            ).await
         }
         TaskKey::TopicResearch
             if matches!(

@@ -338,3 +338,16 @@ pub(crate) fn reference_manifest(input: &ResearchInput) -> Value {
         "roleMetadata":input.role_metadata,"coverage":input.coverage,
         "fragments":input.fragments.iter().map(|f|fragment_reference(input,f)).collect::<Vec<_>>()})
 }
+
+/// Preserve the old manifest and hash recipe for v6 while binding new author
+/// windows to the separate v7 assignment method.
+pub(crate) fn author_assignment_manifest(input: &ResearchInput) -> Value {
+    use crate::topic_map_research_analysis::AUTHOR_ASSIGNMENT_METHOD;
+    let mut manifest = reference_manifest(input);
+    manifest["methodVersion"] = json!(AUTHOR_ASSIGNMENT_METHOD);
+    manifest["inputHash"] = json!(super::identity::input_identity_for(
+        input, super::CORE_INPUT_CONTRACT, AUTHOR_ASSIGNMENT_METHOD,
+    ));
+    manifest["coverage"]["assignmentMethodVersion"] = json!(AUTHOR_ASSIGNMENT_METHOD);
+    manifest
+}

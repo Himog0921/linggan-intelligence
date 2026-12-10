@@ -305,6 +305,7 @@ async fn complete_canonical_map_dedup_unknown_history_and_idempotent_alternative
         evidence_work_refs: vec![refs[1]],
         method_version: "synthetic-human-proof.v1".into(),
         research_result_ref: None,
+        research_points_ref: None,
         research_angle_index: None,
         research_opportunity_index: None,
     };
@@ -540,6 +541,7 @@ async fn saved_alternative_freezes_source_version_and_concurrent_saves_do_not_st
                     evidence_work_refs: evidence,
                     method_version: "synthetic.v1".into(),
                     research_result_ref: None,
+                    research_points_ref: None,
                     research_angle_index: None,
                     research_opportunity_index: None,
                 },
@@ -815,6 +817,7 @@ async fn manual_alternative_without_classification_keeps_sources_and_rejects_fal
         evidence_work_refs: vec![source],
         method_version: "topic-map.manual.v1".into(),
         research_result_ref: None,
+        research_points_ref: None,
         research_angle_index: None,
         research_opportunity_index: None,
     };

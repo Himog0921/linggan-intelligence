@@ -31,6 +31,7 @@ pub mod topic_comment_source;
 pub mod topic_research;
 pub mod topic_research_automation;
 mod topic_research_packet;
+pub(crate) mod topic_work_research_points;
 pub(crate) use topic_research_packet::ASSIGNMENT_CONTRACT;
 pub(crate) use topic_research_packet::assignment_unit::CONTRACT as ASSIGNMENT_UNIT_CONTRACT;
 pub mod transport;
@@ -74,6 +75,7 @@ pub enum TaskKey {
     CommentProblemConsolidation,
     OpsTitleLabel,
     TopicResearch,
+    TopicWorkResearchPoints,
     TopicResearchExtractReview,
     TopicResearchResolve,
     TopicResearchResolveReview,
@@ -104,6 +106,7 @@ impl TaskKey {
             Self::OpsTitleLabel => "ops_title_label",
             Self::CommentProblemConsolidation => "comment_problem_consolidation",
             Self::TopicResearch => "topic_research",
+            Self::TopicWorkResearchPoints => "topic_work_research_points",
             Self::TopicResearchExtractReview => "topic_research_extract_review",
             Self::TopicResearchResolve => "topic_research_resolve",
             Self::TopicResearchResolveReview => "topic_research_resolve_review",

@@ -31,6 +31,7 @@ mod research_call;
 mod returned;
 mod topic_assignment_unit;
 mod topic_research;
+mod topic_work_research_points;
 mod work_comparison;
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -354,6 +355,9 @@ async fn fill_slots(
             opportunity_sync.clone(),
         );
         tasks.spawn(async move {
+            if topic_research::retire_queued_author_v6(&db, &item).await? {
+                return Ok(());
+            }
             if let Err(error) = super::budget::preflight(&db, &item).await {
                 return super::preparation::handle(&db, &item, error).await;
             }
@@ -395,6 +399,9 @@ async fn fill_slots(
                 }
                 TaskKey::CreatorResearch => {
                     creator_research::execute(&db, &item, secrets.as_ref(), &adapter).await
+                }
+                TaskKey::TopicWorkResearchPoints => {
+                    topic_work_research_points::execute(&db, &item, secrets.as_ref(), &adapter).await
                 }
                 TaskKey::TopicResearch => {
                     if matches!(

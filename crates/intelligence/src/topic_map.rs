@@ -116,10 +116,18 @@ pub struct TopicMapWork {
     pub path: String,
     pub annotation: Option<Value>,
     pub research: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub author_research_status: Option<AuthorResearchStatus>,
     pub media: Value,
     pub preview: Value,
     pub evidence_fragment: Option<Value>,
     pub source_manifest: Value,
+}
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AuthorResearchStatus {
+    pub assignment_pending: bool,
+    pub research_points_pending: bool,
 }
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -177,6 +185,8 @@ pub enum TopicMapCommand {
         method_version: String,
         #[serde(default)]
         research_result_ref: Option<Uuid>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        research_points_ref: Option<Uuid>,
         #[serde(default)]
         research_angle_index: Option<usize>,
         #[serde(default)]
@@ -243,7 +253,13 @@ pub(crate) fn canonical_source_manifest(resource: &linggan_evidence::WorkResourc
 pub(crate) fn safe_research_manifest(value: &Value) -> Value {
     let input = &value["inputRefs"];
     let topics:Vec<Value>=input["topics"].as_array().into_iter().flatten().map(|t|serde_json::json!({"topicRef":t["topicRef"],"definitionRef":t["definitionRef"],"version":t["version"]})).collect();
-    serde_json::json!({"resultRef":value["resultRef"],"angleIndex":value["angleIndex"],"opportunityIndex":value["opportunityIndex"],"citations":value["citations"],"performanceRules":value["performanceRules"],"inputRefs":{"workRef":input["workRef"],"contextWorkRefs":input["contextWorkRefs"],"methodVersion":input["methodVersion"],"domain":input["domain"],"fragments":input["fragments"],"topics":topics}})
+    let mut manifest = serde_json::json!({"resultRef":value["resultRef"],"angleIndex":value["angleIndex"],"opportunityIndex":value["opportunityIndex"],"citations":value["citations"],"performanceRules":value["performanceRules"],"inputRefs":{"workRef":input["workRef"],"contextWorkRefs":input["contextWorkRefs"],"methodVersion":input["methodVersion"],"domain":input["domain"],"fragments":input["fragments"],"topics":topics}});
+    if let Some(reference) = value["researchPointsRef"].as_str() {
+        manifest["researchPointsRef"] = serde_json::json!(reference);
+        manifest["coreRef"] = value["coreRef"].clone();
+        manifest["coreRevisionRef"] = value["coreRevisionRef"].clone();
+    }
+    manifest
 }
 
 #[cfg(test)]

@@ -115,6 +115,7 @@ const item = (row: Json): T.ResearchItem => ({
   evidenceWorkRefs: optionalStrings(row, "evidenceWorkRefs"),
   evidence: optionalList(row, "evidence", citation),
   researchResultRef: d.optStr(row, "researchResultRef"),
+  researchPointsRef: d.optStr(row, "researchPointsRef"),
   researchMethodVersion: optionalText(row, "researchMethodVersion"),
   researchAngleIndex: optionalNumber(row, "researchAngleIndex"),
   researchOpportunityIndex: optionalNumber(row, "researchOpportunityIndex"),
@@ -160,6 +161,11 @@ const research = (row: Json): T.WorkResearch => ({
   methodVersion: optionalText(row, "methodVersion"),
   resultRef: d.optStr(row, "resultRef"),
   resultRefs: optionalStrings(row, "resultRefs"),
+  researchPoints: optionalList(row, "researchPoints", (points) => ({
+    domainRef: d.str(points, "domainRef"),
+    state: d.str(points, "state"),
+    researchPointsRef: d.optStr(points, "researchPointsRef"),
+  })),
   state: optionalText(row, "state"),
   fragments: d.list(row, "fragments", fragment),
   output: output(d.obj(row, "output")),
@@ -204,6 +210,10 @@ const work = (row: Json): T.Work => ({
     rationale: optionalText(object(value), "rationale"),
   })),
   research: nullable(row, "research", (value) => research(object(value))),
+  authorResearchStatus: optionalObject(row, "authorResearchStatus", (status) => ({
+    assignmentPending: d.bool(status, "assignmentPending"),
+    researchPointsPending: d.bool(status, "researchPointsPending"),
+  })),
   media: {
     cover: optionalObject(d.obj(row, "media"), "cover", (c) => ({
       localAssetUrl: d.optStr(c, "localAssetUrl"),

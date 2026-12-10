@@ -89,7 +89,9 @@ pub(crate) async fn read_saved_alternative_in(
     .bind(domain)
     .fetch_one(&mut **tx)
     .await?;
-    let mut available = domain_active && !manifests.is_empty() && refs.len() <= 10;
+    let points_ref = research_manifest["researchPointsRef"].as_str().and_then(|reference| reference.parse::<Uuid>().ok());
+    let mut available = domain_active && !refs.is_empty() && refs.len() <= 10
+        && (points_ref.is_some() || !manifests.is_empty());
     available &= definitions::available(
         tx,
         domain,
@@ -104,10 +106,15 @@ pub(crate) async fn read_saved_alternative_in(
         available &= qualified;
         version_changed |= changed;
     }
-    let fragments = if available {
-        sources::restore_saved_fragments(tx, domain, &manifests, &research_manifest).await?
-    } else {
+    let fragments = if !available {
         None
+    } else if let Some(reference) = points_ref {
+        let points = crate::ai_foundation::topic_work_research_points::read_reference_in(tx, domain, reference)
+            .await.map_err(|error| TopicMapError::Source(error.to_string()))?;
+        points.filter(|points| refs.len() == 1 && refs.contains(&points.work_ref))
+            .and_then(|points| sources::research_points_fragments(points, &research_manifest["citations"]))
+    } else {
+        sources::restore_saved_fragments(tx, domain, &manifests, &research_manifest).await?
     };
     available &= fragments.is_some();
     let fragments = fragments.unwrap_or_default();

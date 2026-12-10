@@ -142,6 +142,7 @@ pub async fn save_task_config(
         || (matches!(
             request.task_key,
             TaskKey::TopicResearch
+                | TaskKey::TopicWorkResearchPoints
                 | TaskKey::WorkComparison
                 | TaskKey::CreatorResearch
                 | TaskKey::CreatorAccountResearch

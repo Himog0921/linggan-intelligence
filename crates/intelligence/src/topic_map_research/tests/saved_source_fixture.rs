@@ -388,6 +388,7 @@ pub(super) async fn task_angle_command(
         evidence_work_refs: vec![work],
         method_version: row.get("method_version"),
         research_result_ref: Some(row.get("result_ref")),
+        research_points_ref: None,
         research_angle_index: Some(0),
         research_opportunity_index: None,
     }

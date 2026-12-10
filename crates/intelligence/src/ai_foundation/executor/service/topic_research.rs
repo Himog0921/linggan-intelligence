@@ -25,6 +25,35 @@ pub(super) struct Publication {
     window: Uuid,
     context: Value,
 }
+pub(super) async fn retire_queued_author_v6(
+    db: &Database,
+    item: &ClaimedItem,
+) -> Result<bool, ExecutorError> {
+    let InputRef::TopicResearch { window_ref, .. } = item.input else {
+        return Ok(false);
+    };
+    let old_author: bool = sqlx::query_scalar(
+        "SELECT EXISTS(
+            SELECT FROM linggan_topic_research_stage stage
+            JOIN linggan_topic_research_window w USING(window_ref)
+            WHERE stage.item_ref=$1 AND w.window_ref=$2
+              AND w.input_refs->>'inputContract'=$3
+              AND w.input_refs->>'methodVersion'=$4
+              AND NOT (w.input_refs ? 'definitionReassessment')
+        )",
+    )
+    .bind(item.item_ref)
+    .bind(window_ref)
+    .bind(crate::topic_map_research::CORE_INPUT_CONTRACT)
+    .bind(crate::topic_map_research_analysis::METHOD_VERSION)
+    .fetch_one(db.pool())
+    .await?;
+    if old_author {
+        item.skip_unattempted(db, "task_retired").await?;
+    }
+    Ok(old_author)
+}
+
 async fn prepare(
     db: &Database,
     item: &ClaimedItem,

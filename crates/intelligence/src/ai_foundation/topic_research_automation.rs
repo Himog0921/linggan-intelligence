@@ -8,7 +8,8 @@ mod comments;
 mod definition_repair;
 pub use comments::{Retry as RetryCommentAssignment, retry as retry_comment_assignment};
 mod producer;
-mod units;
+mod research_points;
+pub(super) mod units;
 pub use producer::tick;
 
 #[derive(Default, Serialize)]

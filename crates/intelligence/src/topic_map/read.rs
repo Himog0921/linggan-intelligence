@@ -265,6 +265,7 @@ pub(super) async fn qualify_in(
                     path,
                     annotation,
                     research: None,
+                    author_research_status: None,
                     media: resource.media,
                     preview: serde_json::to_value(resource.preview)
                         .map_err(|e| TopicMapError::Source(e.to_string()))?,

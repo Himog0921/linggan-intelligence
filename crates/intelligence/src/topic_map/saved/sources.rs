@@ -47,6 +47,29 @@ pub(super) fn cited_ranges(manifest: &Value, citations: &Value) -> Vec<TopicMapS
         .collect()
 }
 
+pub(super) fn research_points_fragments(
+    points: crate::ai_foundation::topic_work_research_points::ResearchPoints,
+    citations: &Value,
+) -> Option<Vec<TopicMapSavedFragment>> {
+    let expected = citations.as_array()?.len();
+    let result: Vec<_> = points.fragments.into_iter().filter_map(|f| {
+        let ranges = cited_ranges(&serde_json::json!({"fragmentId":f.fragment_id,"start":f.start,"end":f.end}), citations);
+        (!ranges.is_empty()).then_some(TopicMapSavedFragment {
+            work_ref: points.work_ref,
+            source_ref: f.source_ref,
+            fragment_id: f.fragment_id,
+            field: f.field,
+            source_version: f.source_version,
+            text: f.text,
+            start: f.start,
+            end: f.end,
+            cited_ranges: ranges,
+            context_only: false,
+        })
+    }).collect();
+    (expected > 0 && result.iter().map(|f| f.cited_ranges.len()).sum::<usize>() == expected).then_some(result)
+}
+
 pub(super) async fn restore_saved_fragments(
     tx: &mut Transaction<'_, Postgres>,
     domain: Uuid,

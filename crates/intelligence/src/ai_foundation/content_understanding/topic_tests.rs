@@ -227,38 +227,91 @@ async fn old_oversized_unsent_core_is_requeued_once_with_current_packet() {
         .await
         .unwrap()
     }
-    let old = cores(&db, config, "old-packet", 8).await;
+    let old = cores(&db, config, "old-packet", 1).await;
     let mut cursor = None;
-    assert_eq!(topics::tick(&db, &mut cursor).await.unwrap(), 8);
-    skip(&db, 8).await;
-    assert_eq!(
-        topics::tick(&db, &mut cursor).await.unwrap(),
-        0,
-        "current packet was already tried"
-    );
+    assert_eq!(topics::tick(&db, &mut cursor).await.unwrap(), 1);
+    skip(&db, 1).await;
+    assert_eq!(topics::tick(&db, &mut cursor).await.unwrap(), 0,
+        "the current packet was already tried");
+    emulate_old_packet_format(&db, support::D).await;
+    assert_eq!(topics::tick(&db, &mut cursor).await.unwrap(), 1);
+    assert_eq!(windows(&db, &old).await, 2, "the prior packet gets one replacement");
+    skip(&db, 1).await;
+    assert_eq!(topics::tick(&db, &mut cursor).await.unwrap(), 0);
+
+    // Fill all eight call slots with separate eligible cohorts before checking
+    // recovery in the neighboring domain.
+    let pending = cores(&db, config, "full-domain", 8).await;
+    for work in pending {
+        let core = sqlx::query_scalar(
+            "SELECT request_ref FROM linggan_content_understanding_saved_core WHERE work_ref=$1",
+        ).bind(work).fetch_one(db.pool()).await.unwrap();
+        super::super::topic_research::start_with_kind(
+            &db,
+            &super::super::topic_research::Start {
+                command_ref: Uuid::new_v4(), domain_ref: support::D, work_refs: vec![work],
+            },
+            super::super::batch_store::BatchKind::Automatic,
+            Some(core),
+        ).await.unwrap();
+    }
+    assert_open_domain_retries_with_full_neighbor(&db, old[0]).await;
+}
+
+#[tokio::test]
+#[ignore = "owned isolated PostgreSQL; no provider"]
+async fn automatic_author_retry_never_replaces_an_unavailable_core_with_an_older_one() {
+    use super::super::topic_research_automation as topics;
+
+    let (db, model) = support::setup("author_retry_exact_core").await;
+    configure_tasks_for_test(&db, model).await;
+    let work = support::work(&db, "exact-core-retry", "合成正文材料").await;
+    let older = seed_core(&db, work, model, false).await;
+    support::work_at(&db, "exact-core-retry", "新增合成标题", "合成正文材料", 10,
+        "2026-11-11T00:00:00Z").await;
+    let latest = seed_core(&db, work, model, false).await;
+    topics::change(&db, &topics::Change {
+        command_ref: Uuid::new_v4(), domain_ref: support::D, expected_revision: 0, enabled: true,
+    }).await.unwrap();
+    assert_eq!(topics::tick(&db, &mut None).await.unwrap(), 1);
+    let (window, core): (Uuid, String) = sqlx::query_as(
+        "SELECT window_ref,input_refs#>>'{coverage,coreRef}' FROM linggan_topic_research_window",
+    ).fetch_one(db.pool()).await.unwrap();
+    assert_eq!(core, latest.to_string());
     emulate_old_packet_format(&db, support::D).await;
 
-    let new = cores(&db, config, "new-core", 10).await;
-    assert_eq!(topics::tick(&db, &mut cursor).await.unwrap(), 8);
-    let initial_old = windows(&db, &old).await;
-    let initial_new = windows(&db, &new).await;
-    assert_eq!((initial_old, initial_new), (12, 4));
-    assert_open_domain_retries_with_full_neighbor(&db, old[0]).await;
-    // Leave just one free slot each round while both populations still have work.
-    for _ in 0..2 {
-        assert_eq!(topics::tick(&db, &mut cursor).await.unwrap(), 0);
-        skip(&db, 1).await;
-        assert_eq!(topics::tick(&db, &mut cursor).await.unwrap(), 1);
-    }
-    assert_eq!(windows(&db, &old).await, initial_old + 1);
-    assert_eq!(windows(&db, &new).await, initial_new + 1);
-    for _ in 0..4 {
-        skip(&db, 8).await;
-        topics::tick(&db, &mut cursor).await.unwrap();
-    }
-    assert_eq!(topics::tick(&db, &mut cursor).await.unwrap(), 0);
-    assert_eq!(windows(&db, &old).await, 16);
-    assert_eq!(windows(&db, &new).await, 10);
+    // Keep the saved identity visible to the SQL candidate scan while withholding
+    // its source. The older Core still qualifies against the unchanged body.
+    let mut tx = db.pool().begin().await.unwrap();
+    sqlx::query("SET LOCAL session_replication_role=replica").execute(&mut *tx).await.unwrap();
+    sqlx::query(
+        "UPDATE linggan_content_understanding_request
+         SET input_manifest='{}',material_snapshot_identity=repeat('f',64) WHERE request_ref=$1",
+    ).bind(latest).execute(&mut *tx).await.unwrap();
+    sqlx::query(
+        "UPDATE linggan_content_understanding_result SET material_snapshot_identity=repeat('f',64)
+         WHERE request_ref=$1",
+    ).bind(latest).execute(&mut *tx).await.unwrap();
+    sqlx::query(
+        "UPDATE linggan_ai_batch_item_control c SET state='skipped',usable=false,
+           failure_code='ai_input_limit_before_dispatch',finished_at=scope_001_now()-interval '2 minutes'
+         FROM linggan_topic_research_stage s WHERE s.item_ref=c.item_ref AND s.window_ref=$1",
+    ).bind(window).execute(&mut *tx).await.unwrap();
+    tx.commit().await.unwrap();
+
+    let cutoff: String = sqlx::query_scalar("SELECT scope_001_now()::text")
+        .fetch_one(db.pool()).await.unwrap();
+    let cards = core_cards_at(&db, support::D, work, &cutoff).await.unwrap();
+    assert_eq!(cards.iter().map(|card| &card["analysisRef"]).collect::<Vec<_>>(), [&json!(older)]);
+    let candidates: Vec<(Uuid, Uuid, Uuid, Uuid, Uuid)> = sqlx::query_as(topics::RETRY_CANDIDATES)
+        .bind(window).bind(crate::topic_map_research_analysis::AUTHOR_ASSIGNMENT_METHOD)
+        .bind(None::<Uuid>).bind(None::<Uuid>).bind(Some(support::D)).bind([work].as_slice())
+        .fetch_all(db.pool()).await.unwrap();
+    assert_eq!(candidates.len(), 1);
+    assert_eq!(topics::tick(&db, &mut None).await.unwrap(), 0);
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM linggan_topic_research_window")
+        .fetch_one(db.pool()).await.unwrap();
+    assert_eq!(count, 1);
 }
 
 // The first domain is at capacity with at least a full page of unprocessed old
@@ -288,7 +341,7 @@ async fn assert_open_domain_retries_with_full_neighbor(db: &Database, work: Uuid
         WHERE c.item_ref=s.item_ref AND r.domain_ref=$1").bind(domain).execute(db.pool()).await.unwrap();
     let domains: Vec<Uuid> = sqlx::query_scalar(topics::RETRY_CANDIDATES)
         .bind(None::<Uuid>)
-        .bind(crate::topic_map_research_analysis::METHOD_VERSION)
+        .bind(crate::topic_map_research_analysis::AUTHOR_ASSIGNMENT_METHOD)
         .bind(None::<Uuid>)
         .bind(None::<Uuid>)
         .bind(None::<Uuid>)
@@ -327,6 +380,13 @@ async fn emulate_old_packet_format(db: &Database, domain: Uuid) {
 #[ignore = "owned isolated PostgreSQL, synthetic Core queue; no provider"]
 async fn topic_candidates_reserve_progress_for_fresh_and_historical_cores() {
     let (db, model_config) = support::setup("topic_map_core_priority").await;
+    let mut clock = db.pool().begin().await.unwrap();
+    sqlx::query("SET LOCAL session_replication_role='replica'")
+        .execute(&mut *clock).await.unwrap();
+    sqlx::query("UPDATE linggan_ai_task_config SET created_at='2019-01-01T00:00:00Z'
+                 WHERE task_key='topic_work_research_points' AND origin='seed'")
+        .execute(&mut *clock).await.unwrap();
+    clock.commit().await.unwrap();
     configure_tasks_for_test(&db, model_config).await;
     use super::super::topic_research_automation as topics;
     topics::change(
@@ -358,19 +418,20 @@ async fn topic_candidates_reserve_progress_for_fresh_and_historical_cores() {
         seed_core_at(&db, work, model_config, false, Uuid::from_u128(100 + i), None,1).await;
     }
     async fn candidates(db: &Database, positions: Value) -> Vec<(Uuid, u128)> {
-        sqlx::query_as::<_, (Uuid, Uuid, Uuid, Uuid, bool)>(include_str!(
+        sqlx::query_as::<_, (Uuid, Uuid, Uuid, bool)>(include_str!(
             "../topic_research_automation/candidates.sql"
         ))
         .bind(positions)
-        .bind(crate::topic_map_research_analysis::METHOD_VERSION)
+        .bind(crate::topic_map_research_analysis::AUTHOR_ASSIGNMENT_METHOD)
         .bind(None::<Uuid>)
         .bind(None::<Vec<Uuid>>)
         .bind(None::<Uuid>)
+        .bind(crate::topic_map_research_analysis::METHOD_VERSION)
         .fetch_all(db.pool())
         .await
         .unwrap()
         .into_iter()
-        .map(|(domain, core, _, _, _)| (domain, core.as_u128()))
+        .map(|(domain, core, _, _)| (domain, core.as_u128()))
         .collect()
     }
     let first = candidates(&db, json!({})).await;
@@ -574,6 +635,7 @@ async fn roundtrip(image_only: bool) {
         .unwrap();
     assert_eq!(input.coverage["coreRef"], json!(reference));
     assert_eq!(input.comment_study, json!([]));
+    let window = seed_legacy_author_window(&db, window, reference).await;
     support::seed_accepted_source_task(&db, window).await;
     if !image_only {
         let historical: i32 = sqlx::query_scalar("SELECT jsonb_array_length(output_json->'discussions') FROM linggan_topic_research_result WHERE window_ref=$1").bind(window).fetch_one(db.pool()).await.unwrap();
@@ -693,6 +755,7 @@ async fn roundtrip(image_only: bool) {
             .unwrap();
         assert_ne!(old.source_state, "source_unavailable");
         let latest_window:Uuid=sqlx::query_scalar("SELECT window_ref FROM linggan_topic_research_window WHERE input_refs#>>'{coverage,coreRef}'=$1").bind(next.to_string()).fetch_one(db.pool()).await.unwrap();
+        let latest_window = seed_legacy_author_window(&db, latest_window, next).await;
         support::seed_accepted_source_task(&db, latest_window).await;
         automation::definition_tests::assert_definition_repair(
             &db,
@@ -703,6 +766,68 @@ async fn roundtrip(image_only: bool) {
         )
         .await;
     }
+}
+
+// A historical machine-created definition must point to a standalone v6
+// window. New assignment units can use that definition without owning it.
+async fn seed_legacy_author_window(db: &Database, v7_window: Uuid, core: Uuid) -> Uuid {
+    use crate::topic_map_research;
+    let row: (Uuid, Uuid, String) = sqlx::query_as(
+        r#"SELECT w.work_ref,(r.configurations->>0)::uuid,
+                to_char(r.knowledge_cutoff AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
+         FROM linggan_topic_research_window w JOIN linggan_topic_research_run r USING(run_ref)
+         WHERE w.window_ref=$1"#,
+    ).bind(v7_window).fetch_one(db.pool()).await.unwrap();
+    let (work, config, cutoff) = row;
+    let (command_ref, run_ref, window_ref) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    let mut command = Command::begin(db, command_ref, "synthetic_topic_v6", &json!({"core":core}))
+        .await.unwrap();
+    let inputs = topic_map_research::load_core_inputs_for_works_at_in(
+        &mut command.tx, support::D, config, &[work], &cutoff, Some(core),
+    ).await.unwrap();
+    let source = topic_map_research::research_windows(&inputs[0]).remove(0);
+    let mut manifest = topic_map_research::reference_manifest(&source);
+    manifest["executionMode"] = json!("single_pass");
+    sqlx::query("INSERT INTO linggan_topic_research_run
+        (run_ref,command_ref,domain_ref,work_refs,knowledge_cutoff,configurations)
+        VALUES($1,$2,$3,$4,$5::text::timestamptz,$6)")
+        .bind(run_ref).bind(command_ref).bind(support::D).bind([work].as_slice())
+        .bind(cutoff).bind(json!([config])).execute(&mut *command.tx).await.unwrap();
+    sqlx::query("INSERT INTO linggan_topic_research_window
+        (window_ref,run_ref,work_ref,input_hash,input_refs) VALUES($1,$2,$3,$4,$5)")
+        .bind(window_ref).bind(run_ref).bind(work).bind(source.hash).bind(manifest)
+        .execute(&mut *command.tx).await.unwrap();
+    let task = TaskKey::TopicResearch;
+    let items = [BatchInput {
+        item_key: window_ref.to_string(),
+        input: InputRef::TopicResearch {
+            window_ref,
+            stage_number: 0,
+            collection_run_ref: None,
+        },
+    }];
+    let batch = batch_store::insert_batch_records(
+        &mut command.tx,
+        command_ref,
+        task,
+        config,
+        BatchKind::Automatic,
+        &items,
+        &batch_store::input_hash(task, &items, false).unwrap(),
+    )
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO linggan_topic_research_stage(item_ref,window_ref,stage_number)
+         SELECT item_ref,$2,0 FROM linggan_ai_batch_item WHERE batch_ref=$1",
+    )
+    .bind(batch)
+    .bind(window_ref)
+    .execute(&mut *command.tx)
+    .await
+    .unwrap();
+    command.finish(json!({"windowRef":window_ref})).await.unwrap();
+    window_ref
 }
 
 pub(crate) async fn seed_core(
@@ -814,4 +939,183 @@ async fn seed_core_at(
         .bind(reference).bind(work).bind(&packet.snapshot.material_snapshot_identity).bind(METHOD).bind(invocation).bind(accepted).bind(created_at).execute(&mut *command.tx).await.unwrap();
     command.finish(json!({"seeded":reference})).await.unwrap();
     reference
+}
+
+#[tokio::test]
+#[ignore = "owned isolated PostgreSQL, synthetic saved Core revisions; no provider"]
+async fn independent_research_points_distinguish_domains_and_core_revisions() {
+    use crate::ai_foundation::{control_store, topic_research_automation as topics, topic_work_research_points as points};
+    use control_store::{Actor, ChangeControl, ControlScope};
+
+    let (db, model) = support::setup("topic_work_points_core_revision").await;
+    configure_tasks_for_test(&db, model).await;
+    let task_config = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO linggan_ai_task_config(task_config_ref,task_key,model_config_ref,
+                   execution_contract,material_columns,budget_mode,origin,prompt_version_ref)
+         SELECT $1, cfg.task_key,$2,cfg.execution_contract,cfg.material_columns,'unlimited','seed',cfg.prompt_version_ref
+         FROM linggan_ai_task_setting s JOIN linggan_ai_task_config cfg ON cfg.task_config_ref=s.current_config_ref
+         WHERE s.task_key=$3",
+    )
+    .bind(task_config)
+    .bind(model)
+    .bind(points::TASK.as_str())
+    .execute(db.pool())
+    .await
+    .unwrap();
+    sqlx::query("UPDATE linggan_ai_task_setting SET current_config_ref=$1,revision=revision+1 WHERE task_key=$2")
+        .bind(task_config).bind(points::TASK.as_str()).execute(db.pool()).await.unwrap();
+    sqlx::query(
+        "INSERT INTO linggan_model_egress_event(event_ref,endpoint_ref,task_key,material_class,allowed,actor_kind,reason)
+         SELECT gen_random_uuid(),cap.endpoint_ref,$2,'note_material',true,'human','SYNTHETIC isolated fixture, no network'
+         FROM linggan_model_config c JOIN linggan_model_capability cap USING(capability_ref) WHERE c.config_ref=$1",
+    ).bind(model).bind(points::TASK.as_str()).execute(db.pool()).await.unwrap();
+    for (task, enabled) in [(points::TASK, true), (crate::ai_foundation::TaskKey::TopicResearch, false)] {
+        let scope = ControlScope::Task(task);
+        let revision = sqlx::query_scalar("SELECT revision FROM linggan_ai_control WHERE scope_key=$1")
+            .bind(scope.key()).fetch_one(db.pool()).await.unwrap();
+        control_store::change_control(&db, &ChangeControl {
+            command_ref: Uuid::new_v4(), scope, expected_revision: revision, enabled,
+            reason: "SYNTHETIC isolated fixture".into(),
+        }, Actor::Human).await.unwrap();
+    }
+
+    let work = support::work(&db, "research-points-current-core", "合成作品按短步骤拆任务。").await;
+    let core = seed_core(&db, work, model, false).await;
+    let old = support::work(&db, "research-points-old-core", "合成旧作品保留为待处理。").await;
+    seed_core_at(&db, old, model, false, Uuid::new_v4(), Some("2026-08-30T00:00:00Z"), 1).await;
+    let other = Uuid::parse_str("00000000-0000-4000-8000-000000000002").unwrap();
+    sqlx::query(
+        "INSERT INTO linggan_material_domain_usage(usage_ref,content_public_ref,domain_ref,role,basis_kind,package_ref)
+         SELECT gen_random_uuid(),content_public_ref,$2,'reference','legacy_domain_migration',package_ref
+         FROM linggan_material_domain_usage WHERE content_public_ref=$1 AND domain_ref=$3 LIMIT 1",
+    ).bind(work).bind(other).bind(support::D).execute(db.pool()).await.unwrap();
+    for domain in [support::D, other] {
+        topics::change(&db, &topics::Change {
+            command_ref: Uuid::new_v4(), domain_ref: domain, expected_revision: 0, enabled: true,
+        }).await.unwrap();
+    }
+
+    let mut cursor = None;
+    assert_eq!(topics::tick(&db, &mut cursor).await.unwrap(), 2);
+    assert_eq!(topics::tick(&db, &mut cursor).await.unwrap(), 0);
+    let query = serde_json::from_value(json!({"domainRef":support::D})).unwrap();
+    let map = crate::topic_map::read_topic_map(&db, &query).await.unwrap();
+    let historical = map.works.iter().find(|work| work.work_ref == old).unwrap();
+    let status = historical.author_research_status.as_ref().unwrap();
+    assert!(status.assignment_pending && status.research_points_pending);
+    assert!(historical.research.is_none());
+    let frozen: Vec<(Uuid, Uuid, Uuid, Uuid, String)> = sqlx::query_as(
+        "SELECT domain_ref,request_ref,item_ref,batch_ref,input_hash
+         FROM linggan_topic_work_research_points_request
+         WHERE core_request_ref=$1 AND core_revision_ref IS NULL ORDER BY domain_ref",
+    ).bind(core).fetch_all(db.pool()).await.unwrap();
+    assert_eq!(frozen.len(), 2);
+    assert_ne!(frozen[0].4, frozen[1].4, "the same Core uses different domain context");
+    assert!(!points::enqueue(&db, Uuid::new_v4(), &points::Source {
+        domain_ref: support::D, work_ref: work, core_request_ref: core, core_revision_ref: None,
+    }).await.unwrap());
+    let mut tx = db.pool().begin().await.unwrap();
+    for (domain, request, item, batch, _) in &frozen {
+        let (_, packet) = points::frozen_in(&mut tx, *request, *item, *batch, false).await.unwrap();
+        assert_eq!(packet.payload["input"]["domain"]["domainRef"], json!(domain));
+        assert!(packet.payload["input"].get("definitions").is_none());
+        assert!(packet.payload["input"].get("assignmentCriteria").is_none());
+        let reply = json!({"s":[],"j":{"m":"unclear","s":[],"o":[],"p":"unknown","r":"合成材料未说明阶段","e":[]},"rm":[],"a":[],"p":[],"l":[]});
+        assert!(packet.decode(&reply.to_string()).is_ok());
+    }
+    tx.commit().await.unwrap();
+
+    let revision = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO linggan_content_understanding_core_revision
+         (revision_ref,base_request_ref,source_request_ref,source_raw_output,source_failure,reviewed_draft,validator_revision,result)
+         SELECT $1,request_ref,gen_random_uuid(),'SYNTHETIC','{}','SYNTHETIC',repeat('a',40),
+                jsonb_set(jsonb_set(result,'{card,analysisRef}',to_jsonb($1::uuid::text)),
+                          '{card,core,summary,text}',to_jsonb('合成修订后的研究要点来源'::text))
+         FROM linggan_content_understanding_saved_core WHERE request_ref=$2",
+    ).bind(revision).bind(core).execute(db.pool()).await.unwrap();
+    assert_eq!(topics::tick(&db, &mut cursor).await.unwrap(), 2);
+    let revised: Vec<(Uuid, Uuid, Uuid)> = sqlx::query_as(
+        "SELECT request_ref,item_ref,batch_ref FROM linggan_topic_work_research_points_request
+         WHERE core_request_ref=$1 AND core_revision_ref=$2 ORDER BY domain_ref",
+    ).bind(core).bind(revision).fetch_all(db.pool()).await.unwrap();
+    assert_eq!(revised.len(), 2);
+    let mut tx = db.pool().begin().await.unwrap();
+    let (_, request, item, batch, _) = &frozen[0];
+    assert!(matches!(points::frozen_in(&mut tx, *request, *item, *batch, false).await, Err(FoundationError::AdmissionDenied(_))));
+    let (request, item, batch) = revised[0];
+    let (_, packet) = points::frozen_in(&mut tx, request, item, batch, false).await.unwrap();
+    assert_eq!(packet.payload["input"]["workSummary"], "合成修订后的研究要点来源");
+    assert!(points::frozen_in(&mut tx, request, item, batch, true).await.is_ok());
+    tx.commit().await.unwrap();
+    assert_eq!(topics::tick(&db, &mut cursor).await.unwrap(), 0);
+
+    // New video evidence makes the old Core incomplete for a selected collection.
+    let external = "research-points-current-core";
+    support::fixture::submit_package(
+        &db, "media_slots", json!({"contentExternalId":external}),
+        json!({"kind":"media_slot","slotKey":"xhs:research-points-current-core:video:1",
+            "observationRef":Uuid::new_v4(),"slot":{"role":"video","ordinal":1},
+            "observation":{"externalUri":"https://media.example/research-points.mp4",
+                "candidateUris":["https://media.example/research-points.mp4"],
+                "observedAt":"2026-12-01T00:00:00Z"},
+            "sourceObject":{"platform":"xhs","type":"content","externalId":external}}),
+    ).await;
+    let mut tx = db.pool().begin().await.unwrap();
+    let cutoff = linggan_evidence::research_dossier::cutoff_in(&mut tx, None).await.unwrap();
+    let current = source::load(&mut tx, support::D, work, &cutoff).await.unwrap();
+    assert_eq!(current.coverage["materialReadiness"]["kind"], "video");
+    let rejected = points::frozen_in(&mut tx, request, item, batch, true).await.err();
+    assert!(matches!(
+        &rejected,
+        Some(FoundationError::AdmissionDenied(reasons)) if reasons == &["ai_source_unavailable"]
+    ), "{rejected:?}");
+    tx.rollback().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "owned isolated PostgreSQL, synthetic saved author Cores; no provider"]
+async fn author_v7_uses_one_pure_assignment_unit_for_two_works() {
+    use crate::ai_foundation::{topic_research, topic_research_packet::assignment_unit};
+    use crate::topic_map_research_analysis::AUTHOR_ASSIGNMENT_METHOD;
+
+    let (db, model) = support::setup("topic_v7_two_author_works").await;
+    configure_tasks_for_test(&db, model).await;
+    let mut works = Vec::new();
+    for external_id in ["research-points-first-work", "research-points-second-work"] {
+        let work = support::work(&db, external_id, "合成作者示例：用短步骤组织任务。").await;
+        seed_core(&db, work, model, false).await;
+        works.push(work);
+    }
+    let receipt = topic_research::start(&db, &topic_research::Start {
+        command_ref: Uuid::new_v4(),
+        domain_ref: support::D,
+        work_refs: works.clone(),
+    }).await.unwrap();
+    assert_eq!((receipt.window_count, receipt.stage_count), (2,1));
+
+    let rows: Vec<(Uuid, Uuid, String)> = sqlx::query_as(
+        "SELECT w.window_ref,w.work_ref,unit.method_version
+         FROM linggan_topic_research_window w
+         JOIN linggan_topic_assignment_unit_window source USING(window_ref)
+         JOIN linggan_topic_assignment_unit unit USING(unit_ref)
+         WHERE w.run_ref=$1 AND unit.source_kind='author' ORDER BY source.position",
+    ).bind(receipt.run_ref).fetch_all(db.pool()).await.unwrap();
+    assert_eq!(rows.iter().map(|(_,work,_)| *work).collect::<Vec<_>>(), works);
+    let mut tx = db.pool().begin().await.unwrap();
+    let mut packets = Vec::new();
+    for (window, _, method) in rows {
+        assert_eq!(method, AUTHOR_ASSIGNMENT_METHOD);
+        let input = topic_research::frozen_in(&mut tx, window).await.unwrap();
+        assert_eq!(input.coverage["assignmentMethodVersion"], AUTHOR_ASSIGNMENT_METHOD);
+        let packet = assignment_unit::source_packet(&mut tx, window, &input, &json!([])).await.unwrap();
+        assert_eq!(packet.context["mode"], "author_assignment");
+        assert_eq!(packet.schema["properties"]["research"], json!({"type":"null"}));
+        assert!(packet.payload["input"].get("researchInstructions").is_none());
+        packets.push((window, packet));
+    }
+    let request = assignment_unit::assemble(&packets).unwrap();
+    assert_eq!(request.payload["input"]["sources"].as_array().unwrap().len(), 2);
+    assert!(request.schema["properties"]["sources"]["items"]["properties"].get("research").is_none());
 }

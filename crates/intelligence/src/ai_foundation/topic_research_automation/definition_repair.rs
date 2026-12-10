@@ -21,7 +21,10 @@ pub(super) async fn tick(
     cursor: &mut Option<(Uuid, Uuid)>,
 ) -> Result<usize, FoundationError> {
     let rows = sqlx::query(CANDIDATES_SQL)
-        .bind(crate::topic_map_research_analysis::METHOD_VERSION)
+        .bind([
+            crate::topic_map_research_analysis::METHOD_VERSION,
+            crate::topic_map_research_analysis::AUTHOR_ASSIGNMENT_METHOD,
+        ].as_slice())
         .bind(cursor.map(|v| v.0))
         .bind(cursor.map(|v| v.1))
         .fetch_all(db.pool())
@@ -33,13 +36,15 @@ pub(super) async fn tick(
     let mut queued = 0;
     while offset < rows.len() {
         let domain = rows[offset].get::<Uuid, _>("domain_ref");
+        let method: String = rows[offset].get("method_version");
         let end = offset
             + rows[offset..]
                 .iter()
                 .take(assignment_unit::MAX_SOURCES)
-                .take_while(|row| row.get::<Uuid, _>("domain_ref") == domain)
+                .take_while(|row| row.get::<Uuid, _>("domain_ref") == domain
+                    && row.get::<&str, _>("method_version") == method)
                 .count();
-        match enqueue(db, domain, &rows[offset..end]).await {
+        match enqueue(db, domain, &method, &rows[offset..end]).await {
             Ok((stored, examined)) => {
                 offset += examined;
                 queued += usize::from(stored);
@@ -60,6 +65,7 @@ pub(super) async fn tick(
 async fn enqueue(
     db: &Database,
     domain: Uuid,
+    method: &str,
     rows: &[PgRow],
 ) -> Result<(bool, usize), FoundationError> {
     let mut tx = db.pool().begin().await?;
@@ -106,7 +112,7 @@ async fn enqueue(
     }
     identity.sort_unstable();
     let identity = json!({"contract":assignment_unit::CONTRACT,"domainRef":domain,"sources":identity,
-        "catalogVersions":versions,"kind":"reassignment","method":crate::topic_map_research_analysis::METHOD_VERSION});
+        "catalogVersions":versions,"kind":"reassignment","method":method});
     let hash = linggan_evidence::creator_discovery::hash(&identity.to_string());
     let command_ref = Uuid::parse_str(&hash[..32]).map_err(|_| FoundationError::Invalid)?;
     let command =
@@ -147,6 +153,8 @@ async fn source_window(
             AND EXISTS (SELECT FROM linggan_topic_map_structure_source retired WHERE retired.request_ref=publication.request_ref))",
     ).bind(source).bind(domain).fetch_optional(&mut **tx).await?
         .ok_or_else(||FoundationError::AdmissionDenied(vec!["topic_dependency_failed".into()]))?;
+    let mut manifest: Value = row.get("input_refs");
+    let method = manifest["methodVersion"].as_str().ok_or(FoundationError::Invalid)?;
     let hash: String = row.get("input_hash");
     let conflict: bool = sqlx::query_scalar(
         "SELECT EXISTS(
@@ -162,7 +170,7 @@ async fn source_window(
     .bind(domain)
     .bind(&hash)
     .bind(topic_comment_source::catalog_versions(catalog))
-    .bind(crate::topic_map_research_analysis::METHOD_VERSION)
+    .bind(method)
     .fetch_one(&mut **tx)
     .await?;
     if conflict {
@@ -187,7 +195,6 @@ async fn source_window(
             "topic_assignment_not_required".into(),
         ]));
     }
-    let mut manifest: Value = row.get("input_refs");
     let root = manifest
         .get("reusedExtractionWindow")
         .and_then(Value::as_str)

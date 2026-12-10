@@ -7,6 +7,12 @@
                      AND request.request_ref::text=item.input_ref->>'requestRef'
                      AND request.domain_ref=selected_collection.domain_ref
                      AND request.work_ref=ANY(selected_collection.work_refs)))
+       OR (b.task_key='topic_work_research_points' AND item.input_ref->>'kind'='topic_work_research_points'
+        AND EXISTS(SELECT 1 FROM linggan_topic_work_research_points_request request
+                   WHERE request.item_ref=item.item_ref AND request.batch_ref=b.batch_ref
+                     AND request.request_ref::text=item.input_ref->>'requestRef'
+                     AND request.domain_ref=selected_collection.domain_ref
+                     AND request.work_ref=ANY(selected_collection.work_refs)))
        OR (b.task_key='topic_research' AND item.input_ref->>'kind'='topic_research'
            AND item.input_ref->'stageNumber'='0'::jsonb
            AND EXISTS(SELECT 1 FROM linggan_topic_research_stage stage

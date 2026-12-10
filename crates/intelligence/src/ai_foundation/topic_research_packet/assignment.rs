@@ -35,6 +35,10 @@ pub(super) async fn prepare_with_catalog(
     } else if input.coverage["reusedExtractionWindow"].is_string() {
         let (draft, failure) = reassessment_in(tx, window, input).await?;
         ("reassignment", Some(draft), failure)
+    } else if input.coverage["assignmentMethodVersion"] == analysis::AUTHOR_ASSIGNMENT_METHOD {
+        let saved = saved_projection(&input.coverage["core"], &input.fragments)
+            .map_err(|_| invalid())?;
+        ("author_assignment", Some(saved), None)
     } else {
         return author_packet(
             &input.domain,
@@ -142,6 +146,33 @@ fn build_packet(
     for candidate in candidates.iter_mut() {
         compact_support_examples(candidate);
     }
+    let encoded = encode_units(core, fragments, units)?;
+    let schema = output_schema(units.len(), mode == "author");
+    let mut payload = json!({"contract":CONTRACT,"input":{"mode":mode,"domain":domain,"workRef":work,"units":encoded,
+        "definitions":candidates.iter().map(model_definition).collect::<Vec<_>>(),
+        "definitionDefaults":{"conceptRole":"topic","qualityState":"current","parentTopicRef":null},
+        "assignmentCriteria":include_str!("assignment_criteria.txt").trim()},"outputSchema":schema});
+    if mode == "author" {
+        payload["input"]["workSummary"] = core["summary"]["text"].clone();
+        payload["input"]["contentType"] = core["contentType"].clone();
+        payload["input"]["researchInstructions"] = json!(analysis::research_points::INSTRUCTIONS);
+        payload["outputFieldNames"] = analysis::compact_field_names();
+    }
+    let context = json!({"contract":CONTRACT,"mode":mode,"unitIds":units.iter().map(|(id,_)|id).collect::<Vec<_>>(),
+        "projection":projection,"candidates":candidates,
+        "recall":{"assignmentContract":CONTRACT,"method":"complete_catalog","catalogTopics":candidates.len(),"similarityIsMembership":false}});
+    Ok(Packet {
+        payload,
+        schema,
+        context,
+    })
+}
+
+pub(super) fn encode_units(
+    core: &Value,
+    fragments: &[Fragment],
+    units: &[(String, analysis::Discussion)],
+) -> Result<Vec<Value>, &'static str> {
     let mut encoded = Vec::new();
     for (index, (key, discussion)) in units.iter().enumerate() {
         let citations = discussion
@@ -165,39 +196,12 @@ fn build_packet(
             "statement":discussion.statement,"speakerRole":discussion.speaker_role,"evidenceRole":discussion.evidence_role,
             "evidence":citations}));
     }
-    let schema = output_schema(units.len(), mode == "author");
-    let mut payload = json!({"contract":CONTRACT,"input":{"mode":mode,"domain":domain,"workRef":work,"units":encoded,
-        "definitions":candidates.iter().map(model_definition).collect::<Vec<_>>(),
-        "definitionDefaults":{"conceptRole":"topic","qualityState":"current","parentTopicRef":null},
-        "assignmentCriteria":include_str!("assignment_criteria.txt").trim()},"outputSchema":schema});
-    if mode == "author" {
-        payload["input"]["workSummary"] = core["summary"]["text"].clone();
-        payload["input"]["contentType"] = core["contentType"].clone();
-        payload["input"]["researchInstructions"] = json!(
-            "根据本次窗口中可回读的证据生成场景、旅程、回应、内容角度、产品机会和限制。只输出 outputSchema 规定的 research 字段。f 填本次 units[].evidence[].fragmentIndex，q 必须逐字引用对应 text。材料不足以支持场景、角度或机会时相应数组留空，缺少可辨阶段时，j 仍须包含全部六个字段，如 {\"m\":\"unclear\",\"s\":[],\"o\":[],\"p\":\"unknown\",\"r\":\"材料未说明阶段\",\"e\":[]}。s 是明确涉及的阶段列表；p 按已有受众依据填写。rm 为空。"
-        );
-        payload["outputFieldNames"] = analysis::compact_field_names();
-    }
-    let context = json!({"contract":CONTRACT,"mode":mode,"unitIds":units.iter().map(|(id,_)|id).collect::<Vec<_>>(),
-        "projection":projection,"candidates":candidates,
-        "recall":{"assignmentContract":CONTRACT,"method":"complete_catalog","catalogTopics":candidates.len(),"similarityIsMembership":false}});
-    Ok(Packet {
-        payload,
-        schema,
-        context,
-    })
+    Ok(encoded)
 }
 
 fn output_schema(count: usize, full_author: bool) -> Value {
     let research = if full_author {
-        let mut schema = analysis::compact_output_schema();
-        let fields = schema["properties"].as_object_mut().unwrap();
-        for key in ["contract", "o", "d"] {
-            fields.remove(key);
-        }
-        fields.get_mut("rm").unwrap()["maxItems"] = json!(0);
-        schema["required"] = json!(["s", "j", "rm", "a", "p", "l"]);
-        schema
+        analysis::research_points::schema()
     } else {
         json!({"type":"null"})
     };
@@ -245,36 +249,6 @@ pub(crate) fn validate(
     resolve(text, context, &units, projection.as_ref(), &input.fragments)
 }
 
-fn full_author_research(
-    mut research: Value,
-    source: &ResearchOutput,
-    fragments: &[Fragment],
-) -> Result<ResearchOutput, &'static str> {
-    let fields = research.as_object_mut().ok_or("research_output_required")?;
-    if fields
-        .keys()
-        .any(|k| !matches!(k.as_str(), "s" | "j" | "rm" | "a" | "p" | "l"))
-    {
-        return Err("output_schema_invalid");
-    }
-    if !fields
-        .get("rm")
-        .and_then(Value::as_array)
-        .is_some_and(Vec::is_empty)
-    {
-        return Err("response_commenter_evidence_missing");
-    }
-    fields.insert("d".into(), json!([]));
-    fields.insert("o".into(), json!("analyzed"));
-    fields.insert("contract".into(), json!(analysis::COMPACT_EXTRACT_CONTRACT));
-    let mut projected =
-        analysis::decode_compact_output(&research.to_string(), fragments).map_err(|e| e.code)?;
-    projected.contract = source.contract.clone();
-    projected.discussions = source.discussions.clone();
-    analysis::validate_output(&projected, fragments, &[])?;
-    Ok(projected)
-}
-
 fn resolve(
     text: &str,
     context: &Value,
@@ -309,7 +283,7 @@ fn resolve(
         {
             return Err("output_schema_invalid");
         }
-        enriched = match full_author_research(reply.research, source, fragments) {
+        enriched = match analysis::research_points::decode(reply.research, source, fragments) {
             Ok(value) => value,
             Err(code) => {
                 research_failure = Some(code);
