@@ -88,8 +88,10 @@ beforeEach(() => {
     }
     if (endpoint === 'publication-syncs') return new Response(JSON.stringify({
       requestRef: 'sync-request', selectedCount: 1, replayed: false, items: [{
-        publicationRef: 'pub', decision: 'accepted', code: 'accepted', acquisitionRequestRef: 'request', workOrderRef: 'work-order',
-        execution: { state: 'queued', taskId: null, attemptId: null, packageRef: null, receiptRef: null, receiptEffect: null, materialRef: null },
+        publicationRef: 'pub', decision: missingAuthor ? 'blocked' : 'accepted',
+        code: missingAuthor ? 'ops_sync_author_identity_unresolved' : 'accepted',
+        acquisitionRequestRef: missingAuthor ? null : 'request', workOrderRef: missingAuthor ? null : 'work-order',
+        execution: { state: missingAuthor ? 'not_submitted' : 'queued', taskId: null, attemptId: null, packageRef: null, receiptRef: null, receiptEffect: null, materialRef: null },
       }],
     }), { status: 201, headers: { 'Content-Type': 'application/json' } });
     if (url.pathname.includes('/publication-syncs/')) return new Response(JSON.stringify({
@@ -453,4 +455,9 @@ it('preselects only the affected publication after its account homepage is repai
   expect(within(sync).queryByText('第二篇发布')).not.toBeInTheDocument();
   expect(within(sync).getByRole('button', { name: '提交同步（1）' })).toBeEnabled();
   expect(requestBodies).toEqual([]);
+  fireEvent.click(within(sync).getByRole('button', { name: '提交同步（1）' }));
+  fireEvent.click(await within(sync).findByRole('button', { name: '重试这条发布' }));
+  const selection = screen.getByRole('dialog', { name: '同步已登记发布' });
+  expect(within(selection).getByRole('button', { name: '提交同步（1）' })).toBeEnabled();
+  expect(requestBodies).toHaveLength(1);
 });

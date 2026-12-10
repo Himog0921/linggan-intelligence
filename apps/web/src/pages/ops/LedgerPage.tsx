@@ -147,7 +147,7 @@ export function LedgerPage({
   const [detail, setDetail] = useState<api.Publication | null>(null);
   const [newAccount, setNewAccount] = useState(false);
   const [newPublication, setNewPublication] = useState<api.Account[] | null>(null);
-  const [sync, setSync] = useState<{ publications: readonly api.Publication[]; requestRef?: string; preselect?: boolean } | null>(null);
+  const [sync, setSync] = useState<{ publications: readonly api.Publication[]; requestRef?: string; preselect?: boolean; key?: string } | null>(null);
   const [newDaily, setNewDaily] = useState(false);
   const [editDaily, setEditDaily] = useState<api.Daily | null>(null);
   const deletedPublications = kind === "publications" && params.get("deleted") === "true";
@@ -275,7 +275,7 @@ export function LedgerPage({
     if (account.syncIdentity === "identified" || account.syncIdentity === "duplicate") {
       return { label: "重试这条发布", run: () => {
         setDetail(null);
-        setSync({ publications: [publication], preselect: true });
+        setSync({ publications: [publication], preselect: true, key: crypto.randomUUID() });
       } };
     }
     return { label: "补全账号主页", run: () => {
@@ -629,7 +629,7 @@ export function LedgerPage({
           } : undefined} /> : null}
       {accountDialog}
       {newPublication ? <NativePublicationBatchDialog accounts={newPublication} close={() => setNewPublication(null)} /> : null}
-      {sync ? <PublicationSyncDialog key={sync.requestRef ?? (sync.preselect ? sync.publications[0]?.ref : "batch")} publications={sync.publications} requestRef={sync.requestRef} preselect={sync.preselect}
+      {sync ? <PublicationSyncDialog key={sync.key ?? sync.requestRef} publications={sync.publications} requestRef={sync.requestRef} preselect={sync.preselect}
         close={() => setSync(null)} authorAction={recoverAuthor} /> : null}
       {newDaily ? <NativeDailyDialog pushCardsOnly={pushCardsOnly} close={() => setNewDaily(false)} /> : null}
       {editDaily ? <NativeDailyDialog item={editDaily} pushCardsOnly={pushCardsOnly} close={() => setEditDaily(null)} /> : null}

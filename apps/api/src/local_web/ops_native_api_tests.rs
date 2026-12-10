@@ -2878,7 +2878,7 @@ async fn exercise_publication_sync_author(author_matches: bool) {
          (authorization_ref,platform,target_kind,lane,purpose,max_works_per_target, \
           allowed_task_templates,allowed_dispatch_lanes,max_work_units,granted_by,expires_at) \
          VALUES($1,'xhs','creator','deep_archive','ops publication sync',1, \
-                ARRAY['ops_publication_sync'],ARRAY['batch'],1,'person', \
+                ARRAY['ops_publication_sync'],ARRAY['batch'],2,'person', \
                 scope_001_now()+interval '1 day')",
     )
     .bind(authorization_ref)
@@ -3513,12 +3513,52 @@ async fn exercise_publication_sync_author(author_matches: bool) {
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.headers()[header::CONTENT_TYPE], "image/png");
     assert_eq!(to_bytes(response.into_body(), 65_536).await.unwrap().as_ref(), &image_bytes);
-    assert_eq!(get(app, &preview_route, None).await.0, StatusCode::UNAUTHORIZED);
-    std::fs::remove_file(preview_file).unwrap();
+    assert_eq!(get(app.clone(), &preview_route, None).await.0, StatusCode::UNAUTHORIZED);
     assert_eq!(
         (row.media.observed, row.media.available, row.media.failed),
         (1, 1, 0)
     );
+
+    // The formal ledger can receive a later resubmission after one completed work order.
+    // Leave the second order untouched so its visible state stays queued.
+    let read_current = || async {
+        read_ops_publications(&database, OpsBusiness::Domain(domain), publication_filter.clone())
+            .await
+            .unwrap()
+            .items
+            .remove(0)
+    };
+    let (status, next) = post(
+        app.clone(),
+        "/api/local/ops/publication-syncs",
+        Some(&admin_cookie),
+        json!({"idempotencyKey": Uuid::new_v4(), "publicationRefs": [publication_ref]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{next}");
+    assert_eq!(next["items"][0]["execution"]["state"], "queued", "{next}");
+    let waiting = read_current().await;
+    assert_eq!(waiting.sync.request_ref, Some(uuid(&next["requestRef"])));
+    assert_eq!(waiting.sync.state, "queued");
+    assert_eq!(waiting.sync.last_projected_at, row.sync.last_projected_at);
+    assert!(waiting.cover.available);
+
+    let (status, corrected) = post(
+        app.clone(),
+        &format!("/api/local/ops/native/publications/{publication_ref}/operator-changes"),
+        Some(&admin_cookie),
+        json!({
+            "requestId": Uuid::new_v4(), "expectedVersion": 1, "action": "edit",
+            "changes": {"publicationUrl": "https://www.xiaohongshu.com/explore/6650a1b2c3d4e5f60718293b?xsec_token=fixture"},
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{corrected}");
+    let revised = read_current().await;
+    assert_eq!(revised.sync.state, "not_requested");
+    assert!(revised.sync.last_projected_at.is_none());
+    assert!(!revised.cover.available);
+    std::fs::remove_file(preview_file).unwrap();
 }
 
 fn publication_body(request_id: Uuid, account_ref: Uuid) -> Value {
