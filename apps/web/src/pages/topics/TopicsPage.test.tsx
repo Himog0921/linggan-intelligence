@@ -113,7 +113,7 @@ describe("Topic React interaction and lifetime", () => {
     expect(screen.queryByLabelText("主题处理与运营状态")).not.toBeInTheDocument();
     expect(screen.queryByText("材料准备", { exact: true })).not.toBeInTheDocument();
     expect(screen.queryByText("内容理解", { exact: true })).not.toBeInTheDocument();
-    expect(screen.queryByText("主题归属", { exact: true })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "当前范围处理进度" })).not.toBeInTheDocument();
     const region = document.querySelector("#topic-map-root");
     expect(region?.querySelector(".lgi-tm-material-insights")).toBeNull();
     await userEvent.click(within(views).getByRole("button", { name: "用户生命旅程" }));
@@ -440,7 +440,7 @@ describe("Topic React interaction and lifetime", () => {
         screen.getByRole("button", { name: "合成材料 0" }),
       ).toBeInTheDocument(),
     );
-    expect(await screen.findByRole("button", { name: /研究进度读取失败/ })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /归属进度读取失败/ })).toBeInTheDocument();
     expect(screen.queryByText("研究未设置")).not.toBeInTheDocument();
   });
   it("discards an old domain read after popstate even if the transport ignores abort", async () => {
@@ -617,11 +617,11 @@ describe("Topic React interaction and lifetime", () => {
       page();
       if (mode === "failed") await screen.findByText("当前读取未成功");
       const trigger = await screen.findByRole("button", {
-        name: /主题研究|研究进度读取中/,
+        name: /主题归属|归属进度读取中/,
       });
       await userEvent.click(trigger);
       expect(await screen.findByRole("dialog", {
-        name: "主题研究",
+        name: "主题归属",
       })).toBeInTheDocument();
       await screen.findByRole("button", { name: "刷新进度" });
       expect(writes).toEqual([]);

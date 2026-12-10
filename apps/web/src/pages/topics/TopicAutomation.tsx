@@ -21,14 +21,14 @@ function DomainAutomation({ domain, onEnabledChange }: Props) {
     const controller = new AbortController();
     void requestJson(path, { signal: controller.signal }).then(value => {
       if (!controller.signal.aborted) setCurrent(setting(value));
-    }).catch(() => { if (!controller.signal.aborted) setError('自动归并设置读取失败'); });
+    }).catch(() => { if (!controller.signal.aborted) setError('主题图谱自动化设置读取失败'); });
     return () => controller.abort();
   }, [path]);
   async function retry() {
     if (busy) return;
     setBusy(true);
     try { setCurrent(setting(await requestJson(path))); setError(''); }
-    catch { setError('自动归并设置读取失败'); }
+    catch { setError('主题图谱自动化设置读取失败'); }
     finally { setBusy(false); }
   }
   async function toggle() {
@@ -43,10 +43,10 @@ function DomainAutomation({ domain, onEnabledChange }: Props) {
       try { setCurrent(setting(await requestJson(path))); setError(''); } catch { setCurrent(null); }
     } finally { setBusy(false); }
   }
-  return <span>
-    {current ? <button className={c('lgi-tm-button')} type="button" role="switch" aria-checked={current.enabled} disabled={busy} onClick={() => void toggle()}>自动归并：{current.enabled ? '开' : '关'}</button>
-      : <button className={c('lgi-tm-button')} type="button" disabled aria-busy={!error}>自动归并</button>}
-    {current?.enabled && current.configurationReady === false ? <span role="status">待配置</span> : null}
+  return <span className={c('lgi-tm-row')}>
+    {current ? <button className={c('lgi-tm-button')} type="button" role="switch" aria-description="控制本领域的作品研究要点和主题归属" aria-checked={current.enabled} disabled={busy} onClick={() => void toggle()}>主题图谱自动化：{current.enabled ? '开' : '关'}</button>
+      : <button className={c('lgi-tm-button')} type="button" disabled aria-busy={!error}>主题图谱自动化</button>}
+    {current?.enabled && current.configurationReady === false ? <span role="status">主题归属待配置</span> : null}
     {error ? <><span role="status">{error}</span>{!current ? <button className={c('lgi-tm-button')} type="button" disabled={busy} onClick={() => void retry()}>重试</button> : null}</> : null}
   </span>;
 }

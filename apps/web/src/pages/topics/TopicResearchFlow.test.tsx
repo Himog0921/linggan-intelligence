@@ -1,9 +1,9 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { TopicResearchFlow, type ResearchSubmission } from './TopicResearchFlow';
 import { topicDomain, topicSnapshot } from './topicTestFixture';
-vi.mock('./TopicAutomation', () => ({ TopicAutomation: ({ onEnabledChange }: { onEnabledChange: (enabled: boolean) => void }) => <button onClick={() => onEnabledChange(true)}>启用自动归并测试</button> }));
+vi.mock('./TopicAutomation', () => ({ TopicAutomation: ({ onEnabledChange }: { onEnabledChange: (enabled: boolean) => void }) => <button onClick={() => onEnabledChange(true)}>启用主题图谱自动化测试</button> }));
 const response = (pending: number, ref = 'run') => ({ runs: [{ runRef: ref, executionMode: 'single_pass', pendingStageCount: pending, failedStageCount: 0, windowCount: 1, stages: [] }] });
 const json = (value: unknown) => new Response(JSON.stringify(value), { headers: { 'Content-Type': 'application/json' } });
 const works = [{ workRef: 'work', title: '作品' }];
@@ -25,10 +25,10 @@ it('polls running work, refreshes the map once at completion, then stops polling
   stubFetch(fetch);
   render(<MemoryRouter><TopicResearchFlow domain="one" works={works} onCompleted={done} /></MemoryRouter>);
   await settle();
-  expect(screen.getByText(/研究进行中/)).toBeInTheDocument();
+  expect(screen.getByText(/归属进行中/)).toBeInTheDocument();
   await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
   expect(done).toHaveBeenCalledTimes(1);
-  expect(screen.getByText(/研究完成/)).toBeInTheDocument();
+  expect(screen.getByText(/归属完成/)).toBeInTheDocument();
   await act(async () => { await vi.advanceTimersByTimeAsync(9000); });
   expect(fetch).toHaveBeenCalledTimes(2);
 });
@@ -42,11 +42,11 @@ it('reads progress immediately after submitting and cancelling', async () => {
   render(<MemoryRouter><TopicResearchFlow domain="one" works={works} /></MemoryRouter>);
   await settle();
   fireEvent.click(screen.getByRole('checkbox'));
-  fireEvent.click(screen.getByRole('button', { name: '开始研究' }));
+  fireEvent.click(screen.getByRole('button', { name: '开始归属' }));
   await settle();
   expect(fetch).toHaveBeenCalledTimes(3);
-  expect(screen.getByText(/研究进行中/)).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: '取消研究' }));
+  expect(screen.getByText(/归属进行中/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '取消归属' }));
   await settle();
   expect(fetch).toHaveBeenCalledTimes(5);
 });
@@ -71,12 +71,12 @@ it('keeps running research cancellable while the work list fails and retries ind
   stubFetch(fetch);
   render(<MemoryRouter><TopicResearchFlow domain={topicDomain} works={[]} worksUrl={worksUrl} /></MemoryRouter>);
   await settle();
-  expect(screen.getByText('正在读取当前范围的研究作品…')).toBeVisible();
-  expect(screen.getByRole('button', { name: '开始研究' })).toBeDisabled();
-  expect(screen.getByRole('button', { name: '取消研究' })).toBeEnabled();
+  expect(screen.getByText('正在读取当前范围的归属作品…')).toBeVisible();
+  expect(screen.getByRole('button', { name: '开始归属' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: '取消归属' })).toBeEnabled();
   await act(async () => { failRead(new Response(null, { status: 503 })); });
-  expect(screen.getByRole('alert')).toHaveTextContent('当前范围的研究作品读取未完成');
-  fireEvent.click(screen.getByRole('button', { name: '取消研究' }));
+  expect(screen.getByRole('alert')).toHaveTextContent('当前范围的归属作品读取未完成');
+  fireEvent.click(screen.getByRole('button', { name: '取消归属' }));
   await settle();
   expect(cancelled).toBe(true);
   expect(screen.getByText('已请求取消')).toBeVisible();
@@ -98,7 +98,7 @@ it('resets selection on domain change and ignores a late previous-domain respons
   await settle();
   expect(screen.getByRole('checkbox')).not.toBeChecked();
   await act(async () => { finish(json(response(1, 'old'))); });
-  expect(screen.queryByText(/研究进行中/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/归属进行中/)).not.toBeInTheDocument();
   await act(async () => { await vi.advanceTimersByTimeAsync(6000); });
   expect(fetch).toHaveBeenCalledTimes(2);
 });
@@ -112,7 +112,7 @@ it('refreshes the map when a newly submitted run has already completed at the fi
   render(<MemoryRouter><TopicResearchFlow domain="one" works={works} onCompleted={done} /></MemoryRouter>);
   await settle();
   fireEvent.click(screen.getByRole('checkbox'));
-  fireEvent.click(screen.getByRole('button', { name: '开始研究' }));
+  fireEvent.click(screen.getByRole('button', { name: '开始归属' }));
   await settle();
   expect(done).toHaveBeenCalledTimes(1);
   await act(async () => { await vi.advanceTimersByTimeAsync(6000); });
@@ -154,7 +154,7 @@ it('reuses the frozen request after closing during a network-unknown submission'
   const page = render(<MemoryRouter><TopicResearchFlow domain="one" works={works} requestState={requestState} /></MemoryRouter>);
   await settle();
   fireEvent.click(screen.getByRole('checkbox'));
-  fireEvent.click(screen.getByRole('button', { name: '开始研究' }));
+  fireEvent.click(screen.getByRole('button', { name: '开始归属' }));
   page.unmount();
   await act(async () => { reject(new TypeError('network')); });
   render(<MemoryRouter><TopicResearchFlow domain="one" works={works} requestState={requestState} /></MemoryRouter>);
@@ -182,7 +182,7 @@ it('follows an in-flight submission after reopening without issuing another POST
   const page = render(<MemoryRouter><TopicResearchFlow domain="one" works={works} requestState={requestState} /></MemoryRouter>);
   await settle();
   fireEvent.click(screen.getByRole('checkbox'));
-  fireEvent.click(screen.getByRole('button', { name: '开始研究' }));
+  fireEvent.click(screen.getByRole('button', { name: '开始归属' }));
   page.unmount();
   render(<MemoryRouter><TopicResearchFlow domain="one" works={works} requestState={requestState} /></MemoryRouter>);
   await settle();
@@ -190,7 +190,7 @@ it('follows an in-flight submission after reopening without issuing another POST
   await act(async () => { finish(json({ runRef: 'run' })); });
   expect(posts).toBe(1);
   expect(requestState.get()).toBeNull();
-  expect(screen.getByRole('button', { name: '开始研究' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: '开始归属' })).toBeEnabled();
 });
 
 it('keeps selections across search and pages and submits only those selections', async () => {
@@ -210,7 +210,7 @@ it('keeps selections across search and pages and submits only those selections',
   fireEvent.change(screen.getByRole('searchbox'), { target: { value: '作品40' } });
   await settle();
   fireEvent.click(screen.getByRole('checkbox', { name: '作品40' }));
-  fireEvent.click(screen.getByRole('button', { name: '开始研究' }));
+  fireEvent.click(screen.getByRole('button', { name: '开始归属' }));
   await settle();
   expect(posts[0]?.workRefs).toEqual(['work-0', 'work-20', 'work-40']);
 });
@@ -232,7 +232,7 @@ it('disables blocked works and preserves the receipt when one selected work lose
   expect(screen.getByRole('checkbox', { name: /口播未取得作品.*无可用口播，已结案/ })).toBeDisabled();
   fireEvent.click(screen.getByRole('checkbox', { name: '可用作品' }));
   fireEvent.click(screen.getByRole('checkbox', { name: '变化前可用' }));
-  fireEvent.click(screen.getByRole('button', { name: '开始研究' }));
+  fireEvent.click(screen.getByRole('button', { name: '开始归属' }));
   await settle();
   expect(screen.getByText(/跳过 1 篇.*缺少当前材料版本/)).toBeVisible();
   expect(screen.getByRole('checkbox', { name: '可用作品' })).toBeChecked();
@@ -246,9 +246,9 @@ it('discovers automatically queued runs after an initially empty response', asyn
   stubFetch(fetch);
   render(<MemoryRouter><TopicResearchFlow domain="one" works={works} onCompleted={done} /></MemoryRouter>);
   await settle();
-  fireEvent.click(screen.getByRole('button', { name: '启用自动归并测试' }));
+  fireEvent.click(screen.getByRole('button', { name: '启用主题图谱自动化测试' }));
   await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
-  expect(screen.getByText(/研究进行中/)).toBeInTheDocument();
+  expect(screen.getByText(/归属进行中/)).toBeInTheDocument();
   await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
   expect(done).toHaveBeenCalledTimes(1);
 });
@@ -258,10 +258,43 @@ it('refreshes for a new automatic run completed between two reads only once', as
   stubFetch(vi.fn().mockResolvedValueOnce(json({ runs: [] })).mockResolvedValue(json(response(0, 'fast-auto'))));
   render(<MemoryRouter><TopicResearchFlow domain="one" works={works} onCompleted={done} /></MemoryRouter>);
   await settle();
-  fireEvent.click(screen.getByRole('button', { name: '启用自动归并测试' }));
+  fireEvent.click(screen.getByRole('button', { name: '启用主题图谱自动化测试' }));
   await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
   expect(done).toHaveBeenCalledTimes(1);
   await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
+  expect(done).toHaveBeenCalledTimes(1);
+});
+
+it('shows research-points progress without converting absent counts to zero', async () => {
+  const replies = vi.fn()
+    .mockResolvedValueOnce(json({ runs: [] }))
+    .mockResolvedValueOnce(json({
+      runs: [{ ...response(0).runs[0], stages: [{ windowRef: 'w1', stageNumber: 0, state: 'succeeded', sourceCount: 3 }] }],
+      progress: { workResearchPoints: { pendingStageCount: 2, succeededStageCount: 0, failedStageCount: 1 } },
+    }));
+  stubFetch(replies);
+  render(<MemoryRouter><TopicResearchFlow domain="one" works={works} /></MemoryRouter>);
+  await settle();
+  const points = screen.getByText('作品研究要点').parentElement!;
+  expect(within(points).getAllByText('—')).toHaveLength(3);
+  expect(within(points).getByText('· 本领域')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: '刷新进度' }));
+  await settle();
+  expect(points).toHaveTextContent('完成 0处理中 2失败 1');
+  expect(screen.getByText(/同单元 3 个来源/)).toBeVisible();
+});
+
+it('refreshes the work view after a replacement receipt without a change in completed works', async () => {
+  const receipt = (pending: number, completed: number) => json({
+    runs: [],
+    progress: { workResearchPoints: { pendingStageCount: pending, succeededStageCount: 1, failedStageCount: 0, completedReceiptCount: completed } },
+  });
+  stubFetch(vi.fn().mockResolvedValueOnce(receipt(1, 12)).mockResolvedValueOnce(receipt(0, 13)));
+  const done = vi.fn();
+  render(<MemoryRouter><TopicResearchFlow domain="one" works={works} onCompleted={done} /></MemoryRouter>);
+  await settle();
+  expect(done).not.toHaveBeenCalled();
+  await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
   expect(done).toHaveBeenCalledTimes(1);
 });
 
@@ -271,7 +304,7 @@ it('uses the explicit execution mode while preserving legacy phase labels', asyn
   stubFetch(vi.fn(async () => json({ runs: [single, legacy] })));
   render(<MemoryRouter><TopicResearchFlow domain="one" works={works} /></MemoryRouter>);
   await settle();
-  expect(screen.getByText(/主题归并：已完成/)).toBeVisible();
+  expect(screen.getByText(/主题归属：已完成/)).toBeVisible();
   expect(screen.getByText(/讨论提炼：已通过/)).toBeVisible();
   expect(screen.getByText(/归属核验：已通过/)).toBeVisible();
 });
@@ -283,7 +316,7 @@ it('shows partial ancillary research and a changed catalog as different outcomes
   stubFetch(vi.fn(async () => json({ runs: [partial, changed] })));
   render(<MemoryRouter><TopicResearchFlow domain="one" works={works} /></MemoryRouter>);
   await settle();
-  expect(screen.getByText(/研究部分完成/)).toBeVisible();
+  expect(screen.getByText(/归属部分完成/)).toBeVisible();
   expect(screen.getByText(/附属研究未通过校验（citation_quote_not_found）/)).toBeVisible();
-  expect(screen.getByText(/归并期间主题目录已更新，此次判断未写入/)).toBeVisible();
+  expect(screen.getByText(/主题目录已更新，此次归属未保存/)).toBeVisible();
 });

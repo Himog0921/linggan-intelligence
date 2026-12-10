@@ -159,13 +159,13 @@ try {
  await step('author topic assignment publishes without ancillary research',async()=>{
   await page.goto(`${origin}/topics?tm=1&domainRef=${domain}`);
   await page.locator('[data-action="research"]').first().click();
-  const flow=page.getByRole('region',{name:'主题研究流程',exact:true});
+  const flow=page.getByRole('region',{name:'主题归属流程',exact:true});
   await flow.getByRole('checkbox',{name:'合成底稿验收',exact:true}).check();
-  const receipt=await post(flow.getByRole('button',{name:'开始研究',exact:true}),'/api/local/topic-research');
+  const receipt=await post(flow.getByRole('button',{name:'开始归属',exact:true}),'/api/local/topic-research');
   const data=await until(`/api/local/topic-research/runs?domainRef=${domain}`,r=>r.runs.find(run=>run.runRef===receipt.runRef)?.pendingStageCount===0);
   const run=data.runs.find(run=>run.runRef===receipt.runRef);assert.equal(run.failedStageCount,0);assert.equal(run.succeededStageCount,run.windowCount);
   await flow.getByRole('button',{name:'刷新进度',exact:true}).click();
-  await flow.getByText(/研究完成/).waitFor();
+  await flow.getByText(/归属完成/).waitFor();
   const topicRuns=await get(`/api/local/topic-research/runs?domainRef=${domain}`);
   assert.ok(topicRuns.runs.every(run=>run.executionMode==='single_pass'&&run.stages.length===run.windowCount&&run.stages.every(stage=>stage.stageNumber===0)));
   const graph=await get(`/api/local/topic-map?domainRef=${domain}`);assert.equal(graph.topics.length,1);
@@ -221,6 +221,7 @@ try {
   const settledPoints=await until(`/api/local/topic-research/runs?domainRef=${domain}`,
    r=>r.progress?.workResearchPoints?.succeededStageCount===1);
   assert.equal(settledPoints.progress.workResearchPoints.failedStageCount,0);
+  await page.getByRole('region',{name:'作品处理进度',exact:true}).getByText('· 本领域',{exact:true}).waitFor();
   const graph=await get(`/api/local/topic-map?domainRef=${domain}`);
   const research=graph.works.find(item=>item.workRef===work)?.research;
   assert.ok(research?.researchPoints?.some(points=>points.domainRef===domain&&points.state==='current'));

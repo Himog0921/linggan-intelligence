@@ -549,15 +549,15 @@ try {
     async () => {
       await go();
       await action("research");
-      const dialog=page.getByRole("dialog",{name:"主题研究"});await dialog.waitFor();
+      const dialog=page.getByRole("dialog",{name:"主题归属"});await dialog.waitFor();
       assert.equal(await dialog.getByRole("link",{name:"去 AI 设置"}).getAttribute("href"),"/settings/models?view=advanced&area=work&task=topic_research");
       assert.equal(await dialog.locator('form[data-form="research-config"]').count(),0);
-      const flow = dialog.getByRole("region", { name: "主题研究流程" });
+      const flow = dialog.getByRole("region", { name: "主题归属流程" });
       const toggle = flow.getByRole("switch");
       await toggle.waitFor();
       assert.equal(await toggle.getAttribute("aria-checked"), "false");
-      assert.equal(await toggle.innerText(), "自动归并：关");
-      for (const name of ["开始研究", "刷新进度"]) {
+      assert.equal(await toggle.innerText(), "主题图谱自动化：关");
+      for (const name of ["开始归属", "刷新进度"]) {
         const box = await flow.getByRole("button", { name, exact: true }).boundingBox();
         assert.ok(box && box.y >= 0 && box.y + box.height <= 900, `${name} must be visible in the desktop viewport`);
       }
@@ -573,26 +573,26 @@ try {
       assert.equal(await flow.getByRole("checkbox").count(), 6);
       await flow.getByText(/缺少当前材料版本的分析底稿/).first().waitFor();
       assert.equal(await flow.getByRole("checkbox").first().isDisabled(), true);
-      await flow.getByRole("searchbox", { name: "搜索研究作品" }).fill(firstTitle);
+      await flow.getByRole("searchbox", { name: "搜索归属作品" }).fill(firstTitle);
       assert.equal(await flow.getByRole("checkbox").count(), 1);
       await flow.getByText(/缺少当前材料版本的分析底稿/).first().waitFor();
       assert.equal(await flow.getByRole("checkbox").first().isDisabled(), true);
-      await flow.getByRole("searchbox", { name: "搜索研究作品" }).fill("");
+      await flow.getByRole("searchbox", { name: "搜索归属作品" }).fill("");
       await flow.getByText("已选 0 / 10", { exact: true }).waitFor();
-      assert.equal(await flow.getByRole("button", { name: "开始研究", exact: true }).isDisabled(), true);
+      assert.equal(await flow.getByRole("button", { name: "开始归属", exact: true }).isDisabled(), true);
       const enabledResponse = page.waitForResponse(r => r.request().method() === "POST" && new URL(r.url()).pathname === "/api/local/topic-research/automation");
       await toggle.click();
       assert.equal((await enabledResponse).status(), 200);
-      await flow.getByRole("switch", { name: "自动归并：开" }).waitFor();
+      await flow.getByRole("switch", { name: "主题图谱自动化：开" }).waitFor();
       assert.equal(await toggle.getAttribute("aria-checked"), "true");
       await page.screenshot({ path: path.join(dir, "topic-research-automation-on.png"), fullPage: true });
       await close();
       await action("research");
-      await dialog.getByRole("switch", { name: "自动归并：开" }).waitFor();
+      await dialog.getByRole("switch", { name: "主题图谱自动化：开" }).waitFor();
       const disabledResponse = page.waitForResponse(r => r.request().method() === "POST" && new URL(r.url()).pathname === "/api/local/topic-research/automation");
       await dialog.getByRole("switch").click();
       assert.equal((await disabledResponse).status(), 200);
-      await dialog.getByRole("switch", { name: "自动归并：关" }).waitFor();
+      await dialog.getByRole("switch", { name: "主题图谱自动化：关" }).waitFor();
       const persisted = await page.request.get(`${origin}/api/local/topic-research/automation?domainRef=${domain}`);
       assert.equal(persisted.status(), 200);
       assert.equal((await persisted.json()).enabled, false);

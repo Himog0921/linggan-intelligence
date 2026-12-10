@@ -267,6 +267,17 @@ function useHistory(taskKey: string) {
   const history = useQuery({ queryKey: ['ai-invocation-history', taskKey, before], queryFn: ({ signal }) => fetchHistory(taskKey, before, signal), retry: false });
   return { history, cursors, setCursors };
 }
+function runTaskLabel(taskKey: string, label?: string) {
+  if (taskKey === 'topic_research') return '主题归属';
+  if (taskKey === 'topic_work_research_points') return '作品研究要点';
+  return label ?? taskKey;
+}
+
+function runSourceCount(item: HistoryItem) {
+  if (item.sourceCount != null) return count(String(item.sourceCount));
+  return item.taskKey === 'topic_research' || item.taskKey === 'topic_work_research_points' ? '未知' : null;
+}
+
 export function AiRuns({ data }: { data: AiSettings }) {
   const [query, setQuery] = useSearchParams();
   const taskKey = query.get('task') ?? '';
@@ -285,8 +296,9 @@ export function AiRuns({ data }: { data: AiSettings }) {
   }
   const bars = Array.from(byDay.entries()).sort(([a], [b]) => a.localeCompare(b)).slice(-7);
   const max = bars.reduce((value, [, entry]) => entry.known > value ? entry.known : value, 1n);
+  const selectedSourceCount = selected ? runSourceCount(selected) : null;
   const items = (history.data?.items ?? []).filter(item => filter === 'all' || (filter === 'succeeded' ? item.state === 'succeeded' : item.state === 'failed'));
-  return <div className={styles.experience}><div className={styles.sectionHeading}><div><h2>运行与用量</h2><small>真实数据库回执 · 最近七日用量与分页调用记录分开统计</small></div><label className={styles.runFilter}>按工作筛选<select value={taskKey} onChange={event => setQuery({ view: 'runs', ...(event.target.value ? { task: event.target.value } : {}) })}><option value="">全部工作</option>{data.tasks.filter(t => t.taskKey !== 'note_interpretation').map(t => <option key={t.taskKey} value={t.taskKey}>{t.label}</option>)}</select></label></div>
+  return <div className={styles.experience}><div className={styles.sectionHeading}><div><h2>运行与用量</h2><small>真实数据库回执 · 最近七日用量与分页调用记录分开统计</small></div><label className={styles.runFilter}>按工作筛选<select value={taskKey} onChange={event => setQuery({ view: 'runs', ...(event.target.value ? { task: event.target.value } : {}) })}><option value="">全部工作</option>{data.tasks.filter(t => t.taskKey !== 'note_interpretation').map(t => <option key={t.taskKey} value={t.taskKey}>{runTaskLabel(t.taskKey, t.label)}</option>)}</select></label></div>
     <div className={styles.runStats}>{[
       ['调用数', calls === null ? '—' : count(calls.toString()), '最近七日'],
       ['失败数', failures === null ? '—' : count(failures.toString()), '按运行账记录'],
@@ -297,11 +309,14 @@ export function AiRuns({ data }: { data: AiSettings }) {
       <section className={styles.panel}><div className={styles.panelHeading}><h3>运行风险</h3></div><div className={styles.riskNumber}>{failures === null ? '—' : count(failures.toString())}</div><b>最近七日已记录失败调用</b><small className={styles.riskSubtitle}>这不是内容产出的质量得分。需要结合实际输出检查。</small><div className={styles.riskDetail}>{data.execution.failures.length ? data.execution.failures.slice(0, 2).map(f => <p key={f.invocationRef}>{f.description ?? f.failureCode ?? '失败原因尚未归类'}</p>) : <p>未提供失败详情，不代表执行一定成功。</p>}</div><button type="button" className={styles.linkButton} onClick={() => setFilter('failed')}>查看本页失败调用 <IntelligenceIcon name="forward" size={16}/></button></section>
     </div>
     <section className={styles.panel}><div className={styles.tableHeader}><div><h3>调用记录</h3><small>每页最多 50 条 · 先筛选工作再翻页</small></div><div className={styles.segments}>{([['all','全部'],['succeeded','成功'],['failed','失败']] as const).map(([key, label]) => <button key={key} type="button" data-active={filter === key} onClick={() => setFilter(key)}>{label}</button>)}</div></div>
-      <div className={styles.tableScroll}><table className={styles.dataTable}><thead><tr><th>时间</th><th>业务工作</th><th>模型</th><th>运行状态</th><th>实测 token</th><th>额度占用 token</th><th>详情</th></tr></thead><tbody>{items.map(item => <tr key={item.invocationRef}><td>{humanMoment(item.createdAt)}</td><td>{data.tasks.find(t => t.taskKey === item.taskKey)?.label ?? item.taskKey}</td><td className={styles.mono}>{item.modelId ?? '未指定'}</td><td><span className={styles.tableStatus} data-fail={item.state === 'failed'}>{BATCH_STATE[item.state] ?? item.state}</span></td><td>{fmt(item.measuredTokens)}</td><td>{fmt(item.quotaHeldTokens)}</td><td><button type="button" className={styles.linkButton} onClick={() => setSelected(item)}>查看 <IntelligenceIcon name="forward" size={16}/></button></td></tr>)}
+      <div className={styles.tableScroll}><table className={styles.dataTable}><thead><tr><th>时间</th><th>业务工作</th><th>模型</th><th>运行状态</th><th>实测 token</th><th>额度占用 token</th><th>详情</th></tr></thead><tbody>{items.map(item => {
+        const sources = runSourceCount(item);
+        return <tr key={item.invocationRef}><td>{humanMoment(item.createdAt)}</td><td>{runTaskLabel(item.taskKey, data.tasks.find(t => t.taskKey === item.taskKey)?.label)}{sources !== null && <small> · {sources === '未知' ? '来源数未知' : `${sources} 个来源`}</small>}</td><td className={styles.mono}>{item.modelId ?? '未指定'}</td><td><span className={styles.tableStatus} data-fail={item.state === 'failed'}>{BATCH_STATE[item.state] ?? item.state}</span></td><td>{fmt(item.measuredTokens)}</td><td>{fmt(item.quotaHeldTokens)}</td><td><button type="button" className={styles.linkButton} onClick={() => setSelected(item)}>查看 <IntelligenceIcon name="forward" size={16}/></button></td></tr>;
+      })}
       {!items.length ? <tr><td colSpan={7}>{history.isPending ? '正在读取调用记录…' : history.isError ? '调用记录读取失败，不能视为空记录。' : '本页没有符合条件的调用。'}</td></tr> : null}</tbody></table></div><div className={styles.tableFooter}><small>未知用量与已知零值分开显示；成功率不代表内容质量。</small><div><ActionButton disabled={cursors.length <= 1 || history.isFetching} onClick={() => setCursors(v => v.slice(0, -1))}>较新一页</ActionButton><ActionButton disabled={history.isFetching} onClick={() => void history.refetch()}><IntelligenceIcon name="refresh" size={16}/>刷新</ActionButton><ActionButton disabled={!history.data?.hasMore || history.isFetching} onClick={() => { const next = history.data?.nextCursor; if (next) setCursors(v => [...v, next]); }}>更早一页</ActionButton></div></div>
     </section>
     <p className={styles.footnote}>聚合数据来自用量回执，调用表按实际游标分页。显示的过滤结果只覆盖当前已读取的一页；不会用样例记录填充生产图表。</p>
-    {selected ? <Drawer title="调用与版本详情" onClose={() => setSelected(null)}><dl className={styles.definition}><dt>工作</dt><dd>{data.tasks.find(t => t.taskKey === selected.taskKey)?.label ?? selected.taskKey}</dd><dt>时间</dt><dd>{humanMoment(selected.createdAt)}</dd><dt>模型</dt><dd>{selected.connectionName} / {selected.modelId ?? '未知'}</dd><dt>状态</dt><dd>{selected.state}</dd><dt>输入 token</dt><dd>{fmt(selected.inputTokens)}</dd><dt>输出 token</dt><dd>{fmt(selected.outputTokens)}</dd><dt>实测 token</dt><dd>{fmt(selected.measuredTokens)}</dd><dt>额度占用</dt><dd>{fmt(selected.quotaHeldTokens)}</dd><dt>用量状态</dt><dd>{selected.usageState}</dd><dt>已知报价</dt><dd>{moneyKnown(selected.quotePicoUsd)}{selected.quotePicoUsd === null ? '（未定价）' : '（仅本次有记录的报价）'}</dd><dt>失败码</dt><dd>{selected.failureCode ?? '无记录'}</dd><dt>模型配置</dt><dd className={styles.breakable}>{selected.modelConfigRef ?? '—'}</dd><dt>配置版本</dt><dd className={styles.breakable}>{selected.taskConfigRef ?? '—'}</dd><dt>调用标识</dt><dd className={styles.breakable}>{selected.invocationRef}</dd></dl></Drawer> : null}
+    {selected ? <Drawer title="调用与版本详情" onClose={() => setSelected(null)}><dl className={styles.definition}><dt>工作</dt><dd>{runTaskLabel(selected.taskKey, data.tasks.find(t => t.taskKey === selected.taskKey)?.label)}</dd>{selectedSourceCount !== null && <><dt>来源数</dt><dd>{selectedSourceCount}</dd></>}<dt>时间</dt><dd>{humanMoment(selected.createdAt)}</dd><dt>模型</dt><dd>{selected.connectionName} / {selected.modelId ?? '未知'}</dd><dt>状态</dt><dd>{selected.state}</dd><dt>输入 token</dt><dd>{fmt(selected.inputTokens)}</dd><dt>输出 token</dt><dd>{fmt(selected.outputTokens)}</dd><dt>实测 token</dt><dd>{fmt(selected.measuredTokens)}</dd><dt>额度占用</dt><dd>{fmt(selected.quotaHeldTokens)}</dd><dt>用量状态</dt><dd>{selected.usageState}</dd><dt>已知报价</dt><dd>{moneyKnown(selected.quotePicoUsd)}{selected.quotePicoUsd === null ? '（未定价）' : '（仅本次有记录的报价）'}</dd><dt>失败码</dt><dd>{selected.failureCode ?? '无记录'}</dd><dt>模型配置</dt><dd className={styles.breakable}>{selected.modelConfigRef ?? '—'}</dd><dt>配置版本</dt><dd className={styles.breakable}>{selected.taskConfigRef ?? '—'}</dd><dt>调用标识</dt><dd className={styles.breakable}>{selected.invocationRef}</dd></dl></Drawer> : null}
   </div>;
 }
 export function AiAdvanced({ data, action }: { data: AiSettings; action: AiAction }) {

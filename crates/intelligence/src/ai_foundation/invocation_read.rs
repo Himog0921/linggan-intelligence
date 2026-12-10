@@ -38,6 +38,17 @@ pub async fn read_history(db: &Database, query: &HistoryQuery) -> Result<Value, 
         'cacheWriteTokens',usage.cached_write_tokens::text,'reasoningTokens',usage.reasoning_tokens::text,
         'quotaHeldTokens',usage.charged_tokens::text,'legacyChargedTokens',i.legacy_charged_tokens::text,
         'quotePicoUsd',i.cost_pico_usd::text,'failureCode',i.failure_code,
+        'sourceCount',CASE
+          WHEN i.dispatch_state='not_dispatched'
+               AND i.task_key IN('topic_research','topic_work_research_points') THEN 0
+          WHEN i.dispatch_state IS DISTINCT FROM 'started' THEN NULL
+          WHEN i.task_key='topic_work_research_points' AND i.batch_ref IS NOT NULL THEN 1
+          WHEN i.task_key='topic_research' THEN (
+            SELECT CASE WHEN jsonb_typeof(dispatch.context->'sources')='array'
+                        THEN jsonb_array_length(dispatch.context->'sources') ELSE 1 END
+            FROM linggan_topic_research_dispatch dispatch
+            WHERE dispatch.invocation_ref=i.invocation_ref)
+        END,
         'createdAt',i.created_at,'finishedAt',i.finished_at)
         FROM linggan_model_invocation i JOIN linggan_ai_budget_usage usage USING(invocation_ref) JOIN linggan_model_connection_version v ON v.version_ref=i.connection_version_ref
         LEFT JOIN linggan_model_entry m ON m.model_ref=i.model_ref

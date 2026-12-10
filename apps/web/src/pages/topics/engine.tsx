@@ -816,7 +816,7 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
   }
   function readiness() {
     const counts = progress?.summary;
-    const operation = progressLoading ? "研究进度读取中" : progressError ? "研究进度读取失败" : "主题研究";
+    const operation = progressLoading ? "归属进度读取中" : progressError ? "归属进度读取失败" : "主题归属";
     const summary = counts
       ? `完成 ${number(counts.succeededStageCount)} · 失败 ${number(counts.failedStageCount)} · 待完成 ${number(counts.pendingStageCount)}`
       : "当前方法统计尚未取得";
@@ -842,8 +842,8 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
       "",
       "lgi-tm-quiet lgi-tm-research-status",
       {
-        title: `${summary}；打开主题研究与阶段回执`,
-        "aria-label": `${operation}；${summary}；打开主题研究与阶段回执`,
+        title: `${summary}；打开主题归属与阶段回执`,
+        "aria-label": `${operation}；${summary}；打开主题归属与阶段回执`,
       },
     );
   }
@@ -1043,7 +1043,7 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
       identity: "我方矩阵与观察范围",
       saved: "我的备选",
       save: "保留角度与依据",
-      research: "主题研究",
+      research: "主题归属",
       rules: "样本表现规则",
       method: "方法与统计边界",
       changes: "结构与依据变化",

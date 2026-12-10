@@ -637,9 +637,9 @@ export function createTopicDialogs(context: TopicDialogsContext) {
             </section>
             <section className={cls("lgi-tm-rail-box")}>
               <h3>{"继续研究"}</h3>
-              <p>{"选择作品后开始四阶段研究，方法与额度在 AI 设置管理。"}</p>
+              <p>{"选择作品后可发起主题归属，方法与额度在 AI 设置管理。"}</p>
 
-              {btn("主题研究与阶段回执", "research", "", "lgi-tm-quiet")}
+              {btn("主题归属与阶段回执", "research", "", "lgi-tm-quiet")}
             </section>
           </aside>
         </div>
@@ -763,7 +763,7 @@ export function createTopicDialogs(context: TopicDialogsContext) {
             ))
           : empty(
               "当前没有已研究、可引用的不同角度",
-              "已有作品可继续读；可选择作品发起主题研究。",
+              "已有作品可继续读；可选择作品发起主题归属。",
             )}
       </>
     );
