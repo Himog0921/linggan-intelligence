@@ -452,26 +452,56 @@ async fn public_browser_media_is_fenced_and_replays_after_completion() {
     );
     let database = proof_database().await;
     let app = application(&database);
-    let observation = super::super::material_projection_media_fixture::seed_media(&database).await;
     let a = Device::new();
     let b = Device::new();
     let station = register_station(&database, "媒体试点 A", 10).await.unwrap();
     let code = issue_browser_pairing_code(&database, station, Uuid::new_v4())
         .await
         .unwrap();
-    let (status, paired) = pair(&app, &code, &a).await;
-    assert_eq!(status, StatusCode::OK);
-    let installation: Uuid = serde_json::from_value(paired["installationRef"].clone()).unwrap();
+    assert_eq!(pair(&app, &code, &a).await.0, StatusCode::OK);
     let station = register_station(&database, "媒体试点 B", 10).await.unwrap();
     let code = issue_browser_pairing_code(&database, station, Uuid::new_v4())
         .await
         .unwrap();
     assert_eq!(pair(&app, &code, &b).await.0, StatusCode::OK);
-    let work: Uuid = sqlx::query_scalar(
-        "UPDATE linggan_media_acquisition_work SET state='leased',attempt_count=1,claim_generation=1,
-        claimed_by_installation_ref=$2,lease_expires_at=scope_001_now()+interval '5 minutes'
-        WHERE observation_ref=$1 AND component_kind='single' RETURNING work_ref"
-    ).bind(observation).bind(installation).fetch_one(database.pool()).await.unwrap();
+    // Make page dispatch unavailable in this disposable schema while keeping
+    // the independently admitted media observation and normal browser authorization.
+    sqlx::query("ALTER TABLE collection_dispatch_lane_fairness RENAME TO test_unavailable_dispatch_fairness")
+        .execute(database.pool())
+        .await
+        .unwrap();
+    let mut media_facts = facts();
+    media_facts["capabilities"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!("media_slots"));
+    let poll = "/api/browser/v1/poll";
+    assert_eq!(
+        send(&app, poll, Some(&a), media_facts.clone()).await.0,
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    let observation = super::super::material_projection_media_fixture::seed_media(&database).await;
+    let (status, result) = send(&app, poll, Some(&a), media_facts.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    assert_eq!(result["dispatch"]["decision"], "page_dispatch_unavailable");
+    assert_eq!(result["dispatch"]["mayExecute"], false);
+    assert_eq!(result["mediaPending"], true);
+    assert_eq!(
+        send(&app, poll, None, media_facts).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    let (status, claim) = send(
+        &app,
+        "/api/browser/v1/media-acquisitions/claim",
+        Some(&a),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{claim}");
+    assert_eq!(claim["decision"], "acquired", "{claim}");
+    assert_eq!(claim["observationRef"], json!(observation));
+    assert_eq!(claim["claimGeneration"], 1);
+    let work: Uuid = serde_json::from_value(claim["workRef"].clone()).unwrap();
 
     use sha2::{Digest, Sha256};
     let mut bytes = Vec::new();
