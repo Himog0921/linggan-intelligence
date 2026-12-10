@@ -412,6 +412,8 @@ pub(super) const FULL_MIGRATIONS: &str = concat!(
     "\n",
     include_str!("../../../../database/migrations/0277_topic_work_research_points.sql"),
     "\n",
+    include_str!("../../../../database/migrations/0278_ops_execution_input_eligibility.sql"),
+    "\n",
     "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES\n",
     "('0001_scope_001_capture_evidence', 'a0deb8d5bf6cbd3bc0b8343691167fe02170abe7469f7ba270017dada442cd98'),\n",
     "('0002_local_001_discovery', '26ae29e0e00bddd2804aebc5576e8868936af746858e61cc24769579333ecdbe'),\n",
@@ -621,4 +623,5 @@ pub(super) const FULL_MIGRATIONS: &str = concat!(
     "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0275_ops_imported_account_status','fd46b084d3c62948d166535e0802ba5e63873fe3b585c22966addd70349bfd0b');\n",
     "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0276_topic_assignment_unit','8f5688fd58b26f66835c699eae119f3b8a877d3c4e87ffb5d5a3fd82fc3a9804');\n",
     "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0277_topic_work_research_points','1f5124fe7e97337e1b01efe4aa79757e5251069ba718aea1e055d45276586848');\n",
+    "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0278_ops_execution_input_eligibility','bbd515f28ee36f2f6bc48b8082f6f7305744a9f015db5bfc4eb1cba251548a97');\n",
 );

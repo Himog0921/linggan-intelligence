@@ -347,6 +347,7 @@ impl DispatchDecision {
             Self::ControlBlocked { reason_code } => match reason_code.as_str() {
                 "domain_paused_or_unscoped" => "domain_paused_or_unscoped",
                 "collection_upgrade_recovery_only" => "collection_upgrade_recovery_only",
+                "page_dispatch_unavailable" => "page_dispatch_unavailable",
                 "risk_paused" => "risk_paused",
                 "installation_risk_cooldown" => "installation_risk_cooldown",
                 "station_unavailable" => "station_unavailable",

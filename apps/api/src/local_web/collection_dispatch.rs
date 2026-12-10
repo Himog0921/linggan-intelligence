@@ -765,12 +765,11 @@ pub(super) fn payload(decision: &DispatchDecision) -> serde_json::Value {
         }
         DispatchDecision::ControlBlocked { reason_code } => {
             payload["reasonCode"] = serde_json::json!(reason_code);
-            payload["reason"] =
-                serde_json::json!(if reason_code == "collection_upgrade_recovery_only" {
-                    "采集恢复阶段：暂停新访问，已采集数据继续交付。"
-                } else {
-                    "当前控制资格已变化，任务保持等待。"
-                });
+            payload["reason"] = serde_json::json!(match reason_code.as_str() {
+                "collection_upgrade_recovery_only" => "采集恢复阶段：暂停新访问，已采集数据继续交付。",
+                "page_dispatch_unavailable" => "页面任务暂时无法分派，已采集媒体可继续交付。",
+                _ => "当前控制资格已变化，任务保持等待。",
+            });
         }
     }
     payload

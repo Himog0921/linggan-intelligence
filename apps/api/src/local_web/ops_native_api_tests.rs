@@ -3109,8 +3109,11 @@ async fn exercise_publication_sync_author(author_matches: bool) {
     )
     .await
     .expect("the claimed exact publication must receive a detail page session");
-    let linggan_evidence::DetailPageSessionGrant::Authorized { prepared_lanes, .. } =
-        detail_session
+    let linggan_evidence::DetailPageSessionGrant::Authorized {
+        session_ref: first_session_ref,
+        prepared_lanes,
+        ..
+    } = detail_session
     else {
         panic!("the browser must be authorized to prepare detail and media delivery");
     };
@@ -3542,6 +3545,39 @@ async fn exercise_publication_sync_author(author_matches: bool) {
     assert_eq!(waiting.sync.state, "queued");
     assert_eq!(waiting.sync.last_projected_at, row.sync.last_projected_at);
     assert!(waiting.cover.available);
+
+    // A browser rejected this exact locator. The next queued Ops order must stop
+    // its own lanes and record the frozen locator identity instead of aborting dispatch.
+    sqlx::query(
+        "UPDATE collection_detail_page_session
+         SET state='stopped',stop_reason='detail_page_url_invalid',finished_at=scope_001_now()
+         WHERE session_ref=$1",
+    )
+    .bind(first_session_ref)
+    .execute(database.pool())
+    .await
+    .unwrap();
+    let dispatch = decide_dispatch(&database, &installation_ref.to_string(), &credential)
+        .await
+        .expect("a rejected Ops locator must not abort the next station poll");
+    assert!(!dispatch.permits_execution());
+    let stopped: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT capability, input_source_kind, state
+         FROM collection_execution_input_eligibility
+         WHERE object_kind='ops_publication' AND object_ref=$1 ORDER BY capability",
+    )
+    .bind(publication_ref)
+    .fetch_all(database.pool())
+    .await
+    .unwrap();
+    assert_eq!(
+        stopped,
+        ["comments", "content_detail", "media_slots", "replies"].map(|capability| (
+            capability.to_owned(),
+            "ops_execution_locator".to_owned(),
+            "input_blocked".to_owned(),
+        )),
+    );
 
     let (status, corrected) = post(
         app.clone(),

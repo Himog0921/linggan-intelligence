@@ -8,7 +8,8 @@ use axum::{
     routing::post,
 };
 use linggan_evidence::{
-    BrowserPairingError, CollectionControlError, InstallationCheckIn, PublicBrowserStation,
+    BrowserPairingError, CollectionControlError, DispatchDecision, DispatchError,
+    InstallationCheckIn, PublicBrowserStation,
     authenticate_public_browser, decide_dispatch_after_receipt, issue_browser_pairing_code,
     pair_public_browser, record_dispatch_answer, touch_public_browser,
 };
@@ -237,35 +238,52 @@ async fn poll(
     {
         return unavailable();
     }
-    match decide_dispatch_after_receipt(
+    let dispatch = decide_dispatch_after_receipt(
         database,
         &identity.key,
         &identity.credential,
         input.continue_after_receipt,
     )
-    .await
-    {
-        Ok(decision) => {
-            if input.continue_after_receipt.is_none()
-                || matches!(
-                    decision,
-                    linggan_evidence::DispatchDecision::Dispatch { .. }
-                )
-            {
-                let _ = record_dispatch_answer(database, &identity.key, &decision).await;
-            }
-            let media_pending = media::has_pending(database, station.installation_ref)
+    .await;
+    let (decision, media_pending) = match dispatch {
+        Ok(decision) => (
+            decision,
+            media::has_pending(database, station.installation_ref)
                 .await
-                .unwrap_or(false);
-            Json(json!({ "station": station, "dispatch": collection_dispatch::payload(&decision), "mediaPending": media_pending }))
-                .into_response()
+                .unwrap_or(false),
+        ),
+        Err(DispatchError::InvalidCredential | DispatchError::UnknownInstallation) => {
+            return fail(StatusCode::UNAUTHORIZED, "installation_credential_invalid");
         }
-        Err(
-            linggan_evidence::DispatchError::InvalidCredential
-            | linggan_evidence::DispatchError::UnknownInstallation,
-        ) => fail(StatusCode::UNAUTHORIZED, "installation_credential_invalid"),
-        Err(_) => unavailable(),
+        Err(_) => {
+            // Pending media has its own claim and upload authorization. A failed
+            // page dispatch must not hide already-admitted media from the station.
+            if !station.station_accepting
+                || !media::has_pending(database, station.installation_ref)
+                    .await
+                    .unwrap_or(false)
+            {
+                return unavailable();
+            }
+            (
+                DispatchDecision::ControlBlocked {
+                    reason_code: "page_dispatch_unavailable".to_owned(),
+                },
+                true,
+            )
+        }
+    };
+    if input.continue_after_receipt.is_none()
+        || matches!(decision, DispatchDecision::Dispatch { .. })
+    {
+        let _ = record_dispatch_answer(database, &identity.key, &decision).await;
     }
+    Json(json!({
+        "station": station,
+        "dispatch": collection_dispatch::payload(&decision),
+        "mediaPending": media_pending,
+    }))
+    .into_response()
 }
 
 async fn authenticated_body(
