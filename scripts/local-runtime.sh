@@ -696,6 +696,7 @@ apply_migrations() {
   apply_migration_once "0273_ops_publication_detail_session_source" "$project_root/database/migrations/0273_ops_publication_detail_session_source.sql"
   apply_migration_once "0274_ops_account_profile_and_sync_target" "$project_root/database/migrations/0274_ops_account_profile_and_sync_target.sql"
   apply_migration_once "0275_ops_imported_account_status" "$project_root/database/migrations/0275_ops_imported_account_status.sql"
+  apply_migration_once "0278_ops_execution_input_eligibility" "$project_root/database/migrations/0278_ops_execution_input_eligibility.sql"
 }
 
 case "$command_name" in
