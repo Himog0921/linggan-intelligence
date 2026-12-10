@@ -119,22 +119,27 @@ export function OpportunityCommands({ domain, week, surface, readFailed, childre
     if (!active.current && retry === null) void send({ command, requestRef: crypto.randomUUID() });
   }
 
-  const notice = <><div ref={visibleDialog ? undefined : announcement} role="status" aria-live="polite" tabIndex={-1}
-    className={feedback ? undefined : 'v7-sr-only'}>
-    {feedback ? <span>{feedback.owner && !readFailed ? `这个机会已由${feedback.owner}领取。` : feedback.message}</span> : null}
-    {archiveVisible ? <> <Link to={archive.href}>去评论研究核对归并</Link></> : null}
-  </div>
+  const retrySize = visibleDialog ? 'default' : 'compact';
+  const notice = <div className={feedback || (retry && !readFailed) ? styles.feedback : undefined}>
+    <div ref={visibleDialog ? undefined : announcement} role="status" aria-live="polite" tabIndex={-1}
+      className={feedback ? styles.feedbackText : 'v7-sr-only'}>
+      {feedback ? <span>{feedback.owner && !readFailed ? `这个机会已由${feedback.owner}领取。` : feedback.message}</span> : null}
+      {archiveVisible ? <> <Link to={archive.href}>去评论研究核对归并</Link></> : null}
+    </div>
     {retry && !readFailed ? <div className={styles.row}>
-      <ActionButton disabled={busy} onClick={() => void send(retry)}>重试操作</ActionButton>
-      <ActionButton variant="quiet" onClick={() => { setRetry(null); setFeedback(null); }}>关闭重试提示</ActionButton>
-    </div> : null}</>;
+      <ActionButton size={retrySize} disabled={busy} onClick={() => void send(retry)}>重试操作</ActionButton>
+      <ActionButton size={retrySize} variant="quiet" onClick={() => { setRetry(null); setFeedback(null); }}>关闭重试提示</ActionButton>
+    </div> : null}
+  </div>;
+  // 正常时回执跟随页面工具栏或决策栏；读取失败时页面主体已换成错误区，回执留在错误区上方。
+  const slot = visibleDialog || readFailed ? null : notice;
 
-  return <Commands.Provider value={{ blocked: busy || retry !== null, replacement, open: target => {
+  return <Commands.Provider value={{ blocked: busy || retry !== null, replacement, notice: slot, open: target => {
     if (active.current || retry !== null) return;
     setFeedback(null);
     setDialog(target);
   }, run }}>
-    {visibleDialog ? null : notice}
+    {!visibleDialog && readFailed ? notice : null}
     {children}
     {visibleDialog ? <OpportunityCommandDialog target={visibleDialog} busy={busy} retrying={retry !== null} notice={notice}
       close={() => setDialog(null)} fallback={() => announcement.current} submit={run} /> : null}

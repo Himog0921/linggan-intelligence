@@ -18,6 +18,7 @@ let nativeOnly = false;
 let persistedSync = false;
 let foreignSync = false;
 let accountFixture = false;
+let importedOperatingStatus: "active" | "paused" | null = null;
 const ownAccount = {
   ref: 'my-xhs', source: 'native', platform: 'xhs', name: '合成账号', domainRef: 'd1',
   profileUrl: null, deviceCode: null, followerCount: null, ipLocation: null,
@@ -49,6 +50,7 @@ beforeEach(() => {
   persistedSync = false;
   foreignSync = false;
   accountFixture = false;
+  importedOperatingStatus = null;
   fieldConflict = false;
   collectedPreview = false;
   twoPublications = false;
@@ -70,6 +72,14 @@ beforeEach(() => {
         recordRef: 'created-account', resultingVersion: 1, replayed: false,
       } }), { status: 201, headers: { 'Content-Type': 'application/json' } });
     }
+    if (endpoint === 'operating-status' && options?.method === 'POST') {
+      const input = JSON.parse(String(options.body));
+      importedOperatingStatus = input.status;
+      return new Response(JSON.stringify({ receipt: {
+        requestRef: input.requestId, outcome: 'accepted', code: 'accepted',
+        recordRef: 'my-xhs', resultingVersion: 2, replayed: false,
+      } }), { headers: { 'Content-Type': 'application/json' } });
+    }
     if (endpoint === 'publication-syncs') return new Response(JSON.stringify({
       requestRef: 'sync-request', selectedCount: 1, replayed: false, items: [{
         publicationRef: 'pub', decision: 'accepted', code: 'accepted', acquisitionRequestRef: 'request', workOrderRef: 'work-order',
@@ -87,8 +97,12 @@ beforeEach(() => {
     : endpoint === 'summary' ? {
       asOf: nativeOnly ? null : asOf, nativeDataPresent: nativeOnly, month: '2026-10', activeAccounts: 1, ledgerAccounts: 1, monthPublished: 1,
       effectivePublication: { state: 'not_connected' }, monthFollowersGained: { value: null, scope: 'all_businesses' }, monthHits: null,
-    } : endpoint === 'accounts' ? { asOf: noAccounts ? null : asOf, total: 0, active: 0, responsibles: [{ memberRef: 'm-zhou', displayName: '周木' }], items: accountFixture ? [ownAccount] : [] }
-    : endpoint === 'daily' ? { asOf, operators: ['合成同名'], limit: 200, scope: 'all_businesses', items: [
+    } : endpoint === 'accounts' ? { asOf: noAccounts ? null : asOf, total: 0, active: 0, responsibles: [{ memberRef: 'm-zhou', displayName: '周木' }], items: importedOperatingStatus ? [{
+      ...ownAccount, source: 'imported', nativeVersion: null, nativeState: null,
+      status: importedOperatingStatus, statusVersion: importedOperatingStatus === 'active' ? 1 : 2,
+    }] : accountFixture ? [ownAccount] : [] }
+    : endpoint === 'daily' ? { asOf, operators: ['合成同名'], limit: 200, scope: 'all_businesses',
+      progress: [{ date: historicalDaily.businessDate, weekday: historicalDaily.weekday, expected: 3, submitted: 2, missing: ['合成未填成员'] }], items: [
       historicalDaily,
       { ...historicalDaily, ref: 'mine', source: 'native', nativeVersion: 1, execution: 'done' },
       { ...historicalDaily, ref: 'other', source: 'native', nativeVersion: 1, memberRef: 'member-2', published: 0, execution: 'not_published' },
@@ -354,9 +368,11 @@ it('filters accounts by the currently responsible member ref and keeps publicati
 
 it('counts each verified member once per day and only offers edits for the signed-in owner', async () => {
   show('/ops/daily?domain=d1');
-  const summary = await screen.findByRole('rowheader', { name: /1 \/ 2 人完成/ });
+  const summary = await screen.findByRole('rowheader', { name: /2 \/ 3 人已填报/ });
   expect(within(summary).getByText('1 条日报未核对人员')).toBeInTheDocument();
-  expect(within(summary).getByText(/未完成/)).toHaveTextContent('1');
+  expect(within(summary).getByText('未填报 合成未填成员')).toBeInTheDocument();
+  const withoutPublication = screen.getByText('无发布登记').closest('tr');
+  expect(withoutPublication).toHaveTextContent('已填报');
   expect(within(summary).queryByText(/待补阅读量/)).not.toBeInTheDocument();
   expect(screen.getAllByRole('button', { name: '编辑' })).toHaveLength(1);
   expect(screen.getByRole('button', { name: '仅本人可编辑' })).toBeDisabled();
@@ -367,4 +383,19 @@ it('clears a responsible filter after the current response confirms there is no 
   await waitFor(() => expect(screen.getByLabelText('路由位置')).toHaveTextContent(/^\/ops\/accounts\?domain=d1$/));
   expect(screen.getByRole('button', { name: '全部' })).toHaveAttribute('aria-pressed', 'true');
   expect(screen.queryByText('已选负责人')).not.toBeInTheDocument();
+});
+
+
+it('edits the operating status directly on an imported account and reads the saved status back into the row', async () => {
+  importedOperatingStatus = 'active';
+  show('/ops/accounts?domain=d1');
+  fireEvent.click(await screen.findByRole('button', { name: '编辑合成账号的运营状态：运营中' }));
+  const dialog = within(screen.getByRole('dialog', { name: '编辑运营状态' }));
+  expect(dialog.getByRole('combobox', { name: '运营状态' })).toHaveValue('active');
+  expect(dialog.getByRole('button', { name: '保存状态' })).toBeDisabled();
+  fireEvent.change(dialog.getByRole('combobox', { name: '运营状态' }), { target: { value: 'paused' } });
+  fireEvent.click(dialog.getByRole('button', { name: '保存状态' }));
+  expect(await screen.findByRole('button', { name: '编辑合成账号的运营状态：暂停' })).toBeInTheDocument();
+  expect(requestBodies).toContainEqual({ requestId: expect.any(String), status: 'paused', expectedVersion: 1 });
+  expect(screen.queryByRole('dialog', { name: '编辑运营状态' })).toBeNull();
 });

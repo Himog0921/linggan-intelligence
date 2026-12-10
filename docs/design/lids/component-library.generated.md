@@ -11,8 +11,9 @@
 - 实现：[apps/web/src/shared/ActionButton.tsx](../../../apps/web/src/shared/ActionButton.tsx)
 - 样式：[apps/web/src/shared/ActionButton.module.css](../../../apps/web/src/shared/ActionButton.module.css)
 - 变体/触发：primary / ink / outline / soft / danger / quiet / loading
+- 尺寸：default / compact
 - 状态：idle / focus / disabled / pending / rejected / unconfirmed
-- 负责：原生button与显式type；忙碌禁用与aria-busy；M2材质和标签宽度
+- 负责：原生button与显式type；忙碌禁用与aria-busy；M2材质和标签宽度；default与compact两档尺寸（compact参数见control-material.json的C09-COMPACT-001）
 - 页面负责：导航资格；权限判断；真实成功回执
 - 测试：apps/web/src/shared/ActionButton.test.tsx
 - 展示：apps/web/design-system/dsReview/ui.jsx（引用同一真实组件）

@@ -118,7 +118,7 @@ pub(super) async fn daily_output(
     let followers = sqlx::query(
         "SELECT business_date::text AS day, operator_name AS operator, followers_gained \
            FROM linggan_ops_daily_report \
-          WHERE missing_since_batch_ref IS NULL AND business_date BETWEEN $1::date AND $2::date \
+          WHERE missing_since_batch_ref IS NULL AND push_cards_count IS NULL AND business_date BETWEEN $1::date AND $2::date \
             AND (source_system='linggan_native' OR business_date <= $3::date) \
             AND followers_gained IS NOT NULL ORDER BY 1,2",
     )

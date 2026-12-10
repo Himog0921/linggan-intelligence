@@ -51,7 +51,32 @@ pub struct OpsDailyPage {
     pub limit: i64,
     pub operators: Vec<String>,
     pub items: Vec<OpsDailyItem>,
+    pub progress: Vec<OpsDailyProgress>,
 }
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpsDailyProgress {
+    pub date: String,
+    pub weekday: &'static str,
+    pub expected: i64,
+    pub submitted: i64,
+    pub missing: Vec<String>,
+}
+
+/// Current production reporting roster. Apply viewer scope and activation date separately.
+pub(super) const REPORTING_ROSTER: &str = "reporting_roster AS ( \
+    SELECT member_ref,display_name,push_cards_only, \
+           (coalesce(activated_at,created_at) AT TIME ZONE 'Asia/Shanghai')::date AS since \
+      FROM linggan_ops_member m \
+     WHERE state='active' AND NOT ops_test_member \
+       AND (push_cards_only OR EXISTS ( \
+         SELECT 1 FROM linggan_ops_account a \
+          LEFT JOIN linggan_ops_imported_account_status_current os USING(account_ref) \
+         WHERE a.current_responsible_member_ref=m.member_ref \
+           AND (a.ledger_state='in_ledger' OR a.native_record_state='active') \
+           AND coalesce(os.status,a.status)='active' \
+       )))";
 
 /// Resolved owners use stable member identity. Only unresolved historical rows are matched by
 /// stored display name. The native report takes precedence in cumulative metrics for a member-day.
@@ -103,16 +128,22 @@ const DAILY_SQL: &str = "publication_owners AS ( \
            AND (pd.member_ref=d.member_ref OR (d.member_ref IS NULL AND pd.unresolved_name=d.operator_name)) \
      WHERE ($4::uuid[] IS NULL OR d.member_ref=ANY($4))), \
   daily_totals AS ( \
-  SELECT daily_ref, source_record_id, source_system, native_version, business_date::text AS business_date, extract(isodow FROM business_date)::int AS isodow, \
-         operator_name, member_ref, links_opened_count, followers_gained, push_cards_count, push_cards_only, published, hits, pending_overdue, \
-         (sum(followers_gained) FILTER (WHERE day_rank=1) OVER month_window)::bigint AS month_followers, \
-         (sum(published) FILTER (WHERE day_rank=1) OVER month_window)::bigint AS month_published \
-    FROM days \
-  WINDOW month_window AS (PARTITION BY member_ref, unresolved_name, date_trunc('month', business_date) \
-                          ORDER BY business_date RANGE UNBOUNDED PRECEDING)) \
-  SELECT * FROM daily_totals WHERE ($1::text IS NULL OR operator_name=$1) \
-   ORDER BY business_date DESC, operator_name, daily_ref \
-   LIMIT $3";
+    SELECT days.*, \
+           (sum(followers_gained) FILTER (WHERE day_rank=1 AND push_cards_count IS NULL) OVER month_window)::bigint AS month_followers \
+      FROM days \
+    WINDOW month_window AS (PARTITION BY member_ref, unresolved_name, date_trunc('month', business_date) \
+                            ORDER BY business_date RANGE UNBOUNDED PRECEDING)), \
+  recent AS (SELECT * FROM daily_totals WHERE ($1::text IS NULL OR operator_name=$1) \
+             ORDER BY business_date DESC, operator_name, daily_ref LIMIT $3) \
+  SELECT r.daily_ref,r.source_record_id,r.source_system,r.native_version,r.business_date::text AS business_date, \
+         extract(isodow FROM r.business_date)::int AS isodow,r.operator_name,r.member_ref,r.links_opened_count, \
+         r.followers_gained,r.push_cards_count,r.push_cards_only,r.published,r.hits,r.pending_overdue,r.month_followers, \
+         coalesce(month.published,0)::bigint AS month_published \
+    FROM recent r \
+    LEFT JOIN LATERAL (SELECT sum(pd.published) AS published FROM per_day pd \
+       WHERE (pd.member_ref=r.member_ref OR (r.member_ref IS NULL AND pd.unresolved_name=r.unresolved_name)) \
+         AND pd.business_date BETWEEN date_trunc('month',r.business_date)::date AND r.business_date) month ON true \
+   ORDER BY r.business_date DESC,r.operator_name,r.daily_ref";
 
 pub async fn read_ops_daily(
     database: &Database,
@@ -144,8 +175,9 @@ pub async fn read_ops_daily_scoped(
     .await?;
     let items = rows.iter().map(item).collect::<Result<Vec<_>, _>>()?;
     let operators = names(
-        sqlx::query(
-            "SELECT DISTINCT d.operator_name FROM linggan_ops_daily_report d \
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "WITH {REPORTING_ROSTER} \
+             SELECT d.operator_name FROM linggan_ops_daily_report d \
                LEFT JOIN LATERAL ( \
                    SELECT resolved_member_ref FROM linggan_ops_historical_owner_resolution \
                     WHERE d.source_system='content_workbench' AND daily_ref=d.daily_ref \
@@ -157,19 +189,68 @@ pub async fn read_ops_daily_scoped(
                     OR (d.source_system='content_workbench' AND historical.resolved_member_ref IS NULL \
                       AND active.display_name=d.operator_name))) \
                 AND ($1::uuid[] IS NULL OR coalesce(d.native_member_ref,historical.resolved_member_ref)=ANY($1)) \
-              ORDER BY 1",
-        )
+              UNION SELECT r.display_name FROM reporting_roster r WHERE ($1::uuid[] IS NULL OR r.member_ref=ANY($1)) \
+              ORDER BY 1"
+        )))
         .bind(member_refs)
         .fetch_all(database.pool())
         .await?,
     )?;
+    let progress = read_daily_progress(database, &items, operator, member_refs, limit).await?;
     Ok(OpsDailyPage {
         as_of: read_ops_as_of(database).await?,
         scope: "all_businesses",
         limit,
         operators,
         items,
+        progress,
     })
+}
+
+async fn read_daily_progress(
+    database: &Database,
+    items: &[OpsDailyItem],
+    operator: Option<&str>,
+    member_refs: Option<&[Uuid]>,
+    limit: i64,
+) -> Result<Vec<OpsDailyProgress>, OpsReadError> {
+    let dates: Vec<&str> = items.iter().filter(|item| item.source == "native")
+        .map(|item| item.business_date.as_str()).collect();
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "WITH {REPORTING_ROSTER}, \
+              clock AS (SELECT (now() AT TIME ZONE 'Asia/Shanghai')::date AS today, \
+                    (SELECT min(business_date) FROM linggan_ops_daily_report WHERE source_system='linggan_native') AS since), \
+              recent AS (SELECT business_date FROM linggan_ops_daily_report \
+                          WHERE source_system='linggan_native' AND missing_since_batch_ref IS NULL \
+                            AND ($3::uuid[] IS NULL OR native_member_ref=ANY($3)) \
+                          ORDER BY business_date DESC LIMIT $4), \
+              days AS (SELECT date::date FROM unnest($1::text[]) AS date \
+                       UNION SELECT business_date FROM recent \
+                       UNION SELECT day FROM clock, LATERAL (VALUES (today),(today-1)) AS latest(day) WHERE day>=since), \
+              reports AS (SELECT days.date,r.display_name,CASE WHEN r.push_cards_only THEN d.push_cards_count IS NOT NULL \
+                    ELSE d.push_cards_count IS NULL AND (d.links_opened_count IS NOT NULL OR d.followers_gained IS NOT NULL) END AS submitted \
+                 FROM days JOIN reporting_roster r ON r.since<=days.date \
+                 LEFT JOIN linggan_ops_daily_report d ON d.native_member_ref=r.member_ref AND d.business_date=days.date \
+                     AND d.source_system='linggan_native' AND d.missing_since_batch_ref IS NULL \
+                WHERE ($2::text IS NULL OR r.display_name=$2) AND ($3::uuid[] IS NULL OR r.member_ref=ANY($3))) \
+         SELECT date::text AS date,extract(isodow FROM date)::int AS isodow,count(*) AS expected, \
+                count(*) FILTER (WHERE submitted) AS submitted, \
+                coalesce(array_agg(display_name ORDER BY display_name) FILTER (WHERE NOT submitted),ARRAY[]::text[]) AS missing \
+           FROM reports GROUP BY date ORDER BY date DESC"
+    )))
+    .bind(&dates)
+    .bind(operator)
+    .bind(member_refs)
+    .bind(limit)
+    .fetch_all(database.pool())
+    .await?;
+    rows.iter().map(|row| Ok(OpsDailyProgress {
+        date: row.try_get("date")?,
+        weekday: weekday(row.try_get("isodow")?),
+        expected: row.try_get("expected")?,
+        submitted: row.try_get("submitted")?,
+        missing: row.try_get("missing")?,
+    })).collect()
 }
 
 fn item(row: &sqlx::postgres::PgRow) -> Result<OpsDailyItem, OpsReadError> {
@@ -197,7 +278,7 @@ fn item(row: &sqlx::postgres::PgRow) -> Result<OpsDailyItem, OpsReadError> {
         followers_gained: followers,
         push_cards_count: push_cards.map(i64::from),
         push_cards_only,
-        add_rate: add_rate(followers, links),
+        add_rate: if push_cards.is_some() { None } else { add_rate(followers, links) },
         hits: row.try_get("hits")?,
         month_followers_gained: row.try_get("month_followers")?,
         month_published: row.try_get("month_published")?,

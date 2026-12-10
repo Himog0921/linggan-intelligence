@@ -26,4 +26,10 @@ describe('V8 ActionButton request and focus boundaries', () => {
     const view=render(<ActionButton variant="loading">处理中</ActionButton>);expect(screen.getByRole('button',{name:'处理中'})).toBeDisabled();
     view.rerender(<ActionButton type="submit" aria-label="提交作品">保存</ActionButton>);expect(screen.getByRole('button',{name:'提交作品'})).toHaveAttribute('type','submit');
   });
+  it('keeps the same role and adds only the compact size marker', () => {
+    const view=render(<ActionButton variant="ink">领取</ActionButton>);
+    const button=screen.getByRole('button',{name:'领取'});expect(button).not.toHaveAttribute('data-size');
+    view.rerender(<ActionButton variant="ink" size="compact">领取</ActionButton>);
+    expect(button).toHaveAttribute('data-size','compact');expect(button).toHaveAttribute('data-variant','ink');expect(button).toHaveAttribute('type','button');
+  });
 });

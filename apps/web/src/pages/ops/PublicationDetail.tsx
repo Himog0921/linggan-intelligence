@@ -1,5 +1,6 @@
 import { PersonName } from "./PersonName";
-import { useState } from 'react';
+import { useEffect, useState, type CSSProperties } from 'react';
+import { createPortal } from 'react-dom';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import { ActionButton } from '../../shared/ActionButton';
@@ -17,15 +18,17 @@ export type PublicationCreationLink = {
   revisionId: string;
 };
 
-export function PublicationDetail({ detail, isAdmin, snapshotLinks, close }: {
+export function PublicationDetail({ detail, isAdmin, snapshotLinks, close, correctLink }: {
   detail: api.Publication;
   isAdmin: boolean;
   snapshotLinks?: PublicationCreationLink[];
   close: () => void;
+  correctLink?: () => void;
 }) {
   const [previewOpen, setPreviewOpen] = useState(false);
   const [viewRevision, setViewRevision] = useState(false);
   const creation = detail.creation;
+  const authorMismatch = detail.sync.state === 'author_mismatch';
   // The lens uses frozen membership and counts, while the ledger fields are read live.
   // Require the same immutable link, including when an unlink is followed by a re-link.
   const snapshotMatch = snapshotLinks === undefined || (creation && snapshotLinks.some(link =>
@@ -83,8 +86,14 @@ export function PublicationDetail({ detail, isAdmin, snapshotLinks, close }: {
               </div>
             </section>
           </div>
-          <details className={c('ops-detail-status')} open={conflictingFields(detail.fieldAdoption).length > 0}>
-            <summary>登记与采集状态 <MediaTag media={detail.media} /></summary>
+          <details className={c('ops-detail-status')} open={authorMismatch || conflictingFields(detail.fieldAdoption).length > 0}>
+            <summary>登记与采集状态 {authorMismatch ? <Tag tone="danger">作者不匹配</Tag> : <MediaTag media={detail.media} />}</summary>
+            {authorMismatch ? <div className={c('ops-link-correction')}>
+              <p>登记账号为「{detail.account?.name ?? '未知'}」。
+                {detail.sync.observedAuthor ? `实际作者为「${detail.sync.observedAuthor}」。` : '采集核验发现笔记属于其他账号。'}
+                请核对发布链接。</p>
+              {correctLink ? <ActionButton onClick={correctLink}>修改链接</ActionButton> : null}
+            </div> : null}
             <p className={c('ops-note')}>{detail.source === 'native' ? '运营台账登记' : '工作台历史迁入'} · 平台发布状态未核验</p>
             {isAdmin ? <HistoricalOwnerTag publication={detail} /> : null}
             <p className={c('ops-note')}>{mediaLabels[detail.media.state]}{detail.media.observed ? `（已观察 ${detail.media.observed}，本地可用 ${detail.media.available}，失败 ${detail.media.failed}，当前不可用 ${detail.media.unavailable}）` : ''}</p>
@@ -123,16 +132,58 @@ function previewUrl(publication: api.Publication) {
 function previewLabel(publication: api.Publication) {
   return publication.cover.source === 'collected_image' ? '正文图片预览' : '封面';
 }
-export function PublicationPreview({ publication, onOpen }: { publication: api.Publication; onOpen: () => void }) {
+export function PublicationPreview({ publication, onOpen, enlargeOnHover = false }: {
+  publication: api.Publication;
+  onOpen: () => void;
+  enlargeOnHover?: boolean;
+}) {
   const label = previewLabel(publication);
   const url = previewUrl(publication);
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const [anchor, setAnchor] = useState<DOMRect | null>(null);
   const failed = failedUrl === url;
-  return <button type="button" className={c('ops-cover')} aria-label={`查看${label === '封面' ? '封面大图' : label}`}
-    title={failed ? '图片暂时无法读取，点击查看或重试' : label} onClick={onOpen}>
-    {failed ? <span className={c('ops-note')}>失效</span> :
-      <img src={url} alt={label} loading="lazy" onError={() => setFailedUrl(url)} />}
-  </button>;
+  const closePreview = () => setAnchor(null);
+  useEffect(() => {
+    if (!anchor) return;
+    const dismiss = () => setAnchor(null);
+    const escape = (event: KeyboardEvent) => { if (event.key === "Escape") dismiss(); };
+    window.addEventListener("scroll", dismiss, true);
+    window.addEventListener("resize", dismiss);
+    document.addEventListener("keydown", escape);
+    return () => {
+      window.removeEventListener("scroll", dismiss, true);
+      window.removeEventListener("resize", dismiss);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [anchor]);
+  return <>
+    <button type="button" className={c('ops-cover')} aria-label={`查看${label === '封面' ? '封面大图' : label}`}
+      title={failed ? '图片暂时无法读取，点击查看或重试' : label}
+      onPointerEnter={enlargeOnHover ? event => {
+        if (event.pointerType !== 'touch') setAnchor(event.currentTarget.getBoundingClientRect());
+      } : undefined}
+      onPointerLeave={enlargeOnHover ? closePreview : undefined}
+      onFocus={enlargeOnHover ? event => {
+        if (event.currentTarget.matches(':focus-visible')) setAnchor(event.currentTarget.getBoundingClientRect());
+      } : undefined}
+      onBlur={enlargeOnHover ? closePreview : undefined}
+      onClick={() => { closePreview(); onOpen(); }}>
+      {failed ? <span className={c('ops-note')}>失效</span> :
+        <img src={url} alt={label} loading="lazy" onError={() => setFailedUrl(url)} />}
+    </button>
+    {anchor && !failed ? createPortal(
+      <div className={c('ops-cover-hover')} aria-hidden="true"
+        style={{
+          '--ops-preview-anchor': `${anchor.top + anchor.height / 2}px`,
+          left: anchor.left,
+          right: window.innerWidth - anchor.right,
+        } as CSSProperties}
+        data-side={anchor.left >= window.innerWidth - anchor.right ? 'left' : 'right'}>
+        <img src={url} alt="" />
+      </div>,
+      document.body,
+    ) : null}
+  </>;
 }
 
 export function PublicationCover({ publication, close }: { publication: api.Publication; close: () => void }) {
@@ -164,6 +215,7 @@ export function HistoricalOwnerTag({ publication, compact = false }: { publicati
 
 const mediaLabels: Record<api.Publication["media"]["state"], string> = {
   not_requested: "未请求采集媒体",
+  author_mismatch: "作者不匹配，图片未采用",
   waiting_for_slots: "等待读取图片/视频",
   processing: "图片/视频处理中",
   partial: "媒体部分可用",
@@ -172,11 +224,12 @@ const mediaLabels: Record<api.Publication["media"]["state"], string> = {
   unavailable: "媒体当前不可用",
 };
 const compactMediaLabels: Record<api.Publication['media']['state'], string> = {
-  not_requested: '未采集', waiting_for_slots: '等待媒体', processing: '处理中',
+  not_requested: '未采集',
+  author_mismatch: '未采用', waiting_for_slots: '等待媒体', processing: '处理中',
   partial: '部分可用', available: '媒体可用', failed: '媒体失败', unavailable: '媒体不可用',
 };
 export function MediaTag({ media, besidePreview = false }: { media: api.Publication["media"]; besidePreview?: boolean }) {
-  const tone = media.state === "available" ? "success" : media.state === "failed" || media.state === "partial" || media.state === "unavailable" ? "warning" : undefined;
+  const tone = media.state === "available" ? "success" : media.state === "author_mismatch" ? "danger" : media.state === "failed" || media.state === "partial" || media.state === "unavailable" ? "warning" : undefined;
   const title = media.observed
     ? `已观察 ${media.observed} 项；本地验证 ${media.available} 项；失败 ${media.failed} 项；当前不可用 ${media.unavailable} 项。远程地址不等于可用媒体。`
     : "媒体状态独立于文字回填；远程地址不等于本地可用资源。";

@@ -95,7 +95,7 @@ it("keeps batch receipts positionally bound to their submitted request identitie
 });
 it("keeps native daily provenance, version, and null metrics distinct", () => {
   const page = api.daily({
-    asOf: null, scope: "all_businesses", limit: 200, operators: ["甲"], items: [{
+    asOf: null, scope: "all_businesses", limit: 200, progress: [], operators: ["甲"], items: [{
       ref: "daily", source: "native", nativeVersion: 1, businessDate: "2026-10-23", weekday: "五", operator: "甲",
       published: 0, linksOpened: null, followersGained: 0, addRate: null, hits: 0,
       monthFollowersGained: 0, monthPublished: 0, execution: "not_published",
@@ -110,6 +110,7 @@ it("rejects invalid state enums rather than inferring a platform or execution st
       asOf: null,
       scope: "all_businesses",
       limit: 200,
+      progress: [],
       operators: [],
       items: [
         {
@@ -153,6 +154,7 @@ it("requires asOf to be present; explicit null alone means never imported", () =
     api.daily({
       scope: "all_businesses",
       limit: 200,
+      progress: [],
       operators: [],
       items: [],
     }),
