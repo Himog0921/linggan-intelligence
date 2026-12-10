@@ -184,8 +184,6 @@ const LOCAL_PRODUCER_TASK_CREATION_PATH: &str = "/api/local/producer/tasks";
 const LOCAL_PRODUCER_ATTEMPT_START_PATH: &str = "/api/local/producer/runtime-attempts";
 const LOCAL_PRODUCER_SUBMISSION_PATH: &str = "/api/local/producer/runtime-submissions";
 const MEDIA_ACQUISITION_CLAIM_PATH: &str = "/api/local/producer/media-acquisitions/claim";
-#[cfg(test)]
-const LIDS_TOKEN_DOCUMENT: &str = include_str!("../../../docs/design/lids/tokens.md");
 
 #[derive(Clone)]
 struct LocalWebState {
