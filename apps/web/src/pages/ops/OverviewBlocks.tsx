@@ -85,54 +85,57 @@ export function Target({
                 </svg>
               </button>
             </div>
-            <b data-state={t.state === "not_set" ? "unknown" : undefined}>
-              {t.state === "set" ? f.number(rev?.targetValue) : "未设定"}
-            </b>
+            {t.state === "not_set" && <b data-state="unknown">未设定</b>}
           </div>
           {t.state === "not_set" ? (
             <p className={c("ops-note-line")}>没设目标时不估算、不判断节奏。</p>
           ) : (
-            <>
-              <div
-                className={c("ops-progress")}
-                role="img"
-                aria-label={`完成 ${f.percent(t.achievedPct)}，时间进度 ${f.percent(t.timeProgressPct)}`}
-                style={
-                  {
-                    "--ops-fill": `${Math.min(t.achievedPct || 0, 100)}%`,
-                    "--ops-time": `${Math.min(t.timeProgressPct || 0, 100)}%`,
-                  } as CSSProperties
-                }
-              >
-                <i />
-                <b />
+            <div className={c("ops-target-body")}>
+              <div className={c("ops-target-meter")}>
+                <b className={c("ops-target-value")}>{f.number(rev?.targetValue)}</b>
+                <div
+                  className={c("ops-progress")}
+                  role="img"
+                  aria-label={`完成 ${f.percent(t.achievedPct)}，时间进度 ${f.percent(t.timeProgressPct)}`}
+                  style={
+                    {
+                      "--ops-fill": `${Math.min(t.achievedPct || 0, 100)}%`,
+                      "--ops-time": `${Math.min(t.timeProgressPct || 0, 100)}%`,
+                    } as CSSProperties
+                  }
+                >
+                  <i />
+                  {t.timeProgressPct !== null && <b />}
+                </div>
               </div>
               <dl className={c("ops-target-grid")}>
                 {[
-                  [
-                    "本期已完成",
-                    t.periodFollowers !== null
-                      ? `${f.number(t.periodFollowers)}（${f.percent(t.achievedPct)}）`
-                      : "这段时间未记录加微数",
-                  ],
-                  [
-                    "时间进度",
-                    t.timeProgressPct !== null
-                      ? `${f.percent(t.timeProgressPct)}（按已迁入 ${t.elapsedDays} 天）`
-                      : "—",
-                  ],
-                  ["每日还需", f.number(t.dailyNeeded)],
-                  ["预计周期末", f.number(t.projectedEnd)],
-                ].map(([label, value]) => (
+                  {
+                    label: "本期已完成",
+                    value: t.periodFollowers,
+                    text: f.number(t.periodFollowers),
+                    note: t.achievedPct !== null ? `（${f.percent(t.achievedPct)}）` : null,
+                  },
+                  {
+                    label: "时间进度",
+                    value: t.timeProgressPct,
+                    text: f.percent(t.timeProgressPct),
+                    note: t.elapsedDays !== null ? `（按已迁入 ${t.elapsedDays} 天）` : null,
+                  },
+                  { label: "每日还需", value: t.dailyNeeded, text: f.number(t.dailyNeeded) },
+                  { label: "预计周期末", value: t.projectedEnd, text: f.number(t.projectedEnd) },
+                ].map(({ label, value, text, note }) => (
                   <div key={label}>
                     <dt>{label}</dt>
-                    <dd>{value}</dd>
+                    <dd data-state={value === null ? "unknown" : undefined}>
+                      {text}
+                      {value !== null && note && <small>{note}</small>}
+                    </dd>
                   </div>
                 ))}
               </dl>
-            </>
+            </div>
           )}
-
         </>
       )}
     </div>
