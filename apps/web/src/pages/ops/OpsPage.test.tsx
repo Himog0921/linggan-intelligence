@@ -101,7 +101,8 @@ beforeEach(() => {
       ...ownAccount, source: 'imported', nativeVersion: null, nativeState: null,
       status: importedOperatingStatus, statusVersion: importedOperatingStatus === 'active' ? 1 : 2,
     }] : accountFixture ? [ownAccount] : [] }
-    : endpoint === 'daily' ? { asOf, operators: ['合成同名'], limit: 200, scope: 'all_businesses', items: [
+    : endpoint === 'daily' ? { asOf, operators: ['合成同名'], limit: 200, scope: 'all_businesses',
+      progress: [{ date: historicalDaily.businessDate, weekday: historicalDaily.weekday, expected: 3, submitted: 2, missing: ['合成未填成员'] }], items: [
       historicalDaily,
       { ...historicalDaily, ref: 'mine', source: 'native', nativeVersion: 1, execution: 'done' },
       { ...historicalDaily, ref: 'other', source: 'native', nativeVersion: 1, memberRef: 'member-2', published: 0, execution: 'not_published' },
@@ -367,9 +368,11 @@ it('filters accounts by the currently responsible member ref and keeps publicati
 
 it('counts each verified member once per day and only offers edits for the signed-in owner', async () => {
   show('/ops/daily?domain=d1');
-  const summary = await screen.findByRole('rowheader', { name: /1 \/ 2 人完成/ });
+  const summary = await screen.findByRole('rowheader', { name: /2 \/ 3 人已填报/ });
   expect(within(summary).getByText('1 条日报未核对人员')).toBeInTheDocument();
-  expect(within(summary).getByText(/未完成/)).toHaveTextContent('1');
+  expect(within(summary).getByText('未填报 合成未填成员')).toBeInTheDocument();
+  const withoutPublication = screen.getByText('无发布登记').closest('tr');
+  expect(withoutPublication).toHaveTextContent('已填报');
   expect(within(summary).queryByText(/待补阅读量/)).not.toBeInTheDocument();
   expect(screen.getAllByRole('button', { name: '编辑' })).toHaveLength(1);
   expect(screen.getByRole('button', { name: '仅本人可编辑' })).toBeDisabled();

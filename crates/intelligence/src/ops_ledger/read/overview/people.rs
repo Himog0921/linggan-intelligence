@@ -177,7 +177,7 @@ async fn daily_rows(
                 sum(links_opened_count) FILTER (WHERE business_date BETWEEN $3::date AND $4::date)::bigint AS prev_links, \
                 sum(followers_gained) FILTER (WHERE business_date BETWEEN $3::date AND $4::date)::bigint AS prev_followers \
            FROM linggan_ops_daily_report \
-          WHERE missing_since_batch_ref IS NULL \
+          WHERE missing_since_batch_ref IS NULL AND push_cards_count IS NULL \
             AND (links_opened_count IS NOT NULL OR followers_gained IS NOT NULL) \
             AND (source_system='linggan_native' OR business_date <= $5::date) \
             AND (business_date BETWEEN $1::date AND $2::date OR business_date BETWEEN $3::date AND $4::date) \
@@ -199,7 +199,7 @@ async fn sparkline_rows(
     sqlx::query(
         "SELECT operator_name AS operator, (business_date - ($1::date - 6))::int AS day_index, followers_gained \
            FROM linggan_ops_daily_report \
-          WHERE missing_since_batch_ref IS NULL \
+          WHERE missing_since_batch_ref IS NULL AND push_cards_count IS NULL \
             AND business_date BETWEEN $1::date - 6 AND $1::date \
             AND (source_system='linggan_native' OR business_date <= $2::date) \
             AND followers_gained IS NOT NULL",

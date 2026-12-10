@@ -1083,8 +1083,21 @@ async fn native_only_summary_is_available_without_forging_an_import_batch() {
     assert_eq!(page.matrix.cells.first().map(|row| row.published), Some(1));
     assert!(!page.matrix.accounts[0].retired, "an active native account is still in use");
 
+    // December 6 has a publication and no daily report. It must still be in the monthly count.
     let (status, result) = post(
-        app, "/api/local/ops/native/daily-reports", Some(&cookie),
+        app.clone(), "/api/local/ops/native/publications", Some(&cookie),
+        json!({
+            "requestId": Uuid::new_v4(), "accountRef": account_ref,
+            "publicationUrl": "https://www.xiaohongshu.com/explore/6650a1b2c3d4e5f60718293b",
+            "publishedOn": "2026-12-06"
+        }),
+    ).await;
+    assert_eq!(status, StatusCode::CREATED, "{result}");
+    sqlx::query("UPDATE linggan_ops_member SET activated_at='2026-12-01T00:00:00Z' WHERE member_ref=$1")
+        .bind(owner).execute(database.pool()).await.unwrap();
+
+    let (status, result) = post(
+        app.clone(), "/api/local/ops/native/daily-reports", Some(&cookie),
         json!({"requestId": Uuid::new_v4(), "businessDate": "2026-12-08", "followersGained": 0}),
     ).await;
     assert_eq!(status, StatusCode::CREATED, "{result}");
@@ -1094,6 +1107,14 @@ async fn native_only_summary_is_available_without_forging_an_import_batch() {
     assert_eq!(week.kpi.current.followers_gained, Some(0));
     assert_eq!(week.target.period_followers, Some(0));
     assert!(week.target.elapsed_days.is_none() && week.target.projected_end.is_none());
+    let (status, daily) = get(app, "/api/local/ops/daily", Some(&cookie)).await;
+    assert_eq!(status, StatusCode::OK, "{daily}");
+    let report = daily["items"].as_array().unwrap().iter()
+        .find(|row| row["businessDate"] == "2026-12-08").unwrap();
+    assert_eq!((report["published"].as_i64(), report["monthPublished"].as_i64()), (Some(0), Some(2)));
+    let counted = daily["progress"].as_array().unwrap().iter()
+        .find(|day| day["date"] == "2026-12-08").unwrap();
+    assert_eq!((counted["expected"].as_i64(), counted["submitted"].as_i64()), (Some(1), Some(1)));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -3804,6 +3825,10 @@ async fn operations_rollout_preserves_history_and_enforces_current_writes() {
         "SELECT links_opened_count,push_cards_count FROM linggan_ops_daily_report_revision WHERE daily_ref=$1 AND resulting_version=2",
     ).bind(report).fetch_one(db.pool()).await.unwrap();
     assert_eq!(audited, (Some(6), Some(0)));
+    let week = read_ops_overview(&db, OpsBusiness::All, &OpsOverviewQuery {
+        slice: OverviewSlice::Week, today: Some("2026-12-08".into()),
+    }).await.unwrap();
+    assert_eq!(week.kpi.current.links_opened, None, "previous fields on a push-card report are audit values");
     let (status, body) = post(app.clone(), daily, Some(&assistant_cookie), json!({
         "requestId":Uuid::new_v4(),"businessDate":"2026-12-08","pushCardsCount":3
     })).await;

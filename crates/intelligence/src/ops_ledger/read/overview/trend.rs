@@ -64,6 +64,7 @@ pub async fn read_ops_overview_trend(
                       (SELECT max(business_date) FROM ( \
                          SELECT d.business_date FROM linggan_ops_daily_report d \
                           WHERE d.source_system='linggan_native' AND d.missing_since_batch_ref IS NULL \
+                            AND d.push_cards_count IS NULL AND d.followers_gained IS NOT NULL \
                          UNION ALL \
                          SELECT coalesce(p.published_business_date,p.native_published_on) FROM linggan_ops_publication p \
                           LEFT JOIN linggan_ops_account a ON a.account_ref=p.account_ref \
@@ -84,7 +85,7 @@ pub async fn read_ops_overview_trend(
                          ELSE (b.start + interval '1 month')::date - 1 END) AS bucket_end FROM b, t), \
          f AS (SELECT date_trunc($2, d.business_date::timestamp)::date AS start, sum(d.followers_gained)::bigint AS followers \
                  FROM linggan_ops_daily_report d, t \
-                WHERE d.missing_since_batch_ref IS NULL \
+                WHERE d.missing_since_batch_ref IS NULL AND d.push_cards_count IS NULL \
                   AND d.business_date BETWEEN (SELECT min(start) FROM b) AND t.today \
                   AND (d.source_system='linggan_native' OR (t.complete_through IS NOT NULL AND d.business_date <= t.complete_through)) \
                 GROUP BY 1), \
@@ -99,8 +100,8 @@ pub async fn read_ops_overview_trend(
                   AND ($4::uuid IS NULL OR a.domain_ref = $4) \
                 GROUP BY 1), \
          native_daily AS (SELECT date_trunc($2,d.business_date::timestamp)::date AS start FROM linggan_ops_daily_report d, t \
-                           WHERE d.source_system='linggan_native' AND d.missing_since_batch_ref IS NULL \
-                             AND d.business_date BETWEEN (SELECT min(start) FROM b) AND t.today GROUP BY 1), \
+                           WHERE d.source_system='linggan_native' AND d.missing_since_batch_ref IS NULL AND d.push_cards_count IS NULL \
+                             AND d.followers_gained IS NOT NULL AND d.business_date BETWEEN (SELECT min(start) FROM b) AND t.today GROUP BY 1), \
          native_publication AS (SELECT date_trunc($2,coalesce(p.published_business_date,p.native_published_on)::timestamp)::date AS start \
                                   FROM linggan_ops_publication p LEFT JOIN linggan_ops_account a ON a.account_ref=p.account_ref, t \
                                  WHERE p.source_system='linggan_native' AND p.native_record_state='active' AND p.merged_into_ref IS NULL AND p.missing_since_batch_ref IS NULL \

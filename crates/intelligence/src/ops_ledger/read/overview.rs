@@ -212,7 +212,7 @@ async fn native_facts(
          native_daily AS ( \
            SELECT business_date,links_opened_count,followers_gained \
              FROM linggan_ops_daily_report \
-            WHERE source_system='linggan_native' AND missing_since_batch_ref IS NULL \
+            WHERE source_system='linggan_native' AND missing_since_batch_ref IS NULL AND push_cards_count IS NULL \
               AND (links_opened_count IS NOT NULL OR followers_gained IS NOT NULL) \
               AND business_date BETWEEN $3::date AND $4::date), \
          native_dates AS (SELECT business_date FROM native_publications UNION ALL SELECT business_date FROM native_daily) \

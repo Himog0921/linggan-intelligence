@@ -307,6 +307,13 @@ export function daily(value: unknown) {
     limit: n(r, "limit"),
     operators: names(r, "operators"),
     items: d.list(r, "items", dailyItem),
+    progress: d.list(r, "progress", (value) => d.decode(value, (day) => ({
+      date: s(day, "date"),
+      weekday: s(day, "weekday"),
+      expected: n(day, "expected"),
+      submitted: n(day, "submitted"),
+      missing: names(day, "missing"),
+    }))),
   }));
 }
 const range = (r: R) => ({
