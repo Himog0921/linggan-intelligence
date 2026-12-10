@@ -4,12 +4,14 @@
 //! Request → Admission → Work Order references in this same transaction.  It never invents a
 //! Material, discovery finding, Package, or a second queue.
 use super::*;
-use linggan_intelligence::ops_ledger::{xhs_note_id, xhs_profile_id};
 use axum::{
     Json, Router,
     extract::{Path, State},
     http::{HeaderMap, StatusCode},
     routing::{get, post},
+};
+use linggan_intelligence::ops_ledger::{
+    read::OPS_PUBLICATION_AUTHOR_CONFLICT, xhs_note_id, xhs_profile_id,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -63,6 +65,7 @@ struct SyncExecutionStatus {
     receipt_ref: Option<Uuid>,
     receipt_effect: Option<String>,
     material_ref: Option<Uuid>,
+    observed_author: Option<String>,
 }
 
 enum SyncError {
@@ -636,11 +639,14 @@ async fn read_receipt_in(
         Option<Uuid>,
         Option<String>,
         Option<Uuid>,
-    )> = sqlx::query_as(
+        bool,
+        Option<String>,
+    )> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT item.requested_publication_ref,item.decision,item.decision_code, \
                 item.acquisition_request_ref,item.work_order_ref,work.queue_state, \
                 task.task_id,task.execution_state,attempt.attempt_id,package.package_ref, \
-                receipt.receipt_ref,receipt.execution_effect,projection.content_public_ref \
+                receipt.receipt_ref,receipt.execution_effect,projection.content_public_ref, \
+                coalesce(author_conflict.mismatched,false),author_conflict.observed_name \
            FROM linggan_ops_publication_sync_item item \
            LEFT JOIN collection_work_order work ON work.work_order_ref=item.work_order_ref \
            LEFT JOIN LATERAL ( \
@@ -658,8 +664,9 @@ async fn read_receipt_in(
            LEFT JOIN linggan_runtime_submission_receipt receipt ON receipt.package_ref=package.package_ref \
            LEFT JOIN linggan_ops_publication_material_projection projection \
              ON projection.receipt_ref=receipt.receipt_ref \
+           {OPS_PUBLICATION_AUTHOR_CONFLICT} \
           WHERE item.request_ref=$1 ORDER BY item.ordinal",
-    )
+    )))
     .bind(request_ref)
     .fetch_all(&mut **transaction)
     .await
@@ -685,6 +692,8 @@ async fn read_receipt_in(
                     receipt_ref,
                     execution_effect,
                     content_public_ref,
+                    author_mismatch,
+                    observed_author,
                 )| {
                     SyncItemRow {
                         requested_publication_ref,
@@ -700,6 +709,8 @@ async fn read_receipt_in(
                         receipt_ref,
                         execution_effect,
                         content_public_ref,
+                        author_mismatch,
+                        observed_author,
                     }
                     .into_item()
                 },
@@ -722,6 +733,8 @@ struct SyncItemRow {
     receipt_ref: Option<Uuid>,
     execution_effect: Option<String>,
     content_public_ref: Option<Uuid>,
+    author_mismatch: bool,
+    observed_author: Option<String>,
 }
 
 impl SyncItemRow {
@@ -730,6 +743,8 @@ impl SyncItemRow {
             "not_submitted"
         } else if self.content_public_ref.is_some() {
             "material_projected"
+        } else if self.author_mismatch {
+            "author_mismatch"
         } else if self.receipt_ref.is_some() {
             match self.execution_effect.as_deref() {
                 Some("COMPLETED_LIVE_STEP") => "receipt_accepted_projection_pending",
@@ -765,6 +780,7 @@ impl SyncItemRow {
                 receipt_ref: self.receipt_ref,
                 receipt_effect: self.execution_effect,
                 material_ref: self.content_public_ref,
+                observed_author: self.observed_author,
             },
         }
     }

@@ -5,6 +5,7 @@ use linggan_storage_postgres::Database;
 use serde::Serialize;
 use sqlx::Row;
 
+use super::super::daily::REPORTING_ROSTER;
 use super::super::{LATEST_VIEWS_CTE, OpsBusiness, OpsReadError};
 use super::attention::OverviewAttention;
 use super::{DateRange, OVERVIEW_PUBLICATIONS_CTE, OverviewWindow, change_pct, ratio_pct};
@@ -170,7 +171,7 @@ async fn recorded_kpi(
                 sum(followers_gained) FILTER (WHERE business_date BETWEEN $1::date AND $2::date)::bigint AS cur_followers, \
                 sum(links_opened_count) FILTER (WHERE business_date BETWEEN $3::date AND $4::date)::bigint AS prev_links, \
                 sum(followers_gained) FILTER (WHERE business_date BETWEEN $3::date AND $4::date)::bigint AS prev_followers \
-           FROM linggan_ops_daily_report WHERE missing_since_batch_ref IS NULL \
+           FROM linggan_ops_daily_report WHERE missing_since_batch_ref IS NULL AND push_cards_count IS NULL \
             AND (source_system='linggan_native' OR business_date <= $5::date) \
             AND (business_date BETWEEN $1::date AND $2::date OR business_date BETWEEN $3::date AND $4::date)",
     )
@@ -225,8 +226,8 @@ pub(super) async fn target(
         "custom" => return Ok(not_applicable()),
         _ => "week",
     };
-    let row = sqlx::query(
-        "WITH p AS (SELECT CASE WHEN $2 = 'month' THEN to_char($1::date, 'YYYY-MM') \
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "WITH {REPORTING_ROSTER}, p AS (SELECT CASE WHEN $2 = 'month' THEN to_char($1::date, 'YYYY-MM') \
                                ELSE to_char($1::date, 'IYYY-\"W\"IW') END AS period_key, \
                           (CASE WHEN $2 = 'month' THEN date_trunc('month', $1::date::timestamp) \
                                 ELSE date_trunc('week', $1::date::timestamp) END)::date AS period_from, \
@@ -235,17 +236,26 @@ pub(super) async fn target(
               e AS (SELECT *, least($1::date, period_to) AS upto FROM p) \
          SELECT period_key, period_from::text AS period_from, period_to::text AS period_to, \
                 period_to - period_from + 1 AS total_days, \
-                CASE WHEN $3::date IS NOT NULL THEN least(upto,$3::date) - period_from + 1 END AS elapsed_days, \
-                daily.period_followers, daily.incomplete_followers \
+                greatest(0,upto - period_from) AS elapsed_days, \
+                daily.period_followers, daily.closed_followers, coverage.complete \
            FROM e CROSS JOIN LATERAL ( \
                 SELECT sum(d.followers_gained)::bigint AS period_followers, \
-                       coalesce(bool_or($3::date IS NULL OR d.business_date > $3::date), false) AS incomplete_followers \
+                       sum(d.followers_gained) FILTER (WHERE d.business_date < e.upto)::bigint AS closed_followers \
                   FROM linggan_ops_daily_report d \
-                 WHERE d.missing_since_batch_ref IS NULL AND d.followers_gained IS NOT NULL \
+                 WHERE d.missing_since_batch_ref IS NULL AND d.followers_gained IS NOT NULL AND d.push_cards_count IS NULL \
                    AND d.business_date BETWEEN e.period_from AND e.upto \
                    AND (d.source_system='linggan_native' OR d.business_date <= $3::date) \
-           ) daily",
-    )
+           ) daily CROSS JOIN LATERAL ( \
+                SELECT NOT EXISTS (SELECT 1 \
+                  FROM generate_series(e.period_from::timestamp,(e.upto-1)::timestamp,'1 day'::interval) AS dates(day) \
+                 WHERE ($3::date IS NULL OR dates.day::date > $3::date) \
+                   AND (NOT EXISTS (SELECT 1 FROM reporting_roster r WHERE NOT r.push_cards_only AND r.since<=dates.day::date) \
+                     OR EXISTS (SELECT 1 FROM reporting_roster r WHERE NOT r.push_cards_only AND r.since<=dates.day::date \
+                        AND NOT EXISTS (SELECT 1 FROM linggan_ops_daily_report d \
+                            WHERE d.source_system='linggan_native' AND d.native_member_ref=r.member_ref AND d.business_date=dates.day::date \
+                              AND d.missing_since_batch_ref IS NULL AND d.push_cards_count IS NULL AND d.followers_gained IS NOT NULL)))) AS complete \
+           ) coverage"
+    )))
     .bind(&window.today)
     .bind(period_type)
     .bind(window.complete_through.as_deref())
@@ -256,11 +266,10 @@ pub(super) async fn target(
         .map_err(|_| OpsReadError::InvalidParameter("period"))?;
     let revision = current_target(database.pool(), &period).await?;
     let total_days = i64::from(row.try_get::<i32, _>("total_days")?);
-    // Days of the period the mirror holds complete; none yet means progress is unknown.
-    let elapsed_days = row.try_get::<Option<i32>, _>("elapsed_days")?
-        .map(i64::from).filter(|days| *days >= 1);
+    let elapsed_days = i64::from(row.try_get::<i32, _>("elapsed_days")?);
     let period_followers: Option<i64> = row.try_get("period_followers")?;
-    let incomplete_followers: bool = row.try_get("incomplete_followers")?;
+    let closed_followers: Option<i64> = row.try_get("closed_followers")?;
+    let coverage_complete: bool = row.try_get("complete")?;
     let mut target = OverviewTarget {
         state: if revision.is_some() { "set" } else { "not_set" },
         period_type: Some(period_type),
@@ -270,7 +279,7 @@ pub(super) async fn target(
             to: row.try_get("period_to")?,
             days: total_days,
         }),
-        elapsed_days,
+        elapsed_days: revision.as_ref().map(|_| elapsed_days),
         revision,
         period_followers,
         achieved_pct: None,
@@ -283,8 +292,9 @@ pub(super) async fn target(
         .revision
         .as_ref()
         .map(|revision| i64::from(revision.target_value));
-    if let (Some(goal), Some(done)) = (goal, period_followers) {
-        progress(&mut target, goal, done, elapsed_days.filter(|_| !incomplete_followers), total_days);
+    if let Some(goal) = goal {
+        progress(&mut target, goal, period_followers, elapsed_days, total_days,
+            closed_followers.filter(|_| coverage_complete));
     }
     Ok(target)
 }
@@ -306,30 +316,38 @@ fn not_applicable() -> OverviewTarget {
     }
 }
 
-/// Pace and projection use the contiguous covered days.
-fn progress(target: &mut OverviewTarget, goal: i64, done: i64, elapsed: Option<i64>, total: i64) {
-    let achieved = (done as f64 / goal as f64 * 1000.0).round() / 10.0;
-    target.achieved_pct = Some(achieved);
-    let Some(elapsed) = elapsed else {
-        target.pace = (done >= goal).then_some("achieved");
-        return;
-    };
+/// The calendar advances independently of the reports. Only completed, covered days enter a forecast.
+fn progress(
+    target: &mut OverviewTarget,
+    goal: i64,
+    done: Option<i64>,
+    elapsed: i64,
+    total: i64,
+    covered_followers: Option<i64>,
+) {
     let time = (elapsed as f64 / total as f64 * 1000.0).round() / 10.0;
-    let remaining_days = total - elapsed;
     target.time_progress_pct = Some(time);
-    target.daily_needed = (remaining_days > 0).then(|| {
-        let gap = (goal - done).max(0);
-        (gap + remaining_days - 1) / remaining_days
-    });
-    target.projected_end =
-        (elapsed > 0).then(|| (done as f64 / elapsed as f64 * total as f64).round() as i64);
-    target.pace = Some(if achieved >= 100.0 {
-        "achieved"
-    } else if time - achieved > BEHIND_GAP_POINTS {
-        "behind"
-    } else {
-        "on_track"
-    });
+    if let Some(done) = done {
+        let achieved = (done as f64 / goal as f64 * 1000.0).round() / 10.0;
+        target.achieved_pct = Some(achieved);
+        let remaining_days = total - elapsed;
+        target.daily_needed = (remaining_days > 0).then(|| {
+            let gap = (goal - done).max(0);
+            (gap + remaining_days - 1) / remaining_days
+        });
+        target.pace = (done >= goal).then_some("achieved");
+    }
+    if let Some(closed) = covered_followers.filter(|_| elapsed > 0) {
+        let per_day = closed as f64 / elapsed as f64;
+        let full_days_remaining = (total - elapsed - 1).max(0);
+        let based_on_closed = per_day * total as f64;
+        let based_on_recorded = done.unwrap_or(closed) as f64 + per_day * full_days_remaining as f64;
+        target.projected_end = Some(based_on_closed.max(based_on_recorded).round() as i64);
+        if target.pace.is_none() {
+            let covered_pct = closed as f64 / goal as f64 * 100.0;
+            target.pace = Some(if time - covered_pct > BEHIND_GAP_POINTS { "behind" } else { "on_track" });
+        }
+    }
 }
 
 /// At most three conclusions, each drawn from figures already on the page.
@@ -403,8 +421,28 @@ mod tests {
 
     fn set(goal: i64, done: i64, elapsed: i64, total: i64) -> OverviewTarget {
         let mut target = not_applicable();
-        progress(&mut target, goal, done, Some(elapsed), total);
+        progress(&mut target, goal, Some(done), elapsed, total, Some(done));
         target
+    }
+
+    #[test]
+    fn sparse_reports_keep_calendar_and_daily_need_without_a_forecast() {
+        let mut target = not_applicable();
+        progress(&mut target, 200, Some(18), 3, 7, None);
+        assert_eq!(target.achieved_pct, Some(9.0));
+        assert_eq!(target.time_progress_pct, Some(42.9));
+        assert_eq!(target.daily_needed, Some(46));
+        assert_eq!(target.projected_end, None);
+        assert_eq!(target.pace, None);
+
+        let mut no_reports = not_applicable();
+        progress(&mut no_reports, 200, None, 0, 7, None);
+        assert_eq!(no_reports.time_progress_pct, Some(0.0));
+        assert_eq!(no_reports.daily_needed, None);
+
+        let mut partial_today = not_applicable();
+        progress(&mut partial_today, 200, Some(18), 3, 7, Some(0));
+        assert_eq!(partial_today.projected_end, Some(18));
     }
 
     #[test]

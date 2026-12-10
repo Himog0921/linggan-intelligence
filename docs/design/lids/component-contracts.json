@@ -19,6 +19,10 @@
         "quiet",
         "loading"
       ],
+      "sizes": [
+        "default",
+        "compact"
+      ],
       "states": [
         "idle",
         "focus",
@@ -30,7 +34,8 @@
       "owns": [
         "原生button与显式type",
         "忙碌禁用与aria-busy",
-        "M2材质和标签宽度"
+        "M2材质和标签宽度",
+        "default与compact两档尺寸（compact参数见control-material.json的C09-COMPACT-001）"
       ],
       "excludes": [
         "导航资格",
@@ -49,7 +54,9 @@
         "apps/web/src/pages/collection/tasks/TasksPage.tsx",
         "apps/web/src/pages/ops/LedgerPage.tsx",
         "apps/web/src/pages/ops/TargetDialog.tsx",
-        "apps/web/src/pages/workbench/WorkbenchPage.tsx"
+        "apps/web/src/pages/workbench/WorkbenchPage.tsx",
+        "apps/web/src/pages/opportunity/v2/OpportunityCards.tsx",
+        "apps/web/src/shared/actionClassName.ts"
       ],
       "certified": false,
       "nativeStates": [

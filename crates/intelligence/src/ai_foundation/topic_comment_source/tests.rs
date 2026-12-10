@@ -391,6 +391,21 @@ async fn seed_semantic(
     raw: &str,
     failed: bool,
 ) -> Uuid {
+    let first = "孩子每天开始作业前需要提醒。".chars().count();
+    let result = json!({"contract":"comment-understanding.v1","signals":[
+        {"kind":"need","proposition":"孩子开始作业需要提醒","sourceRef":source,"evidenceSpan":{"start":0,"end":first},"problemFrame":null,"eligibilityState":"eligible","eligibilityReason":null},
+        {"kind":"experience","proposition":"评论者喜欢蓝色笔盒","sourceRef":source,"evidenceSpan":{"start":first,"end":raw.chars().count()},"problemFrame":null,"eligibilityState":"not_applicable","eligibilityReason":null}]});
+    seed_semantic_result(db, model, work, source, raw, (!failed).then_some(result)).await
+}
+
+async fn seed_semantic_result(
+    db: &Database,
+    model: Uuid,
+    work: Uuid,
+    source: Uuid,
+    raw: &str,
+    result: Option<Value>,
+) -> Uuid {
     let cutoff = linggan_evidence::research_dossier::cutoff_in(
         &mut db.pool().begin().await.unwrap(), None
     ).await.unwrap();
@@ -438,13 +453,10 @@ async fn seed_semantic(
     sqlx::query("INSERT INTO linggan_ai_batch_item(item_ref,batch_ref,position,item_key,input_ref) VALUES($1,$2,0,'synthetic',$3)").bind(item).bind(batch).bind(json!({"type":"comment_research_unit","unitRef":item})).execute(&mut *tx).await.unwrap();
     sqlx::query("INSERT INTO linggan_comment_research_request(request_ref,command_ref,domain_ref,work_ref,source_ref,observation_role,knowledge_cutoff,input_hash,input_fingerprint,task_config_ref,batch_ref,method_version) VALUES($1,$2,$3,$4,$5,'primary',$6::timestamptz,$7,$8,$9,$10,'comment-understanding.v1')")
         .bind(request).bind(command).bind(support::D).bind(work).bind(source).bind(&cutoff).bind(prepared.input_hash).bind(prepared.input_fingerprint).bind(config).bind(batch).execute(&mut *tx).await.unwrap();
-    let first = "孩子每天开始作业前需要提醒。".chars().count();
-    let result = json!({"contract":"comment-understanding.v1","signals":[
-        {"kind":"need","proposition":"孩子开始作业需要提醒","sourceRef":source,"evidenceSpan":{"start":0,"end":first},"problemFrame":null,"eligibilityState":"eligible","eligibilityReason":null},
-        {"kind":"experience","proposition":"评论者喜欢蓝色笔盒","sourceRef":source,"evidenceSpan":{"start":first,"end":raw.chars().count()},"problemFrame":null,"eligibilityState":"not_applicable","eligibilityReason":null}]});
+    let failure = result.is_none().then_some("target_missing");
     sqlx::query("INSERT INTO linggan_comment_research_result(request_ref,invocation_ref,result,failure_code) VALUES($1,$2,$3,$4)")
         .bind(request).bind(invocation(db,model).await)
-        .bind((!failed).then_some(result)).bind(failed.then_some("target_missing"))
+        .bind(result).bind(failure)
         .execute(&mut *tx).await.unwrap();
     tx.commit().await.unwrap();
     request

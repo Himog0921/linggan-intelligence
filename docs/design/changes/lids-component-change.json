@@ -1,9 +1,9 @@
 {
-  "kind": "implementation_fix",
-  "reason": "A8 机会卡命令复用 C09 和 S1。触发按钮不可聚焦时恢复焦点到回执状态区。工作台按服务端标记展示已撤回。",
-  "authorization": "Mog A8 工作包与 Q-60、Q-63、Q-64 裁定",
+  "kind": "shared_standard",
+  "reason": "C09 新增 compact 尺寸（C09-COMPACT-001）：同一变体、材质与状态，高 32、内边距 12、纹理尾 16、文本动作高 24，用于卡片、列表和侧栏；默认尺寸不变。链接形态动作复用 actionClassName。机会卡 v2 卡片、决策栏与回执改用紧凑尺寸；对话框单选沿用墨色。 补齐 compact 忙碌态单列纹理、纠正弹窗重试尺寸。",
+  "authorization": "Mog 2026-12-09 对话：领取、打开草稿按钮过大，确认新建合适的共享 token；界面走查全部按建议修改，D1 甲、D2 甲、D3 乙；Mog 授权修复 PR #742 审查问题",
   "componentFingerprints": {
-    "C09": "1e179b82d373218766a61e0120a5e38f6cacf6b531f2e8e4de683938be006074",
+    "C09": "ab99824519197cead7047261b7f0ad250bf169b013875191688980e224bc528d",
     "C16": "f702e1ecdb4c66c8773e8b675459b0cc19790c6453496fd0f23aee76a2ae960e",
     "ICON-B-001": "5561180601213c88b2f1645e5b1e59e28b5de6dd2dccd560d7d6f2e715663e54",
     "C26": "0b623ec8bf9a75ae598681f059578649b71b0a8b5fe08f909bba9cdd0c3f8028",

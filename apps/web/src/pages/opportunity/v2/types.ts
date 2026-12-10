@@ -133,6 +133,7 @@ export interface WeekPage {
     rank: number | null;
     actor: Actor;
     backfillProblem: string | null;
+    backfillDecisionRef?: string | null;
     reason: CorrectionReason | null;
     undoable: boolean;
   }>;

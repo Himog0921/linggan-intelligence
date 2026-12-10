@@ -156,6 +156,130 @@ async fn manual_cover_click_rate_is_audited_and_read_back_without_changing_views
 
 #[tokio::test]
 #[ignore = "isolated PostgreSQL; scripts/test-web-app-postgres.sh"]
+async fn publication_link_checks_block_other_account_and_allow_correction() {
+    let url = std::env::var("LOCAL_001_PROOF_DATABASE_URL").unwrap();
+    let schema = format!("ops_link_{}", Uuid::new_v4().simple());
+    let db = linggan_storage_postgres::testing::isolated_proof_schema(
+        &url,
+        &schema,
+        full_schema_fixture::FULL_MIGRATIONS,
+    )
+    .await
+    .unwrap();
+    let admin = member(db.pool(), "link-admin@example.test", "合成管理员", "admin").await;
+    let cookie = session(db.pool(), admin).await;
+    let app = app_with_database(db.clone());
+    let mut accounts = Vec::new();
+    for name in ["合成账号一", "合成账号二"] {
+        let (status, body) = post(
+            app.clone(),
+            "/api/local/ops/native/accounts",
+            Some(&cookie),
+            json!({
+                "requestId": Uuid::new_v4(), "domainRef": ops_export::ADHD_DOMAIN,
+                "platform": "xhs", "accountName": name,
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        accounts.push(uuid(&body["receipt"]["recordRef"]));
+    }
+    let note = "6650a1b2c3d4e5f60718293a";
+    let endpoint = "/api/local/ops/native/publications";
+    let create = |account_ref, publication_url| {
+        json!({
+            "requestId": Uuid::new_v4(), "accountRef": account_ref, "publicationUrl": publication_url,
+            "publishedOn": "2026-10-20",
+        })
+    };
+    let (status, body) = post(
+        app.clone(),
+        endpoint,
+        Some(&cookie),
+        create(
+            accounts[0],
+            format!("https://www.xiaohongshu.com/explore/{note}?xsec_token=first"),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let original = uuid(&body["receipt"]["recordRef"]);
+    let other_url = format!("https://xiaohongshu.com/discovery/item/{note}?xsec_token=second");
+    let (status, check) = post(app.clone(), &format!("{endpoint}/link-check"), Some(&cookie), json!([
+        {"accountRef":accounts[1],"publicationUrl":other_url},
+        {"accountRef":accounts[1],"publicationUrl":"https://xhslink.com/a/unknown"},
+        {"accountRef":accounts[1],"publicationUrl":format!("https://www.xiaohongshu.com/user/profile/{note}")}
+    ])).await;
+    assert_eq!(status, StatusCode::OK, "{check}");
+    assert_eq!(
+        check["codes"],
+        json!([
+            "ops_native_note_other_account",
+            null,
+            "ops_native_note_url_invalid"
+        ])
+    );
+    let (status, duplicate) = post(
+        app.clone(),
+        endpoint,
+        Some(&cookie),
+        create(accounts[1], other_url.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{duplicate}");
+    assert_eq!(
+        duplicate["receipt"]["code"],
+        "ops_native_note_other_account"
+    );
+    let (status, pending) = post(
+        app.clone(),
+        endpoint,
+        Some(&cookie),
+        create(accounts[1], "https://xhslink.com/a/unknown".to_owned()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{pending}");
+    let record = uuid(&pending["receipt"]["recordRef"]);
+    let corrected_url =
+        "https://www.xiaohongshu.com/explore/6650a1b2c3d4e5f60718293b?xsec_token=fixture";
+    let (status, edited) = post(
+        app.clone(),
+        &format!("{endpoint}/{record}/operator-changes"),
+        Some(&cookie),
+        json!({
+            "requestId": Uuid::new_v4(), "expectedVersion": 1, "action":"edit",
+            "changes":{"publicationUrl":corrected_url},
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{edited}");
+    let (version, url, old_url): (i64, String, String) = sqlx::query_as(
+        "SELECT publication.native_version,publication.publication_url, change.previous_registration->>'publicationUrl'
+           FROM linggan_ops_publication publication JOIN linggan_ops_publication_operator_change change USING(publication_ref)
+          WHERE publication_ref=$1",
+    ).bind(record).fetch_one(db.pool()).await.unwrap();
+    assert_eq!(
+        (version, url.as_str(), old_url.as_str()),
+        (2, corrected_url, "https://xhslink.com/a/unknown")
+    );
+    let original_path = format!("{endpoint}/{original}/operator-changes");
+    let (status, revoked) = post(
+        app.clone(), &original_path, Some(&cookie),
+        json!({"requestId": Uuid::new_v4(), "expectedVersion": 1, "action": "delete"}),
+    ).await;
+    assert_eq!(status, StatusCode::OK, "{revoked}");
+    let (status, reassigned) = post(app.clone(), endpoint, Some(&cookie), create(accounts[1], other_url)).await;
+    assert_eq!(status, StatusCode::CREATED, "{reassigned}");
+    let (status, restore) = post(
+        app, &original_path, Some(&cookie),
+        json!({"requestId": Uuid::new_v4(), "expectedVersion": 2, "action": "restore"}),
+    ).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{restore}");
+    assert_eq!(restore["receipt"]["code"], "ops_native_note_other_account");
+}
+
+#[tokio::test]
+#[ignore = "isolated PostgreSQL; scripts/test-web-app-postgres.sh"]
 async fn publication_operator_edit_is_atomic_versioned_and_reversible() {
     let url = std::env::var("LOCAL_001_PROOF_DATABASE_URL").unwrap();
     let schema = format!("ops_edit_{}", Uuid::new_v4().simple());
@@ -959,8 +1083,21 @@ async fn native_only_summary_is_available_without_forging_an_import_batch() {
     assert_eq!(page.matrix.cells.first().map(|row| row.published), Some(1));
     assert!(!page.matrix.accounts[0].retired, "an active native account is still in use");
 
+    // December 6 has a publication and no daily report. It must still be in the monthly count.
     let (status, result) = post(
-        app, "/api/local/ops/native/daily-reports", Some(&cookie),
+        app.clone(), "/api/local/ops/native/publications", Some(&cookie),
+        json!({
+            "requestId": Uuid::new_v4(), "accountRef": account_ref,
+            "publicationUrl": "https://www.xiaohongshu.com/explore/6650a1b2c3d4e5f60718293b",
+            "publishedOn": "2026-12-06"
+        }),
+    ).await;
+    assert_eq!(status, StatusCode::CREATED, "{result}");
+    sqlx::query("UPDATE linggan_ops_member SET activated_at='2026-12-01T00:00:00Z' WHERE member_ref=$1")
+        .bind(owner).execute(database.pool()).await.unwrap();
+
+    let (status, result) = post(
+        app.clone(), "/api/local/ops/native/daily-reports", Some(&cookie),
         json!({"requestId": Uuid::new_v4(), "businessDate": "2026-12-08", "followersGained": 0}),
     ).await;
     assert_eq!(status, StatusCode::CREATED, "{result}");
@@ -970,6 +1107,14 @@ async fn native_only_summary_is_available_without_forging_an_import_batch() {
     assert_eq!(week.kpi.current.followers_gained, Some(0));
     assert_eq!(week.target.period_followers, Some(0));
     assert!(week.target.elapsed_days.is_none() && week.target.projected_end.is_none());
+    let (status, daily) = get(app, "/api/local/ops/daily", Some(&cookie)).await;
+    assert_eq!(status, StatusCode::OK, "{daily}");
+    let report = daily["items"].as_array().unwrap().iter()
+        .find(|row| row["businessDate"] == "2026-12-08").unwrap();
+    assert_eq!((report["published"].as_i64(), report["monthPublished"].as_i64()), (Some(0), Some(2)));
+    let counted = daily["progress"].as_array().unwrap().iter()
+        .find(|day| day["date"] == "2026-12-08").unwrap();
+    assert_eq!((counted["expected"].as_i64(), counted["submitted"].as_i64()), (Some(1), Some(1)));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -2547,6 +2692,16 @@ async fn publication_sync_reuses_a_registered_signed_link_without_granting_acces
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "isolated PostgreSQL; scripts/test-web-app-postgres.sh"]
 async fn publication_sync_requires_explicit_scope_and_then_uses_exact_collection_work() {
+    exercise_publication_sync_author(true).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "isolated PostgreSQL; scripts/test-web-app-postgres.sh"]
+async fn publication_sync_reports_wrong_author_and_rejects_its_media() {
+    exercise_publication_sync_author(false).await;
+}
+
+async fn exercise_publication_sync_author(author_matches: bool) {
     let url = std::env::var("LOCAL_001_PROOF_DATABASE_URL").unwrap();
     let schema = format!("ops_sync_http_{}", Uuid::new_v4().simple());
     let database = linggan_storage_postgres::testing::isolated_proof_schema(
@@ -2986,7 +3141,9 @@ async fn publication_sync_requires_explicit_scope_and_then_uses_exact_collection
                     "verified":0,"failed":0,"notAttempted":0,"unknown":0,"stoppedReason":"fixture_complete"
                 }]},
                 "records":[{"kind":"content_detail","sourceObject":{"platform":"xhs","type":"content","externalId":note},"payload":{
-                    "title":"隔离运营回填标题", "bodyText":"隔离运营回填正文", "authorId":"0123456789abcdef01234567",
+                    "title":"隔离运营回填标题", "bodyText":"隔离运营回填正文",
+                    "authorId":if author_matches { "0123456789abcdef01234567" } else { "abcdef0123456789abcdef01" },
+                    "authorName":"合成实际作者",
                     "likeCount":71, "collectCount":9, "commentCount":6
                 }}]
             }
@@ -3006,75 +3163,78 @@ async fn publication_sync_requires_explicit_scope_and_then_uses_exact_collection
         panic!("a first valid package must receive an acknowledgement");
     };
     assert_eq!(execution_effect, "COMPLETED_LIVE_STEP");
-    let projection: (Uuid, Uuid, Uuid, Uuid, i64, String) = sqlx::query_as(
+    let projection: Option<(Uuid, Uuid, Uuid, Uuid, i64, String)> = sqlx::query_as(
         "SELECT publication_ref,content_public_ref,package_ref,receipt_ref,publication_version,observed_at \
            FROM linggan_ops_publication_material_projection WHERE receipt_ref=$1",
     )
     .bind(receipt_ref)
-    .fetch_one(database.pool())
+    .fetch_optional(database.pool())
     .await
     .unwrap();
-    assert_eq!(projection.0, publication_ref);
-    assert_eq!(projection.2, package_ref);
-    assert_eq!(projection.3, receipt_ref);
-    assert_eq!(projection.4, 1);
-    assert_eq!(projection.5, "2026-10-23T08:00:00Z");
-    let adopted: Vec<(String, String, Option<String>, Option<i64>)> = sqlx::query_as(
-        "SELECT field_name,disposition,value_text,value_count \
-           FROM linggan_ops_publication_field_adoption \
-          WHERE projection_ref=(SELECT projection_ref FROM linggan_ops_publication_material_projection WHERE receipt_ref=$1) \
-          ORDER BY field_name",
-    )
-    .bind(receipt_ref)
-    .fetch_all(database.pool())
-    .await
-    .unwrap();
-    assert_eq!(
-        adopted,
-        vec![
-            (
-                "body".into(),
-                "adopted".into(),
-                Some("隔离运营回填正文".into()),
-                None
-            ),
-            ("collect_count".into(), "adopted".into(), None, Some(9)),
-            ("comment_count".into(), "adopted".into(), None, Some(6)),
-            ("like_count".into(), "adopted".into(), None, Some(71)),
-            ("published_at".into(), "not_provided".into(), None, None),
-            (
-                "title".into(),
-                "adopted".into(),
-                Some("隔离运营回填标题".into()),
-                None
-            ),
-        ],
-        "the Receipt leaves a field-level provenance trail; missing evidence is not a zero",
-    );
-    let untouched: (Option<String>, Option<String>, Option<i64>, Option<i64>, Option<i64>, Option<f64>, Option<String>, Uuid, Uuid) = sqlx::query_as(
-        "SELECT title,body,like_count,collect_count,comment_count,cover_click_rate,publisher_name,account_ref, \
-                native_publisher_member_ref \
-           FROM linggan_ops_publication WHERE publication_ref=$1",
-    )
-    .bind(publication_ref)
-    .fetch_one(database.pool())
-    .await
-    .unwrap();
-    assert_eq!(
-        untouched,
-        (None, None, None, None, None, None, None, account_ref, owner)
-    );
-    assert_eq!(
-        sqlx::query_scalar::<_, i64>(
-            "SELECT count(*) FROM linggan_material_domain_usage WHERE content_public_ref=$1",
+    assert_eq!(projection.is_some(), author_matches);
+    if let Some(projection) = &projection {
+        assert_eq!(projection.0, publication_ref);
+        assert_eq!(projection.2, package_ref);
+        assert_eq!(projection.3, receipt_ref);
+        assert_eq!(projection.4, 1);
+        assert_eq!(projection.5, "2026-10-23T08:00:00Z");
+        let adopted: Vec<(String, String, Option<String>, Option<i64>)> = sqlx::query_as(
+            "SELECT field_name,disposition,value_text,value_count \
+               FROM linggan_ops_publication_field_adoption \
+              WHERE projection_ref=(SELECT projection_ref FROM linggan_ops_publication_material_projection WHERE receipt_ref=$1) \
+              ORDER BY field_name",
         )
-        .bind(projection.1)
+        .bind(receipt_ref)
+        .fetch_all(database.pool())
+        .await
+        .unwrap();
+        assert_eq!(
+            adopted,
+            vec![
+                (
+                    "body".into(),
+                    "adopted".into(),
+                    Some("隔离运营回填正文".into()),
+                    None
+                ),
+                ("collect_count".into(), "adopted".into(), None, Some(9)),
+                ("comment_count".into(), "adopted".into(), None, Some(6)),
+                ("like_count".into(), "adopted".into(), None, Some(71)),
+                ("published_at".into(), "not_provided".into(), None, None),
+                (
+                    "title".into(),
+                    "adopted".into(),
+                    Some("隔离运营回填标题".into()),
+                    None
+                ),
+            ],
+            "the Receipt leaves a field-level provenance trail; missing evidence is not a zero",
+        );
+        let untouched: (Option<String>, Option<String>, Option<i64>, Option<i64>, Option<i64>, Option<f64>, Option<String>, Uuid, Uuid) = sqlx::query_as(
+            "SELECT title,body,like_count,collect_count,comment_count,cover_click_rate,publisher_name,account_ref, \
+                    native_publisher_member_ref \
+               FROM linggan_ops_publication WHERE publication_ref=$1",
+        )
+        .bind(publication_ref)
         .fetch_one(database.pool())
         .await
-        .unwrap(),
-        0,
-        "Ops projection adds an explicit own-use link without rewriting domain usage"
-    );
+        .unwrap();
+        assert_eq!(
+            untouched,
+            (None, None, None, None, None, None, None, account_ref, owner)
+        );
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>(
+                "SELECT count(*) FROM linggan_material_domain_usage WHERE content_public_ref=$1",
+            )
+            .bind(projection.1)
+            .fetch_one(database.pool())
+            .await
+            .unwrap(),
+            0,
+            "Ops projection adds an explicit own-use link without rewriting domain usage"
+        );
+    }
     let media_dispatch = decide_dispatch(&database, &installation_ref.to_string(), &credential)
         .await
         .unwrap();
@@ -3141,6 +3301,43 @@ async fn publication_sync_requires_explicit_scope_and_then_uses_exact_collection
         panic!("a valid media-slot package must receive an acknowledgement");
     };
     assert_eq!(media_effect, "COMPLETED_LIVE_STEP");
+    if !author_matches {
+        let (status, receipt) = get(
+            app.clone(),
+            &format!("/api/local/ops/publication-syncs/{accepted_request_ref}"),
+            Some(&admin_cookie),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(receipt["items"][0]["execution"]["state"], "author_mismatch");
+        assert_eq!(
+            receipt["items"][0]["execution"]["observedAuthor"],
+            "合成实际作者"
+        );
+        assert_eq!(sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM linggan_ops_publication_media_projection WHERE receipt_ref=$1",
+        ).bind(media_receipt_ref).fetch_one(database.pool()).await.unwrap(), 0);
+        let row = read_ops_publications(
+            &database,
+            OpsBusiness::Domain(domain),
+            OpsPublicationFilter {
+                publication_ref: Some(publication_ref),
+                page: 1,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap()
+        .items
+        .remove(0);
+        assert_eq!(row.sync.state, "author_mismatch");
+        assert_eq!(row.sync.observed_author.as_deref(), Some("合成实际作者"));
+        assert!(row.title.is_none() && row.likes.is_none() && !row.cover.available);
+        assert_eq!(row.media.state, "author_mismatch");
+        assert_eq!(row.media.available, 0);
+        return;
+    }
+    let projection = projection.unwrap();
     let media_projection: (Uuid, Uuid, Uuid, String) = sqlx::query_as(
         "SELECT publication_ref,package_ref,observation_ref,slot_key \
            FROM linggan_ops_publication_media_projection \
@@ -3542,6 +3739,50 @@ async fn operations_rollout_preserves_history_and_enforces_current_writes() {
         "SELECT expected_author_id FROM linggan_ops_publication_execution_locator WHERE publication_ref=$1",
     ).bind(publication_ref).fetch_one(db.pool()).await.unwrap(), "0123456789abcdef01234567");
 
+    let operating_status = format!("/api/local/ops/native/accounts/{account}/operating-status");
+    let previous_status: Option<String> = sqlx::query_scalar(
+        "SELECT status FROM linggan_ops_account WHERE account_ref=$1",
+    )
+    .bind(account)
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    let new_status = if previous_status.as_deref() == Some("paused") { "active" } else { "paused" };
+    let (status, _) = post(app.clone(), &operating_status, Some(&assistant_cookie), json!({
+        "requestId": Uuid::new_v4(), "expectedVersion": 1, "status": new_status,
+    })).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = post(app.clone(), &operating_status, Some(&operator_cookie), json!({
+        "requestId": Uuid::new_v4(), "expectedVersion": 1, "status": "archived",
+    })).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let change = json!({"requestId": Uuid::new_v4(), "expectedVersion": 1, "status": new_status});
+    let (status, accepted) = post(app.clone(), &operating_status, Some(&operator_cookie), change.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{accepted}");
+    assert_eq!(accepted["receipt"]["resultingVersion"], 2);
+    let (_, replayed) = post(app.clone(), &operating_status, Some(&operator_cookie), change).await;
+    assert_eq!(replayed["receipt"]["replayed"], true);
+    let (status, _) = post(app.clone(), &operating_status, Some(&operator_cookie), json!({
+        "requestId": Uuid::new_v4(), "expectedVersion": 1, "status": new_status,
+    })).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let (_, accounts) = get(app.clone(), "/api/local/ops/accounts", Some(&operator_cookie)).await;
+    assert_eq!(accounts["items"][0]["status"], new_status);
+    assert_eq!(accounts["items"][0]["statusVersion"], 2);
+    assert_eq!(accounts["items"][0]["deviceCodeVersion"], 5);
+    assert_eq!(accounts["active"], i64::from(new_status == "active"));
+    let (_, exported) = get(app.clone(), "/api/local/ops/export?kind=accounts&format=json", Some(&operator_cookie)).await;
+    assert_eq!(exported["items"][0]["status"], new_status);
+    let (original_status, history_count): (Option<String>, i64) = sqlx::query_as(
+        "SELECT status, (SELECT count(*) FROM linggan_ops_imported_account_status_change WHERE account_ref=$1) \
+         FROM linggan_ops_account WHERE account_ref=$1",
+    )
+    .bind(account)
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    assert_eq!((original_status, history_count), (previous_status, 1));
+
     let daily = "/api/local/ops/native/daily-reports";
     let (status, body) = post(app.clone(), daily, Some(&assistant_cookie), json!({
         "requestId":Uuid::new_v4(),"businessDate":"2026-12-07","linksOpenedCount":6
@@ -3584,6 +3825,10 @@ async fn operations_rollout_preserves_history_and_enforces_current_writes() {
         "SELECT links_opened_count,push_cards_count FROM linggan_ops_daily_report_revision WHERE daily_ref=$1 AND resulting_version=2",
     ).bind(report).fetch_one(db.pool()).await.unwrap();
     assert_eq!(audited, (Some(6), Some(0)));
+    let week = read_ops_overview(&db, OpsBusiness::All, &OpsOverviewQuery {
+        slice: OverviewSlice::Week, today: Some("2026-12-08".into()),
+    }).await.unwrap();
+    assert_eq!(week.kpi.current.links_opened, None, "previous fields on a push-card report are audit values");
     let (status, body) = post(app.clone(), daily, Some(&assistant_cookie), json!({
         "requestId":Uuid::new_v4(),"businessDate":"2026-12-08","pushCardsCount":3
     })).await;

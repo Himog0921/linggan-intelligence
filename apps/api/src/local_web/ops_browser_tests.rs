@@ -205,8 +205,8 @@ async fn operations_five_pages_real_chain_browser_proof() {
         .await
         .unwrap();
     assert_eq!(
-        revisions, 4,
-        "accepted 100, concurrent 250, confirmed 200, lost/replayed 300 each append once"
+        revisions, 6,
+        "monthly 100, 250, 200 and 300, and weekly 200 and 1000000 each append once"
     );
     let accepted: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM linggan_ops_target_request WHERE outcome='accepted'",
@@ -225,7 +225,7 @@ async fn operations_five_pages_real_chain_browser_proof() {
             .fetch_one(db.pool())
             .await
             .unwrap();
-    assert_eq!((accepted, unchanged, stale), (4, 1, 1));
+    assert_eq!((accepted, unchanged, stale), (6, 1, 1));
     let after: (i64, i64, i64) = (
         sqlx::query_scalar("SELECT count(*) FROM collection_work_order")
             .fetch_one(db.pool())

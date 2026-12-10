@@ -71,6 +71,8 @@ def generated():
         "row-action-focus-offset": f'{row["states"]["focusOffset"]}px',
         "row-action-menu-shadow": f'{material["menuShadow"]}px {material["menuShadow"]}px 0 var(--lgi-ink)',
     })
+    compact = material_source["compactAction"]["size"]
+    values.update({f"action-compact-{kebab(k)}": f"{v}px" for k, v in compact.items()})
     for key, width in ledger["widths"].items():
         values[f"ledger-col-{key}"] = f"{width}px"
     # These public aliases preserve existing consumers while moving them to one approved role.

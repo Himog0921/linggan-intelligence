@@ -8,8 +8,8 @@ use sqlx::Row;
 use uuid::Uuid;
 
 use super::{
-    COLLECTED_PREVIEW, LATEST_VIEWS_CTE, OpsAsOf, OpsBusiness, OpsReadError, ensure_business,
-    like_contains, names, read_ops_as_of,
+    COLLECTED_PREVIEW, LATEST_VIEWS_CTE, OPS_PUBLICATION_AUTHOR_CONFLICT, OpsAsOf, OpsBusiness,
+    OpsReadError, ensure_business, like_contains, names, read_ops_as_of,
 };
 use crate::ops_ledger::XHS_HIT_VIEW_THRESHOLD;
 
@@ -148,6 +148,7 @@ pub struct OpsPublicationSync {
     pub request_ref: Option<Uuid>,
     pub decision: Option<String>,
     pub state: &'static str,
+    pub observed_author: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -208,11 +209,13 @@ pub struct OpsPublicationPage {
 /// Rows of the current business that the filters keep. `$1` business domain, `$2` operator,
 /// `$3` platform, `$4` account pattern, `$5`/`$6` date range, `$7` pending views only, `$8` visible
 /// members, `$9` viewer, `$10` account, `$11` exact publication, `$12` hit views only, `$13` the hit line, `$14` deleted records.
-const FILTERED: &str = "kept AS ( \
+fn filtered_sql() -> String {
+    format!(
+        "kept AS ( \
     SELECT p.*, a.account_name, a.ledger_state, publisher.display_name AS native_publisher_name, \
            lv.view_count, lv.views_as_of, \
            CASE WHEN $8::uuid[] IS NULL OR sync.actor_member_ref=$9::uuid THEN sync.request_ref END AS sync_request_ref, \
-           sync.decision AS sync_decision, sync.sync_state, adoption.title AS adopted_title, \
+           sync.decision AS sync_decision, sync.sync_state,sync.observed_author, adoption.title AS adopted_title, \
            adoption.body AS adopted_body, adoption.like_count AS adopted_like_count, \
            adoption.collect_count AS adopted_collect_count, adoption.comment_count AS adopted_comment_count, \
            adoption.title_state,adoption.body_state,adoption.like_count_state,adoption.collect_count_state, \
@@ -222,10 +225,11 @@ const FILTERED: &str = "kept AS ( \
       LEFT JOIN linggan_ops_member publisher ON publisher.member_ref = p.native_publisher_member_ref \
       LEFT JOIN latest_views lv ON lv.publication_ref = p.publication_ref \
       LEFT JOIN LATERAL ( \
-           SELECT item.request_ref,item.decision,command.actor_member_ref, \
+           SELECT item.request_ref,item.decision,command.actor_member_ref,author_conflict.observed_name AS observed_author, \
                   CASE \
                     WHEN item.decision NOT IN ('accepted','existing') THEN 'not_submitted' \
                     WHEN projection.content_public_ref IS NOT NULL THEN 'material_projected' \
+                    WHEN author_conflict.mismatched THEN 'author_mismatch' \
                     WHEN receipt.receipt_ref IS NOT NULL AND receipt.execution_effect='COMPLETED_LIVE_STEP' THEN 'receipt_accepted_projection_pending' \
                     WHEN receipt.receipt_ref IS NOT NULL AND receipt.execution_effect='LOST_AUTHORITY' THEN 'receipt_lost_authority' \
                     WHEN receipt.receipt_ref IS NOT NULL THEN 'receipt_accepted' \
@@ -255,6 +259,7 @@ const FILTERED: &str = "kept AS ( \
              LEFT JOIN linggan_runtime_capture_package package ON package.attempt_id=attempt.attempt_id \
              LEFT JOIN linggan_runtime_submission_receipt receipt ON receipt.package_ref=package.package_ref \
              LEFT JOIN linggan_ops_publication_material_projection projection ON projection.receipt_ref=receipt.receipt_ref \
+             {OPS_PUBLICATION_AUTHOR_CONFLICT} \
             WHERE item.requested_publication_ref=p.publication_ref AND item.decision<>'forbidden' \
               AND (item.publication_version IS NULL OR item.publication_version=p.native_version) \
             ORDER BY item.created_at DESC,item.ordinal DESC LIMIT 1 \
@@ -331,7 +336,9 @@ const FILTERED: &str = "kept AS ( \
        AND (NOT $7 OR (p.platform = 'xhs' AND lv.view_count IS NULL)) \
        AND ($10::uuid IS NULL OR p.account_ref = $10) \
        AND ($11::uuid IS NULL OR p.publication_ref = $11) \
-       AND (NOT $12::boolean OR (p.platform = 'xhs' AND lv.view_count >= $13::bigint)))";
+       AND (NOT $12::boolean OR (p.platform = 'xhs' AND lv.view_count >= $13::bigint)))"
+    )
+}
 
 pub async fn read_ops_publications(
     database: &Database,
@@ -350,7 +357,8 @@ pub async fn read_ops_publications_scoped(
 ) -> Result<OpsPublicationPage, OpsReadError> {
     let filter = filter.validated()?;
     ensure_business(database, business).await?;
-    let count_sql = format!("WITH {LATEST_VIEWS_CTE}, {FILTERED} SELECT count(*) FROM kept");
+    let filtered = filtered_sql();
+    let count_sql = format!("WITH {LATEST_VIEWS_CTE}, {filtered} SELECT count(*) FROM kept");
     let total: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(count_sql))
         .bind(business.domain_ref())
         .bind(filter.operator.as_deref())
@@ -425,8 +433,9 @@ async fn read_page(
     member_refs: Option<&[Uuid]>,
     viewer: Option<Uuid>,
 ) -> Result<Vec<OpsPublicationItem>, OpsReadError> {
+    let filtered = filtered_sql();
     let sql = format!(
-        "WITH {LATEST_VIEWS_CTE}, {FILTERED} \
+        "WITH {LATEST_VIEWS_CTE}, {filtered} \
          SELECT kept.publication_ref, kept.source_record_id, kept.source_system, \
                 coalesce(kept.published_business_date,kept.native_published_on)::text AS business_date, \
                 coalesce(to_char(kept.published_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), \
@@ -453,7 +462,7 @@ async fn read_page(
                 CASE WHEN edit.field_overrides ? 'collects' THEN CASE WHEN edit.field_overrides->>'collects' IS NULL THEN 'not_provided' ELSE 'adopted' END ELSE kept.collect_count_state END AS collect_count_state, \
                 CASE WHEN edit.field_overrides ? 'comments' THEN CASE WHEN edit.field_overrides->>'comments' IS NULL THEN 'not_provided' ELSE 'adopted' END ELSE kept.comment_count_state END AS comment_count_state, \
                 kept.body_state,kept.published_at_state, \
-                kept.sync_request_ref, kept.sync_decision, coalesce(kept.sync_state,'not_requested') AS sync_state, \
+                kept.sync_request_ref, kept.sync_decision, kept.observed_author, coalesce(kept.sync_state,'not_requested') AS sync_state, \
                 CASE WHEN cover.publication_ref IS NOT NULL THEN 'imported' \
                      WHEN preview.role='cover' THEN 'collected_cover' \
                      WHEN preview.role='image' THEN 'collected_image' END AS cover_source, \
@@ -497,6 +506,7 @@ async fn read_page(
                                     AND task.task_spec->'capabilitiesRequested'->>0='media_slots' \
                                     AND lease_task.execution_state IN ('unavailable','blocked','input_blocked')) \
                     THEN 'failed' \
+                 WHEN counted.observed_media=0 AND kept.sync_state='author_mismatch' THEN 'author_mismatch' \
                  WHEN counted.observed_media=0 THEN 'waiting_for_slots' \
                  WHEN counted.available_media=counted.observed_media THEN 'available' \
                  WHEN counted.available_media>0 THEN 'partial' \
@@ -549,6 +559,10 @@ async fn read_page(
                    FROM linggan_ops_publication_media_projection projection \
                   WHERE projection.publication_ref=kept.publication_ref \
                     AND projection.publication_version=kept.native_version \
+                    AND EXISTS (SELECT 1 FROM linggan_ops_publication_material_projection verified \
+                                WHERE verified.work_order_ref=projection.work_order_ref \
+                                  AND verified.publication_ref=projection.publication_ref \
+                                  AND verified.publication_version=projection.publication_version) \
                ) counted \
            ) media ON true \
           ORDER BY CASE WHEN $7 THEN coalesce(kept.published_at,kept.native_published_on::timestamp) END ASC, \
@@ -663,6 +677,7 @@ fn item(row: &sqlx::postgres::PgRow) -> Result<OpsPublicationItem, OpsReadError>
         sync: OpsPublicationSync {
             request_ref: row.try_get("sync_request_ref")?,
             decision: row.try_get("sync_decision")?,
+            observed_author: row.try_get("observed_author")?,
             state: sync_state(&row.try_get::<String, _>("sync_state")?)?,
         },
         media: OpsPublicationMedia {
@@ -704,6 +719,7 @@ fn media_state(value: &str) -> Result<&'static str, OpsReadError> {
     match value {
         "not_requested" => Ok("not_requested"),
         "waiting_for_slots" => Ok("waiting_for_slots"),
+        "author_mismatch" => Ok("author_mismatch"),
         "processing" => Ok("processing"),
         "partial" => Ok("partial"),
         "available" => Ok("available"),
@@ -726,6 +742,7 @@ fn sync_state(value: &str) -> Result<&'static str, OpsReadError> {
         "receipt_lost_authority" => Ok("receipt_lost_authority"),
         "receipt_accepted" => Ok("receipt_accepted"),
         "material_projected" => Ok("material_projected"),
+        "author_mismatch" => Ok("author_mismatch"),
         "no_qualified_result" => Ok("no_qualified_result"),
         "stopped" => Ok("stopped"),
         "chain_unavailable" => Ok("chain_unavailable"),
