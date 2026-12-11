@@ -256,6 +256,16 @@ pub async fn read_detail(
     requested: Uuid,
     requested_week: &str,
 ) -> Result<Value, ReadError> {
+    read_detail_for(db, domain, requested, requested_week, None).await
+}
+
+pub async fn read_detail_for(
+    db: &Database,
+    domain: Uuid,
+    requested: Uuid,
+    requested_week: &str,
+    viewer: Option<Uuid>,
+) -> Result<Value, ReadError> {
     let (mut tx, _) = begin(db, domain).await?;
     let week = week_meta(&mut tx, requested_week).await?;
     let date = week["week"].as_str().ok_or(ReadError::Week)?;
@@ -279,6 +289,7 @@ pub async fn read_detail(
         Some(problem),
         week["isCurrent"] == true,
         None,
+        viewer,
     )
     .await?;
     let pick = choices["picks"].as_array().and_then(|picks| picks.first());

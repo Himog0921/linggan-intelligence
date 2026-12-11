@@ -11,7 +11,8 @@ WITH week_decisions AS MATERIALIZED (
            s.valid_angles,s.angles_pending,s.draft_status,
            idea.anchor_work_ref,life.status,life.owner_ref,life.owner_name,life.correction_ref,
            life.correction_reason AS active_correction_reason,life.correction_withdrew,
-           life.backfill,life.backfill_correction_ref,life.is_returned
+           life.backfill,life.backfill_correction_ref,life.is_returned,
+           claims.owners,claims.claimed_by_me,claims.viewer_work_ref
     FROM linggan_opportunity_v2_decision d
     JOIN linggan_comment_problem_resolution r USING(problem_ref)
     JOIN linggan_comment_problem_definition p ON p.problem_ref=r.current_ref
@@ -22,6 +23,21 @@ WITH week_decisions AS MATERIALIZED (
      AND s.problem_ref=r.current_ref AND s.domain_ref=d.domain_ref
     LEFT JOIN linggan_creation_idea_box idea ON idea.idea_ref=d.creation_idea_ref
     LEFT JOIN linggan_opportunity_v2_pick_state life ON life.pick_ref=d.decision_ref
+    LEFT JOIN LATERAL (
+        SELECT coalesce(
+                   jsonb_agg(
+                       jsonb_build_object('memberRef',c.actor_member_ref,'displayName',m.display_name)
+                       ORDER BY c.decided_at,c.decision_ref
+                   ),
+                   '[]'::jsonb
+               ) AS owners,
+               coalesce(bool_or($8::uuid IS NOT NULL AND c.actor_member_ref=$8::uuid),false) AS claimed_by_me,
+               (array_agg(c.creation_work_ref ORDER BY c.decided_at,c.decision_ref)
+                FILTER (WHERE $8::uuid IS NOT NULL AND c.actor_member_ref=$8::uuid AND c.creation_work_ref IS NOT NULL))[1] AS viewer_work_ref
+        FROM linggan_opportunity_v2_decision c
+        JOIN linggan_ops_member m ON m.member_ref=c.actor_member_ref
+        WHERE c.pick_ref=d.decision_ref AND c.result='claimed'
+    ) claims ON true
     WHERE d.domain_ref=$1 AND d.week=$2::date AND ($3::uuid IS NULL OR (r.current_ref=$3 AND w.problem_ref IS NULL AND target.problem_ref IS NULL))
       AND d.result IN ('picked','backfilled','queued','ineligible','cooling_down')
 ), picks AS (
@@ -34,6 +50,8 @@ WITH week_decisions AS MATERIALIZED (
         'kind',CASE WHEN d.restricted THEN NULL ELSE d.kind END,
         'status',d.status,
         'owner',CASE WHEN d.owner_ref IS NOT NULL THEN jsonb_build_object('memberRef',d.owner_ref,'displayName',d.owner_name) END,
+        'owners',d.owners,
+        'claimedByMe',d.claimed_by_me,
         'backfill',d.backfill,
         'correction',CASE WHEN d.correction_ref IS NOT NULL AND NOT d.correction_withdrew THEN jsonb_build_object(
             'decisionRef',d.correction_ref,'kind','recorded_wrong','reason',d.active_correction_reason,'undoable',true) END,
@@ -46,7 +64,7 @@ WITH week_decisions AS MATERIALIZED (
               AND previous.result IN ('picked','backfilled') AND previous.week<d.week
         ),'YYYY-MM-DD'),
         'draft',CASE WHEN NOT d.restricted AND d.status<>'withdrawn' AND d.creation_idea_ref IS NOT NULL THEN
-            jsonb_build_object('creationIdeaRef',d.creation_idea_ref,'creationWorkRef',d.anchor_work_ref) END,
+            jsonb_build_object('creationIdeaRef',d.creation_idea_ref,'creationWorkRef',coalesce(d.viewer_work_ref,d.anchor_work_ref)) END,
         'why',jsonb_build_object(
             'demand',jsonb_build_object('total',CASE WHEN NOT d.restricted THEN d.total END,
                                         'recentNew',CASE WHEN NOT d.restricted THEN d.recent END),
@@ -86,8 +104,8 @@ WITH week_decisions AS MATERIALIZED (
            WHEN d.status='withdrawn' THEN '[]'::jsonb
            WHEN d.correction_ref IS NOT NULL AND NOT d.correction_withdrew THEN '["undo"]'::jsonb
            WHEN d.status='published' THEN '["record_wrong"]'::jsonb
-           WHEN d.status='writing' AND d.creation_idea_ref IS NOT NULL THEN '["open_draft","mark_wrong"]'::jsonb
-           WHEN d.status='writing' THEN '["mark_wrong"]'::jsonb
+           WHEN (d.claimed_by_me OR ($8::uuid IS NULL AND d.status='writing')) AND d.creation_idea_ref IS NOT NULL THEN '["open_draft","mark_wrong"]'::jsonb
+           WHEN d.claimed_by_me OR ($8::uuid IS NULL AND d.status='writing') THEN '["mark_wrong"]'::jsonb
            ELSE '["claim","mark_wrong"]'::jsonb
         END
     ) END AS payload

@@ -701,6 +701,7 @@ apply_migrations() {
   apply_migration_once "0278_ops_execution_input_eligibility" "$project_root/database/migrations/0278_ops_execution_input_eligibility.sql"
   apply_migration_once "0279_automation_readiness_webhook_channel" "$project_root/database/migrations/0279_automation_readiness_webhook_channel.sql"
   apply_migration_once "0280_retire_opportunity_v1" "$project_root/database/migrations/0280_retire_opportunity_v1.sql"
+  apply_migration_once "0281_opportunity_v2_multi_member_claim" "$project_root/database/migrations/0281_opportunity_v2_multi_member_claim.sql"
 }
 
 case "$command_name" in

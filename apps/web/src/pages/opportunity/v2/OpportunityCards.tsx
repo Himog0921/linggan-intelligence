@@ -7,7 +7,7 @@ import cards from '../OpportunityHome.module.css';
 import { useOpportunityCommands } from './commandContext';
 import { opportunityDraftLink, opportunityV2Link } from './routes';
 import type { PickAction, PickCard, PickStatus, Rules, WeekPage } from './types';
-import { correctionReasons, opportunityKinds, readout, whyBackfill, whyShort } from './why';
+import { correctionReasons, formatClaimOwners, opportunityKinds, readout, whyBackfill, whyShort } from './why';
 import styles from './OpportunityV2.module.css';
 
 const statusLabels: Record<PickStatus, [string, string?]> = {
@@ -71,7 +71,8 @@ function OpportunityCard({ card, domain, week, rules }: { card: PickCard; domain
   const restricted = card.problem === withdrawnSource;
   const replaced = restricted ? null : whyBackfill(card.why.backfill);
   const showReads = card.reads !== null || card.status === 'published' || card.status === 'hit' || card.status === 'miss';
-  const meta = [card.owner?.displayName, showReads ? `阅读 ${readout(card.reads)}` : null].filter(Boolean).join(' · ');
+  const ownersText = formatClaimOwners(card);
+  const meta = [ownersText, showReads ? `阅读 ${readout(card.reads)}` : null].filter(Boolean).join(' · ');
   return <li><article className={`${cards.card} ${styles.card}${restricted ? ` ${styles.withdrawn}` : ''}`} aria-labelledby={heading}>
     <div className={styles.cardHead}>
       <span className={cards.identifier} title={card.rank === null ? '排名未知' : `本周排名第 ${card.rank} 名`}>{card.rank === null ? '—' : String(card.rank).padStart(2, '0')}</span>
@@ -121,7 +122,7 @@ export function OpportunityPastWeek({ page, week }: { page: WeekPage; week: stri
       <tbody>{page.picks.map(card => <tr key={card.pickRef}>
         <td>{card.problem === withdrawnSource ? card.problem : <Link to={opportunityV2Link(page.domain.domainRef, week, card.problemRef)}>{card.problem}</Link>}</td>
         <td>{card.kind === null ? '—' : opportunityKinds[card.kind]}</td>
-        <td>{card.problem === withdrawnSource ? '—' : card.owner?.displayName ?? '—'}</td>
+        <td>{card.problem === withdrawnSource ? '—' : formatClaimOwners(card) ?? '—'}</td>
         <td>{card.problem === withdrawnSource ? <OpportunityBadge tone="unknown">来源已撤回</OpportunityBadge> : <PickStatusBadge status={card.status} />}</td>
         <td className={styles.num}>{readout(card.reads)}</td>
       </tr>)}</tbody>

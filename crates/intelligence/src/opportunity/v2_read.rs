@@ -2,8 +2,10 @@
 mod evidence;
 pub(super) mod week;
 
-pub use evidence::{CommentQuery, PageQuery, read_comments, read_detail, read_works};
-pub use week::read_week;
+pub use evidence::{
+    CommentQuery, PageQuery, read_comments, read_detail, read_detail_for, read_works,
+};
+pub use week::{read_week, read_week_for};
 
 use crate::{comment_study_source::ADHD_DOMAIN_REF, ops_ledger::XHS_HIT_VIEW_THRESHOLD};
 use linggan_storage_postgres::Database;

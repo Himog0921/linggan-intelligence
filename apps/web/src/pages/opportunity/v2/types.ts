@@ -156,6 +156,8 @@ export interface PickCard {
   sampleSmall: boolean | null;
   why: WhyFacts;
   owner: { memberRef: string; displayName: string } | null;
+  owners?: Array<{ memberRef: string; displayName: string }>;
+  claimedByMe?: boolean;
   reads: number | null;
   backfill: boolean;
   lastPickedWeek: string | null;
