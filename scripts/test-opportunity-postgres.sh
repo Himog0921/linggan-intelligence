@@ -126,6 +126,8 @@ fi
 if [[ "${1:-}" != --v2-selection ]]; then
   cargo test -p linggan-api --locked -- --ignored --exact \
     local_web::opportunity_api::v2::tests::command_tests::command_receipts_match_week_and_serialize_writes --test-threads=1
+  cargo test -p linggan-api --locked -- --ignored --exact \
+    local_web::opportunity_api::v2::tests::topic_pool_tests::multi_domain_topic_pool_item_detail_and_admin_rbac --test-threads=1 --nocapture
 fi
 
 if [[ "${1:-}" == --v2-read ]]; then

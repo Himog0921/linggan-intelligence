@@ -247,9 +247,18 @@ async fn error_cases(app: &Router, domain: &str, problem: &str) {
         "problem_not_found",
     )
     .await;
-    error(
+    let secondary = ok(
         app,
         &format!("{BASE}/domains/00000000-0000-4000-8000-000000000002/weeks/current"),
+    )
+    .await;
+    assert_eq!(
+        secondary["domain"]["domainRef"],
+        json!("00000000-0000-4000-8000-000000000002")
+    );
+    error(
+        app,
+        &format!("{BASE}/domains/00000000-0000-4000-8000-000000000099/weeks/current"),
         StatusCode::NOT_FOUND,
         "domain_not_found",
     )
@@ -472,3 +481,5 @@ async fn assert_withdrawn_merge_source_cannot_open_target(
 
 #[path = "commands_proof.rs"]
 mod command_tests;
+#[path = "topic_pool_proof.rs"]
+mod topic_pool_tests;

@@ -12,11 +12,26 @@ import { OpportunityCommands } from './OpportunityCommands';
 import { useOpportunityCommands } from './commandContext';
 import { OpportunityPerformance } from './OpportunityPerformance';
 import { opportunityV2Link } from './routes';
-import type { OpportunityKind, WeekPage } from './types';
-import { opportunityKinds, readout } from './why';
+import { TopicPoolAdminPanel, type AdminPanelMode } from './TopicPoolAdminPanel';
+import type { FallbackSourceKind, OpportunityKind, TopicPoolPolicy, TopicSourceKind, WeekPage } from './types';
+import { cardSourceKind, opportunityKinds, readout, sourceKindLabels, sourceKindShortLabels } from './why';
 import styles from './OpportunityV2.module.css';
 
 type KindFilter = 'all' | OpportunityKind;
+type SourceFilter = 'all' | TopicSourceKind;
+const sourceOrder: TopicSourceKind[] = ['own_hit', 'external_hit', 'comment_problem', 'manual_seed'];
+const fallbackBuckets: FallbackSourceKind[] = ['own_hit', 'external_hit', 'comment_problem'];
+const defaultPolicy: TopicPoolPolicy = {
+  version: 0,
+  weeklyQuota: 20,
+  ownHitPct: 50,
+  externalHitPct: 30,
+  commentProblemPct: 20,
+  ownHitMinViews: 5000,
+  externalHitMinLikes: 200,
+  cooldownWeeks: 4,
+  fallbackOrder: ['external_hit', 'comment_problem', 'own_hit'],
+};
 const kindOptions = [
   { value: 'all' as const, label: '全部机会类型' },
   ...Object.entries(opportunityKinds).map(([value, label]) => ({ value: value as OpportunityKind, label })),
@@ -98,16 +113,47 @@ function WeekResult({ page, visible }: { page: WeekPage; visible: number | null 
   </p>;
 }
 
-function WeekContent({ page, domain, week }: { page: WeekPage; domain: string; week: string }) {
+function WeekContent({ page, domain, week, hideAdminLinks }: { page: WeekPage; domain: string; week: string; hideAdminLinks: boolean }) {
   const navigate = useNavigate();
   const [kind, setKind] = useState<KindFilter>('all');
+  const [sourceFilter, setSourceFilter] = useState<SourceFilter>('all');
+  const [adminPanel, setAdminPanel] = useState<AdminPanelMode>('none');
   const now = useNow();
   const planning = page.week.isCurrent && page.week.pickedAt === null;
   const overdue = planning && now >= Date.parse(`${page.week.week}T12:00:00+08:00`);
   const commands = useOpportunityCommands();
   const replacement = commands?.replacement;
   const notice = commands?.notice ?? null;
-  const filtered = kind === 'all' ? page.picks : page.picks.filter(card => card.kind === kind);
+  const bySource = page.weekStats.bySource;
+  const sourceCounts: Record<TopicSourceKind, number> = bySource
+    ? {
+        own_hit: bySource.ownHit,
+        external_hit: bySource.externalHit,
+        comment_problem: bySource.commentProblem,
+        manual_seed: bySource.manualSeed,
+      }
+    : {
+        own_hit: page.picks.filter(card => cardSourceKind(card) === 'own_hit').length,
+        external_hit: page.picks.filter(card => cardSourceKind(card) === 'external_hit').length,
+        comment_problem: page.picks.filter(card => cardSourceKind(card) === 'comment_problem').length,
+        manual_seed: page.picks.filter(card => cardSourceKind(card) === 'manual_seed').length,
+      };
+  const bySourceFiltered = sourceFilter === 'all' ? page.picks : page.picks.filter(card => cardSourceKind(card) === sourceFilter);
+  const effectiveKind: KindFilter = sourceFilter === 'all' || sourceFilter === 'comment_problem' ? kind : 'all';
+  const filtered = effectiveKind === 'all' ? bySourceFiltered : bySourceFiltered.filter(card => card.kind === effectiveKind);
+  const isFiltered = sourceFilter !== 'all' || effectiveKind !== 'all';
+  const shortfallFor = (bucket: FallbackSourceKind): number => {
+    const shortfalls = page.bucketSummary?.shortfalls;
+    if (!shortfalls) return 0;
+    if (bucket === 'own_hit') return shortfalls.ownHit;
+    if (bucket === 'external_hit') return shortfalls.externalHit;
+    return shortfalls.commentProblem;
+  };
+  const bucketShortfallParts = page.bucketSummary
+    ? fallbackBuckets
+        .filter(bucket => shortfallFor(bucket) > 0)
+        .map(bucket => `${sourceKindShortLabels[bucket]}缺 ${readout(shortfallFor(bucket))} 条`)
+    : [];
   const weekOptions = [{ value: 'current', label: page.week.isCurrent ? `本周 · ${page.week.weekLabel}` : '本周' },
     ...page.availableWeeks.filter(item => !page.week.isCurrent || item.week !== page.week.week)
       .map(item => ({ value: item.week, label: item.weekLabel }))];
@@ -117,6 +163,9 @@ function WeekContent({ page, domain, week }: { page: WeekPage; domain: string; w
     page.autoProtection.state === 'triggered' ? <InlineNotice key="protection" tone="error">自动保护已触发：{page.autoProtection.detail}。</InlineNotice> : null,
     page.data.state === 'refreshing' && !planning ? <InlineNotice key="refreshing">部分机会的数据正在更新，数字可能稍后变化。</InlineNotice> : null,
     page.data.state === 'unavailable' && page.week.isCurrent && !planning ? <InlineNotice key="unavailable" tone="warning">本周快照暂不可用。</InlineNotice> : null,
+    bucketShortfallParts.length > 0 && page.week.isCurrent && !planning
+      ? <InlineNotice key="shortfall" tone="warning">本周期桶配额存在缺口（{bucketShortfallParts.join('、')}），系统已按回退顺序尝试递补并保留缺口记录。</InlineNotice>
+      : null,
   ].filter(Boolean);
   const nextPick = safeDate(page.week.nextPickAt, dateTime);
   const emptyReason = page.queue.length === 0 && page.ineligibleTotal === 0 ? '没有可选的问题。'
@@ -136,22 +185,42 @@ function WeekContent({ page, domain, week }: { page: WeekPage; domain: string; w
       <div className={styles.toolbarRow}>
         <div className={styles.field}>
           <SelectField label="周次" value={page.week.isCurrent ? 'current' : week} options={weekOptions} compact
-            onChange={value => { setKind('all'); void navigate(opportunityV2Link(domain, value)); }} />
+            onChange={value => { setKind('all'); setSourceFilter('all'); void navigate(opportunityV2Link(domain, value)); }} />
         </div>
-        {page.week.isCurrent && !planning ? <div className={styles.field}><SelectField<KindFilter> label="机会类型" value={kind} options={kindOptions} onChange={setKind} compact /></div> : null}
-        {!planning ? <WeekResult page={page} visible={page.week.isCurrent && kind !== 'all' ? filtered.length : null} /> : null}
+        {page.week.isCurrent && !planning && (sourceFilter === 'all' || sourceFilter === 'comment_problem')
+          ? <div className={styles.field}><SelectField<KindFilter> label="机会类型" value={kind} options={kindOptions} onChange={setKind} compact /></div>
+          : null}
+        {!planning ? <WeekResult page={page} visible={page.week.isCurrent && isFiltered ? filtered.length : null} /> : null}
+        {!hideAdminLinks ? <div className={styles.adminActions}>
+          <ActionButton size="compact" variant={adminPanel === 'manual_seed' ? 'ink' : 'outline'}
+            onClick={() => setAdminPanel(current => current === 'manual_seed' ? 'none' : 'manual_seed')}>人工加塞</ActionButton>
+          <ActionButton size="compact" variant={adminPanel === 'policy' ? 'ink' : 'outline'}
+            onClick={() => setAdminPanel(current => current === 'policy' ? 'none' : 'policy')}>配额策略</ActionButton>
+        </div> : null}
       </div>
+      {page.week.isCurrent && !planning ? <div className={styles.sourceTabs} role="group" aria-label="来源筛选">
+        <button type="button" className={styles.sourceTab} aria-pressed={sourceFilter === 'all'}
+          onClick={() => setSourceFilter('all')}>全部 <span>{readout(page.picks.length)}</span></button>
+        {sourceOrder.map(source => <button key={source} type="button" className={styles.sourceTab}
+          aria-pressed={sourceFilter === source} onClick={() => setSourceFilter(source)}>
+          {sourceKindLabels[source]} <span>{readout(sourceCounts[source])}</span>
+        </button>)}
+      </div> : null}
       {notice}
     </div>
+    {!hideAdminLinks && adminPanel !== 'none'
+      ? <TopicPoolAdminPanel mode={adminPanel} domain={domain} currentWeek={page.week.isCurrent ? page.week.week : ''}
+          policy={page.policy ?? defaultPolicy} onClose={() => setAdminPanel('none')} />
+      : null}
     {planning ? <div className={overdue ? styles.overdue : undefined} role={overdue ? 'alert' : 'status'}>
       <EmptyState title={overdue ? '本周名单还没生成' : '本周名单生成中'}>
         {overdue ? '已过上海时间周一中午，系统尚未生成本周名单。' : `名单生成后会出现在这里。下次选题 ${nextPick}。`}
       </EmptyState>
     </div> : null}
     {!planning && page.week.isCurrent ? <>
-      {filtered.length || (kind === 'all' && replacement) ? <OpportunityCards page={page} picks={filtered} week={week} showReplacement={kind === 'all'} />
-        : kind === 'all' ? <EmptyState title="本周没有机会入选">{emptyReason}下次选题 {nextPick}。</EmptyState>
-          : <EmptyState title="本周没有该类型的入选">可以切换到全部机会类型。</EmptyState>}
+      {filtered.length || (!isFiltered && replacement) ? <OpportunityCards page={page} picks={filtered} week={week} showReplacement={!isFiltered} />
+        : !isFiltered ? <EmptyState title="本周没有机会入选">{emptyReason}下次选题 {nextPick}。</EmptyState>
+          : <EmptyState title="本周没有符合筛选条件的入选">可以切换回全部来源或全部机会类型。</EmptyState>}
       <OpportunityQueue page={page} week={week} />
     </> : null}
     {!page.week.isCurrent ? (page.picks.length ? <OpportunityPastWeek page={page} week={week} /> : <EmptyState title="该周没有入选记录" />) : null}
@@ -181,7 +250,7 @@ export function OpportunityV2Home({ domain, week, hideAdminLinks = false }: {
     <div role="alert"><p>{opportunityV2ErrorMessage(query.error)}</p>
       <ActionButton onClick={() => void query.refetch()}>重试</ActionButton></div>
   </div>
-    : page ? <WeekContent page={page} domain={domain} week={week} />
+    : page ? <WeekContent page={page} domain={domain} week={week} hideAdminLinks={hideAdminLinks} />
       : <p role="status">正在读取机会名单…</p>;
   return <div className={`${cards.page} ${styles.homePage}`}>
     {page ? <OpportunityCommands key={page.week.week} domain={domain} week={page.week.week} surface={page} readFailed={query.isError} hideAdminLinks={hideAdminLinks}>

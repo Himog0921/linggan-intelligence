@@ -31,6 +31,11 @@
 /* 读数可点：单行浅底条（数字 + 名称 + 去向），高 48，点击切到对应分区；不画分隔线。 */
 .readouts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--lgi-space-2); }
 .readouts button { display: flex; align-items: baseline; gap: var(--lgi-space-2); min-width: 0; min-height: var(--lgi-space-12); padding: var(--lgi-space-2) var(--lgi-space-3); border: 0; background: var(--lgi-canvas-low); color: var(--lgi-ink); text-align: left; cursor: pointer; transition: background var(--lgi-duration-state) var(--lgi-ease-ui); }
+.metricCell { display: flex; align-items: baseline; gap: var(--lgi-space-2); min-width: 0; min-height: var(--lgi-space-12); padding: var(--lgi-space-2) var(--lgi-space-3); background: var(--lgi-canvas-low); color: var(--lgi-ink); }
+.sourceBody { display: grid; gap: var(--lgi-space-2); margin-top: var(--lgi-space-4); padding: var(--lgi-space-4); background: var(--lgi-canvas-low); }
+.sourceBody h3 { margin: 0; color: var(--lgi-ink); font: var(--lgi-weight-semibold) var(--lgi-type-body-size) / var(--lgi-type-body-leading) var(--lgi-font-ui); }
+.sourceBody p { margin: 0; color: var(--lgi-body); font: var(--lgi-type-body-weight) var(--lgi-type-body-size) / var(--lgi-lh-body) var(--lgi-font-evidence); white-space: pre-wrap; }
+.sourceBody ul { margin: 0; padding-inline-start: var(--lgi-space-4); display: grid; gap: var(--lgi-space-1); color: var(--lgi-body); font-size: var(--lgi-type-body-size); }
 .readouts button:hover { background: var(--lgi-canvas-sunken); }
 .readouts strong { flex: none; font: var(--lgi-type-section-weight) var(--lgi-type-section-size) / var(--lgi-type-page-leading) var(--lgi-font-data); font-variant-numeric: tabular-nums; }
 .readouts span { min-width: 0; overflow: hidden; color: var(--lgi-muted); font-size: var(--lgi-type-label-size); text-overflow: ellipsis; white-space: nowrap; }

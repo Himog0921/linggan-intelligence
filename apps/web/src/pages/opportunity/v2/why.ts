@@ -1,4 +1,74 @@
-import type { CorrectionReason, OpportunityKind, PickCard, Rules, WhyFacts } from './types';
+import type {
+  CorrectionReason,
+  FallbackSourceKind,
+  OpportunityKind,
+  PickCard,
+  Rules,
+  TopicSourceKind,
+  WhyFacts,
+} from './types';
+
+export const sourceKindLabels: Record<TopicSourceKind, string> = {
+  own_hit: '我方爆款复用',
+  external_hit: '外部爆款改编',
+  comment_problem: '评论需求',
+  manual_seed: '人工加塞',
+};
+
+export const sourceKindShortLabels: Record<FallbackSourceKind, string> = {
+  own_hit: '我方爆款',
+  external_hit: '外部爆款',
+  comment_problem: '评论需求',
+};
+
+export const sourceKindTones: Record<TopicSourceKind, string | undefined> = {
+  own_hit: 'success',
+  external_hit: 'info',
+  comment_problem: undefined,
+  manual_seed: 'warning',
+};
+
+export function cardSourceKind(card: PickCard): TopicSourceKind {
+  return card.sourceKind ?? 'comment_problem';
+}
+
+export function cardSourceRef(card: PickCard): string {
+  return card.sourceRef ?? card.problemRef;
+}
+
+export function metaNumber(meta: Record<string, unknown> | null | undefined, key: string): number | null {
+  if (!meta) return null;
+  const value = meta[key];
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+export function metaString(meta: Record<string, unknown> | null | undefined, key: string): string | null {
+  if (!meta) return null;
+  const value = meta[key];
+  return typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
+}
+
+export function metaBool(meta: Record<string, unknown> | null | undefined, key: string): boolean {
+  return Boolean(meta && meta[key] === true);
+}
+
+export function formatPercent(value: number | null): string {
+  return value === null ? '—' : `${value.toFixed(1)}%`;
+}
+
+export function formatRatioPercent(value: number | null): string {
+  return value === null ? '—' : `${(value * 100).toFixed(1)}%`;
+}
+
+export function safeHttpUrl(value: string | null): string | null {
+  if (!value) return null;
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.href : null;
+  } catch {
+    return null;
+  }
+}
 
 export function formatClaimOwners(card: PickCard): string | null {
   const names = card.owners && card.owners.length > 0
@@ -54,7 +124,27 @@ function rankPhrase(rank: WhyFacts['rank']) {
 }
 
 /** 卡片理由只说缺口；排名由卡片编号表达，递补由徽标和替换说明表达。 */
-export function whyShort(facts: WhyFacts, rules: Rules): string {
+export function whyShort(facts: WhyFacts, rules: Rules, card?: PickCard): string {
+  const source = card?.sourceKind ?? 'comment_problem';
+  const meta = card?.sourceMeta;
+  if (source === 'own_hit') {
+    const lens = meta && typeof meta.lens === 'object' && meta.lens !== null ? (meta.lens as Record<string, unknown>) : null;
+    const lensSummary = [lens?.situation, lens?.offer].filter((v): v is string => typeof v === 'string' && v.trim().length > 0).join(' · ');
+    if (lensSummary) return `复用结构：${lensSummary}`;
+    return `我方浏览已过 ${readout(rules.ownHitReads)}，可拆解复用`;
+  }
+  if (source === 'external_hit') {
+    const summary = metaString(meta, 'understandingSummary');
+    if (summary) return summary;
+    const ratio = metaNumber(meta, 'commentToLikeRatio');
+    if (ratio !== null && ratio >= 0.15) return `高讨论密度（评赞比 ${formatRatioPercent(ratio)}），适合改编`;
+    return `外部爆款已过 ${readout(rules.externalHitLikes)} 赞，适合改编`;
+  }
+  if (source === 'manual_seed') {
+    const angle = metaString(meta, 'angle');
+    const note = metaString(meta, 'note');
+    return angle ?? note ?? '运营人工加塞选题';
+  }
   return gapLines(facts.gap, rules).short;
 }
 

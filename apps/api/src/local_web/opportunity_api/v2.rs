@@ -1,4 +1,5 @@
 //! HTTP boundary for opportunity v2.
+mod admin;
 mod commands;
 use super::{LocalWebState, OpportunityAccess, local_read_json_error, reply};
 use crate::local_web::ops_auth;
@@ -11,8 +12,12 @@ use axum::{
     routing::get,
 };
 use linggan_evidence::observation_domain::{read_observation_domains, resolve_current_domain};
-use linggan_intelligence::opportunity::v2_read::{
-    CommentQuery, PageQuery, ReadError, read_comments, read_detail_for, read_week_for, read_works,
+use linggan_intelligence::opportunity::{
+    SourceKind,
+    v2_read::{
+        CommentQuery, PageQuery, ReadError, read_comments, read_detail_for, read_item_detail_for,
+        read_week_for, read_works,
+    },
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -37,6 +42,10 @@ pub(super) fn routes(enabled: bool) -> Router<LocalWebState> {
             get(week),
         )
         .route(
+            "/api/local/opportunity/v2/domains/{domain}/items/{source_kind}/{source_ref}",
+            get(item_detail),
+        )
+        .route(
             "/api/local/opportunity/v2/domains/{domain}/problems/{problem}",
             get(detail),
         )
@@ -48,6 +57,7 @@ pub(super) fn routes(enabled: bool) -> Router<LocalWebState> {
             "/api/local/opportunity/v2/domains/{domain}/problems/{problem}/works",
             get(works),
         )
+        .merge(admin::routes())
         .merge(commands::routes())
         .layer(middleware::from_fn_with_state(gate.clone(), guard));
     Router::new()
@@ -197,6 +207,46 @@ async fn week(
         Err(response) => return response,
     };
     respond(&gate, read_week_for(db, domain, &week, viewer).await)
+}
+
+async fn item_detail(
+    State(state): State<LocalWebState>,
+    Extension(gate): Extension<Arc<Gate>>,
+    headers: HeaderMap,
+    Path((domain, source_kind, source_ref)): Path<(String, String, String)>,
+    query: Result<Query<DetailQuery>, QueryRejection>,
+) -> Response {
+    let Ok(Query(query)) = query else {
+        return failure(ReadError::Query);
+    };
+    let Ok(domain) = Uuid::parse_str(&domain) else {
+        return failure(ReadError::Domain);
+    };
+    let Some(source_kind) = SourceKind::parse(&source_kind) else {
+        return failure(ReadError::Query);
+    };
+    let Ok(source_ref) = Uuid::parse_str(&source_ref) else {
+        return failure(ReadError::Problem);
+    };
+    let Some(db) = state.database.database() else {
+        return no_database();
+    };
+    let viewer = match optional_viewer(&state, &headers).await {
+        Ok(viewer) => viewer,
+        Err(response) => return response,
+    };
+    respond(
+        &gate,
+        read_item_detail_for(
+            db,
+            domain,
+            source_kind,
+            source_ref,
+            query.week.as_deref().unwrap_or("current"),
+            viewer,
+        )
+        .await,
+    )
 }
 
 async fn detail(

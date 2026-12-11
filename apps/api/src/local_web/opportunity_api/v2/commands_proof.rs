@@ -563,7 +563,15 @@ async fn assert_dispute_and_q59(case: &Case, member: Uuid, cookie: &str) {
     assert_eq!(page_status, StatusCode::OK);
     assert_eq!(page["picks"][0]["problem"], "来源已撤回");
     assert_eq!(page["picks"][0]["actions"], json!([]));
-    assert_eq!(page["picks"][0]["owner"]["memberRef"], json!(member));
+    assert!(
+        page["picks"][0]["owners"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["memberRef"] == json!(member)),
+        "expected {member} in owners: {}",
+        page["picks"][0]["owners"]
+    );
     // A new member cannot claim a pick whose source problem has been withdrawn.
     let (_, late_member) = case.member("Operator D").await;
     let blocked_new_claim = case

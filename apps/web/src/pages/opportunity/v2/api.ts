@@ -1,8 +1,33 @@
 import { ApiError, requestJson } from '../../../shared/api';
-import { bool, decode, list, num, optNum, optStr, str, type Json } from '../../../shared/decode';
+import { bool, decode, list, num, obj, optNum, optStr, str, type Json } from '../../../shared/decode';
 import type { ShellDomain } from '../../../corpus/corpusShellApi';
-import { commandReceipt, mentionedWork, opportunityDetail, sourcePage, voice, weekPage } from './decode';
-import type { CommandReceipt, CommentScope, CommentSort, MentionedWork, OpportunityCommand, OpportunityDetail, SourcePage, Voice, WeekPage } from './types';
+import {
+  commandReceipt,
+  manualSeedRecord,
+  mentionedWork,
+  opportunityDetail,
+  sourcePage,
+  topicItemDetail,
+  topicPoolPolicy,
+  voice,
+  weekPage,
+} from './decode';
+import type {
+  CommandReceipt,
+  CommentScope,
+  CommentSort,
+  ManualSeedInput,
+  ManualSeedRecord,
+  MentionedWork,
+  OpportunityCommand,
+  OpportunityDetail,
+  SourcePage,
+  TopicItemDetail,
+  TopicPoolPolicy,
+  TopicSourceKind,
+  Voice,
+  WeekPage,
+} from './types';
 
 const base = '/api/local/opportunity/v2';
 const domainPath = (domain: string) => `${base}/domains/${encodeURIComponent(domain)}`;
@@ -42,6 +67,46 @@ export function readV2Week(domain: string, week: string, signal?: AbortSignal): 
 export function readV2Detail(domain: string, problem: string, week?: string, signal?: AbortSignal): Promise<OpportunityDetail> {
   const query = week === undefined ? '' : `?${new URLSearchParams({ week })}`;
   return read(`${problemPath(domain, problem)}${query}`, opportunityDetail, signal);
+}
+
+export function readV2ItemDetail(
+  domain: string,
+  sourceKind: Exclude<TopicSourceKind, 'comment_problem'>,
+  sourceRef: string,
+  week?: string,
+  signal?: AbortSignal,
+): Promise<TopicItemDetail> {
+  const query = week === undefined ? '' : `?${new URLSearchParams({ week })}`;
+  return read(
+    `${domainPath(domain)}/items/${encodeURIComponent(sourceKind)}/${encodeURIComponent(sourceRef)}${query}`,
+    topicItemDetail,
+    signal,
+  );
+}
+
+export function readV2Policy(domain: string, signal?: AbortSignal): Promise<TopicPoolPolicy> {
+  return read(`${domainPath(domain)}/policy`, root => topicPoolPolicy(obj(root, 'policy')), signal);
+}
+
+export async function saveV2Policy(domain: string, policy: Omit<TopicPoolPolicy, 'version'>): Promise<TopicPoolPolicy> {
+  const raw = await requestJson(`${domainPath(domain)}/policy`, { method: 'PUT', body: policy });
+  return decode(raw, root => topicPoolPolicy(obj(root, 'policy')));
+}
+
+export function readV2ManualSeeds(domain: string, signal?: AbortSignal): Promise<ManualSeedRecord[]> {
+  return read(`${domainPath(domain)}/manual-seeds`, root => list(root, 'items', manualSeedRecord), signal);
+}
+
+export async function createV2ManualSeed(domain: string, input: ManualSeedInput): Promise<ManualSeedRecord> {
+  const raw = await requestJson(`${domainPath(domain)}/manual-seeds`, { method: 'POST', body: input });
+  return decode(raw, root => manualSeedRecord(obj(root, 'item')));
+}
+
+export async function withdrawV2ManualSeed(domain: string, seedRef: string, reason?: string): Promise<void> {
+  await requestJson(`${domainPath(domain)}/manual-seeds/${encodeURIComponent(seedRef)}`, {
+    method: 'DELETE',
+    body: reason ? { reason } : {},
+  });
 }
 
 interface PageQuery { cursor?: string | null; limit?: number }
@@ -90,6 +155,12 @@ const messages: Readonly<Record<string, string>> = {
   correction_note_required: '请选择原因并按要求填写说明。',
   dispute_target_invalid: '该作品不在这个问题的外部回答中。',
   opportunity_command_unavailable: '机会卡操作暂时不可用。',
+  ops_auth_forbidden: '只有管理员可以修改选题池策略或管理人工加塞。',
+  policy_invalid: '配额策略参数无效，请检查三桶占比之和是否为 100%。',
+  manual_seed_invalid: '人工加塞内容无效，请检查标题和周一日期格式。',
+  manual_seed_not_found: '找不到这条人工加塞记录。',
+  manual_seed_already_withdrawn: '这条人工加塞已撤回。',
+  topic_pool_admin_unavailable: '选题池管理操作暂时不可用，请稍后重试。',
 };
 
 export function readV2ErrorCode(error: unknown): string | null {
