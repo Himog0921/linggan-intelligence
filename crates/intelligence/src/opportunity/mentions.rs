@@ -289,7 +289,7 @@ async fn collect_eligibility(
          ), eligible AS MATERIALIZED (
            SELECT domain.domain_ref, candidate.* FROM (SELECT DISTINCT domain_ref FROM source) domain
            CROSS JOIN LATERAL linggan_opportunity_comment_eligibility(
-             domain.domain_ref, now(), $1, 'comment_published'
+             domain.domain_ref, now(), $1, 'work_published_cohort'
            ) candidate
          ), classified AS (
            SELECT source.problem_ref, source.content_ref,

@@ -2190,15 +2190,19 @@ async fn consolidates_duplicate_candidates_once_and_restores_opportunity_on_revo
         .unwrap();
     refresh_v2_snapshot(&env.db, support::D).await.unwrap();
     assert_eq!(mention_author_count(loser).await, 1);
-    // After the revoke the loser stands alone again; the winner's defining source is withdrawn,
-    // so its filter reads as an unreadable Problem.
+    // After the revoke the loser stands alone again as a single-author candidate; the winner's
+    // defining source is withdrawn, so its filter reads as an unreadable Problem, and V2 detail
+    // only exposes formal problems (no redirect and below formal threshold).
     assert_eq!(problem_ids(loser).await.len(), 1);
     assert!(problem_ids(winner).await.is_empty());
-    let restored_detail = read_detail(&env.db, support::D, loser, "current")
+    let restored_problem = super::read_problem(&env.db, support::D, loser)
         .await
         .unwrap();
-    assert_eq!(restored_detail["problemRef"], json!(loser));
-    assert!(restored_detail["redirectedFrom"].is_null());
+    assert_ne!(restored_problem["label"], "需求来源已撤回");
+    assert!(matches!(
+        read_detail(&env.db, support::D, loser, "current").await,
+        Err(crate::opportunity::v2_read::ReadError::Problem)
+    ));
     sqlx::query(
         "INSERT INTO linggan_material_comment_restriction(content_public_ref,comment_external_id,reason)
          SELECT source.content_public_ref,source.comment_external_id,'synthetic definition withdrawal'
@@ -2212,6 +2216,10 @@ async fn consolidates_duplicate_candidates_once_and_restores_opportunity_on_revo
         .await
         .unwrap();
     refresh_v2_snapshot(&env.db, support::D).await.unwrap();
+    let withdrawn_loser = super::read_problem(&env.db, support::D, loser)
+        .await
+        .unwrap();
+    assert_eq!(withdrawn_loser["label"], "需求来源已撤回");
     assert!(matches!(
         read_detail(&env.db, support::D, loser, "current").await,
         Err(crate::opportunity::v2_read::ReadError::Problem)
