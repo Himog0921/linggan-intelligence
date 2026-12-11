@@ -64,6 +64,23 @@ const FORBIDDEN_DEPS = [
 ];
 
 const CATCH_ALL_DIRS = new Set(['common', 'utils', 'helpers']);
+// Post-ablation failure-mode lint: quota budgets must never fabricate remaining capacity or completion ratios.
+const FORBIDDEN_QUOTA_REMAINDER_IDS = /\b(?:quota_remaining|remaining_quota|quota_completion_pct|quota_completion_ratio)\b/;
+
+function walkRustSources(baseDir, root) {
+  if (!existsSync(baseDir)) return [];
+  const hits = [];
+  for (const entry of readdirSync(baseDir, { withFileTypes: true })) {
+    const full = path.join(baseDir, entry.name);
+    if (entry.isDirectory()) {
+      if (entry.name === 'target' || entry.name === 'tests') continue;
+      hits.push(...walkRustSources(full, root));
+    } else if (entry.isFile() && entry.name.endsWith('.rs')) {
+      hits.push(full);
+    }
+  }
+  return hits;
+}
 
 function findCatchAllDirs(baseDir, root) {
   if (!existsSync(baseDir)) return [];
@@ -111,6 +128,17 @@ export function checkCrateArchitecture(root) {
   for (const top of ['crates', 'apps']) {
     for (const dir of findCatchAllDirs(path.join(root, top), root)) {
       errors.push(`${dir}: unowned catch-all directory (common/utils/helpers) is forbidden`);
+    }
+  }
+
+  for (const rsFile of walkRustSources(path.join(root, 'crates/contracts/src'), root)) {
+    const text = readFileSync(rsFile, 'utf8');
+    const prodCode = text.split('#[cfg(test)]')[0] ?? text;
+    const stripped = prodCode.replace(/^\s*\/\/.*$/gm, '');
+    const match = stripped.match(FORBIDDEN_QUOTA_REMAINDER_IDS);
+    if (match) {
+      const rel = path.relative(root, rsFile).split(path.sep).join('/');
+      errors.push(`${rel}: forbidden fabricated quota field '${match[0]}' (quota budgets must never invent remaining counts or completion ratios)`);
     }
   }
 

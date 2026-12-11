@@ -42,6 +42,25 @@ function l1PrimitiveReferences(css: string): string[] {
   return [...new Set([...source.matchAll(L1_PRIMITIVE_REF)].map(match => match[1] ?? ''))].sort();
 }
 
+// Post-ablation failure-mode lint: shared CSS blocks using -webkit-line-clamp must also declare
+// standard `line-clamp` and must not combine line-clamp with fixed `min-height`.
+function sharedLineClampViolations(css: string): string[] {
+  const source = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  const bad: string[] = [];
+  for (const match of source.matchAll(/([^{}]+)\{([^{}]+)\}/g)) {
+    const selector = (match[1] ?? '').trim();
+    const body = match[2] ?? '';
+    if (!/-webkit-line-clamp\s*:/.test(body) && !/(?<![a-z-])line-clamp\s*:/.test(body)) continue;
+    if (!/(?<![a-z-])line-clamp\s*:/.test(body)) {
+      bad.push(`${selector}: missing standard line-clamp alongside -webkit-line-clamp`);
+    }
+    if (/min-height\s*:/.test(body)) {
+      bad.push(`${selector}: do not combine line-clamp with fixed min-height`);
+    }
+  }
+  return bad;
+}
+
 function unknownTokenReferences(css: string): string[] {
   const source = css.replace(/\/\*[\s\S]*?\*\//g, '');
   return [...new Set([...source.matchAll(/var\(\s*(--lgi-[\w-]+)/g)]
@@ -116,6 +135,19 @@ describe('页面样式只用 LIDS Token', () => {
       'redeclared token --lgi-ink: #000',
     ]);
     expect(l1PrimitiveReferences('.a { color: var(--ink-950); }')).toEqual(['--ink-950']);
+  });
+
+  const sharedFiles = files.filter(file => file.includes(`${path.sep}shared${path.sep}`));
+  it.each(sharedFiles)('共享组件多行截断必须含标准 line-clamp 且不设固定 min-height：%s', file => {
+    expect(sharedLineClampViolations(readFileSync(file, 'utf8'))).toEqual([]);
+  });
+
+  it('多行截断缺少标准 line-clamp 或混用 min-height 必须失败', () => {
+    expect(sharedLineClampViolations('.title { -webkit-line-clamp: 2; min-height: var(--lgi-space-8); }')).toEqual([
+      '.title: missing standard line-clamp alongside -webkit-line-clamp',
+      '.title: do not combine line-clamp with fixed min-height',
+    ]);
+    expect(sharedLineClampViolations('.title { -webkit-line-clamp: 2; line-clamp: 2; }')).toEqual([]);
   });
 
   it('未知 var() 反例必须失败，即使写有合法回退；注释与已定义引用不误报', () => {

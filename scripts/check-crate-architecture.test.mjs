@@ -62,3 +62,19 @@ test('dev-dependencies sqlx in apps/worker is allowed', () => {
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('fabricated quota_remaining field in crates/contracts/src fails', () => {
+  const root = mkdtempSync(join(tmpdir(), 'linggan-crate-arch-quota-'));
+  try {
+    makeMinimalWorkspace(root);
+    mkdirSync(join(root, 'crates/contracts/src'), { recursive: true });
+    writeFileSync(
+      join(root, 'crates/contracts/src/bad.rs'),
+      'pub struct Summary { pub quota_remaining: Option<u64> }\n',
+    );
+    const errors = checkCrateArchitecture(root);
+    assert.ok(errors.some(e => e.includes('quota_remaining')));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

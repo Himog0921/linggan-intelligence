@@ -45,6 +45,13 @@ export function countOrUnknown(value: number | null | undefined): string {
   return value === null || value === undefined ? '未知' : String(value);
 }
 
+/** 作者名：缺失或空白明确显示「作者未知」，不留空也不编造默认值。 */
+export function authorOrUnknown(author: string | null | undefined): string {
+  if (author === null || author === undefined) return '作者未知';
+  const trimmed = author.trim();
+  return trimmed === '' ? '作者未知' : trimmed;
+}
+
 export interface FormattedCountBoundary {
   /** Display string: '0' for verified zero, '—' for unknown/null, '123.5万' for >= 10,000. */
   readonly display: string;

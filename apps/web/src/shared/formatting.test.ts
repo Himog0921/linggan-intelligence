@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { countOrUnknown, formatCountBoundary, humanMoment } from './formatting';
+import { authorOrUnknown, countOrUnknown, formatCountBoundary, humanMoment } from './formatting';
 
 describe('humanMoment（与 linggan_human_moment 同一写法）', () => {
   it('把 ISO 时间换成北京时间的 YYYY-MM-DD HH:MM', () => {
@@ -34,6 +34,15 @@ describe('countOrUnknown', () => {
     expect(countOrUnknown(undefined)).toBe('未知');
     expect(countOrUnknown(0)).toBe('0');
     expect(countOrUnknown(1024)).toBe('1024');
+  });
+});
+
+describe('authorOrUnknown', () => {
+  it('作者缺失或空白明确返回作者未知', () => {
+    expect(authorOrUnknown(null)).toBe('作者未知');
+    expect(authorOrUnknown(undefined)).toBe('作者未知');
+    expect(authorOrUnknown('   ')).toBe('作者未知');
+    expect(authorOrUnknown(' 林清 ')).toBe('林清');
   });
 });
 
