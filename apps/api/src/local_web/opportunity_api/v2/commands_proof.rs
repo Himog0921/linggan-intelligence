@@ -61,6 +61,20 @@ impl Case {
         ok(&self.router, &format!("{}/weeks/current", self.domain_path)).await
     }
 
+    async fn get_as(&self, uri: &str, cookie: &str) -> (StatusCode, Value) {
+        let request = Request::builder()
+            .method("GET")
+            .uri(uri)
+            .header("Host", "127.0.0.1:3001")
+            .header("Cookie", format!("linggan_ops_session={cookie}"))
+            .body(Body::empty())
+            .unwrap();
+        let response = self.router.clone().oneshot(request).await.unwrap();
+        let status = response.status();
+        let bytes = to_bytes(response.into_body(), 1 << 20).await.unwrap();
+        (status, serde_json::from_slice(&bytes).unwrap())
+    }
+
     async fn post(&self, path: &str, cookie: Option<&str>, payload: Value) -> (StatusCode, Value) {
         let mut request = Request::builder()
             .method("POST")
@@ -122,6 +136,7 @@ async fn command_receipts_match_week_and_serialize_writes() {
 async fn assert_claim(case: &Case) -> (Uuid, String) {
     let (one, first) = case.member("Operator A").await;
     let (two, second) = case.member("Operator B").await;
+    let (_three, third) = case.member("Operator C").await;
     let path = format!("/picks/{}/claim", case.first);
     let body_one = json!({"requestRef":Uuid::new_v4()});
     let body_two = json!({"requestRef":Uuid::new_v4()});
@@ -129,54 +144,250 @@ async fn assert_claim(case: &Case) -> (Uuid, String) {
         case.post(&path, None, body_one.clone()).await.0,
         StatusCode::UNAUTHORIZED
     );
+    // Different members may claim the same opportunity card concurrently and each gets
+    // their own editable creation draft linked to the shared opportunity idea box.
     let (a, b) = tokio::join!(
         case.post(&path, Some(&first), body_one.clone()),
         case.post(&path, Some(&second), body_two.clone())
     );
-    let (winner, member, cookie, body, loser) = if a.0 == StatusCode::OK {
-        (a, one, first, body_one, b)
-    } else {
-        (b, two, second, body_two, a)
-    };
-    assert_eq!(winner.0, StatusCode::OK, "{}", winner.1);
-    assert_eq!(loser.0, StatusCode::CONFLICT, "{}", loser.1);
-    assert_eq!(loser.1["code"], "claimed_by_other");
-    let week = case.week().await;
-    assert_eq!(week["picks"][0]["status"], "writing");
-    assert_eq!(week["picks"][0]["owner"]["memberRef"], json!(member));
-    assert_eq!(winner.1["pick"], week["picks"][0]);
-    let detail = ok(
-        &case.router,
-        &format!(
-            "{}/problems/{}?week=current",
-            case.domain_path,
-            week["picks"][0]["problemRef"].as_str().unwrap()
-        ),
+    assert_eq!(a.0, StatusCode::OK, "{}", a.1);
+    assert_eq!(b.0, StatusCode::OK, "{}", b.1);
+    let idea_a = a.1["pick"]["draft"]["creationIdeaRef"].as_str().unwrap();
+    let idea_b = b.1["pick"]["draft"]["creationIdeaRef"].as_str().unwrap();
+    assert_eq!(idea_a, idea_b);
+    let work_a = a.1["pick"]["draft"]["creationWorkRef"].as_str().unwrap();
+    let work_b = b.1["pick"]["draft"]["creationWorkRef"].as_str().unwrap();
+    assert_ne!(work_a, work_b, "each claiming member gets a separate draft");
+
+    let (status_a, week_a) = case
+        .get_as(&format!("{}/weeks/current", case.domain_path), &first)
+        .await;
+    assert_eq!(status_a, StatusCode::OK);
+    assert_eq!(week_a["picks"][0]["status"], "writing");
+    assert_eq!(week_a["picks"][0]["claimedByMe"], true);
+    assert_eq!(week_a["picks"][0]["actions"], json!(["open_draft", "mark_wrong"]));
+    assert_eq!(week_a["picks"][0]["draft"]["creationWorkRef"], work_a);
+    let owners_a: Vec<&str> = week_a["picks"][0]["owners"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["memberRef"].as_str().unwrap())
+        .collect();
+    assert_eq!(owners_a.len(), 2);
+    assert!(owners_a.contains(&one.to_string().as_str()));
+    assert!(owners_a.contains(&two.to_string().as_str()));
+
+    let (status_b, week_b) = case
+        .get_as(&format!("{}/weeks/current", case.domain_path), &second)
+        .await;
+    assert_eq!(status_b, StatusCode::OK);
+    assert_eq!(week_b["picks"][0]["claimedByMe"], true);
+    assert_eq!(week_b["picks"][0]["actions"], json!(["open_draft", "mark_wrong"]));
+    assert_eq!(week_b["picks"][0]["draft"]["creationWorkRef"], work_b);
+
+    // A third member who has not claimed yet still sees "claim" alongside existing owners.
+    let (status_c, week_c) = case
+        .get_as(&format!("{}/weeks/current", case.domain_path), &third)
+        .await;
+    assert_eq!(status_c, StatusCode::OK);
+    assert_eq!(week_c["picks"][0]["status"], "writing");
+    assert_eq!(week_c["picks"][0]["claimedByMe"], false);
+    assert_eq!(week_c["picks"][0]["actions"], json!(["claim", "mark_wrong"]));
+    assert_eq!(week_c["picks"][0]["owners"].as_array().unwrap().len(), 2);
+
+    let (detail_status, detail_a) = case
+        .get_as(
+            &format!(
+                "{}/problems/{}?week=current",
+                case.domain_path,
+                week_a["picks"][0]["problemRef"].as_str().unwrap()
+            ),
+            &first,
+        )
+        .await;
+    assert_eq!(detail_status, StatusCode::OK);
+    assert_eq!(detail_a["pick"], week_a["picks"][0]);
+
+    // Member A can open and edit their claimed draft while Member B sees Member A's draft read-only.
+    // The initial title must not embed the revocable problem label.
+    let full_app = crate::local_web::app_with_database(case.db.clone());
+    let draft_path_a = format!("/api/local/ops/creation/works/{work_a}");
+    let draft_a = read_member_workbench(&full_app, &draft_path_a, &first).await;
+    assert_eq!(draft_a["editable"], true, "{draft_a}");
+    assert_eq!(draft_a["ownership"], "mine");
+    assert!(
+        !draft_a["draft"]["title"]
+            .as_str()
+            .unwrap()
+            .contains("Synthetic problem 1"),
+        "claimed draft title must not copy revocable problem label: {draft_a}"
+    );
+    // The shared system anchor work remains read-only for ops members.
+    let anchor_work = case.week().await["picks"][0]["draft"]["creationWorkRef"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_ne!(anchor_work, work_a);
+    let anchor_read = read_member_workbench(
+        &full_app,
+        &format!("/api/local/ops/creation/works/{anchor_work}"),
+        &first,
     )
     .await;
-    assert_eq!(detail["pick"], winner.1["pick"]);
-    assert_eq!(loser.1["pick"], week["picks"][0]);
-    let replay = case.post(&path, Some(&cookie), body.clone()).await;
-    assert_same_result(&winner, &replay);
-    assert_eq!(replay.1["pick"], week["picks"][0]);
-    assert_receipt_stores_only_ledger_facts(case, &winner.1).await;
+    assert_eq!(anchor_read["editable"], false);
+    // Members cannot forge ideaRef on create or save.
+    let forged_create = full_app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/local/ops/creation/works")
+                .header("Host", "127.0.0.1:3001")
+                .header("Content-Type", "application/json")
+                .header("Cookie", format!("linggan_ops_session={first}"))
+                .body(Body::from(
+                    json!({
+                        "requestId": Uuid::new_v4(),
+                        "domainRef": DOMAIN,
+                        "document": linggan_intelligence::content_workbench::WorkDocument {
+                            title: "伪造 idea".into(),
+                            idea_ref: Some(Uuid::parse_str(idea_a).unwrap()),
+                            ..Default::default()
+                        },
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(forged_create.status(), StatusCode::BAD_REQUEST);
+    let forged_save = full_app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(&draft_path_a)
+                .header("Host", "127.0.0.1:3001")
+                .header("Content-Type", "application/json")
+                .header("Cookie", format!("linggan_ops_session={first}"))
+                .body(Body::from(
+                    json!({
+                        "requestId": Uuid::new_v4(),
+                        "expectedRevision": draft_a["revisionId"],
+                        "document": linggan_intelligence::content_workbench::WorkDocument {
+                            title: "篡改 idea".into(),
+                            idea_ref: Some(Uuid::new_v4()),
+                            ..Default::default()
+                        },
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(forged_save.status(), StatusCode::BAD_REQUEST);
+    let member_doc = linggan_intelligence::content_workbench::WorkDocument {
+        title: "成员 A 改写标题".into(),
+        paragraphs: vec![linggan_intelligence::content_workbench::Paragraph {
+            id: Uuid::new_v4(),
+            text: "成员 A 独立草稿正文".into(),
+        }],
+        tags: vec!["测试".into()],
+        ..Default::default()
+    };
+    let save_req = json!({
+        "requestId": Uuid::new_v4(),
+        "expectedRevision": draft_a["revisionId"],
+        "document": member_doc,
+    });
+    let save_a_resp = full_app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(&draft_path_a)
+                .header("Host", "127.0.0.1:3001")
+                .header("Content-Type", "application/json")
+                .header("Cookie", format!("linggan_ops_session={first}"))
+                .body(Body::from(save_req.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let save_a_status = save_a_resp.status();
+    let save_a: Value =
+        serde_json::from_slice(&to_bytes(save_a_resp.into_body(), 1 << 20).await.unwrap()).unwrap();
+    assert_eq!(save_a_status, StatusCode::OK, "{save_a}");
+    assert_eq!(save_a["outcome"], "accepted");
+    let saved_idea: Option<String> = sqlx::query_scalar(
+        "SELECT r.document->>'ideaRef' FROM linggan_creation_work w
+         JOIN linggan_creation_revision r ON r.revision_ref=w.current_revision_ref
+         WHERE w.work_ref=$1",
+    )
+    .bind(Uuid::parse_str(work_a).unwrap())
+    .fetch_one(case.db.pool())
+    .await
+    .unwrap();
+    assert_eq!(
+        saved_idea.as_deref(),
+        Some(idea_a),
+        "member save must preserve opportunity ideaRef"
+    );
+
+    let draft_b_of_a = read_member_workbench(&full_app, &draft_path_a, &second).await;
+    assert_eq!(draft_b_of_a["editable"], false);
+    assert_eq!(draft_b_of_a["ownership"], "team");
+    let forbid_b_resp = full_app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(&draft_path_a)
+                .header("Host", "127.0.0.1:3001")
+                .header("Content-Type", "application/json")
+                .header("Cookie", format!("linggan_ops_session={second}"))
+                .body(Body::from(
+                    json!({
+                        "requestId": Uuid::new_v4(),
+                        "expectedRevision": save_a["revision"]["id"],
+                        "document": linggan_intelligence::content_workbench::WorkDocument {
+                            title: "越权修改".into(),
+                            ..Default::default()
+                        },
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(forbid_b_resp.status(), StatusCode::FORBIDDEN);
+
+    let replay = case.post(&path, Some(&first), body_one.clone()).await;
+    assert_same_result(&a, &replay);
+    assert_eq!(replay.1["pick"], week_a["picks"][0]);
+    assert_receipt_stores_only_ledger_facts(case, &replay.1).await;
 
     let no_op = case
-        .post(&path, Some(&cookie), json!({"requestRef":Uuid::new_v4()}))
+        .post(&path, Some(&first), json!({"requestRef":Uuid::new_v4()}))
         .await;
     assert_eq!(no_op.0, StatusCode::OK);
     assert_eq!(no_op.1["code"], "already_claimed_by_you");
     assert!(no_op.1["decisionRef"].is_null());
+    assert_eq!(no_op.1["pick"]["draft"]["creationWorkRef"], work_a);
+
     let (conflict, receipt) = case
         .post(
             &format!("/picks/{}/claim", Uuid::new_v4()),
-            Some(&cookie),
-            body,
+            Some(&first),
+            body_one,
         )
         .await;
     assert_eq!(conflict, StatusCode::CONFLICT);
     assert_eq!(receipt["code"], "request_identity_conflict");
-    (member, cookie)
+    (one, first)
 }
 
 async fn assert_correct_and_undo(case: &Case, cookie: &str) -> Value {
@@ -263,10 +474,14 @@ async fn assert_correct_and_undo(case: &Case, cookie: &str) -> Value {
     );
     let restored = case.week().await;
     assert_eq!(restored["picks"][0]["pickRef"], json!(case.first));
+    let (restored_status, restored_as_actor) = case
+        .get_as(&format!("{}/weeks/current", case.domain_path), cookie)
+        .await;
+    assert_eq!(restored_status, StatusCode::OK);
     let retried = case.post(&undo, Some(cookie), identity).await;
     assert_eq!(retried, a);
     let applied = if a.0 == StatusCode::OK { a } else { b };
-    assert_eq!(applied.1["pick"], restored["picks"][0]);
+    assert_eq!(applied.1["pick"], restored_as_actor["picks"][0]);
     assert_eq!(restored["weekStats"]["backfills"], 0);
     assert!(
         restored["handled"]
@@ -342,10 +557,25 @@ async fn assert_dispute_and_q59(case: &Case, member: Uuid, cookie: &str) {
     assert_eq!(before_withdrawal.0, StatusCode::OK);
     assert_ne!(before_withdrawal.1["pick"]["problem"], "来源已撤回");
     restrict_problem(&case.db, "v2-problem:1").await;
-    let page = case.week().await;
+    let (page_status, page) = case
+        .get_as(&format!("{}/weeks/current", case.domain_path), cookie)
+        .await;
+    assert_eq!(page_status, StatusCode::OK);
     assert_eq!(page["picks"][0]["problem"], "来源已撤回");
     assert_eq!(page["picks"][0]["actions"], json!([]));
     assert_eq!(page["picks"][0]["owner"]["memberRef"], json!(member));
+    // A new member cannot claim a pick whose source problem has been withdrawn.
+    let (_, late_member) = case.member("Operator D").await;
+    let blocked_new_claim = case
+        .post(
+            &format!("/picks/{}/claim", case.first),
+            Some(&late_member),
+            json!({"requestRef":Uuid::new_v4()}),
+        )
+        .await;
+    assert_eq!(blocked_new_claim.0, StatusCode::CONFLICT, "{}", blocked_new_claim.1);
+    assert_eq!(blocked_new_claim.1["code"], "pick_not_claimable");
+
     let response = case
         .post(
             &format!("/picks/{}/claim", case.first),

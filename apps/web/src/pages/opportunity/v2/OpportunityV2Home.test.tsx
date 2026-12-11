@@ -215,4 +215,27 @@ describe('机会卡 v2 首页', () => {
     expect(within(nav).queryByRole('link', { name: '语料' })).toBeNull();
     expect(within(nav).queryByRole('link', { name: '采集' })).toBeNull();
   });
+
+  it('同一机会卡展示多名已领取成员并允许未领取成员继续领取', async () => {
+    setup({
+      role: 'operator',
+      page: weekPageFixture({
+        picks: [
+          pickCard({
+            status: 'writing',
+            owner: { memberRef: 'm1', displayName: '运营甲' },
+            owners: [
+              { memberRef: 'm1', displayName: '运营甲' },
+              { memberRef: 'm2', displayName: '运营乙' },
+            ],
+            claimedByMe: false,
+            actions: ['claim', 'mark_wrong'],
+          }),
+        ],
+      }),
+    });
+    const list = await screen.findByRole('list', { name: '本周入选' });
+    expect(within(list).getByText('运营甲、运营乙')).toBeVisible();
+    expect(within(list).getByRole('button', { name: '领取' })).toBeEnabled();
+  });
 });

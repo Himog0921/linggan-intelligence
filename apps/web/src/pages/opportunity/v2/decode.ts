@@ -74,6 +74,8 @@ function pick(row: Json): PickCard {
     pickRef: str(row, 'pickRef'), problemRef: str(row, 'problemRef'), problem: str(row, 'problem'), rank: count(row, 'rank'),
     status: choice(row, 'status', statuses), kind: kind(row, 'kind'), ...demand(row), works: count(row, 'works'),
     sampleSmall: nullable(row, 'sampleSmall', bool), why: why(obj(row, 'why')), owner: nullableObject(row, 'owner', owner),
+    ...('owners' in row ? { owners: list(row, 'owners', owner) } : {}),
+    ...('claimedByMe' in row ? { claimedByMe: bool(row, 'claimedByMe') } : {}),
     reads: count(row, 'reads'), backfill: bool(row, 'backfill'), lastPickedWeek: text(row, 'lastPickedWeek'),
     correction: nullableObject(row, 'correction', item => {
       if (!bool(item, 'undoable')) throw new ShapeError('undoable');

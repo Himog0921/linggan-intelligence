@@ -1,4 +1,13 @@
-import type { CorrectionReason, OpportunityKind, Rules, WhyFacts } from './types';
+import type { CorrectionReason, OpportunityKind, PickCard, Rules, WhyFacts } from './types';
+
+export function formatClaimOwners(card: PickCard): string | null {
+  const names = card.owners && card.owners.length > 0
+    ? card.owners.map(item => item.displayName)
+    : card.owner ? [card.owner.displayName] : [];
+  if (!names.length) return null;
+  if (names.length <= 3) return names.join('、');
+  return `${names.slice(0, 2).join('、')} 等 ${names.length} 人`;
+}
 
 export const opportunityKinds: Record<OpportunityKind, string> = {
   unanswered: '无人回答', weakly_answered: '回答不够好', external_hit_adaptable: '外部爆款可改编', own_hit_reusable: '我方爆款可复用',

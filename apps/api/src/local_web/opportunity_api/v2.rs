@@ -1,17 +1,18 @@
 //! HTTP boundary for opportunity v2.
 mod commands;
 use super::{LocalWebState, OpportunityAccess, local_read_json_error, reply};
+use crate::local_web::ops_auth;
 use axum::{
     Extension, Json, Router,
     extract::{Path, Query, Request, State, rejection::QueryRejection},
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::get,
 };
 use linggan_evidence::observation_domain::{read_observation_domains, resolve_current_domain};
 use linggan_intelligence::opportunity::v2_read::{
-    CommentQuery, PageQuery, ReadError, read_comments, read_detail, read_week, read_works,
+    CommentQuery, PageQuery, ReadError, read_comments, read_detail_for, read_week_for, read_works,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -164,9 +165,21 @@ async fn domains(
     .into_response()
 }
 
+async fn optional_viewer(
+    state: &LocalWebState,
+    headers: &HeaderMap,
+) -> Result<Option<Uuid>, Response> {
+    match ops_auth::current_member(state, headers).await {
+        Ok(member) => Ok(Some(member.member_ref)),
+        Err(response) if response.status() == StatusCode::UNAUTHORIZED => Ok(None),
+        Err(response) => Err(response),
+    }
+}
+
 async fn week(
     State(state): State<LocalWebState>,
     Extension(gate): Extension<Arc<Gate>>,
+    headers: HeaderMap,
     Path((domain, week)): Path<(String, String)>,
     query: Result<Query<EmptyQuery>, QueryRejection>,
 ) -> Response {
@@ -179,12 +192,17 @@ async fn week(
     let Some(db) = state.database.database() else {
         return no_database();
     };
-    respond(&gate, read_week(db, domain, &week).await)
+    let viewer = match optional_viewer(&state, &headers).await {
+        Ok(viewer) => viewer,
+        Err(response) => return response,
+    };
+    respond(&gate, read_week_for(db, domain, &week, viewer).await)
 }
 
 async fn detail(
     State(state): State<LocalWebState>,
     Extension(gate): Extension<Arc<Gate>>,
+    headers: HeaderMap,
     Path(path): Path<(String, String)>,
     query: Result<Query<DetailQuery>, QueryRejection>,
 ) -> Response {
@@ -198,13 +216,18 @@ async fn detail(
     let Some(db) = state.database.database() else {
         return no_database();
     };
+    let viewer = match optional_viewer(&state, &headers).await {
+        Ok(viewer) => viewer,
+        Err(response) => return response,
+    };
     respond(
         &gate,
-        read_detail(
+        read_detail_for(
             db,
             domain,
             problem,
             query.week.as_deref().unwrap_or("current"),
+            viewer,
         )
         .await,
     )

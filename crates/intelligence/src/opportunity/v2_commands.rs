@@ -255,7 +255,7 @@ pub async fn execute_in(
         outcome
     };
     let pick = match outcome.pick {
-        Some(pick) => pick_card(tx, domain, pick).await?,
+        Some(pick) => pick_card(tx, domain, pick, Some(member)).await?,
         None => None,
     };
     let backfill = match outcome.backfill {
@@ -269,6 +269,7 @@ async fn pick_card(
     tx: &mut Tx<'_>,
     domain: Uuid,
     pick: Uuid,
+    viewer: Option<Uuid>,
 ) -> Result<Option<Value>, sqlx::Error> {
     let week: Option<(String, bool)> = sqlx::query_as(
         "SELECT to_char(week,'YYYY-MM-DD'),
@@ -282,7 +283,7 @@ async fn pick_card(
     let Some((week, is_current)) = week else {
         return Ok(None);
     };
-    let model = decisions(tx, domain, &week, None, is_current, Some(pick)).await?;
+    let model = decisions(tx, domain, &week, None, is_current, Some(pick), viewer).await?;
     Ok(model["picks"]
         .as_array()
         .and_then(|picks| picks.first().cloned()))
@@ -300,7 +301,7 @@ async fn backfill_link(
     .bind(pick)
     .fetch_one(&mut **tx)
     .await?;
-    Ok(pick_card(tx, domain, pick).await?.map(|card| {
+    Ok(pick_card(tx, domain, pick, None).await?.map(|card| {
         json!({"pickRef":card["pickRef"],"problemRef":card["problemRef"],"problem":card["problem"],"rank":rank})
     }))
 }

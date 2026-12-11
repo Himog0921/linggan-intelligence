@@ -244,6 +244,16 @@ fn plain(document: &WorkDocument) -> bool {
     manual == WorkDocument::default()
 }
 
+/// Member-owned drafts claimed from an opportunity pick carry a server-assigned `idea_ref`
+/// (never an admin anchor's `idea_name`). Keep all other non-plain fields read-only.
+fn plain_member_draft(document: &WorkDocument) -> bool {
+    let mut manual = document.clone();
+    if manual.idea_name.is_none() {
+        manual.idea_ref = None;
+    }
+    plain(&manual)
+}
+
 async fn owner_for(
     tx: &mut Transaction<'_, Postgres>,
     work: Uuid,
@@ -293,7 +303,7 @@ async fn read(
         Some(account) => account_access(&mut tx, &member, account).await?,
         None => false,
     };
-    let editable = owner == Some(member.member_ref) && plain(&revision.document);
+    let editable = owner == Some(member.member_ref) && plain_member_draft(&revision.document);
     workbench::redact_revision_in(&mut tx, domain, &mut revision)
         .await
         .map_err(content_workbench_api::error)?;
@@ -406,10 +416,12 @@ async fn save(
     let (domain, current) = workbench::read_revision_in(&mut tx, work, None)
         .await
         .map_err(content_workbench_api::error)?;
-    if !plain(&current.document) {
+    if !plain_member_draft(&current.document) {
         return Err(forbidden());
     }
     check_input(&mut tx, &member, domain, &body.document).await?;
+    let mut body = body;
+    body.document.idea_ref = current.document.idea_ref;
     let receipt = workbench::save_as_in(&mut tx, work, &body, Some(member.member_ref))
         .await
         .map_err(content_workbench_api::error)?;

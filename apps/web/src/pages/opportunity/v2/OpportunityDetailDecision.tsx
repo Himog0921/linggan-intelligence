@@ -2,7 +2,7 @@ import { useId, useState } from 'react';
 import { useOpportunityCommands } from './commandContext';
 import { CorrectionLine, OpportunityBadge, PickActions, PickStatusBadge } from './OpportunityCards';
 import type { OpportunityDetail, Rules } from './types';
-import { readout, whyBackfill, whyFull } from './why';
+import { formatClaimOwners, readout, whyBackfill, whyFull } from './why';
 import styles from './OpportunityV2Detail.module.css';
 
 export function DetailDecision({ data, domain, unpickedStatus, updating }: {
@@ -22,7 +22,7 @@ export function DetailDecision({ data, domain, unpickedStatus, updating }: {
         {pick ? <PickStatusBadge status={pick.status} />
           : <OpportunityBadge tone={unpickedStatus === '已撤回' ? 'warning' : 'unknown'}>{unpickedStatus}</OpportunityBadge>}
         {pick?.backfill ? <OpportunityBadge tone="warning">递补</OpportunityBadge> : null}
-        {pick?.owner ? <span>负责运营 {pick.owner.displayName}</span> : null}
+        {pick && formatClaimOwners(pick) ? <span>已领取 {formatClaimOwners(pick)}</span> : null}
         {showReads ? <span>阅读 {readout(pick.reads)}</span> : null}
       </p>
       {pick ? <CorrectionLine card={pick} className={styles.correction} /> : null}

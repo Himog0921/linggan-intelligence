@@ -77,7 +77,7 @@
 .cardNums span { display: inline-flex; align-items: baseline; gap: var(--lgi-space-1); }
 .cardNums b { color: var(--lgi-ink); font: var(--lgi-type-section-weight) var(--lgi-type-section-size) / var(--lgi-type-section-leading) var(--lgi-font-data); font-variant-numeric: tabular-nums; }
 .cardWhy { display: -webkit-box; margin: 0; overflow: hidden; color: var(--lgi-body); font-size: var(--lgi-type-label-size); line-height: var(--lgi-type-label-leading); -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
-.owner { min-width: 0; margin: 0; overflow: hidden; color: var(--lgi-muted); font-size: var(--lgi-type-label-size); text-overflow: ellipsis; white-space: nowrap; }
+.owner { max-width: 100%; min-width: 0; margin: 0; overflow: hidden; color: var(--lgi-muted); font-size: var(--lgi-type-label-size); text-overflow: ellipsis; white-space: nowrap; }
 .correction { display: flex; flex-wrap: wrap; align-items: center; gap: var(--lgi-space-1) var(--lgi-space-2); margin: 0; color: var(--lgi-warning); font-size: var(--lgi-type-label-size); }
 .limitation { margin: 0; color: var(--lgi-muted); font-size: var(--lgi-type-label-size); }
 @container (max-width: 1080px) { .cards { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
