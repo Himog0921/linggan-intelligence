@@ -208,12 +208,15 @@ impl TopicMapReadModel {
         let entry = self.entries.lock().await.get(&scope).cloned();
         let warm = if let Some(entry) = entry {
             entry.created.elapsed() < MAX_PAGE_AGE - Duration::from_secs(120)
-                && entry.revision == source_revision(db).await?
+                && entry
+                    .revision
+                    .same_source_authority(&source_revision(db).await?)
         } else {
             false
         };
         if !warm {
-            self.build(db, scope, SnapshotReuse::Rebuild).await?;
+            self.build_with_attempts(db, scope, SnapshotReuse::Rebuild, 1)
+                .await?;
         }
         Ok(())
     }
@@ -224,7 +227,17 @@ impl TopicMapReadModel {
         scope: SourceScope,
         policy: SnapshotReuse,
     ) -> Result<Arc<Entry>, TopicMapError> {
-        for _ in 0..2 {
+        self.build_with_attempts(db, scope, policy, 2).await
+    }
+
+    async fn build_with_attempts(
+        &self,
+        db: &Database,
+        scope: SourceScope,
+        policy: SnapshotReuse,
+        max_attempts: usize,
+    ) -> Result<Arc<Entry>, TopicMapError> {
+        for _ in 0..max_attempts {
             let mut tx = db.pool().begin().await?;
             sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
                 .execute(&mut *tx)
@@ -405,6 +418,7 @@ fn additive_facts(table: &str) -> bool {
             | "collection_admission_decision"
             | "linggan_content_understanding_request"
             | "linggan_content_understanding_result"
+            | "linggan_content_understanding_core_revision"
             | "linggan_content_understanding_offline_recovery"
             | "linggan_comment_research_request"
             | "linggan_comment_research_result"
@@ -610,6 +624,9 @@ pub(crate) async fn source_revision_in(
         // Keep every business setting: a config, threshold, permission or identity
         // change must invalidate even when the row count stays unchanged.
         let content = match relation.as_str() {
+            "collection_monitor_rule" => Some(
+                "(to_jsonb(r)-'monitor_next_run_at'-'monitor_missed_run_count'-'last_patrol_dispatched_at'-'last_patrol_succeeded_at')::text",
+            ),
             "collection_observation_target" => {
                 Some("(to_jsonb(r)-'last_scheduler_considered_at')::text")
             }

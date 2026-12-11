@@ -8,6 +8,25 @@ use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 
 use crate::error::StorageError;
 
+const DEFAULT_MAX_CONNECTIONS: u32 = 4;
+const MIN_MAX_CONNECTIONS: u32 = 2;
+const MAX_ALLOWED_CONNECTIONS: u32 = 64;
+const MAX_CONNECTIONS_ENV: &str = "LINGGAN_DB_MAX_CONNECTIONS";
+
+fn configured_max_connections(raw: Option<&str>) -> Result<u32, StorageError> {
+    let Some(raw) = raw.map(str::trim).filter(|value| !value.is_empty()) else {
+        return Ok(DEFAULT_MAX_CONNECTIONS);
+    };
+    let parsed = raw
+        .parse::<u32>()
+        .map_err(|_| StorageError::InvalidPoolSize(raw.to_owned()))?;
+    if (MIN_MAX_CONNECTIONS..=MAX_ALLOWED_CONNECTIONS).contains(&parsed) {
+        Ok(parsed)
+    } else {
+        Err(StorageError::InvalidPoolSize(raw.to_owned()))
+    }
+}
+
 /// A connected PostgreSQL database. Modules that own an invariant borrow this and keep their
 /// own SQL private; there is no shared CRUD repository.
 #[derive(Debug, Clone)]
@@ -61,7 +80,15 @@ impl Database {
         // 必须用 `after_connect` 而不是 startup 参数：sqlx 建立连接时把 `TimeZone=UTC`
         // 写死在自己的 startup 里（`sqlx-postgres/src/connection/establish.rs`），
         // 传进去的同名参数会被它覆盖掉——试过，会话时区仍然是 UTC。
-        let pool = pool_options(4)
+        let raw_max_connections = match std::env::var(MAX_CONNECTIONS_ENV) {
+            Ok(value) => Some(value),
+            Err(std::env::VarError::NotPresent) => None,
+            Err(std::env::VarError::NotUnicode(_)) => {
+                return Err(StorageError::InvalidPoolSize("<non-utf8>".to_owned()));
+            }
+        };
+        let max_connections = configured_max_connections(raw_max_connections.as_deref())?;
+        let pool = pool_options(max_connections)
             .connect_with(options)
             .await
             .map_err(StorageError::Connect)?;
@@ -105,5 +132,28 @@ pub(crate) fn validated_schema_name(schema: &str) -> Result<&str, StorageError> 
         Ok(schema)
     } else {
         Err(StorageError::UnusableSchemaName(schema.to_owned()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn configured_pool_size_defaults_and_rejects_out_of_range_values() {
+        assert_eq!(configured_max_connections(None).unwrap(), 4);
+        assert_eq!(configured_max_connections(Some("  ")).unwrap(), 4);
+        assert_eq!(configured_max_connections(Some("2")).unwrap(), 2);
+        assert_eq!(configured_max_connections(Some("16")).unwrap(), 16);
+        assert_eq!(configured_max_connections(Some("64")).unwrap(), 64);
+        for bad in ["0", "1", "65", "-4", "abc"] {
+            assert!(
+                matches!(
+                    configured_max_connections(Some(bad)),
+                    Err(StorageError::InvalidPoolSize(_))
+                ),
+                "expected {bad} to fail"
+            );
+        }
     }
 }

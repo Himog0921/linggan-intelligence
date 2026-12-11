@@ -16,16 +16,21 @@ mod observe;
 #[cfg(test)]
 mod tests;
 pub mod thresholds;
+mod webhook;
 
 use linggan_storage_postgres::Database;
 use serde::Serialize;
 use serde_json::Value;
 
 pub use alert::Notifier;
-pub use delivery::{AlertSender, Delivery, OsascriptSender, deliver_pending};
+pub use delivery::{
+    AlertSender, CHANNEL, Delivery, OsascriptSender, TITLE, deliver_pending,
+    deliver_pending_for_channel,
+};
 pub use host::{EVALUATION_INTERVAL, run};
 pub(crate) use ledger::record_transitions_in_period;
 pub use ledger::{Transition, record_transitions};
+pub use webhook::{FeishuWebhookSender, WEBHOOK_CHANNEL, WEBHOOK_URL_ENV};
 
 /// Process facts the database cannot answer. Read from the evaluating process's environment;
 /// the API and the executor share the same runtime `.env`.

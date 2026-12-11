@@ -31,29 +31,11 @@ pub(super) fn routes(
             .map_or_else(TopicMapReadModel::default, TopicMapReadModel::new),
     );
     #[cfg(not(test))]
-    if let Some(db) = _database {
+    if let Some(db) = _database
+        && warm_up_enabled_from_env()
+    {
         let model = Arc::clone(&model);
-        tokio::spawn(async move {
-            let mut ticks = tokio::time::interval(std::time::Duration::from_secs(60));
-            ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            loop {
-                ticks.tick().await;
-                match sqlx::query_scalar::<_, Uuid>(
-                    "SELECT domain_ref FROM observation_domain ORDER BY name LIMIT 1",
-                )
-                .fetch_optional(db.pool())
-                .await
-                {
-                    Ok(Some(domain)) => {
-                        if let Err(error) = model.warm_default_domain(&db, domain).await {
-                            eprintln!("topic map default domain warm-up deferred: {error}");
-                        }
-                    }
-                    Ok(None) => {}
-                    Err(error) => eprintln!("topic map default domain lookup deferred: {error}"),
-                }
-            }
-        });
+        tokio::spawn(warm_default_domain_loop(model, db));
     }
     Router::new()
         .route(
@@ -1112,4 +1094,105 @@ async fn retry_comment_assignment(
         )
         .await,
     )
+}
+
+#[cfg(not(test))]
+const WARM_UP_ENV: &str = "LINGGAN_TOPIC_MAP_WARMUP";
+#[cfg(not(test))]
+const WARM_UP_INITIAL_DELAY: std::time::Duration = std::time::Duration::from_secs(30);
+#[cfg(not(test))]
+const WARM_UP_OK_INTERVAL: std::time::Duration = std::time::Duration::from_secs(180);
+const WARM_UP_BACKOFF_BASE_SECS: u64 = 120;
+const WARM_UP_BACKOFF_MAX_SECS: u64 = 900;
+#[cfg(not(test))]
+const WARM_UP_LOG_INTERVAL: std::time::Duration = std::time::Duration::from_secs(900);
+
+fn warm_up_enabled(raw: Option<&str>) -> bool {
+    !raw.is_some_and(|value| {
+        matches!(
+            value.trim().to_ascii_lowercase().as_str(),
+            "off" | "0" | "false" | "disabled"
+        )
+    })
+}
+
+#[cfg(not(test))]
+fn warm_up_enabled_from_env() -> bool {
+    warm_up_enabled(std::env::var(WARM_UP_ENV).ok().as_deref())
+}
+
+fn warm_up_backoff(consecutive_failures: u32) -> std::time::Duration {
+    let shift = consecutive_failures.saturating_sub(1).min(4);
+    let secs = WARM_UP_BACKOFF_BASE_SECS
+        .saturating_mul(1_u64 << shift)
+        .min(WARM_UP_BACKOFF_MAX_SECS);
+    std::time::Duration::from_secs(secs)
+}
+
+#[cfg(not(test))]
+async fn warm_default_domain_loop(
+    model: Arc<TopicMapReadModel>,
+    db: linggan_storage_postgres::Database,
+) {
+    tokio::time::sleep(WARM_UP_INITIAL_DELAY).await;
+    let mut failures: u32 = 0;
+    let mut last_logged: Option<std::time::Instant> = None;
+    loop {
+        let lookup = sqlx::query_scalar::<_, Uuid>(
+            "SELECT domain_ref FROM observation_domain ORDER BY name LIMIT 1",
+        )
+        .fetch_optional(db.pool())
+        .await;
+        let outcome = match lookup {
+            Ok(Some(domain)) => model
+                .warm_default_domain(&db, domain)
+                .await
+                .map_err(|error| error.to_string()),
+            Ok(None) => Ok(()),
+            Err(error) => Err(error.to_string()),
+        };
+        let sleep_for = match outcome {
+            Ok(()) => {
+                if failures > 0 {
+                    eprintln!(
+                        "topic map default domain warm-up recovered after {failures} consecutive failures"
+                    );
+                }
+                failures = 0;
+                last_logged = None;
+                WARM_UP_OK_INTERVAL
+            }
+            Err(error) => {
+                failures = failures.saturating_add(1);
+                let now = std::time::Instant::now();
+                if last_logged.is_none_or(|prev| now.duration_since(prev) >= WARM_UP_LOG_INTERVAL) {
+                    last_logged = Some(now);
+                    eprintln!(
+                        "topic map default domain warm-up deferred (consecutive_failures={failures}): {error}"
+                    );
+                }
+                warm_up_backoff(failures)
+            }
+        };
+        tokio::time::sleep(sleep_for).await;
+    }
+}
+
+#[cfg(test)]
+mod warm_up_tests {
+    use super::*;
+
+    #[test]
+    fn warm_up_env_and_backoff_are_bounded() {
+        assert!(warm_up_enabled(None));
+        assert!(warm_up_enabled(Some("on")));
+        for off in ["off", "OFF", "0", "false", "disabled"] {
+            assert!(!warm_up_enabled(Some(off)));
+        }
+        assert_eq!(warm_up_backoff(1).as_secs(), 120);
+        assert_eq!(warm_up_backoff(2).as_secs(), 240);
+        assert_eq!(warm_up_backoff(3).as_secs(), 480);
+        assert_eq!(warm_up_backoff(4).as_secs(), 900);
+        assert_eq!(warm_up_backoff(20).as_secs(), 900);
+    }
 }

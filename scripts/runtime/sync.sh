@@ -23,9 +23,9 @@ source "$guard_source_root/scripts/runtime/drain.zsh"
 
 cd "$runtime_main"
 
-# 上一次同步崩溃会把锁留在原地。超过 5 分钟的锁一定是死的——正常同步只要几秒。
-if [[ -d "$lock_file" ]] && [[ -z "$(find "$lock_file" -maxdepth 0 -mmin -5 2>/dev/null)" ]]; then
-  log "清理超过 5 分钟的残留锁"
+# 上一次同步崩溃会把锁留在原地。冷启动 --release 构建可能超过 5 分钟，因此仅清理超过 20 分钟的残留锁。
+if [[ -d "$lock_file" ]] && [[ -z "$(find "$lock_file" -maxdepth 0 -mmin -20 2>/dev/null)" ]]; then
+  log "清理超过 20 分钟的残留锁"
   rmdir "$lock_file" 2>/dev/null || true
 fi
 
@@ -115,15 +115,15 @@ build_log="${build_dir}/sync-build.log"
 mkdir -p "$build_dir"
 print -r -- "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] build revision ${current}" >> "$build_log"
 log "构建 revision ${current}（完整输出：${build_log}）"
-if ! cargo build --quiet --bin linggan-api --bin linggan-worker --bin linggan-media-worker --bin linggan-ai-worker \
+if ! cargo build --release --quiet --bin linggan-api --bin linggan-worker --bin linggan-media-worker --bin linggan-ai-worker --bin linggan-readiness-probe \
      >>"$build_log" 2>&1; then
   log "构建失败；最近 20 行如下，完整输出见 ${build_log}"
   tail -n 20 "$build_log" | while IFS= read -r line; do log "  ${line}"; done
   exit 1
 fi
 
-for binary in linggan-api linggan-worker linggan-media-worker linggan-ai-worker; do
-  [[ -x "target/debug/${binary}" ]] || { log "构建后仍找不到 target/debug/${binary}"; exit 1; }
+for binary in linggan-api linggan-worker linggan-media-worker linggan-ai-worker linggan-readiness-probe; do
+  [[ -x "target/release/${binary}" ]] || { log "构建后仍找不到 target/release/${binary}"; exit 1; }
 done
 
 # 网页前端（WEB-REACT-001 / DEC-0010）与三个二进制同一个 revision：同一把锁内、同一个 checkout

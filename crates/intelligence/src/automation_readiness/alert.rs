@@ -134,6 +134,7 @@ pub(super) fn log_delivery(delivery: &Delivery, consecutive_failures: u64) {
         serde_json::json!({
             "event": "automation_readiness_notification",
             "signal": delivery.signal_key,
+            "channel": delivery.channel,
             "transitionRef": delivery.transition_ref,
             "outcome": delivery.outcome,
             "failureReason": delivery.failure_reason,

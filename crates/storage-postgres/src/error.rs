@@ -10,4 +10,6 @@ pub enum StorageError {
     Statement(#[source] sqlx::Error),
     #[error("{0} is not a usable isolated schema name")]
     UnusableSchemaName(String),
+    #[error("{0} is not a valid database connection pool size")]
+    InvalidPoolSize(String),
 }
