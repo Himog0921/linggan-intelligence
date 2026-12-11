@@ -2216,10 +2216,10 @@ async fn consolidates_duplicate_candidates_once_and_restores_opportunity_on_revo
         .await
         .unwrap();
     refresh_v2_snapshot(&env.db, support::D).await.unwrap();
-    let withdrawn_loser = super::read_problem(&env.db, support::D, loser)
-        .await
-        .unwrap();
-    assert_eq!(withdrawn_loser["label"], "需求来源已撤回");
+    assert!(matches!(
+        super::read_problem(&env.db, support::D, loser).await,
+        Err(crate::ai_foundation::store::FoundationError::NotFound)
+    ));
     assert!(matches!(
         read_detail(&env.db, support::D, loser, "current").await,
         Err(crate::opportunity::v2_read::ReadError::Problem)
