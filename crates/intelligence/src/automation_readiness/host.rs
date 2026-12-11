@@ -1,6 +1,7 @@
 //! Periodic evaluation inside a long-running host process.
 use super::{
-    EvaluationContext, Signal, SignalState, alert, delivery, evaluate, ledger, record_transitions,
+    EvaluationContext, FeishuWebhookSender, Signal, SignalState, WEBHOOK_CHANNEL, alert, delivery,
+    evaluate, ledger, record_transitions,
 };
 use crate::model_worker_drain::ModelWorkerDrain;
 use linggan_storage_postgres::Database;
@@ -52,9 +53,12 @@ pub async fn run(database: Database, drain: ModelWorkerDrain, evaluator: &'stati
     let context = EvaluationContext::from_environment();
     let mut notifier = alert::Notifier::from_environment();
     let sender = delivery::OsascriptSender;
+    let webhook = FeishuWebhookSender::from_environment();
+    let mut webhook_notifier = alert::Notifier::new(webhook.is_some());
     let mut debounce = UnknownDebounce::default();
     let mut ledger_failures = alert::LogThrottle::default();
     let mut channel = alert::ChannelHealth::default();
+    let mut webhook_channel = alert::ChannelHealth::default();
     eprintln!(
         "{}",
         serde_json::json!({
@@ -62,6 +66,7 @@ pub async fn run(database: Database, drain: ModelWorkerDrain, evaluator: &'stati
             "evaluator": evaluator,
             "intervalSeconds": EVALUATION_INTERVAL.as_secs(),
             "notification": notifier.mode(),
+            "webhookConfigured": webhook.is_some(),
             "opportunityProjectionEnabled": context.opportunity_projection_enabled,
         })
     );
@@ -79,18 +84,19 @@ pub async fn run(database: Database, drain: ModelWorkerDrain, evaluator: &'stati
             for delivered in
                 delivery::deliver_pending(&database, &mut notifier, &sender, evaluator).await?
             {
-                let failing = channel.observe_at(delivered.outcome, tokio::time::Instant::now());
-                alert::log_delivery(&delivered, channel.consecutive());
-                if let Some(consecutive) = failing {
-                    eprintln!(
-                        "{}",
-                        serde_json::json!({
-                            "event": "automation_readiness_notification_channel_failing",
-                            "evaluator": evaluator,
-                            "consecutiveFailures": consecutive,
-                            "lastFailureReason": delivered.failure_reason,
-                        })
-                    );
+                record_channel_delivery(&mut channel, &delivered);
+            }
+            if let Some(webhook) = &webhook {
+                for delivered in delivery::deliver_pending_for_channel(
+                    &database,
+                    WEBHOOK_CHANNEL,
+                    &mut webhook_notifier,
+                    webhook,
+                    evaluator,
+                )
+                .await?
+                {
+                    record_channel_delivery(&mut webhook_channel, &delivered);
                 }
             }
             Ok::<(), sqlx::Error>(())
@@ -100,6 +106,23 @@ pub async fn run(database: Database, drain: ModelWorkerDrain, evaluator: &'stati
             Ok(()) => ledger_failures.reset(),
             Err(error) => ledger_failed(&mut ledger_failures, evaluator, &error),
         }
+    }
+}
+
+fn record_channel_delivery(channel: &mut alert::ChannelHealth, delivered: &delivery::Delivery) {
+    let failing = channel.observe_at(delivered.outcome, tokio::time::Instant::now());
+    alert::log_delivery(delivered, channel.consecutive());
+    if let Some(consecutive) = failing {
+        eprintln!(
+            "{}",
+            serde_json::json!({
+                "event": "automation_readiness_notification_channel_failing",
+                "channel": delivered.channel,
+                "evaluator": delivered.evaluator,
+                "consecutiveFailures": consecutive,
+                "lastFailureReason": delivered.failure_reason,
+            })
+        );
     }
 }
 

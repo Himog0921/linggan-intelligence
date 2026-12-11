@@ -4,8 +4,8 @@
 mod full_schema;
 
 use linggan_intelligence::automation_readiness::{
-    AlertSender, EvaluationContext, Notifier, Signal, SignalState, deliver_pending, read_report,
-    record_transitions,
+    AlertSender, EvaluationContext, Notifier, Signal, SignalState, WEBHOOK_CHANNEL,
+    deliver_pending, deliver_pending_for_channel, read_report, record_transitions,
 };
 use std::sync::Mutex;
 
@@ -553,4 +553,65 @@ async fn each_delivery_is_durable_on_its_own_and_one_deliverer_runs_at_a_time() 
     .await
     .unwrap();
     assert!(free);
+}
+
+#[tokio::test]
+#[ignore = "requires the disposable automation readiness PostgreSQL proof"]
+async fn webhook_and_macos_channels_deliver_independently_for_the_same_alert() {
+    let db = database("readiness_multi_channel").await;
+    let signal = Signal {
+        key: "api_health",
+        stage: "api",
+        state: SignalState::Alert,
+        summary: "synthetic api timeout".into(),
+        evidence: serde_json::json!({"port": 3001}),
+        since: None,
+    };
+    record_transitions(&db, &[signal], "readiness_probe")
+        .await
+        .unwrap();
+
+    let mac_sender = ObservingSender {
+        db: db.clone(),
+        durable_before_send: Mutex::new(Vec::new()),
+    };
+    let hook_sender = ObservingSender {
+        db: db.clone(),
+        durable_before_send: Mutex::new(Vec::new()),
+    };
+    let mut mac_notifier = Notifier::new(true);
+    let mut hook_notifier = Notifier::new(true);
+
+    let mac_delivered = deliver_pending(&db, &mut mac_notifier, &mac_sender, "readiness_probe")
+        .await
+        .unwrap();
+    assert_eq!(mac_delivered.len(), 1);
+    assert_eq!(mac_delivered[0].channel, "macos_user_notification");
+
+    // Feishu webhook still delivers for the same alert episode independently.
+    let hook_delivered = deliver_pending_for_channel(
+        &db,
+        WEBHOOK_CHANNEL,
+        &mut hook_notifier,
+        &hook_sender,
+        "readiness_probe",
+    )
+    .await
+    .unwrap();
+    assert_eq!(hook_delivered.len(), 1);
+    assert_eq!(hook_delivered[0].channel, WEBHOOK_CHANNEL);
+
+    // Repeating either channel does not resend after its own `sent` row exists.
+    assert!(
+        deliver_pending_for_channel(
+            &db,
+            WEBHOOK_CHANNEL,
+            &mut hook_notifier,
+            &hook_sender,
+            "readiness_probe",
+        )
+        .await
+        .unwrap()
+        .is_empty()
+    );
 }

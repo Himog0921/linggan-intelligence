@@ -48,9 +48,18 @@ export LINGGAN_RUNTIME_IDENTITY_PATH
 : "${LINGGAN_LOCAL_PORT:=3000}"
 export LINGGAN_LOCAL_PORT
 
+# Per-service connection pool defaults when not overridden in .env.
+if [[ -z "${LINGGAN_DB_MAX_CONNECTIONS:-}" ]]; then
+  case "$binary" in
+    linggan-api) export LINGGAN_DB_MAX_CONNECTIONS=16 ;;
+    linggan-ai-worker) export LINGGAN_DB_MAX_CONNECTIONS=8 ;;
+    *) export LINGGAN_DB_MAX_CONNECTIONS=4 ;;
+  esac
+fi
+
 # Resolve the fixed Node executable independently of launchd PATH.
 : "${LINGGAN_PI_NODE:=$HOME/.nvm/versions/node/v$(cat .nvmrc)/bin/node}"
 export LINGGAN_PI_NODE
 ./scripts/runtime/prepare-pi-adapter.sh --check
-exec "./target/debug/${binary}"
+exec "./target/release/${binary}"
 }

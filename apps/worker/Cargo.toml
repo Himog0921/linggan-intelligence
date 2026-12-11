@@ -14,7 +14,7 @@ linggan-storage-postgres = { path = "../../crates/storage-postgres" }
 sha2 = "0.11.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = { workspace = true }
-tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal", "time", "process", "io-util"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal", "time", "process", "io-util", "net"] }
 url = "2.5.8"
 uuid = { workspace = true, features = ["v4"] }
 
@@ -77,3 +77,7 @@ path = "src/bin/ops_content_lens.rs"
 [[bin]]
 name = "linggan-topic-catalog"
 path = "src/bin/topic_catalog.rs"
+
+[[bin]]
+name = "linggan-readiness-probe"
+path = "src/bin/readiness_probe.rs"

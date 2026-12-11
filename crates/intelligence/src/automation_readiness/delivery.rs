@@ -73,24 +73,36 @@ impl AlertSender for OsascriptSender {
 pub struct Delivery {
     pub transition_ref: i64,
     pub signal_key: String,
+    pub channel: &'static str,
     pub outcome: &'static str,
     pub failure_reason: Option<&'static str>,
     pub evaluator: String,
 }
 
-const PENDING: &str = "SELECT latest.transition_ref,latest.signal_key,latest.summary FROM ( \
+const PENDING_FOR_CHANNEL: &str = "SELECT latest.transition_ref,latest.signal_key,latest.summary FROM ( \
        SELECT DISTINCT ON(signal_key) transition_ref,signal_key,signal_revision,to_state,summary,observed_at \
        FROM linggan_automation_readiness_transition ORDER BY signal_key,signal_revision DESC) latest \
      WHERE latest.to_state='alert' AND NOT EXISTS(SELECT 1 FROM linggan_automation_readiness_notification sent \
-       WHERE sent.transition_ref=latest.transition_ref AND sent.outcome='sent') \
+       WHERE sent.transition_ref=latest.transition_ref AND sent.channel=$1 AND sent.outcome='sent') \
      ORDER BY latest.observed_at,latest.transition_ref";
 const LOCK_KEY: &str = "hashtextextended('linggan_automation_readiness_delivery',0)";
 
-/// Attempt every pending alert episode the rate limit admits, recording each outcome as soon
-/// as it is known. If another evaluator is delivering now, this call does nothing and the
-/// next evaluation looks again.
+/// Attempt every pending alert episode on the local macOS channel.
 pub async fn deliver_pending<S: AlertSender>(
     database: &Database,
+    notifier: &mut Notifier,
+    sender: &S,
+    evaluator: &str,
+) -> Result<Vec<Delivery>, sqlx::Error> {
+    deliver_pending_for_channel(database, CHANNEL, notifier, sender, evaluator).await
+}
+
+/// Attempt every pending alert episode for one delivery channel, recording each outcome as
+/// soon as it is known. If another evaluator is delivering now, this call does nothing and the
+/// next evaluation looks again.
+pub async fn deliver_pending_for_channel<S: AlertSender>(
+    database: &Database,
+    channel: &'static str,
     notifier: &mut Notifier,
     sender: &S,
     evaluator: &str,
@@ -99,8 +111,10 @@ pub async fn deliver_pending<S: AlertSender>(
         return Ok(Vec::new());
     }
     // Cheap check first; the delivery connection is only opened when something is pending.
-    let pending: Vec<(i64, String, String)> =
-        sqlx::query_as(PENDING).fetch_all(database.pool()).await?;
+    let pending: Vec<(i64, String, String)> = sqlx::query_as(PENDING_FOR_CHANNEL)
+        .bind(channel)
+        .fetch_all(database.pool())
+        .await?;
     if pending.is_empty() {
         return Ok(Vec::new());
     }
@@ -119,8 +133,10 @@ pub async fn deliver_pending<S: AlertSender>(
         return Ok(Vec::new());
     }
     // Re-read under the lock: another deliverer may have just recorded some of them.
-    let pending: Vec<(i64, String, String)> =
-        sqlx::query_as(PENDING).fetch_all(&mut *connection).await?;
+    let pending: Vec<(i64, String, String)> = sqlx::query_as(PENDING_FOR_CHANNEL)
+        .bind(channel)
+        .fetch_all(&mut *connection)
+        .await?;
     let mut delivered = Vec::new();
     for (transition_ref, signal_key, summary) in pending {
         if !notifier.admit(&signal_key, Instant::now()) {
@@ -137,7 +153,7 @@ pub async fn deliver_pending<S: AlertSender>(
              (transition_ref,channel,outcome,failure_reason,evaluator) VALUES($1,$2,$3,$4,$5)",
         )
         .bind(transition_ref)
-        .bind(CHANNEL)
+        .bind(channel)
         .bind(outcome)
         .bind(failure_reason)
         .bind(evaluator)
@@ -146,6 +162,7 @@ pub async fn deliver_pending<S: AlertSender>(
         delivered.push(Delivery {
             transition_ref,
             signal_key,
+            channel,
             outcome,
             failure_reason,
             evaluator: evaluator.to_owned(),
