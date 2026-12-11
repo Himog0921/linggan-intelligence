@@ -93,8 +93,3 @@ FROM linggan_material_comment c
 WHERE c.comment_external_id IN (
     'c-work-0-201', 'c-work-1-201', 'c-work-0-312', 'c-work-0-313', 'c-work-0-309', 'c-work-0-505'
 );
-
--- Force one projected v1 problem to use a different ID from the comment research identity.
-INSERT INTO linggan_opportunity_problem (problem_ref, source_ref, source_definition_ref, domain_ref, label)
-SELECT md5('different-v1-id')::uuid, problem_ref, definition_ref, domain_ref, label
-FROM linggan_comment_problem_definition WHERE problem_ref = md5('v2-problem:1')::uuid;

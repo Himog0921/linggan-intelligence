@@ -1,5 +1,5 @@
 {
-  "fingerprint": "95b293b52cac16d4a37a9e18576f37bb76f1bab49199a830d38f8d05a07937b5",
+  "fingerprint": "e5de35fa45df245670c1c2d16db4bbcb6b29369d27f713120ae3a5be70a8cdd2",
   "inputs": [
     {
       "path": "apps/web/design-system/compositionReview/CompositionReview.jsx",
@@ -215,7 +215,7 @@
     },
     {
       "path": "apps/web/src/app/AppShell.tsx",
-      "sha256": "d2c6778078e5ef135a0ff146dc5564f396492b57d3d15a998e8039ac49f4b26a"
+      "sha256": "d14f742e39f67b7473a1f9ff480d88b8d1bba488c543376f3996cb8fe53c7e0e"
     },
     {
       "path": "apps/web/src/app/ContextTexture.module.css",
@@ -731,7 +731,7 @@
     },
     {
       "path": "scripts/sync-lids-runtime.py",
-      "sha256": "c18dd9a3b9379e4cdeb0f571e09bf18dd48fe9ab0d69d150c1ba0f7637461a0b"
+      "sha256": "3e722fc8f68557e91c12a5e1e290a6e1ef2df4a8a04fb4e4e708ef426c7c90fd"
     }
   ]
 }

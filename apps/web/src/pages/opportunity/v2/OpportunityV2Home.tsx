@@ -159,7 +159,9 @@ function WeekContent({ page, domain, week }: { page: WeekPage; domain: string; w
   </>;
 }
 
-export function OpportunityV2Home({ domain, week }: { domain: string; week: string }) {
+export function OpportunityV2Home({ domain, week, hideAdminLinks = false }: {
+  domain: string; week: string; hideAdminLinks?: boolean;
+}) {
   const query = useQuery({
     queryKey: ['opportunity', 'v2', 'week', domain, week],
     queryFn: ({ signal }) => readV2Week(domain, week, signal),
@@ -182,7 +184,7 @@ export function OpportunityV2Home({ domain, week }: { domain: string; week: stri
     : page ? <WeekContent page={page} domain={domain} week={week} />
       : <p role="status">正在读取机会名单…</p>;
   return <div className={`${cards.page} ${styles.homePage}`}>
-    {page ? <OpportunityCommands key={page.week.week} domain={domain} week={page.week.week} surface={page} readFailed={query.isError}>
+    {page ? <OpportunityCommands key={page.week.week} domain={domain} week={page.week.week} surface={page} readFailed={query.isError} hideAdminLinks={hideAdminLinks}>
       {content}
     </OpportunityCommands> : content}
   </div>;

@@ -1870,7 +1870,8 @@ async fn resource_requests_share_one_need_and_bare_keywords_do_not_support_it() 
 async fn consolidates_duplicate_candidates_once_and_restores_opportunity_on_revoke() {
     use super::{RevokeRedirect, consolidation_queue, revoke_redirect};
     use crate::opportunity::{
-        CardRebuildMode, CommenterDigest, read_card, rebuild_opportunity_cards,
+        CommenterDigest, project_comment_mentions_for_domain, refresh_v2_snapshot,
+        v2_read::read_detail,
     };
 
     let env = environment("cu_consolidation", "consolidation").await;
@@ -1948,9 +1949,10 @@ async fn consolidates_duplicate_candidates_once_and_restores_opportunity_on_revo
             .all(|(_, state, _, _, authors, _)| state == "candidate" && *authors == 1)
     );
     let digest = CommenterDigest::from_key(vec![7; 32]).unwrap();
-    rebuild_opportunity_cards(&env.db, support::D, &digest, CardRebuildMode::Full)
+    project_comment_mentions_for_domain(&env.db, &digest, support::D)
         .await
         .unwrap();
+    refresh_v2_snapshot(&env.db, support::D).await.unwrap();
 
     setup::enable(&env.db, scope).await;
     consolidation_queue::tick(&env.db).await.unwrap();
@@ -2076,24 +2078,28 @@ async fn consolidates_duplicate_candidates_once_and_restores_opportunity_on_revo
                 && *authors == 2
                 && *works == 2)
     );
-    rebuild_opportunity_cards(&env.db, support::D, &digest, CardRebuildMode::Full)
+    project_comment_mentions_for_domain(&env.db, &digest, support::D)
         .await
         .unwrap();
+    refresh_v2_snapshot(&env.db, support::D).await.unwrap();
 
-    let card_author_count = async |problem: Uuid| {
+    let mention_author_count = async |problem: Uuid| {
         sqlx::query_scalar::<_, i64>(
-            "SELECT (payload #>> '{demand,groups,0,mentionersTotal}')::bigint
-             FROM linggan_opportunity_opportunity_card WHERE problem_ref=$1",
+            "SELECT count(DISTINCT commenter_hash)
+             FROM linggan_opportunity_current_comment_mention
+             WHERE problem_ref=$1 AND excluded_reason IS NULL",
         )
         .bind(problem)
         .fetch_one(env.db.pool())
         .await
         .unwrap()
     };
-    assert_eq!(card_author_count(winner).await, 2);
-    let redirected_card = read_card(&env.db, loser).await.unwrap();
-    assert_eq!(redirected_card["problem"]["id"], json!(winner));
-    assert_eq!(redirected_card["problem"]["redirectedFrom"], json!(loser));
+    assert_eq!(mention_author_count(winner).await, 2);
+    let redirected_detail = read_detail(&env.db, support::D, loser, "current")
+        .await
+        .unwrap();
+    assert_eq!(redirected_detail["problemRef"], json!(winner));
+    assert_eq!(redirected_detail["redirectedFrom"], json!(loser));
     // Filtering the directory by the merged-away Problem lists the winner's supporting comments.
     crate::comment_study_catalog::refresh_clean_cache(&env.db, support::D, 200)
         .await
@@ -2179,17 +2185,20 @@ async fn consolidates_duplicate_candidates_once_and_restores_opportunity_on_revo
             .await
             .is_ok()
     );
-    rebuild_opportunity_cards(&env.db, support::D, &digest, CardRebuildMode::Full)
+    project_comment_mentions_for_domain(&env.db, &digest, support::D)
         .await
         .unwrap();
-    assert_eq!(card_author_count(loser).await, 1);
+    refresh_v2_snapshot(&env.db, support::D).await.unwrap();
+    assert_eq!(mention_author_count(loser).await, 1);
     // After the revoke the loser stands alone again; the winner's defining source is withdrawn,
     // so its filter reads as an unreadable Problem.
     assert_eq!(problem_ids(loser).await.len(), 1);
     assert!(problem_ids(winner).await.is_empty());
-    let restored_card = read_card(&env.db, loser).await.unwrap();
-    assert_eq!(restored_card["problem"]["id"], json!(loser));
-    assert!(restored_card["problem"]["redirectedFrom"].is_null());
+    let restored_detail = read_detail(&env.db, support::D, loser, "current")
+        .await
+        .unwrap();
+    assert_eq!(restored_detail["problemRef"], json!(loser));
+    assert!(restored_detail["redirectedFrom"].is_null());
     sqlx::query(
         "INSERT INTO linggan_material_comment_restriction(content_public_ref,comment_external_id,reason)
          SELECT source.content_public_ref,source.comment_external_id,'synthetic definition withdrawal'
@@ -2199,12 +2208,14 @@ async fn consolidates_duplicate_candidates_once_and_restores_opportunity_on_revo
          WHERE definition.problem_ref=$1",
     )
     .bind(loser).execute(env.db.pool()).await.unwrap();
-    rebuild_opportunity_cards(&env.db, support::D, &digest, CardRebuildMode::Full)
+    project_comment_mentions_for_domain(&env.db, &digest, support::D)
         .await
         .unwrap();
-    let redacted_card = read_card(&env.db, loser).await.unwrap();
-    assert_eq!(redacted_card["problem"]["statement"], "需求来源已撤回");
-    assert_eq!(redacted_card["problem"]["id"], json!(loser));
+    refresh_v2_snapshot(&env.db, support::D).await.unwrap();
+    assert!(matches!(
+        read_detail(&env.db, support::D, loser, "current").await,
+        Err(crate::opportunity::v2_read::ReadError::Problem)
+    ));
 }
 
 #[tokio::test]

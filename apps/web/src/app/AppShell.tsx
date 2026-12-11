@@ -116,7 +116,7 @@ export function AppShell({ className, active, boundaryLabel, contextBar, childre
           }}>
             <summary>intelligence <span aria-hidden="true">⌄</span></summary>
             <nav aria-label="一级导航">
-              {entries.filter(entry => !restrictedOps || entry.surface === 'ops').map(entry => entry.href ? <a key={entry.zh} href={entry.href} aria-current={entry.surface === active ? 'page' : undefined}>{entry.zh}</a> : <span key={entry.zh} aria-disabled="true">{entry.zh} · 未开放</span>)}
+              {entries.filter(entry => !restrictedOps || entry.surface === 'ops' || entry.surface === 'opportunity').map(entry => entry.href ? <a key={entry.zh} href={entry.href} aria-current={entry.surface === active ? 'page' : undefined}>{entry.zh}</a> : <span key={entry.zh} aria-disabled="true">{entry.zh} · 未开放</span>)}
               {PERSONAL_MENU_LINKS.filter(link => !restrictedOps || link.href === '/settings/account').map(link => <a key={link.href} href={link.href}>{link.label}</a>)}
               <FontNotice/>
             </nav>
@@ -142,7 +142,7 @@ export function AppShell({ className, active, boundaryLabel, contextBar, childre
             </div>
           </div>
           <nav className="v7-primary-nav" aria-label="一级导航">
-            {entries.filter(entry => !restrictedOps || entry.surface === 'ops').map(entry => (
+            {entries.filter(entry => !restrictedOps || entry.surface === 'ops' || entry.surface === 'opportunity').map(entry => (
               <PrimaryEntryLink key={entry.zh} entry={entry} active={active} />
             ))}
           </nav>

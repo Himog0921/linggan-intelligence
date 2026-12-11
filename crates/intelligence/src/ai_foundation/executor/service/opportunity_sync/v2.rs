@@ -124,13 +124,11 @@ mod tests {
 
     #[tokio::test]
     async fn v2_scheduler_runs_on_startup_hourly_or_after_publication() {
-        let sync = OpportunitySync::new(true);
-        let snapshot = sync.v2_snapshot.as_ref().unwrap();
+        let sync = OpportunitySync::new();
+        let snapshot = &sync.v2_snapshot;
         let now = Instant::now();
         assert!(snapshot.take_due(now).await);
         snapshot.complete(now).await;
-        assert!(!snapshot.take_due(now).await);
-        sync.defer(&"synthetic v1 failure");
         assert!(!snapshot.take_due(now).await);
         sync.request_v2();
         assert!(snapshot.take_due(now).await);
@@ -139,21 +137,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn v2_retry_is_throttled_and_never_marks_v1_pending() {
-        let sync = OpportunitySync::new(true);
-        let snapshot = sync.v2_snapshot.as_ref().unwrap();
+    async fn v2_retry_is_throttled() {
+        let sync = OpportunitySync::new();
+        let snapshot = &sync.v2_snapshot;
         let now = Instant::now();
-        sync.pending.store(false, Ordering::Release);
-        let metrics_before = *sync.next_metrics.lock().await;
-        let diagnostics_before = *sync.next_mention_diagnostics.lock().await;
         assert!(snapshot.take_due(now).await);
         snapshot.defer("projection pending", now).await;
-        assert!(!sync.pending.load(Ordering::Acquire));
-        assert_eq!(metrics_before, *sync.next_metrics.lock().await);
-        assert_eq!(
-            diagnostics_before,
-            *sync.next_mention_diagnostics.lock().await
-        );
         sync.request_v2();
         assert!(!snapshot.take_due(now + RETRY_INTERVAL / 2).await);
         assert!(snapshot.take_due(now + RETRY_INTERVAL).await);

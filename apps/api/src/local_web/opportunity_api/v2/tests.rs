@@ -20,8 +20,8 @@ const DOMAIN: &str = "00000000-0000-4000-8000-000000000001";
 const WHEN: &str = "2026-11-10T00:00:00Z";
 const PAST: &str = "2026-11-09";
 
-fn app(v1: bool, v2: bool, db: Option<&Database>) -> Router {
-    opportunity_api::routes(v1, v2).with_state(LocalWebState {
+fn app(enabled: bool, db: Option<&Database>) -> Router {
+    opportunity_api::routes(enabled).with_state(LocalWebState {
         database: db.map_or(LocalDatabaseState::NotConfigured, |db| {
             LocalDatabaseState::Ready(Arc::new(db.clone()))
         }),
@@ -61,33 +61,32 @@ async fn error(app: &Router, uri: &str, status: StatusCode, code: &str) {
 }
 
 #[tokio::test]
-async fn flags_are_independent() {
-    for (v1, v2, code) in [
-        (false, false, "opportunity_card_disabled"),
-        (false, true, "opportunity_card_disabled"),
-        (true, false, "opportunity_v2_disabled"),
-        (true, true, "read_model_not_connected"),
+async fn feature_flag_gates_v2_routes_and_status() {
+    for (enabled, status, code) in [
+        (false, StatusCode::NOT_FOUND, "opportunity_card_disabled"),
+        (
+            true,
+            StatusCode::SERVICE_UNAVAILABLE,
+            "read_model_not_connected",
+        ),
     ] {
-        let app = app(v1, v2, None);
+        let app = app(enabled, None);
         assert_eq!(
             ok(&app, &format!("{BASE}/status")).await,
-            json!({"enabled":v1&&v2})
+            json!({"enabled": enabled})
+        );
+        assert_eq!(
+            ok(&app, "/api/local/opportunity/status").await,
+            json!({"enabled": enabled})
         );
         error(
             &app,
             &format!("{BASE}/domains/{DOMAIN}/weeks/current"),
-            if v1 && v2 {
-                StatusCode::SERVICE_UNAVAILABLE
-            } else {
-                StatusCode::NOT_FOUND
-            },
+            status,
             code,
         )
         .await;
-        assert_eq!(
-            ok(&app, "/api/local/opportunity/status").await,
-            json!({"enabled":v1})
-        );
+        error(&app, &format!("{BASE}/domains"), status, code).await;
     }
 }
 
@@ -116,7 +115,16 @@ async fn postgres_read_routes() {
             .fetch_one(db.pool())
             .await
             .unwrap();
-    let app = app(true, true, Some(&db));
+    let app = app(true, Some(&db));
+    let domains_payload = ok(&app, &format!("{BASE}/domains?domain={DOMAIN}")).await;
+    assert_eq!(domains_payload["selectedDomain"], json!(DOMAIN));
+    assert!(
+        domains_payload["domains"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["domainRef"] == json!(DOMAIN))
+    );
     let domain_path = format!("{BASE}/domains/{DOMAIN}");
     let path = format!("{domain_path}/problems/{problem}");
     let current = format!("{domain_path}/weeks/current");

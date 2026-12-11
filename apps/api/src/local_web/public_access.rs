@@ -146,8 +146,8 @@ fn anonymous_path(method: &Method, path: &str) -> bool {
             ))
 }
 
-/// The public member surface includes the Operations ledgers, writing, and account security.
-/// Other Intelligence areas remain available to the administrator only.
+/// The public member surface includes the Operations ledgers, writing, Opportunity v2
+/// claiming/corrections, and account security. Other Intelligence areas remain admin-only.
 fn member_path(method: &Method, path: &str) -> bool {
     (method == Method::GET
         && matches!(
@@ -157,8 +157,12 @@ fn member_path(method: &Method, path: &str) -> bool {
                 | "/ops/accounts"
                 | "/ops/daily"
                 | "/ops/creation"
+                | "/opportunity"
                 | "/settings/account"
                 | "/api/local/auth/session"
+                | "/api/local/opportunity/status"
+                | "/api/local/opportunity/v2/status"
+                | "/api/local/opportunity/v2/domains"
                 | "/api/local/ops/businesses"
                 | "/api/local/ops/account-creation-businesses"
                 | "/api/local/ops/summary"
@@ -171,11 +175,40 @@ fn member_path(method: &Method, path: &str) -> bool {
         || (method == Method::GET && path.starts_with("/ops/covers/"))
         || (method == Method::POST && path == "/api/local/ops/publication-syncs")
         || (method == Method::GET
-            && path.strip_prefix("/api/local/ops/publication-syncs/")
+            && path
+                .strip_prefix("/api/local/ops/publication-syncs/")
                 .is_some_and(|reference| uuid::Uuid::parse_str(reference).is_ok()))
         || (method == Method::POST && path == "/api/local/auth/password/change")
         || (method == Method::POST && path.starts_with("/api/local/ops/native/"))
+        || opportunity_member_path(method, path)
         || super::creation_members::public_member_path(method, path)
+}
+
+fn opportunity_member_path(method: &Method, path: &str) -> bool {
+    let Some(rest) = path.strip_prefix("/api/local/opportunity/v2/") else {
+        return false;
+    };
+    let parts = rest.split('/').collect::<Vec<_>>();
+    match (method, parts.as_slice()) {
+        (&Method::GET, ["domains", domain, "weeks", week]) => {
+            uuid::Uuid::parse_str(domain).is_ok() && !week.is_empty()
+        }
+        (&Method::GET, ["domains", domain, "problems", problem])
+        | (&Method::GET, ["domains", domain, "problems", problem, "comments"])
+        | (&Method::GET, ["domains", domain, "problems", problem, "works"]) => {
+            uuid::Uuid::parse_str(domain).is_ok() && uuid::Uuid::parse_str(problem).is_ok()
+        }
+        (&Method::POST, ["picks", pick, "claim" | "corrections"]) => {
+            uuid::Uuid::parse_str(pick).is_ok()
+        }
+        (&Method::POST, ["corrections", decision, "undo"]) => {
+            uuid::Uuid::parse_str(decision).is_ok()
+        }
+        (&Method::POST, ["problems", problem, "supply-disputes"]) => {
+            uuid::Uuid::parse_str(problem).is_ok()
+        }
+        _ => false,
+    }
 }
 
 pub(super) async fn guard(
@@ -329,6 +362,73 @@ mod tests {
         assert!(!anonymous_path(&Method::GET, "/corpus/evidence"));
         assert!(!anonymous_path(&Method::GET, "/api/local/work-resources"));
         assert!(!anonymous_path(&Method::GET, "/api/local/media/id/hash"));
+    }
+
+    #[test]
+    fn public_member_routes_allow_opportunity_v2_and_keep_admin_surfaces_closed() {
+        let id = "00000000-0000-4000-8000-000000000001";
+        let problem = "00000000-0000-4000-8000-000000000002";
+        for (method, path) in [
+            (Method::GET, "/opportunity".to_owned()),
+            (Method::GET, "/api/local/opportunity/status".to_owned()),
+            (Method::GET, "/api/local/opportunity/v2/status".to_owned()),
+            (Method::GET, "/api/local/opportunity/v2/domains".to_owned()),
+            (
+                Method::GET,
+                format!("/api/local/opportunity/v2/domains/{id}/weeks/current"),
+            ),
+            (
+                Method::GET,
+                format!("/api/local/opportunity/v2/domains/{id}/problems/{problem}"),
+            ),
+            (
+                Method::GET,
+                format!("/api/local/opportunity/v2/domains/{id}/problems/{problem}/comments"),
+            ),
+            (
+                Method::GET,
+                format!("/api/local/opportunity/v2/domains/{id}/problems/{problem}/works"),
+            ),
+            (
+                Method::POST,
+                format!("/api/local/opportunity/v2/picks/{problem}/claim"),
+            ),
+            (
+                Method::POST,
+                format!("/api/local/opportunity/v2/picks/{problem}/corrections"),
+            ),
+            (
+                Method::POST,
+                format!("/api/local/opportunity/v2/corrections/{problem}/undo"),
+            ),
+            (
+                Method::POST,
+                format!("/api/local/opportunity/v2/problems/{problem}/supply-disputes"),
+            ),
+        ] {
+            assert!(member_path(&method, &path), "expected member access: {method} {path}");
+        }
+        for (method, path) in [
+            (Method::GET, "/corpus/evidence".to_owned()),
+            (Method::GET, "/corpus/comments".to_owned()),
+            (Method::GET, "/topics".to_owned()),
+            (Method::GET, "/collection".to_owned()),
+            (Method::GET, "/api/local/corpus/shell".to_owned()),
+            (
+                Method::GET,
+                format!("/api/local/opportunity/domains/{id}/opportunities"),
+            ),
+            (
+                Method::POST,
+                format!("/api/local/opportunity/v2/domains/{id}/weeks/current"),
+            ),
+            (
+                Method::POST,
+                "/api/local/opportunity/v2/picks/not-a-uuid/claim".to_owned(),
+            ),
+        ] {
+            assert!(!member_path(&method, &path), "expected member denial: {method} {path}");
+        }
     }
 
     #[tokio::test]

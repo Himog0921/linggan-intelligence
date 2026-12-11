@@ -14,16 +14,6 @@ pub(super) struct FailureLog {
 }
 
 impl FailureLog {
-    /// Detail lines are allowed for the first failure of a streak and once per interval.
-    pub(super) fn detail_due(&self) -> bool {
-        self.consecutive.load(Ordering::Acquire) == 0
-            || self
-                .last_logged
-                .lock()
-                .map(|last| last.is_none_or(|at| at.elapsed() >= FAILURE_LOG_INTERVAL))
-                .unwrap_or(true)
-    }
-
     /// Counts one failure; returns `(consecutive, total)` when this one should be logged.
     pub(super) fn record(&self) -> Option<(u64, u64)> {
         let consecutive = self.consecutive.fetch_add(1, Ordering::AcqRel) + 1;
@@ -59,14 +49,11 @@ mod tests {
     #[test]
     fn every_failure_is_counted_and_a_streak_is_logged_periodically() {
         let log = FailureLog::default();
-        assert!(log.detail_due());
         assert_eq!(log.record(), Some((1, 1)));
         // Repeated failures inside the interval are counted but not printed again.
         assert_eq!(log.record(), None);
         assert_eq!(log.record(), None);
-        assert!(!log.detail_due());
         *log.last_logged.lock().unwrap() = Some(std::time::Instant::now() - FAILURE_LOG_INTERVAL);
-        assert!(log.detail_due());
         assert_eq!(log.record(), Some((4, 4)));
         assert_eq!(log.recover(), Some(4));
         assert_eq!(log.recover(), None);

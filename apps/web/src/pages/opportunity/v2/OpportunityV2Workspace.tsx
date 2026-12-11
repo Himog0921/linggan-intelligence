@@ -1,13 +1,16 @@
+import { useQuery } from '@tanstack/react-query';
 import { Link, Navigate, useSearchParams } from 'react-router';
 import { AppShell } from '../../../app/AppShell';
 import { OPPORTUNITY_PATH } from '../../../app/pages';
+import { useTeamSession } from '../../../app/useTeamSession';
 import { DomainPicker } from '../../../corpus/DomainPicker';
 import { domainPickerVisible } from '../../../corpus/corpusShellApi';
-import { useCorpusShell } from '../../../corpus/useCorpusShell';
 import { ActionButton } from '../../../shared/ActionButton';
+import { isRecord } from '../../../shared/api';
 import { ContextBreadcrumb } from '../../../shared/ContextBar';
 import { Sidebar } from '../../../shared/Sidebar';
 import shared from '../Opportunity.module.css';
+import { readV2Domains } from './api';
 import { OpportunityV2DetailRoute } from './OpportunityV2Detail';
 import { OpportunityV2Home } from './OpportunityV2Home';
 import { opportunityV2Link } from './routes';
@@ -17,7 +20,14 @@ export function OpportunityV2Workspace() {
   const requestedDomain = params.get('domain');
   const problem = params.get('problem');
   const week = params.get('week') ?? 'current';
-  const shell = useCorpusShell(requestedDomain);
+  const session = useTeamSession();
+  const member = isRecord(session.data) && isRecord(session.data.member) ? session.data.member : null;
+  const restrictedOps = session.isPending || (member !== null && member.role !== 'admin');
+  const shell = useQuery({
+    queryKey: ['opportunity', 'v2', 'domains', requestedDomain],
+    queryFn: ({ signal }) => readV2Domains(requestedDomain, signal),
+    retry: false,
+  });
   const defaultDomains = shell.data?.domains.filter(domain => domain.name === 'ADHD') ?? [];
   const defaultDomain = defaultDomains.length === 1 ? defaultDomains[0] : undefined;
   if (requestedDomain === null && defaultDomain) {
@@ -32,7 +42,7 @@ export function OpportunityV2Workspace() {
   const home = domain ? opportunityV2Link(domain) : OPPORTUNITY_PATH;
   const title = problem ? '机会卡' : '机会首页';
   const breadcrumb = <ContextBreadcrumb items={[<Link className={shared.breadcrumbLink} key="home" to={home}>洞察</Link>, ...(picker ? [picker] : []), title]} />;
-  return <AppShell active="opportunity" boundaryLabel="本机服务状态" contextBar={{ breadcrumb, meta: selected?.name ?? '请选择领域' }}>
+  return <AppShell active="opportunity" restrictedOps={restrictedOps} boundaryLabel="本机服务状态" contextBar={{ breadcrumb, meta: selected?.name ?? '请选择领域' }}>
     <title>{title} · Linggan Intelligence</title>
     <div className="v7-shell">
       <Sidebar aria-label="洞察导航" eyebrow="INSIGHT / NAV" title="洞察工作区" foot={selected ? `观察领域 · ${selected.name}` : undefined}
@@ -41,8 +51,8 @@ export function OpportunityV2Workspace() {
         {shell.isPending ? <p role="status">正在读取领域…</p>
           : shell.isError ? <div role="alert"><p>领域信息读取失败。</p><ActionButton onClick={() => void shell.refetch()}>重试</ActionButton></div>
           : !domain ? <p>请先在页头选择观察领域。</p>
-          : problem ? <OpportunityV2DetailRoute key={JSON.stringify([domain, problem, week])} domain={domain} problem={problem} week={week} />
-          : <OpportunityV2Home key={domain} domain={domain} week={week} />}
+          : problem ? <OpportunityV2DetailRoute key={JSON.stringify([domain, problem, week])} domain={domain} problem={problem} week={week} hideAdminLinks={restrictedOps} />
+          : <OpportunityV2Home key={domain} domain={domain} week={week} hideAdminLinks={restrictedOps} />}
       </main>
     </div>
   </AppShell>;

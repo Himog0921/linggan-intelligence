@@ -127,7 +127,7 @@ async fn work_loop(
     let mut opportunity_jobs = JoinSet::new();
     let mut opportunity_weekly_jobs = JoinSet::new();
     let mut next_opportunity_weekly = Instant::now();
-    let opportunity_weekly_enabled = opportunity_sync.as_ref().is_some_and(|sync| sync.v2_enabled());
+    let opportunity_weekly_enabled = opportunity_sync.is_some();
     let mut selection_jobs = JoinSet::new();
     let mut lens_jobs = JoinSet::new();
     let mut vector_jobs = JoinSet::new();
@@ -166,8 +166,8 @@ async fn work_loop(
                 }
             },
             result=opportunity_jobs.join_next(),if !opportunity_jobs.is_empty()=>{
-                if let Some(Err(error))=result {
-                    if let Some(sync)=&opportunity_sync { sync.defer(&error); }
+                if let Some(Err(error)) = result {
+                    eprintln!("opportunity v2 snapshot task interrupted: {error}");
                 }
             },
             result=opportunity_weekly_jobs.join_next(),if !opportunity_weekly_jobs.is_empty()=>{
@@ -209,15 +209,6 @@ async fn work_loop(
                         let db = db.clone();
                         let opportunity_drain = drain.clone();
                         opportunity_jobs.spawn(async move {
-                            if !sync.ensure_gate(&db, &opportunity_drain).await {
-                                return;
-                            }
-                            if tokio::time::timeout(
-                                Duration::from_secs(AI_LIMITS.drain_grace_seconds()),
-                                sync.run_if_pending(&db),
-                            ).await.is_err() {
-                                sync.defer(&"projection timed out");
-                            }
                             if !opportunity_drain.is_requested() {
                                 sync.run_v2_if_pending(&db).await;
                             }
@@ -417,8 +408,10 @@ async fn fill_slots(
             };
             if result.is_ok()
                 && let Some(sync) = opportunity_sync
-                && (item.task_key == TaskKey::CommentUnderstanding
-                    || (sync.v2_enabled() && item.task_key == TaskKey::CommentProblemConsolidation))
+                && matches!(
+                    item.task_key,
+                    TaskKey::CommentUnderstanding | TaskKey::CommentProblemConsolidation
+                )
             {
                 let succeeded = sqlx::query_scalar(
                     "SELECT state='succeeded' FROM linggan_ai_batch_item_control WHERE item_ref=$1",
@@ -427,14 +420,8 @@ async fn fill_slots(
                 .fetch_one(db.pool())
                 .await;
                 match succeeded {
-                    Ok(true) => {
-                        if item.task_key == TaskKey::CommentUnderstanding {
-                            sync.request();
-                        }
-                        sync.request_v2();
-                    }
+                    Ok(true) => sync.request_v2(),
                     Ok(false) => {}
-                    Err(error) if item.task_key == TaskKey::CommentUnderstanding => sync.defer(&error),
                     Err(error) => eprintln!("opportunity v2 publication check deferred: {error}"),
                 }
             }

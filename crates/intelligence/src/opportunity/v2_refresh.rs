@@ -44,8 +44,11 @@ pub(crate) async fn mark_v2_projection_pending(
     domain: Uuid,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "INSERT INTO linggan_opportunity_v2_snapshot_validation(domain_ref, projection_pending)
-                 VALUES($1, true) ON CONFLICT(domain_ref) DO UPDATE SET projection_pending=true",
+        "INSERT INTO linggan_opportunity_v2_snapshot_validation(domain_ref, projection_pending, pending_since)
+         VALUES($1, true, clock_timestamp())
+         ON CONFLICT(domain_ref) DO UPDATE
+           SET projection_pending = true,
+               pending_since = COALESCE(linggan_opportunity_v2_snapshot_validation.pending_since, clock_timestamp())",
     )
     .bind(domain)
     .execute(database.pool())

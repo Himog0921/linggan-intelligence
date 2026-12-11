@@ -1,25 +1,19 @@
-//! Project the existing comment-study memberships into stable, pseudonymous mentions.
-//! No model is invoked and no commenter identifier is returned in a report or error.
+//! Project comment-study memberships directly into stable, pseudonymous mentions keyed by
+//! comment-research problem IDs. No model is invoked and no commenter ID is returned.
 
-use super::{
-    CommenterDigest, EvidenceTier, OpportunityMetricDefinition, OpportunityMetricError,
-    OpportunityMetricParams, PeriodBasis, TierInput, TierParams, evidence_tier,
-    load_current_metric_definition,
-};
+use super::CommenterDigest;
 use linggan_storage_postgres::Database;
 use serde::Serialize;
 use sqlx::{Postgres, Row, Transaction};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use uuid::Uuid;
 
+const DEFAULT_PERIOD_TZ: &str = "Asia/Shanghai";
+
 #[derive(Debug, thiserror::Error)]
 pub enum MentionSyncError {
     #[error("opportunity_mention_database_unavailable")]
     Database(#[from] sqlx::Error),
-    #[error("{0}")]
-    Metric(#[from] OpportunityMetricError),
-    #[error("opportunity_metric_definition_changed")]
-    MetricChanged,
     #[error("opportunity_mention_source_fact_missing: {rows} rows")]
     SourceFactMissing { rows: usize },
     #[error("opportunity_mention_source_provenance_missing: {rows} rows")]
@@ -42,7 +36,6 @@ pub enum MentionSyncError {
 #[serde(rename_all = "camelCase")]
 pub struct MentionProblemReconciliation {
     pub problem_ref: Uuid,
-    pub taxonomy_version: i64,
     pub source_mentioners: usize,
     pub projected_mentioners: usize,
     pub source_only_mentioners: usize,
@@ -51,7 +44,6 @@ pub struct MentionProblemReconciliation {
     pub reasons: Vec<&'static str>,
     pub currently_published: bool,
     pub eligible_mentioners: u64,
-    pub published_below_two_eligible: bool,
     pub eligibility: Vec<MentionEligibilityCount>,
 }
 
@@ -72,12 +64,10 @@ pub struct MentionSyncReport {
     pub updated: u64,
     pub already_present: usize,
     pub unknown_commenters: usize,
-    pub problems_synced: i64,
     pub reconciliations: Vec<MentionProblemReconciliation>,
 }
 
 impl MentionSyncReport {
-    /// Count conflicting stable-comment/problem pairs even when the two source sets agree.
     pub fn identity_conflicts(&self) -> usize {
         self.reconciliations
             .iter()
@@ -87,10 +77,10 @@ impl MentionSyncReport {
 }
 
 struct SourceMention {
+    domain_ref: Uuid,
     content_ref: Uuid,
     comment_external_id: String,
     problem_ref: Uuid,
-    taxonomy_version: i64,
     source_material_ref: Uuid,
     request_ref: Uuid,
     signal_ordinal: i32,
@@ -110,8 +100,8 @@ async fn read_sources(
     domain: Option<Uuid>,
 ) -> Result<Vec<SourceMention>, sqlx::Error> {
     let rows = sqlx::query(
-        "SELECT comment.content_public_ref, comment.comment_external_id, problem.problem_ref,
-                version.version AS taxonomy_version, request.source_ref, support.request_ref,
+        "SELECT definition.domain_ref, comment.content_public_ref, comment.comment_external_id,
+                support.problem_ref, request.source_ref, support.request_ref,
                 membership.signal_ordinal, NULLIF(btrim(comment.author_external_id),'') AS observed_author,
                 fact.commenter_external_id AS canonical_author,
                 fact.commenter_external_id_conflict AS identity_conflict,
@@ -122,12 +112,10 @@ async fn read_sources(
                 request.input_fingerprint AS content_hash,
                 membership.created_at <= ledger.applied_at AS historical
          FROM linggan_comment_problem_support support
-         JOIN linggan_comment_problem_membership membership USING (request_ref,signal_ordinal)
+         JOIN linggan_comment_problem_membership membership USING (request_ref, signal_ordinal)
          JOIN linggan_comment_problem_definition definition USING (definition_ref)
          JOIN linggan_comment_research_request request USING (request_ref)
          JOIN linggan_material_comment comment ON comment.material_ref = request.source_ref
-         JOIN linggan_opportunity_problem problem ON problem.source_ref = support.problem_ref
-         JOIN linggan_opportunity_taxonomy_version version ON version.domain_ref = problem.domain_ref
          LEFT JOIN linggan_opportunity_comment_fact fact
            ON fact.content_ref = comment.content_public_ref
           AND fact.comment_external_id = comment.comment_external_id
@@ -137,8 +125,8 @@ async fn read_sources(
          LEFT JOIN linggan_model_entry model ON model.model_ref = invocation.model_ref
          CROSS JOIN linggan_local_schema_migration ledger
          WHERE ledger.migration_id = '0211_opportunity_comment_mentions'
-           AND ($1::uuid IS NULL OR problem.domain_ref = $1)
-         ORDER BY comment.content_public_ref, comment.comment_external_id, problem.problem_ref,
+           AND ($1::uuid IS NULL OR definition.domain_ref = $1)
+         ORDER BY comment.content_public_ref, comment.comment_external_id, support.problem_ref,
                   membership.created_at, membership.request_ref, membership.signal_ordinal",
     )
     .bind(domain)
@@ -147,10 +135,10 @@ async fn read_sources(
     rows.into_iter()
         .map(|row| {
             Ok(SourceMention {
+                domain_ref: row.try_get("domain_ref")?,
                 content_ref: row.try_get("content_public_ref")?,
                 comment_external_id: row.try_get("comment_external_id")?,
                 problem_ref: row.try_get("problem_ref")?,
-                taxonomy_version: row.try_get("taxonomy_version")?,
                 source_material_ref: row.try_get("source_ref")?,
                 request_ref: row.try_get("request_ref")?,
                 signal_ordinal: row.try_get("signal_ordinal")?,
@@ -179,7 +167,7 @@ struct ProblemCounts {
     eligibility: Vec<MentionEligibilityCount>,
 }
 
-pub(super) type MentionKey = (Uuid, String, Uuid, i64);
+type MentionKey = (Uuid, String, Uuid);
 
 struct ExistingDigest {
     hash: Option<String>,
@@ -187,23 +175,20 @@ struct ExistingDigest {
     verified: bool,
 }
 
-/// An existing digest must still match at least one immutable observation of that comment.
-/// This catches a changed key under the same version without storing another key fingerprint.
-pub(super) async fn verify_existing_digest(
+async fn verify_existing_digest(
     tx: &mut Transaction<'_, Postgres>,
     digest: &CommenterDigest,
     domain: Option<Uuid>,
 ) -> Result<HashSet<MentionKey>, MentionSyncError> {
     let rows = sqlx::query(
         "SELECT mention.content_ref, mention.comment_external_id, mention.problem_ref,
-                mention.taxonomy_version, mention.commenter_hash, mention.commenter_digest_version,
+                mention.commenter_hash, mention.commenter_digest_version,
                 observation.author_external_id
          FROM linggan_opportunity_comment_mention mention
-         JOIN linggan_opportunity_problem problem USING(problem_ref)
          LEFT JOIN linggan_material_comment observation
            ON observation.content_public_ref = mention.content_ref
           AND observation.comment_external_id = mention.comment_external_id
-         WHERE ($1::uuid IS NULL OR problem.domain_ref=$1)",
+         WHERE ($1::uuid IS NULL OR mention.domain_ref = $1)",
     )
     .bind(domain)
     .fetch_all(&mut **tx)
@@ -214,7 +199,6 @@ pub(super) async fn verify_existing_digest(
             row.try_get("content_ref")?,
             row.try_get("comment_external_id")?,
             row.try_get("problem_ref")?,
-            row.try_get("taxonomy_version")?,
         );
         let hash: Option<String> = row.try_get("commenter_hash")?;
         let candidate: Option<String> = row.try_get("author_external_id")?;
@@ -243,8 +227,7 @@ pub(super) async fn verify_existing_digest(
     Ok(existing.into_keys().collect())
 }
 
-/// Initialize only after every existing hash is verified; later domains share the same marker.
-pub(super) async fn verify_digest_key(
+async fn verify_digest_key(
     tx: &mut Transaction<'_, Postgres>,
     digest: &CommenterDigest,
     initialize: bool,
@@ -270,8 +253,13 @@ pub(super) async fn verify_digest_key(
         None if !initialize => Err(MentionSyncError::DigestVerifierUninitialized),
         None => {
             verify_existing_digest(tx, digest, None).await?;
-            sqlx::query("INSERT INTO linggan_opportunity_digest_verifier(digest_version,key_verifier) VALUES($1,$2)")
-                .bind(digest.digest_version()).bind(expected).execute(&mut **tx).await?;
+            sqlx::query(
+                "INSERT INTO linggan_opportunity_digest_verifier(digest_version,key_verifier) VALUES($1,$2)",
+            )
+            .bind(digest.digest_version())
+            .bind(expected)
+            .execute(&mut **tx)
+            .await?;
             Ok(())
         }
     }
@@ -279,14 +267,9 @@ pub(super) async fn verify_digest_key(
 
 async fn collect_eligibility(
     tx: &mut Transaction<'_, Postgres>,
-    params: &OpportunityMetricParams,
-    counts: &mut BTreeMap<(Uuid, i64), ProblemCounts>,
+    counts: &mut BTreeMap<Uuid, ProblemCounts>,
     domain: Option<Uuid>,
 ) -> Result<(), MentionSyncError> {
-    let basis = match params.period_basis {
-        PeriodBasis::WorkPublishedCohort => "work_published_cohort",
-        PeriodBasis::CommentPublished => "comment_published",
-    };
     let published: HashSet<Uuid> = sqlx::query_scalar(
         "SELECT problem_ref FROM linggan_comment_problem_current
          WHERE state='formal' AND ($1::uuid IS NULL OR domain_ref=$1)",
@@ -298,21 +281,18 @@ async fn collect_eligibility(
     .collect();
     let rows = sqlx::query(
         "WITH source AS MATERIALIZED (
-           SELECT mention.*, problem.domain_ref, fact.first_observed_at
+           SELECT mention.*, fact.first_observed_at
            FROM linggan_opportunity_current_comment_mention mention
-           JOIN linggan_opportunity_problem problem USING (problem_ref)
-           JOIN linggan_opportunity_taxonomy_version version ON version.domain_ref = problem.domain_ref
-            AND version.version = mention.taxonomy_version
            JOIN linggan_opportunity_comment_fact fact
              ON fact.content_ref = mention.content_ref AND fact.comment_external_id = mention.comment_external_id
-           WHERE ($3::uuid IS NULL OR problem.domain_ref=$3)
+           WHERE ($2::uuid IS NULL OR mention.domain_ref = $2)
          ), eligible AS MATERIALIZED (
            SELECT domain.domain_ref, candidate.* FROM (SELECT DISTINCT domain_ref FROM source) domain
            CROSS JOIN LATERAL linggan_opportunity_comment_eligibility(
-             domain.domain_ref, now(), $1, $2
+             domain.domain_ref, now(), $1, 'comment_published'
            ) candidate
          ), classified AS (
-           SELECT source.problem_ref, source.taxonomy_version, source.content_ref,
+           SELECT source.problem_ref, source.content_ref,
                   source.comment_external_id, source.commenter_hash,
                   CASE WHEN eligible.content_ref IS NULL AND source.first_observed_at > now()
                          THEN 'not_observed_as_of'
@@ -324,20 +304,18 @@ async fn collect_eligibility(
              AND eligible.content_ref = source.content_ref
              AND eligible.comment_external_id = source.comment_external_id
          )
-         SELECT problem_ref, taxonomy_version, reason, count(*)::bigint AS comments,
+         SELECT problem_ref, reason, count(*)::bigint AS comments,
                 count(DISTINCT commenter_hash)::bigint AS mentioners
-         FROM classified GROUP BY problem_ref, taxonomy_version, reason
-         ORDER BY problem_ref, taxonomy_version, reason",
+         FROM classified GROUP BY problem_ref, reason
+         ORDER BY problem_ref, reason",
     )
-    .bind(&params.period_tz)
-    .bind(basis)
+    .bind(DEFAULT_PERIOD_TZ)
     .bind(domain)
     .fetch_all(&mut **tx)
     .await?;
     for row in rows {
         let problem_ref: Uuid = row.try_get("problem_ref")?;
-        let key = (problem_ref, row.try_get("taxonomy_version")?);
-        let entry = counts.entry(key).or_default();
+        let entry = counts.entry(problem_ref).or_default();
         entry.currently_published = published.contains(&problem_ref);
         entry.eligibility.push(MentionEligibilityCount {
             reason: row.try_get("reason")?,
@@ -352,18 +330,17 @@ async fn insert_mention(
     tx: &mut Transaction<'_, Postgres>,
     row: &SourceMention,
     digest: &CommenterDigest,
-    metric_def_version: i32,
 ) -> Result<u64, sqlx::Error> {
     let hash = digest.hash(row.canonical_author.as_deref());
     let reason = hash.is_none().then_some("commenter_unknown");
     let result = sqlx::query(
         "INSERT INTO linggan_opportunity_comment_mention(
-          content_ref, comment_external_id, problem_ref, taxonomy_version, metric_def_version,
+          domain_ref, content_ref, comment_external_id, problem_ref,
           commenter_hash, commenter_digest_version, source_material_ref, source_request_ref,
           source_signal_ordinal, assigned_by, prompt_version, model, content_hash, excluded_reason
-         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
-         ON CONFLICT (content_ref, comment_external_id, problem_ref, taxonomy_version) DO UPDATE
-         SET metric_def_version = EXCLUDED.metric_def_version,
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+         ON CONFLICT (content_ref, comment_external_id, problem_ref) DO UPDATE
+         SET domain_ref = EXCLUDED.domain_ref,
              commenter_hash = EXCLUDED.commenter_hash,
              commenter_digest_version = EXCLUDED.commenter_digest_version,
              source_material_ref = EXCLUDED.source_material_ref,
@@ -378,7 +355,7 @@ async fn insert_mention(
              hash_changed_at = CASE WHEN linggan_opportunity_comment_mention.commenter_hash
                  IS DISTINCT FROM EXCLUDED.commenter_hash THEN clock_timestamp()
                  ELSE linggan_opportunity_comment_mention.hash_changed_at END
-         WHERE ROW(linggan_opportunity_comment_mention.metric_def_version,
+         WHERE ROW(linggan_opportunity_comment_mention.domain_ref,
                    linggan_opportunity_comment_mention.commenter_hash,
                    linggan_opportunity_comment_mention.commenter_digest_version,
                    linggan_opportunity_comment_mention.source_material_ref,
@@ -389,17 +366,16 @@ async fn insert_mention(
                    linggan_opportunity_comment_mention.model,
                    linggan_opportunity_comment_mention.content_hash,
                    linggan_opportunity_comment_mention.excluded_reason)
-          IS DISTINCT FROM ROW(EXCLUDED.metric_def_version, EXCLUDED.commenter_hash,
+          IS DISTINCT FROM ROW(EXCLUDED.domain_ref, EXCLUDED.commenter_hash,
                    EXCLUDED.commenter_digest_version, EXCLUDED.source_material_ref,
                    EXCLUDED.source_request_ref, EXCLUDED.source_signal_ordinal,
                    EXCLUDED.assigned_by, EXCLUDED.prompt_version, EXCLUDED.model,
                    EXCLUDED.content_hash, EXCLUDED.excluded_reason)",
     )
+    .bind(row.domain_ref)
     .bind(row.content_ref)
     .bind(&row.comment_external_id)
     .bind(row.problem_ref)
-    .bind(row.taxonomy_version)
-    .bind(metric_def_version)
     .bind(hash)
     .bind(digest.digest_version())
     .bind(row.source_material_ref)
@@ -418,17 +394,13 @@ async fn insert_mention(
 async fn reconcile_projected(
     tx: &mut Transaction<'_, Postgres>,
     digest: &CommenterDigest,
-    counts: &mut BTreeMap<(Uuid, i64), ProblemCounts>,
+    counts: &mut BTreeMap<Uuid, ProblemCounts>,
     domain: Option<Uuid>,
 ) -> Result<(), MentionSyncError> {
     let rows = sqlx::query(
-        "SELECT mention.problem_ref, mention.taxonomy_version, mention.commenter_hash,
-                mention.commenter_digest_version
+        "SELECT mention.problem_ref, mention.commenter_hash, mention.commenter_digest_version
          FROM linggan_opportunity_current_comment_mention mention
-         JOIN linggan_opportunity_problem problem USING (problem_ref)
-         JOIN linggan_opportunity_taxonomy_version version ON version.domain_ref = problem.domain_ref
-          AND version.version = mention.taxonomy_version
-         WHERE ($1::uuid IS NULL OR problem.domain_ref=$1)",
+         WHERE ($1::uuid IS NULL OR mention.domain_ref = $1)",
     )
     .bind(domain)
     .fetch_all(&mut **tx)
@@ -440,11 +412,8 @@ async fn reconcile_projected(
             mismatched += 1;
             continue;
         }
-        let key = (
-            row.try_get("problem_ref")?,
-            row.try_get("taxonomy_version")?,
-        );
-        let entry = counts.entry(key).or_default();
+        let problem_ref: Uuid = row.try_get("problem_ref")?;
+        let entry = counts.entry(problem_ref).or_default();
         if let Some(hash) = row.try_get::<Option<String>, _>("commenter_hash")? {
             entry.projected.insert(hash);
         }
@@ -485,17 +454,16 @@ fn validate_sources(sources: &[SourceMention]) -> Result<(), MentionSyncError> {
 
 #[derive(Default)]
 struct Projection {
-    counts: BTreeMap<(Uuid, i64), ProblemCounts>,
+    counts: BTreeMap<Uuid, ProblemCounts>,
     unique_pairs: usize,
     inserted: u64,
     updated: u64,
     unknown_commenters: usize,
 }
 
-/// The columns `insert_mention` compares before updating an existing mention.
 #[derive(PartialEq, Eq)]
 struct ProjectedMention {
-    metric_def_version: i32,
+    domain_ref: Uuid,
     commenter_hash: Option<String>,
     commenter_digest_version: String,
     source_material_ref: Uuid,
@@ -509,10 +477,10 @@ struct ProjectedMention {
 }
 
 impl ProjectedMention {
-    fn desired(row: &SourceMention, digest: &CommenterDigest, metric_def_version: i32) -> Self {
+    fn desired(row: &SourceMention, digest: &CommenterDigest) -> Self {
         let commenter_hash = digest.hash(row.canonical_author.as_deref());
         Self {
-            metric_def_version,
+            domain_ref: row.domain_ref,
             excluded_reason: commenter_hash
                 .is_none()
                 .then(|| "commenter_unknown".to_owned()),
@@ -529,21 +497,18 @@ impl ProjectedMention {
     }
 }
 
-/// Current mention rows, so an unchanged projection issues no write. A card batch then
-/// takes no row-exclusive lock on the mention table, which readers sign.
 async fn load_projected(
     tx: &mut Transaction<'_, Postgres>,
     domain: Option<Uuid>,
 ) -> Result<HashMap<MentionKey, ProjectedMention>, sqlx::Error> {
     let rows = sqlx::query(
-        "SELECT mention.content_ref, mention.comment_external_id, mention.problem_ref,
-                mention.taxonomy_version, mention.metric_def_version, mention.commenter_hash,
-                mention.commenter_digest_version, mention.source_material_ref,
-                mention.source_request_ref, mention.source_signal_ordinal, mention.assigned_by,
-                mention.prompt_version, mention.model, mention.content_hash, mention.excluded_reason
+        "SELECT mention.domain_ref, mention.content_ref, mention.comment_external_id,
+                mention.problem_ref, mention.commenter_hash, mention.commenter_digest_version,
+                mention.source_material_ref, mention.source_request_ref,
+                mention.source_signal_ordinal, mention.assigned_by, mention.prompt_version,
+                mention.model, mention.content_hash, mention.excluded_reason
          FROM linggan_opportunity_comment_mention mention
-         JOIN linggan_opportunity_problem problem USING(problem_ref)
-         WHERE ($1::uuid IS NULL OR problem.domain_ref=$1)",
+         WHERE ($1::uuid IS NULL OR mention.domain_ref = $1)",
     )
     .bind(domain)
     .fetch_all(&mut **tx)
@@ -555,10 +520,9 @@ async fn load_projected(
                 row.try_get("content_ref")?,
                 row.try_get("comment_external_id")?,
                 row.try_get("problem_ref")?,
-                row.try_get("taxonomy_version")?,
             ),
             ProjectedMention {
-                metric_def_version: row.try_get("metric_def_version")?,
+                domain_ref: row.try_get("domain_ref")?,
                 commenter_hash: row.try_get("commenter_hash")?,
                 commenter_digest_version: row.try_get("commenter_digest_version")?,
                 source_material_ref: row.try_get("source_material_ref")?,
@@ -579,17 +543,13 @@ async fn project_sources(
     tx: &mut Transaction<'_, Postgres>,
     sources: &[SourceMention],
     digest: &CommenterDigest,
-    metric_version: i32,
     existing: &HashSet<MentionKey>,
     projected: &HashMap<MentionKey, ProjectedMention>,
 ) -> Result<Projection, sqlx::Error> {
     let mut projection = Projection::default();
     let mut seen = HashSet::new();
     for row in sources {
-        let counts_for_problem = projection
-            .counts
-            .entry((row.problem_ref, row.taxonomy_version))
-            .or_default();
+        let counts_for_problem = projection.counts.entry(row.problem_ref).or_default();
         if let Some(hash) = digest.hash(row.observed_author.as_deref()) {
             counts_for_problem.source.insert(hash);
         }
@@ -597,11 +557,9 @@ async fn project_sources(
             row.content_ref,
             row.comment_external_id.clone(),
             row.problem_ref,
-            row.taxonomy_version,
         );
         let was_present = existing.contains(&identity);
-        let unchanged = projected.get(&identity)
-            == Some(&ProjectedMention::desired(row, digest, metric_version));
+        let unchanged = projected.get(&identity) == Some(&ProjectedMention::desired(row, digest));
         if !seen.insert(identity) {
             continue;
         }
@@ -610,7 +568,7 @@ async fn project_sources(
         let changed = if unchanged {
             0
         } else {
-            insert_mention(tx, row, digest, metric_version).await?
+            insert_mention(tx, row, digest).await?
         };
         if was_present {
             projection.updated += changed;
@@ -622,13 +580,10 @@ async fn project_sources(
     Ok(projection)
 }
 
-fn reconciliations(
-    counts: BTreeMap<(Uuid, i64), ProblemCounts>,
-    params: &OpportunityMetricParams,
-) -> Vec<MentionProblemReconciliation> {
+fn reconciliations(counts: BTreeMap<Uuid, ProblemCounts>) -> Vec<MentionProblemReconciliation> {
     counts
         .into_iter()
-        .map(|((problem_ref, taxonomy_version), item)| {
+        .map(|(problem_ref, item)| {
             let source_only = item.source.difference(&item.projected).count();
             let projected_only = item.projected.difference(&item.source).count();
             let reasons = if source_only + projected_only == 0 {
@@ -643,24 +598,8 @@ fn reconciliations(
                 .iter()
                 .find(|bucket| bucket.reason == "eligible")
                 .map_or(0, |bucket| bucket.mentioners as u64);
-            let tier = evidence_tier(
-                &TierInput {
-                    mentioners_total: eligible_mentioners,
-                    k_cur: 0,
-                    n_cur: 0,
-                    k_base: 0,
-                    n_base: 0,
-                },
-                &TierParams {
-                    z: params.z,
-                    min_k_significant: params.min_k_significant.into(),
-                    min_n_period: params.min_n_period.into(),
-                    min_total_for_significant: params.min_total_for_significant.into(),
-                },
-            );
             MentionProblemReconciliation {
                 problem_ref,
-                taxonomy_version,
                 source_mentioners: item.source.len(),
                 projected_mentioners: item.projected.len(),
                 source_only_mentioners: source_only,
@@ -669,35 +608,27 @@ fn reconciliations(
                 reasons,
                 currently_published: item.currently_published,
                 eligible_mentioners,
-                published_below_two_eligible: item.currently_published
-                    && tier == EvidenceTier::Candidate,
                 eligibility: item.eligibility,
             }
         })
         .collect()
 }
 
-/// Replays existing 0177 memberships, or incrementally attaches newer memberships. A unique
-/// database key makes concurrent/repeated runs idempotent. The caller must enforce D-006 and load
-/// the production digest key before calling this function.
 pub async fn sync_comment_mentions(
     database: &Database,
     digest: &CommenterDigest,
 ) -> Result<MentionSyncReport, MentionSyncError> {
-    sync_comment_mentions_scoped(database, digest, None).await
+    sync_with(database, digest, None, MentionDiagnostics::Report).await
 }
 
-/// Synchronize one domain while enforcing the globally shared digest key.
 pub async fn sync_comment_mentions_for_domain(
     database: &Database,
     digest: &CommenterDigest,
     domain: Uuid,
 ) -> Result<MentionSyncReport, MentionSyncError> {
-    sync_comment_mentions_scoped(database, digest, Some(domain)).await
+    sync_with(database, digest, Some(domain), MentionDiagnostics::Report).await
 }
 
-/// Project one domain's memberships without the domain-wide reconciliation scans. The
-/// returned report has no reconciliations; use `sync_comment_mentions_for_domain` for them.
 pub async fn project_comment_mentions_for_domain(
     database: &Database,
     digest: &CommenterDigest,
@@ -706,12 +637,10 @@ pub async fn project_comment_mentions_for_domain(
     sync_with(database, digest, Some(domain), MentionDiagnostics::Skip).await
 }
 
-async fn sync_comment_mentions_scoped(
-    database: &Database,
-    digest: &CommenterDigest,
-    domain: Option<Uuid>,
-) -> Result<MentionSyncReport, MentionSyncError> {
-    sync_with(database, digest, domain, MentionDiagnostics::Report).await
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MentionDiagnostics {
+    Report,
+    Skip,
 }
 
 async fn sync_with(
@@ -720,30 +649,19 @@ async fn sync_with(
     domain: Option<Uuid>,
     diagnostics: MentionDiagnostics,
 ) -> Result<MentionSyncReport, MentionSyncError> {
-    let metric = load_current_metric_definition(database).await?;
     let mut tx = database.pool().begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         .execute(&mut *tx)
         .await?;
-    let report = sync_comment_mentions_in(&mut tx, digest, domain, &metric, diagnostics).await?;
+    let report = sync_comment_mentions_in(&mut tx, digest, domain, diagnostics).await?;
     tx.commit().await?;
     Ok(report)
 }
 
-/// Whether a sync also computes its read-only reconciliation report. Card batches discard the
-/// report, so they skip the two domain-wide diagnostic scans and keep only the projection.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum MentionDiagnostics {
-    Report,
-    Skip,
-}
-
-/// Project memberships in the caller's existing repeatable-read snapshot.
-pub(super) async fn sync_comment_mentions_in(
+async fn sync_comment_mentions_in(
     tx: &mut Transaction<'_, Postgres>,
     digest: &CommenterDigest,
     domain: Option<Uuid>,
-    metric: &OpportunityMetricDefinition,
     diagnostics: MentionDiagnostics,
 ) -> Result<MentionSyncReport, MentionSyncError> {
     let locked: bool = sqlx::query_scalar(
@@ -754,14 +672,6 @@ pub(super) async fn sync_comment_mentions_in(
     if !locked {
         return Err(MentionSyncError::SyncBusy);
     }
-    let actual_version: Option<i32> = sqlx::query_scalar(
-        "SELECT version FROM linggan_opportunity_metric_definition_current WHERE singleton",
-    )
-    .fetch_optional(&mut **tx)
-    .await?;
-    if actual_version != Some(metric.version) {
-        return Err(MentionSyncError::MetricChanged);
-    }
     let ledger_present: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM linggan_local_schema_migration WHERE migration_id = '0211_opportunity_comment_mentions')",
     )
@@ -770,40 +680,19 @@ pub(super) async fn sync_comment_mentions_in(
     if !ledger_present {
         return Err(MentionSyncError::MigrationLedgerMissing);
     }
-    // The registration function always takes row-exclusive locks; call it only when a Problem
-    // or taxonomy row is actually missing or stale.
-    let registration_needed: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM linggan_opportunity_comment_problem_source source
-           WHERE NOT EXISTS(SELECT 1 FROM linggan_opportunity_taxonomy_version version
-             WHERE version.domain_ref=source.domain_ref))
-         OR EXISTS(SELECT 1 FROM linggan_opportunity_comment_problem_source source
-           LEFT JOIN linggan_opportunity_problem problem ON problem.source_ref=source.problem_ref
-           WHERE problem.source_ref IS NULL
-              OR problem.source_definition_ref IS DISTINCT FROM source.definition_ref)",
-    )
-    .fetch_one(&mut **tx)
-    .await?;
-    let problems_synced: i64 = if registration_needed {
-        sqlx::query_scalar("SELECT synced FROM linggan_opportunity_sync_problems()")
-            .fetch_one(&mut **tx)
-            .await?
-    } else {
-        0
-    };
     let sources = read_sources(tx, domain).await?;
     validate_sources(&sources)?;
     verify_digest_key(tx, digest, true).await?;
     let existing = verify_existing_digest(tx, digest, domain).await?;
     let projected = load_projected(tx, domain).await?;
-    let mut projection =
-        project_sources(tx, &sources, digest, metric.version, &existing, &projected).await?;
+    let mut projection = project_sources(tx, &sources, digest, &existing, &projected).await?;
     if diagnostics == MentionDiagnostics::Report {
         reconcile_projected(tx, digest, &mut projection.counts, domain).await?;
-        collect_eligibility(tx, &metric.params, &mut projection.counts, domain).await?;
+        collect_eligibility(tx, &mut projection.counts, domain).await?;
     } else {
         projection.counts.clear();
     }
-    let report = MentionSyncReport {
+    Ok(MentionSyncReport {
         source_memberships: sources.len(),
         unique_comment_problem_pairs: projection.unique_pairs,
         inserted: projection.inserted,
@@ -812,8 +701,6 @@ pub(super) async fn sync_comment_mentions_in(
             .unique_pairs
             .saturating_sub((projection.inserted + projection.updated) as usize),
         unknown_commenters: projection.unknown_commenters,
-        problems_synced,
-        reconciliations: reconciliations(projection.counts, &metric.params),
-    };
-    Ok(report)
+        reconciliations: reconciliations(projection.counts),
+    })
 }

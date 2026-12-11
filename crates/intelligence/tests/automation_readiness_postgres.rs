@@ -76,7 +76,7 @@ async fn a_missing_source_is_unknown_and_does_not_affect_other_signals() {
     let db = database("readiness_missing").await;
     exec(
         &db,
-        "ALTER TABLE linggan_opportunity_card_change RENAME TO readiness_hidden_queue",
+        "ALTER TABLE linggan_opportunity_v2_snapshot_validation RENAME TO readiness_hidden_queue",
     )
     .await;
     exec(
@@ -118,11 +118,9 @@ async fn stalled_sources_raise_alerts_from_real_rows() {
         (gen_random_uuid(),'00000000-0000-4000-8000-00000000d001',clock_timestamp()-interval '7 hours',clock_timestamp()-interval '7 hours',clock_timestamp()-interval '7 hours'), \
         (gen_random_uuid(),'00000000-0000-4000-8000-00000000d002',clock_timestamp()-interval '7 hours',clock_timestamp()-interval '7 hours',clock_timestamp()-interval '7 hours') \
       ON CONFLICT(job_ref) DO UPDATE SET next_attempt_at=EXCLUDED.next_attempt_at,updated_at=EXCLUDED.updated_at;").await;
-    exec(&db, "INSERT INTO linggan_opportunity_problem(problem_ref,source_ref,source_definition_ref,domain_ref,label) \
-        VALUES('00000000-0000-4000-8000-00000000f001','00000000-0000-4000-8000-00000000f001',gen_random_uuid(),'00000000-0000-4000-8000-000000000001','synthetic'); \
-      INSERT INTO linggan_opportunity_card_change(problem_ref,changed_at) VALUES('00000000-0000-4000-8000-00000000f001',clock_timestamp()) \
-        ON CONFLICT(problem_ref) DO NOTHING; \
-      UPDATE linggan_opportunity_card_change SET queued_at=clock_timestamp()-interval '3 hours';").await;
+    exec(&db, "INSERT INTO linggan_opportunity_v2_snapshot_validation(domain_ref,projection_pending,pending_since) \
+        VALUES('00000000-0000-4000-8000-000000000001',true,clock_timestamp()-interval '3 hours') \
+        ON CONFLICT(domain_ref) DO UPDATE SET projection_pending=true,pending_since=EXCLUDED.pending_since;").await;
 
     let signals = evaluate(&db).await;
     let brake = find(&signals, "ai_automatic_brake");
@@ -400,11 +398,9 @@ async fn alert_delivery_is_state_based_retried_and_survives_restarts() {
 #[ignore = "requires the disposable automation readiness PostgreSQL proof"]
 async fn a_disabled_opportunity_projection_never_alerts_on_its_queue() {
     let db = database("readiness_projection_off").await;
-    exec(&db, "INSERT INTO linggan_opportunity_problem(problem_ref,source_ref,source_definition_ref,domain_ref,label) \
-        VALUES('00000000-0000-4000-8000-00000000f002','00000000-0000-4000-8000-00000000f002',gen_random_uuid(),'00000000-0000-4000-8000-000000000001','synthetic'); \
-      INSERT INTO linggan_opportunity_card_change(problem_ref,changed_at) VALUES('00000000-0000-4000-8000-00000000f002',clock_timestamp()) \
-        ON CONFLICT(problem_ref) DO NOTHING; \
-      UPDATE linggan_opportunity_card_change SET queued_at=clock_timestamp()-interval '12 hours';").await;
+    exec(&db, "INSERT INTO linggan_opportunity_v2_snapshot_validation(domain_ref,projection_pending,pending_since) \
+        VALUES('00000000-0000-4000-8000-000000000001',true,clock_timestamp()-interval '12 hours') \
+        ON CONFLICT(domain_ref) DO UPDATE SET projection_pending=true,pending_since=EXCLUDED.pending_since;").await;
     let off = EvaluationContext {
         opportunity_projection_enabled: false,
     };

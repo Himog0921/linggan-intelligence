@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -12,23 +12,23 @@ const response = (value: unknown, status = 200) => new Response(JSON.stringify(v
   status, headers: { 'Content-Type': 'application/json' },
 });
 
-function setup({ page = weekPageFixture(), enabled = true, search = '', past }: {
-  page?: WeekPage; enabled?: boolean; search?: string; past?: WeekPage;
+function setup({ page = weekPageFixture(), enabled = true, search = '', past, role }: {
+  page?: WeekPage; enabled?: boolean; search?: string; past?: WeekPage; role?: 'admin' | 'operator';
 } = {}) {
   const requests: URL[] = [];
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
     const url = new URL(String(input), 'http://localhost');
     requests.push(url);
+    if (url.pathname === '/api/local/auth/session') {
+      return response(role ? { authenticated: true, member: { ref: 'member-1', displayName: '合成成员', role } } : { authenticated: false, member: null });
+    }
     if (url.pathname === '/api/local/opportunity/v2/status') return response({ enabled });
-    if (url.pathname === '/api/local/corpus/shell') return response({
+    if (url.pathname === '/api/local/opportunity/v2/domains') return response({
       domains: [{ domainRef, name: 'ADHD', status: 'active', targetCount: 0, sampleCount: 0 }],
-      selectedDomain: domainRef, collectionState: '观察中',
+      selectedDomain: domainRef,
     });
     if (url.pathname.endsWith('/weeks/current')) return response(page);
     if (url.pathname.endsWith('/weeks/2026-11-30') && past) return response(past);
-    if (url.pathname.endsWith('/opportunities')) return response({
-      domainRef, items: [], page: { nextCursor: null, hasMore: false, asOf: '2026-12-07T00:00:00Z' },
-    });
     if (url.pathname.includes('/problems/')) return response({ code: 'problem_not_found' }, 404);
     throw new Error(`unexpected request ${url.pathname}`);
   }));
@@ -197,9 +197,22 @@ describe('机会卡 v2 首页', () => {
     expect(back).toHaveAttribute('href', `/opportunity?domain=${domainRef}&week=2026-11-30`);
   });
 
-  it('关闭 v2 时走 v1 原列表接口', async () => {
+  it('关闭开关时明确提示机会卡未启用且不请求名单或 v1 接口', async () => {
     const { requests } = setup({ enabled: false });
-    await waitFor(() => expect(requests.some(url => url.pathname.endsWith('/opportunities'))).toBe(true));
+    expect(await screen.findByText('机会卡当前未启用。')).toBeVisible();
     expect(requests.some(url => url.pathname.endsWith('/weeks/current'))).toBe(false);
+    expect(requests.some(url => url.pathname.endsWith('/opportunities'))).toBe(false);
+  });
+
+  it('运营成员可打开洞察首页且不调用管理员语料接口，导航仅保留运营与洞察', async () => {
+    const { requests } = setup({ role: 'operator' });
+    expect(await screen.findByRole('list', { name: '本周入选' })).toBeVisible();
+    expect(requests.some(url => url.pathname === '/api/local/corpus/shell')).toBe(false);
+    expect(requests.some(url => url.pathname === '/api/local/opportunity/v2/domains')).toBe(true);
+    const nav = screen.getByRole('navigation', { name: '一级导航' });
+    expect(within(nav).getByRole('link', { name: '运营' })).toBeVisible();
+    expect(within(nav).getByRole('link', { name: '洞察' })).toHaveAttribute('aria-current', 'page');
+    expect(within(nav).queryByRole('link', { name: '语料' })).toBeNull();
+    expect(within(nav).queryByRole('link', { name: '采集' })).toBeNull();
   });
 });

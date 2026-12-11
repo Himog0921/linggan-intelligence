@@ -77,9 +77,12 @@ const LIMIT_SKIPS: &str = "WITH grouped AS (SELECT b.task_key,b.kind,c.failure_c
    FROM grouped";
 
 const OPPORTUNITY: &str = concat!(
-    "SELECT count(*) AS queued, ",
-    age_and_text!("min(queued_at)", "oldest"),
-    " FROM linggan_opportunity_card_change"
+    "SELECT count(*) FILTER (WHERE projection_pending) AS queued, ",
+    age_and_text!(
+        "min(pending_since) FILTER (WHERE projection_pending)",
+        "oldest"
+    ),
+    " FROM linggan_opportunity_v2_snapshot_validation"
 );
 
 const EXECUTOR: &str = concat!(

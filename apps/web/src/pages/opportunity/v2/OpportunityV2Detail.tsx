@@ -23,7 +23,9 @@ const cutoff = new Intl.DateTimeFormat('zh-CN', {
   timeZone: 'Asia/Shanghai', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
 });
 
-export function OpportunityV2DetailRoute({ domain, problem, week }: { domain: string; problem: string; week: string }) {
+export function OpportunityV2DetailRoute({ domain, problem, week, hideAdminLinks = false }: {
+  domain: string; problem: string; week: string; hideAdminLinks?: boolean;
+}) {
   const [unavailable, setUnavailable] = useState(false);
   const [evidenceTime, setEvidenceTime] = useState(0);
   const query = useQuery({
@@ -47,20 +49,20 @@ export function OpportunityV2DetailRoute({ domain, problem, week }: { domain: st
     : query.isError ? <div role="alert"><p>{opportunityV2ErrorMessage(query.error)}</p>
       <ActionButton onClick={() => void query.refetch()}>重试</ActionButton></div>
       : data ? <Detail key={data.problemRef} data={data} domain={domain} problem={problem}
-        updating={updating} onEvidence={observeEvidence} onUnavailable={() => setUnavailable(true)} />
+        updating={updating} hideAdminLinks={hideAdminLinks} onEvidence={observeEvidence} onUnavailable={() => setUnavailable(true)} />
         : <p role="status">正在读取机会详情…</p>;
 
   return <section className={styles.page}>
     <Link className={styles.back} to={opportunityV2Link(domain, week)}>返回机会首页</Link>
-    {data ? <OpportunityCommands key={data.week} domain={domain} week={data.week} surface={data} readFailed={unavailable || query.isError}>
+    {data ? <OpportunityCommands key={data.week} domain={domain} week={data.week} surface={data} readFailed={unavailable || query.isError} hideAdminLinks={hideAdminLinks}>
       {content}
     </OpportunityCommands> : content}
   </section>;
 }
 
-function Detail({ data, domain, problem, updating, onEvidence, onUnavailable }: {
+function Detail({ data, domain, problem, updating, hideAdminLinks, onEvidence, onUnavailable }: {
   data: OpportunityDetail; domain: string; problem: string;
-  updating: boolean; onEvidence: (asOf: string) => void; onUnavailable: () => void;
+  updating: boolean; hideAdminLinks: boolean; onEvidence: (asOf: string) => void; onUnavailable: () => void;
 }) {
   const id = useId();
   const [tab, setTab] = useState<Tab>('comments');
@@ -122,8 +124,8 @@ function Detail({ data, domain, problem, updating, onEvidence, onUnavailable }: 
           aria-labelledby={`${id}-tab-${item.id}`} hidden={item.id !== tab} className={styles.panel} tabIndex={0}>
           {item.id !== tab ? null
             : item.id === 'comments' ? <CommentsPanel domain={domain} problem={problem} scope={scope} sort={sort}
-              onScope={setScope} onSort={setSort} recentDays={rules.recentWindowDays} readouts={readouts} onEvidence={onEvidence} onUnavailable={onUnavailable} />
-            : item.id === 'works' ? <WorksPanel domain={domain} problem={problem} total={readouts.works} onEvidence={onEvidence} onUnavailable={onUnavailable} />
+              onScope={setScope} onSort={setSort} recentDays={rules.recentWindowDays} readouts={readouts} hideAdminLinks={hideAdminLinks} onEvidence={onEvidence} onUnavailable={onUnavailable} />
+            : item.id === 'works' ? <WorksPanel domain={domain} problem={problem} total={readouts.works} hideAdminLinks={hideAdminLinks} onEvidence={onEvidence} onUnavailable={onUnavailable} />
             : item.id === 'existing' ? <ExistingPanel existing={data.existing} problemRef={data.problemRef} />
             : <HistoryPanel history={data.history} />}
         </section>)}
