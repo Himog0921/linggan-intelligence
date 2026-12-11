@@ -6,6 +6,7 @@ mod invariants;
 mod mentions;
 mod platform_time;
 mod stats;
+pub mod topic_pool;
 pub mod v2_commands;
 pub mod v2_read;
 mod v2_refresh;
@@ -24,6 +25,12 @@ pub use platform_time::{
 pub use stats::{
     EvidenceTier, Interval, StatsError, TierInput, TierParams, evidence_tier, rate_per_1k,
     wilson_interval,
+};
+pub use topic_pool::{
+    BucketCounts, CandidatePoolRefresh, ManualSeedInput, ManualSeedRecord, SourceKind,
+    TopicPoolError, TopicPoolPolicy, TopicPoolPolicyUpdate, active_domains, create_manual_seed_in,
+    list_manual_seeds_in, refresh_topic_pool_candidates, refresh_topic_pool_candidates_at,
+    save_policy_in, withdraw_manual_seed_in,
 };
 pub(crate) use v2_refresh::{mark_v2_projection_pending, refresh_v2_snapshot};
 pub(crate) use weekly_selection::tick_weekly_selection;

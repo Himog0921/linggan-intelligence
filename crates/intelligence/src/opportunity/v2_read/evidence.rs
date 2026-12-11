@@ -1,7 +1,8 @@
 use super::{
-    Generation, MIN_EXPLORATION, POLICY_VERSION, ReadError, SAMPLE_SMALL, Tx, begin, generation,
-    rules, week::decisions, week_meta,
+    Generation, POLICY_VERSION, ReadError, SAMPLE_SMALL, Tx, begin, generation, rules,
+    week::decisions, week_meta,
 };
+use crate::opportunity::topic_pool::TopicPoolPolicy;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use linggan_storage_postgres::Database;
 use serde::{Deserialize, Serialize};
@@ -271,13 +272,14 @@ pub async fn read_detail_for(
     let date = week["week"].as_str().ok_or(ReadError::Week)?;
     let (problem, label) = problem(&mut tx, domain, requested).await?;
     let generation = problem_generation(&mut tx, domain, problem).await?;
+    let active_policy = TopicPoolPolicy::load_in(&mut tx, domain).await?;
     let row = sqlx::query(include_str!("detail.sql"))
         .bind(domain)
         .bind(problem)
         .bind(generation.id)
         .bind(&generation.as_of)
         .bind(date)
-        .bind(MIN_EXPLORATION)
+        .bind(active_policy.weekly_quota)
         .bind(POLICY_VERSION)
         .bind(SAMPLE_SMALL)
         .fetch_one(&mut *tx)
@@ -295,7 +297,7 @@ pub async fn read_detail_for(
     let pick = choices["picks"].as_array().and_then(|picks| picks.first());
     Ok(json!({
         "problemRef":problem,"redirectedFrom":(problem!=requested).then_some(requested),"problem":label,"week":date,
-        "rules":rules(row.try_get::<&str,_>("policy_version")?,row.try_get("quota")?),
+        "rules":rules(row.try_get::<&str,_>("policy_version")?,row.try_get("quota")?,&active_policy),
         "data":{"snapshotRef":generation.id,"asOf":generation.as_of},
         "readouts":row.try_get::<Value,_>("readouts")?,
         "kind":row.try_get::<Option<&str>,_>("kind")?,"sampleSmall":row.try_get::<Option<bool>,_>("sample_small")?,

@@ -132,9 +132,11 @@ if [[ "${1:-}" == --v2-read ]]; then
   exit 0
 fi
 
-cargo test -p linggan-intelligence --lib --locked -- opportunity::weekly_selection::protection::tests::
+cargo test -p linggan-intelligence --lib --locked -- opportunity::weekly_selection::protection::tests:: opportunity::topic_pool::tests::
 cargo test -p linggan-intelligence --lib --locked -- --ignored --exact \
   opportunity::weekly_selection::tests::selects_once_in_rank_order_and_rechecks_readiness --test-threads=1 --nocapture
+cargo test -p linggan-intelligence --lib --locked -- --ignored --exact \
+  opportunity::topic_pool::postgres_tests::multi_source_topic_pool_selection_commands_and_withdrawals --test-threads=1 --nocapture
 if [[ "${1:-}" == --v2-selection ]]; then
   exit 0
 fi

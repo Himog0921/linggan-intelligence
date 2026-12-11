@@ -6,15 +6,15 @@ WITH verified AS MATERIALIZED (
       AND verified_at BETWEEN $3::timestamptz - make_interval(mins => $5) AND $3::timestamptz
       AND source_signature = linggan_opportunity_v2_source_signature($1)
 ), cooldown_terms AS (
-    SELECT resolution.current_ref AS problem_ref, d.week +
+    SELECT resolution.current_ref AS problem_ref, p.week +
         CASE WHEN EXISTS (
             SELECT 1 FROM linggan_opportunity_v2_correction_state c
-            WHERE c.pick_ref=d.decision_ref AND c.active AND c.correction_reason='recently_done'
-        ) THEN $6::integer ELSE $4::integer END AS until
-    FROM linggan_opportunity_v2_decision d
+            WHERE c.pick_ref=p.pick_ref AND c.active AND c.correction_reason='recently_done'
+        ) THEN GREATEST($4::integer, $6::integer) ELSE $4::integer END AS until
+    FROM linggan_opportunity_v2_pick_state p
     JOIN linggan_comment_problem_resolution resolution USING (problem_ref)
-    WHERE d.domain_ref=$1 AND d.result IN ('picked','backfilled')
-      AND d.week < $2::date AND d.week > $2::date - $6::integer
+    WHERE p.domain_ref=$1 AND p.source_kind='comment_problem' AND NOT p.is_returned
+      AND p.week < $2::date AND p.week > $2::date - GREATEST($4::integer, $6::integer)
 ), cooldown AS (
     SELECT problem_ref, max(until) AS until FROM cooldown_terms
     WHERE until > $2::date GROUP BY problem_ref

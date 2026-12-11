@@ -7,19 +7,19 @@ pub use evidence::{
 };
 pub use week::{read_week, read_week_for};
 
-use crate::{comment_study_source::ADHD_DOMAIN_REF, ops_ledger::XHS_HIT_VIEW_THRESHOLD};
+use crate::comment_study_source::ADHD_DOMAIN_REF;
 use linggan_storage_postgres::Database;
 use serde_json::{Value, json};
 use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
 use super::{
+    topic_pool::TopicPoolPolicy,
     v2_refresh::{RECENT_WINDOW_DAYS, VOICES_PER_CARD},
-    weekly_selection::{COOLDOWN_WEEKS, MIN_EXPLORATION, POLICY_VERSION},
+    weekly_selection::{MIN_EXPLORATION, POLICY_VERSION},
 };
 
 const SAMPLE_SMALL: i64 = 3;
-const EXTERNAL_HIT_LIKES: i64 = 200; // DEC-0009
 const MATURITY_DAYS: i64 = 7; // D-076
 pub(super) const WITHDRAWN_LABEL: &str = "来源已撤回";
 
@@ -73,12 +73,12 @@ async fn begin(db: &Database, domain: Uuid) -> Result<(Tx<'_>, String), ReadErro
     Ok((tx, name))
 }
 
-fn rules(version: &str, quota: i32) -> Value {
+fn rules(version: &str, quota: i32, policy: &TopicPoolPolicy) -> Value {
     json!({
         "policyVersion":version, "recentWindowDays":RECENT_WINDOW_DAYS,
         "sampleSmallThreshold":SAMPLE_SMALL,"voicesPerCard":VOICES_PER_CARD,
-        "externalHitLikes":EXTERNAL_HIT_LIKES,"ownHitReads":XHS_HIT_VIEW_THRESHOLD,
-        "quota":quota,"minExploration":MIN_EXPLORATION,"cooldownWeeks":COOLDOWN_WEEKS,
+        "externalHitLikes":policy.external_hit_min_likes,"ownHitReads":policy.own_hit_min_views,
+        "quota":quota,"minExploration":MIN_EXPLORATION,"cooldownWeeks":policy.cooldown_weeks,
         "maturityDays":MATURITY_DAYS,"rankRule":"recent_new_desc_then_total_desc"
     })
 }

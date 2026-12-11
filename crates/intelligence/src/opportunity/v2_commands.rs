@@ -180,9 +180,56 @@ async fn lock(tx: &mut Tx<'_>, key: &str) -> Result<(), sqlx::Error> {
     Ok(())
 }
 
+async fn resolve_command_domain(tx: &mut Tx<'_>, command: &Command) -> Result<Uuid, CommandError> {
+    let found: Option<Uuid> = match command {
+        Command::Claim { pick } | Command::Correct { pick, .. } => {
+            sqlx::query_scalar(
+                "SELECT domain_ref FROM linggan_opportunity_v2_decision WHERE decision_ref=$1",
+            )
+            .bind(pick)
+            .fetch_optional(&mut **tx)
+            .await?
+        }
+        Command::Undo { correction } => {
+            sqlx::query_scalar(
+                "SELECT domain_ref FROM linggan_opportunity_v2_decision WHERE decision_ref=$1",
+            )
+            .bind(correction)
+            .fetch_optional(&mut **tx)
+            .await?
+        }
+        Command::Dispute { problem, .. } => {
+            sqlx::query_scalar(
+                "SELECT domain_ref FROM linggan_comment_problem_definition WHERE problem_ref=$1",
+            )
+            .bind(problem)
+            .fetch_optional(&mut **tx)
+            .await?
+        }
+    };
+    match found {
+        Some(domain) => Ok(domain),
+        None => Ok(Uuid::parse_str(ADHD_DOMAIN_REF)?),
+    }
+}
+
 /// Caller authenticates and locks the current active member/session in `tx`.
+/// Automatically resolves the target pick/correction's domain for multi-domain support.
 pub async fn execute_in(
     tx: &mut Tx<'_>,
+    member: Uuid,
+    member_name: &str,
+    request: Uuid,
+    command: &Command,
+) -> Result<Reply, CommandError> {
+    let domain = resolve_command_domain(tx, command).await?;
+    execute_in_domain(tx, domain, member, member_name, request, command).await
+}
+
+/// Execute an opportunity command scoped explicitly to `domain`.
+pub async fn execute_in_domain(
+    tx: &mut Tx<'_>,
+    domain: Uuid,
     member: Uuid,
     member_name: &str,
     request: Uuid,
@@ -196,12 +243,14 @@ pub async fn execute_in(
     if filtered {
         return Err(CommandError::IncompleteVisibility);
     }
-    let domain = Uuid::parse_str(ADHD_DOMAIN_REF)?;
     let actor = actor(member, member_name);
     lock(tx, &format!("opportunity_v2_request:{request}")).await?;
     let fingerprint: String =
         sqlx::query_scalar("SELECT encode(sha256(convert_to($1,'UTF8')),'hex')")
-            .bind(serde_json::to_string(command)?)
+            .bind(serde_json::to_string(&json!({
+                "domain": domain,
+                "command": command,
+            }))?)
             .fetch_one(&mut **tx)
             .await?;
     let prior = sqlx::query(
@@ -302,6 +351,13 @@ async fn backfill_link(
     .fetch_one(&mut **tx)
     .await?;
     Ok(pick_card(tx, domain, pick, None).await?.map(|card| {
-        json!({"pickRef":card["pickRef"],"problemRef":card["problemRef"],"problem":card["problem"],"rank":rank})
+        json!({
+            "pickRef": card["pickRef"],
+            "problemRef": card["problemRef"],
+            "problem": card["problem"],
+            "sourceKind": card["sourceKind"],
+            "sourceRef": card["sourceRef"],
+            "rank": rank
+        })
     }))
 }

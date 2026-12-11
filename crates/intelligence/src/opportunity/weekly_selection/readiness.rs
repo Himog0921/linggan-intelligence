@@ -32,7 +32,7 @@ pub(super) enum DeferredReason {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(super) struct DeferredAttempt {
+pub(in crate::opportunity) struct DeferredAttempt {
     pub(super) week: String,
     pub(super) overdue: bool,
     pub(super) reason: DeferredReason,
@@ -95,6 +95,61 @@ pub(super) async fn diagnose_snapshot(
         Some((false, true, false)) => DeferredReason::SourceChanged,
         Some((false, true, true)) => DeferredReason::CandidatesEmpty,
     })
+}
+
+pub(super) async fn diagnose_pool_snapshot(
+    tx: &mut Transaction<'_, Postgres>,
+    domain: Uuid,
+    clock: &SelectionClock,
+    policy: &crate::opportunity::topic_pool::TopicPoolPolicy,
+) -> Result<Option<DeferredReason>, sqlx::Error> {
+    let fresh: Option<bool> = sqlx::query_scalar(
+        "SELECT computed_at >= ($2::date::timestamp AT TIME ZONE 'Asia/Shanghai')
+            AND computed_at BETWEEN $3::timestamptz - make_interval(mins => $4) AND $3::timestamptz
+         FROM linggan_topic_pool_candidate_generation
+         WHERE domain_ref = $1",
+    )
+    .bind(domain)
+    .bind(&clock.week)
+    .bind(&clock.as_of)
+    .bind(SNAPSHOT_MAX_AGE_MINUTES)
+    .fetch_optional(&mut **tx)
+    .await?;
+    match fresh {
+        Some(true) => Ok(None),
+        Some(false) => Ok(Some(DeferredReason::SnapshotStale)),
+        None => {
+            let has_non_comment_supply: bool = sqlx::query_scalar(
+                "SELECT EXISTS (
+                    SELECT 1 FROM linggan_topic_pool_manual_seed ms
+                    WHERE ms.domain_ref = $1
+                      AND NOT EXISTS (
+                          SELECT 1 FROM linggan_topic_pool_manual_seed_withdrawal w
+                          WHERE w.seed_ref = ms.seed_ref
+                      )
+                 ) OR ($2 AND EXISTS (
+                    SELECT 1 FROM linggan_ops_publication p
+                    LEFT JOIN linggan_ops_account a ON a.account_ref = p.account_ref
+                    WHERE coalesce(p.native_business_domain_ref, a.domain_ref) = $1
+                      AND p.merged_into_ref IS NULL AND p.missing_since_batch_ref IS NULL
+                      AND (p.source_system <> 'linggan_native' OR p.native_record_state = 'active')
+                      AND (a.account_ref IS NULL OR a.ledger_state IN ('in_ledger', 'native_active'))
+                 )) OR ($3 AND EXISTS (
+                    SELECT 1 FROM linggan_material_domain_usage u
+                    JOIN linggan_material_content_detail d ON d.content_public_ref = u.content_public_ref
+                    WHERE u.domain_ref = $1 AND u.role = 'primary' AND u.use_kind = 'domain_research'
+                      AND d.like_count_state = 'KNOWN' AND d.like_count >= $4
+                 ))",
+            )
+            .bind(domain)
+            .bind(policy.own_hit_pct > 0)
+            .bind(policy.external_hit_pct > 0)
+            .bind(policy.external_hit_min_likes)
+            .fetch_one(&mut **tx)
+            .await?;
+            Ok(has_non_comment_supply.then_some(DeferredReason::SnapshotMissing))
+        }
+    }
 }
 
 fn signal(week: &str, state: SignalState, summary: &str, evidence: serde_json::Value) -> Signal {
