@@ -1,6 +1,6 @@
 use super::{
     Generation, POLICY_VERSION, ReadError, SAMPLE_SMALL, Tx, WITHDRAWN_LABEL, begin, generation,
-    rules, week_meta,
+    pool_generation, rules, week_meta,
 };
 use crate::opportunity::{
     topic_pool::TopicPoolPolicy,
@@ -54,7 +54,10 @@ pub async fn read_week_for(
         decisions(&mut tx, domain, week, None, is_current, None, viewer).await?
     };
     let snapshot = if is_current {
-        generation(&mut tx, domain).await?
+        match generation(&mut tx, domain).await? {
+            Some(generation) => Some(generation),
+            None => pool_generation(&mut tx, domain).await?,
+        }
     } else {
         None
     };

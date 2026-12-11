@@ -1,10 +1,22 @@
 import { COMMENTS_PATH, EVIDENCE_PATH, OPPORTUNITY_PATH, WORKBENCH_PATH } from '../../../app/pages';
-import type { CommentRef } from './types';
+import type { CommentRef, TopicSourceKind } from './types';
 
-export function opportunityV2Link(domain: string, week?: string, problem?: string): string {
+export function opportunityV2Link(
+  domain: string,
+  week?: string,
+  problem?: string,
+  sourceKind?: TopicSourceKind,
+): string {
   const query = new URLSearchParams({ domain });
   if (week && week !== 'current') query.set('week', week);
-  if (problem) query.set('problem', problem);
+  if (problem) {
+    if (sourceKind && sourceKind !== 'comment_problem') {
+      query.set('sourceKind', sourceKind);
+      query.set('sourceRef', problem);
+    } else {
+      query.set('problem', problem);
+    }
+  }
   return `${OPPORTUNITY_PATH}?${query}`;
 }
 

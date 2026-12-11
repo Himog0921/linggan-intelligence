@@ -33,4 +33,5 @@ pub use topic_pool::{
     save_policy_in, withdraw_manual_seed_in,
 };
 pub(crate) use v2_refresh::{mark_v2_projection_pending, refresh_v2_snapshot};
+pub use weekly_selection::{SelectionError, select_week_for_domain};
 pub(crate) use weekly_selection::tick_weekly_selection;

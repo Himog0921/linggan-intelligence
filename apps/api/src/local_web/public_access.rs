@@ -193,6 +193,14 @@ fn opportunity_member_path(method: &Method, path: &str) -> bool {
         (&Method::GET, ["domains", domain, "weeks", week]) => {
             uuid::Uuid::parse_str(domain).is_ok() && !week.is_empty()
         }
+        (&Method::GET, ["domains", domain, "items", source_kind, source_ref]) => {
+            uuid::Uuid::parse_str(domain).is_ok()
+                && matches!(
+                    *source_kind,
+                    "own_hit" | "external_hit" | "comment_problem" | "manual_seed"
+                )
+                && uuid::Uuid::parse_str(source_ref).is_ok()
+        }
         (&Method::GET, ["domains", domain, "problems", problem])
         | (&Method::GET, ["domains", domain, "problems", problem, "comments"])
         | (&Method::GET, ["domains", domain, "problems", problem, "works"]) => {
@@ -379,6 +387,18 @@ mod tests {
             ),
             (
                 Method::GET,
+                format!("/api/local/opportunity/v2/domains/{id}/items/own_hit/{problem}"),
+            ),
+            (
+                Method::GET,
+                format!("/api/local/opportunity/v2/domains/{id}/items/external_hit/{problem}"),
+            ),
+            (
+                Method::GET,
+                format!("/api/local/opportunity/v2/domains/{id}/items/manual_seed/{problem}"),
+            ),
+            (
+                Method::GET,
                 format!("/api/local/opportunity/v2/domains/{id}/problems/{problem}"),
             ),
             (
@@ -425,6 +445,30 @@ mod tests {
             (
                 Method::POST,
                 "/api/local/opportunity/v2/picks/not-a-uuid/claim".to_owned(),
+            ),
+            (
+                Method::GET,
+                format!("/api/local/opportunity/v2/domains/{id}/items/invalid_kind/{problem}"),
+            ),
+            (
+                Method::GET,
+                format!("/api/local/opportunity/v2/domains/{id}/policy"),
+            ),
+            (
+                Method::PUT,
+                format!("/api/local/opportunity/v2/domains/{id}/policy"),
+            ),
+            (
+                Method::GET,
+                format!("/api/local/opportunity/v2/domains/{id}/manual-seeds"),
+            ),
+            (
+                Method::POST,
+                format!("/api/local/opportunity/v2/domains/{id}/manual-seeds"),
+            ),
+            (
+                Method::DELETE,
+                format!("/api/local/opportunity/v2/domains/{id}/manual-seeds/{problem}"),
             ),
         ] {
             assert!(!member_path(&method, &path), "expected member denial: {method} {path}");

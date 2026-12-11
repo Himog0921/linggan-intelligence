@@ -423,6 +423,15 @@ pub async fn create_manual_seed_in(
     }
     let angle = clean_opt(input.angle.as_deref(), 500)?;
     let reference_url = clean_opt(input.reference_url.as_deref(), 2048)?;
+    if let Some(url) = reference_url.as_deref() {
+        let lower = url.to_ascii_lowercase();
+        let valid_scheme = lower.starts_with("http://") || lower.starts_with("https://");
+        if !valid_scheme || url.chars().any(|c| c.is_whitespace() || c.is_control()) {
+            return Err(TopicPoolError::InvalidManualSeed(
+                "reference_url must be an http or https URL",
+            ));
+        }
+    }
     let note = clean_opt(input.note.as_deref(), 1000)?;
     let priority_week = clean_opt(input.priority_week.as_deref(), 10)?;
     if let Some(week) = priority_week.as_deref()

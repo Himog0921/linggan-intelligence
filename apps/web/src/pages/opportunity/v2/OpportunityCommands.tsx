@@ -7,16 +7,16 @@ import { ApiError } from '../../../shared/api';
 import { opportunityCommandError, readV2ErrorCode, sendV2Command } from './api';
 import { Commands, type Replacement } from './commandContext';
 import { OpportunityCommandDialog, type CommandDialog } from './OpportunityCommandDialog';
-import type { CommandReceipt, OpportunityCommand, OpportunityDetail, WeekPage } from './types';
+import type { CommandReceipt, OpportunityCommand, OpportunityDetail, TopicItemDetail, WeekPage } from './types';
 import styles from './OpportunityV2.module.css';
 
 type Attempt = { command: OpportunityCommand; requestRef: string };
 type Feedback = { message: string; archive?: { href: string; decisionRef: string }; owner?: string };
-type Surface = WeekPage | OpportunityDetail;
+type Surface = WeekPage | OpportunityDetail | TopicItemDetail;
 
 function availableDialog(surface: Surface, target: CommandDialog): CommandDialog | null {
   if (target.type === 'dispute') {
-    if ('picks' in surface || surface.problemRef !== target.problemRef) return null;
+    if ('picks' in surface || !('existing' in surface) || surface.problemRef !== target.problemRef) return null;
     const work = surface.existing.external?.find(item => item.workRef === target.workRef && item.disputable);
     return work ? { ...target, title: work.title ?? '这篇作品' } : null;
   }
@@ -41,7 +41,7 @@ function appliedFeedback(command: OpportunityCommand, receipt: CommandReceipt, d
       const message = receipt.shortfall ? '已标记选错。候补已用完，本周少 1 个。'
         : receipt.backfill !== null ? '已标记选错，候补已递补。'
           : pick?.status === 'withdrawn' ? '已标记选错。' : '已提交纠正。';
-      if (hideAdminLinks || command.reason !== 'wrong_merge' || !receipt.decisionRef || !pick || pick.problem === '来源已撤回') return { message };
+      if (hideAdminLinks || command.reason !== 'wrong_merge' || !receipt.decisionRef || !pick || pick.problem === '来源已撤回' || (pick.sourceKind ?? 'comment_problem') !== 'comment_problem') return { message };
       const query = new URLSearchParams({ domain, view: 'problems', detail: 'problem', problemRef: pick.problemRef });
       return { message, archive: { href: `${COMMENTS_PATH}?${query}`, decisionRef: receipt.decisionRef } };
     }
@@ -58,6 +58,10 @@ function updateCaches(client: QueryClient, domain: string, week: string, receipt
     return { ...page, picks, queue: page.queue.filter(item => item.problemRef !== backfill?.problemRef) };
   });
   client.setQueriesData<OpportunityDetail>({ queryKey: ['opportunity', 'v2', 'detail', domain] }, data => {
+    if (!data || data.week !== week || data.pick?.pickRef !== pick.pickRef) return data;
+    return { ...data, pick };
+  });
+  client.setQueriesData<TopicItemDetail>({ queryKey: ['opportunity', 'v2', 'item-detail', domain] }, data => {
     if (!data || data.week !== week || data.pick?.pickRef !== pick.pickRef) return data;
     return { ...data, pick };
   });
@@ -94,7 +98,7 @@ export function OpportunityCommands({ domain, week, surface, readFailed, hideAdm
         if (receipt.code === 'opportunity_command_busy') setRetry(attempt);
         return;
       }
-      const queries = ['week', 'detail'].map(surface => ({ queryKey: ['opportunity', 'v2', surface, domain] }));
+      const queries = ['week', 'detail', 'item-detail'].map(surface => ({ queryKey: ['opportunity', 'v2', surface, domain] }));
       await Promise.all(queries.map(query => client.cancelQueries(query)));
       updateCaches(client, domain, week, receipt);
       setReplacement(receipt.pick?.status === 'withdrawn' ? receipt.backfill : null);

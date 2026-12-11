@@ -1,13 +1,14 @@
 //! Read-only opportunity v2 endpoints consume one PostgreSQL snapshot per response.
 mod evidence;
+mod item_detail;
 pub(super) mod week;
 
 pub use evidence::{
     CommentQuery, PageQuery, read_comments, read_detail, read_detail_for, read_works,
 };
+pub use item_detail::read_item_detail_for;
 pub use week::{read_week, read_week_for};
 
-use crate::comment_study_source::ADHD_DOMAIN_REF;
 use linggan_storage_postgres::Database;
 use serde_json::{Value, json};
 use sqlx::{Postgres, Transaction};
@@ -46,10 +47,6 @@ pub enum ReadError {
 type Tx<'a> = Transaction<'a, Postgres>;
 
 async fn begin(db: &Database, domain: Uuid) -> Result<(Tx<'_>, String), ReadError> {
-    // D-078; even valid IDs for other local domains must not read the first release.
-    if domain.to_string() != ADHD_DOMAIN_REF {
-        return Err(ReadError::Domain);
-    }
     let mut tx = db.pool().begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
         .execute(&mut *tx)
@@ -93,6 +90,20 @@ async fn generation(tx: &mut Tx<'_>, domain: Uuid) -> Result<Option<Generation>,
     let metadata: Option<(Uuid, String)> = sqlx::query_as(
         "SELECT snapshot_ref, (to_jsonb(computed_at AT TIME ZONE 'UTC') #>> '{}') || 'Z'
          FROM linggan_opportunity_v2_page_generation WHERE domain_ref=$1",
+    )
+    .bind(domain)
+    .fetch_optional(&mut **tx)
+    .await?;
+    Ok(metadata.map(|(id, as_of)| Generation { id, as_of }))
+}
+
+async fn pool_generation(
+    tx: &mut Tx<'_>,
+    domain: Uuid,
+) -> Result<Option<Generation>, sqlx::Error> {
+    let metadata: Option<(Uuid, String)> = sqlx::query_as(
+        "SELECT snapshot_ref, (to_jsonb(computed_at AT TIME ZONE 'UTC') #>> '{}') || 'Z'
+         FROM linggan_topic_pool_candidate_generation WHERE domain_ref=$1",
     )
     .bind(domain)
     .fetch_optional(&mut **tx)

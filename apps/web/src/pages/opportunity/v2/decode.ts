@@ -1,10 +1,32 @@
 import { bool, field, list, num, obj, ShapeError, str, type Json } from '../../../shared/decode';
-import type { Actor, CommandReceipt, MentionedWork, OpportunityDetail, PickAction, PickCard, Rules, SourcePage, Voice, WeekPage, WhyFacts } from './types';
+import type {
+  Actor,
+  BucketCounts,
+  BucketSummary,
+  CommandReceipt,
+  FallbackSourceKind,
+  ManualSeedRecord,
+  MentionedWork,
+  OpportunityDetail,
+  PickAction,
+  PickCard,
+  Rules,
+  SourceCounts,
+  SourcePage,
+  TopicItemDetail,
+  TopicPoolPolicy,
+  TopicSourceKind,
+  Voice,
+  WeekPage,
+  WhyFacts,
+} from './types';
 
 const kinds = ['unanswered', 'weakly_answered', 'external_hit_adaptable', 'own_hit_reusable'] as const;
+const sourceKinds: readonly TopicSourceKind[] = ['own_hit', 'external_hit', 'comment_problem', 'manual_seed'];
+const fallbackKinds: readonly FallbackSourceKind[] = ['own_hit', 'external_hit', 'comment_problem'];
 const statuses = ['awaiting_claim', 'writing', 'published', 'hit', 'miss', 'withdrawn'] as const;
 const corrections = ['wrong_merge', 'not_target_audience', 'angle_unfit', 'recently_done', 'other'] as const;
-const ineligible = ['cooling_down', 'guardrail_blocked', 'no_valid_angle', 'no_live_voice', 'handed_to_reuse'] as const;
+const ineligible = ['cooling_down', 'guardrail_blocked', 'no_valid_angle', 'no_live_voice', 'handed_to_reuse', 'below_threshold', 'no_readable_material'] as const;
 const answerStatuses = ['direct', 'partial', 'not_applicable', 'unmatched', 'unknown'] as const;
 const actions: readonly PickAction[] = ['claim', 'open_draft', 'mark_wrong', 'record_wrong', 'undo'];
 
@@ -67,11 +89,78 @@ function why(row: Json): WhyFacts {
   };
 }
 
+function bucketCounts(row: Json): BucketCounts {
+  return {
+    ownHit: num(row, 'ownHit'),
+    externalHit: num(row, 'externalHit'),
+    commentProblem: num(row, 'commentProblem'),
+  };
+}
+
+function sourceCounts(row: Json): SourceCounts {
+  return {
+    ...bucketCounts(row),
+    manualSeed: num(row, 'manualSeed'),
+  };
+}
+
+export function topicPoolPolicy(row: Json): TopicPoolPolicy {
+  const order = field(row, 'fallbackOrder');
+  if (!Array.isArray(order) || order.length !== 3) throw new ShapeError('fallbackOrder');
+  const parsed = order.map((item: unknown) => choice({ item }, 'item', fallbackKinds));
+  return {
+    version: num(row, 'version'),
+    weeklyQuota: num(row, 'weeklyQuota'),
+    ownHitPct: num(row, 'ownHitPct'),
+    externalHitPct: num(row, 'externalHitPct'),
+    commentProblemPct: num(row, 'commentProblemPct'),
+    ownHitMinViews: num(row, 'ownHitMinViews'),
+    externalHitMinLikes: num(row, 'externalHitMinLikes'),
+    cooldownWeeks: num(row, 'cooldownWeeks'),
+    fallbackOrder: [parsed[0]!, parsed[1]!, parsed[2]!],
+  };
+}
+
+function bucketSummary(row: Json): BucketSummary {
+  return {
+    policyVersionNo: num(row, 'policyVersionNo'),
+    targets: bucketCounts(obj(row, 'targets')),
+    directPicked: bucketCounts(obj(row, 'directPicked')),
+    fallbackPicked: bucketCounts(obj(row, 'fallbackPicked')),
+    manualPicked: num(row, 'manualPicked'),
+    shortfalls: bucketCounts(obj(row, 'shortfalls')),
+    available: bucketCounts(obj(row, 'available')),
+  };
+}
+
+export function manualSeedRecord(row: Json): ManualSeedRecord {
+  return {
+    seedRef: str(row, 'seedRef'),
+    domainRef: str(row, 'domainRef'),
+    title: str(row, 'title'),
+    angle: text(row, 'angle'),
+    referenceUrl: text(row, 'referenceUrl'),
+    note: text(row, 'note'),
+    priorityWeek: text(row, 'priorityWeek'),
+    createdByMemberRef: str(row, 'createdByMemberRef'),
+    createdByName: str(row, 'createdByName'),
+    createdAt: str(row, 'createdAt'),
+    withdrawn: bool(row, 'withdrawn'),
+  };
+}
+
 function pick(row: Json): PickCard {
   const values = field(row, 'actions');
   if (!Array.isArray(values)) throw new ShapeError('actions');
+  const rawMeta = 'sourceMeta' in row ? field(row, 'sourceMeta') : undefined;
+  const sourceMeta = rawMeta === undefined ? undefined : rawMeta === null ? null : obj(row, 'sourceMeta');
   return {
-    pickRef: str(row, 'pickRef'), problemRef: str(row, 'problemRef'), problem: str(row, 'problem'), rank: count(row, 'rank'),
+    pickRef: str(row, 'pickRef'),
+    ...('sourceKind' in row ? { sourceKind: choice(row, 'sourceKind', sourceKinds) } : {}),
+    ...('sourceRef' in row ? { sourceRef: str(row, 'sourceRef') } : {}),
+    ...(sourceMeta !== undefined ? { sourceMeta } : {}),
+    ...('fallbackFrom' in row ? { fallbackFrom: nullable(row, 'fallbackFrom', (r, k) => choice(r, k, fallbackKinds)) } : {}),
+    problemRef: str(row, 'problemRef'), problem: str(row, 'problem'), rank: count(row, 'rank'),
     status: choice(row, 'status', statuses), kind: kind(row, 'kind'), ...demand(row), works: count(row, 'works'),
     sampleSmall: nullable(row, 'sampleSmall', bool), why: why(obj(row, 'why')), owner: nullableObject(row, 'owner', owner),
     ...('owners' in row ? { owners: list(row, 'owners', owner) } : {}),
@@ -102,10 +191,13 @@ export function weekPage(row: Json): WeekPage {
     domain: { domainRef: str(domain, 'domainRef'), name: str(domain, 'name') },
     week: { ...weekLabel(week), range: range(obj(week, 'range')), isCurrent: bool(week, 'isCurrent'), pickedAt: text(week, 'pickedAt'), nextPickAt: str(week, 'nextPickAt') },
     availableWeeks: list(row, 'availableWeeks', weekLabel), rules: rules(obj(row, 'rules')),
+    ...('policy' in row && field(row, 'policy') !== null ? { policy: topicPoolPolicy(obj(row, 'policy')) } : {}),
+    ...('bucketSummary' in row ? { bucketSummary: nullableObject(row, 'bucketSummary', bucketSummary) } : {}),
     data: { snapshotRef: text(data, 'snapshotRef'), asOf: text(data, 'asOf'), state: choice(data, 'state', ['ready', 'refreshing', 'unavailable']),
       ...('reason' in data ? { reason: str(data, 'reason') } : {}) },
     weekStats: { validPicks: num(stats, 'validPicks'), quota: num(stats, 'quota'), claimed: num(stats, 'claimed'), published: count(stats, 'published'),
-      backfills: num(stats, 'backfills'), shortfall: num(stats, 'shortfall') },
+      backfills: num(stats, 'backfills'), shortfall: num(stats, 'shortfall'),
+      ...('bySource' in stats && field(stats, 'bySource') !== null ? { bySource: sourceCounts(obj(stats, 'bySource')) } : {}) },
     performance: performance(obj(row, 'performance')), autoProtection: protection(obj(row, 'autoProtection')),
     handled: list(row, 'handled', item => ({
       decisionRef: str(item, 'decisionRef'), at: str(item, 'at'), kind: choice(item, 'kind', ['guardrail_blocked', 'marked_wrong', 'recorded_wrong', 'backfilled', 'undone']),
@@ -114,10 +206,19 @@ export function weekPage(row: Json): WeekPage {
       reason: nullable(item, 'reason', reason), undoable: bool(item, 'undoable'),
     })),
     picks: list(row, 'picks', pick),
-    queue: list(row, 'queue', item => ({ problemRef: str(item, 'problemRef'), problem: str(item, 'problem'), rank: num(item, 'rank'), ...demand(item),
-      nextBackfill: bool(item, 'nextBackfill') })),
-    ineligible: list(row, 'ineligible', item => ({ problemRef: str(item, 'problemRef'), problem: str(item, 'problem'),
-      reason: choice(item, 'reason', ineligible), until: text(item, 'until') })),
+    queue: list(row, 'queue', item => ({
+      ...('sourceKind' in item ? { sourceKind: choice(item, 'sourceKind', sourceKinds) } : {}),
+      ...('sourceRef' in item ? { sourceRef: str(item, 'sourceRef') } : {}),
+      ...('sourceMeta' in item ? { sourceMeta: nullableObject(item, 'sourceMeta', record => record) } : {}),
+      problemRef: str(item, 'problemRef'), problem: str(item, 'problem'), rank: num(item, 'rank'), ...demand(item),
+      nextBackfill: bool(item, 'nextBackfill'),
+    })),
+    ineligible: list(row, 'ineligible', item => ({
+      ...('sourceKind' in item ? { sourceKind: choice(item, 'sourceKind', sourceKinds) } : {}),
+      ...('sourceRef' in item ? { sourceRef: str(item, 'sourceRef') } : {}),
+      problemRef: str(item, 'problemRef'), problem: str(item, 'problem'),
+      reason: choice(item, 'reason', ineligible), until: text(item, 'until'),
+    })),
     ineligibleTotal: num(row, 'ineligibleTotal'),
   };
 }
@@ -201,8 +302,40 @@ export function commandReceipt(row: Json): CommandReceipt {
     code: text(row, 'code'), decisionRef: text(row, 'decisionRef'), actor: actor(obj(row, 'actor')),
     pick: nullableObject(row, 'pick', pick),
     backfill: nullableObject(row, 'backfill', item => ({
-      pickRef: str(item, 'pickRef'), problemRef: str(item, 'problemRef'), problem: str(item, 'problem'), rank: num(item, 'rank'),
+      pickRef: str(item, 'pickRef'), problemRef: str(item, 'problemRef'),
+      ...('sourceKind' in item ? { sourceKind: choice(item, 'sourceKind', sourceKinds) } : {}),
+      ...('sourceRef' in item ? { sourceRef: str(item, 'sourceRef') } : {}),
+      problem: str(item, 'problem'), rank: num(item, 'rank'),
     })),
     shortfall: bool(row, 'shortfall'), effectiveWeek: text(row, 'effectiveWeek'),
+  };
+}
+
+export function topicItemDetail(row: Json): TopicItemDetail {
+  const domain = obj(row, 'domain');
+  const data = obj(row, 'data');
+  return {
+    domain: { domainRef: str(domain, 'domainRef'), name: str(domain, 'name') },
+    week: str(row, 'week'),
+    sourceKind: choice(row, 'sourceKind', ['own_hit', 'external_hit', 'manual_seed']),
+    sourceRef: str(row, 'sourceRef'),
+    title: str(row, 'title'),
+    rules: rules(obj(row, 'rules')),
+    data: { asOf: text(data, 'asOf') },
+    pick: nullableObject(row, 'pick', pick),
+    detail: obj(row, 'detail'),
+    history: list(row, 'history', item => ({
+      ...weekLabel(item),
+      pickRef: str(item, 'pickRef'),
+      status: choice(item, 'status', statuses),
+      reads: count(item, 'reads'),
+      corrections: list(item, 'corrections', event => ({
+        decisionRef: str(event, 'decisionRef'),
+        kind: choice(event, 'kind', ['marked_wrong', 'recorded_wrong']),
+        reason: reason(event, 'reason'),
+        at: str(event, 'at'),
+        undone: bool(event, 'undone'),
+      })),
+    })),
   };
 }

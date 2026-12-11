@@ -62,7 +62,7 @@ pub(super) enum Selection {
 }
 
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum SelectionError {
+pub enum SelectionError {
     #[error(transparent)]
     Database(#[from] sqlx::Error),
     #[error(transparent)]
@@ -73,6 +73,19 @@ pub(crate) enum SelectionError {
     Domain(#[from] uuid::Error),
     #[error("weekly selection timed out")]
     TimedOut,
+}
+
+/// Run weekly selection once for a single domain using its current active policy.
+/// Returns `Ok(true)` when a new weekly selection was committed or already existed,
+/// and `Ok(false)` when deferred (for example, awaiting fresh inputs).
+pub async fn select_week_for_domain(
+    database: &Database,
+    domain: Uuid,
+) -> Result<bool, SelectionError> {
+    match select_week_with_policy(database, domain, None, None).await? {
+        Selection::Selected(_) | Selection::Existing(_) => Ok(true),
+        Selection::Deferred(_) => Ok(false),
+    }
 }
 
 /// Run bounded weekly selection for all active domains.

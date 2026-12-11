@@ -4,6 +4,71 @@ export type OpportunityKind =
   | "external_hit_adaptable"
   | "own_hit_reusable";
 
+export type TopicSourceKind =
+  | "own_hit"
+  | "external_hit"
+  | "comment_problem"
+  | "manual_seed";
+
+export type FallbackSourceKind = "own_hit" | "external_hit" | "comment_problem";
+
+export interface TopicPoolPolicy {
+  version: number;
+  weeklyQuota: number;
+  ownHitPct: number;
+  externalHitPct: number;
+  commentProblemPct: number;
+  ownHitMinViews: number;
+  externalHitMinLikes: number;
+  cooldownWeeks: number;
+  fallbackOrder: [FallbackSourceKind, FallbackSourceKind, FallbackSourceKind];
+}
+
+export interface BucketCounts {
+  ownHit: number;
+  externalHit: number;
+  commentProblem: number;
+}
+
+export interface BucketSummary {
+  policyVersionNo: number;
+  targets: BucketCounts;
+  directPicked: BucketCounts;
+  fallbackPicked: BucketCounts;
+  manualPicked: number;
+  shortfalls: BucketCounts;
+  available: BucketCounts;
+}
+
+export interface ManualSeedRecord {
+  seedRef: string;
+  domainRef: string;
+  title: string;
+  angle: string | null;
+  referenceUrl: string | null;
+  note: string | null;
+  priorityWeek: string | null;
+  createdByMemberRef: string;
+  createdByName: string;
+  createdAt: string;
+  withdrawn: boolean;
+}
+
+export interface ManualSeedInput {
+  title: string;
+  angle?: string | null;
+  referenceUrl?: string | null;
+  note?: string | null;
+  priorityWeek?: string | null;
+}
+
+export interface SourceCounts {
+  ownHit: number;
+  externalHit: number;
+  commentProblem: number;
+  manualSeed: number;
+}
+
 export type PickStatus =
   | "awaiting_claim"
   | "writing"
@@ -17,7 +82,9 @@ export type IneligibleReason =
   | "guardrail_blocked"
   | "no_valid_angle"
   | "no_live_voice"
-  | "handed_to_reuse";
+  | "handed_to_reuse"
+  | "below_threshold"
+  | "no_readable_material";
 
 export type AnswerStatus = "direct" | "partial" | "not_applicable" | "unmatched" | "unknown";
 export type JudgementSource = "ai" | "human";
@@ -98,6 +165,8 @@ export interface WeekPage {
   };
   availableWeeks: Array<{ week: string; weekLabel: string }>;
   rules: Rules;
+  policy?: TopicPoolPolicy;
+  bucketSummary?: BucketSummary | null;
   data: {
     snapshotRef: string | null;
     asOf: string | null;
@@ -111,6 +180,7 @@ export interface WeekPage {
     published: number | null;
     backfills: number;
     shortfall: number;
+    bySource?: SourceCounts;
   };
   performance: {
     window: { start: string; end: string };
@@ -138,13 +208,34 @@ export interface WeekPage {
     undoable: boolean;
   }>;
   picks: PickCard[];
-  queue: Array<{ problemRef: string; problem: string; rank: number; recentNew: number | null; total: number | null; nextBackfill: boolean }>;
-  ineligible: Array<{ problemRef: string; problem: string; reason: IneligibleReason; until: string | null }>;
+  queue: Array<{
+    sourceKind?: TopicSourceKind;
+    sourceRef?: string;
+    sourceMeta?: Record<string, unknown> | null;
+    problemRef: string;
+    problem: string;
+    rank: number;
+    recentNew: number | null;
+    total: number | null;
+    nextBackfill: boolean;
+  }>;
+  ineligible: Array<{
+    sourceKind?: TopicSourceKind;
+    sourceRef?: string;
+    problemRef: string;
+    problem: string;
+    reason: IneligibleReason;
+    until: string | null;
+  }>;
   ineligibleTotal: number;
 }
 
 export interface PickCard {
   pickRef: string;
+  sourceKind?: TopicSourceKind;
+  sourceRef?: string;
+  sourceMeta?: Record<string, unknown> | null;
+  fallbackFrom?: FallbackSourceKind | null;
   problemRef: string;
   problem: string;
   rank: number | null;
@@ -213,6 +304,19 @@ export interface OpportunityDetail {
   }>;
 }
 
+export interface TopicItemDetail {
+  domain: { domainRef: string; name: string };
+  week: string;
+  sourceKind: Exclude<TopicSourceKind, "comment_problem">;
+  sourceRef: string;
+  title: string;
+  rules: Rules;
+  data: { asOf: string | null };
+  pick: PickCard | null;
+  detail: Record<string, unknown>;
+  history: OpportunityDetail["history"];
+}
+
 export interface OpportunityPageInfo {
   limit: number;
   hasMore: boolean;
@@ -254,7 +358,14 @@ export interface CommandReceipt {
   decisionRef: string | null;
   actor: Actor;
   pick: PickCard | null;
-  backfill: null | { pickRef: string; problemRef: string; problem: string; rank: number };
+  backfill: null | {
+    pickRef: string;
+    problemRef: string;
+    sourceKind?: TopicSourceKind;
+    sourceRef?: string;
+    problem: string;
+    rank: number;
+  };
   shortfall: boolean;
   effectiveWeek: string | null;
 }
