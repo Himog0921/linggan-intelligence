@@ -221,7 +221,7 @@ BEGIN
         WHERE d.decision_ref = pick_id AND d.problem_ref = old_problem AND d.why_facts = historical_why
           AND d.works = 0 AND s.problem_ref = new_problem AND s.snapshot_ref <> generation_id
     ) OR EXISTS (SELECT 1 FROM linggan_opportunity_v2_snapshot WHERE problem_ref = old_problem)
-      OR EXISTS (SELECT 1 FROM linggan_opportunity_problem WHERE problem_ref IN (old_problem, new_problem))
+      OR to_regclass('linggan_opportunity_problem') IS NOT NULL
     THEN RAISE EXCEPTION 'merge and snapshot replacement must preserve the original decision'; END IF;
     RAISE NOTICE 'ok - real merge view resolves an old decision into the replaced snapshot without v1 registration';
 END

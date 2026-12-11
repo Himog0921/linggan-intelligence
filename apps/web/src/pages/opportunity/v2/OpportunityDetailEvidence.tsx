@@ -71,15 +71,16 @@ function EvidencePages<T>({ scopeKey, load, onEvidence, onUnavailable, noun, emp
   </>;
 }
 
-function CommentRows({ domain, items }: { domain: string; items: Voice[] }) {
+function CommentRows({ domain, items, hideAdminLinks }: { domain: string; items: Voice[]; hideAdminLinks: boolean }) {
+  const columns = hideAdminLinks ? 4 : 5;
   return <div className={styles.scroll} role="region" aria-label="评论表格" tabIndex={0}>
     <table className={`${styles.table} ${styles.stack}`} aria-label="评论">
       <thead><tr>
         <th scope="col">原声</th><th scope="col" className={styles.num}>点赞</th><th scope="col">评论时间</th>
-        <th scope="col">所在作品</th><th scope="col"><span className="v7-sr-only">操作</span></th>
+        <th scope="col">所在作品</th>{hideAdminLinks ? null : <th scope="col"><span className="v7-sr-only">操作</span></th>}
       </tr></thead>
       <tbody>{items.map(item => <tr key={JSON.stringify([item.commentRef.contentRef, item.commentRef.commentExternalId])}>
-        {item.tombstone ? <td colSpan={5} className={styles.muted}>已撤回</td> : <>
+        {item.tombstone ? <td colSpan={columns} className={styles.muted}>已撤回</td> : <>
           <td className={styles.quote}>{item.text ?? '—'}</td>
           <td className={styles.num}>{readout(item.likes)}</td>
           <td className={styles.time}>{item.commentedOn === null ? '—' : <>
@@ -87,7 +88,7 @@ function CommentRows({ domain, items }: { domain: string; items: Voice[] }) {
             <span className={styles.meta}>{item.timeBasis === 'platform' ? '平台时间' : item.timeBasis === 'first_observed' ? '首次入档' : '依据未知'}</span>
           </>}</td>
           <td className={styles.workCell}>{item.work.title ?? '—'}</td>
-          <td><Link className={styles.sourceLink} to={opportunityCommentLink(domain, item.commentRef)}>查看原评论</Link></td>
+          {hideAdminLinks ? null : <td><Link className={styles.sourceLink} to={opportunityCommentLink(domain, item.commentRef)}>查看原评论</Link></td>}
         </>}
       </tr>)}</tbody>
     </table>
@@ -96,9 +97,9 @@ function CommentRows({ domain, items }: { domain: string; items: Voice[] }) {
 
 const commentSortOptions = [{ value: 'likes', label: '点赞最多' }, { value: 'newest', label: '最新' }] as const;
 
-export function CommentsPanel({ domain, problem, scope, sort, onScope, onSort, recentDays, readouts, onEvidence, onUnavailable }: EvidenceProps & {
+export function CommentsPanel({ domain, problem, scope, sort, onScope, onSort, recentDays, readouts, hideAdminLinks = false, onEvidence, onUnavailable }: EvidenceProps & {
   scope: CommentScope; sort: CommentSort; onScope: (value: CommentScope) => void; onSort: (value: CommentSort) => void;
-  recentDays: number; readouts: OpportunityDetail['readouts'];
+  recentDays: number; readouts: OpportunityDetail['readouts']; hideAdminLinks?: boolean;
 }) {
   const scopeKey = JSON.stringify([domain, problem, 'comments', scope, sort]);
   const recent = scope === 'recent';
@@ -116,38 +117,40 @@ export function CommentsPanel({ domain, problem, scope, sort, onScope, onSort, r
     <EvidencePages key={scopeKey} scopeKey={scopeKey}
       load={(cursor, signal) => readV2Comments(domain, problem, { cursor, scope, sort, limit: pageSize }, signal)}
       onEvidence={onEvidence} onUnavailable={onUnavailable} noun="评论" empty={recent ? `近 ${recentDays} 天暂无评论。` : '暂无评论。'}>
-      {items => <CommentRows domain={domain} items={items} />}
+      {items => <CommentRows domain={domain} items={items} hideAdminLinks={hideAdminLinks} />}
     </EvidencePages>
   </>;
 }
 
-function WorkRows({ domain, items }: { domain: string; items: MentionedWork[] }) {
+function WorkRows({ domain, items, hideAdminLinks }: { domain: string; items: MentionedWork[]; hideAdminLinks: boolean }) {
   return <div className={styles.scroll} role="region" aria-label="涉及作品表格" tabIndex={0}>
     <table className={styles.table} aria-label="涉及作品">
       <thead><tr>
         <th scope="col">作品</th><th scope="col">作者</th><th scope="col" className={styles.num}>作品点赞</th>
         <th scope="col" className={styles.num}>本问题提及</th><th scope="col">是否回答了这个问题</th>
-        <th scope="col"><span className="v7-sr-only">操作</span></th>
+        {hideAdminLinks ? null : <th scope="col"><span className="v7-sr-only">操作</span></th>}
       </tr></thead>
       <tbody>{items.map(item => <tr key={item.workRef}>
         <td>{item.title ?? '—'}</td><td>{item.author.name ?? '—'}</td>
         <td className={styles.num}>{readout(item.likes)}</td>
         <td className={styles.num}>{item.mentioners === null ? '—' : `${readout(item.mentioners)} 人`}</td>
         <td><AnswerBadge status={item.answer?.status ?? null} /></td>
-        <td><Link className={styles.sourceLink} to={opportunityWorkLink(domain, item.workRef)} reloadDocument>打开作品</Link></td>
+        {hideAdminLinks ? null : <td><Link className={styles.sourceLink} to={opportunityWorkLink(domain, item.workRef)} reloadDocument>打开作品</Link></td>}
       </tr>)}</tbody>
     </table>
   </div>;
 }
 
-export function WorksPanel({ domain, problem, total, onEvidence, onUnavailable }: EvidenceProps & { total: number | null }) {
+export function WorksPanel({ domain, problem, total, hideAdminLinks = false, onEvidence, onUnavailable }: EvidenceProps & {
+  total: number | null; hideAdminLinks?: boolean;
+}) {
   const scopeKey = JSON.stringify([domain, problem, 'works']);
   return <>
     <p className={styles.workResult}>共 {readout(total)} 篇作品的评论区提到这个问题</p>
     <EvidencePages scopeKey={scopeKey}
       load={(cursor, signal) => readV2Works(domain, problem, { cursor, limit: pageSize }, signal)}
       onEvidence={onEvidence} onUnavailable={onUnavailable} noun="作品" empty="暂无涉及作品。">
-      {items => <WorkRows domain={domain} items={items} />}
+      {items => <WorkRows domain={domain} items={items} hideAdminLinks={hideAdminLinks} />}
     </EvidencePages>
   </>;
 }

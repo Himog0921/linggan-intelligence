@@ -144,7 +144,7 @@ async fn existing_and_incremental_memberships_are_idempotent_and_pseudonymous() 
     let report = serde_json::to_string(&incremental).unwrap();
     assert!(!report.contains("commenter-work-0"));
     let invariants = check_invariants(&db).await.unwrap();
-    for id in ["I6", "I6b", "I8", "I11"] {
+    for id in ["I6", "I6b", "I11"] {
         let check = invariants
             .checks
             .iter()
@@ -240,64 +240,7 @@ async fn missing_source_provenance_rejects_the_whole_projection() {
             .fetch_one(db.pool())
             .await
             .unwrap();
-    let registered: i64 = sqlx::query_scalar("SELECT count(*) FROM linggan_opportunity_problem")
-        .fetch_one(db.pool())
-        .await
-        .unwrap();
-    assert_eq!((stored, registered), (0, 0));
-}
-
-#[tokio::test]
-#[ignore = "requires the disposable opportunity PostgreSQL proof"]
-async fn taxonomy_history_preserves_the_version_at_each_known_time() {
-    let db = database("opportunity_t11_taxonomy").await;
-    seed_memberships(&db).await;
-    let digest = CommenterDigest::from_key(vec![42; 32]).unwrap();
-    sync_comment_mentions(&db, &digest).await.unwrap();
-    sqlx::query("UPDATE linggan_opportunity_taxonomy_version SET version=version+1, updated_at=updated_at+interval '1 second' WHERE domain_ref=$1::uuid")
-        .bind(opportunity_dataset::DOMAIN).execute(db.pool()).await.unwrap();
-    let versions: Vec<i64> = sqlx::query_scalar(
-        "SELECT linggan_opportunity_taxonomy_version_at(domain_ref, created_at)
-         FROM linggan_opportunity_taxonomy_version_history ORDER BY version",
-    )
-    .fetch_all(db.pool())
-    .await
-    .unwrap();
-    assert_eq!(versions, vec![1, 2]);
-    let missing = sqlx::query_scalar::<_, i64>(
-        "SELECT linggan_opportunity_taxonomy_version_at($1::uuid, '2000-01-01T00:00:00Z')",
-    )
-    .bind(opportunity_dataset::DOMAIN)
-    .fetch_one(db.pool())
-    .await
-    .expect_err("unknown history must not be invented");
-    assert!(
-        missing
-            .to_string()
-            .contains("opportunity_taxonomy_version_unavailable_as_of")
-    );
-
-    let mut earlier = db.pool().begin().await.unwrap();
-    sqlx::query("SELECT now()")
-        .execute(&mut *earlier)
-        .await
-        .unwrap();
-    tokio::time::sleep(std::time::Duration::from_millis(2)).await;
-    let mut later = db.pool().begin().await.unwrap();
-    sqlx::query("UPDATE linggan_opportunity_taxonomy_version SET version=version+1, updated_at=now() WHERE domain_ref=$1::uuid")
-        .bind(opportunity_dataset::DOMAIN).execute(&mut *later).await.unwrap();
-    later.commit().await.unwrap();
-    sqlx::query("UPDATE linggan_opportunity_taxonomy_version SET version=version+1, updated_at=now() WHERE domain_ref=$1::uuid")
-        .bind(opportunity_dataset::DOMAIN).execute(&mut *earlier).await.unwrap();
-    earlier.commit().await.unwrap();
-    let backwards: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM (SELECT created_at, lag(created_at) OVER (ORDER BY version) previous
-         FROM linggan_opportunity_taxonomy_version_history) versions WHERE created_at <= previous",
-    )
-    .fetch_one(db.pool())
-    .await
-    .unwrap();
-    assert_eq!(backwards, 0);
+    assert_eq!(stored, 0);
 }
 
 #[tokio::test]

@@ -65,7 +65,7 @@ source "$proof_dir/migration-functions.sh"
 verify_no_unreconciled_returned_response
 migrate > "$proof_dir/first.log" 2>&1
 migrate > "$proof_dir/repeat.log" 2>&1
-legacy="$(psql_in_container -Atc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public' AND (table_name LIKE 'linggan_comment_study_%' OR table_name LIKE 'linggan_topic_map_research_%' OR table_name IN('linggan_creator_discovery_policy','linggan_creator_discovery_work_analysis','linggan_creator_discovery_author_analysis','linggan_comment_research_stage','linggan_comment_problem_dispatch','linggan_comment_problem_stage_result'))")"
+legacy="$(psql_in_container -Atc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public' AND (table_name LIKE 'linggan_comment_study_%' OR table_name LIKE 'linggan_topic_map_research_%' OR table_name IN('linggan_creator_discovery_policy','linggan_creator_discovery_work_analysis','linggan_creator_discovery_author_analysis','linggan_comment_research_stage','linggan_comment_problem_dispatch','linggan_comment_problem_stage_result','linggan_opportunity_problem','linggan_opportunity_opportunity_card','linggan_opportunity_card_change','linggan_opportunity_creator_problem_density','linggan_opportunity_problem_metric_period'))")"
 [[ "$legacy" == 0 ]] || { echo 'Retired research tables remain' >&2;exit 1; }
 head="$(psql_in_container -Atc "SELECT max(migration_id) FROM linggan_local_schema_migration")"
 # The ordered chain must reach the last migration the runtime registers, whichever that is.

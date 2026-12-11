@@ -290,12 +290,12 @@ formal AS MATERIALIZED (
     ON CONFLICT (domain_ref) DO UPDATE SET snapshot_ref=excluded.snapshot_ref,computed_at=excluded.computed_at
 ), validated AS (
     INSERT INTO linggan_opportunity_v2_snapshot_validation (
-        domain_ref, snapshot_ref, verified_at, source_signature, projection_pending
+        domain_ref, snapshot_ref, verified_at, source_signature, projection_pending, pending_since
     )
-    SELECT $1, g.snapshot_ref, $2::timestamptz, linggan_opportunity_v2_source_signature($1), false
+    SELECT $1, g.snapshot_ref, $2::timestamptz, linggan_opportunity_v2_source_signature($1), false, NULL
     FROM generation g CROSS JOIN projection_ready WHERE ready
     ON CONFLICT (domain_ref) DO UPDATE SET snapshot_ref = EXCLUDED.snapshot_ref,
         verified_at = EXCLUDED.verified_at, source_signature = EXCLUDED.source_signature,
-        projection_pending = false
+        projection_pending = false, pending_since = NULL
 )
 SELECT ready, changed, (SELECT count(*) FROM desired) FROM different CROSS JOIN projection_ready

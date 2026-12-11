@@ -31,7 +31,7 @@ function correctionVisible(surface: Surface, decisionRef: string) {
     : surface.history.some(item => item.corrections.some(event => event.decisionRef === decisionRef));
 }
 
-function appliedFeedback(command: OpportunityCommand, receipt: CommandReceipt, domain: string): Feedback {
+function appliedFeedback(command: OpportunityCommand, receipt: CommandReceipt, domain: string, hideAdminLinks: boolean): Feedback {
   switch (command.type) {
     case 'claim': return { message: receipt.code === 'already_claimed_by_you' ? '这张机会卡已由你领取。' : '已领取。' };
     case 'undo': return { message: '已撤销纠正。' };
@@ -41,7 +41,7 @@ function appliedFeedback(command: OpportunityCommand, receipt: CommandReceipt, d
       const message = receipt.shortfall ? '已标记选错。候补已用完，本周少 1 个。'
         : receipt.backfill !== null ? '已标记选错，候补已递补。'
           : pick?.status === 'withdrawn' ? '已标记选错。' : '已提交纠正。';
-      if (command.reason !== 'wrong_merge' || !receipt.decisionRef || !pick || pick.problem === '来源已撤回') return { message };
+      if (hideAdminLinks || command.reason !== 'wrong_merge' || !receipt.decisionRef || !pick || pick.problem === '来源已撤回') return { message };
       const query = new URLSearchParams({ domain, view: 'problems', detail: 'problem', problemRef: pick.problemRef });
       return { message, archive: { href: `${COMMENTS_PATH}?${query}`, decisionRef: receipt.decisionRef } };
     }
@@ -63,8 +63,8 @@ function updateCaches(client: QueryClient, domain: string, week: string, receipt
   });
 }
 
-export function OpportunityCommands({ domain, week, surface, readFailed, children }: {
-  domain: string; week: string; surface: Surface; readFailed: boolean; children: ReactNode;
+export function OpportunityCommands({ domain, week, surface, readFailed, hideAdminLinks = false, children }: {
+  domain: string; week: string; surface: Surface; readFailed: boolean; hideAdminLinks?: boolean; children: ReactNode;
 }) {
   const client = useQueryClient();
   const active = useRef(false);
@@ -99,7 +99,7 @@ export function OpportunityCommands({ domain, week, surface, readFailed, childre
       updateCaches(client, domain, week, receipt);
       setReplacement(receipt.pick?.status === 'withdrawn' ? receipt.backfill : null);
       setDialog(null);
-      setFeedback(appliedFeedback(attempt.command, receipt, domain));
+      setFeedback(appliedFeedback(attempt.command, receipt, domain, hideAdminLinks));
       // The reload owns the full list, including the order and any indirect backfills.
       await Promise.all(queries.map(query => client.invalidateQueries(query)));
       setReplacement(null);

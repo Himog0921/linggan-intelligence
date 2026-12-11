@@ -1,5 +1,6 @@
 import { ApiError, requestJson } from '../../../shared/api';
-import { bool, decode, type Json } from '../../../shared/decode';
+import { bool, decode, list, num, optNum, optStr, str, type Json } from '../../../shared/decode';
+import type { ShellDomain } from '../../../corpus/corpusShellApi';
 import { commandReceipt, mentionedWork, opportunityDetail, sourcePage, voice, weekPage } from './decode';
 import type { CommandReceipt, CommentScope, CommentSort, MentionedWork, OpportunityCommand, OpportunityDetail, SourcePage, Voice, WeekPage } from './types';
 
@@ -13,6 +14,25 @@ async function read<T>(path: string, parse: (root: Json) => T, signal?: AbortSig
 
 export function readV2Status(signal?: AbortSignal): Promise<boolean> {
   return read(`${base}/status`, row => bool(row, 'enabled'), signal);
+}
+
+export interface OpportunityV2Domains {
+  domains: ShellDomain[];
+  selectedDomain: string | null;
+}
+
+export function readV2Domains(domain: string | null, signal?: AbortSignal): Promise<OpportunityV2Domains> {
+  const query = domain ? `?domain=${encodeURIComponent(domain)}` : '';
+  return read(`${base}/domains${query}`, root => ({
+    domains: list(root, 'domains', row => ({
+      domainRef: str(row, 'domainRef'),
+      name: str(row, 'name'),
+      status: str(row, 'status'),
+      targetCount: num(row, 'targetCount'),
+      sampleCount: optNum(row, 'sampleCount'),
+    })),
+    selectedDomain: optStr(root, 'selectedDomain'),
+  }), signal);
 }
 
 export function readV2Week(domain: string, week: string, signal?: AbortSignal): Promise<WeekPage> {
@@ -47,7 +67,6 @@ export function readV2Works(domain: string, problem: string, options: PageQuery 
 
 const messages: Readonly<Record<string, string>> = {
   opportunity_card_disabled: '机会卡当前未启用。',
-  opportunity_v2_disabled: '机会卡新版当前未启用。',
   domain_not_found: '当前领域没有可读取的机会卡。',
   problem_not_found: '这个问题的详情已不可查看。问题可能已降为候选，或来源已撤回。',
   week_invalid: '无法识别所选周次。',

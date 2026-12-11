@@ -2,9 +2,8 @@
 //! Mention writes are gated and reuse the existing comment-study memberships.
 
 use linggan_intelligence::opportunity::{
-    CardRebuildMode, CommenterDigest, RebuildMode, check_invariants, current_as_of,
-    load_current_metric_definition, project_comment_platform_times, read_platform_time_report,
-    rebuild_opportunity_cards, rebuild_problem_metrics, sync_comment_mentions,
+    CommenterDigest, check_invariants, current_as_of, project_comment_platform_times,
+    read_platform_time_report, sync_comment_mentions,
 };
 use linggan_storage_postgres::Database;
 use std::process::ExitCode;
@@ -15,14 +14,11 @@ const USAGE: &str = "usage:
   linggan-opportunity project-platform-times [--schema SCHEMA]
   linggan-opportunity migrate-comment-mentions [--schema SCHEMA]
   linggan-opportunity sync-comment-mentions [--schema SCHEMA]
-  linggan-opportunity rebuild-problem-metrics --domain UUID [--as-of RFC3339] [--full | --preview] [--schema SCHEMA]
-  linggan-opportunity rebuild-cards --domain UUID --full [--schema SCHEMA]
   linggan-opportunity platform-time-report --domain UUID [--as-of RFC3339] [--tz TZ]
                                             [--periods N] [--schema SCHEMA]";
 
-/// C3 acceptance reports the most recent 12 weeks. This is a reporting window, not a metric
-/// threshold, so it stays out of `metric_definition`.
 const DEFAULT_COVERAGE_PERIODS: i32 = 12;
+const DEFAULT_TIME_ZONE: &str = "Asia/Shanghai";
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -48,8 +44,6 @@ struct Options {
     as_of: Option<String>,
     time_zone: Option<String>,
     periods: Option<i32>,
-    full: bool,
-    preview: bool,
 }
 
 fn parse_options(args: &[String]) -> Result<(&str, Options), String> {
@@ -60,16 +54,6 @@ fn parse_options(args: &[String]) -> Result<(&str, Options), String> {
     let mut index = 0;
     while index < flags.len() {
         let flag = flags[index].as_str();
-        if flag == "--full" {
-            options.full = true;
-            index += 1;
-            continue;
-        }
-        if flag == "--preview" {
-            options.preview = true;
-            index += 1;
-            continue;
-        }
         let value = flags
             .get(index + 1)
             .ok_or_else(|| format!("{flag} requires a value"))?;
@@ -134,37 +118,6 @@ async fn run() -> Result<bool, Box<dyn std::error::Error>> {
             print_json(&report)?;
             Ok(matches)
         }
-        "rebuild-problem-metrics" => rebuild_metrics(&options, opportunity_enabled).await,
-        "rebuild-cards" => {
-            if !opportunity_enabled {
-                return Err("opportunity_card_disabled".into());
-            }
-            if !options.full || options.preview || options.as_of.is_some() {
-                return Err(
-                    "rebuild-cards requires --full and supports only the current snapshot".into(),
-                );
-            }
-            let domain = options
-                .domain
-                .as_deref()
-                .ok_or("rebuild-cards requires --domain")?;
-            let domain = Uuid::parse_str(domain).map_err(|_| "--domain must be a UUID")?;
-            let digest = CommenterDigest::load()?;
-            let database = connect(&options).await?;
-            let report =
-                rebuild_opportunity_cards(&database, domain, &digest, CardRebuildMode::Full)
-                    .await?;
-            print_json(&report)?;
-            if report.remaining != 0 {
-                // Batches already committed stay published; the rest is still queued.
-                eprintln!(
-                    "rebuild-cards not finished: {} problems remain queued; the AI executor \
-                     continues them, or run this command again",
-                    report.remaining
-                );
-            }
-            Ok(true)
-        }
         "platform-time-report" => {
             let domain = options
                 .domain
@@ -176,16 +129,11 @@ async fn run() -> Result<bool, Box<dyn std::error::Error>> {
                 Some(ref as_of) => as_of.clone(),
                 None => current_as_of(&database).await?,
             };
-            let time_zone = match options.time_zone {
-                Some(ref time_zone) => time_zone.clone(),
-                None => {
-                    load_current_metric_definition(&database)
-                        .await
-                        .map_err(|error| error.to_string())?
-                        .params
-                        .period_tz
-                }
-            };
+            let time_zone = options
+                .time_zone
+                .as_deref()
+                .unwrap_or(DEFAULT_TIME_ZONE)
+                .to_owned();
             let report = read_platform_time_report(
                 &database,
                 domain,
@@ -199,39 +147,6 @@ async fn run() -> Result<bool, Box<dyn std::error::Error>> {
         }
         other => Err(format!("unknown command {other}\n{USAGE}").into()),
     }
-}
-
-async fn rebuild_metrics(
-    options: &Options,
-    opportunity_enabled: bool,
-) -> Result<bool, Box<dyn std::error::Error>> {
-    if !opportunity_enabled {
-        return Err("opportunity_card_disabled".into());
-    }
-    let domain = options
-        .domain
-        .as_deref()
-        .ok_or("rebuild-problem-metrics requires --domain")?;
-    let domain = Uuid::parse_str(domain).map_err(|_| "--domain must be a UUID")?;
-    let digest = CommenterDigest::load()?;
-    let database = connect(options).await?;
-    let as_of = match options.as_of {
-        Some(ref value) => value.clone(),
-        None => current_as_of(&database).await?,
-    };
-    if options.full && options.preview {
-        return Err("--full and --preview are mutually exclusive".into());
-    }
-    let mode = if options.preview {
-        RebuildMode::Preview
-    } else if options.full {
-        RebuildMode::Full
-    } else {
-        RebuildMode::Incremental
-    };
-    let report = rebuild_problem_metrics(&database, domain, &as_of, &digest, mode).await?;
-    print_json(&report)?;
-    Ok(true)
 }
 
 fn print_json<T: serde::Serialize>(value: &T) -> Result<(), serde_json::Error> {
@@ -262,27 +177,23 @@ mod tests {
     }
 
     #[test]
-    fn rebuild_full_is_an_explicit_switch() {
+    fn parses_platform_time_report_options() {
         let args = [
-            "rebuild-problem-metrics",
+            "platform-time-report",
             "--domain",
-            "example",
-            "--full",
+            "00000000-0000-4000-8000-000000000001",
+            "--tz",
+            "Asia/Shanghai",
+            "--periods",
+            "12",
             "--schema",
             "proof",
         ]
         .map(str::to_owned);
         let (command, options) = parse_options(&args).unwrap();
-        assert_eq!(command, "rebuild-problem-metrics");
-        assert!(options.full);
+        assert_eq!(command, "platform-time-report");
+        assert_eq!(options.time_zone.as_deref(), Some("Asia/Shanghai"));
+        assert_eq!(options.periods, Some(12));
         assert_eq!(options.schema.as_deref(), Some("proof"));
-        let args = ["rebuild-problem-metrics".to_owned()];
-        let (command, options) = parse_options(&args).unwrap();
-        assert_eq!(command, "rebuild-problem-metrics");
-        assert!(!options.full);
-        assert!(!options.preview);
-        let args = ["rebuild-problem-metrics", "--preview"].map(str::to_owned);
-        let (_, options) = parse_options(&args).unwrap();
-        assert!(options.preview);
     }
 }

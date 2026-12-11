@@ -16,8 +16,8 @@ const tombstone = {
 function json(value: unknown, status = 200) { return Response.json(value, { status }); }
 const missing = () => json({ code: 'problem_not_found' }, 404);
 
-function mount({ data = detailFixture(), week = '2026-11-30', problem = 'synthetic-problem', replies }: {
-  data?: OpportunityDetail; week?: string; problem?: string; replies?: (url: URL) => Response | Promise<Response | undefined> | undefined;
+function mount({ data = detailFixture(), week = '2026-11-30', problem = 'synthetic-problem', hideAdminLinks = false, replies }: {
+  data?: OpportunityDetail; week?: string; problem?: string; hideAdminLinks?: boolean; replies?: (url: URL) => Response | Promise<Response | undefined> | undefined;
 } = {}) {
   const requests: URL[] = [];
   vi.stubGlobal('fetch', vi.fn(async (path: string) => {
@@ -31,7 +31,7 @@ function mount({ data = detailFixture(), week = '2026-11-30', problem = 'synthet
   }));
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const router = createMemoryRouter([{ path: '/opportunity',
-    element: <OpportunityV2DetailRoute domain={domainRef} problem={problem} week={week} />,
+    element: <OpportunityV2DetailRoute domain={domainRef} problem={problem} week={week} hideAdminLinks={hideAdminLinks} />,
   }], { initialEntries: [`/opportunity?problem=${problem}`] });
   render(<QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>);
   return { requests, user: userEvent.setup() };
@@ -218,5 +218,14 @@ describe('机会卡 v2 详情页', () => {
     expect(await screen.findByRole('link', { name: '打开草稿' })).toHaveAttribute('href',
       `/ops/creation?domain=${domainRef}&work=synthetic-draft&view=body`);
     expect(screen.getByRole('button', { name: '标记选错' })).toBeEnabled();
+  });
+
+  it('面向运营成员隐藏管理员语料跳转链接', async () => {
+    const { user } = mount({ hideAdminLinks: true });
+    expect(await screen.findByRole('table', { name: '评论' })).toBeVisible();
+    expect(screen.queryByRole('link', { name: '查看原评论' })).toBeNull();
+    await user.click(screen.getByRole('tab', { name: '涉及作品' }));
+    expect(await screen.findByRole('table', { name: '涉及作品' })).toBeVisible();
+    expect(screen.queryByRole('link', { name: '打开作品' })).toBeNull();
   });
 });

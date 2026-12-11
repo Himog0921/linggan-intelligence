@@ -6,9 +6,10 @@ use axum::{
     extract::{Path, Query, Request, State, rejection::QueryRejection},
     http::StatusCode,
     middleware::{self, Next},
-    response::Response,
+    response::{IntoResponse, Response},
     routing::get,
 };
+use linggan_evidence::observation_domain::{read_observation_domains, resolve_current_domain};
 use linggan_intelligence::opportunity::v2_read::{
     CommentQuery, PageQuery, ReadError, read_comments, read_detail, read_week, read_works,
 };
@@ -19,18 +20,17 @@ use uuid::Uuid;
 
 #[derive(Clone)]
 struct Gate {
-    v1: bool,
-    v2: bool,
+    enabled: bool,
     signing: OpportunityAccess,
 }
 
-pub(super) fn routes(v1: bool, v2: bool) -> Router<LocalWebState> {
+pub(super) fn routes(enabled: bool) -> Router<LocalWebState> {
     let gate = Arc::new(Gate {
-        v1,
-        v2,
-        signing: OpportunityAccess::new(v1 && v2),
+        enabled,
+        signing: OpportunityAccess::new(enabled),
     });
     let protected = Router::new()
+        .route("/api/local/opportunity/v2/domains", get(domains))
         .route(
             "/api/local/opportunity/v2/domains/{domain}/weeks/{week}",
             get(week),
@@ -56,22 +56,26 @@ pub(super) fn routes(v1: bool, v2: bool) -> Router<LocalWebState> {
 }
 
 async fn guard(State(gate): State<Arc<Gate>>, request: Request, next: Next) -> Response {
-    if !gate.v1 {
+    if !gate.enabled {
         return local_read_json_error(StatusCode::NOT_FOUND, "opportunity_card_disabled");
-    }
-    if !gate.v2 {
-        return local_read_json_error(StatusCode::NOT_FOUND, "opportunity_v2_disabled");
     }
     next.run(request).await
 }
 
 async fn status(Extension(gate): Extension<Arc<Gate>>) -> Json<Value> {
-    Json(json!({"enabled":gate.v1 && gate.v2}))
+    Json(json!({"enabled": gate.enabled}))
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct EmptyQuery {}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DomainsQuery {
+    #[serde(default)]
+    domain: Option<String>,
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -104,7 +108,7 @@ fn failure(error: ReadError) -> Response {
 
 fn respond(gate: &Gate, result: Result<Value, ReadError>) -> Response {
     match result {
-        Ok(value) => reply(&gate.signing, Ok(value)),
+        Ok(value) => reply(&gate.signing, value),
         Err(error) => failure(error),
     }
 }
@@ -125,6 +129,39 @@ fn verify(gate: &Gate, cursor: &mut Option<String>) -> Result<(), ReadError> {
         *cursor = Some(gate.signing.verify(&token).map_err(|_| ReadError::Cursor)?);
     }
     Ok(())
+}
+
+async fn domains(
+    State(state): State<LocalWebState>,
+    query: Result<Query<DomainsQuery>, QueryRejection>,
+) -> Response {
+    let Ok(Query(query)) = query else {
+        return failure(ReadError::Query);
+    };
+    let Some(db) = state.database.database() else {
+        return no_database();
+    };
+    let list = match read_observation_domains(db).await {
+        Ok(list) => list,
+        Err(_) => {
+            return local_read_json_error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "domain_read_unavailable",
+            );
+        }
+    };
+    let selected = resolve_current_domain(&list, query.domain.as_deref());
+    Json(json!({
+        "domains": list.iter().map(|domain| json!({
+            "domainRef": domain.domain_ref,
+            "name": domain.name,
+            "status": domain.status,
+            "targetCount": domain.target_count,
+            "sampleCount": domain.sample_count,
+        })).collect::<Vec<_>>(),
+        "selectedDomain": selected.map(|domain| domain.domain_ref),
+    }))
+    .into_response()
 }
 
 async fn week(

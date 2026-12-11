@@ -146,6 +146,7 @@ if __name__ == "__main__":
     else:
         CSS.write_text(result)
         doc = SOURCE / "tokens.md"
-        text = doc.read_text()
-        text = re.sub(r"```css\n[\s\S]*?\n```", lambda _: "```css\n" + result.rstrip() + "\n```", text, count=1)
-        doc.write_text(text)
+        if doc.exists():
+            text = doc.read_text()
+            text = re.sub(r"```css\n[\s\S]*?\n```", lambda _: "```css\n" + result.rstrip() + "\n```", text, count=1)
+            doc.write_text(text)

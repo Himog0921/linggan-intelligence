@@ -32,7 +32,7 @@ impl Case {
             .await
             .unwrap();
         publish_snapshot(&db, problem).await;
-        let router = app(true, true, Some(&db));
+        let router = app(true, Some(&db));
         let domain_path = format!("{BASE}/domains/{DOMAIN}");
         assert_current_picked(&router, &db, &format!("{domain_path}/weeks/current")).await;
         let (first,queued):(Uuid,Uuid)=sqlx::query_as(

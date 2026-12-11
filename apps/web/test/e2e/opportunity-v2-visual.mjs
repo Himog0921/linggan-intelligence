@@ -110,8 +110,16 @@ try {
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   const replies = {
+    '/api/local/auth/session': {
+      authenticated: true,
+      member: { ref: 'synthetic-admin', displayName: '合成管理员', role: 'admin' },
+    },
     '/api/local/opportunity/status': { enabled: true },
     '/api/local/opportunity/v2/status': { enabled: true },
+    '/api/local/opportunity/v2/domains': {
+      domains: [{ domainRef, name: 'ADHD', status: 'active', targetCount: 0, sampleCount: 0 }],
+      selectedDomain: domainRef,
+    },
     '/api/local/corpus/shell': {
       domains: [{ domainRef, name: 'ADHD', status: 'active', targetCount: 0, sampleCount: 0 }],
       selectedDomain: domainRef, collectionState: '观察中',

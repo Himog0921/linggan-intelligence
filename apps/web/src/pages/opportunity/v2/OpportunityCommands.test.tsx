@@ -19,8 +19,8 @@ function reply(overrides: Partial<CommandReceipt> = {}): Omit<CommandReceipt, 'r
     pick: null, backfill: null, shortfall: false, effectiveWeek: null, ...overrides };
 }
 
-function setup({ page = weekPageFixture(), detail, post }: {
-  page?: WeekPage; detail?: OpportunityDetail;
+function setup({ page = weekPageFixture(), detail, hideAdminLinks = false, post }: {
+  page?: WeekPage; detail?: OpportunityDetail; hideAdminLinks?: boolean;
   post: (index: number, requestRef: string) => Response | Promise<Response>;
 }) {
   const user = userEvent.setup();
@@ -42,8 +42,8 @@ function setup({ page = weekPageFixture(), detail, post }: {
   }));
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<QueryClientProvider client={client}><MemoryRouter>{detail
-    ? <OpportunityV2DetailRoute domain={domainRef} problem={detail.problemRef} week="current" />
-    : <OpportunityV2Home domain={domainRef} week="current" />}
+    ? <OpportunityV2DetailRoute domain={domainRef} problem={detail.problemRef} week="current" hideAdminLinks={hideAdminLinks} />
+    : <OpportunityV2Home domain={domainRef} week="current" hideAdminLinks={hideAdminLinks} />}
   </MemoryRouter></QueryClientProvider>);
   return { user, writes, readWeek, client };
 }
@@ -130,7 +130,6 @@ describe('机会卡 v2 命令', () => {
     { label: '领取', status: 401, code: 'not_authenticated', text: '请先登录再操作。' },
     { label: '领取', status: 404, code: 'pick_not_found', text: '找不到这条入选记录。' },
     { label: '领取', status: 404, code: 'opportunity_card_disabled', text: '机会卡当前未启用。' },
-    { label: '领取', status: 404, code: 'opportunity_v2_disabled', text: '机会卡新版当前未启用。' },
     { label: '领取', status: 409, code: 'request_identity_conflict', text: '请求标识已用于另一项操作。' },
     { label: '撤销', status: 404, code: 'decision_not_found', text: '找不到这条决定。' },
     { label: '撤销', status: 409, code: 'not_undoable', text: '这条决定当前无法撤销。' },
@@ -256,11 +255,11 @@ describe('机会卡 v2 命令', () => {
 
   it('重读返回开关关闭时隐藏旧卡片并提供重试入口', async () => {
     const { user, readWeek } = setup({ post: (_, requestRef) => {
-      readWeek.mockImplementation(() => Response.json({ code: 'opportunity_v2_disabled' }, { status: 404 }));
+      readWeek.mockImplementation(() => Response.json({ code: 'opportunity_card_disabled' }, { status: 404 }));
       return Response.json({ requestRef, ...reply({ pick: pickCard({ status: 'writing', owner }) }) });
     } });
     await user.click(await screen.findByRole('button', { name: '领取' }));
-    expect(await screen.findByText('机会卡新版当前未启用。')).toBeVisible();
+    expect(await screen.findByText('机会卡当前未启用。')).toBeVisible();
     expect(screen.queryByRole('link', { name: pickCard().problem })).toBeNull();
     expect(screen.getByRole('button', { name: '重试' })).toBeEnabled();
   });
@@ -326,5 +325,20 @@ describe('机会卡 v2 命令', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.getByRole('button', { name: '标记选错' })).toHaveFocus();
     expect(writes).toEqual([]);
+  });
+
+  it('运营成员标记归并错误时不显示管理员评论研究链接', async () => {
+    const { user, readWeek } = setup({
+      hideAdminLinks: true,
+      post: (_index, requestRef) => {
+        readWeek.mockReturnValue(weekPageFixture({ picks: [], handled: [{ ...handling, decisionRef: 'decision' }] }));
+        return Response.json({ requestRef, ...reply({ pick: pickCard({ status: 'withdrawn', actions: [] }) }) });
+      },
+    });
+    const dialog = await openCorrection(user, '标记选错');
+    await user.click(within(dialog).getByRole('radio', { name: '问题归并错了' }));
+    await user.click(within(dialog).getByRole('button', { name: '确认标记选错' }));
+    expect(await screen.findByText('已标记选错。')).toBeVisible();
+    expect(screen.queryByRole('link', { name: '去评论研究核对归并' })).toBeNull();
   });
 });

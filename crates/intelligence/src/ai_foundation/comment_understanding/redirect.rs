@@ -123,10 +123,6 @@ pub async fn approve_consolidation(
     let Some(redirect) = redirect else {
         return Err(FoundationError::Conflict);
     };
-    sqlx::query("INSERT INTO linggan_opportunity_card_source_event(event_kind,event_key) VALUES('domain',$1)")
-        .bind(request.domain_ref.to_string())
-        .execute(&mut *command.tx)
-        .await?;
     command
         .finish(json!({"redirectRef":redirect,"fromProblemRef":loser,"toProblemRef":winner}))
         .await

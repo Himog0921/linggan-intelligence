@@ -153,11 +153,11 @@ pub fn opportunity_queue(o: &OpportunityQueue) -> Signal {
         _ if !o.projection_enabled => (
             SignalState::Warn,
             format!(
-                "机会卡投影未开启（LINGGAN_OPPORTUNITY_CARD），{} 条变更不会被消费",
+                "机会卡投影未开启（LINGGAN_OPPORTUNITY_CARD），{} 个待投影领域不会被刷新",
                 o.queued
             ),
         ),
-        _ if o.queued == 0 => (SignalState::Ok, "机会卡变更队列为空".to_owned()),
+        _ if o.queued == 0 => (SignalState::Ok, "机会卡快照无待投影领域".to_owned()),
         None => {
             return Signal::unknown("opportunity_card_queue", "opportunity", "queue_age_missing");
         }
@@ -168,7 +168,7 @@ pub fn opportunity_queue(o: &OpportunityQueue) -> Signal {
                 OPPORTUNITY_QUEUE_ALERT_SECONDS,
             ),
             format!(
-                "{} 条机会卡变更待投影，最早已等 {} 小时",
+                "{} 个领域的机会卡快照待投影，最早已等 {} 小时",
                 o.queued,
                 hours(age)
             ),

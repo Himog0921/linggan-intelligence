@@ -119,7 +119,7 @@ if [[ "${1:-}" == --v2-snapshot ]]; then
 fi
 
 if [[ "${1:-}" != --v2-selection ]]; then
-  cargo test -p linggan-api --locked -- --exact local_web::opportunity_api::v2::tests::flags_are_independent
+  cargo test -p linggan-api --locked -- --exact local_web::opportunity_api::v2::tests::feature_flag_gates_v2_routes_and_status
   cargo test -p linggan-api --locked -- --ignored --exact \
     local_web::opportunity_api::v2::tests::postgres_read_routes --test-threads=1 --nocapture
 fi
@@ -145,19 +145,7 @@ LOCAL_001_PROOF_DATABASE_URL="$OPPORTUNITY_PROOF_DATABASE_URL" \
 cargo test -p linggan-intelligence --test opportunity_postgres --locked -- --ignored --test-threads=1
 cargo test -p linggan-intelligence --test opportunity_mentions_postgres --locked -- --ignored --test-threads=1
 cargo test -p linggan-intelligence --test opportunity_asof_postgres --locked -- --ignored --test-threads=1
-cargo test -p linggan-intelligence --lib --locked -- --ignored \
-  opportunity::card::snapshot::tests:: --test-threads=1
-cargo test -p linggan-intelligence --lib --locked -- --ignored \
-  opportunity::card::groups::tests:: --test-threads=1
-cargo test -p linggan-intelligence --lib --locked -- --ignored --exact \
-  ai_foundation::executor::service::opportunity_sync::tests::scheduled_period_index_repair_discovers_legacy_writer --test-threads=1
 cargo build -p linggan-worker --bin linggan-opportunity --locked
-proof_target_dir="${CARGO_TARGET_DIR:-$project_root/target}"
-[[ "$proof_target_dir" = /* ]] || proof_target_dir="$project_root/$proof_target_dir"
-export OPPORTUNITY_TEST_WORKER_BIN="$proof_target_dir/debug/linggan-opportunity"
-cargo test -p linggan-intelligence --test opportunity_metrics_postgres --locked -- --ignored --test-threads=1
-cargo test -p linggan-api --locked -- --ignored --exact \
-  local_web::opportunity_api::tests::enabled_routes_return_cards_and_guard_changed_pages --test-threads=1
 LOCAL_001_PROOF_DATABASE_URL="$OPPORTUNITY_PROOF_DATABASE_URL" \
   cargo test -p linggan-evidence --test creator_discovery_postgres --locked \
     -- --ignored --exact profile_only_author_uses_the_shared_as_of_owner --test-threads=1
@@ -188,18 +176,6 @@ LOCAL_001_PROOF_DATABASE_URL="$OPPORTUNITY_PROOF_DATABASE_URL" LINGGAN_LOCAL_MED
   cargo test -p linggan-api --locked malformed_discovery_cannot_break_detail_or_supply_reobservation_authority \
     -- --ignored --test-threads=1
 echo "Synthetic API media fixtures retained: $proof_media_dir"
-
-# Exercise Opportunity source-gate activation and draining with an owned key.
-proof_support_dir="$(mktemp -d "${TMPDIR:-/tmp}/linggan-opportunity-support.XXXXXXXX")"
-chmod 700 "$proof_support_dir"
-mkdir -m 700 "$proof_support_dir/opportunity"
-openssl rand 32 > "$proof_support_dir/opportunity/commenter-digest.key"
-chmod 600 "$proof_support_dir/opportunity/commenter-digest.key"
-LOCAL_001_PROOF_DATABASE_URL="$OPPORTUNITY_PROOF_DATABASE_URL" \
-  LINGGAN_SUPPORT_DIR="$proof_support_dir" LINGGAN_OPPORTUNITY_CARD=enabled \
-  AI_FOUNDATION_PROOF_NODE="$(command -v node)" \
-  cargo test -p linggan-intelligence --test opportunity_event_gate_postgres --locked \
-    -- --ignored --test-threads=1
 
 LINGGAN_LOCAL_DATABASE_URL="$OPPORTUNITY_PROOF_DATABASE_URL" \
   cargo run -q -p linggan-worker --bin linggan-opportunity --locked -- \
