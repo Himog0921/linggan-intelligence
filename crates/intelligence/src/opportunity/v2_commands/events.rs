@@ -1,7 +1,10 @@
 use super::{Command, CommandError, CorrectionReason, Outcome, Tx};
 use crate::{
     content_workbench::{CreateRequest, WorkDocument, create_work_as_in},
-    opportunity::weekly_selection::create_idea,
+    opportunity::{
+        topic_pool::{SourceKind, TopicPoolPolicy},
+        weekly_selection::create_idea,
+    },
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -10,14 +13,16 @@ use uuid::Uuid;
 
 struct Pick {
     id: Uuid,
-    problem: Uuid,
+    source_kind: SourceKind,
+    source_ref: Uuid,
+    problem: Option<Uuid>,
     week: String,
     current: bool,
     status: String,
     correction: Option<Uuid>,
     published: bool,
     rank: i32,
-    current_problem: Uuid,
+    current_ref: Uuid,
     version: String,
     idea: Option<Uuid>,
     restricted: bool,
@@ -25,16 +30,47 @@ struct Pick {
 
 async fn pick(tx: &mut Tx<'_>, domain: Uuid, id: Uuid) -> Result<Option<Pick>, sqlx::Error> {
     let row = sqlx::query(
-        "SELECT s.problem_ref,to_char(s.week,'YYYY-MM-DD') AS week,
+        "SELECT s.source_kind, s.source_ref, s.problem_ref, to_char(s.week,'YYYY-MM-DD') AS week,
                 s.week=date_trunc('week',statement_timestamp() AT TIME ZONE 'Asia/Shanghai')::date AS current,
-                s.status,s.correction_ref,s.is_published,d.rank_position,d.policy_version,
-                s.creation_idea_ref,res.current_ref,
-                (w.problem_ref IS NOT NULL OR target.problem_ref IS NOT NULL) AS restricted
+                s.status, s.correction_ref, s.is_published, d.rank_position, d.policy_version,
+                s.creation_idea_ref, coalesce(res.current_ref, s.source_ref) AS current_ref,
+                CASE s.source_kind
+                    WHEN 'comment_problem' THEN (w.problem_ref IS NOT NULL OR target.problem_ref IS NOT NULL)
+                    WHEN 'own_hit' THEN NOT EXISTS (
+                        SELECT 1
+                        FROM linggan_ops_publication pub
+                        LEFT JOIN linggan_ops_account acc ON acc.account_ref = pub.account_ref
+                        WHERE pub.publication_ref = s.source_ref
+                          AND coalesce(pub.native_business_domain_ref, acc.domain_ref) = s.domain_ref
+                          AND pub.merged_into_ref IS NULL
+                          AND pub.missing_since_batch_ref IS NULL
+                          AND (pub.source_system <> 'linggan_native' OR pub.native_record_state = 'active')
+                          AND (acc.account_ref IS NULL OR acc.ledger_state IN ('in_ledger', 'native_active'))
+                    )
+                    WHEN 'external_hit' THEN EXISTS (
+                        SELECT 1
+                        FROM collection_material_retirement ret
+                        WHERE ret.content_public_ref = s.source_ref
+                          AND NOT EXISTS (
+                              SELECT 1 FROM linggan_material_content_detail dt
+                              WHERE dt.content_public_ref = s.source_ref
+                                AND dt.created_at > ret.decided_at
+                          )
+                    )
+                    WHEN 'manual_seed' THEN EXISTS (
+                        SELECT 1 FROM linggan_topic_pool_manual_seed_withdrawal mw
+                        WHERE mw.seed_ref = s.source_ref
+                    )
+                    ELSE true
+                END AS restricted
          FROM linggan_opportunity_v2_pick_state s
          JOIN linggan_opportunity_v2_decision d ON d.decision_ref=s.pick_ref
-         JOIN linggan_comment_problem_resolution res ON res.problem_ref=s.problem_ref
-         LEFT JOIN linggan_comment_problem_withdrawn_source w ON w.problem_ref=s.problem_ref
-         LEFT JOIN linggan_comment_problem_withdrawn_source target ON target.problem_ref=res.current_ref
+         LEFT JOIN linggan_comment_problem_resolution res
+           ON s.source_kind='comment_problem' AND res.problem_ref=s.problem_ref
+         LEFT JOIN linggan_comment_problem_withdrawn_source w
+           ON s.source_kind='comment_problem' AND w.problem_ref=s.problem_ref
+         LEFT JOIN linggan_comment_problem_withdrawn_source target
+           ON s.source_kind='comment_problem' AND target.problem_ref=res.current_ref
          WHERE s.domain_ref=$1 AND s.pick_ref=$2",
     )
     .bind(domain)
@@ -42,8 +78,14 @@ async fn pick(tx: &mut Tx<'_>, domain: Uuid, id: Uuid) -> Result<Option<Pick>, s
     .fetch_optional(&mut **tx)
     .await?;
     row.map(|r| {
+        let kind_str: String = r.try_get("source_kind")?;
+        let source_kind = SourceKind::parse(&kind_str).ok_or_else(|| {
+            sqlx::Error::Decode(format!("unknown opportunity source_kind: {kind_str}").into())
+        })?;
         Ok(Pick {
             id,
+            source_kind,
+            source_ref: r.try_get("source_ref")?,
             problem: r.try_get("problem_ref")?,
             week: r.try_get("week")?,
             current: r.try_get("current")?,
@@ -51,7 +93,7 @@ async fn pick(tx: &mut Tx<'_>, domain: Uuid, id: Uuid) -> Result<Option<Pick>, s
             correction: r.try_get("correction_ref")?,
             published: r.try_get("is_published")?,
             rank: r.try_get("rank_position")?,
-            current_problem: r.try_get("current_ref")?,
+            current_ref: r.try_get("current_ref")?,
             version: r.try_get("policy_version")?,
             idea: r.try_get("creation_idea_ref")?,
             restricted: r.try_get("restricted")?,
@@ -103,9 +145,13 @@ pub(super) async fn apply(
         }
         Command::Dispute { problem, .. } => {
             // B1/B6 have no external-answer projection on this baseline.
-            let exists:bool=sqlx::query_scalar(
+            let exists: bool = sqlx::query_scalar(
                 "SELECT EXISTS(SELECT 1 FROM linggan_comment_problem_definition WHERE domain_ref=$1 AND problem_ref=$2)",
-            ).bind(domain).bind(problem).fetch_one(&mut **tx).await?;
+            )
+            .bind(domain)
+            .bind(problem)
+            .fetch_one(&mut **tx)
+            .await?;
             Ok(if exists {
                 Outcome::rejected(422, "dispute_target_invalid", None)
             } else {
@@ -172,8 +218,8 @@ async fn claim(tx: &mut Tx<'_>, ctx: &CommandContext, row: &Pick) -> Result<Outc
     }
     let work = match row.idea {
         Some(idea_ref) => {
-            // The problem label is revocable comment evidence; use the same neutral slot title
-            // as create_idea so withdrawing the source later never leaks comment text in drafts.
+            // The source title may be revocable evidence; use the same neutral slot title
+            // as create_idea so withdrawing the source later never leaks text in drafts.
             let title = format!("机会卡 {} · 第 {} 名", row.week, row.rank);
             let made = create_work_as_in(
                 tx,
@@ -231,7 +277,8 @@ async fn correct(
         ));
     }
     let queue = if row.current && !row.published {
-        pick_queue_head(tx, ctx.domain, &row.week).await?
+        let policy = TopicPoolPolicy::load_in(tx, ctx.domain).await?;
+        pick_queue_head(tx, ctx.domain, &row.week, row.source_kind, policy.fallback_order).await?
     } else {
         None
     };
@@ -260,14 +307,22 @@ async fn undo(
     ctx: &CommandContext,
     correction: Uuid,
 ) -> Result<Outcome, CommandError> {
-    let target: Option<(Uuid,bool,bool,bool)> = sqlx::query_as(
+    let target: Option<(Uuid, bool, bool, bool)> = sqlx::query_as(
         "SELECT pick_ref,active,withdrew,backfill_committed FROM linggan_opportunity_v2_correction_state
          WHERE domain_ref=$1 AND decision_ref=$2",
-    ).bind(ctx.domain).bind(correction).fetch_optional(&mut **tx).await?;
+    )
+    .bind(ctx.domain)
+    .bind(correction)
+    .fetch_optional(&mut **tx)
+    .await?;
     let Some((pick_id, active, withdrew, backfill_committed)) = target else {
-        let exists:bool=sqlx::query_scalar(
+        let exists: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM linggan_opportunity_v2_decision WHERE domain_ref=$1 AND decision_ref=$2)",
-        ).bind(ctx.domain).bind(correction).fetch_one(&mut **tx).await?;
+        )
+        .bind(ctx.domain)
+        .bind(correction)
+        .fetch_one(&mut **tx)
+        .await?;
         return Ok(if exists {
             Outcome::rejected(409, "not_undoable", None)
         } else {
@@ -357,15 +412,17 @@ async fn append(
     };
     sqlx::query_scalar(
         "INSERT INTO linggan_opportunity_v2_decision
-          (decision_ref,request_ref,domain_ref,problem_ref,week,result,pick_status,matched_rule,policy_version,
-           actor_type,actor_member_ref,creation_idea_ref,creation_work_ref,pick_ref,related_decision_ref,
-           correction_reason,note,rank_position,decided_at)
-         VALUES (gen_random_uuid(),$1,$2,$3,$4::date,$5,$6,$7,$8,'human',$9,$10,$11,$12,$13,$14,$15,$16,clock_timestamp())
+          (decision_ref,request_ref,domain_ref,problem_ref,source_kind,source_ref,week,result,
+           pick_status,matched_rule,policy_version,actor_type,actor_member_ref,creation_idea_ref,
+           creation_work_ref,pick_ref,related_decision_ref,correction_reason,note,rank_position,decided_at)
+         VALUES (gen_random_uuid(),$1,$2,$3,$4,$5,$6::date,$7,$8,$9,$10,'human',$11,$12,$13,$14,$15,$16,$17,$18,clock_timestamp())
          RETURNING decision_ref",
     )
     .bind(ctx.request)
     .bind(ctx.domain)
     .bind(pick.problem)
+    .bind(pick.source_kind.as_str())
+    .bind(pick.source_ref)
     .bind(&pick.week)
     .bind(result)
     .bind(status)
@@ -384,7 +441,9 @@ async fn append(
 }
 
 struct Queued {
-    problem: Uuid,
+    source_kind: SourceKind,
+    source_ref: Uuid,
+    problem: Option<Uuid>,
     rank: i32,
     works: Option<i64>,
     facts: Value,
@@ -394,16 +453,43 @@ async fn pick_queue_head(
     tx: &mut Tx<'_>,
     domain: Uuid,
     week: &str,
+    preferred_kind: SourceKind,
+    fallback_order: [SourceKind; 3],
 ) -> Result<Option<Queued>, sqlx::Error> {
-    let row=sqlx::query(
-        "SELECT q.problem_ref,q.rank_position,d.works,d.why_facts
+    let mut order: Vec<&'static str> = Vec::with_capacity(4);
+    order.push(preferred_kind.as_str());
+    for kind in fallback_order {
+        let s = kind.as_str();
+        if !order.contains(&s) {
+            order.push(s);
+        }
+    }
+    let manual = SourceKind::ManualSeed.as_str();
+    if !order.contains(&manual) {
+        order.push(manual);
+    }
+
+    let row = sqlx::query(
+        "SELECT q.source_kind, q.source_ref, q.problem_ref, q.rank_position, d.works, d.why_facts
          FROM linggan_opportunity_v2_available_queue q
          JOIN linggan_opportunity_v2_decision d USING(decision_ref)
          WHERE q.domain_ref=$1 AND q.week=$2::date AND d.why_facts IS NOT NULL AND q.rank_position IS NOT NULL
-         ORDER BY q.rank_position,q.problem_ref,q.decision_ref LIMIT 1",
-    ).bind(domain).bind(week).fetch_optional(&mut **tx).await?;
+         ORDER BY array_position($3::text[], q.source_kind) NULLS LAST, q.rank_position, q.source_ref, q.decision_ref
+         LIMIT 1",
+    )
+    .bind(domain)
+    .bind(week)
+    .bind(&order)
+    .fetch_optional(&mut **tx)
+    .await?;
     row.map(|r| {
+        let kind_str: String = r.try_get("source_kind")?;
+        let source_kind = SourceKind::parse(&kind_str).ok_or_else(|| {
+            sqlx::Error::Decode(format!("unknown queued source_kind: {kind_str}").into())
+        })?;
         Ok(Queued {
+            source_kind,
+            source_ref: r.try_get("source_ref")?,
             problem: r.try_get("problem_ref")?,
             rank: r.try_get("rank_position")?,
             works: r.try_get("works")?,
@@ -429,18 +515,45 @@ async fn backfill(
     )
     .await?;
     queued.facts["rank"]["inQueue"] = json!(false);
+    if queued.source_kind != row.source_kind
+        && row.source_kind != SourceKind::ManualSeed
+        && queued.facts.get("source").is_some_and(Value::is_object)
+    {
+        queued.facts["source"]["fallbackFrom"] = json!(row.source_kind.as_str());
+    }
     // Resolve the title at read time; the decision may outlive permission to display it.
-    queued.facts["backfill"] = json!({"replacedPickRef":row.id,"replacedProblem":"",
-        "replacedProblemRef":row.current_problem,
-        "replacedRank":row.rank,"cause":"marked_wrong","reason":reason,"note":note});
-    let id=sqlx::query_scalar(
+    queued.facts["backfill"] = json!({
+        "replacedPickRef": row.id,
+        "replacedProblem": "",
+        "replacedProblemRef": row.current_ref,
+        "replacedSourceKind": row.source_kind.as_str(),
+        "replacedSourceRef": row.current_ref,
+        "replacedRank": row.rank,
+        "cause": "marked_wrong",
+        "reason": reason,
+        "note": note,
+    });
+    let id = sqlx::query_scalar(
         "INSERT INTO linggan_opportunity_v2_decision
-           (decision_ref,request_ref,domain_ref,problem_ref,week,result,pick_status,matched_rule,policy_version,
-            actor_type,creation_idea_ref,related_decision_ref,rank_position,works,why_facts,decided_at)
-         VALUES (gen_random_uuid(),gen_random_uuid(),$1,$2,$3::date,'backfilled','awaiting_claim','marked_wrong_backfill',
-           $4,'system',$5,$6,$7,$8,$9,clock_timestamp()) RETURNING decision_ref",
-    ).bind(ctx.domain).bind(queued.problem).bind(&row.week).bind(&row.version)
-        .bind(idea).bind(correction).bind(queued.rank).bind(queued.works).bind(queued.facts)
-        .fetch_one(&mut **tx).await?;
+           (decision_ref,request_ref,domain_ref,problem_ref,source_kind,source_ref,week,result,
+            pick_status,matched_rule,policy_version,actor_type,creation_idea_ref,
+            related_decision_ref,rank_position,works,why_facts,decided_at)
+         VALUES (gen_random_uuid(),gen_random_uuid(),$1,$2,$3,$4,$5::date,'backfilled','awaiting_claim',
+                 'marked_wrong_backfill',$6,'system',$7,$8,$9,$10,$11,clock_timestamp())
+         RETURNING decision_ref",
+    )
+    .bind(ctx.domain)
+    .bind(queued.problem)
+    .bind(queued.source_kind.as_str())
+    .bind(queued.source_ref)
+    .bind(&row.week)
+    .bind(&row.version)
+    .bind(idea)
+    .bind(correction)
+    .bind(queued.rank)
+    .bind(queued.works)
+    .bind(queued.facts)
+    .fetch_one(&mut **tx)
+    .await?;
     Ok(id)
 }

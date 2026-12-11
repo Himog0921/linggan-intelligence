@@ -422,6 +422,10 @@ pub(super) const FULL_MIGRATIONS: &str = concat!(
     "\n",
     include_str!("../../../../database/migrations/0282_optimize_comment_problem_current_view.sql"),
     "\n",
+    include_str!("../../../../database/migrations/0283_topic_pool_multi_source_candidates.sql"),
+    "\n",
+    include_str!("../../../../database/migrations/0284_opportunity_v2_decision_multi_source.sql"),
+    "\n",
     "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES\n",
     "('0001_scope_001_capture_evidence', 'a0deb8d5bf6cbd3bc0b8343691167fe02170abe7469f7ba270017dada442cd98'),\n",
     "('0002_local_001_discovery', '26ae29e0e00bddd2804aebc5576e8868936af746858e61cc24769579333ecdbe'),\n",
@@ -636,4 +640,6 @@ pub(super) const FULL_MIGRATIONS: &str = concat!(
     "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0280_retire_opportunity_v1','0125826bd761529b1b4b73c4d676bf0b38800dd2b3d8a889a36b9a44cfd99cc8');\n",
     "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0281_opportunity_v2_multi_member_claim','017bc2eed0a9204305ba377e8b0d721fc1ad59d13d58d3ba55e5b1416bcbb909');\n",
     "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0282_optimize_comment_problem_current_view','34a7a8189ddf7290f72c55c9c84caf302614db345621eee6303df3d72cab82fd');\n",
+    "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0283_topic_pool_multi_source_candidates','225f321cdd7760496dc2c8e99adb699d9a0f2a0fbc8114dd7282088a668c2474');\n",
+    "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0284_opportunity_v2_decision_multi_source','8ad0bd23180a6f5310ae0c860d85ddf7e82292b69251869054a4ac7af06bf816');\n",
 );

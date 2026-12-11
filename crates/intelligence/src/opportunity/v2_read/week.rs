@@ -1,9 +1,10 @@
 use super::{
-    Generation, MIN_EXPLORATION, POLICY_VERSION, ReadError, SAMPLE_SMALL, Tx, WITHDRAWN_LABEL,
-    begin, generation, rules, week_meta,
+    Generation, POLICY_VERSION, ReadError, SAMPLE_SMALL, Tx, WITHDRAWN_LABEL, begin, generation,
+    rules, week_meta,
 };
-use crate::opportunity::weekly_selection::protection::{
-    AutoProtection, NotEvaluable, ProtectionRule,
+use crate::opportunity::{
+    topic_pool::TopicPoolPolicy,
+    weekly_selection::protection::{AutoProtection, NotEvaluable, ProtectionRule},
 };
 use linggan_storage_postgres::Database;
 use serde::Deserialize;
@@ -12,8 +13,11 @@ use sqlx::{Row, postgres::PgRow};
 use uuid::Uuid;
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct ChoiceReport {
     protection: AutoProtection,
+    #[serde(default)]
+    bucket_summary: Option<Value>,
 }
 
 pub async fn read_week(db: &Database, domain: Uuid, requested: &str) -> Result<Value, ReadError> {
@@ -41,7 +45,11 @@ pub async fn read_week_for(
         .transpose()?;
     let is_planning = is_current && receipt.is_none();
     let choices = if is_planning {
-        json!({"picks":[],"queue":[],"ineligible":[],"ineligibleTotal":0,"handled":[],"validPicks":0,"claimed":0,"backfills":0,"shortfall":0})
+        json!({
+            "picks":[],"queue":[],"ineligible":[],"ineligibleTotal":0,"handled":[],
+            "validPicks":0,"claimed":0,"backfills":0,"shortfall":0,
+            "bySource":{"ownHit":0,"externalHit":0,"commentProblem":0,"manualSeed":0}
+        })
     } else {
         decisions(&mut tx, domain, week, None, is_current, None, viewer).await?
     };
@@ -50,21 +58,28 @@ pub async fn read_week_for(
     } else {
         None
     };
+    let active_policy = TopicPoolPolicy::load_in(&mut tx, domain).await?;
     let quota: Option<i32> = row.try_get("quota")?;
-    let quota = quota.unwrap_or(MIN_EXPLORATION);
+    let quota = quota.unwrap_or(active_policy.weekly_quota);
     let policy: Option<String> = row.try_get("policy_version")?;
     let picked_at: Option<String> = row.try_get("picked_at")?;
     let data = data(&row, snapshot, is_planning, is_current)?;
     let performance = performance(&row)?;
     let protection = auto_protection(receipt.as_ref().map(|r| r.protection), picked_at.as_deref());
+    let bucket_summary = receipt.as_ref().and_then(|r| r.bucket_summary.clone());
     meta["pickedAt"] = json!(picked_at);
     Ok(json!({
         "domain":{"domainRef":domain,"name":name}, "week":meta,
         "availableWeeks":row.try_get::<Value,_>("available_weeks")?,
-        "rules":rules(policy.as_deref().unwrap_or(POLICY_VERSION),quota),
+        "rules":rules(policy.as_deref().unwrap_or(POLICY_VERSION),quota,&active_policy),
+        "policy":active_policy,
+        "bucketSummary":bucket_summary,
         "data":data,
-        "weekStats":{"validPicks":choices["validPicks"],"quota":quota,"published":null,
-                     "claimed":choices["claimed"],"backfills":choices["backfills"],"shortfall":choices["shortfall"]},
+        "weekStats":{
+            "validPicks":choices["validPicks"],"quota":quota,"published":null,
+            "claimed":choices["claimed"],"backfills":choices["backfills"],"shortfall":choices["shortfall"],
+            "bySource":choices["bySource"]
+        },
         "performance":performance, "autoProtection":protection,
         "handled":choices["handled"], "picks":choices["picks"], "queue":choices["queue"],
         "ineligible":choices["ineligible"], "ineligibleTotal":choices["ineligibleTotal"]

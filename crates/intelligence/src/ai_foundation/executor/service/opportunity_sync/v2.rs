@@ -4,8 +4,8 @@ use super::FailureLog;
 use crate::{
     comment_study_source::ADHD_DOMAIN_REF,
     opportunity::{
-        CommenterDigest, mark_v2_projection_pending, project_comment_mentions_for_domain,
-        refresh_v2_snapshot,
+        CommenterDigest, active_domains, mark_v2_projection_pending,
+        project_comment_mentions_for_domain, refresh_topic_pool_candidates, refresh_v2_snapshot,
     },
 };
 use linggan_contracts::ai_limits::AI_LIMITS;
@@ -29,6 +29,52 @@ pub(super) struct SnapshotSchedule {
 struct Deadlines {
     hourly: Instant,
     retry: Option<Instant>,
+}
+
+async fn refresh_secondary_domains(database: &Database, digest: &CommenterDigest, primary_domain: Uuid) -> usize {
+    let mut refreshed = 0usize;
+    let Ok(domains) = active_domains(database).await else {
+        return 0;
+    };
+    for domain in domains {
+        if domain == primary_domain {
+            continue;
+        }
+        let has_comment_problems: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM linggan_comment_problem_definition WHERE domain_ref=$1)",
+        )
+        .bind(domain)
+        .fetch_one(database.pool())
+        .await
+        .unwrap_or(false);
+        if has_comment_problems {
+            if let Err(error) = mark_v2_projection_pending(database, domain).await {
+                eprintln!("opportunity v2 pending mark skipped (domain={domain}): {error}");
+            } else {
+                if let Err(error) = project_comment_mentions_for_domain(database, digest, domain).await {
+                    eprintln!("opportunity v2 mention projection skipped (domain={domain}): {error}");
+                }
+                if let Err(error) = refresh_v2_snapshot(database, domain).await {
+                    eprintln!("opportunity v2 comment snapshot skipped (domain={domain}): {error}");
+                }
+            }
+        }
+        match refresh_topic_pool_candidates(database, domain).await {
+            Ok(pool) => {
+                refreshed += 1;
+                if pool.changed {
+                    eprintln!(
+                        "topic pool candidate refresh (domain={domain}): counts={}",
+                        pool.counts
+                    );
+                }
+            }
+            Err(error) => {
+                eprintln!("topic pool candidate refresh failed (domain={domain}): {error}");
+            }
+        }
+    }
+    refreshed
 }
 
 impl SnapshotSchedule {
@@ -79,19 +125,38 @@ impl SnapshotSchedule {
             return;
         }
         let refresh = async {
-            let domain = ADHD_DOMAIN_REF
+            let primary_domain = ADHD_DOMAIN_REF
                 .parse::<Uuid>()
                 .map_err(|error| error.to_string())?;
-            mark_v2_projection_pending(database, domain)
-                .await
-                .map_err(|error| error.to_string())?;
             let digest = CommenterDigest::load().map_err(|error| error.to_string())?;
-            project_comment_mentions_for_domain(database, &digest, domain)
+
+            // Always refresh primary domain (ADHD) first so secondary domain issues can never
+            // starve or abort it. Refresh the multi-source candidate pool BEFORE clearing
+            // projection_pending via refresh_v2_snapshot so Monday selection ticks never observe
+            // a fresh comment snapshot paired with a stale candidate pool.
+            mark_v2_projection_pending(database, primary_domain)
                 .await
                 .map_err(|error| error.to_string())?;
-            refresh_v2_snapshot(database, domain)
+            project_comment_mentions_for_domain(database, &digest, primary_domain)
                 .await
-                .map_err(|error| error.to_string())
+                .map_err(|error| error.to_string())?;
+            let primary_pool = refresh_topic_pool_candidates(database, primary_domain)
+                .await
+                .map_err(|error| error.to_string())?;
+            if primary_pool.changed {
+                eprintln!(
+                    "topic pool candidate refresh (domain={primary_domain}): counts={}",
+                    primary_pool.counts
+                );
+            }
+            let report = refresh_v2_snapshot(database, primary_domain)
+                .await
+                .map_err(|error| error.to_string())?;
+            if report.changed {
+                let _ = refresh_topic_pool_candidates(database, primary_domain).await;
+            }
+            let pool_domains = 1 + refresh_secondary_domains(database, &digest, primary_domain).await;
+            Ok::<_, String>((report, pool_domains))
         };
         let result = tokio::time::timeout(
             Duration::from_secs(AI_LIMITS.drain_grace_seconds()),
@@ -99,12 +164,13 @@ impl SnapshotSchedule {
         )
         .await;
         match result {
-            Ok(Ok(report)) => {
+            Ok(Ok((report, pool_domains))) => {
                 self.complete(Instant::now()).await;
                 eprintln!(
-                    "opportunity v2 snapshot refresh: cards={} changed={} elapsed_ms={}",
+                    "opportunity v2 snapshot refresh: cards={} changed={} pool_domains={} elapsed_ms={}",
                     report.cards,
                     report.changed,
+                    pool_domains,
                     start.elapsed().as_millis()
                 );
             }

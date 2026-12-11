@@ -703,6 +703,8 @@ apply_migrations() {
   apply_migration_once "0280_retire_opportunity_v1" "$project_root/database/migrations/0280_retire_opportunity_v1.sql"
   apply_migration_once "0281_opportunity_v2_multi_member_claim" "$project_root/database/migrations/0281_opportunity_v2_multi_member_claim.sql"
   apply_migration_once "0282_optimize_comment_problem_current_view" "$project_root/database/migrations/0282_optimize_comment_problem_current_view.sql"
+  apply_migration_once "0283_topic_pool_multi_source_candidates" "$project_root/database/migrations/0283_topic_pool_multi_source_candidates.sql"
+  apply_migration_once "0284_opportunity_v2_decision_multi_source" "$project_root/database/migrations/0284_opportunity_v2_decision_multi_source.sql"
 }
 
 case "$command_name" in
