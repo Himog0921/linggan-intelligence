@@ -1,3 +1,4 @@
+import { IntelligenceIcon } from '../../../shared/IntelligenceIcon';
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
@@ -45,7 +46,7 @@ function Card({ problem, open }: { problem: ProblemCatalogRow; open: () => void 
         <div className={c('pa-small-metric')}><b>{pad(problem.works)}</b><span>作品</span></div>
       </div>
       <div className={c('pa-card-footer')}><span className={c('pa-last-research')}>最近研究 {day(problem.lastResearchedAt)}</span>
-        <button type="button" className={c('pa-open-record')} aria-label={`打开${problem.label}档案`} onClick={open}>打开档案 <span className={c('arrow')} aria-hidden="true">↗</span></button></div>
+        <button type="button" className={c('pa-open-record')} aria-label={`打开${problem.label}档案`} onClick={open}>打开档案 <IntelligenceIcon name="forward" size={16} /></button></div>
     </div>
   </article>;
 }
@@ -72,9 +73,9 @@ export function ProblemsView({ domain, nav }: { domain: string; nav: StudyNaviga
       <div className={c('field search-field')}><label className="v7-sr-only" htmlFor="problem-search">搜索问题</label>
         <div className={c('search-shell')}><button type="submit" className={c('find')}>搜索</button>
           <input id="problem-search" type="search" value={query} placeholder="搜索问题名称或描述" autoComplete="off" onChange={event => { setQuery(event.target.value); route({ q: event.target.value.trim() || null }); }} /></div></div>
-      <div className={c('field')}><SelectField label="问题状态" value={status} onChange={value => route({ state: value === 'all' ? null : value })}
+      <div className={c('field')}><SelectField iconChevron label="问题状态" value={status} onChange={value => route({ state: value === 'all' ? null : value })}
         options={[{ value: 'all', label: `全部问题 · ${all.length}` }, { value: 'formal', label: `正式问题 · ${formal}` }, { value: 'candidate', label: `候选问题 · ${all.length - formal}` }]} /></div>
-      <div className={c('field')}><SelectField label="排序" value={sort} onChange={value => route({ sort: value === 'recent' ? null : value })} options={SORTS} /></div>
+      <div className={c('field')}><SelectField iconChevron label="排序" value={sort} onChange={value => route({ sort: value === 'recent' ? null : value })} options={SORTS} /></div>
     </form>
     {needle ? <p className={c('pa-result')} aria-live="polite">找到 {rows.length} 个问题</p> : null}
     {problems.isPending ? <p className={c('view-status')}>正在读取用户问题…</p>

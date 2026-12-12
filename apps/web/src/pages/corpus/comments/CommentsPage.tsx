@@ -15,7 +15,7 @@ import { ProblemDrawer } from './ProblemDrawer';
 import { ResearchRecords } from './ResearchRecords';
 import { recordsActivity } from './researchModel';
 import { ResearchPreview } from './ResearchPreview';
-import { CrIcon } from './CrIcon';
+import { IntelligenceIcon } from '../../../shared/IntelligenceIcon';
 import type { SelectedComment, StudyNavigation, StudyView } from './studyApi';
 import { readRuns } from './understandingApi';
 import { c } from './styles';
@@ -147,7 +147,7 @@ function Workspace({ domain, crumb, loading, shellError, fatalShellError, retryS
   const activity = recordsActivity(runs.data?.runs ?? []);
   const entry = domain ? <button type="button" className={c('record-entry')} aria-haspopup="dialog" aria-expanded={recordsOpen}
     aria-label={`研究记录${activity.active ? `，${activity.active}项进行中` : ''}${activity.failed ? `，${activity.failed}项有失败` : ''}`} onClick={() => openRecords()}>
-    <CrIcon name="History" /><span>研究记录</span>
+    <IntelligenceIcon name="research-log" size={16} /><span>研究记录</span>
     <span className={c('entry-status')}>{activity.active ? `${activity.active} 项进行中` : activity.failed ? `${activity.failed} 项有失败` : ''}</span>
   </button> : null;
 

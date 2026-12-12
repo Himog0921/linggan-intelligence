@@ -1,6 +1,6 @@
 import type { StudyOverview } from './overviewDtos';
 import { num } from './format';
-import { CrIcon } from './CrIcon';
+import { IntelligenceIcon } from '../../../shared/IntelligenceIcon';
 import { c } from './styles';
 
 function Delta({ value, label, detail }: { value: number | null | undefined; label: string; detail: string }) {
@@ -35,7 +35,7 @@ export function OverviewMetrics({ overview }: { overview: StudyOverview }) {
   const timeLabel = Number.isFinite(timestamp.getTime()) ? new Intl.DateTimeFormat('zh-CN', { timeZone: overview.observationSeries.timezone || 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).format(timestamp) : '统计时间未知';
   const coverageNote = `已索引 ${num(overview.indexCoverage.indexedCount)} 条；待索引 ${num(pendingIndex)} 条。昨日角标表示上一完整自然日的事件量，不是累计指标净增。`;
   return <div className={c('ov-cell metric-col')} role="group" aria-label="研究累计读数与昨日活动">
-    <div className={c('data-stamp')}><span>数据截至</span><span className={c('stamp-date')}><time>{timeLabel}</time> <span tabIndex={0} title={coverageNote} aria-label={coverageNote}><CrIcon name="Info" /></span></span></div>
+    <div className={c('data-stamp')}><span>数据截至</span><span className={c('stamp-date')}><time>{timeLabel}</time> <span tabIndex={0} title={coverageNote} aria-label={coverageNote}><IntelligenceIcon name="info" size={16} /></span></span></div>
     <div className={c('metric-block')}>
       <div className={c('metric-title')}>可研究评论</div>
       <div className={c('metric-number')}><span>{num(pendingIndex ? null : corpus.eligibleCommentCount)}</span><small>条</small></div>
@@ -63,7 +63,7 @@ export function OverviewKnowledge({ overview, problems, candidates }: { overview
         <div className={c('metric-sub')}><Delta value={overview.yesterdayNewProblemCount} label="昨日建档" detail={`${yDate} 建档且当前仍可读取的正式问题档案；受来源资格影响可能少于历史建档数。`} /></div></div>
     </div>
     <button type="button" className={c('candidate-link')} data-overview-pending-state="awaiting_independent_support" onClick={candidates}>
-      <span>{num(problems.candidate)} 个候选问题等待独立支持</span><CrIcon name="ArrowRight" />
+      <span>{num(problems.candidate)} 个候选问题等待独立支持</span><IntelligenceIcon name="forward" size={16} />
     </button>
   </div>;
 }

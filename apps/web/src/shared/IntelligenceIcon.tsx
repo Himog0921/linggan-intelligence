@@ -10,7 +10,7 @@ export type IntelligenceIconName = 'evidence' | 'comments' | 'download' | ExtraK
   | 'diagnostics' | 'security' | 'link' | 'archive' | 'restore'
   | 'pause' | 'resume' | 'stop' | 'sticky' | 'frame-add'
   | 'adjust' | 'upload' | 'move-up' | 'move-down' | 'password-show'
-  | 'password-hide';
+  | 'password-hide' | 'research-log' | 'batch-select';
 
 function Pane({divider}:{divider:number}) {
   return <><path className="tone-face" d={`M${divider} 5.75H19.75v12.5H${divider}z`}/><rect x="4.25" y="5.75" width="15.5" height="12.5" rx="1"/><path className="pane-divider" d={`M${divider} 5.75v12.5`}/></>;
@@ -67,6 +67,18 @@ const shapes: Record<IntelligenceIconName,ReactNode> = {
   'upload': <><path className="pocket-face" d="M5 15v2.75a1.5 1.5 0 0 0 1.5 1.5h11a1.5 1.5 0 0 0 1.5-1.5V15"/><g className="feedback-move"><path d="M12 15V4.75m-3.5 3.5L12 4.75l3.5 3.5"/><path className="signal-stroke feedback-trace" pathLength="1" d="M12 14V5.5"/></g></>,
   'move-up': <><path className="rear-contour" d="M5 17h14M14.5 13H19"/><g className="feedback-move"><path d="M9 14V5.75m-3 3 3-3 3 3"/></g></>,
   'move-down': <><path className="rear-contour" d="M5 7h14M14.5 11H19"/><g className="feedback-move"><path d="M9 10v8.25m-3-3 3 3 3-3"/></g></>,
+  'research-log': <>
+    <path className="signal-stroke rear-contour feedback-move" d="M7.5 4.75H17.5a1 1 0 0 1 1 1V17" />
+    <rect className="pocket-face" x="5" y="7.25" width="11" height="12" rx="1" />
+    <path d="M7.75 11h5.75m-5.75 4h4" />
+  </>,
+  'batch-select': <>
+    <path className="tone-face" d="M6 5.5h5.5v5.5H6z" />
+    <path d="M6 8.25 7.8 10l3.7-4" />
+    <rect x="6" y="13.25" width="4.25" height="4.25" rx=".55" />
+    <path className="signal-stroke feedback-move" d="M14 8.25h4.25" />
+    <path className="rear-contour" d="M14 15.5h4.25" />
+  </>,
   'password-show': <><path d="M4 12s3-5.5 8-5.5 8 5.5 8 5.5-3 5.5-8 5.5S4 12 4 12Z"/><circle cx="12" cy="12" r="2.25"/></>,
   'password-hide': <><path className="rear-contour" d="M4 12a14 14 0 0 1 3.2-3.6M10.3 6.7a7 7 0 0 1 1.7-.2c5 0 8 5.5 8 5.5a14 14 0 0 1-3.1 3.7M13.7 17.3a7 7 0 0 1-1.7.2C7 17.5 4 12 4 12Z"/><path d="m5 5 14 14"/></>,
 };
@@ -97,6 +109,8 @@ const feedbackTravel: Partial<Record<IntelligenceIconName, readonly [number, num
   'sticky': [0.6, -0.6],
   'frame-add': [0, -0.7],
   'adjust': [0.95, 0],
+  'research-log': [0.55, -0.8],
+  'batch-select': [0.85, 0],
   'upload': [0, -1.3],
   'move-up': [0, -1],
   'move-down': [0, 1],

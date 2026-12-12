@@ -176,6 +176,8 @@
         "upload",
         "move-up",
         "move-down",
+        "research-log",
+        "batch-select",
         "password-show",
         "password-hide"
       ],

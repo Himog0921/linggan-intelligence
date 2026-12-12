@@ -193,7 +193,7 @@ const intelligenceIcons: readonly IntelligenceIconName[] = [
   'filter', 'add', 'edit', 'grid', 'list', 'zoom-in', 'zoom-out', 'prev', 'next', 'fit', 'targets', 'tasks',
   'overview', 'publications', 'accounts', 'daily', 'diagnostics', 'security', 'link', 'archive', 'restore',
   'pause', 'resume', 'stop', 'sticky', 'frame-add', 'adjust', 'upload', 'move-up', 'move-down',
-  'password-show', 'password-hide', 'download',
+  'password-show', 'password-hide', 'download', 'research-log', 'batch-select',
 ];
 
 const paths: Record<string, string> = {

@@ -8,7 +8,6 @@
 .cr-main button,.dialog button{font-family:var(--lgi-font-sans);cursor:pointer}
 .cr-main button:disabled{cursor:not-allowed}
 :is(.cr-main,.dialog) :is(button,input,a,select):focus-visible{outline:var(--lgi-focus-inset) solid var(--lgi-focus);outline-offset:var(--lgi-action-focus-offset)}
-.icon{width:var(--lgi-space-4);height:var(--lgi-space-4);display:inline-block;flex:none;vertical-align:-3px;stroke-width:1.7}
 :is(.cr-main,.dialog) :is(b,strong){font-weight:var(--lgi-weight-semibold)}
 /* ---------- 顶栏右侧：研究记录入口（替代 context meta） ---------- */
 .record-entry{height:var(--lgi-space-8);border:1px solid color-mix(in srgb,var(--lgi-on-dark) 32%,transparent);background:color-mix(in srgb,var(--lgi-ink) 70%,transparent);color:var(--lgi-on-dark);display:inline-flex;align-items:center;gap:var(--lgi-space-2);padding:0 var(--lgi-space-3);font:var(--lgi-weight-medium) var(--lgi-text-label)/1 var(--lgi-font-sans);white-space:nowrap;cursor:pointer;position:relative;z-index:1}
@@ -362,8 +361,6 @@
 .records-results b{display:block;font:var(--lgi-weight-semibold) var(--lgi-text-body)/1.5 var(--lgi-font-data);color:var(--lgi-ink)}
 .records-no-result{font-size:var(--lgi-text-label)}
 .records-row-actions{display:flex;align-items:center;justify-content:flex-end;gap:var(--lgi-space-2);flex-wrap:wrap}
-.records-expand .records-disclosure{display:inline-block;transition:transform var(--lgi-duration-state)}
-.records-expand[aria-expanded=true] .records-disclosure{transform:rotate(90deg)}
 .records-table>tbody>tr.records-details-row>td{padding:0;border-bottom:1px solid var(--lgi-border);background:var(--lgi-canvas-low)}
 .records-details{padding:var(--lgi-space-4) var(--lgi-space-6) var(--lgi-space-5);border-left:var(--lgi-space-1) solid var(--lgi-signal)}
 .records-details-heading{display:flex;align-items:center;justify-content:space-between;gap:var(--lgi-space-4);margin-bottom:var(--lgi-space-3)}

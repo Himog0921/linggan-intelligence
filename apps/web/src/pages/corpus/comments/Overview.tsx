@@ -6,7 +6,7 @@ import { ObservationSeries } from './ObservationSeries';
 import type { SeriesRange } from './researchModel';
 import { OverviewKnowledge, OverviewMetrics } from './OverviewMetrics';
 import { DomainWordCloud, type Category } from './DomainWordCloud';
-import { CrIcon } from './CrIcon';
+import { IntelligenceIcon } from '../../../shared/IntelligenceIcon';
 import { signalKindLabel } from './labels';
 import type { StudyNavigation } from './studyApi';
 import { errorText, num } from './format';
@@ -35,13 +35,13 @@ export function Overview({ domain, nav, preferences, onPreferences }: { domain: 
       <section aria-labelledby="overview-problems-title"><h2 id="overview-problems-title" className={c('section-title')}>已有依据的用户问题 <small>按独立作者支持</small></h2>
         {lower.knowledgeSummary.problemPreview.length ? lower.knowledgeSummary.problemPreview.slice(0, 2).map(problem => <div key={problem.problemRef} className={c('problem-row')}>
           <div><p>{problem.label}</p><small>{problem.state === 'candidate' ? '候选问题' : '正式问题'} · {num(problem.authors)} 位作者 · {num(problem.works)} 篇作品</small></div>
-          <ActionButton variant="quiet" className={c('quiet-small icon-gap')} aria-label={`查看${problem.label}的证据`} onClick={() => nav.problem(problem.problemRef)}>证据 <CrIcon name="ArrowUpRight" /></ActionButton>
+          <ActionButton variant="quiet" className={c('quiet-small icon-gap')} aria-label={`查看${problem.label}的证据`} onClick={() => nav.problem(problem.problemRef)}>证据 <IntelligenceIcon name="forward" size={16} /></ActionButton>
         </div>) : <p className={c('view-status')}>当前尚无正式问题。至少两位独立作者的有效原声支持才会形成正式问题。</p>}
       </section>
       <section aria-labelledby="overview-signals-title"><h2 id="overview-signals-title" className={c('section-title')}>近期研究信号 <small>依据评论原声</small></h2>
         {lower.recentSignals?.length ? lower.recentSignals.slice(0, 3).map(signal => <div key={signal.requestRef + signal.proposition} className={c('signal-row')}>
           <div><p>{signal.proposition}</p><small>{[kindLabel(signal.kind), signal.authorDisplayName].filter(Boolean).join(' · ')}</small></div>
-          <ActionButton variant="quiet" className={c('quiet-small icon-gap')} aria-label={`查看${signal.authorDisplayName ?? '这条评论'}的原声`} onClick={() => nav.comment(signal.commentKey, { requestRef: signal.requestRef })}>原声 <CrIcon name="ArrowUpRight" /></ActionButton>
+          <ActionButton variant="quiet" className={c('quiet-small icon-gap')} aria-label={`查看${signal.authorDisplayName ?? '这条评论'}的原声`} onClick={() => nav.comment(signal.commentKey, { requestRef: signal.requestRef })}>原声 <IntelligenceIcon name="forward" size={16} /></ActionButton>
         </div>) : <p className={c('view-status')}>{lower.recentSignals ? '暂无近期研究信号。' : '近期研究信号暂不可读取。'}</p>}
       </section>
     </div> : null}
