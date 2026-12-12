@@ -705,6 +705,7 @@ apply_migrations() {
   apply_migration_once "0282_optimize_comment_problem_current_view" "$project_root/database/migrations/0282_optimize_comment_problem_current_view.sql"
   apply_migration_once "0283_topic_pool_multi_source_candidates" "$project_root/database/migrations/0283_topic_pool_multi_source_candidates.sql"
   apply_migration_once "0284_opportunity_v2_decision_multi_source" "$project_root/database/migrations/0284_opportunity_v2_decision_multi_source.sql"
+  apply_migration_once "0285_topic_g4_shadow" "$project_root/database/migrations/0285_topic_g4_shadow.sql"
 }
 
 case "$command_name" in

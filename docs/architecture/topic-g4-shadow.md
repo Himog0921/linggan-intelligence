@@ -1,0 +1,40 @@
+# Topic G4 旁路排序
+
+> 状态: 权威当前
+> 最后核对: 2026-12-12
+> 适用范围: Topic G4 旁路索引、回执、运行和验证
+> 事实来源: 旁路命令、服务代码、迁移 0285 与 PR #715
+> 冲突时以谁为准: 当前代码和数据库约束
+
+主题归属继续把原顺序的完整目录交给现有判读器。G4 读取已接纳的作者和评论归属窗口，为每条证据信号计算其在完整目录中的排名。排名用于对照和人工复核，正式归并由人工确认。当前结论与 36 条样本的证据见 [PR #715 §12.22](https://github.com/Himog0921/linggan-intelligence/blob/e0f91a04be4d0c8838261a76f8c7e9231f32accf/docs/plans/active/topic-assignment-split-001.md)。
+
+## 本地运行
+
+先在目标本地库应用常规迁移，再使用仓库的 WeMM 本地运行时。命令使用 `LINGGAN_LOCAL_DATABASE_URL`，连接限制为本机回环地址。默认读状态，不启动 WeMM。显式计算由选定的领域、全局和执行器开关控制，正常归属进程独立运行。
+
+```bash
+cargo build --locked -p linggan-worker --bin linggan-topic-g4-shadow
+./target/debug/linggan-topic-g4-shadow --domain "$domain_ref"
+./target/debug/linggan-topic-g4-shadow --domain "$domain_ref" --since 2026-12-12T00:00:00+08:00 --apply
+./target/debug/linggan-topic-g4-shadow --domain "$domain_ref" --since 2026-12-12T00:00:00+08:00 --apply --watch
+./target/debug/linggan-topic-g4-shadow --domain "$domain_ref" --receipt "$window_ref"
+```
+
+`--apply` 每轮补至多 32 项定义向量，按结果接纳时间处理至多 8 个窗口。可用 `--limit` 缩小窗口批量。持续模式在每轮后间隔一分钟，按 Ctrl-C 停止。时间范围建议写明 UTC 偏移，方便按同一时间点复跑。常规发布构建提供 `target/release/linggan-topic-g4-shadow`。应用迁移或启动正常 AI worker 均不会启动这个进程。
+
+## 读数与故障定位
+
+状态返回当前目录版本集合的指纹及缺向量数。每轮输出还记录旁路总耗时（毫秒）、写入量和新增回执的窗口 ID。窗口统计覆盖指定时间后按现行合批协议接纳的作者和评论归属结果。早于迁移 0276 的旧窗口没有现行派发记录，不在回放范围。已排名数量是归档计数，单条查询会重新检查目录和来源。排名回执包含精确主题和定义版本、余弦相似度以及已接纳主题的名次。缺少已接纳匹配时该名次为 `null`，相似度不可作为归属正确性的标签。
+
+| 状态 | 含义 |
+| --- | --- |
+| `ranked` | 当前仍可查看完整的旁路排名 |
+| `indexing` | 定义索引仍在补齐，完整排名待算 |
+| `empty_catalog` | 当前领域没有合格定义 |
+| `catalog_changed` | 当前目录与原窗口的版本集合有差异，原排名不可用 |
+| `source_unavailable` / `source_changed` | 来源不可再用，或无法还原与派发时一致的信号 |
+| `input_rejected` / `definition_input_rejected` | WeMM 拒绝信号或定义文本 |
+| `encoder_unavailable` / `encoder_revision_mismatch` | 本地模型暂不可用，或版本与固定版本不符，待运行时恢复 |
+| `not_observed` | 没有找到该领域、窗口和版本组合的回执 |
+
+标题、定义正文和纳入条件生成定义向量，按定义 ID、模型 revision、编码版本和文本哈希复用。旁路只保存定义向量与排名回执。原始证据和信号向量不进入旁路表。目录缺项时等下轮补齐，暂时性编码失败保留待处理窗口。运行时明确拒绝信号会留下拒绝回执。停掉旁路进程即可暂停计算，已保存的回执继续受来源和目录检查约束。

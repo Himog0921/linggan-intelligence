@@ -81,3 +81,7 @@ path = "src/bin/topic_catalog.rs"
 [[bin]]
 name = "linggan-readiness-probe"
 path = "src/bin/readiness_probe.rs"
+
+[[bin]]
+name = "linggan-topic-g4-shadow"
+path = "src/bin/topic_g4_shadow.rs"

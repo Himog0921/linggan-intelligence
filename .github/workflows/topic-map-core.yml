@@ -8,6 +8,7 @@ on:
       - 'Cargo.lock'
       - 'crates/**'
       - 'apps/api/**'
+      - 'apps/worker/src/bin/topic_g4_shadow.rs'
       - 'apps/pi-adapter/**'
       - 'database/**'
       - 'scripts/test-topic-map*'
@@ -44,6 +45,8 @@ jobs:
       - name: Topic unit and frontend contract tests
         run: |
           cargo test -p linggan-intelligence topic_map --lib --locked
+          cargo test -p linggan-intelligence topic_g4_shadow --lib --locked
+          cargo test -p linggan-worker --bin linggan-topic-g4-shadow --locked
           cargo test -p linggan-intelligence diagnostic_accepts_budgeted_stream_limit_and_historical_receipts --lib --locked
           npm --prefix apps/pi-adapter ci
           npm --prefix apps/pi-adapter test

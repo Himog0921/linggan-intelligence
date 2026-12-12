@@ -330,6 +330,133 @@ async fn saved_comments_match_only_existing_topics_and_keep_unmatched() {
     assert_eq!(withdrawn["items"][0]["signals"], json!([]));
 }
 
+#[tokio::test]
+#[ignore = "owned isolated PostgreSQL and local WeMM stub"]
+async fn topic_g4_ranks_all_48_definitions_for_saved_comment_signals() {
+    use crate::{
+        ai_foundation::topic_g4_shadow::{Selection, receipt, run_once, status},
+        pi_adapter::PiAdapter,
+    };
+
+    let (db, model_config) =
+        support::setup(&format!("comment_g4_{}", Uuid::new_v4().simple())).await;
+    let work = support::work(&db, "g4-test-note", "作者材料保留独立身份。").await;
+    let raw = "孩子每天开始作业前需要提醒。我喜欢蓝色笔盒。";
+    let source = support::comments::comment_with_author(
+        &db,
+        "g4-test-note",
+        "g4-comment",
+        raw,
+        Some("reader"),
+        "2026-10-14T00:00:00Z",
+    )
+    .await;
+    enable_topic_fixture(&db, model_config).await;
+    let semantic = seed_semantic(&db, model_config, work, source, raw, false).await;
+    let executor =
+        crate::ai_foundation::executor::ExecutorSession::acquire(&db, "synthetic-comment-g4", 4)
+            .await
+            .unwrap();
+    let item: Uuid = sqlx::query_scalar(
+        "SELECT i.item_ref FROM linggan_ai_batch_item i JOIN linggan_comment_research_request r USING(batch_ref) WHERE r.request_ref=$1",
+    ).bind(semantic).fetch_one(db.pool()).await.unwrap();
+    settle_item(&db, item, model_config, &executor).await;
+
+    let (topic, definition) = seed_topic(&db).await;
+    let mut expected_definitions =
+        std::collections::BTreeSet::from([json!(definition).to_string()]);
+    for _ in 1..48 {
+        let (_, definition) = seed_topic(&db).await;
+        expected_definitions.insert(json!(definition).to_string());
+    }
+    automation::change(
+        &db,
+        &automation::Change {
+            command_ref: Uuid::new_v4(),
+            domain_ref: support::D,
+            expected_revision: 0,
+            enabled: true,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(automation::tick(&db, &mut None).await.unwrap(), 1);
+    let (window, item): (Uuid, Uuid) = sqlx::query_as(
+        "SELECT w.window_ref,u.item_ref FROM linggan_topic_assignment_unit_window w
+         JOIN linggan_topic_assignment_unit u USING(unit_ref) WHERE u.source_kind='comment'",
+    )
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+
+    let invocation = invocation_with_dispatch(&db, model_config, "started").await;
+    let mut tx = db.pool().begin().await.unwrap();
+    let frozen = owner::frozen_in(&mut tx, window).await.unwrap();
+    let source = packet::prepare(&mut tx, window, &frozen).await.unwrap();
+    let bundled = packet::assignment_unit::assemble(&[(window, source)]).unwrap();
+    let context =
+        packet::assignment_unit::source_context(&bundled.context, &bundled.context["sources"][0]);
+    let decisions = json!([
+        {"discussionIndex":0,"status":"matched","matches":[{"topicRef":topic,"definitionRef":definition,"reason":"SYNTHETIC 同为启动任务"}],"candidateLabel":null,"reason":"SYNTHETIC 启动任务"},
+        {"discussionIndex":1,"status":"uncertain","matches":[],"candidateLabel":null,"reason":"SYNTHETIC 现有主题不含笔盒偏好"}
+    ]);
+    let parsed = packet::assignment_unit::validate_source(&decisions, &frozen, &context).unwrap();
+    sqlx::query("INSERT INTO linggan_topic_research_dispatch(item_ref,invocation_ref,context) VALUES($1,$2,$3)")
+        .bind(item).bind(invocation).bind(&bundled.context).execute(&mut *tx).await.unwrap();
+    packet::publish_in(&mut tx, window, invocation, &frozen, &context, &parsed)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    let selection = Selection {
+        domain: support::D,
+        since: None,
+        max_windows: 1,
+    };
+    let adapter = PiAdapter::configured_with_test_embedding(
+        "/usr/bin/python3".into(),
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/wemm_stub.py"),
+    );
+    let first = serde_json::to_value(run_once(&db, &adapter, &selection).await.unwrap()).unwrap();
+    assert_eq!(first["vectorsWritten"], 32);
+    assert_eq!(first["outcome"], "indexing");
+    assert_eq!(
+        receipt(&db, support::D, window).await.unwrap()["outcome"],
+        "not_observed"
+    );
+    let second = serde_json::to_value(run_once(&db, &adapter, &selection).await.unwrap()).unwrap();
+    assert_eq!(second["vectorsWritten"], 16);
+    assert_eq!(second["rankedWritten"], 1);
+    let proof = receipt(&db, support::D, window).await.unwrap();
+    assert_eq!(proof["sourceKind"], "comment");
+    assert_eq!(proof["catalogSize"], 48);
+    let signals = proof["rankings"].as_array().unwrap();
+    assert_eq!(signals.len(), 2);
+    for signal in signals {
+        let ranked = signal["ranking"]["catalogOrder"].as_array().unwrap();
+        assert_eq!(ranked.len(), 48);
+        assert_eq!(
+            ranked
+                .iter()
+                .map(|row| row["definitionRef"].to_string())
+                .collect::<std::collections::BTreeSet<_>>(),
+            expected_definitions
+        );
+    }
+    assert!(signals[0]["ranking"]["recordedMatchRank"].is_number());
+    assert_eq!(signals[1]["recordedStatus"], "uncertain");
+    assert!(signals[1]["ranking"]["recordedMatchRank"].is_null());
+
+    sqlx::query("INSERT INTO linggan_material_comment_restriction(content_public_ref,comment_external_id,reason)
+                VALUES($1,'g4-comment','synthetic withdrawal')")
+        .bind(work).execute(db.pool()).await.unwrap();
+    let withdrawn = receipt(&db, support::D, window).await.unwrap();
+    assert_eq!(withdrawn["outcome"], "source_unavailable");
+    assert!(withdrawn["rankings"].is_null());
+    let archived = serde_json::to_value(status(&db, &selection).await.unwrap()).unwrap();
+    assert_eq!(archived["archivedRankedWindows"], 1);
+}
+
 async fn enable_topic_fixture(db: &Database, model_config: Uuid) {
     crate::ai_foundation::content_understanding::topic_tests::configure_tasks_for_test(db, model_config).await;
     sqlx::query("INSERT INTO linggan_model_egress_event(event_ref,endpoint_ref,task_key,material_class,allowed,actor_kind,reason)
@@ -339,9 +466,14 @@ async fn enable_topic_fixture(db: &Database, model_config: Uuid) {
 }
 
 async fn invocation(db: &Database, model: Uuid) -> Uuid {
+    invocation_with_dispatch(db, model, "unknown").await
+}
+
+async fn invocation_with_dispatch(db: &Database, model: Uuid, dispatch: &str) -> Uuid {
     let id = Uuid::new_v4();
-    sqlx::query("INSERT INTO linggan_model_invocation(invocation_ref,connection_version_ref,model_ref,config_ref,operation,request_hash,state,reserved_tokens,charged_tokens,result,finished_at) SELECT $1,m.connection_version_ref,m.model_ref,$2,'analyze',$3,'succeeded',0,0,'{\"synthetic\":true}',scope_001_now() FROM linggan_model_config c JOIN linggan_model_entry m USING(model_ref) WHERE c.config_ref=$2")
- .bind(id).bind(model).bind(linggan_evidence::creator_discovery::hash(&id.to_string())).execute(db.pool()).await.unwrap();
+    sqlx::query("INSERT INTO linggan_model_invocation(invocation_ref,connection_version_ref,model_ref,config_ref,operation,request_hash,state,reserved_tokens,charged_tokens,result,finished_at,dispatch_state) SELECT $1,m.connection_version_ref,m.model_ref,$2,'analyze',$3,'succeeded',0,0,'{\"synthetic\":true}',scope_001_now(),$4 FROM linggan_model_config c JOIN linggan_model_entry m USING(model_ref) WHERE c.config_ref=$2")
+ .bind(id).bind(model).bind(linggan_evidence::creator_discovery::hash(&id.to_string()))
+ .bind(dispatch).execute(db.pool()).await.unwrap();
     id
 }
 
@@ -455,7 +587,7 @@ async fn seed_semantic_result(
         .bind(request).bind(command).bind(support::D).bind(work).bind(source).bind(&cutoff).bind(prepared.input_hash).bind(prepared.input_fingerprint).bind(config).bind(batch).execute(&mut *tx).await.unwrap();
     let failure = result.is_none().then_some("target_missing");
     sqlx::query("INSERT INTO linggan_comment_research_result(request_ref,invocation_ref,result,failure_code) VALUES($1,$2,$3,$4)")
-        .bind(request).bind(invocation(db,model).await)
+        .bind(request).bind(invocation(db, model).await)
         .bind(result).bind(failure)
         .execute(&mut *tx).await.unwrap();
     tx.commit().await.unwrap();
@@ -463,7 +595,7 @@ async fn seed_semantic_result(
 }
 async fn seed_topic(db: &Database) -> (Uuid, Uuid) {
     let (topic, definition, receipt) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
-    sqlx::query("INSERT INTO linggan_topic_workspace(topic_ref,domain_key,canonical_key) VALUES($1,'synthetic','synthetic-existing-start')").bind(topic).execute(db.pool()).await.unwrap();
+    sqlx::query("INSERT INTO linggan_topic_workspace(topic_ref,domain_key,canonical_key) VALUES($1,'synthetic',$2)").bind(topic).bind(format!("synthetic-existing-start-{topic}")).execute(db.pool()).await.unwrap();
     sqlx::query("INSERT INTO linggan_topic_definition(definition_ref,topic_ref,version,display_name,definition_text,lifecycle_state) VALUES($1,$2,1,'任务启动','开始任务前需要提醒','provisional')").bind(definition).bind(topic).execute(db.pool()).await.unwrap();
     sqlx::query("INSERT INTO linggan_topic_map_receipt(receipt_ref,idempotency_key,request_sha256,action) VALUES($1,$2,$3,'synthetic')").bind(receipt).bind(receipt.to_string()).bind("a".repeat(64)).execute(db.pool()).await.unwrap();
     sqlx::query("INSERT INTO linggan_topic_map_binding(binding_ref,topic_ref,domain_ref,version,receipt_ref) VALUES($1,$2,$3,1,$4)").bind(Uuid::new_v4()).bind(topic).bind(support::D).bind(receipt).execute(db.pool()).await.unwrap();
