@@ -1,11 +1,11 @@
 {
   "kind": "shared_standard",
-  "reason": "C09 新增 compact 尺寸（C09-COMPACT-001）：同一变体、材质与状态，高 32、内边距 12、纹理尾 16、文本动作高 24，用于卡片、列表和侧栏；默认尺寸不变。链接形态动作复用 actionClassName。机会卡 v2 卡片、决策栏与回执改用紧凑尺寸；对话框单选沿用墨色。 补齐 compact 忙碌态单列纹理、纠正弹窗重试尺寸。",
-  "authorization": "Mog 2026-12-09 对话：领取、打开草稿按钮过大，确认新建合适的共享 token；界面走查全部按建议修改，D1 甲、D2 甲、D3 乙；Mog 授权修复 PR #742 审查问题",
+  "reason": "登记研究记录和批量选择，统一评论研究的控件图标",
+  "authorization": "Mog 2026-12-11 验收本机实页对照并授权采用、合并部署",
   "componentFingerprints": {
     "C09": "ab99824519197cead7047261b7f0ad250bf169b013875191688980e224bc528d",
     "C16": "f702e1ecdb4c66c8773e8b675459b0cc19790c6453496fd0f23aee76a2ae960e",
-    "ICON-B-001": "5561180601213c88b2f1645e5b1e59e28b5de6dd2dccd560d7d6f2e715663e54",
+    "ICON-B-001": "e2621374db121463c66610bbbdc5cd81f14f8856e2ecc95876b7d9495de9e1b4",
     "C26": "0b623ec8bf9a75ae598681f059578649b71b0a8b5fe08f909bba9cdd0c3f8028",
     "C17": "e5474b9398e3a9b816b4837e7c5c351f25c59569df3b33d61912b9b17fc28302",
     "C42": "59267d41aaf2b6adabfe34d78251e68ed269d956c822e080f17003e2449bedb1",

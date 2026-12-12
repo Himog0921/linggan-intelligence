@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
 import { ActionButton } from '../../../shared/ActionButton';
-import { CrIcon } from './CrIcon';
+import { IntelligenceIcon } from '../../../shared/IntelligenceIcon';
 import { studyTime } from './format';
 import { StudyDialog } from './StudyDialog';
 import type { StudyNavigation } from './studyApi';
@@ -150,7 +150,7 @@ export function CommentAutomation({ domain, nav, showingSettings, closeSettings 
         {item.batchRefs.map(batch => <button type="button" key={batch} className={c('text-action')} onClick={() => nav.records(batch)}>
           打开批次 {batch.slice(0, 8)}
         </button>)}
-        {item.targetCount ? <button type="button" className={c('text-action')} disabled={opening !== null} onClick={() => void preview(item.selectionRef)}>{opening === item.selectionRef ? '正在读取清单…' : '预览清单'} <CrIcon name="ArrowRight" /></button> : null}
+        {item.targetCount ? <button type="button" className={c('text-action')} disabled={opening !== null} onClick={() => void preview(item.selectionRef)}>{opening === item.selectionRef ? '正在读取清单…' : '预览清单'} <IntelligenceIcon name="forward" size={16} /></button> : null}
       </li>; })}</ul> : <p>暂无自动研究清单。</p>}
       {before || nextBefore ? <div className={c('records-detail-actions')}>
         {before ? <ActionButton className={c('small')} onClick={() => setBefore(null)}>最新清单</ActionButton> : null}
@@ -160,7 +160,7 @@ export function CommentAutomation({ domain, nav, showingSettings, closeSettings 
     </section> : notice ? <p role="status">{notice}</p> : null}
     {showingSettings ? <StudyDialog titleId={settingsTitle} onClose={closeSettings} className={c('dialog automation-dialog')}>
       <header className={c('dialog-head')}><h2 id={settingsTitle}>评论研究自动化设置</h2>
-        <button type="button" className={c('icon-btn')} aria-label="关闭自动化设置" onClick={closeSettings}><CrIcon name="X" /></button></header>
+        <button type="button" className={c('icon-btn')} aria-label="关闭自动化设置" onClick={closeSettings}><IntelligenceIcon name="close" size={16} /></button></header>
       {automation.isPending ? <p className={c('automation-form')}>正在读取自动化设置…</p> : automation.isError ? <div className={c('automation-form')}>
         <p role="alert">自动化设置读取失败。</p>
         <ActionButton onClick={() => void automation.refetch()}>重新读取设置</ActionButton>

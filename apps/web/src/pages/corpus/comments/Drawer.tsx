@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { ActionButton } from '../../../shared/ActionButton';
-import { CrIcon } from './CrIcon';
+import { IntelligenceIcon } from '../../../shared/IntelligenceIcon';
 import { StudyDialog } from './StudyDialog';
 import { c } from './styles';
 
@@ -10,10 +10,10 @@ export function Drawer({ id, title, closeLabel, close, back, note, actions, chil
 }) {
   return <StudyDialog id={id} className={c('dialog inspector')} titleId={`${id}-title`} onClose={close} dismissBackdrop>
     <header className={c('dialog-head')}><div><h2 id={`${id}-title`} tabIndex={-1}>{title}</h2></div>
-      <button type="button" className={c('icon-btn')} aria-label={closeLabel} onClick={close}><CrIcon name="X" /></button></header>
+      <button type="button" className={c('icon-btn')} aria-label={closeLabel} onClick={close}><IntelligenceIcon name="close" size={16} /></button></header>
     <div className={c('dialog-body')} aria-live="polite">{children}</div>
     <footer className={c('dialog-footer')}>
-      {back ? <ActionButton variant="quiet" className={c('quiet-small')} onClick={back}>返回上一项</ActionButton> : <span className={c('footer-note')}>{note}</span>}
+      {back ? <ActionButton variant="quiet" className={c('quiet-small')} onClick={back}><IntelligenceIcon name="back" size={16} />返回上一项</ActionButton> : <span className={c('footer-note')}>{note}</span>}
       <div className={c('actions')}>{actions}</div>
     </footer>
   </StudyDialog>;

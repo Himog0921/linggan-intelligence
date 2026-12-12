@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { ActionButton } from '../../../shared/ActionButton';
-import { CrIcon } from './CrIcon';
+import { IntelligenceIcon } from '../../../shared/IntelligenceIcon';
 import { num, shortRef } from './format';
 import { StudyDialog } from './StudyDialog';
 import type { SelectedComment, StudyNavigation } from './studyApi';
@@ -124,7 +124,7 @@ export function ResearchPreview({ domain, selected, initialRerun, nav, close, su
 
   return <StudyDialog className={c('dialog preview-dialog')} titleId="research-preview-title" onClose={() => { if (!busy) close(); }}>
     <header className={c('dialog-head')}><div><h2 id="research-preview-title">本次研究预览</h2><small>按所属作品分组，共享作品语境</small></div>
-      <button type="button" className={c('icon-btn')} aria-label="关闭研究预览" disabled={busy} onClick={close}><CrIcon name="X" /></button></header>
+      <button type="button" className={c('icon-btn')} aria-label="关闭研究预览" disabled={busy} onClick={close}><IntelligenceIcon name="close" size={16} /></button></header>
     <div className={c('dialog-body')} aria-live="polite">
       {loading ? <p className={c('view-status')}>正在预览所选 {selected.length} 条评论…</p>
         : error ? <p className={c('view-status')} role="alert">预览未完成：{error} <button type="button" className={c('text-action')} onClick={() => setRound(n => n + 1)}>重新预览</button></p>
