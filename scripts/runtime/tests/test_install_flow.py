@@ -11,7 +11,8 @@ import uuid
 
 sys.dont_write_bytecode = True
 SOURCE_ROOT = Path(__file__).resolve().parents[3]
-LABELS = ["com.linggan-intelligence." + part for part in ("local-runtime", "patrol-worker", "media-worker", "ai-executor")]
+LABELS = ["com.linggan-intelligence." + part for part in
+          ("local-runtime", "patrol-worker", "media-worker", "ai-executor", "topic-g4-shadow")]
 SYNTHETIC_PASSWORD = "0123456789abcdef" * 3
 
 
@@ -233,7 +234,7 @@ class InstallFlow(unittest.TestCase):
         self.assertFalse(self.state["loaded"][LABELS[3]])
         self.assertTrue((self.agents / (LABELS[3] + ".plist")).is_file())
 
-    def test_migration_preparation_stops_all_four_and_issues_only_migration_permit(self):
+    def test_migration_preparation_stops_all_services_and_issues_only_migration_permit(self):
         result = self.execute("--prepare-migration"); self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
         self.assert_no_switch(); self.assertFalse(any(self.state["loaded"].values()))
         self.assertFalse((self.support / "runtime-drain/worker-update-permit").exists())
@@ -242,6 +243,16 @@ class InstallFlow(unittest.TestCase):
         self.assertEqual(permit["target"], "b" * 40)
         self.assertEqual(permit["databaseKey"], self.state["snapshot"]["databaseKey"])
         self.assertEqual(permit["ai"]["state"], "drained")
+
+    def test_enabled_topic_g4_is_stopped_and_restarted_by_install(self):
+        self.state["disabled"][LABELS[4]] = False
+        result = self.execute()
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertTrue(self.state["loaded"][LABELS[4]])
+        stop = next(i for i, row in enumerate(self.trace)
+                    if row[:2] == ["launchctl", "bootout"] and row[-1].endswith(LABELS[4]))
+        reset = next(i for i, row in enumerate(self.trace) if row[:2] == ["git", "reset"])
+        self.assertLess(stop, reset)
 
     def test_external_migration_rejects_invalid_target_or_unsettled_work(self):
         for checkout in (self.source, self.runtime):

@@ -8,7 +8,7 @@ write_plist() {
     "$support_dir" "$log_dir" "$logname" "$drain_grace_seconds" "$port" "$docker_cli" || return 1
   plutil -lint "$plist" >/dev/null || return 1
   if [[ "$disabled_flag" == "true" ]]; then
-    # Also records the new AI label's explicit initial off state.
+    # Also records an opt-in service's explicit initial off state.
     launchctl disable "gui/$(id -u)/$full_label" || return 1
     log "已更新 $full_label 配置；保持禁用，未启动"
   else

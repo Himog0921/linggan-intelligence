@@ -12,8 +12,14 @@ import uuid
 sys.dont_write_bytecode = True
 from ai_snapshot import query
 
-LABELS = tuple("com.linggan-intelligence." + name for name in
-               ("local-runtime", "patrol-worker", "media-worker", "ai-executor"))
+SERVICE_BINARIES = {
+    "com.linggan-intelligence.local-runtime": "linggan-api",
+    "com.linggan-intelligence.patrol-worker": "linggan-worker",
+    "com.linggan-intelligence.media-worker": "linggan-media-worker",
+    "com.linggan-intelligence.ai-executor": "linggan-ai-worker",
+    "com.linggan-intelligence.topic-g4-shadow": "linggan-topic-g4-shadow",
+}
+LABELS = tuple(SERVICE_BINARIES)
 
 
 def need(condition, code="ai_drain_metadata_invalid"):
@@ -96,7 +102,8 @@ def disabled(text):
     need("{" in text and text.rstrip().endswith("}"), "launchd_disabled_unreadable")
     need(text.split("{", 1)[0].strip() in ("", "disabled services ="), "launchd_disabled_unreadable")
     body = text.split("{", 1)[1].rsplit("}", 1)[0]
-    result = {label: label == LABELS[-1] for label in LABELS}
+    result = {label: binary in ("linggan-ai-worker", "linggan-topic-g4-shadow")
+              for label, binary in SERVICE_BINARIES.items()}
     seen = set()
     for line in body.splitlines():
         if not line.strip():
@@ -175,8 +182,7 @@ def atomic(name, value):
 
 def plist(args):
     name, label, binary, runtime, support, logs, logname, grace_seconds, port, docker_cli = args
-    need(label in LABELS and binary == dict(zip(LABELS, (
-        "linggan-api", "linggan-worker", "linggan-media-worker", "linggan-ai-worker")))[label])
+    need(SERVICE_BINARIES.get(label) == binary)
     need(Path(docker_cli).is_absolute() and Path(docker_cli).name == "docker"
          and Path(docker_cli).is_file() and os.access(docker_cli, os.X_OK))
     # launchd's default PATH omits common Docker CLI locations. Keep only the verified CLI
@@ -197,6 +203,10 @@ def plist(args):
              "WorkingDirectory": runtime, "EnvironmentVariables": environment, "RunAtLoad": True, "KeepAlive": True,
              "ThrottleInterval": 30, "StandardOutPath": str(Path(logs) / (logname + ".out.log")),
              "StandardErrorPath": str(Path(logs) / (logname + ".err.log"))}
+    if binary == "linggan-topic-g4-shadow":
+        value["ProgramArguments"] = ["/bin/zsh", str(Path(runtime) / "scripts/runtime/run-topic-g4-shadow.sh")]
+        value["StartInterval"] = 120
+        del value["KeepAlive"]
     if binary in ("linggan-worker", "linggan-ai-worker"):
         need(re.fullmatch("[1-9][0-9]{0,5}", grace_seconds) is not None)
         value["ExitTimeOut"] = int(grace_seconds)

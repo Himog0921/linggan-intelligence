@@ -1,6 +1,8 @@
 # Sourced by install/sync. Every database operation here is a fixed, read-only query.
 ai_guard="$guard_source_root/scripts/runtime/ai_guard.py"
 ai_label="com.linggan-intelligence.ai-executor"
+runtime_labels=(com.linggan-intelligence.local-runtime com.linggan-intelligence.patrol-worker
+  com.linggan-intelligence.media-worker "$ai_label" com.linggan-intelligence.topic-g4-shadow)
 
 runtime_sql() (
   set -a
@@ -23,7 +25,7 @@ runtime_ai_snapshot() {
 
 runtime_no_binary_processes() {
   local binary result sockets runtime_port
-  for binary in linggan-api linggan-worker linggan-media-worker linggan-ai-worker; do
+  for binary in linggan-api linggan-worker linggan-media-worker linggan-ai-worker linggan-topic-g4-shadow; do
     if pgrep -x "$binary" >/dev/null 2>&1; then
       print -r -- "$binary 仍在运行；未继续切换代码" >&2
       return 1
@@ -58,14 +60,12 @@ runtime_stop_service() {
 
 runtime_stop_all() {
   local label inspection busy deadline=$((SECONDS + 30))
-  for label in com.linggan-intelligence.local-runtime com.linggan-intelligence.patrol-worker \
-    com.linggan-intelligence.media-worker "$ai_label"; do
+  for label in "${runtime_labels[@]}"; do
     runtime_stop_service "$label" || return 1
   done
   while (( SECONDS < deadline )); do
     busy=0
-    for label in com.linggan-intelligence.local-runtime com.linggan-intelligence.patrol-worker \
-      com.linggan-intelligence.media-worker "$ai_label"; do
+    for label in "${runtime_labels[@]}"; do
       if inspection="$(launchctl print "gui/$(id -u)/$label" 2>&1)"; then
         busy=1
       elif [[ "$inspection" != *"Could not find service \"$label\" "* ]]; then

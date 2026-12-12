@@ -144,7 +144,8 @@ verify_persistent_runtime_is_stopped_for_migration() {
     exit 1
   fi
   for label in com.linggan-intelligence.local-runtime \
-    com.linggan-intelligence.patrol-worker com.linggan-intelligence.media-worker com.linggan-intelligence.ai-executor; do
+    com.linggan-intelligence.patrol-worker com.linggan-intelligence.media-worker \
+    com.linggan-intelligence.ai-executor com.linggan-intelligence.topic-g4-shadow; do
     if launchctl_result="$(launchctl print "gui/$(id -u)/$label" 2>&1)"; then
       echo "${label} must be stopped before persistent database migration; use scripts/runtime/install.sh --prepare-migration" >&2
       exit 1
@@ -155,7 +156,7 @@ verify_persistent_runtime_is_stopped_for_migration() {
       exit 1
     fi
   done
-  for process in linggan-api linggan-worker linggan-media-worker linggan-ai-worker; do
+  for process in linggan-api linggan-worker linggan-media-worker linggan-ai-worker linggan-topic-g4-shadow; do
     if pgrep -x "$process" >/dev/null 2>&1; then
       echo "${process} is still running; refusing persistent database migration" >&2
       exit 1

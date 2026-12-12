@@ -78,7 +78,7 @@ request_worker_drain() {
   local worker_pid worker_inspection ack_pid ack_state waited=0
   if ! worker_inspection="$(launchctl print "gui/$(id -u)/$worker_label" 2>&1)"; then
     if [[ "$worker_inspection" == *"Could not find service \"$worker_label\" "* ]]; then
-      log "没有运行中的巡检worker；记录巡检状态，最终许可仍需四服务及数据库复核"
+      log "没有运行中的巡检worker；记录巡检状态，最终许可仍需全部服务及数据库复核"
       set_patrol_drain_state "not_running"
       return
     fi
@@ -88,7 +88,7 @@ request_worker_drain() {
   fi
   worker_pid="$(print -r -- "$worker_inspection" | awk '$1 == "pid" { print $3; exit }')"
   if [[ ! "$worker_pid" =~ '^[0-9]+$' ]]; then
-    log "没有运行中的巡检worker；记录巡检状态，最终许可仍需四服务及数据库复核"
+    log "没有运行中的巡检worker；记录巡检状态，最终许可仍需全部服务及数据库复核"
     set_patrol_drain_state "not_running"
     return
   fi
@@ -204,7 +204,7 @@ runtime_drain_ai "$runtime_revision"
 runtime_stop_all
 if (( prepare_migration )); then
   runtime_write_permit "$runtime_revision" "$target_revision" "$patrol_drain_state" "$migration_permit"
-  log "巡检/AI已核对排空，四服务已停止；未切换代码或启动服务，可在授权窗口单独迁移。"
+  log "巡检/AI已核对排空，运行服务已停止；未切换代码或启动服务，可在授权窗口单独迁移。"
   exit 0
 fi
 runtime_write_permit "$runtime_revision" "$target_revision" "$patrol_drain_state"
@@ -238,8 +238,9 @@ write_plist local-runtime linggan-api          api           "$runtime_port"
 write_plist patrol-worker linggan-worker       worker
 write_plist media-worker  linggan-media-worker media-worker
 write_plist ai-executor   linggan-ai-worker    ai-worker
+write_plist topic-g4-shadow linggan-topic-g4-shadow topic-g4-shadow
 
-log "配置更新完成；已启用服务固定到 $target_revision，原禁用服务与新AI初始禁用保持。"
+log "配置更新完成；已启用服务固定到 $target_revision，禁用状态保持。"
 log "若有未应用的迁移，服务会拒绝启动。按手册排空后，对 Compose 使用 migrate，对外置运行库使用 migrate-external。"
 
 }
