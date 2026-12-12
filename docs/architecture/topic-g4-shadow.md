@@ -8,19 +8,26 @@
 
 主题归属继续把原顺序的完整目录交给现有判读器。G4 读取已接纳的作者和评论归属窗口，为每条证据信号计算其在完整目录中的排名。排名用于对照和人工复核，正式归并由人工确认。当前结论与 36 条样本的证据见 [PR #715 §12.22](https://github.com/Himog0921/linggan-intelligence/blob/e0f91a04be4d0c8838261a76f8c7e9231f32accf/docs/plans/active/topic-assignment-split-001.md)。
 
-## 本地运行
+## 无人值守运行
+
+本地发布安装 `com.linggan-intelligence.topic-g4-shadow`。启用后，launchd 在加载时及随后每 120 秒运行一轮，每轮最多处理 ADHD 的 4 个窗口。首次启动把起算时间保存在 `runtime-drain/topic-g4-shadow-since`，后续重启和发布沿用该时间。初次安装默认禁用，发布保留已有的启用状态。
+
+旁路沿用正式服务的数据库和 `$LINGGAN_SUPPORT_DIR/media`。媒体根目录不可用时，本轮在写入前退出，下轮继续检查。部署排空期间会同时停掉旁路任务。日志位于 `$LINGGAN_SUPPORT_DIR/runtime-logs` 中的 `topic-g4-shadow.out.log` 和 `topic-g4-shadow.err.log`。
+
+## 手动验证
 
 先在目标本地库应用常规迁移，再使用仓库的 WeMM 本地运行时。命令使用 `LINGGAN_LOCAL_DATABASE_URL`，连接限制为本机回环地址。默认读状态，不启动 WeMM。显式计算由选定的领域、全局和执行器开关控制，正常归属进程独立运行。
 
 ```bash
 cargo build --locked -p linggan-worker --bin linggan-topic-g4-shadow
+export LINGGAN_LOCAL_MEDIA_ROOT="${LINGGAN_SUPPORT_DIR:-$HOME/Library/Application Support/Linggan Intelligence}/media"
 ./target/debug/linggan-topic-g4-shadow --domain "$domain_ref"
 ./target/debug/linggan-topic-g4-shadow --domain "$domain_ref" --since 2026-12-12T00:00:00+08:00 --apply
 ./target/debug/linggan-topic-g4-shadow --domain "$domain_ref" --since 2026-12-12T00:00:00+08:00 --apply --watch
 ./target/debug/linggan-topic-g4-shadow --domain "$domain_ref" --receipt "$window_ref"
 ```
 
-`--apply` 每轮补至多 32 项定义向量，按结果接纳时间处理至多 8 个窗口。可用 `--limit` 缩小窗口批量。持续模式在每轮后间隔一分钟，按 Ctrl-C 停止。时间范围建议写明 UTC 偏移，方便按同一时间点复跑。常规发布构建提供 `target/release/linggan-topic-g4-shadow`。应用迁移或启动正常 AI worker 均不会启动这个进程。
+`--apply` 每轮补至多 32 项定义向量，按结果接纳时间处理至多 8 个窗口。可用 `--limit` 缩小窗口批量。手动持续模式在每轮后间隔一分钟，按 Ctrl-C 停止。时间范围建议写明 UTC 偏移，方便按同一时间点复跑。常规发布构建提供 `target/release/linggan-topic-g4-shadow`。
 
 ## 读数与故障定位
 

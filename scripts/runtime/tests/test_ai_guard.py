@@ -78,7 +78,7 @@ class GuardContracts(unittest.TestCase):
         changed = copy.deepcopy(db); changed["databaseKey"] = "another-cluster:owned"
         with self.assertRaises(ValueError): guard.proof(proof, SOURCE, changed)
 
-    def test_disabled_dictionary_preserves_workers_and_starts_new_ai_disabled(self):
+    def test_disabled_dictionary_preserves_workers_and_defaults_opt_in_services_off(self):
         result = guard.disabled('disabled services = {\n "com.linggan-intelligence.patrol-worker" => true\n "com.linggan-intelligence.media-worker" => true\n}')
         self.assertTrue(result[guard.LABELS[1]])
         self.assertTrue(result[guard.LABELS[2]])
@@ -86,7 +86,7 @@ class GuardContracts(unittest.TestCase):
         self.assertFalse(result[guard.LABELS[0]])
         self.assertFalse(guard.disabled('{\n "com.linggan-intelligence.ai-executor" => false\n}')[guard.LABELS[3]])
         native = guard.disabled('disabled services = {\n "com.linggan-intelligence.local-runtime" => enabled\n "com.linggan-intelligence.patrol-worker" => disabled\n "com.linggan-intelligence.media-worker" => disabled\n "other.service" => enabled\n}')
-        self.assertEqual(native, dict(zip(guard.LABELS, (False, True, True, True))))
+        self.assertEqual(native, dict(zip(guard.LABELS, (False, True, True, True, True))))
         self.assertFalse(guard.disabled('{\n "com.linggan-intelligence.ai-executor" => enabled\n}')[guard.LABELS[3]])
         self.assertTrue(guard.disabled('{\n "com.linggan-intelligence.ai-executor" => disabled\n}')[guard.LABELS[3]])
         for text in ["permission denied", "unreadable {}", '{\n "x" => 0\n}', '{\n "x" => true\n "x" => false\n}']:
@@ -124,6 +124,17 @@ class GuardContracts(unittest.TestCase):
         self.assertEqual(value["StandardOutPath"], str(self.root / "logs/ai-worker.out.log"))
         self.assertEqual(value["EnvironmentVariables"]["LINGGAN_AI_DRAIN_ACK_PATH"], str(self.root / "runtime-drain/ai-drain-ack"))
         self.assertEqual(value["EnvironmentVariables"]["PATH"].split(":")[0], str(self.root))
+
+    def test_topic_g4_plist_runs_a_bounded_job_on_a_timer(self):
+        file = self.root / "g4.plist"
+        docker = self.root / "docker"; docker.write_text("#!/bin/sh\n"); docker.chmod(0o700)
+        guard.plist([str(file), guard.LABELS[4], "linggan-topic-g4-shadow", str(self.root),
+                     str(self.root), str(self.root / "logs"), "topic-g4-shadow", "3616", "", str(docker)])
+        value = plistlib.loads(file.read_bytes())
+        self.assertEqual(value["ProgramArguments"], ["/bin/zsh", str(self.root / "scripts/runtime/run-topic-g4-shadow.sh")])
+        self.assertTrue(value["RunAtLoad"])
+        self.assertEqual(value["StartInterval"], 120)
+        self.assertNotIn("KeepAlive", value)
 
     def test_signal_zero_checks_a_real_owned_pid_without_sending_a_signal(self):
         helper = Path(__file__).resolve().parents[1] / "ai_guard.py"
