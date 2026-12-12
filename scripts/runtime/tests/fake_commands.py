@@ -142,7 +142,7 @@ elif tool == "psql":
 elif tool == "cargo":
     if state.get("build_failure"): sys.exit(1)
     if args[:1] != ["build"] or "--release" not in args: fail()
-    for binary in ("linggan-api", "linggan-worker", "linggan-media-worker", "linggan-ai-worker", "linggan-readiness-probe"):
+    for binary in ("linggan-api", "linggan-worker", "linggan-media-worker", "linggan-ai-worker", "linggan-readiness-probe", "linggan-topic-g4-shadow"):
         file = Path(state["runtime"]) / "target/release" / binary; file.parent.mkdir(parents=True, exist_ok=True)
         file.write_text("#!/bin/sh\nexit 0\n"); file.chmod(0o700)
     sys.exit(0)

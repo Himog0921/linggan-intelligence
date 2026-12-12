@@ -115,14 +115,14 @@ build_log="${build_dir}/sync-build.log"
 mkdir -p "$build_dir"
 print -r -- "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] build revision ${current}" >> "$build_log"
 log "构建 revision ${current}（完整输出：${build_log}）"
-if ! cargo build --release --quiet --bin linggan-api --bin linggan-worker --bin linggan-media-worker --bin linggan-ai-worker --bin linggan-readiness-probe \
+if ! cargo build --release --quiet --bin linggan-api --bin linggan-worker --bin linggan-media-worker --bin linggan-ai-worker --bin linggan-readiness-probe --bin linggan-topic-g4-shadow \
      >>"$build_log" 2>&1; then
   log "构建失败；最近 20 行如下，完整输出见 ${build_log}"
   tail -n 20 "$build_log" | while IFS= read -r line; do log "  ${line}"; done
   exit 1
 fi
 
-for binary in linggan-api linggan-worker linggan-media-worker linggan-ai-worker linggan-readiness-probe; do
+for binary in linggan-api linggan-worker linggan-media-worker linggan-ai-worker linggan-readiness-probe linggan-topic-g4-shadow; do
   [[ -x "target/release/${binary}" ]] || { log "构建后仍找不到 target/release/${binary}"; exit 1; }
 done
 

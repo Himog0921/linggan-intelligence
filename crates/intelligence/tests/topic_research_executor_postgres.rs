@@ -55,6 +55,12 @@ async fn topic_single_pass_publishes_one_analysis_and_assignment_per_window() {
     exercise("normal").await;
 }
 #[tokio::test]
+#[ignore = "isolated PostgreSQL, local WeMM stub and synthetic loopback only"]
+async fn topic_g4_ranks_official_author_windows_without_new_dispatches() {
+    exercise("shadow").await;
+}
+
+#[tokio::test]
 #[ignore = "isolated PostgreSQL and synthetic loopback only"]
 async fn topic_single_pass_invalid_response_writes_no_result_or_assignment() {
     exercise("invalid_output").await;
@@ -373,7 +379,7 @@ async fn exercise(variant: &'static str) {
             .unwrap();
     assert_eq!(results, if invalid { 0 } else { 1 });
     if variant == "partial_assignment" { assert_eq!(run["stages"][0]["rejectedUnitCount"], 1); }
-    let has_assignment = matches!(variant, "invalid_research_quote" | "points_success" | "partial_assignment" | "normal" | "recover_publication" | "slow_publication" | "late_after_unknown");
+    let has_assignment = matches!(variant, "invalid_research_quote" | "points_success" | "partial_assignment" | "normal" | "shadow" | "recover_publication" | "slow_publication" | "late_after_unknown");
     assert_eq!(assignments, i64::from(has_assignment));
     let points_reference = if points_trial {
         let (reference, failure) = tokio::time::timeout(std::time::Duration::from_secs(20), async {
@@ -544,6 +550,9 @@ async fn exercise(variant: &'static str) {
             .fetch_all(db.pool()).await.unwrap();
         assert_eq!(charges, vec![26], "one returned provider usage record across local persistence retries");
     }
+    if variant == "shadow" {
+        assert_topic_g4_author(&db, existing.unwrap()).await;
+    }
     let requests = endpoint.requests.lock().unwrap().clone();
     assert_eq!(requests.len(), if matches!(variant,"normal"|"empty_catalog") || automatic_retry || points_trial { 3 } else { 2 });
     let first_topic = requests.iter().find(|r| wire::text(r, "system").contains("SKILL V1"))
@@ -560,6 +569,82 @@ async fn exercise(variant: &'static str) {
     drain.request();
     running.await.unwrap().unwrap();
     endpoint.finish().await;
+}
+
+async fn assert_topic_g4_author(db: &linggan_storage_postgres::Database, topic: Uuid) {
+    use linggan_intelligence::{
+        ai_foundation::topic_g4_shadow::{Selection, receipt, run_once, status},
+        pi_adapter::PiAdapter,
+    };
+    use serde_json::{json, to_value};
+
+    let selection = Selection {
+        domain: dossier::DOMAIN,
+        since: None,
+        max_windows: 1,
+    };
+    let adapter = PiAdapter::configured_with_test_embedding(
+        "/usr/bin/python3".into(),
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/wemm_stub.py"),
+    );
+    let window: Uuid = sqlx::query_scalar("SELECT window_ref FROM linggan_topic_research_result")
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+    let original: serde_json::Value = sqlx::query_scalar(
+        "SELECT jsonb_build_object('result',r.core_json,'dispatch',d.context)
+         FROM linggan_topic_research_result r JOIN linggan_topic_research_dispatch d USING(invocation_ref)",
+    ).fetch_one(db.pool()).await.unwrap();
+    let before = to_value(status(db, &selection).await.unwrap()).unwrap();
+    assert_eq!(before["missingVectors"], 1);
+    assert_eq!(before["pendingWindows"], 1);
+    assert_eq!(
+        receipt(db, dossier::DOMAIN, window).await.unwrap()["outcome"],
+        "not_observed"
+    );
+    let failed = to_value(
+        run_once(
+            db,
+            &adapter.clone().with_test_wemm_model("fail".into()),
+            &selection,
+        )
+        .await
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(failed["outcome"], "encoder_unavailable");
+    assert_eq!(
+        to_value(status(db, &selection).await.unwrap()).unwrap(),
+        before
+    );
+
+    let applied = to_value(run_once(db, &adapter, &selection).await.unwrap()).unwrap();
+    assert_eq!(applied["vectorsWritten"], 1);
+    assert_eq!(applied["rankedWritten"], 1);
+    let proof = receipt(db, dossier::DOMAIN, window).await.unwrap();
+    assert_eq!(proof["sourceKind"], "author");
+    assert_eq!(proof["catalogSize"], 1);
+    assert_eq!(proof["rankings"][0]["recordedStatus"], "matched");
+    assert_eq!(proof["rankings"][0]["ranking"]["recordedMatchRank"], 1);
+    assert_eq!(
+        proof["rankings"][0]["ranking"]["catalogOrder"][0]["topicRef"],
+        json!(topic)
+    );
+
+    let reapplied = to_value(run_once(db, &adapter, &selection).await.unwrap()).unwrap();
+    assert_eq!(reapplied["vectorsWritten"], 0);
+    assert_eq!(reapplied["rankedWritten"], 0);
+    assert_eq!(receipt(db, dossier::DOMAIN, window).await.unwrap(), proof);
+    let after: serde_json::Value = sqlx::query_scalar(
+        "SELECT jsonb_build_object('result',r.core_json,'dispatch',d.context)
+         FROM linggan_topic_research_result r JOIN linggan_topic_research_dispatch d USING(invocation_ref)",
+    ).fetch_one(db.pool()).await.unwrap();
+    assert_eq!(after, original);
+
+    catalog_fixture::seed(db, dossier::DOMAIN).await;
+    let stale = receipt(db, dossier::DOMAIN, window).await.unwrap();
+    assert_eq!(stale["outcome"], "catalog_changed");
+    assert!(stale["rankings"].is_null());
 }
 
 async fn assert_research_points_references(

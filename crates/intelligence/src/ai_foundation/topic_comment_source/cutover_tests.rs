@@ -53,9 +53,6 @@ async fn author_and_comment_automatic_cutover_reentry() {
     )
     .await;
     seed_semantic(&db, model, work, comment, raw, false).await;
-    // Include an old zero-attempt control accompanied by immutable dispatch evidence.
-    let blocked_work = support::work(&db, "historical-receipt", "已有派发证据的旧任务").await;
-    seed_core(&db, blocked_work, model, false).await;
     automation::change(
         &db,
         &automation::Change {
@@ -67,8 +64,15 @@ async fn author_and_comment_automatic_cutover_reentry() {
     )
     .await
     .unwrap();
-    assert_eq!(automation::tick(&db, &mut None).await.unwrap(), 3);
-    assert!(pending(&db).await.iter().all(|(_, c)| *c == old));
+    assert_eq!(automation::tick(&db, &mut None).await.unwrap(), 2);
+    // Add the blocked author on a separate scan so its dispatch receipt cannot
+    // also cover the first author's window through a shared assignment unit.
+    let blocked_work = support::work(&db, "historical-receipt", "已有派发证据的旧任务").await;
+    seed_core(&db, blocked_work, model, false).await;
+    assert_eq!(automation::tick(&db, &mut None).await.unwrap(), 1);
+    let originals = pending(&db).await;
+    assert_eq!(originals.len(), 3);
+    assert!(originals.iter().all(|(_, c)| *c == old));
     let blocked:Uuid=sqlx::query_scalar("SELECT item_ref FROM linggan_topic_research_stage JOIN linggan_topic_research_window USING(window_ref) WHERE work_ref=$1")
        .bind(blocked_work).fetch_one(db.pool()).await.unwrap();
     sqlx::query("INSERT INTO linggan_topic_research_dispatch(item_ref,invocation_ref,context) VALUES($1,$2,'{}')")
@@ -85,31 +89,21 @@ async fn author_and_comment_automatic_cutover_reentry() {
     assert_eq!(automation::tick(&db, &mut None).await.unwrap(), 2);
     let next = pending(&db).await;
     assert_eq!(next.len(), 2);
-    let configs: Vec<(bool, Uuid)> = sqlx::query_as(
-        "SELECT i.input_ref->>'kind'='topic_assignment_unit',b.task_config_ref
-         FROM linggan_ai_batch_item i JOIN linggan_ai_batch b USING(batch_ref)
-         WHERE i.item_ref=ANY($1) ORDER BY 1",
+    let configs: Vec<(String, Uuid)> = sqlx::query_as(
+        "SELECT unit.source_kind,b.task_config_ref
+         FROM linggan_topic_assignment_unit unit
+         JOIN linggan_ai_batch_item i USING(item_ref)
+         JOIN linggan_ai_batch b USING(batch_ref)
+         WHERE unit.item_ref=ANY($1) ORDER BY unit.source_kind",
     )
     .bind(next.iter().map(|(item, _)| *item).collect::<Vec<_>>())
     .fetch_all(db.pool())
     .await
     .unwrap();
-    assert_eq!(configs[1], (true, current));
-    assert!(!configs[0].0);
-    let matches_legacy: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM linggan_topic_research_v2_config v
-         JOIN linggan_ai_task_config cfg USING(task_config_ref)
-         JOIN linggan_ai_task_config active ON active.task_config_ref=$2
-         WHERE v.task_config_ref=$1
-           AND cfg.model_config_ref=active.model_config_ref
-           AND cfg.budget_mode=active.budget_mode)",
-    )
-    .bind(configs[0].1)
-    .bind(current)
-    .fetch_one(db.pool())
-    .await
-    .unwrap();
-    assert!(matches_legacy);
+    assert_eq!(
+        configs,
+        vec![("author".into(), current), ("comment".into(), current)]
+    );
     assert_eq!(automation::tick(&db, &mut None).await.unwrap(), 0);
     let executor =
         crate::ai_foundation::executor::ExecutorSession::acquire(&db, "synthetic-cutover", 4)

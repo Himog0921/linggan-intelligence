@@ -46,11 +46,12 @@ proof_port="$(docker port "$proof_container" 5432/tcp | sed -n 's/^127\.0\.0\.1:
 [[ "$proof_port" =~ ^[0-9]+$ ]] || exit 1
 export CREATOR_PROOF_NODE="${CREATOR_PROOF_NODE:-$(command -v node)}"
 [[ -x "$CREATOR_PROOF_NODE" ]] || { echo "Synthetic proof Node executable is unavailable" >&2; exit 1; }
+export AI_FOUNDATION_PROOF_NODE="$(command -v node)"
 export LINGGAN_COLLECTION_UPGRADE_PHASE=governance
 export LOCAL_001_PROOF_DATABASE_URL="postgresql://${proof_user}:${proof_password}@127.0.0.1:${proof_port}/${proof_database}"
 # Attempt every selected target, preserving failure so later proofs are not hidden.
 proof_exit=0
-AI_FOUNDATION_PROOF_NODE="$(command -v node)" cargo_proof -p linggan-intelligence --test topic_map_postgres --test topic_research_executor_postgres --test topic_map_search_postgres --locked --no-fail-fast -- --ignored --test-threads=1 || proof_exit=$?
+cargo_proof -p linggan-intelligence --test topic_map_postgres --test topic_research_executor_postgres --test topic_map_search_postgres --locked --no-fail-fast -- --ignored --test-threads=1 || proof_exit=$?
 cargo_proof -p linggan-intelligence --lib topic_map_research::saved_source_postgres:: --locked -- --ignored --test-threads=1 || proof_exit=$?
 cargo_proof -p linggan-intelligence --lib topic_map_research::parent_chain_postgres:: --locked -- --ignored --test-threads=1 || proof_exit=$?
 cargo_proof -p linggan-intelligence --lib topic_map_core::acceptance::tests:: --locked -- --ignored --test-threads=1 || proof_exit=$?
