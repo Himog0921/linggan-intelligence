@@ -14,6 +14,13 @@
 
 旁路沿用正式服务的数据库和 `$LINGGAN_SUPPORT_DIR/media`。媒体根目录不可用时，本轮在写入前退出，下轮继续检查。部署排空期间会同时停掉旁路任务。日志位于 `$LINGGAN_SUPPORT_DIR/runtime-logs` 中的 `topic-g4-shadow.out.log` 和 `topic-g4-shadow.err.log`。
 
+首次启用前先安装配置，再运行以下两条命令。若需切回早于旁路服务发布的版本，先用 `launchctl bootout "gui/$(id -u)/com.linggan-intelligence.topic-g4-shadow"` 停止此任务，再运行旧版安装器。
+
+```bash
+launchctl enable "gui/$(id -u)/com.linggan-intelligence.topic-g4-shadow"
+launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/com.linggan-intelligence.topic-g4-shadow.plist"
+```
+
 ## 手动验证
 
 先在目标本地库应用常规迁移，再使用仓库的 WeMM 本地运行时。命令使用 `LINGGAN_LOCAL_DATABASE_URL`，连接限制为本机回环地址。默认读状态，不启动 WeMM。显式计算由选定的领域、全局和执行器开关控制，正常归属进程独立运行。
