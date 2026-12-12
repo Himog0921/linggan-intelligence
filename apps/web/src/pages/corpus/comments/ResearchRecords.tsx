@@ -1,3 +1,4 @@
+import { IntelligenceIcon } from '../../../shared/IntelligenceIcon';
 import { dailyBudgetWaitText } from '../../../shared/aiBudgetWait';
 import { useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
 import { Fragment, useRef, useState } from 'react';
@@ -184,7 +185,7 @@ function Row({ run, open, toggle, retry, retrying }: { run: ResearchRun; open: b
     </div> : <span className={c('records-no-result')}>{units && !units.completed ? (units.failed && !units.pending ? '本次未产生结果' : '等待研究结果') : '—'}</span>}</td>
     <td><div className={c('records-row-actions')}>
       <ActionButton className={c('small icon-gap records-expand')} aria-label={`${open ? '收起' : '展开'}批次 ${ref}`} aria-expanded={open} aria-controls={`record-details-${run.batchRef}`} onClick={toggle}>
-        {open ? '收起' : '展开'}<span className={c('records-disclosure')} aria-hidden="true">›</span></ActionButton>
+        {open ? '收起' : '展开'}<IntelligenceIcon name="chevron" size={16} expanded={open} /></ActionButton>
       {units && units.failed > 0 && !units.pending ? <ActionButton className={c('small')} disabled={retrying} aria-label={`重试批次 ${ref} 中失败的单元`} onClick={retry}>重试失败</ActionButton> : null}
     </div></td>
   </tr>;
@@ -257,17 +258,17 @@ export function ResearchRecords({ domain, runs, runRef, nav, close, expand }: {
         <div className={c('records-heading')}><span className={c('records-eyebrow')} aria-hidden="true">RESEARCH / LOG</span><h2 id="research-records-title">研究记录</h2></div>
         <div className={c('records-head-actions')}>
           <span className={c('records-activity')}>{activity.active || activity.failed ? <>{activity.active ? <><strong>{num(activity.active)}</strong> 项进行中</> : null}{activity.active && activity.failed ? ' · ' : ''}{activity.failed ? <><strong>{num(activity.failed)}</strong> 项有失败</> : null}</> : all.length ? '所有批次已结束' : '暂无研究批次'}</span>
-          <ActionButton className={c('small icon-gap')} aria-label="关闭研究记录" onClick={close}>关闭 <span aria-hidden="true">×</span></ActionButton>
+          <ActionButton className={c('small icon-gap')} aria-label="关闭研究记录" onClick={close}>关闭 <IntelligenceIcon name="close" size={16} /></ActionButton>
         </div>
       </header>
       <div className={c('records-toolbar')}>
         <div className={c('field records-search-field')}><label htmlFor="records-search">搜索记录</label><input id="records-search" type="search" placeholder="批次编号" autoComplete="off" value={query} onChange={event => setQuery(event.target.value)} /></div>
-        <div className={c('field records-filter-field')}><span aria-hidden="true">执行状态</span><SelectField label="执行状态" value={filter} onChange={setFilter}
+        <div className={c('field records-filter-field')}><span aria-hidden="true">执行状态</span><SelectField iconChevron label="执行状态" value={filter} onChange={setFilter}
           options={[{ value: 'all', label: '全部状态' }, { value: 'running', label: '进行中' }, { value: 'completed', label: '已完成' }, { value: 'errors', label: '有失败' }]} /></div>
-        <div className={c('field records-filter-field')}><span aria-hidden="true">时间顺序</span><SelectField label="时间顺序" value={sort} onChange={setSort}
+        <div className={c('field records-filter-field')}><span aria-hidden="true">时间顺序</span><SelectField iconChevron label="时间顺序" value={sort} onChange={setSort}
           options={[{ value: 'newest', label: '最新在前' }, { value: 'oldest', label: '最早在前' }]} /></div>
-        <ActionButton disabled={runs.isFetching} onClick={() => void refresh()}>刷新进度</ActionButton>
-        <ActionButton onClick={() => setSettings(true)}>自动化设置</ActionButton>
+        <ActionButton disabled={runs.isFetching} onClick={() => void refresh()}><IntelligenceIcon name="refresh" size={16} />刷新进度</ActionButton>
+        <ActionButton onClick={() => setSettings(true)}><IntelligenceIcon name="adjust" size={16} />自动化设置</ActionButton>
       </div>
       <div className={c('records-scroll')} tabIndex={0} aria-label="研究批次表格">
         <table className={c('records-table')}>

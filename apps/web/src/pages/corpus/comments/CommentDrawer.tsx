@@ -3,7 +3,7 @@ import { Fragment, type ReactNode } from 'react';
 import { ActionButton } from '../../../shared/ActionButton';
 import { CommentAssignments } from '../../topics/CommentAssignments';
 import { parseCommentDetail } from './commentDtos';
-import { CrIcon } from './CrIcon';
+import { IntelligenceIcon } from '../../../shared/IntelligenceIcon';
 import { Drawer } from './Drawer';
 import { errorText, num, studyTime } from './format';
 import { cleanStateLabel, signalKindLabel, workTitleSourceLabel } from './labels';
@@ -69,7 +69,7 @@ export function CommentDrawer({ domain, commentKey, nav, close, back, filterWork
       <Section title="所属作品 · 作品语境">
         <div className={c('work-context')}><strong>{workTitle || '未命名作品'}</strong>
           <p>{result?.summary || `${workTitleSourceLabel[work?.displayTitleSource || ''] || '标题来源未记录'}；作品语境会随研究结果一并显示。`}</p></div>
-        <button type="button" className={c('text-action')} data-detail-work={commentKey.workRef} onClick={() => filterWork(commentKey.workRef, workTitle)}>查看该作品的评论 <CrIcon name="ArrowRight" /></button>
+        <button type="button" className={c('text-action')} data-detail-work={commentKey.workRef} onClick={() => filterWork(commentKey.workRef, workTitle)}>查看该作品的评论 <IntelligenceIcon name="forward" size={16} /></button>
       </Section>
       {researchable ? <Section title="评论研究" label="研究这条评论">
         {latestQuery.isPending ? <p className={c('view-status')}>正在读取研究结果…</p>
@@ -84,7 +84,7 @@ export function CommentDrawer({ domain, commentKey, nav, close, back, filterWork
             <div className={c('research-result')}>
               {result.signals.length ? result.signals.map((signal, index) => <Fragment key={index}>
                 <p>{result.signals.length > 1 ? `${signalKindLabel[signal.kind] ?? '研究信号'} · ` : ''}{signal.proposition}</p>
-                {signal.problem ? <p><span className={c('muted')}>问题归属</span> <button type="button" className={c('text-action')} onClick={() => nav.problem(signal.problem!.problemRef, { related: true })}>{signal.problem.label} <CrIcon name="ArrowUpRight" /></button></p> : null}
+                {signal.problem ? <p><span className={c('muted')}>问题归属</span> <button type="button" className={c('text-action')} onClick={() => nav.problem(signal.problem!.problemRef, { related: true })}>{signal.problem.label} <IntelligenceIcon name="forward" size={16} /></button></p> : null}
               </Fragment>) : <p>{result.outcome === 'needs_context' ? '需要更多语境。' : '未发现可研究信号。'}{result.reason}</p>}
             </div>
             {result.signals.length ? <CommentAssignments domain={domain} work={commentKey.workRef} request={result.requestRef} compact /> : null}
@@ -94,7 +94,7 @@ export function CommentDrawer({ domain, commentKey, nav, close, back, filterWork
       </Section> : null}
       {readable && parent?.commentText ? <Section title="父评论语境"><blockquote className={c('parent-quote')}>{parent.commentText}</blockquote>
         <p className={c('threshold-note')}>仅作为语境，不作为当前评论的独立证据。</p>
-        {parent.commentKey ? <button type="button" className={c('text-action')} onClick={() => nav.comment(parent.commentKey!, { related: true })}>查看父评论 <CrIcon name="ArrowUpRight" /></button> : null}</Section> : null}
+        {parent.commentKey ? <button type="button" className={c('text-action')} onClick={() => nav.comment(parent.commentKey!, { related: true })}>查看父评论 <IntelligenceIcon name="forward" size={16} /></button> : null}</Section> : null}
       {cleaningAddsInformation && comment ? <Section title="清洗差异"><p className={c('detail-desc')}>{comment.researchText || '清洗后文本未记录'}</p>
         <p className={c('threshold-note')}>状态：{cleanStateLabel[comment.cleanState || ''] || comment.cleanState || '未记录'} · 原因：{comment.cleanReasons.join('、') || '未记录'}</p></Section> : null}
     </>}

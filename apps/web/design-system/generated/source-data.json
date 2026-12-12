@@ -1244,8 +1244,8 @@
     "iconography": {
       "id": "LIDS-ICON-B-001",
       "status": "accepted",
-      "acceptedAt": "2026-11-10",
-      "authorization": "Mog 于 2026-11-02 验收首批17枚，于 2026-11-10 验收追加36枚的实际页面预览，并授权合并部署。",
+      "acceptedAt": "2026-12-11",
+      "authorization": "Mog 于 2026-11-02 验收首批17枚，于 2026-11-10 验收追加36枚的实际页面预览，于 2026-12-11 验收研究记录和批量选择，并授权纳入标准、合并部署。",
       "geometry": {
         "grid": 24,
         "strokeWidth": 1.5,
@@ -1553,6 +1553,16 @@
           "motion": "feedback"
         },
         {
+          "name": "research-log",
+          "label": "研究记录",
+          "motion": "feedback"
+        },
+        {
+          "name": "batch-select",
+          "label": "批量选择",
+          "motion": "feedback"
+        },
+        {
           "name": "password-show",
           "label": "显示密码",
           "motion": "static"
@@ -1572,7 +1582,8 @@
         "观察目标旗标与采集任务、运营数据页标签和两态侧栏",
         "目标与任务详情、领域与工位管理、运营台账与确认窗",
         "证据与创作者筛选、主题筛选、原图查看器、模型设置与密码显隐",
-        "材料桌、稿件关联和图页工具"
+        "材料桌、稿件关联和图页工具",
+        "评论研究的研究记录、批量选择、筛选、抽屉、分页和研究批次开合"
       ],
       "systemMaturity": "Approved icon standard; does not certify all LIDS components"
     }
@@ -1647,7 +1658,7 @@
     },
     {
       "path": "docs/design/lids/iconography.json",
-      "sha256": "073c2a53ee316bc2a74a3b32f361274568166c809ae54267ff5167c6373c2e08"
+      "sha256": "64d533d88547403d98eca47555112bd58bbc387d041755c3cd24cafe5eebc007"
     }
   ],
   "inventory": {
@@ -1662,7 +1673,7 @@
     "interactions": 32,
     "businessBlocks": 41
   },
-  "fingerprint": "5afcda7303960dda6a3ea609dd9d58256347f7237dfeb9ed560e51de96edafb5",
+  "fingerprint": "9f1be888eef5fc6b7c10a4d331a03262d4ebf087ff171ed3360aaca59e85a13b",
   "sharedComponents": {
     "C09": {
       "name": "动作按钮",
@@ -1838,6 +1849,8 @@
         "upload",
         "move-up",
         "move-down",
+        "research-log",
+        "batch-select",
         "password-show",
         "password-hide"
       ],

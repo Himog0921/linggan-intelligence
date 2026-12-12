@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
 import { ActionButton } from '../../../shared/ActionButton';
-import { CrIcon } from './CrIcon';
+import { IntelligenceIcon } from '../../../shared/IntelligenceIcon';
 import { Drawer } from './Drawer';
 import { errorText, num, studyTime } from './format';
 import { archiveId } from './researchModel';
@@ -37,7 +37,7 @@ export function ProblemDrawer({ domain, problemRef, nav, close, back, showCommen
   const shut = () => { if (!busy) close(); };
   return <Drawer id="problem-detail" title="用户问题档案" closeLabel="关闭用户问题档案" close={shut} back={back} note="证据可回到原始评论"
     actions={<><ActionButton disabled={busy} onClick={shut}>关闭</ActionButton>
-      {data && data.comments > 0 ? <ActionButton variant="ink" className={c('icon-gap')} onClick={() => showComments(problemRef)}>查看全部支持评论 <CrIcon name="ArrowRight" /></ActionButton> : null}</>}>
+      {data && data.comments > 0 ? <ActionButton variant="ink" className={c('icon-gap')} onClick={() => showComments(problemRef)}>查看全部支持评论 <IntelligenceIcon name="forward" size={16} /></ActionButton> : null}</>}>
     {detail.isPending ? <p className={c('view-status')}>正在读取用户问题…</p> : !data ? <p className={c('view-status')} role="alert">用户问题读取失败：{errorText(detail.error)} <button type="button" className={c('text-action')} onClick={() => void detail.refetch()}>重试读取</button></p> : <>
       <section className={c('drawer-section')}>
         <div className={c('result-title')}><span className={c('pa-archive-id')}>ARCHIVE / {archiveId(problemRef)}</span><span className={c('pa-state', data.state)}>{formal ? '正式问题' : '候选问题'}</span></div>
@@ -56,7 +56,7 @@ export function ProblemDrawer({ domain, problemRef, nav, close, back, showCommen
         {data.evidence.length ? data.evidence.map(entry => <article key={entry.requestRef + entry.commentExternalId} className={c('evidence')}>
           <p>{entry.proposition}</p><blockquote>{entry.quote}</blockquote>
           <div className={c('evidence-source')}><span>{entry.workTitle || '未命名作品'}</span>
-            <button type="button" className={c('text-action')} aria-label={`查看原声：${entry.quote}`} onClick={() => nav.comment({ workRef: entry.workRef, commentExternalId: entry.commentExternalId }, { related: true, requestRef: entry.requestRef })}>原声 <CrIcon name="ArrowUpRight" /></button></div>
+            <button type="button" className={c('text-action')} aria-label={`查看原声：${entry.quote}`} onClick={() => nav.comment({ workRef: entry.workRef, commentExternalId: entry.commentExternalId }, { related: true, requestRef: entry.requestRef })}>原声 <IntelligenceIcon name="forward" size={16} /></button></div>
         </article>) : <p className={c('view-status')}>暂无可读取的支持原声。</p>}
       </section>
       <section className={c('drawer-section')}><h3>归并历史</h3>

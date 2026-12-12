@@ -6,7 +6,7 @@ import { SelectField } from '../../../shared/SelectField';
 import { PostUsageControl } from './CommentCells';
 import { parseComments, type CommentItem } from './commentDtos';
 import { commentEligibility, commentFilters, commentStatus, commentStatusInfo, DEFAULT_PAGE_SIZE, PAGE_SIZES, shortBeijingDate, type CommentFilters, type PageSize } from './commentModel';
-import { CrIcon } from './CrIcon';
+import { IntelligenceIcon } from '../../../shared/IntelligenceIcon';
 import { errorText, num, studyTime } from './format';
 import { signalKindLabel } from './labels';
 import { CommentWorkCell } from './CommentWorkCell';
@@ -215,7 +215,7 @@ export function CommentsView({ domain, nav, selected, onSelected, requestRefs }:
       <div className={c('field search-field')}><label className="v7-sr-only" htmlFor="comment-query">字面搜索</label>
         <div className={c('search-shell')}>
           <button type="submit" className={c('find')}>搜索</button>
-          <span className={c('search-scope')}><SelectField compact label="搜索范围" value={draft.searchScope} onChange={searchScope => { setDraft(old => ({ ...old, searchScope, workRef: null, workLabel: '', workChoices: [] })); setWorkError(''); }} options={[{ value: 'comment', label: '评论文本' }, { value: 'work', label: '作品标题' }]} /></span>
+          <span className={c('search-scope')}><SelectField iconChevron compact label="搜索范围" value={draft.searchScope} onChange={searchScope => { setDraft(old => ({ ...old, searchScope, workRef: null, workLabel: '', workChoices: [] })); setWorkError(''); }} options={[{ value: 'comment', label: '评论文本' }, { value: 'work', label: '作品标题' }]} /></span>
           <input id="comment-query" type="search" aria-label="字面搜索" value={queryDraft} autoComplete="off" placeholder={draft.searchScope === 'work' ? '搜索作品标题' : '搜索评论原声'}
             onChange={event => { setQueryDraft(event.currentTarget.value); if (draft.searchScope === 'work') setDraft(old => ({ ...old, workRef: null, workLabel: '', workChoices: [] })); }} />
         </div>
@@ -226,24 +226,24 @@ export function CommentsView({ domain, nav, selected, onSelected, requestRefs }:
             apply({ q: label, searchScope: 'work', workRef: work.workRef, workLabel: label, workChoices: draft.workChoices });
           }}>{work.displayTitle || '未命名作品'}</button>)}</div> : null}
       </div>
-      <div className={c('field')}><SelectField label="研究状态" value={filter.studyState} onChange={studyState => apply({ studyState })} options={STATE_OPTIONS} /></div>
-      <div className={c('field')}><SelectField label="研究标签" value={filter.signalKind || ''} onChange={signalKind => apply({ signalKind: signalKind || null })} options={TAG_OPTIONS} /></div>
-      <div className={c('field')}><SelectField label="排序" value={filter.sort} onChange={sort => apply({ sort })} options={SORT_OPTIONS} /></div>
+      <div className={c('field')}><SelectField iconChevron label="研究状态" value={filter.studyState} onChange={studyState => apply({ studyState })} options={STATE_OPTIONS} /></div>
+      <div className={c('field')}><SelectField iconChevron label="研究标签" value={filter.signalKind || ''} onChange={signalKind => apply({ signalKind: signalKind || null })} options={TAG_OPTIONS} /></div>
+      <div className={c('field')}><SelectField iconChevron label="排序" value={filter.sort} onChange={sort => apply({ sort })} options={SORT_OPTIONS} /></div>
       <div className={c('filter-anchor')}>
         <ActionButton ref={filterButton} className={c('icon-gap')} aria-haspopup="dialog" aria-expanded={popover} aria-controls="comment-advanced-filters" onClick={() => popover ? closePopover(true) : setPopover(true)}>
-          <CrIcon name="SlidersHorizontal" />筛选{extraCount ? <b className={c('filter-count')} aria-label={`${extraCount} 项生效`}>{extraCount}</b> : null}
+          <IntelligenceIcon name="filter" size={16} />筛选{extraCount ? <b className={c('filter-count')} aria-label={`${extraCount} 项生效`}>{extraCount}</b> : null}
         </ActionButton>
         {popover ? <div ref={popRef} id="comment-advanced-filters" className={c('filter-pop')} role="dialog" aria-label="更多筛选" onKeyDown={event => { if (event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); closePopover(false); filterButton.current?.focus(); } }}>
           <div className={c('pop-row')}><label htmlFor="comment-min-likes">最低点赞</label><input id="comment-min-likes" type="number" min={1} step={1} inputMode="numeric" placeholder="不限" autoFocus value={pop.minLikes} onChange={event => setPop(old => ({ ...old, minLikes: event.target.value }))} /></div>
-          <div className={c('pop-row')}><label>改帖标记</label><SelectField label="改帖标记" value={pop.postUsage} onChange={postUsage => setPop(old => ({ ...old, postUsage }))} options={USAGE_OPTIONS} /></div>
-          <div className={c('pop-row')}><label>声音角色</label><SelectField label="声音角色" value={pop.voiceRole} onChange={voiceRole => setPop(old => ({ ...old, voiceRole }))} options={VOICE_OPTIONS} /></div>
+          <div className={c('pop-row')}><label>改帖标记</label><SelectField iconChevron label="改帖标记" value={pop.postUsage} onChange={postUsage => setPop(old => ({ ...old, postUsage }))} options={USAGE_OPTIONS} /></div>
+          <div className={c('pop-row')}><label>声音角色</label><SelectField iconChevron label="声音角色" value={pop.voiceRole} onChange={voiceRole => setPop(old => ({ ...old, voiceRole }))} options={VOICE_OPTIONS} /></div>
           <div className={c('pop-foot')}>
             <ActionButton variant="quiet" className={c('quiet-small')} onClick={() => setPop({ minLikes: '', postUsage: 'all', voiceRole: 'reader_and_unknown' })}>清除筛选</ActionButton>
             <ActionButton variant="ink" className={c('small')} onClick={() => { closePopover(true); filterButton.current?.focus(); }}>完成</ActionButton>
           </div>
         </div> : null}
       </div>
-      <ActionButton variant={selecting ? 'ink' : 'outline'} className={c('icon-gap')} aria-pressed={selecting} title={selecting ? '退出并清空本次选择' : '进入批量选择模式'} onClick={toggleSelecting}><CrIcon name="ListChecks" />{selecting ? '退出选择' : '选择评论'}</ActionButton>
+      <ActionButton variant={selecting ? 'ink' : 'outline'} className={c('icon-gap')} aria-pressed={selecting} title={selecting ? '退出并清空本次选择' : '进入批量选择模式'} onClick={toggleSelecting}><IntelligenceIcon name="batch-select" size={16} />{selecting ? '退出选择' : '选择评论'}</ActionButton>
     </form>
     {workError ? <p className={c('inline-alert')} role="status">{workError}</p> : null}
     <div className={c('result-line')}>
@@ -254,7 +254,7 @@ export function CommentsView({ domain, nav, selected, onSelected, requestRefs }:
         {supportMode ? <span className={c('filter-chip')}><span>支持问题：{supportLabel}</span> <button type="button" className={c('text-action')} aria-label="取消问题筛选" onClick={() => apply({ supportOf: null })}>移除</button></span> : null}
         {filter.workRef ? <span className={c('filter-chip')}><span>限定作品：{filter.workLabel || filter.q || '所选作品'}</span> <button type="button" className={c('text-action')} aria-label="取消作品筛选" onClick={() => { setQueryDraft(''); apply({ workRef: null, workLabel: '', q: '', searchScope: 'comment' }); }}>移除</button></span> : null}
         {selecting && !selected.length ? <span className={c('bulk-pick')}>
-          <span><SelectField compact label="检查当前筛选结果的前几条" value={bulkSize} disabled={bulkLoading} onChange={setBulkSize} options={BULK_SIZES.map(value => ({ value, label: `前 ${value} 条` }))} /></span>
+          <span><SelectField iconChevron compact label="检查当前筛选结果的前几条" value={bulkSize} disabled={bulkLoading} onChange={setBulkSize} options={BULK_SIZES.map(value => ({ value, label: `前 ${value} 条` }))} /></span>
           <ActionButton variant="quiet" className={c('quiet-small')} disabled={bulkLoading || !rows.length} onClick={() => void prepareFilteredSelection()}>{bulkLoading ? '正在生成清单' : '按当前筛选生成研究清单'}</ActionButton>
         </span> : null}
         {selecting && bulkNotice ? <span role="status"> {bulkNotice}</span> : null}
@@ -291,19 +291,19 @@ export function CommentsView({ domain, nav, selected, onSelected, requestRefs }:
       {(numbered ? totalCount > 0 : rows.length || filter.history.length) ? <div className={c('table-foot')}>
         <span className={c('page-range')}>{numbered ? `第 ${from}–${to} 条 · 共 ${num(totalCount)} 条` : `第 ${filter.history.length + 1} 页`}</span>
         <nav className={c('pager')} aria-label="评论分页">{numbered ? <>
-          <button type="button" className={c('page-btn')} disabled={filter.page <= 1} aria-label="上一页" onClick={() => gotoPage(filter.page - 1)}>‹</button>
+          <button type="button" className={c('page-btn')} disabled={filter.page <= 1} aria-label="上一页" onClick={() => gotoPage(filter.page - 1)}><IntelligenceIcon name="prev" size={16} /></button>
           {pageNumbers.map((n, index) => <span key={n} style={{ display: 'contents' }}>{index && n - pageNumbers[index - 1]! > 1 ? <span className={c('page-gap')} aria-hidden="true">…</span> : null}
             <button type="button" className={c('page-btn')} aria-current={n === filter.page ? 'page' : undefined} aria-label={`第 ${n} 页`} onClick={() => gotoPage(n)}>{n}</button></span>)}
-          <button type="button" className={c('page-btn')} disabled={filter.page >= pages} aria-label="下一页" onClick={() => gotoPage(filter.page + 1)}>›</button>
+          <button type="button" className={c('page-btn')} disabled={filter.page >= pages} aria-label="下一页" onClick={() => gotoPage(filter.page + 1)}><IntelligenceIcon name="next" size={16} /></button>
         </> : <>
-          <button type="button" className={c('page-btn')} id="comment-prev" disabled={!filter.history.length} aria-label="上一页" onClick={() => route({ cursor: filter.history.at(-1) ?? null, history: filter.history.slice(0, -1) })}>‹</button>
-          <button type="button" className={c('page-btn')} id="comment-next" disabled={!listQuery.data?.page.nextCursor} aria-label="下一页" onClick={() => route({ history: [...filter.history, filter.cursor], cursor: listQuery.data?.page.nextCursor ?? null })}>›</button>
+          <button type="button" className={c('page-btn')} id="comment-prev" disabled={!filter.history.length} aria-label="上一页" onClick={() => route({ cursor: filter.history.at(-1) ?? null, history: filter.history.slice(0, -1) })}><IntelligenceIcon name="prev" size={16} /></button>
+          <button type="button" className={c('page-btn')} id="comment-next" disabled={!listQuery.data?.page.nextCursor} aria-label="下一页" onClick={() => route({ history: [...filter.history, filter.cursor], cursor: listQuery.data?.page.nextCursor ?? null })}><IntelligenceIcon name="next" size={16} /></button>
         </>}</nav>
         <div className={c('pager-tools')}>
           {numbered ? <label className={c('page-jump')}>跳至<input type="number" min={1} max={pages} step={1} inputMode="numeric" aria-label="跳转到页码" placeholder={String(filter.page)} value={jump}
             onChange={event => setJump(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); const n = Math.round(Number(jump)); setJump(''); if (n >= 1) gotoPage(Math.min(n, pages)); } }}
             onBlur={() => { const n = Math.round(Number(jump)); setJump(''); if (n >= 1) gotoPage(Math.min(n, pages)); }} />页</label> : null}
-          <span className={c('pager-size')}><SelectField label="每页条数" value={filter.size} onChange={(value: PageSize) => apply({ size: value })} options={PAGE_SIZES.map(value => ({ value, label: `${value} 条/页` }))} /></span>
+          <span className={c('pager-size')}><SelectField iconChevron label="每页条数" value={filter.size} onChange={(value: PageSize) => apply({ size: value })} options={PAGE_SIZES.map(value => ({ value, label: `${value} 条/页` }))} /></span>
         </div>
       </div> : null}
     </>}
@@ -313,7 +313,7 @@ export function CommentsView({ domain, nav, selected, onSelected, requestRefs }:
         <div className={c('selection-detail')}>{notes.join(' · ')}</div></div>
       <div className={c('selection-actions')}>
         <ActionButton variant="quiet" onClick={() => { onSelected([]); setBulkNotice(''); setAnnouncement(`已清空 ${selected.length} 条已选评论`); }}>清空选择</ActionButton>
-        <ActionButton variant="ink" className={c('icon-gap')} onClick={() => nav.preview(selected, { submitted: () => onSelected([]) })}>预览研究计划 <CrIcon name="ArrowRight" /></ActionButton>
+        <ActionButton variant="ink" className={c('icon-gap')} onClick={() => nav.preview(selected, { submitted: () => onSelected([]) })}>预览研究计划 <IntelligenceIcon name="forward" size={16} /></ActionButton>
       </div>
     </div> : null}
     <div className="v7-sr-only" role="status" aria-live="polite">{selected.length ? `已选择${selected.length}条${plan ? `，将提交${plan.researchable}条` : ''}` : announcement}</div>
