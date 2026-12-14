@@ -15,7 +15,7 @@ LEFT JOIN linggan_creation_persona_fact_revision r
 LEFT JOIN linggan_creation_account_person p ON p.account_ref = f.account_ref
 LEFT JOIN LATERAL (
     SELECT has_real_person FROM linggan_creation_account_identity
-    WHERE account_ref = f.account_ref ORDER BY revision_number DESC LIMIT 1
+    WHERE account_ref = p.account_ref ORDER BY revision_number DESC LIMIT 1
 ) latest ON true";
 
 async fn snapshot(
