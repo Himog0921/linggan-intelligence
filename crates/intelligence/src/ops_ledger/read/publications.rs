@@ -8,9 +8,9 @@ use sqlx::Row;
 use uuid::Uuid;
 
 use super::{
-    COLLECTED_PREVIEW, LATEST_VIEWS_CTE, OPS_SYNC_DETAIL_JOINS, OPS_SYNC_STATE,
-    OpsAsOf, OpsBusiness,
-    OpsReadError, ensure_business, like_contains, names, read_ops_as_of,
+    COLLECTED_PREVIEW, LATEST_VIEWS_CTE, OPS_SYNC_DETAIL_JOINS, OPS_SYNC_STATE, OpsAsOf,
+    OpsBusiness, OpsReadError, PUBLICATION_FIELDS, ensure_business, like_contains, names,
+    read_ops_as_of,
 };
 use crate::ops_ledger::XHS_HIT_VIEW_THRESHOLD;
 
@@ -240,7 +240,11 @@ const MATCH_ORDER: &str = "ORDER BY CASE WHEN $7 THEN coalesce(p.published_at,p.
 // Resolve all filters and visibility before paging. Only enrich the selected rows.
 fn page_sql() -> String {
     format!(
-        "picked AS MATERIALIZED (SELECT p.publication_ref, row_number() OVER ({MATCH_ORDER}) AS page_rank {MATCH_FROM} ORDER BY page_rank LIMIT $16 OFFSET $15), kept AS ( \
+        "matched AS ( \
+             SELECT p.publication_ref, row_number() OVER ({MATCH_ORDER}) AS page_rank {MATCH_FROM} \
+         ), picked AS MATERIALIZED ( \
+             SELECT * FROM matched ORDER BY page_rank LIMIT $16 OFFSET $15 \
+         ), kept AS ( \
     SELECT p.*, picked.page_rank, a.account_name, a.ledger_state, publisher.display_name AS native_publisher_name, \
            lv.view_count, lv.views_as_of, \
            CASE WHEN $8::uuid[] IS NULL OR sync.actor_member_ref=$9::uuid THEN sync.request_ref END AS sync_request_ref, \
@@ -274,62 +278,9 @@ fn page_sql() -> String {
             ORDER BY projection.created_at DESC LIMIT 1 \
       ) last_projection ON true \
       LEFT JOIN LATERAL ( \
-           SELECT \
-             (SELECT CASE WHEN field.disposition='adopted' THEN field.value_text END \
-                FROM linggan_ops_publication_field_adoption field \
-               WHERE field.publication_ref=p.publication_ref AND field.field_name='title' \
-                 AND (field.publication_version IS NOT DISTINCT FROM p.native_version OR field.source_kind='native_registration') \
-               ORDER BY (field.publication_version IS NOT DISTINCT FROM p.native_version) DESC, field.observed_at::timestamptz DESC,field.created_at DESC,field.adoption_ref DESC LIMIT 1) AS title, \
-             (SELECT CASE WHEN field.disposition='adopted' THEN field.value_text END \
-                FROM linggan_ops_publication_field_adoption field \
-               WHERE field.publication_ref=p.publication_ref AND field.field_name='body' \
-                 AND (field.publication_version IS NOT DISTINCT FROM p.native_version OR field.source_kind='native_registration') \
-               ORDER BY (field.publication_version IS NOT DISTINCT FROM p.native_version) DESC, field.observed_at::timestamptz DESC,field.created_at DESC,field.adoption_ref DESC LIMIT 1) AS body, \
-             (SELECT CASE WHEN field.disposition='adopted' THEN field.value_count END \
-                FROM linggan_ops_publication_field_adoption field \
-               WHERE field.publication_ref=p.publication_ref AND field.field_name='like_count' \
-                 AND field.publication_version IS NOT DISTINCT FROM p.native_version \
-               ORDER BY field.observed_at::timestamptz DESC,field.created_at DESC,field.adoption_ref DESC LIMIT 1) AS like_count, \
-             (SELECT CASE WHEN field.disposition='adopted' THEN field.value_count END \
-                FROM linggan_ops_publication_field_adoption field \
-               WHERE field.publication_ref=p.publication_ref AND field.field_name='collect_count' \
-                 AND field.publication_version IS NOT DISTINCT FROM p.native_version \
-               ORDER BY field.observed_at::timestamptz DESC,field.created_at DESC,field.adoption_ref DESC LIMIT 1) AS collect_count, \
-             (SELECT CASE WHEN field.disposition='adopted' THEN field.value_count END \
-                FROM linggan_ops_publication_field_adoption field \
-               WHERE field.publication_ref=p.publication_ref AND field.field_name='comment_count' \
-                 AND field.publication_version IS NOT DISTINCT FROM p.native_version \
-               ORDER BY field.observed_at::timestamptz DESC,field.created_at DESC,field.adoption_ref DESC LIMIT 1) AS comment_count, \
-             coalesce((SELECT field.disposition \
-                FROM linggan_ops_publication_field_adoption field \
-               WHERE field.publication_ref=p.publication_ref AND field.field_name='title' \
-                 AND (field.publication_version IS NOT DISTINCT FROM p.native_version OR field.source_kind='native_registration') \
-               ORDER BY (field.publication_version IS NOT DISTINCT FROM p.native_version) DESC, field.observed_at::timestamptz DESC,field.created_at DESC,field.adoption_ref DESC LIMIT 1), 'not_provided') AS title_state, \
-             coalesce((SELECT field.disposition \
-                FROM linggan_ops_publication_field_adoption field \
-               WHERE field.publication_ref=p.publication_ref AND field.field_name='body' \
-                 AND (field.publication_version IS NOT DISTINCT FROM p.native_version OR field.source_kind='native_registration') \
-               ORDER BY (field.publication_version IS NOT DISTINCT FROM p.native_version) DESC, field.observed_at::timestamptz DESC,field.created_at DESC,field.adoption_ref DESC LIMIT 1), 'not_provided') AS body_state, \
-             coalesce((SELECT field.disposition \
-                FROM linggan_ops_publication_field_adoption field \
-               WHERE field.publication_ref=p.publication_ref AND field.field_name='like_count' \
-                 AND field.publication_version IS NOT DISTINCT FROM p.native_version \
-               ORDER BY field.observed_at::timestamptz DESC,field.created_at DESC,field.adoption_ref DESC LIMIT 1), 'not_provided') AS like_count_state, \
-             coalesce((SELECT field.disposition \
-                FROM linggan_ops_publication_field_adoption field \
-               WHERE field.publication_ref=p.publication_ref AND field.field_name='collect_count' \
-                 AND field.publication_version IS NOT DISTINCT FROM p.native_version \
-               ORDER BY field.observed_at::timestamptz DESC,field.created_at DESC,field.adoption_ref DESC LIMIT 1), 'not_provided') AS collect_count_state, \
-             coalesce((SELECT field.disposition \
-                FROM linggan_ops_publication_field_adoption field \
-               WHERE field.publication_ref=p.publication_ref AND field.field_name='comment_count' \
-                 AND field.publication_version IS NOT DISTINCT FROM p.native_version \
-               ORDER BY field.observed_at::timestamptz DESC,field.created_at DESC,field.adoption_ref DESC LIMIT 1), 'not_provided') AS comment_count_state, \
-             coalesce((SELECT field.disposition \
-                FROM linggan_ops_publication_field_adoption field \
-               WHERE field.publication_ref=p.publication_ref AND field.field_name='published_at' \
-                 AND field.publication_version IS NOT DISTINCT FROM p.native_version \
-               ORDER BY field.observed_at::timestamptz DESC,field.created_at DESC,field.adoption_ref DESC LIMIT 1), 'not_provided') AS published_at_state \
+           WITH requested_fields AS ( \
+               SELECT * FROM linggan_ops_publication_field_adoption WHERE publication_ref = p.publication_ref \
+           ) {PUBLICATION_FIELDS} \
       ) adoption ON true)"
     )
 }
@@ -453,25 +404,7 @@ pub async fn read_ops_publications_scoped(
 ) -> Result<OpsPublicationPage, OpsReadError> {
     let filter = filter.validated()?;
     ensure_business(database, business).await?;
-    let count_sql = format!("WITH {LATEST_VIEWS_CTE} SELECT count(*) {MATCH_FROM}");
-    let total: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(count_sql))
-        .bind(business.domain_ref())
-        .bind(filter.operator.as_deref())
-        .bind(filter.platform.as_deref())
-        .bind(filter.account.as_deref().map(like_contains))
-        .bind(filter.from.as_deref())
-        .bind(filter.to.as_deref())
-        .bind(filter.pending_views)
-        .bind(member_refs)
-        .bind(viewer)
-        .bind(filter.account_ref)
-        .bind(filter.publication_ref)
-        .bind(filter.hit_views)
-        .bind(XHS_HIT_VIEW_THRESHOLD)
-        .bind(filter.deleted)
-        .fetch_one(database.pool())
-        .await?;
-    let items = read_page(
+    let (total, items) = read_page(
         database,
         business,
         &filter,
@@ -527,11 +460,22 @@ async fn read_page(
     limit: Option<i64>,
     member_refs: Option<&[Uuid]>,
     viewer: Option<Uuid>,
-) -> Result<Vec<OpsPublicationItem>, OpsReadError> {
+) -> Result<(i64, Vec<OpsPublicationItem>), OpsReadError> {
+    let offset = (filter.page - 1) * OPS_PAGE_SIZE;
+    // Page and total reuse the same matches. Export needs neither a count nor a second
+    // reference to matched, so PostgreSQL can inline it for the unpaged read.
+    let (total_column, total_join) = if limit.is_some() {
+        (
+            "totals.total,",
+            "RIGHT JOIN (SELECT count(*) AS total FROM matched) totals ON true",
+        )
+    } else {
+        ("", "")
+    };
     let filtered = page_sql();
     let sql = format!(
         "WITH {LATEST_VIEWS_CTE}, {filtered} \
-         SELECT kept.publication_ref, kept.source_record_id, kept.source_system, \
+         SELECT {total_column} kept.publication_ref, kept.source_record_id, kept.source_system, \
                 coalesce(kept.published_business_date,kept.native_published_on)::text AS business_date, \
                 coalesce(to_char(kept.published_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), \
                          kept.native_published_on::text) AS published, \
@@ -661,6 +605,7 @@ async fn read_page(
                                   AND verified.publication_version=projection.publication_version) \
                ) counted \
            ) media ON true \
+          {total_join} \
           ORDER BY kept.page_rank"
     );
     let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
@@ -678,13 +623,26 @@ async fn read_page(
         .bind(filter.hit_views)
         .bind(XHS_HIT_VIEW_THRESHOLD)
         .bind(filter.deleted)
-        .bind((filter.page - 1) * OPS_PAGE_SIZE)
+        .bind(offset)
         .bind(limit)
         .fetch_all(database.pool())
         .await?;
+    let total = if limit.is_some() {
+        // Even beyond the last page the join returns a single row carrying the total.
+        let total = rows
+            .first()
+            .ok_or(sqlx::Error::RowNotFound)?
+            .try_get("total")?;
+        if offset >= total {
+            return Ok((total, Vec::new()));
+        }
+        total
+    } else {
+        rows.len() as i64
+    };
     let mut items = rows.iter().map(item).collect::<Result<Vec<_>, _>>()?;
     attach_duplicates(database, &mut items).await?;
-    Ok(items)
+    Ok((total, items))
 }
 
 /// Every kept registration of the business, unpaged, in list order (for 导出).
@@ -706,7 +664,8 @@ pub async fn read_ops_publication_export_scoped(
         page: 1,
         ..Default::default()
     };
-    read_page(database, business, &filter, None, member_refs, viewer).await
+    let (_, items) = read_page(database, business, &filter, None, member_refs, viewer).await?;
+    Ok(items)
 }
 
 fn item(row: &sqlx::postgres::PgRow) -> Result<OpsPublicationItem, OpsReadError> {

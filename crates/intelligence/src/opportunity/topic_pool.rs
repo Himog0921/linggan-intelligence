@@ -1,5 +1,6 @@
 //! Unified multi-source topic pool policy, manual seeds, and candidate snapshot refresh.
 
+use crate::ops_ledger::read::PUBLICATION_FIELDS;
 use linggan_storage_postgres::Database;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -592,7 +593,9 @@ pub async fn refresh_topic_pool_candidates_at(
             .fetch_one(&mut *tx)
             .await?;
     let policy = TopicPoolPolicy::load_in(&mut tx, domain).await?;
-    let row = sqlx::query(include_str!("topic_pool/refresh.sql"))
+    let sql =
+        include_str!("topic_pool/refresh.sql").replace("{publication_fields}", PUBLICATION_FIELDS);
+    let row = sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(domain)
         .bind(&as_of)
         .bind(policy.own_hit_min_views)

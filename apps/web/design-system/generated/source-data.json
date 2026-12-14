@@ -1673,7 +1673,7 @@
     "interactions": 32,
     "businessBlocks": 41
   },
-  "fingerprint": "593d46d6ad8116329e8c8713f0ecc484685e15b2204fa02777c178876cf608d3",
+  "fingerprint": "f3c43f78089ccd58cba85589f7d0a924cd258cd78a09bdbb12cc19bb254e52d3",
   "sharedComponents": {
     "C09": {
       "name": "动作按钮",
