@@ -2761,6 +2761,29 @@ async fn exercise_publication_sync_author(author_matches: bool) {
     .await;
     assert_eq!(status, StatusCode::CREATED);
     let publication_ref = uuid(&publication["receipt"]["recordRef"]);
+    // Selection spans the entire filtered set, independently of the current ledger page.
+    let selection = format!(
+        "/api/local/ops/publications?sync_candidates=true&domain={domain}&page=2&from=2026-10-20&to=2026-10-20"
+    );
+    let (status, options) = get(app.clone(), &selection, Some(&owner_cookie)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(options["items"].as_array().unwrap().len(), 1);
+    assert_eq!(options["items"][0]["ref"], publication_ref.to_string());
+    assert_eq!(options["items"][0]["businessDate"], "2026-10-20");
+    assert_eq!(options["items"][0]["hasDetail"], false);
+    assert!(options["items"][0].get("url").is_none());
+    for (cookie, path) in [
+        (&other_cookie, selection.clone()),
+        (&owner_cookie, selection.replace("10-20", "10-19")),
+        (&owner_cookie, format!("{selection}&platform=douyin")),
+        (&owner_cookie, format!("{selection}&views=hit")),
+        (&owner_cookie, format!("{selection}&account=absent")),
+        (&owner_cookie, format!("{selection}&deleted=true")),
+    ] {
+        let (status, hidden) = get(app.clone(), &path, Some(cookie)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(hidden["items"], json!([]));
+    }
     let request_ref = Uuid::new_v4();
     let body = json!({ "idempotencyKey": request_ref, "publicationRefs": [publication_ref] });
     assert_eq!(

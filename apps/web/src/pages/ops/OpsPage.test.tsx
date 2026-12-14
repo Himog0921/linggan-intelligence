@@ -12,6 +12,7 @@ const publication = {
   coverClickRate: null, systemCheck: 'not_checked', sync: { requestRef: null, decision: null, state: 'not_requested' }, media: { state: 'not_requested', observed: 0, available: 0, failed: 0, unavailable: 0 }, fieldAdoption: { title: 'adopted', body: 'adopted', likes: 'not_provided', collects: 'adopted', comments: 'not_provided', publishedAt: 'adopted' }, duplicates: [], cover: { available: true },
 };
 let failPublications = false;
+let pickerCount = 2;
 let noAccounts = false;
 let noVisibleBusinesses = false;
 let nativeOnly = false;
@@ -44,6 +45,7 @@ const historicalDaily = {
 const requests: URL[] = [];
 const requestBodies: unknown[] = [];
 beforeEach(() => {
+  pickerCount = 2;
   requests.length = 0;
   requestBodies.length = 0;
   failPublications = false;
@@ -70,6 +72,13 @@ beforeEach(() => {
       dropFirstSyncReply = false;
       throw new TypeError('network disconnected');
     }
+    if (url.searchParams.get('sync_candidates') === 'true' && !failPublications) {
+      return Response.json({ items: Array.from({ length: pickerCount }, (_, i) => ({
+        ref: 'candidate-' + i, accountRef: 'my-xhs', accountName: '合成账号', title: '跨页笔记' + i,
+        businessDate: '2026-10-18', hasDetail: i === 0, hasPreview: i === 0,
+        lastDecisionCode: i === 0 ? (missingAuthor ? 'ops_sync_author_identity_unresolved' : 'within_authorization') : null, queueState: i === 0 ? 'completed' : null,
+      })) });
+    }
     if (endpoint === 'session') return new Response(JSON.stringify({ member: { ref: 'member-1', displayName: '合成成员', role: sessionRole } }), { headers: { 'Content-Type': 'application/json' } });
     if (url.pathname === '/api/local/ops/native/accounts' && options?.method === 'POST') {
       const input = JSON.parse(String(options.body));
@@ -77,6 +86,13 @@ beforeEach(() => {
         requestRef: input.requestId, outcome: 'accepted', code: 'accepted',
         recordRef: 'created-account', resultingVersion: 1, replayed: false,
       } }), { status: 201, headers: { 'Content-Type': 'application/json' } });
+    }
+    if (endpoint === 'operator-changes' && options?.method === 'POST') {
+      const input = JSON.parse(String(options.body));
+      return Response.json({ receipt: {
+        requestRef: input.requestId, outcome: 'accepted', code: 'accepted',
+        recordRef: 'pub', resultingVersion: 2, replayed: false,
+      } });
     }
     if (endpoint === 'operating-status' && options?.method === 'POST') {
       const input = JSON.parse(String(options.body));
@@ -86,14 +102,17 @@ beforeEach(() => {
         recordRef: 'my-xhs', resultingVersion: 2, replayed: false,
       } }), { headers: { 'Content-Type': 'application/json' } });
     }
-    if (endpoint === 'publication-syncs') return new Response(JSON.stringify({
-      requestRef: 'sync-request', selectedCount: 1, replayed: false, items: [{
-        publicationRef: 'pub', decision: missingAuthor ? 'blocked' : 'accepted',
-        code: missingAuthor ? 'ops_sync_author_identity_unresolved' : 'accepted',
-        acquisitionRequestRef: missingAuthor ? null : 'request', workOrderRef: missingAuthor ? null : 'work-order',
-        execution: { state: missingAuthor ? 'not_submitted' : 'queued', taskId: null, attemptId: null, packageRef: null, receiptRef: null, receiptEffect: null, materialRef: null },
-      }],
-    }), { status: 201, headers: { 'Content-Type': 'application/json' } });
+    if (endpoint === 'publication-syncs') {
+      const refs: string[] = JSON.parse(String(options?.body)).publicationRefs;
+      return new Response(JSON.stringify({
+        requestRef: 'sync-request', selectedCount: refs.length, replayed: false, items: refs.map(publicationRef => ({
+          publicationRef, decision: missingAuthor ? 'blocked' : 'accepted',
+          code: missingAuthor ? 'ops_sync_author_identity_unresolved' : 'accepted',
+          acquisitionRequestRef: missingAuthor ? null : 'request', workOrderRef: missingAuthor ? null : 'work-order',
+          execution: { state: missingAuthor ? 'not_submitted' : 'queued', taskId: null, attemptId: null, packageRef: null, receiptRef: null, receiptEffect: null, materialRef: null },
+        })),
+      }), { status: 201, headers: { 'Content-Type': 'application/json' } });
+    }
     if (url.pathname.includes('/publication-syncs/')) return new Response(JSON.stringify({
       requestRef: 'sync-request', selectedCount: 1, replayed: false, items: [{
         publicationRef: 'pub', decision: 'accepted', code: 'accepted', acquisitionRequestRef: 'request', workOrderRef: 'work-order',
@@ -117,7 +136,8 @@ beforeEach(() => {
       { ...historicalDaily, ref: 'unresolved', memberRef: null },
     ] }
     : { asOf, page: Number(url.searchParams.get('page') || 1), pageSize: 50, total: 100, totalPages: 2, operators: ['甲'], items: [
-      fieldConflict ? { ...publication, fieldAdoption: { ...publication.fieldAdoption, publishedAt: 'conflict' } }
+      twoPublications && url.searchParams.get('page') === '2' ? { ...publication, ref: 'pub-51', title: '另一页的发布' }
+      : fieldConflict ? { ...publication, fieldAdoption: { ...publication.fieldAdoption, publishedAt: 'conflict' } }
       : collectedPreview ? { ...publication, cover: { available: true, source: 'collected_image' },
         media: { state: 'partial', observed: 2, available: 1, failed: 1, unavailable: 0 } }
       : missingAuthor ? { ...publication, sync: {
@@ -460,4 +480,135 @@ it('preselects only the affected publication after its account homepage is repai
   const selection = screen.getByRole('dialog', { name: '同步已登记发布' });
   expect(within(selection).getByRole('button', { name: '提交同步（1）' })).toBeEnabled();
   expect(requestBodies).toHaveLength(1);
+});
+
+it('carries checked native notes from the ledger to the dialog and skips imported and Douyin rows', async () => {
+  accountFixture = true;
+  twoPublications = true;
+  show();
+  const first = await screen.findByRole('checkbox', { name: '勾选笔记：测试发布标题' });
+  expect(screen.getAllByRole('checkbox', { name: /^勾选笔记/ })).toHaveLength(2);
+  fireEvent.click(first);
+  const all = screen.getByRole('checkbox', { name: '全选本页可同步笔记' });
+  expect(all).toBePartiallyChecked();
+  fireEvent.click(all);
+  expect(first).toBeChecked();
+  fireEvent.click(first);
+  fireEvent.click(screen.getByRole('button', { name: '同步数据（1）' }));
+  const dialog = within(screen.getByRole('dialog'));
+  expect(dialog.getByRole('checkbox', { name: '选择：第二篇发布' })).toBeChecked();
+  expect(requestBodies).toHaveLength(0);
+  fireEvent.click(dialog.getByRole('button', { name: '提交同步（1）' }));
+  await dialog.findByText('等待分派');
+  expect(requestBodies).toEqual([expect.objectContaining({ publicationRefs: ['pub-two'] })]);
+  expect(first).not.toBeChecked();
+});
+
+it('selects yesterday across pages in Beijing, keeps the scope, and sends only explicit refs', async () => {
+  vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-10-18T16:04:00Z'));
+  try {
+    show('/ops/publications?domain=d1&operator=甲&from=2026-10-01&to=2026-10-10&page=2');
+    await screen.findByRole('button', { name: '查看发布记录：测试发布标题' });
+    fireEvent.click(screen.getByRole('button', { name: '同步数据' }));
+    const dialog = within(screen.getByRole('dialog'));
+    fireEvent.click(dialog.getByRole('button', { name: '昨天' }));
+    const all = await dialog.findByRole('checkbox', { name: '全选筛选结果' });
+    await waitFor(() => expect(all).toBeEnabled());
+    const request = requests.find(url => url.searchParams.has('sync_candidates'));
+    expect(Object.fromEntries(request!.searchParams)).toMatchObject({
+      domain: 'd1', operator: '甲', from: '2026-10-18', to: '2026-10-18',
+    });
+    expect(request!.searchParams.has('page')).toBe(false);
+    fireEvent.click(all);
+    expect(dialog.getByRole('button', { name: '提交同步（2）' })).toBeEnabled();
+    fireEvent.click(dialog.getByRole('button', { name: '仅选未提交' }));
+    expect(dialog.getByRole('checkbox', { name: '选择：跨页笔记0' })).not.toBeChecked();
+    fireEvent.click(dialog.getByRole('button', { name: '提交同步（1）' }));
+    await dialog.findByText('等待分派');
+    expect(requestBodies).toEqual([expect.objectContaining({ publicationRefs: ['candidate-1'] })]);
+  } finally { vi.restoreAllMocks(); }
+});
+
+it('never silently truncates a selection above the 200-note submission limit', async () => {
+  pickerCount = 201;
+  show();
+  await screen.findByRole('button', { name: '查看发布记录：测试发布标题' });
+  fireEvent.click(screen.getByRole('button', { name: '同步数据' }));
+  const dialog = within(screen.getByRole('dialog'));
+  fireEvent.click(dialog.getByRole('button', { name: '全部结果' }));
+  await dialog.findByText('跨页笔记200');
+  fireEvent.click(dialog.getByRole('checkbox', { name: '全选筛选结果' }));
+  expect(dialog.getByRole('button', { name: '提交同步（201）' })).toBeDisabled();
+  expect(dialog.getByText(/每批最多 200/)).toBeInTheDocument();
+  expect(requestBodies).toHaveLength(0);
+});
+
+it('clears hidden choices on date changes and distinguishes empty, invalid and failed ranges', async () => {
+  pickerCount = 0;
+  show();
+  await screen.findByRole('button', { name: '查看发布记录：测试发布标题' });
+  fireEvent.click(screen.getByRole('button', { name: '同步数据' }));
+  const dialog = within(screen.getByRole('dialog'));
+  fireEvent.click(dialog.getByRole('checkbox', { name: '全选本页' }));
+  fireEvent.click(dialog.getByRole('button', { name: '自定义' }));
+  await dialog.findByText(/该范围没有可同步/);
+  expect(dialog.getByRole('button', { name: '提交同步' })).toBeDisabled();
+  fireEvent.change(dialog.getByLabelText('开始日期'), { target: { value: '2027-10-01' } });
+  fireEvent.change(dialog.getByLabelText('结束日期'), { target: { value: '2027-09-01' } });
+  expect(dialog.getByRole('alert')).toHaveTextContent('结束日期须不早于开始日期');
+  failPublications = true;
+  fireEvent.click(dialog.getByRole('button', { name: '近 7 天' }));
+  await dialog.findByText(/未能读取笔记/);
+  expect(dialog.getByRole('button', { name: '提交同步' })).toBeDisabled();
+  expect(requestBodies).toHaveLength(0);
+});
+
+it('retains ledger checks across paging and clears them when the filter changes', async () => {
+  show();
+  fireEvent.click(await screen.findByRole('checkbox', { name: '勾选笔记：测试发布标题' }));
+  fireEvent.click(screen.getByRole('button', { name: '下一页' }));
+  await screen.findByText(/第 2 \/ 2 页/);
+  expect(screen.getByRole('button', { name: '同步数据（1）' })).toBeEnabled();
+  fireEvent.click(screen.getByRole('button', { name: '小红书' }));
+  await screen.findByText(/第 1 \/ 2 页/);
+  expect(screen.getByRole('checkbox', { name: '勾选笔记：测试发布标题' })).not.toBeChecked();
+});
+
+it('submits exactly the two selected notes across pages and keeps both titles on the receipt', async () => {
+  twoPublications = true;
+  show();
+  fireEvent.click(await screen.findByRole('checkbox', { name: '勾选笔记：测试发布标题' }));
+  fireEvent.click(screen.getByRole('button', { name: '下一页' }));
+  fireEvent.click(await screen.findByRole('checkbox', { name: '勾选笔记：另一页的发布' }));
+  fireEvent.click(screen.getByRole('button', { name: '同步数据（2）' }));
+  const dialog = within(screen.getByRole('dialog'));
+  expect(dialog.queryByText('第二篇发布')).not.toBeInTheDocument();
+  fireEvent.click(dialog.getByRole('button', { name: '提交同步（2）' }));
+  await dialog.findByText(/进入采集链 2 \/ 2 条/);
+  expect(dialog.getByText('测试发布标题')).toBeInTheDocument();
+  expect(dialog.getByText('另一页的发布')).toBeInTheDocument();
+  expect(requestBodies).toEqual([expect.objectContaining({ publicationRefs: ['pub', 'pub-51'] })]);
+});
+
+it('shows the latest rejection alongside an existing preview in the cross-page picker', async () => {
+  missingAuthor = true;
+  show();
+  await screen.findByRole('button', { name: '查看发布记录：测试发布标题' });
+  fireEvent.click(screen.getByRole('button', { name: '同步数据' }));
+  const dialog = within(screen.getByRole('dialog'));
+  fireEvent.click(dialog.getByRole('button', { name: '全部结果' }));
+  expect(await dialog.findByText('上次缺少作者身份 · 已有详情和预览')).toBeInTheDocument();
+});
+
+it('drops only the deleted note from a multi-note selection', async () => {
+  twoPublications = true;
+  show();
+  await screen.findByRole('checkbox', { name: '勾选笔记：测试发布标题' });
+  fireEvent.click(screen.getByRole('checkbox', { name: '全选本页可同步笔记' }));
+  const actions = screen.getByRole('group', { name: '发布记录「测试发布标题」' });
+  fireEvent.click(within(actions).getByRole('button', { name: '删除' }));
+  fireEvent.click(screen.getByRole('button', { name: '确认删除' }));
+  await screen.findByText(/已删除发布登记/);
+  expect(screen.getByRole('checkbox', { name: '勾选笔记：测试发布标题' })).not.toBeChecked();
+  expect(screen.getByRole('checkbox', { name: '勾选笔记：第二篇发布' })).toBeChecked();
 });

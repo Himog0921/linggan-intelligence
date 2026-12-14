@@ -2193,3 +2193,15 @@
 .ops-day strong { font-size: var(--lgi-type-reading-size); font-weight: var(--lgi-weight-semibold); }
 .ops-day th > div > span { color: var(--lgi-muted); font-size: var(--lgi-type-data-size); }
 .ops-day .ops-day-summary { margin-left: auto; display: flex; gap: var(--lgi-space-4); font-size: var(--lgi-type-label-size); }
+
+.ops-publications { --ops-w-date: calc(var(--lgi-space-24) + var(--lgi-space-8)); }
+.ops-check-slot { display: inline-flex; flex: none; width: var(--lgi-space-4); }
+.ops-publications .ops-note-check {
+  flex: none;
+  width: var(--lgi-space-4);
+  height: var(--lgi-space-4);
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--lgi-ink);
+}

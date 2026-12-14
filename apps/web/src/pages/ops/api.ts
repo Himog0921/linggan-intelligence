@@ -825,3 +825,18 @@ export function reason(error: unknown) {
   }
   return "返回的内容无法读取";
 }
+
+/** Lightweight picker projection. It never includes an execution locator or a post body. */
+export function syncCandidates(value: unknown) {
+  return d.decode(value, r => d.list(r, "items", item => ({
+    ref: s(item, "ref"),
+    accountRef: s(item, "accountRef"),
+    accountName: s(item, "accountName"),
+    businessDate: s(item, "businessDate"),
+    title: sn(item, "title"),
+    hasDetail: b(item, "hasDetail"),
+    hasPreview: b(item, "hasPreview"),
+    lastDecisionCode: sn(item, "lastDecisionCode"),
+    queueState: sn(item, "queueState"),
+  })));
+}

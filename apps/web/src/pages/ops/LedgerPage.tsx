@@ -1,7 +1,7 @@
 import { IntelligenceIcon } from '../../shared/IntelligenceIcon';
 import { useOpsLeave } from './useOpsLeave';
 import { ActionButton } from '../../shared/ActionButton';
-import { humanMoment } from '../../shared/formatting';
+import { formatCountBoundary, humanMoment } from '../../shared/formatting';
 import { FindField } from '../../shared/FindField';
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -30,6 +30,7 @@ import { AccountResponsibilityDialog } from "./AccountResponsibilityDialog";
 import { readPendingResponsibility, type ResponsibilityAccount } from "./pendingResponsibility";
 import { ImportedAccountEditDialog, ImportedAccountStatusDialog, NativeAccountArchiveDialog, NativeAccountEditDialog } from "./NativeAccountLifecycleDialog";
 import { PersonName } from "./PersonName";
+import { choice, choiceTitle, useCheckedNotes, type Choice, type PickerScope } from "./syncSelection";
 import { PublicationSyncDialog } from "./PublicationSyncDialog";
 import { RowActions, type RowAction, type RowMenuItem } from "./RowActions";
 import { FieldAdoptionTag, HistoricalOwnerTag, MediaTag, PublicationCover, PublicationDetail, PublicationPreview, type PublicationAuthorAction } from "./PublicationDetail";
@@ -147,7 +148,7 @@ export function LedgerPage({
   const [detail, setDetail] = useState<api.Publication | null>(null);
   const [newAccount, setNewAccount] = useState(false);
   const [newPublication, setNewPublication] = useState<api.Account[] | null>(null);
-  const [sync, setSync] = useState<{ publications: readonly api.Publication[]; requestRef?: string; preselect?: boolean; key?: string } | null>(null);
+  const [sync, setSync] = useState<{ publications: readonly Choice[]; scope?: PickerScope; requestRef?: string; preselect?: boolean; key?: string } | null>(null);
   const [newDaily, setNewDaily] = useState(false);
   const [editDaily, setEditDaily] = useState<api.Daily | null>(null);
   const deletedPublications = kind === "publications" && params.get("deleted") === "true";
@@ -269,9 +270,9 @@ export function LedgerPage({
     (account.currentResponsibleMemberRef === viewerRef || role === "lead" &&
       members.data?.some(member => member.memberRef === account.currentResponsibleMemberRef)));
   const syncAccountRefs = new Set(accountItems.filter(canManageAccount).map(item => item.ref));
-  function recoverAuthor(publication: api.Publication): PublicationAuthorAction | undefined {
+  function recoverAuthor(publication: Choice): PublicationAuthorAction | undefined {
     const account = publishable.find(item => item.ref === publication.accountRef && canManageAccount(item));
-    if (!account || publication.deleted || publication.source !== "native") return undefined;
+    if (!account) return undefined;
     if (account.syncIdentity === "identified" || account.syncIdentity === "duplicate") {
       return { label: "重试这条发布", run: () => {
         setDetail(null);
@@ -285,9 +286,15 @@ export function LedgerPage({
     } };
   }
   const syncPublications = pubs.data?.items.filter(item =>
-    item.platform === "xhs" && item.source === "native" && item.accountRef &&
+    !item.deleted && item.platform === "xhs" && item.source === "native" && item.accountRef &&
       (role === "admin" || syncAccountRefs.has(item.accountRef)),
-  ) ?? [];
+  ).map(choice) ?? [];
+  const syncFilters = new URLSearchParams(params);
+  syncFilters.delete("page");
+  const checked = useCheckedNotes(syncFilters.toString());
+  const checkedCount = formatCountBoundary(checked.notes.size).display;
+  const here = syncPublications.filter(item => checked.notes.has(item.ref)).length;
+  const syncAvailable = params.get("platform") !== "douyin" && (role === "admin" || syncAccountRefs.size > 0);
   const followerTop = Math.max(0, ...accountItems.map(item => item.followerCount ?? 0));
   const followerScale = followerTop > 0 ? Math.log10(followerTop + 1) : 0;
   const scopedAccount = accountRef ? accounts.data?.items.find(item => item.ref === accountRef) : null;
@@ -330,7 +337,7 @@ export function LedgerPage({
       {kind === "publications" && publicationNotice ? <div className={c("ops-task-result", "ops-link-correction")}>
         <span role="status">{publicationNotice}</span>
         {correctedPublication ? <ActionButton onClick={() => setSync({
-          publications: [correctedPublication], preselect: true,
+          publications: [choice(correctedPublication)], preselect: true,
         })}>同步此条</ActionButton> : null}
       </div> : null}
       {scopedAccount ? <section className={c("ops-task-context")} aria-label="当前账号">
@@ -418,10 +425,13 @@ export function LedgerPage({
               <ActionButton type="button" disabled={!publishable.length} title={!publishable.length ? accounts.data?.items.length ? "当前业务的账号都已归档" : "当前业务没有可用账号" : undefined} onClick={() => setNewPublication(publishable)}>
                 <IntelligenceIcon name="add" size={16}/>新增发布
               </ActionButton>
-              <ActionButton type="button" disabled={!syncPublications.length}
-                title={!syncPublications.length ? "当前筛选下没有可同步的站内登记小红书发布" : undefined}
-                onClick={() => setSync({ publications: syncPublications })}>
-                <IntelligenceIcon name="refresh" size={16}/>同步数据
+              <ActionButton type="button" disabled={!syncAvailable}
+                title={params.get("platform") === "douyin" ? "抖音暂未接入自动回写" : "选择要同步的小红书笔记"}
+                onClick={() => setSync({ publications: syncPublications, scope: {
+                  params: { ...Object.fromEntries(syncFilters), domain: business },
+                  checked: [...checked.notes.values()], clear: checked.clear,
+                } })}>
+                <IntelligenceIcon name="refresh" size={16}/>{checked.notes.size ? `同步数据（${checkedCount}）` : "同步数据"}
               </ActionButton>
               <ActionButton type="button" disabled={!pubs.data?.items.length} title={!pubs.data?.items.length ? "当前筛选下没有可选择的发布记录" : undefined} onClick={() => { if (pubs.data) setBatchViews(pubs.data.items); }}>
                 批量补阅读量
@@ -456,7 +466,7 @@ export function LedgerPage({
       >
         {failures.length
           ? `${failures.join("、")}读取失败，可以重试；筛选条件保持不变。`
-          : null}
+          : result.isPending && kind === "publications" ? "正在读取发布记录…" : null}
       </Status>
       <div
         ref={wrap}
@@ -489,7 +499,13 @@ export function LedgerPage({
                   className={cellClass(columnList, i, kind, accountTask)}
                   title={titles[col.title]}
                 >
-                  {col.title}
+                  {kind === "publications" && i === 0 && !deletedPublications ? <span className={c("ops-stack")}>
+                    <input type="checkbox" className={c("ops-note-check")} aria-label="全选本页可同步笔记"
+                      disabled={!syncPublications.length} checked={here > 0 && here === syncPublications.length}
+                      ref={el => { if (el) el.indeterminate = here > 0 && here < syncPublications.length; }}
+                      onChange={e => checked.toggle(syncPublications, e.target.checked)}/>
+                    {col.title}
+                  </span> : col.title}
                 </th>
               ))}
             </tr>
@@ -507,7 +523,9 @@ export function LedgerPage({
                   edit={item => { setPublicationNotice(""); setCorrectedPublication(null); setEditedPublication({ item }); }}
                   lifecycle={item => { setPublicationNotice(""); setCorrectedPublication(null); setPublicationLifecycle(item); }}
                   showHistoricalOwner={role === "admin"}
-                  openSync={requestRef => setSync({ publications: list, requestRef })}
+                  openSync={requestRef => setSync({ publications: list.filter(item => item.platform === "xhs" && item.source === "native" && !item.deleted).map(choice), requestRef })}
+                  selectable={syncPublications.some(note => note.ref === item.ref)}
+                  checked={checked.notes.has(item.ref)} toggle={value => checked.toggle([choice(item)], value)}
                 />
               ))
             ) : kind === "accounts" && accountItems.length ? (
@@ -575,6 +593,7 @@ export function LedgerPage({
               ? `第 ${pubs.data.page} / ${Math.max(pubs.data.totalPages, 1)} 页 · 共 ${pubs.data.total.toLocaleString("zh-CN")} 条 · 每页最多 ${pubs.data.pageSize} 条`
               : ""}
           </span>
+          {checked.notes.size > 0 ? <ActionButton size="compact" variant="quiet" onClick={checked.clear}>清空已选（{checkedCount}）</ActionButton> : null}
           <ActionButton
             type="button"
             id="ops-prev"
@@ -619,7 +638,7 @@ export function LedgerPage({
         />
       ) : null}
       {detail ? <PublicationDetail detail={detail} isAdmin={role === "admin"} close={() => setDetail(null)}
-        authorAction={detail.sync.decisionCode === api.missingSyncAuthorCode ? recoverAuthor(detail) : undefined}
+        authorAction={detail.source === "native" && !detail.deleted && detail.sync.decisionCode === api.missingSyncAuthorCode ? recoverAuthor(choice(detail)) : undefined}
         correctLink={detail.source === "native" && !detail.deleted && detail.account &&
           (role === "admin" || publishable.some(account => account.ref === detail.accountRef)) ? () => {
             setDetail(null);
@@ -629,18 +648,20 @@ export function LedgerPage({
           } : undefined} /> : null}
       {accountDialog}
       {newPublication ? <NativePublicationBatchDialog accounts={newPublication} close={() => setNewPublication(null)} /> : null}
-      {sync ? <PublicationSyncDialog key={sync.key ?? sync.requestRef} publications={sync.publications} requestRef={sync.requestRef} preselect={sync.preselect}
+      {sync ? <PublicationSyncDialog key={sync.key ?? sync.requestRef} publications={sync.publications} requestRef={sync.requestRef} preselect={sync.preselect} scope={sync.scope}
         close={() => setSync(null)} authorAction={recoverAuthor} /> : null}
       {newDaily ? <NativeDailyDialog pushCardsOnly={pushCardsOnly} close={() => setNewDaily(false)} /> : null}
       {editDaily ? <NativeDailyDialog item={editDaily} pushCardsOnly={pushCardsOnly} close={() => setEditDaily(null)} /> : null}
       {editedPublication ? <NativePublicationEditDialog publication={editedPublication.item} focusLink={editedPublication.focusLink} accounts={publishable} viewerRef={viewerRef}
         close={() => setEditedPublication(null)} saved={(message, url) => {
+          checked.toggle([choice(editedPublication.item)], false);
           setPublicationNotice(message);
           setCorrectedPublication(url && editedPublication.item.platform === "xhs"
             ? { ...editedPublication.item, url } : null);
         }} /> : null}
       {publicationLifecycle ? <NativePublicationLifecycleDialog publication={publicationLifecycle}
         close={() => setPublicationLifecycle(null)} saved={message => {
+          checked.toggle([choice(publicationLifecycle)], false);
           setPublicationNotice(message);
           requestAnimationFrame(() => wrap.current?.focus());
         }} /> : null}
@@ -664,7 +685,7 @@ function DataBar({ value, scale }: { value: number; scale: number }) {
 }
 function PublicationRow({
   item,
-  repeatDate,
+  repeatDate, selectable, checked, toggle,
   openCover, openDetail,
   edit,
   lifecycle,
@@ -673,6 +694,9 @@ function PublicationRow({
 }: {
   item: api.Publication;
   repeatDate: boolean;
+  selectable: boolean;
+  checked: boolean;
+  toggle: (value: boolean) => void;
   showHistoricalOwner: boolean;
   openCover: (publication: api.Publication) => void;
   openDetail: (item: api.Publication) => void;
@@ -685,6 +709,10 @@ function PublicationRow({
     <tr>
       <td className={pin(0)}>
         <div className={c("ops-stack")}>
+          {!item.deleted ? <span className={c("ops-check-slot")}>
+            {selectable ? <input className={c("ops-note-check")} type="checkbox" aria-label={`勾选笔记：${choiceTitle(choice(item))}`}
+              checked={checked} onChange={event => toggle(event.target.checked)} /> : null}
+          </span> : null}
           <span className={c(...(repeatDate ? ["ops-repeat"] : []))} title={repeatDate ? `同上：${item.businessDate}` : undefined}>{item.businessDate}</span>
           {item.dateState === "suspect_year" ? (
             <Tag tone="warning" title="工作台里写成了 2024 年">

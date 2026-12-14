@@ -1,13 +1,16 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { formatCountBoundary } from "../../shared/formatting";
 import { ApiError } from "../../shared/api";
 import { ActionButton } from "../../shared/ActionButton";
 import * as api from "./api";
-import { publicationBatchTitle, syncLabels } from "./format";
+import { syncLabels } from "./format";
 import styles from "./PublicationBatchDialog.module.css";
-import { PublicationBatchDialog, PublicationIdentity } from "./PublicationBatchDialog";
+import { PublicationBatchDialog } from "./PublicationBatchDialog";
 import type { PublicationAuthorAction } from "./PublicationDetail";
 import { c } from "./styles";
+import { batchLimit, useSyncPicker, type PickerScope, type Choice } from "./syncSelection";
+import { PickerControls, PickerRows, SyncIdentity } from "./SyncPicker";
 import { Tag } from "./ui";
 
 const decisionLabel: Record<api.PublicationSyncReceipt["items"][number]["decision"], string> = {
@@ -38,17 +41,18 @@ function tone(item: api.PublicationSyncReceipt["items"][number]) {
 }
 function ref(value: string | null) { return value ? value.slice(0, 8) : null; }
 
-type AuthorAction = (publication: api.Publication) => PublicationAuthorAction | undefined;
+type AuthorAction = (publication: Choice) => PublicationAuthorAction | undefined;
 
-export function PublicationSyncDialog({ publications, requestRef, preselect, close, authorAction }: {
-  publications: readonly api.Publication[];
+export function PublicationSyncDialog({ publications, requestRef, preselect = false, close, authorAction, scope }: {
+  publications: readonly Choice[];
   requestRef?: string;
   preselect?: boolean;
+  scope?: PickerScope;
   close: () => void;
   authorAction?: AuthorAction;
 }) {
   const client = useQueryClient();
-  const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set(preselect ? publications.map(item => item.ref) : []));
+  const [origins, setOrigins] = useState(publications);
   const pending = useRef<{ refs: string[]; key: ReturnType<typeof crypto.randomUUID> } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [unconfirmed, setUnconfirmed] = useState(false);
@@ -57,8 +61,11 @@ export function PublicationSyncDialog({ publications, requestRef, preselect, clo
   const [message, setMessage] = useState("");
   const selecting = !receipt && !requestRef;
   const locked = submitting || unconfirmed;
-  const allSelected = selected.size > 0 && selected.size === publications.length;
-  const partlySelected = selected.size > 0 && !allSelected;
+  const picker = useSyncPicker(publications, scope, preselect, selecting);
+  const count = picker.chosen.length;
+  const repeated = picker.chosen.filter(item => item.hasDetail).length;
+  const selectionHint = count > batchLimit ? `每批最多 ${batchLimit} 条，请缩小日期范围或取消部分勾选。`
+    : repeated ? `已选笔记中有 ${formatCountBoundary(repeated).display} 条已有详情，提交后将重新核验。` : "";
 
   useEffect(() => {
     if (!requestRef) return;
@@ -73,26 +80,22 @@ export function PublicationSyncDialog({ publications, requestRef, preselect, clo
     return () => controller.abort();
   }, [requestRef]);
 
-  function toggle(publicationRef: string, checked: boolean) {
-    setSelected(current => {
-      const next = new Set(current);
-      if (checked) next.add(publicationRef);
-      else next.delete(publicationRef);
-      return next;
-    });
-  }
   function leave() {
     if (!locked) close();
   }
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!selecting || !selected.size || submitting || (pending.current && !unconfirmed)) return;
-    pending.current ??= { refs: publications.filter(item => selected.has(item.ref)).map(item => item.ref), key: crypto.randomUUID() };
+    if (!selecting || (!picker.ready && !unconfirmed) || submitting || (pending.current && !unconfirmed)) return;
+    if (!pending.current) {
+      setOrigins(picker.chosen);
+      pending.current = { refs: picker.chosen.map(item => item.ref), key: crypto.randomUUID() };
+    }
     const request = pending.current;
     setSubmitting(true);
     setMessage("");
     try {
       setReceipt(await api.createPublicationSync(request.refs, request.key));
+      scope?.clear();
       void client.invalidateQueries({ queryKey: ["ops", "publications"] });
       pending.current = null;
       setUnconfirmed(false);
@@ -120,52 +123,35 @@ export function PublicationSyncDialog({ publications, requestRef, preselect, clo
   }
 
   return <PublicationBatchDialog title="同步已登记发布"
-    description="选择本页需要同步的小红书发布。提交后可查看逐条执行状态。抖音暂未接入自动回写。"
+    description={scope && selecting ? "按北京时间的发布日期选择小红书笔记。切换范围会清空勾选，保留列表的其他筛选。抖音暂未接入。" : "仅同步已登记的小红书笔记。详情和图片分别回写。"}
     onClose={leave} closeDisabled={locked} onSubmit={submit}
-    controls={selecting ? <div className={styles.controls}>
-      <label><input className={styles.checkbox} type="checkbox" checked={allSelected}
-        ref={element => { if (element) element.indeterminate = partlySelected; }}
-        disabled={locked || !publications.length}
-        onChange={event => setSelected(new Set(event.target.checked ? publications.map(item => item.ref) : []))} />全选本页</label>
-      <ActionButton variant="quiet" onClick={() => setSelected(new Set())} disabled={locked || !selected.size}>取消全选</ActionButton>
-      <span className={`${styles.push} ${styles.meta}`} aria-live="polite">本页 {publications.length} 条 · 已选 {selected.size} 条</span>
-    </div> : undefined}
-    status={<span role="status">{message || (refreshing ? "正在读取同步状态…" : "")}</span>}
+    controls={selecting ? <PickerControls picker={picker} locked={locked}/> : undefined}
+    status={<span role="status">{message || (refreshing ? "正在读取同步状态…" : selecting ? selectionHint : "")}</span>}
     actions={<>
       <ActionButton onClick={leave} disabled={locked}>{selecting ? "取消" : "关闭"}</ActionButton>
-      {selecting ? <ActionButton type="submit" variant="primary" disabled={!selected.size} busy={submitting}>
-        {unconfirmed ? "重试同一批请求" : selected.size ? `提交同步（${selected.size}）` : "提交同步"}
+      {selecting ? <ActionButton type="submit" variant="primary" disabled={!picker.ready && !unconfirmed} busy={submitting}>
+        {unconfirmed ? "重试同一批请求" : count ? `提交同步（${formatCountBoundary(count).display}）` : "提交同步"}
       </ActionButton> : <ActionButton onClick={refresh} busy={refreshing}>刷新执行状态</ActionButton>}
     </>}>
-    {selecting ? <table className={styles.table} aria-label="本页发布记录">
-      <colgroup><col className={styles.index} /><col /><col className={styles.date} /></colgroup>
-      <thead><tr><th scope="col" className={styles.index}>选择</th><th scope="col">发布记录</th><th scope="col">发布日期</th></tr></thead>
-      <tbody>{publications.map(item => <tr key={item.ref} className={selected.has(item.ref) ? styles.editing : undefined}>
-        <td className={styles.index}><input className={styles.checkbox} type="checkbox" checked={selected.has(item.ref)}
-          aria-label={`选择：${publicationBatchTitle(item)}`} disabled={locked}
-          onChange={event => toggle(item.ref, event.target.checked)} /></td>
-        <th scope="row"><PublicationIdentity item={item} /></th>
-        <td className={styles.meta}>{item.businessDate}</td>
-      </tr>)}</tbody>
-    </table> : receipt ? <SyncResult receipt={receipt} publications={publications} authorAction={authorAction} /> : null}
+    {selecting ? <PickerRows picker={picker} locked={locked}/> : receipt ? <SyncResult receipt={receipt} publications={origins} authorAction={authorAction} /> : null}
   </PublicationBatchDialog>;
 }
 
 function SyncResult({ receipt, publications, authorAction }: {
   receipt: api.PublicationSyncReceipt;
-  publications: readonly api.Publication[];
+  publications: readonly Choice[];
   authorAction?: AuthorAction;
 }) {
   const origins = new Map(publications.map(item => [item.ref, item]));
   const queued = receipt.items.filter(item => item.decision === "accepted" || item.decision === "existing").length;
   return <section className={`${styles.receipt} ${c("ops-sync-result")}`} aria-live="polite">
-    <p className={c("ops-sync-receipt")}>命令回执 {ref(receipt.requestRef)} · {receipt.replayed ? "已重放原命令" : "已写入本次命令"} · 进入采集链 {queued} / {receipt.selectedCount} 条</p>
+    <p className={c("ops-sync-receipt")}>命令回执 {ref(receipt.requestRef)} · {receipt.replayed ? "已重放原命令" : "已写入本次命令"} · 进入采集链 {formatCountBoundary(queued).display} / {formatCountBoundary(receipt.selectedCount).display} 条</p>
     <ul>
       {receipt.items.map(item => {
         const origin = origins.get(item.publicationRef);
         const correct = origin && item.code === api.missingSyncAuthorCode ? authorAction?.(origin) : undefined;
         return <li key={item.publicationRef}>
-          {origin ? <PublicationIdentity item={origin} /> : null}
+          {origin ? <SyncIdentity item={origin} /> : <span>发布编号 {ref(item.publicationRef)}</span>}
           <div><Tag tone={tone(item)}>{decisionLabel[item.decision]}</Tag><strong>{syncLabels[item.execution.state]}</strong></div>
           {item.execution.state === "author_mismatch" ? <small>
             {item.execution.observedAuthor ? `实际作者为「${item.execution.observedAuthor}」。` : "笔记作者与登记账号不一致。"}请修改发布链接。
