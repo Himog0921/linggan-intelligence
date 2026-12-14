@@ -7,7 +7,7 @@ use axum::{
     extract::{Path, State},
     http::{HeaderMap, StatusCode},
 };
-use linggan_intelligence::{creation_assets, ops_ledger::{xhs_note_id, xhs_profile_id}};
+use linggan_intelligence::{creation_assets, ops_ledger::{xhs_author_id, xhs_note_id, xhs_profile_id}};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -1957,8 +1957,7 @@ async fn write_execution_locator(
         )
         .await;
     }
-    let Some(author_id) = author_id.filter(|value| !value.trim().is_empty())
-        .or_else(|| profile_url.as_deref().and_then(xhs_profile_id)) else {
+    let Some(author_id) = xhs_author_id(author_id.as_deref(), profile_url.as_deref()) else {
         return rejected(
             transaction,
             request_id,

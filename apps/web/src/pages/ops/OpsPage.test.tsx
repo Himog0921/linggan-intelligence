@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -17,6 +17,7 @@ let noAccounts = false;
 let noVisibleBusinesses = false;
 let nativeOnly = false;
 let persistedSync = false;
+let availableImages: number | null = null;
 let missingAuthor = false;
 let priorWriteback = false;
 let homepageRepaired = false;
@@ -53,6 +54,7 @@ beforeEach(() => {
   noVisibleBusinesses = false;
   nativeOnly = false;
   persistedSync = false;
+  availableImages = null;
   missingAuthor = false;
   priorWriteback = false;
   homepageRepaired = false;
@@ -87,6 +89,14 @@ beforeEach(() => {
         recordRef: 'created-account', resultingVersion: 1, replayed: false,
       } }), { status: 201, headers: { 'Content-Type': 'application/json' } });
     }
+    if (url.pathname === '/api/local/ops/native/accounts/my-xhs' && options?.body) {
+      const input = JSON.parse(String(options.body));
+      homepageRepaired = true;
+      return Response.json({ receipt: {
+        requestRef: input.requestId, outcome: 'accepted', code: 'accepted',
+        recordRef: 'my-xhs', resultingVersion: 2, replayed: false,
+      } });
+    }
     if (endpoint === 'operator-changes' && options?.method === 'POST') {
       const input = JSON.parse(String(options.body));
       return Response.json({ receipt: {
@@ -116,7 +126,9 @@ beforeEach(() => {
     if (url.pathname.includes('/publication-syncs/')) return new Response(JSON.stringify({
       requestRef: 'sync-request', selectedCount: 1, replayed: false, items: [{
         publicationRef: 'pub', decision: 'accepted', code: 'accepted', acquisitionRequestRef: 'request', workOrderRef: 'work-order',
-        execution: { state: 'material_projected', taskId: 'task', attemptId: 'attempt', packageRef: 'package', receiptRef: 'receipt', receiptEffect: 'COMPLETED_LIVE_STEP', materialRef: 'material' },
+        execution: { state: 'material_projected', images: availableImages === null ? null : {
+          observed: 2, available: availableImages, downloading: 2 - availableImages, retrying: 0, pending: 0, failed: 0, collecting: false,
+        }, taskId: 'task', attemptId: 'attempt', packageRef: 'package', receiptRef: 'receipt', receiptEffect: 'COMPLETED_LIVE_STEP', materialRef: 'material' },
       }],
     }), { status: 200, headers: { 'Content-Type': 'application/json' } });
     const result = endpoint === 'businesses' ? (noVisibleBusinesses ? [] : [{ domainRef: 'd1', name: '合成业务', accountCount: 1 }])
@@ -192,7 +204,7 @@ it('opens creation for the operator while keeping restricted operations unavaila
   expect(screen.getByText('等待分派')).toBeInTheDocument();
 });
 it('lets an operator submit their own visible Xiaohongshu publication and reopen the receipt', async () => {
-  sessionRole = 'operator'; accountFixture = true; persistedSync = true; twoPublications = true;
+  sessionRole = 'operator'; accountFixture = true; homepageRepaired = true; persistedSync = true; twoPublications = true;
   show();
   const sync = await screen.findByRole('button', { name: '同步数据' });
   await waitFor(() => expect(sync).toBeEnabled());
@@ -466,7 +478,7 @@ it('preselects only the affected publication after its account homepage is repai
   homepageRepaired = true;
   twoPublications = true;
   show();
-  fireEvent.click(await screen.findByRole('button', { name: '缺少作者身份' }));
+  fireEvent.click(await screen.findByRole('button', { name: '主页已补，可重试' }));
   const detail = screen.getByRole('dialog', { name: '发布记录详情' });
   expect(within(detail).getByText('账号主页已补齐，可以重新提交这条发布。')).toBeInTheDocument();
   fireEvent.click(within(detail).getByRole('button', { name: '重试这条发布' }));
@@ -584,7 +596,7 @@ it('submits exactly the two selected notes across pages and keeps both titles on
   const dialog = within(screen.getByRole('dialog'));
   expect(dialog.queryByText('第二篇发布')).not.toBeInTheDocument();
   fireEvent.click(dialog.getByRole('button', { name: '提交同步（2）' }));
-  await dialog.findByText(/进入采集链 2 \/ 2 条/);
+  await dialog.findByText(/已受理 2 \/ 2 条/);
   expect(dialog.getByText('测试发布标题')).toBeInTheDocument();
   expect(dialog.getByText('另一页的发布')).toBeInTheDocument();
   expect(requestBodies).toEqual([expect.objectContaining({ publicationRefs: ['pub', 'pub-51'] })]);
@@ -611,4 +623,96 @@ it('drops only the deleted note from a multi-note selection', async () => {
   await screen.findByText(/已删除发布登记/);
   expect(screen.getByRole('checkbox', { name: '勾选笔记：测试发布标题' })).not.toBeChecked();
   expect(screen.getByRole('checkbox', { name: '勾选笔记：第二篇发布' })).toBeChecked();
+});
+
+it('checks once per missing account and returns to the exact selection after a profile edit', async () => {
+  accountFixture = true;
+  sessionRole = 'operator';
+  show();
+  const button = await screen.findByRole('button', { name: '同步数据' });
+  await waitFor(() => expect(button).toBeEnabled());
+  fireEvent.click(button);
+  const picker = within(screen.getByRole('dialog'));
+  fireEvent.click(picker.getByRole('button', { name: '昨天' }));
+  const all = await picker.findByRole('checkbox', { name: '全选筛选结果' });
+  await waitFor(() => expect(all).toBeEnabled());
+  fireEvent.click(all);
+  expect(picker.getByText('1 个账号需补主页，涉及 2 篇')).toBeInTheDocument();
+  expect(picker.getByRole('button', { name: '提交同步（2）' })).toBeDisabled();
+  fireEvent.click(picker.getByRole('button', { name: '补全「合成账号」主页' }));
+  const editor = within(screen.getByRole('dialog', { name: '编辑原生账号' }));
+  const input = editor.getByLabelText('主页链接');
+  fireEvent.change(input, { target: { value: 'https://www.xiaohongshu.com/explore/0123456789abcdef01234567' } });
+  expect(input).toBeInvalid();
+  fireEvent.click(editor.getByRole('button', { name: '保存资料' }));
+  expect(requestBodies).toHaveLength(0);
+  const url = 'https://www.xiaohongshu.com/user/profile/0123456789abcdef01234567';
+  fireEvent.change(input, { target: { value: '我在小红书上发现了一个主页，' + url + '，复制打开' } });
+  expect(input).toHaveValue(url);
+  expect(editor.getByRole('link', { name: '打开主页核对' })).toHaveAttribute('href', url);
+  fireEvent.click(editor.getByRole('button', { name: '保存资料' }));
+  await waitFor(() => expect(picker.getByRole('button', { name: '提交同步（2）' })).toBeEnabled());
+  expect(picker.getByRole('button', { name: '昨天' })).toHaveAttribute('aria-pressed', 'true');
+  expect(all).toBeChecked();
+  expect(requestBodies).toEqual([expect.objectContaining({ profileUrl: url })]);
+  fireEvent.click(picker.getByRole('button', { name: '提交同步（2）' }));
+  await picker.findByText('2 篇处理中');
+  expect(requestBodies[1]).toMatchObject({ publicationRefs: ['candidate-0', 'candidate-1'] });
+});
+
+it('lets a mixed selection skip unresolved accounts explicitly, without submitting on skip', async () => {
+  accountFixture = true;
+  twoPublications = true;
+  show();
+  await screen.findByRole('checkbox', { name: '勾选笔记：第二篇发布' });
+  fireEvent.click(screen.getByRole('checkbox', { name: '全选本页可同步笔记' }));
+  fireEvent.click(screen.getByRole('button', { name: '同步数据（2）' }));
+  const picker = within(screen.getByRole('dialog'));
+  fireEvent.click(picker.getByRole('button', { name: '仅保留其余 1 篇' }));
+  expect(requestBodies).toHaveLength(0);
+  fireEvent.click(picker.getByRole('button', { name: '提交同步（1）' }));
+  await picker.findByText('等待分派');
+  expect(requestBodies).toEqual([expect.objectContaining({ publicationRefs: ['pub-two'] })]);
+});
+
+it('shows an actionable filter for imported accounts with a missing profile and recognizes a short link', async () => {
+  importedOperatingStatus = 'active';
+  show('/ops/accounts?domain=d1');
+  const filter = await screen.findByRole('button', { name: '待补主页（1）' });
+  fireEvent.click(filter);
+  expect(filter).toHaveAttribute('aria-pressed', 'true');
+  fireEvent.click(screen.getByRole('button', { name: '补全「合成账号」主页' }));
+  const editor = within(screen.getByRole('dialog', { name: '编辑迁入账号资料' }));
+  const input = editor.getByLabelText('主页链接');
+  fireEvent.change(input, { target: { value: 'https://example.com/not-xhs' } });
+  expect(input).toBeInvalid();
+  fireEvent.change(input, { target: { value: '复制打开 https://xhslink.cn/a/abc 发现主页' } });
+  expect(input).toHaveValue('https://xhslink.cn/a/abc');
+  expect(editor.getByText(/保存时会展开短链/)).toBeInTheDocument();
+});
+
+it('polls only the receipt through partial images and stops when all images are verified', async () => {
+  availableImages = 1;
+  show();
+  await screen.findByRole('checkbox', { name: '勾选笔记：测试发布标题' });
+  fireEvent.click(screen.getByRole('button', { name: '同步数据' }));
+  const dialog = within(screen.getByRole('dialog'));
+  fireEvent.click(dialog.getByRole('checkbox', { name: '全选本页' }));
+  const reads = () => requests.filter(r => r.pathname.endsWith('/publication-syncs/sync-request')).length;
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  try {
+    fireEvent.click(dialog.getByRole('button', { name: '提交同步（1）' }));
+    await dialog.findByText('等待分派');
+    expect(reads()).toBe(0);
+    await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
+    await dialog.findByText('图片下载中 1/2');
+    expect(dialog.getByRole('progressbar', { name: '详情已回写' })).toHaveAttribute('aria-valuenow', '1');
+    expect(dialog.getByRole('progressbar', { name: '图片全部可用' })).toHaveAttribute('aria-valuenow', '0');
+    availableImages = 2;
+    await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
+    await dialog.findByText('本次同步完成');
+    await act(async () => { await vi.advanceTimersByTimeAsync(30000); });
+    expect(reads()).toBe(2);
+    expect(requestBodies).toHaveLength(1);
+  } finally { vi.useRealTimers(); }
 });

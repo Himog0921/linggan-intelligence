@@ -2205,3 +2205,13 @@
   padding: 0;
   accent-color: var(--lgi-ink);
 }
+
+.ops-profile-field {
+  display: grid;
+  gap: var(--lgi-space-1);
+  min-width: 0;
+}
+.ops-profile-field .ops-note { white-space: normal; overflow-wrap: anywhere; }
+.ops-profile-field .ops-note span { display: block; }
+.ops-profile-field .ops-note [role="alert"] { color: var(--lgi-danger); }
+.ops-profile-field input[aria-invalid="true"] { border-color: var(--lgi-danger); }

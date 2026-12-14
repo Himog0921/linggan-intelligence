@@ -7,7 +7,7 @@ use serde::Serialize;
 use sqlx::Row;
 use uuid::Uuid;
 
-use crate::ops_ledger::xhs_profile_id;
+use crate::ops_ledger::xhs_author_id;
 
 use super::{OpsAsOf, OpsBusiness, OpsReadError, ensure_business, read_ops_as_of};
 
@@ -235,7 +235,7 @@ async fn read_xhs_identities(
         .map(|(account, saved, profile)| {
             (
                 *account,
-                author_identity(saved.as_deref(), profile.as_deref()),
+                xhs_author_id(saved.as_deref(), profile.as_deref()),
                 profile.as_deref(),
             )
         })
@@ -258,18 +258,6 @@ async fn read_xhs_identities(
             (*account, status)
         })
         .collect())
-}
-
-fn author_identity(saved: Option<&str>, profile: Option<&str>) -> Option<String> {
-    if let Some(id) = saved.filter(|id| {
-        id.len() == 24
-            && id
-                .bytes()
-                .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
-    }) {
-        return Some(id.to_owned());
-    }
-    profile.and_then(xhs_profile_id)
 }
 
 fn is_xhs_profile_short_link(value: &str) -> bool {

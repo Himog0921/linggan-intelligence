@@ -2939,6 +2939,7 @@ async fn exercise_publication_sync_author(author_matches: bool) {
     assert_eq!(accepted_sync["items"][0]["decision"], "accepted");
     assert_eq!(accepted_sync["items"][0]["code"], "within_authorization");
     let accepted_request_ref = uuid(&accepted_sync["requestRef"]);
+    assert!(accepted_sync["items"][0]["execution"]["images"].is_null());
     let forbidden = public_app.oneshot(public_sync(&other_cookie)).await.unwrap();
     assert_eq!(forbidden.status(), StatusCode::CREATED);
     let forbidden: Value = serde_json::from_slice(
@@ -3336,6 +3337,7 @@ async fn exercise_publication_sync_author(author_matches: bool) {
         .await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(receipt["items"][0]["execution"]["state"], "author_mismatch");
+        assert!(receipt["items"][0]["execution"]["images"].is_null());
         assert_eq!(
             receipt["items"][0]["execution"]["observedAuthor"],
             "合成实际作者"
@@ -3393,6 +3395,16 @@ async fn exercise_publication_sync_author(author_matches: bool) {
         1,
         "an observed Ops slot is handed to the shared byte-acquisition lifecycle, not a parallel downloader"
     );
+    let (status, waiting) = get(
+        app.clone(),
+        &format!("/api/local/ops/publication-syncs/{accepted_request_ref}"),
+        Some(&admin_cookie),
+    ).await;
+    assert_eq!(status, StatusCode::OK);
+    let images = &waiting["items"][0]["execution"]["images"];
+    assert_eq!(images["observed"], 1);
+    assert_eq!(images["available"], 0);
+    assert_eq!(images["pending"], 1);
     let image_bytes = super::evidence_fixture::png_bytes(12, 16, [232, 238, 247]);
     let blob_hash = hex::encode(Sha256::digest(&image_bytes));
     let storage_key = format!("blobs/ops-sync-{observation_ref}.png");
@@ -3467,6 +3479,8 @@ async fn exercise_publication_sync_author(author_matches: bool) {
         receipt["items"][0]["execution"]["state"],
         "material_projected"
     );
+    assert_eq!(receipt["items"][0]["execution"]["images"]["available"], 1);
+    assert_eq!(receipt["items"][0]["execution"]["images"]["pending"], 0);
     assert_eq!(
         receipt["items"][0]["execution"]["taskId"],
         task_id.to_string()
@@ -3563,6 +3577,7 @@ async fn exercise_publication_sync_author(author_matches: bool) {
     .await;
     assert_eq!(status, StatusCode::CREATED, "{next}");
     assert_eq!(next["items"][0]["execution"]["state"], "queued", "{next}");
+    assert!(next["items"][0]["execution"]["images"].is_null());
     let waiting = read_current().await;
     assert_eq!(waiting.sync.request_ref, Some(uuid(&next["requestRef"])));
     assert_eq!(waiting.sync.state, "queued");

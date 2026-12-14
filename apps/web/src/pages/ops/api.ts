@@ -209,6 +209,11 @@ function syncReceipt(value: unknown) {
         workOrderRef: sn(item, "workOrderRef"),
         execution: {
           state: syncState(execution, "state"),
+          images: execution.images == null ? null : d.decode(execution.images, image => ({
+            observed: n(image, "observed"), available: n(image, "available"),
+            pending: n(image, "pending"), downloading: n(image, "downloading"),
+            retrying: n(image, "retrying"), failed: n(image, "failed"), collecting: b(image, "collecting"),
+          })),
           taskId: sn(execution, "taskId"),
           attemptId: sn(execution, "attemptId"),
           packageRef: sn(execution, "packageRef"),

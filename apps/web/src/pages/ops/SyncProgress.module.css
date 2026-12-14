@@ -1,0 +1,48 @@
+.progress {
+  display: grid;
+  gap: var(--lgi-space-3) var(--lgi-space-6);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding: var(--lgi-space-4) var(--lgi-space-6);
+  font-variant-numeric: tabular-nums;
+  background: var(--lgi-canvas-low);
+  border-bottom: var(--lgi-action-border-width) solid var(--lgi-border);
+}
+.summary, .meter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--lgi-space-2);
+  font-size: var(--lgi-type-control-size);
+}
+.summary { grid-column: 1 / -1; }
+.summary span:last-child {
+  color: var(--lgi-muted);
+  font-size: var(--lgi-type-label-size);
+  margin-inline-start: auto;
+}
+.pulse {
+  display: inline-block;
+  margin-inline-end: var(--lgi-space-2);
+  width: var(--lgi-space-2);
+  height: var(--lgi-space-2);
+  background: var(--lgi-signal);
+}
+.meter { justify-content: space-between; }
+.track { width: 100%; height: var(--lgi-space-1); background: var(--lgi-border); }
+.track i {
+  display: block;
+  height: 100%;
+  transform: scaleX(var(--fraction));
+  transform-origin: left center;
+  background: var(--lgi-ink);
+}
+.meter:last-child .track i { background: var(--lgi-success); }
+@keyframes working { from { opacity: .35; } to { opacity: 1; } }
+@media (prefers-reduced-motion: no-preference) {
+  .pulse { animation: working var(--lgi-action-motion-cycle) var(--lgi-ease-ui) infinite alternate; }
+  .track i { transition: transform var(--lgi-duration-scene) var(--lgi-ease-ui); }
+  @starting-style { .track i { transform: scaleX(0); } }
+}
+@media (max-width: 540px) {
+  .progress { grid-template-columns: minmax(0, 1fr); gap: var(--lgi-space-2); padding: var(--lgi-space-3); }
+}

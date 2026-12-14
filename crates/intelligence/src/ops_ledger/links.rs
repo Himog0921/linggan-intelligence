@@ -99,6 +99,19 @@ pub fn xhs_note_id(url: &str) -> Option<String> {
     xhs_path_id(url, &[&["explore"], &["discovery", "item"]])
 }
 
+/// Account badges, signed locators and sync admission must agree on the same author.
+pub fn xhs_author_id(saved: Option<&str>, profile: Option<&str>) -> Option<String> {
+    if let Some(id) = saved.filter(|id| {
+        id.len() == 24
+            && id
+                .bytes()
+                .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+    }) {
+        return Some(id.to_owned());
+    }
+    profile.and_then(xhs_profile_id)
+}
+
 /// Parses the stable author identity from a full Xiaohongshu profile URL.
 pub fn xhs_profile_id(url: &str) -> Option<String> {
     xhs_path_id(url, &[&["user", "profile"]])

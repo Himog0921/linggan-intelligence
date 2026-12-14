@@ -740,6 +740,9 @@ try {
       request.method() === "POST" && new URL(request.url()).pathname === "/api/local/ops/publication-syncs");
     await singleSync.getByRole("button", { name: "提交同步（1）", exact: true }).click();
     assert.deepEqual((await syncRequest).postDataJSON().publicationRefs, [ref]);
+    await singleSync.getByRole("progressbar", { name: "详情已回写" }).waitFor();
+    assert.equal(await singleSync.getByRole("progressbar", { name: "图片全部可用" }).getAttribute("aria-valuenow"), "0");
+    await page.screenshot({ path: path.join(dir, "sync-receipt.png") });
     await singleSync.getByRole("button", { name: "关闭", exact: true }).last().click();
 
     assert.equal(details.body.items[0].likes, 26);
@@ -862,10 +865,14 @@ try {
       await assignedRow.getByRole("button", { name: "编辑", exact: true }).click();
       const details = memberPage.getByRole("dialog", { name: "编辑迁入账号资料" });
       await details.getByLabel("设备编号").fill("SYN-NEW-DEVICE");
+      const beforeWrongLink = report.writes.length;
       await details.getByLabel("主页链接").fill(profile.replace("/user/profile/", "/explore/"));
       await details.getByRole("button", { name: "保存资料" }).click();
       await details.getByText("请输入小红书个人主页链接或主页分享短链。").waitFor();
-      await details.getByLabel("主页链接").fill(`${profile}?source=SYNTHETIC`);
+      assert.equal(report.writes.length, beforeWrongLink);
+      await details.getByLabel("主页链接").fill(`这是个人主页，${profile}?source=SYNTHETIC，复制打开`);
+      assert.equal(await details.getByRole("link", { name: "打开主页核对" }).getAttribute("href"), `${profile}?source=SYNTHETIC`);
+      await memberPage.screenshot({ path: path.join(dir, "sync-profile.png") });
       await details.getByRole("button", { name: "保存资料" }).click();
       await details.waitFor({ state: "hidden" });
       await assignedRow.getByText("SYN-NEW-DEVICE", { exact: true }).waitFor();

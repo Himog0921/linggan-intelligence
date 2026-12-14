@@ -1,3 +1,4 @@
+import { AccountProfileField } from "./AccountProfileField";
 import { useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ActionButton } from "../../shared/ActionButton";
@@ -87,7 +88,7 @@ export function NativeAccountDialog({ domainRef, close }: { domainRef: string; c
       {businesses.isSuccess && !options.length ? <p role="status">暂无可新增账号的业务，请联系管理员。</p> : null}
       <label>平台<select value={platform} onChange={e => setPlatform(e.target.value as "xhs" | "douyin")} disabled={locked}><option value="xhs">小红书</option><option value="douyin">抖音</option></select></label>
       <label>账号名称<input required maxLength={512} value={accountName} onChange={e => setAccountName(e.target.value)} disabled={locked} /></label>
-      <label>主页链接<input type="url" value={profileUrl} onChange={e => setProfileUrl(e.target.value)} disabled={locked} /></label>
+      <AccountProfileField platform={platform} name={accountName} value={profileUrl} change={setProfileUrl} locked={locked} />
       <label>平台用户编号<input value={platformUserId} onChange={e => setPlatformUserId(e.target.value)} disabled={locked} /></label>
       {message ? <p role="status">{message}</p> : null}
       <footer><ActionButton type="button" onClick={leave} disabled={submitting || retrySameRequest}>取消</ActionButton><ActionButton type="submit" disabled={submitting || !selected}>{submitting ? "正在提交…" : retrySameRequest ? "重试同一请求" : "创建账号"}</ActionButton></footer>
