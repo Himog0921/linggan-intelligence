@@ -48,7 +48,7 @@ function ManualSeedPanel({ domain, currentWeek, onClose }: { domain: string; cur
     setError(null);
     setSuccess(null);
     try {
-      await createV2ManualSeed(domain, {
+      const { placement } = await createV2ManualSeed(domain, {
         title: title.trim(),
         angle: angle.trim() || null,
         referenceUrl: referenceUrl.trim() || null,
@@ -59,7 +59,9 @@ function ManualSeedPanel({ domain, currentWeek, onClose }: { domain: string; cur
       setAngle('');
       setReferenceUrl('');
       setNote('');
-      setSuccess('已加入人工加塞候选池，将在目标周次优先排入选题池。');
+      setSuccess(placement === 'extra_seat' ? '已补入本周名单，本周名额增加 1 个。'
+        : placement === 'current_week' ? '已补入本周名单，使用已有空位。'
+        : '已加入人工加塞候选池。');
       await Promise.all([
         client.invalidateQueries({ queryKey: ['opportunity', 'v2', 'manual-seeds', domain] }),
         client.invalidateQueries({ queryKey: ['opportunity', 'v2', 'week', domain] }),
@@ -109,8 +111,9 @@ function ManualSeedPanel({ domain, currentWeek, onClose }: { domain: string; cur
       </label>
       <div className={styles.adminGrid}>
         <label className={styles.adminField}>
-          <span>优先排入周次（周一日期，留空则下轮排入）</span>
+          <span>优先周次（周一日期，留空参与下一轮周选）</span>
           <input type="text" value={priorityWeek} onChange={e => setPriorityWeek(e.target.value)} placeholder="YYYY-MM-DD" />
+          <small>指定本周且名单已生成时，优先使用空位。满额时仅本周增加 1 个名额，保留原题。</small>
         </label>
         <label className={styles.adminField}>
           <span>参考链接</span>
@@ -133,7 +136,7 @@ function ManualSeedPanel({ domain, currentWeek, onClose }: { domain: string; cur
         : <ul className={styles.events}>
             {activeItems.map(item => <li key={item.seedRef}>
               <strong>{item.title}</strong>
-              {item.priorityWeek ? ` · 优先周次 ${item.priorityWeek}` : ' · 待下轮排入'}
+              {item.priorityWeek ? ` · 优先周次 ${item.priorityWeek}` : ' · 未指定周次'}
               {item.angle ? ` · ${item.angle}` : ''}
               {' '}
               <ActionButton size="compact" variant="quiet" disabled={busy} onClick={() => void withdraw(item.seedRef)}>撤回</ActionButton>

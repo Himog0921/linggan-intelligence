@@ -383,6 +383,7 @@ async fn multi_domain_topic_pool_item_detail_and_admin_rbac() {
     )
     .await;
     assert_eq!(s, StatusCode::CREATED, "{created_seed}");
+    assert_eq!(created_seed["placement"], "candidate");
     let seed_ref = created_seed["item"]["seedRef"].as_str().unwrap().to_owned();
 
     // 4. Seed own_hit + external_hit, refresh pool, select current week.
@@ -406,6 +407,34 @@ async fn multi_domain_topic_pool_item_detail_and_admin_rbac() {
     assert_eq!(week_page["weekStats"]["bySource"]["externalHit"], 1);
     assert_eq!(week_page["weekStats"]["bySource"]["manualSeed"], 1);
     assert_eq!(week_page["bucketSummary"]["directPicked"]["ownHit"], 1);
+
+    // A current-week seed submitted after selection must be claimable without rerunning the draw.
+    let late_seed = json!({"title":"周中补题", "priorityWeek":week_page["week"]["week"]});
+    let (s, added) = send_json(
+        &router,
+        "POST",
+        &format!("{domain_uri}/manual-seeds"),
+        Some(&admin_cookie),
+        Some(&late_seed.to_string()),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{added}");
+    let (s, revised) = send_json(
+        &router,
+        "GET",
+        &format!("{domain_uri}/weeks/current"),
+        Some(&op_cookie),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(revised["weekStats"]["validPicks"], 4);
+    assert_eq!(added["placement"], "current_week");
+    assert_eq!(revised["weekStats"]["quota"], 10);
+    assert_eq!(revised["week"]["pickedAt"], week_page["week"]["pickedAt"]);
+    assert_eq!(revised["picks"][3]["sourceRef"], added["item"]["seedRef"]);
+    assert_eq!(revised["picks"][3]["status"], "awaiting_claim");
+    assert!(revised["picks"][3]["draft"]["creationIdeaRef"].is_string());
 
     // 6. Verify unified /items/{source_kind}/{source_ref} for own_hit, external_hit, manual_seed.
     let (s, own_detail) = send_json(
@@ -520,6 +549,80 @@ async fn multi_domain_topic_pool_item_detail_and_admin_rbac() {
     .await;
     assert_eq!(s, StatusCode::OK, "{claim_res}");
     assert_eq!(claim_res["pick"]["claimedByMe"], true);
+
+    // Fill six vacancies, then append two extra seats. The original draw and claim survive replay.
+    for number in 5..=12 {
+        let payload =
+            json!({"title":format!("临时加塞 {number}"), "priorityWeek":week_page["week"]["week"]});
+        let (s, item) = send_json(
+            &router,
+            "POST",
+            &format!("{domain_uri}/manual-seeds"),
+            Some(&admin_cookie),
+            Some(&payload.to_string()),
+        )
+        .await;
+        assert_eq!(s, StatusCode::CREATED, "{item}");
+        assert_eq!(
+            item["placement"],
+            if number <= 10 {
+                "current_week"
+            } else {
+                "extra_seat"
+            }
+        );
+    }
+    for priority in [Value::Null, json!("2099-01-05"), json!("2000-01-03")] {
+        let payload = json!({"title":format!("指定日期 {priority}"), "priorityWeek":priority});
+        let (s, item) = send_json(
+            &router,
+            "POST",
+            &format!("{domain_uri}/manual-seeds"),
+            Some(&admin_cookie),
+            Some(&payload.to_string()),
+        )
+        .await;
+        if priority == "2000-01-03" {
+            assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+            assert_eq!(item["code"], "manual_seed_week_closed");
+        } else {
+            assert_eq!(s, StatusCode::CREATED, "{item}");
+            assert_eq!(item["placement"], "candidate");
+        }
+    }
+    assert!(select_week_for_domain(&db, domain).await.unwrap());
+    let (s, full) = send_json(
+        &router,
+        "GET",
+        &format!("{domain_uri}/weeks/current"),
+        Some(&op_cookie),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(full["weekStats"]["validPicks"], 12);
+    assert_eq!(full["weekStats"]["quota"], 12);
+    assert_eq!(full["weekStats"]["bySource"]["manualSeed"], 10);
+    assert_eq!(full["performance"]["weeks"][3]["picked"], 12);
+    assert_eq!(full["week"]["pickedAt"], week_page["week"]["pickedAt"]);
+    assert_eq!(full["policy"]["weeklyQuota"], 10);
+    assert_eq!(full["bucketSummary"], week_page["bucketSummary"]);
+    for (i, old) in revised["picks"].as_array().unwrap().iter().enumerate() {
+        let pick = &full["picks"][i];
+        assert_eq!(pick["pickRef"], old["pickRef"]);
+        assert_eq!(
+            pick["draft"]["creationIdeaRef"],
+            old["draft"]["creationIdeaRef"]
+        );
+        if pick["pickRef"] == own_pick_ref {
+            assert_eq!(pick["claimedByMe"], true);
+        }
+    }
+    assert_eq!(full["weekStats"]["claimed"], 1);
+    assert!(full["picks"][9]["sourceMeta"]["extraSeat"].is_null());
+    for i in 10..12 {
+        assert_eq!(full["picks"][i]["sourceMeta"]["extraSeat"], true);
+    }
 
     let ext_pick_ref = ext_detail["pick"]["pickRef"].as_str().unwrap();
     let (s, corr_res) = send_json(

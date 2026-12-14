@@ -11,9 +11,8 @@ use axum::{
     routing::{delete, get},
 };
 use linggan_intelligence::opportunity::{
-    ManualSeedInput, TopicPoolError, TopicPoolPolicy, TopicPoolPolicyUpdate,
-    create_manual_seed_in, list_manual_seeds_in, refresh_topic_pool_candidates, save_policy_in,
-    withdraw_manual_seed_in,
+    ManualSeedInput, TopicPoolError, TopicPoolPolicy, TopicPoolPolicyUpdate, list_manual_seeds_in,
+    refresh_topic_pool_candidates, save_policy_in, submit_manual_seed_in, withdraw_manual_seed_in,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -69,6 +68,9 @@ fn map_pool_error(error: TopicPoolError) -> Response {
         TopicPoolError::InvalidManualSeed(_) => {
             reject(StatusCode::UNPROCESSABLE_ENTITY, "manual_seed_invalid")
         }
+        TopicPoolError::ManualSeedWeekClosed => {
+            reject(StatusCode::UNPROCESSABLE_ENTITY, "manual_seed_week_closed")
+        }
         TopicPoolError::ManualSeedNotFound => {
             reject(StatusCode::NOT_FOUND, "manual_seed_not_found")
         }
@@ -76,9 +78,10 @@ fn map_pool_error(error: TopicPoolError) -> Response {
             reject(StatusCode::CONFLICT, "manual_seed_already_withdrawn")
         }
         TopicPoolError::DomainNotFound => reject(StatusCode::NOT_FOUND, "domain_not_found"),
-        TopicPoolError::Database(_) => {
-            reject(StatusCode::SERVICE_UNAVAILABLE, "topic_pool_admin_unavailable")
-        }
+        TopicPoolError::Database(_) | TopicPoolError::Creation(_) => reject(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "topic_pool_admin_unavailable",
+        ),
     }
 }
 
@@ -236,15 +239,20 @@ async fn create_manual_seed(
     if let Err(response) = lock_active_admin(&mut tx, &member).await {
         return response;
     }
-    let created = match create_manual_seed_in(&mut tx, domain, member.member_ref, &input).await {
-        Ok(record) => record,
-        Err(error) => return map_pool_error(error),
-    };
+    let (created, placement) =
+        match submit_manual_seed_in(&mut tx, domain, member.member_ref, &input).await {
+            Ok(record) => record,
+            Err(error) => return map_pool_error(error),
+        };
     if tx.commit().await.is_err() {
         return reject(StatusCode::SERVICE_UNAVAILABLE, "topic_pool_admin_unavailable");
     }
     let _ = refresh_topic_pool_candidates(db, domain).await;
-    (StatusCode::CREATED, Json(json!({ "item": created }))).into_response()
+    (
+        StatusCode::CREATED,
+        Json(json!({ "item": created, "placement": placement })),
+    )
+        .into_response()
 }
 
 async fn delete_manual_seed(

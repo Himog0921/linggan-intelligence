@@ -64,6 +64,7 @@ pub async fn read_week_for(
     let active_policy = TopicPoolPolicy::load_in(&mut tx, domain).await?;
     let quota: Option<i32> = row.try_get("quota")?;
     let quota = quota.unwrap_or(active_policy.weekly_quota);
+    let extra_seats: i32 = row.try_get("extra_seats")?;
     let policy: Option<String> = row.try_get("policy_version")?;
     let picked_at: Option<String> = row.try_get("picked_at")?;
     let data = data(&row, snapshot, is_planning, is_current)?;
@@ -79,7 +80,7 @@ pub async fn read_week_for(
         "bucketSummary":bucket_summary,
         "data":data,
         "weekStats":{
-            "validPicks":choices["validPicks"],"quota":quota,"published":null,
+            "validPicks":choices["validPicks"],"quota":quota + extra_seats,"published":null,
             "claimed":choices["claimed"],"backfills":choices["backfills"],"shortfall":choices["shortfall"],
             "bySource":choices["bySource"]
         },

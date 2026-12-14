@@ -1,5 +1,5 @@
 {
-  "fingerprint": "f3c43f78089ccd58cba85589f7d0a924cd258cd78a09bdbb12cc19bb254e52d3",
+  "fingerprint": "5c644322c7b7bc3f47ad4d138343d8509f0510ceea9d2c17040f8475103a2d49",
   "inputs": [
     {
       "path": "apps/web/design-system/compositionReview/CompositionReview.jsx",
@@ -375,7 +375,7 @@
     },
     {
       "path": "apps/web/src/pages/opportunity/v2/OpportunityCards.tsx",
-      "sha256": "df7f88237fe0be996da7139396a0e1098582dc94efab9dc38a43a6ca84ad6ada"
+      "sha256": "1ce2fa9368c9f02708eab712cb5294829bf4b6146a49aa1f337cc02432b14a62"
     },
     {
       "path": "apps/web/src/pages/ops/Charts.tsx",

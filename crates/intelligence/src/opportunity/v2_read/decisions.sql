@@ -163,7 +163,9 @@ WITH week_multi AS MATERIALIZED (
         'pickRef',d.decision_ref,
         'sourceKind',d.source_kind,
         'sourceRef',CASE WHEN d.restricted THEN d.source_ref ELSE d.current_ref END,
-        'sourceMeta',CASE WHEN d.restricted THEN NULL ELSE d.source_meta END,
+        'sourceMeta',CASE WHEN d.restricted THEN NULL
+                          WHEN d.matched_rule='manual_seed_extra' THEN d.source_meta || '{"extraSeat":true}'::jsonb
+                          ELSE d.source_meta END,
         'fallbackFrom',CASE WHEN d.restricted THEN NULL ELSE d.fallback_from END,
         'problemRef',CASE WHEN d.restricted THEN coalesce(d.problem_ref, d.source_ref) ELSE d.current_ref END,
         'problem',d.label,

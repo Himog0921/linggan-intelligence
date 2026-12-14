@@ -148,6 +148,7 @@ function setup({
   itemDetail,
   itemDetailStatus = 200,
   seeds = [],
+  placement,
 }: {
   page?: WeekPage;
   role?: 'admin' | 'operator';
@@ -155,6 +156,7 @@ function setup({
   itemDetail?: TopicItemDetail;
   itemDetailStatus?: number;
   seeds?: ManualSeedRecord[];
+  placement?: 'current_week' | 'extra_seat';
 } = {}) {
   const calls: Array<{ method: string; path: string; body: unknown }> = [];
   let currentSeeds = [...seeds];
@@ -293,7 +295,7 @@ function setup({
           withdrawn: false,
         };
         currentSeeds = [created, ...currentSeeds];
-        return jsonResponse({ item: created }, 201);
+        return jsonResponse({ item: created, placement }, 201);
       }
       if (url.pathname.includes('/manual-seeds/') && method === 'DELETE') {
         const targetRef = url.pathname.split('/').pop();
@@ -365,6 +367,26 @@ describe('多源统一选题池首页与详情', () => {
     await user.click(within(filterGroup).getByRole('button', { name: /人工加塞/ }));
     expect(within(list).getAllByRole('article')).toHaveLength(1);
     expect(within(list).getByRole('link', { name: '人工加塞：梅雨季睡眠环境除湿建议' })).toBeVisible();
+  });
+
+  it.each([
+    ['current_week', '已补入本周名单，使用已有空位。'],
+    ['extra_seat', '已补入本周名单，本周名额增加 1 个。'],
+  ] as const)('本周已生成名单时按实际加塞结果提示 %s', async (placement, message) => {
+    const page = multiSourcePage();
+    const manual = page.picks.find(pick => pick.sourceKind === 'manual_seed')!;
+    if (placement === 'extra_seat') manual.sourceMeta = { ...manual.sourceMeta, extraSeat: true };
+    const { calls } = setup({ role: 'admin', page, placement });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: '人工加塞' }));
+    const panel = within(screen.getByRole('region', { name: '人工加塞管理' }));
+    await user.type(panel.getByLabelText('选题标题 *'), '周中补题');
+    await user.click(panel.getByRole('button', { name: '加入人工加塞' }));
+    expect(await panel.findByText(message)).toBeVisible();
+    expect(calls.find(c => c.method === 'POST' && c.path.endsWith('/manual-seeds'))?.body)
+      .toMatchObject({ title: '周中补题', priorityWeek: page.week.week });
+    expect(calls.filter(c => c.path.endsWith('/weeks/current'))).toHaveLength(2);
+    expect(screen.queryAllByText('额外名额')).toHaveLength(placement === 'extra_seat' ? 1 : 0);
   });
 
   it('管理员可配置配额策略（校验 100% 合计）并提交/撤回人工加塞', async () => {

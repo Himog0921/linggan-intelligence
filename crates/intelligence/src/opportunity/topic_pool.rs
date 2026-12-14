@@ -236,6 +236,10 @@ pub enum TopicPoolError {
     InvalidPolicy(&'static str),
     #[error("manual_seed_invalid: {0}")]
     InvalidManualSeed(&'static str),
+    #[error("manual_seed_week_closed")]
+    ManualSeedWeekClosed,
+    #[error(transparent)]
+    Creation(#[from] crate::content_workbench::WorkbenchError),
     #[error("manual_seed_not_found")]
     ManualSeedNotFound,
     #[error("manual_seed_already_withdrawn")]
