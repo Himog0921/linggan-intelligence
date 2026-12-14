@@ -729,7 +729,10 @@ async fn a_runtime_skip_is_readmitted_only_after_its_backoff() {
 
 #[tokio::test]
 async fn optional_g4_borrows_only_the_idle_warm_formal_runtime() {
-    let formal = stub_adapter(None);
+    let formal = PiAdapter::configured_with_test_embedding(
+        "/usr/bin/python3".into(),
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/support/wemm_stub.py"),
+    );
     let (idle, permission) = tokio::sync::watch::channel(true);
     let g4 = formal.shared_g4(permission);
     let input = ["合成文本：给孩子清晰的下一步".to_owned()];
