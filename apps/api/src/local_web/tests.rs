@@ -1275,7 +1275,8 @@ fn runtime_author_producer_submission() -> String {
 fn declared_token_values(stylesheet: &str) -> BTreeMap<&str, &str> {
     stylesheet
         .lines()
-        .filter_map(|line| line.trim().strip_prefix("--lgi-"))
+        .map(str::trim)
+        .filter(|line| line.starts_with("--lgi-"))
         .filter_map(|line| {
             line.split_once(':')
                 .map(|(name, value)| (name, value.trim().trim_end_matches(';')))

@@ -466,7 +466,7 @@ export function LedgerPage({
       >
         {failures.length
           ? `${failures.join("、")}读取失败，可以重试；筛选条件保持不变。`
-          : null}
+          : result.isPending && kind === "publications" ? "正在读取发布记录…" : null}
       </Status>
       <div
         ref={wrap}
@@ -511,9 +511,7 @@ export function LedgerPage({
             </tr>
           </thead>
           <tbody id="ops-rows">
-            {result.isError ? null : result.isPending && kind === "publications" ? (
-              <tr><td colSpan={columnTitles.length}><span role="status">正在读取发布记录…</span></td></tr>
-            ) : kind === "publications" &&
+            {result.isError ? null : kind === "publications" &&
               pubs.data?.items.length ? (
               pubs.data.items.map((item, i, list) => (
                 <PublicationRow
