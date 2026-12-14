@@ -10,7 +10,11 @@
 
 ## 无人值守运行
 
-本地发布安装 `com.linggan-intelligence.topic-g4-shadow`。启用后，launchd 在加载时及随后每 120 秒运行一轮，每轮最多处理 ADHD 的 4 个窗口。首次启动把起算时间保存在 `runtime-drain/topic-g4-shadow-since`，后续重启和发布沿用该时间。初次安装默认禁用，发布保留已有的启用状态。
+本地发布安装 `com.linggan-intelligence.topic-g4-shadow`。启用后的独立进程监听 PostgreSQL 的待处理通知。正式作者或评论归属结果写入、主题定义发布、主题绑定时，在同一事务更新对应领域的待处理代数。通知只唤醒处理进程，数据库中的代数保留待办。处理完成只确认先前读到的代数，期间新提交的工作仍待处理。进程启动和随后每小时复查一次漏项。暂时失败留待 15 分钟后重试。无人值守每轮最多处理 ADHD 的 4 个窗口，启动或发布继续使用既有扫描起点。初次安装默认禁用，发布保留已有启用状态。
+
+macOS 上 G4 使用固定 WeMM 快照与 BF16，加载时直接将权重放到 MPS。启动条件包括正常内存压力、至少 55% 的可用比例和最多 2 GiB 已用交换空间。独立模型进程设有 6 GiB MPS 分配上限。运行中如果内存压力持续升高或新增 512 MiB 交换空间，当前模型进程退出，未完成项留在队列。上线前需要证明真实模型加载和文本排名均可在上述限制内完成。
+
+同一台生产 Mac 上，独立 G4 不宜重复加载正式 AI 执行器已经驻留的 WeMM。生产候选可在正式执行器配置 `LINGGAN_G4_SHARED_DOMAIN`，沿用既有扫描起点并关闭独立 G4 服务。共享模式使用同一个 WeMM 实例、相同快照和精度。仅当正式任务和定义向量工作均空闲、系统内存压力正常时尝试处理；每轮最多一个窗口，每次借用最多编码一条。模型未加载或已被正式工作占用时保留待办。此模式默认关闭。可先单独启用 `LINGGAN_G4_SHARED_CANARY=1`：它只尝试从已驻留的模型编码一条合成文本，记录版本、向量维度和内存数据，验收阶段暂停实际 G4 队列处理。若同时配置共享领域及 `LINGGAN_G4_ACTIVATION_FILE`，验收通过后仍须等操作方验证主机额外内存、正式链路响应和迁移状态，并在受保护的运行目录建立启用文件，随后才开始处理队列。正式执行器在这一步无需重启。
 
 旁路沿用正式服务的数据库和 `$LINGGAN_SUPPORT_DIR/media`。媒体根目录不可用时，本轮在写入前退出，下轮继续检查。部署排空期间会同时停掉旁路任务。日志位于 `$LINGGAN_SUPPORT_DIR/runtime-logs` 中的 `topic-g4-shadow.out.log` 和 `topic-g4-shadow.err.log`。
 
@@ -34,7 +38,7 @@ export LINGGAN_LOCAL_MEDIA_ROOT="${LINGGAN_SUPPORT_DIR:-$HOME/Library/Applicatio
 ./target/debug/linggan-topic-g4-shadow --domain "$domain_ref" --receipt "$window_ref"
 ```
 
-`--apply` 每轮补至多 32 项定义向量，按结果接纳时间处理至多 8 个窗口。可用 `--limit` 缩小窗口批量。手动持续模式在每轮后间隔一分钟，按 Ctrl-C 停止。时间范围建议写明 UTC 偏移，方便按同一时间点复跑。常规发布构建提供 `target/release/linggan-topic-g4-shadow`。
+`--apply` 每轮补至多 4 项定义向量，信号编码也以 4 条为一批。随后按结果接纳时间处理至多 8 个窗口。可用 `--limit` 缩小窗口批量。手动持续模式在每轮后间隔一分钟，按 Ctrl-C 停止。时间范围建议写明 UTC 偏移，方便按同一时间点复跑。常规发布构建提供 `target/release/linggan-topic-g4-shadow`。
 
 ## 读数与故障定位
 

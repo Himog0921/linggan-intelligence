@@ -123,6 +123,66 @@ async fn selected_collection_claim_skips_backlog_and_survives_worker_restart() {
     assert!(retried.lease_generation > item.lease_generation);
 }
 
+#[tokio::test]
+#[ignore = "owned isolated PostgreSQL; no model dispatch"]
+async fn topic_preparation_keeps_only_the_locked_claim_alive_before_dispatch() {
+    let (db, model) = support::setup("topic_preparation_lease").await;
+    let model_config = Uuid::new_v4();
+    sqlx::query("INSERT INTO linggan_model_config(config_ref,model_ref,capability_ref,input_token_limit,output_token_limit,timeout_seconds,max_attempts,thinking_level) SELECT $1,model_ref,capability_ref,input_token_limit,output_token_limit,timeout_seconds,max_attempts,'high' FROM linggan_model_config WHERE config_ref=$2")
+        .bind(model_config).bind(model).execute(db.pool()).await.unwrap();
+    configure_tasks_for_test(&db, model_config).await;
+    let work = support::work(&db, "topic-lease-work", "SYNTHETIC slow preparation").await;
+    let item_ref = queue_topic(&db, work, None, "[]").await;
+    let owner =
+        ExecutorSession::acquire(&db, "synthetic-topic-lease", AI_LIMITS.default_concurrency)
+            .await
+            .unwrap();
+    let fence = owner.fence();
+    let item = claim_next(&db, fence).await.unwrap().unwrap();
+    assert_eq!(item.item_ref, item_ref);
+
+    let mut tx = fence.begin(&db, true).await.unwrap();
+    item.renew_in(&mut tx, 2.0).await.unwrap();
+    tx.commit().await.unwrap();
+    let mut tx = fence.begin(&db, true).await.unwrap();
+    assert!(!item.lock_in(&mut tx).await.unwrap());
+    sqlx::query("SELECT pg_sleep(2.1)")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let error = sqlx::query(
+        "UPDATE linggan_ai_batch_item_control SET lease_expires_at=clock_timestamp()+interval '30 seconds' WHERE item_ref=$1",
+    ).bind(item_ref).execute(&mut *tx).await.unwrap_err();
+    assert_eq!(
+        error.as_database_error().unwrap().message(),
+        "ai_item_stale_owner"
+    );
+    tx.rollback().await.unwrap();
+    assert_eq!(recover_expired(&db, fence).await.unwrap(), 1);
+
+    let item = claim_next(&db, fence).await.unwrap().unwrap();
+    assert_eq!(item.item_ref, item_ref);
+    let mut tx = fence.begin(&db, true).await.unwrap();
+    item.renew_in(&mut tx, 2.0).await.unwrap();
+    tx.commit().await.unwrap();
+    let mut tx = fence.begin(&db, true).await.unwrap();
+    assert!(!item.lock_for_topic_preparation_in(&mut tx).await.unwrap());
+    sqlx::query("SELECT pg_sleep(2.1)")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    item.refresh_dispatch_lease_in(&mut tx).await.unwrap();
+    let bounded: bool = sqlx::query_scalar(
+        "SELECT lease_expires_at-clock_timestamp() BETWEEN interval '28 seconds' AND interval '30 seconds' AND attempt_count=0 AND invocation_ref IS NULL FROM linggan_ai_batch_item_control WHERE item_ref=$1",
+    ).bind(item_ref).fetch_one(&mut *tx).await.unwrap();
+    assert!(
+        bounded,
+        "dispatch returns to the short lease without creating an invocation"
+    );
+    tx.rollback().await.unwrap();
+    assert_eq!(recover_expired(&db, fence).await.unwrap(), 1);
+}
+
 async fn queue_topic(
     db: &Database,
     work: Uuid,

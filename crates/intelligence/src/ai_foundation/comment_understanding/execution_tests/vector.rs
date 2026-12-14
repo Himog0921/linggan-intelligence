@@ -727,6 +727,37 @@ async fn a_runtime_skip_is_readmitted_only_after_its_backoff() {
     );
 }
 
+#[tokio::test]
+async fn optional_g4_borrows_only_the_idle_warm_formal_runtime() {
+    let formal = PiAdapter::configured_with_test_embedding(
+        "/usr/bin/python3".into(),
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/support/wemm_stub.py"),
+    );
+    let (idle, permission) = tokio::sync::watch::channel(true);
+    let g4 = formal.shared_g4(permission);
+    let input = ["合成文本：给孩子清晰的下一步".to_owned()];
+
+    assert!(matches!(
+        g4.embed_wemm_documents(&input).await,
+        Err(crate::model_settings::ModelError::AdapterUnavailable)
+    ));
+    let formal_result = formal.embed_wemm_documents(&input).await.unwrap();
+    assert_eq!(
+        g4.embed_wemm_documents(&input).await.unwrap(),
+        formal_result
+    );
+
+    idle.send_replace(false);
+    assert!(matches!(
+        g4.embed_wemm_documents(&input).await,
+        Err(crate::model_settings::ModelError::AdapterUnavailable)
+    ));
+    assert_eq!(
+        formal.embed_wemm_documents(&input).await.unwrap(),
+        formal_result
+    );
+}
+
 /// A request cancelled while in flight takes its runtime process with it, so the next request
 /// reads its own answer, never the cancelled one's.
 #[tokio::test]
@@ -804,7 +835,6 @@ async fn a_runtime_failure_is_never_recorded_as_a_rejected_definition() {
     assert_eq!(count(&db, calls).await, charged);
 }
 
-
 #[tokio::test]
 #[ignore = "requires disposable PostgreSQL and local loopback adapter"]
 async fn consolidation_pilot_enqueues_only_the_selected_terminal_batch() {
@@ -840,8 +870,17 @@ async fn consolidation_pilot_enqueues_only_the_selected_terminal_batch() {
 
     let first = published_work_with_l1(&env, "pilot-first-work", l1_config).await;
     let second = published_work_with_l1(&env, "pilot-second-work", l1_config).await;
-    let reminder = env.comment("pilot-first-work", "c1", "我的孩子得提醒才开始", "reader-a").await;
-    let prodding = env.comment("pilot-second-work", "c2", "我家孩子要催促才动笔", "reader-b").await;
+    let reminder = env
+        .comment("pilot-first-work", "c1", "我的孩子得提醒才开始", "reader-a")
+        .await;
+    let prodding = env
+        .comment(
+            "pilot-second-work",
+            "c2",
+            "我家孩子要催促才动笔",
+            "reader-b",
+        )
+        .await;
     let (_, older) = env.run(&[selection(first, reminder)], false).await;
     env.settle(older).await;
     let (_, selected) = env.run(&[selection(second, prodding)], false).await;
@@ -944,7 +983,11 @@ async fn consolidation_pilot_enqueues_only_the_selected_terminal_batch() {
     .await
     .unwrap();
     crate::ai_foundation::executor::service::execute_comment_problem_consolidation(
-        &env.db, &item, &crate::model_secrets::SyntheticModelSecrets, &adapter, mode,
+        &env.db,
+        &item,
+        &crate::model_secrets::SyntheticModelSecrets,
+        &adapter,
+        mode,
     )
     .await
     .unwrap();
@@ -983,7 +1026,11 @@ async fn consolidation_pilot_enqueues_only_the_selected_terminal_batch() {
         .unwrap()
         .expect("the admitted pilot can be retried");
     crate::ai_foundation::executor::service::execute_comment_problem_consolidation(
-        &env.db, &item, &crate::model_secrets::SyntheticModelSecrets, &adapter, mode,
+        &env.db,
+        &item,
+        &crate::model_secrets::SyntheticModelSecrets,
+        &adapter,
+        mode,
     )
     .await
     .unwrap();
@@ -1001,7 +1048,11 @@ async fn consolidation_pilot_enqueues_only_the_selected_terminal_batch() {
     assert_eq!(outcome["redirects"], 0);
     assert_eq!(outcome["decidedPairs"], 1);
     assert_eq!(
-        count(&env.db, "SELECT count(*) FROM linggan_comment_problem_redirect").await,
+        count(
+            &env.db,
+            "SELECT count(*) FROM linggan_comment_problem_redirect"
+        )
+        .await,
         0
     );
     let runs = read_runs(&env.db, support::D).await.unwrap();
@@ -1017,17 +1068,25 @@ async fn consolidation_pilot_enqueues_only_the_selected_terminal_batch() {
         .expect("the synthetic pilot reached the fixture");
     assert_eq!(wire_request["pairs"].as_array().unwrap().len(), 1);
     assert!(wire_request.get("instruction").is_none());
-    assert_eq!(wire_request["contract"], crate::ai_foundation::comment_understanding::CONSOLIDATION_WIRE);
+    assert_eq!(
+        wire_request["contract"],
+        crate::ai_foundation::comment_understanding::CONSOLIDATION_WIRE
+    );
     {
         let requests = env.endpoint.requests.lock().unwrap();
         let wire_request = requests.last().unwrap();
-        assert!(wire::text(wire_request, "system").contains(
-            crate::ai_foundation::comment_understanding::JUDGMENT_INSTRUCTION
-        ));
+        assert!(
+            wire::text(wire_request, "system")
+                .contains(crate::ai_foundation::comment_understanding::JUDGMENT_INSTRUCTION)
+        );
         assert_eq!(wire_request["response_format"]["type"], "json_object");
     }
     assert_eq!(
-        count(&env.db, "SELECT count(*) FROM linggan_comment_problem_consolidation_batch").await,
+        count(
+            &env.db,
+            "SELECT count(*) FROM linggan_comment_problem_consolidation_batch"
+        )
+        .await,
         1
     );
 
@@ -1086,7 +1145,11 @@ async fn consolidation_pilot_enqueues_only_the_selected_terminal_batch() {
 async fn consolidation_bad_replies_keep_bounded_diagnostics_and_fail_the_batch() {
     for (variant, expected, filtered) in [
         ("consolidation_filtered", "no_usable_pair_judgments", true),
-        ("consolidation_bad_envelope", "invalid_response_pairs", false),
+        (
+            "consolidation_bad_envelope",
+            "invalid_response_pairs",
+            false,
+        ),
     ] {
         let env = environment(variant, variant).await;
         let config: Uuid = sqlx::query_scalar(
@@ -1096,9 +1159,28 @@ async fn consolidation_bad_replies_keep_bounded_diagnostics_and_fail_the_batch()
         .await
         .unwrap();
         let work = published_work_with_l1(&env, "bad-reply-work", config).await;
-        let old_comment = env.comment("bad-reply-work", "first", "我的孩子得提醒才开始", "reader-a").await;
-        let new_comment = env.comment("bad-reply-work", "second", "我家孩子要催促才动笔", "reader-b").await;
-        let (_, source) = env.run(&[selection(work, old_comment), selection(work, new_comment)], false).await;
+        let old_comment = env
+            .comment(
+                "bad-reply-work",
+                "first",
+                "我的孩子得提醒才开始",
+                "reader-a",
+            )
+            .await;
+        let new_comment = env
+            .comment(
+                "bad-reply-work",
+                "second",
+                "我家孩子要催促才动笔",
+                "reader-b",
+            )
+            .await;
+        let (_, source) = env
+            .run(
+                &[selection(work, old_comment), selection(work, new_comment)],
+                false,
+            )
+            .await;
         env.settle(source).await;
         consolidation_queue::tick_in_mode(&env.db, consolidation_queue::ConsolidationMode::Normal)
             .await
@@ -1112,8 +1194,12 @@ async fn consolidation_bad_replies_keep_bounded_diagnostics_and_fail_the_batch()
         .unwrap();
         env.settle(batch).await;
         let runs = read_runs(&env.db, support::D).await.unwrap();
-        let outcome = runs["consolidations"].as_array().unwrap().iter()
-            .find(|row| row["batchRef"] == json!(batch)).unwrap();
+        let outcome = runs["consolidations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["batchRef"] == json!(batch))
+            .unwrap();
         assert_eq!(outcome["state"], "failed");
         assert_eq!(outcome["failureCode"], "ai_output_invalid");
         assert_eq!(outcome["reviewFailure"], expected);
@@ -1124,6 +1210,13 @@ async fn consolidation_bad_replies_keep_bounded_diagnostics_and_fail_the_batch()
         } else {
             assert!(outcome["pairReceipts"].is_null());
         }
-        assert_eq!(count(&env.db, "SELECT count(*) FROM linggan_comment_problem_redirect").await, 0);
+        assert_eq!(
+            count(
+                &env.db,
+                "SELECT count(*) FROM linggan_comment_problem_redirect"
+            )
+            .await,
+            0
+        );
     }
 }

@@ -12,6 +12,7 @@ use linggan_storage_postgres::Database;
 use serde::Serialize;
 use std::{sync::Arc, time::Duration};
 use tokio::{
+    sync::watch,
     task::JoinSet,
     time::{Instant, MissedTickBehavior},
 };
@@ -30,6 +31,7 @@ mod operating_direction;
 mod research_call;
 mod returned;
 mod topic_assignment_unit;
+mod topic_g4;
 mod topic_research;
 mod topic_work_research_points;
 mod work_comparison;
@@ -65,6 +67,37 @@ pub async fn run(
         let own = db.dedicated(1, Duration::from_secs(2));
         readiness.spawn(crate::automation_readiness::run(own, drain.clone(), "ai_executor"));
     }
+    let g4_selection = (!selected_collection_run::configured())
+        .then(topic_g4::configured)
+        .flatten();
+    let g4_canary = !selected_collection_run::configured()
+        && std::env::var("LINGGAN_G4_SHARED_CANARY").is_ok_and(|value| value == "1");
+    let g4_idle = if g4_selection.is_some() || g4_canary {
+        let (ready, idle) = watch::channel(false);
+        let (g4_db, g4_adapter, g4_drain) = (
+            db.dedicated(2, Duration::from_secs(2)),
+            adapter.clone(),
+            drain.clone(),
+        );
+        readiness.spawn(async move {
+            if g4_canary {
+                if !topic_g4::canary(g4_adapter.clone(), idle.clone(), g4_drain.clone()).await {
+                    return;
+                }
+                if !topic_g4::wait_for_activation(&g4_drain).await {
+                    return;
+                }
+            }
+            if let Some(selection) = g4_selection
+                && let Err(error) = topic_g4::run(g4_db, selection, g4_adapter, idle, g4_drain).await
+            {
+                eprintln!("topic G4 shared queue deferred: {error}");
+            }
+        });
+        Some(ready)
+    } else {
+        None
+    };
     let mut work = JoinSet::new();
     work.spawn(async move {
         work_loop(
@@ -75,6 +108,7 @@ pub async fn run(
             adapter,
             work_drain,
             opportunity_sync,
+            g4_idle,
         )
         .await
     });
@@ -119,6 +153,7 @@ async fn work_loop(
     adapter: PiAdapter,
     drain: ModelWorkerDrain,
     opportunity_sync: Option<Arc<opportunity_sync::OpportunitySync>>,
+    g4_idle: Option<watch::Sender<bool>>,
 ) -> Result<(), ExecutorError> {
     let mut tasks = JoinSet::new();
     let mut corpus_jobs = JoinSet::new();
@@ -241,6 +276,15 @@ async fn work_loop(
                 if let Err(error)=fill_slots(db,fence,concurrency,&mut tasks,&secrets,&adapter,&drain,&mut recovery,&opportunity_sync,lens_enabled).await{
                     failure.get_or_insert(error);drain.request();
                 }
+                if let Some(g4_idle) = &g4_idle {
+                    reap_vector_jobs(&mut vector_jobs);
+                    let idle = tasks.is_empty() && vector_jobs.is_empty() && !drain.is_requested();
+                    g4_idle.send_if_modified(|last| {
+                        let changed = *last != idle;
+                        *last = idle;
+                        changed
+                    });
+                }
             }
         }
     }
@@ -252,12 +296,16 @@ async fn work_loop(
 /// held outside the adapter's shared slot during each request, so an aborted request drops it
 /// and the process is killed (`kill_on_drop`); the next request starts a fresh one. A call
 /// charged before the abort simply has no outcome.
-fn maintain_vectors(jobs: &mut JoinSet<()>, db: &Database, adapter: &PiAdapter) {
+fn reap_vector_jobs(jobs: &mut JoinSet<()>) {
     while let Some(result) = jobs.try_join_next() {
         if let Err(error) = result {
             eprintln!("comment definition vector maintenance interrupted: {error}");
         }
     }
+}
+
+fn maintain_vectors(jobs: &mut JoinSet<()>, db: &Database, adapter: &PiAdapter) {
+    reap_vector_jobs(jobs);
     if !jobs.is_empty() {
         return;
     }

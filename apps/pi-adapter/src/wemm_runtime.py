@@ -11,8 +11,11 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import resource
+import subprocess
 import sys
+import threading
 import time
 from typing import Any
 
@@ -64,11 +67,65 @@ def fail(request_id: str | None, code: str, started: float) -> None:
     )
 
 
+# Optional G4 shares a 16 GiB host with Postgres. This caps the allocator during
+# startup as well as inference. Host swap and pressure cover memory outside MPS.
+G4_MPS_LIMIT_BYTES = 6 * 1024**3
+G4_SWAP_GROWTH_LIMIT_MIB = 512
+G4_MAX_START_SWAP_MIB = 2048
+
+
+def mac_memory_state() -> tuple[int, float]:
+    output = subprocess.check_output(
+        ["/usr/sbin/sysctl", "-n", "kern.memorystatus_vm_pressure_level", "vm.swapusage"],
+        text=True,
+        timeout=2,
+    )
+    pressure, swap = output.splitlines()
+    used = re.search(r"\bused\s*=\s*([0-9.]+)([KMG])", swap)
+    if used is None:
+        raise ValueError("unknown swap usage")
+    scale = {"K": 1 / 1024, "M": 1, "G": 1024}[used[2]]
+    return int(pressure), float(used[1]) * scale
+
+
+def g4_start_swap() -> float | None:
+    pressure, swap = mac_memory_state()
+    free = subprocess.check_output(["/usr/bin/memory_pressure", "-Q"], text=True, timeout=2)
+    headroom = re.search(r"System-wide memory free percentage:\s*(\d+)%", free)
+    if pressure != 1 or swap > G4_MAX_START_SWAP_MIB or headroom is None or int(headroom[1]) < 55:
+        return None
+    return swap
+
+
+def g4_watch_memory(start_swap: float) -> None:
+    warnings = 0
+    while True:
+        time.sleep(1)
+        try:
+            pressure, swap = mac_memory_state()
+            warnings = warnings + 1 if pressure != 1 else 0
+            if pressure >= 4 or warnings >= 3 or swap - start_swap >= G4_SWAP_GROWTH_LIMIT_MIB:
+                os._exit(75)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            os._exit(75)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--model-path", required=True)
     parser.add_argument("--model-revision", required=True)
+    parser.add_argument("--g4-bounded-mps", action="store_true")
     args = parser.parse_args()
+
+    if args.g4_bounded_mps:
+        try:
+            start_swap = g4_start_swap()
+        except (OSError, ValueError, subprocess.SubprocessError):
+            start_swap = None
+        if start_swap is None:
+            emit({"version": PROTOCOL, "type": "ready", "ok": False, "failureCode": "host_memory_budget"})
+            return 75
+        threading.Thread(target=g4_watch_memory, args=(start_swap,), daemon=True).start()
 
     load_started = time.monotonic()
     try:
@@ -78,11 +135,21 @@ def main() -> int:
         from sentence_transformers import __version__ as sentence_transformers_version
 
         backend = "mps" if torch.backends.mps.is_available() else "cpu"
+        model_kwargs = {"dtype": torch.bfloat16}
+        if args.g4_bounded_mps:
+            if backend != "mps":
+                raise RuntimeError("G4 memory budget requires the MPS allocator")
+            fraction = min(1.0, G4_MPS_LIMIT_BYTES / torch.mps.recommended_max_memory())
+            torch.mps.set_per_process_memory_fraction(fraction)
+            # Dispatch weights to MPS during checkpoint loading so SentenceTransformer
+            # does not build a CPU copy and then transfer the entire model with .to().
+            model_kwargs["device_map"] = {"": "mps"}
         model = SentenceTransformer(
             args.model_path,
             trust_remote_code=True,
-            device=backend,
-            model_kwargs={"dtype": torch.bfloat16},
+            local_files_only=args.g4_bounded_mps,
+            device=None if args.g4_bounded_mps else backend,
+            model_kwargs=model_kwargs,
         )
     except Exception:
         # Do not print exception text: paths and third-party messages are not a research receipt.

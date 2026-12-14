@@ -5,18 +5,28 @@ mod source;
 
 use crate::{
     model_settings::ModelError,
-    pi_adapter::{PiAdapter, WEMM_MAX_TEXTS, WEMM_REVISION},
+    pi_adapter::{PiAdapter, WEMM_REVISION},
 };
 use catalog::Catalog;
 use linggan_storage_postgres::Database;
 use serde::Serialize;
 use serde_json::{Value, json};
-use sqlx::{Postgres, Transaction};
+use sqlx::{Postgres, Transaction, postgres::PgListener};
 use std::time::Instant;
 use uuid::Uuid;
 
 const ENCODING_VERSION: &str = "topic-g4-label-definition-inclusions.v1";
 pub const MAX_WINDOWS: u32 = 8;
+// Keep optional G4 inference batches small when the production database shares the host.
+const EMBEDDING_BATCH_SIZE: usize = 4;
+
+fn embedding_batch_size(adapter: &PiAdapter) -> usize {
+    if adapter.uses_shared_g4() {
+        1
+    } else {
+        EMBEDDING_BATCH_SIZE
+    }
+}
 
 pub struct Selection {
     pub domain: Uuid,
@@ -123,6 +133,76 @@ impl Tick {
     }
 }
 
+impl Status {
+    pub fn has_pending_work(&self) -> bool {
+        self.missing_vectors > 0 || self.pending_windows > 0
+    }
+}
+
+impl Tick {
+    pub fn made_progress(&self) -> bool {
+        self.vectors_written > 0 || self.ranked_written > 0 || self.withheld_written > 0
+    }
+
+    pub fn can_continue(&self) -> bool {
+        matches!(self.outcome, "complete" | "indexing" | "empty_catalog")
+    }
+}
+
+pub struct WorkQueue {
+    listener: PgListener,
+}
+
+impl WorkQueue {
+    pub async fn listen(db: &Database) -> Result<Self, ShadowError> {
+        let mut listener = PgListener::connect_with(db.pool()).await?;
+        listener.listen("linggan_topic_g4_work").await?;
+        Ok(Self { listener })
+    }
+
+    pub async fn notified(&mut self, domain: &str) -> Result<(), ShadowError> {
+        loop {
+            if self.listener.recv().await?.payload() == domain {
+                return Ok(());
+            }
+        }
+    }
+
+    pub async fn pending(db: &Database, domain: Uuid) -> Result<Option<i64>, ShadowError> {
+        Ok(sqlx::query_scalar(
+            "SELECT generation FROM linggan_topic_g4_work_queue
+             WHERE domain_ref=$1 AND handled_generation<generation",
+        )
+        .bind(domain)
+        .fetch_optional(db.pool())
+        .await?)
+    }
+
+    pub async fn enqueue(db: &Database, domain: Uuid) -> Result<(), ShadowError> {
+        sqlx::query("SELECT linggan_topic_g4_enqueue($1)")
+            .bind(domain)
+            .execute(db.pool())
+            .await?;
+        Ok(())
+    }
+
+    pub async fn acknowledge(
+        db: &Database,
+        domain: Uuid,
+        generation: i64,
+    ) -> Result<(), ShadowError> {
+        sqlx::query(
+            "UPDATE linggan_topic_g4_work_queue SET handled_generation=$2
+             WHERE domain_ref=$1 AND generation=$2 AND handled_generation<$2",
+        )
+        .bind(domain)
+        .bind(generation)
+        .execute(db.pool())
+        .await?;
+        Ok(())
+    }
+}
+
 async fn begin_read(db: &Database) -> Result<Transaction<'_, Postgres>, ShadowError> {
     let mut tx = db.pool().begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
@@ -216,7 +296,7 @@ async fn process_once(
     tx.commit().await?;
 
     if !index.missing.is_empty() {
-        let batch = &index.missing[..index.missing.len().min(WEMM_MAX_TEXTS)];
+        let batch = &index.missing[..index.missing.len().min(embedding_batch_size(adapter))];
         let inputs: Vec<_> = batch.iter().map(|item| item.text.clone()).collect();
         match adapter.embed_wemm_documents(&inputs).await {
             Ok(vectors) => {
@@ -308,7 +388,7 @@ async fn rank_signals(
     index: &catalog::Index,
 ) -> Result<Value, ShadowError> {
     let mut results = Vec::with_capacity(signals.len());
-    for chunk in signals.chunks(WEMM_MAX_TEXTS) {
+    for chunk in signals.chunks(embedding_batch_size(adapter)) {
         let texts: Vec<_> = chunk
             .iter()
             .map(|signal| signal.statement.clone())

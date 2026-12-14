@@ -573,7 +573,7 @@ async fn exercise(variant: &'static str) {
 
 async fn assert_topic_g4_author(db: &linggan_storage_postgres::Database, topic: Uuid) {
     use linggan_intelligence::{
-        ai_foundation::topic_g4_shadow::{Selection, receipt, run_once, status},
+        ai_foundation::topic_g4_shadow::{Selection, WorkQueue, receipt, run_once, status},
         pi_adapter::PiAdapter,
     };
     use serde_json::{json, to_value};
@@ -598,6 +598,8 @@ async fn assert_topic_g4_author(db: &linggan_storage_postgres::Database, topic: 
     let before = to_value(status(db, &selection).await.unwrap()).unwrap();
     assert_eq!(before["missingVectors"], 1);
     assert_eq!(before["pendingWindows"], 1);
+    let generation = WorkQueue::pending(db, dossier::DOMAIN).await.unwrap().unwrap();
+    assert!(generation >= 2, "both catalog publication and acceptance enqueue work");
     assert_eq!(
         receipt(db, dossier::DOMAIN, window).await.unwrap()["outcome"],
         "not_observed"
@@ -642,6 +644,10 @@ async fn assert_topic_g4_author(db: &linggan_storage_postgres::Database, topic: 
     assert_eq!(after, original);
 
     catalog_fixture::seed(db, dossier::DOMAIN).await;
+    let newer_generation = WorkQueue::pending(db, dossier::DOMAIN).await.unwrap().unwrap();
+    assert!(newer_generation > generation);
+    WorkQueue::acknowledge(db, dossier::DOMAIN, generation).await.unwrap();
+    assert_eq!(WorkQueue::pending(db, dossier::DOMAIN).await.unwrap(), Some(newer_generation));
     let stale = receipt(db, dossier::DOMAIN, window).await.unwrap();
     assert_eq!(stale["outcome"], "catalog_changed");
     assert!(stale["rankings"].is_null());

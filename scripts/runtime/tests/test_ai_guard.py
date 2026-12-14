@@ -1,5 +1,6 @@
 """Pure negative boundaries and serialized file contracts; no database or service operations."""
 import copy
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -9,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 import uuid
 
 sys.dont_write_bytecode = True
@@ -126,7 +128,7 @@ class GuardContracts(unittest.TestCase):
         self.assertEqual(value["EnvironmentVariables"]["LINGGAN_AI_DRAIN_ACK_PATH"], str(self.root / "runtime-drain/ai-drain-ack"))
         self.assertEqual(value["EnvironmentVariables"]["PATH"].split(":")[0], str(self.root))
 
-    def test_topic_g4_plist_runs_a_bounded_job_on_a_timer(self):
+    def test_topic_g4_plist_runs_the_independent_listener(self):
         file = self.root / "g4.plist"
         docker = self.root / "docker"; docker.write_text("#!/bin/sh\n"); docker.chmod(0o700)
         guard.plist([str(file), guard.LABELS[4], "linggan-topic-g4-shadow", str(self.root),
@@ -134,8 +136,8 @@ class GuardContracts(unittest.TestCase):
         value = plistlib.loads(file.read_bytes())
         self.assertEqual(value["ProgramArguments"], ["/bin/zsh", str(self.root / "scripts/runtime/run-topic-g4-shadow.sh")])
         self.assertTrue(value["RunAtLoad"])
-        self.assertEqual(value["StartInterval"], 120)
-        self.assertNotIn("KeepAlive", value)
+        self.assertNotIn("StartInterval", value)
+        self.assertTrue(value["KeepAlive"])
 
     def test_signal_zero_checks_a_real_owned_pid_without_sending_a_signal(self):
         helper = Path(__file__).resolve().parents[1] / "ai_guard.py"
@@ -165,6 +167,36 @@ class GuardContracts(unittest.TestCase):
         value = json.loads(result.stdout); self.assertEqual(value["state"], "local_drained")
         with self.assertRaises(ValueError): guard.proof(value, SOURCE, db)
         with self.assertRaises(ValueError): guard.ack(receipt, 23456, SOURCE, db)
+
+
+class TopicG4ModelMemory(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        script = Path(__file__).resolve().parents[3] / "apps/pi-adapter/src/wemm_runtime.py"
+        spec = importlib.util.spec_from_file_location("wemm_runtime", script)
+        cls.runtime = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.runtime)
+
+    def test_start_uses_pressure_headroom_and_existing_swap(self):
+        for pressure, swap, headroom, expected in (
+            (1, "1G", 70, 1024),
+            (1, "4.25G", 70, None),
+            (2, "1G", 70, None),
+            (1, "1G", 54, None),
+        ):
+            with self.subTest(pressure=pressure, swap=swap, headroom=headroom):
+                telemetry = [f"{pressure}\ntotal = 8192.00M used = {swap} free = 3840.00M",
+                             f"System-wide memory free percentage: {headroom}%"]
+                with patch.object(self.runtime.subprocess, "check_output", side_effect=telemetry):
+                    self.assertEqual(self.runtime.g4_start_swap(), expected)
+
+    def test_running_model_exits_on_swap_growth(self):
+        with patch.object(self.runtime.time, "sleep"), \
+             patch.object(self.runtime, "mac_memory_state", return_value=(1, 1512)), \
+             patch.object(self.runtime.os, "_exit", side_effect=SystemExit) as stop:
+            with self.assertRaises(SystemExit):
+                self.runtime.g4_watch_memory(1000)
+            stop.assert_called_once_with(75)
 
 
 class TopicG4Launch(unittest.TestCase):
@@ -205,7 +237,7 @@ class TopicG4Launch(unittest.TestCase):
             self.assertEqual(next_tick.returncode, 0, next_tick.stderr)
             self.assertEqual(next_tick.stdout.splitlines(), [
                 str(media), "--domain", "00000000-0000-4000-8000-000000000001",
-                "--since", "2026-12-12T07:55:35Z", "--apply", "--limit", "4",
+                "--since", "2026-12-12T07:55:35Z", "--apply", "--queued", "--limit", "4",
             ])
 
 

@@ -1,5 +1,5 @@
 #!/bin/zsh
-# One bounded tick of the independent launchd job.
+# Listen for committed work in the independent launchd job.
 set -euo pipefail
 
 : "${LINGGAN_RUNTIME_DIR:=$HOME/Library/Application Support/Linggan Intelligence/runtime-main}"
@@ -30,4 +30,4 @@ since="$(cat "$marker")"
 
 # ADHD is the domain enabled for unattended shadow ranking.
 exec ./target/release/linggan-topic-g4-shadow \
-  --domain 00000000-0000-4000-8000-000000000001 --since "$since" --apply --limit 4
+  --domain 00000000-0000-4000-8000-000000000001 --since "$since" --apply --queued --limit 4
