@@ -171,9 +171,47 @@ pub async fn read_ops_as_of(database: &Database) -> Result<Option<OpsAsOf>, OpsR
     .transpose()
 }
 
-/// Match the accepted detail observation for the frozen note, independently of whether it
-/// qualified for Operations writeback. Both the ledger and the receipt use these same facts.
-pub const OPS_PUBLICATION_AUTHOR_CONFLICT: &str = "
+/// Both the publication list and the receipt use this state. Terminal work without
+/// a qualified projection cannot be waiting for a receipt or a new attempt.
+pub const OPS_SYNC_STATE: &str = "CASE
+    WHEN item.decision NOT IN ('accepted','existing') THEN 'not_submitted'
+    WHEN projection.content_public_ref IS NOT NULL THEN 'material_projected'
+    WHEN author_conflict.mismatched THEN 'author_mismatch'
+    WHEN receipt.receipt_ref IS NOT NULL AND receipt.execution_effect='LOST_AUTHORITY' THEN 'receipt_lost_authority'
+    WHEN work.queue_state='cancelled' THEN 'stopped'
+    WHEN work.queue_state='completed' THEN 'no_qualified_result'
+    WHEN receipt.receipt_ref IS NOT NULL AND receipt.execution_effect='COMPLETED_LIVE_STEP' THEN 'receipt_accepted_projection_pending'
+    WHEN receipt.receipt_ref IS NOT NULL THEN 'receipt_accepted'
+    WHEN package.package_ref IS NOT NULL THEN 'package_pending_receipt'
+    WHEN attempt.attempt_id IS NOT NULL THEN 'collecting'
+    WHEN task.execution_state='in_progress' THEN 'awaiting_collection'
+    WHEN work.queue_state='queued' THEN 'queued'
+    WHEN work.queue_state='leased' THEN 'waiting_execution'
+    ELSE 'chain_unavailable'
+END";
+
+/// A follow-up lease may only contain media. Always trace the detail task, including
+/// the author check, independently of later media leases for the same work order.
+pub const OPS_SYNC_DETAIL_JOINS: &str = "
+    LEFT JOIN collection_work_order work ON work.work_order_ref=item.work_order_ref
+    LEFT JOIN LATERAL (
+         SELECT lease_task.task_id,lease_task.execution_state
+           FROM collection_work_order_lease lease
+           JOIN collection_work_order_lease_task lease_task USING(lease_ref)
+           JOIN linggan_runtime_task runtime ON runtime.task_id=lease_task.task_id
+            AND runtime.task_spec->'capabilitiesRequested'->>0='content_detail'
+          WHERE lease.work_order_ref=item.work_order_ref
+          ORDER BY lease.issued_at DESC,lease_task.sequence_no ASC LIMIT 1
+    ) task ON true
+    LEFT JOIN LATERAL (
+         SELECT attempt_id FROM linggan_runtime_attempt
+          WHERE task_id=task.task_id ORDER BY started_at DESC,attempt_id DESC LIMIT 1
+    ) attempt ON true
+    LEFT JOIN linggan_runtime_capture_package package ON package.attempt_id=attempt.attempt_id
+    LEFT JOIN linggan_runtime_submission_receipt receipt ON receipt.package_ref=package.package_ref
+    LEFT JOIN linggan_ops_publication_material_projection projection ON projection.receipt_ref=receipt.receipt_ref
+      AND projection.work_order_ref=item.work_order_ref AND projection.publication_ref=item.publication_ref
+      AND projection.publication_version=item.publication_version
     LEFT JOIN LATERAL (
         SELECT true AS mismatched, nullif(btrim(detail.creator_display_name),'') AS observed_name
         FROM linggan_material_content_detail detail

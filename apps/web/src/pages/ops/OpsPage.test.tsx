@@ -707,10 +707,10 @@ it('polls only the receipt through partial images and stops when all images are 
     await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
     await dialog.findByText('图片下载中 1/2');
     expect(dialog.getByRole('progressbar', { name: '详情已回写' })).toHaveAttribute('aria-valuenow', '1');
-    expect(dialog.getByRole('progressbar', { name: '图片全部可用' })).toHaveAttribute('aria-valuenow', '0');
+    expect(dialog.getByRole('progressbar', { name: '本次图片已验证' })).toHaveAttribute('aria-valuenow', '0');
     availableImages = 2;
     await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
-    await dialog.findByText('本次同步完成');
+    await dialog.findByText('本次任务已完成');
     await act(async () => { await vi.advanceTimersByTimeAsync(30000); });
     expect(reads()).toBe(2);
     expect(requestBodies).toHaveLength(1);

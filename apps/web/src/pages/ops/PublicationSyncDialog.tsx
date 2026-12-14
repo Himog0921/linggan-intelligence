@@ -128,7 +128,7 @@ export function PublicationSyncDialog({ publications, requestRef, preselect = fa
   }
   const error = result.isError ? "状态读取失败，" + (receipt ? "保留上次结果，请手动刷新。" : api.reason(result.error)) : "";
   return <PublicationBatchDialog title="同步已登记发布"
-    description={scope && selecting ? "按北京时间的发布日期选择小红书笔记。切换范围会清空勾选，保留列表的其他筛选。抖音暂未接入。" : "仅同步已登记的小红书笔记。详情和图片分别回写。"}
+    description={scope && selecting ? "按北京时间的发布日期选择小红书笔记。切换范围会清空勾选，保留列表的其他筛选。抖音暂未接入。" : "详情和图片分别回写。图片进度仅统计本次任务登记的图片。"}
     onClose={leave} closeDisabled={locked} onSubmit={submit}
     controls={selecting ? <>
       <PickerControls picker={picker} locked={locked}/>

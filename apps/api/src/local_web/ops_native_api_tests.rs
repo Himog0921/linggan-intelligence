@@ -15,7 +15,8 @@ use linggan_evidence::{
 use linggan_intelligence::ops_ledger::{
     apply_ops_import, preview_ops_import,
     read::{
-        OpsBusiness, OpsOverviewQuery, OpsPublicationFilter, OverviewSlice, read_ops_accounts,
+        OPS_SYNC_DETAIL_JOINS, OPS_SYNC_STATE, OpsBusiness, OpsOverviewQuery, OpsPublicationFilter,
+        OverviewSlice, read_ops_accounts,
         read_ops_businesses, read_ops_daily, read_ops_overview, read_ops_overview_trend,
         read_ops_publications, read_ops_publications_scoped, read_ops_summary,
     },
@@ -3405,6 +3406,32 @@ async fn exercise_publication_sync_author(author_matches: bool) {
     assert_eq!(images["observed"], 1);
     assert_eq!(images["available"], 0);
     assert_eq!(images["pending"], 1);
+    // Model a later media-only lease without mutating the real append-only lease history.
+    // Also exercise ended work against an older attempt with a receipt but no matching projection.
+    let progress: Vec<(String, Uuid)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "WITH collection_work_order_lease AS (
+           SELECT $1::uuid AS work_order_ref, lease_ref, 1 AS issued_at
+           FROM collection_work_order_lease_task WHERE task_id=$2
+           UNION ALL SELECT $1, $4::uuid, 2
+         ), collection_work_order_lease_task AS (
+           SELECT lease_ref,task_id,execution_state,sequence_no FROM collection_work_order_lease_task WHERE task_id=$2
+           UNION ALL SELECT $4,$3::uuid,'completed',1
+         ), collection_work_order AS (
+           SELECT $1 AS work_order_ref, unnest(ARRAY['completed','cancelled']) AS queue_state
+         )
+         SELECT {OPS_SYNC_STATE},task.task_id
+         FROM (SELECT publication_ref,work_order_ref,decision,platform,expected_author_id,
+                      expected_content_id,publication_version+offsets.delta AS publication_version,offsets.delta
+               FROM linggan_ops_publication_sync_item CROSS JOIN (VALUES (0),(1)) offsets(delta)
+               WHERE request_ref=$5) item
+         {OPS_SYNC_DETAIL_JOINS}
+         ORDER BY item.delta,work.queue_state"
+    )))
+    .bind(work_order_ref).bind(task_id).bind(media_task_id)
+    .bind(Uuid::new_v4()).bind(accepted_request_ref)
+    .fetch_all(database.pool()).await.unwrap();
+    assert_eq!(progress, ["material_projected", "material_projected", "stopped", "no_qualified_result"]
+        .map(|state| (state.to_owned(), task_id)));
     let image_bytes = super::evidence_fixture::png_bytes(12, 16, [232, 238, 247]);
     let blob_hash = hex::encode(Sha256::digest(&image_bytes));
     let storage_key = format!("blobs/ops-sync-{observation_ref}.png");

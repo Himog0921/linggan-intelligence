@@ -741,7 +741,7 @@ try {
     await singleSync.getByRole("button", { name: "提交同步（1）", exact: true }).click();
     assert.deepEqual((await syncRequest).postDataJSON().publicationRefs, [ref]);
     await singleSync.getByRole("progressbar", { name: "详情已回写" }).waitFor();
-    assert.equal(await singleSync.getByRole("progressbar", { name: "图片全部可用" }).getAttribute("aria-valuenow"), "0");
+    assert.equal(await singleSync.getByRole("progressbar", { name: "本次图片已验证" }).getAttribute("aria-valuenow"), "0");
     await page.screenshot({ path: path.join(dir, "sync-receipt.png") });
     await singleSync.getByRole("button", { name: "关闭", exact: true }).last().click();
 

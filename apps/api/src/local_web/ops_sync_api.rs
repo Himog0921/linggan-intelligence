@@ -11,7 +11,8 @@ use axum::{
     routing::{get, post},
 };
 use linggan_intelligence::ops_ledger::{
-    read::OPS_PUBLICATION_AUTHOR_CONFLICT, xhs_author_id, xhs_note_id,
+    read::{OPS_SYNC_DETAIL_JOINS, OPS_SYNC_STATE},
+    xhs_author_id, xhs_note_id,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -58,7 +59,7 @@ struct SyncItem {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct SyncExecutionStatus {
-    state: &'static str,
+    state: String,
     task_id: Option<Uuid>,
     attempt_id: Option<Uuid>,
     package_ref: Option<Uuid>,
@@ -639,29 +640,11 @@ async fn read_receipt_in(
     };
     let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT item.requested_publication_ref,item.decision,item.decision_code, \
-                item.acquisition_request_ref,item.work_order_ref,work.queue_state, \
-                task.task_id,task.execution_state,attempt.attempt_id,package.package_ref, \
-                receipt.receipt_ref,receipt.execution_effect,projection.content_public_ref, \
-                coalesce(author_conflict.mismatched,false) AS author_mismatch,author_conflict.observed_name,
-                images.counts AS images \
-           FROM linggan_ops_publication_sync_item item \
-           LEFT JOIN collection_work_order work ON work.work_order_ref=item.work_order_ref \
-           LEFT JOIN LATERAL ( \
-                SELECT lease_task.task_id,lease_task.execution_state \
-                  FROM collection_work_order_lease lease \
-                  JOIN collection_work_order_lease_task lease_task USING(lease_ref) \
-                 WHERE lease.work_order_ref=item.work_order_ref \
-                 ORDER BY lease.issued_at DESC,lease_task.sequence_no ASC LIMIT 1 \
-           ) task ON true \
-           LEFT JOIN LATERAL ( \
-                SELECT attempt_id FROM linggan_runtime_attempt \
-                 WHERE task_id=task.task_id ORDER BY started_at DESC,attempt_id DESC LIMIT 1 \
-           ) attempt ON true \
-           LEFT JOIN linggan_runtime_capture_package package ON package.attempt_id=attempt.attempt_id \
-           LEFT JOIN linggan_runtime_submission_receipt receipt ON receipt.package_ref=package.package_ref \
-           LEFT JOIN linggan_ops_publication_material_projection projection \
-             ON projection.receipt_ref=receipt.receipt_ref \
-           {OPS_PUBLICATION_AUTHOR_CONFLICT}
+                item.acquisition_request_ref,item.work_order_ref,{OPS_SYNC_STATE} AS sync_state,
+                task.task_id,attempt.attempt_id,package.package_ref,receipt.receipt_ref,receipt.execution_effect,
+                projection.content_public_ref,author_conflict.observed_name,images.counts AS images
+           FROM linggan_ops_publication_sync_item item
+           {OPS_SYNC_DETAIL_JOINS}
            LEFT JOIN collection_work_order_ops_publication_target target ON target.work_order_ref=item.work_order_ref
            LEFT JOIN LATERAL (
              SELECT jsonb_build_object(
@@ -704,53 +687,20 @@ async fn read_receipt_in(
 }
 
 fn receipt_item(row: &sqlx::postgres::PgRow) -> Result<SyncItem, sqlx::Error> {
-    let decision: String = row.try_get("decision")?;
-    let task_id: Option<Uuid> = row.try_get("task_id")?;
-    let attempt_id: Option<Uuid> = row.try_get("attempt_id")?;
-    let package_ref: Option<Uuid> = row.try_get("package_ref")?;
-    let receipt_ref: Option<Uuid> = row.try_get("receipt_ref")?;
-    let execution_effect: Option<String> = row.try_get("execution_effect")?;
-    let content_public_ref: Option<Uuid> = row.try_get("content_public_ref")?;
-    let execution_state: Option<String> = row.try_get("execution_state")?;
-    let queue_state: Option<String> = row.try_get("queue_state")?;
-    let author_mismatch: bool = row.try_get("author_mismatch")?;
-    let state = if !matches!(decision.as_str(), "accepted" | "existing") {
-        "not_submitted"
-    } else if content_public_ref.is_some() {
-        "material_projected"
-    } else if author_mismatch {
-        "author_mismatch"
-    } else if receipt_ref.is_some() {
-        match execution_effect.as_deref() {
-            Some("COMPLETED_LIVE_STEP") => "receipt_accepted_projection_pending",
-            Some("LOST_AUTHORITY") => "receipt_lost_authority",
-            _ => "receipt_accepted",
-        }
-    } else if package_ref.is_some() {
-        "package_pending_receipt"
-    } else if attempt_id.is_some() {
-        "collecting"
-    } else if execution_state.as_deref() == Some("in_progress") {
-        "awaiting_collection"
-    } else {
-        match queue_state.as_deref() {
-            Some("queued") => "queued",
-            Some("leased") => "waiting_execution",
-            Some("completed") => "no_qualified_result",
-            Some("cancelled") => "stopped",
-            _ => "chain_unavailable",
-        }
-    };
     Ok(SyncItem {
         publication_ref: row.try_get("requested_publication_ref")?,
-        decision,
+        decision: row.try_get("decision")?,
         code: row.try_get("decision_code")?,
         acquisition_request_ref: row.try_get("acquisition_request_ref")?,
         work_order_ref: row.try_get("work_order_ref")?,
         execution: SyncExecutionStatus {
-            state, task_id, attempt_id, package_ref, receipt_ref,
-            receipt_effect: execution_effect,
-            material_ref: content_public_ref,
+            state: row.try_get("sync_state")?,
+            task_id: row.try_get("task_id")?,
+            attempt_id: row.try_get("attempt_id")?,
+            package_ref: row.try_get("package_ref")?,
+            receipt_ref: row.try_get("receipt_ref")?,
+            receipt_effect: row.try_get("execution_effect")?,
+            material_ref: row.try_get("content_public_ref")?,
             observed_author: row.try_get("observed_name")?,
             images: row.try_get::<Option<sqlx::types::Json<SyncImages>>, _>("images")?.map(|json| json.0),
         },
