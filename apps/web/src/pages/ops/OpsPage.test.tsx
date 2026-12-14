@@ -344,12 +344,18 @@ it('submits only explicitly selected publications and refreshes shared execution
   expect(second).not.toBeChecked();
   fireEvent.click(first);
   expect(selectAll).toBePartiallyChecked();
-  fireEvent.click(within(dialog).getByRole('button', { name: '提交同步（1）' }));
+  await act(async () => {
+    fireEvent.click(within(dialog).getByRole('button', { name: '提交同步（1）' }));
+  });
   await within(dialog).findByText('等待分派');
   expect(requestBodies).toContainEqual(expect.objectContaining({ publicationRefs: ['pub'] }));
-  fireEvent.click(within(dialog).getByRole('button', { name: '刷新执行状态' }));
+  await act(async () => {
+    fireEvent.click(within(dialog).getByRole('button', { name: '刷新执行状态' }));
+  });
   await within(dialog).findByText('已关联材料');
-  expect(requests.some(url => url.pathname === '/api/local/ops/publication-syncs/sync-request')).toBe(true);
+  expect(requests.filter(url => url.pathname.includes('/publication-syncs/')).map(url => url.pathname))
+    .toEqual(['/api/local/ops/publication-syncs/sync-request']);
+  expect(requestBodies).toHaveLength(1);
 });
 
 it('keeps a persisted sync status on the row and can reopen its request after returning', async () => {

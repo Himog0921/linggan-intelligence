@@ -739,9 +739,17 @@ try {
     const syncRequest = page.waitForRequest(request =>
       request.method() === "POST" && new URL(request.url()).pathname === "/api/local/ops/publication-syncs");
     await singleSync.getByRole("button", { name: "提交同步（1）", exact: true }).click();
-    assert.deepEqual((await syncRequest).postDataJSON().publicationRefs, [ref]);
+    const submitted = (await syncRequest).postDataJSON();
+    assert.deepEqual(submitted.publicationRefs, [ref]);
     await singleSync.getByRole("progressbar", { name: "详情已回写" }).waitFor();
     assert.equal(await singleSync.getByRole("progressbar", { name: "本次图片已验证" }).getAttribute("aria-valuenow"), "0");
+    const beforeRefresh = report.writes.length;
+    const refreshed = page.waitForResponse(response =>
+      response.request().method() === "GET" &&
+      new URL(response.url()).pathname === `/api/local/ops/publication-syncs/${submitted.idempotencyKey}`);
+    await singleSync.getByRole("button", { name: "刷新执行状态" }).click();
+    assert.equal((await (await refreshed).json()).requestRef, submitted.idempotencyKey);
+    assert.equal(report.writes.length, beforeRefresh);
     await page.screenshot({ path: path.join(dir, "sync-receipt.png") });
     await singleSync.getByRole("button", { name: "关闭", exact: true }).last().click();
 
