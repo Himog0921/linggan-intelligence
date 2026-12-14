@@ -42,7 +42,7 @@ async fn prepare(
         return Err(ExecutorError::Invalid);
     };
     let mut tx = item.owner.begin(db, true).await?;
-    if item.lock_in(&mut tx).await? {
+    if item.lock_for_topic_preparation_in(&mut tx).await? {
         return Err(FoundationError::AdmissionDenied(vec!["batch_cancelled".into()]).into());
     }
     admission::check_queue_configuration(&mut tx, item.task_key, item.task_config_ref, true)
@@ -108,6 +108,7 @@ async fn prepare(
     .await?;
     sqlx::query("INSERT INTO linggan_topic_research_dispatch(item_ref,invocation_ref,context) VALUES($1,$2,$3)")
         .bind(item.item_ref).bind(invocation).bind(&packet.context).execute(&mut *tx).await?;
+    item.refresh_dispatch_lease_in(&mut tx).await?;
     tx.commit().await?;
     Ok((
         request,
@@ -192,7 +193,7 @@ pub(super) async fn execute(
     secrets: &dyn ModelSecretStore,
     adapter: &PiAdapter,
 ) -> Result<(), ExecutorError> {
-    let (request, prepared) = match prepare(db, item, secrets).await {
+    let (request, prepared) = match super::super::preparation::topic(prepare(db, item, secrets)).await {
         Ok(prepared) => prepared,
         Err(ExecutorError::Configuration(FoundationError::AdmissionDenied(reasons))) => {
             let reason = reasons

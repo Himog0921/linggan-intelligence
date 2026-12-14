@@ -6,14 +6,43 @@ use crate::{
 };
 use linggan_storage_postgres::Database;
 
+pub(super) async fn topic<F, T>(work: F) -> Result<T, ExecutorError>
+where
+    F: std::future::Future<Output = Result<T, ExecutorError>>,
+{
+    match tokio::time::timeout(super::queue::TOPIC_PREPARATION_TIMEOUT, work).await {
+        Ok(Err(ExecutorError::Database(sqlx::Error::Database(error))))
+            if error.code().as_deref() == Some("P0001")
+                && error.message() == "ai_item_stale_owner" =>
+        {
+            // PostgreSQL rejected the expired claim before admission. Dropping the
+            // preparation transaction rolls back reservations and any invocation stamp.
+            Err(ExecutorError::TopicPreparationLeaseExpired)
+        }
+        Ok(result) => result,
+        Err(_) => Err(ExecutorError::TopicPreparationTimedOut),
+    }
+}
+
 pub(super) async fn handle(
     db: &Database,
     item: &ClaimedItem,
     error: ExecutorError,
 ) -> Result<(), ExecutorError> {
     match error {
+        error @ (ExecutorError::TopicPreparationTimedOut
+        | ExecutorError::TopicPreparationLeaseExpired) => {
+            eprintln!(
+                "topic preparation deferred before dispatch: item={} reason={}",
+                item.item_ref,
+                error.code()
+            );
+            // The queue's ordinary expired-claim recovery owns the retry.
+            Ok(())
+        }
         ExecutorError::DailyBudgetExhausted { retry_at } => {
-            item.defer_until(db, "daily_budget_exhausted", &retry_at).await
+            item.defer_until(db, "daily_budget_exhausted", &retry_at)
+                .await
         }
         ExecutorError::Model(ModelError::SecretUnavailable) => {
             item.defer(db, "model_secret_unavailable").await

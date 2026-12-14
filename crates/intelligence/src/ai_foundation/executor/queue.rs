@@ -6,9 +6,12 @@ use linggan_evidence::selected_collection_run;
 use linggan_storage_postgres::Database;
 use serde_json::json;
 use sqlx::Row;
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, time::Duration};
 use uuid::Uuid;
 const LEASE_SECONDS: i32 = 30;
+// A topic packet can restore several frozen windows while this transaction owns the item row.
+pub(super) const TOPIC_PREPARATION_TIMEOUT: Duration = Duration::from_secs(180);
+const TOPIC_PREPARATION_LEASE_SECONDS: f64 = TOPIC_PREPARATION_TIMEOUT.as_secs() as f64 + 15.0;
 const PRIORITY_MAX_BATCH_ITEMS: i32 = 8;
 const PRIORITY_MAX_RUNNING: i32 = 2;
 #[derive(Debug, Clone)]
@@ -88,13 +91,42 @@ impl ClaimedItem {
             .bind(self.item_ref).bind(self.lease_generation).bind(self.lease_token).bind(self.owner.instance_ref()).bind(self.owner.generation()).fetch_optional(&mut **tx).await?;
         cancelled.ok_or(ExecutorError::FenceLost)
     }
-    pub async fn renew(&self, db: &Database) -> Result<(), ExecutorError> {
-        let mut tx = self.owner.begin(db, false).await?;
+    /// The extended lease is visible only to the transaction holding the batch/item locks.
+    /// Commit restores the normal lease, and rollback leaves the original claim recoverable.
+    pub(super) async fn lock_for_topic_preparation_in(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    ) -> Result<bool, ExecutorError> {
+        let cancelled = self.lock_in(tx).await?;
+        if !cancelled {
+            self.renew_in(tx, TOPIC_PREPARATION_LEASE_SECONDS).await?;
+        }
+        Ok(cancelled)
+    }
+
+    pub(super) async fn refresh_dispatch_lease_in(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    ) -> Result<(), ExecutorError> {
+        self.renew_in(tx, LEASE_SECONDS as f64).await
+    }
+
+    async fn renew_in(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+        seconds: f64,
+    ) -> Result<(), ExecutorError> {
         let changed=sqlx::query("UPDATE linggan_ai_batch_item_control SET lease_expires_at=clock_timestamp()+make_interval(secs=>$4) WHERE item_ref=$1 AND state='running' AND lease_generation=$2 AND lease_token=$3 AND lease_instance_ref=$5 AND lease_instance_generation=$6 AND lease_expires_at>clock_timestamp()")
-            .bind(self.item_ref).bind(self.lease_generation).bind(self.lease_token).bind(LEASE_SECONDS as f64).bind(self.owner.instance_ref()).bind(self.owner.generation()).execute(&mut *tx).await?;
+            .bind(self.item_ref).bind(self.lease_generation).bind(self.lease_token).bind(seconds).bind(self.owner.instance_ref()).bind(self.owner.generation()).execute(&mut **tx).await?;
         if changed.rows_affected() != 1 {
             return Err(ExecutorError::FenceLost);
         }
+        Ok(())
+    }
+
+    pub async fn renew(&self, db: &Database) -> Result<(), ExecutorError> {
+        let mut tx = self.owner.begin(db, false).await?;
+        self.refresh_dispatch_lease_in(&mut tx).await?;
         tx.commit().await?;
         Ok(())
     }
