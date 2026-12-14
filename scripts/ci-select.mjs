@@ -105,6 +105,7 @@ const paths = {
     'database/migrations/0202_topic_core_merge_prompts.sql',
     'database/migrations/0207_topic_single_pass.sql',
     'database/migrations/0285_topic_g4_shadow.sql',
+    'database/migrations/0286_topic_g4_work_queue.sql',
     'crates/intelligence/src/ai_foundation/topic_g4_shadow*', 'crates/intelligence/src/ai_foundation/topic_g4_shadow/**',
     'crates/intelligence/tests/topic_research_executor_postgres.rs',
     'apps/worker/src/bin/topic_g4_shadow.rs',

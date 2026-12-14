@@ -1,19 +1,21 @@
 //! Operate local Topic G4 separately from the assignment worker.
 use linggan_intelligence::{
-    ai_foundation::topic_g4_shadow::{self, MAX_WINDOWS, Selection},
+    ai_foundation::topic_g4_shadow::{self, MAX_WINDOWS, Selection, WorkQueue},
     pi_adapter::PiAdapter,
 };
 use linggan_storage_postgres::Database;
 use serde::Serialize;
 use std::{process::ExitCode, time::Duration};
+use tokio::time::Instant;
 use uuid::Uuid;
 
-const USAGE: &str = "用法\n  linggan-topic-g4-shadow --domain UUID [--since TIMESTAMP] [--limit N] [--apply [--watch]]\n  linggan-topic-g4-shadow --domain UUID --receipt WINDOW_UUID";
+const USAGE: &str = "用法\n  linggan-topic-g4-shadow --domain UUID [--since TIMESTAMP] [--limit N] [--apply [--watch | --queued]]\n  linggan-topic-g4-shadow --domain UUID --receipt WINDOW_UUID";
 
 enum Mode {
     Status,
     Apply,
     Watch,
+    Queued,
     Receipt(Uuid),
 }
 
@@ -23,6 +25,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<(Selection, Mode), &'
     let mut max_windows = None;
     let mut apply = false;
     let mut watch = false;
+    let mut queued = false;
     let mut receipt = None;
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -42,19 +45,21 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<(Selection, Mode), &'
             }
             "--apply" if !apply => apply = true,
             "--watch" if !watch => watch = true,
+            "--queued" if !queued => queued = true,
             "--receipt" if receipt.is_none() => {
                 receipt = Some(Uuid::parse_str(&args.next().ok_or(USAGE)?).map_err(|_| USAGE)?);
             }
             _ => return Err(USAGE),
         }
     }
-    let mode = match (receipt, apply, watch) {
-        (Some(window), false, false) if since.is_none() && max_windows.is_none() => {
+    let mode = match (receipt, apply, watch, queued) {
+        (Some(window), false, false, false) if since.is_none() && max_windows.is_none() => {
             Mode::Receipt(window)
         }
-        (None, false, false) => Mode::Status,
-        (None, true, false) => Mode::Apply,
-        (None, true, true) => Mode::Watch,
+        (None, false, false, false) => Mode::Status,
+        (None, true, false, false) => Mode::Apply,
+        (None, true, true, false) => Mode::Watch,
+        (None, true, false, true) => Mode::Queued,
         _ => return Err(USAGE),
     };
     Ok((
@@ -70,6 +75,72 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<(Selection, Mode), &'
 fn emit(result: &impl Serialize) -> Result<(), serde_json::Error> {
     println!("{}", serde_json::to_string(result)?);
     Ok(())
+}
+
+const RECONCILE_INTERVAL: Duration = Duration::from_secs(3600);
+const RETRY_INTERVAL: Duration = Duration::from_secs(900);
+
+async fn run_queued(
+    db: &Database,
+    selection: &Selection,
+) -> Result<(), Box<dyn std::error::Error>> {
+    // Subscribe before reading the durable queue so a commit cannot fall between
+    // the initial read and LISTEN. The hourly sweep also repairs lost wake-ups.
+    let mut queue = WorkQueue::listen(db).await?;
+    let domain = selection.domain.to_string();
+    let mut sweep_at = Instant::now();
+    let mut retry_at = Instant::now();
+    let mut adapter = PiAdapter::configured_for_g4();
+    let stop = tokio::signal::ctrl_c();
+    tokio::pin!(stop);
+
+    loop {
+        let now = Instant::now();
+        let sweeping = now >= sweep_at;
+        if now >= retry_at {
+            let generation = WorkQueue::pending(db, selection.domain).await?;
+
+            if sweeping || generation.is_some() {
+                if sweeping {
+                    sweep_at = now + RECONCILE_INTERVAL;
+                }
+                let status = topic_g4_shadow::status(db, selection).await?;
+                if status.has_pending_work() {
+                    let tick = tokio::select! {
+                        result = &mut stop => { result?; return Ok(()); }
+                        tick = topic_g4_shadow::run_once(db, &adapter, selection) => tick?,
+                    };
+                    emit(&tick)?;
+                    if tick.made_progress() && tick.can_continue() {
+                        // Reuse the one bounded model process while draining the backlog.
+                        continue;
+                    }
+                    retry_at = Instant::now() + RETRY_INTERVAL;
+                    // Backlog detected by the sweep can predate the queue migration.
+                    if generation.is_none() {
+                        WorkQueue::enqueue(db, selection.domain).await?;
+                    }
+                } else if let Some(generation) = generation {
+                    WorkQueue::acknowledge(db, selection.domain, generation).await?;
+                    // Recheck in case a publisher committed during the preceding read.
+                    adapter = PiAdapter::configured_for_g4();
+                    continue;
+                }
+            }
+            adapter = PiAdapter::configured_for_g4();
+        }
+
+        let wake_at = if retry_at > Instant::now() {
+            retry_at
+        } else {
+            sweep_at
+        };
+        tokio::select! {
+            result = &mut stop => { result?; return Ok(()); }
+            () = tokio::time::sleep_until(wake_at) => {}
+            notice = queue.notified(&domain) => notice?,
+        }
+    }
 }
 
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
@@ -98,10 +169,14 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             emit(&topic_g4_shadow::receipt(&db, selection.domain, window).await?)?
         }
         Mode::Apply => {
-            emit(&topic_g4_shadow::run_once(&db, &PiAdapter::configured(), &selection).await?)?;
+            emit(
+                &topic_g4_shadow::run_once(&db, &PiAdapter::configured_for_g4(), &selection)
+                    .await?,
+            )?;
         }
+        Mode::Queued => run_queued(&db, &selection).await?,
         Mode::Watch => {
-            let adapter = PiAdapter::configured();
+            let adapter = PiAdapter::configured_for_g4();
             let stop = tokio::signal::ctrl_c();
             tokio::pin!(stop);
             loop {
@@ -152,6 +227,12 @@ mod tests {
         };
         assert!(matches!(parse_mode(&[]), Ok(Mode::Status)));
         assert!(matches!(parse_mode(&["--apply"]), Ok(Mode::Apply)));
+        assert!(matches!(
+            parse_mode(&["--apply", "--queued"]),
+            Ok(Mode::Queued)
+        ));
+        assert!(parse_mode(&["--queued"]).is_err());
+        assert!(parse_mode(&["--apply", "--queued", "--watch"]).is_err());
         assert!(matches!(
             parse_mode(&["--apply", "--watch"]),
             Ok(Mode::Watch)

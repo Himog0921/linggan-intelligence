@@ -11,7 +11,7 @@ use catalog::Catalog;
 use linggan_storage_postgres::Database;
 use serde::Serialize;
 use serde_json::{Value, json};
-use sqlx::{Postgres, Transaction};
+use sqlx::{Postgres, Transaction, postgres::PgListener};
 use std::time::Instant;
 use uuid::Uuid;
 
@@ -122,6 +122,76 @@ impl Tick {
     fn encoder_error(mut self, error: ModelError) -> Self {
         self.encoder_error = Some(error.code());
         self.stop("encoder_unavailable")
+    }
+}
+
+impl Status {
+    pub fn has_pending_work(&self) -> bool {
+        self.missing_vectors > 0 || self.pending_windows > 0
+    }
+}
+
+impl Tick {
+    pub fn made_progress(&self) -> bool {
+        self.vectors_written > 0 || self.ranked_written > 0 || self.withheld_written > 0
+    }
+
+    pub fn can_continue(&self) -> bool {
+        matches!(self.outcome, "complete" | "indexing" | "empty_catalog")
+    }
+}
+
+pub struct WorkQueue {
+    listener: PgListener,
+}
+
+impl WorkQueue {
+    pub async fn listen(db: &Database) -> Result<Self, ShadowError> {
+        let mut listener = PgListener::connect_with(db.pool()).await?;
+        listener.listen("linggan_topic_g4_work").await?;
+        Ok(Self { listener })
+    }
+
+    pub async fn notified(&mut self, domain: &str) -> Result<(), ShadowError> {
+        loop {
+            if self.listener.recv().await?.payload() == domain {
+                return Ok(());
+            }
+        }
+    }
+
+    pub async fn pending(db: &Database, domain: Uuid) -> Result<Option<i64>, ShadowError> {
+        Ok(sqlx::query_scalar(
+            "SELECT generation FROM linggan_topic_g4_work_queue
+             WHERE domain_ref=$1 AND handled_generation<generation",
+        )
+        .bind(domain)
+        .fetch_optional(db.pool())
+        .await?)
+    }
+
+    pub async fn enqueue(db: &Database, domain: Uuid) -> Result<(), ShadowError> {
+        sqlx::query("SELECT linggan_topic_g4_enqueue($1)")
+            .bind(domain)
+            .execute(db.pool())
+            .await?;
+        Ok(())
+    }
+
+    pub async fn acknowledge(
+        db: &Database,
+        domain: Uuid,
+        generation: i64,
+    ) -> Result<(), ShadowError> {
+        sqlx::query(
+            "UPDATE linggan_topic_g4_work_queue SET handled_generation=$2
+             WHERE domain_ref=$1 AND generation=$2 AND handled_generation<$2",
+        )
+        .bind(domain)
+        .bind(generation)
+        .execute(db.pool())
+        .await?;
+        Ok(())
     }
 }
 

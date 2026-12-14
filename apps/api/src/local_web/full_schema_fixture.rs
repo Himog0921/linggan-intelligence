@@ -426,6 +426,7 @@ pub(super) const FULL_MIGRATIONS: &str = concat!(
     "\n",
     include_str!("../../../../database/migrations/0284_opportunity_v2_decision_multi_source.sql"),
     include_str!("../../../../database/migrations/0285_topic_g4_shadow.sql"),
+    include_str!("../../../../database/migrations/0286_topic_g4_work_queue.sql"),
     "\n",
     "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES\n",
     "('0001_scope_001_capture_evidence', 'a0deb8d5bf6cbd3bc0b8343691167fe02170abe7469f7ba270017dada442cd98'),\n",
@@ -644,4 +645,5 @@ pub(super) const FULL_MIGRATIONS: &str = concat!(
     "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0283_topic_pool_multi_source_candidates','225f321cdd7760496dc2c8e99adb699d9a0f2a0fbc8114dd7282088a668c2474');\n",
     "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0284_opportunity_v2_decision_multi_source','8ad0bd23180a6f5310ae0c860d85ddf7e82292b69251869054a4ac7af06bf816');\n",
     "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0285_topic_g4_shadow','4e986e6f1f8f3b9a7fcb8114ebbee7e8ea05eefdbaa581e0b6e6d1c59cbcdaab');\n",
+    "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0286_topic_g4_work_queue','df180e90d6f75d3b56b4f5af8054febf925011549ff3106d64de8814f63f3057');\n",
 );

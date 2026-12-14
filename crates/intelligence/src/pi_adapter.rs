@@ -274,6 +274,7 @@ pub struct PiAdapter {
     wemm_script: PathBuf,
     wemm_model: PathBuf,
     wemm_revision: String,
+    bounded_g4_wemm: bool,
     wemm_process: Arc<Mutex<Option<WeMMProcess>>>,
 }
 
@@ -413,7 +414,15 @@ impl PiAdapter {
                 .map(PathBuf::from)
                 .unwrap_or_else(|| wemm_runtime.join("model")),
             wemm_revision: WEMM_REVISION.into(),
+            bounded_g4_wemm: false,
             wemm_process: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    pub fn configured_for_g4() -> Self {
+        Self {
+            bounded_g4_wemm: cfg!(target_os = "macos"),
+            ..Self::configured()
         }
     }
 
@@ -564,12 +573,17 @@ impl PiAdapter {
     }
 
     async fn start_wemm(&self) -> Result<WeMMProcess, ModelError> {
-        let mut child = tokio::process::Command::new(&self.wemm_python)
+        let mut command = tokio::process::Command::new(&self.wemm_python);
+        command
             .arg(&self.wemm_script)
             .arg("--model-path")
             .arg(&self.wemm_model)
             .arg("--model-revision")
-            .arg(&self.wemm_revision)
+            .arg(&self.wemm_revision);
+        if self.bounded_g4_wemm {
+            command.arg("--g4-bounded-mps");
+        }
+        let mut child = command
             .env_clear()
             .env("PYTHONNOUSERSITE", "1")
             .env("TOKENIZERS_PARALLELISM", "false")
