@@ -13,10 +13,9 @@ SELECT max(value_text) FILTER (WHERE field_name = 'title' AND disposition = 'ado
        coalesce(max(disposition) FILTER (WHERE field_name = 'published_at'), 'not_provided') AS published_at_state
 FROM (
     SELECT DISTINCT ON (f.field_name) f.field_name, f.disposition, f.value_text, f.value_count
-    FROM linggan_ops_publication_field_adoption f
-    WHERE f.publication_ref = p.publication_ref
-      AND (f.publication_version IS NOT DISTINCT FROM p.native_version
-           OR (f.field_name IN ('title', 'body') AND f.source_kind = 'native_registration'))
+    FROM requested_fields f
+    WHERE f.publication_version IS NOT DISTINCT FROM p.native_version
+       OR (f.field_name IN ('title', 'body') AND f.source_kind = 'native_registration')
     ORDER BY f.field_name, (f.publication_version IS NOT DISTINCT FROM p.native_version) DESC,
              f.observed_at::timestamptz DESC, f.created_at DESC, f.adoption_ref DESC
 ) latest

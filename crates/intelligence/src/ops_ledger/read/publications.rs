@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use super::{
     COLLECTED_PREVIEW, LATEST_VIEWS_CTE, OPS_PUBLICATION_AUTHOR_CONFLICT, OpsAsOf, OpsBusiness,
-    OpsReadError, ensure_business, like_contains, names, read_ops_as_of,
+    OpsReadError, PUBLICATION_FIELDS, ensure_business, like_contains, names, read_ops_as_of,
 };
 use crate::ops_ledger::XHS_HIT_VIEW_THRESHOLD;
 
@@ -306,8 +306,11 @@ fn page_sql() -> String {
             WHERE projection.publication_ref=p.publication_ref AND projection.publication_version=p.native_version \
             ORDER BY projection.created_at DESC LIMIT 1 \
       ) last_projection ON true \
-      LEFT JOIN LATERAL ({publication_fields}) adoption ON true)",
-        publication_fields = include_str!("publication_fields.sql"),
+      LEFT JOIN LATERAL ( \
+           WITH requested_fields AS ( \
+               SELECT * FROM linggan_ops_publication_field_adoption WHERE publication_ref = p.publication_ref \
+           ) {PUBLICATION_FIELDS} \
+      ) adoption ON true)"
     )
 }
 
