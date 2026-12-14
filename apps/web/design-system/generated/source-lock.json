@@ -1,5 +1,5 @@
 {
-  "fingerprint": "ceeb6c29248fbda3522c2055a8ec162a5936409b1a7a034d405c33de8867df7d",
+  "fingerprint": "34ba59d5ad584ef7ea5ada77fb1105aeda395975b3479595a262b4fde91f19a2",
   "inputs": [
     {
       "path": "apps/web/design-system/compositionReview/CompositionReview.jsx",
@@ -495,7 +495,7 @@
     },
     {
       "path": "apps/web/src/pages/topics/topicOverview.tsx",
-      "sha256": "0c6518a6204f55ded79cc329c8e18e0e9e2cacc57d8b5577da4ec63a866697b5"
+      "sha256": "87f05b6a2c787d6e5e5430041d1cc633f5df89b40af9411c042a640c37656ee1"
     },
     {
       "path": "apps/web/src/pages/workbench/ImagePages.module.css",
