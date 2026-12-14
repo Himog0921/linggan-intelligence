@@ -1,16 +1,36 @@
 //! Subject-specific persona facts. Text and request fingerprints are erasable on withdrawal.
-use super::requests::{command_hash, lock};
+use super::requests::{command_hash, lock, sql};
 use super::{AssetsError, types::*};
 use linggan_storage_postgres::Database;
-use sqlx::{Postgres, Row, Transaction};
+use sqlx::{Postgres, Row, Transaction, postgres::PgRow};
 use uuid::Uuid;
+
+const SELECT: &str = "SELECT f.fact_ref, f.account_ref, f.fact_key, f.version, f.current_revision,
+       f.state, COALESCE(p.subject_ref = f.subject_ref, false)
+           AND latest.has_real_person IS TRUE AS current_person,
+       r.text, r.source, r.status, r.confirmation_method
+FROM linggan_creation_persona_fact f
+LEFT JOIN linggan_creation_persona_fact_revision r
+    ON r.fact_ref = f.fact_ref AND r.revision = f.current_revision
+LEFT JOIN linggan_creation_account_person p ON p.account_ref = f.account_ref
+LEFT JOIN LATERAL (
+    SELECT has_real_person FROM linggan_creation_account_identity
+    WHERE account_ref = p.account_ref ORDER BY revision_number DESC LIMIT 1
+) latest ON true";
 
 async fn snapshot(
     tx: &mut Transaction<'_, Postgres>,
     id: Uuid,
 ) -> Result<PersonaFact, AssetsError> {
-    let row = sqlx::query("SELECT f.fact_ref,f.account_ref,f.fact_key,f.version,f.current_revision,f.state,COALESCE((SELECT p.subject_ref=f.subject_ref FROM linggan_creation_account_person p WHERE p.account_ref=f.account_ref),false) AND (SELECT i.has_real_person FROM linggan_creation_account_identity i WHERE i.account_ref=f.account_ref ORDER BY i.revision_number DESC LIMIT 1) IS TRUE AS current_person,r.text,r.source,r.status,r.confirmation_method FROM linggan_creation_persona_fact f LEFT JOIN linggan_creation_persona_fact_revision r ON r.fact_ref=f.fact_ref AND r.revision=f.current_revision WHERE f.fact_ref=$1")
-        .bind(id).fetch_optional(&mut **tx).await?.ok_or(AssetsError::NotFound)?;
+    let row = sqlx::query(sql(format!("{SELECT} WHERE f.fact_ref = $1")))
+        .bind(id)
+        .fetch_optional(&mut **tx)
+        .await?
+        .ok_or(AssetsError::NotFound)?;
+    from_row(&row)
+}
+
+fn from_row(row: &PgRow) -> Result<PersonaFact, AssetsError> {
     let current_person: bool = row.try_get("current_person")?;
     let state: String = row.try_get("state")?;
     let visible = current_person && state == "active";
@@ -134,13 +154,13 @@ pub async fn list_persona_facts_in(
     account: Uuid,
 ) -> Result<Vec<PersonaFact>, AssetsError> {
     lock(tx, "experience-gate").await?;
-    let ids: Vec<Uuid> = sqlx::query_scalar("SELECT fact_ref FROM linggan_creation_persona_fact WHERE account_ref=$1 ORDER BY created_at DESC,fact_ref LIMIT 200")
-        .bind(account).fetch_all(&mut **tx).await?;
-    let mut items = Vec::with_capacity(ids.len());
-    for id in ids {
-        items.push(snapshot(tx, id).await?);
-    }
-    Ok(items)
+    let rows = sqlx::query(sql(format!(
+        "{SELECT} WHERE f.account_ref = $1 ORDER BY f.created_at DESC, f.fact_ref LIMIT 200"
+    )))
+    .bind(account)
+    .fetch_all(&mut **tx)
+    .await?;
+    rows.iter().map(from_row).collect()
 }
 
 pub async fn persona_fact_history(
