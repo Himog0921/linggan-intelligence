@@ -6,7 +6,7 @@ use super::experience_policy::{ExperienceState, use_in_draft};
 use super::requests::{command_hash, lock};
 use super::{AssetsError, types::*};
 use linggan_storage_postgres::Database;
-use sqlx::{Postgres, Row, Transaction};
+use sqlx::{Postgres, Row, Transaction, postgres::PgRow};
 use uuid::Uuid;
 
 async fn lock_subject(tx: &mut Transaction<'_, Postgres>, id: Uuid) -> Result<(), AssetsError> {
@@ -31,8 +31,16 @@ async fn snapshot_revision(
     id: Uuid,
     revision: Option<i32>,
 ) -> Result<Experience, AssetsError> {
-    let row = sqlx::query("SELECT e.experience_ref,e.code,e.account_ref,e.state,COALESCE((SELECT p.subject_ref=e.subject_ref FROM linggan_creation_account_person p WHERE p.account_ref=e.account_ref),false) AND (SELECT i.has_real_person FROM linggan_creation_account_identity i WHERE i.account_ref=e.account_ref ORDER BY i.revision_number DESC LIMIT 1) IS TRUE AS current_person,COALESCE($2,e.current_revision) AS current_revision,(SELECT count(*) FROM linggan_creation_work w JOIN linggan_creation_revision current ON current.revision_ref=w.current_revision_ref WHERE EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(current.document->'experienceSlots','[]'::jsonb)) slot WHERE slot->>'experienceRef'=e.experience_ref::text)) AS used_count,e.created_at::text AS created_at,e.withdrawn_at::text AS withdrawn_at,r.title,r.body,r.tags,r.origin,c.send_to_model,c.subject_account_ref,c.subject_role,c.confirmation_method,c.confirmed_at::text AS confirmed_at FROM linggan_creation_experience e LEFT JOIN linggan_creation_experience_revision r ON r.experience_ref=e.experience_ref AND r.revision=COALESCE($2,e.current_revision) LEFT JOIN linggan_creation_experience_consent c ON c.experience_ref=r.experience_ref AND c.revision=r.revision WHERE e.experience_ref=$1")
-        .bind(id).bind(revision).fetch_optional(&mut **tx).await?.ok_or(AssetsError::NotFound)?;
+    let row = sqlx::query(include_str!("experience_snapshots.sql"))
+        .bind(&[id][..])
+        .bind(revision)
+        .fetch_optional(&mut **tx)
+        .await?
+        .ok_or(AssetsError::NotFound)?;
+    from_row(&row)
+}
+
+fn from_row(row: &PgRow) -> Result<Experience, AssetsError> {
     Ok(Experience {
         id: row.try_get("experience_ref")?,
         code: row.try_get("code")?,
@@ -179,12 +187,37 @@ pub async fn list_experiences_in(
     lock(tx, "experience-gate").await?;
     let ids: Vec<Uuid> = sqlx::query_scalar("SELECT experience_ref FROM linggan_creation_experience WHERE account_ref=$1 ORDER BY created_at DESC,experience_ref LIMIT 200")
         .bind(account).fetch_all(&mut **tx).await?;
-    let mut items = Vec::with_capacity(ids.len());
-    for id in ids {
-        lock_subject(tx, id).await?;
-        items.push(mask_former_person(snapshot(tx, id).await?));
+    if ids.is_empty() {
+        return Ok(Vec::new());
     }
-    Ok(items)
+
+    // As in lock_subject, take the first experience lock before the identity lock.
+    // The gate and this account's identity stay locked until the transaction ends.
+    let mut keys: Vec<_> = ids
+        .iter()
+        .map(|id| format!("creation_assets:experience:{id}"))
+        .collect();
+    keys.insert(1, format!("creation_assets:identity:{account}"));
+    sqlx::query(
+        "SELECT pg_advisory_xact_lock(hashtextextended(key, 0))
+         FROM unnest($1::text[]) WITH ORDINALITY AS locks(key, position)
+         ORDER BY position",
+    )
+    .bind(keys)
+    .execute(&mut **tx)
+    .await?;
+
+    let rows = sqlx::query(include_str!("experience_snapshots.sql"))
+        .bind(&ids)
+        .bind(None::<i32>)
+        .fetch_all(&mut **tx)
+        .await?;
+    if rows.len() != ids.len() {
+        return Err(AssetsError::NotFound);
+    }
+    rows.iter()
+        .map(|row| from_row(row).map(mask_former_person))
+        .collect()
 }
 
 /// Reconcile a lost reply without returning the sensitive command or experience body.

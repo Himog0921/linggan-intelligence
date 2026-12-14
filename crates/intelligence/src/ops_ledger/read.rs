@@ -33,6 +33,10 @@ pub use publications::{
 };
 pub use summary::{OpsSummary, read_ops_summary, read_ops_summary_scoped};
 
+/// Lateral projection for publication p. Each reader supplies requested_fields
+/// scoped to that publication and the field names it actually needs.
+pub(crate) const PUBLICATION_FIELDS: &str = include_str!("read/publication_fields.sql");
+
 /// Shared CTE: the latest view-count report per publication (`value` or `cleared`).
 pub(crate) const LATEST_VIEWS_CTE: &str = "latest_views AS ( \
     SELECT DISTINCT ON (publication_ref) publication_ref, report_ref, view_count, \

@@ -5,6 +5,8 @@
 mod fixture;
 #[path = "../../../apps/api/src/local_web/full_schema_fixture.rs"]
 mod full_schema;
+#[path = "creation_assets_postgres/list_reads.rs"]
+mod list_reads;
 use fixture::*;
 use linggan_intelligence::content_workbench::{
     BridgeChoice, BridgeGroup, BridgeUse, CreateRequest, ExperienceSlot, FreezeRequest,

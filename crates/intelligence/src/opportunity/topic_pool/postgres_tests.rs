@@ -107,8 +107,11 @@ async fn seed_own_pub(db: &Database, spec: OwnPubSeed<'_>) -> Uuid {
     sqlx::query(
         "INSERT INTO linggan_ops_publication_field_adoption
             (adoption_ref,publication_ref,publication_version,field_name,disposition,source_kind,
-             source_request_ref,value_text,observed_at)
-         VALUES (gen_random_uuid(),$1,1,'title','adopted','native_registration',$2,$3,'2026-11-05T08:00:00Z')",
+             source_request_ref,value_text,value_count,observed_at)
+         VALUES (gen_random_uuid(),$1,1,'title','adopted','native_registration',$2,$3,NULL,'2026-11-05T08:00:00Z'),
+                (gen_random_uuid(),$1,1,'body','adopted','native_registration',$2,'合成正文',NULL,'2026-11-05T08:00:00Z'),
+                (gen_random_uuid(),$1,1,'like_count','adopted','native_registration',$2,NULL,0,'2026-11-05T08:00:00Z'),
+                (gen_random_uuid(),$1,1,'collect_count','conflict','native_registration',$2,NULL,9,'2026-11-05T08:00:00Z')",
     )
     .bind(pub_ref)
     .bind(title_req)
@@ -849,6 +852,37 @@ async fn multi_source_topic_pool_selection_commands_and_withdrawals() {
         .unwrap();
     assert!(!pool_repeat.changed);
     assert_eq!(pool_repeat.snapshot_ref, pool_first.snapshot_ref);
+
+    let (title, metrics): (String, Value) = sqlx::query_as(
+        "SELECT display_title, metrics FROM linggan_topic_pool_candidate
+          WHERE domain_ref=$1 AND source_kind='own_hit' AND source_ref=$2",
+    )
+    .bind(domain)
+    .bind(fx.own_top)
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    let item = crate::opportunity::v2_read::read_item_detail_for(
+        &db,
+        domain,
+        SourceKind::OwnHit,
+        fx.own_top,
+        "current",
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(title, "我方爆款一：八千阅读拆解");
+    assert_eq!(item["title"], title);
+    assert_eq!(item["detail"]["body"], "合成正文");
+    for (name, expected) in [
+        ("likes", json!(0)),
+        ("collects", Value::Null),
+        ("comments", Value::Null),
+    ] {
+        assert_eq!(metrics.get(name), Some(&expected));
+        assert_eq!(item["detail"].get(name), Some(&expected));
+    }
 
     let (own2_ctr, ext2_comments): (Value, Value) = sqlx::query_as(
         "SELECT

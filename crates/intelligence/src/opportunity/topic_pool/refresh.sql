@@ -49,35 +49,13 @@ WITH effective_lens AS MATERIALIZED (
         ORDER BY c.report_sequence DESC
         LIMIT 1
     ) ctr ON true
-    -- Canonical field adoption semantics (0164 / ops_ledger/read/publications.rs):
-    -- take the single latest adoption decision scoped to native_version; never fall back to registration columns.
     LEFT JOIN LATERAL (
-        SELECT
-            (SELECT CASE WHEN f.disposition = 'adopted' THEN f.value_text END
-               FROM linggan_ops_publication_field_adoption f
-              WHERE f.publication_ref = p.publication_ref AND f.field_name = 'title'
-                AND (f.publication_version IS NOT DISTINCT FROM p.native_version OR f.source_kind = 'native_registration')
-              ORDER BY (f.publication_version IS NOT DISTINCT FROM p.native_version) DESC,
-                       f.observed_at::timestamptz DESC, f.created_at DESC, f.adoption_ref DESC
-              LIMIT 1) AS title,
-            (SELECT CASE WHEN f.disposition = 'adopted' THEN f.value_count END
-               FROM linggan_ops_publication_field_adoption f
-              WHERE f.publication_ref = p.publication_ref AND f.field_name = 'like_count'
-                AND f.publication_version IS NOT DISTINCT FROM p.native_version
-              ORDER BY f.observed_at::timestamptz DESC, f.created_at DESC, f.adoption_ref DESC
-              LIMIT 1) AS like_count,
-            (SELECT CASE WHEN f.disposition = 'adopted' THEN f.value_count END
-               FROM linggan_ops_publication_field_adoption f
-              WHERE f.publication_ref = p.publication_ref AND f.field_name = 'collect_count'
-                AND f.publication_version IS NOT DISTINCT FROM p.native_version
-              ORDER BY f.observed_at::timestamptz DESC, f.created_at DESC, f.adoption_ref DESC
-              LIMIT 1) AS collect_count,
-            (SELECT CASE WHEN f.disposition = 'adopted' THEN f.value_count END
-               FROM linggan_ops_publication_field_adoption f
-              WHERE f.publication_ref = p.publication_ref AND f.field_name = 'comment_count'
-                AND f.publication_version IS NOT DISTINCT FROM p.native_version
-              ORDER BY f.observed_at::timestamptz DESC, f.created_at DESC, f.adoption_ref DESC
-              LIMIT 1) AS comment_count
+        WITH requested_fields AS (
+            SELECT * FROM linggan_ops_publication_field_adoption
+            WHERE publication_ref = p.publication_ref
+              AND field_name IN ('title', 'like_count', 'collect_count', 'comment_count')
+        )
+        {publication_fields}
     ) adopted ON true
     WHERE coalesce(p.native_business_domain_ref, a.domain_ref) = $1
       AND p.merged_into_ref IS NULL

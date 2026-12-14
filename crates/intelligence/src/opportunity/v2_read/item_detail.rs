@@ -5,6 +5,7 @@ use super::{
     week_meta,
 };
 use crate::opportunity::topic_pool::{SourceKind, TopicPoolPolicy};
+use crate::ops_ledger::read::PUBLICATION_FIELDS;
 use linggan_storage_postgres::Database;
 use serde_json::{Value, json};
 use sqlx::Row;
@@ -199,34 +200,12 @@ const OWN_HIT_DETAIL_SQL: &str = "WITH effective_lens AS (
              WHERE c.publication_ref = p.publication_ref ORDER BY c.report_sequence DESC LIMIT 1
          ) ctr ON true
          LEFT JOIN LATERAL (
-             SELECT
-                 (SELECT CASE WHEN f.disposition='adopted' THEN f.value_text END
-                    FROM linggan_ops_publication_field_adoption f
-                   WHERE f.publication_ref=p.publication_ref AND f.field_name='title'
-                     AND (f.publication_version IS NOT DISTINCT FROM p.native_version OR f.source_kind='native_registration')
-                   ORDER BY (f.publication_version IS NOT DISTINCT FROM p.native_version) DESC,
-                            f.observed_at::timestamptz DESC, f.created_at DESC, f.adoption_ref DESC LIMIT 1) AS title,
-                 (SELECT CASE WHEN f.disposition='adopted' THEN f.value_text END
-                    FROM linggan_ops_publication_field_adoption f
-                   WHERE f.publication_ref=p.publication_ref AND f.field_name='body'
-                     AND (f.publication_version IS NOT DISTINCT FROM p.native_version OR f.source_kind='native_registration')
-                   ORDER BY (f.publication_version IS NOT DISTINCT FROM p.native_version) DESC,
-                            f.observed_at::timestamptz DESC, f.created_at DESC, f.adoption_ref DESC LIMIT 1) AS body,
-                 (SELECT CASE WHEN f.disposition='adopted' THEN f.value_count END
-                    FROM linggan_ops_publication_field_adoption f
-                   WHERE f.publication_ref=p.publication_ref AND f.field_name='like_count'
-                     AND f.publication_version IS NOT DISTINCT FROM p.native_version
-                   ORDER BY f.observed_at::timestamptz DESC, f.created_at DESC, f.adoption_ref DESC LIMIT 1) AS like_count,
-                 (SELECT CASE WHEN f.disposition='adopted' THEN f.value_count END
-                    FROM linggan_ops_publication_field_adoption f
-                   WHERE f.publication_ref=p.publication_ref AND f.field_name='collect_count'
-                     AND f.publication_version IS NOT DISTINCT FROM p.native_version
-                   ORDER BY f.observed_at::timestamptz DESC, f.created_at DESC, f.adoption_ref DESC LIMIT 1) AS collect_count,
-                 (SELECT CASE WHEN f.disposition='adopted' THEN f.value_count END
-                    FROM linggan_ops_publication_field_adoption f
-                   WHERE f.publication_ref=p.publication_ref AND f.field_name='comment_count'
-                     AND f.publication_version IS NOT DISTINCT FROM p.native_version
-                   ORDER BY f.observed_at::timestamptz DESC, f.created_at DESC, f.adoption_ref DESC LIMIT 1) AS comment_count
+             WITH requested_fields AS (
+                 SELECT * FROM linggan_ops_publication_field_adoption
+                 WHERE publication_ref = p.publication_ref
+                   AND field_name IN ('title', 'body', 'like_count', 'collect_count', 'comment_count')
+             )
+             {publication_fields}
          ) adopted ON true
          LEFT JOIN effective_lens lens
            ON nullif(btrim(CASE WHEN edit.field_overrides ? 'title' THEN edit.field_overrides->>'title'
@@ -298,7 +277,8 @@ async fn read_own_hit(
     domain: Uuid,
     publication_ref: Uuid,
 ) -> Result<(String, Value, Option<String>), ReadError> {
-    let row = sqlx::query(OWN_HIT_DETAIL_SQL)
+    let sql = OWN_HIT_DETAIL_SQL.replace("{publication_fields}", PUBLICATION_FIELDS);
+    let row = sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(domain)
         .bind(publication_ref)
         .fetch_optional(&mut **tx)
