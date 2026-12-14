@@ -1,3 +1,4 @@
+import type { Account } from "./api";
 import { ActionButton } from "../../shared/ActionButton";
 import { formatCountBoundary } from "../../shared/formatting";
 import { choiceStatus, choiceTitle, unsubmitted, type Choice, type useSyncPicker } from "./syncSelection";
@@ -41,7 +42,7 @@ export function SyncIdentity({ item }: { item: Choice }) {
   </div>;
 }
 
-export function PickerRows({ picker: p, locked }: { picker: Picker; locked: boolean }) {
+export function PickerRows({ picker: p, locked, accounts }: { picker: Picker; locked: boolean; accounts: ReadonlyMap<string, Account> }) {
   if (p.invalid) return <p role="alert">请填写起止日期，结束日期须不早于开始日期。</p>;
   if (p.waiting) return <p role="status">正在读取所有匹配的笔记…</p>;
   if (p.failed) return <p role="alert">未能读取笔记。<ActionButton onClick={() => void p.retry()}>重试</ActionButton></p>;
@@ -53,7 +54,7 @@ export function PickerRows({ picker: p, locked }: { picker: Picker; locked: bool
       <td className={styles.index}><input className={styles.checkbox} type="checkbox" checked={p.selected.has(item.ref)}
         aria-label={`选择：${choiceTitle(item)}`} disabled={locked} onChange={e => p.toggle(item.ref, e.target.checked)}/></td>
       <th scope="row"><SyncIdentity item={item}/></th>
-      <td>{choiceStatus(item)}</td><td className={styles.meta}>{item.businessDate}</td>
+      <td>{choiceStatus(item, accounts.get(item.accountRef))}</td><td className={styles.meta}>{item.businessDate}</td>
     </tr>)}</tbody>
   </table>;
 }

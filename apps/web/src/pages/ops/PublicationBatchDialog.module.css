@@ -277,3 +277,15 @@ dialog.wide {
   background: var(--lgi-canvas-low);
   color: var(--lgi-muted);
 }
+
+.repair {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--lgi-space-2);
+  padding: var(--lgi-space-2) var(--lgi-space-6);
+  background: var(--lgi-canvas-low);
+  border-inline-start: var(--lgi-space-1) solid var(--lgi-signal);
+  font-size: var(--lgi-type-control-size);
+  font-variant-numeric: tabular-nums;
+}

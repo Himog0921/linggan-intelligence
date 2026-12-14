@@ -8,7 +8,8 @@ use sqlx::Row;
 use uuid::Uuid;
 
 use super::{
-    COLLECTED_PREVIEW, LATEST_VIEWS_CTE, OPS_PUBLICATION_AUTHOR_CONFLICT, OpsAsOf, OpsBusiness,
+    COLLECTED_PREVIEW, LATEST_VIEWS_CTE, OPS_SYNC_DETAIL_JOINS, OPS_SYNC_STATE,
+    OpsAsOf, OpsBusiness,
     OpsReadError, ensure_business, like_contains, names, read_ops_as_of,
 };
 use crate::ops_ledger::XHS_HIT_VIEW_THRESHOLD;
@@ -258,40 +259,10 @@ fn page_sql() -> String {
       LEFT JOIN LATERAL ( \
            SELECT item.request_ref,item.decision,item.decision_code,command.actor_member_ref,command.submitted_at, \
                   author_conflict.observed_name AS observed_author, \
-                  CASE \
-                    WHEN item.decision NOT IN ('accepted','existing') THEN 'not_submitted' \
-                    WHEN projection.content_public_ref IS NOT NULL THEN 'material_projected' \
-                    WHEN author_conflict.mismatched THEN 'author_mismatch' \
-                    WHEN receipt.receipt_ref IS NOT NULL AND receipt.execution_effect='COMPLETED_LIVE_STEP' THEN 'receipt_accepted_projection_pending' \
-                    WHEN receipt.receipt_ref IS NOT NULL AND receipt.execution_effect='LOST_AUTHORITY' THEN 'receipt_lost_authority' \
-                    WHEN receipt.receipt_ref IS NOT NULL THEN 'receipt_accepted' \
-                    WHEN package.package_ref IS NOT NULL THEN 'package_pending_receipt' \
-                    WHEN attempt.attempt_id IS NOT NULL THEN 'collecting' \
-                    WHEN task.execution_state='in_progress' THEN 'awaiting_collection' \
-                    WHEN work.queue_state='queued' THEN 'queued' \
-                    WHEN work.queue_state='leased' THEN 'waiting_execution' \
-                    WHEN work.queue_state='completed' THEN 'no_qualified_result' \
-                    WHEN work.queue_state='cancelled' THEN 'stopped' \
-                    ELSE 'chain_unavailable' \
-                  END AS sync_state \
+                  {OPS_SYNC_STATE} AS sync_state \
              FROM linggan_ops_publication_sync_item item \
              JOIN linggan_ops_publication_sync_request command USING(request_ref) \
-             LEFT JOIN collection_work_order work ON work.work_order_ref=item.work_order_ref \
-             LEFT JOIN LATERAL ( \
-                  SELECT lease_task.task_id,lease_task.execution_state \
-                    FROM collection_work_order_lease lease \
-                    JOIN collection_work_order_lease_task lease_task USING(lease_ref) \
-                   WHERE lease.work_order_ref=item.work_order_ref \
-                   ORDER BY lease.issued_at DESC,lease_task.sequence_no ASC LIMIT 1 \
-             ) task ON true \
-             LEFT JOIN LATERAL ( \
-                  SELECT attempt_id FROM linggan_runtime_attempt \
-                   WHERE task_id=task.task_id ORDER BY started_at DESC,attempt_id DESC LIMIT 1 \
-             ) attempt ON true \
-             LEFT JOIN linggan_runtime_capture_package package ON package.attempt_id=attempt.attempt_id \
-             LEFT JOIN linggan_runtime_submission_receipt receipt ON receipt.package_ref=package.package_ref \
-             LEFT JOIN linggan_ops_publication_material_projection projection ON projection.receipt_ref=receipt.receipt_ref \
-             {OPS_PUBLICATION_AUTHOR_CONFLICT} \
+             {OPS_SYNC_DETAIL_JOINS} \
             WHERE item.requested_publication_ref=p.publication_ref AND item.decision<>'forbidden' \
               AND (item.publication_version IS NULL OR item.publication_version=p.native_version) \
             ORDER BY item.created_at DESC,item.ordinal DESC LIMIT 1 \

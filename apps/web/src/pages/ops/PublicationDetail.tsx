@@ -95,7 +95,7 @@ export function PublicationDetail({ detail, isAdmin, snapshotLinks, close, corre
             </section>
           </div>
           <details className={c('ops-detail-status')} open={authorMismatch || missingAuthor || conflictingFields(detail.fieldAdoption).length > 0}>
-            <summary>登记与采集状态 {authorMismatch ? <Tag tone="danger">作者不匹配</Tag> : missingAuthor ? <Tag tone="warning">缺少作者身份</Tag> : <MediaTag media={detail.media} />}</summary>
+            <summary>登记与采集状态 {authorMismatch ? <Tag tone="danger">作者不匹配</Tag> : missingAuthor ? authorAction?.label === '重试这条发布' ? <Tag>主页已补，可重试</Tag> : <Tag tone="warning">缺少作者身份</Tag> : <MediaTag media={detail.media} />}</summary>
             {authorMismatch ? <div className={c('ops-link-correction')}>
               <p>登记账号为「{detail.account?.name ?? '未知'}」。
                 {detail.sync.observedAuthor ? `实际作者为「${detail.sync.observedAuthor}」。` : '采集核验发现笔记属于其他账号。'}

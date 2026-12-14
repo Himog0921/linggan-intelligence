@@ -30,7 +30,7 @@ import { AccountResponsibilityDialog } from "./AccountResponsibilityDialog";
 import { readPendingResponsibility, type ResponsibilityAccount } from "./pendingResponsibility";
 import { ImportedAccountEditDialog, ImportedAccountStatusDialog, NativeAccountArchiveDialog, NativeAccountEditDialog } from "./NativeAccountLifecycleDialog";
 import { PersonName } from "./PersonName";
-import { choice, choiceTitle, useCheckedNotes, type Choice, type PickerScope } from "./syncSelection";
+import { choice, choiceTitle, hasAuthor, needsHomepage, useCheckedNotes, type Choice, type PickerScope } from "./syncSelection";
 import { PublicationSyncDialog } from "./PublicationSyncDialog";
 import { RowActions, type RowAction, type RowMenuItem } from "./RowActions";
 import { FieldAdoptionTag, HistoricalOwnerTag, MediaTag, PublicationCover, PublicationDetail, PublicationPreview, type PublicationAuthorAction } from "./PublicationDetail";
@@ -262,18 +262,22 @@ export function LedgerPage({
     }, { replace: true });
   }, [accountTask, accounts.data, accounts.isFetching, accounts.isSuccess, responsible, setParams]);
   const assignedMember = members.data?.find(member => member.memberRef === assignedTo);
-  const accountItems = accounts.data?.items.filter(item =>
+  const visibleAccounts = accounts.data?.items.filter(item =>
     !assignedTo || item.nativeState !== "archived" && (assignmentAll || !item.currentResponsibleMemberRef),
   ) ?? [];
+  const [onlyMissing, setOnlyMissing] = useState(false);
+  const missingAccounts = visibleAccounts.filter(needsHomepage);
+  const filterMissing = kind === "accounts" && !accountTask && onlyMissing;
+  const accountItems = filterMissing ? missingAccounts : visibleAccounts;
   const publishable = accounts.data?.items.filter(account => account.nativeState !== "archived") ?? [];
   const canManageAccount = (account: api.Account) => role === "admin" || Boolean(account.currentResponsibleMemberRef &&
     (account.currentResponsibleMemberRef === viewerRef || role === "lead" &&
       members.data?.some(member => member.memberRef === account.currentResponsibleMemberRef)));
-  const syncAccountRefs = new Set(accountItems.filter(canManageAccount).map(item => item.ref));
+  const syncAccounts = new Map(publishable.filter(canManageAccount).map(item => [item.ref, item]));
   function recoverAuthor(publication: Choice): PublicationAuthorAction | undefined {
-    const account = publishable.find(item => item.ref === publication.accountRef && canManageAccount(item));
+    const account = syncAccounts.get(publication.accountRef);
     if (!account) return undefined;
-    if (account.syncIdentity === "identified" || account.syncIdentity === "duplicate") {
+    if (hasAuthor(account)) {
       return { label: "重试这条发布", run: () => {
         setDetail(null);
         setSync({ publications: [publication], preselect: true, key: crypto.randomUUID() });
@@ -281,20 +285,19 @@ export function LedgerPage({
     }
     return { label: "补全账号主页", run: () => {
       setDetail(null);
-      setSync(null);
       setEditingAccount(account);
     } };
   }
   const syncPublications = pubs.data?.items.filter(item =>
     !item.deleted && item.platform === "xhs" && item.source === "native" && item.accountRef &&
-      (role === "admin" || syncAccountRefs.has(item.accountRef)),
+      (role === "admin" || syncAccounts.has(item.accountRef)),
   ).map(choice) ?? [];
   const syncFilters = new URLSearchParams(params);
   syncFilters.delete("page");
   const checked = useCheckedNotes(syncFilters.toString());
   const checkedCount = formatCountBoundary(checked.notes.size).display;
   const here = syncPublications.filter(item => checked.notes.has(item.ref)).length;
-  const syncAvailable = params.get("platform") !== "douyin" && (role === "admin" || syncAccountRefs.size > 0);
+  const syncAvailable = params.get("platform") !== "douyin" && (role === "admin" || syncAccounts.size > 0);
   const followerTop = Math.max(0, ...accountItems.map(item => item.followerCount ?? 0));
   const followerScale = followerTop > 0 ? Math.log10(followerTop + 1) : 0;
   const scopedAccount = accountRef ? accounts.data?.items.find(item => item.ref === accountRef) : null;
@@ -412,7 +415,12 @@ export function LedgerPage({
               迁入自内容工作台 · 发布数按发布记录自动统计
             </span>
           )}
-          {kind === "accounts" && !accountTask && accountItems.length ? <StatusMix items={accountItems} /> : null}
+          {kind === "accounts" && !accountTask && visibleAccounts.length ? <StatusMix items={visibleAccounts} /> : null}
+          {kind === "accounts" && !accountTask && (onlyMissing || missingAccounts.length > 0) ? (
+            <ActionButton type="button" aria-pressed={onlyMissing} onClick={() => setOnlyMissing(!onlyMissing)}>
+              待补主页（{formatCountBoundary(missingAccounts.length).display}）
+            </ActionButton>
+          ) : null}
           {accountRef && !scopedAccount ? <span>当前账号的发布</span> : null}
           {publicationRef ? <ActionButton type="button" onClick={() => update({ publication_ref: "" })}>查看全部发布记录</ActionButton> : null}
           {kind === "publications" ? (
@@ -522,6 +530,7 @@ export function LedgerPage({
                   openDetail={setDetail}
                   edit={item => { setPublicationNotice(""); setCorrectedPublication(null); setEditedPublication({ item }); }}
                   lifecycle={item => { setPublicationNotice(""); setCorrectedPublication(null); setPublicationLifecycle(item); }}
+                  authorKnown={hasAuthor(syncAccounts.get(item.accountRef ?? ""))}
                   showHistoricalOwner={role === "admin"}
                   openSync={requestRef => setSync({ publications: list.filter(item => item.platform === "xhs" && item.source === "native" && !item.deleted).map(choice), requestRef })}
                   selectable={syncPublications.some(note => note.ref === item.ref)}
@@ -546,7 +555,7 @@ export function LedgerPage({
               <Empty
                 columns={columnTitles.length}
                 text={
-                  awaitingAssignment
+                  filterMissing ? "当前筛选下没有待补主页的小红书账号。" : awaitingAssignment
                     ? noAccountGuidance
                     : !data.asOf && !assignedTo && !pendingFrom
                     ? "还没有迁入数据。"
@@ -649,7 +658,7 @@ export function LedgerPage({
       {accountDialog}
       {newPublication ? <NativePublicationBatchDialog accounts={newPublication} close={() => setNewPublication(null)} /> : null}
       {sync ? <PublicationSyncDialog key={sync.key ?? sync.requestRef} publications={sync.publications} requestRef={sync.requestRef} preselect={sync.preselect} scope={sync.scope}
-        close={() => setSync(null)} authorAction={recoverAuthor} /> : null}
+        close={() => setSync(null)} authorAction={recoverAuthor} accounts={syncAccounts} viewerRef={viewerRef} /> : null}
       {newDaily ? <NativeDailyDialog pushCardsOnly={pushCardsOnly} close={() => setNewDaily(false)} /> : null}
       {editDaily ? <NativeDailyDialog item={editDaily} pushCardsOnly={pushCardsOnly} close={() => setEditDaily(null)} /> : null}
       {editedPublication ? <NativePublicationEditDialog publication={editedPublication.item} focusLink={editedPublication.focusLink} accounts={publishable} viewerRef={viewerRef}
@@ -685,7 +694,7 @@ function DataBar({ value, scale }: { value: number; scale: number }) {
 }
 function PublicationRow({
   item,
-  repeatDate, selectable, checked, toggle,
+  repeatDate, selectable, checked, toggle, authorKnown,
   openCover, openDetail,
   edit,
   lifecycle,
@@ -694,6 +703,7 @@ function PublicationRow({
 }: {
   item: api.Publication;
   repeatDate: boolean;
+  authorKnown: boolean;
   selectable: boolean;
   checked: boolean;
   toggle: (value: boolean) => void;
@@ -783,7 +793,7 @@ function PublicationRow({
       </div></td>
       <td>
         <div className={c("ops-publication-status")}>
-          <SyncTag item={item} openSync={openSync} openDetail={() => openDetail(item)} />
+          <SyncTag item={item} authorKnown={authorKnown} openSync={openSync} openDetail={() => openDetail(item)} />
           <FieldAdoptionTag adoption={item.fieldAdoption} />
           {showHistoricalOwner ? <HistoricalOwnerTag publication={item} compact /> : null}
         </div>
@@ -849,7 +859,8 @@ function metricMissingTitle(item: api.Publication, metric: "likes" | "collects" 
   return item.sync.state === "material_projected" && item.fieldAdoption[metric] === "not_provided"
     ? "本次未获取" : undefined;
 }
-function SyncTag({ item, openSync, openDetail }: {
+function SyncTag({ item, openSync, openDetail, authorKnown }: {
+  authorKnown: boolean;
   item: api.Publication;
   openSync?: (requestRef: string) => void;
   openDetail: () => void;
@@ -858,7 +869,7 @@ function SyncTag({ item, openSync, openDetail }: {
   const requestRef = sync.requestRef;
   if (sync.decisionCode === api.missingSyncAuthorCode) {
     return <button type="button" className={c("ops-sync-status")} onClick={openDetail}>
-      <Tag tone="warning">缺少作者身份</Tag>
+      <Tag tone={authorKnown ? undefined : "warning"}>{authorKnown ? "主页已补，可重试" : "缺少作者身份"}</Tag>
     </button>;
   }
   if (sync.state === "author_mismatch") {
@@ -946,6 +957,8 @@ function AccountRow({ item, index, transfer, edit, editStatus, lifecycle, ready,
           )}
           {task && (item.handle || item.deviceCode) ? <small className={c("ops-account-identifier")}>{item.handle || `设备 ${item.deviceCode}`}</small> : null}
           {!task && !archived && item.syncIdentity !== "not_applicable" ? (
+            canEdit && needsHomepage(item) ? <button type="button" className={c("ops-sync-status")} onClick={() => edit(item)}
+              aria-label={"补全「" + item.name + "」主页"}><Tag tone="warning">{syncIdentityLabel[item.syncIdentity]}</Tag></button> :
             <Tag tone={item.syncIdentity === "identified" ? undefined : "warning"}
               title="小红书发布同步所用账号身份">{syncIdentityLabel[item.syncIdentity]}</Tag>
           ) : null}

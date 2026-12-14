@@ -1,3 +1,4 @@
+import { AccountProfileField } from "./AccountProfileField";
 import { IntelligenceIcon } from '../../shared/IntelligenceIcon';
 import { useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -57,7 +58,9 @@ function useReceiptCommand(close: () => void) {
 export function ImportedAccountEditDialog({ account, close }: { account: api.Account; close: () => void }) {
   const [deviceCode, setDeviceCode] = useState(account.deviceCode ?? "");
   const [profileUrl, setProfileUrl] = useState(account.profileUrl ?? "");
-  const profileChanged = nullable(profileUrl) !== account.profileUrl;
+  const [profileEdited, setProfileEdited] = useState(false);
+  // Re-pasting the same imported short URL must still run the server's redirect check.
+  const profileChanged = nullable(profileUrl) !== account.profileUrl || (profileEdited && account.syncIdentity === "short_link");
   const dirty = nullable(deviceCode) !== account.deviceCode || profileChanged;
   const command = useReceiptCommand(close);
   const guard = useOpsLeave({ dirty, pending: command.locked, onClose: close });
@@ -72,8 +75,8 @@ export function ImportedAccountEditDialog({ account, close }: { account: api.Acc
     }}>
       <h2>编辑账号资料</h2>
       <p>{account.name}</p>
-      <label>主页链接<input type="text" inputMode="url" maxLength={4096} value={profileUrl}
-        disabled={command.locked} onChange={event => setProfileUrl(event.target.value)} /></label>
+      <AccountProfileField platform={account.platform} name={account.name} value={profileUrl} saved={account.profileUrl}
+        change={value => { setProfileEdited(true); setProfileUrl(value); }} locked={command.locked} />
       <label>设备编号<input maxLength={512} value={deviceCode} disabled={command.locked}
         onChange={event => setDeviceCode(event.target.value)} /></label>
       {command.message ? <p role="status">{command.message}</p> : null}
@@ -150,7 +153,8 @@ export function NativeAccountEditDialog({ account, close }: { account: api.Accou
         <fieldset>
           <legend>账号基础</legend>
           <label>账号名称<input required maxLength={512} value={name} onChange={e => setName(e.target.value)} disabled={command.locked} /></label>
-          <label>主页链接<input type="url" value={profileUrl} onChange={e => setProfileUrl(e.target.value)} disabled={command.locked} /></label>
+          <AccountProfileField platform={account.platform} name={name} value={profileUrl} saved={account.profileUrl}
+            change={setProfileUrl} locked={command.locked} />
           <label>账号号 / Handle<input maxLength={512} value={handle} onChange={e => setHandle(e.target.value)} disabled={command.locked} /></label>
         </fieldset>
         <fieldset>

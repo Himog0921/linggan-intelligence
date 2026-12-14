@@ -2,10 +2,18 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import * as api from "./api";
 import type { Publication } from "./api";
+import { isDetailActive } from "./receiptStatus";
 import { publicationBatchTitle } from "./format";
 
 export const batchLimit = 200;
 export type Choice = ReturnType<typeof api.syncCandidates>[number];
+export function needsHomepage(account: api.Account) {
+  return account.nativeState !== "archived" && account.platform === "xhs" &&
+    (account.syncIdentity === "homepage_required" || account.syncIdentity === "short_link");
+}
+export function hasAuthor(account?: api.Account) {
+  return account?.syncIdentity === "identified" || account?.syncIdentity === "duplicate";
+}
 export function choice(item: Publication): Choice {
   return {
     ref: item.ref, accountName: item.account?.name ?? "账号未知", accountRef: item.accountRef ?? "",
@@ -13,8 +21,7 @@ export function choice(item: Publication): Choice {
     hasDetail: !!item.sync.lastProjectedAt || item.sync.state === "material_projected",
     hasPreview: item.cover.available,
     lastDecisionCode: item.sync.decisionCode ?? item.sync.decision,
-    queueState: ["queued", "waiting_execution", "awaiting_collection", "collecting",
-      "package_pending_receipt", "receipt_accepted_projection_pending"].includes(item.sync.state)
+    queueState: isDetailActive(item.sync.state)
       ? "queued" : null,
   };
 }
@@ -32,11 +39,13 @@ const previousProblems: Record<string, string> = {
   ops_sync_account_unassigned: "上次账号未分配",
   ops_sync_domain_unassigned: "上次未分配业务",
 };
-export function choiceStatus(item: Choice) {
+export function choiceStatus(item: Choice, account?: api.Account) {
   const running = item.queueState === "queued" || item.queueState === "leased";
   const facts = item.hasDetail ? item.hasPreview ? "已有详情和预览" : "已有详情，暂无预览"
     : item.hasPreview ? "已有预览" : "";
   const latest = running ? (facts ? "再次同步中" : "同步中")
+    : item.lastDecisionCode === api.missingSyncAuthorCode && hasAuthor(account) ? "主页已补，可重试"
+    : account && needsHomepage(account) ? "待补账号主页"
     : previousProblems[item.lastDecisionCode ?? ""] ?? (item.queueState === "cancelled" ? "上次已停止" : "");
   return [latest, facts].filter(Boolean).join(" · ") || (unsubmitted(item) ? "未提交" : "已提交，暂无详情");
 }
