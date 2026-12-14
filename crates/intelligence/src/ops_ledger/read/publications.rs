@@ -212,10 +212,35 @@ pub struct OpsPublicationPage {
 /// Rows of the current business that the filters keep. `$1` business domain, `$2` operator,
 /// `$3` platform, `$4` account pattern, `$5`/`$6` date range, `$7` pending views only, `$8` visible
 /// members, `$9` viewer, `$10` account, `$11` exact publication, `$12` hit views only, `$13` the hit line, `$14` deleted records.
-fn filtered_sql() -> String {
+const MATCH_FROM: &str = "FROM linggan_ops_publication p \
+      LEFT JOIN linggan_ops_account a ON a.account_ref = p.account_ref \
+      LEFT JOIN linggan_ops_member publisher ON publisher.member_ref = p.native_publisher_member_ref \
+      LEFT JOIN latest_views lv ON lv.publication_ref = p.publication_ref \
+     WHERE CASE WHEN $14::boolean THEN \
+             p.source_system='linggan_native' AND p.native_record_state='revoked' \
+             AND ($8::uuid[] IS NULL OR p.native_publisher_member_ref=ANY($8) \
+                  OR a.current_responsible_member_ref=ANY($8)) \
+           ELSE linggan_ops_publication_visible(p,a,$8::uuid[],$9::uuid) END \
+       AND ($1::uuid IS NULL OR a.domain_ref = $1) \
+       AND ($2::text IS NULL OR coalesce(p.publisher_name,publisher.display_name) = $2) \
+       AND ($3::text IS NULL OR p.platform = $3) \
+       AND ($4::text IS NULL OR a.account_name ILIKE $4 ESCAPE '\\') \
+       AND ($5::date IS NULL OR coalesce(p.published_business_date,p.native_published_on) >= $5::date) \
+       AND ($6::date IS NULL OR coalesce(p.published_business_date,p.native_published_on) <= $6::date) \
+       AND (NOT $7 OR (p.platform = 'xhs' AND lv.view_count IS NULL)) \
+       AND ($10::uuid IS NULL OR p.account_ref = $10) \
+       AND ($11::uuid IS NULL OR p.publication_ref = $11) \
+       AND (NOT $12::boolean OR (p.platform = 'xhs' AND lv.view_count >= $13::bigint))";
+
+const MATCH_ORDER: &str = "ORDER BY CASE WHEN $7 THEN coalesce(p.published_at,p.native_published_on::timestamp) END ASC, \
+                   CASE WHEN NOT $7 THEN coalesce(p.published_at,p.native_published_on::timestamp) END DESC, \
+                   p.source_created_at DESC NULLS LAST, p.publication_ref DESC";
+
+// Resolve all filters and visibility before paging. Only enrich the selected rows.
+fn page_sql() -> String {
     format!(
-        "kept AS ( \
-    SELECT p.*, a.account_name, a.ledger_state, publisher.display_name AS native_publisher_name, \
+        "picked AS MATERIALIZED (SELECT p.publication_ref, row_number() OVER ({MATCH_ORDER}) AS page_rank {MATCH_FROM} ORDER BY page_rank LIMIT $16 OFFSET $15), kept AS ( \
+    SELECT p.*, picked.page_rank, a.account_name, a.ledger_state, publisher.display_name AS native_publisher_name, \
            lv.view_count, lv.views_as_of, \
            CASE WHEN $8::uuid[] IS NULL OR sync.actor_member_ref=$9::uuid THEN sync.request_ref END AS sync_request_ref, \
            sync.decision AS sync_decision,sync.decision_code AS sync_decision_code, \
@@ -226,7 +251,7 @@ fn filtered_sql() -> String {
            adoption.collect_count AS adopted_collect_count, adoption.comment_count AS adopted_comment_count, \
            adoption.title_state,adoption.body_state,adoption.like_count_state,adoption.collect_count_state, \
            adoption.comment_count_state,adoption.published_at_state \
-      FROM linggan_ops_publication p \
+      FROM picked JOIN linggan_ops_publication p USING(publication_ref) \
       LEFT JOIN linggan_ops_account a ON a.account_ref = p.account_ref \
       LEFT JOIN linggan_ops_member publisher ON publisher.member_ref = p.native_publisher_member_ref \
       LEFT JOIN latest_views lv ON lv.publication_ref = p.publication_ref \
@@ -334,23 +359,110 @@ fn filtered_sql() -> String {
                WHERE field.publication_ref=p.publication_ref AND field.field_name='published_at' \
                  AND field.publication_version IS NOT DISTINCT FROM p.native_version \
                ORDER BY field.observed_at::timestamptz DESC,field.created_at DESC,field.adoption_ref DESC LIMIT 1), 'not_provided') AS published_at_state \
-      ) adoption ON true \
-     WHERE CASE WHEN $14::boolean THEN \
-             p.source_system='linggan_native' AND p.native_record_state='revoked' \
-             AND ($8::uuid[] IS NULL OR p.native_publisher_member_ref=ANY($8) \
-                  OR a.current_responsible_member_ref=ANY($8)) \
-           ELSE linggan_ops_publication_visible(p,a,$8::uuid[],$9::uuid) END \
-       AND ($1::uuid IS NULL OR a.domain_ref = $1) \
-       AND ($2::text IS NULL OR coalesce(p.publisher_name,publisher.display_name) = $2) \
-       AND ($3::text IS NULL OR p.platform = $3) \
-       AND ($4::text IS NULL OR a.account_name ILIKE $4 ESCAPE '\\') \
-       AND ($5::date IS NULL OR coalesce(p.published_business_date,p.native_published_on) >= $5::date) \
-       AND ($6::date IS NULL OR coalesce(p.published_business_date,p.native_published_on) <= $6::date) \
-       AND (NOT $7 OR (p.platform = 'xhs' AND lv.view_count IS NULL)) \
-       AND ($10::uuid IS NULL OR p.account_ref = $10) \
-       AND ($11::uuid IS NULL OR p.publication_ref = $11) \
-       AND (NOT $12::boolean OR (p.platform = 'xhs' AND lv.view_count >= $13::bigint)))"
+      ) adoption ON true)"
     )
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpsSyncCandidates {
+    items: Vec<OpsSyncCandidate>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct OpsSyncCandidate {
+    r#ref: Uuid,
+    account_ref: Uuid,
+    account_name: String,
+    business_date: String,
+    title: Option<String>,
+    has_detail: bool,
+    has_preview: bool,
+    last_decision_code: Option<String>,
+    queue_state: Option<String>,
+}
+
+/// Cross-page picker. Return only display fields for manageable, native Xiaohongshu notes.
+/// The write path still validates each explicitly selected reference independently.
+pub async fn read_ops_sync_candidates_scoped(
+    database: &Database,
+    business: OpsBusiness,
+    filter: OpsPublicationFilter,
+    member_refs: Option<&[Uuid]>,
+    viewer: Uuid,
+) -> Result<OpsSyncCandidates, OpsReadError> {
+    let filter = filter.validated()?;
+    ensure_business(database, business).await?;
+    let sql = format!(
+        "WITH {LATEST_VIEWS_CTE}, kept AS MATERIALIZED (
+            SELECT p.publication_ref,p.native_version,p.native_published_on,p.account_ref,a.account_name
+            {MATCH_FROM}
+              AND p.source_system='linggan_native' AND p.native_record_state='active'
+              AND p.platform='xhs' AND a.account_ref IS NOT NULL
+              AND ($8::uuid[] IS NULL OR a.current_responsible_member_ref=ANY($8))
+         )
+         SELECT kept.*,kept.native_published_on::text AS business_date,
+                CASE WHEN edit.field_overrides ? 'title' THEN edit.field_overrides->>'title'
+                     ELSE title.value END AS title,
+                EXISTS(SELECT 1 FROM linggan_ops_publication_material_projection m
+                        WHERE m.publication_ref=kept.publication_ref
+                          AND m.publication_version=kept.native_version) AS has_detail,
+                EXISTS({COLLECTED_PREVIEW}) AS has_preview,
+                latest.decision_code,latest.queue_state
+           FROM kept
+           LEFT JOIN linggan_ops_publication_operator_current edit USING(publication_ref)
+           LEFT JOIN LATERAL (
+                SELECT CASE WHEN f.disposition='adopted' THEN f.value_text END AS value
+                  FROM linggan_ops_publication_field_adoption f
+                 WHERE f.publication_ref=kept.publication_ref AND f.field_name='title'
+                   AND (f.publication_version IS NOT DISTINCT FROM kept.native_version OR f.source_kind='native_registration')
+                 ORDER BY (f.publication_version IS NOT DISTINCT FROM kept.native_version) DESC,
+                          f.observed_at::timestamptz DESC,f.created_at DESC,f.adoption_ref DESC LIMIT 1
+           ) title ON true
+           LEFT JOIN LATERAL (
+                SELECT i.decision_code,w.queue_state FROM linggan_ops_publication_sync_item i
+                  LEFT JOIN collection_work_order w USING(work_order_ref)
+                 WHERE i.requested_publication_ref=kept.publication_ref AND i.decision<>'forbidden'
+                   AND (i.publication_version IS NULL OR i.publication_version=kept.native_version)
+                 ORDER BY i.created_at DESC,i.ordinal DESC LIMIT 1
+           ) latest ON true
+          ORDER BY kept.native_published_on DESC,kept.account_name,kept.publication_ref"
+    );
+    let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
+        .bind(business.domain_ref())
+        .bind(filter.operator.as_deref())
+        .bind(filter.platform.as_deref())
+        .bind(filter.account.as_deref().map(like_contains))
+        .bind(filter.from.as_deref())
+        .bind(filter.to.as_deref())
+        .bind(filter.pending_views)
+        .bind(member_refs)
+        .bind(viewer)
+        .bind(filter.account_ref)
+        .bind(filter.publication_ref)
+        .bind(filter.hit_views)
+        .bind(XHS_HIT_VIEW_THRESHOLD)
+        .bind(filter.deleted)
+        .fetch_all(database.pool())
+        .await?;
+    let items = rows
+        .iter()
+        .map(|row| {
+            Ok(OpsSyncCandidate {
+                r#ref: row.try_get("publication_ref")?,
+                account_ref: row.try_get("account_ref")?,
+                account_name: row.try_get("account_name")?,
+                business_date: row.try_get("business_date")?,
+                title: row.try_get("title")?,
+                has_detail: row.try_get("has_detail")?,
+                has_preview: row.try_get("has_preview")?,
+                last_decision_code: row.try_get("decision_code")?,
+                queue_state: row.try_get("queue_state")?,
+            })
+        })
+        .collect::<Result<Vec<_>, sqlx::Error>>()?;
+    Ok(OpsSyncCandidates { items })
 }
 
 pub async fn read_ops_publications(
@@ -370,8 +482,7 @@ pub async fn read_ops_publications_scoped(
 ) -> Result<OpsPublicationPage, OpsReadError> {
     let filter = filter.validated()?;
     ensure_business(database, business).await?;
-    let filtered = filtered_sql();
-    let count_sql = format!("WITH {LATEST_VIEWS_CTE}, {filtered} SELECT count(*) FROM kept");
+    let count_sql = format!("WITH {LATEST_VIEWS_CTE} SELECT count(*) {MATCH_FROM}");
     let total: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(count_sql))
         .bind(business.domain_ref())
         .bind(filter.operator.as_deref())
@@ -446,7 +557,7 @@ async fn read_page(
     member_refs: Option<&[Uuid]>,
     viewer: Option<Uuid>,
 ) -> Result<Vec<OpsPublicationItem>, OpsReadError> {
-    let filtered = filtered_sql();
+    let filtered = page_sql();
     let sql = format!(
         "WITH {LATEST_VIEWS_CTE}, {filtered} \
          SELECT kept.publication_ref, kept.source_record_id, kept.source_system, \
@@ -579,10 +690,7 @@ async fn read_page(
                                   AND verified.publication_version=projection.publication_version) \
                ) counted \
            ) media ON true \
-          ORDER BY CASE WHEN $7 THEN coalesce(kept.published_at,kept.native_published_on::timestamp) END ASC, \
-                   CASE WHEN NOT $7 THEN coalesce(kept.published_at,kept.native_published_on::timestamp) END DESC, \
-                   kept.source_created_at DESC NULLS LAST, kept.publication_ref DESC \
-          LIMIT $16 OFFSET $15"
+          ORDER BY kept.page_rank"
     );
     let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(business.domain_ref())

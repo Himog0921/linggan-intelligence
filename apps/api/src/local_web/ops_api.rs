@@ -6,7 +6,7 @@ use linggan_intelligence::ops_ledger::read::{
     OpsBusiness, OpsPublicationFilter, OpsReadError, read_ops_account_creation_businesses,
     read_ops_accounts_filtered, read_ops_accounts_scoped, read_ops_as_of,
     read_ops_businesses_scoped, read_ops_daily_scoped, read_ops_publication_export_scoped,
-    read_ops_publications_scoped, read_ops_summary_scoped,
+    read_ops_publications_scoped, read_ops_summary_scoped, read_ops_sync_candidates_scoped,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -43,6 +43,7 @@ struct ListQuery {
     views: Option<String>,
     page: Option<i64>,
     deleted: Option<bool>,
+    sync_candidates: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -252,6 +253,12 @@ async fn publications(
         page: query.page.unwrap_or(1),
         deleted: query.deleted.unwrap_or(false),
     };
+    if query.sync_candidates == Some(true) {
+        return json(
+            read_ops_sync_candidates_scoped(database, business, filter, scope.as_deref(), viewer)
+                .await,
+        );
+    }
     json(
         read_ops_publications_scoped(database, business, filter, scope.as_deref(), Some(viewer))
             .await,

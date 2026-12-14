@@ -27,9 +27,9 @@ pub use overview::{
     read_ops_overview_trend,
 };
 pub use publications::{
-    OpsPublicationFilter, OpsPublicationItem, OpsPublicationPage, OpsViews,
+    OpsPublicationFilter, OpsPublicationItem, OpsPublicationPage, OpsSyncCandidates, OpsViews,
     read_ops_publication_export, read_ops_publication_export_scoped, read_ops_publications,
-    read_ops_publications_scoped,
+    read_ops_publications_scoped, read_ops_sync_candidates_scoped,
 };
 pub use summary::{OpsSummary, read_ops_summary, read_ops_summary_scoped};
 
