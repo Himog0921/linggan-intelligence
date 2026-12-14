@@ -67,3 +67,73 @@ async fn persona_page_keeps_the_newest_200_in_stable_order_with_bounded_reads() 
         "persona page issued {reads} statements"
     );
 }
+
+#[tokio::test]
+#[ignore = "isolated workbench PostgreSQL with pg_stat_statements"]
+async fn experience_page_counts_distinct_current_works_with_bounded_reads() {
+    let db = db("experience_list_reads").await;
+    let (account, person) = account_with_person(&db).await;
+    let mut ids = Vec::new();
+    for title in ["有引用", "未引用", "已撤回"] {
+        let receipt = create_experience(
+            &db,
+            &ExperienceCreate {
+                request_id: Uuid::new_v4(),
+                account_ref: account,
+                expected_person_ref: person,
+                title: title.into(),
+                body: "合成内容".into(),
+                tags: vec![],
+                origin: "oral".into(),
+            },
+        )
+        .await
+        .unwrap();
+        ids.push(receipt.experience.id);
+    }
+    confirm_experience(
+        &db,
+        ids[0],
+        &ExperienceConfirm {
+            request_id: Uuid::new_v4(),
+            expected_revision: 1,
+            subject_confirmed: true,
+            draft_use: true,
+            send_to_model: Some(false),
+            confirmation_method: "subject_present".into(),
+        },
+    )
+    .await
+    .unwrap();
+    withdraw_experience(&db, ids[2], Uuid::new_v4())
+        .await
+        .unwrap();
+    let mut doc = draft(Some(account), &["第一次引用", "再次引用"]);
+    for p in &doc.paragraphs {
+        doc.experience_slots.push(ExperienceSlot {
+            paragraph_id: p.id,
+            experience_ref: ids[0],
+            experience_revision: 1,
+        });
+    }
+    create(&db, doc.clone()).await;
+    create(&db, doc).await;
+
+    let mut tx = db.pool().begin().await.unwrap();
+    let before = calls(&mut tx).await;
+    let items = list_experiences_in(&mut tx, account).await.unwrap();
+    let reads = calls(&mut tx).await - before;
+    assert_eq!(
+        items.iter().map(|e| e.id).collect::<Vec<_>>(),
+        [ids[2], ids[1], ids[0]]
+    );
+    assert_eq!(items[0].state, "withdrawn");
+    assert!(items[0].body.is_none());
+    assert_eq!(items[1].used_count, 0);
+    assert_eq!(items[2].used_count, 2);
+    assert_eq!(items[2].send_to_model, Some(false));
+    assert!(
+        (1..=4).contains(&reads),
+        "experience page issued {reads} statements"
+    );
+}
