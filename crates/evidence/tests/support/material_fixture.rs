@@ -321,7 +321,7 @@ pub const MIGRATIONS: &str = concat!(
     "INSERT INTO linggan_local_schema_migration (migration_id,migration_sha256) VALUES ('0145_ocr_manual_human_adoption','49ba4e27a8923ea2e12fefee6e209797aa5d0e7e09b7c299e6ae11e236dbbfbc');\n",
     "INSERT INTO linggan_local_schema_migration (migration_id,migration_sha256) VALUES ('0146_research_dossier_v2','0f3e2ce3720363d8510c448df66a06fb907a955e83817ba9d011d36b4c063881');\n",
     "INSERT INTO linggan_local_schema_migration (migration_id,migration_sha256) VALUES ('0222_historical_image_inventory','fe708de1a048635688031fbdde4918b54985c2e01485e0b2ed384c8ca550acd2');\n",
-    "INSERT INTO linggan_local_schema_migration (migration_id,migration_sha256) VALUES ('0150_collection_run_comment_target','c1d380d7085bd2f1a0cafe15a42cbe969e7e2ad1060f444d1c41ce92071c6425');\n",
+    "INSERT INTO linggan_local_schema_migration (migration_id,migration_sha256) VALUES ('0150_collection_run_comment_target','efb60e2d266d9c6e9b162a335ff5e30dafc38ac508260c069172865911c93ea4');\n",
 );
 
 pub fn coverage_layer(capability: &str, acquired: i64) -> serde_json::Value {
