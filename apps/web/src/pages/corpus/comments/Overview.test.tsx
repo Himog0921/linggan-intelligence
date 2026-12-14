@@ -15,7 +15,7 @@ describe('B-04 评论研究概览', () => {
     expect(metrics).toHaveTextContent('100'); expect(metrics).toHaveTextContent('已有 200 条原始评论 · 0 条待索引');
     expect(within(metrics).getByText('昨日首次观察')).toBeInTheDocument();
     expect(screen.getByRole('region', { name: '评论观察趋势' })).toBeVisible();
-    expect(screen.getByRole('button', { name: '有数据以来' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: '自动（近 56 天内）' })).toHaveAttribute('aria-pressed', 'true');
     await screen.findAllByText('作业拖拉', { exact: false });
     expect(screen.getByRole('heading', { name: /已有依据的用户问题/ })).toBeVisible();
     expect(screen.getByRole('heading', { name: /近期研究信号/ })).toBeVisible();

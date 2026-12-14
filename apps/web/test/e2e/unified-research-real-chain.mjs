@@ -34,7 +34,8 @@ try {
   assert.equal(await page.getByRole('button',{name:'表格',exact:true}).getAttribute('aria-pressed'),'true');
   await page.getByRole('button',{name:'近 56 天',exact:true}).click();await page.getByRole('button',{name:'图表',exact:true}).click();
   await page.getByRole('region',{name:'评论观察趋势',exact:true}).getByRole('img',{name:/^近56天，首次观察\d+条评论/}).waitFor();
-  await page.getByRole('button',{name:'有数据以来',exact:true}).click();
+  await page.getByRole('button',{name:'自动（近 56 天内）',exact:true}).click();
+  await chart.getByRole('img',{name:/^\d{4}\/\d{2}\/\d{2} — \d{4}\/\d{2}\/\d{2}.*首次观察/}).waitFor();
  });
  await step('save, reload and pause comment research scheduling without creating a run', async () => {
   // B-04: research records moved from the sidebar to the context-bar entry and its dialog.

@@ -27,7 +27,7 @@ function useBox<T extends HTMLElement>() {
 }
 
 /** B-04 trend: ink bars (first observed comments) + signal curve with fading area, drawn at the container's real pixel size. */
-function Chart({ rows, range }: { rows: Day[]; range: SeriesRange }) {
+function Chart({ rows, period }: { rows: Day[]; period: string }) {
   const [ref, box] = useBox<HTMLDivElement>();
   const gradient = useId().replace(/:/g, '');
   const W = Math.max(320, box.width || 1000), H = Math.max(150, box.height || 194);
@@ -42,7 +42,7 @@ function Chart({ rows, range }: { rows: Day[]; range: SeriesRange }) {
   const ticks = rows.map((_, i) => i).filter(i => (rows.length - 1 - i) % every === 0);
   const cTotal = rows.reduce((n, r) => n + r.comments, 0), sTotal = rows.reduce((n, r) => n + r.signals, 0);
   const barWidth = Math.min(10, step * .42);
-  const label = `${range === 'fit' ? '自最早数据起' : `近${range}天`}，首次观察${cTotal}条评论，写入${sTotal}条研究信号。可切换表格查看逐日数据。`;
+  const label = `${period}，首次观察${cTotal}条评论，写入${sTotal}条研究信号。可切换表格查看逐日数据。`;
   return <div ref={ref} className={c('chart-wrap')}>
     <svg viewBox={`0 0 ${W} ${H}`} width={W} height={H} role="img" aria-label={label}>
       <defs><linearGradient id={gradient} x1="0" y1="0" x2="0" y2="1"><stop offset="0%" style={{ stopColor: 'var(--lgi-signal)' }} stopOpacity=".17" /><stop offset="100%" style={{ stopColor: 'var(--lgi-signal)' }} stopOpacity="0" /></linearGradient></defs>
@@ -66,6 +66,7 @@ export function ObservationSeries({ series, range, view, onRange, onView }: {
 }) {
   const points = rangePoints(series?.points ?? [], range);
   const rows: Day[] = points.map(p => ({ date: p.date, comments: Math.max(0, p.newObservedCommentCount ?? 0), signals: Math.max(0, p.acceptedSignalCount ?? 0), coverage: coverageLabel(p.observationCoverage) }));
+  const dates = rows.length ? `${slashDate(rows[0]!.date)} — ${slashDate(rows.at(-1)!.date)}` : '';
   return <section className={c('ov-cell chart-col')} aria-label="评论观察趋势">
     <div className={c('chart-toolbar')}>
       <div className={c('legend')}><span><i />首次观察评论</span><span><i className={c('line-key')} />研究信号写入</span>
@@ -78,12 +79,12 @@ export function ObservationSeries({ series, range, view, onRange, onView }: {
       </div>
     </div>
     {!rows.length ? <div className={c('chart-wrap')}><EmptyState kind="no_material" title="当前没有可读取的评论观察序列" /></div>
-      : view === 'chart' ? <Chart rows={rows} range={range} />
+      : view === 'chart' ? <Chart rows={rows} period={range === 'fit' ? dates : `近${range}天`} />
       : <div className={c('chart-table')}><table><caption className="v7-sr-only">每日评论与研究信号</caption>
         <thead><tr><th scope="col">日期</th><th scope="col" className={c('num')}>首次观察评论</th><th scope="col" className={c('num')}>研究信号写入</th><th scope="col">完整性</th></tr></thead>
         <tbody>{[...rows].reverse().map(r => <tr key={r.date}><td>{r.date}</td><td className={c('num')}>{r.coverage === '无记录' && !r.comments ? '—' : r.comments}</td><td className={c('num')}>{r.signals}</td><td>{r.coverage}</td></tr>)}</tbody>
       </table></div>}
-    <div className={c('chart-status')}>{rows.length ? `${slashDate(rows[0]!.date)} — ${slashDate(rows.at(-1)!.date)} · 按日汇总${range === 'fit' ? ' · 从最早一条评论前两天开始' : ''}` : ''}</div>
+    <div className={c('chart-status')}>{dates ? `${dates} · 按日汇总${range === 'fit' ? ' · 根据评论或研究信号自动选取' : ''}` : ''}</div>
     <p className="v7-sr-only">每日观察是来源事件，研究信号按写入时间统计。两条序列具有独立纵轴，不代表当日转化率；范围按 Asia/Shanghai。</p>
   </section>;
 }
