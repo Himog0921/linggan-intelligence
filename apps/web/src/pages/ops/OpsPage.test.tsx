@@ -76,7 +76,7 @@ beforeEach(() => {
       return Response.json({ items: Array.from({ length: pickerCount }, (_, i) => ({
         ref: 'candidate-' + i, accountRef: 'my-xhs', accountName: '合成账号', title: '跨页笔记' + i,
         businessDate: '2026-10-18', hasDetail: i === 0, hasPreview: i === 0,
-        lastDecisionCode: i === 0 ? 'within_authorization' : null, queueState: i === 0 ? 'completed' : null,
+        lastDecisionCode: i === 0 ? (missingAuthor ? 'ops_sync_author_identity_unresolved' : 'within_authorization') : null, queueState: i === 0 ? 'completed' : null,
       })) });
     }
     if (endpoint === 'session') return new Response(JSON.stringify({ member: { ref: 'member-1', displayName: '合成成员', role: sessionRole } }), { headers: { 'Content-Type': 'application/json' } });
@@ -86,6 +86,13 @@ beforeEach(() => {
         requestRef: input.requestId, outcome: 'accepted', code: 'accepted',
         recordRef: 'created-account', resultingVersion: 1, replayed: false,
       } }), { status: 201, headers: { 'Content-Type': 'application/json' } });
+    }
+    if (endpoint === 'operator-changes' && options?.method === 'POST') {
+      const input = JSON.parse(String(options.body));
+      return Response.json({ receipt: {
+        requestRef: input.requestId, outcome: 'accepted', code: 'accepted',
+        recordRef: 'pub', resultingVersion: 2, replayed: false,
+      } });
     }
     if (endpoint === 'operating-status' && options?.method === 'POST') {
       const input = JSON.parse(String(options.body));
@@ -581,4 +588,27 @@ it('submits exactly the two selected notes across pages and keeps both titles on
   expect(dialog.getByText('测试发布标题')).toBeInTheDocument();
   expect(dialog.getByText('另一页的发布')).toBeInTheDocument();
   expect(requestBodies).toEqual([expect.objectContaining({ publicationRefs: ['pub', 'pub-51'] })]);
+});
+
+it('shows the latest rejection alongside an existing preview in the cross-page picker', async () => {
+  missingAuthor = true;
+  show();
+  await screen.findByRole('button', { name: '查看发布记录：测试发布标题' });
+  fireEvent.click(screen.getByRole('button', { name: '同步数据' }));
+  const dialog = within(screen.getByRole('dialog'));
+  fireEvent.click(dialog.getByRole('button', { name: '全部结果' }));
+  expect(await dialog.findByText('上次缺少作者身份 · 已有详情和预览')).toBeInTheDocument();
+});
+
+it('drops only the deleted note from a multi-note selection', async () => {
+  twoPublications = true;
+  show();
+  await screen.findByRole('checkbox', { name: '勾选笔记：测试发布标题' });
+  fireEvent.click(screen.getByRole('checkbox', { name: '全选本页可同步笔记' }));
+  const actions = screen.getByRole('group', { name: '发布记录「测试发布标题」' });
+  fireEvent.click(within(actions).getByRole('button', { name: '删除' }));
+  fireEvent.click(screen.getByRole('button', { name: '确认删除' }));
+  await screen.findByText(/已删除发布登记/);
+  expect(screen.getByRole('checkbox', { name: '勾选笔记：测试发布标题' })).not.toBeChecked();
+  expect(screen.getByRole('checkbox', { name: '勾选笔记：第二篇发布' })).toBeChecked();
 });

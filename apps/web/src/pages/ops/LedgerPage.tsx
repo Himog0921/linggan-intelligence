@@ -1,7 +1,7 @@
 import { IntelligenceIcon } from '../../shared/IntelligenceIcon';
 import { useOpsLeave } from './useOpsLeave';
 import { ActionButton } from '../../shared/ActionButton';
-import { humanMoment } from '../../shared/formatting';
+import { formatCountBoundary, humanMoment } from '../../shared/formatting';
 import { FindField } from '../../shared/FindField';
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -292,6 +292,7 @@ export function LedgerPage({
   const syncFilters = new URLSearchParams(params);
   syncFilters.delete("page");
   const checked = useCheckedNotes(syncFilters.toString());
+  const checkedCount = formatCountBoundary(checked.notes.size).display;
   const here = syncPublications.filter(item => checked.notes.has(item.ref)).length;
   const syncAvailable = params.get("platform") !== "douyin" && (role === "admin" || syncAccountRefs.size > 0);
   const followerTop = Math.max(0, ...accountItems.map(item => item.followerCount ?? 0));
@@ -430,7 +431,7 @@ export function LedgerPage({
                   params: { ...Object.fromEntries(syncFilters), domain: business },
                   checked: [...checked.notes.values()], clear: checked.clear,
                 } })}>
-                <IntelligenceIcon name="refresh" size={16}/>{checked.notes.size ? `同步数据（${checked.notes.size}）` : "同步数据"}
+                <IntelligenceIcon name="refresh" size={16}/>{checked.notes.size ? `同步数据（${checkedCount}）` : "同步数据"}
               </ActionButton>
               <ActionButton type="button" disabled={!pubs.data?.items.length} title={!pubs.data?.items.length ? "当前筛选下没有可选择的发布记录" : undefined} onClick={() => { if (pubs.data) setBatchViews(pubs.data.items); }}>
                 批量补阅读量
@@ -594,7 +595,7 @@ export function LedgerPage({
               ? `第 ${pubs.data.page} / ${Math.max(pubs.data.totalPages, 1)} 页 · 共 ${pubs.data.total.toLocaleString("zh-CN")} 条 · 每页最多 ${pubs.data.pageSize} 条`
               : ""}
           </span>
-          {checked.notes.size > 0 ? <ActionButton size="compact" variant="quiet" onClick={checked.clear}>清空已选（{checked.notes.size}）</ActionButton> : null}
+          {checked.notes.size > 0 ? <ActionButton size="compact" variant="quiet" onClick={checked.clear}>清空已选（{checkedCount}）</ActionButton> : null}
           <ActionButton
             type="button"
             id="ops-prev"
@@ -655,12 +656,14 @@ export function LedgerPage({
       {editDaily ? <NativeDailyDialog item={editDaily} pushCardsOnly={pushCardsOnly} close={() => setEditDaily(null)} /> : null}
       {editedPublication ? <NativePublicationEditDialog publication={editedPublication.item} focusLink={editedPublication.focusLink} accounts={publishable} viewerRef={viewerRef}
         close={() => setEditedPublication(null)} saved={(message, url) => {
+          checked.toggle([choice(editedPublication.item)], false);
           setPublicationNotice(message);
           setCorrectedPublication(url && editedPublication.item.platform === "xhs"
             ? { ...editedPublication.item, url } : null);
         }} /> : null}
       {publicationLifecycle ? <NativePublicationLifecycleDialog publication={publicationLifecycle}
         close={() => setPublicationLifecycle(null)} saved={message => {
+          checked.toggle([choice(publicationLifecycle)], false);
           setPublicationNotice(message);
           requestAnimationFrame(() => wrap.current?.focus());
         }} /> : null}

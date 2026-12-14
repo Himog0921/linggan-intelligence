@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { formatCountBoundary } from "../../shared/formatting";
 import { ApiError } from "../../shared/api";
 import { ActionButton } from "../../shared/ActionButton";
 import * as api from "./api";
@@ -64,7 +65,7 @@ export function PublicationSyncDialog({ publications, requestRef, preselect = fa
   const count = picker.chosen.length;
   const repeated = picker.chosen.filter(item => item.hasDetail).length;
   const selectionHint = count > batchLimit ? `每批最多 ${batchLimit} 条，请缩小日期范围或取消部分勾选。`
-    : repeated ? `已选笔记中有 ${repeated} 条已有详情，提交后将重新核验。` : "";
+    : repeated ? `已选笔记中有 ${formatCountBoundary(repeated).display} 条已有详情，提交后将重新核验。` : "";
 
   useEffect(() => {
     if (!requestRef) return;
@@ -129,7 +130,7 @@ export function PublicationSyncDialog({ publications, requestRef, preselect = fa
     actions={<>
       <ActionButton onClick={leave} disabled={locked}>{selecting ? "取消" : "关闭"}</ActionButton>
       {selecting ? <ActionButton type="submit" variant="primary" disabled={!picker.ready && !unconfirmed} busy={submitting}>
-        {unconfirmed ? "重试同一批请求" : count ? `提交同步（${count}）` : "提交同步"}
+        {unconfirmed ? "重试同一批请求" : count ? `提交同步（${formatCountBoundary(count).display}）` : "提交同步"}
       </ActionButton> : <ActionButton onClick={refresh} busy={refreshing}>刷新执行状态</ActionButton>}
     </>}>
     {selecting ? <PickerRows picker={picker} locked={locked}/> : receipt ? <SyncResult receipt={receipt} publications={origins} authorAction={authorAction} /> : null}
@@ -144,13 +145,13 @@ function SyncResult({ receipt, publications, authorAction }: {
   const origins = new Map(publications.map(item => [item.ref, item]));
   const queued = receipt.items.filter(item => item.decision === "accepted" || item.decision === "existing").length;
   return <section className={`${styles.receipt} ${c("ops-sync-result")}`} aria-live="polite">
-    <p className={c("ops-sync-receipt")}>命令回执 {ref(receipt.requestRef)} · {receipt.replayed ? "已重放原命令" : "已写入本次命令"} · 进入采集链 {queued} / {receipt.selectedCount} 条</p>
+    <p className={c("ops-sync-receipt")}>命令回执 {ref(receipt.requestRef)} · {receipt.replayed ? "已重放原命令" : "已写入本次命令"} · 进入采集链 {formatCountBoundary(queued).display} / {formatCountBoundary(receipt.selectedCount).display} 条</p>
     <ul>
       {receipt.items.map(item => {
         const origin = origins.get(item.publicationRef);
         const correct = origin && item.code === api.missingSyncAuthorCode ? authorAction?.(origin) : undefined;
         return <li key={item.publicationRef}>
-          {origin ? <SyncIdentity item={origin} /> : null}
+          {origin ? <SyncIdentity item={origin} /> : <span>发布编号 {ref(item.publicationRef)}</span>}
           <div><Tag tone={tone(item)}>{decisionLabel[item.decision]}</Tag><strong>{syncLabels[item.execution.state]}</strong></div>
           {item.execution.state === "author_mismatch" ? <small>
             {item.execution.observedAuthor ? `实际作者为「${item.execution.observedAuthor}」。` : "笔记作者与登记账号不一致。"}请修改发布链接。

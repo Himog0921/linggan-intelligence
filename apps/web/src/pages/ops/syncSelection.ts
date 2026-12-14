@@ -24,14 +24,21 @@ export function choiceTitle(item: Choice) {
 export function unsubmitted(item: Choice) {
   return !item.lastDecisionCode && !item.hasDetail && !item.queueState && !item.hasPreview;
 }
+const previousProblems: Record<string, string> = {
+  [api.missingSyncAuthorCode]: "上次缺少作者身份",
+  ops_sync_content_identity_unresolved: "上次未识别笔记",
+  ops_sync_content_identity_conflict: "上次笔记链接不一致",
+  ops_sync_execution_locator_unavailable: "上次缺少有效链接",
+  ops_sync_account_unassigned: "上次账号未分配",
+  ops_sync_domain_unassigned: "上次未分配业务",
+};
 export function choiceStatus(item: Choice) {
   const running = item.queueState === "queued" || item.queueState === "leased";
-  const facts = item.hasDetail ? item.hasPreview ? "详情和图片已回写" : "已有详情，暂无预览" : "";
-  if (running) return facts ? `再次同步中 · ${facts}` : "同步中";
-  if (facts) return facts;
-  if (item.lastDecisionCode === "ops_sync_author_identity_unresolved") return "上次缺少作者身份";
-  if (item.lastDecisionCode === "ops_sync_content_identity_unresolved") return "上次未识别笔记";
-  return unsubmitted(item) ? "未提交" : "已提交，暂无详情";
+  const facts = item.hasDetail ? item.hasPreview ? "已有详情和预览" : "已有详情，暂无预览"
+    : item.hasPreview ? "已有预览" : "";
+  const latest = running ? (facts ? "再次同步中" : "同步中")
+    : previousProblems[item.lastDecisionCode ?? ""] ?? (item.queueState === "cancelled" ? "上次已停止" : "");
+  return [latest, facts].filter(Boolean).join(" · ") || (unsubmitted(item) ? "未提交" : "已提交，暂无详情");
 }
 
 export function useCheckedNotes(scope: string) {
