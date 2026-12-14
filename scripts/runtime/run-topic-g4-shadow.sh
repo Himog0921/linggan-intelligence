@@ -20,6 +20,21 @@ if [[ ! -d "$LINGGAN_LOCAL_MEDIA_ROOT" || ! -r "$LINGGAN_LOCAL_MEDIA_ROOT" || ! 
   exit 1
 fi
 
+# WeMM loads about 5 GiB of weights before inference on this host. Defer optional work
+# unless macOS reports normal pressure and room for the measured peak.
+pressure="$(sysctl -n kern.memorystatus_vm_pressure_level 2>/dev/null || true)"
+has_headroom="$(memory_pressure -Q 2>/dev/null | awk '
+  /^System-wide memory free percentage:/ && $NF ~ /^[0-9]+%$/ {
+    sub(/%$/, "", $NF)
+    headroom = $NF + 0
+    if (headroom >= 55 && headroom <= 100) print "yes"
+  }
+' || true)"
+if [[ "$pressure" != 1 || "$has_headroom" != yes ]]; then
+  print -r -- "topic G4 deferred: insufficient memory headroom"
+  exit 0
+fi
+
 marker="$LINGGAN_SUPPORT_DIR/runtime-drain/topic-g4-shadow-since"
 if [[ ! -f "$marker" ]]; then
   umask 077

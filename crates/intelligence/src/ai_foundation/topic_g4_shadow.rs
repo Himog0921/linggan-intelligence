@@ -5,7 +5,7 @@ mod source;
 
 use crate::{
     model_settings::ModelError,
-    pi_adapter::{PiAdapter, WEMM_MAX_TEXTS, WEMM_REVISION},
+    pi_adapter::{PiAdapter, WEMM_REVISION},
 };
 use catalog::Catalog;
 use linggan_storage_postgres::Database;
@@ -17,6 +17,8 @@ use uuid::Uuid;
 
 const ENCODING_VERSION: &str = "topic-g4-label-definition-inclusions.v1";
 pub const MAX_WINDOWS: u32 = 8;
+// Keep optional G4 inference batches small when the production database shares the host.
+const EMBEDDING_BATCH_SIZE: usize = 4;
 
 pub struct Selection {
     pub domain: Uuid,
@@ -216,7 +218,7 @@ async fn process_once(
     tx.commit().await?;
 
     if !index.missing.is_empty() {
-        let batch = &index.missing[..index.missing.len().min(WEMM_MAX_TEXTS)];
+        let batch = &index.missing[..index.missing.len().min(EMBEDDING_BATCH_SIZE)];
         let inputs: Vec<_> = batch.iter().map(|item| item.text.clone()).collect();
         match adapter.embed_wemm_documents(&inputs).await {
             Ok(vectors) => {
@@ -308,7 +310,7 @@ async fn rank_signals(
     index: &catalog::Index,
 ) -> Result<Value, ShadowError> {
     let mut results = Vec::with_capacity(signals.len());
-    for chunk in signals.chunks(WEMM_MAX_TEXTS) {
+    for chunk in signals.chunks(EMBEDDING_BATCH_SIZE) {
         let texts: Vec<_> = chunk
             .iter()
             .map(|signal| signal.statement.clone())

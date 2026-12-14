@@ -134,7 +134,7 @@ class GuardContracts(unittest.TestCase):
         value = plistlib.loads(file.read_bytes())
         self.assertEqual(value["ProgramArguments"], ["/bin/zsh", str(self.root / "scripts/runtime/run-topic-g4-shadow.sh")])
         self.assertTrue(value["RunAtLoad"])
-        self.assertEqual(value["StartInterval"], 120)
+        self.assertEqual(value["StartInterval"], 900)
         self.assertNotIn("KeepAlive", value)
 
     def test_signal_zero_checks_a_real_owned_pid_without_sending_a_signal(self):
@@ -182,7 +182,16 @@ class TopicG4Launch(unittest.TestCase):
             )
             binary.write_text('#!/bin/sh\nprintf "%s\\n" "$LINGGAN_LOCAL_MEDIA_ROOT" "$@"\n')
             binary.chmod(0o700)
-            env = dict(os.environ, LINGGAN_RUNTIME_DIR=str(runtime), LINGGAN_SUPPORT_DIR=str(support))
+            tools = Path(directory) / "bin"
+            tools.mkdir()
+            sysctl = tools / "sysctl"
+            sysctl.write_text('#!/bin/sh\nprintf "%s\\n" "${TEST_PRESSURE}"\n')
+            sysctl.chmod(0o700)
+            memory = tools / "memory_pressure"
+            memory.write_text('#!/bin/sh\nprintf "System-wide memory free percentage: %s%%\\n" "${TEST_HEADROOM}"\n')
+            memory.chmod(0o700)
+            env = dict(os.environ, LINGGAN_RUNTIME_DIR=str(runtime), LINGGAN_SUPPORT_DIR=str(support),
+                       PATH=f"{tools}:{os.environ['PATH']}", TEST_PRESSURE="1", TEST_HEADROOM="55")
 
             def run_tick():
                 return subprocess.run(["/bin/zsh", "-f", str(wrapper)], env=env, text=True,
@@ -197,6 +206,13 @@ class TopicG4Launch(unittest.TestCase):
             self.assertFalse(marker.exists())
 
             media.mkdir()
+            for pressure, headroom in (("2", "75"), ("1", "54"), ("", "75"), ("1", "")):
+                env.update(TEST_PRESSURE=pressure, TEST_HEADROOM=headroom)
+                deferred = run_tick()
+                self.assertEqual(deferred.returncode, 0, deferred.stderr)
+                self.assertIn("deferred: insufficient memory headroom", deferred.stdout)
+                self.assertFalse(marker.exists())
+            env.update(TEST_PRESSURE="1", TEST_HEADROOM="55")
             first = run_tick()
             self.assertEqual(first.returncode, 0, first.stderr)
             self.assertRegex(marker.read_text(), r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\n$")

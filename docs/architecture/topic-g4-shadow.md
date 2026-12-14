@@ -10,7 +10,7 @@
 
 ## 无人值守运行
 
-本地发布安装 `com.linggan-intelligence.topic-g4-shadow`。启用后，launchd 在加载时及随后每 120 秒运行一轮，每轮最多处理 ADHD 的 4 个窗口。首次启动把起算时间保存在 `runtime-drain/topic-g4-shadow-since`，后续重启和发布沿用该时间。初次安装默认禁用，发布保留已有的启用状态。
+本地发布安装 `com.linggan-intelligence.topic-g4-shadow`。启用后，launchd 在加载时及随后每 15 分钟检查一次，每轮最多处理 ADHD 的 4 个窗口。只有 macOS 内存压力正常且 `memory_pressure -Q` 显示可用比例至少 55% 时才运行。首次启动把起算时间保存在 `runtime-drain/topic-g4-shadow-since`，后续重启和发布沿用该时间。初次安装默认禁用，发布保留已有的启用状态。
 
 旁路沿用正式服务的数据库和 `$LINGGAN_SUPPORT_DIR/media`。媒体根目录不可用时，本轮在写入前退出，下轮继续检查。部署排空期间会同时停掉旁路任务。日志位于 `$LINGGAN_SUPPORT_DIR/runtime-logs` 中的 `topic-g4-shadow.out.log` 和 `topic-g4-shadow.err.log`。
 
@@ -34,7 +34,7 @@ export LINGGAN_LOCAL_MEDIA_ROOT="${LINGGAN_SUPPORT_DIR:-$HOME/Library/Applicatio
 ./target/debug/linggan-topic-g4-shadow --domain "$domain_ref" --receipt "$window_ref"
 ```
 
-`--apply` 每轮补至多 32 项定义向量，按结果接纳时间处理至多 8 个窗口。可用 `--limit` 缩小窗口批量。手动持续模式在每轮后间隔一分钟，按 Ctrl-C 停止。时间范围建议写明 UTC 偏移，方便按同一时间点复跑。常规发布构建提供 `target/release/linggan-topic-g4-shadow`。
+`--apply` 每轮补至多 4 项定义向量，信号编码也以 4 条为一批。随后按结果接纳时间处理至多 8 个窗口。可用 `--limit` 缩小窗口批量。手动持续模式在每轮后间隔一分钟，按 Ctrl-C 停止。时间范围建议写明 UTC 偏移，方便按同一时间点复跑。常规发布构建提供 `target/release/linggan-topic-g4-shadow`。
 
 ## 读数与故障定位
 

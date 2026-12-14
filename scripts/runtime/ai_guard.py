@@ -205,7 +205,7 @@ def plist(args):
              "StandardErrorPath": str(Path(logs) / (logname + ".err.log"))}
     if binary == "linggan-topic-g4-shadow":
         value["ProgramArguments"] = ["/bin/zsh", str(Path(runtime) / "scripts/runtime/run-topic-g4-shadow.sh")]
-        value["StartInterval"] = 120
+        value["StartInterval"] = 900
         del value["KeepAlive"]
     if binary in ("linggan-worker", "linggan-ai-worker"):
         need(re.fullmatch("[1-9][0-9]{0,5}", grace_seconds) is not None)
