@@ -1,11 +1,12 @@
 import { useState, type FormEvent } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ActionButton } from '../../../shared/ActionButton';
 import { InlineNotice } from '../../../shared/InlineNotice';
 import {
   createV2ManualSeed,
   opportunityV2ErrorMessage,
   readV2ManualSeeds,
+  retryV2CandidateRefresh,
   saveV2Policy,
   withdrawV2ManualSeed,
 } from './api';
@@ -21,6 +22,30 @@ const fallbackPresets: Array<{ label: string; order: [FallbackSourceKind, Fallba
   { label: '我方爆款 → 外部爆款 → 评论需求', order: ['own_hit', 'external_hit', 'comment_problem'] },
 ];
 
+type AdminReceipt = { message: string; refresh: string | null };
+
+function SavedNotice({ domain, receipt }: { domain: string; receipt: AdminReceipt }) {
+  const client = useQueryClient();
+  const retry = useMutation({
+    mutationFn: () => retryV2CandidateRefresh(domain),
+    retry: false,
+    onSuccess: () => client.invalidateQueries({ queryKey: ['opportunity', 'v2', 'week', domain] }),
+  });
+  const state = retry.data ?? receipt.refresh;
+  const refreshed = state === 'updated' || state === 'unchanged';
+  return <>
+    <InlineNotice>{receipt.message}</InlineNotice>
+    {refreshed ? (retry.isSuccess ? <InlineNotice>候选池已刷新。</InlineNotice> : null)
+      : <InlineNotice tone="warning" action={
+        <ActionButton type="button" size="compact" variant="outline" disabled={retry.isPending} onClick={() => retry.mutate()}>
+          {retry.isPending ? '正在刷新…' : '重试刷新候选池'}
+        </ActionButton>
+      }>
+        {retry.isError ? '候选池刷新仍未确认' : state === 'failed' ? '候选池刷新失败' : '候选池刷新结果未知'}，无需重复提交。
+      </InlineNotice>}
+  </>;
+}
+
 function ManualSeedPanel({ domain, currentWeek, onClose }: { domain: string; currentWeek: string; onClose: () => void }) {
   const client = useQueryClient();
   const [title, setTitle] = useState('');
@@ -30,7 +55,7 @@ function ManualSeedPanel({ domain, currentWeek, onClose }: { domain: string; cur
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState<string | null>(null);
+  const [success, setSuccess] = useState<AdminReceipt | null>(null);
 
   const seeds = useQuery({
     queryKey: ['opportunity', 'v2', 'manual-seeds', domain],
@@ -48,7 +73,7 @@ function ManualSeedPanel({ domain, currentWeek, onClose }: { domain: string; cur
     setError(null);
     setSuccess(null);
     try {
-      const { placement } = await createV2ManualSeed(domain, {
+      const { placement, refresh } = await createV2ManualSeed(domain, {
         title: title.trim(),
         angle: angle.trim() || null,
         referenceUrl: referenceUrl.trim() || null,
@@ -59,9 +84,10 @@ function ManualSeedPanel({ domain, currentWeek, onClose }: { domain: string; cur
       setAngle('');
       setReferenceUrl('');
       setNote('');
-      setSuccess(placement === 'extra_seat' ? '已补入本周名单，本周名额增加 1 个。'
+      const message = placement === 'extra_seat' ? '已补入本周名单，本周名额增加 1 个。'
         : placement === 'current_week' ? '已补入本周名单，使用已有空位。'
-        : '已加入人工加塞候选池。');
+        : '已加入人工加塞候选池。';
+      setSuccess({ message, refresh });
       await Promise.all([
         client.invalidateQueries({ queryKey: ['opportunity', 'v2', 'manual-seeds', domain] }),
         client.invalidateQueries({ queryKey: ['opportunity', 'v2', 'week', domain] }),
@@ -78,8 +104,8 @@ function ManualSeedPanel({ domain, currentWeek, onClose }: { domain: string; cur
     setError(null);
     setSuccess(null);
     try {
-      await withdrawV2ManualSeed(domain, seedRef, '管理员手动撤回');
-      setSuccess('已撤回该条人工加塞。');
+      const refresh = await withdrawV2ManualSeed(domain, seedRef, '管理员手动撤回');
+      setSuccess({ message: '已撤回该条人工加塞。', refresh });
       await Promise.all([
         client.invalidateQueries({ queryKey: ['opportunity', 'v2', 'manual-seeds', domain] }),
         client.invalidateQueries({ queryKey: ['opportunity', 'v2', 'week', domain] }),
@@ -99,7 +125,7 @@ function ManualSeedPanel({ domain, currentWeek, onClose }: { domain: string; cur
       <ActionButton size="compact" variant="quiet" onClick={onClose}>收起</ActionButton>
     </div>
     {error ? <InlineNotice tone="error">{error}</InlineNotice> : null}
-    {success ? <InlineNotice>{success}</InlineNotice> : null}
+    {success ? <SavedNotice domain={domain} receipt={success} /> : null}
     <form className={styles.adminForm} onSubmit={e => void submit(e)}>
       <label className={styles.adminField}>
         <span>选题标题 *</span>
@@ -159,7 +185,7 @@ function PolicyPanel({ domain, initialPolicy, onClose }: { domain: string; initi
   const [fallbackKey, setFallbackKey] = useState(initialPolicy.fallbackOrder.join(','));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState<string | null>(null);
+  const [success, setSuccess] = useState<AdminReceipt | null>(null);
 
   const pctSum = (Number(ownHitPct) || 0) + (Number(externalHitPct) || 0) + (Number(commentProblemPct) || 0);
 
@@ -176,7 +202,7 @@ function PolicyPanel({ domain, initialPolicy, onClose }: { domain: string; initi
     setError(null);
     setSuccess(null);
     try {
-      const saved = await saveV2Policy(domain, {
+      const { policy: saved, refresh } = await saveV2Policy(domain, {
         weeklyQuota: Number(weeklyQuota),
         ownHitPct: Number(ownHitPct),
         externalHitPct: Number(externalHitPct),
@@ -187,7 +213,7 @@ function PolicyPanel({ domain, initialPolicy, onClose }: { domain: string; initi
         fallbackOrder,
       });
       setSavedVersion(saved.version);
-      setSuccess(`已保存策略 v${saved.version}，下次周一自动选题及本领域候选刷新立即生效。`);
+      setSuccess({ message: `已保存策略 v${saved.version}，将在下次周选时使用。`, refresh });
       await client.invalidateQueries({ queryKey: ['opportunity', 'v2', 'week', domain] });
     } catch (err) {
       setError(opportunityV2ErrorMessage(err));
@@ -202,7 +228,7 @@ function PolicyPanel({ domain, initialPolicy, onClose }: { domain: string; initi
       <ActionButton size="compact" variant="quiet" onClick={onClose}>收起</ActionButton>
     </div>
     {error ? <InlineNotice tone="error">{error}</InlineNotice> : null}
-    {success ? <InlineNotice>{success}</InlineNotice> : null}
+    {success ? <SavedNotice domain={domain} receipt={success} /> : null}
     <form className={styles.adminForm} onSubmit={e => void submit(e)}>
       <div className={styles.adminGrid}>
         <label className={styles.adminField}>

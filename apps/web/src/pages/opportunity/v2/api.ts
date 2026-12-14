@@ -88,9 +88,9 @@ export function readV2Policy(domain: string, signal?: AbortSignal): Promise<Topi
   return read(`${domainPath(domain)}/policy`, root => topicPoolPolicy(obj(root, 'policy')), signal);
 }
 
-export async function saveV2Policy(domain: string, policy: Omit<TopicPoolPolicy, 'version'>): Promise<TopicPoolPolicy> {
+export async function saveV2Policy(domain: string, policy: Omit<TopicPoolPolicy, 'version'>) {
   const raw = await requestJson(`${domainPath(domain)}/policy`, { method: 'PUT', body: policy });
-  return decode(raw, root => topicPoolPolicy(obj(root, 'policy')));
+  return decode(raw, root => ({ policy: topicPoolPolicy(obj(root, 'policy')), refresh: optStr(root, 'candidateRefresh') }));
 }
 
 export function readV2ManualSeeds(domain: string, signal?: AbortSignal): Promise<ManualSeedRecord[]> {
@@ -99,14 +99,22 @@ export function readV2ManualSeeds(domain: string, signal?: AbortSignal): Promise
 
 export async function createV2ManualSeed(domain: string, input: ManualSeedInput) {
   const raw = await requestJson(`${domainPath(domain)}/manual-seeds`, { method: 'POST', body: input });
-  return decode(raw, root => ({ item: manualSeedRecord(obj(root, 'item')), placement: optStr(root, 'placement') }));
+  return decode(raw, root => ({
+    item: manualSeedRecord(obj(root, 'item')), placement: optStr(root, 'placement'), refresh: optStr(root, 'candidateRefresh'),
+  }));
 }
 
-export async function withdrawV2ManualSeed(domain: string, seedRef: string, reason?: string): Promise<void> {
-  await requestJson(`${domainPath(domain)}/manual-seeds/${encodeURIComponent(seedRef)}`, {
+export async function withdrawV2ManualSeed(domain: string, seedRef: string, reason?: string) {
+  const raw = await requestJson(`${domainPath(domain)}/manual-seeds/${encodeURIComponent(seedRef)}`, {
     method: 'DELETE',
     body: reason ? { reason } : {},
   });
+  return decode(raw, root => optStr(root, 'candidateRefresh'));
+}
+
+export async function retryV2CandidateRefresh(domain: string) {
+  const raw = await requestJson(`${domainPath(domain)}/candidates/refresh`, { method: 'POST' });
+  return decode(raw, root => str(root, 'candidateRefresh'));
 }
 
 interface PageQuery { cursor?: string | null; limit?: number }

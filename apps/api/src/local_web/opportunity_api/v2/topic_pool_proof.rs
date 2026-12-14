@@ -290,6 +290,10 @@ async fn assert_policy_rbac(
     .await;
     assert_eq!(s, StatusCode::OK, "{saved_policy}");
     assert_eq!(saved_policy["policy"]["version"], 1);
+    assert!(matches!(
+        saved_policy["candidateRefresh"].as_str(),
+        Some("updated" | "unchanged")
+    ));
     assert_eq!(saved_policy["policy"]["weeklyQuota"], 10);
 }
 
@@ -383,6 +387,7 @@ async fn multi_domain_topic_pool_item_detail_and_admin_rbac() {
     )
     .await;
     assert_eq!(s, StatusCode::CREATED, "{created_seed}");
+    assert_eq!(created_seed["candidateRefresh"], "updated");
     assert_eq!(created_seed["placement"], "candidate");
     let seed_ref = created_seed["item"]["seedRef"].as_str().unwrap().to_owned();
 
@@ -665,6 +670,87 @@ async fn multi_domain_topic_pool_item_detail_and_admin_rbac() {
         assert_eq!(reread["rules"]["externalHitLikes"], 500, "{endpoint}");
         assert_eq!(reread["rules"]["quota"], 10, "{endpoint}");
     }
+
+    // An injected publication failure must never encourage repeating a committed admin change.
+    sqlx::raw_sql(
+        "CREATE FUNCTION reject_candidate_refresh() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN RAISE EXCEPTION 'simulated_candidate_failure'; END $$;
+         CREATE TRIGGER fail_candidate_refresh BEFORE INSERT ON linggan_topic_pool_candidate_generation
+         FOR EACH ROW EXECUTE FUNCTION reject_candidate_refresh();",
+    )
+    .execute(db.pool())
+    .await
+    .unwrap();
+    let policy_uri = format!("{domain_uri}/policy");
+    let seeds_uri = format!("{domain_uri}/manual-seeds");
+    let retry_uri = format!("{domain_uri}/candidates/refresh");
+    let (s, policy) = send_json(
+        &router,
+        "PUT",
+        &policy_uri,
+        Some(&admin_cookie),
+        Some(&new_policy.to_string()),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(policy["policy"]["version"], 3);
+    assert_eq!(policy["candidateRefresh"], "failed");
+    let (s, created) = send_json(
+        &router,
+        "POST",
+        &seeds_uri,
+        Some(&admin_cookie),
+        Some(&late_seed.to_string()),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{created}");
+    assert_eq!(created["placement"], "extra_seat");
+    assert_eq!(created["candidateRefresh"], "failed");
+    let id = created["item"]["seedRef"].as_str().unwrap();
+    let (s, deleted) = send_json(
+        &router,
+        "DELETE",
+        &format!("{seeds_uri}/{id}"),
+        Some(&admin_cookie),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(deleted["withdrawn"], true);
+    assert_eq!(deleted["candidateRefresh"], "failed");
+    let (s, _) = send_json(&router, "POST", &retry_uri, Some(&op_cookie), None).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (s, failed) = send_json(&router, "POST", &retry_uri, Some(&admin_cookie), None).await;
+    assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(failed["code"], "candidate_refresh_failed");
+    assert!(
+        !json!([policy, created, deleted, failed])
+            .to_string()
+            .contains("simulated_candidate_failure")
+    );
+    sqlx::query("DROP TRIGGER fail_candidate_refresh ON linggan_topic_pool_candidate_generation")
+        .execute(db.pool())
+        .await
+        .unwrap();
+    let (s, refreshed) = send_json(&router, "POST", &retry_uri, Some(&admin_cookie), None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(matches!(
+        refreshed["candidateRefresh"].as_str(),
+        Some("updated" | "unchanged")
+    ));
+    let (s, reread) = send_json(&router, "GET", &policy_uri, Some(&admin_cookie), None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(reread["policy"]["version"], 3);
+    let (s, seeds) = send_json(&router, "GET", &seeds_uri, Some(&admin_cookie), None).await;
+    assert_eq!(s, StatusCode::OK);
+    let items = seeds["items"].as_array().unwrap();
+    assert_eq!(
+        items
+            .iter()
+            .filter(|i| i["seedRef"] == id && i["withdrawn"] == true)
+            .count(),
+        1
+    );
 
     let ext_pick_ref = ext_detail["pick"]["pickRef"].as_str().unwrap();
     let (s, corr_res) = send_json(

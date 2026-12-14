@@ -149,6 +149,7 @@ function setup({
   itemDetailStatus = 200,
   seeds = [],
   placement,
+  refreshFails = false,
 }: {
   page?: WeekPage;
   role?: 'admin' | 'operator';
@@ -156,9 +157,11 @@ function setup({
   itemDetail?: TopicItemDetail;
   itemDetailStatus?: number;
   seeds?: ManualSeedRecord[];
+  refreshFails?: boolean;
   placement?: 'current_week' | 'extra_seat';
 } = {}) {
   const calls: Array<{ method: string; path: string; body: unknown }> = [];
+  const candidateRefresh = refreshFails ? 'failed' : 'updated';
   let currentSeeds = [...seeds];
   let currentPolicy = { ...(page.policy ?? defaultPolicy) };
 
@@ -273,9 +276,12 @@ function setup({
           effectiveWeek: null,
         });
       }
+      if (url.pathname.endsWith('/candidates/refresh') && method === 'POST') {
+        return jsonResponse({ candidateRefresh: 'unchanged' });
+      }
       if (url.pathname.endsWith('/policy') && method === 'PUT') {
         currentPolicy = { ...(body as Omit<TopicPoolPolicy, 'version'>), version: currentPolicy.version + 1 };
-        return jsonResponse({ domainRef, policy: currentPolicy });
+        return jsonResponse({ domainRef, policy: currentPolicy, candidateRefresh });
       }
       if (url.pathname.endsWith('/manual-seeds') && method === 'GET') {
         return jsonResponse({ domainRef, items: currentSeeds });
@@ -295,14 +301,14 @@ function setup({
           withdrawn: false,
         };
         currentSeeds = [created, ...currentSeeds];
-        return jsonResponse({ item: created, placement }, 201);
+        return jsonResponse({ item: created, placement, candidateRefresh }, 201);
       }
       if (url.pathname.includes('/manual-seeds/') && method === 'DELETE') {
         const targetRef = url.pathname.split('/').pop();
         currentSeeds = currentSeeds.map(item =>
           item.seedRef === targetRef ? { ...item, withdrawn: true } : item,
         );
-        return jsonResponse({ seedRef: targetRef, withdrawn: true });
+        return jsonResponse({ seedRef: targetRef, withdrawn: true, candidateRefresh });
       }
       throw new Error(`unexpected ${method} ${url.pathname}`);
     }),
@@ -387,6 +393,31 @@ describe('多源统一选题池首页与详情', () => {
       .toMatchObject({ title: '周中补题', priorityWeek: page.week.week });
     expect(calls.filter(c => c.path.endsWith('/weeks/current'))).toHaveLength(2);
     expect(screen.queryAllByText('额外名额')).toHaveLength(placement === 'extra_seat' ? 1 : 0);
+  });
+
+  it('策略、加塞和撤回已提交时，只重试候选刷新，保留写入反馈', async () => {
+    const { calls } = setup({ role: 'admin', placement: 'extra_seat', refreshFails: true });
+    const user = userEvent.setup();
+    const retry = async (message: RegExp) => {
+      expect(await screen.findByText(message)).toBeVisible();
+      expect(screen.getByText(/候选池刷新失败/)).toBeVisible();
+      await user.click(screen.getByRole('button', { name: '重试刷新候选池' }));
+      expect(await screen.findByText(/候选池已刷新/)).toBeVisible();
+      expect(screen.getByText(message)).toBeVisible();
+    };
+    await user.click(await screen.findByRole('button', { name: '配额策略' }));
+    await user.click(screen.getByRole('button', { name: '保存新版本策略' }));
+    await retry(/已保存策略 v3/);
+    await user.click(screen.getByRole('button', { name: '人工加塞' }));
+    await user.type(screen.getByLabelText('选题标题 *'), '已保存的选题');
+    await user.click(screen.getByRole('button', { name: '加入人工加塞' }));
+    await retry(/已补入本周名单，本周名额增加 1 个/);
+    await user.click(await screen.findByRole('button', { name: '撤回' }));
+    await retry(/已撤回该条人工加塞/);
+    expect(calls.filter(c => c.method !== 'GET').map(c => [c.method, c.path.split('/').at(-1)])).toEqual([
+      ['PUT', 'policy'], ['POST', 'refresh'], ['POST', 'manual-seeds'], ['POST', 'refresh'],
+      ['DELETE', 'seed-new-1'], ['POST', 'refresh'],
+    ]);
   });
 
   it('管理员可配置配额策略（校验 100% 合计）并提交/撤回人工加塞', async () => {

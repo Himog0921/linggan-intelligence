@@ -467,6 +467,10 @@ mod tests {
                 format!("/api/local/opportunity/v2/domains/{id}/manual-seeds"),
             ),
             (
+                Method::POST,
+                format!("/api/local/opportunity/v2/domains/{id}/candidates/refresh"),
+            ),
+            (
                 Method::DELETE,
                 format!("/api/local/opportunity/v2/domains/{id}/manual-seeds/{problem}"),
             ),
