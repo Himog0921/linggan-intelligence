@@ -2554,6 +2554,8 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
     if (action === "dialog-retry") {
       const current = requireDialog();
       if (current.type === "matrix") await openMatrix();
+      else if (current.type === "compare") await openCompare();
+      else if (current.type === "identity") await openIdentity();
       else if (current.type === "saved") await openSaved();
       else if (current.type === "reader" && current.work)
         await readWork(current.work.workRef);

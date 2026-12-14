@@ -69,6 +69,39 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 describe("Topic React interaction and lifetime", () => {
+  it.each(["compare", "identity"])("弹窗读取失败后按原范围重试并展示结果 %s", async kind => {
+    window.history.replaceState(null, "", `/topics?tm=1&domainRef=${topicDomain}&platform=xhs&windowDays=30`);
+    const reads: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (path: string) => {
+      if (path.startsWith("/api/local/topic-map?")) {
+        reads.push(path);
+        if (reads.length === 1) return jsonResponse({ error: "unavailable" }, 503);
+      }
+      return jsonResponse(defaultRead(path));
+    }));
+    page();
+    await screen.findByRole("button", { name: "合成材料 0" });
+    if (kind === "compare") {
+      await userEvent.click(screen.getByRole("button", { name: "结构与表现" }));
+      await userEvent.click(screen.getByText("分布与比较", { exact: true }));
+      await userEvent.click(await screen.findByRole("checkbox", { name: "比较合成主题" }));
+    }
+    await userEvent.click(document.querySelector<HTMLButtonElement>(`[data-action="${kind}"]:not([disabled])`)!);
+    const dialog = within(await screen.findByRole("dialog"));
+    const retry = await dialog.findByRole("button", { name: "重试" });
+    expect(reads).toHaveLength(1);
+    await userEvent.click(retry);
+    expect(reads).toHaveLength(2);
+    expect(reads[1]).toBe(reads[0]);
+    const params = new URL(reads[1]!, window.location.origin).searchParams;
+    expect(params.get("domainRef")).toBe(topicDomain);
+    expect(params.get("topicRef")).toBeNull();
+    expect(params.get("platform")).toBe(kind === "compare" ? "xhs" : null);
+    expect(params.get("windowDays")).toBe(kind === "compare" ? "30" : null);
+    expect(await dialog.findByRole("heading", { name: kind === "compare" ? "合成主题" : "指定我方账号" })).toBeVisible();
+    expect(dialog.queryByRole("button", { name: "重试" })).toBeNull();
+  });
+
   it("opens an unmatched candidate with its supporting unit, source excerpt and work", async () => {
     const snapshot = topicSnapshot();
     const work = snapshot.works[0]!;
