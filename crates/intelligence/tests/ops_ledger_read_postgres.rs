@@ -157,6 +157,45 @@ async fn list_and_export_take_values_and_states_from_the_same_latest_decision() 
 }
 
 #[tokio::test]
+#[ignore = "isolated ops PostgreSQL with pg_stat_statements"]
+async fn page_and_total_share_one_filter_even_beyond_the_last_page() {
+    let db = imported("ops_read_page_total").await;
+    // The proof runner uses a dedicated database and runs its tests serially.
+    // Exclude the pool's BEGIN/ROLLBACK pair after each connection release.
+    let calls = || async {
+        sqlx::query_scalar::<_, i64>(
+            "SELECT coalesce(sum(calls), 0)::bigint FROM public.pg_stat_statements
+             WHERE dbid=(SELECT oid FROM pg_database WHERE datname=current_database())
+               AND toplevel AND query NOT LIKE '%pg_stat_statements%'
+               AND query NOT IN ('BEGIN', 'ROLLBACK')",
+        )
+        .fetch_one(db.pool())
+        .await
+        .unwrap()
+    };
+    for (page, expected_items, max_reads) in [(1, 2, 4), (2, 0, 3)] {
+        let before = calls().await;
+        let result = read_ops_publications(
+            &db,
+            OpsBusiness::All,
+            OpsPublicationFilter {
+                page,
+                hit_views: true,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        let reads = calls().await - before;
+        assert_eq!(
+            (result.total, result.total_pages, result.items.len()),
+            (2, 1, expected_items)
+        );
+        assert!(reads <= max_reads, "page {page} used {reads} statements");
+    }
+}
+
+#[tokio::test]
 #[ignore = "random isolated PostgreSQL proof; no shared database"]
 async fn publication_filters_narrow_the_kept_records_and_keep_search_literal() {
     let db = imported("ops_read_publication_filters").await;
