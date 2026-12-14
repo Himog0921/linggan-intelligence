@@ -302,64 +302,8 @@ fn page_sql() -> String {
             WHERE projection.publication_ref=p.publication_ref AND projection.publication_version=p.native_version \
             ORDER BY projection.created_at DESC LIMIT 1 \
       ) last_projection ON true \
-      LEFT JOIN LATERAL ( \
-           SELECT \
-             (SELECT CASE WHEN field.disposition='adopted' THEN field.value_text END \
-                FROM linggan_ops_publication_field_adoption field \
-               WHERE field.publication_ref=p.publication_ref AND field.field_name='title' \
-                 AND (field.publication_version IS NOT DISTINCT FROM p.native_version OR field.source_kind='native_registration') \
-               ORDER BY (field.publication_version IS NOT DISTINCT FROM p.native_version) DESC, field.observed_at::timestamptz DESC,field.created_at DESC,field.adoption_ref DESC LIMIT 1) AS title, \
-             (SELECT CASE WHEN field.disposition='adopted' THEN field.value_text END \
-                FROM linggan_ops_publication_field_adoption field \
-               WHERE field.publication_ref=p.publication_ref AND field.field_name='body' \
-                 AND (field.publication_version IS NOT DISTINCT FROM p.native_version OR field.source_kind='native_registration') \
-               ORDER BY (field.publication_version IS NOT DISTINCT FROM p.native_version) DESC, field.observed_at::timestamptz DESC,field.created_at DESC,field.adoption_ref DESC LIMIT 1) AS body, \
-             (SELECT CASE WHEN field.disposition='adopted' THEN field.value_count END \
-                FROM linggan_ops_publication_field_adoption field \
-               WHERE field.publication_ref=p.publication_ref AND field.field_name='like_count' \
-                 AND field.publication_version IS NOT DISTINCT FROM p.native_version \
-               ORDER BY field.observed_at::timestamptz DESC,field.created_at DESC,field.adoption_ref DESC LIMIT 1) AS like_count, \
-             (SELECT CASE WHEN field.disposition='adopted' THEN field.value_count END \
-                FROM linggan_ops_publication_field_adoption field \
-               WHERE field.publication_ref=p.publication_ref AND field.field_name='collect_count' \
-                 AND field.publication_version IS NOT DISTINCT FROM p.native_version \
-               ORDER BY field.observed_at::timestamptz DESC,field.created_at DESC,field.adoption_ref DESC LIMIT 1) AS collect_count, \
-             (SELECT CASE WHEN field.disposition='adopted' THEN field.value_count END \
-                FROM linggan_ops_publication_field_adoption field \
-               WHERE field.publication_ref=p.publication_ref AND field.field_name='comment_count' \
-                 AND field.publication_version IS NOT DISTINCT FROM p.native_version \
-               ORDER BY field.observed_at::timestamptz DESC,field.created_at DESC,field.adoption_ref DESC LIMIT 1) AS comment_count, \
-             coalesce((SELECT field.disposition \
-                FROM linggan_ops_publication_field_adoption field \
-               WHERE field.publication_ref=p.publication_ref AND field.field_name='title' \
-                 AND (field.publication_version IS NOT DISTINCT FROM p.native_version OR field.source_kind='native_registration') \
-               ORDER BY (field.publication_version IS NOT DISTINCT FROM p.native_version) DESC, field.observed_at::timestamptz DESC,field.created_at DESC,field.adoption_ref DESC LIMIT 1), 'not_provided') AS title_state, \
-             coalesce((SELECT field.disposition \
-                FROM linggan_ops_publication_field_adoption field \
-               WHERE field.publication_ref=p.publication_ref AND field.field_name='body' \
-                 AND (field.publication_version IS NOT DISTINCT FROM p.native_version OR field.source_kind='native_registration') \
-               ORDER BY (field.publication_version IS NOT DISTINCT FROM p.native_version) DESC, field.observed_at::timestamptz DESC,field.created_at DESC,field.adoption_ref DESC LIMIT 1), 'not_provided') AS body_state, \
-             coalesce((SELECT field.disposition \
-                FROM linggan_ops_publication_field_adoption field \
-               WHERE field.publication_ref=p.publication_ref AND field.field_name='like_count' \
-                 AND field.publication_version IS NOT DISTINCT FROM p.native_version \
-               ORDER BY field.observed_at::timestamptz DESC,field.created_at DESC,field.adoption_ref DESC LIMIT 1), 'not_provided') AS like_count_state, \
-             coalesce((SELECT field.disposition \
-                FROM linggan_ops_publication_field_adoption field \
-               WHERE field.publication_ref=p.publication_ref AND field.field_name='collect_count' \
-                 AND field.publication_version IS NOT DISTINCT FROM p.native_version \
-               ORDER BY field.observed_at::timestamptz DESC,field.created_at DESC,field.adoption_ref DESC LIMIT 1), 'not_provided') AS collect_count_state, \
-             coalesce((SELECT field.disposition \
-                FROM linggan_ops_publication_field_adoption field \
-               WHERE field.publication_ref=p.publication_ref AND field.field_name='comment_count' \
-                 AND field.publication_version IS NOT DISTINCT FROM p.native_version \
-               ORDER BY field.observed_at::timestamptz DESC,field.created_at DESC,field.adoption_ref DESC LIMIT 1), 'not_provided') AS comment_count_state, \
-             coalesce((SELECT field.disposition \
-                FROM linggan_ops_publication_field_adoption field \
-               WHERE field.publication_ref=p.publication_ref AND field.field_name='published_at' \
-                 AND field.publication_version IS NOT DISTINCT FROM p.native_version \
-               ORDER BY field.observed_at::timestamptz DESC,field.created_at DESC,field.adoption_ref DESC LIMIT 1), 'not_provided') AS published_at_state \
-      ) adoption ON true)"
+      LEFT JOIN LATERAL ({publication_fields}) adoption ON true)",
+        publication_fields = include_str!("publication_fields.sql"),
     )
 }
 

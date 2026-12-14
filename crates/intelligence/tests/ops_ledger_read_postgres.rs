@@ -12,7 +12,8 @@ use linggan_intelligence::ops_ledger::covers::{
 };
 use linggan_intelligence::ops_ledger::read::{
     OpsBusiness, OpsPublicationFilter, OpsReadError, read_ops_accounts, read_ops_businesses,
-    read_ops_cover, read_ops_daily, read_ops_publications, read_ops_summary,
+    read_ops_cover, read_ops_daily, read_ops_publication_export, read_ops_publications,
+    read_ops_summary,
 };
 use linggan_intelligence::ops_ledger::{OpsImportError, apply_ops_import, preview_ops_import};
 use linggan_storage_postgres::Database;
@@ -105,7 +106,54 @@ async fn publication_list_shows_kept_records_newest_first_with_their_states() {
     assert_eq!(by_id("pub-6").date_state, "suspect_year");
     assert_eq!(by_id("pub-1").system_check, "not_checked");
     assert!(!by_id("pub-1").cover.available);
-    assert!(page.operators.is_empty(), "historical names alone do not enter the active roster");
+    assert!(
+        page.operators.is_empty(),
+        "historical names alone do not enter the active roster"
+    );
+}
+
+#[tokio::test]
+#[ignore = "random isolated PostgreSQL proof; no shared database"]
+async fn list_and_export_take_values_and_states_from_the_same_latest_decision() {
+    let db = proof_database_with_ops_ledger("ops_read_latest_fields").await;
+    let mut export = first_export();
+    let row = &mut export.publications[0];
+    row["title"] = json!("旧标题");
+    row["copy"] = json!("旧正文");
+    row["likeCount"] = json!(99);
+    row["collectCount"] = json!(8);
+    import(&db, &export).await;
+
+    let row = &mut export.publications[0];
+    row["updatedAt"] = json!("2026-10-02T03:00:00.000Z");
+    row["title"] = json!("新标题");
+    row["copy"] = json!(null);
+    row["likeCount"] = json!(0);
+    row["collectCount"] = json!(null);
+    row["commentCount"] = json!(3);
+    import(&db, &export).await;
+
+    let page = read_ops_publications(&db, OpsBusiness::All, filter())
+        .await
+        .unwrap();
+    let exported = read_ops_publication_export(&db, OpsBusiness::All)
+        .await
+        .unwrap();
+    assert_eq!(page.items, exported);
+    let item = page.items.iter().find(|p| p.source_id == "pub-1").unwrap();
+    assert_eq!(item.title.as_deref(), Some("新标题"));
+    assert_eq!(item.body, None);
+    assert_eq!(
+        (item.likes, item.collects, item.comments),
+        (Some(0), None, Some(3))
+    );
+    let fields = &item.field_adoption;
+    assert_eq!((fields.title, fields.body), ("adopted", "not_provided"));
+    assert_eq!(
+        (fields.likes, fields.collects, fields.comments),
+        ("adopted", "not_provided", "adopted")
+    );
+    assert_eq!(fields.published_at, "adopted");
 }
 
 #[tokio::test]
