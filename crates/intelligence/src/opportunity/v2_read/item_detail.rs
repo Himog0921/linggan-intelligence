@@ -1,10 +1,9 @@
 //! Unified multi-source item detail reader for own_hit, external_hit, comment_problem, and manual_seed.
 
 use super::{
-    POLICY_VERSION, ReadError, Tx, begin, evidence::read_detail_for, rules, week::decisions,
-    week_meta,
+    ReadError, Tx, begin, evidence::read_detail_for, week::decisions, week_meta, week_rules,
 };
-use crate::opportunity::topic_pool::{SourceKind, TopicPoolPolicy};
+use crate::opportunity::topic_pool::SourceKind;
 use crate::ops_ledger::read::PUBLICATION_FIELDS;
 use linggan_storage_postgres::Database;
 use serde_json::{Value, json};
@@ -47,7 +46,7 @@ pub async fn read_item_detail_for(
     let week = week_meta(&mut tx, requested_week).await?;
     let date = week["week"].as_str().ok_or(ReadError::Week)?;
     let is_current = week["isCurrent"] == true;
-    let active_policy = TopicPoolPolicy::load_in(&mut tx, domain).await?;
+    let selection = week_rules(&mut tx, domain, date).await?;
 
     let pick = find_source_pick(&mut tx, domain, date, is_current, source_kind, source_ref, viewer)
         .await?;
@@ -60,26 +59,13 @@ pub async fn read_item_detail_for(
         SourceKind::CommentProblem => unreachable!(),
     };
 
-    let (policy_version, quota): (String, i32) = sqlx::query_as(
-        "SELECT coalesce((SELECT policy_version FROM linggan_opportunity_v2_selection_week
-                          WHERE domain_ref=$1 AND week=$2::date), $3),
-                coalesce((SELECT quota FROM linggan_opportunity_v2_selection_week
-                          WHERE domain_ref=$1 AND week=$2::date), $4)",
-    )
-    .bind(domain)
-    .bind(date)
-    .bind(POLICY_VERSION)
-    .bind(active_policy.weekly_quota)
-    .fetch_one(&mut *tx)
-    .await?;
-
     Ok(json!({
         "domain": { "domainRef": domain, "name": domain_name },
         "week": date,
         "sourceKind": source_kind.as_str(),
         "sourceRef": source_ref,
         "title": title,
-        "rules": rules(&policy_version, quota, &active_policy),
+        "rules": selection.rules,
         "data": { "asOf": as_of },
         "pick": pick,
         "detail": source_detail,

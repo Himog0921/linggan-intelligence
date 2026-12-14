@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { opportunityV2ErrorMessage, readV2Comments, readV2Detail, readV2Status, readV2Week, readV2Works } from './api';
-import { detailFixture, domainRef, rules, weekPageFixture, whyFacts } from './fixtures';
+import { detailFixture, domainRef, pickCard, rules, weekPageFixture, whyFacts } from './fixtures';
 import { whyFull, whyShort } from './why';
 
 function respond(value: unknown, status = 200) {
@@ -58,6 +58,20 @@ describe('机会卡 v2 共用接口', () => {
 });
 
 describe('为什么选它', () => {
+  it('缺少入选策略的旧记录只显示已有事实，不套用当前门槛', async () => {
+    const previous = { ...rules, ownHitReads: null, externalHitLikes: null, cooldownWeeks: null };
+    const facts = whyFacts();
+    facts.gap.ownTopReads = 5500;
+    facts.gap.externalTopLikes = 650;
+    expect(whyShort(facts, previous, pickCard({ sourceKind: 'own_hit' }))).toContain('5,500');
+    expect(whyShort(facts, previous, pickCard({ sourceKind: 'external_hit' }))).toContain('650');
+    facts.gap.kind = 'external_hit_adaptable';
+    expect(whyFull(facts, previous).gap).not.toContain('已过');
+    const page = weekPageFixture({ rules: previous });
+    vi.stubGlobal('fetch', respond(page));
+    await expect(readV2Week(domainRef, 'current')).resolves.toMatchObject({ rules: previous });
+  });
+
   it('短版和完整版沿用后端分类、规则阈值和未知读数', () => {
     const facts = whyFacts();
     facts.gap.kind = 'external_hit_adaptable';

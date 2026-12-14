@@ -98,6 +98,12 @@ function gapLines(gap: WhyFacts['gap'], rules: Rules) {
   const externalLine = readout(rules.externalHitLikes);
   const ownLine = readout(rules.ownHitReads);
   const notDone = gap.ownCount === 0 ? '，我方没做过' : '';
+  if (gap.kind === 'own_hit_reusable' && rules.ownHitReads === null) {
+    return { short: '我方内容可复用', full: `我方最高阅读 ${readout(gap.ownTopReads)}，入选门槛未记录` };
+  }
+  if ((gap.kind === 'weakly_answered' || gap.kind === 'external_hit_adaptable') && rules.externalHitLikes === null) {
+    return { short: opportunityKinds[gap.kind], full: `外部最高 ${externalTop} 赞，入选门槛未记录` };
+  }
   switch (gap.kind) {
     case 'unanswered':
       return { short: '没人回答过', full: '已采集作品里没有回答这个问题的内容' };
@@ -131,14 +137,16 @@ export function whyShort(facts: WhyFacts, rules: Rules, card?: PickCard): string
     const lens = meta && typeof meta.lens === 'object' && meta.lens !== null ? (meta.lens as Record<string, unknown>) : null;
     const lensSummary = [lens?.situation, lens?.offer].filter((v): v is string => typeof v === 'string' && v.trim().length > 0).join(' · ');
     if (lensSummary) return `复用结构：${lensSummary}`;
-    return `我方浏览已过 ${readout(rules.ownHitReads)}，可拆解复用`;
+    if (rules.ownHitReads === null) return facts.gap.ownTopReads === null ? '我方内容可复用' : `入选时浏览 ${readout(facts.gap.ownTopReads)}，可拆解复用`;
+    return `入选时我方浏览达到 ${readout(rules.ownHitReads)}，可拆解复用`;
   }
   if (source === 'external_hit') {
     const summary = metaString(meta, 'understandingSummary');
     if (summary) return summary;
     const ratio = metaNumber(meta, 'commentToLikeRatio');
     if (ratio !== null && ratio >= 0.15) return `高讨论密度（评赞比 ${formatRatioPercent(ratio)}），适合改编`;
-    return `外部爆款已过 ${readout(rules.externalHitLikes)} 赞，适合改编`;
+    if (rules.externalHitLikes === null) return facts.gap.externalTopLikes === null ? '外部内容可改编' : `入选时获赞 ${readout(facts.gap.externalTopLikes)}，适合改编`;
+    return `入选时外部作品达到 ${readout(rules.externalHitLikes)} 赞，适合改编`;
   }
   if (source === 'manual_seed') {
     const angle = metaString(meta, 'angle');

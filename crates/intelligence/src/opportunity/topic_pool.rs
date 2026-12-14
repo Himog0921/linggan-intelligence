@@ -181,6 +181,10 @@ impl TopicPoolPolicy {
         let Some(row) = row else {
             return Ok(Self::default());
         };
+        Self::from_row(&row)
+    }
+
+    pub(super) fn from_row(row: &sqlx::postgres::PgRow) -> Result<Self, sqlx::Error> {
         let raw_order: Vec<String> = row.try_get("fallback_order")?;
         let mut parsed = [
             SourceKind::ExternalHit,

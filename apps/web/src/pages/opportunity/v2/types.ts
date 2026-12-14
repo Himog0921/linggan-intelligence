@@ -144,11 +144,11 @@ export interface Rules {
   recentWindowDays: number;
   sampleSmallThreshold: number;
   voicesPerCard: number;
-  externalHitLikes: number;
-  ownHitReads: number;
+  externalHitLikes: number | null;
+  ownHitReads: number | null;
   quota: number;
   minExploration: number;
-  cooldownWeeks: number;
+  cooldownWeeks: number | null;
   maturityDays: number;
   rankRule: "recent_new_desc_then_total_desc";
 }

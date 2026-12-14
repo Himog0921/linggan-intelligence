@@ -1,6 +1,4 @@
-WITH selected AS (
-    SELECT policy_version,quota FROM linggan_opportunity_v2_selection_week WHERE domain_ref=$1 AND week=$5::date
-), voices AS (
+WITH voices AS (
     SELECT v.ordinal, jsonb_build_object(
         'commentRef',jsonb_build_object('contentRef',v.content_ref,'commentExternalId',v.comment_external_id),
         'text',material.body_text,'likes',CASE WHEN NOT v.tombstone THEN c.likes END,
@@ -35,16 +33,14 @@ WITH selected AS (
     WHERE d.domain_ref=$1 AND r.current_ref=$2 AND NOT life.is_returned
       AND NOT EXISTS (SELECT 1 FROM linggan_comment_problem_withdrawn_source w WHERE w.problem_ref=d.problem_ref)
 )
-SELECT coalesce(selected.policy_version,$7) AS policy_version,
-       coalesce(selected.quota,$6) AS quota,
-       s.kind, s.total < $8::bigint AS sample_small,
+SELECT s.kind, s.total < $7::bigint AS sample_small,
        jsonb_build_object('total',s.total,'recentNew',s.recent_new,'works',s.works,'externalAnswers',s.external_count) AS readouts,
        jsonb_build_object(
          'demand',jsonb_build_object('recentNew',s.recent_new,'total',s.total),
          'gap',jsonb_build_object('kind',s.kind,'externalCount',s.external_count,'externalTopLikes',s.external_top_likes,
                                   'ownCount',s.own_count,'ownTopReads',s.own_top_reads),
          'feasible',jsonb_build_object('validAngles',s.valid_angles,'anglesPending',s.angles_pending,'draft',s.draft_status),
-         'rank',jsonb_build_object('position',s.rank_position,'quota',coalesce(selected.quota,$6),
+         'rank',jsonb_build_object('position',s.rank_position,'quota',$6::int,
                 'inQueue',EXISTS (SELECT 1 FROM linggan_opportunity_v2_available_queue q
                      WHERE q.domain_ref=$1 AND q.week=$5::date AND q.current_ref=$2)),
          'backfill',NULL
@@ -53,5 +49,5 @@ SELECT coalesce(selected.policy_version,$7) AS policy_version,
        coalesce((SELECT jsonb_agg(jsonb_build_object('week',to_char(week,'YYYY-MM-DD'),
                  'weekLabel','第 ' || extract(week FROM week)::int || ' 周',
                  'pickRef',decision_ref,'status',status,'reads',NULL,'corrections',corrections) ORDER BY week DESC,decision_ref) FROM history),'[]'::jsonb) AS history
-FROM linggan_opportunity_v2_snapshot s LEFT JOIN selected ON true
+FROM linggan_opportunity_v2_snapshot s
 WHERE s.domain_ref=$1 AND s.problem_ref=$2 AND s.snapshot_ref=$3

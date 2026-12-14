@@ -62,7 +62,9 @@ export function DetailMethod({ rules, asOf }: { rules: Rules; asOf: string }) {
   return <details className={styles.fold}>
     <summary>数字怎么算</summary>
     <p>提及人数按评论者去重，只统计已核验问题下的有效评论。近 {rules.recentWindowDays} 天按评论时间计算，缺少平台时间时使用首次入档日期。</p>
-    <p>已有内容覆盖已采集作品。外部爆款线为 {readout(rules.externalHitLikes)} 赞，我方爆款线为 {readout(rules.ownHitReads)} 阅读。</p>
+    <p>已有内容覆盖已采集作品。{rules.externalHitLikes === null || rules.ownHitReads === null
+      ? '该周未记录爆款门槛。'
+      : `外部爆款线为 ${readout(rules.externalHitLikes)} 赞，我方爆款线为 ${readout(rules.ownHitReads)} 阅读。`}</p>
     <p>数据截至 {asOf}（上海时间）。每篇作品只采集平台排序靠前的部分评论。评论代表愿意留言的人。提及人数反映讨论热度，判断问题对用户的重要性还要结合其他证据。</p>
   </details>;
 }

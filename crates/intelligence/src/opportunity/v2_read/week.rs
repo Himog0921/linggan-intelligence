@@ -1,10 +1,9 @@
 use super::{
-    Generation, POLICY_VERSION, ReadError, SAMPLE_SMALL, Tx, WITHDRAWN_LABEL, begin, generation,
-    pool_generation, rules, week_meta,
+    Generation, ReadError, SAMPLE_SMALL, Tx, WITHDRAWN_LABEL, begin, generation, pool_generation,
+    week_meta, week_rules,
 };
-use crate::opportunity::{
-    topic_pool::TopicPoolPolicy,
-    weekly_selection::protection::{AutoProtection, NotEvaluable, ProtectionRule},
+use crate::opportunity::weekly_selection::protection::{
+    AutoProtection, NotEvaluable, ProtectionRule,
 };
 use linggan_storage_postgres::Database;
 use serde::Deserialize;
@@ -61,11 +60,8 @@ pub async fn read_week_for(
     } else {
         None
     };
-    let active_policy = TopicPoolPolicy::load_in(&mut tx, domain).await?;
-    let quota: Option<i32> = row.try_get("quota")?;
-    let quota = quota.unwrap_or(active_policy.weekly_quota);
+    let selection = week_rules(&mut tx, domain, week).await?;
     let extra_seats: i32 = row.try_get("extra_seats")?;
-    let policy: Option<String> = row.try_get("policy_version")?;
     let picked_at: Option<String> = row.try_get("picked_at")?;
     let data = data(&row, snapshot, is_planning, is_current)?;
     let performance = performance(&row)?;
@@ -75,12 +71,12 @@ pub async fn read_week_for(
     Ok(json!({
         "domain":{"domainRef":domain,"name":name}, "week":meta,
         "availableWeeks":row.try_get::<Value,_>("available_weeks")?,
-        "rules":rules(policy.as_deref().unwrap_or(POLICY_VERSION),quota,&active_policy),
-        "policy":active_policy,
+        "rules":selection.rules,
+        "policy":selection.active,
         "bucketSummary":bucket_summary,
         "data":data,
         "weekStats":{
-            "validPicks":choices["validPicks"],"quota":quota + extra_seats,"published":null,
+            "validPicks":choices["validPicks"],"quota":selection.quota + extra_seats,"published":null,
             "claimed":choices["claimed"],"backfills":choices["backfills"],"shortfall":choices["shortfall"],
             "bySource":choices["bySource"]
         },

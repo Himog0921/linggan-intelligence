@@ -48,7 +48,7 @@ export function OpportunityPerformance({ page, header }: { page: WeekPage; heade
           <td className={styles.num}>{readout(week.withdrawnUnpublished)}</td>
         </tr>)}</tbody>
       </table>
-      <p className={styles.tableNote}>阅读 ≥ {readout(page.rules.ownHitReads)} 记为命中；发布满 {readout(page.rules.maturityDays)} 天后计入。其他来源包括{performance.otherSources.label}。</p>
+      <p className={styles.tableNote}>{page.rules.ownHitReads === null ? '该周未记录命中门槛。' : `阅读 ≥ ${readout(page.rules.ownHitReads)} 记为命中。`}发布满 {readout(page.rules.maturityDays)} 天后计入。其他来源包括{performance.otherSources.label}。</p>
     </section>
   </>;
 }

@@ -18,7 +18,7 @@ WITH selected AS (
     ORDER BY signal_revision DESC LIMIT 1
 )
 SELECT
-    s.policy_version,s.quota,coalesce(a.extra,0) AS extra_seats,s.snapshot_ref,s.report,
+    coalesce(a.extra,0) AS extra_seats,s.snapshot_ref,s.report,
     (to_jsonb(s.picked_at AT TIME ZONE 'UTC') #>> '{}') || 'Z' AS picked_at,
     (SELECT reason FROM ready_signal) AS reason,
     coalesce((SELECT projection_pending FROM linggan_opportunity_v2_snapshot_validation WHERE domain_ref=$1),false) AS projection_pending,

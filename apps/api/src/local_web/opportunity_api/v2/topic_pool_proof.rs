@@ -624,6 +624,48 @@ async fn multi_domain_topic_pool_item_detail_and_admin_rbac() {
         assert_eq!(full["picks"][i]["sourceMeta"]["extraSeat"], true);
     }
 
+    // Policy editing stays live, while the draw and item detail retain the selection thresholds.
+    let mut new_policy = full["policy"].clone();
+    new_policy.as_object_mut().unwrap().remove("version");
+    new_policy["ownHitMinViews"] = json!(20_000);
+    new_policy["externalHitMinLikes"] = json!(2_000);
+    new_policy["weeklyQuota"] = json!(15);
+    let (s, saved) = send_json(
+        &router,
+        "PUT",
+        &format!("{domain_uri}/policy"),
+        Some(&admin_cookie),
+        Some(&new_policy.to_string()),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{saved}");
+    assert_eq!(saved["policy"]["version"], 2);
+    assert!(select_week_for_domain(&db, domain).await.unwrap());
+    for endpoint in [
+        "weeks/current".to_string(),
+        format!("weeks/{}", week_page["week"]["week"].as_str().unwrap()),
+        format!("items/own_hit/{pub_ref}"),
+        format!("items/external_hit/{work_ref}"),
+    ] {
+        let (s, reread) = send_json(
+            &router,
+            "GET",
+            &format!("{domain_uri}/{endpoint}"),
+            Some(&op_cookie),
+            None,
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{endpoint}: {reread}");
+        if endpoint.starts_with("weeks/") {
+            assert_eq!(reread["policy"], saved["policy"]);
+            assert_eq!(reread["bucketSummary"]["policyVersionNo"], 1);
+            assert_eq!(reread["weekStats"], full["weekStats"]);
+        }
+        assert_eq!(reread["rules"]["ownHitReads"], 5_000, "{endpoint}");
+        assert_eq!(reread["rules"]["externalHitLikes"], 500, "{endpoint}");
+        assert_eq!(reread["rules"]["quota"], 10, "{endpoint}");
+    }
+
     let ext_pick_ref = ext_detail["pick"]["pickRef"].as_str().unwrap();
     let (s, corr_res) = send_json(
         &router,
