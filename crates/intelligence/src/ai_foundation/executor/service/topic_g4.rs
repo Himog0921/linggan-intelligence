@@ -101,16 +101,16 @@ pub(super) async fn canary(
     adapter: PiAdapter,
     mut idle: watch::Receiver<bool>,
     drain: ModelWorkerDrain,
-) {
+) -> bool {
     let adapter = adapter.shared_g4(idle.clone());
     let mut stop = drain.subscribe();
     let mut retry = tokio::time::interval(Duration::from_secs(30));
     retry.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     while !drain.is_requested() {
         tokio::select! {
-            _ = stop.changed() => return,
+            _ = stop.changed() => return false,
             result = idle.changed() => {
-                if result.is_err() { return; }
+                if result.is_err() { return false; }
             }
             _ = retry.tick() => {}
         }
@@ -137,8 +137,26 @@ pub(super) async fn canary(
                 "mpsDriverBytes": result.mps_driver_bytes,
             })
         );
-        return;
+        return true;
     }
+    false
+}
+
+pub(super) async fn wait_for_activation(drain: &ModelWorkerDrain) -> bool {
+    let Some(path) = std::env::var_os("LINGGAN_G4_ACTIVATION_FILE").map(PathBuf::from) else {
+        return false;
+    };
+    let mut stop = drain.subscribe();
+    while !drain.is_requested() {
+        if path.is_file() {
+            return true;
+        }
+        tokio::select! {
+            _ = stop.changed() => return false,
+            () = tokio::time::sleep(Duration::from_secs(5)) => {}
+        }
+    }
+    false
 }
 
 // The warm-only path adds no model allocation, but still defers on a pressured Mac.

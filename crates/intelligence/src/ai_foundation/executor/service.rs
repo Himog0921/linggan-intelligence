@@ -74,20 +74,26 @@ pub async fn run(
         && std::env::var("LINGGAN_G4_SHARED_CANARY").is_ok_and(|value| value == "1");
     let g4_idle = if g4_selection.is_some() || g4_canary {
         let (ready, idle) = watch::channel(false);
-        if g4_canary {
-            readiness.spawn(topic_g4::canary(adapter.clone(), idle, drain.clone()));
-        } else if let Some(selection) = g4_selection {
-            let (g4_db, g4_adapter, g4_drain) = (
-                db.dedicated(2, Duration::from_secs(2)),
-                adapter.clone(),
-                drain.clone(),
-            );
-            readiness.spawn(async move {
-                if let Err(error) = topic_g4::run(g4_db, selection, g4_adapter, idle, g4_drain).await {
-                    eprintln!("topic G4 shared queue deferred: {error}");
+        let (g4_db, g4_adapter, g4_drain) = (
+            db.dedicated(2, Duration::from_secs(2)),
+            adapter.clone(),
+            drain.clone(),
+        );
+        readiness.spawn(async move {
+            if g4_canary {
+                if !topic_g4::canary(g4_adapter.clone(), idle.clone(), g4_drain.clone()).await {
+                    return;
                 }
-            });
-        }
+                if !topic_g4::wait_for_activation(&g4_drain).await {
+                    return;
+                }
+            }
+            if let Some(selection) = g4_selection
+                && let Err(error) = topic_g4::run(g4_db, selection, g4_adapter, idle, g4_drain).await
+            {
+                eprintln!("topic G4 shared queue deferred: {error}");
+            }
+        });
         Some(ready)
     } else {
         None
