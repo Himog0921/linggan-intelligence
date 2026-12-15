@@ -709,6 +709,7 @@ apply_migrations() {
   apply_migration_once "0285_topic_g4_shadow" "$project_root/database/migrations/0285_topic_g4_shadow.sql"
   apply_migration_once "0286_topic_g4_work_queue" "$project_root/database/migrations/0286_topic_g4_work_queue.sql"
   apply_migration_once "0287_optimize_opportunity_v2_read_indexes" "$project_root/database/migrations/0287_optimize_opportunity_v2_read_indexes.sql"
+  apply_migration_once "0288_opportunity_v2_outcome_feedback" "$project_root/database/migrations/0288_opportunity_v2_outcome_feedback.sql"
 }
 
 case "$command_name" in

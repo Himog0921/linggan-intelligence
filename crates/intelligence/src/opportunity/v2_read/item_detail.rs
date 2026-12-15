@@ -130,7 +130,8 @@ async fn read_source_history(
             'weekLabel', '第 ' || extract(week FROM p.week)::int || ' 周',
             'pickRef', p.pick_ref,
             'status', p.status,
-            'reads', CASE WHEN p.source_kind='own_hit' THEN (d.why_facts #>> '{source,metrics,views}')::bigint END,
+            'reads', CASE WHEN p.status IN ('published','hit','miss') THEN p.published_reads
+                          WHEN p.source_kind='own_hit' THEN (d.why_facts #>> '{source,metrics,views}')::bigint END,
             'corrections', coalesce((
                 SELECT jsonb_agg(jsonb_build_object(
                     'decisionRef', c.decision_ref,

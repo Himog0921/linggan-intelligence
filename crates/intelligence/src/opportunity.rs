@@ -4,6 +4,7 @@
 mod commenter_hash;
 mod invariants;
 mod mentions;
+mod outcome;
 mod platform_time;
 mod stats;
 pub mod topic_pool;

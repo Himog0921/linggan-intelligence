@@ -59,7 +59,7 @@ WITH withdrawn_problems AS MATERIALIZED (
            d.why_facts #>> '{source,fallbackFrom}' AS fallback_from,
            idea.anchor_work_ref,life.status,life.owner_ref,life.owner_name,life.correction_ref,
            life.correction_reason AS active_correction_reason,life.correction_withdrew,
-           life.backfill,life.backfill_correction_ref,life.is_returned,
+           life.backfill,life.backfill_correction_ref,life.is_returned,life.published_reads,
            claims.owners,claims.claimed_by_me,claims.viewer_work_ref
     FROM linggan_opportunity_v2_decision d
     LEFT JOIN linggan_comment_problem_resolution r
@@ -180,7 +180,8 @@ WITH withdrawn_problems AS MATERIALIZED (
         'backfill',d.backfill,
         'correction',CASE WHEN d.correction_ref IS NOT NULL AND NOT d.correction_withdrew THEN jsonb_build_object(
             'decisionRef',d.correction_ref,'kind','recorded_wrong','reason',d.active_correction_reason,'undoable',true) END,
-        'reads',CASE WHEN NOT d.restricted AND d.source_kind='own_hit'
+        'reads',CASE WHEN NOT d.restricted AND d.status IN ('published','hit','miss') THEN d.published_reads
+                     WHEN NOT d.restricted AND d.source_kind='own_hit'
                      THEN CASE WHEN $4 THEN d.own_live_views ELSE (d.source_meta->>'views')::bigint END END,
         'sampleSmall',CASE WHEN d.restricted OR d.source_kind<>'comment_problem' THEN NULL ELSE d.total < $6::bigint END,
         'lastPickedWeek',to_char((
@@ -245,7 +246,7 @@ WITH withdrawn_problems AS MATERIALIZED (
         'actions',CASE
            WHEN d.status='withdrawn' THEN '[]'::jsonb
            WHEN d.correction_ref IS NOT NULL AND NOT d.correction_withdrew THEN '["undo"]'::jsonb
-           WHEN d.status='published' THEN '["record_wrong"]'::jsonb
+           WHEN d.status IN ('published','hit','miss') THEN '["record_wrong"]'::jsonb
            WHEN (d.claimed_by_me OR ($8::uuid IS NULL AND d.status='writing')) AND d.creation_idea_ref IS NOT NULL THEN '["open_draft","mark_wrong"]'::jsonb
            WHEN d.claimed_by_me OR ($8::uuid IS NULL AND d.status='writing') THEN '["mark_wrong"]'::jsonb
            ELSE '["claim","mark_wrong"]'::jsonb
@@ -522,6 +523,7 @@ SELECT jsonb_build_object(
         'reason',correction_reason,'undoable',undoable)
         ORDER BY decided_at,decision_ref) FROM handled),'[]'::jsonb),
     'validPicks',(SELECT count(*) FROM picks WHERE status<>'withdrawn'),
+    'published',(SELECT count(*) FROM picks WHERE status IN ('published','hit','miss')),
     'claimed',(SELECT count(*) FROM picks WHERE status<>'withdrawn' AND owner_ref IS NOT NULL),
     'backfills',(SELECT count(*) FROM picks WHERE status<>'withdrawn' AND backfill),
     'bySource',jsonb_build_object(
