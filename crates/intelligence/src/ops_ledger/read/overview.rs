@@ -118,6 +118,8 @@ pub struct OverviewNativeFacts {
     pub observed: bool,
     pub latest_business_date: Option<String>,
     pub published: i64,
+    pub duplicate_registrations: i64,
+    pub date_conflicts: i64,
     pub links_opened: Option<i64>,
     pub followers_gained: Option<i64>,
     pub hits: i64,
@@ -143,6 +145,8 @@ pub struct OpsOverview {
     pub matrix: OverviewMatrix,
 }
 
+use super::OPS_NOTE_IDENTITIES;
+
 const OVERVIEW_PUBLICATIONS_CTE: &str =
     "overview_publications AS ( \
         SELECT p.publication_ref,p.account_ref,p.platform,p.source_system, \
@@ -151,7 +155,7 @@ const OVERVIEW_PUBLICATIONS_CTE: &str =
                coalesce(p.native_business_domain_ref,a.domain_ref) AS domain_ref \
           FROM linggan_ops_publication p LEFT JOIN linggan_ops_account a ON a.account_ref=p.account_ref \
           LEFT JOIN linggan_ops_member publisher ON publisher.member_ref=p.native_publisher_member_ref \
-         WHERE linggan_ops_publication_visible(p,NULL::linggan_ops_account,NULL,NULL))";
+         WHERE NOT EXISTS (SELECT 1 FROM ops_duplicate_notes dup WHERE dup.publication_ref=p.publication_ref) AND linggan_ops_publication_visible(p,NULL::linggan_ops_account,NULL,NULL))";
 
 pub async fn read_ops_overview(
     database: &Database,
@@ -199,9 +203,10 @@ async fn native_facts(
     window: &OverviewWindow,
 ) -> Result<OverviewNativeFacts, OpsReadError> {
     let row = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "WITH {LATEST_VIEWS_CTE}, \
-         native_publications AS ( \
-           SELECT coalesce(p.published_business_date,p.native_published_on) AS business_date,p.platform,lv.view_count \
+        "WITH {LATEST_VIEWS_CTE}, {OPS_NOTE_IDENTITIES}, \
+         registrations AS ( \
+           SELECT coalesce(p.published_business_date,p.native_published_on) AS business_date,p.platform,lv.view_count,
+                  p.publication_ref, p.native_version, NOT EXISTS (SELECT 1 FROM ops_duplicate_notes dup WHERE dup.publication_ref=p.publication_ref) AS counted \
              FROM linggan_ops_publication p \
              LEFT JOIN linggan_ops_account a ON a.account_ref=p.account_ref \
              LEFT JOIN latest_views lv ON lv.publication_ref=p.publication_ref \
@@ -209,6 +214,7 @@ async fn native_facts(
               AND p.missing_since_batch_ref IS NULL \
               AND coalesce(p.published_business_date,p.native_published_on) BETWEEN $3::date AND $4::date \
               AND ($2::uuid IS NULL OR coalesce(p.native_business_domain_ref,a.domain_ref)=$2)), \
+         native_publications AS (SELECT * FROM registrations WHERE counted),
          native_daily AS ( \
            SELECT business_date,links_opened_count,followers_gained \
              FROM linggan_ops_daily_report \
@@ -218,7 +224,14 @@ async fn native_facts(
          native_dates AS (SELECT business_date FROM native_publications UNION ALL SELECT business_date FROM native_daily) \
          SELECT EXISTS(SELECT 1 FROM native_dates) AS observed, \
                 (SELECT max(business_date)::text FROM native_dates) AS latest_business_date, \
-                (SELECT count(*) FROM native_publications) AS published, \
+                (SELECT count(*) FROM native_publications) AS published,
+                (SELECT count(*) FROM registrations WHERE NOT counted) AS duplicate_registrations,
+                (SELECT count(*) FROM native_publications p WHERE (
+                    SELECT (f.value_instant AT TIME ZONE 'Asia/Shanghai')::date<>p.business_date FROM linggan_ops_publication_field_adoption f
+                     WHERE f.publication_ref=p.publication_ref AND f.publication_version=p.native_version
+                       AND f.field_name='published_at' AND f.source_kind='receipt_detail'
+                     ORDER BY f.observed_at::timestamptz DESC,f.created_at DESC,f.adoption_ref DESC LIMIT 1
+                )) AS date_conflicts, \
                 (SELECT sum(links_opened_count)::bigint FROM native_daily) AS links_opened, \
                 (SELECT sum(followers_gained)::bigint FROM native_daily) AS followers_gained, \
                 (SELECT count(*) FROM native_publications WHERE platform='xhs' AND view_count >= $1) AS hits"
@@ -233,6 +246,8 @@ async fn native_facts(
         observed: row.try_get("observed")?,
         latest_business_date: row.try_get("latest_business_date")?,
         published: row.try_get("published")?,
+        duplicate_registrations: row.try_get("duplicate_registrations")?,
+        date_conflicts: row.try_get("date_conflicts")?,
         links_opened: row.try_get("links_opened")?,
         followers_gained: row.try_get("followers_gained")?,
         hits: row.try_get("hits")?,

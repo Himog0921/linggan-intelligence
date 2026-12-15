@@ -8,6 +8,7 @@ use sqlx::Row;
 use uuid::Uuid;
 
 use super::super::{LATEST_VIEWS_CTE, OpsBusiness, OpsReadError};
+use super::OPS_NOTE_IDENTITIES;
 use super::{OVERVIEW_PUBLICATIONS_CTE, OverviewWindow};
 use crate::ops_ledger::XHS_HIT_VIEW_THRESHOLD;
 
@@ -89,7 +90,7 @@ pub(super) async fn daily_output(
     .await?;
     let covered_to = window.covered.as_ref().map(|range| range.to.clone());
     let published = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "WITH {OVERVIEW_PUBLICATIONS_CTE} \
+        "WITH {OPS_NOTE_IDENTITIES}, {OVERVIEW_PUBLICATIONS_CTE} \
          SELECT p.business_date::text AS day, p.operator, \
                 count(*) FILTER (WHERE p.platform='xhs') AS xhs, \
                 count(*) FILTER (WHERE p.platform='douyin') AS douyin \
@@ -158,7 +159,7 @@ pub(super) async fn platform_share(
     window: &OverviewWindow,
 ) -> Result<Option<OverviewPlatformShare>, OpsReadError> {
     let (xhs, douyin): (i64, i64) = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "WITH {OVERVIEW_PUBLICATIONS_CTE} \
+        "WITH {OPS_NOTE_IDENTITIES}, {OVERVIEW_PUBLICATIONS_CTE} \
          SELECT count(*) FILTER (WHERE p.platform='xhs'), count(*) FILTER (WHERE p.platform='douyin') \
            FROM overview_publications p \
           WHERE p.business_date BETWEEN $2::date AND $3::date AND ($1::uuid IS NULL OR p.domain_ref=$1) \
@@ -185,7 +186,7 @@ pub(super) async fn matrix(
         cells: Vec::new(),
     };
     let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "WITH {LATEST_VIEWS_CTE}, {OVERVIEW_PUBLICATIONS_CTE} \
+        "WITH {LATEST_VIEWS_CTE}, {OPS_NOTE_IDENTITIES}, {OVERVIEW_PUBLICATIONS_CTE} \
          SELECT p.operator, a.account_ref, a.account_name, a.platform, \
                 a.ledger_state IN ('absent_from_export','native_archived') AS retired, count(*) AS published, \
                 count(*) FILTER (WHERE p.platform = 'xhs' AND lv.view_count >= $2) AS hits \

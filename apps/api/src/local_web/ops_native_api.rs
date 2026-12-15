@@ -7,7 +7,7 @@ use axum::{
     extract::{Path, State},
     http::{HeaderMap, StatusCode},
 };
-use linggan_intelligence::{creation_assets, ops_ledger::{xhs_author_id, xhs_note_id, xhs_profile_id}};
+use linggan_intelligence::{creation_assets, ops_ledger::{has_xhs_signature, xhs_author_id, xhs_note_id, xhs_profile_id}};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -393,8 +393,9 @@ async fn read_publication_link_checks(
         .map_err(|_| WriteError::Unavailable)?;
     require_current_writer(&mut tx, member).await?;
     let mut codes = Vec::with_capacity(rows.len());
+    let mut notes = std::collections::HashSet::new();
     for row in rows {
-        let code = read_publication_link_check(&mut tx, member, row).await?;
+        let code = read_publication_link_check(&mut tx, member, row, &mut notes).await?;
         codes.push(code);
     }
     tx.commit().await.map_err(|_| WriteError::Unavailable)?;
@@ -405,6 +406,7 @@ async fn read_publication_link_check(
     tx: &mut Transaction<'_, Postgres>,
     member: &super::ops_auth::AuthenticatedMember,
     row: PublicationLinkInput,
+    notes: &mut std::collections::HashSet<String>,
 ) -> Result<Option<&'static str>, WriteError> {
     let Some((platform, _, true, _)) = account_for_publication(tx, row.account_ref).await? else {
         return Ok(Some("ops_native_account_inactive"));
@@ -418,10 +420,9 @@ async fn read_publication_link_check(
         Err(error) => return Err(error),
     };
     match xhs_publication_note(&platform, &url, &url) {
-        Ok(Some((id, _)))
-            if xhs_note_registered_elsewhere(tx, row.account_ref, None, &id).await? =>
-        {
-            Ok(Some(NOTE_ACCOUNT_CONFLICT))
+        Ok(Some((id, _))) => {
+            let conflict = xhs_note_conflict(tx, row.account_ref, None, &id).await?;
+            Ok(conflict.or_else(|| (!notes.insert(id)).then_some(NOTE_ALREADY_REGISTERED)))
         }
         Ok(_) => Ok(None),
         Err(code) => Ok(Some(code)),
@@ -1243,22 +1244,6 @@ async fn write_publication(
     };
     if let Some((note_id, _)) = &note {
         lock_platform_identity(&mut transaction, "xhs:note", note_id).await?;
-        if xhs_note_registered_elsewhere(&mut transaction, publication.account_ref, None, note_id)
-            .await?
-        {
-            return rejected(
-                transaction,
-                publication.request_id,
-                "publication_create",
-                &member,
-                &payload,
-                None,
-                None,
-                NOTE_ACCOUNT_CONFLICT,
-                StatusCode::CONFLICT,
-            )
-            .await;
-        }
     }
     if let Some(draft) = &publication.creation {
         if let Err((code, status)) = validate_publication_draft(
@@ -1308,6 +1293,26 @@ async fn write_publication(
                 .await
                 .map_err(|_| WriteError::Unavailable)?;
             return Ok((StatusCode::OK, receipt.receipt));
+        }
+    }
+    // The exact same draft, account and link already returned its existing record above.
+    // Reject only requests that would now create a second registration for the note.
+    if let Some((note_id, _)) = &note {
+        if let Some(code) = xhs_note_conflict(&mut transaction, publication.account_ref, None, note_id)
+            .await?
+        {
+            return rejected(
+                transaction,
+                publication.request_id,
+                "publication_create",
+                &member,
+                &payload,
+                None,
+                None,
+                code,
+                StatusCode::CONFLICT,
+            )
+            .await;
         }
     }
     let publication_ref = Uuid::new_v4();
@@ -1382,6 +1387,7 @@ async fn write_publication(
     Ok((StatusCode::CREATED, receipt.receipt))
 }
 
+const NOTE_ALREADY_REGISTERED: &str = "ops_native_note_already_registered";
 const NOTE_ACCOUNT_CONFLICT: &str = "ops_native_note_other_account";
 
 fn xhs_publication_note(
@@ -1408,33 +1414,28 @@ fn xhs_publication_note(
         .or_else(|| canonical_note.map(|id| (id, "parsed_canonical_url"))))
 }
 
-// For older native registrations, narrow missing IDs by URL before parsing the actual path.
-async fn xhs_note_registered_elsewhere(
+// An existing primary may refresh its own signed link even with a legacy duplicate.
+// New registrations, transfers and restores cannot claim that exception.
+async fn xhs_note_conflict(
     tx: &mut Transaction<'_, Postgres>,
     account_ref: Uuid,
     except: Option<Uuid>,
     note_id: &str,
-) -> Result<bool, WriteError> {
-    let candidates: Vec<(Option<String>, String, String)> = sqlx::query_as(
-        "SELECT platform_content_id,publication_url,canonical_url
-         FROM linggan_ops_publication
-         WHERE platform='xhs' AND account_ref<>$1 AND ($2::uuid IS NULL OR publication_ref<>$2)
-           AND merged_into_ref IS NULL AND missing_since_batch_ref IS NULL
-           AND native_record_state IS DISTINCT FROM 'revoked'
-           AND (platform_content_id=$3 OR (platform_content_id IS NULL AND
-                (strpos(publication_url,$3)>0 OR strpos(canonical_url,$3)>0)))",
-    )
-    .bind(account_ref)
-    .bind(except)
-    .bind(note_id)
-    .fetch_all(&mut **tx)
-    .await
-    .map_err(|_| WriteError::Unavailable)?;
-    Ok(candidates.into_iter().any(|(known, url, canonical)| {
-        known.as_deref() == Some(note_id)
-            || xhs_note_id(&url).as_deref() == Some(note_id)
-            || xhs_note_id(&canonical).as_deref() == Some(note_id)
-    }))
+) -> Result<Option<&'static str>, WriteError> {
+    let same = sqlx::query_scalar::<_, bool>(sqlx::AssertSqlSafe(format!(
+        "WITH {} SELECT account_ref IS NOT DISTINCT FROM $1 FROM ops_note_identity
+         WHERE ($2::uuid IS NULL OR publication_ref<>$2) AND note_id=$3
+           AND NOT (account_ref IS NOT DISTINCT FROM $1 AND EXISTS (
+               SELECT 1 FROM ops_note_identity current_note
+                WHERE current_note.publication_ref=$2 AND current_note.account_ref=$1 AND current_note.note_id=$3
+                  AND NOT EXISTS (SELECT 1 FROM ops_duplicate_notes d WHERE d.publication_ref=$2)
+           ))
+         ORDER BY 1 DESC LIMIT 1",
+        linggan_intelligence::ops_ledger::read::OPS_NOTE_IDENTITIES
+    )))
+    .bind(account_ref).bind(except).bind(note_id)
+    .fetch_optional(&mut **tx).await.map_err(|_| WriteError::Unavailable)?;
+    Ok(same.map(|same| if same { NOTE_ALREADY_REGISTERED } else { NOTE_ACCOUNT_CONFLICT }))
 }
 
 async fn validate_publication_draft(
@@ -3115,21 +3116,6 @@ fn required_url(value: &str) -> Result<String, WriteError> {
         return Err(WriteError::Invalid("ops_native_url_invalid"));
     }
     Ok(value)
-}
-
-/// A note ID names the work; this signed locator is only its short-lived execution input.
-/// Keep the token out of all API receipts and require a non-empty value rather than accepting a
-/// bare detail URL that the Producer cannot actually open.
-pub(super) fn has_xhs_signature(value: &str) -> bool {
-    let Some((_, query)) = value.split('#').next()
-        .filter(|url| url.starts_with("https://www.xiaohongshu.com/"))
-        .and_then(|url| url.split_once('?'))
-    else {
-        return false;
-    };
-    query.split('&').any(|entry| {
-        entry.split_once('=').is_some_and(|(key, token)| key == "xsec_token" && !token.is_empty())
-    })
 }
 
 fn optional_url(value: Option<String>) -> Result<Option<String>, WriteError> {

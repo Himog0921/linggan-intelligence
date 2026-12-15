@@ -8,7 +8,7 @@ type Picker = ReturnType<typeof useSyncPicker>;
 
 export function PickerControls({ picker: p, locked }: { picker: Picker; locked: boolean }) {
   const count = p.chosen.length;
-  const all = count > 0 && count === p.items.length;
+  const all = count > 0 && count === p.eligible.length;
   return <>
     {p.options.length > 0 ? <div className={styles.controls} role="group" aria-label="按发布日期筛选">
       {p.options.map(value => <ActionButton key={value} size="compact" aria-pressed={p.range === value}
@@ -22,11 +22,11 @@ export function PickerControls({ picker: p, locked }: { picker: Picker; locked: 
     <div className={styles.controls}>
       <label><input className={styles.checkbox} type="checkbox" checked={all}
         ref={el => { if (el) el.indeterminate = count > 0 && !all; }}
-        disabled={locked || !p.items.length}
+        disabled={locked || !p.eligible.length}
         onChange={e => p.select(e.target.checked ? p.items : [])} />
         {p.online ? "全选筛选结果" : p.range === "已勾选" ? "全选已勾选笔记" : "全选本页"}</label>
-      <ActionButton size="compact" variant="quiet" disabled={locked || !p.items.some(unsubmitted)}
-        onClick={() => p.select(p.items.filter(unsubmitted))}>仅选未提交</ActionButton>
+      <ActionButton size="compact" variant="quiet" disabled={locked || !p.eligible.some(unsubmitted)}
+        onClick={() => p.select(p.eligible.filter(unsubmitted))}>仅选未提交</ActionButton>
       <ActionButton size="compact" variant="quiet" onClick={p.clear} disabled={locked || !count}>取消全选</ActionButton>
       <span aria-live="polite" className={styles.push}>
         {!p.invalid && !p.waiting && !p.failed ? `共 ${formatCountBoundary(p.items.length).display} 条 · 已选 ${formatCountBoundary(count).display} 条` : null}
@@ -42,7 +42,7 @@ export function SyncIdentity({ item }: { item: Choice }) {
   </div>;
 }
 
-export function PickerRows({ picker: p, locked, accounts }: { picker: Picker; locked: boolean; accounts: ReadonlyMap<string, Account> }) {
+export function PickerRows({ picker: p, locked, accounts, repair }: { repair?: (item: Choice) => void; picker: Picker; locked: boolean; accounts: ReadonlyMap<string, Account> }) {
   if (p.invalid) return <p role="alert">请填写起止日期，结束日期须不早于开始日期。</p>;
   if (p.waiting) return <p role="status">正在读取所有匹配的笔记…</p>;
   if (p.failed) return <p role="alert">未能读取笔记。<ActionButton onClick={() => void p.retry()}>重试</ActionButton></p>;
@@ -52,9 +52,12 @@ export function PickerRows({ picker: p, locked, accounts }: { picker: Picker; lo
     <thead><tr><th className={styles.index} scope="col">选择</th><th scope="col">笔记与账号</th><th scope="col">同步状态</th><th scope="col">发布日期</th></tr></thead>
     <tbody>{p.items.map(item => <tr key={item.ref} className={p.selected.has(item.ref) ? styles.editing : undefined}>
       <td className={styles.index}><input className={styles.checkbox} type="checkbox" checked={p.selected.has(item.ref)}
-        aria-label={`选择：${choiceTitle(item)}`} disabled={locked} onChange={e => p.toggle(item.ref, e.target.checked)}/></td>
+        aria-label={`选择：${choiceTitle(item)}`} disabled={locked || !!item.issue} onChange={e => p.toggle(item.ref, e.target.checked)}/></td>
       <th scope="row"><SyncIdentity item={item}/></th>
-      <td>{choiceStatus(item, accounts.get(item.accountRef))}</td><td className={styles.meta}>{item.businessDate}</td>
+      <td>{choiceStatus(item, accounts.get(item.accountRef))}
+        {item.issue && repair && <ActionButton size="compact" variant="quiet" disabled={locked}
+          onClick={() => repair(item)}>修改链接</ActionButton>}
+      </td><td className={styles.meta}>{item.businessDate}</td>
     </tr>)}</tbody>
   </table>;
 }

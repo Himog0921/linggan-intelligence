@@ -1,3 +1,4 @@
+import { formatCountBoundary } from "../../shared/formatting";
 import { useOpsLeave } from './useOpsLeave';
 import { ActionButton } from '../../shared/ActionButton';
 import { useState } from "react";
@@ -203,7 +204,11 @@ export function OverviewPage({ business }: { business: string }) {
                   </div>
                   <strong>{f.number(data.kpi.current.published)}</strong>
                   <div className={c("ops-readout-footer-v2")}>
-                    <span>去重后的主发布记录</span>
+                    <span title="小红书按笔记编号去重，采用最早有效登记日。平台日期有差异时保留登记日，等待核对。">
+                      按登记日去重
+                      {data.nativeFacts.duplicateRegistrations ? ' · 排除重复 ' + formatCountBoundary(data.nativeFacts.duplicateRegistrations).display : ''}
+                      {data.nativeFacts.dateConflicts ? ' · 日期待核对 ' + formatCountBoundary(data.nativeFacts.dateConflicts).display : ''}
+                    </span>
                     <Delta value={data.kpi.delta.publishedPct} />
                   </div>
                 </div>

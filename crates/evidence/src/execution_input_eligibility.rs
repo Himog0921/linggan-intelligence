@@ -171,7 +171,7 @@ pub(crate) fn has_executable_locator_predicate(content_external_id_expression: &
 }
 
 /// The rejection belongs to the exact URL fingerprint, so fresh discovery can supply a new input.
-pub(crate) fn rejected_locator_predicate(fingerprint_expression: &str) -> String {
+pub fn rejected_locator_predicate(fingerprint_expression: &str) -> String {
     format!(
         "EXISTS (SELECT 1 FROM collection_detail_page_session rejected_session
                  WHERE rejected_session.execution_source_url_sha256={fingerprint_expression}

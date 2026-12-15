@@ -711,6 +711,7 @@ try {
     const ref = created.body.receipt.recordRef;
     await go("publications", `domain=all&publication_ref=${ref}`);
     const original = page.getByRole("row").filter({ hasText: "合成待修正发布" });
+    await original.getByRole("button", { name: "待补完整链接", exact: true }).waitFor();
     await original.getByRole("button", { name: "编辑", exact: true }).click();
     const editor = page.getByRole("dialog", { name: "编辑发布记录" });
     const newUrl = "https://www.xiaohongshu.com/explore/6650a1b2c3d4e5f607182ab3?xsec_token=fixture";
@@ -734,6 +735,7 @@ try {
     const details = await json(`/api/local/ops/publications?publication_ref=${ref}`);
     assert.equal(details.body.items[0].views.value, 0);
     assert.equal(details.body.items[0].url, newUrl);
+    assert.equal(details.body.items[0].sync.issue, null);
     await page.getByRole("button", { name: "同步此条", exact: true }).click();
     const singleSync = page.getByRole("dialog", { name: "同步已登记发布" });
     const syncRequest = page.waitForRequest(request =>
@@ -742,7 +744,7 @@ try {
     const submitted = (await syncRequest).postDataJSON();
     assert.deepEqual(submitted.publicationRefs, [ref]);
     await singleSync.getByRole("progressbar", { name: "详情已回写" }).waitFor();
-    assert.equal(await singleSync.getByRole("progressbar", { name: "本次图片已验证" }).getAttribute("aria-valuenow"), "0");
+    assert.equal(await singleSync.getByRole("progressbar", { name: "本次首图可预览" }).getAttribute("aria-valuenow"), "0");
     const beforeRefresh = report.writes.length;
     const refreshed = page.waitForResponse(response =>
       response.request().method() === "GET" &&

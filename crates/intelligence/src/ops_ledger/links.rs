@@ -143,6 +143,28 @@ fn xhs_path_id(url: &str, prefixes: &[&[&str]]) -> Option<String> {
     })
 }
 
+/// A note ID names the work; this signed locator is only its short-lived execution input.
+/// Keep the token out of all API receipts and require a non-empty value rather than accepting a
+/// bare detail URL that the Producer cannot actually open.
+pub fn has_xhs_signature(value: &str) -> bool {
+    let Some((_, query)) = value.split('#').next()
+        .filter(|url| url.starts_with("https://www.xiaohongshu.com/"))
+        .and_then(|url| url.split_once('?'))
+    else {
+        return false;
+    };
+    query.split('&').any(|entry| {
+        entry.split_once('=').is_some_and(|(key, token)| key == "xsec_token" && !token.is_empty())
+    })
+}
+
+/// A link for display can be stored without being eligible for an execution attempt.
+pub fn signed_xhs_note<'a>(registered: &'a str, canonical: &'a str, expected: Option<&str>) -> Option<&'a str> {
+    [registered, canonical].into_iter().find(|url| {
+        has_xhs_signature(url) && xhs_note_id(url).is_some_and(|id| expected.is_none_or(|known| known == id))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::{ContentIdState, ProfileLinkState, profile_identity, publication_content_id};
@@ -150,6 +172,16 @@ mod tests {
 
     const NOTE: &str = "6650a1b2c3d4e5f60718293a";
     const OTHER: &str = "6650a1b2c3d4e5f60718293b";
+
+    #[test]
+    fn saved_link_must_be_signed_and_identify_the_selected_note() {
+        let bare = format!("https://www.xiaohongshu.com/explore/{NOTE}");
+        let signed = format!("{bare}?xsec_token=synthetic");
+        let short = "https://xhslink.com/a/fixture";
+        assert_eq!(super::signed_xhs_note(short, &bare, None), None);
+        assert_eq!(super::signed_xhs_note(&signed, short, Some(OTHER)), None);
+        assert_eq!(super::signed_xhs_note(short, &signed, Some(NOTE)), Some(signed.as_str()));
+    }
 
     #[test]
     fn xiaohongshu_full_links_carry_the_note_id() {

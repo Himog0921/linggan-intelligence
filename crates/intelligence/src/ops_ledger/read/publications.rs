@@ -8,9 +8,9 @@ use sqlx::Row;
 use uuid::Uuid;
 
 use super::{
-    COLLECTED_PREVIEW, LATEST_VIEWS_CTE, OPS_SYNC_DETAIL_JOINS, OPS_SYNC_STATE, OpsAsOf,
-    OpsBusiness, OpsReadError, PUBLICATION_FIELDS, ensure_business, like_contains, names,
-    read_ops_as_of,
+    COLLECTED_PREVIEW, LATEST_VIEWS_CTE, OPS_SYNC_DETAIL_JOINS, OPS_SYNC_IMAGE_JOINS, OPS_SYNC_STATE, OPS_NOTE_IDENTITIES,
+    OpsAsOf, OpsBusiness,
+    OpsReadError, PUBLICATION_FIELDS, ensure_business, like_contains, names, read_ops_as_of,
 };
 use crate::ops_ledger::XHS_HIT_VIEW_THRESHOLD;
 
@@ -145,6 +145,12 @@ pub struct OpsPublicationCreation {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OpsPublicationSync {
+    pub issue: Option<String>,
+    pub platform_at: Option<String>,
+    pub platform_likes: Option<i64>,
+    pub platform_collects: Option<i64>,
+    pub platform_comments: Option<i64>,
+    pub platform_observed_at: Option<String>,
     /// The full batch receipt is only visible to its submitter and administrators.
     pub request_ref: Option<Uuid>,
     pub decision: Option<String>,
@@ -194,6 +200,7 @@ pub struct OpsDuplicate {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct OpsCoverState {
+    pub previous: bool,
     pub available: bool,
     pub source: Option<String>,
 }
@@ -239,6 +246,8 @@ const MATCH_ORDER: &str = "ORDER BY CASE WHEN $7 THEN coalesce(p.published_at,p.
 
 // Resolve all filters and visibility before paging. Only enrich the selected rows.
 fn page_sql() -> String {
+    let field_evidence = super::OPS_FIELD_EVIDENCE;
+    let input_issues = super::publication_input_issues();
     format!(
         "matched AS ( \
              SELECT p.publication_ref, row_number() OVER ({MATCH_ORDER}) AS page_rank {MATCH_FROM} \
@@ -248,35 +257,35 @@ fn page_sql() -> String {
     SELECT p.*, picked.page_rank, a.account_name, a.ledger_state, publisher.display_name AS native_publisher_name, \
            lv.view_count, lv.views_as_of, \
            CASE WHEN $8::uuid[] IS NULL OR sync.actor_member_ref=$9::uuid THEN sync.request_ref END AS sync_request_ref, \
-           sync.decision AS sync_decision,sync.decision_code AS sync_decision_code, \
+           sync.work_order_ref, sync.counts, input_check.issue, locator.locator_sha256 IS NOT NULL AS has_locator, sync.decision AS sync_decision,sync.decision_code AS sync_decision_code, \
            to_char(sync.submitted_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS sync_submitted_at, \
-           to_char(last_projection.created_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS last_projected_at, \
-           sync.sync_state,sync.observed_author, adoption.title AS adopted_title, \
+           to_char(observation.created_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS last_projected_at, \
+           evidence.platform_at,evidence.platform_likes,evidence.platform_collects,evidence.platform_comments,evidence.observed_at AS platform_observed_at, sync.sync_state,sync.observed_author, adoption.title AS adopted_title, \
            adoption.body AS adopted_body, adoption.like_count AS adopted_like_count, \
            adoption.collect_count AS adopted_collect_count, adoption.comment_count AS adopted_comment_count, \
            adoption.title_state,adoption.body_state,adoption.like_count_state,adoption.collect_count_state, \
            adoption.comment_count_state,adoption.published_at_state \
-      FROM picked JOIN linggan_ops_publication p USING(publication_ref) \
+      FROM picked JOIN linggan_ops_publication p USING(publication_ref) {input_issues} \
       LEFT JOIN linggan_ops_account a ON a.account_ref = p.account_ref \
       LEFT JOIN linggan_ops_member publisher ON publisher.member_ref = p.native_publisher_member_ref \
       LEFT JOIN latest_views lv ON lv.publication_ref = p.publication_ref \
       LEFT JOIN LATERAL ( \
-           SELECT item.request_ref,item.decision,item.decision_code,command.actor_member_ref,command.submitted_at, \
+           SELECT item.request_ref,item.work_order_ref,images.counts,item.decision,item.decision_code,command.actor_member_ref,command.submitted_at, \
                   author_conflict.observed_name AS observed_author, \
                   {OPS_SYNC_STATE} AS sync_state \
              FROM linggan_ops_publication_sync_item item \
              JOIN linggan_ops_publication_sync_request command USING(request_ref) \
-             {OPS_SYNC_DETAIL_JOINS} \
+             {OPS_SYNC_DETAIL_JOINS} {OPS_SYNC_IMAGE_JOINS} \
             WHERE item.requested_publication_ref=p.publication_ref AND item.decision<>'forbidden' \
               AND (item.publication_version IS NULL OR item.publication_version=p.native_version) \
             ORDER BY item.created_at DESC,item.ordinal DESC LIMIT 1 \
       ) sync ON true \
       LEFT JOIN LATERAL ( \
-           SELECT projection.created_at \
+           SELECT max(projection.created_at) OVER () AS created_at,projection.projection_ref \
              FROM linggan_ops_publication_material_projection projection \
             WHERE projection.publication_ref=p.publication_ref AND projection.publication_version=p.native_version \
-            ORDER BY projection.created_at DESC LIMIT 1 \
-      ) last_projection ON true \
+            ORDER BY projection.observed_at::timestamptz DESC,projection.created_at DESC,projection.projection_ref DESC LIMIT 1 \
+      ) observation ON true {field_evidence} \
       LEFT JOIN LATERAL ( \
            WITH requested_fields AS ( \
                SELECT * FROM linggan_ops_publication_field_adoption WHERE publication_ref = p.publication_ref \
@@ -301,6 +310,7 @@ struct OpsSyncCandidate {
     title: Option<String>,
     has_detail: bool,
     has_preview: bool,
+    issue: Option<String>,
     last_decision_code: Option<String>,
     queue_state: Option<String>,
 }
@@ -316,8 +326,9 @@ pub async fn read_ops_sync_candidates_scoped(
 ) -> Result<OpsSyncCandidates, OpsReadError> {
     let filter = filter.validated()?;
     ensure_business(database, business).await?;
+    let input_issues = super::publication_input_issues();
     let sql = format!(
-        "WITH {LATEST_VIEWS_CTE}, kept AS MATERIALIZED (
+        "WITH {LATEST_VIEWS_CTE}, {OPS_NOTE_IDENTITIES}, kept AS MATERIALIZED (
             SELECT p.publication_ref,p.native_version,p.native_published_on,p.account_ref,a.account_name
             {MATCH_FROM}
               AND p.source_system='linggan_native' AND p.native_record_state='active'
@@ -331,9 +342,10 @@ pub async fn read_ops_sync_candidates_scoped(
                         WHERE m.publication_ref=kept.publication_ref
                           AND m.publication_version=kept.native_version) AS has_detail,
                 EXISTS({COLLECTED_PREVIEW}) AS has_preview,
-                latest.decision_code,latest.queue_state
-           FROM kept
-           LEFT JOIN linggan_ops_publication_operator_current edit USING(publication_ref)
+                input_check.issue,latest.decision_code,latest.queue_state,p.source_system,p.platform,
+                p.publication_url,p.canonical_url,p.platform_content_id,locator.locator_sha256 IS NOT NULL AS has_locator
+           FROM kept JOIN linggan_ops_publication p USING(publication_ref) {input_issues}
+           LEFT JOIN linggan_ops_publication_operator_current edit ON edit.publication_ref=kept.publication_ref
            LEFT JOIN LATERAL (
                 SELECT CASE WHEN f.disposition='adopted' THEN f.value_text END AS value
                   FROM linggan_ops_publication_field_adoption f
@@ -379,6 +391,7 @@ pub async fn read_ops_sync_candidates_scoped(
                 title: row.try_get("title")?,
                 has_detail: row.try_get("has_detail")?,
                 has_preview: row.try_get("has_preview")?,
+                issue: sync_issue(row)?,
                 last_decision_code: row.try_get("decision_code")?,
                 queue_state: row.try_get("queue_state")?,
             })
@@ -474,14 +487,14 @@ async fn read_page(
     };
     let filtered = page_sql();
     let sql = format!(
-        "WITH {LATEST_VIEWS_CTE}, {filtered} \
+        "WITH {LATEST_VIEWS_CTE}, {OPS_NOTE_IDENTITIES}, {filtered} \
          SELECT {total_column} kept.publication_ref, kept.source_record_id, kept.source_system, \
                 coalesce(kept.published_business_date,kept.native_published_on)::text AS business_date, \
                 coalesce(to_char(kept.published_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), \
                          kept.native_published_on::text) AS published, \
                 kept.published_date_state, kept.platform, \
                 CASE WHEN edit.field_overrides ? 'title' THEN edit.field_overrides->>'title' ELSE kept.adopted_title END AS title, \
-                kept.adopted_body AS body, kept.publication_url, kept.account_ref, kept.native_business_domain_ref, \
+                kept.adopted_body AS body, kept.publication_url, kept.canonical_url, kept.platform_content_id, kept.has_locator, kept.account_ref, kept.native_business_domain_ref, \
                 coalesce(edit.version,1) AS edit_version, coalesce(kept.native_record_state='revoked',false) AS deleted, \
                 ARRAY(SELECT jsonb_object_keys(edit.field_overrides) ORDER BY 1) AS manual_fields, \
                 kept.account_name, kept.ledger_state, \
@@ -501,15 +514,31 @@ async fn read_page(
                 CASE WHEN edit.field_overrides ? 'collects' THEN CASE WHEN edit.field_overrides->>'collects' IS NULL THEN 'not_provided' ELSE 'adopted' END ELSE kept.collect_count_state END AS collect_count_state, \
                 CASE WHEN edit.field_overrides ? 'comments' THEN CASE WHEN edit.field_overrides->>'comments' IS NULL THEN 'not_provided' ELSE 'adopted' END ELSE kept.comment_count_state END AS comment_count_state, \
                 kept.body_state,kept.published_at_state, \
+                kept.issue,kept.platform_at::text AS platform_at,kept.platform_likes,kept.platform_collects,
+                kept.platform_comments,kept.platform_observed_at::text AS platform_observed_at,
                 kept.sync_request_ref, kept.sync_decision, kept.sync_decision_code, kept.sync_submitted_at, kept.last_projected_at, \
                 kept.observed_author, coalesce(kept.sync_state,'not_requested') AS sync_state, \
+                preview.work_order_ref IS NOT NULL AND kept.sync_state IS NOT NULL
+                    AND preview.work_order_ref IS DISTINCT FROM kept.work_order_ref AS previous_preview,
                 CASE WHEN cover.publication_ref IS NOT NULL THEN 'imported' \
                      WHEN preview.role='cover' THEN 'collected_cover' \
                      WHEN preview.role='image' THEN 'collected_image' END AS cover_source, \
                 draft.work_ref AS draft_work_ref, draft.domain_ref AS draft_domain_ref, \
                 draft.revision_ref AS draft_revision_ref, draft.link_ref AS draft_link_ref, \
                 draft.registered_with_draft AS draft_registered_with_draft, \
-                media.media_state,media.observed_media,media.available_media,media.failed_media,media.unavailable_media \
+                CASE WHEN kept.sync_state='author_mismatch' THEN 'author_mismatch'
+                     WHEN kept.counts IS NULL THEN 'not_requested'
+                     WHEN media.observed_media=0 AND kept.counts->>'collecting'='true' THEN 'waiting_for_slots'
+                     WHEN media.observed_media=0 THEN 'not_requested'
+                     WHEN media.available_media=media.observed_media THEN 'available'
+                     WHEN media.available_media>0 THEN 'partial'
+                     WHEN media.unavailable_media=media.observed_media THEN 'unavailable'
+                     WHEN media.failed_media=media.observed_media THEN 'failed'
+                     WHEN media.failed_media+media.unavailable_media=media.observed_media THEN 'unavailable'
+                     WHEN kept.counts->>'collecting'='true' OR (kept.counts->>'pending')::bigint>0
+                       OR (kept.counts->>'retrying')::bigint>0 OR (kept.counts->>'downloading')::bigint>0
+                       THEN 'processing'
+                     ELSE 'unknown' END AS media_state, media.* \
            FROM kept LEFT JOIN linggan_ops_publication_cover cover ON cover.publication_ref = kept.publication_ref \
            LEFT JOIN LATERAL ({COLLECTED_PREVIEW}) preview ON cover.publication_ref IS NULL \
            LEFT JOIN linggan_ops_publication_operator_current edit ON edit.publication_ref=kept.publication_ref \
@@ -530,82 +559,13 @@ async fn read_page(
                 AND NOT EXISTS (SELECT 1 FROM linggan_creation_publication_unlink u WHERE u.link_ref=l.link_ref) \
               ORDER BY l.linked_at DESC, l.link_ref DESC LIMIT 1 \
            ) draft ON true \
-           LEFT JOIN LATERAL ( \
-             SELECT CASE \
-                 WHEN NOT EXISTS (SELECT 1 FROM collection_work_order_ops_publication_target scope \
-                                  WHERE scope.publication_ref=kept.publication_ref \
-                                    AND scope.publication_version=kept.native_version AND scope.acquire_media) \
-                    THEN 'not_requested' \
-                 WHEN counted.observed_media=0 \
-                      AND EXISTS (SELECT 1 FROM collection_work_order_ops_publication_target scope \
-                                  JOIN collection_work_order_lease lease USING(work_order_ref) \
-                                  JOIN collection_work_order_lease_task lease_task USING(lease_ref) \
-                                  JOIN linggan_runtime_task task ON task.task_id=lease_task.task_id \
-                                  WHERE scope.publication_ref=kept.publication_ref \
-                                    AND scope.publication_version=kept.native_version AND scope.acquire_media \
-                                    AND task.task_spec->'capabilitiesRequested'->>0='media_slots' \
-                                    AND lease_task.execution_state IN ('unavailable','blocked','input_blocked')) \
-                    THEN 'failed' \
-                 WHEN counted.observed_media=0 AND kept.sync_state='author_mismatch' THEN 'author_mismatch' \
-                 WHEN counted.observed_media=0 THEN 'waiting_for_slots' \
-                 WHEN counted.available_media=counted.observed_media THEN 'available' \
-                 WHEN counted.available_media>0 THEN 'partial' \
-                 WHEN counted.unavailable_media=counted.observed_media THEN 'unavailable' \
-                 WHEN counted.failed_media=counted.observed_media THEN 'failed' \
-                 ELSE 'processing' END AS media_state, \
-                    counted.observed_media,counted.available_media,counted.failed_media,counted.unavailable_media \
-               FROM ( \
-                 SELECT count(*)::bigint AS observed_media, \
-                    count(*) FILTER (WHERE EXISTS ( \
-                        SELECT 1 FROM linggan_media_download_attempt attempt \
-                        JOIN linggan_media_materialization materialization USING(download_attempt_ref) \
-                        WHERE attempt.media_observation_ref=projection.observation_ref \
-                          AND NOT EXISTS (SELECT 1 FROM linggan_current_material_media_disposition disposition \
-                                          WHERE disposition.slot_key=projection.slot_key \
-                                             OR disposition.materialization_ref=materialization.materialization_ref \
-                                             OR disposition.blob_sha256=materialization.blob_sha256) \
-                    ))::bigint AS available_media, \
-                    count(*) FILTER (WHERE NOT EXISTS ( \
-                        SELECT 1 FROM linggan_media_download_attempt attempt \
-                        JOIN linggan_media_materialization materialization USING(download_attempt_ref) \
-                        WHERE attempt.media_observation_ref=projection.observation_ref \
-                          AND NOT EXISTS (SELECT 1 FROM linggan_current_material_media_disposition disposition \
-                                          WHERE disposition.slot_key=projection.slot_key \
-                                             OR disposition.materialization_ref=materialization.materialization_ref \
-                                             OR disposition.blob_sha256=materialization.blob_sha256) \
-                    ) AND EXISTS ( \
-                        SELECT 1 FROM linggan_media_download_attempt attempt \
-                        WHERE attempt.media_observation_ref=projection.observation_ref \
-                          AND attempt.terminal_reason IS NOT NULL AND attempt.terminal_reason<>'acquired' \
-                    ))::bigint AS failed_media, \
-                    count(*) FILTER (WHERE NOT EXISTS ( \
-                        SELECT 1 FROM linggan_media_download_attempt attempt \
-                        JOIN linggan_media_materialization materialization USING(download_attempt_ref) \
-                        WHERE attempt.media_observation_ref=projection.observation_ref \
-                          AND NOT EXISTS (SELECT 1 FROM linggan_current_material_media_disposition disposition \
-                                          WHERE disposition.slot_key=projection.slot_key \
-                                             OR disposition.materialization_ref=materialization.materialization_ref \
-                                             OR disposition.blob_sha256=materialization.blob_sha256) \
-                    ) AND EXISTS ( \
-                        SELECT 1 FROM linggan_current_material_media_disposition disposition \
-                        WHERE disposition.slot_key=projection.slot_key \
-                           OR disposition.materialization_ref IN ( \
-                              SELECT materialization.materialization_ref \
-                              FROM linggan_media_download_attempt attempt \
-                              JOIN linggan_media_materialization materialization USING(download_attempt_ref) \
-                              WHERE attempt.media_observation_ref=projection.observation_ref \
-                           ) \
-                    ))::bigint AS unavailable_media \
-                   FROM linggan_ops_publication_media_projection projection \
-                  WHERE projection.publication_ref=kept.publication_ref \
-                    AND projection.publication_version=kept.native_version \
-                    AND EXISTS (SELECT 1 FROM linggan_ops_publication_material_projection verified \
-                                WHERE verified.work_order_ref=projection.work_order_ref \
-                                  AND verified.publication_ref=projection.publication_ref \
-                                  AND verified.publication_version=projection.publication_version) \
-               ) counted \
-           ) media ON true \
-          {total_join} \
+           CROSS JOIN LATERAL (
+             SELECT coalesce((kept.counts->>'observed')::bigint,0) AS observed_media,
+                    coalesce((kept.counts->>'available')::bigint,0) AS available_media,
+                    coalesce((kept.counts->>'failed')::bigint,0) AS failed_media,
+                    coalesce((kept.counts->>'unavailable')::bigint,0) AS unavailable_media
+           ) media
+          {total_join}
           ORDER BY kept.page_rank"
     );
     let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
@@ -668,6 +628,25 @@ pub async fn read_ops_publication_export_scoped(
     Ok(items)
 }
 
+// The picker and the ledger both respect a separate, current-version execution
+// locator. Otherwise use the same signed-link parser as sync admission.
+fn sync_issue(row: &sqlx::postgres::PgRow) -> Result<Option<String>, sqlx::Error> {
+    let current = row.try_get::<Option<String>, _>("issue")?;
+    if current.is_some()
+        || row.try_get::<&str, _>("source_system")? != "linggan_native"
+        || row.try_get::<&str, _>("platform")? != "xhs"
+        || row.try_get::<bool, _>("has_locator")?
+    {
+        return Ok(current);
+    }
+    let saved = crate::ops_ledger::signed_xhs_note(
+        row.try_get("publication_url")?,
+        row.try_get("canonical_url")?,
+        row.try_get("platform_content_id")?,
+    );
+    Ok(saved.is_none().then(|| "ops_sync_execution_locator_unavailable".to_owned()))
+}
+
 fn item(row: &sqlx::postgres::PgRow) -> Result<OpsPublicationItem, OpsReadError> {
     let platform: String = row.try_get("platform")?;
     let views = views(
@@ -727,6 +706,12 @@ fn item(row: &sqlx::postgres::PgRow) -> Result<OpsPublicationItem, OpsReadError>
         deleted: row.try_get("deleted")?,
         system_check: "not_checked",
         sync: OpsPublicationSync {
+            issue: sync_issue(row)?,
+            platform_at: row.try_get("platform_at")?,
+            platform_likes: row.try_get("platform_likes")?,
+            platform_collects: row.try_get("platform_collects")?,
+            platform_comments: row.try_get("platform_comments")?,
+            platform_observed_at: row.try_get("platform_observed_at")?,
             request_ref: row.try_get("sync_request_ref")?,
             decision: row.try_get("sync_decision")?,
             decision_code: row.try_get("sync_decision_code")?,
@@ -753,6 +738,7 @@ fn item(row: &sqlx::postgres::PgRow) -> Result<OpsPublicationItem, OpsReadError>
         creation,
         duplicates: Vec::new(),
         cover: OpsCoverState {
+            previous: row.try_get("previous_preview")?,
             available: cover_source.is_some(),
             source: cover_source,
         },
@@ -774,6 +760,7 @@ fn media_state(value: &str) -> Result<&'static str, OpsReadError> {
     match value {
         "not_requested" => Ok("not_requested"),
         "waiting_for_slots" => Ok("waiting_for_slots"),
+        "unknown" => Ok("unknown"),
         "author_mismatch" => Ok("author_mismatch"),
         "processing" => Ok("processing"),
         "partial" => Ok("partial"),

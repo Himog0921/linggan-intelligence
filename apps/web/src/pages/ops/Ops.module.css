@@ -1923,6 +1923,15 @@
 .ops-detail-links { display: flex; flex-wrap: wrap; gap: var(--lgi-space-3) var(--lgi-space-4); }
 .ops-detail-links a { display: inline-flex; align-items: center; gap: var(--lgi-space-1); }
 .ops-detail-status { border-block-start: 1px solid var(--lgi-hairline); padding-block-start: var(--lgi-space-3); }
+.ops-field-comparison { margin-block: var(--lgi-space-3); overflow-x: auto; }
+.ops-field-comparison table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.ops-field-comparison :is(th, td) {
+  text-align: start;
+  white-space: nowrap;
+  padding: var(--lgi-space-2) var(--lgi-space-3);
+  border-block-end: var(--lgi-action-border-width) solid var(--lgi-hairline);
+}
+.ops-field-comparison thead { background: var(--lgi-canvas-low); color: var(--lgi-muted); }
 .ops-detail-status summary { cursor: pointer; color: var(--lgi-muted); }
 .ops-detail-status summary .ops-tag { margin-inline-start: var(--lgi-space-2); }
 .ops-link-correction { display: flex; flex-wrap: wrap; align-items: center; gap: var(--lgi-space-3); padding-block: var(--lgi-space-2); }

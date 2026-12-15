@@ -2,7 +2,7 @@ use super::{MAX_ATTEMPTS, Postgres, Transaction, Uuid};
 
 /// Shared by media scheduling, the ledger and its cover route. The outer publication is `kept`.
 pub const OPS_COLLECTED_PREVIEW_SQL: &str = "SELECT materialization.materialization_ref, blob.sha256, blob.mime_type,
-        blob.byte_size, blob.storage_key, slot.role
+        blob.byte_size, blob.storage_key, slot.role, projection.work_order_ref
     FROM linggan_ops_publication_media_projection projection
     JOIN linggan_media_slot slot USING(slot_key)
     JOIN linggan_media_download_attempt attempt ON attempt.media_observation_ref=projection.observation_ref
@@ -16,6 +16,7 @@ pub const OPS_COLLECTED_PREVIEW_SQL: &str = "SELECT materialization.materializat
             AND verified.publication_ref=projection.publication_ref
             AND verified.publication_version=projection.publication_version
       )
+      AND materialization.verified_at IS NOT NULL
       AND slot.role IN ('cover','image')
       AND blob.mime_type IN ('image/jpeg','image/png','image/webp')
       AND NOT EXISTS (

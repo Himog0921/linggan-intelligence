@@ -5,10 +5,11 @@ import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import { ActionButton } from '../../shared/ActionButton';
 import { IntelligenceIcon } from '../../shared/IntelligenceIcon';
-import { humanMoment } from '../../shared/formatting';
+import { formatCountBoundary, humanMoment } from '../../shared/formatting';
 import { readRevision } from '../workbench/workbenchApi';
 import * as api from './api';
 import * as f from './format';
+import { repairLabel } from "./syncSelection";
 import { c } from './styles';
 import { CoverClickRate, Dialog, External, Status, Tag } from './ui';
 
@@ -34,6 +35,8 @@ export function PublicationDetail({ detail, isAdmin, snapshotLinks, close, corre
   const [previewOpen, setPreviewOpen] = useState(false);
   const [viewRevision, setViewRevision] = useState(false);
   const creation = detail.creation;
+  const issue = repairLabel(detail.sync.issue);
+  const differences = comparedFields(detail);
   const authorMismatch = detail.sync.state === 'author_mismatch';
   const missingAuthor = detail.sync.decisionCode === api.missingSyncAuthorCode;
   const syncLabel = missingAuthor ? '缺少作者身份' : f.syncLabels[detail.sync.state];
@@ -94,15 +97,23 @@ export function PublicationDetail({ detail, isAdmin, snapshotLinks, close, corre
               </div>
             </section>
           </div>
-          <details className={c('ops-detail-status')} open={authorMismatch || missingAuthor || conflictingFields(detail.fieldAdoption).length > 0}>
-            <summary>登记与采集状态 {authorMismatch ? <Tag tone="danger">作者不匹配</Tag> : missingAuthor ? authorAction?.label === '重试这条发布' ? <Tag>主页已补，可重试</Tag> : <Tag tone="warning">缺少作者身份</Tag> : <MediaTag media={detail.media} />}</summary>
-            {authorMismatch ? <div className={c('ops-link-correction')}>
+          <details className={c('ops-detail-status')} open={!!issue || differences.length > 0 || authorMismatch || missingAuthor || conflictingFields(detail.fieldAdoption).length > 0}>
+            <summary>登记与采集状态 {issue ? <Tag tone="warning">{issue}</Tag> : authorMismatch ? <Tag tone="danger">作者不匹配</Tag> : missingAuthor ? authorAction?.label === '重试这条发布' ? <Tag>主页已补，可重试</Tag> : <Tag tone="warning">缺少作者身份</Tag> : <MediaTag media={detail.media} />}</summary>
+            {issue ? <div className={c('ops-link-correction')}>
+              <p>{detail.sync.issue === "ops_sync_duplicate_note"
+                ? "该笔记已有更早的登记。请核对本条原笔记，重复记录不计入概览。"
+                : detail.sync.issue === "ops_sync_execution_locator_unavailable"
+                  ? "请打开原笔记并复制带签名的完整分享链接。短链或仅有笔记编号的链接可以登记，暂时不能同步。"
+                  : "平台已拒绝旧地址。请打开原笔记，重新分享并复制完整链接。"}</p>
+              {correctLink ? <ActionButton onClick={correctLink}>修改链接</ActionButton> : null}
+            </div> : null}
+            {authorMismatch && !issue ? <div className={c('ops-link-correction')}>
               <p>登记账号为「{detail.account?.name ?? '未知'}」。
                 {detail.sync.observedAuthor ? `实际作者为「${detail.sync.observedAuthor}」。` : '采集核验发现笔记属于其他账号。'}
                 请核对发布链接。</p>
               {correctLink ? <ActionButton onClick={correctLink}>修改链接</ActionButton> : null}
             </div> : null}
-            {missingAuthor ? <div className={c('ops-link-correction')}>
+            {missingAuthor && !issue ? <div className={c('ops-link-correction')}>
               <p>{authorAction?.label === '重试这条发布'
                 ? '账号主页已补齐，可以重新提交这条发布。'
                 : `请补全「${detail.account?.name ?? '登记账号'}」的小红书主页，再同步这条发布。`}</p>
@@ -114,7 +125,19 @@ export function PublicationDetail({ detail, isAdmin, snapshotLinks, close, corre
             {detail.sync.lastProjectedAt ? <p className={c('ops-note')}>
               上次成功回写 <time dateTime={detail.sync.lastProjectedAt}>{humanMoment(detail.sync.lastProjectedAt)}</time>
             </p> : null}
-            <p className={c('ops-note')}>{detail.source === 'native' ? '运营台账登记' : '工作台历史迁入'} · 平台发布状态未核验</p>
+            <p className={c('ops-note')}>{detail.source === 'native' ? '运营台账登记' : '工作台历史迁入'} · {detail.sync.state === 'material_projected' ? '本次笔记作者已核对' : '本次未核验发布状态'}</p>
+            {detail.cover.previous && <p className={c('ops-note')}>上次预览 · 当前图片来自上一次成功同步</p>}
+            {differences.length > 0 && <div className={c('ops-field-comparison')}>
+              <table aria-label="台账与平台差异">
+                <thead><tr><th>待核对项</th><th>当前采用</th><th>平台观察</th></tr></thead>
+                <tbody>{differences.map(row => <tr key={row.name}>
+                  <th scope="row">{row.name}</th><td>{row.current}</td><td>{row.observed}</td>
+                </tr>)}</tbody>
+              </table>
+              <p className={c('ops-note')}>保留登记日期和手填值
+                {detail.sync.platformObservedAt && <> · 采集于 {humanMoment(detail.sync.platformObservedAt)}</>}
+              </p>
+            </div>}
             {isAdmin ? <HistoricalOwnerTag publication={detail} /> : null}
             <p className={c('ops-note')}>{mediaLabels[detail.media.state]}{detail.media.observed ? `（已观察 ${detail.media.observed}，本地可用 ${detail.media.available}，失败 ${detail.media.failed}，当前不可用 ${detail.media.unavailable}）` : ''}</p>
             <FieldAdoptionNotice adoption={detail.fieldAdoption} />
@@ -147,7 +170,9 @@ function LinkedRevision({ workId, revisionId }: { workId: string; revisionId: st
 }
 
 function previewUrl(publication: api.Publication) {
-  return `/ops/covers/${encodeURIComponent(publication.ref)}`;
+  const revision = publication.sync.lastProjectedAt;
+  const key = revision ? "?source=" + encodeURIComponent(revision + (publication.cover.previous ? "-previous" : "")) : "";
+  return `/ops/covers/${encodeURIComponent(publication.ref)}` + key;
 }
 function previewLabel(publication: api.Publication) {
   return publication.cover.source === 'collected_image' ? '正文图片预览' : '封面';
@@ -234,17 +259,18 @@ export function HistoricalOwnerTag({ publication, compact = false }: { publicati
 }
 
 const mediaLabels: Record<api.Publication["media"]["state"], string> = {
-  not_requested: "未请求采集媒体",
+  unknown: "本次图片状态待核实，请刷新回执",
+  not_requested: "本次暂无可核验的图片",
   author_mismatch: "作者不匹配，图片未采用",
   waiting_for_slots: "等待读取图片/视频",
   processing: "图片/视频处理中",
   partial: "媒体部分可用",
-  available: "媒体已本地验证",
+  available: "本次首图已验证",
   failed: "媒体处理失败",
   unavailable: "媒体当前不可用",
 };
 const compactMediaLabels: Record<api.Publication['media']['state'], string> = {
-  not_requested: '未采集',
+  unknown: '待核实', not_requested: '未采集',
   author_mismatch: '未采用', waiting_for_slots: '等待媒体', processing: '处理中',
   partial: '部分可用', available: '媒体可用', failed: '媒体失败', unavailable: '媒体不可用',
 };
@@ -258,21 +284,31 @@ export function MediaTag({ media, besidePreview = false }: { media: api.Publicat
   }
   return <Tag tone={tone} title={`${mediaLabels[media.state]}。${title}`}>{compactMediaLabels[media.state]}</Tag>;
 }
-const adoptionLabels: Record<api.Publication["fieldAdoption"]["title"], string> = {
-  adopted: "已采用",
-  not_provided: "未提供",
-  conflict: "待核实",
-};
 const adoptionNames: Record<keyof api.Publication["fieldAdoption"], string> = {
   title: "标题", body: "正文", likes: "点赞", collects: "收藏", comments: "评论", publishedAt: "发布时间",
 };
+function comparedFields(detail: api.Publication) {
+  const rows: { name: string; current: string; observed: string }[] = [];
+  const { sync } = detail;
+  if (sync.platformAt && humanMoment(sync.platformAt).slice(0, 10) !== detail.businessDate) {
+    rows.push({ name: "发布时间", current: detail.businessDate, observed: humanMoment(sync.platformAt) });
+  }
+  for (const [key, value] of [
+    ["likes", sync.platformLikes], ["collects", sync.platformCollects], ["comments", sync.platformComments],
+  ] as const) {
+    if (value == null || !detail.manualFields.includes(key) || value === detail[key]) continue;
+    rows.push({ name: adoptionNames[key], current: formatCountBoundary(detail[key]).exact ?? "手动清空", observed: formatCountBoundary(value).exact ?? "—" });
+  }
+  return rows;
+}
+
 function conflictingFields(adoption: api.Publication["fieldAdoption"]) {
   return (Object.entries(adoption) as [keyof typeof adoption, typeof adoption.title][])
     .filter(([, state]) => state === "conflict")
     .map(([field]) => adoptionNames[field]);
 }
-export function FieldAdoptionTag({ adoption }: { adoption: api.Publication["fieldAdoption"] }) {
-  const conflicts = conflictingFields(adoption);
+export function FieldAdoptionTag({ adoption, publication }: { adoption: api.Publication["fieldAdoption"]; publication?: api.Publication }) {
+  const conflicts = [...new Set([...conflictingFields(adoption), ...(publication ? comparedFields(publication).map(row => row.name) : [])])];
   if (!conflicts.length) return null;
   return <StatusIndicator tone="warning" label="字段待核实" title={`采集观察与原生登记不一致：${conflicts.join("、")}。当前保留冲突，尚未自动覆盖。`} />;
 }
@@ -282,5 +318,5 @@ function FieldAdoptionNotice({ adoption }: { adoption: api.Publication["fieldAdo
   const missing = (Object.entries(adoption) as [keyof typeof adoption, typeof adoption.title][])
     .filter(([, state]) => state === "not_provided")
     .map(([field]) => adoptionNames[field]);
-  return missing.length ? <p className={c("ops-note")}>字段采用：{missing.join("、")}未由当前来源提供。</p> : <p className={c("ops-note")}>字段采用：{adoptionLabels.adopted}的观察已按当前身份版本显示。</p>;
+  return missing.length ? <p className={c("ops-note")}>{missing.join("、")}未由当前来源提供。</p> : null;
 }

@@ -11,7 +11,7 @@ use axum::{
     routing::{get, post},
 };
 use linggan_intelligence::ops_ledger::{
-    read::{OPS_SYNC_DETAIL_JOINS, OPS_SYNC_STATE},
+    read::{OPS_FIELD_EVIDENCE, OPS_SYNC_DETAIL_JOINS, OPS_SYNC_IMAGE_JOINS, OPS_SYNC_STATE},
     xhs_author_id, xhs_note_id,
 };
 use serde::{Deserialize, Serialize};
@@ -45,6 +45,9 @@ struct SyncReceipt {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct SyncItem {
+    /// Current, visible label only. Signed URLs and off-scope titles never enter receipts.
+    publication: Option<serde_json::Value>,
+    needs_review: Option<bool>,
     publication_ref: Uuid,
     decision: String,
     code: String,
@@ -68,6 +71,7 @@ struct SyncExecutionStatus {
     material_ref: Option<Uuid>,
     observed_author: Option<String>,
     images: Option<SyncImages>,
+    note_images: Option<NoteImages>,
 }
 
 /// Counts are scoped to this work order, only after its own detail passed the author check.
@@ -80,7 +84,18 @@ struct SyncImages {
     downloading: i64,
     retrying: i64,
     failed: i64,
+    unavailable: i64,
     collecting: bool,
+}
+
+/// Work in this note's capture packages. Neither the creator avatar nor tasks for
+/// unrelated content count towards the note. Completion is not a preview guarantee.
+#[derive(Debug, Deserialize, Serialize)]
+struct NoteImages {
+    total: i64,
+    completed: i64,
+    pending: i64,
+    failed: i64,
 }
 
 enum SyncError {
@@ -122,7 +137,7 @@ async fn read(
         return super::ops_api::not_connected();
     };
     let actor_scope = (member.role != "admin").then_some(member.member_ref);
-    let receipt = match read_receipt(database.pool(), request_ref, actor_scope).await {
+    let receipt = match read_receipt(database.pool(), request_ref, actor_scope, &member).await {
         Ok(Some(receipt)) => receipt,
         Ok(None) => {
             return secure(
@@ -165,7 +180,7 @@ async fn create_in_database(
         if actor != member.member_ref || stored_payload != payload {
             return Err(SyncError::Conflict);
         }
-        let receipt = read_receipt_in(&mut transaction, body.idempotency_key, true, None).await?;
+        let receipt = read_receipt_in(&mut transaction, body.idempotency_key, true, None, member).await?;
         transaction.commit().await.map_err(|_| SyncError::Unavailable)?;
         return Ok((StatusCode::OK, receipt.expect("existing request has receipt rows")));
     }
@@ -182,9 +197,13 @@ async fn create_in_database(
     .await
     .map_err(|_| SyncError::Unavailable)?;
 
+    let duplicates: Vec<Uuid> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "WITH {} SELECT publication_ref FROM ops_duplicate_notes WHERE publication_ref=ANY($1)",
+        linggan_intelligence::ops_ledger::read::OPS_NOTE_IDENTITIES,
+    ))).bind(&refs).fetch_all(&mut *transaction).await.map_err(|_| SyncError::Unavailable)?;
     for (index, publication_ref) in refs.iter().copied().enumerate() {
         let frozen = publication_snapshot(&mut transaction, publication_ref).await?;
-        let decision = decide(&mut transaction, member, frozen).await?;
+        let decision = decide(&mut transaction, member, frozen, duplicates.contains(&publication_ref)).await?;
         sqlx::query(
             "INSERT INTO linggan_ops_publication_sync_item \
              (sync_item_ref,request_ref,ordinal,requested_publication_ref,publication_ref,account_ref,domain_ref, \
@@ -212,7 +231,7 @@ async fn create_in_database(
         .await
         .map_err(|_| SyncError::Unavailable)?;
     }
-    let receipt = read_receipt_in(&mut transaction, body.idempotency_key, false, None)
+    let receipt = read_receipt_in(&mut transaction, body.idempotency_key, false, None, member)
         .await?
         .expect("new request has receipt rows");
     transaction
@@ -355,9 +374,9 @@ async fn prepare_saved_locator(
     let Some(version) = frozen.publication_version else {
         return Ok(());
     };
-    let signed = [&frozen.registered_url, &frozen.canonical_url].into_iter().find(|url| {
-        super::ops_native_api::has_xhs_signature(url) && xhs_note_id(url).as_ref() == Some(content)
-    });
+    let signed = linggan_intelligence::ops_ledger::signed_xhs_note(
+        &frozen.registered_url, &frozen.canonical_url, Some(content),
+    );
     let Some(signed) = signed else {
         return Ok(());
     };
@@ -375,7 +394,7 @@ async fn prepare_saved_locator(
     .bind(content)
     .bind(author)
     .bind(version)
-    .bind(signed.as_str())
+    .bind(signed)
     .bind(digest.as_slice())
     .bind(member_ref)
     .fetch_optional(&mut **transaction)
@@ -424,6 +443,7 @@ async fn decide(
     transaction: &mut Transaction<'_, Postgres>,
     member: &super::ops_auth::AuthenticatedMember,
     frozen: Option<FrozenPublication>,
+    duplicate: bool,
 ) -> Result<Decision, SyncError> {
     let Some(mut frozen) = frozen else {
         return Ok(Decision::invalid("ops_sync_publication_not_found"));
@@ -475,6 +495,9 @@ async fn decide(
             ..base
         });
     }
+    if duplicate {
+        return Ok(Decision { decision: "conflict", code: "ops_sync_duplicate_note", ..base });
+    }
     prepare_saved_locator(transaction, member.member_ref, account_ref, &mut frozen).await?;
     base.content_id = frozen.content_id.clone();
     base.author_id = frozen.author_id.clone();
@@ -523,6 +546,15 @@ async fn decide(
     ) else {
         return Ok(base);
     };
+    // Use the same evidence predicate as dispatch. Only the rejected URL is blocked,
+    // so a fresh share of this exact note can immediately qualify.
+    let rejected = linggan_evidence::rejected_locator_predicate("encode($1::bytea,'hex')");
+    if sqlx::query_scalar::<_, bool>(sqlx::AssertSqlSafe(format!("SELECT {rejected}")))
+        .bind(&frozen.locator_sha256).fetch_one(&mut **transaction)
+        .await.map_err(|_| SyncError::Unavailable)?
+    {
+        return Ok(Decision { code: "ops_sync_link_rejected", ..base });
+    }
     let outcome = linggan_evidence::request_and_admit_exact_ops_publication_in_transaction(
         transaction,
         domain_ref,
@@ -611,9 +643,10 @@ async fn read_receipt(
     pool: &sqlx::PgPool,
     request_ref: Uuid,
     actor_scope: Option<Uuid>,
+    viewer: &super::ops_auth::AuthenticatedMember,
 ) -> Result<Option<SyncReceipt>, ()> {
     let mut transaction = pool.begin().await.map_err(|_| ())?;
-    let receipt = read_receipt_in(&mut transaction, request_ref, false, actor_scope)
+    let receipt = read_receipt_in(&mut transaction, request_ref, false, actor_scope, viewer)
         .await
         .map_err(|_| ())?;
     transaction.commit().await.map_err(|_| ())?;
@@ -625,6 +658,7 @@ async fn read_receipt_in(
     request_ref: Uuid,
     replayed: bool,
     actor_scope: Option<Uuid>,
+    viewer: &super::ops_auth::AuthenticatedMember,
 ) -> Result<Option<SyncReceipt>, SyncError> {
     let selected_count: Option<i32> = sqlx::query_scalar(
         "SELECT selected_count FROM linggan_ops_publication_sync_request \
@@ -638,42 +672,71 @@ async fn read_receipt_in(
     let Some(selected_count) = selected_count else {
         return Ok(None);
     };
+    let members = super::ops_api::member_scope(&mut **transaction, viewer)
+        .await.map_err(|_| SyncError::Unavailable)?;
     let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT item.requested_publication_ref,item.decision,item.decision_code, \
+        "SELECT label.publication,label.needs_review,
+                item.requested_publication_ref,item.decision,item.decision_code, \
                 item.acquisition_request_ref,item.work_order_ref,{OPS_SYNC_STATE} AS sync_state,
                 task.task_id,attempt.attempt_id,package.package_ref,receipt.receipt_ref,receipt.execution_effect,
-                projection.content_public_ref,author_conflict.observed_name,images.counts AS images
+                projection.content_public_ref,author_conflict.observed_name,images.counts AS images,note_images.summary AS note_images
            FROM linggan_ops_publication_sync_item item
            {OPS_SYNC_DETAIL_JOINS}
-           LEFT JOIN collection_work_order_ops_publication_target target ON target.work_order_ref=item.work_order_ref
+           {OPS_SYNC_IMAGE_JOINS}
            LEFT JOIN LATERAL (
              SELECT jsonb_build_object(
-               'observed',count(*), 'available',count(*) FILTER (WHERE file.ready),
-               'pending',count(*) FILTER (WHERE NOT file.ready AND job.state='pending'),
-               'downloading',count(*) FILTER (WHERE NOT file.ready AND job.state='leased'),
-               'retrying',count(*) FILTER (WHERE NOT file.ready AND job.state='retry_wait'),
-               'failed',count(*) FILTER (WHERE NOT file.ready AND job.state IN ('terminal','completed')),
-               'collecting',work.queue_state IN ('queued','leased')
-             ) AS counts
-             FROM linggan_ops_publication_media_projection mp
-             JOIN linggan_media_slot slot ON slot.slot_key=mp.slot_key AND slot.role IN ('cover','image')
-             LEFT JOIN linggan_media_acquisition_work job ON job.observation_ref=mp.observation_ref
-             CROSS JOIN LATERAL (SELECT EXISTS (
-               SELECT 1 FROM linggan_media_download_attempt da
-               JOIN linggan_media_materialization mat USING(download_attempt_ref)
-               JOIN linggan_media_blob blob ON blob.sha256=mat.blob_sha256
-               WHERE da.media_observation_ref=mp.observation_ref AND mat.verified_at IS NOT NULL
-                 AND blob.mime_type IN ('image/jpeg','image/png','image/webp')
-                 AND NOT EXISTS (SELECT 1 FROM linggan_current_material_media_disposition d
-                                 WHERE d.slot_key=mp.slot_key OR d.materialization_ref=mat.materialization_ref
-                                    OR d.blob_sha256=mat.blob_sha256)
-             ) AS ready) file
-             WHERE mp.work_order_ref=item.work_order_ref AND mp.publication_ref=item.publication_ref
-               AND mp.publication_version=item.publication_version
-           ) images ON target.acquire_media AND projection.content_public_ref IS NOT NULL \
+               'total',count(*),'completed',count(*) FILTER (WHERE job.state='completed'),
+               'pending',count(*) FILTER (WHERE job.state IN ('pending','leased','retry_wait')),
+               'failed',count(*) FILTER (WHERE job.state='terminal')
+             ) AS summary
+             FROM (SELECT DISTINCT mp.package_ref FROM linggan_ops_publication_media_projection mp
+                   WHERE mp.work_order_ref=item.work_order_ref AND mp.publication_ref=item.publication_ref
+                     AND mp.publication_version=item.publication_version) media_packages
+             JOIN linggan_media_observation obs USING(package_ref)
+             JOIN linggan_media_slot slot USING(slot_key)
+             JOIN linggan_media_acquisition_work job USING(observation_ref)
+             WHERE slot.platform=item.platform AND slot.content_external_id=item.expected_content_id
+               AND slot.role IN ('image','cover')
+             HAVING count(*) > 0
+           ) note_images ON images.counts IS NOT NULL
+           LEFT JOIN LATERAL (
+             SELECT jsonb_build_object(
+                      'ref',p.publication_ref,'accountRef',a.account_ref,'accountName',a.account_name,
+                      'businessDate',coalesce(p.published_business_date,p.native_published_on)::text,
+                      'title',CASE WHEN edit.field_overrides ? 'title' THEN edit.field_overrides->>'title'
+                                   ELSE title.value END) AS publication,
+                    CASE WHEN evidence.platform_at IS NOT NULL OR evidence.platform_likes IS NOT NULL
+                            OR evidence.platform_collects IS NOT NULL OR evidence.platform_comments IS NOT NULL THEN
+                    ((evidence.platform_at AT TIME ZONE 'Asia/Shanghai')::date <> coalesce(p.published_business_date,p.native_published_on)
+                    OR (evidence.platform_likes IS NOT NULL AND edit.field_overrides ? 'likes'
+                        AND (edit.field_overrides->>'likes')::bigint IS DISTINCT FROM evidence.platform_likes)
+                    OR (evidence.platform_collects IS NOT NULL AND edit.field_overrides ? 'collects'
+                        AND (edit.field_overrides->>'collects')::bigint IS DISTINCT FROM evidence.platform_collects)
+                    OR (evidence.platform_comments IS NOT NULL AND edit.field_overrides ? 'comments'
+                        AND (edit.field_overrides->>'comments')::bigint IS DISTINCT FROM evidence.platform_comments)
+                    ) IS TRUE END AS needs_review
+             FROM linggan_ops_publication p
+             JOIN linggan_ops_account a ON a.account_ref=p.account_ref
+             LEFT JOIN linggan_ops_publication_operator_current edit ON edit.publication_ref=p.publication_ref
+             LEFT JOIN LATERAL (SELECT projection.projection_ref) observation ON true
+             {OPS_FIELD_EVIDENCE}
+             LEFT JOIN LATERAL (
+                SELECT CASE WHEN f.disposition='adopted' THEN f.value_text END AS value
+                  FROM linggan_ops_publication_field_adoption f
+                 WHERE f.publication_ref=p.publication_ref AND f.field_name='title'
+                   AND (f.publication_version IS NOT DISTINCT FROM p.native_version OR f.source_kind='native_registration')
+                 ORDER BY (f.publication_version IS NOT DISTINCT FROM p.native_version) DESC,
+                          f.observed_at::timestamptz DESC,f.created_at DESC,f.adoption_ref DESC LIMIT 1
+             ) title ON true
+             WHERE item.decision<>'forbidden' AND p.publication_ref=item.publication_ref
+               AND p.native_version IS NOT DISTINCT FROM item.publication_version
+               AND linggan_ops_publication_visible(p,a,$2::uuid[],$3::uuid)
+           ) label ON true
           WHERE item.request_ref=$1 ORDER BY item.ordinal",
     )))
     .bind(request_ref)
+    .bind(members)
+    .bind(viewer.member_ref)
     .fetch_all(&mut **transaction)
     .await
     .map_err(|_| SyncError::Unavailable)?;
@@ -688,6 +751,8 @@ async fn read_receipt_in(
 
 fn receipt_item(row: &sqlx::postgres::PgRow) -> Result<SyncItem, sqlx::Error> {
     Ok(SyncItem {
+        publication: row.try_get("publication")?,
+        needs_review: row.try_get("needs_review")?,
         publication_ref: row.try_get("requested_publication_ref")?,
         decision: row.try_get("decision")?,
         code: row.try_get("decision_code")?,
@@ -702,6 +767,7 @@ fn receipt_item(row: &sqlx::postgres::PgRow) -> Result<SyncItem, sqlx::Error> {
             receipt_effect: row.try_get("execution_effect")?,
             material_ref: row.try_get("content_public_ref")?,
             observed_author: row.try_get("observed_name")?,
+            note_images: row.try_get::<Option<sqlx::types::Json<NoteImages>>, _>("note_images")?.map(|json| json.0),
             images: row.try_get::<Option<sqlx::types::Json<SyncImages>>, _>("images")?.map(|json| json.0),
         },
     })

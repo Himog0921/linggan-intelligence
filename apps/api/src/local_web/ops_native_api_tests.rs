@@ -232,6 +232,11 @@ async fn publication_link_checks_block_other_account_and_allow_correction() {
         duplicate["receipt"]["code"],
         "ops_native_note_other_account"
     );
+    let (status, repeated) = post(
+        app.clone(), endpoint, Some(&cookie), create(accounts[0], other_url.clone()),
+    ).await;
+    assert_eq!(status, StatusCode::CONFLICT, "same work on same account: {repeated}");
+    assert_eq!(repeated["receipt"]["code"], "ops_native_note_already_registered");
     let (status, pending) = post(
         app.clone(),
         endpoint,
@@ -1108,7 +1113,7 @@ async fn native_only_summary_is_available_without_forging_an_import_batch() {
     assert_eq!(week.kpi.current.followers_gained, Some(0));
     assert_eq!(week.target.period_followers, Some(0));
     assert!(week.target.elapsed_days.is_none() && week.target.projected_end.is_none());
-    let (status, daily) = get(app, "/api/local/ops/daily", Some(&cookie)).await;
+    let (status, daily) = get(app.clone(), "/api/local/ops/daily", Some(&cookie)).await;
     assert_eq!(status, StatusCode::OK, "{daily}");
     let report = daily["items"].as_array().unwrap().iter()
         .find(|row| row["businessDate"] == "2026-12-08").unwrap();
@@ -1116,6 +1121,32 @@ async fn native_only_summary_is_available_without_forging_an_import_batch() {
     let counted = daily["progress"].as_array().unwrap().iter()
         .find(|day| day["date"] == "2026-12-08").unwrap();
     assert_eq!((counted["expected"].as_i64(), counted["submitted"].as_i64()), (Some(1), Some(1)));
+    // Legacy rows may have a signed URL but no extracted platform ID. This synthetic
+    // duplicate straddles the weekly boundary. Rank across dates before aggregating.
+    sqlx::query("UPDATE linggan_ops_publication SET platform_content_id=NULL,content_id_state='pending_match',
+        publication_url='https://www.xiaohongshu.com/explore/6650a1b2c3d4e5f60718293a?xsec_token=synthetic',
+        canonical_url='https://www.xiaohongshu.com/explore/6650a1b2c3d4e5f60718293a'
+        WHERE native_published_on='2026-12-06'").execute(database.pool()).await.unwrap();
+    let deduped = read_ops_overview(&database, OpsBusiness::All, &OpsOverviewQuery {
+        slice: OverviewSlice::Month, today: Some("2026-12-08".into()),
+    }).await.unwrap();
+    assert_eq!(deduped.native_facts.duplicate_registrations, 1);
+    assert_eq!(deduped.native_facts.published, 1);
+    assert_eq!(deduped.kpi.current.published, Some(1));
+    let primary: Uuid = sqlx::query_scalar(
+        "SELECT publication_ref FROM linggan_ops_publication WHERE native_published_on='2026-12-06'",
+    ).fetch_one(database.pool()).await.unwrap();
+    let (status, refreshed) = post(
+        app.clone(), &format!("/api/local/ops/native/publications/{primary}/operator-changes"), Some(&cookie),
+        json!({"requestId": Uuid::new_v4(), "expectedVersion": 1, "action":"edit",
+            "changes":{"publicationUrl":"https://www.xiaohongshu.com/explore/6650a1b2c3d4e5f60718293a?xsec_token=renewed"}}),
+    ).await;
+    assert_eq!(status, StatusCode::OK, "{refreshed}");
+    let (_, daily) = get(app, "/api/local/ops/daily", Some(&cookie)).await;
+    let report = daily["items"].as_array().unwrap().iter()
+        .find(|row| row["businessDate"] == "2026-12-08").unwrap();
+    assert_eq!(report["monthPublished"], 1);
+
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -2774,6 +2805,7 @@ async fn exercise_publication_sync_author(author_matches: bool) {
     assert_eq!(options["items"][0]["ref"], publication_ref.to_string());
     assert_eq!(options["items"][0]["businessDate"], "2026-10-20");
     assert_eq!(options["items"][0]["hasDetail"], false);
+    assert_eq!(options["items"][0]["issue"], "ops_sync_execution_locator_unavailable");
     assert!(options["items"][0].get("url").is_none());
     for (cookie, path) in [
         (&other_cookie, selection.clone()),
@@ -3172,6 +3204,9 @@ async fn exercise_publication_sync_author(author_matches: bool) {
                 }]},
                 "records":[{"kind":"content_detail","sourceObject":{"platform":"xhs","type":"content","externalId":note},"payload":{
                     "title":"隔离运营回填标题", "bodyText":"隔离运营回填正文",
+                    "publishedAt":1792515784000_i64, "publishedAtSourceField":"publishTime",
+                    "publishedAtSourceKind":"platform_epoch", "publishedAtPrecision":"millisecond",
+                    "publishedAtParserVersion":"xhs-detail-time-v2",
                     "authorId":if author_matches { "0123456789abcdef01234567" } else { "abcdef0123456789abcdef01" },
                     "authorName":"合成实际作者",
                     "likeCount":71, "collectCount":9, "commentCount":6
@@ -3230,7 +3265,7 @@ async fn exercise_publication_sync_author(author_matches: bool) {
                 ("collect_count".into(), "adopted".into(), None, Some(9)),
                 ("comment_count".into(), "adopted".into(), None, Some(6)),
                 ("like_count".into(), "adopted".into(), None, Some(71)),
-                ("published_at".into(), "not_provided".into(), None, None),
+                ("published_at".into(), "conflict".into(), None, None),
                 (
                     "title".into(),
                     "adopted".into(),
@@ -3408,6 +3443,8 @@ async fn exercise_publication_sync_author(author_matches: bool) {
     assert_eq!(images["observed"], 1);
     assert_eq!(images["available"], 0);
     assert_eq!(images["pending"], 1);
+    assert_eq!(waiting["items"][0]["execution"]["noteImages"]["total"], 1);
+    assert_eq!(waiting["items"][0]["execution"]["noteImages"]["pending"], 1);
     assert_first_preview_dispatch(&database, installation_ref, &credential, observation_ref).await;
     // Model a later media-only lease without mutating the real append-only lease history.
     // Also exercise ended work against an older attempt with a receipt but no matching projection.
@@ -3598,6 +3635,25 @@ async fn exercise_publication_sync_author(author_matches: bool) {
             .items
             .remove(0)
     };
+    // 17:03 UTC is the next day in Shanghai. A date-only correction must clear
+    // the conflict on all surfaces without changing the original observation.
+    assert_eq!(row.field_adoption.published_at, "conflict");
+    assert_eq!(receipt["items"][0]["needsReview"], true);
+    let (status, edit) = post(
+        app.clone(), &format!("/api/local/ops/native/publications/{publication_ref}/operator-changes"),
+        Some(&admin_cookie), json!({"requestId": Uuid::new_v4(), "expectedVersion": 1, "action": "edit",
+            "changes": {"publishedOn":"2026-10-21"}}),
+    ).await;
+    assert_eq!(status, StatusCode::OK, "{edit}");
+    assert_eq!(read_current().await.field_adoption.published_at, "adopted");
+    let (_, updated) = get(app.clone(), &format!("/api/local/ops/publication-syncs/{accepted_request_ref}"),
+        Some(&admin_cookie)).await;
+    assert_eq!(updated["items"][0]["needsReview"], false);
+    let page = read_ops_overview(&database, OpsBusiness::Domain(domain), &OpsOverviewQuery {
+        slice: OverviewSlice::Month, today: Some("2026-10-23".into()),
+    }).await.unwrap();
+    assert_eq!(page.native_facts.date_conflicts, 0);
+    assert_eq!(page.native_facts.published, 1);
     let (status, next) = post(
         app.clone(),
         "/api/local/ops/publication-syncs",
@@ -3614,6 +3670,10 @@ async fn exercise_publication_sync_author(author_matches: bool) {
     assert_eq!(waiting.sync.last_projected_at, row.sync.last_projected_at);
     assert!(waiting.cover.available);
 
+    assert_eq!((waiting.media.state, waiting.media.available), ("not_requested", 0));
+    assert!(waiting.cover.previous);
+    assert_eq!(receipt["items"][0]["publication"]["title"], "隔离运营回填标题");
+    assert_eq!(receipt["items"][0]["publication"]["accountName"], "同步小红书账号");
     // A browser rejected this exact locator. The next queued Ops order must stop
     // its own lanes and record the frozen locator identity instead of aborting dispatch.
     sqlx::query(
@@ -3647,12 +3707,28 @@ async fn exercise_publication_sync_author(author_matches: bool) {
         )),
     );
 
+    let halted = read_current().await;
+    let (_, stale) = post(
+        app.clone(), "/api/local/ops/publication-syncs", Some(&admin_cookie),
+        json!({"idempotencyKey": Uuid::new_v4(), "publicationRefs": [publication_ref]}),
+    ).await;
+    assert_eq!(halted.sync.state, "stopped");
+    assert_eq!(halted.sync.issue.as_deref(), Some("ops_sync_link_rejected"));
+    assert_eq!(halted.media.state, "not_requested");
+    assert_eq!(stale["items"][0]["code"], "ops_sync_link_rejected");
+    assert_eq!(stale["items"][0]["decision"], "blocked");
+    assert!(stale["items"][0]["workOrderRef"].is_null());
+    let (_, stale_picker) = get(
+        app.clone(), &format!("/api/local/ops/publications?domain={domain}&sync_candidates=true"),
+        Some(&admin_cookie)
+    ).await;
+    assert_eq!(stale_picker["items"][0]["issue"], "ops_sync_link_rejected");
     let (status, corrected) = post(
         app.clone(),
         &format!("/api/local/ops/native/publications/{publication_ref}/operator-changes"),
         Some(&admin_cookie),
         json!({
-            "requestId": Uuid::new_v4(), "expectedVersion": 1, "action": "edit",
+            "requestId": Uuid::new_v4(), "expectedVersion": 2, "action": "edit",
             "changes": {"publicationUrl": "https://www.xiaohongshu.com/explore/6650a1b2c3d4e5f60718293b?xsec_token=fixture"},
         }),
     )
@@ -3660,6 +3736,7 @@ async fn exercise_publication_sync_author(author_matches: bool) {
     assert_eq!(status, StatusCode::OK, "{corrected}");
     let revised = read_current().await;
     assert_eq!(revised.sync.state, "not_requested");
+    assert!(revised.sync.issue.is_none());
     assert!(revised.sync.last_projected_at.is_none());
     assert!(!revised.cover.available);
     std::fs::remove_file(preview_file).unwrap();

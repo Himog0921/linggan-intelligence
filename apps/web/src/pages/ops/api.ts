@@ -134,6 +134,12 @@ function publication(r: R) {
       })(),
       state: syncState(sync, "state"),
       decisionCode: d.optStr(sync, "decisionCode"),
+      ...(sync.issue === undefined ? {} : { issue: d.optStr(sync, "issue") }),
+      ...(sync.platformAt === undefined ? {} : { platformAt: d.optStr(sync, "platformAt") }),
+      ...(sync.platformLikes === undefined ? {} : { platformLikes: d.optNum(sync, "platformLikes") }),
+      ...(sync.platformCollects === undefined ? {} : { platformCollects: d.optNum(sync, "platformCollects") }),
+      ...(sync.platformComments === undefined ? {} : { platformComments: d.optNum(sync, "platformComments") }),
+      ...(sync.platformObservedAt === undefined ? {} : { platformObservedAt: d.optStr(sync, "platformObservedAt") }),
       submittedAt: d.optStr(sync, "submittedAt"),
       lastProjectedAt: d.optStr(sync, "lastProjectedAt"),
       ...(sync.observedAuthor === undefined ? {} : { observedAuthor: d.optStr(sync, "observedAuthor") }),
@@ -141,7 +147,7 @@ function publication(r: R) {
     media: (() => {
       const media = d.obj(r, "media");
       return {
-        state: enumeration(media, "state", ["not_requested", "waiting_for_slots", "processing", "partial", "available", "failed", "unavailable", "author_mismatch"] as const),
+        state: enumeration(media, "state", ["not_requested", "waiting_for_slots", "processing", "partial", "available", "failed", "unavailable", "author_mismatch", "unknown"] as const),
         observed: n(media, "observed"),
         available: n(media, "available"),
         failed: n(media, "failed"),
@@ -162,7 +168,7 @@ function publication(r: R) {
     cover: (() => {
       const cover = d.obj(r, "cover");
       const source = cover.source == null ? undefined : enumeration(cover, "source", ["imported", "collected_cover", "collected_image"]);
-      return { available: b(cover, "available"), ...(source ? { source } : {}) };
+      return { available: b(cover, "available"), ...(cover.previous === undefined ? {} : { previous: d.optBool(cover, "previous") }), ...(source ? { source } : {}) };
     })(),
   };
 }
@@ -203,16 +209,25 @@ function syncReceipt(value: unknown) {
       const execution = d.obj(item, "execution");
       return {
         publicationRef: s(item, "publicationRef"),
+        publication: item.publication === undefined ? undefined : item.publication === null ? null :
+          d.decode(item.publication, row => ({
+            ref: s(row, "ref"), title: sn(row, "title"), accountRef: s(row, "accountRef"),
+            accountName: s(row, "accountName"), businessDate: s(row, "businessDate"),
+          })),
+        needsReview: d.optBool(item, "needsReview"),
         decision: enumeration(item, "decision", ["blocked", "forbidden", "invalid", "conflict", "accepted", "existing"] as const),
         code: s(item, "code"),
         acquisitionRequestRef: sn(item, "acquisitionRequestRef"),
         workOrderRef: sn(item, "workOrderRef"),
         execution: {
           state: syncState(execution, "state"),
+          noteImages: execution.noteImages == null ? null : d.decode(execution.noteImages, images => ({
+            total: n(images, "total"), completed: n(images, "completed"), pending: n(images, "pending"), failed: n(images, "failed"),
+          })),
           images: execution.images == null ? null : d.decode(execution.images, image => ({
             observed: n(image, "observed"), available: n(image, "available"),
             pending: n(image, "pending"), downloading: n(image, "downloading"),
-            retrying: n(image, "retrying"), failed: n(image, "failed"), collecting: b(image, "collecting"),
+            retrying: n(image, "retrying"), failed: n(image, "failed"), unavailable: d.optNum(image, "unavailable"), collecting: b(image, "collecting"),
           })),
           taskId: sn(execution, "taskId"),
           attemptId: sn(execution, "attemptId"),
@@ -520,6 +535,7 @@ export async function checkPublicationLinks(rows: readonly { accountRef: string;
 }
 
 export function publicationLinkError(code: string | null | undefined) {
+  if (code === "ops_native_note_already_registered") return "同一篇笔记已登记，请编辑原记录的发布链接。";
   if (code === "ops_native_note_other_account") return "此笔记已登记在其他账号名下，请核对发布链接。";
   if (code === "ops_native_note_url_invalid") return "请粘贴小红书笔记链接。";
 }
@@ -682,6 +698,8 @@ export function overview(value: unknown) {
         observed: b(d.obj(r, "nativeFacts"), "observed"),
         latestBusinessDate: sn(d.obj(r, "nativeFacts"), "latestBusinessDate"),
         published: n(d.obj(r, "nativeFacts"), "published"),
+        duplicateRegistrations: d.optNum(d.obj(r, "nativeFacts"), "duplicateRegistrations"),
+        dateConflicts: d.optNum(d.obj(r, "nativeFacts"), "dateConflicts"),
         linksOpened: nn(d.obj(r, "nativeFacts"), "linksOpened"),
         followersGained: nn(d.obj(r, "nativeFacts"), "followersGained"),
         hits: n(d.obj(r, "nativeFacts"), "hits"),
@@ -841,6 +859,7 @@ export function syncCandidates(value: unknown) {
     title: sn(item, "title"),
     hasDetail: b(item, "hasDetail"),
     hasPreview: b(item, "hasPreview"),
+    issue: d.optStr(item, "issue"),
     lastDecisionCode: sn(item, "lastDecisionCode"),
     queueState: sn(item, "queueState"),
   })));
