@@ -6,6 +6,67 @@ use linggan_storage_postgres::Database;
 use sqlx::{PgConnection, Postgres, Transaction};
 use uuid::Uuid;
 
+/// A task supplies its own request identity, price (if known), timeout and evidence.
+/// Admission, reservation and execution-contract stamping stay in the caller's transaction.
+pub(super) struct Invocation {
+    pub reference: Uuid,
+    pub connection: Uuid,
+    pub model: Option<Uuid>,
+    pub config: Option<Uuid>,
+    pub operation: &'static str,
+    pub hash: String,
+    pub reservation: i64,
+    pub admitted: String,
+    pub deadline_seconds: f64,
+    pub egress: Uuid,
+    pub result: serde_json::Value,
+    pub price: Option<Uuid>,
+}
+
+impl Invocation {
+    pub async fn insert_in(
+        self,
+        tx: &mut Transaction<'_, Postgres>,
+        item: &ClaimedItem,
+    ) -> Result<(), sqlx::Error> {
+        let bucket = if item.task_key == TaskKey::ModelProbe {
+            "probe"
+        } else {
+            "task_day"
+        };
+        sqlx::query(
+            "INSERT INTO linggan_model_invocation(
+                invocation_ref,connection_version_ref,model_ref,config_ref,operation,request_hash,
+                state,reserved_tokens,charged_tokens,task_key,task_config_ref,batch_ref,round_no,
+                quota_bucket,classification_source,dispatch_admitted_at,deadline_at,egress_event_ref,
+                result,created_at,price_ref)
+             VALUES($1,$2,$3,$4,$5,$6,'running',$7,$7,$8,$9,$10,$11,$12,'producer_v1',
+                $13::text::timestamptz,$13::text::timestamptz+make_interval(secs=>$14),
+                $15,$16,$13::text::timestamptz,$17)",
+        )
+        .bind(self.reference)
+        .bind(self.connection)
+        .bind(self.model)
+        .bind(self.config)
+        .bind(self.operation)
+        .bind(self.hash)
+        .bind(self.reservation)
+        .bind(item.task_key.as_str())
+        .bind(item.task_config_ref)
+        .bind(item.batch_ref)
+        .bind((item.position / linggan_contracts::ai_limits::AI_LIMITS.round_size + 1) as i32)
+        .bind(bucket)
+        .bind(self.admitted)
+        .bind(self.deadline_seconds)
+        .bind(self.egress)
+        .bind(self.result)
+        .bind(self.price)
+        .execute(&mut **tx)
+        .await?;
+        Ok(())
+    }
+}
+
 pub(super) async fn preflight(db: &Database, item: &ClaimedItem) -> Result<(), ExecutorError> {
     // Probes freeze different limits in the input. Catalogue listing has no reservation.
     let probe_reservation = probe::reservation(&item.input)?;

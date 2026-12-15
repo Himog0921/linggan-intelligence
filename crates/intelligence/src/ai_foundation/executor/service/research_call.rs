@@ -138,10 +138,22 @@ pub(super) async fn prepare_with_images_in(
         ])
         .to_string(),
     );
-    sqlx::query("INSERT INTO linggan_model_invocation(invocation_ref,connection_version_ref,model_ref,config_ref,operation,request_hash,state,reserved_tokens,charged_tokens,task_key,task_config_ref,batch_ref,round_no,quota_bucket,classification_source,dispatch_admitted_at,deadline_at,egress_event_ref,result,created_at) VALUES($1,$2,$3,$4,'analyze',$5,'running',$6,$6,$14,$7,$8,$9,'task_day','producer_v1',$10::text::timestamptz,$10::text::timestamptz+make_interval(secs=>$11),$12,$13,$10::text::timestamptz)")
- .bind(invocation).bind(model.connection_version_ref).bind(model.current_model_ref).bind(cfg).bind(hash).bind(reservation as i64).bind(item.task_config_ref).bind(item.batch_ref)
- .bind((item.position/linggan_contracts::ai_limits::AI_LIMITS.round_size+1) as i32).bind(admitted).bind(request.timeout_ms as f64/1000.0+10.0)
- .bind(egress).bind(json!({"producer":"ai-gen1-executor.v1","purpose":item.task_key.as_str(),"requestRef":input.reference,"methodVersion":input.contract,"promptVersion":prompt_version_ref})).bind(item.task_key.as_str()).execute(&mut **tx).await?;
+    super::super::budget::Invocation {
+        reference: invocation,
+        connection: model.connection_version_ref,
+        model: model.current_model_ref,
+        config: Some(cfg),
+        operation: "analyze",
+        hash,
+        reservation: reservation as i64,
+        admitted,
+        deadline_seconds: request.timeout_ms as f64 / 1000.0 + 10.0,
+        egress,
+        result: json!({"producer":"ai-gen1-executor.v1","purpose":item.task_key.as_str(),"requestRef":input.reference,"methodVersion":input.contract,"promptVersion":prompt_version_ref}),
+        price: None,
+    }
+    .insert_in(tx, item)
+    .await?;
     let changed=sqlx::query("UPDATE linggan_ai_batch_item_control SET invocation_ref=$2,attempt_count=attempt_count+1,executed_config_ref=$3,executed_skill_version_ref=(SELECT skill_version_ref FROM linggan_ai_task_config WHERE task_config_ref=$3),execution_contract=$4 WHERE item_ref=$1 AND attempt_count=0").bind(item.item_ref).bind(invocation).bind(item.task_config_ref).bind(stamp_contract).execute(&mut **tx).await?;
     if changed.rows_affected() != 1 {
         return Err(ExecutorError::FenceLost);
