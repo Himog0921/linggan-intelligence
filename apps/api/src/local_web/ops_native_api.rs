@@ -663,27 +663,18 @@ async fn write_account(
         "ipLocation": account.ip_location,
         "notes": account.notes,
     }));
-    let mut transaction = database
-        .pool()
-        .begin()
-        .await
-        .map_err(|_| WriteError::Unavailable)?;
-    require_current_writer(&mut transaction, &member).await?;
-    if let Some(receipt) = replay(
-        &mut transaction,
+    let mut transaction = match begin_write(
+        database,
+        &member,
         account.request_id,
         "account_create",
-        &member,
         &payload,
     )
     .await?
     {
-        transaction
-            .commit()
-            .await
-            .map_err(|_| WriteError::Unavailable)?;
-        return Ok((status_for(&receipt), receipt));
-    }
+        WriteStart::Pending(tx) => tx,
+        WriteStart::Replayed(receipt) => return Ok((status_for(&receipt), receipt)),
+    };
     let known_domain: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM observation_domain WHERE domain_ref=$1 AND status='active')",
     )
@@ -819,27 +810,18 @@ async fn write_account_update(
         "status": account.status, "isRetained": account.is_retained, "followerCount": account.follower_count,
         "deviceCode": account.device_code, "ipLocation": account.ip_location, "notes": account.notes }),
     );
-    let mut transaction = database
-        .pool()
-        .begin()
-        .await
-        .map_err(|_| WriteError::Unavailable)?;
-    require_current_writer(&mut transaction, &member).await?;
-    if let Some(receipt) = replay(
-        &mut transaction,
+    let mut transaction = match begin_write(
+        database,
+        &member,
         account.request_id,
         "account_update",
-        &member,
         &payload,
     )
     .await?
     {
-        transaction
-            .commit()
-            .await
-            .map_err(|_| WriteError::Unavailable)?;
-        return Ok((status_for(&receipt), receipt));
-    }
+        WriteStart::Pending(tx) => tx,
+        WriteStart::Replayed(receipt) => return Ok((status_for(&receipt), receipt)),
+    };
     let current: Option<(String, Option<i64>, Option<String>, String, Option<String>, Option<String>, String, bool, Option<i64>, Option<String>, Option<String>, Option<String>, String, Option<String>)> = sqlx::query_as(
         "SELECT source_system,native_version,native_record_state,account_name,profile_url,handle,status,is_retained,follower_count,device_code,ip_location,notes,platform,platform_user_id \
          FROM linggan_ops_account WHERE account_ref=$1 FOR UPDATE",
@@ -1049,27 +1031,11 @@ async fn write_account_lifecycle(
     let payload = digest(
         json!({ "accountRef": account_ref, "expectedVersion": body.expected_version, "reason": reason }),
     );
-    let mut transaction = database
-        .pool()
-        .begin()
-        .await
-        .map_err(|_| WriteError::Unavailable)?;
-    require_current_writer(&mut transaction, &member).await?;
-    if let Some(receipt) = replay(
-        &mut transaction,
-        request_id,
-        command_kind,
-        &member,
-        &payload,
-    )
-    .await?
-    {
-        transaction
-            .commit()
-            .await
-            .map_err(|_| WriteError::Unavailable)?;
-        return Ok((status_for(&receipt), receipt));
-    }
+    let mut transaction =
+        match begin_write(database, &member, request_id, command_kind, &payload).await? {
+            WriteStart::Pending(tx) => tx,
+            WriteStart::Replayed(receipt) => return Ok((status_for(&receipt), receipt)),
+        };
     let current: Option<(String, Option<i64>, Option<String>)> = sqlx::query_as(
         "SELECT source_system,native_version,native_record_state FROM linggan_ops_account WHERE account_ref=$1 FOR UPDATE",
     ).bind(account_ref).fetch_optional(&mut *transaction).await.map_err(|_| WriteError::Unavailable)?;
@@ -1199,27 +1165,18 @@ async fn write_publication(
         Err(error) => return Err(error),
     };
     let payload = digest(publication.payload());
-    let mut transaction = database
-        .pool()
-        .begin()
-        .await
-        .map_err(|_| WriteError::Unavailable)?;
-    require_current_writer(&mut transaction, &member).await?;
-    if let Some(receipt) = replay(
-        &mut transaction,
+    let mut transaction = match begin_write(
+        database,
+        &member,
         publication.request_id,
         "publication_create",
-        &member,
         &payload,
     )
     .await?
     {
-        transaction
-            .commit()
-            .await
-            .map_err(|_| WriteError::Unavailable)?;
-        return Ok((status_for(&receipt), receipt));
-    }
+        WriteStart::Pending(tx) => tx,
+        WriteStart::Replayed(receipt) => return Ok((status_for(&receipt), receipt)),
+    };
     let account = account_for_publication(&mut transaction, publication.account_ref).await?;
     let Some((platform, domain_ref, active, _)) = account else {
         return rejected(
@@ -1793,6 +1750,33 @@ pub(super) async fn persist_responsibility(
     Ok(version)
 }
 
+enum WriteStart {
+    Pending(Transaction<'static, Postgres>),
+    Replayed(CommandReceipt),
+}
+
+// Ordinary commands check the session before looking up a request. Responsibility
+// transfers have their own member lock order and invalid requests record a raw digest.
+async fn begin_write(
+    database: &linggan_storage_postgres::Database,
+    member: &super::ops_auth::AuthenticatedMember,
+    request_ref: Uuid,
+    command_kind: &str,
+    payload: &[u8; 32],
+) -> Result<WriteStart, WriteError> {
+    let mut tx = database
+        .pool()
+        .begin()
+        .await
+        .map_err(|_| WriteError::Unavailable)?;
+    require_current_writer(&mut tx, member).await?;
+    if let Some(receipt) = replay(&mut tx, request_ref, command_kind, member, payload).await? {
+        tx.commit().await.map_err(|_| WriteError::Unavailable)?;
+        return Ok(WriteStart::Replayed(receipt));
+    }
+    Ok(WriteStart::Pending(tx))
+}
+
 async fn require_current_writer(
     tx: &mut Transaction<'_, Postgres>,
     member: &super::ops_auth::AuthenticatedMember,
@@ -1833,27 +1817,18 @@ async fn write_execution_locator(
     let content_id =
         xhs_note_id(&locator).expect("validated signed locator has XHS content identity");
     let payload = digest(json!({ "publicationRef": publication_ref, "signedLocator": locator }));
-    let mut transaction = database
-        .pool()
-        .begin()
-        .await
-        .map_err(|_| WriteError::Unavailable)?;
-    require_current_writer(&mut transaction, &member).await?;
-    if let Some(receipt) = replay(
-        &mut transaction,
+    let mut transaction = match begin_write(
+        database,
+        &member,
         request_id,
         "publication_locator_record",
-        &member,
         &payload,
     )
     .await?
     {
-        transaction
-            .commit()
-            .await
-            .map_err(|_| WriteError::Unavailable)?;
-        return Ok((status_for(&receipt), receipt));
-    }
+        WriteStart::Pending(tx) => tx,
+        WriteStart::Replayed(receipt) => return Ok((status_for(&receipt), receipt)),
+    };
     let publication: Option<(Uuid, String, Option<i64>, bool, Option<String>, String, String, Option<String>, Option<String>)> = sqlx::query_as(
         "SELECT publication.account_ref,publication.platform,publication.native_version, \
                 publication.source_system='linggan_native' AND publication.native_record_state='active' AS active, \
@@ -2131,27 +2106,11 @@ async fn write_publication_report(
         PublicationReport::Views(_) => "view_report_record",
         PublicationReport::CoverClickRate(_) => "cover_click_rate_record",
     };
-    let mut transaction = database
-        .pool()
-        .begin()
-        .await
-        .map_err(|_| WriteError::Unavailable)?;
-    require_current_writer(&mut transaction, &member).await?;
-    if let Some(receipt) = replay(
-        &mut transaction,
-        request_id,
-        command_kind,
-        &member,
-        &payload,
-    )
-    .await?
-    {
-        transaction
-            .commit()
-            .await
-            .map_err(|_| WriteError::Unavailable)?;
-        return Ok((status_for(&receipt), receipt));
-    }
+    let mut transaction =
+        match begin_write(database, &member, request_id, command_kind, &payload).await? {
+            WriteStart::Pending(tx) => tx,
+            WriteStart::Replayed(receipt) => return Ok((status_for(&receipt), receipt)),
+        };
     let account_ref: Option<Option<Uuid>> = sqlx::query_scalar(
         "SELECT account_ref FROM linggan_ops_publication \
          WHERE publication_ref=$1 AND missing_since_batch_ref IS NULL \
@@ -2303,27 +2262,18 @@ async fn write_daily_report(
         fields["pushCardsCount"] = json!(push_cards);
     }
     let payload = digest(fields);
-    let mut transaction = database
-        .pool()
-        .begin()
-        .await
-        .map_err(|_| WriteError::Unavailable)?;
-    require_current_writer(&mut transaction, &member).await?;
-    if let Some(receipt) = replay(
-        &mut transaction,
+    let mut transaction = match begin_write(
+        database,
+        &member,
         report.request_id,
         "daily_report_record",
-        &member,
         &payload,
     )
     .await?
     {
-        transaction
-            .commit()
-            .await
-            .map_err(|_| WriteError::Unavailable)?;
-        return Ok((status_for(&receipt), receipt));
-    }
+        WriteStart::Pending(tx) => tx,
+        WriteStart::Replayed(receipt) => return Ok((status_for(&receipt), receipt)),
+    };
     let invalid_metrics = if member.push_cards_only {
         report.links_opened_count.is_some() || report.followers_gained.is_some() || report.push_cards_count.is_none()
     } else {
