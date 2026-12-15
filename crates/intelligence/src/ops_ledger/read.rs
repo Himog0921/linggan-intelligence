@@ -9,6 +9,7 @@ mod overview;
 mod publications;
 mod summary;
 
+use linggan_evidence::OPS_COLLECTED_PREVIEW_SQL as COLLECTED_PREVIEW;
 use linggan_storage_postgres::Database;
 use serde::Serialize;
 use sqlx::Row;
@@ -231,33 +232,6 @@ pub const OPS_SYNC_DETAIL_JOINS: &str = "
         ORDER BY detail.record_ordinal
         LIMIT 1
     ) author_conflict ON true";
-
-/// Shared preview candidate rule for the list and the existing publication image route.
-const COLLECTED_PREVIEW: &str = "SELECT materialization.materialization_ref, blob.sha256, blob.mime_type,
-        blob.byte_size, blob.storage_key, slot.role
-    FROM linggan_ops_publication_media_projection projection
-    JOIN linggan_media_slot slot USING(slot_key)
-    JOIN linggan_media_download_attempt attempt ON attempt.media_observation_ref=projection.observation_ref
-    JOIN linggan_media_materialization materialization USING(download_attempt_ref)
-    JOIN linggan_media_blob blob ON blob.sha256=materialization.blob_sha256
-    WHERE projection.publication_ref=kept.publication_ref
-      AND projection.publication_version=kept.native_version
-      AND EXISTS (
-          SELECT 1 FROM linggan_ops_publication_material_projection verified
-          WHERE verified.work_order_ref=projection.work_order_ref
-            AND verified.publication_ref=projection.publication_ref
-            AND verified.publication_version=projection.publication_version
-      )
-      AND slot.role IN ('cover','image')
-      AND blob.mime_type IN ('image/jpeg','image/png','image/webp')
-      AND NOT EXISTS (
-          SELECT 1 FROM linggan_current_material_media_disposition disposition
-          WHERE disposition.slot_key=projection.slot_key
-             OR disposition.materialization_ref=materialization.materialization_ref
-             OR disposition.blob_sha256=materialization.blob_sha256
-      )
-    ORDER BY (slot.role='cover') DESC, slot.ordinal, projection.created_at DESC, materialization.materialization_ref
-    LIMIT 1";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpsCoverFile {

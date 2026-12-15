@@ -214,6 +214,7 @@ pub use material_social_read::{
     read_creation_comment_in, read_dossier_comments,
 };
 pub use media_acquisition::{
+    OPS_COLLECTED_PREVIEW_SQL,
     MediaAcquisitionDecision, MediaAcquisitionError, MediaAcquisitionFailureOutcome,
     claim_media_acquisition, ensure_discovery_cover_media_work, ensure_discovery_cover_media_work_scoped, media_acquisition_schema_is_ready,
     record_media_acquisition_failure,
