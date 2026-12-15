@@ -28,7 +28,7 @@
 
 /* 近 4 周表现：页头右侧一行读数，「每周明细」展开为紧凑小表。 */
 .pulse { display: flex; flex-wrap: wrap; align-items: center; gap: var(--lgi-space-1) var(--lgi-space-4); margin: 0; color: var(--lgi-muted); font-size: var(--lgi-type-label-size); }
-.pulse b { color: var(--lgi-ink); font-family: var(--lgi-font-data); font-weight: var(--lgi-weight-semibold); }
+.pulse b { color: var(--lgi-ink); font-family: var(--lgi-font-data); font-weight: var(--lgi-weight-semibold); font-variant-numeric: tabular-nums; }
 .pulse > span { display: inline-flex; align-items: center; gap: var(--lgi-space-1); white-space: nowrap; }
 .textToggle { border: 0; padding: 0; background: transparent; color: var(--lgi-ink); font: inherit; text-decoration: underline; text-decoration-color: var(--lgi-border-strong); text-underline-offset: var(--lgi-space-1); cursor: pointer; }
 .textToggle:hover { color: var(--lgi-signal-ink); text-decoration-color: currentColor; }

@@ -31,22 +31,22 @@ pub(in crate::opportunity) enum ProtectionRule {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(super) struct MaturePublications {
-    pub(super) hits: u32,
-    pub(super) published: u32,
+pub(in crate::opportunity) struct MaturePublications {
+    pub(in crate::opportunity) hits: u32,
+    pub(in crate::opportunity) published: u32,
 }
 
 /// C1 excludes withdrawn and unknown-read publications and applies the 7-day maturity gate.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Window {
-    pub(super) opportunity: MaturePublications,
-    pub(super) other_sources: Option<MaturePublications>,
+pub(in crate::opportunity) struct Window {
+    pub(in crate::opportunity) opportunity: MaturePublications,
+    pub(in crate::opportunity) other_sources: Option<MaturePublications>,
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(super) struct WeekEvaluation {
-    pub(super) lifetime_published: u32,
-    pub(super) window: Option<Window>,
+pub(in crate::opportunity) struct WeekEvaluation {
+    pub(in crate::opportunity) lifetime_published: u32,
+    pub(in crate::opportunity) window: Option<Window>,
 }
 
 fn gap(window: Window) -> Option<bool> {
@@ -63,7 +63,7 @@ fn gap(window: Window) -> Option<bool> {
 }
 
 /// previous is the immediately preceding weekly evaluation, where available.
-pub(super) fn evaluate(
+pub(in crate::opportunity) fn evaluate(
     current: Option<WeekEvaluation>,
     previous: Option<WeekEvaluation>,
 ) -> AutoProtection {

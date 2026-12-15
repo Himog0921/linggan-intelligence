@@ -19,7 +19,7 @@ WITH selected AS (
     ) title ON true
     WHERE v.domain_ref=$1 AND v.problem_ref=$2
 ), history AS (
-    SELECT d.week,d.decision_ref,life.status,
+    SELECT d.week,d.decision_ref,life.status,life.published_reads,
            coalesce((SELECT jsonb_agg(jsonb_build_object(
                      'decisionRef',c.decision_ref,
                      'kind',CASE WHEN c.withdrew THEN 'marked_wrong' ELSE 'recorded_wrong' END,
@@ -52,6 +52,6 @@ SELECT coalesce(selected.policy_version,$7) AS policy_version,
        coalesce((SELECT jsonb_agg(voice ORDER BY ordinal) FROM voices),'[]'::jsonb) AS voices,
        coalesce((SELECT jsonb_agg(jsonb_build_object('week',to_char(week,'YYYY-MM-DD'),
                  'weekLabel','第 ' || extract(week FROM week)::int || ' 周',
-                 'pickRef',decision_ref,'status',status,'reads',NULL,'corrections',corrections) ORDER BY week DESC,decision_ref) FROM history),'[]'::jsonb) AS history
+                 'pickRef',decision_ref,'status',status,'reads',CASE WHEN status IN ('published','hit','miss') THEN published_reads END,'corrections',corrections) ORDER BY week DESC,decision_ref) FROM history),'[]'::jsonb) AS history
 FROM linggan_opportunity_v2_snapshot s LEFT JOIN selected ON true
 WHERE s.domain_ref=$1 AND s.problem_ref=$2 AND s.snapshot_ref=$3
