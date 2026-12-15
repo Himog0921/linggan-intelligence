@@ -265,8 +265,8 @@ pub use selector_health::{
 };
 pub use station_read::{
     CapabilityState, StationCapability, StationOverview, StationSelectorHealth,
-    UnclaimedInstallation, read_station_capabilities, read_station_overview,
-    station_daily_note_usage,
+    UnclaimedInstallation, read_station_capabilities, read_station_capabilities_batch,
+    read_station_overview, station_daily_note_usage,
 };
 pub use step_report::{StepFailure, StepOutcome, StepReport};
 pub use target_catalog::{

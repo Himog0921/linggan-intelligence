@@ -4082,6 +4082,23 @@ async fn the_same_content_under_two_targets_keeps_two_independent_detail_budgets
         }
     }
 
+    // Freezing a detail target alone does not register it in the creator's directory.
+    let discovery_task = sqlx::query_scalar(
+        "SELECT package.task_id FROM linggan_material_discovery_finding finding
+         JOIN linggan_runtime_capture_package package USING (package_ref)
+         WHERE finding.content_public_ref=$1",
+    )
+    .bind(content_public_ref)
+    .fetch_one(database.pool())
+    .await
+    .unwrap();
+    attribute_task_to_work_order(
+        &database,
+        discovery_task,
+        fixture.work_order_ref,
+        fixture.station_ref,
+    )
+    .await;
     let retired = retire_materials(&database, target_a, &[content_public_ref], "page_gone")
         .await
         .expect("目标 A 上的结论写进台账");

@@ -6,6 +6,7 @@
 use crate::execution_station::{StationError, station_schema_is_ready};
 use linggan_storage_postgres::Database;
 use serde_json::Value;
+use std::collections::BTreeMap;
 use uuid::Uuid;
 
 /// 一台工位当天碰过的**笔记篇数**。
@@ -351,7 +352,7 @@ pub enum CapabilityState {
 /// 页面超时、标签页丢失是**这一次**执行没成，能力本身没问题；
 /// `capability_not_executable_here` 才是插件在说「这项我干不了」。
 /// 合成一个「失败数」会让一次网络抖动看起来像能力缺陷。
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StationCapability {
     /// 机器名，如 `author_profile`。它是合同里的字面取值，界面上按 LIDS-LANG-001
     /// 的 Mono 预算可以原样显示，但必须有中文名相邻。
@@ -397,59 +398,38 @@ pub async fn read_station_capabilities(
     database: &Database,
     station_ref: Uuid,
 ) -> Result<Vec<StationCapability>, StationError> {
+    let mut rows = read_station_capabilities_batch(database, &[station_ref]).await?;
+    Ok(rows.remove(&station_ref).unwrap_or_default())
+}
+
+/// 成功读取但没有能力记录的工位保留空行。调用方可据此区分“没有声明”和“读取失败”。
+pub async fn read_station_capabilities_batch(
+    database: &Database,
+    station_refs: &[Uuid],
+) -> Result<BTreeMap<Uuid, Vec<StationCapability>>, StationError> {
+    let mut matrix: BTreeMap<_, Vec<_>> = station_refs.iter().map(|id| (*id, Vec::new())).collect();
+    if station_refs.is_empty() {
+        return Ok(matrix);
+    }
     if !station_schema_is_ready(database).await? {
         return Err(StationError::SchemaUnavailable);
     }
-    let rows = sqlx::query_as::<_, CapabilityRow>(
-        "WITH active_declared AS ( \
-             SELECT jsonb_array_elements_text(pi.capabilities) AS capability \
-             FROM plugin_installation pi \
-             WHERE pi.station_ref = $1 AND pi.superseded_at IS NULL \
-         ), \
-         successes AS ( \
-             SELECT p.package_kind AS capability, count(*) AS successes, \
-                    max(p.accepted_at) AS last_success_at \
-             FROM linggan_runtime_capture_package p \
-             JOIN plugin_installation pi ON pi.install_key = p.producer_instance_id::text \
-             WHERE pi.station_ref = $1 \
-               AND p.accepted_at > scope_001_now() - make_interval(days => $2) \
-             GROUP BY 1 \
-         ), \
-         failures AS ( \
-             SELECT tk.task_spec->'capabilitiesRequested'->>0 AS capability, \
-                    count(*) FILTER (WHERE f.failure_code = 'capability_not_executable_here') \
-                        AS capability_failures, \
-                    count(*) FILTER (WHERE f.failure_code <> 'capability_not_executable_here') \
-                        AS execution_failures, \
-                    max(f.occurred_at) AS last_failure_at \
-             FROM collection_work_order_lease_task_dispatch_failure f \
-             JOIN plugin_installation pi ON pi.installation_ref = f.installation_ref \
-             JOIN linggan_runtime_task tk ON tk.task_id = f.task_id \
-             WHERE pi.station_ref = $1 \
-               AND f.occurred_at > scope_001_now() - make_interval(days => $2) \
-             GROUP BY 1 \
-         ) \
-         SELECT COALESCE(d.capability, s.capability, fl.capability) AS capability, \
-                (d.capability IS NOT NULL) AS declared, \
-                COALESCE(s.successes, 0) AS successes, \
-                linggan_human_moment(s.last_success_at) AS last_success_at, \
-                COALESCE(fl.capability_failures, 0) AS capability_failures, \
-                COALESCE(fl.execution_failures, 0) AS execution_failures, \
-                linggan_human_moment(fl.last_failure_at) AS last_failure_at \
-         FROM active_declared d \
-         FULL OUTER JOIN successes s ON s.capability = d.capability \
-         FULL OUTER JOIN failures fl ON fl.capability = COALESCE(d.capability, s.capability) \
-         ORDER BY 1",
-    )
-    .bind(station_ref)
-    .bind(CAPABILITY_WINDOW_DAYS)
-    .fetch_all(database.pool())
-    .await?;
-
-    Ok(rows.into_iter().map(StationCapability::from).collect())
+    let rows = sqlx::query_as::<_, CapabilityRow>(include_str!("station_capabilities.sql"))
+        .bind(station_refs)
+        .bind(CAPABILITY_WINDOW_DAYS)
+        .fetch_all(database.pool())
+        .await?;
+    for row in rows {
+        matrix
+            .entry(row.0)
+            .or_default()
+            .push(StationCapability::from(row));
+    }
+    Ok(matrix)
 }
 
 type CapabilityRow = (
+    Uuid,
     Option<String>,
     Option<bool>,
     i64,
@@ -462,13 +442,13 @@ type CapabilityRow = (
 impl From<CapabilityRow> for StationCapability {
     fn from(row: CapabilityRow) -> Self {
         Self {
-            capability: row.0.unwrap_or_default(),
-            declared: row.1.unwrap_or(false),
-            successes: row.2,
-            last_success_at: row.3,
-            capability_failures: row.4,
-            execution_failures: row.5,
-            last_failure_at: row.6,
+            capability: row.1.unwrap_or_default(),
+            declared: row.2.unwrap_or(false),
+            successes: row.3,
+            last_success_at: row.4,
+            capability_failures: row.5,
+            execution_failures: row.6,
+            last_failure_at: row.7,
         }
     }
 }
