@@ -417,16 +417,22 @@ async fn topic_g4_ranks_all_48_definitions_for_saved_comment_signals() {
         "/usr/bin/python3".into(),
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/wemm_stub.py"),
     );
-    let first = serde_json::to_value(run_once(&db, &adapter, &selection).await.unwrap()).unwrap();
-    assert_eq!(first["vectorsWritten"], 32);
-    assert_eq!(first["outcome"], "indexing");
-    assert_eq!(
-        receipt(&db, support::D, window).await.unwrap()["outcome"],
-        "not_observed"
-    );
-    let second = serde_json::to_value(run_once(&db, &adapter, &selection).await.unwrap()).unwrap();
-    assert_eq!(second["vectorsWritten"], 16);
-    assert_eq!(second["rankedWritten"], 1);
+    // The isolated encoder accepts four definitions per tick. Rank only a complete catalog.
+    for batch in 1..=12 {
+        let tick = serde_json::to_value(run_once(&db, &adapter, &selection).await.unwrap()).unwrap();
+        assert_eq!(tick["vectorsWritten"], 4);
+        if batch < 12 {
+            assert_eq!(tick["outcome"], "indexing");
+            assert_eq!(tick["rankedWritten"], 0);
+            assert_eq!(
+                receipt(&db, support::D, window).await.unwrap()["outcome"],
+                "not_observed"
+            );
+        } else {
+            assert_eq!(tick["outcome"], "complete");
+            assert_eq!(tick["rankedWritten"], 1);
+        }
+    }
     let proof = receipt(&db, support::D, window).await.unwrap();
     assert_eq!(proof["sourceKind"], "comment");
     assert_eq!(proof["catalogSize"], 48);

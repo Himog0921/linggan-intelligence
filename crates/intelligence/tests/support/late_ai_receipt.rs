@@ -1,12 +1,15 @@
 use linggan_storage_postgres::Database;
 use std::time::Duration;
 
-// Shorten only the fixture lease for a dispatched attempt; real executor recovery writes the unknown.
+// Topic preparation refreshes the lease after the attempt counter changes. Keep both
+// writes short in this fixture so real recovery handles the held provider response.
 pub async fn short_attempt_lease(db: &Database) {
     sqlx::raw_sql("CREATE FUNCTION proof_short_attempt_lease() RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN NEW.lease_expires_at=clock_timestamp()+interval '100 milliseconds'; RETURN NEW; END $$;
         CREATE TRIGGER zz_short_attempt_lease BEFORE UPDATE ON linggan_ai_batch_item_control
-        FOR EACH ROW WHEN (NEW.attempt_count>OLD.attempt_count) EXECUTE FUNCTION proof_short_attempt_lease()")
+        FOR EACH ROW WHEN (NEW.state='running' AND NEW.attempt_count>0
+            AND (NEW.attempt_count>OLD.attempt_count OR NEW.lease_expires_at>OLD.lease_expires_at))
+        EXECUTE FUNCTION proof_short_attempt_lease()")
         .execute(db.pool()).await.unwrap();
 }
 
