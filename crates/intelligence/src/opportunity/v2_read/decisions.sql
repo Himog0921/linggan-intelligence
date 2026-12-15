@@ -1,4 +1,6 @@
-WITH week_multi AS MATERIALIZED (
+WITH withdrawn_problems AS MATERIALIZED (
+    SELECT DISTINCT problem_ref FROM linggan_comment_problem_withdrawn_source
+), week_multi AS MATERIALIZED (
     SELECT EXISTS (
         SELECT 1 FROM linggan_opportunity_v2_decision d
         WHERE d.domain_ref=$1 AND d.week=$2::date AND d.source_kind<>'comment_problem'
@@ -64,9 +66,9 @@ WITH week_multi AS MATERIALIZED (
       ON d.source_kind='comment_problem' AND r.problem_ref=d.problem_ref
     LEFT JOIN linggan_comment_problem_definition p
       ON d.source_kind='comment_problem' AND p.problem_ref=r.current_ref
-    LEFT JOIN linggan_comment_problem_withdrawn_source w
+    LEFT JOIN withdrawn_problems w
       ON d.source_kind='comment_problem' AND w.problem_ref=d.problem_ref
-    LEFT JOIN linggan_comment_problem_withdrawn_source target
+    LEFT JOIN withdrawn_problems target
       ON d.source_kind='comment_problem' AND target.problem_ref=r.current_ref
     LEFT JOIN linggan_opportunity_v2_snapshot s
       ON $4 AND d.source_kind='comment_problem' AND w.problem_ref IS NULL AND target.problem_ref IS NULL
@@ -116,7 +118,7 @@ WITH week_multi AS MATERIALIZED (
                    WHERE ret.content_public_ref = d.source_ref
                      AND (dt.created_at IS NULL OR ret.decided_at >= dt.created_at)
                ) AS restricted
-        FROM (SELECT 1) _anchor
+        FROM (SELECT 1 WHERE d.source_kind = 'external_hit') _anchor
         LEFT JOIN LATERAL (
             SELECT title, body_text, created_at
             FROM linggan_material_content_detail
@@ -124,7 +126,6 @@ WITH week_multi AS MATERIALIZED (
             ORDER BY created_at DESC, material_ref DESC
             LIMIT 1
         ) dt ON true
-        WHERE d.source_kind = 'external_hit'
     ) ext_hit_src ON true
     LEFT JOIN LATERAL (
         SELECT ms.title,
@@ -184,13 +185,23 @@ WITH week_multi AS MATERIALIZED (
         'sampleSmall',CASE WHEN d.restricted OR d.source_kind<>'comment_problem' THEN NULL ELSE d.total < $6::bigint END,
         'lastPickedWeek',to_char((
             SELECT max(previous.week)
-            FROM linggan_opportunity_v2_pick_state previous
+            FROM linggan_opportunity_v2_decision previous
             LEFT JOIN linggan_comment_problem_resolution prior
               ON previous.source_kind='comment_problem' AND prior.problem_ref=previous.problem_ref
             WHERE previous.domain_ref=d.domain_ref
+              AND previous.result IN ('picked','backfilled')
               AND previous.source_kind=d.source_kind
               AND coalesce(prior.current_ref, previous.source_ref)=d.current_ref
-              AND NOT previous.is_returned AND previous.week<d.week
+              AND previous.week<d.week
+              AND NOT (
+                  previous.result='backfilled'
+                  AND EXISTS (
+                      SELECT 1
+                      FROM linggan_opportunity_v2_backfill_lineage l
+                      JOIN linggan_opportunity_v2_decision u ON u.related_decision_ref=l.correction_ref
+                      WHERE u.result='undone' AND l.pick_ref=previous.decision_ref
+                  )
+              )
         ),'YYYY-MM-DD'),
         'draft',CASE WHEN NOT d.restricted AND d.status<>'withdrawn' AND d.creation_idea_ref IS NOT NULL THEN
             jsonb_build_object('creationIdeaRef',d.creation_idea_ref,'creationWorkRef',coalesce(d.viewer_work_ref,d.anchor_work_ref)) END,
@@ -247,7 +258,7 @@ WITH week_multi AS MATERIALIZED (
             CASE coalesce(parent_correction.source_kind, 'comment_problem')
                 WHEN 'comment_problem' THEN (
                     EXISTS (
-                        SELECT 1 FROM linggan_comment_problem_withdrawn_source w
+                        SELECT 1 FROM withdrawn_problems w
                         WHERE w.problem_ref IN (
                             parent_correction.problem_ref,
                             replaced_res.current_ref,
@@ -310,14 +321,13 @@ WITH week_multi AS MATERIALIZED (
                     WHERE ms.seed_ref = parent_correction.source_ref
                 )
             END AS label
-        FROM (SELECT 1) _rep
+        FROM (SELECT 1 WHERE d.backfill) _rep
         LEFT JOIN linggan_comment_problem_resolution replaced_res
           ON coalesce(parent_correction.source_kind, 'comment_problem')='comment_problem'
          AND replaced_res.problem_ref=parent_correction.problem_ref
         LEFT JOIN linggan_comment_problem_definition replaced_def
           ON coalesce(parent_correction.source_kind, 'comment_problem')='comment_problem'
          AND replaced_def.problem_ref::text=coalesce(d.why_facts #>> '{backfill,replacedProblemRef}', replaced_res.current_ref::text)
-        WHERE d.backfill
     ) replaced_info ON true
     WHERE d.result IN ('picked','backfilled')
       AND ($7::uuid IS NULL OR d.decision_ref=$7)
@@ -352,7 +362,7 @@ WITH week_multi AS MATERIALIZED (
         SELECT
             CASE event.source_kind
                 WHEN 'comment_problem' THEN EXISTS (
-                    SELECT 1 FROM linggan_comment_problem_withdrawn_source w
+                    SELECT 1 FROM withdrawn_problems w
                     WHERE w.problem_ref IN (r.problem_ref, r.current_ref)
                 )
                 WHEN 'own_hit' THEN NOT EXISTS (
@@ -420,7 +430,7 @@ WITH week_multi AS MATERIALIZED (
         SELECT
             CASE c.backfill_source_kind
                 WHEN 'comment_problem' THEN EXISTS (
-                    SELECT 1 FROM linggan_comment_problem_withdrawn_source w
+                    SELECT 1 FROM withdrawn_problems w
                     WHERE w.problem_ref IN (repl.problem_ref, repl.current_ref)
                 )
                 WHEN 'own_hit' THEN NOT EXISTS (
@@ -478,12 +488,11 @@ WITH week_multi AS MATERIALIZED (
                     WHERE ms.seed_ref = c.backfill_source_ref
                 )
             END AS label
-        FROM (SELECT 1) _ch
+        FROM (SELECT 1 WHERE c.backfill_ref IS NOT NULL) _ch
         LEFT JOIN linggan_comment_problem_resolution repl
           ON c.backfill_source_kind='comment_problem' AND repl.problem_ref=c.backfill_problem_ref
         LEFT JOIN linggan_comment_problem_definition child
           ON c.backfill_source_kind='comment_problem' AND child.problem_ref=repl.current_ref
-        WHERE c.backfill_ref IS NOT NULL
     ) child_info ON true
     WHERE $7::uuid IS NULL AND event.domain_ref=$1 AND event.week=$2::date
       AND (event.result IN ('corrected','undone','backfilled')
