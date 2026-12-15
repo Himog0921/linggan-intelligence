@@ -2,6 +2,23 @@ function text(value) {
   return String(value || '').trim();
 }
 
+// Each call takes one authorized lease. A queued upload is still owned by
+// this station, so asking again before its receipt would replay the same lease.
+export async function drainPublicMediaAcquisitions(acquire, { resume, now = () => performance.now() } = {}) {
+  const deadline = now() + 15_000;
+  if (resume) {
+    const { results, pending } = await resume();
+    // Worker success only means the command ran. An empty response can be an
+    // in-flight upload or a retry which isn't due yet.
+    if (pending || !results?.length || results.some(row => row.status !== 'acknowledged')) return;
+  }
+  if (!acquire) return;
+  for (let count = 0; count < 4 && now() < deadline; count += 1) {
+    const result = await acquire();
+    if (result?.state !== 'media_generation_acknowledged' || result.nextPollAfterSeconds !== 0) break;
+  }
+}
+
 export function prioritizeMediaUploads(preferred = null, due = [], limit = 2) {
   const preferredUploadId = text(preferred?.uploadId);
   const preferredEligible = preferredUploadId && ['pending', 'retryable'].includes(preferred?.status);
@@ -71,7 +88,7 @@ export async function executeClaimedMediaAcquisition({
         : (terminal ? 'media_generation_failed' : 'media_generation_queued'),
       executed: true,
       workRef: upload.serverWorkRef,
-      nextPollAfterSeconds: acknowledged ? 0 : 60,
+      nextPollAfterSeconds: acknowledged ? (claim.nextPollAfterSeconds ?? 300) : 60,
     };
   } catch (error) {
     if (upload && typeof recordFailure === 'function') {
