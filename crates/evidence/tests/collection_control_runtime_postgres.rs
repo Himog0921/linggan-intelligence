@@ -22,142 +22,43 @@ mod current_schema;
 
 const DIGEST_KEY: &[u8] = b"collection-control-runtime-proof-digest-key-v1";
 
-const MIGRATIONS: &str = concat!(
-    include_str!("../../../database/migrations/0001_scope_001_capture_evidence.sql"),
-    "\n",
-    include_str!("../../../database/migrations/0002_local_001_discovery.sql"),
-    "\n",
-    include_str!("../../../database/migrations/0003_local_trusted_producer.sql"),
-    "\n",
-    include_str!("../../../database/migrations/0004_plugin_runtime_all_capabilities.sql"),
-    "\n",
-    include_str!("../../../database/migrations/0005_collection_observation_target.sql"),
-    "\n",
-    include_str!("../../../database/migrations/0006_collection_acquisition_chain.sql"),
-    "\n",
-    include_str!("../../../database/migrations/0007_execution_station.sql"),
-    "\n",
-    include_str!("../../../database/migrations/0008_collection_risk_pause.sql"),
-    "\n",
-    include_str!("../../../database/migrations/0009_work_order_station.sql"),
-    "\n",
-    include_str!("../../../database/migrations/0010_work_order_lease.sql"),
-    "\n",
-    include_str!("../../../database/migrations/0011_execution_gate.sql"),
-    "\n",
-    include_str!("../../../database/migrations/0012_target_monitor_schedule.sql"),
-    "\n",
-    include_str!("../../../database/migrations/0013_drop_execution_gate.sql"),
-    "\n",
-    include_str!("../../../database/migrations/0014_target_group.sql"),
-    "\n",
-    include_str!("../../../database/migrations/0015_material_projection.sql"),
-    "\n",
-    include_str!("../../../database/migrations/0016_material_social_lanes.sql"),
-    "\n",
-    include_str!("../../../database/migrations/0017_material_media_projection.sql"),
-    "\n",
-    include_str!("../../../database/migrations/0018_material_discovery_lane.sql"),
-    "\n",
-    include_str!("../../../database/migrations/0019_work_order_lease_task_sequence.sql"),
-    "\n",
-    include_str!("../../../database/migrations/0020_observation_runtime_automation.sql"),
-    "\n",
-    include_str!("../../../database/migrations/0021_discovery_cover_media_acquisition.sql"),
-    "\n",
-    include_str!("../../../database/migrations/0022_material_deepening_scope.sql"),
-    "\n",
-    include_str!("../../../database/migrations/0023_material_engagement_and_media_components.sql"),
-    "\n",
-    include_str!("../../../database/migrations/0024_media_processing_runtime.sql"),
-    "\n",
-    include_str!("../../../database/migrations/0025_comment_current_projection.sql"),
-    "\n",
-    include_str!("../../../database/migrations/0026_work_resource_read.sql"),
-    "\n",
-    include_str!("../../../database/migrations/0027_unified_media_resource.sql"),
-    "\n",
-    include_str!("../../../database/migrations/0029_author_avatar_media.sql"),
-    "\n",
-    include_str!("../../../database/migrations/0030_comment_image_media.sql"),
-    "\n",
-    include_str!("../../../database/migrations/0031_topic_workspace.sql"),
-    "\n",
-    include_str!("../../../database/migrations/0032_author_profile_avatar_media.sql"),
-    "\n",
-    include_str!("../../../database/migrations/0033_dispatch_failure_recovery.sql"),
-    "\n",
-    include_str!("../../../database/migrations/0034_collection_control_closure.sql"),
-    "\n",
-    include_str!("../../../database/migrations/0035_claimed_station_auto_acceptance.sql"),
-    "\n",
-    include_str!("../../../database/migrations/0036_monitor_scheduling_clarity.sql"),
-    "\n",
-    include_str!("../../../database/migrations/0037_collection_scheduler_scale.sql"),
-    "\n",
-    include_str!("../../../database/migrations/0038_detail_only_material_scope.sql"),
-    "\n",
-    include_str!("../../../database/migrations/0041_observation_domain.sql"),
-    "\n",
-    include_str!("../../../database/migrations/0042_keyword_monitoring_lifecycle.sql"),
-    "\n",
-    include_str!("../../../database/migrations/0044_cross_industry_comment.sql"),
-    "\n",
-    include_str!("../../../database/migrations/0045_deep_archive_recovery.sql"),
-    "\n",
-    include_str!("../../../database/migrations/0046_keyword_sampling_policy.sql"),
-    "\n",
-    include_str!("../../../database/migrations/0047_collection_detail_failure_boundary.sql"),
-    "\n",
-    include_str!("../../../database/migrations/0052_work_order_expiry.sql"),
-    "\n",
-    include_str!("../../../database/migrations/0061_material_retirement.sql"),
-    "\n",
-    include_str!("../../../database/migrations/0062_human_moment.sql"),
-    "\n",
-    include_str!("../../../database/migrations/0063_content_author_attribution.sql"),
-    "\n",
-    include_str!("../../../database/migrations/0064_account_observation_normalization.sql"),
-    "\n",
-    include_str!("../../../database/migrations/0065_account_observation_bootstrap.sql"),
-    "\n",
-    include_str!("../../../database/migrations/0080_scheduler_admission_failure_reasons.sql"),
-    "\n",
-    include_str!("../../../database/migrations/0076_monitor_rule_slots.sql"),
-    "\n",
-    include_str!("../../../database/migrations/0078_monitor_rule_owns_its_schedule.sql"),
-    "\n",
-    include_str!("../../../database/migrations/0089_detail_page_session_replay_safety.sql"),
-    "\n",
-    include_str!(
-        "../../../database/migrations/0090_detail_page_grant_recovery_and_risk_cooldown.sql"
-    ),
-    "\n",
-    include_str!("../../../database/migrations/0092_detail_page_session_recovery_boundary.sql"),
-    "\n",
-    include_str!("../../../database/migrations/0093_capture_delivery_rejection.sql"),
-    "\n",
-    include_str!("../../../database/migrations/0094_corpus_evidence_read_recovery.sql"),
-    "\n",
-    include_str!("../../../database/migrations/0095_detail_page_url_rejection.sql"),
-    "\n",
-    include_str!(
-        "../../../database/migrations/0096_detail_page_session_lane_delivery_identities.sql"
-    ),
-    "\n",
-    include_str!("../../../database/migrations/0097_collection_execution_input_eligibility.sql"),
-    "\n",
-    include_str!("../../../database/migrations/0098_scheduler_tick_steps_and_readiness.sql"),
-    "\n",
-    include_str!("../../../database/migrations/0099_collection_selector_health.sql"),
-    include_str!("../../../database/migrations/0100_collection_hot_path_indexes.sql"),
-    include_str!("../../../database/migrations/0101_collection_command_reason_vocabulary.sql"),
-    "\n",
-    include_str!("../../../database/migrations/0103_domain_membership_and_usage.sql"),
-    "\n",
-    include_str!("../../../database/migrations/0113_creator_patrol_detail_follow.sql"),
-    include_str!("../../../database/migrations/0129_note_material_hashtags.sql"),
-);
+#[tokio::test]
+#[ignore = "requires a disposable PostgreSQL 16 proof database"]
+async fn station_capabilities_keep_each_installation_separate_and_include_empty_stations() {
+    use linggan_evidence::{read_station_capabilities, read_station_capabilities_batch};
+    let db = proof_database("station_capability_batch").await;
+    let (first, _, _) = leased_creator(&db, "first", "capability proof").await;
+    complete_creator_tasks(&db, &first, CoverageCase::Qualified).await;
+    let second = ready_installation(&db, "second").await;
+    let empty = register_station(&db, "empty", 200).await.unwrap();
+    let ids = [first.station_ref, second.station_ref, empty];
+    let matrix = read_station_capabilities_batch(&db, &ids).await.unwrap();
+    assert_eq!(matrix.len(), 3);
+    assert!(matrix[&empty].is_empty());
+    assert!(
+        matrix[&first.station_ref]
+            .iter()
+            .any(|row| row.successes > 0)
+    );
+    assert_eq!(matrix[&second.station_ref].len(), 3);
+    assert!(
+        matrix[&second.station_ref]
+            .iter()
+            .all(|row| row.declared && row.successes == 0)
+    );
+    for id in ids {
+        assert_eq!(
+            matrix[&id],
+            read_station_capabilities(&db, id).await.unwrap()
+        );
+    }
+    assert!(
+        read_station_capabilities_batch(&db, &[])
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
 
 #[tokio::test]
 #[ignore = "requires a disposable PostgreSQL 16 proof database"]
@@ -515,11 +416,7 @@ async fn runtime_scale_projection_reads_policy_lanes_and_persisted_rule_schedule
 #[tokio::test]
 #[ignore = "requires a disposable PostgreSQL 16 proof database"]
 async fn runtime_schedule_reads_coverage_from_the_latest_automatic_order_only() {
-    let database = proof_database_from_migrations(
-        "control_runtime_schedule_coverage",
-        current_schema::FULL_MIGRATIONS,
-    )
-    .await;
+    let database = proof_database("control_runtime_schedule_coverage").await;
     let installation = ready_installation(&database, "runtime-coverage").await;
     let target_ref = seed_target(&database, "creator", "paused", "runtime-coverage-rule").await;
     authorize(&database, "patrol", "定时巡检", 1).await;
@@ -1597,14 +1494,10 @@ async fn assert_capacity(database: &Database, expected_reason: &str) {
 }
 
 async fn proof_database(schema: &str) -> Database {
-    proof_database_from_migrations(schema, MIGRATIONS).await
-}
-
-async fn proof_database_from_migrations(schema: &str, migrations: &str) -> Database {
     let url = std::env::var("COLLECTION_CONTROL_PROOF_DATABASE_URL")
         .or_else(|_| std::env::var("COLLECTION_DISPATCH_PROOF_DATABASE_URL"))
         .expect("a disposable PostgreSQL proof URL is supplied");
-    isolated_proof_schema(&url, schema, migrations)
+    isolated_proof_schema(&url, schema, current_schema::FULL_MIGRATIONS)
         .await
         .expect("proof migrations apply")
 }

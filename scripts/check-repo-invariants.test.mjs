@@ -1,9 +1,31 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { checkRepoInvariants, checkSecretContent } from './check-repo-invariants.mjs';
+
+// The two test schemas intentionally register different subsets of the migration history.
+for (const [fixture, required] of [
+  ['apps/api/src/local_web/full_schema_fixture.rs', ['0150_collection_run_comment_target', '0154_ops_native_write_model']],
+  ['crates/evidence/tests/support/material_fixture.rs', ['0150_collection_run_comment_target']],
+]) {
+  test(`${fixture} records the SHA-256 of each registered SQL file`, () => {
+    const source = readFileSync(new URL(`../${fixture}`, import.meta.url), 'utf8');
+    const entries = source.matchAll(/\(\s*'(\d{4}_[a-z0-9_]+)'\s*,\s*'([^']*)'\s*\)/g);
+    const registered = new Set();
+    const mismatches = [];
+    for (const [, id, recorded] of entries) {
+      registered.add(id);
+      const sql = readFileSync(new URL(`../database/migrations/${id}.sql`, import.meta.url));
+      const actual = createHash('sha256').update(sql).digest('hex');
+      if (recorded !== actual) mismatches.push({ id, recorded, actual });
+    }
+    for (const id of required) assert.ok(registered.has(id), `Missing migration receipt for ${id}`);
+    assert.deepEqual(mismatches, []);
+  });
+}
 
 test('clean synthetic repo passes repo invariants', () => {
   const root = mkdtempSync(join(tmpdir(), 'linggan-repo-inv-'));

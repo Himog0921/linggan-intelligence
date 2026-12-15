@@ -1,5 +1,6 @@
 //! A3's once-per-Shanghai-week selection transaction and readiness receipt, generalized to
 //! multi-source bucketed allocation (own_hit, external_hit, comment_problem, manual_seed).
+pub(super) mod manual;
 pub(super) mod protection;
 mod readiness;
 #[cfg(test)]
@@ -252,6 +253,18 @@ async fn report_failed_attempt(
     Ok(())
 }
 
+async fn lock_week(
+    tx: &mut Transaction<'_, Postgres>,
+    domain: Uuid,
+    week: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))")
+        .bind(format!("opportunity_v2_week:{domain}:{week}"))
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
+}
+
 async fn week_receipt(
     tx: &mut Transaction<'_, Postgres>,
     domain: Uuid,
@@ -340,10 +353,7 @@ pub(super) async fn select_week_with_policy(
     let mut tx = db.pool().begin().await?;
     let original = SelectionClock::read(&mut tx, at).await?;
     let week = &original.week;
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))")
-        .bind(format!("opportunity_v2_week:{domain}:{week}"))
-        .execute(&mut *tx)
-        .await?;
+    lock_week(&mut tx, domain, week).await?;
     if let Some(report) = week_receipt(&mut tx, domain, week).await? {
         tx.commit().await?;
         return Ok(Selection::Existing(serde_json::from_value(report)?));

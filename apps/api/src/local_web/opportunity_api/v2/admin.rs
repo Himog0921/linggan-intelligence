@@ -8,13 +8,13 @@ use axum::{
     extract::{DefaultBodyLimit, Path, State, rejection::JsonRejection},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
-    routing::{delete, get},
+    routing::{delete, get, post},
 };
 use linggan_intelligence::opportunity::{
-    ManualSeedInput, TopicPoolError, TopicPoolPolicy, TopicPoolPolicyUpdate,
-    create_manual_seed_in, list_manual_seeds_in, refresh_topic_pool_candidates, save_policy_in,
-    withdraw_manual_seed_in,
+    ManualSeedInput, TopicPoolError, TopicPoolPolicy, TopicPoolPolicyUpdate, list_manual_seeds_in,
+    refresh_topic_pool_candidates, save_policy_in, submit_manual_seed_in, withdraw_manual_seed_in,
 };
+use linggan_storage_postgres::Database;
 use serde::Deserialize;
 use serde_json::json;
 use uuid::Uuid;
@@ -32,6 +32,10 @@ pub(super) fn routes() -> Router<LocalWebState> {
         .route(
             "/api/local/opportunity/v2/domains/{domain}/manual-seeds/{seed}",
             delete(delete_manual_seed),
+        )
+        .route(
+            "/api/local/opportunity/v2/domains/{domain}/candidates/refresh",
+            post(retry_candidate_refresh),
         )
         .layer(DefaultBodyLimit::max(32 * 1024))
 }
@@ -69,6 +73,9 @@ fn map_pool_error(error: TopicPoolError) -> Response {
         TopicPoolError::InvalidManualSeed(_) => {
             reject(StatusCode::UNPROCESSABLE_ENTITY, "manual_seed_invalid")
         }
+        TopicPoolError::ManualSeedWeekClosed => {
+            reject(StatusCode::UNPROCESSABLE_ENTITY, "manual_seed_week_closed")
+        }
         TopicPoolError::ManualSeedNotFound => {
             reject(StatusCode::NOT_FOUND, "manual_seed_not_found")
         }
@@ -76,26 +83,25 @@ fn map_pool_error(error: TopicPoolError) -> Response {
             reject(StatusCode::CONFLICT, "manual_seed_already_withdrawn")
         }
         TopicPoolError::DomainNotFound => reject(StatusCode::NOT_FOUND, "domain_not_found"),
-        TopicPoolError::Database(_) => {
-            reject(StatusCode::SERVICE_UNAVAILABLE, "topic_pool_admin_unavailable")
-        }
+        TopicPoolError::Database(_) | TopicPoolError::Creation(_) => reject(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "topic_pool_admin_unavailable",
+        ),
     }
 }
 
-async fn get_policy(
-    State(state): State<LocalWebState>,
-    headers: HeaderMap,
-    Path(domain): Path<String>,
-) -> Response {
-    if let Err(response) = require_admin(&state, &headers).await {
-        return response;
-    }
-    let Ok(domain) = Uuid::parse_str(&domain) else {
-        return reject(StatusCode::NOT_FOUND, "domain_not_found");
-    };
-    let Some(db) = state.database.database() else {
-        return reject(StatusCode::SERVICE_UNAVAILABLE, "read_model_not_connected");
-    };
+async fn admin_domain<'a>(
+    state: &'a LocalWebState,
+    headers: &HeaderMap,
+    domain: &str,
+) -> Result<(&'a Database, Uuid), Response> {
+    require_admin(state, headers).await?;
+    let domain =
+        Uuid::parse_str(domain).map_err(|_| reject(StatusCode::NOT_FOUND, "domain_not_found"))?;
+    let db = state
+        .database
+        .database()
+        .ok_or_else(|| reject(StatusCode::SERVICE_UNAVAILABLE, "read_model_not_connected"))?;
     let active: Result<bool, _> = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM observation_domain WHERE domain_ref=$1 AND status='active')",
     )
@@ -103,10 +109,49 @@ async fn get_policy(
     .fetch_one(db.pool())
     .await;
     match active {
-        Ok(true) => {}
-        Ok(false) => return reject(StatusCode::NOT_FOUND, "domain_not_found"),
-        Err(_) => return reject(StatusCode::SERVICE_UNAVAILABLE, "topic_pool_admin_unavailable"),
+        Ok(true) => Ok((db, domain)),
+        Ok(false) => Err(reject(StatusCode::NOT_FOUND, "domain_not_found")),
+        Err(_) => Err(reject(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "topic_pool_admin_unavailable",
+        )),
     }
+}
+
+// The admin change has already committed. Only the candidate snapshot can be retried.
+async fn candidate_refresh(db: &Database, domain: Uuid) -> &'static str {
+    match refresh_topic_pool_candidates(db, domain).await {
+        Ok(result) if result.changed => "updated",
+        Ok(_) => "unchanged",
+        Err(_) => "failed",
+    }
+}
+
+async fn retry_candidate_refresh(
+    State(state): State<LocalWebState>,
+    headers: HeaderMap,
+    Path(domain): Path<String>,
+) -> Result<Json<serde_json::Value>, Response> {
+    let (db, domain) = admin_domain(&state, &headers, &domain).await?;
+    let refresh = candidate_refresh(db, domain).await;
+    if refresh == "failed" {
+        return Err(reject(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "candidate_refresh_failed",
+        ));
+    }
+    Ok(Json(json!({ "candidateRefresh": refresh })))
+}
+
+async fn get_policy(
+    State(state): State<LocalWebState>,
+    headers: HeaderMap,
+    Path(domain): Path<String>,
+) -> Response {
+    let (db, domain) = match admin_domain(&state, &headers, &domain).await {
+        Ok(context) => context,
+        Err(response) => return response,
+    };
     match TopicPoolPolicy::load(db, domain).await {
         Ok(policy) => Json(json!({ "domainRef": domain, "policy": policy })).into_response(),
         Err(_) => reject(StatusCode::SERVICE_UNAVAILABLE, "topic_pool_admin_unavailable"),
@@ -168,8 +213,9 @@ async fn put_policy(
     if tx.commit().await.is_err() {
         return reject(StatusCode::SERVICE_UNAVAILABLE, "topic_pool_admin_unavailable");
     }
-    let _ = refresh_topic_pool_candidates(db, domain).await;
-    Json(json!({ "domainRef": domain, "policy": saved })).into_response()
+    let refresh = candidate_refresh(db, domain).await;
+    Json(json!({ "domainRef": domain, "policy": saved, "candidateRefresh": refresh }))
+        .into_response()
 }
 
 async fn list_manual_seeds(
@@ -236,15 +282,20 @@ async fn create_manual_seed(
     if let Err(response) = lock_active_admin(&mut tx, &member).await {
         return response;
     }
-    let created = match create_manual_seed_in(&mut tx, domain, member.member_ref, &input).await {
-        Ok(record) => record,
-        Err(error) => return map_pool_error(error),
-    };
+    let (created, placement) =
+        match submit_manual_seed_in(&mut tx, domain, member.member_ref, &input).await {
+            Ok(record) => record,
+            Err(error) => return map_pool_error(error),
+        };
     if tx.commit().await.is_err() {
         return reject(StatusCode::SERVICE_UNAVAILABLE, "topic_pool_admin_unavailable");
     }
-    let _ = refresh_topic_pool_candidates(db, domain).await;
-    (StatusCode::CREATED, Json(json!({ "item": created }))).into_response()
+    let refresh = candidate_refresh(db, domain).await;
+    (
+        StatusCode::CREATED,
+        Json(json!({ "item": created, "placement": placement, "candidateRefresh": refresh })),
+    )
+        .into_response()
 }
 
 async fn delete_manual_seed(
@@ -289,6 +340,6 @@ async fn delete_manual_seed(
     if tx.commit().await.is_err() {
         return reject(StatusCode::SERVICE_UNAVAILABLE, "topic_pool_admin_unavailable");
     }
-    let _ = refresh_topic_pool_candidates(db, domain).await;
-    Json(json!({ "seedRef": seed, "withdrawn": true })).into_response()
+    let refresh = candidate_refresh(db, domain).await;
+    Json(json!({ "seedRef": seed, "withdrawn": true, "candidateRefresh": refresh })).into_response()
 }

@@ -207,7 +207,11 @@ try {
     await page.getByRole('button', { name: '合成作者 03', exact: true }).click();
     const panel = drawer('合成作者 03');
     await panel.waitFor();
-    const overview = await panel.getByRole('tabpanel', { name: '概览' }).innerText();
+    // The loading state already owns the tabpanel. Wait for both sections before comparing them.
+    const overviewPanel = panel.getByRole('tabpanel', { name: '概览' });
+    await overviewPanel.getByRole('heading', { name: '样本内倾向', exact: true }).waitFor();
+    await overviewPanel.getByRole('heading', { name: '公开简介', exact: true }).waitFor();
+    const overview = await overviewPanel.innerText();
     assert.ok(overview.indexOf('样本内倾向') < overview.indexOf('公开简介'));
     assert.match(overview, /尚不能判定/);
     assert.match(overview, /当前材料尚不足以形成作者整体判断/);

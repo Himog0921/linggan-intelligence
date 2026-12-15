@@ -32,6 +32,10 @@ import { SelectField } from '../../shared/SelectField';
 const MaterialDesk = lazy(async () => ({ default: (await import('./MaterialDesk')).MaterialDesk }));
 type View = 'desk' | 'canvas' | 'body' | 'cover' | 'inner' | 'export';
 const VIEWS: readonly { id: View; label: string }[] = [{id:'desk',label:'选题与材料'},{id:'canvas',label:'创作画布'},{id:'body',label:'正文'},{id:'cover',label:'封面'},{id:'inner',label:'内页'},{id:'export',label:'预览与导出'}];
+function titleInProgress(status: TitleStatus) {
+  return ['queued', 'running', 'cancel_requested'].includes(status.state);
+}
+
 function targetLocation(target: UseTarget, document: WorkDocument): {
   view: View;
   label: string;
@@ -729,16 +733,28 @@ function WorkEditor({
   function protectTitle() {
     onTitlePending(initial.workId, titleOperation.current.preparing || titleOperation.current.adopting || !!titleRequestRef.current || pending.current?.action === 'adopt-title');
   }
+  function clearTitleRequest() {
+    titleRequestRef.current = null;
+    setTitleRequest(null);
+    protectTitle();
+  }
+  function recordTitleStatus(result: TitleStatus, checkedSequence: number) {
+    setTitleResult(result);
+    setTitleCheckedSequence(checkedSequence);
+    if (titleRequestRef.current?.requestId === result.requestId &&
+        ['succeeded', 'failed', 'cancelled'].includes(result.state)) {
+      clearTitleRequest();
+    }
+  }
   async function sendTitle(command: Parameters<typeof api.titleExecute>[0]) {
     setTitleBusy(true); setTitleMessage(''); protectTitle();
     try {
       const response = await api.titleExecute(command);
-      setTitleResult(response); setTitleCheckedSequence(sourceRefreshSequence);
-      if (['succeeded','failed','cancelled'].includes(response.state)) { titleRequestRef.current = null; setTitleRequest(null); protectTitle(); }
+      recordTitleStatus(response, sourceRefreshSequence);
     } catch (cause) {
       const rejected = cause instanceof ApiError && cause.failure.kind === 'http' &&
         ['creation_ai_invalid','creation_ai_stale','creation_ai_conflict','creation_ai_admission_denied'].includes(cause.failure.code ?? '');
-      if (rejected) { titleRequestRef.current = null; setTitleRequest(null); protectTitle(); }
+      if (rejected) clearTitleRequest();
       setTitleMessage(rejected ? api.errorText(cause) : '请求结果尚未确认，请沿用原请求重试。');
     } finally { setTitleBusy(false); }
   }
@@ -772,8 +788,7 @@ function WorkEditor({
     try {
       const next = await api.titleStatus(id);
       if (generation !== recheckGeneration.current || batch !== titleGeneration.current) return;
-      setTitleResult(next); setTitleCheckedSequence(sourceRefreshSequence);
-      if (['succeeded','failed','cancelled'].includes(next.state) && titleRequestRef.current?.requestId === id) { titleRequestRef.current=null; setTitleRequest(null); protectTitle(); }
+      recordTitleStatus(next, sourceRefreshSequence);
       if (next.sourceQualification !== 'readable') setTitleMessage('参考来源当前不可用，标题建议已隐藏。');
     } catch { if (batch === titleGeneration.current && generation === recheckGeneration.current) { setTitleCheckedSequence(-1); setTitleMessage('无法核验标题来源，请重试。'); } }
   });
@@ -781,7 +796,7 @@ function WorkEditor({
     if (!active || !titleResult || sourceInvalidated || resetRequired || recheckStatus !== 'ready') return;
     const generation = recheckGeneration.current;
     if (titleCheckedSequence !== sourceRefreshSequence) { void refreshTitles(titleResult.requestId, generation); return; }
-    if (['queued','running','cancel_requested'].includes(titleResult.state)) {
+    if (titleInProgress(titleResult)) {
       const timer=window.setTimeout(() => void refreshTitles(titleResult.requestId,generation),1200);
       return () => window.clearTimeout(timer);
     }
@@ -793,10 +808,7 @@ function WorkEditor({
     try {
       const next=await api.cancelTitle(id);
       if (batch !== titleGeneration.current) return;
-      setTitleResult(next); setTitleCheckedSequence(-1);
-      if (['succeeded','failed','cancelled'].includes(next.state) && titleRequestRef.current?.requestId === id) {
-        titleRequestRef.current=null; setTitleRequest(null); protectTitle();
-      }
+      recordTitleStatus(next, -1);
     } catch { if (batch === titleGeneration.current) setTitleMessage('取消结果尚未确认，正在继续核对。'); }
     finally { setTitleBusy(false); }
   }
@@ -1381,7 +1393,7 @@ function WorkEditor({
   /** Title candidates are shown only for a source-checked result of the current revision; the editor and the sidebar share this. */
   const titleSuggestion = active && recheckStatus === 'ready' && !sourceInvalidated && !resetRequired && titleCheckedSequence === sourceRefreshSequence && titleResult?.sourceQualification === 'readable' ? titleResult.suggestion : null;
   const titleChoiceLocked = titleBusy || busy || dirty || (titleAcceptedRevision ?? titleResult?.inputRevision) !== revision.id;
-  const titleGenerating = !!titleResult && ['queued', 'running', 'cancel_requested'].includes(titleResult.state);
+  const titleGenerating = !!titleResult && titleInProgress(titleResult);
   const canGenerateTitles = !(titleBusy || editingLocked || !!sourceInvalidated || resetRequired || recheckStatus !== 'ready' || !!titleRequest);
   const titleTools = {
     generate: () => void generateTitles(),
@@ -1425,7 +1437,7 @@ function WorkEditor({
   titleNotes={<section aria-label="自动标题候选">
   {templateBlocked && (titleRequest || titleBusy || (titleAdoptIndex && hasPending)) ? <p role="alert">标题请求尚未完成，请先留在本页。 <button type="button" onClick={onResetTemplateBlock}>返回标题</button></p> : null}
   {titleRequest && !titleResult ? <ActionButton variant="outline" disabled={titleBusy} onClick={() => void sendTitle(titleRequest)}>沿用原请求重试</ActionButton> : null}
-  {titleResult && ['queued','running','cancel_requested'].includes(titleResult.state) ? <div><p role="status">正在生成标题…</p><ActionButton variant="quiet" disabled={titleBusy || titleResult.state === 'cancel_requested'} onClick={() => void cancelTitleGeneration()}>取消生成</ActionButton></div> : null}
+  {titleGenerating ? <div><p role="status">正在生成标题…</p><ActionButton variant="quiet" disabled={titleBusy || titleResult.state === 'cancel_requested'} onClick={() => void cancelTitleGeneration()}>取消生成</ActionButton></div> : null}
   {titleResult?.state === 'failed' ? <p role="alert">{api.aiFailureText(titleResult.failureCode)}</p> : null}
   {titleMessage ? <p role="alert">{titleMessage}{titleResult ? <button type="button" onClick={() => { setTitleCheckedSequence(-1); setTitleStatusRetry(value => value + 1); }}>重新核验</button> : null}</p> : null}
   {titleResult?.suggestion && (dirty || (titleAcceptedRevision ?? titleResult.inputRevision) !== revision.id) ? <p>稿件已变化，请重新生成。</p> : null}

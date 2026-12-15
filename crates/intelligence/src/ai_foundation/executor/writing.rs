@@ -161,14 +161,22 @@ async fn prepare(
         ])
         .to_string(),
     );
-    sqlx::query("INSERT INTO linggan_model_invocation(invocation_ref,connection_version_ref,model_ref,config_ref,operation,request_hash,state,reserved_tokens,charged_tokens,
-        task_key,task_config_ref,batch_ref,round_no,quota_bucket,classification_source,dispatch_admitted_at,deadline_at,egress_event_ref,result,created_at,price_ref)
-        VALUES($1,$2,$3,$4,'analyze',$5,'running',$6,$6,$15,$7,$8,$9,'task_day','producer_v1',$10::text::timestamptz,
-         $10::text::timestamptz+make_interval(secs=>$11),$12,$13,$10::text::timestamptz,$14)")
-        .bind(invocation).bind(model.connection_version_ref).bind(current_model).bind(model.config_ref).bind(hash).bind(reservation)
-        .bind(item.task_config_ref).bind(item.batch_ref).bind((item.position/AI_LIMITS.round_size+1) as i32).bind(admitted)
-        .bind(request.timeout_ms as f64/1000.0+AI_LIMITS.adapter_deadline_allowance_seconds as f64).bind(egress)
-        .bind(json!({"producer":"ai-gen1-executor.v1","purpose":"content_workbench","methodVersion":input.manifest.action.method()})).bind(price).bind(item.task_key.as_str()).execute(&mut *tx).await?;
+    super::budget::Invocation {
+        reference: invocation,
+        connection: model.connection_version_ref,
+        model: Some(current_model),
+        config: Some(model.config_ref),
+        operation: "analyze",
+        hash,
+        reservation,
+        admitted,
+        deadline_seconds: request.timeout_ms as f64 / 1000.0 + AI_LIMITS.adapter_deadline_allowance_seconds as f64,
+        egress,
+        result: json!({"producer":"ai-gen1-executor.v1","purpose":"content_workbench","methodVersion":input.manifest.action.method()}),
+        price,
+    }
+    .insert_in(&mut tx, item)
+    .await?;
     let changed=sqlx::query("UPDATE linggan_ai_batch_item_control c SET invocation_ref=$2,attempt_count=attempt_count+1,
         executed_config_ref=cfg.task_config_ref,executed_skill_version_ref=cfg.skill_version_ref,execution_contract=cfg.execution_contract
         FROM linggan_ai_task_config cfg WHERE item_ref=$1 AND cfg.task_config_ref=$3 AND attempt_count=0")

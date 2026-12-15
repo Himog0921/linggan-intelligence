@@ -88,25 +88,33 @@ export function readV2Policy(domain: string, signal?: AbortSignal): Promise<Topi
   return read(`${domainPath(domain)}/policy`, root => topicPoolPolicy(obj(root, 'policy')), signal);
 }
 
-export async function saveV2Policy(domain: string, policy: Omit<TopicPoolPolicy, 'version'>): Promise<TopicPoolPolicy> {
+export async function saveV2Policy(domain: string, policy: Omit<TopicPoolPolicy, 'version'>) {
   const raw = await requestJson(`${domainPath(domain)}/policy`, { method: 'PUT', body: policy });
-  return decode(raw, root => topicPoolPolicy(obj(root, 'policy')));
+  return decode(raw, root => ({ policy: topicPoolPolicy(obj(root, 'policy')), refresh: optStr(root, 'candidateRefresh') }));
 }
 
 export function readV2ManualSeeds(domain: string, signal?: AbortSignal): Promise<ManualSeedRecord[]> {
   return read(`${domainPath(domain)}/manual-seeds`, root => list(root, 'items', manualSeedRecord), signal);
 }
 
-export async function createV2ManualSeed(domain: string, input: ManualSeedInput): Promise<ManualSeedRecord> {
+export async function createV2ManualSeed(domain: string, input: ManualSeedInput) {
   const raw = await requestJson(`${domainPath(domain)}/manual-seeds`, { method: 'POST', body: input });
-  return decode(raw, root => manualSeedRecord(obj(root, 'item')));
+  return decode(raw, root => ({
+    item: manualSeedRecord(obj(root, 'item')), placement: optStr(root, 'placement'), refresh: optStr(root, 'candidateRefresh'),
+  }));
 }
 
-export async function withdrawV2ManualSeed(domain: string, seedRef: string, reason?: string): Promise<void> {
-  await requestJson(`${domainPath(domain)}/manual-seeds/${encodeURIComponent(seedRef)}`, {
+export async function withdrawV2ManualSeed(domain: string, seedRef: string, reason?: string) {
+  const raw = await requestJson(`${domainPath(domain)}/manual-seeds/${encodeURIComponent(seedRef)}`, {
     method: 'DELETE',
     body: reason ? { reason } : {},
   });
+  return decode(raw, root => optStr(root, 'candidateRefresh'));
+}
+
+export async function retryV2CandidateRefresh(domain: string) {
+  const raw = await requestJson(`${domainPath(domain)}/candidates/refresh`, { method: 'POST' });
+  return decode(raw, root => str(root, 'candidateRefresh'));
 }
 
 interface PageQuery { cursor?: string | null; limit?: number }
@@ -158,6 +166,7 @@ const messages: Readonly<Record<string, string>> = {
   ops_auth_forbidden: '只有管理员可以修改选题池策略或管理人工加塞。',
   policy_invalid: '配额策略参数无效，请检查三桶占比之和是否为 100%。',
   manual_seed_invalid: '人工加塞内容无效，请检查标题和周一日期格式。',
+  manual_seed_week_closed: '所选周次已结束，请选择本周或以后的周一。',
   manual_seed_not_found: '找不到这条人工加塞记录。',
   manual_seed_already_withdrawn: '这条人工加塞已撤回。',
   topic_pool_admin_unavailable: '选题池管理操作暂时不可用，请稍后重试。',

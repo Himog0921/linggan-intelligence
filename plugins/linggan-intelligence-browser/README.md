@@ -327,6 +327,12 @@ URL 的 SHA-256，使相同 URL 以后不再被派发或重新打开；它不把
 ZIP 的 SHA-256。`npm run verify` 不会改写 release ZIP：它会以新的 `npm ci`、build
 和临时 ZIP 重新打包，并要求该 SHA-256 与已提交 ZIP 完全一致，然后运行已退役控制面隔离扫描。
 
+本机版使用 `release-inputs/lids-tokens.css` 固定发布时的 LIDS 样式。0.8.73 的文件逐字节取自
+`4a83acd2` 的 `apps/web/src/styles/lids_tokens.css`。正式工位的 `build:public` 继续读取当前 Web 样式。
+后续本机版需要采用新版样式时，在插件目录执行
+`cp ../../apps/web/src/styles/lids_tokens.css release-inputs/lids-tokens.css`，
+随新版本一起提交快照、清单和新 ZIP，并运行 `npm run verify`。样式只在 Web 源文件维护。
+
 ## 未证明事项
 
 本包可构建和可打包；合成回传测试可证明本机 Task/Attempt/Submission 的持久交付与

@@ -311,9 +311,16 @@ async fn runtime(
     let roster = roster.ok();
     let mut capabilities = station_view::CapabilityMatrix::new();
     if let Some((stations, _)) = &roster {
-        for station in stations {
-            if let Ok(rows) = read_station_capabilities(database, station.station_ref).await {
-                capabilities.insert(station.station_ref, rows);
+        let refs: Vec<_> = stations.iter().map(|station| station.station_ref).collect();
+        match linggan_evidence::read_station_capabilities_batch(database, &refs).await {
+            Ok(matrix) => capabilities = matrix,
+            Err(_) => {
+                // Preserve partial reads: one unavailable station must not hide its peers.
+                for station in refs {
+                    if let Ok(rows) = read_station_capabilities(database, station).await {
+                        capabilities.insert(station, rows);
+                    }
+                }
             }
         }
     }

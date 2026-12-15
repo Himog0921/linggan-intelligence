@@ -1,5 +1,5 @@
 {
-  "fingerprint": "593d46d6ad8116329e8c8713f0ecc484685e15b2204fa02777c178876cf608d3",
+  "fingerprint": "e3f024fc0fc686694f13ed2d4672e844e74a111d8a6143f3ad08594282bb2ce4",
   "inputs": [
     {
       "path": "apps/web/design-system/compositionReview/CompositionReview.jsx",
@@ -319,7 +319,7 @@
     },
     {
       "path": "apps/web/src/pages/corpus/comments/ObservationSeries.tsx",
-      "sha256": "68c703edd8ac038ebad5ce6bc0294dbe05f0dae325528d1612a03f8d8c56b6e6"
+      "sha256": "98f3c4c15651b8611e0640073386a1281099aa9d23ebb8b114c0e587c024ab50"
     },
     {
       "path": "apps/web/src/pages/corpus/creators/CreatorControls.tsx",
@@ -375,7 +375,7 @@
     },
     {
       "path": "apps/web/src/pages/opportunity/v2/OpportunityCards.tsx",
-      "sha256": "df7f88237fe0be996da7139396a0e1098582dc94efab9dc38a43a6ca84ad6ada"
+      "sha256": "1ce2fa9368c9f02708eab712cb5294829bf4b6146a49aa1f337cc02432b14a62"
     },
     {
       "path": "apps/web/src/pages/ops/Charts.tsx",
@@ -491,11 +491,11 @@
     },
     {
       "path": "apps/web/src/pages/topics/engine.tsx",
-      "sha256": "10258109db3e1175614f1849198662faeb0cdc0b439828fc2290619700a86b35"
+      "sha256": "70b3cabee9cd6e3b1023c24295da69e5c3e9668d4e04433733487e17b5e3fbfe"
     },
     {
       "path": "apps/web/src/pages/topics/topicOverview.tsx",
-      "sha256": "0c6518a6204f55ded79cc329c8e18e0e9e2cacc57d8b5577da4ec63a866697b5"
+      "sha256": "87f05b6a2c787d6e5e5430041d1cc633f5df89b40af9411c042a640c37656ee1"
     },
     {
       "path": "apps/web/src/pages/workbench/ImagePages.module.css",
@@ -519,7 +519,7 @@
     },
     {
       "path": "apps/web/src/pages/workbench/WorkbenchPage.tsx",
-      "sha256": "3391f31ca2dc2a85cef091ab28e6a6ec69955d310cd3f3b88fff83ed054f2c28"
+      "sha256": "7036fa476ed784707b146f4735c88a409068925c2373a0d1cd7c015221d79481"
     },
     {
       "path": "apps/web/src/shared/ActionButton.module.css",

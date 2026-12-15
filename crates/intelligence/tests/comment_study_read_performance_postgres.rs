@@ -74,11 +74,14 @@ async fn catalog_reads_skip_jit_and_restore_pool_defaults() {
         comment_external_id: "comment".into(),
     };
     read_comment_detail(&database, &detail_query).await.unwrap();
+    // The catalog builds observations before latest. Match the shared projection
+    // in both statistics views without requiring latest to be the first CTE.
+    const CATALOG_PROJECTION: &str = "%latest AS MATERIALIZED%qualified AS MATERIALIZED%";
     let (calls, jit_functions): (i64, i64) = sqlx::query_as(
         "SELECT COALESCE(sum(calls),0)::bigint,COALESCE(sum(jit_functions),0)::bigint \
          FROM public.pg_stat_statements WHERE dbid=(SELECT oid FROM pg_database WHERE datname=current_database()) \
-         AND query LIKE '%WITH latest AS MATERIALIZED%' AND query NOT LIKE '%pg_stat_statements%'",
-    ).fetch_one(database.pool()).await.unwrap();
+         AND query LIKE $1 AND query NOT LIKE '%pg_stat_statements%'",
+    ).bind(CATALOG_PROJECTION).fetch_one(database.pool()).await.unwrap();
     assert_eq!(
         calls, 4,
         "must observe every public catalog projection, not an empty stats match"
@@ -110,9 +113,13 @@ async fn catalog_reads_skip_jit_and_restore_pool_defaults() {
             "transaction-local setting must not leak to the pool"
         );
         let prepared: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM pg_prepared_statements WHERE statement LIKE '%WITH latest AS MATERIALIZED%' \
-             AND statement LIKE '%qualified AS MATERIALIZED%' AND statement NOT LIKE '%pg_prepared_statements%'",
-        ).fetch_one(&mut *connection).await.unwrap();
+            "SELECT count(*) FROM pg_prepared_statements WHERE statement LIKE $1 \
+             AND statement NOT LIKE '%pg_prepared_statements%'",
+        )
+        .bind(CATALOG_PROJECTION)
+        .fetch_one(&mut *connection)
+        .await
+        .unwrap();
         assert_eq!(
             prepared, 0,
             "optional catalog filters must not retain a generic prepared plan"

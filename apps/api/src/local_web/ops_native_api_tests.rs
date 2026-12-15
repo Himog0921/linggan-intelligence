@@ -1543,10 +1543,9 @@ async fn native_commands_are_session_bound_idempotent_and_versioned() {
     .await;
     assert_eq!(replay_status, StatusCode::OK);
     assert_eq!(replay["receipt"]["replayed"], true);
-    assert_eq!(
-        replay["receipt"]["recordRef"],
-        account_response["receipt"]["recordRef"]
-    );
+    let mut expected = account_response["receipt"].clone();
+    expected["replayed"] = json!(true);
+    assert_eq!(replay["receipt"], expected);
     assert_eq!(
         sqlx::query_scalar::<_, i64>(
             "SELECT count(*) FROM linggan_ops_account WHERE source_system='linggan_native'",
@@ -2032,6 +2031,9 @@ async fn native_account_lifecycle_is_versioned_idempotent_and_never_edits_import
     .await;
     assert_eq!(replay_status, StatusCode::OK);
     assert_eq!(replay["receipt"]["replayed"], true);
+    let mut expected = updated["receipt"].clone();
+    expected["replayed"] = json!(true);
+    assert_eq!(replay["receipt"], expected);
     let row: (
         String,
         String,

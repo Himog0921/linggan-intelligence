@@ -10,6 +10,7 @@ const { transformSync } = require('@babel/core');
 const appSource = readFileSync(new URL('../src/popup/App.jsx', import.meta.url), 'utf8');
 const popupHtml = readFileSync(new URL('../src/popup/popup.html', import.meta.url), 'utf8');
 const popupCss = readFileSync(new URL('../src/popup/popup.css', import.meta.url), 'utf8');
+const recoveryCss = popupCss.match(/\.popup-startup-failure\s*\{[\s\S]*?\n\}/)?.[0] || '';
 const webpackConfig = readFileSync(new URL('../webpack.config.cjs', import.meta.url), 'utf8');
 
 function createReactHarness() {
@@ -131,7 +132,6 @@ test('the startup boundary has a normal path and a truthful no-new-action recove
 });
 
 test('the recovery surface uses the copied LIDS tokens without adding another visual token set', () => {
-  const recoveryCss = popupCss.match(/\.popup-startup-failure\s*\{[\s\S]*?\n\}/)?.[0] || '';
   assert.match(popupHtml, /href="themes\/lids-tokens\.css"/);
   assert.match(webpackConfig, /apps\/web\/src\/styles\/lids_tokens\.css/);
   assert.match(recoveryCss, /var\(--lgi-canvas-hi\)/);
@@ -139,6 +139,17 @@ test('the recovery surface uses the copied LIDS tokens without adding another vi
   assert.doesNotMatch(recoveryCss, /var\(--(?!lgi-)/);
   assert.doesNotMatch(recoveryCss, /#[0-9a-f]{3,8}/i);
   assert.equal(popupStartupRecovery().version, 'v未知');
+});
+
+test('local popup builds use a pinned LIDS input with every recovery token', () => {
+  const config = require('../webpack.config.cjs');
+  const input = config.plugins.flatMap(plugin => plugin.patterns ?? [])
+    .find(pattern => pattern.to === 'themes/lids-tokens.css');
+  assert.equal(input.from, 'release-inputs/lids-tokens.css');
+  const tokens = readFileSync(new URL(`../${input.from}`, import.meta.url), 'utf8');
+  for (const [, name] of recoveryCss.matchAll(/var\((--lgi-[\w-]+)/g)) {
+    assert.ok(tokens.includes(`${name}:`), `Missing recovery token ${name}`);
+  }
 });
 
 test('the recovery surface names the version Chrome actually loaded, never a stale literal', () => {

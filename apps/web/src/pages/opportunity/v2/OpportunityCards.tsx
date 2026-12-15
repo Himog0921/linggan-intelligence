@@ -134,6 +134,8 @@ function OpportunityCard({ card, domain, week, rules }: { card: PickCard; domain
       <OpportunityBadge tone={sourceKindTones[source]}>{sourceKindLabels[source]}</OpportunityBadge>
       {source === 'comment_problem' && card.kind !== null ? <span className={styles.kind}>{opportunityKinds[card.kind]}</span> : null}
       <span className={styles.tags}>
+        {!restricted && source === 'manual_seed' && metaBool(card.sourceMeta, 'extraSeat')
+          ? <OpportunityBadge tone="warning">额外名额</OpportunityBadge> : null}
         {!restricted && card.fallbackFrom ? <OpportunityBadge tone="unknown">{`替补 ${sourceKindShortLabels[card.fallbackFrom]} 缺口`}</OpportunityBadge> : null}
         {!restricted && card.backfill ? <OpportunityBadge tone="warning">递补</OpportunityBadge> : null}
         {restricted ? null : <PickStatusBadge status={card.status} />}
@@ -177,7 +179,8 @@ export function OpportunityPastWeek({ page, week }: { page: WeekPage; week: stri
         const sourceRef = cardSourceRef(card);
         return <tr key={card.pickRef}>
           <td>{card.problem === withdrawnSource ? card.problem : <Link to={opportunityV2Link(page.domain.domainRef, week, sourceRef, source)}>{card.problem}</Link>}</td>
-          <td><OpportunityBadge tone={sourceKindTones[source]}>{sourceKindLabels[source]}</OpportunityBadge></td>
+          <td><OpportunityBadge tone={sourceKindTones[source]}>{sourceKindLabels[source]}</OpportunityBadge>
+            {source === 'manual_seed' && metaBool(card.sourceMeta, 'extraSeat') ? ' · 额外名额' : null}</td>
           <td>{card.kind === null ? '—' : opportunityKinds[card.kind]}</td>
           <td>{card.problem === withdrawnSource ? '—' : formatClaimOwners(card) ?? '—'}</td>
           <td>{card.problem === withdrawnSource ? <OpportunityBadge tone="unknown">来源已撤回</OpportunityBadge> : <PickStatusBadge status={card.status} />}</td>

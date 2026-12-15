@@ -175,6 +175,7 @@ WITH last_four AS (
 ), week_picks AS (
     SELECT p.decision_ref AS pick_ref,
            p.week,
+           p.result = 'picked' AND p.matched_rule IN ('manual_seed_current','manual_seed_extra') AS added_after_draw,
            (
                EXISTS (
                    SELECT 1 FROM linggan_opportunity_v2_decision w
@@ -217,7 +218,7 @@ WITH last_four AS (
               WHERE u.result = 'undone' AND l.pick_ref = p.decision_ref
           )
       )
-    GROUP BY p.decision_ref, p.week
+    GROUP BY p.decision_ref, p.week, p.result, p.matched_rule
 )
 SELECT coalesce(
     jsonb_agg(
@@ -225,7 +226,7 @@ SELECT coalesce(
             'week', to_char(w.week, 'YYYY-MM-DD'),
             'weekLabel', '第 ' || extract(week FROM w.week)::int || ' 周',
             'picked', CASE WHEN jsonb_typeof(receipt.report->'picked') = 'number'
-                           THEN receipt.report->'picked' END,
+                           THEN (receipt.report->>'picked')::int + stats.added END,
             'hit', CASE WHEN receipt.week IS NULL THEN NULL
                         WHEN stats.hit_count > 0 OR stats.miss_count > 0
                           OR ((w.week + 6) <= (($3::timestamptz AT TIME ZONE 'Asia/Shanghai')::date - $5)
@@ -249,7 +250,8 @@ FROM last_four w
 LEFT JOIN linggan_opportunity_v2_selection_week receipt
   ON receipt.domain_ref = $1 AND receipt.week = w.week
 LEFT JOIN LATERAL (
-    SELECT count(*) FILTER (WHERE NOT wp.is_withdrawn AND wp.has_hit)::bigint AS hit_count,
+    SELECT count(*) FILTER (WHERE wp.added_after_draw) AS added,
+           count(*) FILTER (WHERE NOT wp.is_withdrawn AND wp.has_hit)::bigint AS hit_count,
            count(*) FILTER (WHERE NOT wp.is_withdrawn AND NOT wp.has_hit AND wp.all_mature_known)::bigint AS miss_count,
            count(*) FILTER (WHERE NOT wp.is_withdrawn AND wp.is_published AND NOT wp.has_hit AND NOT wp.all_mature_known)::bigint AS pending_published,
            count(*) FILTER (WHERE wp.is_withdrawn AND NOT wp.is_published)::bigint AS withdrawn_unpub

@@ -78,6 +78,104 @@ async fn evidence_library_rejects_unknown_url_filters_before_reading() {
 }
 
 #[test]
+fn control_refusals_preserve_dispatch_and_lease_contracts() {
+    use linggan_contracts::CapacityReasonCode as Capacity;
+    use linggan_evidence::DispatchDecision;
+
+    // Raw reason, dispatch decision, lease error, next poll (seconds).
+    const UNKNOWN: &str = "capacity_unknown";
+    fn check(input: &str, dispatch: &str, lease: &str, wait: u32) {
+        let response = collection_dispatch::payload(&DispatchDecision::ControlBlocked {
+            reason_code: input.to_owned(),
+        });
+        assert_eq!(response["decision"], dispatch, "{input}");
+        assert_eq!(response["reasonCode"], input, "{input}");
+        assert_eq!(response["mayExecute"], false, "{input}");
+        assert_eq!(response["nextPollAfterSeconds"], wait, "{input}");
+        let error = LeaseError::ControlBlocked {
+            reason_code: input.to_owned(),
+        };
+        assert_eq!(lease_error_code(&error), lease, "{input}");
+    }
+    for (reason, code) in [
+        (Capacity::RiskPaused, "risk_paused"),
+        (Capacity::StationUnavailable, "station_unavailable"),
+        (
+            Capacity::InstallationCredentialMissing,
+            "installation_credential_missing",
+        ),
+        (
+            Capacity::PluginVersionUnsupported,
+            "plugin_version_unsupported",
+        ),
+        (Capacity::InstallationStale, "installation_stale"),
+        (Capacity::CapabilityMissing, "capability_missing"),
+        (Capacity::AccountUnbound, "account_unbound"),
+        (Capacity::AccountBindingChanged, "account_binding_changed"),
+        (Capacity::AccountBindingExpired, "account_binding_expired"),
+        (
+            Capacity::AccountEligibilityStale,
+            "account_eligibility_stale",
+        ),
+        (Capacity::AccountCooling, "account_cooling"),
+        (Capacity::AccountNeedsLogin, "account_needs_login"),
+        (Capacity::AccountRestricted, "account_restricted"),
+        (Capacity::AccountUnknown, "account_unknown"),
+        (Capacity::AccountBusy, "account_busy"),
+        (Capacity::StationBusy, "station_busy"),
+        (
+            Capacity::StationDailyBudgetReached,
+            "station_daily_budget_reached",
+        ),
+        (Capacity::CapacityUnknown, UNKNOWN),
+    ] {
+        assert_eq!(reason.as_str(), code);
+        check(code, code, code, 300);
+    }
+    check(
+        Capacity::InstallationRiskCooldown.as_str(),
+        "installation_risk_cooldown",
+        UNKNOWN,
+        1800,
+    );
+    check(
+        Capacity::StationNotAccepting.as_str(),
+        UNKNOWN,
+        "station_not_accepting",
+        300,
+    );
+    check(
+        Capacity::PlatformConcurrentLimitReached.as_str(),
+        "platform_concurrency_reached",
+        UNKNOWN,
+        300,
+    );
+    for code in [
+        "domain_paused_or_unscoped",
+        "monitoring_paused",
+        "rule_revision_changed",
+    ] {
+        check(code, code, code, 300);
+    }
+    for code in [
+        "authorization_expired_or_revoked",
+        "collection_upgrade_recovery_only",
+        "page_dispatch_unavailable",
+        "target_not_requestable",
+    ] {
+        check(code, code, UNKNOWN, 300);
+    }
+    for code in [
+        "outside_selected_collection_run",
+        "rule_missing",
+        "selected_collection_run_unavailable",
+    ] {
+        check(code, UNKNOWN, code, 300);
+    }
+    check("future_reason", UNKNOWN, UNKNOWN, 300);
+}
+
+#[test]
 fn lease_refusal_keeps_the_paused_domain_reason() {
     assert_eq!(
         lease_error_code(&LeaseError::ControlBlocked {

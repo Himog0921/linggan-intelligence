@@ -83,35 +83,44 @@ impl WorkCatalogQuery {
 }
 
 fn statement(title_search: bool) -> Result<String, StudyCatalogError> {
-    let titles = linggan_evidence::work_display_title_ctes()
-        .map_err(|_| StudyCatalogError::ProjectionInvalid)?;
-    // All fragments are owned compile-time constants. Caller values are only bind parameters.
+    // Search needs every title before filtering. A plain list resolves only the bounded page.
+    // All fragments are fixed here; user values remain bind parameters.
+    let facts = super::facts_sql();
     if title_search {
+        let titles = linggan_evidence::work_display_title_ctes()
+            .map_err(|_| StudyCatalogError::ProjectionInvalid)?;
         Ok(format!(
-            "{}{},\n{}\n{}",
-            super::facts_sql(),
-            WORK_SCOPE,
-            titles,
-            include_str!("works.sql")
+            include_str!("works.sql"),
+            facts = facts,
+            scope = WORK_SCOPE,
+            before_counts = format_args!(",\n{titles}"),
+            title_columns = "title.display_title, title.display_title_source,",
+            title_join = "JOIN cs_display_titles title USING (work_ref)",
+            title_filter = r"($6::text IS NULL OR display_title ILIKE $6 ESCAPE E'\\')",
+            after_page = "",
+            rows = "work_page",
         ))
     } else {
-        // The ordinary picker page does not need to resolve OCR titles for the entire corpus.
-        // Resolve canonical titles only for the already-paginated rows. Search still uses the
-        // complete canonical title projection above pagination.
-        let page_title_ctes = titles
-            .replace(
-                "ARRAY(SELECT work_ref FROM cs_title_scope)",
-                "ARRAY(SELECT work_ref FROM work_page)",
-            )
-            .replace("FROM cs_title_scope scope", "FROM work_page scope");
-        let page_titles = format!(",\n{page_title_ctes}");
-        let work_query =
-            include_str!("works_unfiltered.sql").replace("/*PAGE_TITLE_CTES*/", &page_titles);
+        let titles = linggan_evidence::work_page_display_title_ctes()
+            .map_err(|_| StudyCatalogError::ProjectionInvalid)?;
+        let page_titles = format!(
+            ",\n{titles}
+, page_rows AS MATERIALIZED (
+    SELECT page.*, title.display_title, title.display_title_source
+    FROM work_page page
+    JOIN cs_display_titles title USING (work_ref)
+)"
+        );
         Ok(format!(
-            "{}{}\n{}",
-            super::facts_sql(),
-            WORK_SCOPE,
-            work_query
+            include_str!("works.sql"),
+            facts = facts,
+            scope = WORK_SCOPE,
+            before_counts = "",
+            title_columns = "",
+            title_join = "",
+            title_filter = "$6::text IS NULL",
+            after_page = page_titles,
+            rows = "page_rows",
         ))
     }
 }

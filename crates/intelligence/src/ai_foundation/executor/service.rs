@@ -433,10 +433,7 @@ async fn fill_slots(
                 TaskKey::CommentUnderstanding => {
                     comment_understanding::execute(&db, &item, secrets.as_ref(), &adapter).await
                 }
-                TaskKey::CreatorAccountResearch => {
-                    creator_account_research::execute(&db, &item, secrets.as_ref(), &adapter).await
-                }
-                TaskKey::CreatorResearch => {
+                TaskKey::CreatorAccountResearch | TaskKey::CreatorResearch => {
                     creator_research::execute(&db, &item, secrets.as_ref(), &adapter).await
                 }
                 TaskKey::TopicWorkResearchPoints => {

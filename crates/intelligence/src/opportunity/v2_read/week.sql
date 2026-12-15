@@ -8,7 +8,10 @@ WITH selected AS (
     ORDER BY signal_revision DESC LIMIT 1
 )
 SELECT
-    s.policy_version,s.quota,s.snapshot_ref,s.report,
+    (SELECT count(*)::int FROM linggan_opportunity_v2_decision
+      WHERE domain_ref=$1 AND week=$2::date AND result='picked'
+        AND matched_rule='manual_seed_extra') AS extra_seats,
+    s.snapshot_ref,s.report,
     (to_jsonb(s.picked_at AT TIME ZONE 'UTC') #>> '{}') || 'Z' AS picked_at,
     (SELECT reason FROM ready_signal) AS reason,
     coalesce((SELECT projection_pending FROM linggan_opportunity_v2_snapshot_validation WHERE domain_ref=$1),false) AS projection_pending,

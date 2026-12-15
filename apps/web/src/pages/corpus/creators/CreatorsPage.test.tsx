@@ -504,8 +504,13 @@ describe('创作者页 · 筛选、快捷视图与重置', () => {
 
   it('输入后立刻打开筛选，提交待发词后仍保留筛选窗口，应用不丢查询', async () => {
     defaultRoutes(kit); const { user, location } = await loaded();
-    await user.type(screen.getByRole('searchbox'), '待发词');
-    await user.click(screen.getByRole('button', { name: /^筛选/ }));
+    const opener = screen.getByRole('button', { name: /^筛选/ });
+    const search = screen.getByRole('searchbox');
+    // 同一轮事件内点击，避免查找按钮的耗时跨过 250ms 防抖窗口。
+    fireEvent.change(search, { target: { value: '待发词' } });
+    expect(lastCreatorsCall()?.search.get('query')).toBeNull();
+    fireEvent.click(opener);
+    await waitFor(() => expect(lastCreatorsCall()?.search.get('query')).toBe('待发词'));
     const dialog = await screen.findByRole('dialog', { name: '筛选材料与作者' });
     await user.click(within(dialog).getByRole('checkbox', { name: '亲历自述' }));
     await user.click(within(dialog).getByRole('button', { name: '应用筛选' }));

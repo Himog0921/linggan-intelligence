@@ -24,9 +24,9 @@ export function recordsActivity(runs: ResearchRun[]) {
 }
 
 export type SeriesRange = 'fit' | 7 | 28 | 56;
-export const RANGES: readonly [SeriesRange, string][] = [['fit', '有数据以来'], [7, '近 7 天'], [28, '近 28 天'], [56, '近 56 天']];
+export const RANGES: readonly [SeriesRange, string][] = [['fit', '自动（近 56 天内）'], [7, '近 7 天'], [28, '近 28 天'], [56, '近 56 天']];
 
-/** 「有数据以来」：从第一天有评论或信号的日期前两天开始，至少 7 天。没有任何数据时取最近 7 天。 */
+/** 在已返回的 56 天内，从首条评论或信号前两天开始，至少显示 7 天。无记录时取最近 7 天。 */
 export function rangePoints(points: ObservationPoint[], range: SeriesRange): ObservationPoint[] {
   if (range !== 'fit') return points.slice(-range);
   const first = points.findIndex(p => (p.newObservedCommentCount ?? 0) > 0 || (p.acceptedSignalCount ?? 0) > 0);

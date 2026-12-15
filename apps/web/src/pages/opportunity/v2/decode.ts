@@ -61,8 +61,8 @@ function rules(row: Json): Rules {
   return {
     policyVersion: str(row, 'policyVersion'), recentWindowDays: num(row, 'recentWindowDays'),
     sampleSmallThreshold: num(row, 'sampleSmallThreshold'), voicesPerCard: num(row, 'voicesPerCard'),
-    externalHitLikes: num(row, 'externalHitLikes'), ownHitReads: num(row, 'ownHitReads'), quota: num(row, 'quota'),
-    minExploration: num(row, 'minExploration'), cooldownWeeks: num(row, 'cooldownWeeks'), maturityDays: num(row, 'maturityDays'),
+    externalHitLikes: count(row, 'externalHitLikes'), ownHitReads: count(row, 'ownHitReads'), quota: num(row, 'quota'),
+    minExploration: num(row, 'minExploration'), cooldownWeeks: count(row, 'cooldownWeeks'), maturityDays: num(row, 'maturityDays'),
     rankRule: choice(row, 'rankRule', ['recent_new_desc_then_total_desc']),
   };
 }

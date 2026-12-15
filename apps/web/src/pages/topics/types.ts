@@ -614,6 +614,7 @@ export type DialogKind =
   | "method";
 export interface DialogState {
   type: DialogKind;
+  retry?: () => Promise<void>;
   scroll?: number;
   loading?: boolean;
   error?: string;

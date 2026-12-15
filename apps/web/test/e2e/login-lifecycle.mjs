@@ -20,7 +20,24 @@ await page.addInitScript(()=>{
 const value=()=>page.locator('#station-scene').evaluate(el=>({time:Number(el.dataset.time),status:el.dataset.status,svg:el.querySelectorAll('svg.station-live').length}));
 async function step(name,fn){await fn();report.steps.push(name);await writeFile(path.join(out,'lifecycle-report.json'),JSON.stringify(report,null,2));}
 try{
- await page.goto(origin+'/login');await page.waitForFunction(()=>document.querySelector('#station-scene')?.dataset.status==='running');
+ await step('mobileLoadsSceneAssetsOnlyAfterWidening', async () => {
+   const assets = [];
+   const track = request => {
+     const file = new URL(request.url()).pathname.split('/').at(-1);
+     if (/^(station-.*\.svg|scene-data-.*\.json)$/.test(file)) assets.push(file);
+   };
+   page.on('request', track);
+   await page.setViewportSize({ width: 390, height: 844 });
+   await page.goto(origin + '/login');
+   await page.waitForFunction(() => document.querySelector('#station-scene')?.dataset.status === 'mobile');
+   assert.equal((await value()).svg, 0);
+   assert.deepEqual(assets, []);
+   await page.setViewportSize({ width: 1440, height: 900 });
+   await page.waitForFunction(() => document.querySelector('#station-scene')?.dataset.status === 'running');
+   page.off('request', track);
+   assert.equal(assets.length, 2);
+   assert.equal(new Set(assets).size, 2);
+ });
  await step('complete16secondLoop',async()=>{let wrapped=false,last=-1;for(let i=0;i<90;i++){const v=await value();report.timeline.push(v);if(last>15&&v.time<1)wrapped=true;last=v.time;await page.waitForTimeout(200);if(wrapped)break;}assert.ok(wrapped,'16-second loop must wrap');await page.screenshot({path:path.join(out,'running.png')});});
  await step('offscreenPauseAndResume',async()=>{await page.locator('#station-scene').evaluate(el=>el.style.display='none');await page.waitForFunction(()=>document.querySelector('#station-scene')?.dataset.status==='paused');const before=await value();await page.waitForTimeout(400);assert.equal((await value()).time,before.time);await page.locator('#station-scene').evaluate(el=>el.style.display='');await page.waitForFunction(()=>document.querySelector('#station-scene')?.dataset.status==='running');const first=await value();assert.ok((first.time-before.time+16)%16<.25);await page.waitForTimeout(250);assert.notEqual((await value()).time,first.time);});
  await step('visibilityEventPauseAndResume',async()=>{await page.evaluate(()=>{Object.defineProperty(document,'hidden',{configurable:true,value:true});document.dispatchEvent(new Event('visibilitychange'));});const before=await value();assert.equal(before.status,'paused');await page.waitForTimeout(300);assert.equal((await value()).time,before.time);await page.evaluate(()=>{delete document.hidden;document.dispatchEvent(new Event('visibilitychange'));});await page.waitForFunction(()=>document.querySelector('#station-scene')?.dataset.status==='running');});

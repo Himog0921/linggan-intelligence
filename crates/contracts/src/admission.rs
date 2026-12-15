@@ -63,6 +63,35 @@ impl CapacityReasonCode {
             Self::CapacityUnknown => "capacity_unknown",
         }
     }
+
+    /// Both dispatch and lease expose these capacity reasons verbatim.
+    /// Each channel handles its additional codes before falling back here.
+    pub fn shared_block_code(raw: &str) -> &'static str {
+        [
+            Self::RiskPaused,
+            Self::StationUnavailable,
+            Self::InstallationCredentialMissing,
+            Self::PluginVersionUnsupported,
+            Self::InstallationStale,
+            Self::CapabilityMissing,
+            Self::AccountUnbound,
+            Self::AccountBindingChanged,
+            Self::AccountBindingExpired,
+            // Historical receipts still carry this retired freshness check.
+            Self::AccountEligibilityStale,
+            Self::AccountCooling,
+            Self::AccountNeedsLogin,
+            Self::AccountRestricted,
+            Self::AccountUnknown,
+            Self::AccountBusy,
+            Self::StationBusy,
+            Self::StationDailyBudgetReached,
+        ]
+        .into_iter()
+        .map(Self::as_str)
+        .find(|&code| code == raw)
+        .unwrap_or(Self::CapacityUnknown.as_str())
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
