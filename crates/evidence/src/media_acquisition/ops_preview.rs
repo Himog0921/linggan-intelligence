@@ -68,12 +68,16 @@ pub(super) async fn claim_candidate(
                ) recent
                WHERE EXISTS (
                    SELECT 1 FROM linggan_ops_publication_media_projection mp
+                   JOIN linggan_media_slot slot ON slot.slot_key=mp.slot_key
                    WHERE mp.observation_ref=recent.observation_ref
+                     AND slot.role IN ('cover','image')
                      AND NOT EXISTS (
                          SELECT 1 FROM linggan_ops_publication_media_projection prior
                          JOIN linggan_media_acquisition_work done USING(observation_ref)
+                         JOIN linggan_media_slot earlier ON earlier.slot_key=prior.slot_key
                          WHERE prior.publication_ref=mp.publication_ref
                            AND prior.publication_version=mp.publication_version
+                           AND earlier.role IN ('cover','image')
                            AND done.completed_at<recent.completed_at
                      )
                )
