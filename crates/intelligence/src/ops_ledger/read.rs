@@ -198,6 +198,9 @@ pub const OPS_NOTE_IDENTITIES: &str = r"
             PARTITION BY note_id ORDER BY registered,source_created_at,publication_ref
         ) AS registration_rank
         FROM ops_note_identity WHERE note_id IS NOT NULL
+    ),
+    ops_duplicate_notes AS (
+        SELECT publication_ref FROM ops_note_rank WHERE registration_rank>1
     )";
 
 /// The picker and the row see the same repair action. Links are matched by their full
@@ -206,14 +209,14 @@ pub fn publication_input_issues() -> String {
     let rejected = linggan_evidence::rejected_locator_predicate(
         "encode(coalesce(locator.locator_sha256, sha256(convert_to(p.publication_url,'UTF8'))),'hex')",
     );
-    format!("LEFT JOIN ops_note_rank note_rank ON note_rank.publication_ref=p.publication_ref
+    format!("LEFT JOIN ops_duplicate_notes duplicate_note ON duplicate_note.publication_ref=p.publication_ref
              LEFT JOIN LATERAL (
                  SELECT l.locator_sha256 FROM linggan_ops_publication_execution_locator l
                   WHERE l.publication_ref=p.publication_ref AND l.publication_version=p.native_version
                   ORDER BY l.provided_at DESC,l.locator_ref DESC LIMIT 1
              ) locator ON true
              CROSS JOIN LATERAL (
-                SELECT CASE WHEN note_rank.registration_rank>1 THEN 'ops_sync_duplicate_note'
+                SELECT CASE WHEN duplicate_note.publication_ref IS NOT NULL THEN 'ops_sync_duplicate_note'
                             WHEN p.platform='xhs' AND {rejected} THEN 'ops_sync_link_rejected'
                        END AS issue
              ) input_check")

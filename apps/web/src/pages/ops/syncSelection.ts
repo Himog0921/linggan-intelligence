@@ -41,6 +41,7 @@ const previousProblems: Record<string, string> = {
   ops_sync_domain_unassigned: "上次未分配业务",
 };
 export function repairLabel(issue?: string | null) {
+  if (issue === "ops_sync_execution_locator_unavailable") return "待补完整链接";
   if (issue === "ops_sync_link_rejected") return "链接已失效";
   if (issue === "ops_sync_duplicate_note") return "重复登记";
   return null;

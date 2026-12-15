@@ -12,7 +12,14 @@ SELECT max(value_text) FILTER (WHERE field_name = 'title' AND disposition = 'ado
        coalesce(max(disposition) FILTER (WHERE field_name = 'comment_count'), 'not_provided') AS comment_count_state,
        coalesce(max(disposition) FILTER (WHERE field_name = 'published_at'), 'not_provided') AS published_at_state
 FROM (
-    SELECT DISTINCT ON (f.field_name) f.field_name, f.disposition, f.value_text, f.value_count
+    -- Date-only edits preserve the note version and the original observation.
+    SELECT DISTINCT ON (f.field_name) f.field_name,
+           CASE WHEN f.field_name='published_at' AND f.source_kind='receipt_detail'
+                      AND p.native_published_on IS NOT NULL AND f.value_instant IS NOT NULL
+                THEN CASE WHEN (f.value_instant AT TIME ZONE 'Asia/Shanghai')::date=p.native_published_on
+                          THEN 'adopted' ELSE 'conflict' END
+                ELSE f.disposition END AS disposition,
+           f.value_text, f.value_count
     FROM requested_fields f
     WHERE f.publication_version IS NOT DISTINCT FROM p.native_version
        OR (f.field_name IN ('title', 'body') AND f.source_kind = 'native_registration')

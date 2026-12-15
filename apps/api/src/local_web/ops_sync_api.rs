@@ -47,7 +47,7 @@ struct SyncReceipt {
 struct SyncItem {
     /// Current, visible label only. Signed URLs and off-scope titles never enter receipts.
     publication: Option<serde_json::Value>,
-    needs_review: bool,
+    needs_review: Option<bool>,
     publication_ref: Uuid,
     decision: String,
     code: String,
@@ -198,7 +198,7 @@ async fn create_in_database(
     .map_err(|_| SyncError::Unavailable)?;
 
     let duplicates: Vec<Uuid> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-        "WITH {} SELECT publication_ref FROM ops_note_rank WHERE registration_rank>1 AND publication_ref=ANY($1)",
+        "WITH {} SELECT publication_ref FROM ops_duplicate_notes WHERE publication_ref=ANY($1)",
         linggan_intelligence::ops_ledger::read::OPS_NOTE_IDENTITIES,
     ))).bind(&refs).fetch_all(&mut *transaction).await.map_err(|_| SyncError::Unavailable)?;
     for (index, publication_ref) in refs.iter().copied().enumerate() {
@@ -374,9 +374,9 @@ async fn prepare_saved_locator(
     let Some(version) = frozen.publication_version else {
         return Ok(());
     };
-    let signed = [&frozen.registered_url, &frozen.canonical_url].into_iter().find(|url| {
-        super::ops_native_api::has_xhs_signature(url) && xhs_note_id(url).as_ref() == Some(content)
-    });
+    let signed = linggan_intelligence::ops_ledger::signed_xhs_note(
+        &frozen.registered_url, &frozen.canonical_url, Some(content),
+    );
     let Some(signed) = signed else {
         return Ok(());
     };
@@ -394,7 +394,7 @@ async fn prepare_saved_locator(
     .bind(content)
     .bind(author)
     .bind(version)
-    .bind(signed.as_str())
+    .bind(signed)
     .bind(digest.as_slice())
     .bind(member_ref)
     .fetch_optional(&mut **transaction)
@@ -675,7 +675,7 @@ async fn read_receipt_in(
     let members = super::ops_api::member_scope(&mut **transaction, viewer)
         .await.map_err(|_| SyncError::Unavailable)?;
     let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT label.publication,coalesce(label.needs_review,false) AS needs_review,
+        "SELECT label.publication,label.needs_review,
                 item.requested_publication_ref,item.decision,item.decision_code, \
                 item.acquisition_request_ref,item.work_order_ref,{OPS_SYNC_STATE} AS sync_state,
                 task.task_id,attempt.attempt_id,package.package_ref,receipt.receipt_ref,receipt.execution_effect,
@@ -705,14 +705,16 @@ async fn read_receipt_in(
                       'businessDate',coalesce(p.published_business_date,p.native_published_on)::text,
                       'title',CASE WHEN edit.field_overrides ? 'title' THEN edit.field_overrides->>'title'
                                    ELSE title.value END) AS publication,
-                    (evidence.platform_at AT TIME ZONE 'Asia/Shanghai')::date <> coalesce(p.published_business_date,p.native_published_on)
+                    CASE WHEN evidence.platform_at IS NOT NULL OR evidence.platform_likes IS NOT NULL
+                            OR evidence.platform_collects IS NOT NULL OR evidence.platform_comments IS NOT NULL THEN
+                    ((evidence.platform_at AT TIME ZONE 'Asia/Shanghai')::date <> coalesce(p.published_business_date,p.native_published_on)
                     OR (evidence.platform_likes IS NOT NULL AND edit.field_overrides ? 'likes'
                         AND (edit.field_overrides->>'likes')::bigint IS DISTINCT FROM evidence.platform_likes)
                     OR (evidence.platform_collects IS NOT NULL AND edit.field_overrides ? 'collects'
                         AND (edit.field_overrides->>'collects')::bigint IS DISTINCT FROM evidence.platform_collects)
                     OR (evidence.platform_comments IS NOT NULL AND edit.field_overrides ? 'comments'
                         AND (edit.field_overrides->>'comments')::bigint IS DISTINCT FROM evidence.platform_comments)
-                    AS needs_review
+                    ) IS TRUE END AS needs_review
              FROM linggan_ops_publication p
              JOIN linggan_ops_account a ON a.account_ref=p.account_ref
              LEFT JOIN linggan_ops_publication_operator_current edit ON edit.publication_ref=p.publication_ref

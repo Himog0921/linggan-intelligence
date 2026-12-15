@@ -7,7 +7,7 @@ use axum::{
     extract::{Path, State},
     http::{HeaderMap, StatusCode},
 };
-use linggan_intelligence::{creation_assets, ops_ledger::{xhs_author_id, xhs_note_id, xhs_profile_id}};
+use linggan_intelligence::{creation_assets, ops_ledger::{has_xhs_signature, xhs_author_id, xhs_note_id, xhs_profile_id}};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -1414,7 +1414,8 @@ fn xhs_publication_note(
         .or_else(|| canonical_note.map(|id| (id, "parsed_canonical_url"))))
 }
 
-// For older native registrations, narrow missing IDs by URL before parsing the actual path.
+// An existing primary may refresh its own signed link even with a legacy duplicate.
+// New registrations, transfers and restores cannot claim that exception.
 async fn xhs_note_conflict(
     tx: &mut Transaction<'_, Postgres>,
     account_ref: Uuid,
@@ -1424,6 +1425,11 @@ async fn xhs_note_conflict(
     let same = sqlx::query_scalar::<_, bool>(sqlx::AssertSqlSafe(format!(
         "WITH {} SELECT account_ref IS NOT DISTINCT FROM $1 FROM ops_note_identity
          WHERE ($2::uuid IS NULL OR publication_ref<>$2) AND note_id=$3
+           AND NOT (account_ref IS NOT DISTINCT FROM $1 AND EXISTS (
+               SELECT 1 FROM ops_note_identity current_note
+                WHERE current_note.publication_ref=$2 AND current_note.account_ref=$1 AND current_note.note_id=$3
+                  AND NOT EXISTS (SELECT 1 FROM ops_duplicate_notes d WHERE d.publication_ref=$2)
+           ))
          ORDER BY 1 DESC LIMIT 1",
         linggan_intelligence::ops_ledger::read::OPS_NOTE_IDENTITIES
     )))
@@ -3110,21 +3116,6 @@ fn required_url(value: &str) -> Result<String, WriteError> {
         return Err(WriteError::Invalid("ops_native_url_invalid"));
     }
     Ok(value)
-}
-
-/// A note ID names the work; this signed locator is only its short-lived execution input.
-/// Keep the token out of all API receipts and require a non-empty value rather than accepting a
-/// bare detail URL that the Producer cannot actually open.
-pub(super) fn has_xhs_signature(value: &str) -> bool {
-    let Some((_, query)) = value.split('#').next()
-        .filter(|url| url.starts_with("https://www.xiaohongshu.com/"))
-        .and_then(|url| url.split_once('?'))
-    else {
-        return false;
-    };
-    query.split('&').any(|entry| {
-        entry.split_once('=').is_some_and(|(key, token)| key == "xsec_token" && !token.is_empty())
-    })
 }
 
 fn optional_url(value: Option<String>) -> Result<Option<String>, WriteError> {

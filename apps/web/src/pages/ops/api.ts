@@ -147,7 +147,7 @@ function publication(r: R) {
     media: (() => {
       const media = d.obj(r, "media");
       return {
-        state: enumeration(media, "state", ["not_requested", "waiting_for_slots", "processing", "partial", "available", "failed", "unavailable", "author_mismatch"] as const),
+        state: enumeration(media, "state", ["not_requested", "waiting_for_slots", "processing", "partial", "available", "failed", "unavailable", "author_mismatch", "unknown"] as const),
         observed: n(media, "observed"),
         available: n(media, "available"),
         failed: n(media, "failed"),

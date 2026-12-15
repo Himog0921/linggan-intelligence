@@ -33,7 +33,7 @@ const ownAccount = {
   isRetained: true, notes: null,
 };
 let fieldConflict = false;
-let staleLink = false;
+let staleLink: string | null = null;
 let offPageReceipt = false;
 let collectedPreview = false;
 let twoPublications = false;
@@ -64,7 +64,7 @@ beforeEach(() => {
   accountFixture = false;
   importedOperatingStatus = null;
   fieldConflict = false;
-  staleLink = false;
+  staleLink = null;
   offPageReceipt = false;
   collectedPreview = false;
   twoPublications = false;
@@ -155,7 +155,7 @@ beforeEach(() => {
     ] }
     : { asOf, page: Number(url.searchParams.get('page') || 1), pageSize: 50, total: 100, totalPages: 2, operators: ['甲'], items: [
       twoPublications && url.searchParams.get('page') === '2' ? { ...publication, ref: 'pub-51', title: '另一页的发布' }
-      : staleLink ? { ...publication, sync: { ...publication.sync, issue: 'ops_sync_link_rejected', state: 'stopped' },
+      : staleLink ? { ...publication, sync: { ...publication.sync, issue: staleLink, state: 'stopped' },
           cover: { available: true, previous: true, source: 'collected_image' } }
       : fieldConflict ? { ...publication, comments: 8, manualFields: ['comments'],
           sync: { ...publication.sync, platformAt: '2026-10-17T05:30:00Z', platformComments: 6, platformObservedAt: '2026-10-18T00:00:00Z' },
@@ -737,11 +737,15 @@ it('polls only the receipt through partial images and stops when all images are 
   } finally { vi.useRealTimers(); }
 });
 
-it('shows the last preview separately and excludes a rejected link from all selection paths', async () => {
-  staleLink = true; twoPublications = true; show();
-  fireEvent.click(await screen.findByRole('button', { name: '链接已失效' }));
+it.each([
+  ['ops_sync_link_rejected', '链接已失效', /平台已拒绝旧地址/],
+  ['ops_sync_execution_locator_unavailable', '待补完整链接', /短链或仅有笔记编号/],
+  ['ops_sync_duplicate_note', '重复登记', /已有更早的登记/],
+] as const)('keeps previous previews and excludes %s from selection', async (issue, label, explanation) => {
+  staleLink = issue; twoPublications = true; show();
+  fireEvent.click(await screen.findByRole('button', { name: label }));
   const detail = within(screen.getByRole('dialog', { name: '发布记录详情' }));
-  expect(detail.getByText(/平台已拒绝旧地址/)).toBeInTheDocument();
+  expect(detail.getByText(explanation)).toBeInTheDocument();
   expect(detail.getByText(/上次预览/)).toBeInTheDocument();
   expect(detail.getByRole('button', { name: '修改链接' })).toBeEnabled();
   fireEvent.click(detail.getByRole('button', { name: '关闭详情' }));

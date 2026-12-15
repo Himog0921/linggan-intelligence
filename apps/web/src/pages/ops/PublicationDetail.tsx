@@ -5,7 +5,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import { ActionButton } from '../../shared/ActionButton';
 import { IntelligenceIcon } from '../../shared/IntelligenceIcon';
-import { humanMoment } from '../../shared/formatting';
+import { formatCountBoundary, humanMoment } from '../../shared/formatting';
 import { readRevision } from '../workbench/workbenchApi';
 import * as api from './api';
 import * as f from './format';
@@ -102,7 +102,9 @@ export function PublicationDetail({ detail, isAdmin, snapshotLinks, close, corre
             {issue ? <div className={c('ops-link-correction')}>
               <p>{detail.sync.issue === "ops_sync_duplicate_note"
                 ? "该笔记已有更早的登记。请核对本条原笔记，重复记录不计入概览。"
-                : "平台已拒绝旧地址。请打开原笔记，重新分享并复制完整链接。"}</p>
+                : detail.sync.issue === "ops_sync_execution_locator_unavailable"
+                  ? "请打开原笔记并复制带签名的完整分享链接。短链或仅有笔记编号的链接可以登记，暂时不能同步。"
+                  : "平台已拒绝旧地址。请打开原笔记，重新分享并复制完整链接。"}</p>
               {correctLink ? <ActionButton onClick={correctLink}>修改链接</ActionButton> : null}
             </div> : null}
             {authorMismatch && !issue ? <div className={c('ops-link-correction')}>
@@ -257,6 +259,7 @@ export function HistoricalOwnerTag({ publication, compact = false }: { publicati
 }
 
 const mediaLabels: Record<api.Publication["media"]["state"], string> = {
+  unknown: "本次图片状态待核实，请刷新回执",
   not_requested: "本次暂无可核验的图片",
   author_mismatch: "作者不匹配，图片未采用",
   waiting_for_slots: "等待读取图片/视频",
@@ -267,7 +270,7 @@ const mediaLabels: Record<api.Publication["media"]["state"], string> = {
   unavailable: "媒体当前不可用",
 };
 const compactMediaLabels: Record<api.Publication['media']['state'], string> = {
-  not_requested: '未采集',
+  unknown: '待核实', not_requested: '未采集',
   author_mismatch: '未采用', waiting_for_slots: '等待媒体', processing: '处理中',
   partial: '部分可用', available: '媒体可用', failed: '媒体失败', unavailable: '媒体不可用',
 };
@@ -294,7 +297,7 @@ function comparedFields(detail: api.Publication) {
     ["likes", sync.platformLikes], ["collects", sync.platformCollects], ["comments", sync.platformComments],
   ] as const) {
     if (value == null || !detail.manualFields.includes(key) || value === detail[key]) continue;
-    rows.push({ name: adoptionNames[key], current: detail[key] == null ? "手动清空" : f.number(detail[key]), observed: f.number(value) });
+    rows.push({ name: adoptionNames[key], current: formatCountBoundary(detail[key]).exact ?? "手动清空", observed: formatCountBoundary(value).exact ?? "—" });
   }
   return rows;
 }

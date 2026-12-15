@@ -299,12 +299,15 @@ export function LedgerPage({
       (role === "admin" || syncAccounts.has(item.accountRef)),
   ).map(choice) ?? [];
   const selectable = syncPublications.filter(item => !item.issue);
+  async function currentPublication(ref: string) {
+    const data = await api.get(api.url("publications", { domain: business, publication_ref: ref }), api.publications);
+    return data.items.find(row => row.ref === ref && row.source === "native" && !row.deleted);
+  }
   async function repairLink(note: Choice) {
     setSync(null);
     setCorrectedPublication(null);
     try {
-      const data = await api.get(api.url("publications", { domain: business, publication_ref: note.ref }), api.publications);
-      const item = data.items.find(row => row.ref === note.ref && row.source === "native" && !row.deleted);
+      const item = await currentPublication(note.ref);
       if (item?.accountRef && syncAccounts.has(item.accountRef)) {
         setPublicationNotice("");
         setEditedPublication({ item, focusLink: true });
@@ -683,15 +686,21 @@ export function LedgerPage({
       {newDaily ? <NativeDailyDialog pushCardsOnly={pushCardsOnly} close={() => setNewDaily(false)} /> : null}
       {editDaily ? <NativeDailyDialog item={editDaily} pushCardsOnly={pushCardsOnly} close={() => setEditDaily(null)} /> : null}
       {editedPublication ? <NativePublicationEditDialog publication={editedPublication.item} focusLink={editedPublication.focusLink} accounts={publishable} viewerRef={viewerRef}
-        close={() => setEditedPublication(null)} saved={(message, url) => {
-          checked.toggle([choice(editedPublication.item)], false);
+        close={() => setEditedPublication(null)} saved={async (message, url) => {
+          const original = editedPublication.item;
+          checked.toggle([choice(original)], false);
+          setCorrectedPublication(null);
           setPublicationNotice(message);
-          setCorrectedPublication(url && editedPublication.item.platform === "xhs"
-            ? { ...editedPublication.item, url,
-                sync: { ...editedPublication.item.sync, state: "not_requested", requestRef: null, issue: null,
-                  lastProjectedAt: null, decision: null, decisionCode: null },
-                cover: { available: false },
-              } : null);
+          if (!url || original.platform !== "xhs") return;
+          try {
+            const latest = await currentPublication(original.ref);
+            if (!latest || !latest.accountRef || !syncAccounts.has(latest.accountRef)) return;
+            const problem = repairLabel(latest.sync.issue);
+            if (problem) setPublicationNotice(message + problem + "，请修改原笔记链接后再同步。");
+            else setCorrectedPublication(latest);
+          } catch {
+            setPublicationNotice(message + "暂时无法核对新链接，请刷新后再同步。");
+          }
         }} /> : null}
       {publicationLifecycle ? <NativePublicationLifecycleDialog publication={publicationLifecycle}
         close={() => setPublicationLifecycle(null)} saved={message => {

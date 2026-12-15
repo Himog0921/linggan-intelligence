@@ -257,7 +257,7 @@ fn page_sql() -> String {
     SELECT p.*, picked.page_rank, a.account_name, a.ledger_state, publisher.display_name AS native_publisher_name, \
            lv.view_count, lv.views_as_of, \
            CASE WHEN $8::uuid[] IS NULL OR sync.actor_member_ref=$9::uuid THEN sync.request_ref END AS sync_request_ref, \
-           sync.work_order_ref, sync.counts, input_check.issue, sync.decision AS sync_decision,sync.decision_code AS sync_decision_code, \
+           sync.work_order_ref, sync.counts, input_check.issue, locator.locator_sha256 IS NOT NULL AS has_locator, sync.decision AS sync_decision,sync.decision_code AS sync_decision_code, \
            to_char(sync.submitted_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS sync_submitted_at, \
            to_char(observation.created_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS last_projected_at, \
            evidence.platform_at,evidence.platform_likes,evidence.platform_collects,evidence.platform_comments,evidence.observed_at AS platform_observed_at, sync.sync_state,sync.observed_author, adoption.title AS adopted_title, \
@@ -281,10 +281,10 @@ fn page_sql() -> String {
             ORDER BY item.created_at DESC,item.ordinal DESC LIMIT 1 \
       ) sync ON true \
       LEFT JOIN LATERAL ( \
-           SELECT projection.created_at,projection.projection_ref \
+           SELECT max(projection.created_at) OVER () AS created_at,projection.projection_ref \
              FROM linggan_ops_publication_material_projection projection \
             WHERE projection.publication_ref=p.publication_ref AND projection.publication_version=p.native_version \
-            ORDER BY projection.created_at DESC LIMIT 1 \
+            ORDER BY projection.observed_at::timestamptz DESC,projection.created_at DESC,projection.projection_ref DESC LIMIT 1 \
       ) observation ON true {field_evidence} \
       LEFT JOIN LATERAL ( \
            WITH requested_fields AS ( \
@@ -342,7 +342,8 @@ pub async fn read_ops_sync_candidates_scoped(
                         WHERE m.publication_ref=kept.publication_ref
                           AND m.publication_version=kept.native_version) AS has_detail,
                 EXISTS({COLLECTED_PREVIEW}) AS has_preview,
-                input_check.issue,latest.decision_code,latest.queue_state
+                input_check.issue,latest.decision_code,latest.queue_state,p.source_system,p.platform,
+                p.publication_url,p.canonical_url,p.platform_content_id,locator.locator_sha256 IS NOT NULL AS has_locator
            FROM kept JOIN linggan_ops_publication p USING(publication_ref) {input_issues}
            LEFT JOIN linggan_ops_publication_operator_current edit ON edit.publication_ref=kept.publication_ref
            LEFT JOIN LATERAL (
@@ -390,7 +391,7 @@ pub async fn read_ops_sync_candidates_scoped(
                 title: row.try_get("title")?,
                 has_detail: row.try_get("has_detail")?,
                 has_preview: row.try_get("has_preview")?,
-                issue: row.try_get("issue")?,
+                issue: sync_issue(row)?,
                 last_decision_code: row.try_get("decision_code")?,
                 queue_state: row.try_get("queue_state")?,
             })
@@ -493,7 +494,7 @@ async fn read_page(
                          kept.native_published_on::text) AS published, \
                 kept.published_date_state, kept.platform, \
                 CASE WHEN edit.field_overrides ? 'title' THEN edit.field_overrides->>'title' ELSE kept.adopted_title END AS title, \
-                kept.adopted_body AS body, kept.publication_url, kept.account_ref, kept.native_business_domain_ref, \
+                kept.adopted_body AS body, kept.publication_url, kept.canonical_url, kept.platform_content_id, kept.has_locator, kept.account_ref, kept.native_business_domain_ref, \
                 coalesce(edit.version,1) AS edit_version, coalesce(kept.native_record_state='revoked',false) AS deleted, \
                 ARRAY(SELECT jsonb_object_keys(edit.field_overrides) ORDER BY 1) AS manual_fields, \
                 kept.account_name, kept.ledger_state, \
@@ -533,7 +534,11 @@ async fn read_page(
                      WHEN media.available_media>0 THEN 'partial'
                      WHEN media.unavailable_media=media.observed_media THEN 'unavailable'
                      WHEN media.failed_media=media.observed_media THEN 'failed'
-                     ELSE 'processing' END AS media_state, media.* \
+                     WHEN media.failed_media+media.unavailable_media=media.observed_media THEN 'unavailable'
+                     WHEN kept.counts->>'collecting'='true' OR (kept.counts->>'pending')::bigint>0
+                       OR (kept.counts->>'retrying')::bigint>0 OR (kept.counts->>'downloading')::bigint>0
+                       THEN 'processing'
+                     ELSE 'unknown' END AS media_state, media.* \
            FROM kept LEFT JOIN linggan_ops_publication_cover cover ON cover.publication_ref = kept.publication_ref \
            LEFT JOIN LATERAL ({COLLECTED_PREVIEW}) preview ON cover.publication_ref IS NULL \
            LEFT JOIN linggan_ops_publication_operator_current edit ON edit.publication_ref=kept.publication_ref \
@@ -623,6 +628,25 @@ pub async fn read_ops_publication_export_scoped(
     Ok(items)
 }
 
+// The picker and the ledger both respect a separate, current-version execution
+// locator. Otherwise use the same signed-link parser as sync admission.
+fn sync_issue(row: &sqlx::postgres::PgRow) -> Result<Option<String>, sqlx::Error> {
+    let current = row.try_get::<Option<String>, _>("issue")?;
+    if current.is_some()
+        || row.try_get::<&str, _>("source_system")? != "linggan_native"
+        || row.try_get::<&str, _>("platform")? != "xhs"
+        || row.try_get::<bool, _>("has_locator")?
+    {
+        return Ok(current);
+    }
+    let saved = crate::ops_ledger::signed_xhs_note(
+        row.try_get("publication_url")?,
+        row.try_get("canonical_url")?,
+        row.try_get("platform_content_id")?,
+    );
+    Ok(saved.is_none().then(|| "ops_sync_execution_locator_unavailable".to_owned()))
+}
+
 fn item(row: &sqlx::postgres::PgRow) -> Result<OpsPublicationItem, OpsReadError> {
     let platform: String = row.try_get("platform")?;
     let views = views(
@@ -682,7 +706,7 @@ fn item(row: &sqlx::postgres::PgRow) -> Result<OpsPublicationItem, OpsReadError>
         deleted: row.try_get("deleted")?,
         system_check: "not_checked",
         sync: OpsPublicationSync {
-            issue: row.try_get("issue")?,
+            issue: sync_issue(row)?,
             platform_at: row.try_get("platform_at")?,
             platform_likes: row.try_get("platform_likes")?,
             platform_collects: row.try_get("platform_collects")?,
@@ -736,6 +760,7 @@ fn media_state(value: &str) -> Result<&'static str, OpsReadError> {
     match value {
         "not_requested" => Ok("not_requested"),
         "waiting_for_slots" => Ok("waiting_for_slots"),
+        "unknown" => Ok("unknown"),
         "author_mismatch" => Ok("author_mismatch"),
         "processing" => Ok("processing"),
         "partial" => Ok("partial"),

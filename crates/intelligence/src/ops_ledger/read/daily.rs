@@ -92,7 +92,7 @@ const DAILY_SQL: &str = "publication_owners AS ( \
            WHERE p.source_system='content_workbench' AND resolution.publication_ref=p.publication_ref \
            ORDER BY resolution.decided_at DESC,resolution.resolution_ref DESC LIMIT 1 \
       ) historical ON true \
-     WHERE NOT EXISTS (SELECT 1 FROM ops_note_rank dup WHERE dup.publication_ref=p.publication_ref AND dup.registration_rank>1)
+     WHERE NOT EXISTS (SELECT 1 FROM ops_duplicate_notes dup WHERE dup.publication_ref=p.publication_ref)
        AND p.merged_into_ref IS NULL AND p.missing_since_batch_ref IS NULL \
        AND (p.source_system <> 'linggan_native' OR p.native_record_state = 'active')), \
   per_day AS ( \

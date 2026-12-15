@@ -155,7 +155,7 @@ const OVERVIEW_PUBLICATIONS_CTE: &str =
                coalesce(p.native_business_domain_ref,a.domain_ref) AS domain_ref \
           FROM linggan_ops_publication p LEFT JOIN linggan_ops_account a ON a.account_ref=p.account_ref \
           LEFT JOIN linggan_ops_member publisher ON publisher.member_ref=p.native_publisher_member_ref \
-         WHERE NOT EXISTS (SELECT 1 FROM ops_note_rank dup WHERE dup.publication_ref=p.publication_ref AND dup.registration_rank>1) AND linggan_ops_publication_visible(p,NULL::linggan_ops_account,NULL,NULL))";
+         WHERE NOT EXISTS (SELECT 1 FROM ops_duplicate_notes dup WHERE dup.publication_ref=p.publication_ref) AND linggan_ops_publication_visible(p,NULL::linggan_ops_account,NULL,NULL))";
 
 pub async fn read_ops_overview(
     database: &Database,
@@ -206,7 +206,7 @@ async fn native_facts(
         "WITH {LATEST_VIEWS_CTE}, {OPS_NOTE_IDENTITIES}, \
          registrations AS ( \
            SELECT coalesce(p.published_business_date,p.native_published_on) AS business_date,p.platform,lv.view_count,
-                  p.publication_ref, p.native_version, NOT EXISTS (SELECT 1 FROM ops_note_rank dup WHERE dup.publication_ref=p.publication_ref AND dup.registration_rank>1) AS counted \
+                  p.publication_ref, p.native_version, NOT EXISTS (SELECT 1 FROM ops_duplicate_notes dup WHERE dup.publication_ref=p.publication_ref) AS counted \
              FROM linggan_ops_publication p \
              LEFT JOIN linggan_ops_account a ON a.account_ref=p.account_ref \
              LEFT JOIN latest_views lv ON lv.publication_ref=p.publication_ref \
@@ -227,7 +227,7 @@ async fn native_facts(
                 (SELECT count(*) FROM native_publications) AS published,
                 (SELECT count(*) FROM registrations WHERE NOT counted) AS duplicate_registrations,
                 (SELECT count(*) FROM native_publications p WHERE (
-                    SELECT f.disposition='conflict' FROM linggan_ops_publication_field_adoption f
+                    SELECT (f.value_instant AT TIME ZONE 'Asia/Shanghai')::date<>p.business_date FROM linggan_ops_publication_field_adoption f
                      WHERE f.publication_ref=p.publication_ref AND f.publication_version=p.native_version
                        AND f.field_name='published_at' AND f.source_kind='receipt_detail'
                      ORDER BY f.observed_at::timestamptz DESC,f.created_at DESC,f.adoption_ref DESC LIMIT 1

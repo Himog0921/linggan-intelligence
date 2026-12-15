@@ -1133,6 +1133,15 @@ async fn native_only_summary_is_available_without_forging_an_import_batch() {
     assert_eq!(deduped.native_facts.duplicate_registrations, 1);
     assert_eq!(deduped.native_facts.published, 1);
     assert_eq!(deduped.kpi.current.published, Some(1));
+    let primary: Uuid = sqlx::query_scalar(
+        "SELECT publication_ref FROM linggan_ops_publication WHERE native_published_on='2026-12-06'",
+    ).fetch_one(database.pool()).await.unwrap();
+    let (status, refreshed) = post(
+        app.clone(), &format!("/api/local/ops/native/publications/{primary}/operator-changes"), Some(&cookie),
+        json!({"requestId": Uuid::new_v4(), "expectedVersion": 1, "action":"edit",
+            "changes":{"publicationUrl":"https://www.xiaohongshu.com/explore/6650a1b2c3d4e5f60718293a?xsec_token=renewed"}}),
+    ).await;
+    assert_eq!(status, StatusCode::OK, "{refreshed}");
     let (_, daily) = get(app, "/api/local/ops/daily", Some(&cookie)).await;
     let report = daily["items"].as_array().unwrap().iter()
         .find(|row| row["businessDate"] == "2026-12-08").unwrap();
@@ -2796,6 +2805,7 @@ async fn exercise_publication_sync_author(author_matches: bool) {
     assert_eq!(options["items"][0]["ref"], publication_ref.to_string());
     assert_eq!(options["items"][0]["businessDate"], "2026-10-20");
     assert_eq!(options["items"][0]["hasDetail"], false);
+    assert_eq!(options["items"][0]["issue"], "ops_sync_execution_locator_unavailable");
     assert!(options["items"][0].get("url").is_none());
     for (cookie, path) in [
         (&other_cookie, selection.clone()),
@@ -3194,6 +3204,9 @@ async fn exercise_publication_sync_author(author_matches: bool) {
                 }]},
                 "records":[{"kind":"content_detail","sourceObject":{"platform":"xhs","type":"content","externalId":note},"payload":{
                     "title":"隔离运营回填标题", "bodyText":"隔离运营回填正文",
+                    "publishedAt":1792515784000_i64, "publishedAtSourceField":"publishTime",
+                    "publishedAtSourceKind":"platform_epoch", "publishedAtPrecision":"millisecond",
+                    "publishedAtParserVersion":"xhs-detail-time-v2",
                     "authorId":if author_matches { "0123456789abcdef01234567" } else { "abcdef0123456789abcdef01" },
                     "authorName":"合成实际作者",
                     "likeCount":71, "collectCount":9, "commentCount":6
@@ -3252,7 +3265,7 @@ async fn exercise_publication_sync_author(author_matches: bool) {
                 ("collect_count".into(), "adopted".into(), None, Some(9)),
                 ("comment_count".into(), "adopted".into(), None, Some(6)),
                 ("like_count".into(), "adopted".into(), None, Some(71)),
-                ("published_at".into(), "not_provided".into(), None, None),
+                ("published_at".into(), "conflict".into(), None, None),
                 (
                     "title".into(),
                     "adopted".into(),
@@ -3622,6 +3635,25 @@ async fn exercise_publication_sync_author(author_matches: bool) {
             .items
             .remove(0)
     };
+    // 17:03 UTC is the next day in Shanghai. A date-only correction must clear
+    // the conflict on all surfaces without changing the original observation.
+    assert_eq!(row.field_adoption.published_at, "conflict");
+    assert_eq!(receipt["items"][0]["needsReview"], true);
+    let (status, edit) = post(
+        app.clone(), &format!("/api/local/ops/native/publications/{publication_ref}/operator-changes"),
+        Some(&admin_cookie), json!({"requestId": Uuid::new_v4(), "expectedVersion": 1, "action": "edit",
+            "changes": {"publishedOn":"2026-10-21"}}),
+    ).await;
+    assert_eq!(status, StatusCode::OK, "{edit}");
+    assert_eq!(read_current().await.field_adoption.published_at, "adopted");
+    let (_, updated) = get(app.clone(), &format!("/api/local/ops/publication-syncs/{accepted_request_ref}"),
+        Some(&admin_cookie)).await;
+    assert_eq!(updated["items"][0]["needsReview"], false);
+    let page = read_ops_overview(&database, OpsBusiness::Domain(domain), &OpsOverviewQuery {
+        slice: OverviewSlice::Month, today: Some("2026-10-23".into()),
+    }).await.unwrap();
+    assert_eq!(page.native_facts.date_conflicts, 0);
+    assert_eq!(page.native_facts.published, 1);
     let (status, next) = post(
         app.clone(),
         "/api/local/ops/publication-syncs",
@@ -3696,7 +3728,7 @@ async fn exercise_publication_sync_author(author_matches: bool) {
         &format!("/api/local/ops/native/publications/{publication_ref}/operator-changes"),
         Some(&admin_cookie),
         json!({
-            "requestId": Uuid::new_v4(), "expectedVersion": 1, "action": "edit",
+            "requestId": Uuid::new_v4(), "expectedVersion": 2, "action": "edit",
             "changes": {"publicationUrl": "https://www.xiaohongshu.com/explore/6650a1b2c3d4e5f60718293b?xsec_token=fixture"},
         }),
     )
