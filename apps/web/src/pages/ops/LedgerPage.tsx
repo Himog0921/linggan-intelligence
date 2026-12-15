@@ -30,7 +30,8 @@ import { AccountResponsibilityDialog } from "./AccountResponsibilityDialog";
 import { readPendingResponsibility, type ResponsibilityAccount } from "./pendingResponsibility";
 import { ImportedAccountEditDialog, ImportedAccountStatusDialog, NativeAccountArchiveDialog, NativeAccountEditDialog } from "./NativeAccountLifecycleDialog";
 import { PersonName } from "./PersonName";
-import { choice, choiceTitle, hasAuthor, needsHomepage, useCheckedNotes, type Choice, type PickerScope } from "./syncSelection";
+import { isDetailActive } from "./receiptStatus";
+import { choice, repairLabel, choiceTitle, hasAuthor, needsHomepage, useCheckedNotes, type Choice, type PickerScope } from "./syncSelection";
 import { PublicationSyncDialog } from "./PublicationSyncDialog";
 import { RowActions, type RowAction, type RowMenuItem } from "./RowActions";
 import { FieldAdoptionTag, HistoricalOwnerTag, MediaTag, PublicationCover, PublicationDetail, PublicationPreview, type PublicationAuthorAction } from "./PublicationDetail";
@@ -145,7 +146,7 @@ export function LedgerPage({
   const publicationRef = kind === "publications" ? params.get("publication_ref") : null;
   const [dates, setDates] = useState(false);
   const [cover, setCover] = useState<api.Publication | null>(null);
-  const [detail, setDetail] = useState<api.Publication | null>(null);
+  const [openedItem, setDetail] = useState<api.Publication | null>(null);
   const [newAccount, setNewAccount] = useState(false);
   const [newPublication, setNewPublication] = useState<api.Account[] | null>(null);
   const [sync, setSync] = useState<{ publications: readonly Choice[]; scope?: PickerScope; requestRef?: string; preselect?: boolean; key?: string } | null>(null);
@@ -176,7 +177,12 @@ export function LedgerPage({
         signal,
       ),
     enabled: kind === "publications",
+    refetchInterval: ({ state }) => !sync && state.status === "success" && state.data?.items.some(row =>
+      isDetailActive(row.sync.state) || row.media.state === "processing" ||
+      (row.media.state === "waiting_for_slots" && row.sync.state === "material_projected")
+    ) ? 30000 : false,
   });
+  const detail = openedItem && pubs.data?.items.find(row => row.ref === openedItem.ref);
   const accounts = useQuery({
     // 发布记录页的运营人页签筛的是发布人，不能拿去缩小「新增发布」可选的账号。
     queryKey: ["ops", "accounts", business, responsible, pendingFrom],
@@ -292,11 +298,26 @@ export function LedgerPage({
     !item.deleted && item.platform === "xhs" && item.source === "native" && item.accountRef &&
       (role === "admin" || syncAccounts.has(item.accountRef)),
   ).map(choice) ?? [];
+  const selectable = syncPublications.filter(item => !item.issue);
+  async function repairLink(note: Choice) {
+    setSync(null);
+    setCorrectedPublication(null);
+    try {
+      const data = await api.get(api.url("publications", { domain: business, publication_ref: note.ref }), api.publications);
+      const item = data.items.find(row => row.ref === note.ref && row.source === "native" && !row.deleted);
+      if (item?.accountRef && syncAccounts.has(item.accountRef)) {
+        setPublicationNotice("");
+        setEditedPublication({ item, focusLink: true });
+      } else setPublicationNotice("当前账号无法修改这条发布，请联系负责人。");
+    } catch {
+      setPublicationNotice("暂时无法读取这条发布，请重新打开后核对链接。");
+    }
+  }
   const syncFilters = new URLSearchParams(params);
   syncFilters.delete("page");
   const checked = useCheckedNotes(syncFilters.toString());
   const checkedCount = formatCountBoundary(checked.notes.size).display;
-  const here = syncPublications.filter(item => checked.notes.has(item.ref)).length;
+  const here = selectable.filter(item => checked.notes.has(item.ref)).length;
   const syncAvailable = params.get("platform") !== "douyin" && (role === "admin" || syncAccounts.size > 0);
   const followerTop = Math.max(0, ...accountItems.map(item => item.followerCount ?? 0));
   const followerScale = followerTop > 0 ? Math.log10(followerTop + 1) : 0;
@@ -509,9 +530,9 @@ export function LedgerPage({
                 >
                   {kind === "publications" && i === 0 && !deletedPublications ? <span className={c("ops-stack")}>
                     <input type="checkbox" className={c("ops-note-check")} aria-label="全选本页可同步笔记"
-                      disabled={!syncPublications.length} checked={here > 0 && here === syncPublications.length}
-                      ref={el => { if (el) el.indeterminate = here > 0 && here < syncPublications.length; }}
-                      onChange={e => checked.toggle(syncPublications, e.target.checked)}/>
+                      disabled={!selectable.length} checked={here > 0 && here === selectable.length}
+                      ref={el => { if (el) el.indeterminate = here > 0 && here < selectable.length; }}
+                      onChange={e => checked.toggle(selectable, e.target.checked)}/>
                     {col.title}
                   </span> : col.title}
                 </th>
@@ -533,7 +554,7 @@ export function LedgerPage({
                   authorKnown={hasAuthor(syncAccounts.get(item.accountRef ?? ""))}
                   showHistoricalOwner={role === "admin"}
                   openSync={requestRef => setSync({ publications: list.filter(item => item.platform === "xhs" && item.source === "native" && !item.deleted).map(choice), requestRef })}
-                  selectable={syncPublications.some(note => note.ref === item.ref)}
+                  selectable={selectable.some(note => note.ref === item.ref)}
                   checked={checked.notes.has(item.ref)} toggle={value => checked.toggle([choice(item)], value)}
                 />
               ))
@@ -658,7 +679,7 @@ export function LedgerPage({
       {accountDialog}
       {newPublication ? <NativePublicationBatchDialog accounts={newPublication} close={() => setNewPublication(null)} /> : null}
       {sync ? <PublicationSyncDialog key={sync.key ?? sync.requestRef} publications={sync.publications} requestRef={sync.requestRef} preselect={sync.preselect} scope={sync.scope}
-        close={() => setSync(null)} authorAction={recoverAuthor} accounts={syncAccounts} viewerRef={viewerRef} /> : null}
+        close={() => setSync(null)} repairLink={repairLink} authorAction={recoverAuthor} accounts={syncAccounts} viewerRef={viewerRef} /> : null}
       {newDaily ? <NativeDailyDialog pushCardsOnly={pushCardsOnly} close={() => setNewDaily(false)} /> : null}
       {editDaily ? <NativeDailyDialog item={editDaily} pushCardsOnly={pushCardsOnly} close={() => setEditDaily(null)} /> : null}
       {editedPublication ? <NativePublicationEditDialog publication={editedPublication.item} focusLink={editedPublication.focusLink} accounts={publishable} viewerRef={viewerRef}
@@ -666,7 +687,11 @@ export function LedgerPage({
           checked.toggle([choice(editedPublication.item)], false);
           setPublicationNotice(message);
           setCorrectedPublication(url && editedPublication.item.platform === "xhs"
-            ? { ...editedPublication.item, url } : null);
+            ? { ...editedPublication.item, url,
+                sync: { ...editedPublication.item.sync, state: "not_requested", requestRef: null, issue: null,
+                  lastProjectedAt: null, decision: null, decisionCode: null },
+                cover: { available: false },
+              } : null);
         }} /> : null}
       {publicationLifecycle ? <NativePublicationLifecycleDialog publication={publicationLifecycle}
         close={() => setPublicationLifecycle(null)} saved={message => {
@@ -794,14 +819,14 @@ function PublicationRow({
       <td>
         <div className={c("ops-publication-status")}>
           <SyncTag item={item} authorKnown={authorKnown} openSync={openSync} openDetail={() => openDetail(item)} />
-          <FieldAdoptionTag adoption={item.fieldAdoption} />
+          <FieldAdoptionTag adoption={item.fieldAdoption} publication={item} />
           {showHistoricalOwner ? <HistoricalOwnerTag publication={item} compact /> : null}
         </div>
       </td>
       <td>
         {item.cover.available ? <div className={c("ops-publication-status")}>
           <PublicationPreview publication={item} onOpen={() => openCover(item)} enlargeOnHover />
-          <MediaTag media={item.media} besidePreview />
+          {item.cover.previous ? <Tag>上次预览</Tag> : <MediaTag media={item.media} besidePreview />}
         </div> : <MediaTag media={item.media} />}
       </td>
       <td>
@@ -867,6 +892,10 @@ function SyncTag({ item, openSync, openDetail, authorKnown }: {
 }) {
   const { sync } = item;
   const requestRef = sync.requestRef;
+  const issue = repairLabel(sync.issue);
+  if (issue) return <button type="button" className={c("ops-sync-status")} onClick={openDetail}>
+    <Tag tone="warning">{issue}</Tag>
+  </button>;
   if (sync.decisionCode === api.missingSyncAuthorCode) {
     return <button type="button" className={c("ops-sync-status")} onClick={openDetail}>
       <Tag tone={authorKnown ? undefined : "warning"}>{authorKnown ? "主页已补，可重试" : "缺少作者身份"}</Tag>

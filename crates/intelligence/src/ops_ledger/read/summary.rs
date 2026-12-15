@@ -105,14 +105,15 @@ pub async fn read_ops_summary_scoped(
     .bind(member_refs)
     .fetch_one(database.pool())
     .await?;
+    let identities = super::OPS_NOTE_IDENTITIES;
     let publications = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "WITH {LATEST_VIEWS_CTE} \
+        "WITH {LATEST_VIEWS_CTE}, {identities} \
          SELECT count(*) AS published, \
                 count(*) FILTER (WHERE p.platform = 'xhs' AND lv.view_count >= $2) AS hits \
            FROM linggan_ops_publication p \
            LEFT JOIN linggan_ops_account a ON a.account_ref = p.account_ref \
            LEFT JOIN latest_views lv ON lv.publication_ref = p.publication_ref \
-          WHERE p.merged_into_ref IS NULL AND p.missing_since_batch_ref IS NULL \
+          WHERE NOT EXISTS (SELECT 1 FROM ops_note_rank dup WHERE dup.publication_ref=p.publication_ref AND dup.registration_rank>1) AND p.merged_into_ref IS NULL AND p.missing_since_batch_ref IS NULL \
             AND (p.source_system <> 'linggan_native' OR p.native_record_state = 'active') \
             AND ($1::uuid IS NULL OR a.domain_ref = $1) \
             AND to_char(coalesce(p.published_business_date,p.native_published_on), 'YYYY-MM') = $3 \

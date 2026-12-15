@@ -170,7 +170,7 @@ pub use dispatch::{
     record_detail_page_session_progress, record_dispatch_answer, report_detail_page_risk_signal,
     requeue_failed_dispatch,
 };
-pub use execution_input_eligibility::{MaterialExecutionKind, MaterialExecutionState};
+pub use execution_input_eligibility::{MaterialExecutionKind, MaterialExecutionState, rejected_locator_predicate};
 pub use execution_station::{
     BrowserPairingError, CheckInOutcome, InstallationCheckIn, InstallationClaimOutcome,
     PublicBrowserStation, StationError, authenticate_public_browser, issue_browser_pairing_code,

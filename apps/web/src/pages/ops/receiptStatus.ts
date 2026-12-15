@@ -14,24 +14,26 @@ export function imageProgress(item: Item) {
   const images = item.execution.images;
   if (!images) return { label: "图片状态待核实", active: false, complete: false };
   const { observed, available, downloading, pending, retrying, failed, collecting } = images;
-  const complete = observed > 0 && available === observed;
-  const active = !complete && (downloading + pending + retrying > 0 || collecting);
-  const stage = complete ? "图片已验证" : downloading ? "图片下载中" : retrying ? "图片等待重试"
-    : pending ? "图片排队中" : failed ? "图片未全部取得" : collecting ? "正在获取图片信息" : "图片状态待核实";
-  const totals = observed ? " " + count(available) + "/" + count(observed) : "";
+  const complete = observed > 0 && available > 0;
+  const active = (item.execution.noteImages?.pending ?? 0) > 0 || downloading + pending + retrying > 0 || (!complete && collecting);
+  const stage = complete ? "首图可预览" : downloading ? "图片下载中" : retrying ? "图片等待重试"
+    : pending ? "首图排队中" : images.unavailable ? "图片不可用" : failed ? "图片未全部取得" : collecting ? "正在获取图片信息" : "图片状态待核实";
+  const totals = !item.execution.noteImages && observed > 1 ? " " + count(available) + "/" + count(observed) : "";
   const problem = failed ? " · " + count(failed) + " 张不可用" : "";
   return { active, complete, label: stage + totals + problem };
 }
 
 export function syncProgress(receipt: PublicationSyncReceipt) {
-  let details = 0, images = 0, processing = 0, admitted = 0;
+  let details = 0, images = 0, processing = 0, admitted = 0, review = 0, stopped = 0;
   for (const item of receipt.items) {
     if (item.decision !== "accepted" && item.decision !== "existing") continue;
     admitted++;
+    if (item.needsReview) review++;
+    if (item.execution.state === "stopped") stopped++;
     const media = imageProgress(item);
     if (media) details++;
     if (media?.complete) images++;
     if (media?.active || isDetailActive(item.execution.state)) processing++;
   }
-  return { details, images, processing, admitted, total: receipt.selectedCount };
+  return { details, images, processing, admitted, review, stopped, total: receipt.selectedCount };
 }

@@ -10,6 +10,7 @@ use sqlx::Row;
 
 use super::super::{LATEST_VIEWS_CTE, OpsBusiness, OpsReadError};
 use super::attention::OverviewAttention;
+use super::OPS_NOTE_IDENTITIES;
 use super::{OVERVIEW_PUBLICATIONS_CTE, OverviewWindow, PENDING_VIEWS_OVERDUE_DAYS, ratio_pct};
 use crate::ops_ledger::XHS_HIT_VIEW_THRESHOLD;
 
@@ -133,7 +134,7 @@ async fn publication_rows(
     let current = &window.current;
     let previous = window.previous.as_ref();
     sqlx::query(sqlx::AssertSqlSafe(format!(
-        "WITH {LATEST_VIEWS_CTE}, {OVERVIEW_PUBLICATIONS_CTE} \
+        "WITH {LATEST_VIEWS_CTE}, {OPS_NOTE_IDENTITIES}, {OVERVIEW_PUBLICATIONS_CTE} \
          SELECT p.operator, \
                 count(*) FILTER (WHERE p.business_date BETWEEN $3::date AND $4::date) AS cur_published, \
                 count(*) FILTER (WHERE p.business_date BETWEEN $5::date AND $6::date) AS prev_published, \

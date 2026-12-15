@@ -176,6 +176,92 @@ pub async fn read_ops_as_of(database: &Database) -> Result<Option<OpsAsOf>, OpsR
     .transpose()
 }
 
+/// Work identity never includes a share token. Older registrations can have no parsed ID.
+/// Only full XHS note paths qualify, following xhs_note_id. Unknown IDs stay independent.
+/// Rank before date filters so a later registration cannot enter a different period twice.
+pub const OPS_NOTE_IDENTITIES: &str = r"
+    ops_note_identity AS (
+        SELECT p.publication_ref,p.account_ref,coalesce(p.published_business_date,p.native_published_on) AS registered,
+               p.source_created_at,
+               coalesce(p.platform_content_id,
+                   (SELECT l.expected_content_id FROM linggan_ops_publication_execution_locator l
+                     WHERE l.publication_ref=p.publication_ref AND l.publication_version=p.native_version
+                     ORDER BY l.provided_at DESC,l.locator_ref DESC LIMIT 1),
+                   substring(btrim(p.publication_url) FROM '^https?://(?:www\.)?xiaohongshu\.com/(?:explore|discovery/item)/([a-f0-9]{24})/*(?:[?#]|$)'),
+                   substring(btrim(p.canonical_url) FROM '^https?://(?:www\.)?xiaohongshu\.com/(?:explore|discovery/item)/([a-f0-9]{24})/*(?:[?#]|$)')) AS note_id
+          FROM linggan_ops_publication p
+         WHERE p.platform='xhs' AND p.merged_into_ref IS NULL AND p.missing_since_batch_ref IS NULL
+           AND p.native_record_state IS DISTINCT FROM 'revoked'
+    ),
+    ops_note_rank AS (
+        SELECT publication_ref, row_number() OVER (
+            PARTITION BY note_id ORDER BY registered,source_created_at,publication_ref
+        ) AS registration_rank
+        FROM ops_note_identity WHERE note_id IS NOT NULL
+    )";
+
+/// The picker and the row see the same repair action. Links are matched by their full
+/// digest, independently of the stable work identity used for deduplication.
+pub fn publication_input_issues() -> String {
+    let rejected = linggan_evidence::rejected_locator_predicate(
+        "encode(coalesce(locator.locator_sha256, sha256(convert_to(p.publication_url,'UTF8'))),'hex')",
+    );
+    format!("LEFT JOIN ops_note_rank note_rank ON note_rank.publication_ref=p.publication_ref
+             LEFT JOIN LATERAL (
+                 SELECT l.locator_sha256 FROM linggan_ops_publication_execution_locator l
+                  WHERE l.publication_ref=p.publication_ref AND l.publication_version=p.native_version
+                  ORDER BY l.provided_at DESC,l.locator_ref DESC LIMIT 1
+             ) locator ON true
+             CROSS JOIN LATERAL (
+                SELECT CASE WHEN note_rank.registration_rank>1 THEN 'ops_sync_duplicate_note'
+                            WHEN p.platform='xhs' AND {rejected} THEN 'ops_sync_link_rejected'
+                       END AS issue
+             ) input_check")
+}
+
+/// Use one author-checked observation for the date and all three engagement counters.
+/// Never borrow individual counters from an earlier observation.
+pub const OPS_FIELD_EVIDENCE: &str = "
+    LEFT JOIN LATERAL (
+        SELECT max(f.value_instant) FILTER (WHERE f.field_name='published_at') AS platform_at,
+               max(f.value_count) FILTER (WHERE f.field_name='like_count') AS platform_likes,
+               max(f.value_count) FILTER (WHERE f.field_name='collect_count') AS platform_collects,
+               max(f.value_count) FILTER (WHERE f.field_name='comment_count') AS platform_comments,
+               max(f.observed_at::timestamptz) AS observed_at
+          FROM linggan_ops_publication_field_adoption f
+         WHERE f.projection_ref=observation.projection_ref AND f.source_kind='receipt_detail'
+    ) evidence ON true";
+
+/// Only the current order's author-checked image slots can advance its receipt or ledger state.
+pub const OPS_SYNC_IMAGE_JOINS: &str = "
+           LEFT JOIN collection_work_order_ops_publication_target target ON target.work_order_ref=item.work_order_ref
+           LEFT JOIN LATERAL (
+             SELECT jsonb_build_object(
+               'observed',count(*), 'available',count(*) FILTER (WHERE file.ready),
+               'pending',count(*) FILTER (WHERE NOT file.ready AND job.state='pending'),
+               'downloading',count(*) FILTER (WHERE NOT file.ready AND job.state='leased'),
+               'retrying',count(*) FILTER (WHERE NOT file.ready AND job.state='retry_wait'),
+               'failed',count(*) FILTER (WHERE NOT file.ready AND job.state='terminal'),
+               'unavailable',count(*) FILTER (WHERE NOT file.ready AND job.state='completed'),
+               'collecting',work.queue_state IN ('queued','leased')
+             ) AS counts
+             FROM linggan_ops_publication_media_projection mp
+             JOIN linggan_media_slot slot ON slot.slot_key=mp.slot_key AND slot.role IN ('cover','image')
+             LEFT JOIN linggan_media_acquisition_work job ON job.observation_ref=mp.observation_ref
+             CROSS JOIN LATERAL (SELECT EXISTS (
+               SELECT 1 FROM linggan_media_download_attempt da
+               JOIN linggan_media_materialization mat USING(download_attempt_ref)
+               JOIN linggan_media_blob blob ON blob.sha256=mat.blob_sha256
+               WHERE da.media_observation_ref=mp.observation_ref AND mat.verified_at IS NOT NULL
+                 AND blob.mime_type IN ('image/jpeg','image/png','image/webp')
+                 AND NOT EXISTS (SELECT 1 FROM linggan_current_material_media_disposition d
+                                 WHERE d.slot_key=mp.slot_key OR d.materialization_ref=mat.materialization_ref
+                                    OR d.blob_sha256=mat.blob_sha256)
+             ) AS ready) file
+             WHERE mp.work_order_ref=item.work_order_ref AND mp.publication_ref=item.publication_ref
+               AND mp.publication_version=item.publication_version
+           ) images ON target.acquire_media AND projection.content_public_ref IS NOT NULL";
+
 /// Both the publication list and the receipt use this state. Terminal work without
 /// a qualified projection cannot be waiting for a receipt or a new attempt.
 pub const OPS_SYNC_STATE: &str = "CASE

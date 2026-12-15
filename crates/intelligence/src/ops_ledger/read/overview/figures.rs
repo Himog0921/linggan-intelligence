@@ -8,6 +8,7 @@ use sqlx::Row;
 use super::super::daily::REPORTING_ROSTER;
 use super::super::{LATEST_VIEWS_CTE, OpsBusiness, OpsReadError};
 use super::attention::OverviewAttention;
+use super::OPS_NOTE_IDENTITIES;
 use super::{DateRange, OVERVIEW_PUBLICATIONS_CTE, OverviewWindow, change_pct, ratio_pct};
 use crate::ops_ledger::XHS_HIT_VIEW_THRESHOLD;
 use crate::ops_ledger::targets::{OpsTargetRevision, TargetPeriod, current_target};
@@ -145,7 +146,7 @@ async fn recorded_kpi(
     let previous_from = window.previous.as_ref().map(|date| date.from.as_str());
     let previous_to = window.previous.as_ref().map(|date| date.to.as_str());
     let publications = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "WITH {LATEST_VIEWS_CTE}, {OVERVIEW_PUBLICATIONS_CTE} \
+        "WITH {LATEST_VIEWS_CTE}, {OPS_NOTE_IDENTITIES}, {OVERVIEW_PUBLICATIONS_CTE} \
          SELECT count(*) FILTER (WHERE p.business_date BETWEEN $3::date AND $4::date) AS cur_published, \
                 count(*) FILTER (WHERE p.business_date BETWEEN $5::date AND $6::date) AS prev_published, \
                 count(*) FILTER (WHERE p.platform='xhs' AND lv.view_count >= $2 \

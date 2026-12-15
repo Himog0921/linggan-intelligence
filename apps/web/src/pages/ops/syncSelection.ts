@@ -20,6 +20,7 @@ export function choice(item: Publication): Choice {
     businessDate: item.businessDate, title: publicationBatchTitle(item),
     hasDetail: !!item.sync.lastProjectedAt || item.sync.state === "material_projected",
     hasPreview: item.cover.available,
+    issue: item.sync.issue ?? null,
     lastDecisionCode: item.sync.decisionCode ?? item.sync.decision,
     queueState: isDetailActive(item.sync.state)
       ? "queued" : null,
@@ -39,7 +40,15 @@ const previousProblems: Record<string, string> = {
   ops_sync_account_unassigned: "上次账号未分配",
   ops_sync_domain_unassigned: "上次未分配业务",
 };
+export function repairLabel(issue?: string | null) {
+  if (issue === "ops_sync_link_rejected") return "链接已失效";
+  if (issue === "ops_sync_duplicate_note") return "重复登记";
+  return null;
+}
+
 export function choiceStatus(item: Choice, account?: api.Account) {
+  const issue = repairLabel(item.issue);
+  if (issue) return issue + " · 需核对发布链接";
   const running = item.queueState === "queued" || item.queueState === "leased";
   const facts = item.hasDetail ? item.hasPreview ? "已有详情和预览" : "已有详情，暂无预览"
     : item.hasPreview ? "已有预览" : "";
@@ -82,7 +91,7 @@ export interface PickerScope {
 
 export function useSyncPicker(page: readonly Choice[], scope: PickerScope | undefined, preselect: boolean, selecting: boolean) {
   const initial = scope?.checked.length ? scope.checked : preselect ? page : [];
-  const [selected, setSelected] = useState(() => new Set(initial.map(item => item.ref)));
+  const [selected, setSelected] = useState(() => new Set(initial.filter(item => !item.issue).map(item => item.ref)));
   const [range, setRange] = useState<Range>(scope?.checked.length ? "已勾选" : "本页");
   const [start, setStart] = useState(scope?.params.from ?? shanghaiDate(-1));
   const [end, setEnd] = useState(scope?.params.to ?? shanghaiDate(-1));
@@ -109,16 +118,17 @@ export function useSyncPicker(page: readonly Choice[], scope: PickerScope | unde
   const failed = online && query.isError;
   const items = range === "已勾选" ? scope?.checked ?? [] : range === "本页" ? page :
     invalid || waiting || failed ? [] : query.data ?? [];
-  const chosen = items.filter(item => selected.has(item.ref));
+  const eligible = items.filter(item => !item.issue);
+  const chosen = eligible.filter(item => selected.has(item.ref));
   const clear = () => setSelected(new Set());
-  const select = (rows: readonly Choice[]) => setSelected(new Set(rows.map(item => item.ref)));
+  const select = (rows: readonly Choice[]) => setSelected(new Set(rows.filter(item => !item.issue).map(item => item.ref)));
   function toggle(id: string, checked: boolean) {
     const next = new Set(selected);
     if (checked) next.add(id); else next.delete(id);
     setSelected(next);
   }
   return {
-    items, chosen, selected, toggle, select, clear, range, online,
+    items, eligible, chosen, selected, toggle, select, clear, range, online,
     options: scope ? scope.checked.length ? ["已勾选" as const, ...ranges] : ranges : [],
     switchTo: (value: Range) => { if (value !== range) { setRange(value); clear(); } },
     start: params.from, end: params.to,

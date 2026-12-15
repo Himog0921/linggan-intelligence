@@ -92,7 +92,8 @@ const DAILY_SQL: &str = "publication_owners AS ( \
            WHERE p.source_system='content_workbench' AND resolution.publication_ref=p.publication_ref \
            ORDER BY resolution.decided_at DESC,resolution.resolution_ref DESC LIMIT 1 \
       ) historical ON true \
-     WHERE p.merged_into_ref IS NULL AND p.missing_since_batch_ref IS NULL \
+     WHERE NOT EXISTS (SELECT 1 FROM ops_note_rank dup WHERE dup.publication_ref=p.publication_ref AND dup.registration_rank>1)
+       AND p.merged_into_ref IS NULL AND p.missing_since_batch_ref IS NULL \
        AND (p.source_system <> 'linggan_native' OR p.native_record_state = 'active')), \
   per_day AS ( \
     SELECT member_ref, CASE WHEN member_ref IS NULL THEN unresolved_name END AS unresolved_name, \
@@ -164,8 +165,9 @@ pub async fn read_ops_daily_scoped(
     ensure_business(database, business).await?;
     let operator = operator.map(str::trim).filter(|text| !text.is_empty());
     let limit = limit.unwrap_or(OPS_DAILY_LIMIT);
+    let identities = super::OPS_NOTE_IDENTITIES;
     let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "WITH {LATEST_VIEWS_CTE}, {DAILY_SQL}"
+        "WITH {LATEST_VIEWS_CTE}, {identities}, {DAILY_SQL}"
     )))
     .bind(operator)
     .bind(XHS_HIT_VIEW_THRESHOLD)

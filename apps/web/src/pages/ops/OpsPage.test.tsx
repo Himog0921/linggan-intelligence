@@ -33,6 +33,8 @@ const ownAccount = {
   isRetained: true, notes: null,
 };
 let fieldConflict = false;
+let staleLink = false;
+let offPageReceipt = false;
 let collectedPreview = false;
 let twoPublications = false;
 let dropFirstSyncReply = false;
@@ -62,6 +64,8 @@ beforeEach(() => {
   accountFixture = false;
   importedOperatingStatus = null;
   fieldConflict = false;
+  staleLink = false;
+  offPageReceipt = false;
   collectedPreview = false;
   twoPublications = false;
   dropFirstSyncReply = false;
@@ -125,7 +129,9 @@ beforeEach(() => {
     }
     if (url.pathname.includes('/publication-syncs/')) return new Response(JSON.stringify({
       requestRef: 'sync-request', selectedCount: 1, replayed: false, items: [{
-        publicationRef: 'pub', decision: 'accepted', code: 'accepted', acquisitionRequestRef: 'request', workOrderRef: 'work-order',
+        publicationRef: offPageReceipt ? 'hidden-by-filter' : 'pub', decision: 'accepted', code: 'accepted', acquisitionRequestRef: 'request', workOrderRef: 'work-order',
+        publication: { ref: offPageReceipt ? 'hidden-by-filter' : 'pub', accountName: '合成账号', accountRef: 'my-xhs',
+          businessDate: '2026-10-18', title: '回执更新后的标题' },
         execution: { state: 'material_projected', images: availableImages === null ? null : {
           observed: 2, available: availableImages, downloading: 2 - availableImages, retrying: 0, pending: 0, failed: 0, collecting: false,
         }, taskId: 'task', attemptId: 'attempt', packageRef: 'package', receiptRef: 'receipt', receiptEffect: 'COMPLETED_LIVE_STEP', materialRef: 'material' },
@@ -149,7 +155,11 @@ beforeEach(() => {
     ] }
     : { asOf, page: Number(url.searchParams.get('page') || 1), pageSize: 50, total: 100, totalPages: 2, operators: ['甲'], items: [
       twoPublications && url.searchParams.get('page') === '2' ? { ...publication, ref: 'pub-51', title: '另一页的发布' }
-      : fieldConflict ? { ...publication, fieldAdoption: { ...publication.fieldAdoption, publishedAt: 'conflict' } }
+      : staleLink ? { ...publication, sync: { ...publication.sync, issue: 'ops_sync_link_rejected', state: 'stopped' },
+          cover: { available: true, previous: true, source: 'collected_image' } }
+      : fieldConflict ? { ...publication, comments: 8, manualFields: ['comments'],
+          sync: { ...publication.sync, platformAt: '2026-10-17T05:30:00Z', platformComments: 6, platformObservedAt: '2026-10-18T00:00:00Z' },
+          fieldAdoption: { ...publication.fieldAdoption, publishedAt: 'conflict' } }
       : collectedPreview ? { ...publication, cover: { available: true, source: 'collected_image' },
         media: { state: 'partial', observed: 2, available: 1, failed: 1, unavailable: 0 } }
       : missingAuthor ? { ...publication, sync: {
@@ -287,6 +297,9 @@ it('keeps a receipt field conflict visible instead of treating it as an absent v
   const opener = await screen.findByRole('button', { name: '查看发布记录：测试发布标题' });
   expect(screen.getByRole('img', { name: '字段待核实' })).toBeInTheDocument();
   fireEvent.click(opener);
+  const comparison = within(screen.getByRole('table', { name: '台账与平台差异' }));
+  expect(comparison.getByRole('row', { name: /评论 8 6/ })).toBeInTheDocument();
+  expect(comparison.getByRole('row', { name: /发布时间 2026-10-18 2026-10-17 13:30/ })).toBeInTheDocument();
   expect(within(screen.getByRole('dialog', { name: '发布记录详情' })).getByText(/发布时间待核实；当前保留原登记/)).toBeInTheDocument();
 });
 it('labels the body-image preview and keeps a partial-media warning visible', async () => {
@@ -364,6 +377,7 @@ it('keeps a persisted sync status on the row and can reopen its request after re
   fireEvent.click(screen.getByRole('button', { name: '等待分派' }));
   const dialog = screen.getByRole('dialog', { name: '同步已登记发布' });
   await within(dialog).findByText('已关联材料');
+  expect(dialog.textContent).toContain('回执更新后的标题');
   expect(requests.some(url => url.pathname === '/api/local/ops/publication-syncs/sync-request')).toBe(true);
 });
 
@@ -711,14 +725,41 @@ it('polls only the receipt through partial images and stops when all images are 
     await dialog.findByText('等待分派');
     expect(reads()).toBe(0);
     await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
-    await dialog.findByText('图片下载中 1/2');
+    await dialog.findByText('首图可预览 1/2');
     expect(dialog.getByRole('progressbar', { name: '详情已回写' })).toHaveAttribute('aria-valuenow', '1');
-    expect(dialog.getByRole('progressbar', { name: '本次图片已验证' })).toHaveAttribute('aria-valuenow', '0');
+    expect(dialog.getByRole('progressbar', { name: '本次首图可预览' })).toHaveAttribute('aria-valuenow', '1');
     availableImages = 2;
     await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
-    await dialog.findByText('本次任务已完成');
+    await dialog.findByText('本次首图均可预览');
     await act(async () => { await vi.advanceTimersByTimeAsync(30000); });
     expect(reads()).toBe(2);
     expect(requestBodies).toHaveLength(1);
   } finally { vi.useRealTimers(); }
+});
+
+it('shows the last preview separately and excludes a rejected link from all selection paths', async () => {
+  staleLink = true; twoPublications = true; show();
+  fireEvent.click(await screen.findByRole('button', { name: '链接已失效' }));
+  const detail = within(screen.getByRole('dialog', { name: '发布记录详情' }));
+  expect(detail.getByText(/平台已拒绝旧地址/)).toBeInTheDocument();
+  expect(detail.getByText(/上次预览/)).toBeInTheDocument();
+  expect(detail.getByRole('button', { name: '修改链接' })).toBeEnabled();
+  fireEvent.click(detail.getByRole('button', { name: '关闭详情' }));
+  fireEvent.click(screen.getByRole('button', { name: '同步数据' }));
+  const picker = within(screen.getByRole('dialog'));
+  expect(picker.getByRole('checkbox', { name: '选择：测试发布标题' })).toBeDisabled();
+  fireEvent.click(picker.getByRole('checkbox', { name: '全选本页' }));
+  expect(picker.getByRole('button', { name: '提交同步（1）' })).toBeEnabled();
+  expect(picker.getByRole('checkbox', { name: '选择：第二篇发布' })).toBeChecked();
+  expect(requestBodies).toHaveLength(0);
+});
+
+it('resolves visible off-page receipt identities without submitting another job', async () => {
+  offPageReceipt = true; persistedSync = true; show();
+  fireEvent.click(await screen.findByRole('button', { name: '等待分派' }));
+  const dlg = within(screen.getByRole('dialog'));
+  expect(await dlg.findByText('回执更新后的标题')).toBeInTheDocument();
+  expect(dlg.getByText('2026-10-18')).toBeInTheDocument();
+  expect(dlg.queryByText(/发布编号/)).toBeNull();
+  expect(requestBodies).toHaveLength(0);
 });

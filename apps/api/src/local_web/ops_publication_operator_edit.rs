@@ -396,7 +396,7 @@ async fn write(
         };
         if let Some((note_id, _)) = &note {
             lock_platform_identity(&mut tx, "xhs:note", note_id).await?;
-            if xhs_note_registered_elsewhere(
+            if let Some(code) = xhs_note_conflict(
                 &mut tx,
                 account.unwrap_or(account_ref),
                 Some(publication_ref),
@@ -412,7 +412,7 @@ async fn write(
                     &digest,
                     Some(publication_ref),
                     Some(current),
-                    NOTE_ACCOUNT_CONFLICT,
+                    code,
                     StatusCode::CONFLICT,
                 )
                 .await;
