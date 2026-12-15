@@ -6,9 +6,12 @@ mod readiness;
 #[cfg(test)]
 mod tests;
 
-use super::topic_pool::{BucketCounts, SourceKind, TopicPoolPolicy, active_domains};
+use super::{
+    outcome::evaluate_weekly_protection,
+    topic_pool::{BucketCounts, SourceKind, TopicPoolPolicy, active_domains},
+};
 use crate::{
-    automation_readiness::{Signal, SignalState, record_transitions},
+    automation_readiness::{Signal, SignalState, record_transitions_in_period},
     comment_study_source::ADHD_DOMAIN_REF,
     content_workbench::{CreateRequest, WorkDocument, WorkbenchError, create_work_as_in},
 };
@@ -122,6 +125,33 @@ async fn run_secondary_domain_selection(database: &Database, domain: Uuid, timeo
             if let Ok(encoded) = serde_json::to_string(&report) {
                 eprintln!("opportunity v2 weekly selection (domain={domain}): {encoded}");
             }
+            if matches!(report.protection, AutoProtection::Triggered { .. })
+                && let Ok(mut tx) = database.pool().begin().await
+            {
+                let episode_key = format!("{domain}:{}", report.week);
+                let written = record_transitions_in_period(
+                    &mut tx,
+                    &[Signal {
+                        key: "opportunity_v2_secondary_auto_protection",
+                        stage: "opportunity_weekly_selection",
+                        state: SignalState::Alert,
+                        summary: "次领域选题池自动保护触发，当前维持最低探索份额".into(),
+                        evidence: json!({
+                            "episodeKey": episode_key,
+                            "domainRef": domain,
+                            "week": report.week,
+                            "protection": report.protection
+                        }),
+                        since: None,
+                    }],
+                    "opportunity_v2_weekly_selection",
+                    Some("episodeKey"),
+                )
+                .await;
+                if written.is_ok() {
+                    let _ = tx.commit().await;
+                }
+            }
         }
         Ok(Ok(Selection::Existing(_) | Selection::Deferred(_))) => {}
         Ok(Err(error)) => {
@@ -189,8 +219,9 @@ async fn run_selection_attempt(
         ),
     };
     readiness::record_completed(database, &report.week).await?;
-    record_transitions(
-        database,
+    let mut tx = database.pool().begin().await?;
+    record_transitions_in_period(
+        &mut tx,
         &[Signal {
             key: "opportunity_v2_auto_protection",
             stage: "opportunity_weekly_selection",
@@ -200,8 +231,10 @@ async fn run_selection_attempt(
             since: None,
         }],
         "opportunity_v2_weekly_selection",
+        Some("week"),
     )
     .await?;
+    tx.commit().await?;
     Ok(())
 }
 
@@ -291,6 +324,26 @@ async fn check_inputs_ready(
     Ok(None)
 }
 
+async fn resolve_protection_and_quota(
+    tx: &mut Transaction<'_, Postgres>,
+    domain: Uuid,
+    week: &str,
+    as_of: &str,
+    policy: &TopicPoolPolicy,
+    quota_override: Option<i32>,
+) -> Result<(AutoProtection, i32), sqlx::Error> {
+    let protection =
+        evaluate_weekly_protection(tx, domain, week, as_of, policy.own_hit_min_views).await?;
+    let base_quota = quota_override.unwrap_or(policy.weekly_quota).max(0);
+    let quota =
+        if quota_override.is_none() && matches!(protection, AutoProtection::Triggered { .. }) {
+            base_quota.min(MIN_EXPLORATION)
+        } else {
+            base_quota
+        };
+    Ok((protection, quota))
+}
+
 pub(super) async fn select_week_with_policy(
     db: &Database,
     domain: Uuid,
@@ -312,7 +365,9 @@ pub(super) async fn select_week_with_policy(
     }
 
     let policy = TopicPoolPolicy::load_in(&mut tx, domain).await?;
-    let quota = quota_override.unwrap_or(policy.weekly_quota).max(0);
+    let (protection, quota) =
+        resolve_protection_and_quota(&mut tx, domain, week, &clock.as_of, &policy, quota_override)
+            .await?;
     let cooldown_days = policy.cooldown_weeks * 7;
 
     let comment_candidates =
@@ -358,6 +413,7 @@ pub(super) async fn select_week_with_policy(
         quota,
         snapshot_ref,
         &policy,
+        protection,
         &all_candidates,
     )
     .await?;
@@ -370,32 +426,51 @@ pub(super) async fn select_week_with_policy(
         return Ok(clock.defer(DeferredReason::InputsBusy));
     }
     let checked = SelectionClock::read(&mut tx, at).await?;
-    let changed = if checked.week != report.week {
-        Some(DeferredReason::WeekChanged)
-    } else if TopicPoolPolicy::load_in(&mut tx, domain).await? != policy
-        || load_candidates_with_cooldown(
-            &mut tx,
-            domain,
-            &report.week,
-            &checked.as_of,
-            cooldown_days,
-        )
-        .await?
-            != comment_candidates
-        || load_pool_candidates(&mut tx, domain, &report.week, &checked.as_of, cooldown_days)
-            .await?
-            != pool_candidates
-    {
-        Some(DeferredReason::InputsChanged)
-    } else {
-        None
-    };
+    let changed = inputs_changed_at_commit(
+        &mut tx,
+        domain,
+        &checked,
+        &report.week,
+        &policy,
+        (protection, quota),
+        quota_override,
+        &comment_candidates,
+        &pool_candidates,
+    )
+    .await?;
     if let Some(reason) = changed {
         tx.rollback().await?;
         return Ok(checked.defer(reason));
     }
     tx.commit().await?;
     Ok(Selection::Selected(report))
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn inputs_changed_at_commit(
+    tx: &mut Transaction<'_, Postgres>,
+    domain: Uuid,
+    checked: &SelectionClock,
+    week: &str,
+    policy: &TopicPoolPolicy,
+    expected_protection_quota: (AutoProtection, i32),
+    quota_override: Option<i32>,
+    comment_candidates: &[Candidate],
+    pool_candidates: &[PoolCandidate],
+) -> Result<Option<DeferredReason>, SelectionError> {
+    if checked.week != week {
+        return Ok(Some(DeferredReason::WeekChanged));
+    }
+    let cooldown_days = policy.cooldown_weeks * 7;
+    let changed = TopicPoolPolicy::load_in(tx, domain).await? != *policy
+        || resolve_protection_and_quota(tx, domain, week, &checked.as_of, policy, quota_override)
+            .await?
+            != expected_protection_quota
+        || load_candidates_with_cooldown(tx, domain, week, &checked.as_of, cooldown_days).await?
+            != comment_candidates
+        || load_pool_candidates(tx, domain, week, &checked.as_of, cooldown_days).await?
+            != pool_candidates;
+    Ok(changed.then_some(DeferredReason::InputsChanged))
 }
 
 /// Keep A2 and source writers free during selection. Hold these locks only over
@@ -883,6 +958,7 @@ async fn persist_choices(
     quota: i32,
     snapshot_ref: Uuid,
     policy: &TopicPoolPolicy,
+    protection: AutoProtection,
     candidates: &[UnifiedCandidate],
 ) -> Result<Report, SelectionError> {
     let (planned, bucket_summary) =
@@ -896,7 +972,7 @@ async fn persist_choices(
         queued: 0,
         ineligible: 0,
         unknown_readouts: candidates.iter().filter(|c| c.unknown_readout).count(),
-        protection: protection::evaluate(None, None),
+        protection,
         bucket_summary: Some(bucket_summary),
     };
 

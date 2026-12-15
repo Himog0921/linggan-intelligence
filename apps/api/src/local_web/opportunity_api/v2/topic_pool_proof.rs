@@ -607,6 +607,7 @@ async fn multi_domain_topic_pool_item_detail_and_admin_rbac() {
     assert_eq!(s, StatusCode::OK);
     assert_eq!(full["weekStats"]["validPicks"], 12);
     assert_eq!(full["weekStats"]["quota"], 12);
+    assert_eq!(full["weekStats"]["published"], 0);
     assert_eq!(full["weekStats"]["bySource"]["manualSeed"], 10);
     assert_eq!(full["performance"]["weeks"][3]["picked"], 12);
     assert_eq!(full["week"]["pickedAt"], week_page["week"]["pickedAt"]);

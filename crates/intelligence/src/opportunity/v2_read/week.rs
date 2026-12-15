@@ -2,8 +2,9 @@ use super::{
     Generation, ReadError, SAMPLE_SMALL, Tx, WITHDRAWN_LABEL, begin, generation, pool_generation,
     week_meta, week_rules,
 };
-use crate::opportunity::weekly_selection::protection::{
-    AutoProtection, NotEvaluable, ProtectionRule,
+use crate::opportunity::{
+    outcome::read_performance_json,
+    weekly_selection::protection::{AutoProtection, NotEvaluable, ProtectionRule},
 };
 use linggan_storage_postgres::Database;
 use serde::Deserialize;
@@ -46,7 +47,7 @@ pub async fn read_week_for(
     let choices = if is_planning {
         json!({
             "picks":[],"queue":[],"ineligible":[],"ineligibleTotal":0,"handled":[],
-            "validPicks":0,"claimed":0,"backfills":0,"shortfall":0,
+            "validPicks":0,"published":null,"claimed":0,"backfills":0,"shortfall":0,
             "bySource":{"ownHit":0,"externalHit":0,"commentProblem":0,"manualSeed":0}
         })
     } else {
@@ -64,7 +65,23 @@ pub async fn read_week_for(
     let extra_seats: i32 = row.try_get("extra_seats")?;
     let picked_at: Option<String> = row.try_get("picked_at")?;
     let data = data(&row, snapshot, is_planning, is_current)?;
-    let performance = performance(&row)?;
+    let window_start: String = row.try_get("window_start")?;
+    let window_end: String = row.try_get("window_end")?;
+    let eval_now: String = sqlx::query_scalar(
+        "SELECT (to_jsonb(statement_timestamp() AT TIME ZONE 'UTC') #>> '{}') || 'Z'",
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    let performance = read_performance_json(
+        &mut tx,
+        domain,
+        week,
+        &window_start,
+        &window_end,
+        &eval_now,
+        selection.active.own_hit_min_views,
+    )
+    .await?;
     let protection = auto_protection(receipt.as_ref().map(|r| r.protection), picked_at.as_deref());
     let bucket_summary = receipt.as_ref().and_then(|r| r.bucket_summary.clone());
     meta["pickedAt"] = json!(picked_at);
@@ -76,7 +93,7 @@ pub async fn read_week_for(
         "bucketSummary":bucket_summary,
         "data":data,
         "weekStats":{
-            "validPicks":choices["validPicks"],"quota":selection.quota + extra_seats,"published":null,
+            "validPicks":choices["validPicks"],"quota":selection.quota + extra_seats,"published":choices["published"],
             "claimed":choices["claimed"],"backfills":choices["backfills"],"shortfall":choices["shortfall"],
             "bySource":choices["bySource"]
         },
@@ -136,15 +153,6 @@ fn data(
         result["reason"] = json!(label);
     }
     Ok(result)
-}
-
-fn performance(row: &PgRow) -> Result<Value, sqlx::Error> {
-    Ok(json!({
-        "window":{"start":row.try_get::<String,_>("window_start")?,"end":row.try_get::<String,_>("window_end")?},
-        "opportunity":{"hits":null,"published":null,"hitRate":null,"pendingMaturity":null},
-        "otherSources":{"hits":null,"published":null,"hitRate":null,"label":"外部爆款改写与我方复用"},
-        "weeks":row.try_get::<Value,_>("performance_weeks")?
-    }))
 }
 
 fn auto_protection(value: Option<AutoProtection>, picked_at: Option<&str>) -> Value {

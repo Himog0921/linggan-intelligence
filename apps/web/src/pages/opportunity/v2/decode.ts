@@ -227,9 +227,19 @@ function performance(row: Json): WeekPage['performance'] {
   const opportunity = obj(row, 'opportunity');
   const other = obj(row, 'otherSources');
   const rates = (item: Json) => ({ hits: count(item, 'hits'), published: count(item, 'published'), hitRate: count(item, 'hitRate') });
+  const sourceRates = (item: Json) => ({ ...rates(item), pendingMaturity: count(item, 'pendingMaturity') });
+  const bySource = 'bySource' in row && field(row, 'bySource') !== null ? obj(row, 'bySource') : null;
   return {
-    window: range(obj(row, 'window')), opportunity: { ...rates(opportunity), pendingMaturity: count(opportunity, 'pendingMaturity') },
+    window: range(obj(row, 'window')), opportunity: sourceRates(opportunity),
     otherSources: { ...rates(other), label: str(other, 'label') },
+    ...(bySource ? {
+      bySource: {
+        ownHit: sourceRates(obj(bySource, 'ownHit')),
+        externalHit: sourceRates(obj(bySource, 'externalHit')),
+        commentProblem: sourceRates(obj(bySource, 'commentProblem')),
+        manualSeed: sourceRates(obj(bySource, 'manualSeed')),
+      },
+    } : {}),
     weeks: list(row, 'weeks', item => ({ ...weekLabel(item), picked: count(item, 'picked'), hit: count(item, 'hit'),
       publishedMiss: count(item, 'publishedMiss'), withdrawnUnpublished: count(item, 'withdrawnUnpublished') })),
   };

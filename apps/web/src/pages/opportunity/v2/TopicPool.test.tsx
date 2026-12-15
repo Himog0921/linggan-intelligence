@@ -568,4 +568,33 @@ describe('多源统一选题池首页与详情', () => {
     await user.click(screen.getByRole('button', { name: '撤销' }));
     expect(await screen.findByText('已撤销纠正。')).toBeVisible();
   });
+
+  it('页头与展开表展示待成熟篇数与分来源近 4 周命中率，并保留未知为 —', async () => {
+    const base = multiSourcePage();
+    const withPerformance: WeekPage = {
+      ...base,
+      rules: { ...base.rules, ownHitReads: 5000 },
+      policy: { ...defaultPolicy, ownHitMinViews: 20000 },
+      performance: {
+        ...base.performance,
+        opportunity: { hits: 2, published: 3, hitRate: 2 / 3, pendingMaturity: 2 },
+        otherSources: { hits: 1, published: 4, hitRate: 0.25, label: '外部爆款改写与我方复用' },
+        bySource: {
+          ownHit: { hits: 2, published: 3, hitRate: 2 / 3, pendingMaturity: 1 },
+          externalHit: { hits: null, published: null, hitRate: null, pendingMaturity: 1 },
+          commentProblem: { hits: null, published: null, hitRate: null, pendingMaturity: null },
+          manualSeed: { hits: 0, published: 1, hitRate: 0, pendingMaturity: 0 },
+        },
+      },
+    };
+    setup({ role: 'operator', page: withPerformance });
+    expect(await screen.findByText((_, el) => el?.tagName === 'SPAN' && el.textContent === '待成熟 2 篇')).toBeVisible();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: '每周明细' }));
+    const bySourceTable = screen.getByRole('table', { name: '分来源近 4 周命中率' });
+    expect(screen.getByText(/阅读 ≥ 20,000 记为命中/)).toBeVisible();
+    expect(within(bySourceTable).getByRole('row', { name: /我方爆款复用/ })).toHaveTextContent('我方爆款复用66.7%231');
+    expect(within(bySourceTable).getByRole('row', { name: /外部爆款改编/ })).toHaveTextContent('外部爆款改编———1');
+    expect(within(bySourceTable).getByRole('row', { name: /人工加塞/ })).toHaveTextContent('人工加塞0%010');
+  });
 });

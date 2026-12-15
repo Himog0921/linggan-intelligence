@@ -186,6 +186,12 @@ export interface WeekPage {
     window: { start: string; end: string };
     opportunity: { hits: number | null; published: number | null; hitRate: number | null; pendingMaturity: number | null };
     otherSources: { hits: number | null; published: number | null; hitRate: number | null; label: string };
+    bySource?: {
+      ownHit: { hits: number | null; published: number | null; hitRate: number | null; pendingMaturity: number | null };
+      externalHit: { hits: number | null; published: number | null; hitRate: number | null; pendingMaturity: number | null };
+      commentProblem: { hits: number | null; published: number | null; hitRate: number | null; pendingMaturity: number | null };
+      manualSeed: { hits: number | null; published: number | null; hitRate: number | null; pendingMaturity: number | null };
+    };
     weeks: Array<{
       week: string; weekLabel: string;
       picked: number | null; hit: number | null; publishedMiss: number | null; withdrawnUnpublished: number | null;
