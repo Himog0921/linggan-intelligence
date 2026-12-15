@@ -797,6 +797,59 @@ async fn assert_primary_selection_and_claims(db: &Database, domain: Uuid, fx: &P
     tx.commit().await.unwrap();
 }
 
+async fn assert_candidate_details_and_missing_metrics(
+    db: &Database,
+    domain: Uuid,
+    fx: &PrimaryFixtures,
+) {
+    let (title, metrics): (String, Value) = sqlx::query_as(
+        "SELECT display_title, metrics FROM linggan_topic_pool_candidate
+          WHERE domain_ref=$1 AND source_kind='own_hit' AND source_ref=$2",
+    )
+    .bind(domain)
+    .bind(fx.own_top)
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    let item = crate::opportunity::v2_read::read_item_detail_for(
+        db,
+        domain,
+        SourceKind::OwnHit,
+        fx.own_top,
+        "current",
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(title, "我方爆款一：八千阅读拆解");
+    assert_eq!(item["title"], title);
+    assert_eq!(item["detail"]["body"], "合成正文");
+    for (name, expected) in [
+        ("likes", json!(0)),
+        ("collects", Value::Null),
+        ("comments", Value::Null),
+    ] {
+        assert_eq!(metrics.get(name), Some(&expected));
+        assert_eq!(item["detail"].get(name), Some(&expected));
+    }
+
+    let (own2_ctr, ext2_comments): (Value, Value) = sqlx::query_as(
+        "SELECT
+            (SELECT metrics->'coverClickRate' FROM linggan_topic_pool_candidate
+              WHERE domain_ref=$1 AND source_kind='own_hit' AND source_ref=$2),
+            (SELECT metrics->'comments' FROM linggan_topic_pool_candidate
+              WHERE domain_ref=$1 AND source_kind='external_hit' AND source_ref=$3)",
+    )
+    .bind(domain)
+    .bind(fx.own_second)
+    .bind(fx.ext_2)
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(own2_ctr, Value::Null);
+    assert_eq!(ext2_comments, Value::Null);
+}
+
 #[tokio::test]
 #[ignore = "requires scripts/test-opportunity-postgres.sh and an isolated PostgreSQL proof database"]
 async fn multi_source_topic_pool_selection_commands_and_withdrawals() {
@@ -853,53 +906,7 @@ async fn multi_source_topic_pool_selection_commands_and_withdrawals() {
     assert!(!pool_repeat.changed);
     assert_eq!(pool_repeat.snapshot_ref, pool_first.snapshot_ref);
 
-    let (title, metrics): (String, Value) = sqlx::query_as(
-        "SELECT display_title, metrics FROM linggan_topic_pool_candidate
-          WHERE domain_ref=$1 AND source_kind='own_hit' AND source_ref=$2",
-    )
-    .bind(domain)
-    .bind(fx.own_top)
-    .fetch_one(db.pool())
-    .await
-    .unwrap();
-    let item = crate::opportunity::v2_read::read_item_detail_for(
-        &db,
-        domain,
-        SourceKind::OwnHit,
-        fx.own_top,
-        "current",
-        None,
-    )
-    .await
-    .unwrap();
-    assert_eq!(title, "我方爆款一：八千阅读拆解");
-    assert_eq!(item["title"], title);
-    assert_eq!(item["detail"]["body"], "合成正文");
-    for (name, expected) in [
-        ("likes", json!(0)),
-        ("collects", Value::Null),
-        ("comments", Value::Null),
-    ] {
-        assert_eq!(metrics.get(name), Some(&expected));
-        assert_eq!(item["detail"].get(name), Some(&expected));
-    }
-
-    let (own2_ctr, ext2_comments): (Value, Value) = sqlx::query_as(
-        "SELECT
-            (SELECT metrics->'coverClickRate' FROM linggan_topic_pool_candidate
-              WHERE domain_ref=$1 AND source_kind='own_hit' AND source_ref=$2),
-            (SELECT metrics->'comments' FROM linggan_topic_pool_candidate
-              WHERE domain_ref=$1 AND source_kind='external_hit' AND source_ref=$3)",
-    )
-    .bind(domain)
-    .bind(fx.own_second)
-    .bind(fx.ext_2)
-    .fetch_one(db.pool())
-    .await
-    .unwrap();
-    assert_eq!(own2_ctr, Value::Null);
-    assert_eq!(ext2_comments, Value::Null);
-
+    assert_candidate_details_and_missing_metrics(&db, domain, &fx).await;
     assert_primary_selection_and_claims(&db, domain, &fx).await;
 
     let current_monday: String = sqlx::query_scalar(
