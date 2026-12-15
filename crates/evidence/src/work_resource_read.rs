@@ -80,13 +80,22 @@ pub async fn work_resource_schema_is_ready(database: &Database) -> Result<bool, 
 /// OCR uses the exact selector used by the existing Evidence display fallback.
 /// This is not a permission boundary: the caller must first qualify its domain/work scope.
 pub fn work_display_title_ctes() -> Result<String, WorkResourceReadError> {
+    display_title_ctes("cs_title_scope")
+}
+
+/// Same title precedence for a work picker that has already bounded its page.
+pub fn work_page_display_title_ctes() -> Result<String, WorkResourceReadError> {
+    display_title_ctes("work_page")
+}
+
+fn display_title_ctes(scope: &'static str) -> Result<String, WorkResourceReadError> {
     let native = crate::material_query_sql::work_resource_currents_sql();
     let binding = "$1::uuid[]";
     if native.matches(binding).count() != 1 || COVER_HEADLINE_SQL.matches(" = $1").count() != 1 {
         return Err(WorkResourceReadError::ProjectionUnavailable);
     }
     // Adapt only a fixed placeholder to a fixed relation, never a caller-supplied SQL fragment.
-    let native = native.replacen(binding, "ARRAY(SELECT work_ref FROM cs_title_scope)", 1);
+    let native = native.replacen(binding, &format!("ARRAY(SELECT work_ref FROM {scope})"), 1);
     let cover = COVER_HEADLINE_SQL.replacen(" = $1", " = current.public_ref", 1);
     // Same Unicode White_Space set as str::trim; a non-ASCII blank is not a real title.
     let sql = format!(
@@ -96,7 +105,7 @@ cs_display_titles AS (
            CASE WHEN usable.native_present THEN current.title ELSE cover.cover_headline END AS display_title,
            CASE WHEN usable.native_present THEN 'platform_title'
                 WHEN cover.cover_headline IS NOT NULL THEN 'cover_ocr' ELSE 'unknown' END AS display_title_source
-    FROM cs_title_scope scope
+    FROM {scope} scope
     LEFT JOIN cs_title_currents current ON current.public_ref = scope.work_ref
     CROSS JOIN LATERAL (
         SELECT NULLIF(btrim(current.title,

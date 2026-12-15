@@ -296,11 +296,10 @@ pub use work_resource_read::{
     WorkResourcePreview, WorkResourceReadError, WorkResourceSummary, read_work_resource,
     read_work_resource_in_transaction, read_work_resource_overviews,
     read_work_resource_overviews_in, read_work_resources, validate_work_resource_query,
-    work_resource_schema_is_ready,
+    work_display_title_ctes, work_page_display_title_ctes, work_resource_schema_is_ready,
 };
 
 pub mod collection_repair;
-pub use work_resource_read::work_display_title_ctes;
 pub use work_resource_read::{
     FrozenWorkSource, frozen_work_fragment_manifest_in_transaction,
     read_frozen_work_text_in_transaction, read_frozen_work_texts_in_transaction,

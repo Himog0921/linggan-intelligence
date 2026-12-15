@@ -10,6 +10,7 @@ mod coverage;
 use coverage::scope_coverage;
 pub(crate) use coverage::{count_coverage, coverage_from_dossiers};
 mod deep;
+#[cfg(test)]
 mod deep_grounding;
 mod deep_manifest;
 mod deep_v2;

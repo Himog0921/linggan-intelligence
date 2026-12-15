@@ -1,4 +1,4 @@
--- Appended after shared catalog facts and Evidence's cs_display_titles CTE.
+{facts}{scope}{before_counts}
 -- $6 is a literal title pattern; $7 study filter; $8 work-after; $9 limit+1.
 , work_counts AS (
     SELECT content_public_ref AS work_ref,
@@ -17,7 +17,7 @@
     FROM qualified GROUP BY content_public_ref
 ), work_rows AS MATERIALIZED (
     SELECT scope.work_ref, scope.work_created_at, scope.observation_role,
-           title.display_title, title.display_title_source,
+           {title_columns}
            COALESCE(counts.eligible,0) AS eligible, COALESCE(counts.indexed,0) AS indexed,
            COALESCE(counts.pending,0) AS pending, COALESCE(counts.studied,0) AS studied,
            COALESCE(counts.in_progress,0) AS in_progress,
@@ -25,11 +25,11 @@
            COALESCE(counts.failed,0) AS failed, COALESCE(counts.never_studied,0) AS never_studied,
            counts.last_study_at
     FROM cs_title_scope scope
-    JOIN cs_display_titles title USING (work_ref)
+    {title_join}
     LEFT JOIN work_counts counts USING (work_ref)
 ), matching_work_scope AS MATERIALIZED (
     SELECT * FROM work_rows
-    WHERE ($6::text IS NULL OR display_title ILIKE $6 ESCAPE E'\\')
+    WHERE {title_filter}
       AND CASE $7
           WHEN 'all' THEN true
           WHEN 'never_studied' THEN never_studied > 0
@@ -45,7 +45,8 @@
     SELECT * FROM matching_works
     WHERE $8::uuid IS NULL OR work_ref > $8
     ORDER BY work_ref ASC LIMIT $9
-), work_totals AS (
+){after_page}
+, work_totals AS (
     SELECT count(*) AS total_works FROM matching_works
 ), coverage_totals AS (
     SELECT COALESCE(sum(indexed),0)::bigint AS indexed,
@@ -71,5 +72,5 @@ SELECT jsonb_build_object(
             'inProgressCommentCount', in_progress, 'needsContextCount', needs_context,
             'lastStudyAt', to_char(last_study_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
         )
-    ) ORDER BY work_ref) FROM work_page),'[]'::jsonb)
+    ) ORDER BY work_ref) FROM {rows}),'[]'::jsonb)
 );
