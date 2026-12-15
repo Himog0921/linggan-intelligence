@@ -1,9 +1,10 @@
-//! Creator work analysis uses frozen dossier inputs and the shared execution ledger.
+//! Creator work and account analyses use frozen dossier inputs and the shared execution ledger.
 use super::super::{
     ExecutorError,
     queue::ClaimedItem,
     receipt::{self, ItemResult},
 };
+use super::creator_account_research as account;
 use crate::{
     ai_foundation::{
         TaskKey, admission, batch_store::InputRef, creator_research as owner,
@@ -12,18 +13,13 @@ use crate::{
     creator_discovery_input,
     model_invocation::finish_invocation_in,
     model_secrets::ModelSecretStore,
-    pi_adapter::{PiAdapter, PiRequest, PiResponse, safe_result},
+    pi_adapter::{PiAdapter, PiResponse, safe_result},
 };
 use linggan_storage_postgres::Database;
 use serde_json::{Value, json};
+use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
-struct Prepared {
-    invocation: Uuid,
-    request: PiRequest,
-    request_ref: Uuid,
-    prompt_version_ref: Uuid,
-}
 fn schema() -> Value {
     let field = json!({"type":"object","additionalProperties":false,"required":["value","reason","evidenceFragmentIds"],"properties":{
         "value":{"type":"string"},"reason":{"type":"string"},"evidenceFragmentIds":{"type":"array","items":{"type":"string"}}}});
@@ -32,45 +28,51 @@ fn schema() -> Value {
       "properties":{"personal_experience":field,"professional_output":field,"explicit_promotion":field}},
       "topicHints":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["text","evidenceFragmentIds"],"properties":{"text":{"type":"string"},"evidenceFragmentIds":{"type":"array","items":{"type":"string"}}}}}}})
 }
+
 async fn prepare(
     db: &Database,
     item: &ClaimedItem,
     secrets: &dyn ModelSecretStore,
-) -> Result<Prepared, ExecutorError> {
-    let InputRef::CreatorWorkResearch { request_ref } = item.input else {
-        return Err(ExecutorError::Invalid);
+) -> Result<(Uuid, super::research_call::Call), ExecutorError> {
+    let request_ref = match (item.task_key, &item.input) {
+        (TaskKey::CreatorResearch, InputRef::CreatorWorkResearch { request_ref })
+        | (TaskKey::CreatorAccountResearch, InputRef::CreatorAccountResearch { request_ref }) => {
+            *request_ref
+        }
+        _ => return Err(ExecutorError::Invalid),
     };
     let mut tx = item.owner.begin(db, true).await?;
     if item.lock_in(&mut tx).await? {
         return Err(FoundationError::AdmissionDenied(vec!["batch_cancelled".into()]).into());
     }
-    admission::check_queue_configuration(
-        &mut tx,
-        TaskKey::CreatorResearch,
-        item.task_config_ref,
-        true,
-    )
-    .await?;
-    admission::check_queue_input_scope(
-        &mut tx,
-        TaskKey::CreatorResearch,
-        item.task_config_ref,
-        &item.input,
-    )
-    .await?;
+    admission::check_queue_configuration(&mut tx, item.task_key, item.task_config_ref, true)
+        .await?;
+    admission::check_queue_input_scope(&mut tx, item.task_key, item.task_config_ref, &item.input)
+        .await?;
+    let call = if item.task_key == TaskKey::CreatorAccountResearch {
+        account::prepare_in(&mut tx, item, request_ref, secrets).await?
+    } else {
+        prepare_in(&mut tx, item, request_ref, secrets).await?
+    };
+    tx.commit().await?;
+    Ok((request_ref, call))
+}
+
+async fn prepare_in(
+    tx: &mut Transaction<'_, Postgres>,
+    item: &ClaimedItem,
+    request_ref: Uuid,
+    secrets: &dyn ModelSecretStore,
+) -> Result<super::research_call::Call, ExecutorError> {
     let linked: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM linggan_creator_research_request WHERE request_ref=$1 AND task_config_ref=$2 AND batch_ref=$3 AND method_version=$4)")
-        .bind(request_ref).bind(item.task_config_ref).bind(item.batch_ref).bind(owner::CONTRACT).fetch_one(&mut *tx).await?;
+        .bind(request_ref).bind(item.task_config_ref).bind(item.batch_ref).bind(owner::CONTRACT).fetch_one(&mut **tx).await?;
     if !linked {
         return Err(ExecutorError::Invalid);
     }
-    let data = owner::frozen_in(&mut tx, request_ref).await?;
+    let data = owner::frozen_in(tx, request_ref).await?;
     let (input, _) = creator_discovery_input::prepare(&data.domain, &data.works[0], &data.as_of);
-    let super::research_call::Call {
-        invocation,
-        request,
-        prompt_version_ref,
-    } = super::research_call::prepare_in(
-        &mut tx,
+    super::research_call::prepare_in(
+        tx,
         item,
         secrets,
         super::research_call::Input {
@@ -85,22 +87,16 @@ async fn prepare(
             material_class: "note_material",
         },
     )
-    .await?;
-    tx.commit().await?;
-    Ok(Prepared {
-        invocation,
-        request,
-        request_ref,
-        prompt_version_ref,
-    })
+    .await
 }
+
 pub(super) async fn execute(
     db: &Database,
     item: &ClaimedItem,
     secrets: &dyn ModelSecretStore,
     adapter: &PiAdapter,
 ) -> Result<(), ExecutorError> {
-    let prepared = match prepare(db, item, secrets).await {
+    let (request_ref, prepared) = match prepare(db, item, secrets).await {
         Ok(value) => value,
         Err(ExecutorError::Configuration(FoundationError::AdmissionDenied(reasons))) => {
             let reason = reasons
@@ -117,19 +113,25 @@ pub(super) async fn execute(
         Err(error) => return super::super::preparation::handle(db, item, error).await,
     };
     let response = super::super::dispatch::call(db, item, adapter, &prepared.request).await;
-    receipt::finalize(db, item, prepared.invocation, response.as_ref(), || {
-        settle(db, item, &prepared, response.as_ref())
+    receipt::finalize(db, item, prepared.invocation, response.as_ref(), || async {
+        if item.task_key == TaskKey::CreatorAccountResearch {
+            account::settle(db, item, request_ref, &prepared, response.as_ref()).await
+        } else {
+            settle(db, item, request_ref, &prepared, response.as_ref()).await
+        }
     })
     .await
 }
+
 async fn settle(
     db: &Database,
     item: &ClaimedItem,
-    prepared: &Prepared,
+    request_ref: Uuid,
+    prepared: &super::research_call::Call,
     response: Option<&PiResponse>,
 ) -> Result<(), ExecutorError> {
     let (mut tx, cancelled) = receipt::lock_in(db, item, prepared.invocation, response).await?;
-    let sources = owner::frozen_in(&mut tx, prepared.request_ref).await;
+    let sources = owner::frozen_in(&mut tx, request_ref).await;
     let parsed = response
         .filter(|r| r.ok)
         .and_then(|r| r.text.as_deref())
@@ -166,10 +168,10 @@ async fn settle(
         .map(safe_result)
         .unwrap_or_else(|| json!({"ok":false}));
     result["executorReceipt"] = json!(item.lease_token);
-    result["requestRef"] = json!(prepared.request_ref);
+    result["requestRef"] = json!(request_ref);
     result["promptVersion"] = json!(prepared.prompt_version_ref);
     sqlx::query("INSERT INTO linggan_creator_research_result(request_ref,invocation_ref,result,failure_code) VALUES($1,$2,$3,$4)")
-        .bind(prepared.request_ref).bind(prepared.invocation).bind(if success {parsed.as_ref()} else {None}).bind(failure).execute(&mut *tx).await?;
+        .bind(request_ref).bind(prepared.invocation).bind(if success {parsed.as_ref()} else {None}).bind(failure).execute(&mut *tx).await?;
     receipt::observe_in(&mut tx, prepared.invocation, response).await?;
     finish_invocation_in(
         &mut tx,
@@ -180,7 +182,7 @@ async fn settle(
         &result,
     )
     .await?;
-    let safe_output = json!({"requestRef":prepared.request_ref,"methodVersion":owner::CONTRACT});
+    let safe_output = json!({"requestRef":request_ref,"methodVersion":owner::CONTRACT});
     receipt::write_item_in(
         &mut tx,
         item,
