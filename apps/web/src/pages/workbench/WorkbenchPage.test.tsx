@@ -1560,11 +1560,49 @@ it('resumes editing when withdrawn experience and invalidated reference are dete
   const resumed = await screen.findByRole('textbox',{name:'正文第 1 段'}); expect(resumed).toBeVisible(); expect(resumed).toHaveValue('[来源当前不可使用]');
 });
 
+function mockTitlePreview() {
+  vi.mocked(api.titleReadiness).mockResolvedValue({configured:true,transportCallable:true,writingQualified:null,configRef:domain,methodVersion:'creation-title.v1',deniedReasons:[]});
+  vi.mocked(api.titlePreview).mockResolvedValue({previewRef:paragraph,inputRevision:revision,inputHash:'a'.repeat(64),action:'draft',methodVersion:'creation-title.v1',configRef:domain,modelRef:domain,connectionVersionRef:domain,sourceCount:0,inputCharacterCount:10,estimatedInputTokens:10,reservedTokens:100,maxCalls:1,outboundInput:{paragraphs:[{text:'核对的合成正文'}]},outboundSystem:'标题生成指令',confirmationRequired:true});
+}
+
+it('取消标题时保留请求，直到查询确认取消才允许重新生成', async () => {
+  mockTitlePreview();
+  type Status = Awaited<ReturnType<typeof api.titleStatus>>;
+  const result = (requestId: string, state: string): Status => ({
+    requestId, workRef: work, invocationRef: domain, state, inputRevision: revision,
+    action: 'title_ideas', methodVersion: 'creation-title.v1', suggestion: null,
+    titleWarnings: null, sourceQualification: 'readable', failureCode: null, staleBase: false,
+    usage: { state: 'unknown', inputTokens: null, outputTokens: null, chargedTokens: null, costUsd: null },
+  });
+  let finish!: (value: Status) => void;
+  const status = new Promise<Status>(resolve => { finish = resolve; });
+  vi.mocked(api.titleExecute).mockImplementationOnce(async command => result(command.requestId, 'queued'));
+  vi.mocked(api.cancelTitle).mockImplementationOnce(async id => result(id, 'cancel_requested'));
+  vi.mocked(api.titleStatus).mockReturnValueOnce(status);
+  show();
+  await screen.findByLabelText('正文第 1 段');
+  const generate = screen.getByRole('button', { name: '换一批' });
+  fireEvent.click(generate);
+  await screen.findByRole('dialog', { name: 'AI 会看到的内容' });
+  fireEvent.click(screen.getByLabelText('我已核对，发送内容不含真实姓名、学校、密码和点赞数'));
+  fireEvent.click(screen.getByRole('button', { name: '确认并生成' }));
+  fireEvent.click(await screen.findByRole('button', { name: '取消生成' }));
+  const id = vi.mocked(api.titleExecute).mock.calls[0]![0].requestId;
+  await waitFor(() => expect(api.titleStatus).toHaveBeenCalledWith(id));
+  expect(api.cancelTitle).toHaveBeenCalledWith(id);
+  expect(screen.getByRole('button', { name: '取消生成' })).toBeDisabled();
+  expect(generate).toBeDisabled();
+  finish(result(id, 'cancelled'));
+  await waitFor(() => expect(generate).toBeEnabled());
+  expect(screen.queryByRole('button', { name: '取消生成' })).toBeNull();
+  expect(api.titleExecute).toHaveBeenCalledTimes(1);
+  expect(api.adoptTitle).not.toHaveBeenCalled();
+});
+
 it('generates a source-checked title batch and adopts a selected cover via a saved receipt', async () => {
   const initial=envelope();
   vi.mocked(api.readWork).mockResolvedValue(initial);
-  vi.mocked(api.titleReadiness).mockResolvedValue({configured:true,transportCallable:true,writingQualified:null,configRef:domain,methodVersion:'creation-title.v1',deniedReasons:[]});
-  vi.mocked(api.titlePreview).mockResolvedValue({previewRef:paragraph,inputRevision:revision,inputHash:'a'.repeat(64),action:'draft',methodVersion:'creation-title.v1',configRef:domain,modelRef:domain,connectionVersionRef:domain,sourceCount:0,inputCharacterCount:10,estimatedInputTokens:10,reservedTokens:100,maxCalls:1,outboundInput:{paragraphs:[{text:'核对的合成正文'}]},outboundSystem:'标题生成指令',confirmationRequired:true});
+  mockTitlePreview();
   vi.mocked(api.titleExecute).mockImplementation(async command=>({requestId:command.requestId,workRef:work,invocationRef:domain,state:'succeeded',inputRevision:revision,action:'title_ideas',methodVersion:'creation-title.v1',suggestion:{coverTitles:['从第一步开始'],noteTitles:['孩子启动困难时先做这一步']},titleWarnings:{cover:[false],note:[false]},sourceQualification:'readable',failureCode:null,staleBase:false,usage:{state:'measured',inputTokens:10,outputTokens:10,chargedTokens:20,costUsd:null}}));
   vi.mocked(api.titleStatus).mockImplementation(async id=>({...await vi.mocked(api.titleExecute).mock.results[0]!.value,requestId:id}));
   vi.mocked(api.adoptTitle).mockImplementation(async (_id,command)=>({requestId:command.requestId,workId:work,outcome:'accepted',replayed:false,revision:{...initial.revision,id:crypto.randomUUID(),number:2,document:{...initial.revision.document,pages:[{id:crypto.randomUUID(),kind:'cover',templateVersion:'creation-v3-type',title:'从第一步开始',subtitle:'',blocks:[],assetId:null,crop:{x:0,y:0,width:1,height:1},style:{palette:'cream',fontFamily:'system-cjk',width:1080,height:1440,alignment:'start'}}]}}}));
@@ -1577,8 +1615,7 @@ it('generates a source-checked title batch and adopts a selected cover via a sav
 });
 
 it('keeps the first title request identity after a 503 and explicitly retries it', async () => {
-  vi.mocked(api.titleReadiness).mockResolvedValue({configured:true,transportCallable:true,writingQualified:null,configRef:domain,methodVersion:'creation-title.v1',deniedReasons:[]});
-  vi.mocked(api.titlePreview).mockResolvedValue({previewRef:paragraph,inputRevision:revision,inputHash:'a'.repeat(64),action:'draft',methodVersion:'creation-title.v1',configRef:domain,modelRef:domain,connectionVersionRef:domain,sourceCount:0,inputCharacterCount:10,estimatedInputTokens:10,reservedTokens:100,maxCalls:1,outboundInput:{paragraphs:[{text:'核对的合成正文'}]},outboundSystem:'标题生成指令',confirmationRequired:true});
+  mockTitlePreview();
   vi.mocked(api.titleExecute).mockRejectedValueOnce(new ApiError({kind:'http',status:503,code:'creation_ai_unavailable'})).mockImplementationOnce(async command=>({requestId:command.requestId,workRef:work,invocationRef:domain,state:'succeeded',inputRevision:revision,action:'title_ideas',methodVersion:'creation-title.v1',suggestion:{coverTitles:['从第一步开始'],noteTitles:['先做一件小事']},titleWarnings:{cover:[false],note:[false]},sourceQualification:'readable',failureCode:null,staleBase:false,usage:{state:'measured',inputTokens:10,outputTokens:10,chargedTokens:20,costUsd:null}}));
   show();await screen.findByLabelText('正文第 1 段');fireEvent.click(screen.getByRole('button',{name:'换一批'}));
   await screen.findByRole('dialog',{name:'AI 会看到的内容'}); fireEvent.click(screen.getByLabelText('我已核对，发送内容不含真实姓名、学校、密码和点赞数')); fireEvent.click(screen.getByRole('button',{name:'确认并生成'}));

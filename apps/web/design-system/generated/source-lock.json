@@ -1,5 +1,5 @@
 {
-  "fingerprint": "feac2f7c055ca5fd03b6910047a27cecff60efe298cdfede6d2832dcea54f366",
+  "fingerprint": "e48ace46864704e417cb620868613536fdb124823e88573e833bc663101d106e",
   "inputs": [
     {
       "path": "apps/web/design-system/compositionReview/CompositionReview.jsx",
@@ -519,7 +519,7 @@
     },
     {
       "path": "apps/web/src/pages/workbench/WorkbenchPage.tsx",
-      "sha256": "3391f31ca2dc2a85cef091ab28e6a6ec69955d310cd3f3b88fff83ed054f2c28"
+      "sha256": "7036fa476ed784707b146f4735c88a409068925c2373a0d1cd7c015221d79481"
     },
     {
       "path": "apps/web/src/shared/ActionButton.module.css",
