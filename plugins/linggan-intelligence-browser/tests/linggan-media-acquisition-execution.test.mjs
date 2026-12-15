@@ -3,9 +3,49 @@ import test from 'node:test';
 
 import {
   claimedMediaUpload,
+  drainPublicMediaAcquisitions,
   executeClaimedMediaAcquisition,
   prioritizeMediaUploads,
 } from '../src/linggan/mediaAcquisitionExecution.js';
+
+const acknowledged = { state: 'media_generation_acknowledged', nextPollAfterSeconds: 0 };
+
+test('one public wake claims at most four consecutive acknowledged generations, serially', async () => {
+  const calls = [];
+  await drainPublicMediaAcquisitions(async () => {
+    calls.push('claim');
+    await Promise.resolve();
+    calls.push('receipt');
+    return acknowledged;
+  });
+  assert.deepEqual(calls, Array(4).fill(['claim', 'receipt']).flat());
+});
+
+test('the time budget limits new leases and lets the current upload finish', async () => {
+  for (const times of [[15000], [14999, 23000]]) {
+    let elapsed = 0;
+    let calls = 0;
+    await drainPublicMediaAcquisitions(async () => {
+      elapsed = times[calls++];
+      return acknowledged;
+    }, () => elapsed);
+    assert.equal(calls, times.length);
+    assert.equal(elapsed, times.at(-1));
+  }
+});
+
+test('a public wake stops at empty, paused, unconfirmed, failed, or throttled work', async () => {
+  for (const stop of [
+    { state: 'nothing_waiting' }, { state: 'unavailable' }, { state: 'browser_station_paused' },
+    { state: 'media_generation_queued', executed: true, success: true },
+    { state: 'media_generation_failed', executed: true }, { state: 'network_error' },
+    { ...acknowledged, nextPollAfterSeconds: 30 },
+  ]) {
+    let calls = 0;
+    await drainPublicMediaAcquisitions(async () => (++calls === 1 ? acknowledged : stop));
+    assert.equal(calls, 2, stop.state);
+  }
+});
 
 const claim = {
   workRef: '11111111-1111-4111-8111-111111111111',

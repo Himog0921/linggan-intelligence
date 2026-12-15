@@ -2,6 +2,16 @@ function text(value) {
   return String(value || '').trim();
 }
 
+// Each call takes one authorized lease. A queued upload is still owned by
+// this station, so asking again before its receipt would replay the same lease.
+export async function drainPublicMediaAcquisitions(acquire, now = () => performance.now()) {
+  const deadline = now() + 15_000;
+  for (let count = 0; count < 4 && now() < deadline; count += 1) {
+    const result = await acquire();
+    if (result?.state !== 'media_generation_acknowledged' || result.nextPollAfterSeconds !== 0) break;
+  }
+}
+
 export function prioritizeMediaUploads(preferred = null, due = [], limit = 2) {
   const preferredUploadId = text(preferred?.uploadId);
   const preferredEligible = preferredUploadId && ['pending', 'retryable'].includes(preferred?.status);

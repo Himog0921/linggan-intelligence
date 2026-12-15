@@ -3406,6 +3406,7 @@ async fn exercise_publication_sync_author(author_matches: bool) {
     assert_eq!(images["observed"], 1);
     assert_eq!(images["available"], 0);
     assert_eq!(images["pending"], 1);
+    assert_first_preview_dispatch(&database, installation_ref, &credential, observation_ref).await;
     // Model a later media-only lease without mutating the real append-only lease history.
     // Also exercise ended work against an older attempt with a receipt but no matching projection.
     let progress: Vec<(String, Uuid)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
@@ -3660,6 +3661,46 @@ async fn exercise_publication_sync_author(author_matches: bool) {
     assert!(revised.sync.last_projected_at.is_none());
     assert!(!revised.cover.available);
     std::fs::remove_file(preview_file).unwrap();
+}
+
+async fn assert_first_preview_dispatch(
+    database: &Database,
+    installation: Uuid,
+    credential: &str,
+    preview: Uuid,
+) {
+    use linggan_evidence::{MediaAcquisitionDecision::Acquired, claim_media_acquisition};
+
+    let ordinary = super::material_projection_media_fixture::seed_media(database).await;
+    let older = sqlx::query(
+        "UPDATE linggan_media_acquisition_work SET next_attempt_at=scope_001_now()-interval '1 hour'
+         WHERE observation_ref=$1",
+    )
+    .bind(ordinary)
+    .execute(database.pool())
+    .await
+    .unwrap();
+    assert_eq!(older.rows_affected(), 1);
+
+    let key = installation.to_string();
+    let claim = || claim_media_acquisition(database, &key, credential);
+    let Acquired { work_ref, observation_ref, claim_generation, .. } = claim().await.unwrap() else {
+        panic!("missing first preview lease");
+    };
+    assert_eq!(observation_ref, preview);
+    assert!(matches!(claim().await.unwrap(), Acquired {
+        work_ref: replay, claim_generation: generation, ..
+    } if replay == work_ref && generation == claim_generation));
+
+    // A preview in backoff must leave the station free for ordinary work.
+    let failure = linggan_evidence::record_media_acquisition_failure(
+        database, work_ref, preview, &key, credential, claim_generation, "network_error",
+    )
+    .await
+    .unwrap();
+    assert_eq!(failure.state, "retry_wait");
+    assert!(matches!(claim().await.unwrap(), Acquired { observation_ref, .. }
+        if observation_ref == ordinary));
 }
 
 fn publication_body(request_id: Uuid, account_ref: Uuid) -> Value {

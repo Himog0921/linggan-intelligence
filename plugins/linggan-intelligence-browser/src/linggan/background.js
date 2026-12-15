@@ -38,7 +38,7 @@ import {
 } from './detailPageSessionStore.js';
 import { waitForStableTab } from './tabReadiness.js';
 import { buildSignedXhsDetailExecutionUrl } from './xhsExecutionTarget.js';
-import { executeClaimedMediaAcquisition } from './mediaAcquisitionExecution.js';
+import { drainPublicMediaAcquisitions, executeClaimedMediaAcquisition } from './mediaAcquisitionExecution.js';
 import {
   allowedMediaCandidateUri,
   mediaUploadUnitsForRecord,
@@ -641,7 +641,9 @@ async function startPublicMediaWork(shouldClaim = false) {
     const connection = await browserConnection();
     if (!connection?.paired || connection.status?.stationState === 'credential_invalid') return;
     if (await localMediaOutbox.nextBrowserDeliveryAt(connection.installKey) !== null) await flushMediaOutbox();
-    if (shouldClaim && connection.status?.stationAccepting === true) await drainMediaAcquisitions(1);
+    if (shouldClaim && connection.status?.stationAccepting === true) {
+      await drainPublicMediaAcquisitions(runMediaAcquisitionOnce);
+    }
   })().finally(() => {
     publicMediaInFlight = null;
     void ensureBrowserDeliveryWake().catch(() => {});

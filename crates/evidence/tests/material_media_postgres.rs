@@ -460,12 +460,20 @@ async fn media_owner_seams_reject_unsafe_storage_key_components_without_writing_
     )
     .await
     .unwrap();
+    let thumbnail = sqlx::query_scalar::<_, uuid::Uuid>(
+        "SELECT job_ref FROM linggan_media_processing_job
+         WHERE job_ref=ANY($1) AND processor_kind='thumbnail'",
+    )
+    .bind(&admission.processing_jobs)
+    .fetch_one(database.pool())
+    .await
+    .unwrap();
     for invalid in ["", "/absolute", "a/../b", "a/./b", "a//b"] {
         assert!(
             record_media_derivative_completion(
                 &database,
-                admission.processing_jobs[1],
-                "ocr_text",
+                thumbnail,
+                "thumbnail",
                 "1320b046a60f7c39a3480dea50b655ca92ce61db269ea07e4037e7a6f0788e5a",
                 12,
                 Some(invalid),

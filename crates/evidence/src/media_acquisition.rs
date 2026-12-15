@@ -14,6 +14,9 @@ use sqlx::{Postgres, Row, Transaction};
 use thiserror::Error;
 use uuid::Uuid;
 
+mod ops_preview;
+pub use ops_preview::OPS_COLLECTED_PREVIEW_SQL;
+
 const MAX_ATTEMPTS: i32 = 3;
 
 #[derive(Debug, Error)]
@@ -349,7 +352,8 @@ pub async fn claim_media_acquisition(
             }
         };
     let installation = sqlx::query(
-        "SELECT installation.installation_ref,installation.capabilities \
+        "SELECT installation.installation_ref,installation.capabilities,
+                to_regclass('linggan_ops_publication_media_projection') IS NOT NULL AS has_ops \
          FROM plugin_installation installation \
          JOIN execution_station station ON station.station_ref=installation.station_ref \
            AND station.retired_at IS NULL \
@@ -414,18 +418,28 @@ pub async fn claim_media_acquisition(
     let work = if let Some(row) = replay {
         row
     } else {
-        let candidate = sqlx::query(
-            "SELECT work_ref FROM linggan_media_acquisition_work \
-             WHERE state IN ('pending','retry_wait') AND attempt_count < $1 \
-               AND next_attempt_at <= scope_001_now() \
-               AND ($2::uuid[] IS NULL OR observation_ref=ANY($2)) \
-               AND NOT EXISTS(SELECT 1 FROM linggan_material_media_origin live WHERE live.observation_ref=linggan_media_acquisition_work.observation_ref AND live.purpose='live_photo' AND linggan_media_acquisition_work.component_kind<>'still') \
-             ORDER BY next_attempt_at,created_at LIMIT 1 FOR UPDATE SKIP LOCKED",
-        )
-        .bind(MAX_ATTEMPTS)
-        .bind(allowed_observations.as_deref())
-        .fetch_optional(&mut *tx)
-        .await?;
+        // Restricted runs keep their frozen candidate set and original order.
+        let preview = if allowed_observations.is_none() && installation.get::<bool, _>("has_ops") {
+            ops_preview::claim_candidate(&mut tx).await?
+        } else {
+            None
+        };
+        let candidate = if let Some(work_ref) = preview {
+            Some(work_ref)
+        } else {
+            sqlx::query_scalar(
+                "SELECT work_ref FROM linggan_media_acquisition_work \
+                 WHERE state IN ('pending','retry_wait') AND attempt_count < $1 \
+                   AND next_attempt_at <= scope_001_now() \
+                   AND ($2::uuid[] IS NULL OR observation_ref=ANY($2)) \
+                   AND NOT EXISTS(SELECT 1 FROM linggan_material_media_origin live WHERE live.observation_ref=linggan_media_acquisition_work.observation_ref AND live.purpose='live_photo' AND linggan_media_acquisition_work.component_kind<>'still') \
+                 ORDER BY next_attempt_at,created_at LIMIT 1 FOR UPDATE SKIP LOCKED",
+            )
+            .bind(MAX_ATTEMPTS)
+            .bind(allowed_observations.as_deref())
+            .fetch_optional(&mut *tx)
+            .await?
+        };
         let Some(candidate) = candidate else {
             tx.commit().await?;
             return Ok(MediaAcquisitionDecision::NothingWaiting {
@@ -439,7 +453,7 @@ pub async fn claim_media_acquisition(
              WHERE work_ref=$1 \
              RETURNING work_ref,observation_ref,component_kind,claim_generation,lease_expires_at::text AS lease_expires_at",
         )
-        .bind(candidate.get::<Uuid, _>("work_ref"))
+        .bind(candidate)
         .bind(installation_ref)
         .fetch_one(&mut *tx)
         .await?
