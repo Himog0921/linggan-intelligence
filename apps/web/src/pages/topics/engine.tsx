@@ -1222,6 +1222,7 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
     if (!w) return;
     const domainRef = state.domainRef;
     openDialog("reader", {
+      retry: () => readWork(ref),
       work: unreadResearchWork(w),
       domainRef,
       loading: true,
@@ -1329,50 +1330,42 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
     if (dialogState?.type === "judge" && dialogState.inlineReader === reader)
       drawDialog();
   }
-  async function openMatrix() {
-    openDialog("matrix", {
-      loading: true,
-      rows: "leaves",
-      metric: state.metric,
-    });
+  async function openSnapshotDialog(
+    type: "matrix" | "compare" | "saved",
+    data: Omit<T.DialogState, "type">,
+    scope: Partial<T.ViewState>,
+  ) {
+    openDialog(type, { ...data, loading: true });
     const current = requireDialog();
     try {
       current.snapshot = await request(
-        `/api/local/topic-map?${query({ topicRef: "" })}`,
+        `/api/local/topic-map?${query(scope)}`,
         decodeSnapshot,
       );
-    } catch (caughtError) {
-      const error = caught(caughtError);
-      current.error = error.message;
+    } catch (error) {
+      current.error = caught(error).message;
     }
     if (dialogState === current) {
       current.loading = false;
       drawDialog();
     }
+  }
+
+  function openMatrix(): Promise<void> {
+    return openSnapshotDialog(
+      "matrix",
+      { rows: "leaves", metric: state.metric, retry: openMatrix },
+      { topicRef: "" },
+    );
   }
 
   async function openCompare() {
     const refs = list(state.compare).slice(0, 3);
-    if (!refs.length) return;
-    openDialog("compare", { loading: true, refs });
-    const current = requireDialog();
-    try {
-      current.snapshot = await request(
-        `/api/local/topic-map?${query({ topicRef: "" })}`,
-        decodeSnapshot,
-      );
-    } catch (caughtError) {
-      const error = caught(caughtError);
-      current.error = error.message;
-    }
-    if (dialogState === current) {
-      current.loading = false;
-      drawDialog();
-    }
+    if (refs.length) await openSnapshotDialog("compare", { refs, retry: openCompare }, { topicRef: "" });
   }
 
   async function openIdentity() {
-    openDialog("identity", { loading: true });
+    openDialog("identity", { loading: true, retry: openIdentity });
     await refreshIdentity();
   }
   async function refreshIdentity() {
@@ -1397,22 +1390,12 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
     }
   }
 
-  async function openSaved() {
-    openDialog("saved", { loading: true });
-    const current = requireDialog();
-    try {
-      current.snapshot = await request(
-        `/api/local/topic-map?${query({ topicRef: "", windowDays: "", platform: "", overlay: "", path: "" })}`,
-        decodeSnapshot,
-      );
-    } catch (caughtError) {
-      const error = caught(caughtError);
-      current.error = error.message;
-    }
-    if (dialogState === current) {
-      current.loading = false;
-      drawDialog();
-    }
+  function openSaved(): Promise<void> {
+    return openSnapshotDialog(
+      "saved",
+      { retry: openSaved },
+      { topicRef: "", windowDays: "", platform: "", overlay: "", path: "" },
+    );
   }
 
   const alternativeAvailable = (
@@ -1434,7 +1417,7 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
     );
   }
   async function openAlternative(ref: string) {
-    openDialog("alternative", { alternativeRef: ref, loading: true });
+    openDialog("alternative", { alternativeRef: ref, loading: true, retry: () => openAlternative(ref) });
     const current = requireDialog();
     try {
       const value = await readAlternative(ref);
@@ -1879,7 +1862,7 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
     ref: string | undefined,
     workRef: string | null = null,
   ) {
-    openDialog("capture", { topicRef: ref, workRef, loading: true });
+    openDialog("capture", { topicRef: ref, workRef, loading: true, retry: () => openCapture(ref, workRef || null) });
     await refreshCapture();
   }
   async function dispatchClick(event: { target: EventTarget | null }) {
@@ -2552,17 +2535,7 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
       return;
     }
     if (action === "dialog-retry") {
-      const current = requireDialog();
-      if (current.type === "matrix") await openMatrix();
-      else if (current.type === "compare") await openCompare();
-      else if (current.type === "identity") await openIdentity();
-      else if (current.type === "saved") await openSaved();
-      else if (current.type === "reader" && current.work)
-        await readWork(current.work.workRef);
-      else if (current.type === "capture")
-        await openCapture(current.topicRef, current.workRef || null);
-      else if (current.type === "alternative" && current.alternativeRef)
-        await openAlternative(current.alternativeRef);
+      await requireDialog().retry?.();
       return;
     }
   }

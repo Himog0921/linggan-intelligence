@@ -13,6 +13,18 @@ interface SceneData {
 export async function mountScene(host: HTMLDivElement, signal: AbortSignal): Promise<() => void> {
   const fallback = host.querySelector<HTMLDivElement>('.station-fallback')!;
   const mobile = matchMedia('(max-width:800px)'), reduced = matchMedia('(prefers-reduced-motion:reduce)');
+  if (mobile.matches) {
+    host.dataset.status = 'mobile';
+    await new Promise<void>(resolve => {
+      const finish = () => {
+        signal.removeEventListener('abort', finish);
+        resolve();
+      };
+      mobile.addEventListener('change', finish, { once: true, signal });
+      signal.addEventListener('abort', finish, { once: true });
+    });
+    if (signal.aborted) return () => undefined;
+  }
   const responses = await Promise.all([fetch(sceneUrl, { signal }), fetch(dataUrl, { signal })]);
   if (responses.some(response => !response.ok)) throw new Error('Scene assets unavailable');
   const [markup, json] = await Promise.all([responses[0]!.text(), responses[1]!.json() as Promise<SceneData>]);
