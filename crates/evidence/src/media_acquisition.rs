@@ -353,7 +353,7 @@ pub async fn claim_media_acquisition(
         };
     let installation = sqlx::query(
         "SELECT installation.installation_ref,installation.capabilities,
-                to_regclass('linggan_ops_publication_media_projection') IS NOT NULL AS has_ops \
+                to_regclass('linggan_ops_publication_media_projection') IS NOT NULL AS has_ops_media_projection \
          FROM plugin_installation installation \
          JOIN execution_station station ON station.station_ref=installation.station_ref \
            AND station.retired_at IS NULL \
@@ -419,7 +419,9 @@ pub async fn claim_media_acquisition(
         row
     } else {
         // Restricted runs keep their frozen candidate set and original order.
-        let preview = if allowed_observations.is_none() && installation.get::<bool, _>("has_ops") {
+        let preview = if allowed_observations.is_none()
+            && installation.get::<bool, _>("has_ops_media_projection")
+        {
             ops_preview::claim_candidate(&mut tx).await?
         } else {
             None

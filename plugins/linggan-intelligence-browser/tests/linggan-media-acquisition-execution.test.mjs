@@ -28,9 +28,27 @@ test('the time budget limits new leases and lets the current upload finish', asy
     await drainPublicMediaAcquisitions(async () => {
       elapsed = times[calls++];
       return acknowledged;
-    }, () => elapsed);
+    }, { now: () => elapsed });
     assert.equal(calls, times.length);
     assert.equal(elapsed, times.at(-1));
+  }
+});
+
+test('public recovery counts toward the deadline and must confirm each prior delivery', async () => {
+  for (const [statuses, duration, expected, pending = false] of [
+    [['acknowledged'], 1, 0, true],
+    [[], 1, 0], [['retryable'], 1, 0], [['acknowledged', 'terminal'], 1, 0],
+    [['acknowledged'], 20000, 0], [['acknowledged'], 500, 4],
+  ]) {
+    let elapsed = 0, calls = 0;
+    await drainPublicMediaAcquisitions(async () => { calls++; return acknowledged; }, {
+      now: () => elapsed,
+      resume: async () => {
+        elapsed += duration;
+        return { success: true, pending, results: statuses.map(status => ({ status })) };
+      },
+    });
+    assert.equal(calls, expected);
   }
 });
 
@@ -48,6 +66,7 @@ test('a public wake stops at empty, paused, unconfirmed, failed, or throttled wo
 });
 
 const claim = {
+  nextPollAfterSeconds: 0,
   workRef: '11111111-1111-4111-8111-111111111111',
   mediaObservationRef: '22222222-2222-4222-8222-222222222222',
   claimGeneration: 3,
@@ -127,6 +146,21 @@ test('a post-claim enqueue failure is reported instead of silently expiring its 
     `failure:${claim.workRef}:3:indexed_db_unavailable`,
     `terminal:${claim.workRef}:3`,
   ]);
+});
+
+test('a server backoff after a confirmed upload stops the actual acquisition loop', async () => {
+  let calls = 0;
+  await drainPublicMediaAcquisitions(async () => {
+    calls++;
+    return executeClaimedMediaAcquisition({
+      claim: { ...claim, nextPollAfterSeconds: 30 },
+      installKey: 'installation-1',
+      allowCandidate: () => true,
+      outbox: { async enqueue() {}, async get() { return { status: 'acknowledged' }; } },
+      flush: async () => {},
+    });
+  });
+  assert.equal(calls, 1);
 });
 
 test('an acknowledged media generation is distinguishable from merely queued work', async () => {

@@ -640,10 +640,13 @@ async function startPublicMediaWork(shouldClaim = false) {
   publicMediaInFlight = (async () => {
     const connection = await browserConnection();
     if (!connection?.paired || connection.status?.stationState === 'credential_invalid') return;
-    if (await localMediaOutbox.nextBrowserDeliveryAt(connection.installKey) !== null) await flushMediaOutbox();
-    if (shouldClaim && connection.status?.stationAccepting === true) {
-      await drainPublicMediaAcquisitions(runMediaAcquisitionOnce);
-    }
+    const pending = () => localMediaOutbox.nextBrowserDeliveryAt(connection.installKey);
+    const resume = await pending() === null ? undefined : async () => {
+      const outcome = await flushMediaOutbox();
+      return { results: outcome.results, pending: await pending() !== null };
+    };
+    const acquire = shouldClaim && connection.status?.stationAccepting === true ? runMediaAcquisitionOnce : null;
+    await drainPublicMediaAcquisitions(acquire, { resume });
   })().finally(() => {
     publicMediaInFlight = null;
     void ensureBrowserDeliveryWake().catch(() => {});
