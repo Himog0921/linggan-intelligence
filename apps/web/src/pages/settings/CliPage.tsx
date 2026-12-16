@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ApiError } from '../../shared/api';
 import { approveCli, changeGrant, identity, roster, type Domain } from './cliApi';
@@ -88,7 +88,12 @@ function Approval({ challenge }: { challenge: string }) {
 }
 
 export function CliPage() {
-  const [challenge] = useState(() => window.location.hash.slice(1));
+  const [challenge, setChallenge] = useState(() => window.location.hash.slice(1));
+  useEffect(() => {
+    const changed = () => setChallenge(window.location.hash.slice(1));
+    window.addEventListener('hashchange', changed);
+    return () => window.removeEventListener('hashchange', changed);
+  }, []);
   const session = useQuery({ queryKey: ['cli-profile'], queryFn: identity, retry: false });
   const person = session.data;
   const anonymous = session.error instanceof ApiError && session.error.failure.kind === 'http' && session.error.failure.status === 401;
@@ -106,7 +111,7 @@ export function CliPage() {
         <h2>{person.displayName} · {person.role === 'admin' ? '管理员' : person.domains.length ? '研究员' : '团队成员'}</h2>
         <p>{person.role === 'admin' ? '拥有管理员权限，包含团队管理和模型配置。' : person.domains.length ? '可研究的领域包括 ' + person.domains.map(d => d.name).join('、') : '可查询周选题与发布记录。如需采集和研究，请联系管理员授权。'}</p>
       </section>
-      {challenge ? (/^[a-f0-9]{64}$/.test(challenge) ? <Approval challenge={challenge} /> : <p>授权链接不完整，请重新运行登录命令。</p>) : person.role === 'admin' && <Grants domains={person.domains} />}
+      {challenge ? (/^[a-f0-9]{64}$/.test(challenge) ? <Approval key={challenge} challenge={challenge} /> : <p>授权链接不完整，请重新运行登录命令。</p>) : person.role === 'admin' && <Grants domains={person.domains} />}
     </>}
   </main>;
 }

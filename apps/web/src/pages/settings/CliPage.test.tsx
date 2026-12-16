@@ -29,5 +29,8 @@ it('配对页面经本人确认后才提交，授权后清除地址片段', asyn
   fireEvent.click(screen.getByText('确认授权'));
   expect(await screen.findByText(/授权已确认/)).toBeTruthy();
   expect(window.location.hash).toBe('');
+  window.location.hash = 'b'.repeat(64);
+  expect(await screen.findByText('BBBBBBBB')).toBeTruthy();
+  expect(send).toHaveBeenCalledTimes(2);
   expect(send.mock.calls[1]?.[1].body).toBe(JSON.stringify({ challenge: hash }));
 });

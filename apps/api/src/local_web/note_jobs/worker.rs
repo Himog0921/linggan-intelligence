@@ -33,7 +33,10 @@ impl Job {
     }
 }
 pub(in crate::local_web) async fn advance(db: &Database) -> Result<(), sqlx::Error> {
-    let rows=sqlx::query("SELECT j.*,m.state='active' AND m.role='admin' AND d.status='active' AS allowed FROM linggan_note_job j JOIN linggan_ops_member m ON m.member_ref=j.actor_ref JOIN observation_domain d USING(domain_ref) WHERE j.status IN ('accepted','waiting') ORDER BY j.updated_at LIMIT 12").fetch_all(db.pool()).await?;
+    let rows=sqlx::query("SELECT j.*,m.state='active' AND d.status='active' AND (
+        m.role='admin' OR EXISTS (SELECT FROM linggan_cli_research g
+        WHERE g.member_ref=j.actor_ref AND g.domain_ref=j.domain_ref AND g.revoked_at IS NULL)
+        ) AS allowed FROM linggan_note_job j JOIN linggan_ops_member m ON m.member_ref=j.actor_ref JOIN observation_domain d USING(domain_ref) WHERE j.status IN ('accepted','waiting') ORDER BY j.updated_at LIMIT 12").fetch_all(db.pool()).await?;
     for row in rows {
         let mut j = Job {
             id: row.get("job_ref"),

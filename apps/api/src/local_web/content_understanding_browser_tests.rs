@@ -745,6 +745,16 @@ async fn live_submit(
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "requires LGI_PROOF_BIN, isolated PostgreSQL and synthetic loopback AI adapter"]
 async fn cli_single_note_through_saved_l1() {
+    cli_note_flow(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires LGI_PROOF_BIN, isolated PostgreSQL and synthetic loopback AI adapter"]
+async fn cli_single_note_through_saved_l1_as_researcher() {
+    cli_note_flow(true).await;
+}
+
+async fn cli_note_flow(researcher: bool) {
     use super::collection_single_run_tests::run_fixture as station;
     let db = dossier::fixture::proof_database(&format!("lgi_{}", Uuid::new_v4().simple())).await;
     let endpoint = wire::Endpoint::start().await;
@@ -781,18 +791,7 @@ async fn cli_single_note_through_saved_l1() {
     ops_auth_tests::stored_session(db.pool(), member, &token, "-1 minute", "1 hour").await;
     let application = app_with_database(db.clone());
     let server = tokio::spawn(async move { axum::serve(listener, application).await.unwrap() });
-    let run = |args: &[&str]| -> Value {
-        let output = std::process::Command::new(std::env::var_os("LGI_PROOF_BIN").unwrap())
-            .env("LGI_SESSION", &token)
-            .env("LGI_SERVER", &origin)
-            .args(["--json", "--domain", &dossier::DOMAIN.to_string()])
-            .args(args)
-            .output()
-            .unwrap();
-        let v: Value = serde_json::from_slice(&output.stdout).unwrap();
-        assert!(output.status.success(), "{args:?}: {v}");
-        v["data"].clone()
-    };
+    let run = |args: &[&str]| run_cli_as(&origin, &token, args);
     let diagnostics = run(&["doctor", "--for", "targets"]);
     assert_eq!(diagnostics["capabilities"]["targets"], "ok");
     assert_eq!(diagnostics["domainRef"], dossier::DOMAIN.to_string());
@@ -800,7 +799,12 @@ async fn cli_single_note_through_saved_l1() {
     check_cli_targets(&db, &run).await;
     check_cli_permissions(&db, &origin).await;
     let note = "abcdef123456789012345678";
-    let job = submit_cli_note(&run, note);
+    let (researcher_ref, actor_token) = cli_actor(&db, member, &token, researcher).await;
+    let actor = |args: &[&str]| run_cli_as(&origin, &actor_token, args);
+    let job = submit_cli_note(&actor, note);
+    if let Some(uid) = researcher_ref {
+        check_worker_revocation(&db, uid, member, &job, &actor).await;
+    }
     note_jobs::advance(&db).await.unwrap();
     let detail = station::next(&db, install, &credential).await;
     station::deliver(&db,install,&detail,"content_detail",vec![json!({"kind":"content_detail","sourceObject":{"platform":"xhs","type":"content","externalId":note},"payload":{"noteId":note,"title":"合成笔记","bodyText":"合成说明：先摆出材料，再按步骤核对。","authorId":"6650a1b2c3d4e5f60718293a","authorName":"合成博主"}})],json!({"basis":"known_set","contentExternalId":note})).await;
@@ -814,7 +818,19 @@ async fn cli_single_note_through_saved_l1() {
         json!({"basis":"known_set","contentExternalId":note}),
     )
     .await;
-    let data = wait_for_cli_note(&db, &run, &job).await;
+    let data = wait_for_cli_note(&db, &actor, &job).await;
+    if researcher {
+        assert_eq!(
+            actor(&[
+                "l1",
+                "show",
+                data["workRef"].as_str().unwrap(),
+                "--request",
+                data["l1"]["requestRef"].as_str().unwrap()
+            ])["analysis"]["state"],
+            "succeeded"
+        );
+    }
     assert_eq!(data["target"]["monitoring"], false);
     assert_eq!(data["l1"]["summary"], "合成材料说明步骤，仅验证数据链路。");
     assert_eq!(data["l1"]["evidence"][0]["id"], "ev1");
@@ -836,6 +852,57 @@ async fn cli_single_note_through_saved_l1() {
     server.abort();
     drain.request();
     worker.await.unwrap().unwrap();
+}
+
+async fn cli_actor(
+    db: &linggan_storage_postgres::Database,
+    member: Uuid,
+    token: &str,
+    researcher: bool,
+) -> (Option<Uuid>, String) {
+    if !researcher {
+        return (None, token.to_owned());
+    }
+    let uid = ops_auth_tests::active_member(db.pool(), "researcher@example.test", "operator").await;
+    sqlx::query("INSERT INTO linggan_cli_research(grant_ref,member_ref,domain_ref,granted_by) VALUES(gen_random_uuid(),$1,$2,$3)")
+        .bind(uid).bind(dossier::DOMAIN).bind(member).execute(db.pool()).await.unwrap();
+    let t = Uuid::new_v4().simple().to_string();
+    ops_auth_tests::stored_session(db.pool(), uid, &t, "-1 minute", "1 hour").await;
+    (Some(uid), t)
+}
+
+fn run_cli_as(origin: &str, token: &str, args: &[&str]) -> Value {
+    let output = std::process::Command::new(std::env::var_os("LGI_PROOF_BIN").unwrap())
+        .env("LGI_SESSION", token)
+        .env("LGI_SERVER", origin)
+        .args(["--json", "--domain", &dossier::DOMAIN.to_string()])
+        .args(args)
+        .output()
+        .unwrap();
+    let v: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(output.status.success(), "{args:?}: {v}");
+    v["data"].clone()
+}
+async fn check_worker_revocation(
+    db: &linggan_storage_postgres::Database,
+    uid: Uuid,
+    admin: Uuid,
+    job: &str,
+    actor: &impl Fn(&[&str]) -> Value,
+) {
+    sqlx::query("UPDATE linggan_cli_research SET revoked_at=scope_001_now(),revoked_by=$2 WHERE member_ref=$1")
+        .bind(uid).bind(admin).execute(db.pool()).await.unwrap();
+    note_jobs::advance(db).await.unwrap();
+    let row: (String, Option<Uuid>) =
+        sqlx::query_as("SELECT status,run_ref FROM linggan_note_job WHERE job_ref=$1")
+            .bind(job.parse::<Uuid>().unwrap())
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+    assert_eq!(row, ("blocked".into(), None));
+    sqlx::query("INSERT INTO linggan_cli_research(grant_ref,member_ref,domain_ref,granted_by) VALUES(gen_random_uuid(),$1,$2,$3)")
+        .bind(uid).bind(dossier::DOMAIN).bind(admin).execute(db.pool()).await.unwrap();
+    actor(&["jobs", "resume", job, "--apply"]);
 }
 
 async fn check_cli_targets(
