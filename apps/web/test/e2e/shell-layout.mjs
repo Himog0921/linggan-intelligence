@@ -8,6 +8,11 @@ async function verifyDeclaredFontsLoad(page) {
   const css = await readFile(new URL('../../src/styles/typography.css', import.meta.url), 'utf8');
   const declared = [...css.matchAll(/@font-face\s*\{[^}]*?font-family:\s*"([^"]+)"/g)].flatMap(match => match[1] ?? []);
   assert.ok(declared.length >= 6, `typography.css must declare the LIDS font faces, found ${declared.length}`);
+  // main.tsx imports typography.css on idle. fonts.ready may settle before its first face exists.
+  await page.waitForFunction(families => {
+    const registered = new Set([...document.fonts].map(face => face.family.replace(/^["']|["']$/g, '')));
+    return families.every(family => registered.has(family));
+  }, declared);
   const faces = await page.evaluate(async () => {
     const all = [...document.fonts];
     await Promise.allSettled(all.map(face => face.load()));
