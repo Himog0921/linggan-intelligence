@@ -37,7 +37,7 @@ export function resolveDouyinSingleCommentUiTotal({
 // Counts describe one run. A work's displayed count and a per-thread reply count
 // have different meanings, so never combine them into an estimated remainder.
 export function summarizeDouyinComments(comments, {
-  collectionRunId, note, maxTotal, visibleOnly, interruption, stopped,
+  collectionRunId, note, maxTotal, visibleOnly, confirmedEmpty, interruption, stopped,
 }) {
   const roots = comments.filter(c => c.level === 1);
   const replies = new Map();
@@ -53,13 +53,15 @@ export function summarizeDouyinComments(comments, {
       replyGaps.push({ rootCommentId: root.commentId, expected, observed });
     }
   }
-  const pageCommentCount = Number.isSafeInteger(note.comments) && note.comments >= 0 ? note.comments : null;
+  const reportedCount = Number.isSafeInteger(note.comments) && note.comments >= 0 ? note.comments : null;
+  const pageCommentCount = confirmedEmpty ? 0 : reportedCount;
   const expectedCount = maxTotal > 0 ? Math.min(maxTotal, pageCommentCount ?? maxTotal) : pageCommentCount;
   const unknownReplyCounts = roots.filter(row => row.reportedReplyCount == null).length;
   const limited = maxTotal > 0 && comments.length >= maxTotal;
   let stopReason = 'comment_area_end';
   if (stopped) stopReason = 'manual_stop';
   else if (interruption) stopReason = interruption;
+  else if (confirmedEmpty) stopReason = 'confirmed_empty';
   else if (visibleOnly) stopReason = 'visible_comments_only';
   else if (comments.some(row => row.qualityReason === 'synthetic_comment_id')) stopReason = 'identity_uncertain';
   else if (limited) stopReason = 'target_reached';
@@ -68,7 +70,7 @@ export function summarizeDouyinComments(comments, {
   else if (expectedCount == null) stopReason = 'total_unknown';
   else if (comments.length !== expectedCount) stopReason = 'count_mismatch';
 
-  const partial = !['target_reached', 'comment_area_end'].includes(stopReason)
+  const partial = !['target_reached', 'comment_area_end', 'confirmed_empty'].includes(stopReason)
     || comments.length !== expectedCount;
   // Only 1..30 is a supported detail window. Larger local samples are not all-public reads.
   const collectionReceipt = maxTotal > 30 ? null : {
@@ -86,6 +88,7 @@ export function summarizeDouyinComments(comments, {
 }
 
 const REASONS = {
+  confirmed_empty: '页面已确认暂无评论',
   identity_uncertain: '评论标识缺失', reply_counts_unknown: '回复数待核对',
   count_mismatch: '数量待核对', total_unknown: '总数未知',
   cursor_stalled: '翻页停滞', no_new_comments: '连续两页无新增', pagination_unknown: '未确认末页',

@@ -795,6 +795,9 @@ const DouyinAdapter = {
           if (result?.stopped) {
             showDouyinToast('当前评论采集已停止', 'warning');
           } else {
+            if (result.stopReason === 'confirmed_empty') {
+              return this._deliveryMessage('当前作品暂无评论', receipt);
+            }
             const label = result.visibleOnly ? `仅读取页面已加载的评论 ${result.total} 条` : `已读取评论 ${result.total} 条`;
             if (!result.visibleOnly && result.observation?.partial) {
               return this._deliveryMessage('部分采集 · ' + commentObservationLabel(result.observation), receipt);

@@ -1,6 +1,6 @@
 import { BATCH_CONFIG } from '../../shared/constants.js';
 import { parseCount, randomDelay } from '../../shared/utils.js';
-import { openCommentTab, readVisibleComments, visibleCommentLists } from './visibleComments.js';
+import { confirmsEmptyComments, openCommentTab, readVisibleComments, visibleCommentLists } from './visibleComments.js';
 import { commentStore } from '../../db/commentStore.js';
 import { mediaAssetStore } from '../../db/mediaAssetStore.js';
 import { localExecutionStore } from '../../linggan/localExecutionStore.js';
@@ -378,11 +378,13 @@ async function collectDouyinCommentsForNote(note, {
 
   const onManualDetail = () => allowVisible && !shouldStop() && isStrictDouyinDetailPage()
     && extractDouyinContentId(window.location.href) === awemeId && !detectDouyinSecurityChallenge();
+  const pageConfirmsEmpty = () => (note.comments == null || note.comments === 0)
+    && onManualDetail() && confirmsEmptyComments(document);
   if (onManualDetail() && openCommentTab(document)) {
     onProgress?.({ current: 0, message: '正在加载作品评论…' });
     for (let attempt = 0; attempt < 25; attempt += 1) {
       await waitIfPaused();
-      if (!onManualDetail() || visibleCommentLists(document).some(list => list.querySelector('[data-e2e="comment-item"]'))) break;
+      if (!onManualDetail() || pageConfirmsEmpty() || visibleCommentLists(document).some(list => list.querySelector('[data-e2e="comment-item"]'))) break;
       await new Promise(resolve => setTimeout(resolve, 100));
     }
   }
@@ -391,8 +393,10 @@ async function collectDouyinCommentsForNote(note, {
     const lists = visibleCommentLists(document);
     return lists.length === 1 ? readVisibleComments(lists[0], note, { maxTotal, maxSubComments, collectionRunId }) : [];
   };
+  // Batch details have no active comment sidebar. Only trust a reported numeric zero.
+  const confirmedEmpty = allowVisible ? pageConfirmsEmpty() : note.comments === 0;
   let rows = maxTotal > 0 && maxSubComments > 0 ? visible() : [];
-  if (!rows.length || rows.length < maxTotal) {
+  if (!confirmedEmpty && (!rows.length || rows.length < maxTotal)) {
     try {
       await collectParentPass(sortMode);
       rows = [];
@@ -403,13 +407,13 @@ async function collectDouyinCommentsForNote(note, {
     }
   }
   const altSortMode = sortMode === 'latest' ? 'hot' : 'latest';
-  if (!rows.length && !interruption && !shouldStop() && (!maxTotal || allComments.length < maxTotal)) {
+  if (!confirmedEmpty && !rows.length && !interruption && !shouldStop() && (!maxTotal || allComments.length < maxTotal)) {
     console.log(`[灵感爆爆爆] 开始第二轮(${altSortMode})补充采集，当前已采 ${allComments.length} 条`);
     await collectParentPass(altSortMode);
     console.log(`[灵感爆爆爆] 第二轮完成，总计 ${allComments.length} 条`);
   }
 
-  if (!rows.length && !allComments.length && !interruption) rows = visible();
+  if (!confirmedEmpty && !rows.length && !allComments.length && !interruption) rows = visible();
   if (rows.length) {
     visibleOnly = true;
     for (const { record, raw } of rows) {
@@ -422,9 +426,11 @@ async function collectDouyinCommentsForNote(note, {
   }
   await savePage();
   const observation = summarizeDouyinComments(allComments, {
-    collectionRunId, note, maxTotal, visibleOnly, interruption, stopped: shouldStop(),
+    collectionRunId, note, maxTotal, visibleOnly, confirmedEmpty, interruption, stopped: shouldStop(),
   });
-  if (persistComments) await noteStore.updateById(note.noteId, { commentObservation: observation });
+  if (persistComments) {
+    await noteStore.updateById(note.noteId, { commentObservation: observation, ...(confirmedEmpty ? { comments: 0 } : {}) });
+  }
 
   const imageAssets = buildCommentImageAssets(imageComments, imageRawComments, { collectionRunId });
   scannedImages = imageAssets.length;

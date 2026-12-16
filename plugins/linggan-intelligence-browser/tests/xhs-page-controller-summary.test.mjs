@@ -7,7 +7,7 @@ import {
 } from '../src/content/xhsPageController.js';
 import { TASK_STATE } from '../src/shared/constants.js';
 
-function createControllerHarness() {
+function createControllerHarness(overrides = {}) {
   const taskBarStates = [];
   const pauseResumeStates = [];
 
@@ -38,6 +38,7 @@ function createControllerHarness() {
     extractNoteId: () => 'note_1',
     sendToBackground: async () => ({}),
     downloadNoteMediaFromRecord: async () => ({}),
+    ...overrides,
   });
 
   return { controller, taskBarStates, pauseResumeStates };
@@ -419,5 +420,36 @@ test('xhs page controller does not duplicate page listeners on repeated init and
     globalThis.MutationObserver = originalMutationObserver;
     globalThis.setTimeout = originalSetTimeout;
     globalThis.clearTimeout = originalClearTimeout;
+  }
+});
+
+test('profile actions finish locally without claiming remote acceptance or leaving a busy badge', async () => {
+  const originalWindow = globalThis.window;
+  const originalDocument = globalThis.document;
+  globalThis.window = { location: { href: 'https://www.xiaohongshu.com/user/profile/test' } };
+  globalThis.document = { querySelector: selector => selector.includes('.user-name') ? { textContent: '测试' } : null };
+  try {
+    for (const [delivery, tone] of [['local', 'success'], ['acknowledged', 'success'], ['rejected', 'warning'], ['pending', 'info']]) {
+      const toasts = [];
+      const { controller } = createControllerHarness({
+        collectAuthor: async () => ({ name: '测试', lingganDelivery: { delivery } }),
+        discoverSurface: async () => ({ cards: [{ noteId: 'test' }], discoveryMeta: { stopReason: 'target_reached' } }),
+        submitDiscovery: async () => ({ delivery }),
+        showToast: (message, type) => toasts.push({ message, type }),
+      });
+      for (const action of ['collectAuthor', 'discoverSurface']) {
+        const button = { dataset: { action, params: JSON.stringify({ mode: 'profile', maximumQuota: 1 }) } };
+        const result = await controller.handleButtonClick({
+          target: { closest: selector => selector === '.lgboom-btn' ? button : null },
+        });
+        assert.equal(result.delivery, delivery);
+        const toast = toasts.at(-1);
+        if (delivery === 'local') assert.match(toast.message, /已保存到本机/);
+        assert.equal(toast.type, tone, action + ' ' + delivery);
+      }
+    }
+  } finally {
+    globalThis.window = originalWindow;
+    globalThis.document = originalDocument;
   }
 });

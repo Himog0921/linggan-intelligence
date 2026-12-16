@@ -32,6 +32,7 @@ const SEL = {
 function parseDyNumber(text = '') {
   const s = String(text).trim().replace(/,/g, '');
   // 有时文字包含前缀，如 "粉丝167.8万"——先提取数字部分
+  if (!/\d/.test(s)) return null;
   const numPart = s.replace(/^[^0-9.]*/, '');
   if (s.includes('万')) return Math.round(parseFloat(numPart) * 10000);
   if (s.includes('亿')) return Math.round(parseFloat(numPart) * 100000000);
@@ -83,14 +84,12 @@ function getRenderUserInfo() {
 
 function pickNumber(...values) {
   for (const raw of values) {
-    const value = Number(raw);
-    if (Number.isFinite(value) && value > 0) return value;
-  }
-  for (const raw of values) {
+    if (typeof raw !== 'number' && typeof raw !== 'string') continue;
+    if (typeof raw === 'string' && !raw.trim()) continue;
     const value = Number(raw);
     if (Number.isFinite(value) && value >= 0) return value;
   }
-  return 0;
+  return null;
 }
 
 function normalizeIpLocation(raw = '') {

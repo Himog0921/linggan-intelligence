@@ -13,7 +13,48 @@ const visibleRow = '<section data-e2e="comment-list"><div data-e2e="comment-item
   '<div><a href="/user/Test">测试作者</a></div><div data-e2e="video-comment-more">' +
   '<div id="tooltip_' + parent.cid + '">更多</div></div></div><div><span><span>主评论</span></span></div>' +
   '<div>1天前</div><div><p>6</p></div></div></div></div></section>';
+const emptyPanel = count => '<div id="detailrelatedVideoCard"><div>相关推荐</div><div>评论(' + count +
+  ')</div><div data-e2e="comment-list">暂无评论</div></div>';
 const cases = [
+  {
+    name: '主页批量采评两篇均明确为零，正常结束且不发评论请求',
+    profile: true, limit: 2, pageCount: 0,
+    respond: () => 403,
+    check(data, message, requests) {
+      assert.equal(requests.length, 0);
+      assert.equal(data.comments.length, 0);
+      assert.equal(data.notes.length, 2);
+      assert.ok(data.notes.every(row => row.comments === 0 && row.commentObservation.stopReason === 'confirmed_empty'));
+      assert.match(message, /成功 2 篇/);
+      assert.match(message, /采集评论 0 条/);
+    },
+  },
+  {
+    name: '当前详情页同时明示评论(0)和暂无评论，不额外请求',
+    html: '<div data-e2e="comment-list" hidden>暂无评论</div>' + emptyPanel(0),
+    respond: () => 403,
+    check(data, message, requests) {
+      const observation = data.notes[0].commentObservation;
+      assert.equal(requests.length, 0);
+      assert.equal(data.comments.length, 0);
+      assert.equal(observation.pageCommentCount, 0);
+      assert.equal(observation.stopReason, 'confirmed_empty');
+      assert.equal(observation.collectionReceipt.state, 'complete');
+      assert.match(message, /暂无评论/);
+      assert.match(message, /当前评论 · 0 条/);
+      assert.doesNotMatch(message, /0\/3|失败/);
+    },
+  },
+  {
+    name: '仅有空提示且页签有评论时不误报零条',
+    html: emptyPanel(3),
+    respond: () => page([parent]),
+    check(data, message, requests) {
+      assert.ok(requests.length > 0);
+      assert.equal(data.comments.length, 1);
+      assert.notEqual(data.notes[0].commentObservation.stopReason, 'confirmed_empty');
+    },
+  },
   {
     name: '主页批量读取遇到回复限制，保留第一篇并停止，不再请求第二篇',
     profile: true, limit: 2,
@@ -118,7 +159,7 @@ async function check(scenario) {
       });
       if (url.pathname.includes('/aweme/post/')) return route.fulfill({
         json: { has_more: 0, aweme_list: [id, '7123456789012345679'].map(aweme_id => ({
-          aweme_id, desc: '测试作品', statistics: { comment_count: 10 },
+          aweme_id, desc: '测试作品', statistics: { comment_count: scenario.pageCount ?? 10 },
         })) },
       });
       if (url.pathname.includes('/aweme/detail/')) return route.fulfill({

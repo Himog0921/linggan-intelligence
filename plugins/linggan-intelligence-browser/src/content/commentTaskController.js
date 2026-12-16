@@ -263,7 +263,7 @@ export function createCommentTaskController({
           showToast(total > 0 ? `评论采集已停止，已采集 ${total} 条` : '评论采集已停止', 'warning');
         } else {
           const collectionState = String(result?.collectionState || 'partial');
-          const expected = Number.isFinite(Number(result?.collectionReceipt?.expectedCount))
+          const expected = result?.collectionReceipt?.expectedCount != null && Number.isFinite(Number(result.collectionReceipt.expectedCount))
             ? Number(result.collectionReceipt.expectedCount)
             : null;
           const countText = expected === null || expected < total

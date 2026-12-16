@@ -25,6 +25,7 @@ export function createVideoDomHelpers({
     const raw = hasDigit(ariaLabel) ? ariaLabel
       : hasDigit(textContent) ? textContent
         : ariaLabel || textContent;
+    if (selector === SEL.commentCount && raw.trim() === '抢首评') return 0;
     return parseDyNumber(raw);
   }
 

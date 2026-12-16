@@ -2,7 +2,7 @@ import {
   getByInject,
   safeUrl,
   extractNoteId,
-  parseCount,
+  parseObservedCount as parseXhsCountValue,
   toHighQualityImageUrl,
   pickBestVideoStream,
   getHighQualityImageCandidates,
@@ -104,33 +104,7 @@ const XHS_INTERACT_COUNT_KEYS = [
   'shareCount', 'shares',
 ];
 
-export function parseXhsCountValue(value) {
-  if (typeof value === 'number') {
-    return Number.isFinite(value) && value >= 0 ? Math.round(value) : null;
-  }
-  if (typeof value === 'string') {
-    const compact = value.trim().replace(/\s+/g, '').replace(/[,，]/g, '').replace(/＋/g, '+');
-    if (!/^\d+(?:\.\d+)?(?:千|万|亿|[wWkK])?\+?$/.test(compact)) return null;
-    return parseCount(value);
-  }
-  if (value && typeof value === 'object' && !Array.isArray(value)) {
-    const candidates = [
-      value.displayText, value.display_text, value.displayCount, value.display_count,
-      value.text, value.countText, value.count_text, value.value, value.count,
-      value.num, value.number,
-    ];
-    const valid = candidates.map((candidate) => ({
-      candidate,
-      count: parseXhsCountValue(candidate),
-    })).filter(({ count }) => count !== null);
-    if (valid.length === 0) return null;
-    const unitBased = valid.filter(({ candidate }) =>
-      typeof candidate === 'string' && /[万亿千wWkK+]/.test(candidate),
-    );
-    return Math.max(...(unitBased.length > 0 ? unitBased : valid).map(({ count }) => count));
-  }
-  return null;
-}
+export { parseXhsCountValue };
 
 /// Has this `interactInfo` been filled in at all?
 ///
@@ -767,7 +741,7 @@ export function discoverNotesFromDOM(containerSelector) {
       noteId,
       url: safeUrl(url),
       title: titleEl?.textContent?.trim() || '',
-      likes: likesEl?.textContent?.trim() || '0',
+      likes: likesEl?.textContent?.trim() || null,
       type: hasVideo ? 'video' : 'normal',
       cover,
       coverImg: cover,
@@ -1031,7 +1005,7 @@ export function normalizeProfilePostedNote(note = {}, {
     noteId,
     url,
     title: pickFirstText(note, ['display_title', 'displayTitle', 'title']),
-    likes: pickFirstText(interact, ['liked_count', 'likedCount', 'like_count', 'likeCount']) || '0',
+    likes: pickFirstText(interact, ['liked_count', 'likedCount', 'like_count', 'likeCount']) || null,
     collects: pickFirstText(interact, ['collected_count', 'collectedCount', 'collect_count', 'collectCount']) || '',
     comments: pickFirstText(interact, ['comment_count', 'commentCount', 'comments']) || '',
     shares: pickFirstText(interact, ['shared_count', 'sharedCount', 'share_count', 'shareCount']) || '',
@@ -1172,7 +1146,7 @@ export function normalizeSearchSurfaceNote(item = {}, {
     noteId,
     url,
     title: pickFirstText(noteCard, ['display_title', 'displayTitle', 'title']),
-    likes: pickFirstText(interact, ['liked_count', 'likedCount', 'like_count', 'likeCount']) || '0',
+    likes: pickFirstText(interact, ['liked_count', 'likedCount', 'like_count', 'likeCount']) || null,
     collects: pickFirstText(interact, ['collected_count', 'collectedCount', 'collect_count', 'collectCount']) || '',
     comments: pickFirstText(interact, ['comment_count', 'commentCount', 'comments']) || '',
     shares: pickFirstText(interact, ['shared_count', 'sharedCount', 'share_count', 'shareCount']) || '',

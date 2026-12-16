@@ -21,6 +21,16 @@ export function openCommentTab(root) {
   return true;
 }
 
+// A blank list while switching tabs is not evidence of zero comments.
+export function confirmsEmptyComments(root) {
+  const lists = visibleCommentLists(root);
+  if (lists.length !== 1 || lists[0].innerText.trim() !== '暂无评论' || lists[0].querySelector(ITEM)) return false;
+  const sidebar = lists[0].closest('#detailrelatedVideoCard');
+  return Boolean(sidebar && [...sidebar.querySelectorAll('div')].some(el =>
+    el.getClientRects().length && el.previousElementSibling?.innerText.trim() === '相关推荐'
+    && /^评论\s*[（(]\s*0\s*[）)]$/.test(el.innerText.trim())));
+}
+
 function itemId(item) {
   const marker = item.querySelector('[data-e2e="video-comment-more"] [id^="tooltip_"]');
   if (marker?.closest(ITEM) !== item) return '';

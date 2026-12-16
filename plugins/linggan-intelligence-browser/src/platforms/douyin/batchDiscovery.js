@@ -1,5 +1,5 @@
 import { localExecutionStore } from '../../linggan/localExecutionStore.js';
-import { parseCount } from '../../shared/utils.js';
+import { parseCount, parseObservedCount } from '../../shared/utils.js';
 import { detectDouyinPageType, detectDouyinSearchBatchContext, getDouyinSearchKeyword, getDouyinSearchTabType, DY_PAGE_TYPE } from './pageDetector.js';
 import { mergeCapturedDouyinSearchPages, normalizeDouyinSearchChannel } from './searchCapture.js';
 import { fetchDouyinWithTimeout } from './fetchWithTimeout.js';
@@ -200,9 +200,9 @@ function parseSearchResultSummary(text = '') {
   const lines = normalizeResultLines(text);
   let cursor = 0;
   while (cursor < lines.length && isDurationLine(lines[cursor])) cursor += 1;
-  const likesText = lines[cursor] || '0';
-  const likes = parseCount(likesText);
-  cursor += 1;
+  const likesText = lines[cursor] || '';
+  const likes = parseObservedCount(likesText);
+  if (likes !== null || likesText === '点赞') cursor += 1;
 
   const titleParts = [];
   while (cursor < lines.length && !isAuthorLine(lines[cursor])) {
@@ -260,8 +260,8 @@ export function mergeDouyinSearchTargetsByVisibleOrder(domTargets = [], apiTarge
       ...(apiTarget || {}),
       ...(target || {}),
       aweme: target?.aweme || apiTarget?.aweme || null,
-      likes: Number(apiTarget?.likes ?? target?.likes ?? 0),
-      comments: Number(apiTarget?.comments ?? target?.comments ?? 0),
+      likes: parseObservedCount(apiTarget?.likes) ?? parseObservedCount(target?.likes),
+      comments: parseObservedCount(apiTarget?.comments) ?? parseObservedCount(target?.comments),
       createTime: Number(apiTarget?.createTime ?? target?.createTime ?? 0),
       sourceUrl: String(target?.sourceUrl || apiTarget?.sourceUrl || '').trim(),
       searchKeyword: String(target?.searchKeyword || apiTarget?.searchKeyword || '').trim(),
@@ -327,8 +327,8 @@ async function discoverDouyinSearchTargetsFromDom({
         titleHint: summary.titleHint || awemeId,
         authorHint: summary.authorHint || '',
         timeHint: summary.timeHint || '',
-        likes: Number(summary.likes || 0),
-        comments: 0,
+        likes: summary.likes,
+        comments: null,
         createTime: 0,
         orderIndex: seen.size,
         searchKeyword: keyword,
@@ -611,8 +611,8 @@ export function buildDouyinBatchTargetFromAweme(aweme = {}, index = 0) {
     thumbnail: cover,
     images: cover ? [cover] : [],
     imageCandidates: coverCandidates.map((url) => ({ url })),
-    likes: Number(aweme?.statistics?.digg_count || 0),
-    comments: Number(aweme?.statistics?.comment_count || 0),
+    likes: parseObservedCount(aweme?.statistics?.digg_count),
+    comments: parseObservedCount(aweme?.statistics?.comment_count),
     createTime: Number(aweme?.create_time || 0),
     orderIndex: index,
     aweme,
@@ -755,7 +755,7 @@ export function visibleProfileCards(links) {
     if (!match || cards.has(match[2]) || !link.getBoundingClientRect().width) continue;
     const image = link.querySelector('img');
     const [count, ...lines] = link.innerText.trim().split(/\n+/);
-    const titleHint = image?.alt?.trim() || lines.join(' ').trim();
+    const titleHint = lines.join(' ').trim() || image?.alt?.trim();
     if (!titleHint) continue;
     cards.set(match[2], {
       key: match[2], awemeId: match[2], href: link.href, titleHint,

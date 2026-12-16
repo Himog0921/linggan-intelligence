@@ -2,6 +2,7 @@ import {
   discoverProfileSurfaceNotesFromApi,
   discoverSearchSurfaceNotesFromApi,
   discoverWithScroll,
+  parseXhsCountValue,
   resolveExpectedNoteFromMap,
 } from './noteCollector.js';
 import { collectXhsNoteDetailPackage } from './detailPackageCollector.js';
@@ -52,11 +53,6 @@ import {
 import { BaseBatchController } from '../../shared/baseBatchController.js';
 import { readXhsSsrNoteDetailMap } from './ssrNoteMap.js';
 export { BatchCommentController } from './batchCommentController.js';
-
-function toFiniteNumber(value, fallback = 0) {
-  const num = Number(value);
-  return Number.isFinite(num) ? num : fallback;
-}
 
 function firstText(value) {
   if (typeof value !== 'string') return '';
@@ -112,10 +108,10 @@ function buildLocalNoteRecord(note = {}) {
     images,
     imageCandidates,
     videoUrl: firstText(note.videoUrl) || firstText(note.video) || firstText(note.videoDownloadUrl) || firstText(note.videoPlayUrl),
-    likes: toFiniteNumber(note.likes, 0),
-    collects: toFiniteNumber(note.collects, 0),
-    comments: toFiniteNumber(note.comments, 0),
-    shares: toFiniteNumber(note.shares, 0),
+    likes: parseXhsCountValue(note.likes),
+    collects: parseXhsCountValue(note.collects),
+    comments: parseXhsCountValue(note.comments),
+    shares: parseXhsCountValue(note.shares),
     authorId: String(note.authorId || note.authorPlatformId || note.userId || '').trim(),
     authorPlatformId: String(note.authorPlatformId || note.authorId || note.userId || '').trim(),
     authorEntityId: String(note.authorEntityId || '').trim(),
@@ -788,9 +784,7 @@ export class BatchNoteController extends BaseBatchController {
       total: this.noteList.length,
       current: this.collected.length,
       failed: this.failed.length,
-      message: stopped
-        ? `批量笔记已停止：成功 ${this.collected.length}，评论 ${this._totalCommentsCollected} 条，失败 ${this.failed.length}`
-        : `采集完成：成功 ${this.collected.length}，评论 ${this._totalCommentsCollected} 条，失败 ${this.failed.length}`,
+      message: this._batchResultMessage(stopped),
     });
     reportDone('batchNotes', this.collected.length, {
       taskType: this.type,
@@ -886,7 +880,7 @@ export class BatchNoteController extends BaseBatchController {
         total: 1,
         current: this.collected.length,
         failed: this.failed.length,
-        message: `采集完成：成功 ${this.collected.length}，评论 ${this._totalCommentsCollected} 条，失败 ${this.failed.length}`,
+        message: this._batchResultMessage(false),
       });
       reportDone('batchNotes', this.collected.length, {
         taskType: this.type,
@@ -1203,6 +1197,20 @@ export class BatchNoteController extends BaseBatchController {
       sequence: Date.now(),
       collectedAt: new Date().toISOString(),
     });
+  }
+
+  _batchResultMessage(stopped) {
+    const parts = [(stopped ? '批量作品已停止' : '采集完成') + '：成功 ' + this.collected.length + ' 篇'];
+    if (this.failed.length) parts.push('作品失败 ' + this.failed.length + ' 篇');
+    if (this.commentResults.length) {
+      const incomplete = this.commentResults.filter(row =>
+        row.error || (row.collectionState && row.collectionState !== 'complete'));
+      if (this._totalCommentsCollected > 0 || incomplete.length < this.commentResults.length) {
+        parts.push('本次采集评论 ' + this._totalCommentsCollected + ' 条');
+      }
+      if (incomplete.length) parts.push('评论未完成 ' + incomplete.length + ' 篇');
+    }
+    return parts.join('，');
   }
 
   _shouldUseFinalResultPackageOnly() {
