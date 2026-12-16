@@ -270,7 +270,7 @@ function normalizedCommentCollectionReceipt(result = {}, noteId = '') {
   if (!explicitScope) return null;
   const total = numeric(source.uniqueCollectedCount ?? result?.total ?? asArray(result?.comments || result?.data || result).length) ?? 0;
   const pageCommentCount = numeric(source.pageCommentCount ?? result?.publicCommentCount);
-  const expectedCount = numeric(source.expectedCount);
+  const expectedCount = source.expectedCount == null ? null : numeric(source.expectedCount);
   const scope = explicitScope;
   const state = String(source.state || result?.collectionState || 'partial').trim() || 'partial';
   const analysisUsability = String(source.analysisUsability || result?.analysisUsability || (total > 0 ? 'usable' : 'empty')).trim();

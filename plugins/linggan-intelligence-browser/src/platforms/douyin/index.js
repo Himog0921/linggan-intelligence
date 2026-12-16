@@ -20,7 +20,7 @@ import { collectDouyinVideo } from './videoCollector.js';
 import { collectDouyinAuthor } from './authorCollector.js';
 import { batchCollectDouyinProfileVideos, batchCollectDouyinProfileComments } from './batchController.js';
 import { collectDouyinComments, downloadDouyinCommentImages } from './commentCollector.js';
-import { resolveDouyinSingleCommentUiTotal } from './commentTaskSupport.js';
+import { commentObservationLabel, resolveDouyinSingleCommentUiTotal } from './commentTaskSupport.js';
 import { detectDouyinSecurityChallenge } from './securityChallenge.js';
 import { consumeSelectorHealthAlertMessage } from '../../shared/selectorHealth.js';
 import {
@@ -796,6 +796,9 @@ const DouyinAdapter = {
             showDouyinToast('当前评论采集已停止', 'warning');
           } else {
             const label = result.visibleOnly ? `仅读取页面已加载的评论 ${result.total} 条` : `已读取评论 ${result.total} 条`;
+            if (!result.visibleOnly && result.observation?.partial) {
+              return this._deliveryMessage('部分采集 · ' + commentObservationLabel(result.observation), receipt);
+            }
             return this._deliveryMessage(label, receipt);
           }
         });
@@ -816,6 +819,9 @@ const DouyinAdapter = {
           });
           const message = result.message || `已打包 ${result.downloaded}/${result.total} 张评论图片`;
           if (!result.success && result.failed) throw new Error(message);
+          if (result.observation?.partial && result.observation.stopReason !== 'visible_comments_only') {
+            return '部分采集 · ' + commentObservationLabel(result.observation) + ' · ' + message;
+          }
           return message;
         }));
       }
@@ -885,8 +891,7 @@ const DouyinAdapter = {
           });
           if (result.stopped) return;
           if (!result.ok) throw new Error(result.error || '未读取到作品');
-          const message = `成功 ${result.successVideos} 篇，失败 ${result.failedVideos} 篇，采集评论 ${result.totalComments} 条`;
-          return message;
+          return result.message;
         });
         return startedReceipt(started);
       }

@@ -271,7 +271,21 @@ function douyinSummary(targets = [], results = [], totalComments = null) {
 export function buildDouyinBatchVideosRunPatch({ targets = [], results = [] } = {}) { return douyinSummary(targets, results); }
 export function buildDouyinBatchVideosProgressPatch({ targets = [], results = [], processedCount = 0 } = {}) { const targetIds = (targets || []).map(douyinTarget).filter(Boolean); const processed = new Set(targetIds.slice(0, Math.max(0, Number(processedCount) || 0))); const scoped = (results || []).filter((item) => processed.has(douyinTarget(item))); return { ...douyinSummary(targets, scoped), ...buildBatchResumeCheckpoint({ targetIds, processedCount, resultStatuses: scoped.map((item) => ({ targetId: douyinTarget(item), ok: item?.ok !== false, contentId: douyinTarget(item), error: text(item?.error) })) }), itemsPlanned: targetIds.length, targetIds }; }
 export function buildDouyinBatchCommentsRunPatch({ targets = [], results = [], totalComments = 0 } = {}) { return douyinSummary(targets, results, totalComments); }
-export function buildDouyinBatchCommentsProgressPatch({ targets = [], results = [], totalComments = 0, processedCount = 0 } = {}) { const targetIds = (targets || []).map(douyinTarget).filter(Boolean); const processed = new Set(targetIds.slice(0, Math.max(0, Number(processedCount) || 0))); const scoped = (results || []).filter((item) => processed.has(douyinTarget(item))); return { ...douyinSummary(targets, scoped, totalComments), ...buildBatchResumeCheckpoint({ targetIds, processedCount, resultStatuses: scoped.map((item) => ({ targetId: douyinTarget(item), ok: item?.ok !== false, contentId: douyinTarget(item), totalComments: Number(item?.totalComments || 0), error: text(item?.error) })) }), itemsPlanned: targetIds.length, targetIds }; }
+export function buildDouyinBatchCommentsProgressPatch({ targets = [], results = [], totalComments = 0, processedCount = 0 } = {}) {
+  const targetIds = (targets || []).map(douyinTarget).filter(Boolean);
+  const processed = new Set(targetIds.slice(0, Math.max(0, Number(processedCount) || 0)));
+  const scoped = (results || []).filter((item) => processed.has(douyinTarget(item)));
+  const resultStatuses = scoped.map((item) => ({
+    targetId: douyinTarget(item), ok: item?.ok !== false, contentId: douyinTarget(item),
+    totalComments: Number(item?.totalComments || 0), error: text(item?.error),
+    collectionState: item?.collectionState,
+  }));
+  return {
+    ...douyinSummary(targets, scoped, totalComments),
+    ...buildBatchResumeCheckpoint({ targetIds, processedCount, resultStatuses }),
+    itemsPlanned: targetIds.length, targetIds,
+  };
+}
 
 export function buildBatchResumeCheckpoint({ targetIds = [], processedCount = 0, resultStatuses = [], updatedAt = Date.now() } = {}) {
   const ids = (targetIds || []).map(text).filter(Boolean); const nextIndex = Math.min(Math.max(0, Math.floor(Number(processedCount) || 0)), ids.length); const allowed = new Set(ids.map(normalizedTargetId));

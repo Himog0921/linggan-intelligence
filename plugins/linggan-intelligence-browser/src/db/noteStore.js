@@ -2,9 +2,23 @@ import { collectorStore } from './collectorStore.js';
 import db from './index.js';
 import { normalizeNoteRecord } from './recordNormalization.js';
 
+function keepCommentObservation(row, previous) {
+  if (!row.commentObservation && previous?.commentObservation) {
+    row.commentObservation = previous.commentObservation;
+  }
+  return row;
+}
+
 export const noteStore = collectorStore('notes', {
   async upsert(note) {
-    await db.notes.put(normalizeNoteRecord(note));
+    const row = normalizeNoteRecord(note);
+    if (row.platform !== 'douyin') {
+      await db.notes.put(row);
+      return;
+    }
+    await db.transaction('rw', db.notes, async () => {
+      await db.notes.put(keepCommentObservation(row, await db.notes.get(row.noteId)));
+    });
   },
 
   async bulkUpsert(notes) {
@@ -13,6 +27,7 @@ export const noteStore = collectorStore('notes', {
       const rows = notes.map(normalizeNoteRecord);
       const previous = await db.notes.bulkGet(rows.map(row => row.noteId));
       // A surface card lacks the body and download URLs from an earlier detail read.
+      rows.forEach((row, index) => keepCommentObservation(row, previous[index]));
       await db.notes.bulkPut(rows.filter((row, index) =>
         row.dataQuality !== 'seed' || !previous[index] || previous[index].dataQuality === 'seed'));
     });

@@ -2,6 +2,13 @@ import { collectorStore } from './collectorStore.js';
 import db from './index.js';
 import { normalizeCommentRecord } from './recordNormalization.js';
 
+// Visible rows lack publication time, stable author IDs and reported reply totals.
+// Keep the richer observation as a unit so its source and timestamp remain accurate.
+function keepApiComment(existing, incoming) {
+  return incoming.platform === 'douyin' && incoming.qualityReason === 'visible_comments_only'
+    && existing.sourceTier === 'api' && existing.dataQuality === 'full';
+}
+
 export const commentStore = collectorStore('comments', {
   async upsert(comment) {
     const normalizedComment = normalizeCommentRecord(comment);
@@ -11,7 +18,7 @@ export const commentStore = collectorStore('comments', {
       .and(c => c.noteId === normalizedComment.noteId && String(c.platform || 'xhs') === String(normalizedComment.platform || 'xhs'))
       .first();
     if (existing) {
-      await db.comments.update(existing.id, normalizedComment);
+      if (!keepApiComment(existing, normalizedComment)) await db.comments.update(existing.id, normalizedComment);
     } else {
       await db.comments.add(normalizedComment);
     }
@@ -47,7 +54,7 @@ export const commentStore = collectorStore('comments', {
         const key = `${comment.commentId}|${comment.noteId}|${String(comment.platform || 'xhs')}`;
         const existing = existingMap.get(key);
         if (existing) {
-          toUpdate.push({ ...comment, id: existing.id });
+          if (!keepApiComment(existing, comment)) toUpdate.push({ ...comment, id: existing.id });
         } else {
           toAdd.push(comment);
         }

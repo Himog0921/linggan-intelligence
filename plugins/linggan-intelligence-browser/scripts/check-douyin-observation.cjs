@@ -1,0 +1,183 @@
+// Offline only. Exercise the installed build's page controls and exported records.
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const { readFileSync } = require('node:fs');
+const { chromium } = require('../../../apps/web/node_modules/playwright');
+
+const dir = path.resolve(process.argv[2] || 'dist-public');
+const id = '7123456789012345678';
+const parent = { cid: '7123456789012345611', text: '主评论', reply_comment_total: 0 };
+const page = comments => ({ comments, has_more: 0, cursor: 0 });
+const reply = { cid: '7123456789012345612', text: '一条回复', reply_comment_total: 0 };
+const visibleRow = '<section data-e2e="comment-list"><div data-e2e="comment-item"><div></div><div><div><div>' +
+  '<div><a href="/user/Test">测试作者</a></div><div data-e2e="video-comment-more">' +
+  '<div id="tooltip_' + parent.cid + '">更多</div></div></div><div><span><span>主评论</span></span></div>' +
+  '<div>1天前</div><div><p>6</p></div></div></div></div></section>';
+const cases = [
+  {
+    name: '主页批量读取遇到回复限制，保留第一篇并停止，不再请求第二篇',
+    profile: true, limit: 2,
+    respond: url => url.pathname.includes('/reply/') ? 429 : page([{ ...parent, reply_comment_total: 1 }]),
+    check(data, message, requests) {
+      assert.equal(requests.length, 2);
+      assert.equal(data.comments.length, 1);
+      assert.match(message, /部分 1 篇/);
+      assert.match(message, /未执行 1 篇/);
+    },
+  },
+  {
+    name: '再次只读可见评论，不覆盖同一评论已取得的发布时间和回复数',
+    html: visibleRow, repeatVisible: true,
+    respond: () => page([{ ...parent, create_time: 1700000000 }]),
+    check(data, message) {
+      assert.match(message, /页面已加载/);
+      assert.equal(data.notes[0].commentObservation.stopReason, 'visible_comments_only');
+      assert.equal(data.comments.length, 1);
+      assert.equal(data.comments[0].publishedAt, 1700000000000);
+      assert.equal(data.comments[0].reportedReplyCount, 0);
+    },
+  },
+  {
+    name: '两轮返回空列表，同一作品页面已加载一条，保留并注明范围',
+    html: visibleRow,
+    respond: () => page([]),
+    check(data, message) {
+      assert.deepEqual(data.comments.map(row => row.commentId), [parent.cid]);
+      assert.equal(data.notes[0].commentObservation.stopReason, 'visible_comments_only');
+      assert.match(message, /页面已加载的评论 1 条/);
+    },
+  },
+  {
+    name: '回复读取受限，不请求下一楼的回复，保存本页两条主评论',
+    respond: url => url.pathname.includes('/reply/') ? 429 :
+      page([parent, { ...parent, cid: '7123456789012345613' }].map(row => ({ ...row, reply_comment_total: 1 }))),
+    check(data, message, requests) {
+      assert.equal(data.comments.length, 2);
+      assert.equal(data.notes[0].commentObservation.replyGaps.length, 2);
+      assert.equal(requests.length, 2);
+      assert.match(message, /访问受限/);
+    },
+  },
+  {
+    name: '页码停滞不能宣布已到底',
+    respond: () => ({ comments: [parent], cursor: 0, has_more: 1 }),
+    check(data, message, requests) {
+      assert.equal(data.notes[0].commentObservation.stopReason, 'cursor_stalled');
+      assert.equal(data.comments.length, 1);
+      assert.match(message, /部分采集/);
+      assert.equal(requests.length, 1);
+    },
+  },
+  {
+    name: '两轮排序去重，标出缺失的回复，不把未知点赞数写成零',
+    checkDashboard: true,
+    respond: url => url.pathname.includes('/reply/')
+      ? page([reply, reply]) : page([{ ...parent, reply_comment_total: 2 }]),
+    check(data, message, requests) {
+      const observation = data.notes[0].commentObservation;
+      assert.equal(data.comments.length, 2);
+      assert.equal(observation.parentCount, 1);
+      assert.equal(observation.replyCount, 1);
+      assert.equal(observation.uniqueCollectedCount, 2);
+      assert.deepEqual(observation.replyGaps, [{ rootCommentId: parent.cid, expected: 2, observed: 1 }]);
+      assert.equal(observation.stopReason, 'reply_gap');
+      assert.equal(data.comments.find(c => c.commentId === reply.cid).likes, null);
+      assert.equal(requests.filter(url => url.pathname.includes('/reply/')).length, 1);
+      assert.match(message, /回复缺口/);
+    },
+  },
+  {
+    name: '翻页受限，保留已取得的评论',
+    respond: url => url.searchParams.get('cursor') === '0'
+      ? { comments: [parent], cursor: 20, has_more: 1 } : 403,
+    check(data, message) {
+      assert.deepEqual(data.comments.map(row => row.commentId), [parent.cid]);
+      assert.match(message, /部分/);
+      assert.equal(data.notes[0].commentObservation.stopReason, 'access_denied');
+    },
+  },
+];
+
+async function check(scenario) {
+  const context = await chromium.launchPersistentContext('', {
+    channel: 'chromium', headless: true, args: [
+      '--disable-extensions-except=' + dir, '--load-extension=' + dir,
+      '--host-resolver-rules=MAP * ~NOTFOUND', '--proxy-server=http://127.0.0.1:1',
+      '--proxy-bypass-list=<-loopback>',
+    ],
+  });
+  try {
+    const worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker');
+    const requests = [];
+    await context.route(/^https?:/, route => {
+      const url = new URL(route.request().url());
+      if (scenario.profile && route.request().isNavigationRequest()) return route.fulfill({
+        contentType: 'text/html', body: '<meta charset="utf-8"><div data-e2e="user-detail"><h1>测试作者</h1></div>' +
+          '<div data-e2e="scroll-list"><a href="/video/' + id + '"><img alt="作品一">0<br>作品一</a>' +
+          '<a href="/video/7123456789012345679"><img alt="作品二">13<br>作品二</a></div>',
+      });
+      if (url.pathname.includes('/aweme/post/')) return route.fulfill({
+        json: { has_more: 0, aweme_list: [id, '7123456789012345679'].map(aweme_id => ({
+          aweme_id, desc: '测试作品', statistics: { comment_count: 10 },
+        })) },
+      });
+      if (url.pathname.includes('/aweme/detail/')) return route.fulfill({
+        json: { aweme_detail: { aweme_id: url.searchParams.get('aweme_id'), desc: '测试作品' } },
+      });
+      if (route.request().isNavigationRequest()) return route.fulfill({
+        contentType: 'text/html', body: '<meta charset="utf-8"><div data-e2e="note-detail">' +
+          '<div data-e2e="player-container"><img alt="测试"></div>' +
+          '<a href="/user/Example">测试作者</a><h3>测试作品</h3></div>' + (scenario.html || ''),
+      });
+      if (!url.pathname.includes('/comment/')) return route.fulfill({ status: 404 });
+      requests.push(url);
+      const response = scenario.respond(url, requests);
+      return route.fulfill(typeof response === 'number' ? { status: response } : { json: response });
+    });
+    const tab = context.pages()[0];
+    await tab.goto('https://www.douyin.com' + (scenario.profile ? '/user/MS4wLjABAAAAExample' : '/note/' + id));
+    const click = name => tab.getByRole('button', { name, exact: true }).click();
+    await click(scenario.profile ? '批量评论' : '采集评论');
+    const limit = scenario.profile ? tab.locator('[role=dialog] input').first() : tab.getByRole('textbox', { name: '评论上限' });
+    await limit.fill(String(scenario.limit ?? 3));
+    await click('开始采集');
+    const status = tab.locator('.lgboom-dy-taskbar:is([data-task-state=done],[data-task-state=error]) > div');
+    await status.waitFor({ timeout: 60000 });
+    if (scenario.repeatVisible) {
+      await click('采集评论');
+      await tab.getByRole('textbox', { name: '评论上限' }).fill('1');
+      await click('开始采集');
+      await status.filter({ hasText: '页面已加载的评论 1 条' }).waitFor();
+    }
+    const message = await status.innerText();
+    console.log(scenario.name, message.replaceAll('\n', ' '));
+    if (scenario.checkDashboard) {
+      await tab.locator('.lgboom-dy-btn-group button').first().click();
+      await tab.getByText(/已保存到本机/).filter({ hasNotText: '部分采集' }).first().waitFor();
+      await tab.locator('.lgboom-dy-btn-group button:not([disabled])').first().waitFor();
+    }
+    assert.doesNotMatch(message, /任务未完成/);
+    const popup = await context.newPage();
+    await tab.bringToFront();
+    await popup.goto('chrome-extension://' + new URL(worker.url()).host + '/popup.html');
+    const [download] = await Promise.all([popup.waitForEvent('download'), popup.locator('#btnExport').click()]);
+    scenario.check(JSON.parse(readFileSync(await download.path(), 'utf8')), message, requests);
+    if (scenario.checkDashboard) {
+      const [panel] = await Promise.all([context.waitForEvent('page'), popup.locator('#btnDashboard').click()]);
+      const row = panel.locator('.data-table-notes tbody tr').first();
+      assert.match(await row.innerText(), /部分 2/);
+      const [csv] = await Promise.all([panel.waitForEvent('download'),
+        panel.getByRole('button', { name: '导出 CSV' }).click()]);
+      const result = readFileSync(await csv.path(), 'utf8');
+      assert.match(result, /最近评论采集/);
+      assert.match(result, /回复缺口 · 主评 1，回复 1/);
+      if (process.env.OBS_SCREENSHOT) await panel.screenshot({ path: process.env.OBS_SCREENSHOT });
+    }
+  } finally {
+    await context.close();
+  }
+}
+(async () => {
+  for (const scenario of cases) await check(scenario);
+  console.log('PASS', cases.length);
+})().catch(error => { console.error(error); process.exitCode = 1; });

@@ -311,6 +311,14 @@ export function getExportColumns(tab, allData) {
         { key: 'sourceTier', label: '来源层级' },
         { key: 'createdAt', label: '采集时间' },
       ];
+      if (allData.some(d => d.commentObservation)) {
+        base.push(
+          { key: 'commentObservation', label: '最近评论采集' },
+          { key: 'parentCount', label: '本次主评论' },
+          { key: 'replyCount', label: '本次回复' },
+          { key: 'replyGapCount', label: '已知回复缺口（楼）' },
+        );
+      }
       if (isAllDouyin) {
         return [...base,
           { key: 'searchKeyword', label: '搜索词' },

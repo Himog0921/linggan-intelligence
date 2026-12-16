@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import '../extensionPublicPath.js';
+import { commentObservationLabel } from '../platforms/douyin/commentTaskSupport.js';
 import { runLocalAction } from './localActions.js';
 import { PUBLIC_BROWSER_ORIGIN } from '../linggan/browserConfig.js';
 import { MSG } from '../shared/constants.js';
@@ -437,6 +438,9 @@ export default function App() {
       const headers = columns.map((c) => c.label);
       const rows = filteredData.map((item) => columns.map((c) => {
         let val = item[c.key];
+        if (c.key === 'commentObservation') return val ? commentObservationLabel(val) : '';
+        if (c.key === 'replyGapCount') return item.commentObservation?.replyGaps?.length ?? '';
+        if (c.key === 'parentCount' || c.key === 'replyCount') return item.commentObservation?.[c.key] ?? '';
         if (c.key === 'platform') return val === 'douyin' ? '抖音' : val === 'xhs' ? '小红书' : '—';
         if (c.key === 'video') return item.videoDownloadUrl || item.videoPlayUrl || val || '';
         if (c.key === 'type') return val === 'video' ? '视频' : '图文';
@@ -629,6 +633,14 @@ export default function App() {
     }
     if (col.key === 'type') {
       return val === 'video' ? '视频' : '图文';
+    }
+    if (col.key === 'comments' && item.commentObservation) {
+      const obs = item.commentObservation;
+      const scope = obs.stopReason === 'visible_comments_only' ? '仅已加载' : obs.partial ? '部分' : '本次';
+      return <div title={commentObservationLabel(obs)}>
+        {val ?? '—'}
+        <small style={{ display: 'block', whiteSpace: 'nowrap' }}>{scope} {obs.uniqueCollectedCount}</small>
+      </div>;
     }
     if (['likes', 'collects', 'comments', 'shares', 'fans', 'interactions', 'playCount'].includes(col.key)) {
       return val == null || val === '' ? <span className="media-empty" title="未读取到该数据">—</span> : val;
