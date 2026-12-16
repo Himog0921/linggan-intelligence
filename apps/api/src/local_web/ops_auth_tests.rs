@@ -968,7 +968,8 @@ async fn auth_rejects_invalid_cookie_cross_site_and_storage_failures() {
         StatusCode::SERVICE_UNAVAILABLE,
         "a member lookup failure is operationally distinct from invalid credentials",
     );
-    sqlx::query("DROP TABLE linggan_ops_session")
+    // Hide the session table from logout without breaking the CLI approval foreign key.
+    sqlx::query("ALTER TABLE linggan_ops_session RENAME TO unavailable_ops_session")
         .execute(database.pool())
         .await
         .unwrap();
