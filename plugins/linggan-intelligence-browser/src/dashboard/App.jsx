@@ -284,6 +284,12 @@ export default function App() {
     return allData.filter((item) => currentSelected.has(getItemId(item, currentTab))).length;
   }, [allData, currentSelected, currentTab]);
 
+  function changeFilter(setFilter, value) {
+    setFilter(value);
+    setCurrentPage(1);
+    setCurrentSelected(new Set());
+  }
+
   const toggleSelect = useCallback((id) => {
     const next = new Set(currentSelected);
     if (next.has(id)) next.delete(id);
@@ -431,6 +437,8 @@ export default function App() {
       const headers = columns.map((c) => c.label);
       const rows = filteredData.map((item) => columns.map((c) => {
         let val = item[c.key];
+        if (c.key === 'platform') return val === 'douyin' ? '抖音' : val === 'xhs' ? '小红书' : '—';
+        if (c.key === 'video') return item.videoDownloadUrl || item.videoPlayUrl || val || '';
         if (c.key === 'type') return val === 'video' ? '视频' : '图文';
         if (c.key === 'title') return stripHashtags(String(val || ''));
         if (c.key === 'content') return cleanDisplayBodyText(String(val || ''));
@@ -439,7 +447,7 @@ export default function App() {
         if (c.key === 'dataQuality') return formatDataQualityLabel(val);
         if (c.key === 'qualityReason') return formatQualityReasonLabel(val);
         if (c.key === 'sourceTier') return formatSourceTierLabel(val);
-        if (c.key === 'authorFollowed' || c.key === 'shareRestricted' || c.key === 'followedByMe') return val ? '是' : '否';
+        if (c.key === 'authorFollowed' || c.key === 'shareRestricted' || c.key === 'followedByMe') return val == null ? '—' : val ? '是' : '否';
         if (c.key === 'handle') return getUnifiedAuthorHandle(item);
         if (c.key === 'images') return Array.isArray(val) ? val.join('\n') : '';
         if (c.key === 'atUserList') return Array.isArray(val) ? val.map((v) => `${v.nickname || ''}(${v.userId || ''})`).join('\n') : '';
@@ -580,10 +588,14 @@ export default function App() {
 
   // ===== Tab 切换 =====
   const handleTabChange = useCallback((tab) => {
+    if (tab === currentTab) return;
+    setAllData([]);
+    setSearchKeyword('');
+    setFilterDate('');
     setCurrentTab(tab);
     setCurrentPage(1);
     setFilterType('all');
-  }, []);
+  }, [currentTab]);
 
   // ===== 列定义 =====
   const columns = useMemo(() => getColumns(currentTab, allData), [currentTab, allData]);
@@ -618,9 +630,15 @@ export default function App() {
     if (col.key === 'type') {
       return val === 'video' ? '视频' : '图文';
     }
+    if (['likes', 'collects', 'comments', 'shares', 'fans', 'interactions', 'playCount'].includes(col.key)) {
+      return val == null || val === '' ? <span className="media-empty" title="未读取到该数据">—</span> : val;
+    }
     if (col.key === 'title') {
       const cleanTitle = stripHashtags(String(val || ''));
-      return <span title={String(val || '')}>{truncate(cleanTitle || String(val || ''), 40)}</span>;
+      return <>
+        {item.qualityReason === 'surface_card_only' && <span title="打开作品采集详情">仅摘要 · </span>}
+        <span title={String(val || '')}>{truncate(cleanTitle || String(val || ''), 40)}</span>
+      </>;
     }
     if (col.key === 'content') {
       const cleanContent = cleanDisplayBodyText(String(val || ''));
@@ -639,7 +657,7 @@ export default function App() {
       return <span title={list.join('\n')}>{truncate(list.join(', '), 40)}</span>;
     }
     if (col.key === 'authorFollowed' || col.key === 'shareRestricted' || col.key === 'followedByMe') {
-      return val ? '是' : '否';
+      return val == null ? '—' : val ? '是' : '否';
     }
     if (col.key === 'avatar') {
       if (!val || val === 'undefined' || val === 'null' || imgErrorIds.has(item.id)) return '-';
@@ -700,10 +718,10 @@ export default function App() {
     }
     if (col.key === 'mediaPreview') {
       const thumbRaw = item.cover || item.coverImg || (Array.isArray(item.images) ? item.images[0] : '') || '';
-      const thumb = toDisplayUrl(thumbRaw);
+      const thumb = normalizeUrl(thumbRaw);
       const videoPreviewRaw = item.videoDownloadUrl || item.videoPlayUrl || item.video
         || (Array.isArray(item.videoStreams) ? item.videoStreams.find((s) => s?.url)?.url : '') || '';
-      const videoPreview = toDisplayUrl(videoPreviewRaw);
+      const videoPreview = normalizeUrl(videoPreviewRaw);
       const hasVideo = Boolean(item.video || item.videoDownloadUrl || item.videoPlayUrl
         || (Array.isArray(item.videoStreams) && item.videoStreams.length > 0));
       const mediaCount = (Array.isArray(item.images) ? item.images.length : 0) + (hasVideo ? 1 : 0);
@@ -716,8 +734,7 @@ export default function App() {
           <div className="media-cell">
             <button className="media-thumb-btn media-thumb-fallback"
               onClick={() => setMediaPreview({ open: true, url: videoPreview, title, type: 'video' })}
-            >查看媒体</button>
-            <span className="media-count">{mediaCount} 个（含视频）</span>
+            >预览视频</button>
           </div>
         );
       }
@@ -728,18 +745,18 @@ export default function App() {
           >
             <img className="media-thumb" src={thumb} alt="缩略图" />
           </button>
-          <span className="media-count">{mediaCount} 个{hasVideo ? '（含视频）' : ''}</span>
+          <span className="media-count">{mediaCount ? mediaCount + ' 个' : '封面'}</span>
         </div>
       );
     }
     if (col.key === 'mediaDownloadStatus') {
-      const statusRaw = String(item.mediaDownloadStatus || '待下载');
+      const statusRaw = String(item.mediaDownloadStatus || (getMediaDownloadOptions(item).length ? '待下载' : '无媒体'));
       const summary = item.mediaDownloadSummary || {};
       const failed = Number(summary.failed || 0);
       const success = Number(summary.success || 0);
       const total = Number(summary.total || 0);
       const mapped = getMediaStatusMeta(statusRaw);
-      const tip = `成功 ${success}/${total}，失败 ${failed}`;
+      const tip = !total ? mapped.label : `成功 ${success}/${total}，失败 ${failed}`;
       return <span title={tip} className={`media-status tone-${mapped.tone}`}>{mapped.label}</span>;
     }
     if (col.key === 'atUserList') {
@@ -825,15 +842,16 @@ export default function App() {
         <input
           type="text"
           className="search-input"
-          placeholder="搜索标题 / 正文 / 作者 / 话题..."
+          placeholder={currentTab === 'authors' ? '搜索博主名或账号' : currentTab === 'comments' ? '搜索评论或作者' : '搜索作品、作者或话题'}
+          title={currentTab === 'notes' ? '搜索标题、正文、作者或话题' : undefined}
           value={searchKeyword}
-          onChange={(e) => { setSearchKeyword(e.target.value); setCurrentPage(1); }}
+          onChange={(e) => changeFilter(setSearchKeyword, e.target.value)}
         />
         {currentTab === 'notes' && (
           <select
             className="filter-select"
             value={filterType}
-            onChange={(e) => { setFilterType(e.target.value); setCurrentPage(1); }}
+            onChange={(e) => changeFilter(setFilterType, e.target.value)}
           >
             <option value="all">全部</option>
             <option value="normal">图文</option>
@@ -845,15 +863,15 @@ export default function App() {
           value={sortByTime}
           onChange={(e) => { setSortByTime(e.target.value); setCurrentPage(1); }}
         >
-          <option value="desc">按采集时间: 最新</option>
-          <option value="asc">按采集时间: 最早</option>
+          <option value="desc">最新采集</option>
+          <option value="asc">最早采集</option>
         </select>
         <input
           type="date"
           className="filter-select"
           title="按采集日期筛选"
           value={filterDate}
-          onChange={(e) => { setFilterDate(e.target.value); setCurrentPage(1); }}
+          onChange={(e) => changeFilter(setFilterDate, e.target.value)}
         />
         <div className="toolbar-actions">
           <button
@@ -933,7 +951,7 @@ export default function App() {
                 {columns.map((col) => (
                   <th key={col.key} className={col.className}>{col.label}</th>
                 ))}
-                <th>操作</th>
+                <th className="actions-cell">操作</th>
               </tr>
             </thead>
             <tbody>
@@ -955,7 +973,7 @@ export default function App() {
                       </td>
                     ))}
                     <td className="actions-cell">
-                      {currentTab === 'notes' && (
+                      {currentTab === 'notes' && getMediaDownloadOptions(item).length > 0 && (
                         <button
                           className="download-btn"
                           onClick={async (e) => {
@@ -1140,7 +1158,7 @@ export default function App() {
             }}>×</button>
             <div className="media-preview-title">{mediaPreview.title || '媒体预览'}</div>
             {mediaPreview.type === 'video' ? (
-              <video className="media-preview-video" src={mediaPreview.url} controls playsinline style={{ display: 'block', maxWidth: '78vw', maxHeight: '72vh', borderRadius: '12px' }} />
+              <video className="media-preview-video" src={mediaPreview.url} controls playsInline style={{ display: 'block', maxWidth: '78vw', maxHeight: '72vh', borderRadius: '12px' }} />
             ) : (
               <img className="media-preview-image" src={mediaPreview.url} alt={mediaPreview.title} />
             )}

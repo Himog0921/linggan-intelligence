@@ -748,6 +748,25 @@ export async function discoverDouyinSearchTargets({
   return targets.slice(0, maxCount);
 }
 
+export function visibleProfileCards(links) {
+  const cards = new Map();
+  for (const link of links) {
+    const match = link.href.match(/^https:\/\/www\.douyin\.com\/(note|video)\/(\d{15,22})(?:[?#/]|$)/);
+    if (!match || cards.has(match[2]) || !link.getBoundingClientRect().width) continue;
+    const image = link.querySelector('img');
+    const [count, ...lines] = link.innerText.trim().split(/\n+/);
+    const titleHint = image?.alt?.trim() || lines.join(' ').trim();
+    if (!titleHint) continue;
+    cards.set(match[2], {
+      key: match[2], awemeId: match[2], href: link.href, titleHint,
+      likes: /^\d+(?:\.\d+)?[万亿]?$/.test(count) ? parseCount(count) : null,
+      type: match[1] === 'note' ? 'normal' : 'video',
+      cover: image?.currentSrc || image?.src || '', cardOnly: true,
+    });
+  }
+  return [...cards.values()];
+}
+
 export async function discoverDouyinBatchTargets({
   maxCount = 20,
   topByLikes = false,

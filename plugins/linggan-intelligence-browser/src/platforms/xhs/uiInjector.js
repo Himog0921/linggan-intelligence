@@ -1,3 +1,4 @@
+import { getCurrentTheme } from '../../themes/themeManager.js';
 import { detectPageType } from './pageDetector.js';
 import { PAGE_TYPE, COMMENT_DEPTH_MODE } from '../../shared/constants.js';
 import { renderButtonGroup, unmountButtonGroup } from '../../content/components/ButtonGroup.jsx';
@@ -52,7 +53,7 @@ function injectNoteDetailButtons() {
     margin: '0',
     flexDirection: 'column',
     alignItems: 'stretch',
-    minWidth: '180px',
+    width: '168px',
   });
 
   renderButtonGroup(container, {
@@ -60,13 +61,13 @@ function injectNoteDetailButtons() {
     brandVariant: 'banner',
     floatingKey: 'xhs.note-detail',
     buttons: [
-      { text: '采集当前笔记', action: 'collectNote', style: 'primary' },
-      { text: '人工采集并下载媒体', action: 'collectNoteWithManualMedia', style: 'secondary' },
-      { text: '采集当前评论', action: 'collectComment', style: 'secondary' },
-      { text: '下载评论图片', action: 'collectCommentImages', style: 'secondary' },
+      { text: '采集作品', icon: 'collect', action: 'collectNote', style: 'primary' },
+      { text: '下载媒体', icon: 'download', action: 'collectNoteWithManualMedia', style: 'secondary' },
+      { text: '采集评论', icon: 'comment', action: 'collectComment', style: 'secondary' },
+      { text: '评论图片', icon: 'image', action: 'collectCommentImages', style: 'secondary' },
     ],
     containerStyle: { flexDirection: 'column', alignItems: 'stretch', boxShadow: 'none' },
-    brandStyle: { marginRight: '0', marginBottom: '10px', justifyContent: 'center', width: '100%' },
+    brandStyle: { marginRight: '0', marginBottom: '2px', justifyContent: 'center', width: '100%' },
     buttonStyle: { width: '100%' },
   });
 
@@ -83,9 +84,9 @@ function injectBatchButtons(mode) {
   renderButtonGroup(container, {
     platform: 'xhs',
     buttons: [
-      { text: '按目标发现', action: 'discoverSurface', style: 'primary', data: { mode } },
-      { text: '批量笔记', action: 'batchNotes', style: 'primary', data: { mode } },
-      { text: '批量评论', action: 'batchComments', style: 'secondary', data: { mode } },
+      { text: '批量作品', icon: 'note', action: 'batchNotes', style: 'primary', data: { mode } },
+      { text: '批量评论', icon: 'comment', action: 'batchComments', style: 'secondary', data: { mode } },
+      { text: '发现作品', icon: 'collect', action: 'discoverSurface', style: 'secondary', data: { mode } },
     ],
     containerStyle: {
       padding: '8px 14px',
@@ -109,13 +110,12 @@ function injectBatchButtons(mode) {
 }
 
 function injectProfileButtons() {
-  const isNarrow = window.innerWidth <= 1200;
   const container = document.createElement('div');
   container.className = 'lgboom-btn-group';
   Object.assign(container.style, {
     position: 'fixed',
-    top: isNarrow ? '86px' : '96px',
-    right: isNarrow ? '12px' : '18px',
+    top: '88px',
+    right: '20px',
     zIndex: '2147483640',
     margin: '0',
   });
@@ -125,12 +125,11 @@ function injectProfileButtons() {
     compact: true,
     floatingKey: 'xhs.profile',
     buttons: [
-      { text: '采集博主', action: 'collectAuthor', style: 'primary' },
-      { text: '按目标发现', action: 'discoverSurface', style: 'secondary', data: { mode: 'profile' } },
-      { text: '批量笔记', action: 'batchNotes', style: 'secondary', data: { mode: 'profile' } },
-      { text: '批量评论', action: 'batchComments', style: 'secondary', data: { mode: 'profile' } },
+      { text: '采集博主', icon: 'author', action: 'collectAuthor', style: 'primary' },
+      { text: '批量作品', icon: 'note', action: 'batchNotes', style: 'secondary', data: { mode: 'profile' } },
+      { text: '批量评论', icon: 'comment', action: 'batchComments', style: 'secondary', data: { mode: 'profile' } },
+      { text: '发现作品', icon: 'collect', action: 'discoverSurface', style: 'secondary', data: { mode: 'profile' } },
     ],
-    buttonStyle: { padding: '7px 12px', fontSize: '13px', borderRadius: '8px', boxShadow: '1px 1px 0 #121212', whiteSpace: 'nowrap' },
   });
 
   document.body.appendChild(container);
@@ -155,8 +154,8 @@ export function togglePauseResumeButtons(isPaused) {
 function resolveTaskLabel(taskType = '') {
   if (taskType === 'singleComments') return '当前评论';
   if (taskType === 'batchComments') return '批量评论';
-  if (taskType === 'commentImages') return '评论图片区';
-  return '批量笔记';
+  if (taskType === 'commentImages') return '评论图片';
+  return '批量作品';
 }
 
 export function ensureTaskControlBar() {
@@ -170,9 +169,7 @@ export function ensureTaskControlBar() {
     right: '20px',
     bottom: '24px',
     zIndex: '2147483646',
-    width: '320px',
-    minHeight: '182px',
-    padding: '12px',
+    width: 'min(320px, calc(100vw - 40px))',
     display: 'none',
     boxSizing: 'border-box',
   });
@@ -180,7 +177,7 @@ export function ensureTaskControlBar() {
   document.body.appendChild(bar);
   renderTaskControlBar(bar, {
     title: '小红书任务控制台',
-    theme: 'default',
+    theme: getCurrentTheme(),
     platform: 'xhs',
     visible: false,
   });
@@ -209,7 +206,7 @@ export function updateTaskControlBar(state = {}) {
     current,
     total,
     message,
-    theme: 'default',
+    theme: getCurrentTheme(),
     platform: 'xhs',
   });
 

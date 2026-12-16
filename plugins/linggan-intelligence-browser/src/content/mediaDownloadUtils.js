@@ -72,11 +72,19 @@ export function normalizeCandidates(candidates = []) {
   return dedup.sort((a, b) => candidatePriority(a) - candidatePriority(b));
 }
 
+export function mediaFilename(filename, mimeType) {
+  const ext = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp',
+    'image/gif': 'gif', 'image/avif': 'avif', 'video/mp4': 'mp4', 'video/webm': 'webm' }[
+    String(mimeType || '').split(';')[0].trim().toLowerCase()
+  ];
+  return ext ? filename.replace(/\.[a-z0-9]{2,5}$/i, '.' + ext) : filename;
+}
+
 export function downloadBlob(blob, filename) {
   const objectUrl = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = objectUrl;
-  a.download = filename;
+  a.download = mediaFilename(filename, blob.type);
   a.click();
   const cleanupTimer = setTimeout(() => URL.revokeObjectURL(objectUrl), 30000);
   cleanupTimer?.unref?.();

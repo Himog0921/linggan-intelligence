@@ -46,13 +46,13 @@ function PublicConnection({ station, onPair, onExport, onTest, testing }) {
             </div>
           </form>
         )}
-        <button type="button" className="popup-btn outline small" onClick={async () => {
+        {paired && <button type="button" className="popup-btn outline small" onClick={async () => {
           try {
             setMessage(await onExport() ? '已导出本机待交付材料。' : '本机没有待交付材料。');
           } catch {
             setMessage('本机待交付材料暂时无法读取。');
           }
-        }}>导出待交付材料</button>
+        }}>导出待交付材料</button>}
         {(message || station?.authorizationMessage) && <p role="status">{message || station.authorizationMessage}</p>}
         {paired && <dl className="station-diagnostic-grid">
           <div className="station-diagnostic-item"><dt>工位</dt><dd>{station.stationName}</dd></div>
@@ -90,7 +90,7 @@ export default function FlywheelSection({
     ? (executionStation?.stationAccepting === true ? '自动接活' : '已暂停')
     : (stationState === 'awaiting_claim' ? '待认领' : '未确认');
   const stationHint = stationMatched
-    ? `这台插件已匹配 Intelligence 工位「${stationName}」。名称由服务端确认；插件只回显，不用本地名称建立身份。`
+    ? '派发任务使用下方工位。'
     : String(executionStation?.authorizationMessage || 'Linggan 工位状态当前未读取。');
 
   return (
@@ -99,7 +99,6 @@ export default function FlywheelSection({
         <div className="section-heading">
           <h2>Linggan Intelligence</h2>
           <div className="flywheel-heading-side">
-            <div className="flywheel-preset-row"><span className="flywheel-preset-chip active">本机 3001</span></div>
             <span id="flywheelStatus" className={`flywheel-status ${flywheelStatus}`}>{statusText}</span>
           </div>
         </div>
@@ -114,7 +113,6 @@ export default function FlywheelSection({
             {testing ? '检查中…' : '检查连接'}
           </button>
         </div>
-        <p className="station-hint">旧插件的完整操作界面已迁入 Linggan；这里仅连接本机 Linggan，不会再连接内容工作台。</p>
       </div>
 
       <div className="station-panel">
@@ -127,21 +125,10 @@ export default function FlywheelSection({
           <div className="station-diagnostic-grid">
             <div className="station-diagnostic-item"><span>匹配工位名</span><strong data-linggan-station-name>{stationMatched ? stationName : '尚未匹配'}</strong></div>
             <div className="station-diagnostic-item"><span>接活模式</span><strong>{executionStation?.stationAccepting === true ? '认领后自动接活' : executionStation?.stationAccepting === false ? '人工暂停' : '未知'}</strong></div>
-            <div className="station-diagnostic-item"><span>旧工作台连接</span><strong>已切断</strong></div>
-            <div className="station-diagnostic-item"><span>名称真源</span><strong>Intelligence 工位</strong></div>
           </div>
         </div>
       </div>
 
-      <div className="station-panel">
-        <div className="station-title-row">
-          <span style={{ fontSize: '12px', fontWeight: 900 }}>本机暂存与恢复</span>
-          <span id="stationStatus" className="flywheel-status unconfigured">浏览器本地</span>
-        </div>
-        <p id="stationHint" className="station-hint">
-          原插件的本地暂存、恢复、Dashboard 与页面控件仍随包保留；待交付不等于 Linggan 已接纳，交付回执才决定最终状态。
-        </p>
-      </div>
     </div>
   );
 }

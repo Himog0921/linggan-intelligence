@@ -1,24 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { mountDialog, unmountDialog } from './dialogShared.js';
-
-const OVERLAY_STYLE = {
-  position: 'fixed',
-  inset: 0,
-  background: 'rgba(0,0,0,0.45)',
-  zIndex: '2147483647',
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-};
+import { mountDialog, unmountDialog, NEO_OVERLAY_STYLE, NEO_PANEL_STYLE } from './dialogShared.js';
 
 const PANEL_STYLE = {
-  background: '#fff',
-  borderRadius: '16px',
-  padding: '32px 36px',
-  boxShadow: '0 8px 32px rgba(0,0,0,0.2)',
-  maxWidth: '380px',
-  width: '90%',
-  fontFamily: "-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif",
+  ...NEO_PANEL_STYLE, boxSizing: 'border-box', color: '#121212', textAlign: 'left',
+  background: '#fff8da', maxWidth: '440px', padding: '20px',
+  maxHeight: 'calc(100vh - 32px)', overflowY: 'auto',
 };
 
 function hasValue(value) {
@@ -111,11 +97,11 @@ function MediaDownloadDialog({ note, mediaCount, noteType, onResolve }) {
   };
 
   return (
-    <div style={OVERLAY_STYLE} onClick={(e) => { if (e.target === e.currentTarget) onResolve(false); }}>
+    <div style={NEO_OVERLAY_STYLE} onClick={(e) => { if (e.target === e.currentTarget) onResolve(false); }}>
       <div style={PANEL_STYLE} role="dialog" aria-modal="true">
-        <div style={{ fontSize: '20px', fontWeight: 700, color: '#333', marginBottom: '8px' }}>下载媒体文件</div>
+        <div style={{ fontSize: '20px', fontWeight: 700, color: '#333', marginBottom: '8px' }}>下载媒体</div>
         <div style={{ fontSize: '14px', color: '#666', marginBottom: '20px' }}>
-          该笔记包含 <strong>{totalCount}</strong> 个可下载媒体文件
+          {totalCount ? '已选 ' + selectedCount + ' / ' + totalCount + ' 个文件' : '暂未读取到媒体，请等图片加载或播放视频后重试。'}
         </div>
         <div style={{ display: 'grid', gap: '10px', marginBottom: '22px' }}>
           {options.map((item) => {
@@ -128,17 +114,17 @@ function MediaDownloadDialog({ note, mediaCount, noteType, onResolve }) {
                   alignItems: 'center',
                   gap: '10px',
                   padding: '10px 12px',
-                  border: `1px solid ${checked ? '#ff4757' : '#e5e5e5'}`,
+                  border: `1px solid ${checked ? '#3bb8d8' : '#e5e5e5'}`,
                   borderRadius: '10px',
                   cursor: 'pointer',
-                  background: checked ? '#fff5f6' : '#fff',
+                  background: checked ? '#f2fcff' : '#fff',
                 }}
               >
                 <input
                   type="checkbox"
                   checked={checked}
                   onChange={() => toggle(item.value)}
-                  style={{ width: '16px', height: '16px', accentColor: '#ff4757' }}
+                  style={{ width: '16px', height: '16px', accentColor: '#3bb8d8' }}
                 />
                 <span style={{ flex: 1, fontSize: '14px', color: '#333', fontWeight: 600 }}>{item.label}</span>
                 <span style={{ fontSize: '13px', color: '#777' }}>{item.count} 个</span>
@@ -151,9 +137,9 @@ function MediaDownloadDialog({ note, mediaCount, noteType, onResolve }) {
             type="button"
             onClick={() => onResolve(false)}
             style={{
-              background: '#f0f0f0',
+              background: '#fff',
               color: '#555',
-              border: 'none',
+              flex: 1, border: '2px solid #121212', boxShadow: '2px 2px 0 #121212',
               borderRadius: '8px',
               padding: '10px 22px',
               fontSize: '14px',
@@ -161,16 +147,16 @@ function MediaDownloadDialog({ note, mediaCount, noteType, onResolve }) {
               cursor: 'pointer',
             }}
           >
-            不用了
+            取消
           </button>
           <button
             type="button"
             onClick={submit}
             disabled={selectedCount === 0}
             style={{
-              background: selectedCount === 0 ? '#d8d8d8' : '#ff4757',
-              color: '#fff',
-              border: 'none',
+              background: selectedCount === 0 ? '#d8d8d8' : '#3bb8d8',
+              color: '#121212',
+              flex: 1, border: '2px solid #121212', boxShadow: '2px 2px 0 #121212',
               borderRadius: '8px',
               padding: '10px 22px',
               fontSize: '14px',

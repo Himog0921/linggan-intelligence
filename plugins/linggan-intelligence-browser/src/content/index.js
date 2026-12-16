@@ -397,6 +397,7 @@ async function dispatchProducerRuntimeAction(action, message) {
       [LINGGAN_RUNTIME_ACTION.COLLECT_CURRENT_AUTHOR]: 'dy_collectAuthor',
       [LINGGAN_RUNTIME_ACTION.START_BATCH_CONTENT]: 'dy_batchVideos',
       [LINGGAN_RUNTIME_ACTION.START_BATCH_COMMENTS]: 'dy_batchComments',
+      [LINGGAN_RUNTIME_ACTION.OPEN_MEDIA_DIALOG]: 'dy_downloadVideo',
       [LINGGAN_RUNTIME_ACTION.ACQUIRE_COMMENT_MEDIA]: 'dy_collectCommentImages',
       [LINGGAN_RUNTIME_ACTION.PAUSE_ACTIVE_BATCH]: 'dy_pauseBatch',
       [LINGGAN_RUNTIME_ACTION.RESUME_ACTIVE_BATCH]: 'dy_resumeBatch',
@@ -409,6 +410,7 @@ async function dispatchProducerRuntimeAction(action, message) {
       [LINGGAN_RUNTIME_ACTION.DISCOVER_SURFACE]: 'discoverSurface',
       [LINGGAN_RUNTIME_ACTION.START_BATCH_CONTENT]: 'batchNotes',
       [LINGGAN_RUNTIME_ACTION.START_BATCH_COMMENTS]: 'batchComments',
+      [LINGGAN_RUNTIME_ACTION.OPEN_MEDIA_DIALOG]: 'collectNoteWithManualMedia',
       [LINGGAN_RUNTIME_ACTION.ACQUIRE_COMMENT_MEDIA]: 'collectCommentImages',
       [LINGGAN_RUNTIME_ACTION.PAUSE_ACTIVE_BATCH]: 'pauseBatch',
       [LINGGAN_RUNTIME_ACTION.RESUME_ACTIVE_BATCH]: 'resumeBatch',
@@ -493,6 +495,12 @@ chrome.runtime.onMessage.addListener((message = {}, _sender, sendResponse) => {
   }
   if (action === LINGGAN_RUNTIME_ACTION.TOGGLE_DASHBOARD || action === LINGGAN_RUNTIME_ACTION.GET_STATS) {
     sendToBackground(action).then(sendResponse).catch(error => sendResponse({ success: false, message: error.message }));
+    return true;
+  }
+  if (action === LINGGAN_RUNTIME_ACTION.OPEN_MEDIA_DIALOG && !message.taskSpec) {
+    // The chooser lives on the page and stays open after the toolbar popup closes.
+    void dispatchProducerRuntimeAction(action, message).catch(error => showToast(error.message, 'error'));
+    sendResponse({ success: true, state: 'media_dialog_requested' });
     return true;
   }
   if ([

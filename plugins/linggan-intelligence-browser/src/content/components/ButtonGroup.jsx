@@ -98,7 +98,7 @@ function ButtonGroup({
   const btnPrefix = isDy ? 'lgboom-dy-btn' : 'lgboom-btn';
   const isBannerBrand = brandVariant === 'banner';
   const isFloating = Boolean(floatingKey);
-  const logoHeight = isBannerBrand ? (compact ? 28 : 34) : (compact ? 44 : 54);
+  const logoHeight = isBannerBrand ? 28 : (compact ? 36 : 44);
   const bannerShellStyle = isBannerBrand
     ? {
         display: 'inline-flex',
@@ -112,44 +112,21 @@ function ButtonGroup({
       }
     : null;
 
-  const groupBase = isAc
-    ? {
-        display: 'flex',
-        gap: compact ? '6px' : '8px',
-        padding: compact ? '10px 12px' : '12px 16px',
-        background: '#f2f2f2',
-        borderRadius: '5px',
-        border: '1px solid #ddd',
-        alignItems: 'center',
-        boxShadow: '0 2px 8px rgba(0,0,0,0.06)',
-      }
-    : {
-        display: 'flex',
-        gap: compact ? '6px' : '8px',
-        padding: compact ? '10px 12px' : '12px 16px',
-        background: DEFAULT_TOKENS.surface,
-        borderRadius: '12px',
-        border: `3px solid ${DEFAULT_TOKENS.line}`,
-        alignItems: 'center',
-        boxShadow: compact ? '3px 3px 0 #121212' : '5px 5px 0 #121212',
-      };
-
-  const brandBase = isAc
-    ? {
-        fontWeight: 700,
-        fontSize: compact ? 13 : 14,
-        color: '#4f4f4f',
-        fontFamily: "'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif",
-        marginRight: compact ? 6 : isDy ? 0 : 12,
-      }
-    : {
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'flex-start',
-        flex: '0 0 auto',
-        padding: '1px 0',
-        marginRight: compact ? 8 : isDy ? 0 : 10,
-      };
+  const groupBase = {
+    display: 'flex', alignItems: 'center', boxSizing: 'border-box',
+    maxWidth: 'calc(100vw - 40px)', flexWrap: isBannerBrand ? 'nowrap' : 'wrap',
+    gap: '8px', padding: compact ? '9px 12px' : '12px',
+    background: isAc ? '#f2f2f2' : DEFAULT_TOKENS.surface,
+    borderRadius: isAc ? '6px' : '14px',
+    border: isAc ? '1px solid #ddd' : '3px solid ' + DEFAULT_TOKENS.line,
+    boxShadow: isAc ? '0 2px 8px rgba(0,0,0,0.06)' : '3px 3px 0 #121212',
+    fontFamily: "'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif",
+    fontSize: '13px', fontWeight: 700, lineHeight: 1.4, color: '#121212',
+  };
+  const brandBase = {
+    display: 'flex', alignItems: 'center', justifyContent: 'center', flex: '0 0 auto',
+    marginRight: isBannerBrand ? 0 : 4, minHeight: '28px',
+  };
 
   useEffect(() => () => {
     if (pendingTimerRef.current) clearTimeout(pendingTimerRef.current);
@@ -275,20 +252,7 @@ function ButtonGroup({
           ...brandStyle,
         }}
       >
-        {isAc ? (
-          isDy ? (
-            <>
-              <span style={{ display: 'block', marginBottom: '2px', fontSize: '11px', fontWeight: 700 }}>
-                灵感爆爆爆
-              </span>
-              <span style={{ fontSize: '9px', color: '#888', fontFamily: 'sans-serif', fontWeight: 400 }}>
-                抖音
-              </span>
-            </>
-          ) : (
-            '灵感爆爆爆'
-          )
-        ) : (
+        {isAc ? '灵感爆爆爆' : (
           logoFailed ? (
             <span
               style={{
@@ -359,119 +323,41 @@ function ButtonGroup({
         const btnClass = `${btnPrefix} ${btnPrefix}-${style}`;
         const isPending = pendingAction === action;
 
-        if (isAc) {
-          const cm = AC_COLORS[style] || AC_COLORS.secondary;
-          return (
-            <button
-              key={action}
-              className={btnClass}
-              data-action={action}
-              data-params={data ? JSON.stringify(data) : undefined}
-              style={{
-                border: `1px solid ${cm.border}`,
-                borderRadius: '5px',
-                padding: isDy ? '8px 14px' : '8px 16px',
-                fontSize: isDy ? '12px' : '13px',
-                fontWeight: 700,
-                cursor: isPending ? 'progress' : 'pointer',
-                transition: 'background-position 300ms ease,transform 0.15s ease,box-shadow 0.15s ease',
-                boxShadow: isPending ? '0 1px 2px rgba(0,0,0,0.06)' : '0 2px 4px rgba(0,0,0,0.06)',
-                color: '#4f4f4f',
-                backgroundImage: `linear-gradient(to right, ${cm.grad}, white)`,
-                backgroundSize: '200% 100%',
-                backgroundPosition: isPending ? 'right 75% top 0' : 'right 0 top 0',
-                fontFamily: "'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif",
-                whiteSpace: 'nowrap',
-                opacity: isPending ? 0.86 : 1,
-                ...buttonStyle,
-              }}
-              disabled={isPending}
-              onClick={() => acknowledgeAction(action)}
-              onMouseEnter={(e) => {
-                if (isPending) return;
-                e.currentTarget.style.backgroundPosition = 'right 40% top 0';
-                e.currentTarget.style.transform = 'translateY(-1px)';
-                e.currentTarget.style.boxShadow = '0 4px 8px rgba(0,0,0,0.08)';
-              }}
-              onMouseLeave={(e) => {
-                e.currentTarget.style.backgroundPosition = 'right 0 top 0';
-                e.currentTarget.style.transform = 'translateY(0)';
-                e.currentTarget.style.boxShadow = '0 2px 4px rgba(0,0,0,0.06)';
-              }}
-              onMouseDown={(e) => {
-                if (isPending) return;
-                e.currentTarget.style.backgroundPosition = 'right 100% top 0';
-                e.currentTarget.style.transform = 'translateY(0)';
-              }}
-              onMouseUp={(e) => {
-                if (isPending) return;
-                e.currentTarget.style.backgroundPosition = 'right 40% top 0';
-                e.currentTarget.style.transform = 'translateY(-1px)';
-              }}
-            >
-              {iconName && (
-                <span
-                  dangerouslySetInnerHTML={{ __html: icon(iconName, { size: 14 }) }}
-                  style={{ marginRight: '4px', verticalAlign: 'middle' }}
-                />
-              )}
-              <span style={{ verticalAlign: 'middle' }}>{text}</span>
-            </button>
-          );
-        }
-
+        const cm = AC_COLORS[style] || AC_COLORS.secondary;
         const bg = style === 'primary' ? '#3bb8d8' : style === 'danger' ? '#e03e3e' : '#fff';
         return (
           <button
             key={action}
+            type="button"
             className={btnClass}
             data-action={action}
             data-params={data ? JSON.stringify(data) : undefined}
             style={{
-              border: `2px solid ${DEFAULT_TOKENS.line}`,
-              borderRadius: '9px',
-              padding: isDy ? '8px 14px' : '8px 16px',
-              fontSize: isDy ? '12px' : '13px',
-              fontWeight: 800,
+              appearance: 'none', display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+              boxSizing: 'border-box', margin: 0, padding: '0 12px', gap: '6px', height: '36px',
+              whiteSpace: 'nowrap', fontSize: '13px', fontWeight: 700, lineHeight: 1,
+              fontFamily: groupBase.fontFamily, letterSpacing: 'normal',
+              border: isAc ? '1px solid ' + cm.border : '2px solid ' + DEFAULT_TOKENS.line,
+              borderRadius: isAc ? '5px' : '9px',
+              background: isAc ? 'linear-gradient(to right,' + cm.grad + ',white)' : bg,
+              color: isAc ? '#343434' : '#121212',
+              boxShadow: isAc ? '0 2px 4px rgba(0,0,0,0.06)' : '2px 2px 0 #121212',
               cursor: isPending ? 'progress' : 'pointer',
-              transition: 'transform 0.12s ease,box-shadow 0.12s ease,background 0.12s ease',
-              boxShadow: isPending ? `1px 1px 0 ${DEFAULT_TOKENS.line}` : `2px 2px 0 ${DEFAULT_TOKENS.line}`,
-              background: bg,
-              color: DEFAULT_TOKENS.ink,
-              fontFamily: "'Arial Black','Segoe UI',sans-serif",
-              whiteSpace: 'nowrap',
-              opacity: isPending ? 0.88 : 1,
+              opacity: isPending ? 0.75 : 1, transition: 'transform 120ms ease',
               ...buttonStyle,
             }}
             disabled={isPending}
             onClick={() => acknowledgeAction(action)}
-            onMouseEnter={(e) => {
-              if (isPending) return;
-              e.currentTarget.style.transform = 'translate(-1px,-1px)';
-              e.currentTarget.style.boxShadow = '3px 3px 0 #121212';
-            }}
-            onMouseLeave={(e) => {
-              e.currentTarget.style.transform = 'translate(0,0)';
-              e.currentTarget.style.boxShadow = '2px 2px 0 #121212';
-            }}
-            onMouseDown={(e) => {
-              if (isPending) return;
-              e.currentTarget.style.transform = 'translate(1px,1px)';
-              e.currentTarget.style.boxShadow = '1px 1px 0 #121212';
-            }}
-            onMouseUp={(e) => {
-              if (isPending) return;
-              e.currentTarget.style.transform = 'translate(-1px,-1px)';
-              e.currentTarget.style.boxShadow = '3px 3px 0 #121212';
-            }}
+            onMouseEnter={e => { e.currentTarget.style.transform = 'translateY(-1px)'; }}
+            onMouseDown={e => { e.currentTarget.style.transform = 'translateY(1px)'; }}
+            onMouseUp={e => { e.currentTarget.style.transform = ''; }}
+            onMouseLeave={e => { e.currentTarget.style.transform = ''; }}
           >
             {iconName && (
-              <span
-                dangerouslySetInnerHTML={{ __html: icon(iconName, { size: 14 }) }}
-                style={{ marginRight: '4px', verticalAlign: 'middle' }}
-              />
+              <span aria-hidden="true" style={{ display: 'flex', width: 16, height: 16 }}
+                dangerouslySetInnerHTML={{ __html: icon(iconName, { size: 16 }) }} />
             )}
-            <span style={{ verticalAlign: 'middle' }}>{text}</span>
+            <span>{text}</span>
           </button>
         );
       })}

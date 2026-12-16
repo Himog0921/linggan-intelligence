@@ -77,7 +77,7 @@ function createPageTypeCheck(expected, actual) {
     name: 'pageType',
     ok: Array.isArray(expected) ? expected.includes(actual) : actual === expected,
     selector: expectedLabel,
-    detail: actual,
+    detail: ({ detail: '详情页', profile: '博主页', search: '搜索页' })[actual] || actual,
     verifiedAt: SELECTOR_VERIFIED_AT,
   });
 }
@@ -151,7 +151,7 @@ function runDetailPreflight(action, ctx) {
     'detailDom',
     DETAIL_SIGNAL_SELECTORS,
     document,
-    'video/detail metadata',
+    '作品信息',
   );
   if (!detailCheck.ok) {
     return createSelectorMissingResult(action, ctx, '当前页面缺少抖音详情页信号，建议刷新页面后重试', [pageCheck, detailCheck]);
@@ -174,7 +174,7 @@ function runProfilePreflight(action, ctx) {
     'profileDom',
     PROFILE_SIGNAL_SELECTORS,
     document,
-    'author header',
+    '博主信息',
   );
   if (!profileCheck.ok) {
     return createSelectorMissingResult(action, ctx, '当前页面缺少抖音博主信息信号，建议刷新页面后重试', [pageCheck, profileCheck]);
@@ -198,7 +198,7 @@ function runBatchPreflight(action, ctx) {
       'profileListDom',
       PROFILE_LIST_SIGNAL_SELECTORS,
       document,
-      'profile list',
+      '作品列表',
     );
     if (!profileListCheck.ok) {
       return createSelectorMissingResult(action, ctx, '当前博主页未识别到作品列表信号，建议滚动加载后重试', [pageCheck, profileListCheck]);
@@ -292,7 +292,7 @@ export function runDouyinSelectorBootstrapProbe(
       'detailDom',
       DETAIL_SIGNAL_SELECTORS,
       document,
-      'video/detail metadata',
+      '作品信息',
     );
     return finalizeAndPublish(action, ctx, detailCheck.ok
       ? {
@@ -314,7 +314,7 @@ export function runDouyinSelectorBootstrapProbe(
       'profileDom',
       PROFILE_SIGNAL_SELECTORS,
       document,
-      'author header',
+      '博主信息',
     );
     return finalizeAndPublish(action, ctx, profileCheck.ok
       ? {

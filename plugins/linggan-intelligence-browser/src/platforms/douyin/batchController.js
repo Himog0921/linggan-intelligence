@@ -10,6 +10,7 @@ import {
   createDouyinBatchRun,
   createDouyinBatchPacer,
   discoverDouyinBatchTargets,
+  visibleProfileCards,
 } from './batchDiscovery.js';
 import {
   createLocalExecutionHeartbeatReporter,
@@ -22,7 +23,7 @@ import {
   buildDouyinBatchVideosRunPatch,
   resolveBatchResumeState,
 } from '../../linggan/localExecutionSupport.js';
-import { pauseForDouyinSecurityChallenge } from './securityChallenge.js';
+import { detectDouyinSecurityChallenge, pauseForDouyinSecurityChallenge } from './securityChallenge.js';
 
 const reportHeartbeat = createLocalExecutionHeartbeatReporter({ localExecutionStore });
 
@@ -420,6 +421,17 @@ export async function batchCollectDouyinProfileVideos({
           }
           continue;
         }
+        // An unavailable list endpoint must not turn a card into a fabricated detail.
+        // Only manual profile reads can retain summaries already displayed in the UI.
+        if (isProfile && !monitorMeta && !externalTaskMeta.externalTaskId && !shouldStop()
+            && !detectDouyinSecurityChallenge() && (error instanceof SyntaxError || /HTTP 403/.test(error.message))) {
+          const cards = visibleProfileCards(document.querySelectorAll(
+            '[data-e2e="scroll-list"] a[href*="/video/"], [data-e2e="scroll-list"] a[href*="/note/"]',
+          ));
+          const available = topByLikes ? cards.filter(c => c.likes != null).sort((a, b) => b.likes - a.likes) : cards;
+          targets = available.slice(0, safeMaxCount);
+          if (targets.length) break;
+        }
         throw error;
       }
     }
@@ -432,6 +444,24 @@ export async function batchCollectDouyinProfileVideos({
         itemsFailed: 0,
       });
       return { ok: false, error, collectionRunId: run.collectionRunId };
+    }
+
+    if (targets[0].cardOnly) {
+      const records = buildDouyinSurfaceNoteRecords(targets, { collectionRunId: run.collectionRunId })
+        .map((record, index) => ({
+          ...record, type: targets[index].type, qualityReason: 'surface_card_only',
+          authorId: page.userId, authorName: document.title.match(/^(.+?)的抖音/)?.[1]?.trim() || '',
+          content: '', bodyText: '', publishedAt: null,
+          likes: targets[index].likes, comments: null, collects: null, shares: null,
+          images: [], imageCandidates: [], mediaDownloadStatus: '仅列表封面',
+        }));
+      await noteStore.bulkUpsert(records);
+      const summary = { itemsPlanned: targets.length, itemsSucceeded: records.length, itemsFailed: 0,
+        targetIds: targets.map(t => t.awemeId) };
+      await localExecutionStore.markDone(run.collectionRunId, summary);
+      onProgress?.({ current: records.length, total: safeMaxCount, message: '仅保存页面上的作品摘要' });
+      return { ok: true, success: records.length, failed: 0, total: targets.length, results: targets,
+        stopped: false, collectionRunId: run.collectionRunId };
     }
 
     if (surfaceOnly && monitorMeta) {
@@ -640,7 +670,7 @@ export async function batchCollectDouyinProfileVideos({
 
     const finalLabel = stopped ? '已停止' : (success > 0 ? '已完成' : '失败');
     emitDouyinBatchProgress(onProgress, {
-      taskState: stopped ? 'idle' : 'done',
+      taskState: stopped ? 'idle' : success ? 'done' : 'error',
       stage: 'done',
       current: targets.length,
       total: targets.length,
@@ -976,7 +1006,7 @@ export async function batchCollectDouyinProfileComments({
 
     const commentFinalLabel = stopped ? '已停止' : (success > 0 ? '已完成' : '失败');
     emitDouyinBatchProgress(onProgress, {
-      taskState: stopped ? 'idle' : 'done',
+      taskState: stopped ? 'idle' : success ? 'done' : 'error',
       stage: 'done',
       current: targets.length,
       total: targets.length,

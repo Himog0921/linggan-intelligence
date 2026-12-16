@@ -48,6 +48,7 @@ export const LINGGAN_RUNTIME_ACTION = {
   RUN_DISPATCHED_TASK: 'lingganRunDispatchedTask',
   START_BATCH_CONTENT: 'lingganStartBatchContent',
   START_BATCH_COMMENTS: 'lingganStartBatchComments',
+  OPEN_MEDIA_DIALOG: 'lingganOpenMediaDialog',
   ACQUIRE_COMMENT_MEDIA: 'lingganAcquireCommentMedia',
   PAUSE_ACTIVE_BATCH: 'lingganPauseActiveBatch',
   RESUME_ACTIVE_BATCH: 'lingganResumeActiveBatch',
