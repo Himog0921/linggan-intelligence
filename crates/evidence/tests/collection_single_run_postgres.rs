@@ -2253,25 +2253,93 @@ async fn selected_collection_run_reobserves_exact_work_across_restart() {
 #[tokio::test]
 #[ignore = "requires disposable PostgreSQL harness"]
 async fn exact_share_uses_one_detail_and_media_without_discovery() {
-    use linggan_evidence::collection_run::{collect_note, note_delivery};
     let db = proof_current_collection_database("exact_share").await;
     let domain = domain(&db).await;
     let (install, credential) = station(&db).await;
-    let note = "abcdef123456789012345678";
+    let (_, _, older) = deliver_note_image(
+        &db,
+        domain,
+        install,
+        &credential,
+        "abcdef123456789012345678",
+    )
+    .await;
+    let (run, work, current) = deliver_note_image(
+        &db,
+        domain,
+        install,
+        &credential,
+        "abcdef123456789012345679",
+    )
+    .await;
+    let member = Uuid::new_v4();
+    sqlx::query("INSERT INTO linggan_ops_member(member_ref,email_normalized,display_name,role,state,password_hash,activated_at) VALUES($1,'note@example.test','合成用户','admin','active','fixture',now())")
+        .bind(member).execute(db.pool()).await.unwrap();
+    sqlx::query("INSERT INTO linggan_note_job(job_ref,actor_ref,domain_ref,request_id,fingerprint,intent,run_ref,work_ref,command_ref,status,progress)
+        VALUES($1,$2,$3,$1,'fixture','{}',$4,$5,$1,'waiting',jsonb_build_object('stage','materials'))")
+        .bind(Uuid::new_v4()).bind(member).bind(domain).bind(run).bind(work).execute(db.pool()).await.unwrap();
+    use linggan_evidence::{
+        MediaAcquisitionDecision::Acquired, claim_media_acquisition,
+        record_media_acquisition_failure,
+    };
+    let key = install.to_string();
+    let Acquired {
+        work_ref,
+        observation_ref,
+        claim_generation,
+        ..
+    } = claim_media_acquisition(&db, &key, &credential)
+        .await
+        .unwrap()
+    else {
+        panic!("expected a media lease")
+    };
+    assert_eq!(observation_ref, current);
+    // Replay the live lease. Once a retry is scheduled, the older item must remain eligible.
+    assert!(
+        matches!(claim_media_acquisition(&db,&key,&credential).await.unwrap(),
+        Acquired{observation_ref,claim_generation:again,..} if observation_ref==current && again==claim_generation)
+    );
+    let failed = record_media_acquisition_failure(
+        &db,
+        work_ref,
+        current,
+        &key,
+        &credential,
+        claim_generation,
+        "network_error",
+    )
+    .await
+    .unwrap();
+    assert_eq!(failed.state, "retry_wait");
+    assert!(
+        matches!(claim_media_acquisition(&db,&key,&credential).await.unwrap(),
+        Acquired{observation_ref,..} if observation_ref==older)
+    );
+}
+
+async fn deliver_note_image(
+    db: &linggan_storage_postgres::Database,
+    domain: Uuid,
+    install: Uuid,
+    credential: &str,
+    note: &str,
+) -> (Uuid, Uuid, Uuid) {
+    use linggan_evidence::collection_run::{collect_note, note_delivery};
     let url = format!("https://www.xiaohongshu.com/explore/{note}?xsec_token=synthetic");
     let key = Uuid::new_v4();
-    let created = collect_note(&db, key, domain, None, Some((note, &url)))
+    let created = collect_note(db, key, domain, None, Some((note, &url)))
         .await
         .unwrap();
     let run = serde_json::from_value(created["runRef"].clone()).unwrap();
     assert_eq!(
-        collect_note(&db, key, domain, None, Some((note, &url)))
+        collect_note(db, key, domain, None, Some((note, &url)))
             .await
             .unwrap()["replayed"],
         true
     );
-    assert_eq!(note_delivery(&db, run).await.unwrap()["state"], "waiting");
-    let decision = decide_dispatch(&db, &install.to_string(), &credential)
+    assert_eq!(note_delivery(db, run).await.unwrap()["state"], "waiting");
+    let decision = decide_dispatch(db, &install.to_string(), credential)
         .await
         .unwrap();
     let DispatchDecision::Dispatch {
@@ -2289,9 +2357,9 @@ async fn exact_share_uses_one_detail_and_media_without_discovery() {
     assert_eq!(plan["commentLimit"], 0);
     assert!(plan.get("commentMode").is_none());
     let grant = linggan_evidence::grant_detail_page_session_with_lane_deliveries(
-        &db,
+        db,
         &install.to_string(),
-        &credential,
+        credential,
         task_id,
         task_id,
         &locator,
@@ -2302,29 +2370,36 @@ async fn exact_share_uses_one_detail_and_media_without_discovery() {
         grant,
         linggan_evidence::DetailPageSessionGrant::Authorized { .. }
     ));
-    deliver(&db,install,&task_spec,"content_detail",vec![json!({
+    deliver(db,install,&task_spec,"content_detail",vec![json!({
  "kind":"content_detail","sourceObject":{"platform":"xhs","type":"content","externalId":note},
  "payload":{"noteId":note,"title":"指定的合成笔记","bodyText":"这篇笔记用于验证单篇采集"}
  })],json!({"basis":"known_set","contentExternalId":note})).await;
-    let slots = next(&db, install, &credential).await;
+    let slots = next(db, install, credential).await;
     assert_eq!(slots["capabilitiesRequested"], json!(["media_slots"]));
+    let observation = Uuid::new_v4();
     deliver(
-        &db,
+        db,
         install,
         &slots,
         "media_slots",
-        vec![],
+        vec![json!({
+            "kind":"media_slot","slotKey":format!("xhs:{note}:image:1"),"observationRef":observation,
+            "slot":{"role":"image","ordinal":1},
+            "observation":{"externalUri":"https://sns-webpic-qc.xhscdn.com/synthetic.jpg","candidateUris":["https://sns-webpic-qc.xhscdn.com/synthetic.jpg"]},
+            "sourceObject":{"platform":"xhs","type":"content","externalId":note}
+        })],
         json!({"basis":"known_set","contentExternalId":note}),
     )
     .await;
-    let result = note_delivery(&db, run).await.unwrap();
+    let result = note_delivery(db, run).await.unwrap();
     assert_eq!(result["state"], "succeeded", "{result}");
     let work: Uuid = serde_json::from_value(result["workRef"].clone()).unwrap();
-    let dossier = linggan_evidence::research_dossier::read(&db, work)
+    let dossier = linggan_evidence::research_dossier::read(db, work)
         .await
         .unwrap()
         .unwrap();
     assert_eq!(dossier.note["displayTitle"], "指定的合成笔记");
-    assert_eq!(note_delivery(&db, run).await.unwrap(), result);
+    assert_eq!(note_delivery(db, run).await.unwrap(), result);
     assert_eq!(sqlx::query_scalar::<_,i64>("SELECT count(*) FROM linggan_material_domain_usage WHERE domain_ref=$1 AND content_public_ref=$2").bind(domain).bind(work).fetch_one(db.pool()).await.unwrap(),1);
+    (run, work, observation)
 }

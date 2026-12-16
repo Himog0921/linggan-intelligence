@@ -353,6 +353,7 @@ pub async fn claim_media_acquisition(
         };
     let installation = sqlx::query(
         "SELECT installation.installation_ref,installation.capabilities,
+                to_regclass('linggan_note_job') IS NOT NULL AS has_note_jobs,
                 to_regclass('linggan_ops_publication_media_projection') IS NOT NULL AS has_ops_media_projection \
          FROM plugin_installation installation \
          JOIN execution_station station ON station.station_ref=installation.station_ref \
@@ -429,18 +430,38 @@ pub async fn claim_media_acquisition(
         let candidate = if let Some(work_ref) = preview {
             Some(work_ref)
         } else {
-            sqlx::query_scalar(
-                "SELECT work_ref FROM linggan_media_acquisition_work \
-                 WHERE state IN ('pending','retry_wait') AND attempt_count < $1 \
-                   AND next_attempt_at <= scope_001_now() \
-                   AND ($2::uuid[] IS NULL OR observation_ref=ANY($2)) \
-                   AND NOT EXISTS(SELECT 1 FROM linggan_material_media_origin live WHERE live.observation_ref=linggan_media_acquisition_work.observation_ref AND live.purpose='live_photo' AND linggan_media_acquisition_work.component_kind<>'still') \
-                 ORDER BY next_attempt_at,created_at LIMIT 1 FOR UPDATE SKIP LOCKED",
-            )
-            .bind(MAX_ATTEMPTS)
-            .bind(allowed_observations.as_deref())
-            .fetch_optional(&mut *tx)
-            .await?
+            let mut query = sqlx::QueryBuilder::<Postgres>::new(
+                "SELECT work_ref FROM linggan_media_acquisition_work
+                 WHERE state IN ('pending','retry_wait') AND attempt_count < ",
+            );
+            query
+                .push_bind(MAX_ATTEMPTS)
+                .push(" AND next_attempt_at <= scope_001_now()");
+            if let Some(scope) = allowed_observations.as_deref() {
+                query
+                    .push(" AND observation_ref=ANY(")
+                    .push_bind(scope)
+                    .push(")");
+            }
+            query.push(" AND NOT EXISTS(SELECT 1 FROM linggan_material_media_origin live
+                WHERE live.observation_ref=linggan_media_acquisition_work.observation_ref
+                AND live.purpose='live_photo' AND linggan_media_acquisition_work.component_kind<>'still')
+                ORDER BY ");
+            // Preserve active leases, preview slots, and the frozen order of restricted runs.
+            if allowed_observations.is_none() && installation.get::<bool, _>("has_note_jobs") {
+                query.push("observation_ref IN (
+                    SELECT origin.observation_ref FROM linggan_note_job job
+                    JOIN collection_run_package delivered ON delivered.run_ref=job.run_ref
+                    JOIN linggan_material_media_origin origin ON origin.package_ref=delivered.package_ref
+                        AND origin.content_public_ref=job.work_ref
+                    WHERE job.status='waiting' AND job.progress->>'stage'='materials'
+                ) DESC, ");
+            }
+            query
+                .push("next_attempt_at,created_at LIMIT 1 FOR UPDATE SKIP LOCKED")
+                .build_query_scalar::<Uuid>()
+                .fetch_optional(&mut *tx)
+                .await?
         };
         let Some(candidate) = candidate else {
             tx.commit().await?;
