@@ -519,6 +519,7 @@ async fn health_reports_the_frontend_build() {
         health["webApp"]["pages"],
         json!([
             "/login",
+            "/cli",
             "/invite/accept",
             "/password-reset",
             "/settings/models",
