@@ -102,9 +102,9 @@ def plan(args):
 def update(path, submit):
     b = load_batch(path)
     validate(b)
-    owner, role, _ = scope(b["domain"], ["keywords collect", "keywords receipt", "keywords status"])
-    if role != "admin" or b.get("owner", owner) != owner:
-        raise Problem("批次身份、站点或领域不符，关键词单次采集需要管理员", "forbidden")
+    owner, _, _, can_batch = scope(b["domain"], ["keywords collect", "keywords receipt", "keywords status"])
+    if not can_batch or b.get("owner", owner) != owner:
+        raise Problem("请核对原批次账号、站点、领域与关键词采集权限", "forbidden")
     if submit:
         b["owner"] = owner
         save(path, b)

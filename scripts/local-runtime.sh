@@ -713,6 +713,7 @@ apply_migrations() {
   apply_migration_once "0289_note_jobs" "$project_root/database/migrations/0289_note_jobs.sql"
   apply_migration_once "0290_cli_team" "$project_root/database/migrations/0290_cli_team.sql"
   apply_migration_once "0291_ops_douyin_detail" "$project_root/database/migrations/0291_ops_douyin_detail.sql"
+  apply_migration_once "0292_cli_keyword_run" "$project_root/database/migrations/0292_cli_keyword_run.sql"
 }
 
 case "$command_name" in

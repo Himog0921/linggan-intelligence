@@ -208,7 +208,8 @@ fn capabilities(filter: &Option<String>) -> Result<Value> {
             let role = match group.get_name() {
                 "whoami" | "use" | "domains" | "topics" | "ops" => "member",
                 "setup" | "login" | "auth" | "capabilities" | "doctor" => "public",
-                "works" if matches!(name.as_str(), "works metadata" | "works find") => "admin",
+                "works" if name == "works find" => "admin",
+                "keywords" if name != "keywords archive" => "researcher",
                 "targets" if name == "targets show" => "admin",
                 "targets" | "research" | "watch" | "collect" | "result" | "jobs" | "works"
                 | "l1" | "search" | "comments" => "researcher",
@@ -317,8 +318,8 @@ fn execute(args: &Args) -> Result<Value> {
     if member["member"]["role"] != "admin"
         && matches!(
             args.cmd,
-            Cmd::Keywords(_)
-                | Cmd::Works(Works::Metadata { .. } | Works::Find { .. })
+            Cmd::Keywords(Keywords::Archive { .. } | Keywords::Receipt { archive: true, .. })
+                | Cmd::Works(Works::Find { .. })
                 | Cmd::Patrol(_)
                 | Cmd::System(_)
                 | Cmd::Targets(Targets::Show { .. })
@@ -371,6 +372,11 @@ fn execute(args: &Args) -> Result<Value> {
         return read::run(&api, Uuid::nil(), &args.cmd);
     }
     let d = api.domain(folder)?;
+    if let Cmd::Keywords(k) = &args.cmd {
+        let mut v = keywords::run(&api, d, k, member["member"]["role"] == "admin")?;
+        v["domainRef"] = json!(d);
+        return Ok(v);
+    }
     scoped(&api, d, &args.cmd, input)
 }
 fn scoped(api: &Api, d: Uuid, cmd: &Cmd, input: Option<Value>) -> Result<Value> {
@@ -429,7 +435,6 @@ fn scoped(api: &Api, d: Uuid, cmd: &Cmd, input: Option<Value>) -> Result<Value> 
                 .ok_or_else(|| bad("当前领域暂无可读取的单篇任务"))?;
             api.get(&format!("{JOBS}/{job}"))?
         }
-        Cmd::Keywords(k) => keywords::run(api, d, k)?,
         Cmd::Patrol(p) => patrol::run(api, d, p)?,
         _ => read::run(api, d, cmd)?,
     };

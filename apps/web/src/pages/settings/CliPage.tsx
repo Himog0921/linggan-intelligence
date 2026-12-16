@@ -24,7 +24,7 @@ function Grants({ domains }: { domains: Domain[] }) {
   const granted = grants.data?.items.some(i => i.memberRef === member && i.domainRef === domain);
   return <section>
     <h2>命令行研究授权</h2>
-    <p>按领域授权后，成员可以查询作品和评论、登记观察目标、采集单篇并发起基础研究。研究可能产生模型费用。巡检、模型配置和团队管理需另行授权。</p>
+    <p>按领域授权后，成员可以查询作品和评论、登记观察目标、采集单篇并发起基础研究。现有和新增研究员也可在该领域按关键词批量采集，每词最多 200 篇。采集可能触发既有自动研究并产生费用。撤权后无法继续查询，已提交任务不会自动取消。</p>
     {grants.isError ? <p role="alert">授权名单读取失败，请刷新页面。</p> : !grants.data ? <p>正在读取名单…</p> : <>
       <div className={styles.fields}>
         <label>团队成员
@@ -65,10 +65,10 @@ function Install() {
     <pre>{command}</pre>
     <ActionButton variant="primary" onClick={() => void copy()}>{label}</ActionButton>
     <h3>更新后，新开终端和助手对话</h3>
-    <p>运行 <code>lgi --version</code> 确认版本为 <code>0.4.0</code>。如浏览器提示登录，请本人核对配对码。用过试用版的同事也请改用 <code>lgi</code>。</p>
+    <p>运行 <code>lgi --version</code> 确认版本为 <code>0.4.1</code>。如浏览器提示登录，请本人核对配对码。用过试用版的同事也请改用 <code>lgi</code>。</p>
     <p>运行 <code>lgi whoami</code> 查看身份和研究范围。运行 <code>lgi domains list</code> 查看可用领域，用 <code>lgi use 领域名</code> 设为默认。</p>
     <p>批次脚本需要 3.10 或以上版本的 <code>Python</code>。如提示表格支持未就绪，请按终端说明补齐依赖后重新执行安装命令。</p>
-    <p>可以直接说「查本周选题」或「用已有笔记做一份去重表格」。领域研究员可登记目标并做单篇研究。批量采集、历史建档、完整证据库检索及互动数据需管理员权限。</p>
+    <p>可以直接说「查本周选题」或「用已有笔记做一份去重表格」。研究员可以说「在考研自习领域，按自习室和冲刺各采 20 篇，按收藏排序，去重导出 Excel」。可查询本人批次并导出可用互动数据。历史建档、巡检和完整证据库检索仍需管理员权限。</p>
   </section>;
 }
 
@@ -119,7 +119,7 @@ export function CliPage() {
   const anonymous = session.error instanceof ApiError && session.error.failure.kind === 'http' && session.error.failure.status === 401;
   return <main className={styles.page}>
     <div className={styles.content}>
-    <header>灵感智能  / 命令行工具  0.4.0</header>
+    <header>灵感智能  / 命令行工具  0.4.1</header>
     <h1>{challenge ? '授权这台电脑' : '团队命令行工具'}</h1>
     {!challenge && person?.role === 'admin' && <a href="/settings/team#cli">前往团队与权限管理命令行研究授权</a>}
     {!challenge && <Install />}

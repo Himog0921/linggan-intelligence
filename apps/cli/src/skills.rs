@@ -24,6 +24,37 @@ const PACKAGES: &[Package] = &[
 
 fn original(name: &str, file: &str, body: &[u8]) -> bool {
     let digest = hex::encode(Sha256::digest(body));
+    // Unmodified 0.4.0 packages can be updated in place, including Python helpers.
+    if matches!(
+        (name, file, digest.as_str()),
+        (
+            "lgi-export",
+            "SKILL.md",
+            "1cbcaf559e29ec93f61dd0b8cff70e9f22c3060b4df3d54fe779cf46b0a015cf"
+        ) | (
+            "lgi-export",
+            "scripts/export.py",
+            "7cc100eef0b37f2b7de8fd0f92c72b6a58cca45d1ed23a89b6a9ec5bcac32873"
+        ) | (
+            "lgi-keywords",
+            "SKILL.md",
+            "996ccf6cc8326b387d7f587b3f2a9ff0c6309876dbe0fde3fae5d59712ee659d"
+        ) | (
+            "lgi-keywords",
+            "scripts/batch.py",
+            "cfe118e50308cc5b698a80a4b4ed37716ba7121f13598afc53719041aeaa1eed"
+        ) | (
+            "lgi-shared",
+            "SKILL.md",
+            "f88eec6a6639bea5f9db59767b645ba9697a9442298dc5b77a43025b916a1ad8"
+        ) | (
+            "lgi-shared",
+            "scripts/lgi_client.py",
+            "bf778185248c642469899bcbe9e17f32bc1d308d78c532313bd2e8d4fc9315fc"
+        )
+    ) {
+        return true;
+    }
     file == "SKILL.md"
         && matches!(
             (name, digest.as_str()),

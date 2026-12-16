@@ -10,7 +10,7 @@ use uuid::Uuid;
 #[path = "research_dossier_browser_proof.rs"]
 mod browser;
 #[path = "../../../../crates/evidence/tests/support/research_dossier_fixture.rs"]
-mod dossier_fixture;
+pub(super) mod dossier_fixture;
 #[path = "../../../../crates/evidence/tests/support/standard_dossier_fixture.rs"]
 mod standard_fixture;
 

@@ -213,9 +213,9 @@ def export(args):
     if not domain:
         raise Problem("请指定领域")
     via_run = bool(batch or args.run)
-    owner, role, caps = scope(domain, ["keywords status", "keywords works"] if via_run else [])
-    if via_run and (role != "admin" or (batch and batch.get("owner", owner) != owner)):
-        raise Problem("请使用原批次管理员身份与站点")
+    owner, role, caps, can_batch = scope(domain, ["keywords status", "keywords works"] if via_run else [])
+    if via_run and (not can_batch or (batch and batch.get("owner", owner) != owner)):
+        raise Problem("请核对原批次账号、站点、领域与关键词采集权限")
     d = owner["domainRef"]
     opts = ["--domain", d]
     gaps, summary, relations, details, studies = [], [], [], [], []
@@ -298,7 +298,7 @@ def export(args):
                 datetime.now().astimezone().isoformat(timespec="seconds"),
             ]
         )
-    metadata = role == "admin" and "works metadata" in caps
+    metadata = (role == "admin" or (via_run and can_batch)) and "works metadata" in caps
     if not metadata and ids:
         gaps.append([None, None, "元数据", "当前账号或客户端不支持补读作者、发布日期和互动数"])
     for ref, (title, creator) in ids.items():

@@ -8,10 +8,12 @@ pub(in crate::local_web) fn member_route(method: &Method, path: &str) -> bool {
             &Method::POST,
             "/api/collection/targets"
             | "/api/collection/targets/preview"
+            | "/api/local/keyword-runs"
             | "/api/local/note-jobs/preview",
         )
         | (&Method::GET, "/api/local/note-jobs/diagnostics")
         | (&Method::GET | &Method::POST, "/api/local/note-jobs") => true,
+        (&Method::GET, _) if path.starts_with("/api/local/keyword-runs/") => true,
         _ => path
             .strip_prefix("/api/local/note-jobs/")
             .is_some_and(|tail| {
@@ -113,7 +115,10 @@ pub(in crate::local_web) async fn research_read(
         _ => {
             let Some(w) = path
                 .strip_prefix("/api/local/work-resources/")
-                .and_then(|t| t.strip_suffix("/research-dossier"))
+                .and_then(|t| {
+                    t.strip_suffix("/research-dossier")
+                        .or_else(|| t.strip_suffix("/research-dossier/metadata"))
+                })
                 .and_then(|v| Uuid::parse_str(v).ok())
             else {
                 return false;
@@ -128,6 +133,21 @@ pub(in crate::local_web) async fn research_read(
         return false;
     }
     if let Some(w) = work {
+        if path.ends_with("/research-dossier/metadata") {
+            return matches!(
+                sqlx::query_scalar::<_, bool>(
+                    "SELECT EXISTS(
+                SELECT 1 FROM collection_user_member m JOIN linggan_cli_keyword_run k USING(run_ref)
+                WHERE k.member_ref=$1 AND m.domain_ref=$2 AND m.content_public_ref=$3)"
+                )
+                .bind(actor.member_ref)
+                .bind(domain)
+                .bind(w)
+                .fetch_one(db.pool())
+                .await,
+                Ok(true)
+            );
+        }
         return matches!(sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT 1 FROM linggan_material_domain_usage WHERE domain_ref=$1 AND content_public_ref=$2)")
             .bind(domain).bind(w).fetch_one(db.pool()).await,Ok(true));
     }

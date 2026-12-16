@@ -77,7 +77,7 @@ pub enum Cmd {
     /// 单独管理目标的巡检规则
     #[command(subcommand)]
     Patrol(Patrol),
-    /// 关键词单次采集、任务核对和长期目标建档（管理员）
+    /// 按领域采集关键词并核对本人批次，长期建档仅管理员可用
     #[command(subcommand)]
     Keywords(Keywords),
     /// 采集或读取指定笔记
@@ -239,7 +239,7 @@ pub enum Keywords {
         #[command(flatten)]
         mode: Apply,
     },
-    /// 按请求编号查回单次任务，历史建档需指定 --archive
+    /// 按请求编号查回单次任务，仅管理员可用 --archive 查历史建档
     Receipt {
         request: Uuid,
         #[arg(long)]
@@ -262,7 +262,7 @@ pub enum Works {
         #[arg(long)]
         cursor: Option<String>,
     },
-    /// 读取作者、发布时间和互动数据（管理员）
+    /// 读取作者、发布时间和互动数据（研究员限本人批次作品）
     Metadata {
         work: Uuid,
         #[arg(long)]

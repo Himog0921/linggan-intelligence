@@ -69,7 +69,14 @@ fn shortcuts_report_access_and_writes() {
             .iter()
             .find(|x| x["command"] == name)
             .unwrap();
-        assert_eq!(row["role"], "admin");
+        assert_eq!(
+            row["role"],
+            if matches!(name, "keywords archive" | "works find") {
+                "admin"
+            } else {
+                "researcher"
+            }
+        );
         assert_eq!(
             row["requiresApply"],
             matches!(name, "keywords collect" | "keywords archive")

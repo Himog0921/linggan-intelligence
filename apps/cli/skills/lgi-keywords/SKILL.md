@@ -19,7 +19,7 @@ description: 灵感 Intelligence 的小红书关键词批量调研、按词搜�
 
 ## 单次调研
 
-切换到本技能所在目录前先解析用户文件和交付目录的绝对路径。若默认 Python 缺 openpyxl，优先用安装器准备的 `~/.local/share/lgi/venv/bin/python3`（若存在），也可用本机已存在的 `~/.cache/codex-runtimes/codex-primary-runtime/dependencies/python/bin/python3`。在本技能目录运行。脚本使用 Python 3.10+，读取 Excel 需 openpyxl。先看 `python3 scripts/batch.py --help`。已有代码能力以 capabilities 为准。实际新采需要支持 keywords 的管理员客户端，领域研究授权不等于批量权限。
+切换到本技能所在目录前先解析用户文件和交付目录的绝对路径。若默认 Python 缺 openpyxl，优先用安装器准备的 `~/.local/share/lgi/venv/bin/python3`（若存在），也可用本机已存在的 `~/.cache/codex-runtimes/codex-primary-runtime/dependencies/python/bin/python3`。在本技能目录运行。脚本使用 Python 3.10+，读取 Excel 需 openpyxl。先看 `python3 scripts/batch.py --help`。已有代码能力以 capabilities 为准。管理员和领域研究员可单次采集。研究员使用 0.4.1 或以上版本，核对 whoami 中该领域的 keywordBatch 为 true，仅接续本人批次。撤权后停止提交与读取，不能改用其他账号重发。
 
 1. 先在本地做计划，绝对路径示例中的文件名换成本次实际路径。词可多次传 --keyword，或用 --file 读取 TXT、CSV、XLSX 第一张表的「关键词」列。精确去重并保留输入顺序。
    `python3 scripts/batch.py plan --domain 考研自习 --keyword 自习室 --keyword 冲刺计划 --limit 20 --sort most-collected --out /工作区/本次调研.json`

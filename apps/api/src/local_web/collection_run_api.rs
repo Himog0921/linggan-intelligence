@@ -1,4 +1,5 @@
 //! Collection user-run endpoints on the existing loopback router.
+mod keyword_runs;
 use super::{LocalWebState, local_read_json_error};
 use axum::{
     Json, Router,
@@ -11,6 +12,7 @@ use linggan_evidence::collection_run::{self, CreateRun, RunCommand, RunError, Ru
 use uuid::Uuid;
 pub(super) fn routes() -> Router<LocalWebState> {
     Router::new()
+        .merge(keyword_runs::routes())
         .route("/api/collection/executions", get(executions))
         .route("/api/collection/runs", get(list).post(create))
         .route("/api/local/collection/run-control", post(probe))

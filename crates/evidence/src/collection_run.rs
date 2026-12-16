@@ -167,7 +167,21 @@ impl CreateRun {
 
 pub async fn create_run(db: &Database, input: &CreateRun) -> Result<Value, RunError> {
     input.validate()?;
-    create(db, input, None, false).await
+    create(db, input, None, false, None).await
+}
+
+pub async fn create_keyword_sample(
+    db: &Database,
+    input: &CreateRun,
+    member: Uuid,
+) -> Result<Value, RunError> {
+    if !matches!(input.source, RunSource::TemporaryKeyword { .. })
+        || input.comment_mode == CommentMode::UpTo
+    {
+        return Err(RunError::Invalid("keyword_sample_required"));
+    }
+    input.validate()?;
+    create(db, input, None, false, Some(member)).await
 }
 
 /// Dedicated single-work capture. The signed URL is kept out of public run summaries.
@@ -205,7 +219,7 @@ pub async fn collect_note(
         comment_mode: CommentMode::None,
         comment_target: None,
     };
-    create(db, &input, locator, true).await
+    create(db, &input, locator, true, None).await
 }
 
 #[allow(clippy::too_many_lines)]
@@ -214,8 +228,11 @@ async fn create(
     input: &CreateRun,
     locator: Option<(&str, &str)>,
     single: bool,
+    member: Option<Uuid>,
 ) -> Result<Value, RunError> {
-    let fingerprint = if single {
+    let fingerprint = if let Some(actor) = member {
+        hash(&("keyword_sample", actor, input))?
+    } else if single {
         hash(&("single", input, locator))?
     } else {
         hash(input)?
@@ -333,6 +350,13 @@ async fn create(
     let target = Uuid::new_v4();
     let auth = Uuid::new_v4();
     sqlx::query("INSERT INTO collection_run(run_ref,idempotency_key,request_hash,domain_ref,source_kind,source_target_ref,name,search_query,ranking,work_limit,comment_mode,comment_target) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)").bind(run).bind(input.idempotency_key).bind(fingerprint).bind(input.domain_ref).bind(kind).bind(source_target).bind(&name).bind(&query).bind(&input.ranking).bind(input.work_limit).bind(input.comment_mode.as_str()).bind(input.comment_target).execute(&mut *tx).await?;
+    if let Some(actor) = member {
+        sqlx::query("INSERT INTO linggan_cli_keyword_run(run_ref,member_ref) VALUES($1,$2)")
+            .bind(run)
+            .bind(actor)
+            .execute(&mut *tx)
+            .await?;
+    }
     // An execution-only identity never mutates or joins the person's long-term target.
     // The true source query/creator id is frozen separately and supplied to TaskSpec.
     sqlx::query("INSERT INTO collection_observation_target(target_ref,platform,target_kind,identity_key,display_name,source,purpose_kind,purpose_run_ref) VALUES($1,'xhs',$2,$3,$4,'manual','single_run',$5)").bind(target).bind(&target_kind).bind(format!("single-run:{run}")).bind(&name).bind(run).execute(&mut *tx).await?;

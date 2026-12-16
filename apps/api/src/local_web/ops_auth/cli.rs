@@ -91,7 +91,7 @@ async fn exchange(State(s): State<LocalWebState>, Json(i): Json<Exchange>) -> Re
 async fn profile(State(s): State<LocalWebState>, h: HeaderMap) -> Reply {
     let actor = current_member(&s, &h).await?;
     let db = s.database.database().ok_or_else(unavailable)?;
-    let domains:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('domainRef',d.domain_ref,'name',d.name)
+    let domains:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('domainRef',d.domain_ref,'name',d.name,'keywordBatch',true)
         FROM observation_domain d WHERE status='active' AND ($1 OR EXISTS (SELECT 1 FROM linggan_cli_research g
         WHERE g.member_ref=$2 AND g.domain_ref=d.domain_ref AND g.revoked_at IS NULL)) ORDER BY name")
         .bind(actor.role=="admin").bind(actor.member_ref).fetch_all(db.pool()).await.map_err(|_|unavailable())?;

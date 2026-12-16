@@ -42,13 +42,15 @@ def scope(domain, required=()):
         raise Problem("未找到唯一的已授权研究领域，请检查 whoami 和领域编号", "forbidden")
     capabilities = {x["command"] for x in call("capabilities")["commands"]}
     if not set(required) <= capabilities:
-        raise Problem("当前客户端缺少所需命令，请使用支持关键词任务的预览版")
+        raise Problem("当前客户端缺少所需命令，请更新团队版 CLI 和技能")
     owner = {
         "memberRef": profile["member"]["ref"],
         "server": profile["server"],
         "domainRef": matches[0]["domainRef"],
     }
-    return owner, profile["member"]["role"], capabilities
+    role = profile["member"]["role"]
+    can_batch = role == "admin" or matches[0].get("keywordBatch") is True
+    return owner, role, capabilities, can_batch
 
 
 def load_batch(path):

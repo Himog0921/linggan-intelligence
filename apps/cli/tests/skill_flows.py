@@ -35,7 +35,7 @@ class Fixture(BaseHTTPRequestHandler):
             return self.reply(
                 {"action": "archive", "requestRef": body["requestRef"], "outcome": "applied"}
             )
-        if self.path != "/api/collection/runs":
+        if self.path != self.server.endpoint:
             return self.reply({}, 403)
         run = str(uuid4())
         self.server.runs[run] = body
@@ -48,7 +48,7 @@ class Fixture(BaseHTTPRequestHandler):
         u = urlsplit(self.path)
         p, q = u.path, parse_qs(u.query)
         self.server.reads.append(p)
-        domain = {"domainRef": D, "name": "示例"}
+        domain = {"domainRef": D, "name": "示例", "keywordBatch": self.server.batch}
         if p in ("/api/local/auth/session", "/api/local/auth/cli"):
             return self.reply(
                 {"member": {"role": self.server.role, "ref": A}, "researchDomains": [domain]}
@@ -61,6 +61,10 @@ class Fixture(BaseHTTPRequestHandler):
             return self.reply(
                 {"target": {"targetRef": TARGET, "kind": "keyword"}, "relationRole": "primary"}
             )
+        if p.startswith(self.server.endpoint + "/") and self.server.role != "admin":
+            if q.get("domainRef") != [D]:
+                return self.reply({}, 403)
+            p = p.replace(self.server.endpoint, "/api/collection/runs")
         if "/runs/requests/" in p:
             for key, v in self.server.runs.items():
                 if p.endswith(v["idempotencyKey"]):
@@ -155,6 +159,7 @@ class Flows(unittest.TestCase):
         root = Path(tmp.name)
         s = self.s = HTTPServer(("127.0.0.1", 0), Fixture)
         s.role, s.runs, s.reads, s.writes, s.lost = "admin", {}, [], [], False
+        s.endpoint, s.batch = "/api/collection/runs", False
         threading.Thread(target=s.serve_forever, daemon=True).start()
         self.addCleanup(s.server_close)
         self.addCleanup(s.shutdown)
@@ -231,6 +236,26 @@ class Flows(unittest.TestCase):
         self.assertNotIn("token", ws["L2"].value)
         self.assertEqual(wb["已有L1"]["E2"].value, 2)
         self.assertNotIn("/api/local/comment-study/works", self.s.reads)
+
+    def test_researcher_receipt_export_and_withdrawal(self):
+        self.s.role, self.s.batch = "operator", True
+        self.s.endpoint = "/api/local/keyword-runs"
+        self.invoke(self.batch, "plan", "--keyword", "甲", "--domain", "示例", "--limit", "5", "--out", self.plan)
+        self.s.lost = True
+        self.invoke(self.batch, "submit", "--batch", self.plan, "--apply", rc=6)
+        self.invoke(self.batch, "status", "--batch", self.plan)
+        out = self.invoke(self.export, "--batch", self.plan, "--out", self.table)
+        self.assertEqual((out["works"], out["issues"]), (1, 0))
+        self.assertEqual(load_workbook(self.table)["笔记明细"]["F2"].value, 0)
+        self.assertFalse(any(p.startswith("/api/collection/runs") for p in self.s.reads))
+        self.assertEqual(self.s.writes[0][0], self.s.endpoint)
+        self.invoke(BIN, "keywords", "archive", TARGET, "--domain", "示例", "--apply", "--json", rc=3)
+        self.invoke(BIN, "keywords", "receipt", A, "--archive", "--domain", "示例", "--json", rc=3)
+        self.s.batch = False
+        before = self.plan.read_bytes()
+        self.invoke(self.batch, "status", "--batch", self.plan, rc=2)
+        self.assertEqual(before, self.plan.read_bytes())
+        self.assertEqual(len(self.s.writes), 1)
 
     def test_scoped_library_partial_and_missing_metadata(self):
         self.s.role = "operator"

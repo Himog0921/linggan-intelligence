@@ -165,10 +165,15 @@ pub fn display_account(v: &Value) {
     );
     for d in domains {
         println!(
-            "可研究  {}{}",
+            "可研究  {}{}{}",
             d["name"].as_str().unwrap_or("未命名"),
             if d["domainRef"] == data["defaultDomainRef"] {
                 "（默认）"
+            } else {
+                ""
+            },
+            if d["keywordBatch"] == true {
+                " · 可按关键词批量采集"
             } else {
                 ""
             }

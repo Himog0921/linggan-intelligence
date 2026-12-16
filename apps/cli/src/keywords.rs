@@ -1,7 +1,5 @@
 use super::*;
 
-const RUNS: &str = "/api/collection/runs";
-
 fn check_run(v: Value, domain: Uuid, run: Option<Uuid>, status: &str) -> Result<Value> {
     let (d, r) = if v["run_ref"].is_string() {
         (id(&v["domain_ref"])?, id(&v["run_ref"])?)
@@ -26,7 +24,23 @@ fn archive_receipt(v: Value, request: Uuid) -> Result<Value> {
     Ok(result(status, v))
 }
 
-pub fn run(api: &Api, d: Uuid, cmd: &Keywords) -> Result<Value> {
+pub fn run(api: &Api, d: Uuid, cmd: &Keywords, admin: bool) -> Result<Value> {
+    let runs = if admin {
+        "/api/collection/runs"
+    } else {
+        let profile = api.get("/api/local/auth/cli")?;
+        if !profile["researchDomains"]
+            .as_array()
+            .is_some_and(|domains| {
+                domains
+                    .iter()
+                    .any(|row| row["domainRef"] == json!(d) && row["keywordBatch"] == true)
+            })
+        {
+            return Err((3, "当前领域未开放批量采集，请核对研究权限和服务版本".into()));
+        }
+        "/api/local/keyword-runs"
+    };
     match cmd {
         Keywords::Collect {
             keyword,
@@ -47,16 +61,16 @@ pub fn run(api: &Api, d: Uuid, cmd: &Keywords) -> Result<Value> {
             let key = mode.request_id.unwrap_or_else(Uuid::new_v4);
             eprintln!("请求编号  {key}");
             body["idempotencyKey"] = json!(key);
-            check_run(api.post(RUNS, body)?, d, None, "accepted")
+            check_run(api.post(runs, body)?, d, None, "accepted")
         }
         Keywords::Status { run } => check_run(
-            api.get(&format!("{RUNS}/{run}?domainRef={d}"))?,
+            api.get(&format!("{runs}/{run}?domainRef={d}"))?,
             d,
             Some(*run),
             "succeeded",
         ),
         Keywords::Works { run, page } => check_run(
-            api.get(&format!("{RUNS}/{run}/works?domainRef={d}&page={page}"))?,
+            api.get(&format!("{runs}/{run}/works?domainRef={d}&page={page}"))?,
             d,
             Some(*run),
             "succeeded",
@@ -65,7 +79,7 @@ pub fn run(api: &Api, d: Uuid, cmd: &Keywords) -> Result<Value> {
             request,
             archive: false,
         } => check_run(
-            api.get(&format!("{RUNS}/requests/{request}"))?,
+            api.get(&format!("{runs}/requests/{request}?domainRef={d}"))?,
             d,
             None,
             "accepted",

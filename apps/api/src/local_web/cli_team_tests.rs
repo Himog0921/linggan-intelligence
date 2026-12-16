@@ -113,3 +113,106 @@ async fn cli_browser_research_grants() {
         200
     );
 }
+
+#[tokio::test]
+#[ignore = "isolated PostgreSQL with synthetic keyword sample"]
+async fn keyword_samples_follow_domain_grants_and_ownership() {
+    use crate::local_web::research_dossier_tests::dossier_fixture;
+    let db = linggan_storage_postgres::testing::isolated_proof_schema(
+        &std::env::var("LOCAL_001_PROOF_DATABASE_URL").unwrap(),
+        &format!("cli_sample_{}", Uuid::new_v4().simple()),
+        full_schema_fixture::FULL_MIGRATIONS,
+    )
+    .await
+    .unwrap();
+    let domain = dossier_fixture::DOMAIN;
+    let admin = active_member(db.pool(), "admin@example.test", "admin").await;
+    let author = active_member(db.pool(), "author@example.test", "operator").await;
+    let peer = active_member(db.pool(), "peer@example.test", "operator").await;
+    let a = fresh_session(db.pool(), admin).await;
+    let b = stored_session(db.pool(), author, "author-session", "-1 minute", "1 hour").await;
+    let c = stored_session(db.pool(), peer, "peer-session", "-1 minute", "1 hour").await;
+    let app = router_with_public_access(
+        LocalWebState {
+            database: LocalDatabaseState::Ready(Arc::new(db.clone())),
+            active_media_sessions: Arc::new(tokio::sync::Mutex::new(BTreeSet::new())),
+            account_digest_key: None,
+        },
+        public_access::PublicAccess::parse("https://intelligence.example.com").unwrap(),
+    );
+    let grants = "/api/local/auth/cli/grants";
+    let change =
+        |member, enabled| Some(json!({"memberRef":member,"domainRef":domain,"enabled":enabled}));
+    let base = "/api/local/keyword-runs";
+    let key = Uuid::new_v4();
+    let body = json!({"domainRef":domain,"source":{"kind":"temporary_keyword","query":"合成调研"},
+        "workLimit":20,"ranking":"most_collected","commentMode":"none","idempotencyKey":key});
+    assert_eq!(call(&app, base, &b, Some(body.clone())).await.status(), 403);
+    for id in [author, peer] {
+        assert_eq!(call(&app, grants, &a, change(id, true)).await.status(), 200);
+    }
+    let (_, profile) = json_response(call(&app, "/api/local/auth/cli", &b, None).await).await;
+    assert_eq!(profile["researchDomains"][0]["keywordBatch"], true);
+    let mut invalid = body.clone();
+    invalid["domainRef"] = json!(Uuid::new_v4());
+    assert_eq!(call(&app, base, &b, Some(invalid)).await.status(), 403);
+    let mut invalid = body.clone();
+    invalid["source"] = json!({"kind":"observation_target","targetRef":Uuid::new_v4()});
+    assert_eq!(call(&app, base, &b, Some(invalid)).await.status(), 422);
+    let mut invalid = body.clone();
+    invalid["workLimit"] = json!(201);
+    assert_eq!(call(&app, base, &b, Some(invalid)).await.status(), 422);
+    assert_eq!(
+        call(&app, "/api/collection/runs", &b, Some(body.clone()))
+            .await
+            .status(),
+        403
+    );
+    let (status, v) = json_response(call(&app, base, &b, Some(body.clone())).await).await;
+    assert_eq!(status, 200, "{v}");
+    let run = Uuid::parse_str(v["runRef"].as_str().unwrap()).unwrap();
+    let (_, again) = json_response(call(&app, base, &b, Some(body.clone())).await).await;
+    assert_eq!(again["replayed"], true);
+    assert_eq!(again["runRef"], v["runRef"]);
+    assert_eq!(call(&app, base, &c, Some(body.clone())).await.status(), 409);
+    let work = dossier_fixture::work(&db).await;
+    let meta = format!(
+        "/api/local/work-resources/{work}/research-dossier/metadata?domain={domain}&sections=author,interaction,publication"
+    );
+    assert_eq!(call(&app, &meta, &b, None).await.status(), 403);
+    sqlx::query(
+        "INSERT INTO collection_run_work(run_ref,content_public_ref,ordinal) VALUES($1,$2,1)",
+    )
+    .bind(run)
+    .bind(work)
+    .execute(db.pool())
+    .await
+    .unwrap();
+    let status = format!("{base}/{run}?domainRef={domain}");
+    let items = format!("{base}/{run}/works?domainRef={domain}");
+    let receipt = format!("{base}/requests/{key}?domainRef={domain}");
+    for path in [&receipt, &status, &items] {
+        assert_eq!(call(&app, path, &c, None).await.status(), 404, "{path}");
+        let (code, data) = json_response(call(&app, path, &b, None).await).await;
+        assert_eq!(code, 200, "{path} {data}");
+        if path == &status {
+            assert_eq!(data["source_kind"], "temporary_keyword");
+            assert_eq!(data["name"], "合成调研");
+            assert!(data.get("authorization_ref").is_none());
+        } else if path == &items {
+            assert_eq!(data["items"][0]["publicRef"], json!(work));
+        } else {
+            assert_eq!(data["runRef"], json!(run));
+        }
+    }
+    assert_eq!(call(&app, &meta, &b, None).await.status(), 200);
+    assert_eq!(call(&app, &meta, &c, None).await.status(), 403);
+    assert_eq!(
+        call(&app, grants, &a, change(author, false)).await.status(),
+        200
+    );
+    assert_eq!(call(&app, base, &b, Some(body)).await.status(), 403);
+    for path in [&receipt, &status, &items, &meta] {
+        assert_eq!(call(&app, path, &b, None).await.status(), 403, "{path}");
+    }
+}
