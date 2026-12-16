@@ -1,6 +1,6 @@
 import { BATCH_CONFIG } from '../../shared/constants.js';
 import { parseCount, randomDelay } from '../../shared/utils.js';
-import { readVisibleComments } from './visibleComments.js';
+import { openCommentTab, readVisibleComments, visibleCommentLists } from './visibleComments.js';
 import { commentStore } from '../../db/commentStore.js';
 import { mediaAssetStore } from '../../db/mediaAssetStore.js';
 import { localExecutionStore } from '../../linggan/localExecutionStore.js';
@@ -361,11 +361,19 @@ async function collectDouyinCommentsForNote(note, {
     }
   }
 
+  const onManualDetail = () => allowVisible && !shouldStop() && isStrictDouyinDetailPage()
+    && extractDouyinContentId(window.location.href) === awemeId && !detectDouyinSecurityChallenge();
+  if (onManualDetail() && openCommentTab(document)) {
+    onProgress?.({ current: 0, message: '正在加载作品评论…' });
+    for (let attempt = 0; attempt < 25; attempt += 1) {
+      await waitIfPaused();
+      if (!onManualDetail() || visibleCommentLists(document).some(list => list.querySelector('[data-e2e="comment-item"]'))) break;
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+  }
   const visible = () => {
-    if (!allowVisible || !isStrictDouyinDetailPage() || extractDouyinContentId(window.location.href) !== awemeId
-        || detectDouyinSecurityChallenge()) return [];
-    const lists = [...document.querySelectorAll('[data-e2e="comment-list"]')]
-      .filter(list => list.getClientRects().length);
+    if (!onManualDetail()) return [];
+    const lists = visibleCommentLists(document);
     return lists.length === 1 ? readVisibleComments(lists[0], note, { maxTotal, maxSubComments, collectionRunId }) : [];
   };
   let rows = maxTotal > 0 && maxSubComments > 0 ? visible() : [];

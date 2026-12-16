@@ -89,3 +89,35 @@ test('limited results distinguish loaded comments and profile summaries from com
   assert.equal(inferTaskStage({ taskState: 'error', message: comments }).label, '失败');
   assert.equal(inferTaskStage({ taskState: 'done', message: '已读取评论 6 条' }).label, '已完成');
 });
+
+test('manual reads open the detail comment tab once and ignore the hidden list', async () => {
+  const { openCommentTab, visibleCommentLists } = await import('../src/platforms/douyin/visibleComments.js');
+  const hidden = { getClientRects: () => [] };
+  const visible = { getClientRects: () => [{}] };
+  const lists = [hidden];
+  const commentTab = {
+    ...visible, previousElementSibling: { innerText: '相关推荐' }, innerText: '评论(25)',
+    click() { lists.push(visible); },
+  };
+  const root = {
+    querySelectorAll(selector) {
+      if (selector === '[data-e2e="comment-list"]') return lists;
+      assert.equal(selector, '#detailrelatedVideoCard div');
+      return [{ ...commentTab, ...hidden, click: assert.fail }, commentTab];
+    },
+  };
+  assert.equal(openCommentTab(root), true);
+  assert.deepEqual(visibleCommentLists(root), [visible]);
+  assert.equal(openCommentTab(root), false);
+  assert.equal(lists.length, 2);
+});
+
+test('comment activation ignores unrelated sidebar controls', async () => {
+  const { openCommentTab } = await import('../src/platforms/douyin/visibleComments.js');
+  const control = { getClientRects: () => [{}], click: assert.fail };
+  const root = { querySelectorAll: selector => selector.startsWith('#') ? [
+    { ...control, previousElementSibling: { innerText: '相关推荐' }, innerText: '发表评论' },
+    { ...control, previousElementSibling: { innerText: '作品' }, innerText: '评论(25)' },
+  ] : [] };
+  assert.equal(openCommentTab(root), false);
+});

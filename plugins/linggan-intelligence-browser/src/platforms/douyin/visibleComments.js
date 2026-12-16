@@ -3,6 +3,24 @@ import { parseCount } from '../../shared/utils.js';
 
 const ITEM = '[data-e2e="comment-item"]';
 
+const LIST = '[data-e2e="comment-list"]';
+
+export function visibleCommentLists(root) {
+  return [...root.querySelectorAll(LIST)].filter(list => list.getClientRects().length);
+}
+
+// The recommendations tab leaves a hidden comment list in the document.
+// Use the paired tabs in the detail sidebar, never the comment editor or a count elsewhere.
+export function openCommentTab(root) {
+  if (visibleCommentLists(root).length) return false;
+  const tab = [...root.querySelectorAll('#detailrelatedVideoCard div')].find(el =>
+    el.getClientRects().length && el.previousElementSibling?.innerText.trim() === '相关推荐'
+    && /^评论\s*[（(]\s*\d+\s*[）)]$/.test(el.innerText.trim()));
+  if (!tab) return false;
+  tab.click();
+  return true;
+}
+
 function itemId(item) {
   const marker = item.querySelector('[data-e2e="video-comment-more"] [id^="tooltip_"]');
   if (marker?.closest(ITEM) !== item) return '';
