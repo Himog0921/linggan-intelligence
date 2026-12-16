@@ -67,6 +67,8 @@ export function getMediaStatusMeta(status = '') {
     已完成: { tone: 'success', label: '已完成' },
     部分失败: { tone: 'warning', label: '部分失败' },
     失败: { tone: 'error', label: '失败' },
+    未观察到图片: { tone: 'neutral', label: '未读取到图片' },
+    仅列表封面: { tone: 'neutral', label: '仅列表封面' },
     无媒体: { tone: 'neutral', label: '无媒体' },
     待下载: { tone: 'neutral', label: '待下载' },
   };

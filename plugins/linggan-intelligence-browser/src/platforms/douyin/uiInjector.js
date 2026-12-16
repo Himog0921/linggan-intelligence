@@ -72,32 +72,29 @@ function injectVideoDetailButtons(page) {
   container.className = 'lgboom-dy-btn-group';
   Object.assign(container.style, {
     position: 'fixed',
-    top: '100px',
+    top: '88px',
     right: '20px',
     zIndex: '2147483640',
     flexDirection: 'column',
     alignItems: 'stretch',
-    minWidth: '160px',
+    width: '168px',
   });
 
   const buttons = [
-    { text: '采集视频', icon: 'collect', action: 'dy_collectVideo', style: 'primary' },
-    { text: '下载视频', icon: 'download', action: 'dy_downloadVideo', style: 'secondary' },
+    { text: '采集作品', icon: 'collect', action: 'dy_collectVideo', style: 'primary' },
+    { text: '下载媒体', icon: 'download', action: 'dy_downloadVideo', style: 'secondary' },
     { text: '采集评论', icon: 'comment', action: 'dy_collectComments', style: 'secondary' },
-    { text: '下载评论图片', icon: 'image', action: 'dy_collectCommentImages', style: 'secondary' },
+    { text: '评论图片', icon: 'image', action: 'dy_collectCommentImages', style: 'secondary' },
   ];
 
-  const filteredButtons = page.type === DY_PAGE_TYPE.NOTE_DETAIL
-    ? buttons.filter((b) => b.action !== 'dy_downloadVideo')
-    : buttons;
 
   renderButtonGroup(container, {
     platform: 'douyin',
     brandVariant: 'banner',
     floatingKey: page.type === DY_PAGE_TYPE.NOTE_DETAIL ? 'douyin.note-detail' : 'douyin.video-detail',
-    buttons: filteredButtons,
+    buttons,
     containerStyle: { flexDirection: 'column', alignItems: 'stretch', boxShadow: 'none' },
-    brandStyle: { marginBottom: '10px', marginRight: '0', justifyContent: 'center', width: '100%' },
+    brandStyle: { marginBottom: '2px', marginRight: '0', justifyContent: 'center', width: '100%' },
     buttonStyle: { width: '100%' },
   });
 
@@ -118,10 +115,9 @@ function injectSearchButtons() {
   container.className = 'lgboom-dy-btn-group';
   Object.assign(container.style, {
     position: 'fixed',
-    top: '80px',
+    top: '88px',
     right: '20px',
     zIndex: '2147483640',
-    boxShadow: '4px 4px 0 #121212',
   });
 
   renderButtonGroup(container, {
@@ -129,7 +125,7 @@ function injectSearchButtons() {
     compact: true,
     floatingKey: 'douyin.search',
     buttons: [
-      { text: '批量视频', icon: 'video', action: 'dy_batchVideos', style: 'primary', data: { mode: 'search' } },
+      { text: '批量作品', icon: 'note', action: 'dy_batchVideos', style: 'primary', data: { mode: 'search' } },
       { text: '批量评论', icon: 'comment', action: 'dy_batchComments', style: 'secondary', data: { mode: 'search' } },
     ],
   });
@@ -145,10 +141,9 @@ function injectProfileButtons() {
   container.className = 'lgboom-dy-btn-group';
   Object.assign(container.style, {
     position: 'fixed',
-    top: '80px',
+    top: '88px',
     right: '20px',
     zIndex: '2147483640',
-    boxShadow: '4px 4px 0 #121212',
   });
 
   renderButtonGroup(container, {
@@ -157,7 +152,7 @@ function injectProfileButtons() {
     floatingKey: 'douyin.profile',
     buttons: [
       { text: '采集博主', icon: 'author', action: 'dy_collectAuthor', style: 'primary' },
-      { text: '批量视频', icon: 'video', action: 'dy_batchVideos', style: 'secondary', data: { mode: 'profile' } },
+      { text: '批量作品', icon: 'note', action: 'dy_batchVideos', style: 'secondary', data: { mode: 'profile' } },
       { text: '批量评论', icon: 'comment', action: 'dy_batchComments', style: 'secondary', data: { mode: 'profile' } },
     ],
   });
@@ -183,9 +178,7 @@ export function ensureDouyinTaskControlBar() {
     right: '20px',
     bottom: '24px',
     zIndex: '2147483646',
-    width: '320px',
-    minHeight: '182px',
-    padding: '12px',
+    width: 'min(320px, calc(100vw - 40px))',
     display: 'none',
     boxSizing: 'border-box',
   });
@@ -214,9 +207,9 @@ export function updateDouyinTaskControlBar(state = {}) {
   const current = Number(state.current || 0);
   const taskLabel =
     state.taskType === 'batchComments' ? '批量评论' :
-    state.taskType === 'batchVideos' ? '批量视频' :
+    state.taskType === 'batchVideos' ? '批量作品' :
     state.taskType === 'singleComments' ? '当前评论' :
-    state.taskType === 'commentImageDownload' ? '评论图片区' :
+    state.taskType === 'commentImageDownload' ? '评论图片' :
     '批量任务';
 
   renderTaskControlBar(bar, {

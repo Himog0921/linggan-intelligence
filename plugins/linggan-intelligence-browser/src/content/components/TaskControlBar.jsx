@@ -16,7 +16,7 @@ function getShellStyle(theme = 'default') {
   if (theme === 'ac-ui') {
     return {
       position: 'fixed', right: '20px', bottom: '24px', zIndex: '2147483646',
-      width: '320px', minHeight: '182px', padding: '12px', display: 'block',
+      width: 'min(320px, calc(100vw - 40px))', padding: '12px', display: 'block',
       boxSizing: 'border-box', background: '#fff', border: '1px solid #ddd',
       borderRadius: '14px', boxShadow: '0 4px 20px rgba(0,0,0,0.08)', color: '#121212',
       fontFamily: "'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif",
@@ -24,7 +24,7 @@ function getShellStyle(theme = 'default') {
   }
   return {
     position: 'fixed', right: '20px', bottom: '24px', zIndex: '2147483646',
-    width: '320px', minHeight: '182px', padding: '12px', display: 'block',
+    width: 'min(320px, calc(100vw - 40px))', padding: '12px', display: 'block',
     boxSizing: 'border-box', background: DEFAULT_TOKENS.surface,
     border: `3px solid ${DEFAULT_TOKENS.line}`, borderRadius: '14px',
     boxShadow: `6px 6px 0 ${DEFAULT_TOKENS.line}`, color: DEFAULT_TOKENS.ink,
@@ -74,7 +74,7 @@ export default function TaskControlBar({
 
   const btnBase = {
     flex: 1,
-    height: '44px',
+    height: '36px', color: '#121212',
     border: btnBorder,
     padding: '8px 10px',
     borderRadius: btnRadius,
@@ -97,16 +97,16 @@ export default function TaskControlBar({
           fontSize: '11px', fontWeight, lineHeight: '1',
         }}>{stage.label}</span>
       </div>
-      <div style={{ fontSize: '12px', fontWeight, lineHeight: '1.25', marginBottom: '6px', minHeight: '16px', maxHeight: '16px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+      <div style={{ fontSize: '13px', fontVariantNumeric: 'tabular-nums', fontWeight, lineHeight: '1.25', marginBottom: '6px', minHeight: '16px', maxHeight: '16px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
         {taskType ? `${taskType} · ${describeTaskProgress({ current, total })}` : '空闲中'}
       </div>
-      <div style={{ fontSize: '12px', fontWeight: isAc ? '600' : '700', lineHeight: '1.4', marginBottom: '10px', minHeight: '34px', maxHeight: '34px', overflow: 'hidden', textOverflow: 'ellipsis', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', color: muted }}>
+      <div style={{ fontSize: '12px', fontWeight: isAc ? '600' : '700', lineHeight: '1.4', marginBottom: '10px', maxHeight: '52px', overflow: 'hidden', textOverflow: 'ellipsis', display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', color: muted }}>
         {describeTaskDetail({ taskState: normalizedTaskState, message, current, total })}
       </div>
-      <div style={{ background: progressTrackBg, border: progressTrackBorder, borderRadius: '999px', height: '12px', overflow: 'hidden', marginBottom: '10px', boxShadow: 'inset 1px 1px 2px rgba(0,0,0,0.08)' }}>
+      <div style={{ background: progressTrackBg, border: progressTrackBorder, borderRadius: '999px', height: '8px', overflow: 'hidden', marginBottom: isDone ? 0 : '10px', boxShadow: 'inset 1px 1px 2px rgba(0,0,0,0.08)' }}>
         <div style={{ background: progressFillBg, height: '100%', width: `${pct}%`, transition: 'width 0.3s cubic-bezier(0.4, 0, 0.2, 1)', boxShadow: '1px 0 4px rgba(59,184,216,0.3)' }} />
       </div>
-      <div style={{ display: 'flex', gap: '8px' }}>
+      {!isDone && <div style={{ display: 'flex', gap: '8px' }}>
         {!isStopping && !isPaused && !isDone && (
           <button
             className={pauseClass}
@@ -138,7 +138,7 @@ export default function TaskControlBar({
           onMouseEnter={(e) => { if (!isStopDisabled) { e.currentTarget.style.transform = 'translate(-1px,-1px)'; e.currentTarget.style.boxShadow = btnHoverShadow; } }}
           onMouseLeave={(e) => { e.currentTarget.style.transform = 'translate(0,0)'; e.currentTarget.style.boxShadow = btnShadow; }}
         >{isStopping ? '停止中...' : '停止'}</button>
-      </div>
+      </div>}
     </div>
   );
 }

@@ -5,13 +5,11 @@ import {
   getPopupBatchSettingsStorageKey,
   inferPopupBatchDefaults,
   readPopupBatchSettings,
-  summarizeBatchPlan,
   writePopupBatchSettings,
 } from '../../shared/feedback.js';
 import {
   XHS_SEARCH_FILTERS,
   normalizeXhsSearchFilters,
-  summarizeXhsSearchFilters,
 } from '../../platforms/xhs/searchFilters.js';
 
 const COUNT_OPTIONS = [5, 10, 20, 50];
@@ -35,7 +33,8 @@ export default function BatchSettingsModal({
   const isDyCommentBatch = isDouyin && type === 'comments';
   const isSingleComment = mode === 'single';
   const isXhsSearchBatch = platform === PLATFORM.XHS && mode === PAGE_MODE.SEARCH && !isSingleComment;
-  const showTopByLikes = (type === 'notes' || isDyCommentBatch) && !isSingleComment && !isXhsSearchBatch;
+  const showTopByLikes = !isSingleComment && !isXhsSearchBatch;
+  const maxCount = isDyCommentBatch ? 20 : BATCH_CONFIG.maxPerSession;
   const showXhsSearchFilters = isXhsSearchBatch && (type === 'notes' || type === 'comments');
   const showCommentDepth = type === 'comments';
   const showCommentLimit = type === 'comments';
@@ -53,16 +52,7 @@ export default function BatchSettingsModal({
     isSingleComment,
   });
 
-  const dialogTitle = commentLimitOptions?.title || (type === 'comments'
-    ? '批量采集评论'
-    : (isDouyin ? '批量采集视频' : '批量采集笔记'));
-
-  const dialogSubtitle = commentLimitOptions?.subtitle || (showXhsSearchFilters
-    ? '选择采集数量和小红书搜索筛选'
-    : type === 'comments'
-    ? (isDyCommentBatch ? '选择采集数量、选取方式、评论上限与采集深度' : '选择采集数量、评论上限与采集深度')
-    : '选择采集数量和排序方式');
-
+  const dialogTitle = commentLimitOptions?.title || (type === 'comments' ? '批量评论' : '批量作品');
   const confirmText = commentLimitOptions?.confirmText || '开始采集';
 
   useEffect(() => {
@@ -84,10 +74,11 @@ export default function BatchSettingsModal({
 
   const numericCount = Number(count);
   const countIsValid = !showCountOptions
-    || (Number.isInteger(numericCount) && numericCount >= 1 && numericCount <= BATCH_CONFIG.maxPerSession);
+    || (Number.isInteger(numericCount) && numericCount >= 1 && numericCount <= maxCount);
 
+  const valid = countIsValid && (!showCommentLimit || (Number.isSafeInteger(Number(commentLimit)) && Number(commentLimit) >= 0));
   const handleConfirm = () => {
-    if (!countIsValid) return;
+    if (!valid) return;
     const nextSettings = {
       count: numericCount,
       topByLikes: showTopByLikes ? topByLikes : false,
@@ -99,20 +90,6 @@ export default function BatchSettingsModal({
     writePopupBatchSettings(settingsStorageKey, nextSettings);
     onConfirm(nextSettings);
   };
-  const plan = summarizeBatchPlan({
-    platform,
-    type,
-    mode,
-    count,
-    topByLikes,
-    commentLimit,
-    commentDepthMode,
-    isSingleComment,
-  });
-  const searchFilterSummary = showXhsSearchFilters ? summarizeXhsSearchFilters(searchFilters) : '';
-  const planDetail = searchFilterSummary
-    ? `${plan.detail} · ${searchFilterSummary}`
-    : plan.detail;
   const updateSearchFilter = (groupKey, value) => {
     setSearchFilters((prev) => normalizeXhsSearchFilters({ ...prev, [groupKey]: value }));
   };
@@ -121,21 +98,14 @@ export default function BatchSettingsModal({
     <div id="batchSettingsOverlay" className="batch-settings-overlay" style={{ display: 'flex' }} aria-hidden="false">
       <div className="batch-settings-dialog" role="dialog" aria-modal="true" aria-labelledby="batchSettingsTitle">
         <h2 id="batchSettingsTitle">{dialogTitle}</h2>
-        <p className="batch-settings-subtitle">{dialogSubtitle}</p>
-        <div className="batch-plan-card">
-          <span className="batch-plan-badge">智能默认值</span>
-          <strong>{plan.title}</strong>
-          <p>{planDetail}</p>
-        </div>
-
         {showCountOptions && (
           <>
-            <label className="batch-label" id="selectionModeLabel">采集数量</label>
-            <div className="count-options" id="countOptions">
+            <label className="batch-label" id="selectionModeLabel" htmlFor="batchCountInput">作品数（1–{maxCount}）</label>
+            <div className="count-options" id="countOptions" style={{ gridTemplateColumns: isDyCommentBatch ? 'repeat(3, 1fr)' : undefined }}>
               {COUNT_OPTIONS.map((c) => (
                 <button
                   key={c}
-                  className={count === c ? 'active' : ''}
+                  className={numericCount === c ? 'active' : ''}
                   data-count={c}
                   onClick={() => setCount(c)}
                   style={{ display: (isDyCommentBatch && c === 50) ? 'none' : undefined }}
@@ -144,23 +114,8 @@ export default function BatchSettingsModal({
                 </button>
               ))}
             </div>
-            {!isDouyin && (
-              <>
-                <input
-                  id="batchCountInput"
-                  type="number"
-                  min="1"
-                  max={BATCH_CONFIG.maxPerSession}
-                  step="1"
-                  value={count}
-                  onChange={(event) => setCount(event.target.value)}
-                  aria-invalid={!countIsValid}
-                />
-                <small className="batch-helper">
-                  可输入 1–{BATCH_CONFIG.maxPerSession}；超过上限请分批创建，插件不会静默缩小任务。
-                </small>
-              </>
-            )}
+            <input id="batchCountInput" type="number" min="1" max={maxCount} step="1"
+              value={count} onChange={event => setCount(event.target.value)} aria-invalid={!countIsValid} />
           </>
         )}
 
@@ -194,17 +149,8 @@ export default function BatchSettingsModal({
                 checked={topByLikes}
                 onChange={(e) => setTopByLikes(e.target.checked)}
               />
-              <span id="topLikesLabel">
-                {isDyCommentBatch
-                  ? '勾选后按点赞 Top N 选取；不勾选则按当前页面顺位逐条采集评论'
-                  : '勾选后按点赞 Top N 选取；不勾选则按当前页面顺位采集'}
-              </span>
+              <span id="topLikesLabel">高赞优先</span>
             </label>
-            <small className="batch-helper" id="topLikesHint">
-              {isDyCommentBatch
-                ? '顺位模式更贴近你当前看到的作品顺序；Top N 更适合优先分析高互动作品。'
-                : '顺位模式更贴近页面浏览顺序；Top N 更适合快速抓高互动内容。'}
-            </small>
           </>
         )}
 
@@ -216,28 +162,25 @@ export default function BatchSettingsModal({
                 className={commentDepthMode === COMMENT_DEPTH_MODE.TWO_LEVEL ? 'active' : ''}
                 onClick={() => setCommentDepthMode(COMMENT_DEPTH_MODE.TWO_LEVEL)}
               >
-                只采一级+二级
+                主评论和直接回复
               </button>
               <button
                 className={commentDepthMode === COMMENT_DEPTH_MODE.ALL_REPLIES ? 'active' : ''}
                 onClick={() => setCommentDepthMode(COMMENT_DEPTH_MODE.ALL_REPLIES)}
               >
-                尽量全部回复
+                展开更多回复
               </button>
             </div>
-            <small className="batch-helper" id="commentDepthHint">
-              一级+二级更快；尽量全部回复会继续展开更多回复。
-            </small>
           </>
         )}
 
         {showCommentLimit && (
           <>
-            <label className="batch-label" id="commentLimitWrap">每条视频评论上限（留空=全部）</label>
+            <label className="batch-label" id="commentLimitWrap" htmlFor="commentLimitInput">{isSingleComment ? '评论上限' : '每条作品的评论上限'}（0 或留空不限）</label>
             <input
               id="commentLimitInput"
               type="number"
-              placeholder={isSingleComment ? '例如 20' : (platform === PLATFORM.DOUYIN ? '推荐 30' : '推荐 20')}
+              placeholder="不限"
               min="0"
               value={commentLimit}
               onChange={(e) => setCommentLimit(e.target.value)}
@@ -249,7 +192,7 @@ export default function BatchSettingsModal({
           <button className="popup-btn outline" id="btnBatchCancel" onClick={onCancel}>
             取消
           </button>
-          <button className="popup-btn primary" id="btnBatchConfirm" onClick={handleConfirm} disabled={!countIsValid}>
+          <button className="popup-btn primary" id="btnBatchConfirm" onClick={handleConfirm} disabled={!valid}>
             {confirmText}
           </button>
         </div>

@@ -3,6 +3,7 @@ import JSZip from 'jszip';
 import {
   sanitizePathSegment,
   detectFileExt,
+  mediaFilename,
   normalizeCandidates,
   downloadBlob,
   basenameFromPath,
@@ -567,7 +568,7 @@ export function createNoteMediaDownloadService({
 
       const result = await fetchBinaryBlobViaBackground(task);
       if (result?.success && result?.bytes) {
-        zip.file(basenameFromPath(task.filename), result.bytes);
+        zip.file(mediaFilename(basenameFromPath(task.filename), result.mimeType), result.bytes);
         summary.success += 1;
         if (result.quality === 'HD') summary.hdCount += 1;
         else summary.sdCount += 1;

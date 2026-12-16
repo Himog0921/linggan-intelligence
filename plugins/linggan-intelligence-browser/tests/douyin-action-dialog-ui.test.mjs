@@ -21,17 +21,15 @@ test('douyin injected action dialog keeps a compact layout and strips non-essent
   assert.doesNotMatch(source, /note:/);
 });
 
-test('douyin batch comment dialog copy is shortened to core strategy text', () => {
-  const source = fs.readFileSync(path.join(projectRoot, 'src/platforms/douyin/index.js'), 'utf8');
-
-  assert.match(source, /title: isSearchMode \? '批量采集搜索结果评论' : '批量采集博主页评论'/);
-  assert.match(source, /从当前搜索结果里选前 N 条视频采评论，可按顺位或高赞优先/);
-  assert.match(source, /label: '视频数'/);
-  assert.match(source, /label: '高赞优先（Top N）'/);
-  assert.match(source, /label: '单条评论上限'/);
-  assert.match(source, /placeholder: '例如 50；留空 = 采全'/);
-  assert.match(source, /label: '展开更多回复'/);
-  assert.match(source, /confirmText: '开始采集'/);
-  assert.doesNotMatch(source, /建议先用小样本确认规则，再逐步放大范围/);
-  assert.doesNotMatch(source, /本轮视频数/);
+test('shared dialogs retain platform limits, reply depth and sorting controls', async () => {
+  const { batchFields, commentFields } = await import('../src/content/components/collectionFields.js');
+  const fields = batchFields({ max: 20, count: 10, withComments: true, withDepth: true });
+  assert.deepEqual(fields.map(f => f.name), ['maxCount', 'topByLikes', 'maxCommentsPerVideo', 'allReplies']);
+  assert.deepEqual(fields[0].quickOptions, [5, 10, 20]);
+  assert.equal(fields[0].max, 20);
+  assert.equal(fields[2].label, '每条作品的评论上限');
+  assert.equal(fields[3].label, '展开更多回复');
+  assert.deepEqual(batchFields({ max: 50, count: 10, topLikes: false }).map(f => f.name), ['maxCount']);
+  assert.equal(commentFields({ scan: true })[0].label, '扫描评论上限');
+  assert.equal(commentFields({ allReplies: true })[1].defaultValue, true);
 });

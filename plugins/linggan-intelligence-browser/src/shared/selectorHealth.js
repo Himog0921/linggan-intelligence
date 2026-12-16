@@ -271,8 +271,8 @@ export function buildSelectorHealthAlertMessage(result) {
   if (staleChecks.length > 0) {
     const detail = summarizeCheckDetails(staleChecks);
     return detail
-      ? `页面结构校验已超过 30 天：${detail}，建议回归验证当前页面结构`
-      : '页面结构校验已超过 30 天，建议回归验证当前页面结构';
+      ? `${detail}的校验已超过 30 天，请核对采集结果。`
+      : '页面结构校验已超过 30 天，请核对采集结果。';
   }
 
   return '';

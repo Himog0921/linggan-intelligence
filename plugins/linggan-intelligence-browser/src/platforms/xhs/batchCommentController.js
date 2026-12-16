@@ -365,7 +365,7 @@ export class BatchCommentController extends BaseBatchController {
     this._emitProgress({
       status: 'done',
       total: this.noteList.length,
-      current: this._totalCommentsCollected,
+      current: this.results.length,
       message: this._stoppedByUser
         ? `批量评论已停止：已采集 ${this._totalCommentsCollected} 条评论`
         : `批量评论完成：共采集 ${this._totalCommentsCollected} 条评论`,

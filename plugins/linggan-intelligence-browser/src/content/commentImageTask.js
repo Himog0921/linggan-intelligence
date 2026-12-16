@@ -6,6 +6,7 @@ import { createLocalExecutionHeartbeatReporter } from '../linggan/localExecution
 import JSZip from 'jszip';
 import {
   detectFileExt,
+  mediaFilename,
   normalizeCandidates,
   sanitizePathSegment,
   downloadBlob,
@@ -236,7 +237,7 @@ export function createCommentImageTaskController({
     const zip = new JSZip();
     results.forEach((item) => {
       if (!item) return;
-      zip.file(item.filename, item.blob);
+      zip.file(mediaFilename(item.filename, item.blob.type), item.blob);
     });
 
     const zipBlob = await zip.generateAsync({

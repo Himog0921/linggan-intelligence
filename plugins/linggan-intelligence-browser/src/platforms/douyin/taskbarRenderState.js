@@ -1,6 +1,11 @@
 import { TASK_STATE } from '../../shared/constants.js';
 import { isTerminalTaskState, normalizeTaskState } from '../../shared/taskUi.js';
 
+export function finalTaskState(error, stopped) {
+  if (stopped) return TASK_STATE.IDLE;
+  return error ? TASK_STATE.ERROR : TASK_STATE.DONE;
+}
+
 export function resolveDouyinTaskbarRenderState({
   taskState = TASK_STATE.RUNNING,
   message = '',

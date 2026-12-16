@@ -107,7 +107,7 @@ export function getPageCapabilities(platform, mode, options = {}) {
 
 export function getPrimaryActionWarning(platform, mode, capabilities) {
   if (platform === PLATFORM.DOUYIN && !capabilities.canCollectPrimary) {
-    return '请先进入抖音视频详情页或弹层页，再点击"采集当前视频"。';
+    return '请先进入抖音作品详情页或弹层页，再点击“采集当前作品”。';
   }
   if (platform === PLATFORM.XHS && mode !== PAGE_MODE.DETAIL) {
     return '请先进入小红书笔记详情页，再采集当前笔记。';
@@ -383,7 +383,7 @@ export function getPageContextText(platform, mode, options = {}) {
   } else if (platform === PLATFORM.DOUYIN) {
     if (isDyStrictDetailPage) {
       scene = '抖音详情页';
-      hint = '单条视频、评论和评论图片区都适合在这里执行，稳定性最高。';
+      hint = '可采集图文或视频，也可读取评论、下载评论图片。';
       tags.push('单条可用', '评论可用', '图片素材可用');
     } else if (isDyVideoPage) {
       scene = '抖音视频弹层页';

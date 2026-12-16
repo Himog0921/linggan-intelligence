@@ -1,5 +1,6 @@
 import { BATCH_CONFIG } from '../../shared/constants.js';
 import { parseCount, randomDelay } from '../../shared/utils.js';
+import { openCommentTab, readVisibleComments, visibleCommentLists } from './visibleComments.js';
 import { commentStore } from '../../db/commentStore.js';
 import { mediaAssetStore } from '../../db/mediaAssetStore.js';
 import { localExecutionStore } from '../../linggan/localExecutionStore.js';
@@ -27,6 +28,7 @@ import {
   pauseForDouyinSecurityChallenge,
 } from './securityChallenge.js';
 import JSZip from 'jszip';
+import { mediaFilename } from '../../content/mediaDownloadUtils.js';
 
 const reportHeartbeat = createLocalExecutionHeartbeatReporter({ localExecutionStore });
 
@@ -49,7 +51,7 @@ async function resolveCurrentDouyinNote({ collectionRunId = '' } = {}) {
   // 视频详情页：URL 里已有 video ID，直接走轻量路径，不做 DOM 探测
   const videoId = extractDouyinContentId(window.location.href);
   console.log('[灵感爆爆爆] resolveCurrentDouyinNote: videoId =', videoId || '(空)');
-  if (videoId) {
+  if (videoId && !window.location.pathname.startsWith('/note/')) {
     console.log('[灵感爆爆爆] 尝试轻量路径: collectDouyinVideoById...');
     const idResult = await collectDouyinVideoById(videoId, {
       triggerSource: 'comment_collect',
@@ -96,6 +98,7 @@ async function collectDouyinCommentsForNote(note, {
   persistComments = true,
   persistImageAssets = true,
   scanImages = true,
+  allowVisible = false,
   progressLabel = '已采集',
   onProgress = null,
   onSecurityPause = null,
@@ -107,6 +110,7 @@ async function collectDouyinCommentsForNote(note, {
     throw new Error('未能解析当前视频 ID');
   }
 
+  let visibleOnly = false;
   const allComments = [];
   const allRawComments = [];
   const imageComments = [];
@@ -357,12 +361,44 @@ async function collectDouyinCommentsForNote(note, {
     }
   }
 
-  // First pass with requested sort mode (default: hot)
-  await collectParentPass(sortMode);
-
-  // Second pass with alternate sort mode to catch missed comments
+  const onManualDetail = () => allowVisible && !shouldStop() && isStrictDouyinDetailPage()
+    && extractDouyinContentId(window.location.href) === awemeId && !detectDouyinSecurityChallenge();
+  if (onManualDetail() && openCommentTab(document)) {
+    onProgress?.({ current: 0, message: '正在加载作品评论…' });
+    for (let attempt = 0; attempt < 25; attempt += 1) {
+      await waitIfPaused();
+      if (!onManualDetail() || visibleCommentLists(document).some(list => list.querySelector('[data-e2e="comment-item"]'))) break;
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+  }
+  const visible = () => {
+    if (!onManualDetail()) return [];
+    const lists = visibleCommentLists(document);
+    return lists.length === 1 ? readVisibleComments(lists[0], note, { maxTotal, maxSubComments, collectionRunId }) : [];
+  };
+  let rows = maxTotal > 0 && maxSubComments > 0 ? visible() : [];
+  if (!rows.length || rows.length < maxTotal) {
+    try {
+      await collectParentPass(sortMode);
+      rows = [];
+    } catch (error) {
+      if (!(error instanceof SyntaxError) || allComments.length || shouldStop()) throw error;
+      rows = visible();
+      if (!rows.length) throw error;
+    }
+  }
+  if (rows.length) {
+    visibleOnly = true;
+    for (const { record, raw } of rows) {
+      await waitIfPaused();
+      if (shouldStop()) break;
+      trackCommentImages(record, raw);
+      allComments.push(record);
+    }
+    onProgress?.({ current: allComments.length, scannedImages, message: '仅读取页面已加载的评论' });
+  }
   const altSortMode = sortMode === 'latest' ? 'hot' : 'latest';
-  if (!shouldStop()) {
+  if (!visibleOnly && !shouldStop()) {
     console.log(`[灵感爆爆爆] 开始第二轮(${altSortMode})补充采集，当前已采 ${allComments.length} 条`);
     await collectParentPass(altSortMode);
     console.log(`[灵感爆爆爆] 第二轮完成，总计 ${allComments.length} 条`);
@@ -381,6 +417,7 @@ async function collectDouyinCommentsForNote(note, {
   return {
     stopped: shouldStop(),
     total: allComments.length,
+    visibleOnly,
     comments: allComments,
     imageAssets,
     scannedImages,
@@ -433,6 +470,7 @@ export async function collectDouyinComments({
     }
 
     const result = await collectDouyinCommentsForNote(note, {
+      allowVisible: triggerSource === 'manual',
       maxTotal,
       maxSubComments,
       sortMode,
@@ -587,6 +625,7 @@ export async function downloadDouyinCommentImages({
     note = await resolveCurrentDouyinNote();
     console.log('[灵感爆爆爆] downloadDouyinCommentImages: 视频定位完成, 开始采集评论...');
     result = await collectDouyinCommentsForNote(note, {
+      allowVisible: true,
       maxTotal,
       maxSubComments,
       sortMode: 'hot',
@@ -634,7 +673,7 @@ export async function downloadDouyinCommentImages({
         scannedImages: result.scannedImages || 0,
         collectionRunId: collectionRunId || '',
         stopped: stoppedWithoutImages,
-        message: stoppedWithoutImages ? '已停止扫描，未发现可下载图片' : '未发现评论区图片',
+        message: stoppedWithoutImages ? '已停止扫描，未发现可下载图片' : result.visibleOnly ? '已加载的评论中未发现图片' : '未发现评论区图片',
       };
     }
 
@@ -737,7 +776,7 @@ export async function downloadDouyinCommentImages({
 
     zipEntries.forEach((entry) => {
       if (!entry) return;
-      zip.file(entry.filename, entry.blob);
+      zip.file(mediaFilename(entry.filename, entry.blob.type), entry.blob);
     });
 
     if (finalAssets.length > 0) {

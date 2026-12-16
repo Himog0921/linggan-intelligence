@@ -481,11 +481,7 @@ export function createXhsPageController({
             commentSettings = { maxComments: params.maxTotal, commentDepthMode: params.commentDepthMode };
           } else {
             try {
-              commentSettings = await showCommentLimitDialog({
-                title: '单篇评论设置',
-                description: '选择评论上限和采集深度。留空或填 0 表示不限；“尽量全部回复”会继续展开更多回复。',
-                confirmText: '开始采集',
-              });
+              commentSettings = await showCommentLimitDialog();
             } catch {
               break;
             }
@@ -613,7 +609,7 @@ export function createXhsPageController({
           let batchSettings;
           try {
             batchSettings = params.count ? params : await showBatchSettingsDialog({
-              title: '批量采集笔记',
+              title: '批量作品',
               enableTopLikes: params.mode !== COLLECT_MODE.SEARCH,
               enableSearchFilters: params.mode === COLLECT_MODE.SEARCH,
             });
@@ -644,7 +640,7 @@ export function createXhsPageController({
           let batchSettings;
           try {
             batchSettings = params.count ? params : await showBatchSettingsDialog({
-              title: '批量采集评论',
+              title: '批量评论',
               enableTopLikes: params.mode !== COLLECT_MODE.SEARCH,
               enableSearchFilters: params.mode === COLLECT_MODE.SEARCH,
               enableCommentDepth: true,

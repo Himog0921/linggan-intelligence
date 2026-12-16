@@ -277,13 +277,7 @@ main {
 }
 
 /* ===== Context Card ===== */
-.context-card {
-  border: 2px solid var(--ink);
-  border-radius: 12px;
-  background: #fff;
-  box-shadow: var(--shadow-sm);
-  padding: 10px;
-}
+.context-card { padding: 0; }
 
 .context-scene {
   font-size: 14px;
@@ -487,7 +481,7 @@ main {
 /* ===== Bottom Section (Tools) ===== */
 .bottom-section {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 7px;
 }
 
@@ -1347,3 +1341,14 @@ main {
   from { transform: rotate(0deg); }
   to { transform: rotate(360deg); }
 }
+
+#panel-collect .context-section { padding: 0; background: transparent; border: 0; box-shadow: none; }
+#panel-collect .context-card { padding: 0 2px; background: transparent; border: 0; box-shadow: none; }
+#panel-collect .context-scene { margin: 0; font-size: 13px; }
+#panel-config .station-panel, #panel-data .station-panel { display: grid; gap: 8px; }
+#panel-config .station-panel .popup-btn, #panel-data .station-panel .popup-btn { width: 100%; }
+#panel-config .flywheel-url-row .popup-btn { width: auto; flex: 0 0 auto; }
+#panel-config .station-panel h3 { font-size: 14px; }
+#panel-config .station-hint, #panel-data .station-hint { margin: 0; }
+#batchCountInput { width: 100%; padding: 9px; margin-bottom: 10px; border: 2px solid var(--ink); border-radius: 8px; }
+.batch-settings-dialog h2 { margin-bottom: 12px; }

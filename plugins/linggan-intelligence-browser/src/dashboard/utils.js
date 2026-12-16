@@ -105,7 +105,8 @@ export function formatQualityReasonLabel(value = '') {
     monitor_surface_seed: '监控 surface 种子',
     dom_marker_ip_fallback: 'IP 回退 DOM 标记',
     render_user_mismatch: '渲染态用户不匹配',
-    surface_card_only: 'Surface 卡片种子',
+    surface_card_only: '仅列表摘要',
+    visible_comments_only: '仅页面已加载评论',
   };
   if (labelMap[reason]) return labelMap[reason];
   if (!reason) return '-';
@@ -203,22 +204,22 @@ export function getColumns(tab, allData) {
       const isAllDouyin = platforms.size === 1 && platforms.has('douyin');
       const isAllXhs = platforms.size === 1 && !platforms.has('douyin');
       const commonCols = [
-        { key: 'noteId', label: 'ID' },
-        { key: 'title', label: '标题' },
-        { key: 'hashtags', label: '话题' },
         { key: 'mediaPreview', label: '媒体预览' },
-        { key: 'mediaDownloadStatus', label: '下载状态' },
-        { key: 'dataQuality', label: '质量' },
-        { key: 'qualityReason', label: '质量原因' },
-        { key: 'sourceTier', label: '来源层级' },
-        { key: 'type', label: '类型' },
+        { key: 'title', label: '标题' },
         { key: 'authorName', label: '作者' },
-        { key: 'ipLocation', label: 'IP属地' },
         { key: 'likes', label: '点赞' },
         { key: 'collects', label: '收藏' },
         { key: 'comments', label: '评论数' },
-        { key: 'url', label: '链接', className: 'col-note-link' },
+        { key: 'type', label: '类型' },
         { key: 'createdAt', label: '采集时间' },
+        { key: 'mediaDownloadStatus', label: '下载状态' },
+        { key: 'dataQuality', label: '质量' },
+        { key: 'url', label: '链接', className: 'col-note-link' },
+        { key: 'hashtags', label: '话题' },
+        { key: 'ipLocation', label: 'IP属地' },
+        { key: 'noteId', label: 'ID' },
+        { key: 'qualityReason', label: '质量原因' },
+        { key: 'sourceTier', label: '来源层级' },
       ];
       if (isAllDouyin) {
         return [...commonCols,
@@ -264,13 +265,13 @@ export function getColumns(tab, allData) {
       const accountIdLabel = isAllDouyin ? '抖音号' : (isAllXhs ? '小红书号' : '平台账号');
       return [
         { key: 'avatar', label: '头像' },
-        { key: 'userId', label: 'ID' },
         { key: 'name', label: '昵称' },
         { key: 'handle', label: accountIdLabel },
         { key: 'profileUrl', label: '主页链接', className: 'col-author-link' },
         { key: 'fans', label: '粉丝' },
         { key: 'interactions', label: '获赞' },
         { key: 'ipLocation', label: 'IP属地' },
+        { key: 'userId', label: 'ID' },
         { key: 'accountStatus', label: '账号状态' },
         { key: 'followedByMe', label: '我已关注' },
         { key: 'dataQuality', label: '质量' },
@@ -291,6 +292,7 @@ export function getExportColumns(tab, allData) {
       const isAllDouyin = platforms.size === 1 && platforms.has('douyin');
       const base = [
         { key: 'noteId', label: 'ID' },
+        { key: 'platform', label: '平台' },
         { key: 'title', label: '标题' },
         { key: 'content', label: '正文' },
         { key: 'hashtags', label: '话题' },
@@ -302,6 +304,8 @@ export function getExportColumns(tab, allData) {
         { key: 'comments', label: '评论数' },
         { key: 'shares', label: '分享' },
         { key: 'url', label: '链接' },
+        { key: 'images', label: '图片' },
+        { key: 'video', label: '视频' },
         { key: 'dataQuality', label: '质量' },
         { key: 'qualityReason', label: '质量原因' },
         { key: 'sourceTier', label: '来源层级' },
@@ -316,10 +320,7 @@ export function getExportColumns(tab, allData) {
           { key: 'playCount', label: '播放量' },
         ];
       }
-      return [...base,
-        { key: 'images', label: '图片' },
-        { key: 'topicIds', label: '话题数' },
-      ];
+      return [...base, { key: 'topicIds', label: '话题 ID' }];
     }
     case 'comments':
       return [
@@ -336,12 +337,11 @@ export function getExportColumns(tab, allData) {
         { key: 'dataQuality', label: '质量' },
         { key: 'qualityReason', label: '质量原因' },
         { key: 'sourceTier', label: '来源层级' },
-        { key: 'url', label: '链接' },
+        { key: 'noteUrl', label: '链接' },
         { key: 'createdAt', label: '采集时间' },
       ];
     case 'authors':
       return [
-        { key: 'userId', label: 'ID' },
         { key: 'name', label: '昵称' },
         { key: 'handle', label: '平台账号' },
         { key: 'description', label: '简介' },

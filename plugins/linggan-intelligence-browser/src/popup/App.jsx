@@ -394,8 +394,8 @@ export default function App() {
     if (result.state === 'page_read_completed') {
       setProgressVisible(false);
       loadStats();
-      showNotice(result.delivery === 'rejected' || result.mediaDelivery === 'rejected'
-        ? '已保存在本机，部分数据未进入交付队列。' : '已保存到本机数据面板。', 'info');
+      const rejected = result.delivery === 'rejected' || result.mediaDelivery === 'rejected';
+      showNotice(rejected ? '已保存在本机，部分数据未进入交付队列。' : '已保存到本机数据面板。', rejected ? 'warning' : 'success');
     }
     return result;
   }, [tabId, loadStats, showNotice]);
@@ -417,7 +417,7 @@ export default function App() {
       setProgressVisible(true);
       setProgressCurrent(0);
       setProgressTotal(1);
-      setProgressStatus(platform === PLATFORM.DOUYIN ? '正在发起视频采集...' : '正在发起笔记采集...');
+      setProgressStatus('正在采集作品…');
       try {
         await sendCollection({ action: LINGGAN_RUNTIME_ACTION.COLLECT_CURRENT_CONTENT });
       } catch (err) {
@@ -426,6 +426,16 @@ export default function App() {
       }
     });
   }, [capabilities, platform, mode, tabId, hideNotice, showNotice, withBusyAction, sendCollection]);
+
+  const handleMedia = async () => {
+    try {
+      const result = await sendToTab(tabId, { action: LINGGAN_RUNTIME_ACTION.OPEN_MEDIA_DIALOG });
+      if (!result?.success) throw new Error(result?.message || '请刷新作品页后重试。');
+      window.close();
+    } catch (error) {
+      showNotice(toFriendlyError(error), 'warning');
+    }
+  };
 
   const handleCollectSecondary = useCallback(async () => {
     if (!capabilities.canCollectSecondary) {
@@ -436,10 +446,7 @@ export default function App() {
     let payload = { action: isCommentScene ? LINGGAN_RUNTIME_ACTION.COLLECT_CURRENT_COMMENTS : LINGGAN_RUNTIME_ACTION.COLLECT_CURRENT_AUTHOR };
     if (isCommentScene) {
       const settings = await openCommentLimitSettings({
-        title: platform === PLATFORM.DOUYIN ? '抖音当前评论设置' : '小红书当前评论设置',
-        subtitle: platform === PLATFORM.DOUYIN
-          ? '设置当前视频评论上限与采集深度。留空或填 0 表示全部采集，包含二级评论。'
-          : '设置当前笔记评论上限与采集深度。留空或填 0 表示全部采集，包含二级评论。',
+        title: '采集评论',
         confirmText: '开始采集',
       });
       if (!settings) return;
@@ -477,9 +484,8 @@ export default function App() {
       return;
     }
     const settings = platform === PLATFORM.XHS ? {} : await openCommentLimitSettings({
-      title: '抖音评论图片区设置',
-      subtitle: '设置评论扫描上限与采集深度。留空或填 0 表示尽量扫描全部评论并下载高清评论图片。',
-      confirmText: '开始下载',
+      title: '下载评论图片',
+      confirmText: '开始扫描',
     });
     if (!settings) return;
     const commentDepthMode = settings.commentDepthMode === COMMENT_DEPTH_MODE.ALL_REPLIES
@@ -745,7 +751,7 @@ export default function App() {
     setCommentLimitOptions(null);
   }, []);
 
-  const { scene, hint, tags } = getPageContextText(platform, mode, { isDyVideoPage, isDyStrictDetailPage, isStableSearchList });
+  const { scene, hint } = getPageContextText(platform, mode, { isDyVideoPage, isDyStrictDetailPage, isStableSearchList });
 
   const platformLabel = platform === PLATFORM.XHS ? '小红书' : platform === PLATFORM.DOUYIN ? '抖音' : '未识别';
   const nextThemeLabel = currentTheme === 'ac-ui' ? '默认' : 'AC';
@@ -783,34 +789,28 @@ export default function App() {
       <main>
         {activeTab === 'tab-collect' && (
           <div id="panel-collect" className="tab-panel" role="tabpanel" aria-labelledby="tab-collect">
-            <PageContextInfo
-              platform={platform}
-              scene={scene}
-              hint={hint}
-              tags={tags}
-              capabilities={capabilities}
-            />
+            <PageContextInfo scene={scene} hint={hint} capabilities={capabilities} />
 
-            <div className="action-card">
+            {(capabilities.canCollectPrimary || capabilities.canCollectSecondary || capabilities.canBatchNotes || capabilities.canBatchComments) && <div className="action-card">
               <div className="actions-section">
                 <ActionButtons
-                  platform={platform}
                   capabilities={capabilities}
                   onCollectNote={handleCollectNote}
+                  onMedia={handleMedia}
                   onCollectSecondary={handleCollectSecondary}
                   onCommentImages={handleCommentImages}
                   busyPrimary={Boolean(busyActions.collectPrimary)}
                   busySecondary={Boolean(busyActions.collectSecondary)}
                   busyCommentImages={Boolean(busyActions.commentImages)}
                 />
-                <div className="btn-row">
+                {(capabilities.canBatchNotes || capabilities.canBatchComments) && <div className="btn-row">
                   <button
                     id="btnBatchNotes"
                     className={`popup-btn primary small${busyActions.batchNotes ? ' is-busy' : ''}`}
                     disabled={!capabilities.canBatchNotes || Boolean(busyActions.batchNotes)}
                     onClick={handleBatchNotes}
                   >
-                    {busyActions.batchNotes ? '启动中...' : (platform === PLATFORM.DOUYIN ? '批量视频' : '批量作品')}
+                    {busyActions.batchNotes ? '启动中...' : '批量作品'}
                   </button>
                   <button
                     id="btnBatchComments"
@@ -820,9 +820,9 @@ export default function App() {
                   >
                     {busyActions.batchComments ? '启动中...' : '批量评论'}
                   </button>
-                </div>
+                </div>}
               </div>
-            </div>
+            </div>}
 
             <ProgressSection
               visible={progressVisible}
@@ -879,9 +879,6 @@ export default function App() {
               <button className={`popup-btn outline${busyActions.quickExport ? ' is-busy' : ''}`} id="btnExport" onClick={() => handleDashboard(true)} disabled={Boolean(busyActions.quickExport)}>
                 {busyActions.quickExport ? '导出中...' : '快速导出'}
               </button>
-              <button className={`popup-btn outline${busyActions.maintenance ? ' is-busy' : ''}`} id="btnMaintenance" onClick={() => setActiveTab('tab-data')} disabled={Boolean(busyActions.maintenance)}>
-                {busyActions.maintenance ? '读取中...' : '本机数据'}
-              </button>
             </div>
           </div>
         )}
@@ -889,9 +886,8 @@ export default function App() {
         {activeTab === 'tab-data' && (
           <div id="panel-data" className="tab-panel" role="tabpanel" aria-labelledby="tab-data">
             <StatsSection stats={stats} />
-            <section className="context-section">
-              <h2>本机数据状态</h2>
-              <p>手动采集会保存到此浏览器。Intelligence 派发的任务仍按原工位配置执行和交付。</p>
+            <section className="station-panel">
+              <p className="station-hint">手动采集保存在此浏览器。派发任务按工位配置交付。</p>
               {!PUBLIC_BROWSER_ORIGIN && <label>
                 <input type="checkbox" checked={manualDelivery} onChange={async event => {
                   const enabled = event.target.checked;
@@ -899,7 +895,6 @@ export default function App() {
                   setManualDelivery(enabled);
                 }} /> 手动采集同时交付本机 Intelligence
               </label>}
-              <p>快速导出包含全部作品、评论和博主。筛选、下载和删除请打开数据面板。</p>
               <button className="popup-btn primary" onClick={() => handleDashboard()}>打开数据面板</button>
             </section>
           </div>
@@ -929,21 +924,17 @@ export default function App() {
               }}
               testing={Boolean(busyActions.flywheelTest)}
             />
-            <section className="section">
-              <h2>执行 Linggan 派下来的任务</h2>
-              <p>
-                向 Linggan 领取一个已获授权的任务并执行。任务的目标与配额都由 Linggan 给定，
-                插件按工作台给定的范围执行。
-              </p>
+            {(!PUBLIC_BROWSER_ORIGIN || executionStation?.registered === true) && <section className="station-panel">
+              <p className="station-hint">仅执行工作台已授权的目标和数量。</p>
               <button
                 type="button"
-                className="btn"
+                className="popup-btn primary"
                 onClick={handleRunDispatchedTask}
                 disabled={Boolean(busyActions.runDispatchedTask)}
               >
-                {busyActions.runDispatchedTask ? '正在领取…' : '领取并执行'}
+                {busyActions.runDispatchedTask ? '正在领取…' : '领取并执行派发任务'}
               </button>
-            </section>
+            </section>}
           </div>
         )}
       </main>

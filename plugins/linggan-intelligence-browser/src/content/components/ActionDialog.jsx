@@ -2,7 +2,9 @@ import React, { useState, useEffect, useRef } from 'react';
 import { mountDialog, unmountDialog, NEO_OVERLAY_STYLE } from './dialogShared.js';
 
 const PANEL_STYLE = {
-  width: 'min(464px, 100%)',
+  width: 'min(440px, calc(100vw - 32px))',
+  maxHeight: 'calc(100vh - 32px)', overflowY: 'auto', boxSizing: 'border-box', color: '#121212',
+  textAlign: 'left', lineHeight: 1.4,
   background: '#fff8da',
   border: '3px solid #121212',
   boxShadow: '6px 6px 0 #121212',
@@ -15,7 +17,7 @@ const HEADLINE_FONT = "'Avenir Next Demi Bold','Avenir Next','SF Pro Display','P
 const BODY_FONT = "'SF Pro Text','Segoe UI','PingFang SC','Microsoft YaHei',sans-serif";
 
 function getDialogIconText(title = '') {
-  if (/评论图片区/.test(title)) return '图';
+  if (/评论图片/.test(title)) return '图';
   if (/评论/.test(title)) return '评';
   if (/批量/.test(title)) return '批';
   return '采';
@@ -53,6 +55,11 @@ function ActionDialog({
   const firstRef = useRef(null);
   const focusTimer = useRef(null);
   const iconText = getDialogIconText(title);
+  const invalid = fields.some(field => {
+    if (field.type !== 'number') return false;
+    const n = Number(values[field.name]);
+    return !Number.isSafeInteger(n) || n < field.min || n > field.max;
+  });
 
   useEffect(() => {
     focusTimer.current = setTimeout(() => firstRef.current?.focus(), 50);
@@ -73,7 +80,7 @@ function ActionDialog({
       aria-hidden="false"
     >
       <div style={PANEL_STYLE} role="dialog" aria-modal="true" aria-labelledby="lgboom-action-dialog-title">
-        <div style={{ display: 'flex', alignItems: 'flex-start', gap: '12px', marginBottom: '14px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '14px' }}>
           <div style={{
             width: '42px',
             height: '42px',
@@ -101,7 +108,7 @@ function ActionDialog({
                 fontWeight: 900,
                 color: '#121212',
                 lineHeight: 1.16,
-                margin: '0 0 6px',
+                margin: 0,
                 letterSpacing: '0.12px',
                 fontFamily: HEADLINE_FONT,
               }}
@@ -128,6 +135,17 @@ function ActionDialog({
           {fields.map((field, idx) => {
             const fieldValue = values[field.name];
 
+            if (field.type === 'select') {
+              return (
+                <label key={field.name} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '14px', fontWeight: 700 }}>
+                  {field.label}
+                  <select value={fieldValue} style={{ width: '60%', background: '#fff', color: '#121212', padding: '8px', border: '2px solid #121212', borderRadius: '9px' }}
+                    onChange={e => setValues({ ...values, [field.name]: e.target.value })}>
+                    {field.options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+                  </select>
+                </label>
+              );
+            }
             if (field.type === 'checkbox') {
               const checked = Boolean(fieldValue);
               return (
@@ -135,11 +153,11 @@ function ActionDialog({
                   key={field.name}
                   style={{
                     display: 'flex',
-                    alignItems: 'flex-start',
+                    alignItems: 'center',
                     gap: '12px',
-                    padding: '14px 14px',
+                    padding: '10px 14px',
                     border: '2px solid #121212',
-                    borderRadius: '16px',
+                    borderRadius: '12px',
                     background: checked ? '#f2fcff' : '#fff',
                     boxShadow: checked ? '3px 3px 0 #121212' : '2px 2px 0 #121212',
                     fontFamily: BODY_FONT,
@@ -215,9 +233,9 @@ function ActionDialog({
                   display: 'flex',
                   flexDirection: 'column',
                   gap: '8px',
-                  padding: '13px 14px 12px',
+                  padding: '10px 14px',
                   border: '2px solid #121212',
-                  borderRadius: '16px',
+                  borderRadius: '12px',
                   background: '#fff',
                   boxShadow: '2px 2px 0 #121212',
                 }}
@@ -244,13 +262,14 @@ function ActionDialog({
                     const nextValue = sanitizeFieldValue(field, e.target.value);
                     setValues((prev) => ({ ...prev, [field.name]: nextValue }));
                   }}
+                  aria-label={field.label}
                   placeholder={field.placeholder || ''}
                   min={field.min}
                   max={field.max}
                   style={{
-                    height: '52px',
+                    height: '42px', width: '100%', boxSizing: 'border-box',
                     border: '2px solid #121212',
-                    borderRadius: '15px',
+                    borderRadius: '9px',
                     padding: '0 16px',
                     fontSize: '17px',
                     fontFamily: HEADLINE_FONT,
@@ -319,12 +338,12 @@ function ActionDialog({
             type="button"
             onClick={() => onResolve(null)}
             style={{
-              minWidth: '116px',
-              height: '50px',
+              flex: 1,
+              height: '42px',
               background: '#fff',
               color: '#121212',
               border: '2px solid #121212',
-              borderRadius: '16px',
+              borderRadius: '12px',
               padding: '0 20px',
               fontSize: '15px',
               fontWeight: 900,
@@ -337,14 +356,15 @@ function ActionDialog({
           </button>
           <button
             type="button"
+            disabled={invalid}
             onClick={() => onResolve(values)}
             style={{
-              minWidth: '170px',
-              height: '50px',
-              background: '#3bb8d8',
+              flex: 1,
+              height: '42px',
+              background: invalid ? '#ddd' : '#3bb8d8',
               color: '#121212',
               border: '2px solid #121212',
-              borderRadius: '16px',
+              borderRadius: '12px',
               padding: '0 22px',
               fontSize: '15px',
               fontWeight: 900,
