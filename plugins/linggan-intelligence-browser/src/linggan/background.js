@@ -1,3 +1,5 @@
+import { douyinExecutionUrl } from './douyinExecutionTarget.js';
+import { handleLibraryRequest, libraryStats } from '../db/library.js';
 import {
   LINGGAN_LOCAL_ORIGIN,
   attemptStartIsAccepted,
@@ -20,7 +22,6 @@ import {
   reportLingganAccountEligibility,
   reportLingganDispatchFailure,
   taskCreationIsAccepted,
-  unavailableLingganStats,
   validateTaskSpec,
 } from './adapter.js';
 import { BROWSER_API, PILOT_CACHED_DETAIL_CONTINUATION, PUBLIC_BROWSER_ORIGIN } from './browserConfig.js';
@@ -40,6 +41,7 @@ import { waitForStableTab } from './tabReadiness.js';
 import { buildSignedXhsDetailExecutionUrl } from './xhsExecutionTarget.js';
 import { drainPublicMediaAcquisitions, executeClaimedMediaAcquisition } from './mediaAcquisitionExecution.js';
 import {
+  fetchMediaCandidate,
   allowedMediaCandidateUri,
   mediaUploadUnitsForRecord,
   normalizeMediaCandidateUri,
@@ -290,7 +292,7 @@ async function queueCapturePackage({ taskSpec, capturePackage, idempotencyKey = 
   validateTaskSpec(taskSpec);
   const stableKey = String(idempotencyKey || '').trim();
   const preparedAttemptId = await preparedAttemptIdForTask(taskSpec.taskId);
-  if (taskSpec.source === 'scheduled' && taskSpec.platform === 'xhs' && taskSpec.target?.contentExternalId
+  if (taskSpec.source === 'scheduled' && ['xhs', 'douyin'].includes(taskSpec.platform) && taskSpec.target?.contentExternalId
       && isDetailPageSessionCapability(taskSpec.capabilitiesRequested?.[0]) && !preparedAttemptId) {
     throw new Error('detail_page_lane_preparation_missing');
   }
@@ -353,18 +355,9 @@ async function queueMediaSlots({ taskSpec, capturePackage, idempotencyKey = '', 
 }
 
 async function openDashboard() {
-  const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  if (activeTab?.id) {
-    try {
-      const response = await chrome.tabs.sendMessage(activeTab.id, { action: LINGGAN_RUNTIME_ACTION.TOGGLE_DASHBOARD });
-      if (response?.success) return { success: true, mode: 'page_overlay' };
-    } catch {
-      // The current tab is not a supported producer page. Use Linggan's own read surface rather
-      // than an extension-only dashboard disconnected from the runtime truth system.
-    }
-  }
-  await chrome.tabs.create({ url: `${LINGGAN_LOCAL_ORIGIN}/corpus/evidence` });
-  return { success: true, mode: 'evidence_library' };
+  const url = chrome.runtime.getURL('dashboard.html');
+  await chrome.tabs.create({ url });
+  return { success: true, mode: 'local_library' };
 }
 
 async function getLingganStatus() {
@@ -503,6 +496,9 @@ async function declaredCapabilities() {
       origins: ['https://*.xiaohongshu.com/*'],
     });
     if (granted) capabilities.push('xhs.pageAccess');
+    if (await chrome.permissions.contains({ origins: ['https://www.douyin.com/*'] })) {
+      capabilities.push('douyin.detail.v1');
+    }
   } catch {
     // 查不到就不报。少报一项只是让准入更保守，多报一项会让工单在执行时才失败。
   }
@@ -941,6 +937,9 @@ async function verifyClaimedTaskAccount(tabId, claim) {
     action: LINGGAN_RUNTIME_ACTION.OBSERVE_CLAIMED_TASK_ACCOUNT,
   });
   const observation = page?.success === true ? page.observation : null;
+  if (claim.taskSpec?.platform === 'douyin' && (!page?.success || page.platformBlocked)) {
+    return { mayExecute: false, state: 'account_observation_blocked', message: '请先确认抖音登录和页面验证状态。' };
+  }
   if (!observation) return { mayExecute: true, state: 'account_observation_inconclusive' };
   const report = await reportAccountObservationFromPage(observation, { taskId: claim?.taskId });
   return { ...claimedTaskAccountDecision(report), accountRef: report?.reported === true ? report.accountRef : null };
@@ -1186,7 +1185,7 @@ async function prepareDetailPageNavigation({ claim, taskSpec, installKey, instal
       const tabUrl = String(tab?.url || '');
       const encodedContentId = encodeURIComponent(contentExternalId);
       if (tab && contentExternalId
-          && /^https:\/\/([^.]+\.)?xiaohongshu\.com\//i.test(tabUrl)
+          && platformForSenderUrl(tabUrl) === taskSpec.platform
           && (tabUrl.includes(contentExternalId) || tabUrl.includes(encodedContentId))) {
         // The page belongs to this extension-managed session.  Do not send a
         // second collector action after a worker restart: the original content
@@ -1210,6 +1209,7 @@ async function prepareDetailPageNavigation({ claim, taskSpec, installKey, instal
     installKey,
     installationCredential,
     taskId: taskSpec.taskId,
+    platform: taskSpec.platform,
     grantRequestId: prepared.grantRequestId,
     executionSourceUrl: claim.executionSourceUrl,
     health: claim.health,
@@ -1322,7 +1322,8 @@ async function runDispatchedTask() {
     }
   }
   const capability = Array.isArray(spec.capabilitiesRequested) ? spec.capabilitiesRequested[0] : '';
-  if (!SURFACE_CAPABILITIES.has(capability)) {
+  if (!SURFACE_CAPABILITIES.has(capability)
+      || (spec.platform === 'douyin' && !['content_detail', 'media_slots'].includes(capability))) {
     // Only capabilities with an implemented page reader may run unattended. Deepening is allowed
     // here because the server has already frozen exact material identities in a bounded Work Order.
     return requeueClaimedTaskFailure({
@@ -1454,7 +1455,7 @@ async function runDispatchedTask() {
     const prior=navigationGrant?.reuseCandidate;
     const tab=prior?.tabId ? await chrome.tabs.get(prior.tabId).catch(()=>null) : null;
     const samePage=tab && new URL(tab.url || 'about:blank').pathname.split('/').includes(contentExternalId) && /^https:\/\/([^.]+\.)?xiaohongshu\.com\//i.test(tab.url || '');
-    opened=samePage ? {windowId:prior.windowId,tabId:prior.tabId} : await openTaskWindow(capability, targetValue, claim.executionSourceUrl);
+    opened=samePage ? {windowId:prior.windowId,tabId:prior.tabId} : await openTaskWindow(capability, targetValue, claim.executionSourceUrl, spec.platform);
     markDispatchedCollectionTab(opened?.tabId);
     if (!samePage && prior) await detailPageNavigationGrantStore.closeRetained(prior.grantKey);
   } catch {
@@ -1684,8 +1685,10 @@ async function runDispatchedTask() {
  * **平台 ID 才是身份**；详情页还必须使用服务端从已接纳发现材料选出的短期签名链接。
  * 签名链接只负责定位页面，不能反过来成为 Task 或作品身份。
  */
-async function openTaskWindow(capability, targetValue, executionSourceUrl = '') {
-  const url = capability === 'discovery_search'
+async function openTaskWindow(capability, targetValue, executionSourceUrl = '', platform = 'xhs') {
+  const url = platform === 'douyin'
+    ? douyinExecutionUrl(targetValue, executionSourceUrl)
+    : capability === 'discovery_search'
     ? `https://www.xiaohongshu.com/search_result?keyword=${encodeURIComponent(targetValue)}&source=web_explore_feed`
     : (['author_profile', 'profile_discovery'].includes(capability)
       ? `https://www.xiaohongshu.com/user/profile/${encodeURIComponent(targetValue)}`
@@ -1752,6 +1755,16 @@ chrome.runtime.onMessage.addListener((message = {}, sender, sendResponse) => {
   const action = String(message.action || '').trim();
   Promise.resolve().then(async () => {
     if (action === LINGGAN_RUNTIME_ACTION.TOGGLE_DASHBOARD) return openDashboard();
+    if (action === 'fetchBinaryAsDataUrl') {
+      const { bytes, mimeType, candidate, candidateIndex } = await fetchMediaCandidate(message.candidates, fetch);
+      const data = new Uint8Array(await bytes.arrayBuffer());
+      let value = '';
+      for (let i = 0; i < data.length; i += 32768) value += String.fromCharCode(...data.subarray(i, i + 32768));
+      return { success: true, dataUrl: 'data:' + mimeType + ';base64,' + btoa(value), candidate, candidateIndex };
+    }
+    if (action === 'localLibrary') {
+      return { success: true, data: await handleLibraryRequest(message) };
+    }
     if (action === LINGGAN_RUNTIME_ACTION.IS_DISPATCHED_COLLECTION_TAB) {
       const tabId = Number(sender?.tab?.id || 0);
       return {
@@ -1818,7 +1831,8 @@ chrome.runtime.onMessage.addListener((message = {}, sender, sendResponse) => {
       LINGGAN_RUNTIME_ACTION.MARK_DETAIL_PAGE_SESSION_TASK_QUEUED,
     ].includes(action)) {
       const senderUrl = String(sender?.tab?.url || sender?.url || '');
-      if (!/^https:\/\/([^.]+\.)?xiaohongshu\.com\//i.test(senderUrl)) {
+      const source = platformForSenderUrl(senderUrl);
+      if (!source || (message.detailPackage && message.detailPackage.platform !== source)) {
         return { success: false, code: 'detail_page_session_source_invalid' };
       }
       return action === LINGGAN_RUNTIME_ACTION.STORE_DETAIL_PAGE_SESSION
@@ -1875,7 +1889,7 @@ chrome.runtime.onMessage.addListener((message = {}, sender, sendResponse) => {
       const taskSpec = createTaskSpec({ ...(message.taskSpec || {}), source: 'scheduled' });
       return { success: true, taskSpec, scheduler: 'NOT_CONNECTED', dispatch: 'NOT_STARTED' };
     }
-    if (action === LINGGAN_RUNTIME_ACTION.GET_STATS) return unavailableLingganStats();
+    if (action === LINGGAN_RUNTIME_ACTION.GET_STATS) return { success: true, statsState: 'local', ...await libraryStats() };
     return { success: false, code: 'linggan_runtime_action_unavailable', message: '该界面动作没有 Linggan Runtime 合同，因此没有执行任何采集或写入。' };
   }).then(sendResponse).catch((error) => {
     sendResponse({ success: false, code: 'linggan_adapter_error', message: String(error?.message || error) });

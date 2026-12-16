@@ -8,7 +8,7 @@ export function createVideoDomHelpers({
   function parseDyNumber(text = '') {
     const s = String(text).trim();
     const numMatch = s.match(/([\d.]+)\s*([万亿]?)/);
-    if (!numMatch) return 0;
+    if (!numMatch) return null;
     const num = parseFloat(numMatch[1]) || 0;
     const unit = numMatch[2];
     if (unit === '万') return Math.round(num * 10000);
@@ -18,7 +18,7 @@ export function createVideoDomHelpers({
 
   function readCount(selector, scopeHint = '') {
     const el = queryInActiveVideo(selector, scopeHint);
-    if (!el) return 0;
+    if (!el) return null;
     const ariaLabel = el.getAttribute('aria-label') || '';
     const textContent = el.textContent || '';
     const hasDigit = (value) => /\d/.test(value);
@@ -76,8 +76,12 @@ export function createVideoDomHelpers({
   }
 
   function extractAuthorIdFromDOM(scopeHint = '') {
-    const linkEl = queryInActiveVideo('[data-e2e="user-info"] a[href*="/user/"]', scopeHint)
-      || document.querySelector('a[href*="/user/"]');
+    const linkEl = queryInActiveVideo(
+      '[data-e2e="user-info"] a[href*="/user/"], a[data-e2e="video-author-name"][href*="/user/"], '
+      + '[data-e2e="video-info"] a[href*="/user/"], [data-e2e="feed-active-video"] a[href*="/user/"], '
+      + '[data-e2e="detail-video-info"] a[href*="/user/"], [data-e2e="video-author"] a[href*="/user/"]',
+      scopeHint,
+    ) || queryInActiveVideo('[data-e2e="feed-video-nickname"], [data-e2e="video-author-name"]', scopeHint)?.closest('a[href*="/user/"]');
     if (linkEl) {
       const match = linkEl.getAttribute('href').match(/\/user\/([A-Za-z0-9_\-]+)/);
       if (match) return match[1];

@@ -57,13 +57,15 @@ export function createCommentTaskController({
         || count <= activeTask.checkpointInFlightCount) return;
     activeTask.checkpointInFlightCount = count;
     try {
-      await submitCommentCheckpoint(pausedCheckpoint(snapshot), activeTask.noteId, {
+      const receipt = await submitCommentCheckpoint(pausedCheckpoint(snapshot), activeTask.noteId, {
         maxTotal: activeTask.requestedLimit,
         maxSubComments: activeTask.maxSubComments,
         commentDepthMode: activeTask.commentDepthMode,
         taskSpec: activeTask.taskSpec,
       });
       if (task === activeTask) activeTask.lastCheckpointCount = count;
+      if (receipt?.delivery === 'local') return showToast(`已暂停，当前读取 ${count} 条评论`, 'info');
+      if (receipt?.delivery === 'rejected') throw new Error(receipt.message);
       showToast(`已暂停；当前 ${count} 条评论已写入 Linggan 本机交付队列`, 'info');
     } catch (error) {
       showToast(`评论已暂停，但当前数据交付失败：${error?.message || 'unknown'}`, 'warning');

@@ -1,7 +1,8 @@
 /**
  * 抖音平台适配器
  */
-import { BATCH_CONFIG } from '../../shared/constants.js';
+import { reportDone, reportProgress } from '../../shared/messaging.js';
+import { BATCH_CONFIG, COMMENT_DEPTH_MODE } from '../../shared/constants.js';
 import {
   injectDouyinUI,
   showDouyinToast,
@@ -16,7 +17,7 @@ import { detectDouyinPageType, DY_PAGE_TYPE, isStrictDouyinDetailPage } from './
 import { collectDouyinVideo } from './videoCollector.js';
 import { collectDouyinAuthor } from './authorCollector.js';
 import { batchCollectDouyinProfileVideos, batchCollectDouyinProfileComments } from './batchController.js';
-import { collectDouyinComments } from './commentCollector.js';
+import { collectDouyinComments, downloadDouyinCommentImages } from './commentCollector.js';
 import { resolveDouyinSingleCommentUiTotal } from './commentTaskSupport.js';
 import { detectDouyinSecurityChallenge } from './securityChallenge.js';
 import { consumeSelectorHealthAlertMessage } from '../../shared/selectorHealth.js';
@@ -72,6 +73,8 @@ const DouyinAdapter = {
   },
 
   _deliveryMessage(label, receipt) {
+    if (receipt?.delivery === 'local') return label + '，已保存到本机';
+    if (receipt?.delivery === 'rejected') return label + '，已保存在本机，未能加入交付队列';
     return receipt?.delivery === 'acknowledged'
       ? `${label}，Linggan 已接纳`
       : `${label}，待本机 Linggan 交付`;
@@ -291,6 +294,9 @@ const DouyinAdapter = {
       message: renderState.message,
     });
 
+    if (taskState === 'done') reportDone(taskType, current);
+    else reportProgress(current, total, message, { taskType, taskState });
+
     // Progress is not merely a page decoration.  It is a durable, typed checkpoint for the
     // Linggan runtime so pause/reload/recovery has a provenance trail independent of the UI.
     void this._submitRuntimeReceipt('batchCheckpoint', {
@@ -358,7 +364,13 @@ const DouyinAdapter = {
   },
 
   _createManagedBatchController(runTask) {
-    return createManagedTaskController(runTask, {
+    return createManagedTaskController(async controls => {
+      try {
+        await runTask(controls);
+      } catch (error) {
+        showDouyinToast('任务未完成：' + error.message, 'error');
+      }
+    }, {
       onFinally: () => {
         this._batchTaskState.controller = null;
         this._syncBatchTaskUI({
@@ -705,8 +717,17 @@ const DouyinAdapter = {
     });
     if (preflight.ok === false) {
       showDouyinToast(preflight.message || '当前页面结构未通过预检，请刷新后重试。', 'warning');
-      return;
+      return { success: false, state: preflight.code, message: preflight.message };
     }
+
+    const popup = params.triggerSource?.startsWith('popup_');
+    const settings = popup ? {
+      maxTotal: params.maxTotal, maxCount: params.count, topByLikes: params.topByLikes,
+      maxCommentsPerVideo: params.commentLimit, allReplies: params.commentDepthMode === COMMENT_DEPTH_MODE.ALL_REPLIES,
+    } : null;
+    const startedReceipt = started => started
+      ? { success: true, state: 'page_read_started' }
+      : { success: false, message: '已有任务进行中，请先停止或等待完成。' };
 
     switch (action) {
       case 'dy_pauseBatch':
@@ -724,33 +745,33 @@ const DouyinAdapter = {
         const result = await collectDouyinVideo();
         if (result.ok) {
           const receipt = await this._submitRuntimeReceipt('contentDetail', result.data);
-          await this._submitRuntimeReceipt('mediaSlots', result.data);
+          const media = await this._submitRuntimeReceipt('mediaSlots', result.data);
           showDouyinToast(this._deliveryMessage(`已读取视频：${result.data.title?.slice(0, 20) || result.data.noteId}`, receipt), 'success');
+          return { success: true, state: 'page_read_completed', delivery: receipt.delivery, mediaDelivery: media.delivery };
         } else {
           showDouyinToast(`采集失败：${result.error}`, 'error');
+          return { success: false, message: result.error };
         }
-        break;
       }
 
       case 'dy_downloadVideo': {
         await this._ensurePluginAuthorized();
-        // This familiar button now means “acquire through Linggan's media lane”, never a
-        // browser-local download.  The slot package is acknowledged independently from bytes.
-        showDouyinToast('正在读取视频媒体槽位，等待 Linggan 本地媒体队列…', 'info');
+        showDouyinToast('正在读取视频并下载到本机…', 'info');
         const result = await collectDouyinVideo();
-        if (result.ok) {
-          const receipt = await this._submitRuntimeReceipt('mediaSlots', result.data);
-          showDouyinToast(this._deliveryMessage('视频媒体已加入本地媒体队列', receipt), receipt?.delivery === 'acknowledged' ? 'success' : 'info');
-        } else {
-          showDouyinToast(`${result.error}`, 'error');
+        if (!result.ok) {
+          showDouyinToast(result.error, 'error');
+          return { success: false, message: result.error };
         }
-        break;
+        const summary = await this._runtimeSink.download(result.data, { mediaTypes: ['video'] });
+        const message = summary.success ? '已发起视频下载' : '视频下载失败，请播放视频后重试或在数据面板重新下载。';
+        showDouyinToast(message, summary.success ? 'success' : 'warning');
+        return { success: summary.success > 0, message };
       }
 
       case 'dy_collectComments': {
         await this._ensurePluginAuthorized();
         console.log('[灵感爆爆爆] 采集评论：弹出设置对话框');
-        const values = await showDouyinActionDialog({
+        const values = settings || await showDouyinActionDialog({
           title: '采集当前评论',
           description: '设置当前视频评论上限与采集深度。留空或填 0 表示尽量全部采集，默认包含一级与二级评论。',
           confirmText: '开始采集',
@@ -775,7 +796,7 @@ const DouyinAdapter = {
         });
         if (!values) {
           console.log('[灵感爆爆爆] 采集评论：用户取消对话框');
-          break;
+          return { success: false, state: 'cancelled' };
         }
         console.log('[灵感爆爆爆] 采集评论：用户确认，开始启动任务');
         const maxTotal = Math.max(0, parseInt(String(values.maxTotal || '').trim(), 10) || 0);
@@ -806,7 +827,7 @@ const DouyinAdapter = {
                 });
               },
             });
-            const receipt = await this._submitRuntimeReceipt('comments', result, { noteId: result?.noteId || '' });
+            const receipt = await this._submitRuntimeReceipt('comments', result, { noteId: result.note?.noteId || result.noteId, options: { maxTotal, maxSubComments } });
             if (result?.stopped) {
               showDouyinToast('当前评论采集已停止', 'warning');
             } else {
@@ -820,14 +841,27 @@ const DouyinAdapter = {
         if (started) {
           showDouyinToast('当前评论采集已启动，可在右下角管理任务', 'info');
         }
-        break;
+        return startedReceipt(started);
       }
 
       case 'dy_collectCommentImages': {
-        // Comment-image extraction has no reviewed MediaSlot adapter yet.  Do not fall back to
-        // the old ZIP downloader: it would bypass package/outbox/receipt provenance.
-        showDouyinToast('评论图片区暂不可用：尚未具备 Linggan MediaSlot 回传合同，未执行下载。', 'warning');
-        break;
+        const values = settings || await showDouyinActionDialog({
+          title: '下载评论图片', confirmText: '开始扫描',
+          fields: [
+            { name: 'maxTotal', label: '最多扫描评论数（留空为不限）', type: 'number', min: 0 },
+            { name: 'allReplies', label: '尽量展开全部回复', type: 'checkbox' },
+          ],
+        });
+        if (!values) return { success: false, state: 'cancelled' };
+        const maxTotal = Math.max(0, Number(values.maxTotal) || 0);
+        return startedReceipt(this._startManagedTask('commentImageDownload', maxTotal, async controls => {
+          const result = await downloadDouyinCommentImages({
+            ...controls, maxTotal, maxSubComments: values.allReplies ? 0 : BATCH_CONFIG.maxSubComments,
+            onSecurityPause: info => this._pauseForSecurityChallenge({ ...info, taskType: 'commentImageDownload' }),
+            onProgress: progress => this._syncBatchTaskUI({ ...progress, taskType: 'commentImageDownload' }),
+          });
+          showDouyinToast(result.message || `已打包 ${result.downloaded}/${result.total} 张评论图片`, result.success ? 'success' : 'warning');
+        }));
       }
 
       case 'dy_collectAuthor': {
@@ -837,16 +871,17 @@ const DouyinAdapter = {
         if (result.ok) {
           const receipt = await this._submitRuntimeReceipt('authorProfile', result.data);
           showDouyinToast(this._deliveryMessage(`已读取博主：${result.data.name || result.data.userId}`, receipt), 'success');
+          return { success: true, state: 'page_read_completed', delivery: receipt.delivery };
         } else {
           showDouyinToast(`采集失败：${result.error}`, 'error');
+          return { success: false, message: result.error };
         }
-        break;
       }
 
       case 'dy_batchVideos': {
         await this._ensurePluginAuthorized();
         const dialogConfig = this._getBatchVideoDialogConfig(params.mode);
-        const values = await showDouyinActionDialog({
+        const values = settings || await showDouyinActionDialog({
           ...dialogConfig,
           fields: [
             {
@@ -868,7 +903,7 @@ const DouyinAdapter = {
             },
           ],
         });
-        if (!values) break;
+        if (!values) return { success: false, state: 'cancelled' };
         const maxCount = Math.min(50, Math.max(1, parseInt(String(values.maxCount || '').trim(), 10) || 20));
         const topByLikes = Boolean(values.topByLikes);
         hideDouyinProgressBar();
@@ -883,16 +918,16 @@ const DouyinAdapter = {
               await this._submitRuntimeReceipt('mediaSlots', content);
             },
           });
-          showDouyinToast(result.ok ? '批量视频已读取，待本机 Linggan 交付' : `批量视频未完成：${result.error || '未读取到可交付内容'}`, result.ok ? 'success' : 'warning');
+          showDouyinToast(result.ok ? '批量视频已读取，请在本机数据面板查看' : `批量视频未完成：${result.error || '未读取到可交付内容'}`, result.ok ? 'success' : 'warning');
         });
         if (started) showDouyinToast('批量视频已启动，可在右下角管理任务', 'info');
-        break;
+        return startedReceipt(started);
       }
 
       case 'dy_batchComments': {
         await this._ensurePluginAuthorized();
         const dialogConfig = this._getBatchCommentDialogConfig(params.mode);
-        const values = await showDouyinActionDialog({
+        const values = settings || await showDouyinActionDialog({
           ...dialogConfig,
           fields: [
             {
@@ -931,7 +966,7 @@ const DouyinAdapter = {
             },
           ],
         });
-        if (!values) break;
+        if (!values) return { success: false, state: 'cancelled' };
         const maxCount = Math.min(20, Math.max(1, parseInt(String(values.maxCount || '').trim(), 10) || 10));
         const topByLikes = Boolean(values.topByLikes);
         const maxCommentsPerVideo = Math.max(0, parseInt(String(values.maxCommentsPerVideo || '').trim(), 10) || 0);
@@ -942,12 +977,12 @@ const DouyinAdapter = {
           const result = await batchCollectDouyinProfileComments({
             maxCount, topByLikes, maxCommentsPerVideo, maxSubComments: values.allReplies ? 0 : BATCH_CONFIG.maxSubComments, shouldStop, waitIfPaused,
             onProgress: (progress) => this._syncBatchTaskUI({ taskType: 'batchComments', taskState: progress.taskState || 'running', current: progress.current || 0, total: progress.total || maxCount, message: progress.message || '正在读取评论...' }),
-            onCollected: async (comments) => this._submitRuntimeReceipt('comments', comments, { noteId: comments?.note?.noteId || comments?.noteId || '' }),
+            onCollected: async (comments) => this._submitRuntimeReceipt('comments', comments, { noteId: comments?.note?.noteId || comments?.noteId || '', options: { maxTotal: maxCommentsPerVideo } }),
           });
-          showDouyinToast(result.ok ? '批量评论已读取，待本机 Linggan 交付' : `批量评论未完成：${result.error || '未读取到可交付内容'}`, result.ok ? 'success' : 'warning');
+          showDouyinToast(result.ok ? '批量评论已读取，请在本机数据面板查看' : `批量评论未完成：${result.error || '未读取到可交付内容'}`, result.ok ? 'success' : 'warning');
         });
         if (started) showDouyinToast(topByLikes ? 'Top N 批量评论已启动，可在右下角管理任务' : '顺位批量评论已启动，可在右下角管理任务', 'info');
-        break;
+        return startedReceipt(started);
       }
 
       default:

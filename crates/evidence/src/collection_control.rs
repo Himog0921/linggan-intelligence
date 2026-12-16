@@ -876,6 +876,7 @@ struct CapacityCandidateScope {
 /// facts: historical `unknown/signal_incomplete` rows were inconclusive reads, not negatives.
 async fn load_capacity_candidates_in(
     transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    platform: &str,
     scope: CapacityCandidateScope,
 ) -> Result<Vec<CapacityCandidate>, sqlx::Error> {
     sqlx::query_as(
@@ -911,15 +912,17 @@ async fn load_capacity_candidates_in(
          LEFT JOIN LATERAL ( \
              SELECT candidate.account_ref \
              FROM platform_observation_account_binding candidate \
-             WHERE candidate.installation_ref=i.installation_ref AND candidate.ended_at IS NULL \
+             JOIN platform_observation_account account ON account.account_ref=candidate.account_ref \
+             WHERE account.platform=$5 AND candidate.installation_ref=i.installation_ref AND candidate.ended_at IS NULL \
              ORDER BY candidate.bound_at DESC,candidate.binding_ref DESC LIMIT 1) binding ON true \
          LEFT JOIN LATERAL ( \
              SELECT observation.account_ref,observation.eligibility_state \
              FROM platform_observation_account_eligibility_observation observation \
-             WHERE observation.installation_ref=i.installation_ref \
+             WHERE $5='xhs' AND observation.installation_ref=i.installation_ref \
                AND observation.eligibility_state IN ('usable','cooling','needs_login','restricted') \
              ORDER BY observation.observation_sequence DESC LIMIT 1) eligibility ON true \
          WHERE s.retired_at IS NULL \
+           AND ($5<>'douyin' OR i.capabilities ? 'douyin.detail.v1') \
            AND ($2::uuid IS NULL OR s.station_ref=$2) \
            AND ($3::uuid IS NULL OR i.installation_ref=$3) \
          ORDER BY s.registered_at,s.station_ref",
@@ -928,6 +931,7 @@ async fn load_capacity_candidates_in(
     .bind(scope.station_ref)
     .bind(scope.installation_ref)
     .bind(scope.current_lease_ref)
+    .bind(platform)
     .fetch_all(&mut **transaction)
     .await
 }
@@ -1000,7 +1004,7 @@ pub(crate) async fn evaluate_capacity_in(
     .await?
     .flatten();
     let mut candidates =
-        load_capacity_candidates_in(transaction, CapacityCandidateScope::default()).await?;
+        load_capacity_candidates_in(transaction, platform, CapacityCandidateScope::default()).await?;
     candidates.sort_by_key(|candidate| Some(candidate.station_ref) == last_failed_station);
     if candidates.is_empty() {
         return Ok(CapacitySelection::blocked(
@@ -1036,7 +1040,7 @@ pub(crate) async fn evaluate_capacity_in(
             });
             continue;
         }
-        let eligibility_ref = latest_eligibility_ref_in(transaction, installation_ref).await?;
+        let eligibility_ref = if platform == "xhs" { latest_eligibility_ref_in(transaction, installation_ref).await? } else { None };
         return Ok(CapacitySelection::available(
             station_ref,
             installation_ref,
@@ -1114,6 +1118,7 @@ pub(crate) async fn revalidate_frozen_capacity_in(
     }
     let candidate = load_capacity_candidates_in(
         transaction,
+        platform,
         CapacityCandidateScope {
             station_ref: Some(station_ref),
             installation_ref: Some(installation_ref),
@@ -1144,7 +1149,7 @@ pub(crate) async fn revalidate_frozen_capacity_in(
             "工位当天已接纳 200 篇，等待自然日预算恢复。",
         ));
     }
-    let eligibility_ref = latest_eligibility_ref_in(transaction, installation_ref).await?;
+    let eligibility_ref = if platform == "xhs" { latest_eligibility_ref_in(transaction, installation_ref).await? } else { None };
     Ok(CapacitySelection::available(
         station_ref,
         installation_ref,
@@ -1166,6 +1171,7 @@ pub(crate) async fn evaluate_claiming_installation_capacity_in(
 ) -> Result<CapacitySelection, sqlx::Error> {
     let claimant = load_capacity_candidates_in(
         transaction,
+        platform,
         CapacityCandidateScope {
             installation_ref: Some(installation_ref),
             ..CapacityCandidateScope::default()
@@ -1270,7 +1276,7 @@ pub(crate) async fn ready_batch_claim_slots_in(
         return Ok((0, multiplier));
     }
     let candidates =
-        load_capacity_candidates_in(transaction, CapacityCandidateScope::default()).await?;
+        load_capacity_candidates_in(transaction, platform, CapacityCandidateScope::default()).await?;
     let mut ready = 0_i64;
     for candidate in candidates {
         if candidate_block_reason(&candidate, required_capabilities, None, true).is_some() {

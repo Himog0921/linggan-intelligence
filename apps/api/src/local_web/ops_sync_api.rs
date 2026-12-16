@@ -1,6 +1,6 @@
 //! OPS-LAUNCH-001: durable, session-bound Operations sync commands.
 //!
-//! An XHS item becomes `accepted` only when the exact-publication admission bridge writes its
+//! A publication becomes `accepted` only when the exact-publication admission bridge writes its
 //! Request → Admission → Work Order references in this same transaction.  It never invents a
 //! Material, discovery finding, Package, or a second queue.
 use super::*;
@@ -341,6 +341,39 @@ async fn publication_snapshot(
     }).transpose().map_err(|_: sqlx::Error| SyncError::Unavailable)
 }
 
+// Short links are resolved by reading the redirect only. Never visit the work or
+// infer its author from a search result or from the URL of the selected work.
+async fn douyin_destination(value: &str) -> Option<url::Url> {
+    let mut url = url::Url::parse(value).ok()?;
+    if !super::ops_native_api::account_profile::is_standard_web_url(&url) { return None; }
+    if url.host_str() == Some("v.douyin.com") {
+        url.set_scheme("https").ok()?;
+        let redirect = super::ops_native_api::account_profile::redirect_location(&url).await?;
+        url = url.join(&redirect).ok()?;
+    }
+    (super::ops_native_api::account_profile::is_standard_web_url(&url)
+        && matches!(url.host_str(), Some("douyin.com" | "www.douyin.com" | "www.iesdouyin.com" | "iesdouyin.com")))
+        .then_some(url)
+}
+
+fn douyin_content(url: &url::Url) -> Option<String> {
+    let path = url.path().strip_prefix("/share").unwrap_or(url.path());
+    let id = path.strip_prefix("/video/").or_else(|| path.strip_prefix("/note/"))
+        .and_then(|rest| rest.split('/').next()).map(str::to_owned);
+    let mut ids = id.into_iter().chain(url.query_pairs()
+        .filter(|(key, _)| key == "modal_id").map(|(_, value)| value.into_owned()));
+    let id = ids.next()?;
+    ((15..=22).contains(&id.len()) && id.bytes().all(|c| c.is_ascii_digit())
+        && ids.all(|other| other == id)).then_some(id)
+}
+
+fn douyin_author(url: &url::Url) -> Option<String> {
+    let path = url.path().strip_prefix("/share").unwrap_or(url.path());
+    let id = path.strip_prefix("/user/")?.split('/').next()?;
+    (!id.is_empty() && id != "self" && id.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_')))
+        .then(|| id.to_owned())
+}
+
 /// The operator's sync click selects a saved publication. A signed registration link can be
 /// frozen like an explicitly entered locator; the browser still has to prove both identities.
 async fn prepare_saved_locator(
@@ -352,8 +385,20 @@ async fn prepare_saved_locator(
     if !frozen.is_native || frozen.locator_ref.is_some() {
         return Ok(());
     }
-    let registered_id = xhs_note_id(&frozen.registered_url);
-    let canonical_id = xhs_note_id(&frozen.canonical_url);
+    let douyin = frozen.platform == "douyin";
+    let resolved = if douyin {
+        let registered = douyin_destination(&frozen.registered_url).await;
+        let canonical = if frozen.canonical_url == frozen.registered_url {
+            registered.clone()
+        } else {
+            douyin_destination(&frozen.canonical_url).await
+        };
+        Some((registered, canonical))
+    } else { None };
+    let (registered_id, canonical_id) = match &resolved {
+        Some((first, second)) => (first.as_ref().and_then(douyin_content), second.as_ref().and_then(douyin_content)),
+        None => (xhs_note_id(&frozen.registered_url), xhs_note_id(&frozen.canonical_url)),
+    };
     let Some(content) = registered_id.as_ref().or(canonical_id.as_ref()) else {
         return Ok(());
     };
@@ -367,25 +412,34 @@ async fn prepare_saved_locator(
     } else {
         "parsed_canonical_url"
     }.into();
-    frozen.author_id = xhs_author_id(frozen.author_id.as_deref(), frozen.profile_url.as_deref());
+    frozen.author_id = if douyin {
+        douyin_destination(frozen.profile_url.as_deref().unwrap_or_default()).await
+            .as_ref().and_then(douyin_author)
+    } else {
+        xhs_author_id(frozen.author_id.as_deref(), frozen.profile_url.as_deref())
+    };
     let Some(author) = frozen.author_id.as_deref() else {
         return Ok(());
     };
     let Some(version) = frozen.publication_version else {
         return Ok(());
     };
-    let signed = linggan_intelligence::ops_ledger::signed_xhs_note(
-        &frozen.registered_url, &frozen.canonical_url, Some(content),
-    );
-    let Some(signed) = signed else {
-        return Ok(());
+    let (signed, validation) = if let Some((first, second)) = resolved {
+        let note = first.iter().chain(&second).any(|url| url.path().starts_with("/note/") || url.path().starts_with("/share/note/"));
+        let kind = if note { "note" } else { "video" };
+        (format!("https://www.douyin.com/{kind}/{content}"), "accepted_douyin_detail")
+    } else {
+        let Some(value) = linggan_intelligence::ops_ledger::signed_xhs_note(
+            &frozen.registered_url, &frozen.canonical_url, Some(content),
+        ) else { return Ok(()); };
+        (value.to_owned(), "accepted_xhs_signed_locator")
     };
     let digest = Sha256::digest(signed.as_bytes());
     let locator = sqlx::query_scalar::<_, Uuid>(
         "INSERT INTO linggan_ops_publication_execution_locator
          (locator_ref,publication_ref,account_ref,platform,expected_content_id,expected_author_id,
           publication_version,locator_url,locator_sha256,provided_by_member_ref,validation_state)
-         VALUES($1,$2,$3,'xhs',$4,$5,$6,$7,$8,$9,'accepted_xhs_signed_locator')
+         VALUES($1,$2,$3,$10,$4,$5,$6,$7,$8,$9,$11)
          ON CONFLICT (publication_ref,locator_sha256) DO NOTHING RETURNING locator_ref",
     )
     .bind(Uuid::new_v4())
@@ -397,6 +451,8 @@ async fn prepare_saved_locator(
     .bind(signed)
     .bind(digest.as_slice())
     .bind(member_ref)
+    .bind(&frozen.platform)
+    .bind(validation)
     .fetch_optional(&mut **transaction)
     .await
     .map_err(|_| SyncError::Unavailable)?;
@@ -486,12 +542,6 @@ async fn decide(
     if frozen.domain_ref.is_none() {
         return Ok(Decision {
             code: "ops_sync_domain_unassigned",
-            ..base
-        });
-    }
-    if frozen.platform == "douyin" {
-        return Ok(Decision {
-            code: "ops_sync_douyin_execution_not_ready",
             ..base
         });
     }

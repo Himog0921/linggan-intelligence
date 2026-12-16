@@ -11,7 +11,7 @@ import {
   detectPlatformByUrl, getModeFromUrl, getPageCapabilities,
   getPrimaryActionWarning, getSecondaryActionWarning, getBatchActionWarning,
   toFriendlyError, inferProgressStage,
-  sendToTab, sendToBackground,
+  sendToTab, sendToBackground, exportLocalData,
   unwrapTabResponseData,
   getPageContextText,
   isDouyinVideoUrl, isDouyinStrictDetailUrl,
@@ -63,6 +63,7 @@ export default function App() {
   const [isStableSearchList, setIsStableSearchList] = useState(false);
   const [capabilities, setCapabilities] = useState({});
 
+  const [manualDelivery, setManualDelivery] = useState(false);
   const [stats, setStats] = useState({ notes: null, comments: null, authors: null, statsState: 'unknown' });
 
   const [progressVisible, setProgressVisible] = useState(false);
@@ -173,7 +174,7 @@ export default function App() {
         showNotice('当前页面暂不支持，请打开小红书或抖音页面。', 'warning');
       }
 
-      loadStats(id);
+      loadStats();
 
       setFlywheelStatus('configured');
     }
@@ -268,14 +269,14 @@ export default function App() {
           hideNoticeRef.current?.();
         }
       }
-      if (message.action === MSG.COLLECT_DONE) {
+      if (message.action === MSG.COLLECT_DONE || message.action === MSG.LOCAL_CAPTURE_READ) {
         setProgressVisible(false);
         setBatchControlsVisible(false);
         setBatchPaused(false);
         setBatchStopping(false);
         // A page-side reader finishing is not a Linggan admission receipt.  The active runtime
         // reports delivery separately; never turn this legacy progress event into success.
-        showNotice('页面读取已结束；请等待 Linggan 本机交付或接纳状态。', 'info');
+        showNotice('页面读取已结束，请在本机数据面板查看结果。', 'info');
         chrome.tabs.query({ active: true, currentWindow: true }).then(([t]) => {
           if (t?.id) loadStats(t.id);
         });
@@ -361,11 +362,11 @@ export default function App() {
     () => formatLingganRuntimeNotice(idleClaimSnapshot),
     [idleClaimSnapshot],
   );
-  const displayNotice = notice.visible ? notice : idleClaimNotice;
+  const displayNotice = notice.visible ? notice : (idleClaimNotice?.message ? idleClaimNotice : null);
 
-  const loadStats = useCallback(async (id) => {
+  const loadStats = useCallback(async () => {
     try {
-      const response = await sendToTab(id, { action: MSG.GET_STATS });
+      const response = await sendToBackground(MSG.GET_STATS);
       const stats = unwrapTabResponseData(response, response) || {};
       if (stats) {
         setStats({
@@ -380,13 +381,24 @@ export default function App() {
     }
   }, []);
 
-  // The testing package is deliberately LOCAL_TRUSTED. This check is named for the actual
-  // boundary: it validates local execution readiness, not a retired account/station grant.
-  const ensureLocalTrustedRuntime = useCallback(() => {
-    if (!PUBLIC_BROWSER_ORIGIN) return true;
-    showNotice('正式插件从 Intelligence 领取任务。', 'info');
-    return false;
-  }, [showNotice]);
+  useEffect(() => {
+    if (activeTab === 'tab-data') {
+      loadStats();
+      chrome.storage.local.get('manualDelivery').then(value => setManualDelivery(value.manualDelivery === true));
+    }
+  }, [activeTab, loadStats]);
+
+  const sendCollection = useCallback(async payload => {
+    const result = await sendToTab(tabId, payload);
+    if (!result?.success) throw new Error(result?.message || '页面未能启动采集，请刷新后重试。');
+    if (result.state === 'page_read_completed') {
+      setProgressVisible(false);
+      loadStats();
+      showNotice(result.delivery === 'rejected' || result.mediaDelivery === 'rejected'
+        ? '已保存在本机，部分数据未进入交付队列。' : '已保存到本机数据面板。', 'info');
+    }
+    return result;
+  }, [tabId, loadStats, showNotice]);
 
   const handleThemeToggle = useCallback(async () => {
     const next = currentTheme === 'ac-ui' ? 'default' : 'ac-ui';
@@ -396,7 +408,6 @@ export default function App() {
   }, [currentTheme]);
 
   const handleCollectNote = useCallback(async () => {
-    if (!ensureLocalTrustedRuntime()) return;
     if (!capabilities.canCollectPrimary) {
       showNotice(getPrimaryActionWarning(platform, mode, capabilities), 'warning');
       return;
@@ -408,16 +419,15 @@ export default function App() {
       setProgressTotal(1);
       setProgressStatus(platform === PLATFORM.DOUYIN ? '正在发起视频采集...' : '正在发起笔记采集...');
       try {
-        await sendToTab(tabId, { action: LINGGAN_RUNTIME_ACTION.COLLECT_CURRENT_CONTENT });
+        await sendCollection({ action: LINGGAN_RUNTIME_ACTION.COLLECT_CURRENT_CONTENT });
       } catch (err) {
         setProgressVisible(false);
         showNotice(toFriendlyError(err), 'warning');
       }
     });
-  }, [capabilities, platform, mode, tabId, hideNotice, showNotice, withBusyAction, ensureLocalTrustedRuntime]);
+  }, [capabilities, platform, mode, tabId, hideNotice, showNotice, withBusyAction, sendCollection]);
 
   const handleCollectSecondary = useCallback(async () => {
-    if (!ensureLocalTrustedRuntime()) return;
     if (!capabilities.canCollectSecondary) {
       showNotice(getSecondaryActionWarning(platform, mode, capabilities), 'warning');
       return;
@@ -453,21 +463,20 @@ export default function App() {
       const action = isCommentScene ? LINGGAN_RUNTIME_ACTION.COLLECT_CURRENT_COMMENTS : LINGGAN_RUNTIME_ACTION.COLLECT_CURRENT_AUTHOR;
       setProgressStatus(isCommentScene ? '正在发起评论采集...' : '正在发起博主采集...');
       try {
-        await sendToTab(tabId, isCommentScene ? payload : { action });
+        await sendCollection(isCommentScene ? payload : { action });
       } catch (err) {
         setProgressVisible(false);
         showNotice(toFriendlyError(err), 'warning');
       }
     });
-  }, [capabilities, platform, mode, tabId, hideNotice, showNotice, withBusyAction, ensureLocalTrustedRuntime]);
+  }, [capabilities, platform, mode, tabId, hideNotice, showNotice, withBusyAction, sendCollection]);
 
   const handleCommentImages = useCallback(async () => {
-    if (!ensureLocalTrustedRuntime()) return;
     if (!capabilities.canDownloadCommentImages) {
-      showNotice('请先进入抖音严格详情页，再执行评论图片区下载。', 'warning');
+      showNotice('请先进入作品详情页，再执行评论图片区下载。', 'warning');
       return;
     }
-    const settings = await openCommentLimitSettings({
+    const settings = platform === PLATFORM.XHS ? {} : await openCommentLimitSettings({
       title: '抖音评论图片区设置',
       subtitle: '设置评论扫描上限与采集深度。留空或填 0 表示尽量扫描全部评论并下载高清评论图片。',
       confirmText: '开始下载',
@@ -481,7 +490,7 @@ export default function App() {
       setProgressVisible(true);
       setProgressCurrent(0);
       setProgressTotal(1);
-      setProgressStatus('正在确认评论图片区是否具备 Linggan 媒体回传合同...');
+      setProgressStatus('正在扫描评论图片…');
       try {
         const result = await sendToTab(tabId, {
           action: LINGGAN_RUNTIME_ACTION.ACQUIRE_COMMENT_MEDIA,
@@ -490,30 +499,17 @@ export default function App() {
           commentDepthMode,
         });
         setProgressVisible(false);
-        if (result?.state === 'not_available') {
-          showNotice(result?.message || '评论图片区暂不可用：未执行下载。', 'warning');
-        } else if (result?.stopped) {
-          showNotice(
-            result?.downloaded > 0
-              ? `评论图片区已停止，已打包 ${result?.downloaded || 0}/${result?.total || 0}，高清 ${result?.hdCount || 0}`
-              : (result?.message || '评论图片区下载已停止'),
-            'warning',
-          );
-        } else {
-          showNotice(
-            '评论图片区任务已交给 Linggan Runtime；请等待本机交付或接纳状态。',
-            'success',
-          );
-        }
+        if (!result?.success) throw new Error(result?.message || result?.error || '没有可下载的评论图片');
+        showNotice(result.state === 'page_read_started' ? '评论图片扫描已启动，进度请看页面任务栏。'
+          : `已打包 ${result.downloaded}/${result.total} 张评论图片。`, 'info');
       } catch (err) {
         setProgressVisible(false);
         showNotice(toFriendlyError(err), 'warning');
       }
     });
-  }, [capabilities, tabId, hideNotice, showNotice, withBusyAction, ensureLocalTrustedRuntime]);
+  }, [capabilities, platform, tabId, hideNotice, showNotice, withBusyAction, sendCollection]);
 
   const handleBatchNotes = useCallback(async () => {
-    if (!ensureLocalTrustedRuntime()) return;
     if (!capabilities.canBatchNotes) {
       showNotice(getBatchActionWarning(platform, mode, capabilities), 'warning');
       return;
@@ -523,31 +519,31 @@ export default function App() {
     await withBusyAction('batchNotes', async () => {
       hideNotice();
       try {
-        await sendToTab(tabId, {
+        const result = await sendCollection({
           action: LINGGAN_RUNTIME_ACTION.START_BATCH_CONTENT,
           mode,
           count: settings.count,
           topByLikes: settings.topByLikes,
           searchFilters: settings.searchFilters,
         });
+        if (result.state === 'page_read_completed') return;
         setProgressVisible(true);
         setProgressCurrent(0);
         setProgressTotal(settings.count);
-        setProgressStatus('批量笔记页面读取已启动；结果将进入 Linggan 本机交付队列');
+        setProgressStatus('批量作品采集已启动，结果保存在本机');
         setBatchControlsVisible(true);
         setBatchPaused(false);
         setBatchStopping(false);
-        showNotice(`批量笔记已开始页面读取：本轮最多 ${settings.count} 条，尚未代表 Linggan 已接纳。`, 'info');
+        showNotice(`批量作品已开始页面读取：本轮最多 ${settings.count} 条，可在本机数据面板查看。`, 'info');
       } catch (err) {
         setProgressVisible(false);
         setBatchControlsVisible(false);
         showNotice(toFriendlyError(err), 'warning');
       }
     });
-  }, [capabilities, platform, mode, tabId, hideNotice, showNotice, withBusyAction, ensureLocalTrustedRuntime]);
+  }, [capabilities, platform, mode, tabId, hideNotice, showNotice, withBusyAction, sendCollection]);
 
   const handleBatchComments = useCallback(async () => {
-    if (!ensureLocalTrustedRuntime()) return;
     if (!capabilities.canBatchComments) {
       showNotice(getBatchActionWarning(platform, mode, capabilities), 'warning');
       return;
@@ -557,7 +553,7 @@ export default function App() {
     await withBusyAction('batchComments', async () => {
       hideNotice();
       try {
-        await sendToTab(tabId, {
+        const result = await sendCollection({
           action: LINGGAN_RUNTIME_ACTION.START_BATCH_COMMENTS,
           mode,
           count: settings.count,
@@ -566,22 +562,23 @@ export default function App() {
           commentLimit: settings.commentLimit,
           commentDepthMode: settings.commentDepthMode,
         });
+        if (result.state === 'page_read_completed') return;
         setProgressVisible(true);
         setProgressCurrent(0);
         setProgressTotal(settings.count || 0);
-        setProgressStatus('批量评论页面读取已启动；结果将进入 Linggan 本机交付队列');
+        setProgressStatus('批量评论采集已启动，结果保存在本机');
         setProgressDepthMode(settings.commentDepthMode);
         setBatchControlsVisible(true);
         setBatchPaused(false);
         setBatchStopping(false);
-        showNotice(`批量评论已开始页面读取：本轮最多 ${settings.count} 条，尚未代表 Linggan 已接纳。`, 'info');
+        showNotice(`批量评论已开始页面读取：本轮最多 ${settings.count} 条，可在本机数据面板查看。`, 'info');
       } catch (err) {
         setProgressVisible(false);
         setBatchControlsVisible(false);
         showNotice(toFriendlyError(err), 'warning');
       }
     });
-  }, [capabilities, platform, mode, tabId, hideNotice, showNotice, withBusyAction, ensureLocalTrustedRuntime]);
+  }, [capabilities, platform, mode, tabId, hideNotice, showNotice, withBusyAction, sendCollection]);
 
   const handlePause = useCallback(async () => {
     await withBusyAction('pauseBatch', async () => {
@@ -637,26 +634,21 @@ export default function App() {
     });
   }, [tabId, hideNotice, showNotice, withBusyAction, showConfirmDialog]);
 
-  const handleDashboard = useCallback(async () => {
-    if (!ensureLocalTrustedRuntime()) return;
-    await withBusyAction('openDashboard', async () => {
-      hideNotice();
+  const handleDashboard = useCallback(async (exportAll = false) => {
+    await withBusyAction(exportAll ? 'quickExport' : 'openDashboard', async () => {
       try {
-        const result = await sendToBackground(LINGGAN_RUNTIME_ACTION.TOGGLE_DASHBOARD, { tabId });
-        if (!result?.success) throw new Error(result?.message || '本机暂存面板未打开');
+        if (exportAll) {
+          const total = await exportLocalData();
+          showNotice(`已导出 ${total} 条本机记录。`, 'success');
+          return;
+        }
+        const result = await sendToBackground(LINGGAN_RUNTIME_ACTION.TOGGLE_DASHBOARD);
+        if (!result?.success) throw new Error(result?.message || '本机数据面板未打开');
       } catch (err) {
         showNotice(toFriendlyError(err), 'warning');
       }
     });
-  }, [tabId, hideNotice, showNotice, withBusyAction, ensureLocalTrustedRuntime]);
-
-  const handleExport = useCallback(async () => {
-    showNotice('快速导出暂不可用：尚未具备 Linggan Runtime 导出合同，未导出任何数据。', 'warning');
-  }, [showNotice]);
-
-  const handleMaintenance = useCallback(async () => {
-    showNotice('数据维护暂不可用：尚未具备 Linggan Runtime 数据维护合同，未修改任何本机数据。', 'warning');
-  }, [showNotice]);
+  }, [showNotice, withBusyAction]);
 
   /**
    * 领一个 Linggan 派下来的任务并执行。
@@ -818,7 +810,7 @@ export default function App() {
                     disabled={!capabilities.canBatchNotes || Boolean(busyActions.batchNotes)}
                     onClick={handleBatchNotes}
                   >
-                    {busyActions.batchNotes ? '启动中...' : (platform === PLATFORM.DOUYIN ? '批量视频' : '批量笔记')}
+                    {busyActions.batchNotes ? '启动中...' : (platform === PLATFORM.DOUYIN ? '批量视频' : '批量作品')}
                   </button>
                   <button
                     id="btnBatchComments"
@@ -881,14 +873,14 @@ export default function App() {
             )}
 
             <div className="bottom-section">
-              <button className={`popup-btn outline${busyActions.openDashboard ? ' is-busy' : ''}`} id="btnDashboard" onClick={handleDashboard} disabled={Boolean(busyActions.openDashboard)}>
-                {busyActions.openDashboard ? '打开中...' : '打开本机暂存面板'}
+              <button className={`popup-btn outline${busyActions.openDashboard ? ' is-busy' : ''}`} id="btnDashboard" onClick={() => handleDashboard()} disabled={Boolean(busyActions.openDashboard)}>
+                {busyActions.openDashboard ? '打开中...' : '数据面板'}
               </button>
-              <button className={`popup-btn outline${busyActions.quickExport ? ' is-busy' : ''}`} id="btnExport" onClick={handleExport} disabled={Boolean(busyActions.quickExport)}>
+              <button className={`popup-btn outline${busyActions.quickExport ? ' is-busy' : ''}`} id="btnExport" onClick={() => handleDashboard(true)} disabled={Boolean(busyActions.quickExport)}>
                 {busyActions.quickExport ? '导出中...' : '快速导出'}
               </button>
-              <button className={`popup-btn outline${busyActions.maintenance ? ' is-busy' : ''}`} id="btnMaintenance" onClick={handleMaintenance} disabled={Boolean(busyActions.maintenance)}>
-                {busyActions.maintenance ? '整理中...' : '数据维护'}
+              <button className={`popup-btn outline${busyActions.maintenance ? ' is-busy' : ''}`} id="btnMaintenance" onClick={() => setActiveTab('tab-data')} disabled={Boolean(busyActions.maintenance)}>
+                {busyActions.maintenance ? '读取中...' : '本机数据'}
               </button>
             </div>
           </div>
@@ -899,7 +891,16 @@ export default function App() {
             <StatsSection stats={stats} />
             <section className="context-section">
               <h2>本机数据状态</h2>
-              <p>页面读取会先进入 Browser Producer 的本机待交付队列；只有 Linggan 回执确认后，才会成为可用 Evidence。此测试包不提供 Cookie、账号、工位或授权码管理入口。</p>
+              <p>手动采集会保存到此浏览器。Intelligence 派发的任务仍按原工位配置执行和交付。</p>
+              {!PUBLIC_BROWSER_ORIGIN && <label>
+                <input type="checkbox" checked={manualDelivery} onChange={async event => {
+                  const enabled = event.target.checked;
+                  await chrome.storage.local.set({ manualDelivery: enabled });
+                  setManualDelivery(enabled);
+                }} /> 手动采集同时交付本机 Intelligence
+              </label>}
+              <p>快速导出包含全部作品、评论和博主。筛选、下载和删除请打开数据面板。</p>
+              <button className="popup-btn primary" onClick={() => handleDashboard()}>打开数据面板</button>
             </section>
           </div>
         )}

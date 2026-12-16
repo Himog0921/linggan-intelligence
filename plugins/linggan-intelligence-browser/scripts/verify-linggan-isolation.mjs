@@ -73,7 +73,8 @@ const dashboardBridgeSource = read(path.join(root, 'src/content/dashboardBridge.
 assert(dashboardBridgeSource.includes('downloadNoteMediaFromRecord'), 'dashboard media action must enter the registered Linggan media runtime');
 assert(!dashboardBridgeSource.includes('createLingganPendingResult'), 'dashboard media action must not report a long-lived pending capability');
 const popupSource = read(path.join(root, 'src/popup/App.jsx'));
-assert(popupSource.includes('ensureLocalTrustedRuntime'), 'popup must use the LOCAL_TRUSTED runtime boundary');
+assert(read('src/linggan/manualDelivery.js').includes('!publicBuild'), 'public manual capture must stay local');
+assert(activeContentSource.includes('dispatchCapture('), 'collector delivery must use the local/manual boundary');
 // `GET_EXECUTION_STATION_STATUS` is the current Linggan-only, read-only message
 // that mirrors server-confirmed display name and acceptance state. It does not
 // perform any former workbench registration, authorization, pairing, or action.

@@ -64,7 +64,7 @@ export function mediaUploadUnitsForRecord(record = {}) {
   return candidateUris.length > 0 ? [{ componentKind: 'single', candidateUris }] : [];
 }
 
-async function fetchMediaCandidate(candidateUris, fetchImpl) {
+export async function fetchMediaCandidate(candidateUris, fetchImpl) {
   let lastError = new Error('media_candidate_unavailable');
   for (const sourceCandidate of candidateUris) {
     const candidate = normalizeMediaCandidateUri(sourceCandidate);
@@ -83,7 +83,8 @@ async function fetchMediaCandidate(candidateUris, fetchImpl) {
       if (Number.isFinite(declaredSize) && declaredSize > MAX_MEDIA_BYTES) throw new Error('media_size_limit_exceeded');
       const bytes = await response.blob();
       if (bytes.size > MAX_MEDIA_BYTES) throw new Error('media_size_limit_exceeded');
-      return { bytes, mimeType };
+      if (!bytes.size) throw new Error('empty_media');
+      return { bytes, mimeType, candidate, candidateIndex: candidateUris.indexOf(sourceCandidate) };
     } catch (error) {
       lastError = controller.signal.aborted ? new Error('media_candidate_timeout') : error;
     } finally {

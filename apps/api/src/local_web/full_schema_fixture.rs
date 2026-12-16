@@ -438,6 +438,8 @@ pub(super) const FULL_MIGRATIONS: &str = concat!(
     "\n",
     include_str!("../../../../database/migrations/0290_cli_team.sql"),
     "\n",
+    include_str!("../../../../database/migrations/0291_ops_douyin_detail.sql"),
+    "\n",
     "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES\n",
     "('0001_scope_001_capture_evidence', 'a0deb8d5bf6cbd3bc0b8343691167fe02170abe7469f7ba270017dada442cd98'),\n",
     "('0002_local_001_discovery', '26ae29e0e00bddd2804aebc5576e8868936af746858e61cc24769579333ecdbe'),\n",
@@ -660,4 +662,5 @@ pub(super) const FULL_MIGRATIONS: &str = concat!(
     "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0288_opportunity_v2_outcome_feedback','8607b7ba5875b60305e83bc4c4b3ee4c5dddd0e09179900047046285ee68abab');\n",
     "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0289_note_jobs','9fe2f7279656b85b76cc8221bec3717ef8e2121a82f89efb34ca33c2afcdb367');\n",
     "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0290_cli_team','defefe26072cd5552dda4900c83e4b209d50387d243d50097d43a294635c85b0');\n",
+    "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0291_ops_douyin_detail','441ddd87b9954d0727e1af627a7596313343e0cfbb1086d18b90a22774719b03');\n",
 );

@@ -372,8 +372,13 @@ export function createXhsPageController({
   }
 
   async function collectCurrentNoteToLinggan(options = {}) {
-    showToast('正在采集笔记并交付 Linggan…', 'info');
+    showToast('正在采集笔记…', 'info');
     const note = await collectNote(window, options);
+    if (note?.lingganDelivery?.delivery === 'local') {
+      const failed = note.__xhsDetailPackage?.commentResult?.error;
+      showToast(failed ? '笔记已保存到本机，评论未能读取。' : '笔记已保存到本机数据面板。', failed ? 'warning' : 'success');
+      return note;
+    }
     const delivery = formatXhsDetailDeliveryMessage(note?.lingganDetailPackageDelivery);
     showToast(delivery.message, delivery.allAccepted ? 'success' : 'info');
     return note;
@@ -399,8 +404,8 @@ export function createXhsPageController({
           : `媒体下载完成：成功 ${summary.success}/${summary.total}，失败 ${summary.failed}`,
         summary?.failed > 0 ? 'warning' : 'success',
       );
-    } catch {
-      // The user can close the manual selection window without starting a download.
+    } catch (error) {
+      if (error?.message) showToast('下载未完成：' + error.message, 'warning');
     }
   }
 
@@ -472,6 +477,8 @@ export function createXhsPageController({
               commentDepthMode: capability === 'replies' ? COMMENT_DEPTH_MODE.ALL_REPLIES : COMMENT_DEPTH_MODE.TWO_LEVEL,
               maxSubComments: Number(params.taskSpec.replyExpandLimit) || 0,
             };
+          } else if (params.triggerSource === 'popup_manual') {
+            commentSettings = { maxComments: params.maxTotal, commentDepthMode: params.commentDepthMode };
           } else {
             try {
               commentSettings = await showCommentLimitDialog({
@@ -501,7 +508,10 @@ export function createXhsPageController({
           await ensurePluginAuthorized();
           showToast('正在采集博主信息...', 'info');
           const author = await collectAuthor({ taskSpec: params.taskSpec });
-          showToast(author?.lingganDelivery?.delivery === 'acknowledged'
+          showToast(author?.lingganDelivery?.delivery === 'local'
+            ? `博主资料已保存到本机：${author.name}`
+            : author?.lingganDelivery?.delivery === 'rejected' ? '博主资料已保存到本机，交付失败。'
+            : author?.lingganDelivery?.delivery === 'acknowledged'
             ? `博主资料已被 Linggan 接纳：${author.name}`
             : `博主资料已读取，待本机 Linggan 交付：${author.name}`, author?.lingganDelivery?.delivery === 'acknowledged' ? 'success' : 'info');
           return {
@@ -585,7 +595,10 @@ export function createXhsPageController({
           const resultText = mode === COLLECT_MODE.SEARCH
             ? `发现 ${loaded.length}/${maximumQuota} 条候选，保留 ${cards.length}/${sampleLimit} 条；${stopCopy}`
             : `已采集 ${cards.length}/${maximumQuota} 条；${stopCopy}`;
-          showToast(delivery?.delivery === 'acknowledged'
+          showToast(delivery?.delivery === 'local'
+            ? `${resultText}，已保存到本机`
+            : delivery?.delivery === 'rejected' ? `${resultText}，交付失败`
+            : delivery?.delivery === 'acknowledged'
             ? `Linggan 已接纳：${resultText}`
             : `${resultText}，待本机 Linggan 交付`, delivery?.delivery === 'acknowledged' ? 'success' : 'info');
           return {
@@ -599,7 +612,7 @@ export function createXhsPageController({
           await ensurePluginAuthorized();
           let batchSettings;
           try {
-            batchSettings = await showBatchSettingsDialog({
+            batchSettings = params.count ? params : await showBatchSettingsDialog({
               title: '批量采集笔记',
               enableTopLikes: params.mode !== COLLECT_MODE.SEARCH,
               enableSearchFilters: params.mode === COLLECT_MODE.SEARCH,
@@ -623,14 +636,14 @@ export function createXhsPageController({
               activeTaskType = null;
             }
           }, batchSettings);
-          break;
+          return { success: true, state: 'page_read_completed' };
         }
 
         case 'batchComments': {
           await ensurePluginAuthorized();
           let batchSettings;
           try {
-            batchSettings = await showBatchSettingsDialog({
+            batchSettings = params.count ? params : await showBatchSettingsDialog({
               title: '批量采集评论',
               enableTopLikes: params.mode !== COLLECT_MODE.SEARCH,
               enableSearchFilters: params.mode === COLLECT_MODE.SEARCH,
@@ -662,7 +675,7 @@ export function createXhsPageController({
             commentLimit: Number(batchSettings.commentLimit || 0) || 0,
             commentDepthMode: batchSettings.commentDepthMode || COMMENT_DEPTH_MODE.TWO_LEVEL,
           });
-          break;
+          return { success: true, state: 'page_read_completed' };
         }
 
         case 'stopBatch':
@@ -675,11 +688,7 @@ export function createXhsPageController({
           return resumeActiveTask();
 
         case 'collectCommentImages':
-          // The old ZIP downloader is deliberately not a Linggan media export.  Keep the
-          // familiar control visible but make the unavailable adapter explicit and side-effect
-          // free until comment images have a reviewed MediaSlot mapping.
-          showToast('评论图片区暂不可用：尚未具备 Linggan MediaSlot 回传合同，未执行下载。', 'warning');
-          break;
+          return await commentImageController.start();
       }
     } catch (err) {
       console.error('[灵感爆爆爆]', err);

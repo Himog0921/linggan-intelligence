@@ -1,3 +1,14 @@
+import { librarySnapshot } from '../db/library.js';
+import { downloadFile } from '../shared/utils.js';
+
+export async function exportLocalData() {
+  const snapshot = await librarySnapshot();
+  const total = Object.values(snapshot).reduce((sum, rows) => sum + rows.length, 0);
+  if (!total) throw new Error('本机还没有数据，请先采集。');
+  downloadFile(JSON.stringify(snapshot, null, 2), `灵感_本机数据_${Date.now()}.json`, 'application/json');
+  return total;
+}
+
 import { MSG, COMMENT_DEPTH_MODE } from '../shared/constants.js';
 import { sendToTab as sendSharedToTab } from '../shared/messaging.js';
 import { unwrapCompatResponseData } from '../shared/responseEnvelope.js';
@@ -59,7 +70,7 @@ export function getPageCapabilities(platform, mode, options = {}) {
     return {
       canCollectPrimary: isDetail,
       canCollectSecondary: isDetail || isProfile,
-      canDownloadCommentImages: false,
+      canDownloadCommentImages: isDetail,
       canBatchNotes: mode === PAGE_MODE.SEARCH || mode === PAGE_MODE.PROFILE,
       canBatchComments: mode === PAGE_MODE.SEARCH || mode === PAGE_MODE.PROFILE,
       secondaryAction: isProfile ? 'author' : (isDetail ? 'comment' : 'none'),

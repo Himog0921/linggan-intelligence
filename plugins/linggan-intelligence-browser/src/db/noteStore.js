@@ -1,7 +1,8 @@
+import { collectorStore } from './collectorStore.js';
 import db from './index.js';
 import { normalizeNoteRecord } from './recordNormalization.js';
 
-export const noteStore = {
+export const noteStore = collectorStore('notes', {
   async upsert(note) {
     await db.notes.put(normalizeNoteRecord(note));
   },
@@ -9,7 +10,11 @@ export const noteStore = {
   async bulkUpsert(notes) {
     if (!notes || notes.length === 0) return;
     await db.transaction('rw', db.notes, async () => {
-      await db.notes.bulkPut(notes.map(normalizeNoteRecord));
+      const rows = notes.map(normalizeNoteRecord);
+      const previous = await db.notes.bulkGet(rows.map(row => row.noteId));
+      // A surface card lacks the body and download URLs from an earlier detail read.
+      await db.notes.bulkPut(rows.filter((row, index) =>
+        row.dataQuality !== 'seed' || !previous[index] || previous[index].dataQuality === 'seed'));
     });
   },
 
@@ -76,4 +81,4 @@ export const noteStore = {
   async count() {
     return db.notes.count();
   },
-};
+});

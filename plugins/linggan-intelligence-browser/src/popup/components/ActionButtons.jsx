@@ -60,7 +60,7 @@ export default function ActionButtons({
           {busySecondary ? '正在发起...' : secondaryText}
         </button>
       </div>
-      {isDouyin && capabilities.canDownloadCommentImages && (
+      {capabilities.canDownloadCommentImages && (
         <div className="btn-row">
           <button
             id="btnCommentImages"

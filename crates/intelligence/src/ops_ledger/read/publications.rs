@@ -332,7 +332,7 @@ pub async fn read_ops_sync_candidates_scoped(
             SELECT p.publication_ref,p.native_version,p.native_published_on,p.account_ref,a.account_name
             {MATCH_FROM}
               AND p.source_system='linggan_native' AND p.native_record_state='active'
-              AND p.platform='xhs' AND a.account_ref IS NOT NULL
+              AND p.platform IN ('xhs','douyin') AND a.account_ref IS NOT NULL
               AND ($8::uuid[] IS NULL OR a.current_responsible_member_ref=ANY($8))
          )
          SELECT kept.*,kept.native_published_on::text AS business_date,

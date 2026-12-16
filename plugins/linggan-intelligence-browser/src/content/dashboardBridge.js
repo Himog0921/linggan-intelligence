@@ -280,6 +280,10 @@ export function createDashboardBridge({
   }
 
   return {
+    async runAction(action, data = {}) {
+      const result = await dashboardMessageHandlers[action](data);
+      return normalizeDashboardMessageResponse(action, result);
+    },
     toggleDashboard,
     registerDashboardBridge,
     unregisterDashboardBridge,

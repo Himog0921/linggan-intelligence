@@ -2667,6 +2667,22 @@ async fn execution_source_url_for_task(
     task_id: Uuid,
     task_spec: &Value,
 ) -> Result<Option<String>, sqlx::Error> {
+    if task_spec["platform"] == "douyin" {
+        return sqlx::query_scalar(
+            "SELECT locator.locator_url FROM collection_work_order_lease_task task
+             JOIN collection_work_order_lease lease USING(lease_ref)
+             JOIN collection_work_order_ops_publication_target scope USING(work_order_ref)
+             JOIN linggan_ops_publication_execution_locator locator USING(locator_ref,publication_ref,publication_version)
+             WHERE task.task_id=$1 AND scope.content_external_id=$2 AND locator.platform='douyin'
+               AND locator.expected_content_id=scope.content_external_id
+               AND locator.expected_author_id=scope.author_external_id
+               AND locator.validation_state='accepted_douyin_detail'",
+        )
+        .bind(task_id)
+        .bind(task_content_external_id(task_spec))
+        .fetch_optional(&mut **transaction)
+        .await;
+    }
     if !requires_signed_execution_source(task_spec) {
         return Ok(None);
     }

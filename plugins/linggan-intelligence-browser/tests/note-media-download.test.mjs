@@ -524,6 +524,7 @@ test('downloadNoteMediaFromRecord falls back to page fetch for xhs images when b
 
 test('downloadNoteMediaFromRecord downloads douyin image notes through page-context fallback', async () => {
   const browser = installBrowserMocks();
+  globalThis.document.getElementById = id => id === '__lgboom_dy_api_capture' ? {} : null;
   globalThis.window.location = {
     href: 'https://www.douyin.com/note/7590027857632480512',
     host: 'www.douyin.com',

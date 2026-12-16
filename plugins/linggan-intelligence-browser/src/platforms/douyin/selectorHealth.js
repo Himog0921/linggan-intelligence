@@ -27,6 +27,7 @@ const BATCH_ACTIONS = new Set([
 ]);
 
 const DETAIL_SIGNAL_SELECTORS = [
+  '[data-e2e="note-detail"] h3',
   'video',
   '[data-e2e="video-desc"]',
   '[data-e2e="detail-video-info"]',

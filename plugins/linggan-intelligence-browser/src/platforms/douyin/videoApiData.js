@@ -1,3 +1,7 @@
+function observedCount(value) {
+  return value == null || value === '' || !Number.isFinite(Number(value)) ? null : Number(value);
+}
+
 import { fetchDouyinJson, dedupeStrings, normalizeRemoteUrl as toAbsUrl } from './commentApi.js';
 
 
@@ -234,7 +238,7 @@ export function mapRenderVideoToCache(videoDetail, sourceUrl = 'render_data') {
   return upsertApiVideoData(awemeId, {
     videoPlayUrl: playApi || playAddr || '',
     videoDownloadUrl: downloadAddr || playApi || playAddr || '',
-    playCount: Number(videoDetail?.stats?.playCount || videoDetail?.stats?.play_count || 0),
+    playCount: observedCount(videoDetail?.stats?.playCount ?? videoDetail?.stats?.play_count),
     ipLocation: normalizeIpLocation(videoDetail?.authorInfo?.ipLocation || videoDetail?.ipLocation || videoDetail?.ipLabel || ''),
     releaseDate: Number(videoDetail?.createTime || 0) > 0 ? Number(videoDetail.createTime) * 1000 : 0,
     duration: Number(videoDetail?.video?.duration || 0),
@@ -246,10 +250,10 @@ export function mapRenderVideoToCache(videoDetail, sourceUrl = 'render_data') {
     authorAvatar: normalizeRenderUrl(videoDetail?.authorInfo?.avatarUri)
       || normalizeRenderUrl(videoDetail?.authorInfo?.avatarThumb),
     coverImg: cover,
-    statsLikes: Number(videoDetail?.stats?.diggCount || 0),
-    statsComments: Number(videoDetail?.stats?.commentCount || 0),
-    statsCollects: Number(videoDetail?.stats?.collectCount || 0),
-    statsShares: Number(videoDetail?.stats?.shareCount || 0),
+    statsLikes: observedCount(videoDetail?.stats?.diggCount),
+    statsComments: observedCount(videoDetail?.stats?.commentCount),
+    statsCollects: observedCount(videoDetail?.stats?.collectCount),
+    statsShares: observedCount(videoDetail?.stats?.shareCount),
     authorFans: Number(videoDetail?.authorInfo?.followerCount || 0),
     authorInteractions: Number(videoDetail?.authorInfo?.totalFavorited || 0),
     fetchedAt: Date.now(),
@@ -262,7 +266,7 @@ export function mapAwemeDetailToApiData(aweme, sourceUrl = '') {
   return upsertApiVideoData(id, {
     videoPlayUrl: aweme.video?.play_addr?.url_list?.[0] || '',
     videoDownloadUrl: aweme.video?.download_addr?.url_list?.[0] || aweme.video?.play_addr?.url_list?.[0] || '',
-    playCount: Number(aweme.statistics?.play_count || 0),
+    playCount: observedCount(aweme.statistics?.play_count),
     ipLocation: normalizeIpLocation(aweme.ip_label || aweme.region || ''),
     releaseDate: aweme.create_time ? aweme.create_time * 1000 : 0,
     duration: aweme.video?.duration || 0,
@@ -272,10 +276,10 @@ export function mapAwemeDetailToApiData(aweme, sourceUrl = '') {
     authorId: aweme.author?.uid || '',
     authorSecUid: aweme.author?.sec_uid || '',
     authorAvatar: aweme.author?.avatar_thumb?.url_list?.[0] || '',
-    statsLikes: Number(aweme.statistics?.digg_count || 0),
-    statsComments: Number(aweme.statistics?.comment_count || 0),
-    statsCollects: Number(aweme.statistics?.collect_count || 0),
-    statsShares: Number(aweme.statistics?.share_count || 0),
+    statsLikes: observedCount(aweme.statistics?.digg_count),
+    statsComments: observedCount(aweme.statistics?.comment_count),
+    statsCollects: observedCount(aweme.statistics?.collect_count),
+    statsShares: observedCount(aweme.statistics?.share_count),
     authorFans: Number(aweme.author?.follower_count || 0),
     authorInteractions: Number(aweme.author?.total_favorited || 0),
     coverImg: aweme.video?.cover?.url_list?.[0] || aweme.video?.dynamic_cover?.url_list?.[0] || '',
@@ -305,7 +309,7 @@ export function mapRouterVideoToCache(routerVideo, sourceUrl = '_router_data') {
     ...prev,
     videoPlayUrl,
     videoDownloadUrl,
-    playCount: Number(routerVideo.stats?.playCount || routerVideo.stats?.play_count || routerVideo.statistics?.play_count || 0),
+    playCount: observedCount(routerVideo.stats?.playCount ?? routerVideo.stats?.play_count ?? routerVideo.statistics?.play_count),
     ipLocation,
     releaseDate: Number(routerVideo.createTime || routerVideo.create_time || 0) > 0
       ? Number(routerVideo.createTime || routerVideo.create_time) * 1000
@@ -318,10 +322,10 @@ export function mapRouterVideoToCache(routerVideo, sourceUrl = '_router_data') {
     authorSecUid: routerVideo.author?.sec_uid || routerVideo.author?.secUid || routerVideo.authorInfo?.secUid || '',
     authorAvatar: normalizeRenderUrl(routerVideo.author?.avatar_thumb || routerVideo.author?.avatarThumb || routerVideo.authorInfo?.avatarThumb),
     coverImg: normalizeRenderUrl(routerVideo.video?.cover || routerVideo.video?.originCover || routerVideo.video?.dynamicCover),
-    statsLikes: Number(routerVideo.stats?.diggCount || routerVideo.stats?.digg_count || routerVideo.statistics?.digg_count || 0),
-    statsComments: Number(routerVideo.stats?.commentCount || routerVideo.stats?.comment_count || routerVideo.statistics?.comment_count || 0),
-    statsCollects: Number(routerVideo.stats?.collectCount || routerVideo.stats?.collect_count || routerVideo.statistics?.collect_count || 0),
-    statsShares: Number(routerVideo.stats?.shareCount || routerVideo.stats?.share_count || routerVideo.statistics?.share_count || 0),
+    statsLikes: observedCount(routerVideo.stats?.diggCount ?? routerVideo.stats?.digg_count ?? routerVideo.statistics?.digg_count),
+    statsComments: observedCount(routerVideo.stats?.commentCount ?? routerVideo.stats?.comment_count ?? routerVideo.statistics?.comment_count),
+    statsCollects: observedCount(routerVideo.stats?.collectCount ?? routerVideo.stats?.collect_count ?? routerVideo.statistics?.collect_count),
+    statsShares: observedCount(routerVideo.stats?.shareCount ?? routerVideo.stats?.share_count ?? routerVideo.statistics?.share_count),
     authorFans: Number(routerVideo.author?.follower_count || routerVideo.authorInfo?.followerCount || 0),
     authorInteractions: Number(routerVideo.author?.total_favorited || routerVideo.authorInfo?.totalFavorited || 0),
     fetchedAt: Date.now(),

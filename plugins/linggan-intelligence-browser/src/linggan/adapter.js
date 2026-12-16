@@ -215,7 +215,7 @@ export function detailPageSessionLanePreparationContractFromHealth(health) {
  * lane, or a lane without a server-minted identity is not a preparation this
  * browser may act on.
  */
-export function normalizeDetailPageLanePreparation(value, { contractVersion, sessionRef, plan, taskId: initialTaskId } = {}) {
+export function normalizeDetailPageLanePreparation(value, { contractVersion, sessionRef, plan, taskId: initialTaskId, platform = 'xhs' } = {}) {
   const expectedContract = String(contractVersion || '').trim();
   const expectedSession = String(sessionRef || '').trim();
   if (!expectedContract || !expectedSession) return null;
@@ -239,7 +239,7 @@ export function normalizeDetailPageLanePreparation(value, { contractVersion, ses
     }
     try { validateTaskSpec(lane.taskSpec); } catch { return null; }
     if (lane.taskSpec.taskId !== taskId || lane.taskSpec.source !== 'scheduled'
-        || lane.taskSpec.platform !== 'xhs' || lane.taskSpec.capabilitiesRequested[0] !== capability
+        || lane.taskSpec.platform !== platform || lane.taskSpec.capabilitiesRequested[0] !== capability
         || (plan && lane.taskSpec.target.contentExternalId !== plan.contentExternalId)
         || (initialTaskId && capability === 'content_detail' && taskId !== initialTaskId)) return null;
     taskIds.add(taskId); attemptIds.add(attemptId); capabilities.add(capability);
@@ -294,6 +294,7 @@ export async function grantLingganDetailPageSession({
   installationCredential,
   taskId,
   grantRequestId,
+  platform = 'xhs',
   executionSourceUrl,
   origin = LINGGAN_LOCAL_ORIGIN,
   fetchImpl = PUBLIC_BROWSER_ORIGIN ? browserFetch : globalThis.fetch,
@@ -343,6 +344,7 @@ export async function grantLingganDetailPageSession({
         ? normalizeDetailPageLanePreparation(body?.lanePreparation, {
           contractVersion: requestedLanePreparationContract,
           sessionRef,
+          platform,
           plan: body.pageSessionPlan,
           taskId,
         })

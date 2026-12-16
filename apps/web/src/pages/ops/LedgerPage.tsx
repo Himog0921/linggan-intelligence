@@ -295,7 +295,7 @@ export function LedgerPage({
     } };
   }
   const syncPublications = pubs.data?.items.filter(item =>
-    !item.deleted && item.platform === "xhs" && item.source === "native" && item.accountRef &&
+    !item.deleted && item.source === "native" && item.accountRef &&
       (role === "admin" || syncAccounts.has(item.accountRef)),
   ).map(choice) ?? [];
   const selectable = syncPublications.filter(item => !item.issue);
@@ -321,7 +321,7 @@ export function LedgerPage({
   const checked = useCheckedNotes(syncFilters.toString());
   const checkedCount = formatCountBoundary(checked.notes.size).display;
   const here = selectable.filter(item => checked.notes.has(item.ref)).length;
-  const syncAvailable = params.get("platform") !== "douyin" && (role === "admin" || syncAccounts.size > 0);
+  const syncAvailable = role === "admin" || syncAccounts.size > 0;
   const followerTop = Math.max(0, ...accountItems.map(item => item.followerCount ?? 0));
   const followerScale = followerTop > 0 ? Math.log10(followerTop + 1) : 0;
   const scopedAccount = accountRef ? accounts.data?.items.find(item => item.ref === accountRef) : null;
@@ -458,7 +458,7 @@ export function LedgerPage({
                 <IntelligenceIcon name="add" size={16}/>新增发布
               </ActionButton>
               <ActionButton type="button" disabled={!syncAvailable}
-                title={params.get("platform") === "douyin" ? "抖音暂未接入自动回写" : "选择要同步的小红书笔记"}
+                title="选择要同步的发布记录"
                 onClick={() => setSync({ publications: syncPublications, scope: {
                   params: { ...Object.fromEntries(syncFilters), domain: business },
                   checked: [...checked.notes.values()], clear: checked.clear,
@@ -556,7 +556,7 @@ export function LedgerPage({
                   lifecycle={item => { setPublicationNotice(""); setCorrectedPublication(null); setPublicationLifecycle(item); }}
                   authorKnown={hasAuthor(syncAccounts.get(item.accountRef ?? ""))}
                   showHistoricalOwner={role === "admin"}
-                  openSync={requestRef => setSync({ publications: list.filter(item => item.platform === "xhs" && item.source === "native" && !item.deleted).map(choice), requestRef })}
+                  openSync={requestRef => setSync({ publications: list.filter(item => item.source === "native" && !item.deleted).map(choice), requestRef })}
                   selectable={selectable.some(note => note.ref === item.ref)}
                   checked={checked.notes.has(item.ref)} toggle={value => checked.toggle([choice(item)], value)}
                 />
@@ -915,7 +915,7 @@ function SyncTag({ item, openSync, openDetail, authorKnown }: {
       <Tag tone="danger">作者不匹配</Tag>
     </button>;
   }
-  if (sync.state === "not_requested" && item.platform === "xhs" && item.source === "native" && !item.deleted) {
+  if (sync.state === "not_requested" && item.source === "native" && !item.deleted) {
     return <Tag tone="warning" title="同步后核验笔记作者">待核验</Tag>;
   }
   const label = f.syncLabels[sync.state];

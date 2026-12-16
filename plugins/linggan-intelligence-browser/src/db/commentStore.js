@@ -1,7 +1,8 @@
+import { collectorStore } from './collectorStore.js';
 import db from './index.js';
 import { normalizeCommentRecord } from './recordNormalization.js';
 
-export const commentStore = {
+export const commentStore = collectorStore('comments', {
   async upsert(comment) {
     const normalizedComment = normalizeCommentRecord(comment);
     // 按 commentId + noteId + platform 去重
@@ -115,4 +116,4 @@ export const commentStore = {
   async count() {
     return db.comments.count();
   },
-};
+});

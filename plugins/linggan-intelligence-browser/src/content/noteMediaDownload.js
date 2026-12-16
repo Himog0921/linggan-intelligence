@@ -278,8 +278,8 @@ export function createNoteMediaDownloadService({
     if (candidates.length === 0) return { success: false, reason: 'no_candidates' };
     const targetName = basenameFromPath(task?.filename || '');
 
-    // 1. 优先通过页面上下文下载（MAIN world fetch，带完整登录态）
-    if (window.location?.host?.includes('douyin.com')) {
+    if (window.location?.protocol === 'chrome-extension:') return { success: false };
+    if (window.location?.host?.includes('douyin.com') && document.getElementById('__lgboom_dy_api_capture')) {
       const pageResult = await tryPageContextDownload(candidates, targetName);
       if (pageResult.success) return pageResult;
     }
@@ -295,7 +295,6 @@ export function createNoteMediaDownloadService({
         ? [
             { credentials: 'include', referrer: referer, headers: { Referer: referer } },
             { credentials: 'omit', referrer: referer, headers: { Referer: referer } },
-            { credentials: 'include', referrer: referer, headers: { Referer: referer, Range: 'bytes=0-5242880' } },
           ]
         : [
             { credentials: 'include', referrer: referer },
@@ -305,7 +304,7 @@ export function createNoteMediaDownloadService({
       for (const config of configs) {
         try {
           const resp = await fetch(candidate, config);
-          if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+          if (!resp.ok || resp.status === 206) throw new Error(`HTTP ${resp.status}`);
           const blob = await resp.blob();
           if (Number(blob.size || 0) <= 0) throw new Error('empty_blob');
           downloadBlob(blob, targetName);
@@ -333,7 +332,7 @@ export function createNoteMediaDownloadService({
             xhr.responseType = 'blob';
             xhr.setRequestHeader('Referer', referer);
             xhr.onload = () => {
-              if (xhr.status >= 200 && xhr.status < 300 && xhr.response && xhr.response.size > 0) {
+              if (xhr.status === 200 && xhr.response && xhr.response.size > 0) {
                 resolve(xhr.response);
               } else {
                 reject(new Error(`HTTP ${xhr.status}`));
@@ -439,7 +438,7 @@ export function createNoteMediaDownloadService({
             const isDouyin = remoteCandidates.some((url) => /douyin/i.test(String(url || '')));
             // Douyin CDN 对 chrome.downloads.download 不友好（不支持 Referer、触发 SERVER_FORBIDDEN），
             // 直接走 blob 降级路径（页面上下文下载 + content script fetch），避免产生多余的失败下载记录
-            if (isDouyin) {
+            if (isDouyin && window.location?.protocol !== 'chrome-extension:') {
               result = { success: false, error: 'skip_chrome_downloads_for_douyin' };
             } else {
               result = await sendToBackground(MSG.DOWNLOAD_MEDIA_FILE, {

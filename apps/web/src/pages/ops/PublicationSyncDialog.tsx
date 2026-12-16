@@ -27,10 +27,10 @@ const decisionDetail: Record<string, string> = {
   authorization_missing: "缺少发布同步专用的采集授权，请联系管理员。",
   authorization_scope_mismatch: "现有采集授权未覆盖本条发布的同步范围。",
   authorization_work_unit_limit_reached: "本次授权的采集额度已用完。",
-  ops_sync_douyin_execution_not_ready: "抖音发布自动回写尚未接入。",
-  ops_sync_content_identity_unresolved: "无法确认作品，请核对登记的完整小红书笔记链接。",
+  ops_sync_douyin_execution_not_ready: "这次提交时抖音尚未接入，请重新提交。",
+  ops_sync_content_identity_unresolved: "无法确认作品，请核对登记的完整作品链接。",
   ops_sync_content_identity_conflict: "登记链接和规范链接指向不同作品，请先核对发布记录。",
-  [api.missingSyncAuthorCode]: "缺少作者身份，请核对账号管理中的完整小红书主页链接。",
+  [api.missingSyncAuthorCode]: "缺少作者身份，请核对账号管理中的完整平台主页链接。",
   ops_sync_link_rejected: "旧链接已失效，请从原笔记重新分享并更新发布链接。",
   ops_sync_duplicate_note: "这篇笔记已有有效登记，请核对本条发布链接。",
   ops_sync_execution_locator_unavailable: "需要当前作品的完整小红书分享链接。短链和裸详情地址不可用。",
@@ -144,7 +144,7 @@ export function PublicationSyncDialog({ publications, requestRef, preselect = fa
   }
   const error = result.isError ? "状态读取失败，" + (receipt ? "保留上次结果，请手动刷新。" : api.reason(result.error)) : "";
   return <PublicationBatchDialog title="同步已登记发布"
-    description={scope && selecting ? "按北京时间的发布日期选择小红书笔记。切换范围会清空勾选，保留列表的其他筛选。抖音暂未接入。" : "按篇显示本次详情和首图。历史预览不计入进度。"}
+    description={scope && selecting ? "按北京时间的发布日期选择小红书或抖音作品。切换范围会清空勾选，保留列表的其他筛选。" : "按篇显示本次详情和首图。历史预览不计入进度。"}
     onClose={leave} closeDisabled={locked} onSubmit={submit}
     controls={selecting ? <>
       <PickerControls picker={picker} locked={locked}/>

@@ -1,3 +1,4 @@
+import { collectorStore } from './collectorStore.js';
 import db from './index.js';
 import { normalizeAuthorRecord } from './recordNormalization.js';
 
@@ -5,7 +6,7 @@ function getUnifiedAuthorHandle(author = {}) {
   return normalizeAuthorRecord(author).handle;
 }
 
-export const authorStore = {
+export const authorStore = collectorStore('authors', {
   async upsert(author) {
     await db.authors.put(normalizeAuthorRecord(author));
   },
@@ -73,4 +74,4 @@ export const authorStore = {
   async count() {
     return db.authors.count();
   },
-};
+});

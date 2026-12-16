@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import '../extensionPublicPath.js';
+import { runLocalAction } from './localActions.js';
+import { PUBLIC_BROWSER_ORIGIN } from '../linggan/browserConfig.js';
 import { MSG } from '../shared/constants.js';
 import { BRAND_ASSETS, getBrandAssetUrl } from '../shared/brandAssets.js';
 import { icon } from '../shared/icons.js';
@@ -11,13 +13,13 @@ import {
   formatDataQualityLabel, formatQualityReasonLabel, formatSourceTierLabel,
   truncate, escapeHtml, debounce,
   sortByCreatedAt, formatLocalDate, normalizeUrl, toDisplayUrl, getPreferredRecordUrl, getUnifiedAuthorHandle,
-  getItemId, getTabLabel, getColumns, getExportColumns, sendToParent, unwrapParentResponseData,
+  getItemId, getTabLabel, getColumns, getExportColumns, unwrapParentResponseData,
 } from './utils.js';
 import { formatLingganRuntimeNotice } from '../linggan/adapter.js';
 import { DASHBOARD_BRIDGE_ACTION } from './bridgeActions.js';
 
 const TABS = [
-  { key: 'notes', label: '笔记' },
+  { key: 'notes', label: '笔记与视频' },
   { key: 'comments', label: '评论' },
   { key: 'authors', label: '博主' },
 ];
@@ -178,7 +180,7 @@ export default function App() {
       let accumulated = [];
       while (hasMore) {
         if (gen !== loadGenRef.current) return;
-        const response = await sendToParent(action, {
+        const response = await runLocalAction(action, {
           offset,
           limit: DASHBOARD_LOAD_CHUNK_SIZE,
         }, { timeoutMs: 30000 });
@@ -190,7 +192,10 @@ export default function App() {
         hasMore = Boolean(response?.hasMore) && data.length > 0;
       }
     } catch (e) {
-      if (gen === loadGenRef.current) setAllData([]);
+      if (gen === loadGenRef.current) {
+        setAllData([]);
+        setNotice({ visible: true, type: 'error', message: '本机数据读取失败：' + e.message });
+      }
     } finally {
       if (gen === loadGenRef.current) setLoading(false);
     }
@@ -413,7 +418,7 @@ export default function App() {
     () => formatLingganRuntimeNotice(idleClaimSnapshot),
     [idleClaimSnapshot],
   );
-  const displayNotice = notice.visible ? notice : idleClaimNotice;
+  const displayNotice = notice.visible ? notice : (idleClaimNotice?.message ? idleClaimNotice : null);
 
   // ===== 导出 =====
   const handleExportCsv = useCallback(() => {
@@ -501,7 +506,7 @@ export default function App() {
         const deleteAction = deleteActionMap[currentTab];
         for (const item of selectedItems) {
           const idKey = currentTab === 'notes' ? 'noteId' : currentTab === 'comments' ? 'id' : 'userId';
-          await sendToParent(deleteAction, { [idKey]: getItemId(item, currentTab) });
+          await runLocalAction(deleteAction, { [idKey]: getItemId(item, currentTab) });
         }
         const next = new Set(currentSelected);
         selectedItems.forEach((item) => next.delete(getItemId(item, currentTab)));
@@ -526,7 +531,7 @@ export default function App() {
     await withBusyAction('clearAll', async () => {
       try {
         const actionMap = { notes: MSG.CLEAR_ALL_NOTES, comments: MSG.CLEAR_ALL_COMMENTS, authors: MSG.CLEAR_ALL_AUTHORS };
-        await sendToParent(actionMap[currentTab]);
+        await runLocalAction(actionMap[currentTab]);
         showNotice(`已清空当前${getTabLabel(currentTab)}数据。`, 'warning');
         loadData(currentTab);
       } catch (error) {
@@ -547,8 +552,12 @@ export default function App() {
       showNotice('请先勾选至少一位博主。', 'warning');
       return;
     }
+    if (authors.some(author => author.platform !== 'xhs')) {
+      showNotice('同步观察目标仅支持小红书博主，请调整选择。', 'warning');
+      return;
+    }
     await withBusyAction('syncAuthorsToTargets', async () => {
-      const response = await sendToParent(
+      const response = await runLocalAction(
         DASHBOARD_BRIDGE_ACTION.SYNC_AUTHORS_TO_OBSERVATION_TARGETS,
         { authors },
         { timeoutMs: 60000 },
@@ -809,6 +818,7 @@ export default function App() {
             />
           ))}
         </div>
+        <button className="toolbar-btn" onClick={() => loadData()} disabled={loading}>刷新数据</button>
       </nav>
 
       <div className="toolbar">
@@ -862,7 +872,7 @@ export default function App() {
           >
             {busyActions.deleteSelected ? '删除中...' : '删除选中'}
           </button>
-          {currentTab === 'authors' && (
+          {currentTab === 'authors' && !PUBLIC_BROWSER_ORIGIN && (
             <button
               className="toolbar-btn primary"
               style={{ display: selectedCount > 0 ? 'inline-block' : 'none' }}
@@ -952,13 +962,16 @@ export default function App() {
                             const noteId = String(item.noteId || '').trim();
                             if (!noteId) return;
                             const selection = await showMediaDownloadDialog(item);
-                            if (!selection) return;
+                            if (!selection) {
+                              if (!getMediaDownloadOptions(item).length) showNotice('没有可下载的媒体，请重新采集作品详情。', 'warning');
+                              return;
+                            }
                             const busyKey = `download:${noteId}`;
                             if (rowBusyActionsRef.current[busyKey]) return;
                             setRowBusyActionState(busyKey, true);
                             try {
                               showNotice(`正在下载 ${selection.count || 0} 个媒体文件...`, 'info');
-                              const result = await sendToParent(MSG.DOWNLOAD_NOTE_MEDIA, {
+                              const result = await runLocalAction(MSG.DOWNLOAD_NOTE_MEDIA, {
                                 noteId,
                                 mediaTypes: selection.mediaTypes,
                               }, { timeoutMs: 10 * 60 * 1000 });
@@ -1001,7 +1014,7 @@ export default function App() {
                           try {
                             const deleteActionMap = { notes: MSG.DELETE_NOTE, comments: MSG.DELETE_COMMENT, authors: MSG.DELETE_AUTHOR };
                             const idKey = currentTab === 'notes' ? 'noteId' : currentTab === 'comments' ? 'id' : 'userId';
-                            await sendToParent(deleteActionMap[currentTab], { [idKey]: id });
+                            await runLocalAction(deleteActionMap[currentTab], { [idKey]: id });
                             showNotice('删除成功', 'success');
                             loadData(currentTab);
                           } catch (error) {

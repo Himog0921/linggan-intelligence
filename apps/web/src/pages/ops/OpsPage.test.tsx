@@ -222,7 +222,7 @@ it('lets an operator submit their own visible Xiaohongshu publication and reopen
   const dialog = within(screen.getByRole('dialog', { name: '同步已登记发布' }));
   expect(dialog.queryByRole('checkbox', { name: '选择：第二篇发布' })).not.toBeInTheDocument();
   expect(dialog.queryByRole('checkbox', { name: '选择：历史迁入发布' })).not.toBeInTheDocument();
-  expect(dialog.queryByRole('checkbox', { name: '选择：抖音发布' })).not.toBeInTheDocument();
+  expect(dialog.getByRole('checkbox', { name: '选择：抖音发布' })).not.toBeChecked();
   fireEvent.click(dialog.getByRole('checkbox', { name: '选择：测试发布标题' }));
   fireEvent.click(dialog.getByRole('button', { name: '提交同步（1）' }));
   await dialog.findByText('等待分派');
@@ -514,17 +514,20 @@ it('preselects only the affected publication after its account homepage is repai
   expect(requestBodies).toHaveLength(1);
 });
 
-it('carries checked native notes from the ledger to the dialog and skips imported and Douyin rows', async () => {
+it('carries checked native notes from the ledger to the dialog and includes Douyin and skips imported rows', async () => {
   accountFixture = true;
   twoPublications = true;
   show();
   const first = await screen.findByRole('checkbox', { name: '勾选笔记：测试发布标题' });
-  expect(screen.getAllByRole('checkbox', { name: /^勾选笔记/ })).toHaveLength(2);
+  expect(screen.getAllByRole('checkbox', { name: /^勾选笔记/ })).toHaveLength(3);
   fireEvent.click(first);
   const all = screen.getByRole('checkbox', { name: '全选本页可同步笔记' });
   expect(all).toBePartiallyChecked();
   fireEvent.click(all);
   expect(first).toBeChecked();
+  const douyin = screen.getByRole('checkbox', {name: '勾选笔记：抖音发布'});
+  expect(douyin).toBeChecked();
+  fireEvent.click(douyin);
   fireEvent.click(first);
   fireEvent.click(screen.getByRole('button', { name: '同步数据（1）' }));
   const dialog = within(screen.getByRole('dialog'));
@@ -686,6 +689,7 @@ it('lets a mixed selection skip unresolved accounts explicitly, without submitti
   show();
   await screen.findByRole('checkbox', { name: '勾选笔记：第二篇发布' });
   fireEvent.click(screen.getByRole('checkbox', { name: '全选本页可同步笔记' }));
+  fireEvent.click(screen.getByRole('checkbox', { name: '勾选笔记：抖音发布' }));
   fireEvent.click(screen.getByRole('button', { name: '同步数据（2）' }));
   const picker = within(screen.getByRole('dialog'));
   fireEvent.click(picker.getByRole('button', { name: '仅保留其余 1 篇' }));

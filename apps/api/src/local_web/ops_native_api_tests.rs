@@ -2726,16 +2726,25 @@ async fn publication_sync_reuses_a_registered_signed_link_without_granting_acces
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "isolated PostgreSQL; scripts/test-web-app-postgres.sh"]
 async fn publication_sync_requires_explicit_scope_and_then_uses_exact_collection_work() {
-    exercise_publication_sync_author(true).await;
+    exercise_publication_sync_author(true, false).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "isolated PostgreSQL; scripts/test-web-app-postgres.sh"]
 async fn publication_sync_reports_wrong_author_and_rejects_its_media() {
-    exercise_publication_sync_author(false).await;
+    exercise_publication_sync_author(false, false).await;
 }
 
-async fn exercise_publication_sync_author(author_matches: bool) {
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "isolated PostgreSQL; scripts/test-web-app-postgres.sh"]
+async fn publication_sync_douyin_dispatches_and_verifies_the_author() {
+    exercise_publication_sync_author(true, true).await;
+    exercise_publication_sync_author(false, true).await;
+}
+
+async fn exercise_publication_sync_author(author_matches: bool, douyin: bool) {
+    let platform = if douyin { "douyin" } else { "xhs" };
+    let author = if douyin { "MS4wLjABAAAAExample" } else { "0123456789abcdef01234567" };
     let url = std::env::var("LOCAL_001_PROOF_DATABASE_URL").unwrap();
     let schema = format!("ops_sync_http_{}", Uuid::new_v4().simple());
     let database = linggan_storage_postgres::testing::isolated_proof_schema(
@@ -2772,135 +2781,145 @@ async fn exercise_publication_sync_author(author_matches: bool) {
         app.clone(),
         "/api/local/ops/native/accounts",
         Some(&owner_cookie),
-        json!({
+        if douyin {
+            json!({"requestId": Uuid::new_v4(), "domainRef": domain, "platform": platform,
+                "accountName": "同步抖音账号", "profileUrl": format!("https://www.douyin.com/user/{author}")})
+        } else { json!({
             "requestId": Uuid::new_v4(), "domainRef": domain, "platform": "xhs",
             "accountName": "同步小红书账号", "profileUrl": "https://example.test/xhs/sync",
-            "platformUserId": "0123456789abcdef01234567"
-        }),
+            "platformUserId": author
+        }) },
     )
     .await;
     assert_eq!(status, StatusCode::CREATED);
     let account_ref = uuid(&account["receipt"]["recordRef"]);
-    let note = "6650a1b2c3d4e5f60718293a";
+    let note = if douyin { "7123456789012345678" } else { "6650a1b2c3d4e5f60718293a" };
     let (status, publication) = post(
         app.clone(),
         "/api/local/ops/native/publications",
         Some(&owner_cookie),
         json!({
             "requestId": Uuid::new_v4(), "accountRef": account_ref,
-            "publicationUrl": format!("https://www.xiaohongshu.com/explore/{note}"),
+            "publicationUrl": if douyin { format!("https://www.douyin.com/user/{author}?modal_id={note}") } else { format!("https://www.xiaohongshu.com/explore/{note}") },
             "publishedOn": "2026-10-20"
         }),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED);
     let publication_ref = uuid(&publication["receipt"]["recordRef"]);
-    // Selection spans the entire filtered set, independently of the current ledger page.
-    let selection = format!(
-        "/api/local/ops/publications?sync_candidates=true&domain={domain}&page=2&from=2026-10-20&to=2026-10-20"
-    );
-    let (status, options) = get(app.clone(), &selection, Some(&owner_cookie)).await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(options["items"].as_array().unwrap().len(), 1);
-    assert_eq!(options["items"][0]["ref"], publication_ref.to_string());
-    assert_eq!(options["items"][0]["businessDate"], "2026-10-20");
-    assert_eq!(options["items"][0]["hasDetail"], false);
-    assert_eq!(options["items"][0]["issue"], "ops_sync_execution_locator_unavailable");
-    assert!(options["items"][0].get("url").is_none());
-    for (cookie, path) in [
-        (&other_cookie, selection.clone()),
-        (&owner_cookie, selection.replace("10-20", "10-19")),
-        (&owner_cookie, format!("{selection}&platform=douyin")),
-        (&owner_cookie, format!("{selection}&views=hit")),
-        (&owner_cookie, format!("{selection}&account=absent")),
-        (&owner_cookie, format!("{selection}&deleted=true")),
-    ] {
-        let (status, hidden) = get(app.clone(), &path, Some(cookie)).await;
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(hidden["items"], json!([]));
-    }
     let request_ref = Uuid::new_v4();
     let body = json!({ "idempotencyKey": request_ref, "publicationRefs": [publication_ref] });
-    assert_eq!(
-        hostile_post(
+    if !douyin {
+        // Selection spans the entire filtered set, independently of the current ledger page.
+        let selection = format!(
+            "/api/local/ops/publications?sync_candidates=true&domain={domain}&page=2&from=2026-10-20&to=2026-10-20"
+        );
+        let (status, options) = get(app.clone(), &selection, Some(&owner_cookie)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(options["items"].as_array().unwrap().len(), 1);
+        assert_eq!(options["items"][0]["ref"], publication_ref.to_string());
+        assert_eq!(options["items"][0]["businessDate"], "2026-10-20");
+        assert_eq!(options["items"][0]["hasDetail"], false);
+        assert_eq!(options["items"][0]["issue"], "ops_sync_execution_locator_unavailable");
+        assert!(options["items"][0].get("url").is_none());
+        for (cookie, path) in [
+            (&other_cookie, selection.clone()),
+            (&owner_cookie, selection.replace("10-20", "10-19")),
+            (&owner_cookie, format!("{selection}&platform=douyin")),
+            (&owner_cookie, format!("{selection}&views=hit")),
+            (&owner_cookie, format!("{selection}&account=absent")),
+            (&owner_cookie, format!("{selection}&deleted=true")),
+        ] {
+            let (status, hidden) = get(app.clone(), &path, Some(cookie)).await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(hidden["items"], json!([]));
+        }
+        assert_eq!(
+            hostile_post(
+                app.clone(),
+                "/api/local/ops/publication-syncs",
+                body.clone()
+            )
+            .await,
+            StatusCode::FORBIDDEN
+        );
+        let (status, first) = post(
             app.clone(),
             "/api/local/ops/publication-syncs",
-            body.clone()
+            Some(&owner_cookie),
+            body.clone(),
         )
-        .await,
-        StatusCode::FORBIDDEN
-    );
-    let (status, first) = post(
-        app.clone(),
-        "/api/local/ops/publication-syncs",
-        Some(&owner_cookie),
-        body.clone(),
-    )
-    .await;
-    assert_eq!(status, StatusCode::CREATED);
-    assert_eq!(first["replayed"], false);
-    assert_eq!(first["items"][0]["decision"], "blocked");
-    assert_eq!(
-        first["items"][0]["code"],
-        "ops_sync_execution_locator_unavailable"
-    );
-    assert!(first["items"][0]["acquisitionRequestRef"].is_null());
-    assert_eq!(
-        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM collection_acquisition_request")
-            .fetch_one(database.pool())
-            .await
-            .unwrap(),
-        0
-    );
-    assert_eq!(
-        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM collection_work_order")
-            .fetch_one(database.pool())
-            .await
-            .unwrap(),
-        0
-    );
-    let (wrong_status, wrong) = post(
-        app.clone(),
-        &format!("/api/local/ops/native/publications/{publication_ref}/execution-locators"),
-        Some(&owner_cookie),
-        json!({ "requestId": Uuid::new_v4(), "signedLocator":
-            "https://www.xiaohongshu.com/explore/aaaaaaaaaaaaaaaaaaaaaaaa?xsec_token=SYNTHETIC&xsec_source=pc_user" }),
-    ).await;
-    assert_eq!(wrong_status, StatusCode::CONFLICT);
-    assert_eq!(
-        wrong["receipt"]["code"],
-        "ops_native_execution_locator_identity_conflict"
-    );
-    assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM linggan_ops_publication_execution_locator WHERE publication_ref=$1")
-        .bind(publication_ref).fetch_one(database.pool()).await.unwrap(), 0);
-    let signed_locator = format!(
-        "https://www.xiaohongshu.com/explore/{note}?xsec_token=SYNTHETIC_SIGNED_INPUT&xsec_source=pc_user"
-    );
-    let (status, locator) = post(
-        app.clone(),
-        &format!("/api/local/ops/native/publications/{publication_ref}/execution-locators"),
-        Some(&owner_cookie),
-        json!({ "requestId": Uuid::new_v4(), "signedLocator": signed_locator }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::CREATED);
-    assert_eq!(locator["receipt"]["outcome"], "accepted");
-    assert!(
-        locator["receipt"].get("signedLocator").is_none(),
-        "a signed execution input is never echoed in a command receipt"
-    );
-    let frozen_source: (String, String, i64) = sqlx::query_as(
-        "SELECT expected_content_id,expected_author_id,publication_version \
-           FROM linggan_ops_publication_execution_locator WHERE publication_ref=$1",
-    )
-    .bind(publication_ref)
-    .fetch_one(database.pool())
-    .await
-    .unwrap();
-    assert_eq!(
-        frozen_source,
-        (note.to_owned(), "0123456789abcdef01234567".to_owned(), 1)
-    );
+        .await;
+        assert_eq!(status, StatusCode::CREATED);
+        assert_eq!(first["replayed"], false);
+        assert_eq!(first["items"][0]["decision"], "blocked");
+        assert_eq!(
+            first["items"][0]["code"],
+            "ops_sync_execution_locator_unavailable"
+        );
+        assert!(first["items"][0]["acquisitionRequestRef"].is_null());
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM collection_acquisition_request")
+                .fetch_one(database.pool())
+                .await
+                .unwrap(),
+            0
+        );
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM collection_work_order")
+                .fetch_one(database.pool())
+                .await
+                .unwrap(),
+            0
+        );
+        let (wrong_status, wrong) = post(
+            app.clone(),
+            &format!("/api/local/ops/native/publications/{publication_ref}/execution-locators"),
+            Some(&owner_cookie),
+            json!({ "requestId": Uuid::new_v4(), "signedLocator":
+                "https://www.xiaohongshu.com/explore/aaaaaaaaaaaaaaaaaaaaaaaa?xsec_token=SYNTHETIC&xsec_source=pc_user" }),
+        ).await;
+        assert_eq!(wrong_status, StatusCode::CONFLICT);
+        assert_eq!(
+            wrong["receipt"]["code"],
+            "ops_native_execution_locator_identity_conflict"
+        );
+        assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM linggan_ops_publication_execution_locator WHERE publication_ref=$1")
+            .bind(publication_ref).fetch_one(database.pool()).await.unwrap(), 0);
+        let signed_locator = format!(
+            "https://www.xiaohongshu.com/explore/{note}?xsec_token=SYNTHETIC_SIGNED_INPUT&xsec_source=pc_user"
+        );
+        let (status, locator) = post(
+            app.clone(),
+            &format!("/api/local/ops/native/publications/{publication_ref}/execution-locators"),
+            Some(&owner_cookie),
+            json!({ "requestId": Uuid::new_v4(), "signedLocator": signed_locator }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED);
+        assert_eq!(locator["receipt"]["outcome"], "accepted");
+        assert!(
+            locator["receipt"].get("signedLocator").is_none(),
+            "a signed execution input is never echoed in a command receipt"
+        );
+        let frozen_source: (String, String, i64) = sqlx::query_as(
+            "SELECT expected_content_id,expected_author_id,publication_version \
+               FROM linggan_ops_publication_execution_locator WHERE publication_ref=$1",
+        )
+        .bind(publication_ref)
+        .fetch_one(database.pool())
+        .await
+        .unwrap();
+        assert_eq!(
+            frozen_source,
+            (note.to_owned(), "0123456789abcdef01234567".to_owned(), 1)
+        );
+    } else {
+        let (status, blocked) = post(app.clone(), "/api/local/ops/publication-syncs",
+            Some(&owner_cookie), body.clone()).await;
+        assert_eq!(status, StatusCode::CREATED, "{blocked}");
+        assert_eq!(blocked["items"][0]["code"], "authorization_missing", "{blocked}");
+    }
     let (status, sourced_sync) = post(
         app.clone(),
         "/api/local/ops/publication-syncs",
@@ -2919,7 +2938,7 @@ async fn exercise_publication_sync_author(author_matches: bool) {
             .fetch_one(database.pool())
             .await
             .unwrap(),
-        1,
+        if douyin { 2 } else { 1 },
         "a refused authorization decision remains auditable"
     );
     assert_eq!(
@@ -2935,11 +2954,13 @@ async fn exercise_publication_sync_author(author_matches: bool) {
         "INSERT INTO collection_acquisition_authorization \
          (authorization_ref,platform,target_kind,lane,purpose,max_works_per_target, \
           allowed_task_templates,allowed_dispatch_lanes,max_work_units,granted_by,expires_at) \
-         VALUES($1,'xhs','creator','deep_archive','ops publication sync',1, \
+         VALUES($1,$2,'creator','deep_archive',$3,1, \
                 ARRAY['ops_publication_sync'],ARRAY['batch'],2,'person', \
                 scope_001_now()+interval '1 day')",
     )
     .bind(authorization_ref)
+    .bind(platform)
+    .bind(format!("ops_publication_sync:{publication_ref}"))
     .execute(database.pool())
     .await
     .unwrap();
@@ -3007,7 +3028,7 @@ async fn exercise_publication_sync_author(author_matches: bool) {
         .bind(work_order_ref)
         .bind(publication_ref)
         .bind(note)
-        .bind("0123456789abcdef01234567")
+        .bind(author)
         .fetch_one(database.pool())
         .await
         .unwrap(),
@@ -3143,6 +3164,12 @@ async fn exercise_publication_sync_author(author_matches: bool) {
     )
     .await
     .unwrap();
+    if douyin {
+        let old = decide_dispatch(&database, &installation_ref.to_string(), &credential).await.unwrap();
+        assert!(!matches!(old, DispatchDecision::Dispatch { .. }));
+        sqlx::query("UPDATE plugin_installation SET plugin_version='0.8.74',capabilities=capabilities || '[\"douyin.detail.v1\"]'::jsonb WHERE installation_ref=$1")
+            .bind(installation_ref).execute(database.pool()).await.unwrap();
+    }
     let dispatch = decide_dispatch(&database, &installation_ref.to_string(), &credential)
         .await
         .unwrap();
@@ -3155,6 +3182,7 @@ async fn exercise_publication_sync_author(author_matches: bool) {
     else {
         panic!("the exact Ops work must dispatch through the shared live-claim path: {dispatch:?}");
     };
+    assert_eq!(task_spec["platform"],platform);
     assert_eq!(task_spec["source"], "scheduled");
     assert_eq!(task_spec["capabilitiesRequested"][0], "content_detail");
     assert_eq!(task_spec["target"]["contentExternalId"], note);
@@ -3196,18 +3224,18 @@ async fn exercise_publication_sync_author(author_matches: bool) {
             "submissionId":Uuid::new_v4(),
             "capturePackage":{
                 "contractVersion":"linggan.producer.capture-package.v1", "packageRef":package_ref,
-                "packageKind":"content_detail", "platform":"xhs",
+                "packageKind":"content_detail", "platform":platform,
                 "observedAt":"2026-10-23T08:00:00Z", "capturedAt":"2026-10-23T08:00:01Z",
                 "coverage":{"target":{"basis":"known_set","contentExternalId":note},"layers":[{
                     "capability":"content_detail","observed":1,"attempted":1,"acquired":1,
                     "verified":0,"failed":0,"notAttempted":0,"unknown":0,"stoppedReason":"fixture_complete"
                 }]},
-                "records":[{"kind":"content_detail","sourceObject":{"platform":"xhs","type":"content","externalId":note},"payload":{
+                "records":[{"kind":"content_detail","sourceObject":{"platform":platform,"type":"content","externalId":note},"payload":{
                     "title":"隔离运营回填标题", "bodyText":"隔离运营回填正文",
                     "publishedAt":1792515784000_i64, "publishedAtSourceField":"publishTime",
                     "publishedAtSourceKind":"platform_epoch", "publishedAtPrecision":"millisecond",
                     "publishedAtParserVersion":"xhs-detail-time-v2",
-                    "authorId":if author_matches { "0123456789abcdef01234567" } else { "abcdef0123456789abcdef01" },
+                    "authorId":if author_matches { author } else { "abcdef0123456789abcdef01" },
                     "authorName":"合成实际作者",
                     "likeCount":71, "collectCount":9, "commentCount":6
                 }}]
@@ -3237,6 +3265,10 @@ async fn exercise_publication_sync_author(author_matches: bool) {
     .await
     .unwrap();
     assert_eq!(projection.is_some(), author_matches);
+    if douyin {
+        assert_eq!(execution_source_url, format!("https://www.douyin.com/video/{note}"));
+        return;
+    }
     if let Some(projection) = &projection {
         assert_eq!(projection.0, publication_ref);
         assert_eq!(projection.2, package_ref);

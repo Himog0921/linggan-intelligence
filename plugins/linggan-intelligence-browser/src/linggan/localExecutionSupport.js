@@ -134,7 +134,7 @@ export function buildDouyinSurfaceNoteRecords(targets = [], {
     const imageCandidates = Array.isArray(target.imageCandidates) ? target.imageCandidates.filter(Boolean) : [];
     const cover = text(target.cover || target.coverImg || target.coverUrl || target.thumbnail) || firstMedia(images) || firstMedia(imageCandidates);
     return withLocalReadMeta({
-      dataQuality: 'seed', qualityReason: 'local_surface_seed', sourceTier: 'seed', noteId: id, platformContentId: id, contentId: `dy_${id}`,
+      dataQuality: 'seed', qualityReason: 'local_surface_seed', sourceTier: 'seed', noteId: `dy_${id}`, platformContentId: id, contentId: `dy_${id}`,
       platform: 'douyin', title: text(target.titleHint || target.title || id), content: text(target.titleHint || target.title), bodyText: text(target.titleHint || target.title),
       url: url(target.href || target.url || `/video/${id}`, 'https://www.douyin.com'), canonicalUrl: url(target.href || target.url || `/video/${id}`, 'https://www.douyin.com'),
       cover, coverImg: text(target.coverImg) || cover, coverUrl: text(target.coverUrl) || cover, thumbnail: text(target.thumbnail) || cover,

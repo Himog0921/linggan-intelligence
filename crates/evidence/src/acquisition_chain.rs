@@ -405,23 +405,24 @@ pub async fn request_and_admit_exact_ops_publication_in_transaction(
 
     // Re-read the protected source relation inside the write transaction.  The caller may have
     // used a snapshot to decide eligibility, but the chain must not trust a detached tuple.
-    let locator_matches: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM linggan_ops_publication_execution_locator locator \
-         WHERE locator.locator_ref=$1 AND locator.publication_ref=$2 \
-           AND locator.publication_version=$3 AND locator.expected_content_id=$4 \
-           AND locator.expected_author_id=$5 \
-           AND locator.validation_state='accepted_xhs_signed_locator')",
+    let platform = sqlx::query_scalar::<_, String>(
+        "SELECT locator.platform FROM linggan_ops_publication_execution_locator locator
+         JOIN linggan_ops_publication publication ON publication.publication_ref=locator.publication_ref
+           AND publication.platform=locator.platform
+         WHERE locator.locator_ref=$1 AND locator.publication_ref=$2
+           AND locator.publication_version=$3 AND locator.expected_content_id=$4
+           AND locator.expected_author_id=$5
+           AND ((locator.platform='xhs' AND locator.validation_state='accepted_xhs_signed_locator')
+             OR (locator.platform='douyin' AND locator.validation_state='accepted_douyin_detail'))",
     )
     .bind(target.locator_ref)
     .bind(target.publication_ref)
     .bind(target.publication_version)
     .bind(&target.content_external_id)
     .bind(&target.author_external_id)
-    .fetch_one(&mut **transaction)
-    .await?;
-    if !locator_matches {
-        return Err(AcquisitionChainError::InvalidOpsPublicationScope);
-    }
+    .fetch_optional(&mut **transaction)
+    .await?
+    .ok_or(AcquisitionChainError::InvalidOpsPublicationScope)?;
 
     let domain_active: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM observation_domain \
@@ -438,19 +439,21 @@ pub async fn request_and_admit_exact_ops_publication_in_transaction(
     let inserted_target: Option<Uuid> = sqlx::query_scalar(
         "INSERT INTO collection_observation_target \
              (target_ref,platform,target_kind,identity_key,display_name,source,purpose_kind) \
-         VALUES($1,'xhs','creator',$2,NULL,'manual','ops_publication_sync') \
+         VALUES($1,$3,'creator',$2,NULL,'manual','ops_publication_sync') \
          ON CONFLICT(platform,target_kind,identity_key) DO NOTHING \
          RETURNING target_ref",
     )
     .bind(proposed_target_ref)
     .bind(&target.author_external_id)
+    .bind(&platform)
     .fetch_optional(&mut **transaction)
     .await?;
     let target_ref: Uuid = sqlx::query_scalar(
         "SELECT target_ref FROM collection_observation_target \
-         WHERE platform='xhs' AND target_kind='creator' AND identity_key=$1 FOR UPDATE",
+         WHERE platform=$2 AND target_kind='creator' AND identity_key=$1 FOR UPDATE",
     )
     .bind(&target.author_external_id)
+    .bind(&platform)
     .fetch_one(&mut **transaction)
     .await?;
     if inserted_target.is_some() {
@@ -535,7 +538,8 @@ pub async fn request_and_admit_exact_ops_publication_in_transaction(
 
     let authorization_ref: Option<Uuid> = sqlx::query_scalar(
         "SELECT authorization_ref FROM collection_acquisition_authorization \
-         WHERE platform='xhs' AND target_kind='creator' AND lane='deep_archive' \
+         WHERE platform=$1 AND target_kind='creator' AND lane='deep_archive' \
+           AND ($1<>'douyin' OR purpose='ops_publication_sync' OR purpose=$2) \
            AND revoked_at IS NULL AND expires_at>scope_001_now() \
            AND 'ops_publication_sync'=ANY(allowed_task_templates) \
            AND 'batch'=ANY(allowed_dispatch_lanes) \
@@ -543,6 +547,8 @@ pub async fn request_and_admit_exact_ops_publication_in_transaction(
            AND max_work_units>=1 \
          ORDER BY expires_at DESC,authorization_ref LIMIT 1 FOR UPDATE",
     )
+    .bind(&platform)
+    .bind(format!("ops_publication_sync:{}", target.publication_ref))
     .fetch_optional(&mut **transaction)
     .await?;
     let authorization_failure = if authorization_ref.is_some() {
@@ -551,23 +557,24 @@ pub async fn request_and_admit_exact_ops_publication_in_transaction(
         let status: (bool, bool, bool, bool) = sqlx::query_as(
             "SELECT \
              EXISTS (SELECT 1 FROM collection_acquisition_authorization \
-                     WHERE platform='xhs' AND target_kind='creator' AND lane='deep_archive' \
+                     WHERE platform=$1 AND target_kind='creator' AND lane='deep_archive' \
                        AND revoked_at IS NULL AND expires_at>scope_001_now()), \
              EXISTS (SELECT 1 FROM collection_acquisition_authorization \
-                     WHERE platform='xhs' AND target_kind='creator' AND lane='deep_archive' \
+                     WHERE platform=$1 AND target_kind='creator' AND lane='deep_archive' \
                        AND revoked_at IS NULL AND expires_at>scope_001_now() \
                        AND 'ops_publication_sync'=ANY(allowed_task_templates) \
                        AND 'batch'=ANY(allowed_dispatch_lanes)), \
              EXISTS (SELECT 1 FROM collection_acquisition_authorization \
-                     WHERE platform='xhs' AND target_kind='creator' AND lane='deep_archive' \
+                     WHERE platform=$1 AND target_kind='creator' AND lane='deep_archive' \
                        AND revoked_at IS NULL AND expires_at>scope_001_now() \
                        AND 'ops_publication_sync'=ANY(allowed_task_templates) \
                        AND 'batch'=ANY(allowed_dispatch_lanes) \
                        AND (max_works_per_target IS NULL OR max_works_per_target>=1) \
                        AND max_work_units>=1), \
              EXISTS (SELECT 1 FROM collection_acquisition_authorization \
-                     WHERE platform='xhs' AND target_kind='creator' AND lane='deep_archive')",
+                     WHERE platform=$1 AND target_kind='creator' AND lane='deep_archive')",
         )
+        .bind(&platform)
         .fetch_one(&mut **transaction)
         .await?;
         Some(if status.0 && !status.1 {

@@ -1,3 +1,4 @@
+import { readDouyinNote } from './noteDetail.js';
 /**
  * 抖音视频采集器
  *
@@ -95,8 +96,6 @@ function getCurrentCardHintId(url = window.location.href) {
   if (explicitPathId) return explicitPathId;
   const activeId = getActiveVideoIdFromDom();
   if (activeId) return activeId;
-  const awemeId = getAwemeIdFromDom();
-  if (awemeId) return awemeId;
   const modalId = getUrlModalId(url);
   if (modalId) return modalId;
   return getUrlVidParam(url);
@@ -295,7 +294,7 @@ async function buildDouyinVideoRecord(apiData = {}, options = {}) {
   const batchRank = Number(options.batchRank || 0);
   const batchLikesSnapshot = Number.isFinite(Number(options.batchLikesSnapshot))
     ? Number(options.batchLikesSnapshot)
-    : Number(apiData.statsLikes || 0);
+    : apiData.statsLikes ?? null;
 
   const record = withLocalReadMeta({
     noteId: contentId,
@@ -324,11 +323,11 @@ async function buildDouyinVideoRecord(apiData = {}, options = {}) {
       quality: index === 0 ? 'primary' : 'fallback',
       bitrate: 0,
     })),
-    likes: Number(apiData.statsLikes || 0),
-    comments: Number(apiData.statsComments || 0),
-    collects: Number(apiData.statsCollects || 0),
-    shares: Number(apiData.statsShares || 0),
-    playCount: Number(apiData.playCount || 0),
+    likes: apiData.statsLikes ?? null,
+    comments: apiData.statsComments ?? null,
+    collects: apiData.statsCollects ?? null,
+    shares: apiData.statsShares ?? null,
+    playCount: apiData.playCount ?? null,
     duration: Number(apiData.duration || 0),
     ipLocation,
     releaseDate: Number(apiData.releaseDate || 0),
@@ -472,6 +471,19 @@ async function fetchIpFromAuthorProfile(secUserId = '') {
  * @returns {{ ok: boolean, data?: object, error?: string }}
  */
 export async function collectDouyinVideo(options = {}) {
+  if (window.location.pathname.startsWith('/note/')) {
+    const id = getUrlVideoId();
+    if (!id || (options.expectedId && id !== options.expectedId)) return { ok: false, error: '作品链接不匹配' };
+    const root = '[data-e2e="note-detail"]';
+    await waitForElement(root + ' h3', 6000).catch(() => {});
+    await waitForElement(root + ' [data-e2e="player-container"] img', 3000).catch(() => {});
+    const data = readDouyinNote(document.querySelector(root), id);
+    if (!data || getUrlVideoId() !== id) return { ok: false, error: '图文作品或作者尚未加载，请确认登录后刷新页面。' };
+    data.triggerSource = options.triggerSource || 'manual';
+    data.collectionRunId = options.collectionRunId;
+    await noteStore.upsert(data);
+    return { ok: true, data };
+  }
   const context = await resolveStableVideoContext({ waitForDesc: true, settleMs: 2200 });
   if (!context.primaryId) {
     return { ok: false, error: '无法定位当前正在播放的视频' };
@@ -512,11 +524,15 @@ export async function collectDouyinVideo(options = {}) {
 
   const title = sanitizeVideoTitle(domTitle || descEl?.textContent || merged.desc || '') || `抖音视频_${resolvedVideoId}`;
   const authorName = merged.authorName || extractNicknameFromEl(nickEl);
-  const authorId = merged.authorId || extractAuthorIdFromDOM(scopeHint);
-  const likes = Math.max(Number(merged.statsLikes || 0), readCount(SEL.likes, scopeHint));
+  const authorId = merged.authorSecUid || extractAuthorIdFromDOM(scopeHint) || merged.authorId || '';
+  if (options.expectedId && (resolvedVideoId !== options.expectedId
+      || getUrlVideoId() !== options.expectedId || !authorId || (!domTitle && !merged.desc && !descEl?.textContent))) {
+    return { ok: false, error: '当前作品或作者未能核实' };
+  }
+  const likes = merged.statsLikes ?? readCount(SEL.likes, scopeHint);
   const comments = Math.max(Number(merged.statsComments || 0), readCount(SEL.commentCount, scopeHint));
-  const collects = Math.max(Number(merged.statsCollects || 0), readCount(SEL.collects, scopeHint));
-  const shares = Math.max(Number(merged.statsShares || 0), readCount(SEL.shares, scopeHint));
+  const collects = merged.statsCollects ?? readCount(SEL.collects, scopeHint);
+  const shares = merged.statsShares ?? readCount(SEL.shares, scopeHint);
 
   let ipLocation = merged.ipLocation || extractIpLocation(merged, scopeHint);
   if (!ipLocation) {
@@ -575,7 +591,7 @@ export async function collectDouyinVideo(options = {}) {
     comments,
     collects,
     shares,
-    playCount: Number(merged.playCount || 0),
+    playCount: merged.playCount ?? null,
     duration: Number(merged.duration || 0),
     ipLocation,
     releaseDate: Number(merged.releaseDate || 0),

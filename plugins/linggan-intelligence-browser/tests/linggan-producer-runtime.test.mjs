@@ -811,11 +811,11 @@ test('producer controls use Linggan runtime commands while manual media remains 
   assert.match(content, /discoverWithScroll/);
   assert.doesNotMatch(content, /discoverSurfaceNotesFromBestSource/);
   assert.match(content, /LINGGAN_RUNTIME_ACTION\.START_BATCH_COMMENTS/);
-  assert.match(douyin, /Linggan's media lane/);
+  assert.match(douyin, /_runtimeSink.download/);
   assert.doesNotMatch(douyin, /downloadDouyinVideo\(/);
-  assert.doesNotMatch(douyin, /downloadDouyinCommentImages\(/);
+  assert.match(douyin, /downloadDouyinCommentImages\(/);
   assert.match(douyin, /batchCheckpoint/);
-  assert.match(xhs, /评论图片区暂不可用/);
+  assert.match(xhs, /commentImageController.start/);
   assert.match(xhs, /collectNoteWithManualMedia/);
 });
 
@@ -836,7 +836,7 @@ test('XHS startup keeps page initialization passive while the target-driven rout
 test('page-read completion is not rendered as Linggan acceptance', () => {
   const popup = readFileSync(new URL('../src/popup/App.jsx', import.meta.url), 'utf8');
   const dashboard = readFileSync(new URL('../src/dashboard/App.jsx', import.meta.url), 'utf8');
-  assert.match(popup, /页面读取已结束；请等待 Linggan 本机交付或接纳状态/);
+  assert.match(popup, /页面读取已结束，请在本机数据面板查看结果/);
   assert.doesNotMatch(dashboard, /提交到 Linggan（待接通）/);
   assert.match(dashboard, /同步到观察目标/);
   assert.match(dashboard, /服务端接纳后才会出现在观察目标/);
@@ -853,8 +853,8 @@ test('every retained Popup control is a Linggan action or an explicit no-side-ef
   assert.match(popup, /requireControlReceipt\(result, 'paused'\)/);
   assert.match(popup, /requireControlReceipt\(result, 'running'\)/);
   assert.match(popup, /requireControlReceipt\(result, 'stopped'\)/);
-  assert.match(popup, /快速导出暂不可用：尚未具备 Linggan Runtime 导出合同，未导出任何数据/);
-  assert.match(popup, /数据维护暂不可用：尚未具备 Linggan Runtime 数据维护合同，未修改任何本机数据/);
+  assert.match(popup, /await exportLocalData/);
+  assert.match(popup, /打开数据面板/);
   assert.match(content, /PAUSE_ACTIVE_BATCH.*'dy_pauseBatch'/s);
   assert.match(content, /PAUSE_ACTIVE_BATCH.*'pauseBatch'/s);
   assert.match(content, /return pageResult && typeof pageResult === 'object'/);

@@ -1,3 +1,4 @@
+import { douyinDetailForDelivery } from '../linggan/douyinExecutionTarget.js';
 import '../extensionPublicPath.js';
 import '../content.css';
 import { COLLECT_MODE, COMMENT_DEPTH_MODE, MSG } from '../shared/constants.js';
@@ -20,7 +21,9 @@ import { extractNoteId } from '../shared/utils.js';
 import { createLingganContentRuntime } from '../linggan/contentRuntimeAdapter.js';
 import { packageContentDetail } from '../linggan/producerRuntime.js';
 import { LINGGAN_RUNTIME_ACTION } from '../linggan/runtimeActions.js';
-import { unavailableLingganStats } from '../linggan/adapter.js';
+import { getCollectionContext } from './collectionContext.js';
+import { dispatchCapture } from '../linggan/manualDelivery.js';
+import { buildXhsSurfaceNoteRecords } from '../linggan/localExecutionSupport.js';
 import { explicitXhsDetailPageUrlInvalid } from '../shared/deadPageSignals.js';
 import { installSelectorHealthReporter } from '../shared/selectorHealth.js';
 import {
@@ -34,11 +37,9 @@ import {
 } from '../linggan/detailPageSessionStore.js';
 import { loadDouyinRuntime } from './douyinRuntime.js';
 import { registerCollectorReceiptSink } from '../runtime/collectorReceiptSink.js';
-import { createDashboardBridge } from './dashboardBridge.js';
 import { createNoteMediaDownloadService } from './noteMediaDownload.js';
 import { noteStore } from '../db/noteStore.js';
-import { commentStore } from '../db/commentStore.js';
-import { authorStore } from '../db/authorStore.js';
+
 
 function platform() {
   const host = String(location.hostname || '').toLowerCase();
@@ -93,34 +94,20 @@ const manualMediaDownloadService = createNoteMediaDownloadService({
   extractNoteId,
 });
 
-const dashboardBridge = createDashboardBridge({
-  noteStore,
-  commentStore,
-  authorStore,
-  // The dashboard is also a human-operated surface, so it preserves the explicit local
-  // download workflow instead of reusing the Intelligence observation lane.
-  downloadNoteMediaFromRecord: (note, options) => manualMediaDownloadService.downloadNoteMediaFromRecord(note, options),
-  // Selected cache rows re-enter the one Browser Producer outbox.  The Dashboard never posts a
-  // target directly: only a normal author_profile Package may create or enrich a target.
-  syncAuthorsToObservationTargets: async (authors) => {
-    const settled = await Promise.allSettled(authors.map((author) => runtime.submitAuthor(author)));
-    const queued = settled.filter((result) => result.status === 'fulfilled').length;
-    const rejected = settled
-      .map((result, index) => ({ result, author: authors[index] }))
-      .filter(({ result }) => result.status === 'rejected')
-      .map(({ result, author }) => ({
-        authorExternalId: String(author?.userId || author?.id || ''),
-        reason: String(result.reason?.message || result.reason || 'author_target_queue_failed'),
-      }));
-    return {
-      queued,
-      rejected,
-      // Queue admission is deliberately not mislabelled as a server target receipt.  The
-      // server returns that receipt only when the durable outbox reaches it.
-      state: rejected.length === 0 ? 'queued' : (queued > 0 ? 'partial' : 'rejected'),
-    };
-  },
-});
+function collectorSink(producer) {
+  return {
+    contentDetail: (note, { options } = {}) =>
+      dispatchCapture(options?.taskSpec, () => producer.submitContentDetail(note, options)),
+    mediaSlots: (note, { options } = {}) =>
+      dispatchCapture(options?.taskSpec, () => producer.submitMediaSlots(note, options)),
+    comments: (result, { noteId, options } = {}) =>
+      dispatchCapture(options?.taskSpec, () => producer.submitComments(result, noteId || result.note?.noteId, options)),
+    authorProfile: (author, { options } = {}) =>
+      dispatchCapture(options?.taskSpec, () => producer.submitAuthor(author, options)),
+    batchCheckpoint: (progress, { kind } = {}) =>
+      dispatchCapture(null, () => producer.submitBatchCheckpoint(kind, progress)),
+  };
+}
 
 class LingganBatchNoteController extends BatchNoteController {
   constructor(...args) {
@@ -132,7 +119,7 @@ class LingganBatchNoteController extends BatchNoteController {
 
   _emitProgress(payload) {
     super._emitProgress(payload);
-    void runtime.submitBatchCheckpoint('xhs_batch_notes', payload).catch(() => {});
+    void dispatchCapture(null, () => runtime.submitBatchCheckpoint('xhs_batch_notes', payload)).catch(() => {});
   }
 }
 
@@ -146,7 +133,7 @@ class LingganBatchCommentController extends BatchCommentController {
 
   _emitProgress(payload) {
     super._emitProgress(payload);
-    void runtime.submitBatchCheckpoint('xhs_batch_comments', payload).catch(() => {});
+    void dispatchCapture(null, () => runtime.submitBatchCheckpoint('xhs_batch_comments', payload)).catch(() => {});
   }
 }
 
@@ -160,7 +147,7 @@ const xhsPageController = createXhsPageController({
     ensureXhsCommentApiBridge();
     return collectComments(...args);
   },
-  submitCommentCheckpoint: (result, noteId, settings) => runtime.submitComments(result, noteId, settings),
+  submitCommentCheckpoint: (result, noteId, settings) => dispatchCapture(settings?.taskSpec, () => runtime.submitComments(result, noteId, settings)),
   collectAuthor,
   collectCommentImages: async (...args) => collectCommentImages(...args),
   BatchNoteController: LingganBatchNoteController,
@@ -216,18 +203,18 @@ const xhsPageController = createXhsPageController({
       discoveryMeta: cards.discoveryMeta,
     };
   },
-  submitDiscovery: (cards, context) => runtime.submitDiscovery(cards, context),
+  submitDiscovery: async (cards, context) => {
+    if (!context.taskSpec) {
+      await noteStore.bulkUpsert(buildXhsSurfaceNoteRecords(cards, {
+        sourcePageUrl: location.href, searchKeyword: context.query, limit: context.maximumQuota,
+      }));
+    }
+    return dispatchCapture(context.taskSpec, () => runtime.submitDiscovery(cards, context));
+  },
 });
 
 async function initXhs() {
-  registerCollectorReceiptSink({
-    contentDetail: (note, context) => runtime.submitContentDetail(note, context?.options || {}),
-    mediaSlots: (note, context) => runtime.submitMediaSlots(note, context?.options || {}),
-    comments: (result, context) => runtime.submitComments(result, context?.noteId || extractNoteId(location.href), context?.options || {}),
-    authorProfile: (author, context) => runtime.submitAuthor(author, context?.options || {}),
-    batchCheckpoint: (progress, context) => runtime.submitBatchCheckpoint(context?.kind || 'xhs_batch', progress),
-  });
-  dashboardBridge.registerDashboardBridge();
+  registerCollectorReceiptSink(collectorSink(runtime));
   xhsPageController.initPage();
   void reportPassiveAccountEligibility({
     document,
@@ -242,11 +229,8 @@ async function initDouyin() {
   const module = await loadDouyinRuntime();
   const douyinRuntime = createLingganContentRuntime({ platform: 'douyin' });
   module.DouyinAdapter.setRuntimeSink({
-    contentDetail: (content) => douyinRuntime.submitContentDetail(content),
-    mediaSlots: (content) => douyinRuntime.submitMediaSlots(content),
-    comments: (result, context) => douyinRuntime.submitComments(result, context?.noteId || '', {}),
-    authorProfile: (author) => douyinRuntime.submitAuthor(author),
-    batchCheckpoint: (progress, context) => douyinRuntime.submitBatchCheckpoint(context?.kind || 'douyin_batch', progress),
+    ...collectorSink(douyinRuntime),
+    download: (note, options) => manualMediaDownloadService.downloadNoteMediaFromRecord(note, options),
   });
   activeDouyinAdapter = module.DouyinAdapter;
   module.DouyinAdapter.init();
@@ -278,12 +262,22 @@ function dispatchXhsRuntimeAction(nextAction, params = {}) {
 }
 
 async function collectApprovedDetailPageSession(message = {}) {
-  if (platform() !== 'xhs') throw new Error('detail_page_session_platform_not_supported');
+  if (platform() !== message.taskSpec?.platform) throw new Error('detail_page_session_platform_not_supported');
   const taskSpec = message.taskSpec || {};
   const contentExternalId = String(taskSpec?.target?.contentExternalId || '').trim();
   const leaseRef = String(message.leaseRef || '').trim();
   if (!leaseRef || !contentExternalId) throw new Error('detail_page_session_identity_required');
   const plan = validateDetailPageSessionPlan(message.pageSessionPlan, contentExternalId);
+  if (platform() === 'douyin') {
+    const module = await loadDouyinRuntime();
+    if (module.extractDouyinContentId(location.href) !== contentExternalId
+        || module.detectDouyinSecurityChallenge({ root: document, href: location.href })) {
+      throw new Error('detail_page_session_content_not_collected');
+    }
+    const result = await module.collectDouyinVideo({ expectedId: contentExternalId, triggerSource: 'scheduled' });
+    const note = douyinDetailForDelivery(result.data, plan);
+    return finishDetailSession({ note, taskSpec, plan, leaseRef, producer: createLingganContentRuntime({ platform: 'douyin' }) });
+  }
   if (explicitXhsDetailPageUrlInvalid({
     currentUrl: location.href,
     title: document.title,
@@ -303,7 +297,7 @@ async function collectApprovedDetailPageSession(message = {}) {
     observedNote = note;
     if (contentDelivery || contentDeliveryFailure) return;
     try {
-      contentPackage ||= packageContentDetail({ platform: 'xhs', note });
+      contentPackage ||= packageContentDetail({ platform: taskSpec.platform, note });
       contentDelivery = await runtime.submitContentDetail(note, {
         taskSpec,
         capturePackage: contentPackage,
@@ -351,11 +345,15 @@ async function collectApprovedDetailPageSession(message = {}) {
   if (!note || String(note.noteId || '').trim() !== contentExternalId) {
     throw new Error('detail_page_session_content_not_collected');
   }
+  return finishDetailSession({ note, taskSpec, plan, leaseRef, producer: runtime, contentDelivery, contentPackage });
+}
+
+async function finishDetailSession({ note, taskSpec, plan, leaseRef, producer, contentDelivery, contentPackage }) {
   const packaged = note.__xhsDetailPackage || {};
   // The first durable deliverable is the detail lane itself.  A later cache
   // failure must not discard an already obtained body/media snapshot or force
   // another page visit just to make the other lanes convenient.
-  contentPackage ||= packageContentDetail({ platform: 'xhs', note });
+  contentPackage ||= packageContentDetail({ platform: taskSpec.platform, note });
   // The content script has the XHS origin; its IndexedDB is not shared with
   // the extension service worker.  Hand the bounded page facts to background,
   // which owns the cache used by the later independently claimed lanes.
@@ -367,7 +365,7 @@ async function collectApprovedDetailPageSession(message = {}) {
     return { success: false, state: 'detail_page_session_recovery_required',
       message: '同页通道缓存未能持久保存；已入队的正文继续交付，其余材料需处理。' };
   }
-  const queued = contentDelivery || await runtime.submitContentDetail(note, {
+  const queued = contentDelivery || await producer.submitContentDetail(note, {
     taskSpec, capturePackage: contentPackage,
     idempotencyKey: `detail-session:${taskSpec.taskId}:content_detail`,
   });
@@ -418,13 +416,6 @@ async function dispatchProducerRuntimeAction(action, message) {
     };
   const pageAction = map[action];
   if (!pageAction) return null;
-  if (action === LINGGAN_RUNTIME_ACTION.ACQUIRE_COMMENT_MEDIA) {
-    return {
-      success: true,
-      state: 'not_available',
-      message: '评论图片区尚未具备 Linggan MediaSlot 回传合同，未执行下载。',
-    };
-  }
   const params = {
     mode: message.mode,
     count: message.count,
@@ -446,6 +437,7 @@ async function dispatchProducerRuntimeAction(action, message) {
   ].includes(action);
   let pageResult;
   if (isDouyin) {
+    if (message.taskSpec) throw new Error('抖音暂不支持工位派单，请使用手动采集。');
     if (!activeDouyinAdapter) throw new Error('linggan_douyin_runtime_not_ready');
     pageResult = await activeDouyinAdapter.handleButtonClick(pageAction, params);
   } else {
@@ -458,7 +450,7 @@ async function dispatchProducerRuntimeAction(action, message) {
   }
   // This means the page reader actually accepted the action. It is deliberately not an
   // admission receipt; Popup must continue to describe delivery as pending until one exists.
-  if (isControl) {
+  if (isControl || !message.taskSpec) {
     // Do not infer controls from a dispatched message. The controller is the only authority on
     // whether an active task actually transitioned state.
     return pageResult && typeof pageResult === 'object'
@@ -481,7 +473,14 @@ async function dispatchProducerRuntimeAction(action, message) {
 chrome.runtime.onMessage.addListener((message = {}, _sender, sendResponse) => {
   const action = String(message.action || '');
   if (action === LINGGAN_RUNTIME_ACTION.GET_PAGE_CONTEXT) {
-    sendResponse({ success: true, context: { platform: platform(), url: location.href, mode: 'linggan_browser_producer_runtime' } });
+    getCollectionContext(platform()).then(context => sendResponse({ success: true, context }))
+      .catch(error => sendResponse({ success: false, message: error.message }));
+    return true;
+  }
+  if (action === LINGGAN_RUNTIME_ACTION.OBSERVE_CLAIMED_TASK_ACCOUNT && platform() === 'douyin') {
+    getCollectionContext('douyin').then(context => sendResponse({
+      success: true, platformBlocked: context.platformBlocked === true, observation: null,
+    })).catch(() => sendResponse({ success: false }));
     return true;
   }
   if (action === LINGGAN_RUNTIME_ACTION.OBSERVE_CLAIMED_TASK_ACCOUNT && platform() === 'xhs') {
@@ -492,14 +491,8 @@ chrome.runtime.onMessage.addListener((message = {}, _sender, sendResponse) => {
     sendResponse({ success: true, observation: observeXhsDetailRiskFromDocument(document) });
     return true;
   }
-  if (action === LINGGAN_RUNTIME_ACTION.TOGGLE_DASHBOARD && platform() === 'xhs') {
-    dashboardBridge.toggleDashboard().then(() => sendResponse({ success: true })).catch((error) => {
-      sendResponse({ success: false, code: 'dashboard_not_opened', message: String(error?.message || error) });
-    });
-    return true;
-  }
-  if (action === LINGGAN_RUNTIME_ACTION.GET_STATS) {
-    sendResponse(unavailableLingganStats('not_read'));
+  if (action === LINGGAN_RUNTIME_ACTION.TOGGLE_DASHBOARD || action === LINGGAN_RUNTIME_ACTION.GET_STATS) {
+    sendToBackground(action).then(sendResponse).catch(error => sendResponse({ success: false, message: error.message }));
     return true;
   }
   if ([

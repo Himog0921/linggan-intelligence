@@ -348,7 +348,7 @@ test('the detail body is handed off before comments, and a timeout is not report
   assert.ok(readNote >= 0 && handoff > readNote && comments > handoff,
     'the content body must reach its durable handoff before the slow comment crawl');
   assert.match(content, /onDetailReady: queueDetailBeforeComments/);
-  assert.match(content, /contentDelivery \|\| await runtime\.submitContentDetail/);
+  assert.match(content, /contentDelivery \|\| await producer\.submitContentDetail/);
 
   const ready = background.indexOf('const ready = await waitForTabReady(tabId)');
   const timeout = background.indexOf("stopReason: 'page_unavailable'", ready);
