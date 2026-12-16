@@ -407,7 +407,14 @@ async function collectDouyinCommentsForNote(note, {
     }
   }
   const altSortMode = sortMode === 'latest' ? 'hot' : 'latest';
-  if (!confirmedEmpty && !rows.length && !interruption && !shouldStop() && (!maxTotal || allComments.length < maxTotal)) {
+  // Supplemental sorting is useful only while coverage is incomplete. A
+  // duplicate-only page in that sort must not undo a verified first pass.
+  const firstPassComplete = allComments.length > 0 && allComments.length === note.comments
+    && !summarizeDouyinComments(allComments, {
+      collectionRunId, note, maxTotal, visibleOnly, confirmedEmpty, interruption, stopped: shouldStop(),
+    }).partial;
+  if (!firstPassComplete && !confirmedEmpty && !rows.length && !interruption
+      && !shouldStop() && (!maxTotal || allComments.length < maxTotal)) {
     console.log(`[灵感爆爆爆] 开始第二轮(${altSortMode})补充采集，当前已采 ${allComments.length} 条`);
     await collectParentPass(altSortMode);
     console.log(`[灵感爆爆爆] 第二轮完成，总计 ${allComments.length} 条`);

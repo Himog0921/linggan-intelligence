@@ -56,3 +56,21 @@ test('legacy XHS comment aliases stay stored but count once in pages and export,
   assert.equal((await libraryStats()).comments, 3);
   assert.equal((await commentStore.getByNoteId('two')).length, 1);
 });
+
+test('refreshing a legacy DOM pair with API content keeps the same unique count across pages', async () => {
+  await db.comments.clear();
+  const cid = '61234567890123456789abcf';
+  const base = { platform: 'xhs', noteId: 'pair', commentId: cid, sourceTier: 'dom', createdAt: 1, text: '摘要' };
+  await db.comments.bulkAdd([base, { ...base, commentId: 'comment-' + cid, createdAt: 2 }]);
+  assert.equal(await commentStore.count(), 1);
+  const full = { ...base, sourceTier: 'api', dataQuality: 'full', text: '接口正文' };
+  await commentStore.upsert(full);
+  await commentStore.bulkUpsert([full, base]);
+  assert.equal(await db.comments.count(), 2);
+  assert.equal(await commentStore.count(), 1);
+  const rows = await commentStore.getPage({ limit: 1 });
+  assert.deepEqual(rows, await commentStore.getAll());
+  assert.equal(rows[0].text, '接口正文');
+  assert.equal(rows[0].commentId, cid);
+  assert.equal((await commentStore.getPage({ offset: 1, limit: 1 })).length, 0);
+});

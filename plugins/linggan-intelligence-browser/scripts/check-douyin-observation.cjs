@@ -17,6 +17,24 @@ const emptyPanel = count => '<div id="detailrelatedVideoCard"><div>相关推荐<
   ')</div><div data-e2e="comment-list">暂无评论</div></div>';
 const cases = [
   {
+    name: '第一轮已读到末页且数量吻合，避免补充排序重复页推翻完成结果',
+    limit: 0, detailCount: 3,
+    respond: url => {
+      const cursor = Number(url.searchParams.get('cursor'));
+      const alternate = url.searchParams.get('sort_type') === '1';
+      const row = { ...parent, cid: String(7123456789012345600n + BigInt(cursor)) };
+      return { comments: [row], cursor: cursor + 1, has_more: alternate || cursor < 2 };
+    },
+    check(data, message, requests) {
+      const observation = data.notes[0].commentObservation;
+      assert.equal(data.comments.length, 3);
+      assert.equal(observation.collectionReceipt.state, 'complete');
+      assert.equal(observation.stopReason, 'comment_area_end');
+      assert.equal(requests.length, 3);
+      assert.doesNotMatch(message, /部分采集/);
+    },
+  },
+  {
     name: '明确无评论时扫描配图，显示 0 张且不提示失败',
     scan: true, html: emptyPanel(0),
     respond: () => 403,
@@ -178,6 +196,7 @@ async function check(scenario) {
       if (route.request().isNavigationRequest()) return route.fulfill({
         contentType: 'text/html', body: '<meta charset="utf-8"><div data-e2e="note-detail">' +
           '<div data-e2e="player-container"><img alt="测试"></div>' +
+          (scenario.detailCount == null ? '' : '<span data-e2e="feed-comment-icon">' + scenario.detailCount + '</span>') +
           '<a href="/user/Example">测试作者</a><h3>测试作品</h3></div>' + (scenario.html || ''),
       });
       if (!url.pathname.includes('/comment/')) return route.fulfill({ status: 404 });

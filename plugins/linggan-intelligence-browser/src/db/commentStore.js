@@ -62,7 +62,11 @@ export const commentStore = collectorStore('comments', {
       for (const [identity, comment] of incoming) {
         const existing = existingMap.get(identity);
         if (existing) {
-          if (!keepApiComment(existing, comment)) toUpdate.push({ ...comment, id: existing.id });
+          if (!keepApiComment(existing, comment)) {
+            // Preserve the indexed legacy spelling so its sibling stays discoverable.
+            // Consumers receive the canonical ID through normalizeCommentRecord.
+            toUpdate.push({ ...comment, id: existing.id, commentId: existing.commentId });
+          }
         } else {
           toAdd.push(comment);
         }
