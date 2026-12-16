@@ -1,5 +1,5 @@
 {
-  "fingerprint": "42c0395c99fa9b522939010291c59540f2deeb95aef85e22aa0db692f3042698",
+  "fingerprint": "4609ff9867aa35d60cb57dd3cdda2674ee75c8f03ad666eee5dea56057946afa",
   "inputs": [
     {
       "path": "apps/web/design-system/compositionReview/CompositionReview.jsx",
@@ -467,7 +467,7 @@
     },
     {
       "path": "apps/web/src/pages/settings/TeamSettingsPage.tsx",
-      "sha256": "9a51aa898a3bc069b2ea88f6d352e496fe84d2aa257439cfa507b9be543a4076"
+      "sha256": "2e6ec9da7b6ea58caa8429f728adb80db32023504c7efa6599f5ffa8acf707e1"
     },
     {
       "path": "apps/web/src/pages/settings/teamSettingsApi.ts",

@@ -36,6 +36,15 @@ fn original(name: &str, file: &str, body: &[u8]) -> bool {
             ) | (
                 "lgi-watch",
                 "3d57c4859d89a3b09a2523a1e7ebfd90c888e56cbbb825259719b696b9664419"
+            ) | (
+                "lgi-shared",
+                "03c73655c5686babf1b5c357fe2d36c7ccdfb47c0a85d917e6b5c8db5be1bf2b"
+            ) | (
+                "lgi-export",
+                "3ffaa13fa478c5db8ee3f8d32c6448f5ea1bf80812ce430a72a1038197c932eb"
+            ) | (
+                "lgi-keywords",
+                "a0031b85776e4806ed28de6247e630a1608098791ce0fb97eee82ebfab0afe45"
             )
         )
 }

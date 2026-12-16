@@ -13,7 +13,10 @@ it('普通成员可看到安装方式，不能更改授权', async () => {
   const send = vi.fn().mockResolvedValueOnce(reply(profile));
   vi.stubGlobal('fetch', send);
   mount();
-  expect(await screen.findByText('复制安装命令')).toBeTruthy();
+  expect(await screen.findByText('复制安装或更新命令')).toBeTruthy();
+  expect(screen.getByText('0.4.0')).toBeVisible();
+  expect(screen.getByText(/无需卸载旧版/)).toBeVisible();
+  expect(screen.getByText(/批量采集、历史建档/)).toBeVisible();
   expect(await screen.findByText(/示例成员/)).toBeTruthy();
   expect(screen.queryByText('授予研究权限')).toBeNull();
   expect(send).toHaveBeenCalledTimes(1);
@@ -39,7 +42,7 @@ it('管理员安装页保留安装和团队入口，不在独立页请求或展�
   vi.stubGlobal('fetch', send);
   mount();
   expect(await screen.findByRole('link', { name: /团队与权限/ })).toHaveAttribute('href', '/settings/team#cli');
-  expect(screen.getByText('复制安装命令')).toBeVisible();
+  expect(screen.getByText('复制安装或更新命令')).toBeVisible();
   expect(screen.queryByRole('combobox')).toBeNull();
   expect(send).toHaveBeenCalledTimes(1);
 });

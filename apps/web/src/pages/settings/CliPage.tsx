@@ -54,19 +54,21 @@ function Grants({ domains }: { domains: Domain[] }) {
 }
 
 function Install() {
-  const [label, setLabel] = useState('复制安装命令');
+  const [label, setLabel] = useState('复制安装或更新命令');
   async function copy() {
     try { await navigator.clipboard.writeText(command); setLabel('已复制'); }
     catch { setLabel('请选中命令复制'); }
   }
   return <section>
-    <h2>安装命令行工具</h2>
-    <p>适用于搭载苹果芯片的电脑。在终端执行下方命令，安装工具和助手技能。浏览器打开后，核对配对码并确认登录。</p>
+    <h2>安装或更新命令行工具</h2>
+    <p>适用于搭载苹果芯片的电脑。首次安装和升级都在终端执行下方命令，无需卸载旧版。安装器会更新六个助手技能，并检查表格导出环境。</p>
     <pre>{command}</pre>
     <ActionButton variant="primary" onClick={() => void copy()}>{label}</ActionButton>
-    <h3>登录后，新开一个终端窗口</h3>
+    <h3>更新后，新开终端和助手对话</h3>
+    <p>运行 <code>lgi --version</code> 确认版本为 <code>0.4.0</code>。如浏览器提示登录，请本人核对配对码。用过试用版的同事也请改用 <code>lgi</code>。</p>
     <p>运行 <code>lgi whoami</code> 查看身份和研究范围。运行 <code>lgi domains list</code> 查看可用领域，用 <code>lgi use 领域名</code> 设为默认。</p>
-    <p>重启智能助手后，可以直接说「查看本周选题，解释第一条为什么入选」。研究员也可复制一篇分享文案，运行 <code>lgi research --clipboard</code> 预览，确认后再提交。</p>
+    <p>批次脚本需要 3.10 或以上版本的 <code>Python</code>。如提示表格支持未就绪，请按终端说明补齐依赖后重新执行安装命令。</p>
+    <p>可以直接说「查本周选题」或「用已有笔记做一份去重表格」。领域研究员可登记目标并做单篇研究。批量采集、历史建档、完整证据库检索及互动数据需管理员权限。</p>
   </section>;
 }
 
@@ -117,7 +119,7 @@ export function CliPage() {
   const anonymous = session.error instanceof ApiError && session.error.failure.kind === 'http' && session.error.failure.status === 401;
   return <main className={styles.page}>
     <div className={styles.content}>
-    <header>灵感智能  / 命令行工具  0.3.0</header>
+    <header>灵感智能  / 命令行工具  0.4.0</header>
     <h1>{challenge ? '授权这台电脑' : '团队命令行工具'}</h1>
     {!challenge && person?.role === 'admin' && <a href="/settings/team#cli">前往团队与权限管理命令行研究授权</a>}
     {!challenge && <Install />}

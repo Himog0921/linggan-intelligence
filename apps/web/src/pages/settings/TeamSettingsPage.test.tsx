@@ -187,7 +187,7 @@ describe('团队内的命令行工具', () => {
     fireEvent.click(screen.getByRole('button', { name: '命令行工具' }));
     const member = await screen.findByRole('combobox', { name: '团队成员' });
     expect(screen.queryByText('Admin')).toBeNull();
-    expect(screen.getByText('复制安装命令')).toBeVisible();
+    expect(screen.getByText('复制安装或更新命令')).toBeVisible();
     const button = screen.getByRole('button', { name: '授予研究权限' });
     fireEvent.change(member, { target: { value: 'm1' } });
     expect(button).toBeDisabled();
