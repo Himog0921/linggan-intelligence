@@ -1,9 +1,14 @@
 ---
 name: lgi-topics
-description: 通过灵感 Intelligence 查询本周选题、入选依据、发布台账，适用于运营、组长和研究人员的只读复盘。
+description: 用灵感 Intelligence 只读复盘本周或指定周的入选选题、入选依据、团队发布台账和发布表现。适合“这周做什么、为什么入选、哪些已发布”。不处理关键词采集。
 ---
 
-使用 lgi 或 ~/.local/bin/lgi。先用 lgi whoami --json 和 lgi domains list 查看账号和默认领域。必要时让用户本人完成 lgi login 的浏览器授权。
+# 选题与发布复盘
 
-用 lgi topics week --domain "领域" --json 查看 data.picks。用返回的 pickRef 运行 lgi topics explain 入选编号 --domain "领域" --week current --json，保持周次和领域一致。根据 pick、rules 和 detail 区分系统依据和你的建议，说明缺失明细。
-用 lgi ops publications --domain "领域" --page 1 --json 查看发布记录，必要时翻页。未知阅读量、无权限、空列表和接口失败分别说明。不要为查询触发采集或模型研究。
+先读[账号与范围](../lgi-shared/SKILL.md)。只查现有数据，不触发采集或模型研究。
+
+1. 用 `lgi topics week --domain "领域" --week current --json` 查看 data.picks。用户指定周时统一使用 YYYY-Www 格式的实际周次，说明所用领域与周次。
+2. 用返回的 pickRef 运行 `lgi topics explain 入选编号 --domain "领域" --week current --json`，指定周要相应替换 current。分开说明 pick、rules、detail 能证实的依据和你的建议。明细缺失不等于未入选。
+3. 发布记录用 `lgi ops publications --domain "领域" --page 1 --json`，按需加 --from 和 --to 并翻页。只有要求跨领域且允许时才使用 --domain all。用明确的关联编号对齐，不按相似标题推断已发布或将表现归因给选题。区分未测量、空列表、无权限与失败。
+
+先给最值得关注的选题、依据与下一步，再列可核对的条目；用户只要清单时直接给清单。

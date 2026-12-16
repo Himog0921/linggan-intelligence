@@ -18,41 +18,6 @@ pub fn current(api: &Api, profile: &Value) -> Option<String> {
     let value = fs::read_to_string(defaults(api, profile).ok()?).ok()?;
     Uuid::parse_str(value.trim()).ok().map(|d| d.to_string())
 }
-fn install_skills() -> Result<Vec<String>> {
-    let home = home()?;
-    let mut installed = vec![];
-    for root in [
-        std::env::var_os("CODEX_HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| home.join(".codex")),
-        home.join(".claude"),
-    ] {
-        if root == home.join(".claude") && !root.is_dir() {
-            continue;
-        }
-        for (name, body) in [
-            (
-                "lgi-research",
-                include_str!("../skills/lgi-research/SKILL.md"),
-            ),
-            ("lgi-watch", include_str!("../skills/lgi-watch/SKILL.md")),
-            ("lgi-topics", include_str!("../skills/lgi-topics/SKILL.md")),
-        ] {
-            let dir = root.join("skills").join(name);
-            let file = dir.join("SKILL.md");
-            fs::create_dir_all(&dir).map_err(|_| bad("无法创建技能目录"))?;
-            if file.exists() && fs::read_to_string(&file).ok().as_deref() != Some(body) {
-                return Err(bad(&format!(
-                    "请先备份或移走已有的同名技能 {}",
-                    file.display()
-                )));
-            }
-            fs::write(file, body).map_err(|_| bad("无法写入技能目录"))?;
-            installed.push(dir.display().to_string());
-        }
-    }
-    Ok(installed)
-}
 fn who(api: &Api) -> Result<Value> {
     let mut data = api.get("/api/local/auth/cli")?;
     data["defaultDomainRef"] = json!(current(api, &data));
@@ -66,7 +31,7 @@ pub fn dispatch(args: Args) -> Result<Value> {
             skip_login,
             no_open,
         } => {
-            let skills = install_skills()?;
+            let skills = skills::install(home()?)?;
             eprintln!("技能已安装，请重新打开智能助手。");
             if *skip_login {
                 return Ok(result("succeeded", json!({"skills":skills})));

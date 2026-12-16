@@ -66,6 +66,8 @@ pub fn run(api: &Api, d: Uuid, cmd: &Cmd) -> Result<Value> {
                 ],
             );
         }
+        Cmd::Works(Works::Find { query, cursor }) => find(api, d, query, cursor.as_deref())?,
+        Cmd::Works(Works::Metadata { work, as_of }) => metadata(api, d, work, as_of.as_deref())?,
         Cmd::Works(Works::List { page }) => api.get(&catalog_path(d, page, "works", "", ""))?,
         Cmd::Works(Works::Show { work } | Works::Dossier { work, .. }) => {
             let fmt = match cmd {
@@ -181,4 +183,32 @@ fn search(api: &Api, d: Uuid, query: &str, kinds: &str, page: &Page) -> Result<V
         paths.push((k, path))
     }
     grouped(api, paths)
+}
+
+fn metadata(api: &Api, d: Uuid, work: &Uuid, as_of: Option<&str>) -> Result<Value> {
+    let mut path = format!(
+        "/api/local/work-resources/{work}/research-dossier/metadata?domain={d}&sections=author,interaction,publication"
+    );
+    if let Some(at) = as_of {
+        path += &format!("&asOf={}", enc(at));
+    }
+    let response = api.get(&path)?;
+    if id(&response["workRef"])? != *work {
+        return Err((8, "元数据作品编号不符".into()));
+    }
+    Ok(response)
+}
+
+fn find(api: &Api, d: Uuid, query: &str, cursor: Option<&str>) -> Result<Value> {
+    if query.trim().is_empty() {
+        return Err(bad("请指定非空关键词"));
+    }
+    let mut path = format!(
+        "/api/local/work-resources?projection=compact&domain={d}&q={}",
+        enc(query.trim())
+    );
+    if let Some(c) = cursor {
+        path += &format!("&cursor={}", enc(c));
+    }
+    api.get(&path)
 }

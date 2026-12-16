@@ -1,0 +1,4 @@
+interface:
+  display_name: "灵感 · 单篇研究"
+  short_description: "从小红书分享文案采集单篇，读取作品与评论，接续基础研究任务"
+  default_prompt: "请用 $lgi-research 预览这篇小红书笔记的采集和基础研究范围，先不提交。"

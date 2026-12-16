@@ -1,0 +1,4 @@
+interface:
+  display_name: "灵感 · 关键词调研"
+  short_description: "按关键词清单规划和接续批量采集，区分一次性调研与长期历史建档"
+  default_prompt: "请用 $lgi-keywords 帮我规划按收藏量查考研自习室、冲刺计划两个词，每词二十篇，只预览。"

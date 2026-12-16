@@ -2,8 +2,10 @@ mod args;
 mod client;
 mod doctor;
 mod input;
+mod keywords;
 mod patrol;
 mod read;
+mod skills;
 mod team;
 use args::*;
 use clap::{CommandFactory, FromArgMatches};
@@ -192,7 +194,8 @@ fn capabilities(filter: &Option<String>) -> Result<Value> {
                 continue;
             }
             let effect = match name.as_str() {
-                "research" | "collect" | "works collect" => "external_capture",
+                "research" | "collect" | "works collect" | "keywords collect"
+                | "keywords archive" => "external_capture",
                 "l1 run" => "model",
                 "jobs resume" => "resume",
                 "watch" | "targets add" | "patrol enable" | "patrol pause" | "patrol resume" => {
@@ -205,6 +208,7 @@ fn capabilities(filter: &Option<String>) -> Result<Value> {
             let role = match group.get_name() {
                 "whoami" | "use" | "domains" | "topics" | "ops" => "member",
                 "setup" | "login" | "auth" | "capabilities" | "doctor" => "public",
+                "works" if matches!(name.as_str(), "works metadata" | "works find") => "admin",
                 "targets" if name == "targets show" => "admin",
                 "targets" | "research" | "watch" | "collect" | "result" | "jobs" | "works"
                 | "l1" | "search" | "comments" => "researcher",
@@ -313,7 +317,11 @@ fn execute(args: &Args) -> Result<Value> {
     if member["member"]["role"] != "admin"
         && matches!(
             args.cmd,
-            Cmd::Patrol(_) | Cmd::System(_) | Cmd::Targets(Targets::Show { .. })
+            Cmd::Keywords(_)
+                | Cmd::Works(Works::Metadata { .. } | Works::Find { .. })
+                | Cmd::Patrol(_)
+                | Cmd::System(_)
+                | Cmd::Targets(Targets::Show { .. })
         )
     {
         return Err((3, "需要管理员权限".into()));
@@ -421,6 +429,7 @@ fn scoped(api: &Api, d: Uuid, cmd: &Cmd, input: Option<Value>) -> Result<Value> 
                 .ok_or_else(|| bad("当前领域暂无可读取的单篇任务"))?;
             api.get(&format!("{JOBS}/{job}"))?
         }
+        Cmd::Keywords(k) => keywords::run(api, d, k)?,
         Cmd::Patrol(p) => patrol::run(api, d, p)?,
         _ => read::run(api, d, cmd)?,
     };

@@ -1,0 +1,4 @@
+interface:
+  display_name: "灵感 · 笔记数据表"
+  short_description: "按已入库关键词或采集批次去重整理笔记，导出可追溯的 Excel 数据表"
+  default_prompt: "请用 $lgi-export 只用灵感库里的自习室笔记，去重导出 Excel，不新增采集。"

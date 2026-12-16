@@ -77,6 +77,9 @@ pub enum Cmd {
     /// 单独管理目标的巡检规则
     #[command(subcommand)]
     Patrol(Patrol),
+    /// 关键词单次采集、任务核对和长期目标建档（管理员）
+    #[command(subcommand)]
+    Keywords(Keywords),
     /// 采集或读取指定笔记
     #[command(subcommand)]
     Works(Works),
@@ -215,7 +218,56 @@ pub enum Patrol {
     },
 }
 #[derive(Subcommand)]
+pub enum Keywords {
+    /// 按一个临时关键词采一批，不登记目标或开启巡检
+    Collect {
+        keyword: String,
+        #[arg(long, value_parser=clap::value_parser!(u16).range(1..=200))]
+        limit: u16,
+        #[arg(long, default_value="comprehensive", value_parser=["comprehensive","latest","most-liked","most-collected","most-commented"])]
+        sort: String,
+        #[arg(long, default_value="none", value_parser=["none","sample-30","all-public"])]
+        comments: String,
+        #[command(flatten)]
+        mode: Apply,
+    },
+    /// 为已登记的关键词建立历史档案，或只补缺口
+    Archive {
+        target: Uuid,
+        #[arg(long)]
+        gaps: bool,
+        #[command(flatten)]
+        mode: Apply,
+    },
+    /// 按请求编号查回单次任务，历史建档需指定 --archive
+    Receipt {
+        request: Uuid,
+        #[arg(long)]
+        archive: bool,
+    },
+    /// 查回采集任务状态
+    Status { run: Uuid },
+    /// 分页读取本次作品与缺口
+    Works {
+        run: Uuid,
+        #[arg(long, default_value_t=1, value_parser=clap::value_parser!(u32).range(1..=1000000))]
+        page: u32,
+    },
+}
+#[derive(Subcommand)]
 pub enum Works {
+    /// 按证据库口径检索，包含没有评论的作品（管理员）
+    Find {
+        query: String,
+        #[arg(long)]
+        cursor: Option<String>,
+    },
+    /// 读取作者、发布时间和互动数据（管理员）
+    Metadata {
+        work: Uuid,
+        #[arg(long)]
+        as_of: Option<String>,
+    },
     /// 仅采集一篇，可从标准输入接收手机分享文案
     Collect {
         #[arg(conflicts_with_all=["stdin","work"],required_unless_present_any=["stdin","work"])]

@@ -17,7 +17,28 @@ fn setup_installs_skills_in_an_empty_home_and_respects_existing_content() {
     let result = run();
     assert!(result.status.success());
     let receipt: Value = serde_json::from_slice(&result.stdout).unwrap();
-    assert_eq!(receipt["data"]["skills"].as_array().unwrap().len(), 6);
+    assert_eq!(receipt["data"]["skills"].as_array().unwrap().len(), 12);
+    for app in [".codex", ".claude"] {
+        let root = home.join(app).join("skills");
+        for entry in fs::read_dir("skills").unwrap() {
+            let src = entry.unwrap().path();
+            let dst = root.join(src.file_name().unwrap());
+            for name in [
+                "SKILL.md",
+                "agents/openai.yaml",
+                "scripts/batch.py",
+                "scripts/lgi_client.py",
+                "scripts/export.py",
+            ] {
+                if src.join(name).is_file() {
+                    assert_eq!(
+                        fs::read(src.join(name)).unwrap(),
+                        fs::read(dst.join(name)).unwrap()
+                    );
+                }
+            }
+        }
+    }
     assert!(run().status.success());
     let file = home.join(".codex/skills/lgi-watch/SKILL.md");
     fs::write(&file, "personal").unwrap();
@@ -33,6 +54,27 @@ fn shortcuts_report_access_and_writes() {
         .output()
         .unwrap();
     let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    for name in [
+        "keywords collect",
+        "keywords archive",
+        "keywords status",
+        "keywords receipt",
+        "keywords works",
+        "works metadata",
+        "works find",
+    ] {
+        let row = v["data"]["commands"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|x| x["command"] == name)
+            .unwrap();
+        assert_eq!(row["role"], "admin");
+        assert_eq!(
+            row["requiresApply"],
+            matches!(name, "keywords collect" | "keywords archive")
+        );
+    }
     for name in ["collect", "watch", "research"] {
         let row = v["data"]["commands"]
             .as_array()

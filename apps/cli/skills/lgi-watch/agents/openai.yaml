@@ -1,0 +1,4 @@
+interface:
+  display_name: "灵感 · 观察名单"
+  short_description: "在灵感登记小红书作者或关键词，核对已有观察关系与巡检状态"
+  default_prompt: "请用 $lgi-watch 把「考研自习室」登记到考研自习领域，不要开启巡检。"

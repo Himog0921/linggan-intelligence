@@ -1,0 +1,4 @@
+interface:
+  display_name: "灵感 · 账号与诊断"
+  short_description: "核对灵感团队身份、默认领域、权限和采集环境，解释可采取的下一步"
+  default_prompt: "请用 $lgi-shared 检查我在灵感的研究权限和采集环境，只读诊断。"
