@@ -1,58 +1,66 @@
 import { collectorStore } from './collectorStore.js';
 import db from './index.js';
-import { normalizeCommentRecord } from './recordNormalization.js';
+import { normalizeCommentRecord, normalizeXhsCommentId } from './recordNormalization.js';
 
-// Visible rows lack publication time, stable author IDs and reported reply totals.
-// Keep the richer observation as a unit so its source and timestamp remain accurate.
+function key(row) {
+  const platform = row.platform || 'xhs';
+  const id = platform === 'xhs' ? normalizeXhsCommentId(row.commentId) : row.commentId;
+  return JSON.stringify([platform, row.noteId, id]);
+}
+
+function aliases(row) {
+  const id = row.commentId;
+  return row.platform === 'xhs' && /^[0-9a-f]{24}$/i.test(id) ? [id, 'comment-' + id] : [id];
+}
+
 function keepApiComment(existing, incoming) {
-  return incoming.platform === 'douyin' && incoming.qualityReason === 'visible_comments_only'
-    && existing.sourceTier === 'api' && existing.dataQuality === 'full';
+  return existing?.sourceTier === 'api' && existing.dataQuality === 'full'
+    && (incoming.sourceTier === 'dom' || incoming.qualityReason === 'visible_comments_only');
+}
+
+function byIdentity(rows) {
+  const result = new Map();
+  for (const row of rows) {
+    const identity = key(row);
+    if (!keepApiComment(result.get(identity), row)) result.set(identity, row);
+  }
+  return result;
+}
+
+// Older installations can contain both a DOM id and its API id. Keep the raw
+// rows intact and filter before pagination so the dashboard and export agree.
+async function hiddenAliases() {
+  const legacy = (await db.comments.where('commentId').startsWith('comment-').keys())
+    .filter(id => normalizeXhsCommentId(id) !== id);
+  if (!legacy.length) return new Set();
+  const ids = [...new Set(legacy.flatMap(id => [id, normalizeXhsCommentId(id)]))];
+  const rows = await db.comments.where('commentId').anyOf(ids).toArray();
+  const chosen = byIdentity(rows);
+  return new Set(rows.filter(row => chosen.get(key(row)).id !== row.id).map(row => row.id));
+}
+
+function uniqueComments(rows) {
+  return Array.from(byIdentity(rows).values(), normalizeCommentRecord);
 }
 
 export const commentStore = collectorStore('comments', {
   async upsert(comment) {
-    const normalizedComment = normalizeCommentRecord(comment);
-    // 按 commentId + noteId + platform 去重
-    const existing = await db.comments
-      .where('commentId').equals(normalizedComment.commentId)
-      .and(c => c.noteId === normalizedComment.noteId && String(c.platform || 'xhs') === String(normalizedComment.platform || 'xhs'))
-      .first();
-    if (existing) {
-      if (!keepApiComment(existing, normalizedComment)) await db.comments.update(existing.id, normalizedComment);
-    } else {
-      await db.comments.add(normalizedComment);
-    }
+    await this.bulkUpsert([comment]);
   },
 
   async bulkUpsert(comments) {
     if (!comments || comments.length === 0) return;
 
     await db.transaction('rw', db.comments, async () => {
-      // 1. Normalize and deduplicate within the batch (keep last by commentId + noteId + platform)
-      const seen = new Map();
-      for (const comment of comments) {
-        const normalized = normalizeCommentRecord(comment);
-        const key = `${normalized.commentId}|${normalized.noteId}|${String(normalized.platform || 'xhs')}`;
-        seen.set(key, normalized);
-      }
-      const uniqueComments = Array.from(seen.values());
-
-      // 2. Query existing records by commentId
-      const commentIds = uniqueComments.map(c => c.commentId);
-      const existingRecords = await db.comments.where('commentId').anyOf(commentIds).toArray();
-
-      const existingMap = new Map();
-      for (const rec of existingRecords) {
-        const key = `${rec.commentId}|${rec.noteId}|${String(rec.platform || 'xhs')}`;
-        existingMap.set(key, rec);
-      }
+      const incoming = byIdentity(comments.map(normalizeCommentRecord));
+      const ids = [...incoming.values()].flatMap(aliases);
+      const existingMap = byIdentity(await db.comments.where('commentId').anyOf(ids).toArray());
 
       const toAdd = [];
       const toUpdate = [];
 
-      for (const comment of uniqueComments) {
-        const key = `${comment.commentId}|${comment.noteId}|${String(comment.platform || 'xhs')}`;
-        const existing = existingMap.get(key);
+      for (const [identity, comment] of incoming) {
+        const existing = existingMap.get(identity);
         if (existing) {
           if (!keepApiComment(existing, comment)) toUpdate.push({ ...comment, id: existing.id });
         } else {
@@ -71,49 +79,55 @@ export const commentStore = collectorStore('comments', {
 
   async getAll() {
     const comments = await db.comments.orderBy('createdAt').reverse().toArray();
-    return comments.map(normalizeCommentRecord);
+    return uniqueComments(comments);
   },
 
   async getPage({ offset = 0, limit = 100 } = {}) {
     const safeOffset = Math.max(0, Number(offset || 0));
     const safeLimit = Math.max(1, Number(limit || 100));
-    const comments = await db.comments
-      .orderBy('createdAt')
-      .reverse()
+    const hidden = await hiddenAliases();
+    const rows = db.comments.orderBy('createdAt').reverse();
+    if (hidden.size) rows.filter(row => !hidden.has(row.id));
+    const comments = await rows
       .offset(safeOffset)
       .limit(safeLimit)
       .toArray();
-    return comments.map(normalizeCommentRecord);
+    return uniqueComments(comments);
   },
 
   async getByNoteId(noteId) {
     const comments = await db.comments.where('noteId').equals(noteId).toArray();
-    return comments.map(normalizeCommentRecord);
+    return uniqueComments(comments);
   },
 
   async getByCollectionRunId(collectionRunId) {
     const id = String(collectionRunId || '').trim();
     if (!id) return [];
     const comments = await db.comments.where('collectionRunId').equals(id).toArray();
-    return comments.map(normalizeCommentRecord);
+    return uniqueComments(comments);
   },
 
   async search(keyword) {
     const comments = await db.comments
       .filter(c => c.text?.includes(keyword) || c.author?.includes(keyword))
       .toArray();
-    return comments.map(normalizeCommentRecord);
+    return uniqueComments(comments);
   },
 
   async filterByLocation(location) {
     const comments = await db.comments
       .filter(c => c.location?.includes(location))
       .toArray();
-    return comments.map(normalizeCommentRecord);
+    return uniqueComments(comments);
   },
 
   async deleteById(id) {
-    await db.comments.delete(id);
+    await db.transaction('rw', db.comments, async () => {
+      const row = await db.comments.get(id);
+      if (!row) return;
+      const ids = aliases(normalizeCommentRecord(row));
+      await db.comments.where('commentId').anyOf(ids).and(other => key(other) === key(row)).delete();
+    });
   },
 
   async clear() {
@@ -121,6 +135,7 @@ export const commentStore = collectorStore('comments', {
   },
 
   async count() {
-    return db.comments.count();
+    const hidden = await hiddenAliases();
+    return (await db.comments.count()) - hidden.size;
   },
 });

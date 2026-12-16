@@ -2,11 +2,27 @@ import { collectorStore } from './collectorStore.js';
 import db from './index.js';
 import { normalizeNoteRecord } from './recordNormalization.js';
 
-function keepCommentObservation(row, previous) {
-  if (!row.commentObservation && previous?.commentObservation) {
-    row.commentObservation = previous.commentObservation;
+function mergeObservation(row, previous) {
+  if (!previous) return row;
+  const keepDetail = row.dataQuality === 'seed' && previous.dataQuality !== 'seed';
+  const result = keepDetail ? previous : row;
+  if (!result.commentObservation && previous.commentObservation) {
+    result.commentObservation = previous.commentObservation;
   }
-  return row;
+  if (row.platform !== 'douyin' || previous.platform !== 'douyin') return result;
+
+  // A photo detail can display only “赞” while its profile card gives an exact zero.
+  // Retain the source and time of the count without replacing the detail timestamp.
+  const source = keepDetail ? row : previous;
+  const fromCard = source.qualityReason === 'surface_card_only';
+  if ((result.likes == null || (keepDetail && result.likesObservation?.source === 'profile_card'))
+      && Number.isFinite(source.likes) && (fromCard || source.likesObservation?.source === 'profile_card')) {
+    result.likes = source.likes;
+    result.likesObservation = fromCard
+      ? { source: 'profile_card', observedAt: source.collectedAt }
+      : source.likesObservation;
+  }
+  return result;
 }
 
 export const noteStore = collectorStore('notes', {
@@ -17,7 +33,7 @@ export const noteStore = collectorStore('notes', {
       return;
     }
     await db.transaction('rw', db.notes, async () => {
-      await db.notes.put(keepCommentObservation(row, await db.notes.get(row.noteId)));
+      await db.notes.put(mergeObservation(row, await db.notes.get(row.noteId)));
     });
   },
 
@@ -26,10 +42,7 @@ export const noteStore = collectorStore('notes', {
     await db.transaction('rw', db.notes, async () => {
       const rows = notes.map(normalizeNoteRecord);
       const previous = await db.notes.bulkGet(rows.map(row => row.noteId));
-      // A surface card lacks the body and download URLs from an earlier detail read.
-      rows.forEach((row, index) => keepCommentObservation(row, previous[index]));
-      await db.notes.bulkPut(rows.filter((row, index) =>
-        row.dataQuality !== 'seed' || !previous[index] || previous[index].dataQuality === 'seed'));
+      await db.notes.bulkPut(rows.map((row, index) => mergeObservation(row, previous[index])));
     });
   },
 

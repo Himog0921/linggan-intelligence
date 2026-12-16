@@ -695,7 +695,7 @@ export async function downloadDouyinCommentImages({
       }
       return {
         observation: result.observation,
-        success: false,
+        success: result.stopReason === 'confirmed_empty',
         total: 0,
         downloaded: 0,
         failed: 0,
@@ -703,7 +703,9 @@ export async function downloadDouyinCommentImages({
         scannedImages: result.scannedImages || 0,
         collectionRunId: collectionRunId || '',
         stopped: stoppedWithoutImages,
-        message: stoppedWithoutImages ? '已停止扫描，未发现可下载图片' : result.visibleOnly ? '已加载的评论中未发现图片' : '未发现评论区图片',
+        message: stoppedWithoutImages ? '已停止扫描，未发现可下载图片'
+          : result.stopReason === 'confirmed_empty' ? '当前作品暂无评论，无需下载图片'
+          : result.visibleOnly ? '已加载的评论中未发现图片' : '未发现评论区图片',
       };
     }
 

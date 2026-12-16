@@ -17,6 +17,16 @@ const emptyPanel = count => '<div id="detailrelatedVideoCard"><div>相关推荐<
   ')</div><div data-e2e="comment-list">暂无评论</div></div>';
 const cases = [
   {
+    name: '明确无评论时扫描配图，显示 0 张且不提示失败',
+    scan: true, html: emptyPanel(0),
+    respond: () => 403,
+    check(data, message, requests) {
+      assert.equal(requests.length, 0);
+      assert.match(message, /评论图片 · 0 张/);
+      assert.doesNotMatch(message, /0\/3|失败/);
+    },
+  },
+  {
     name: '主页批量采评两篇均明确为零，正常结束且不发评论请求',
     profile: true, limit: 2, pageCount: 0,
     respond: () => 403,
@@ -178,10 +188,10 @@ async function check(scenario) {
     const tab = context.pages()[0];
     await tab.goto('https://www.douyin.com' + (scenario.profile ? '/user/MS4wLjABAAAAExample' : '/note/' + id));
     const click = name => tab.getByRole('button', { name, exact: true }).click();
-    await click(scenario.profile ? '批量评论' : '采集评论');
-    const limit = scenario.profile ? tab.locator('[role=dialog] input').first() : tab.getByRole('textbox', { name: '评论上限' });
+    await click(scenario.profile ? '批量评论' : scenario.scan ? '评论图片' : '采集评论');
+    const limit = scenario.profile || scenario.scan ? tab.locator('[role=dialog] input').first() : tab.getByRole('textbox', { name: '评论上限' });
     await limit.fill(String(scenario.limit ?? 3));
-    await click('开始采集');
+    await click(scenario.scan ? '开始扫描' : '开始采集');
     const status = tab.locator('.lgboom-dy-taskbar:is([data-task-state=done],[data-task-state=error]) > div');
     await status.waitFor({ timeout: 60000 });
     if (scenario.repeatVisible) {
