@@ -75,6 +75,7 @@ export function inferTaskStage({ taskState = '', message = '', current = 0, tota
     return { label: '停止中', tone: 'stopping', helper: '正在完成当前步骤并安全收尾。' };
   }
   if (state === TASK_STATE.DONE) {
+    if (text.includes('部分采集')) return { label: '部分采集', tone: 'neutral', helper: text };
     if (text.includes('仅读取页面已加载的评论')) return { label: '仅已加载', tone: 'neutral', helper: text };
     if (text.includes('条作品摘要')) return { label: '仅摘要', tone: 'neutral', helper: text };
     return { label: '已完成', tone: 'done', helper: '任务已经完成，可以查看结果。' };

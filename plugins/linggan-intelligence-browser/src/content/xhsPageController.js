@@ -171,6 +171,12 @@ function getDownloadableNoteMediaCount(note = {}) {
     + (note.livePhotoStreams?.length || 0);
 }
 
+function collectionFeedbackTone(delivery) {
+  if (delivery === 'rejected') return 'warning';
+  if (delivery === 'local' || delivery === 'acknowledged') return 'success';
+  return 'info';
+}
+
 export function createXhsPageController({
   MSG,
   assertPluginAuthorized,
@@ -509,7 +515,7 @@ export function createXhsPageController({
             : author?.lingganDelivery?.delivery === 'rejected' ? '博主资料已保存到本机，交付失败。'
             : author?.lingganDelivery?.delivery === 'acknowledged'
             ? `博主资料已被 Linggan 接纳：${author.name}`
-            : `博主资料已读取，待本机 Linggan 交付：${author.name}`, author?.lingganDelivery?.delivery === 'acknowledged' ? 'success' : 'info');
+            : `博主资料已读取，待本机 Linggan 交付：${author.name}`, collectionFeedbackTone(author?.lingganDelivery?.delivery));
           return {
             success: true,
             state: 'page_read_completed',
@@ -596,7 +602,7 @@ export function createXhsPageController({
             : delivery?.delivery === 'rejected' ? `${resultText}，交付失败`
             : delivery?.delivery === 'acknowledged'
             ? `Linggan 已接纳：${resultText}`
-            : `${resultText}，待本机 Linggan 交付`, delivery?.delivery === 'acknowledged' ? 'success' : 'info');
+            : `${resultText}，待本机 Linggan 交付`, stopReason === 'risk_control' ? 'warning' : collectionFeedbackTone(delivery?.delivery));
           return {
             success: true,
             state: 'page_read_completed',

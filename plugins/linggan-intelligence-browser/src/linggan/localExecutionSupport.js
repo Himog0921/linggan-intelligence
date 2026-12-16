@@ -1,4 +1,4 @@
-import { parseCount } from '../shared/utils.js';
+import { parseObservedCount } from '../shared/utils.js';
 
 // Browser-local execution support only. These records keep pause/resume and progress durable
 // inside the installed producer; they are never a second Linggan truth or a second
@@ -94,7 +94,7 @@ export function buildXhsSurfaceNoteRecords(cards = [], {
     const images = Array.isArray(card.images) ? card.images.filter(Boolean) : [];
     const imageCandidates = Array.isArray(card.imageCandidates) ? card.imageCandidates.filter(Boolean) : [];
     const cover = text(card.cover || card.coverImg || card.coverUrl || card.thumbnail) || firstMedia(images) || firstMedia(imageCandidates);
-    const commentsKnown = card?.comments !== undefined && card?.comments !== null && text(card.comments) !== '';
+    const commentCount = parseObservedCount(card.comments);
     const observedAt = new Date().toISOString();
     return withLocalReadMeta({
       dataQuality: 'seed', qualityReason: 'local_surface_seed', sourceTier: 'seed',
@@ -107,9 +107,9 @@ export function buildXhsSurfaceNoteRecords(cards = [], {
       sourceUrl: text(card.sourceUrl || sourcePageUrl), runnableDetailUrl: url(card.runnableDetailUrl || `/explore/${noteId}`, 'https://www.xiaohongshu.com'),
       cover, coverImg: text(card.coverImg) || cover, coverUrl: text(card.coverUrl) || cover, thumbnail: text(card.thumbnail) || cover,
       images: images.length ? images : (cover ? [cover] : []), imageCandidates,
-      likes: parseCount(card.likes), likeCount: parseCount(card.likes), comments: commentsKnown ? parseCount(card.comments) : null,
-      commentCount: commentsKnown ? parseCount(card.comments) : null, publicCommentCount: commentsKnown ? parseCount(card.comments) : null,
-      publicCommentCountKnown: commentsKnown, collects: parseCount(card.collects), collectCount: parseCount(card.collects), shares: parseCount(card.shares), shareCount: parseCount(card.shares),
+      likes: parseObservedCount(card.likes), likeCount: parseObservedCount(card.likes), comments: commentCount,
+      commentCount: commentCount, publicCommentCount: commentCount,
+      publicCommentCountKnown: commentCount !== null, collects: parseObservedCount(card.collects), collectCount: parseObservedCount(card.collects), shares: parseObservedCount(card.shares), shareCount: parseObservedCount(card.shares),
       type: text(card.type || 'normal'), authorId: text(card.authorId || card.authorPlatformId || card.userId || localMeta?.authorPlatformId),
       authorPlatformId: text(card.authorPlatformId || card.authorId || card.userId || localMeta?.authorPlatformId), authorName: text(card.authorName || card.authorHint || localMeta?.authorName), authorAvatar: text(card.authorAvatar || card.avatar),
       publishedAt: card.publishedAt ?? card.publishTime ?? card.createTime ?? null, publishedAtText: text(card.publishedAtText || card.publishTimeText || card.timeText),
@@ -138,7 +138,7 @@ export function buildDouyinSurfaceNoteRecords(targets = [], {
       platform: 'douyin', title: text(target.titleHint || target.title || id), content: text(target.titleHint || target.title), bodyText: text(target.titleHint || target.title),
       url: url(target.href || target.url || `/video/${id}`, 'https://www.douyin.com'), canonicalUrl: url(target.href || target.url || `/video/${id}`, 'https://www.douyin.com'),
       cover, coverImg: text(target.coverImg) || cover, coverUrl: text(target.coverUrl) || cover, thumbnail: text(target.thumbnail) || cover,
-      images: images.length ? images : (cover ? [cover] : []), imageCandidates, likes: parseCount(target.likes), comments: parseCount(target.comments), collects: parseCount(target.collects), shares: parseCount(target.shares), type: 'video',
+      images: images.length ? images : (cover ? [cover] : []), imageCandidates, likes: parseObservedCount(target.likes), comments: parseObservedCount(target.comments), collects: parseObservedCount(target.collects), shares: parseObservedCount(target.shares), type: 'video',
       authorId: text(target.authorPlatformId || target.platformAuthorId || target.authorId || localMeta?.authorPlatformId), authorPlatformId: text(target.authorPlatformId || target.platformAuthorId || target.authorId || localMeta?.authorPlatformId), authorName: text(target.authorHint || target.authorName || localMeta?.authorName),
       profileUrl: text(target.profileUrl || localMeta?.profileUrl), publishedAt: target.publishedAt ?? target.publishTime ?? target.createTime ?? null, publishedAtText: text(target.timeHint || target.publishedAtText),
       searchKeyword: text(searchKeyword || target.searchKeyword || localMeta?.keyword), searchPageUrl: text(searchPageUrl), batchRank: index + 1,
@@ -271,7 +271,21 @@ function douyinSummary(targets = [], results = [], totalComments = null) {
 export function buildDouyinBatchVideosRunPatch({ targets = [], results = [] } = {}) { return douyinSummary(targets, results); }
 export function buildDouyinBatchVideosProgressPatch({ targets = [], results = [], processedCount = 0 } = {}) { const targetIds = (targets || []).map(douyinTarget).filter(Boolean); const processed = new Set(targetIds.slice(0, Math.max(0, Number(processedCount) || 0))); const scoped = (results || []).filter((item) => processed.has(douyinTarget(item))); return { ...douyinSummary(targets, scoped), ...buildBatchResumeCheckpoint({ targetIds, processedCount, resultStatuses: scoped.map((item) => ({ targetId: douyinTarget(item), ok: item?.ok !== false, contentId: douyinTarget(item), error: text(item?.error) })) }), itemsPlanned: targetIds.length, targetIds }; }
 export function buildDouyinBatchCommentsRunPatch({ targets = [], results = [], totalComments = 0 } = {}) { return douyinSummary(targets, results, totalComments); }
-export function buildDouyinBatchCommentsProgressPatch({ targets = [], results = [], totalComments = 0, processedCount = 0 } = {}) { const targetIds = (targets || []).map(douyinTarget).filter(Boolean); const processed = new Set(targetIds.slice(0, Math.max(0, Number(processedCount) || 0))); const scoped = (results || []).filter((item) => processed.has(douyinTarget(item))); return { ...douyinSummary(targets, scoped, totalComments), ...buildBatchResumeCheckpoint({ targetIds, processedCount, resultStatuses: scoped.map((item) => ({ targetId: douyinTarget(item), ok: item?.ok !== false, contentId: douyinTarget(item), totalComments: Number(item?.totalComments || 0), error: text(item?.error) })) }), itemsPlanned: targetIds.length, targetIds }; }
+export function buildDouyinBatchCommentsProgressPatch({ targets = [], results = [], totalComments = 0, processedCount = 0 } = {}) {
+  const targetIds = (targets || []).map(douyinTarget).filter(Boolean);
+  const processed = new Set(targetIds.slice(0, Math.max(0, Number(processedCount) || 0)));
+  const scoped = (results || []).filter((item) => processed.has(douyinTarget(item)));
+  const resultStatuses = scoped.map((item) => ({
+    targetId: douyinTarget(item), ok: item?.ok !== false, contentId: douyinTarget(item),
+    totalComments: Number(item?.totalComments || 0), error: text(item?.error),
+    collectionState: item?.collectionState,
+  }));
+  return {
+    ...douyinSummary(targets, scoped, totalComments),
+    ...buildBatchResumeCheckpoint({ targetIds, processedCount, resultStatuses }),
+    itemsPlanned: targetIds.length, targetIds,
+  };
+}
 
 export function buildBatchResumeCheckpoint({ targetIds = [], processedCount = 0, resultStatuses = [], updatedAt = Date.now() } = {}) {
   const ids = (targetIds || []).map(text).filter(Boolean); const nextIndex = Math.min(Math.max(0, Math.floor(Number(processedCount) || 0)), ids.length); const allowed = new Set(ids.map(normalizedTargetId));

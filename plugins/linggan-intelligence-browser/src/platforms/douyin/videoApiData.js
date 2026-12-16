@@ -1,5 +1,7 @@
 function observedCount(value) {
-  return value == null || value === '' || !Number.isFinite(Number(value)) ? null : Number(value);
+  if (typeof value !== 'number' && typeof value !== 'string') return null;
+  if (typeof value === 'string' && !value.trim()) return null;
+  return Number.isSafeInteger(Number(value)) && Number(value) >= 0 ? Number(value) : null;
 }
 
 import { fetchDouyinJson, dedupeStrings, normalizeRemoteUrl as toAbsUrl } from './commentApi.js';

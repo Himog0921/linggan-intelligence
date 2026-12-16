@@ -1,3 +1,4 @@
+import { fetchDouyinWithTimeout } from './fetchWithTimeout.js';
 import { createCollectorEvidence, createCollectorQualityMeta, joinRawDomText } from '../../shared/collectorMetadata.js';
 import {
   createDouyinSecurityChallengeError,
@@ -7,10 +8,6 @@ import {
 } from './securityChallenge.js';
 
 const API_COMMON = 'device_platform=webapp&aid=6383&channel=channel_pc_web';
-const PAGE_BRIDGE_SOURCE = 'lgboom-dy-api-capture';
-const PAGE_FETCH_REQUEST_SOURCE = 'lgboom-dy-content';
-const PAGE_FETCH_REQUEST_TYPE = '__lgboom_dy_page_fetch_request__';
-const PAGE_FETCH_RESPONSE_TYPE = '__lgboom_dy_page_fetch_response__';
 
 export function dedupeStrings(values = []) {
   const result = [];
@@ -84,6 +81,12 @@ function formatPublishedAtText(ts) {
   }
 }
 
+export function reportedReplyCount(comment) {
+  const value = comment.reply_comment_total ?? comment.reply_comment_count ?? comment.reply_count ?? comment.replyCount;
+  if (value == null || !/^\d+$/.test(String(value))) return null;
+  return Number.isSafeInteger(Number(value)) ? Number(value) : null;
+}
+
 function getCommentCursor(payload = {}) {
   // 优先使用 next_cursor / next_offset，避免重复请求同一页
   const candidates = [
@@ -93,10 +96,11 @@ function getCommentCursor(payload = {}) {
     payload.offset,
   ];
   for (const raw of candidates) {
+    if (raw == null || raw === '') continue;
     const value = Number(raw);
     if (Number.isFinite(value) && value >= 0) return value;
   }
-  return 0;
+  return null;
 }
 
 function hasMoreComments(payload = {}) {
@@ -109,85 +113,18 @@ function hasMoreComments(payload = {}) {
     if (value === true || value === 1 || value === '1') return true;
     if (value === false || value === 0 || value === '0') return false;
   }
-  return false;
+  return null;
 }
 
-async function fetchDouyinJsonViaBridge(urls = [], timeoutMs = 10000) {
-  const candidates = (Array.isArray(urls) ? urls : [])
-    .map((item) => String(item || '').trim())
-    .filter(Boolean);
-  if (candidates.length === 0) return null;
-
-  const requestId = `dy_page_fetch_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-
-  return new Promise((resolve, reject) => {
-    let settled = false;
-    const cleanup = () => {
-      window.removeEventListener('message', onMessage);
-      clearTimeout(timer);
-    };
-    const finishResolve = (value) => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      resolve(value);
-    };
-    const finishReject = (error) => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      reject(error);
-    };
-    const onMessage = (event) => {
-      try {
-        if (event.source !== window) return;
-        const data = event.data || {};
-        if (data.source !== PAGE_BRIDGE_SOURCE) return;
-        if (data.type !== PAGE_FETCH_RESPONSE_TYPE) return;
-        const payload = data.payload || {};
-        if (payload.requestId !== requestId) return;
-        if (payload.ok && payload.json) {
-          finishResolve(payload.json);
-          return;
-        }
-        finishReject(new Error(payload.error || 'page_fetch_failed'));
-      } catch (err) {
-        finishReject(err);
-      }
-    };
-    const timer = window.setTimeout(() => {
-      finishReject(new Error('page_fetch_timeout'));
-    }, timeoutMs);
-
-    window.addEventListener('message', onMessage);
-
-    try {
-      window.postMessage({
-        source: PAGE_FETCH_REQUEST_SOURCE,
-        type: PAGE_FETCH_REQUEST_TYPE,
-        payload: {
-          requestId,
-          urls: candidates,
-        },
-      }, '*');
-    } catch (err) {
-      finishReject(err);
-    }
-  });
-}
-
+// The released plugin has no page fetch bridge. Do not stall for a listener that is not installed.
 export async function fetchDouyinJson(urls = []) {
-  try {
-    const bridged = await fetchDouyinJsonViaBridge(urls);
-    if (bridged) return bridged;
-  } catch {
-    // 页面桥接失败时，继续回退到 content fetch
-  }
-
   let lastError = null;
   for (const url of urls) {
     try {
-      const response = await fetch(url, { credentials: 'include' });
+      const response = await fetchDouyinWithTimeout(url, { credentials: 'include' });
+      if ([401, 403, 429].includes(response.status)) {
+        throw Object.assign(new Error('HTTP ' + response.status), { code: 'access_denied' });
+      }
       if (!response.ok) {
         lastError = new Error(`HTTP ${response.status}`);
         continue;
@@ -201,20 +138,19 @@ export async function fetchDouyinJson(urls = []) {
           root: globalThis.document || null,
           href: globalThis.window?.location?.href || '',
         }) || new Error(`status_code=${statusCode}`);
+        if (isDouyinSecurityChallengeError(lastError)) throw lastError;
         continue;
       }
       return json;
     } catch (err) {
-      if (isDouyinSecurityChallengeError(err)) {
-        lastError = err;
-        continue;
-      }
+      if (isDouyinSecurityChallengeError(err) || err?.code === 'access_denied' || err?.code === 'douyin_fetch_timeout') throw err;
       lastError = detectDouyinSecurityChallenge({
         root: globalThis.document || null,
         href: globalThis.window?.location?.href || '',
       })
         ? createDouyinSecurityChallengeError({ reason: 'dom_signal' })
         : err;
+      if (isDouyinSecurityChallengeError(lastError)) throw lastError;
     }
   }
   throw lastError || new Error('fetch_failed');
@@ -230,7 +166,7 @@ export async function fetchCommentListPage(awemeId, { cursor = 0, count = 20, so
   ];
   const json = await fetchDouyinJson(urls);
   return {
-    comments: json?.comments || json?.comment_list || [],
+    comments: json?.comments ?? json?.comment_list,
     cursor: getCommentCursor(json),
     hasMore: hasMoreComments(json),
     raw: json,
@@ -244,7 +180,7 @@ export async function fetchReplyListPage(awemeId, commentId, { cursor = 0, count
   ];
   const json = await fetchDouyinJson(urls);
   return {
-    comments: json?.comments || json?.reply_comments || json?.comment_list || [],
+    comments: json?.comments ?? json?.reply_comments ?? json?.comment_list,
     cursor: getCommentCursor(json),
     hasMore: hasMoreComments(json),
     raw: json,
@@ -283,6 +219,7 @@ export function mapDouyinCommentRecord(comment = {}, note = {}, {
   const replyTarget = parseReplyTarget(comment);
   const platformAuthorId = String(user?.uid || user?.user_id || '').trim();
   const contentId = String(note?.contentId || note?.noteId || '').trim();
+  const likes = comment?.digg_count ?? comment?.like_count ?? comment?.diggCount;
 
   return {
     commentId,
@@ -301,7 +238,8 @@ export function mapDouyinCommentRecord(comment = {}, note = {}, {
     avatarUrl: toAvatarUrl(user),
     location: String(comment?.ip_label || comment?.ipLabel || comment?.ip_location || '').trim(),
     ipLocation: String(comment?.ip_label || comment?.ipLabel || comment?.ip_location || '').trim(),
-    likes: parseCount(comment?.digg_count ?? comment?.like_count ?? comment?.diggCount ?? 0),
+    likes: likes == null || likes === '' ? null : parseCount(likes),
+    reportedReplyCount: reportedReplyCount(comment),
     parentCommentId,
     rootCommentId: rootCommentId || commentId,
     level,

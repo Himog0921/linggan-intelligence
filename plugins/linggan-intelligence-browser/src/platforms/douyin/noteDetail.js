@@ -14,6 +14,7 @@ export function readDouyinNote(root, id, observedAt = Date.now()) {
     .map(img => img.currentSrc || img.src).filter(url => /^https:\/\//.test(url)))];
   const count = name => {
     const text = root.querySelector(`[data-e2e="${name}"]`)?.innerText?.trim().replaceAll(',', '');
+    if (name === 'feed-comment-icon' && text === '抢首评') return 0;
     const value = text?.match(/^(\d+(?:\.\d+)?)(万|亿)?$/);
     if (!value) return null;
     return Math.round(Number(value[1]) * ({ 万: 10000, 亿: 100000000 }[value[2]] ?? 1));

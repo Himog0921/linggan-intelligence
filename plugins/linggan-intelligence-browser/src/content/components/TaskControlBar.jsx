@@ -61,6 +61,10 @@ export default function TaskControlBar({
   const isStopping = normalizedTaskState === TASK_STATE.STOPPING;
   const isPaused = isPausedTaskState(normalizedTaskState);
   const isDone = isTerminalTaskState(normalizedTaskState);
+  const confirmedEmpty = normalizedTaskState === TASK_STATE.DONE && current === 0
+    && /当前作品暂无评论|页面明确没有公开评论/.test(message);
+  const progressLabel = confirmedEmpty ? (taskType === '评论图片' ? '0 张' : '0 条')
+    : describeTaskProgress({ current, total });
   const isStopDisabled = isStopping || isDone;
 
   const isDy = platform === 'douyin';
@@ -98,14 +102,14 @@ export default function TaskControlBar({
         }}>{stage.label}</span>
       </div>
       <div style={{ fontSize: '13px', fontVariantNumeric: 'tabular-nums', fontWeight, lineHeight: '1.25', marginBottom: '6px', minHeight: '16px', maxHeight: '16px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-        {taskType ? `${taskType} · ${describeTaskProgress({ current, total })}` : '空闲中'}
+        {taskType ? `${taskType} · ${progressLabel}` : '空闲中'}
       </div>
       <div style={{ fontSize: '12px', fontWeight: isAc ? '600' : '700', lineHeight: '1.4', marginBottom: '10px', maxHeight: '52px', overflow: 'hidden', textOverflow: 'ellipsis', display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', color: muted }}>
         {describeTaskDetail({ taskState: normalizedTaskState, message, current, total })}
       </div>
-      <div style={{ background: progressTrackBg, border: progressTrackBorder, borderRadius: '999px', height: '8px', overflow: 'hidden', marginBottom: isDone ? 0 : '10px', boxShadow: 'inset 1px 1px 2px rgba(0,0,0,0.08)' }}>
+      {!confirmedEmpty && <div style={{ background: progressTrackBg, border: progressTrackBorder, borderRadius: '999px', height: '8px', overflow: 'hidden', marginBottom: isDone ? 0 : '10px', boxShadow: 'inset 1px 1px 2px rgba(0,0,0,0.08)' }}>
         <div style={{ background: progressFillBg, height: '100%', width: `${pct}%`, transition: 'width 0.3s cubic-bezier(0.4, 0, 0.2, 1)', boxShadow: '1px 0 4px rgba(59,184,216,0.3)' }} />
-      </div>
+      </div>}
       {!isDone && <div style={{ display: 'flex', gap: '8px' }}>
         {!isStopping && !isPaused && !isDone && (
           <button

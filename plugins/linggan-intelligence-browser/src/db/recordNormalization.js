@@ -150,15 +150,21 @@ export function normalizeNoteRecord(record = {}) {
   };
 }
 
+export function normalizeXhsCommentId(value) {
+  return normalizeString(value).replace(/^comment-([0-9a-f]{24})$/i, '$1');
+}
+
 export function normalizeCommentRecord(record = {}) {
   const platform = inferPlatform(record);
   const rawNoteId = normalizeString(record.noteId);
   const contentId = normalizeString(record.contentId)
     || (rawNoteId && /^(xhs_|dy_)/.test(rawNoteId) ? rawNoteId : buildContentId(platform, rawNoteId));
-  const commentId = normalizeString(record.commentId || record.platformCommentId);
-  const parentCommentId = normalizeString(record.parentCommentId);
+  const normalizeId = platform === 'xhs' ? normalizeXhsCommentId : normalizeString;
+  const commentId = normalizeId(record.commentId || record.platformCommentId);
+  const parentCommentId = normalizeId(record.parentCommentId);
+  const entityId = normalizeString(record.commentEntityId);
   const level = normalizeNumber(record.level, parentCommentId ? 2 : 1);
-  const rootCommentId = normalizeString(record.rootCommentId || parentCommentId || commentId);
+  const rootCommentId = normalizeId(record.rootCommentId || parentCommentId || commentId);
   const publishedAtValue = normalizeNumber(record.publishedAt, null);
   const publishedAt = publishedAtValue > 0 ? publishedAtValue : null;
   const collectedAt = normalizeNumber(record.collectedAt || record.createdAt, Date.now());
@@ -172,13 +178,14 @@ export function normalizeCommentRecord(record = {}) {
     contentId,
     noteId,
     commentId,
-    platformCommentId: normalizeString(record.platformCommentId || commentId),
-    commentEntityId: normalizeString(record.commentEntityId) || (contentId && commentId ? `${platform}_${contentId}_${commentId}` : ''),
+    platformCommentId: normalizeId(record.platformCommentId || commentId),
+    commentEntityId: (platform === 'xhs' ? entityId.replace(/_comment-([0-9a-f]{24})$/i, '_$1') : entityId)
+      || (contentId && commentId ? `${platform}_${contentId}_${commentId}` : ''),
     authorEntityId: normalizeString(record.authorEntityId) || (normalizeString(record.authorId) ? `${platform}_${normalizeString(record.authorId)}` : ''),
     parentCommentId,
     rootCommentId,
     level,
-    replyToCommentId: normalizeString(record.replyToCommentId || (level > 1 ? parentCommentId : '')),
+    replyToCommentId: normalizeId(record.replyToCommentId || (level > 1 ? parentCommentId : '')),
     replyToUserName: normalizeString(record.replyToUserName),
     location: normalizeString(record.location || record.ipLocation),
     ipLocation: normalizeString(record.ipLocation || record.location),

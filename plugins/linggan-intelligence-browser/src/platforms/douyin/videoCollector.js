@@ -530,7 +530,7 @@ export async function collectDouyinVideo(options = {}) {
     return { ok: false, error: '当前作品或作者未能核实' };
   }
   const likes = merged.statsLikes ?? readCount(SEL.likes, scopeHint);
-  const comments = Math.max(Number(merged.statsComments || 0), readCount(SEL.commentCount, scopeHint));
+  const comments = readCount(SEL.commentCount, scopeHint) ?? merged.statsComments ?? null;
   const collects = merged.statsCollects ?? readCount(SEL.collects, scopeHint);
   const shares = merged.statsShares ?? readCount(SEL.shares, scopeHint);
 

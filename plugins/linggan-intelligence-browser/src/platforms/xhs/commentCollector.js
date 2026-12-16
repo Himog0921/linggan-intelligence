@@ -1,4 +1,5 @@
 import { parseCount, toHighQualityImageUrl, getHighQualityImageCandidates } from '../../shared/utils.js';
+import { normalizeXhsCommentId } from '../../db/recordNormalization.js';
 import { commentStore } from '../../db/commentStore.js';
 import { BATCH_CONFIG, COMMENT_DEPTH_MODE } from '../../shared/constants.js';
 import { reportProgress, sendToBackground } from '../../shared/messaging.js';
@@ -636,10 +637,6 @@ function buildCommentSeenId(comment) {
   return String(comment?.platformCommentId || comment?.commentId || '').trim();
 }
 
-function normalizeXhsCommentId(id) {
-  return id.replace(/^comment-([0-9a-f]{24})$/i, '$1');
-}
-
 export function initializeCollectedComments(initialComments = [], normalizeId = id => id) {
   const allComments = [];
   const seenIds = new Set();
@@ -725,7 +722,7 @@ async function collectCommentsViaApi({
   let container = resolveContainer();
 
   const allComments = [];
-  const normalizeId = sampleReplyLimit ? normalizeXhsCommentId : id => id;
+  const normalizeId = normalizeXhsCommentId;
   const requiresStableId = Boolean(incrementalBudget || sampleReplyLimit);
   const seenIds = new Set((incrementalBudget?.knownCommentIds || []).map(normalizeId));
   const replyCounts = new Map(Object.entries(incrementalBudget?.knownReplyCounts || {})
@@ -1134,7 +1131,7 @@ async function collectCommentsFromDom({
 
   await rewindCommentSurface(container, { actionGate, shouldStop, waitIfPaused });
 
-  const normalizeId = sampleReplyLimit ? normalizeXhsCommentId : id => id;
+  const normalizeId = normalizeXhsCommentId;
   const seeded = initializeCollectedComments(initialComments, normalizeId);
   const { allComments, seenIds } = seeded;
   const replyCounts = new Map(Object.entries(incrementalBudget?.knownReplyCounts || {})
@@ -1797,7 +1794,7 @@ function readDomCommentId(el) {
 export function parseCommentNode(el) {
   if (!el) return null;
 
-  const rawId = readDomCommentId(el);
+  const rawId = normalizeXhsCommentId(readDomCommentId(el));
   const authorEl = el.querySelector('.author-wrapper a.name')
     || el.querySelector('.author-wrapper a[href*="/user/profile/"]');
   const avatarLinkEl = el.querySelector('.avatar a') || authorEl;

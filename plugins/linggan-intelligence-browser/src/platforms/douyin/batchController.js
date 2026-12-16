@@ -829,6 +829,8 @@ export async function batchCollectDouyinProfileComments({
     let success = results.filter((item) => item.ok).length;
     let failed = results.filter((item) => !item.ok).length;
     let totalComments = results.reduce((sum, item) => sum + Number(item.totalComments || 0), 0);
+    let partialVideos = 0;
+    let accessDenied = false;
     const commentPacer = createDouyinBatchPacer({
       baseRange: { min: 140, max: 220 },
     });
@@ -935,12 +937,18 @@ export async function batchCollectDouyinProfileComments({
 
         await Promise.resolve(onCollected?.(collected, { target, index, kind: 'comments' }));
 
-        commentPacer.recordSuccess();
-        success += 1;
+        const partial = collected.observation?.partial === true;
+        accessDenied = collected.stopReason === 'access_denied';
+        if (partial) partialVideos += 1;
+        else success += 1;
+        if (accessDenied) commentPacer.recordFailure();
+        else commentPacer.recordSuccess();
         totalComments += Number(collected?.total || 0);
         results.push({
           ...target,
           ok: true,
+          collectionState: partial ? 'partial' : 'complete',
+          commentObservation: collected.observation,
           noteId: collected?.note?.noteId || '',
           videoId: collected?.note?.platformContentId || '',
           title: collected?.note?.title || target.titleHint || '',
@@ -952,9 +960,11 @@ export async function batchCollectDouyinProfileComments({
       } catch (err) {
         commentPacer.recordFailure();
         failed += 1;
+        accessDenied = err?.code === 'access_denied';
         results.push({
           ...target,
           ok: false,
+          collectionState: 'partial',
           totalComments: 0,
           batchSelectionMode: selectionMode,
           batchRank: topByLikes ? Number(target.rank || 0) : index + 1,
@@ -983,39 +993,45 @@ export async function batchCollectDouyinProfileComments({
         processedCount: index + 1,
       })).catch(() => {});
 
+      if (accessDenied) break;
       await commentPacer.wait({ waitIfPaused, shouldStop });
     }
 
     const stopped = shouldStop();
+    const hasResult = success + partialVideos > 0;
+    const unattempted = targets.length - results.length;
     const firstError = results.find((item) => !item.ok && item.error)?.error || '';
     const summary = {
       ...buildDouyinBatchCommentsRunPatch({ targets, results, totalComments }),
       itemsSucceeded: success,
+      partialVideos, unattempted, accessDenied,
       itemsFailed: failed,
       totalComments,
       results,
       error: firstError || undefined,
     };
-    if (stopped) {
+    if (stopped || accessDenied) {
       await localExecutionStore.markStopped(run.collectionRunId, summary);
-    } else if (success > 0) {
+    } else if (hasResult) {
       await localExecutionStore.markDone(run.collectionRunId, summary);
     } else {
       await localExecutionStore.markFailed(run.collectionRunId, firstError || '批量评论采集全部失败', summary);
     }
 
-    const commentFinalLabel = stopped ? '已停止' : (success > 0 ? '已完成' : '失败');
+    const message = [
+      accessDenied ? '访问受限，已停止' : '', partialVideos || unattempted ? '部分采集' : '',
+      '成功 ' + success + ' 篇', partialVideos ? '部分 ' + partialVideos + ' 篇' : '',
+      '失败 ' + failed + ' 篇', unattempted ? '未执行 ' + unattempted + ' 篇' : '',
+      '采集评论 ' + totalComments + ' 条',
+    ].filter(Boolean).join('，');
     emitDouyinBatchProgress(onProgress, {
-      taskState: stopped ? 'idle' : success ? 'done' : 'error',
-      stage: 'done',
-      current: targets.length,
-      total: targets.length,
-      message: `${commentFinalLabel}：成功 ${success} 条，评论 ${totalComments} 条（共 ${targets.length} 个视频）`,
+      taskState: stopped ? 'idle' : hasResult ? 'done' : 'error',
+      stage: 'done', current: results.length, total: targets.length, message,
     });
 
     return {
-      ok: success > 0,
-      error: !success ? (firstError || '批量评论采集全部失败') : '',
+      ok: hasResult, message, partialVideos, unattempted, accessDenied,
+      error: !hasResult ? (accessDenied ? message : firstError || '批量评论采集全部失败') : '',
       totalVideos: targets.length,
       successVideos: success,
       failedVideos: failed,

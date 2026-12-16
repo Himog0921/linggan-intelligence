@@ -23,7 +23,7 @@ test('visible profile cards preserve exact ID, type and unknown metrics', () => 
   const link = (id, label) => ({
     href: 'https://www.douyin.com/note/' + id,
     innerText: label + '\n\n公开样本',
-    querySelector: () => ({ alt: '公开样本', src: 'https://p.douyinpic.com/card' }),
+    querySelector: () => ({ alt: '作者：公开样本', src: 'https://p.douyinpic.com/card' }),
     getBoundingClientRect: () => ({ width: 100, height: 120 }),
   });
   const links = [link('7123456789012345678','0'),link('7123456789012345678','0'),link('7123456789012345679','点赞')];
@@ -31,6 +31,7 @@ test('visible profile cards preserve exact ID, type and unknown metrics', () => 
   assert.equal(cards.length, 2);
   assert.equal(cards[0].awemeId, '7123456789012345678');
   assert.equal(cards[0].type, 'normal');
+  assert.equal(cards[0].titleHint, '公开样本');
   assert.equal(cards[0].likes, 0);
   assert.equal(cards[1].likes, null);
 });
