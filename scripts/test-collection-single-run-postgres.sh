@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-# Only synthetic fixtures in a disposable database; no API, worker or producer is started.
+# Only synthetic fixtures in a disposable database. CLI proof uses a loopback model fixture.
 export LINGGAN_COLLECTION_UPGRADE_PHASE=governance
 
 project_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -54,6 +54,13 @@ export COLLECTION_CONTROL_PROOF_DATABASE_URL="$LOCAL_001_PROOF_DATABASE_URL"
 export COLLECTION_DISPATCH_PROOF_DATABASE_URL="$LOCAL_001_PROOF_DATABASE_URL"
 if [[ "${COLLECTION_RUN_CORE_PROOF:-1}" == "1" ]]; then
   cargo test -p linggan-evidence --test collection_single_run_postgres --locked -- --ignored --test-threads=1
+fi
+if [[ "${LGI_CLI_PROOF:-0}" == "1" ]]; then
+  export AI_FOUNDATION_PROOF_NODE="${AI_FOUNDATION_PROOF_NODE:-$(command -v node)}"
+  [[ -d apps/pi-adapter/node_modules ]] || npm ci --prefix apps/pi-adapter --ignore-scripts --no-audit --no-fund
+  cargo build -p lgi --locked
+  export LGI_PROOF_BIN="${CARGO_TARGET_DIR:-$project_root/target}/debug/lgi"
+  cargo test -p linggan-api --locked cli_single_note_through_saved_l1 -- --ignored --test-threads=1
 fi
 if [[ "${COLLECTION_RUN_REGRESSION_PROOF:-0}" == "1" ]]; then
   for proof_target in collection_control_postgres collection_control_runtime_postgres collection_dispatch_sequence_postgres keyword_archive_postgres material_social_postgres material_projection_postgres creator_lifecycle_postgres local_producer_postgres scheduler_tick_postgres; do

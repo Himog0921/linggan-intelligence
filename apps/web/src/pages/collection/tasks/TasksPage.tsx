@@ -6,7 +6,7 @@ import { ActionButton } from '../../../shared/ActionButton';
 import { RunLedger } from './RunLedger';
 import styles from './Tasks.module.css';
 import { CollectionFrame } from '../CollectionFrame';
-import { listRuns, errorText } from './tasksApi';
+import { activeNoteRun, listRuns, errorText } from './tasksApi';
 const RunCreationDialog = lazy(async () => ({ default: (await import('./RunCreationDialog')).RunCreationDialog }));
 const RunDrawer = lazy(async () => ({ default: (await import('./RunDrawer')).RunDrawer }));
 
@@ -19,7 +19,8 @@ export function TasksPage() {
   const [seen, setSeen] = useState(queryContext);
   if (seen !== queryContext) { setSeen(queryContext); setSearch(params.get('q') ?? ''); }
   const [creating, setCreating] = useState(params.get('once') === '1' || params.get('selected') === '1');
-  const query = useQuery({ queryKey: ['collection-runs', params.get('domain'), params.get('filter'), params.get('q'), params.get('page')], queryFn: ({ signal }) => listRuns(params, signal), gcTime: 0 });
+  const query = useQuery({ queryKey: ['collection-runs', params.get('domain'), params.get('filter'), params.get('q'), params.get('page')], queryFn: ({ signal }) => listRuns(params, signal),
+    refetchInterval: q => q.state.data?.items.some(activeNoteRun) ? 15000 : false, gcTime: 0 });
   const page = query.data?.page ?? Math.max(1, Number(params.get('page')) || 1);
   const filter = params.get('filter') ?? 'all';
   function update(values: Record<string, string | null>) { const next = new URLSearchParams(params); for (const [key, value] of Object.entries(values)) if (value === null) next.delete(key); else next.set(key, value); setParams(next); }

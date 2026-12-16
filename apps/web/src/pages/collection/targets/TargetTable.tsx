@@ -162,7 +162,9 @@ export function TargetTable({
               </time>
               <div className="c-tg-actions" role="cell">
                 <Action target={target} params={params} commands={commands} />
-                <form
+                {target.lifecycle === 'pending_decision' && !target.monitoring ? (
+                  <Link className="c-tg-act" to={listHref(params, { drawer: target.targetRef, dtab: 'patrol' })}>配置巡查</Link>
+                ) : <form
                   className="c-tg-toggle"
                   onSubmit={(e) => {
                     e.preventDefault();
@@ -180,7 +182,7 @@ export function TargetTable({
                     aria-label={target.monitoring ? '正在观察，点击停止观察' : '已停止观察，点击恢复观察'}
                     title={target.monitoring ? '正在观察，点击停止观察' : '已停止观察，点击恢复观察'}
                   >{target.monitoring ? '暂停' : '恢复'}</button>
-                </form>
+                </form>}
                 <Link
                   className="c-tg-act c-tg-act-danger"
                   to={listHref(params, { delete: target.targetRef })}

@@ -74,7 +74,7 @@ describe('监控规则原回执与失败语义', () => {
 describe('巡查页只保留规则', () => {
   it.each(['creator', 'keyword'])('对象状态与维护不在巡查页重复展开：%s', kind => {
     const known = { state: 'known', value: 1 };
-    const data = decodeDrawer({ target: {
+    const data = decodeDrawer({ keywordPatrolReady: kind === 'keyword' ? false : null, target: {
       targetRef, kind, platform: 'xhs', identity: 'synthetic-target', handle: 'synthetic-target', name: '合成目标',
       group: '未分组', domainName: '合成领域', lifecycle: 'paused', monitoring: false,
       avatar: { state: 'not_observed', path: null }, archiveLabel: '尚未建立', archiveTone: 'neutral',
@@ -91,6 +91,12 @@ describe('巡查页只保留规则', () => {
     expect(screen.queryByRole('button',{name:'确认这些作品已失效'})).not.toBeInTheDocument();
     expect(screen.getByText('巡查规则')).toBeInTheDocument();
     expect(container.querySelector('#archive-problems')).toBeNull();
+    if (kind === 'keyword') {
+      expect(screen.getByText(/先完成关键词搜索建档/)).toBeInTheDocument();
+      expect(screen.queryByText(/管理巡查/)).not.toBeInTheDocument();
+    } else {
+      expect(screen.getByText(/管理巡查/)).toBeInTheDocument();
+    }
   });
 });
 

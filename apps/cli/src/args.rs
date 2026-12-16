@@ -1,0 +1,290 @@
+use clap::{Parser, Subcommand};
+use uuid::Uuid;
+#[derive(Parser)]
+#[command(
+    name = "lgi",
+    version,
+    about = "灵感 Intelligence · 观察、采集与作品研究",
+    subcommand_required = true
+)]
+pub struct Args {
+    #[arg(long, global = true, help = "服务地址，也可设置 LGI_SERVER")]
+    pub server: Option<String>,
+    #[arg(long, global = true, help = "返回机器可读回执")]
+    pub json: bool,
+    #[arg(long, global = true, help = "唯一领域名或 UUID")]
+    pub domain: Option<String>,
+    #[command(subcommand)]
+    pub cmd: Cmd,
+}
+#[derive(Subcommand)]
+pub enum Cmd {
+    /// 只读检查身份、服务版本、工位、媒体和 L1 配置，不采集或调用模型
+    Doctor {
+        /// 指定需要检查的操作，默认检查全部
+        #[arg(long="for", default_value="research", value_parser=["targets","collect","l1","research"])]
+        intent: String,
+    },
+    /// 查看本机命令与影响范围
+    Capabilities {
+        #[arg(long)]
+        command: Option<String>,
+    },
+    /// 登录、查看身份或退出
+    #[command(subcommand)]
+    Auth(Auth),
+    /// 查看领域
+    #[command(subcommand)]
+    Domains(Domains),
+    /// 运行状态
+    #[command(subcommand)]
+    System(System),
+    /// 观察目标
+    #[command(subcommand)]
+    Targets(Targets),
+    /// 单独管理目标的巡检规则
+    #[command(subcommand)]
+    Patrol(Patrol),
+    /// 采集或读取指定笔记
+    #[command(subcommand)]
+    Works(Works),
+    /// 作品内容理解
+    #[command(subcommand)]
+    L1(L1),
+    /// 查询或接续研究任务
+    #[command(subcommand)]
+    Jobs(Jobs),
+    /// 搜索作品标题和评论
+    Search {
+        query: String,
+        #[arg(long = "type", default_value = "works,comments")]
+        kinds: String,
+        #[command(flatten)]
+        page: Page,
+    },
+    /// 查询评论原声
+    #[command(subcommand)]
+    Comments(Comments),
+    /// 周计划与入选依据
+    #[command(subcommand)]
+    Topics(Topics),
+    /// 发布台账
+    #[command(subcommand)]
+    Ops(Ops),
+}
+#[derive(clap::Args)]
+pub struct Apply {
+    #[arg(long, help = "执行已授权的动作")]
+    pub apply: bool,
+    #[arg(long, conflicts_with = "apply", help = "仅预览（默认）")]
+    pub dry_run: bool,
+    #[arg(long)]
+    /// 重试时沿用原请求编号
+    pub request_id: Option<Uuid>,
+}
+#[derive(clap::Args)]
+pub struct Submit {
+    #[command(flatten)]
+    pub mode: Apply,
+    #[arg(long, requires = "apply")]
+    /// 等待任务完成，超时不会取消任务
+    pub wait: bool,
+    #[arg(long, default_value = "15m")]
+    pub timeout: String,
+}
+#[derive(clap::Args)]
+pub struct Page {
+    #[arg(long,default_value_t=20,value_parser=clap::value_parser!(i64).range(1..=100))]
+    pub limit: i64,
+    #[arg(long)]
+    pub cursor: Option<String>,
+}
+#[derive(Subcommand)]
+pub enum Auth {
+    Login {
+        #[arg(long)]
+        email: Option<String>,
+        #[arg(long)]
+        password_stdin: bool,
+    },
+    Status,
+    Logout,
+}
+#[derive(Subcommand)]
+pub enum Domains {
+    List,
+}
+#[derive(Subcommand)]
+pub enum System {
+    Status,
+}
+#[derive(Subcommand)]
+pub enum Targets {
+    Add {
+        #[arg(long, conflicts_with = "keyword", required_unless_present = "keyword")]
+        /// 作者 ID、主页链接或作者分享文案
+        creator: Option<String>,
+        #[arg(long)]
+        /// 长期观察的关键词，不会开启巡检
+        keyword: Option<String>,
+        #[command(flatten)]
+        mode: Apply,
+    },
+    List,
+    Show {
+        target: Uuid,
+    },
+}
+#[derive(Subcommand)]
+pub enum Patrol {
+    List {
+        target: Uuid,
+    },
+    Enable {
+        target: Uuid,
+        #[arg(long, default_value = "24h")]
+        every: String,
+        #[arg(long)]
+        ranking: Option<String>,
+        #[command(flatten)]
+        mode: Apply,
+    },
+    Pause {
+        target: Uuid,
+        #[arg(long)]
+        rule: Uuid,
+        #[command(flatten)]
+        mode: Apply,
+    },
+    Resume {
+        target: Uuid,
+        #[arg(long)]
+        rule: Uuid,
+        #[command(flatten)]
+        mode: Apply,
+    },
+}
+#[derive(Subcommand)]
+pub enum Works {
+    /// 仅采集一篇，可从标准输入接收手机分享文案
+    Collect {
+        #[arg(conflicts_with_all=["stdin","work"],required_unless_present_any=["stdin","work"])]
+        /// 一条完整笔记链接或含分享短链的文字
+        link: Option<String>,
+        #[arg(long, conflicts_with = "work")]
+        /// 从标准输入读取分享原文
+        stdin: bool,
+        #[arg(long)]
+        /// 已入库的作品编号
+        work: Option<Uuid>,
+        #[arg(long)]
+        /// 接续作品内容理解，可能产生模型费用
+        l1: bool,
+        #[arg(long)]
+        /// 核对后登记作者，不自动开启巡检
+        add_author: bool,
+        #[arg(long)]
+        /// 要求本轮重新采集详情
+        refresh: bool,
+        #[command(flatten)]
+        submit: Submit,
+    },
+    List {
+        #[command(flatten)]
+        page: Page,
+    },
+    Show {
+        /// 已入库的作品编号
+        work: Uuid,
+    },
+    Dossier {
+        /// 已入库的作品编号
+        work: Uuid,
+        #[arg(long,value_parser=["json","markdown"],default_value="json")]
+        format: String,
+    },
+}
+#[derive(Subcommand)]
+pub enum L1 {
+    Preview {
+        /// 已入库的作品编号
+        work: Uuid,
+    },
+    Run {
+        /// 已入库的作品编号
+        work: Uuid,
+        #[command(flatten)]
+        submit: Submit,
+    },
+    Show {
+        /// 已入库的作品编号
+        work: Uuid,
+        #[arg(long)]
+        request: Option<Uuid>,
+    },
+}
+#[derive(Subcommand)]
+pub enum Jobs {
+    List {
+        #[arg(long, default_value_t = 10)]
+        limit: u32,
+    },
+    Show {
+        #[arg(required_unless_present = "request_id", conflicts_with = "request_id")]
+        job: Option<Uuid>,
+        #[arg(long)]
+        /// 重试时沿用原请求编号
+        request_id: Option<Uuid>,
+    },
+    Wait {
+        job: Uuid,
+        #[arg(long, default_value = "15m")]
+        timeout: String,
+    },
+    Resume {
+        job: Uuid,
+        #[arg(long)]
+        /// 从标准输入读取分享原文
+        stdin: bool,
+        #[command(flatten)]
+        submit: Submit,
+    },
+}
+#[derive(Subcommand)]
+pub enum Comments {
+    Search {
+        query: String,
+        #[arg(long)]
+        /// 已入库的作品编号
+        work: Option<Uuid>,
+        #[arg(long)]
+        min_likes: Option<u32>,
+        #[arg(long,value_parser=["likes","recent"])]
+        sort: Option<String>,
+        #[command(flatten)]
+        page: Page,
+    },
+}
+#[derive(Subcommand)]
+pub enum Topics {
+    Week {
+        #[arg(long, default_value = "current")]
+        week: String,
+    },
+    Explain {
+        pick: Uuid,
+        #[arg(long)]
+        week: String,
+    },
+}
+#[derive(Subcommand)]
+pub enum Ops {
+    Publications {
+        #[arg(long)]
+        from: Option<String>,
+        #[arg(long)]
+        to: Option<String>,
+        #[arg(long, default_value_t = 1)]
+        page: u32,
+    },
+}

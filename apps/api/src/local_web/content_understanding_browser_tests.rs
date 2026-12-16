@@ -741,3 +741,273 @@ async fn live_submit(
     ));
     package
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires LGI_PROOF_BIN, isolated PostgreSQL and synthetic loopback AI adapter"]
+async fn cli_single_note_through_saved_l1() {
+    use super::collection_single_run_tests::run_fixture as station;
+    let db = dossier::fixture::proof_database(&format!("lgi_{}", Uuid::new_v4().simple())).await;
+    let endpoint = wire::Endpoint::start().await;
+    let adapter = linggan_intelligence::pi_adapter::PiAdapter::configured_with_test_command(
+        std::env::var_os("AI_FOUNDATION_PROOF_NODE").unwrap().into(),
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../pi-adapter/src/adapter.mjs"),
+    );
+    let mut session = linggan_intelligence::ai_foundation::executor::ExecutorSession::acquire(
+        &db,
+        "lgi-probe",
+        4,
+    )
+    .await
+    .unwrap();
+    let model = setup::prepare_with_actual_probe(&db, &endpoint.url, &session, &adapter).await;
+    l1_setup::configure_high(&db, &model).await;
+    session.request_drain().await.unwrap();
+    session.complete_drain().await.unwrap();
+    drop(session);
+    let (install, credential) = station::station(&db).await;
+    let drain = linggan_intelligence::model_worker_drain::ModelWorkerDrain::new();
+    let worker = tokio::spawn(linggan_intelligence::ai_foundation::executor::service::run(
+        db.clone(),
+        "lgi-worker",
+        4,
+        Arc::new(linggan_intelligence::model_secrets::SyntheticModelSecrets),
+        adapter,
+        drain.clone(),
+    ));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let member = ops_auth_tests::active_member(db.pool(), "lgi@example.test", "admin").await;
+    let token = Uuid::new_v4().simple().to_string();
+    ops_auth_tests::stored_session(db.pool(), member, &token, "-1 minute", "1 hour").await;
+    let application = app_with_database(db.clone());
+    let server = tokio::spawn(async move { axum::serve(listener, application).await.unwrap() });
+    let run = |args: &[&str]| -> Value {
+        let output = std::process::Command::new(std::env::var_os("LGI_PROOF_BIN").unwrap())
+            .env("LGI_SESSION", &token)
+            .env("LGI_SERVER", &origin)
+            .args(["--json", "--domain", &dossier::DOMAIN.to_string()])
+            .args(args)
+            .output()
+            .unwrap();
+        let v: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert!(output.status.success(), "{args:?}: {v}");
+        v["data"].clone()
+    };
+    let diagnostics = run(&["doctor", "--for", "targets"]);
+    assert_eq!(diagnostics["capabilities"]["targets"], "ok");
+    assert_eq!(diagnostics["domainRef"], dossier::DOMAIN.to_string());
+    assert_eq!(diagnostics["l1Gaps"], json!([]));
+    check_cli_targets(&db, &run).await;
+    check_cli_permissions(&db, &origin).await;
+    let note = "abcdef123456789012345678";
+    let job = submit_cli_note(&run, note);
+    note_jobs::advance(&db).await.unwrap();
+    let detail = station::next(&db, install, &credential).await;
+    station::deliver(&db,install,&detail,"content_detail",vec![json!({"kind":"content_detail","sourceObject":{"platform":"xhs","type":"content","externalId":note},"payload":{"noteId":note,"title":"合成笔记","bodyText":"合成说明：先摆出材料，再按步骤核对。","authorId":"6650a1b2c3d4e5f60718293a","authorName":"合成博主"}})],json!({"basis":"known_set","contentExternalId":note})).await;
+    let slots = station::next(&db, install, &credential).await;
+    station::deliver(
+        &db,
+        install,
+        &slots,
+        "media_slots",
+        vec![],
+        json!({"basis":"known_set","contentExternalId":note}),
+    )
+    .await;
+    let data = wait_for_cli_note(&db, &run, &job).await;
+    assert_eq!(data["target"]["monitoring"], false);
+    assert_eq!(data["l1"]["summary"], "合成材料说明步骤，仅验证数据链路。");
+    assert_eq!(data["l1"]["evidence"][0]["id"], "ev1");
+    let work = data["workRef"].as_str().unwrap();
+    let request = data["l1"]["requestRef"].as_str().unwrap();
+    check_cli_reads(&run, &token, &origin, work, request);
+    let before = endpoint.requests.lock().unwrap().len();
+    run(&["l1", "run", work, "--apply"]);
+    note_jobs::advance(&db).await.unwrap();
+    let current = run(&["jobs", "list"])["items"][0]["jobRef"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(
+        run(&["jobs", "show", &current])["data"]["l1"]["state"],
+        "reused"
+    );
+    assert_eq!(endpoint.requests.lock().unwrap().len(), before);
+    server.abort();
+    drain.request();
+    worker.await.unwrap().unwrap();
+}
+
+async fn check_cli_targets(
+    db: &linggan_storage_postgres::Database,
+    run: &impl Fn(&[&str]) -> Value,
+) {
+    let add = ["targets", "add", "--keyword", "合成关键词", "--apply"];
+    let t = run(&add);
+    assert_eq!(t["monitoring"], false);
+    let target = t["targetRef"].as_str().unwrap();
+    assert_eq!(run(&add)["targetRef"], target);
+    assert_eq!(run(&["patrol", "list", target])["relationRole"], "primary");
+    let preview = run(&[
+        "works",
+        "collect",
+        "https://xhslink.com/o/OfflineOnly",
+        "--l1",
+        "--dry-run",
+    ]);
+    assert_eq!(preview["resolved"], false);
+    let waiting = run(&[
+        "patrol",
+        "enable",
+        target,
+        "--ranking",
+        "latest",
+        "--dry-run",
+    ]);
+    assert_eq!(waiting["ready"], false);
+    let creator = run(&[
+        "targets",
+        "add",
+        "--creator",
+        "6650a1b2c3d4e5f60718293b",
+        "--apply",
+    ]);
+    let who = creator["targetRef"].as_str().unwrap();
+    let same = run(&[
+        "targets",
+        "add",
+        "--creator",
+        "https://www.xiaohongshu.com/user/profile/6650a1b2c3d4e5f60718293b",
+        "--apply",
+    ]);
+    assert_eq!(same["targetRef"], who);
+    assert_eq!(same["relationOutcome"], "existing");
+    assert_eq!(same["monitoring"], false);
+    let enabled = run(&["patrol", "enable", who, "--every", "24h", "--apply"]);
+    let r = enabled["rules"][0]["ruleRef"].as_str().expect("rule");
+    assert_eq!(enabled["rules"][0]["enabled"], true);
+    assert_eq!(
+        run(&["patrol", "pause", who, "--rule", r, "--apply"])["rules"][0]["enabled"],
+        false
+    );
+    assert_eq!(
+        run(&["patrol", "resume", who, "--rule", r, "--apply"])["rules"][0]["enabled"],
+        true
+    );
+    linggan_evidence::set_target_domain_role(
+        db,
+        target.parse().unwrap(),
+        dossier::DOMAIN,
+        "reference",
+    )
+    .await
+    .unwrap();
+    assert_eq!(run(&add)["role"], "reference");
+}
+
+fn submit_cli_note(run: &impl Fn(&[&str]) -> Value, note: &str) -> String {
+    let url = format!("https://www.xiaohongshu.com/explore/{note}?xsec_token=synthetic");
+    let key = Uuid::new_v4().to_string();
+    let args = [
+        "works",
+        "collect",
+        &url,
+        "--add-author",
+        "--l1",
+        "--apply",
+        "--request-id",
+        &key,
+    ];
+    run(&args);
+    run(&args);
+    run(&["jobs", "show", "--request-id", &key])["jobRef"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+fn check_cli_reads(
+    run: &impl Fn(&[&str]) -> Value,
+    token: &str,
+    origin: &str,
+    work: &str,
+    request: &str,
+) {
+    assert_eq!(
+        run(&["l1", "show", work, "--request", request])["analysis"]["requestRef"],
+        request
+    );
+    assert_eq!(run(&["works", "show", work])["displayTitle"], "合成笔记");
+    let _ = run(&["search", "合成"]);
+    let _ = run(&["system", "status"]);
+    let _ = run(&["works", "list"]);
+    let _ = run(&["comments", "search", "合成", "--sort", "likes"]);
+    // An observation domain can have no operating accounts. Only the explicit all-scope reads across businesses.
+    let all = std::process::Command::new(std::env::var_os("LGI_PROOF_BIN").unwrap())
+        .env("LGI_SESSION", token)
+        .env("LGI_SERVER", origin)
+        .args(["ops", "publications", "--domain", "all", "--json"])
+        .output()
+        .unwrap();
+    assert!(
+        all.status.success(),
+        "{}",
+        String::from_utf8_lossy(&all.stdout)
+    );
+    assert!(
+        run(&["works", "dossier", work, "--format", "markdown"])
+            .as_str()
+            .unwrap()
+            .contains("合成笔记")
+    );
+}
+
+async fn check_cli_permissions(db: &linggan_storage_postgres::Database, origin: &str) {
+    let operator =
+        ops_auth_tests::active_member(db.pool(), "lgi-operator@example.test", "operator").await;
+    let token = Uuid::new_v4().simple().to_string();
+    ops_auth_tests::stored_session(db.pool(), operator, &token, "-1 minute", "1 hour").await;
+    let out = std::process::Command::new(std::env::var_os("LGI_PROOF_BIN").unwrap())
+        .env("LGI_SESSION", &token)
+        .env("LGI_SERVER", origin)
+        .args([
+            "targets",
+            "add",
+            "--keyword",
+            "未授权登记",
+            "--apply",
+            "--domain",
+            &dossier::DOMAIN.to_string(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(3));
+    assert_eq!(
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()["status"],
+        "forbidden"
+    );
+}
+
+async fn wait_for_cli_note(
+    db: &linggan_storage_postgres::Database,
+    run: &impl Fn(&[&str]) -> Value,
+    job: &str,
+) -> Value {
+    let mut receipt = Value::Null;
+    for _ in 0..30 {
+        note_jobs::advance(db).await.unwrap();
+        receipt = run(&["jobs", "show", job]);
+        if receipt["status"] != "waiting" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    }
+    assert_eq!(receipt["status"], "succeeded", "{receipt}");
+    let data = &receipt["data"];
+    assert_eq!(
+        run(&["jobs", "wait", job, "--timeout", "2s"])["workRef"],
+        data["workRef"]
+    );
+    data.clone()
+}

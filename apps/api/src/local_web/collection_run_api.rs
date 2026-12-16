@@ -88,6 +88,9 @@ pub(super) fn spawn_run_advancer(database: linggan_storage_postgres::Database) {
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             tick.tick().await;
+            if let Err(e) = super::note_jobs::advance(&database).await {
+                eprintln!("note job advancement: {e}");
+            }
             if let Err(error) =
                 linggan_evidence::collection_run_progress::advance_runs(&database).await
             {

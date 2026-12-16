@@ -21,3 +21,10 @@ it('每类目标用自己的字段与横向位置，新发现与零新增有不�
   expect(within(authors).getByText('+2 新发现')).toHaveAttribute('data-has-new','true');
   expect(within(keywords).getByText('+0')).not.toHaveAttribute('data-has-new');
 });
+
+it('新登记且未开启巡查的目标引导配置，不提供恢复操作',()=>{
+  const pending = {...keyword,lifecycle:'pending_decision',patrolLabel:'未开启巡查'};
+  render(<MemoryRouter><TargetTable kind="keyword" rows={[pending]} params={new URLSearchParams()} selected={[]} setSelected={()=>{}} commands={commands}/></MemoryRouter>);
+  expect(screen.queryByText('恢复')).not.toBeInTheDocument();
+  expect(screen.getByRole('link',{name:'配置巡查'})).toHaveAttribute('href',expect.stringContaining('dtab=patrol'));
+});

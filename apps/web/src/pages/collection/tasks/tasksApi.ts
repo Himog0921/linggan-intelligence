@@ -39,6 +39,11 @@ export function parseRun(value: unknown) {
   };
 }
 export type Run = ReturnType<typeof parseRun>;
+
+// The API advances single-note orders every 15 seconds, including while the drawer is open.
+export function activeNoteRun(r: Run): boolean {
+  return r.source_kind === 'direct_note' && r.control_intent === 'running' && !r.ended && r.phase !== 'blocked' && r.domain_status !== 'paused';
+}
 export function parseRunList(value: unknown) { const v = object(value); return { items: array(v.items, parseRun), total: number(v.total), page: number(v.page), pageSize: number(v.pageSize) }; }
 export function listRuns(params: URLSearchParams, signal?: AbortSignal) {
   const q = new URLSearchParams();
@@ -68,13 +73,13 @@ export function runStatus(r: Run): string {
 }
 /** 评论范围的写法；`sample` 是两处列表原有的不同短语（台账写「总样本」、抽屉写「评论样本」）。 */
 export function commentModeLabel(r: Pick<Run, 'comment_mode' | 'comment_target' | 'source_kind'>, sample: string): string {
-  // The homepage look only discovers cards; only the text-only selected study fetches note text.
+  if (r.source_kind === 'direct_note' && r.comment_mode === 'none') return '采详情和媒体，不采评论';
   if (r.comment_mode === 'none') return r.source_kind === 'creator_preview' ? '只看主页卡片，不取详情、评论与媒体' : '只取笔记文字，不采评论与媒体';
   if (r.comment_mode === 'all_public') return '尽量采全，含回复';
   if (r.comment_mode === 'up_to') return r.comment_target === null ? '每篇采到指定条数，含回复' : `每篇采到 ${r.comment_target} 条就停，含回复`;
   return sample;
 }
-export function sourceLabel(kind: string): string { return ({ temporary_keyword: '临时关键词', observation_target: '观察目标', selected_works: '语料已选作品', archive: '建档', patrol: '本轮巡查', supplement: '显式补采', creator_preview: '作者主页浅看', creator_selected_works: '主页精选研究' } as Record<string, string>)[kind] ?? '既有采集'; }
+export function sourceLabel(kind: string): string { return ({ direct_note: '单篇链接', temporary_keyword: '临时关键词', observation_target: '观察目标', selected_works: '语料已选作品', archive: '建档', patrol: '本轮巡查', supplement: '显式补采', creator_preview: '作者主页浅看', creator_selected_works: '主页精选研究' } as Record<string, string>)[kind] ?? '既有采集'; }
 export function discoveryLabel(reason: string | null): string { return reason === null ? '等待发现结果' : ({ surface_ended: '本轮可见作品已发现完毕', maximum_quota: '已达到本次作品上限', accepted_discovery_scope: '已固定本次发现结果', person_selected_exact_set: '沿用勾选的作品集合', discovery_execution_stopped: '发现未完成，需要处理' } as Record<string, string>)[reason] ?? '发现原因见执行诊断'; }
 export function errorText(error: unknown): string {
   if (error instanceof ApiError) {

@@ -5,22 +5,24 @@ import { RunDialog } from './RunDialog';
 import { ActionButton } from '../../../shared/ActionButton';
 import styles from './RunDrawer.module.css';
 import { controlRun, definiteRejection, type ControlIntent, type RunAction, type RunRequest } from './runRequests';
-import { commentModeLabel, errorText, readRun, readWorks, uuid, type Run } from './tasksApi';
+import { activeNoteRun, commentModeLabel, errorText, readRun, readWorks, uuid, type Run } from './tasksApi';
 
 function status(r: Run) { return r.control_intent === 'stopped' ? '已停止，成果保留' : r.control_intent === 'paused' ? '已暂停' : r.ended ? r.needs_attention ? '本轮结束，有缺口' : '本轮已结束' : r.phase === 'blocked' ? '需要处理' : r.domain_status === 'paused' ? '领域已暂停' : r.live_leases !== null && r.live_leases > 0 ? '执行中' : '等待派发'; }
 const count = (value: number | null) => value === null ? '—' : value.toLocaleString('zh-CN');
 function reason(r: Run) {
+  if (r.source_kind === 'direct_note') return '仅采集链接指定的笔记，媒体处理和研究结果请在语料中核对';
   const reasons: Record<string,string> = { surface_ended:'本轮可见作品已查找完毕', maximum_quota:'已达到本次作品上限', accepted_discovery_scope:'本次作品范围已确定', person_selected_exact_set:'按勾选作品采集', discovery_execution_stopped:'作品发现未完成，需要处理' };
   return reasons[r.discovery_reason ?? ''] ?? (r.ended ? '已取得的材料可以继续查看' : r.control_intent === 'stopped' ? '已有材料保留，这次任务不能继续' : '作品范围说明尚未取得');
 }
 function Progress({ r, control, locked, feedback }: { r: Run; control: (action: RunAction) => void; locked: boolean; feedback: string }) {
   const [confirming, setConfirming] = useState(false);
+  const direct = r.source_kind === 'direct_note';
   const frozen = !!r.scope_frozen_at || r.legacy;
   if (confirming) return <section className={styles.confirm} aria-labelledby="run-stop-confirm-title"><h3 id="run-stop-confirm-title">停止本次采集？</h3><p>停止后不能继续这次任务。已经取得的材料会保留，在途执行仍须核对实际回执。</p><div className={styles.actions}><ActionButton autoFocus onClick={() => setConfirming(false)}><IntelligenceIcon name="back" size={16}/>返回进展</ActionButton><ActionButton variant="danger" disabled={locked} onClick={() => { setConfirming(false); control('stop'); }}><IntelligenceIcon name="stop" size={16}/>确认停止本次采集</ActionButton></div></section>;
   return <section data-run-progress className={styles.progress}>
     <div className={styles.status}><strong>{status(r)}</strong><span>{reason(r)}</span></div>
     <dl className={styles.summary} aria-label="本轮已取得成果">
-      <div><dt>范围内作品</dt><dd>{frozen ? count(r.selected_works) : '待确定'}</dd></div>
+      <div><dt>范围内作品</dt><dd>{direct ? '1' : frozen ? count(r.selected_works) : '待确定'}</dd></div>
       <div><dt>可用详情</dt><dd>{count(r.available_details)}</dd></div>
       <div><dt>可检索评论</dt><dd>{count(r.delivered_comments)}</dd></div>
     </dl>
@@ -35,7 +37,7 @@ function Progress({ r, control, locked, feedback }: { r: Run; control: (action: 
       <div><dt>有缺口的作品</dt><dd>{count(r.gap_works)} 篇</dd></div>
     </dl>
     <section className={styles.phases} aria-labelledby="run-phases-title"><h3 id="run-phases-title">采集进展</h3><ol>
-      <li><span>发现作品</span><span>{frozen ? `${count(r.selected_works)} 篇已确定` : '范围待确定'}</span></li>
+      <li><span>{direct ? '链接定位' : '发现作品'}</span><span>{direct ? '已指定 1 篇' : frozen ? `${count(r.selected_works)} 篇已确定` : '范围待确定'}</span></li>
       <li><span>取得详情</span><span>{r.source_kind === 'creator_preview' ? '浅看只到发现，不取详情' : r.available_details === null ? '尚未取得数量' : `已取得 ${count(r.available_details)} 篇`}</span></li>
       <li><span>评论采集</span><span>{r.comment_mode === 'none' ? '本次不采评论' : r.completed_discussions === null ? '完成范围尚未确认' : `${count(r.completed_discussions)} 篇已结束本轮采集`}</span></li>
     </ol></section>
@@ -46,7 +48,7 @@ function Progress({ r, control, locked, feedback }: { r: Run; control: (action: 
 }
 function Results({ r }: { r: Run }) {
   const [page,setPage]=useState(1);
-  const query=useQuery({queryKey:['run-works',r.run_ref,r.domain_ref,page],queryFn:({signal})=>readWorks(r.run_ref,r.domain_ref,page,signal),gcTime:0});
+  const query=useQuery({queryKey:['run-works',r.run_ref,r.domain_ref,page,r.ended],queryFn:({signal})=>readWorks(r.run_ref,r.domain_ref,page,signal),gcTime:0});
   const context=new URLSearchParams({domain:r.domain_ref,collectionRunRef:r.run_ref,returnTo:`/collection/tasks?domain=${r.domain_ref}&run=${r.run_ref}`});
   return <section className={styles.results}><header><h3>作品与缺口</h3><a href={`/corpus/evidence?${context}`}>查看本次作品与评论 ↗</a></header><div data-run-works>{query.error ? <p role="alert">作品读取失败：{errorText(query.error)}</p> : !query.data ? <p role="status">正在读取作品…</p> : <>
     {query.data.items.map(w=>{
@@ -54,7 +56,7 @@ function Results({ r }: { r: Run }) {
       const link=new URLSearchParams(context);link.set('work',w.publicRef);
       return <article key={w.publicRef} className={styles.work}><a href={`/corpus/evidence?${link}`}>{w.title||'标题未知'}</a><p><span>{w.creator||'作者未知'}</span><span>{gap}</span></p></article>;
     })}
-    {!query.data.items.length && <p>作品集合尚未形成。</p>}
+    {!query.data.items.length && <p>{r.source_kind === 'direct_note' ? '指定的笔记尚无已接纳的详情。' : '作品集合尚未形成。'}</p>}
     <div className={styles.pagination}><ActionButton disabled={page<=1||query.isFetching} onClick={()=>setPage(page-1)}><IntelligenceIcon name="prev" size={16}/>上一页作品</ActionButton><span>第 {page} 页 · 共 {query.data.total} 篇</span><ActionButton disabled={query.data.total<=page*20||query.isFetching} onClick={()=>setPage(page+1)}><IntelligenceIcon name="next" size={16}/>下一页作品</ActionButton></div>
   </>}</div></section>;
 }
@@ -73,7 +75,8 @@ export function RunDrawer({ id, domain, onClose }: { id: string; domain: string;
   const [uncertain, setUncertain] = useState(!!initialControl);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState('');
-  const query = useQuery({ queryKey: ['collection-run', id, domain], queryFn: ({ signal }) => readRun(id, domain, signal), gcTime: 0 });
+  const query = useQuery({ queryKey: ['collection-run', id, domain], queryFn: ({ signal }) => readRun(id, domain, signal),
+    refetchInterval: q => q.state.data && activeNoteRun(q.state.data) ? 15000 : false, gcTime: 0 });
   async function command(action: RunAction) {
     if (sending.current || !query.data || query.data.revision === null) return;
     const intent = attempt.current?.intent ?? { run: id, domainRef: domain, expectedRevision: query.data.revision, action };

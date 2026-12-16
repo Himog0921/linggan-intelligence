@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { RunLedger } from './RunLedger';
-import { parseRun } from './tasksApi';
+import { activeNoteRun, parseRun } from './tasksApi';
 
 const run = parseRun({ run_ref:'a0000000-0000-4000-8000-000000000001', domain_ref:'a0000000-0000-4000-8000-000000000002', name:'很长的合成任务名称'.repeat(15), domain_name:'合成领域', source_kind:'patrol', legacy:true, ended:true, control_intent:null, phase:'ended', comment_mode:null, created_at:'2026-10-14T00:00:00Z', updated_at:'2026-10-14T00:00:00Z', revision:null, work_limit:20, selected_works:20, available_details:0, delivered_comments:null, cumulative_comments:1234567 });
 afterEach(cleanup);
@@ -37,4 +37,23 @@ describe('采集单行账本的数据与操作边界', () => {
     expect(screen.getByText('读取失败；不能据此认定没有任务')).toBeInTheDocument();
     expect(container.querySelectorAll('[data-run-row]')).toHaveLength(0);
   });
+});
+
+it('指定单篇链接的范围已知，媒体包含在任务中，尚未取得详情', () => {
+  const note={...run,source_kind:'direct_note',legacy:false,ended:false,work_limit:1,selected_works:0,comment_mode:'none',control_intent:'running'};
+  const {container}=render(<RunLedger runs={[note]} message="" onOpen={()=>{}}/>);
+  expect(container.querySelector('[data-run-row] [data-field=source]')).toHaveTextContent('单篇链接');
+  expect(container.querySelector('[data-run-row] [data-field=mode]')).toHaveTextContent('采详情和媒体，不采评论');
+  expect(container.querySelector('[data-run-row] [data-field=next]')).toHaveTextContent('已指定作品');
+  expect(container.querySelector('[data-run-row] [data-field=scope]')).toHaveTextContent('1 / ≤1');
+  expect(container.querySelector('[data-run-row] [data-field=details]')).toHaveTextContent('0');
+});
+
+it('仅活动的单篇任务需要刷新，结束、暂停或受阻后停止', () => {
+  const item={...run,source_kind:'direct_note',phase:'materials',ended:false,legacy:false,control_intent:'running'};
+  expect(activeNoteRun(item)).toBe(true);
+  expect(activeNoteRun({...item,ended:true})).toBe(false);
+  expect(activeNoteRun({...item,phase:'blocked'})).toBe(false);
+  expect(activeNoteRun({...item,control_intent:'paused'})).toBe(false);
+  expect(activeNoteRun({...item,source_kind:'patrol'})).toBe(false);
 });

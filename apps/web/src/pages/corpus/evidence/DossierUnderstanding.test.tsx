@@ -218,3 +218,13 @@ it('研究底稿只展示 L1/L2 结果，不再重复提供 L2 发起入口', as
   expect(await screen.findByText('来自同一张卡片的整篇摘要。')).toBeVisible();
   expect(screen.queryByRole('button', { name: '深入研究' })).not.toBeInTheDocument();
 });
+
+it('无可用口播时准确说明缺少的材料，不否认已有文案', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => response(null, work, {
+    ...ready, kind: 'video', state: 'blocked',
+    gaps: [{ code: 'video_transcript_unavailable', state: 'blocked', message: '无可用口播，已结案', slotKey: 'video_1' }],
+  })));
+  mount();
+  expect(await screen.findByText('视频缺少有效口播，无法生成整篇内容理解')).toBeVisible();
+  expect(screen.queryByText('暂无可分析材料')).not.toBeInTheDocument();
+});

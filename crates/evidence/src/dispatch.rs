@@ -539,6 +539,7 @@ async fn grant_detail_page_session_inner(
              SELECT NULL::uuid,target.publication_ref,target.content_external_id \
              FROM collection_work_order_ops_publication_target target \
              WHERE target.work_order_ref=lease.work_order_ref \
+             UNION ALL SELECT NULL::uuid,NULL::uuid,content_external_id FROM collection_direct_note WHERE work_order_ref=lease.work_order_ref \
          ) scope ON scope.content_external_id=runtime.task_spec #>> '{target,contentExternalId}' \
          WHERE task.task_id=$1 AND task.execution_state='in_progress' \
            AND task.claimed_by_installation_ref=$2 \
@@ -626,9 +627,9 @@ async fn grant_detail_page_session_inner(
             let session_ref = Uuid::new_v4();
             sqlx::query(
                 "INSERT INTO collection_detail_page_session \
-                     (session_ref,work_order_ref,content_public_ref,ops_publication_ref,owner_installation_ref, \
+                     (session_ref,work_order_ref,content_public_ref,ops_publication_ref,direct_order_ref,owner_installation_ref, \
                       grant_request_id,initial_lease_ref,plan_snapshot,plan_hash,execution_source_url_sha256,state) \
-                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'authorized')",
+                 VALUES ($1,$2,$3,$4,CASE WHEN $3::uuid IS NULL AND $4::uuid IS NULL THEN $2::uuid END,$5,$6,$7,$8,$9,$10,'authorized')",
             )
             .bind(session_ref)
             .bind(work_order_ref)
@@ -2515,6 +2516,7 @@ async fn page_session_plan_for_task(
              SELECT target.comment_limit,target.reply_expand_limit,target.acquire_media,target.content_external_id \
              FROM collection_work_order_ops_publication_target target \
              WHERE target.work_order_ref=lease.work_order_ref \
+             UNION ALL SELECT 0,0,true,content_external_id FROM collection_direct_note WHERE work_order_ref=lease.work_order_ref \
          ) scope ON scope.content_external_id=$2 \
          WHERE lease.lease_ref=$1 LIMIT 1",
     )
@@ -2546,7 +2548,10 @@ async fn page_session_plan_for_task(
     });
     let run_directive:Option<Value>=sqlx::query_scalar("SELECT w.stop_conditions->'collectionRun' FROM collection_work_order_lease l JOIN collection_work_order w USING(work_order_ref) WHERE l.lease_ref=$1").bind(lease_ref).fetch_optional(&mut **transaction).await?.flatten();
     if let Some(directive) = run_directive {
-        plan["commentMode"] = directive["commentMode"].clone();
+        // A direct note has no comment policy. Chrome rejects a present null field.
+        if let Some(mode) = directive.get("commentMode") {
+            plan["commentMode"] = mode.clone();
+        }
         if let Some(budget) = directive.get("commentBudget") {
             plan["incrementalCommentBudget"] = budget.clone();
         }
@@ -2606,6 +2611,7 @@ const CANDIDATE_SQL: &str = concat!(
     "SELECT work_order.work_order_ref,target.platform,target.target_kind,work_order.lane, \
                     (EXISTS (SELECT 1 FROM collection_work_order_material_target scope \
                              WHERE scope.work_order_ref=work_order.work_order_ref) \
+                     OR EXISTS (SELECT 1 FROM collection_direct_note direct WHERE direct.work_order_ref=work_order.work_order_ref) \
                      OR EXISTS (SELECT 1 FROM collection_work_order_ops_publication_target scope \
                                 WHERE scope.work_order_ref=work_order.work_order_ref)), \
                     EXISTS (SELECT 1 FROM collection_work_order_material_target scope \
@@ -2617,6 +2623,7 @@ const CANDIDATE_SQL: &str = concat!(
                     (EXISTS (SELECT 1 FROM collection_work_order_material_target scope \
                              WHERE scope.work_order_ref=work_order.work_order_ref \
                                AND scope.acquire_media) \
+                     OR EXISTS (SELECT 1 FROM collection_direct_note direct WHERE direct.work_order_ref=work_order.work_order_ref) \
                      OR EXISTS (SELECT 1 FROM collection_work_order_ops_publication_target scope \
                                 WHERE scope.work_order_ref=work_order.work_order_ref \
                                   AND scope.acquire_media)), \
@@ -2666,6 +2673,14 @@ async fn execution_source_url_for_task(
     let Some(content_external_id) = task_content_external_id(task_spec) else {
         return Ok(None);
     };
+    let direct:Option<String>=sqlx::query_scalar("SELECT d.locator_url FROM collection_direct_note d JOIN collection_work_order_lease l USING(work_order_ref) JOIN collection_work_order_lease_task t USING(lease_ref) WHERE t.task_id=$1 AND d.content_external_id=$2").bind(task_id).bind(content_external_id).fetch_optional(&mut **transaction).await?;
+    if let Some(url) = direct {
+        return if execution_source_url_is_rejected(transaction, &url).await? {
+            Ok(None)
+        } else {
+            Ok(Some(url))
+        };
+    }
     // An Ops scope has already frozen one approved signed locator for this exact Work Order.
     // It must win over discovery evidence: falling back to a similarly named material's URL
     // would silently swap the page that the Operations command authorized.

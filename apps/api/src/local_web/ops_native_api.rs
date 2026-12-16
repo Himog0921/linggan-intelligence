@@ -17,7 +17,7 @@ use uuid::Uuid;
 #[path = "ops_imported_account_device.rs"]
 mod imported_account_device;
 #[path = "ops_account_profile.rs"]
-mod account_profile;
+pub(super) mod account_profile;
 #[path = "ops_imported_account_status.rs"]
 mod imported_account_status;
 

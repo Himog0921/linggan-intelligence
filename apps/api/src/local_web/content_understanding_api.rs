@@ -15,6 +15,10 @@ pub(super) fn routes() -> Router<LocalWebState> {
         .route("/api/local/content-understanding/preview", get(preview))
         .route("/api/local/content-understanding/latest", get(latest))
         .route(
+            "/api/local/content-understanding/requests/{request}",
+            get(request_read),
+        )
+        .route(
             "/api/local/content-understanding/deep/modes",
             get(deep_modes),
         )
@@ -86,6 +90,20 @@ struct ReadSelection {
     domain_ref: Uuid,
     work_ref: Uuid,
     as_of: Option<String>,
+}
+async fn request_read(
+    State(s): State<LocalWebState>,
+    headers: axum::http::HeaderMap,
+    axum::extract::Path(request): axum::extract::Path<Uuid>,
+    Query(q): Query<Selection>,
+) -> Response {
+    let db = match super::note_jobs::access(&s, &headers).await {
+        Ok((db, _)) => db,
+        Err(e) => return e,
+    };
+    super::ai_settings::respond(
+        owner::read_request(db, q.domain_ref, q.work_ref, None, Some(request)).await,
+    )
 }
 async fn latest(State(s): State<LocalWebState>, Query(q): Query<ReadSelection>) -> Response {
     let LocalDatabaseState::Ready(db) = &s.database else {

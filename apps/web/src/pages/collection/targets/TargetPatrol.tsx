@@ -28,6 +28,14 @@ export function Patrol({ data, params, commands }: { data: Drawer; params: URLSe
   const [retiring, setRetiring] = useState<string | null>(null);
   const rules = data.rules,
     t = data.target;
+  const emptyMessage = () => {
+    if (rules === null) return '巡查规则暂时读不到，请稍后刷新。';
+    if (t.kind === 'keyword') {
+      if (data.keywordPatrolReady === false) return '先完成关键词搜索建档，补齐已发现作品的详情后，再开启巡查。';
+      if (data.keywordPatrolReady === null) return '暂时无法核对关键词建档状态，请刷新后再设置巡查。';
+    }
+    return '还没有巡查规则，点右上角「管理巡查」添加。';
+  };
   const ruleTitle = (slot: string) => slot === 'primary' ? (t.kind === 'creator' ? '作者主页' : '默认规则') : ruleLabels[slot] ?? '其他规则';
   const send = (rule: Rule, kind: 'pause' | 'resume') => void commands.run('rules', {
     ...returnFields(params), target_ref: t.targetRef, rule_slot: rule.slot, expected_revision: rule.revision,
@@ -46,7 +54,7 @@ export function Patrol({ data, params, commands }: { data: Drawer; params: URLSe
         {rules === null || rules.length === 0 ? (
           <>
             <div className={styles.sectionHead}><h3 id="patrol-rules-title">巡查规则</h3></div>
-            <p className={styles.empty}>{rules === null ? '巡查规则暂时读不到，请稍后刷新。' : '还没有巡查规则，点右上角「管理巡查」添加。'}</p>
+            <p className={styles.empty}>{emptyMessage()}</p>
           </>
         ) : (
           <div className={`${styles.card} ${styles.ruleCard}`}>

@@ -222,18 +222,22 @@ pub const DETAIL_WINDOW_REPLY_EXPAND_LIMIT: i32 = 2;
 #[derive(Clone, Copy)]
 pub(crate) struct DeepeningScope<'scope> {
     pub material: &'scope [MaterialDeepeningTarget],
+    direct: bool,
 }
 
 impl<'scope> DeepeningScope<'scope> {
     /// 没有冻结任何作品：一次普通的发现请求。
-    const EMPTY: Self = Self { material: &[] };
+    const EMPTY: Self = Self {
+        material: &[],
+        direct: false,
+    };
 
     fn is_empty(&self) -> bool {
-        self.material.is_empty()
+        !self.direct && self.material.is_empty()
     }
 
     fn len(&self) -> usize {
-        self.material.len()
+        self.material.len() + usize::from(self.direct)
     }
 
     fn wants_comments(&self) -> bool {
@@ -247,7 +251,7 @@ impl<'scope> DeepeningScope<'scope> {
     }
 
     fn wants_media(&self) -> bool {
-        self.material.iter().any(|target| target.acquire_media)
+        self.direct || self.material.iter().any(|target| target.acquire_media)
     }
 }
 
@@ -1740,8 +1744,40 @@ pub(crate) async fn request_and_admit_in_transaction_scoped(
     frozen_rule_revision_ref: Option<Uuid>,
     allow_progressive_resume: bool,
 ) -> Result<RequestOutcome, AcquisitionChainError> {
+    admit_scoped(
+        transaction,
+        target_ref,
+        lane,
+        purpose,
+        requested_by,
+        explicit_domain_ref,
+        material_targets,
+        required_authorization_ref,
+        frozen_rule_revision_ref,
+        allow_progressive_resume,
+        false,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+pub(crate) async fn admit_scoped(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    target_ref: Uuid,
+    lane: &str,
+    purpose: &str,
+    requested_by: &str,
+    explicit_domain_ref: Option<Uuid>,
+    material_targets: &[MaterialDeepeningTarget],
+    required_authorization_ref: Option<Uuid>,
+    // 调度按规则算到期，它知道是哪一条该跑；其余入口传 `None`，沿用目标行上的当前规则。
+    frozen_rule_revision_ref: Option<Uuid>,
+    allow_progressive_resume: bool,
+    direct: bool,
+) -> Result<RequestOutcome, AcquisitionChainError> {
     let scope = DeepeningScope {
         material: material_targets,
+        direct,
     };
     let target: Option<(String, String, String)> = sqlx::query_as(
         "SELECT platform, target_kind, lifecycle_state \
@@ -2530,6 +2566,7 @@ async fn assign_current_capacity_to_queued_work_order(
         Some(target_ref),
         DeepeningScope {
             material: material_targets,
+            direct: false,
         },
     )
     .await?;

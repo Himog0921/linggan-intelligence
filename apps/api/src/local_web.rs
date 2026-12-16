@@ -92,6 +92,7 @@ mod ops_auth_tests;
 mod ops_browser_tests;
 mod ops_export;
 mod ops_native_api;
+mod note_jobs;
 #[cfg(test)]
 mod ops_native_api_tests;
 #[cfg(test)]
@@ -409,6 +410,7 @@ fn router_with_public_access(
         )
         .merge(creator_lifecycle_api::routes())
         .merge(collection_run_api::routes())
+        .merge(note_jobs::routes())
         .merge(creators::routes())
         .merge(corpus_shell_api::routes())
         .merge(automation_readiness_api::routes())

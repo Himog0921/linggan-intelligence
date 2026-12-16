@@ -24,7 +24,7 @@ function value(run: Run, field: Field): string {
     case 'stage': return runStatus(run);
     case 'domain': return run.domain_name;
     case 'source': return sourceLabel(run.source_kind);
-    case 'scope': return `${run.scope_frozen_at || run.legacy ? count(run.selected_works) : '—'} / ≤${run.work_limit}`;
+    case 'scope': return run.source_kind === 'direct_note' ? '1 / ≤1' : `${run.scope_frozen_at || run.legacy ? count(run.selected_works) : '—'} / ≤${run.work_limit}`;
     case 'mode': return run.legacy ? '按原工单范围' : commentModeLabel(run, '每篇最多30条总样本');
     case 'rank': return '—'; // The current read contract does not project a ranking.
     case 'details': return count(run.available_details);
@@ -32,7 +32,7 @@ function value(run: Run, field: Field): string {
     case 'reused': return count(run.reused_details);
     case 'added': return count(run.new_comments);
     case 'cumulative': return count(run.cumulative_comments);
-    case 'next': return discoveryLabel(run.discovery_reason);
+    case 'next': return run.source_kind === 'direct_note' ? '已指定作品' : discoveryLabel(run.discovery_reason);
     case 'created': return moment(run.created_at);
     case 'updated': return moment(run.latest_delivery_at ?? run.updated_at);
     case 'action': return '查看进展';

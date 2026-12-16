@@ -4,21 +4,21 @@ use url::Url;
 const INVALID: &str = "ops_xhs_profile_link_invalid";
 const UNAVAILABLE: &str = "ops_xhs_profile_link_unavailable";
 
-fn is_short_host(url: &Url) -> bool {
+pub(in crate::local_web) fn is_short_host(url: &Url) -> bool {
     matches!(
         url.host_str(),
         Some("xhslink.cn" | "www.xhslink.cn" | "xhslink.com" | "www.xhslink.com")
     )
 }
 
-fn is_xhs_host(url: &Url) -> bool {
+pub(in crate::local_web) fn is_xhs_host(url: &Url) -> bool {
     matches!(
         url.host_str(),
         Some("xiaohongshu.com" | "www.xiaohongshu.com")
     )
 }
 
-fn is_standard_web_url(url: &Url) -> bool {
+pub(in crate::local_web) fn is_standard_web_url(url: &Url) -> bool {
     matches!(url.scheme(), "http" | "https")
         && url.username().is_empty()
         && url.password().is_none()
@@ -71,7 +71,7 @@ async fn resolve_xhs_profile(
 
 // Read a redirect header from the platform short-link service. The subprocess never follows
 // a redirect, and the caller accepts a profile destination without requesting that page.
-async fn redirect_location(url: &Url) -> Option<String> {
+pub(in crate::local_web) async fn redirect_location(url: &Url) -> Option<String> {
     let result = tokio::process::Command::new("/usr/bin/curl")
         .kill_on_drop(true)
         .args([

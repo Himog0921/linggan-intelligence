@@ -153,6 +153,9 @@ fn row(
         }
     };
     let (patrol_tone, patrol_label) = match observation.map(|v| v.patrol_state) {
+        Some(PatrolReadState::Disabled) if target.lifecycle_state == "pending_decision" => {
+            target_drawer::lifecycle_patrol_copy(target)
+        }
         Some(PatrolReadState::Disabled) => ("neutral", "已暂停"),
         Some(PatrolReadState::Waiting) => ("neutral", "等待巡查"),
         Some(PatrolReadState::Running) => ("info", "巡查中"),
@@ -410,7 +413,19 @@ async fn drawer(
         counts.as_ref().ok().and_then(|m| m.get(&target)),
         counts.is_ok(),
     );
-    Json(json!({"target":row,"contentGapAction":content_gap_action,"decision":decision,"inspector":inspector.ok().flatten(),"catalog":catalog.as_ref().map(|v|v.iter().map(catalog_work).collect::<Vec<_>>()),"lifecycle":life,"rules":rules.ok().flatten().map(|v|v.iter().map(|r|json!({"ruleRef":r.rule_ref,"slot":r.slot_key,"enabled":r.automatic_enabled,"interval":r.interval_seconds,"scroll":r.scroll_rounds,"top":r.top_by_likes,"days":r.published_within_days,"next":r.next_run_at,"last":r.last_succeeded_at,"revision":r.revision})).collect::<Vec<_>>()),"blocked":blocked.ok().map(|v|v.iter().map(|b|json!({"publicRef":b.content_public_ref,"externalId":b.content_external_id,"title":b.title})).collect::<Vec<_>>())})).into_response()
+    let related = read_target_relations(db, target).await.ok();
+    let ready = match keyword {
+        KeywordArchiveRead::Unavailable => None,
+        _ if found.target_kind != "keyword" => None,
+        KeywordArchiveRead::Complete => Some(true),
+        _ => Some(false),
+    };
+    let role = related
+        .iter()
+        .flatten()
+        .find(|r| r["domainRef"] == json!(domain_ref))
+        .map(|r| &r["role"]);
+    Json(json!({"keywordPatrolReady":ready,"relationRole":role,"relatedDomains":related,"target":row,"contentGapAction":content_gap_action,"decision":decision,"inspector":inspector.ok().flatten(),"catalog":catalog.as_ref().map(|v|v.iter().map(catalog_work).collect::<Vec<_>>()),"lifecycle":life,"rules":rules.ok().flatten().map(|v|v.iter().map(|r|json!({"ruleRef":r.rule_ref,"slot":r.slot_key,"enabled":r.automatic_enabled,"interval":r.interval_seconds,"scroll":r.scroll_rounds,"top":r.top_by_likes,"days":r.published_within_days,"next":r.next_run_at,"last":r.last_succeeded_at,"revision":r.revision})).collect::<Vec<_>>()),"blocked":blocked.ok().map(|v|v.iter().map(|b|json!({"publicRef":b.content_public_ref,"externalId":b.content_external_id,"title":b.title})).collect::<Vec<_>>())})).into_response()
 }
 
 fn life_projection(p: &CreatorLifecycleProjection) -> Value {
@@ -487,6 +502,23 @@ mod tests {
             next_patrol_at: None,
             domain_name: Some("合成领域".into()),
         }
+    }
+    #[test]
+    fn new_target_is_not_a_paused_patrol() {
+        let value = row(
+            &keyword(),
+            None,
+            TargetArchiveRead::Known(None),
+            Some(&TargetObservationSummary {
+                latest_hits: None,
+                latest_new: None,
+                patrol_state: PatrolReadState::Disabled,
+            }),
+            KeywordArchiveRead::NotArchived,
+            None,
+            true,
+        );
+        assert_eq!(value["patrolLabel"], "未开启巡查");
     }
     #[test]
     fn successful_missing_keyword_count_is_zero_but_failed_read_is_unknown() {

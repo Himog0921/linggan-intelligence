@@ -144,10 +144,26 @@ const DISPATCH_RECONCILIATION_JOIN: &str = "
      AND reconciliation.receipt->>'disposition'='not_dispatched'
 ";
 
-async fn reasons(
+/// Report the same prequeue checks as a single work without creating a request.
+pub async fn configuration_gaps(db: &Database) -> Result<Vec<String>, FoundationError> {
+    let mut tx = db.pool().begin().await?;
+    let config: Option<Uuid> = sqlx::query_scalar(
+        "SELECT current_config_ref FROM linggan_ai_task_setting WHERE task_key=$1",
+    )
+    .bind(TASK.as_str())
+    .fetch_optional(&mut *tx)
+    .await?
+    .flatten();
+    let Some(config) = config else {
+        return Ok(vec!["task_not_configured".into()]);
+    };
+    let gaps = configuration_reasons(&mut tx, config).await?;
+    tx.rollback().await?;
+    Ok(gaps)
+}
+async fn configuration_reasons(
     tx: &mut Transaction<'_, Postgres>,
     config: Uuid,
-    p: &Packet,
 ) -> Result<Vec<String>, FoundationError> {
     let mut reasons = Vec::new();
     for outcome in [
@@ -169,6 +185,14 @@ async fn reasons(
             Err(e) => return Err(e),
         }
     }
+    Ok(reasons)
+}
+async fn reasons(
+    tx: &mut Transaction<'_, Postgres>,
+    config: Uuid,
+    p: &Packet,
+) -> Result<Vec<String>, FoundationError> {
+    let mut reasons = configuration_reasons(tx, config).await?;
     if p.coverage["materialReadiness"]["state"] != "ready" {
         reasons.push("materials_not_ready".into());
     }
@@ -328,7 +352,9 @@ pub(crate) async fn start_with_kind(
         let enabled: Option<bool> = sqlx::query_scalar("SELECT a.enabled AND d.status='active' FROM linggan_content_understanding_automation a JOIN observation_domain d USING(domain_ref) WHERE a.domain_ref=$1 FOR SHARE OF a,d")
             .bind(r.domain_ref).fetch_optional(&mut *c.tx).await?;
         if enabled != Some(true) {
-            return Err(FoundationError::AdmissionDenied(vec!["l1_automation_disabled".into()]));
+            return Err(FoundationError::AdmissionDenied(vec![
+                "l1_automation_disabled".into(),
+            ]));
         }
     }
     let collection_run_ref = if kind == BatchKind::Automatic {
@@ -383,9 +409,12 @@ pub(crate) async fn start_with_kind(
         // lock_setting serializes automatic admissions across domains.
         let waiting: i64 = sqlx::query_scalar(automation::AUTOMATIC_WAITING)
             .bind(collection_run_ref)
-            .fetch_one(&mut *c.tx).await?;
+            .fetch_one(&mut *c.tx)
+            .await?;
         if waiting >= automation::QUEUE_LIMIT {
-            return Err(FoundationError::AdmissionDenied(vec!["automatic_l1_queue_full".into()]));
+            return Err(FoundationError::AdmissionDenied(vec![
+                "automatic_l1_queue_full".into(),
+            ]));
         }
     }
     let denied = reasons(&mut c.tx, config, &p).await?;
@@ -457,6 +486,17 @@ pub async fn latest(
     work: Uuid,
     as_of: Option<&str>,
 ) -> Result<Value, FoundationError> {
+    read_request(db, domain, work, as_of, None).await
+}
+
+/// Read one specific receipt without substituting an earlier saved result.
+pub async fn read_request(
+    db: &Database,
+    domain: Uuid,
+    work: Uuid,
+    as_of: Option<&str>,
+    requested: Option<Uuid>,
+) -> Result<Value, FoundationError> {
     let mut tx = db.pool().begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
         .execute(&mut *tx)
@@ -499,7 +539,7 @@ pub async fn latest(
           LEFT JOIN linggan_ai_batch_item_control ic ON ic.item_ref=q.item_ref
           WHERE d.core_ref=result.request_ref AND d.domain_ref=$4 AND d.created_at<=$5::timestamptz
         ) deeps ON true
-        WHERE r.work_ref=$1 AND r.method_version=$3
+        WHERE r.work_ref=$1 AND r.method_version=$3 AND ($6::uuid IS NULL OR r.request_ref=$6)
         ORDER BY (result.result IS NOT NULL) DESC,(r.material_snapshot_identity=$2) DESC,r.created_at DESC,r.request_ref DESC");
     let row = sqlx::query(sqlx::AssertSqlSafe(latest_sql))
         .bind(work)
@@ -507,6 +547,7 @@ pub async fn latest(
         .bind(METHOD)
         .bind(domain)
         .bind(&cutoff)
+        .bind(requested)
         .fetch_all(&mut *tx)
         .await?;
     // Track a request whose frozen inputs remain usable even if extra material arrived.
@@ -653,7 +694,9 @@ pub(super) async fn check_selected_video_core_in(
     if current.coverage["materialReadiness"]["state"] != "ready"
         || !saved.is_some_and(|saved| source::video_transcripts_included(&saved, &current))
     {
-        return Err(FoundationError::AdmissionDenied(vec!["ai_source_unavailable".into()]));
+        return Err(FoundationError::AdmissionDenied(vec![
+            "ai_source_unavailable".into(),
+        ]));
     }
     Ok(())
 }

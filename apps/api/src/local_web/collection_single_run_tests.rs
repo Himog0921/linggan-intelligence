@@ -5,7 +5,7 @@ use super::*;
 mod legacy_fixture;
 #[allow(dead_code)]
 #[path = "../../../../crates/evidence/tests/collection_single_run_postgres.rs"]
-mod run_fixture;
+pub(super) mod run_fixture;
 use linggan_evidence::collection_run::{CommentMode, CreateRun, RunSource, create_run};
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires isolated PostgreSQL and bundled Playwright"]

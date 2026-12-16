@@ -7,7 +7,10 @@ import type { CurrentMetric, DetailField, Engagement, Fragment, LaneSummary, Lis
 
 export function materialReadinessCopy(readiness: MaterialReadiness | null | undefined) {
   if (!readiness) return null;
-  const label = { ready: '可进行内容理解', preparing: '材料处理中', blocked: '暂无可分析材料' }[readiness.state];
+  const blocked = readiness.gaps.some(g => g.code === 'video_transcript_unavailable')
+    ? '视频缺少有效口播，无法生成整篇内容理解'
+    : '暂无可分析材料';
+  const label = { ready: '可进行内容理解', preparing: '材料处理中', blocked }[readiness.state];
   return { label, title: [label, ...readiness.gaps.map(gap => gap.message)].join('；') };
 }
 

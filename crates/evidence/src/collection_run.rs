@@ -54,6 +54,9 @@ pub const MAX_COMMENT_TARGET: i32 = 1000;
     deny_unknown_fields
 )]
 pub enum RunSource {
+    /// Constructed only after the server resolves a single approved link.
+    #[serde(skip_deserializing)]
+    DirectNote,
     TemporaryKeyword {
         query: String,
     },
@@ -164,7 +167,59 @@ impl CreateRun {
 
 pub async fn create_run(db: &Database, input: &CreateRun) -> Result<Value, RunError> {
     input.validate()?;
-    let fingerprint = hash(input)?;
+    create(db, input, None, false).await
+}
+
+/// Dedicated single-work capture. The signed URL is kept out of public run summaries.
+pub async fn collect_note(
+    db: &Database,
+    key: Uuid,
+    domain: Uuid,
+    work: Option<Uuid>,
+    locator: Option<(&str, &str)>,
+) -> Result<Value, RunError> {
+    let source = if let Some((note, url)) = locator {
+        if note.len() != 24
+            || !note.bytes().all(|c| c.is_ascii_hexdigit())
+            || !url.starts_with("https://www.xiaohongshu.com/")
+            || !url.contains("xsec_token=")
+            || !url
+                .split('?')
+                .next()
+                .is_some_and(|s| s.trim_end_matches('/').ends_with(&format!("/{note}")))
+        {
+            return Err(RunError::Invalid("invalid_note_locator"));
+        }
+        RunSource::DirectNote
+    } else {
+        RunSource::SelectedWorks {
+            work_refs: vec![work.ok_or(RunError::Invalid("work_required"))?],
+        }
+    };
+    let input = CreateRun {
+        idempotency_key: key,
+        domain_ref: domain,
+        source,
+        ranking: None,
+        work_limit: 1,
+        comment_mode: CommentMode::None,
+        comment_target: None,
+    };
+    create(db, &input, locator, true).await
+}
+
+#[allow(clippy::too_many_lines)]
+async fn create(
+    db: &Database,
+    input: &CreateRun,
+    locator: Option<(&str, &str)>,
+    single: bool,
+) -> Result<Value, RunError> {
+    let fingerprint = if single {
+        hash(&("single", input, locator))?
+    } else {
+        hash(input)?
+    };
     let mut tx = db.pool().begin().await?;
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,398))")
         .bind(input.idempotency_key.to_string())
@@ -188,6 +243,14 @@ pub async fn create_run(db: &Database, input: &CreateRun) -> Result<Value, RunEr
         return Err(RunError::Invalid("domain_not_active"));
     }
     let (kind, source_target, target_kind, query, name) = match &input.source {
+        RunSource::DirectNote if locator.is_some() => (
+            "direct_note",
+            None,
+            "keyword".to_owned(),
+            None,
+            "单篇笔记".into(),
+        ),
+        RunSource::DirectNote => return Err(RunError::Invalid("note_locator_required")),
         RunSource::TemporaryKeyword { query } => (
             "temporary_keyword",
             None,
@@ -294,13 +357,42 @@ pub async fn create_run(db: &Database, input: &CreateRun) -> Result<Value, RunEr
     .bind(auth)
     .execute(&mut *tx)
     .await?;
-    if let RunSource::SelectedWorks { work_refs }
+    if let Some((note, url)) = locator {
+        let outcome = crate::acquisition_chain::admit_scoped(
+            &mut tx,
+            target,
+            "deep_archive",
+            &format!("collection_run:{run}:direct"),
+            "person",
+            Some(input.domain_ref),
+            &[],
+            Some(auth),
+            None,
+            false,
+            true,
+        )
+        .await?;
+        let Some(order) = outcome.work_order_ref else {
+            return Err(RunError::Invalid("note_admission_denied"));
+        };
+        sqlx::query("INSERT INTO collection_direct_note(work_order_ref,run_ref,content_external_id,locator_url) VALUES($1,$2,$3,$4)").bind(order).bind(run).bind(note).bind(url).execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO collection_run_order(run_ref,request_ref,work_order_ref,stage,segment) VALUES($1,$2,$3,'detail',1)").bind(run).bind(outcome.request_ref).bind(order).execute(&mut *tx).await?;
+        let directive = json!({"runRef":run,"stage":"detail","workLimit":1,"segment":1});
+        sqlx::query("UPDATE collection_work_order SET stop_conditions=stop_conditions||jsonb_build_object('collectionRun',$2::jsonb) WHERE work_order_ref=$1").bind(order).bind(directive).execute(&mut *tx).await?;
+        sqlx::query("UPDATE collection_run SET phase='materials' WHERE run_ref=$1")
+            .bind(run)
+            .execute(&mut *tx)
+            .await?;
+    } else if let RunSource::SelectedWorks { work_refs }
     | RunSource::CreatorSelectedWorks { work_refs, .. } = &input.source
     {
         for (n, work) in work_refs.iter().enumerate() {
             sqlx::query("INSERT INTO collection_run_work(run_ref,content_public_ref,ordinal) VALUES($1,$2,$3)").bind(run).bind(work).bind(n as i32+1).execute(&mut *tx).await?;
         }
         sqlx::query("UPDATE collection_run SET scope_frozen_at=scope_001_now(),phase='materials',discovery_reason='person_selected_exact_set' WHERE run_ref=$1").bind(run).execute(&mut *tx).await?;
+        if single {
+            admit_stage(&mut tx, run, Some(work_refs[0]), "detail", 1, true).await?;
+        }
     } else {
         admit_stage(&mut tx, run, None, "discovery", 1, false).await?;
     }
@@ -704,4 +796,73 @@ pub async fn executions(
       {scope} ORDER BY t.created_at DESC,t.task_id LIMIT 25 OFFSET $3"#))).bind(domain).bind(run).bind((page.max(1).min(1000000)-1)*25).fetch_all(&mut *tx).await?;
     tx.commit().await?;
     Ok(json!({"items":items,"total":count,"page":page.max(1),"pageSize":25}))
+}
+
+/// Reconcile only the live, accepted detail for this exact order. A receipt alone
+/// is insufficient: material admission may have retained every record.
+pub async fn note_delivery(db: &Database, run: Uuid) -> Result<Value, RunError> {
+    let mut tx = db.pool().begin().await?;
+    let row=sqlx::query("SELECT r.source_kind,r.control_intent,r.phase,w.queue_state,o.work_order_ref,o.request_ref,a.reason_code
+ FROM collection_run r LEFT JOIN collection_run_order o ON o.run_ref=r.run_ref AND o.stage='detail'
+ LEFT JOIN collection_work_order w ON w.work_order_ref=o.work_order_ref
+ LEFT JOIN collection_admission_decision a ON a.request_ref=o.request_ref
+ WHERE r.run_ref=$1 AND r.work_limit=1 AND r.comment_mode='none' AND r.source_kind IN ('selected_works','direct_note')
+ ORDER BY o.created_at DESC LIMIT 1 FOR UPDATE OF r").bind(run).fetch_optional(&mut *tx).await?.ok_or(RunError::NotFound)?;
+    let state: Option<String> = row.get("queue_state");
+    let intent: String = row.get("control_intent");
+    let direct = row.get::<String, _>("source_kind") == "direct_note";
+    let mut report = json!({"runRef":run,"comments":"not_requested","state":"waiting","queue":state,"control":intent});
+    if state.as_deref() != Some("completed") {
+        if state.as_deref() == Some("cancelled")
+            || intent != "running"
+            || row.get::<String, _>("phase") == "blocked"
+            || state.is_none()
+        {
+            report["state"] = json!("blocked");
+            report["reason"] = json!(row.get::<Option<String>, _>("reason_code"));
+        }
+        return Ok(report);
+    }
+    let order: Uuid = row.get("work_order_ref");
+    let detail: Option<(Uuid, Uuid, i32)> = sqlx::query_as(
+        "SELECT d.content_public_ref,d.package_ref,d.record_ordinal
+ FROM collection_work_order_lease l JOIN collection_work_order_lease_task t USING(lease_ref)
+ JOIN linggan_runtime_capture_package p ON p.task_id=t.task_id
+ JOIN linggan_runtime_submission_receipt r ON r.package_ref=p.package_ref
+ JOIN linggan_material_content_detail d ON d.package_ref=p.package_ref
+ JOIN linggan_material_content c ON c.public_ref=d.content_public_ref
+ LEFT JOIN collection_direct_note s ON s.work_order_ref=l.work_order_ref
+ LEFT JOIN collection_work_order_material_target m ON m.work_order_ref=l.work_order_ref
+ WHERE l.work_order_ref=$1 AND c.platform='xhs' AND r.material_admission='ACCEPTED'
+ AND r.execution_effect='COMPLETED_LIVE_STEP'
+ AND (s.content_external_id=c.content_external_id OR m.content_public_ref=c.public_ref)
+ ORDER BY p.accepted_at DESC LIMIT 1",
+    )
+    .bind(order)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if let Some((work, package, ordinal)) = detail {
+        if direct && row.get::<String, _>("phase") != "ended" {
+            sqlx::query("INSERT INTO linggan_material_domain_usage(usage_ref,content_public_ref,domain_ref,role,basis_kind,request_ref,work_order_ref,package_ref,record_ordinal)
+ SELECT gen_random_uuid(),$1,u.domain_ref,u.role,'accepted_direct_detail',u.request_ref,u.work_order_ref,$2,$3
+ FROM collection_work_order_domain_usage u WHERE u.work_order_ref=$4").bind(work).bind(package).bind(ordinal).bind(order).execute(&mut *tx).await?;
+            sqlx::query("INSERT INTO collection_run_work(run_ref,content_public_ref,ordinal,checkpoint) VALUES($1,$2,1,jsonb_build_object('detailComplete',true,'commentsNotRequested',true))").bind(run).bind(work).execute(&mut *tx).await?;
+            sqlx::query("UPDATE collection_run SET phase='ended',scope_frozen_at=scope_001_now(),ended_at=scope_001_now() WHERE run_ref=$1").bind(run).execute(&mut *tx).await?;
+        }
+        report["state"] = json!("succeeded");
+        report["detail"] = json!("accepted");
+        report["workRef"] = json!(work);
+        report["packageRef"] = json!(package);
+    } else {
+        report["state"] = json!("blocked");
+        report["reason"] = json!("detail_not_accepted");
+        if direct {
+            sqlx::query("UPDATE collection_run SET phase='blocked' WHERE run_ref=$1")
+                .bind(run)
+                .execute(&mut *tx)
+                .await?;
+        }
+    }
+    tx.commit().await?;
+    Ok(report)
 }

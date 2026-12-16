@@ -1481,6 +1481,7 @@ async fn load_material_targets(
              SELECT target.content_external_id,target.comment_limit,target.reply_expand_limit,target.acquire_media,target.ordinal \
              FROM collection_work_order_ops_publication_target target \
              WHERE target.work_order_ref=$1 \
+             UNION ALL SELECT content_external_id,0,0,true,1 FROM collection_direct_note WHERE work_order_ref=$1 \
          ) scope ORDER BY scope.ordinal",
     )
     .bind(work_order_ref)

@@ -153,6 +153,13 @@ pub async fn assign_target_domain_with_role(
     }
 }
 
+pub async fn read_target_relations(db:&Database,target:Uuid)->Result<Vec<serde_json::Value>,sqlx::Error>{
+ sqlx::query_scalar("SELECT jsonb_build_object('domainRef',d.domain_ref,'name',d.name,'role',a.role)
+ FROM observation_domain_target a JOIN observation_domain d USING(domain_ref)
+ WHERE a.target_ref=$1 ORDER BY d.name")
+ .bind(target).fetch_all(db.pool()).await
+}
+
 pub async fn set_target_domain_role(
     database: &Database,
     target_ref: Uuid,

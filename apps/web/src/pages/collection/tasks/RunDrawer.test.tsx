@@ -59,3 +59,13 @@ it('主页浅看的「成果」页：卡片写「浅看只到发现」，不写�
   expect(screen.getAllByText('主页卡片，浅看只到发现')).toHaveLength(2);
   expect(screen.queryByText('等待采集')).not.toBeInTheDocument();
 });
+
+it('单篇任务在等待工位期间显示指定范围，不能暗示还要搜索',async()=>{
+  const note={...data,source_kind:'direct_note',work_limit:1,selected_works:0,comment_mode:'none'};
+  vi.stubGlobal('fetch',vi.fn(async()=>new Response(JSON.stringify(note),{status:200,headers:{'Content-Type':'application/json'}})));
+  render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><RunDrawer id={run} domain={domain} onClose={()=>{}}/></QueryClientProvider>);
+  await screen.findByText('采详情和媒体，不采评论');
+  expect(screen.queryByText('范围待确定')).not.toBeInTheDocument();
+  expect(screen.getByText('已指定 1 篇')).toBeInTheDocument();
+  expect(screen.getByText('已取得 0 篇')).toBeInTheDocument();
+});

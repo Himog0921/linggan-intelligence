@@ -136,7 +136,7 @@ pub use collection_target::{
     assign_target_domain, assign_target_domain_with_role, collection_target_schema_is_ready,
     count_targets, delete_observation_target, list_targets, list_targets_in_state, read_target,
     read_target_avatars, read_target_deletion_preview, remove_target_domain,
-    set_target_domain_role, store_pending_target, transition_target,
+    read_target_relations, set_target_domain_role, store_pending_target, transition_target,
 };
 pub use collection_task_action_read::{
     ManualObservationReceipt, read_manual_observation_primary_domains,

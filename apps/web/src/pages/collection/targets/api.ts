@@ -201,6 +201,7 @@ export function decodeDrawer(v: unknown) {
     l = record(r.lifecycle);
   return {
     target: decodeTarget(r.target),
+    keywordPatrolReady: nullable(r.keywordPatrolReady ?? null, bool),
     contentGapAction: nullable(r.contentGapAction, decodeAction),
     decision: { title: str(d.title), note: str(d.note), action: nullable(d.action, decodeAction) },
     inspector: nullable(r.inspector, decodeInspector),

@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
   "apps/api",
+  "apps/cli",
   "apps/worker",
   "crates/contracts",
   "crates/domain",
