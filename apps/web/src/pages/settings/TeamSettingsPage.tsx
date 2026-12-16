@@ -11,6 +11,7 @@ import { ActionButton } from '../../shared/ActionButton';
 import { ApiError } from '../../shared/api';
 import * as api from './teamSettingsApi';
 import styles from './TeamSettingsPage.module.css';
+import { TeamCliPanel } from './CliPage';
 import { OffboardingPanel, StopReceipt } from './OffboardingPanel';
 import { pendingAccountsUrl, readPendingStop } from './teamSettingsApi';
 import { GroupCreateForm, MemberAccessDialogBody, type PendingAccess } from './MemberAccessDialog';
@@ -150,8 +151,14 @@ function memberStatus(member: api.TeamMember) {
 }
 
 export function TeamSettingsPage() {
+  const [showCli, setShowCli] = useState(() => window.location.hash === '#cli');
+  useEffect(() => {
+    const changed = () => setShowCli(window.location.hash === '#cli');
+    window.addEventListener('hashchange', changed);
+    return () => window.removeEventListener('hashchange', changed);
+  }, []);
   const client = useQueryClient();
-  const roster = useQuery({ queryKey: ROSTER_KEY, queryFn: ({ signal }) => api.fetchRoster(signal), retry: false, refetchOnWindowFocus: false });
+  const roster = useQuery({ queryKey: ROSTER_KEY, enabled: !showCli, queryFn: ({ signal }) => api.fetchRoster(signal), retry: false, refetchOnWindowFocus: false });
   const [showInvite, setShowInvite] = useState(false);
   const [copyNotice, setCopyNotice] = useState('');
   const [filter, setFilter] = useState<api.TeamMember['state'] | 'test'>('active');
@@ -299,9 +306,15 @@ export function TeamSettingsPage() {
     }
   }
   return <OpsFrame section="team" domain="all" scope={null} manageTeam
-    meta={<><a href="/cli">命令行研究授权</a><span>邀请与重设链接不发邮件</span><span>角色与分组调整立即生效</span></>}>
+    meta={showCli ? <span>命令行工具 · 0.3.0</span> : <><span>邀请与重设链接不发邮件</span><span>角色与分组调整立即生效</span></>}>
     <main className={c('ops-main')} aria-labelledby="team-settings-title">
       <h1 id="team-settings-title" className="v7-sr-only" tabIndex={-1}>团队与权限</h1>
+      <div className={c('ops-toolbar')}>
+        <Tabs label="团队管理" current={showCli ? 'cli' : 'members'}
+          values={[['members', '成员管理'], ['cli', '命令行工具']]}
+          onSelect={value => { window.location.hash = value; }} />
+      </div>
+      {showCli ? <TeamCliPanel /> : <>
       {inviteNotice ? <p className={c('ops-task-result')} role="status">{inviteNotice}</p> : null}
       <div className={c('ops-toolbar')}>
         <div className={c('ops-tools')}>
@@ -353,6 +366,7 @@ export function TeamSettingsPage() {
           </tr>) : <Empty columns={6} text="此状态下暂无成员。" />}</tbody>
         </table>
       </div> : null}
+      </>}
     </main>
     {memberAction ? <OpsConfirmDialog
       title={memberAction.kind === 'reset' ? '生成重设密码链接？' : memberAction.kind === 'reissue' ? '重新生成邀请？' : '撤销邀请？'}

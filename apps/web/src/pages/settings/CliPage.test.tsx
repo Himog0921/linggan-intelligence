@@ -34,3 +34,12 @@ it('配对页面经本人确认后才提交，授权后清除地址片段', asyn
   expect(send).toHaveBeenCalledTimes(2);
   expect(send.mock.calls[1]?.[1].body).toBe(JSON.stringify({ challenge: hash }));
 });
+it('管理员安装页保留安装和团队入口，不在独立页请求或展示授权名单', async () => {
+  const send = vi.fn().mockResolvedValueOnce(reply({ ...profile, member: { ...profile.member, role: 'admin' } }));
+  vi.stubGlobal('fetch', send);
+  mount();
+  expect(await screen.findByRole('link', { name: /团队与权限/ })).toHaveAttribute('href', '/settings/team#cli');
+  expect(screen.getByText('复制安装命令')).toBeVisible();
+  expect(screen.queryByRole('combobox')).toBeNull();
+  expect(send).toHaveBeenCalledTimes(1);
+});

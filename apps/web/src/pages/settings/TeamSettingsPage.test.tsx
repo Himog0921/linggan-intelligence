@@ -169,3 +169,46 @@ it('只在测试页签显示验收身份，默认名册不显示离职成员', a
   expect(screen.getByText('验收写手')).toBeVisible();
   expect(screen.queryByText('已离职成员')).not.toBeInTheDocument();
 });
+
+describe('团队内的命令行工具', () => {
+  const domains = [{ domainRef: 'd1', name: '设计' }];
+  const profile = { member: { displayName: '管理员', role: 'admin' }, researchDomains: domains };
+  const members = [{ memberRef: 'm1', displayName: '小陈', email: 'chen@example.com' }];
+  const grant = { ...members[0], ...domains[0] };
+  afterEach(() => { window.history.replaceState(null, '', '/'); });
+
+  it('从成员管理切换，在同一页选择成员与领域、授权和撤权', async () => {
+    queued.mockResolvedValueOnce(response(roster)).mockResolvedValueOnce(response(profile))
+      .mockResolvedValueOnce(response({ members, items: [] }))
+      .mockResolvedValueOnce(response({})).mockResolvedValueOnce(response({ members, items: [grant] }))
+      .mockResolvedValueOnce(response({})).mockResolvedValueOnce(response({ members, items: [] }));
+    mount();
+    await screen.findByText('Admin');
+    fireEvent.click(screen.getByRole('button', { name: '命令行工具' }));
+    const member = await screen.findByRole('combobox', { name: '团队成员' });
+    expect(screen.queryByText('Admin')).toBeNull();
+    expect(screen.getByText('复制安装命令')).toBeVisible();
+    const button = screen.getByRole('button', { name: '授予研究权限' });
+    fireEvent.change(member, { target: { value: 'm1' } });
+    expect(button).toBeDisabled();
+    fireEvent.change(screen.getByRole('combobox', { name: '研究领域' }), { target: { value: 'd1' } });
+    fireEvent.click(button);
+    expect(await screen.findByText('小陈 · 设计')).toBeVisible();
+    expect(button).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: '撤销授权' }));
+    expect(await screen.findByText('尚未单独授权成员。')).toBeVisible();
+    const writes = queued.mock.calls.filter(([, init]) => init?.method === 'POST');
+    expect(writes.map(([path, init]) => [path, JSON.parse(String(init?.body))])).toEqual(
+      [true, false].map(enabled => ['/api/local/auth/cli/grants', { memberRef: 'm1', domainRef: 'd1', enabled }]),
+    );
+  });
+
+  it('直达命令行工具时普通成员不会请求管理名单', async () => {
+    window.history.replaceState(null, '', '/settings/team#cli');
+    queued.mockResolvedValueOnce(response({ ...profile, member: { ...profile.member, role: 'operator' } }));
+    mount();
+    expect(await screen.findByText('仅管理员可管理研究授权。')).toBeVisible();
+    expect(queued).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('combobox')).toBeNull();
+  });
+});

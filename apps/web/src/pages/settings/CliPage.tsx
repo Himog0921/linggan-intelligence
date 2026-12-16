@@ -21,29 +21,35 @@ function Grants({ domains }: { domains: Domain[] }) {
     } catch { setNotice('未确认变更，请核对最新授权列表。'); }
     finally { await grants.refetch(); setPending(false); }
   }
+  const granted = grants.data?.items.some(i => i.memberRef === member && i.domainRef === domain);
   return <section>
-    <h2>按领域管理研究权限</h2>
-    <p>可查作品和评论、登记观察目标、采集单篇作品并发起基础研究。研究可能产生模型费用。不会授予巡检、模型配置或团队管理权限。</p>
+    <h2>命令行研究授权</h2>
+    <p>按领域授权后，成员可以查询作品和评论、登记观察目标、采集单篇并发起基础研究。研究可能产生模型费用。巡检、模型配置和团队管理需另行授权。</p>
     {grants.isError ? <p role="alert">授权名单读取失败，请刷新页面。</p> : !grants.data ? <p>正在读取名单…</p> : <>
-      <div className={styles.controls}>
-        <select aria-label="团队成员" value={member} onChange={e => selectMember(e.target.value)}>
+      <div className={styles.fields}>
+        <label>团队成员
+        <select disabled={pending || !grants.data.members.length} value={member} onChange={e => selectMember(e.target.value)}>
           <option value="">选择成员</option>
           {grants.data.members.map(m => <option value={m.ref} key={m.ref}>{m.name} · {m.email}</option>)}
-        </select>
-        <select aria-label="研究领域" value={domain} onChange={e => selectDomain(e.target.value)}>
+        </select></label>
+        <label>研究领域
+        <select disabled={pending || !domains.length} value={domain} onChange={e => selectDomain(e.target.value)}>
           <option value="">选择领域</option>
           {domains.map(d => <option value={d.domainRef} key={d.domainRef}>{d.name}</option>)}
-        </select>
-        <ActionButton variant="primary" disabled={!domain || !member || pending || grants.data.items.some(i => i.memberRef === member && i.domainRef === domain)} onClick={() => void update(member, domain, true)}>授予研究权限</ActionButton>
+        </select></label>
+        <ActionButton variant="primary" disabled={!domain || !member || pending || granted} onClick={() => void update(member, domain, true)}>授予研究权限</ActionButton>
       </div>
+      {!grants.data.members.length && <p>暂无可选成员，请先在成员管理中邀请同事并让对方完成激活。</p>}
+      {!domains.length && <p>暂无可用领域，请先启用研究领域。</p>}
+      {granted && <p>该成员已有此领域的研究权限。</p>}
+      {notice && <p role="status">{notice}</p>}
+      <h3>已授权成员</h3>
       {grants.data.items.length === 0 && <p>尚未单独授权成员。</p>}
       {grants.data.items.map(i => <div className={styles.row} key={i.memberRef + i.domainRef}>
         <span>{i.member} · {i.domain}</span>
         <ActionButton disabled={pending} onClick={() => void update(i.memberRef, i.domainRef, false)}>撤销授权</ActionButton>
       </div>)}
     </>}
-    <p role="status">{notice}</p>
-    <a href="/settings/team">返回团队与权限</a>
   </section>;
 }
 
@@ -54,11 +60,11 @@ function Install() {
     catch { setLabel('请选中命令复制'); }
   }
   return <section>
-    <h2>在苹果芯片的电脑上安装</h2>
-    <p>在终端粘贴并执行下方命令。安装器会核对程序，配置命令路径，安装智能助手技能，并打开浏览器供你确认登录。</p>
+    <h2>安装命令行工具</h2>
+    <p>适用于搭载苹果芯片的电脑。在终端执行下方命令，安装工具和助手技能。浏览器打开后，核对配对码并确认登录。</p>
     <pre>{command}</pre>
     <ActionButton variant="primary" onClick={() => void copy()}>{label}</ActionButton>
-    <h2>登录后，新开一个终端窗口</h2>
+    <h3>登录后，新开一个终端窗口</h3>
     <p>运行 <code>lgi whoami</code> 查看身份和研究范围。运行 <code>lgi domains list</code> 查看可用领域，用 <code>lgi use 领域名</code> 设为默认。</p>
     <p>重启智能助手后，可以直接说「查看本周选题，解释第一条为什么入选」。研究员也可复制一篇分享文案，运行 <code>lgi research --clipboard</code> 预览，确认后再提交。</p>
   </section>;
@@ -87,6 +93,18 @@ function Approval({ challenge }: { challenge: string }) {
   </section>;
 }
 
+export function TeamCliPanel() {
+  const session = useQuery({ queryKey: ['cli-profile'], queryFn: identity, retry: false });
+  return <div className={styles.panel} role="region" aria-label="命令行工具与研究授权" tabIndex={0}>
+    {session.isPending ? <p>正在核对身份…</p> : session.isError ? <p role="alert">无法核对当前身份，请刷新页面。</p>
+      : session.data.role === 'admin' ? <Grants domains={session.data.domains} /> : <p>仅管理员可管理研究授权。</p>}
+    <div>
+      <Install />
+      <a href="/cli" target="_blank" rel="noreferrer">打开同事安装页</a>
+    </div>
+  </div>;
+}
+
 export function CliPage() {
   const [challenge, setChallenge] = useState(() => window.location.hash.slice(1));
   useEffect(() => {
@@ -98,8 +116,10 @@ export function CliPage() {
   const person = session.data;
   const anonymous = session.error instanceof ApiError && session.error.failure.kind === 'http' && session.error.failure.status === 401;
   return <main className={styles.page}>
+    <div className={styles.content}>
     <header>灵感智能  / 命令行工具  0.3.0</header>
     <h1>{challenge ? '授权这台电脑' : '团队命令行工具'}</h1>
+    {!challenge && person?.role === 'admin' && <a href="/settings/team#cli">前往团队与权限管理命令行研究授权</a>}
     {!challenge && <Install />}
     {session.isPending ? <p>正在核对身份…</p> : anonymous ? <section>
       <h2>用本人的团队账号登录</h2>
@@ -111,7 +131,8 @@ export function CliPage() {
         <h2>{person.displayName} · {person.role === 'admin' ? '管理员' : person.domains.length ? '研究员' : '团队成员'}</h2>
         <p>{person.role === 'admin' ? '拥有管理员权限，包含团队管理和模型配置。' : person.domains.length ? '可研究的领域包括 ' + person.domains.map(d => d.name).join('、') : '可查询周选题与发布记录。如需采集和研究，请联系管理员授权。'}</p>
       </section>
-      {challenge ? (/^[a-f0-9]{64}$/.test(challenge) ? <Approval key={challenge} challenge={challenge} /> : <p>授权链接不完整，请重新运行登录命令。</p>) : person.role === 'admin' && <Grants domains={person.domains} />}
+      {challenge ? (/^[a-f0-9]{64}$/.test(challenge) ? <Approval key={challenge} challenge={challenge} /> : <p>授权链接不完整，请重新运行登录命令。</p>) : null}
     </>}
+    </div>
   </main>;
 }
