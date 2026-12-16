@@ -58,6 +58,7 @@ function CreationEntry() {
 }
 
 const router = createBrowserRouter([{ errorElement: <PageLoadFailure />, children: [
+  { path: '/cli', HydrateFallback: () => <p role="status">正在打开命令行工具…</p>, lazy: async () => ({ Component: (await import('../pages/settings/CliPage')).CliPage }) },
   { path: '/login', element: <Suspense fallback={<p role="status">正在打开工作台入口…</p>}><LoginPage /></Suspense> },
   { path: INVITATION_ACCEPT_PATH, HydrateFallback: () => <p role="status">正在打开团队邀请…</p>, lazy: async () => ({ Component: (await import('../pages/login/AcceptInvitationPage')).AcceptInvitationPage }) },
   { path: PASSWORD_RESET_PATH, HydrateFallback: () => <p role="status">正在打开密码重设…</p>, lazy: async () => ({ Component: (await import('../pages/login/PasswordResetPage')).PasswordResetPage }) },

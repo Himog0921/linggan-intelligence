@@ -1,0 +1,33 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, expect, it, vi } from 'vitest';
+import { CliPage } from './CliPage';
+
+const profile = { member: { role: 'operator', displayName: '示例成员' }, researchDomains: [] };
+const reply = (body: unknown) => new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } });
+function mount() {
+  return render(<QueryClientProvider client={new QueryClient()}><CliPage /></QueryClientProvider>);
+}
+afterEach(() => { window.history.replaceState(null, '', '/'); vi.unstubAllGlobals(); });
+it('普通成员可看到安装方式，不能更改授权', async () => {
+  const send = vi.fn().mockResolvedValueOnce(reply(profile));
+  vi.stubGlobal('fetch', send);
+  mount();
+  expect(await screen.findByText('复制安装命令')).toBeTruthy();
+  expect(await screen.findByText(/示例成员/)).toBeTruthy();
+  expect(screen.queryByText('授予研究权限')).toBeNull();
+  expect(send).toHaveBeenCalledTimes(1);
+});
+it('配对页面经本人确认后才提交，授权后清除地址片段', async () => {
+  const hash = 'a1b2c3d4'.repeat(8);
+  window.history.replaceState(null, '', '/cli#' + hash);
+  const send = vi.fn().mockResolvedValueOnce(reply(profile)).mockResolvedValueOnce(reply({ state: 'approved' }));
+  vi.stubGlobal('fetch', send);
+  mount();
+  expect(await screen.findByText('A1B2C3D4')).toBeTruthy();
+  expect(send).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByText('确认授权'));
+  expect(await screen.findByText(/授权已确认/)).toBeTruthy();
+  expect(window.location.hash).toBe('');
+  expect(send.mock.calls[1]?.[1].body).toBe(JSON.stringify({ challenge: hash }));
+});

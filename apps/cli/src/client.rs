@@ -7,6 +7,14 @@ use reqwest::{
 use security_framework::passwords::{
     delete_generic_password, get_generic_password, set_generic_password,
 };
+#[cfg(target_os = "macos")]
+fn service() -> String {
+    std::env::var("LGI_PROFILE")
+        .ok()
+        .filter(|p| !p.is_empty())
+        .map(|p| format!("linggan.lgi.{p}"))
+        .unwrap_or_else(|| "linggan.lgi".into())
+}
 pub struct Api {
     http: Client,
     pub(super) base: String,
@@ -35,7 +43,7 @@ impl Api {
         let token = std::env::var("LGI_SESSION").ok().filter(|s| !s.is_empty());
         #[cfg(target_os = "macos")]
         let token = token.or_else(|| {
-            get_generic_password("linggan.lgi", &base)
+            get_generic_password(&service(), &base)
                 .ok()
                 .and_then(|v| String::from_utf8(v).ok())
         });
@@ -116,13 +124,20 @@ impl Api {
                 let v = self.post("/api/local/auth/logout", json!({}))?;
                 #[cfg(target_os = "macos")]
                 if std::env::var_os("LGI_SESSION").is_none() {
-                    let _ = delete_generic_password("linggan.lgi", &self.base);
+                    let _ = delete_generic_password(&service(), &self.base);
                 }
                 Ok(v)
             }
             Auth::Login {
+                email: None,
+                password_stdin: false,
+                password: false,
+                no_open,
+            } => self.browser(*no_open),
+            Auth::Login {
                 email,
                 password_stdin,
+                ..
             } => {
                 let email = match email {
                     Some(v) => v.clone(),
@@ -144,24 +159,61 @@ impl Api {
                     "/api/local/auth/login",
                     Some(&json!({"email":email,"password":pass})),
                 )?;
-                let token = res
-                    .headers()
-                    .get(SET_COOKIE)
-                    .and_then(|v| v.to_str().ok())
-                    .and_then(|v| v.split(';').next())
-                    .and_then(|v| v.strip_prefix("linggan_ops_session="))
-                    .ok_or((3, "未取得会话".into()))?;
-                #[cfg(target_os = "macos")]
-                set_generic_password("linggan.lgi", &self.base, token.as_bytes())
-                    .map_err(|_| (3, "无法保存到系统钥匙串".into()))?;
-                #[cfg(not(target_os = "macos"))]
-                {
-                    let _ = token;
-                    return Err(bad("当前系统请使用 LGI_SESSION"));
-                }
+                self.save(&res)?;
                 decode(res)
             }
         }
+    }
+    fn save(&self, res: &Response) -> Result<()> {
+        let token = res
+            .headers()
+            .get(SET_COOKIE)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.split(';').next())
+            .and_then(|v| v.strip_prefix("linggan_ops_session="))
+            .ok_or((3, "未取得会话".into()))?;
+        #[cfg(target_os = "macos")]
+        set_generic_password(&service(), &self.base, token.as_bytes())
+            .map_err(|_| (3, "无法保存到系统钥匙串".into()))?;
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = token;
+            return Err(bad("当前系统请使用 LGI_SESSION"));
+        }
+        #[cfg(target_os = "macos")]
+        Ok(())
+    }
+    pub fn browser(&self, no_open: bool) -> Result<Value> {
+        use sha2::{Digest, Sha256};
+        if std::env::var_os("LGI_SESSION").is_some() {
+            return Err(bad("请先取消 LGI_SESSION 环境变量，再使用网页登录"));
+        }
+        let verifier = Uuid::new_v4();
+        let challenge = hex::encode(Sha256::digest(verifier.to_string().as_bytes()));
+        let url = format!("{}/cli#{challenge}", self.base);
+        eprintln!(
+            "请在本人浏览器核对配对码 {} 并在五分钟内确认授权\n{url}",
+            challenge[..8].to_uppercase()
+        );
+        if !no_open && cfg!(target_os = "macos") {
+            let _ = std::process::Command::new("open").arg(&url).status();
+        }
+        let started = Instant::now();
+        while started.elapsed() < Duration::from_secs(300) {
+            let res = self.request(
+                "/api/local/auth/cli/exchange",
+                Some(&json!({"verifier":verifier})),
+            )?;
+            if res.headers().contains_key(SET_COOKIE) {
+                self.save(&res)?;
+                return decode(res);
+            }
+            if decode(res)?["state"] != "pending" {
+                return Err(bad("浏览器授权回执无法识别"));
+            }
+            std::thread::sleep(Duration::from_secs(2));
+        }
+        Err((7, "授权等待超时，请重新运行 lgi login".into()))
     }
     pub fn domain(&self, name: &str) -> Result<Uuid> {
         let v = self

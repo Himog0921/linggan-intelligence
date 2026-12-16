@@ -4,6 +4,7 @@ mod doctor;
 mod input;
 mod patrol;
 mod read;
+mod team;
 use args::*;
 use clap::{CommandFactory, FromArgMatches};
 use client::{Api, enc, id};
@@ -21,7 +22,7 @@ fn result(status: &str, data: Value) -> Value {
 fn main() -> std::process::ExitCode {
     let json_mode = std::env::args().any(|a| a == "--json");
     let mut name = String::new();
-    let res = parse(&mut name).and_then(|a| execute(&a));
+    let res = parse(&mut name).and_then(team::dispatch);
     let mut v = match res {
         Ok(v) => v,
         Err((code, message)) => result(
@@ -63,6 +64,10 @@ fn main() -> std::process::ExitCode {
     std::process::ExitCode::from(exit)
 }
 fn display(v: &Value) {
+    if v["data"]["researchDomains"].is_array() {
+        team::display_account(v);
+        return;
+    }
     if v["command"] == "doctor" && v["data"]["checks"].is_array() {
         return doctor::display(&v["data"]);
     }
@@ -147,7 +152,15 @@ fn display(v: &Value) {
     println!("{}", serde_json::to_string_pretty(data).unwrap())
 }
 fn parse(name: &mut String) -> Result<Args> {
-    let mut m = Args::command().try_get_matches().map_err(|e| {
+    let mut argv: Vec<_> = std::env::args_os().collect();
+    if argv.get(1).is_some_and(|a| a == "jobs")
+        && argv
+            .get(2)
+            .is_none_or(|a| a == "--json" || a == "--domain" || a == "--limit")
+    {
+        argv.insert(2, "list".into());
+    }
+    let mut m = Args::command().try_get_matches_from(argv).map_err(|e| {
         if !e.use_stderr() {
             e.exit()
         }
@@ -179,16 +192,22 @@ fn capabilities(filter: &Option<String>) -> Result<Value> {
                 continue;
             }
             let effect = match name.as_str() {
-                "works collect" => "external_capture",
+                "research" | "collect" | "works collect" => "external_capture",
                 "l1 run" => "model",
                 "jobs resume" => "resume",
-                "targets add" | "patrol enable" | "patrol pause" | "patrol resume" => "write",
-                "auth login" | "auth logout" => "session",
+                "watch" | "targets add" | "patrol enable" | "patrol pause" | "patrol resume" => {
+                    "write"
+                }
+                "login" | "auth login" | "auth logout" => "session",
+                "use" | "setup" => "configuration",
                 _ => "read",
             };
             let role = match group.get_name() {
-                "domains" | "topics" | "ops" => "member",
-                "auth" | "capabilities" | "doctor" => "public",
+                "whoami" | "use" | "domains" | "topics" | "ops" => "member",
+                "setup" | "login" | "auth" | "capabilities" | "doctor" => "public",
+                "targets" if name == "targets show" => "admin",
+                "targets" | "research" | "watch" | "collect" | "result" | "jobs" | "works"
+                | "l1" | "search" | "comments" => "researcher",
                 _ => "admin",
             };
             let options: Vec<_> = leaf
@@ -292,10 +311,14 @@ fn execute(args: &Args) -> Result<Value> {
     }
     let member = api.auth(&Auth::Status)?;
     if member["member"]["role"] != "admin"
-        && !matches!(args.cmd, Cmd::Domains(_) | Cmd::Topics(_) | Cmd::Ops(_))
+        && matches!(
+            args.cmd,
+            Cmd::Patrol(_) | Cmd::System(_) | Cmd::Targets(Targets::Show { .. })
+        )
     {
         return Err((3, "需要管理员权限".into()));
     }
+    let fallback = team::current(&api, &member);
     let folder = match &args.cmd {
         Cmd::Domains(_) => {
             return Ok(result(
@@ -333,7 +356,8 @@ fn execute(args: &Args) -> Result<Value> {
         _ => args
             .domain
             .as_deref()
-            .ok_or_else(|| bad("请指定 --domain"))?,
+            .or(fallback.as_deref())
+            .ok_or_else(|| bad("请指定 --domain 或执行 lgi use 领域名"))?,
     };
     if folder == "all" && matches!(args.cmd, Cmd::Ops(_)) {
         return read::run(&api, Uuid::nil(), &args.cmd);
@@ -389,6 +413,13 @@ fn scoped(api: &Api, d: Uuid, cmd: &Cmd, input: Option<Value>) -> Result<Value> 
                 if mode.apply { "succeeded" } else { "preview" },
                 api.post(&format!("/api/collection/targets{suffix}"), b)?,
             )
+        }
+        Cmd::Result => {
+            let jobs = api.get(&format!("{JOBS}?domainRef={d}&limit=1"))?;
+            let job = jobs["items"][0]["jobRef"]
+                .as_str()
+                .ok_or_else(|| bad("当前领域暂无可读取的单篇任务"))?;
+            api.get(&format!("{JOBS}/{job}"))?
         }
         Cmd::Patrol(p) => patrol::run(api, d, p)?,
         _ => read::run(api, d, cmd)?,

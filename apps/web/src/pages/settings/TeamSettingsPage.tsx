@@ -299,7 +299,7 @@ export function TeamSettingsPage() {
     }
   }
   return <OpsFrame section="team" domain="all" scope={null} manageTeam
-    meta={<><span>邀请与重设链接不发邮件</span><span>角色与分组调整立即生效</span></>}>
+    meta={<><a href="/cli">命令行研究授权</a><span>邀请与重设链接不发邮件</span><span>角色与分组调整立即生效</span></>}>
     <main className={c('ops-main')} aria-labelledby="team-settings-title">
       <h1 id="team-settings-title" className="v7-sr-only" tabIndex={-1}>团队与权限</h1>
       {inviteNotice ? <p className={c('ops-task-result')} role="status">{inviteNotice}</p> : null}

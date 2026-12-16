@@ -99,32 +99,78 @@ async fn public_team_access_requires_live_session_and_preserves_inner_origin_gua
     );
     let sync_path = "/api/local/ops/publication-syncs";
     let publication = Uuid::new_v4();
-    let command = |request| serde_json::json!({
-        "idempotencyKey": request, "publicationRefs": [publication],
-    }).to_string();
+    let command = |request| {
+        serde_json::json!({
+            "idempotencyKey": request, "publicationRefs": [publication],
+        })
+        .to_string()
+    };
     let operator_request = Uuid::new_v4();
     let operator_sync = public_request(
-        "POST", sync_path, Some(&operator_cookie), &command(operator_request),
+        "POST",
+        sync_path,
+        Some(&operator_cookie),
+        &command(operator_request),
     );
     let operator_sync = app.clone().oneshot(operator_sync).await.unwrap();
     assert_eq!(operator_sync.status(), StatusCode::CREATED);
     let receipt_path = format!("{sync_path}/{operator_request}");
     let own_receipt = public_request("GET", &receipt_path, Some(&operator_cookie), "");
-    assert_eq!(app.clone().oneshot(own_receipt).await.unwrap().status(), StatusCode::OK);
+    assert_eq!(
+        app.clone().oneshot(own_receipt).await.unwrap().status(),
+        StatusCode::OK
+    );
 
     let admin_request = Uuid::new_v4();
-    let admin_sync = public_request("POST", sync_path, Some(&admin_cookie), &command(admin_request));
-    assert_eq!(app.clone().oneshot(admin_sync).await.unwrap().status(), StatusCode::CREATED);
+    let admin_sync = public_request(
+        "POST",
+        sync_path,
+        Some(&admin_cookie),
+        &command(admin_request),
+    );
+    assert_eq!(
+        app.clone().oneshot(admin_sync).await.unwrap().status(),
+        StatusCode::CREATED
+    );
     let admin_receipt = format!("{sync_path}/{admin_request}");
     let foreign_receipt = public_request("GET", &admin_receipt, Some(&operator_cookie), "");
-    assert_eq!(app.clone().oneshot(foreign_receipt).await.unwrap().status(), StatusCode::NOT_FOUND);
+    assert_eq!(
+        app.clone().oneshot(foreign_receipt).await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
     let administrator_receipt = public_request("GET", &receipt_path, Some(&admin_cookie), "");
-    assert_eq!(app.clone().oneshot(administrator_receipt).await.unwrap().status(), StatusCode::OK);
-    let mut cross_origin = public_request("POST", sync_path, Some(&operator_cookie), &command(Uuid::new_v4()));
-    cross_origin.headers_mut().insert(header::ORIGIN, HeaderValue::from_static("https://outside.example.com"));
-    assert_eq!(app.clone().oneshot(cross_origin).await.unwrap().status(), StatusCode::FORBIDDEN);
-    let sync_admin_path = public_request("POST", "/api/local/collection/authorizations", Some(&operator_cookie), "{}");
-    assert_eq!(app.clone().oneshot(sync_admin_path).await.unwrap().status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        app.clone()
+            .oneshot(administrator_receipt)
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::OK
+    );
+    let mut cross_origin = public_request(
+        "POST",
+        sync_path,
+        Some(&operator_cookie),
+        &command(Uuid::new_v4()),
+    );
+    cross_origin.headers_mut().insert(
+        header::ORIGIN,
+        HeaderValue::from_static("https://outside.example.com"),
+    );
+    assert_eq!(
+        app.clone().oneshot(cross_origin).await.unwrap().status(),
+        StatusCode::FORBIDDEN
+    );
+    let sync_admin_path = public_request(
+        "POST",
+        "/api/local/collection/authorizations",
+        Some(&operator_cookie),
+        "{}",
+    );
+    assert_eq!(
+        app.clone().oneshot(sync_admin_path).await.unwrap().status(),
+        StatusCode::FORBIDDEN
+    );
     let operator_unsafe = public_request(
         "POST",
         "/api/local/comment-research/v2/preview",
@@ -1364,6 +1410,9 @@ pub(super) async fn stored_session(
     .unwrap();
     format!("linggan_ops_session={token}")
 }
+
+#[path = "cli_team_tests.rs"]
+mod cli_team;
 
 #[path = "ops_auth_concurrency_tests.rs"]
 mod concurrency;

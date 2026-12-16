@@ -97,10 +97,13 @@ async fn request_read(
     axum::extract::Path(request): axum::extract::Path<Uuid>,
     Query(q): Query<Selection>,
 ) -> Response {
-    let db = match super::note_jobs::access(&s, &headers).await {
-        Ok((db, _)) => db,
-        Err(e) => return e,
-    };
+    let db =
+        match super::note_jobs::access(&s, &headers, super::note_jobs::Scope::Domain(q.domain_ref))
+            .await
+        {
+            Ok((db, _)) => db,
+            Err(e) => return e,
+        };
     super::ai_settings::respond(
         owner::read_request(db, q.domain_ref, q.work_ref, None, Some(request)).await,
     )

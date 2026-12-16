@@ -19,6 +19,38 @@ pub struct Args {
 }
 #[derive(Subcommand)]
 pub enum Cmd {
+    /// 安装智能助手技能并通过浏览器登录
+    Setup {
+        #[arg(long)]
+        skip_login: bool,
+        #[arg(long)]
+        no_open: bool,
+    },
+    /// 通过网页确认授权
+    Login {
+        #[arg(long)]
+        no_open: bool,
+    },
+    /// 查看登录身份、默认领域与研究授权
+    Whoami,
+    /// 为当前账号设置默认领域
+    Use { domain_name: String },
+    /// 预览或提交一篇笔记并等待 L1 研究
+    Research(Quick),
+    /// 预览或采集单篇笔记
+    Collect(Quick),
+    /// 登记作者或关键词，不启动巡检
+    Watch {
+        #[arg(conflicts_with = "keyword", required_unless_present = "keyword")]
+        creator: Option<String>,
+        #[arg(short = 'k', long)]
+        keyword: Option<String>,
+        #[command(flatten)]
+        mode: Apply,
+    },
+    /// 查看本领域最近一次单篇任务
+    Result,
+
     /// 只读检查身份、服务版本、工位、媒体和 L1 配置，不采集或调用模型
     Doctor {
         /// 指定需要检查的操作，默认检查全部
@@ -73,6 +105,19 @@ pub enum Cmd {
     Ops(Ops),
 }
 #[derive(clap::Args)]
+pub struct Quick {
+    #[arg(conflicts_with_all=["stdin","clipboard"],required_unless_present_any=["stdin","clipboard"])]
+    pub link: Option<String>,
+    #[arg(long, conflicts_with = "clipboard")]
+    pub stdin: bool,
+    #[arg(long)]
+    pub clipboard: bool,
+    #[arg(long)]
+    pub add_author: bool,
+    #[command(flatten)]
+    pub submit: Submit,
+}
+#[derive(clap::Args)]
 pub struct Apply {
     #[arg(long, help = "执行已授权的动作")]
     pub apply: bool,
@@ -102,6 +147,11 @@ pub struct Page {
 #[derive(Subcommand)]
 pub enum Auth {
     Login {
+        /// 兼容旧版终端密码登录
+        #[arg(long)]
+        password: bool,
+        #[arg(long)]
+        no_open: bool,
         #[arg(long)]
         email: Option<String>,
         #[arg(long)]

@@ -98,13 +98,25 @@ pub fn run(api: &Api, args: &Args, intent: &str) -> Result<Value> {
             "未取得有效响应，请核对服务地址和网络",
         )),
     }
+    let research = role.is_some()
+        && role != Some("admin")
+        && api.get("/api/local/auth/cli").ok().is_some_and(|p| {
+            p["researchDomains"].as_array().is_some_and(|ds| {
+                ds.iter().any(|d| {
+                    args.domain
+                        .as_ref()
+                        .is_none_or(|name| d["domainRef"] == *name || d["name"] == *name)
+                })
+            })
+        });
     checks.push(match role {
+        Some(_) if research => check("identity", "身份", "ok", "研究员"),
         Some("admin") => check("identity", "身份", "ok", "管理员"),
         Some(_) => check(
             "identity",
             "身份",
             "blocked",
-            "已登录，单篇任务需要管理员权限",
+            "账号已登录，当前范围未授予研究权限，可查询领域、选题和发布记录",
         ),
         None if matches!(member, Err((3, _))) => check(
             "identity",
@@ -114,7 +126,7 @@ pub fn run(api: &Api, args: &Args, intent: &str) -> Result<Value> {
         ),
         None => check("identity", "身份", "unknown", "未核实身份"),
     });
-    if role != Some("admin") {
+    if role != Some("admin") && !research {
         return Ok(report(data, checks, intent));
     }
     inspect_service(api, args, &mut data, &mut checks);
@@ -136,6 +148,7 @@ fn inspect_service(api: &Api, args: &Args, data: &mut Value, checks: &mut Vec<Va
     }
     let remote = api.get(&path);
     let info = remote.as_ref().unwrap_or(&Value::Null);
+    data["signals"] = info["signals"].clone();
     data["migration"] = info["schema"]["version"].clone();
     data["contract"] = info["contract"].clone();
     data["l1Gaps"] = info["l1Gaps"].clone();
@@ -187,9 +200,12 @@ fn inspect_service(api: &Api, args: &Args, data: &mut Value, checks: &mut Vec<Va
 }
 
 fn inspect_workers(api: &Api, data: &mut Value, checks: &mut Vec<Value>) {
-    let readiness = api
-        .get("/api/local/automation/readiness")
-        .unwrap_or(Value::Null);
+    let readiness = if data["role"] != "admin" {
+        json!({"signals":data["signals"]})
+    } else {
+        api.get("/api/local/automation/readiness")
+            .unwrap_or(Value::Null)
+    };
     data["evaluatedAt"] = readiness["evaluatedAt"].clone();
     for (key, label, signal) in [
         ("station", "采集工位", "execution_stations"),

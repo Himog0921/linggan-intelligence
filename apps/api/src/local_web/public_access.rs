@@ -120,7 +120,7 @@ fn is_local_host(host: &str) -> bool {
 /// anonymous HTML document is allowed here; credential submission remains a same-origin POST.
 fn linked_credential_page(method: &Method, path: &str, headers: &HeaderMap) -> bool {
     method == Method::GET
-        && matches!(path, "/invite/accept" | "/password-reset")
+        && matches!(path, "/cli" | "/invite/accept" | "/password-reset")
         && !headers.contains_key(header::ORIGIN)
         && headers
             .get("sec-fetch-site")
@@ -134,12 +134,23 @@ fn linked_credential_page(method: &Method, path: &str, headers: &HeaderMap) -> b
 }
 
 fn anonymous_path(method: &Method, path: &str) -> bool {
-    (method == Method::GET && matches!(path, "/" | "/login" | "/invite/accept" | "/password-reset"))
+    (method == Method::GET
+        && matches!(
+            path,
+            "/cli"
+                | "/cli/install.sh"
+                | "/cli/lgi-macos-arm64"
+                | "/"
+                | "/login"
+                | "/invite/accept"
+                | "/password-reset"
+        ))
         || (method == Method::GET && path.starts_with("/ui-assets/"))
         || (method == Method::POST
             && matches!(
                 path,
-                "/api/local/auth/login"
+                "/api/local/auth/cli/exchange"
+                    | "/api/local/auth/login"
                     | "/api/local/auth/logout"
                     | "/api/local/auth/invitations/accept"
                     | "/api/local/auth/password-reset/accept"
@@ -289,6 +300,18 @@ pub(super) async fn guard(
                     Ok(member)
                         if member.role == "admin"
                             || member_path(request.method(), path)
+                            || super::note_jobs::member_route(request.method(), path)
+                            || (request.method() == Method::GET
+                                && path == "/api/local/auth/cli")
+                            || (request.method() == Method::POST
+                                && path == "/api/local/auth/cli/approve")
+                            || super::note_jobs::research_read(
+                                &state,
+                                &member,
+                                request.method(),
+                                request.uri(),
+                            )
+                            .await
                             || path == "/api/local/auth/logout" => {}
                     Ok(_) => return StatusCode::FORBIDDEN.into_response(),
                     Err(response) => return response,
@@ -426,7 +449,10 @@ mod tests {
                 format!("/api/local/opportunity/v2/problems/{problem}/supply-disputes"),
             ),
         ] {
-            assert!(member_path(&method, &path), "expected member access: {method} {path}");
+            assert!(
+                member_path(&method, &path),
+                "expected member access: {method} {path}"
+            );
         }
         for (method, path) in [
             (Method::GET, "/corpus/evidence".to_owned()),
@@ -475,7 +501,10 @@ mod tests {
                 format!("/api/local/opportunity/v2/domains/{id}/manual-seeds/{problem}"),
             ),
         ] {
-            assert!(!member_path(&method, &path), "expected member denial: {method} {path}");
+            assert!(
+                !member_path(&method, &path),
+                "expected member denial: {method} {path}"
+            );
         }
     }
 

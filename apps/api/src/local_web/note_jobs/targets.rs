@@ -14,11 +14,11 @@ pub(super) async fn preview(
     h: HeaderMap,
     Json(i): Json<Add>,
 ) -> Reply {
-    let (db, _) = access(&s, &h).await?;
+    let (db, _) = access(&s, &h, Scope::Domain(i.domain_ref)).await?;
     apply(db, i, false).await
 }
 pub(super) async fn add(State(s): State<LocalWebState>, h: HeaderMap, Json(i): Json<Add>) -> Reply {
-    let (db, actor) = access(&s, &h).await?;
+    let (db, actor) = access(&s, &h, Scope::Domain(i.domain_ref)).await?;
     let fingerprint = hex::encode(Sha256::digest(json!(i).to_string()));
     let key = i.request_id;
     if let Some((old,result))=sqlx::query_as::<_,(String,Value)>("SELECT fingerprint,result FROM linggan_target_add_receipt WHERE actor_ref=$1 AND request_id=$2").bind(actor).bind(key).fetch_optional(db.pool()).await.map_err(db_error)?{

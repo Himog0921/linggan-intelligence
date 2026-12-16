@@ -21,6 +21,7 @@ use std::{path::PathBuf, sync::Arc};
 /// 由 React 应用提供的正式页面。必须与 `apps/web/src/app/pages.ts` 逐项相同（前端测试对照）。
 const REACT_PAGES: &[&str] = &[
     "/login",
+    "/cli",
     "/invite/accept",
     "/password-reset",
     "/settings/models",
@@ -146,7 +147,8 @@ pub(super) fn routes_for<S: Clone + Send + Sync + 'static>(config: WebAppConfig)
         get(|| async { Redirect::temporary("/settings/models") }),
     );
     for page in REACT_PAGES {
-        if *page == "/login"
+        if *page == "/cli"
+            || *page == "/login"
             || *page == "/invite/accept"
             || *page == "/password-reset"
             || AUTHENTICATED_REACT_PAGES.contains(page)
@@ -161,6 +163,7 @@ pub(super) fn routes_for<S: Clone + Send + Sync + 'static>(config: WebAppConfig)
     }
     pages
         .layer(middleware::from_fn(local_comment_study_guard))
+        .route("/cli", get(public_auth_entry))
         .route("/login", get(public_auth_entry))
         .route("/invite/accept", get(public_auth_entry))
         .route("/password-reset", get(public_auth_entry))

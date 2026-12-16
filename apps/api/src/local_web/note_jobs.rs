@@ -1,4 +1,7 @@
 //! Authenticated, one-note research. Reads never advance a job.
+mod scope;
+pub(super) use scope::{Scope, access};
+pub(super) use scope::{member_route, research_read};
 mod targets;
 mod worker;
 use super::{LocalWebState, ops_auth, ops_native_api::account_profile};
@@ -37,7 +40,7 @@ pub(super) fn routes() -> Router<LocalWebState> {
 type Reply = Result<Json<Value>, Response>;
 fn error(code: &str) -> Response {
     let status = match code {
-        "admin_required" => StatusCode::FORBIDDEN,
+        "research_permission_required" | "admin_required" => StatusCode::FORBIDDEN,
         "job_not_found" => StatusCode::NOT_FOUND,
         "request_conflict" | "job_not_resumable" => StatusCode::CONFLICT,
         "database_unavailable" => StatusCode::SERVICE_UNAVAILABLE,
@@ -47,21 +50,6 @@ fn error(code: &str) -> Response {
 }
 fn db_error(_: sqlx::Error) -> Response {
     error("database_unavailable")
-}
-pub(super) async fn access<'a>(
-    s: &'a LocalWebState,
-    h: &HeaderMap,
-) -> Result<(&'a Database, Uuid), Response> {
-    let actor = ops_auth::current_member(s, h).await?;
-    if actor.role != "admin" {
-        return Err(error("admin_required"));
-    }
-    Ok((
-        s.database
-            .database()
-            .ok_or_else(|| error("database_unavailable"))?,
-        actor.member_ref,
-    ))
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -74,7 +62,7 @@ async fn diagnostics(
     h: HeaderMap,
     Query(q): Query<DiagnosticQuery>,
 ) -> Reply {
-    let (db, _) = access(&s, &h).await?;
+    let (db, _) = access(&s, &h, Scope::Check(q.domain_ref)).await?;
     let schema: Value = sqlx::query_scalar(
         "SELECT jsonb_build_object('version',max(migration_id),
          'noteJobs',to_regclass('linggan_note_job') IS NOT NULL AND to_regclass('collection_direct_note') IS NOT NULL)
@@ -85,8 +73,9 @@ async fn diagnostics(
         None => None,
     };
     let gaps = l1::configuration_gaps(db).await.ok();
+    let signals = scope::signals(db).await;
     Ok(Json(
-        json!({"contract":"note-jobs.v1","schema":schema,"domainActive":domain_active,"l1Gaps":gaps}),
+        json!({"signals":signals,"contract":"note-jobs.v1","schema":schema,"domainActive":domain_active,"l1Gaps":gaps}),
     ))
 }
 
@@ -220,7 +209,7 @@ async fn prepare(
     Ok((intent, locator))
 }
 async fn preview(State(s): State<LocalWebState>, h: HeaderMap, Json(i): Json<Input>) -> Reply {
-    let (db, _) = access(&s, &h).await?;
+    let (db, _) = access(&s, &h, Scope::Domain(i.domain_ref)).await?;
     let mut v = prepare(db, &i, false).await?.0;
     v["mayIncurCost"] = json!(i.l1 || v["automation"] == true);
     v["actions"] = json!({"collect":!v["reuse"].as_bool().unwrap_or(false),"addAuthor":i.add_author,"requestL1":i.l1});
@@ -234,7 +223,7 @@ async fn preview(State(s): State<LocalWebState>, h: HeaderMap, Json(i): Json<Inp
     Ok(Json(v))
 }
 async fn create(State(s): State<LocalWebState>, h: HeaderMap, Json(i): Json<Input>) -> Reply {
-    let (db, actor) = access(&s, &h).await?;
+    let (db, actor) = access(&s, &h, Scope::Domain(i.domain_ref)).await?;
     let key = i
         .request_id
         .filter(|k| !k.is_nil())
@@ -277,7 +266,7 @@ struct Filter {
     limit: Option<i64>,
 }
 async fn list(State(s): State<LocalWebState>, h: HeaderMap, Query(q): Query<Filter>) -> Reply {
-    let (db, actor) = access(&s, &h).await?;
+    let (db, actor) = access(&s, &h, Scope::Domain(q.domain_ref)).await?;
     let jobs:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('jobRef',job_ref,'workRef',work_ref,'status',status,'stage',progress->'stage','asOf',updated_at) FROM linggan_note_job WHERE actor_ref=$1 AND domain_ref=$2 AND ($3::uuid IS NULL OR request_id=$3) ORDER BY created_at DESC LIMIT $4").bind(actor).bind(q.domain_ref).bind(q.request_id).bind(q.limit.unwrap_or(10).clamp(1,100)).fetch_all(db.pool()).await.map_err(db_error)?;
     if q.request_id.is_some() {
         let job = jobs.first().ok_or_else(|| error("job_not_found"))?;
@@ -291,7 +280,7 @@ async fn list(State(s): State<LocalWebState>, h: HeaderMap, Query(q): Query<Filt
     Ok(Json(json!({"items":jobs})))
 }
 async fn show(State(s): State<LocalWebState>, h: HeaderMap, Path(job): Path<Uuid>) -> Reply {
-    let (db, actor) = access(&s, &h).await?;
+    let (db, actor) = access(&s, &h, Scope::Job(job)).await?;
     one(db, actor, job).await
 }
 async fn attach_card(db: &Database, v: &mut Value) -> Result<(), Response> {
@@ -356,7 +345,7 @@ async fn resume(
     Path(job): Path<Uuid>,
     Json(i): Json<Resume>,
 ) -> Reply {
-    let (db, actor) = access(&s, &h).await?;
+    let (db, actor) = access(&s, &h, Scope::Job(job)).await?;
     let old = one(db, actor, job).await?.0;
     let data = &old["data"];
     let fingerprint = hex::encode(Sha256::digest(json!([job, i.link]).to_string()));

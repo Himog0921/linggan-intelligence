@@ -20,6 +20,7 @@ use uuid::Uuid;
 
 mod access;
 mod administration;
+mod cli;
 mod offboarding;
 mod throttle;
 
@@ -29,6 +30,7 @@ const INVITE_TTL_SECONDS: i64 = 604_800;
 
 pub(super) fn routes() -> Router<LocalWebState> {
     Router::new()
+        .merge(cli::routes())
         .route("/api/local/auth/login", post(login))
         .route("/api/local/auth/session", get(session))
         .route("/api/local/auth/logout", post(logout))
@@ -38,10 +40,19 @@ pub(super) fn routes() -> Router<LocalWebState> {
             "/api/local/auth/members/{member_ref}/deactivate",
             post(offboarding::deactivate_member),
         )
-        .route("/api/local/auth/members/{member_ref}/offboarding-preview", get(offboarding::preview))
-        .route("/api/local/auth/deactivations/{request_ref}", get(offboarding::receipt))
+        .route(
+            "/api/local/auth/members/{member_ref}/offboarding-preview",
+            get(offboarding::preview),
+        )
+        .route(
+            "/api/local/auth/deactivations/{request_ref}",
+            get(offboarding::receipt),
+        )
         .route("/api/local/auth/invitations", post(create_invitation))
-        .route("/api/local/auth/invitations/{invite_ref}/revoke", post(revoke_invitation))
+        .route(
+            "/api/local/auth/invitations/{invite_ref}/revoke",
+            post(revoke_invitation),
+        )
         .route(
             "/api/local/auth/invitations/accept",
             post(accept_invitation),
@@ -218,7 +229,22 @@ async fn list_members(State(state): State<LocalWebState>, headers: HeaderMap) ->
     let Some(database) = state.database.database() else {
         return auth_error(StatusCode::SERVICE_UNAVAILABLE, "ops_auth_unavailable");
     };
-    type RosterRow = (Uuid, String, String, String, String, i64, i64, Option<Uuid>, Option<String>, Option<Uuid>, Option<String>, Option<bool>, Option<Uuid>, bool);
+    type RosterRow = (
+        Uuid,
+        String,
+        String,
+        String,
+        String,
+        i64,
+        i64,
+        Option<Uuid>,
+        Option<String>,
+        Option<Uuid>,
+        Option<String>,
+        Option<bool>,
+        Option<Uuid>,
+        bool,
+    );
     let members = sqlx::query_as::<_, RosterRow>(
         "SELECT member.member_ref, member.email_normalized AS email, member.display_name,
                 member.role, member.state, member.version,
@@ -268,13 +294,46 @@ async fn list_members(State(state): State<LocalWebState>, headers: HeaderMap) ->
     .await;
     match members {
         Ok(rows) => {
-            let members = rows.into_iter().map(|(member_ref, email, display_name, role, state,
-                version, current_account_count, invitation_ref, invitation_state, group_ref, group_name,
-                group_has_active_lead, latest_deactivation_ref, ops_test_member)| TeamMemberView {
-                member_ref, email, display_name, role, state, version, current_account_count,
-                invitation_ref, invitation_state, group_ref, group_name, group_has_active_lead, latest_deactivation_ref, ops_test_member,
-            }).collect::<Vec<_>>();
-            management_json(StatusCode::OK, json!({"members":members,"actorMemberRef":actor.member_ref}))
+            let members = rows
+                .into_iter()
+                .map(
+                    |(
+                        member_ref,
+                        email,
+                        display_name,
+                        role,
+                        state,
+                        version,
+                        current_account_count,
+                        invitation_ref,
+                        invitation_state,
+                        group_ref,
+                        group_name,
+                        group_has_active_lead,
+                        latest_deactivation_ref,
+                        ops_test_member,
+                    )| TeamMemberView {
+                        member_ref,
+                        email,
+                        display_name,
+                        role,
+                        state,
+                        version,
+                        current_account_count,
+                        invitation_ref,
+                        invitation_state,
+                        group_ref,
+                        group_name,
+                        group_has_active_lead,
+                        latest_deactivation_ref,
+                        ops_test_member,
+                    },
+                )
+                .collect::<Vec<_>>();
+            management_json(
+                StatusCode::OK,
+                json!({"members":members,"actorMemberRef":actor.member_ref}),
+            )
         }
         Err(_) => unavailable(),
     }
@@ -325,7 +384,9 @@ async fn revoke_invitation(
         Ok(_) => return request_error(StatusCode::FORBIDDEN, "ops_auth_forbidden"),
         Err(response) => return response,
     };
-    let Some(database) = state.database.database() else { return unavailable() };
+    let Some(database) = state.database.database() else {
+        return unavailable();
+    };
     let result = async {
         let mut tx = database.pool().begin().await?;
         if !lock_active_member(&mut tx, &actor).await? {
@@ -850,8 +911,19 @@ async fn issue_session_transaction(
     .map(|_| ())
 }
 
-fn member_identity(member_ref: Uuid, display_name: String, role: String, push_cards_only: bool) -> AuthenticatedMember {
-    AuthenticatedMember { session_ref: None, push_cards_only, member_ref, display_name, role }
+fn member_identity(
+    member_ref: Uuid,
+    display_name: String,
+    role: String,
+    push_cards_only: bool,
+) -> AuthenticatedMember {
+    AuthenticatedMember {
+        session_ref: None,
+        push_cards_only,
+        member_ref,
+        display_name,
+        role,
+    }
 }
 
 fn member_json(member: &AuthenticatedMember) -> Value {
