@@ -304,6 +304,7 @@ pub struct OpsSyncCandidates {
 #[serde(rename_all = "camelCase")]
 struct OpsSyncCandidate {
     r#ref: Uuid,
+    platform: String,
     account_ref: Uuid,
     account_name: String,
     business_date: String,
@@ -315,7 +316,7 @@ struct OpsSyncCandidate {
     queue_state: Option<String>,
 }
 
-/// Cross-page picker. Return only display fields for manageable, native Xiaohongshu notes.
+/// Cross-page picker. Return only display fields for manageable native publications.
 /// The write path still validates each explicitly selected reference independently.
 pub async fn read_ops_sync_candidates_scoped(
     database: &Database,
@@ -384,6 +385,7 @@ pub async fn read_ops_sync_candidates_scoped(
         .iter()
         .map(|row| {
             Ok(OpsSyncCandidate {
+                platform: row.try_get("platform")?,
                 r#ref: row.try_get("publication_ref")?,
                 account_ref: row.try_get("account_ref")?,
                 account_name: row.try_get("account_name")?,

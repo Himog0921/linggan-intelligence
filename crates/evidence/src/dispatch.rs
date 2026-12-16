@@ -1956,7 +1956,10 @@ async fn continue_cached_detail_task(
            AND prior.execution_state='completed' AND lease.station_ref=$3 \
            AND lease.released_at IS NULL AND lease.expires_at>scope_001_now() \
            AND ($4::uuid[] IS NULL OR lease.work_order_ref=ANY($4)) \
-           AND prior_runtime.platform='xhs' AND next_runtime.platform='xhs' \
+           AND prior_runtime.platform=next_runtime.platform \
+           AND (prior_runtime.platform='xhs' OR (prior_runtime.platform='douyin' \
+                AND prior_runtime.task_spec #>> '{capabilitiesRequested,0}'='content_detail' \
+                AND next_runtime.task_spec #>> '{capabilitiesRequested,0}'='media_slots')) \
            AND NULLIF(prior_runtime.task_spec #>> '{target,contentExternalId}','') \
                = next_runtime.task_spec #>> '{target,contentExternalId}' \
            AND next_runtime.task_spec #>> '{capabilitiesRequested,0}' IN ('media_slots','comments','replies') \

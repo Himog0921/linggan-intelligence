@@ -751,7 +751,7 @@ async fn read_receipt_in(
            ) note_images ON images.counts IS NOT NULL
            LEFT JOIN LATERAL (
              SELECT jsonb_build_object(
-                      'ref',p.publication_ref,'accountRef',a.account_ref,'accountName',a.account_name,
+                      'ref',p.publication_ref,'platform',p.platform,'accountRef',a.account_ref,'accountName',a.account_name,
                       'businessDate',coalesce(p.published_business_date,p.native_published_on)::text,
                       'title',CASE WHEN edit.field_overrides ? 'title' THEN edit.field_overrides->>'title'
                                    ELSE title.value END) AS publication,

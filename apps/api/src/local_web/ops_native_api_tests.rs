@@ -3267,7 +3267,6 @@ async fn exercise_publication_sync_author(author_matches: bool, douyin: bool) {
     assert_eq!(projection.is_some(), author_matches);
     if douyin {
         assert_eq!(execution_source_url, format!("https://www.douyin.com/video/{note}"));
-        return;
     }
     if let Some(projection) = &projection {
         assert_eq!(projection.0, publication_ref);
@@ -3332,7 +3331,9 @@ async fn exercise_publication_sync_author(author_matches: bool, douyin: bool) {
             "Ops projection adds an explicit own-use link without rewriting domain usage"
         );
     }
-    let media_dispatch = decide_dispatch(&database, &installation_ref.to_string(), &credential)
+    let media_dispatch = linggan_evidence::decide_dispatch_after_receipt(
+        &database, &installation_ref.to_string(), &credential, douyin.then_some(receipt_ref),
+    )
         .await
         .unwrap();
     let DispatchDecision::Dispatch {
@@ -3369,18 +3370,18 @@ async fn exercise_publication_sync_author(author_matches: bool, douyin: bool) {
             "submissionId":Uuid::new_v4(),
             "capturePackage":{
                 "contractVersion":"linggan.producer.capture-package.v1", "packageRef":media_package_ref,
-                "packageKind":"media_slots", "platform":"xhs",
+                "packageKind":"media_slots", "platform":platform,
                 "observedAt":"2026-10-23T08:01:00Z", "capturedAt":"2026-10-23T08:01:01Z",
                 "coverage":{"target":{"basis":"known_set","contentExternalId":note},"layers":[{
                     "capability":"media_slots","observed":1,"attempted":1,"acquired":0,
                     "verified":0,"failed":0,"notAttempted":0,"unknown":0,
                     "stoppedReason":"media_acquisition_not_started"
                 }]},
-                "records":[{"kind":"media_slot","slotKey":format!("xhs:{note}:image:1"),
+                "records":[{"kind":"media_slot","slotKey":format!("{platform}:{note}:image:1"),
                     "observationRef":observation_ref,"slot":{"role":"image","ordinal":1},
                     "observation":{"externalUri":"https://media.example/ops-sync-cover.jpg",
                         "candidateUris":["https://media.example/ops-sync-cover.jpg"],"observedAt":"2026-10-23T08:01:00Z"},
-                    "sourceObject":{"platform":"xhs","type":"content","externalId":note}}]
+                    "sourceObject":{"platform":platform,"type":"content","externalId":note}}]
             }
         })
         .to_string(),
@@ -3451,7 +3452,7 @@ async fn exercise_publication_sync_author(author_matches: bool, douyin: bool) {
             publication_ref,
             media_package_ref,
             observation_ref,
-            format!("xhs:{note}:image:1")
+            format!("{platform}:{note}:image:1")
         )
     );
     assert_eq!(
@@ -3478,6 +3479,10 @@ async fn exercise_publication_sync_author(author_matches: bool, douyin: bool) {
     assert_eq!(waiting["items"][0]["execution"]["noteImages"]["total"], 1);
     assert_eq!(waiting["items"][0]["execution"]["noteImages"]["pending"], 1);
     assert_first_preview_dispatch(&database, installation_ref, &credential, observation_ref).await;
+    if douyin {
+        assert_eq!(waiting["items"][0]["publication"]["platform"], "douyin");
+        return;
+    }
     // Model a later media-only lease without mutating the real append-only lease history.
     // Also exercise ended work against an older attempt with a receipt but no matching projection.
     let progress: Vec<(String, Uuid)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(

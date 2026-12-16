@@ -1,3 +1,4 @@
+import { platformLabel } from "./format";
 import type { Account } from "./api";
 import { ActionButton } from "../../shared/ActionButton";
 import { formatCountBoundary } from "../../shared/formatting";
@@ -38,7 +39,7 @@ export function SyncIdentity({ item }: { item: Choice }) {
   const label = choiceTitle(item);
   return <div className={styles.identity}>
     <span className={styles.title} title={label}>{label}</span>
-    <span className={styles.meta}>{item.accountName} · 小红书</span>
+    <span className={styles.meta}>{item.accountName}{item.platform && platformLabel[item.platform] ? ` · ${platformLabel[item.platform]}` : null}</span>
   </div>;
 }
 
@@ -46,7 +47,7 @@ export function PickerRows({ picker: p, locked, accounts, repair }: { repair?: (
   if (p.invalid) return <p role="alert">请填写起止日期，结束日期须不早于开始日期。</p>;
   if (p.waiting) return <p role="status">正在读取所有匹配的笔记…</p>;
   if (p.failed) return <p role="alert">未能读取笔记。<ActionButton onClick={() => void p.retry()}>重试</ActionButton></p>;
-  if (!p.items.length) return <p role="status">{p.online ? "该范围没有可同步的小红书笔记，请调整日期或列表筛选。" : "本页没有可同步的笔记，请切换到全部结果或选择日期。"}</p>;
+  if (!p.items.length) return <p role="status">{p.online ? "该范围没有可同步的作品，请调整日期或列表筛选。" : "本页没有可同步的笔记，请切换到全部结果或选择日期。"}</p>;
   return <table className={styles.table} aria-label={p.online ? "跨页发布记录" : "本页发布记录"}>
     <colgroup><col className={styles.index}/><col/><col className={styles.account}/><col className={styles.date}/></colgroup>
     <thead><tr><th className={styles.index} scope="col">选择</th><th scope="col">笔记与账号</th><th scope="col">同步状态</th><th scope="col">发布日期</th></tr></thead>

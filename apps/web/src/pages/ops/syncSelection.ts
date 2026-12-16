@@ -16,7 +16,7 @@ export function hasAuthor(account?: api.Account) {
 }
 export function choice(item: Publication): Choice {
   return {
-    ref: item.ref, accountName: item.account?.name ?? "账号未知", accountRef: item.accountRef ?? "",
+    ref: item.ref, platform: item.platform, accountName: item.account?.name ?? "账号未知", accountRef: item.accountRef ?? "",
     businessDate: item.businessDate, title: publicationBatchTitle(item),
     hasDetail: !!item.sync.lastProjectedAt || item.sync.state === "material_projected",
     hasPreview: item.cover.available,

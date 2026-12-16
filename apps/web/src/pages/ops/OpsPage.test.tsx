@@ -223,6 +223,7 @@ it('lets an operator submit their own visible Xiaohongshu publication and reopen
   expect(dialog.queryByRole('checkbox', { name: '选择：第二篇发布' })).not.toBeInTheDocument();
   expect(dialog.queryByRole('checkbox', { name: '选择：历史迁入发布' })).not.toBeInTheDocument();
   expect(dialog.getByRole('checkbox', { name: '选择：抖音发布' })).not.toBeChecked();
+  expect(dialog.getByRole('row', { name: /抖音发布/ })).toHaveTextContent('· 抖音');
   fireEvent.click(dialog.getByRole('checkbox', { name: '选择：测试发布标题' }));
   fireEvent.click(dialog.getByRole('button', { name: '提交同步（1）' }));
   await dialog.findByText('等待分派');

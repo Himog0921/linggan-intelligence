@@ -49,6 +49,7 @@ describe("OPS-HTTP-001 display contracts", () => {
     expect(accountProfileHref(null, "douyin")).toBeNull();
   });
   it("uses a source-appropriate missing title and omits URL tracking parameters", () => {
+    expect(publicationBatchTitle({ title: null, source: "native", url: "https://www.douyin.com/user/author?modal_id=7123456789012345678" })).toBe("暂无标题 · 7123456789012345678");
     const url = "https://example.test/explore/123?token=tracking";
     expect(publicationBatchTitle({ title: null, source: "native", url })).toBe("暂无标题 · 123");
     expect(publicationBatchTitle({ title: null, source: "imported", url })).toBe("标题未迁入 · 123");

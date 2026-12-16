@@ -11,7 +11,9 @@ export function publicationBatchTitle(item: Pick<Publication, "source" | "title"
   if (item.title?.trim()) return item.title;
   // Show a short locator for untitled works without repeating the URL or tracking parameters.
   const normalized = safeHref(item.url);
-  const locator = normalized ? new URL(normalized).pathname.split("/").filter(Boolean).at(-1) : undefined;
+  const url = normalized ? new URL(normalized) : null;
+  const modal = url?.hostname === "www.douyin.com" ? url.searchParams.get("modal_id") : null;
+  const locator = modal && /^\d{15,22}$/.test(modal) ? modal : url?.pathname.split("/").filter(Boolean).at(-1);
   const missingTitle = item.source === "imported" ? "标题未迁入" : "暂无标题";
   return locator ? `${missingTitle} · ${locator}` : missingTitle;
 }

@@ -212,7 +212,7 @@ function syncReceipt(value: unknown) {
         publication: item.publication === undefined ? undefined : item.publication === null ? null :
           d.decode(item.publication, row => ({
             ref: s(row, "ref"), title: sn(row, "title"), accountRef: s(row, "accountRef"),
-            accountName: s(row, "accountName"), businessDate: s(row, "businessDate"),
+            platform: d.optStr(row, "platform"), accountName: s(row, "accountName"), businessDate: s(row, "businessDate"),
           })),
         needsReview: d.optBool(item, "needsReview"),
         decision: enumeration(item, "decision", ["blocked", "forbidden", "invalid", "conflict", "accepted", "existing"] as const),
@@ -855,6 +855,7 @@ export function syncCandidates(value: unknown) {
     ref: s(item, "ref"),
     accountRef: s(item, "accountRef"),
     accountName: s(item, "accountName"),
+    platform: d.optStr(item, "platform"),
     businessDate: s(item, "businessDate"),
     title: sn(item, "title"),
     hasDetail: b(item, "hasDetail"),
