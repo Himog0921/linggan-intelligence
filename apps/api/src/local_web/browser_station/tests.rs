@@ -607,3 +607,41 @@ async fn public_browser_media_is_fenced_and_replays_after_completion() {
             .unwrap();
     assert_eq!(state, "completed");
 }
+
+#[tokio::test]
+#[ignore = "requires an isolated PostgreSQL database with collection governance enabled"]
+async fn public_browser_manual_slider_requires_pairing_and_counts_distinct_events() {
+    let database = proof_database().await;
+    let app = application(&database);
+    let device = Device::new();
+    let path = "/api/browser/v1/detail-risk";
+    let mut event = json!({"detectorVersion":"xhs-slider.v1", "riskSignalId":Uuid::new_v4()});
+    assert_eq!(
+        send(&app, path, None, event.clone()).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    let station = register_station(&database, "滑块冷却验证", 10)
+        .await
+        .unwrap();
+    let code = issue_browser_pairing_code(&database, station, Uuid::new_v4())
+        .await
+        .unwrap();
+    assert_eq!(pair(&app, &code, &device).await.0, StatusCode::OK);
+    let mut generic = event.clone();
+    generic["detectorVersion"] = json!("xhs-risk-interstitial.v1");
+    assert_eq!(
+        send(&app, path, Some(&device), generic).await.0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    for count in [1, 1, 2] {
+        if count == 2 {
+            event["riskSignalId"] = json!(Uuid::new_v4());
+        }
+        let (status, body) = send(&app, path, Some(&device), event.clone()).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["outcome"], "recorded");
+        assert_eq!(body["consecutiveCount"], count);
+        assert_eq!(body["cooldownActive"], count == 2);
+        assert_eq!(body["cooldownUntil"].is_string(), count == 2);
+    }
+}
