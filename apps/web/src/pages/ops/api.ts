@@ -196,6 +196,7 @@ const syncState = (r: R, key: string) => enumeration(r, key, [
   "receipt_accepted",
   "material_projected",
   "author_mismatch",
+  "detail_page_unavailable",
   "no_qualified_result",
   "stopped",
   "chain_unavailable",

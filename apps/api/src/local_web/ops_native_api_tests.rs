@@ -3481,6 +3481,27 @@ async fn exercise_publication_sync_author(author_matches: bool, douyin: bool) {
     assert_first_preview_dispatch(&database, installation_ref, &credential, observation_ref).await;
     if douyin {
         assert_eq!(waiting["items"][0]["publication"]["platform"], "douyin");
+        // A later terminal read has no new projection. The prior preview must not
+        // hide the page failure or count as a new receipt.
+        let states: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "WITH collection_work_order AS (
+                 SELECT $1::uuid AS work_order_ref,'completed' AS queue_state
+             ), collection_work_order_lease_task AS (
+                 SELECT lease_ref,task_id,'unavailable' AS execution_state,sequence_no
+                 FROM collection_work_order_lease_task WHERE task_id=$2
+             ), collection_work_order_lease_task_dispatch_failure AS (
+                 SELECT $2::uuid AS task_id,'page_unavailable' AS failure_code,
+                        'unavailable' AS failure_disposition
+             ), linggan_runtime_attempt AS (
+                 SELECT * FROM linggan_runtime_attempt WHERE false
+             ) SELECT {OPS_SYNC_STATE}
+               FROM linggan_ops_publication_sync_item item
+               {OPS_SYNC_DETAIL_JOINS}
+               WHERE item.request_ref=$3"
+        )))
+        .bind(work_order_ref).bind(task_id).bind(accepted_request_ref)
+        .fetch_all(database.pool()).await.unwrap();
+        assert_eq!(states, ["detail_page_unavailable"]);
         return;
     }
     // Model a later media-only lease without mutating the real append-only lease history.

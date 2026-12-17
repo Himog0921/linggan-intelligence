@@ -196,6 +196,7 @@ export const syncLabels: Record<Publication["sync"]["state"], string> = {
   receipt_accepted: "回执已接受",
   material_projected: "已关联材料",
   author_mismatch: "作者不匹配",
+  detail_page_unavailable: "本次未能读取详情页",
   no_qualified_result: "未得到合格结果",
   stopped: "执行已停止",
   chain_unavailable: "状态暂不可读",

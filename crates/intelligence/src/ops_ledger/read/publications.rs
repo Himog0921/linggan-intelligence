@@ -787,6 +787,7 @@ fn sync_state(value: &str) -> Result<&'static str, OpsReadError> {
         "receipt_accepted" => Ok("receipt_accepted"),
         "material_projected" => Ok("material_projected"),
         "author_mismatch" => Ok("author_mismatch"),
+        "detail_page_unavailable" => Ok("detail_page_unavailable"),
         "no_qualified_result" => Ok("no_qualified_result"),
         "stopped" => Ok("stopped"),
         "chain_unavailable" => Ok("chain_unavailable"),

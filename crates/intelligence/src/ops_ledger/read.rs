@@ -273,6 +273,10 @@ pub const OPS_SYNC_STATE: &str = "CASE
     WHEN author_conflict.mismatched THEN 'author_mismatch'
     WHEN receipt.receipt_ref IS NOT NULL AND receipt.execution_effect='LOST_AUTHORITY' THEN 'receipt_lost_authority'
     WHEN work.queue_state='cancelled' THEN 'stopped'
+    WHEN work.queue_state='completed' AND task.execution_state='unavailable'
+         AND EXISTS (SELECT 1 FROM collection_work_order_lease_task_dispatch_failure failure
+                     WHERE failure.task_id=task.task_id AND failure.failure_code='page_unavailable'
+                       AND failure.failure_disposition='unavailable') THEN 'detail_page_unavailable'
     WHEN work.queue_state='completed' THEN 'no_qualified_result'
     WHEN receipt.receipt_ref IS NOT NULL AND receipt.execution_effect='COMPLETED_LIVE_STEP' THEN 'receipt_accepted_projection_pending'
     WHEN receipt.receipt_ref IS NOT NULL THEN 'receipt_accepted'
