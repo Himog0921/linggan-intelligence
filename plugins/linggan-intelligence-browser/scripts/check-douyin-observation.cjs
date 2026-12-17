@@ -331,9 +331,8 @@ async function check(scenario) {
     const message = await status.innerText();
     console.log(scenario.name, message.replaceAll('\n', ' '));
     if (scenario.checkDashboard) {
-      await tab.locator('.lgboom-dy-btn-group button').first().click();
-      await tab.getByText(/已保存到本机/).filter({ hasNotText: '部分采集' }).first().waitFor();
-      await tab.locator('.lgboom-dy-btn-group button:not([disabled])').first().waitFor();
+      await click('采集作品');
+      await tab.getByRole('status').filter({ hasText: /已读取图文.*已保存到本机/ }).waitFor();
     }
     assert.doesNotMatch(message, /任务未完成/);
     const popup = await context.newPage();
