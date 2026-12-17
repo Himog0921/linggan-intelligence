@@ -142,19 +142,25 @@ fn aggregate(comments: &[Comment]) -> Vec<Term> {
     chosen
 }
 
-const WORD_CLOUD_SQL: &str = r#"
+const WORD_CLOUD_FIRST_SEEN_SQL: &str = r#"
 , first_seen AS MATERIALIZED (
     SELECT comment.content_public_ref, comment.comment_external_id,
            min(package.accepted_at) AS observed_at
     FROM linggan_material_comment comment
+    JOIN work_scope USING (content_public_ref)
     JOIN linggan_runtime_capture_package package ON package.package_ref = comment.package_ref
-    WHERE EXISTS (
-        SELECT 1 FROM linggan_material_domain_usage usage
-        WHERE usage.content_public_ref = comment.content_public_ref
-          AND usage.domain_ref = $1
-    ) AND package.accepted_at <= $2::timestamptz
+    WHERE package.accepted_at <= $2::timestamptz
     GROUP BY comment.content_public_ref, comment.comment_external_id
-), scoped AS (
+    -- An older comment remains outside the window when it is observed again.
+    HAVING min(package.accepted_at) >= (
+        (($2::timestamptz AT TIME ZONE 'Asia/Shanghai')::date - ($6::integer - 1))::timestamp
+        AT TIME ZONE 'Asia/Shanghai'
+    )
+)
+"#;
+
+const WORD_CLOUD_SQL: &str = r#"
+, scoped AS (
     SELECT qualified.content_public_ref, qualified.comment_external_id,
            left(qualified.research_text, 800) AS text,
            first_seen.observed_at,
@@ -164,11 +170,6 @@ const WORD_CLOUD_SQL: &str = r#"
     WHERE qualified.exclusion_reason IS NULL
       AND qualified.readable
       AND qualified.research_text IS NOT NULL
-      AND first_seen.observed_at >= (
-          (($2::timestamptz AT TIME ZONE 'Asia/Shanghai')::date - ($6::integer - 1))::timestamp
-          AT TIME ZONE 'Asia/Shanghai'
-      )
-      AND first_seen.observed_at <= $2::timestamptz
 )
 SELECT content_public_ref, comment_external_id, text, scope_count
 FROM scoped
@@ -192,9 +193,16 @@ pub async fn read_word_cloud(
         .execute(&mut *tx).await?;
     sqlx::query("SET LOCAL statement_timeout = '20s'").execute(&mut *tx).await?;
     sqlx::query("SET LOCAL jit = off").execute(&mut *tx).await?;
+    sqlx::query("SET LOCAL work_mem = '16MB'").execute(&mut *tx).await?;
     let as_of: String = sqlx::query_scalar("SELECT scope_001_now()::text")
         .fetch_one(&mut *tx).await?;
-    let sql = format!("{}{}", super::facts_sql(), WORD_CLOUD_SQL);
+    let facts = super::facts_sql()
+        .replace("/*OBSERVATION_SCOPE_CTE*/", WORD_CLOUD_FIRST_SEEN_SQL)
+        .replace(
+            "/*OBSERVATION_SCOPE_JOIN*/",
+            "JOIN first_seen USING (content_public_ref, comment_external_id)",
+        );
+    let sql = format!("{facts}{WORD_CLOUD_SQL}");
     let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
         .persistent(false)
         .bind(query.domain)

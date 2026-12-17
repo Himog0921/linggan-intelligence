@@ -14,7 +14,7 @@ WITH work_scope AS MATERIALIZED (
       AND ($4::uuid IS NULL OR usage.content_public_ref = $4)
     GROUP BY usage.content_public_ref
     HAVING $4::uuid IS NOT NULL OR bool_or(usage.use_kind = 'domain_research')
-), observations AS (
+) /*OBSERVATION_SCOPE_CTE*/, observations AS (
     SELECT comment.material_ref, comment.content_public_ref, comment.comment_external_id,
            comment.parent_comment_external_id, comment.body_state,
            comment.author_external_id, comment.author_display_name,
@@ -22,6 +22,7 @@ WITH work_scope AS MATERIALIZED (
            linggan_opportunity_observed_at(comment.observed_at) AS parsed_observed_at
     FROM linggan_material_comment comment
     JOIN work_scope USING (content_public_ref)
+    /*OBSERVATION_SCOPE_JOIN*/
     JOIN linggan_runtime_capture_package package ON package.package_ref = comment.package_ref
     WHERE ($4::uuid IS NULL OR comment.content_public_ref = $4)
       AND ($5::text IS NULL OR comment.comment_external_id = $5)
