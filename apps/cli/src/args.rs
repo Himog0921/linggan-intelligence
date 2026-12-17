@@ -83,6 +83,9 @@ pub enum Cmd {
     /// 批量 L1 选篇、费用预检、接续与研究报告
     #[command(subcommand)]
     Batch(Batch),
+    /// 从已有 L1 提取跨篇证据，核对需求聚类、内容机会和选题
+    #[command(subcommand)]
+    Insights(Insights),
     /// 采集或读取指定笔记
     #[command(subcommand)]
     Works(Works),
@@ -445,4 +448,28 @@ pub struct BatchPlan {
     pub top: Option<u32>,
     #[arg(long)]
     pub out: std::path::PathBuf,
+}
+
+#[derive(Subcommand)]
+pub enum Insights {
+    /// 按研究计划只读取卡。已有 batch report --json 回执可加 --from-report 离线处理
+    Prepare {
+        source: std::path::PathBuf,
+        #[arg(long)]
+        from_report: bool,
+        /// 保存给 lgi-insights 使用的证据材料 JSON
+        #[arg(long)]
+        out: std::path::PathBuf,
+    },
+    /// 本地核对 lgi-insights 归纳稿，按独立作品数汇总，可导出 Excel
+    Build {
+        sample: std::path::PathBuf,
+        #[arg(long)]
+        analysis: std::path::PathBuf,
+        /// 最多推荐几条选题，不影响需求与机会清单
+        #[arg(long,value_parser=clap::value_parser!(u32).range(1..))]
+        top: Option<u32>,
+        #[arg(long)]
+        out: Option<std::path::PathBuf>,
+    },
 }

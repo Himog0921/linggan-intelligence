@@ -7,19 +7,23 @@
   margin-inline: auto;
   padding: var(--lgi-space-8) var(--lgi-space-5);
 }
+.publicGuide {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+}
+.guide {
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 0;
+  border: 0;
+  background: var(--lgi-canvas);
+}
 .panel {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
-  display: grid;
-  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
-  align-content: start;
-  gap: var(--lgi-space-8);
   padding: var(--lgi-space-4) var(--lgi-space-2) var(--lgi-space-8);
-}
-.panel > div {
-  border-inline-start: var(--lgi-action-border-width) solid var(--lgi-hairline);
-  padding-inline-start: var(--lgi-space-6);
 }
 .page, .panel {
   color: var(--lgi-body);
@@ -53,10 +57,8 @@
   .fields { grid-template-columns: minmax(0, 1fr); justify-items: start; }
   .fields label { width: 100%; }
 }
-@media (max-width: 1050px) {
-  .panel { grid-template-columns: minmax(0, 1fr); }
-  .panel > div { border-inline-start: 0; padding-inline-start: 0; border-top: var(--lgi-action-border-width) solid var(--lgi-hairline); padding-top: var(--lgi-space-5); }
-}
 @media (max-width: 820px) {
   .panel { overflow: visible; }
+  .guide { flex: none; height: 80dvh; }
+  .publicGuide .guide { height: 100dvh; }
 }

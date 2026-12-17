@@ -184,10 +184,14 @@ describe('团队内的命令行工具', () => {
       .mockResolvedValueOnce(response({})).mockResolvedValueOnce(response({ members, items: [] }));
     mount();
     await screen.findByText('Admin');
-    fireEvent.click(screen.getByRole('button', { name: '命令行工具' }));
+    fireEvent.click(screen.getByRole('button', { name: 'CLI 使用手册' }));
+    const handbook = await screen.findByTitle('CLI 使用手册');
+    expect(handbook.getAttribute('srcdoc')).toContain('第一次使用 Intelligence CLI');
+    expect(queued).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: '研究授权' }));
     const member = await screen.findByRole('combobox', { name: '团队成员' });
     expect(screen.queryByText('Admin')).toBeNull();
-    expect(screen.getByText('复制安装或更新命令')).toBeVisible();
+    expect(screen.queryByTitle('CLI 使用手册')).toBeNull();
     const button = screen.getByRole('button', { name: '授予研究权限' });
     fireEvent.change(member, { target: { value: 'm1' } });
     expect(button).toBeDisabled();
@@ -203,8 +207,16 @@ describe('团队内的命令行工具', () => {
     );
   });
 
-  it('直达命令行工具时普通成员不会请求管理名单', async () => {
+  it('直达手册不会读取成员或研究授权', () => {
     window.history.replaceState(null, '', '/settings/team#cli');
+    mount();
+    const source = screen.getByTitle('CLI 使用手册').getAttribute('srcdoc');
+    expect(source).toContain('data-embedded');
+    expect(source).toContain('lgi insights build');
+    expect(queued).not.toHaveBeenCalled();
+  });
+  it('进入研究授权时普通成员不会请求管理名单', async () => {
+    window.history.replaceState(null, '', '/settings/team#cli-grants');
     queued.mockResolvedValueOnce(response({ ...profile, member: { ...profile.member, role: 'operator' } }));
     mount();
     expect(await screen.findByText('仅管理员可管理研究授权。')).toBeVisible();

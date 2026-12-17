@@ -17,6 +17,7 @@ const PACKAGES: &[Package] = &[
     skill!("lgi-shared", "scripts/lgi_client.py"),
     skill!("lgi-research"),
     skill!("lgi-batch"),
+    skill!("lgi-insights", "analysis.md"),
     skill!("lgi-watch"),
     skill!("lgi-topics"),
     skill!("lgi-keywords", "scripts/batch.py"),
@@ -76,6 +77,21 @@ fn original(name: &str, file: &str, body: &[u8]) -> bool {
         && matches!(
             (name, digest.as_str()),
             (
+                "lgi-shared",
+                "bb66705f8432fcade9b67da1ee0d95dbb729d2efec1447eab52a8539087e030c"
+            ) | (
+                "lgi-batch",
+                "15f03a858499f379daf1942d5a355341e5cb0988b3a75dd59242df61fa4110e5"
+            ) | (
+                "lgi-topics",
+                "be1371437d8ee4fc192e2895dbe3692920c12d25602b97c236d80a7974857ef2"
+            ) | (
+                "lgi-shared",
+                "d786d101eb852a93572540f4c1cd0cb8d3e3b14ce4a97444c72202f610c5a8c4"
+            ) | (
+                "lgi-export",
+                "893a859c7e882a3e43c12d3357ea348b68e8bec119ca40853c681011def82b74"
+            ) | (
                 "lgi-research",
                 "5c070b28a4004a734cec9e0ae7463df799015831ba8be8eabc8c745b7599a65f"
             ) | (

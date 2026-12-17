@@ -3,8 +3,10 @@ mod batch;
 mod client;
 mod doctor;
 mod input;
+mod insights;
 mod keywords;
 mod patrol;
+mod python;
 mod read;
 mod skills;
 mod team;
@@ -67,6 +69,9 @@ fn main() -> std::process::ExitCode {
     std::process::ExitCode::from(exit)
 }
 fn display(v: &Value) {
+    if v["data"]["sampleId"].is_string() {
+        return insights::display(v);
+    }
     if v["data"]["researchDomains"].is_array() {
         team::display_account(v);
         return;
@@ -205,7 +210,8 @@ fn capabilities(filter: &Option<String>) -> Result<Value> {
                 "research" | "collect" | "works collect" | "keywords collect"
                 | "keywords archive" => "external_capture",
                 "l1 run" | "batch submit" => "model",
-                "batch plan" | "batch status" | "batch report" => "local_file",
+                "batch plan" | "batch status" | "batch report" | "insights prepare"
+                | "insights build" => "local_file",
                 "jobs resume" => "resume",
                 "watch" | "targets add" | "patrol enable" | "patrol pause" | "patrol resume" => {
                     "write"
@@ -215,6 +221,8 @@ fn capabilities(filter: &Option<String>) -> Result<Value> {
                 _ => "read",
             };
             let role = match group.get_name() {
+                "insights" if name == "insights build" => "public",
+                "insights" => "researcher",
                 "whoami" | "use" | "domains" | "topics" | "ops" => "member",
                 "setup" | "login" | "auth" | "capabilities" | "doctor" => "public",
                 "works" if name == "works find" => "admin",

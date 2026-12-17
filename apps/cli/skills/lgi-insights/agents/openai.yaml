@@ -1,0 +1,4 @@
+interface:
+  display_name: "灵感 · 跨篇洞察"
+  short_description: "从已有研究聚类读者需求，找内容机会，推荐有证据和验证办法的选题"
+  default_prompt: "请用 $lgi-insights 分析上次的批量研究，找共同需求、缺口和反例，最多推荐三个选题，导出带证据的表格。"
