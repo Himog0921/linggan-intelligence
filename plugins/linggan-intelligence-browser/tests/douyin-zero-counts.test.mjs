@@ -43,6 +43,9 @@ test('a dispatched photo waits for its own author and decoded first image on the
   assert.deepEqual(await waitForDouyinNote(options), { comments: 0, images: ['cover'] });
   assert.equal(elapsed, 900);
   elapsed = 0;
+  assert.deepEqual(await waitForDouyinNote({ ...options, imageReady: () => true }), { comments: 0, images: [] });
+  assert.equal(elapsed, 600);
+  elapsed = 0;
   assert.equal(await waitForDouyinNote({ ...options, isCurrent: () => elapsed < 750 }), null);
   assert.equal(elapsed, 750);
   elapsed = 0;

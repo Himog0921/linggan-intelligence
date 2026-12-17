@@ -491,6 +491,9 @@ export async function collectDouyinVideo(options = {}) {
     const data = await waitForDouyinNote({
       isCurrent: () => getUrlVideoId() === id && !detectDouyinSecurityChallenge(),
       read: () => readDouyinNote(document.querySelector('[data-e2e="note-detail"]'), id),
+      // Manual comment scans need the work identity, not a decoded cover.
+      imageReady: options.triggerSource === 'scheduled' ? undefined
+        : () => Boolean(document.querySelector('[data-e2e="note-detail"] [data-e2e="player-container"] img')),
     });
     if (detectDouyinSecurityChallenge()) return { ok: false, error: '平台要求验证或限制访问，已停止。' };
     if (!data || getUrlVideoId() !== id) return { ok: false, error: '图文作品或作者尚未加载，请确认登录后刷新页面。' };

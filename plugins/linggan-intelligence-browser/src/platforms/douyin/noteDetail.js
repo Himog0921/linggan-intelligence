@@ -12,14 +12,14 @@ export function modalIsPhoto(root) {
 
 // A mounted title and image can precede the author link and decoded pixels.
 // Stay on the same document and retain the existing six plus three second budget.
-export async function waitForDouyinNote({ isCurrent, read, now = Date.now,
+export async function waitForDouyinNote({ isCurrent, read, imageReady = note => note.images.length > 0, now = Date.now,
   pause = () => new Promise(resolve => setTimeout(resolve, 150)) }) {
   const deadline = now() + 6000;
   let imageDeadline;
   while (isCurrent()) {
     const note = read();
     if (note) imageDeadline ??= now() + 3000;
-    if (note?.images.length || now() >= (imageDeadline ?? deadline)) return note;
+    if ((note && imageReady(note)) || now() >= (imageDeadline ?? deadline)) return note;
     await pause();
   }
   return null;
