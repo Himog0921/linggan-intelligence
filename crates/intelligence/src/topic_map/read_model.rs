@@ -320,7 +320,8 @@ impl SourceRevision {
             && self.topics == newer.topics
             && self.tables.len() == newer.tables.len()
             && self.tables.iter().all(|(table, old)| {
-                newer.tables.get(table) == Some(old)
+                (newer.tables.get(table) == Some(old)
+                    && self.append_only_rows.get(table) == newer.append_only_rows.get(table))
                     || matches!(
                         table.as_str(),
                         "linggan_comment_research_request"
@@ -664,34 +665,60 @@ pub(crate) async fn source_revision_in(
                     | "collection_work_order_lease"
                     | "collection_work_order_lease_task"
             );
-        let filter = automatic_reading
-            .map(|value| format!(" FILTER (WHERE {value})"))
-            .unwrap_or_else(|| {
-                if completed_component {
-                    " FILTER (WHERE r.state='completed')".into()
-                } else {
-                    String::new()
-                }
-            });
+        let tuple_version = "xidsend(xmin) || tidsend(ctid)";
         let authority = automatic_reading.map(|value| format!(
-            "md5(COALESCE(string_agg(xmin::text||':'||ctid::text,',' ORDER BY ctid) FILTER (WHERE NOT ({value})),''))"
+            "md5(COALESCE(string_agg({tuple_version},''::bytea ORDER BY ctid) FILTER (WHERE NOT ({value})),''::bytea))"
         )).unwrap_or_else(|| "NULL::text".into());
-        let rows = if include_rows {
-            let token = if relation == "linggan_material_unit" {
-                "md5((to_jsonb(r)-'current_reading_ref'-'source_version'-'revision'-'updated_at')::text)".into()
-            } else if let Some(content) = content {
-                format!("md5({content})")
+        let relation_signature = format!("'{id}:{file}:' || count(*)::text");
+        let (signature, token, filter, source) = if let Some(content) = content {
+            // Preserving the multiset of normalized rows only needs to sort their fixed-width
+            // digests. Evaluate the normalization once, also for tables that return row tokens.
+            let (completed_field, filter) = if completed_component {
+                (
+                    ", r.state='completed' AS completed",
+                    " FILTER (WHERE completed)",
+                )
             } else {
-                "xmin::text||':'||ctid::text".into()
+                ("", "")
             };
+            (
+                format!(
+                    "{relation_signature} || ':' || md5(COALESCE(string_agg(row_token,'' ORDER BY row_token COLLATE \"C\"),''))"
+                ),
+                "row_token",
+                filter.to_owned(),
+                format!(
+                    "(SELECT md5({content}) AS row_token{completed_field} FROM {name} r OFFSET 0) tokens"
+                ),
+            )
+        } else {
+            // Append-only facts already return every distinct tuple version. SourceRevision
+            // compares those sets directly, so hashing a second ordered copy is redundant.
+            let signature = if include_rows && automatic_reading.is_none() {
+                relation_signature
+            } else {
+                format!(
+                    "{relation_signature} || ':' || md5(COALESCE(string_agg({tuple_version},''::bytea ORDER BY ctid),''::bytea))"
+                )
+            };
+            let token = if relation == "linggan_material_unit" {
+                "md5((to_jsonb(r)-'current_reading_ref'-'source_version'-'revision'-'updated_at')::text)"
+            } else {
+                "xmin::text||':'||ctid::text"
+            };
+            let filter = automatic_reading
+                .map(|value| format!(" FILTER (WHERE {value})"))
+                .unwrap_or_default();
+            (signature, token, filter, format!("{name} r"))
+        };
+        let rows = if include_rows {
             format!("COALESCE(array_agg({token}){filter},'{{}}'::text[])")
         } else {
             "NULL::text[]".into()
         };
-        parts.push(match content {
-            Some(content) => format!("SELECT '{id}' AS id, '{id}:{file}:' || count(*)::text || ':' || md5(COALESCE(string_agg({content},',' ORDER BY {content}),'')) AS signature, {rows} AS append_only_rows, {authority} AS reading_authority FROM {name} r"),
-            None => format!("SELECT '{id}' AS id, '{id}:{file}:' || count(*)::text || ':' || md5(COALESCE(string_agg(xmin::text || ':' || ctid::text,',' ORDER BY ctid),'')) AS signature, {rows} AS append_only_rows, {authority} AS reading_authority FROM {name} r"),
-        });
+        parts.push(format!(
+            "SELECT '{id}' AS id, {signature} AS signature, {rows} AS append_only_rows, {authority} AS reading_authority FROM {source}"
+        ));
     }
     // Definitions/columns/functions affect qualification even without a row change.
     let schema: String = sqlx::query_scalar("SELECT current_database()||':'||current_user||':'||current_schema()||':'||md5(COALESCE(string_agg(signature,',' ORDER BY signature),'')) FROM (SELECT 'c:'||c.oid::text||':'||c.relname||':'||c.relkind::text||':'||c.relfilenode::text||':'||c.relrowsecurity::text||':'||c.relforcerowsecurity::text||':'||COALESCE(c.relacl::text,'')||':'||COALESCE(c.reloptions::text,'') AS signature FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=current_schema() UNION ALL SELECT 'v:'||r.oid::text||':'||r.xmin::text FROM pg_rewrite r JOIN pg_class c ON c.oid=r.ev_class JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=current_schema() UNION ALL SELECT 's:'||n.oid::text||':'||COALESCE(n.nspacl::text,'') FROM pg_namespace n WHERE n.nspname=current_schema() UNION ALL SELECT 'r:'||p.oid::text||':'||p.xmin::text FROM pg_policy p JOIN pg_class c ON c.oid=p.polrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=current_schema() UNION ALL SELECT 'p:'||p.oid::text||':'||p.xmin::text FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname=current_schema() UNION ALL SELECT 'a:'||a.attrelid::text||':'||a.attnum::text||':'||a.xmin::text FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=current_schema()) definitions")
@@ -819,7 +846,8 @@ mod tests {
         ] {
             let revision = |rows: &[&str]| SourceRevision {
                 schema: String::new(),
-                tables: [(table.to_owned(), rows.join(","))].into(),
+                // Count and relation identity can agree after a same-size row replacement.
+                tables: [(table.to_owned(), rows.len().to_string())].into(),
                 topics: BTreeMap::new(),
                 append_only_rows: if additive_facts(table) {
                     [(

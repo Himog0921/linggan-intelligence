@@ -281,6 +281,10 @@ async fn read_catalog(
     // These interactive projections spend more time compiling JIT code than executing it.
     // Keep the setting transaction-local so pooled connections retain their normal defaults.
     sqlx::query("SET LOCAL jit = off").execute(&mut *tx).await?;
+    // The domain-wide joins and rollup otherwise spill their working rows to disk.
+    sqlx::query("SET LOCAL work_mem = '16MB'")
+        .execute(&mut *tx)
+        .await?;
     let as_of = resolve_as_of(&mut tx, previous.as_ref()).await?;
     let last = previous.as_ref().map(|value| &value.last);
     let mut projection: Value = sqlx::query_scalar(sqlx::AssertSqlSafe(page_sql()))

@@ -16,7 +16,7 @@ use crate::{
     research_text::content_hash,
 };
 use serde_json::{Value, json};
-use sqlx::{Postgres, Row, Transaction};
+use sqlx::{Postgres, Row, Transaction, postgres::PgRow};
 use uuid::Uuid;
 
 const TARGET_CONTRACT: &str = "comment-understanding.target.v1";
@@ -99,21 +99,23 @@ impl Target {
     }
 }
 
-const SOURCE_SQL: &str = "SELECT c.material_ref,c.content_public_ref,c.comment_external_id,\
+// Both the individual reader and the overview supply the same source_input columns.
+pub(in crate::ai_foundation) const SOURCE_SQL: &str = "SELECT c.material_ref,c.content_public_ref,c.comment_external_id,\
  c.root_comment_external_id,c.parent_comment_external_id,c.body_state,c.body_text,\
  c.author_external_id,author.author_external_id AS work_author_external_id,\
  EXISTS(SELECT 1 FROM linggan_material_comment_restriction r \
   WHERE r.content_public_ref=c.content_public_ref AND r.comment_external_id=c.comment_external_id) AS source_restricted \
  FROM linggan_material_comment c JOIN linggan_runtime_capture_package p USING(package_ref) \
- LEFT JOIN LATERAL linggan_material_content_author_at(c.content_public_ref,$3::timestamptz) author ON true \
- WHERE c.material_ref=$1 AND c.content_public_ref=$2 AND p.accepted_at<=$3::timestamptz \
- AND c.created_at<=$3::timestamptz AND linggan_opportunity_observed_at(c.observed_at) IS NOT NULL \
+ LEFT JOIN LATERAL linggan_material_content_author_at(c.content_public_ref,source_input.cutoff) author ON true \
+ WHERE c.material_ref=source_input.source_ref AND c.content_public_ref=source_input.work_ref \
+ AND p.accepted_at<=source_input.cutoff AND c.created_at<=source_input.cutoff \
+ AND linggan_opportunity_observed_at(c.observed_at) IS NOT NULL \
  AND EXISTS(SELECT 1 FROM linggan_material_domain_usage u WHERE u.content_public_ref=c.content_public_ref \
-  AND u.domain_ref=$4 AND u.role=$5) \
+  AND u.domain_ref=source_input.domain_ref AND u.role=source_input.observation_role) \
  AND c.material_ref=(SELECT newer.material_ref FROM linggan_material_comment newer \
   JOIN linggan_runtime_capture_package np USING(package_ref) \
   WHERE newer.content_public_ref=c.content_public_ref AND newer.comment_external_id=c.comment_external_id \
-  AND np.accepted_at<=$3::timestamptz AND newer.created_at<=$3::timestamptz \
+  AND np.accepted_at<=source_input.cutoff AND newer.created_at<=source_input.cutoff \
   AND linggan_opportunity_observed_at(newer.observed_at) IS NOT NULL \
   ORDER BY linggan_opportunity_observed_at(newer.observed_at) DESC,newer.created_at DESC,newer.material_ref DESC LIMIT 1)";
 
@@ -127,7 +129,12 @@ pub async fn read_in(
     role: StudySourceRole,
     as_of: &str,
 ) -> Result<Result<Target, &'static str>, sqlx::Error> {
-    let row = sqlx::query(SOURCE_SQL)
+    let query = format!(
+        "SELECT source.* FROM (VALUES ($1::uuid,$2::uuid,$3::text::timestamptz,$4::uuid,$5::text))
+         source_input(source_ref,work_ref,cutoff,domain_ref,observation_role)
+         CROSS JOIN LATERAL ({SOURCE_SQL}) source"
+    );
+    let row = sqlx::query(sqlx::AssertSqlSafe(query))
         .bind(source_ref)
         .bind(work)
         .bind(as_of)
@@ -138,6 +145,47 @@ pub async fn read_in(
     let Some(row) = row else {
         return Ok(Err("source_unavailable"));
     };
+    let evidence = match eligible_text(&row)? {
+        Ok(evidence) => evidence,
+        Err(code) => return Ok(Err(code)),
+    };
+    let comment_external_id: String = row.try_get("comment_external_id")?;
+    let parent = match row.try_get::<Option<String>, _>("parent_comment_external_id")? {
+        None => ParentContext::None,
+        Some(id) => {
+            let mut parents = read_parents(tx, &[(work, id.clone())], as_of).await?;
+            match parents
+                .remove(&(work, id))
+                .filter(|parent| parent["sourceState"] == "known")
+                .and_then(|parent| parent["researchText"].as_str().map(str::to_owned))
+            {
+                Some(research_text) => ParentContext::Available { research_text },
+                None => ParentContext::Unavailable,
+            }
+        }
+    };
+    Ok(Ok(Target {
+        source_ref,
+        work_ref: work,
+        thread_key: row.try_get("root_comment_external_id")?,
+        comment_external_id,
+        author_external_id: evidence.author,
+        raw_text: evidence.raw,
+        cleaned: evidence.cleaned,
+        parent,
+    }))
+}
+
+pub(in crate::ai_foundation) struct EligibleText {
+    pub raw: String,
+    author: Option<String>,
+    cleaned: CleanComment,
+}
+
+/// Apply the same retained-source gate when a read only needs the quoted comment.
+pub(in crate::ai_foundation) fn eligible_text(
+    row: &PgRow,
+) -> Result<Result<EligibleText, &'static str>, sqlx::Error> {
     let raw: Option<String> = row.try_get("body_text")?;
     let known = |value: Option<String>| {
         value
@@ -161,30 +209,10 @@ pub async fn read_in(
     if let Some(code) = excluded {
         return Ok(Err(code));
     }
-    let comment_external_id: String = row.try_get("comment_external_id")?;
-    let parent = match row.try_get::<Option<String>, _>("parent_comment_external_id")? {
-        None => ParentContext::None,
-        Some(id) => {
-            let mut parents = read_parents(tx, &[(work, id.clone())], as_of).await?;
-            match parents
-                .remove(&(work, id))
-                .filter(|parent| parent["sourceState"] == "known")
-                .and_then(|parent| parent["researchText"].as_str().map(str::to_owned))
-            {
-                Some(research_text) => ParentContext::Available { research_text },
-                None => ParentContext::Unavailable,
-            }
-        }
-    };
-    Ok(Ok(Target {
-        source_ref,
-        work_ref: work,
-        thread_key: row.try_get("root_comment_external_id")?,
-        comment_external_id,
-        author_external_id: author,
-        raw_text: raw.unwrap_or_default(),
+    Ok(Ok(EligibleText {
+        raw: raw.unwrap_or_default(),
+        author,
         cleaned,
-        parent,
     }))
 }
 

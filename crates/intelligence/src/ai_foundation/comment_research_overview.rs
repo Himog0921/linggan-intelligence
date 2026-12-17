@@ -23,6 +23,10 @@ pub async fn read(db: &Database, domain: Uuid) -> Result<Value, FoundationError>
         .execute(&mut *tx)
         .await?;
     sqlx::query("SET LOCAL jit=off").execute(&mut *tx).await?;
+    // The current catalog and saved results share one domain-wide join and aggregate.
+    sqlx::query("SET LOCAL work_mem = '16MB'")
+        .execute(&mut *tx)
+        .await?;
     let exists: bool =
         sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM observation_domain WHERE domain_ref=$1)")
             .bind(domain)
@@ -37,24 +41,14 @@ pub async fn read(db: &Database, domain: Uuid) -> Result<Value, FoundationError>
     .fetch_one(&mut *tx)
     .await?;
     let query = format!(
-        "{} {}",
+        "{} {} {}",
         comment_study_catalog::facts_sql(),
-        include_str!("comment_research_overview/catalog_counts.sql")
-    );
-    let (counts, breakdown): (Value, Value) = sqlx::query_as(sqlx::AssertSqlSafe(query))
-        .bind(domain)
-        .bind(&as_of)
-        .bind(CLEANER_VERSION)
-        .bind(Option::<Uuid>::None)
-        .bind(Option::<String>::None)
-        .fetch_one(&mut *tx)
-        .await?;
-    let query = format!(
-        "{} {}",
-        comment_study_catalog::facts_sql(),
+        include_str!("comment_research_overview/catalog_counts.sql"),
         include_str!("comment_research_overview/effective_results.sql")
-    );
+    )
+    .replace("/*TARGET_SOURCE_SQL*/", comment_understanding::SOURCE_SQL);
     let rows = sqlx::query(sqlx::AssertSqlSafe(query))
+        .persistent(false)
         .bind(domain)
         .bind(&as_of)
         .bind(CLEANER_VERSION)
@@ -62,6 +56,9 @@ pub async fn read(db: &Database, domain: Uuid) -> Result<Value, FoundationError>
         .bind(Option::<String>::None)
         .fetch_all(&mut *tx)
         .await?;
+    let first = rows.first().ok_or(FoundationError::Invalid)?;
+    let counts: Value = first.try_get("counts")?;
+    let breakdown: Value = first.try_get("research_breakdown")?;
     let mut succeeded = 0;
     let mut no_signal = 0;
     let mut signal_count = 0;
@@ -74,13 +71,15 @@ pub async fn read(db: &Database, domain: Uuid) -> Result<Value, FoundationError>
     // (acceptedAt, requestRef, ordinal, signal); the newest five are kept after the loop.
     let mut recent: Vec<(String, Uuid, usize, Value)> = Vec::new();
     for row in rows {
-        let request: Uuid = row.get("request_ref");
-        let (source, cutoff, _) =
-            match comment_understanding::current_source_target_in(&mut tx, request).await {
-                Ok(v) => v,
-                Err(FoundationError::AdmissionDenied(_)) => continue,
-                Err(e) => return Err(e),
-            };
+        let Some(request) = row.try_get::<Option<Uuid>, _>("request_ref")? else {
+            continue;
+        };
+        let Ok(source) = comment_understanding::eligible_text(&row)? else {
+            continue;
+        };
+        let work_ref: Uuid = row.try_get("work_ref")?;
+        let comment_external_id: String = row.try_get("comment_external_id")?;
+        let cutoff: String = row.try_get("cutoff")?;
         let mut work_title = None;
         let output: Value = row.get("result");
         let signals = output["signals"]
@@ -101,7 +100,7 @@ pub async fn read(db: &Database, domain: Uuid) -> Result<Value, FoundationError>
                 ordinal,
                 json!({"requestRef":request,"proposition":signal["proposition"],"kind":kind,
                   "authorDisplayName":author,"acceptedAt":accepted_at,
-                  "commentKey":{"workRef":source.work_ref,"commentExternalId":source.comment_external_id}}),
+                  "commentKey":{"workRef":work_ref,"commentExternalId":comment_external_id}}),
             ));
             if !["solution", "experience"].contains(&kind) {
                 continue;
@@ -112,16 +111,16 @@ pub async fn read(db: &Database, domain: Uuid) -> Result<Value, FoundationError>
             let end = signal["evidenceSpan"]["end"]
                 .as_u64()
                 .ok_or(FoundationError::Invalid)? as usize;
-            if start >= end || end > source.raw_text.chars().count() {
+            if start >= end || end > source.raw.chars().count() {
                 return Err(FoundationError::Invalid);
             }
             let preview = if kind == "solution" {
                 solution_count += 1;
-                solution_works.insert(source.work_ref);
+                solution_works.insert(work_ref);
                 &mut solutions
             } else {
                 experience_count += 1;
-                experience_works.insert(source.work_ref);
+                experience_works.insert(work_ref);
                 &mut experiences
             };
             if preview.len() >= KNOWLEDGE_PREVIEW_LIMIT {
@@ -129,17 +128,11 @@ pub async fn read(db: &Database, domain: Uuid) -> Result<Value, FoundationError>
             }
             // Only returned examples need a title at their original knowledge cutoff.
             if work_title.is_none() {
-                work_title = Some(
-                    comment_understanding::work_title_at(&mut tx, source.work_ref, &cutoff).await?,
-                );
+                work_title =
+                    Some(comment_understanding::work_title_at(&mut tx, work_ref, &cutoff).await?);
             }
-            let quote: String = source
-                .raw_text
-                .chars()
-                .skip(start)
-                .take(end - start)
-                .collect();
-            preview.push(json!({"requestRef":request,"commentKey":{"workRef":source.work_ref,"commentExternalId":source.comment_external_id},"quote":quote,"proposition":signal["proposition"],"workTitle":work_title}));
+            let quote: String = source.raw.chars().skip(start).take(end - start).collect();
+            preview.push(json!({"requestRef":request,"commentKey":{"workRef":work_ref,"commentExternalId":comment_external_id},"quote":quote,"proposition":signal["proposition"],"workTitle":work_title}));
         }
     }
     // Newest accepted first; the UTC text form sorts in time order.

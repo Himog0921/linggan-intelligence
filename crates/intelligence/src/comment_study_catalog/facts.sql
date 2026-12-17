@@ -1,21 +1,29 @@
 -- Shared catalog source/history relation; no title, pagination or page-specific eligibility.
 -- $1 domain; $2 asOf; $3 cleaner; $4 optional work; $5 optional exact stable comment id.
-WITH observations AS MATERIALIZED (
+WITH work_scope AS MATERIALIZED (
+    -- Research usage wins. Explicit work detail also accepts creator-context usage.
+    SELECT usage.content_public_ref,
+           CASE
+             WHEN bool_or(usage.use_kind = 'domain_research' AND usage.role = 'primary') THEN 'primary'
+             WHEN bool_or(usage.use_kind = 'domain_research') THEN 'reference'
+             WHEN bool_or(usage.role = 'primary') THEN 'primary'
+             ELSE 'reference'
+           END AS observation_role
+    FROM linggan_material_domain_usage usage
+    WHERE usage.domain_ref = $1
+      AND ($4::uuid IS NULL OR usage.content_public_ref = $4)
+    GROUP BY usage.content_public_ref
+    HAVING $4::uuid IS NOT NULL OR bool_or(usage.use_kind = 'domain_research')
+), observations AS (
     SELECT comment.material_ref, comment.content_public_ref, comment.comment_external_id,
            comment.parent_comment_external_id, comment.body_state,
            comment.author_external_id, comment.author_display_name,
-           comment.observed_at, comment.created_at,
+           comment.observed_at, comment.created_at, work_scope.observation_role,
            linggan_opportunity_observed_at(comment.observed_at) AS parsed_observed_at
     FROM linggan_material_comment comment
-    JOIN linggan_material_content content ON content.public_ref = comment.content_public_ref
+    JOIN work_scope USING (content_public_ref)
     JOIN linggan_runtime_capture_package package ON package.package_ref = comment.package_ref
-    WHERE EXISTS (
-        SELECT 1 FROM linggan_material_domain_usage usage
-        WHERE usage.content_public_ref = comment.content_public_ref
-          AND usage.domain_ref = $1
-          AND ($4::uuid IS NOT NULL OR usage.use_kind = 'domain_research')
-    )
-      AND ($4::uuid IS NULL OR comment.content_public_ref = $4)
+    WHERE ($4::uuid IS NULL OR comment.content_public_ref = $4)
       AND ($5::text IS NULL OR comment.comment_external_id = $5)
       AND package.accepted_at <= $2::timestamptz AND comment.created_at <= $2::timestamptz
 ), latest AS MATERIALIZED (
@@ -29,9 +37,7 @@ WITH observations AS MATERIALIZED (
            CASE WHEN parsed_observed_at IS NOT NULL THEN author_external_id END AS author_external_id,
            CASE WHEN parsed_observed_at IS NOT NULL THEN author_display_name END AS author_display_name,
            CASE WHEN parsed_observed_at IS NOT NULL THEN observed_at END AS observed_at,
-           created_at,
-           count(*) FILTER (WHERE parsed_observed_at IS NULL)
-             OVER (PARTITION BY content_public_ref, comment_external_id) AS unparseable_observations
+           created_at, observation_role
     FROM observations
     ORDER BY content_public_ref, comment_external_id, parsed_observed_at DESC NULLS LAST,
              observations.created_at DESC, observations.material_ref DESC
@@ -68,33 +74,11 @@ WITH observations AS MATERIALIZED (
 ), active AS (
     SELECT DISTINCT content_public_ref, comment_external_id FROM history
     WHERE state IN ('pending','running')
-), facts AS MATERIALIZED (
+), facts AS (
     SELECT latest.*, author.author_external_id AS work_author_external_id,
            cache.source_ref AS cached_source_ref, cache.clean_state,
            cache.research_text, cache.clean_reasons,
            raw.body_text IS NOT NULL AS has_body,
-           -- Research usage rows decide the role; a work that only has creator-context
-           -- rows falls back to the role on those rows so its detail stays studyable.
-           CASE
-             WHEN EXISTS (
-                 SELECT 1 FROM linggan_material_domain_usage role_usage
-                 WHERE role_usage.content_public_ref = latest.content_public_ref
-                   AND role_usage.domain_ref = $1 AND role_usage.role = 'primary'
-                   AND role_usage.use_kind = 'domain_research'
-             ) THEN 'primary'
-             WHEN EXISTS (
-                 SELECT 1 FROM linggan_material_domain_usage research_usage
-                 WHERE research_usage.content_public_ref = latest.content_public_ref
-                   AND research_usage.domain_ref = $1
-                   AND research_usage.use_kind = 'domain_research'
-             ) THEN 'reference'
-             WHEN EXISTS (
-                 SELECT 1 FROM linggan_material_domain_usage fallback_usage
-                 WHERE fallback_usage.content_public_ref = latest.content_public_ref
-                   AND fallback_usage.domain_ref = $1 AND fallback_usage.role = 'primary'
-             ) THEN 'primary'
-             ELSE 'reference'
-           END AS observation_role,
            CASE
              WHEN NULLIF(btrim(latest.author_external_id), '') IS NULL
                OR NULLIF(btrim(author.author_external_id), '') IS NULL THEN 'unknown'
@@ -102,11 +86,7 @@ WITH observations AS MATERIALIZED (
              ELSE 'reader'
            END AS voice_role,
            NULLIF(btrim(author.author_external_id), '') IS NULL AS work_author_unknown,
-           EXISTS (
-               SELECT 1 FROM linggan_material_comment_restriction restriction
-               WHERE restriction.content_public_ref = latest.content_public_ref
-                 AND restriction.comment_external_id = latest.comment_external_id
-           ) AS source_restricted,
+           restriction.content_public_ref IS NOT NULL AS source_restricted,
            last_attempt.request_ref AS latest_request_ref,
            last_attempt.state AS latest_state,
            last_attempt.created_at AS latest_created_at,
@@ -127,6 +107,9 @@ WITH observations AS MATERIALIZED (
     LEFT JOIN linggan_material_comment raw ON raw.material_ref = latest.material_ref
     LEFT JOIN linggan_comment_clean_cache cache
       ON cache.source_ref = latest.material_ref AND cache.cleaner_version = $3
+    LEFT JOIN linggan_material_comment_restriction restriction
+      ON restriction.content_public_ref = latest.content_public_ref
+     AND restriction.comment_external_id = latest.comment_external_id
     LEFT JOIN work_authors author ON author.content_public_ref = latest.content_public_ref
     LEFT JOIN last_attempt ON last_attempt.content_public_ref = latest.content_public_ref
       AND last_attempt.comment_external_id = latest.comment_external_id
@@ -136,7 +119,7 @@ WITH observations AS MATERIALIZED (
       AND active.comment_external_id = latest.comment_external_id
     LEFT JOIN linggan_material_comment last_raw ON last_raw.material_ref = last_attempt.source_ref
     LEFT JOIN linggan_material_comment success_raw ON success_raw.material_ref = success.source_ref
-), qualified AS MATERIALIZED (
+), qualified AS (
     SELECT facts.*,
            NOT source_restricted AND body_state = 'KNOWN' AND has_body AS readable,
            /*SOURCE_ELIGIBILITY_CASE*/ AS exclusion_reason
