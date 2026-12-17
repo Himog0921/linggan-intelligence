@@ -149,7 +149,7 @@ export default function App() {
     onConfirm: null,
   });
   const [mediaPreview, setMediaPreview] = useState({ open: false, url: '', title: '', type: 'image' });
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [idleClaimSnapshot, setIdleClaimSnapshot] = useState(null);
   const [busyActions, setBusyActions] = useState({});
   const [rowBusyActions, setRowBusyActions] = useState({});
@@ -593,6 +593,7 @@ export default function App() {
   // ===== Tab 切换 =====
   const handleTabChange = useCallback((tab) => {
     if (tab === currentTab) return;
+    setLoading(true);
     setAllData([]);
     setSearchKeyword('');
     setFilterDate('');
@@ -894,7 +895,7 @@ export default function App() {
             className="toolbar-btn secondary"
             style={{ display: selectedCount > 0 ? 'inline-block' : 'none' }}
             onClick={handleExportSelected}
-            disabled={Boolean(busyActions.exportSelected)}
+            disabled={loading || Boolean(busyActions.exportSelected)}
           >
             {busyActions.exportSelected ? '导出中...' : '导出选中'}
           </button>
@@ -916,10 +917,10 @@ export default function App() {
               {busyActions.syncAuthorsToTargets ? '加入队列中...' : '同步到观察目标'}
             </button>
           )}
-          <button className="toolbar-btn" onClick={handleExportCsv} disabled={Boolean(busyActions.exportCsv)}>
+          <button className="toolbar-btn" onClick={handleExportCsv} disabled={loading || Boolean(busyActions.exportCsv)}>
             {busyActions.exportCsv ? '导出中...' : '导出 CSV'}
           </button>
-          <button className="toolbar-btn" onClick={handleExportJson} disabled={Boolean(busyActions.exportJson)}>
+          <button className="toolbar-btn" onClick={handleExportJson} disabled={loading || Boolean(busyActions.exportJson)}>
             {busyActions.exportJson ? '导出中...' : '导出 JSON'}
           </button>
           <button className="toolbar-btn danger" onClick={handleClearAll} disabled={Boolean(busyActions.clearAll)}>
@@ -929,7 +930,7 @@ export default function App() {
       </div>
 
       <div className="data-summary">
-        <span>共 {totalCount} 条</span>
+        <span>{loading ? `已加载 ${allData.length} 条` : `共 ${totalCount} 条`}</span>
         {selectedCount > 0 && (
           <>
             <span className="summary-divider">·</span>
@@ -940,7 +941,7 @@ export default function App() {
 
       <div className="data-table-wrapper" ref={tableWrapperRef}>
         {loading && allData.length > 0 && (
-          <div className="loading-more-bar">正在加载更多数据...</div>
+          <div className="loading-more-bar">正在加载，全部读完后可导出</div>
         )}
         {totalCount === 0 ? (
           <div className="empty-state">
