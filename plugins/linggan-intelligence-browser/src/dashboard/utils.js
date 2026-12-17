@@ -106,6 +106,7 @@ export function formatQualityReasonLabel(value = '') {
     dom_marker_ip_fallback: 'IP 回退 DOM 标记',
     render_user_mismatch: '渲染态用户不匹配',
     surface_card_only: '仅列表摘要',
+    local_surface_seed: '仅列表摘要',
     visible_comments_only: '仅页面已加载评论',
   };
   if (labelMap[reason]) return labelMap[reason];
@@ -337,6 +338,7 @@ export function getExportColumns(tab, allData) {
         { key: 'text', label: '内容' },
         { key: 'author', label: '作者' },
         { key: 'authorId', label: '作者ID' },
+        { key: 'profileUrl', label: '作者主页' },
         { key: 'replyToUserName', label: '回复对象' },
         { key: 'likes', label: '点赞' },
         { key: 'level', label: '层级' },

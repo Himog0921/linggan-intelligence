@@ -703,7 +703,7 @@ export default function App() {
     if (col.key === 'title') {
       const cleanTitle = stripHashtags(String(val || ''));
       return <>
-        {item.qualityReason === 'surface_card_only' && <span title="打开作品采集详情">仅摘要 · </span>}
+        {['surface_card_only', 'local_surface_seed'].includes(item.qualityReason) && <span title="打开作品采集详情">仅摘要 · </span>}
         <span title={String(val || '')}>{truncate(cleanTitle || String(val || ''), 40)}</span>
       </>;
     }
@@ -721,7 +721,10 @@ export default function App() {
     }
     if (col.key === 'author' || col.key === 'authorName') {
       const text = String(val || '').trim();
-      return <span title={text}>{truncate(text, 24)}</span>;
+      const profile = col.key === 'author' && normalizeUrl(item.profileUrl);
+      if (profile) return <a className="comment-profile" href={profile} target="_blank" rel="noopener noreferrer"
+        title={text || '页面未显示昵称，可查看主页'}>{text || '查看主页'}</a>;
+      return text ? <span title={text}>{truncate(text, 24)}</span> : <span title="未显示昵称">—</span>;
     }
     if (col.key === 'hashtags') {
       const list = getHashtagsForItem(item);

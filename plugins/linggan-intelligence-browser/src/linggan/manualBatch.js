@@ -40,7 +40,7 @@ export function matchLinks(text, platform) {
     const dy = platform === 'douyin';
     const host = dy ? 'douyin.com' : 'xiaohongshu.com';
     const id = dy ? url.searchParams.get('modal_id') || url.pathname.match(/^\/(?:video|note)\/(\d+)\/?$/)?.[1]
-      : url.pathname.match(/^\/(?:explore|search_result|discovery\/item)\/([\da-f]{24})\/?$/i)?.[1];
+      : url.pathname.match(/^\/(?:explore|search_result|discovery\/item|user\/profile\/[\da-f]{24})\/([\da-f]{24})\/?$/i)?.[1];
     if (!id || url.protocol !== 'https:' || ![host, 'www.' + host].includes(url.hostname)
         || (dy && !/^\d+$/.test(id))) throw new Error('链接与当前平台不匹配，请使用作品长链接。');
     ids.add(id);
@@ -51,6 +51,49 @@ export function matchLinks(text, platform) {
 function accountId(platform) {
   if (platform !== 'xhs') return '';
   return observeXhsAccountFromDocument(document)?.rawPlatformAccountId || '';
+}
+
+async function chooseIds(candidates, { platform, taskType, dialog, settings, page, account, pending }) {
+  let ids = [...candidates.keys()];
+  if (pending) {
+    ids = pending;
+  } else if (settings.reviewTargets) {
+    if (!ids.length) throw new Error(settings.topByLikes ? '当前未找到显示点赞数的作品，请改用页面顺序。' : '当前未找到作品，请加载列表后重试。');
+    const first = candidates.values().next().value;
+    const fields = [{ name: 'links', type: 'textarea', label: '按链接筛选当前名单（填写后以链接为准）' }];
+    for (const [id, row] of candidates) {
+      const type = row.type === 'normal' ? '图文' : row.type === 'video' ? '视频' : '类型待核对';
+      const title = String(row.titleHint || row.title || '').trim().slice(0, 18) || '未显示标题';
+      fields.push({ name: id, type: 'checkbox', defaultValue: true,
+        label: [type, taskType === 'discoverSurface' || (row.cardOnly && taskType === 'batchNotes') ? '仅摘要' : '', title].filter(Boolean).join(' · '),
+        helpText: id + (parseObservedCount(row.likes) != null ? ' · ' + row.likes + ' 赞' : ' · 点赞未知') });
+    }
+    const picked = await dialog({ title: '核对作品', fields, confirmText: taskType === 'discoverSurface' ? '保存所选摘要' : '采集所选',
+      description: '去重后 ' + ids.length + ' 篇 · ' + (settings.topByLikes
+        ? first?.candidateCount ? '在已加载的 ' + first.candidateCount + ' 篇中按赞排序' : '仅在已发现作品中按赞排序'
+        : '按页面顺序') });
+    if (!picked) return [];
+    ids = picked.links?.trim() ? matchLinks(picked.links, platform) : ids.filter(id => picked[id]);
+  }
+  if (page !== sourceKey(window.location.href) || (account && accountId(platform) !== account)) {
+    throw new Error('页面或账号已变化，请回到原列表重新选择。');
+  }
+  const missing = ids.filter(id => !candidates.has(id));
+  if (missing.length) throw new Error('有 ' + missing.length + ' 篇不在当前名单，尚未执行。请加载原列表后重试。');
+  return ids;
+}
+
+// Discovery has no per-work execution or recovery checkpoint.
+export function prepareDiscoveryReview(dialog) {
+  const page = sourceKey(window.location.href);
+  const account = accountId('xhs');
+  return async rows => {
+    const candidates = batchCandidates(rows);
+    const ids = await chooseIds(candidates, {
+      platform: 'xhs', taskType: 'discoverSurface', settings: { reviewTargets: true }, page, account, dialog,
+    });
+    return ids.map(id => candidates.get(id));
+  };
 }
 
 // Keep only public ids, selection settings and the page scope. On resume all
@@ -87,31 +130,9 @@ export async function manualSettings(platform, taskType, dialog, configure) {
   if (!settings) return null;
   async function selectTargets(rows, runId) {
     const candidates = batchCandidates(rows);
-    let ids = [...candidates.keys()];
-    if (resume) {
-      ids = pending;
-    } else if (settings.reviewTargets) {
-      if (!ids.length) throw new Error(settings.topByLikes ? '当前未找到显示点赞数的作品，请改用页面顺序。' : '当前未找到作品，请加载列表后重试。');
-      const fields = [{ name: 'links', type: 'textarea', label: '按链接筛选当前名单（填写后以链接为准）' }];
-      for (const [id, row] of candidates) {
-        const type = row.type === 'normal' ? '图文' : row.type === 'video' ? '视频' : '类型待核对';
-        const title = String(row.titleHint || row.title || '').trim().slice(0, 18) || '未显示标题';
-        fields.push({ name: id, type: 'checkbox', defaultValue: true,
-          label: [type, row.cardOnly && taskType === 'batchNotes' ? '仅摘要' : '', title].filter(Boolean).join(' · '),
-          helpText: id + (parseObservedCount(row.likes) != null ? ' · ' + row.likes + ' 赞' : ' · 点赞未知') });
-      }
-      const picked = await dialog({ title: '核对作品', fields, confirmText: '采集所选',
-        description: '去重后 ' + ids.length + ' 篇 · ' + (settings.topByLikes
-          ? rows[0]?.candidateCount ? '在已加载的 ' + rows[0].candidateCount + ' 篇中按赞排序' : '仅在已发现作品中按赞排序'
-          : '按页面顺序') });
-      if (!picked) return [];
-      ids = picked.links?.trim() ? matchLinks(picked.links, platform) : ids.filter(id => picked[id]);
-    }
-    if (page !== sourceKey(window.location.href) || (account && accountId(platform) !== account)) {
-      throw new Error('页面或账号已变化，请回到原列表重新选择。');
-    }
-    const missing = ids.filter(id => !candidates.has(id));
-    if (missing.length) throw new Error('有 ' + missing.length + ' 篇不在当前名单，尚未执行。请加载原列表后重试。');
+    const ids = await chooseIds(candidates, {
+      platform, taskType, dialog, settings, page, account, pending: resume ? pending : null,
+    });
     if (!ids.length) return [];
     const manualScope = { page, account, ids, settings, candidateCount: candidates.size,
       resumedFrom: resume ? previous.collectionRunId : undefined };

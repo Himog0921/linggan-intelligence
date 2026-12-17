@@ -5,6 +5,7 @@ import {
   createXhsPageController,
   formatXhsDetailDeliveryMessage,
 } from '../src/content/xhsPageController.js';
+import { prepareDiscoveryReview } from '../src/linggan/manualBatch.js';
 import { TASK_STATE } from '../src/shared/constants.js';
 
 function createControllerHarness(overrides = {}) {
@@ -268,6 +269,44 @@ test('detail receipt formatting keeps a terminal lane visible instead of collaps
     allAccepted: false,
     message: '笔记详情已读取。Linggan 接纳回执：笔记详情：已接纳；媒体观察：未接纳；评论与回复：待本机交付',
   });
+});
+
+test('manual discovery reviews the bounded list before saving and cancel never submits', async t => {
+  const saved = { window: globalThis.window, document: globalThis.document };
+  t.after(() => Object.assign(globalThis, saved));
+  const base = 'https://www.xiaohongshu.com/user/profile/' + 'a'.repeat(24);
+  globalThis.window = { location: new URL(base) };
+  globalThis.document = {};
+  const rows = ['b','c','d'].map((n,i) => ({ noteId:n.repeat(24), likes:i ? null : 0 }));
+  const writes = [];
+  let choice = null;
+  const { controller } = createControllerHarness({
+    showBatchSettingsDialog: async () => ({ count:2, reviewTargets:true }),
+    discoverSurface: async () => rows,
+    prepareDiscoveryReview: () => prepareDiscoveryReview(async dialog => {
+      assert.equal(dialog.fields.length, 3);
+      assert.equal(dialog.confirmText, '保存所选摘要');
+      assert.match(dialog.fields[1].helpText, /0 赞/);
+      assert.match(dialog.fields[2].helpText, /点赞未知/);
+      return choice;
+    }),
+    submitDiscovery: async cards => { writes.push(cards); return { delivery:'local' }; },
+  });
+  const run = () => controller.handleButtonClick({target:{closest: () => ({
+    dataset: { action:'discoverSurface', params: JSON.stringify({ mode:'profile' }) },
+  })}});
+  assert.equal((await run()).state, 'cancelled');
+  choice = {};
+  assert.equal((await run()).state, 'cancelled');
+  assert.equal(writes.length, 0);
+  choice = { [rows[0].noteId]: true };
+  assert.equal((await run()).success, true);
+  const link = base + '/' + rows[1].noteId;
+  choice = { links:link + ' ' + link };
+  assert.equal((await run()).success, true);
+  choice = { links:base + '/' + rows[2].noteId };
+  assert.match((await run()).message, /不在当前名单/);
+  assert.deepEqual(writes, [[rows[0]], [rows[1]]]);
 });
 
 test('current-surface discovery submits only after its bounded page reader has returned cards', async () => {

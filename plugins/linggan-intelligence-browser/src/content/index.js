@@ -5,7 +5,7 @@ import { COLLECT_MODE, COMMENT_DEPTH_MODE, MSG } from '../shared/constants.js';
 import { buildDiscoveryExecutionSummary, discoverWithScroll } from '../platforms/xhs/noteCollector.js';
 import { fetchMediaCandidate } from '../linggan/mediaTransferRuntime.js';
 import { showActionDialog } from './components/ActionDialog.jsx';
-import { manualSettings } from '../linggan/manualBatch.js';
+import { manualSettings, prepareDiscoveryReview } from '../linggan/manualBatch.js';
 import { collectXhsNoteDetailPackage } from '../platforms/xhs/detailPackageCollector.js';
 import { readCurrentXhsSearchSurfaceContext } from '../platforms/xhs/searchFilters.js';
 import { collectComments, collectCommentImages } from '../platforms/xhs/commentCollector.js';
@@ -173,6 +173,7 @@ const xhsPageController = createXhsPageController({
   // This dialog is only reached by the explicit human media-download action.
   showMediaDownloadDialog,
   showBatchSettingsDialog,
+  prepareDiscoveryReview: () => prepareDiscoveryReview(showActionDialog),
   manualBatchSettings: (kind, configure) => manualSettings('xhs', kind, showActionDialog, configure),
   ensureTaskControlBar,
   updateTaskControlBar,

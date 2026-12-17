@@ -195,6 +195,7 @@ export function createXhsPageController({
   showCommentLimitDialog,
   showMediaDownloadDialog,
   showBatchSettingsDialog,
+  prepareDiscoveryReview,
   manualBatchSettings = (_, configure) => configure(),
   ensureTaskControlBar,
   updateTaskControlBar,
@@ -561,6 +562,7 @@ export function createXhsPageController({
             filterOutcome = await applyXhsSearchFilters(searchFilters, { document, win: window });
           }
           showToast(`正在按目标加载，最多 ${maximumQuota} 条…`, 'info');
+          const review = !params.taskSpec && discoverySettings.reviewTargets ? prepareDiscoveryReview() : null;
           const discovered = await discoverSurface({
             mode,
             maximumQuota,
@@ -570,9 +572,24 @@ export function createXhsPageController({
           const loaded = Array.isArray(discovered) ? discovered : (Array.isArray(discovered?.cards) ? discovered.cards : []);
           // The historical topByLikes field supplies the retained sample size;
           // the frozen ranking decides which cards are retained.
-          const cards = mode === COLLECT_MODE.SEARCH
+          let cards = mode === COLLECT_MODE.SEARCH
             ? pickSearchSample(loaded, params.taskSpec?.topByLikes, params.taskSpec?.ranking)
             : loaded;
+          if (!params.taskSpec) {
+            cards = cards.slice(0, maximumQuota);
+            if (!cards.length) {
+              const blocked = discovered?.discoveryMeta?.stopReason === 'risk_control';
+              showToast(blocked ? '页面访问受限，未保存摘要。' : '未发现作品，请确认列表已加载。', 'warning');
+              return { success: false, state: blocked ? 'blocked' : 'no_candidates' };
+            }
+            if (review) {
+              cards = await review(cards);
+              if (!cards.length) {
+                showToast('已取消，未保存摘要。', 'stopped');
+                return { success: false, state: 'cancelled' };
+              }
+            }
+          }
           const target = new URL(window.location.href);
           const query = target.searchParams.get('keyword') || target.searchParams.get('q') || '';
           const authorExternalId = mode === COLLECT_MODE.PROFILE
@@ -599,7 +616,9 @@ export function createXhsPageController({
           }[stopReason] || '页面加载已停止';
           const sampleLimit = mode === COLLECT_MODE.SEARCH
             ? (Number(params.taskSpec?.topByLikes) || maximumQuota) : maximumQuota;
-          const resultText = mode === COLLECT_MODE.SEARCH
+          const resultText = review
+            ? '已选 ' + cards.length + ' 篇摘要' + (stopReason === 'risk_control' ? '，页面访问受限' : '')
+            : mode === COLLECT_MODE.SEARCH
             ? `发现 ${loaded.length}/${maximumQuota} 条候选，保留 ${cards.length}/${sampleLimit} 条；${stopCopy}`
             : `已采集 ${cards.length}/${maximumQuota} 条；${stopCopy}`;
           showToast(delivery?.delivery === 'local'

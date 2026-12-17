@@ -913,6 +913,17 @@ select:focus-visible {
   max-width: 420px;
 }
 
+.comment-profile {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 .data-table .col-comment-author {
   min-width: 120px;
   max-width: 200px;
