@@ -803,6 +803,30 @@ async fn domain_phrase_frequency_counts_distinct_eligible_comments_and_retains_s
         &observed,
     )
     .await;
+    // A recent observation of an older stable comment must not move it into the window.
+    sqlx::query(
+        "CREATE OR REPLACE FUNCTION scope_001_now() RETURNS timestamptz LANGUAGE sql VOLATILE \
+         AS $$ SELECT clock_timestamp() - interval '10 days' $$",
+    )
+    .execute(db.pool())
+    .await
+    .unwrap();
+    let older: String = sqlx::query_scalar(
+        r#"SELECT to_char((scope_001_now() - interval '2 days') AT TIME ZONE 'UTC',
+                         'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')"#,
+    )
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    comment_with_author(&db, "word-a", "reobserved", "作业拖拉", Some("reader"), &older).await;
+    sqlx::query(
+        "CREATE OR REPLACE FUNCTION scope_001_now() RETURNS timestamptz LANGUAGE sql VOLATILE \
+         AS $$ SELECT clock_timestamp() $$",
+    )
+    .execute(db.pool())
+    .await
+    .unwrap();
+    comment_with_author(&db, "word-a", "reobserved", "作业拖拉", Some("reader"), &observed).await;
     cache(&db).await;
     let domain = query().domain;
     let read = read_word_cloud(
