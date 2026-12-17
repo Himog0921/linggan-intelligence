@@ -68,6 +68,13 @@ function pickTopByLikes(cards, topByLikes) {
   return ranked.map((entry) => ({ ...entry.card, __topRank: entry.rank }));
 }
 
+function batchNoticeTone(state, message) {
+  if (state === TASK_STATE.IDLE) return 'stopped';
+  if (state === TASK_STATE.ERROR) return 'error';
+  if (state !== TASK_STATE.DONE) return 'info';
+  return message.includes('部分采集') ? 'warning' : 'success';
+}
+
 /** Keep the dispatched ranking when trimming a searched page to its sample size. */
 function pickSearchSample(cards, limit, ranking) {
   if (!Array.isArray(cards)) return cards;
@@ -666,8 +673,7 @@ export function createXhsPageController({
               status: p.status,
               fallback: TASK_STATE.RUNNING,
             });
-            if (p.message) showToast(p.message, taskState === TASK_STATE.DONE ? 'success'
-              : taskState === TASK_STATE.IDLE ? 'stopped' : 'info');
+            if (p.message) showToast(p.message, batchNoticeTone(taskState, p.message));
             syncTaskUI({ ...p, taskState });
             if (isTerminalTaskState(taskState)) {
               toggleStopButton(false);
@@ -705,8 +711,7 @@ export function createXhsPageController({
               status: p.status,
               fallback: TASK_STATE.RUNNING,
             });
-            if (p.message) showToast(p.message, taskState === TASK_STATE.DONE ? 'success'
-              : taskState === TASK_STATE.IDLE ? 'stopped' : 'info');
+            if (p.message) showToast(p.message, batchNoticeTone(taskState, p.message));
             syncTaskUI({ ...p, taskState });
             if (isTerminalTaskState(taskState)) {
               toggleStopButton(false);
@@ -721,6 +726,7 @@ export function createXhsPageController({
             commentLimit: Number(batchSettings.commentLimit || 0) || 0,
             commentDepthMode: batchSettings.commentDepthMode || COMMENT_DEPTH_MODE.TWO_LEVEL,
           });
+          if (batchCommentCtrl.state === TASK_STATE.ERROR) return { success: false, state: 'page_read_failed' };
           if (batchCommentCtrl.stopReason) {
             return { success: false, state: batchCommentCtrl.stopReason === 'risk_control' ? 'blocked' : 'stopped' };
           }

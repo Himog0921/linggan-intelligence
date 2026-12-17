@@ -150,7 +150,9 @@ export async function fetchDouyinJson(urls = []) {
       })
         ? createDouyinSecurityChallengeError({ reason: 'dom_signal' })
         : err;
-      if (isDouyinSecurityChallengeError(lastError)) throw lastError;
+      // A cancelled page request or lost connection cannot be repaired by
+      // changing query parameters. Leave this work pending for explicit resume.
+      if (isDouyinSecurityChallengeError(lastError) || err?.name === 'AbortError' || err instanceof TypeError) throw lastError;
     }
   }
   throw lastError || new Error('fetch_failed');

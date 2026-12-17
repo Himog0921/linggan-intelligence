@@ -1,3 +1,4 @@
+import { readObservations } from './observations.js';
 import { mediaAssetStore } from './mediaAssetStore.js';
 import { noteStore } from './noteStore.js';
 import { commentStore } from './commentStore.js';
@@ -21,4 +22,7 @@ async function readLibrary(method) {
 }
 
 export const libraryStats = () => readLibrary('count');
-export const librarySnapshot = () => readLibrary('getAll');
+export async function librarySnapshot() {
+  const [data, observations] = await Promise.all([readLibrary('getAll'), readObservations()]);
+  return { ...data, observations };
+}

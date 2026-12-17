@@ -277,7 +277,9 @@ export async function reportLingganDetailPageRiskSignal({
     });
     const body = await response.json().catch(() => null);
     return response.ok && body?.outcome === 'recorded'
-      ? { reported: true, cooldownActive: body.cooldownActive === true, cooldownUntil: body.cooldownUntil || null }
+      ? { reported: true, cooldownActive: body.cooldownActive === true, cooldownUntil: body.cooldownUntil || null,
+        ...(Number.isSafeInteger(body.cooldownUntilMs) && { cooldownUntilMs: body.cooldownUntilMs }),
+        ...(Number.isSafeInteger(body.consecutiveCount) && { consecutiveCount: body.consecutiveCount }) }
       : { reported: false, reasonCode: String(body?.code || 'risk_signal_rejected') };
   } catch {
     return { reported: false, reasonCode: 'risk_signal_transport_unavailable' };

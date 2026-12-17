@@ -192,6 +192,7 @@ export default function App() {
         setExecutionStation({
           lastPollAt: status?.lastPollAt,
           lastClaimAt: status?.lastClaimAt,
+          xhsCooldownUntilMs: status?.xhsCooldownUntilMs,
           lastReceipt: status?.lastReceipt,
           registered: status?.registered === true,
           stationState: String(status?.stationState || 'unknown'),
@@ -260,7 +261,7 @@ export default function App() {
         });
         setProgressStage(stage);
         const paused = message.taskState === 'paused';
-        setBatchControlsVisible(true);
+        setBatchControlsVisible(!['idle', 'done', 'error'].includes(message.taskState));
         setBatchPaused(paused);
         setBatchStopping(false);
         if (message.taskState === 'error' && message.error?.message) {

@@ -1,3 +1,5 @@
+import { manualCommentFeedback } from '../shared/commentDelivery.js';
+
 export function createCommentTaskController({
   collectComments,
   showToast,
@@ -290,16 +292,11 @@ export function createCommentTaskController({
             : (invalidTarget
               ? `目标笔记身份不一致（${countText}）`
               : `${countText}，${reason}`);
-          publishProgress({
-            taskState: 'done',
-            current: total,
-            total: finalProgressTotal,
-            message: `${complete ? '评论采集完成' : (invalidTarget ? '评论采集未接纳' : '评论部分采集')}：${completion}`,
-          });
-          showToast(
-            `${complete ? '评论采集完成' : (invalidTarget ? '评论采集未接纳' : '评论部分采集')}：${completion}`,
-            complete ? 'success' : (invalidTarget ? 'error' : 'warning'),
-          );
+          const delivery = taskSpec ? null : manualCommentFeedback(result);
+          const label = complete ? '评论采集完成' : invalidTarget ? '评论采集未接纳' : '评论部分采集';
+          const message = label + '，' + completion + (delivery ? '。' + delivery.text : '');
+          publishProgress({ taskState: 'done', current: total, total: finalProgressTotal, message });
+          showToast(message, invalidTarget ? 'error' : complete && (!delivery || delivery.accepted) ? 'success' : 'warning');
         }
         cleanup(activeTask);
         return result;

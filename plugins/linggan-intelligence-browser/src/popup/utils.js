@@ -3,7 +3,7 @@ import { downloadFile } from '../shared/utils.js';
 
 export async function exportLocalData() {
   const snapshot = await librarySnapshot();
-  const total = Object.values(snapshot).reduce((sum, rows) => sum + rows.length, 0);
+  const total = snapshot.notes.length + snapshot.comments.length + snapshot.authors.length;
   if (!total) throw new Error('本机还没有数据，请先采集。');
   downloadFile(JSON.stringify(snapshot, null, 2), `灵感_本机数据_${Date.now()}.json`, 'application/json');
   return total;

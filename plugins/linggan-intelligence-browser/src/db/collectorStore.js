@@ -3,7 +3,7 @@
 export const collectorMethods = {
   notes: ['upsert', 'bulkUpsert', 'getById', 'updateById'],
   authors: ['upsert', 'bulkUpsert'],
-  comments: ['upsert', 'bulkUpsert', 'coverage', 'recordRepair'],
+  comments: ['observe', 'upsert', 'bulkUpsert', 'coverage', 'recordRepair'],
   media: ['bulkUpsert'],
 };
 

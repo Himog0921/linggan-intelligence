@@ -23,6 +23,7 @@ import {
   inferImageExt,
   downloadBlob,
 } from './commentMedia.js';
+import { commentSample } from '../../db/observations.js';
 import { buildDouyinSingleCommentRunPatch, summarizeDouyinComments } from './commentTaskSupport.js';
 import { createLocalExecutionHeartbeatReporter } from '../../linggan/localExecutionSupport.js';
 import {
@@ -100,6 +101,7 @@ async function collectDouyinCommentsForNote(note, {
   sortMode = 'hot',
   collectionRunId = '',
   persistComments = true,
+  observationSource = 'manual',
   persistImageAssets = true,
   scanImages = true,
   allowVisible = false,
@@ -495,6 +497,12 @@ async function collectDouyinCommentsForNote(note, {
   });
   observation.duplicates = duplicates;
   if (persistComments) {
+    await commentStore.observe({
+      platform: 'douyin', noteId: note.noteId, collectionRunId, origin: observationSource,
+      limit: maxTotal, depth: maxSubComments, sort: visibleOnly && !confirmedEmpty ? 'visible' : sortMode,
+      pageCount: observation.pageCommentCount,
+      partial: observation.partial, stopReason: observation.stopReason, rows: commentSample(allComments),
+    });
     await noteStore.updateById(note.noteId, { commentObservation: observation, ...(confirmedEmpty ? { comments: 0 } : {}) });
   }
 
@@ -565,6 +573,7 @@ export async function collectDouyinComments({
 
     const result = await collectDouyinCommentsForNote(note, {
       allowVisible: triggerSource === 'manual',
+      observationSource: triggerSource === 'scheduled' ? 'scheduled' : 'manual',
       repairRoot,
       maxTotal,
       maxSubComments,
@@ -629,6 +638,7 @@ export async function collectDouyinCommentsByVideoId(videoId, {
   url = '',
   titleHint = '',
   triggerSource = 'batch_profile_comment',
+  observationSource = 'manual',
   collectionRunId = '',
   batchSelectionMode = '',
   batchRank = 0,
@@ -675,6 +685,7 @@ export async function collectDouyinCommentsByVideoId(videoId, {
   }
 
   return collectDouyinCommentsForNote(targetNote, {
+    observationSource,
     maxTotal,
     maxSubComments,
     sortMode,

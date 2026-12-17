@@ -1,3 +1,4 @@
+import { recordMetrics, observationTables, clearObservations } from './observations.js';
 import { collectorStore } from './collectorStore.js';
 import db from './index.js';
 import { normalizeNoteRecord } from './recordNormalization.js';
@@ -44,15 +45,19 @@ function mergeObservation(row, previous) {
 export const noteStore = collectorStore('notes', {
   async upsert(note) {
     const row = normalizeNoteRecord(note);
-    await db.transaction('rw', db.notes, async () => {
+    await db.transaction('rw', db.notes, ...observationTables, async () => {
+      if (note.collectedAt != null) await recordMetrics(row);
       await db.notes.put(mergeObservation(row, await db.notes.get(row.noteId)));
     });
   },
 
   async bulkUpsert(notes) {
     if (!notes || notes.length === 0) return;
-    await db.transaction('rw', db.notes, async () => {
+    await db.transaction('rw', db.notes, ...observationTables, async () => {
       const rows = notes.map(normalizeNoteRecord);
+      for (const [i, row] of rows.entries()) {
+        if (notes[i].collectedAt != null) await recordMetrics(row);
+      }
       const previous = await db.notes.bulkGet(rows.map(row => row.noteId));
       await db.notes.bulkPut(rows.map((row, index) => mergeObservation(row, previous[index])));
     });
@@ -84,7 +89,7 @@ export const noteStore = collectorStore('notes', {
     const id = String(collectionRunId || '').trim();
     if (!id) return [];
     const notes = await db.notes
-      .where('collectionRunId').equals(id)
+      .filter(row => row.collectionRunId === id)
       .toArray();
     return notes.map(normalizeNoteRecord);
   },
@@ -111,11 +116,17 @@ export const noteStore = collectorStore('notes', {
   },
 
   async deleteById(noteId) {
-    await db.notes.delete(noteId);
+    await db.transaction('rw', db.notes, ...observationTables, async () => {
+      await db.notes.delete(noteId);
+      await clearObservations('metrics', noteId);
+    });
   },
 
   async clear() {
-    await db.notes.clear();
+    await db.transaction('rw', db.notes, ...observationTables, async () => {
+      await db.notes.clear();
+      await clearObservations('metrics');
+    });
   },
 
   async count() {

@@ -1,3 +1,4 @@
+import { ObservationHistory } from "./ObservationHistory.jsx";
 import { assetsFor, manifestRow, retryCommentImage } from './mediaManifest.js';
 import { downloadMessage } from '../content/mediaValidation.js';
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
@@ -998,6 +999,7 @@ export default function App() {
 
       <div className="data-summary">
         <span>{loading ? `已加载 ${allData.length} 条` : `共 ${totalCount} 条`}</span>
+        <ObservationHistory />
         {selectedCount > 0 && (
           <>
             <span className="summary-divider">·</span>

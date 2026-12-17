@@ -1,3 +1,4 @@
+import { recordCommentObservation, observationTables, forgetComment, clearObservations } from './observations.js';
 import { replyCoverage } from '../shared/replyCoverage.js';
 import { collectorStore } from './collectorStore.js';
 import db from './index.js';
@@ -68,6 +69,7 @@ function uniqueComments(rows) {
 }
 
 export const commentStore = collectorStore('comments', {
+  observe: recordCommentObservation,
   async upsert(comment) {
     await this.bulkUpsert([comment]);
   },
@@ -137,7 +139,7 @@ export const commentStore = collectorStore('comments', {
   async getByCollectionRunId(collectionRunId) {
     const id = String(collectionRunId || '').trim();
     if (!id) return [];
-    const comments = await db.comments.where('collectionRunId').equals(id).toArray();
+    const comments = await db.comments.filter(row => row.collectionRunId === id).toArray();
     return uniqueComments(comments);
   },
 
@@ -156,16 +158,20 @@ export const commentStore = collectorStore('comments', {
   },
 
   async deleteById(id) {
-    await db.transaction('rw', db.comments, async () => {
+    await db.transaction('rw', db.comments, ...observationTables, async () => {
       const row = await db.comments.get(id);
       if (!row) return;
+      await forgetComment(row);
       const ids = aliases(normalizeCommentRecord(row));
       await db.comments.where('commentId').anyOf(ids).and(other => key(other) === key(row)).delete();
     });
   },
 
   async clear() {
-    await db.comments.clear();
+    await db.transaction('rw', db.comments, ...observationTables, async () => {
+      await db.comments.clear();
+      await clearObservations('comments');
+    });
   },
 
   async count() {

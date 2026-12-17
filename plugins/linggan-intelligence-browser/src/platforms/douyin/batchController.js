@@ -917,6 +917,7 @@ export async function batchCollectDouyinProfileComments({
         while (!shouldStop()) {
           try {
             collected = await collectDouyinCommentsByVideoId(target.awemeId, {
+              observationSource: externalTaskMeta?.externalTaskId ? 'scheduled' : 'manual',
               note: summaries.find(row => row.platformContentId === target.awemeId),
               aweme: target.aweme,
               url: target.href,

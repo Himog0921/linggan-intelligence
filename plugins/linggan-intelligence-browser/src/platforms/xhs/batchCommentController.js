@@ -63,11 +63,28 @@ function hydrateXhsCommentResumeState(runRecord = {}, completedTargetIds = []) {
     .map((item) => ({
       noteId: String(item?.targetId || item?.noteId || '').trim().replace(/^xhs_/, ''),
       total: Math.max(0, Number(item?.totalComments || 0) || 0),
+      collectionState: item.collectionState,
+      analysisUsability: item.analysisUsability,
       error: String(item?.error || '').trim(),
     }))
     .filter((item) => item.noteId && completedSet.has(item.noteId));
   const total = results.reduce((sum, item) => sum + Number(item.total || 0), 0);
   return { results, total };
+}
+
+export function xhsCommentBatchOutcome({ itemsSucceeded, itemsPartiallyCollected, itemsFailed, totalComments }) {
+  if (!itemsSucceeded && !itemsPartiallyCollected) {
+    return { state: TASK_STATE.ERROR, message: itemsFailed
+      ? '批量评论未取得有效结果，失败 ' + itemsFailed + ' 篇' : '没有可采集的作品' };
+  }
+  if (itemsFailed || itemsPartiallyCollected) {
+    const parts = ['批量评论部分采集'];
+    if (totalComments || itemsSucceeded) parts.push('已采集 ' + totalComments + ' 条');
+    if (itemsPartiallyCollected) parts.push('范围未确认 ' + itemsPartiallyCollected + ' 篇');
+    if (itemsFailed) parts.push('失败 ' + itemsFailed + ' 篇');
+    return { state: TASK_STATE.DONE, partial: true, message: parts.join('，') };
+  }
+  return { state: TASK_STATE.DONE, message: '批量评论完成：共采集 ' + totalComments + ' 条评论' };
 }
 
 export class BatchCommentController extends BaseBatchController {
@@ -163,6 +180,7 @@ export class BatchCommentController extends BaseBatchController {
     const triggerSource = String(settings.triggerSource || 'popup_manual').trim() || 'popup_manual';
     const externalTaskId = String(settings.externalTaskMeta?.externalTaskId || '').trim();
     const isRemoteDispatch = Boolean(externalTaskId);
+    this.observationSource = isRemoteDispatch ? 'scheduled' : 'manual';
     this._noteCollectionTimeoutMs = Math.max(
       0,
       Number(settings.noteCollectionTimeoutMs ?? (isRemoteDispatch ? REMOTE_NOTE_COLLECTION_TIMEOUT_MS : 0)) || 0,
@@ -361,25 +379,27 @@ export class BatchCommentController extends BaseBatchController {
 
     if (this.stopReason) return this._finishStoppedBatch();
     await this._cleanupAfterLoop();
-    this._setState(TASK_STATE.DONE, 'done');
     const runPatch = buildXhsBatchCommentsRunPatch({
       noteList: this.noteList,
       results: this.results,
     });
+    const outcome = xhsCommentBatchOutcome(runPatch);
     if (this.collectionRunId) {
-      await this._finalizeCollectionRun('done', runPatch);
+      if (outcome.state === TASK_STATE.ERROR) {
+        await localExecutionStore.markFailed(this.collectionRunId, outcome.message, runPatch);
+      } else {
+        await this._finalizeCollectionRun('done', runPatch);
+      }
     }
-    this._emitProgress({
-      status: 'done',
-      total: this.noteList.length,
-      current: this.results.length,
-      message: `批量评论完成：共采集 ${this._totalCommentsCollected} 条评论`,
-    });
-    reportDone('batchComments', this._totalCommentsCollected, {
-      taskType: this.type,
-      taskState: this.state,
-      phase: 'done',
-    });
+    this.state = outcome.state;
+    this._emitProgress({ status: this.state, total: this.noteList.length, current: this.results.length, message: outcome.message });
+    if (this.state === TASK_STATE.ERROR || outcome.partial) {
+      reportProgress(this.results.length, this.noteList.length, outcome.message, {
+        taskType: this.type, taskState: this.state, phase: outcome.partial ? 'partial' : 'error',
+      });
+    } else {
+      reportDone('batchComments', this._totalCommentsCollected, { taskType: this.type, taskState: this.state, phase: 'done' });
+    }
   }
 
   async _finalizeCollectionRun(status, patch = {}) {
@@ -616,6 +636,7 @@ export class BatchCommentController extends BaseBatchController {
       noteId: noteInfo.noteId,
       noteUrl,
       maxTotal: this._commentLimit,
+      observationSource: this.observationSource,
       maxSubComments: this._commentDepthMode === COMMENT_DEPTH_MODE.ALL_REPLIES ? 0 : BATCH_CONFIG.maxSubComments,
       commentDepthMode: this._commentDepthMode,
       shouldStop: () => !this.isRunning || this._noteTimedOut,

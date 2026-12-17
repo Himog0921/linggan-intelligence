@@ -1,3 +1,4 @@
+import { commentSample, observationOrigin } from '../../db/observations.js';
 import { repairReplies } from '../../shared/replyCoverage.js';
 import { parseCount, parseObservedCount, getHighQualityImageCandidates } from '../../shared/utils.js';
 import { normalizeXhsCommentId } from '../../db/recordNormalization.js';
@@ -466,6 +467,7 @@ async function repairXhsThread({ noteId, noteUrl, repairRoot, maxTotal, shouldSt
 
 export async function collectComments({
   repairRoot,
+  observationSource,
   noteId = '',
   noteUrl = '',
   commentSessionKey = '',
@@ -531,6 +533,22 @@ export async function collectComments({
       }
     : null;
   if (sampleReplyLimit) maxTotal = Math.min(maxTotal || 30, 30);
+  async function finish(result) {
+    if (persist && result.targetIdentity === 'matched') {
+      await commentStore.observe({
+        platform: 'xhs', noteId, collectionRunId, origin: observationSource || observationOrigin(taskSpec),
+        limit: maxTotal, depth: [commentDepthMode, maxSubComments, Boolean(expandSampledReplies)],
+        sort: 'platform', incremental: Boolean(incrementalBudget),
+        pageCount: result.publicCommentCount, partial: result.collectionState !== 'complete',
+        stopReason: result.explicitEmptyState ? 'explicit_empty_state' : result.stopReason,
+        rows: commentSample(result.comments || []),
+      });
+    }
+    if (emitReceipt) {
+      result.lingganDelivery = await emitCollectorReceipt('comments', result, { platform: 'xhs', noteId, options: { maxTotal, maxSubComments, commentDepthMode, taskSpec } });
+    }
+    return result;
+  }
   const diagnose = createCommentDiagnostics(budgetState, Boolean(taskSpec?.collectionRunRef));
   const budgetShouldStop = () => shouldStop() || Boolean(budgetState && Date.now() >= budgetState.deadline);
   const actionGate = createCommentActionGate({
@@ -571,10 +589,7 @@ export async function collectComments({
       noteId,
       apiProbe: apiResult.probe,
     });
-    if (emitReceipt) {
-      result.lingganDelivery = await emitCollectorReceipt('comments', result, { platform: 'xhs', noteId, options: { maxTotal, maxSubComments, commentDepthMode, taskSpec } });
-    }
-    return result;
+    return finish(result);
   }
 
   if (apiResult.needsDomContinuation) {
@@ -618,10 +633,7 @@ export async function collectComments({
     incrementalBudget,
     commentMode,
   });
-  if (emitReceipt) {
-    normalizedResult.lingganDelivery = await emitCollectorReceipt('comments', normalizedResult, { platform: 'xhs', noteId, options: { maxTotal, maxSubComments, commentDepthMode, taskSpec } });
-  }
-  return normalizedResult;
+  return finish(normalizedResult);
 }
 
 function strictNoteIdFromLocation(value = '') {

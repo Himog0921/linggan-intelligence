@@ -462,6 +462,7 @@ async function reportStationStatus() {
     stationState: checkIn.state || 'unknown',
     stationName: checkIn.stationDisplayName || '',
     stationAccepting: checkIn.stationAccepting,
+    xhsCooldownUntilMs: (await chrome.storage.local.get('xhsCooldown')).xhsCooldown?.[installKey] ?? null,
     installationRef: checkIn.installationRef || '',
     authorizationMessage: checkIn.message,
   };
@@ -945,6 +946,16 @@ async function verifyClaimedTaskAccount(tabId, claim) {
   return { ...claimedTaskAccountDecision(report), accountRef: report?.reported === true ? report.accountRef : null };
 }
 
+async function recordXhsRisk(options) {
+  const report = await reportLingganDetailPageRiskSignal(options);
+  if (report.reported && report.cooldownUntilMs) {
+    const { installKey } = options;
+    if (PUBLIC_BROWSER_ORIGIN) await saveBrowserStatus(installKey, { xhsCooldownUntilMs: report.cooldownUntilMs });
+    else await chrome.storage.local.set({ xhsCooldown: { [installKey]: report.cooldownUntilMs } });
+  }
+  return report;
+}
+
 async function reportClaimedTaskRisk(tabId, claim, installKey, installationCredential) {
   const page = await chrome.tabs.sendMessage(tabId, {
     action: LINGGAN_RUNTIME_ACTION.OBSERVE_CLAIMED_TASK_RISK,
@@ -953,7 +964,7 @@ async function reportClaimedTaskRisk(tabId, claim, installKey, installationCrede
   if (!observation || observation.signal !== 'risk_control_interstitial') return { riskObserved: false };
   const slider = observation.detectorVersion === 'xhs-slider.v1';
   const detail = claim?.taskSpec?.capabilitiesRequested?.[0] === 'content_detail';
-  const report = await reportLingganDetailPageRiskSignal({
+  const report = await recordXhsRisk({
     installKey, installationCredential, taskId: slider && !detail ? undefined : claim?.taskId,
     riskSignalId: observation.riskSignalId || crypto.randomUUID(), detectorVersion: observation.detectorVersion,
     health: claim?.health,
@@ -1578,7 +1589,7 @@ async function runDispatchedTask() {
         claim: { ...claim, health: readiness.health }, installKey,
         state: 'account_observation_blocked',
         message: !pageRisk.reported ? '页面要求安全验证，采集已停止。工位冷却状态未确认。' : pageRisk.cooldownActive
-          ? '页面连续出现风控提示；当前插件已自动暂停接单 12 小时。'
+          ? '此工位的小红书接单已冷却 12 小时，抖音不受影响。'
           : '页面出现风控提示；已停止当前采集，继续观察同一插件的风险信号。',
       });
     }
@@ -1812,7 +1823,7 @@ chrome.runtime.onMessage.addListener((message = {}, sender, sendResponse) => {
         return { reported: false, reasonCode: 'risk_signal_source_invalid' };
       }
       const installKey = await producerInstanceId();
-      return reportLingganDetailPageRiskSignal({
+      return recordXhsRisk({
         installKey, installationCredential: await installationCredentialFor(installKey),
         riskSignalId: message.riskSignalId, detectorVersion: 'xhs-slider.v1',
         health: (await readLingganLocalReadiness()).health,

@@ -1,3 +1,4 @@
+import { commentLanes } from '../../shared/commentDelivery.js';
 import { noteStore } from '../../db/noteStore.js';
 import { emitCollectorReceipt } from '../../runtime/collectorReceiptSink.js';
 import { collectComments } from './commentCollector.js';
@@ -16,7 +17,7 @@ function deliveryState(deliveries = []) {
 export function aggregateCommentAndReplyDelivery(commentDelivery = {}) {
   const comments = String(commentDelivery?.delivery || 'unknown');
   const replies = String(commentDelivery?.replies?.delivery || '');
-  if (!replies) return comments;
+  if (!replies || replies === 'not_applicable') return comments;
   if (comments === 'rejected' || comments === 'terminal' || replies === 'rejected' || replies === 'terminal') {
     return 'terminal';
   }
@@ -24,12 +25,7 @@ export function aggregateCommentAndReplyDelivery(commentDelivery = {}) {
   return 'pending';
 }
 
-export function separateCommentAndReplyDelivery(commentDelivery = {}) {
-  return {
-    comments: String(commentDelivery?.delivery || 'unknown'),
-    replies: String(commentDelivery?.replies?.delivery || 'not_applicable'),
-  };
-}
+export { commentLanes as separateCommentAndReplyDelivery };
 
 function detailDeliveryMessage(lanes = {}) {
   const laneSummary = [
@@ -159,7 +155,7 @@ export async function collectXhsNoteDetailPackage(wd = window, options = {}) {
         options: { maxTotal: commentLimit, maxSubComments: options.maxSubComments, commentDepthMode: options.commentDepthMode },
       }));
     }
-    const discussionDelivery = separateCommentAndReplyDelivery(commentResult.lingganDelivery);
+    const discussionDelivery = commentLanes(commentResult.lingganDelivery, commentResult.comments);
     const state = deliveryState([
       note.lingganDelivery,
       note.lingganMediaDelivery,

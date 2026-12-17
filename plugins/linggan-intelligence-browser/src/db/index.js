@@ -13,4 +13,10 @@ db.version(1).stores({
   mediaAssets: 'assetId, contentId, collectionRunId, assetType, role, quality, downloadStatus, lastResolvedAt, createdAt',
 });
 
+// Additive only. Old rows have no historical observation until a new reading.
+db.version(2).stores({
+  observations: '++id, noteId, kind, observedAt',
+  observationHeads: 'key, noteId, kind',
+});
+
 export default db;

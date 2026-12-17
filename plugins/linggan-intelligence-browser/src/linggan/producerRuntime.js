@@ -1,3 +1,4 @@
+import { isReplyRecord } from '../shared/commentDelivery.js';
 // The shared Browser Producer Runtime Adapter.
 //
 // Collectors remain platform-owned and keep their existing page-reading/recovery behaviour. This
@@ -493,20 +494,6 @@ function normalizeDiscussionPayload(value = {}, reply = false) {
     ...(rootId ? { rootCommentId: rootId } : {}),
     ...parent,
   };
-}
-
-function isReplyRecord(value = {}) {
-  const commentId = String(value?.commentId || value?.id || '').trim();
-  const parentId = String(value?.replyToCommentId || value?.parentCommentId || '').trim();
-  if (parentId) return true;
-
-  const level = Number(value?.level);
-  if (Number.isFinite(level) && level > 1) return true;
-
-  // The live XHS DOM fallback assigns every top-level comment its own identity as
-  // rootCommentId.  Presence alone therefore does not make a record a reply.
-  const rootId = String(value?.rootCommentId || '').trim();
-  return Boolean(rootId && (!commentId || rootId !== commentId));
 }
 
 function collectMediaCandidates(note = {}, commentRecords = []) {

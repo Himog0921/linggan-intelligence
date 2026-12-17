@@ -667,6 +667,7 @@ export async function collectNote(wd = window, options = {}) {
     updatedAt: collectedAt,
     collectionRunId: String(options.collectionRunId || '').trim(),
     dataSource: detailSource,
+    triggerSource: options.taskSpec?.source === 'scheduled' || options.monitorMeta ? 'scheduled' : 'manual',
     ...options.manualSelection,
     ...(detailSource === '__INITIAL_STATE__' || detailSource === 'xhs.ssr_initial_state'
       ? {}
