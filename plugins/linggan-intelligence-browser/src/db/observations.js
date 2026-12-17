@@ -3,6 +3,7 @@
 import db from './index.js';
 import { normalizeXhsCommentId } from './recordNormalization.js';
 
+const version = () => globalThis.chrome?.runtime?.getManifest?.()?.version;
 const count = n => Number.isSafeInteger(n) && n >= 0 ? n : null;
 const metrics = ['likes', 'collects', 'comments', 'shares'];
 
@@ -31,7 +32,7 @@ export async function recordMetrics(row) {
     values[k] != null && last?.values[k] != null ? values[k] - last.values[k] : null,
   ]));
   const observedAt = row.collectedAt;
-  await db.observations.add({ ...info, observedAt, previousAt: last?.observedAt ?? null, values, delta });
+  await db.observations.add({ ...info, collectorVersion:version(), observedAt, previousAt: last?.observedAt ?? null, values, delta });
   await db.observationHeads.put({ ...info, observedAt, values });
 }
 
@@ -112,7 +113,7 @@ export async function recordCommentObservation(input) {
     const previous = await db.observationHeads.get(info.key);
     const { summary, changes, known, seen } = compareComments(previous, input);
     const observedAt = Date.now();
-    const entry = { ...info, ...summary, observedAt, previousAt: previous?.observedAt ?? null,
+    const entry = { ...info, ...summary, collectorVersion:version(), observedAt, previousAt: previous?.observedAt ?? null,
       limit, depth, sort, incremental: Boolean(incremental), stopReason,
       partial: input.partial === true, pageCount: count(input.pageCount),
       collectionRunId: input.collectionRunId || null };

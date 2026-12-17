@@ -267,16 +267,21 @@ pub async fn touch_public_browser(
     station: &PublicBrowserStation,
     plugin_version: &str,
     capabilities: &Value,
+    selector_health: Option<&Value>,
 ) -> Result<(), sqlx::Error> {
+    let report = crate::selector_health::accepted_selector_health(selector_health);
     sqlx::query(
-        "UPDATE plugin_installation SET last_seen_at=scope_001_now(),plugin_version=$2,capabilities=$3
+        "UPDATE plugin_installation SET last_seen_at=scope_001_now(),plugin_version=$2,capabilities=$3,
+             selector_health=COALESCE($4::jsonb,selector_health)
          WHERE installation_ref=$1 AND superseded_at IS NULL
            AND (last_seen_at<scope_001_now()-interval '45 seconds'
-                OR plugin_version<>$2 OR capabilities IS DISTINCT FROM $3)",
+                OR plugin_version<>$2 OR capabilities IS DISTINCT FROM $3
+                OR ($4::jsonb IS NOT NULL AND selector_health IS DISTINCT FROM $4))",
     )
     .bind(station.installation_ref)
     .bind(plugin_version)
     .bind(capabilities)
+    .bind(report.as_ref())
     .execute(database.pool())
     .await?;
     Ok(())

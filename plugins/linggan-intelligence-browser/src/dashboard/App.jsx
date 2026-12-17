@@ -1,3 +1,4 @@
+import { LibraryPanel } from './LibraryPanel.jsx';
 import { ObservationHistory } from "./ObservationHistory.jsx";
 import { assetsFor, manifestRow, retryCommentImage } from './mediaManifest.js';
 import { downloadMessage } from '../content/mediaValidation.js';
@@ -10,7 +11,7 @@ import { MSG } from '../shared/constants.js';
 import { BRAND_ASSETS, getBrandAssetUrl } from '../shared/brandAssets.js';
 import { icon } from '../shared/icons.js';
 import { getFeedbackMeta, getMediaStatusMeta } from '../shared/feedback.js';
-import { generateCsv, downloadFile } from '../shared/utils.js';
+import { generateCsv, csvEscape, downloadFile } from '../shared/utils.js';
 import {
   extractHashtags, stripHashtags, cleanDisplayBodyText, getHashtagsForItem,
   formatReplyTargetLabel, formatCollectionRunLabel, formatBatchSelectionModeLabel,
@@ -189,9 +190,9 @@ export default function App() {
           limit: DASHBOARD_LOAD_CHUNK_SIZE,
         }, { timeoutMs: 30000 });
         const data = unwrapParentResponseData(response, []) || [];
-        accumulated = accumulated.concat(data);
+        accumulated.push(...data);
         if (gen !== loadGenRef.current) return;
-        setAllData(sortByCreatedAt(accumulated, sortByTime));
+        if (offset === 0 || !response?.hasMore || !data.length) setAllData(accumulated.slice());
         offset += data.length;
         hasMore = Boolean(response?.hasMore) && data.length > 0;
       }
@@ -203,7 +204,7 @@ export default function App() {
     } finally {
       if (gen === loadGenRef.current) setLoading(false);
     }
-  }, [currentTab, sortByTime]);
+  }, [currentTab]);
 
   useEffect(() => {
     loadData(currentTab);
@@ -439,7 +440,7 @@ export default function App() {
       }
       const columns = getExportColumns(currentTab, allData);
       const headers = columns.map((c) => c.label);
-      const rows = filteredData.map((item) => columns.map((c) => {
+      const renderRow = (item) => columns.map((c) => {
         let val = item[c.key];
         if (c.key === 'repairHistory') return val ? JSON.stringify(val) : '';
         if (c.key === 'commentObservation') return val ? commentObservationLabel(val) : '';
@@ -463,8 +464,13 @@ export default function App() {
         if (c.key === 'url' || c.key === 'noteUrl' || c.key === 'profileUrl') return toDisplayUrl(getPreferredRecordUrl(item, c.key) || val);
         if (c.key === 'createdAt') return val ? new Date(val).toLocaleString('zh-CN') : '';
         return String(val ?? '');
-      }));
-      const csv = generateCsv(headers, rows);
+      });
+      const chunks = [generateCsv(headers, [])];
+      for (let start = 0; start < filteredData.length; start += 500) {
+        const lines = filteredData.slice(start,start+500).map(item=>renderRow(item).map(csvEscape).join(','));
+        chunks.push('\n' + lines.join('\n'));
+      }
+      const csv = new Blob(chunks);
       const filename = `灵感爆爆爆_${getTabLabel(currentTab)}_${new Date().toISOString().slice(0, 10)}`;
       downloadFile(csv, filename + '.csv', 'text/csv;charset=utf-8;');
       showNotice(`已导出 ${filteredData.length} 条${getTabLabel(currentTab)}：${filename}.csv`, 'success');
@@ -1000,6 +1006,7 @@ export default function App() {
       <div className="data-summary">
         <span>{loading ? `已加载 ${allData.length} 条` : `共 ${totalCount} 条`}</span>
         <ObservationHistory />
+        <LibraryPanel reload={()=>loadData(currentTab)} />
         {selectedCount > 0 && (
           <>
             <span className="summary-divider">·</span>

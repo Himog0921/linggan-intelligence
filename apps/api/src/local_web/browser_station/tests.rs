@@ -192,6 +192,25 @@ async fn public_browser_devices_pair_race_deliver_and_replace() {
     assert_eq!(unknown_status, StatusCode::OK);
     assert_eq!(unknown_result["dispatch"]["decision"], "nothing_waiting");
     assert_eq!(unknown_result["dispatch"]["mayExecute"], false);
+    assert_eq!(unknown_result["acceptsSelectorHealth"], true);
+    let mut observed = facts();
+    observed["selectorHealth"] = json!({"xhs":{
+        "platform":"xhs","pageType":"search_results","capability":"discovery_search",
+        "checkedAt":"2026-09-21T10:00:00.000Z","verifiedAt":"2026-06-01T00:00:00+08:00",
+        "checkedCategories":["feed_container"],"missingCategories":["feed_container"],
+        "staleCategories":[],"failureCounts":{"feed_container":2},"pageText":"discard"
+    }});
+    assert_eq!(send(&app, poll_path, Some(&a), observed).await.0, StatusCode::OK);
+    assert_eq!(send(&app, poll_path, Some(&a), facts()).await.0, StatusCode::OK);
+    let report: Value = sqlx::query_scalar(
+        "SELECT selector_health FROM plugin_installation WHERE installation_ref=$1",
+    )
+    .bind(serde_json::from_value::<Uuid>(paired_a["installationRef"].clone()).unwrap())
+    .fetch_one(database.pool())
+    .await
+    .unwrap();
+    assert_eq!(report["xhs"]["failureCounts"]["feed_container"], 2);
+    assert!(report["xhs"].get("pageText").is_none());
     assert_eq!(
         send(&app, poll_path, None, facts()).await.0,
         StatusCode::UNAUTHORIZED
@@ -437,6 +456,14 @@ async fn public_browser_two_chromium_profiles() {
         assert_eq!(receipts, 1);
         let accepted: i64 = sqlx::query_scalar("SELECT count(*) FROM linggan_runtime_capture_package WHERE package_kind='discovery_search'").fetch_one(database.pool()).await.unwrap();
         assert_eq!(accepted, 1);
+        let reported: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM plugin_installation
+             WHERE selector_health #>> '{xhs,failureCounts,feed_container}'='2'",
+        )
+        .fetch_one(database.pool())
+        .await
+        .unwrap();
+        assert_eq!(reported, 2, "both paired installations report diagnostics");
     };
     result.await;
     serving.abort();

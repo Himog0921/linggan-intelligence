@@ -2,15 +2,19 @@ import { collectorStore } from './collectorStore.js';
 import db from './index.js';
 import { normalizeMediaAssetRecord } from './recordNormalization.js';
 
+function withVersion(asset) {
+  return { ...asset, collectorVersion:globalThis.chrome?.runtime?.getManifest?.()?.version };
+}
+
 export const mediaAssetStore = collectorStore('media', {
   async upsert(asset) {
-    await db.mediaAssets.put(normalizeMediaAssetRecord(asset));
+    await db.mediaAssets.put(normalizeMediaAssetRecord(withVersion(asset)));
   },
 
   async bulkUpsert(assets) {
     if (!assets || assets.length === 0) return;
     await db.transaction('rw', db.mediaAssets, async () => {
-      await db.mediaAssets.bulkPut(assets.map(normalizeMediaAssetRecord));
+      await db.mediaAssets.bulkPut(assets.map(asset=>normalizeMediaAssetRecord(withVersion(asset))));
     });
   },
 

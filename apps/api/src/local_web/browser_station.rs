@@ -210,6 +210,7 @@ struct PollRequest {
     #[serde(flatten)]
     facts: BrowserFacts,
     continue_after_receipt: Option<Uuid>,
+    selector_health: Option<Value>,
 }
 
 async fn poll(
@@ -232,6 +233,7 @@ async fn poll(
         &station,
         &input.facts.plugin_version,
         &json!(input.facts.capabilities),
+        input.selector_health.as_ref(),
     )
     .await
     .is_err()
@@ -282,6 +284,7 @@ async fn poll(
         "station": station,
         "dispatch": collection_dispatch::payload(&decision),
         "mediaPending": media_pending,
+        "acceptsSelectorHealth": true,
     }))
     .into_response()
 }

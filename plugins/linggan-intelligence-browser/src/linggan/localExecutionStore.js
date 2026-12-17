@@ -26,7 +26,7 @@ function normalize(run = {}, preserveCreatedAt = false) {
 
 export const localExecutionStore = {
   async createRun(input = {}) {
-    const run = normalize({ ...input, collectionRunId: input.collectionRunId || createId(input.taskType), status: input.status || 'running' });
+    const run = normalize({ ...input, collectorVersion: globalThis.chrome?.runtime?.getManifest?.()?.version, collectionRunId: input.collectionRunId || createId(input.taskType), status: input.status || 'running' });
     await db.collectionRuns.put(run);
     return run;
   },

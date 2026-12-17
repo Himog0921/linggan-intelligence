@@ -235,7 +235,7 @@ export function createCommentImageTaskController({
       const file = results[index];
       const contentId = 'xhs_' + noteId;
       return { assetId: 'xhs_comment_image_' + contentId + '_' + (item.commentId || 'unknown') + '_' + (index + 1),
-        contentId, noteId, commentId: item.commentId, rootCommentId: item.rootCommentId, assetType: 'comment_image',
+        contentId, noteId, platform:'xhs', origin:'manual', commentId: item.commentId, rootCommentId: item.rootCommentId, assetType: 'comment_image',
         sequence: index + 1, candidateUrls: item.candidates || [], createdAt: Date.now(),
         filename: file ? mediaFilename(file.filename, file.blob.type) : undefined,
         mimeType: file?.blob.type, byteLength: file?.blob.size, lastResolvedAt: Date.now(),
