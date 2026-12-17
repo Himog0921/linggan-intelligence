@@ -408,10 +408,11 @@ function readReplyTotal(comment = {}) {
     comment?.replyCount,
   ];
   for (const candidate of candidates) {
+    if (candidate == null || !/^\d+$/.test(String(candidate))) continue;
     const value = Number(candidate);
-    if (Number.isFinite(value) && value >= 0) return value;
+    if (Number.isSafeInteger(value)) return value;
   }
-  return 0;
+  return null;
 }
 
 function hasMoreReplies(comment = {}) {
@@ -623,7 +624,9 @@ export function mapXhsCommentRecord(comment = {}, note = {}, {
     location: normalizeText(comment?.ip_location || comment?.ipLocation || comment?.location),
     ipLocation: normalizeText(comment?.ip_location || comment?.ipLocation || comment?.location),
     likes: parseCount(comment?.like_count ?? comment?.likes ?? comment?.likeCount ?? 0),
-    parentCommentId: normalizeText(parentCommentId),
+    reportedReplyCount: level === 1 ? readReplyTotal(comment) : null,
+    parentCommentId: level > 1 && /^[a-f\d]{24}$/i.test(replyTarget.replyToCommentId)
+      ? replyTarget.replyToCommentId : normalizeText(parentCommentId),
     rootCommentId: effectiveRootCommentId,
     level,
     replyToCommentId: level > 1 ? normalizeText(replyTarget.replyToCommentId || parentCommentId) : '',

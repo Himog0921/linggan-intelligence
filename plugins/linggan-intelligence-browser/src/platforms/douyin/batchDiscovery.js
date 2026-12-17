@@ -597,13 +597,15 @@ function getDouyinAwemeCoverCandidates(aweme = {}) {
 export function buildDouyinBatchTargetFromAweme(aweme = {}, index = 0) {
   const awemeId = String(aweme?.aweme_id || '').trim();
   if (!awemeId) return null;
+  const photo = Array.isArray(aweme.images) && aweme.images.length > 0;
   const coverCandidates = getDouyinAwemeCoverCandidates(aweme);
   const cover = coverCandidates[0] || '';
 
   return {
     key: awemeId,
     awemeId,
-    href: `https://www.douyin.com/video/${awemeId}`,
+    type: photo ? 'normal' : aweme.video ? 'video' : undefined,
+    href: 'https://www.douyin.com/' + (photo ? 'note/' : 'video/') + awemeId,
     titleHint: String(aweme?.desc || '').trim(),
     cover,
     coverImg: cover,
@@ -748,6 +750,31 @@ export async function discoverDouyinSearchTargets({
   return targets.slice(0, maxCount);
 }
 
+// General search renders non-link cards interspersed with advice and related searches.
+export function visibleWaterfall(entries, keyword) {
+  const cards = new Map();
+  for (const item of entries) {
+    const id = item.id?.match(/^waterfall_item_(\d{15,22})$/)?.[1];
+    if (!id || cards.has(id)) continue;
+    const rect = item.getBoundingClientRect();
+    const [kind, likes, ...lines] = item.innerText.trim().split(/\n+/);
+    const photo = kind === '图文';
+    if (!rect.width || (!photo && !/^(?:\d{1,2}:)?\d{1,2}:\d{2}$/.test(kind))) continue;
+    const author = lines.findIndex(line => line.startsWith('@'));
+    if (author < 1) continue;
+    const img = item.querySelector('img');
+    cards.set(id, { key: id, awemeId: id, type: photo ? 'normal' : 'video', cardOnly: true,
+      href: 'https://www.douyin.com/' + (photo ? 'note/' : 'video/') + id,
+      top: rect.top, left: rect.left, titleHint: lines.slice(0, author).join(' '),
+      authorHint: lines[author].slice(1).trim(), timeHint: lines[author + 1]?.replace(/^·\s*/, ''),
+      likes: /^\d+(?:\.\d+)?[万亿]?$/.test(likes) ? parseCount(likes) : null,
+      cover: img?.currentSrc || img?.src || '', searchKeyword: keyword, sourceUrl: 'dom.search_result' });
+  }
+  return sortDouyinVisualSearchEntries([...cards.values()]).map((row, index) => ({
+    ...row, orderIndex: index, candidateCount: cards.size,
+  }));
+}
+
 export function visibleProfileCards(links) {
   const cards = new Map();
   for (const link of links) {
@@ -768,6 +795,7 @@ export function visibleProfileCards(links) {
 }
 
 export async function discoverDouyinBatchTargets({
+  manualCards = false,
   maxCount = 20,
   topByLikes = false,
   shouldStop = () => false,
@@ -777,6 +805,13 @@ export async function discoverDouyinBatchTargets({
   const searchContext = detectDouyinSearchBatchContext();
   const searchTabType = getDouyinSearchTabType();
   if (searchContext.stableSearchList) {
+    if (manualCards && !detectDouyinSecurityChallenge()) {
+      const cards = visibleWaterfall(document.querySelectorAll('#waterFallScrollContainer [id^="waterfall_item_"]'), searchContext.keyword);
+      if (cards.length) {
+        const ranked = topByLikes ? cards.filter(row => row.likes != null).sort((a, b) => b.likes - a.likes) : cards;
+        return ranked.slice(0, maxCount).map((row, index) => ({ ...row, rank: index + 1 }));
+      }
+    }
     let domTargets = [];
     try {
       domTargets = await discoverDouyinSearchTargetsFromDom({

@@ -6,6 +6,16 @@ function mergeObservation(row, previous) {
   if (!previous) return row;
   const keepDetail = row.dataQuality === 'seed' && previous.dataQuality !== 'seed';
   const result = keepDetail ? previous : row;
+  if (keepDetail && row.candidateSource) {
+    result.candidateSource = row.candidateSource;
+    for (const key of ['searchKeyword', 'searchPageUrl', 'batchSelectionMode', 'batchRank', 'batchLikesSnapshot']) {
+      result[key] = row[key];
+    }
+  }
+  for (const key of ['mediaDownloadSummary', 'mediaDownloadedAt', 'publishedAt', 'publishedAtText', 'searchKeyword', 'searchPageUrl', 'candidateSource']) {
+    if (!result[key] && previous[key]) result[key] = previous[key];
+  }
+  if (previous.mediaDownloadSummary && !row.mediaDownloadSummary) result.mediaDownloadStatus = previous.mediaDownloadStatus;
   if (!result.commentObservation && previous.commentObservation) {
     result.commentObservation = previous.commentObservation;
   }
@@ -19,7 +29,7 @@ function mergeObservation(row, previous) {
       && Number.isFinite(source.likes) && (fromCard || source.likesObservation?.source === 'profile_card')) {
     result.likes = source.likes;
     result.likesObservation = fromCard
-      ? { source: 'profile_card', observedAt: source.collectedAt }
+      ? { source: source.searchKeyword ? 'search_card' : 'profile_card', observedAt: source.collectedAt }
       : source.likesObservation;
   }
   return result;
@@ -28,10 +38,6 @@ function mergeObservation(row, previous) {
 export const noteStore = collectorStore('notes', {
   async upsert(note) {
     const row = normalizeNoteRecord(note);
-    if (row.platform !== 'douyin') {
-      await db.notes.put(row);
-      return;
-    }
     await db.transaction('rw', db.notes, async () => {
       await db.notes.put(mergeObservation(row, await db.notes.get(row.noteId)));
     });

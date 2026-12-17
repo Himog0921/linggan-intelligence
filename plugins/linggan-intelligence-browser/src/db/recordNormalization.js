@@ -141,7 +141,8 @@ export function normalizeNoteRecord(record = {}) {
     collectionRunId: normalizeString(record.collectionRunId),
     batchSelectionMode: batchSelectionMode || undefined,
     batchRank: batchSelectionMode ? normalizeNumber(record.batchRank, 0) : undefined,
-    batchLikesSnapshot: batchSelectionMode ? normalizeNumber(record.batchLikesSnapshot, 0) : undefined,
+    batchLikesSnapshot: batchSelectionMode && record.batchLikesSnapshot != null && record.batchLikesSnapshot !== ''
+      ? normalizeNumber(record.batchLikesSnapshot, null) : undefined,
     searchKeyword: searchKeyword || undefined,
     searchPageUrl: searchPageUrl || undefined,
     dataSource: normalizeString(record.dataSource || record.rawSource),

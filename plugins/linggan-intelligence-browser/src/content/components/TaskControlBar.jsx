@@ -63,7 +63,8 @@ export default function TaskControlBar({
   const isDone = isTerminalTaskState(normalizedTaskState);
   const confirmedEmpty = normalizedTaskState === TASK_STATE.DONE && current === 0
     && /当前作品暂无评论|页面明确没有公开评论/.test(message);
-  const progressLabel = confirmedEmpty ? (taskType === '评论图片' ? '0 张' : '0 条')
+  const progressLabel = isDone && message.includes('该楼回复') ? '单楼补采'
+    : confirmedEmpty ? (taskType === '评论图片' ? '0 张' : '0 条')
     : describeTaskProgress({ current, total });
   const isStopDisabled = isStopping || isDone;
 

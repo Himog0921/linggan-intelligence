@@ -22,7 +22,7 @@ function hasValue(value) {
       value.streams,
     ].some(hasValue);
   }
-  return Boolean(String(value || '').trim());
+  return Boolean(String(value || '').trim()) && !String(value).startsWith('blob:');
 }
 
 function getMediaOptions(note, mediaCount, noteType) {
@@ -101,6 +101,8 @@ function MediaDownloadDialog({ note, mediaCount, noteType, onResolve }) {
       <div style={PANEL_STYLE} role="dialog" aria-modal="true">
         <div style={{ fontSize: '20px', fontWeight: 700, color: '#333', marginBottom: '8px' }}>下载媒体</div>
         <div style={{ fontSize: '14px', color: '#666', marginBottom: '20px' }}>
+          {note?.type === 'video' && !options.some(option => option.value === 'video')
+            ? '当前未读到可保存的视频链接。' : ''}
           {totalCount ? '已选 ' + selectedCount + ' / ' + totalCount + ' 个文件' : '暂未读取到媒体，请等图片加载或播放视频后重试。'}
         </div>
         <div style={{ display: 'grid', gap: '10px', marginBottom: '22px' }}>

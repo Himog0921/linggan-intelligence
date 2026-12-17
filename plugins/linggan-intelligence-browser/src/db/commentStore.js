@@ -1,3 +1,4 @@
+import { replyCoverage } from '../shared/replyCoverage.js';
 import { collectorStore } from './collectorStore.js';
 import db from './index.js';
 import { normalizeCommentRecord, normalizeXhsCommentId } from './recordNormalization.js';
@@ -18,11 +19,26 @@ function keepApiComment(existing, incoming) {
     && (incoming.sourceTier === 'dom' || incoming.qualityReason === 'visible_comments_only');
 }
 
+export function mergeComment(existing, incoming) {
+  if (!existing) return incoming;
+  const preferApi = keepApiComment(existing, incoming);
+  const next = { ...(preferApi ? existing : incoming) };
+  const fallback = preferApi ? incoming : existing;
+  for (const key of ['reportedReplyCount', 'text', 'likes', 'time', 'publishedAtText', 'publishedAt',
+    'authorId', 'author', 'profileUrl', 'location', 'ipLocation', 'replyToUserName',
+    'images', 'commentImageUrls', 'commentEmojiUrls', 'repairHistory']) {
+    if ((next[key] == null || next[key] === '' || next[key]?.length === 0) && fallback[key] != null) {
+      next[key] = fallback[key];
+    }
+  }
+  return next;
+}
+
 function byIdentity(rows) {
   const result = new Map();
   for (const row of rows) {
     const identity = key(row);
-    if (!keepApiComment(result.get(identity), row)) result.set(identity, row);
+    result.set(identity, mergeComment(result.get(identity), row));
   }
   return result;
 }
@@ -62,11 +78,8 @@ export const commentStore = collectorStore('comments', {
       for (const [identity, comment] of incoming) {
         const existing = existingMap.get(identity);
         if (existing) {
-          if (!keepApiComment(existing, comment)) {
-            // Preserve the indexed legacy spelling so its sibling stays discoverable.
-            // Consumers receive the canonical ID through normalizeCommentRecord.
-            toUpdate.push({ ...comment, id: existing.id, commentId: existing.commentId });
-          }
+          // Retain indexed spelling so legacy aliases stay discoverable.
+          toUpdate.push({ ...mergeComment(existing, comment), id: existing.id, commentId: existing.commentId });
         } else {
           toAdd.push(comment);
         }
@@ -97,6 +110,15 @@ export const commentStore = collectorStore('comments', {
       .limit(safeLimit)
       .toArray();
     return uniqueComments(comments);
+  },
+
+  async coverage(noteId) {
+    return replyCoverage(await this.getByNoteId(noteId));
+  },
+
+  async recordRepair(noteId, rootId, event) {
+    const root = (await this.getByNoteId(noteId)).find(row => row.commentId === rootId && row.level === 1);
+    if (root) await db.comments.update(root.id, { repairHistory: [...(root.repairHistory || []), event] });
   },
 
   async getByNoteId(noteId) {

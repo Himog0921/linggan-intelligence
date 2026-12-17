@@ -1,3 +1,4 @@
+import { repairReplies } from '../../shared/replyCoverage.js';
 import { parseCount, getHighQualityImageCandidates } from '../../shared/utils.js';
 import { normalizeXhsCommentId } from '../../db/recordNormalization.js';
 import { commentStore } from '../../db/commentStore.js';
@@ -416,7 +417,41 @@ async function attachCommentTimeEvidence(result = {}, { noteId = '', apiProbe = 
   return result;
 }
 
+async function repairXhsThread({ noteId, noteUrl, repairRoot, maxTotal, shouldStop, waitIfPaused }) {
+  const valid = () => !shouldStop() && !detectCaptcha() && !isRiskControlPage()
+    && strictNoteIdFromLocation(window.location.href) === noteId;
+  return repairReplies(commentStore, noteId, repairRoot, async () => {
+    if (!valid()) return '作品已切换或页面受限';
+    const scope = getActiveCommentsContext().container;
+    const parent = [...(scope?.querySelectorAll('.parent-comment') || [])].find(node =>
+      normalizeXhsCommentId(readDomCommentId(findMainCommentItem(node))) === repairRoot);
+    if (!parent) return '请滚动到该主评后重试';
+    const available = () => valid() && parent.isConnected && scope === getActiveCommentsContext().container
+      && normalizeXhsCommentId(readDomCommentId(findMainCommentItem(parent))) === repairRoot;
+    const seen = new Set();
+    while (available()) {
+      await waitIfPaused();
+      if (!available()) break;
+      const rows = [];
+      for (const el of parent.querySelectorAll('.comment-item.comment-item-sub')) {
+        if (maxTotal && seen.size >= maxTotal) break;
+        const row = parseCommentNode(el);
+        if (!row || !readDomCommentId(el) || seen.has(row.commentId)) continue;
+        seen.add(row.commentId);
+        rows.push({ ...row, platform: 'xhs', noteId, noteUrl, parentCommentId: repairRoot,
+          rootCommentId: repairRoot, level: 2, sourceTier: 'dom' });
+      }
+      if (rows.length) await commentStore.bulkUpsert(rows);
+      if (!available() || (maxTotal && seen.size >= maxTotal)) break;
+      const action = await expandNextReply(parent, { shouldStop: () => !available(), waitIfPaused });
+      if (!action.acted) break;
+    }
+    return available() ? '' : '已停止或作品已切换';
+  }, shouldStop);
+}
+
 export async function collectComments({
+  repairRoot,
   noteId = '',
   noteUrl = '',
   commentSessionKey = '',
@@ -437,6 +472,7 @@ export async function collectComments({
   executionPolicy = {},
   expandSampledReplies = false,
 } = {}) {
+  if (repairRoot && !taskSpec) return repairXhsThread({ noteId, noteUrl, repairRoot, maxTotal, shouldStop, waitIfPaused });
   const commentMode = taskSpec?.commentMode;
   const readPublicCommentCount = () => {
     if (!expandSampledReplies) return publicCommentCount;
@@ -1214,6 +1250,8 @@ async function collectCommentsFromDom({
         mainComment.parentCommentId = '';
         mainComment.rootCommentId = mainComment.commentId;
         mainComment.level = 1;
+        const declared = parentEl.querySelector('div.show-more')?.innerText?.match(/展开\s*(\d+)\s*条回复/);
+        if (declared && !parentEl.querySelector('.comment-item-sub')) mainComment.reportedReplyCount = Number(declared[1]);
         mainComment.replyToCommentId = '';
         mainComment.replyToUserName = '';
         mainComment.sortMode = 'unknown';
@@ -1490,14 +1528,18 @@ export async function collectCommentImages({
     const candidates = [...new Set(sources.flatMap(getHighQualityImageCandidates))];
     const url = candidates[0];
     if (!url) return false;
-    const key = commentImageKey(url);
+    const item = img.closest?.('.comment-item');
+    const parent = item?.closest?.('.parent-comment');
+    const commentId = normalizeXhsCommentId(readDomCommentId(item));
+    const rootCommentId = normalizeXhsCommentId(readDomCommentId(findMainCommentItem(parent)));
+    const key = commentId + '/' + commentImageKey(url);
     pageOrder.add(key);
     const existing = imagesByKey.get(key);
     if (existing) {
       existing.candidates = [...new Set([...existing.candidates, ...candidates])];
       return false;
     }
-    imagesByKey.set(key, { url, candidates, originalUrl: sources[0] });
+    imagesByKey.set(key, { commentId, rootCommentId, url, candidates, originalUrl: sources[0] });
     return true;
   }
   let noNewCount = 0;

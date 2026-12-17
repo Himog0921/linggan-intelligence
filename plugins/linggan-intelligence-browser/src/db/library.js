@@ -1,9 +1,10 @@
+import { mediaAssetStore } from './mediaAssetStore.js';
 import { noteStore } from './noteStore.js';
 import { commentStore } from './commentStore.js';
 import { authorStore } from './authorStore.js';
 import { collectorMethods } from './collectorStore.js';
 
-const stores = { notes: noteStore, comments: commentStore, authors: authorStore };
+const stores = { media: mediaAssetStore, notes: noteStore, comments: commentStore, authors: authorStore };
 
 export async function handleLibraryRequest({ store, method, args }) {
   if (!Object.hasOwn(stores, store) || !collectorMethods[store].includes(method)) {

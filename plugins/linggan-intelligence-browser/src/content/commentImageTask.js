@@ -1,3 +1,4 @@
+import { mediaAssetStore } from '../db/mediaAssetStore.js';
 import { localExecutionStore } from '../linggan/localExecutionStore.js';
 import { MSG as RUNTIME_MSG, TASK_STATE } from '../shared/constants.js';
 import { sendToBackground as sendRuntimeToBackground } from '../shared/messaging.js';
@@ -230,6 +231,18 @@ export function createCommentImageTaskController({
 
     await Promise.all(Array.from({ length: workerCount }, () => worker()));
 
+    const assets = imageItems.map((item, index) => {
+      const file = results[index];
+      const contentId = 'xhs_' + noteId;
+      return { assetId: 'xhs_comment_image_' + contentId + '_' + (item.commentId || 'unknown') + '_' + (index + 1),
+        contentId, noteId, commentId: item.commentId, rootCommentId: item.rootCommentId, assetType: 'comment_image',
+        sequence: index + 1, candidateUrls: item.candidates || [], createdAt: Date.now(),
+        filename: file ? mediaFilename(file.filename, file.blob.type) : undefined,
+        mimeType: file?.blob.type, byteLength: file?.blob.size, lastResolvedAt: Date.now(),
+        downloadStatus: file ? '已打包' : isStopRequested() ? '未执行' : '失败',
+        failureReason: !file && !isStopRequested() ? '未能读取图片，请重新打开原作品' : undefined };
+    });
+    await mediaAssetStore.bulkUpsert(assets);
     if (success === 0) {
       return { total, success, failed, hdCount, sdCount, zipped: false, stopped: isStopRequested() };
     }
@@ -247,6 +260,8 @@ export function createCommentImageTaskController({
     const safeNoteId = sanitizePathSegment(noteId || 'unknown');
     const zipName = `灵感爆爆爆_评论图片区_${safeNoteId}_${Date.now()}.zip`;
     downloadBlob(zipBlob, zipName);
+    await mediaAssetStore.bulkUpsert(assets.filter(asset => asset.downloadStatus === '已打包')
+      .map(asset => ({ ...asset, archive: zipName, downloadStatus: '已提交' })));
     return {
       total,
       success,

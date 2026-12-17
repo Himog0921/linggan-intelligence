@@ -20,5 +20,6 @@ export function batchFields({ max, count, topLikes = true, withComments = false,
     placeholder: '留空或填 0 表示不限', quickOptions: [20, 50, 100, 0],
   });
   if (withDepth) fields.push(replyField(allReplies));
+  fields.push({ name: 'reviewTargets', label: '核对名单或按链接筛选', type: 'checkbox' });
   return fields;
 }

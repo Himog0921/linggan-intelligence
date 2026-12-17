@@ -16,8 +16,10 @@ export function openCommentTab(root) {
   const tab = [...root.querySelectorAll('#detailrelatedVideoCard div')].find(el =>
     el.getClientRects().length && el.previousElementSibling?.innerText.trim() === '相关推荐'
     && /^评论\s*[（(]\s*\d+\s*[）)]$/.test(el.innerText.trim()));
-  if (!tab) return false;
-  tab.click();
+  const entry = tab || (root.getAttribute?.('data-e2e') === 'feed-active-video'
+    && root.querySelector('[data-e2e="feed-comment-icon"]'));
+  if (!entry || !entry.getClientRects().length) return false;
+  entry.click();
   return true;
 }
 
@@ -25,6 +27,9 @@ export function openCommentTab(root) {
 export function confirmsEmptyComments(root) {
   const lists = visibleCommentLists(root);
   if (lists.length !== 1 || lists[0].innerText.trim() !== '暂无评论' || lists[0].querySelector(ITEM)) return false;
+  if (root.getAttribute?.('data-e2e') === 'feed-active-video') {
+    return /^(0|抢首评)$/.test(root.querySelector('[data-e2e="feed-comment-icon"]')?.innerText.trim());
+  }
   const sidebar = lists[0].closest('#detailrelatedVideoCard');
   return Boolean(sidebar && [...sidebar.querySelectorAll('div')].some(el =>
     el.getClientRects().length && el.previousElementSibling?.innerText.trim() === '相关推荐'
@@ -90,6 +95,10 @@ export function readVisibleComments(list, note, { maxTotal, maxSubComments, coll
       dataQuality: 'degraded', sourceTier: 'dom', qualityReason: 'visible_comments_only',
       rawSource: 'douyin.comment_dom', images,
     });
+    if (!parent) {
+      const remaining = replyButton(item)?.innerText.match(/^展开\s*(\d+)\s*条回复$/)?.[1];
+      if (remaining && !item.querySelector(ITEM)) record.reportedReplyCount = Number(remaining);
+    }
     seen.set(cid, record);
     if (parent) replyCounts.set(parentId, replies + 1);
     rows.push({ record, raw });
@@ -98,7 +107,7 @@ export function readVisibleComments(list, note, { maxTotal, maxSubComments, coll
 }
 
 function replyButton(root) {
-  return [...root.querySelectorAll('button')].find(button => {
+  return [...(root.querySelectorAll?.('button') || [])].find(button => {
     if (button.closest(ITEM) !== root || !button.getClientRects().length || button.disabled) return false;
     const label = button.innerText.trim();
     if (/^展开\s*\d+\s*条回复$/.test(label)) return true;
@@ -109,11 +118,11 @@ function replyButton(root) {
 // Only explicit manual “展开更多回复” runs use the page's own controls.
 // Reaching the bottom of a rendered list alone does not establish full coverage.
 export async function walkVisibleComments(list, note, {
-  maxTotal, collectionRunId, active, waitIfPaused, append, flush,
+  maxTotal, collectionRunId, active, waitIfPaused, append, flush, selectedRoots, scope = document,
 }) {
   const visited = new Set();
   let count = 0;
-  const canRead = () => active() && list.isConnected && visibleCommentLists(document).length === 1
+  const canRead = () => active() && list.isConnected && visibleCommentLists(scope).length === 1
     && list.getClientRects().length > 0;
   async function waitForGrowth(node, before) {
     for (let attempt = 0; attempt < 15; attempt++) {
@@ -129,12 +138,12 @@ export async function walkVisibleComments(list, note, {
     const roots = [...list.querySelectorAll(ITEM)].filter(item => !item.parentElement.closest(ITEM));
     for (const root of roots) {
       const id = itemId(root);
-      if (!id || visited.has(id) || !root.getClientRects().length) continue;
+      if (!id || (selectedRoots && !selectedRoots.has(id)) || visited.has(id) || !root.getClientRects().length) continue;
       await waitIfPaused();
       if (!canRead()) return;
       visited.add(id);
       let button = replyButton(root);
-      const declared = button?.innerText.match(/\d+/)?.[0];
+      const declared = !root.querySelector(ITEM) && button?.innerText.match(/\d+/)?.[0];
       while (button && (!maxTotal || count + 1 + root.querySelectorAll(ITEM).length < maxTotal)) {
         const before = root.querySelectorAll(ITEM).length;
         button.scrollIntoView({ block: 'nearest' });
@@ -157,6 +166,7 @@ export async function walkVisibleComments(list, note, {
       if (maxTotal && count >= maxTotal) return;
     }
     await flush();
+    if (selectedRoots) return;
     await waitIfPaused();
     if (!canRead()) return;
     const items = list.querySelectorAll(ITEM);

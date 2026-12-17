@@ -63,10 +63,13 @@ export function getAccountStatusMeta(status = '', cooldownUntil = '') {
 export function getMediaStatusMeta(status = '') {
   const normalized = String(status || '待下载').trim();
   const map = {
+    已提交: { tone: 'info', label: '已提交' },
+    已停止: { tone: 'neutral', label: '已停止' },
     下载中: { tone: 'info', label: '下载中' },
     已完成: { tone: 'success', label: '已完成' },
     部分失败: { tone: 'warning', label: '部分失败' },
     失败: { tone: 'error', label: '失败' },
+    未观察到媒体: { tone: 'neutral', label: '未读到媒体' },
     未观察到图片: { tone: 'neutral', label: '未读取到图片' },
     仅列表封面: { tone: 'neutral', label: '仅列表封面' },
     无媒体: { tone: 'neutral', label: '无媒体' },

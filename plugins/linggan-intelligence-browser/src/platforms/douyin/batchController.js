@@ -280,7 +280,7 @@ export async function collectDouyinBatchVideoTarget(target = {}, {
     monitorMeta,
     batchSelectionMode: selectionMode,
     batchRank: topByLikes ? Number(target.rank || 0) : index + 1,
-    batchLikesSnapshot: Number(target.likes || 0),
+    batchLikesSnapshot: target.likes ?? null,
     searchKeyword: String(target.searchKeyword || '').trim(),
     searchPageUrl: isSearch ? searchPageUrl : '',
     propagateSecurityChallenge: true,
@@ -293,7 +293,26 @@ export async function collectDouyinBatchVideoTarget(target = {}, {
   return collectById(target.awemeId, sharedOptions);
 }
 
+function cardRecords(targets, collectionRunId, page, selectionMode) {
+  const search = page.type === DY_PAGE_TYPE.SEARCH;
+  return buildDouyinSurfaceNoteRecords(targets, { collectionRunId, searchPageUrl: search ? window.location.href : '' })
+    .map((record, index) => {
+      const target = targets[index];
+      return {
+        ...record, type: target.type, qualityReason: 'surface_card_only',
+        authorId: search ? '' : page.userId, authorName: search ? target.authorHint : document.title.match(/^(.+?)的抖音/)?.[1]?.trim() || '',
+        content: '', bodyText: '', publishedAt: null,
+        likes: target.likes, comments: null, collects: null, shares: null,
+        batchSelectionMode: selectionMode, batchLikesSnapshot: target.likes,
+        candidateSource: { pageOrder: (target.orderIndex ?? index) + 1, count: target.candidateCount ?? targets.length,
+          mode: selectionMode, observedAt: Date.now(), likes: target.likes },
+        images: [], imageCandidates: [], mediaDownloadStatus: '仅列表封面',
+      };
+    });
+}
+
 export async function batchCollectDouyinProfileVideos({
+  selectTargets,
   maxCount = Math.min(BATCH_CONFIG.maxPerSession, 20),
   topByLikes = false,
   externalTaskMeta = {},
@@ -385,6 +404,7 @@ export async function batchCollectDouyinProfileVideos({
     while (!shouldStop()) {
       try {
         targets = await discoverDouyinBatchTargets({
+          manualCards: !monitorMeta && !externalTaskMeta.externalTaskId && !shouldStop(),
           maxCount: safeMaxCount,
           topByLikes: Boolean(topByLikes),
           shouldStop,
@@ -436,6 +456,13 @@ export async function batchCollectDouyinProfileVideos({
       }
     }
 
+    if (targets.length && selectTargets && !shouldStop()) {
+      targets = await selectTargets(targets, run.collectionRunId);
+      if (!targets.length || shouldStop()) {
+        await localExecutionStore.markStopped(run.collectionRunId, { stopReason: 'manual_stop' });
+        return { ok: false, stopped: true, results: [] };
+      }
+    }
     if (targets.length === 0) {
       const error = '当前主页没有发现可批量采集的视频作品';
       await localExecutionStore.markFailed(run.collectionRunId, error, {
@@ -447,16 +474,10 @@ export async function batchCollectDouyinProfileVideos({
     }
 
     if (targets[0].cardOnly) {
-      const records = buildDouyinSurfaceNoteRecords(targets, { collectionRunId: run.collectionRunId })
-        .map((record, index) => ({
-          ...record, type: targets[index].type, qualityReason: 'surface_card_only',
-          authorId: page.userId, authorName: document.title.match(/^(.+?)的抖音/)?.[1]?.trim() || '',
-          content: '', bodyText: '', publishedAt: null,
-          likes: targets[index].likes, comments: null, collects: null, shares: null,
-          images: [], imageCandidates: [], mediaDownloadStatus: '仅列表封面',
-        }));
+      const records = cardRecords(targets, run.collectionRunId, page, selectionMode);
       await noteStore.bulkUpsert(records);
-      const summary = { itemsPlanned: targets.length, itemsSucceeded: records.length, itemsFailed: 0,
+      const summary = { itemsPlanned: targets.length, itemsSucceeded: 0, summaryCount: records.length, itemsFailed: 0,
+        summaryOnly: true,
         targetIds: targets.map(t => t.awemeId) };
       await localExecutionStore.markDone(run.collectionRunId, summary);
       onProgress?.({ current: records.length, total: safeMaxCount, message: '仅保存页面上的作品摘要' });
@@ -672,7 +693,7 @@ export async function batchCollectDouyinProfileVideos({
     emitDouyinBatchProgress(onProgress, {
       taskState: stopped ? 'idle' : success ? 'done' : 'error',
       stage: 'done',
-      current: targets.length,
+      current: results.length,
       total: targets.length,
       message: `${finalLabel}：成功 ${success} 条，失败 ${failed} 条（共 ${targets.length} 条）`,
     });
@@ -698,6 +719,7 @@ export async function batchCollectDouyinProfileVideos({
 }
 
 export async function batchCollectDouyinProfileComments({
+  selectTargets,
   maxCount = 10,
   topByLikes = false,
   maxCommentsPerVideo = 0,
@@ -765,6 +787,7 @@ export async function batchCollectDouyinProfileComments({
     while (!shouldStop()) {
       try {
         targets = await discoverDouyinBatchTargets({
+          manualCards: !externalTaskMeta.externalTaskId && !shouldStop(),
           maxCount: safeMaxCount,
           topByLikes: Boolean(topByLikes),
           shouldStop,
@@ -807,6 +830,13 @@ export async function batchCollectDouyinProfileComments({
       }
     }
 
+    if (targets.length && selectTargets && !shouldStop()) {
+      targets = await selectTargets(targets, run.collectionRunId);
+      if (!targets.length || shouldStop()) {
+        await localExecutionStore.markStopped(run.collectionRunId, { stopReason: 'manual_stop' });
+        return { ok: false, stopped: true, results: [] };
+      }
+    }
     if (targets.length === 0) {
       const error = '当前主页没有发现可批量采集评论的视频作品';
       await localExecutionStore.markFailed(run.collectionRunId, error, {
@@ -818,6 +848,8 @@ export async function batchCollectDouyinProfileComments({
       return { ok: false, error, collectionRunId: run.collectionRunId };
     }
 
+    const summaries = targets[0].cardOnly ? cardRecords(targets, run.collectionRunId, page, selectionMode) : [];
+    if (summaries.length) await noteStore.bulkUpsert(summaries);
     const resumeState = resolveBatchResumeState({
       runRecord: resumeRun,
       targets,
@@ -878,6 +910,7 @@ export async function batchCollectDouyinProfileComments({
         while (!shouldStop()) {
           try {
             collected = await collectDouyinCommentsByVideoId(target.awemeId, {
+              note: summaries.find(row => row.platformContentId === target.awemeId),
               aweme: target.aweme,
               url: target.href,
               titleHint: target.titleHint,
@@ -891,7 +924,7 @@ export async function batchCollectDouyinProfileComments({
               maxSubComments: Math.max(0, Number(maxSubComments || 0) || 0),
               batchSelectionMode: selectionMode,
               batchRank: topByLikes ? Number(target.rank || 0) : index + 1,
-              batchLikesSnapshot: Number(target.likes || 0),
+              batchLikesSnapshot: target.likes ?? null,
               searchKeyword: String(target.searchKeyword || '').trim(),
               searchPageUrl: isSearch ? window.location.href : '',
               shouldStop,
@@ -955,7 +988,7 @@ export async function batchCollectDouyinProfileComments({
           totalComments: Number(collected?.total || 0),
           batchSelectionMode: selectionMode,
           batchRank: topByLikes ? Number(target.rank || 0) : index + 1,
-          batchLikesSnapshot: Number(target.likes || 0),
+          batchLikesSnapshot: target.likes ?? null,
         });
       } catch (err) {
         commentPacer.recordFailure();
@@ -968,7 +1001,7 @@ export async function batchCollectDouyinProfileComments({
           totalComments: 0,
           batchSelectionMode: selectionMode,
           batchRank: topByLikes ? Number(target.rank || 0) : index + 1,
-          batchLikesSnapshot: Number(target.likes || 0),
+          batchLikesSnapshot: target.likes ?? null,
           error: String(err?.message || err),
         });
       }

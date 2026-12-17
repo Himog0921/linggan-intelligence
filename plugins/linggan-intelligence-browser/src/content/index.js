@@ -3,6 +3,9 @@ import '../extensionPublicPath.js';
 import '../content.css';
 import { COLLECT_MODE, COMMENT_DEPTH_MODE, MSG } from '../shared/constants.js';
 import { buildDiscoveryExecutionSummary, discoverWithScroll } from '../platforms/xhs/noteCollector.js';
+import { fetchMediaCandidate } from '../linggan/mediaTransferRuntime.js';
+import { showActionDialog } from './components/ActionDialog.jsx';
+import { manualSettings } from '../linggan/manualBatch.js';
 import { collectXhsNoteDetailPackage } from '../platforms/xhs/detailPackageCollector.js';
 import { readCurrentXhsSearchSurfaceContext } from '../platforms/xhs/searchFilters.js';
 import { collectComments, collectCommentImages } from '../platforms/xhs/commentCollector.js';
@@ -89,6 +92,16 @@ const manualMediaDownloadService = createNoteMediaDownloadService({
   MSG,
   noteStore,
   sendToBackground,
+  async readMedia(candidates) {
+    try {
+      return await fetchMediaCandidate(candidates, fetch);
+    } catch (error) {
+      if (!(error instanceof TypeError)) throw error;
+      const reply = await sendToBackground(MSG.FETCH_BINARY_AS_DATA_URL, { candidates }, { timeoutMs: 60000 });
+      if (!reply?.success || !reply.dataUrl) throw new Error(reply?.message || '链接不可用，请打开原作品重采。');
+      return { ...reply, bytes: await (await fetch(reply.dataUrl)).blob() };
+    }
+  },
   collectNote: collectCurrentXhsDetailPackage,
   loadDouyinRuntime,
   extractNoteId,
@@ -160,6 +173,7 @@ const xhsPageController = createXhsPageController({
   // This dialog is only reached by the explicit human media-download action.
   showMediaDownloadDialog,
   showBatchSettingsDialog,
+  manualBatchSettings: (kind, configure) => manualSettings('xhs', kind, showActionDialog, configure),
   ensureTaskControlBar,
   updateTaskControlBar,
   hideTaskControlBar,

@@ -110,6 +110,8 @@ export function buildCommentImageAssets(commentRecords = [], rawComments = [], {
     assetId: `dy_comment_image_${mapped.contentId}_${mapped.commentId}_${assetIndex}`,
     contentId: mapped.contentId,
     commentEntityId: mapped.commentEntityId,
+    ...(mapped.noteId ? { noteId: mapped.noteId } : {}),
+    ...(mapped.rootCommentId ? { rootCommentId: mapped.rootCommentId } : {}),
     commentId: mapped.commentId,
     assetType: 'comment_image',
     role: assetIndex === 1 ? 'primary' : 'fallback',

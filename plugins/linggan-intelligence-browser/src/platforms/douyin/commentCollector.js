@@ -1,3 +1,5 @@
+import { activeModal } from './noteDetail.js';
+import { repairReplies } from '../../shared/replyCoverage.js';
 import { BATCH_CONFIG } from '../../shared/constants.js';
 import { parseCount, randomDelay } from '../../shared/utils.js';
 import { confirmsEmptyComments, openCommentTab, readVisibleComments, visibleCommentLists, walkVisibleComments } from './visibleComments.js';
@@ -53,7 +55,7 @@ async function resolveCurrentDouyinNote({ collectionRunId = '' } = {}) {
   // 视频详情页：URL 里已有 video ID，直接走轻量路径，不做 DOM 探测
   const videoId = extractDouyinContentId(window.location.href);
   console.log('[灵感爆爆爆] resolveCurrentDouyinNote: videoId =', videoId || '(空)');
-  if (videoId && !window.location.pathname.startsWith('/note/')) {
+  if (videoId && window.location.pathname.startsWith('/video/') && !new URLSearchParams(location.search).has('modal_id')) {
     console.log('[灵感爆爆爆] 尝试轻量路径: collectDouyinVideoById...');
     const idResult = await collectDouyinVideoById(videoId, {
       triggerSource: 'comment_collect',
@@ -101,6 +103,7 @@ async function collectDouyinCommentsForNote(note, {
   persistImageAssets = true,
   scanImages = true,
   allowVisible = false,
+  repairRoot = '',
   progressLabel = '已采集',
   onProgress = null,
   onSecurityPause = null,
@@ -113,6 +116,7 @@ async function collectDouyinCommentsForNote(note, {
   }
 
   let visibleOnly = false;
+  let duplicates = 0;
   const allComments = [];
   let savedCount = 0;
   let interruption = null;
@@ -245,7 +249,7 @@ async function collectDouyinCommentsForNote(note, {
         }
 
         trackCommentImages(replyRecord, rawReply);
-        if (seenIds.has(replyRecord.commentId)) continue;
+        if (seenIds.has(replyRecord.commentId)) { duplicates++; continue; }
         seenIds.add(replyRecord.commentId);
         allComments.push(replyRecord);
         replyCollected += 1;
@@ -335,7 +339,7 @@ async function collectDouyinCommentsForNote(note, {
         }
 
         trackCommentImages(parentRecord, rawParent);
-        if (seenIds.has(parentRecord.commentId)) continue;
+        if (seenIds.has(parentRecord.commentId)) { duplicates++; continue; }
         seenIds.add(parentRecord.commentId);
         allComments.push(parentRecord);
         newThisPage += 1;
@@ -376,23 +380,45 @@ async function collectDouyinCommentsForNote(note, {
     }
   }
 
-  const onManualDetail = () => allowVisible && !shouldStop() && isStrictDouyinDetailPage()
+  const modal = allowVisible && new URLSearchParams(window.location.search).has('modal_id');
+  const scope = modal ? activeModal(awemeId) : (allowVisible ? document : null);
+  const onManualDetail = () => allowVisible && !shouldStop() && scope
+    && (modal ? scope === activeModal(awemeId) : isStrictDouyinDetailPage())
     && extractDouyinContentId(window.location.href) === awemeId && !detectDouyinSecurityChallenge();
   const pageConfirmsEmpty = () => (note.comments == null || note.comments === 0)
-    && onManualDetail() && confirmsEmptyComments(document);
-  if (onManualDetail() && openCommentTab(document)) {
+    && onManualDetail() && confirmsEmptyComments(scope);
+  if (onManualDetail() && openCommentTab(scope)) {
     onProgress?.({ current: 0, message: '正在加载作品评论…' });
     for (let attempt = 0; attempt < 25; attempt += 1) {
       await waitIfPaused();
-      if (!onManualDetail() || pageConfirmsEmpty() || visibleCommentLists(document).some(list => list.querySelector('[data-e2e="comment-item"]'))) break;
+      if (!onManualDetail() || pageConfirmsEmpty() || visibleCommentLists(scope).some(list => list.querySelector('[data-e2e="comment-item"]'))) break;
       await new Promise(resolve => setTimeout(resolve, 100));
     }
   }
   const visible = () => {
     if (!onManualDetail()) return [];
-    const lists = visibleCommentLists(document);
+    const lists = visibleCommentLists(scope);
     return lists.length === 1 ? readVisibleComments(lists[0], note, { maxTotal, maxSubComments, collectionRunId }) : [];
   };
+  if (repairRoot) {
+    return repairReplies(commentStore, note.noteId, repairRoot, async () => {
+      if (!onManualDetail()) return '作品已切换或页面受限';
+      const lists = visibleCommentLists(scope);
+      if (lists.length !== 1) return '请先打开评论区';
+      await walkVisibleComments(lists[0], note, {
+        // The walker includes the root in its row budget. The repair limit counts replies only.
+        scope, selectedRoots: new Set([repairRoot]), maxTotal: maxTotal ? maxTotal + 1 : 0, collectionRunId,
+        active: onManualDetail, waitIfPaused, flush: savePage,
+        append(rows) {
+          allComments.push(...rows.map(item => item.record));
+          return allComments.length;
+        },
+      });
+      await savePage();
+      if (!onManualDetail()) return '已停止或作品已切换';
+      return allComments.length ? '' : '请滚动到该主评后重试';
+    }, shouldStop);
+  }
   // Batch details have no active comment sidebar. Only trust a reported numeric zero.
   const confirmedEmpty = allowVisible ? pageConfirmsEmpty() : note.comments === 0;
   let rows = maxTotal > 0 && maxSubComments > 0 ? visible() : [];
@@ -420,12 +446,26 @@ async function collectDouyinCommentsForNote(note, {
     console.log(`[灵感爆爆爆] 第二轮完成，总计 ${allComments.length} 条`);
   }
 
-  if (!confirmedEmpty && !rows.length && !allComments.length && !interruption) rows = visible();
+  if (!confirmedEmpty && !rows.length && !interruption && (!maxTotal || allComments.length < maxTotal)) {
+    rows = visible();
+  }
+  if (allowVisible && !shouldStop() && extractDouyinContentId(window.location.href) !== awemeId) {
+    interruption = 'target_changed';
+    rows = [];
+  }
   if (rows.length) {
-    visibleOnly = true;
+    visibleOnly = !allComments.length;
+    const apiCount = allComments.length;
+    const supplements = [];
     function append(pageRows) {
       for (const { record, raw } of pageRows) {
-        if (seenIds.has(record.commentId)) continue;
+        if (maxTotal && allComments.length >= maxTotal) break;
+        if (seenIds.has(record.commentId)) {
+          duplicates++;
+          if (apiCount && persistComments) supplements.push(record);
+          continue;
+        }
+        if (record.level > 1 && !seenIds.has(record.rootCommentId)) continue;
         seenIds.add(record.commentId);
         record.positionIndex = allComments.length + 1;
         trackCommentImages(record, raw);
@@ -436,18 +476,21 @@ async function collectDouyinCommentsForNote(note, {
       return allComments.length;
     }
     if (maxSubComments === 0 && onManualDetail()) {
-      const [list] = visibleCommentLists(document);
+      const [list] = visibleCommentLists(scope);
       if (list) await walkVisibleComments(list, note, {
-        maxTotal, collectionRunId, active: onManualDetail, waitIfPaused, append, flush: savePage,
+        scope, maxTotal, collectionRunId, active: onManualDetail, waitIfPaused, append, flush: savePage,
       });
     } else if (!shouldStop()) {
       append(rows);
     }
+    if (supplements.length) await commentStore.bulkUpsert(supplements);
+    if (apiCount && allComments.length > apiCount) visibleOnly = true;
   }
   await savePage();
   const observation = summarizeDouyinComments(allComments, {
     collectionRunId, note, maxTotal, visibleOnly, confirmedEmpty, interruption, stopped: shouldStop(),
   });
+  observation.duplicates = duplicates;
   if (persistComments) {
     await noteStore.updateById(note.noteId, { commentObservation: observation, ...(confirmedEmpty ? { comments: 0 } : {}) });
   }
@@ -473,6 +516,7 @@ async function collectDouyinCommentsForNote(note, {
 }
 
 export async function collectDouyinComments({
+  repairRoot = '',
   maxTotal = 0,
   maxSubComments = BATCH_CONFIG.maxSubComments,
   sortMode = 'hot',
@@ -518,6 +562,7 @@ export async function collectDouyinComments({
 
     const result = await collectDouyinCommentsForNote(note, {
       allowVisible: triggerSource === 'manual',
+      repairRoot,
       maxTotal,
       maxSubComments,
       sortMode,
@@ -651,7 +696,7 @@ export async function downloadDouyinCommentImages({
   waitIfPaused = async () => {},
 } = {}) {
   console.log('[灵感爆爆爆] downloadDouyinCommentImages: 开始');
-  if (!isStrictDouyinDetailPage()) {
+  if (!isStrictDouyinDetailPage() && !activeModal(extractDouyinContentId(window.location.href))) {
     throw new Error('请先进入抖音视频详情页，再下载评论图片区');
   }
   let run = null;
@@ -768,14 +813,15 @@ export async function downloadDouyinCommentImages({
         if (currentIndex >= imageAssets.length) return;
         if (!stopRequestedDuringScan && shouldStop()) {
           stoppedDuringDownload = true;
+          return;
         }
-        const asset = imageAssets[currentIndex];
+        const asset = { ...imageAssets[currentIndex], sequence: currentIndex + 1 };
         const fetched = await fetchImageBlob(asset.candidateUrls || [asset.url]);
         if (!fetched.success) {
           failed += 1;
           finalAssets.push({
             ...asset,
-            downloadStatus: '失败',
+            downloadStatus: '失败', failureReason: '未能读取图片，请重新打开作品',
             quality: asset.quality || 'unknown',
             lastResolvedAt: Date.now(),
           });
@@ -793,7 +839,8 @@ export async function downloadDouyinCommentImages({
             ...asset,
             url: fetched.candidate || asset.url,
             quality,
-            downloadStatus: '已完成',
+            downloadStatus: '已打包', byteLength: fetched.blob.size, mimeType: fetched.blob.type,
+            filename: mediaFilename(zipEntries[currentIndex].filename, fetched.blob.type),
             lastResolvedAt: Date.now(),
           });
         }
@@ -906,6 +953,8 @@ export async function downloadDouyinCommentImages({
     const packageBase = buildCommentImagePackageBase(result.note);
     const zipName = `灵感爆爆爆_抖音评论图片区_${packageBase}_${Date.now()}.zip`;
     await downloadBlob(blob, zipName);
+    await mediaAssetStore.bulkUpsert(finalAssets.filter(asset => asset.downloadStatus === '已打包')
+      .map(asset => ({ ...asset, archive: zipName, downloadStatus: '已提交' })));
 
     if (run) {
       const finalize = stopped ? localExecutionStore.markStopped : localExecutionStore.markDone;

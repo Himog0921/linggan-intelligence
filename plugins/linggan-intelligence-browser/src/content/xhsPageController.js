@@ -1,3 +1,4 @@
+import { downloadMessage } from './mediaValidation.js';
 import { createCommentTaskController } from './commentTaskController.js';
 import { createCommentImageTaskController } from './commentImageTask.js';
 import { COLLECT_MODE, COMMENT_DEPTH_MODE, TASK_STATE } from '../shared/constants.js';
@@ -194,6 +195,7 @@ export function createXhsPageController({
   showCommentLimitDialog,
   showMediaDownloadDialog,
   showBatchSettingsDialog,
+  manualBatchSettings = (_, configure) => configure(),
   ensureTaskControlBar,
   updateTaskControlBar,
   hideTaskControlBar,
@@ -405,9 +407,7 @@ export function createXhsPageController({
       showToast(`正在下载 ${selection?.count || mediaCount} 个媒体文件…`, 'info');
       const summary = await downloadNoteMediaFromRecord(note, { mediaTypes });
       showToast(
-        summary?.zipped
-          ? `媒体下载完成：已打包 ZIP（成功 ${summary.success}/${summary.total}，失败 ${summary.failed}）`
-          : `媒体下载完成：成功 ${summary.success}/${summary.total}，失败 ${summary.failed}`,
+        downloadMessage(summary),
         summary?.failed > 0 ? 'warning' : 'success',
       );
     } catch (error) {
@@ -487,12 +487,17 @@ export function createXhsPageController({
             commentSettings = { maxComments: params.maxTotal, commentDepthMode: params.commentDepthMode };
           } else {
             try {
-              commentSettings = await showCommentLimitDialog();
+              commentSettings = await showCommentLimitDialog({ noteId: extractNoteId(window.location.href) });
             } catch {
               break;
             }
           }
+          if (commentSettings.noteId && commentSettings.noteId !== extractNoteId(window.location.href)) {
+            showToast('作品已切换，请重新选择采集范围。', 'warning');
+            return { success: false, state: 'target_changed' };
+          }
           const commentResult = await singleCommentCtrl.start({
+            repairRoot: commentSettings.repairRoot,
             noteId: params.taskSpec?.target?.contentExternalId || extractNoteId(window.location.href),
             noteUrl: window.location.href,
             maxTotal: commentSettings.maxComments,
@@ -614,12 +619,14 @@ export function createXhsPageController({
           await ensurePluginAuthorized();
           let batchSettings;
           try {
-            batchSettings = params.count ? params : await showBatchSettingsDialog({
+            batchSettings = await manualBatchSettings('batchNotes', () => params.count ? params : showBatchSettingsDialog({
               title: '批量作品',
               enableTopLikes: params.mode !== COLLECT_MODE.SEARCH,
               enableSearchFilters: params.mode === COLLECT_MODE.SEARCH,
-            });
-          } catch {
+            }));
+            if (!batchSettings) break;
+          } catch (error) {
+            if (error.message !== '用户已取消') showToast(error.message, 'warning');
             break;
           }
           batchNoteCtrl = new BatchNoteController();
@@ -645,14 +652,16 @@ export function createXhsPageController({
           await ensurePluginAuthorized();
           let batchSettings;
           try {
-            batchSettings = params.count ? params : await showBatchSettingsDialog({
+            batchSettings = await manualBatchSettings('batchComments', () => params.count ? params : showBatchSettingsDialog({
               title: '批量评论',
               enableTopLikes: params.mode !== COLLECT_MODE.SEARCH,
               enableSearchFilters: params.mode === COLLECT_MODE.SEARCH,
               enableCommentDepth: true,
               enableCommentLimit: true,
-            });
-          } catch {
+            }));
+            if (!batchSettings) break;
+          } catch (error) {
+            if (error.message !== '用户已取消') showToast(error.message, 'warning');
             break;
           }
           batchCommentCtrl = new BatchCommentController();
@@ -671,6 +680,7 @@ export function createXhsPageController({
               activeTaskType = null;
             }
           }, {
+            selectTargets: batchSettings.selectTargets,
             count: batchSettings.count || 10,
             topByLikes: Boolean(batchSettings.topByLikes),
             searchFilters: batchSettings.searchFilters,

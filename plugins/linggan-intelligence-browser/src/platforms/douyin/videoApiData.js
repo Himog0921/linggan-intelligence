@@ -265,9 +265,13 @@ export function mapRenderVideoToCache(videoDetail, sourceUrl = 'render_data') {
 export function mapAwemeDetailToApiData(aweme, sourceUrl = '') {
   const id = String(aweme?.aweme_id || '').trim();
   if (!id) return null;
+  const photoGroups = (Array.isArray(aweme.images) ? aweme.images : []).map(photo =>
+    dedupeStrings([...(photo.url_list || []), ...(photo.download_url_list || [])]).filter(url => /^https:\/\//.test(url)));
+  const photo = photoGroups.length > 0;
   return upsertApiVideoData(id, {
-    videoPlayUrl: aweme.video?.play_addr?.url_list?.[0] || '',
-    videoDownloadUrl: aweme.video?.download_addr?.url_list?.[0] || aweme.video?.play_addr?.url_list?.[0] || '',
+    ...(photo ? { photoGroups } : {}),
+    videoPlayUrl: photo ? '' : aweme.video?.play_addr?.url_list?.[0] || '',
+    videoDownloadUrl: photo ? '' : aweme.video?.download_addr?.url_list?.[0] || aweme.video?.play_addr?.url_list?.[0] || '',
     playCount: observedCount(aweme.statistics?.play_count),
     ipLocation: normalizeIpLocation(aweme.ip_label || aweme.region || ''),
     releaseDate: aweme.create_time ? aweme.create_time * 1000 : 0,
@@ -343,6 +347,7 @@ export async function fetchDetailApiData(videoId, { suppressErrors = true } = {}
   ];
   try {
     const json = await fetchDouyinJson(apiUrls);
+    if (String(json?.aweme_detail?.aweme_id || '') !== String(videoId)) return null;
     const mapped = mapAwemeDetailToApiData(json?.aweme_detail, apiUrls[0]);
     if (mapped) return mapped;
   } catch (error) {

@@ -46,7 +46,7 @@ export function detectDouyinPageType() {
   }
 
   // 搜索结果页：/search/{keyword}
-  if (/^\/search/.test(pathname)) {
+  if (/^\/(?:jingxuan\/)?search/.test(pathname)) {
     return { type: DY_PAGE_TYPE.SEARCH, url };
   }
 
@@ -93,7 +93,7 @@ export function detectDouyinSearchBatchContext(win = window) {
   const pathname = String(win.location?.pathname || '');
   const title = String(win.document?.title || '');
   const keyword = getDouyinSearchKeyword(win);
-  const isSearchRoute = /^\/search\/[^/?#]+/.test(pathname);
+  const isSearchRoute = /^\/(?:jingxuan\/)?search\/[^/?#]+/.test(pathname);
   const isSearchDetailRoute = /^\/(?:video|note)\/[A-Za-z0-9_\-]+\/search\/[^/?#]+/.test(pathname);
   const hasResultCards = (win.document?.querySelectorAll('li a[href*="/video/"], li a[href*="/note/"]').length || 0) >= 5;
   const hasAnyResultCards = (win.document?.querySelectorAll('a[href*="/video/"], a[href*="/note/"]').length || 0) >= 3;

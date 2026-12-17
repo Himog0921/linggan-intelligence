@@ -341,6 +341,8 @@ export function getExportColumns(tab, allData) {
         { key: 'likes', label: '点赞' },
         { key: 'level', label: '层级' },
         { key: 'rootCommentId', label: '根评论ID' },
+        { key: 'reportedReplyCount', label: '报告回复数' },
+        { key: 'repairHistory', label: '补采记录' },
         { key: 'parentCommentId', label: '父评论ID' },
         { key: 'dataQuality', label: '质量' },
         { key: 'qualityReason', label: '质量原因' },

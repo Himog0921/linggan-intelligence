@@ -602,6 +602,20 @@ export class BatchNoteController extends BaseBatchController {
     if (topByLikes) {
       this.noteList.sort((a, b) => Number(a._top || 0) - Number(b._top || 0));
     }
+    if (settings.selectTargets && !settings.externalTaskMeta?.externalTaskId) {
+      try {
+        this.noteList = await settings.selectTargets(this.noteList, this.collectionRunId);
+      } catch (error) {
+        this.stop();
+        throw error;
+      }
+      if (!this.isRunning || !this.noteList.length) {
+        this.stop();
+        await localExecutionStore.markStopped(this.collectionRunId, { stopReason: 'manual_stop' });
+        this._emitProgress({ status: TASK_STATE.DONE, message: '已取消，未执行采集' });
+        return;
+      }
+    }
     const resumeState = resolveBatchResumeState({
       runRecord: existingRun,
       targets: this.noteList,

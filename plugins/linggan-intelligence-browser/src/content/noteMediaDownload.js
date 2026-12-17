@@ -1,3 +1,4 @@
+import { submitMedia, validateMedia } from './mediaValidation.js';
 import JSZip from 'jszip';
 
 import {
@@ -14,6 +15,7 @@ export function createNoteMediaDownloadService({
   MSG,
   noteStore,
   sendToBackground,
+  readMedia,
   collectNote,
   loadDouyinRuntime,
   extractNoteId,
@@ -96,7 +98,7 @@ export function createNoteMediaDownloadService({
       note?.videoDownloadUrl,
       note?.videoPlayUrl,
       note?.video,
-    ]);
+    ]).filter(url => !url.startsWith('blob:'));
   }
 
   function getNoteMediaDownloadOptions(note = {}) {
@@ -150,7 +152,7 @@ export function createNoteMediaDownloadService({
 
     const imageGroups = getNoteImageGroups(note);
     const includeImages = shouldInclude('images');
-    const includeCover = shouldInclude('cover') && !includeImages;
+    const includeCover = options.onlyIds?.includes('cover-1') || (shouldInclude('cover') && !includeImages);
 
     if (includeCover) {
       const candidates = getNoteCoverCandidates(note, imageGroups);
@@ -199,13 +201,12 @@ export function createNoteMediaDownloadService({
       });
     }
 
-    return queue;
+    return options.onlyIds ? queue.filter(item => options.onlyIds.includes(item.id)) : queue;
   }
 
   function shouldPackageAsZip(note, queue = [], options = {}) {
     if (options.packageAsZip !== true) return false;
-    const platform = String(note?.platform || 'xhs').trim();
-    if (platform === 'douyin') return false;
+    if (options.workFolder) return true;
     return !queue.some((task) => task?.type === 'video' || task?.type === 'live_photo');
   }
 
@@ -236,7 +237,7 @@ export function createNoteMediaDownloadService({
       const isSuccess = Boolean(result?.success);
       const downloadStatus = status === '下载中'
         ? '下载中'
-        : (isSuccess ? '已完成' : '失败');
+        : (isSuccess ? '已提交' : detail ? '失败' : '未执行');
       const quality = isSuccess
         ? String(result?.quality || (task.candidates?.length > 0 ? 'download' : 'thumb')).trim()
         : String(task.candidates?.length > 0 ? 'download' : 'thumb');
@@ -259,7 +260,11 @@ export function createNoteMediaDownloadService({
         noteId: note?.noteId || undefined,
         noteUrl: note?.url || undefined,
         noteTitle: note?.title || undefined,
-        filename: task.filename || undefined,
+        taskId: task.id, sequence: Number(task.id.split('-').pop()),
+        filename: result?.filename || task.filename || undefined,
+        byteLength: result?.byteLength, mimeType: result?.mimeType, validation: result?.validation,
+        failureReason: result?.error || result?.reason || undefined,
+        archive: summary?.zipName || undefined,
         sourceUrl: sourceUrl || undefined,
         candidateUrls: Array.isArray(task.candidates) ? task.candidates : [],
         via: result?.via || 'queue',
@@ -435,7 +440,10 @@ export function createNoteMediaDownloadService({
         const allCandidates = normalizeCandidates(task.candidates || []);
         const remoteCandidates = allCandidates.filter((url) => /^https?:\/\//i.test(String(url || '')));
         try {
-          if (remoteCandidates.length > 0) {
+          if (readMedia) {
+            const { bytes, candidateIndex, candidate } = await readMedia(remoteCandidates);
+            result = await submitMedia(bytes, task, candidateIndex, candidate);
+          } else if (remoteCandidates.length > 0) {
             const isDouyin = remoteCandidates.some((url) => /douyin/i.test(String(url || '')));
             // Douyin CDN 对 chrome.downloads.download 不友好（不支持 Referer、触发 SERVER_FORBIDDEN），
             // 直接走 blob 降级路径（页面上下文下载 + content script fetch），避免产生多余的失败下载记录
@@ -464,7 +472,7 @@ export function createNoteMediaDownloadService({
           summary.success += 1;
           if (result.quality === 'HD') summary.hdCount += 1;
           else summary.sdCount += 1;
-        } else if (shouldUseBlobFallback) {
+        } else if (!readMedia && shouldUseBlobFallback) {
           const fallbackResult = await tryDownloadByBlobFallback(task);
           if (fallbackResult?.success) {
             result = fallbackResult;
@@ -541,6 +549,7 @@ export function createNoteMediaDownloadService({
   }
 
   async function downloadQueueAsZip(note, queue, {
+    workFolder = false,
     onProgress = null,
     shouldStop = () => false,
     waitIfPaused = async () => {},
@@ -566,9 +575,20 @@ export function createNoteMediaDownloadService({
       const task = queue[i];
       onProgress?.({ current: i + 1, total: queue.length, task });
 
-      const result = await fetchBinaryBlobViaBackground(task);
+      let result;
+      try {
+        if (readMedia) {
+          const { bytes, candidateIndex, candidate } = await readMedia(task.candidates);
+          const validation = await validateMedia(bytes, task.type);
+          result = { success: true, bytes, byteLength: bytes.size, mimeType: bytes.type, validation,
+            filename: mediaFilename(task.filename, bytes.type), sourceUrl: candidate,
+            quality: candidateIndex === 0 ? 'HD' : 'SD' };
+        } else result = await fetchBinaryBlobViaBackground(task);
+      } catch (error) {
+        result = { success: false, error: error.message };
+      }
       if (result?.success && result?.bytes) {
-        zip.file(mediaFilename(basenameFromPath(task.filename), result.mimeType), result.bytes);
+        zip.file(mediaFilename(workFolder ? task.filename : basenameFromPath(task.filename), result.mimeType), result.bytes);
         summary.success += 1;
         if (result.quality === 'HD') summary.hdCount += 1;
         else summary.sdCount += 1;
@@ -597,7 +617,8 @@ export function createNoteMediaDownloadService({
 
   function inferMediaDownloadStatus(summary) {
     if (!summary || summary.total === 0) return '无媒体';
-    if (summary.failed === 0 && summary.success > 0) return '已完成';
+    if (summary.success + summary.failed < summary.total) return '已停止';
+    if (summary.failed === 0 && summary.success > 0) return '已提交';
     if (summary.success === 0 && summary.failed > 0) return '失败';
     if (summary.success > 0 && summary.failed > 0) return '部分失败';
     return '待下载';
@@ -753,7 +774,7 @@ export function createNoteMediaDownloadService({
       let queue = buildNoteMediaDownloadQueue(workingNote, options);
       let refreshed = false;
 
-      const shouldAttemptInitialRefresh = options.retryOnRefresh !== false
+      const shouldAttemptInitialRefresh = !readMedia && options.retryOnRefresh !== false
         && queue.length === 0
         && Boolean(workingNote?.platform === 'douyin' ? (workingNote?.platformContentId || workingNote?.noteId) : workingNote?.url);
 
@@ -807,7 +828,7 @@ export function createNoteMediaDownloadService({
       let finalAssetNote = workingNote;
       let finalAssetQueue = queue;
 
-      const shouldRetry = options.retryOnRefresh !== false
+      const shouldRetry = !readMedia && options.retryOnRefresh !== false
         && noteId
         && baseSummary.failed > 0
         && !isZipDownload

@@ -1,7 +1,8 @@
+import { collectorStore } from './collectorStore.js';
 import db from './index.js';
 import { normalizeMediaAssetRecord } from './recordNormalization.js';
 
-export const mediaAssetStore = {
+export const mediaAssetStore = collectorStore('media', {
   async upsert(asset) {
     await db.mediaAssets.put(normalizeMediaAssetRecord(asset));
   },
@@ -31,4 +32,4 @@ export const mediaAssetStore = {
   async deleteById(assetId) {
     await db.mediaAssets.delete(assetId);
   },
-};
+});

@@ -64,7 +64,7 @@ function detectLocalDouyinPageType(win = globalThis.window) {
     return 'profile';
   }
 
-  if (/^\/search(?:\/|$)/.test(pathname)) {
+  if (/^\/(?:jingxuan\/)?search(?:\/|$)/.test(pathname)) {
     return 'search';
   }
 

@@ -240,7 +240,8 @@ export function mapDouyinCommentRecord(comment = {}, note = {}, {
     ipLocation: String(comment?.ip_label || comment?.ipLabel || comment?.ip_location || '').trim(),
     likes: likes == null || likes === '' ? null : parseCount(likes),
     reportedReplyCount: reportedReplyCount(comment),
-    parentCommentId,
+    parentCommentId: level > 1 && /^[1-9]\d*$/.test(replyTarget.replyToCommentId)
+      ? replyTarget.replyToCommentId : parentCommentId,
     rootCommentId: rootCommentId || commentId,
     level,
     replyToCommentId: level > 1 ? (replyTarget.replyToCommentId || parentCommentId) : '',

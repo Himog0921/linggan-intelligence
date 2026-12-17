@@ -156,6 +156,7 @@ export function createCommentTaskController({
     },
 
     async start({
+      repairRoot,
       noteId = '',
       noteUrl = '',
       maxTotal = 0,
@@ -207,6 +208,7 @@ export function createCommentTaskController({
 
       try {
         const result = await collectComments({
+          ...(repairRoot ? { repairRoot } : {}),
           noteId: safeNoteId,
           noteUrl: safeNoteUrl,
           maxTotal: safeMaxTotal,
@@ -244,6 +246,12 @@ export function createCommentTaskController({
           taskSpec,
         });
 
+        if (result?.repairMessage) {
+          publishProgress({ taskState: shouldStop() ? 'idle' : 'done', current: result.total, message: result.repairMessage });
+          showToast(result.repairMessage, 'info');
+          cleanup(activeTask);
+          return result;
+        }
         const total = Number(result?.total || 0);
         if (task === activeTask) {
           activeTask.collectedCount = nonNegativeInteger(total);
