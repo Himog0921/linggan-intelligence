@@ -1,3 +1,4 @@
+import { readXhsKeyword } from '../shared/xhsSearch.js';
 import { downloadMessage } from './mediaValidation.js';
 import { createCommentTaskController } from './commentTaskController.js';
 import { createCommentImageTaskController } from './commentImageTask.js';
@@ -591,12 +592,16 @@ export function createXhsPageController({
             }
           }
           const target = new URL(window.location.href);
-          const query = target.searchParams.get('keyword') || target.searchParams.get('q') || '';
+          const query = readXhsKeyword(target.searchParams);
           const authorExternalId = mode === COLLECT_MODE.PROFILE
             ? (target.pathname.match(/\/user\/profile\/([^/?#]+)/)?.[1] || '')
             : '';
           const delivery = await submitDiscovery(cards, {
             query,
+            ...(!params.taskSpec && {
+              candidateCount: Math.min(loaded.length, maximumQuota),
+              batchSelectionMode: mode === COLLECT_MODE.SEARCH ? 'search_order' : 'profile_order',
+            }),
             authorExternalId,
             surface: 'target_driven_surface',
             pageFacts: await withAppliedSampling(

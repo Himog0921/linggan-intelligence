@@ -1,3 +1,4 @@
+import { readXhsKeyword } from '../../shared/xhsSearch.js';
 import {
   getByInject,
   safeUrl,
@@ -911,17 +912,9 @@ function extractXhsProfileUserIdFromUrl(url = '') {
   return match ? decodeURIComponent(match[1]) : '';
 }
 
-function safeDecodeText(value = '') {
-  try {
-    return decodeURIComponent(String(value || ''));
-  } catch {
-    return String(value || '');
-  }
-}
-
 function extractXhsSearchKeywordFromUrl(url = '') {
   try {
-    return safeDecodeText(new URL(String(url || ''), 'https://www.xiaohongshu.com').searchParams.get('keyword') || '').trim();
+    return readXhsKeyword(new URL(String(url || ''), 'https://www.xiaohongshu.com').searchParams);
   } catch {
     return '';
   }

@@ -198,6 +198,21 @@ export function getTabLabel(tab) {
   return labels[tab] || tab;
 }
 
+function discoveryColumns(rows, isAllDouyin) {
+  const columns = [];
+  if (isAllDouyin || rows.some(row => row.searchKeyword)) {
+    columns.push({ key: 'searchKeyword', label: '搜索词' });
+  }
+  if (isAllDouyin || rows.some(row => row.batchSelectionMode)) {
+    columns.push(
+      { key: 'batchSelectionMode', label: '入选方式' },
+      { key: 'batchRank', label: '批量序位' },
+      { key: 'batchLikesSnapshot', label: '入选点赞' },
+    );
+  }
+  return columns;
+}
+
 export function getColumns(tab, allData) {
   switch (tab) {
     case 'notes': {
@@ -222,12 +237,9 @@ export function getColumns(tab, allData) {
         { key: 'qualityReason', label: '质量原因' },
         { key: 'sourceTier', label: '来源层级' },
       ];
+      commonCols.push(...discoveryColumns(allData, isAllDouyin));
       if (isAllDouyin) {
         return [...commonCols,
-          { key: 'searchKeyword', label: '搜索词' },
-          { key: 'batchSelectionMode', label: '入选方式' },
-          { key: 'batchRank', label: '批量序位' },
-          { key: 'batchLikesSnapshot', label: '入选点赞' },
           { key: 'shares', label: '转发数' },
           { key: 'playCount', label: '播放量' },
         ];
@@ -320,12 +332,9 @@ export function getExportColumns(tab, allData) {
           { key: 'replyGapCount', label: '已知回复缺口（楼）' },
         );
       }
+      base.push(...discoveryColumns(allData, isAllDouyin));
       if (isAllDouyin) {
         return [...base,
-          { key: 'searchKeyword', label: '搜索词' },
-          { key: 'batchSelectionMode', label: '入选方式' },
-          { key: 'batchRank', label: '批量序位' },
-          { key: 'batchLikesSnapshot', label: '入选点赞' },
           { key: 'playCount', label: '播放量' },
         ];
       }

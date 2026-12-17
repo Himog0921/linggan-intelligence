@@ -9,11 +9,17 @@ function mergeObservation(row, previous) {
   if (keepDetail && row.candidateSource) {
     result.candidateSource = row.candidateSource;
     for (const key of ['searchKeyword', 'searchPageUrl', 'batchSelectionMode', 'batchRank', 'batchLikesSnapshot']) {
+      if (row.platform === 'xhs' && (key === 'searchKeyword' || key === 'searchPageUrl') && !row[key]) continue;
       result[key] = row[key];
     }
   }
   for (const key of ['mediaDownloadSummary', 'mediaDownloadedAt', 'publishedAt', 'publishedAtText', 'searchKeyword', 'searchPageUrl', 'candidateSource']) {
     if (!result[key] && previous[key]) result[key] = previous[key];
+  }
+  if (row.platform === 'xhs' && !result.batchSelectionMode && previous.candidateSource) {
+    result.batchSelectionMode = previous.batchSelectionMode;
+    result.batchRank = previous.batchRank;
+    result.batchLikesSnapshot = previous.batchLikesSnapshot;
   }
   if (previous.mediaDownloadSummary && !row.mediaDownloadSummary) result.mediaDownloadStatus = previous.mediaDownloadStatus;
   if (!result.commentObservation && previous.commentObservation) {

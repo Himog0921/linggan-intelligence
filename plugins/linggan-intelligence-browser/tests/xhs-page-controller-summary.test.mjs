@@ -492,3 +492,29 @@ test('profile actions finish locally without claiming remote acceptance or leavi
     globalThis.document = originalDocument;
   }
 });
+
+test('manual search decodes the displayed keyword and counts candidates before selection', async t => {
+  const saved = { window: globalThis.window, document: globalThis.document };
+  t.after(() => Object.assign(globalThis, saved));
+  const term = '读写障碍';
+  const location = new URL('https://www.xiaohongshu.com/search_result');
+  location.searchParams.set('keyword', encodeURIComponent(term));
+  globalThis.window = { location };
+  globalThis.document = {};
+  const rows = ['b','c','d'].map((n,i) => ({ noteId:n.repeat(24), _discoveryOrder:i }));
+  let savedResult;
+  const { controller } = createControllerHarness({
+    showBatchSettingsDialog: async () => ({ count:2, reviewTargets:true }),
+    discoverSurface: async () => rows,
+    prepareDiscoveryReview: () => async cards => [cards[1]],
+    submitDiscovery: async (cards, context) => { savedResult = { cards, context }; return { delivery:'local' }; },
+  });
+  const result = await controller.handleButtonClick({target:{closest: () => ({
+    dataset: { action:'discoverSurface', params: JSON.stringify({ mode:'search' }) },
+  })}});
+  assert.equal(result.success, true);
+  assert.deepEqual(savedResult.cards, [rows[1]]);
+  assert.equal(savedResult.context.query, term);
+  assert.equal(savedResult.context.candidateCount, 2);
+  assert.equal(savedResult.context.batchSelectionMode, 'search_order');
+});

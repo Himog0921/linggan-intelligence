@@ -136,3 +136,49 @@ test('a photo list with a soundtrack stays an image work and preserves gallery o
   assert.deepEqual(mapped.photoGroups,aweme.images.map(image=>image.url_list));
   delete globalThis.window;
 });
+
+test('XHS reviewed card keeps search provenance and the original zero after detail refresh', async () => {
+  const { buildXhsSurfaceNoteRecords } = await import('../src/linggan/localExecutionSupport.js');
+  const { noteStore } = await import('../src/db/noteStore.js');
+  const { getColumns, getExportColumns } = await import('../src/dashboard/utils.js');
+  const { normalizeNoteRecord, normalizeCommentRecord } = await import('../src/db/recordNormalization.js');
+  const keyword = '读写障碍';
+  const encoded = encodeURIComponent(keyword);
+  const noteId = 'f'.repeat(24);
+  const searchPageUrl = sourceKey('https://www.xiaohongshu.com/search_result?keyword=' + encodeURIComponent(encoded) + '&xsec_token=ignored');
+  assert.doesNotMatch(searchPageUrl, /xsec_token/);
+  for (const normalize of [normalizeNoteRecord, normalizeCommentRecord]) {
+    assert.equal(normalize({ platform:'xhs', searchKeyword: encoded }).searchKeyword, keyword);
+    assert.equal(normalize({ platform:'douyin', searchKeyword: encoded }).searchKeyword, encoded);
+    for (const term of ['50%', 'C++', '%20', '%E8%AF', keyword]) {
+      assert.equal(normalize({ platform:'xhs', searchKeyword: term }).searchKeyword, term);
+    }
+  }
+  const rows = buildXhsSurfaceNoteRecords([{ noteId, _discoveryOrder:34, likes:0 }], {
+    searchKeyword: encoded, searchPageUrl, batchSelectionMode:'search_order', candidateCount:35,
+  });
+  const detail = { noteId, platform:'xhs', dataQuality:'full', title:'详情', likes:4, comments:25 };
+  await noteStore.bulkUpsert(rows);
+  await noteStore.upsert(detail);
+  for (let i=0; i<2; i++) {
+    const result = await noteStore.getById(noteId);
+    assert.equal(result.searchKeyword, keyword);
+    assert.equal(result.searchPageUrl, searchPageUrl);
+    assert.equal(result.candidateSource.count, 35);
+    assert.equal(result.candidateSource.pageOrder, 35);
+    assert.equal(result.batchRank, 35);
+    assert.equal(result.batchLikesSnapshot, 0);
+    assert.equal(result.likes, 4);
+    assert.equal(result.comments, 25);
+    assert.equal(result.dataQuality, 'full');
+    for (const columns of [getColumns, getExportColumns]) {
+      for (const data of [[result],[result,{ platform:'douyin' }]]) {
+        const keys = columns('notes',data).map(c=>c.key);
+        for (const k of ['searchKeyword','batchSelectionMode','batchRank','batchLikesSnapshot']) {
+          assert.equal(keys.filter(key=>key===k).length,1);
+        }
+      }
+    }
+    await noteStore.bulkUpsert(rows);
+  }
+});

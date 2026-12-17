@@ -239,7 +239,7 @@ export default function App() {
     const keyword = searchKeyword.trim().toLowerCase();
     let result = allData.filter((item) => {
       if (keyword) {
-        const searchable = Object.values(item).map((v) => String(v || '').toLowerCase()).join(' ');
+        const searchable = Object.values(item).map((v) => String(v ?? '').toLowerCase()).join(' ');
         if (!searchable.includes(keyword)) return false;
       }
       if (currentTab === 'notes' && filterType !== 'all') {

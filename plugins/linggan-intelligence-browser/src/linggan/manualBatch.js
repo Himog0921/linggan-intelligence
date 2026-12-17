@@ -7,7 +7,7 @@ const idOf = row => String(row.awemeId || row.noteId || '').trim();
 export function sourceKey(url) {
   const page = new URL(url);
   const search = new URLSearchParams();
-  for (const key of ['keyword', 'type', 'sort_type', 'publish_time', 'duration', 'filter_duration']) {
+  for (const key of ['keyword', 'q', 'type', 'sort_type', 'publish_time', 'duration', 'filter_duration']) {
     if (page.searchParams.has(key)) search.set(key, page.searchParams.get(key));
   }
   return page.origin + page.pathname + '?' + search;

@@ -82,6 +82,8 @@ export function buildXhsSurfaceNoteRecords(cards = [], {
   mode = '',
   limit = 0,
   sourcePageUrl = '',
+  batchSelectionMode = '',
+  candidateCount = 0,
   searchKeyword = '',
   searchPageUrl = '',
   searchFilters = null,
@@ -95,6 +97,8 @@ export function buildXhsSurfaceNoteRecords(cards = [], {
     const imageCandidates = Array.isArray(card.imageCandidates) ? card.imageCandidates.filter(Boolean) : [];
     const cover = text(card.cover || card.coverImg || card.coverUrl || card.thumbnail) || firstMedia(images) || firstMedia(imageCandidates);
     const commentCount = parseObservedCount(card.comments);
+    const likes = parseObservedCount(card.likes);
+    const rank = positive(card.rank || card.batchRank || Number(card._discoveryOrder) + 1, index + 1);
     const observedAt = new Date().toISOString();
     return withLocalReadMeta({
       dataQuality: 'seed', qualityReason: 'local_surface_seed', sourceTier: 'seed',
@@ -107,7 +111,7 @@ export function buildXhsSurfaceNoteRecords(cards = [], {
       sourceUrl: text(card.sourceUrl || sourcePageUrl), runnableDetailUrl: url(card.runnableDetailUrl || `/explore/${noteId}`, 'https://www.xiaohongshu.com'),
       cover, coverImg: text(card.coverImg) || cover, coverUrl: text(card.coverUrl) || cover, thumbnail: text(card.thumbnail) || cover,
       images: images.length ? images : (cover ? [cover] : []), imageCandidates,
-      likes: parseObservedCount(card.likes), likeCount: parseObservedCount(card.likes), comments: commentCount,
+      likes, likeCount: likes, comments: commentCount,
       commentCount: commentCount, publicCommentCount: commentCount,
       publicCommentCountKnown: commentCount !== null, collects: parseObservedCount(card.collects), collectCount: parseObservedCount(card.collects), shares: parseObservedCount(card.shares), shareCount: parseObservedCount(card.shares),
       type: text(card.type || 'normal'), authorId: text(card.authorId || card.authorPlatformId || card.userId || localMeta?.authorPlatformId),
@@ -116,8 +120,11 @@ export function buildXhsSurfaceNoteRecords(cards = [], {
       sourcePageUrl: text(sourcePageUrl), searchKeyword: text(searchKeyword || localMeta?.keyword), searchPageUrl: text(searchPageUrl),
       searchFilters: searchFilters && typeof searchFilters === 'object' ? searchFilters : undefined,
       searchFilterSnapshot: searchFilterSnapshot && typeof searchFilterSnapshot === 'object' ? searchFilterSnapshot : undefined,
-      batchRank: positive(card.rank || card.batchRank || Number(card._discoveryOrder) + 1, index + 1),
-      rank: positive(card.rank || card.batchRank || Number(card._discoveryOrder) + 1, index + 1),
+      batchRank: rank, rank,
+      ...(batchSelectionMode && {
+        batchSelectionMode, batchLikesSnapshot: likes,
+        candidateSource: { pageOrder: rank, count: candidateCount, mode: batchSelectionMode, observedAt: Date.parse(observedAt), likes },
+      }),
       collectionRunId: text(collectionRunId), dataSource: 'local_surface_card', observedAt, collectedAt: observedAt, createdAt: Date.now(), updatedAt: Date.now(),
     }, localMeta, mode || localMeta?.surfaceMode);
   }).filter(Boolean);

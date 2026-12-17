@@ -5,7 +5,7 @@ import { COLLECT_MODE, COMMENT_DEPTH_MODE, MSG } from '../shared/constants.js';
 import { buildDiscoveryExecutionSummary, discoverWithScroll } from '../platforms/xhs/noteCollector.js';
 import { fetchMediaCandidate } from '../linggan/mediaTransferRuntime.js';
 import { showActionDialog } from './components/ActionDialog.jsx';
-import { manualSettings, prepareDiscoveryReview } from '../linggan/manualBatch.js';
+import { manualSettings, prepareDiscoveryReview, sourceKey } from '../linggan/manualBatch.js';
 import { collectXhsNoteDetailPackage } from '../platforms/xhs/detailPackageCollector.js';
 import { readCurrentXhsSearchSurfaceContext } from '../platforms/xhs/searchFilters.js';
 import { collectComments, collectCommentImages } from '../platforms/xhs/commentCollector.js';
@@ -222,6 +222,8 @@ const xhsPageController = createXhsPageController({
     if (!context.taskSpec) {
       await noteStore.bulkUpsert(buildXhsSurfaceNoteRecords(cards, {
         sourcePageUrl: location.href, searchKeyword: context.query, limit: context.maximumQuota,
+        searchPageUrl: context.batchSelectionMode === 'search_order' ? sourceKey(location.href) : '',
+        batchSelectionMode: context.batchSelectionMode, candidateCount: context.candidateCount,
       }));
     }
     return dispatchCapture(context.taskSpec, () => runtime.submitDiscovery(cards, context));
