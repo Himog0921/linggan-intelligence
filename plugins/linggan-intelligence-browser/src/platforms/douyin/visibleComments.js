@@ -142,7 +142,10 @@ export async function walkVisibleComments(list, note, {
         await waitIfPaused();
         if (!canRead()) return;
         if (!button.isConnected || replyButton(root) !== button) break;
-        button.click();
+        // Douyin places the action on the label wrapper inside the button.
+        const label = [...button.querySelectorAll('span')].find(span =>
+          span.innerText.trim() === button.innerText.trim() && span.getClientRects().length);
+        (label || button).click();
         if (!await waitForGrowth(root, before)) break;
         button = replyButton(root);
       }

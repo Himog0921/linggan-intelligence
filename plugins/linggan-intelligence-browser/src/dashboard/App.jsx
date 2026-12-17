@@ -657,7 +657,11 @@ export default function App() {
       return <span title={cleanContent || String(val || '')}>{truncate(cleanContent || String(val || ''), 40)}</span>;
     }
     if (col.key === 'text') {
-      const text = String(val || '').trim();
+      const attachments = [
+        item.commentEmojiUrls?.length ? '表情' : '',
+        item.commentImageUrls?.length || item.images?.length ? '图片' : '',
+      ].filter(Boolean);
+      const text = String(val || '').trim() || (attachments.length ? '【' + attachments.join('、') + '】' : '');
       return <span className="cell-clamp-3" title={text}>{text}</span>;
     }
     if (col.key === 'author' || col.key === 'authorName') {

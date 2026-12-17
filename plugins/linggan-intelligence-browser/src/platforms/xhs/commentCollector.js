@@ -1449,6 +1449,18 @@ async function collectCommentsFromDom({
   };
 }
 
+// Signed prefixes can change as the thread loads. The /comment/ asset ID stays stable.
+function commentImageKey(url) {
+  const asset = url.match(/^https?:\/\/[^/]+\.xhscdn\.com\/(?:[^/]+\/)*comment\/([a-zA-Z0-9_-]{20,})(?:!|$)/);
+  return asset?.[1] || url;
+}
+
+function commentPhotoSources(img) {
+  if (img.closest?.('a.name, .avatar, .author-wrapper, .xhs-comment-video__cover, [class*="emoji"], [class*="sticker"]')) return [];
+  if ((img.width > 0 && img.width < 30) || (img.height > 0 && img.height < 30)) return [];
+  return extractImageSources(img);
+}
+
 /**
  * 采集评论区所有图片 URL（不含文字，仅图片）
  * @param {Object} options
@@ -1469,26 +1481,23 @@ export async function collectCommentImages({
     throw new Error('未找到评论区域，请确认当前页面有评论');
   }
 
-  const allImages = [];
   const imagesByKey = new Map();
+  const pageOrder = new Set();
   const actionGate = createCommentActionGate({ shouldStop, waitIfPaused });
 
   function addImage(img) {
-    const sources = extractImageSources(img);
+    const sources = commentPhotoSources(img);
     const candidates = [...new Set(sources.flatMap(getHighQualityImageCandidates))];
     const url = candidates[0];
     if (!url) return false;
-    // The same /comment/ asset can have a different signed prefix in currentSrc and src.
-    const asset = url.match(/^https?:\/\/[^/]+\.xhscdn\.com\/(?:[^/]+\/)*comment\/([a-zA-Z0-9_-]{20,})(?:!|$)/);
-    const key = asset ? asset[1] : url;
+    const key = commentImageKey(url);
+    pageOrder.add(key);
     const existing = imagesByKey.get(key);
     if (existing) {
       existing.candidates = [...new Set([...existing.candidates, ...candidates])];
       return false;
     }
-    const image = { url, candidates, originalUrl: sources[0] };
-    imagesByKey.set(key, image);
-    allImages.push(image);
+    imagesByKey.set(key, { url, candidates, originalUrl: sources[0] });
     return true;
   }
   let noNewCount = 0;
@@ -1502,15 +1511,15 @@ export async function collectCommentImages({
     if (shouldStop()) break;
     onProgress?.({
       status: 'collecting',
-      current: allImages.length,
-      message: `正在扫描评论图片区，当前已发现 ${allImages.length} 张`,
+      current: imagesByKey.size,
+      message: `正在扫描评论图片区，当前已发现 ${imagesByKey.size} 张`,
     });
     if (hasXhsCollectionRiskSignal()) {
       scanReason = 'risk_control';
       onProgress?.({
         status: 'blocked',
-        current: allImages.length,
-        message: `检测到安全验证或访问受限，已停止本次评论图片采集（当前 ${allImages.length} 张）`,
+        current: imagesByKey.size,
+        message: `检测到安全验证或访问受限，已停止本次评论图片采集（当前 ${imagesByKey.size} 张）`,
       });
       break;
     }
@@ -1534,16 +1543,15 @@ export async function collectCommentImages({
       '.comment-item img, .comment-item-sub img, .comment-image img, .note-image img, [class*="comment-img"] img'
     );
     let foundNew = false;
+    pageOrder.clear();
     for (const img of images) {
       await waitIfPaused();
       if (shouldStop()) break;
-      if (img.closest('a.name, .avatar, .author-wrapper, .xhs-comment-video__cover, [class*="emoji"], [class*="sticker"]')) continue;
-      if ((img.width > 0 && img.width < 30) || (img.height > 0 && img.height < 30)) continue;
       if (addImage(img)) foundNew = true;
     }
     onProgress?.({
-      status: 'collecting', current: allImages.length,
-      message: `已发现 ${allImages.length} 张评论图片`,
+      status: 'collecting', current: imagesByKey.size,
+      message: `已发现 ${imagesByKey.size} 张评论图片`,
     });
     if (shouldStop()) break;
     if (hasXhsCollectionRiskSignal()) { scanReason = 'risk_control'; break; }
@@ -1563,9 +1571,12 @@ export async function collectCommentImages({
     if (noNewCount >= maxNoNew) break;
   }
 
+  // Newly expanded replies can insert photos before previously scanned ones.
+  // Keep any earlier photos no longer mounted in the list.
+  for (const key of imagesByKey.keys()) pageOrder.add(key);
   return {
-    total: allImages.length,
-    images: allImages,
+    total: imagesByKey.size,
+    images: [...pageOrder].map(key => imagesByKey.get(key)),
     stopReason: shouldStop() ? 'manual_stop' : scanReason,
   };
 }
@@ -1737,21 +1748,18 @@ function readDomCommentBody(el) {
     .find((node) => node.closest('.comment-item') === el && !node.closest('.author-wrapper'));
   // An unrecognized body stays unknown. The full row includes the author badge
   // and remains available as raw evidence for diagnosing selector changes.
-  return readElementText(body);
+  const commentEmojiUrls = [...(body?.querySelectorAll?.('img.note-content-emoji') || [])]
+    .map(img => img.currentSrc || img.src).filter(url => /^https?:/.test(url));
+  return { text: readElementText(body), commentEmojiUrls };
 }
 
 function extractCommentImageUrls(el) {
-  const urls = [];
-  const images = [...(el.querySelectorAll?.('img') || [])];
-  images.forEach((img) => {
-    if (img.closest?.('a.name') || img.closest?.('.avatar') || img.closest?.('.author-wrapper')) return;
-    if (img.width > 0 && img.width < 30) return;
-    if (img.height > 0 && img.height < 30) return;
-    extractImageSources(img).forEach((url) => {
-      if (!urls.includes(url)) urls.push(url);
-    });
-  });
-  return urls;
+  const images = new Map();
+  for (const img of el.querySelectorAll('img')) {
+    const [url] = commentPhotoSources(img);
+    if (url && !images.has(commentImageKey(url))) images.set(commentImageKey(url), url);
+  }
+  return [...images.values()];
 }
 
 function extractMentionLinks(el, profileUrl = '') {
@@ -1783,7 +1791,7 @@ export function parseCommentNode(el) {
   const author = normalizeInlineText(authorEl?.textContent || authorEl?.innerText || '');
   const rawText = readElementText(el);
   const parsedTail = parseCommentTextTail(rawText, author);
-  const text = readDomCommentBody(el);
+  const { text, commentEmojiUrls } = readDomCommentBody(el);
   if (!rawId && !text) return null;
 
   const commentId = rawId || `${author}_${text.slice(0, 50)}`;
@@ -1830,6 +1838,7 @@ export function parseCommentNode(el) {
     replyToNickname,
     replyToUserName: replyToNickname,
     commentImageUrls,
+    commentEmojiUrls,
     mentionLinks,
     collectedAt: Date.now(),
     createdAt: Date.now(),
@@ -1854,6 +1863,7 @@ export function parseCommentNode(el) {
         authorId,
         profileUrl,
         commentImageUrls,
+        commentEmojiUrls,
         mentionLinks,
       },
       rawDomText: joinRawDomText([

@@ -17,9 +17,10 @@ const emptyPanel = count => '<div id="detailrelatedVideoCard"><div>相关推荐<
   ')</div><div data-e2e="comment-list">暂无评论</div></div>';
 const nestedRow = visibleRow.slice(visibleRow.indexOf('<div'), -'</section>'.length)
   .replace(parent.cid, reply.cid).replace('主评论', '一条回复');
-const moreReplies = '<button onclick="this.before(document.querySelector(&quot;template&quot;).content.cloneNode(true));this.remove()">展开更多</button><button>收起</button>';
+// On the live detail page the expand handler belongs to the label wrapper, not the button.
+const moreReplies = '<button><div></div><div onclick="this.parentElement.before(document.querySelector(&quot;template&quot;).content.cloneNode(true));this.parentElement.remove()"><span>展开更多</span><span role="img"></span></div></button><button>收起</button>';
 const expandable = visibleRow.replace('</div></section>',
-  '<button onclick="this.outerHTML=document.getElementById(&quot;step&quot;).innerHTML">展开2条回复</button></div></section>') +
+  '<button><div></div><div onclick="this.parentElement.outerHTML=document.getElementById(&quot;step&quot;).innerHTML"><span>展开2条回复</span><span role="img"></span></div></button></div></section>') +
   '<template>' + nestedRow.replace(reply.cid, '7123456789012345613') + '</template>' +
   '<template id="step">' + nestedRow + moreReplies + '</template>';
 const cases = [
