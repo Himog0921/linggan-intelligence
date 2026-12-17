@@ -68,6 +68,22 @@ test('directional repair preserves true zero, history, metadata and cross-source
   assert.equal(replyCoverage([{...root,reportedReplyCount:null}])[0].missing,null);
 });
 
+test('repair counts only new IDs in the requested thread and keeps ID lists out of the history', async () => {
+  const noteId = 'second';
+  const root = { platform:'xhs', noteId, commentId:'c'.repeat(24), reportedReplyCount:3, level:1 };
+  const child = { ...root, level:2, rootCommentId:root.commentId, parentCommentId:root.commentId };
+  const children = ['d','e','f'].map(id => ({ ...child, commentId:id.repeat(24) }));
+  await commentStore.bulkUpsert([root, children[0]]);
+  const result = await repairReplies(commentStore, noteId, root.commentId, async known => {
+    assert.deepEqual([...known], [children[0].commentId]);
+    await commentStore.bulkUpsert(children.filter(r => !known.has(r.commentId)).slice(0,2));
+  }, () => false);
+  assert.equal(result.total, 2);
+  const saved = (await commentStore.getByNoteId(noteId)).find(r => r.level === 1);
+  assert.deepEqual(saved.repairHistory[0].before, { rootCommentId: root.commentId, observed:1, expected:3, missing:2 });
+  assert.equal(saved.repairHistory[0].after.observed, 3);
+});
+
 test('a range, audio payload and truncated MP4 are not downloadable video files', async () => {
   const url = 'https://v.douyinvod.com/demo';
   await assert.rejects(fetchMediaCandidate([url], async()=>new Response('fake',{status:206,headers:{'content-type':'video/mp4'}})),/部分文件/);

@@ -112,8 +112,8 @@ export const commentStore = collectorStore('comments', {
     return uniqueComments(comments);
   },
 
-  async coverage(noteId) {
-    return replyCoverage(await this.getByNoteId(noteId));
+  async coverage(noteId, selectedRoot) {
+    return replyCoverage(await this.getByNoteId(noteId), selectedRoot);
   },
 
   async recordRepair(noteId, rootId, event) {

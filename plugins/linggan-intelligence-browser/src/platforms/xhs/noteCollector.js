@@ -729,8 +729,8 @@ export function discoverNotesFromDOM(containerSelector) {
     if (!noteId || seenIds.has(noteId)) return;
     seenIds.add(noteId);
 
-    const titleEl = section.querySelector('.footer span') || section.querySelector('.title');
-    const likesEl = section.querySelector('.like-wrapper .count');
+    const titleEl = section.querySelector('.title');
+    const likes = section.querySelector('.like-wrapper .count')?.textContent?.trim();
     const hasVideo = section.querySelector('.play-icon') !== null;
     const cover = pickCardCoverImage(section, coverLink);
 
@@ -741,7 +741,7 @@ export function discoverNotesFromDOM(containerSelector) {
       noteId,
       url: safeUrl(url),
       title: titleEl?.textContent?.trim() || '',
-      likes: likesEl?.textContent?.trim() || null,
+      likes: parseXhsCountValue(likes) === null ? null : likes,
       type: hasVideo ? 'video' : 'normal',
       cover,
       coverImg: cover,

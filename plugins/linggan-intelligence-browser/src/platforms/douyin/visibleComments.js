@@ -44,8 +44,9 @@ function itemId(item) {
 
 function visibleText(body) {
   // innerText omits emoji-only replies. Substitute the label on a detached copy.
-  if (!body.querySelector?.('img[alt]')) return body.innerText.trim();
+  if (!body.querySelector?.('img[alt], .semi-tag')) return body.innerText.trim();
   const copy = body.cloneNode(true);
+  for (const tag of copy.querySelectorAll('.semi-tag')) tag.remove();
   for (const img of copy.querySelectorAll('img')) {
     img.replaceWith(/^\[[^\]]+\]$/.test(img.alt) ? img.alt : '');
   }
@@ -53,9 +54,37 @@ function visibleText(body) {
   return copy.textContent.trim();
 }
 
+function readMeta(body) {
+  const value = body.nextElementSibling?.innerText?.trim() || '';
+  const match = value.match(/^((?:刚刚|\d+\s*(?:秒|分钟|小时|天|周|个月|年)前|(?:昨天|前天)(?:\s+\d{1,2}:\d{2})?|(?:\d{4}[-年])?\d{1,2}[-月]\d{1,2}日?))(?:\s*·\s*([^·\n]+))?$/);
+  return { time: match?.[1] || '', region: match?.[2]?.trim() || '' };
+}
+
+// Expanded replies may mount before their only image has decoded. Wait for
+// the current window, without starting another request or scrolling other roots.
+export async function waitForCommentPictures(container, { maxTotal, active, waitIfPaused, known }) {
+  const items = container.matches(ITEM)
+    ? [container, ...container.querySelectorAll(ITEM)] : [...container.querySelectorAll(ITEM)];
+  const pending = known ? items.filter(item => !known.has(itemId(item))) : items;
+  const bodies = pending.slice(0, maxTotal || items.length).map(item =>
+    item.querySelector('[data-e2e="video-comment-more"]')?.parentElement?.nextElementSibling
+  ).filter(Boolean);
+  const loading = body => {
+    if (!body.isConnected) return false;
+    const photos = [...body.querySelectorAll('img')].filter(img => !/^\[[^\]]+\]$/.test(img.alt));
+    return photos.some(img => !img.complete || !img.currentSrc && !img.src)
+      || (!photos.length && !body.textContent.trim() && !body.querySelector('img[alt]'));
+  };
+  for (let i = 0; i < 20 && bodies.some(loading); i++) {
+    await waitIfPaused();
+    if (!active()) return;
+    await new Promise(resolve => setTimeout(resolve, 120));
+  }
+}
+
 // A detail page nests replies inside their parent. Read only the current
 // comment body, excluding avatars, the action area and nested replies.
-export function readVisibleComments(list, note, { maxTotal, maxSubComments, collectionRunId, thread }) {
+export function readVisibleComments(list, note, { maxTotal, maxSubComments, collectionRunId, thread, known }) {
   const rows = [];
   const seen = new Map();
   const replyCounts = new Map();
@@ -70,9 +99,12 @@ export function readVisibleComments(list, note, { maxTotal, maxSubComments, coll
     if (parent && !seen.has(parentId)) continue;
     const replies = replyCounts.get(parentId) || 0;
     if (parent && maxSubComments && replies >= maxSubComments) continue;
-    const author = item.querySelector('a[href*="/user/"]');
-    if (!author || author.closest(ITEM) !== item) continue;
     const header = item.querySelector('[data-e2e="video-comment-more"]').parentElement;
+    const author = [...(item.querySelectorAll?.('a[href*="/user/"]') || [])]
+      .find(link => link.closest(ITEM) === item && link.innerText.trim())
+      || item.querySelector('a[href*="/user/"]');
+    if (!author || author.closest(ITEM) !== item) continue;
+    const nickname = visibleText(author);
     const body = header.nextElementSibling;
     if (!body || body.closest(ITEM) !== item) continue;
     const text = visibleText(body);
@@ -80,8 +112,9 @@ export function readVisibleComments(list, note, { maxTotal, maxSubComments, coll
       img.closest(ITEM) === item && img.width > 48 && img.naturalWidth > 80
     ).map(img => img.currentSrc || img.src).filter(url => url.startsWith('https://'));
     if (!text && !images.length) continue;
+    const { time, region } = readMeta(body);
     const raw = {
-      cid, text, user: { nickname: author.innerText.trim(), sec_uid: author.pathname.split('/user/')[1] },
+      cid, text, ip_label: region, displayedTime: time, user: { nickname, sec_uid: author.pathname.split('/user/')[1] },
       image_list: images.map(url => ({ origin_url: { url_list: [url] } })),
     };
     const record = mapDouyinCommentRecord(raw, note, {
@@ -93,7 +126,8 @@ export function readVisibleComments(list, note, { maxTotal, maxSubComments, coll
     Object.assign(record, {
       likes: /^\d+(?:\.\d+)?[万亿]?$/.test(likeText) ? parseCount(likeText) : null,
       dataQuality: 'degraded', sourceTier: 'dom', qualityReason: 'visible_comments_only',
-      rawSource: 'douyin.comment_dom', images,
+      rawSource: 'douyin.comment_dom', images, commentImageUrls: images,
+      time, publishedAtText: time, authorName: nickname,
     });
     if (!parent) {
       const remaining = replyButton(item)?.innerText.match(/^展开\s*(\d+)\s*条回复$/)?.[1];
@@ -101,7 +135,7 @@ export function readVisibleComments(list, note, { maxTotal, maxSubComments, coll
     }
     seen.set(cid, record);
     if (parent) replyCounts.set(parentId, replies + 1);
-    rows.push({ record, raw });
+    if (!known?.has(cid)) rows.push({ record, raw });
   }
   return rows;
 }
@@ -118,7 +152,7 @@ function replyButton(root) {
 // Only explicit manual “展开更多回复” runs use the page's own controls.
 // Reaching the bottom of a rendered list alone does not establish full coverage.
 export async function walkVisibleComments(list, note, {
-  maxTotal, collectionRunId, active, waitIfPaused, append, flush, selectedRoots, scope = document,
+  maxTotal, collectionRunId, active, waitIfPaused, append, flush, selectedRoots, known, scope = document,
 }) {
   const visited = new Set();
   let count = 0;
@@ -144,7 +178,11 @@ export async function walkVisibleComments(list, note, {
       visited.add(id);
       let button = replyButton(root);
       const declared = !root.querySelector(ITEM) && button?.innerText.match(/\d+/)?.[0];
-      while (button && (!maxTotal || count + 1 + root.querySelectorAll(ITEM).length < maxTotal)) {
+      const newReplies = () => {
+        const replies = root.querySelectorAll(ITEM);
+        return known ? [...replies].filter(item => !known.has(itemId(item))).length : replies.length;
+      };
+      while (button && (!maxTotal || count + 1 + newReplies() < maxTotal)) {
         const before = root.querySelectorAll(ITEM).length;
         button.scrollIntoView({ block: 'nearest' });
         await new Promise(resolve => setTimeout(resolve, 450));
@@ -158,8 +196,12 @@ export async function walkVisibleComments(list, note, {
         if (!await waitForGrowth(root, before)) break;
         button = replyButton(root);
       }
+      await waitForCommentPictures(root, {
+        maxTotal: maxTotal ? maxTotal - count : 0, active: canRead, waitIfPaused, known,
+      });
+      if (!canRead()) return;
       const rows = readVisibleComments(list, note, {
-        thread: root, collectionRunId, maxTotal: maxTotal ? maxTotal - count : 0,
+        thread: root, known, collectionRunId, maxTotal: maxTotal ? maxTotal - count : 0,
       });
       if (declared && rows.length) rows[0].record.reportedReplyCount = Number(declared);
       count = append(rows);

@@ -420,31 +420,40 @@ async function attachCommentTimeEvidence(result = {}, { noteId = '', apiProbe = 
 async function repairXhsThread({ noteId, noteUrl, repairRoot, maxTotal, shouldStop, waitIfPaused }) {
   const valid = () => !shouldStop() && !detectCaptcha() && !isRiskControlPage()
     && strictNoteIdFromLocation(window.location.href) === noteId;
-  return repairReplies(commentStore, noteId, repairRoot, async () => {
+  return repairReplies(commentStore, noteId, repairRoot, async known => {
     if (!valid()) return '作品已切换或页面受限';
     const scope = getActiveCommentsContext().container;
-    const parent = [...(scope?.querySelectorAll('.parent-comment') || [])].find(node =>
+    const findParent = () => [...(scope?.querySelectorAll('.parent-comment') || [])].find(node =>
       normalizeXhsCommentId(readDomCommentId(findMainCommentItem(node))) === repairRoot);
-    if (!parent) return '请滚动到该主评后重试';
-    const available = () => valid() && parent.isConnected && scope === getActiveCommentsContext().container
-      && normalizeXhsCommentId(readDomCommentId(findMainCommentItem(parent))) === repairRoot;
+    if (!findParent()) return '请滚动到该主评后重试';
+    const available = () => valid() && scope === getActiveCommentsContext().container;
     const seen = new Set();
     while (available()) {
       await waitIfPaused();
       if (!available()) break;
+      const parent = findParent();
+      if (!parent) return '请滚动到该主评后重试';
       const rows = [];
       for (const el of parent.querySelectorAll('.comment-item.comment-item-sub')) {
         if (maxTotal && seen.size >= maxTotal) break;
         const row = parseCommentNode(el);
-        if (!row || !readDomCommentId(el) || seen.has(row.commentId)) continue;
+        if (!row || !readDomCommentId(el) || known.has(row.commentId) || seen.has(row.commentId)) continue;
         seen.add(row.commentId);
         rows.push({ ...row, platform: 'xhs', noteId, noteUrl, parentCommentId: repairRoot,
           rootCommentId: repairRoot, level: 2, sourceTier: 'dom' });
       }
       if (rows.length) await commentStore.bulkUpsert(rows);
       if (!available() || (maxTotal && seen.size >= maxTotal)) break;
-      const action = await expandNextReply(parent, { shouldStop: () => !available(), waitIfPaused });
-      if (!action.acted) break;
+      const action = await expandNextReply(parent, {
+        shouldStop: () => !available() || findParent() !== parent, waitIfPaused,
+        async waitAfterAction({ kind, beforeCount }) {
+          if (kind === 'dom_reveal_reply') return waitForPageSettle(420);
+          // The expand button disappears before the site's reply rows arrive.
+          await waitForCondition(() => !available()
+            || findParent()?.querySelectorAll('.comment-item.comment-item-sub').length > beforeCount, 2500);
+        },
+      });
+      if (!action.acted && findParent() === parent) break;
     }
     return available() ? '' : '已停止或作品已切换';
   }, shouldStop);

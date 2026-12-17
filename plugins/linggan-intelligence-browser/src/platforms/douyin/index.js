@@ -750,6 +750,10 @@ const DouyinAdapter = {
         }
         const selection = await showMediaDownloadDialog(result.data);
         if (!selection) return { success: false, state: 'cancelled' };
+        if (extractDouyinContentId(window.location.href) !== result.data.platformContentId) {
+          showDouyinToast('作品已切换，请重新选择下载内容。', 'warning');
+          return { success: false, state: 'target_changed' };
+        }
         const summary = await this._runtimeSink.download(result.data, { mediaTypes: selection.mediaTypes });
         const message = downloadMessage(summary);
         showDouyinToast(message, summary.success && !summary.failed ? 'success' : 'warning');
@@ -817,10 +821,15 @@ const DouyinAdapter = {
       }
 
       case 'dy_collectCommentImages': {
+        const detailId = extractDouyinContentId(window.location.href);
         const values = settings || await showDouyinActionDialog({
           title: '下载评论图片', confirmText: '开始扫描', fields: commentFields({ scan: true }),
         });
         if (!values) return { success: false, state: 'cancelled' };
+        if (detailId !== extractDouyinContentId(window.location.href)) {
+          showDouyinToast('作品已切换，请重新选择扫描范围。', 'warning');
+          return { success: false, state: 'target_changed' };
+        }
         const maxTotal = Math.max(0, Number(values.maxTotal) || 0);
         return startedReceipt(this._startManagedTask('commentImageDownload', maxTotal, async controls => {
           const result = await downloadDouyinCommentImages({

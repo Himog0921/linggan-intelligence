@@ -2,7 +2,7 @@ import { activeModal } from './noteDetail.js';
 import { repairReplies } from '../../shared/replyCoverage.js';
 import { BATCH_CONFIG } from '../../shared/constants.js';
 import { parseCount, randomDelay } from '../../shared/utils.js';
-import { confirmsEmptyComments, openCommentTab, readVisibleComments, visibleCommentLists, walkVisibleComments } from './visibleComments.js';
+import { confirmsEmptyComments, openCommentTab, readVisibleComments, visibleCommentLists, waitForCommentPictures, walkVisibleComments } from './visibleComments.js';
 import { commentStore } from '../../db/commentStore.js';
 import { mediaAssetStore } from '../../db/mediaAssetStore.js';
 import { localExecutionStore } from '../../linggan/localExecutionStore.js';
@@ -395,19 +395,22 @@ async function collectDouyinCommentsForNote(note, {
       await new Promise(resolve => setTimeout(resolve, 100));
     }
   }
-  const visible = () => {
+  const visible = async () => {
     if (!onManualDetail()) return [];
     const lists = visibleCommentLists(scope);
-    return lists.length === 1 ? readVisibleComments(lists[0], note, { maxTotal, maxSubComments, collectionRunId }) : [];
+    if (lists.length !== 1) return [];
+    await waitForCommentPictures(lists[0], { maxTotal, active: onManualDetail, waitIfPaused });
+    return onManualDetail() && lists[0].isConnected
+      ? readVisibleComments(lists[0], note, { maxTotal, maxSubComments, collectionRunId }) : [];
   };
   if (repairRoot) {
-    return repairReplies(commentStore, note.noteId, repairRoot, async () => {
+    return repairReplies(commentStore, note.noteId, repairRoot, async known => {
       if (!onManualDetail()) return '作品已切换或页面受限';
       const lists = visibleCommentLists(scope);
       if (lists.length !== 1) return '请先打开评论区';
       await walkVisibleComments(lists[0], note, {
         // The walker includes the root in its row budget. The repair limit counts replies only.
-        scope, selectedRoots: new Set([repairRoot]), maxTotal: maxTotal ? maxTotal + 1 : 0, collectionRunId,
+        scope, selectedRoots: new Set([repairRoot]), known, maxTotal: maxTotal ? maxTotal + 1 : 0, collectionRunId,
         active: onManualDetail, waitIfPaused, flush: savePage,
         append(rows) {
           allComments.push(...rows.map(item => item.record));
@@ -421,14 +424,14 @@ async function collectDouyinCommentsForNote(note, {
   }
   // Batch details have no active comment sidebar. Only trust a reported numeric zero.
   const confirmedEmpty = allowVisible ? pageConfirmsEmpty() : note.comments === 0;
-  let rows = maxTotal > 0 && maxSubComments > 0 ? visible() : [];
+  let rows = maxTotal > 0 && maxSubComments > 0 ? await visible() : [];
   if (!confirmedEmpty && (!rows.length || rows.length < maxTotal)) {
     try {
       await collectParentPass(sortMode);
       rows = [];
     } catch (error) {
       if (!(error instanceof SyntaxError) || allComments.length || shouldStop()) throw error;
-      rows = visible();
+      rows = await visible();
       if (!rows.length) throw error;
     }
   }
@@ -447,7 +450,7 @@ async function collectDouyinCommentsForNote(note, {
   }
 
   if (!confirmedEmpty && !rows.length && !interruption && (!maxTotal || allComments.length < maxTotal)) {
-    rows = visible();
+    rows = await visible();
   }
   if (allowVisible && !shouldStop() && extractDouyinContentId(window.location.href) !== awemeId) {
     interruption = 'target_changed';

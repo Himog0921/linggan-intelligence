@@ -154,7 +154,7 @@ function ActionDialog({
                   {field.options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
                 </select>
                 {fieldValue && <small style={{ overflowWrap: 'anywhere', lineHeight: 1.5 }}>
-                  主评 {fieldValue}<br />请先滚动到该楼。补采时只展开这条主评的回复。
+                  主评 {fieldValue}<br />请先滚动到该楼。只展开本楼，上限只计算新回复。
                 </small>}
               </div>;
             }

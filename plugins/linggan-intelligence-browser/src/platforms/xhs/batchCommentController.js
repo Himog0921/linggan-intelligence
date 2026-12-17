@@ -3,7 +3,7 @@ import { discoverWithScroll } from './noteCollector.js';
 import { waitForPageSettle } from './antiDetect.js';
 import { sendToBackground, reportProgress, reportDone } from '../../shared/messaging.js';
 import { BATCH_CONFIG, COLLECT_MODE, COMMENT_DEPTH_MODE, MSG, TASK_STATE } from '../../shared/constants.js';
-import { parseCount } from '../../shared/utils.js';
+import { parseObservedCount, parseCount } from '../../shared/utils.js';
 import { requireBatchTargetCount } from '../../shared/batchLimits.js';
 import { localExecutionStore } from '../../linggan/localExecutionStore.js';
 import {
@@ -225,9 +225,10 @@ export class BatchCommentController extends BaseBatchController {
 
     if (this._topByLikes) {
       noteList = noteList
-        .map((note) => ({ ...note, __likesParsed: parseCount(note.likes) }))
+        .map((note) => ({ ...note, __likesParsed: parseObservedCount(note.likes) }))
+        .filter(note => note.__likesParsed !== null)
         .sort((a, b) => {
-          const likesDiff = (b.__likesParsed || 0) - (a.__likesParsed || 0);
+          const likesDiff = b.__likesParsed - a.__likesParsed;
           if (likesDiff !== 0) return likesDiff;
           return Number(a._top || 0) - Number(b._top || 0);
         })
@@ -249,7 +250,8 @@ export class BatchCommentController extends BaseBatchController {
       if (!this.isRunning || !this.noteList.length) {
         this.stop();
         await localExecutionStore.markStopped(this.collectionRunId, { stopReason: 'manual_stop' });
-        this._emitProgress({ status: TASK_STATE.DONE, message: '已取消，未执行采集' });
+        this.state = TASK_STATE.IDLE;
+        this._emitProgress({ status: this.state, message: '已取消，未执行采集' });
         return;
       }
     }

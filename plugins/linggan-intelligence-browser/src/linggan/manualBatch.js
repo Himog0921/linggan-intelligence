@@ -1,3 +1,4 @@
+import { parseObservedCount } from '../shared/utils.js';
 import { localExecutionStore } from './localExecutionStore.js';
 import { observeXhsAccountFromDocument } from './accountEligibilityProbe.js';
 
@@ -90,16 +91,19 @@ export async function manualSettings(platform, taskType, dialog, configure) {
     if (resume) {
       ids = pending;
     } else if (settings.reviewTargets) {
+      if (!ids.length) throw new Error(settings.topByLikes ? '当前未找到显示点赞数的作品，请改用页面顺序。' : '当前未找到作品，请加载列表后重试。');
       const fields = [{ name: 'links', type: 'textarea', label: '按链接筛选当前名单（填写后以链接为准）' }];
       for (const [id, row] of candidates) {
         const type = row.type === 'normal' ? '图文' : row.type === 'video' ? '视频' : '类型待核对';
-        const title = String(row.titleHint || row.title || '').slice(0, 18);
+        const title = String(row.titleHint || row.title || '').trim().slice(0, 18) || '未显示标题';
         fields.push({ name: id, type: 'checkbox', defaultValue: true,
           label: [type, row.cardOnly && taskType === 'batchNotes' ? '仅摘要' : '', title].filter(Boolean).join(' · '),
-          helpText: id + (row.likes != null ? ' · ' + row.likes + ' 赞' : ' · 点赞未知') });
+          helpText: id + (parseObservedCount(row.likes) != null ? ' · ' + row.likes + ' 赞' : ' · 点赞未知') });
       }
       const picked = await dialog({ title: '核对作品', fields, confirmText: '采集所选',
-        description: '去重后 ' + ids.length + ' 篇 · ' + (settings.topByLikes ? '仅在已发现作品中按赞排序' : '按页面顺序') });
+        description: '去重后 ' + ids.length + ' 篇 · ' + (settings.topByLikes
+          ? rows[0]?.candidateCount ? '在已加载的 ' + rows[0].candidateCount + ' 篇中按赞排序' : '仅在已发现作品中按赞排序'
+          : '按页面顺序') });
       if (!picked) return [];
       ids = picked.links?.trim() ? matchLinks(picked.links, platform) : ids.filter(id => picked[id]);
     }

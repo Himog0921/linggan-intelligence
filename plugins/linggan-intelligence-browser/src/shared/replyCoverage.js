@@ -1,5 +1,5 @@
 // Only compare replies with a declared count for the same stable root.
-export function replyCoverage(rows) {
+export function replyCoverage(rows, selectedRoot) {
   const roots = new Map();
   const replies = new Map();
   for (const row of rows) {
@@ -14,7 +14,9 @@ export function replyCoverage(rows) {
     const expected = Number.isSafeInteger(row.reportedReplyCount) && row.reportedReplyCount >= 0
       ? row.reportedReplyCount : null;
     const observed = replies.get(rootCommentId)?.size || 0;
-    return { rootCommentId, expected, observed, missing: expected == null ? null : Math.max(0, expected - observed) };
+    const summary = { rootCommentId, expected, observed, missing: expected == null ? null : Math.max(0, expected - observed) };
+    if (rootCommentId === selectedRoot) summary.observedIds = [...(replies.get(rootCommentId) || [])];
+    return summary;
   });
 }
 
@@ -30,12 +32,12 @@ export function repairFields(coverage) {
 }
 
 export async function repairReplies(store, noteId, rootId, collect, shouldStop) {
-  const lookup = async () => (await store.coverage(noteId)).find(row => row.rootCommentId === rootId);
-  const before = await lookup();
-  if (!before?.missing) throw new Error('该楼已无已知缺口，请重新打开采集设置。');
+  const lookup = async selected => (await store.coverage(noteId, selected)).find(row => row.rootCommentId === rootId);
+  const { observedIds, ...before } = await lookup(rootId) || {};
+  if (!before.missing) throw new Error('该楼已无已知缺口，请重新打开采集设置。');
   let reason;
   try {
-    reason = await collect();
+    reason = await collect(new Set(observedIds));
   } finally {
     const after = await lookup();
     if (after) {

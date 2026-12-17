@@ -40,10 +40,21 @@ const cases = [
       assert.equal(note.images.length, 2);
       assert.ok(!note.video);
       assert.equal(note.commentObservation.replyGaps.length, 1);
-      assert.equal(data.comments.length, 2);
+      assert.equal(data.comments.length, 3);
       const root = data.comments.find(row => row.commentId === parent.cid);
+      assert.equal(root.author, '测试作者');
+      assert.equal(root.text, '主评论');
+      assert.equal(root.publishedAtText, '1天前');
+      assert.equal(root.ipLocation, '重庆');
+      const photo = data.comments.find(row => row.commentId === reply.cid);
+      assert.equal(photo.likes, 0);
+      assert.equal(photo.text, '');
+      assert.deepEqual(photo.images, ['https://p.douyinpic.com/reply.svg']);
       assert.equal(root.repairHistory[0].before.observed, 0);
       assert.equal(root.repairHistory[0].after.observed, 1);
+      assert.equal(root.repairHistory[1].before.observed, 1);
+      assert.equal(root.repairHistory[1].after.observed, 2);
+      assert.equal(data.comments.find(row => row.commentId === '7123456789012345613').rootCommentId, parent.cid);
       assert.equal(data.comments.find(row => row.commentId === reply.cid).rootCommentId, parent.cid);
     },
   },
@@ -267,7 +278,15 @@ async function check(scenario) {
     await context.route(/^https?:/, route => {
       const url = new URL(route.request().url());
       if (scenario.modal && route.request().isNavigationRequest()) {
-        const list = visibleRow.replace('</div></section>', '<button onclick="this.outerHTML=document.querySelector(&quot;template&quot;).innerHTML">展开1条回复</button></div></section>');
+        const withBadges = html => html
+          .replace('data-e2e="comment-item">', 'data-e2e="comment-item"><a href="/user/Test"><img alt="头像"></a>')
+          .replace('测试作者</a>', '<span>测试作者</span><div class="semi-tag">作者</div></a>')
+          .replace('</span></span></div>', '</span></span><div class="semi-tag">作者回复过</div></div>')
+          .replace('1天前', '1天前·重庆');
+        const pictureReply = withBadges(nestedRow).replace('一条回复', '<img width="120" src="https://p.douyinpic.com/reply.svg">')
+          .replace('<div class="semi-tag">作者回复过</div>', '')
+          .replace('<p>6</p>', '<p>0</p>');
+        const list = withBadges(visibleRow).replace('</div></section>', '<button onclick="this.outerHTML=document.querySelector(&quot;template&quot;).innerHTML">展开2条回复</button></div></section>');
         const svg = n => '<div class="dySwiperSlide"><img src="https://p.douyinpic.com/' + n + '.svg"></div>';
         return route.fulfill({ contentType: 'text/html', body: '<meta charset="utf-8">' +
           '<div data-e2e-vid="123">' + visibleRow.replace(parent.cid, '999') + '</div>' +
@@ -276,7 +295,12 @@ async function check(scenario) {
           '<div data-e2e="video-desc">图文正文</div><div data-e2e="video-info">图文</div>' +
           '<video></video>' + svg(1) + svg(2) + '<span data-e2e="video-player-digg">0</span>' +
           '<button data-e2e="feed-comment-icon" onclick="this.nextElementSibling.hidden=false">110</button>' +
-          '<div hidden>' + list + '</div><template>' + nestedRow + '</template></div>' });
+          '<div hidden>' + list + '</div><template>' + pictureReply + nestedRow.replace(reply.cid, '7123456789012345613') + '</template></div>' });
+      }
+      if (scenario.modal && url.pathname === '/reply.svg') {
+        return new Promise(resolve => setTimeout(resolve, 700)).then(() => route.fulfill({
+          contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="320"/>',
+        }));
       }
       if (scenario.modal && url.hostname === 'p.douyinpic.com') {
         return route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="320"/>' });
@@ -316,11 +340,14 @@ async function check(scenario) {
     const status = tab.locator('.lgboom-dy-taskbar:is([data-task-state=done],[data-task-state=error]) > div');
     await status.waitFor({ timeout: 60000 });
     if (scenario.repair) {
-      await click('采集评论');
-      await tab.locator('[role=dialog] select').selectOption(parent.cid);
-      await tab.getByRole('textbox', { name: '本楼回复上限' }).fill('1');
-      await click('开始采集');
-      await status.filter({ hasText: '已补齐' }).waitFor({ timeout: 12000 });
+      // Both replies are visible on the second pass. Only the unsaved one consumes quota.
+      for (const outcome of ['0 → 1 / 2', '1 → 2 / 2 · 已补齐']) {
+        await click('采集评论');
+        await tab.locator('[role=dialog] select').selectOption(parent.cid);
+        await tab.getByRole('textbox', { name: '本楼回复上限' }).fill('1');
+        await click('开始采集');
+        await status.filter({ hasText: outcome }).waitFor({ timeout: 12000 });
+      }
     }
     if (scenario.repeatVisible) {
       await click('采集评论');

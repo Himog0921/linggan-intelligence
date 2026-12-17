@@ -782,16 +782,16 @@ export function visibleProfileCards(links) {
     if (!match || cards.has(match[2]) || !link.getBoundingClientRect().width) continue;
     const image = link.querySelector('img');
     const [count, ...lines] = link.innerText.trim().split(/\n+/);
-    const titleHint = lines.join(' ').trim() || image?.alt?.trim();
+    const titleHint = lines.join(' ').trim().replace(/^(?:\d+:)?\d{1,2}:\d{2}\s*\/\s*(?:\d+:)?\d{1,2}:\d{2}\s+/, '') || image?.alt?.trim();
     if (!titleHint) continue;
     cards.set(match[2], {
-      key: match[2], awemeId: match[2], href: link.href, titleHint,
+      key: match[2], awemeId: match[2], href: link.href, titleHint, orderIndex: cards.size,
       likes: /^\d+(?:\.\d+)?[万亿]?$/.test(count) ? parseCount(count) : null,
       type: match[1] === 'note' ? 'normal' : 'video',
       cover: image?.currentSrc || image?.src || '', cardOnly: true,
     });
   }
-  return [...cards.values()];
+  return [...cards.values()].map(card => ({ ...card, candidateCount: cards.size }));
 }
 
 export async function discoverDouyinBatchTargets({

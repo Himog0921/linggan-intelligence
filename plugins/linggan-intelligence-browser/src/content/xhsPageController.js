@@ -639,7 +639,7 @@ export function createXhsPageController({
             });
             if (p.message) showToast(p.message, taskState === TASK_STATE.DONE ? 'success' : 'info');
             syncTaskUI({ ...p, taskState });
-            if (taskState === TASK_STATE.DONE) {
+            if (isTerminalTaskState(taskState)) {
               toggleStopButton(false);
               hideTaskControlBar();
               activeTaskType = null;
@@ -674,7 +674,7 @@ export function createXhsPageController({
             });
             if (p.message) showToast(p.message, taskState === TASK_STATE.DONE ? 'success' : 'info');
             syncTaskUI({ ...p, taskState });
-            if (taskState === TASK_STATE.DONE) {
+            if (isTerminalTaskState(taskState)) {
               toggleStopButton(false);
               hideTaskControlBar();
               activeTaskType = null;
