@@ -173,6 +173,7 @@ export function createLocalProducerOutbox(table = database.submissions, now = cu
           return;
         }
         counts.pending++;
+        if (Number.isFinite(row.createdAt)) counts.oldestPendingAt = Math.min(counts.oldestPendingAt ?? Infinity, row.createdAt);
         const kind = row.capturePackage?.packageKind;
         if (kind === 'comments' || kind === 'replies') counts[kind]++;
       });

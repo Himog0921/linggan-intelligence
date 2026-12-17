@@ -167,7 +167,7 @@ test('after restart only the unconfirmed reply package is resent with its origin
   });
   assert.equal((await flush()).pending, 1);
   assert.equal((await outbox.get(ids.comments)).status, 'acknowledged');
-  assert.deepEqual(await outbox.deliverySummary(installKey), {pending:1,comments:0,replies:1,terminal:0});
+  assert.deepEqual(await outbox.deliverySummary(installKey), {pending:1,comments:0,replies:1,terminal:0,oldestPendingAt:(await outbox.get(ids.replies)).createdAt});
   assert.deepEqual(await outbox.deliverySummary('other'), {pending:0,comments:0,replies:0,terminal:0});
   now = (await outbox.get(ids.replies)).nextAttemptAt;
   database.close();

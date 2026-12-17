@@ -1254,8 +1254,13 @@ async function prepareDetailPageNavigation({ claim, taskSpec, installKey, instal
   };
 }
 
-async function publicBrowserFacts() {
+async function publicBrowserFacts({ poll = false } = {}) {
+  // Older servers accept only version and capabilities. Pairing keeps its original shape.
+  const status = poll && (await browserConnection())?.status;
+  const report = status?.acceptsSelectorHealth
+    ? await selectorHealthForCheckIn({storage: chrome.storage.local}) : {};
   return {
+    ...(Object.keys(report).length ? {selectorHealth:report} : {}),
     pluginVersion: chrome.runtime.getManifest().version,
     capabilities: await declaredCapabilities(),
   };
@@ -1273,13 +1278,14 @@ async function receivePublicBrowserPoll(reply, statusCode, installKey) {
   if (!reply?.station || !reply?.dispatch) {
     await saveBrowserStatus(installKey, {
       stationState: 'unavailable', authorized: false,
-      authorizationMessage: '公网服务暂未确认工位状态。', gatewayRetrySeconds: null,
+      authorizationMessage: '公网服务暂未确认工位状态。', gatewayRetrySeconds: null, acceptsSelectorHealth:false,
     });
     finishPublicPoll?.();
     return;
   }
   await scheduleNextClaim(Number(reply.dispatch.nextPollAfterSeconds ?? 300));
   const status = stationSnapshot(reply.station, reply.dispatch.decision, reply.dispatch.reason);
+  status.acceptsSelectorHealth = reply.acceptsSelectorHealth === true;
   status.lastPollAt = Date.now();
   status.gatewayRetrySeconds = null;
   if (reply.dispatch.mayExecute === true) status.lastClaimAt = Date.now();
@@ -1309,7 +1315,7 @@ async function runDispatchedTask() {
   }
   const claim = await claimLingganDispatch({
     ...(PUBLIC_BROWSER_ORIGIN ? {
-      browserFacts: await publicBrowserFacts(),
+      browserFacts: await publicBrowserFacts({poll:true}),
       onBrowserPoll: (reply, status) => receivePublicBrowserPoll(reply, status, installKey),
     } : {}),
     installKey,

@@ -173,6 +173,19 @@ async function main() {
     submissionOffline = false;
     await Promise.all(restarted.map(check));
     await until(() => trace.some((row) => row.delivery === 'replay'), 'no replay after browser restart', 75000);
+    // The public endpoint opts in on the first poll. Both existing profiles
+    // should be able to deliver a bounded diagnostic after a worker restart.
+    for (const entry of restarted) {
+      await entry.page.evaluate(async () => {
+        await chrome.storage.local.set({ 'linggan.localTrusted.selectorHealth.v1': { xhs: {
+          snapshot: { platform:'xhs',pageType:'search_results',capability:'discovery_search',
+            checkedAt:'2026-09-21T10:00:00.000Z',verifiedAt:'2026-06-01T00:00:00+08:00',
+            checkedCategories:['feed_container'],missingCategories:['feed_container'],staleCategories:[] },
+          failureCounts:{feed_container:2},
+        } } });
+        await chrome.runtime.sendMessage({action:'lingganRunDispatchedTask'});
+      });
+    }
     assert.equal(trace.filter((row) => row.delivery === 'acknowledged').length, 1);
     assert.ok(trace.findIndex((row) => row.delivery === 'replay') > trace.findIndex((row) => row.phase === 'restored_after_restart'));
     assert.equal(trace.filter((row) => row.route === '/health').length, 0);

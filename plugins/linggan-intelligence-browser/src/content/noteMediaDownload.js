@@ -248,6 +248,7 @@ export function createNoteMediaDownloadService({
         : (task.type === 'live_photo' ? 'live_photo' : 'body');
 
       return {
+        platform: note?.platform, origin: note?.triggerSource === 'scheduled' ? 'scheduled' : 'manual',
         assetId: `media_${contentId}_${task.id}`,
         contentId,
         collectionRunId: String(note?.collectionRunId || collectionRunId || '').trim() || undefined,
