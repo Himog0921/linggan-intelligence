@@ -22,7 +22,6 @@ WITH work_scope AS MATERIALIZED (
            linggan_opportunity_observed_at(comment.observed_at) AS parsed_observed_at
     FROM linggan_material_comment comment
     JOIN work_scope USING (content_public_ref)
-    JOIN linggan_material_content content ON content.public_ref = comment.content_public_ref
     JOIN linggan_runtime_capture_package package ON package.package_ref = comment.package_ref
     WHERE ($4::uuid IS NULL OR comment.content_public_ref = $4)
       AND ($5::text IS NULL OR comment.comment_external_id = $5)
@@ -38,9 +37,7 @@ WITH work_scope AS MATERIALIZED (
            CASE WHEN parsed_observed_at IS NOT NULL THEN author_external_id END AS author_external_id,
            CASE WHEN parsed_observed_at IS NOT NULL THEN author_display_name END AS author_display_name,
            CASE WHEN parsed_observed_at IS NOT NULL THEN observed_at END AS observed_at,
-           created_at, observation_role,
-           count(*) FILTER (WHERE parsed_observed_at IS NULL)
-             OVER (PARTITION BY content_public_ref, comment_external_id) AS unparseable_observations
+           created_at, observation_role
     FROM observations
     ORDER BY content_public_ref, comment_external_id, parsed_observed_at DESC NULLS LAST,
              observations.created_at DESC, observations.material_ref DESC
@@ -89,11 +86,7 @@ WITH work_scope AS MATERIALIZED (
              ELSE 'reader'
            END AS voice_role,
            NULLIF(btrim(author.author_external_id), '') IS NULL AS work_author_unknown,
-           EXISTS (
-               SELECT 1 FROM linggan_material_comment_restriction restriction
-               WHERE restriction.content_public_ref = latest.content_public_ref
-                 AND restriction.comment_external_id = latest.comment_external_id
-           ) AS source_restricted,
+           restriction.content_public_ref IS NOT NULL AS source_restricted,
            last_attempt.request_ref AS latest_request_ref,
            last_attempt.state AS latest_state,
            last_attempt.created_at AS latest_created_at,
@@ -114,6 +107,9 @@ WITH work_scope AS MATERIALIZED (
     LEFT JOIN linggan_material_comment raw ON raw.material_ref = latest.material_ref
     LEFT JOIN linggan_comment_clean_cache cache
       ON cache.source_ref = latest.material_ref AND cache.cleaner_version = $3
+    LEFT JOIN linggan_material_comment_restriction restriction
+      ON restriction.content_public_ref = latest.content_public_ref
+     AND restriction.comment_external_id = latest.comment_external_id
     LEFT JOIN work_authors author ON author.content_public_ref = latest.content_public_ref
     LEFT JOIN last_attempt ON last_attempt.content_public_ref = latest.content_public_ref
       AND last_attempt.comment_external_id = latest.comment_external_id

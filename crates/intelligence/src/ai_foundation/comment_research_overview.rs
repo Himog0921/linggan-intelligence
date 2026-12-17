@@ -23,6 +23,10 @@ pub async fn read(db: &Database, domain: Uuid) -> Result<Value, FoundationError>
         .execute(&mut *tx)
         .await?;
     sqlx::query("SET LOCAL jit=off").execute(&mut *tx).await?;
+    // The current catalog and saved results share one domain-wide join and aggregate.
+    sqlx::query("SET LOCAL work_mem = '16MB'")
+        .execute(&mut *tx)
+        .await?;
     let exists: bool =
         sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM observation_domain WHERE domain_ref=$1)")
             .bind(domain)
