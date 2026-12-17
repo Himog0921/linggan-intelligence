@@ -1,3 +1,4 @@
+import { stopForXhsSlider } from '../platforms/xhs/sliderObservation.js';
 import { readXhsKeyword } from '../shared/xhsSearch.js';
 import { downloadMessage } from './mediaValidation.js';
 import { createCommentTaskController } from './commentTaskController.js';
@@ -439,6 +440,10 @@ export function createXhsPageController({
       }
     }
 
+    if (action !== 'stopBatch' && stopForXhsSlider(document)) {
+      showToast('小红书要求安全验证，未开始采集。', 'stopped');
+      return { success: false, state: 'blocked' };
+    }
     const preflight = runXhsSelectorPreflight(action, {
       params,
       document,
@@ -670,6 +675,9 @@ export function createXhsPageController({
               activeTaskType = null;
             }
           }, batchSettings);
+          if (batchNoteCtrl.stopReason) {
+            return { success: false, state: batchNoteCtrl.stopReason === 'risk_control' ? 'blocked' : 'stopped' };
+          }
           return { success: true, state: 'page_read_completed' };
         }
 
@@ -713,6 +721,9 @@ export function createXhsPageController({
             commentLimit: Number(batchSettings.commentLimit || 0) || 0,
             commentDepthMode: batchSettings.commentDepthMode || COMMENT_DEPTH_MODE.TWO_LEVEL,
           });
+          if (batchCommentCtrl.stopReason) {
+            return { success: false, state: batchCommentCtrl.stopReason === 'risk_control' ? 'blocked' : 'stopped' };
+          }
           return { success: true, state: 'page_read_completed' };
         }
 

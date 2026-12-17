@@ -667,6 +667,7 @@ export async function collectNote(wd = window, options = {}) {
     updatedAt: collectedAt,
     collectionRunId: String(options.collectionRunId || '').trim(),
     dataSource: detailSource,
+    ...options.manualSelection,
     ...(detailSource === '__INITIAL_STATE__' || detailSource === 'xhs.ssr_initial_state'
       ? {}
       : (detailSource === 'xhs.initial_state_partial' || detailSource === 'xhs.ssr_initial_state_partial'
@@ -1714,7 +1715,9 @@ export async function discoverWithScroll(containerSelector, maxScrolls = 10, opt
     let newlyDiscovered = 0;
 
     for (const note of found) {
-      if (plan.expectedCount > 0 && allNotes.size >= plan.expectedCount) break;
+      // For manual Top N, finish reading this already-rendered group. The
+      // usual stop condition below still prevents any extra scroll rounds.
+      if (!options.rankLoadedCards && plan.expectedCount > 0 && allNotes.size >= plan.expectedCount) break;
       if (!allNotes.has(note.noteId)) {
         allNotes.set(note.noteId, {
           ...note,

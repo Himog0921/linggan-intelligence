@@ -139,3 +139,66 @@ test('visible empty discussion is distinct from a footer, loading text and real 
   current.innerText = '共 0 条评论';
   assert.equal(read(), true);
 });
+
+test('Top N uses all loaded likes and retains its denominator when only one row is picked', async () => {
+  const { selectXhsBatchCards, xhsRankLabel } = await import('../src/platforms/xhs/batchShared.js');
+  const rows = [12, null, 3, 1, 1, 11, 8, 5, 0].map((likes,i) => ({ noteId:String(i), likes }));
+  const ranked = selectXhsBatchCards(rows,5,true);
+  assert.deepEqual(ranked.map(r=>r.likes), [12,3,11,8,5]);
+  assert.deepEqual(ranked.map(r=>r.__topRank), [1,5,2,3,4]);
+  assert.equal(ranked[2].candidateCount, 9);
+  assert.equal(xhsRankLabel(ranked[2]), '点赞第 2/8');
+  assert.deepEqual(selectXhsBatchCards(rows, 2, false), rows.slice(0,2));
+  assert.equal(selectXhsBatchCards(rows, 9, true).at(-1).__likesParsed, 0);
+});
+
+test('a visible slider has a single event id shared by manual and dispatched reads', async () => {
+  const { stopForXhsSlider } = await import('../src/platforms/xhs/sliderObservation.js');
+  const { observeXhsDetailRiskFromDocument } = await import('../src/linggan/accountEligibilityProbe.js');
+  let visible = false;
+  const doc = {querySelector:()=>({ getBoundingClientRect:()=>({width:80,height:30}), checkVisibility:()=>visible }),
+    querySelectorAll:()=>[{innerText:'安全验证 拖动箭头完成拼图'}]};
+  const sent = [];
+  const send = event => sent.push(event);
+  assert.equal(stopForXhsSlider(doc,send),false);
+  assert.equal(observeXhsDetailRiskFromDocument(doc),null);
+  visible=true;
+  const report=observeXhsDetailRiskFromDocument(doc);
+  for(let i=0;i<5;i++) assert.equal(stopForXhsSlider(doc,send),true);
+  await Promise.resolve();
+  assert.equal(sent.length,1);
+  assert.equal(report.riskSignalId,sent[0].riskSignalId);
+  assert.deepEqual(Object.keys(sent[0]).sort(),['action','riskSignalId']);
+  visible=false;
+  assert.equal(stopForXhsSlider(doc,send),false);
+  visible=true;
+  assert.equal(stopForXhsSlider(doc,send),true);
+  await Promise.resolve();
+  assert.equal(sent.length,2);
+  assert.notEqual(sent[0].riskSignalId,sent[1].riskSignalId);
+});
+
+test('verification stops both XHS batches without a success event, empty result or navigation', async t => {
+  const { BatchNoteController, BatchCommentController } = await import('../src/platforms/xhs/batchController.js');
+  const saved = { window:globalThis.window, document:globalThis.document };
+  t.after(()=>Object.assign(globalThis,saved));
+  globalThis.window = {location:new URL('https://www.xiaohongshu.com/search_result')};
+  globalThis.document = { body:{innerText:'安全验证 拖动箭头完成拼图'}, querySelectorAll:()=>[] };
+  for (const Controller of [BatchNoteController,BatchCommentController]) {
+    const ctrl = new Controller();
+    const events=[];
+    Object.assign(ctrl,{isRunning:true,noteList:[{noteId:'one'},{noteId:'two'}],onStateChange:p=>events.push(p),
+      _closeNotePopup:assert.fail,_captureOneNote:assert.fail,_captureNoteWithTimeout:assert.fail});
+    let terminal;
+    ctrl._finalizeCollectionRun = async (status,patch)=>{terminal={status,...patch}};
+    if(ctrl.type==='batchNotes') await ctrl._captureLoop();
+    else await ctrl._collectLoop();
+    assert.equal(terminal.status,'stopped');
+    assert.equal(terminal.stopReason,'risk_control');
+    assert.equal(terminal.itemsFailed,0);
+    assert.equal(terminal.itemsUnfinished,2);
+    assert.equal(events.at(-1).taskState,'idle');
+    assert.match(events.at(-1).message,/验证.*已停止/);
+    assert.equal(events.some(p=>p.status==='done'||/成功 0|共采集 0/.test(p.message)),false);
+  }
+});

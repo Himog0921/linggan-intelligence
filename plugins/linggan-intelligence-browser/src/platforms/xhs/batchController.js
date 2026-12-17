@@ -1,3 +1,5 @@
+import { sourceKey } from '../../linggan/manualBatch.js';
+import { readXhsKeyword } from '../../shared/xhsSearch.js';
 import {
   discoverProfileSurfaceNotesFromApi,
   discoverSearchSurfaceNotesFromApi,
@@ -41,10 +43,11 @@ import {
 import { resolveBatchResumeState } from '../../linggan/localExecutionSupport.js';
 import {
   CLOSE_SELECTORS,
+  selectXhsBatchCards,
+  xhsRankLabel,
   isNoteDetailReady,
   isPopupOpen,
   isRiskControlPage,
-  isErrorCode300017,
   waitForNoteState,
   findNoteElementById,
   formatCompactCount,
@@ -350,7 +353,7 @@ export class BatchNoteController extends BaseBatchController {
     this.monitorMeta = null;
     this.targetNoteId = '';
     this.surfaceOnly = false;
-    this._stoppedByUser = false;
+    this.stopReason = '';
     this._includeComments = false;
     this._commentLimit = 0;
     this._commentDepthMode = COMMENT_DEPTH_MODE.TWO_LEVEL;
@@ -368,7 +371,7 @@ export class BatchNoteController extends BaseBatchController {
     const requestedCount = requireBatchTargetCount(settings.count ?? 10);
     this.isRunning = true;
     this.isPaused = false;
-    this._stoppedByUser = false;
+    this.stopReason = '';
     this._setState(TASK_STATE.RUNNING, 'init');
     this.currentIndex = 0;
     this.collected = [];
@@ -573,36 +576,22 @@ export class BatchNoteController extends BaseBatchController {
           });
       } else {
         this.noteList = await discoverWithScroll(this._containerSelector, 10, {
+          rankLoadedCards: topByLikes && !!settings.selectTargets && !this.externalTaskId,
           expectedCount: this.targetNoteId ? 1 : count,
         });
+      }
+      if (this.noteList.discoveryMeta?.stopReason === 'risk_control') {
+        this.stop('risk_control');
+        return this._finishStoppedBatch();
       }
       this.noteList = filterTargetedXhsNoteList(this.noteList, this.targetNoteId);
       if (this.targetNoteId && this.noteList.length === 0) {
         throw new Error(`目标作品未在当前作者页找到：${this.targetNoteId}`);
       }
 
-    // 3. 如果按点赞排序，取 Top N
-    if (topByLikes) {
-      this.noteList = this.noteList
-        .map((note) => ({ ...note, __likesParsed: parseObservedCount(note.likes) }))
-        .filter(note => note.__likesParsed !== null)
-        .sort((a, b) => {
-          const likesDiff = b.__likesParsed - a.__likesParsed;
-          if (likesDiff !== 0) return likesDiff;
-          return Number(a._top || 0) - Number(b._top || 0);
-        });
-    }
-
-    // 4. 限制篇数
-    const maxNotes = Math.min(this.noteList.length, this.targetNoteId ? 1 : count);
-    this.noteList = this.noteList.slice(0, maxNotes);
-    if (topByLikes) {
-      this.noteList = this.noteList.map((note, idx) => ({ ...note, __topRank: idx + 1 }));
-    }
-    // TopN 只决定"选哪些笔记"，执行顺序按页面位置，减少来回滚动
-    if (topByLikes) {
-      this.noteList.sort((a, b) => Number(a._top || 0) - Number(b._top || 0));
-    }
+    this.noteList = selectXhsBatchCards(this.noteList, this.targetNoteId ? 1 : count, topByLikes);
+    const candidateCount = this.noteList.length;
+    const observedAt = Date.now();
     if (settings.selectTargets && !settings.externalTaskMeta?.externalTaskId) {
       try {
         this.noteList = await settings.selectTargets(this.noteList, this.collectionRunId);
@@ -616,6 +605,21 @@ export class BatchNoteController extends BaseBatchController {
         this.state = TASK_STATE.IDLE;
         this._emitProgress({ status: this.state, message: '已取消，未执行采集' });
         return;
+      }
+    }
+    if (settings.selectTargets && !this.externalTaskId && !this.taskSpec) {
+      const search = mode === COLLECT_MODE.SEARCH;
+      const batchSelectionMode = search ? 'search_order' : topByLikes ? 'top_likes' : 'profile_order';
+      for (const card of this.noteList) {
+        const pageOrder = card._discoveryOrder + 1;
+        const likes = parseObservedCount(card.likes);
+        card.manualSelection = {
+          batchSelectionMode, batchRank: card.__topRank ?? pageOrder, batchLikesSnapshot: likes,
+          candidateSource: { pageOrder, count: card.candidateCount ?? candidateCount,
+            rankedCount: card.rankedCount, mode: batchSelectionMode, observedAt, likes },
+          ...(search && { searchKeyword: readXhsKeyword(new URL(this._originUrl).searchParams),
+            searchPageUrl: sourceKey(this._originUrl), searchFilters: this._searchFilters }),
+        };
       }
     }
     const resumeState = resolveBatchResumeState({
@@ -639,6 +643,7 @@ export class BatchNoteController extends BaseBatchController {
       });
     }
 
+    const maxNotes = this.noteList.length;
     const topLikeText = topByLikes && this.noteList.length > 0
       ? `，最高点赞约 ${formatCompactCount(Math.max(...this.noteList.map((n) => Number(n.__likesParsed || 0))))}`
       : '';
@@ -654,7 +659,7 @@ export class BatchNoteController extends BaseBatchController {
       status: 'started',
       total: maxNotes,
       current: 0,
-      message: `发现 ${maxNotes} 篇笔记，开始采集${topByLikes ? `（已按点赞筛选 Top ${maxNotes}${topLikeText}）` : ''}${mode === COLLECT_MODE.SEARCH && hasExplicitXhsSearchFilters(this._searchFilters) ? `（页面筛选：${searchFilterSummary}）` : ''}`,
+      message: `发现 ${maxNotes} 篇笔记，开始采集${topByLikes ? `（已按点赞筛选${topLikeText}）` : ''}${mode === COLLECT_MODE.SEARCH && hasExplicitXhsSearchFilters(this._searchFilters) ? `（页面筛选：${searchFilterSummary}）` : ''}`,
     });
 
     // 5. 逐篇采集
@@ -731,7 +736,7 @@ export class BatchNoteController extends BaseBatchController {
       const noteInfo = this.noteList[this.currentIndex];
       this.currentIndex++;
       const rankHint = this._topByLikes
-        ? `｜Top ${noteInfo.__topRank || this.currentIndex}/${this.noteList.length}（赞 ${formatCompactCount(noteInfo.__likesParsed ?? parseCount(noteInfo.likes))}）`
+        ? `｜${xhsRankLabel(noteInfo)}（赞 ${formatCompactCount(noteInfo.__likesParsed ?? parseCount(noteInfo.likes))}）`
         : '';
 
       this._emitProgress({
@@ -781,26 +786,24 @@ export class BatchNoteController extends BaseBatchController {
       await this._throttleAfterOne();
     }
 
-    const stopped = this._stoppedByUser;
+    if (this.stopReason) return this._finishStoppedBatch();
     const finalRunPatch = buildXhsBatchNotesRunPatch({
       noteList: this.noteList,
       collected: this.collected,
       failed: this.failed,
       commentResults: this.commentResults,
     });
-    if (stopped) {
-      await this._finalizeCollectionRun('stopped', finalRunPatch);
-    } else if (this.collectionRunId) {
+    if (this.collectionRunId) {
       await this._finalizeCollectionRun('done', finalRunPatch);
     }
     await this._cleanupAfterLoop();
-    this._setState(TASK_STATE.DONE, stopped ? 'stopped' : 'done');
+    this._setState(TASK_STATE.DONE, 'done');
     this._emitProgress({
       status: 'done',
       total: this.noteList.length,
       current: this.collected.length,
       failed: this.failed.length,
-      message: this._batchResultMessage(stopped),
+      message: this._batchResultMessage(),
     });
     reportDone('batchNotes', this.collected.length, {
       taskType: this.type,
@@ -848,15 +851,13 @@ export class BatchNoteController extends BaseBatchController {
     }).catch(() => {});
 
     try {
-      if (await this._pauseForRiskControl()) {
-        await this._waitIfPaused();
-      }
+      await this._pauseForRiskControl();
       if (!this.isRunning) {
-        await this._cleanupAfterLoop();
-        return;
+        return this._finishStoppedBatch();
       }
 
       const pageReady = await this._waitForNoteLoad(noteInfo.noteId, 10000);
+      if (this.stopReason) return this._finishStoppedBatch();
       if (!pageReady) {
         throw new Error(`目标作品详情页未加载完成：${noteInfo.noteId}`);
       }
@@ -872,6 +873,7 @@ export class BatchNoteController extends BaseBatchController {
         console.warn('[灵感爆爆爆] 当前详情页目标笔记数据仍未稳定，进入保守重试模式:', noteInfo.noteId);
       }
 
+      if (this.stopReason) return this._finishStoppedBatch();
       const collectedNote = await this._collectCurrentDetailNote(noteInfo);
 
       await this._collectAttachedComments(
@@ -880,6 +882,7 @@ export class BatchNoteController extends BaseBatchController {
         collectedNote,
       );
 
+      if (this.stopReason) return this._finishStoppedBatch();
       await this._syncRunProgress();
       if (this.collectionRunId) {
         await this._finalizeCollectionRun('done', buildXhsBatchNotesRunPatch({
@@ -896,7 +899,7 @@ export class BatchNoteController extends BaseBatchController {
         total: 1,
         current: this.collected.length,
         failed: this.failed.length,
-        message: this._batchResultMessage(false),
+        message: this._batchResultMessage(),
       });
       reportDone('batchNotes', this.collected.length, {
         taskType: this.type,
@@ -1046,7 +1049,7 @@ export class BatchNoteController extends BaseBatchController {
 
   async _persistStoppedState() {
     if (!this.collectionRunId) return;
-    await localExecutionStore.markStopped(this.collectionRunId, this._buildPartialRunPatch()).catch(() => {});
+    await localExecutionStore.markStopped(this.collectionRunId, { ...this._buildPartialRunPatch(), stopReason: this.stopReason }).catch(() => {});
   }
 
   async _captureOneNote(noteInfo) {
@@ -1110,6 +1113,7 @@ export class BatchNoteController extends BaseBatchController {
           const result = mergeSurfaceCoverFallback(await this._collectDetailPackage(window, {
             collectionRunId: this.collectionRunId,
             expectedNoteId: noteInfo.noteId,
+            manualSelection: noteInfo.manualSelection,
             monitorMeta: this.monitorMeta,
           }), noteInfo);
           if (String(result?.noteId || '').trim() !== String(noteInfo.noteId || '').trim()) {
@@ -1135,6 +1139,7 @@ export class BatchNoteController extends BaseBatchController {
         );
       }
 
+      if (!this.isRunning) return false;
       // 8. 返回列表页
       await this._goBackToList(urlBefore);
       await waitForPageSettle(160);
@@ -1162,9 +1167,11 @@ export class BatchNoteController extends BaseBatchController {
       await this._settleAfterDetailReady();
       await this._waitForNoteDataStable(noteInfo.noteId, 2500);
 
+      if (!this.isRunning) return false;
       const result = mergeSurfaceCoverFallback(await this._collectDetailPackage(window, {
         collectionRunId: this.collectionRunId,
         expectedNoteId: noteInfo.noteId,
+        manualSelection: noteInfo.manualSelection,
         monitorMeta: this.monitorMeta,
       }), noteInfo);
       if (String(result?.noteId || '').trim() !== String(noteInfo.noteId || '').trim()) {
@@ -1215,8 +1222,8 @@ export class BatchNoteController extends BaseBatchController {
     });
   }
 
-  _batchResultMessage(stopped) {
-    const parts = [(stopped ? '批量作品已停止' : '采集完成') + '：成功 ' + this.collected.length + ' 篇'];
+  _batchResultMessage() {
+    const parts = ['采集完成：成功 ' + this.collected.length + ' 篇'];
     if (this.failed.length) parts.push('作品失败 ' + this.failed.length + ' 篇');
     if (this.commentResults.length) {
       const incomplete = this.commentResults.filter(row =>
@@ -1243,6 +1250,7 @@ export class BatchNoteController extends BaseBatchController {
     const packaged = collectedNote?.__xhsDetailPackage;
     if (packaged?.receipt?.comments) {
       const coverage = packaged.receipt.comments;
+      if (packaged.commentResult?.stopReason === 'risk_control') this.stop('risk_control');
       const commentResult = buildXhsAttachedCommentResult({
         noteId,
         total: coverage.uniqueCollectedCount,
@@ -1310,6 +1318,7 @@ export class BatchNoteController extends BaseBatchController {
           }).catch(() => {});
         },
       });
+      if (result?.stopReason === 'risk_control') this.stop('risk_control');
       const comments = Array.isArray(result?.comments) ? result.comments : [];
       const total = Number(result?.total ?? comments.length) || 0;
       const commentResult = buildXhsAttachedCommentResult({
@@ -1551,27 +1560,19 @@ export class BatchNoteController extends BaseBatchController {
   }
 
   async _pauseForRiskControl() {
+    if (this.stopReason === 'risk_control') return true;
     if (!isRiskControlPage()) return false;
-    const is300017 = isErrorCode300017();
-    this.stop();
+    this.stop('risk_control');
     this._emitProgress({
-      status: TASK_STATE.STOPPED,
-      total: this.noteList.length,
-      current: this.currentIndex,
-      message: is300017
-        ? '检测到风控限制（300017），已停止本次采集；请在限制解除后新建任务。'
-        : '检测到安全验证页面，已停止本次采集；请在验证完成后新建任务。',
-    });
-    reportProgress(this.currentIndex, this.noteList.length, is300017 ? '风控300017，已停止' : '安全验证，已停止', {
-      taskType: this.type,
-      taskState: this.state,
-      phase: 'risk_control',
-      riskControlCode: is300017 ? '300017' : '',
+      status: TASK_STATE.STOPPING, phase: 'risk_control',
+      total: this.noteList.length, current: this.currentIndex,
+      message: '小红书要求安全验证，正在停止采集。',
     });
     return true;
   }
 
   async _goBackToList(originalUrl) {
+    if (this.stopReason === 'risk_control') return;
     const currentUrl = window.location.href;
 
     if (currentUrl !== originalUrl) {
@@ -1613,7 +1614,7 @@ export class BatchNoteController extends BaseBatchController {
       pointerEvents: 'none',
     });
     const rankText = this._topByLikes
-      ? `Top ${noteInfo.__topRank || this.currentIndex}/${this.noteList.length} `
+      ? `${xhsRankLabel(noteInfo)} `
       : '';
     const likesText = this._topByLikes
       ? ` 赞 ${formatCompactCount(noteInfo.__likesParsed ?? parseCount(noteInfo.likes))}`
@@ -1680,6 +1681,7 @@ export class BatchNoteController extends BaseBatchController {
   }
 
   async _closeNotePopup() {
+    if (this.stopReason === 'risk_control') return;
     for (const sel of CLOSE_SELECTORS) {
       try {
         const el = document.querySelector(sel);
@@ -1715,7 +1717,7 @@ export class BatchNoteController extends BaseBatchController {
   async _cleanupAfterLoop() {
     this._cleanupCollectingMarks();
     this._cleanupTopSelectionMarks();
-    await this._closeNotePopup().catch(() => {});
+    if (this.stopReason !== 'risk_control') await this._closeNotePopup().catch(() => {});
     await sendToBackground(MSG.UNBLOCK_MEDIA).catch(() => {});
     this.isRunning = false;
     this.isPaused = false;

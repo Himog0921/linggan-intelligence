@@ -838,6 +838,7 @@ struct CapacityCandidate {
     eligibility_state: Option<String>,
     account_busy: bool,
     installation_busy: bool,
+    installation_cooling: bool,
 }
 
 impl<'row> sqlx::FromRow<'row, sqlx::postgres::PgRow> for CapacityCandidate {
@@ -859,6 +860,7 @@ impl<'row> sqlx::FromRow<'row, sqlx::postgres::PgRow> for CapacityCandidate {
             eligibility_state: row.try_get("eligibility_state")?,
             account_busy: row.try_get("account_busy")?,
             installation_busy: row.try_get("installation_busy")?,
+            installation_cooling: row.try_get("installation_cooling")?,
         })
     }
 }
@@ -881,6 +883,9 @@ async fn load_capacity_candidates_in(
 ) -> Result<Vec<CapacityCandidate>, sqlx::Error> {
     sqlx::query_as(
         "SELECT s.station_ref,i.installation_ref,s.accepting_tasks,i.plugin_version, \
+                EXISTS (SELECT 1 FROM collection_installation_risk_cooldown cooldown \
+                        WHERE cooldown.installation_ref=i.installation_ref AND cooldown.platform=$5 \
+                          AND cooldown.until_at>scope_001_now()) AS installation_cooling, \
                 i.capabilities,s.daily_work_quota, \
                 i.last_seen_at>=scope_001_now()-make_interval(mins=>$1) AS installation_fresh, \
                 EXISTS (SELECT 1 FROM installation_credential credential \
@@ -1302,6 +1307,11 @@ fn candidate_block_reason(
         Some((
             CapacityReasonCode::StationNotAccepting,
             "工位已由人显式暂停未来接活。",
+        ))
+    } else if candidate.installation_cooling {
+        Some((
+            CapacityReasonCode::InstallationRiskCooldown,
+            "当前插件在该平台的接单冷却期内。",
         ))
     } else if !candidate.has_valid_credential {
         Some((
@@ -3170,6 +3180,7 @@ mod tests {
             eligibility_state: Some("usable".to_owned()),
             account_busy: false,
             installation_busy: false,
+            installation_cooling: false,
         };
 
         assert_eq!(
@@ -3198,6 +3209,7 @@ mod tests {
             eligibility_state: Some("usable".to_owned()),
             account_busy: false,
             installation_busy: false,
+            installation_cooling: false,
         };
 
         assert_eq!(

@@ -65,12 +65,13 @@ async function chooseIds(candidates, { platform, taskType, dialog, settings, pag
       const type = row.type === 'normal' ? '图文' : row.type === 'video' ? '视频' : '类型待核对';
       const title = String(row.titleHint || row.title || '').trim().slice(0, 18) || '未显示标题';
       fields.push({ name: id, type: 'checkbox', defaultValue: true,
-        label: [type, taskType === 'discoverSurface' || (row.cardOnly && taskType === 'batchNotes') ? '仅摘要' : '', title].filter(Boolean).join(' · '),
+        label: [row.__topRank ? '点赞第 ' + row.__topRank : '', type, taskType === 'discoverSurface' || (row.cardOnly && taskType === 'batchNotes') ? '仅摘要' : '', title].filter(Boolean).join(' · '),
         helpText: id + (parseObservedCount(row.likes) != null ? ' · ' + row.likes + ' 赞' : ' · 点赞未知') });
     }
     const picked = await dialog({ title: '核对作品', fields, confirmText: taskType === 'discoverSurface' ? '保存所选摘要' : '采集所选',
       description: '去重后 ' + ids.length + ' 篇 · ' + (settings.topByLikes
-        ? first?.candidateCount ? '在已加载的 ' + first.candidateCount + ' 篇中按赞排序' : '仅在已发现作品中按赞排序'
+        ? first?.rankedCount ? '已加载 ' + first.candidateCount + ' 篇，' + first.rankedCount + ' 篇有赞数，按页面顺序执行'
+          : first?.candidateCount ? '在已加载的 ' + first.candidateCount + ' 篇中按赞排序' : '仅在已发现作品中按赞排序'
         : '按页面顺序') });
     if (!picked) return [];
     ids = picked.links?.trim() ? matchLinks(picked.links, platform) : ids.filter(id => picked[id]);

@@ -39,7 +39,7 @@ const TIME_TEXT_RE = /^(刚刚|\d+\s*分钟前|\d+\s*小时前|\d+\s*天前|昨�
 const INLINE_TIME_TEXT_RE = /(刚刚|\d+\s*分钟前|\d+\s*小时前|\d+\s*天前|昨天\s*\d{0,2}:?\d{0,2}|前天\s*\d{0,2}:?\d{0,2}|\d{1,2}[-/]\d{1,2}(?:\s+\d{1,2}:\d{2})?|\d{4}[-/年]\d{1,2}(?:[-/月]\d{1,2})?(?:日)?(?:\s+\d{1,2}:\d{2})?)/;
 
 function hasXhsCollectionRiskSignal() {
-  return detectCaptcha() || isRiskControlPage();
+  return isRiskControlPage() || detectCaptcha();
 }
 
 async function waitForCondition(predicate, timeout = 500, interval = 80) {

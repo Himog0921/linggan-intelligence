@@ -951,12 +951,14 @@ async function reportClaimedTaskRisk(tabId, claim, installKey, installationCrede
   }).catch(() => null);
   const observation = page?.success === true ? page.observation : null;
   if (!observation || observation.signal !== 'risk_control_interstitial') return { riskObserved: false };
+  const slider = observation.detectorVersion === 'xhs-slider.v1';
+  const detail = claim?.taskSpec?.capabilitiesRequested?.[0] === 'content_detail';
   const report = await reportLingganDetailPageRiskSignal({
-    installKey, installationCredential, taskId: claim?.taskId,
-    riskSignalId: crypto.randomUUID(), detectorVersion: observation.detectorVersion,
+    installKey, installationCredential, taskId: slider && !detail ? undefined : claim?.taskId,
+    riskSignalId: observation.riskSignalId || crypto.randomUUID(), detectorVersion: observation.detectorVersion,
     health: claim?.health,
   });
-  return { riskObserved: report.reported === true, cooldownActive: report.cooldownActive === true };
+  return { riskObserved: slider || report.reported === true, reported: report.reported, cooldownActive: report.cooldownActive === true };
 }
 
 async function enqueueCachedLane({ entry, taskSpec, sessions, outbox, queue, queueMedia, deliveryNotBefore = null }) {
@@ -1575,7 +1577,7 @@ async function runDispatchedTask() {
       return requeueClaimedTaskFailure({
         claim: { ...claim, health: readiness.health }, installKey,
         state: 'account_observation_blocked',
-        message: pageRisk.cooldownActive
+        message: !pageRisk.reported ? '页面要求安全验证，采集已停止。工位冷却状态未确认。' : pageRisk.cooldownActive
           ? '页面连续出现风控提示；当前插件已自动暂停接单 12 小时。'
           : '页面出现风控提示；已停止当前采集，继续观察同一插件的风险信号。',
       });
@@ -1803,6 +1805,17 @@ chrome.runtime.onMessage.addListener((message = {}, sender, sendResponse) => {
       return recordSelectorHealthReport(message.snapshot, {
         platform: sourcePlatform,
         storage: chrome.storage.local,
+      });
+    }
+    if (action === LINGGAN_RUNTIME_ACTION.REPORT_XHS_SLIDER) {
+      if (platformForSenderUrl(sender?.tab?.url || sender?.url || '') !== 'xhs') {
+        return { reported: false, reasonCode: 'risk_signal_source_invalid' };
+      }
+      const installKey = await producerInstanceId();
+      return reportLingganDetailPageRiskSignal({
+        installKey, installationCredential: await installationCredentialFor(installKey),
+        riskSignalId: message.riskSignalId, detectorVersion: 'xhs-slider.v1',
+        health: (await readLingganLocalReadiness()).health,
       });
     }
     if (action === LINGGAN_RUNTIME_ACTION.REPORT_ACCOUNT_ELIGIBILITY) {

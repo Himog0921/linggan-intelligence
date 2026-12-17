@@ -20,7 +20,7 @@ use linggan_evidence::{
     activate_installation_credential, decide_dispatch, grant_detail_page_session,
     grant_detail_page_session_with_lane_deliveries, record_detail_page_session_progress,
     record_dispatch_answer, report_account_eligibility, report_claimed_task_account_eligibility,
-    report_detail_page_risk_signal, requeue_failed_dispatch,
+    report_detail_page_risk_signal, report_xhs_slider, requeue_failed_dispatch,
 };
 
 /// The station asks whether it may execute a bounded task. Published through
@@ -98,7 +98,7 @@ struct DetailPageSessionNavigationBody {
 struct DetailPageRiskSignalBody {
     install_key: String,
     installation_credential: String,
-    task_id: uuid::Uuid,
+    task_id: Option<uuid::Uuid>,
     risk_signal_id: uuid::Uuid,
     detector_version: String,
 }
@@ -247,16 +247,35 @@ pub(super) async fn report_detail_page_risk_signal_route(
             "detail_page_risk_signal_invalid",
         );
     };
-    match report_detail_page_risk_signal(
-        database,
-        &request.install_key,
-        &request.installation_credential,
-        request.task_id,
-        request.risk_signal_id,
-        &request.detector_version,
-    )
-    .await
-    {
+    let receipt = match request.task_id {
+        Some(task_id) => {
+            report_detail_page_risk_signal(
+                database,
+                &request.install_key,
+                &request.installation_credential,
+                task_id,
+                request.risk_signal_id,
+                &request.detector_version,
+            )
+            .await
+        }
+        None if request.detector_version == "xhs-slider.v1" => {
+            report_xhs_slider(
+                database,
+                &request.install_key,
+                &request.installation_credential,
+                request.risk_signal_id,
+            )
+            .await
+        }
+        None => {
+            return local_read_json_error(
+                axum::http::StatusCode::UNPROCESSABLE_ENTITY,
+                "detail_page_risk_signal_invalid",
+            );
+        }
+    };
+    match receipt {
         Ok(receipt) => Json(serde_json::json!({
             "outcome": "recorded", "cooldownActive": receipt.cooldown_active,
             "cooldownUntil": receipt.cooldown_until, "consecutiveCount": receipt.consecutive_count,
@@ -766,7 +785,8 @@ pub(super) fn payload(decision: &DispatchDecision) -> serde_json::Value {
         DispatchDecision::ControlBlocked { reason_code } => {
             payload["reasonCode"] = serde_json::json!(reason_code);
             payload["reason"] = serde_json::json!(match reason_code.as_str() {
-                "collection_upgrade_recovery_only" => "采集恢复阶段：暂停新访问，已采集数据继续交付。",
+                "collection_upgrade_recovery_only" =>
+                    "采集恢复阶段：暂停新访问，已采集数据继续交付。",
                 "page_dispatch_unavailable" => "页面任务暂时无法分派，已采集媒体可继续交付。",
                 _ => "当前控制资格已变化，任务保持等待。",
             });
@@ -783,6 +803,18 @@ mod tests {
 
     fn parse(body: serde_json::Value) -> Result<AccountEligibilityBody, serde_json::Error> {
         serde_json::from_value(body)
+    }
+
+    #[test]
+    fn slider_request_has_no_claim_or_page_payload() {
+        let mut payload = serde_json::json!({
+            "installKey": "fixture", "installationCredential": "test-only",
+            "detectorVersion": "xhs-slider.v1", "riskSignalId": INSTALLATION_REF
+        });
+        let request = serde_json::from_value::<DetailPageRiskSignalBody>(payload.clone()).unwrap();
+        assert!(request.task_id.is_none());
+        payload["pageText"] = serde_json::json!("unexpected");
+        assert!(serde_json::from_value::<DetailPageRiskSignalBody>(payload).is_err());
     }
 
     #[test]

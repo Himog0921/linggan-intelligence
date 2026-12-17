@@ -930,6 +930,44 @@ pub async fn report_detail_page_risk_signal(
     risk_signal_ref: Uuid,
     detector_version: &str,
 ) -> Result<DetailPageRiskSignalReceipt, DetailPageRiskSignalError> {
+    record_installation_risk(
+        database,
+        install_key,
+        installation_credential,
+        Some(task_id),
+        risk_signal_ref,
+        detector_version,
+    )
+    .await
+}
+
+/// A visible slider can interrupt a manual collection without a claimed task.
+/// Its only effect is on this installation's XHS dispatch eligibility.
+pub async fn report_xhs_slider(
+    database: &Database,
+    install_key: &str,
+    installation_credential: &str,
+    risk_signal_ref: Uuid,
+) -> Result<DetailPageRiskSignalReceipt, DetailPageRiskSignalError> {
+    record_installation_risk(
+        database,
+        install_key,
+        installation_credential,
+        None,
+        risk_signal_ref,
+        "xhs-slider.v1",
+    )
+    .await
+}
+
+async fn record_installation_risk(
+    database: &Database,
+    install_key: &str,
+    installation_credential: &str,
+    task_id: Option<Uuid>,
+    risk_signal_ref: Uuid,
+    detector_version: &str,
+) -> Result<DetailPageRiskSignalReceipt, DetailPageRiskSignalError> {
     if !dispatch_schema_is_ready(database).await? {
         return Err(DetailPageRiskSignalError::SchemaUnavailable);
     }
@@ -952,25 +990,30 @@ pub async fn report_detail_page_risk_signal(
     {
         return Err(DetailPageRiskSignalError::InvalidCredential);
     }
-    let claimed: Option<(Uuid, Option<Uuid>)> = sqlx::query_as(
-        "SELECT lease.lease_ref,session.session_ref \
-         FROM collection_work_order_lease_task task \
-         JOIN collection_work_order_lease lease ON lease.lease_ref=task.lease_ref \
-         JOIN linggan_runtime_task runtime ON runtime.task_id=task.task_id \
-         LEFT JOIN collection_detail_page_session session ON session.initial_lease_ref=lease.lease_ref \
-         WHERE task.task_id=$1 AND task.claimed_by_installation_ref=$2 AND task.execution_state='in_progress' \
-           AND lease.released_at IS NULL AND lease.expires_at>scope_001_now() \
-           AND runtime.platform='xhs' AND runtime.task_spec #>> '{capabilitiesRequested,0}'='content_detail' \
-         FOR UPDATE OF task,lease",
-    )
-    .bind(task_id)
-    .bind(installation_ref)
-    .fetch_optional(&mut *transaction)
-    .await?;
-    let Some((lease_ref, session_ref)) = claimed else {
-        return Err(DetailPageRiskSignalError::ClaimNotHeld);
+    let (lease_ref, session_ref) = if let Some(task_id) = task_id {
+        let claimed: Option<(Uuid, Option<Uuid>)> = sqlx::query_as(
+            "SELECT lease.lease_ref,session.session_ref \
+             FROM collection_work_order_lease_task task \
+             JOIN collection_work_order_lease lease ON lease.lease_ref=task.lease_ref \
+             JOIN linggan_runtime_task runtime ON runtime.task_id=task.task_id \
+             LEFT JOIN collection_detail_page_session session ON session.initial_lease_ref=lease.lease_ref \
+             WHERE task.task_id=$1 AND task.claimed_by_installation_ref=$2 AND task.execution_state='in_progress' \
+               AND lease.released_at IS NULL AND lease.expires_at>scope_001_now() \
+               AND runtime.platform='xhs' AND runtime.task_spec #>> '{capabilitiesRequested,0}'='content_detail' \
+             FOR UPDATE OF task,lease",
+        )
+        .bind(task_id)
+        .bind(installation_ref)
+        .fetch_optional(&mut *transaction)
+        .await?;
+        let Some((lease_ref, session_ref)) = claimed else {
+            return Err(DetailPageRiskSignalError::ClaimNotHeld);
+        };
+        (Some(lease_ref), session_ref)
+    } else {
+        (None, None)
     };
-    sqlx::query(
+    let inserted = sqlx::query(
         "INSERT INTO collection_installation_risk_signal \
              (risk_signal_ref,installation_ref,task_id,lease_ref,detail_page_session_ref,platform,signal_code,detector_version) \
          VALUES ($1,$2,$3,$4,$5,'xhs','risk_control_interstitial',$6) \
@@ -991,7 +1034,7 @@ pub async fn report_detail_page_risk_signal(
     .bind(installation_ref)
     .fetch_one(&mut *transaction)
     .await?;
-    if consecutive_count >= 2 {
+    if inserted.rows_affected() == 1 && consecutive_count >= 2 {
         sqlx::query(
             "INSERT INTO collection_installation_risk_cooldown \
                  (installation_ref,platform,trigger_signal_ref,trigger_count,opened_at,until_at) \

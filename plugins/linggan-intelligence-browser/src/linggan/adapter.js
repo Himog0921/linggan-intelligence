@@ -266,7 +266,7 @@ export async function reportLingganDetailPageRiskSignal({
 } = {}) {
   const route = detailPageRiskSignalRouteFromHealth(health);
   if (typeof fetchImpl !== 'function' || !route || !String(installKey || '').trim()
-      || !String(installationCredential || '').trim() || !String(taskId || '').trim()
+      || !String(installationCredential || '').trim() || (!String(taskId || '').trim() && detectorVersion !== 'xhs-slider.v1')
       || !String(riskSignalId || '').trim() || !String(detectorVersion || '').trim()) {
     return { reported: false, reasonCode: 'risk_signal_route_unavailable' };
   }

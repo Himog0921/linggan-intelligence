@@ -9,6 +9,7 @@ export const LINGGAN_RUNTIME_ACTION = {
   SAVE_FLYWHEEL_CONFIG: 'saveFlywheelConfig',
   TEST_FLYWHEEL_CONNECTION: 'testFlywheelConnection',
   GET_EXECUTION_STATION_STATUS: 'getExecutionStationStatus',
+  REPORT_XHS_SLIDER: 'lingganReportXhsSlider',
   REPORT_ACCOUNT_ELIGIBILITY: 'lingganReportAccountEligibility',
   CHECK_RUN_CONTROL: 'lingganCheckCollectionRunControl',
   // 页面每次结构自检的受限快照。诊断是旁注：收下与拒收都不改变页面上正在做的事。
