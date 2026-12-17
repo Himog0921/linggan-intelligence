@@ -44,7 +44,7 @@ export const authorStore = collectorStore('authors', {
     const id = String(collectionRunId || '').trim();
     if (!id) return [];
     const authors = await db.authors
-      .where('collectionRunId').equals(id)
+      .filter(row => row.collectionRunId === id)
       .toArray();
     return authors.map(normalizeAuthorRecord);
   },

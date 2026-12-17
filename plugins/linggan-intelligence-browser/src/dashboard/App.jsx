@@ -1,3 +1,6 @@
+import { ObservationHistory } from "./ObservationHistory.jsx";
+import { assetsFor, manifestRow, retryCommentImage } from './mediaManifest.js';
+import { downloadMessage } from '../content/mediaValidation.js';
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import '../extensionPublicPath.js';
 import { commentObservationLabel } from '../platforms/douyin/commentTaskSupport.js';
@@ -51,7 +54,7 @@ function hasMediaValue(value) {
       value.streams,
     ].some(hasMediaValue);
   }
-  return Boolean(String(value || '').trim());
+  return Boolean(String(value || '').trim()) && !String(value).startsWith('blob:');
 }
 
 function getMediaDownloadOptions(item = {}) {
@@ -237,7 +240,7 @@ export default function App() {
     const keyword = searchKeyword.trim().toLowerCase();
     let result = allData.filter((item) => {
       if (keyword) {
-        const searchable = Object.values(item).map((v) => String(v || '').toLowerCase()).join(' ');
+        const searchable = Object.values(item).map((v) => String(v ?? '').toLowerCase()).join(' ');
         if (!searchable.includes(keyword)) return false;
       }
       if (currentTab === 'notes' && filterType !== 'all') {
@@ -438,6 +441,7 @@ export default function App() {
       const headers = columns.map((c) => c.label);
       const rows = filteredData.map((item) => columns.map((c) => {
         let val = item[c.key];
+        if (c.key === 'repairHistory') return val ? JSON.stringify(val) : '';
         if (c.key === 'commentObservation') return val ? commentObservationLabel(val) : '';
         if (c.key === 'replyGapCount') return item.commentObservation?.replyGaps?.length ?? '';
         if (c.key === 'parentCount' || c.key === 'replyCount') return item.commentObservation?.[c.key] ?? '';
@@ -479,6 +483,57 @@ export default function App() {
       showNotice(`已导出 ${filteredData.length} 条${getTabLabel(currentTab)}：${filename}.json`, 'success');
     });
   }, [filteredData, currentTab, showNotice, withBusyAction]);
+
+  const runMediaSelection = mode => withBusyAction('selectedMedia', async () => {
+    const notes = filteredData.filter(item => currentSelected.has(getItemId(item, 'notes')));
+    if (!notes.length) return;
+    const retry = mode === 'retry';
+    if (mode !== 'manifest' && !(await showConfirm({
+      title: retry ? '仅重试失败文件' : '下载选中作品',
+      message: '已选 ' + notes.length + ' 篇，按作品分别打包。请确认这些内容允许保存。',
+      detail: retry ? '包括失败的评论图片。链接过期时请回到原作品重采。' : '仅下载已记录的作品图片、视频或 Live，摘要请先补采详情。',
+      confirmText: retry ? '重试失败项' : '开始下载', confirmTone: 'primary',
+    }))) return;
+    const manifest = [];
+    let submitted = 0, failed = 0, skipped = 0;
+    try {
+      for (const note of notes) {
+        const assets = await assetsFor(note);
+        if (mode === 'manifest') {
+          manifest.push(...assets.map(manifestRow));
+          if (!assets.length) manifest.push({ contentId: note.contentId || note.noteId, downloadStatus: '没有下载记录' });
+          continue;
+        }
+        const errors = assets.filter(asset => asset.downloadStatus === '失败');
+        if (retry) {
+          for (const image of errors.filter(asset => asset.assetType === 'comment_image')) {
+            if (await retryCommentImage(image)) submitted++;
+            else failed++;
+          }
+        }
+        const onlyIds = retry ? errors.map(asset => asset.taskId).filter(Boolean) : undefined;
+        if (retry && !onlyIds.length) continue;
+        if (note.dataQuality === 'seed' || !getMediaDownloadOptions(note).some(option => option.value !== 'cover') && !retry) {
+          skipped++;
+          continue;
+        }
+        const result = await runLocalAction(MSG.DOWNLOAD_NOTE_MEDIA, {
+          noteId: note.noteId, options: { onlyIds, workFolder: true, mediaTypes: ['images', 'video', 'live'] },
+        });
+        if (!result?.summary) { skipped++; continue; }
+        submitted += result.summary.success;
+        failed += result.summary.failed;
+      }
+      if (mode === 'manifest') {
+        downloadFile(JSON.stringify(manifest, null, 2), '灵感_下载清单_' + Date.now() + '.json', 'application/json');
+        showNotice('已导出 ' + notes.length + ' 篇作品的下载清单', 'success');
+        return;
+      }
+      showNotice('已提交 ' + submitted + ' 个文件，失败 ' + failed + ' 个，未执行 ' + skipped + ' 篇'
+        + (failed || skipped ? '。请打开原作品核对链接。' : ''), failed || skipped ? 'warning' : 'info');
+      loadData('notes');
+    } catch (error) { showNotice(error.message, 'error'); }
+  });
 
   const handleExportSelected = useCallback(() => {
     withBusyAction('exportSelected', async () => {
@@ -649,7 +704,7 @@ export default function App() {
     if (col.key === 'title') {
       const cleanTitle = stripHashtags(String(val || ''));
       return <>
-        {item.qualityReason === 'surface_card_only' && <span title="打开作品采集详情">仅摘要 · </span>}
+        {['surface_card_only', 'local_surface_seed'].includes(item.qualityReason) && <span title="打开作品采集详情">仅摘要 · </span>}
         <span title={String(val || '')}>{truncate(cleanTitle || String(val || ''), 40)}</span>
       </>;
     }
@@ -667,7 +722,10 @@ export default function App() {
     }
     if (col.key === 'author' || col.key === 'authorName') {
       const text = String(val || '').trim();
-      return <span title={text}>{truncate(text, 24)}</span>;
+      const profile = col.key === 'author' && normalizeUrl(item.profileUrl);
+      if (profile) return <a className="comment-profile" href={profile} target="_blank" rel="noopener noreferrer"
+        title={text || '页面未显示昵称，可查看主页'}>{text || '查看主页'}</a>;
+      return text ? <span title={text}>{truncate(text, 24)}</span> : <span title="未显示昵称">—</span>;
     }
     if (col.key === 'hashtags') {
       const list = getHashtagsForItem(item);
@@ -773,7 +831,7 @@ export default function App() {
       const success = Number(summary.success || 0);
       const total = Number(summary.total || 0);
       const mapped = getMediaStatusMeta(statusRaw);
-      const tip = !total ? mapped.label : `成功 ${success}/${total}，失败 ${failed}`;
+      const tip = !total ? mapped.label : `已提交 ${success}/${total}，失败 ${failed}`;
       return <span title={tip} className={`media-status tone-${mapped.tone}`}>{mapped.label}</span>;
     }
     if (col.key === 'atUserList') {
@@ -891,6 +949,16 @@ export default function App() {
           onChange={(e) => changeFilter(setFilterDate, e.target.value)}
         />
         <div className="toolbar-actions">
+          {currentTab === 'notes' && selectedCount > 0 && (
+            <select className="filter-select" aria-label="选中作品媒体" value=""
+              disabled={loading || Boolean(busyActions.selectedMedia)}
+              onChange={event => runMediaSelection(event.target.value)}>
+              <option value="" disabled>{busyActions.selectedMedia ? '处理中…' : '选中作品媒体'}</option>
+              <option value="download">按作品打包</option>
+              <option value="retry">仅重试失败文件</option>
+              <option value="manifest">导出下载清单</option>
+            </select>
+          )}
           <button
             className="toolbar-btn secondary"
             style={{ display: selectedCount > 0 ? 'inline-block' : 'none' }}
@@ -931,6 +999,7 @@ export default function App() {
 
       <div className="data-summary">
         <span>{loading ? `已加载 ${allData.length} 条` : `共 ${totalCount} 条`}</span>
+        <ObservationHistory />
         {selectedCount > 0 && (
           <>
             <span className="summary-divider">·</span>
@@ -1012,12 +1081,7 @@ export default function App() {
                               }, { timeoutMs: 10 * 60 * 1000 });
                               if (result?.success) {
                                 const s = result.summary || {};
-                                const refreshedText = s.refreshed ? ' 已自动刷新媒体链接后重试。' : '';
-                                const failedCount = s.failed || 0;
-                                const msg = failedCount > 0
-                                  ? `下载完成：成功 ${s.success || 0}/${s.total || 0}，失败 ${failedCount}。${refreshedText || '部分资源可能已过期，建议重新打开笔记采集一次后再重试下载。'}`
-                                  : `下载完成：成功 ${s.success || 0}/${s.total || 0}，失败 0。${refreshedText}`;
-                                showNotice(msg, failedCount > 0 ? 'warning' : 'success');
+                                showNotice(downloadMessage(s), s.failed ? 'warning' : 'success');
                                 loadData(currentTab);
                               } else {
                                 showNotice(`下载失败：${result?.error || '未知错误'}`, 'error');

@@ -995,7 +995,7 @@ async fn account_observation_bootstrap_preserves_the_0064_current_projection_for
 #[tokio::test]
 #[ignore = "requires an isolated PostgreSQL proof database"]
 async fn unified_capacity_exposes_distinct_recoverable_reasons() {
-    let database = proof_database("collection_control_capacity_reasons").await;
+    let database = dispatch_database("collection_control_capacity_reasons").await;
     let installation = install(&database, "capacity-reasons", "0.8.57").await;
     let original_secret = installation
         .credential
@@ -1158,6 +1158,25 @@ async fn unified_capacity_exposes_distinct_recoverable_reasons() {
         admitted_account_ref, None,
         "admission records no fictional station or account; the claimant freezes that fact atomically"
     );
+    // A queued order must still be blocked if a slider cooldown starts after admission.
+    for _ in 0..2 {
+        linggan_evidence::report_xhs_slider(
+            &database,
+            &installation.install_key,
+            &secret,
+            Uuid::new_v4(),
+        )
+        .await
+        .unwrap();
+    }
+    let blocked = decide_dispatch(&database, &installation.install_key, &secret)
+        .await
+        .unwrap();
+    assert!(
+        matches!(blocked, DispatchDecision::ControlBlocked { reason_code } if reason_code == "installation_risk_cooldown")
+    );
+    sqlx::query("UPDATE collection_installation_risk_cooldown SET opened_at=scope_001_now()-interval '13 hours',until_at=scope_001_now()-interval '1 hour'")
+        .execute(database.pool()).await.unwrap();
     let (lease_ref, task_id) = match decide_dispatch(&database, &installation.install_key, &secret)
         .await
         .expect("the claimed installation atomically selects and claims queued work")
@@ -2533,6 +2552,18 @@ fn comparable_round(
     }
 }
 
+#[path = "../../../apps/api/src/local_web/full_schema_fixture.rs"]
+mod dispatch_schema;
+
+async fn dispatch_database(schema: &str) -> Database {
+    let url = std::env::var("COLLECTION_CONTROL_PROOF_DATABASE_URL")
+        .or_else(|_| std::env::var("COLLECTION_DISPATCH_PROOF_DATABASE_URL"))
+        .expect("an isolated proof database URL is supplied");
+    isolated_proof_schema(&url, schema, dispatch_schema::FULL_MIGRATIONS)
+        .await
+        .expect("apply the current schema including dispatch and slider observation")
+}
+
 async fn proof_database(schema: &str) -> Database {
     let url = std::env::var("COLLECTION_CONTROL_PROOF_DATABASE_URL")
         .or_else(|_| std::env::var("COLLECTION_DISPATCH_PROOF_DATABASE_URL"))
@@ -2580,4 +2611,64 @@ async fn proof_database_before_keyword_lifecycle(schema: &str) -> Database {
     isolated_proof_schema(&url, schema, migrations_before_0042)
         .await
         .expect("complete migrations before 0042 apply")
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated PostgreSQL proof database"]
+async fn xhs_slider_cooldown_is_scoped_and_idempotent() {
+    let db = dispatch_database("xhs_slider_cooldown").await;
+    let first = ready_installation_without_account(&db, "slider-first").await;
+    make_account_usable(&db, &first, "slider-account").await;
+    let credential = first.credential.as_deref().unwrap();
+    let report = |id| linggan_evidence::report_xhs_slider(&db, &first.install_key, credential, id);
+    assert!(matches!(
+        linggan_evidence::report_xhs_slider(&db, &first.install_key, "invalid", Uuid::new_v4())
+            .await,
+        Err(linggan_evidence::DetailPageRiskSignalError::InvalidCredential)
+    ));
+    let id = Uuid::new_v4();
+    assert!(!report(id).await.unwrap().cooldown_active);
+    assert_eq!(report(id).await.unwrap().consecutive_count, 1);
+    assert_capacity_reason(&db, "available").await;
+    sqlx::query("UPDATE collection_installation_risk_signal SET observed_at=scope_001_now()-interval '31 minutes'")
+        .execute(db.pool()).await.unwrap();
+    assert_eq!(report(Uuid::new_v4()).await.unwrap().consecutive_count, 1);
+    let second = Uuid::new_v4();
+    let opened = report(second).await.unwrap();
+    assert!(opened.cooldown_active);
+    assert_eq!(opened.consecutive_count, 2);
+    assert_capacity_reason(&db, "installation_risk_cooldown").await;
+    sqlx::query(r#"UPDATE plugin_installation SET capabilities=capabilities || '["douyin.detail.v1"]'::jsonb WHERE installation_ref=$1"#)
+        .bind(first.installation_ref).execute(db.pool()).await.unwrap();
+    let douyin = read_capacity(&db, "douyin", "creator", "deep_archive")
+        .await
+        .unwrap();
+    assert_eq!(douyin.reason_code(), "available");
+    let deadline = || {
+        sqlx::query_scalar::<_, String>("SELECT until_at::text FROM collection_installation_risk_cooldown WHERE platform='xhs' AND until_at-opened_at BETWEEN interval '12 hours' AND interval '12 hours 1 second'").fetch_one(db.pool())
+    };
+    let until = deadline().await.unwrap();
+    report(second).await.unwrap();
+    assert_eq!(until, deadline().await.unwrap());
+    let other = ready_installation_without_account(&db, "slider-other").await;
+    make_account_usable(&db, &other, "another-account").await;
+    assert_eq!(
+        linggan_evidence::report_xhs_slider(
+            &db,
+            &other.install_key,
+            other.credential.as_deref().unwrap(),
+            Uuid::new_v4()
+        )
+        .await
+        .unwrap()
+        .consecutive_count,
+        1
+    );
+    assert_capacity_reason(&db, "available").await;
+    set_station_accepting(&db, other.station_ref, false, "person")
+        .await
+        .unwrap();
+    sqlx::query("UPDATE collection_installation_risk_cooldown SET opened_at=scope_001_now()-interval '13 hours',until_at=scope_001_now()-interval '1 hour'")
+        .execute(db.pool()).await.unwrap();
+    assert_capacity_reason(&db, "available").await;
 }

@@ -423,7 +423,7 @@ pub async fn claim_media_acquisition(
         let preview = if allowed_observations.is_none()
             && installation.get::<bool, _>("has_ops_media_projection")
         {
-            ops_preview::claim_candidate(&mut tx).await?
+            ops_preview::claim_candidate(&mut tx, installation_ref).await?
         } else {
             None
         };
@@ -442,6 +442,20 @@ pub async fn claim_media_acquisition(
                     .push(" AND observation_ref=ANY(")
                     .push_bind(scope)
                     .push(")");
+            }
+            // The installation restriction covers the entire capture package, including
+            // image slots outside the first-preview projection and retries.
+            if installation.get::<bool, _>("has_ops_media_projection") {
+                query.push(" AND NOT EXISTS (
+                    SELECT 1 FROM linggan_media_observation obs
+                    JOIN linggan_runtime_capture_package pkg ON pkg.package_ref=obs.package_ref
+                    JOIN collection_work_order_lease_task lt ON lt.task_id=pkg.task_id
+                    JOIN collection_work_order_lease lease ON lease.lease_ref=lt.lease_ref
+                    JOIN collection_work_order wo ON wo.work_order_ref=lease.work_order_ref
+                    WHERE obs.observation_ref=linggan_media_acquisition_work.observation_ref
+                      AND wo.stop_conditions #>> '{opsPublicationSync,requiredInstallationRef}' <> ")
+                    .push_bind(installation_ref)
+                    .push("::uuid::text)");
             }
             query.push(" AND NOT EXISTS(SELECT 1 FROM linggan_material_media_origin live
                 WHERE live.observation_ref=linggan_media_acquisition_work.observation_ref

@@ -382,10 +382,48 @@ async fn prepare_saved_locator(
     account_ref: Uuid,
     frozen: &mut FrozenPublication,
 ) -> Result<(), SyncError> {
-    if !frozen.is_native || frozen.locator_ref.is_some() {
+    if !frozen.is_native {
         return Ok(());
     }
     let douyin = frozen.platform == "douyin";
+    if frozen.locator_ref.is_some() {
+        // Profile modal links do not carry media type. A successful prior photo
+        // projection proves the direct route without opening another page.
+        if !douyin { return Ok(()); }
+        let (Some(content), Some(author), Some(version)) = (
+            frozen.content_id.clone(), frozen.author_id.clone(), frozen.publication_version,
+        ) else { return Ok(()); };
+        let video = Sha256::digest(format!("https://www.douyin.com/video/{content}"));
+        if frozen.locator_sha256.as_deref() != Some(video.as_slice()) {
+            return Ok(());
+        }
+        let photo: bool = sqlx::query_scalar(
+            "SELECT EXISTS (
+             SELECT 1 FROM linggan_ops_publication_material_projection pr
+             JOIN collection_work_order_ops_publication_target target USING(work_order_ref, publication_ref, publication_version)
+             JOIN linggan_runtime_capture_package cp ON cp.package_ref=pr.package_ref
+             WHERE pr.publication_ref=$1 AND pr.publication_version=$2
+               AND target.content_external_id=$3 AND target.author_external_id=$4
+               AND cp.platform='douyin' AND cp.package_kind='content_detail'
+               AND (cp.payload->'records'->pr.record_ordinal->'payload') @>
+                   jsonb_build_object('type','normal','dataSource','douyin_note_detail_dom',
+                                      'canonicalUrl','https://www.douyin.com/note/' || $3,
+                                      'platformContentId',$3,'authorId',$4)
+         )",
+        )
+        .bind(frozen.publication_ref)
+        .bind(version)
+        .bind(&content)
+        .bind(&author)
+        .fetch_one(&mut **transaction)
+        .await
+        .map_err(|_| SyncError::Unavailable)?;
+        if photo {
+            let url = format!("https://www.douyin.com/note/{content}");
+            save_execution_locator(transaction, member_ref, account_ref, frozen, &url, "accepted_douyin_detail").await?;
+        }
+        return Ok(());
+    }
     let resolved = if douyin {
         let registered = douyin_destination(&frozen.registered_url).await;
         let canonical = if frozen.canonical_url == frozen.registered_url {
@@ -418,12 +456,9 @@ async fn prepare_saved_locator(
     } else {
         xhs_author_id(frozen.author_id.as_deref(), frozen.profile_url.as_deref())
     };
-    let Some(author) = frozen.author_id.as_deref() else {
+    if frozen.publication_version.is_none() || frozen.author_id.is_none() {
         return Ok(());
-    };
-    let Some(version) = frozen.publication_version else {
-        return Ok(());
-    };
+    }
     let (signed, validation) = if let Some((first, second)) = resolved {
         let note = first.iter().chain(&second).any(|url| url.path().starts_with("/note/") || url.path().starts_with("/share/note/"));
         let kind = if note { "note" } else { "video" };
@@ -434,6 +469,20 @@ async fn prepare_saved_locator(
         ) else { return Ok(()); };
         (value.to_owned(), "accepted_xhs_signed_locator")
     };
+    save_execution_locator(transaction, member_ref, account_ref, frozen, &signed, validation).await
+}
+
+async fn save_execution_locator(
+    transaction: &mut Transaction<'_, Postgres>,
+    member_ref: Uuid,
+    account_ref: Uuid,
+    frozen: &mut FrozenPublication,
+    signed: &str,
+    validation: &str,
+) -> Result<(), SyncError> {
+    let (Some(content), Some(author), Some(version)) = (
+        frozen.content_id.as_deref(), frozen.author_id.as_deref(), frozen.publication_version,
+    ) else { return Ok(()); };
     let digest = Sha256::digest(signed.as_bytes());
     let locator = sqlx::query_scalar::<_, Uuid>(
         "INSERT INTO linggan_ops_publication_execution_locator

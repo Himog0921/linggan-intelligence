@@ -12,6 +12,9 @@ export function createManagedTaskController(runTask, {
     get isRunning() {
       return state.isRunning;
     },
+    get isPaused() {
+      return state.isPaused;
+    },
     pause() {
       if (!state.isRunning || state.isStopping) return;
       state.isPaused = true;

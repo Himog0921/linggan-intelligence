@@ -150,7 +150,9 @@ export async function fetchDouyinJson(urls = []) {
       })
         ? createDouyinSecurityChallengeError({ reason: 'dom_signal' })
         : err;
-      if (isDouyinSecurityChallengeError(lastError)) throw lastError;
+      // A cancelled page request or lost connection cannot be repaired by
+      // changing query parameters. Leave this work pending for explicit resume.
+      if (isDouyinSecurityChallengeError(lastError) || err?.name === 'AbortError' || err instanceof TypeError) throw lastError;
     }
   }
   throw lastError || new Error('fetch_failed');
@@ -240,7 +242,8 @@ export function mapDouyinCommentRecord(comment = {}, note = {}, {
     ipLocation: String(comment?.ip_label || comment?.ipLabel || comment?.ip_location || '').trim(),
     likes: likes == null || likes === '' ? null : parseCount(likes),
     reportedReplyCount: reportedReplyCount(comment),
-    parentCommentId,
+    parentCommentId: level > 1 && /^[1-9]\d*$/.test(replyTarget.replyToCommentId)
+      ? replyTarget.replyToCommentId : parentCommentId,
     rootCommentId: rootCommentId || commentId,
     level,
     replyToCommentId: level > 1 ? (replyTarget.replyToCommentId || parentCommentId) : '',

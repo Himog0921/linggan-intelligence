@@ -74,6 +74,7 @@ pub(crate) async fn insert(
         return Ok(());
     }
     let mut retained = 0;
+    let mut first_image_uri = None;
     for (ordinal, value) in package.records().iter().enumerate() {
         if !accepted_ordinals.contains(&i32::try_from(ordinal).expect("record count is bounded")) {
             continue;
@@ -81,7 +82,17 @@ pub(crate) async fn insert(
         let Some(media) = media_record(package, value) else {
             continue;
         };
-        insert_slot_and_origin(tx, package, content_public_ref, ordinal, media).await?;
+        // Douyin sends image:1 followed by a cover alias for the same photo.
+        // Keep both observations, but only queue the first copy. Never suppress
+        // a cover with its own fallback URI or a cover that arrived first.
+        let duplicate_cover = media.role == "cover"
+            && media.candidates.len() == 1
+            && first_image_uri == Some(media.primary_uri);
+        if package.platform() == "douyin" && media.role == "image" && media.producer_ordinal == 1 {
+            first_image_uri = Some(media.primary_uri);
+        }
+        insert_slot_and_origin(tx, package, content_public_ref, ordinal, media, duplicate_cover)
+            .await?;
         retained += 1;
     }
     material_admission::insert_lane_observation(
@@ -144,6 +155,7 @@ async fn insert_slot_and_origin(
     content_public_ref: Option<Uuid>,
     record_ordinal: usize,
     media: MediaRecord<'_>,
+    duplicate_cover: bool,
 ) -> Result<(), ProducerRuntimeError> {
     // `FOR UPDATE` cannot lock an absent row. Serialize the natural key before first insert;
     // generation is then calculated while the same transaction-level lock remains held.
@@ -219,7 +231,9 @@ async fn insert_slot_and_origin(
         .iter()
         .map(|(component, _)| *component)
         .collect::<HashSet<_>>();
-    enqueue_media_acquisition(tx, media.observation_ref, &components, live).await?;
+    if !duplicate_cover {
+        enqueue_media_acquisition(tx, media.observation_ref, &components, live).await?;
+    }
     Ok(())
 }
 
@@ -279,7 +293,7 @@ async fn insert_resource_relation(
     Ok(())
 }
 
-/// Every accepted source-media observation gets bounded byte-acquisition work. Discovery covers
+/// Each distinct source-media observation gets bounded byte-acquisition work. Discovery covers
 /// used to be the only producer; detail slots now use the same durable work table rather than a
 /// second download queue.
 async fn enqueue_media_acquisition(

@@ -1,3 +1,6 @@
+import { detailRecordFields } from '../shared/detailDelivery.js';
+import { normalizeXhsKeyword } from '../shared/xhsSearch.js';
+
 function normalizeString(value) {
   return String(value || '').trim();
 }
@@ -112,11 +115,12 @@ export function normalizeNoteRecord(record = {}) {
   const publishedAtText = normalizeString(record.publishedAtText || record.releaseDate || record.time);
   const collectedAt = normalizeNumber(record.collectedAt || record.updatedAt || record.createdAt, Date.now());
   const batchSelectionMode = normalizeString(record.batchSelectionMode);
-  const searchKeyword = normalizeString(record.searchKeyword);
+  const searchKeyword = platform === 'xhs' ? normalizeXhsKeyword(record.searchKeyword) : normalizeString(record.searchKeyword);
   const searchPageUrl = normalizeString(record.searchPageUrl);
 
   return {
     ...record,
+    ...(platform === 'xhs' ? detailRecordFields(record) : {}),
     noteId,
     platform,
     platformContentId,
@@ -141,7 +145,8 @@ export function normalizeNoteRecord(record = {}) {
     collectionRunId: normalizeString(record.collectionRunId),
     batchSelectionMode: batchSelectionMode || undefined,
     batchRank: batchSelectionMode ? normalizeNumber(record.batchRank, 0) : undefined,
-    batchLikesSnapshot: batchSelectionMode ? normalizeNumber(record.batchLikesSnapshot, 0) : undefined,
+    batchLikesSnapshot: batchSelectionMode && record.batchLikesSnapshot != null && record.batchLikesSnapshot !== ''
+      ? normalizeNumber(record.batchLikesSnapshot, null) : undefined,
     searchKeyword: searchKeyword || undefined,
     searchPageUrl: searchPageUrl || undefined,
     dataSource: normalizeString(record.dataSource || record.rawSource),
@@ -169,7 +174,7 @@ export function normalizeCommentRecord(record = {}) {
   const publishedAt = publishedAtValue > 0 ? publishedAtValue : null;
   const collectedAt = normalizeNumber(record.collectedAt || record.createdAt, Date.now());
   const noteId = rawNoteId || (platform === 'douyin' ? contentId : inferPlatformContentId({ contentId }, platform));
-  const searchKeyword = normalizeString(record.searchKeyword);
+  const searchKeyword = platform === 'xhs' ? normalizeXhsKeyword(record.searchKeyword) : normalizeString(record.searchKeyword);
   const searchPageUrl = normalizeString(record.searchPageUrl);
 
   return {

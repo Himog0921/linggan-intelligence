@@ -163,6 +163,22 @@ export function createLocalProducerOutbox(table = database.submissions, now = cu
       return table.where('[producerInstanceId+taskId]').equals([producerInstanceId, taskId]).first();
     },
 
+    async deliverySummary(installKey) {
+      if (!installKey) return null;
+      const counts = { pending: 0, comments: 0, replies: 0, terminal: 0 };
+      await table.where('status').anyOf([...RETRYABLE, 'terminal']).each(row => {
+        if (row.producerInstanceId !== installKey) return;
+        if (row.status === 'terminal') {
+          counts.terminal++;
+          return;
+        }
+        counts.pending++;
+        const kind = row.capturePackage?.packageKind;
+        if (kind === 'comments' || kind === 'replies') counts[kind]++;
+      });
+      return counts;
+    },
+
     async recoveryEntries() {
       return table.where('status').anyOf([...RETRYABLE, 'terminal']).toArray();
     },

@@ -1,4 +1,5 @@
-import { readDouyinNote } from './noteDetail.js';
+import { detectDouyinSecurityChallenge } from './securityChallenge.js';
+import { activeModal, modalIsPhoto, readDouyinNote, waitForDouyinNote } from './noteDetail.js';
 /**
  * 抖音视频采集器
  *
@@ -248,7 +249,7 @@ export async function collectDouyinVideoById(videoId, options = {}) {
       desc: titleHint || `抖音视频_${resolvedVideoId}`,
       authorName: authorHint,
       hashtags: extractHashtags(titleHint || ''),
-      statsLikes: Number(options.batchLikesSnapshot || 0),
+      statsLikes: options.batchLikesSnapshot ?? null,
       sourceUrl: 'search_dom_result',
       fetchedAt: Date.now(),
     };
@@ -276,12 +277,14 @@ async function buildDouyinVideoRecord(apiData = {}, options = {}) {
     ipLocation = await fetchIpFromAuthorProfile(apiData.authorSecUid || '');
   }
 
-  const videoCandidates = dedupeStrings([
+  const photoGroups = apiData.photoGroups || [];
+  const photo = photoGroups.length > 0;
+  const videoCandidates = photo ? [] : dedupeStrings([
     apiData.videoDownloadUrl,
     apiData.videoPlayUrl,
   ]);
   const primaryVideo = videoCandidates[0] || '';
-  const cover = apiData.coverImg || '';
+  const cover = photoGroups[0]?.[0] || apiData.coverImg || '';
   const canonicalUrl = String(options.url || options.fallbackUrl || `https://www.douyin.com/video/${resolvedVideoId}`).trim();
   const collectedAt = Date.now();
   const contentId = `dy_${resolvedVideoId}`;
@@ -292,7 +295,7 @@ async function buildDouyinVideoRecord(apiData = {}, options = {}) {
   const searchKeyword = String(options.searchKeyword || '').trim();
   const searchPageUrl = String(options.searchPageUrl || '').trim();
   const batchRank = Number(options.batchRank || 0);
-  const batchLikesSnapshot = Number.isFinite(Number(options.batchLikesSnapshot))
+  const batchLikesSnapshot = options.batchLikesSnapshot != null && Number.isFinite(Number(options.batchLikesSnapshot))
     ? Number(options.batchLikesSnapshot)
     : apiData.statsLikes ?? null;
 
@@ -306,18 +309,18 @@ async function buildDouyinVideoRecord(apiData = {}, options = {}) {
     title,
     content: title,
     bodyText: title,
-    type: 'video',
-    authorId: String(apiData.authorId || '').trim(),
-    authorEntityId: apiData.authorId ? `dy_${String(apiData.authorId).trim()}` : '',
+    type: photo ? 'normal' : 'video',
+    authorId: String(apiData.authorSecUid || apiData.authorId || '').trim(),
+    authorEntityId: apiData.authorSecUid || apiData.authorId ? 'dy_' + (apiData.authorSecUid || apiData.authorId) : '',
     authorName: String(apiData.authorName || options.authorHint || '').trim(),
     authorAvatar: String(apiData.authorAvatar || '').trim(),
     cover,
     coverImg: cover,
-    images: [],
-    imageCandidates: [],
+    images: photoGroups.map(group => group[0]).filter(Boolean),
+    imageCandidates: photoGroups,
     video: primaryVideo,
-    videoPlayUrl: apiData.videoPlayUrl || primaryVideo,
-    videoDownloadUrl: apiData.videoDownloadUrl || apiData.videoPlayUrl || primaryVideo,
+    videoPlayUrl: photo ? '' : apiData.videoPlayUrl || primaryVideo,
+    videoDownloadUrl: photo ? '' : apiData.videoDownloadUrl || apiData.videoPlayUrl || primaryVideo,
     videoStreams: videoCandidates.map((url, index) => ({
       url,
       quality: index === 0 ? 'primary' : 'fallback',
@@ -334,7 +337,7 @@ async function buildDouyinVideoRecord(apiData = {}, options = {}) {
     publishedAt: Number(apiData.releaseDate || 0),
     publishedAtText,
     hashtags: Array.isArray(apiData.hashtags) ? apiData.hashtags : extractHashtags(title),
-    mediaDownloadStatus: primaryVideo ? '待下载' : '无媒体',
+    mediaDownloadStatus: primaryVideo || photoGroups.some(group => group.length) ? '待下载' : '未观察到媒体',
     collectedAt,
     updatedAt: collectedAt,
     createdAt: collectedAt,
@@ -390,7 +393,7 @@ export async function collectDouyinVideoByAweme(aweme = {}, options = {}) {
 
   // 搜索结果页和列表 API 的 aweme 经常只带半残视频信息。
   // 这类记录如果不先补 detail，后续面板就会落成“无媒体”。
-  if (isSearchSeed || !hasUsableApiVideo(mapped)) {
+  if (!mapped.photoGroups?.length && (isSearchSeed || !hasUsableApiVideo(mapped))) {
     try {
       const detailData = await fetchDetailApiData(awemeId, {
         suppressErrors: !Boolean(options.propagateSecurityChallenge),
@@ -408,7 +411,7 @@ export async function collectDouyinVideoByAweme(aweme = {}, options = {}) {
     ...options,
     videoId: awemeId,
     fallbackUrl: `https://www.douyin.com/video/${awemeId}`,
-    defaultDataSource: hasUsableApiVideo(mapped)
+    defaultDataSource: mapped.photoGroups?.length || hasUsableApiVideo(mapped)
       ? (isSearchSeed ? 'search_detail_seed' : 'profile_aweme_list')
       : 'detail_api_fallback',
   });
@@ -471,13 +474,28 @@ async function fetchIpFromAuthorProfile(secUserId = '') {
  * @returns {{ ok: boolean, data?: object, error?: string }}
  */
 export async function collectDouyinVideo(options = {}) {
+  const modalId = new URLSearchParams(window.location.search).get('modal_id');
+  const modal = modalId && activeModal(modalId);
+  if (modalId && !modal) return { ok: false, error: '作品正在切换，请等画面稳定后再采集。' };
+  if (modal && modalIsPhoto(modal)) {
+    const data = readDouyinNote(modal, modalId);
+    if (!data || (options.expectedId && options.expectedId !== modalId)) {
+      return { ok: false, error: '未能核实图文或作者，请打开原作品重试。' };
+    }
+    await noteStore.upsert({ ...data, triggerSource: options.triggerSource || 'manual', collectionRunId: options.collectionRunId });
+    return { ok: true, data };
+  }
   if (window.location.pathname.startsWith('/note/')) {
     const id = getUrlVideoId();
     if (!id || (options.expectedId && id !== options.expectedId)) return { ok: false, error: '作品链接不匹配' };
-    const root = '[data-e2e="note-detail"]';
-    await waitForElement(root + ' h3', 6000).catch(() => {});
-    await waitForElement(root + ' [data-e2e="player-container"] img', 3000).catch(() => {});
-    const data = readDouyinNote(document.querySelector(root), id);
+    const data = await waitForDouyinNote({
+      isCurrent: () => getUrlVideoId() === id && !detectDouyinSecurityChallenge(),
+      read: () => readDouyinNote(document.querySelector('[data-e2e="note-detail"]'), id),
+      // Manual comment scans need the work identity, not a decoded cover.
+      imageReady: options.triggerSource === 'scheduled' ? undefined
+        : () => Boolean(document.querySelector('[data-e2e="note-detail"] [data-e2e="player-container"] img')),
+    });
+    if (detectDouyinSecurityChallenge()) return { ok: false, error: '平台要求验证或限制访问，已停止。' };
     if (!data || getUrlVideoId() !== id) return { ok: false, error: '图文作品或作者尚未加载，请确认登录后刷新页面。' };
     data.triggerSource = options.triggerSource || 'manual';
     data.collectionRunId = options.collectionRunId;
@@ -635,6 +653,9 @@ export async function collectDouyinVideo(options = {}) {
     }),
   }, options.monitorMeta);
 
+  if (modalId && (resolvedVideoId !== modalId || getUrlVideoId() !== modalId || activeModal(modalId) !== modal)) {
+    return { ok: false, error: '弹层作品已切换，请在当前作品重新采集。' };
+  }
   await noteStore.upsert(record);
   return { ok: true, data: record, context };
 }

@@ -1,10 +1,19 @@
 import React, { useState } from 'react';
 import { LINGGAN_ORIGIN, PUBLIC_BROWSER_ORIGIN } from '../../linggan/browserConfig.js';
 
+function XhsCooldown({ station }) {
+  const until = station?.xhsCooldownUntilMs;
+  if (!Number.isSafeInteger(until) || until <= Date.now()) return null;
+  return <p role="status" className="station-hint">
+    小红书接单冷却至 {new Date(until).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false })}，抖音不受影响。
+  </p>;
+}
+
 function PublicConnection({ station, onPair, onExport, onTest, testing }) {
   const [code, setCode] = useState('');
   const [pairing, setPairing] = useState(false);
   const [message, setMessage] = useState('');
+  const queue = station?.deliverySummary;
   const paired = station?.registered && station?.stationState !== 'credential_invalid';
 
   async function submit(event) {
@@ -54,13 +63,22 @@ function PublicConnection({ station, onPair, onExport, onTest, testing }) {
           }
         }}>导出待交付材料</button>}
         {(message || station?.authorizationMessage) && <p role="status">{message || station.authorizationMessage}</p>}
+        {paired && <XhsCooldown station={station} />}
         {paired && <dl className="station-diagnostic-grid">
           <div className="station-diagnostic-item"><dt>工位</dt><dd>{station.stationName}</dd></div>
-          <div className="station-diagnostic-item"><dt>接活</dt><dd>{station.stationAccepting ? '自动接活' : '已暂停'}</dd></div>
+          <div className="station-diagnostic-item"><dt>接单开关</dt><dd>{station.stationAccepting === true ? '已开启' : station.stationAccepting === false ? '已暂停' : '未知'}</dd></div>
           <div className="station-diagnostic-item"><dt>最近签到</dt><dd>{time(station.lastPollAt)}</dd></div>
           <div className="station-diagnostic-item"><dt>最近领单</dt><dd>{time(station.lastClaimAt)}</dd></div>
           <div className="station-diagnostic-item"><dt>最近交付回执</dt><dd>{time(station.lastReceipt?.at)}</dd></div>
+          <div className="station-diagnostic-item"><dt>本工位待交付</dt>
+            <dd>{queue ? queue.pending + ' 个采集包' : '待确认'}</dd></div>
         </dl>}
+        {paired && (queue?.comments > 0 || queue?.replies > 0) && <p className="station-hint">
+          待交付中含主评 {queue.comments} 包、回复 {queue.replies} 包。
+        </p>}
+        {paired && queue?.terminal > 0 && <p className="station-hint">
+          另有 {queue.terminal} 个采集包已停止重试，可导出核对。
+        </p>}
       </div>
     </div>
   );
@@ -121,6 +139,7 @@ export default function FlywheelSection({
           <span id="pluginAuthorizationStatus" className={`flywheel-status ${stationMatched ? 'configured' : 'unconfigured'}`}>{stationBadge}</span>
         </div>
         <p id="pluginAuthorizationHint" className="station-hint">{stationHint}</p>
+        {stationMatched && <XhsCooldown station={executionStation} />}
         <div className="station-diagnostics" aria-label="Linggan adapter status">
           <div className="station-diagnostic-grid">
             <div className="station-diagnostic-item"><span>匹配工位名</span><strong data-linggan-station-name>{stationMatched ? stationName : '尚未匹配'}</strong></div>

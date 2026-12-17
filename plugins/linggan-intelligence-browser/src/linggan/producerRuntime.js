@@ -1,3 +1,4 @@
+import { isReplyRecord } from '../shared/commentDelivery.js';
 // The shared Browser Producer Runtime Adapter.
 //
 // Collectors remain platform-owned and keep their existing page-reading/recovery behaviour. This
@@ -33,6 +34,7 @@ function isoNow(now = () => new Date()) {
 }
 
 function numeric(value) {
+  if (typeof value !== 'number' && (typeof value !== 'string' || !value.trim())) return null;
   const parsed = Number(value);
   return Number.isFinite(parsed) && parsed >= 0 ? Math.trunc(parsed) : null;
 }
@@ -208,7 +210,7 @@ export function packageComments({
       // in `target.commentCollection`, because top-level comments and replies are delivered
       // through two distinct packages and must never be added across Attempts.
       observed: comments.length, attempted: comments.length,
-      acquired: comments.length, verified: 0, failed: numeric(result?.failed),
+      acquired: comments.length, verified: 0, failed: result?.failed === undefined ? 0 : result.failed,
       notAttempted: 0, unknown: 0,
       stoppedReason: collection?.stopReason || String(result?.stopReason || 'unknown'),
     },
@@ -493,20 +495,6 @@ function normalizeDiscussionPayload(value = {}, reply = false) {
     ...(rootId ? { rootCommentId: rootId } : {}),
     ...parent,
   };
-}
-
-function isReplyRecord(value = {}) {
-  const commentId = String(value?.commentId || value?.id || '').trim();
-  const parentId = String(value?.replyToCommentId || value?.parentCommentId || '').trim();
-  if (parentId) return true;
-
-  const level = Number(value?.level);
-  if (Number.isFinite(level) && level > 1) return true;
-
-  // The live XHS DOM fallback assigns every top-level comment its own identity as
-  // rootCommentId.  Presence alone therefore does not make a record a reply.
-  const rootId = String(value?.rootCommentId || '').trim();
-  return Boolean(rootId && (!commentId || rootId !== commentId));
 }
 
 function collectMediaCandidates(note = {}, commentRecords = []) {

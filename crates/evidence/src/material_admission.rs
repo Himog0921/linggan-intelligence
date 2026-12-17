@@ -1019,8 +1019,9 @@ async fn insert_author_records(
         {
             continue;
         }
-        let display_name = exact_string(payload, "nickname");
-        let biography = exact_string(payload, "desc");
+        // The browser sends name/description, while older captures use nickname/desc.
+        let display_name = exact_string(payload, "nickname").or_else(|| exact_string(payload, "name"));
+        let biography = exact_string(payload, "desc").or_else(|| exact_string(payload, "description"));
         let follower_count = payload
             .get("fans")
             .and_then(Value::as_i64)

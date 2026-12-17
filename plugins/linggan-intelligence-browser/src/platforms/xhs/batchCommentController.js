@@ -23,6 +23,8 @@ import {
 } from './searchFilters.js';
 import {
   CLOSE_SELECTORS,
+  selectXhsBatchCards,
+  xhsRankLabel,
   isNoteDetailReady,
   isPopupOpen,
   isRiskControlPage,
@@ -61,11 +63,28 @@ function hydrateXhsCommentResumeState(runRecord = {}, completedTargetIds = []) {
     .map((item) => ({
       noteId: String(item?.targetId || item?.noteId || '').trim().replace(/^xhs_/, ''),
       total: Math.max(0, Number(item?.totalComments || 0) || 0),
+      collectionState: item.collectionState,
+      analysisUsability: item.analysisUsability,
       error: String(item?.error || '').trim(),
     }))
     .filter((item) => item.noteId && completedSet.has(item.noteId));
   const total = results.reduce((sum, item) => sum + Number(item.total || 0), 0);
   return { results, total };
+}
+
+export function xhsCommentBatchOutcome({ itemsSucceeded, itemsPartiallyCollected, itemsFailed, totalComments }) {
+  if (!itemsSucceeded && !itemsPartiallyCollected) {
+    return { state: TASK_STATE.ERROR, message: itemsFailed
+      ? '批量评论未取得有效结果，失败 ' + itemsFailed + ' 篇' : '没有可采集的作品' };
+  }
+  if (itemsFailed || itemsPartiallyCollected) {
+    const parts = ['批量评论部分采集'];
+    if (totalComments || itemsSucceeded) parts.push('已采集 ' + totalComments + ' 条');
+    if (itemsPartiallyCollected) parts.push('范围未确认 ' + itemsPartiallyCollected + ' 篇');
+    if (itemsFailed) parts.push('失败 ' + itemsFailed + ' 篇');
+    return { state: TASK_STATE.DONE, partial: true, message: parts.join('，') };
+  }
+  return { state: TASK_STATE.DONE, message: '批量评论完成：共采集 ' + totalComments + ' 条评论' };
 }
 
 export class BatchCommentController extends BaseBatchController {
@@ -81,7 +100,7 @@ export class BatchCommentController extends BaseBatchController {
     this._commentLimit = 0;
     this._commentDepthMode = COMMENT_DEPTH_MODE.TWO_LEVEL;
     this._totalCommentsCollected = 0;
-    this._stoppedByUser = false;
+    this.stopReason = '';
     this._noteCollectionTimeoutMs = 0;
     this._blockingError = null;
     this._noteTimedOut = false;
@@ -95,7 +114,7 @@ export class BatchCommentController extends BaseBatchController {
     const safeCount = requireBatchTargetCount(settings.count ?? 10);
     this.isRunning = true;
     this.isPaused = false;
-    this._stoppedByUser = false;
+    this.stopReason = '';
     this._setState(TASK_STATE.RUNNING, 'init');
     this.currentIndex = 0;
     this.results = [];
@@ -161,6 +180,7 @@ export class BatchCommentController extends BaseBatchController {
     const triggerSource = String(settings.triggerSource || 'popup_manual').trim() || 'popup_manual';
     const externalTaskId = String(settings.externalTaskMeta?.externalTaskId || '').trim();
     const isRemoteDispatch = Boolean(externalTaskId);
+    this.observationSource = isRemoteDispatch ? 'scheduled' : 'manual';
     this._noteCollectionTimeoutMs = Math.max(
       0,
       Number(settings.noteCollectionTimeoutMs ?? (isRemoteDispatch ? REMOTE_NOTE_COLLECTION_TIMEOUT_MS : 0)) || 0,
@@ -220,25 +240,30 @@ export class BatchCommentController extends BaseBatchController {
       });
       noteList = await discoverWithScroll(this._containerSelector, mode === COLLECT_MODE.PROFILE ? 14 : 10, {
         expectedCount: safeCount,
+        rankLoadedCards: this._topByLikes && !!settings.selectTargets && !settings.externalTaskMeta?.externalTaskId,
       });
     }
 
-    if (this._topByLikes) {
-      noteList = noteList
-        .map((note) => ({ ...note, __likesParsed: parseCount(note.likes) }))
-        .sort((a, b) => {
-          const likesDiff = (b.__likesParsed || 0) - (a.__likesParsed || 0);
-          if (likesDiff !== 0) return likesDiff;
-          return Number(a._top || 0) - Number(b._top || 0);
-        })
-        .slice(0, safeCount)
-        .map((note, idx) => ({ ...note, __topRank: idx + 1 }))
-        .sort((a, b) => Number(a._top || 0) - Number(b._top || 0));
-    } else {
-      noteList = noteList.slice(0, safeCount);
+    if (noteList.discoveryMeta?.stopReason === 'risk_control') {
+      this.stop('risk_control');
+      return this._finishStoppedBatch();
     }
-
-    this.noteList = noteList;
+    this.noteList = selectXhsBatchCards(noteList, safeCount, this._topByLikes);
+    if (settings.selectTargets && !settings.externalTaskMeta?.externalTaskId) {
+      try {
+        this.noteList = await settings.selectTargets(this.noteList, this.collectionRunId);
+      } catch (error) {
+        this.stop();
+        throw error;
+      }
+      if (!this.isRunning || !this.noteList.length) {
+        this.stop();
+        await localExecutionStore.markStopped(this.collectionRunId, { stopReason: 'manual_stop' });
+        this.state = TASK_STATE.IDLE;
+        this._emitProgress({ status: this.state, message: '已取消，未执行采集' });
+        return;
+      }
+    }
     const resumeState = resolveBatchResumeState({
       runRecord: existingRun,
       targets: this.noteList,
@@ -263,7 +288,7 @@ export class BatchCommentController extends BaseBatchController {
       total: this.noteList.length,
       current: 0,
       message: this._topByLikes
-        ? `发现 ${this.noteList.length} 篇作品，按点赞 Top ${this.noteList.length} 依次进入详情页采集评论`
+        ? `发现 ${this.noteList.length} 篇作品，已按点赞筛选，依次采集所选作品评论`
         : `发现 ${this.noteList.length} 篇作品，按当前顺位依次进入详情页采集评论${mode === COLLECT_MODE.SEARCH && hasExplicitXhsSearchFilters(this._searchFilters) ? `（页面筛选：${searchFilterSummary}）` : ''}`,
     });
 
@@ -276,9 +301,9 @@ export class BatchCommentController extends BaseBatchController {
     }
   }
 
-  stop() {
+  stop(reason) {
     this.heartbeatLoop.stop();
-    super.stop();
+    super.stop(reason);
   }
 
   async _collectLoop() {
@@ -292,7 +317,7 @@ export class BatchCommentController extends BaseBatchController {
       this.currentIndex += 1;
       this._noteTimedOut = false;
       const rankHint = this._topByLikes
-        ? `｜Top ${noteInfo.__topRank || this.currentIndex}/${this.noteList.length}（赞 ${formatCompactCount(noteInfo.__likesParsed ?? parseCount(noteInfo.likes))}）`
+        ? `｜${xhsRankLabel(noteInfo)}（赞 ${formatCompactCount(noteInfo.__likesParsed ?? parseCount(noteInfo.likes))}）`
         : '';
 
       this._emitProgress({
@@ -317,6 +342,7 @@ export class BatchCommentController extends BaseBatchController {
       const resultsBeforeAttempt = this.results.length;
       try {
         const captured = await this._captureNoteWithTimeout(noteInfo);
+        if (!this.isRunning) break;
         if (!captured) {
           this.results.push({
             noteId: noteInfo.noteId,
@@ -351,30 +377,29 @@ export class BatchCommentController extends BaseBatchController {
       await waitForPageSettle(1700);
     }
 
+    if (this.stopReason) return this._finishStoppedBatch();
     await this._cleanupAfterLoop();
-    this._setState(TASK_STATE.DONE, this._stoppedByUser ? 'stopped' : 'done');
     const runPatch = buildXhsBatchCommentsRunPatch({
       noteList: this.noteList,
       results: this.results,
     });
-    if (this._stoppedByUser) {
-      await this._finalizeCollectionRun('stopped', runPatch);
-    } else if (this.collectionRunId) {
-      await this._finalizeCollectionRun('done', runPatch);
+    const outcome = xhsCommentBatchOutcome(runPatch);
+    if (this.collectionRunId) {
+      if (outcome.state === TASK_STATE.ERROR) {
+        await localExecutionStore.markFailed(this.collectionRunId, outcome.message, runPatch);
+      } else {
+        await this._finalizeCollectionRun('done', runPatch);
+      }
     }
-    this._emitProgress({
-      status: 'done',
-      total: this.noteList.length,
-      current: this.results.length,
-      message: this._stoppedByUser
-        ? `批量评论已停止：已采集 ${this._totalCommentsCollected} 条评论`
-        : `批量评论完成：共采集 ${this._totalCommentsCollected} 条评论`,
-    });
-    reportDone('batchComments', this._totalCommentsCollected, {
-      taskType: this.type,
-      taskState: this.state,
-      phase: 'done',
-    });
+    this.state = outcome.state;
+    this._emitProgress({ status: this.state, total: this.noteList.length, current: this.results.length, message: outcome.message });
+    if (this.state === TASK_STATE.ERROR || outcome.partial) {
+      reportProgress(this.results.length, this.noteList.length, outcome.message, {
+        taskType: this.type, taskState: this.state, phase: outcome.partial ? 'partial' : 'error',
+      });
+    } else {
+      reportDone('batchComments', this._totalCommentsCollected, { taskType: this.type, taskState: this.state, phase: 'done' });
+    }
   }
 
   async _finalizeCollectionRun(status, patch = {}) {
@@ -398,12 +423,12 @@ export class BatchCommentController extends BaseBatchController {
   async _captureNote(noteInfo) {
     if (this._mode === 'detail') {
       const success = await this._captureCurrentDetail(noteInfo);
-      if (success) return true;
+      if (success || !this.isRunning) return success;
       return this._captureByNavigation(noteInfo);
     }
 
     const success = await this._captureByPopup(noteInfo);
-    if (!success && this._allowNavigationFallback) {
+    if (!success && this.isRunning && this._allowNavigationFallback) {
       return this._captureByNavigation(noteInfo);
     }
     return success;
@@ -516,7 +541,7 @@ export class BatchCommentController extends BaseBatchController {
 
   async _cleanupAfterLoop() {
     this.heartbeatLoop.stop();
-    await this._closeNotePopup();
+    if (this.stopReason !== 'risk_control') await this._closeNotePopup();
     await sendToBackground(MSG.UNBLOCK_MEDIA).catch(() => {});
     this.isRunning = false;
     this.isPaused = false;
@@ -527,13 +552,13 @@ export class BatchCommentController extends BaseBatchController {
   }
 
   async _pauseForRiskControl() {
+    if (this.stopReason === 'risk_control') return true;
     if (!isRiskControlPage()) return false;
-    this.stop();
+    this.stop('risk_control');
     this._emitProgress({
-      status: TASK_STATE.STOPPED,
-      total: this.noteList.length,
-      current: this.currentIndex,
-      message: '检测到安全验证页面，已停止本次评论采集；请在验证完成后新建任务。',
+      status: TASK_STATE.STOPPING, phase: 'risk_control',
+      total: this.noteList.length, current: this.currentIndex,
+      message: '小红书要求安全验证，正在停止采集。',
     });
     return true;
   }
@@ -592,7 +617,7 @@ export class BatchCommentController extends BaseBatchController {
 
   async _persistStoppedState() {
     if (!this.collectionRunId) return;
-    await localExecutionStore.markStopped(this.collectionRunId, this._buildPartialRunPatch()).catch(() => {});
+    await localExecutionStore.markStopped(this.collectionRunId, { ...this._buildPartialRunPatch(), stopReason: this.stopReason }).catch(() => {});
   }
 
   _setState(state, phase = 'running') {
@@ -611,6 +636,7 @@ export class BatchCommentController extends BaseBatchController {
       noteId: noteInfo.noteId,
       noteUrl,
       maxTotal: this._commentLimit,
+      observationSource: this.observationSource,
       maxSubComments: this._commentDepthMode === COMMENT_DEPTH_MODE.ALL_REPLIES ? 0 : BATCH_CONFIG.maxSubComments,
       commentDepthMode: this._commentDepthMode,
       shouldStop: () => !this.isRunning || this._noteTimedOut,
@@ -625,7 +651,13 @@ export class BatchCommentController extends BaseBatchController {
       },
     });
 
-    let result = await collectComments(makeOptions());
+    const read = async () => {
+      const result = await collectComments(makeOptions());
+      if (result.stopReason === 'risk_control') this.stop('risk_control');
+      return result;
+    };
+    let result = await read();
+    if (!this.isRunning) return result;
     if (Number(result?.total || 0) > 0) return result;
 
     if (this._hasExplicitNoCommentsState()) {
@@ -635,16 +667,18 @@ export class BatchCommentController extends BaseBatchController {
     let commentHint = this._readVisibleCommentHint();
     if (commentHint > 0 || this._hasVisibleCommentItems()) {
       await this._waitForCommentPipelineReady(noteInfo.noteId, 3200);
+      if (!this.isRunning) return result;
       await waitForPageSettle(340);
-      result = await collectComments(makeOptions());
-      if (Number(result?.total || 0) > 0 || this._hasExplicitNoCommentsState()) return result;
+      result = await read();
+      if (!this.isRunning || Number(result?.total || 0) > 0 || this._hasExplicitNoCommentsState()) return result;
     }
 
     await this._waitForCommentPipelineReady(noteInfo.noteId, 4200);
+    if (!this.isRunning) return result;
     commentHint = this._readVisibleCommentHint();
     if (commentHint > 0 || this._hasVisibleCommentItems() || !this._hasExplicitNoCommentsState()) {
       await waitForPageSettle(420);
-      result = await collectComments(makeOptions());
+      result = await read();
     }
 
     return result;
@@ -794,6 +828,7 @@ export class BatchCommentController extends BaseBatchController {
   }
 
   async _goBackToList(originalUrl) {
+    if (this.stopReason === 'risk_control') return;
     const currentUrl = window.location.href;
     if (currentUrl !== originalUrl) {
       window.history.back();
@@ -837,6 +872,7 @@ export class BatchCommentController extends BaseBatchController {
   }
 
   async _closeNotePopup() {
+    if (this.stopReason === 'risk_control') return;
     for (const sel of CLOSE_SELECTORS) {
       try {
         const el = document.querySelector(sel);

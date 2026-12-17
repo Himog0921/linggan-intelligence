@@ -157,6 +157,7 @@ pub enum DetailPageRiskSignalError {
 pub struct DetailPageRiskSignalReceipt {
     pub cooldown_active: bool,
     pub cooldown_until: Option<String>,
+    pub cooldown_until_ms: Option<i64>,
     pub consecutive_count: i64,
 }
 
@@ -930,6 +931,44 @@ pub async fn report_detail_page_risk_signal(
     risk_signal_ref: Uuid,
     detector_version: &str,
 ) -> Result<DetailPageRiskSignalReceipt, DetailPageRiskSignalError> {
+    record_installation_risk(
+        database,
+        install_key,
+        installation_credential,
+        Some(task_id),
+        risk_signal_ref,
+        detector_version,
+    )
+    .await
+}
+
+/// A visible slider can interrupt a manual collection without a claimed task.
+/// Its only effect is on this installation's XHS dispatch eligibility.
+pub async fn report_xhs_slider(
+    database: &Database,
+    install_key: &str,
+    installation_credential: &str,
+    risk_signal_ref: Uuid,
+) -> Result<DetailPageRiskSignalReceipt, DetailPageRiskSignalError> {
+    record_installation_risk(
+        database,
+        install_key,
+        installation_credential,
+        None,
+        risk_signal_ref,
+        "xhs-slider.v1",
+    )
+    .await
+}
+
+async fn record_installation_risk(
+    database: &Database,
+    install_key: &str,
+    installation_credential: &str,
+    task_id: Option<Uuid>,
+    risk_signal_ref: Uuid,
+    detector_version: &str,
+) -> Result<DetailPageRiskSignalReceipt, DetailPageRiskSignalError> {
     if !dispatch_schema_is_ready(database).await? {
         return Err(DetailPageRiskSignalError::SchemaUnavailable);
     }
@@ -952,25 +991,30 @@ pub async fn report_detail_page_risk_signal(
     {
         return Err(DetailPageRiskSignalError::InvalidCredential);
     }
-    let claimed: Option<(Uuid, Option<Uuid>)> = sqlx::query_as(
-        "SELECT lease.lease_ref,session.session_ref \
-         FROM collection_work_order_lease_task task \
-         JOIN collection_work_order_lease lease ON lease.lease_ref=task.lease_ref \
-         JOIN linggan_runtime_task runtime ON runtime.task_id=task.task_id \
-         LEFT JOIN collection_detail_page_session session ON session.initial_lease_ref=lease.lease_ref \
-         WHERE task.task_id=$1 AND task.claimed_by_installation_ref=$2 AND task.execution_state='in_progress' \
-           AND lease.released_at IS NULL AND lease.expires_at>scope_001_now() \
-           AND runtime.platform='xhs' AND runtime.task_spec #>> '{capabilitiesRequested,0}'='content_detail' \
-         FOR UPDATE OF task,lease",
-    )
-    .bind(task_id)
-    .bind(installation_ref)
-    .fetch_optional(&mut *transaction)
-    .await?;
-    let Some((lease_ref, session_ref)) = claimed else {
-        return Err(DetailPageRiskSignalError::ClaimNotHeld);
+    let (lease_ref, session_ref) = if let Some(task_id) = task_id {
+        let claimed: Option<(Uuid, Option<Uuid>)> = sqlx::query_as(
+            "SELECT lease.lease_ref,session.session_ref \
+             FROM collection_work_order_lease_task task \
+             JOIN collection_work_order_lease lease ON lease.lease_ref=task.lease_ref \
+             JOIN linggan_runtime_task runtime ON runtime.task_id=task.task_id \
+             LEFT JOIN collection_detail_page_session session ON session.initial_lease_ref=lease.lease_ref \
+             WHERE task.task_id=$1 AND task.claimed_by_installation_ref=$2 AND task.execution_state='in_progress' \
+               AND lease.released_at IS NULL AND lease.expires_at>scope_001_now() \
+               AND runtime.platform='xhs' AND runtime.task_spec #>> '{capabilitiesRequested,0}'='content_detail' \
+             FOR UPDATE OF task,lease",
+        )
+        .bind(task_id)
+        .bind(installation_ref)
+        .fetch_optional(&mut *transaction)
+        .await?;
+        let Some((lease_ref, session_ref)) = claimed else {
+            return Err(DetailPageRiskSignalError::ClaimNotHeld);
+        };
+        (Some(lease_ref), session_ref)
+    } else {
+        (None, None)
     };
-    sqlx::query(
+    let inserted = sqlx::query(
         "INSERT INTO collection_installation_risk_signal \
              (risk_signal_ref,installation_ref,task_id,lease_ref,detail_page_session_ref,platform,signal_code,detector_version) \
          VALUES ($1,$2,$3,$4,$5,'xhs','risk_control_interstitial',$6) \
@@ -991,7 +1035,7 @@ pub async fn report_detail_page_risk_signal(
     .bind(installation_ref)
     .fetch_one(&mut *transaction)
     .await?;
-    if consecutive_count >= 2 {
+    if inserted.rows_affected() == 1 && consecutive_count >= 2 {
         sqlx::query(
             "INSERT INTO collection_installation_risk_cooldown \
                  (installation_ref,platform,trigger_signal_ref,trigger_count,opened_at,until_at) \
@@ -1006,8 +1050,9 @@ pub async fn report_detail_page_risk_signal(
         .execute(&mut *transaction)
         .await?;
     }
-    let cooldown_until: Option<String> = sqlx::query_scalar(
-        "SELECT linggan_human_moment(until_at) FROM collection_installation_risk_cooldown \
+    let cooldown: Option<(String, i64)> = sqlx::query_as(
+        "SELECT linggan_human_moment(until_at), (extract(epoch FROM until_at)*1000)::bigint \
+         FROM collection_installation_risk_cooldown \
          WHERE installation_ref=$1 AND platform='xhs' AND until_at>scope_001_now()",
     )
     .bind(installation_ref)
@@ -1015,8 +1060,9 @@ pub async fn report_detail_page_risk_signal(
     .await?;
     transaction.commit().await?;
     Ok(DetailPageRiskSignalReceipt {
-        cooldown_active: cooldown_until.is_some(),
-        cooldown_until,
+        cooldown_active: cooldown.is_some(),
+        cooldown_until_ms: cooldown.as_ref().map(|entry| entry.1),
+        cooldown_until: cooldown.map(|entry| entry.0),
         consecutive_count,
     })
 }
@@ -2123,6 +2169,7 @@ async fn claim_next_queued_work_order(
         let candidates: Vec<Candidate> = sqlx::query_as(CANDIDATE_SQL)
             .bind(&dispatch_lane)
             .bind(allowed_orders)
+            .bind(installation_ref)
             .fetch_all(&mut **transaction)
             .await?;
         let mut seen_batch_groups = std::collections::BTreeSet::new();
@@ -2636,6 +2683,7 @@ const CANDIDATE_SQL: &str = concat!(
              FROM collection_work_order work_order \
              JOIN collection_observation_target target USING(target_ref) \
              WHERE work_order.dispatch_lane=$1
+               AND coalesce(work_order.stop_conditions #>> '{opsPublicationSync,requiredInstallationRef}', $3::uuid::text)=$3::uuid::text
                AND ($2::uuid[] IS NULL OR work_order.work_order_ref=ANY($2)) AND ",
     dispatch_ready_predicate_sql!(),
     " ORDER BY ",

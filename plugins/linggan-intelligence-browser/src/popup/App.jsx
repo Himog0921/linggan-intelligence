@@ -192,14 +192,16 @@ export default function App() {
         setExecutionStation({
           lastPollAt: status?.lastPollAt,
           lastClaimAt: status?.lastClaimAt,
+          xhsCooldownUntilMs: status?.xhsCooldownUntilMs,
           lastReceipt: status?.lastReceipt,
+          deliverySummary: status?.deliverySummary,
           registered: status?.registered === true,
           stationState: String(status?.stationState || 'unknown'),
           stationName: String(status?.stationName || '').trim(),
           stationAccepting: typeof status?.stationAccepting === 'boolean'
             ? status.stationAccepting
             : null,
-          authorizationMessage: String(status?.authorizationMessage || 'Linggan 工位状态当前未读取。'),
+          authorizationMessage: String(status?.authorizationMessage ?? 'Linggan 工位状态当前未读取。'),
         });
       } catch {
         if (mounted) {
@@ -260,7 +262,7 @@ export default function App() {
         });
         setProgressStage(stage);
         const paused = message.taskState === 'paused';
-        setBatchControlsVisible(true);
+        setBatchControlsVisible(!['idle', 'done', 'error'].includes(message.taskState));
         setBatchPaused(paused);
         setBatchStopping(false);
         if (message.taskState === 'error' && message.error?.message) {
@@ -394,8 +396,9 @@ export default function App() {
     if (result.state === 'page_read_completed') {
       setProgressVisible(false);
       loadStats();
-      const rejected = result.delivery === 'rejected' || result.mediaDelivery === 'rejected';
-      showNotice(rejected ? '已保存在本机，部分数据未进入交付队列。' : '已保存到本机数据面板。', rejected ? 'warning' : 'success');
+      const rejected = [result.delivery, result.mediaDelivery, result.replyDelivery]
+        .some(value => ['rejected', 'terminal', 'partial_delivery_failure'].includes(value));
+      showNotice(rejected ? '已保存到本机，部分数据未能交付。' : '已保存到本机数据面板。', rejected ? 'warning' : 'success');
     }
     return result;
   }, [tabId, loadStats, showNotice]);

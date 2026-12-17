@@ -1,3 +1,4 @@
+import JSZip from 'jszip';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createNoteMediaDownloadService } from '../src/content/noteMediaDownload.js';
@@ -681,6 +682,35 @@ test('downloadNoteMediaFromRecord downloads xhs video directly and refreshes sta
     assert.ok(assetWrites.length >= 3);
   } finally {
     mediaAssetStore.bulkUpsert = originalBulkUpsert;
+    uninstallBrowserMocks();
+  }
+});
+
+test('ZIP manifest filenames match the actual entries with or without a work folder', async () => {
+  const { objectUrls } = installBrowserMocks();
+  const original = mediaAssetStore.bulkUpsert;
+  let saved;
+  mediaAssetStore.bulkUpsert = async rows => { saved = rows; };
+  try {
+    const service = createNoteMediaDownloadService({
+      MSG: { FETCH_BINARY_AS_DATA_URL: 'binary' },
+      noteStore: { async updateById() {} },
+      sendToBackground: async () => ({ success: true, dataUrl: 'data:image/png;base64,iVBORw0KGgo=' }),
+    });
+    for (const workFolder of [false, true]) {
+      const result = await service.downloadNoteMediaFromRecord({
+        platform: 'xhs', noteId: 'zip1', contentId: 'zip1', title: '图片作品',
+        images: ['https://media.example/a.jpg', 'https://media.example/b.jpg'],
+      }, { packageAsZip: true, workFolder });
+      assert.equal(result.success, 2);
+      const zip = await JSZip.loadAsync(await objectUrls.at(-1).blob.arrayBuffer(), { checkCRC32: true });
+      const entries = Object.values(zip.files).filter(file => !file.dir).map(file => file.name);
+      assert.equal(entries.length, 2);
+      assert.deepEqual(saved.map(row => row.filename), entries);
+      assert.ok(entries.every(name => name.includes('/') === workFolder && name.endsWith('.png')));
+    }
+  } finally {
+    mediaAssetStore.bulkUpsert = original;
     uninstallBrowserMocks();
   }
 });

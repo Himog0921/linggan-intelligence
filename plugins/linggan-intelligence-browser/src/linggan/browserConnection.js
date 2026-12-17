@@ -88,6 +88,7 @@ export function stationSnapshot(station, stationState, authorizationMessage = ''
     stationState,
     stationName: station?.stationDisplayName ?? previous.stationName ?? '',
     stationAccepting: station?.stationAccepting ?? previous.stationAccepting,
+    xhsCooldownUntilMs: station?.xhsCooldownUntilMs ?? null,
     installationRef: station?.installationRef ?? previous.installationRef ?? '',
     authorizationMessage,
   };

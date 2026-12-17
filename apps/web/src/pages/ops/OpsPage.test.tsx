@@ -17,6 +17,7 @@ let noAccounts = false;
 let noVisibleBusinesses = false;
 let nativeOnly = false;
 let persistedSync = false;
+let unavailableDetail = false;
 let availableImages: number | null = null;
 let missingAuthor = false;
 let priorWriteback = false;
@@ -56,6 +57,7 @@ beforeEach(() => {
   noVisibleBusinesses = false;
   nativeOnly = false;
   persistedSync = false;
+  unavailableDetail = false;
   availableImages = null;
   missingAuthor = false;
   priorWriteback = false;
@@ -132,7 +134,8 @@ beforeEach(() => {
         publicationRef: offPageReceipt ? 'hidden-by-filter' : 'pub', decision: 'accepted', code: 'accepted', acquisitionRequestRef: 'request', workOrderRef: 'work-order',
         publication: { ref: offPageReceipt ? 'hidden-by-filter' : 'pub', accountName: '合成账号', accountRef: 'my-xhs',
           businessDate: '2026-10-18', title: '回执更新后的标题' },
-        execution: { state: 'material_projected', images: availableImages === null ? null : {
+        execution: unavailableDetail ? { state: 'detail_page_unavailable', images: null, taskId: 'task', attemptId: null,
+          packageRef: null, receiptRef: null, receiptEffect: null, materialRef: null } : { state: 'material_projected', images: availableImages === null ? null : {
           observed: 2, available: availableImages, downloading: 2 - availableImages, retrying: 0, pending: 0, failed: 0, collecting: false,
         }, taskId: 'task', attemptId: 'attempt', packageRef: 'package', receiptRef: 'receipt', receiptEffect: 'COMPLETED_LIVE_STEP', materialRef: 'material' },
       }],
@@ -167,7 +170,7 @@ beforeEach(() => {
         decisionCode: 'ops_sync_author_identity_unresolved', submittedAt: '2026-10-18T03:00:00Z',
       } }
       : persistedSync ? { ...publication, sync: {
-        requestRef: foreignSync ? null : 'sync-request', decision: 'accepted', state: 'queued',
+        requestRef: foreignSync ? null : 'sync-request', decision: 'accepted', state: unavailableDetail ? 'detail_page_unavailable' : 'queued',
         ...(priorWriteback ? { submittedAt: '2026-10-18T03:00:00Z', lastProjectedAt: '2026-10-18T01:00:00Z' } : {}),
       } } : publication,
       ...(twoPublications ? [{ ...publication, ref: 'pub-two', accountRef: 'somebody-else', title: '第二篇发布' }] : []),
@@ -466,6 +469,21 @@ it('edits the operating status directly on an imported account and reads the sav
   expect(await screen.findByRole('button', { name: '编辑合成账号的运营状态：暂停' })).toBeInTheDocument();
   expect(requestBodies).toContainEqual({ requestId: expect.any(String), status: 'paused', expectedVersion: 1 });
   expect(screen.queryByRole('dialog', { name: '编辑运营状态' })).toBeNull();
+});
+
+it('keeps the previous writeback separate when the newly dispatched detail page was unavailable', async () => {
+  persistedSync = true;
+  priorWriteback = true;
+  unavailableDetail = true;
+  show();
+  fireEvent.click(await screen.findByRole('button', { name: '最新同步 本次未能读取详情页 · 上次回写 2026-10-18 09:00' }));
+  const dialog = within(screen.getByRole('dialog', { name: '同步已登记发布' }));
+  await dialog.findByText('本次未能读取详情页');
+  expect(dialog.getByText(/本次未回写/)).toBeInTheDocument();
+  for (const name of ['详情已回写', '本次首图可预览']) {
+    expect(dialog.getByRole('progressbar', { name })).toHaveAttribute('aria-valuenow', '0');
+  }
+  expect(requestBodies).toHaveLength(0);
 });
 
 it('shows current sync and its earlier verified writeback without removing the cover', async () => {

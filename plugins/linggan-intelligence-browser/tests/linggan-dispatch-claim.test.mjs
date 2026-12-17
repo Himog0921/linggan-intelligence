@@ -199,3 +199,19 @@ test('an unreachable server never reports permission', async () => {
   assert.equal(result.mayExecute, false);
   assert.equal(result.taskSpec, undefined);
 });
+
+test('only an explicit XHS slider can report without inventing a dispatch task', async () => {
+  const requests = [];
+  const options = {
+    installKey: 'fixture', installationCredential: 'credential', riskSignalId: crypto.randomUUID(),
+    health: { routes: { dispatch: { detailPageRiskSignal: '/api/local/dispatch/detail-page-sessions/risk-signals' } } },
+    fetchImpl: async (_, init) => {
+      requests.push(JSON.parse(init.body));
+      return { ok:true, json:async () => ({ outcome:'recorded', cooldownActive:false }) };
+    },
+  };
+  assert.equal((await reportLingganDetailPageRiskSignal({ ...options, detectorVersion:'xhs-risk-interstitial.v1' })).reported, false);
+  assert.equal((await reportLingganDetailPageRiskSignal({ ...options, detectorVersion:'xhs-slider.v1' })).reported, true);
+  assert.equal(requests.length, 1);
+  assert.deepEqual(Object.keys(requests[0]).sort(), ['detectorVersion','installKey','installationCredential','riskSignalId']);
+});

@@ -1,3 +1,4 @@
+import { readXhsKeyword } from '../../shared/xhsSearch.js';
 import {
   getByInject,
   safeUrl,
@@ -666,6 +667,8 @@ export async function collectNote(wd = window, options = {}) {
     updatedAt: collectedAt,
     collectionRunId: String(options.collectionRunId || '').trim(),
     dataSource: detailSource,
+    triggerSource: options.taskSpec?.source === 'scheduled' || options.monitorMeta ? 'scheduled' : 'manual',
+    ...options.manualSelection,
     ...(detailSource === '__INITIAL_STATE__' || detailSource === 'xhs.ssr_initial_state'
       ? {}
       : (detailSource === 'xhs.initial_state_partial' || detailSource === 'xhs.ssr_initial_state_partial'
@@ -729,8 +732,8 @@ export function discoverNotesFromDOM(containerSelector) {
     if (!noteId || seenIds.has(noteId)) return;
     seenIds.add(noteId);
 
-    const titleEl = section.querySelector('.footer span') || section.querySelector('.title');
-    const likesEl = section.querySelector('.like-wrapper .count');
+    const titleEl = section.querySelector('.title');
+    const likes = section.querySelector('.like-wrapper .count')?.textContent?.trim();
     const hasVideo = section.querySelector('.play-icon') !== null;
     const cover = pickCardCoverImage(section, coverLink);
 
@@ -741,7 +744,7 @@ export function discoverNotesFromDOM(containerSelector) {
       noteId,
       url: safeUrl(url),
       title: titleEl?.textContent?.trim() || '',
-      likes: likesEl?.textContent?.trim() || null,
+      likes: parseXhsCountValue(likes) === null ? null : likes,
       type: hasVideo ? 'video' : 'normal',
       cover,
       coverImg: cover,
@@ -911,17 +914,9 @@ function extractXhsProfileUserIdFromUrl(url = '') {
   return match ? decodeURIComponent(match[1]) : '';
 }
 
-function safeDecodeText(value = '') {
-  try {
-    return decodeURIComponent(String(value || ''));
-  } catch {
-    return String(value || '');
-  }
-}
-
 function extractXhsSearchKeywordFromUrl(url = '') {
   try {
-    return safeDecodeText(new URL(String(url || ''), 'https://www.xiaohongshu.com').searchParams.get('keyword') || '').trim();
+    return readXhsKeyword(new URL(String(url || ''), 'https://www.xiaohongshu.com').searchParams);
   } catch {
     return '';
   }
@@ -1721,7 +1716,9 @@ export async function discoverWithScroll(containerSelector, maxScrolls = 10, opt
     let newlyDiscovered = 0;
 
     for (const note of found) {
-      if (plan.expectedCount > 0 && allNotes.size >= plan.expectedCount) break;
+      // For manual Top N, finish reading this already-rendered group. The
+      // usual stop condition below still prevents any extra scroll rounds.
+      if (!options.rankLoadedCards && plan.expectedCount > 0 && allNotes.size >= plan.expectedCount) break;
       if (!allNotes.has(note.noteId)) {
         allNotes.set(note.noteId, {
           ...note,

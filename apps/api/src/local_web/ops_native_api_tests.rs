@@ -2742,6 +2742,48 @@ async fn publication_sync_douyin_dispatches_and_verifies_the_author() {
     exercise_publication_sync_author(false, true).await;
 }
 
+async fn ops_test_installation(database: &Database, name: &str) -> (Uuid, String) {
+    let installation_ref = Uuid::new_v4();
+    let station_ref = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO execution_station(station_ref,display_name,daily_work_quota) \
+         VALUES($1,$2,10000)",
+    )
+    .bind(station_ref)
+    .bind(name)
+    .execute(database.pool())
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO plugin_installation \
+         (installation_ref,install_key,station_ref,claim_kind,claimed_at,plugin_version,capabilities) \
+         VALUES($1,$2,$3,'person',scope_001_now(),'0.8.61', \
+                '[\"content_detail\",\"media_slots\",\"xhs.pageAccess\"]'::jsonb)",
+    )
+    .bind(installation_ref)
+    .bind(installation_ref.to_string())
+    .bind(station_ref)
+    .execute(database.pool())
+    .await
+    .unwrap();
+    set_station_accepting(database, station_ref, true, "person")
+        .await
+        .unwrap();
+    let grant = rotate_installation_credential(database, installation_ref)
+        .await
+        .unwrap();
+    let credential = grant.raw_credential.expose_once().to_owned();
+    activate_installation_credential(
+        database,
+        installation_ref,
+        grant.credential_ref,
+        &credential,
+    )
+    .await
+    .unwrap();
+    (installation_ref, credential)
+}
+
 async fn exercise_publication_sync_author(author_matches: bool, douyin: bool) {
     let platform = if douyin { "douyin" } else { "xhs" };
     let author = if douyin { "MS4wLjABAAAAExample" } else { "0123456789abcdef01234567" };
@@ -2949,18 +2991,26 @@ async fn exercise_publication_sync_author(author_matches: bool, douyin: bool) {
         0,
         "no authorization means no queue instruction"
     );
+    let (installation_ref, credential) = ops_test_installation(&database, "运营同步隔离工位").await;
+    // The matching Douyin case exercises an explicitly routed single-publication grant.
+    // The author-mismatch case still goes through the ordinary shared queue.
+    let pinned = douyin && author_matches;
     let authorization_ref = Uuid::new_v4();
     sqlx::query(
         "INSERT INTO collection_acquisition_authorization \
          (authorization_ref,platform,target_kind,lane,purpose,max_works_per_target, \
-          allowed_task_templates,allowed_dispatch_lanes,max_work_units,granted_by,expires_at) \
+          allowed_task_templates,allowed_dispatch_lanes,max_work_units,granted_by,expires_at,max_targets) \
          VALUES($1,$2,'creator','deep_archive',$3,1, \
-                ARRAY['ops_publication_sync'],ARRAY['batch'],2,'person', \
-                scope_001_now()+interval '1 day')",
+                ARRAY['ops_publication_sync'],ARRAY['batch'],1,'person', \
+                scope_001_now()+interval '1 day',1)",
     )
     .bind(authorization_ref)
     .bind(platform)
-    .bind(format!("ops_publication_sync:{publication_ref}"))
+    .bind(if pinned {
+        format!("ops_publication_sync:{publication_ref}:installation:{installation_ref}")
+    } else {
+        format!("ops_publication_sync:{publication_ref}")
+    })
     .execute(database.pool())
     .await
     .unwrap();
@@ -3108,43 +3158,6 @@ async fn exercise_publication_sync_author(author_matches: bool, douyin: bool) {
     assert_eq!(stored_actor, owner);
     // This stays entirely inside the isolated proof database, but exercises the actual shared
     // queue → live claim → Attempt → Package → Receipt path rather than inserting a package.
-    let installation_ref = Uuid::new_v4();
-    let station_ref = Uuid::new_v4();
-    sqlx::query(
-        "INSERT INTO execution_station(station_ref,display_name,daily_work_quota) \
-         VALUES($1,'运营同步隔离工位',10000)",
-    )
-    .bind(station_ref)
-    .execute(database.pool())
-    .await
-    .unwrap();
-    sqlx::query(
-        "INSERT INTO plugin_installation \
-         (installation_ref,install_key,station_ref,claim_kind,claimed_at,plugin_version,capabilities) \
-         VALUES($1,$2,$3,'person',scope_001_now(),'0.8.61', \
-                '[\"content_detail\",\"media_slots\",\"xhs.pageAccess\"]'::jsonb)",
-    )
-    .bind(installation_ref)
-    .bind(installation_ref.to_string())
-    .bind(station_ref)
-    .execute(database.pool())
-    .await
-    .unwrap();
-    set_station_accepting(&database, station_ref, true, "person")
-        .await
-        .unwrap();
-    let grant = rotate_installation_credential(&database, installation_ref)
-        .await
-        .unwrap();
-    let credential = grant.raw_credential.expose_once().to_owned();
-    activate_installation_credential(
-        &database,
-        installation_ref,
-        grant.credential_ref,
-        &credential,
-    )
-    .await
-    .unwrap();
     let observed_account = report_account_eligibility(
         &database,
         installation_ref,
@@ -3170,6 +3183,16 @@ async fn exercise_publication_sync_author(author_matches: bool, douyin: bool) {
         sqlx::query("UPDATE plugin_installation SET plugin_version='0.8.74',capabilities=capabilities || '[\"douyin.detail.v1\"]'::jsonb WHERE installation_ref=$1")
             .bind(installation_ref).execute(database.pool()).await.unwrap();
     }
+    let other_installation = if pinned {
+        let (other_id, other_credential) = ops_test_installation(&database, "另一台可用抖音工位").await;
+        sqlx::query("UPDATE plugin_installation SET plugin_version='0.9.2',capabilities=capabilities || '[\"douyin.detail.v1\"]'::jsonb WHERE installation_ref=$1")
+            .bind(other_id).execute(database.pool()).await.unwrap();
+        let first = decide_dispatch(&database, &other_id.to_string(), &other_credential).await.unwrap();
+        assert!(matches!(first, DispatchDecision::NothingWaiting));
+        Some((other_id, other_credential))
+    } else {
+        None
+    };
     let dispatch = decide_dispatch(&database, &installation_ref.to_string(), &credential)
         .await
         .unwrap();
@@ -3232,6 +3255,9 @@ async fn exercise_publication_sync_author(author_matches: bool, douyin: bool) {
                 }]},
                 "records":[{"kind":"content_detail","sourceObject":{"platform":platform,"type":"content","externalId":note},"payload":{
                     "title":"隔离运营回填标题", "bodyText":"隔离运营回填正文",
+                    "type":"normal", "platformContentId":note,
+                    "dataSource":if douyin { "douyin_note_detail_dom" } else { "xhs_detail_dom" },
+                    "canonicalUrl":if douyin { format!("https://www.douyin.com/note/{note}") } else { format!("https://www.xiaohongshu.com/explore/{note}") },
                     "publishedAt":1792515784000_i64, "publishedAtSourceField":"publishTime",
                     "publishedAtSourceKind":"platform_epoch", "publishedAtPrecision":"millisecond",
                     "publishedAtParserVersion":"xhs-detail-time-v2",
@@ -3363,6 +3389,18 @@ async fn exercise_publication_sync_author(author_matches: bool, douyin: bool) {
         .unwrap();
     let media_package_ref = Uuid::new_v4();
     let observation_ref = Uuid::new_v4();
+    let slot = |role: &str, ordinal: i32, id: Uuid, uri: &str| json!({
+        "kind":"media_slot","slotKey":format!("{platform}:{note}:{role}:{ordinal}"),
+        "observationRef":id,"slot":{"role":role,"ordinal":ordinal},
+        "observation":{"externalUri":uri,"candidateUris":[uri],"observedAt":"2026-10-23T08:01:00Z"},
+        "sourceObject":{"platform":platform,"type":"content","externalId":note}
+    });
+    let first = "https://media.example/ops-sync-cover.jpg";
+    let mut slots = vec![slot("image", 1, observation_ref, first)];
+    if pinned {
+        slots.push(slot("cover", 1, Uuid::new_v4(), first));
+        slots.push(slot("image", 2, Uuid::new_v4(), "https://media.example/second.jpg"));
+    }
     let media_submission = parse_producer_submission(
         &json!({
             "contractVersion":"linggan.producer.capture-package.v1", "taskId":media_task_id,
@@ -3373,15 +3411,11 @@ async fn exercise_publication_sync_author(author_matches: bool, douyin: bool) {
                 "packageKind":"media_slots", "platform":platform,
                 "observedAt":"2026-10-23T08:01:00Z", "capturedAt":"2026-10-23T08:01:01Z",
                 "coverage":{"target":{"basis":"known_set","contentExternalId":note},"layers":[{
-                    "capability":"media_slots","observed":1,"attempted":1,"acquired":0,
+                    "capability":"media_slots","observed":slots.len(),"attempted":slots.len(),"acquired":0,
                     "verified":0,"failed":0,"notAttempted":0,"unknown":0,
                     "stoppedReason":"media_acquisition_not_started"
                 }]},
-                "records":[{"kind":"media_slot","slotKey":format!("{platform}:{note}:image:1"),
-                    "observationRef":observation_ref,"slot":{"role":"image","ordinal":1},
-                    "observation":{"externalUri":"https://media.example/ops-sync-cover.jpg",
-                        "candidateUris":["https://media.example/ops-sync-cover.jpg"],"observedAt":"2026-10-23T08:01:00Z"},
-                    "sourceObject":{"platform":platform,"type":"content","externalId":note}}]
+                "records":slots
             }
         })
         .to_string(),
@@ -3476,11 +3510,62 @@ async fn exercise_publication_sync_author(author_matches: bool, douyin: bool) {
     assert_eq!(images["observed"], 1);
     assert_eq!(images["available"], 0);
     assert_eq!(images["pending"], 1);
-    assert_eq!(waiting["items"][0]["execution"]["noteImages"]["total"], 1);
-    assert_eq!(waiting["items"][0]["execution"]["noteImages"]["pending"], 1);
+    let jobs = if pinned { 2 } else { 1 };
+    assert_eq!(waiting["items"][0]["execution"]["noteImages"]["total"], jobs);
+    assert_eq!(waiting["items"][0]["execution"]["noteImages"]["pending"], jobs);
+    if let Some((other_id, other_credential)) = other_installation {
+        let scheduled: Vec<(String, i32, bool)> = sqlx::query_as(
+            "SELECT s.role,s.ordinal,j.work_ref IS NOT NULL
+             FROM linggan_media_observation o JOIN linggan_media_slot s USING(slot_key)
+             LEFT JOIN linggan_media_acquisition_work j USING(observation_ref)
+             WHERE o.package_ref=$1 ORDER BY s.role,s.ordinal",
+        ).bind(media_package_ref).fetch_all(database.pool()).await.unwrap();
+        assert_eq!(scheduled, [
+            ("cover".into(), 1, false), ("image".into(), 1, true), ("image".into(), 2, true)
+        ]);
+        let other_media = linggan_evidence::claim_media_acquisition(
+            &database, &other_id.to_string(), &other_credential,
+        ).await.unwrap();
+        assert!(matches!(other_media, linggan_evidence::MediaAcquisitionDecision::NothingWaiting { .. }));
+    }
     assert_first_preview_dispatch(&database, installation_ref, &credential, observation_ref).await;
     if douyin {
         assert_eq!(waiting["items"][0]["publication"]["platform"], "douyin");
+        // A later terminal read has no new projection. The prior preview must not
+        // hide the page failure or count as a new receipt.
+        let states: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "WITH collection_work_order AS (
+                 SELECT $1::uuid AS work_order_ref,'completed' AS queue_state
+             ), collection_work_order_lease_task AS (
+                 SELECT lease_ref,task_id,'unavailable' AS execution_state,sequence_no
+                 FROM collection_work_order_lease_task WHERE task_id=$2
+             ), collection_work_order_lease_task_dispatch_failure AS (
+                 SELECT $2::uuid AS task_id,'page_unavailable' AS failure_code,
+                        'unavailable' AS failure_disposition
+             ), linggan_runtime_attempt AS (
+                 SELECT * FROM linggan_runtime_attempt WHERE false
+             ) SELECT {OPS_SYNC_STATE}
+               FROM linggan_ops_publication_sync_item item
+               {OPS_SYNC_DETAIL_JOINS}
+               WHERE item.request_ref=$3"
+        )))
+        .bind(work_order_ref).bind(task_id).bind(accepted_request_ref)
+        .fetch_all(database.pool()).await.unwrap();
+        assert_eq!(states, ["detail_page_unavailable"]);
+        let (status, next) = post(
+            app.clone(), "/api/local/ops/publication-syncs", Some(&admin_cookie),
+            json!({"idempotencyKey":Uuid::new_v4(),"publicationRefs":[publication_ref]}),
+        ).await;
+        assert_eq!(status, StatusCode::CREATED, "{next}");
+        assert_eq!(next["items"][0]["decision"], "accepted", "{next}");
+        let routes: Vec<String> = sqlx::query_scalar(
+            "SELECT loc.locator_url FROM collection_work_order_ops_publication_target target
+             JOIN linggan_ops_publication_execution_locator loc USING(locator_ref)
+             WHERE target.publication_ref=$1 ORDER BY target.created_at",
+        )
+        .bind(publication_ref).fetch_all(database.pool()).await.unwrap();
+        assert_eq!(routes, [format!("https://www.douyin.com/video/{note}"),
+                            format!("https://www.douyin.com/note/{note}")]);
         return;
     }
     // Model a later media-only lease without mutating the real append-only lease history.

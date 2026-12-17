@@ -40,7 +40,7 @@ function tone(item: api.PublicationSyncReceipt["items"][number], complete?: bool
   if (item.execution.state === "author_mismatch") return "danger";
   if (item.execution.images?.failed) return "warning";
   if (complete) return "success";
-  if (["blocked", "forbidden", "invalid", "conflict"].includes(item.decision) || ["receipt_lost_authority", "stopped", "no_qualified_result"].includes(item.execution.state)) return "warning";
+  if (["blocked", "forbidden", "invalid", "conflict"].includes(item.decision) || ["receipt_lost_authority", "stopped", "detail_page_unavailable", "no_qualified_result"].includes(item.execution.state)) return "warning";
   return undefined;
 }
 function ref(value: string | null) { return value ? value.slice(0, 8) : null; }
@@ -204,6 +204,9 @@ function SyncResult({ receipt, publications, authorAction, admitted, repairLink 
             </span>}
             {item.needsReview && <Tag tone="warning">数据待核对</Tag>}
           </div>
+          {item.execution.state === "detail_page_unavailable" ? <small>
+            本次未回写。请在执行工位确认原作品能否正常打开。
+          </small> : null}
           {item.execution.state === "author_mismatch" ? <small>
             {item.execution.observedAuthor ? `实际作者为「${item.execution.observedAuthor}」。` : "笔记作者与登记账号不一致。"}请修改发布链接。
           </small> : null}

@@ -1,3 +1,4 @@
+import { recordMetrics, observationTables, clearObservations } from './observations.js';
 import { collectorStore } from './collectorStore.js';
 import db from './index.js';
 import { normalizeNoteRecord } from './recordNormalization.js';
@@ -6,6 +7,22 @@ function mergeObservation(row, previous) {
   if (!previous) return row;
   const keepDetail = row.dataQuality === 'seed' && previous.dataQuality !== 'seed';
   const result = keepDetail ? previous : row;
+  if (keepDetail && row.candidateSource) {
+    result.candidateSource = row.candidateSource;
+    for (const key of ['searchKeyword', 'searchPageUrl', 'batchSelectionMode', 'batchRank', 'batchLikesSnapshot']) {
+      if (row.platform === 'xhs' && (key === 'searchKeyword' || key === 'searchPageUrl') && !row[key]) continue;
+      result[key] = row[key];
+    }
+  }
+  for (const key of ['mediaDownloadSummary', 'mediaDownloadedAt', 'publishedAt', 'publishedAtText', 'searchKeyword', 'searchPageUrl', 'candidateSource']) {
+    if (!result[key] && previous[key]) result[key] = previous[key];
+  }
+  if (row.platform === 'xhs' && !result.batchSelectionMode && previous.candidateSource) {
+    result.batchSelectionMode = previous.batchSelectionMode;
+    result.batchRank = previous.batchRank;
+    result.batchLikesSnapshot = previous.batchLikesSnapshot;
+  }
+  if (previous.mediaDownloadSummary && !row.mediaDownloadSummary) result.mediaDownloadStatus = previous.mediaDownloadStatus;
   if (!result.commentObservation && previous.commentObservation) {
     result.commentObservation = previous.commentObservation;
   }
@@ -19,7 +36,7 @@ function mergeObservation(row, previous) {
       && Number.isFinite(source.likes) && (fromCard || source.likesObservation?.source === 'profile_card')) {
     result.likes = source.likes;
     result.likesObservation = fromCard
-      ? { source: 'profile_card', observedAt: source.collectedAt }
+      ? { source: source.searchKeyword ? 'search_card' : 'profile_card', observedAt: source.collectedAt }
       : source.likesObservation;
   }
   return result;
@@ -28,19 +45,19 @@ function mergeObservation(row, previous) {
 export const noteStore = collectorStore('notes', {
   async upsert(note) {
     const row = normalizeNoteRecord(note);
-    if (row.platform !== 'douyin') {
-      await db.notes.put(row);
-      return;
-    }
-    await db.transaction('rw', db.notes, async () => {
+    await db.transaction('rw', db.notes, ...observationTables, async () => {
+      if (note.collectedAt != null) await recordMetrics(row);
       await db.notes.put(mergeObservation(row, await db.notes.get(row.noteId)));
     });
   },
 
   async bulkUpsert(notes) {
     if (!notes || notes.length === 0) return;
-    await db.transaction('rw', db.notes, async () => {
+    await db.transaction('rw', db.notes, ...observationTables, async () => {
       const rows = notes.map(normalizeNoteRecord);
+      for (const [i, row] of rows.entries()) {
+        if (notes[i].collectedAt != null) await recordMetrics(row);
+      }
       const previous = await db.notes.bulkGet(rows.map(row => row.noteId));
       await db.notes.bulkPut(rows.map((row, index) => mergeObservation(row, previous[index])));
     });
@@ -72,7 +89,7 @@ export const noteStore = collectorStore('notes', {
     const id = String(collectionRunId || '').trim();
     if (!id) return [];
     const notes = await db.notes
-      .where('collectionRunId').equals(id)
+      .filter(row => row.collectionRunId === id)
       .toArray();
     return notes.map(normalizeNoteRecord);
   },
@@ -99,11 +116,17 @@ export const noteStore = collectorStore('notes', {
   },
 
   async deleteById(noteId) {
-    await db.notes.delete(noteId);
+    await db.transaction('rw', db.notes, ...observationTables, async () => {
+      await db.notes.delete(noteId);
+      await clearObservations('metrics', noteId);
+    });
   },
 
   async clear() {
-    await db.notes.clear();
+    await db.transaction('rw', db.notes, ...observationTables, async () => {
+      await db.notes.clear();
+      await clearObservations('metrics');
+    });
   },
 
   async count() {

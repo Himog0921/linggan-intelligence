@@ -1,9 +1,11 @@
+import { readObservations } from './observations.js';
+import { mediaAssetStore } from './mediaAssetStore.js';
 import { noteStore } from './noteStore.js';
 import { commentStore } from './commentStore.js';
 import { authorStore } from './authorStore.js';
 import { collectorMethods } from './collectorStore.js';
 
-const stores = { notes: noteStore, comments: commentStore, authors: authorStore };
+const stores = { media: mediaAssetStore, notes: noteStore, comments: commentStore, authors: authorStore };
 
 export async function handleLibraryRequest({ store, method, args }) {
   if (!Object.hasOwn(stores, store) || !collectorMethods[store].includes(method)) {
@@ -20,4 +22,7 @@ async function readLibrary(method) {
 }
 
 export const libraryStats = () => readLibrary('count');
-export const librarySnapshot = () => readLibrary('getAll');
+export async function librarySnapshot() {
+  const [data, observations] = await Promise.all([readLibrary('getAll'), readObservations()]);
+  return { ...data, observations };
+}

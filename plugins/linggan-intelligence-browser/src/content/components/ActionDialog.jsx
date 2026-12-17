@@ -134,7 +134,30 @@ function ActionDialog({
         <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
           {fields.map((field, idx) => {
             const fieldValue = values[field.name];
+            if (values.repairRoot && field.name === 'allReplies') return null;
+            const fieldLabel = values.repairRoot && field.name === 'maxTotal' ? '本楼回复上限' : field.label;
 
+            if (field.type === 'textarea') {
+              return <label key={field.name} style={{ display: 'grid', gap: 6, fontSize: 13, fontWeight: 700 }}>
+                {field.label}
+                <textarea rows={3} value={fieldValue} placeholder="每行一个完整作品链接"
+                  style={{ border: '2px solid #121212', borderRadius: 9, color: '#121212', background: '#fff', padding: 8 }}
+                  onChange={event => setValues({ ...values, [field.name]: event.target.value })} />
+              </label>;
+            }
+            if (field.name === 'repairRoot') {
+              return <div key={field.name} style={{ display: 'grid', gap: 6, fontSize: 14, fontWeight: 700 }}>
+                <label htmlFor="lgboom-repair-root">{field.label}</label>
+                <select id="lgboom-repair-root" value={fieldValue}
+                  style={{ width: '100%', minWidth: 0, background: '#fff', color: '#121212', padding: 8, border: '2px solid #121212', borderRadius: 9 }}
+                  onChange={e => setValues({ ...values, [field.name]: e.target.value })}>
+                  {field.options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+                </select>
+                {fieldValue && <small style={{ overflowWrap: 'anywhere', lineHeight: 1.5 }}>
+                  主评 {fieldValue}<br />请先滚动到该楼。只展开本楼，上限只计算新回复。
+                </small>}
+              </div>;
+            }
             if (field.type === 'select') {
               return (
                 <label key={field.name} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '14px', fontWeight: 700 }}>
@@ -248,7 +271,7 @@ function ActionDialog({
                     fontFamily: HEADLINE_FONT,
                     lineHeight: 1.3,
                   }}>
-                    {field.label || field.name}
+                    {fieldLabel || field.name}
                   </span>
                 </div>
 
@@ -262,7 +285,7 @@ function ActionDialog({
                     const nextValue = sanitizeFieldValue(field, e.target.value);
                     setValues((prev) => ({ ...prev, [field.name]: nextValue }));
                   }}
-                  aria-label={field.label}
+                  aria-label={fieldLabel}
                   placeholder={field.placeholder || ''}
                   min={field.min}
                   max={field.max}

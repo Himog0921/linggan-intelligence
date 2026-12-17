@@ -18,6 +18,20 @@ import { mapXhsCommentRecord } from '../src/platforms/xhs/commentApi.js';
 import { packageComments, packageReplies } from '../src/linggan/producerRuntime.js';
 import { COMMENT_DEPTH_MODE } from '../src/shared/constants.js';
 
+test('XHS distinguishes a like label and missing counts from numeric zero', t => {
+  const saved = globalThis.window;
+  globalThis.window = { location: { href: 'https://www.xiaohongshu.com/explore/qa' } };
+  t.after(() => { globalThis.window = saved; });
+  const row = textContent => ({ id: 'comment-a', innerText: '昵称',
+    querySelector: selector => selector === '.like-wrapper .count' ? { textContent } : null,
+    querySelectorAll: () => [] });
+  for (const [value, expected] of [['赞', null], ['', null], [undefined, null], ['0', 0], ['1.2万', 12000]]) {
+    assert.equal(parseCommentNode(row(value)).likes, expected);
+    assert.equal(mapXhsCommentRecord({ id:'a', like_count:value }).likes, expected);
+  }
+  assert.equal(mapXhsCommentRecord({ id:'a', like_count:0 }).likes, 0);
+});
+
 test('initializeCollectedComments seeds API comments for later DOM continuation without duplicates', () => {
   const seeded = initializeCollectedComments([
     { commentId: 'root_1', level: 1 },
@@ -570,8 +584,11 @@ test('standard detail retries a stalled fold once before moving on or ending the
             trigger = control();
             return;
           }
-          replies.push(comment(`reply-${index}-1`), comment(`reply-${index}-2`));
           folded = false;
+          // Last fold disappears before its two rows arrive, with THE END already visible.
+          const append = () => replies.push(comment(`reply-${index}-1`), comment(`reply-${index}-2`));
+          if (index === 1) setTimeout(append, 300);
+          else append();
         },
       });
       let trigger = control();
@@ -892,4 +909,31 @@ test('小红书 DOM 评论按图片身份去重，排除视频封面，保留没
   assert.deepEqual(result.commentImageUrls, [asset]);
   assert.equal(result.text, '');
   assert.deepEqual(result.commentEmojiUrls, [emoji.currentSrc]);
+});
+
+test('visible XHS empty prompt ends both manual comment modes without a scroll', async t => {
+  const saved = { window:globalThis.window, document:globalThis.document, chrome:globalThis.chrome };
+  t.after(() => Object.assign(globalThis, saved));
+  const id = 'a'.repeat(24);
+  const area = {
+    innerText: '这是一片荒地点击评论',
+    matches: selector => selector === '.comments-el .no-comments',
+    getBoundingClientRect: () => ({width:430, height:150}),
+    querySelector: () => null, querySelectorAll: () => [],
+  };
+  globalThis.window = { location:new URL('https://www.xiaohongshu.com/explore/'+id), scrollBy:assert.fail };
+  globalThis.document = { body:{innerText:''}, querySelector:() => null,
+    querySelectorAll: selector => selector === '[class*="comments"]' ? [area] : [] };
+  globalThis.chrome = {runtime:{getURL:()=>''}};
+  for (const maxTotal of [5,0]) {
+    const result = await collectComments({noteId:id, persist:false, emitReceipt:false, maxTotal,
+      commentDepthMode:COMMENT_DEPTH_MODE.ALL_REPLIES});
+    assert.equal(result.total, 0);
+    assert.equal(result.collectionReceipt.pageCommentCount, 0);
+    assert.equal(result.collectionState,'complete');
+    assert.equal(result.stopReason,'explicit_empty_state');
+  }
+  const scan = await collectCommentImages();
+  assert.equal(scan.total, 0);
+  assert.equal(scan.stopReason, 'collector_complete');
 });

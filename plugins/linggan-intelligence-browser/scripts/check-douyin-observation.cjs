@@ -25,6 +25,49 @@ const expandable = visibleRow.replace('</div></section>',
   '<template id="step">' + nestedRow + moreReplies + '</template>';
 const cases = [
   {
+    name: '搜索弹层只读当前图文，按楼补采并保留初次缺口',
+    modal: true, limit: 1, repair: true,
+    respond: () => { throw new Error('定向补采不能请求整篇评论'); },
+    check(data, message, requests) {
+      assert.equal(requests.length, 0);
+      assert.equal(data.notes.length, 1);
+      const note = data.notes[0];
+      assert.equal(note.type, 'normal');
+      assert.equal(note.platformContentId, id);
+      assert.equal(note.authorName, '测试作者');
+      assert.equal(note.likes, 0);
+      assert.equal(note.comments, 110);
+      assert.equal(note.images.length, 2);
+      assert.ok(!note.video);
+      assert.equal(note.commentObservation.replyGaps.length, 1);
+      assert.equal(data.comments.length, 3);
+      const root = data.comments.find(row => row.commentId === parent.cid);
+      assert.equal(root.author, '测试作者');
+      assert.equal(root.text, '主评论');
+      assert.equal(root.publishedAtText, '1天前');
+      assert.equal(root.ipLocation, '重庆');
+      const photo = data.comments.find(row => row.commentId === reply.cid);
+      assert.equal(photo.likes, 0);
+      assert.equal(photo.text, '');
+      assert.deepEqual(photo.images, ['https://p.douyinpic.com/reply.svg']);
+      assert.equal(root.repairHistory[0].before.observed, 0);
+      assert.equal(root.repairHistory[0].after.observed, 1);
+      assert.equal(root.repairHistory[1].before.observed, 1);
+      assert.equal(root.repairHistory[1].after.observed, 2);
+      assert.equal(data.comments.find(row => row.commentId === '7123456789012345613').rootCommentId, parent.cid);
+      assert.equal(data.comments.find(row => row.commentId === reply.cid).rootCommentId, parent.cid);
+    },
+  },
+  {
+    name: '同一作品合并列表与页面的不同主评',
+    limit: 3, html: visibleRow,
+    respond: () => page([{ ...parent, cid: '7123456789012345622' }]),
+    check(data) {
+      assert.equal(data.comments.length, 2);
+      assert.equal(data.notes[0].commentObservation.partial, true);
+    },
+  },
+  {
     name: '二次展开后继续滚动评论列表，去重并保留回复数量',
     limit: 0, allReplies: true, detailCount: 4,
     html: expandable.replace('</section>', '<div style="height:1500px"></div><div id="more">加载中</div></section>') +
@@ -99,6 +142,28 @@ const cases = [
     },
   },
   {
+    name: '主页列表拒绝访问时停止，不重试，不误报零评论',
+    profile: true, denyProfile: true, limit: 3,
+    respond: () => { throw new Error('名单受限后不应请求评论'); },
+    check(message, requests) {
+      assert.equal(requests.length, 1);
+      assert.match(message, /主页作品列表访问受限.*未执行评论采集/);
+      assert.match(message, /已停止/);
+      assert.doesNotMatch(message, /评论 0 条|暂无评论|失败|任务未完成|已完成/);
+    },
+  },
+  {
+    name: '首篇评论受限时停止，不计作零评论，不请求下一篇',
+    profile: true, limit: 2,
+    respond: () => 403,
+    check(data, message, requests) {
+      assert.equal(requests.length, 1);
+      assert.equal(data.comments.length, 0);
+      assert.match(message, /已停止.*未取得可确认的评论结果.*未执行 1 篇/s);
+      assert.doesNotMatch(message, /失败|已完成|0 条评论|评论 0 条|任务未完成/);
+    },
+  },
+  {
     name: '主页批量采评两篇均明确为零，正常结束且不发评论请求',
     profile: true, limit: 2, pageCount: 0,
     respond: () => 403,
@@ -144,7 +209,8 @@ const cases = [
     check(data, message, requests) {
       assert.equal(requests.length, 2);
       assert.equal(data.comments.length, 1);
-      assert.match(message, /部分 1 篇/);
+      assert.match(message, /已停止.*1\/2.*已保留 1 条评论.*部分采集 1 篇/s);
+      assert.doesNotMatch(message, /失败|已完成|任务未完成/);
       assert.match(message, /未执行 1 篇/);
     },
   },
@@ -215,7 +281,7 @@ const cases = [
       ? { comments: [parent], cursor: 20, has_more: 1 } : 403,
     check(data, message) {
       assert.deepEqual(data.comments.map(row => row.commentId), [parent.cid]);
-      assert.match(message, /部分/);
+      assert.match(message, /已停止.*部分采集/s);
       assert.equal(data.notes[0].commentObservation.stopReason, 'access_denied');
     },
   },
@@ -234,11 +300,43 @@ async function check(scenario) {
     const requests = [];
     await context.route(/^https?:/, route => {
       const url = new URL(route.request().url());
+      if (scenario.modal && route.request().isNavigationRequest()) {
+        const withBadges = html => html
+          .replace('data-e2e="comment-item">', 'data-e2e="comment-item"><a href="/user/Test"><img alt="头像"></a>')
+          .replace('测试作者</a>', '<span>测试作者</span><div class="semi-tag">作者</div></a>')
+          .replace('</span></span></div>', '</span></span><div class="semi-tag">作者回复过</div></div>')
+          .replace('1天前', '1天前·重庆');
+        const pictureReply = withBadges(nestedRow).replace('一条回复', '<img width="120" src="https://p.douyinpic.com/reply.svg">')
+          .replace('<div class="semi-tag">作者回复过</div>', '')
+          .replace('<p>6</p>', '<p>0</p>');
+        const list = withBadges(visibleRow).replace('</div></section>', '<button onclick="this.outerHTML=document.querySelector(&quot;template&quot;).innerHTML">展开2条回复</button></div></section>');
+        const svg = n => '<div class="dySwiperSlide"><img src="https://p.douyinpic.com/' + n + '.svg"></div>';
+        return route.fulfill({ contentType: 'text/html', body: '<meta charset="utf-8">' +
+          '<div data-e2e-vid="123">' + visibleRow.replace(parent.cid, '999') + '</div>' +
+          '<div data-e2e="feed-active-video" data-e2e-vid="' + id + '">' +
+          '<a href="/user/Example"></a><div data-e2e="feed-video-nickname">@测试作者</div>' +
+          '<div data-e2e="video-desc">图文正文</div><div data-e2e="video-info">图文</div>' +
+          '<video></video>' + svg(1) + svg(2) + '<span data-e2e="video-player-digg">0</span>' +
+          '<button data-e2e="feed-comment-icon" onclick="this.nextElementSibling.hidden=false">110</button>' +
+          '<div hidden>' + list + '</div><template>' + pictureReply + nestedRow.replace(reply.cid, '7123456789012345613') + '</template></div>' });
+      }
+      if (scenario.modal && url.pathname === '/reply.svg') {
+        return new Promise(resolve => setTimeout(resolve, 700)).then(() => route.fulfill({
+          contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="320"/>',
+        }));
+      }
+      if (scenario.modal && url.hostname === 'p.douyinpic.com') {
+        return route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="320"/>' });
+      }
       if (scenario.profile && route.request().isNavigationRequest()) return route.fulfill({
         contentType: 'text/html', body: '<meta charset="utf-8"><div data-e2e="user-detail"><h1>测试作者</h1></div>' +
           '<div data-e2e="scroll-list"><a href="/video/' + id + '"><img alt="作品一">0<br>作品一</a>' +
           '<a href="/video/7123456789012345679"><img alt="作品二">13<br>作品二</a></div>',
       });
+      if (scenario.denyProfile && url.pathname.includes('/aweme/post/')) {
+        requests.push(url);
+        return route.fulfill({ status: 403 });
+      }
       if (url.pathname.includes('/aweme/post/')) return route.fulfill({
         json: { has_more: 0, aweme_list: [id, '7123456789012345679'].map(aweme_id => ({
           aweme_id, desc: '测试作品', statistics: { comment_count: scenario.pageCount ?? 10 },
@@ -259,15 +357,33 @@ async function check(scenario) {
       return route.fulfill(typeof response === 'number' ? { status: response } : { json: response });
     });
     const tab = context.pages()[0];
-    await tab.goto('https://www.douyin.com' + (scenario.profile ? '/user/MS4wLjABAAAAExample' : '/note/' + id));
+    await tab.goto('https://www.douyin.com' + (scenario.modal ? '/jingxuan/search/test?modal_id=' + id : scenario.profile ? '/user/MS4wLjABAAAAExample' : '/note/' + id));
     const click = name => tab.getByRole('button', { name, exact: true }).click();
     await click(scenario.profile ? '批量评论' : scenario.scan ? '评论图片' : '采集评论');
     const limit = scenario.profile || scenario.scan ? tab.locator('[role=dialog] input').first() : tab.getByRole('textbox', { name: '评论上限' });
     await limit.fill(String(scenario.limit ?? 3));
     if (scenario.allReplies) await tab.getByText('展开更多回复', { exact: true }).click();
     await click(scenario.scan ? '开始扫描' : '开始采集');
-    const status = tab.locator('.lgboom-dy-taskbar:is([data-task-state=done],[data-task-state=error]) > div');
+    const status = tab.locator('.lgboom-dy-taskbar:is([data-task-state=done],[data-task-state=error],[data-task-state=idle]) > div');
     await status.waitFor({ timeout: 60000 });
+    if (scenario.repair) {
+      // Both replies are visible on the second pass. Only the unsaved one consumes quota.
+      for (const outcome of ['0 → 1 / 2', '1 → 2 / 2 · 已补齐']) {
+        await click('采集评论');
+        await tab.locator('[role=dialog] select').selectOption(parent.cid);
+        await tab.getByRole('textbox', { name: '本楼回复上限' }).fill('1');
+        await click('开始采集');
+        if (outcome.startsWith('0')) {
+          const image = tab.locator('img[src$="reply.svg"]');
+          await image.waitFor({ state: 'attached' });
+          await click('暂停');
+          await tab.waitForFunction(() => document.querySelector('img[src$="reply.svg"]')?.complete);
+          await tab.getByRole('button', { name: '继续', exact: true }).waitFor({ timeout: 2000 });
+          await click('继续');
+        }
+        await status.filter({ hasText: outcome }).waitFor({ timeout: 12000 });
+      }
+    }
     if (scenario.repeatVisible) {
       await click('采集评论');
       await tab.getByRole('textbox', { name: '评论上限' }).fill('1');
@@ -277,14 +393,19 @@ async function check(scenario) {
     const message = await status.innerText();
     console.log(scenario.name, message.replaceAll('\n', ' '));
     if (scenario.checkDashboard) {
-      await tab.locator('.lgboom-dy-btn-group button').first().click();
-      await tab.getByText(/已保存到本机/).filter({ hasNotText: '部分采集' }).first().waitFor();
-      await tab.locator('.lgboom-dy-btn-group button:not([disabled])').first().waitFor();
+      await click('采集作品');
+      await tab.getByRole('status').filter({ hasText: /已读取图文.*已保存到本机/ }).waitFor();
     }
-    assert.doesNotMatch(message, /任务未完成/);
+    if (!scenario.denyProfile) assert.doesNotMatch(message, /任务未完成/);
     const popup = await context.newPage();
     await tab.bringToFront();
     await popup.goto('chrome-extension://' + new URL(worker.url()).host + '/popup.html');
+    if (scenario.denyProfile) {
+      scenario.check(message, requests);
+      await popup.locator('#btnExport').click();
+      await popup.getByText(/本机还没有数据/).waitFor({ timeout: 5000 });
+      return;
+    }
     const [download] = await Promise.all([popup.waitForEvent('download'), popup.locator('#btnExport').click()]);
     scenario.check(JSON.parse(readFileSync(await download.path(), 'utf8')), message, requests);
     if (scenario.checkDashboard) {

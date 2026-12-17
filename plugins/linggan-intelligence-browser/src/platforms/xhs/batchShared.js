@@ -1,4 +1,5 @@
-import { parseCount, extractNoteId } from '../../shared/utils.js';
+import { stopForXhsSlider } from './sliderObservation.js';
+import { parseObservedCount, parseCount, extractNoteId } from '../../shared/utils.js';
 import { readXhsSsrNoteDetailMap } from './ssrNoteMap.js';
 
 export const POPUP_SELECTORS = [
@@ -138,7 +139,15 @@ export function getActiveCommentsContext(root = document) {
       const commentItems = container.querySelectorAll?.('.parent-comment, .comment-item') || [];
       const text = readCommentMetaText(container);
       const hasMeta = /共\s*[\d,.]+(?:万|亿)?\s*条评论/.test(text) || /- THE END -/.test(text);
-      const hasExplicitEmptyState = /(暂无评论|还没有评论|还木有评论|还没有人评论|暂无回复)/.test(text);
+      const publicCommentCount = publicCommentCountFromText(text);
+      // Some details replace the entire comments list with this visible prompt.
+      // A bare footer action ("评论") or a phrase in a comment is not a count.
+      const hasExplicitEmptyState = !commentItems.length && !(publicCommentCount > 0) && (
+        publicCommentCount === 0
+        || /^(?:暂无评论|暂时没有评论|还没有评论|还木有评论|还没有人评论|暂无回复)/.test(text.trim())
+        || (container.matches?.('.comments-el .no-comments') === true
+          && /^这是一片荒地(?:点击评论)?$/.test(text.replace(/\s+/g, '')))
+      );
       const score = (scope === detailRoot ? 100 : 0)
         + (scopeIndex === 0 ? 30 : 0)
         + (commentItems.length > 0 ? 20 : 0)
@@ -152,7 +161,7 @@ export function getActiveCommentsContext(root = document) {
           hasCommentItems: commentItems.length > 0,
           hasCommentMeta: hasMeta,
           hasExplicitEmptyState,
-          publicCommentCount: publicCommentCountFromText(text),
+          publicCommentCount,
           text,
           score,
         };
@@ -182,6 +191,7 @@ export function shouldWaitForNoteState(pathname = window.location.pathname, note
 }
 
 export function isRiskControlPage() {
+  if (stopForXhsSlider(document)) return true;
   const href = window.location?.href || '';
   if (/captcha|verify|verification|security|safety|risk/i.test(href)) return true;
   if (/error_code=300017/i.test(href)) return true;
@@ -242,4 +252,21 @@ export function formatCompactCount(value) {
   if (n >= 100000000) return `${(n / 100000000).toFixed(n >= 1000000000 ? 0 : 1).replace(/\.0$/, '')}亿`;
   if (n >= 10000) return `${(n / 10000).toFixed(n >= 100000 ? 0 : 1).replace(/\.0$/, '')}万`;
   return String(Math.round(n));
+}
+
+// Keep the original page position and the ranking denominator before a user
+// removes rows or supplies links in a different order.
+export function selectXhsBatchCards(cards, limit, topByLikes) {
+  if (!topByLikes) return cards.slice(0, limit);
+  const ranked = cards.map((card, index) => ({
+    ...card, __likesParsed: parseObservedCount(card.likes), _discoveryOrder: card._discoveryOrder ?? index,
+  })).filter(card => card.__likesParsed !== null)
+    .sort((a, b) => b.__likesParsed - a.__likesParsed || a._discoveryOrder - b._discoveryOrder);
+  return ranked.slice(0, limit).map((card, index) => ({
+    ...card, __topRank: index + 1, rankedCount: ranked.length, candidateCount: cards.length,
+  })).sort((a, b) => a._discoveryOrder - b._discoveryOrder);
+}
+
+export function xhsRankLabel(card) {
+  return card.__topRank ? '点赞第 ' + card.__topRank + '/' + card.rankedCount : '';
 }

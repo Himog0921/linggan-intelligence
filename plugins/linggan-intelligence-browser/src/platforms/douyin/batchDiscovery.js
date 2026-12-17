@@ -435,6 +435,9 @@ export async function fetchDouyinProfileVideoPage(secUserId, { cursor = 0, count
   for (const url of urls) {
     try {
       const response = await fetchDouyinWithTimeout(url, { credentials: 'include' });
+      if ([401, 403, 429].includes(response.status)) {
+        throw Object.assign(new Error('HTTP ' + response.status), { code: 'access_denied' });
+      }
       if (!response.ok) {
         lastError = new Error(`HTTP ${response.status}`);
         continue;
@@ -448,6 +451,7 @@ export async function fetchDouyinProfileVideoPage(secUserId, { cursor = 0, count
           root: globalThis.document || null,
           href: globalThis.window?.location?.href || '',
         }) || new Error(`status_code=${statusCode}`);
+        if (isDouyinSecurityChallengeError(lastError)) throw lastError;
         continue;
       }
       return {
@@ -457,10 +461,7 @@ export async function fetchDouyinProfileVideoPage(secUserId, { cursor = 0, count
         sourceUrl: url,
       };
     } catch (err) {
-      if (isDouyinSecurityChallengeError(err)) {
-        lastError = err;
-        continue;
-      }
+      if (isDouyinSecurityChallengeError(err) || err?.code === 'access_denied') throw err;
       lastError = detectDouyinSecurityChallenge({
         root: globalThis.document || null,
         href: globalThis.window?.location?.href || '',
@@ -597,13 +598,15 @@ function getDouyinAwemeCoverCandidates(aweme = {}) {
 export function buildDouyinBatchTargetFromAweme(aweme = {}, index = 0) {
   const awemeId = String(aweme?.aweme_id || '').trim();
   if (!awemeId) return null;
+  const photo = Array.isArray(aweme.images) && aweme.images.length > 0;
   const coverCandidates = getDouyinAwemeCoverCandidates(aweme);
   const cover = coverCandidates[0] || '';
 
   return {
     key: awemeId,
     awemeId,
-    href: `https://www.douyin.com/video/${awemeId}`,
+    type: photo ? 'normal' : aweme.video ? 'video' : undefined,
+    href: 'https://www.douyin.com/' + (photo ? 'note/' : 'video/') + awemeId,
     titleHint: String(aweme?.desc || '').trim(),
     cover,
     coverImg: cover,
@@ -748,6 +751,31 @@ export async function discoverDouyinSearchTargets({
   return targets.slice(0, maxCount);
 }
 
+// General search renders non-link cards interspersed with advice and related searches.
+export function visibleWaterfall(entries, keyword) {
+  const cards = new Map();
+  for (const item of entries) {
+    const id = item.id?.match(/^waterfall_item_(\d{15,22})$/)?.[1];
+    if (!id || cards.has(id)) continue;
+    const rect = item.getBoundingClientRect();
+    const [kind, likes, ...lines] = item.innerText.trim().split(/\n+/);
+    const photo = kind === '图文';
+    if (!rect.width || (!photo && !/^(?:\d{1,2}:)?\d{1,2}:\d{2}$/.test(kind))) continue;
+    const author = lines.findIndex(line => line.startsWith('@'));
+    if (author < 1) continue;
+    const img = item.querySelector('img');
+    cards.set(id, { key: id, awemeId: id, type: photo ? 'normal' : 'video', cardOnly: true,
+      href: 'https://www.douyin.com/' + (photo ? 'note/' : 'video/') + id,
+      top: rect.top, left: rect.left, titleHint: lines.slice(0, author).join(' '),
+      authorHint: lines[author].slice(1).trim(), timeHint: lines[author + 1]?.replace(/^·\s*/, ''),
+      likes: /^\d+(?:\.\d+)?[万亿]?$/.test(likes) ? parseCount(likes) : null,
+      cover: img?.currentSrc || img?.src || '', searchKeyword: keyword, sourceUrl: 'dom.search_result' });
+  }
+  return sortDouyinVisualSearchEntries([...cards.values()]).map((row, index) => ({
+    ...row, orderIndex: index, candidateCount: cards.size,
+  }));
+}
+
 export function visibleProfileCards(links) {
   const cards = new Map();
   for (const link of links) {
@@ -755,19 +783,20 @@ export function visibleProfileCards(links) {
     if (!match || cards.has(match[2]) || !link.getBoundingClientRect().width) continue;
     const image = link.querySelector('img');
     const [count, ...lines] = link.innerText.trim().split(/\n+/);
-    const titleHint = lines.join(' ').trim() || image?.alt?.trim();
+    const titleHint = lines.join(' ').trim().replace(/^(?:\d+:)?\d{1,2}:\d{2}\s*\/\s*(?:\d+:)?\d{1,2}:\d{2}\s+/, '') || image?.alt?.trim();
     if (!titleHint) continue;
     cards.set(match[2], {
-      key: match[2], awemeId: match[2], href: link.href, titleHint,
+      key: match[2], awemeId: match[2], href: link.href, titleHint, orderIndex: cards.size,
       likes: /^\d+(?:\.\d+)?[万亿]?$/.test(count) ? parseCount(count) : null,
       type: match[1] === 'note' ? 'normal' : 'video',
       cover: image?.currentSrc || image?.src || '', cardOnly: true,
     });
   }
-  return [...cards.values()];
+  return [...cards.values()].map(card => ({ ...card, candidateCount: cards.size }));
 }
 
 export async function discoverDouyinBatchTargets({
+  manualCards = false,
   maxCount = 20,
   topByLikes = false,
   shouldStop = () => false,
@@ -777,6 +806,13 @@ export async function discoverDouyinBatchTargets({
   const searchContext = detectDouyinSearchBatchContext();
   const searchTabType = getDouyinSearchTabType();
   if (searchContext.stableSearchList) {
+    if (manualCards && !detectDouyinSecurityChallenge()) {
+      const cards = visibleWaterfall(document.querySelectorAll('#waterFallScrollContainer [id^="waterfall_item_"]'), searchContext.keyword);
+      if (cards.length) {
+        const ranked = topByLikes ? cards.filter(row => row.likes != null).sort((a, b) => b.likes - a.likes) : cards;
+        return ranked.slice(0, maxCount).map((row, index) => ({ ...row, rank: index + 1 }));
+      }
+    }
     let domTargets = [];
     try {
       domTargets = await discoverDouyinSearchTargetsFromDom({

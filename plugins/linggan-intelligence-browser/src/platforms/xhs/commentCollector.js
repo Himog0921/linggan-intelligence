@@ -1,4 +1,6 @@
-import { parseCount, getHighQualityImageCandidates } from '../../shared/utils.js';
+import { commentSample, observationOrigin } from '../../db/observations.js';
+import { repairReplies } from '../../shared/replyCoverage.js';
+import { parseCount, parseObservedCount, getHighQualityImageCandidates } from '../../shared/utils.js';
 import { normalizeXhsCommentId } from '../../db/recordNormalization.js';
 import { commentStore } from '../../db/commentStore.js';
 import { BATCH_CONFIG, COMMENT_DEPTH_MODE } from '../../shared/constants.js';
@@ -38,7 +40,7 @@ const TIME_TEXT_RE = /^(刚刚|\d+\s*分钟前|\d+\s*小时前|\d+\s*天前|昨�
 const INLINE_TIME_TEXT_RE = /(刚刚|\d+\s*分钟前|\d+\s*小时前|\d+\s*天前|昨天\s*\d{0,2}:?\d{0,2}|前天\s*\d{0,2}:?\d{0,2}|\d{1,2}[-/]\d{1,2}(?:\s+\d{1,2}:\d{2})?|\d{4}[-/年]\d{1,2}(?:[-/月]\d{1,2})?(?:日)?(?:\s+\d{1,2}:\d{2})?)/;
 
 function hasXhsCollectionRiskSignal() {
-  return detectCaptcha() || isRiskControlPage();
+  return isRiskControlPage() || detectCaptcha();
 }
 
 async function waitForCondition(predicate, timeout = 500, interval = 80) {
@@ -416,7 +418,56 @@ async function attachCommentTimeEvidence(result = {}, { noteId = '', apiProbe = 
   return result;
 }
 
+// THE END describes the main list. The last reply control can disappear
+// before its rows arrive, even when no other expand button remains.
+async function waitForReplyRows(kind, beforeCount, findParent, shouldStop) {
+  if (kind === 'dom_reveal_reply') return waitForPageSettle(420);
+  await waitForCondition(() => shouldStop()
+    || findParent()?.querySelectorAll('.comment-item.comment-item-sub').length > beforeCount,
+  DEFAULT_DOM_TOP_UP_SETTLE_MS, 100);
+}
+
+async function repairXhsThread({ noteId, noteUrl, repairRoot, maxTotal, shouldStop, waitIfPaused }) {
+  const valid = () => !shouldStop() && !detectCaptcha() && !isRiskControlPage()
+    && strictNoteIdFromLocation(window.location.href) === noteId;
+  return repairReplies(commentStore, noteId, repairRoot, async known => {
+    if (!valid()) return '作品已切换或页面受限';
+    const scope = getActiveCommentsContext().container;
+    const findParent = () => [...(scope?.querySelectorAll('.parent-comment') || [])].find(node =>
+      normalizeXhsCommentId(readDomCommentId(findMainCommentItem(node))) === repairRoot);
+    if (!findParent()) return '请滚动到该主评后重试';
+    const available = () => valid() && scope === getActiveCommentsContext().container;
+    const seen = new Set();
+    while (available()) {
+      await waitIfPaused();
+      if (!available()) break;
+      const parent = findParent();
+      if (!parent) return '请滚动到该主评后重试';
+      const rows = [];
+      for (const el of parent.querySelectorAll('.comment-item.comment-item-sub')) {
+        if (maxTotal && seen.size >= maxTotal) break;
+        const row = parseCommentNode(el);
+        if (!row || !readDomCommentId(el) || known.has(row.commentId) || seen.has(row.commentId)) continue;
+        seen.add(row.commentId);
+        rows.push({ ...row, platform: 'xhs', noteId, noteUrl, parentCommentId: repairRoot,
+          rootCommentId: repairRoot, level: 2, sourceTier: 'dom' });
+      }
+      if (rows.length) await commentStore.bulkUpsert(rows);
+      if (!available() || (maxTotal && seen.size >= maxTotal)) break;
+      const action = await expandNextReply(parent, {
+        shouldStop: () => !available() || findParent() !== parent, waitIfPaused,
+        waitAfterAction: ({ kind, beforeCount }) =>
+          waitForReplyRows(kind, beforeCount, findParent, () => !available()),
+      });
+      if (!action.acted && findParent() === parent) break;
+    }
+    return available() ? '' : '已停止或作品已切换';
+  }, shouldStop);
+}
+
 export async function collectComments({
+  repairRoot,
+  observationSource,
   noteId = '',
   noteUrl = '',
   commentSessionKey = '',
@@ -437,6 +488,7 @@ export async function collectComments({
   executionPolicy = {},
   expandSampledReplies = false,
 } = {}) {
+  if (repairRoot && !taskSpec) return repairXhsThread({ noteId, noteUrl, repairRoot, maxTotal, shouldStop, waitIfPaused });
   const commentMode = taskSpec?.commentMode;
   const readPublicCommentCount = () => {
     if (!expandSampledReplies) return publicCommentCount;
@@ -481,6 +533,22 @@ export async function collectComments({
       }
     : null;
   if (sampleReplyLimit) maxTotal = Math.min(maxTotal || 30, 30);
+  async function finish(result) {
+    if (persist && result.targetIdentity === 'matched') {
+      await commentStore.observe({
+        platform: 'xhs', noteId, collectionRunId, origin: observationSource || observationOrigin(taskSpec),
+        limit: maxTotal, depth: [commentDepthMode, maxSubComments, Boolean(expandSampledReplies)],
+        sort: 'platform', incremental: Boolean(incrementalBudget),
+        pageCount: result.publicCommentCount, partial: result.collectionState !== 'complete',
+        stopReason: result.explicitEmptyState ? 'explicit_empty_state' : result.stopReason,
+        rows: commentSample(result.comments || []),
+      });
+    }
+    if (emitReceipt) {
+      result.lingganDelivery = await emitCollectorReceipt('comments', result, { platform: 'xhs', noteId, options: { maxTotal, maxSubComments, commentDepthMode, taskSpec } });
+    }
+    return result;
+  }
   const diagnose = createCommentDiagnostics(budgetState, Boolean(taskSpec?.collectionRunRef));
   const budgetShouldStop = () => shouldStop() || Boolean(budgetState && Date.now() >= budgetState.deadline);
   const actionGate = createCommentActionGate({
@@ -509,7 +577,8 @@ export async function collectComments({
     actionGate,
     publicCommentCount,
   });
-  if (apiResult.stopReason === 'risk_control' || (!apiResult.needsDomContinuation && (apiResult.apiObserved || apiResult.total > 0))) {
+  if (apiResult.stopReason === 'risk_control' || apiResult.stopReason === 'explicit_empty_state'
+      || (!apiResult.needsDomContinuation && (apiResult.apiObserved || apiResult.total > 0))) {
     const result = await attachCommentTimeEvidence(withCommentCollectionReceipt({
       total: apiResult.total,
       comments: apiResult.comments,
@@ -520,10 +589,7 @@ export async function collectComments({
       noteId,
       apiProbe: apiResult.probe,
     });
-    if (emitReceipt) {
-      result.lingganDelivery = await emitCollectorReceipt('comments', result, { platform: 'xhs', noteId, options: { maxTotal, maxSubComments, commentDepthMode, taskSpec } });
-    }
-    return result;
+    return finish(result);
   }
 
   if (apiResult.needsDomContinuation) {
@@ -551,6 +617,7 @@ export async function collectComments({
     commentDepthMode,
     collectionRunId,
     initialComments: apiResult.comments,
+    publicCommentCount,
     initialIdentityReliable: apiResult.traversal?.identityReliable !== false,
     persist,
     actionGate,
@@ -566,10 +633,7 @@ export async function collectComments({
     incrementalBudget,
     commentMode,
   });
-  if (emitReceipt) {
-    normalizedResult.lingganDelivery = await emitCollectorReceipt('comments', normalizedResult, { platform: 'xhs', noteId, options: { maxTotal, maxSubComments, commentDepthMode, taskSpec } });
-  }
-  return normalizedResult;
+  return finish(normalizedResult);
 }
 
 function strictNoteIdFromLocation(value = '') {
@@ -599,7 +663,8 @@ function withCommentCollectionReceipt(result = {}, {
 } = {}) {
   const context = getActiveCommentsContext();
   const total = Number(result?.total ?? (Array.isArray(result?.comments) ? result.comments.length : 0)) || 0;
-  const explicitEmptyState = total === 0 && !context?.hasCommentItems && context?.hasExplicitEmptyState === true;
+  const explicitEmptyState = total === 0 && context.hasExplicitEmptyState && !(publicCommentCount > 0)
+    && !['manual_stop', 'risk_control'].includes(result.stopReason);
   const stopReason = String(result?.stopReason || '').trim()
     || (explicitEmptyState ? 'explicit_empty_state' : 'collector_returned_partial');
   const targetIdentity = resolveXhsCommentTargetIdentity({
@@ -804,6 +869,10 @@ async function collectCommentsViaApi({
       break;
     }
 
+    if (!allComments.length && !incrementalBudget && !(observedPublicCommentCount > 0)
+        && getActiveCommentsContext().hasExplicitEmptyState && strictNoteIdFromLocation(window.location.href) === noteId) {
+      return { total: 0, comments: [], apiObserved, stopReason: 'explicit_empty_state', probe: apiProbePayload() };
+    }
     diagnose('api', { captured: allComments.length, repeatedApiPages });
     let foundNew = false;
     let hydrationActionsPerformed = 0;
@@ -996,14 +1065,9 @@ async function collectCommentsViaApi({
           waitIfPaused,
           shouldStop,
           waitBeforeAction: () => actionGate.before({ kind: 'dom_expand_reply' }),
-          waitAfterAction: async ({ beforeCount }) => {
-            await waitForCondition(() => {
-              const signals = readCommentSignalsSafe(resolveContainer() || container);
-              return expandableTarget.parentEl.querySelectorAll('.comment-item.comment-item-sub').length > beforeCount
-                || signals.hasEndMarker
-                || !signals.hasExpandableReplies;
-            }, DEFAULT_DOM_TOP_UP_SETTLE_MS, 140);
-            await actionGate.after({ kind: 'dom_expand_reply' });
+          waitAfterAction: async ({ kind, beforeCount }) => {
+            await waitForReplyRows(kind, beforeCount, () => expandableTarget.parentEl, shouldStop);
+            await actionGate.after({ kind });
           },
         });
         if (expanded.acted) continue;
@@ -1117,6 +1181,7 @@ async function collectCommentsFromDom({
   commentDepthMode = COMMENT_DEPTH_MODE.TWO_LEVEL,
   collectionRunId = '',
   initialComments = [],
+  publicCommentCount = null,
   initialIdentityReliable = true,
   persist = true,
   actionGate = createCommentActionGate({ shouldStop, waitIfPaused }),
@@ -1187,6 +1252,10 @@ async function collectCommentsFromDom({
       break;
     }
 
+    if (!allComments.length && !incrementalBudget && !(publicCommentCount > 0)
+        && getActiveCommentsContext().hasExplicitEmptyState) {
+      return { total: 0, comments: [], stopReason: 'explicit_empty_state' };
+    }
     diagnose('dom', { captured: allComments.length });
     const scannedSurface = getCommentSurfaceFingerprint(container);
     const parentComments = container.querySelectorAll('.parent-comment');
@@ -1214,6 +1283,8 @@ async function collectCommentsFromDom({
         mainComment.parentCommentId = '';
         mainComment.rootCommentId = mainComment.commentId;
         mainComment.level = 1;
+        const declared = parentEl.querySelector('div.show-more')?.innerText?.match(/展开\s*(\d+)\s*条回复/);
+        if (declared && !parentEl.querySelector('.comment-item-sub')) mainComment.reportedReplyCount = Number(declared[1]);
         mainComment.replyToCommentId = '';
         mainComment.replyToUserName = '';
         mainComment.sortMode = 'unknown';
@@ -1317,13 +1388,9 @@ async function collectCommentsFromDom({
           waitIfPaused,
           shouldStop,
           waitBeforeAction: () => actionGate.before({ kind: 'dom_expand_reply' }),
-          waitAfterAction: async ({ beforeCount }) => {
-            await waitForCondition(() => {
-              const current = resolveContainer() || container;
-              return expandableTarget.parentEl.querySelectorAll('.comment-item.comment-item-sub').length > beforeCount
-                || !readCommentSignalsSafe(current).hasExpandableReplies;
-            }, DEFAULT_DOM_TOP_UP_SETTLE_MS, 140);
-            await actionGate.after({ kind: 'dom_expand_reply' });
+          waitAfterAction: async ({ kind, beforeCount }) => {
+            await waitForReplyRows(kind, beforeCount, () => expandableTarget.parentEl, shouldStop);
+            await actionGate.after({ kind });
           },
         });
         diagnose('dom_reply', { captured: allComments.length, action: expanded.reason });
@@ -1490,14 +1557,18 @@ export async function collectCommentImages({
     const candidates = [...new Set(sources.flatMap(getHighQualityImageCandidates))];
     const url = candidates[0];
     if (!url) return false;
-    const key = commentImageKey(url);
+    const item = img.closest?.('.comment-item');
+    const parent = item?.closest?.('.parent-comment');
+    const commentId = normalizeXhsCommentId(readDomCommentId(item));
+    const rootCommentId = normalizeXhsCommentId(readDomCommentId(findMainCommentItem(parent)));
+    const key = commentId + '/' + commentImageKey(url);
     pageOrder.add(key);
     const existing = imagesByKey.get(key);
     if (existing) {
       existing.candidates = [...new Set([...existing.candidates, ...candidates])];
       return false;
     }
-    imagesByKey.set(key, { url, candidates, originalUrl: sources[0] });
+    imagesByKey.set(key, { commentId, rootCommentId, url, candidates, originalUrl: sources[0] });
     return true;
   }
   let noNewCount = 0;
@@ -1801,8 +1872,8 @@ export function parseCommentNode(el) {
     || el.querySelector('.like .count')
     || el.querySelector('[class*="like"] .count')
     || el.querySelector('.comment-like .count');
-  const likesText = normalizeInlineText(likesEl?.textContent || parsedTail.likeText || '0');
-  const likes = parseLikeCount(likesText);
+  const likesText = normalizeInlineText(likesEl?.textContent || parsedTail.likeText || '');
+  const likes = parseObservedCount(likesText);
   const timeEl = [...(el.querySelectorAll?.('span') || [])].find((span) => isTimeText(span.textContent));
   const timeText = normalizeInlineText(timeEl?.textContent || parsedTail.timeText || '');
   const ipLocation = normalizeInlineText(el.querySelector('.date .location')?.textContent || parsedTail.ipLocation || '');
@@ -1877,14 +1948,6 @@ export function parseCommentNode(el) {
       rawSource: 'xhs.comments.dom.structured-body',
     }),
   };
-}
-
-/**
- * 解析点赞数（支持 "1.2万" 格式）
- */
-function parseLikeCount(text) {
-  if (!text || text === '赞') return 0;
-  return parseCount(text);
 }
 
 /**

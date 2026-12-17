@@ -129,7 +129,7 @@ export function createDouyinPlatformAdapter(options = {}) {
             canCollectSecondary: isDetailPage || page.type === 'profile',
             canCollectAuthor: page.type === 'profile',
             canCollectComments: isDetailPage,
-            canDownloadCommentImages: isStrictDetail,
+            canDownloadCommentImages: isDetailPage,
             canBatchNotes: page.type === 'profile' || (page.type === 'search' && Boolean(searchContext.stableSearchList)),
             canBatchComments: page.type === 'profile' || (page.type === 'search' && Boolean(searchContext.stableSearchList)),
             secondaryAction: isDetailPage ? 'comment' : (page.type === 'profile' ? 'author' : 'none'),

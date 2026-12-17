@@ -5,6 +5,7 @@ import {
   createXhsPageController,
   formatXhsDetailDeliveryMessage,
 } from '../src/content/xhsPageController.js';
+import { prepareDiscoveryReview } from '../src/linggan/manualBatch.js';
 import { TASK_STATE } from '../src/shared/constants.js';
 
 function createControllerHarness(overrides = {}) {
@@ -270,6 +271,44 @@ test('detail receipt formatting keeps a terminal lane visible instead of collaps
   });
 });
 
+test('manual discovery reviews the bounded list before saving and cancel never submits', async t => {
+  const saved = { window: globalThis.window, document: globalThis.document };
+  t.after(() => Object.assign(globalThis, saved));
+  const base = 'https://www.xiaohongshu.com/user/profile/' + 'a'.repeat(24);
+  globalThis.window = { location: new URL(base) };
+  globalThis.document = {};
+  const rows = ['b','c','d'].map((n,i) => ({ noteId:n.repeat(24), likes:i ? null : 0 }));
+  const writes = [];
+  let choice = null;
+  const { controller } = createControllerHarness({
+    showBatchSettingsDialog: async () => ({ count:2, reviewTargets:true }),
+    discoverSurface: async () => rows,
+    prepareDiscoveryReview: () => prepareDiscoveryReview(async dialog => {
+      assert.equal(dialog.fields.length, 3);
+      assert.equal(dialog.confirmText, '保存所选摘要');
+      assert.match(dialog.fields[1].helpText, /0 赞/);
+      assert.match(dialog.fields[2].helpText, /点赞未知/);
+      return choice;
+    }),
+    submitDiscovery: async cards => { writes.push(cards); return { delivery:'local' }; },
+  });
+  const run = () => controller.handleButtonClick({target:{closest: () => ({
+    dataset: { action:'discoverSurface', params: JSON.stringify({ mode:'profile' }) },
+  })}});
+  assert.equal((await run()).state, 'cancelled');
+  choice = {};
+  assert.equal((await run()).state, 'cancelled');
+  assert.equal(writes.length, 0);
+  choice = { [rows[0].noteId]: true };
+  assert.equal((await run()).success, true);
+  const link = base + '/' + rows[1].noteId;
+  choice = { links:link + ' ' + link };
+  assert.equal((await run()).success, true);
+  choice = { links:base + '/' + rows[2].noteId };
+  assert.match((await run()).message, /不在当前名单/);
+  assert.deepEqual(writes, [[rows[0]], [rows[1]]]);
+});
+
 test('current-surface discovery submits only after its bounded page reader has returned cards', async () => {
   const originalWindow = globalThis.window;
   const originalDocument = globalThis.document;
@@ -452,4 +491,30 @@ test('profile actions finish locally without claiming remote acceptance or leavi
     globalThis.window = originalWindow;
     globalThis.document = originalDocument;
   }
+});
+
+test('manual search decodes the displayed keyword and counts candidates before selection', async t => {
+  const saved = { window: globalThis.window, document: globalThis.document };
+  t.after(() => Object.assign(globalThis, saved));
+  const term = '读写障碍';
+  const location = new URL('https://www.xiaohongshu.com/search_result');
+  location.searchParams.set('keyword', encodeURIComponent(term));
+  globalThis.window = { location };
+  globalThis.document = {};
+  const rows = ['b','c','d'].map((n,i) => ({ noteId:n.repeat(24), _discoveryOrder:i }));
+  let savedResult;
+  const { controller } = createControllerHarness({
+    showBatchSettingsDialog: async () => ({ count:2, reviewTargets:true }),
+    discoverSurface: async () => rows,
+    prepareDiscoveryReview: () => async cards => [cards[1]],
+    submitDiscovery: async (cards, context) => { savedResult = { cards, context }; return { delivery:'local' }; },
+  });
+  const result = await controller.handleButtonClick({target:{closest: () => ({
+    dataset: { action:'discoverSurface', params: JSON.stringify({ mode:'search' }) },
+  })}});
+  assert.equal(result.success, true);
+  assert.deepEqual(savedResult.cards, [rows[1]]);
+  assert.equal(savedResult.context.query, term);
+  assert.equal(savedResult.context.candidateCount, 2);
+  assert.equal(savedResult.context.batchSelectionMode, 'search_order');
 });

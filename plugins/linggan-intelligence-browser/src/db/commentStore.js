@@ -1,3 +1,5 @@
+import { recordCommentObservation, observationTables, forgetComment, clearObservations } from './observations.js';
+import { replyCoverage } from '../shared/replyCoverage.js';
 import { collectorStore } from './collectorStore.js';
 import db from './index.js';
 import { normalizeCommentRecord, normalizeXhsCommentId } from './recordNormalization.js';
@@ -18,11 +20,34 @@ function keepApiComment(existing, incoming) {
     && (incoming.sourceTier === 'dom' || incoming.qualityReason === 'visible_comments_only');
 }
 
+export function mergeComment(existing, incoming) {
+  if (!existing) return incoming;
+  const preferApi = keepApiComment(existing, incoming);
+  const next = { ...(preferApi ? existing : incoming) };
+  const fallback = preferApi ? incoming : existing;
+  if (next.likes == null && fallback.likes != null) {
+    next.likes = fallback.likes;
+    next.likeText = fallback.likeText;
+  }
+  for (const key of ['reportedReplyCount', 'text', 'time', 'publishedAtText', 'publishedAt',
+    'authorId', 'author', 'profileUrl', 'location', 'ipLocation', 'replyToUserName',
+    'images', 'commentImageUrls', 'commentEmojiUrls', 'repairHistory']) {
+    if ((next[key] == null || next[key] === '' || next[key]?.length === 0) && fallback[key] != null) {
+      next[key] = fallback[key];
+    }
+  }
+  return next;
+}
+
 function byIdentity(rows) {
   const result = new Map();
   for (const row of rows) {
     const identity = key(row);
-    if (!keepApiComment(result.get(identity), row)) result.set(identity, row);
+    // Correct old XHS DOM rows before merging aliases. Never overwrite a
+    // measured API zero or a literal '0' shown on the page.
+    const labelOnly = (row.platform || 'xhs') === 'xhs' && row.sourceTier === 'dom'
+      && row.likes === 0 && row.likeText === '赞';
+    result.set(identity, mergeComment(result.get(identity), labelOnly ? { ...row, likes: null } : row));
   }
   return result;
 }
@@ -44,6 +69,7 @@ function uniqueComments(rows) {
 }
 
 export const commentStore = collectorStore('comments', {
+  observe: recordCommentObservation,
   async upsert(comment) {
     await this.bulkUpsert([comment]);
   },
@@ -62,11 +88,8 @@ export const commentStore = collectorStore('comments', {
       for (const [identity, comment] of incoming) {
         const existing = existingMap.get(identity);
         if (existing) {
-          if (!keepApiComment(existing, comment)) {
-            // Preserve the indexed legacy spelling so its sibling stays discoverable.
-            // Consumers receive the canonical ID through normalizeCommentRecord.
-            toUpdate.push({ ...comment, id: existing.id, commentId: existing.commentId });
-          }
+          // Retain indexed spelling so legacy aliases stay discoverable.
+          toUpdate.push({ ...mergeComment(existing, comment), id: existing.id, commentId: existing.commentId });
         } else {
           toAdd.push(comment);
         }
@@ -99,6 +122,15 @@ export const commentStore = collectorStore('comments', {
     return uniqueComments(comments);
   },
 
+  async coverage(noteId, selectedRoot) {
+    return replyCoverage(await this.getByNoteId(noteId), selectedRoot);
+  },
+
+  async recordRepair(noteId, rootId, event) {
+    const root = (await this.getByNoteId(noteId)).find(row => row.commentId === rootId && row.level === 1);
+    if (root) await db.comments.update(root.id, { repairHistory: [...(root.repairHistory || []), event] });
+  },
+
   async getByNoteId(noteId) {
     const comments = await db.comments.where('noteId').equals(noteId).toArray();
     return uniqueComments(comments);
@@ -107,7 +139,7 @@ export const commentStore = collectorStore('comments', {
   async getByCollectionRunId(collectionRunId) {
     const id = String(collectionRunId || '').trim();
     if (!id) return [];
-    const comments = await db.comments.where('collectionRunId').equals(id).toArray();
+    const comments = await db.comments.filter(row => row.collectionRunId === id).toArray();
     return uniqueComments(comments);
   },
 
@@ -126,16 +158,20 @@ export const commentStore = collectorStore('comments', {
   },
 
   async deleteById(id) {
-    await db.transaction('rw', db.comments, async () => {
+    await db.transaction('rw', db.comments, ...observationTables, async () => {
       const row = await db.comments.get(id);
       if (!row) return;
+      await forgetComment(row);
       const ids = aliases(normalizeCommentRecord(row));
       await db.comments.where('commentId').anyOf(ids).and(other => key(other) === key(row)).delete();
     });
   },
 
   async clear() {
-    await db.comments.clear();
+    await db.transaction('rw', db.comments, ...observationTables, async () => {
+      await db.comments.clear();
+      await clearObservations('comments');
+    });
   },
 
   async count() {

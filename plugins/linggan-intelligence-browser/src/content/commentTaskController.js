@@ -1,3 +1,5 @@
+import { manualCommentFeedback } from '../shared/commentDelivery.js';
+
 export function createCommentTaskController({
   collectComments,
   showToast,
@@ -156,6 +158,7 @@ export function createCommentTaskController({
     },
 
     async start({
+      repairRoot,
       noteId = '',
       noteUrl = '',
       maxTotal = 0,
@@ -207,6 +210,7 @@ export function createCommentTaskController({
 
       try {
         const result = await collectComments({
+          ...(repairRoot ? { repairRoot } : {}),
           noteId: safeNoteId,
           noteUrl: safeNoteUrl,
           maxTotal: safeMaxTotal,
@@ -244,6 +248,12 @@ export function createCommentTaskController({
           taskSpec,
         });
 
+        if (result?.repairMessage) {
+          publishProgress({ taskState: shouldStop() ? 'idle' : 'done', current: result.total, message: result.repairMessage });
+          showToast(result.repairMessage, result.repaired && !shouldStop() ? 'success' : 'warning');
+          cleanup(activeTask);
+          return result;
+        }
         const total = Number(result?.total || 0);
         if (task === activeTask) {
           activeTask.collectedCount = nonNegativeInteger(total);
@@ -282,16 +292,11 @@ export function createCommentTaskController({
             : (invalidTarget
               ? `目标笔记身份不一致（${countText}）`
               : `${countText}，${reason}`);
-          publishProgress({
-            taskState: 'done',
-            current: total,
-            total: finalProgressTotal,
-            message: `${complete ? '评论采集完成' : (invalidTarget ? '评论采集未接纳' : '评论部分采集')}：${completion}`,
-          });
-          showToast(
-            `${complete ? '评论采集完成' : (invalidTarget ? '评论采集未接纳' : '评论部分采集')}：${completion}`,
-            complete ? 'success' : (invalidTarget ? 'error' : 'warning'),
-          );
+          const delivery = taskSpec ? null : manualCommentFeedback(result);
+          const label = complete ? '评论采集完成' : invalidTarget ? '评论采集未接纳' : '评论部分采集';
+          const message = label + '，' + completion + (delivery ? '。' + delivery.text : '');
+          publishProgress({ taskState: 'done', current: total, total: finalProgressTotal, message });
+          showToast(message, invalidTarget ? 'error' : complete && (!delivery || delivery.accepted) ? 'success' : 'warning');
         }
         cleanup(activeTask);
         return result;

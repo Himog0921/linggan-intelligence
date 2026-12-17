@@ -30,28 +30,40 @@ export const localExecutionStore = {
     await db.collectionRuns.put(run);
     return run;
   },
+  async latestManual(platform, taskType, page) {
+    return db.collectionRuns.orderBy('startedAt').reverse()
+      .filter(row => row.platform === platform && row.taskType === taskType && row.manualScope?.page === page)
+      .first();
+  },
   async getById(id = '') { return db.collectionRuns.get(text(id)); },
   async getLatestByExternalTaskId(externalTaskId = '') {
     const id = text(externalTaskId); if (!id) return null;
-    const runs = await db.collectionRuns.where('externalTaskId').equals(id).toArray();
-    return runs.sort((a, b) => Number(b.startedAt || 0) - Number(a.startedAt || 0))[0] || null;
+    // Existing profiles index startedAt, not externalTaskId. Check the newest
+    // matching run even if terminal so an older pause cannot revive a closed task.
+    return (await db.collectionRuns.orderBy('startedAt').reverse()
+      .filter(run => run.externalTaskId === id).first()) || null;
   },
   async getLatestResumableByExternalTaskId(externalTaskId = '', { taskType = '' } = {}) {
     const run = await this.getLatestByExternalTaskId(externalTaskId);
     return run && (!taskType || text(run.taskType) === text(taskType)) && !terminal(run.status) ? run : null;
   },
-  async updateById(id = '', patch = {}) {
-    const current = await this.getById(id); if (!current) return null;
-    const next = normalize({ ...current, ...patch, collectionRunId: text(id), createdAt: current.createdAt }, true);
-    await db.collectionRuns.put(next); return next;
+  async updateById(id = '', patch = {}, heartbeat = false) {
+    // The discovery heartbeat and the first target checkpoint can start together.
+    // Read inside the write transaction so neither restores a stale whole row.
+    return db.transaction('rw', db.collectionRuns, async () => {
+      const current = await this.getById(id);
+      if (!current || (heartbeat && terminal(current.status))) return current || null;
+      const next = normalize({ ...current, ...patch, collectionRunId: text(id), createdAt: current.createdAt }, true);
+      await db.collectionRuns.put(next);
+      return next;
+    });
   },
   async markDone(id, patch = {}) { return this.updateById(id, { ...patch, status: 'done', finishedAt: now() }); },
   async markStopped(id, patch = {}) { return this.updateById(id, { ...patch, status: 'stopped', finishedAt: now() }); },
   async markPaused(id, patch = {}) { return this.updateById(id, { ...patch, status: 'paused', finishedAt: undefined }); },
   async markFailed(id, error, patch = {}) { return this.updateById(id, { ...patch, status: 'failed', error: text(error?.message || error), finishedAt: now() }); },
   async markHeartbeat(id, timestamp = now(), patch = {}) {
-    const current = await this.getById(id); if (!current || terminal(current.status)) return current;
-    return this.updateById(id, { ...patch, lastHeartbeatAt: Number.isFinite(Number(timestamp)) ? Number(timestamp) : now() });
+    return this.updateById(id, { ...patch, lastHeartbeatAt: Number.isFinite(Number(timestamp)) ? Number(timestamp) : now() }, true);
   },
 };
 

@@ -384,9 +384,12 @@ async function getLingganStatus() {
  */
 async function reportStationStatus() {
   if (PUBLIC_BROWSER_ORIGIN) {
-    return (await browserConnection())?.status || {
+    const connection = await browserConnection();
+    if (!connection?.status) return {
       success: true, stationState: 'unpaired', authorizationMessage: '请在执行工位生成连接码。',
     };
+    const deliverySummary = await localProducerOutbox.deliverySummary(connection.installKey).catch(() => null);
+    return { ...connection.status, deliverySummary };
   }
   const readiness = await readLingganLocalReadiness();
   const pluginVersion = chrome.runtime.getManifest().version;
@@ -462,6 +465,7 @@ async function reportStationStatus() {
     stationState: checkIn.state || 'unknown',
     stationName: checkIn.stationDisplayName || '',
     stationAccepting: checkIn.stationAccepting,
+    xhsCooldownUntilMs: (await chrome.storage.local.get('xhsCooldown')).xhsCooldown?.[installKey] ?? null,
     installationRef: checkIn.installationRef || '',
     authorizationMessage: checkIn.message,
   };
@@ -945,18 +949,30 @@ async function verifyClaimedTaskAccount(tabId, claim) {
   return { ...claimedTaskAccountDecision(report), accountRef: report?.reported === true ? report.accountRef : null };
 }
 
+async function recordXhsRisk(options) {
+  const report = await reportLingganDetailPageRiskSignal(options);
+  if (report.reported && report.cooldownUntilMs) {
+    const { installKey } = options;
+    if (PUBLIC_BROWSER_ORIGIN) await saveBrowserStatus(installKey, { xhsCooldownUntilMs: report.cooldownUntilMs });
+    else await chrome.storage.local.set({ xhsCooldown: { [installKey]: report.cooldownUntilMs } });
+  }
+  return report;
+}
+
 async function reportClaimedTaskRisk(tabId, claim, installKey, installationCredential) {
   const page = await chrome.tabs.sendMessage(tabId, {
     action: LINGGAN_RUNTIME_ACTION.OBSERVE_CLAIMED_TASK_RISK,
   }).catch(() => null);
   const observation = page?.success === true ? page.observation : null;
   if (!observation || observation.signal !== 'risk_control_interstitial') return { riskObserved: false };
-  const report = await reportLingganDetailPageRiskSignal({
-    installKey, installationCredential, taskId: claim?.taskId,
-    riskSignalId: crypto.randomUUID(), detectorVersion: observation.detectorVersion,
+  const slider = observation.detectorVersion === 'xhs-slider.v1';
+  const detail = claim?.taskSpec?.capabilitiesRequested?.[0] === 'content_detail';
+  const report = await recordXhsRisk({
+    installKey, installationCredential, taskId: slider && !detail ? undefined : claim?.taskId,
+    riskSignalId: observation.riskSignalId || crypto.randomUUID(), detectorVersion: observation.detectorVersion,
     health: claim?.health,
   });
-  return { riskObserved: report.reported === true, cooldownActive: report.cooldownActive === true };
+  return { riskObserved: slider || report.reported === true, reported: report.reported, cooldownActive: report.cooldownActive === true };
 }
 
 async function enqueueCachedLane({ entry, taskSpec, sessions, outbox, queue, queueMedia, deliveryNotBefore = null }) {
@@ -1575,8 +1591,8 @@ async function runDispatchedTask() {
       return requeueClaimedTaskFailure({
         claim: { ...claim, health: readiness.health }, installKey,
         state: 'account_observation_blocked',
-        message: pageRisk.cooldownActive
-          ? '页面连续出现风控提示；当前插件已自动暂停接单 12 小时。'
+        message: !pageRisk.reported ? '页面要求安全验证，采集已停止。工位冷却状态未确认。' : pageRisk.cooldownActive
+          ? '此工位的小红书接单已冷却 12 小时，抖音不受影响。'
           : '页面出现风控提示；已停止当前采集，继续观察同一插件的风险信号。',
       });
     }
@@ -1803,6 +1819,17 @@ chrome.runtime.onMessage.addListener((message = {}, sender, sendResponse) => {
       return recordSelectorHealthReport(message.snapshot, {
         platform: sourcePlatform,
         storage: chrome.storage.local,
+      });
+    }
+    if (action === LINGGAN_RUNTIME_ACTION.REPORT_XHS_SLIDER) {
+      if (platformForSenderUrl(sender?.tab?.url || sender?.url || '') !== 'xhs') {
+        return { reported: false, reasonCode: 'risk_signal_source_invalid' };
+      }
+      const installKey = await producerInstanceId();
+      return recordXhsRisk({
+        installKey, installationCredential: await installationCredentialFor(installKey),
+        riskSignalId: message.riskSignalId, detectorVersion: 'xhs-slider.v1',
+        health: (await readLingganLocalReadiness()).health,
       });
     }
     if (action === LINGGAN_RUNTIME_ACTION.REPORT_ACCOUNT_ELIGIBILITY) {

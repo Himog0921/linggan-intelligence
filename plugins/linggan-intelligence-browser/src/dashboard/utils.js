@@ -106,6 +106,7 @@ export function formatQualityReasonLabel(value = '') {
     dom_marker_ip_fallback: 'IP 回退 DOM 标记',
     render_user_mismatch: '渲染态用户不匹配',
     surface_card_only: '仅列表摘要',
+    local_surface_seed: '仅列表摘要',
     visible_comments_only: '仅页面已加载评论',
   };
   if (labelMap[reason]) return labelMap[reason];
@@ -197,6 +198,21 @@ export function getTabLabel(tab) {
   return labels[tab] || tab;
 }
 
+function discoveryColumns(rows, isAllDouyin) {
+  const columns = [];
+  if (isAllDouyin || rows.some(row => row.searchKeyword)) {
+    columns.push({ key: 'searchKeyword', label: '搜索词' });
+  }
+  if (isAllDouyin || rows.some(row => row.batchSelectionMode)) {
+    columns.push(
+      { key: 'batchSelectionMode', label: '入选方式' },
+      { key: 'batchRank', label: '批量序位' },
+      { key: 'batchLikesSnapshot', label: '入选点赞' },
+    );
+  }
+  return columns;
+}
+
 export function getColumns(tab, allData) {
   switch (tab) {
     case 'notes': {
@@ -221,12 +237,9 @@ export function getColumns(tab, allData) {
         { key: 'qualityReason', label: '质量原因' },
         { key: 'sourceTier', label: '来源层级' },
       ];
+      commonCols.push(...discoveryColumns(allData, isAllDouyin));
       if (isAllDouyin) {
         return [...commonCols,
-          { key: 'searchKeyword', label: '搜索词' },
-          { key: 'batchSelectionMode', label: '入选方式' },
-          { key: 'batchRank', label: '批量序位' },
-          { key: 'batchLikesSnapshot', label: '入选点赞' },
           { key: 'shares', label: '转发数' },
           { key: 'playCount', label: '播放量' },
         ];
@@ -319,12 +332,9 @@ export function getExportColumns(tab, allData) {
           { key: 'replyGapCount', label: '已知回复缺口（楼）' },
         );
       }
+      base.push(...discoveryColumns(allData, isAllDouyin));
       if (isAllDouyin) {
         return [...base,
-          { key: 'searchKeyword', label: '搜索词' },
-          { key: 'batchSelectionMode', label: '入选方式' },
-          { key: 'batchRank', label: '批量序位' },
-          { key: 'batchLikesSnapshot', label: '入选点赞' },
           { key: 'playCount', label: '播放量' },
         ];
       }
@@ -337,10 +347,16 @@ export function getExportColumns(tab, allData) {
         { key: 'text', label: '内容' },
         { key: 'author', label: '作者' },
         { key: 'authorId', label: '作者ID' },
+        { key: 'profileUrl', label: '作者主页' },
         { key: 'replyToUserName', label: '回复对象' },
         { key: 'likes', label: '点赞' },
         { key: 'level', label: '层级' },
         { key: 'rootCommentId', label: '根评论ID' },
+        { key: 'publishedAtText', label: '评论时间原文' },
+        { key: 'ipLocation', label: 'IP属地' },
+        { key: 'commentImageUrls', label: '评论配图' },
+        { key: 'reportedReplyCount', label: '报告回复数' },
+        { key: 'repairHistory', label: '补采记录' },
         { key: 'parentCommentId', label: '父评论ID' },
         { key: 'dataQuality', label: '质量' },
         { key: 'qualityReason', label: '质量原因' },

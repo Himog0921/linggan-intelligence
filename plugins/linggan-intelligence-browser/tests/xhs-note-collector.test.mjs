@@ -217,6 +217,28 @@ test('discoverNotesFromDOM keeps xhs signed hrefs instead of stripping xsec_toke
   }
 });
 
+test('untitled cards never use the like label or count as their title, explicit zero survives', () => {
+  const originalDocument = globalThis.document;
+  const originalWindow = globalThis.window;
+  const cards = ['赞', '0', '3'].map((textContent,i) => ({
+    getBoundingClientRect: () => ({top:i,left:0}),
+    querySelector(selector) {
+      if (selector === 'a.cover') return { getAttribute: () => '/explore/' + String(i+1).repeat(24) };
+      if (selector === '.like-wrapper .count' || selector === '.footer span') return { textContent };
+      return null;
+    },
+  }));
+  globalThis.document = {querySelectorAll: () => cards};
+  globalThis.window = {scrollY:0};
+  try {
+    const rows = discoverNotesFromDOM('#search');
+    assert.deepEqual(rows.map(row => [row.title,row.likes]), [['',null],['','0'],['','3']]);
+  } finally {
+    globalThis.document = originalDocument;
+    globalThis.window = originalWindow;
+  }
+});
+
 test('parseXhsPublishedAt keeps second and millisecond timestamps usable', () => {
   assert.equal(parseXhsPublishedAt(1713501296), 1713501296000);
   assert.equal(parseXhsPublishedAt(1713501296789), 1713501296789);

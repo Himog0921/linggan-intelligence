@@ -16,7 +16,8 @@ test('popup sees detail actions on Douyin pages and modal, and batch actions onl
     const context = await getCollectionContext('douyin');
     const caps = getPageCapabilities(context.platform, context.mode, context);
     assert.equal(caps.canCollectPrimary,primary);
-    assert.equal(caps.canDownloadCommentImages,strict);
+    assert.equal(context.isDyStrictDetailPage,strict);
+    assert.equal(caps.canDownloadCommentImages,primary);
     assert.equal(caps.canBatchNotes,batch);
   }
   window.location = new URL('https://www.xiaohongshu.com/explore/abcdef');

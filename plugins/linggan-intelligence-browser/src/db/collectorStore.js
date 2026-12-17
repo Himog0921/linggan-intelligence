@@ -3,7 +3,8 @@
 export const collectorMethods = {
   notes: ['upsert', 'bulkUpsert', 'getById', 'updateById'],
   authors: ['upsert', 'bulkUpsert'],
-  comments: ['upsert', 'bulkUpsert'],
+  comments: ['observe', 'upsert', 'bulkUpsert', 'coverage', 'recordRepair'],
+  media: ['bulkUpsert'],
 };
 
 export function collectorStore(store, implementation) {
@@ -11,6 +12,7 @@ export function collectorStore(store, implementation) {
   const result = { ...implementation };
   for (const method of collectorMethods[store]) {
     result[method] = async (...args) => {
+      if (!chrome.runtime?.id) throw new Error('插件已更新，请刷新当前网页后重试。');
       const response = await chrome.runtime.sendMessage({ action: 'localLibrary', store, method, args });
       if (!response?.success) throw new Error(response?.message || '本机数据写入失败');
       return response.data;

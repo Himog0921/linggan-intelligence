@@ -3,7 +3,7 @@ import { downloadFile } from '../shared/utils.js';
 
 export async function exportLocalData() {
   const snapshot = await librarySnapshot();
-  const total = Object.values(snapshot).reduce((sum, rows) => sum + rows.length, 0);
+  const total = snapshot.notes.length + snapshot.comments.length + snapshot.authors.length;
   if (!total) throw new Error('本机还没有数据，请先采集。');
   downloadFile(JSON.stringify(snapshot, null, 2), `灵感_本机数据_${Date.now()}.json`, 'application/json');
   return total;
@@ -83,7 +83,7 @@ export function getPageCapabilities(platform, mode, options = {}) {
     return {
       canCollectPrimary: isDyVideoPage,
       canCollectSecondary: isDyVideoPage || mode === PAGE_MODE.PROFILE,
-      canDownloadCommentImages: isDyStrictDetailPage,
+      canDownloadCommentImages: isDyVideoPage || isDyStrictDetailPage,
       canBatchNotes: mode === PAGE_MODE.PROFILE || (mode === PAGE_MODE.SEARCH && isStableSearchList),
       canBatchComments: mode === PAGE_MODE.PROFILE || (mode === PAGE_MODE.SEARCH && isStableSearchList),
       secondaryAction: isDyVideoPage ? 'comment' : (mode === PAGE_MODE.PROFILE ? 'author' : 'none'),
@@ -386,8 +386,8 @@ export function getPageContextText(platform, mode, options = {}) {
       hint = '可采集图文或视频，也可读取评论、下载评论图片。';
       tags.push('单条可用', '评论可用', '图片素材可用');
     } else if (isDyVideoPage) {
-      scene = '抖音视频弹层页';
-      hint = '适合采集当前视频与评论；评论图片区建议先进入真正详情页再执行。';
+      scene = '抖音作品弹层';
+      hint = '可采集当前图文或视频、读取评论和下载评论图片。';
       tags.push('单条可用', '分享采集可用');
     } else if (mode === 'profile') {
       scene = '抖音博主页';

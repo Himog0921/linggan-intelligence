@@ -167,7 +167,7 @@ pub use dispatch::{
     DispatchFailureError, DispatchFailureOutcome, PreparedLaneDelivery, decide_dispatch,
     decide_dispatch_after_receipt, dispatch_schema_is_ready, grant_detail_page_session,
     grant_detail_page_session_with_lane_deliveries, record_detail_page_session_navigation,
-    record_detail_page_session_progress, record_dispatch_answer, report_detail_page_risk_signal,
+    record_detail_page_session_progress, record_dispatch_answer, report_detail_page_risk_signal, report_xhs_slider,
     requeue_failed_dispatch,
 };
 pub use execution_input_eligibility::{MaterialExecutionKind, MaterialExecutionState, rejected_locator_predicate};

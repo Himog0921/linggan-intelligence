@@ -1,3 +1,7 @@
+import { detailDelivery } from '../shared/detailDelivery.js';
+import { stopForXhsSlider } from '../platforms/xhs/sliderObservation.js';
+import { readXhsKeyword } from '../shared/xhsSearch.js';
+import { downloadMessage } from './mediaValidation.js';
 import { createCommentTaskController } from './commentTaskController.js';
 import { createCommentImageTaskController } from './commentImageTask.js';
 import { COLLECT_MODE, COMMENT_DEPTH_MODE, TASK_STATE } from '../shared/constants.js';
@@ -65,6 +69,13 @@ function pickTopByLikes(cards, topByLikes) {
   return ranked.map((entry) => ({ ...entry.card, __topRank: entry.rank }));
 }
 
+function batchNoticeTone(state, message) {
+  if (state === TASK_STATE.IDLE) return 'stopped';
+  if (state === TASK_STATE.ERROR) return 'error';
+  if (state !== TASK_STATE.DONE) return 'info';
+  return message.includes('部分采集') ? 'warning' : 'success';
+}
+
 /** Keep the dispatched ranking when trimming a searched page to its sample size. */
 function pickSearchSample(cards, limit, ranking) {
   if (!Array.isArray(cards)) return cards;
@@ -119,39 +130,10 @@ async function withAppliedSampling(pageFacts, { filterOutcome, requested, loaded
 
 const XHS_CONTEXT_REFRESH_MESSAGE = '插件刚更新，请刷新当前页面后再点一次，刷新后即可继续。';
 
-const DETAIL_DELIVERY_LANES = [
-  ['content', '笔记详情'],
-  ['mediaSlots', '媒体观察'],
-  ['comments', '评论与回复'],
-];
-
-function describeDeliveryState(state) {
-  switch (String(state || '').trim()) {
-    case 'acknowledged':
-      return '已接纳';
-    case 'pending':
-    case 'queued':
-      return '待本机交付';
-    case 'rejected':
-    case 'terminal':
-      return '未接纳';
-    default:
-      return '状态未知';
-  }
-}
-
 export function formatXhsDetailDeliveryMessage(packageDelivery = {}) {
-  const laneSummary = DETAIL_DELIVERY_LANES
-    .map(([key, label]) => `${label}：${describeDeliveryState(packageDelivery?.lanes?.[key])}`)
-    .join('；');
-  const allAccepted = packageDelivery?.state === 'acknowledged';
-
-  return {
-    allAccepted,
-    message: allAccepted
-      ? `Linggan 接纳回执：${laneSummary}`
-      : `笔记详情已读取。Linggan 接纳回执：${laneSummary}`,
-  };
+  const { state, message } = detailDelivery(packageDelivery?.lanes);
+  const allAccepted = state === 'acknowledged' && packageDelivery?.state === 'acknowledged';
+  return { allAccepted, message: allAccepted || state === 'local' ? message : '笔记详情已读取。' + message };
 }
 
 function hasDownloadableNoteMedia(note = {}) {
@@ -194,6 +176,8 @@ export function createXhsPageController({
   showCommentLimitDialog,
   showMediaDownloadDialog,
   showBatchSettingsDialog,
+  prepareDiscoveryReview,
+  manualBatchSettings = (_, configure) => configure(),
   ensureTaskControlBar,
   updateTaskControlBar,
   hideTaskControlBar,
@@ -405,9 +389,7 @@ export function createXhsPageController({
       showToast(`正在下载 ${selection?.count || mediaCount} 个媒体文件…`, 'info');
       const summary = await downloadNoteMediaFromRecord(note, { mediaTypes });
       showToast(
-        summary?.zipped
-          ? `媒体下载完成：已打包 ZIP（成功 ${summary.success}/${summary.total}，失败 ${summary.failed}）`
-          : `媒体下载完成：成功 ${summary.success}/${summary.total}，失败 ${summary.failed}`,
+        downloadMessage(summary),
         summary?.failed > 0 ? 'warning' : 'success',
       );
     } catch (error) {
@@ -437,6 +419,10 @@ export function createXhsPageController({
       }
     }
 
+    if (action !== 'stopBatch' && stopForXhsSlider(document)) {
+      showToast('小红书要求安全验证，未开始采集。', 'stopped');
+      return { success: false, state: 'blocked' };
+    }
     const preflight = runXhsSelectorPreflight(action, {
       params,
       document,
@@ -461,7 +447,7 @@ export function createXhsPageController({
           return {
             success: true,
             state: 'page_read_completed',
-            delivery: note?.lingganDelivery?.delivery || 'pending',
+            delivery: note?.lingganDetailPackageDelivery?.state || note?.lingganDelivery?.delivery || 'pending',
           };
         }
 
@@ -487,12 +473,17 @@ export function createXhsPageController({
             commentSettings = { maxComments: params.maxTotal, commentDepthMode: params.commentDepthMode };
           } else {
             try {
-              commentSettings = await showCommentLimitDialog();
+              commentSettings = await showCommentLimitDialog({ noteId: extractNoteId(window.location.href) });
             } catch {
               break;
             }
           }
+          if (commentSettings.noteId && commentSettings.noteId !== extractNoteId(window.location.href)) {
+            showToast('作品已切换，请重新选择采集范围。', 'warning');
+            return { success: false, state: 'target_changed' };
+          }
           const commentResult = await singleCommentCtrl.start({
+            repairRoot: commentSettings.repairRoot,
             noteId: params.taskSpec?.target?.contentExternalId || extractNoteId(window.location.href),
             noteUrl: window.location.href,
             maxTotal: commentSettings.maxComments,
@@ -503,7 +494,12 @@ export function createXhsPageController({
             taskSpec: params.taskSpec,
           });
           if (commentResult?.success === false) return commentResult;
-          return { success: true, state: 'page_read_completed', delivery: 'pending' };
+          const receipt = commentResult?.lingganDelivery;
+          return {
+            success: true, state: 'page_read_completed',
+            delivery: receipt?.delivery || (commentResult?.repairMessage ? 'local' : 'unknown'),
+            replyDelivery: receipt?.replies?.delivery,
+          };
         }
 
         case 'collectAuthor': {
@@ -556,6 +552,7 @@ export function createXhsPageController({
             filterOutcome = await applyXhsSearchFilters(searchFilters, { document, win: window });
           }
           showToast(`正在按目标加载，最多 ${maximumQuota} 条…`, 'info');
+          const review = !params.taskSpec && discoverySettings.reviewTargets ? prepareDiscoveryReview() : null;
           const discovered = await discoverSurface({
             mode,
             maximumQuota,
@@ -565,16 +562,35 @@ export function createXhsPageController({
           const loaded = Array.isArray(discovered) ? discovered : (Array.isArray(discovered?.cards) ? discovered.cards : []);
           // The historical topByLikes field supplies the retained sample size;
           // the frozen ranking decides which cards are retained.
-          const cards = mode === COLLECT_MODE.SEARCH
+          let cards = mode === COLLECT_MODE.SEARCH
             ? pickSearchSample(loaded, params.taskSpec?.topByLikes, params.taskSpec?.ranking)
             : loaded;
+          if (!params.taskSpec) {
+            cards = cards.slice(0, maximumQuota);
+            if (!cards.length) {
+              const blocked = discovered?.discoveryMeta?.stopReason === 'risk_control';
+              showToast(blocked ? '页面访问受限，未保存摘要。' : '未发现作品，请确认列表已加载。', 'warning');
+              return { success: false, state: blocked ? 'blocked' : 'no_candidates' };
+            }
+            if (review) {
+              cards = await review(cards);
+              if (!cards.length) {
+                showToast('已取消，未保存摘要。', 'stopped');
+                return { success: false, state: 'cancelled' };
+              }
+            }
+          }
           const target = new URL(window.location.href);
-          const query = target.searchParams.get('keyword') || target.searchParams.get('q') || '';
+          const query = readXhsKeyword(target.searchParams);
           const authorExternalId = mode === COLLECT_MODE.PROFILE
             ? (target.pathname.match(/\/user\/profile\/([^/?#]+)/)?.[1] || '')
             : '';
           const delivery = await submitDiscovery(cards, {
             query,
+            ...(!params.taskSpec && {
+              candidateCount: Math.min(loaded.length, maximumQuota),
+              batchSelectionMode: mode === COLLECT_MODE.SEARCH ? 'search_order' : 'profile_order',
+            }),
             authorExternalId,
             surface: 'target_driven_surface',
             pageFacts: await withAppliedSampling(
@@ -594,7 +610,9 @@ export function createXhsPageController({
           }[stopReason] || '页面加载已停止';
           const sampleLimit = mode === COLLECT_MODE.SEARCH
             ? (Number(params.taskSpec?.topByLikes) || maximumQuota) : maximumQuota;
-          const resultText = mode === COLLECT_MODE.SEARCH
+          const resultText = review
+            ? '已选 ' + cards.length + ' 篇摘要' + (stopReason === 'risk_control' ? '，页面访问受限' : '')
+            : mode === COLLECT_MODE.SEARCH
             ? `发现 ${loaded.length}/${maximumQuota} 条候选，保留 ${cards.length}/${sampleLimit} 条；${stopCopy}`
             : `已采集 ${cards.length}/${maximumQuota} 条；${stopCopy}`;
           showToast(delivery?.delivery === 'local'
@@ -614,12 +632,14 @@ export function createXhsPageController({
           await ensurePluginAuthorized();
           let batchSettings;
           try {
-            batchSettings = params.count ? params : await showBatchSettingsDialog({
+            batchSettings = await manualBatchSettings('batchNotes', () => params.count ? params : showBatchSettingsDialog({
               title: '批量作品',
               enableTopLikes: params.mode !== COLLECT_MODE.SEARCH,
               enableSearchFilters: params.mode === COLLECT_MODE.SEARCH,
-            });
-          } catch {
+            }));
+            if (!batchSettings) break;
+          } catch (error) {
+            if (error.message !== '用户已取消') showToast(error.message, 'warning');
             break;
           }
           batchNoteCtrl = new BatchNoteController();
@@ -630,14 +650,17 @@ export function createXhsPageController({
               status: p.status,
               fallback: TASK_STATE.RUNNING,
             });
-            if (p.message) showToast(p.message, taskState === TASK_STATE.DONE ? 'success' : 'info');
+            if (p.message) showToast(p.message, batchNoticeTone(taskState, p.message));
             syncTaskUI({ ...p, taskState });
-            if (taskState === TASK_STATE.DONE) {
+            if (isTerminalTaskState(taskState)) {
               toggleStopButton(false);
               hideTaskControlBar();
               activeTaskType = null;
             }
           }, batchSettings);
+          if (batchNoteCtrl.stopReason) {
+            return { success: false, state: batchNoteCtrl.stopReason === 'risk_control' ? 'blocked' : 'stopped' };
+          }
           return { success: true, state: 'page_read_completed' };
         }
 
@@ -645,14 +668,16 @@ export function createXhsPageController({
           await ensurePluginAuthorized();
           let batchSettings;
           try {
-            batchSettings = params.count ? params : await showBatchSettingsDialog({
+            batchSettings = await manualBatchSettings('batchComments', () => params.count ? params : showBatchSettingsDialog({
               title: '批量评论',
               enableTopLikes: params.mode !== COLLECT_MODE.SEARCH,
               enableSearchFilters: params.mode === COLLECT_MODE.SEARCH,
               enableCommentDepth: true,
               enableCommentLimit: true,
-            });
-          } catch {
+            }));
+            if (!batchSettings) break;
+          } catch (error) {
+            if (error.message !== '用户已取消') showToast(error.message, 'warning');
             break;
           }
           batchCommentCtrl = new BatchCommentController();
@@ -663,20 +688,25 @@ export function createXhsPageController({
               status: p.status,
               fallback: TASK_STATE.RUNNING,
             });
-            if (p.message) showToast(p.message, taskState === TASK_STATE.DONE ? 'success' : 'info');
+            if (p.message) showToast(p.message, batchNoticeTone(taskState, p.message));
             syncTaskUI({ ...p, taskState });
-            if (taskState === TASK_STATE.DONE) {
+            if (isTerminalTaskState(taskState)) {
               toggleStopButton(false);
               hideTaskControlBar();
               activeTaskType = null;
             }
           }, {
+            selectTargets: batchSettings.selectTargets,
             count: batchSettings.count || 10,
             topByLikes: Boolean(batchSettings.topByLikes),
             searchFilters: batchSettings.searchFilters,
             commentLimit: Number(batchSettings.commentLimit || 0) || 0,
             commentDepthMode: batchSettings.commentDepthMode || COMMENT_DEPTH_MODE.TWO_LEVEL,
           });
+          if (batchCommentCtrl.state === TASK_STATE.ERROR) return { success: false, state: 'page_read_failed' };
+          if (batchCommentCtrl.stopReason) {
+            return { success: false, state: batchCommentCtrl.stopReason === 'risk_control' ? 'blocked' : 'stopped' };
+          }
           return { success: true, state: 'page_read_completed' };
         }
 

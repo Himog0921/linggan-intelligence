@@ -885,6 +885,7 @@ const compactSyncLabels: Partial<typeof f.syncLabels> = {
   receipt_lost_authority: "授权失效",
   receipt_accepted: "已收回执",
   material_projected: "已关联",
+  detail_page_unavailable: "详情未读到",
   no_qualified_result: "无结果",
   stopped: "已停止",
   chain_unavailable: "状态未知",
@@ -923,7 +924,7 @@ function SyncTag({ item, openSync, openDetail, authorKnown }: {
   const title = sync.lastProjectedAt && sync.state !== "material_projected"
     ? `最新同步 ${label} · 上次回写 ${humanMoment(sync.lastProjectedAt)}`
     : label;
-  const tone = sync.state === "material_projected" ? "success" : ["receipt_lost_authority", "no_qualified_result", "stopped"].includes(sync.state) ? "warning" : undefined;
+  const tone = sync.state === "material_projected" ? "success" : ["receipt_lost_authority", "detail_page_unavailable", "no_qualified_result", "stopped"].includes(sync.state) ? "warning" : undefined;
   if (!requestRef || !openSync) return <Tag tone={tone} title={title}>{compact}</Tag>;
   return <button type="button" className={c("ops-sync-status")} onClick={() => openSync(requestRef)} aria-label={title} title={title}>
     <Tag tone={tone}>{compact}</Tag>

@@ -22,7 +22,7 @@ export async function showBatchSettingsDialog({
   const values = await showActionDialog({ title, confirmText: '开始采集', fields });
   if (!values) throw new Error('用户已取消');
   return {
-    count: Number(values.maxCount), topByLikes: Boolean(values.topByLikes),
+    reviewTargets: values.reviewTargets, count: Number(values.maxCount), topByLikes: Boolean(values.topByLikes),
     searchFilters: normalizeXhsSearchFilters(values), commentLimit: Number(values.maxCommentsPerVideo || 0),
     commentDepthMode: values.allReplies ? COMMENT_DEPTH_MODE.ALL_REPLIES : COMMENT_DEPTH_MODE.TWO_LEVEL,
   };

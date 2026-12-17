@@ -1,15 +1,47 @@
+// Search and profile overlays keep the previous and next players mounted.
+export function activeModal(id, root = document) {
+  const players = root.querySelectorAll('[data-e2e="feed-active-video"][data-e2e-vid]');
+  if (players.length !== 1 || players[0].getAttribute('data-e2e-vid') !== id) return null;
+  return players[0];
+}
+
+export function modalIsPhoto(root) {
+  return Boolean(root.querySelector('.dySwiperSlide') ||
+    root.querySelector('[data-e2e="video-info"]')?.innerText?.split('\n').some(line => line.trim() === '图文'));
+}
+
+// A mounted title and image can precede the author link and decoded pixels.
+// Stay on the same document and retain the existing six plus three second budget.
+export async function waitForDouyinNote({ isCurrent, read, imageReady = note => note.images.length > 0, now = Date.now,
+  pause = () => new Promise(resolve => setTimeout(resolve, 150)) }) {
+  const deadline = now() + 6000;
+  let imageDeadline;
+  while (isCurrent()) {
+    const note = read();
+    if (note) imageDeadline ??= now() + 3000;
+    if ((note && imageReady(note)) || now() >= (imageDeadline ?? deadline)) return note;
+    await pause();
+  }
+  return null;
+}
+
 // The desktop photo page also has a video element for its soundtrack.
 // Only pictures inside the work's player belong in this record.
 export function readDouyinNote(root, id, observedAt = Date.now()) {
   if (!root) return null;
+  const modal = root.getAttribute?.('data-e2e') === 'feed-active-video';
   const outsideComments = element => !element.closest('[data-e2e="comment-list"], [data-e2e="comment-item"]');
   const author = [...root.querySelectorAll('a[href*="/user/"]')]
-    .find(link => outsideComments(link) && link.innerText?.trim() && !link.href.includes('/user/self'));
+    .find(link => outsideComments(link) && (modal || link.innerText?.trim()) && !link.href.includes('/user/self'));
   const authorId = author?.href.match(/\/user\/([\w-]+)/)?.[1];
-  const title = root.querySelector('h3')?.innerText?.trim();
+  const title = root.querySelector(modal ? '[data-e2e="video-desc"]' : 'h3')?.innerText?.trim();
+  const authorName = modal ? root.querySelector('[data-e2e="feed-video-nickname"]')?.innerText?.trim().replace(/^@/, '') : author?.innerText.trim();
   if (!authorId || !title) return null;
   const player = root.querySelector('[data-e2e="player-container"]');
-  const images = [...new Set([...(player?.querySelectorAll('img') || [])]
+  const photos = modal
+    ? [...root.querySelectorAll('.dySwiperSlide')].map(slide => slide.querySelector('img')).filter(Boolean)
+    : [...(player?.querySelectorAll('img') || [])];
+  const images = [...new Set(photos
     .filter(img => img.naturalWidth > 150 && img.naturalHeight > 150)
     .map(img => img.currentSrc || img.src).filter(url => /^https:\/\//.test(url)))];
   const count = name => {
@@ -25,7 +57,7 @@ export function readDouyinNote(root, id, observedAt = Date.now()) {
   return {
     noteId: 'dy_' + id, contentId: 'dy_' + id, platformContentId: id, platform: 'douyin',
     type: 'normal', url, canonicalUrl: url, title, content: title, bodyText: title,
-    authorId, authorName: author.innerText.trim(), authorEntityId: 'dy_' + authorId,
+    authorId, authorName, authorEntityId: 'dy_' + authorId,
     likes: count('video-player-digg'), comments: count('feed-comment-icon'),
     collects: count('video-player-collect'), shares: count('video-player-share'),
     images, imageCandidates: images.map(src => [src]), cover: images[0], coverImg: images[0],

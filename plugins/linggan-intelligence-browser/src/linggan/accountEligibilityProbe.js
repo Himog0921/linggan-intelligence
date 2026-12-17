@@ -1,3 +1,4 @@
+import { xhsSliderObservation } from '../platforms/xhs/sliderObservation.js';
 import { explicitXhsAccountBlockObservation } from '../platforms/xhs/accountObservation.js';
 import { LINGGAN_RUNTIME_ACTION } from './runtimeActions.js';
 
@@ -76,9 +77,11 @@ export function observeXhsAccountFromDocument(doc) {
 }
 
 // This is deliberately narrower than generic account eligibility: only the
-// explicit platform cooldown prompt on an already-open task page is allowed to
+// explicit platform cooldown prompt or verified slider on an open task page may
 // contribute to the plugin circuit breaker.
 export function observeXhsDetailRiskFromDocument(doc) {
+  const slider = xhsSliderObservation(doc);
+  if (slider) return { signal: 'risk_control_interstitial', detectorVersion: slider.detectorVersion, riskSignalId: slider.riskSignalId };
   return explicitXhsAccountBlockObservation(doc)?.signal === 'cooldown_observed'
     ? { signal: 'risk_control_interstitial', detectorVersion: 'xhs-risk-interstitial.v1' }
     : null;

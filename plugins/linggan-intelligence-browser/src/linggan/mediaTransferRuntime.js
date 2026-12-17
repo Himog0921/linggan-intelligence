@@ -75,6 +75,7 @@ export async function fetchMediaCandidate(candidateUris, fetchImpl) {
       const response = await fetchImpl(candidate, {
         method: 'GET', credentials: 'omit', redirect: 'follow', signal: controller.signal,
       });
+      if (response.status === 206) throw new Error('仅返回部分文件，请重新打开原作品');
       if (!response.ok) throw new Error(`media_http_${response.status}`);
       if (!allowedMediaCandidateUri(response.url || candidate)) throw new Error('media_redirect_origin_not_allowed');
       const mimeType = String(response.headers.get('content-type') || '').split(';')[0].trim();
@@ -84,8 +85,12 @@ export async function fetchMediaCandidate(candidateUris, fetchImpl) {
       const bytes = await response.blob();
       if (bytes.size > MAX_MEDIA_BYTES) throw new Error('media_size_limit_exceeded');
       if (!bytes.size) throw new Error('empty_media');
+      if (declaredSize > 0 && !response.headers.get('content-encoding') && bytes.size !== declaredSize) {
+        throw new Error('文件长度不符');
+      }
       return { bytes, mimeType, candidate, candidateIndex: candidateUris.indexOf(sourceCandidate) };
     } catch (error) {
+      if (/^media_http_(401|403|429)$/.test(error.message)) throw error;
       lastError = controller.signal.aborted ? new Error('media_candidate_timeout') : error;
     } finally {
       clearTimeout(timer);
