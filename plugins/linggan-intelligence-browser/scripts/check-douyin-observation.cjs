@@ -148,7 +148,19 @@ const cases = [
     check(message, requests) {
       assert.equal(requests.length, 1);
       assert.match(message, /主页作品列表访问受限.*未执行评论采集/);
-      assert.doesNotMatch(message, /评论 0 条|暂无评论/);
+      assert.match(message, /已停止/);
+      assert.doesNotMatch(message, /评论 0 条|暂无评论|失败|任务未完成|已完成/);
+    },
+  },
+  {
+    name: '首篇评论受限时停止，不计作零评论，不请求下一篇',
+    profile: true, limit: 2,
+    respond: () => 403,
+    check(data, message, requests) {
+      assert.equal(requests.length, 1);
+      assert.equal(data.comments.length, 0);
+      assert.match(message, /已停止.*未取得可确认的评论结果.*未执行 1 篇/s);
+      assert.doesNotMatch(message, /失败|已完成|0 条评论|评论 0 条|任务未完成/);
     },
   },
   {
@@ -197,7 +209,8 @@ const cases = [
     check(data, message, requests) {
       assert.equal(requests.length, 2);
       assert.equal(data.comments.length, 1);
-      assert.match(message, /部分 1 篇/);
+      assert.match(message, /已停止.*1\/2.*已保留 1 条评论.*部分采集 1 篇/s);
+      assert.doesNotMatch(message, /失败|已完成|任务未完成/);
       assert.match(message, /未执行 1 篇/);
     },
   },
@@ -268,7 +281,7 @@ const cases = [
       ? { comments: [parent], cursor: 20, has_more: 1 } : 403,
     check(data, message) {
       assert.deepEqual(data.comments.map(row => row.commentId), [parent.cid]);
-      assert.match(message, /部分/);
+      assert.match(message, /已停止.*部分采集/s);
       assert.equal(data.notes[0].commentObservation.stopReason, 'access_denied');
     },
   },
@@ -351,7 +364,7 @@ async function check(scenario) {
     await limit.fill(String(scenario.limit ?? 3));
     if (scenario.allReplies) await tab.getByText('展开更多回复', { exact: true }).click();
     await click(scenario.scan ? '开始扫描' : '开始采集');
-    const status = tab.locator('.lgboom-dy-taskbar:is([data-task-state=done],[data-task-state=error]) > div');
+    const status = tab.locator('.lgboom-dy-taskbar:is([data-task-state=done],[data-task-state=error],[data-task-state=idle]) > div');
     await status.waitFor({ timeout: 60000 });
     if (scenario.repair) {
       // Both replies are visible on the second pass. Only the unsaved one consumes quota.

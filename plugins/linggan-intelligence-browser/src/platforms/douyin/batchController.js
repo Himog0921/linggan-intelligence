@@ -1014,19 +1014,21 @@ export async function batchCollectDouyinProfileComments({
         });
       }
 
-      onProgress?.({
-        current: index + 1,
-        total: targets.length,
-        message: `已完成 ${index + 1}/${targets.length} 条视频评论采集`,
-        target,
-      });
-      void reportHeartbeat.report(run.collectionRunId, {
-        taskState: shouldStop() ? 'stopping' : 'running',
-        stage: 'collecting',
-        current: index + 1,
-        total: targets.length,
-        message: `已完成 ${index + 1}/${targets.length} 条视频评论采集`,
-      }).catch(() => {});
+      if (!accessDenied) {
+        onProgress?.({
+          current: index + 1,
+          total: targets.length,
+          message: `已处理 ${index + 1}/${targets.length} 篇作品`,
+          target,
+        });
+        void reportHeartbeat.report(run.collectionRunId, {
+          taskState: shouldStop() ? 'stopping' : 'running',
+          stage: 'collecting',
+          current: index + 1,
+          total: targets.length,
+          message: `已处理 ${index + 1}/${targets.length} 篇作品`,
+        }).catch(() => {});
+      }
       await localExecutionStore.updateById(run.collectionRunId, buildDouyinBatchCommentsProgressPatch({
         targets,
         results,
@@ -1046,8 +1048,9 @@ export async function batchCollectDouyinProfileComments({
       ...buildDouyinBatchCommentsRunPatch({ targets, results, totalComments }),
       itemsSucceeded: success,
       partialVideos, unattempted, accessDenied,
+      ...(accessDenied ? { stopReason: 'access_denied' } : {}),
       itemsFailed: failed,
-      totalComments,
+      totalComments: accessDenied && !hasResult ? null : totalComments,
       results,
       error: firstError || undefined,
     };
@@ -1059,8 +1062,21 @@ export async function batchCollectDouyinProfileComments({
       await localExecutionStore.markFailed(run.collectionRunId, firstError || '批量评论采集全部失败', summary);
     }
 
+    if (accessDenied) {
+      const message = [
+        '访问受限，已停止',
+        hasResult ? '已保留 ' + totalComments + ' 条评论' : '未取得可确认的评论结果',
+        partialVideos ? '部分采集 ' + partialVideos + ' 篇' : '',
+        unattempted ? '未执行 ' + unattempted + ' 篇' : '',
+      ].filter(Boolean).join('，');
+      return {
+        ok: hasResult, accessDenied, message, partialVideos, unattempted, results,
+        totalVideos: targets.length, successVideos: success, failedVideos: failed,
+        totalComments: hasResult ? totalComments : null, collectionRunId: run.collectionRunId,
+      };
+    }
     const message = [
-      accessDenied ? '访问受限，已停止' : '', partialVideos || unattempted ? '部分采集' : '',
+      partialVideos || unattempted ? '部分采集' : '',
       '成功 ' + success + ' 篇', partialVideos ? '部分 ' + partialVideos + ' 篇' : '',
       '失败 ' + failed + ' 篇', unattempted ? '未执行 ' + unattempted + ' 篇' : '',
       '采集评论 ' + totalComments + ' 条',
@@ -1072,7 +1088,7 @@ export async function batchCollectDouyinProfileComments({
 
     return {
       ok: hasResult, message, partialVideos, unattempted, accessDenied,
-      error: !hasResult ? (accessDenied ? message : firstError || '批量评论采集全部失败') : '',
+      error: !hasResult ? firstError || '批量评论采集全部失败' : '',
       totalVideos: targets.length,
       successVideos: success,
       failedVideos: failed,

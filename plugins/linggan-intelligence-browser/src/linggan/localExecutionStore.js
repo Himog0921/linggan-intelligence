@@ -38,8 +38,10 @@ export const localExecutionStore = {
   async getById(id = '') { return db.collectionRuns.get(text(id)); },
   async getLatestByExternalTaskId(externalTaskId = '') {
     const id = text(externalTaskId); if (!id) return null;
-    const runs = await db.collectionRuns.where('externalTaskId').equals(id).toArray();
-    return runs.sort((a, b) => Number(b.startedAt || 0) - Number(a.startedAt || 0))[0] || null;
+    // Existing profiles index startedAt, not externalTaskId. Check the newest
+    // matching run even if terminal so an older pause cannot revive a closed task.
+    return (await db.collectionRuns.orderBy('startedAt').reverse()
+      .filter(run => run.externalTaskId === id).first()) || null;
   },
   async getLatestResumableByExternalTaskId(externalTaskId = '', { taskType = '' } = {}) {
     const run = await this.getLatestByExternalTaskId(externalTaskId);

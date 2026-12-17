@@ -262,6 +262,7 @@ const DouyinAdapter = {
     total = 0,
     message = '',
     target = null,
+    accessDenied = false,
   } = {}) {
     this._batchTaskState.taskType = taskType || this._batchTaskState.taskType;
     this._batchTaskState.current = current;
@@ -297,7 +298,7 @@ const DouyinAdapter = {
 
     if (renderState.shouldHideAfterRender) {
       hideDouyinProgressBar();
-      hideDouyinTaskControlBar({ immediate: renderState.hideImmediate });
+      hideDouyinTaskControlBar({ immediate: renderState.hideImmediate && !accessDenied });
       this._clearBatchIndicator();
       return;
     }
@@ -354,9 +355,21 @@ const DouyinAdapter = {
     return createManagedTaskController(async controls => {
       let message = '';
       let failure;
+      let accessDenied = false;
       try {
-        message = await runTask(controls) || '';
+        const result = await runTask(controls);
+        accessDenied = result?.accessDenied === true;
+        message = accessDenied ? result.message || result.error : result || '';
+        if (accessDenied && result.totalVideos) {
+          this._batchTaskState.current = result.successVideos + result.partialVideos;
+          this._batchTaskState.total = result.totalVideos;
+        }
       } catch (error) {
+        if (error?.code === 'access_denied') {
+          accessDenied = true;
+          message = '平台拒绝访问，已停止。请在原页面确认登录或访问权限。';
+          return;
+        }
         failure = error;
         message = /context invalidated/i.test(error.message) ? '插件已更新，请刷新当前网页后重试。'
           : error instanceof SyntaxError ? '平台未返回有效数据，请确认页面已加载后重试。'
@@ -367,7 +380,8 @@ const DouyinAdapter = {
         this._batchTaskState.controller = null;
         this._syncBatchTaskUI({
           taskType: this._batchTaskState.taskType,
-          taskState: finalTaskState(failure, controls.shouldStop()),
+          taskState: finalTaskState(failure, controls.shouldStop() || accessDenied),
+          accessDenied,
           message: controls.shouldStop() ? '已停止本次任务' : message,
           current: this._batchTaskState.current,
           total: this._batchTaskState.total,
@@ -815,7 +829,8 @@ const DouyinAdapter = {
             }
             const label = result.visibleOnly ? `仅读取页面已加载的评论 ${result.total} 条` : `已读取评论 ${result.total} 条`;
             if (!result.visibleOnly && result.observation?.partial) {
-              return this._deliveryMessage('部分采集 · ' + commentObservationLabel(result.observation), receipt);
+              const message = this._deliveryMessage('部分采集 · ' + commentObservationLabel(result.observation), receipt);
+              return result.stopReason === 'access_denied' ? { accessDenied: true, message } : message;
             }
             return this._deliveryMessage(label, receipt);
           }
@@ -913,6 +928,7 @@ const DouyinAdapter = {
             onCollected: async (comments) => this._submitRuntimeReceipt('comments', comments, { noteId: comments?.note?.noteId || comments?.noteId || '', options: { maxTotal: maxCommentsPerVideo } }),
           });
           if (result.stopped) return;
+          if (result.accessDenied) return result;
           if (!result.ok) throw new Error(result.error || '未读取到作品');
           return result.message;
         });

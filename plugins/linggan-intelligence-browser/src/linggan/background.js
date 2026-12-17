@@ -384,9 +384,12 @@ async function getLingganStatus() {
  */
 async function reportStationStatus() {
   if (PUBLIC_BROWSER_ORIGIN) {
-    return (await browserConnection())?.status || {
+    const connection = await browserConnection();
+    if (!connection?.status) return {
       success: true, stationState: 'unpaired', authorizationMessage: '请在执行工位生成连接码。',
     };
+    const deliverySummary = await localProducerOutbox.deliverySummary(connection.installKey).catch(() => null);
+    return { ...connection.status, deliverySummary };
   }
   const readiness = await readLingganLocalReadiness();
   const pluginVersion = chrome.runtime.getManifest().version;

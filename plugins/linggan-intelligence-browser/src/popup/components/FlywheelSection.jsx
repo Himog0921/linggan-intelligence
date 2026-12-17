@@ -13,6 +13,7 @@ function PublicConnection({ station, onPair, onExport, onTest, testing }) {
   const [code, setCode] = useState('');
   const [pairing, setPairing] = useState(false);
   const [message, setMessage] = useState('');
+  const queue = station?.deliverySummary;
   const paired = station?.registered && station?.stationState !== 'credential_invalid';
 
   async function submit(event) {
@@ -69,7 +70,15 @@ function PublicConnection({ station, onPair, onExport, onTest, testing }) {
           <div className="station-diagnostic-item"><dt>最近签到</dt><dd>{time(station.lastPollAt)}</dd></div>
           <div className="station-diagnostic-item"><dt>最近领单</dt><dd>{time(station.lastClaimAt)}</dd></div>
           <div className="station-diagnostic-item"><dt>最近交付回执</dt><dd>{time(station.lastReceipt?.at)}</dd></div>
+          <div className="station-diagnostic-item"><dt>本工位待交付</dt>
+            <dd>{queue ? queue.pending + ' 个采集包' : '待确认'}</dd></div>
         </dl>}
+        {paired && (queue?.comments > 0 || queue?.replies > 0) && <p className="station-hint">
+          待交付中含主评 {queue.comments} 包、回复 {queue.replies} 包。
+        </p>}
+        {paired && queue?.terminal > 0 && <p className="station-hint">
+          另有 {queue.terminal} 个采集包已停止重试，可导出核对。
+        </p>}
       </div>
     </div>
   );

@@ -148,3 +148,22 @@ test('explicit local-only package is not pending and a rejected reply is visible
   assert.equal(status.allAccepted,false);
   assert.match(status.message,/主评：已接纳.*回复：未接纳/);
 });
+
+test('dispatched recovery finds the last matching run after reopen and never revives a closed task', async () => {
+  const { localExecutionStore: store } = await import('../src/linggan/localExecutionStore.js');
+  const spec = {externalTaskId:'dispatch-1', platform:'xhs', taskType:'batchComments'};
+  const earlier = await store.createRun({...spec, startedAt:20, status:'paused'});
+  await store.createRun({...spec, startedAt:30, externalTaskId:'unrelated'});
+  await store.createRun({platform:'xhs', taskType:'batchComments', startedAt:40});
+  db.close();
+  await db.open();
+  const read = () => store.getLatestResumableByExternalTaskId('dispatch-1', {taskType:'batchComments'});
+  assert.equal((await read()).collectionRunId, earlier.collectionRunId);
+  assert.equal(await store.getLatestResumableByExternalTaskId('dispatch-1', {taskType:'batchNotes'}), null);
+  assert.equal(await store.getLatestByExternalTaskId(''), null);
+  const current = await store.createRun({...spec,startedAt:50});
+  assert.equal((await read()).collectionRunId, current.collectionRunId);
+  await store.markDone(current.collectionRunId);
+  assert.equal(await read(), null);
+  assert.equal((await store.getLatestByExternalTaskId('dispatch-1')).status, 'done');
+});

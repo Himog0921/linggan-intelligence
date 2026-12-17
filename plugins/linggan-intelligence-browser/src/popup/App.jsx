@@ -194,13 +194,14 @@ export default function App() {
           lastClaimAt: status?.lastClaimAt,
           xhsCooldownUntilMs: status?.xhsCooldownUntilMs,
           lastReceipt: status?.lastReceipt,
+          deliverySummary: status?.deliverySummary,
           registered: status?.registered === true,
           stationState: String(status?.stationState || 'unknown'),
           stationName: String(status?.stationName || '').trim(),
           stationAccepting: typeof status?.stationAccepting === 'boolean'
             ? status.stationAccepting
             : null,
-          authorizationMessage: String(status?.authorizationMessage || 'Linggan 工位状态当前未读取。'),
+          authorizationMessage: String(status?.authorizationMessage ?? 'Linggan 工位状态当前未读取。'),
         });
       } catch {
         if (mounted) {

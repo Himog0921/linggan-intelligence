@@ -590,27 +590,16 @@ export async function collectDouyinComments({
     });
 
     if (run) {
-      if (result.stopped) {
-        await localExecutionStore.markStopped(
-          run.collectionRunId,
-          buildDouyinSingleCommentRunPatch({
-            stopped: true,
-            totalComments: result.total || 0,
-            observation: result.observation,
-            note,
-          }),
-        );
-      } else {
-        await localExecutionStore.markDone(
-          run.collectionRunId,
-          buildDouyinSingleCommentRunPatch({
-            stopped: false,
-            totalComments: result.total || 0,
-            observation: result.observation,
-            note,
-          }),
-        );
-      }
+      const denied = result.stopReason === 'access_denied';
+      const patch = buildDouyinSingleCommentRunPatch({
+        stopped: result.stopped || denied,
+        totalComments: result.total || 0,
+        observation: result.observation,
+        note,
+      });
+      if (denied) patch.stopReason = 'access_denied';
+      if (result.stopped || denied) await localExecutionStore.markStopped(run.collectionRunId, patch);
+      else await localExecutionStore.markDone(run.collectionRunId, patch);
     }
 
     return {
@@ -618,12 +607,17 @@ export async function collectDouyinComments({
       collectionRunId: collectionRunId || '',
     };
   } catch (err) {
-    if (run) {
+    if (run && err?.code === 'access_denied') {
+      await localExecutionStore.markStopped(run.collectionRunId, {
+        stopReason: 'access_denied', itemsPlanned: 1, itemsSucceeded: 0, itemsFailed: 0,
+        totalComments: null, targetIds: [note?.platformContentId].filter(Boolean),
+      });
+    } else if (run) {
       await localExecutionStore.markFailed(run.collectionRunId, err, {
         itemsPlanned: 1,
         itemsSucceeded: 0,
         itemsFailed: 1,
-        totalComments: 0,
+        totalComments: null,
         contentId: note?.contentId || '',
         targetIds: [note?.platformContentId || ''].filter(Boolean),
       });
