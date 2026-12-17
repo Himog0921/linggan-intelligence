@@ -161,6 +161,26 @@ async fn comments_replies_and_author_keep_stable_identity_relationships_and_vers
     let author_count: i64 = sqlx::query_scalar("SELECT count(*) FROM linggan_material_author_profile WHERE author_external_id='author-social-1'")
         .fetch_one(database.pool()).await.unwrap();
     assert_eq!(author_count, 1);
+    submit_package(
+        &database,
+        "author_profile",
+        serde_json::json!({"authorExternalId":"author-browser"}),
+        serde_json::json!({
+            "kind":"author_profile","sourceObject":{"platform":"xhs","type":"author","externalId":"author-browser"},
+            "payload":{"userId":"author-browser","name":"浏览器作者","description":"作者简介","fans":0}
+        }),
+    ).await;
+    let authors: Vec<(String, Option<String>, String, i64)> = sqlx::query_as(
+        "SELECT display_name,biography,biography_state,follower_count
+         FROM linggan_material_author_profile
+         WHERE display_name_state='KNOWN' AND follower_count_state='KNOWN'
+         ORDER BY author_external_id",
+    )
+    .fetch_all(database.pool()).await.unwrap();
+    assert_eq!(authors, [
+        ("浏览器作者".into(), Some("作者简介".into()), "KNOWN".into(), 0),
+        ("版本化作者".into(), None, "UNKNOWN".into(), 17),
+    ]);
     let disposition: (String,String) = sqlx::query_as("SELECT disposition,reason FROM linggan_runtime_record_disposition disposition JOIN linggan_runtime_capture_package package USING(package_ref) WHERE package.package_kind='replies' AND package.payload::text LIKE '%reply-without-parent%'")
         .fetch_one(database.pool()).await.unwrap();
     assert_eq!(
