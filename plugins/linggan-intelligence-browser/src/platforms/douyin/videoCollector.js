@@ -1,4 +1,5 @@
-import { activeModal, modalIsPhoto, readDouyinNote } from './noteDetail.js';
+import { detectDouyinSecurityChallenge } from './securityChallenge.js';
+import { activeModal, modalIsPhoto, readDouyinNote, waitForDouyinNote } from './noteDetail.js';
 /**
  * 抖音视频采集器
  *
@@ -487,10 +488,11 @@ export async function collectDouyinVideo(options = {}) {
   if (window.location.pathname.startsWith('/note/')) {
     const id = getUrlVideoId();
     if (!id || (options.expectedId && id !== options.expectedId)) return { ok: false, error: '作品链接不匹配' };
-    const root = '[data-e2e="note-detail"]';
-    await waitForElement(root + ' h3', 6000).catch(() => {});
-    await waitForElement(root + ' [data-e2e="player-container"] img', 3000).catch(() => {});
-    const data = readDouyinNote(document.querySelector(root), id);
+    const data = await waitForDouyinNote({
+      isCurrent: () => getUrlVideoId() === id && !detectDouyinSecurityChallenge(),
+      read: () => readDouyinNote(document.querySelector('[data-e2e="note-detail"]'), id),
+    });
+    if (detectDouyinSecurityChallenge()) return { ok: false, error: '平台要求验证或限制访问，已停止。' };
     if (!data || getUrlVideoId() !== id) return { ok: false, error: '图文作品或作者尚未加载，请确认登录后刷新页面。' };
     data.triggerSource = options.triggerSource || 'manual';
     data.collectionRunId = options.collectionRunId;

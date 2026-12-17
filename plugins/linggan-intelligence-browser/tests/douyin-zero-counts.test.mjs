@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildXhsSurfaceNoteRecords, buildDouyinSurfaceNoteRecords } from '../src/linggan/localExecutionSupport.js';
-import { readDouyinNote } from '../src/platforms/douyin/noteDetail.js';
+import { readDouyinNote, waitForDouyinNote } from '../src/platforms/douyin/noteDetail.js';
 import { mapAwemeDetailToApiData } from '../src/platforms/douyin/videoApiData.js';
 import { BatchNoteController } from '../src/platforms/xhs/batchController.js';
 
@@ -32,6 +32,25 @@ test('Douyin photo detail distinguishes the first-comment prompt, a real zero, a
     assert.deepEqual([row.likes, row.comments, row.shares], [0, 0, null]);
   }
   assert.equal(read('评论').comments, null);
+});
+
+test('a dispatched photo waits for its own author and decoded first image on the same page', async () => {
+  let elapsed = 0;
+  const options = {
+    isCurrent: () => true, now: () => elapsed, pause: async () => { elapsed += 150; },
+    read: () => elapsed < 600 ? null : { comments: 0, images: elapsed < 900 ? [] : ['cover'] },
+  };
+  assert.deepEqual(await waitForDouyinNote(options), { comments: 0, images: ['cover'] });
+  assert.equal(elapsed, 900);
+  elapsed = 0;
+  assert.equal(await waitForDouyinNote({ ...options, isCurrent: () => elapsed < 750 }), null);
+  assert.equal(elapsed, 750);
+  elapsed = 0;
+  assert.equal(await waitForDouyinNote({ ...options, read: () => null }), null);
+  assert.equal(elapsed, 6000);
+  elapsed = 0;
+  assert.deepEqual(await waitForDouyinNote({ ...options, read: () => ({ images: [] }) }), { images: [] });
+  assert.equal(elapsed, 3000);
 });
 
 test('video detail accepts zero without interpreting blanks or booleans as counts', () => {

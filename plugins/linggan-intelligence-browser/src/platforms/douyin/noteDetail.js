@@ -10,6 +10,21 @@ export function modalIsPhoto(root) {
     root.querySelector('[data-e2e="video-info"]')?.innerText?.split('\n').some(line => line.trim() === '图文'));
 }
 
+// A mounted title and image can precede the author link and decoded pixels.
+// Stay on the same document and retain the existing six plus three second budget.
+export async function waitForDouyinNote({ isCurrent, read, now = Date.now,
+  pause = () => new Promise(resolve => setTimeout(resolve, 150)) }) {
+  const deadline = now() + 6000;
+  let imageDeadline;
+  while (isCurrent()) {
+    const note = read();
+    if (note) imageDeadline ??= now() + 3000;
+    if (note?.images.length || now() >= (imageDeadline ?? deadline)) return note;
+    await pause();
+  }
+  return null;
+}
+
 // The desktop photo page also has a video element for its soundtrack.
 // Only pictures inside the work's player belong in this record.
 export function readDouyinNote(root, id, observedAt = Date.now()) {
