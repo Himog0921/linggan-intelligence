@@ -54,7 +54,9 @@
 ), scoped AS MATERIALIZED (
     SELECT qualified.*, COALESCE(signal_kinds.kinds, ARRAY[]::text[]) AS signal_kinds,
            like_heads.like_count, like_heads.like_observed_at,
-           usage_heads.usage_action, usage_heads.usage_recorded_at
+           usage_heads.usage_action, usage_heads.usage_recorded_at,
+           ($6::text IS NULL OR (readable AND research_text ILIKE $6 ESCAPE E'\\')) AS matches_search,
+           (readable AND clean_state IN ('direct', 'context')) AS is_displayable
     FROM qualified
     LEFT JOIN signal_kinds USING (content_public_ref, comment_external_id)
     LEFT JOIN like_heads USING (content_public_ref, comment_external_id)
@@ -78,24 +80,19 @@
           WHEN 'failed' THEN latest_state = 'failed'
           ELSE false
       END
-), matching AS MATERIALIZED (
-    SELECT * FROM scoped
-    WHERE $6::text IS NULL
-       OR (readable AND research_text ILIKE $6 ESCAPE E'\\')
-), visible AS MATERIALIZED (
-    SELECT * FROM matching WHERE readable AND clean_state IN ('direct', 'context')
 ), page AS MATERIALIZED (
     -- received_desc keeps the original order. like_desc orders by the known count with unknown
     -- counts last, then by the same received/work/comment tie-break; the keyset mirrors that order.
     SELECT * FROM (
-        SELECT visible.*,
+        SELECT scoped.*,
                (created_at < $9::timestamptz
                 OR (created_at = $9::timestamptz
                     AND (content_public_ref > $10::uuid
                          OR (content_public_ref = $10::uuid
                              AND comment_external_id COLLATE "C" > $11::text COLLATE "C"))))
                  AS after_received_key
-        FROM visible
+        FROM scoped
+        WHERE matches_search AND is_displayable
     ) positioned
     WHERE $9::timestamptz IS NULL
        OR ($14::text = 'received_desc' AND after_received_key)
@@ -107,20 +104,22 @@
     ORDER BY CASE WHEN $14::text = 'like_desc' THEN like_count END DESC NULLS LAST,
              created_at DESC, content_public_ref, comment_external_id COLLATE "C"
     LIMIT $12 OFFSET $18::bigint
-), coverage AS (
-    SELECT (SELECT count(*) FROM matching WHERE readable AND cached_source_ref IS NOT NULL) AS indexed,
-           count(*) FILTER (WHERE readable AND cached_source_ref IS NULL) AS pending
-    FROM scoped
 ), totals AS (
-    SELECT count(*) AS displayable,
-           count(*) FILTER (WHERE exclusion_reason IS NULL) AS eligible,
-           count(*) FILTER (WHERE effective_request_ref IS NOT NULL) AS studied,
-           count(*) FILTER (WHERE in_progress) AS in_progress,
-           count(*) FILTER (WHERE latest_state = 'needs_context') AS needs_context,
-           count(*) FILTER (WHERE latest_state = 'failed') AS failed,
-           count(*) FILTER (WHERE voice_role = 'creator') AS creator_voice,
-           count(*) FILTER (WHERE voice_role = 'unknown') AS unknown_identity
-    FROM visible
+    -- Counts cover the whole filter regardless of cursor, offset or page size.
+    SELECT count(*) FILTER (WHERE visible) AS displayable,
+           count(*) FILTER (WHERE visible AND exclusion_reason IS NULL) AS eligible,
+           count(*) FILTER (WHERE visible AND effective_request_ref IS NOT NULL) AS studied,
+           count(*) FILTER (WHERE visible AND in_progress) AS in_progress,
+           count(*) FILTER (WHERE visible AND latest_state = 'needs_context') AS needs_context,
+           count(*) FILTER (WHERE visible AND latest_state = 'failed') AS failed,
+           count(*) FILTER (WHERE visible AND voice_role = 'creator') AS creator_voice,
+           count(*) FILTER (WHERE visible AND voice_role = 'unknown') AS unknown_identity,
+           count(*) FILTER (WHERE matches_search AND readable AND cached_source_ref IS NOT NULL) AS indexed,
+           count(*) FILTER (WHERE readable AND cached_source_ref IS NULL) AS pending,
+           count(*) FILTER (WHERE matches_search AND readable AND clean_state IN ('dropped', 'anomaly')) AS text_not_researchable,
+           count(*) FILTER (WHERE source_restricted) AS source_restricted,
+           count(*) FILTER (WHERE NOT source_restricted AND NOT readable) AS body_unavailable
+    FROM (SELECT scoped.*, matches_search AND is_displayable AS visible FROM scoped) counts
 )
 SELECT jsonb_build_object(
     -- Every row of the current filter the page draws from, ignoring the cursor position.
@@ -139,12 +138,12 @@ SELECT jsonb_build_object(
         'parentCommentKey', CASE WHEN parent_comment_external_id IS NULL THEN NULL
             ELSE jsonb_build_object('workRef', content_public_ref, 'commentExternalId', parent_comment_external_id) END
     ) FROM qualified WHERE $5::text IS NOT NULL),
-    'indexCoverage', (SELECT jsonb_build_object(
-        'state', CASE WHEN pending = 0 THEN 'ready' ELSE 'partial' END,
-        'indexedCount', indexed,
-        'pendingCount', CASE WHEN $6::text IS NOT NULL AND pending > 0 THEN NULL ELSE pending END,
+    'indexCoverage', jsonb_build_object(
+        'state', CASE WHEN totals.pending = 0 THEN 'ready' ELSE 'partial' END,
+        'indexedCount', totals.indexed,
+        'pendingCount', CASE WHEN $6::text IS NOT NULL AND totals.pending > 0 THEN NULL ELSE totals.pending END,
         'asOf', $2::text
-    ) FROM coverage),
+    ),
     'summary', jsonb_build_object(
         'displayableCommentCount', totals.displayable,
         'eligibleCommentCount', totals.eligible,
@@ -154,9 +153,9 @@ SELECT jsonb_build_object(
         'failedCount', totals.failed,
         'creatorVoiceCount', totals.creator_voice,
         'unknownIdentityCount', totals.unknown_identity,
-        'textNotResearchableCount', (SELECT count(*) FROM matching WHERE readable AND clean_state IN ('dropped', 'anomaly')),
-        'sourceRestrictedCount', CASE WHEN $6::text IS NOT NULL THEN NULL ELSE (SELECT count(*) FROM scoped WHERE source_restricted) END,
-        'bodyUnavailableCount', CASE WHEN $6::text IS NOT NULL THEN NULL ELSE (SELECT count(*) FROM scoped WHERE NOT source_restricted AND NOT readable) END
+        'textNotResearchableCount', totals.text_not_researchable,
+        'sourceRestrictedCount', CASE WHEN $6::text IS NULL THEN totals.source_restricted END,
+        'bodyUnavailableCount', CASE WHEN $6::text IS NULL THEN totals.body_unavailable END
     ),
     'rows', COALESCE((SELECT jsonb_agg(jsonb_build_object(
         'position', jsonb_build_object(
