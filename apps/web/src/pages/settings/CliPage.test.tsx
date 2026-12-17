@@ -14,7 +14,10 @@ it('普通成员可看到安装方式，不能更改授权', async () => {
   vi.stubGlobal('fetch', send);
   mount();
   expect(await screen.findByText('复制安装或更新命令')).toBeTruthy();
-  expect(screen.getByText('0.5.0')).toBeVisible();
+  expect(screen.getByText('0.6.0')).toBeVisible();
+  expect(screen.getByText('跨篇洞察')).toBeVisible();
+  expect(screen.getByText(/至少两篇共同支持的需求/)).toBeVisible();
+  expect(screen.getByText(/八个助手技能/)).toBeVisible();
   expect(screen.getByText(/最多新做 6 篇 L1/)).toBeVisible();
   expect(screen.getByText(/无需卸载旧版/)).toBeVisible();
   expect(screen.getByText(/查询本人批次并导出可用互动数据/)).toBeVisible();

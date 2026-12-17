@@ -10,25 +10,18 @@ fn workbook(out: &Path, data: &Value) -> Result<()> {
     {
         return Err(bad("请指定尚不存在的 .xlsx 文件"));
     }
-    let home = std::env::var_os("HOME")
-        .map(std::path::PathBuf::from)
-        .ok_or_else(|| bad("找不到用户目录"))?;
-    let python = [
-        home.join(".local/share/lgi/venv/bin/python3"),
-        home.join(".cache/codex-runtimes/codex-primary-runtime/dependencies/python/bin/python3"),
-        "python3".into(),
-    ]
-    .into_iter()
-    .find(|bin| {
-        Command::new(bin)
-            .args(["-B", "-c", "import openpyxl"])
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|s| s.success())
-    })
-    .ok_or_else(|| bad("Excel 需要 Python 和 openpyxl，请重跑安装命令"))?;
+    let python = python::interpreter(true)?;
     let mut child = Command::new(python)
-        .args(["-B", "-c", include_str!("workbook.py")])
+        .args([
+            "-B",
+            "-c",
+            concat!(
+                include_str!("../sheets.py"),
+                "\n",
+                include_str!("workbook.py"),
+                "\nrender_batch(data, out, sheet, save)"
+            ),
+        ])
         .arg(out)
         .stdin(Stdio::piped())
         .spawn()

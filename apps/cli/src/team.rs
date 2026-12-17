@@ -49,6 +49,7 @@ pub fn dispatch(args: Args) -> Result<Value> {
             who(&Api::new(&args)?)
         }
         Cmd::Whoami => who(&Api::new(&args)?),
+        Cmd::Insights(cmd) => insights::run(&args, cmd),
         Cmd::Use { domain_name } => {
             let api = Api::new(&args)?;
             let member = api.auth(&Auth::Status)?;

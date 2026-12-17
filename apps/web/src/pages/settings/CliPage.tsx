@@ -61,13 +61,15 @@ function Install() {
   }
   return <section>
     <h2>安装或更新命令行工具</h2>
-    <p>适用于搭载苹果芯片的电脑。首次安装和升级都在终端执行下方命令，无需卸载旧版。安装器会更新七个助手技能，并检查表格导出环境。</p>
+    <p>适用于搭载苹果芯片的电脑。首次安装和升级都在终端执行下方命令，无需卸载旧版。安装器会更新八个助手技能，并检查表格导出环境。</p>
     <pre>{command}</pre>
     <ActionButton variant="primary" onClick={() => void copy()}>{label}</ActionButton>
     <h3>更新后，新开终端和助手对话</h3>
-    <p>运行 <code>lgi --version</code> 确认版本为 <code>0.5.0</code>。如浏览器提示登录，请本人核对配对码。用过试用版的同事也请改用 <code>lgi</code>。</p>
+    <p>运行 <code>lgi --version</code> 确认版本为 <code>0.6.0</code>。如浏览器提示登录，请本人核对配对码。用过试用版的同事也请改用 <code>lgi</code>。</p>
     <p>运行 <code>lgi whoami</code> 查看身份和研究范围。运行 <code>lgi domains list</code> 查看可用领域，用 <code>lgi use 领域名</code> 设为默认。</p>
     <p>批次脚本需要 3.10 或以上版本的 <code>Python</code>。如提示表格支持未就绪，请按终端说明补齐依赖后重新执行安装命令。</p>
+    <h3>跨篇洞察</h3>
+    <p>可以说「用上次的研究计划，找出至少两篇共同支持的需求，列出内容机会，推荐三个选题并附原文证据」。助手会把单篇线索和反例单独列出，证据不足时少推荐。只读取已有研究，不启动新采集或 L1，也不自动写入选题池。</p>
     <h3>批量基础研究</h3>
     <p>可以说「把上次那批笔记按收藏取前 10 篇，先看能复用几篇」。确认后再说「最多新做 6 篇 L1，完成后导出研究卡和证据」。新研究可能产生模型费用。请保留研究计划文件，方便接续和重导。</p>
     <p>可以直接说「查本周选题」或「用已有笔记做一份去重表格」。研究员可以说「在考研自习领域，按自习室和冲刺各采 20 篇，按收藏排序，去重导出 Excel」。可查询本人批次并导出可用互动数据。历史建档、巡检和完整证据库检索仍需管理员权限。</p>
@@ -121,7 +123,7 @@ export function CliPage() {
   const anonymous = session.error instanceof ApiError && session.error.failure.kind === 'http' && session.error.failure.status === 401;
   return <main className={styles.page}>
     <div className={styles.content}>
-    <header>灵感智能  / 命令行工具  0.5.0</header>
+    <header>灵感智能  / 命令行工具  0.6.0</header>
     <h1>{challenge ? '授权这台电脑' : '团队命令行工具'}</h1>
     {!challenge && person?.role === 'admin' && <a href="/settings/team#cli">前往团队与权限管理命令行研究授权</a>}
     {!challenge && <Install />}

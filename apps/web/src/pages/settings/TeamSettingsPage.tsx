@@ -306,7 +306,7 @@ export function TeamSettingsPage() {
     }
   }
   return <OpsFrame section="team" domain="all" scope={null} manageTeam
-    meta={showCli ? <span>命令行工具 · 0.5.0</span> : <><span>邀请与重设链接不发邮件</span><span>角色与分组调整立即生效</span></>}>
+    meta={showCli ? <span>命令行工具 · 0.6.0</span> : <><span>邀请与重设链接不发邮件</span><span>角色与分组调整立即生效</span></>}>
     <main className={c('ops-main')} aria-labelledby="team-settings-title">
       <h1 id="team-settings-title" className="v7-sr-only" tabIndex={-1}>团队与权限</h1>
       <div className={c('ops-toolbar')}>
