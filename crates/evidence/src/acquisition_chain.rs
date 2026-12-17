@@ -536,16 +536,21 @@ pub async fn request_and_admit_exact_ops_publication_in_transaction(
     .execute(&mut **transaction)
     .await?;
 
+    // The optional installation suffix is valid only for a single exact publication.
+    // Resolve it by exact match, never as a wildcard or an unscoped shared grant.
     let authorization: Option<(Uuid, Option<Uuid>)> = sqlx::query_as(
-        "SELECT authorization_ref,required_installation_ref FROM collection_acquisition_authorization \
-         WHERE platform=$1 AND target_kind='creator' AND lane='deep_archive' \
-           AND ($1<>'douyin' OR purpose='ops_publication_sync' OR purpose=$2) \
+        "SELECT a.authorization_ref,pin.installation_ref FROM collection_acquisition_authorization a \
+         LEFT JOIN plugin_installation pin ON $1='douyin' AND pin.superseded_at IS NULL \
+           AND a.purpose=$2 || ':installation:' || pin.installation_ref::text \
+           AND a.max_targets=1 AND a.max_works_per_target=1 AND a.max_work_units=1 \
+         WHERE a.platform=$1 AND a.target_kind='creator' AND a.lane='deep_archive' \
+           AND ($1<>'douyin' OR a.purpose='ops_publication_sync' OR a.purpose=$2 OR pin.installation_ref IS NOT NULL) \
            AND revoked_at IS NULL AND expires_at>scope_001_now() \
            AND 'ops_publication_sync'=ANY(allowed_task_templates) \
            AND 'batch'=ANY(allowed_dispatch_lanes) \
            AND (max_works_per_target IS NULL OR max_works_per_target>=1) \
            AND max_work_units>=1 \
-         ORDER BY (required_installation_ref IS NOT NULL) DESC,expires_at DESC,authorization_ref LIMIT 1 FOR UPDATE",
+         ORDER BY (pin.installation_ref IS NOT NULL) DESC,expires_at DESC,authorization_ref LIMIT 1 FOR UPDATE OF a",
     )
     .bind(&platform)
     .bind(format!("ops_publication_sync:{}", target.publication_ref))

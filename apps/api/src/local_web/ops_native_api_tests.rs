@@ -2999,16 +2999,18 @@ async fn exercise_publication_sync_author(author_matches: bool, douyin: bool) {
     sqlx::query(
         "INSERT INTO collection_acquisition_authorization \
          (authorization_ref,platform,target_kind,lane,purpose,max_works_per_target, \
-          allowed_task_templates,allowed_dispatch_lanes,max_work_units,granted_by,expires_at, \
-          required_installation_ref,max_targets) \
+          allowed_task_templates,allowed_dispatch_lanes,max_work_units,granted_by,expires_at,max_targets) \
          VALUES($1,$2,'creator','deep_archive',$3,1, \
                 ARRAY['ops_publication_sync'],ARRAY['batch'],1,'person', \
-                scope_001_now()+interval '1 day',$4,1)",
+                scope_001_now()+interval '1 day',1)",
     )
     .bind(authorization_ref)
     .bind(platform)
-    .bind(format!("ops_publication_sync:{publication_ref}"))
-    .bind(pinned.then_some(installation_ref))
+    .bind(if pinned {
+        format!("ops_publication_sync:{publication_ref}:installation:{installation_ref}")
+    } else {
+        format!("ops_publication_sync:{publication_ref}")
+    })
     .execute(database.pool())
     .await
     .unwrap();

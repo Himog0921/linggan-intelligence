@@ -715,7 +715,6 @@ apply_migrations() {
   apply_migration_once "0291_ops_douyin_detail" "$project_root/database/migrations/0291_ops_douyin_detail.sql"
   apply_migration_once "0292_cli_keyword_run" "$project_root/database/migrations/0292_cli_keyword_run.sql"
   apply_migration_once "0293_xhs_slider_observation" "$project_root/database/migrations/0293_xhs_slider_observation.sql"
-  apply_migration_once "0294_ops_required_installation" "$project_root/database/migrations/0294_ops_required_installation.sql"
 }
 
 case "$command_name" in
