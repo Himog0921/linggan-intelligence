@@ -278,6 +278,7 @@ pub(super) async fn report_detail_page_risk_signal_route(
     match receipt {
         Ok(receipt) => Json(serde_json::json!({
             "outcome": "recorded", "cooldownActive": receipt.cooldown_active,
+            "cooldownUntilMs": receipt.cooldown_until_ms,
             "cooldownUntil": receipt.cooldown_until, "consecutiveCount": receipt.consecutive_count,
         }))
         .into_response(),

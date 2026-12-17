@@ -157,6 +157,7 @@ pub enum DetailPageRiskSignalError {
 pub struct DetailPageRiskSignalReceipt {
     pub cooldown_active: bool,
     pub cooldown_until: Option<String>,
+    pub cooldown_until_ms: Option<i64>,
     pub consecutive_count: i64,
 }
 
@@ -1049,8 +1050,9 @@ async fn record_installation_risk(
         .execute(&mut *transaction)
         .await?;
     }
-    let cooldown_until: Option<String> = sqlx::query_scalar(
-        "SELECT linggan_human_moment(until_at) FROM collection_installation_risk_cooldown \
+    let cooldown: Option<(String, i64)> = sqlx::query_as(
+        "SELECT linggan_human_moment(until_at), (extract(epoch FROM until_at)*1000)::bigint \
+         FROM collection_installation_risk_cooldown \
          WHERE installation_ref=$1 AND platform='xhs' AND until_at>scope_001_now()",
     )
     .bind(installation_ref)
@@ -1058,8 +1060,9 @@ async fn record_installation_risk(
     .await?;
     transaction.commit().await?;
     Ok(DetailPageRiskSignalReceipt {
-        cooldown_active: cooldown_until.is_some(),
-        cooldown_until,
+        cooldown_active: cooldown.is_some(),
+        cooldown_until_ms: cooldown.as_ref().map(|entry| entry.1),
+        cooldown_until: cooldown.map(|entry| entry.0),
         consecutive_count,
     })
 }

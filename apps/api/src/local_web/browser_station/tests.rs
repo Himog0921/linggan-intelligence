@@ -643,5 +643,13 @@ async fn public_browser_manual_slider_requires_pairing_and_counts_distinct_event
         assert_eq!(body["consecutiveCount"], count);
         assert_eq!(body["cooldownActive"], count == 2);
         assert_eq!(body["cooldownUntil"].is_string(), count == 2);
+        assert_eq!(body["cooldownUntilMs"].is_i64(), count == 2);
+        let (status, poll) = send(&app, "/api/browser/v1/poll", Some(&device), facts()).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            poll["station"]["xhsCooldownUntilMs"],
+            body["cooldownUntilMs"]
+        );
+        assert_eq!(poll["station"]["stationAccepting"], true);
     }
 }

@@ -11,6 +11,7 @@ pub struct PublicBrowserStation {
     pub station_ref: Uuid,
     pub station_display_name: String,
     pub station_accepting: bool,
+    pub xhs_cooldown_until_ms: Option<i64>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -126,6 +127,7 @@ pub async fn pair_public_browser(
                 station_ref,
                 station_display_name,
                 station_accepting,
+                xhs_cooldown_until_ms: None,
             });
         }
         let installation_ref = Uuid::new_v4();
@@ -165,6 +167,7 @@ pub async fn pair_public_browser(
         station_ref,
         station_display_name,
         station_accepting,
+        xhs_cooldown_until_ms: None,
     })
 }
 
@@ -215,8 +218,12 @@ pub async fn authenticate_public_browser(
     install_key: &str,
     credential: &str,
 ) -> Result<PublicBrowserStation, CollectionControlError> {
-    let row: Option<(Uuid, Uuid, String, bool, String)> = sqlx::query_as(
-        "SELECT i.installation_ref,s.station_ref,s.display_name,s.accepting_tasks,c.credential_hash
+    let row: Option<(Uuid, Uuid, String, bool, String, Option<i64>)> = sqlx::query_as(
+        "SELECT i.installation_ref,s.station_ref,s.display_name,s.accepting_tasks,c.credential_hash,
+                (SELECT (extract(epoch FROM cooldown.until_at)*1000)::bigint
+                 FROM collection_installation_risk_cooldown cooldown
+                 WHERE cooldown.installation_ref=i.installation_ref AND cooldown.platform='xhs'
+                   AND cooldown.until_at>scope_001_now())
          FROM plugin_installation i
          JOIN execution_station s USING (station_ref)
          JOIN installation_credential c USING (installation_ref)
@@ -238,13 +245,20 @@ pub async fn authenticate_public_browser(
     ) {
         return Err(CollectionControlError::InvalidCredential);
     }
-    let (installation_ref, station_ref, station_display_name, station_accepting, _) =
-        row.ok_or(CollectionControlError::InvalidCredential)?;
+    let (
+        installation_ref,
+        station_ref,
+        station_display_name,
+        station_accepting,
+        _,
+        xhs_cooldown_until_ms,
+    ) = row.ok_or(CollectionControlError::InvalidCredential)?;
     Ok(PublicBrowserStation {
         installation_ref,
         station_ref,
         station_display_name,
         station_accepting,
+        xhs_cooldown_until_ms,
     })
 }
 
