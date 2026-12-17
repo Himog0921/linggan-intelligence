@@ -13,7 +13,7 @@ description: 灵感 Intelligence 团队 CLI 的登录、我能研究哪些领域
 
 - 以下示例用 `lgi` 代表实际可执行文件。查 `command -v lgi` 或 `~/.local/bin/lgi`。先看 `lgi capabilities --json` 中的 command、role、effect、requiresApply 和 options。正式版使用 `lgi`，不用试用包中的 lgi-0.4。若旧终端仍指向旧版，用 `~/.local/bin/lgi --version` 核对，并给脚本设置 LGI_BIN 为正式版绝对路径。缺少命令就说明缺口，不假造参数。
 - 查 `lgi whoami --json`。一次操作内复用已核对的身份。明确指定的领域 > 同一任务已确认的领域 > defaultDomainRef。需要时查 `lgi domains list --json`。有歧义才问领域。只有明确设置默认值才执行 `lgi use "领域名"`。
-- 登录过期时用 `lgi login` 引导本人比对配对码并在网页确认。不要代点授权或读取密码、令牌、钥匙串。团队入口是「运营 → 团队与权限 → 命令行工具」。管理员可以管理权限，研究员以 researchDomains 为准，其中 keywordBatch 为 true 时可按词单次采集、接续本人批次和导表，成员可查选题和发布记录。拒绝访问时说明所缺权限，不换管理员身份、不直连数据库。
+- 登录过期时用 `lgi login` 引导本人比对配对码并在网页确认。不要代点授权或读取密码、令牌、钥匙串。统一手册入口为「运营 → 团队与权限 → CLI 使用手册」，同事可访问 https://intelligence.lingganboom.fun/cli 阅读同一手册。管理员在「团队与权限 → 研究授权」管理研究员。管理员可以管理权限，研究员以 researchDomains 为准，其中 keywordBatch 为 true 时可按词单次采集、接续本人批次和导表，成员可查选题和发布记录。拒绝访问时说明所缺权限，不换管理员身份、不直连数据库。
 - 研究、采集受阻时运行 `lgi doctor --for research --domain "领域" --json`，也可选 collect、targets、l1。区分当前阻塞和历史预警，结合 checks、l1Gaps 和任务回执。不要为诊断试发真实采集或模型请求。
 
 ## 执行与回报

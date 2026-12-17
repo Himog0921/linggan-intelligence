@@ -77,6 +77,9 @@ fn original(name: &str, file: &str, body: &[u8]) -> bool {
         && matches!(
             (name, digest.as_str()),
             (
+                "lgi-shared",
+                "bb66705f8432fcade9b67da1ee0d95dbb729d2efec1447eab52a8539087e030c"
+            ) | (
                 "lgi-batch",
                 "15f03a858499f379daf1942d5a355341e5cb0988b3a75dd59242df61fa4110e5"
             ) | (

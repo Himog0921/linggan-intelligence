@@ -1,0 +1,887 @@
+{
+  "source": "879aa1ac69e942902d2f4eb5999394fa3d546368dab9d64da9f95489e536b20f",
+  "version": "0.6.0",
+  "commands": [
+    {
+      "command": "setup",
+      "effect": "configuration",
+      "globalOptions": [
+        "domain",
+        "server",
+        "json"
+      ],
+      "help": "安装智能助手技能并通过浏览器登录\n\nUsage: lgi setup [OPTIONS]\n\nOptions:\n      --server <SERVER>  服务地址，也可设置 LGI_SERVER\n      --skip-login       \n      --json             返回机器可读回执\n      --no-open          \n      --domain <DOMAIN>  唯一领域名或 UUID\n  -h, --help             Print help",
+      "mayInvokeModel": false,
+      "options": [
+        "skip-login",
+        "no-open"
+      ],
+      "requiresApply": false,
+      "role": "public"
+    },
+    {
+      "command": "login",
+      "effect": "session",
+      "globalOptions": [
+        "domain",
+        "server",
+        "json"
+      ],
+      "help": "通过网页确认授权\n\nUsage: lgi login [OPTIONS]\n\nOptions:\n      --no-open          \n      --server <SERVER>  服务地址，也可设置 LGI_SERVER\n      --json             返回机器可读回执\n      --domain <DOMAIN>  唯一领域名或 UUID\n  -h, --help             Print help",
+      "mayInvokeModel": false,
+      "options": [
+        "no-open"
+      ],
+      "requiresApply": false,
+      "role": "public"
+    },
+    {
+      "command": "whoami",
+      "effect": "read",
+      "globalOptions": [
+        "domain",
+        "server",
+        "json"
+      ],
+      "help": "查看登录身份、默认领域与研究授权\n\nUsage: lgi whoami [OPTIONS]\n\nOptions:\n      --server <SERVER>  服务地址，也可设置 LGI_SERVER\n      --json             返回机器可读回执\n      --domain <DOMAIN>  唯一领域名或 UUID\n  -h, --help             Print help",
+      "mayInvokeModel": false,
+      "options": [],
+      "requiresApply": false,
+      "role": "member"
+    },
+    {
+      "command": "use",
+      "effect": "configuration",
+      "globalOptions": [
+        "domain",
+        "server",
+        "json"
+      ],
+      "help": "为当前账号设置默认领域\n\nUsage: lgi use [OPTIONS] <DOMAIN_NAME>\n\nArguments:\n  <DOMAIN_NAME>  \n\nOptions:\n      --server <SERVER>  服务地址，也可设置 LGI_SERVER\n      --json             返回机器可读回执\n      --domain <DOMAIN>  唯一领域名或 UUID\n  -h, --help             Print help",
+      "mayInvokeModel": false,
+      "options": [],
+      "requiresApply": false,
+      "role": "member"
+    },
+    {
+      "command": "research",
+      "effect": "external_capture",
+      "globalOptions": [
+        "domain",
+        "server",
+        "json"
+      ],
+      "help": "预览或提交一篇笔记并等待 L1 研究\n\nUsage: lgi research [OPTIONS] [LINK]\n\nArguments:\n  [LINK]  \n\nOptions:\n      --server <SERVER>          服务地址，也可设置 LGI_SERVER\n      --stdin                    \n      --clipboard                \n      --json                     返回机器可读回执\n      --add-author               \n      --domain <DOMAIN>          唯一领域名或 UUID\n      --apply                    执行已授权的动作\n      --dry-run                  仅预览（默认）\n      --request-id <REQUEST_ID>  重试时沿用原请求编号\n      --wait                     等待任务完成，超时不会取消任务\n      --timeout <TIMEOUT>        [default: 15m]\n  -h, --help                     Print help",
+      "mayInvokeModel": true,
+      "options": [
+        "stdin",
+        "clipboard",
+        "add-author",
+        "apply",
+        "dry-run",
+        "request-id",
+        "wait",
+        "timeout"
+      ],
+      "requiresApply": true,
+      "role": "researcher"
+    },
+    {
+      "command": "collect",
+      "effect": "external_capture",
+      "globalOptions": [
+        "domain",
+        "server",
+        "json"
+      ],
+      "help": "预览或采集单篇笔记\n\nUsage: lgi collect [OPTIONS] [LINK]\n\nArguments:\n  [LINK]  \n\nOptions:\n      --server <SERVER>          服务地址，也可设置 LGI_SERVER\n      --stdin                    \n      --clipboard                \n      --json                     返回机器可读回执\n      --add-author               \n      --domain <DOMAIN>          唯一领域名或 UUID\n      --apply                    执行已授权的动作\n      --dry-run                  仅预览（默认）\n      --request-id <REQUEST_ID>  重试时沿用原请求编号\n      --wait                     等待任务完成，超时不会取消任务\n      --timeout <TIMEOUT>        [default: 15m]\n  -h, --help                     Print help",
+      "mayInvokeModel": true,
+      "options": [
+        "stdin",
+        "clipboard",
+        "add-author",
+        "apply",
+        "dry-run",
+        "request-id",
+        "wait",
+        "timeout"
+      ],
+      "requiresApply": true,
+      "role": "researcher"
+    },
+    {
+      "command": "watch",
+      "effect": "write",
+      "globalOptions": [
+        "domain",
+        "server",
+        "json"
+      ],
+      "help": "登记作者或关键词，不启动巡检\n\nUsage: lgi watch [OPTIONS] [CREATOR]\n\nArguments:\n  [CREATOR]  \n\nOptions:\n  -k, --keyword <KEYWORD>        \n      --server <SERVER>          服务地址，也可设置 LGI_SERVER\n      --apply                    执行已授权的动作\n      --json                     返回机器可读回执\n      --domain <DOMAIN>          唯一领域名或 UUID\n      --dry-run                  仅预览（默认）\n      --request-id <REQUEST_ID>  重试时沿用原请求编号\n  -h, --help                     Print help",
+      "mayInvokeModel": false,
+      "options": [
+        "keyword",
+        "apply",
+        "dry-run",
+        "request-id"
+      ],
+      "requiresApply": true,
+      "role": "researcher"
+    },
+    {
+      "command": "result",
+      "effect": "read",
+      "globalOptions": [
+        "domain",
+        "server",
+        "json"
+      ],
+      "help": "查看本领域最近一次单篇任务\n\nUsage: lgi result [OPTIONS]\n\nOptions:\n      --server <SERVER>  服务地址，也可设置 LGI_SERVER\n      --json             返回机器可读回执\n      --domain <DOMAIN>  唯一领域名或 UUID\n  -h, --help             Print help",
+      "mayInvokeModel": false,
+      "options": [],
+      "requiresApply": false,
+      "role": "researcher"
+    },
+    {
+      "command": "doctor",
+      "effect": "read",
+      "globalOptions": [
+        "domain",
+        "server",
+        "json"
+      ],
+      "help": "只读检查身份、服务版本、工位、媒体和 L1 配置，不采集或调用模型\n\nUsage: lgi doctor [OPTIONS]\n\nOptions:\n      --for <INTENT>     指定需要检查的操作，默认检查全部 [default: research] [possible values: targets, collect, l1, research]\n      --server <SERVER>  服务地址，也可设置 LGI_SERVER\n      --json             返回机器可读回执\n      --domain <DOMAIN>  唯一领域名或 UUID\n  -h, --help             Print help",
+      "mayInvokeModel": false,
+      "options": [
+        "for"
+      ],
+      "requiresApply": false,
+      "role": "public"
+    },
+    {
+      "command": "capabilities",
+      "effect": "read",
+      "globalOptions": [
+        "domain",
+        "server",
+        "json"
+      ],
+      "help": "查看本机命令与影响范围\n\nUsage: lgi capabilities [OPTIONS]\n\nOptions:\n      --command <COMMAND>  \n      --server <SERVER>    服务地址，也可设置 LGI_SERVER\n      --json               返回机器可读回执\n      --domain <DOMAIN>    唯一领域名或 UUID\n  -h, --help               Print help",
+      "mayInvokeModel": false,
+      "options": [
+        "command"
+      ],
+      "requiresApply": false,
+      "role": "public"
+    },
+    {
+      "command": "auth login",
+      "effect": "session",
+      "globalOptions": [
+        "domain",
+        "server",
+        "json"
+      ],
+      "help": "Usage: lgi auth login [OPTIONS]\n\nOptions:\n      --password         兼容旧版终端密码登录\n      --server <SERVER>  服务地址，也可设置 LGI_SERVER\n      --json             返回机器可读回执\n      --no-open          \n      --domain <DOMAIN>  唯一领域名或 UUID\n      --email <EMAIL>    \n      --password-stdin   \n  -h, --help             Print help",
+      "mayInvokeModel": false,
+      "options": [
+        "password",
+        "no-open",
+        "email",
+        "password-stdin"
+      ],
+      "requiresApply": false,
+      "role": "public"
+    },
+    {
+      "command": "auth status",
+      "effect": "read",
+      "globalOptions": [
+        "domain",
+        "server",
+        "json"
+      ],
+      "help": "Usage: lgi auth status [OPTIONS]\n\nOptions:\n      --server <SERVER>  服务地址，也可设置 LGI_SERVER\n      --json             返回机器可读回执\n      --domain <DOMAIN>  唯一领域名或 UUID\n  -h, --help             Print help",
+      "mayInvokeModel": false,
+      "options": [],
+      "requiresApply": false,
+      "role": "public"
+    },
+    {
+      "command": "auth logout",
+      "effect": "session",
+      "globalOptions": [
+        "domain",
+        "server",
+        "json"
+      ],
+      "help": "Usage: lgi auth logout [OPTIONS]\n\nOptions:\n      --server <SERVER>  服务地址，也可设置 LGI_SERVER\n      --json             返回机器可读回执\n      --domain <DOMAIN>  唯一领域名或 UUID\n  -h, --help             Print help",
+      "mayInvokeModel": false,
+      "options": [],
+      "requiresApply": false,
+      "role": "public"
+    },
+    {
+      "command": "domains list",
+      "effect": "read",
+      "globalOptions": [
+        "domain",
+        "server",
+        "json"
+      ],
+      "help": "Usage: lgi domains list [OPTIONS]\n\nOptions:\n      --server <SERVER>  服务地址，也可设置 LGI_SERVER\n      --json             返回机器可读回执\n      --domain <DOMAIN>  唯一领域名或 UUID\n  -h, --help             Print help",
+      "mayInvokeModel": false,
+      "options": [],
+      "requiresApply": false,
+      "role": "member"
+    },
+    {
+      "command": "system status",
+      "effect": "read",
+      "globalOptions": [
+        "domain",
+        "server",
+        "json"
+      ],
+      "help": "Usage: lgi system status [OPTIONS]\n\nOptions:\n      --server <SERVER>  服务地址，也可设置 LGI_SERVER\n      --json             返回机器可读回执\n      --domain <DOMAIN>  唯一领域名或 UUID\n  -h, --help             Print help",
+      "mayInvokeModel": false,
+      "options": [],
+      "requiresApply": false,
+      "role": "admin"
+    },
+    {
+      "command": "targets add",
+      "effect": "write",
+      "globalOptions": [
+        "domain",
+        "server",
+        "json"
+      ],
+      "help": "Usage: lgi targets add [OPTIONS]\n\nOptions:\n      --creator <CREATOR>        作者 ID、主页链接或作者分享文案\n      --server <SERVER>          服务地址，也可设置 LGI_SERVER\n      --json                     返回机器可读回执\n      --keyword <KEYWORD>        长期观察的关键词，不会开启巡检\n      --apply                    执行已授权的动作\n      --domain <DOMAIN>          唯一领域名或 UUID\n      --dry-run                  仅预览（默认）\n      --request-id <REQUEST_ID>  重试时沿用原请求编号\n  -h, --help                     Print help",
+      "mayInvokeModel": false,
+      "options": [
+        "creator",
+        "keyword",
+        "apply",
+        "dry-run",
+        "request-id"
+      ],
+      "requiresApply": true,
+      "role": "researcher"
+    },
+    {
+      "command": "targets list",
+      "effect": "read",
+      "globalOptions": [
+        "domain",
+        "server",
+        "json"
+      ],
+      "help": "Usage: lgi targets list [OPTIONS]\n\nOptions:\n      --server <SERVER>  服务地址，也可设置 LGI_SERVER\n      --json             返回机器可读回执\n      --domain <DOMAIN>  唯一领域名或 UUID\n  -h, --help             Print help",
+      "mayInvokeModel": false,
+      "options": [],
+      "requiresApply": false,
+      "role": "researcher"
+    },
+    {
+      "command": "targets show",
+      "effect": "read",
+      "globalOptions": [
+        "domain",
+        "server",
+        "json"
+      ],
+      "help": "Usage: lgi targets show [OPTIONS] <TARGET>\n\nArguments:\n  <TARGET>  \n\nOptions:\n      --server <SERVER>  服务地址，也可设置 LGI_SERVER\n      --json             返回机器可读回执\n      --domain <DOMAIN>  唯一领域名或 UUID\n  -h, --help             Print help",
+      "mayInvokeModel": false,
+      "options": [],
+      "requiresApply": false,
+      "role": "admin"
+    },
+    {
+      "command": "patrol list",
+      "effect": "read",
+      "globalOptions": [
+        "domain",
+        "server",
+        "json"
+      ],
+      "help": "Usage: lgi patrol list [OPTIONS] <TARGET>\n\nArguments:\n  <TARGET>  \n\nOptions:\n      --server <SERVER>  服务地址，也可设置 LGI_SERVER\n      --json             返回机器可读回执\n      --domain <DOMAIN>  唯一领域名或 UUID\n  -h, --help             Print help",
+      "mayInvokeModel": false,
+      "options": [],
+      "requiresApply": false,
+      "role": "admin"
+    },
+    {
+      "command": "patrol enable",
+      "effect": "write",
+      "globalOptions": [
+        "domain",
+        "server",
+        "json"
+      ],
+      "help": "Usage: lgi patrol enable [OPTIONS] <TARGET>\n\nArguments:\n  <TARGET>  \n\nOptions:\n      --every <EVERY>            [default: 24h]\n      --server <SERVER>          服务地址，也可设置 LGI_SERVER\n      --json                     返回机器可读回执\n      --ranking <RANKING>        \n      --apply                    执行已授权的动作\n      --domain <DOMAIN>          唯一领域名或 UUID\n      --dry-run                  仅预览（默认）\n      --request-id <REQUEST_ID>  重试时沿用原请求编号\n  -h, --help                     Print help",
+      "mayInvokeModel": false,
+      "options": [
+        "every",
+        "ranking",
+        "apply",
+        "dry-run",
+        "request-id"
+      ],
+      "requiresApply": true,
+      "role": "admin"
+    },
+    {
+      "command": "patrol pause",
+      "effect": "write",
+      "globalOptions": [
+        "domain",
+        "server",
+        "json"
+      ],
+      "help": "Usage: lgi patrol pause [OPTIONS] --rule <RULE> <TARGET>\n\nArguments:\n  <TARGET>  \n\nOptions:\n      --rule <RULE>              \n      --server <SERVER>          服务地址，也可设置 LGI_SERVER\n      --apply                    执行已授权的动作\n      --json                     返回机器可读回执\n      --domain <DOMAIN>          唯一领域名或 UUID\n      --dry-run                  仅预览（默认）\n      --request-id <REQUEST_ID>  重试时沿用原请求编号\n  -h, --help                     Print help",
+      "mayInvokeModel": false,
+      "options": [
+        "rule",
+        "apply",
+        "dry-run",
+        "request-id"
+      ],
+      "requiresApply": true,
+      "role": "admin"
+    },
+    {
+      "command": "patrol resume",
+      "effect": "write",
+      "globalOptions": [
+        "domain",
+        "server",
+        "json"
+      ],
+      "help": "Usage: lgi patrol resume [OPTIONS] --rule <RULE> <TARGET>\n\nArguments:\n  <TARGET>  \n\nOptions:\n      --rule <RULE>              \n      --server <SERVER>          服务地址，也可设置 LGI_SERVER\n      --apply                    执行已授权的动作\n      --json                     返回机器可读回执\n      --domain <DOMAIN>          唯一领域名或 UUID\n      --dry-run                  仅预览（默认）\n      --request-id <REQUEST_ID>  重试时沿用原请求编号\n  -h, --help                     Print help",
+      "mayInvokeModel": false,
+      "options": [
+        "rule",
+        "apply",
+        "dry-run",
+        "request-id"
+      ],
+      "requiresApply": true,
+      "role": "admin"
+    },
+    {
+      "command": "keywords collect",
+      "effect": "external_capture",
+      "globalOptions": [
+        "domain",
+        "server",
+        "json"
+      ],
+      "help": "按一个临时关键词采一批，不登记目标或开启巡检\n\nUsage: lgi keywords collect [OPTIONS] --limit <LIMIT> <KEYWORD>\n\nArguments:\n  <KEYWORD>  \n\nOptions:\n      --limit <LIMIT>            \n      --server <SERVER>          服务地址，也可设置 LGI_SERVER\n      --json                     返回机器可读回执\n      --sort <SORT>              [default: comprehensive] [possible values: comprehensive, latest, most-liked, most-collected, most-commented]\n      --comments <COMMENTS>      [default: none] [possible values: none, sample-30, all-public]\n      --domain <DOMAIN>          唯一领域名或 UUID\n      --apply                    执行已授权的动作\n      --dry-run                  仅预览（默认）\n      --request-id <REQUEST_ID>  重试时沿用原请求编号\n  -h, --help                     Print help",
+      "mayInvokeModel": true,
+      "options": [
+        "limit",
+        "sort",
+        "comments",
+        "apply",
+        "dry-run",
+        "request-id"
+      ],
+      "requiresApply": true,
+      "role": "researcher"
+    },
+    {
+      "command": "keywords archive",
+      "effect": "external_capture",
+      "globalOptions": [
+        "domain",
+        "server",
+        "json"
+      ],
+      "help": "为已登记的关键词建立历史档案，或只补缺口\n\nUsage: lgi keywords archive [OPTIONS] <TARGET>\n\nArguments:\n  <TARGET>  \n\nOptions:\n      --gaps                     \n      --server <SERVER>          服务地址，也可设置 LGI_SERVER\n      --apply                    执行已授权的动作\n      --json                     返回机器可读回执\n      --domain <DOMAIN>          唯一领域名或 UUID\n      --dry-run                  仅预览（默认）\n      --request-id <REQUEST_ID>  重试时沿用原请求编号\n  -h, --help                     Print help",
+      "mayInvokeModel": true,
+      "options": [
+        "gaps",
+        "apply",
+        "dry-run",
+        "request-id"
+      ],
+      "requiresApply": true,
+      "role": "admin"
+    },
+    {
+      "command": "keywords receipt",
+      "effect": "read",
+      "globalOptions": [
+        "domain",
+        "server",
+        "json"
+      ],
+      "help": "按请求编号查回单次任务，仅管理员可用 --archive 查历史建档\n\nUsage: lgi keywords receipt [OPTIONS] <REQUEST>\n\nArguments:\n  <REQUEST>  \n\nOptions:\n      --archive          \n      --server <SERVER>  服务地址，也可设置 LGI_SERVER\n      --json             返回机器可读回执\n      --domain <DOMAIN>  唯一领域名或 UUID\n  -h, --help             Print help",
+      "mayInvokeModel": false,
+      "options": [
+        "archive"
+      ],
+      "requiresApply": false,
+      "role": "researcher"
+    },
+    {
+      "command": "keywords status",
+      "effect": "read",
+      "globalOptions": [
+        "domain",
+        "server",
+        "json"
+      ],
+      "help": "查回采集任务状态\n\nUsage: lgi keywords status [OPTIONS] <RUN>\n\nArguments:\n  <RUN>  \n\nOptions:\n      --server <SERVER>  服务地址，也可设置 LGI_SERVER\n      --json             返回机器可读回执\n      --domain <DOMAIN>  唯一领域名或 UUID\n  -h, --help             Print help",
+      "mayInvokeModel": false,
+      "options": [],
+      "requiresApply": false,
+      "role": "researcher"
+    },
+    {
+      "command": "keywords works",
+      "effect": "read",
+      "globalOptions": [
+        "domain",
+        "server",
+        "json"
+      ],
+      "help": "分页读取本次作品与缺口\n\nUsage: lgi keywords works [OPTIONS] <RUN>\n\nArguments:\n  <RUN>  \n\nOptions:\n      --page <PAGE>      [default: 1]\n      --server <SERVER>  服务地址，也可设置 LGI_SERVER\n      --json             返回机器可读回执\n      --domain <DOMAIN>  唯一领域名或 UUID\n  -h, --help             Print help",
+      "mayInvokeModel": false,
+      "options": [
+        "page"
+      ],
+      "requiresApply": false,
+      "role": "researcher"
+    },
+    {
+      "command": "batch plan",
+      "effect": "local_file",
+      "globalOptions": [
+        "domain",
+        "server",
+        "json"
+      ],
+      "help": "从作品编号、采集任务或关键词计划生成本地预览，不调用模型\n\nUsage: lgi batch plan [OPTIONS] --out <OUT> <--batch <BATCH>|--work <WORK>|--run <RUN>>\n\nOptions:\n      --batch <BATCH>    已完成的关键词计划文件\n      --server <SERVER>  服务地址，也可设置 LGI_SERVER\n      --json             返回机器可读回执\n      --run <RUN>        采集任务编号，可重复\n      --domain <DOMAIN>  唯一领域名或 UUID\n      --work <WORK>      已入库作品编号，可重复\n      --sort <SORT>      按输入顺序，或按收藏、点赞、评论数降序。未知指标不参排 [default: input] [possible values: input, collects, likes, comments]\n      --top <TOP>        跨词去重后的总篇数上限\n      --out <OUT>        \n  -h, --help             Print help",
+      "mayInvokeModel": false,
+      "options": [
+        "batch",
+        "run",
+        "work",
+        "sort",
+        "top",
+        "out"
+      ],
+      "requiresApply": false,
+      "role": "researcher"
+    },
+    {
+      "command": "batch submit",
+      "effect": "model",
+      "globalOptions": [
+        "domain",
+        "server",
+        "json"
+      ],
+      "help": "按原计划提交或接续，未加 --apply 时只显示计划\n\nUsage: lgi batch submit [OPTIONS] <PLAN>\n\nArguments:\n  <PLAN>  \n\nOptions:\n      --max-new <MAX_NEW>  整份计划允许新做的最大篇数，复用不占名额\n      --server <SERVER>    服务地址，也可设置 LGI_SERVER\n      --apply              \n      --json               返回机器可读回执\n      --domain <DOMAIN>    唯一领域名或 UUID\n      --dry-run            \n  -h, --help               Print help",
+      "mayInvokeModel": true,
+      "options": [
+        "max-new",
+        "apply",
+        "dry-run"
+      ],
+      "requiresApply": true,
+      "role": "researcher"
+    },
+    {
+      "command": "batch status",
+      "effect": "local_file",
+      "globalOptions": [
+        "domain",
+        "server",
+        "json"
+      ],
+      "help": "查询原回执并更新本地进度，不会提交新任务\n\nUsage: lgi batch status [OPTIONS] <PLAN>\n\nArguments:\n  <PLAN>  \n\nOptions:\n      --server <SERVER>    服务地址，也可设置 LGI_SERVER\n      --wait               \n      --json               返回机器可读回执\n      --timeout <TIMEOUT>  [default: 15m]\n      --domain <DOMAIN>    唯一领域名或 UUID\n  -h, --help               Print help",
+      "mayInvokeModel": false,
+      "options": [
+        "wait",
+        "timeout"
+      ],
+      "requiresApply": false,
+      "role": "researcher"
+    },
+    {
+      "command": "batch report",
+      "effect": "local_file",
+      "globalOptions": [
+        "domain",
+        "server",
+        "json"
+      ],
+      "help": "按原研究编号读取结果，可导出 Excel，不会发起研究\n\nUsage: lgi batch report [OPTIONS] <PLAN>\n\nArguments:\n  <PLAN>  \n\nOptions:\n      --out <OUT>        \n      --server <SERVER>  服务地址，也可设置 LGI_SERVER\n      --json             返回机器可读回执\n      --domain <DOMAIN>  唯一领域名或 UUID\n  -h, --help             Print help",
+      "mayInvokeModel": false,
+      "options": [
+        "out"
+      ],
+      "requiresApply": false,
+      "role": "researcher"
+    },
+    {
+      "command": "insights prepare",
+      "effect": "local_file",
+      "globalOptions": [
+        "domain",
+        "server",
+        "json"
+      ],
+      "help": "按研究计划只读取卡。已有 batch report --json 回执可加 --from-report 离线处理\n\nUsage: lgi insights prepare [OPTIONS] --out <OUT> <SOURCE>\n\nArguments:\n  <SOURCE>  \n\nOptions:\n      --from-report      \n      --server <SERVER>  服务地址，也可设置 LGI_SERVER\n      --json             返回机器可读回执\n      --out <OUT>        保存给 lgi-insights 使用的证据材料 JSON\n      --domain <DOMAIN>  唯一领域名或 UUID\n  -h, --help             Print help",
+      "mayInvokeModel": false,
+      "options": [
+        "from-report",
+        "out"
+      ],
+      "requiresApply": false,
+      "role": "researcher"
+    },
+    {
+      "command": "insights build",
+      "effect": "local_file",
+      "globalOptions": [
+        "domain",
+        "server",
+        "json"
+      ],
+      "help": "本地核对 lgi-insights 归纳稿，按独立作品数汇总，可导出 Excel\n\nUsage: lgi insights build [OPTIONS] --analysis <ANALYSIS> <SAMPLE>\n\nArguments:\n  <SAMPLE>  \n\nOptions:\n      --analysis <ANALYSIS>  \n      --server <SERVER>      服务地址，也可设置 LGI_SERVER\n      --json                 返回机器可读回执\n      --top <TOP>            最多推荐几条选题，不影响需求与机会清单\n      --domain <DOMAIN>      唯一领域名或 UUID\n      --out <OUT>            \n  -h, --help                 Print help",
+      "mayInvokeModel": false,
+      "options": [
+        "analysis",
+        "top",
+        "out"
+      ],
+      "requiresApply": false,
+      "role": "public"
+    },
+    {
+      "command": "works find",
+      "effect": "read",
+      "globalOptions": [
+        "domain",
+        "server",
+        "json"
+      ],
+      "help": "按证据库口径检索，包含没有评论的作品（管理员）\n\nUsage: lgi works find [OPTIONS] <QUERY>\n\nArguments:\n  <QUERY>  \n\nOptions:\n      --cursor <CURSOR>  \n      --server <SERVER>  服务地址，也可设置 LGI_SERVER\n      --json             返回机器可读回执\n      --domain <DOMAIN>  唯一领域名或 UUID\n  -h, --help             Print help",
+      "mayInvokeModel": false,
+      "options": [
+        "cursor"
+      ],
+      "requiresApply": false,
+      "role": "admin"
+    },
+    {
+      "command": "works metadata",
+      "effect": "read",
+      "globalOptions": [
+        "domain",
+        "server",
+        "json"
+      ],
+      "help": "读取作者、发布时间和互动数据（研究员限本人批次作品）\n\nUsage: lgi works metadata [OPTIONS] <WORK>\n\nArguments:\n  <WORK>  \n\nOptions:\n      --as-of <AS_OF>    \n      --server <SERVER>  服务地址，也可设置 LGI_SERVER\n      --json             返回机器可读回执\n      --domain <DOMAIN>  唯一领域名或 UUID\n  -h, --help             Print help",
+      "mayInvokeModel": false,
+      "options": [
+        "as-of"
+      ],
+      "requiresApply": false,
+      "role": "researcher"
+    },
+    {
+      "command": "works collect",
+      "effect": "external_capture",
+      "globalOptions": [
+        "domain",
+        "server",
+        "json"
+      ],
+      "help": "仅采集一篇，可从标准输入接收手机分享文案\n\nUsage: lgi works collect [OPTIONS] [LINK]\n\nArguments:\n  [LINK]  一条完整笔记链接或含分享短链的文字\n\nOptions:\n      --server <SERVER>          服务地址，也可设置 LGI_SERVER\n      --stdin                    从标准输入读取分享原文\n      --json                     返回机器可读回执\n      --work <WORK>              已入库的作品编号\n      --domain <DOMAIN>          唯一领域名或 UUID\n      --l1                       接续作品内容理解，可能产生模型费用\n      --add-author               核对后登记作者，不自动开启巡检\n      --refresh                  要求本轮重新采集详情\n      --apply                    执行已授权的动作\n      --dry-run                  仅预览（默认）\n      --request-id <REQUEST_ID>  重试时沿用原请求编号\n      --wait                     等待任务完成，超时不会取消任务\n      --timeout <TIMEOUT>        [default: 15m]\n  -h, --help                     Print help",
+      "mayInvokeModel": true,
+      "options": [
+        "stdin",
+        "work",
+        "l1",
+        "add-author",
+        "refresh",
+        "apply",
+        "dry-run",
+        "request-id",
+        "wait",
+        "timeout"
+      ],
+      "requiresApply": true,
+      "role": "researcher"
+    },
+    {
+      "command": "works list",
+      "effect": "read",
+      "globalOptions": [
+        "domain",
+        "server",
+        "json"
+      ],
+      "help": "Usage: lgi works list [OPTIONS]\n\nOptions:\n      --limit <LIMIT>    [default: 20]\n      --server <SERVER>  服务地址，也可设置 LGI_SERVER\n      --cursor <CURSOR>  \n      --json             返回机器可读回执\n      --domain <DOMAIN>  唯一领域名或 UUID\n  -h, --help             Print help",
+      "mayInvokeModel": false,
+      "options": [
+        "limit",
+        "cursor"
+      ],
+      "requiresApply": false,
+      "role": "researcher"
+    },
+    {
+      "command": "works show",
+      "effect": "read",
+      "globalOptions": [
+        "domain",
+        "server",
+        "json"
+      ],
+      "help": "Usage: lgi works show [OPTIONS] <WORK>\n\nArguments:\n  <WORK>  已入库的作品编号\n\nOptions:\n      --server <SERVER>  服务地址，也可设置 LGI_SERVER\n      --json             返回机器可读回执\n      --domain <DOMAIN>  唯一领域名或 UUID\n  -h, --help             Print help",
+      "mayInvokeModel": false,
+      "options": [],
+      "requiresApply": false,
+      "role": "researcher"
+    },
+    {
+      "command": "works dossier",
+      "effect": "read",
+      "globalOptions": [
+        "domain",
+        "server",
+        "json"
+      ],
+      "help": "Usage: lgi works dossier [OPTIONS] <WORK>\n\nArguments:\n  <WORK>  已入库的作品编号\n\nOptions:\n      --format <FORMAT>  [default: json] [possible values: json, markdown]\n      --server <SERVER>  服务地址，也可设置 LGI_SERVER\n      --json             返回机器可读回执\n      --domain <DOMAIN>  唯一领域名或 UUID\n  -h, --help             Print help",
+      "mayInvokeModel": false,
+      "options": [
+        "format"
+      ],
+      "requiresApply": false,
+      "role": "researcher"
+    },
+    {
+      "command": "l1 preview",
+      "effect": "read",
+      "globalOptions": [
+        "domain",
+        "server",
+        "json"
+      ],
+      "help": "Usage: lgi l1 preview [OPTIONS] <WORK>\n\nArguments:\n  <WORK>  已入库的作品编号\n\nOptions:\n      --server <SERVER>  服务地址，也可设置 LGI_SERVER\n      --json             返回机器可读回执\n      --domain <DOMAIN>  唯一领域名或 UUID\n  -h, --help             Print help",
+      "mayInvokeModel": false,
+      "options": [],
+      "requiresApply": false,
+      "role": "researcher"
+    },
+    {
+      "command": "l1 run",
+      "effect": "model",
+      "globalOptions": [
+        "domain",
+        "server",
+        "json"
+      ],
+      "help": "Usage: lgi l1 run [OPTIONS] <WORK>\n\nArguments:\n  <WORK>  已入库的作品编号\n\nOptions:\n      --apply                    执行已授权的动作\n      --server <SERVER>          服务地址，也可设置 LGI_SERVER\n      --dry-run                  仅预览（默认）\n      --json                     返回机器可读回执\n      --domain <DOMAIN>          唯一领域名或 UUID\n      --request-id <REQUEST_ID>  重试时沿用原请求编号\n      --wait                     等待任务完成，超时不会取消任务\n      --timeout <TIMEOUT>        [default: 15m]\n  -h, --help                     Print help",
+      "mayInvokeModel": true,
+      "options": [
+        "apply",
+        "dry-run",
+        "request-id",
+        "wait",
+        "timeout"
+      ],
+      "requiresApply": true,
+      "role": "researcher"
+    },
+    {
+      "command": "l1 show",
+      "effect": "read",
+      "globalOptions": [
+        "domain",
+        "server",
+        "json"
+      ],
+      "help": "Usage: lgi l1 show [OPTIONS] <WORK>\n\nArguments:\n  <WORK>  已入库的作品编号\n\nOptions:\n      --request <REQUEST>  \n      --server <SERVER>    服务地址，也可设置 LGI_SERVER\n      --json               返回机器可读回执\n      --domain <DOMAIN>    唯一领域名或 UUID\n  -h, --help               Print help",
+      "mayInvokeModel": false,
+      "options": [
+        "request"
+      ],
+      "requiresApply": false,
+      "role": "researcher"
+    },
+    {
+      "command": "jobs list",
+      "effect": "read",
+      "globalOptions": [
+        "domain",
+        "server",
+        "json"
+      ],
+      "help": "Usage: lgi jobs list [OPTIONS]\n\nOptions:\n      --limit <LIMIT>    [default: 10]\n      --server <SERVER>  服务地址，也可设置 LGI_SERVER\n      --json             返回机器可读回执\n      --domain <DOMAIN>  唯一领域名或 UUID\n  -h, --help             Print help",
+      "mayInvokeModel": false,
+      "options": [
+        "limit"
+      ],
+      "requiresApply": false,
+      "role": "researcher"
+    },
+    {
+      "command": "jobs show",
+      "effect": "read",
+      "globalOptions": [
+        "domain",
+        "server",
+        "json"
+      ],
+      "help": "Usage: lgi jobs show [OPTIONS] [JOB]\n\nArguments:\n  [JOB]  \n\nOptions:\n      --request-id <REQUEST_ID>  重试时沿用原请求编号\n      --server <SERVER>          服务地址，也可设置 LGI_SERVER\n      --json                     返回机器可读回执\n      --domain <DOMAIN>          唯一领域名或 UUID\n  -h, --help                     Print help",
+      "mayInvokeModel": false,
+      "options": [
+        "request-id"
+      ],
+      "requiresApply": false,
+      "role": "researcher"
+    },
+    {
+      "command": "jobs wait",
+      "effect": "read",
+      "globalOptions": [
+        "domain",
+        "server",
+        "json"
+      ],
+      "help": "Usage: lgi jobs wait [OPTIONS] <JOB>\n\nArguments:\n  <JOB>  \n\nOptions:\n      --server <SERVER>    服务地址，也可设置 LGI_SERVER\n      --timeout <TIMEOUT>  [default: 15m]\n      --json               返回机器可读回执\n      --domain <DOMAIN>    唯一领域名或 UUID\n  -h, --help               Print help",
+      "mayInvokeModel": false,
+      "options": [
+        "timeout"
+      ],
+      "requiresApply": false,
+      "role": "researcher"
+    },
+    {
+      "command": "jobs resume",
+      "effect": "resume",
+      "globalOptions": [
+        "domain",
+        "server",
+        "json"
+      ],
+      "help": "Usage: lgi jobs resume [OPTIONS] <JOB>\n\nArguments:\n  <JOB>  \n\nOptions:\n      --server <SERVER>          服务地址，也可设置 LGI_SERVER\n      --stdin                    从标准输入读取分享原文\n      --apply                    执行已授权的动作\n      --json                     返回机器可读回执\n      --domain <DOMAIN>          唯一领域名或 UUID\n      --dry-run                  仅预览（默认）\n      --request-id <REQUEST_ID>  重试时沿用原请求编号\n      --wait                     等待任务完成，超时不会取消任务\n      --timeout <TIMEOUT>        [default: 15m]\n  -h, --help                     Print help",
+      "mayInvokeModel": true,
+      "options": [
+        "stdin",
+        "apply",
+        "dry-run",
+        "request-id",
+        "wait",
+        "timeout"
+      ],
+      "requiresApply": true,
+      "role": "researcher"
+    },
+    {
+      "command": "search",
+      "effect": "read",
+      "globalOptions": [
+        "domain",
+        "server",
+        "json"
+      ],
+      "help": "搜索作品标题和评论\n\nUsage: lgi search [OPTIONS] <QUERY>\n\nArguments:\n  <QUERY>  \n\nOptions:\n      --server <SERVER>  服务地址，也可设置 LGI_SERVER\n      --type <KINDS>     [default: works,comments]\n      --json             返回机器可读回执\n      --limit <LIMIT>    [default: 20]\n      --cursor <CURSOR>  \n      --domain <DOMAIN>  唯一领域名或 UUID\n  -h, --help             Print help",
+      "mayInvokeModel": false,
+      "options": [
+        "type",
+        "limit",
+        "cursor"
+      ],
+      "requiresApply": false,
+      "role": "researcher"
+    },
+    {
+      "command": "comments search",
+      "effect": "read",
+      "globalOptions": [
+        "domain",
+        "server",
+        "json"
+      ],
+      "help": "Usage: lgi comments search [OPTIONS] <QUERY>\n\nArguments:\n  <QUERY>  \n\nOptions:\n      --server <SERVER>        服务地址，也可设置 LGI_SERVER\n      --work <WORK>            已入库的作品编号\n      --json                   返回机器可读回执\n      --min-likes <MIN_LIKES>  \n      --domain <DOMAIN>        唯一领域名或 UUID\n      --sort <SORT>            [possible values: likes, recent]\n      --limit <LIMIT>          [default: 20]\n      --cursor <CURSOR>        \n  -h, --help                   Print help",
+      "mayInvokeModel": false,
+      "options": [
+        "work",
+        "min-likes",
+        "sort",
+        "limit",
+        "cursor"
+      ],
+      "requiresApply": false,
+      "role": "researcher"
+    },
+    {
+      "command": "topics week",
+      "effect": "read",
+      "globalOptions": [
+        "domain",
+        "server",
+        "json"
+      ],
+      "help": "Usage: lgi topics week [OPTIONS]\n\nOptions:\n      --server <SERVER>  服务地址，也可设置 LGI_SERVER\n      --week <WEEK>      [default: current]\n      --json             返回机器可读回执\n      --domain <DOMAIN>  唯一领域名或 UUID\n  -h, --help             Print help",
+      "mayInvokeModel": false,
+      "options": [
+        "week"
+      ],
+      "requiresApply": false,
+      "role": "member"
+    },
+    {
+      "command": "topics explain",
+      "effect": "read",
+      "globalOptions": [
+        "domain",
+        "server",
+        "json"
+      ],
+      "help": "Usage: lgi topics explain [OPTIONS] --week <WEEK> <PICK>\n\nArguments:\n  <PICK>  \n\nOptions:\n      --server <SERVER>  服务地址，也可设置 LGI_SERVER\n      --week <WEEK>      \n      --json             返回机器可读回执\n      --domain <DOMAIN>  唯一领域名或 UUID\n  -h, --help             Print help",
+      "mayInvokeModel": false,
+      "options": [
+        "week"
+      ],
+      "requiresApply": false,
+      "role": "member"
+    },
+    {
+      "command": "ops publications",
+      "effect": "read",
+      "globalOptions": [
+        "domain",
+        "server",
+        "json"
+      ],
+      "help": "Usage: lgi ops publications [OPTIONS]\n\nOptions:\n      --from <FROM>      \n      --server <SERVER>  服务地址，也可设置 LGI_SERVER\n      --json             返回机器可读回执\n      --to <TO>          \n      --domain <DOMAIN>  唯一领域名或 UUID\n      --page <PAGE>      [default: 1]\n  -h, --help             Print help",
+      "mayInvokeModel": false,
+      "options": [
+        "from",
+        "to",
+        "page"
+      ],
+      "requiresApply": false,
+      "role": "member"
+    }
+  ],
+  "skills": [
+    "lgi-batch",
+    "lgi-export",
+    "lgi-insights",
+    "lgi-keywords",
+    "lgi-research",
+    "lgi-shared",
+    "lgi-topics",
+    "lgi-watch"
+  ]
+}

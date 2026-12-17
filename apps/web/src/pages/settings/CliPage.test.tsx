@@ -9,20 +9,19 @@ function mount() {
   return render(<QueryClientProvider client={new QueryClient()}><CliPage /></QueryClientProvider>);
 }
 afterEach(() => { window.history.replaceState(null, '', '/'); vi.unstubAllGlobals(); });
-it('普通成员可看到安装方式，不能更改授权', async () => {
+it('普通成员通过分享入口阅读完整手册，不加载授权名单', async () => {
   const send = vi.fn().mockResolvedValueOnce(reply(profile));
   vi.stubGlobal('fetch', send);
   mount();
-  expect(await screen.findByText('复制安装或更新命令')).toBeTruthy();
-  expect(screen.getByText('0.6.0')).toBeVisible();
-  expect(screen.getByText('跨篇洞察')).toBeVisible();
-  expect(screen.getByText(/至少两篇共同支持的需求/)).toBeVisible();
-  expect(screen.getByText(/八个助手技能/)).toBeVisible();
-  expect(screen.getByText(/最多新做 6 篇 L1/)).toBeVisible();
-  expect(screen.getByText(/无需卸载旧版/)).toBeVisible();
-  expect(screen.getByText(/查询本人批次并导出可用互动数据/)).toBeVisible();
-  expect(await screen.findByText(/示例成员/)).toBeTruthy();
-  expect(screen.queryByText('授予研究权限')).toBeNull();
+  const source = screen.getByTitle('CLI 使用手册').getAttribute('srcdoc')!;
+  expect(source).toContain('复制命令');
+  expect(source).toContain('关键词批量采集');
+  expect(source).toContain('跨篇洞察');
+  expect(source).toContain('lgi insights prepare');
+  expect(source).toContain('lgi batch submit');
+  expect(source).not.toContain('__GUIDE_SCRIPT__');
+  expect(source).not.toContain('示例成员');
+  expect(screen.queryByRole('button', { name: '确认授权' })).toBeNull();
   expect(send).toHaveBeenCalledTimes(1);
 });
 it('配对页面经本人确认后才提交，授权后清除地址片段', async () => {
@@ -41,12 +40,17 @@ it('配对页面经本人确认后才提交，授权后清除地址片段', asyn
   expect(send).toHaveBeenCalledTimes(2);
   expect(send.mock.calls[1]?.[1].body).toBe(JSON.stringify({ challenge: hash }));
 });
-it('管理员安装页保留安装和团队入口，不在独立页请求或展示授权名单', async () => {
-  const send = vi.fn().mockResolvedValueOnce(reply({ ...profile, member: { ...profile.member, role: 'admin' } }));
+it('未登录同事仍能阅读手册', () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(new Response(null, { status: 401 })));
+  mount();
+  expect(screen.getByTitle('CLI 使用手册')).toBeVisible();
+});
+it('配对链接有误时不显示说明或提交授权', async () => {
+  window.history.replaceState(null, '', '/cli#invalid');
+  const send = vi.fn().mockResolvedValueOnce(reply(profile));
   vi.stubGlobal('fetch', send);
   mount();
-  expect(await screen.findByRole('link', { name: /团队与权限/ })).toHaveAttribute('href', '/settings/team#cli');
-  expect(screen.getByText('复制安装或更新命令')).toBeVisible();
-  expect(screen.queryByRole('combobox')).toBeNull();
+  expect(await screen.findByText(/授权链接不完整/)).toBeVisible();
+  expect(screen.queryByTitle('CLI 使用手册')).toBeNull();
   expect(send).toHaveBeenCalledTimes(1);
 });

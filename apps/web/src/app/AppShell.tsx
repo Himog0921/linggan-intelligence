@@ -157,6 +157,7 @@ export function AppShell({ className, active, boundaryLabel, contextBar, childre
                     {link.label}
                   </a>
                 ))}
+                {restrictedOps && <a href="/cli" target="_blank" rel="noreferrer">CLI 使用手册</a>}
                 <button type="button" onClick={() => void signOut()} disabled={signingOut}>{signingOut ? '正在退出…' : '退出登录'}</button>
                 {signOutError ? <p role="status">{signOutError}</p> : null}
                 <FontNotice/>
