@@ -3253,6 +3253,9 @@ async fn exercise_publication_sync_author(author_matches: bool, douyin: bool) {
                 }]},
                 "records":[{"kind":"content_detail","sourceObject":{"platform":platform,"type":"content","externalId":note},"payload":{
                     "title":"隔离运营回填标题", "bodyText":"隔离运营回填正文",
+                    "type":"normal", "platformContentId":note,
+                    "dataSource":if douyin { "douyin_note_detail_dom" } else { "xhs_detail_dom" },
+                    "canonicalUrl":if douyin { format!("https://www.douyin.com/note/{note}") } else { format!("https://www.xiaohongshu.com/explore/{note}") },
                     "publishedAt":1792515784000_i64, "publishedAtSourceField":"publishTime",
                     "publishedAtSourceKind":"platform_epoch", "publishedAtPrecision":"millisecond",
                     "publishedAtParserVersion":"xhs-detail-time-v2",
@@ -3529,6 +3532,20 @@ async fn exercise_publication_sync_author(author_matches: bool, douyin: bool) {
         .bind(work_order_ref).bind(task_id).bind(accepted_request_ref)
         .fetch_all(database.pool()).await.unwrap();
         assert_eq!(states, ["detail_page_unavailable"]);
+        let (status, next) = post(
+            app.clone(), "/api/local/ops/publication-syncs", Some(&admin_cookie),
+            json!({"idempotencyKey":Uuid::new_v4(),"publicationRefs":[publication_ref]}),
+        ).await;
+        assert_eq!(status, StatusCode::CREATED, "{next}");
+        assert_eq!(next["items"][0]["decision"], "accepted", "{next}");
+        let routes: Vec<String> = sqlx::query_scalar(
+            "SELECT loc.locator_url FROM collection_work_order_ops_publication_target target
+             JOIN linggan_ops_publication_execution_locator loc USING(locator_ref)
+             WHERE target.publication_ref=$1 ORDER BY target.created_at",
+        )
+        .bind(publication_ref).fetch_all(database.pool()).await.unwrap();
+        assert_eq!(routes, [format!("https://www.douyin.com/video/{note}"),
+                            format!("https://www.douyin.com/note/{note}")]);
         return;
     }
     // Model a later media-only lease without mutating the real append-only lease history.
