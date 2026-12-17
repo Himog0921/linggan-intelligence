@@ -101,6 +101,11 @@ async function check() {
     const dialog=panel.getByRole('dialog',{name:'观察记录'});
     await dialog.getByText(hasHistory ? '共 7 次' : '共 6 次',{exact:true}).waitFor();
     assert.match(await dialog.innerText(),/新增 1 · 更新 1 · 未变 1 · 未见 1/);
+    assert.ok(await dialog.evaluate(d=>{
+      const style = getComputedStyle(d);
+      return style.borderTopWidth === style.getPropertyValue('--lgi-action-border-width').trim()
+        && style.boxShadow !== 'none' && style.fontVariantNumeric === 'tabular-nums';
+    }), '观察历史应加载插件自带的 LIDS 主题');
     for (const width of [1280,388]) {
       await panel.setViewportSize({width,height:800});
       assert.ok(await dialog.evaluate(d=>d.scrollWidth<=d.clientWidth+1));

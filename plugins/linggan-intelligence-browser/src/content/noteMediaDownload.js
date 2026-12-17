@@ -581,14 +581,16 @@ export function createNoteMediaDownloadService({
           const { bytes, candidateIndex, candidate } = await readMedia(task.candidates);
           const validation = await validateMedia(bytes, task.type);
           result = { success: true, bytes, byteLength: bytes.size, mimeType: bytes.type, validation,
-            filename: mediaFilename(task.filename, bytes.type), sourceUrl: candidate,
+            sourceUrl: candidate,
             quality: candidateIndex === 0 ? 'HD' : 'SD' };
         } else result = await fetchBinaryBlobViaBackground(task);
       } catch (error) {
         result = { success: false, error: error.message };
       }
       if (result?.success && result?.bytes) {
-        zip.file(mediaFilename(workFolder ? task.filename : basenameFromPath(task.filename), result.mimeType), result.bytes);
+        const entry = mediaFilename(workFolder ? task.filename : basenameFromPath(task.filename), result.mimeType);
+        zip.file(entry, result.bytes);
+        result.filename = entry;
         summary.success += 1;
         if (result.quality === 'HD') summary.hdCount += 1;
         else summary.sdCount += 1;
