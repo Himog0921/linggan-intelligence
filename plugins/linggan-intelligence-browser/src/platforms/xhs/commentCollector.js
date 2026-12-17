@@ -1,4 +1,4 @@
-import { parseCount, toHighQualityImageUrl, getHighQualityImageCandidates } from '../../shared/utils.js';
+import { parseCount, getHighQualityImageCandidates } from '../../shared/utils.js';
 import { normalizeXhsCommentId } from '../../db/recordNormalization.js';
 import { commentStore } from '../../db/commentStore.js';
 import { BATCH_CONFIG, COMMENT_DEPTH_MODE } from '../../shared/constants.js';
@@ -93,7 +93,9 @@ function readCommentSignals(container) {
   const text = String(textSource || '').slice(0, 6000);
   const match = text.match(/共\s*([\d,.]+(?:万|亿)?)\s*条评论/);
   const commentHint = match ? Math.floor(parseCount(String(match[1] || '').replace(/,/g, ''))) : 0;
-  const hasEndMarker = /- THE END -/.test(text);
+  const end = container?.querySelector?.('.end-container');
+  const hasEndMarker = end?.innerText?.trim() === '- THE END -'
+    || /- THE END -\s*$/.test(String(textSource).slice(-100));
   const hasExpandableReplies = [...(container?.querySelectorAll?.('div.show-more') || [])]
     .some((el) => isExpandMoreReplyTrigger(el?.textContent));
   return {
@@ -1468,10 +1470,30 @@ export async function collectCommentImages({
   }
 
   const allImages = [];
-  const seenUrls = new Set();
+  const imagesByKey = new Map();
+  const actionGate = createCommentActionGate({ shouldStop, waitIfPaused });
+
+  function addImage(img) {
+    const sources = extractImageSources(img);
+    const candidates = [...new Set(sources.flatMap(getHighQualityImageCandidates))];
+    const url = candidates[0];
+    if (!url) return false;
+    // The same /comment/ asset can have a different signed prefix in currentSrc and src.
+    const asset = url.match(/^https?:\/\/[^/]+\.xhscdn\.com\/(?:[^/]+\/)*comment\/([a-zA-Z0-9_-]{20,})(?:!|$)/);
+    const key = asset ? asset[1] : url;
+    const existing = imagesByKey.get(key);
+    if (existing) {
+      existing.candidates = [...new Set([...existing.candidates, ...candidates])];
+      return false;
+    }
+    const image = { url, candidates, originalUrl: sources[0] };
+    imagesByKey.set(key, image);
+    allImages.push(image);
+    return true;
+  }
   let noNewCount = 0;
   const maxNoNew = 4;
-  let riskStopped = false;
+  let scanReason = 'no_progress';
 
   while (!shouldStop()) {
     container = resolveContainer() || container;
@@ -1484,7 +1506,7 @@ export async function collectCommentImages({
       message: `正在扫描评论图片区，当前已发现 ${allImages.length} 张`,
     });
     if (hasXhsCollectionRiskSignal()) {
-      riskStopped = true;
+      scanReason = 'risk_control';
       onProgress?.({
         status: 'blocked',
         current: allImages.length,
@@ -1493,98 +1515,58 @@ export async function collectCommentImages({
       break;
     }
 
-    // 展开所有子评论
-    const parentComments = container.querySelectorAll('.parent-comment');
-    for (const parentEl of parentComments) {
-      await waitIfPaused();
-      if (shouldStop()) break;
-      await expandAllReplies(parentEl);
+    const context = getActiveCommentsContext();
+    if (!context.hasCommentItems && context.hasExplicitEmptyState && !(context.publicCommentCount > 0)) {
+      scanReason = 'collector_complete';
+      break;
     }
-
-    // 查找所有评论中的图片
-    const images = container.querySelectorAll('.comment-item img, .comment-item-sub img');
-    let foundNew = false;
-
-    for (const img of images) {
-      await waitIfPaused();
+    const before = getCommentSurfaceFingerprint(container);
+    for (const parent of container.querySelectorAll('.parent-comment')) {
       if (shouldStop()) break;
-      const sources = extractImageSources(img);
-      if (sources.length === 0) continue;
-      // 排除头像等小图（通常评论图片较大）
-      // 头像一般在 a.name 或 .avatar 内
-      if (img.closest('a.name') || img.closest('.avatar') || img.closest('.author-wrapper')) continue;
-      // 排除 emoji/表情图（通常很小或在特定 class 下）
-      if (img.width > 0 && img.width < 30) continue;
-      if (img.height > 0 && img.height < 30) continue;
-      if (img.closest('[class*="emoji"]') || img.closest('[class*="sticker"]')) continue;
-
-      const candidateSet = new Set();
-      sources.forEach((sourceUrl) => {
-        getHighQualityImageCandidates(sourceUrl).forEach((candidate) => candidateSet.add(candidate));
-      });
-      const candidates = Array.from(candidateSet);
-      const highQualitySrc = candidates[0] || toHighQualityImageUrl(sources[0]);
-      if (!highQualitySrc || seenUrls.has(highQualitySrc)) continue;
-      seenUrls.add(highQualitySrc);
-      allImages.push({ url: highQualitySrc, candidates, originalUrl: sources[0] });
-      foundNew = true;
-    }
-
-    // 也查找评论中的图片链接（有些评论图片是点击展开的）
-    const commentImgContainers = container.querySelectorAll('.comment-image, .note-image, [class*="comment-img"]');
-    for (const imgContainer of commentImgContainers) {
-      await waitIfPaused();
-      if (shouldStop()) break;
-      const imgs = imgContainer.querySelectorAll('img');
-      for (const img of imgs) {
-        await waitIfPaused();
-        if (shouldStop()) break;
-        const sources = extractImageSources(img);
-        if (sources.length === 0) continue;
-        const candidateSet = new Set();
-        sources.forEach((sourceUrl) => {
-          getHighQualityImageCandidates(sourceUrl).forEach((candidate) => candidateSet.add(candidate));
+      if (parent.querySelector('div.show-more')) {
+        await expandAllReplies(parent, 10, {
+          shouldStop: () => shouldStop() || hasXhsCollectionRiskSignal(), waitIfPaused,
         });
-        const candidates = Array.from(candidateSet);
-        const highQualitySrc = candidates[0] || toHighQualityImageUrl(sources[0]);
-        if (!highQualitySrc || seenUrls.has(highQualitySrc)) continue;
-        seenUrls.add(highQualitySrc);
-        allImages.push({ url: highQualitySrc, candidates, originalUrl: sources[0] });
-        foundNew = true;
       }
     }
 
+    const images = container.querySelectorAll(
+      '.comment-item img, .comment-item-sub img, .comment-image img, .note-image img, [class*="comment-img"] img'
+    );
+    let foundNew = false;
+    for (const img of images) {
+      await waitIfPaused();
+      if (shouldStop()) break;
+      if (img.closest('a.name, .avatar, .author-wrapper, .xhs-comment-video__cover, [class*="emoji"], [class*="sticker"]')) continue;
+      if ((img.width > 0 && img.width < 30) || (img.height > 0 && img.height < 30)) continue;
+      if (addImage(img)) foundNew = true;
+    }
     onProgress?.({
-      status: 'collecting',
-      current: allImages.length,
+      status: 'collecting', current: allImages.length,
       message: `已发现 ${allImages.length} 张评论图片`,
     });
-
-    if (!foundNew) {
-      noNewCount++;
-      onProgress?.({
-        status: 'collecting',
-        current: allImages.length,
-        message: `本轮未发现新图片，准备继续滚动加载（第 ${noNewCount}/${maxNoNew} 次）`,
-      });
-      if (noNewCount >= maxNoNew) break;
-    } else {
+    if (shouldStop()) break;
+    if (hasXhsCollectionRiskSignal()) { scanReason = 'risk_control'; break; }
+    const current = resolveContainer() || container;
+    if (getCommentSurfaceFingerprint(current) !== before) {
       noNewCount = 0;
+      continue;
     }
-
-    const nextContainer = resolveContainer() || container;
-    onProgress?.({
-      status: 'collecting',
-      current: allImages.length,
-      message: `正在滚动加载更多评论，当前已发现 ${allImages.length} 张图片`,
-    });
-    await loadMoreCommentSurface(nextContainer, 600);
+    const signals = readCommentSignals(current);
+    if (signals.hasEndMarker) {
+      scanReason = signals.hasExpandableReplies ? 'reply_gap' : 'collector_complete';
+      break;
+    }
+    // Several screens of text can separate two photos. Only stalled scrolling counts.
+    const moved = await loadMoreCommentSurface(current, 600, { actionGate, shouldStop, waitIfPaused });
+    noNewCount = moved || foundNew ? 0 : noNewCount + 1;
+    if (noNewCount >= maxNoNew) break;
   }
 
   return {
     total: allImages.length,
     images: allImages,
-    stopReason: riskStopped ? 'risk_control' : (shouldStop() ? 'manual_stop' : 'collector_complete'),
+    stopReason: shouldStop() ? 'manual_stop' : scanReason,
   };
 }
 

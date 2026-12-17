@@ -106,7 +106,7 @@ export function createCommentImageTaskController({
         const blob = await response.blob();
         const isImage = String(blob.type || '').startsWith('image/');
         const hasData = Number(blob.size || 0) > 0;
-        if (!isImage && !hasData) continue;
+        if (!isImage || !hasData) continue;
         return { success: true, blob, candidate, candidateIndex: i };
       } catch (err) {
         if (String(err?.name || '') === 'AbortError') return { success: false, aborted: true };
@@ -116,7 +116,7 @@ export function createCommentImageTaskController({
       const fallback = await sendRuntimeToBackground(RUNTIME_MSG.FETCH_BINARY_AS_DATA_URL, { candidates: list });
       if (fallback?.success && fallback?.dataUrl) {
         const blob = await fetch(fallback.dataUrl).then((resp) => resp.blob());
-        if (blob && Number(blob.size || 0) > 0) {
+        if (blob?.type.startsWith('image/') && blob.size > 0) {
           return {
             success: true,
             blob,
@@ -430,6 +430,11 @@ export function createCommentImageTaskController({
         });
 
         const scanStopped = shouldStop();
+        const scanNotice = {
+          no_progress: '页面未继续加载，未确认末页',
+          reply_gap: '仍有回复未展开',
+          risk_control: '访问受限，扫描已停止',
+        }[imgResult.stopReason];
         if (scanStopped && imgResult.total === 0) {
           const stoppedProgress = buildProgress({
             taskState: TASK_STATE.IDLE,
@@ -449,21 +454,22 @@ export function createCommentImageTaskController({
         }
 
         if (imgResult.total === 0) {
+          const emptyMessage = scanNotice ? scanNotice + '，已加载范围内未发现配图' : '未发现评论区图片';
           const emptyProgress = buildProgress({
-            taskState: TASK_STATE.DONE,
+            taskState: scanNotice ? TASK_STATE.IDLE : TASK_STATE.DONE,
             current: 0,
             total: 0,
-            message: '未发现评论区图片',
+            message: emptyMessage,
           });
           if (emptyProgress) syncTaskUI(emptyProgress);
-          await markRun('done', {
-            discovered: 0,
+          await markRun(scanNotice ? 'stopped' : 'done', {
+            stopReason: imgResult.stopReason, discovered: 0,
             downloaded: 0,
             failed: 0,
           });
           cleanup();
-          showToast('未发现评论区图片', 'warning');
-          return { success: true, total: 0 };
+          showToast(emptyMessage, scanNotice ? 'warning' : 'success');
+          return { success: true, total: 0, stopReason: imgResult.stopReason };
         }
 
         task.phase = 'download';
@@ -562,7 +568,8 @@ export function createCommentImageTaskController({
           };
         }
 
-        await markRun(stopped ? 'stopped' : 'done', {
+        await markRun(stopped || scanNotice ? 'stopped' : 'done', {
+          stopReason: imgResult.stopReason,
           discovered: imgResult.total,
           downloaded,
           failed,
@@ -571,24 +578,18 @@ export function createCommentImageTaskController({
           zipName: zipResult.zipName || '',
         });
 
+        const label = stopped ? '扫描已停止' : (scanNotice || '评论图片下载完成');
+        const message = `${label}，已打包 ${downloaded}/${imgResult.total} 张${failed ? '，失败 ' + failed : ''}`;
         const finalProgress = buildProgress({
-          taskState: stopped ? TASK_STATE.IDLE : TASK_STATE.DONE,
-          current: downloaded,
-          total: imgResult.total,
-          message: stopped
-            ? `评论图片区下载已停止：已打包 ${downloaded}/${imgResult.total} 张`
-            : `评论图片区下载完成：成功 ${downloaded}/${imgResult.total}，高清 ${zipResult.hdCount || 0}，失败 ${failed}`,
+          taskState: stopped || scanNotice ? TASK_STATE.IDLE : TASK_STATE.DONE,
+          current: downloaded, total: imgResult.total, message,
         });
         if (finalProgress) syncTaskUI(finalProgress);
         cleanup();
-        showToast(
-          stopped
-            ? `评论图片区下载已停止，已打包 ${downloaded}/${imgResult.total} 张`
-            : `下载完成：成功 ${downloaded}/${imgResult.total}，高清 ${zipResult.hdCount || 0}，失败 ${failed}`,
-          stopped ? 'warning' : 'success',
-        );
+        showToast(message, stopped || scanNotice || failed ? 'warning' : 'success');
         return {
           success: true,
+          stopReason: imgResult.stopReason,
           stopped,
           total: imgResult.total,
           downloaded,

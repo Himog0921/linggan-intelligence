@@ -1,6 +1,6 @@
 import { BATCH_CONFIG } from '../../shared/constants.js';
 import { parseCount, randomDelay } from '../../shared/utils.js';
-import { confirmsEmptyComments, openCommentTab, readVisibleComments, visibleCommentLists } from './visibleComments.js';
+import { confirmsEmptyComments, openCommentTab, readVisibleComments, visibleCommentLists, walkVisibleComments } from './visibleComments.js';
 import { commentStore } from '../../db/commentStore.js';
 import { mediaAssetStore } from '../../db/mediaAssetStore.js';
 import { localExecutionStore } from '../../linggan/localExecutionStore.js';
@@ -423,13 +423,26 @@ async function collectDouyinCommentsForNote(note, {
   if (!confirmedEmpty && !rows.length && !allComments.length && !interruption) rows = visible();
   if (rows.length) {
     visibleOnly = true;
-    for (const { record, raw } of rows) {
-      await waitIfPaused();
-      if (shouldStop()) break;
-      trackCommentImages(record, raw);
-      allComments.push(record);
+    function append(pageRows) {
+      for (const { record, raw } of pageRows) {
+        if (seenIds.has(record.commentId)) continue;
+        seenIds.add(record.commentId);
+        record.positionIndex = allComments.length + 1;
+        trackCommentImages(record, raw);
+        allComments.push(record);
+      }
+      onProgress?.({ current: allComments.length, scannedImages,
+        message: `已读取页面评论 ${allComments.length} 条` });
+      return allComments.length;
     }
-    onProgress?.({ current: allComments.length, scannedImages, message: '仅读取页面已加载的评论' });
+    if (maxSubComments === 0 && onManualDetail()) {
+      const [list] = visibleCommentLists(document);
+      if (list) await walkVisibleComments(list, note, {
+        maxTotal, collectionRunId, active: onManualDetail, waitIfPaused, append, flush: savePage,
+      });
+    } else if (!shouldStop()) {
+      append(rows);
+    }
   }
   await savePage();
   const observation = summarizeDouyinComments(allComments, {

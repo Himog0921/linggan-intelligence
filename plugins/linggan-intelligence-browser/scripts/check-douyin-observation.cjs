@@ -15,7 +15,60 @@ const visibleRow = '<section data-e2e="comment-list"><div data-e2e="comment-item
   '<div>1天前</div><div><p>6</p></div></div></div></div></section>';
 const emptyPanel = count => '<div id="detailrelatedVideoCard"><div>相关推荐</div><div>评论(' + count +
   ')</div><div data-e2e="comment-list">暂无评论</div></div>';
+const nestedRow = visibleRow.slice(visibleRow.indexOf('<div'), -'</section>'.length)
+  .replace(parent.cid, reply.cid).replace('主评论', '一条回复');
+const moreReplies = '<button onclick="this.before(document.querySelector(&quot;template&quot;).content.cloneNode(true));this.remove()">展开更多</button><button>收起</button>';
+const expandable = visibleRow.replace('</div></section>',
+  '<button onclick="this.outerHTML=document.getElementById(&quot;step&quot;).innerHTML">展开2条回复</button></div></section>') +
+  '<template>' + nestedRow.replace(reply.cid, '7123456789012345613') + '</template>' +
+  '<template id="step">' + nestedRow + moreReplies + '</template>';
 const cases = [
+  {
+    name: '二次展开后继续滚动评论列表，去重并保留回复数量',
+    limit: 0, allReplies: true, detailCount: 4,
+    html: expandable.replace('</section>', '<div style="height:1500px"></div><div id="more">加载中</div></section>') +
+      '<template id="next">' + nestedRow.replace(reply.cid, '7123456789012345614') + '</template>' +
+      '<script>addEventListener("scroll", () => {const el=document.getElementById("more");' +
+      'if(el && el.getBoundingClientRect().top < innerHeight) el.outerHTML = document.getElementById("next").innerHTML;});</script>',
+    respond: () => page([]),
+    check(data) {
+      const obs = data.notes[0].commentObservation;
+      assert.equal(obs.parentCount, 2);
+      assert.equal(obs.replyCount, 2);
+      assert.equal(obs.partial, true);
+      assert.equal(data.comments.find(row => row.commentId === parent.cid).reportedReplyCount, 2);
+    },
+  },
+  {
+    name: '详情页上限两条，避免继续展开下一批回复',
+    limit: 2, allReplies: true, detailCount: 3, html: expandable,
+    respond: () => page([]),
+    check(data) {
+      assert.equal(data.comments.length, 2);
+      assert.equal(data.notes[0].commentObservation.replyGaps.length, 1);
+    },
+  },
+  {
+    name: '纯表情不丢弃，不当作配图',
+    html: visibleRow.replace('主评论', '<img width="16" alt="[玫瑰]">'),
+    limit: 1,
+    respond: () => page([]),
+    check(data) {
+      assert.equal(data.comments[0].text, '[玫瑰]');
+      assert.deepEqual(data.comments[0].images, []);
+    },
+  },
+  {
+    name: '详情只返回已加载主评时，勾选展开更多回复应继续读取本楼',
+    limit: 0, allReplies: true, detailCount: 2,
+    html: visibleRow.replace('</div></section>', '<button onclick="this.outerHTML=document.getElementsByTagName(&quot;template&quot;)[0].innerHTML">展开1条回复</button></div></section>') +
+      '<template>' + nestedRow + '</template>',
+    respond: () => page([]),
+    check(data) {
+      assert.equal(data.comments.length, 2);
+      assert.equal(data.comments.find(row => row.commentId === reply.cid).parentCommentId, parent.cid);
+    },
+  },
   {
     name: '第一轮已读到末页且数量吻合，避免补充排序重复页推翻完成结果',
     limit: 0, detailCount: 3,
@@ -210,6 +263,7 @@ async function check(scenario) {
     await click(scenario.profile ? '批量评论' : scenario.scan ? '评论图片' : '采集评论');
     const limit = scenario.profile || scenario.scan ? tab.locator('[role=dialog] input').first() : tab.getByRole('textbox', { name: '评论上限' });
     await limit.fill(String(scenario.limit ?? 3));
+    if (scenario.allReplies) await tab.getByText('展开更多回复', { exact: true }).click();
     await click(scenario.scan ? '开始扫描' : '开始采集');
     const status = tab.locator('.lgboom-dy-taskbar:is([data-task-state=done],[data-task-state=error]) > div');
     await status.waitFor({ timeout: 60000 });
