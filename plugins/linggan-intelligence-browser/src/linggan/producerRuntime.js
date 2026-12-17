@@ -34,6 +34,7 @@ function isoNow(now = () => new Date()) {
 }
 
 function numeric(value) {
+  if (typeof value !== 'number' && (typeof value !== 'string' || !value.trim())) return null;
   const parsed = Number(value);
   return Number.isFinite(parsed) && parsed >= 0 ? Math.trunc(parsed) : null;
 }
@@ -209,7 +210,7 @@ export function packageComments({
       // in `target.commentCollection`, because top-level comments and replies are delivered
       // through two distinct packages and must never be added across Attempts.
       observed: comments.length, attempted: comments.length,
-      acquired: comments.length, verified: 0, failed: numeric(result?.failed),
+      acquired: comments.length, verified: 0, failed: result?.failed === undefined ? 0 : result.failed,
       notAttempted: 0, unknown: 0,
       stoppedReason: collection?.stopReason || String(result?.stopReason || 'unknown'),
     },

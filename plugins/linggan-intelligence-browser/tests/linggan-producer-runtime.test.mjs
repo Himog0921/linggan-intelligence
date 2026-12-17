@@ -15,6 +15,7 @@ import {
   packageMediaSlots,
   packageReplies,
 } from '../src/linggan/producerRuntime.js';
+import { buildXhsCommentCollectionReceipt } from '../src/platforms/xhs/captureReceipt.js';
 import { buildDiscoveryExecutionSummary } from '../src/platforms/xhs/noteCollector.js';
 import { readCurrentXhsSearchSurfaceContext } from '../src/platforms/xhs/searchFilters.js';
 import { requireControlReceipt } from '../src/linggan/controlReceipt.js';
@@ -453,6 +454,39 @@ test('comment packages carry the versioned collection protocol that marks C2 rec
   });
   assert.equal(noCap.collectionProtocol.singleRunLimit, null);
   assert.equal(noCap.collectionProtocol.triggerSource, 'unknown');
+});
+
+test('comment packages keep unread page counts distinct from confirmed zero', () => {
+  for (const raw of [null, undefined, '', '  ', false, 0, '0', 4]) {
+    const collectionReceipt = buildXhsCommentCollectionReceipt({
+      noteId: 'note-window', maxTotal: 30, publicCommentCount: raw, actual: 0, stopReason: 'no_progress',
+    });
+    const result = { comments: [], publicCommentCount: raw, collectionReceipt };
+    const pkg = packageComments({ platform: 'xhs', noteId: 'note-window', result });
+    const receipt = pkg.coverage.target.commentCollection;
+    const knownZero = raw === 0 || raw === '0';
+    assert.equal(receipt.pageCommentCount, knownZero ? 0 : raw === 4 ? 4 : null);
+    assert.equal(receipt.expectedCount, knownZero ? 0 : raw === 4 ? 4 : 30);
+    assert.equal(receipt.state, knownZero ? 'complete' : 'partial');
+    assert.equal(receipt.uniqueCollectedCount, 0);
+    assert.equal(pkg.collectionProtocol.singleRunLimit, 30);
+  }
+});
+
+test('unmeasured limits stay unknown on both lanes of an uncapped collection', () => {
+  const result = { comments: [], publicCommentCount: null, collectionReceipt: {
+    ...buildXhsCommentCollectionReceipt({ noteId: 'note-uncapped', explicitEmptyState: true }),
+    requestedLimit: null,
+  } };
+  const args = { platform: 'xhs', noteId: 'note-uncapped', result, taskSpec: { commentLimit: null } };
+  const comments = packageComments(args);
+  const receipt = comments.coverage.target.commentCollection;
+  assert.equal(receipt.pageCommentCount, 0);
+  assert.equal(receipt.expectedCount, 0);
+  assert.equal(receipt.state, 'complete');
+  assert.equal(Object.hasOwn(receipt, 'requestedLimit'), false);
+  assert.equal(comments.collectionProtocol.singleRunLimit, null);
+  assert.equal(packageReplies(args).collectionProtocol.singleRunLimit, null);
 });
 
 test('real xhs fallback comment identities stay in the right lane and bind to their manual task', () => {
