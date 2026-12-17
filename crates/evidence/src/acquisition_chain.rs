@@ -536,8 +536,8 @@ pub async fn request_and_admit_exact_ops_publication_in_transaction(
     .execute(&mut **transaction)
     .await?;
 
-    let authorization_ref: Option<Uuid> = sqlx::query_scalar(
-        "SELECT authorization_ref FROM collection_acquisition_authorization \
+    let authorization: Option<(Uuid, Option<Uuid>)> = sqlx::query_as(
+        "SELECT authorization_ref,required_installation_ref FROM collection_acquisition_authorization \
          WHERE platform=$1 AND target_kind='creator' AND lane='deep_archive' \
            AND ($1<>'douyin' OR purpose='ops_publication_sync' OR purpose=$2) \
            AND revoked_at IS NULL AND expires_at>scope_001_now() \
@@ -545,12 +545,14 @@ pub async fn request_and_admit_exact_ops_publication_in_transaction(
            AND 'batch'=ANY(allowed_dispatch_lanes) \
            AND (max_works_per_target IS NULL OR max_works_per_target>=1) \
            AND max_work_units>=1 \
-         ORDER BY expires_at DESC,authorization_ref LIMIT 1 FOR UPDATE",
+         ORDER BY (required_installation_ref IS NOT NULL) DESC,expires_at DESC,authorization_ref LIMIT 1 FOR UPDATE",
     )
     .bind(&platform)
     .bind(format!("ops_publication_sync:{}", target.publication_ref))
     .fetch_optional(&mut **transaction)
     .await?;
+    let authorization_ref = authorization.map(|(id, _)| id);
+    let required_installation = authorization.and_then(|(_, installation)| installation);
     let authorization_failure = if authorization_ref.is_some() {
         None
     } else {
@@ -669,11 +671,17 @@ pub async fn request_and_admit_exact_ops_publication_in_transaction(
             .bind(work_order_ref)
             .bind(decision_ref)
             .bind(target_ref)
-            .bind(json!({
-                "maximumQuota": 1,
-                "stopOn": ["exact_publication_detail_complete", "risk_stop", "time_budget"],
-                "opsPublicationSync": {"publicationRef": target.publication_ref, "publicationVersion": target.publication_version}
-            }))
+            .bind({
+                let mut scope = json!({
+                    "maximumQuota": 1,
+                    "stopOn": ["exact_publication_detail_complete", "risk_stop", "time_budget"],
+                    "opsPublicationSync": {"publicationRef": target.publication_ref, "publicationVersion": target.publication_version}
+                });
+                if let Some(installation) = required_installation {
+                    scope["opsPublicationSync"]["requiredInstallationRef"] = json!(installation);
+                }
+                scope
+            })
             .bind(dedupe_key)
             .bind(format!("target:{target_ref}"))
             .execute(&mut **transaction)

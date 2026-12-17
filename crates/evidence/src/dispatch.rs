@@ -2169,6 +2169,7 @@ async fn claim_next_queued_work_order(
         let candidates: Vec<Candidate> = sqlx::query_as(CANDIDATE_SQL)
             .bind(&dispatch_lane)
             .bind(allowed_orders)
+            .bind(installation_ref)
             .fetch_all(&mut **transaction)
             .await?;
         let mut seen_batch_groups = std::collections::BTreeSet::new();
@@ -2682,6 +2683,7 @@ const CANDIDATE_SQL: &str = concat!(
              FROM collection_work_order work_order \
              JOIN collection_observation_target target USING(target_ref) \
              WHERE work_order.dispatch_lane=$1
+               AND coalesce(work_order.stop_conditions #>> '{opsPublicationSync,requiredInstallationRef}', $3::uuid::text)=$3::uuid::text
                AND ($2::uuid[] IS NULL OR work_order.work_order_ref=ANY($2)) AND ",
     dispatch_ready_predicate_sql!(),
     " ORDER BY ",

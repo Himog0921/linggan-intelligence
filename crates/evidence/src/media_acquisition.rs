@@ -423,7 +423,7 @@ pub async fn claim_media_acquisition(
         let preview = if allowed_observations.is_none()
             && installation.get::<bool, _>("has_ops_media_projection")
         {
-            ops_preview::claim_candidate(&mut tx).await?
+            ops_preview::claim_candidate(&mut tx, installation_ref).await?
         } else {
             None
         };
@@ -442,6 +442,16 @@ pub async fn claim_media_acquisition(
                     .push(" AND observation_ref=ANY(")
                     .push_bind(scope)
                     .push(")");
+            }
+            // A repeated sync can already have a preview and take this ordinary path.
+            if installation.get::<bool, _>("has_ops_media_projection") {
+                query.push(" AND NOT EXISTS (
+                    SELECT 1 FROM linggan_ops_publication_media_projection mp
+                    JOIN collection_work_order wo ON wo.work_order_ref=mp.work_order_ref
+                    WHERE mp.observation_ref=linggan_media_acquisition_work.observation_ref
+                      AND wo.stop_conditions #>> '{opsPublicationSync,requiredInstallationRef}' <> ")
+                    .push_bind(installation_ref)
+                    .push("::uuid::text)");
             }
             query.push(" AND NOT EXISTS(SELECT 1 FROM linggan_material_media_origin live
                 WHERE live.observation_ref=linggan_media_acquisition_work.observation_ref

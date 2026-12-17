@@ -33,11 +33,13 @@ pub const OPS_COLLECTED_PREVIEW_SQL: &str = "SELECT materialization.materializat
 /// first images, yield to the oldest due work. Re-syncs do not consume turns.
 pub(super) async fn claim_candidate(
     tx: &mut Transaction<'_, Postgres>,
+    installation_ref: Uuid,
 ) -> Result<Option<Uuid>, sqlx::Error> {
     sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "WITH first_images AS (
             SELECT DISTINCT ON (kept.publication_ref) job.work_ref
             FROM linggan_ops_publication_media_projection mp
+            JOIN collection_work_order wo ON wo.work_order_ref=mp.work_order_ref
             JOIN linggan_ops_publication kept ON kept.publication_ref=mp.publication_ref
                 AND kept.native_version=mp.publication_version
             JOIN linggan_media_slot slot ON slot.slot_key=mp.slot_key
@@ -45,6 +47,7 @@ pub(super) async fn claim_candidate(
             JOIN linggan_material_media_origin origin ON origin.observation_ref=job.observation_ref
             WHERE slot.role IN ('cover','image') AND job.component_kind='single'
               AND origin.purpose <> 'live_photo'
+              AND coalesce(wo.stop_conditions #>> '{{opsPublicationSync,requiredInstallationRef}}', $2::uuid::text)=$2::uuid::text
               AND NOT EXISTS (SELECT 1 FROM linggan_current_material_media_disposition d
                               WHERE d.slot_key=mp.slot_key)
               AND (job.state='leased' OR (job.state IN ('pending','retry_wait')
@@ -88,6 +91,7 @@ pub(super) async fn claim_candidate(
          LIMIT 1 FOR UPDATE OF w SKIP LOCKED"
     )))
     .bind(MAX_ATTEMPTS)
+    .bind(installation_ref)
     .fetch_optional(&mut **tx)
     .await
 }

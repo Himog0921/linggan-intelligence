@@ -444,6 +444,8 @@ pub(super) const FULL_MIGRATIONS: &str = concat!(
     "\n",
     include_str!("../../../../database/migrations/0293_xhs_slider_observation.sql"),
     "\n",
+    include_str!("../../../../database/migrations/0294_ops_required_installation.sql"),
+    "\n",
     "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES\n",
     "('0001_scope_001_capture_evidence', 'a0deb8d5bf6cbd3bc0b8343691167fe02170abe7469f7ba270017dada442cd98'),\n",
     "('0002_local_001_discovery', '26ae29e0e00bddd2804aebc5576e8868936af746858e61cc24769579333ecdbe'),\n",
@@ -669,4 +671,5 @@ pub(super) const FULL_MIGRATIONS: &str = concat!(
     "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0291_ops_douyin_detail','441ddd87b9954d0727e1af627a7596313343e0cfbb1086d18b90a22774719b03');\n",
     "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0292_cli_keyword_run','e63a8d1c5e49464d4946bde13bf39f8fd9cbae9c7e9dc87897dd7dd77733dc72');\n",
     "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0293_xhs_slider_observation','7e4332ea790d028f57e5b33ecf99466979921ef408705f906da197f0691862d2');\n",
+    "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0294_ops_required_installation','672600e3d2cbdc8599da70dd56f00cd29b95ae54451d6e4ab5c24dca3d5b0278');\n",
 );

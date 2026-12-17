@@ -2742,6 +2742,48 @@ async fn publication_sync_douyin_dispatches_and_verifies_the_author() {
     exercise_publication_sync_author(false, true).await;
 }
 
+async fn ops_test_installation(database: &Database, name: &str) -> (Uuid, String) {
+    let installation_ref = Uuid::new_v4();
+    let station_ref = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO execution_station(station_ref,display_name,daily_work_quota) \
+         VALUES($1,$2,10000)",
+    )
+    .bind(station_ref)
+    .bind(name)
+    .execute(database.pool())
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO plugin_installation \
+         (installation_ref,install_key,station_ref,claim_kind,claimed_at,plugin_version,capabilities) \
+         VALUES($1,$2,$3,'person',scope_001_now(),'0.8.61', \
+                '[\"content_detail\",\"media_slots\",\"xhs.pageAccess\"]'::jsonb)",
+    )
+    .bind(installation_ref)
+    .bind(installation_ref.to_string())
+    .bind(station_ref)
+    .execute(database.pool())
+    .await
+    .unwrap();
+    set_station_accepting(database, station_ref, true, "person")
+        .await
+        .unwrap();
+    let grant = rotate_installation_credential(database, installation_ref)
+        .await
+        .unwrap();
+    let credential = grant.raw_credential.expose_once().to_owned();
+    activate_installation_credential(
+        database,
+        installation_ref,
+        grant.credential_ref,
+        &credential,
+    )
+    .await
+    .unwrap();
+    (installation_ref, credential)
+}
+
 async fn exercise_publication_sync_author(author_matches: bool, douyin: bool) {
     let platform = if douyin { "douyin" } else { "xhs" };
     let author = if douyin { "MS4wLjABAAAAExample" } else { "0123456789abcdef01234567" };
@@ -2949,18 +2991,24 @@ async fn exercise_publication_sync_author(author_matches: bool, douyin: bool) {
         0,
         "no authorization means no queue instruction"
     );
+    let (installation_ref, credential) = ops_test_installation(&database, "运营同步隔离工位").await;
+    // The matching Douyin case exercises an explicitly routed single-publication grant.
+    // The author-mismatch case still goes through the ordinary shared queue.
+    let pinned = douyin && author_matches;
     let authorization_ref = Uuid::new_v4();
     sqlx::query(
         "INSERT INTO collection_acquisition_authorization \
          (authorization_ref,platform,target_kind,lane,purpose,max_works_per_target, \
-          allowed_task_templates,allowed_dispatch_lanes,max_work_units,granted_by,expires_at) \
+          allowed_task_templates,allowed_dispatch_lanes,max_work_units,granted_by,expires_at, \
+          required_installation_ref,max_targets) \
          VALUES($1,$2,'creator','deep_archive',$3,1, \
-                ARRAY['ops_publication_sync'],ARRAY['batch'],2,'person', \
-                scope_001_now()+interval '1 day')",
+                ARRAY['ops_publication_sync'],ARRAY['batch'],1,'person', \
+                scope_001_now()+interval '1 day',$4,1)",
     )
     .bind(authorization_ref)
     .bind(platform)
     .bind(format!("ops_publication_sync:{publication_ref}"))
+    .bind(pinned.then_some(installation_ref))
     .execute(database.pool())
     .await
     .unwrap();
@@ -3108,43 +3156,6 @@ async fn exercise_publication_sync_author(author_matches: bool, douyin: bool) {
     assert_eq!(stored_actor, owner);
     // This stays entirely inside the isolated proof database, but exercises the actual shared
     // queue → live claim → Attempt → Package → Receipt path rather than inserting a package.
-    let installation_ref = Uuid::new_v4();
-    let station_ref = Uuid::new_v4();
-    sqlx::query(
-        "INSERT INTO execution_station(station_ref,display_name,daily_work_quota) \
-         VALUES($1,'运营同步隔离工位',10000)",
-    )
-    .bind(station_ref)
-    .execute(database.pool())
-    .await
-    .unwrap();
-    sqlx::query(
-        "INSERT INTO plugin_installation \
-         (installation_ref,install_key,station_ref,claim_kind,claimed_at,plugin_version,capabilities) \
-         VALUES($1,$2,$3,'person',scope_001_now(),'0.8.61', \
-                '[\"content_detail\",\"media_slots\",\"xhs.pageAccess\"]'::jsonb)",
-    )
-    .bind(installation_ref)
-    .bind(installation_ref.to_string())
-    .bind(station_ref)
-    .execute(database.pool())
-    .await
-    .unwrap();
-    set_station_accepting(&database, station_ref, true, "person")
-        .await
-        .unwrap();
-    let grant = rotate_installation_credential(&database, installation_ref)
-        .await
-        .unwrap();
-    let credential = grant.raw_credential.expose_once().to_owned();
-    activate_installation_credential(
-        &database,
-        installation_ref,
-        grant.credential_ref,
-        &credential,
-    )
-    .await
-    .unwrap();
     let observed_account = report_account_eligibility(
         &database,
         installation_ref,
@@ -3170,6 +3181,16 @@ async fn exercise_publication_sync_author(author_matches: bool, douyin: bool) {
         sqlx::query("UPDATE plugin_installation SET plugin_version='0.8.74',capabilities=capabilities || '[\"douyin.detail.v1\"]'::jsonb WHERE installation_ref=$1")
             .bind(installation_ref).execute(database.pool()).await.unwrap();
     }
+    let other_installation = if pinned {
+        let (other_id, other_credential) = ops_test_installation(&database, "另一台可用抖音工位").await;
+        sqlx::query("UPDATE plugin_installation SET plugin_version='0.9.2',capabilities=capabilities || '[\"douyin.detail.v1\"]'::jsonb WHERE installation_ref=$1")
+            .bind(other_id).execute(database.pool()).await.unwrap();
+        let first = decide_dispatch(&database, &other_id.to_string(), &other_credential).await.unwrap();
+        assert!(matches!(first, DispatchDecision::NothingWaiting));
+        Some((other_id, other_credential))
+    } else {
+        None
+    };
     let dispatch = decide_dispatch(&database, &installation_ref.to_string(), &credential)
         .await
         .unwrap();
@@ -3478,6 +3499,12 @@ async fn exercise_publication_sync_author(author_matches: bool, douyin: bool) {
     assert_eq!(images["pending"], 1);
     assert_eq!(waiting["items"][0]["execution"]["noteImages"]["total"], 1);
     assert_eq!(waiting["items"][0]["execution"]["noteImages"]["pending"], 1);
+    if let Some((other_id, other_credential)) = other_installation {
+        let other_media = linggan_evidence::claim_media_acquisition(
+            &database, &other_id.to_string(), &other_credential,
+        ).await.unwrap();
+        assert!(matches!(other_media, linggan_evidence::MediaAcquisitionDecision::NothingWaiting { .. }));
+    }
     assert_first_preview_dispatch(&database, installation_ref, &credential, observation_ref).await;
     if douyin {
         assert_eq!(waiting["items"][0]["publication"]["platform"], "douyin");
