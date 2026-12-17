@@ -910,3 +910,30 @@ test('小红书 DOM 评论按图片身份去重，排除视频封面，保留没
   assert.equal(result.text, '');
   assert.deepEqual(result.commentEmojiUrls, [emoji.currentSrc]);
 });
+
+test('visible XHS empty prompt ends both manual comment modes without a scroll', async t => {
+  const saved = { window:globalThis.window, document:globalThis.document, chrome:globalThis.chrome };
+  t.after(() => Object.assign(globalThis, saved));
+  const id = 'a'.repeat(24);
+  const area = {
+    innerText: '这是一片荒地点击评论',
+    matches: selector => selector === '.comments-el .no-comments',
+    getBoundingClientRect: () => ({width:430, height:150}),
+    querySelector: () => null, querySelectorAll: () => [],
+  };
+  globalThis.window = { location:new URL('https://www.xiaohongshu.com/explore/'+id), scrollBy:assert.fail };
+  globalThis.document = { body:{innerText:''}, querySelector:() => null,
+    querySelectorAll: selector => selector === '[class*="comments"]' ? [area] : [] };
+  globalThis.chrome = {runtime:{getURL:()=>''}};
+  for (const maxTotal of [5,0]) {
+    const result = await collectComments({noteId:id, persist:false, emitReceipt:false, maxTotal,
+      commentDepthMode:COMMENT_DEPTH_MODE.ALL_REPLIES});
+    assert.equal(result.total, 0);
+    assert.equal(result.collectionReceipt.pageCommentCount, 0);
+    assert.equal(result.collectionState,'complete');
+    assert.equal(result.stopReason,'explicit_empty_state');
+  }
+  const scan = await collectCommentImages();
+  assert.equal(scan.total, 0);
+  assert.equal(scan.stopReason, 'collector_complete');
+});

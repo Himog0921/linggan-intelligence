@@ -119,3 +119,23 @@ test('getActiveCommentsContext detects explicit empty comments state', () => {
   assert.equal(result.hasCommentItems, false);
   assert.equal(result.hasExplicitEmptyState, true);
 });
+
+test('visible empty discussion is distinct from a footer, loading text and real comments', () => {
+  const { document, createElement } = createFakeEnv();
+  const current = createElement({text:'这是一片荒地\n点击评论'});
+  current.matches = selector => selector === '.comments-el .no-comments';
+  document.__queries = { '[class*="comments"]':[current] };
+  const read = () => getActiveCommentsContext(document).hasExplicitEmptyState;
+  assert.equal(read(), true);
+  current.__queries['.parent-comment, .comment-item'] = [createElement()];
+  assert.equal(read(), false);
+  current.__queries = {};
+  current.matches = () => false;
+  assert.equal(read(), false);
+  for (const text of ['评论','加载中','共 3 条评论\n暂无评论','我的帖子还没有评论']) {
+    current.innerText = text;
+    assert.equal(read(), false, text);
+  }
+  current.innerText = '共 0 条评论';
+  assert.equal(read(), true);
+});

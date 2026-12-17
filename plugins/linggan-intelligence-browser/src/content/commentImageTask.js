@@ -469,7 +469,7 @@ export function createCommentImageTaskController({
         }
 
         if (imgResult.total === 0) {
-          const emptyMessage = scanNotice ? scanNotice + '，已加载范围内未发现配图' : '未发现评论区图片';
+          const emptyMessage = scanNotice ? scanNotice + '，已加载范围内未发现配图' : '评论配图 0 张，无需下载';
           const emptyProgress = buildProgress({
             taskState: scanNotice ? TASK_STATE.IDLE : TASK_STATE.DONE,
             current: 0,

@@ -559,7 +559,8 @@ export async function collectComments({
     actionGate,
     publicCommentCount,
   });
-  if (apiResult.stopReason === 'risk_control' || (!apiResult.needsDomContinuation && (apiResult.apiObserved || apiResult.total > 0))) {
+  if (apiResult.stopReason === 'risk_control' || apiResult.stopReason === 'explicit_empty_state'
+      || (!apiResult.needsDomContinuation && (apiResult.apiObserved || apiResult.total > 0))) {
     const result = await attachCommentTimeEvidence(withCommentCollectionReceipt({
       total: apiResult.total,
       comments: apiResult.comments,
@@ -601,6 +602,7 @@ export async function collectComments({
     commentDepthMode,
     collectionRunId,
     initialComments: apiResult.comments,
+    publicCommentCount,
     initialIdentityReliable: apiResult.traversal?.identityReliable !== false,
     persist,
     actionGate,
@@ -649,7 +651,8 @@ function withCommentCollectionReceipt(result = {}, {
 } = {}) {
   const context = getActiveCommentsContext();
   const total = Number(result?.total ?? (Array.isArray(result?.comments) ? result.comments.length : 0)) || 0;
-  const explicitEmptyState = total === 0 && !context?.hasCommentItems && context?.hasExplicitEmptyState === true;
+  const explicitEmptyState = total === 0 && context.hasExplicitEmptyState && !(publicCommentCount > 0)
+    && !['manual_stop', 'risk_control'].includes(result.stopReason);
   const stopReason = String(result?.stopReason || '').trim()
     || (explicitEmptyState ? 'explicit_empty_state' : 'collector_returned_partial');
   const targetIdentity = resolveXhsCommentTargetIdentity({
@@ -854,6 +857,10 @@ async function collectCommentsViaApi({
       break;
     }
 
+    if (!allComments.length && !incrementalBudget && !(observedPublicCommentCount > 0)
+        && getActiveCommentsContext().hasExplicitEmptyState && strictNoteIdFromLocation(window.location.href) === noteId) {
+      return { total: 0, comments: [], apiObserved, stopReason: 'explicit_empty_state', probe: apiProbePayload() };
+    }
     diagnose('api', { captured: allComments.length, repeatedApiPages });
     let foundNew = false;
     let hydrationActionsPerformed = 0;
@@ -1162,6 +1169,7 @@ async function collectCommentsFromDom({
   commentDepthMode = COMMENT_DEPTH_MODE.TWO_LEVEL,
   collectionRunId = '',
   initialComments = [],
+  publicCommentCount = null,
   initialIdentityReliable = true,
   persist = true,
   actionGate = createCommentActionGate({ shouldStop, waitIfPaused }),
@@ -1232,6 +1240,10 @@ async function collectCommentsFromDom({
       break;
     }
 
+    if (!allComments.length && !incrementalBudget && !(publicCommentCount > 0)
+        && getActiveCommentsContext().hasExplicitEmptyState) {
+      return { total: 0, comments: [], stopReason: 'explicit_empty_state' };
+    }
     diagnose('dom', { captured: allComments.length });
     const scannedSurface = getCommentSurfaceFingerprint(container);
     const parentComments = container.querySelectorAll('.parent-comment');
