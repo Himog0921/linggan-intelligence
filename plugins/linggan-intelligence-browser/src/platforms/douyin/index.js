@@ -679,6 +679,9 @@ const DouyinAdapter = {
       document,
       win: window,
     });
+    // A successful background probe can still carry a stale verification date.
+    // Its snapshot is already recorded. Keep the current action's feedback visible.
+    if (result.ok && !result.missingChecks.length && document.querySelector('.lgboom-dy-toast')) return result;
     const alertMessage = consumeSelectorHealthAlertMessage(result, { win: window });
     if (alertMessage) {
       showDouyinToast(alertMessage, 'warning');

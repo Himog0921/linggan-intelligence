@@ -56,6 +56,23 @@ test('restoring either alias order keeps measured API zero and full text',async(
     assert.deepEqual([row.commentId,row.likes,row.text],[noteId,0,'完整']);
   }
 });
+test('portable summaries preserve a reply gap and repair without transferring delivery credentials',()=>{
+  const gap = {rootCommentId:noteId,expected:2,observed:0};
+  const observation = {parentCount:1,replyCount:0,replyGaps:[gap],partial:true,collectionReceipt:{state:'partial',token:'SECRET'}};
+  const history = [{observedAt:10,before:{...gap,missing:2},after:{...gap,observed:1,missing:1}}];
+  const {tables} = parseBackup({...batch,notes:[{...base,commentObservation:observation}],comments:[{...comment,repairHistory:history}]});
+  assert.deepEqual(tables.notes[0].commentObservation,{...observation,collectionReceipt:{state:'partial'}});
+  assert.deepEqual(tables.comments[0].repairHistory,history);
+});
+test('reply depth survives a round trip for both platform formats',async()=>{
+  await db.delete();await db.open();
+  await observe('manual',[sample('a')],{platform:'douyin',depth:3});
+  await observe('manual',[sample('b')],{depth:['limited',2]});
+  const parsed=parseBackup(await createBackup());
+  await db.delete();await db.open();
+  await restoreLibrary(parsed,true);
+  assert.deepEqual((await createBackup()).observations.map(r=>r.depth),[3,['limited',2]]);
+});
 test('two manual observations and repeated scheduled readings isolate scope, stopped reads do not move baseline',async()=>{
   await db.delete();await db.open();
   await observe('manual',[sample('a')]);
@@ -88,6 +105,8 @@ test('run summaries retain split outcomes and separate versions and entry points
   assert.equal(runOutcome({status:'done',itemsFailed:1,itemsSucceeded:1}),'partial');
   assert.equal(runOutcome({status:'stopped',itemsPlanned:3,unattempted:3}),'skipped');
   assert.equal(runOutcome({status:'done'}),'unknown');
+  assert.equal(runOutcome({status:'done',itemsSucceeded:1,commentObservation:{partial:true}}),'partial');
+  assert.equal(runOutcome({status:'done',itemsSucceeded:1,commentObservation:{partial:false,uniqueCollectedCount:0}}),'complete');
   const initial={version:'0.9.4',platform:'xhs',entry:'评论',origin:'manual',outcome:'complete'};
   const groups=healthGroups([initial,{...initial,outcome:'failed'},{...initial,version:'0.9.5'},{...initial,origin:'scheduled'}]);
   assert.equal(groups.length,3);

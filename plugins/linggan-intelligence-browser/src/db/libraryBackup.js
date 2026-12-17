@@ -9,9 +9,9 @@ const common = 'platform createdAt collectedAt updatedAt sourceTier dataQuality 
 const fields = {
   notes: common + ' noteId contentId platformContentId title bodyText content description desc type batchRank batchLikesSnapshot dataSource observedAt authorEntityId authorPlatformId ipLocation shareRestricted authorId authorName handle likes collects comments shares publicCommentCount publicCommentCountKnown playCount shareCount releaseDate publishedAt publishedAtText publishedAtPrecision searchKeyword rank batchSelectionMode mediaDownloadStatus mediaDownloadedAt',
   authors: common + ' userId platformAuthorId authorEntityId name signature description handle redId douyinId secUserId fans follows interactions postCount gender location ipLocation',
-  comments: common + ' noteId contentId commentId commentEntityId platformCommentId text author authorName authorId authorEntityId location ipLocation likes likeText reportedReplyCount parentCommentId rootCommentId level replyToCommentId replyToUserName time publishedAt publishedAtText sortMode positionIndex',
+  comments: common + ' noteId contentId commentId commentEntityId platformCommentId text author authorName authorId authorEntityId location ipLocation likes likeText reportedReplyCount parentCommentId rootCommentId level replyToCommentId replyToUserName replyToNickname replyCount replyCountText time publishedAt publishedAtText sortMode positionIndex',
   mediaAssets: 'origin collectorVersion assetId contentId taskId platform noteId commentId rootCommentId sequence assetType role filename archive byteLength mimeType validation quality downloadStatus lastResolvedAt createdAt',
-  observations: 'kind platform noteId origin scope observedAt previousAt baseline usable parents replies unknown duplicates observed added updated unchanged unseen limit sort incremental stopReason partial pageCount collectorVersion',
+  observations: 'kind platform noteId origin scope observedAt previousAt baseline usable parents replies unknown duplicates observed added updated unchanged unseen limit depth sort incremental stopReason partial pageCount collectorVersion',
   observationHeads: 'kind platform noteId origin scope observedAt',
 };
 const names = Object.keys(fields);
@@ -43,7 +43,27 @@ function portable(name, raw) {
       } catch { /* Cached links are optional. */ }
     }
   }
+  if (name === 'notes') {
+    const observation = raw.commentObservation;
+    if (observation) {
+      required(Array.isArray(observation.replyGaps));
+      row.commentObservation = {
+        ...pick(observation,'observedAt requestedLimit pageCommentCount unknownReplyCounts uniqueCollectedCount parentCount replyCount stopReason partial duplicates'),
+        replyGaps:observation.replyGaps.map(g=>pick(g,'rootCommentId expected observed')),
+      };
+      if (observation.collectionReceipt) row.commentObservation.collectionReceipt = pick(
+        observation.collectionReceipt,'scope requestedLimit pageCommentCount expectedCount uniqueCollectedCount state stopReason');
+    }
+    if (raw.likesObservation) row.likesObservation = pick(raw.likesObservation,'observedAt source');
+    if (raw.mediaDownloadSummary) row.mediaDownloadSummary = pick(raw.mediaDownloadSummary,
+      'total success failed hdCount sdCount refreshed updatedAt zipName zipped');
+  }
   if (name === 'comments') {
+    if (Array.isArray(raw.repairHistory)) row.repairHistory = raw.repairHistory.map(event=>{
+      const result = pick(event,'state observedAt');
+      for (const k of ['before','after']) if (event?.[k]) result[k] = pick(event[k],'rootCommentId expected observed missing');
+      return result;
+    });
     required(id(row.noteId) && id(row.commentId));
     if (row.platform === 'xhs') {
       for (const k of ['commentId','rootCommentId','parentCommentId','replyToCommentId','platformCommentId'])

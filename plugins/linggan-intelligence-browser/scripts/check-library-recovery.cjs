@@ -47,16 +47,25 @@ async function test() {
     await restore(data);
     const saved=await backup();
     for (const key of ['notes','authors','comments','observations']) assert.equal(saved[key].length,data[key]?.length || 0);
+    assert.deepEqual(saved.observations.map(o=>o.depth),(data.observations || []).map(o=>o.depth));
     const works = new Map(saved.notes.map(r=>[r.noteId,r]));
     for(const row of data.notes) {
       for(const key of ['bodyText','content','title','likes','comments','collects','batchRank','searchKeyword'])
         assert.ok((works.get(row.noteId)?.[key]??null)===(row[key]??null),'note '+key+' mismatch');
+      const recorded=works.get(row.noteId);
+      for(const key of ['likesObservation','mediaDownloadSummary']) assert.deepEqual(recorded[key],row[key] || undefined);
+      if (row.commentObservation) {
+        const {collectionRunId,...expected}=row.commentObservation;
+        if (!expected.collectionReceipt) delete expected.collectionReceipt;
+        assert.deepEqual(recorded.commentObservation,expected);
+      }
     }
     const byKey = rows=>new Map(rows.map(r=>[JSON.stringify([r.platform,r.noteId,r.commentId]),r]));
     const actual=byKey(saved.comments);
     for (const [key,row] of byKey(data.comments)) {
       const restored=actual.get(key);
       assert.ok(restored);
+      assert.deepEqual(restored.repairHistory,row.repairHistory || undefined);
       for(const k of ['text','likes','parentCommentId','rootCommentId']) assert.ok((restored[k]??null)===(row[k]??null),k+' mismatch');
     }
     await readFile(saved);

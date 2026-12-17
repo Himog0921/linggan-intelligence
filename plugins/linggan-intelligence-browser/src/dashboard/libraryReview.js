@@ -19,7 +19,7 @@ export function observationOutcome(record) {
 
 export function runOutcome(run) {
   const good = run.itemsSucceeded > 0;
-  const partial = run.itemsPartiallyCollected > 0 || run.partialVideos > 0;
+  const partial = run.commentObservation?.partial === true || run.itemsPartiallyCollected > 0 || run.partialVideos > 0;
   if (run.status === 'running' || run.status === 'paused') return 'active';
   if (partial || (good && (run.itemsFailed > 0 || run.unattempted > 0 || run.status !== 'done'))) return 'partial';
   if (run.status === 'failed') return 'failed';
