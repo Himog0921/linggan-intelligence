@@ -3389,6 +3389,18 @@ async fn exercise_publication_sync_author(author_matches: bool, douyin: bool) {
         .unwrap();
     let media_package_ref = Uuid::new_v4();
     let observation_ref = Uuid::new_v4();
+    let slot = |role: &str, ordinal: i32, id: Uuid, uri: &str| json!({
+        "kind":"media_slot","slotKey":format!("{platform}:{note}:{role}:{ordinal}"),
+        "observationRef":id,"slot":{"role":role,"ordinal":ordinal},
+        "observation":{"externalUri":uri,"candidateUris":[uri],"observedAt":"2026-10-23T08:01:00Z"},
+        "sourceObject":{"platform":platform,"type":"content","externalId":note}
+    });
+    let first = "https://media.example/ops-sync-cover.jpg";
+    let mut slots = vec![slot("image", 1, observation_ref, first)];
+    if pinned {
+        slots.push(slot("cover", 1, Uuid::new_v4(), first));
+        slots.push(slot("image", 2, Uuid::new_v4(), "https://media.example/second.jpg"));
+    }
     let media_submission = parse_producer_submission(
         &json!({
             "contractVersion":"linggan.producer.capture-package.v1", "taskId":media_task_id,
@@ -3399,15 +3411,11 @@ async fn exercise_publication_sync_author(author_matches: bool, douyin: bool) {
                 "packageKind":"media_slots", "platform":platform,
                 "observedAt":"2026-10-23T08:01:00Z", "capturedAt":"2026-10-23T08:01:01Z",
                 "coverage":{"target":{"basis":"known_set","contentExternalId":note},"layers":[{
-                    "capability":"media_slots","observed":1,"attempted":1,"acquired":0,
+                    "capability":"media_slots","observed":slots.len(),"attempted":slots.len(),"acquired":0,
                     "verified":0,"failed":0,"notAttempted":0,"unknown":0,
                     "stoppedReason":"media_acquisition_not_started"
                 }]},
-                "records":[{"kind":"media_slot","slotKey":format!("{platform}:{note}:image:1"),
-                    "observationRef":observation_ref,"slot":{"role":"image","ordinal":1},
-                    "observation":{"externalUri":"https://media.example/ops-sync-cover.jpg",
-                        "candidateUris":["https://media.example/ops-sync-cover.jpg"],"observedAt":"2026-10-23T08:01:00Z"},
-                    "sourceObject":{"platform":platform,"type":"content","externalId":note}}]
+                "records":slots
             }
         })
         .to_string(),
@@ -3502,9 +3510,19 @@ async fn exercise_publication_sync_author(author_matches: bool, douyin: bool) {
     assert_eq!(images["observed"], 1);
     assert_eq!(images["available"], 0);
     assert_eq!(images["pending"], 1);
-    assert_eq!(waiting["items"][0]["execution"]["noteImages"]["total"], 1);
-    assert_eq!(waiting["items"][0]["execution"]["noteImages"]["pending"], 1);
+    let jobs = if pinned { 2 } else { 1 };
+    assert_eq!(waiting["items"][0]["execution"]["noteImages"]["total"], jobs);
+    assert_eq!(waiting["items"][0]["execution"]["noteImages"]["pending"], jobs);
     if let Some((other_id, other_credential)) = other_installation {
+        let scheduled: Vec<(String, i32, bool)> = sqlx::query_as(
+            "SELECT s.role,s.ordinal,j.work_ref IS NOT NULL
+             FROM linggan_media_observation o JOIN linggan_media_slot s USING(slot_key)
+             LEFT JOIN linggan_media_acquisition_work j USING(observation_ref)
+             WHERE o.package_ref=$1 ORDER BY s.role,s.ordinal",
+        ).bind(media_package_ref).fetch_all(database.pool()).await.unwrap();
+        assert_eq!(scheduled, [
+            ("cover".into(), 1, false), ("image".into(), 1, true), ("image".into(), 2, true)
+        ]);
         let other_media = linggan_evidence::claim_media_acquisition(
             &database, &other_id.to_string(), &other_credential,
         ).await.unwrap();
