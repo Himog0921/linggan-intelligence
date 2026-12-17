@@ -91,7 +91,18 @@ class BatchServer(Fixture):
                         {"label": "效率", "dimension": "需求", "unitIds": ["u1"]}
                     ],
                 },
-                "evidence": [{"quote": "原句"}],
+                "evidence": [
+                    {"id": "ev1", "quote": "原句"},
+                    {
+                        "id": "ev2",
+                        "anchorKind": "image",
+                        "inputCitationId": "image_2",
+                        "modelQuote": "图片文字",
+                        "observation": "桌面摆放了一本书",
+                        "verification": "model_read",
+                    },
+                    {"id": "ev3", "anchorKind": "image", "observation": "只有画面"},
+                ],
             }
             return self.reply(
                 {
@@ -244,7 +255,16 @@ class BatchFlows(unittest.TestCase):
         self.assertEqual(wb["研究卡"]["B2"].data_type, "s")
         self.assertEqual(wb["研究卡"]["E4"].value, 0)
         self.assertEqual(wb["标签分布"]["C2"].value, 3)
-        self.assertEqual(wb["证据"].max_row, 4)
+        evidence = wb["证据"]
+        self.assertEqual(evidence.max_row, 10)
+        self.assertEqual(evidence["C2"].value, "原句")
+        self.assertIsNone(evidence["C3"].value)
+        self.assertEqual(
+            [cell.value for cell in evidence[3][6:]],
+            ["image_2", "图片文字", "桌面摆放了一本书", "model_read"],
+        )
+        self.assertIsNone(evidence["H4"].value)
+        self.assertEqual(evidence["I4"].value, "只有画面")
         self.assertEqual(wb["缺口"].max_row, 2)
         wb.close()
         self.s.changed = True
