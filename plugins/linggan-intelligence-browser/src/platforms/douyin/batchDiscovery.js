@@ -435,6 +435,9 @@ export async function fetchDouyinProfileVideoPage(secUserId, { cursor = 0, count
   for (const url of urls) {
     try {
       const response = await fetchDouyinWithTimeout(url, { credentials: 'include' });
+      if ([401, 403, 429].includes(response.status)) {
+        throw Object.assign(new Error('HTTP ' + response.status), { code: 'access_denied' });
+      }
       if (!response.ok) {
         lastError = new Error(`HTTP ${response.status}`);
         continue;
@@ -448,6 +451,7 @@ export async function fetchDouyinProfileVideoPage(secUserId, { cursor = 0, count
           root: globalThis.document || null,
           href: globalThis.window?.location?.href || '',
         }) || new Error(`status_code=${statusCode}`);
+        if (isDouyinSecurityChallengeError(lastError)) throw lastError;
         continue;
       }
       return {
@@ -457,10 +461,7 @@ export async function fetchDouyinProfileVideoPage(secUserId, { cursor = 0, count
         sourceUrl: url,
       };
     } catch (err) {
-      if (isDouyinSecurityChallengeError(err)) {
-        lastError = err;
-        continue;
-      }
+      if (isDouyinSecurityChallengeError(err) || err?.code === 'access_denied') throw err;
       lastError = detectDouyinSecurityChallenge({
         root: globalThis.document || null,
         href: globalThis.window?.location?.href || '',

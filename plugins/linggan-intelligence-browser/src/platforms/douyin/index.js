@@ -266,6 +266,9 @@ const DouyinAdapter = {
     this._batchTaskState.taskType = taskType || this._batchTaskState.taskType;
     this._batchTaskState.current = current;
     this._batchTaskState.total = total;
+    // A reply already being read may report progress after the user paused.
+    // Keep its count, but never replace the resume button or a verification prompt.
+    if (taskState === 'running' && this._batchTaskState.controller?.isPaused) return;
     const renderState = resolveDouyinTaskbarRenderState({ taskState, message });
     this._batchTaskState.paused = renderState.taskState === 'paused';
     ensureDouyinTaskControlBar();

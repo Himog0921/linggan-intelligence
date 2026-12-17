@@ -65,7 +65,7 @@ export default function TaskControlBar({
     && /当前作品暂无评论|页面明确没有公开评论/.test(message);
   const progressLabel = isDone && message.includes('该楼回复') ? '单楼补采'
     : confirmedEmpty ? (taskType === '评论图片' ? '0 张' : '0 条')
-    : describeTaskProgress({ current, total });
+    : isDone && !current && !total ? '' : describeTaskProgress({ current, total });
   const isStopDisabled = isStopping || isDone;
 
   const isDy = platform === 'douyin';
@@ -103,7 +103,7 @@ export default function TaskControlBar({
         }}>{stage.label}</span>
       </div>
       <div style={{ fontSize: '13px', fontVariantNumeric: 'tabular-nums', fontWeight, lineHeight: '1.25', marginBottom: '6px', minHeight: '16px', maxHeight: '16px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-        {taskType ? `${taskType} · ${progressLabel}` : '空闲中'}
+        {taskType ? [taskType, progressLabel].filter(Boolean).join(' · ') : '空闲中'}
       </div>
       <div style={{ fontSize: '12px', fontWeight: isAc ? '600' : '700', lineHeight: '1.4', marginBottom: '10px', maxHeight: '52px', overflow: 'hidden', textOverflow: 'ellipsis', display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', color: muted }}>
         {describeTaskDetail({ taskState: normalizedTaskState, message, current, total })}

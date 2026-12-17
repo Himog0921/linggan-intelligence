@@ -48,7 +48,7 @@ export async function repairReplies(store, noteId, rootId, collect, shouldStop) 
   }
   const after = await lookup();
   if (!after) throw new Error('未找到原评论，请重新核对。');
-  return { stopped: shouldStop(), total: after.observed - before.observed,
+  return { stopped: shouldStop(), repaired: after.missing === 0, total: after.observed - before.observed,
     repairMessage: '该楼回复 ' + before.observed + ' → ' + after.observed + ' / ' + after.expected
       + ' · ' + (after.missing ? reason || '仍缺 ' + after.missing + ' 条' : '已补齐') };
 }

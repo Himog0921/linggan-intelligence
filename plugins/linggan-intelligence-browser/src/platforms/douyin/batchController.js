@@ -826,6 +826,13 @@ export async function batchCollectDouyinProfileComments({
           }
           continue;
         }
+        if (error?.code === 'access_denied' && !isSearch) {
+          const message = '主页作品列表访问受限，已停止。未执行评论采集，请先在抖音确认访问权限。';
+          await localExecutionStore.markStopped(run.collectionRunId, {
+            stopReason: 'access_denied', accessDenied: true, itemsSucceeded: 0, itemsFailed: 0,
+          });
+          return { ok: false, accessDenied: true, error: message, results: [], collectionRunId: run.collectionRunId };
+        }
         throw error;
       }
     }

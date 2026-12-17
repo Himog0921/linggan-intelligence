@@ -1,5 +1,5 @@
 import { repairReplies } from '../../shared/replyCoverage.js';
-import { parseCount, getHighQualityImageCandidates } from '../../shared/utils.js';
+import { parseCount, parseObservedCount, getHighQualityImageCandidates } from '../../shared/utils.js';
 import { normalizeXhsCommentId } from '../../db/recordNormalization.js';
 import { commentStore } from '../../db/commentStore.js';
 import { BATCH_CONFIG, COMMENT_DEPTH_MODE } from '../../shared/constants.js';
@@ -417,6 +417,15 @@ async function attachCommentTimeEvidence(result = {}, { noteId = '', apiProbe = 
   return result;
 }
 
+// THE END describes the main list. The last reply control can disappear
+// before its rows arrive, even when no other expand button remains.
+async function waitForReplyRows(kind, beforeCount, findParent, shouldStop) {
+  if (kind === 'dom_reveal_reply') return waitForPageSettle(420);
+  await waitForCondition(() => shouldStop()
+    || findParent()?.querySelectorAll('.comment-item.comment-item-sub').length > beforeCount,
+  DEFAULT_DOM_TOP_UP_SETTLE_MS, 100);
+}
+
 async function repairXhsThread({ noteId, noteUrl, repairRoot, maxTotal, shouldStop, waitIfPaused }) {
   const valid = () => !shouldStop() && !detectCaptcha() && !isRiskControlPage()
     && strictNoteIdFromLocation(window.location.href) === noteId;
@@ -446,12 +455,8 @@ async function repairXhsThread({ noteId, noteUrl, repairRoot, maxTotal, shouldSt
       if (!available() || (maxTotal && seen.size >= maxTotal)) break;
       const action = await expandNextReply(parent, {
         shouldStop: () => !available() || findParent() !== parent, waitIfPaused,
-        async waitAfterAction({ kind, beforeCount }) {
-          if (kind === 'dom_reveal_reply') return waitForPageSettle(420);
-          // The expand button disappears before the site's reply rows arrive.
-          await waitForCondition(() => !available()
-            || findParent()?.querySelectorAll('.comment-item.comment-item-sub').length > beforeCount, 2500);
-        },
+        waitAfterAction: ({ kind, beforeCount }) =>
+          waitForReplyRows(kind, beforeCount, findParent, () => !available()),
       });
       if (!action.acted && findParent() === parent) break;
     }
@@ -1041,14 +1046,9 @@ async function collectCommentsViaApi({
           waitIfPaused,
           shouldStop,
           waitBeforeAction: () => actionGate.before({ kind: 'dom_expand_reply' }),
-          waitAfterAction: async ({ beforeCount }) => {
-            await waitForCondition(() => {
-              const signals = readCommentSignalsSafe(resolveContainer() || container);
-              return expandableTarget.parentEl.querySelectorAll('.comment-item.comment-item-sub').length > beforeCount
-                || signals.hasEndMarker
-                || !signals.hasExpandableReplies;
-            }, DEFAULT_DOM_TOP_UP_SETTLE_MS, 140);
-            await actionGate.after({ kind: 'dom_expand_reply' });
+          waitAfterAction: async ({ kind, beforeCount }) => {
+            await waitForReplyRows(kind, beforeCount, () => expandableTarget.parentEl, shouldStop);
+            await actionGate.after({ kind });
           },
         });
         if (expanded.acted) continue;
@@ -1364,13 +1364,9 @@ async function collectCommentsFromDom({
           waitIfPaused,
           shouldStop,
           waitBeforeAction: () => actionGate.before({ kind: 'dom_expand_reply' }),
-          waitAfterAction: async ({ beforeCount }) => {
-            await waitForCondition(() => {
-              const current = resolveContainer() || container;
-              return expandableTarget.parentEl.querySelectorAll('.comment-item.comment-item-sub').length > beforeCount
-                || !readCommentSignalsSafe(current).hasExpandableReplies;
-            }, DEFAULT_DOM_TOP_UP_SETTLE_MS, 140);
-            await actionGate.after({ kind: 'dom_expand_reply' });
+          waitAfterAction: async ({ kind, beforeCount }) => {
+            await waitForReplyRows(kind, beforeCount, () => expandableTarget.parentEl, shouldStop);
+            await actionGate.after({ kind });
           },
         });
         diagnose('dom_reply', { captured: allComments.length, action: expanded.reason });
@@ -1852,8 +1848,8 @@ export function parseCommentNode(el) {
     || el.querySelector('.like .count')
     || el.querySelector('[class*="like"] .count')
     || el.querySelector('.comment-like .count');
-  const likesText = normalizeInlineText(likesEl?.textContent || parsedTail.likeText || '0');
-  const likes = parseLikeCount(likesText);
+  const likesText = normalizeInlineText(likesEl?.textContent || parsedTail.likeText || '');
+  const likes = parseObservedCount(likesText);
   const timeEl = [...(el.querySelectorAll?.('span') || [])].find((span) => isTimeText(span.textContent));
   const timeText = normalizeInlineText(timeEl?.textContent || parsedTail.timeText || '');
   const ipLocation = normalizeInlineText(el.querySelector('.date .location')?.textContent || parsedTail.ipLocation || '');
@@ -1928,14 +1924,6 @@ export function parseCommentNode(el) {
       rawSource: 'xhs.comments.dom.structured-body',
     }),
   };
-}
-
-/**
- * 解析点赞数（支持 "1.2万" 格式）
- */
-function parseLikeCount(text) {
-  if (!text || text === '赞') return 0;
-  return parseCount(text);
 }
 
 /**

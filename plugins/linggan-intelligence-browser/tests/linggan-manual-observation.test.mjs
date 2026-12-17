@@ -84,6 +84,20 @@ test('repair counts only new IDs in the requested thread and keeps ID lists out 
   assert.equal(saved.repairHistory[0].after.observed, 3);
 });
 
+test('old DOM like labels are unknown on read and do not erase a measured zero on merge', async () => {
+  const { default: db } = await import('../src/db/index.js');
+  const base = { platform:'xhs', noteId:'legacy-likes', sourceTier:'dom', commentId:'like-test',
+    likes:0, likeText:'赞', level:1, createdAt: Date.now() };
+  await db.comments.add(base);
+  const read = async () => (await commentStore.getByNoteId(base.noteId))[0];
+  assert.equal((await read()).likes, null);
+  assert.equal((await db.comments.where('noteId').equals(base.noteId).first()).likes, 0);
+  await commentStore.upsert({ ...base, likeText:'0' });
+  await commentStore.upsert({ ...base, likes:null });
+  assert.equal((await read()).likes, 0);
+  assert.equal((await read()).likeText, '0');
+});
+
 test('a range, audio payload and truncated MP4 are not downloadable video files', async () => {
   const url = 'https://v.douyinvod.com/demo';
   await assert.rejects(fetchMediaCandidate([url], async()=>new Response('fake',{status:206,headers:{'content-type':'video/mp4'}})),/部分文件/);

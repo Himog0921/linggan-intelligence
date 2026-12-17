@@ -199,6 +199,7 @@ export async function walkVisibleComments(list, note, {
       await waitForCommentPictures(root, {
         maxTotal: maxTotal ? maxTotal - count : 0, active: canRead, waitIfPaused, known,
       });
+      await waitIfPaused();
       if (!canRead()) return;
       const rows = readVisibleComments(list, note, {
         thread: root, known, collectionRunId, maxTotal: maxTotal ? maxTotal - count : 0,

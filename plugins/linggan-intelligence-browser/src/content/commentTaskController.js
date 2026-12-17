@@ -248,7 +248,7 @@ export function createCommentTaskController({
 
         if (result?.repairMessage) {
           publishProgress({ taskState: shouldStop() ? 'idle' : 'done', current: result.total, message: result.repairMessage });
-          showToast(result.repairMessage, 'info');
+          showToast(result.repairMessage, result.repaired && !shouldStop() ? 'success' : 'warning');
           cleanup(activeTask);
           return result;
         }

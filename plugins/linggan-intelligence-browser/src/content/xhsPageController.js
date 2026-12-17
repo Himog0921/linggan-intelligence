@@ -637,7 +637,8 @@ export function createXhsPageController({
               status: p.status,
               fallback: TASK_STATE.RUNNING,
             });
-            if (p.message) showToast(p.message, taskState === TASK_STATE.DONE ? 'success' : 'info');
+            if (p.message) showToast(p.message, taskState === TASK_STATE.DONE ? 'success'
+              : taskState === TASK_STATE.IDLE ? 'stopped' : 'info');
             syncTaskUI({ ...p, taskState });
             if (isTerminalTaskState(taskState)) {
               toggleStopButton(false);
@@ -672,7 +673,8 @@ export function createXhsPageController({
               status: p.status,
               fallback: TASK_STATE.RUNNING,
             });
-            if (p.message) showToast(p.message, taskState === TASK_STATE.DONE ? 'success' : 'info');
+            if (p.message) showToast(p.message, taskState === TASK_STATE.DONE ? 'success'
+              : taskState === TASK_STATE.IDLE ? 'stopped' : 'info');
             syncTaskUI({ ...p, taskState });
             if (isTerminalTaskState(taskState)) {
               toggleStopButton(false);

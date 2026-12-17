@@ -142,6 +142,16 @@ const cases = [
     },
   },
   {
+    name: '主页列表拒绝访问时停止，不重试，不误报零评论',
+    profile: true, denyProfile: true, limit: 3,
+    respond: () => { throw new Error('名单受限后不应请求评论'); },
+    check(message, requests) {
+      assert.equal(requests.length, 1);
+      assert.match(message, /主页作品列表访问受限.*未执行评论采集/);
+      assert.doesNotMatch(message, /评论 0 条|暂无评论/);
+    },
+  },
+  {
     name: '主页批量采评两篇均明确为零，正常结束且不发评论请求',
     profile: true, limit: 2, pageCount: 0,
     respond: () => 403,
@@ -310,6 +320,10 @@ async function check(scenario) {
           '<div data-e2e="scroll-list"><a href="/video/' + id + '"><img alt="作品一">0<br>作品一</a>' +
           '<a href="/video/7123456789012345679"><img alt="作品二">13<br>作品二</a></div>',
       });
+      if (scenario.denyProfile && url.pathname.includes('/aweme/post/')) {
+        requests.push(url);
+        return route.fulfill({ status: 403 });
+      }
       if (url.pathname.includes('/aweme/post/')) return route.fulfill({
         json: { has_more: 0, aweme_list: [id, '7123456789012345679'].map(aweme_id => ({
           aweme_id, desc: '测试作品', statistics: { comment_count: scenario.pageCount ?? 10 },
@@ -346,6 +360,14 @@ async function check(scenario) {
         await tab.locator('[role=dialog] select').selectOption(parent.cid);
         await tab.getByRole('textbox', { name: '本楼回复上限' }).fill('1');
         await click('开始采集');
+        if (outcome.startsWith('0')) {
+          const image = tab.locator('img[src$="reply.svg"]');
+          await image.waitFor({ state: 'attached' });
+          await click('暂停');
+          await tab.waitForFunction(() => document.querySelector('img[src$="reply.svg"]')?.complete);
+          await tab.getByRole('button', { name: '继续', exact: true }).waitFor({ timeout: 2000 });
+          await click('继续');
+        }
         await status.filter({ hasText: outcome }).waitFor({ timeout: 12000 });
       }
     }
@@ -361,10 +383,16 @@ async function check(scenario) {
       await click('采集作品');
       await tab.getByRole('status').filter({ hasText: /已读取图文.*已保存到本机/ }).waitFor();
     }
-    assert.doesNotMatch(message, /任务未完成/);
+    if (!scenario.denyProfile) assert.doesNotMatch(message, /任务未完成/);
     const popup = await context.newPage();
     await tab.bringToFront();
     await popup.goto('chrome-extension://' + new URL(worker.url()).host + '/popup.html');
+    if (scenario.denyProfile) {
+      scenario.check(message, requests);
+      await popup.locator('#btnExport').click();
+      await popup.getByText(/本机还没有数据/).waitFor({ timeout: 5000 });
+      return;
+    }
     const [download] = await Promise.all([popup.waitForEvent('download'), popup.locator('#btnExport').click()]);
     scenario.check(JSON.parse(readFileSync(await download.path(), 'utf8')), message, requests);
     if (scenario.checkDashboard) {

@@ -1,4 +1,4 @@
-import { parseCount } from '../../shared/utils.js';
+import { parseObservedCount } from '../../shared/utils.js';
 import { createCollectorEvidence, createCollectorQualityMeta, joinRawDomText } from '../../shared/collectorMetadata.js';
 import { readXhsSsrNoteDetailMap } from './ssrNoteMap.js';
 
@@ -623,7 +623,7 @@ export function mapXhsCommentRecord(comment = {}, note = {}, {
     avatarUrl: resolveUserAvatar(user),
     location: normalizeText(comment?.ip_location || comment?.ipLocation || comment?.location),
     ipLocation: normalizeText(comment?.ip_location || comment?.ipLocation || comment?.location),
-    likes: parseCount(comment?.like_count ?? comment?.likes ?? comment?.likeCount ?? 0),
+    likes: parseObservedCount(comment?.like_count ?? comment?.likes ?? comment?.likeCount),
     reportedReplyCount: level === 1 ? readReplyTotal(comment) : null,
     parentCommentId: level > 1 && /^[a-f\d]{24}$/i.test(replyTarget.replyToCommentId)
       ? replyTarget.replyToCommentId : normalizeText(parentCommentId),

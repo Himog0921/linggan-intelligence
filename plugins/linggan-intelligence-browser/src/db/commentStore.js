@@ -24,7 +24,11 @@ export function mergeComment(existing, incoming) {
   const preferApi = keepApiComment(existing, incoming);
   const next = { ...(preferApi ? existing : incoming) };
   const fallback = preferApi ? incoming : existing;
-  for (const key of ['reportedReplyCount', 'text', 'likes', 'time', 'publishedAtText', 'publishedAt',
+  if (next.likes == null && fallback.likes != null) {
+    next.likes = fallback.likes;
+    next.likeText = fallback.likeText;
+  }
+  for (const key of ['reportedReplyCount', 'text', 'time', 'publishedAtText', 'publishedAt',
     'authorId', 'author', 'profileUrl', 'location', 'ipLocation', 'replyToUserName',
     'images', 'commentImageUrls', 'commentEmojiUrls', 'repairHistory']) {
     if ((next[key] == null || next[key] === '' || next[key]?.length === 0) && fallback[key] != null) {
@@ -38,7 +42,11 @@ function byIdentity(rows) {
   const result = new Map();
   for (const row of rows) {
     const identity = key(row);
-    result.set(identity, mergeComment(result.get(identity), row));
+    // Correct old XHS DOM rows before merging aliases. Never overwrite a
+    // measured API zero or a literal '0' shown on the page.
+    const labelOnly = (row.platform || 'xhs') === 'xhs' && row.sourceTier === 'dom'
+      && row.likes === 0 && row.likeText === '赞';
+    result.set(identity, mergeComment(result.get(identity), labelOnly ? { ...row, likes: null } : row));
   }
   return result;
 }

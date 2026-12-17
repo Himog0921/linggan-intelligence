@@ -18,6 +18,20 @@ import { mapXhsCommentRecord } from '../src/platforms/xhs/commentApi.js';
 import { packageComments, packageReplies } from '../src/linggan/producerRuntime.js';
 import { COMMENT_DEPTH_MODE } from '../src/shared/constants.js';
 
+test('XHS distinguishes a like label and missing counts from numeric zero', t => {
+  const saved = globalThis.window;
+  globalThis.window = { location: { href: 'https://www.xiaohongshu.com/explore/qa' } };
+  t.after(() => { globalThis.window = saved; });
+  const row = textContent => ({ id: 'comment-a', innerText: '昵称',
+    querySelector: selector => selector === '.like-wrapper .count' ? { textContent } : null,
+    querySelectorAll: () => [] });
+  for (const [value, expected] of [['赞', null], ['', null], [undefined, null], ['0', 0], ['1.2万', 12000]]) {
+    assert.equal(parseCommentNode(row(value)).likes, expected);
+    assert.equal(mapXhsCommentRecord({ id:'a', like_count:value }).likes, expected);
+  }
+  assert.equal(mapXhsCommentRecord({ id:'a', like_count:0 }).likes, 0);
+});
+
 test('initializeCollectedComments seeds API comments for later DOM continuation without duplicates', () => {
   const seeded = initializeCollectedComments([
     { commentId: 'root_1', level: 1 },
@@ -570,8 +584,11 @@ test('standard detail retries a stalled fold once before moving on or ending the
             trigger = control();
             return;
           }
-          replies.push(comment(`reply-${index}-1`), comment(`reply-${index}-2`));
           folded = false;
+          // Last fold disappears before its two rows arrive, with THE END already visible.
+          const append = () => replies.push(comment(`reply-${index}-1`), comment(`reply-${index}-2`));
+          if (index === 1) setTimeout(append, 300);
+          else append();
         },
       });
       let trigger = control();

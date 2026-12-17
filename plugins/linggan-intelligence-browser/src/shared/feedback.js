@@ -1,6 +1,11 @@
 import { COMMENT_DEPTH_MODE } from '../linggan/uiConstants.js';
 
 export const FEEDBACK_META = {
+  stopped: {
+    tone: 'info',
+    title: '已停止',
+    icon: 'infoCircle',
+  },
   info: {
     tone: 'info',
     title: '处理中',
