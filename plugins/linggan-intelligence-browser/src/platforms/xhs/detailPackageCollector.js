@@ -1,18 +1,10 @@
+import { detailDelivery, detailRecordFields } from '../../shared/detailDelivery.js';
 import { commentLanes } from '../../shared/commentDelivery.js';
 import { noteStore } from '../../db/noteStore.js';
 import { emitCollectorReceipt } from '../../runtime/collectorReceiptSink.js';
 import { collectComments } from './commentCollector.js';
 import { buildXhsDetailCaptureReceipt, normalizeXhsDetailCommentLimit } from './captureReceipt.js';
 import { collectNote } from './noteCollector.js';
-
-function deliveryState(deliveries = []) {
-  const states = deliveries
-    .map((value) => String(value?.delivery || value || ''))
-    .filter((value) => value && value !== 'not_applicable');
-  if (states.length > 0 && states.every((state) => state === 'acknowledged')) return 'acknowledged';
-  if (states.some((state) => state === 'rejected' || state === 'terminal')) return 'partial_delivery_failure';
-  return 'pending';
-}
 
 export function aggregateCommentAndReplyDelivery(commentDelivery = {}) {
   const comments = String(commentDelivery?.delivery || 'unknown');
@@ -26,27 +18,6 @@ export function aggregateCommentAndReplyDelivery(commentDelivery = {}) {
 }
 
 export { commentLanes as separateCommentAndReplyDelivery };
-
-function detailDeliveryMessage(lanes = {}) {
-  const laneSummary = [
-    ['content', '笔记详情'],
-    ['mediaSlots', '媒体观察'],
-    ['comments', '评论'],
-    ['replies', '回复'],
-  ].map(([key, label]) => {
-    const value = String(lanes[key] || 'unknown');
-    const status = value === 'acknowledged'
-      ? '已接纳'
-      : (value === 'pending' || value === 'queued'
-        ? '待本机交付'
-        : (value === 'rejected' || value === 'terminal'
-          ? '未接纳'
-          : (value === 'not_applicable' ? '本次无记录' : '状态未知')));
-    return `${label}：${status}`;
-  }).join('；');
-
-  return `Linggan 接纳回执：${laneSummary}`;
-}
 
 export async function attemptDetailLaneDelivery(lane, deliver) {
   try {
@@ -100,6 +71,7 @@ export async function collectXhsNoteDetailPackage(wd = window, options = {}) {
         maxSubComments: options.maxSubComments,
         expandSampledReplies: options.expandSampledReplies,
         taskSpec: options.taskSpec,
+        observationSource: note.triggerSource,
         commentSessionKey:options.commentSessionKey,
         resumeCommentSessionKey:options.resumeCommentSessionKey,
         commentDepthMode: options.commentDepthMode,
@@ -127,6 +99,7 @@ export async function collectXhsNoteDetailPackage(wd = window, options = {}) {
     requestedCommentLimit: commentLimit,
   });
   note.detailCapture = receipt;
+  Object.assign(note, detailRecordFields(note));
   Object.defineProperty(note, '__xhsDetailPackage', {
     value: { comments: commentResult.comments, commentResult, receipt },
     enumerable: false,
@@ -156,23 +129,14 @@ export async function collectXhsNoteDetailPackage(wd = window, options = {}) {
       }));
     }
     const discussionDelivery = commentLanes(commentResult.lingganDelivery, commentResult.comments);
-    const state = deliveryState([
-      note.lingganDelivery,
-      note.lingganMediaDelivery,
-      discussionDelivery.comments,
-      discussionDelivery.replies,
-    ]);
     const lanes = {
       content: note.lingganDelivery?.delivery || 'unknown',
       mediaSlots: note.lingganMediaDelivery?.delivery || 'unknown',
       comments: discussionDelivery.comments,
       replies: discussionDelivery.replies,
     };
-    note.lingganDetailPackageDelivery = {
-      state,
-      lanes,
-      message: detailDeliveryMessage(lanes),
-    };
+    note.lingganDetailPackageDelivery = detailDelivery(lanes);
+    Object.assign(note, detailRecordFields(note));
     await noteStore.upsert(note);
   }
 

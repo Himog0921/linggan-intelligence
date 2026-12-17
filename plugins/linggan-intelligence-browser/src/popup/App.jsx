@@ -395,8 +395,9 @@ export default function App() {
     if (result.state === 'page_read_completed') {
       setProgressVisible(false);
       loadStats();
-      const rejected = result.delivery === 'rejected' || result.mediaDelivery === 'rejected';
-      showNotice(rejected ? '已保存在本机，部分数据未进入交付队列。' : '已保存到本机数据面板。', rejected ? 'warning' : 'success');
+      const rejected = [result.delivery, result.mediaDelivery, result.replyDelivery]
+        .some(value => ['rejected', 'terminal', 'partial_delivery_failure'].includes(value));
+      showNotice(rejected ? '已保存到本机，部分数据未能交付。' : '已保存到本机数据面板。', rejected ? 'warning' : 'success');
     }
     return result;
   }, [tabId, loadStats, showNotice]);

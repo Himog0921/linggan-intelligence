@@ -1,3 +1,4 @@
+import { detailRecordFields } from '../shared/detailDelivery.js';
 import { normalizeXhsKeyword } from '../shared/xhsSearch.js';
 
 function normalizeString(value) {
@@ -119,6 +120,7 @@ export function normalizeNoteRecord(record = {}) {
 
   return {
     ...record,
+    ...(platform === 'xhs' ? detailRecordFields(record) : {}),
     noteId,
     platform,
     platformContentId,

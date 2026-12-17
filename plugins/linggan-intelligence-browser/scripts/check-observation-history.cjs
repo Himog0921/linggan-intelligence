@@ -24,12 +24,14 @@ async function visit(bundle, run, retire = false) {
   try {
     ctx.setDefaultTimeout(12000);
     await ctx.route(/^https?:/, r=>r.abort());
-    const sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker');
-    const id = new URL(sw.url()).host;
-    if (extensionId) assert.equal(extensionId,id);
-    extensionId = id;
+    // An idle MV3 worker is not guaranteed to run until the first message.
+    if (!extensionId) {
+      const sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker');
+      extensionId = new URL(sw.url()).host;
+    }
     const page = ctx.pages()[0];
-    await page.goto('chrome-extension://'+id+'/popup.html');
+    await page.goto('chrome-extension://'+extensionId+'/popup.html');
+    assert.equal(await page.evaluate(()=>chrome.runtime.id),extensionId);
     await page.locator('#btnExport').waitFor();
     assert.equal(await page.evaluate(()=>chrome.runtime.getManifest().version),
       JSON.parse(fs.readFileSync(path.join(bundle,'manifest.json'))).version);
@@ -58,16 +60,20 @@ async function check() {
   const t=Date.UTC(2026,11,17,4);
   const row=(id,likes)=>({id,level:1,likes,text:'不导出这个字段',root:id});
   const read={noteId,platform:'douyin',origin:'manual',limit:30,depth:2,sort:'hot',stopReason:'target_reached',partial:false};
+  let hasHistory = false;
   if (prior) await visit(prior,async({page,write})=>{
     await write('notes','upsert',{...note,collectedAt:t-1000});
     await write('comments','upsert',{noteId,platform:'douyin',commentId:'7720109657679938313',likes:0,text:'旧记录'});
     await page.evaluate(()=>chrome.storage.local.set({testPairMarker:'kept'}));
-    assert.equal((await snapshot(page)).comments.length,1);
+    const initial = await snapshot(page);
+    assert.equal(initial.comments.length,1);
+    hasHistory = Array.isArray(initial.observations);
+    if (hasHistory) assert.equal(initial.observations.length,1);
   }, true);
   await visit(build,async({page,write})=>{
     if (prior) {
       const before=await snapshot(page);
-      assert.equal(before.observations.length,0);
+      assert.equal(before.observations.length,hasHistory ? 1 : 0);
       assert.equal(before.comments[0].likes,0);
       assert.equal(before.notes[0].noteId,noteId);
       assert.equal(await page.evaluate(async()=>(await chrome.storage.local.get('testPairMarker')).testPairMarker),'kept');
@@ -82,7 +88,7 @@ async function check() {
     await write('comments','observe',{...input,origin:'scheduled'});
     await write('comments','observe',{...read,platform:'xhs',noteId:'6b1a761b000000002a00dde1',rows:[],sort:'platform',depth:['twoLevel',2,false],stopReason:'explicit_empty_state'});
     const after=await snapshot(page);
-    assert.equal(after.observations.length,6);
+    assert.equal(after.observations.length,hasHistory ? 7 : 6);
     assert.equal(after.observations[0].observed,0);
     assert.equal(after.observations[1].added,null);
     const comparison=after.observations[2];
@@ -93,7 +99,7 @@ async function check() {
     const [panel]=await Promise.all([page.context().waitForEvent('page'),page.locator('#btnDashboard').click()]);
     await button(panel,'观察记录').click();
     const dialog=panel.getByRole('dialog',{name:'观察记录'});
-    await dialog.getByText('共 6 次',{exact:true}).waitFor();
+    await dialog.getByText(hasHistory ? '共 7 次' : '共 6 次',{exact:true}).waitFor();
     assert.match(await dialog.innerText(),/新增 1 · 更新 1 · 未变 1 · 未见 1/);
     for (const width of [1280,388]) {
       await panel.setViewportSize({width,height:800});

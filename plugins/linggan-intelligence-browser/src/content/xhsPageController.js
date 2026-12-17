@@ -1,3 +1,4 @@
+import { detailDelivery } from '../shared/detailDelivery.js';
 import { stopForXhsSlider } from '../platforms/xhs/sliderObservation.js';
 import { readXhsKeyword } from '../shared/xhsSearch.js';
 import { downloadMessage } from './mediaValidation.js';
@@ -129,39 +130,10 @@ async function withAppliedSampling(pageFacts, { filterOutcome, requested, loaded
 
 const XHS_CONTEXT_REFRESH_MESSAGE = '插件刚更新，请刷新当前页面后再点一次，刷新后即可继续。';
 
-const DETAIL_DELIVERY_LANES = [
-  ['content', '笔记详情'],
-  ['mediaSlots', '媒体观察'],
-  ['comments', '评论与回复'],
-];
-
-function describeDeliveryState(state) {
-  switch (String(state || '').trim()) {
-    case 'acknowledged':
-      return '已接纳';
-    case 'pending':
-    case 'queued':
-      return '待本机交付';
-    case 'rejected':
-    case 'terminal':
-      return '未接纳';
-    default:
-      return '状态未知';
-  }
-}
-
 export function formatXhsDetailDeliveryMessage(packageDelivery = {}) {
-  const laneSummary = DETAIL_DELIVERY_LANES
-    .map(([key, label]) => `${label}：${describeDeliveryState(packageDelivery?.lanes?.[key])}`)
-    .join('；');
-  const allAccepted = packageDelivery?.state === 'acknowledged';
-
-  return {
-    allAccepted,
-    message: allAccepted
-      ? `Linggan 接纳回执：${laneSummary}`
-      : `笔记详情已读取。Linggan 接纳回执：${laneSummary}`,
-  };
+  const { state, message } = detailDelivery(packageDelivery?.lanes);
+  const allAccepted = state === 'acknowledged' && packageDelivery?.state === 'acknowledged';
+  return { allAccepted, message: allAccepted || state === 'local' ? message : '笔记详情已读取。' + message };
 }
 
 function hasDownloadableNoteMedia(note = {}) {
@@ -475,7 +447,7 @@ export function createXhsPageController({
           return {
             success: true,
             state: 'page_read_completed',
-            delivery: note?.lingganDelivery?.delivery || 'pending',
+            delivery: note?.lingganDetailPackageDelivery?.state || note?.lingganDelivery?.delivery || 'pending',
           };
         }
 
@@ -522,7 +494,12 @@ export function createXhsPageController({
             taskSpec: params.taskSpec,
           });
           if (commentResult?.success === false) return commentResult;
-          return { success: true, state: 'page_read_completed', delivery: 'pending' };
+          const receipt = commentResult?.lingganDelivery;
+          return {
+            success: true, state: 'page_read_completed',
+            delivery: receipt?.delivery || (commentResult?.repairMessage ? 'local' : 'unknown'),
+            replyDelivery: receipt?.replies?.delivery,
+          };
         }
 
         case 'collectAuthor': {

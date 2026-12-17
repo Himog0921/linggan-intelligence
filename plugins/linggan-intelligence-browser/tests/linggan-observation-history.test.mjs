@@ -113,3 +113,38 @@ test('manual delivery distinguishes missing, pending and rejected replies from a
   }
   assert.deepEqual(check(ack),{text:'主评已接纳，回复已接纳',accepted:true});
 });
+
+test('explicit matched XHS empty detail restores a missing count without fabricating other metrics',async()=>{
+  const {normalizeNoteRecord} = await import('../src/db/recordNormalization.js');
+  const receipt={noteId:first,targetIdentity:'matched',state:'complete',stopReason:'explicit_empty_state',
+    pageCommentCount:0,uniqueCollectedCount:0};
+  const read=(changes={},values={})=>normalizeNoteRecord({platform:'xhs',noteId:first,comments:null,
+    likes:null,publicCommentCount:null,publicCommentCountKnown:false,detailCapture:{comments:{...receipt,...changes}},...values});
+  assert.equal(read().comments,0);
+  assert.equal(read().publicCommentCountKnown,true);
+  assert.equal(read().likes,null);
+  for(const change of [{state:'partial'},{stopReason:'risk_control'},{noteId:'other'},{pageCommentCount:4},
+    {targetIdentity:'unverified'},{uniqueCollectedCount:2},{stopReason:'no_progress'}]) {
+    assert.equal(read(change).comments,null);
+  }
+  assert.equal(read({},{comments:4}).comments,4);
+  assert.equal(read({},{platform:'douyin'}).comments,null);
+});
+
+test('explicit local-only package is not pending and a rejected reply is visible separately',async()=>{
+  const {normalizeNoteRecord} = await import('../src/db/recordNormalization.js');
+  const {formatXhsDetailDeliveryMessage} = await import('../src/content/xhsPageController.js');
+  const lanes={content:'local',mediaSlots:'local',comments:'local',replies:'not_applicable'};
+  const note={noteId:first,platform:'xhs',syncStatus:'pending',lingganDelivery:{delivery:'local'},
+    lingganDetailPackageDelivery:{state:'pending',lanes}};
+  const local=normalizeNoteRecord(note);
+  assert.equal(local.syncStatus,'local');
+  assert.equal(local.lingganDetailPackageDelivery.state,'local');
+  assert.match(local.lingganDetailPackageDelivery.message,/未提交平台/);
+  assert.equal(note.syncStatus,'pending');
+  assert.equal(normalizeNoteRecord({...note,lingganDelivery:null}).syncStatus,'pending');
+  const delivered={content:'acknowledged',mediaSlots:'acknowledged',comments:'acknowledged',replies:'rejected'};
+  const status=formatXhsDetailDeliveryMessage({state:'acknowledged',lanes:delivered});
+  assert.equal(status.allAccepted,false);
+  assert.match(status.message,/主评：已接纳.*回复：未接纳/);
+});

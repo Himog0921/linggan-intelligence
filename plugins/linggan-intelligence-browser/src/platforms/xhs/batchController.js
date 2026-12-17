@@ -1300,6 +1300,7 @@ export class BatchNoteController extends BaseBatchController {
         noteId,
         noteUrl: noteUrl || noteInfo.url || window.location.href,
         maxTotal: this._commentLimit,
+        observationSource: this.externalTaskId || this.taskSpec?.source === 'scheduled' || this.monitorMeta ? 'scheduled' : 'manual',
         taskSpec: this._incrementalCommentBudget ? { incrementalCommentBudget: this._incrementalCommentBudget } : undefined,
         observedNoteId: collectedNote.noteId,
         maxSubComments: this._commentDepthMode === COMMENT_DEPTH_MODE.ALL_REPLIES ? 0 : this._maxSubComments,
