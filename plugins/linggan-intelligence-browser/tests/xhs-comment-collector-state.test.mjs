@@ -463,6 +463,9 @@ test('collectCommentImages enters a visible comment container without an increme
   t.after(() => { globalThis.window = previousWindow; globalThis.document = previousDocument; });
   const result = await collectCommentImages({ shouldStop: () => stop, onProgress: () => { collecting += 1; stop = true; } });
   assert.ok(collecting > 0); assert.equal(result.total, 0); assert.equal(result.stopReason, 'manual_stop');
+  const empty = await collectCommentImages();
+  assert.equal(empty.total, 0);
+  assert.equal(empty.stopReason, 'collector_complete');
 });
 
 // The actual API-to-DOM fallback must not manufacture platform IDs for the new-ID allowance.
@@ -795,4 +798,98 @@ test('repeated API pages leave budget for actual DOM pagination of missing roots
   assert.ok(domScans > 0);
   assert.ok(fetches < 8, 'repeated API pages must hand over before the shared budget is exhausted');
   assert.equal(result.collectionReceipt.state, 'complete');
+});
+
+test('配图扫描跨越连续无图的滚动区间，合并同一图片的两种地址并读取长列表末页', async t => {
+  const saved = { document: globalThis.document, window: globalThis.window };
+  t.after(() => Object.assign(globalThis, saved));
+  let page = 0;
+  const img = (key, variant) => ({
+    width: 120, height: 120, closest: () => null, getAttribute: () => null,
+    src: 'https://sns-webpic-qc.xhscdn.com/' + variant + '/comment/' + key + '!nc_n_webp_mw_1',
+  });
+  const scroller = {
+    scrollTop: 0, scrollHeight: 5000, clientHeight: 600,
+    scrollBy() { this.scrollTop += 600; page++; },
+  };
+  const container = {
+    parentElement: scroller,
+    get innerText() { return '共 423 条评论' + '文字'.repeat(4000) + (page >= 6 ? '\n- THE END -' : ''); },
+    getBoundingClientRect: () => ({ width: 300, height: 300, top: 0, bottom: 300 }),
+    querySelectorAll(selector) {
+      if (!selector.startsWith('.comment-item img')) return [];
+      const first = img('1040g2h0328q1kjpqj05g5p6h7ktipbaqv2sqvh0', page ? 'new' : 'old');
+      const cover = { ...img('1040g2h0328q1kjpqj05g5p6h7ktipbaqv2sqvh2', 'cover'),
+        closest: selector => selector.includes('xhs-comment-video__cover') };
+      return page < 6 ? [first] : [cover, img('1040g2h0328q1kjpqj05g5p6h7ktipbaqv2sqvh1', 'new'), first];
+    },
+  };
+  globalThis.window = { innerHeight: 700, getComputedStyle: () => ({ overflowY: 'scroll', display: 'block', visibility: 'visible', opacity: '1' }) };
+  globalThis.document = { body: { innerText: '' }, querySelector: () => null,
+    querySelectorAll: selector => selector === '.comments-container' ? [container] : [] };
+  const result = await collectCommentImages({ shouldStop: () => page > 7 });
+  assert.equal(page, 6);
+  assert.equal(result.total, 2);
+  assert.match(result.images[0].url, /v2sqvh1/, '按最终页面顺序编号');
+  assert.ok(result.images[1].candidates.some(url => url.includes('/new/')));
+  assert.ok(result.images[1].candidates.some(url => url.includes('/old/')));
+});
+
+test('长列表 277 条主评和 146 条回复必须确认末页后才算完整', async t => {
+  const saved = { window: globalThis.window, document: globalThis.document, chrome: globalThis.chrome };
+  t.after(() => Object.assign(globalThis, saved));
+  const item = i => ({
+    id: 'comment-' + (100000000000000000000000n + BigInt(i)), innerText: '评论 ' + i,
+    querySelector: () => null, querySelectorAll: () => [], getAttribute: () => null,
+  });
+  const parents = Array.from({ length: 277 }, (_, i) => {
+    const root = item(i);
+    const replies = i < 146 ? [item(277 + i)] : [];
+    return { querySelector: () => root, querySelectorAll: selector =>
+      selector === '.comment-item.comment-item-sub' ? replies : [] };
+  });
+  const container = {
+    innerText: '共 423 条评论\n' + '长列表评论\n'.repeat(2300) + '- THE END -',
+    getBoundingClientRect: () => ({ width: 300, height: 300 }),
+    querySelector: () => null, querySelectorAll: selector =>
+      selector === '.parent-comment' || selector === '.parent-comment, .comment-item' ? parents : [],
+  };
+  globalThis.window = { location: { href: 'https://www.xiaohongshu.com/explore/long', pathname: '/explore/long' },
+    getComputedStyle: () => ({ display: 'block', visibility: 'visible', opacity: '1' }) };
+  globalThis.document = { body: { innerText: '' }, documentElement: container, querySelector: () => null,
+    querySelectorAll: selector => selector === '.comments-container' ? [container] : [] };
+  globalThis.chrome = { runtime: { getURL: () => '' } };
+  const run = () => collectComments({ noteId: 'long', observedNoteId: 'long',
+    maxTotal: 0, maxSubComments: 0, persist: false, emitReceipt: false, executionPolicy: { minimumCooldownMs: 0 } });
+  const result = await run();
+  assert.equal(result.total, 423);
+  assert.equal(result.comments.filter(c => c.parentCommentId).length, 146);
+  assert.equal(result.stopReason, 'comment_area_end');
+  assert.equal(result.collectionReceipt.state, 'complete');
+  container.innerText = container.innerText.replace('- THE END -', '加载中');
+  const stalled = await run();
+  assert.equal(stalled.total, 423);
+  assert.equal(stalled.collectionReceipt.state, 'partial');
+});
+
+test('小红书 DOM 评论按图片身份去重，排除视频封面，保留没有文字说明的表情来源', t => {
+  const saved = globalThis.window;
+  globalThis.window = { location: { href: 'https://www.xiaohongshu.com/explore/qa' } };
+  t.after(() => { globalThis.window = saved; });
+  const asset = 'https://sns-webpic-qc.xhscdn.com/a/comment/1040g2h0328q1kjpqj05g5p6h7ktipbaqv2sqvh0!nc_n_webp_mw_1';
+  const photo = { width: 120, height: 120, getAttribute: () => null, closest: () => null,
+    currentSrc: asset, src: asset.replace('/a/', '/b/') };
+  const video = { ...photo, currentSrc: 'https://sns-webpic-qc.xhscdn.com/cover.webp', src: '',
+    closest: selector => selector.includes('xhs-comment-video__cover') };
+  const emoji = { ...photo, width: 16, currentSrc: 'https://sns-webpic-qc.xhscdn.com/emoji.png',
+    closest: selector => selector.includes('emoji') };
+  const row = { id: 'comment-6b212a12000000002d001131', innerText: '昵称', querySelector: () => null,
+    querySelectorAll: selector => selector === 'img' ? [photo, video, emoji] :
+      selector === '.note-text' ? [body] : [] };
+  const body = { innerText: '', closest: selector => selector === '.comment-item' ? row : null,
+    querySelectorAll: selector => selector.includes('emoji') ? [emoji] : [] };
+  const result = parseCommentNode(row);
+  assert.deepEqual(result.commentImageUrls, [asset]);
+  assert.equal(result.text, '');
+  assert.deepEqual(result.commentEmojiUrls, [emoji.currentSrc]);
 });

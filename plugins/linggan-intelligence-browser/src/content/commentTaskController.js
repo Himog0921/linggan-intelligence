@@ -271,11 +271,17 @@ export function createCommentTaskController({
             : `${total} / ${expected}`;
           const complete = collectionState === 'complete';
           const invalidTarget = collectionState === 'invalid_target';
+          const reason = {
+            no_progress: '页面未继续加载，尚未确认到底',
+            risk_control: '访问受限，已停止',
+            comment_cap_reached: '已达到评论上限',
+            comment_area_end: '已到末页，回复或评论标识待核对',
+          }[result?.stopReason] || '采集范围待核对';
           const completion = complete
             ? (result?.explicitEmptyState ? '页面明确没有公开评论' : `本次范围完整（${countText}）`)
             : (invalidTarget
               ? `目标笔记身份不一致（${countText}）`
-              : `本次为部分采集（${countText}；${result?.stopReason || 'collector_partial'}）`);
+              : `${countText}，${reason}`);
           publishProgress({
             taskState: 'done',
             current: total,

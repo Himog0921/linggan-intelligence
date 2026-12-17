@@ -37,13 +37,25 @@ function itemId(item) {
   return marker.id.match(/^tooltip_(\d+)$/)?.[1] || '';
 }
 
+function visibleText(body) {
+  // innerText omits emoji-only replies. Substitute the label on a detached copy.
+  if (!body.querySelector?.('img[alt]')) return body.innerText.trim();
+  const copy = body.cloneNode(true);
+  for (const img of copy.querySelectorAll('img')) {
+    img.replaceWith(/^\[[^\]]+\]$/.test(img.alt) ? img.alt : '');
+  }
+  for (const br of copy.querySelectorAll('br')) br.replaceWith('\n');
+  return copy.textContent.trim();
+}
+
 // A detail page nests replies inside their parent. Read only the current
 // comment body, excluding avatars, the action area and nested replies.
-export function readVisibleComments(list, note, { maxTotal, maxSubComments, collectionRunId }) {
+export function readVisibleComments(list, note, { maxTotal, maxSubComments, collectionRunId, thread }) {
   const rows = [];
   const seen = new Map();
   const replyCounts = new Map();
-  for (const item of list.querySelectorAll(ITEM)) {
+  const items = thread ? [thread, ...thread.querySelectorAll(ITEM)] : list.querySelectorAll(ITEM);
+  for (const item of items) {
     if (maxTotal && rows.length >= maxTotal) break;
     if (!item.getClientRects().length) continue;
     const cid = itemId(item);
@@ -58,7 +70,7 @@ export function readVisibleComments(list, note, { maxTotal, maxSubComments, coll
     const header = item.querySelector('[data-e2e="video-comment-more"]').parentElement;
     const body = header.nextElementSibling;
     if (!body || body.closest(ITEM) !== item) continue;
-    const text = body.innerText.trim();
+    const text = visibleText(body);
     const images = [...body.querySelectorAll('img')].filter(img =>
       img.closest(ITEM) === item && img.width > 48 && img.naturalWidth > 80
     ).map(img => img.currentSrc || img.src).filter(url => url.startsWith('https://'));
@@ -83,4 +95,75 @@ export function readVisibleComments(list, note, { maxTotal, maxSubComments, coll
     rows.push({ record, raw });
   }
   return rows;
+}
+
+function replyButton(root) {
+  return [...root.querySelectorAll('button')].find(button => {
+    if (button.closest(ITEM) !== root || !button.getClientRects().length || button.disabled) return false;
+    const label = button.innerText.trim();
+    if (/^展开\s*\d+\s*条回复$/.test(label)) return true;
+    return label === '展开更多' && button.nextElementSibling?.innerText.trim() === '收起';
+  });
+}
+
+// Only explicit manual “展开更多回复” runs use the page's own controls.
+// Reaching the bottom of a rendered list alone does not establish full coverage.
+export async function walkVisibleComments(list, note, {
+  maxTotal, collectionRunId, active, waitIfPaused, append, flush,
+}) {
+  const visited = new Set();
+  let count = 0;
+  const canRead = () => active() && list.isConnected && visibleCommentLists(document).length === 1
+    && list.getClientRects().length > 0;
+  async function waitForGrowth(node, before) {
+    for (let attempt = 0; attempt < 15; attempt++) {
+      await new Promise(resolve => setTimeout(resolve, 200));
+      await waitIfPaused();
+      if (!canRead()) return false;
+      if (node.querySelectorAll(ITEM).length > before) return true;
+    }
+    return false;
+  }
+
+  while (canRead()) {
+    const roots = [...list.querySelectorAll(ITEM)].filter(item => !item.parentElement.closest(ITEM));
+    for (const root of roots) {
+      const id = itemId(root);
+      if (!id || visited.has(id) || !root.getClientRects().length) continue;
+      await waitIfPaused();
+      if (!canRead()) return;
+      visited.add(id);
+      let button = replyButton(root);
+      const declared = button?.innerText.match(/\d+/)?.[0];
+      while (button && (!maxTotal || count + 1 + root.querySelectorAll(ITEM).length < maxTotal)) {
+        const before = root.querySelectorAll(ITEM).length;
+        button.scrollIntoView({ block: 'nearest' });
+        await new Promise(resolve => setTimeout(resolve, 450));
+        await waitIfPaused();
+        if (!canRead()) return;
+        if (!button.isConnected || replyButton(root) !== button) break;
+        // Douyin places the action on the label wrapper inside the button.
+        const label = [...button.querySelectorAll('span')].find(span =>
+          span.innerText.trim() === button.innerText.trim() && span.getClientRects().length);
+        (label || button).click();
+        if (!await waitForGrowth(root, before)) break;
+        button = replyButton(root);
+      }
+      const rows = readVisibleComments(list, note, {
+        thread: root, collectionRunId, maxTotal: maxTotal ? maxTotal - count : 0,
+      });
+      if (declared && rows.length) rows[0].record.reportedReplyCount = Number(declared);
+      count = append(rows);
+      if (maxTotal && count >= maxTotal) return;
+    }
+    await flush();
+    await waitIfPaused();
+    if (!canRead()) return;
+    const items = list.querySelectorAll(ITEM);
+    if ([...items].filter(row => !row.parentElement.closest(ITEM)).length > roots.length) continue;
+    const footer = list.lastElementChild;
+    if (!footer || !/^加载中[.…]*$/.test(footer.innerText.trim())) return;
+    footer.scrollIntoView({ block: 'center' });
+    if (!await waitForGrowth(list, items.length)) return;
+  }
 }

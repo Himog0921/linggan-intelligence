@@ -1,4 +1,4 @@
-import { parseCount, toHighQualityImageUrl, getHighQualityImageCandidates } from '../../shared/utils.js';
+import { parseCount, getHighQualityImageCandidates } from '../../shared/utils.js';
 import { normalizeXhsCommentId } from '../../db/recordNormalization.js';
 import { commentStore } from '../../db/commentStore.js';
 import { BATCH_CONFIG, COMMENT_DEPTH_MODE } from '../../shared/constants.js';
@@ -93,7 +93,9 @@ function readCommentSignals(container) {
   const text = String(textSource || '').slice(0, 6000);
   const match = text.match(/共\s*([\d,.]+(?:万|亿)?)\s*条评论/);
   const commentHint = match ? Math.floor(parseCount(String(match[1] || '').replace(/,/g, ''))) : 0;
-  const hasEndMarker = /- THE END -/.test(text);
+  const end = container?.querySelector?.('.end-container');
+  const hasEndMarker = end?.innerText?.trim() === '- THE END -'
+    || /- THE END -\s*$/.test(String(textSource).slice(-100));
   const hasExpandableReplies = [...(container?.querySelectorAll?.('div.show-more') || [])]
     .some((el) => isExpandMoreReplyTrigger(el?.textContent));
   return {
@@ -1447,6 +1449,18 @@ async function collectCommentsFromDom({
   };
 }
 
+// Signed prefixes can change as the thread loads. The /comment/ asset ID stays stable.
+function commentImageKey(url) {
+  const asset = url.match(/^https?:\/\/[^/]+\.xhscdn\.com\/(?:[^/]+\/)*comment\/([a-zA-Z0-9_-]{20,})(?:!|$)/);
+  return asset?.[1] || url;
+}
+
+function commentPhotoSources(img) {
+  if (img.closest?.('a.name, .avatar, .author-wrapper, .xhs-comment-video__cover, [class*="emoji"], [class*="sticker"]')) return [];
+  if ((img.width > 0 && img.width < 30) || (img.height > 0 && img.height < 30)) return [];
+  return extractImageSources(img);
+}
+
 /**
  * 采集评论区所有图片 URL（不含文字，仅图片）
  * @param {Object} options
@@ -1467,11 +1481,28 @@ export async function collectCommentImages({
     throw new Error('未找到评论区域，请确认当前页面有评论');
   }
 
-  const allImages = [];
-  const seenUrls = new Set();
+  const imagesByKey = new Map();
+  const pageOrder = new Set();
+  const actionGate = createCommentActionGate({ shouldStop, waitIfPaused });
+
+  function addImage(img) {
+    const sources = commentPhotoSources(img);
+    const candidates = [...new Set(sources.flatMap(getHighQualityImageCandidates))];
+    const url = candidates[0];
+    if (!url) return false;
+    const key = commentImageKey(url);
+    pageOrder.add(key);
+    const existing = imagesByKey.get(key);
+    if (existing) {
+      existing.candidates = [...new Set([...existing.candidates, ...candidates])];
+      return false;
+    }
+    imagesByKey.set(key, { url, candidates, originalUrl: sources[0] });
+    return true;
+  }
   let noNewCount = 0;
   const maxNoNew = 4;
-  let riskStopped = false;
+  let scanReason = 'no_progress';
 
   while (!shouldStop()) {
     container = resolveContainer() || container;
@@ -1480,111 +1511,73 @@ export async function collectCommentImages({
     if (shouldStop()) break;
     onProgress?.({
       status: 'collecting',
-      current: allImages.length,
-      message: `正在扫描评论图片区，当前已发现 ${allImages.length} 张`,
+      current: imagesByKey.size,
+      message: `正在扫描评论图片区，当前已发现 ${imagesByKey.size} 张`,
     });
     if (hasXhsCollectionRiskSignal()) {
-      riskStopped = true;
+      scanReason = 'risk_control';
       onProgress?.({
         status: 'blocked',
-        current: allImages.length,
-        message: `检测到安全验证或访问受限，已停止本次评论图片采集（当前 ${allImages.length} 张）`,
+        current: imagesByKey.size,
+        message: `检测到安全验证或访问受限，已停止本次评论图片采集（当前 ${imagesByKey.size} 张）`,
       });
       break;
     }
 
-    // 展开所有子评论
-    const parentComments = container.querySelectorAll('.parent-comment');
-    for (const parentEl of parentComments) {
-      await waitIfPaused();
-      if (shouldStop()) break;
-      await expandAllReplies(parentEl);
+    const context = getActiveCommentsContext();
+    if (!context.hasCommentItems && context.hasExplicitEmptyState && !(context.publicCommentCount > 0)) {
+      scanReason = 'collector_complete';
+      break;
     }
-
-    // 查找所有评论中的图片
-    const images = container.querySelectorAll('.comment-item img, .comment-item-sub img');
-    let foundNew = false;
-
-    for (const img of images) {
-      await waitIfPaused();
+    const before = getCommentSurfaceFingerprint(container);
+    for (const parent of container.querySelectorAll('.parent-comment')) {
       if (shouldStop()) break;
-      const sources = extractImageSources(img);
-      if (sources.length === 0) continue;
-      // 排除头像等小图（通常评论图片较大）
-      // 头像一般在 a.name 或 .avatar 内
-      if (img.closest('a.name') || img.closest('.avatar') || img.closest('.author-wrapper')) continue;
-      // 排除 emoji/表情图（通常很小或在特定 class 下）
-      if (img.width > 0 && img.width < 30) continue;
-      if (img.height > 0 && img.height < 30) continue;
-      if (img.closest('[class*="emoji"]') || img.closest('[class*="sticker"]')) continue;
-
-      const candidateSet = new Set();
-      sources.forEach((sourceUrl) => {
-        getHighQualityImageCandidates(sourceUrl).forEach((candidate) => candidateSet.add(candidate));
-      });
-      const candidates = Array.from(candidateSet);
-      const highQualitySrc = candidates[0] || toHighQualityImageUrl(sources[0]);
-      if (!highQualitySrc || seenUrls.has(highQualitySrc)) continue;
-      seenUrls.add(highQualitySrc);
-      allImages.push({ url: highQualitySrc, candidates, originalUrl: sources[0] });
-      foundNew = true;
-    }
-
-    // 也查找评论中的图片链接（有些评论图片是点击展开的）
-    const commentImgContainers = container.querySelectorAll('.comment-image, .note-image, [class*="comment-img"]');
-    for (const imgContainer of commentImgContainers) {
-      await waitIfPaused();
-      if (shouldStop()) break;
-      const imgs = imgContainer.querySelectorAll('img');
-      for (const img of imgs) {
-        await waitIfPaused();
-        if (shouldStop()) break;
-        const sources = extractImageSources(img);
-        if (sources.length === 0) continue;
-        const candidateSet = new Set();
-        sources.forEach((sourceUrl) => {
-          getHighQualityImageCandidates(sourceUrl).forEach((candidate) => candidateSet.add(candidate));
+      if (parent.querySelector('div.show-more')) {
+        await expandAllReplies(parent, 10, {
+          shouldStop: () => shouldStop() || hasXhsCollectionRiskSignal(), waitIfPaused,
         });
-        const candidates = Array.from(candidateSet);
-        const highQualitySrc = candidates[0] || toHighQualityImageUrl(sources[0]);
-        if (!highQualitySrc || seenUrls.has(highQualitySrc)) continue;
-        seenUrls.add(highQualitySrc);
-        allImages.push({ url: highQualitySrc, candidates, originalUrl: sources[0] });
-        foundNew = true;
       }
     }
 
-    onProgress?.({
-      status: 'collecting',
-      current: allImages.length,
-      message: `已发现 ${allImages.length} 张评论图片`,
-    });
-
-    if (!foundNew) {
-      noNewCount++;
-      onProgress?.({
-        status: 'collecting',
-        current: allImages.length,
-        message: `本轮未发现新图片，准备继续滚动加载（第 ${noNewCount}/${maxNoNew} 次）`,
-      });
-      if (noNewCount >= maxNoNew) break;
-    } else {
-      noNewCount = 0;
+    const images = container.querySelectorAll(
+      '.comment-item img, .comment-item-sub img, .comment-image img, .note-image img, [class*="comment-img"] img'
+    );
+    let foundNew = false;
+    pageOrder.clear();
+    for (const img of images) {
+      await waitIfPaused();
+      if (shouldStop()) break;
+      if (addImage(img)) foundNew = true;
     }
-
-    const nextContainer = resolveContainer() || container;
     onProgress?.({
-      status: 'collecting',
-      current: allImages.length,
-      message: `正在滚动加载更多评论，当前已发现 ${allImages.length} 张图片`,
+      status: 'collecting', current: imagesByKey.size,
+      message: `已发现 ${imagesByKey.size} 张评论图片`,
     });
-    await loadMoreCommentSurface(nextContainer, 600);
+    if (shouldStop()) break;
+    if (hasXhsCollectionRiskSignal()) { scanReason = 'risk_control'; break; }
+    const current = resolveContainer() || container;
+    if (getCommentSurfaceFingerprint(current) !== before) {
+      noNewCount = 0;
+      continue;
+    }
+    const signals = readCommentSignals(current);
+    if (signals.hasEndMarker) {
+      scanReason = signals.hasExpandableReplies ? 'reply_gap' : 'collector_complete';
+      break;
+    }
+    // Several screens of text can separate two photos. Only stalled scrolling counts.
+    const moved = await loadMoreCommentSurface(current, 600, { actionGate, shouldStop, waitIfPaused });
+    noNewCount = moved || foundNew ? 0 : noNewCount + 1;
+    if (noNewCount >= maxNoNew) break;
   }
 
+  // Newly expanded replies can insert photos before previously scanned ones.
+  // Keep any earlier photos no longer mounted in the list.
+  for (const key of imagesByKey.keys()) pageOrder.add(key);
   return {
-    total: allImages.length,
-    images: allImages,
-    stopReason: riskStopped ? 'risk_control' : (shouldStop() ? 'manual_stop' : 'collector_complete'),
+    total: imagesByKey.size,
+    images: [...pageOrder].map(key => imagesByKey.get(key)),
+    stopReason: shouldStop() ? 'manual_stop' : scanReason,
   };
 }
 
@@ -1755,21 +1748,18 @@ function readDomCommentBody(el) {
     .find((node) => node.closest('.comment-item') === el && !node.closest('.author-wrapper'));
   // An unrecognized body stays unknown. The full row includes the author badge
   // and remains available as raw evidence for diagnosing selector changes.
-  return readElementText(body);
+  const commentEmojiUrls = [...(body?.querySelectorAll?.('img.note-content-emoji') || [])]
+    .map(img => img.currentSrc || img.src).filter(url => /^https?:/.test(url));
+  return { text: readElementText(body), commentEmojiUrls };
 }
 
 function extractCommentImageUrls(el) {
-  const urls = [];
-  const images = [...(el.querySelectorAll?.('img') || [])];
-  images.forEach((img) => {
-    if (img.closest?.('a.name') || img.closest?.('.avatar') || img.closest?.('.author-wrapper')) return;
-    if (img.width > 0 && img.width < 30) return;
-    if (img.height > 0 && img.height < 30) return;
-    extractImageSources(img).forEach((url) => {
-      if (!urls.includes(url)) urls.push(url);
-    });
-  });
-  return urls;
+  const images = new Map();
+  for (const img of el.querySelectorAll('img')) {
+    const [url] = commentPhotoSources(img);
+    if (url && !images.has(commentImageKey(url))) images.set(commentImageKey(url), url);
+  }
+  return [...images.values()];
 }
 
 function extractMentionLinks(el, profileUrl = '') {
@@ -1801,7 +1791,7 @@ export function parseCommentNode(el) {
   const author = normalizeInlineText(authorEl?.textContent || authorEl?.innerText || '');
   const rawText = readElementText(el);
   const parsedTail = parseCommentTextTail(rawText, author);
-  const text = readDomCommentBody(el);
+  const { text, commentEmojiUrls } = readDomCommentBody(el);
   if (!rawId && !text) return null;
 
   const commentId = rawId || `${author}_${text.slice(0, 50)}`;
@@ -1848,6 +1838,7 @@ export function parseCommentNode(el) {
     replyToNickname,
     replyToUserName: replyToNickname,
     commentImageUrls,
+    commentEmojiUrls,
     mentionLinks,
     collectedAt: Date.now(),
     createdAt: Date.now(),
@@ -1872,6 +1863,7 @@ export function parseCommentNode(el) {
         authorId,
         profileUrl,
         commentImageUrls,
+        commentEmojiUrls,
         mentionLinks,
       },
       rawDomText: joinRawDomText([
