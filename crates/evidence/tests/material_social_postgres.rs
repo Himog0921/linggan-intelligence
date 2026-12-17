@@ -312,6 +312,14 @@ async fn retrying_a_note_keeps_attempt_history_but_current_comments_are_idempote
 async fn comment_coverage_history_keeps_detail_window_and_independent_runs_separate() {
     let database = proof_database("material_comment_coverage_history").await;
     let content_external_id = "note-coverage-history";
+    // Fix the test clock before admitting the work. Otherwise the base receipt
+    // can be dated after both comment observations and invisible at their as-of.
+    sqlx::query(
+        "CREATE OR REPLACE FUNCTION scope_001_now() RETURNS timestamptz LANGUAGE sql VOLATILE AS $$ SELECT timestamptz '2026-08-30T10:00:00Z' $$",
+    )
+    .execute(database.pool())
+    .await
+    .unwrap();
     submit_package(
         &database,
         "content_detail",
@@ -323,12 +331,6 @@ async fn comment_coverage_history_keeps_detail_window_and_independent_runs_separ
         }),
     )
     .await;
-    sqlx::query(
-        "CREATE OR REPLACE FUNCTION scope_001_now() RETURNS timestamptz LANGUAGE sql VOLATILE AS $$ SELECT timestamptz '2026-08-30T10:00:00Z' $$",
-    )
-    .execute(database.pool())
-    .await
-    .unwrap();
     let detail_window_target = serde_json::json!({
         "basis":"known_set","contentExternalId":content_external_id,
         "commentCollection":{
