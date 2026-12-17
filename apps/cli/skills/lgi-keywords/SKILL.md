@@ -26,7 +26,7 @@ description: 灵感 Intelligence 的小红书关键词批量调研、按词搜�
 2. 核对唯一词数、每词上限、总位置上限、排序、评论、是否需要费用。支持 comprehensive、latest、most-liked、most-collected、most-commented，评论可选 none、sample-30、all-public。每词 1 至 200，复用也占位置，实际可能更少。计划不会登记作者、开启巡检或主动提交 L1。
 3. 确认范围并已获授权后执行 `python3 scripts/batch.py submit --batch /工作区/本次调研.json --apply`。保留此文件，退出码 7 表示等待，6 表示部分或待核对，先读 JSON。每词独立请求编号。中断后先跑 status，未确认的请求只查回执，不换编号重发。未提交的剩余项需仍在原授权内才能接续。
 4. 用 `python3 scripts/batch.py status --batch /工作区/本次调研.json` 查进度。根据需要间隔复查，受阻、暂停或超时交付现有进度、原文件路径和缺口。单次任务有 runRef；历史建档有 targetRef；单篇研究有 jobRef。不要混用。
-5. 需要表格时用[数据表](../lgi-export/SKILL.md)按同一批次导出。只对用户明确选定的作品用[单篇研究](../lgi-research/SKILL.md)追加 L1。跨词重复只研究一次，按收藏筛选须先拿到可比的收藏数。缺数时报告筛选覆盖范围。
+5. 需要表格时用[数据表](../lgi-export/SKILL.md)按同一批次导出。对整批或前 N 篇追加 L1，交给[批量研究](../lgi-batch/SKILL.md)，把本次调研 JSON 作为 --batch 传入，另存研究计划。仅一篇走[单篇研究](../lgi-research/SKILL.md)。
 
 ## 长期关键词历史建档
 

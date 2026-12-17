@@ -1,0 +1,4 @@
+interface:
+  display_name: "灵感 · 批量基础研究"
+  short_description: "从关键词批次或指定作品中选篇，预检并接续批量 L1，导出研究卡和证据"
+  default_prompt: "请用 $lgi-batch 从上次调研中选收藏最高的十篇，先列出已有研究、需要新做的篇数和缺口，暂不提交。"

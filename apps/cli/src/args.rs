@@ -80,6 +80,9 @@ pub enum Cmd {
     /// 按领域采集关键词并核对本人批次，长期建档仅管理员可用
     #[command(subcommand)]
     Keywords(Keywords),
+    /// 批量 L1 选篇、费用预检、接续与研究报告
+    #[command(subcommand)]
+    Batch(Batch),
     /// 采集或读取指定笔记
     #[command(subcommand)]
     Works(Works),
@@ -389,4 +392,57 @@ pub enum Ops {
         #[arg(long, default_value_t = 1)]
         page: u32,
     },
+}
+
+#[derive(Subcommand)]
+pub enum Batch {
+    /// 从作品编号、采集任务或关键词计划生成本地预览，不调用模型
+    Plan(BatchPlan),
+    /// 按原计划提交或接续，未加 --apply 时只显示计划
+    Submit {
+        plan: std::path::PathBuf,
+        /// 整份计划允许新做的最大篇数，复用不占名额
+        #[arg(long, required_if_eq("apply", "true"))]
+        max_new: Option<usize>,
+        #[arg(long)]
+        apply: bool,
+        #[arg(long, conflicts_with = "apply")]
+        dry_run: bool,
+    },
+    /// 查询原回执并更新本地进度，不会提交新任务
+    Status {
+        plan: std::path::PathBuf,
+        #[arg(long)]
+        wait: bool,
+        #[arg(long, default_value = "15m")]
+        timeout: String,
+    },
+    /// 按原研究编号读取结果，可导出 Excel，不会发起研究
+    Report {
+        plan: std::path::PathBuf,
+        #[arg(long)]
+        out: Option<std::path::PathBuf>,
+    },
+}
+
+#[derive(clap::Args)]
+#[command(group(clap::ArgGroup::new("source").required(true).args(["batch","work","run"])))]
+pub struct BatchPlan {
+    /// 已完成的关键词计划文件
+    #[arg(long)]
+    pub batch: Option<std::path::PathBuf>,
+    /// 采集任务编号，可重复
+    #[arg(long)]
+    pub run: Vec<Uuid>,
+    /// 已入库作品编号，可重复
+    #[arg(long)]
+    pub work: Vec<Uuid>,
+    /// 按输入顺序，或按收藏、点赞、评论数降序。未知指标不参排
+    #[arg(long,default_value="input",value_parser=["input","collects","likes","comments"])]
+    pub sort: String,
+    /// 跨词去重后的总篇数上限
+    #[arg(long,value_parser=clap::value_parser!(u32).range(1..))]
+    pub top: Option<u32>,
+    #[arg(long)]
+    pub out: std::path::PathBuf,
 }

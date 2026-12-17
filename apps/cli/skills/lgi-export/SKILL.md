@@ -5,6 +5,8 @@ description: 把灵感 Intelligence 库内小红书笔记、指定作品或已�
 
 # 只读整理与交付
 
+要重导某次批量 L1 研究的原始结果时，用[批量研究](../lgi-batch/SKILL.md)的 batch report，保留原研究编号。此处 --l1 只取最新已存研究。
+
 先读[账号与范围](../lgi-shared/SKILL.md)。区分下列来源，不用标题检索推断某批次成员。若需新采，先走[关键词调研](../lgi-keywords/SKILL.md)。
 
 切换到本技能所在目录前先解析用户文件和交付目录的绝对路径。若默认 Python 缺 openpyxl，优先用安装器准备的 `~/.local/share/lgi/venv/bin/python3`（若存在），也可用本机已存在的 `~/.cache/codex-runtimes/codex-primary-runtime/dependencies/python/bin/python3`。在本技能目录运行 `scripts/export.py`。使用有 openpyxl 的 Python 3.10+，可选 Codex 随附 Python。缺少依赖可在独立虚拟环境安装 openpyxl 3.1。用户没有指定输出目录时放在当前任务工作区，给出文件链接。以下三种输入互斥。

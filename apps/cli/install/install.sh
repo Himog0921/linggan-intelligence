@@ -15,7 +15,10 @@ actual=$(shasum -a 256 "$temp" | cut -d ' ' -f 1)
 chmod 755 "$temp"
 "$temp" --version
 # Check for local skill edits before replacing the working client.
-"$temp" setup --skip-login --json >/dev/null
+if ! result=$("$temp" setup --skip-login --json); then
+  printf '%s\n' "$result" >&2
+  exit 1
+fi
 mv -f "$temp" "$dir/lgi"
 case "$(basename "$SHELL")" in
   zsh) rc="$HOME/.zshrc" ;;

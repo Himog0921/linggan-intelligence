@@ -16,6 +16,7 @@ type Package = (&'static str, &'static [(&'static str, &'static str)]);
 const PACKAGES: &[Package] = &[
     skill!("lgi-shared", "scripts/lgi_client.py"),
     skill!("lgi-research"),
+    skill!("lgi-batch"),
     skill!("lgi-watch"),
     skill!("lgi-topics"),
     skill!("lgi-keywords", "scripts/batch.py"),
@@ -24,10 +25,26 @@ const PACKAGES: &[Package] = &[
 
 fn original(name: &str, file: &str, body: &[u8]) -> bool {
     let digest = hex::encode(Sha256::digest(body));
-    // Unmodified 0.4.0 packages can be updated in place, including Python helpers.
+    // Unmodified 0.4.0 and 0.4.1 packages can be updated in place, including Python helpers.
     if matches!(
         (name, file, digest.as_str()),
         (
+            "lgi-research",
+            "SKILL.md",
+            "d0e2f7b5bd20f2a1e7503689ddb4642f9ee89a7002514dfef425eea5faac0917"
+        ) | (
+            "lgi-keywords",
+            "SKILL.md",
+            "92a96dcde71232177c608fbdd3b65d29563825b7de357a61846d6c1a6c761a74"
+        ) | (
+            "lgi-export",
+            "SKILL.md",
+            "f2c952df8d32a032e38361cf33d2acc6c079414074b437bcb7fc6e826175f8a8"
+        ) | (
+            "lgi-shared",
+            "SKILL.md",
+            "ef568d5f145672d789e995d59a62999e2642d13243b7fff71d8f9b85cd300cc7"
+        ) | (
             "lgi-export",
             "SKILL.md",
             "1cbcaf559e29ec93f61dd0b8cff70e9f22c3060b4df3d54fe779cf46b0a015cf"

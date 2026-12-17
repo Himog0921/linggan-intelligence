@@ -1,5 +1,5 @@
 use super::*;
-const CU: &str = "/api/local/content-understanding";
+pub(super) const CU: &str = "/api/local/content-understanding";
 pub fn preview(api: &Api, d: Uuid, w: Uuid) -> Result<Value> {
     api.get(&format!("{CU}/preview?domainRef={d}&workRef={w}"))
 }
@@ -185,7 +185,7 @@ fn search(api: &Api, d: Uuid, query: &str, kinds: &str, page: &Page) -> Result<V
     grouped(api, paths)
 }
 
-fn metadata(api: &Api, d: Uuid, work: &Uuid, as_of: Option<&str>) -> Result<Value> {
+pub(super) fn metadata(api: &Api, d: Uuid, work: &Uuid, as_of: Option<&str>) -> Result<Value> {
     let mut path = format!(
         "/api/local/work-resources/{work}/research-dossier/metadata?domain={d}&sections=author,interaction,publication"
     );

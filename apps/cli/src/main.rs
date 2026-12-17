@@ -1,4 +1,5 @@
 mod args;
+mod batch;
 mod client;
 mod doctor;
 mod input;
@@ -69,6 +70,13 @@ fn display(v: &Value) {
     if v["data"]["researchDomains"].is_array() {
         team::display_account(v);
         return;
+    }
+    if v["data"]["counts"].is_object()
+        && v["command"]
+            .as_str()
+            .is_some_and(|s| s.starts_with("batch "))
+    {
+        return batch::display(v);
     }
     if v["command"] == "doctor" && v["data"]["checks"].is_array() {
         return doctor::display(&v["data"]);
@@ -196,7 +204,8 @@ fn capabilities(filter: &Option<String>) -> Result<Value> {
             let effect = match name.as_str() {
                 "research" | "collect" | "works collect" | "keywords collect"
                 | "keywords archive" => "external_capture",
-                "l1 run" => "model",
+                "l1 run" | "batch submit" => "model",
+                "batch plan" | "batch status" | "batch report" => "local_file",
                 "jobs resume" => "resume",
                 "watch" | "targets add" | "patrol enable" | "patrol pause" | "patrol resume" => {
                     "write"
@@ -212,7 +221,7 @@ fn capabilities(filter: &Option<String>) -> Result<Value> {
                 "keywords" if name != "keywords archive" => "researcher",
                 "targets" if name == "targets show" => "admin",
                 "targets" | "research" | "watch" | "collect" | "result" | "jobs" | "works"
-                | "l1" | "search" | "comments" => "researcher",
+                | "batch" | "l1" | "search" | "comments" => "researcher",
                 _ => "admin",
             };
             let options: Vec<_> = leaf
@@ -313,6 +322,9 @@ fn execute(args: &Args) -> Result<Value> {
     let api = Api::new(args)?;
     if let Cmd::Auth(a) = &args.cmd {
         return Ok(result("succeeded", api.auth(a)?));
+    }
+    if let Cmd::Batch(cmd) = &args.cmd {
+        return batch::dispatch(&api, args.domain.as_deref(), cmd);
     }
     let member = api.auth(&Auth::Status)?;
     if member["member"]["role"] != "admin"
