@@ -112,6 +112,8 @@ pub(in crate::opportunity) async fn decisions(
     pick_ref: Option<Uuid>,
     viewer: Option<Uuid>,
 ) -> Result<Value, sqlx::Error> {
+    // Disable JIT for callers outside `v2_read::begin()` (such as `v2_commands::execute_in_domain`).
+    sqlx::query("SET LOCAL jit = off").execute(&mut **tx).await?;
     sqlx::query_scalar(include_str!("decisions.sql"))
         .bind(domain)
         .bind(week)

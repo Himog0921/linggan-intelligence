@@ -51,6 +51,11 @@ async fn begin(db: &Database, domain: Uuid) -> Result<(Tx<'_>, String), ReadErro
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
         .execute(&mut *tx)
         .await?;
+    // decisions.sql expands to 100+ InitPlans/SubPlans; PostgreSQL 16 LLVM JIT spends ~10s
+    // compiling mostly unexecuted branches for a ~250ms read query once cost crosses jit_above_cost.
+    sqlx::query("SET LOCAL jit = off")
+        .execute(&mut *tx)
+        .await?;
     // Fail closed if the reader cannot see all source withdrawals, as in the v1 read model.
     let filtered: bool = sqlx::query_scalar(
         "SELECT row_security_active('linggan_material_comment_restriction'::regclass)",
