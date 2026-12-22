@@ -4,7 +4,7 @@ import { formatCountBoundary } from "../../shared/formatting";
 import { ApiError } from "../../shared/api";
 import { ActionButton } from "../../shared/ActionButton";
 import * as api from "./api";
-import { syncLabels } from "./format";
+import { expiredSyncAuthorizationCode, expiredSyncAuthorizationDetail, syncLabels } from "./format";
 import styles from "./PublicationBatchDialog.module.css";
 import { PublicationBatchDialog } from "./PublicationBatchDialog";
 import type { PublicationAuthorAction } from "./PublicationDetail";
@@ -25,6 +25,7 @@ const decisionLabel: Record<api.PublicationSyncReceipt["items"][number]["decisio
 };
 const decisionDetail: Record<string, string> = {
   authorization_missing: "缺少发布同步专用的采集授权，请联系管理员。",
+  [expiredSyncAuthorizationCode]: expiredSyncAuthorizationDetail,
   authorization_scope_mismatch: "现有采集授权未覆盖本条发布的同步范围。",
   authorization_work_unit_limit_reached: "本次授权的采集额度已用完。",
   ops_sync_douyin_execution_not_ready: "这次提交时抖音尚未接入，请重新提交。",
