@@ -36,6 +36,8 @@ const cases = [
       assert.equal(note.platformContentId, id);
       assert.equal(note.authorName, '测试作者');
       assert.equal(note.likes, 0);
+      assert.equal(note.collects, 0);
+      assert.equal(note.shares, null);
       assert.equal(note.comments, 110);
       assert.equal(note.images.length, 2);
       assert.ok(!note.video);
@@ -316,7 +318,8 @@ async function check(scenario) {
           '<div data-e2e="feed-active-video" data-e2e-vid="' + id + '">' +
           '<a href="/user/Example"></a><div data-e2e="feed-video-nickname">@测试作者</div>' +
           '<div data-e2e="video-desc">图文正文</div><div data-e2e="video-info">图文</div>' +
-          '<video></video>' + svg(1) + svg(2) + '<span data-e2e="video-player-digg">0</span>' +
+          '<video></video>' + svg(1) + svg(2) + '<span data-e2e="video-player-digg">赞</span>' +
+          '<span data-e2e="video-player-collect">收藏</span><span data-e2e="video-player-share">分享</span>' +
           '<button data-e2e="feed-comment-icon" onclick="this.nextElementSibling.hidden=false">110</button>' +
           '<div hidden>' + list + '</div><template>' + pictureReply + nestedRow.replace(reply.cid, '7123456789012345613') + '</template></div>' });
       }

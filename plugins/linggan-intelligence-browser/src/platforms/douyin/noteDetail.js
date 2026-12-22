@@ -25,6 +25,13 @@ export async function waitForDouyinNote({ isCurrent, read, imageReady = note => 
   return null;
 }
 
+// Mounted photo controls replace a zero counter with these specific labels.
+const PHOTO_ZERO_LABEL = {
+  'video-player-digg': '赞',
+  'feed-comment-icon': '抢首评',
+  'video-player-collect': '收藏',
+};
+
 // The desktop photo page also has a video element for its soundtrack.
 // Only pictures inside the work's player belong in this record.
 export function readDouyinNote(root, id, observedAt = Date.now()) {
@@ -45,8 +52,10 @@ export function readDouyinNote(root, id, observedAt = Date.now()) {
     .filter(img => img.naturalWidth > 150 && img.naturalHeight > 150)
     .map(img => img.currentSrc || img.src).filter(url => /^https:\/\//.test(url)))];
   const count = name => {
-    const text = root.querySelector(`[data-e2e="${name}"]`)?.innerText?.trim().replaceAll(',', '');
-    if (name === 'feed-comment-icon' && text === '抢首评') return 0;
+    const control = root.querySelector(`[data-e2e="${name}"]`);
+    const text = control?.innerText?.trim().replaceAll(',', '');
+    // Only the visible counter itself supports this label-to-zero rule.
+    if (text && text === PHOTO_ZERO_LABEL[name] && control.getClientRects().length > 0) return 0;
     const value = text?.match(/^(\d+(?:\.\d+)?)(万|亿)?$/);
     if (!value) return null;
     return Math.round(Number(value[1]) * ({ 万: 10000, 亿: 100000000 }[value[2]] ?? 1));
