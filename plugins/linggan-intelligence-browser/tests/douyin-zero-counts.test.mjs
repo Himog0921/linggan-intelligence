@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { buildXhsSurfaceNoteRecords, buildDouyinSurfaceNoteRecords } from '../src/linggan/localExecutionSupport.js';
 import { readDouyinNote, waitForDouyinNote } from '../src/platforms/douyin/noteDetail.js';
 import { mapAwemeDetailToApiData } from '../src/platforms/douyin/videoApiData.js';
+import { packageContentDetail } from '../src/linggan/producerRuntime.js';
 import { BatchNoteController } from '../src/platforms/xhs/batchController.js';
 
 test('surface records retain real zero including numeric XHS comments and leave unknown metrics blank', () => {
@@ -18,20 +19,30 @@ test('surface records retain real zero including numeric XHS comments and leave 
   }
 });
 
-test('Douyin photo detail distinguishes the first-comment prompt, a real zero, and absent metrics', () => {
-  const read = text => readDouyinNote({
-    innerText: '', querySelectorAll: () => [{ href: 'https://www.douyin.com/user/Author', innerText: '作者', closest: () => null }],
-    querySelector: selector => ({
-      'h3': { innerText: '作品' },
-      '[data-e2e="video-player-digg"]': { innerText: '0' },
-      '[data-e2e="feed-comment-icon"]': { innerText: text },
-    })[selector],
-  }, '123');
-  for (const value of ['0', '抢首评']) {
-    const row = read(value);
-    assert.deepEqual([row.likes, row.comments, row.shares], [0, 0, null]);
-  }
-  assert.equal(read('评论').comments, null);
+test('Douyin photo details send numbers and verified zero labels, leaving unavailable controls unknown', () => {
+  const labels = ['video-player-digg', 'feed-comment-icon', 'video-player-collect', 'video-player-share'];
+  const read = (texts, hidden = []) => {
+    const controls = new Map(labels.flatMap((label, index) => texts[index] == null
+      ? [] : [[`[data-e2e="${label}"]`, {
+        innerText: texts[index],
+        getClientRects: () => hidden.includes(index) ? [] : [{}],
+      }]]));
+    const note = readDouyinNote({
+      innerText: '',
+      querySelectorAll: () => [{ href: 'https://www.douyin.com/user/Author', innerText: '作者', closest: () => null }],
+      querySelector: selector => selector === 'h3' ? { innerText: '作品' } : controls.get(selector),
+    }, '7123456789012345678');
+    const payload = packageContentDetail({platform:'douyin',note}).records[0].payload;
+    return [payload.likes, payload.comments, payload.collects, payload.shares];
+  };
+
+  assert.deepEqual(read(['赞', '抢首评', '收藏', '分享']), [0, 0, 0, null]);
+  assert.deepEqual(read(['4', '抢首评', '2', '分享']), [4, 0, 2, null]);
+  assert.deepEqual(read(['2', '抢首评', '收藏', '分享']), [2, 0, 0, null]);
+  assert.deepEqual(read(['1.2万', '0', '0', '0']), [12000, 0, 0, 0]);
+  assert.deepEqual(read([null, '评论', '', '分享']), [null, null, null, null]);
+  assert.deepEqual(read(['点赞', '加载中', '已收藏', '分享']), [null, null, null, null]);
+  assert.deepEqual(read(['赞', '抢首评', '收藏', '分享'], [0, 1, 2]), [null, null, null, null]);
 });
 
 test('a dispatched photo waits for its own author and decoded first image on the same page', async () => {
