@@ -919,12 +919,13 @@ function SyncTag({ item, openSync, openDetail, authorKnown }: {
   if (sync.state === "not_requested" && item.source === "native" && !item.deleted) {
     return <Tag tone="warning" title="同步后核验笔记作者">待核验</Tag>;
   }
-  const label = f.syncLabels[sync.state];
-  const compact = compactSyncLabels[sync.state] ?? label;
+  const expiredAuthorization = sync.decisionCode === f.expiredSyncAuthorizationCode;
+  const label = expiredAuthorization ? f.expiredSyncAuthorizationLabel : f.syncLabels[sync.state];
+  const compact = expiredAuthorization ? label : compactSyncLabels[sync.state] ?? label;
   const title = sync.lastProjectedAt && sync.state !== "material_projected"
     ? `最新同步 ${label} · 上次回写 ${humanMoment(sync.lastProjectedAt)}`
     : label;
-  const tone = sync.state === "material_projected" ? "success" : ["receipt_lost_authority", "detail_page_unavailable", "no_qualified_result", "stopped"].includes(sync.state) ? "warning" : undefined;
+  const tone = expiredAuthorization ? "warning" : sync.state === "material_projected" ? "success" : ["receipt_lost_authority", "detail_page_unavailable", "no_qualified_result", "stopped"].includes(sync.state) ? "warning" : undefined;
   if (!requestRef || !openSync) return <Tag tone={tone} title={title}>{compact}</Tag>;
   return <button type="button" className={c("ops-sync-status")} onClick={() => openSync(requestRef)} aria-label={title} title={title}>
     <Tag tone={tone}>{compact}</Tag>

@@ -39,7 +39,9 @@ export function PublicationDetail({ detail, isAdmin, snapshotLinks, close, corre
   const differences = comparedFields(detail);
   const authorMismatch = detail.sync.state === 'author_mismatch';
   const missingAuthor = detail.sync.decisionCode === api.missingSyncAuthorCode;
-  const syncLabel = missingAuthor ? '缺少作者身份' : f.syncLabels[detail.sync.state];
+  const expiredAuthorization = detail.sync.decisionCode === f.expiredSyncAuthorizationCode;
+  const syncLabel = missingAuthor ? '缺少作者身份'
+    : expiredAuthorization ? f.expiredSyncAuthorizationLabel : f.syncLabels[detail.sync.state];
   // The lens uses frozen membership and counts, while the ledger fields are read live.
   // Require the same immutable link, including when an unlink is followed by a re-link.
   const snapshotMatch = snapshotLinks === undefined || (creation && snapshotLinks.some(link =>
@@ -97,7 +99,7 @@ export function PublicationDetail({ detail, isAdmin, snapshotLinks, close, corre
               </div>
             </section>
           </div>
-          <details className={c('ops-detail-status')} open={!!issue || differences.length > 0 || authorMismatch || missingAuthor || conflictingFields(detail.fieldAdoption).length > 0}>
+          <details className={c('ops-detail-status')} open={!!issue || differences.length > 0 || authorMismatch || missingAuthor || expiredAuthorization || conflictingFields(detail.fieldAdoption).length > 0}>
             <summary>登记与采集状态 {issue ? <Tag tone="warning">{issue}</Tag> : authorMismatch ? <Tag tone="danger">作者不匹配</Tag> : missingAuthor ? authorAction?.label === '重试这条发布' ? <Tag>主页已补，可重试</Tag> : <Tag tone="warning">缺少作者身份</Tag> : <MediaTag media={detail.media} />}</summary>
             {issue ? <div className={c('ops-link-correction')}>
               <p>{detail.sync.issue === "ops_sync_duplicate_note"
@@ -119,6 +121,7 @@ export function PublicationDetail({ detail, isAdmin, snapshotLinks, close, corre
                 : `请补全「${detail.account?.name ?? '登记账号'}」的小红书主页，再同步这条发布。`}</p>
               {authorAction ? <ActionButton onClick={authorAction.run}>{authorAction.label}</ActionButton> : null}
             </div> : null}
+            {expiredAuthorization && <p>{f.expiredSyncAuthorizationDetail}</p>}
             {detail.sync.submittedAt ? <p className={c('ops-note')}>
               最新同步 {syncLabel} · <time dateTime={detail.sync.submittedAt}>{humanMoment(detail.sync.submittedAt)}</time>
             </p> : null}

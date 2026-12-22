@@ -20,6 +20,11 @@ let persistedSync = false;
 let unavailableDetail = false;
 let availableImages: number | null = null;
 let missingAuthor = false;
+let expiredAuthorization = false;
+const expiredSync = {
+  requestRef: 'sync-request', decision: 'blocked', state: 'not_submitted',
+  decisionCode: 'authorization_expired_or_revoked', submittedAt: '2026-10-18T03:00:00Z',
+};
 let priorWriteback = false;
 let homepageRepaired = false;
 let foreignSync = false;
@@ -60,6 +65,7 @@ beforeEach(() => {
   unavailableDetail = false;
   availableImages = null;
   missingAuthor = false;
+  expiredAuthorization = false;
   priorWriteback = false;
   homepageRepaired = false;
   foreignSync = false;
@@ -120,6 +126,14 @@ beforeEach(() => {
     }
     if (endpoint === 'publication-syncs') {
       const refs: string[] = JSON.parse(String(options?.body)).publicationRefs;
+      if (expiredAuthorization) return Response.json({
+        requestRef: 'sync-request', selectedCount: refs.length, replayed: false,
+        items: refs.map(publicationRef => ({
+          publicationRef, decision: 'blocked', code: expiredSync.decisionCode, workOrderRef: null,
+          acquisitionRequestRef: null, execution: { state: 'not_submitted', taskId: null,
+            attemptId: null, packageRef: null, receiptRef: null, receiptEffect: null, materialRef: null },
+        })),
+      }, { status: 201 });
       return new Response(JSON.stringify({
         requestRef: 'sync-request', selectedCount: refs.length, replayed: false, items: refs.map(publicationRef => ({
           publicationRef, decision: missingAuthor ? 'blocked' : 'accepted',
@@ -165,6 +179,7 @@ beforeEach(() => {
           fieldAdoption: { ...publication.fieldAdoption, publishedAt: 'conflict' } }
       : collectedPreview ? { ...publication, cover: { available: true, source: 'collected_image' },
         media: { state: 'partial', observed: 2, available: 1, failed: 1, unavailable: 0 } }
+      : expiredAuthorization ? { ...publication, platform: 'douyin', sync: expiredSync }
       : missingAuthor ? { ...publication, sync: {
         requestRef: 'sync-request', decision: 'blocked', state: 'not_submitted',
         decisionCode: 'ops_sync_author_identity_unresolved', submittedAt: '2026-10-18T03:00:00Z',
@@ -496,6 +511,23 @@ it('shows current sync and its earlier verified writeback without removing the c
   expect(within(detail).getByText(/最新同步 等待分派/)).toHaveTextContent('2026-10-18 11:00');
   expect(within(detail).getByText(/上次成功回写/)).toHaveTextContent('2026-10-18 09:00');
   expect(within(detail).getByRole('button', { name: /查看封面/ })).toBeInTheDocument();
+});
+
+it('shows why an expired or revoked publication authorization blocked sync', async () => {
+  expiredAuthorization = true;
+  show();
+  expect(await screen.findByRole('button', { name: '授权已过期或撤销' })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '查看发布记录：测试发布标题' }));
+  const detail = within(screen.getByRole('dialog', { name: '发布记录详情' }));
+  const reason = /采集授权已过期或撤销，请联系管理员补齐授权后重新提交/;
+  expect(detail.getByText(reason)).toBeVisible();
+  fireEvent.click(detail.getByRole('button', { name: '关闭详情' }));
+  fireEvent.click(screen.getByRole('checkbox', { name: '勾选笔记：测试发布标题' }));
+  fireEvent.click(screen.getByRole('button', { name: '同步数据（1）' }));
+  const dialog = within(screen.getByRole('dialog', { name: '同步已登记发布' }));
+  fireEvent.click(dialog.getByRole('button', { name: '提交同步（1）' }));
+  expect(await dialog.findByText(reason)).toBeVisible();
+  expect(dialog.queryByText('等待分派')).not.toBeInTheDocument();
 });
 
 it('opens the owned account editor from the missing-author status', async () => {

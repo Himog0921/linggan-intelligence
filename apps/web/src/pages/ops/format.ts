@@ -183,6 +183,10 @@ export function trendAccessibleLabel(
   ].join("；");
 }
 
+export const expiredSyncAuthorizationCode = "authorization_expired_or_revoked";
+export const expiredSyncAuthorizationLabel = "授权已过期或撤销";
+export const expiredSyncAuthorizationDetail = "本次同步的采集授权已过期或撤销，请联系管理员补齐授权后重新提交。";
+
 export const syncLabels: Record<Publication["sync"]["state"], string> = {
   not_requested: "未提交同步",
   not_submitted: "未进入采集链",
