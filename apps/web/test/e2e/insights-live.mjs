@@ -85,6 +85,17 @@ async function proof() {
   const other = await open('other', 768);
   const admin = await open('admin', 1440);
   assert.equal((await request(admin, '/domains')).json.admin, true);
+  const invalid = await request(admin, '/discovery/notes/not-a-profile');
+  assert.equal(invalid.status, 422);
+  assert.equal(invalid.json.code, 'invalid_filter');
+  assert.equal(invalid.json.retryable, false);
+  assert(invalid.json.request_ref && invalid.json.message);
+  assert(!JSON.stringify(invalid.json).includes('not-a-profile'));
+  const malformed = await admin.request.post('/api/insights/semantic/recompute', {
+    headers: { 'Content-Type': 'application/json', Origin: url }, data: '{',
+  });
+  assert.equal(malformed.status(), 422);
+  assert.equal((await malformed.json()).code, 'invalid_filter');
   assert.equal((await request(admin, '/comment-plans?status=failed')).status, 200);
   assert.equal((await request(admin, '/discovery/notes/' + team.profile_ref + '/request-research',
     'POST', { evaluation_ref: team.evaluation_ref })).status, 403);

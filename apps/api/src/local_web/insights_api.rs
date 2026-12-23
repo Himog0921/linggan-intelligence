@@ -181,7 +181,18 @@ async fn viewer(state: &LocalWebState, h: &axum::http::HeaderMap) -> Result<View
 async fn authenticate(State(state): State<LocalWebState>, mut req: Request, next: Next) -> Reply {
     let v = viewer(&state, req.headers()).await?;
     req.extensions_mut().insert(v);
-    Ok(next.run(req).await)
+    let response = next.run(req).await;
+    // Path, query and JSON extractor rejections otherwise echo the raw input
+    // as plain text and skip the public discovery error contract.
+    if matches!(
+        response.status(),
+        StatusCode::BAD_REQUEST
+            | StatusCode::UNSUPPORTED_MEDIA_TYPE
+            | StatusCode::UNPROCESSABLE_ENTITY
+    ) {
+        return Err(INVALID);
+    }
+    Ok(response)
 }
 async fn domains(Extension(v): Extension<Viewer>) -> Reply {
     ok(json!({"domains":v.options,"admin":v.members.is_none(),"selected_domain":v.domains.first()}))
