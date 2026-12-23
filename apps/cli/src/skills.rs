@@ -19,7 +19,6 @@ const PACKAGES: &[Package] = &[
     skill!("lgi-batch"),
     skill!("lgi-insights", "analysis.md"),
     skill!("lgi-watch"),
-    skill!("lgi-topics"),
     skill!("lgi-keywords", "scripts/batch.py"),
     skill!("lgi-export", "scripts/export.py"),
 ];
@@ -83,9 +82,6 @@ fn original(name: &str, file: &str, body: &[u8]) -> bool {
                 "lgi-batch",
                 "15f03a858499f379daf1942d5a355341e5cb0988b3a75dd59242df61fa4110e5"
             ) | (
-                "lgi-topics",
-                "be1371437d8ee4fc192e2895dbe3692920c12d25602b97c236d80a7974857ef2"
-            ) | (
                 "lgi-shared",
                 "d786d101eb852a93572540f4c1cd0cb8d3e3b14ce4a97444c72202f610c5a8c4"
             ) | (
@@ -94,9 +90,6 @@ fn original(name: &str, file: &str, body: &[u8]) -> bool {
             ) | (
                 "lgi-research",
                 "5c070b28a4004a734cec9e0ae7463df799015831ba8be8eabc8c745b7599a65f"
-            ) | (
-                "lgi-topics",
-                "fd68e6d16d6d713c8edff258a105858e587baeda4ff38cb648a4c1fcfece32e9"
             ) | (
                 "lgi-watch",
                 "3d57c4859d89a3b09a2523a1e7ebfd90c888e56cbbb825259719b696b9664419"

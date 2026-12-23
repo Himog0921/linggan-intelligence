@@ -106,9 +106,6 @@ pub enum Cmd {
     /// 查询评论原声
     #[command(subcommand)]
     Comments(Comments),
-    /// 周计划与入选依据
-    #[command(subcommand)]
-    Topics(Topics),
     /// 发布台账
     #[command(subcommand)]
     Ops(Ops),
@@ -371,18 +368,6 @@ pub enum Comments {
         sort: Option<String>,
         #[command(flatten)]
         page: Page,
-    },
-}
-#[derive(Subcommand)]
-pub enum Topics {
-    Week {
-        #[arg(long, default_value = "current")]
-        week: String,
-    },
-    Explain {
-        pick: Uuid,
-        #[arg(long)]
-        week: String,
     },
 }
 #[derive(Subcommand)]

@@ -35,7 +35,7 @@ pub(super) async fn load_available(
     works: &[Uuid],
     cutoff: &str,
 ) -> Result<BTreeMap<Uuid, Packet>, FoundationError> {
-    let allowed: Vec<Uuid> = sqlx::query_scalar("SELECT DISTINCT content_public_ref FROM linggan_material_domain_usage WHERE domain_ref=$1 AND content_public_ref=ANY($2) AND created_at<=$3::timestamptz")
+    let allowed: Vec<Uuid> = sqlx::query_scalar("SELECT DISTINCT content_public_ref FROM insights_research_usage WHERE domain_ref=$1 AND content_public_ref=ANY($2) AND created_at<=$3::timestamptz")
         .bind(domain).bind(works).bind(cutoff).fetch_all(&mut **tx).await?;
     if allowed.is_empty() {
         return Ok(BTreeMap::new());

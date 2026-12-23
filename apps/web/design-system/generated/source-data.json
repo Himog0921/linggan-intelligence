@@ -1673,7 +1673,7 @@
     "interactions": 32,
     "businessBlocks": 41
   },
-  "fingerprint": "e863ffbf63acbae3870fc19154c97ba510a757acb1dd21b7612a6a8ae7512391",
+  "fingerprint": "240a08f5f7ecd191b59d64da6f53d84058fbc073a8463bcb6ae1a3cf9d8d6ed9",
   "sharedComponents": {
     "C09": {
       "name": "动作按钮",
@@ -1728,7 +1728,7 @@
         "apps/web/src/pages/ops/LedgerPage.tsx",
         "apps/web/src/pages/ops/TargetDialog.tsx",
         "apps/web/src/pages/workbench/WorkbenchPage.tsx",
-        "apps/web/src/pages/opportunity/v2/OpportunityCards.tsx",
+        "apps/web/src/pages/insights/DiscoveryPage.tsx",
         "apps/web/src/shared/actionClassName.ts"
       ],
       "certified": false,
@@ -1779,7 +1779,8 @@
       ],
       "consumers": [
         "apps/web/src/pages/ops/LedgerPage.tsx",
-        "apps/web/src/pages/workbench/TopicLibrary.tsx"
+        "apps/web/src/pages/workbench/TopicLibrary.tsx",
+        "apps/web/src/pages/insights/Filters.tsx"
       ],
       "certified": false,
       "nativeStates": [

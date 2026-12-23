@@ -2221,6 +2221,10 @@ async fn gather_facts(
            AND revoked_at IS NULL AND expires_at > scope_001_now() \
            AND $4=ANY(allowed_task_templates) AND $5=ANY(allowed_dispatch_lanes) \
            AND ($6::uuid IS NULL OR authorization_ref=$6) \
+           AND (auth.purpose NOT LIKE 'insights_comments:%' OR ($6 IS NOT NULL AND $11='agent' \
+             AND EXISTS (SELECT 1 FROM collection_observation_target t JOIN observation_domain_target u USING(target_ref) \
+               WHERE t.target_ref=$12 AND t.source='scheduled' AND t.purpose_kind='single_run' \
+                 AND auth.purpose='insights_comments:' || u.domain_ref::text))) \
            AND ($7::integer=0 OR max_works_per_target IS NULL OR max_works_per_target >= $7) \
            AND max_work_units >= $8 \
            AND (auth.purpose<>$9 OR ($10=$9 AND $11='agent' AND EXISTS ( \

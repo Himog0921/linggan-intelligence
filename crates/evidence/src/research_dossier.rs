@@ -65,6 +65,18 @@ pub async fn read_in(
     works: &[Uuid],
     as_of: &str,
 ) -> Result<BTreeMap<Uuid, ResearchDossier>, sqlx::Error> {
+    let eligible: Vec<Uuid> = sqlx::query_scalar("SELECT DISTINCT content_public_ref FROM insights_research_usage WHERE content_public_ref=ANY($1)")
+        .bind(works).fetch_all(&mut **tx).await?;
+    read_corpus_in(tx, &eligible, as_of).await
+}
+
+/// Evidence inspection, media and manual corrections remain available under
+/// existing corpus permissions. Only research callers need a live domain use.
+pub(crate) async fn read_corpus_in(
+    tx: &mut Transaction<'_, Postgres>,
+    works: &[Uuid],
+    as_of: &str,
+) -> Result<BTreeMap<Uuid, ResearchDossier>, sqlx::Error> {
     let mut output = BTreeMap::new();
     for batch in works.chunks(100) {
         let currents =
@@ -282,7 +294,7 @@ pub async fn creation_work_directory_in(
     query: Option<&str>,
     offset: i64,
 ) -> Result<(Vec<Uuid>, i64), sqlx::Error> {
-    let filter = "FROM linggan_material_content material WHERE EXISTS(SELECT 1 FROM linggan_material_domain_usage usage WHERE usage.content_public_ref=material.public_ref AND usage.domain_ref=$1 AND usage.use_kind='domain_research') AND ($2::text IS NULL OR EXISTS(SELECT 1 FROM linggan_material_content_detail detail JOIN linggan_runtime_capture_package package USING(package_ref) WHERE detail.content_public_ref=material.public_ref AND package.accepted_at<=scope_001_now() AND (lower(COALESCE(detail.title,'')) LIKE '%'||lower($2)||'%' OR lower(COALESCE(detail.body_text,'')) LIKE '%'||lower($2)||'%')))";
+    let filter = "FROM linggan_material_content material WHERE EXISTS(SELECT 1 FROM insights_research_usage usage WHERE usage.content_public_ref=material.public_ref AND usage.domain_ref=$1 AND usage.use_kind='domain_research') AND ($2::text IS NULL OR EXISTS(SELECT 1 FROM linggan_material_content_detail detail JOIN linggan_runtime_capture_package package USING(package_ref) WHERE detail.content_public_ref=material.public_ref AND package.accepted_at<=scope_001_now() AND (lower(COALESCE(detail.title,'')) LIKE '%'||lower($2)||'%' OR lower(COALESCE(detail.body_text,'')) LIKE '%'||lower($2)||'%')))";
     let total = sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT count(*) {filter}")))
         .bind(domain)
         .bind(query)
@@ -304,6 +316,6 @@ pub async fn creation_work_in_domain(
     work: Uuid,
     domain: Uuid,
 ) -> Result<bool, sqlx::Error> {
-    sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM linggan_material_domain_usage WHERE content_public_ref=$1 AND domain_ref=$2)")
+    sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM insights_research_usage WHERE content_public_ref=$1 AND domain_ref=$2)")
         .bind(work).bind(domain).fetch_one(&mut **tx).await
 }

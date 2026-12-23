@@ -978,6 +978,15 @@ async fn insert_comment_records(
             .execute(&mut **tx).await.map_err(ProducerRuntimeError::Internal)?;
         retained += 1;
     }
+    if retained > 0 && sqlx::query_scalar::<_, bool>(
+        "SELECT to_regprocedure('linggan_material_project_comment_platform_times_for_package(uuid,text)') IS NOT NULL"
+    ).fetch_one(&mut **tx).await.map_err(ProducerRuntimeError::Internal)? {
+        for precision in ["millisecond", "day"] {
+            sqlx::query("SELECT linggan_material_project_comment_platform_times_for_package($1,$2)")
+                .bind(package.package_ref()).bind(precision).execute(&mut **tx)
+                .await.map_err(ProducerRuntimeError::Internal)?;
+        }
+    }
     insert_lane_observation(
         tx,
         package,

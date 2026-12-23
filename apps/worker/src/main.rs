@@ -10,6 +10,7 @@ use linggan_evidence::{
 };
 use linggan_storage_postgres::Database;
 
+mod discovery;
 mod keyword_details;
 mod maintenance;
 mod shutdown;
@@ -84,6 +85,7 @@ async fn main() -> ExitCode {
                         if record_scheduler_started(connection,uuid::Uuid::new_v4()).await.is_err() {
                             eprintln!("linggan worker: scheduler_identity_unavailable");
                         }
+                        tokio::spawn(discovery::run(connection.clone(), domain_ref, stop.subscribe()));
                         maintenance=Some(tokio::spawn(maintenance::run(connection.clone(),stop.subscribe())));
                     }
                 }

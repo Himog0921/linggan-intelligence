@@ -390,3 +390,34 @@ async fn bounded_batch_does_not_claim_or_recover_other_jobs() {
         .bind(&jobs[..2]).fetch_one(db.pool()).await.unwrap();
     assert_eq!(untouched, 2);
 }
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL 16 proof harness"]
+async fn first_party_video_is_never_leased_for_asr_but_thumbnail_remains_available() {
+    let database = proof_database("media_first_party_skip_asr").await;
+    seed_runnable_videos(&database, 1).await;
+    sqlx::query("INSERT INTO insights_ownership_history(platform,native_id,publication_ref) VALUES('xhs','note-concurrency-0',gen_random_uuid())")
+        .execute(database.pool()).await.unwrap();
+    let result = claim_media_processing_work(&database, Uuid::new_v4(), &asr_only())
+        .await
+        .unwrap();
+    assert!(
+        matches!(
+            result,
+            MediaProcessingClaimOutcome::Retired {
+                reason: "model_input_unavailable",
+                ..
+            }
+        ),
+        "{result:?}"
+    );
+    assert_eq!(leased_count(&database, "asr").await, 0);
+    let thumbnail =
+        claim_media_processing_work(&database, Uuid::new_v4(), &["thumbnail".to_owned()])
+            .await
+            .unwrap();
+    assert!(
+        matches!(thumbnail, MediaProcessingClaimOutcome::Claimed(_)),
+        "{thumbnail:?}"
+    );
+}

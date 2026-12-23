@@ -1361,6 +1361,14 @@ async fn incremental_comment_budget_valid_in(
     let prior:Vec<String>=sqlx::query_scalar("SELECT DISTINCT record.value->'payload'->>'commentId' FROM collection_work_order_lease l JOIN collection_work_order_lease_task t USING(lease_ref)JOIN linggan_runtime_capture_package p ON p.task_id=t.task_id CROSS JOIN LATERAL jsonb_array_elements(p.payload->'records')WITH ORDINALITY record(value,n) JOIN linggan_runtime_record_disposition d ON d.package_ref=p.package_ref AND d.record_ordinal=record.n-1 WHERE l.work_order_ref=$1 AND p.package_kind IN('comments','replies')AND d.disposition='accepted_for_library_content'AND p.coverage->'target'->>'contentExternalId'=$2").bind(order).bind(task.pointer("/target/contentExternalId").and_then(Value::as_str)).fetch_all(&mut **tx).await.map_err(ProducerRuntimeError::Internal)?;
     let mut ids: std::collections::HashSet<String> =
         prior.into_iter().filter(|id| !known.contains(id)).collect();
+    // Only the incremental run contract permits a repeated page. Known IDs and
+    // body revisions consume no new-identity slots; regular budgets stay strict.
+    let repeat_page = if known.is_empty() || task.get("collectionRunRef").is_none() { false } else {
+        sqlx::query_scalar::<_,bool>("SELECT EXISTS (SELECT FROM collection_run_order o
+            JOIN collection_run r USING(run_ref) WHERE o.work_order_ref=$1 AND r.discovery_reason=$2)")
+          .bind(order).bind(crate::incremental_comments::MARKER)
+          .fetch_one(&mut **tx).await.map_err(ProducerRuntimeError::Internal)?
+    };
     for record in package.records() {
         let Some(id) = record
             .pointer("/payload/commentId")
@@ -1370,6 +1378,7 @@ async fn incremental_comment_budget_valid_in(
             return Ok(false);
         };
         if known.contains(id) {
+            if repeat_page { continue; }
             return Ok(false);
         }
         ids.insert(id.into());

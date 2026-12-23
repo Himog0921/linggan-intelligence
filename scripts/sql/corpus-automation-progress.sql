@@ -36,9 +36,4 @@ FROM linggan_comment_research_selection_target t JOIN linggan_comment_research_s
 WHERE t.domain_ref=:'domain_ref'::uuid AND (s.generated_at >= :'since'::timestamptz OR t.next_check_at IS NOT NULL)
 GROUP BY 1,2 ORDER BY 1,2;
 
-SELECT v.projection_pending, v.verified_at,
-       (SELECT count(*) FROM linggan_opportunity_v2_snapshot s WHERE s.domain_ref=:'domain_ref'::uuid) AS snapshot_cards,
-       (SELECT max(w.picked_at) FROM linggan_opportunity_v2_selection_week w WHERE w.domain_ref=:'domain_ref'::uuid) AS latest_week_pick
-FROM linggan_opportunity_v2_snapshot_validation v
-WHERE v.domain_ref=:'domain_ref'::uuid;
 COMMIT;

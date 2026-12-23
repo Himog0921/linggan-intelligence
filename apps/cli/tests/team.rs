@@ -17,9 +17,10 @@ fn setup_installs_skills_in_an_empty_home_and_respects_existing_content() {
     let result = run();
     assert!(result.status.success());
     let receipt: Value = serde_json::from_slice(&result.stdout).unwrap();
-    assert_eq!(receipt["data"]["skills"].as_array().unwrap().len(), 16);
+    assert_eq!(receipt["data"]["skills"].as_array().unwrap().len(), 14);
     for app in [".codex", ".claude"] {
         let root = home.join(app).join("skills");
+        assert!(!root.join("lgi-topics").exists());
         for entry in fs::read_dir("skills").unwrap() {
             let src = entry.unwrap().path();
             let dst = root.join(src.file_name().unwrap());

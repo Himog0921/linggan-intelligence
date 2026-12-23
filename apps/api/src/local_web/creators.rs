@@ -312,7 +312,7 @@ async fn preview(
     // Whether a card is already formal domain-research material comes from the server, never from the
     // page's current filter: it labels the card and seeds the default suggestion.
     let frozen: Vec<Uuid> = refs.iter().map(|(work_ref, _)| *work_ref).collect();
-    let known: Result<Vec<Uuid>, _> = sqlx::query_scalar("SELECT DISTINCT content_public_ref FROM linggan_material_domain_usage WHERE domain_ref=$1 AND use_kind='domain_research' AND content_public_ref=ANY($2)")
+    let known: Result<Vec<Uuid>, _> = sqlx::query_scalar("SELECT DISTINCT content_public_ref FROM insights_research_usage WHERE domain_ref=$1 AND use_kind='domain_research' AND content_public_ref=ANY($2)")
         .bind(params.domain).bind(&frozen).fetch_all(db.pool()).await;
     let Ok(known) = known else {
         return local_read_json_error(

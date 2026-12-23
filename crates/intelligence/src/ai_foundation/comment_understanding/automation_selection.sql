@@ -19,13 +19,13 @@ SELECT jsonb_build_object(
             JOIN linggan_runtime_capture_package p USING (package_ref)
             WHERE c.content_public_ref = t.work_ref AND c.comment_external_id = t.comment_external_id
               AND p.accepted_at <= cutoff.as_of AND c.created_at <= cutoff.as_of
-              AND linggan_opportunity_observed_at(c.observed_at) IS NOT NULL
-            ORDER BY linggan_opportunity_observed_at(c.observed_at) DESC, c.created_at DESC, c.material_ref DESC
+              AND linggan_material_observed_at(c.observed_at) IS NOT NULL
+            ORDER BY linggan_material_observed_at(c.observed_at) DESC, c.created_at DESC, c.material_ref DESC
             LIMIT 1
         ) head ON head.body_state = 'KNOWN' AND head.has_body
         WHERE t.selection_ref = s.selection_ref AND ($3::integer[] IS NULL OR t.position=ANY($3))
           AND EXISTS (
-              SELECT 1 FROM linggan_material_domain_usage u
+              SELECT 1 FROM insights_research_usage u
               WHERE u.content_public_ref = t.work_ref AND u.domain_ref = s.domain_ref
                 AND u.role = 'primary' AND u.use_kind = 'domain_research'
           )

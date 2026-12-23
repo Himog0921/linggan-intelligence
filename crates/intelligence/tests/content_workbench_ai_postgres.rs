@@ -2380,3 +2380,78 @@ async fn withdrawal_cannot_finish_between_adapter_input_and_provider_dispatch() 
     assert_eq!(call_count(&calls), 1);
     assert!(ai::status(&db, command.request_id).await.unwrap()["suggestion"].is_null());
 }
+
+#[tokio::test]
+#[ignore = "isolated PostgreSQL, no model dispatch"]
+async fn ledger_citations_and_published_revisions_are_manual_only() {
+    use linggan_intelligence::{content_workbench_sources as sources, creation_assets};
+    let db = fixture::db("creation_ai_publication_isolation").await;
+    let config = foundation_fixture::configure_fake_prerequisites(&db).await;
+    fixture::ops_seed(&db).await;
+    let (publication,account):(Uuid,Uuid)=sqlx::query_as(
+        "SELECT p.publication_ref,p.account_ref FROM linggan_ops_publication p JOIN linggan_ops_account a USING(account_ref)
+         WHERE a.domain_ref=$1 AND a.ledger_state='in_ledger' AND p.platform='xhs' AND p.body IS NOT NULL
+          AND p.merged_into_ref IS NULL AND p.missing_since_batch_ref IS NULL LIMIT 1"
+    ).bind(fixture::dossier::DOMAIN).fetch_one(db.pool()).await.unwrap();
+    let mut document = fixture::doc();
+    document.account_ref = Some(account);
+    let saved = fixture::create(&db, document).await;
+    let mut tx = db.pool().begin().await.unwrap();
+    let cutoff: String = sqlx::query_scalar("SELECT scope_001_now()::text")
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    let (source, _) = sources::read_source_in(
+        &mut tx,
+        &SourceKind::OpsPublication,
+        publication,
+        None,
+        &SourceField::Body,
+        &format!("{publication}.body"),
+        &cutoff,
+    )
+    .await
+    .unwrap();
+    let citation = Citation {
+        block_ref: source.block_ref,
+        as_of: cutoff,
+        source_kind: source.source_kind,
+        source_ref: publication,
+        work_ref: None,
+        field: source.field,
+        source_version: source.source_version,
+        start: 0,
+        end: source.text.chars().count(),
+        text_hash: sources::text_hash(&source.text),
+        location: None,
+    };
+    sources::validate_citation_in_domain(&mut tx, &citation, fixture::dossier::DOMAIN)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let mut preview = request(&saved, config, ai::WritingAction::Draft, "生成合成草稿");
+    preview.citations.push(citation);
+    assert!(matches!(
+        ai::preview(&db, &preview).await,
+        Err(ai::AiError::Source)
+    ));
+    preview.citations.clear();
+    ai::preview(&db, &preview).await.unwrap();
+    creation_assets::link_publication(
+        &db,
+        saved.work_id,
+        &creation_assets::PublicationLinkCommand {
+            request_id: Uuid::new_v4(),
+            expected_revision: saved.revision.id,
+            publication_ref: publication,
+        },
+    )
+    .await
+    .unwrap();
+    preview.preview_ref = Uuid::new_v4();
+    assert!(matches!(
+        ai::preview(&db, &preview).await,
+        Err(ai::AiError::Source)
+    ));
+    assert!(read_work(&db, saved.work_id).await.is_ok());
+}

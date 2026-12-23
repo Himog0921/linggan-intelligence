@@ -123,7 +123,7 @@ export function CliPage() {
     </section> : !person || session.isError ? <p role="alert">无法核对当前身份，请刷新页面。</p> : <>
       <section>
         <h2>{person.displayName} · {person.role === 'admin' ? '管理员' : person.domains.length ? '研究员' : '团队成员'}</h2>
-        <p>{person.role === 'admin' ? '拥有管理员权限，包含团队管理和模型配置。' : person.domains.length ? '可研究的领域包括 ' + person.domains.map(d => d.name).join('、') : '可查询周选题与发布记录。如需采集和研究，请联系管理员授权。'}</p>
+        <p>{person.role === 'admin' ? '拥有管理员权限，包含团队管理和模型配置。' : person.domains.length ? '可研究的领域包括 ' + person.domains.map(d => d.name).join('、') : '可查询发布记录。如需采集和研究，请联系管理员授权。'}</p>
       </section>
       {challenge ? (/^[a-f0-9]{64}$/.test(challenge) ? <Approval key={challenge} challenge={challenge} /> : <p>授权链接不完整，请重新运行登录命令。</p>) : null}
     </>}

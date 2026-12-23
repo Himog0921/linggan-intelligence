@@ -716,6 +716,10 @@ apply_migrations() {
   apply_migration_once "0292_cli_keyword_run" "$project_root/database/migrations/0292_cli_keyword_run.sql"
   apply_migration_once "0293_xhs_slider_observation" "$project_root/database/migrations/0293_xhs_slider_observation.sql"
   apply_migration_once "0294_material_and_creation_sources" "$project_root/database/migrations/0294_material_and_creation_sources.sql"
+  apply_migration_once "0295_insights_identity" "$project_root/database/migrations/0295_insights_identity.sql"
+  apply_migration_once "0296_insights_profiles" "$project_root/database/migrations/0296_insights_profiles.sql"
+  apply_migration_once "0297_insights_comment_plans" "$project_root/database/migrations/0297_insights_comment_plans.sql"
+  apply_migration_once "0298_insights_updates" "$project_root/database/migrations/0298_insights_updates.sql"
 }
 
 case "$command_name" in

@@ -52,7 +52,7 @@ pub async fn review_work_reading(
                 {
                     return Err(ReadingError::Conflict);
                 }
-                let dossier = crate::research_dossier::read_in(&mut tx, &[work], &now)
+                let dossier = crate::research_dossier::read_corpus_in(&mut tx, &[work], &now)
                     .await?
                     .remove(&work)
                     .ok_or(ReadingError::NotFound)?;
@@ -78,7 +78,7 @@ pub async fn review_work_reading(
             }
             id
         } else {
-            let dossier = crate::research_dossier::read_in(&mut tx, &[work], &now)
+            let dossier = crate::research_dossier::read_corpus_in(&mut tx, &[work], &now)
                 .await?
                 .remove(&work)
                 .ok_or(ReadingError::NotFound)?;

@@ -28,7 +28,7 @@ pub(crate) async fn read_work_contexts(
         return Ok(BTreeMap::new());
     }
     let allowed: i64 = sqlx::query_scalar(
-        "SELECT count(DISTINCT content_public_ref) FROM linggan_material_domain_usage \
+        "SELECT count(DISTINCT content_public_ref) FROM insights_research_usage \
          WHERE domain_ref=$1 AND content_public_ref=ANY($2::uuid[])",
     )
     .bind(domain)

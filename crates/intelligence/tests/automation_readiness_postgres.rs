@@ -4,17 +4,13 @@
 mod full_schema;
 
 use linggan_intelligence::automation_readiness::{
-    AlertSender, EvaluationContext, Notifier, Signal, SignalState, WEBHOOK_CHANNEL,
-    deliver_pending, deliver_pending_for_channel, read_report, record_transitions,
+    AlertSender, Notifier, Signal, SignalState, WEBHOOK_CHANNEL, deliver_pending,
+    deliver_pending_for_channel, read_report, record_transitions,
 };
 use std::sync::Mutex;
 
-const CONTEXT: EvaluationContext = EvaluationContext {
-    opportunity_projection_enabled: true,
-};
-
 async fn evaluate(db: &Database) -> Vec<Signal> {
-    linggan_intelligence::automation_readiness::evaluate(db, &CONTEXT).await
+    linggan_intelligence::automation_readiness::evaluate(db).await
 }
 use linggan_storage_postgres::{Database, testing::isolated_proof_schema};
 
@@ -47,7 +43,7 @@ async fn exec(db: &Database, sql: &'static str) {
 async fn an_empty_schema_reads_every_source_and_says_what_is_missing() {
     let db = database("readiness_empty").await;
     let signals = evaluate(&db).await;
-    assert_eq!(signals.len(), 8);
+    assert_eq!(signals.len(), 7);
     for signal in &signals {
         assert_ne!(signal.state, SignalState::Unknown, "{signal:?}");
     }
@@ -60,7 +56,6 @@ async fn an_empty_schema_reads_every_source_and_says_what_is_missing() {
         "ai_input_limit_skips",
         "ai_dispatch_unknown",
         "ai_automatic_brake",
-        "opportunity_card_queue",
     ] {
         assert_eq!(state(&signals, key), SignalState::Ok, "{key}");
     }
@@ -76,16 +71,12 @@ async fn a_missing_source_is_unknown_and_does_not_affect_other_signals() {
     let db = database("readiness_missing").await;
     exec(
         &db,
-        "ALTER TABLE linggan_opportunity_v2_snapshot_validation RENAME TO readiness_hidden_queue",
-    )
-    .await;
-    exec(
-        &db,
         "ALTER TABLE linggan_runtime_capture_package RENAME TO readiness_hidden_package",
     )
     .await;
     let signals = evaluate(&db).await;
-    for key in ["opportunity_card_queue", "capture_supply"] {
+    {
+        let key = "capture_supply";
         let signal = find(&signals, key);
         assert_eq!(signal.state, SignalState::Unknown, "{key}");
         assert_eq!(signal.evidence["readError"], "table_missing");
@@ -98,8 +89,6 @@ async fn a_missing_source_is_unknown_and_does_not_affect_other_signals() {
 #[ignore = "requires the disposable automation readiness PostgreSQL proof"]
 async fn stalled_sources_raise_alerts_from_real_rows() {
     let db = database("readiness_stalled").await;
-    // A braked task, an executor without heartbeat, a silent station, stuck media and an
-    // old opportunity queue entry: each is an unattended stall seen on 2026-11-30.
     exec(&db, "INSERT INTO linggan_ai_command(command_ref,operation,payload,receipt) \
         VALUES('00000000-0000-4000-8000-00000000b001','readiness_proof','{}','{}'); \
       UPDATE linggan_ai_control SET enabled=false,actor_kind='system',reason='automatic_brake:failure_ratio', \
@@ -118,9 +107,6 @@ async fn stalled_sources_raise_alerts_from_real_rows() {
         (gen_random_uuid(),'00000000-0000-4000-8000-00000000d001',clock_timestamp()-interval '7 hours',clock_timestamp()-interval '7 hours',clock_timestamp()-interval '7 hours'), \
         (gen_random_uuid(),'00000000-0000-4000-8000-00000000d002',clock_timestamp()-interval '7 hours',clock_timestamp()-interval '7 hours',clock_timestamp()-interval '7 hours') \
       ON CONFLICT(job_ref) DO UPDATE SET next_attempt_at=EXCLUDED.next_attempt_at,updated_at=EXCLUDED.updated_at;").await;
-    exec(&db, "INSERT INTO linggan_opportunity_v2_snapshot_validation(domain_ref,projection_pending,pending_since) \
-        VALUES('00000000-0000-4000-8000-000000000001',true,clock_timestamp()-interval '3 hours') \
-        ON CONFLICT(domain_ref) DO UPDATE SET projection_pending=true,pending_since=EXCLUDED.pending_since;").await;
 
     let signals = evaluate(&db).await;
     let brake = find(&signals, "ai_automatic_brake");
@@ -144,9 +130,6 @@ async fn stalled_sources_raise_alerts_from_real_rows() {
     assert_eq!(media.state, SignalState::Alert, "{media:?}");
     assert_eq!(media.evidence["claimable"], 1);
     assert_eq!(media.evidence["outdatedVersionWaiting"], 1);
-    let queue = find(&signals, "opportunity_card_queue");
-    assert_eq!(queue.state, SignalState::Alert, "{queue:?}");
-    assert_eq!(queue.evidence["queued"], 1);
 
     // A live lease means the stuck media item is being worked on, not stalled.
     exec(&db, "UPDATE linggan_media_processing_work SET state='leased',worker_instance_ref=gen_random_uuid(), \
@@ -202,7 +185,7 @@ async fn the_ledger_records_only_changes_once_even_with_two_evaluators() {
         (2, Some("ok"), "alert")
     );
 
-    let report = read_report(&db, &CONTEXT, 50).await;
+    let report = read_report(&db, 50).await;
     assert_eq!(report.ledger, "available");
     assert!(report.evaluated_at.is_some());
     assert_eq!(report.transitions[0].signal_key, "ai_automatic_brake");
@@ -241,9 +224,9 @@ async fn the_ledger_records_only_changes_once_even_with_two_evaluators() {
         "ALTER TABLE linggan_automation_readiness_transition RENAME TO readiness_hidden_ledger",
     )
     .await;
-    let report = read_report(&db, &CONTEXT, 50).await;
+    let report = read_report(&db, 50).await;
     assert_eq!(report.ledger, "unavailable");
-    assert_eq!(report.signals.len(), 8);
+    assert_eq!(report.signals.len(), 7);
     assert!(
         record_transitions(&db, &braked, "ai_executor")
             .await
@@ -396,26 +379,6 @@ async fn alert_delivery_is_state_based_retried_and_survives_restarts() {
 
 #[tokio::test]
 #[ignore = "requires the disposable automation readiness PostgreSQL proof"]
-async fn a_disabled_opportunity_projection_never_alerts_on_its_queue() {
-    let db = database("readiness_projection_off").await;
-    exec(&db, "INSERT INTO linggan_opportunity_v2_snapshot_validation(domain_ref,projection_pending,pending_since) \
-        VALUES('00000000-0000-4000-8000-000000000001',true,clock_timestamp()-interval '12 hours') \
-        ON CONFLICT(domain_ref) DO UPDATE SET projection_pending=true,pending_since=EXCLUDED.pending_since;").await;
-    let off = EvaluationContext {
-        opportunity_projection_enabled: false,
-    };
-    let signals = linggan_intelligence::automation_readiness::evaluate(&db, &off).await;
-    let queue = find(&signals, "opportunity_card_queue");
-    assert_eq!(queue.state, SignalState::Warn, "{queue:?}");
-    assert_eq!(queue.evidence["projection"], "not_enabled");
-    assert_eq!(
-        state(&evaluate(&db).await, "opportunity_card_queue"),
-        SignalState::Alert
-    );
-}
-
-#[tokio::test]
-#[ignore = "requires the disposable automation readiness PostgreSQL proof"]
 async fn scans_over_large_tables_can_use_the_new_indexes() {
     let db = database("readiness_indexes").await;
     let mut connection = db.pool().acquire().await.unwrap();
@@ -453,14 +416,14 @@ async fn a_dedicated_pool_times_out_into_unknown_instead_of_waiting() {
     let db = database("readiness_pool").await;
     let own = db.dedicated(1, std::time::Duration::from_millis(200));
     let held = own.pool().acquire().await.unwrap();
-    let signals = linggan_intelligence::automation_readiness::evaluate(&own, &CONTEXT).await;
+    let signals = linggan_intelligence::automation_readiness::evaluate(&own).await;
     assert!(
         signals
             .iter()
             .all(|s| s.state == SignalState::Unknown && s.evidence["readError"] == "pool_timeout")
     );
     drop(held);
-    let signals = linggan_intelligence::automation_readiness::evaluate(&own, &CONTEXT).await;
+    let signals = linggan_intelligence::automation_readiness::evaluate(&own).await;
     assert!(signals.iter().all(|s| s.state != SignalState::Unknown));
 }
 

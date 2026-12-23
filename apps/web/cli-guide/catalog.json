@@ -1,5 +1,5 @@
 {
-  "source": "879aa1ac69e942902d2f4eb5999394fa3d546368dab9d64da9f95489e536b20f",
+  "source": "bfd4a7f5511857aee551ad1521ff01bb9ebe10fc1cef041830453c36395e9ad8",
   "version": "0.6.0",
   "commands": [
     {
@@ -824,38 +824,6 @@
       "role": "researcher"
     },
     {
-      "command": "topics week",
-      "effect": "read",
-      "globalOptions": [
-        "domain",
-        "server",
-        "json"
-      ],
-      "help": "Usage: lgi topics week [OPTIONS]\n\nOptions:\n      --server <SERVER>  服务地址，也可设置 LGI_SERVER\n      --week <WEEK>      [default: current]\n      --json             返回机器可读回执\n      --domain <DOMAIN>  唯一领域名或 UUID\n  -h, --help             Print help",
-      "mayInvokeModel": false,
-      "options": [
-        "week"
-      ],
-      "requiresApply": false,
-      "role": "member"
-    },
-    {
-      "command": "topics explain",
-      "effect": "read",
-      "globalOptions": [
-        "domain",
-        "server",
-        "json"
-      ],
-      "help": "Usage: lgi topics explain [OPTIONS] --week <WEEK> <PICK>\n\nArguments:\n  <PICK>  \n\nOptions:\n      --server <SERVER>  服务地址，也可设置 LGI_SERVER\n      --week <WEEK>      \n      --json             返回机器可读回执\n      --domain <DOMAIN>  唯一领域名或 UUID\n  -h, --help             Print help",
-      "mayInvokeModel": false,
-      "options": [
-        "week"
-      ],
-      "requiresApply": false,
-      "role": "member"
-    },
-    {
       "command": "ops publications",
       "effect": "read",
       "globalOptions": [
@@ -881,7 +849,6 @@
     "lgi-keywords",
     "lgi-research",
     "lgi-shared",
-    "lgi-topics",
     "lgi-watch"
   ]
 }

@@ -1167,10 +1167,10 @@ async fn creator_context_works_and_comments_stay_out_of_the_creation_source_dire
     }
     let mut tx = db.pool().begin().await.unwrap();
     assert!(
-        linggan_evidence::research_dossier::creation_work_in_domain(&mut tx, context_work, DOMAIN)
+        !linggan_evidence::research_dossier::creation_work_in_domain(&mut tx, context_work, DOMAIN)
             .await
             .unwrap(),
-        "按引用判断「是否在本领域」不过滤用途"
+        "F09 不能由指定引用绕过研究用途检查"
     );
     assert!(
         linggan_evidence::research_dossier::creation_work_in_domain(&mut tx, research_work, DOMAIN)

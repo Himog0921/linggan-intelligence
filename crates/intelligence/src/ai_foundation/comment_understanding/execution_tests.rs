@@ -56,8 +56,13 @@ async fn environment(name: &str, variant: &'static str) -> Env {
         .await
         .unwrap();
     let consolidation = variant.starts_with("consolidation");
-    let output_mode = if consolidation { OutputMode::JsonObject } else { OutputMode::PromptOnly };
-    let configured = setup::prepare_with_probe_profile(&db, &endpoint.url, &owner, &adapter, output_mode).await;
+    let output_mode = if consolidation {
+        OutputMode::JsonObject
+    } else {
+        OutputMode::PromptOnly
+    };
+    let configured =
+        setup::prepare_with_probe_profile(&db, &endpoint.url, &owner, &adapter, output_mode).await;
     owner.request_drain().await.unwrap();
     owner.complete_drain().await.unwrap();
     drop(owner);
@@ -520,7 +525,9 @@ async fn topic_queue_prefers_recent_comments_and_reserves_history_slots() {
                 .iter()
                 .map(|(_, _, recent)| *recent)
                 .collect::<Vec<_>>(),
-            [true, true, true, false, true, true, true, false, true, false]
+            [
+                true, true, true, false, true, true, true, false, true, false
+            ]
         );
         // A scan can now carry more than one source per slot. Simulate a
         // partially consumed scan so the remaining sources lead each lane.
@@ -1867,12 +1874,8 @@ async fn resource_requests_share_one_need_and_bare_keywords_do_not_support_it() 
 
 #[tokio::test]
 #[ignore = "requires disposable PostgreSQL and local loopback adapter"]
-async fn consolidates_duplicate_candidates_once_and_restores_opportunity_on_revoke() {
+async fn consolidates_duplicate_candidates_once_and_restores_support_on_revoke() {
     use super::{RevokeRedirect, consolidation_queue, revoke_redirect};
-    use crate::opportunity::{
-        CommenterDigest, project_comment_mentions_for_domain, refresh_v2_snapshot,
-        v2_read::read_detail,
-    };
 
     let env = environment("cu_consolidation", "consolidation").await;
     let l1_config: Uuid = sqlx::query_scalar(
@@ -1948,11 +1951,6 @@ async fn consolidates_duplicate_candidates_once_and_restores_opportunity_on_revo
             .iter()
             .all(|(_, state, _, _, authors, _)| state == "candidate" && *authors == 1)
     );
-    let digest = CommenterDigest::from_key(vec![7; 32]).unwrap();
-    project_comment_mentions_for_domain(&env.db, &digest, support::D)
-        .await
-        .unwrap();
-    refresh_v2_snapshot(&env.db, support::D).await.unwrap();
 
     setup::enable(&env.db, scope).await;
     consolidation_queue::tick(&env.db).await.unwrap();
@@ -1973,8 +1971,12 @@ async fn consolidates_duplicate_candidates_once_and_restores_opportunity_on_revo
     sqlx::query("UPDATE linggan_ai_task_setting SET current_config_ref=$1,revision=revision+1 WHERE task_key='comment_problem_consolidation'")
         .bind(revised).execute(&mut *tx).await.unwrap();
     tx.commit().await.unwrap();
-    let revision = sqlx::query_scalar("SELECT revision FROM linggan_ai_batch_control WHERE batch_ref=$1")
-        .bind(original).fetch_one(env.db.pool()).await.unwrap();
+    let revision =
+        sqlx::query_scalar("SELECT revision FROM linggan_ai_batch_control WHERE batch_ref=$1")
+            .bind(original)
+            .fetch_one(env.db.pool())
+            .await
+            .unwrap();
     let cancelled = crate::ai_foundation::batch_control::cancel_batch(
         &env.db,
         &crate::ai_foundation::batch_control::CancelBatch {
@@ -1984,18 +1986,31 @@ async fn consolidates_duplicate_candidates_once_and_restores_opportunity_on_revo
             reason: "SYNTHETIC replacement with the new configuration".into(),
             replacement_task_config_ref: Some(revised),
         },
-    ).await.unwrap();
+    )
+    .await
+    .unwrap();
     assert_eq!(cancelled.state, "cancelled");
 
-    let (first_tick, second_tick) = tokio::join!(consolidation_queue::tick(&env.db), consolidation_queue::tick(&env.db));
+    let (first_tick, second_tick) = tokio::join!(
+        consolidation_queue::tick(&env.db),
+        consolidation_queue::tick(&env.db)
+    );
     first_tick.unwrap();
     second_tick.unwrap();
     let (consolidation_batch, new_config): (Uuid, Uuid) = sqlx::query_as(
         "SELECT batch_ref,task_config_ref FROM linggan_comment_problem_consolidation_batch
          JOIN linggan_ai_batch USING(batch_ref) WHERE research_batch_ref=$1 AND registration_no=2",
-    ).bind(research_batch).fetch_one(env.db.pool()).await.unwrap();
+    )
+    .bind(research_batch)
+    .fetch_one(env.db.pool())
+    .await
+    .unwrap();
     assert_eq!(new_config, revised);
-    assert_eq!(queued().await, Some(original), "the first registration remains readable");
+    assert_eq!(
+        queued().await,
+        Some(original),
+        "the first registration remains readable"
+    );
     env.settle(consolidation_batch).await;
     consolidation_queue::tick(&env.db).await.unwrap();
     let count: i64 = sqlx::query_scalar(
@@ -2078,16 +2093,12 @@ async fn consolidates_duplicate_candidates_once_and_restores_opportunity_on_revo
                 && *authors == 2
                 && *works == 2)
     );
-    project_comment_mentions_for_domain(&env.db, &digest, support::D)
-        .await
-        .unwrap();
-    refresh_v2_snapshot(&env.db, support::D).await.unwrap();
 
     let mention_author_count = async |problem: Uuid| {
         sqlx::query_scalar::<_, i64>(
-            "SELECT count(DISTINCT commenter_hash)
-             FROM linggan_opportunity_current_comment_mention
-             WHERE problem_ref=$1 AND excluded_reason IS NULL",
+            "SELECT count(DISTINCT ROW(platform,author_external_id))
+             FROM linggan_comment_problem_support
+             WHERE problem_ref=$1 AND author_external_id IS NOT NULL",
         )
         .bind(problem)
         .fetch_one(env.db.pool())
@@ -2095,11 +2106,6 @@ async fn consolidates_duplicate_candidates_once_and_restores_opportunity_on_revo
         .unwrap()
     };
     assert_eq!(mention_author_count(winner).await, 2);
-    let redirected_detail = read_detail(&env.db, support::D, loser, "current")
-        .await
-        .unwrap();
-    assert_eq!(redirected_detail["problemRef"], json!(winner));
-    assert_eq!(redirected_detail["redirectedFrom"], json!(loser));
     // Filtering the directory by the merged-away Problem lists the winner's supporting comments.
     crate::comment_study_catalog::refresh_clean_cache(&env.db, support::D, 200)
         .await
@@ -2134,7 +2140,7 @@ async fn consolidates_duplicate_candidates_once_and_restores_opportunity_on_revo
     assert_eq!(merged.len(), 2, "{merged:?}");
     assert_eq!(problem_ids(loser).await, merged);
     let active_loser_support: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM linggan_opportunity_current_comment_mention WHERE problem_ref=$1",
+        "SELECT count(*) FROM linggan_comment_problem_support WHERE problem_ref=$1",
     )
     .bind(loser)
     .fetch_one(env.db.pool())
@@ -2179,30 +2185,24 @@ async fn consolidates_duplicate_candidates_once_and_restores_opportunity_on_revo
         "revoked"
     );
     assert!(runs["reviewDefinitions"][winner.to_string()].is_null());
-    assert_eq!(runs["reviewDefinitions"][loser.to_string()]["current"], true);
+    assert_eq!(
+        runs["reviewDefinitions"][loser.to_string()]["current"],
+        true
+    );
     assert!(
         super::read_problem(&env.db, support::D, loser)
             .await
             .is_ok()
     );
-    project_comment_mentions_for_domain(&env.db, &digest, support::D)
-        .await
-        .unwrap();
-    refresh_v2_snapshot(&env.db, support::D).await.unwrap();
     assert_eq!(mention_author_count(loser).await, 1);
     // After the revoke the loser stands alone again as a single-author candidate; the winner's
-    // defining source is withdrawn, so its filter reads as an unreadable Problem, and V2 detail
-    // only exposes formal problems (no redirect and below formal threshold).
+    // defining source is withdrawn, so its filter reads as an unreadable Problem.
     assert_eq!(problem_ids(loser).await.len(), 1);
     assert!(problem_ids(winner).await.is_empty());
     let restored_problem = super::read_problem(&env.db, support::D, loser)
         .await
         .unwrap();
     assert_ne!(restored_problem["label"], "需求来源已撤回");
-    assert!(matches!(
-        read_detail(&env.db, support::D, loser, "current").await,
-        Err(crate::opportunity::v2_read::ReadError::Problem)
-    ));
     sqlx::query(
         "INSERT INTO linggan_material_comment_restriction(content_public_ref,comment_external_id,reason)
          SELECT source.content_public_ref,source.comment_external_id,'synthetic definition withdrawal'
@@ -2212,17 +2212,9 @@ async fn consolidates_duplicate_candidates_once_and_restores_opportunity_on_revo
          WHERE definition.problem_ref=$1",
     )
     .bind(loser).execute(env.db.pool()).await.unwrap();
-    project_comment_mentions_for_domain(&env.db, &digest, support::D)
-        .await
-        .unwrap();
-    refresh_v2_snapshot(&env.db, support::D).await.unwrap();
     assert!(matches!(
         super::read_problem(&env.db, support::D, loser).await,
         Err(crate::ai_foundation::store::FoundationError::NotFound)
-    ));
-    assert!(matches!(
-        read_detail(&env.db, support::D, loser, "current").await,
-        Err(crate::opportunity::v2_read::ReadError::Problem)
     ));
 }
 
@@ -2490,7 +2482,11 @@ async fn targets_skipped_for_an_oversized_catalog_wait_and_return() {
             None
         )]
     );
-    assert_eq!(env.results().await.len(), 1, "the skipped unit wrote no result");
+    assert_eq!(
+        env.results().await.len(),
+        1,
+        "the skipped unit wrote no result"
+    );
 
     // The never-attempted targets return to their selection and wait for the catalog.
     automation::tick(db).await.unwrap();
@@ -2573,7 +2569,11 @@ async fn targets_skipped_for_an_oversized_catalog_wait_and_return() {
         .as_array()
         .unwrap()
         .len();
-    assert_eq!(shown, 1 + fillers as usize, "merged duplicates are not shown");
+    assert_eq!(
+        shown,
+        1 + fillers as usize,
+        "merged duplicates are not shown"
+    );
 }
 
 /// Re-admission is narrow: only a scheduled target whose own submitted unit was skipped with
@@ -2616,7 +2616,10 @@ async fn only_a_scheduled_unattempted_catalog_skip_is_readmitted() {
         ("scope-manual", "manual"),
         ("scope-switch", "switch"),
     ] {
-        sources.push(env.comment(name, id, "我家孩子要催促才动笔", "reader-a").await);
+        sources.push(
+            env.comment(name, id, "我家孩子要催促才动笔", "reader-a")
+                .await,
+        );
     }
     sqlx::query("UPDATE linggan_comment_research_automation SET next_run_at=scope_001_now() WHERE domain_ref=$1")
         .bind(domain).execute(db.pool()).await.unwrap();
@@ -2653,7 +2656,14 @@ async fn only_a_scheduled_unattempted_catalog_skip_is_readmitted() {
         assert_eq!(changed.rows_affected(), 1);
     };
     // A skip that is not a catalog skip stays terminal.
-    finish(scheduled, works[0], "skipped", "ai_source_unavailable", None).await;
+    finish(
+        scheduled,
+        works[0],
+        "skipped",
+        "ai_source_unavailable",
+        None,
+    )
+    .await;
     // A unit that reached the provider is not "never attempted", whatever its code.
     let finished_call: Uuid = sqlx::query_scalar(
         "SELECT invocation_ref FROM linggan_model_invocation WHERE finished_at IS NOT NULL LIMIT 1",
@@ -2661,16 +2671,36 @@ async fn only_a_scheduled_unattempted_catalog_skip_is_readmitted() {
     .fetch_one(db.pool())
     .await
     .unwrap();
-    finish(scheduled, works[1], "skipped", "comment_catalog_too_large", Some(finished_call))
-        .await;
+    finish(
+        scheduled,
+        works[1],
+        "skipped",
+        "comment_catalog_too_large",
+        Some(finished_call),
+    )
+    .await;
     // The scheduled unit was cancelled; a later manual batch for the same comment is the one
     // skipped for the catalog, and it is not the target's submission.
     finish(scheduled, works[2], "cancelled", "batch_cancelled", None).await;
     let (_, manual) = env.run(&[selection(works[2], sources[2])], false).await;
     assert_ne!(manual, scheduled);
-    finish(manual, works[2], "skipped", "comment_catalog_too_large", None).await;
+    finish(
+        manual,
+        works[2],
+        "skipped",
+        "comment_catalog_too_large",
+        None,
+    )
+    .await;
     // The control: a scheduled, unattempted catalog skip.
-    finish(scheduled, works[3], "skipped", "comment_catalog_too_large", None).await;
+    finish(
+        scheduled,
+        works[3],
+        "skipped",
+        "comment_catalog_too_large",
+        None,
+    )
+    .await;
 
     let untouched = |state: (String, Option<String>, Option<Uuid>)| {
         assert_eq!(state, ("submitted".to_owned(), None, Some(scheduled)));

@@ -165,3 +165,24 @@ fn o01_to_o13() {
         }
     }
 }
+
+#[tokio::test]
+#[ignore = "requires a disposable migrated snapshot"]
+async fn replay() {
+    let url = std::env::var("INSIGHTS_PROOF_URL").unwrap();
+    let target = url::Url::parse(&url).unwrap();
+    assert!(matches!(target.host_str(), Some("127.0.0.1" | "localhost")));
+    assert!(target.path().starts_with("/insights_"));
+    let db = linggan_storage_postgres::Database::connect(&url)
+        .await
+        .unwrap();
+    for _ in 0..100 {
+        advance(&db, None).await.unwrap();
+        if !sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT FROM insights_projection_run WHERE stage IN ('queued','running')) OR EXISTS(SELECT FROM insights_dirty)").fetch_one(db.pool()).await.unwrap(){
+   let blocked:i64=sqlx::query_scalar("SELECT count(*) FROM insights_comment_plan p JOIN insights_unavailable_content x USING(content_public_ref) WHERE status<>'cancelled'").fetch_one(db.pool()).await.unwrap();
+   assert_eq!(blocked,0);
+   return;
+  }
+    }
+    panic!("projection did not catch up");
+}

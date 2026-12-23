@@ -103,6 +103,7 @@ pub async fn comparison_materials_in(
     for work in works {
         scope::require_work(tx, request, *work, cutoff).await?;
     }
+    require_research_scope(tx, request, works, cutoff).await?;
     let mut source = read_in(tx, works, cutoff).await?;
     works
         .iter()
@@ -110,12 +111,36 @@ pub async fn comparison_materials_in(
         .collect()
 }
 
+// A target is sufficient for manual inspection. Comparisons and similar-note
+// recommendations also require live eligibility for every participating work.
+async fn require_research_scope(
+    tx: &mut Transaction<'_, Postgres>,
+    request: &Scope,
+    works: &[Uuid],
+    cutoff: &str,
+) -> Result<(), Error> {
+    let allowed: bool = sqlx::query_scalar(
+        "SELECT count(DISTINCT content_public_ref)=cardinality($1::uuid[])
+         FROM insights_research_usage WHERE content_public_ref=ANY($1)
+           AND ($2::uuid IS NULL OR domain_ref=$2) AND created_at<=$3::timestamptz",
+    )
+    .bind(works)
+    .bind(request.domain_ref)
+    .bind(cutoff)
+    .fetch_one(&mut **tx)
+    .await?;
+    if !allowed {
+        return Err(Error::NotFound);
+    }
+    Ok(())
+}
+
 async fn read_in(
     tx: &mut Transaction<'_, Postgres>,
     works: &[Uuid],
     cutoff: &str,
 ) -> Result<BTreeMap<Uuid, DossierView>, Error> {
-    let dossiers = research_dossier::read_in(tx, works, cutoff).await?;
+    let dossiers = research_dossier::read_corpus_in(tx, works, cutoff).await?;
     Ok(dossiers
         .into_iter()
         .map(|(work, dossier)| {
@@ -233,6 +258,7 @@ pub async fn related_works(
 ) -> Result<RelatedWorks, Error> {
     let (mut tx, cutoff) = scope::begin(database, request).await?;
     scope::require_work(&mut tx, request, work, &cutoff).await?;
+    require_research_scope(&mut tx, request, &[work], &cutoff).await?;
     let creator: bool = sqlx::query_scalar(
         "SELECT target_kind='creator' FROM collection_observation_target WHERE target_ref=$1",
     )
@@ -251,7 +277,7 @@ pub async fn related_works(
          JOIN collection_observation_target target ON target.identity_key=author.author_external_id \
            AND target.platform=author.platform AND target.target_kind='creator' \
          WHERE target.target_ref=$1 AND author.content_public_ref<>$3 \
-           AND EXISTS(SELECT 1 FROM linggan_material_domain_usage usage \
+           AND EXISTS(SELECT 1 FROM insights_research_usage usage \
              JOIN linggan_runtime_capture_package package USING(package_ref) \
              JOIN linggan_runtime_submission_receipt receipt USING(package_ref) \
              WHERE usage.content_public_ref=author.content_public_ref \

@@ -89,7 +89,7 @@ pub struct CreateRun {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub comment_target: Option<i32>,
 }
-fn hash<T: Serialize>(v: &T) -> Result<String, RunError> {
+pub(crate) fn hash<T: Serialize>(v: &T) -> Result<String, RunError> {
     let bytes = serde_json::to_vec(v).map_err(|_| RunError::Invalid("invalid_request"))?;
     Ok(Sha256::digest(bytes)
         .iter()
@@ -449,10 +449,20 @@ pub(crate) async fn admit_stage(
     let target: Uuid = r.get("execution_target_ref");
     let domain: Uuid = r.get("domain_ref");
     let auth: Uuid = r.get("authorization_ref");
-    let known: Vec<String> = if stage == "comments" {
-        sqlx::query_scalar("SELECT DISTINCT COALESCE(record.value->'payload'->>'commentId',record.value->'payload'->>'id') FROM collection_run_package p JOIN linggan_runtime_capture_package raw USING(package_ref) CROSS JOIN LATERAL jsonb_array_elements(raw.payload->'records') record(value) JOIN linggan_material_content c ON c.platform=raw.platform AND c.content_external_id=record.value->'sourceObject'->>'externalId' WHERE p.run_ref=$1 AND c.public_ref=$2 AND raw.package_kind IN('comments','replies') AND COALESCE(record.value->'payload'->>'commentId',record.value->'payload'->>'id','')<>'' ORDER BY 1").bind(run).bind(work).fetch_all(&mut **tx).await?
+    let automatic = r.get::<Option<String>, _>("discovery_reason").as_deref()
+        == Some(crate::incremental_comments::MARKER);
+    if automatic && !crate::incremental_comments::allowed(tx, run, None).await? {
+        return Ok(());
+    }
+    let (known, captured) = if automatic && stage == "comments" {
+        crate::incremental_comments::progress(tx, run, work.ok_or(RunError::Invalid("work_required"))?).await?
+    } else if stage == "comments" {
+        let ids: Vec<String> =
+        sqlx::query_scalar("SELECT DISTINCT COALESCE(record.value->'payload'->>'commentId',record.value->'payload'->>'id') FROM collection_run_package p JOIN linggan_runtime_capture_package raw USING(package_ref) CROSS JOIN LATERAL jsonb_array_elements(raw.payload->'records') record(value) JOIN linggan_material_content c ON c.platform=raw.platform AND c.content_external_id=record.value->'sourceObject'->>'externalId' WHERE p.run_ref=$1 AND c.public_ref=$2 AND raw.package_kind IN('comments','replies') AND COALESCE(record.value->'payload'->>'commentId',record.value->'payload'->>'id','')<>'' ORDER BY 1").bind(run).bind(work).fetch_all(&mut **tx).await?;
+        let count = ids.len() as i64;
+        (ids, count)
     } else {
-        Vec::new()
+        (Vec::new(), 0)
     };
     let mode: String = r.get("comment_mode");
     let sample = mode == "sample_30";
@@ -463,7 +473,7 @@ pub(crate) async fn admit_stage(
     } else if sample {
         30 - known.len().min(30) as i32
     } else if let Some(target) = comment_target {
-        (i64::from(target) - known.len() as i64).clamp(0, 30) as i32
+        (i64::from(target) - captured).clamp(0, 30) as i32
     } else {
         30
     };
@@ -492,7 +502,7 @@ pub(crate) async fn admit_stage(
             work.map(|v| v.to_string())
                 .unwrap_or_else(|| "discovery".into())
         ),
-        "person",
+        if automatic { "agent" } else { "person" },
         Some(domain),
         &materials,
         Some(auth),

@@ -127,8 +127,6 @@ async fn load_scoped_inputs_in(
             use crate::comment_study_source::StudySourceRole;
             if work.usage_roles.iter().any(|role| role == "primary") {
                 Some((work.work_ref, StudySourceRole::Primary))
-            } else if work.usage_roles.iter().any(|role| role == "reference") {
-                Some((work.work_ref, StudySourceRole::Reference))
             } else {
                 None
             }
@@ -277,7 +275,9 @@ async fn load_material_scope_in(
     as_of: Option<&str>,
 ) -> Result<creator_discovery::DiscoveryData, ResearchError> {
     let works = work_refs.ok_or(ResearchError::Invalid("frozen_scope_required"))?;
-    creator_discovery::load_topic_materials_for_works_at_in(tx, domain, works, as_of)
+    let allowed:Vec<Uuid>=sqlx::query_scalar("SELECT DISTINCT content_public_ref FROM insights_research_usage WHERE domain_ref=$1 AND role='primary' AND content_public_ref=ANY($2)")
+        .bind(domain).bind(works).fetch_all(&mut **tx).await?;
+    creator_discovery::load_topic_materials_for_works_at_in(tx, domain, &allowed, as_of)
         .await
         .map_err(|error| match error {
             creator_discovery::DiscoveryError::Database(error) => ResearchError::Database(error),

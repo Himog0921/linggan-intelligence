@@ -101,24 +101,11 @@ async fn registered_page_returns_the_react_entry_with_local_guard_headers() {
 }
 
 #[tokio::test]
-async fn opportunity_entry_remains_available_when_disabled() {
-    let dist = synthetic_dist(None, true);
-    let disabled = web(dist.clone(), "unknown");
+async fn retired_weekly_entry_is_not_registered() {
+    let router = web(synthetic_dist(None, true), "unknown");
     assert_eq!(
-        send(disabled, "/opportunity", "127.0.0.1:3000").await.0,
-        StatusCode::OK
-    );
-    let mut config = WebAppConfig::new(dist, "unknown");
-    config.opportunity_enabled = true;
-    assert_eq!(
-        send(
-            routes_for(config),
-            "/opportunity?domain=synthetic",
-            "127.0.0.1:3000"
-        )
-        .await
-        .0,
-        StatusCode::OK
+        send(router, "/opportunity", "127.0.0.1:3000").await.0,
+        StatusCode::NOT_FOUND
     );
 }
 
@@ -518,6 +505,7 @@ async fn health_reports_the_frontend_build() {
     assert_eq!(
         health["webApp"]["pages"],
         json!([
+            "/insights/discovery",
             "/login",
             "/cli",
             "/invite/accept",

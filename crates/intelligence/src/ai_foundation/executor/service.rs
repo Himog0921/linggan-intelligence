@@ -25,9 +25,8 @@ mod content_understanding;
 mod content_understanding_deep;
 mod creator_account_research;
 mod creator_research;
-mod opportunity_sync;
-mod ops_title_label;
 mod operating_direction;
+mod ops_title_label;
 mod research_call;
 mod returned;
 mod topic_assignment_unit;
@@ -56,16 +55,17 @@ pub async fn run(
     let mut session = ExecutorSession::acquire(&db, source_revision, concurrency).await?;
     let fence = session.fence();
     let (work_db, work_drain) = (db.clone(), drain.clone());
-    let opportunity_sync = (!selected_collection_run::configured())
-        .then(opportunity_sync::OpportunitySync::from_environment)
-        .flatten();
     // Read-only readiness evaluation; it stops on drain and is aborted when this set drops,
     // on every return path. Its failure never fails the executor.
     let mut readiness = JoinSet::new();
     if !selected_collection_run::configured() {
         // One dedicated connection: the executor's own pool is never borrowed.
         let own = db.dedicated(1, Duration::from_secs(2));
-        readiness.spawn(crate::automation_readiness::run(own, drain.clone(), "ai_executor"));
+        readiness.spawn(crate::automation_readiness::run(
+            own,
+            drain.clone(),
+            "ai_executor",
+        ));
     }
     let g4_selection = (!selected_collection_run::configured())
         .then(topic_g4::configured)
@@ -89,7 +89,8 @@ pub async fn run(
                 }
             }
             if let Some(selection) = g4_selection
-                && let Err(error) = topic_g4::run(g4_db, selection, g4_adapter, idle, g4_drain).await
+                && let Err(error) =
+                    topic_g4::run(g4_db, selection, g4_adapter, idle, g4_drain).await
             {
                 eprintln!("topic G4 shared queue deferred: {error}");
             }
@@ -107,7 +108,6 @@ pub async fn run(
             secrets,
             adapter,
             work_drain,
-            opportunity_sync,
             g4_idle,
         )
         .await
@@ -152,17 +152,12 @@ async fn work_loop(
     secrets: Arc<dyn ModelSecretStore>,
     adapter: PiAdapter,
     drain: ModelWorkerDrain,
-    opportunity_sync: Option<Arc<opportunity_sync::OpportunitySync>>,
     g4_idle: Option<watch::Sender<bool>>,
 ) -> Result<(), ExecutorError> {
     let mut tasks = JoinSet::new();
     let mut corpus_jobs = JoinSet::new();
     corpus_jobs.spawn(scan_corpus_automation(db.clone(), drain.clone(), false));
     corpus_jobs.spawn(scan_corpus_automation(db.clone(), drain.clone(), true));
-    let mut opportunity_jobs = JoinSet::new();
-    let mut opportunity_weekly_jobs = JoinSet::new();
-    let mut next_opportunity_weekly = Instant::now();
-    let opportunity_weekly_enabled = opportunity_sync.is_some();
     let mut selection_jobs = JoinSet::new();
     let mut lens_jobs = JoinSet::new();
     let mut vector_jobs = JoinSet::new();
@@ -200,16 +195,6 @@ async fn work_loop(
                     drain.request();
                 }
             },
-            result=opportunity_jobs.join_next(),if !opportunity_jobs.is_empty()=>{
-                if let Some(Err(error)) = result {
-                    eprintln!("opportunity v2 snapshot task interrupted: {error}");
-                }
-            },
-            result=opportunity_weekly_jobs.join_next(),if !opportunity_weekly_jobs.is_empty()=>{
-                if let Some(Err(error)) = result {
-                    eprintln!("opportunity v2 weekly selection interrupted: {error}");
-                }
-            },
             result=lens_jobs.join_next(),if !lens_jobs.is_empty()=>{
                 if let Some(Err(error))=result {
                     eprintln!("content lens refresh interrupted: {error}");
@@ -226,29 +211,7 @@ async fn work_loop(
             },
             _=poll.tick()=>{
                 if drain.is_requested(){continue;}
-                if !scoped && opportunity_weekly_enabled && opportunity_weekly_jobs.is_empty()
-                    && Instant::now() >= next_opportunity_weekly
-                {
-                    next_opportunity_weekly = Instant::now() + Duration::from_secs(60);
-                    let db = db.clone();
-                    opportunity_weekly_jobs.spawn(async move {
-                        crate::opportunity::tick_weekly_selection(
-                            &db,
-                            Duration::from_secs(AI_LIMITS.drain_grace_seconds()),
-                        ).await;
-                    });
-                }
                 if !scoped && Instant::now() >= automation_scan {
-                    if opportunity_jobs.is_empty() && let Some(sync) = &opportunity_sync {
-                        let sync = sync.clone();
-                        let db = db.clone();
-                        let opportunity_drain = drain.clone();
-                        opportunity_jobs.spawn(async move {
-                            if !opportunity_drain.is_requested() {
-                                sync.run_v2_if_pending(&db).await;
-                            }
-                        });
-                    }
                     if lens_enabled && lens_jobs.is_empty() {
                         let lens_db = db.clone();
                         lens_jobs.spawn(async move {
@@ -273,7 +236,7 @@ async fn work_loop(
                     }
                     maintain_vectors(&mut vector_jobs, db, &adapter); automation_scan = Instant::now() + Duration::from_secs(5);
                 }
-                if let Err(error)=fill_slots(db,fence,concurrency,&mut tasks,&secrets,&adapter,&drain,&mut recovery,&opportunity_sync,lens_enabled).await{
+                if let Err(error)=fill_slots(db,fence,concurrency,&mut tasks,&secrets,&adapter,&drain,&mut recovery,lens_enabled).await{
                     failure.get_or_insert(error);drain.request();
                 }
                 if let Some(g4_idle) = &g4_idle {
@@ -343,10 +306,16 @@ async fn scan_corpus_automation(db: Database, drain: ModelWorkerDrain, topics: b
             _ = tick.tick() => {}
         }
         if topics {
-            if let Err(error) = crate::ai_foundation::topic_research_automation::tick(&db, &mut topic_cursor).await {
+            if let Err(error) =
+                crate::ai_foundation::topic_research_automation::tick(&db, &mut topic_cursor).await
+            {
                 eprintln!("topic automation scan deferred: {error}");
             }
-        } else if let Err(error) = crate::ai_foundation::content_understanding::automation_tick(&db, &mut understanding_cursor).await
+        } else if let Err(error) = crate::ai_foundation::content_understanding::automation_tick(
+            &db,
+            &mut understanding_cursor,
+        )
+        .await
         {
             eprintln!("content understanding automation scan deferred: {error}");
         }
@@ -361,7 +330,6 @@ async fn fill_slots(
     adapter: &PiAdapter,
     drain: &ModelWorkerDrain,
     recovery: &mut Instant,
-    opportunity_sync: &Option<Arc<opportunity_sync::OpportunitySync>>,
     lens_enabled: bool,
 ) -> Result<(), ExecutorError> {
     let recovering = Instant::now() >= *recovery;
@@ -387,12 +355,7 @@ async fn fill_slots(
             item.defer(db, "executor_draining").await?;
             break;
         }
-        let (db, secrets, adapter, opportunity_sync) = (
-            db.clone(),
-            secrets.clone(),
-            adapter.clone(),
-            opportunity_sync.clone(),
-        );
+        let (db, secrets, adapter) = (db.clone(), secrets.clone(), adapter.clone());
         tasks.spawn(async move {
             if topic_research::retire_queued_author_v6(&db, &item).await? {
                 return Ok(());
@@ -400,7 +363,7 @@ async fn fill_slots(
             if let Err(error) = super::budget::preflight(&db, &item).await {
                 return super::preparation::handle(&db, &item, error).await;
             }
-            let result = match item.task_key {
+            match item.task_key {
                 TaskKey::ContentUnderstanding => {
                     content_understanding::execute(&db, &item, secrets.as_ref(), &adapter).await
                 }
@@ -428,7 +391,14 @@ async fn fill_slots(
                 }
                 TaskKey::CommentProblemConsolidation => {
                     let mode = ConsolidationMode::configured();
-                    comment_problem_consolidation::execute(&db, &item, secrets.as_ref(), &adapter, mode).await
+                    comment_problem_consolidation::execute(
+                        &db,
+                        &item,
+                        secrets.as_ref(),
+                        &adapter,
+                        mode,
+                    )
+                    .await
                 }
                 TaskKey::CommentUnderstanding => {
                     comment_understanding::execute(&db, &item, secrets.as_ref(), &adapter).await
@@ -437,7 +407,8 @@ async fn fill_slots(
                     creator_research::execute(&db, &item, secrets.as_ref(), &adapter).await
                 }
                 TaskKey::TopicWorkResearchPoints => {
-                    topic_work_research_points::execute(&db, &item, secrets.as_ref(), &adapter).await
+                    topic_work_research_points::execute(&db, &item, secrets.as_ref(), &adapter)
+                        .await
                 }
                 TaskKey::TopicResearch => {
                     if matches!(
@@ -450,27 +421,7 @@ async fn fill_slots(
                     }
                 }
                 _ => Err(ExecutorError::Invalid),
-            };
-            if result.is_ok()
-                && let Some(sync) = opportunity_sync
-                && matches!(
-                    item.task_key,
-                    TaskKey::CommentUnderstanding | TaskKey::CommentProblemConsolidation
-                )
-            {
-                let succeeded = sqlx::query_scalar(
-                    "SELECT state='succeeded' FROM linggan_ai_batch_item_control WHERE item_ref=$1",
-                )
-                .bind(item.item_ref)
-                .fetch_one(db.pool())
-                .await;
-                match succeeded {
-                    Ok(true) => sync.request_v2(),
-                    Ok(false) => {}
-                    Err(error) => eprintln!("opportunity v2 publication check deferred: {error}"),
-                }
             }
-            result
         });
     }
     Ok(())

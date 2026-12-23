@@ -39,6 +39,7 @@ WITH cutoff AS (
  CROSS JOIN cutoff
  WHERE result.result IS NOT NULL AND r.method_version='comment-understanding.v1'
  AND COALESCE(pending.total,0)<8
+ AND EXISTS(SELECT 1 FROM insights_research_usage u WHERE u.domain_ref=r.domain_ref AND u.content_public_ref=r.work_ref AND u.role='primary')
  ORDER BY r.domain_ref,r.work_ref,m.comment_external_id,r.created_at DESC,r.request_ref DESC
 ), eligible AS (
  SELECT * FROM latest WHERE jsonb_array_length(result->'signals')>0

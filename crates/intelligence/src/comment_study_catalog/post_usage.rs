@@ -140,7 +140,7 @@ async fn record(database: &Database, command: &PostUsageCommand) -> Result<Value
         "SELECT EXISTS ( \
            SELECT 1 FROM linggan_material_comment comment \
            WHERE comment.content_public_ref = $1 AND comment.comment_external_id = $2 \
-             AND EXISTS (SELECT 1 FROM linggan_material_domain_usage usage \
+             AND EXISTS (SELECT 1 FROM insights_research_usage usage \
                          WHERE usage.content_public_ref = comment.content_public_ref \
                            AND usage.domain_ref = $3))",
     )

@@ -1733,7 +1733,7 @@ it('keeps an uncertain writing request but hides a late result after experience 
 it('keeps creation under operations with one breadcrumb and the desk entry in the draft rail', async () => {
   show(); await screen.findByLabelText('正文第 1 段');
   const primary = screen.getByRole('navigation', { name: '一级导航' });
-  expect(within(primary).getAllByRole('link').map(link => link.getAttribute('href'))).toEqual(['/topics', '/corpus', '/collection', '/ops']);
+  expect(within(primary).getAllByRole('link').map(link => link.getAttribute('href'))).toEqual(['/topics', '/corpus', '/insights', '/collection', '/ops']);
   expect(within(primary).getByRole('link', { name: /运营/ })).toHaveAttribute('aria-current', 'page');
   const sidebar = screen.getByRole('complementary', { name: '运营导航' });
   expect(within(sidebar).getByRole('link', { name: '我的创作' })).toHaveAttribute('aria-current', 'page');

@@ -4,12 +4,12 @@ WITH observations AS MATERIALIZED (
     SELECT
         comment.material_ref, comment.content_public_ref, comment.comment_external_id,
         comment.body_state, (comment.body_text IS NOT NULL) AS has_body, comment.created_at,
-        linggan_opportunity_observed_at(comment.observed_at) AS parsed_observed_at
+        linggan_material_observed_at(comment.observed_at) AS parsed_observed_at
     FROM linggan_material_comment comment
     JOIN linggan_material_content content ON content.public_ref = comment.content_public_ref
     JOIN linggan_runtime_capture_package package ON package.package_ref = comment.package_ref
     WHERE EXISTS (
-        SELECT 1 FROM linggan_material_domain_usage usage
+        SELECT 1 FROM insights_research_usage usage
         WHERE usage.content_public_ref = content.public_ref AND usage.domain_ref = $3
           AND ($4::timestamptz IS NULL OR (usage.use_kind = 'domain_research' AND usage.role = 'primary'))
     ) AND package.accepted_at <= COALESCE($5::timestamptz, scope_001_now())

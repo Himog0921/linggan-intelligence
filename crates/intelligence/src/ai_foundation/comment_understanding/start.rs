@@ -377,7 +377,7 @@ async fn work_groups(
 ) -> Result<Vec<Value>, FoundationError> {
     let works: Vec<Uuid> = plan.report.works.keys().copied().collect();
     let in_domain: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT DISTINCT content_public_ref FROM linggan_material_domain_usage
+        "SELECT DISTINCT content_public_ref FROM insights_research_usage
          WHERE domain_ref=$1 AND content_public_ref=ANY($2::uuid[])",
     )
     .bind(domain)
@@ -440,7 +440,7 @@ async fn excluded_targets(
             "SELECT c.material_ref,c.content_public_ref,c.comment_external_id
              FROM linggan_material_comment c
              WHERE c.material_ref=ANY($2::uuid[]) AND EXISTS(
-               SELECT 1 FROM linggan_material_domain_usage u
+               SELECT 1 FROM insights_research_usage u
                WHERE u.content_public_ref=c.content_public_ref AND u.domain_ref=$1)",
         )
         .bind(domain)

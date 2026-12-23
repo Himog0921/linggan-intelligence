@@ -144,7 +144,7 @@ async fn impact(
                     "structure_member_outside_original_set",
                 ));
             }
-            let in_domain:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM linggan_material_domain_usage WHERE domain_ref=$1 AND content_public_ref=$2)").bind(plan.domain_ref).bind(m.work_public_ref).fetch_one(&mut **tx).await?;
+            let in_domain:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM insights_research_usage WHERE domain_ref=$1 AND content_public_ref=$2)").bind(plan.domain_ref).bind(m.work_public_ref).fetch_one(&mut **tx).await?;
             if !in_domain || !readable_refs.contains(&m.work_public_ref) {
                 return Err(TopicMapError::Invalid("structure_source_restricted"));
             }

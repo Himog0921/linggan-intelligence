@@ -1,4 +1,0 @@
-interface:
-  display_name: "灵感 · 选题复盘"
-  short_description: "按领域查看周选题、入选理由和发布记录，找出需要补充的证据"
-  default_prompt: "请用 $lgi-topics 查考研自习本周选题，解释第一条的入选依据。"

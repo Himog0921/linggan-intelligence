@@ -53,8 +53,8 @@ class Fixture(BaseHTTPRequestHandler):
             return self.reply(
                 {"member": {"role": self.server.role, "ref": A}, "researchDomains": [domain]}
             )
-        if p.endswith("/domains"):
-            return self.reply({"domains": [domain]})
+        if p == "/api/local/ops/creation/domains":
+            return self.reply({"items": [domain]})
         if p.endswith("/context"):
             return self.reply({"epoch": "demo"})
         if p.endswith("/target/" + TARGET):

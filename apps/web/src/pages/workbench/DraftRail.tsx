@@ -91,7 +91,7 @@ export function DraftRail({ drafts, ideas = [], status, currentId, onOpen, onOpe
               <span className="q-title">{item.title || '未命名稿件'}</span>
               <span className="q-meta">
                 <span>{item.ideaRef ? linkedIdea?.name ?? '选题读取中' : '无选题框'}</span>
-                {linkedIdea?.opportunityWithdrawn ? <span>已撤回</span> : null}
+                {linkedIdea?.sourceWithdrawn ? <span>已撤回</span> : null}
                 <span>{humanMoment(item.savedAt)}</span>
               </span>
               <span className="q-state"><span className={`dot ${GROUP_DOT[group.key]}`} />{stateText(item, check, group.key)}</span>

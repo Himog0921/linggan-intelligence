@@ -36,6 +36,7 @@ JOIN LATERAL (
     ORDER BY created_at DESC,request_ref DESC LIMIT 1
 ) current_core ON current_core.request_ref::text=w.input_refs#>>'{coverage,coreRef}'
 WHERE r.domain_ref NOT IN (SELECT domain_ref FROM full_domains)
+ AND EXISTS(SELECT 1 FROM insights_research_usage allowed WHERE allowed.domain_ref=r.domain_ref AND allowed.content_public_ref=w.work_ref AND allowed.role='primary')
   AND ($1::uuid IS NULL OR w.window_ref=$1)
   AND ($3::uuid IS NULL OR w.window_ref>$3)
   AND i.input_ref->>'collectionRunRef' IS NOT DISTINCT FROM $4::uuid::text

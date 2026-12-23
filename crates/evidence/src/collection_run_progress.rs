@@ -228,7 +228,17 @@ async fn reconcile_materials(
         let replies = packages
             .iter()
             .any(|p| p.get::<String, _>("package_kind") == "replies");
-        let captured:i64=sqlx::query_scalar("SELECT count(DISTINCT COALESCE(rec.value->'payload'->>'commentId',rec.value->'payload'->>'id')) FROM collection_run_package p JOIN linggan_runtime_capture_package raw USING(package_ref) CROSS JOIN LATERAL jsonb_array_elements(raw.payload->'records') rec(value) JOIN linggan_material_content c ON c.platform=raw.platform AND c.content_external_id=rec.value->'sourceObject'->>'externalId' WHERE p.run_ref=$1 AND c.public_ref=$2 AND raw.package_kind IN('comments','replies') AND COALESCE(rec.value->'payload'->>'commentId',rec.value->'payload'->>'id','')<>''").bind(run).bind(work).fetch_one(&mut **tx).await?;
+        if checkpoint["incrementalComments"] == true && discussion.is_some_and(|p| {
+            p.get::<serde_json::Value, _>("coverage")["target"]["commentCollection"]["targetIdentity"] != "matched"
+        }) {
+            sqlx::query("UPDATE collection_run_work SET gap_reason='discussion_partial_or_not_delivered' WHERE run_ref=$1 AND content_public_ref=$2").bind(run).bind(work).execute(&mut **tx).await?;
+            continue;
+        }
+        let captured = if checkpoint["incrementalComments"] == true {
+            crate::incremental_comments::progress(tx, run, work).await?.1
+        } else {
+            sqlx::query_scalar::<_, i64>("SELECT count(DISTINCT COALESCE(rec.value->'payload'->>'commentId',rec.value->'payload'->>'id')) FROM collection_run_package p JOIN linggan_runtime_capture_package raw USING(package_ref) CROSS JOIN LATERAL jsonb_array_elements(raw.payload->'records') rec(value) JOIN linggan_material_content c ON c.platform=raw.platform AND c.content_external_id=rec.value->'sourceObject'->>'externalId' WHERE p.run_ref=$1 AND c.public_ref=$2 AND raw.package_kind IN('comments','replies') AND COALESCE(rec.value->'payload'->>'commentId',rec.value->'payload'->>'id','')<>''").bind(run).bind(work).fetch_one(&mut **tx).await?
+        };
         let complete = discussion.is_some_and(|p| {
             let coverage: serde_json::Value = p.get("coverage");
             let receipt = &coverage["target"]["commentCollection"];

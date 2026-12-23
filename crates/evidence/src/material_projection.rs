@@ -335,8 +335,8 @@ async fn enrich_discovery_batch(
          JOIN linggan_runtime_task task ON task.task_id=package.task_id \
          LEFT JOIN linggan_runtime_submission_receipt receipt ON receipt.package_ref=package.package_ref \
          WHERE finding.content_public_ref=ANY($1) AND package.accepted_at <= $2::timestamptz \
-           AND finding.created_at <= $2::timestamptz AND linggan_opportunity_observed_at(finding.observed_at) IS NOT NULL \
-         ORDER BY finding.content_public_ref,linggan_opportunity_observed_at(finding.observed_at) DESC,finding.created_at DESC), \
+           AND finding.created_at <= $2::timestamptz AND linggan_material_observed_at(finding.observed_at) IS NOT NULL \
+         ORDER BY finding.content_public_ref,linggan_material_observed_at(finding.observed_at) DESC,finding.created_at DESC), \
          retained AS (SELECT package_ref,count(*) AS retained_count FROM linggan_material_discovery_finding \
              WHERE package_ref IN(SELECT package_ref FROM latest) GROUP BY package_ref) \
          SELECT latest.*,retained.retained_count FROM latest JOIN retained USING(package_ref)"
@@ -905,7 +905,7 @@ pub async fn material_projection_schema_is_ready(database: &Database) -> Result<
                 AND to_regclass('linggan_material_comment_current') IS NOT NULL \
                 AND to_regclass('linggan_creator_discovery_threshold') IS NOT NULL \
                 AND to_regproc('linggan_material_content_author_at') IS NOT NULL \
-                AND to_regprocedure('linggan_opportunity_observed_at(text)') IS NOT NULL",
+                AND to_regprocedure('linggan_material_observed_at(text)') IS NOT NULL",
     )
     .fetch_one(database.pool())
     .await?;
@@ -926,11 +926,9 @@ pub async fn material_projection_schema_is_ready(database: &Database) -> Result<
                 AND EXISTS (SELECT 1 FROM linggan_local_schema_migration \
                             WHERE migration_id = '0115_creator_discovery') \
                 AND EXISTS (SELECT 1 FROM linggan_local_schema_migration \
-                            WHERE migration_id = '0204_opportunity_comment_eligibility') \
-                AND EXISTS (SELECT 1 FROM linggan_local_schema_migration \
-                            WHERE migration_id = '0218_opportunity_author_observation_time') \
-                AND EXISTS (SELECT 1 FROM linggan_local_schema_migration \
                             WHERE migration_id = '0219_comment_current_safe_observation') \
+                AND EXISTS (SELECT 1 FROM linggan_local_schema_migration \
+                            WHERE migration_id = '0294_material_and_creation_sources') \
                 AND EXISTS (SELECT 1 FROM information_schema.columns \
                             WHERE table_schema=current_schema() \
                               AND table_name='linggan_material_content_detail' \

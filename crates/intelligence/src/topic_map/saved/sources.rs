@@ -273,7 +273,7 @@ async fn qualified_comment_texts(
     if works.is_empty() {
         return Ok(HashMap::new());
     }
-    let rows = sqlx::query("SELECT content_public_ref,bool_or(role='primary') AS primary_role FROM linggan_material_domain_usage WHERE domain_ref=$1 AND content_public_ref=ANY($2) AND role IN('primary','reference') GROUP BY content_public_ref")
+    let rows = sqlx::query("SELECT content_public_ref,bool_or(role='primary') AS primary_role FROM insights_research_usage WHERE domain_ref=$1 AND content_public_ref=ANY($2) AND role IN('primary','reference') GROUP BY content_public_ref")
         .bind(domain).bind(&works).fetch_all(&mut **tx).await?;
     let selections: Vec<_> = rows
         .iter()

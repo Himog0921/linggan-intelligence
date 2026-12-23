@@ -8,6 +8,7 @@ latest AS (
  JOIN linggan_topic_research_automation a ON a.domain_ref=r.domain_ref AND a.enabled
  JOIN observation_domain d ON d.domain_ref=r.domain_ref AND d.status='active'
  WHERE w.input_refs->>'inputContract'='topic-map.core-source.v1'
+ AND EXISTS(SELECT 1 FROM insights_research_usage allowed WHERE allowed.domain_ref=r.domain_ref AND allowed.content_public_ref=w.work_ref AND allowed.role='primary')
   AND w.input_refs->>'methodVersion'=ANY($1::text[])
   -- A v7 decision supersedes a legacy decision for the same base Core.
   -- Keep the v6 result available as a research-points fallback.

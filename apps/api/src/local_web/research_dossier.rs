@@ -28,7 +28,7 @@ async fn ensure_scope(
     work: Uuid,
     domain: Option<Uuid>,
 ) -> Result<(), Response> {
-    let exists:Result<bool,_>=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM linggan_material_content c WHERE c.public_ref=$1 AND ($2::uuid IS NULL OR EXISTS(SELECT 1 FROM linggan_material_domain_usage u WHERE u.content_public_ref=c.public_ref AND u.domain_ref=$2)))")
+    let exists:Result<bool,_>=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM linggan_material_content c WHERE c.public_ref=$1 AND EXISTS(SELECT 1 FROM insights_research_usage u WHERE u.content_public_ref=c.public_ref AND ($2::uuid IS NULL OR u.domain_ref=$2)))")
         .bind(work).bind(domain).fetch_one(db.pool()).await;
     match exists {
         Ok(true) => Ok(()),

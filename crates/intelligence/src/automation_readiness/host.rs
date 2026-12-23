@@ -1,7 +1,7 @@
 //! Periodic evaluation inside a long-running host process.
 use super::{
-    EvaluationContext, FeishuWebhookSender, Signal, SignalState, WEBHOOK_CHANNEL, alert, delivery,
-    evaluate, ledger, record_transitions,
+    FeishuWebhookSender, Signal, SignalState, WEBHOOK_CHANNEL, alert, delivery, evaluate, ledger,
+    record_transitions,
 };
 use crate::model_worker_drain::ModelWorkerDrain;
 use linggan_storage_postgres::Database;
@@ -50,7 +50,6 @@ pub async fn run(database: Database, drain: ModelWorkerDrain, evaluator: &'stati
         EVALUATION_INTERVAL,
     );
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    let context = EvaluationContext::from_environment();
     let mut notifier = alert::Notifier::from_environment();
     let sender = delivery::OsascriptSender;
     let webhook = FeishuWebhookSender::from_environment();
@@ -67,7 +66,6 @@ pub async fn run(database: Database, drain: ModelWorkerDrain, evaluator: &'stati
             "intervalSeconds": EVALUATION_INTERVAL.as_secs(),
             "notification": notifier.mode(),
             "webhookConfigured": webhook.is_some(),
-            "opportunityProjectionEnabled": context.opportunity_projection_enabled,
         })
     );
     while !drain.is_requested() {
@@ -76,7 +74,7 @@ pub async fn run(database: Database, drain: ModelWorkerDrain, evaluator: &'stati
             _ = stopping.changed() => break,
             _ = tick.tick() => {}
         }
-        let signals = debounce.filter(evaluate(&database, &context).await);
+        let signals = debounce.filter(evaluate(&database).await);
         let outcome = async {
             for transition in record_transitions(&database, &signals, evaluator).await? {
                 alert::log_transition(&transition);

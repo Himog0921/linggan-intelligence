@@ -125,8 +125,8 @@ class BatchServer(Fixture):
                 receipt["data"]["l1"]["state"] = "succeeded"
                 receipt["data"]["l1"]["sourceChanged"] = s.changed
             return self.reply(receipt)
-        if p.endswith("/domains"):
-            return self.reply({"domains": [{"domainRef": D, "name": "示例"}]})
+        if p == "/api/local/ops/creation/domains":
+            return self.reply({"items": [{"domainRef": D, "name": "示例"}]})
         return self.reply({}, 404)
 
     def do_POST(self):

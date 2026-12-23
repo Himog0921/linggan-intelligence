@@ -39,12 +39,12 @@ WITH cutoff AS (
            COALESCE(p.recent,0) AS pending_recent, COALESCE(p.historical,0) AS pending_historical
     FROM linggan_topic_research_automation a
     JOIN observation_domain d USING(domain_ref)
-    JOIN linggan_material_domain_usage usage USING(domain_ref)
+    JOIN insights_research_usage usage USING(domain_ref)
     LEFT JOIN pending p USING(domain_ref)
     CROSS JOIN cutoff CROSS JOIN cutover
     JOIN latest_core core ON core.work_ref=usage.content_public_ref
     LEFT JOIN researched prior ON prior.domain_ref=a.domain_ref AND prior.core_ref=core.request_ref::text
-    WHERE a.enabled AND d.status='active' AND usage.use_kind='domain_research'
+    WHERE a.enabled AND d.status='active' AND usage.role='primary'
       AND ($3::uuid IS NULL OR (a.domain_ref=$3 AND core.work_ref=ANY($4::uuid[])))
       AND COALESCE(p.total,0)<8
       AND NOT EXISTS(SELECT 1 FROM linggan_ai_control c WHERE c.scope_key IN('global','executor','task:topic_research') AND NOT c.enabled)

@@ -66,7 +66,7 @@ test('existing domain proof coverage is retained and unions across files', () =>
     ['crates/evidence/src/ocr_source.rs', ['material_reading', 'ocr_recognition']],
     ['apps/worker/tests/ocr_cleanup_postgres.rs', ['ai', 'material_reading']],
     ['scripts/test-research-dossier-postgres.sh', ['ai', 'web', 'web_real_chain']],
-    ['scripts/test-opportunity-postgres.sh', ['ai']],
+    ['scripts/test-insights-postgres.sh', ['ai']],
     ['scripts/runtime/prepare-web.sh', ['ai', 'web', 'web_real_chain']],
     ['scripts/local-runtime.sh', ['ai', 'ocr_recognition']],
     ['docs/design/lids/tokens.md', ['web']],
@@ -76,22 +76,22 @@ test('existing domain proof coverage is retained and unions across files', () =>
   assert.deepEqual(selected(['docs/README.md', 'apps/web/src/pages/topics/TopicsPage.tsx', 'crates/evidence/src/ocr_adoption.rs']), ['material_reading', 'web', 'web_real_chain', 'topic']);
 });
 
-test('opportunity changes retain the isolated PostgreSQL proof', () => {
+test('insights changes retain the isolated PostgreSQL proof', () => {
   for (const path of [
-    'crates/intelligence/src/opportunity/mentions.rs',
-    'crates/intelligence/tests/opportunity_mentions_postgres.rs',
-    'database/migrations/0211_opportunity_comment_mentions.sql',
-    'scripts/test-opportunity-postgres.sh',
-    'scripts/check-opportunity-clippy.mjs',
-    'scripts/check-opportunity-clippy.test.mjs',
+    'crates/intelligence/src/insights/semantic.rs',
+    'crates/intelligence/tests/material_time_postgres.rs',
+    'database/migrations/0294_material_and_creation_sources.sql',
+    'scripts/test-insights-postgres.sh',
+    'scripts/check-insights-clippy.mjs',
+    'scripts/check-insights-clippy.test.mjs',
   ]) assert.ok(selected([path]).includes('ai'), path);
   assert.match(
     readFileSync(join(root, '.github/workflows/ai-gen1-foundation.yml'), 'utf8'),
-    /bash scripts\/test-opportunity-postgres\.sh/,
+    /bash scripts\/test-insights-postgres\.sh/,
   );
   assert.match(
     readFileSync(join(root, '.github/workflows/ai-gen1-foundation.yml'), 'utf8'),
-    /node scripts\/check-opportunity-clippy\.mjs[\s\S]*bash scripts\/test-opportunity-postgres\.sh/,
+    /node scripts\/check-insights-clippy\.mjs[\s\S]*bash scripts\/test-insights-postgres\.sh/,
   );
 });
 
@@ -113,9 +113,7 @@ test('page-local UI changes avoid OCR and PostgreSQL proofs; shared and API chan
     ['apps/web/src/shared/api.ts', ['ocr_recognition', 'web', 'web_real_chain']],
     ['apps/web/src/pages/corpus/evidence/DossierSections.tsx', ['web', 'web_real_chain']],
     ['apps/web/src/pages/corpus/evidence/DossierUnderstanding.tsx', ['web', 'web_real_chain']],
-    ['apps/web/src/pages/opportunity/OpportunityDetail.tsx', ['web', 'web_real_chain']],
-    ['apps/web/test/e2e/opportunity-real-chain.mjs', ['web', 'web_real_chain']],
-    ['docs/opportunity/v2-demo/OpportunityV2.tsx', ['web']],
+    ['apps/web/src/pages/insights/InsightsDetail.tsx', ['web', 'web_real_chain']],
     ['apps/web/test/e2e/content-understanding-real-chain.mjs', ['web', 'web_real_chain']],
     ['apps/web/test/e2e/workbench-real-chain.mjs', ['web', 'web_real_chain']],
     ['apps/web/test/e2e/settings-real-chain.mjs', ['web', 'web_real_chain']],
@@ -168,11 +166,11 @@ test('every current browser script has an explicit proof or manual-only classifi
     'settings-trials-real-chain.mjs', 'topics-real-chain.mjs', 'workbench-real-chain.mjs',
     'login-lifecycle.mjs', 'shell-layout.mjs', 'topic-workspace-real-chain.mjs',
     'unified-research-real-chain.mjs', 'content-understanding-real-chain.mjs',
-    'opportunity-real-chain.mjs',
   ];
   const ocrAudit = ['ocr-recognition-real-chain.mjs'];
-  const webVisual = ['opportunity-v2-visual.mjs'];
+  const webVisual = ['insights-discovery.mjs'];
   const manualOnly = [
+    'insights-live.mjs', // Requires an isolated database restore and opt-in local accounts.
     'ops-visual.mjs', 'ops-content-lens.mjs', 'ops-content-lens-adjudication.mjs', 'team-member-scroll.mjs',
     'topics-performance.mjs', 'topics-pixels.py', 'topics-visual.mjs',
   ];

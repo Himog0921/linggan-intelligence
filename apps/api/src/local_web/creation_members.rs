@@ -175,14 +175,14 @@ async fn list(
     .fetch_all(&mut *tx).await.map_err(|_| unavailable())?;
     let withdrawn_ideas: std::collections::HashSet<_> = ideas
         .iter()
-        .filter(|idea| idea.opportunity_withdrawn)
+        .filter(|idea| idea.source_withdrawn)
         .map(|idea| idea.idea_ref)
         .collect();
     let works = drafts.iter().map(|draft| {
         let owner = owners.get(&draft.work_id).copied().flatten();
         json!({
             "workId": draft.work_id, "title": draft.title, "savedAt": draft.saved_at,
-            "opportunityWithdrawn": draft.idea_ref.is_some_and(|idea| withdrawn_ideas.contains(&idea)),
+            "sourceWithdrawn": draft.idea_ref.is_some_and(|idea| withdrawn_ideas.contains(&idea)),
             "ownership": ownership(owner, &member), "publishedRevisionId": draft.published_revision_id.filter(|_| owner == Some(member.member_ref)),
         })
     }).collect::<Vec<_>>();
@@ -244,7 +244,7 @@ fn plain(document: &WorkDocument) -> bool {
     manual == WorkDocument::default()
 }
 
-/// Member-owned drafts claimed from an opportunity pick carry a server-assigned `idea_ref`
+/// Member-owned drafts linked to a shared idea carry a server-assigned `idea_ref`
 /// (never an admin anchor's `idea_name`). Keep all other non-plain fields read-only.
 fn plain_member_draft(document: &WorkDocument) -> bool {
     let mut manual = document.clone();
@@ -307,8 +307,8 @@ async fn read(
     workbench::redact_revision_in(&mut tx, domain, &mut revision)
         .await
         .map_err(content_workbench_api::error)?;
-    let opportunity_withdrawn = match revision.document.idea_ref {
-        Some(idea) => !workbench::withdrawn_opportunity_ideas_in(&mut tx, domain, Some(idea))
+    let source_withdrawn = match revision.document.idea_ref {
+        Some(idea) => !workbench::withdrawn_ideas_in(&mut tx, domain, Some(idea))
             .await
             .map_err(content_workbench_api::error)?
             .is_empty(),
@@ -352,7 +352,7 @@ async fn read(
     Ok(Json(json!({
         "workId": work, "domainRef": domain, "revisionId": revision.id, "draft": draft,
         "ownership": ownership(owner, &member), "editable": editable, "publications": publications,
-        "opportunityWithdrawn": opportunity_withdrawn,
+        "sourceWithdrawn": source_withdrawn,
     })))
 }
 
