@@ -266,7 +266,9 @@ CREATE TABLE upgrade_proof.direction_prompts AS SELECT version_ref FROM linggan_
  WHERE task_key IN ('direction_list_draft','direction_proposal');
 CREATE TABLE upgrade_proof.direction_configs AS SELECT task_config_ref FROM linggan_ai_task_config
  WHERE task_key IN ('direction_list_draft','direction_proposal');
-CREATE FUNCTION upgrade_proof.snapshot() RETURNS TABLE(table_name text,row_count bigint,row_hash text)
+CREATE TABLE upgrade_proof.original_embedding AS
+ SELECT s.current_config_ref,s.revision FROM linggan_ai_task_setting s WHERE task_key='comment_embedding';
+CREATE FUNCTION upgrade_proof.snapshot(strict_main boolean DEFAULT false) RETURNS TABLE(table_name text,row_count bigint,row_hash text)
  LANGUAGE plpgsql AS $$
 DECLARE entry record; predicate text; snapshot_row text;
 BEGIN
@@ -317,6 +319,24 @@ BEGIN
    WHEN entry.tablename='linggan_ai_task_setting' THEN
    $row$CASE WHEN task_key IN ('direction_list_draft','direction_proposal') THEN to_jsonb(row)-'current_config_ref'-'revision'-'updated_at' ELSE to_jsonb(row) END$row$
    ELSE 'to_jsonb(row)' END;
+  -- 0252 replaces the embedding handler and appends a seed config. Preserve
+  -- the original config and compare all fields other than the declared changes.
+  IF entry.tablename='linggan_ai_task' THEN
+   snapshot_row:='CASE WHEN task_key=''comment_embedding'' THEN to_jsonb(row)-''label''-''handler_contract''-''lifecycle'' ELSE '||snapshot_row||' END';
+  ELSIF entry.tablename='linggan_ai_task_setting' THEN
+   snapshot_row:='CASE WHEN task_key=''comment_embedding'' THEN to_jsonb(row)-''current_config_ref''-''revision''-''updated_at'' ELSE '||snapshot_row||' END';
+  ELSIF entry.tablename='linggan_ai_task_config' THEN
+   predicate:=predicate||' AND NOT (task_key=''comment_embedding'' AND execution_contract=''comment-embedding.local-wemm.v1'')';
+  ELSIF entry.tablename='linggan_ai_failure_code' THEN
+   predicate:=predicate||' AND code NOT IN (''topic_assignment_unit_invalid'',''topic_assignment_source_missing'',''topic_assignment_source_invalid'',''topic_work_research_points_invalid'',''topic_work_research_points_withheld'')';
+  ELSIF entry.tablename='collection_platform_dispatch_policy' THEN
+   predicate:='WHERE platform<>''douyin''';
+  END IF;
+  IF entry.tablename IN ('linggan_ai_task','linggan_ai_control','linggan_ai_task_round_state',
+                         'linggan_ai_prompt_version','linggan_ai_task_config','linggan_ai_task_setting','linggan_skill_binding')
+  THEN predicate:=predicate||' AND task_key IS DISTINCT FROM ''topic_work_research_points'''; END IF;
+  -- During the actual insights upgrade no exceptions for historical seeds apply.
+  IF strict_main THEN predicate:=''; snapshot_row:='to_jsonb(row)'; END IF;
   RETURN QUERY EXECUTE format(
    'SELECT %L::text,count(*),md5(COALESCE(string_agg((%s)::text,E''\n'' ORDER BY (%s)::text),'''')) FROM public.%I row %s',
    entry.tablename,snapshot_row,snapshot_row,entry.tablename,predicate);
@@ -331,11 +351,34 @@ DO $$ BEGIN
 END $$;
 SQL
   psql_in_container -Atc 'SELECT row_to_json(snapshot) FROM upgrade_proof.snapshot()' > "$proof_dir/upgrade-before.jsonl"
+  migrate_before_insights > "$proof_dir/upgrade-0293.log" 2>&1
+  psql_in_container -Atc 'SELECT row_to_json(snapshot) FROM upgrade_proof.snapshot(true)' > "$proof_dir/main-before.jsonl"
   migrate > "$proof_dir/upgrade-apply.log" 2>&1
+  psql_in_container -Atc 'SELECT row_to_json(snapshot) FROM upgrade_proof.snapshot(true)' > "$proof_dir/main-after.jsonl"
+  cmp "$proof_dir/main-before.jsonl" "$proof_dir/main-after.jsonl"
   psql_in_container -Atc 'SELECT row_to_json(snapshot) FROM upgrade_proof.snapshot()' > "$proof_dir/upgrade-after.jsonl"
   cmp "$proof_dir/upgrade-before.jsonl" "$proof_dir/upgrade-after.jsonl"
   psql_in_container > "$proof_dir/upgrade-assertions.log" 2>&1 <<'SQL'
 DO $$ BEGIN
+ IF NOT EXISTS(SELECT FROM upgrade_proof.original_embedding old
+  JOIN linggan_ai_task_setting s ON s.task_key='comment_embedding' AND s.revision=old.revision+1
+  JOIN linggan_ai_task t USING(task_key)
+  JOIN linggan_ai_task_config c ON c.task_config_ref=s.current_config_ref
+  WHERE t.handler_contract='comment-embedding.local-wemm.v1' AND t.lifecycle='active'
+  AND c.execution_contract=t.handler_contract AND c.budget_mode='unconfigured'
+  AND EXISTS(SELECT FROM linggan_ai_task_config WHERE task_config_ref=old.current_config_ref))
+ OR (SELECT count(*) FROM linggan_ai_failure_code WHERE code IN ('topic_assignment_unit_invalid',
+  'topic_assignment_source_missing','topic_assignment_source_invalid','topic_work_research_points_invalid',
+  'topic_work_research_points_withheld'))<>5
+ OR NOT EXISTS(SELECT FROM collection_platform_dispatch_policy WHERE platform='douyin' AND concurrent_cap=1)
+ OR NOT EXISTS(SELECT FROM linggan_ai_task_setting s JOIN linggan_ai_control ctl USING(task_key)
+  JOIN linggan_ai_task_config c ON c.task_config_ref=s.current_config_ref
+  JOIN linggan_ai_prompt_version v ON v.version_ref=c.prompt_version_ref
+  JOIN linggan_skill_binding b ON b.activation_config_ref=c.task_config_ref
+  JOIN linggan_ai_task_round_state r ON r.task_key=s.task_key
+  WHERE s.task_key='topic_work_research_points' AND NOT ctl.enabled AND c.budget_mode='unconfigured'
+    AND c.execution_contract='topic-map.work-research-points.v1' AND v.version_no=1)
+ THEN RAISE EXCEPTION 'expected_main_seed_or_history_missing'; END IF;
  IF (SELECT count(*) FROM linggan_ai_task WHERE lifecycle='retired' AND task_key IN
   ('topic_research_extract_review','topic_research_resolve','topic_research_resolve_review'))<>3
  THEN RAISE EXCEPTION 'topic_review_stages_not_retired'; END IF;
@@ -377,6 +420,8 @@ SQL
   migrate > "$proof_dir/upgrade-repeat.log" 2>&1
   psql_in_container -Atc 'SELECT row_to_json(snapshot) FROM upgrade_proof.snapshot()' > "$proof_dir/upgrade-repeat.jsonl"
   cmp "$proof_dir/upgrade-after.jsonl" "$proof_dir/upgrade-repeat.jsonl"
+  psql_in_container -Atc 'SELECT row_to_json(snapshot) FROM upgrade_proof.snapshot(true)' > "$proof_dir/main-repeat.jsonl"
+  cmp "$proof_dir/main-before.jsonl" "$proof_dir/main-repeat.jsonl"
   [[ "$(psql_in_container -Atc 'SELECT max(migration_id) FROM linggan_local_schema_migration')" == "$expected_head" ]] || exit 1
   python3 - "$proof_dir/result.json" <<'PY'
 import json,sys
