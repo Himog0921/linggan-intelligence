@@ -151,6 +151,25 @@ async fn qualified(
             }
             Err(_) => return Ok(false),
         };
+    // Approval cannot turn a published draft or a ledger citation into
+    // reusable model input. Recheck old templates when resolving their steps.
+    if crate::content_workbench_sources::published_revision(tx, revision_id).await?
+        || revision
+            .document
+            .excerpts
+            .iter()
+            .map(|e| &e.citation)
+            .chain(
+                revision
+                    .document
+                    .derived_sources
+                    .iter()
+                    .map(|d| &d.citation),
+            )
+            .any(|c| c.source_kind == workbench::SourceKind::OpsPublication)
+    {
+        return Ok(false);
+    }
     if !workbench::experience_fragments_available_in(tx, revision_id, &revision.document)
         .await
         .map_err(AssetsError::Workbench)?

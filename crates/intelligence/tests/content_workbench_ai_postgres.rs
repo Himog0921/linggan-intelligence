@@ -2437,6 +2437,21 @@ async fn ledger_citations_and_published_revisions_are_manual_only() {
     ));
     preview.citations.clear();
     ai::preview(&db, &preview).await.unwrap();
+    let steps = || creation_assets::CreateTemplate {
+        labels: None,
+        request_id: Uuid::new_v4(),
+        work_id: saved.work_id,
+        expected_revision: saved.revision.id,
+        steps: vec![
+            creation_assets::StructuralStep::Opening,
+            creation_assets::StructuralStep::Ending,
+        ],
+    };
+    let template = creation_assets::create_structural_template(&db, &steps())
+        .await
+        .unwrap()
+        .template;
+    assert!(template.source_available);
     creation_assets::link_publication(
         &db,
         saved.work_id,
@@ -2452,6 +2467,14 @@ async fn ledger_citations_and_published_revisions_are_manual_only() {
     assert!(matches!(
         ai::preview(&db, &preview).await,
         Err(ai::AiError::Source)
+    ));
+    let original = creation_assets::structural_template_history(&db, &template.code)
+        .await
+        .unwrap();
+    assert!(!original[0].source_available);
+    assert!(matches!(
+        creation_assets::create_structural_template(&db, &steps()).await,
+        Err(creation_assets::AssetsError::SourceUnavailable)
     ));
     assert!(read_work(&db, saved.work_id).await.is_ok());
 }

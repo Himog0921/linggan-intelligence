@@ -515,3 +515,58 @@ async fn late_ownership_removes_research_even_at_a_frozen_cutoff_without_erasing
         assert!(read_work_resource(&db, owned).await.unwrap().is_some());
     }
 }
+
+#[tokio::test]
+#[ignore = "isolated PostgreSQL, no collection dispatch"]
+async fn topic_research_cannot_deepen_a_late_owned_work() {
+    use linggan_intelligence::{
+        topic_map_research::ResearchError,
+        topic_map_research_collection::{CollectionCommand, apply_collection_command},
+    };
+    use uuid::{Uuid, uuid};
+    let db = database("topic_research_owned_scope").await;
+    let domain = uuid!("00000000-0000-4000-8000-000000000001");
+    let owned = uuid!("00000000-0000-4000-8000-000000000101");
+    let kept = uuid!("00000000-0000-4000-8000-000000000100");
+    sqlx::query(
+        "INSERT INTO insights_ownership_history(platform,native_id,publication_ref)
+                 VALUES ('xhs','work-1',gen_random_uuid())",
+    )
+    .execute(db.pool())
+    .await
+    .unwrap();
+    let target = Uuid::new_v4();
+    let deepen = |work| CollectionCommand::DeepenComments {
+        request_ref: Uuid::new_v4(),
+        domain_ref: domain,
+        topic_ref: None,
+        target_ref: target,
+        work_ref: work,
+        purpose: "合成评论研究".into(),
+        new_round: false,
+    };
+    let mixed = CollectionCommand::StartCollection {
+        request_ref: Uuid::new_v4(),
+        domain_ref: domain,
+        topic_ref: None,
+        target_ref: target,
+        work_refs: vec![kept, owned],
+        purpose: "合成混合研究".into(),
+        new_round: false,
+    };
+    for command in [deepen(owned), mixed] {
+        assert!(matches!(
+            apply_collection_command(&db, &command).await,
+            Err(ResearchError::Invalid("collection_source_unavailable"))
+        ));
+    }
+    assert!(matches!(
+        apply_collection_command(&db, &deepen(kept)).await,
+        Err(ResearchError::Invalid("collection_not_enabled"))
+    ));
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM linggan_topic_map_collection_round")
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
+}

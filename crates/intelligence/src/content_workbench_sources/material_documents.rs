@@ -142,7 +142,7 @@ pub(super) async fn read_comment_documents_in(
             }
             let work: Uuid = serde_json::from_value(context["workRef"].clone())
                 .map_err(|_| SourceError::Invalid)?;
-            if !research_dossier::creation_work_in_domain(tx, work, domain).await? {
+            if !comment_in_domain(tx, work, domain).await? {
                 return Err(SourceError::Unavailable);
             }
             let mut item = comment_item(source, None, &SourceField::CommentBody, &context)?;

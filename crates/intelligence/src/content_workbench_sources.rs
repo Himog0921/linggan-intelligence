@@ -403,6 +403,35 @@ pub async fn qualify_citations(
     }
     Ok(statuses)
 }
+// Work-level reference permission permits expression study, not the reuse of
+// reader testimony. Both direct anchors and the batch reader use the request domain.
+async fn comment_in_domain(
+    tx: &mut Transaction<'_, Postgres>,
+    work: Uuid,
+    domain: Uuid,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS(SELECT FROM insights_research_usage
+         WHERE content_public_ref=$1 AND domain_ref=$2 AND role='primary')",
+    )
+    .bind(work)
+    .bind(domain)
+    .fetch_one(&mut **tx)
+    .await
+}
+
+pub(crate) async fn published_revision(
+    tx: &mut Transaction<'_, Postgres>,
+    revision: Uuid,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS(SELECT FROM linggan_creation_publication_link WHERE revision_ref=$1)",
+    )
+    .bind(revision)
+    .fetch_one(&mut **tx)
+    .await
+}
+
 async fn ensure_source_domain_in(
     tx: &mut Transaction<'_, Postgres>,
     kind: &SourceKind,
@@ -414,19 +443,19 @@ async fn ensure_source_domain_in(
         !read_creation_publications(tx, Some(domain), None, Some(source))
             .await?
             .is_empty()
+    } else if *kind == SourceKind::Comment {
+        let c = linggan_evidence::read_creation_comment_in(tx, source)
+            .await?
+            .ok_or(SourceError::Unavailable)?;
+        if c["qualification"] == "restricted" {
+            return Err(SourceError::Restricted);
+        }
+        let parent =
+            serde_json::from_value(c["workRef"].clone()).map_err(|_| SourceError::Invalid)?;
+        comment_in_domain(tx, parent, domain).await?
     } else {
-        let work = if *kind == SourceKind::Comment {
-            let c = linggan_evidence::read_creation_comment_in(tx, source)
-                .await?
-                .ok_or(SourceError::Unavailable)?;
-            if c["qualification"] == "restricted" {
-                return Err(SourceError::Restricted);
-            }
-            serde_json::from_value(c["workRef"].clone()).map_err(|_| SourceError::Invalid)?
-        } else {
-            work.ok_or(SourceError::Invalid)?
-        };
-        research_dossier::creation_work_in_domain(tx, work, domain).await?
+        research_dossier::creation_work_in_domain(tx, work.ok_or(SourceError::Invalid)?, domain)
+            .await?
     };
     if allowed {
         Ok(())

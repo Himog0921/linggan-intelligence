@@ -398,12 +398,7 @@ async fn contains_publication(
     {
         return Ok(true);
     }
-    Ok(sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM linggan_creation_publication_link WHERE revision_ref=$1)",
-    )
-    .bind(revision)
-    .fetch_one(&mut **tx)
-    .await?)
+    Ok(sources::published_revision(tx, revision).await?)
 }
 
 async fn inputs_in(

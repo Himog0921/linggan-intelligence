@@ -1097,7 +1097,7 @@ async fn batched_comments_preserve_complete_single_reads_and_refresh_restriction
 }
 
 /// 只在作者主页上出现过的作品（作者语境）不进创作页的作品目录和评论目录；
-/// 按引用判断「是否在本领域」的校验不过滤用途。
+/// 直接按引用读取也要检查领域与用途。
 #[tokio::test]
 #[ignore = "isolated PostgreSQL proof"]
 async fn creator_context_works_and_comments_stay_out_of_the_creation_source_directories() {
@@ -1178,4 +1178,56 @@ async fn creator_context_works_and_comments_stay_out_of_the_creation_source_dire
             .unwrap()
     );
     tx.rollback().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "isolated PostgreSQL proof"]
+async fn reference_role_cannot_borrow_another_domains_primary_comment_access() {
+    let db = fixture::db("creation_reference_comment").await;
+    let doc = fixture::comment_doc(&db).await;
+    let citation = &doc.excerpts[0].citation;
+    let work = citation.work_ref.unwrap();
+    let other = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO observation_domain(domain_ref,name,status) VALUES($1,'合成参考域','active')",
+    )
+    .bind(other)
+    .execute(db.pool())
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO linggan_material_domain_usage(usage_ref,content_public_ref,domain_ref,role,basis_kind,package_ref)
+            SELECT gen_random_uuid(),content_public_ref,$2,'reference','legacy_domain_migration',package_ref
+            FROM linggan_material_domain_usage WHERE content_public_ref=$1 AND domain_ref=$3 LIMIT 1")
+        .bind(work).bind(other).bind(DOMAIN).execute(db.pool()).await.unwrap();
+    let mut tx = db.pool().begin().await.unwrap();
+    assert!(
+        linggan_evidence::research_dossier::creation_work_in_domain(&mut tx, work, other)
+            .await
+            .unwrap()
+    );
+    sources::validate_citation_in_domain(&mut tx, citation, DOMAIN)
+        .await
+        .unwrap();
+    assert!(matches!(
+        sources::validate_citation_in_domain(&mut tx, citation, other).await,
+        Err(sources::SourceError::Unavailable)
+    ));
+    tx.rollback().await.unwrap();
+    let request = sources::materials::ResolveRequest {
+        domain_ref: other,
+        terms: None,
+        selections: vec![MaterialSelection {
+            document_id: sources::materials::document_id(&SourceKind::Comment, citation.source_ref),
+            source_kind: SourceKind::Comment,
+            source_ref: citation.source_ref,
+            work_ref: Some(work),
+            source_version: citation.source_version.clone(),
+            added_by: "manual".into(),
+            match_reasons: vec![],
+        }],
+    };
+    let batch = sources::materials::resolve(&db, &request).await.unwrap();
+    assert_eq!(batch["documents"][0]["qualification"], "unavailable");
+    assert!(batch["documents"][0]["context"].is_null());
+    assert_eq!(batch["documents"][0]["fragments"], json!([]));
 }

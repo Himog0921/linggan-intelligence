@@ -40,6 +40,13 @@ async fn operations_publications_drive_own_coverage() {
     )
     .await;
     let work = support::work(&db, "synthetic-ops", "合成运营发布内容").await;
+    let query = super::super::TopicMapQuery {
+        domain_ref: Some(support::D),
+        ..Default::default()
+    };
+    let before = super::super::read_topic_map(&db, &query).await.unwrap();
+    let visible = before.works.iter().find(|w| w.work_ref == work).unwrap();
+    assert!(!visible.own);
     let member = Uuid::new_v4();
     sqlx::query("INSERT INTO linggan_ops_member(member_ref,email_normalized,display_name,role,state) VALUES($1,$2,'SYNTHETIC','admin','invited')")
         .bind(member).bind(format!("{member}@example.test")).execute(db.pool()).await.unwrap();
@@ -69,44 +76,48 @@ async fn operations_publications_drive_own_coverage() {
     let facts = read(&db, &[work], Some(support::D)).await.unwrap();
     assert_eq!(facts[&work].len(), 2);
     assert!(facts[&work].iter().any(|p| p["hit"] == true));
-    super::super::save_topic_map_command(
+    // Operations still resolve both exact mappings and the real ledger
+    // still has all three registrations, independently of research eligibility.
+    let summary = summarize(&facts, &[visible]);
+    assert_eq!(summary["publishedWorkCount"], 1);
+    assert_eq!(summary["publicationCount"], 2);
+    assert_eq!(summary["hitWorkCount"], 1);
+    use crate::ops_ledger::read::{OpsBusiness, OpsPublicationFilter, read_ops_publications};
+    let ledger = read_ops_publications(
         &db,
-        &super::super::TopicMapCommand::Breakout {
-            idempotency_key: Uuid::new_v4().to_string(),
-            domain_ref: support::D,
-            work_ref: work,
-            marked: true,
-        },
-    )
-    .await
-    .unwrap();
-    let snapshot = super::super::read_topic_map(
-        &db,
-        &super::super::TopicMapQuery {
-            domain_ref: Some(support::D),
+        OpsBusiness::All,
+        OpsPublicationFilter {
+            page: 1,
             ..Default::default()
         },
     )
     .await
     .unwrap();
-    assert!(
-        snapshot
-            .works
-            .iter()
-            .find(|w| w.work_ref == work)
-            .unwrap()
-            .own
-    );
-    assert!(
-        snapshot
-            .works
-            .iter()
-            .find(|w| w.work_ref == work)
-            .unwrap()
-            .own_breakout
-    );
-    assert_eq!(snapshot.scope["operations"]["publishedWorkCount"], 1);
-    assert_eq!(snapshot.scope["operations"]["publicationCount"], 2);
+    assert_eq!(ledger.total, 3);
+    let reported = ledger
+        .items
+        .iter()
+        .find(|p| p.r#ref == publications[0])
+        .unwrap();
+    assert!(reported.views.hit);
+    assert_eq!(reported.views.value, Some(6000));
+    assert!(matches!(
+        super::super::save_topic_map_command(
+            &db,
+            &super::super::TopicMapCommand::Breakout {
+                idempotency_key: Uuid::new_v4().to_string(),
+                domain_ref: support::D,
+                work_ref: work,
+                marked: true,
+            },
+        )
+        .await,
+        Err(super::super::TopicMapError::Invalid("work outside domain"))
+    ));
+    let snapshot = super::super::read_topic_map(&db, &query).await.unwrap();
+    assert!(snapshot.works.iter().all(|w| w.work_ref != work));
+    assert_eq!(snapshot.scope["operations"]["publishedWorkCount"], 0);
+    assert_eq!(snapshot.scope["operations"]["publicationCount"], 0);
     report(publications[0], Some(4000_i64)).await;
     assert!(
         read(&db, &[work], Some(support::D)).await.unwrap()[&work]

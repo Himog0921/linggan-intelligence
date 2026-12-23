@@ -156,7 +156,7 @@ async fn complete_canonical_map_dedup_unknown_history_and_idempotent_alternative
             .await,
         )
     }
-    let (parent, _) = topic(
+    let (parent, parent_definition) = topic(
         &database,
         "synthetic-screen-time",
         "屏幕时间与即时刺激（合成）",
@@ -172,28 +172,14 @@ async fn complete_canonical_map_dedup_unknown_history_and_idempotent_alternative
         &refs[1..4],
     )
     .await;
-    let own = TopicMapCommand::OwnCreator {
-        idempotency_key: "own-proof:0001".into(),
-        domain_ref: domain(),
-        platform: "xhs".into(),
-        author_external_id: "synthetic-own".into(),
-        active: true,
-    };
-    let r = save_topic_map_command(&database, &own).await.unwrap();
-    assert_eq!(
-        r.receipt_ref,
-        save_topic_map_command(&database, &own)
-            .await
-            .unwrap()
-            .receipt_ref
-    );
     save_topic_map_command(
         &database,
-        &TopicMapCommand::Breakout {
-            idempotency_key: "breakout-proof:0001".into(),
+        &TopicMapCommand::Viewed {
+            idempotency_key: "viewed-proof:0001".into(),
             domain_ref: domain(),
-            work_ref: refs[0],
-            marked: true,
+            topic_ref: parent,
+            definition_ref: parent_definition,
+            work_refs: refs[..2].to_vec(),
         },
     )
     .await
@@ -281,6 +267,75 @@ async fn complete_canonical_map_dedup_unknown_history_and_idempotent_alternative
             .sum::<u64>(),
         7
     );
+    let viewed = |map: &TopicMapSnapshot| {
+        map.changes
+            .iter()
+            .find(|v| v["topicRef"] == json!(parent))
+            .unwrap()["lastViewedWorkRefs"]
+            .clone()
+    };
+    assert_eq!(viewed(&map), json!(refs[..2]));
+    // A previously visible work becomes a first-party author match. Keep
+    // the original seven-work control above and re-evaluate the same scope.
+    let own = TopicMapCommand::OwnCreator {
+        idempotency_key: "own-proof:0001".into(),
+        domain_ref: domain(),
+        platform: "xhs".into(),
+        author_external_id: "synthetic-own".into(),
+        active: true,
+    };
+    let r = save_topic_map_command(&database, &own).await.unwrap();
+    assert_eq!(
+        r.receipt_ref,
+        save_topic_map_command(&database, &own)
+            .await
+            .unwrap()
+            .receipt_ref
+    );
+    assert!(matches!(
+        save_topic_map_command(
+            &database,
+            &TopicMapCommand::Breakout {
+                idempotency_key: "breakout-proof:0001".into(),
+                domain_ref: domain(),
+                work_ref: refs[0],
+                marked: true,
+            },
+        )
+        .await,
+        Err(TopicMapError::Invalid("work outside domain"))
+    ));
+    let current = read_topic_map(
+        &database,
+        &TopicMapQuery {
+            domain_ref: Some(domain()),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(current.statistics["workCount"], 6);
+    assert_eq!(current.journey["denominator"], 6);
+    assert_eq!(
+        current
+            .topics
+            .iter()
+            .find(|t| t.topic_ref == parent)
+            .unwrap()
+            .work_refs
+            .len(),
+        3
+    );
+    assert_eq!(viewed(&current), json!([refs[1]]));
+    assert!(!current.works.iter().any(|w| w.work_ref == refs[0]));
+    let original: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT observed_work_refs FROM linggan_topic_map_viewed WHERE topic_ref=$1",
+    )
+    .bind(parent)
+    .fetch_one(database.pool())
+    .await
+    .unwrap();
+    assert_eq!(original, refs[..2]);
     let filtered = read_topic_map(
         &database,
         &TopicMapQuery {
@@ -291,7 +346,7 @@ async fn complete_canonical_map_dedup_unknown_history_and_idempotent_alternative
     )
     .await
     .unwrap();
-    assert_eq!(filtered.scope["ownHistoryPublishedCount"], 1);
+    assert_eq!(filtered.scope["ownHistoryPublishedCount"], 0);
     assert_eq!(filtered.statistics["ownPublishedCount"], 0);
     assert_eq!(filtered.statistics["workCount"], 6);
     let alternative = TopicMapCommand::SaveAlternative {
