@@ -681,7 +681,7 @@ pub(super) const FULL_MIGRATIONS: &str = concat!(
     "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0291_ops_douyin_detail','441ddd87b9954d0727e1af627a7596313343e0cfbb1086d18b90a22774719b03');\n",
     "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0292_cli_keyword_run','e63a8d1c5e49464d4946bde13bf39f8fd9cbae9c7e9dc87897dd7dd77733dc72');\n",
     "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0293_xhs_slider_observation','7e4332ea790d028f57e5b33ecf99466979921ef408705f906da197f0691862d2');\n",
-    "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0294_material_and_creation_sources','a2539dc83417ca25eebdd31b74d8452233b86a1923c25136d4b4179511322f39');\n",
+    "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0294_material_and_creation_sources','112aca2f78c1b45c61937750b358d3c3862f687fc512123418b54ceddd7ca16a');\n",
     "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0295_insights_identity','e2cc9312d2e2e72e4f1aa5f8b2f15e5420aee0125048f019723e6a95d31724e4');\n",
     "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0296_insights_profiles','8929fdfb765af7d35caa805485e04d49930596d9fa55db2177c107139c30c4b5');\n",
     "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0297_insights_comment_plans','a2e3be42d610076e541354639c5f5fc2b7949088843f6907509bc6bb7f61d671');\n",

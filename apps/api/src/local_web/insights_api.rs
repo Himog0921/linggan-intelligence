@@ -192,6 +192,57 @@ fn parse_id(q: &Params, key: &str) -> Result<Option<Uuid>, Failure> {
         .map(|s| s.parse().map_err(|_| INVALID))
         .transpose()
 }
+fn valid_categories(q: &Params) -> bool {
+    let categories: &[(&str, &[&str])] = &[
+        (
+            "external_tier",
+            &[
+                "data_pending",
+                "hook_induced",
+                "viral_allround",
+                "high_discussion",
+                "high_save_utility",
+                "like_breakout",
+                "regular_sample",
+            ],
+        ),
+        (
+            "own_perf_tier",
+            &[
+                "read_qualified",
+                "high_engage_potential",
+                "regular_perf",
+                "immature",
+                "data_pending",
+            ],
+        ),
+        (
+            "cover_ctr_tier",
+            &["cover_excellent", "cover_pass", "cover_weak", "ctr_pending"],
+        ),
+        (
+            "diagnosis",
+            &[
+                "read_hit_weak_cover",
+                "excellent_cover_retest",
+                "dual_benchmark",
+            ],
+        ),
+        (
+            "hook_check_state",
+            &[
+                "NOT_APPLICABLE",
+                "UNCHECKED_LOW_SAMPLE",
+                "CHECKED_CLEAN",
+                "CHECKED_HOOK_INDUCED",
+            ],
+        ),
+    ];
+    categories.iter().all(|(key, allowed)| {
+        q.get(*key)
+            .is_none_or(|values| values.split(',').all(|v| allowed.contains(&v)))
+    })
+}
 fn filter(v: &Viewer, q: &mut Params) -> Result<Value, Failure> {
     let d = parse_id(q, "domain_ref")?
         .or_else(|| v.domains.first().copied())
@@ -207,7 +258,8 @@ fn filter(v: &Viewer, q: &mut Params) -> Result<Value, Failure> {
     let ext = q.contains_key("external_tier")
         || q.contains_key("hook_check_state")
         || q.get("cross_industry").is_some_and(|x| x == "true");
-    if (own && (ext || source == "external_material"))
+    if !valid_categories(q)
+        || (own && (ext || source == "external_material"))
         || (ext && source == "own_publication")
         || !matches!(source, "all" | "external_material" | "own_publication")
         || !matches!(

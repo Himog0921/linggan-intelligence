@@ -114,7 +114,14 @@ async fn late_arrival_config_restore_then_first_party() {
         assert_eq!(current["featured"], featured);
         assert_eq!(current["event_at"], v["event_at"]);
     }
+    detail(&db, "2026-10-01T05:00:00Z", 70).await;
+    advance(&db, None).await.unwrap();
+    assert_eq!(state(&db, ext).await["featured"], false);
+    detail(&db, "2026-10-01T06:00:00Z", 250).await;
+    advance(&db, None).await.unwrap();
     let current = state(&db, ext).await;
+    assert_eq!(current["event_kind"], "requalified");
+    assert_ne!(current["event_at"], v["event_at"]);
     let profile = current["profile_ref"].as_str().unwrap().parse().unwrap();
     let revision = current["evaluation_ref"].as_str().unwrap().parse().unwrap();
     let id = admin
@@ -160,4 +167,59 @@ async fn failed_batch_resumes_without_recreating_the_run() {
     assert_eq!(report["processed"], 201);
     assert_eq!(report["failed"], 1);
     assert!(admin.recompute(&input, Some(d)).await.unwrap().is_none());
+}
+
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL"]
+async fn duplicate_publications_need_resolution_and_revocation_keeps_ownership() {
+    let (db, admin, d) = setup("insights_ownership").await;
+    detail(&db, "2026-10-01T03:00:00Z", 310).await;
+    sqlx::query(
+        "INSERT INTO insights_ownership_history(platform,native_id,publication_ref)
+        VALUES('douyin',$1,gen_random_uuid())",
+    )
+    .bind(NOTE)
+    .execute(db.pool())
+    .await
+    .unwrap();
+    let owned = || {
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(DISTINCT content_public_ref) FROM insights_owned_content",
+        )
+        .fetch_one(db.pool())
+    };
+    assert_eq!(owned().await.unwrap(), 0);
+    let first = register(&db, d, admin.member).await;
+    let second = register(&db, d, admin.member).await;
+    let pending: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM insights_publications WHERE identity_state='pending'",
+    )
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(pending, 2);
+    advance(&db, None).await.unwrap();
+    let visible = || {
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM insights_note_semantic_profile WHERE visible",
+        )
+        .fetch_one(db.pool())
+    };
+    assert_eq!(visible().await.unwrap(), 0);
+    for (id, count) in [(second, 1), (first, 0)] {
+        sqlx::query(
+            "UPDATE linggan_ops_publication SET native_record_state='revoked',
+            native_version=native_version+1,native_revoked_at=scope_001_now(),
+            native_revoked_by_member_ref=$2,native_revocation_reason='合成重复发布撤销'
+            WHERE publication_ref=$1",
+        )
+        .bind(id)
+        .bind(admin.member)
+        .execute(db.pool())
+        .await
+        .unwrap();
+        advance(&db, None).await.unwrap();
+        assert_eq!(owned().await.unwrap(), 1);
+        assert_eq!(visible().await.unwrap(), count);
+    }
 }

@@ -24,7 +24,9 @@ WITH existing AS (
 )
 UPDATE insights_note_semantic_profile p SET visible=true,evaluation_ref=c.evaluation_ref,
  event_kind=CASE WHEN ev.qualified THEN CASE WHEN p.first_qualified_observed_at IS NOT NULL
- OR ($4::jsonb->>'first_hit_at')::timestamptz<($4::jsonb->>'qualification_at')::timestamptz
+ -- A late, historical high before discovery is not a previously displayed qualification.
+ OR (c.change_reason='initial' AND ($4::jsonb->>'first_hit_at')::timestamptz>=p.first_seen_at
+ AND ($4::jsonb->>'first_hit_at')::timestamptz<($4::jsonb->>'qualification_at')::timestamptz)
  THEN 'requalified' ELSE 'qualified' END ELSE p.event_kind END,
  event_at=CASE WHEN ev.qualified THEN ($4::jsonb->>'qualification_at')::timestamptz ELSE p.event_at END,
  first_qualified_observed_at=coalesce(p.first_qualified_observed_at,CASE WHEN (ev.qualified OR (c.change_reason='initial' AND ($4::jsonb->>'featured')::boolean)) THEN

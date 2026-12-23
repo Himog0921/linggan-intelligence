@@ -12,7 +12,8 @@ BEGIN
  IF linggan_material_observed_at('bad-time') IS NOT NULL
  OR linggan_material_observed_at(NULL) IS NOT NULL
  OR linggan_material_observed_at('2026-12-01 08:00+08') IS DISTINCT FROM '2026-12-01 00:00Z'::timestamptz
- OR linggan_material_observed_at('2026-12-01 00:00') IS DISTINCT FROM '2026-12-01 00:00Z'::timestamptz THEN
+ OR linggan_material_observed_at('2026-12-01 00:00Z') IS DISTINCT FROM '2026-12-01 00:00Z'::timestamptz
+ OR linggan_material_observed_at('2026-12-01 08:00') IS DISTINCT FROM '2026-12-01 00:00Z'::timestamptz THEN
    RAISE EXCEPTION 'Shared observation time regression';
  END IF;
  PERFORM * FROM linggan_material_content_author_at(gen_random_uuid(), now());

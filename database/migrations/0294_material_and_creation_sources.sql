@@ -1,7 +1,8 @@
 -- Shared evidence reads must survive the removal of weekly selections.
 -- Keep the original parser available to pre-cutover readers until 0299.
+-- Match the corpus connection's business timezone for legacy zone-less minutes.
 CREATE FUNCTION linggan_material_observed_at(value text)
-RETURNS timestamptz LANGUAGE plpgsql STABLE STRICT SET TimeZone='UTC' AS $$
+RETURNS timestamptz LANGUAGE plpgsql STABLE STRICT SET TimeZone='Asia/Shanghai' AS $$
 BEGIN
  RETURN value::timestamptz;
 EXCEPTION WHEN others THEN
