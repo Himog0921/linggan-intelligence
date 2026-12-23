@@ -1429,12 +1429,14 @@ async fn creator_context_works_stay_out_of_domain_wide_lists_and_statistics() {
         .collect();
     assert_eq!(discovered, vec![known.to_string()], "{by_lane}");
     let mut tx = db.pool().begin().await.unwrap();
-    for work in [new_work, commented] {
-        assert!(
+    // 按引用查看原件与用于创作研究分开。只有同时具备领域研究用途的旧作品可进入研究。
+    for (work, eligible) in [(new_work, false), (commented, false), (known, true)] {
+        assert_eq!(
             linggan_evidence::research_dossier::creation_work_in_domain(&mut tx, work, domain)
                 .await
                 .unwrap(),
-            "按引用判断「是否在本领域」不过滤用途"
+            eligible,
+            "创作研究须有领域研究用途 {work}"
         );
     }
     tx.rollback().await.unwrap();

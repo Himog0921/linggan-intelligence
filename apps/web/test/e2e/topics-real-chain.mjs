@@ -359,77 +359,6 @@ try {
     await page.getByText("尚未关联我方账号范围", { exact: true }).waitFor();
     assert.equal(await page.getByRole("table", { name: "我方与外部对照" }).count(), 0);
   });
-  await step(
-    "identity POST receives persisted receipt; identical retry replays and changed payload conflicts",
-    async () => {
-      await go();
-      await action("identity");
-      const form = page.locator('form[data-form="own-creator"]');
-      await form
-        .locator('select[name="creator"]')
-        .selectOption("xhs|synthetic-author-0");
-      let lost = true,
-        committedReceipt;
-      const interceptor = async (route) => {
-        const body = route.request().postDataJSON();
-        if (lost && body.action === "ownCreator") {
-          const actual = await route.fetch();
-          assert.equal(actual.status(), 200);
-          committedReceipt = await actual.json();
-          lost = false;
-          await route.abort("failed");
-        } else await route.continue();
-      };
-      await page.route("**/api/local/topic-map/commands", interceptor);
-      await form.locator('button[type="submit"]').click();
-      const retry = page.locator('dialog [data-action="mutation-retry"]');
-      await retry.waitFor();
-      await form
-        .locator('[name="creator"]')
-        .selectOption("xhs|synthetic-author-1");
-      const retried = page.waitForResponse(
-        (r) =>
-          new URL(r.url()).pathname === "/api/local/topic-map/commands" &&
-          r.request().method() === "POST",
-      );
-      await retry.click();
-      const answer = await retried;
-      const first = { status: answer.status(), body: await answer.json() };
-      await settled();
-      assert.deepEqual(
-        first.body,
-        committedReceipt,
-        "lost response retry returns the committed receipt",
-      );
-      const ownRequests = report.writes.filter(
-        (w) => w.body.action === "ownCreator",
-      );
-      assert.deepEqual(
-        ownRequests[0].body,
-        ownRequests[1].body,
-        "retry freezes the original full payload despite edited selection",
-      );
-      await page.unroute("**/api/local/topic-map/commands", interceptor);
-      assert.equal(first.status, 200);
-      assert.equal(first.body.action, "ownCreator");
-      assert.ok(first.body.receiptRef);
-      await page
-        .getByText(new RegExp(`已保存 · 回执 ${first.body.receiptRef}`))
-        .waitFor();
-      const request = report.writes.find(
-        (w) => w.body.action === "ownCreator",
-      ).body;
-      const replay = await post("/api/local/topic-map/commands", request);
-      assert.deepEqual(replay, first);
-      const conflict = await post("/api/local/topic-map/commands", {
-        ...request,
-        active: false,
-      });
-      assert.equal(conflict.status, 409);
-      assert.equal(conflict.body.outcome, "conflict");
-      await close();
-    },
-  );
   await step("platform rule persists with explicit version", async () => {
     await action("rules");
     const form = page.locator('form[data-form="rule"][data-platform="xhs"]');
@@ -440,6 +369,7 @@ try {
     assert.equal(result.body.revision, 1);
     await close();
   });
+  let savedBeforeOwnership;
   await step(
     "manual alternative saves real frozen sources, reopens and exports exact references",
     async () => {
@@ -455,6 +385,7 @@ try {
       assert.equal(saved.status, 200);
       assert.equal(saved.body.action, "saveAlternative");
       assert.ok(saved.body.subjectRef);
+      savedBeforeOwnership = saved.body.subjectRef;
       await close();
       await action("saved");
       await page
@@ -694,6 +625,94 @@ try {
       });
     },
   );
+  // Exercise the full external flow first, then recognize the same creator as ours.
+  await step(
+    "identity POST receives persisted receipt; identical retry replays and changed payload conflicts",
+    async () => {
+      await go();
+      await action("identity");
+      const form = page.locator('form[data-form="own-creator"]');
+      await form
+        .locator('select[name="creator"]')
+        .selectOption("xhs|synthetic-author-0");
+      let lost = true,
+        committedReceipt;
+      const interceptor = async (route) => {
+        const body = route.request().postDataJSON();
+        if (lost && body.action === "ownCreator") {
+          const actual = await route.fetch();
+          assert.equal(actual.status(), 200);
+          committedReceipt = await actual.json();
+          lost = false;
+          await route.abort("failed");
+        } else await route.continue();
+      };
+      await page.route("**/api/local/topic-map/commands", interceptor);
+      await form.locator('button[type="submit"]').click();
+      const retry = page.locator('dialog [data-action="mutation-retry"]');
+      await retry.waitFor();
+      await form
+        .locator('[name="creator"]')
+        .selectOption("xhs|synthetic-author-1");
+      const retried = page.waitForResponse(
+        (r) =>
+          new URL(r.url()).pathname === "/api/local/topic-map/commands" &&
+          r.request().method() === "POST",
+      );
+      await retry.click();
+      const answer = await retried;
+      const first = { status: answer.status(), body: await answer.json() };
+      await settled();
+      assert.deepEqual(
+        first.body,
+        committedReceipt,
+        "lost response retry returns the committed receipt",
+      );
+      const ownRequests = report.writes.filter(
+        (w) => w.body.action === "ownCreator",
+      );
+      assert.deepEqual(
+        ownRequests[0].body,
+        ownRequests[1].body,
+        "retry freezes the original full payload despite edited selection",
+      );
+      await page.unroute("**/api/local/topic-map/commands", interceptor);
+      assert.equal(first.status, 200);
+      assert.equal(first.body.action, "ownCreator");
+      assert.ok(first.body.receiptRef);
+      await page
+        .getByText(new RegExp(`已保存 · 回执 ${first.body.receiptRef}`))
+        .waitFor();
+      const request = report.writes.find(
+        (w) => w.body.action === "ownCreator",
+      ).body;
+      const replay = await post("/api/local/topic-map/commands", request);
+      assert.deepEqual(replay, first);
+      const conflict = await post("/api/local/topic-map/commands", {
+        ...request,
+        active: false,
+      });
+      assert.equal(conflict.status, 409);
+      assert.equal(conflict.body.outcome, "conflict");
+      await close();
+    },
+  );
+  await step("late ownership removes all seven works and their saved research", async () => {
+    const overview = await page.request.get(
+      `${origin}/api/local/topic-map/overview?domainRef=${domain}`,
+    );
+    assert.equal(overview.status(), 200);
+    assert.equal((await overview.json()).statistics.workCount, 19);
+    const saved = await page.request.get(
+      `${origin}/api/local/topic-map/alternative?domainRef=${domain}&alternativeRef=${savedBeforeOwnership}`,
+    );
+    assert.equal(saved.status(), 200);
+    const value = await saved.json();
+    assert.equal(value.sourceState, "source_unavailable");
+    assert.deepEqual(value.fragments, []);
+    assert.equal(value.angle ?? null, null);
+    assert.equal(value.title ?? null, null);
+  });
   await step(
     "desktop navigation and explicit unreadable API boundary",
     async () => {

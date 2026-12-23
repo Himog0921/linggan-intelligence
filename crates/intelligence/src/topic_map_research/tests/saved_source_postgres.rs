@@ -76,29 +76,6 @@ async fn unicode_tail_survives_save_and_same_text_refresh_across_model_configs()
         1,
         "same logical quotation must not become a second discussion after recapture/config change"
     );
-    topic_map::save_topic_map_command(
-        &db,
-        &TopicMapCommand::OwnCreator {
-            idempotency_key: "synthetic-later-own-mark".into(),
-            domain_ref: D,
-            platform: "xhs".into(),
-            author_external_id: "synthetic-creator".into(),
-            active: true,
-        },
-    )
-    .await
-    .unwrap();
-    topic_map::save_topic_map_command(
-        &db,
-        &TopicMapCommand::Breakout {
-            idempotency_key: "synthetic-later-breakout-mark".into(),
-            domain_ref: D,
-            work_ref: work,
-            marked: true,
-        },
-    )
-    .await
-    .unwrap();
     let current = super::load_inputs_for_works(&db, D, second_config, &[work])
         .await
         .unwrap();
@@ -114,8 +91,8 @@ async fn unicode_tail_survives_save_and_same_text_refresh_across_model_configs()
         current[0].coverage["dossiers"][work.to_string()]["coverage"],
         dossier.coverage
     );
-    assert_eq!(current[0].role_metadata["own"], true);
-    assert_eq!(current[0].role_metadata["manualOwnBreakout"], true);
+    assert_eq!(current[0].role_metadata["own"], false);
+    assert_eq!(current[0].role_metadata["manualOwnBreakout"], false);
     work_at(&db, "saved-tail", "", "", 1000, "2026-10-01T10:00:00Z").await;
     let after_empty_capture = topic_map::read_saved_alternative(&db, D, saved)
         .await
@@ -168,6 +145,45 @@ async fn unicode_tail_survives_save_and_same_text_refresh_across_model_configs()
     assert_eq!(projected["core"]["coverage"]["sourceChars"], 0);
     assert_eq!(projected["core"]["coverage"]["coveredChars"], 0);
     assert_eq!(projected["core"]["coverage"]["completedWindows"], 0);
+
+    // A later first-party identification must revoke even this frozen citation.
+    topic_map::save_topic_map_command(
+        &db,
+        &TopicMapCommand::OwnCreator {
+            idempotency_key: "synthetic-later-own-mark".into(),
+            domain_ref: D,
+            platform: "xhs".into(),
+            author_external_id: "synthetic-creator".into(),
+            active: true,
+        },
+    )
+    .await
+    .unwrap();
+    let breakout = topic_map::save_topic_map_command(
+        &db,
+        &TopicMapCommand::Breakout {
+            idempotency_key: "synthetic-later-breakout-mark".into(),
+            domain_ref: D,
+            work_ref: work,
+            marked: true,
+        },
+    )
+    .await;
+    assert!(matches!(
+        breakout,
+        Err(topic_map::TopicMapError::Invalid("work outside domain"))
+    ));
+    let hidden = topic_map::read_saved_alternative(&db, D, saved)
+        .await
+        .unwrap();
+    assert_eq!(hidden.source_state, "source_unavailable");
+    assert!(hidden.fragments.is_empty() && hidden.angle.is_none() && hidden.title.is_none());
+    assert!(
+        super::load_inputs_for_works(&db, D, second_config, &[work])
+            .await
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[tokio::test]
@@ -176,7 +192,24 @@ async fn thirty_first_comment_and_real_creator_parent_reopen_then_restrict_toget
     let (db, config) = setup("topic_saved_comment_tail").await;
     let config =
         synthetic_citation_config(&db, config, "synthetic-topic-map-cite-linked-reply").await;
-    let work = reference_only_work(&db, "saved-comment-tail").await;
+    // A reference-domain comment cannot supply a discussion for this domain.
+    let reference = reference_only_work(&db, "saved-comment-reference").await;
+    comments::comment_with_author(
+        &db,
+        "saved-comment-reference",
+        "reference-reader",
+        "我也试过，但仍然需要提醒。",
+        Some("synthetic-reader"),
+        "2026-09-16T08:00:00Z",
+    )
+    .await;
+    assert!(
+        super::load_inputs_for_works(&db, D, config, &[reference])
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let work = work(&db, "saved-comment-tail", "").await;
     comments::comment_with_author(
         &db,
         "saved-comment-tail",

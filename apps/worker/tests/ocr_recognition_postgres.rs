@@ -518,25 +518,6 @@ async fn manual_ocr_three_synthetic_images_are_frozen_sequential_and_readable() 
                 .await;
         ocr::admit(&db, browser_work_key, 2, &image(12), "image/png").await;
         ocr::admit(&db, browser_work_key, 3, &image(13), "image/png").await;
-        let browser_package: Uuid = sqlx::query_scalar(
-            "SELECT package_ref FROM linggan_material_media_origin
-             WHERE content_public_ref=$1 ORDER BY source_generation DESC LIMIT 1",
-        )
-        .bind(browser_work)
-        .fetch_one(db.pool())
-        .await
-        .unwrap();
-        sqlx::query(
-            "INSERT INTO linggan_material_domain_usage(usage_ref,content_public_ref,domain_ref,role,basis_kind,package_ref)
-             VALUES($1,$2,$3,'primary','legacy_domain_migration',$4)",
-        )
-        .bind(Uuid::new_v4())
-        .bind(browser_work)
-        .bind(fixture::dossier::DOMAIN)
-        .bind(browser_package)
-        .execute(db.pool())
-        .await
-        .unwrap();
         // The model is reprobed against this new loopback endpoint; it is still entirely
         // synthetic, and it proves the browser's settings save does not create the OCR run.
         let browser_model =

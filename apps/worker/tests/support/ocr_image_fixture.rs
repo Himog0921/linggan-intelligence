@@ -35,6 +35,24 @@ pub(crate) async fn admit_with_slot_role(
     admit_image_source(db, work, ordinal, bytes, mime, slot_role).await
 }
 
+async fn research_detail(db: &Database, work: &str, title: &str, body: &str) {
+    let package = fixture::submit_package(
+        db,
+        "content_detail",
+        json!({"contentExternalId":work}),
+        json!({"kind":"content_detail","sourceObject":{"platform":"xhs","type":"content","externalId":work},"payload":{"title":title,"bodyText":body}}),
+    )
+    .await;
+    let public_ref = sqlx::query_scalar(
+        "SELECT public_ref FROM linggan_material_content WHERE content_external_id=$1",
+    )
+    .bind(work)
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    super::fixture::dossier::register_research_use(db, public_ref, package).await;
+}
+
 /// One complete platform list must contain all its pages in the same package.
 pub(crate) async fn admit_known_pages(
     db: &Database,
@@ -43,7 +61,13 @@ pub(crate) async fn admit_known_pages(
     bytes: &[u8],
     mime: &str,
 ) -> Uuid {
-    fixture::submit_package(db, "content_detail", json!({"contentExternalId":work}), json!({"kind":"content_detail","sourceObject":{"platform":"xhs","type":"content","externalId":work},"payload":{"title":"Synthetic known page metadata","bodyText":"Native body remains independent."}})).await;
+    research_detail(
+        db,
+        work,
+        "Synthetic known page metadata",
+        "Native body remains independent.",
+    )
+    .await;
     let observations: Vec<_> = (1..=count)
         .map(|ordinal| (ordinal, Uuid::new_v4()))
         .collect();
@@ -89,7 +113,13 @@ async fn admit_image_source(
     .await
     .unwrap();
     if !present {
-        fixture::submit_package(db,"content_detail",json!({"contentExternalId":work}),json!({"kind":"content_detail","sourceObject":{"platform":"xhs","type":"content","externalId":work},"payload":{"title":"Synthetic replay metadata","bodyText":"Native body must remain independent."}})).await;
+        research_detail(
+            db,
+            work,
+            "Synthetic replay metadata",
+            "Native body must remain independent.",
+        )
+        .await;
     }
     let observation = Uuid::new_v4();
     let (slot, source_type, source_external_id, context) = match slot_role {
