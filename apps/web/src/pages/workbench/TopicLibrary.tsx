@@ -22,7 +22,8 @@ interface ResolvedSummary {
 
 function summaryFromWork(work: WorkSummary, envelope?: Awaited<ReturnType<typeof api.readWork>>): ResolvedSummary | undefined {
   const s: WorkListSummary | undefined = work.listSummary;
-  if (s && !s.legacyReferenceUnavailable) {
+  if (s) {
+    if (s.state !== 'available') return undefined;
     return {
       angle: s.angle,
       outlinePreview: s.outlinePreview,
@@ -82,7 +83,7 @@ export function TopicLibrary({
   const entries = rowsToRead.map((work, index) => {
     const unavailable = section === 'today' && !!work.ideaRef && !ideas.some(idea => idea.ideaRef === work.ideaRef);
     const hasSummary = !!work.listSummary;
-    const summaryLegacy = !!work.listSummary?.legacyReferenceUnavailable;
+    const summaryLegacy = work.listSummary?.state === 'legacy_reference_unavailable';
     const summary = unavailable ? undefined : summaryFromWork(work, hasSummary ? undefined : detail[index]?.data);
     return {
       work,

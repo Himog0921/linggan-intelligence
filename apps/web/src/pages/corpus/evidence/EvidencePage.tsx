@@ -145,7 +145,10 @@ export function EvidencePage() {
               fetchingNext: list.isFetchingNextPage,
               nextFailed: list.isFetchNextPageError,
               loadMore: () => void list.fetchNextPage(),
-              retry: () => void list.refetch(),
+              retry: () => {
+                if (domain === null) { void list.refetch(); return; }
+                void queryClient.cancelQueries({ queryKey: listKey(domain, apiKey), exact: true }, { silent: true }).then(() => list.refetch());
+              },
             }}
             items={items}
             selectedRef={selected}
@@ -159,7 +162,9 @@ export function EvidencePage() {
             listRef={listRef}
             onSelect={select}
             onCheck={toggle}
-            onRetryShell={() => void shellQuery.refetch()}
+            onRetryShell={() => {
+              void queryClient.cancelQueries({ queryKey: ['corpus-shell', domainParam ?? ''], exact: true }, { silent: true }).then(() => shellQuery.refetch());
+            }}
             onClearScope={() => go(current => (problem === 'collectionRunRef' ? { ...current, collectionRunRef: null } : { ...current, creatorKey: null, creatorFilter: null }), true)}
           />
           <div className={styles.inspectorSlot}>

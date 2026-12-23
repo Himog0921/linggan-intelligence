@@ -527,20 +527,25 @@ pub struct WorkSummary {
 
 /// Bounded redacted list summary returned for admin workbench list cards so the
 /// library view does not fan out one `GET /works/{id}` request per work.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WorkListSummary {
-    pub angle: String,
-    pub outline_preview: Vec<String>,
-    pub material_count: usize,
-    pub material_preparation_state: Option<String>,
-    pub has_material_preparation: bool,
-    pub has_body: bool,
-    pub first_paragraph_preview: Option<String>,
-    pub word_count: usize,
-    pub inner_page_count: usize,
-    #[serde(default)]
-    pub legacy_reference_unavailable: bool,
+///
+/// Legacy revisions that cannot be safely read are explicitly tagged without
+/// fabricating zero counts or empty content flags.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum WorkListSummary {
+    #[serde(rename_all = "camelCase")]
+    Available {
+        angle: String,
+        outline_preview: Vec<String>,
+        material_count: usize,
+        material_preparation_state: Option<String>,
+        has_material_preparation: bool,
+        has_body: bool,
+        first_paragraph_preview: Option<String>,
+        word_count: usize,
+        inner_page_count: usize,
+    },
+    LegacyReferenceUnavailable,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -553,6 +558,8 @@ pub struct IdeaBoxSummary {
     pub intent: String,
     #[serde(default)]
     pub source_withdrawn: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor_list_summary: Option<WorkListSummary>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

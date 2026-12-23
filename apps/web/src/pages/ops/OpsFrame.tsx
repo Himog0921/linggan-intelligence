@@ -46,7 +46,7 @@ export function OpsFrame({
   children: ReactNode;
 }) {
   const selectedDomain = domain && domain !== 'all' ? '?domain=' + encodeURIComponent(domain) : '';
-  const lens = useLensStatus(!restricted, false, domain || 'all');
+  const lens = useLensStatus(!restricted && (section !== 'creation' || !!domain), false, domain || 'all');
   function entryLink(href: string, onSelect?: () => void) {
     return { href, onSelect: onSelect ?? (onNavigate ? () => onNavigate(href) : undefined) };
   }

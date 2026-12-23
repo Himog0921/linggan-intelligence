@@ -53,6 +53,9 @@ struct SourceDigest {
 
 enum DigestCheck {
     ExactMatch,
+    /// Authority-carrying sources are unchanged, but non-authority tables or newly added topics
+    /// changed; cached page remains qualified to serve while triggering a background refresh.
+    StaleReusable,
     /// Only additive tables changed; verify `old.is_subset(new)` on these table names.
     CheckAdditive(Vec<String>),
     Invalidated,
@@ -166,6 +169,7 @@ impl TopicMapReadModel {
         };
         match entry.check_digest(digest, policy) {
             DigestCheck::ExactMatch => Ok(Some((entry, true))),
+            DigestCheck::StaleReusable => Ok(Some((entry, false))),
             DigestCheck::Invalidated => Ok(None),
             DigestCheck::CheckAdditive(changed) => {
                 let rows = source_revision_append_only_rows(db, &changed).await?;
@@ -288,7 +292,7 @@ impl TopicMapReadModel {
                 let digest = source_revision_digest(db).await?;
                 match entry.revision.check_authority_digest(&digest) {
                     DigestCheck::ExactMatch => true,
-                    DigestCheck::Invalidated => false,
+                    DigestCheck::StaleReusable | DigestCheck::Invalidated => false,
                     DigestCheck::CheckAdditive(changed) => {
                         let rows = source_revision_append_only_rows(db, &changed).await?;
                         changed.iter().all(|table| {
@@ -344,7 +348,7 @@ impl TopicMapReadModel {
             let verified_from = Instant::now();
             let after_digest = source_revision_digest(db).await?;
             let still_authoritative = match revision.check_authority_digest(&after_digest) {
-                DigestCheck::ExactMatch => true,
+                DigestCheck::ExactMatch | DigestCheck::StaleReusable => true,
                 DigestCheck::Invalidated => false,
                 DigestCheck::CheckAdditive(changed) => {
                     let rows = source_revision_append_only_rows(db, &changed).await?;
@@ -485,7 +489,7 @@ impl SourceRevision {
             }
         }
         if changed_additive.is_empty() {
-            DigestCheck::ExactMatch
+            DigestCheck::StaleReusable
         } else {
             DigestCheck::CheckAdditive(changed_additive)
         }
@@ -1120,12 +1124,13 @@ mod tests {
     }
 
     #[test]
-    fn digest_check_distinguishes_exact_additive_and_authority_changes() {
+    fn digest_check_distinguishes_exact_stale_reusable_additive_and_authority_changes() {
         let base = SourceRevision {
             schema: "s1".into(),
             tables: [
                 ("observation_domain".to_owned(), "d1".to_owned()),
                 ("linggan_material_comment".to_owned(), "c1".to_owned()),
+                ("linggan_topic_research_result".to_owned(), "r1".to_owned()),
             ]
             .into(),
             topics: [("t1".to_owned(), "v1".to_owned())].into(),
@@ -1145,6 +1150,32 @@ mod tests {
         assert!(matches!(
             base.check_authority_digest(&same),
             DigestCheck::ExactMatch
+        ));
+
+        let mut research_result_changed = SourceDigest {
+            schema: "s1".into(),
+            tables: base.tables.clone(),
+            topics: base.topics.clone(),
+            reading_authority: BTreeMap::new(),
+        };
+        research_result_changed
+            .tables
+            .insert("linggan_topic_research_result".into(), "r2".into());
+        assert!(matches!(
+            base.check_authority_digest(&research_result_changed),
+            DigestCheck::StaleReusable
+        ));
+
+        let mut new_topic_added = SourceDigest {
+            schema: "s1".into(),
+            tables: base.tables.clone(),
+            topics: base.topics.clone(),
+            reading_authority: BTreeMap::new(),
+        };
+        new_topic_added.topics.insert("t2".into(), "v1".into());
+        assert!(matches!(
+            base.check_authority_digest(&new_topic_added),
+            DigestCheck::StaleReusable
         ));
 
         let mut additive_changed = SourceDigest {

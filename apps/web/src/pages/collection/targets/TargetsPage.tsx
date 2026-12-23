@@ -12,10 +12,20 @@ import { Toolbar } from './TargetToolbar';
 import { AssignDomain } from './TargetAssignment';
 export function TargetsPage() {
   const [params, setParams] = useSearchParams(),
+    domainKey = params.get('domain') ?? 'all',
+    commandContext = targetCommandContext(params),
+    [scopeKey, setScopeKey] = useState(domainKey),
     [revision, setRevision] = useState(0),
-    [selected, setSelected] = useState<string[]>(() => { const fields = pendingTargetFields('batch', {}, targetCommandContext(params)); return Array.isArray(fields?.target_ref) ? fields.target_ref : []; }),
-    [batch, setBatch] = useState(() => pendingTargetFields('batch', {}, targetCommandContext(params)) !== null),
-    [group, setGroup] = useState(() => { const value = pendingTargetFields('batch', {}, targetCommandContext(params))?.group_name; return typeof value === 'string' ? value : ''; });
+    [selected, setSelected] = useState<string[]>(() => { const fields = pendingTargetFields('batch', {}, commandContext); return Array.isArray(fields?.target_ref) ? fields.target_ref : []; }),
+    [batch, setBatch] = useState(() => pendingTargetFields('batch', {}, commandContext) !== null),
+    [group, setGroup] = useState(() => { const value = pendingTargetFields('batch', {}, commandContext)?.group_name; return typeof value === 'string' ? value : ''; });
+  if (scopeKey !== domainKey) {
+    const pendingBatch = pendingTargetFields('batch', {}, commandContext);
+    setScopeKey(domainKey);
+    setSelected(Array.isArray(pendingBatch?.target_ref) ? pendingBatch.target_ref : []);
+    setBatch(pendingBatch !== null);
+    setGroup(typeof pendingBatch?.group_name === 'string' ? pendingBatch.group_name : '');
+  }
   const onApplied = useCallback(
     (location: string | null) => {
       setRevision((v) => v + 1);
@@ -25,7 +35,7 @@ export function TargetsPage() {
     [setParams],
   );
   const listQuery = new URLSearchParams([...params].filter(([key]) => ['domain', 'filter', 'sort'].includes(key)));
-  const commands = useCommands(onApplied, targetCommandContext(params)),
+  const commands = useCommands(onApplied, commandContext),
     read = useRead(`/api/collection/workspace/targets?${listQuery}`, decodeList, revision),
     list = read.data;
   const assign = params.get('assign_domain'),
@@ -37,6 +47,7 @@ export function TargetsPage() {
       section="targets"
       toolbar={
         <Toolbar
+          key={domainKey}
           list={list}
           params={params}
           selected={selected}

@@ -284,7 +284,7 @@ try {
   });
   await step('创作入口建立真实服务器作品并保存正文',async()=>{
     await page.goto(`${origin}/ops/creation`);assert.equal(new URL(page.url()).pathname,'/ops/creation');
-    await page.getByLabel('创作领域',{exact:true}).click();await page.getByRole('navigation',{name:'可选创作领域'}).getByRole('button').first().click();await until(async()=>new URL(page.url()).searchParams.get('domain')===domainRef,'chosen fixture domain');await page.getByLabel('新选题标题').fill('作业启动');
+    const domainPicker=page.getByLabel('创作领域',{exact:true});await until(async()=>(await domainPicker.getAttribute('aria-disabled'))!=='true','creation domains loaded');await domainPicker.click();await page.getByRole('navigation',{name:'可选创作领域'}).getByRole('button').first().click();await until(async()=>new URL(page.url()).searchParams.get('domain')===domainRef,'chosen fixture domain');await page.getByLabel('新选题标题').fill('作业启动');
     await page.getByRole('button',{name:'建立选题',exact:true}).click();await page.getByLabel('正文标题').waitFor();
     workId=new URL(page.url()).searchParams.get('work');assert.ok(workId);workUrl=page.url();report.workId=workId;
     await page.getByRole('button',{name:'＋ 继续写一段',exact:true}).click();await page.getByLabel('正文第 1 段').fill('先把练习本放到桌上。');

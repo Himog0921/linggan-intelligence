@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Dispatch, SetStateAction } from 'react';
 import { ActionButton } from '../../../shared/ActionButton';
 import { SlowWaitHint } from '../../../shared/SlowWaitHint';
@@ -17,7 +17,12 @@ export interface OverviewPreferences { seriesDays: SeriesRange; seriesView: 'cha
 const kindLabel = (kind: string) => signalKindLabel[kind] ?? ({ scenario: '困难场景' } as Record<string, string>)[kind] ?? '研究信号';
 
 export function Overview({ domain, nav, preferences, onPreferences }: { domain: string; nav: StudyNavigation; preferences: OverviewPreferences; onPreferences: Dispatch<SetStateAction<OverviewPreferences>> }) {
-  const query = useQuery({ queryKey: ['comment-research', domain, 'overview'], queryFn: ({ signal }) => readResearchOverview(domain, signal), retry: false });
+  const queryClient = useQueryClient();
+  const queryKey = ['comment-research', domain, 'overview'] as const;
+  const query = useQuery({ queryKey, queryFn: ({ signal }) => readResearchOverview(domain, signal), retry: false });
+  const retryOverview = () => {
+    void queryClient.cancelQueries({ queryKey, exact: true }, { silent: true }).then(() => query.refetch());
+  };
   const overview = query.data, knowledge = overview?.knowledgeSummary;
   // Source-derived text (problem labels, signal propositions) is withheld while a refresh is pending or failed: qualification may have changed.
   const lower = !query.isError && !query.isFetching ? overview : undefined;
@@ -28,7 +33,7 @@ export function Overview({ domain, nav, preferences, onPreferences }: { domain: 
     <div className={c('overview-top')}>
       {overview ? <OverviewMetrics overview={overview} /> : <div className={c('ov-cell metric-col')}>
         <p className={c('view-status')}>{query.isPending ? '正在读取评论研究读数…' : '概览读数暂不可用；用户评论仍可单独查看。'}</p>
-        <SlowWaitHint active={query.isPending} subject="评论研究概览" hint="词云与用户评论列表可独立使用。" onRetry={() => void query.refetch()} />
+        <SlowWaitHint active={query.isPending} subject="评论研究概览" hint="词云与用户评论列表可独立使用。" onRetry={retryOverview} />
       </div>}
       <ObservationSeries series={overview?.observationSeries ?? null} range={preferences.seriesDays} view={preferences.seriesView}
         onRange={seriesDays => onPreferences(old => ({ ...old, seriesDays }))} onView={seriesView => onPreferences(old => ({ ...old, seriesView }))} />

@@ -841,9 +841,51 @@ pub(crate) async fn redact_title_in(
     Ok(projection.title)
 }
 
-/// Redact only the bounded fields shown on admin workbench list cards (`title`, `angle`,
-/// first 2 non-empty `outline` items, and first non-empty paragraph preview) using the
-/// exact same source redaction owner as `read_work`, without re-reading unrelated pages/canvas.
+/// Build a bounded `WorkListSummary` from a document whose text fields (`title`,
+/// `angle`, `outline`, `paragraphs`) have already been projected and redacted.
+pub(crate) fn build_list_summary_from_redacted(doc: &WorkDocument) -> WorkListSummary {
+    let outline_preview: Vec<String> = doc
+        .outline
+        .iter()
+        .filter(|item| !item.is_empty())
+        .take(2)
+        .cloned()
+        .collect();
+    let first_paragraph_preview = doc
+        .paragraphs
+        .iter()
+        .find(|p| !p.text.trim().is_empty())
+        .map(|p| p.text.clone());
+    let word_count: usize = doc
+        .paragraphs
+        .iter()
+        .map(|p| p.text.chars().count())
+        .sum();
+    let inner_page_count = doc
+        .pages
+        .iter()
+        .filter(|page| page.kind != PageKind::Cover)
+        .count();
+    WorkListSummary::Available {
+        angle: doc.angle.clone(),
+        outline_preview,
+        material_count: doc.materials.len(),
+        material_preparation_state: doc
+            .material_preparation
+            .as_ref()
+            .map(|prep| prep.state.clone()),
+        has_material_preparation: doc.material_preparation.is_some(),
+        has_body: first_paragraph_preview.is_some(),
+        first_paragraph_preview,
+        word_count,
+        inner_page_count,
+    }
+}
+
+/// Redact only the bounded fields needed for admin workbench list cards (`title`, `angle`,
+/// first 2 non-empty `outline` items, and all non-empty paragraphs for preview + redacted
+/// `word_count`) using the exact same source redaction owner as `read_work`, without
+/// returning full body text or redacting unrelated pages/canvas/tags.
 pub(crate) async fn redact_list_summary_in(
     tx: &mut Transaction<'_, Postgres>,
     domain: Uuid,
@@ -857,12 +899,18 @@ pub(crate) async fn redact_list_summary_in(
         .take(2)
         .map(|(index, _)| index)
         .collect();
-    let first_paragraph = doc.paragraphs.iter().find(|p| !p.text.trim().is_empty());
-    let first_paragraph_id = first_paragraph.map(|p| p.id);
+    let non_empty_paragraphs: Vec<Paragraph> = doc
+        .paragraphs
+        .iter()
+        .filter(|p| !p.text.is_empty())
+        .cloned()
+        .collect();
+    let paragraph_ids: std::collections::HashSet<Uuid> =
+        non_empty_paragraphs.iter().map(|p| p.id).collect();
     let target_included = |target: &UseTarget| match target {
         UseTarget::Title | UseTarget::Angle => true,
         UseTarget::Outline { index } => outline_indices.contains(index),
-        UseTarget::Paragraph { paragraph_id } => Some(*paragraph_id) == first_paragraph_id,
+        UseTarget::Paragraph { paragraph_id } => paragraph_ids.contains(paragraph_id),
         _ => false,
     };
     let uses: Vec<_> = doc
@@ -874,7 +922,7 @@ pub(crate) async fn redact_list_summary_in(
     let visible_texts: Vec<&str> = std::iter::once(doc.title.as_str())
         .chain(std::iter::once(doc.angle.as_str()))
         .chain(outline_indices.iter().map(|&idx| doc.outline[idx].as_str()))
-        .chain(first_paragraph.map(|p| p.text.as_str()))
+        .chain(non_empty_paragraphs.iter().map(|p| p.text.as_str()))
         .collect();
     let excerpts = doc
         .excerpts
@@ -893,12 +941,11 @@ pub(crate) async fn redact_list_summary_in(
     for &idx in &outline_indices {
         outline[idx] = doc.outline[idx].clone();
     }
-    let paragraphs = first_paragraph.cloned().into_iter().collect();
     let mut projection = WorkDocument {
         title: doc.title.clone(),
         angle: doc.angle.clone(),
         outline,
-        paragraphs,
+        paragraphs: non_empty_paragraphs,
         idea_ref: doc.idea_ref,
         topic_angle_refs: doc.topic_angle_refs.clone(),
         uses,
@@ -919,11 +966,10 @@ pub(crate) async fn redact_list_summary_in(
         .collect();
     let first_paragraph_preview = projection
         .paragraphs
-        .into_iter()
-        .next()
-        .map(|p| p.text)
-        .filter(|text| !text.trim().is_empty());
-    let word_count: usize = doc
+        .iter()
+        .find(|p| !p.text.trim().is_empty())
+        .map(|p| p.text.clone());
+    let word_count: usize = projection
         .paragraphs
         .iter()
         .map(|p| p.text.chars().count())
@@ -935,7 +981,7 @@ pub(crate) async fn redact_list_summary_in(
         .count();
     Ok((
         projection.title,
-        WorkListSummary {
+        WorkListSummary::Available {
             angle: projection.angle,
             outline_preview,
             material_count: doc.materials.len(),
@@ -944,11 +990,10 @@ pub(crate) async fn redact_list_summary_in(
                 .as_ref()
                 .map(|prep| prep.state.clone()),
             has_material_preparation: doc.material_preparation.is_some(),
-            has_body: first_paragraph.is_some(),
+            has_body: first_paragraph_preview.is_some(),
             first_paragraph_preview,
             word_count,
             inner_page_count,
-            legacy_reference_unavailable: false,
         },
     ))
 }
@@ -969,5 +1014,76 @@ mod provenance_tests {
         assert_eq!(spans.len(), 50_001);
         assert_eq!((spans[0].start, spans[0].end), (0, 50_000));
         assert_eq!((spans[50_000].start, spans[50_000].end), (50_000, 100_000));
+    }
+
+    #[test]
+    fn legacy_list_summary_serializes_without_fabricated_counts_and_redacted_summary_counts_codepoints() {
+        let legacy_json = serde_json::to_value(WorkListSummary::LegacyReferenceUnavailable)
+            .expect("legacy summary serializes");
+        assert_eq!(
+            legacy_json,
+            serde_json::json!({ "state": "legacy_reference_unavailable" })
+        );
+        assert!(legacy_json.get("wordCount").is_none());
+        assert!(legacy_json.get("materialCount").is_none());
+        assert!(legacy_json.get("hasBody").is_none());
+        assert!(legacy_json.get("innerPageCount").is_none());
+
+        let empty_doc = WorkDocument::default();
+        let empty_summary = build_list_summary_from_redacted(&empty_doc);
+        let empty_json = serde_json::to_value(&empty_summary).expect("empty summary serializes");
+        assert_eq!(empty_json["state"], "available");
+        assert_eq!(empty_json["wordCount"], 0);
+        assert_eq!(empty_json["materialCount"], 0);
+        assert_eq!(empty_json["hasBody"], false);
+
+        let mut doc = WorkDocument {
+            angle: "切入角度".into(),
+            outline: vec!["".into(), "第一点".into(), "第二点".into(), "第三点".into()],
+            paragraphs: vec![
+                Paragraph {
+                    id: Uuid::new_v4(),
+                    text: "   ".into(),
+                },
+                Paragraph {
+                    id: Uuid::new_v4(),
+                    text: "首段😀测试".into(),
+                },
+                Paragraph {
+                    id: Uuid::new_v4(),
+                    text: "[已撤回引用]🙂".into(),
+                },
+            ],
+            ..WorkDocument::default()
+        };
+        let summary = build_list_summary_from_redacted(&doc);
+        match summary {
+            WorkListSummary::Available {
+                angle,
+                outline_preview,
+                has_body,
+                first_paragraph_preview,
+                word_count,
+                ..
+            } => {
+                assert_eq!(angle, "切入角度");
+                assert_eq!(outline_preview, vec!["第一点", "第二点"]);
+                assert!(has_body);
+                assert_eq!(first_paragraph_preview.as_deref(), Some("首段😀测试"));
+                // 3 spaces + 5 scalar chars + 8 scalar chars = 16
+                assert_eq!(word_count, 3 + 5 + 8);
+            }
+            WorkListSummary::LegacyReferenceUnavailable => panic!("expected available summary"),
+        }
+
+        // Replacing a later paragraph with a redacted placeholder changes word_count consistently.
+        doc.paragraphs[2].text = "[原引用不可用]".into();
+        let redacted_summary = build_list_summary_from_redacted(&doc);
+        match redacted_summary {
+            WorkListSummary::Available { word_count, .. } => {
+                assert_eq!(word_count, 3 + 5 + "[原引用不可用]".chars().count());
+            }
+            WorkListSummary::LegacyReferenceUnavailable => panic!("expected available summary"),
+        }
     }
 }

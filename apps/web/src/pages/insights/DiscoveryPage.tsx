@@ -271,7 +271,9 @@ function Feed({ domain, admin, query, generation, update, reload, lost }: {
     {!id && feedback}
     {feed.isPending || first?.building ? <>
       <p role="status">{first?.building ? '正在建立每日发现 ' + (first.progress || '') : '正在加载作品…'}</p>
-      <SlowWaitHint active={feed.isPending && !first?.building} subject="每日发现作品" hint="可先切换筛选或领域。" onRetry={() => void feed.refetch()} />
+      <SlowWaitHint active={feed.isPending && !first?.building} subject="每日发现作品" hint="可先切换筛选或领域。" onRetry={() => {
+        void client.cancelQueries({ queryKey: key, exact: true }, { silent: true }).then(() => feed.refetch());
+      }} />
       <div className={s.grid} aria-hidden="true">{Array.from({ length: 10 }, (_, i) => <div className={s.skeleton} key={i}/>)}</div>
     </> : items.length ? <div className={s.grid}>
       {items.map(note => <Card key={note.ref} note={note} domain={domain} open={() => open(note)} save={save}/>)}

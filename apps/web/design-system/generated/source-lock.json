@@ -1,5 +1,5 @@
 {
-  "fingerprint": "f47ddc39f19310f4408498c412397c3e133dac904897fa3bdb33107c19a77526",
+  "fingerprint": "f06f23b0f97f1f49e3f38fd9fa047a88253fd0215347a0b96965ef8f5193cdc6",
   "inputs": [
     {
       "path": "apps/web/design-system/compositionReview/CompositionReview.jsx",
@@ -267,7 +267,7 @@
     },
     {
       "path": "apps/web/src/pages/collection/targets/TargetsPage.tsx",
-      "sha256": "e478378bd966fcf9abf0d51af3d84930b75ac83df62a1a34377e7ed91421e643"
+      "sha256": "bacc1efe10de88c21d0f64831b9368d92087f6ca5a5b6dad5f3070799a56c8e4"
     },
     {
       "path": "apps/web/src/pages/collection/targets/inspection/ContentComparisonPanel.tsx",
@@ -355,7 +355,7 @@
     },
     {
       "path": "apps/web/src/pages/corpus/evidence/EvidencePage.tsx",
-      "sha256": "1dbfdbc4788455aff77f1efa82e55d4ed574b7ee27f1116b103ba8539970066f"
+      "sha256": "97ee5b9d7934f2d99f7aab1080af5d51d094bb0a3a759002bbd9a5de0ace6405"
     },
     {
       "path": "apps/web/src/pages/corpus/evidence/InspectorToolIcon.tsx",
@@ -371,7 +371,7 @@
     },
     {
       "path": "apps/web/src/pages/insights/DiscoveryPage.tsx",
-      "sha256": "69a0ea085063beaaae1b23ddc451a0d8b6e510d7dd6a99a66124173ad8b0f1a3"
+      "sha256": "c8e7310f3060aeafca9363669fce90e1b3ed872f3b2420659713ca31150634a9"
     },
     {
       "path": "apps/web/src/pages/insights/Filters.tsx",
@@ -395,11 +395,11 @@
     },
     {
       "path": "apps/web/src/pages/ops/OpsFrame.tsx",
-      "sha256": "d6a423f804352772cb203b7b2776bee10a02c092bdd2577632b57b7333d024aa"
+      "sha256": "371830ec59e143f716ec398c445cc2e93051c46b674e5c5e089ae9d52c9a30de"
     },
     {
       "path": "apps/web/src/pages/ops/OpsPage.tsx",
-      "sha256": "330e12b5b664f0914ba99fcdd197670e0ce6d665c10017d55f96ebc04cbe0551"
+      "sha256": "482d82d646ee35e89cb40b6fcabecf033d00a2e03e3114201742cf8cc2e6db7a"
     },
     {
       "path": "apps/web/src/pages/ops/OpsScopePicker.tsx",
@@ -435,7 +435,7 @@
     },
     {
       "path": "apps/web/src/pages/ops/useOpsLeave.tsx",
-      "sha256": "19286238a6c026ad025a323bb3d59635ffe6010b79324851803d4fc624c6c4a5"
+      "sha256": "048f51cb8878bda15d43b81244dc2694289fe3199dca87ed40ec6f5b0f09628c"
     },
     {
       "path": "apps/web/src/pages/settings/AccountSecurityPage.module.css",
@@ -515,7 +515,7 @@
     },
     {
       "path": "apps/web/src/pages/workbench/TopicLibrary.tsx",
-      "sha256": "d91db080bf85543a699fff647c20b49c4977bed02f98196bf62a38ede00e1bde"
+      "sha256": "7899518d40cc00c1b03646f8f4c0b272bdb883c8f2b929c090de912d4a9d3275"
     },
     {
       "path": "apps/web/src/pages/workbench/WorkbenchPage.module.css",

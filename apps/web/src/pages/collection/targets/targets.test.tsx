@@ -1,7 +1,10 @@
-import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { decodeDrawer, decodeList } from './api';
 import { bucketPoints, compact, exact, percentile, smoothPath } from './chartMath';
+import { TargetsPage } from './TargetsPage';
 import { useCommands, listHref, pendingTargetFields } from './useWorkspace';
 const target = {
   targetRef: '00000000-0000-4000-8000-000000000001',
@@ -276,6 +279,88 @@ describe('未确认目标命令跨卸载恢复', () => {
     await act(async () => { await resumed.result.current.verify(); });
     expect(posts).toBe(1); expect(written).toHaveBeenCalledOnce();
     expect(resumed.result.current.feedback?.unknown).toBe(false);
+  });
+  it('切换观察领域时清空原领域勾选与批量编辑草稿，批量保存只提交当前领域目标', async () => {
+    const domainA = '00000000-0000-4000-8000-0000000000a0';
+    const domainB = '00000000-0000-4000-8000-0000000000b0';
+    const targetA = '00000000-0000-4000-8000-0000000000a1';
+    const targetB = '00000000-0000-4000-8000-0000000000b1';
+    const submittedBatches: { fields: { target_ref?: string[]; group_name?: string } }[] = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = new URL(String(input), 'http://localhost');
+      if (url.pathname === '/api/local/auth/session') {
+        return json({ member: { ref: 'member-1', displayName: '管理员', role: 'admin' } });
+      }
+      if (url.pathname === '/api/collection/workspace/shell') {
+        const selectedDomain = url.searchParams.get('domain');
+        return json({
+          domainsReadable: true,
+          selectedDomain,
+          scheduler: 'running',
+          totalTargets: 2,
+          monitoringTargets: 2,
+          domains: [
+            { domainRef: domainA, name: '领域甲', status: 'active', targetCount: 1, sampleCount: 1 },
+            { domainRef: domainB, name: '领域乙', status: 'active', targetCount: 1, sampleCount: 1 },
+          ],
+        });
+      }
+      if (url.pathname === '/api/collection/workspace/targets') {
+        const domain = url.searchParams.get('domain');
+        const row = domain === domainB
+          ? { ...target, targetRef: targetB, identity: 'creator-b', handle: 'creator-b', name: '目标乙', domainName: '领域乙' }
+          : { ...target, targetRef: targetA, identity: 'creator-a', handle: 'creator-a', name: '目标甲', domainName: '领域甲' };
+        return json({
+          rows: [row],
+          counts: { total: 1, creator: 1, keyword: 0, archiving: 0, monitoring: 1 },
+          currentDomain: domain,
+          domains: [
+            { domainRef: domainA, name: '领域甲', status: 'active' },
+            { domainRef: domainB, name: '领域乙', status: 'active' },
+          ],
+          limit: 200,
+        });
+      }
+      if (url.pathname.endsWith('/context')) return json({ epoch: 'domain-switch-epoch' });
+      if (init?.method === 'POST') {
+        const body = JSON.parse(String(init.body));
+        submittedBatches.push(body);
+        return json({ requestRef: body.requestRef, action: 'batch', outcome: 'applied', code: null, location: null });
+      }
+      return json({});
+    });
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={[`/collection/targets?domain=${domainA}`]}>
+          <Routes>
+            <Route path="/collection/targets" element={<TargetsPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    const checkA = await screen.findByRole('checkbox', { name: '选择目标甲' });
+    fireEvent.click(checkA);
+    expect(screen.getByText('已选 1 个观察目标')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByLabelText('切换当前观察领域'));
+    fireEvent.click(await screen.findByRole('link', { name: /领域乙/ }));
+
+    const checkB = await screen.findByRole('checkbox', { name: '选择目标乙' });
+    expect(screen.queryByText(/已选 \d+ 个观察目标/)).not.toBeInTheDocument();
+    fireEvent.click(checkB);
+    expect(screen.getByText('已选 1 个观察目标')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /批量编辑/ }));
+    const groupInput = await screen.findByLabelText('分组');
+    fireEvent.change(groupInput, { target: { value: '乙组' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存分组' }));
+
+    await waitFor(() => expect(submittedBatches).toHaveLength(1));
+    expect(submittedBatches[0]?.fields.target_ref).toEqual([targetB]);
+    expect(submittedBatches[0]?.fields.group_name).toBe('乙组');
   });
 
 });

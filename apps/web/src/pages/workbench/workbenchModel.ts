@@ -259,18 +259,20 @@ export interface WorkEnvelope {
   sourceStatuses: SourceStatus[];
   exports: ExportRecord[];
 }
-export interface WorkListSummary {
-  angle: string;
-  outlinePreview: string[];
-  materialCount: number;
-  materialPreparationState: string | null;
-  hasMaterialPreparation: boolean;
-  hasBody: boolean;
-  firstParagraphPreview: string | null;
-  wordCount: number;
-  innerPageCount: number;
-  legacyReferenceUnavailable?: boolean;
-}
+export type WorkListSummary =
+  | { state: 'legacy_reference_unavailable' }
+  | {
+      state: 'available';
+      angle: string;
+      outlinePreview: string[];
+      materialCount: number;
+      materialPreparationState: string | null;
+      hasMaterialPreparation: boolean;
+      hasBody: boolean;
+      firstParagraphPreview: string | null;
+      wordCount: number;
+      innerPageCount: number;
+    };
 export interface WorkSummary {
   workId: string;
   domainRef: string;
@@ -283,7 +285,16 @@ export interface WorkSummary {
   ideaRef?: string | null;
   listSummary?: WorkListSummary;
 }
-export interface IdeaBoxSummary { ideaRef: string; anchorWorkId: string; anchorRevisionId: string; savedAt: string; name: string; intent: string; sourceWithdrawn?: boolean }
+export interface IdeaBoxSummary {
+  ideaRef: string;
+  anchorWorkId: string;
+  anchorRevisionId: string;
+  savedAt: string;
+  name: string;
+  intent: string;
+  sourceWithdrawn?: boolean;
+  anchorListSummary?: WorkListSummary;
+}
 export interface AssetRecord {
   id: string;
   workId: string;
@@ -701,7 +712,11 @@ export const parseEnvelope = shape<WorkEnvelope>({
   })),
   exports: array(parseExportRecord)
 });
-const parseWorkListSummary = shape<WorkListSummary>({
+const parseAvailableWorkListSummary = shape<Extract<WorkListSummary, { state: 'available' }>>({
+  state: value => {
+    if (value !== 'available') throw new WorkbenchContractError();
+    return 'available';
+  },
   angle: str,
   outlinePreview: array(str),
   materialCount: integer,
@@ -711,8 +726,24 @@ const parseWorkListSummary = shape<WorkListSummary>({
   firstParagraphPreview: nullable(str),
   wordCount: integer,
   innerPageCount: integer,
-  legacyReferenceUnavailable: value => value === undefined ? undefined : bool(value),
 });
+function parseWorkListSummary(value: unknown): WorkListSummary {
+  const record = object(value);
+  if (record.state === 'legacy_reference_unavailable') {
+    if (
+      'wordCount' in record ||
+      'materialCount' in record ||
+      'hasBody' in record ||
+      'innerPageCount' in record ||
+      'angle' in record ||
+      'outlinePreview' in record
+    ) {
+      throw new WorkbenchContractError();
+    }
+    return { state: 'legacy_reference_unavailable' };
+  }
+  return parseAvailableWorkListSummary(value);
+}
 export const parseWorkList = shape<{
   items: WorkSummary[];
 }>({
@@ -732,6 +763,7 @@ export const parseWorkList = shape<{
 export const parseIdeaBoxList = shape<{ items: IdeaBoxSummary[] }>({ items: array(shape<IdeaBoxSummary>({
   ideaRef: uuid, anchorWorkId: uuid, anchorRevisionId: uuid, savedAt: str, name: str, intent: str,
   sourceWithdrawn: value => value === undefined ? undefined : bool(value),
+  anchorListSummary: value => value === undefined || value === null ? undefined : parseWorkListSummary(value),
 })) });
 /** An idea is written for at most this many accounts; the server enforces the same number. */
 export const IDEA_ACCOUNT_LIMIT = 3;

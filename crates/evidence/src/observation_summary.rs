@@ -102,8 +102,8 @@ pub async fn read_patrol_summaries_for_refs(
              JOIN collection_work_order_lease_task earlier_lease_task USING(lease_ref) \
              JOIN linggan_runtime_task earlier_task ON earlier_task.task_id=earlier_lease_task.task_id \
              JOIN linggan_runtime_capture_package earlier_package ON earlier_package.task_id=earlier_task.task_id \
-             JOIN linggan_runtime_submission_receipt earlier_receipt USING(package_ref) \
-             JOIN linggan_material_discovery_finding earlier USING(package_ref) \
+             JOIN linggan_runtime_submission_receipt earlier_receipt ON earlier_receipt.package_ref=earlier_package.package_ref \
+             JOIN linggan_material_discovery_finding earlier ON earlier.package_ref=earlier_package.package_ref \
              WHERE earlier_receipt.material_admission='ACCEPTED' \
                AND earlier_package.accepted_at < latest.accepted_at \
              GROUP BY earlier_order.target_ref,earlier.discovery_kind,earlier.content_public_ref \

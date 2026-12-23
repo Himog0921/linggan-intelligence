@@ -6,7 +6,8 @@ use uuid::Uuid;
 
 use super::requests::{RequestOwner, ensure_request_owner_in, lock, receipt, replay};
 use super::source_usage::{
-    prepare, raw_present, redact, redact_list_summary_in, redact_title_in, target_mut,
+    build_list_summary_from_redacted, prepare, raw_present, redact, redact_list_summary_in,
+    redact_title_in, target_mut,
 };
 
 fn stored_document(value: serde_json::Value) -> Result<WorkDocument, WorkbenchError> {
@@ -99,10 +100,7 @@ pub async fn list_works_in(
             Err(WorkbenchError::LegacyReferenceUnavailable) => (
                 "[历史作品：引用版本无法安全读取]".into(),
                 None,
-                (!member_projection).then(|| WorkListSummary {
-                    legacy_reference_unavailable: true,
-                    ..WorkListSummary::default()
-                }),
+                (!member_projection).then_some(WorkListSummary::LegacyReferenceUnavailable),
             ),
             Err(error) => return Err(error),
         };
@@ -158,6 +156,8 @@ pub async fn list_idea_boxes_in(
         if revision.document.idea_ref != Some(idea_ref) {
             return Err(WorkbenchError::Invalid("idea_anchor"));
         }
+        let anchor_list_summary =
+            (!member_projection).then(|| build_list_summary_from_redacted(&revision.document));
         let name = revision
             .document
             .idea_name
@@ -170,6 +170,7 @@ pub async fn list_idea_boxes_in(
             name,
             intent: revision.document.angle,
             source_withdrawn: withdrawn.contains(&idea_ref),
+            anchor_list_summary,
         });
     }
     Ok(result)
