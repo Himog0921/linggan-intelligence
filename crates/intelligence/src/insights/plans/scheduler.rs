@@ -102,7 +102,7 @@ async fn dispatch(
             && p.get::<i32, _>("retry_count") == 0
             && p.get::<&str, _>("trigger_kind") == "revisit");
     if recurring {
-        target = 30;
+        target = super::target(p.get("observed_total"), p.get("sample_before"), true);
     }
     for g in grants {
         let scope: Uuid = g.get("domain_ref");
@@ -171,6 +171,7 @@ async fn blocked_by(
     let budget = sqlx::query(include_str!("capacity.sql"))
         .bind(station)
         .bind(auth)
+        .bind(g.get::<Uuid, _>("domain_ref"))
         .fetch_one(&mut **tx)
         .await?;
     if budget.get::<bool, _>("busy") {

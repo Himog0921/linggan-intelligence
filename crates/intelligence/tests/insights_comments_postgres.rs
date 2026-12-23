@@ -2,6 +2,8 @@
 #[allow(dead_code)]
 #[path = "../../evidence/tests/support/material_fixture.rs"]
 mod fixture;
+#[path = "insights_comments_postgres/reliability.rs"]
+mod reliability;
 #[path = "../../evidence/tests/support/collection_station.rs"]
 mod station;
 use linggan_evidence::collection_run::{
@@ -41,7 +43,7 @@ async fn segment(
         deliver(db, install, &media, "media_slots", vec![], target.clone()).await;
     }
     if start == 30 {
-        last_charged_work(db).await;
+        reliability::last_charged_work(db).await;
     }
     let comments = next(db, install, key).await;
     assert_eq!(comments["capabilitiesRequested"][0], "comments");
@@ -69,7 +71,7 @@ async fn segment(
         if i == 102 || i == 103 {
             p["publishedAtText"] = json!(if i == 102 { "2026-07-21" } else { "2026-10-10" });
         }
-        if start == 100 && i == 5 {
+        if matches!(start, 100 | 112) && i == 5 {
             p["text"] = json!("原编号正文修订");
         }
         if i >= 30 {
@@ -105,45 +107,9 @@ async fn segment(
     )
     .await;
     if start == 30 {
-        assert_next_work_blocked(db).await;
+        reliability::assert_next_work_blocked(db).await;
     }
 }
-async fn assert_next_work_blocked(db: &Database) {
-    let station: Uuid = sqlx::query_scalar("SELECT station_ref FROM execution_station")
-        .fetch_one(db.pool())
-        .await
-        .unwrap();
-    let mut tx = db.pool().begin().await.unwrap();
-    assert_eq!(
-        linggan_evidence::incremental_comments::capacity_block(&mut tx, station)
-            .await
-            .unwrap(),
-        Some("station_daily_budget_reached")
-    );
-    tx.rollback().await.unwrap();
-    sqlx::query("UPDATE execution_station SET daily_work_quota=10000")
-        .execute(db.pool())
-        .await
-        .unwrap();
-}
-
-async fn last_charged_work(db: &Database) {
-    // Reproduce a live final-slot lease. Its detail has been accepted. No new
-    // work may start, but this same lease must still deliver both comment lanes.
-    let station: Uuid =
-        sqlx::query_scalar("UPDATE execution_station SET daily_work_quota=1 RETURNING station_ref")
-            .fetch_one(db.pool())
-            .await
-            .unwrap();
-    let mut tx = db.pool().begin().await.unwrap();
-    let blocked = linggan_evidence::incremental_comments::capacity_block(&mut tx, station)
-        .await
-        .unwrap();
-    // The active lease already occupies this station.
-    assert_eq!(blocked, Some("station_busy"));
-    tx.rollback().await.unwrap();
-}
-
 async fn profile(db: &Database) -> Value {
     sqlx::query_scalar("SELECT facts FROM insights_note_semantic_profile JOIN insights_semantic_evaluation USING(evaluation_ref) WHERE visible")
         .fetch_one(db.pool()).await.unwrap()
@@ -272,6 +238,9 @@ async fn reclassify(db: &Database, d: Uuid, i: Uuid, key: &str) {
         advance_runs(db).await.unwrap();
         advance(db, None).await.unwrap();
         tick(db, None).await.unwrap();
+        if end == 60 {
+            reliability::timeout_before_second_segment(db, i, key).await;
+        }
         if end == 90 {
             pause_and_continue(db, d).await;
         }
@@ -388,6 +357,7 @@ async fn interrupted_attempt(db: &Database, i: Uuid, key: &str) {
         advance(db, None).await.unwrap();
         tick(db, None).await.unwrap();
     }
+    reliability::assert_repeated_edits(db).await;
     let failed:(String,String,bool,i32,i64)=sqlx::query_as("SELECT status,blocked_reason,
         next_attempt_at BETWEEN scope_001_now()+interval '14 minutes' AND scope_001_now()+interval '15 minutes',
         target_new_count,first_collected_count FROM insights_comment_plan")
@@ -467,6 +437,7 @@ async fn shared_scope_and_cancellation(db: &Database, d: Uuid) {
     tick(db, None).await.unwrap();
     let remaining:(Vec<Uuid>,bool)=sqlx::query_as("SELECT domain_refs,collection_comment_run_allowed(collection_run_ref,NULL) FROM insights_comment_plan").fetch_one(db.pool()).await.unwrap();
     assert_eq!(remaining, (vec![d], true));
+    reliability::transfer_after_scope_loss(db, d, second).await;
     sqlx::query("INSERT INTO insights_ownership_history(platform,native_id,publication_ref) VALUES('xhs',$1,gen_random_uuid())").bind(NOTE).execute(db.pool()).await.unwrap();
     assert!(!sqlx::query_scalar::<_,bool>("SELECT collection_comment_run_allowed(collection_run_ref,NULL) FROM insights_comment_plan")
         .fetch_one(db.pool()).await.unwrap());

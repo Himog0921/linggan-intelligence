@@ -9,7 +9,10 @@ pub async fn advance_runs(db: &Database) -> Result<usize, RunError> {
     advance_runs_scoped(db, None).await
 }
 
-pub async fn advance_runs_scoped(db: &Database, domain_ref: Option<Uuid>) -> Result<usize, RunError> {
+pub async fn advance_runs_scoped(
+    db: &Database,
+    domain_ref: Option<Uuid>,
+) -> Result<usize, RunError> {
     if !selected_collection_run::configured() && !crate::collection_governance_enabled() {
         return Ok(0);
     }
@@ -199,12 +202,17 @@ async fn reconcile_materials(
         if state.as_deref() != Some("completed") {
             continue;
         }
-        let packages=sqlx::query("SELECT p.package_kind,p.coverage,p.payload FROM collection_run_order o JOIN collection_work_order_lease l USING(work_order_ref) JOIN collection_work_order_lease_task t USING(lease_ref) JOIN linggan_runtime_capture_package p ON p.task_id=t.task_id JOIN linggan_runtime_submission_receipt r USING(package_ref) WHERE o.work_order_ref=$1 AND r.material_admission='ACCEPTED'").bind(order).fetch_all(&mut **tx).await?;
+        let incremental = checkpoint["incrementalComments"] == true;
+        let packages = sqlx::query(include_str!("incremental_comment_packets.sql"))
+            .bind(order)
+            .bind(incremental)
+            .fetch_all(&mut **tx)
+            .await?;
         if stage == "detail" {
-            if packages
-                .iter()
-                .any(|p| p.get::<String, _>("package_kind") == "content_detail")
-            {
+            if packages.iter().any(|p| {
+                p.get::<String, _>("package_kind") == "content_detail"
+                    && (!incremental || p.get::<bool, _>("usable"))
+            }) {
                 if mode == "none" {
                     sqlx::query("UPDATE collection_run_work SET checkpoint=checkpoint||'{\"detailComplete\":true,\"commentsNotRequested\":true}'::jsonb WHERE run_ref=$1 AND content_public_ref=$2").bind(run).bind(work).execute(&mut **tx).await?;
                 } else {
@@ -218,48 +226,26 @@ async fn reconcile_materials(
         let discussion = packages
             .iter()
             .find(|p| p.get::<String, _>("package_kind") == "comments");
-        if discussion.is_some_and(|p| {
-            p.get::<serde_json::Value, _>("coverage")["target"]["commentCollection"]["stopReason"]
-                == "risk_control"
-        }) {
-            sqlx::query("UPDATE collection_run_work SET gap_reason='access_restricted' WHERE run_ref=$1 AND content_public_ref=$2").bind(run).bind(work).execute(&mut **tx).await?;
-            continue;
-        }
-        let replies = packages
-            .iter()
-            .any(|p| p.get::<String, _>("package_kind") == "replies");
-        if checkpoint["incrementalComments"] == true && discussion.is_some_and(|p| {
-            p.get::<serde_json::Value, _>("coverage")["target"]["commentCollection"]["targetIdentity"] != "matched"
-        }) {
-            sqlx::query("UPDATE collection_run_work SET gap_reason='discussion_partial_or_not_delivered' WHERE run_ref=$1 AND content_public_ref=$2").bind(run).bind(work).execute(&mut **tx).await?;
-            continue;
-        }
-        let captured = if checkpoint["incrementalComments"] == true {
-            crate::incremental_comments::progress(tx, run, work).await?.1
+        let complete = match discussion_coverage(&packages, discussion, incremental, mode) {
+            Ok(complete) => complete,
+            Err(reason) => {
+                sqlx::query("UPDATE collection_run_work SET gap_reason=$3 WHERE run_ref=$1 AND content_public_ref=$2")
+                    .bind(run).bind(work).bind(reason).execute(&mut **tx).await?;
+                continue;
+            }
+        };
+        let captured = if incremental {
+            crate::incremental_comments::progress(tx, run, work)
+                .await?
+                .1
         } else {
             sqlx::query_scalar::<_, i64>("SELECT count(DISTINCT COALESCE(rec.value->'payload'->>'commentId',rec.value->'payload'->>'id')) FROM collection_run_package p JOIN linggan_runtime_capture_package raw USING(package_ref) CROSS JOIN LATERAL jsonb_array_elements(raw.payload->'records') rec(value) JOIN linggan_material_content c ON c.platform=raw.platform AND c.content_external_id=rec.value->'sourceObject'->>'externalId' WHERE p.run_ref=$1 AND c.public_ref=$2 AND raw.package_kind IN('comments','replies') AND COALESCE(rec.value->'payload'->>'commentId',rec.value->'payload'->>'id','')<>''").bind(run).bind(work).fetch_one(&mut **tx).await?
         };
-        let complete = discussion.is_some_and(|p| {
-            let coverage: serde_json::Value = p.get("coverage");
-            let receipt = &coverage["target"]["commentCollection"];
-            receipt["state"] == "complete"
-                && replies
-                && (mode == "sample_30"
-                    || (receipt["traversal"]["mainExhausted"] == true
-                        && receipt["traversal"]["repliesExhausted"] == true
-                        && receipt["traversal"]["identityReliable"] == true))
-        });
         // 指定条数：这篇已采到的不重复评论（含回复）够数即完成；不够数时仍按「尽量采全」的遍历判据收尾。
         let reached = target.is_some_and(|target| captured >= i64::from(target));
-        if complete
-            || (mode == "sample_30" && captured >= 30 && discussion.is_some() && replies)
-            || (reached && discussion.is_some() && replies)
-        {
+        if complete || (mode == "sample_30" && captured >= 30) || reached {
             sqlx::query("UPDATE collection_run_work SET checkpoint=checkpoint||jsonb_build_object('commentsComplete',true,'lastOrder',$3::uuid,'lastSegment',$4::integer) WHERE run_ref=$1 AND content_public_ref=$2").bind(run).bind(work).bind(order).bind(segment).execute(&mut **tx).await?;
             continue;
-        }
-        if discussion.is_none() || !replies || discussion.is_some_and(|p|p.get::<serde_json::Value,_>("coverage")["target"]["commentCollection"]["targetIdentity"]=="mismatched") {
-            sqlx::query("UPDATE collection_run_work SET gap_reason='discussion_partial_or_not_delivered' WHERE run_ref=$1 AND content_public_ref=$2").bind(run).bind(work).execute(&mut **tx).await?;continue;
         }
         // Raw stable identities include observations removed by the shared text cleaner.
         // Replayed rows do not make progress and a 30-record sample is never refilled.
@@ -280,4 +266,39 @@ async fn reconcile_materials(
         sqlx::query("UPDATE collection_run SET phase='ended',ended_at=scope_001_now(),updated_at=scope_001_now() WHERE run_ref=$1").bind(run).execute(&mut **tx).await?;
     }
     Ok(())
+}
+
+fn discussion_coverage(
+    packages: &[sqlx::postgres::PgRow],
+    discussion: Option<&sqlx::postgres::PgRow>,
+    incremental: bool,
+    mode: &str,
+) -> Result<bool, &'static str> {
+    const PARTIAL: &str = "discussion_partial_or_not_delivered";
+    let coverage: serde_json::Value = discussion.ok_or(PARTIAL)?.get("coverage");
+    let receipt = &coverage["target"]["commentCollection"];
+    if receipt["stopReason"] == "risk_control" {
+        return Err("access_restricted");
+    }
+    if receipt["targetIdentity"] == "mismatched"
+        || !packages
+            .iter()
+            .any(|p| p.get::<&str, _>("package_kind") == "replies")
+    {
+        return Err(PARTIAL);
+    }
+    let traversal = &receipt["traversal"];
+    if incremental
+        && (packages.iter().any(|p| !p.get::<bool, _>("usable"))
+            || receipt["scope"] != "all_public_comments"
+            || receipt["targetIdentity"] != "matched"
+            || traversal["identityReliable"] != true)
+    {
+        return Err(PARTIAL);
+    }
+    Ok(receipt["state"] == "complete"
+        && (mode == "sample_30"
+            || (traversal["mainExhausted"] == true
+                && traversal["repliesExhausted"] == true
+                && traversal["identityReliable"] == true)))
 }

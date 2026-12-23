@@ -14,16 +14,20 @@ WITH attempt AS MATERIALIZED (
  JOIN collection_work_order_lease_task t USING(lease_ref)
  JOIN linggan_runtime_capture_package k ON k.task_id=t.task_id
  JOIN linggan_runtime_submission_receipt r USING(package_ref)
- WHERE k.package_kind IN ('comments','replies')
+ WHERE NOT a.reused OR k.accepted_at>=a.started_at
 ), ids AS MATERIALIZED (
  SELECT c.comment_external_id,c.content_public_ref,k.accepted_at,
         c.package_ref=f.first_package_ref AND NOT c.comment_external_id=ANY(a.baseline_ids) AS fresh,
-        c.package_ref<>f.first_package_ref AND c.body_text IS DISTINCT FROM initial.body_text AS revised
+        c.package_ref<>f.first_package_ref AND c.body_text IS DISTINCT FROM previous.body_text AS revised
  FROM attempt a CROSS JOIN packets k
  JOIN linggan_material_comment c ON c.package_ref=k.package_ref
  JOIN linggan_material_comment_first_admission f ON f.content_public_ref=c.content_public_ref AND f.comment_external_id=c.comment_external_id
- JOIN linggan_material_comment initial ON initial.package_ref=f.first_package_ref
-    AND initial.comment_external_id=f.comment_external_id
+ LEFT JOIN LATERAL (
+  SELECT prior.body_text FROM linggan_material_comment prior
+  WHERE prior.content_public_ref=c.content_public_ref AND prior.comment_external_id=c.comment_external_id
+    AND (prior.created_at,prior.material_ref)<(c.created_at,c.material_ref)
+  ORDER BY prior.created_at DESC,prior.material_ref DESC LIMIT 1
+ ) previous ON c.package_ref<>f.first_package_ref
  WHERE c.content_public_ref=a.content_public_ref AND k.material_admission='ACCEPTED'
 ), totals AS (
  SELECT count(*) AS accepted,count(*) FILTER (WHERE fresh) AS net,
@@ -47,19 +51,20 @@ WITH attempt AS MATERIALIZED (
   ORDER BY precision='millisecond' DESC LIMIT 1
  ) t ON i.fresh
 ), raw AS (
- SELECT array_agg(receipt_ref ORDER BY accepted_at,package_ref) AS refs,sum(submitted) AS submitted
+ SELECT array_agg(receipt_ref ORDER BY accepted_at,package_ref) AS refs,sum(submitted) FILTER (WHERE package_kind IN ('comments','replies')) AS submitted
  FROM packets
 )
 UPDATE insights_comment_plan_attempt a SET
  receipt_refs=r.refs, submitted_count=r.submitted,
- accepted_count=CASE WHEN r.refs IS NOT NULL THEN t.accepted END,
- first_collected_count=CASE WHEN r.refs IS NOT NULL THEN t.net END,
- duplicate_count=CASE WHEN r.refs IS NOT NULL THEN t.duplicates END,
- revised_count=CASE WHEN r.refs IS NOT NULL THEN t.revisions END,
- newly_published_count=CASE WHEN r.refs IS NOT NULL AND a.last_checked_at IS NOT NULL THEN t.published END,
- unknown_time_count=CASE WHEN r.refs IS NOT NULL THEN t.unknown_time END,
+ accepted_count=CASE WHEN r.submitted IS NOT NULL THEN t.accepted END,
+ first_collected_count=CASE WHEN r.submitted IS NOT NULL THEN t.net END,
+ duplicate_count=CASE WHEN r.submitted IS NOT NULL THEN t.duplicates END,
+ revised_count=CASE WHEN r.submitted IS NOT NULL THEN t.revisions END,
+ newly_published_count=CASE WHEN r.submitted IS NOT NULL AND a.last_checked_at IS NOT NULL THEN t.published END,
+ unknown_time_count=CASE WHEN r.submitted IS NOT NULL THEN t.unknown_time END,
  sample_after=p.n,hook_after=p.h,after_evaluation_ref=p.current_eval,
- changed_fields=ARRAY(SELECT key FROM jsonb_each(next.facts) WHERE old.facts->key IS DISTINCT FROM value ORDER BY key)
+ changed_fields=ARRAY(SELECT key FROM jsonb_object_keys(old.facts || next.facts) AS key
+                      WHERE old.facts->key IS DISTINCT FROM next.facts->key ORDER BY key)
 FROM raw r,totals t,attempt p
 JOIN insights_semantic_evaluation old ON old.evaluation_ref=p.before_evaluation_ref
 JOIN insights_semantic_evaluation next ON next.evaluation_ref=p.current_eval

@@ -95,18 +95,23 @@ pub(super) async fn update(
         return Ok(());
     }
     let retry = row.get::<i32, _>("retry_count");
-    let (outcome, reason, delay) = if lost {
+    let (outcome, reason, delay) = if lost && satisfied {
+        ("partial", "execution_scope_lost", None)
+    } else if lost {
         ("blocked", "execution_scope_lost", Some(5))
     } else if stopped && !reused {
         ("failed", "operator_stopped", None)
-    } else if satisfied && gap.is_none() {
-        ("satisfied", "target_reached", None)
-    } else if done && !reused && submitted.is_some() {
-        ("exhausted", "visible_traversal_complete", None)
-    } else if reused {
-        ("scheduled", "inflight_finished", Some(0))
     } else if gap == Some("access_restricted") {
         ("failed", "access_restricted", None)
+    } else if satisfied && gap.is_none() {
+        ("satisfied", "target_reached", None)
+    } else if done && gap.is_none() && !reused && submitted.is_some() {
+        ("exhausted", "visible_traversal_complete", None)
+    } else if satisfied {
+        // Never request an extra ID when a broken lane already spent the cap.
+        ("partial", gap.unwrap_or("discussion_partial"), None)
+    } else if reused {
+        ("scheduled", "inflight_finished", Some(0))
     } else if let Some(delay) = retry_minutes(retry) {
         (
             "retry_wait",
@@ -130,7 +135,7 @@ pub(super) async fn update(
         .bind(outcome)
         .bind(reason)
         .bind(delay)
-        .bind(pending)
+        .bind(pending && !stopped && gap != Some("access_restricted"))
         .bind(net)
         .bind(remaining)
         .execute(&mut **tx)

@@ -2,7 +2,7 @@ INSERT INTO insights_comment_plan AS p
  (content_public_ref,domain_refs,before_evaluation_ref,observed_total,discovery_total,detail_total,
   sample_before,hook_before,independent_comments,trigger_kind,priority,target_new_count,signal_ref,
   observed_at,first_seen_at,status,due_at,next_attempt_at)
-SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,gen_random_uuid(),
+SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,CASE WHEN $14 AND $11<>0 THEN 'threshold_crossed' ELSE $10 END,$11,$12,gen_random_uuid(),
        (e.facts->>'latest_observed_at')::timestamptz,
        (SELECT min(first_seen_at) FROM insights_note_semantic_profile
         WHERE subject_ref=$1 AND source_kind='external_material' AND visible),
