@@ -272,6 +272,15 @@ async fn an_unready_worker_leaves_its_classification_in_the_heartbeat() {
     )
     .await
     .expect("the fixture schema is built from the real migration directory");
+    let seeded_runs: Vec<(Uuid, String)> =
+        sqlx::query_as("SELECT run_ref, stage FROM insights_projection_run")
+            .fetch_all(database.pool())
+            .await
+            .unwrap();
+    let [(seeded_run_ref, stage)] = seeded_runs.as_slice() else {
+        panic!("完整迁移应只预置一条洞察回放：{seeded_runs:?}");
+    };
+    assert_eq!(stage, "queued");
 
     // 子进程只拿得到一个连接串，所以 schema 走 libpq 的 `options`——它与
     // `Database::connect_within_schema` 写进 startup 包的是同一个参数。
@@ -295,11 +304,12 @@ async fn an_unready_worker_leaves_its_classification_in_the_heartbeat() {
         "原因要是限制过的那个标识，不是一句散文"
     );
     assert!(checked_at.is_some(), "判定时刻来自数据库时钟");
-    let runs: i64 = sqlx::query_scalar("SELECT count(*) FROM insights_projection_run")
-        .fetch_one(database.pool())
-        .await
-        .unwrap();
-    assert_eq!(runs, 0, "未就绪的 Worker 不应触发洞察回放");
+    let runs: Vec<(Uuid, String)> =
+        sqlx::query_as("SELECT run_ref, stage FROM insights_projection_run")
+            .fetch_all(database.pool())
+            .await
+            .unwrap();
+    assert_eq!(runs, seeded_runs, "未就绪的 Worker 不应推进或新增洞察回放");
 
     sqlx::query(
         "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) \
@@ -311,10 +321,12 @@ async fn an_unready_worker_leaves_its_classification_in_the_heartbeat() {
     tokio::time::timeout(Duration::from_secs(15), async {
         loop {
             let ready_and_replayed: bool = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT FROM insights_projection_run WHERE stage='completed') \
+                "SELECT EXISTS (SELECT FROM insights_projection_run \
+                                WHERE run_ref=$1 AND stage='completed') \
                  AND EXISTS (SELECT FROM collection_scheduler_heartbeat \
                              WHERE scheduler_key='patrol' AND readiness_state='ready')",
             )
+            .bind(seeded_run_ref)
             .fetch_one(database.pool())
             .await
             .unwrap();
