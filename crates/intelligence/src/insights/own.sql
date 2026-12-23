@@ -1,6 +1,7 @@
 SELECT s.domain_ref,p.publication_ref AS subject_ref,t.config,t.rule_version,
- coalesce(p.source_created_at,b.applied_at,registered.created_at,p.published_at)::text AS first_seen_at,
- jsonb_build_object('view_count',CASE WHEN v.report_kind='value' THEN v.view_count END,
+ coalesce(p.source_created_at,b.applied_at,registered.created_at,p.published_at,$2::timestamptz)::text AS first_seen_at,
+ jsonb_build_object('source_time_gap',coalesce(p.source_created_at,b.applied_at,registered.created_at,p.published_at) IS NULL,
+ 'view_count',CASE WHEN v.report_kind='value' THEN v.view_count END,
  'first_hit_at',least(
  (SELECT min(as_of) FROM linggan_ops_view_report WHERE publication_ref=p.publication_ref
   AND recorded_at<=$2::timestamptz AND report_kind='value' AND view_count>=(t.config->>'own_read_qualified_min_views')::bigint),
@@ -36,7 +37,8 @@ SELECT s.domain_ref,p.publication_ref AS subject_ref,t.config,t.rule_version,
  'due_date',dates.day+(t.config->>'own_maturity_days')::int,'publication_version',p.native_version,
  'latest_observed_at',greatest(v.recorded_at,ctr.recorded_at,refs.last_at,p.source_updated_at,registered.created_at)) AS facts
  FROM insights_publications s JOIN linggan_ops_publication p USING(publication_ref)
- JOIN insights_domain_thresholds t ON t.domain_ref=s.domain_ref AND t.effective_to IS NULL
+ JOIN insights_domain_thresholds threshold ON threshold.domain_ref=s.domain_ref AND threshold.effective_to IS NULL
+ CROSS JOIN LATERAL (SELECT coalesce($4::jsonb,threshold.config) AS config,threshold.rule_version) t
  LEFT JOIN linggan_ops_import_batch b ON b.batch_ref=p.first_batch_ref
  LEFT JOIN linggan_ops_publication_operator_current e USING(publication_ref)
  LEFT JOIN LATERAL (SELECT min(created_at) AS created_at FROM linggan_ops_native_write_request WHERE record_ref=p.publication_ref) registered ON true

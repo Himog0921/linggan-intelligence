@@ -313,11 +313,15 @@ async fn list(Extension(v): Extension<Viewer>, Query(mut q): Query<Params>) -> R
         return Err(INVALID);
     }
     let filter = filter(&v, &mut q)?;
-    let key = content_hash(&json!([v.member, filter, limit]).to_string());
+    let key = |time: &str, id: &Value, pos: &Value| {
+        content_hash(
+            &json!([v.member, v.members, v.domains, filter, limit, time, id, pos]).to_string(),
+        )
+    };
     let (cutoff, anchor, position) = if let Some(c) = cursor {
         let (hash, ts, id, pos): (String, String, Uuid, Option<String>) =
             serde_json::from_str(&c).map_err(|_| INVALID)?;
-        if hash != key {
+        if hash != key(&ts, &json!(id), &json!(pos)) || v.changed_since(&filter, &ts).await? {
             return Err(STALE);
         }
         (ts, Some(id), pos)
@@ -337,10 +341,15 @@ async fn list(Extension(v): Extension<Viewer>, Query(mut q): Query<Params>) -> R
         .await?;
     let more = items.len() > limit as usize;
     items.truncate(limit as usize);
-    let next = items
-        .last()
-        .filter(|_| more)
-        .map(|last| json!([key, cutoff, last["profile_ref"], last["position"]]).to_string());
+    let next = items.last().filter(|_| more).map(|last| {
+        json!([
+            key(&cutoff, &last["profile_ref"], &last["position"]),
+            cutoff,
+            last["profile_ref"],
+            last["position"]
+        ])
+        .to_string()
+    });
     let progress = v.progress().await?;
     ok(
         json!({"items":items,"has_more":more,"next_cursor":next,"as_of":cutoff,"scope":filter["scope"],
@@ -409,6 +418,12 @@ async fn nominate(
         .as_str()
         .and_then(|s| s.parse().ok())
         .ok_or(INVALID)?;
+    if payload
+        .get("note")
+        .is_some_and(|n| !n.is_null() && !n.is_string())
+    {
+        return Err(INVALID);
+    }
     let request = v
         .nominate(id, version, payload["note"].as_str().map(String::from))
         .await?
@@ -432,9 +447,23 @@ async fn recompute(Extension(v): Extension<Viewer>, Json(input): Json<Value>) ->
     if domain.is_some_and(|d| !v.domains.contains(&d)) {
         return Err(MISSING);
     }
-    if input
-        .get("mode")
-        .is_some_and(|m| !matches!(m.as_str(), Some("preview" | "full")))
+    if !input.is_object()
+        || input
+            .get("rule_version")
+            .is_some_and(|v| v.as_str().is_none_or(|s| s.trim().is_empty()))
+        || (input.get("resume_run_ref").is_some()
+            && input
+                .as_object()
+                .unwrap()
+                .keys()
+                .any(|k| !matches!(k.as_str(), "resume_run_ref" | "domain_ref")))
+        || input
+            .get("mode")
+            .zip(input.get("preview"))
+            .is_some_and(|(mode, preview)| (mode == "preview") != (preview == true))
+        || input
+            .get("mode")
+            .is_some_and(|m| !matches!(m.as_str(), Some("preview" | "full")))
         || input.get("preview").is_some_and(|p| !p.is_boolean())
     {
         return Err(INVALID);
@@ -457,6 +486,26 @@ async fn run(Extension(v): Extension<Viewer>, Path(id): Path<Uuid>) -> Reply {
 }
 async fn plans(Extension(v): Extension<Viewer>, Query(q): Query<Params>) -> Reply {
     admin(&v)?;
+    if q.get("due")
+        .is_some_and(|x| !matches!(x.as_str(), "true" | "false"))
+        || q.get("status").is_some_and(|x| {
+            !matches!(
+                x.as_str(),
+                "scheduled"
+                    | "blocked"
+                    | "queued"
+                    | "running"
+                    | "satisfied"
+                    | "exhausted"
+                    | "partial"
+                    | "retry_wait"
+                    | "failed"
+                    | "cancelled"
+            )
+        })
+    {
+        return Err(INVALID);
+    }
     ok(v.plans(
         parse_id(&q, "domain_ref")?,
         q.get("status").map(String::as_str),

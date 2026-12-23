@@ -73,6 +73,17 @@ async fn save(
     let version: String = row.try_get("rule_version")?;
     let fingerprint =
         crate::research_text::content_hash(&json!([version, domain, subject, facts]).to_string());
+    // A ledger transfer changes the viewing domain, not the publication identity.
+    if kind == "own_publication" {
+        sqlx::query(
+            "UPDATE insights_note_semantic_profile SET domain_ref=$1
+            WHERE source_kind='own_publication' AND subject_ref=$2 AND domain_ref<>$1",
+        )
+        .bind(domain)
+        .bind(subject)
+        .execute(&mut **tx)
+        .await?;
+    }
     let profile: Uuid = sqlx::query_scalar(
         "INSERT INTO insights_note_semantic_profile AS p
  (domain_ref,source_kind,subject_ref,first_seen_at,event_at,last_material_change_at)
@@ -108,12 +119,12 @@ async fn batch(tx: &mut Tx<'_>, run: &PgRow, kind: &str, ids: &[Uuid]) -> Result
     } else {
         include_str!("external.sql").into()
     };
-    let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
+    let query = sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(ids)
         .bind(&cutoff)
-        .bind(domain)
-        .fetch_all(&mut **tx)
-        .await?;
+        .bind(domain);
+    let query = if own { query.bind(&config) } else { query };
+    let rows = query.fetch_all(&mut **tx).await?;
     let mut distribution: Value = run.get("distribution");
     let mut reused = 0i64;
     let mut included = std::collections::BTreeSet::new();
@@ -190,10 +201,17 @@ pub async fn advance(db: &Database, domain: Option<Uuid>) -> Result<()> {
                 .take_while(|x| &x.0 == kind)
                 .map(|x| x.1)
                 .collect::<Vec<_>>();
+            // Keep the initial run and its worklist when the very first batch fails.
+            sqlx::query("SAVEPOINT projection_batch")
+                .execute(&mut *tx)
+                .await?;
             if let Err(e) = batch(&mut tx, &run, kind, &ids).await {
-                tx.rollback().await?;
+                sqlx::query("ROLLBACK TO SAVEPOINT projection_batch")
+                    .execute(&mut *tx)
+                    .await?;
                 sqlx::query("UPDATE insights_projection_run SET stage='failed',failed=failed+1,error_code=$2 WHERE run_ref=$1")
-    .bind(id).bind(e.as_database_error().and_then(|x|x.code()).as_deref().unwrap_or("projection_error")).execute(db.pool()).await?;
+    .bind(id).bind(e.as_database_error().and_then(|x|x.code()).as_deref().unwrap_or("projection_error")).execute(&mut *tx).await?;
+                tx.commit().await?;
                 return Err(e);
             }
         } else {

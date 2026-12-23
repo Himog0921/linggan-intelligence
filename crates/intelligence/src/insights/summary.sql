@@ -2,6 +2,8 @@ SELECT jsonb_build_object('total',count(*)::text,'external_count',count(*) FILTE
  'own_count',count(*) FILTER(WHERE source_kind='own_publication')::text,
  'comment_known',count(*) FILTER(WHERE source_kind='external_material' AND facts->>'comment_count' IS NOT NULL)::text,
  'high_comments',count(*) FILTER(WHERE (facts->>'comment_count')::bigint>=100 AND source_kind='external_material')::text,
+ 'high_sampled',count(*) FILTER(WHERE source_kind='external_material' AND (facts->>'comment_count')::bigint>=100
+ AND (facts->>'sampled_comment_count')::bigint>=10)::text,
  'checked',count(*) FILTER(WHERE facts->>'hook_check_state' IN ('CHECKED_CLEAN','CHECKED_HOOK_INDUCED'))::text,
  'unchecked',count(*) FILTER(WHERE facts->>'hook_check_state'='UNCHECKED_LOW_SAMPLE')::text,
  'channel_a',count(*) FILTER(WHERE (facts->>'channel_a_eligible')::boolean)::text,

@@ -3,10 +3,11 @@ use serde_json::{Value, json};
 use sqlx::{Row, postgres::PgRow};
 
 fn observations(facts: &mut Value, rows: &[Value]) {
+    let known = |o: &Value, key: &str| o[format!("{key}_state")] == "KNOWN" && o[key].is_number();
     let detail = rows.iter().find(|o| o["channel"] == "detail");
     let discovery = |key: &str| {
         rows.iter()
-            .find(|o| o["channel"] == "discovery" && o[key].is_number())
+            .find(|o| o["channel"] == "discovery" && known(o, key))
     };
     facts["latest_observed_at"] = rows
         .first()
@@ -14,7 +15,9 @@ fn observations(facts: &mut Value, rows: &[Value]) {
         .unwrap_or_default();
     facts["source_time_gap"] = json!(rows.iter().any(|o| o["observed"].is_null()));
     if let Some(d) = detail {
-        facts["detail_comment_count"] = d["comment_count"].clone();
+        if known(d, "comment_count") {
+            facts["detail_comment_count"] = d["comment_count"].clone();
+        }
         facts["detail_ref"] = d["material_ref"].clone();
         facts["published_at"] = d["published_at"].clone();
     }
@@ -24,7 +27,7 @@ fn observations(facts: &mut Value, rows: &[Value]) {
     let mut versions = std::collections::BTreeSet::new();
     for key in ["like_count", "collect_count", "comment_count"] {
         let source = detail
-            .filter(|o| o[key].is_number())
+            .filter(|o| known(o, key))
             .or_else(|| discovery(key))
             .or(detail)
             .or(rows.first());
@@ -127,14 +130,21 @@ fn qualification(rows: &[Value], rule: &Rules, n: i64, h: i64) -> (Value, Value)
             detail = Some(o);
         } else {
             for (i, k) in keys.iter().enumerate() {
-                if let Some(value) = o[*k].as_i64() {
+                if o[format!("{k}_state")] == "KNOWN"
+                    && let Some(value) = o[*k].as_i64()
+                {
                     known[i] = Some(value);
                 }
             }
         }
         let mut input = json!({});
         for (i, k) in keys.iter().enumerate() {
-            input[*k] = json!(detail.and_then(|d| d[*k].as_i64()).or(known[i]));
+            input[*k] = json!(
+                detail
+                    .filter(|d| d[format!("{k}_state")] == "KNOWN")
+                    .and_then(|d| d[*k].as_i64())
+                    .or(known[i])
+            );
         }
         let d = rule.external(&input, n, h, false);
         if d["external_tier"] == "data_pending" {
@@ -155,7 +165,7 @@ fn qualification(rows: &[Value], rule: &Rules, n: i64, h: i64) -> (Value, Value)
 #[test]
 fn repeated_or_late_reads_do_not_promote_the_event() {
     let r = serde_json::from_str(include_str!("defaults.json")).unwrap();
-    let row = |v: i64, t: &str| json!({"like_count":v,"collect_count":1,"comment_count":1,"channel":"detail","observed":t});
+    let row = |v: i64, t: &str| json!({"like_count_state":"KNOWN","collect_count_state":"KNOWN","comment_count_state":"KNOWN","like_count":v,"collect_count":1,"comment_count":1,"channel":"detail","observed":t});
     let history = [row(900, "today"), row(700, "before"), row(100, "old")];
     assert_eq!(
         qualification(&history, &r, 0, 0),

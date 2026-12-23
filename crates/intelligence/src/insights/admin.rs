@@ -68,11 +68,17 @@ impl Viewer {
         work: Option<Uuid>,
         due: bool,
     ) -> Result<Value> {
-        let rows:Vec<Value>=sqlx::query_scalar("SELECT (to_jsonb(p)-'signal_ref')||jsonb_build_object('attempts',
-   coalesce((SELECT jsonb_agg(to_jsonb(a)-'baseline_ids' ORDER BY started_at DESC) FROM insights_comment_plan_attempt a
+        let rows:Vec<Value>=sqlx::query_scalar("SELECT (to_jsonb(p)-'signal_ref')||jsonb_build_object(
+   'title',(SELECT r.title FROM insights_note_semantic_profile n
+    JOIN insights_external_scope s ON s.content_public_ref=n.subject_ref AND s.domain_ref=n.domain_ref
+    JOIN insights_reading r USING(profile_ref)
+    WHERE n.source_kind='external_material' AND n.subject_ref=p.content_public_ref AND n.visible
+    AND ($1 IS NULL OR n.domain_ref=$1) ORDER BY n.domain_ref LIMIT 1),
+   'attempts',coalesce((SELECT jsonb_agg((to_jsonb(a)-'baseline_ids'-'signal_ref')
+     || jsonb_build_object('baseline_count',cardinality(a.baseline_ids)::text) ORDER BY started_at DESC) FROM insights_comment_plan_attempt a
    WHERE a.plan_ref=p.plan_ref),'[]')) FROM insights_comment_plan p
    WHERE ($1::uuid IS NULL OR $1=ANY(domain_refs)) AND ($2::text IS NULL OR status=$2) AND ($3::uuid IS NULL OR content_public_ref=$3)
-   AND (NOT $4 OR due_at<=scope_001_now()) ORDER BY priority,due_at,plan_ref LIMIT 100")
+   AND (NOT $4 OR (status IN ('scheduled','retry_wait','blocked') AND due_at<=scope_001_now())) ORDER BY priority,due_at,plan_ref LIMIT 100")
    .bind(domain).bind(status).bind(work).bind(due).fetch_all(self.db.pool()).await?;
         Ok(json!({"items":rows}))
     }

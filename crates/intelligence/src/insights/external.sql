@@ -13,14 +13,16 @@ WITH live AS MATERIALIZED (
  like_count,collect_count,comment_count,like_count_state,collect_count_state,comment_count_state,NULL
  FROM linggan_material_discovery_finding WHERE content_public_ref=ANY($1)
  ) o JOIN insights_accepted_record a USING(package_ref,record_ordinal)
- WHERE a.accepted_at<=$2::timestamptz AND o.created_at<=$2::timestamptz
+ WHERE (linggan_material_observed_at(o.observed_at)<=$2::timestamptz OR linggan_material_observed_at(o.observed_at) IS NULL)
+ AND a.accepted_at<=$2::timestamptz AND o.created_at<=$2::timestamptz
 ), samples AS MATERIALIZED (
  SELECT DISTINCT ON(c.content_public_ref,c.comment_external_id) c.content_public_ref,c.material_ref,
  c.comment_external_id,c.body_text,c.author_external_id,c.body_state,linggan_material_observed_at(c.observed_at) AS observed,
  r.restricted_at
  FROM linggan_material_comment c JOIN insights_accepted_record a USING(package_ref,record_ordinal)
  LEFT JOIN linggan_material_comment_restriction r USING(content_public_ref,comment_external_id)
- WHERE c.content_public_ref=ANY($1) AND c.created_at<=$2::timestamptz AND a.accepted_at<=$2::timestamptz
+ WHERE c.content_public_ref=ANY($1) AND (linggan_material_observed_at(c.observed_at)<=$2::timestamptz OR linggan_material_observed_at(c.observed_at) IS NULL)
+ AND c.created_at<=$2::timestamptz AND a.accepted_at<=$2::timestamptz
  ORDER BY c.content_public_ref,c.comment_external_id,observed DESC NULLS LAST,c.created_at DESC,c.material_ref DESC
 )
 SELECT l.domain_ref,l.content_public_ref AS subject_ref,l.role,l.first_seen_at::text,l.config,l.rule_version,

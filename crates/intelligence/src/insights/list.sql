@@ -21,9 +21,10 @@ SELECT (p.facts-'sample_refs'-'adoption_refs'-'manual_fields'-'detail_ref') ||
  'cover',media.images[1]) ||
  CASE WHEN $6 IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('images',media.images,'body',r.body,
  'author_name',r.author_name,'original_url',r.original_url,
+ 'previous_cover_ctr_tier',prev.facts->>'cover_ctr_tier',
  'previous_tier',coalesce(prev.facts->>'external_tier',prev.facts->>'own_perf_tier')) END AS item
 FROM page p LEFT JOIN LATERAL (SELECT * FROM insights_reading x WHERE x.profile_ref=p.profile_ref LIMIT 1) r ON true
-LEFT JOIN insights_semantic_evaluation prev ON prev.profile_ref=p.profile_ref AND prev.evaluation_ref=coalesce($10,p.previous_evaluation_ref)
+LEFT JOIN insights_semantic_evaluation prev ON prev.profile_ref=p.profile_ref AND prev.evaluation_ref=coalesce(nullif($10,p.evaluation_ref),p.previous_evaluation_ref)
 LEFT JOIN insights_research_request q ON q.profile_ref=p.profile_ref AND q.member_ref=$1 AND q.status='pending'
 LEFT JOIN insights_comment_plan plan ON p.source_kind='external_material' AND plan.content_public_ref=p.subject_ref
 CROSS JOIN LATERAL (

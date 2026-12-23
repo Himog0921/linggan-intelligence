@@ -31,8 +31,9 @@ impl Viewer {
     EXISTS(SELECT FROM linggan_cli_research g WHERE g.member_ref=$1 AND g.revoked_at IS NULL AND g.domain_ref=d.domain_ref)
     OR EXISTS(SELECT FROM linggan_ops_account a WHERE a.domain_ref=d.domain_ref AND a.current_responsible_member_ref=ANY($2)
     AND ((a.source_system='linggan_native' AND a.native_record_state='active') OR (a.source_system='content_workbench' AND a.ledger_state='in_ledger')))
-    OR EXISTS(SELECT FROM linggan_ops_publication p WHERE p.native_publisher_member_ref=ANY($2)
-    AND p.native_business_domain_ref=d.domain_ref AND p.native_record_state='active'))
+    OR EXISTS(SELECT FROM linggan_ops_publication p LEFT JOIN linggan_ops_account a USING(account_ref)
+    WHERE coalesce(a.domain_ref,p.native_business_domain_ref)=d.domain_ref
+    AND linggan_ops_publication_visible(p,a,$2::uuid[],$1)))
     ORDER BY d.created_at,d.domain_ref").bind(member).bind(&members).fetch_all(db.pool()).await?;
         let (domains, options) = rows.into_iter().unzip();
         Ok(Self {
@@ -47,6 +48,25 @@ impl Viewer {
         sqlx::query_scalar("SELECT scope_001_now()::text")
             .fetch_one(self.db.pool())
             .await
+    }
+    // A new work belongs on the update bar. A replaced evaluation would
+    // silently drop an existing card from the old snapshot, so expire it.
+    pub async fn changed_since(&self, filter: &Value, cutoff: &str) -> Result<bool> {
+        sqlx::query_scalar("SELECT EXISTS(SELECT FROM insights_note_semantic_profile p
+        JOIN insights_semantic_evaluation e USING(evaluation_ref)
+        WHERE p.visible AND p.domain_ref=ANY($1) AND e.computed_at>$2::timestamptz
+        AND (p.domain_ref=($3::jsonb->>'domain_ref')::uuid OR
+            ($3->>'scope'='authorized' AND p.source_kind='external_material'))
+        AND ($3->>'source_kind' IS NULL OR $3->>'source_kind' IN ('all',p.source_kind))
+        AND EXISTS(SELECT FROM insights_semantic_evaluation prior WHERE prior.profile_ref=p.profile_ref
+        AND prior.computed_at<=$2::timestamptz)
+        AND ((p.source_kind='external_material' AND EXISTS(SELECT FROM insights_external_scope s
+            WHERE s.content_public_ref=p.subject_ref AND s.domain_ref=p.domain_ref))
+          OR (p.source_kind='own_publication' AND EXISTS(SELECT FROM linggan_ops_publication o
+            LEFT JOIN linggan_ops_account a USING(account_ref) WHERE o.publication_ref=p.subject_ref
+            AND linggan_ops_publication_visible(o,a,$4::uuid[],$5)))))")
+        .bind(&self.domains).bind(cutoff).bind(filter).bind(&self.members).bind(self.member)
+        .fetch_one(self.db.pool()).await
     }
     pub async fn list(&self, p: Page<'_>) -> Result<Vec<Value>> {
         let mut tx = self.db.pool().begin().await?;
@@ -128,16 +148,19 @@ impl Viewer {
     .fetch_optional(self.db.pool()).await
     }
     pub async fn image(&self, profile: Uuid, image: Uuid) -> Result<Option<String>> {
-        sqlx::query_scalar("SELECT m.blob_sha256 FROM linggan_media_materialization m
- JOIN linggan_media_download_attempt a USING(download_attempt_ref)
- JOIN linggan_material_media_origin o ON o.observation_ref=a.media_observation_ref
- JOIN insights_note_semantic_profile p ON p.subject_ref=o.content_public_ref
- WHERE p.profile_ref=$1 AND p.visible AND p.source_kind='external_material' AND p.domain_ref=ANY($2)
- AND m.materialization_ref=$3 AND NOT EXISTS (SELECT FROM linggan_current_material_media_disposition d
- WHERE d.slot_key=o.slot_key OR d.materialization_ref=m.materialization_ref OR d.blob_sha256=m.blob_sha256)
- AND o.purpose IN ('cover','body_image','live_photo')
- AND EXISTS(SELECT FROM insights_research_usage u WHERE u.content_public_ref=p.subject_ref AND u.domain_ref=p.domain_ref)")
-    .bind(profile).bind(&self.domains).bind(image).fetch_optional(self.db.pool()).await
+        sqlx::query_scalar(
+            "SELECT i.blob_sha256 FROM insights_note_semantic_profile p
+ CROSS JOIN LATERAL (SELECT img.blob_sha256 FROM insights_image img
+   WHERE img.content_public_ref=p.subject_ref AND img.materialization_ref=$3 LIMIT 1) i
+ CROSS JOIN LATERAL (SELECT 1 FROM insights_external_scope u
+   WHERE u.content_public_ref=p.subject_ref AND u.domain_ref=p.domain_ref LIMIT 1) visible
+ WHERE p.profile_ref=$1 AND p.visible AND p.source_kind='external_material' AND p.domain_ref=ANY($2)",
+        )
+        .bind(profile)
+        .bind(&self.domains)
+        .bind(image)
+        .fetch_optional(self.db.pool())
+        .await
     }
     pub async fn bookmark(&self, profile: Uuid, desired: bool) -> Result<Value> {
         let row=sqlx::query("INSERT INTO insights_member_bookmark AS b(member_ref,source_kind,subject_ref,removed_at)
