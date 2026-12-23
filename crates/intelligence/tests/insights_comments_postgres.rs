@@ -38,6 +38,9 @@ async fn segment(
         assert_eq!(media["capabilitiesRequested"][0], "media_slots");
         deliver(db, install, &media, "media_slots", vec![], target.clone()).await;
     }
+    if start == 30 {
+        last_charged_work(db).await;
+    }
     let comments = next(db, install, key).await;
     assert_eq!(comments["capabilitiesRequested"][0], "comments");
     if start > 0 {
@@ -108,6 +111,41 @@ async fn segment(
         target,
     )
     .await;
+    if start == 30 {
+        let station: Uuid = sqlx::query_scalar("SELECT station_ref FROM execution_station")
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+        let mut tx = db.pool().begin().await.unwrap();
+        assert_eq!(
+            linggan_evidence::incremental_comments::capacity_block(&mut tx, station)
+                .await
+                .unwrap(),
+            Some("station_daily_budget_reached")
+        );
+        tx.rollback().await.unwrap();
+        sqlx::query("UPDATE execution_station SET daily_work_quota=10000")
+            .execute(db.pool())
+            .await
+            .unwrap();
+    }
+}
+
+async fn last_charged_work(db: &Database) {
+    // Reproduce a live final-slot lease. Its detail has been accepted. No new
+    // work may start, but this same lease must still deliver both comment lanes.
+    let station: Uuid =
+        sqlx::query_scalar("UPDATE execution_station SET daily_work_quota=1 RETURNING station_ref")
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+    let mut tx = db.pool().begin().await.unwrap();
+    let blocked = linggan_evidence::incremental_comments::capacity_block(&mut tx, station)
+        .await
+        .unwrap();
+    // The active lease already occupies this station.
+    assert_eq!(blocked, Some("station_busy"));
+    tx.rollback().await.unwrap();
 }
 
 async fn profile(db: &Database) -> Value {

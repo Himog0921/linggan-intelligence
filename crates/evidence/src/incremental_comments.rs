@@ -51,6 +51,55 @@ pub async fn capacity_block(
     })
 }
 
+/// The station charges distinct works. Once the last permitted detail has
+/// been accepted, its already leased comments and replies cost no extra work.
+/// A different lease, grant, day or work cannot carry that credit forward.
+pub(crate) async fn charged_detail(
+    tx: &mut Transaction<'_, Postgres>,
+    lease: Uuid,
+    station: Uuid,
+    installation: Uuid,
+) -> Result<bool, sqlx::Error> {
+    if !sqlx::query_scalar::<_, bool>(
+        "SELECT to_regprocedure('collection_comment_run_allowed(uuid,uuid)') IS NOT NULL",
+    )
+    .fetch_one(&mut **tx)
+    .await?
+    {
+        return Ok(false);
+    }
+    sqlx::query_scalar(
+        "SELECT EXISTS (
+           SELECT 1 FROM collection_work_order_lease l
+           JOIN collection_work_order w USING(work_order_ref)
+           JOIN collection_admission_decision d USING(decision_ref)
+           JOIN collection_run_order o USING(work_order_ref)
+           JOIN collection_run r ON r.run_ref=o.run_ref AND r.authorization_ref=d.authorization_ref
+           JOIN collection_work_order_lease_task t USING(lease_ref)
+           JOIN linggan_runtime_capture_package k ON k.task_id=t.task_id
+           JOIN plugin_installation i ON i.installation_ref=w.installation_ref
+               AND i.install_key=k.producer_instance_id::text
+           JOIN linggan_runtime_submission_receipt a USING(package_ref)
+           JOIN linggan_material_content_detail c ON c.package_ref=k.package_ref
+               AND c.content_public_ref=o.content_public_ref
+           JOIN linggan_runtime_record_disposition e ON e.package_ref=c.package_ref
+               AND e.record_ordinal=c.record_ordinal AND e.disposition='accepted_for_library_content'
+           WHERE l.lease_ref=$1 AND l.station_ref=$2 AND w.installation_ref=$3
+             AND l.released_at IS NULL AND l.expires_at>scope_001_now()
+             AND a.material_admission='ACCEPTED' AND t.execution_state='completed'
+             AND e.created_at>=date_trunc('day',scope_001_now() AT TIME ZONE 'Asia/Shanghai')
+                        AT TIME ZONE 'Asia/Shanghai'
+             AND o.stage='comments' AND r.discovery_reason=$4
+             AND collection_comment_run_allowed(r.run_ref,$3))",
+    )
+    .bind(lease)
+    .bind(station)
+    .bind(installation)
+    .bind(MARKER)
+    .fetch_one(&mut **tx)
+    .await
+}
+
 pub async fn start(
     tx: &mut Transaction<'_, Postgres>,
     domain: Uuid,
