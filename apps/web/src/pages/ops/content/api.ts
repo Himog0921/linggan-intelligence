@@ -25,6 +25,7 @@ function status(value: unknown) {
 export function useLensStatus(enabled = true, watch = false, domain = 'all') {
   const query = domain === 'all' ? '' : '?' + new URLSearchParams({ domainRef: domain });
   return useQuery({ queryKey: ['ops', 'content-lens', 'status', domain], enabled, retry: false,
+    staleTime: 4000,
     queryFn: async ({ signal }) => status(await requestJson(base + 'status' + query, { signal })),
     refetchInterval: query => watch && query.state.data?.enabled ? 5000 : false,
   });

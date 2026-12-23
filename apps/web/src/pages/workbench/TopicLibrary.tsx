@@ -4,9 +4,52 @@ import { FindField } from '../../shared/FindField';
 import { useState, type ReactNode } from "react";
 import { useQueries } from "@tanstack/react-query";
 import * as api from "./workbenchApi";
-import type { IdeaBoxSummary, WorkSummary } from "./workbenchModel";
+import type { IdeaBoxSummary, WorkListSummary, WorkSummary } from "./workbenchModel";
 import { topicRows } from "./topicRows";
 import styles from "./WorkbenchPage.module.css";
+
+interface ResolvedSummary {
+  angle: string;
+  outlinePreview: string[];
+  materialCount: number;
+  materialPreparationState: string | null;
+  hasMaterialPreparation: boolean;
+  hasBody: boolean;
+  firstParagraphPreview: string | null;
+  wordCount: number;
+  innerPageCount: number;
+}
+
+function summaryFromWork(work: WorkSummary, envelope?: Awaited<ReturnType<typeof api.readWork>>): ResolvedSummary | undefined {
+  const s: WorkListSummary | undefined = work.listSummary;
+  if (s && !s.legacyReferenceUnavailable) {
+    return {
+      angle: s.angle,
+      outlinePreview: s.outlinePreview,
+      materialCount: s.materialCount,
+      materialPreparationState: s.materialPreparationState,
+      hasMaterialPreparation: s.hasMaterialPreparation,
+      hasBody: s.hasBody,
+      firstParagraphPreview: s.firstParagraphPreview,
+      wordCount: s.wordCount,
+      innerPageCount: s.innerPageCount,
+    };
+  }
+  const d = envelope?.revision.document;
+  if (!d) return undefined;
+  const firstParagraph = d.paragraphs.find((p) => p.text.trim())?.text ?? null;
+  return {
+    angle: d.angle,
+    outlinePreview: d.outline.filter(Boolean).slice(0, 2),
+    materialCount: d.materials.length,
+    materialPreparationState: d.materialPreparation?.state ?? null,
+    hasMaterialPreparation: !!d.materialPreparation,
+    hasBody: firstParagraph !== null,
+    firstParagraphPreview: firstParagraph,
+    wordCount: Array.from(d.paragraphs.map((p) => p.text).join("")).length,
+    innerPageCount: d.pages.filter((p) => p.kind !== "cover").length,
+  };
+}
 
 export function TopicLibrary({
   section,
@@ -23,10 +66,14 @@ export function TopicLibrary({
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("all");
   const rowsToRead = section === 'today' ? topicRows(works, ideas) : works;
+  // Admin list reads supply `listSummary` directly from `/works` to avoid N+1 per-work GETs.
+  // Only fall back to per-work `readWork` when `listSummary` is absent.
   const detail = useQueries({
     queries: rowsToRead.map((work) => ({
       queryKey: ["creation-proposal", work.workId, work.revisionId],
-      enabled: section !== 'today' || !work.ideaRef || ideas.some(idea => idea.ideaRef === work.ideaRef),
+      enabled:
+        !work.listSummary &&
+        (section !== 'today' || !work.ideaRef || ideas.some(idea => idea.ideaRef === work.ideaRef)),
       queryFn: ({ signal }: { signal: AbortSignal }) =>
         api.readWork(work.workId, signal),
       gcTime: 0,
@@ -34,24 +81,26 @@ export function TopicLibrary({
   });
   const entries = rowsToRead.map((work, index) => {
     const unavailable = section === 'today' && !!work.ideaRef && !ideas.some(idea => idea.ideaRef === work.ideaRef);
+    const hasSummary = !!work.listSummary;
+    const summaryLegacy = !!work.listSummary?.legacyReferenceUnavailable;
+    const summary = unavailable ? undefined : summaryFromWork(work, hasSummary ? undefined : detail[index]?.data);
     return {
       work,
-      envelope: unavailable ? undefined : detail[index]?.data,
-      loading: !unavailable && detail[index]?.isPending && detail[index]?.isFetching,
-      failed: !unavailable && detail[index]?.isError,
-      legacy: !unavailable && api.isLegacyReferenceUnavailable(detail[index]?.error),
+      summary,
+      loading: !unavailable && !hasSummary && detail[index]?.isPending && detail[index]?.isFetching,
+      failed: !unavailable && (summaryLegacy || (!hasSummary && detail[index]?.isError)),
+      legacy: !unavailable && (summaryLegacy || (!hasSummary && api.isLegacyReferenceUnavailable(detail[index]?.error))),
       retry: () => detail[index]?.refetch(),
     };
   });
-  const unresolved = entries.filter((entry) => !entry.envelope);
-  const rows = entries.filter(({ work, envelope }) => {
-    const d = envelope?.revision.document;
+  const unresolved = entries.filter((entry) => !entry.summary);
+  const rows = entries.filter(({ work, summary }) => {
     return (
-      `${work.title} ${d?.angle ?? ""}`.includes(query) &&
+      `${work.title} ${summary?.angle ?? ""}`.includes(query) &&
       (filter === "all" ||
         (filter === "prepared"
-          ? !!d?.materials.length
-          : !!d && !d.paragraphs.some((p) => p.text.trim())))
+          ? !!summary?.materialCount
+          : !!summary && !summary.hasBody))
     );
   });
   return (
@@ -106,8 +155,7 @@ export function TopicLibrary({
       ) : null}
       {section === "today" ? (
         <div className={styles.topicWall}>
-          {rows.map(({ work, envelope, loading, failed, legacy }, index) => {
-            const d = envelope?.revision.document;
+          {rows.map(({ work, summary, loading, failed, legacy }, index) => {
             const linkedIdea = ideas.find(idea => idea.ideaRef === work.ideaRef);
             const ideaUnavailable = !!work.ideaRef && !linkedIdea;
             return (
@@ -124,16 +172,16 @@ export function TopicLibrary({
                 </div>
                 <div className={styles.topicCopy}>
                   <h2>
-                    {ideaUnavailable ? "选题信息暂不可用" : d?.angle || (loading ? "读取方案中…" : "切入角度待确定")}
+                    {ideaUnavailable ? "选题信息暂不可用" : summary?.angle || (loading ? "读取方案中…" : "切入角度待确定")}
                   </h2>
                   <p>
-                    {ideaUnavailable ? "关联选题尚未读取" : d?.outline.filter(Boolean).slice(0, 2).join(" / ") ||
+                    {ideaUnavailable ? "关联选题尚未读取" : summary?.outlinePreview.join(" / ") ||
                       (legacy ? "历史引用无法安全读取，原稿已保留" : failed ? "方案读取失败，打开后重试" : "提纲待整理")}
                   </p>
                   <footer>
                     <span>
-                      {d
-                        ? `${d.materials.length} 份本篇材料 · ${d.materialPreparation?.state === "insufficient" ? "待补" : d.materialPreparation ? "已准备" : "待核对"}`
+                      {summary
+                        ? `${summary.materialCount} 份本篇材料 · ${summary.materialPreparationState === "insufficient" ? "待补" : summary.hasMaterialPreparation ? "已准备" : "待核对"}`
                         : "材料状态待读取"}
                     </span>
                     <span>查看方案 ↗</span>
@@ -145,20 +193,15 @@ export function TopicLibrary({
         </div>
       ) : (
         <div className={styles.draftList}>
-          {rows.map(({ work, envelope, loading, failed, legacy }) => {
-            const d = envelope?.revision.document;
-            const words = d
-              ? Array.from(d.paragraphs.map((p) => p.text).join("")).length
-              : null;
+          {rows.map(({ work, summary, loading, failed, legacy }) => {
             return (
               <button key={work.workId} onClick={() => onOpen(work.workId)}>
                 <div>
                   <strong>{work.title || "未命名选题"}</strong>
                   {ideas.some(idea => idea.ideaRef === work.ideaRef && idea.sourceWithdrawn) ? <span className="aux">已撤回</span> : null}
                   <p>
-                    {d
-                      ? d.paragraphs.find((p) => p.text.trim())?.text ||
-                        "尚未开始正文"
+                    {summary
+                      ? summary.firstParagraphPreview || "尚未开始正文"
                       : legacy
                         ? "历史引用无法安全读取，原稿已保留"
                         : failed
@@ -167,8 +210,8 @@ export function TopicLibrary({
                   </p>
                 </div>
                 <small>
-                  {d
-                    ? `${words} 字 · ${d.pages.filter((p) => p.kind !== "cover").length} 张内页`
+                  {summary
+                    ? `${summary.wordCount} 字 · ${summary.innerPageCount} 张内页`
                     : failed
                       ? legacy
                         ? "历史引用缺少来源定位"

@@ -56,11 +56,12 @@ function OpsDataPage() {
       setParams(next, { replace: true });
     }
   }, [invalid, params, setParams]);
+  const scopeReady = business === "all" || (options.isSuccess && !invalid);
   const summary = useQuery({
     queryKey: ["ops", "summary", business],
     queryFn: ({ signal }) =>
       api.get(api.url("summary", { domain: business }), api.summary, signal),
-    enabled: !invalid && options.isSuccess,
+    enabled: scopeReady,
   });
   const foot = summary.data?.asOf
     ? `数据截至 ${summary.data.asOf.exportedAtBeijing.slice(5)}`
@@ -100,7 +101,7 @@ function OpsDataPage() {
             <Status error retry={() => void options.refetch()}>
               业务读取失败（{api.reason(options.error)}），可以重试。
             </Status>
-          ) : invalid || options.isPending ? (
+          ) : !scopeReady ? (
             <Status>正在读取业务…</Status>
           ) : current[0] === "content" ? (
             <Suspense fallback={<Status>正在打开内容回溯…</Status>}>

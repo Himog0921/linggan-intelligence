@@ -7,13 +7,15 @@
 
 const WORK_RESOURCE_CURRENT_CTES: &str = r#"
 current_detail AS MATERIALIZED (
-  SELECT detail.* FROM linggan_material_content_detail detail
+  SELECT detail.*, linggan_material_observed_at(detail.observed_at) AS parsed_observed_at
+  FROM linggan_material_content_detail detail
   JOIN requested_work scope ON scope.public_ref=detail.content_public_ref
   JOIN linggan_runtime_capture_package package USING(package_ref)
   WHERE package.accepted_at <= $2::timestamptz AND detail.created_at <= $2::timestamptz
     AND linggan_material_observed_at(detail.observed_at) IS NOT NULL
 ), current_observation AS MATERIALIZED (
-  SELECT observation.* FROM linggan_material_engagement_observation observation
+  SELECT observation.*, linggan_material_observed_at(observation.observed_at) AS parsed_observed_at
+  FROM linggan_material_engagement_observation observation
   JOIN requested_work scope ON scope.public_ref=observation.content_public_ref
   JOIN linggan_runtime_capture_package package USING(package_ref)
   WHERE package.accepted_at <= $2::timestamptz AND observation.created_at <= $2::timestamptz
@@ -23,28 +25,28 @@ current_detail AS MATERIALIZED (
     detail.content_public_ref,detail.material_ref,detail.package_ref,detail.record_ordinal,
     detail.observed_at,detail.created_at
   FROM current_detail detail
-  ORDER BY detail.content_public_ref,linggan_material_observed_at(detail.observed_at) DESC,
+  ORDER BY detail.content_public_ref,detail.parsed_observed_at DESC,
            detail.created_at DESC,detail.package_ref DESC,detail.material_ref DESC
 ), latest_detail_title AS (
   SELECT DISTINCT ON (detail.content_public_ref)
     detail.content_public_ref,detail.title,detail.title_state,detail.material_ref,
     detail.package_ref,detail.record_ordinal,detail.observed_at,detail.created_at
   FROM current_detail detail WHERE detail.title_state='KNOWN'
-  ORDER BY detail.content_public_ref,linggan_material_observed_at(detail.observed_at) DESC,
+  ORDER BY detail.content_public_ref,detail.parsed_observed_at DESC,
            detail.created_at DESC,detail.package_ref DESC,detail.material_ref DESC
 ), latest_detail_body AS (
   SELECT DISTINCT ON (detail.content_public_ref)
     detail.content_public_ref,detail.body_text,detail.body_state,detail.material_ref,
     detail.package_ref,detail.record_ordinal,detail.observed_at,detail.created_at
   FROM current_detail detail WHERE detail.body_state='KNOWN'
-  ORDER BY detail.content_public_ref,linggan_material_observed_at(detail.observed_at) DESC,
+  ORDER BY detail.content_public_ref,detail.parsed_observed_at DESC,
            detail.created_at DESC,detail.package_ref DESC,detail.material_ref DESC
 ), latest_detail_creator AS (
   SELECT DISTINCT ON (detail.content_public_ref)
     detail.content_public_ref,detail.creator_display_name,detail.creator_display_name_state,
     detail.material_ref,detail.package_ref,detail.record_ordinal,detail.observed_at,detail.created_at
   FROM current_detail detail WHERE detail.creator_display_name_state='KNOWN'
-  ORDER BY detail.content_public_ref,linggan_material_observed_at(detail.observed_at) DESC,
+  ORDER BY detail.content_public_ref,detail.parsed_observed_at DESC,
            detail.created_at DESC,detail.package_ref DESC,detail.material_ref DESC
 ), latest_detail_published_at AS (
   SELECT DISTINCT ON (detail.content_public_ref)
@@ -55,7 +57,7 @@ current_detail AS MATERIALIZED (
     detail.published_at_precision,detail.published_at_reference_observed_at,
     detail.published_at_parser_version
   FROM current_detail detail WHERE detail.published_at IS NOT NULL
-  ORDER BY detail.content_public_ref,linggan_material_observed_at(detail.observed_at) DESC,
+  ORDER BY detail.content_public_ref,detail.parsed_observed_at DESC,
            detail.created_at DESC,detail.package_ref DESC,detail.material_ref DESC
 ), latest_detail_published_text AS (
   SELECT DISTINCT ON (detail.content_public_ref)
@@ -65,8 +67,32 @@ current_detail AS MATERIALIZED (
     detail.published_at_source_kind,detail.published_at_precision,
     detail.published_at_reference_observed_at,detail.published_at_parser_version
   FROM current_detail detail WHERE detail.published_at_source_text_state='KNOWN'
-  ORDER BY detail.content_public_ref,linggan_material_observed_at(detail.observed_at) DESC,
+  ORDER BY detail.content_public_ref,detail.parsed_observed_at DESC,
            detail.created_at DESC,detail.package_ref DESC,detail.material_ref DESC
+), latest_author_attribution AS (
+  SELECT DISTINCT ON (candidate.content_public_ref)
+    candidate.content_public_ref,candidate.author_external_id,candidate.attribution_source
+  FROM (
+    SELECT detail.content_public_ref,detail.author_external_id,'content_detail'::text AS attribution_source,
+           detail.parsed_observed_at AS observed_at,detail.created_at AS recorded_at,
+           detail.package_ref,detail.material_ref,2 AS source_priority
+    FROM current_detail detail
+    WHERE NULLIF(btrim(detail.author_external_id),'') IS NOT NULL
+    UNION ALL
+    SELECT finding.content_public_ref,task.task_spec #>> '{target,authorExternalId}','profile_discovery'::text,
+           linggan_material_observed_at(finding.observed_at),finding.created_at,
+           finding.package_ref,finding.material_ref,1
+    FROM linggan_material_discovery_finding finding
+    JOIN requested_work scope ON scope.public_ref=finding.content_public_ref
+    JOIN linggan_runtime_capture_package package USING(package_ref)
+    JOIN linggan_runtime_task task USING(task_id)
+    WHERE package.package_kind='profile_discovery'
+      AND package.accepted_at <= $2::timestamptz AND finding.created_at <= $2::timestamptz
+      AND linggan_material_observed_at(finding.observed_at) IS NOT NULL
+      AND NULLIF(btrim(task.task_spec #>> '{target,authorExternalId}'),'') IS NOT NULL
+  ) candidate
+  ORDER BY candidate.content_public_ref,candidate.source_priority DESC,candidate.observed_at DESC,
+           candidate.recorded_at DESC,candidate.package_ref DESC,candidate.material_ref DESC
 ), latest_discovery AS (
   SELECT DISTINCT ON (finding.content_public_ref) finding.*
   FROM linggan_material_discovery_finding finding
@@ -81,28 +107,28 @@ current_detail AS MATERIALIZED (
     observation.content_public_ref,observation.like_count,observation.package_ref,
     observation.source_lane,observation.observed_at,observation.created_at
   FROM current_observation observation WHERE observation.like_count_state='KNOWN'
-  ORDER BY observation.content_public_ref,linggan_material_observed_at(observation.observed_at) DESC,
+  ORDER BY observation.content_public_ref,observation.parsed_observed_at DESC,
            observation.created_at DESC,(observation.source_lane='detail') DESC,observation.package_ref DESC
 ), latest_comment_count AS (
   SELECT DISTINCT ON (observation.content_public_ref)
     observation.content_public_ref,observation.comment_count,observation.package_ref,
     observation.source_lane,observation.observed_at,observation.created_at
   FROM current_observation observation WHERE observation.comment_count_state='KNOWN'
-  ORDER BY observation.content_public_ref,linggan_material_observed_at(observation.observed_at) DESC,
+  ORDER BY observation.content_public_ref,observation.parsed_observed_at DESC,
            observation.created_at DESC,(observation.source_lane='detail') DESC,observation.package_ref DESC
 ), latest_collect AS (
   SELECT DISTINCT ON (observation.content_public_ref)
     observation.content_public_ref,observation.collect_count,observation.package_ref,
     observation.source_lane,observation.observed_at,observation.created_at
   FROM current_observation observation WHERE observation.collect_count_state='KNOWN'
-  ORDER BY observation.content_public_ref,linggan_material_observed_at(observation.observed_at) DESC,
+  ORDER BY observation.content_public_ref,observation.parsed_observed_at DESC,
            observation.created_at DESC,(observation.source_lane='detail') DESC,observation.package_ref DESC
 ), latest_share AS (
   SELECT DISTINCT ON (observation.content_public_ref)
     observation.content_public_ref,observation.share_count,observation.package_ref,
     observation.source_lane,observation.observed_at,observation.created_at
   FROM current_observation observation WHERE observation.share_count_state='KNOWN'
-  ORDER BY observation.content_public_ref,linggan_material_observed_at(observation.observed_at) DESC,
+  ORDER BY observation.content_public_ref,observation.parsed_observed_at DESC,
            observation.created_at DESC,(observation.source_lane='detail') DESC,observation.package_ref DESC
 ), latest_lane AS (
   SELECT lane.content_public_ref,linggan_human_moment(max(linggan_material_observed_at(lane.observed_at))) AS observed_at
@@ -209,7 +235,7 @@ current_detail AS MATERIALIZED (
   LEFT JOIN latest_detail_title detail_title ON detail_title.content_public_ref=content.public_ref
   LEFT JOIN latest_detail_body detail_body ON detail_body.content_public_ref=content.public_ref
   LEFT JOIN latest_detail_creator detail_creator ON detail_creator.content_public_ref=content.public_ref
-  LEFT JOIN LATERAL linggan_material_content_author_at(content.public_ref,$2::timestamptz) attribution ON true
+  LEFT JOIN latest_author_attribution attribution ON attribution.content_public_ref=content.public_ref
   LEFT JOIN latest_detail_published_at detail_published_at ON detail_published_at.content_public_ref=content.public_ref
   LEFT JOIN latest_detail_published_text detail_published_text ON detail_published_text.content_public_ref=content.public_ref
   LEFT JOIN latest_discovery discovery ON discovery.content_public_ref=content.public_ref

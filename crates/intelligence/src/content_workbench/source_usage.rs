@@ -841,6 +841,118 @@ pub(crate) async fn redact_title_in(
     Ok(projection.title)
 }
 
+/// Redact only the bounded fields shown on admin workbench list cards (`title`, `angle`,
+/// first 2 non-empty `outline` items, and first non-empty paragraph preview) using the
+/// exact same source redaction owner as `read_work`, without re-reading unrelated pages/canvas.
+pub(crate) async fn redact_list_summary_in(
+    tx: &mut Transaction<'_, Postgres>,
+    domain: Uuid,
+    doc: &WorkDocument,
+) -> Result<(String, WorkListSummary), WorkbenchError> {
+    let outline_indices: Vec<usize> = doc
+        .outline
+        .iter()
+        .enumerate()
+        .filter(|(_, text)| !text.is_empty())
+        .take(2)
+        .map(|(index, _)| index)
+        .collect();
+    let first_paragraph = doc.paragraphs.iter().find(|p| !p.text.trim().is_empty());
+    let first_paragraph_id = first_paragraph.map(|p| p.id);
+    let target_included = |target: &UseTarget| match target {
+        UseTarget::Title | UseTarget::Angle => true,
+        UseTarget::Outline { index } => outline_indices.contains(index),
+        UseTarget::Paragraph { paragraph_id } => Some(*paragraph_id) == first_paragraph_id,
+        _ => false,
+    };
+    let uses: Vec<_> = doc
+        .uses
+        .iter()
+        .filter(|usage| target_included(&usage.target))
+        .cloned()
+        .collect();
+    let visible_texts: Vec<&str> = std::iter::once(doc.title.as_str())
+        .chain(std::iter::once(doc.angle.as_str()))
+        .chain(outline_indices.iter().map(|&idx| doc.outline[idx].as_str()))
+        .chain(first_paragraph.map(|p| p.text.as_str()))
+        .collect();
+    let excerpts = doc
+        .excerpts
+        .iter()
+        .filter(|excerpt| {
+            uses.iter()
+                .any(|usage| usage.excerpt_id == Some(excerpt.id))
+                || excerpt
+                    .selected_text
+                    .as_ref()
+                    .is_some_and(|raw| visible_texts.iter().any(|text| raw_present(text, raw)))
+        })
+        .cloned()
+        .collect();
+    let mut outline = vec![String::new(); outline_indices.last().map_or(0, |last| last + 1)];
+    for &idx in &outline_indices {
+        outline[idx] = doc.outline[idx].clone();
+    }
+    let paragraphs = first_paragraph.cloned().into_iter().collect();
+    let mut projection = WorkDocument {
+        title: doc.title.clone(),
+        angle: doc.angle.clone(),
+        outline,
+        paragraphs,
+        idea_ref: doc.idea_ref,
+        topic_angle_refs: doc.topic_angle_refs.clone(),
+        uses,
+        excerpts,
+        derived_sources: doc
+            .derived_sources
+            .iter()
+            .filter(|source| target_included(&source.target))
+            .cloned()
+            .collect(),
+        ..WorkDocument::default()
+    };
+    redact(tx, domain, &mut projection).await?;
+    let outline_preview: Vec<String> = outline_indices
+        .into_iter()
+        .filter_map(|idx| projection.outline.get(idx).cloned())
+        .filter(|item| !item.is_empty())
+        .collect();
+    let first_paragraph_preview = projection
+        .paragraphs
+        .into_iter()
+        .next()
+        .map(|p| p.text)
+        .filter(|text| !text.trim().is_empty());
+    let word_count: usize = doc
+        .paragraphs
+        .iter()
+        .map(|p| p.text.chars().count())
+        .sum();
+    let inner_page_count = doc
+        .pages
+        .iter()
+        .filter(|page| page.kind != PageKind::Cover)
+        .count();
+    Ok((
+        projection.title,
+        WorkListSummary {
+            angle: projection.angle,
+            outline_preview,
+            material_count: doc.materials.len(),
+            material_preparation_state: doc
+                .material_preparation
+                .as_ref()
+                .map(|prep| prep.state.clone()),
+            has_material_preparation: doc.material_preparation.is_some(),
+            has_body: first_paragraph.is_some(),
+            first_paragraph_preview,
+            word_count,
+            inner_page_count,
+            legacy_reference_unavailable: false,
+        },
+    ))
+}
+
 #[cfg(test)]
 mod provenance_tests {
     use super::*;

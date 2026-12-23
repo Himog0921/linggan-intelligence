@@ -209,8 +209,12 @@ async fn login(
     }
 }
 
-async fn session(State(state): State<LocalWebState>, headers: HeaderMap) -> Response {
-    match current_member(&state, &headers).await {
+async fn session(
+    State(state): State<LocalWebState>,
+    headers: HeaderMap,
+    verified: Option<axum::Extension<AuthenticatedMember>>,
+) -> Response {
+    match current_member_or_request(&state, &headers, verified.as_deref()).await {
         Ok(member) => Json(member_json(&member)).into_response(),
         Err(response) => response,
     }
@@ -720,6 +724,20 @@ enum InvitationAcceptance {
 enum PasswordChange {
     Changed,
     InvalidCredentials,
+}
+
+/// Reuse the authenticated identity already verified by `public_access::guard` in this
+/// exact HTTP request; never caches across requests and falls back to `current_member` on
+/// loopback requests or protected writes.
+pub(super) async fn current_member_or_request(
+    state: &LocalWebState,
+    headers: &HeaderMap,
+    verified: Option<&AuthenticatedMember>,
+) -> Result<AuthenticatedMember, Response> {
+    if let Some(member) = verified {
+        return Ok(member.clone());
+    }
+    current_member(state, headers).await
 }
 
 pub(super) async fn current_member(

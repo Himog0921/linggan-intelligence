@@ -255,7 +255,7 @@ pub(super) async fn guard(
                 return StatusCode::FORBIDDEN.into_response();
             }
             if !anonymous_path(request.method(), path) {
-                match ops_auth::current_member(&state, request.headers()).await {
+                let verified = match ops_auth::current_member(&state, request.headers()).await {
                     Ok(member)
                         if member.role == "admin"
                             || member_path(request.method(), path)
@@ -271,10 +271,16 @@ pub(super) async fn guard(
                                 request.uri(),
                             )
                             .await
-                            || path == "/api/local/auth/logout" => {}
+                            || path == "/api/local/auth/logout" =>
+                    {
+                        member
+                    }
                     Ok(_) => return StatusCode::FORBIDDEN.into_response(),
                     Err(response) => return response,
-                }
+                };
+                // Request-scoped reuse only: never cached across requests; downstream
+                // read handlers in the same request avoid a duplicate session lookup/update.
+                request.extensions_mut().insert(verified);
             }
         } else if !is_local_host(host)
             || request.headers().contains_key("x-forwarded-proto")

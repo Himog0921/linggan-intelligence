@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import type { Dispatch, SetStateAction } from 'react';
 import { ActionButton } from '../../../shared/ActionButton';
+import { SlowWaitHint } from '../../../shared/SlowWaitHint';
 import { readResearchOverview } from './commentResearchApi';
 import { ObservationSeries } from './ObservationSeries';
 import type { SeriesRange } from './researchModel';
@@ -25,7 +26,10 @@ export function Overview({ domain, nav, preferences, onPreferences }: { domain: 
   return <section aria-label="评论研究概览">
     {query.isError ? <p className={c('view-status')} role="alert">概览读数刷新失败：{errorText(query.error)} <button type="button" className={c('text-action')} onClick={() => void query.refetch()}>重试读取</button></p> : null}
     <div className={c('overview-top')}>
-      {overview ? <OverviewMetrics overview={overview} /> : <div className={c('ov-cell metric-col')}><p className={c('view-status')}>{query.isPending ? '正在读取评论研究读数…' : '概览读数暂不可用；用户评论仍可单独查看。'}</p></div>}
+      {overview ? <OverviewMetrics overview={overview} /> : <div className={c('ov-cell metric-col')}>
+        <p className={c('view-status')}>{query.isPending ? '正在读取评论研究读数…' : '概览读数暂不可用；用户评论仍可单独查看。'}</p>
+        <SlowWaitHint active={query.isPending} subject="评论研究概览" hint="词云与用户评论列表可独立使用。" onRetry={() => void query.refetch()} />
+      </div>}
       <ObservationSeries series={overview?.observationSeries ?? null} range={preferences.seriesDays} view={preferences.seriesView}
         onRange={seriesDays => onPreferences(old => ({ ...old, seriesDays }))} onView={seriesView => onPreferences(old => ({ ...old, seriesView }))} />
       {overview ? <OverviewKnowledge overview={overview} problems={problems} candidates={() => nav.view('problems', { state: 'candidate', q: null })} /> : <div className={c('ov-cell ov-row2 metric-col')} />}

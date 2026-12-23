@@ -521,6 +521,26 @@ pub struct WorkSummary {
     pub published_revision_id: Option<Uuid>,
     pub publication_unavailable: bool,
     pub idea_ref: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub list_summary: Option<WorkListSummary>,
+}
+
+/// Bounded redacted list summary returned for admin workbench list cards so the
+/// library view does not fan out one `GET /works/{id}` request per work.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkListSummary {
+    pub angle: String,
+    pub outline_preview: Vec<String>,
+    pub material_count: usize,
+    pub material_preparation_state: Option<String>,
+    pub has_material_preparation: bool,
+    pub has_body: bool,
+    pub first_paragraph_preview: Option<String>,
+    pub word_count: usize,
+    pub inner_page_count: usize,
+    #[serde(default)]
+    pub legacy_reference_unavailable: bool,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

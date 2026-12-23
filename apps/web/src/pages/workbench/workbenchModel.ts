@@ -259,6 +259,18 @@ export interface WorkEnvelope {
   sourceStatuses: SourceStatus[];
   exports: ExportRecord[];
 }
+export interface WorkListSummary {
+  angle: string;
+  outlinePreview: string[];
+  materialCount: number;
+  materialPreparationState: string | null;
+  hasMaterialPreparation: boolean;
+  hasBody: boolean;
+  firstParagraphPreview: string | null;
+  wordCount: number;
+  innerPageCount: number;
+  legacyReferenceUnavailable?: boolean;
+}
 export interface WorkSummary {
   workId: string;
   domainRef: string;
@@ -269,6 +281,7 @@ export interface WorkSummary {
   publishedRevisionId?: string | null;
   publicationUnavailable?: boolean;
   ideaRef?: string | null;
+  listSummary?: WorkListSummary;
 }
 export interface IdeaBoxSummary { ideaRef: string; anchorWorkId: string; anchorRevisionId: string; savedAt: string; name: string; intent: string; sourceWithdrawn?: boolean }
 export interface AssetRecord {
@@ -688,6 +701,18 @@ export const parseEnvelope = shape<WorkEnvelope>({
   })),
   exports: array(parseExportRecord)
 });
+const parseWorkListSummary = shape<WorkListSummary>({
+  angle: str,
+  outlinePreview: array(str),
+  materialCount: integer,
+  materialPreparationState: nullable(str),
+  hasMaterialPreparation: bool,
+  hasBody: bool,
+  firstParagraphPreview: nullable(str),
+  wordCount: integer,
+  innerPageCount: integer,
+  legacyReferenceUnavailable: value => value === undefined ? undefined : bool(value),
+});
 export const parseWorkList = shape<{
   items: WorkSummary[];
 }>({
@@ -700,7 +725,8 @@ export const parseWorkList = shape<{
     copiedRevisionId: value => value === undefined ? undefined : nullable(uuid)(value),
     publishedRevisionId: value => value === undefined ? undefined : nullable(uuid)(value),
     publicationUnavailable: value => value === undefined ? undefined : bool(value),
-    ideaRef: value => value === undefined ? undefined : nullable(uuid)(value)
+    ideaRef: value => value === undefined ? undefined : nullable(uuid)(value),
+    listSummary: value => value === undefined || value === null ? undefined : parseWorkListSummary(value),
   }))
 });
 export const parseIdeaBoxList = shape<{ items: IdeaBoxSummary[] }>({ items: array(shape<IdeaBoxSummary>({

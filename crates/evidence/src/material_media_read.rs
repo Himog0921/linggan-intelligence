@@ -49,7 +49,17 @@ pub(crate) async fn read_batch(
     refs: &[Uuid],
     as_of: &str,
 ) -> Result<HashMap<Uuid, MediaReadProjection>, sqlx::Error> {
-    read_media_batch(tx, refs, as_of, None).await
+    read_media_batch(tx, refs, as_of, None, false).await
+}
+
+/// Reuse already-loaded dossiers for full media list projection without a second corpus read.
+pub(crate) async fn read_batch_with_dossiers(
+    tx: &mut Transaction<'_, Postgres>,
+    refs: &[Uuid],
+    as_of: &str,
+    dossiers: &BTreeMap<Uuid, ResearchDossier>,
+) -> Result<HashMap<Uuid, MediaReadProjection>, sqlx::Error> {
+    read_media_batch(tx, refs, as_of, Some(dossiers), false).await
 }
 
 /// Keep the canonical preview and disposition checks without materializing reader payloads.
@@ -59,23 +69,23 @@ pub(crate) async fn read_overview_batch(
     as_of: &str,
     dossiers: &BTreeMap<Uuid, ResearchDossier>,
 ) -> Result<HashMap<Uuid, MediaReadProjection>, sqlx::Error> {
-    read_media_batch(tx, refs, as_of, Some(dossiers)).await
+    read_media_batch(tx, refs, as_of, Some(dossiers), true).await
 }
 
 async fn read_media_batch(
     tx: &mut Transaction<'_, Postgres>,
     refs: &[Uuid],
     as_of: &str,
-    overview_dossiers: Option<&BTreeMap<Uuid, ResearchDossier>>,
+    preloaded_dossiers: Option<&BTreeMap<Uuid, ResearchDossier>>,
+    overview: bool,
 ) -> Result<HashMap<Uuid, MediaReadProjection>, sqlx::Error> {
     if refs.is_empty() {
         return Ok(HashMap::new());
     }
     let mut slots = read_slots_batch(tx, refs, as_of).await?;
     let mut derivatives = read_derivatives_batch(tx, refs, as_of).await?;
-    let overview = overview_dossiers.is_some();
     let owned_dossiers;
-    let dossiers = match overview_dossiers {
+    let dossiers = match preloaded_dossiers {
         Some(dossiers) => dossiers,
         None => {
             owned_dossiers = crate::research_dossier::read_corpus_in(tx, refs, as_of).await?;

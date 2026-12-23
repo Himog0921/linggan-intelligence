@@ -1,5 +1,5 @@
 {
-  "fingerprint": "e41fec200a49ce85133151aecc92d0b1af47bcbda4636b7e84186317b25576db",
+  "fingerprint": "f47ddc39f19310f4408498c412397c3e133dac904897fa3bdb33107c19a77526",
   "inputs": [
     {
       "path": "apps/web/design-system/compositionReview/CompositionReview.jsx",
@@ -215,7 +215,7 @@
     },
     {
       "path": "apps/web/src/app/AppShell.tsx",
-      "sha256": "1d972a338cab36e1f4f6c6358a98f4020ba21142ed4a21e363de24ddee6b0b9a"
+      "sha256": "ca3b1c55a763f305fb55dba7da0f5d1be06d89775a2f366266a5770a2b106335"
     },
     {
       "path": "apps/web/src/app/ContextTexture.module.css",
@@ -243,7 +243,7 @@
     },
     {
       "path": "apps/web/src/pages/collection/CollectionFrame.tsx",
-      "sha256": "cfa9107886a41aba0014339d8519b2f4ae0c12b99f0c72c0118cccfeb21a9975"
+      "sha256": "646a06e6cea23c90b1af17399d65fe235c981285c50580ef7afba4f2e8edaef0"
     },
     {
       "path": "apps/web/src/pages/collection/management/DomainsPage.tsx",
@@ -267,7 +267,7 @@
     },
     {
       "path": "apps/web/src/pages/collection/targets/TargetsPage.tsx",
-      "sha256": "d8417f2ebb7e9d0e4b5f0e26e277b359ba57be0a3b39250b1c8bba09f7c8b8ec"
+      "sha256": "e478378bd966fcf9abf0d51af3d84930b75ac83df62a1a34377e7ed91421e643"
     },
     {
       "path": "apps/web/src/pages/collection/targets/inspection/ContentComparisonPanel.tsx",
@@ -371,7 +371,7 @@
     },
     {
       "path": "apps/web/src/pages/insights/DiscoveryPage.tsx",
-      "sha256": "c85682d66012f08efc2d7f67b25798c4aa7fa69c224f36d9b146013667b6ef50"
+      "sha256": "69a0ea085063beaaae1b23ddc451a0d8b6e510d7dd6a99a66124173ad8b0f1a3"
     },
     {
       "path": "apps/web/src/pages/insights/Filters.tsx",
@@ -395,11 +395,11 @@
     },
     {
       "path": "apps/web/src/pages/ops/OpsFrame.tsx",
-      "sha256": "317e9a7da9cbcdcdef0f5bcc9d361fcd43a5748c1284e6e36dfddf4c673b4a4c"
+      "sha256": "d6a423f804352772cb203b7b2776bee10a02c092bdd2577632b57b7333d024aa"
     },
     {
       "path": "apps/web/src/pages/ops/OpsPage.tsx",
-      "sha256": "42afdc19c305548ce3ed5ec27f25d0ea2502c0aa627d86d8899081e5b9fa8896"
+      "sha256": "330e12b5b664f0914ba99fcdd197670e0ce6d665c10017d55f96ebc04cbe0551"
     },
     {
       "path": "apps/web/src/pages/ops/OpsScopePicker.tsx",
@@ -495,11 +495,11 @@
     },
     {
       "path": "apps/web/src/pages/topics/engine.tsx",
-      "sha256": "70b3cabee9cd6e3b1023c24295da69e5c3e9668d4e04433733487e17b5e3fbfe"
+      "sha256": "08f13d2b64703454493071dd04cd0364b9aed95dafcd05baef446cd59bdb5ef4"
     },
     {
       "path": "apps/web/src/pages/topics/topicOverview.tsx",
-      "sha256": "87f05b6a2c787d6e5e5430041d1cc633f5df89b40af9411c042a640c37656ee1"
+      "sha256": "deaae7c77ed9c796f62902590937e21a92da560ff411622260774e179155b612"
     },
     {
       "path": "apps/web/src/pages/workbench/ImagePages.module.css",
@@ -515,7 +515,7 @@
     },
     {
       "path": "apps/web/src/pages/workbench/TopicLibrary.tsx",
-      "sha256": "c0bd0ccf5379a33251dedfb6745e247b34f70c9ae3ef0db0bcf802917b84683b"
+      "sha256": "d91db080bf85543a699fff647c20b49c4977bed02f98196bf62a38ede00e1bde"
     },
     {
       "path": "apps/web/src/pages/workbench/WorkbenchPage.module.css",
@@ -635,7 +635,7 @@
     },
     {
       "path": "apps/web/src/shared/Sidebar.tsx",
-      "sha256": "95167a5575d292b3d461c5bef3da0820605c389541a164d3158bea5a85c20245"
+      "sha256": "efba5af3d16c609bedb2a72c979032e4140867b58a4a6cfd9f2fdf1fdc7b4d4f"
     },
     {
       "path": "apps/web/src/shared/ViewSwitch.module.css",

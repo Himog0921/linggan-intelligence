@@ -7,7 +7,7 @@ use axum::{
         Path, Query, State,
         rejection::{JsonRejection, QueryRejection},
     },
-    http::StatusCode,
+    http::{HeaderName, HeaderValue, StatusCode},
     middleware,
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -19,6 +19,7 @@ use linggan_intelligence::topic_map_research::ResearchError;
 use serde::Deserialize;
 use serde_json::json;
 use std::sync::Arc;
+use std::time::Instant;
 use tower_http::{CompressionLevel, compression::CompressionLayer};
 use uuid::Uuid;
 
@@ -204,14 +205,31 @@ async fn read_summary(
     query: Result<Query<TopicMapQuery>, QueryRejection>,
     current: bool,
 ) -> Response {
+    let started = Instant::now();
     match read_qualified_page(state, model, query, current).await {
-        Ok(snapshot) => match linggan_intelligence::topic_map::read_model::first_page(&snapshot) {
-            Ok(value) => Json(value).into_response(),
-            Err(_) => error(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "topic_map_read_unavailable",
-            ),
-        },
+        Ok(snapshot) => {
+            let read_ms = started.elapsed().as_secs_f64() * 1000.0;
+            let project_started = Instant::now();
+            match linggan_intelligence::topic_map::read_model::first_page(&snapshot) {
+                Ok(value) => {
+                    let project_ms = project_started.elapsed().as_secs_f64() * 1000.0;
+                    let total_ms = started.elapsed().as_secs_f64() * 1000.0;
+                    let mut response = Json(value).into_response();
+                    if let Ok(timing) = HeaderValue::from_str(&format!(
+                        "read;dur={read_ms:.1}, project;dur={project_ms:.1}, total;dur={total_ms:.1}"
+                    )) {
+                        response
+                            .headers_mut()
+                            .insert(HeaderName::from_static("server-timing"), timing);
+                    }
+                    response
+                }
+                Err(_) => error(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "topic_map_read_unavailable",
+                ),
+            }
+        }
         Err(response) => response,
     }
 }

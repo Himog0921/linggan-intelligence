@@ -7,7 +7,13 @@ pub(super) fn routes() -> Router<LocalWebState> {
             "/api/collection/management/domains",
             get(content_workbench_domains),
         )
-        .route("/api/collection/workspace/domains", get(domains))
+        .route(
+            "/api/collection/workspace/domains",
+            get(domains).layer(
+                tower_http::compression::CompressionLayer::new()
+                    .quality(tower_http::CompressionLevel::Fastest),
+            ),
+        )
         .route("/api/collection/workspace/runtime", get(runtime))
 }
 
@@ -51,58 +57,44 @@ async fn domains(
     State(state): State<LocalWebState>,
     Query(params): Query<ManagementParams>,
 ) -> Response {
-    let as_of: Option<String> = match state.database.database() {
-        Some(db) => sqlx::query_scalar("SELECT scope_001_now()::text")
-            .fetch_one(db.pool())
-            .await
-            .ok(),
-        None => None,
-    };
+    let started = std::time::Instant::now();
     let context = collection_management::ManagementContext::new(
         params.return_to.as_deref(),
         params.domain.as_deref(),
     );
     let Some(database) = state.database.database() else {
-        return Json(json!({"asOf": as_of, "returnTo":context.return_to(), "readable":false}))
+        return Json(json!({"asOf": Option::<String>::None, "returnTo":context.return_to(), "readable":false}))
             .into_response();
     };
-    let domains = match read_observation_domains(database).await {
+    let (as_of_res, domains_res) = tokio::join!(
+        sqlx::query_scalar::<_, String>("SELECT scope_001_now()::text").fetch_one(database.pool()),
+        read_observation_domains(database),
+    );
+    let as_of = as_of_res.ok();
+    let domains = match domains_res {
         Ok(domains) => domains,
         Err(_) => {
             return Json(json!({"asOf": as_of, "returnTo":context.return_to(), "readable":false}))
                 .into_response();
         }
     };
-    let (targets, targets_readable): (Vec<(uuid::Uuid, String, String)>, bool) = match sqlx::query_as(
-        "SELECT target.target_ref,COALESCE(NULLIF(btrim(target.display_name),''),target.identity_key),target.target_kind \
-         FROM collection_observation_target target \
-         WHERE COALESCE(to_jsonb(target)->>'purpose_kind','long_term')='long_term' ORDER BY target.first_stored_at DESC,target.target_ref",
-    )
-    .fetch_all(database.pool())
-    .await
-    {
-        Ok(values) => (values, true),
-        Err(_) => (Vec::new(), false),
-    };
-    let (relations, relations_readable): (
-        Vec<(uuid::Uuid, uuid::Uuid, String, String, String, String)>,
-        bool,
-    ) = match sqlx::query_as(
-        "SELECT relation.domain_ref,relation.target_ref, \
-                COALESCE(NULLIF(btrim(target.display_name),''),target.identity_key), \
-                target.target_kind,relation.role,target.lifecycle_state \
-         FROM observation_domain_target relation \
-         JOIN collection_observation_target target USING(target_ref) \
-         WHERE COALESCE(to_jsonb(target)->>'purpose_kind','long_term')='long_term' ORDER BY relation.domain_ref,target.first_stored_at DESC,target.target_ref",
-    )
-    .fetch_all(database.pool())
-    .await
-    {
-        Ok(values) => (values, true),
-        Err(_) => (Vec::new(), false),
-    };
-    let (lane_states, lanes_readable): (Vec<(uuid::Uuid, String, String, i64)>, bool) =
-        match sqlx::query_as(
+    let (targets_res, relations_res, lane_states_res, media_states_res, comment_counts_res, last_observations_res) = tokio::join!(
+        sqlx::query_as::<_, (uuid::Uuid, String, String)>(
+            "SELECT target.target_ref,COALESCE(NULLIF(btrim(target.display_name),''),target.identity_key),target.target_kind \
+             FROM collection_observation_target target \
+             WHERE COALESCE(to_jsonb(target)->>'purpose_kind','long_term')='long_term' ORDER BY target.first_stored_at DESC,target.target_ref",
+        )
+        .fetch_all(database.pool()),
+        sqlx::query_as::<_, (uuid::Uuid, uuid::Uuid, String, String, String, String)>(
+            "SELECT relation.domain_ref,relation.target_ref, \
+                    COALESCE(NULLIF(btrim(target.display_name),''),target.identity_key), \
+                    target.target_kind,relation.role,target.lifecycle_state \
+             FROM observation_domain_target relation \
+             JOIN collection_observation_target target USING(target_ref) \
+             WHERE COALESCE(to_jsonb(target)->>'purpose_kind','long_term')='long_term' ORDER BY relation.domain_ref,target.first_stored_at DESC,target.target_ref",
+        )
+        .fetch_all(database.pool()),
+        sqlx::query_as::<_, (uuid::Uuid, String, String, i64)>(
             "WITH domain_content AS ( \
                  SELECT DISTINCT domain_ref,content_public_ref \
                    FROM linggan_material_domain_usage \
@@ -168,98 +160,111 @@ async fn domains(
              SELECT domain_ref,lane,state,count(DISTINCT content_public_ref)::bigint \
                FROM classified GROUP BY domain_ref,lane,state",
         )
-        .fetch_all(database.pool())
-        .await
-        {
-            Ok(values) => (values, true),
-            Err(_) => (Vec::new(), false),
-        };
-    let (media_states, media_readable): (Vec<(uuid::Uuid, String, String, i64)>, bool) =
-        match sqlx::query_as(
-            "WITH domain_content AS ( \
+        .fetch_all(database.pool()),
+        sqlx::query_as::<_, (uuid::Uuid, String, String, i64)>(
+            "WITH domain_content AS MATERIALIZED ( \
                  SELECT DISTINCT domain_ref,content_public_ref \
                    FROM linggan_material_domain_usage \
                   WHERE use_kind='domain_research' \
-             ), current_origins AS ( \
-                 SELECT DISTINCT ON (dc.domain_ref,dc.content_public_ref,origin.slot_key) \
-                        dc.domain_ref,dc.content_public_ref,origin.observation_ref,origin.slot_key \
-                   FROM domain_content dc \
+             ), unique_content AS MATERIALIZED ( \
+                 SELECT DISTINCT content_public_ref FROM domain_content \
+             ), current_origins AS MATERIALIZED ( \
+                 SELECT DISTINCT ON (uc.content_public_ref,origin.slot_key) \
+                        uc.content_public_ref,origin.observation_ref,origin.slot_key \
+                   FROM unique_content uc \
                    LEFT JOIN linggan_material_media_origin origin \
-                     ON origin.content_public_ref=dc.content_public_ref \
-                  ORDER BY dc.domain_ref,dc.content_public_ref,origin.slot_key, \
+                     ON origin.content_public_ref=uc.content_public_ref \
+                  ORDER BY uc.content_public_ref,origin.slot_key, \
                            origin.source_generation DESC NULLS LAST,origin.created_at DESC NULLS LAST \
-             ), slot_facts AS ( \
-                 SELECT dc.domain_ref,dc.content_public_ref,origin.slot_key, \
-                        EXISTS (SELECT 1 FROM linggan_material_media_candidate candidate \
-                                 WHERE candidate.observation_ref=origin.observation_ref) AS has_remote, \
-                        EXISTS (SELECT 1 FROM linggan_media_download_attempt attempt \
-                                 JOIN linggan_media_materialization materialization \
-                                   USING(download_attempt_ref) \
-                                 WHERE attempt.media_observation_ref=origin.observation_ref \
-                                   AND NOT EXISTS ( \
-                                       SELECT 1 FROM linggan_current_material_media_disposition disposition \
-                                        WHERE disposition.slot_key=origin.slot_key \
-                                           OR disposition.materialization_ref=materialization.materialization_ref \
-                                           OR disposition.blob_sha256=materialization.blob_sha256)) AS localized, \
-                        EXISTS (SELECT 1 FROM linggan_media_download_attempt attempt \
-                                 WHERE attempt.media_observation_ref=origin.observation_ref \
-                                   AND attempt.ended_at IS NOT NULL \
-                                   AND attempt.terminal_reason IS NOT NULL \
-                                   AND attempt.terminal_reason <> 'acquired') AS failed \
+             ), active_dispositions AS MATERIALIZED ( \
+                 SELECT slot_key,materialization_ref,blob_sha256 \
+                   FROM linggan_current_material_media_disposition \
+             ), obs_candidates AS ( \
+                 SELECT DISTINCT observation_ref \
+                   FROM linggan_material_media_candidate \
+                  WHERE observation_ref IN (SELECT observation_ref FROM current_origins WHERE observation_ref IS NOT NULL) \
+             ), obs_attempts AS MATERIALIZED ( \
+                 SELECT media_observation_ref,download_attempt_ref,ended_at,terminal_reason \
+                   FROM linggan_media_download_attempt \
+                  WHERE media_observation_ref IN (SELECT observation_ref FROM current_origins WHERE observation_ref IS NOT NULL) \
+             ), obs_failed AS ( \
+                 SELECT DISTINCT media_observation_ref \
+                   FROM obs_attempts \
+                  WHERE ended_at IS NOT NULL AND terminal_reason IS NOT NULL AND terminal_reason <> 'acquired' \
+             ), obs_localized AS ( \
+                 SELECT DISTINCT origin.observation_ref \
                    FROM current_origins origin \
-                   JOIN domain_content dc USING(domain_ref,content_public_ref) \
+                   JOIN obs_attempts attempt ON attempt.media_observation_ref=origin.observation_ref \
+                   JOIN linggan_media_materialization materialization USING(download_attempt_ref) \
+                  WHERE NOT EXISTS (SELECT 1 FROM active_dispositions d WHERE d.slot_key=origin.slot_key) \
+                    AND NOT EXISTS (SELECT 1 FROM active_dispositions d WHERE d.materialization_ref=materialization.materialization_ref) \
+                    AND NOT EXISTS (SELECT 1 FROM active_dispositions d WHERE d.blob_sha256=materialization.blob_sha256) \
              ), content_facts AS ( \
-                 SELECT domain_ref,content_public_ref,count(slot_key)::bigint AS slots, \
-                        count(slot_key) FILTER (WHERE localized)::bigint AS localized_slots, \
-                        count(slot_key) FILTER (WHERE has_remote AND NOT localized)::bigint AS remote_slots, \
-                        count(slot_key) FILTER (WHERE failed AND NOT localized)::bigint AS failed_slots \
-                   FROM slot_facts GROUP BY domain_ref,content_public_ref \
+                 SELECT origin.content_public_ref,count(origin.slot_key)::bigint AS slots, \
+                        count(origin.slot_key) FILTER (WHERE loc.observation_ref IS NOT NULL)::bigint AS localized_slots, \
+                        count(origin.slot_key) FILTER (WHERE cand.observation_ref IS NOT NULL AND loc.observation_ref IS NULL)::bigint AS remote_slots, \
+                        count(origin.slot_key) FILTER (WHERE fail.media_observation_ref IS NOT NULL AND loc.observation_ref IS NULL)::bigint AS failed_slots \
+                   FROM current_origins origin \
+                   LEFT JOIN obs_candidates cand ON cand.observation_ref=origin.observation_ref \
+                   LEFT JOIN obs_localized loc ON loc.observation_ref=origin.observation_ref \
+                   LEFT JOIN obs_failed fail ON fail.media_observation_ref=origin.observation_ref \
+                  GROUP BY origin.content_public_ref \
              ), classified AS ( \
-                 SELECT domain_ref,CASE \
-                     WHEN slots=0 THEN 'UNKNOWN' \
-                     WHEN localized_slots=slots THEN 'LOCALIZED' \
-                     WHEN localized_slots>0 THEN 'PARTIAL' \
-                     WHEN remote_slots>0 THEN 'REMOTE_ONLY' \
-                     WHEN failed_slots>0 THEN 'FAILED' \
+                 SELECT dc.domain_ref,CASE \
+                     WHEN cf.slots=0 THEN 'UNKNOWN' \
+                     WHEN cf.localized_slots=cf.slots THEN 'LOCALIZED' \
+                     WHEN cf.localized_slots>0 THEN 'PARTIAL' \
+                     WHEN cf.remote_slots>0 THEN 'REMOTE_ONLY' \
+                     WHEN cf.failed_slots>0 THEN 'FAILED' \
                      ELSE 'UNKNOWN' END AS state \
-                   FROM content_facts \
+                   FROM domain_content dc \
+                   JOIN content_facts cf USING(content_public_ref) \
              ) \
              SELECT domain_ref,'media_bytes'::text,state,count(*)::bigint \
                FROM classified GROUP BY domain_ref,state",
         )
-        .fetch_all(database.pool())
-        .await
-        {
-            Ok(values) => (values, true),
-            Err(_) => (Vec::new(), false),
-        };
-    let (comment_counts, comments_readable): (Vec<(uuid::Uuid, i64)>, bool) = match sqlx::query_as(
-        "SELECT usage.domain_ref,count(DISTINCT comment.material_ref)::bigint \
-         FROM linggan_material_domain_usage usage \
-         JOIN linggan_material_comment comment USING(content_public_ref) \
-         WHERE usage.use_kind='domain_research' \
-         GROUP BY usage.domain_ref",
-    )
-    .fetch_all(database.pool())
-    .await
-    {
+        .fetch_all(database.pool()),
+        sqlx::query_as::<_, (uuid::Uuid, i64)>(
+            "SELECT usage.domain_ref,count(DISTINCT comment.material_ref)::bigint \
+             FROM linggan_material_domain_usage usage \
+             JOIN linggan_material_comment comment USING(content_public_ref) \
+             WHERE usage.use_kind='domain_research' \
+             GROUP BY usage.domain_ref",
+        )
+        .fetch_all(database.pool()),
+        sqlx::query_as::<_, (uuid::Uuid, Option<String>)>(
+            "SELECT usage.domain_ref,max(package.accepted_at)::text \
+             FROM linggan_material_domain_usage usage \
+             JOIN linggan_runtime_capture_package package USING(package_ref) \
+             WHERE usage.use_kind='domain_research' \
+             GROUP BY usage.domain_ref",
+        )
+        .fetch_all(database.pool()),
+    );
+    let (targets, targets_readable) = match targets_res {
         Ok(values) => (values, true),
         Err(_) => (Vec::new(), false),
     };
-    let (last_observations, last_readable): (Vec<(uuid::Uuid, Option<String>)>, bool) =
-        match sqlx::query_as(
-            "SELECT usage.domain_ref,max(package.accepted_at)::text \
-         FROM linggan_material_domain_usage usage \
-         JOIN linggan_runtime_capture_package package USING(package_ref) \
-         WHERE usage.use_kind='domain_research' \
-         GROUP BY usage.domain_ref",
-        )
-        .fetch_all(database.pool())
-        .await
-        {
-            Ok(values) => (values, true),
-            Err(_) => (Vec::new(), false),
-        };
+    let (relations, relations_readable) = match relations_res {
+        Ok(values) => (values, true),
+        Err(_) => (Vec::new(), false),
+    };
+    let (lane_states, lanes_readable) = match lane_states_res {
+        Ok(values) => (values, true),
+        Err(_) => (Vec::new(), false),
+    };
+    let (media_states, media_readable) = match media_states_res {
+        Ok(values) => (values, true),
+        Err(_) => (Vec::new(), false),
+    };
+    let (comment_counts, comments_readable) = match comment_counts_res {
+        Ok(values) => (values, true),
+        Err(_) => (Vec::new(), false),
+    };
+    let (last_observations, last_readable) = match last_observations_res {
+        Ok(values) => (values, true),
+        Err(_) => (Vec::new(), false),
+    };
 
     let items = domains.iter().map(|domain| {
         let lanes = ["discovery", "detail", "comments", "replies", "media_slots", "media_bytes", "ocr", "asr"].iter().map(|lane| {
@@ -276,11 +281,19 @@ async fn domains(
             "sampleCount":domain.sample_count,"commentCount":if comments_readable{Some(comment_counts.iter().find(|row|row.0==domain.domain_ref).map_or(0,|row|row.1))}else{None},
             "lastReadable":last_readable,"lastObservation":last_observations.iter().find(|row|row.0==domain.domain_ref).and_then(|row|row.1.as_deref()),"lanes":lanes})
     }).collect::<Vec<_>>();
-    Json(json!({"asOf":as_of,"returnTo":context.return_to(),"readable":true,"domains":items,
+    let total_ms = started.elapsed().as_secs_f64() * 1000.0;
+    let mut response = Json(json!({"asOf":as_of,"returnTo":context.return_to(),"readable":true,"domains":items,
         "targetsReadable":targets_readable,"relationsReadable":relations_readable,
         "targets":targets.iter().map(|row|json!({"targetRef":row.0,"name":row.1,"kindLabel":collection_target_kind_label(&row.2)})).collect::<Vec<_>>(),
         "relations":relations.iter().map(|row|json!({"domainRef":row.0,"targetRef":row.1,"name":row.2,"kindLabel":collection_target_kind_label(&row.3),"role":row.4,"lifecycleLabel":collection_target_lifecycle_label(&row.5)})).collect::<Vec<_>>()
-    })).into_response()
+    })).into_response();
+    if let Ok(timing) = axum::http::HeaderValue::from_str(&format!("total;dur={total_ms:.1}")) {
+        response.headers_mut().insert(
+            axum::http::HeaderName::from_static("server-timing"),
+            timing,
+        );
+    }
+    response
 }
 
 async fn runtime(

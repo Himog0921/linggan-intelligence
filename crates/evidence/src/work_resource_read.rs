@@ -26,6 +26,13 @@ pub async fn read_work_resources(
     crate::material_projection::read_material_library(database, query).await
 }
 
+pub async fn read_work_resources_list(
+    database: &Database,
+    query: &EvidenceQuery,
+) -> Result<WorkResourcePage, WorkResourceReadError> {
+    crate::material_projection::read_material_library_list(database, query).await
+}
+
 pub async fn validate_work_resource_query(
     database: &Database,
     query: &EvidenceQuery,

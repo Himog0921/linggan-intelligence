@@ -81,4 +81,61 @@ describe("unknown values remain unknown on topic surfaces", () => {
     expect(screen.queryByRole("button", { name: "重试读取方案" })).not.toBeInTheDocument();
     expect(screen.queryByText(/读取失败，进度未知/)).not.toBeInTheDocument();
   });
+  it("renders listSummary directly for 36 works with zero per-work readWork calls", () => {
+    const many = Array.from({ length: 36 }, (_, idx) => ({
+      workId: `00000000-0000-4000-8000-${String(idx + 1).padStart(12, "0")}`,
+      domainRef: id,
+      title: `选题 ${idx + 1}`,
+      revisionId: id,
+      savedAt: "2026-10-15T12:00:00Z",
+      listSummary: {
+        angle: `切入角度 ${idx + 1}`,
+        outlinePreview: ["第一段提纲", "第二段提纲"],
+        materialCount: idx % 3,
+        materialPreparationState: idx % 2 === 0 ? "ready" : "insufficient",
+        hasMaterialPreparation: true,
+        hasBody: idx % 2 === 0,
+        firstParagraphPreview: idx % 2 === 0 ? `正文首段 ${idx + 1}` : null,
+        wordCount: idx % 2 === 0 ? 120 : 0,
+        innerPageCount: 2,
+      },
+    }));
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <TopicLibrary section="today" works={many} onOpen={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    expect(api.readWork).not.toHaveBeenCalled();
+    expect(screen.getByText("切入角度 1")).toBeInTheDocument();
+    expect(screen.getAllByText("第一段提纲 / 第二段提纲")).toHaveLength(36);
+    expect(screen.getByText("选题 36")).toBeInTheDocument();
+  });
+  it("marks legacyReferenceUnavailable from listSummary without calling readWork", () => {
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <TopicLibrary
+          section="works"
+          works={[{
+            ...works[0]!,
+            listSummary: {
+              angle: "",
+              outlinePreview: [],
+              materialCount: 0,
+              materialPreparationState: null,
+              hasMaterialPreparation: false,
+              hasBody: false,
+              firstParagraphPreview: null,
+              wordCount: 0,
+              innerPageCount: 0,
+              legacyReferenceUnavailable: true,
+            },
+          }]}
+          onOpen={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+    expect(api.readWork).not.toHaveBeenCalled();
+    expect(screen.getByText(/历史引用缺少当前所需的来源定位/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "重试读取方案" })).not.toBeInTheDocument();
+  });
 });

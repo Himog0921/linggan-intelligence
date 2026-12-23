@@ -1,4 +1,5 @@
 import { TargetFeedback } from './TargetFeedback';
+import { SlowWaitHint } from '../../../shared/SlowWaitHint';
 import { useCallback, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { CollectionFrame } from '../CollectionFrame';
@@ -55,6 +56,7 @@ export function TargetsPage() {
         ) : !list ? (
           <section className="c-empty" aria-busy="true">
             <h2>正在读取观察目标</h2>
+            <SlowWaitHint active subject="观察目标列表" hint="可先切换筛选或进入采集任务。" onRetry={() => setRevision(value => value + 1)} />
           </section>
         ) : list.rows.length === 0 ? (
           <section className="c-empty c-empty-known-view">

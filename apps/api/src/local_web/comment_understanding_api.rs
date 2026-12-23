@@ -3,11 +3,13 @@ use crate::local_web::{LocalWebState, ai_settings};
 use axum::{
     Json, Router,
     extract::{Path, Query, State},
+    http::{HeaderName, HeaderValue},
     response::Response,
     routing::{get, post},
 };
 use linggan_intelligence::ai_foundation::comment_understanding as owner;
 use serde::Deserialize;
+use tower_http::{CompressionLevel, compression::CompressionLayer};
 use uuid::Uuid;
 
 pub(super) fn routes() -> Router<LocalWebState> {
@@ -18,7 +20,10 @@ pub(super) fn routes() -> Router<LocalWebState> {
             "/automation/selections/{selection}",
             get(automation_selection),
         )
-        .route("/overview", get(overview))
+        .route(
+            "/overview",
+            get(overview).layer(CompressionLayer::new().quality(CompressionLevel::Fastest)),
+        )
         .route("/runs", get(runs).post(start))
         .route("/runs/{batch}", get(run))
         .route("/cancel", post(cancel))
@@ -189,8 +194,24 @@ async fn overview(State(state): State<LocalWebState>, Query(q): Query<Domain>) -
     let Some(db) = state.database.database() else {
         return ai_settings::unavailable();
     };
-    ai_settings::respond(
-        linggan_intelligence::ai_foundation::comment_research_overview::read(db, q.domain_ref)
-            .await,
+    match linggan_intelligence::ai_foundation::comment_research_overview::read_with_timing(
+        db,
+        q.domain_ref,
     )
+    .await
+    {
+        Ok((value, timing)) => {
+            let mut response = ai_settings::respond(Ok(value));
+            if let Ok(header) = HeaderValue::from_str(&format!(
+                "catalog;dur={:.1}, series;dur={:.1}, problems;dur={:.1}, total;dur={:.1}",
+                timing.catalog_ms, timing.series_ms, timing.problems_ms, timing.total_ms
+            )) {
+                response
+                    .headers_mut()
+                    .insert(HeaderName::from_static("server-timing"), header);
+            }
+            response
+        }
+        Err(err) => ai_settings::respond::<serde_json::Value>(Err(err)),
+    }
 }

@@ -11,17 +11,22 @@ use super::{
 use axum::{
     Json, Router,
     extract::{Path, Query, State},
-    http::StatusCode,
+    http::{HeaderName, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
     routing::get,
 };
 use linggan_evidence::*;
 use serde_json::{Value, json};
+use std::time::Instant;
+use tower_http::{CompressionLevel, compression::CompressionLayer};
 use uuid::Uuid;
 
 pub(super) fn routes() -> Router<LocalWebState> {
     Router::new()
-        .route("/api/collection/workspace/targets", get(list))
+        .route(
+            "/api/collection/workspace/targets",
+            get(list).layer(CompressionLayer::new().quality(CompressionLevel::Fastest)),
+        )
         .route("/api/collection/workspace/target/{target}", get(drawer))
         .route(
             "/api/collection/workspace/target/{target}/rules",
@@ -205,20 +210,28 @@ fn row(
 }
 
 async fn list(State(state): State<LocalWebState>, Query(params): Query<Params>) -> Response {
+    let started = Instant::now();
     let Some(db) = state.database.database() else {
         return unavailable();
     };
+    // Start archive completeness immediately: it only depends on platform and must not
+    // serialize behind domain/target listing or block wave-2 enrichment.
+    let archives_task = tokio::spawn({
+        let db = db.clone();
+        async move { read_archive_completeness(&db, linggan_contracts::OPEN_PLATFORM).await }
+    });
     let Ok(domains) = observation_domain::read_observation_domains(db).await else {
+        archives_task.abort();
         return unavailable();
     };
     let current = observation_domain::resolve_collection_domain(&domains, params.domain.as_deref());
     let domain_ref = current.map(|v| v.domain_ref);
-    let (targets, counts, archives) = tokio::join!(
+    let (targets, counts) = tokio::join!(
         list_targets(db, params.filter.as_deref(), domain_ref, 200),
         count_targets(db, domain_ref),
-        read_archive_completeness(db, linggan_contracts::OPEN_PLATFORM)
     );
     let Ok(targets) = targets else {
+        archives_task.abort();
         return unavailable();
     };
     let refs: Vec<_> = targets
@@ -226,14 +239,15 @@ async fn list(State(state): State<LocalWebState>, Query(params): Query<Params>) 
         .filter(|v| v.target_kind == "keyword")
         .map(|v| v.target_ref)
         .collect();
-    let (images, observations, baselines, pending, keyword_counts) = tokio::join!(
+    let (images, observations, baselines, pending, keyword_counts, archives_joined) = tokio::join!(
         read_target_avatars(db, &targets),
         read_target_observation_summaries(db, &targets),
         keyword_baselines_qualified(db, &refs),
         keyword_targets_pending_detail(db, &refs),
-        read_keyword_catalog_counts(db, &refs, domain_ref)
+        read_keyword_catalog_counts(db, &refs, domain_ref),
+        archives_task,
     );
-    let archives = archives.ok();
+    let archives = archives_joined.ok().and_then(Result::ok);
     let images = images.ok();
     let observations = observations.ok();
     let baselines = baselines.ok();
@@ -258,7 +272,14 @@ async fn list(State(state): State<LocalWebState>, Query(params): Query<Params>) 
         })
         .collect();
     let count_json=counts.ok().map(|v|json!({"total":v.total,"creator":v.creator,"keyword":v.keyword,"archiving":v.archiving,"monitoring":v.monitoring}));
-    Json(json!({"rows":rows,"counts":count_json,"currentDomain":domain_ref,"limit":200,"domains":domains.iter().map(|v|json!({"domainRef":v.domain_ref,"name":v.name,"status":v.status})).collect::<Vec<_>>()})).into_response()
+    let total_ms = started.elapsed().as_secs_f64() * 1000.0;
+    let mut response = Json(json!({"rows":rows,"counts":count_json,"currentDomain":domain_ref,"limit":200,"domains":domains.iter().map(|v|json!({"domainRef":v.domain_ref,"name":v.name,"status":v.status})).collect::<Vec<_>>()})).into_response();
+    if let Ok(timing) = HeaderValue::from_str(&format!("total;dur={total_ms:.1}")) {
+        response
+            .headers_mut()
+            .insert(HeaderName::from_static("server-timing"), timing);
+    }
+    response
 }
 
 fn catalog_work(v: &CatalogWork) -> Value {

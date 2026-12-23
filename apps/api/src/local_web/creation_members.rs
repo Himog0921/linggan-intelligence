@@ -57,10 +57,14 @@ async fn member_guard(
     mut request: Request,
     next: Next,
 ) -> Response {
-    match ops_auth::current_member(&state, request.headers()).await {
-        Ok(member) => request.extensions_mut().insert(member),
-        Err(response) => return response,
-    };
+    if request.extensions().get::<AuthenticatedMember>().is_none() {
+        match ops_auth::current_member(&state, request.headers()).await {
+            Ok(member) => {
+                request.extensions_mut().insert(member);
+            }
+            Err(response) => return response,
+        };
+    }
     next.run(request).await
 }
 
@@ -69,11 +73,19 @@ pub(super) async fn admin_guard(
     mut request: Request,
     next: Next,
 ) -> Response {
-    match ops_auth::current_member(&state, request.headers()).await {
-        Ok(member) if member.role == "admin" => request.extensions_mut().insert(member),
-        Ok(_) => return forbidden(),
-        Err(response) => return response,
-    };
+    if let Some(member) = request.extensions().get::<AuthenticatedMember>() {
+        if member.role != "admin" {
+            return forbidden();
+        }
+    } else {
+        match ops_auth::current_member(&state, request.headers()).await {
+            Ok(member) if member.role == "admin" => {
+                request.extensions_mut().insert(member);
+            }
+            Ok(_) => return forbidden(),
+            Err(response) => return response,
+        };
+    }
     next.run(request).await
 }
 

@@ -23,6 +23,38 @@ pub(crate) async fn enrich_batch(
     text: Option<&str>,
     as_of: &str,
 ) -> Result<(), sqlx::Error> {
+    enrich_batch_inner(tx, items, text, as_of, None, true).await
+}
+
+pub(crate) async fn enrich_batch_with_dossiers(
+    tx: &mut Transaction<'_, Postgres>,
+    items: &mut [MaterialLibraryItem],
+    text: Option<&str>,
+    as_of: &str,
+    dossiers: &std::collections::BTreeMap<Uuid, crate::research_dossier::ResearchDossier>,
+    include_inspector_details: bool,
+) -> Result<(), sqlx::Error> {
+    enrich_batch_inner(
+        tx,
+        items,
+        text,
+        as_of,
+        Some(dossiers),
+        include_inspector_details,
+    )
+    .await
+}
+
+async fn enrich_batch_inner(
+    tx: &mut Transaction<'_, Postgres>,
+    items: &mut [MaterialLibraryItem],
+    text: Option<&str>,
+    as_of: &str,
+    preloaded_dossiers: Option<
+        &std::collections::BTreeMap<Uuid, crate::research_dossier::ResearchDossier>,
+    >,
+    include_inspector_details: bool,
+) -> Result<(), sqlx::Error> {
     if items.is_empty() {
         return Ok(());
     }
@@ -34,14 +66,18 @@ pub(crate) async fn enrich_batch(
            AND lane.created_at <= $2::timestamptz AND linggan_material_observed_at(lane.observed_at) IS NOT NULL \
          ORDER BY lane.content_public_ref,lane.lane,linggan_material_observed_at(lane.observed_at) DESC,lane.created_at DESC"
     ).bind(&refs).bind(as_of).fetch_all(&mut **tx).await?;
-    let histories = sqlx::query(
-        "SELECT lane.content_public_ref,lane.lane,lane.observed,lane.producer_acquired,lane.retained,lane.failed,lane.known_unattempted,lane.unknown_count,lane.maximum_quota,lane.stopped_reason,lane.observed_at,lane.created_at::text AS recorded_at,lane.package_ref,package.coverage,package.task_id,package.attempt_id,receipt.receipt_ref \
-         FROM linggan_material_lane_observation lane JOIN linggan_runtime_capture_package package USING(package_ref) \
-         LEFT JOIN linggan_runtime_submission_receipt receipt ON receipt.package_ref=package.package_ref \
-         WHERE lane.content_public_ref=ANY($1) AND lane.lane IN ('comments','replies') AND package.accepted_at <= $2::timestamptz \
-           AND lane.created_at <= $2::timestamptz AND linggan_material_observed_at(lane.observed_at) IS NOT NULL \
-         ORDER BY lane.content_public_ref,lane.lane,linggan_material_observed_at(lane.observed_at) DESC,lane.created_at DESC"
-    ).bind(&refs).bind(as_of).fetch_all(&mut **tx).await?;
+    let histories = if include_inspector_details {
+        sqlx::query(
+            "SELECT lane.content_public_ref,lane.lane,lane.observed,lane.producer_acquired,lane.retained,lane.failed,lane.known_unattempted,lane.unknown_count,lane.maximum_quota,lane.stopped_reason,lane.observed_at,lane.created_at::text AS recorded_at,lane.package_ref,package.coverage,package.task_id,package.attempt_id,receipt.receipt_ref \
+             FROM linggan_material_lane_observation lane JOIN linggan_runtime_capture_package package USING(package_ref) \
+             LEFT JOIN linggan_runtime_submission_receipt receipt ON receipt.package_ref=package.package_ref \
+             WHERE lane.content_public_ref=ANY($1) AND lane.lane IN ('comments','replies') AND package.accepted_at <= $2::timestamptz \
+               AND lane.created_at <= $2::timestamptz AND linggan_material_observed_at(lane.observed_at) IS NOT NULL \
+             ORDER BY lane.content_public_ref,lane.lane,linggan_material_observed_at(lane.observed_at) DESC,lane.created_at DESC"
+        ).bind(&refs).bind(as_of).fetch_all(&mut **tx).await?
+    } else {
+        Vec::new()
+    };
     let counts: HashMap<Uuid,i64> = sqlx::query_as(
         "SELECT comment.content_public_ref,count(DISTINCT comment.comment_external_id) FROM linggan_material_comment comment \
          JOIN linggan_runtime_capture_package package USING(package_ref) WHERE comment.content_public_ref=ANY($1) \
@@ -63,18 +99,22 @@ pub(crate) async fn enrich_batch(
            AND author.created_at <= $4::timestamptz AND linggan_material_observed_at(author.observed_at) IS NOT NULL \
          ORDER BY requested.content_public_ref,linggan_material_observed_at(author.observed_at) DESC,author.created_at DESC"
     ).bind(&refs).bind(&platforms).bind(&authors).bind(as_of).fetch_all(&mut **tx).await?;
-    let provenance_rows = sqlx::query(
-        "WITH requested AS (SELECT * FROM unnest($1::uuid[],$2::text[],$3::text[]) AS scope(content_public_ref,platform,author_id)), \
-         refs AS (SELECT lane.content_public_ref,lane.package_ref FROM linggan_material_lane_observation lane WHERE lane.content_public_ref=ANY($1) AND lane.created_at<=$4::timestamptz \
-             UNION SELECT finding.content_public_ref,finding.package_ref FROM linggan_material_discovery_finding finding WHERE finding.content_public_ref=ANY($1) AND finding.created_at<=$4::timestamptz \
-             UNION SELECT requested.content_public_ref,author.package_ref FROM requested JOIN linggan_material_author_profile author ON author.platform=requested.platform AND author.author_external_id=requested.author_id WHERE author.created_at<=$4::timestamptz), \
-         ranked AS (SELECT refs.content_public_ref,refs.package_ref,package.task_id,package.attempt_id,package.producer_instance_id,receipt.receipt_ref, \
-             count(*) OVER(PARTITION BY refs.content_public_ref) AS total_count, \
-             row_number() OVER(PARTITION BY refs.content_public_ref ORDER BY package.accepted_at,refs.package_ref) AS row_ordinal \
-         FROM refs JOIN linggan_runtime_capture_package package ON package.package_ref=refs.package_ref \
-         LEFT JOIN linggan_runtime_submission_receipt receipt ON receipt.package_ref=package.package_ref \
-         WHERE package.accepted_at <= $4::timestamptz) SELECT * FROM ranked WHERE row_ordinal<=21 ORDER BY content_public_ref,row_ordinal"
-    ).bind(&refs).bind(&platforms).bind(&authors).bind(as_of).fetch_all(&mut **tx).await?;
+    let provenance_rows = if include_inspector_details {
+        sqlx::query(
+            "WITH requested AS (SELECT * FROM unnest($1::uuid[],$2::text[],$3::text[]) AS scope(content_public_ref,platform,author_id)), \
+             refs AS (SELECT lane.content_public_ref,lane.package_ref FROM linggan_material_lane_observation lane WHERE lane.content_public_ref=ANY($1) AND lane.created_at<=$4::timestamptz \
+                 UNION SELECT finding.content_public_ref,finding.package_ref FROM linggan_material_discovery_finding finding WHERE finding.content_public_ref=ANY($1) AND finding.created_at<=$4::timestamptz \
+                 UNION SELECT requested.content_public_ref,author.package_ref FROM requested JOIN linggan_material_author_profile author ON author.platform=requested.platform AND author.author_external_id=requested.author_id WHERE author.created_at<=$4::timestamptz), \
+             ranked AS (SELECT refs.content_public_ref,refs.package_ref,package.task_id,package.attempt_id,package.producer_instance_id,receipt.receipt_ref, \
+                 count(*) OVER(PARTITION BY refs.content_public_ref) AS total_count, \
+                 row_number() OVER(PARTITION BY refs.content_public_ref ORDER BY package.accepted_at,refs.package_ref) AS row_ordinal \
+             FROM refs JOIN linggan_runtime_capture_package package ON package.package_ref=refs.package_ref \
+             LEFT JOIN linggan_runtime_submission_receipt receipt ON receipt.package_ref=package.package_ref \
+             WHERE package.accepted_at <= $4::timestamptz) SELECT * FROM ranked WHERE row_ordinal<=21 ORDER BY content_public_ref,row_ordinal"
+        ).bind(&refs).bind(&platforms).bind(&authors).bind(as_of).fetch_all(&mut **tx).await?
+    } else {
+        Vec::new()
+    };
     let mut matches: HashMap<Uuid, Vec<String>> = HashMap::new();
     if let Some(text) = text {
         let comment_matches: Vec<Uuid> = sqlx::query_scalar(
@@ -193,7 +233,11 @@ pub(crate) async fn enrich_batch(
             }
         }
     }
-    crate::material_evidence_fragment::read_batch(tx, items, text, as_of).await?;
+    if let Some(dossiers) = preloaded_dossiers {
+        crate::material_evidence_fragment::apply_dossiers(items, text, dossiers);
+    } else {
+        crate::material_evidence_fragment::read_batch(tx, items, text, as_of).await?;
+    }
     Ok(())
 }
 

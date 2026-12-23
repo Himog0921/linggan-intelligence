@@ -196,6 +196,30 @@ async fn hashed_assets_are_long_cached_and_only_declared_font_assets_are_reachab
     );
     assert_eq!(headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
     assert_eq!(body, "synthetic-oppo");
+    let etag = headers[header::ETAG].to_str().unwrap().to_owned();
+    let revalidated = web(dist.clone(), "unknown")
+        .oneshot(
+            Request::builder()
+                .uri("/ui-assets/fonts/lids/opposans/OPPOSans40.ttf")
+                .header(header::HOST, "127.0.0.1:3000")
+                .header(header::IF_NONE_MATCH, &etag)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(revalidated.status(), StatusCode::NOT_MODIFIED);
+    assert_eq!(revalidated.headers()[header::ETAG], etag.as_str());
+    assert_eq!(
+        revalidated.headers()[header::CACHE_CONTROL],
+        "public, max-age=3600, must-revalidate"
+    );
+    assert!(
+        to_bytes(revalidated.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .is_empty()
+    );
     let (status, headers, body) = send(
         web(dist.clone(), "unknown"),
         "/ui-assets/fonts/lids/NOTICE.txt",

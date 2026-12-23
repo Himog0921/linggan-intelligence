@@ -43,6 +43,23 @@ pub async fn read_material_library(
     database: &Database,
     query: &EvidenceQuery,
 ) -> Result<MaterialLibraryProjection, MaterialReadError> {
+    read_material_library_inner(database, query, true).await
+}
+
+/// List projection for the Evidence Library HTTP list endpoint where `inspector`
+/// is stripped before serialization; skips inspector-only history/provenance SQL.
+pub async fn read_material_library_list(
+    database: &Database,
+    query: &EvidenceQuery,
+) -> Result<MaterialLibraryProjection, MaterialReadError> {
+    read_material_library_inner(database, query, false).await
+}
+
+async fn read_material_library_inner(
+    database: &Database,
+    query: &EvidenceQuery,
+    include_inspector_details: bool,
+) -> Result<MaterialLibraryProjection, MaterialReadError> {
     if let Some(refs) = query.public_refs() {
         if refs.is_empty()
             || refs.len() > 100
@@ -57,7 +74,7 @@ pub async fn read_material_library(
         if query.sort() != EvidenceQuerySort::LatestDiscovery {
             return Err(MaterialReadError::UnsupportedSort);
         }
-        return read_resource_batch(database, query, refs).await;
+        return read_resource_batch(database, query, refs, include_inspector_details).await;
     }
     if query.sort() != EvidenceQuerySort::LatestDiscovery {
         return Err(MaterialReadError::UnsupportedSort);
@@ -68,6 +85,11 @@ pub async fn read_material_library(
         .transpose()?;
     let mut tx = database.pool().begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        .execute(&mut *tx)
+        .await?;
+    // Multi-CTE page/media reads need parameter-specific plans without LLVM JIT startup.
+    sqlx::query("SET LOCAL jit=off").execute(&mut *tx).await?;
+    sqlx::query("SET LOCAL plan_cache_mode=force_custom_plan")
         .execute(&mut *tx)
         .await?;
     let as_of = match &cursor {
@@ -91,7 +113,7 @@ pub async fn read_material_library(
             scanned_count: 0,
         });
     }
-    read_latest_material_page(tx, query, cursor, as_of).await
+    read_latest_material_page(tx, query, cursor, as_of, include_inspector_details).await
 }
 
 /// Validate the parts of a work-resource query that do not depend on the material projection
@@ -125,6 +147,7 @@ async fn read_latest_material_page(
     query: &EvidenceQuery,
     cursor: Option<material_cursor::MaterialCursor>,
     as_of: String,
+    include_inspector_details: bool,
 ) -> Result<MaterialLibraryProjection, MaterialReadError> {
     let text = query.text().filter(|value| !value.trim().is_empty());
     let mut scan_observed_at = cursor
@@ -202,6 +225,7 @@ async fn read_latest_material_page(
                 text
             },
             &as_of,
+            include_inspector_details,
         )
         .await?;
         if let (Some(run), Some(domain)) = (query.collection_run_ref(), query.domain_ref()) {
@@ -575,25 +599,30 @@ async fn enrich_media_batch(
     if items.is_empty() {
         return Ok(());
     }
-    enrich_media_batch_for_read(tx, items, as_of, None).await
+    enrich_media_batch_for_read(tx, items, as_of, None, false).await
 }
 
 async fn enrich_media_batch_for_read(
     tx: &mut Transaction<'_, Postgres>,
     items: &mut [MaterialLibraryItem],
     as_of: &str,
-    overview_dossiers: Option<
+    preloaded_dossiers: Option<
         &std::collections::BTreeMap<Uuid, crate::research_dossier::ResearchDossier>,
     >,
+    overview: bool,
 ) -> Result<(), sqlx::Error> {
     if items.is_empty() {
         return Ok(());
     }
     let refs: Vec<Uuid> = items.iter().map(|item| item.identity.public_ref).collect();
-    let mut media = if let Some(dossiers) = overview_dossiers {
-        material_media_read::read_overview_batch(tx, &refs, as_of, dossiers).await?
-    } else {
-        material_media_read::read_batch(tx, &refs, as_of).await?
+    let mut media = match (preloaded_dossiers, overview) {
+        (Some(dossiers), true) => {
+            material_media_read::read_overview_batch(tx, &refs, as_of, dossiers).await?
+        }
+        (Some(dossiers), false) => {
+            material_media_read::read_batch_with_dossiers(tx, &refs, as_of, dossiers).await?
+        }
+        (None, _) => material_media_read::read_batch(tx, &refs, as_of).await?,
     };
     apply_cover_ocr_titles(tx, items, as_of).await?;
     for item in items.iter_mut() {
@@ -1125,9 +1154,14 @@ async fn read_resource_batch(
     database: &Database,
     query: &EvidenceQuery,
     refs: &[uuid::Uuid],
+    include_inspector_details: bool,
 ) -> Result<MaterialLibraryProjection, MaterialReadError> {
     let mut tx = database.pool().begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("SET LOCAL jit=off").execute(&mut *tx).await?;
+    sqlx::query("SET LOCAL plan_cache_mode=force_custom_plan")
         .execute(&mut *tx)
         .await?;
     let as_of: String = sqlx::query_scalar("SELECT scope_001_now()::text")
@@ -1138,7 +1172,9 @@ async fn read_resource_batch(
         crate::work_resource_current::read_work_resource_currents(&mut tx, &allowed, &as_of)
             .await?;
     let mut items = Vec::new();
-    for item in enrich_current_batch(&mut tx, &currents, None, &as_of).await? {
+    for item in enrich_current_batch(&mut tx, &currents, None, &as_of, include_inspector_details)
+        .await?
+    {
         if item_matches_filters(&item, query) {
             items.push(item);
         }
@@ -1170,15 +1206,31 @@ async fn enrich_current_batch(
     rows: &[WorkResourceCurrent],
     text: Option<&str>,
     as_of: &str,
+    include_inspector_details: bool,
 ) -> Result<Vec<MaterialLibraryItem>, sqlx::Error> {
+    if rows.is_empty() {
+        return Ok(Vec::new());
+    }
     let mut items: Vec<_> = rows.iter().map(|row| material_item(row, text)).collect();
     let sources: Vec<_> = rows
         .iter()
         .map(|row| row.author_attribution_source.as_deref())
         .collect();
+    // Build canonical dossiers ONCE from the already-loaded WorkResourceCurrent rows,
+    // avoiding two redundant full current+dossier reads across excerpt and media enrichment.
+    let current_refs: Vec<&WorkResourceCurrent> = rows.iter().collect();
+    let dossiers = crate::research_dossier::read_from_currents_in(tx, &current_refs, as_of).await?;
     enrich_discovery_batch(tx, &mut items, as_of, &sources).await?;
-    material_social_read::enrich_batch(tx, &mut items, text, as_of).await?;
-    enrich_media_batch_for_read(tx, &mut items, as_of, None).await?;
+    material_social_read::enrich_batch_with_dossiers(
+        tx,
+        &mut items,
+        text,
+        as_of,
+        &dossiers,
+        include_inspector_details,
+    )
+    .await?;
+    enrich_media_batch_for_read(tx, &mut items, as_of, Some(&dossiers), false).await?;
     Ok(items)
 }
 
@@ -1217,6 +1269,6 @@ pub(crate) async fn read_work_overviews_in(
         .map(|row| material_item(row, None))
         .collect();
     crate::material_evidence_fragment::apply_dossiers(&mut items, None, &dossiers);
-    enrich_media_batch_for_read(tx, &mut items, as_of, Some(&dossiers)).await?;
+    enrich_media_batch_for_read(tx, &mut items, as_of, Some(&dossiers), true).await?;
     Ok(crate::work_resource_read::WorkOverviewPage { items, dossiers })
 }

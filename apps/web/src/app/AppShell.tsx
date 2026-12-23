@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { AppLink } from '../shared/AppLink';
 import { FontNotice } from '../shared/FontNotice';
 import { ContextBar, type ContextBarContent } from '../shared/ContextBar';
 
@@ -30,11 +31,11 @@ function PrimaryEntryLink({ entry, active }: { entry: PrimaryEntry; active: Prim
       </button>
     );
   }
-  // 职责根入口由 Axum 精确跳转到唯一 React 页面，保留可复制的默认入口。
+  // 职责根入口由 Axum 精确跳转到唯一 React 页面，保留可复制的默认入口；站内左键走客户端导航。
   return (
-    <a href={entry.href} aria-current={current}>
+    <AppLink href={entry.href} aria-current={current}>
       {label}
-    </a>
+    </AppLink>
   );
 }
 
@@ -113,8 +114,8 @@ export function AppShell({ className, active, boundaryLabel, contextBar, childre
           }}>
             <summary>intelligence <span aria-hidden="true">⌄</span></summary>
             <nav aria-label="一级导航">
-              {entries.map(entry => entry.href ? <a key={entry.zh} href={entry.href} aria-current={entry.surface === active ? 'page' : undefined}>{entry.zh}</a> : <span key={entry.zh} aria-disabled="true">{entry.zh} · 未开放</span>)}
-              {PERSONAL_MENU_LINKS.filter(link => !restrictedOps || link.href === '/settings/account').map(link => <a key={link.href} href={link.href}>{link.label}</a>)}
+              {entries.map(entry => entry.href ? <AppLink key={entry.zh} href={entry.href} aria-current={entry.surface === active ? 'page' : undefined} onClick={event => { event.currentTarget.closest('details')?.removeAttribute('open'); }}>{entry.zh}</AppLink> : <span key={entry.zh} aria-disabled="true">{entry.zh} · 未开放</span>)}
+              {PERSONAL_MENU_LINKS.filter(link => !restrictedOps || link.href === '/settings/account').map(link => <AppLink key={link.href} href={link.href} onClick={event => { event.currentTarget.closest('details')?.removeAttribute('open'); }}>{link.label}</AppLink>)}
               <FontNotice/>
             </nav>
           </details>
@@ -150,9 +151,9 @@ export function AppShell({ className, active, boundaryLabel, contextBar, childre
               <summary className="v7-global-command">个人菜单</summary>
               <nav aria-label="个人菜单">
                 {PERSONAL_MENU_LINKS.filter(link => !restrictedOps || link.href === '/settings/account').map(link => (
-                  <a key={link.href} href={link.href}>
+                  <AppLink key={link.href} href={link.href} onClick={event => { event.currentTarget.closest('details')?.removeAttribute('open'); }}>
                     {link.label}
-                  </a>
+                  </AppLink>
                 ))}
                 {restrictedOps && <a href="/cli" target="_blank" rel="noreferrer">CLI 使用手册</a>}
                 <button type="button" onClick={() => void signOut()} disabled={signingOut}>{signingOut ? '正在退出…' : '退出登录'}</button>

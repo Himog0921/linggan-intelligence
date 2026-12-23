@@ -92,30 +92,34 @@ pub async fn read_patrol_summaries_for_refs(
          ), latest_scan AS ( \
              SELECT target_ref,scan_complete,row_number() OVER (PARTITION BY target_ref \
                  ORDER BY accepted_at DESC,package_ref DESC) AS scan_rank FROM scans \
-         ), latest AS ( \
+         ), latest AS MATERIALIZED ( \
              SELECT target_ref,package_ref,accepted_at FROM successful WHERE package_rank=1 \
+         ), earlier_seen AS ( \
+             SELECT earlier_order.target_ref,earlier.discovery_kind,earlier.content_public_ref \
+             FROM latest \
+             JOIN collection_work_order earlier_order ON earlier_order.target_ref=latest.target_ref \
+             JOIN collection_work_order_lease earlier_lease USING(work_order_ref) \
+             JOIN collection_work_order_lease_task earlier_lease_task USING(lease_ref) \
+             JOIN linggan_runtime_task earlier_task ON earlier_task.task_id=earlier_lease_task.task_id \
+             JOIN linggan_runtime_capture_package earlier_package ON earlier_package.task_id=earlier_task.task_id \
+             JOIN linggan_runtime_submission_receipt earlier_receipt USING(package_ref) \
+             JOIN linggan_material_discovery_finding earlier USING(package_ref) \
+             WHERE earlier_receipt.material_admission='ACCEPTED' \
+               AND earlier_package.accepted_at < latest.accepted_at \
+             GROUP BY earlier_order.target_ref,earlier.discovery_kind,earlier.content_public_ref \
          ), latest_counts AS ( \
              SELECT latest.target_ref, \
                     count(finding.content_public_ref) FILTER (WHERE disposition.disposition='accepted_for_library_discovery') AS hits, \
-                    count(finding.content_public_ref) FILTER (WHERE disposition.disposition='accepted_for_library_discovery' AND NOT EXISTS ( \
-                        SELECT 1 FROM linggan_material_discovery_finding earlier \
-                        JOIN linggan_runtime_capture_package earlier_package USING(package_ref) \
-                        JOIN linggan_runtime_submission_receipt earlier_receipt USING(package_ref) \
-                        JOIN linggan_runtime_task earlier_task ON earlier_task.task_id=earlier_package.task_id \
-                        JOIN collection_work_order_lease_task earlier_lease_task \
-                          ON earlier_lease_task.task_id=earlier_task.task_id \
-                        JOIN collection_work_order_lease earlier_lease USING(lease_ref) \
-                        JOIN collection_work_order earlier_order USING(work_order_ref) \
-                        WHERE earlier_order.target_ref=latest.target_ref \
-                          AND earlier.discovery_kind=finding.discovery_kind \
-                          AND earlier.content_public_ref=finding.content_public_ref \
-                          AND earlier_receipt.material_admission='ACCEPTED' \
-                          AND earlier_package.accepted_at < latest.accepted_at \
-                    )) AS newly_discovered \
+                    count(finding.content_public_ref) FILTER (WHERE disposition.disposition='accepted_for_library_discovery' \
+                      AND earlier_seen.content_public_ref IS NULL) AS newly_discovered \
              FROM latest \
              LEFT JOIN linggan_material_discovery_finding finding USING(package_ref) \
              LEFT JOIN linggan_runtime_record_disposition disposition \
                ON disposition.package_ref=finding.package_ref AND disposition.record_ordinal=finding.record_ordinal \
+             LEFT JOIN earlier_seen \
+               ON earlier_seen.target_ref=latest.target_ref \
+              AND earlier_seen.discovery_kind=finding.discovery_kind \
+              AND earlier_seen.content_public_ref=finding.content_public_ref \
              GROUP BY latest.target_ref \
          ), active_patrol AS ( \
              SELECT DISTINCT selected.target_ref \
