@@ -46,7 +46,7 @@ describe('选题框关联', () => {
     const document = { ...newDocument('笔记标题'), ideaRef: idea.ideaRef };
     const open = vi.fn();
     render(<IdeaBoxLink name="" onNameChange={() => {}} compose={() => {}} document={document}
-      ideas={[{ ...idea, opportunityWithdrawn: true }]} state="success" edit={() => {}} openAnchor={open} />);
+      ideas={[{ ...idea, sourceWithdrawn: true }]} state="success" edit={() => {}} openAnchor={open} />);
     expect(screen.getByText('已撤回')).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: '打开选题框' }));
     expect(open).toHaveBeenCalledWith(idea.anchorWorkId);

@@ -108,7 +108,7 @@ pub(super) async fn attach_windows(
     let core_works: HashSet<Uuid> = if let Some(domain) = domain {
         sqlx::query_scalar(
             "SELECT DISTINCT core.work_ref FROM linggan_content_understanding_saved_core core
-             JOIN linggan_material_domain_usage usage ON usage.content_public_ref=core.work_ref
+             JOIN insights_research_usage usage ON usage.content_public_ref=core.work_ref
              WHERE usage.domain_ref=$1 AND usage.use_kind='domain_research'
                AND core.work_ref=ANY($2::uuid[]) AND core.result IS NOT NULL",
         )

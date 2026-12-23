@@ -8,8 +8,8 @@ use serde_json::{Value, json};
 use sqlx::Row;
 use uuid::Uuid;
 const PURGE: &str = include_str!("../../../database/migrations/0168_dossier_ocr_cleanup.sql");
-const COMMENT_ELIGIBILITY: &str =
-    include_str!("../../../database/migrations/0204_opportunity_comment_eligibility.sql");
+const MATERIAL_SOURCES: &str =
+    include_str!("../../../database/migrations/0294_material_and_creation_sources.sql");
 async fn baseline(name: &str) -> Database {
     // This migration test must start immediately before 0168. Applying later
     // retirement migrations would remove the very historical owners being tested.
@@ -22,9 +22,9 @@ async fn baseline(name: &str) -> Database {
         .unwrap();
     // Current material readers need this shared parser while the OCR purge is
     // tested against its original pre-0168 tables. Reuse its migration source.
-    let (parser, _) = COMMENT_ELIGIBILITY
-        .split_once("\nCREATE VIEW linggan_opportunity_comment_fact")
-        .expect("0204 shared parser boundary");
+    let (parser, _) = MATERIAL_SOURCES
+        .split_once("\nCREATE OR REPLACE FUNCTION linggan_material_content_author_at")
+        .expect("0294 shared parser boundary");
     sqlx::raw_sql(parser).execute(db.pool()).await.unwrap();
     db
 }

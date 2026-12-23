@@ -818,7 +818,15 @@ async fn domain_phrase_frequency_counts_distinct_eligible_comments_and_retains_s
     .fetch_one(db.pool())
     .await
     .unwrap();
-    comment_with_author(&db, "word-a", "reobserved", "作业拖拉", Some("reader"), &older).await;
+    comment_with_author(
+        &db,
+        "word-a",
+        "reobserved",
+        "作业拖拉",
+        Some("reader"),
+        &older,
+    )
+    .await;
     sqlx::query(
         "CREATE OR REPLACE FUNCTION scope_001_now() RETURNS timestamptz LANGUAGE sql VOLATILE \
          AS $$ SELECT clock_timestamp() $$",
@@ -826,7 +834,15 @@ async fn domain_phrase_frequency_counts_distinct_eligible_comments_and_retains_s
     .execute(db.pool())
     .await
     .unwrap();
-    comment_with_author(&db, "word-a", "reobserved", "作业拖拉", Some("reader"), &observed).await;
+    comment_with_author(
+        &db,
+        "word-a",
+        "reobserved",
+        "作业拖拉",
+        Some("reader"),
+        &observed,
+    )
+    .await;
     cache(&db).await;
     let domain = query().domain;
     let read = read_word_cloud(
@@ -866,7 +882,7 @@ async fn domain_phrase_frequency_counts_distinct_eligible_comments_and_retains_s
 
 /// 只在作者主页上出现过的作品（作者语境）及其评论，不进评论研究的领域级列表与统计：
 /// 评论目录、词云、作品目录、研究候选、总览的语料摘要与观察序列。
-/// 按作品引用读取（指定了作品）不受影响。
+/// 按引用指定研究同样受限，但仍可查看原件。
 #[tokio::test]
 #[ignore = "random isolated PostgreSQL proof; no shared database"]
 async fn creator_context_comments_stay_out_of_the_domain_catalog_cloud_works_candidates_and_overview()
@@ -989,15 +1005,20 @@ async fn creator_context_comments_stay_out_of_the_domain_catalog_cloud_works_can
         .sum();
     assert_eq!(observed_comments, 2, "{overview}");
 
-    // 指定了作品（按引用）时不过滤：同一批评论照常读得到、也能被选作研究来源。
+    // F09 要求手工指定的作品同样经过研究资格校验，语料原件仍可授权查看。
     let mut by_work = query();
     by_work.work_ref = Some(context_work);
     let one = read_comment_catalog(&db, &by_work).await.unwrap();
-    assert_eq!(one["items"].as_array().unwrap().len(), 2, "{one}");
+    assert!(one["items"].as_array().unwrap().is_empty(), "{one}");
+    let comments =
+        linggan_evidence::read_authorized_research_comments(&db, context_work, None, None)
+            .await
+            .unwrap();
+    assert_eq!(comments["items"].as_array().unwrap().len(), 2, "{comments}");
     let selected = eligible_sources_for_works(&db, domain, &as_of, &[context_work], 100)
         .await
         .unwrap();
-    assert_eq!(selected.len(), 2);
+    assert!(selected.is_empty());
 }
 
 /// 一条「作者语境」用途的用量行（作品另有研究用途的行）：走「准入复用」这条合法的写入形态。
@@ -1053,8 +1074,7 @@ async fn add_creator_context_usage(db: &Database, domain: Uuid, work: Uuid, role
 
 /// 一篇作品在领域里的「观察角色」只看研究用途的那一行：研究用途是「参照」、
 /// 同一作品另有一行作者语境的「主研究」时，仍然是「参照」。
-/// 只有作者语境行的作品没有研究用途可看，详情回退到那一行本来的角色（「主研究」），
-/// 这样按作品打开的详情仍能做评论研究；领域目录照旧不列它。
+/// 只有作者语境行的作品不能回退到主研究。
 #[tokio::test]
 #[ignore = "random isolated PostgreSQL proof; no shared database"]
 async fn the_observation_role_of_a_work_ignores_creator_context_usage_rows() {
@@ -1118,7 +1138,11 @@ async fn the_observation_role_of_a_work_ignores_creator_context_usage_rows() {
         detail["comment"]["observationRole"], "reference",
         "{detail}"
     );
-    // 只有作者语境行的作品：详情回退到那一行本来的角色，研究入口的闸门才匹配。
+    assert_eq!(
+        detail["comment"]["studyEligibility"]["eligible"], false,
+        "{detail}"
+    );
+    // F09 禁止只有作者语境的作品在详情及实际研究准入时回退到主研究。
     let context_detail = read_comment_detail(
         &db,
         &CommentDetailQuery {
@@ -1127,13 +1151,11 @@ async fn the_observation_role_of_a_work_ignores_creator_context_usage_rows() {
             comment_external_id: "context-only-c1".to_owned(),
         },
     )
-    .await
-    .unwrap();
-    assert_eq!(
-        context_detail["comment"]["observationRole"], "primary",
-        "{context_detail}"
-    );
-    // 研究准入的角色闸门同样能匹配：详情给出的角色就是这一步传回来的角色。
+    .await;
+    assert!(matches!(
+        context_detail,
+        Err(StudyCatalogError::ResourceNotFound)
+    ));
     let source_ref: Uuid = sqlx::query_scalar(
         "SELECT material_ref FROM linggan_material_comment WHERE content_public_ref=$1 AND comment_external_id='context-only-c1' ORDER BY observed_at::timestamptz DESC, material_ref DESC LIMIT 1",
     )
@@ -1153,7 +1175,7 @@ async fn the_observation_role_of_a_work_ignores_creator_context_usage_rows() {
     .await
     .unwrap();
     tx.rollback().await.unwrap();
-    assert!(selected.is_some(), "作者语境作品的评论应能进入评论研究");
+    assert!(selected.is_none(), "作者语境作品的评论不能进入评论研究");
 }
 
 /// 领域里只有作者语境作品带评论时，总览的观察序列是空的：既没有新观察到的评论，也没有评论覆盖记录。

@@ -223,7 +223,7 @@ fn capabilities(filter: &Option<String>) -> Result<Value> {
             let role = match group.get_name() {
                 "insights" if name == "insights build" => "public",
                 "insights" => "researcher",
-                "whoami" | "use" | "domains" | "topics" | "ops" => "member",
+                "whoami" | "use" | "domains" | "ops" => "member",
                 "setup" | "login" | "auth" | "capabilities" | "doctor" => "public",
                 "works" if name == "works find" => "admin",
                 "keywords" if name != "keywords archive" => "researcher",
@@ -350,11 +350,7 @@ fn execute(args: &Args) -> Result<Value> {
     let fallback = team::current(&api, &member);
     let folder = match &args.cmd {
         Cmd::Domains(_) => {
-            return Ok(result(
-                "succeeded",
-                api.get("/api/local/opportunity/v2/domains")
-                    .or_else(|_| api.get("/api/collection/workspace/shell"))?,
-            ));
+            return Ok(result("succeeded", api.domains()?));
         }
         Cmd::Jobs(Jobs::Wait { job, timeout }) => {
             return wait(&api, *job, input::seconds(timeout)?);

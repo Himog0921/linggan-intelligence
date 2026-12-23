@@ -16,9 +16,9 @@ const paths = {
     'crates/storage-postgres/**', 'apps/api/src/local_web/**',
     'apps/worker/**', 'apps/pi-adapter/**', 'database/migrations/**',
     'scripts/runtime/**', 'scripts/local-runtime.sh',
-    'scripts/test-research-dossier-postgres.sh', 'scripts/test-opportunity-postgres.sh',
+    'scripts/test-research-dossier-postgres.sh', 'scripts/test-insights-postgres.sh',
     'scripts/test-automation-readiness-postgres.sh',
-    'scripts/check-opportunity-clippy.mjs', 'scripts/check-opportunity-clippy.test.mjs',
+    'scripts/check-insights-clippy.mjs', 'scripts/check-insights-clippy.test.mjs',
     'docs/data-contracts/deep-content-research/**', 'scripts/sql/l2-calibration-*.sql',
   ],
   material_reading: [
@@ -54,7 +54,7 @@ const paths = {
     'scripts/runtime/tests/test_ai_guard.py',
   ],
   web: [
-    'apps/web/**', 'docs/design/lids/**', 'docs/design/changes/lids-component-change.json', 'docs/opportunity/v2-demo/**',
+    'apps/web/**', 'docs/design/lids/**', 'docs/design/changes/lids-component-change.json',
     'scripts/lids*', 'scripts/sync-lids*', 'apps/api/src/**',
     'scripts/check-web-react-*', 'scripts/login-anatomy/**', 'apps/api/Cargo.toml',
     'scripts/runtime/prepare-web.sh', 'scripts/test-web-app-postgres.sh',
@@ -125,7 +125,7 @@ const paths = {
 const frontendOnlyWebPatterns = new Set([
   'apps/web/**', 'docs/design/lids/**', 'docs/design/changes/lids-component-change.json',
   'scripts/lids*', 'scripts/sync-lids*', 'scripts/check-web-react-*',
-  'scripts/login-anatomy/**', 'docs/opportunity/v2-demo/**',
+  'scripts/login-anatomy/**',
 ]);
 paths.web_real_chain = [
   ...paths.web.filter(pattern => !frontendOnlyWebPatterns.has(pattern)),
@@ -168,7 +168,7 @@ paths.web_real_chain = [
   'apps/web/src/pages/workbench/draftChecks.ts',
   'apps/web/src/pages/topics/topicRequest.ts',
   'apps/web/src/pages/topics/TopicsPage.tsx',
-  'apps/web/src/pages/opportunity/**',
+  'apps/web/src/pages/insights/**',
   // These scripts are launched by the Rust/PostgreSQL proof runners below.
   // A test-only edit must execute the test it changes.
   'apps/web/test/e2e/creators-real-chain.mjs',
@@ -179,7 +179,6 @@ paths.web_real_chain = [
   'apps/web/test/e2e/shell-layout.mjs',
   'apps/web/test/e2e/topic-workspace-real-chain.mjs',
   'apps/web/test/e2e/offline-preview.mjs',
-  'apps/web/test/e2e/opportunity-real-chain.mjs',
   'apps/web/test/e2e/ops-real-chain.mjs',
   'apps/web/test/e2e/research-dossier-v2.mjs',
   'apps/web/test/e2e/settings-real-chain.mjs',

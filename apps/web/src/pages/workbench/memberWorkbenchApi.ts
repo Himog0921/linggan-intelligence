@@ -22,7 +22,7 @@ function parseWorkspace(value: unknown) {
     works: list(root, 'works', item => ({
       workId: uuid(str(item, 'workId')), title: str(item, 'title'), ownership: ownership(item),
       publishedRevisionId: optStr(item, 'publishedRevisionId'),
-      opportunityWithdrawn: optBool(item, 'opportunityWithdrawn') ?? false,
+      sourceWithdrawn: optBool(item, 'sourceWithdrawn') ?? false,
     })),
     ideas: parseIdeaBoxList({ items: field(root, 'ideas') }).items,
     accounts: list(root, 'accounts', item => ({
@@ -38,7 +38,7 @@ function parseDraft(value: unknown) {
     return {
       workId: uuid(str(root, 'workId')), domainRef: uuid(str(root, 'domainRef')), revisionId: uuid(str(root, 'revisionId')),
       editable: bool(root, 'editable'), ownership: ownership(root),
-      opportunityWithdrawn: optBool(root, 'opportunityWithdrawn') ?? false,
+      sourceWithdrawn: optBool(root, 'sourceWithdrawn') ?? false,
       publications: decodePublicationLinks({ items: field(root, 'publications') }),
       document: {
         title: str(draft, 'title'), accountRef: optStr(draft, 'accountRef'), tags: strList(draft, 'tags'),

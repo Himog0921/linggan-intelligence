@@ -1,11 +1,9 @@
-use super::{TASK, Title};
+use super::Title;
 use crate::{
     ai_foundation::{
-        batch_store::{self, BatchInput, BatchKind, InputRef},
         store::{Command, FoundationError},
     },
     ops_content_lens::{MetricDefinition, TITLED_PUBLICATIONS_CTE},
-    research_text::content_hash,
 };
 use linggan_storage_postgres::Database;
 use serde::{Deserialize, Serialize};
@@ -172,66 +170,13 @@ pub(super) async fn lock_primary(tx: &mut Transaction<'_, Postgres>) -> Result<(
     Ok(())
 }
 
+/// These inputs are all first-party titles, including the independent audit sample.
 pub(super) async fn enqueue(
-    tx: &mut Transaction<'_, Postgres>,
-    command: Uuid,
-    s: &Settings,
-    primary: Option<Uuid>,
-    titles: &[Title],
+    _tx: &mut Transaction<'_, Postgres>,
+    _command: Uuid,
+    _settings: &Settings,
+    _primary: Option<Uuid>,
+    _titles: &[Title],
 ) -> Result<(Uuid, Uuid), FoundationError> {
-    let kind = if primary.is_some() {
-        "audit"
-    } else {
-        "primary"
-    };
-    let size = s.definition.label_batch_size as usize;
-    if size == 0 || titles.is_empty() {
-        return Err(FoundationError::Invalid);
-    }
-    let shards: Vec<_> = titles.chunks(size).collect();
-    let frozen = json!({"shards":shards});
-    let input_hash = content_hash(&frozen.to_string());
-    let key = content_hash(
-        &json!([input_hash, s.taxonomy, s.config, s.prompt, kind, primary]).to_string(),
-    );
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,234))")
-        .bind(&key)
-        .execute(&mut **tx)
-        .await?;
-    if let Some(existing) = sqlx::query_as(
-        "SELECT run_ref,foundation_batch_ref FROM linggan_ops_lens_label_run WHERE run_key=$1",
-    )
-    .bind(&key)
-    .fetch_optional(&mut **tx)
-    .await?
-    {
-        return Ok(existing);
-    }
-    let run = Uuid::new_v4();
-    let items: Vec<_> = (0..shards.len())
-        .map(|index| BatchInput {
-            item_key: format!("{run}:{index}"),
-            input: InputRef::OpsTitleLabel {
-                run_ref: run,
-                shard_index: index as u32,
-            },
-        })
-        .collect();
-    let hash = batch_store::input_hash(TASK, &items, false)?;
-    let batch = batch_store::insert_batch(
-        tx,
-        command,
-        TASK,
-        s.config,
-        BatchKind::Interactive,
-        &items,
-        &hash,
-    )
-    .await?;
-    sqlx::query("INSERT INTO linggan_ops_lens_label_run(run_ref,run_kind,taxonomy_ref,metric_ref,primary_run_ref,task_config_ref,prompt_version_ref,input_hash,run_key,foundation_batch_ref,frozen_input,title_count,sample_seed,blind)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,true)")
-        .bind(run).bind(kind).bind(s.taxonomy).bind(s.metric).bind(primary).bind(s.config).bind(s.prompt)
-        .bind(input_hash).bind(key).bind(batch).bind(frozen).bind(titles.len() as i32)
-        .bind(primary.map(|_|s.definition.audit_sample_seed as i64)).execute(&mut **tx).await?;
-    Ok((run, batch))
+    Err(FoundationError::AdmissionDenied(vec!["own_publication_review_only".into()]))
 }

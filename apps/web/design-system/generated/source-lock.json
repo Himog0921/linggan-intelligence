@@ -1,5 +1,5 @@
 {
-  "fingerprint": "e863ffbf63acbae3870fc19154c97ba510a757acb1dd21b7612a6a8ae7512391",
+  "fingerprint": "e41fec200a49ce85133151aecc92d0b1af47bcbda4636b7e84186317b25576db",
   "inputs": [
     {
       "path": "apps/web/design-system/compositionReview/CompositionReview.jsx",
@@ -215,7 +215,7 @@
     },
     {
       "path": "apps/web/src/app/AppShell.tsx",
-      "sha256": "c9136f05719be65db790a126ab0f39d2c1f5d649dc5ac9b53d2f042f9e2fbc00"
+      "sha256": "1d972a338cab36e1f4f6c6358a98f4020ba21142ed4a21e363de24ddee6b0b9a"
     },
     {
       "path": "apps/web/src/app/ContextTexture.module.css",
@@ -370,12 +370,16 @@
       "sha256": "a5aa0ef2858de78526943c451fcca6502186427a08fc7efce934a5d787d8ce08"
     },
     {
-      "path": "apps/web/src/pages/login/LoginPage.tsx",
-      "sha256": "31f79fa20c4e4e0b14c7b9929c4965c40db2e21b82f7270c46930f9595964847"
+      "path": "apps/web/src/pages/insights/DiscoveryPage.tsx",
+      "sha256": "c85682d66012f08efc2d7f67b25798c4aa7fa69c224f36d9b146013667b6ef50"
     },
     {
-      "path": "apps/web/src/pages/opportunity/v2/OpportunityCards.tsx",
-      "sha256": "1ce2fa9368c9f02708eab712cb5294829bf4b6146a49aa1f337cc02432b14a62"
+      "path": "apps/web/src/pages/insights/Filters.tsx",
+      "sha256": "015886caa6745d836e8fda519b53d30a6ec1c4585de4dba95b751c601824116c"
+    },
+    {
+      "path": "apps/web/src/pages/login/LoginPage.tsx",
+      "sha256": "31f79fa20c4e4e0b14c7b9929c4965c40db2e21b82f7270c46930f9595964847"
     },
     {
       "path": "apps/web/src/pages/ops/Charts.tsx",
@@ -511,7 +515,7 @@
     },
     {
       "path": "apps/web/src/pages/workbench/TopicLibrary.tsx",
-      "sha256": "3228541c02301cb3155d7c00965bde4864f4486f5133c1b8b27114595827cede"
+      "sha256": "c0bd0ccf5379a33251dedfb6745e247b34f70c9ae3ef0db0bcf802917b84683b"
     },
     {
       "path": "apps/web/src/pages/workbench/WorkbenchPage.module.css",
@@ -667,7 +671,7 @@
     },
     {
       "path": "docs/design/changes/lids-component-change.json",
-      "sha256": "174a128dba17e27aaeef5516fcc8e1c7e87c63672fbebde16eb9406481ecee73"
+      "sha256": "0241fa28db321bc9c42c594c9154a708eba8d10d96c7af7d834dc74398fdf677"
     },
     {
       "path": "docs/design/lids/catalog-source.json",
@@ -679,7 +683,7 @@
     },
     {
       "path": "docs/design/lids/component-contracts.json",
-      "sha256": "da08172254915a010f7a9905426f768b36fc77b6c0ce931d7d6b4abc0dbc4ab6"
+      "sha256": "68c1f367139f257f5274e85f803e4ccb4121edf04c1ff426389f4d736ed4fe51"
     },
     {
       "path": "docs/design/lids/component-reuse.json",

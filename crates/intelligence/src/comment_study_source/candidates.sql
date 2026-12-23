@@ -5,23 +5,23 @@ WITH requested_roles AS MATERIALIZED (
     FROM unnest($3::uuid[], $4::text[]) AS selected(work_ref, observation_role)
     UNION ALL
     SELECT usage.content_public_ref, $5::text
-    FROM linggan_material_domain_usage usage
+    FROM insights_research_usage usage
     WHERE $3::uuid[] IS NULL AND $5::text IS NOT NULL
       AND usage.domain_ref = $1 AND usage.role = $5 AND usage.use_kind = 'domain_research'
 ), eligible_work_roles AS MATERIALIZED (
     SELECT requested.work_ref, requested.observation_role
     FROM requested_roles requested
-    JOIN linggan_material_domain_usage usage
+    JOIN insights_research_usage usage
       ON usage.content_public_ref = requested.work_ref
      AND usage.domain_ref = $1
-     AND usage.role = requested.observation_role
+     AND usage.role = requested.observation_role AND usage.role = 'primary'
     GROUP BY requested.work_ref, requested.observation_role
 ), observations AS MATERIALIZED (
     SELECT
            c.material_ref, c.content_public_ref, c.comment_external_id,
            c.parent_comment_external_id, c.body_state, c.author_external_id,
            c.created_at, eligible_work_roles.observation_role,
-           linggan_opportunity_observed_at(c.observed_at) AS parsed_observed_at
+           linggan_material_observed_at(c.observed_at) AS parsed_observed_at
     FROM linggan_material_comment c
     JOIN eligible_work_roles ON eligible_work_roles.work_ref = c.content_public_ref
     JOIN linggan_runtime_capture_package p ON p.package_ref = c.package_ref

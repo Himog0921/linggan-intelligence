@@ -112,8 +112,21 @@ async fn impact(
         if replaced {
             return Err(TopicMapError::Conflict);
         }
-        let mut refs:Vec<Uuid>=sqlx::query_scalar("SELECT m.work_public_ref FROM linggan_topic_material_member m JOIN linggan_topic_classification_run r USING(classification_run_ref) WHERE r.definition_ref=$1 UNION SELECT work_public_ref FROM linggan_topic_map_work_annotation WHERE topic_ref=$2 AND definition_ref=$1 AND domain_ref=$3").bind(source.definition_ref).bind(source.topic_ref).bind(plan.domain_ref).fetch_all(&mut **tx).await?;
-        refs.sort_unstable();
+        let refs: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT original.work_public_ref FROM (
+                 SELECT m.work_public_ref FROM linggan_topic_material_member m
+                 JOIN linggan_topic_classification_run r USING(classification_run_ref) WHERE r.definition_ref=$1
+                 UNION SELECT work_public_ref FROM linggan_topic_map_work_annotation
+                  WHERE topic_ref=$2 AND definition_ref=$1 AND domain_ref=$3
+             ) original WHERE EXISTS(SELECT FROM insights_research_usage
+                WHERE domain_ref=$3 AND content_public_ref=original.work_public_ref AND role='primary')
+             ORDER BY original.work_public_ref",
+        )
+        .bind(source.definition_ref)
+        .bind(source.topic_ref)
+        .bind(plan.domain_ref)
+        .fetch_all(&mut **tx)
+        .await?;
         allowed.extend(refs.iter().copied());
         let alternatives: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM linggan_topic_map_alternative WHERE definition_ref=$1",
@@ -144,8 +157,7 @@ async fn impact(
                     "structure_member_outside_original_set",
                 ));
             }
-            let in_domain:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM linggan_material_domain_usage WHERE domain_ref=$1 AND content_public_ref=$2)").bind(plan.domain_ref).bind(m.work_public_ref).fetch_one(&mut **tx).await?;
-            if !in_domain || !readable_refs.contains(&m.work_public_ref) {
+            if !readable_refs.contains(&m.work_public_ref) {
                 return Err(TopicMapError::Invalid("structure_source_restricted"));
             }
             selected.insert(m.work_public_ref);

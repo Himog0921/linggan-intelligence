@@ -20,6 +20,7 @@ use std::{path::PathBuf, sync::Arc};
 
 /// 由 React 应用提供的正式页面。必须与 `apps/web/src/app/pages.ts` 逐项相同（前端测试对照）。
 const REACT_PAGES: &[&str] = &[
+    "/insights/discovery",
     "/login",
     "/cli",
     "/invite/accept",
@@ -31,7 +32,6 @@ const REACT_PAGES: &[&str] = &[
     "/corpus/creators",
     "/corpus/evidence",
     "/corpus/comments",
-    "/opportunity",
     "/collection/targets",
     "/collection/tasks",
     "/collection/domains",
@@ -51,6 +51,7 @@ const REACT_PAGES: &[&str] = &[
 /// returned.  This is distinct from the local-origin guard: a same-origin browser without an
 /// active team session must not receive the management surface and rely on client-side hiding.
 const AUTHENTICATED_REACT_PAGES: &[&str] = &[
+    "/insights/discovery",
     "/settings/account",
     "/settings/team",
     "/ops/creation",
@@ -104,7 +105,6 @@ pub(super) struct WebAppConfig {
     dist: Arc<PathBuf>,
     /// 本进程所属部署的版本（`sync.sh` 写进身份文件）。不是本机运行链启动时为 `unknown`。
     runtime_revision: Arc<str>,
-    pub(super) opportunity_enabled: bool,
 }
 
 impl WebAppConfig {
@@ -113,17 +113,13 @@ impl WebAppConfig {
             Some(path) if !path.is_empty() => PathBuf::from(path),
             _ => PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../web/dist")),
         };
-        let mut config = Self::new(dist, linggan_evidence::runtime_revision());
-        config.opportunity_enabled =
-            std::env::var("LINGGAN_OPPORTUNITY_CARD").as_deref() == Ok("enabled");
-        config
+        Self::new(dist, linggan_evidence::runtime_revision())
     }
 
     pub(super) fn new(dist: PathBuf, runtime_revision: &str) -> Self {
         Self {
             dist: Arc::new(dist),
             runtime_revision: Arc::from(runtime_revision),
-            opportunity_enabled: false,
         }
     }
 }
@@ -357,11 +353,7 @@ pub(super) fn health() -> Value {
 }
 
 fn health_for(config: &WebAppConfig) -> Value {
-    let pages: Vec<_> = REACT_PAGES
-        .iter()
-        .copied()
-        .filter(|page| *page != "/opportunity" || config.opportunity_enabled)
-        .collect();
+    let pages = REACT_PAGES;
     match read_state(config) {
         WebAppState::Ready { revision, .. } => json!({
             "state": "ready",

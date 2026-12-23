@@ -95,7 +95,7 @@ pub(super) async fn qualify_in(
     }) {
         return Err(TopicMapError::NotFound);
     }
-    let scope_rows=sqlx::query("SELECT u.content_public_ref,u.domain_ref,array_agg(DISTINCT u.role) AS roles FROM linggan_material_domain_usage u JOIN linggan_material_content c ON c.public_ref=u.content_public_ref WHERE ($1::uuid IS NULL OR u.domain_ref=$1) AND ($2::text IS NULL OR c.platform=$2) AND ($3::bool OR u.role='primary') AND u.use_kind='domain_research' GROUP BY u.content_public_ref,u.domain_ref ORDER BY u.domain_ref,u.content_public_ref").bind(scope.domain_ref).bind(&scope.platform).bind(scope.include_reference).fetch_all(&mut **tx).await?;
+    let scope_rows=sqlx::query("SELECT u.content_public_ref,u.domain_ref,array_agg(DISTINCT u.role) AS roles FROM insights_research_usage u JOIN linggan_material_content c ON c.public_ref=u.content_public_ref WHERE ($1::uuid IS NULL OR u.domain_ref=$1) AND ($2::text IS NULL OR c.platform=$2) AND ($3::bool OR u.role='primary') AND u.use_kind='domain_research' GROUP BY u.content_public_ref,u.domain_ref ORDER BY u.domain_ref,u.content_public_ref").bind(scope.domain_ref).bind(&scope.platform).bind(scope.include_reference).fetch_all(&mut **tx).await?;
     let mut roles: HashMap<Uuid, BTreeSet<String>> = HashMap::new();
     let mut domain_batches: BTreeMap<Uuid, Vec<Uuid>> = BTreeMap::new();
     for r in &scope_rows {
@@ -404,7 +404,17 @@ pub(super) async fn qualify_in(
         },
     );
     let alternatives = read_alternatives(tx, scope.domain_ref).await?;
-    let changes:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('topicRef',t.topic_ref,'definitionRef',d.definition_ref,'definitionVersion',d.version,'lastViewedDefinitionRef',v.definition_ref,'lastViewedAt',v.created_at::text,'structureChanged',v.definition_ref IS NOT NULL AND v.definition_ref<>d.definition_ref,'notViewed',v.definition_ref IS NULL,'lastViewedWorkRefs',v.observed_work_refs) FROM linggan_topic_workspace t JOIN LATERAL(SELECT * FROM linggan_topic_definition WHERE topic_ref=t.topic_ref ORDER BY version DESC LIMIT 1)d ON true LEFT JOIN LATERAL(SELECT * FROM linggan_topic_map_viewed WHERE topic_ref=t.topic_ref AND ($1::uuid IS NULL OR domain_ref=$1) ORDER BY created_at DESC LIMIT 1)v ON true WHERE t.topic_ref=ANY($2)").bind(scope.domain_ref).bind(topics.iter().map(|t|t.topic_ref).collect::<Vec<_>>()).fetch_all(&mut **tx).await?;
+    let mut changes:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('topicRef',t.topic_ref,'definitionRef',d.definition_ref,'definitionVersion',d.version,'lastViewedDefinitionRef',v.definition_ref,'lastViewedAt',v.created_at::text,'structureChanged',v.definition_ref IS NOT NULL AND v.definition_ref<>d.definition_ref,'notViewed',v.definition_ref IS NULL,'lastViewedWorkRefs',v.observed_work_refs) FROM linggan_topic_workspace t JOIN LATERAL(SELECT * FROM linggan_topic_definition WHERE topic_ref=t.topic_ref ORDER BY version DESC LIMIT 1)d ON true LEFT JOIN LATERAL(SELECT * FROM linggan_topic_map_viewed WHERE topic_ref=t.topic_ref AND ($1::uuid IS NULL OR domain_ref=$1) ORDER BY created_at DESC LIMIT 1)v ON true WHERE t.topic_ref=ANY($2)").bind(scope.domain_ref).bind(topics.iter().map(|t|t.topic_ref).collect::<Vec<_>>()).fetch_all(&mut **tx).await?;
+    // A past view is an audit fact, not a grant to see a withdrawn work.
+    for change in &mut changes {
+        if let Some(viewed) = change["lastViewedWorkRefs"].as_array_mut() {
+            viewed.retain(|v| {
+                v.as_str()
+                    .and_then(|s| s.parse::<Uuid>().ok())
+                    .is_some_and(|id| seen.contains(&id))
+            });
+        }
+    }
     Ok(QualifiedTopicMap {
         as_of,
         domains,

@@ -532,7 +532,7 @@ pub struct IdeaBoxSummary {
     pub name: String,
     pub intent: String,
     #[serde(default)]
-    pub opportunity_withdrawn: bool,
+    pub source_withdrawn: bool,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

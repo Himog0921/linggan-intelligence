@@ -329,13 +329,23 @@ export function boundedNewCommentSelection(comments, budget) {
 
 // Completion concerns every observed root, including known identities skipped from delivery.
 export function apiReplyTraversalExhausted(snapshot = {}) {
-  const roots=(snapshot.pages||[]).flatMap(p=>p.comments||[]);
-  return roots.every(root=>{
-    const id=String(root.id||root.comment_id||root.commentId||'');
-    if(!id)return false;
-    const last=(snapshot.subPages||[]).filter(p=>String(p.rootCommentId||'')===id).at(-1);
-    return last?.hasMore===false || root.sub_comment_has_more===false || root.has_more_sub_comment===false
-      || (root.sub_comment_count===0 && root.sub_comment_has_more!==true);
+  const roots = (snapshot.pages || []).flatMap(page => page.comments || []);
+  const latest = new Map();
+  for (const page of snapshot.subPages || []) {
+    const id = String(page.rootCommentId || '').trim();
+    if (!id) return false;
+    latest.set(id, page.hasMore);
+  }
+  // A later reply page takes precedence over the count on the original root.
+  // Continuation or missing end evidence cannot prove the replies were exhausted.
+  for (const hasMore of latest.values()) if (hasMore !== false) return false;
+  return roots.every(root => {
+    const id = String(root.id || root.comment_id || root.commentId || '').trim();
+    if (!id) return false;
+    if (latest.has(id)) return true;
+    if (root.sub_comment_has_more === true || root.has_more_sub_comment === true) return false;
+    return root.sub_comment_has_more === false || root.has_more_sub_comment === false
+      || root.sub_comment_count === 0;
   });
 }
 

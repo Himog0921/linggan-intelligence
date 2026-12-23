@@ -196,7 +196,7 @@ async fn qualify_work(
     work: Uuid,
     saved: &[Value],
 ) -> Result<(bool, bool), TopicMapError> {
-    let scoped: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM linggan_material_domain_usage WHERE domain_ref=$1 AND content_public_ref=$2)")
+    let scoped: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM insights_research_usage WHERE domain_ref=$1 AND content_public_ref=$2)")
         .bind(domain).bind(work).fetch_one(&mut **tx).await?;
     if !scoped {
         return Ok((false, false));

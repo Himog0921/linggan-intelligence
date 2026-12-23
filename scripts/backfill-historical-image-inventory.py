@@ -172,15 +172,15 @@ WITH plan AS (
 )
 SELECT s.work,s.detail,s.excerpt_hash,s.origins,s.files
 FROM source s
-WHERE linggan_opportunity_observed_at(s.observed_at) IS NOT NULL
+WHERE linggan_material_observed_at(s.observed_at) IS NOT NULL
   AND s.excerpt_hash=encode(sha256(convert_to(s.payload->>'rawPayload','UTF8')),'hex')
   AND NOT EXISTS (
     SELECT 1 FROM linggan_material_content_detail d
     JOIN linggan_runtime_capture_package p USING(package_ref)
     JOIN linggan_runtime_record_disposition r USING(package_ref,record_ordinal)
     WHERE d.content_public_ref=s.work AND r.disposition='accepted_for_library_content'
-      AND (linggan_opportunity_observed_at(d.observed_at),d.created_at,d.package_ref,d.material_ref)
-        > (linggan_opportunity_observed_at(s.observed_at),s.created_at,s.package,s.detail))
+      AND (linggan_material_observed_at(d.observed_at),d.created_at,d.package_ref,d.material_ref)
+        > (linggan_material_observed_at(s.observed_at),s.created_at,s.package,s.detail))
   AND NOT EXISTS (
     SELECT 1 FROM linggan_material_lane_observation lane
     JOIN linggan_runtime_capture_package p USING(package_ref)

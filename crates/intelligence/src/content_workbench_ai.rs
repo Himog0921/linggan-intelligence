@@ -385,6 +385,22 @@ fn protected_experience(
     }
     Ok(Some(doc.experience_slots[0].experience_ref))
 }
+/// A publication can be inspected manually, but neither a ledger citation
+/// nor a published draft revision may be passed to a model or reused as a result.
+async fn contains_publication(
+    tx: &mut Transaction<'_, Postgres>,
+    revision: Uuid,
+    citations: &[Citation],
+) -> Result<bool, AiError> {
+    if citations
+        .iter()
+        .any(|c| c.source_kind == SourceKind::OpsPublication)
+    {
+        return Ok(true);
+    }
+    Ok(sources::published_revision(tx, revision).await?)
+}
+
 async fn inputs_in(
     tx: &mut Transaction<'_, Postgres>,
     r: &PreviewRequest,
@@ -433,7 +449,11 @@ async fn inputs_in(
     }) {
         return Err(AiError::Invalid);
     }
-    for citation in outbound_known_citations(&revision.document, r)? {
+    let outbound = outbound_known_citations(&revision.document, r)?;
+    if contains_publication(tx, revision.id, &outbound).await? {
+        return Err(AiError::Source);
+    }
+    for citation in outbound {
         sources::validate_citation_in_domain(tx, &citation, domain)
             .await
             .map_err(|_| AiError::Source)?;
@@ -594,6 +614,9 @@ async fn qualify_frozen_inputs(
         Err(error) => return Err(error),
     }
     let citations = outbound_known_citations(&revision.document, input)?;
+    if contains_publication(tx, revision.id, &citations).await? {
+        return Ok(false);
+    }
     Ok(sources::qualify_citations_in_domain(tx, &citations, domain)
         .await
         .map_err(|_| AiError::Source)?

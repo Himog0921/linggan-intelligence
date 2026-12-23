@@ -1,10 +1,10 @@
 WITH history AS (
-    SELECT content_public_ref,material_ref,package_ref,record_ordinal,linggan_opportunity_observed_at(observed_at) AS observed_at,created_at,
+    SELECT content_public_ref,material_ref,package_ref,record_ordinal,linggan_material_observed_at(observed_at) AS observed_at,created_at,
            'content_detail'::text AS source_kind,like_count,like_count_state,comment_count,comment_count_state,
            collect_count,collect_count_state,share_count,share_count_state
     FROM linggan_material_content_detail WHERE content_public_ref=$1
     UNION ALL
-    SELECT content_public_ref,material_ref,package_ref,record_ordinal,linggan_opportunity_observed_at(observed_at),created_at,discovery_kind,
+    SELECT content_public_ref,material_ref,package_ref,record_ordinal,linggan_material_observed_at(observed_at),created_at,discovery_kind,
            like_count,like_count_state,comment_count,comment_count_state,
            collect_count,collect_count_state,share_count,share_count_state
     FROM linggan_material_discovery_finding WHERE content_public_ref=$1

@@ -131,6 +131,12 @@ async fn capture(db: &Database, j: &mut Job) -> Result<Option<&'static str>, sql
 }
 
 async fn step(db: &Database, j: &mut Job) -> Result<&'static str, sqlx::Error> {
+    if let Some(id) = j.intent["noteId"].as_str()
+        && unavailable_note(db, id).await?
+    {
+        j.gap("research_source_unavailable");
+        return Ok("blocked");
+    }
     if let Some(status) = capture(db, j).await? {
         return Ok(status);
     }
@@ -138,6 +144,11 @@ async fn step(db: &Database, j: &mut Job) -> Result<&'static str, sqlx::Error> {
         j.gap("work_unconfirmed");
         return Ok("unknown");
     };
+    if !sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT FROM insights_research_usage WHERE domain_ref=$1 AND content_public_ref=$2)")
+        .bind(j.domain).bind(work).fetch_one(db.pool()).await? {
+        j.gap("research_source_unavailable");
+        return Ok("blocked");
+    }
     j.data["workRef"] = json!(work);
     if j.intent["addAuthor"] == true && j.data["target"]["state"] != "succeeded" {
         j.data["target"] = targets::author(

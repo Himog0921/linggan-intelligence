@@ -74,43 +74,6 @@ fn limit_skips_warn_on_any_and_alert_at_threshold() {
 }
 
 #[test]
-fn opportunity_queue_age_drives_the_state() {
-    let at = |queued, age| {
-        classify::opportunity_queue(&classify::OpportunityQueue {
-            queued,
-            oldest_age_seconds: age,
-            oldest_queued_at: None,
-            projection_enabled: true,
-        })
-        .state
-    };
-    assert_eq!(at(0, None), SignalState::Ok);
-    assert_eq!(
-        at(207, Some(OPPORTUNITY_QUEUE_WARN_SECONDS - 1)),
-        SignalState::Ok
-    );
-    assert_eq!(
-        at(207, Some(OPPORTUNITY_QUEUE_WARN_SECONDS)),
-        SignalState::Warn
-    );
-    assert_eq!(at(207, Some(12 * 3600)), SignalState::Alert);
-    assert_eq!(at(1, None), SignalState::Unknown);
-}
-
-#[test]
-fn a_disabled_projection_is_a_warning_never_an_alert() {
-    let signal = classify::opportunity_queue(&classify::OpportunityQueue {
-        queued: 207,
-        oldest_age_seconds: Some(12 * 3600),
-        oldest_queued_at: None,
-        projection_enabled: false,
-    });
-    assert_eq!(signal.state, SignalState::Warn);
-    assert_eq!(signal.evidence["projection"], "not_enabled");
-    assert_eq!(signal.evidence["queued"], 207);
-}
-
-#[test]
 fn a_single_unknown_reading_is_held_back() {
     let unknown = || Signal::unknown("media_processing", "media", "pool_timeout");
     let ok = || classify::media(&classify::Media::default());

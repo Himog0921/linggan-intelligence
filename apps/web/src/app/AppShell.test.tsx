@@ -68,13 +68,22 @@ describe('V3 局部创作空间', () => {
 });
 
 describe('全站唯一React导航', () => {
+  it.each([undefined, 'compact' as const])('受限运营可从 %s 菜单访问洞察和运营，不能进入管理面', mode => {
+    render(<AppShell {...props} restrictedOps workbenchMode={mode}>页面</AppShell>);
+    if (mode) fireEvent.click(screen.getByText('intelligence'));
+    const nav = within(screen.getByRole('navigation', { name: '一级导航' }));
+    expect(nav.getByRole('link', { name: '洞察' })).toHaveAttribute('href', '/insights');
+    expect(nav.getByRole('link', { name: '运营' })).toHaveAttribute('href', '/ops');
+    expect(nav.queryByText('采集')).toBeNull();
+    expect(screen.queryByText('团队与权限')).toBeNull();
+  });
   it('入口只指向职责根路由；未开放职责保持禁用，个人菜单保留设置入口', () => {
     render(<AppShell active="corpus" boundaryLabel="本机服务状态" contextBar={{ breadcrumb: "语料", meta: null }}>页面</AppShell>);
     const navigation = screen.getByRole('navigation', {name:'一级导航'});
     const links = within(navigation).getAllByRole('link');
-    expect(links.map(link => link.getAttribute('href'))).toEqual(['/topics','/corpus','/collection','/ops']);
+    expect(links.map(link => link.getAttribute('href'))).toEqual(['/topics','/corpus','/insights','/collection','/ops']);
     expect(within(navigation).getByRole('button',{name:/雷达/})).toBeDisabled();
-    expect(within(navigation).getByRole('button',{name:/洞察/})).toBeDisabled();
+    expect(within(navigation).getByRole('link',{name:'洞察'})).toHaveAttribute('href','/insights');
     expect(screen.getByRole('link',{name:'设置'})).toHaveAttribute('href','/settings');
   });
   it('只在服务器确认退出后才离开当前工作区；未确认时保留可重试提示', async () => {

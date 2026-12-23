@@ -5,9 +5,9 @@
 //! outage, records state transitions when PostgreSQL is reachable, and delivers alerts via
 //! Feishu webhook (when `LINGGAN_ALERT_WEBHOOK_URL` is configured) and macOS notifications.
 use linggan_intelligence::automation_readiness::{
-    AlertSender, CHANNEL, Delivery, EvaluationContext, FeishuWebhookSender, Notifier,
-    OsascriptSender, Signal, SignalState, TITLE, WEBHOOK_CHANNEL, deliver_pending,
-    deliver_pending_for_channel, evaluate, record_transitions,
+    AlertSender, CHANNEL, Delivery, FeishuWebhookSender, Notifier, OsascriptSender, Signal,
+    SignalState, TITLE, WEBHOOK_CHANNEL, deliver_pending, deliver_pending_for_channel, evaluate,
+    record_transitions,
 };
 use linggan_storage_postgres::Database;
 use serde_json::json;
@@ -40,9 +40,8 @@ async fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let context = EvaluationContext::from_environment();
     let mut signals = Vec::new();
-    for signal in evaluate(&db, &context).await {
+    for signal in evaluate(&db).await {
         // One-shot probe has no cross-run debounce state; avoid flapping `ok -> unknown -> ok`
         // on a single transient query timeout (`ai_executor` handles debounced Unknown).
         if signal.state == SignalState::Unknown {

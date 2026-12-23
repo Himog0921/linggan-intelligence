@@ -29,30 +29,19 @@ jobs:
           npm --prefix apps/web run lint
           npm --prefix apps/web run test
           npm --prefix apps/web run build
-      - name: Check whether the opportunity v2 visual proof is needed
-        id: opportunity-visual
-        if: github.event_name == 'pull_request'
+      - name: Discovery browser interactions and screenshots (synthetic)
+        working-directory: apps/web
         env:
-          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          INSIGHTS_VISUAL_DIR: ${{ runner.temp }}/insights-visual
         run: |
-          changed="$(git diff --name-only "$PR_BASE" HEAD -- apps/web/src/pages/opportunity apps/web/test/e2e/opportunity-v2-visual.mjs docs/opportunity/v2-demo)"
-          if [[ -n "$changed" ]]; then
-            echo 'needed=true' >> "$GITHUB_OUTPUT"
-          fi
-      - name: Opportunity v2 synthetic screenshot comparison
-        if: steps.opportunity-visual.outputs.needed == 'true'
-        env:
-          OPPORTUNITY_V2_VISUAL_DIR: ${{ runner.temp }}/opportunity-v2-visual
-        run: |
-          npx --prefix apps/web playwright install --with-deps chromium
-          node docs/opportunity/v2-demo/build.mjs
-          node apps/web/test/e2e/opportunity-v2-visual.mjs
-      - name: Retain opportunity v2 comparison
-        if: always() && steps.opportunity-visual.outputs.needed == 'true'
+          npx playwright install --with-deps chromium
+          node test/e2e/insights-discovery.mjs
+      - name: Retain discovery screenshots
+        if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: opportunity-v2-visual
-          path: ${{ runner.temp }}/opportunity-v2-visual
+          name: insights-visual
+          path: ${{ runner.temp }}/insights-visual
           retention-days: 7
       - name: LIDS sources and offline examples stay synchronized
         run: npm --prefix apps/web run lids:verify

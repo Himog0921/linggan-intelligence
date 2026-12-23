@@ -28,26 +28,8 @@ pub use delivery::{
     deliver_pending_for_channel,
 };
 pub use host::{EVALUATION_INTERVAL, run};
-pub(crate) use ledger::record_transitions_in_period;
 pub use ledger::{Transition, record_transitions};
 pub use webhook::{FeishuWebhookSender, WEBHOOK_CHANNEL, WEBHOOK_URL_ENV};
-
-/// Process facts the database cannot answer. Read from the evaluating process's environment;
-/// the API and the executor share the same runtime `.env`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct EvaluationContext {
-    /// `LINGGAN_OPPORTUNITY_CARD=enabled`: only then is the card change queue consumed.
-    pub opportunity_projection_enabled: bool,
-}
-
-impl EvaluationContext {
-    pub fn from_environment() -> Self {
-        Self {
-            opportunity_projection_enabled: std::env::var("LINGGAN_OPPORTUNITY_CARD").as_deref()
-                == Ok("enabled"),
-        }
-    }
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -107,8 +89,8 @@ impl Signal {
 }
 
 /// Evaluate every signal once. Read-only; a failing source only makes its own signal unknown.
-pub async fn evaluate(database: &Database, context: &EvaluationContext) -> Vec<Signal> {
-    observe::all(database, context).await
+pub async fn evaluate(database: &Database) -> Vec<Signal> {
+    observe::all(database).await
 }
 
 #[derive(Debug, Serialize)]
@@ -132,13 +114,9 @@ pub struct SignalView {
 
 /// Live evaluation plus recent persisted transitions, for the read-only local endpoint.
 /// It evaluates directly so a stopped evaluator host is still visible here.
-pub async fn read_report(
-    database: &Database,
-    context: &EvaluationContext,
-    transition_limit: i64,
-) -> ReadinessReport {
+pub async fn read_report(database: &Database, transition_limit: i64) -> ReadinessReport {
     let evaluated_at = observe::now(database).await.ok();
-    let signals = evaluate(database, context).await;
+    let signals = evaluate(database).await;
     let (ledger_state, transitions, current) =
         match ledger::read_recent(database, transition_limit).await {
             Ok((recent, current)) => ("available", recent, current),

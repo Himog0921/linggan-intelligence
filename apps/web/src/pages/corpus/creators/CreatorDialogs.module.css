@@ -153,7 +153,7 @@
   font-size:var(--lgi-type-label-size);
 }
 
-/* 单选框和复选框保持原生尺寸，只有文本输入与下拉撑满整行（实现修正，机会卡 v2 F1）。 */
+/* 单选框和复选框保持原生尺寸，只有文本输入与下拉撑满整行。 */
 .body :is(input:not([type='checkbox'], [type='radio']), select) {
   width: 100%;
   height: var(--lgi-space-10);
@@ -346,7 +346,7 @@
 
 .roles input {
   margin: var(--lgi-space-1) 0 0;
-  /* 与对话框复选框一致用墨色，不用浏览器默认蓝（实现修正，机会卡 v2 界面走查 P9）。 */
+  /* 与对话框复选框一致用墨色，不用浏览器默认蓝。 */
   accent-color: var(--lgi-ink);
 }
 

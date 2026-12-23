@@ -114,6 +114,7 @@ async fn topic_import_and_read_compose_exact_work_resources_without_copying_them
     assert_eq!(detail["identity"]["publicRef"], json!(support_ref));
     let outsider = admit_work_identity(&database, "not-member", 'c').await;
     let response = application
+        .clone()
         .oneshot(
             Request::builder()
                 .uri(format!(
@@ -125,6 +126,52 @@ async fn topic_import_and_read_compose_exact_work_resources_without_copying_them
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
+
+    // Later ownership cannot be bypassed by an old pack, its detail URL or a fresh import.
+    sqlx::query(
+        "INSERT INTO insights_ownership_history(platform,native_id,publication_ref)
+                 VALUES ('xhs','topic-api-support',gen_random_uuid())",
+    )
+    .execute(database.pool())
+    .await
+    .unwrap();
+    let path = "/api/local/topic-workspaces/task-initiation-difficulty";
+    let response = application
+        .clone()
+        .oneshot(Request::get(path).body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let visible: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert!(!visible.to_string().contains(&support_ref.to_string()));
+    assert_eq!(
+        visible["materials"][0]["workResource"]["identity"]["publicRef"],
+        json!(challenge_ref)
+    );
+    let response = application
+        .clone()
+        .oneshot(
+            Request::get(format!("{path}/materials/{support_ref}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    let mut fresh = request;
+    fresh["idempotencyKey"] = json!("topic-api:exact-pack:0002");
+    fresh["expectedVersion"] = json!(1);
+    let response = application
+        .oneshot(
+            Request::post("/api/local/topic-workspaces")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(fresh.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
 }
 
 async fn proof_database(schema: &str) -> Database {
@@ -210,6 +257,13 @@ async fn admit_work_identity(database: &Database, external_id: &str, seed: char)
     .execute(database.pool())
     .await
     .unwrap();
+    sqlx::query("INSERT INTO linggan_material_domain_usage(usage_ref,content_public_ref,domain_ref,role,basis_kind,package_ref)
+        VALUES(gen_random_uuid(),$1,'00000000-0000-4000-8000-000000000001','primary','legacy_domain_migration',$2)")
+        .bind(public_ref)
+        .bind(package_ref)
+        .execute(database.pool())
+        .await
+        .unwrap();
     public_ref
 }
 

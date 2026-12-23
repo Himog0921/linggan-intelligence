@@ -875,4 +875,27 @@ async fn creator_context_works_are_not_similar_old_works_of_the_observed_creator
     )
     .await;
     assert_eq!(related("after").await, ("after", vec![research]));
+    assert!(
+        inspection::comparison_materials(&db, &scope, &[current, context])
+            .await
+            .is_err()
+    );
+    assert!(
+        inspection::comparison_materials(&db, &scope, &[current, research])
+            .await
+            .is_ok()
+    );
+    sqlx::query("INSERT INTO insights_ownership_history(platform,native_id,publication_ref) VALUES('xhs','similar-research',gen_random_uuid())")
+        .execute(db.pool()).await.unwrap();
+    assert!(
+        inspection::comparison_materials(&db, &scope, &[current, research])
+            .await
+            .is_err()
+    );
+    assert!(
+        inspection::read_dossier(&db, &scope, research)
+            .await
+            .is_ok()
+    );
+    assert!(related("owned").await.1.is_empty());
 }

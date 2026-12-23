@@ -101,7 +101,7 @@ async fn work(
     domain: Uuid,
     reference: Uuid,
 ) -> Result<(), TopicMapError> {
-    let found:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM linggan_material_domain_usage WHERE domain_ref=$1 AND content_public_ref=$2)").bind(domain).bind(reference).fetch_one(&mut **tx).await?;
+    let found:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM insights_research_usage WHERE domain_ref=$1 AND content_public_ref=$2)").bind(domain).bind(reference).fetch_one(&mut **tx).await?;
     if found {
         Ok(())
     } else {

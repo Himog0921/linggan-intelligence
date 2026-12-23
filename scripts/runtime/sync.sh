@@ -90,12 +90,16 @@ if applied="$(PGPASSWORD="$POSTGRES_PASSWORD" docker exec --env PGPASSWORD \
     id="${migration_file:t:r}"
     print -r -- "$applied" | grep -qxF "$id" || pending+=("$id")
   done
-  if (( ${#pending} > 0 )); then
+  # M3 reads only the new objects. This one cleanup migration deliberately
+  # follows real member verification. All other missing migrations still fail.
+  if (( ${#pending} == 1 )) && [[ "${pending[1]}" == 0299_retire_weekly_selection && "${applied##*$'\n'}" == 0298_insights_updates ]]; then
+    log "洞察处于 0298 验证期，旧对象等待独立清理"
+  elif (( ${#pending} > 0 )); then
     log "拒绝启动：有 ${#pending} 个迁移未应用 —— ${pending[*]}"
     log "按部署手册排空后执行 ./scripts/local-runtime.sh migrate（Compose）或 migrate-external（外置运行库）。"
     exit 1
   fi
-  log "迁移台账已是最新"
+  if (( ${#pending} == 0 )); then log "迁移台账已是最新"; fi
   migration_head="$(print -r -- "$applied" | tail -n 1)"
 else
   # 读不到台账与「没有待应用迁移」不是一回事。开机时数据库常常还没起来，硬拦会让服务

@@ -20,6 +20,7 @@ const READ: &str = "
     ORDER BY rev.created_at DESC,rev.revision_ref DESC LIMIT 1
  ) current_revision ON true
  WHERE d.status='active' AND p.research_points IS NOT NULL
+   AND EXISTS(SELECT 1 FROM insights_research_usage u WHERE u.domain_ref=r.domain_ref AND u.content_public_ref=r.work_ref AND u.role='primary')
    AND ($1::uuid IS NULL OR r.domain_ref=$1) AND ($2::uuid IS NULL OR r.request_ref=$2)
    AND ($3::uuid[] IS NULL OR r.work_ref=ANY($3))
  ORDER BY r.domain_ref,r.work_ref,(r.core_revision_ref IS NOT DISTINCT FROM current_revision.revision_ref) DESC,

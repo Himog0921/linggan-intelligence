@@ -176,6 +176,20 @@ pub async fn apply_collection_command(
         if unique.len() != works.len() {
             return Err(ResearchError::Invalid("duplicate_collection_work"));
         }
+        // The generic Collection owner also serves ledger and corpus reads.
+        // A research round must qualify its entire scope before reserving any slot.
+        let allowed: bool = sqlx::query_scalar(
+            "SELECT count(DISTINCT content_public_ref)=cardinality($2::uuid[])
+             FROM insights_research_usage WHERE domain_ref=$1 AND role='primary'
+               AND content_public_ref=ANY($2)",
+        )
+        .bind(domain)
+        .bind(&works)
+        .fetch_one(&mut *tx)
+        .await?;
+        if !allowed {
+            return Err(ResearchError::Invalid("collection_source_unavailable"));
+        }
         let policy:Option<bool>=sqlx::query_scalar("SELECT p.collection_enabled AND p.status='active'AND d.status='active'FROM linggan_topic_collection_policy p JOIN observation_domain d USING(domain_ref)WHERE p.domain_ref=$1 FOR UPDATE OF p").bind(domain).fetch_optional(&mut *tx).await?;
         if policy != Some(true) {
             return Err(ResearchError::Invalid("collection_not_enabled"));

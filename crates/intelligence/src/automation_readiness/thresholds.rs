@@ -16,10 +16,6 @@ pub const AI_LIMIT_SKIP_CODES: [&str; 2] = [
     "ai_input_limit_before_dispatch",
     "comment_catalog_too_large",
 ];
-/// Card rebuild debounce is minutes; a 30-minute-old queue entry is already late.
-pub const OPPORTUNITY_QUEUE_WARN_SECONDS: i64 = 30 * 60;
-/// 207 changes waited 12 h unnoticed on 2026-11-30.
-pub const OPPORTUNITY_QUEUE_ALERT_SECONDS: i64 = 2 * 3600;
 /// The executor heartbeats every 5 s and loses ownership after 30 s.
 pub const EXECUTOR_HEARTBEAT_WARN_SECONDS: i64 = 60;
 /// A normal drain-and-restart deploy finishes well within 5 minutes.

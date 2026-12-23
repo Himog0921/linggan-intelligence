@@ -154,6 +154,14 @@ async fn resolves_to(tx: &mut Tx, problem: Uuid) -> Uuid {
 async fn problem_state_is_derived_from_the_current_distinct_authors() {
     let mut tx = begin("comment_understanding_state").await;
     let domain = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO observation_domain(domain_ref,name,status)
+         VALUES($1,'合成评论研究领域','active')",
+    )
+    .bind(domain)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
     let (w1, w2) = (
         content(&mut tx, "xhs", "w1").await,
         content(&mut tx, "douyin", "w2").await,
@@ -171,6 +179,28 @@ async fn problem_state_is_derived_from_the_current_distinct_authors() {
     let r_a2 = request(&mut tx, domain, w1, a2, v2, "2026-11-01T00:00:00Z", true).await;
     support(&mut tx, r_a1, 0, d1).await;
     support(&mut tx, r_a2, 0, d1).await;
+    let unsupported: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM linggan_comment_problem_support WHERE problem_ref=$1",
+    )
+    .bind(p1)
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap();
+    assert_eq!(
+        unsupported, 0,
+        "saved results require a current domain research use"
+    );
+    sqlx::query(
+        "INSERT INTO linggan_material_domain_usage
+           (usage_ref,content_public_ref,domain_ref,role,use_kind,basis_kind,package_ref)
+         SELECT gen_random_uuid(),public_ref,$1,'primary','domain_research','legacy_domain_migration',first_package_ref
+         FROM linggan_material_content WHERE public_ref=ANY($2)",
+    )
+    .bind(domain)
+    .bind([w1, w2].as_slice())
+    .execute(&mut *tx)
+    .await
+    .unwrap();
     expect(state(&mut tx, p1).await, "candidate", (2, 2, 1, 1));
 
     // A second distinguishable author makes it formal, with the same Problem identity.

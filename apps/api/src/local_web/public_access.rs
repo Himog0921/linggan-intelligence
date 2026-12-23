@@ -157,8 +157,6 @@ fn anonymous_path(method: &Method, path: &str) -> bool {
             ))
 }
 
-/// The public member surface includes the Operations ledgers, writing, Opportunity v2
-/// claiming/corrections, and account security. Other Intelligence areas remain admin-only.
 fn member_path(method: &Method, path: &str) -> bool {
     (method == Method::GET
         && matches!(
@@ -168,12 +166,8 @@ fn member_path(method: &Method, path: &str) -> bool {
                 | "/ops/accounts"
                 | "/ops/daily"
                 | "/ops/creation"
-                | "/opportunity"
                 | "/settings/account"
                 | "/api/local/auth/session"
-                | "/api/local/opportunity/status"
-                | "/api/local/opportunity/v2/status"
-                | "/api/local/opportunity/v2/domains"
                 | "/api/local/ops/businesses"
                 | "/api/local/ops/account-creation-businesses"
                 | "/api/local/ops/summary"
@@ -191,43 +185,8 @@ fn member_path(method: &Method, path: &str) -> bool {
                 .is_some_and(|reference| uuid::Uuid::parse_str(reference).is_ok()))
         || (method == Method::POST && path == "/api/local/auth/password/change")
         || (method == Method::POST && path.starts_with("/api/local/ops/native/"))
-        || opportunity_member_path(method, path)
+        || super::insights_api::member_path(method,path)
         || super::creation_members::public_member_path(method, path)
-}
-
-fn opportunity_member_path(method: &Method, path: &str) -> bool {
-    let Some(rest) = path.strip_prefix("/api/local/opportunity/v2/") else {
-        return false;
-    };
-    let parts = rest.split('/').collect::<Vec<_>>();
-    match (method, parts.as_slice()) {
-        (&Method::GET, ["domains", domain, "weeks", week]) => {
-            uuid::Uuid::parse_str(domain).is_ok() && !week.is_empty()
-        }
-        (&Method::GET, ["domains", domain, "items", source_kind, source_ref]) => {
-            uuid::Uuid::parse_str(domain).is_ok()
-                && matches!(
-                    *source_kind,
-                    "own_hit" | "external_hit" | "comment_problem" | "manual_seed"
-                )
-                && uuid::Uuid::parse_str(source_ref).is_ok()
-        }
-        (&Method::GET, ["domains", domain, "problems", problem])
-        | (&Method::GET, ["domains", domain, "problems", problem, "comments"])
-        | (&Method::GET, ["domains", domain, "problems", problem, "works"]) => {
-            uuid::Uuid::parse_str(domain).is_ok() && uuid::Uuid::parse_str(problem).is_ok()
-        }
-        (&Method::POST, ["picks", pick, "claim" | "corrections"]) => {
-            uuid::Uuid::parse_str(pick).is_ok()
-        }
-        (&Method::POST, ["corrections", decision, "undo"]) => {
-            uuid::Uuid::parse_str(decision).is_ok()
-        }
-        (&Method::POST, ["problems", problem, "supply-disputes"]) => {
-            uuid::Uuid::parse_str(problem).is_ok()
-        }
-        _ => false,
-    }
 }
 
 pub(super) async fn guard(
@@ -396,7 +355,7 @@ mod tests {
     }
 
     #[test]
-    fn public_member_routes_allow_opportunity_v2_and_keep_admin_surfaces_closed() {
+    fn public_member_routes_reject_retired_weekly_selection_and_admin_surfaces() {
         let id = "00000000-0000-4000-8000-000000000001";
         let problem = "00000000-0000-4000-8000-000000000002";
         for (method, path) in [
@@ -450,8 +409,8 @@ mod tests {
             ),
         ] {
             assert!(
-                member_path(&method, &path),
-                "expected member access: {method} {path}"
+                !member_path(&method, &path),
+                "retired route allowed: {method} {path}"
             );
         }
         for (method, path) in [

@@ -31,16 +31,16 @@ pub(crate) async fn enrich_batch(
         "SELECT DISTINCT ON (lane.content_public_ref,lane.lane) lane.content_public_ref,lane.lane,lane.observed,lane.producer_acquired,lane.retained,lane.failed,lane.known_unattempted,lane.unknown_count,lane.maximum_quota,lane.stopped_reason,lane.observed_at,lane.package_ref,package.coverage \
          FROM linggan_material_lane_observation lane JOIN linggan_runtime_capture_package package USING(package_ref) \
          WHERE lane.content_public_ref=ANY($1) AND package.accepted_at <= $2::timestamptz \
-           AND lane.created_at <= $2::timestamptz AND linggan_opportunity_observed_at(lane.observed_at) IS NOT NULL \
-         ORDER BY lane.content_public_ref,lane.lane,linggan_opportunity_observed_at(lane.observed_at) DESC,lane.created_at DESC"
+           AND lane.created_at <= $2::timestamptz AND linggan_material_observed_at(lane.observed_at) IS NOT NULL \
+         ORDER BY lane.content_public_ref,lane.lane,linggan_material_observed_at(lane.observed_at) DESC,lane.created_at DESC"
     ).bind(&refs).bind(as_of).fetch_all(&mut **tx).await?;
     let histories = sqlx::query(
         "SELECT lane.content_public_ref,lane.lane,lane.observed,lane.producer_acquired,lane.retained,lane.failed,lane.known_unattempted,lane.unknown_count,lane.maximum_quota,lane.stopped_reason,lane.observed_at,lane.created_at::text AS recorded_at,lane.package_ref,package.coverage,package.task_id,package.attempt_id,receipt.receipt_ref \
          FROM linggan_material_lane_observation lane JOIN linggan_runtime_capture_package package USING(package_ref) \
          LEFT JOIN linggan_runtime_submission_receipt receipt ON receipt.package_ref=package.package_ref \
          WHERE lane.content_public_ref=ANY($1) AND lane.lane IN ('comments','replies') AND package.accepted_at <= $2::timestamptz \
-           AND lane.created_at <= $2::timestamptz AND linggan_opportunity_observed_at(lane.observed_at) IS NOT NULL \
-         ORDER BY lane.content_public_ref,lane.lane,linggan_opportunity_observed_at(lane.observed_at) DESC,lane.created_at DESC"
+           AND lane.created_at <= $2::timestamptz AND linggan_material_observed_at(lane.observed_at) IS NOT NULL \
+         ORDER BY lane.content_public_ref,lane.lane,linggan_material_observed_at(lane.observed_at) DESC,lane.created_at DESC"
     ).bind(&refs).bind(as_of).fetch_all(&mut **tx).await?;
     let counts: HashMap<Uuid,i64> = sqlx::query_as(
         "SELECT comment.content_public_ref,count(DISTINCT comment.comment_external_id) FROM linggan_material_comment comment \
@@ -60,8 +60,8 @@ pub(crate) async fn enrich_batch(
          SELECT DISTINCT ON (requested.content_public_ref) requested.content_public_ref,author.material_ref,author.package_ref,author.observed_at,author.display_name,author.display_name_state,author.biography_state,author.follower_count,author.follower_count_state \
          FROM requested JOIN linggan_material_author_profile author ON author.platform=requested.platform AND author.author_external_id=requested.author_id \
          JOIN linggan_runtime_capture_package package USING(package_ref) WHERE package.accepted_at <= $4::timestamptz \
-           AND author.created_at <= $4::timestamptz AND linggan_opportunity_observed_at(author.observed_at) IS NOT NULL \
-         ORDER BY requested.content_public_ref,linggan_opportunity_observed_at(author.observed_at) DESC,author.created_at DESC"
+           AND author.created_at <= $4::timestamptz AND linggan_material_observed_at(author.observed_at) IS NOT NULL \
+         ORDER BY requested.content_public_ref,linggan_material_observed_at(author.observed_at) DESC,author.created_at DESC"
     ).bind(&refs).bind(&platforms).bind(&authors).bind(as_of).fetch_all(&mut **tx).await?;
     let provenance_rows = sqlx::query(
         "WITH requested AS (SELECT * FROM unnest($1::uuid[],$2::text[],$3::text[]) AS scope(content_public_ref,platform,author_id)), \
@@ -81,8 +81,8 @@ pub(crate) async fn enrich_batch(
             "WITH current_comment AS (SELECT DISTINCT ON(comment.content_public_ref,comment.comment_external_id) comment.content_public_ref,comment.body_text \
              FROM linggan_material_comment comment JOIN linggan_runtime_capture_package package USING(package_ref) \
              WHERE comment.content_public_ref=ANY($1) AND package.accepted_at <= $2::timestamptz \
-               AND comment.created_at <= $2::timestamptz AND linggan_opportunity_observed_at(comment.observed_at) IS NOT NULL \
-             ORDER BY comment.content_public_ref,comment.comment_external_id,linggan_opportunity_observed_at(comment.observed_at) DESC,comment.created_at DESC,comment.material_ref DESC) \
+               AND comment.created_at <= $2::timestamptz AND linggan_material_observed_at(comment.observed_at) IS NOT NULL \
+             ORDER BY comment.content_public_ref,comment.comment_external_id,linggan_material_observed_at(comment.observed_at) DESC,comment.created_at DESC,comment.material_ref DESC) \
              SELECT DISTINCT content_public_ref FROM current_comment WHERE lower(COALESCE(body_text,'')) LIKE '%' || lower($3) || '%'"
         ).bind(&refs).bind(as_of).bind(text).fetch_all(&mut **tx).await?;
         for content_ref in comment_matches {
@@ -528,7 +528,7 @@ pub async fn creation_comment_directory_in(
     query: Option<&str>,
     offset: i64,
 ) -> Result<(Vec<Uuid>, i64), sqlx::Error> {
-    let filter = "FROM linggan_material_comment_current c JOIN linggan_runtime_capture_package package USING(package_ref) WHERE package.accepted_at<=scope_001_now() AND EXISTS(SELECT 1 FROM linggan_material_domain_usage usage WHERE usage.content_public_ref=c.content_public_ref AND usage.domain_ref=$1 AND usage.use_kind='domain_research') AND NOT EXISTS(SELECT 1 FROM linggan_material_comment_restriction r WHERE r.content_public_ref=c.content_public_ref AND r.comment_external_id=c.comment_external_id) AND c.body_state='KNOWN' AND ($2::text IS NULL OR lower(c.body_text) LIKE '%'||lower($2)||'%')";
+    let filter = "FROM linggan_material_comment_current c JOIN linggan_runtime_capture_package package USING(package_ref) WHERE package.accepted_at<=scope_001_now() AND EXISTS(SELECT 1 FROM insights_research_usage usage WHERE usage.content_public_ref=c.content_public_ref AND usage.domain_ref=$1 AND usage.role='primary') AND NOT EXISTS(SELECT 1 FROM linggan_material_comment_restriction r WHERE r.content_public_ref=c.content_public_ref AND r.comment_external_id=c.comment_external_id) AND c.body_state='KNOWN' AND ($2::text IS NULL OR lower(c.body_text) LIKE '%'||lower($2)||'%')";
     let total = sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT count(*) {filter}")))
         .bind(domain)
         .bind(query)

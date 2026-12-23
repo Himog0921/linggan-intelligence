@@ -61,4 +61,5 @@ pub mod ocr_recognition_schema;
 
 pub mod content_understanding;
 
-pub mod opportunity;
+mod statistics;
+pub mod insights;

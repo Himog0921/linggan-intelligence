@@ -1,7 +1,7 @@
 //! Read-only observations over existing tables. Each source runs in its own read-only,
 //! time-bounded transaction, so one slow or missing table only makes its own signal unknown.
 use super::{
-    EvaluationContext, Signal,
+    Signal,
     classify::{self, thresholds::*},
 };
 use linggan_storage_postgres::Database;
@@ -75,15 +75,6 @@ const LIMIT_SKIPS: &str = "WITH grouped AS (SELECT b.task_key,b.kind,c.failure_c
      COALESCE((SELECT jsonb_agg(jsonb_build_object('taskKey',task_key,'kind',kind,'failureCode',failure_code,'count',n) \
        ORDER BY n DESC,task_key) FROM (SELECT * FROM grouped ORDER BY n DESC,task_key LIMIT 20) top),'[]'::jsonb) AS by_task \
    FROM grouped";
-
-const OPPORTUNITY: &str = concat!(
-    "SELECT count(*) FILTER (WHERE projection_pending) AS queued, ",
-    age_and_text!(
-        "min(pending_since) FILTER (WHERE projection_pending)",
-        "oldest"
-    ),
-    " FROM linggan_opportunity_v2_snapshot_validation"
-);
 
 const EXECUTOR: &str = concat!(
     "SELECT i.state, ",
@@ -181,7 +172,7 @@ pub(super) async fn now(database: &Database) -> Result<String, sqlx::Error> {
         .await
 }
 
-pub(super) async fn all(db: &Database, context: &EvaluationContext) -> Vec<Signal> {
+pub(super) async fn all(db: &Database) -> Vec<Signal> {
     let capture = read(db, sqlx::query(CAPTURE).bind(CAPTURE_WINDOW_HOURS)).await;
     let media = read(db, sqlx::query(MEDIA).bind(current_media_versions())).await;
     let skips = read(
@@ -191,7 +182,6 @@ pub(super) async fn all(db: &Database, context: &EvaluationContext) -> Vec<Signa
             .bind(AI_LIMIT_SKIP_WINDOW_HOURS),
     )
     .await;
-    let opportunity = read(db, sqlx::query(OPPORTUNITY)).await;
     let executor = read(db, sqlx::query(EXECUTOR)).await;
     let stations = read(db, sqlx::query(STATIONS)).await;
     let unknown = read(
@@ -260,14 +250,6 @@ pub(super) async fn all(db: &Database, context: &EvaluationContext) -> Vec<Signa
                 braked: r.try_get("braked")?,
                 earliest_at: r.try_get("earliest_at")?,
                 scopes: r.try_get("scopes")?,
-            }))
-        }),
-        finish("opportunity_card_queue", "opportunity", opportunity, |r| {
-            Ok(classify::opportunity_queue(&classify::OpportunityQueue {
-                queued: r.try_get("queued")?,
-                oldest_age_seconds: r.try_get("oldest_age")?,
-                oldest_queued_at: r.try_get("oldest_at")?,
-                projection_enabled: context.opportunity_projection_enabled,
             }))
         }),
     ]

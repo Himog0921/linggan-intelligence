@@ -12,9 +12,29 @@ pub async fn work(db: &linggan_storage_postgres::Database) -> Uuid {
     .fetch_one(db.pool())
     .await
     .unwrap();
-    sqlx::query("INSERT INTO linggan_material_domain_usage(usage_ref,content_public_ref,domain_ref,role,basis_kind,package_ref) VALUES($1,$2,$3,'primary','legacy_domain_migration',$4)")
-        .bind(Uuid::new_v4()).bind(work).bind(DOMAIN).bind(package).execute(db.pool()).await.unwrap();
+    register_research_use(db, work, package).await;
     work
+}
+
+pub async fn register_research_use(
+    db: &linggan_storage_postgres::Database,
+    work: Uuid,
+    package: Uuid,
+) {
+    // Admission and research use are distinct. Recapture preserves the original use.
+    sqlx::query(
+        "INSERT INTO linggan_material_domain_usage
+         (usage_ref,content_public_ref,domain_ref,role,basis_kind,package_ref)
+         VALUES(gen_random_uuid(),$1,$2,'primary','legacy_domain_migration',$3)
+         ON CONFLICT (content_public_ref,domain_ref) WHERE basis_kind='legacy_domain_migration'
+         DO NOTHING",
+    )
+    .bind(work)
+    .bind(DOMAIN)
+    .bind(package)
+    .execute(db.pool())
+    .await
+    .unwrap();
 }
 
 pub async fn current_image_reading(db: &linggan_storage_postgres::Database) -> Uuid {

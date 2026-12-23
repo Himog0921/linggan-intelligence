@@ -23,7 +23,7 @@ vi.mock('./memberWorkbenchApi', async original => ({
 
 const draft: creation.Draft = {
   workId: 'draft', domainRef: 'domain', revisionId: 'saved-revision',
-  editable: false, ownership: 'mine', restricted: false, publications: [], opportunityWithdrawn: false,
+  editable: false, ownership: 'mine', restricted: false, publications: [], sourceWithdrawn: false,
   document: { title: '已有结构化稿', accountRef: 'account', tags: [], paragraphs: [] },
 };
 const account = { ref: 'account', name: '责任账号', platform: 'xhs' as const, canPublish: true };
@@ -76,12 +76,12 @@ it('成员打开创作时优先选择有权访问的 ADHD 领域', async () => {
 it('成员的选题、稿件列表及详情都显示撤回，同时保留打开和登记发布', async () => {
   vi.mocked(creation.readDomains).mockResolvedValue([{ domainRef: draft.domainRef, name: '合成领域' }]);
   vi.mocked(creation.readWorkspace).mockResolvedValue({
-    works: [{ workId: draft.workId, title: draft.document.title, ownership: 'mine', publishedRevisionId: null, opportunityWithdrawn: true }],
+    works: [{ workId: draft.workId, title: draft.document.title, ownership: 'mine', publishedRevisionId: null, sourceWithdrawn: true }],
     ideas: [{ ideaRef: 'idea', anchorWorkId: draft.workId, anchorRevisionId: draft.revisionId,
-      savedAt: '2026-12-07', name: '已关联选题', intent: '合成选题意图', opportunityWithdrawn: true }],
+      savedAt: '2026-12-07', name: '已关联选题', intent: '合成选题意图', sourceWithdrawn: true }],
     accounts: [account],
   });
-  vi.mocked(creation.readDraft).mockResolvedValue({ ...draft, opportunityWithdrawn: true });
+  vi.mocked(creation.readDraft).mockResolvedValue({ ...draft, sourceWithdrawn: true });
   const router = createMemoryRouter([{ path: '/ops/creation', element: <MemberWorkbench memberRef="operator" /> }],
     { initialEntries: ['/ops/creation?domain=domain'] });
   render(<QueryClientProvider client={new QueryClient()}><RouterProvider router={router} /></QueryClientProvider>);

@@ -109,15 +109,15 @@ pub(in crate::ai_foundation) const SOURCE_SQL: &str = "SELECT c.material_ref,c.c
  LEFT JOIN LATERAL linggan_material_content_author_at(c.content_public_ref,source_input.cutoff) author ON true \
  WHERE c.material_ref=source_input.source_ref AND c.content_public_ref=source_input.work_ref \
  AND p.accepted_at<=source_input.cutoff AND c.created_at<=source_input.cutoff \
- AND linggan_opportunity_observed_at(c.observed_at) IS NOT NULL \
- AND EXISTS(SELECT 1 FROM linggan_material_domain_usage u WHERE u.content_public_ref=c.content_public_ref \
-  AND u.domain_ref=source_input.domain_ref AND u.role=source_input.observation_role) \
+ AND linggan_material_observed_at(c.observed_at) IS NOT NULL \
+ AND EXISTS(SELECT 1 FROM insights_research_usage u WHERE u.content_public_ref=c.content_public_ref \
+  AND u.domain_ref=source_input.domain_ref AND u.role=source_input.observation_role AND u.role='primary') \
  AND c.material_ref=(SELECT newer.material_ref FROM linggan_material_comment newer \
   JOIN linggan_runtime_capture_package np USING(package_ref) \
   WHERE newer.content_public_ref=c.content_public_ref AND newer.comment_external_id=c.comment_external_id \
   AND np.accepted_at<=source_input.cutoff AND newer.created_at<=source_input.cutoff \
-  AND linggan_opportunity_observed_at(newer.observed_at) IS NOT NULL \
-  ORDER BY linggan_opportunity_observed_at(newer.observed_at) DESC,newer.created_at DESC,newer.material_ref DESC LIMIT 1)";
+  AND linggan_material_observed_at(newer.observed_at) IS NOT NULL \
+  ORDER BY linggan_material_observed_at(newer.observed_at) DESC,newer.created_at DESC,newer.material_ref DESC LIMIT 1)";
 
 /// `Ok(Err(code))` is a comment that may not be researched, with the gate's reason; the code is
 /// one of the source gate's exclusion codes or `source_unavailable`.

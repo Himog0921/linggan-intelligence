@@ -1148,11 +1148,23 @@ pub(crate) async fn revalidate_frozen_capacity_in(
         return Ok(CapacitySelection::blocked(code, reason));
     }
     let used = station_daily_note_usage_in(transaction, station_ref).await?;
-    if used >= i64::from(candidate.daily_work_quota) {
-        return Ok(CapacitySelection::blocked(
-            CapacityReasonCode::StationDailyBudgetReached,
-            "工位当天已接纳 200 篇，等待自然日预算恢复。",
-        ));
+    let quota = i64::from(candidate.daily_work_quota);
+    if used >= quota {
+        let charged = match (current_lease_ref, required_capabilities) {
+            (Some(lease), ["comments"] | ["replies"]) if used == quota => {
+                crate::incremental_comments::charged_detail(
+                    transaction, lease, station_ref, installation_ref,
+                )
+                .await?
+            }
+            _ => false,
+        };
+        if !charged {
+            return Ok(CapacitySelection::blocked(
+                CapacityReasonCode::StationDailyBudgetReached,
+                "工位当天已用完可接纳的作品额度，等待自然日预算恢复。",
+            ));
+        }
     }
     let eligibility_ref = if platform == "xhs" { latest_eligibility_ref_in(transaction, installation_ref).await? } else { None };
     Ok(CapacitySelection::available(

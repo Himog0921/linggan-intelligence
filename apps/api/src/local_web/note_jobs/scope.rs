@@ -148,7 +148,7 @@ pub(in crate::local_web) async fn research_read(
                 Ok(true)
             );
         }
-        return matches!(sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT 1 FROM linggan_material_domain_usage WHERE domain_ref=$1 AND content_public_ref=$2)")
+        return matches!(sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT 1 FROM insights_research_usage WHERE domain_ref=$1 AND content_public_ref=$2)")
             .bind(domain).bind(w).fetch_one(db.pool()).await,Ok(true));
     }
     true
@@ -156,12 +156,7 @@ pub(in crate::local_web) async fn research_read(
 
 // Researchers only need the three operating states, not the full administration report.
 pub(super) async fn signals(db: &Database) -> Value {
-    let report = automation_readiness::read_report(
-        db,
-        &automation_readiness::EvaluationContext::from_environment(),
-        0,
-    )
-    .await;
+    let report = automation_readiness::read_report(db, 0).await;
     let v = json!(report);
     let Some(rows) = v["signals"].as_array() else {
         return Value::Null;

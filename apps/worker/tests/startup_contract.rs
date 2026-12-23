@@ -30,7 +30,7 @@ const UNREACHABLE_DATABASE_URL: &str =
 /// 起来一个 worker，边跑边收它说的话。
 struct WorkerRun {
     child: Child,
-    log: std::thread::JoinHandle<String>,
+    log: Option<std::thread::JoinHandle<String>>,
 }
 
 impl WorkerRun {
@@ -61,12 +61,19 @@ impl WorkerRun {
             }
             text
         });
-        Self { child, log }
+        Self {
+            child,
+            log: Some(log),
+        }
     }
 
     /// 让它跑一段时间，然后结束它，交回「跑完这段时间还活着吗」与它说过的话。
-    fn observe_for(mut self, wait: Duration) -> (bool, String) {
+    fn observe_for(self, wait: Duration) -> (bool, String) {
         std::thread::sleep(wait);
+        self.finish()
+    }
+
+    fn finish(mut self) -> (bool, String) {
         let alive = self
             .child
             .try_wait()
@@ -74,8 +81,22 @@ impl WorkerRun {
             .is_none();
         let _ = self.child.kill();
         let _ = self.child.wait();
-        let log = self.log.join().expect("the log reader joins");
+        let log = self
+            .log
+            .take()
+            .unwrap()
+            .join()
+            .expect("the log reader joins");
         (alive, log)
+    }
+}
+
+impl Drop for WorkerRun {
+    fn drop(&mut self) {
+        if self.log.is_some() {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
     }
 }
 
@@ -232,7 +253,8 @@ async fn reachable_but_unmigrated_database_is_classified_not_masked() {
 /// 恰恰是操作者最需要的那条事实缺失。
 ///
 /// 这条用例问的是**调用点**：起一个真的 worker 进程，让它面对一个「连得上、但接不了活」
-/// 的库（迁移全部应用，台账里唯独不登记 `0034`），然后不读日志、只读心跳那一行。
+/// 的库（迁移全部应用，台账里唯独不登记 `0034`），检查心跳和洞察回放。补齐台账后，
+/// 同一个进程应当自行恢复回放。
 ///
 /// 夹具的边界说清楚：写入逻辑跑在生产代码上，这条用例只提供落点。真表由 `0020` 建、
 /// `0098` 加列，同一条 UPDATE 落进**真表**已由 `linggan-evidence` 的
@@ -243,27 +265,28 @@ async fn reachable_but_unmigrated_database_is_classified_not_masked() {
 async fn an_unready_worker_leaves_its_classification_in_the_heartbeat() {
     let url = std::env::var("LOCAL_001_PROOF_DATABASE_URL").expect("proof URL is supplied");
     let schema = "worker_readiness_landing";
-    isolated_proof_schema(
+    let database = isolated_proof_schema(
         &url,
         schema,
         &migrations_missing("0034_collection_control_closure"),
     )
     .await
     .expect("the fixture schema is built from the real migration directory");
+    let seeded_runs: Vec<(Uuid, String)> =
+        sqlx::query_as("SELECT run_ref, stage FROM insights_projection_run")
+            .fetch_all(database.pool())
+            .await
+            .unwrap();
+    let [(seeded_run_ref, stage)] = seeded_runs.as_slice() else {
+        panic!("完整迁移应只预置一条洞察回放：{seeded_runs:?}");
+    };
+    assert_eq!(stage, "queued");
 
     // 子进程只拿得到一个连接串，所以 schema 走 libpq 的 `options`——它与
     // `Database::connect_within_schema` 写进 startup 包的是同一个参数。
-    let (alive, log) = WorkerRun::start(Some(&format!("{url}?options=-csearch_path%3D{schema}")))
-        .observe_for(Duration::from_secs(3));
-    assert!(alive, "接不了活时要留在原地等它变好，而不是退出：{log}");
-    assert!(
-        log.contains("not ready (migrations_not_applied"),
-        "台账缺一个被要求的 migration id，就该报这一分类：{log}"
-    );
+    let worker = WorkerRun::start(Some(&format!("{url}?options=-csearch_path%3D{schema}")));
+    tokio::time::sleep(Duration::from_secs(3)).await;
 
-    let database = Database::connect_within_schema(&url, schema)
-        .await
-        .expect("the isolated schema is reachable");
     let (state, detail, checked_at): (String, Option<String>, Option<String>) = sqlx::query_as(
         "SELECT readiness_state,readiness_detail,readiness_checked_at::text \
          FROM collection_scheduler_heartbeat WHERE scheduler_key='patrol'",
@@ -281,6 +304,47 @@ async fn an_unready_worker_leaves_its_classification_in_the_heartbeat() {
         "原因要是限制过的那个标识，不是一句散文"
     );
     assert!(checked_at.is_some(), "判定时刻来自数据库时钟");
+    let runs: Vec<(Uuid, String)> =
+        sqlx::query_as("SELECT run_ref, stage FROM insights_projection_run")
+            .fetch_all(database.pool())
+            .await
+            .unwrap();
+    assert_eq!(runs, seeded_runs, "未就绪的 Worker 不应推进或新增洞察回放");
+
+    sqlx::query(
+        "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) \
+         VALUES ('0034_collection_control_closure', repeat('0', 64))",
+    )
+    .execute(database.pool())
+    .await
+    .unwrap();
+    tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            let ready_and_replayed: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT FROM insights_projection_run \
+                                WHERE run_ref=$1 AND stage='completed') \
+                 AND EXISTS (SELECT FROM collection_scheduler_heartbeat \
+                             WHERE scheduler_key='patrol' AND readiness_state='ready')",
+            )
+            .bind(seeded_run_ref)
+            .fetch_one(database.pool())
+            .await
+            .unwrap();
+            if ready_and_replayed {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("补齐台账后，原 Worker 应当恢复就绪并完成洞察回放");
+
+    let (alive, log) = worker.finish();
+    assert!(alive, "接不了活时要留在原地等它变好，而不是退出：{log}");
+    assert!(
+        log.contains("not ready (migrations_not_applied"),
+        "台账缺一个被要求的 migration id，就该报这一分类：{log}"
+    );
 }
 
 /// 把真实迁移目录按文件名顺序拼成一段 SQL，并在台账里登记**除** `missing` 之外的每一条。

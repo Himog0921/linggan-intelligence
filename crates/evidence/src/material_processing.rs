@@ -256,6 +256,9 @@ async fn claim_media_processing_work_scoped(
     let input = sqlx::query(
         "SELECT job.processor_version,job.blob_sha256,blob.mime_type,blob.storage_key, \
                 content.public_ref AS content_public_ref,current_media.materialization_ref, \
+                CASE WHEN job.processor_kind='asr' THEN EXISTS( \
+                    SELECT 1 FROM insights_unavailable_content x WHERE x.content_public_ref=content.public_ref \
+                ) ELSE false END AS model_input_blocked, \
                 NOT EXISTS(SELECT 1 FROM linggan_current_material_media_disposition disposition \
                     WHERE disposition.slot_key=job.slot_key OR disposition.blob_sha256=job.blob_sha256 \
                        OR disposition.materialization_ref=current_media.materialization_ref) AS source_available \
@@ -273,6 +276,7 @@ async fn claim_media_processing_work_scoped(
     .await?;
     let unavailable_reason = match input.as_ref() {
         None => Some(SOURCE_MATERIAL_MISSING),
+        Some(row) if row.get::<bool, _>("model_input_blocked") => Some("model_input_unavailable"),
         Some(row) if !row.get::<bool, _>("source_available") => Some("source_media_unavailable"),
         Some(_) => None,
     };

@@ -32,7 +32,7 @@
 .drawer :global(.c-dw-view-tab[aria-current="page"]::after){display:block;height:calc(var(--lgi-space-1) - var(--lgi-action-border-width));background:var(--lgi-signal)}
 
 /* ── Container vocabulary ─────────────────────────────────────
- * Three levels only, borrowed from the opportunity cards:
+ * Three levels only:
  * 1. .card  — canvas, one hairline border, hard offset shadow. Used for things the user picks
  *             up and acts on: a list of works, a rule, a chart, a work under comparison.
  * 2. .facts — tinted block with the notched corner, no border. Used for read-only facts.

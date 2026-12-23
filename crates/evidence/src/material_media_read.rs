@@ -78,7 +78,7 @@ async fn read_media_batch(
     let dossiers = match overview_dossiers {
         Some(dossiers) => dossiers,
         None => {
-            owned_dossiers = crate::research_dossier::read_in(tx, refs, as_of).await?;
+            owned_dossiers = crate::research_dossier::read_corpus_in(tx, refs, as_of).await?;
             &owned_dossiers
         }
     };

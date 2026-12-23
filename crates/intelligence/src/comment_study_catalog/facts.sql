@@ -1,25 +1,18 @@
 -- Shared catalog source/history relation; no title, pagination or page-specific eligibility.
 -- $1 domain; $2 asOf; $3 cleaner; $4 optional work; $5 optional exact stable comment id.
 WITH work_scope AS MATERIALIZED (
-    -- Research usage wins. Explicit work detail also accepts creator-context usage.
-    SELECT usage.content_public_ref,
-           CASE
-             WHEN bool_or(usage.use_kind = 'domain_research' AND usage.role = 'primary') THEN 'primary'
-             WHEN bool_or(usage.use_kind = 'domain_research') THEN 'reference'
-             WHEN bool_or(usage.role = 'primary') THEN 'primary'
-             ELSE 'reference'
-           END AS observation_role
-    FROM linggan_material_domain_usage usage
+    -- Direct detail and directory share the same live research scope.
+    SELECT usage.content_public_ref, min(usage.role) AS observation_role
+    FROM insights_research_usage usage
     WHERE usage.domain_ref = $1
       AND ($4::uuid IS NULL OR usage.content_public_ref = $4)
     GROUP BY usage.content_public_ref
-    HAVING $4::uuid IS NOT NULL OR bool_or(usage.use_kind = 'domain_research')
 ) /*OBSERVATION_SCOPE_CTE*/, observations AS (
     SELECT comment.material_ref, comment.content_public_ref, comment.comment_external_id,
            comment.parent_comment_external_id, comment.body_state,
            comment.author_external_id, comment.author_display_name,
            comment.observed_at, comment.created_at, work_scope.observation_role,
-           linggan_opportunity_observed_at(comment.observed_at) AS parsed_observed_at
+           linggan_material_observed_at(comment.observed_at) AS parsed_observed_at
     FROM linggan_material_comment comment
     JOIN work_scope USING (content_public_ref)
     /*OBSERVATION_SCOPE_JOIN*/
@@ -123,6 +116,7 @@ WITH work_scope AS MATERIALIZED (
 ), qualified AS (
     SELECT facts.*,
            NOT source_restricted AND body_state = 'KNOWN' AND has_body AS readable,
-           /*SOURCE_ELIGIBILITY_CASE*/ AS exclusion_reason
+           CASE WHEN observation_role='primary' THEN /*SOURCE_ELIGIBILITY_CASE*/
+                ELSE 'sourceRestricted' END AS exclusion_reason
     FROM facts
 )

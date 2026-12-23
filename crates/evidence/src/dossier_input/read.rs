@@ -33,7 +33,7 @@ pub(super) async fn scope(
     as_of: &str,
 ) -> Result<(), Error> {
     validate_works(works)?;
-    let rows=sqlx::query("SELECT content_public_ref FROM linggan_material_domain_usage WHERE domain_ref=$1 AND content_public_ref=ANY($2) AND created_at<=$3::timestamptz GROUP BY content_public_ref")
+    let rows=sqlx::query("SELECT content_public_ref FROM insights_research_usage WHERE domain_ref=$1 AND content_public_ref=ANY($2) AND created_at<=$3::timestamptz GROUP BY content_public_ref")
         .bind(domain).bind(works).bind(as_of).fetch_all(&mut **tx).await?;
     if rows.len() != works.len() {
         return Err(Error::NotFound);

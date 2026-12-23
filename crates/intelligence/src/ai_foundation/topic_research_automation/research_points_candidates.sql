@@ -23,7 +23,7 @@ WITH active_domains AS MATERIALIZED (
 SELECT a.domain_ref,core.work_ref,core.request_ref AS core_request_ref,revision.revision_ref AS core_revision_ref,
  md5('topic-work-research-points:'||a.domain_ref::text||':'||core.request_ref::text||':'
      ||coalesce(revision.revision_ref::text,'base')||':'||$3)::uuid AS command_ref
-FROM active_domains a JOIN linggan_material_domain_usage u USING(domain_ref)
+FROM active_domains a JOIN insights_research_usage u USING(domain_ref)
 JOIN latest_core core ON core.work_ref=u.content_public_ref
 LEFT JOIN pending p ON p.domain_ref=a.domain_ref
 LEFT JOIN LATERAL (
@@ -32,7 +32,7 @@ LEFT JOIN LATERAL (
  ORDER BY created_at DESC,revision_ref DESC LIMIT 1
 ) revision ON true
 CROSS JOIN cutover
-WHERE u.use_kind='domain_research' AND coalesce(p.total,0)<$4
+WHERE u.role='primary' AND coalesce(p.total,0)<$4
  AND coalesce(revision.created_at,core.created_at)>=cutover.created_at
  AND NOT EXISTS(SELECT 1 FROM linggan_topic_work_research_points_request r
    WHERE r.domain_ref=a.domain_ref AND r.core_request_ref=core.request_ref

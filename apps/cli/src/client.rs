@@ -215,10 +215,13 @@ impl Api {
         }
         Err((7, "授权等待超时，请重新运行 lgi login".into()))
     }
+    pub fn domains(&self) -> Result<Value> {
+        let v = self.get("/api/local/ops/creation/domains")?;
+        let rows = v["items"].as_array().ok_or((8, "领域列表不可用".into()))?;
+        Ok(json!({"domains":rows}))
+    }
     pub fn domain(&self, name: &str) -> Result<Uuid> {
-        let v = self
-            .get("/api/local/opportunity/v2/domains")
-            .or_else(|_| self.get("/api/collection/workspace/shell"))?;
+        let v = self.domains()?;
         let rows = v["domains"]
             .as_array()
             .ok_or((8, "领域列表不可用".into()))?;

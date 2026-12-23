@@ -17,8 +17,8 @@ use uuid::Uuid;
 
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL 16 proof harness"]
-async fn full_schema_is_ready_after_opportunity_migration_renumbering() {
-    let db = proof_database("material_opportunity_migration_readiness").await;
+async fn full_schema_is_ready_after_time_parser_migration() {
+    let db = proof_database("material_time_migration_readiness").await;
     assert!(
         linggan_evidence::work_resource_schema_is_ready(&db)
             .await
@@ -230,6 +230,16 @@ async fn source_navigation_falls_back_to_accepted_exact_note_link() {
         .fetch_one(database.pool())
         .await
         .unwrap();
+        if index == 0 {
+            // A standalone capture is inspectable, but it has no domain use until admitted.
+            assert!(
+                linggan_evidence::research_dossier::read(&database, work)
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
+            admit_fixture_work(&database, work, dossier_fixture::DOMAIN).await;
+        }
         let before: i64 =
             sqlx::query_scalar("SELECT count(*) FROM linggan_runtime_capture_package")
                 .fetch_one(database.pool())
@@ -1603,13 +1613,21 @@ async fn coverage_selects_the_exact_capability_and_reconciles_producer_acquired(
     assert_eq!(row.get::<Option<i32>, _>("retained"), Some(1));
 }
 
+async fn admit_fixture_work(
+    database: &linggan_storage_postgres::Database,
+    reference: Uuid,
+    domain: Uuid,
+) {
+    sqlx::query("INSERT INTO linggan_material_domain_usage(usage_ref,content_public_ref,domain_ref,role,basis_kind,package_ref)SELECT gen_random_uuid(),public_ref,$2,'primary','legacy_domain_migration',first_package_ref FROM linggan_material_content WHERE public_ref=$1 AND NOT EXISTS(SELECT 1 FROM linggan_material_domain_usage WHERE content_public_ref=$1 AND domain_ref=$2)")
+        .bind(reference).bind(domain).execute(database.pool()).await.unwrap();
+}
+
 async fn assert_topic_overview_matches_detail(
     database: &linggan_storage_postgres::Database,
     reference: Uuid,
 ) {
     let domain: Uuid = "00000000-0000-4000-8000-000000000001".parse().unwrap();
-    sqlx::query("INSERT INTO linggan_material_domain_usage(usage_ref,content_public_ref,domain_ref,role,basis_kind,package_ref)SELECT gen_random_uuid(),public_ref,$2,'primary','legacy_domain_migration',first_package_ref FROM linggan_material_content WHERE public_ref=$1 AND NOT EXISTS(SELECT 1 FROM linggan_material_domain_usage WHERE content_public_ref=$1 AND domain_ref=$2)")
-        .bind(reference).bind(domain).execute(database.pool()).await.unwrap();
+    admit_fixture_work(database, reference, domain).await;
     let cutoff: String = sqlx::query_scalar("SELECT scope_001_now()::text")
         .fetch_one(database.pool())
         .await

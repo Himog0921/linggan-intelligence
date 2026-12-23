@@ -422,7 +422,10 @@ async fn ensure_materials_exist(
         .map(|member| member.work_public_ref)
         .collect();
     let admitted: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT public_ref FROM linggan_material_content WHERE public_ref = ANY($1)",
+        // The legacy manual pack has a textual domain key, not an observation
+        // domain UUID. Its evidence still needs a live primary research use.
+        "SELECT DISTINCT content_public_ref FROM insights_research_usage
+           WHERE content_public_ref=ANY($1) AND role='primary'",
     )
     .bind(&requested)
     .fetch_all(&mut **transaction)
@@ -607,8 +610,10 @@ async fn read_members(
     run_ref: Uuid,
 ) -> Result<Vec<TopicMaterialMember>, TopicWorkspaceError> {
     let rows = sqlx::query(
-        "SELECT work_public_ref,role,rationale,ordinal FROM linggan_topic_material_member \
-         WHERE classification_run_ref=$1 ORDER BY ordinal",
+        "SELECT m.work_public_ref,m.role,m.rationale,m.ordinal FROM linggan_topic_material_member m
+         WHERE m.classification_run_ref=$1
+           AND EXISTS(SELECT FROM insights_research_usage u WHERE u.content_public_ref=m.work_public_ref AND u.role='primary')
+         ORDER BY m.ordinal",
     )
     .bind(run_ref)
     .fetch_all(database.pool())

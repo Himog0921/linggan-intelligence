@@ -426,6 +426,10 @@ SQL
 
 apply_migrations() {
   ensure_migration_ledger
+  # A fresh installation has no legacy writers or user data. An upgrade must
+  # start the new readers on 0298 before a separate, explicitly approved M4.
+  local prior_head
+  prior_head="$(migration_psql -At -c 'SELECT max(migration_id) FROM linggan_local_schema_migration')"
   apply_migration_once "0001_scope_001_capture_evidence" "$project_root/database/migrations/0001_scope_001_capture_evidence.sql"
   apply_migration_once "0002_local_001_discovery" "$project_root/database/migrations/0002_local_001_discovery.sql"
   apply_migration_once "0003_local_trusted_producer" "$project_root/database/migrations/0003_local_trusted_producer.sql"
@@ -715,6 +719,18 @@ apply_migrations() {
   apply_migration_once "0291_ops_douyin_detail" "$project_root/database/migrations/0291_ops_douyin_detail.sql"
   apply_migration_once "0292_cli_keyword_run" "$project_root/database/migrations/0292_cli_keyword_run.sql"
   apply_migration_once "0293_xhs_slider_observation" "$project_root/database/migrations/0293_xhs_slider_observation.sql"
+  apply_migration_once "0294_material_and_creation_sources" "$project_root/database/migrations/0294_material_and_creation_sources.sql"
+  apply_migration_once "0295_insights_identity" "$project_root/database/migrations/0295_insights_identity.sql"
+  apply_migration_once "0296_insights_profiles" "$project_root/database/migrations/0296_insights_profiles.sql"
+  apply_migration_once "0297_insights_comment_plans" "$project_root/database/migrations/0297_insights_comment_plans.sql"
+  apply_migration_once "0298_insights_updates" "$project_root/database/migrations/0298_insights_updates.sql"
+  if [[ -n "$prior_head" && "$prior_head" < "0299_retire_weekly_selection" ]]; then
+    if [[ "$prior_head" != "0298_insights_updates" || "${LINGGAN_INSIGHTS_M4:-}" != "reconciled" ]]; then
+      echo "洞察升级停在 0298。请先验证新程序、回放及对账。确认备份和停写后，单独执行 LINGGAN_INSIGHTS_M4=reconciled 的迁移以清理旧对象。"
+      return 0
+    fi
+  fi
+  apply_migration_once "0299_retire_weekly_selection" "$project_root/database/migrations/0299_retire_weekly_selection.sql"
 }
 
 case "$command_name" in

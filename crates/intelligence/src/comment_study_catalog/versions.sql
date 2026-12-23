@@ -2,13 +2,13 @@
 -- $1 domain; $2 work; $3 comment id; $4 asOf; $5 created-before; $6 ref-before; $7 limit+1.
 WITH scoped AS MATERIALIZED (
     SELECT source.material_ref, source.package_ref,
-           linggan_opportunity_observed_at(source.observed_at) AS parsed_observed_at, source.created_at,
+           linggan_material_observed_at(source.observed_at) AS parsed_observed_at, source.created_at,
            source.body_state, source.body_text IS NOT NULL AS has_body
     FROM linggan_material_comment source
     JOIN linggan_material_content work ON work.public_ref = source.content_public_ref
     JOIN linggan_runtime_capture_package package ON package.package_ref = source.package_ref
     WHERE EXISTS (
-        SELECT 1 FROM linggan_material_domain_usage usage
+        SELECT 1 FROM insights_research_usage usage
         WHERE usage.content_public_ref = work.public_ref AND usage.domain_ref = $1
     ) AND source.content_public_ref = $2 AND source.comment_external_id = $3
       AND package.accepted_at <= $4::timestamptz AND source.created_at <= $4::timestamptz

@@ -651,11 +651,12 @@ pub(crate) async fn problem_vector_in(
     problem: Uuid,
     revision: &str,
 ) -> Result<Option<String>, FoundationError> {
-    Ok(sqlx::query_scalar(
+    Ok(sqlx::query_scalar(concat!(
         "SELECT v.vector::text FROM linggan_comment_problem_definition d
-         JOIN linggan_comment_problem_definition_vector v ON v.definition_ref=d.definition_ref AND v.model_revision=$2
-         WHERE d.problem_ref=$1",
-    )
+         JOIN linggan_comment_problem_definition_vector v ON v.definition_ref=d.definition_ref AND v.model_revision=$2",
+        live_definition!(),
+        "AND d.problem_ref=$1",
+    ))
     .bind(problem)
     .bind(revision)
     .fetch_optional(&mut **tx)

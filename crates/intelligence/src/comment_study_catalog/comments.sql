@@ -24,7 +24,8 @@
                 OR result.result->>'reason' ~ '[，,][[:space:]]*属于引流[[:space:]]*[/／][[:space:]]*招揽[。.]?[[:space:]]*$'
           END
     ) label
-    WHERE NOT EXISTS(SELECT 1 FROM linggan_material_comment_restriction restriction
+    WHERE latest.observation_role='primary'
+      AND NOT EXISTS(SELECT 1 FROM linggan_material_comment_restriction restriction
         WHERE restriction.content_public_ref=original.content_public_ref
           AND restriction.comment_external_id IN (original.comment_external_id,original.parent_comment_external_id))
     GROUP BY original.content_public_ref,original.comment_external_id
@@ -192,14 +193,14 @@ SELECT jsonb_build_object(
                 ELSE 'recorded'
             END,
             'signalKinds', to_jsonb(page.signal_kinds),
-            'observedAt', to_char(linggan_opportunity_observed_at(page.observed_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+            'observedAt', to_char(linggan_material_observed_at(page.observed_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
             'receivedAt', to_char(page.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
             'authorDisplayName', page.author_display_name, 'authorExternalId', page.author_external_id,
             'parentCommentKey', CASE WHEN page.parent_comment_external_id IS NULL THEN NULL
                 ELSE jsonb_build_object('workRef', page.content_public_ref, 'commentExternalId', page.parent_comment_external_id) END,
             'likeCount', page.like_count,
             'likeCountAsOf', CASE WHEN page.like_count IS NULL THEN NULL
-                ELSE to_char(linggan_opportunity_observed_at(page.like_observed_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') END,
+                ELSE to_char(linggan_material_observed_at(page.like_observed_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') END,
             'publishedAt', NULL,
             'postUsage', jsonb_build_object(
                 'state', CASE WHEN page.usage_action = 'marked' THEN 'used' ELSE 'unused' END,

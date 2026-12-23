@@ -116,7 +116,7 @@ pub fn run(api: &Api, args: &Args, intent: &str) -> Result<Value> {
             "identity",
             "身份",
             "blocked",
-            "账号已登录，当前范围未授予研究权限，可查询领域、选题和发布记录",
+            "账号已登录，当前范围未授予研究权限，可查询领域和发布记录",
         ),
         None if matches!(member, Err((3, _))) => check(
             "identity",

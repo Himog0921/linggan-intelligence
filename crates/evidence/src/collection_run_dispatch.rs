@@ -102,9 +102,14 @@ pub(crate) async fn guard_order(
     if !locked {
         return Ok(Some("collection_run_control_in_progress".into()));
     }
-    let (intent,status,mode,phase):(String,String,String,String)=sqlx::query_as("SELECT r.control_intent,d.status,r.comment_mode,r.phase FROM collection_run r JOIN observation_domain d USING(domain_ref) WHERE r.run_ref=$1").bind(run).fetch_one(&mut **tx).await?;
+    let (intent,status,mode,phase,reason):(String,String,String,String,Option<String>)=sqlx::query_as("SELECT r.control_intent,d.status,r.comment_mode,r.phase,r.discovery_reason FROM collection_run r JOIN observation_domain d USING(domain_ref) WHERE r.run_ref=$1").bind(run).fetch_one(&mut **tx).await?;
     if let Some(reason) = selected_order_block_in(tx, order).await? {
         return Ok(Some(reason.into()));
+    }
+    if reason.as_deref() == Some(crate::incremental_comments::MARKER)
+        && !crate::incremental_comments::allowed(tx, run, Some(installation)).await?
+    {
+        return Ok(Some("incremental_comments_not_authorized".into()));
     }
     let reason = if intent != "running" {
         Some(format!("collection_run_{intent}"))

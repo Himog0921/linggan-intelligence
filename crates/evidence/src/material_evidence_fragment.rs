@@ -45,7 +45,7 @@ pub(crate) async fn read_batch(
     as_of: &str,
 ) -> Result<(), sqlx::Error> {
     let refs: Vec<_> = items.iter().map(|item| item.identity.public_ref).collect();
-    let dossiers = crate::research_dossier::read_in(tx, &refs, as_of).await?;
+    let dossiers = crate::research_dossier::read_corpus_in(tx, &refs, as_of).await?;
     apply_dossiers(items, query, &dossiers);
     Ok(())
 }

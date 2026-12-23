@@ -1,7 +1,7 @@
 SELECT DISTINCT a.domain_ref,u.content_public_ref AS work_ref
 FROM linggan_content_understanding_automation a
 JOIN observation_domain d USING(domain_ref)
-JOIN linggan_material_domain_usage u ON u.domain_ref=a.domain_ref AND u.use_kind='domain_research'
+JOIN insights_research_usage u ON u.domain_ref=a.domain_ref AND u.use_kind='domain_research'
 WHERE a.enabled AND d.status='active'
  AND ($4::uuid IS NULL OR (a.domain_ref=$4 AND u.content_public_ref=ANY($5::uuid[])))
  AND ($1::uuid IS NULL OR (a.domain_ref,u.content_public_ref)>($1::uuid,$2::uuid))

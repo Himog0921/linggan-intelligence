@@ -1,10 +1,10 @@
 {
-  "kind": "shared_standard",
-  "reason": "登记研究记录和批量选择，统一评论研究的控件图标",
-  "authorization": "Mog 2026-12-11 验收本机实页对照并授权采用、合并部署",
+  "kind": "implementation_fix",
+  "reason": "将已退役机会卡的组件使用方改为每日发现，并登记共享标题检索。",
+  "authorization": "洞察 V1.2 第一阶段 F16、F19",
   "componentFingerprints": {
-    "C09": "ab99824519197cead7047261b7f0ad250bf169b013875191688980e224bc528d",
-    "C16": "f702e1ecdb4c66c8773e8b675459b0cc19790c6453496fd0f23aee76a2ae960e",
+    "C09": "df894bd4efee65e478751de35b89e1313a6b176d616b8d3bd1ecfc8ce9f28fe4",
+    "C16": "7a3bb74083e6139ede4844a5e6353e6636feda834933890facef4206b2986a26",
     "ICON-B-001": "e2621374db121463c66610bbbdc5cd81f14f8856e2ecc95876b7d9495de9e1b4",
     "C26": "0b623ec8bf9a75ae598681f059578649b71b0a8b5fe08f909bba9cdd0c3f8028",
     "C17": "e5474b9398e3a9b816b4837e7c5c351f25c59569df3b33d61912b9b17fc28302",

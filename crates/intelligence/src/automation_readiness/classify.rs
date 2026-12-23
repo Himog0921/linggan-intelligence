@@ -133,58 +133,6 @@ pub fn media(o: &Media) -> Signal {
 }
 
 #[derive(Debug, Clone, Default)]
-pub struct OpportunityQueue {
-    pub queued: i64,
-    pub oldest_age_seconds: Option<i64>,
-    pub oldest_queued_at: Option<String>,
-    /// Whether this process's environment enables the projection that consumes the queue.
-    pub projection_enabled: bool,
-}
-
-pub fn opportunity_queue(o: &OpportunityQueue) -> Signal {
-    let evidence = json!({
-        "queued": o.queued, "oldestQueuedAt": o.oldest_queued_at, "oldestAgeSeconds": o.oldest_age_seconds,
-        "projection": if o.projection_enabled { "enabled" } else { "not_enabled" },
-        "warnSeconds": OPPORTUNITY_QUEUE_WARN_SECONDS, "alertSeconds": OPPORTUNITY_QUEUE_ALERT_SECONDS,
-    });
-    let (state, summary) = match o.oldest_age_seconds {
-        // The queue fills by trigger either way; without the projection nobody consumes it,
-        // which is a configuration fact, not a stall.
-        _ if !o.projection_enabled => (
-            SignalState::Warn,
-            format!(
-                "机会卡投影未开启（LINGGAN_OPPORTUNITY_CARD），{} 个待投影领域不会被刷新",
-                o.queued
-            ),
-        ),
-        _ if o.queued == 0 => (SignalState::Ok, "机会卡快照无待投影领域".to_owned()),
-        None => {
-            return Signal::unknown("opportunity_card_queue", "opportunity", "queue_age_missing");
-        }
-        Some(age) => (
-            by_age(
-                age,
-                OPPORTUNITY_QUEUE_WARN_SECONDS,
-                OPPORTUNITY_QUEUE_ALERT_SECONDS,
-            ),
-            format!(
-                "{} 个领域的机会卡快照待投影，最早已等 {} 小时",
-                o.queued,
-                hours(age)
-            ),
-        ),
-    };
-    signal(
-        "opportunity_card_queue",
-        "opportunity",
-        state,
-        summary,
-        evidence,
-        o.oldest_queued_at.clone(),
-    )
-}
-
-#[derive(Debug, Clone, Default)]
 pub struct Executor {
     pub instance_state: Option<String>,
     pub heartbeat_age_seconds: Option<i64>,

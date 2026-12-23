@@ -14,15 +14,33 @@ async fn counts(db: &Database) -> Value {
         .fetch_one(db.pool()).await.unwrap()
 }
 
-async fn detail(db: &Database, id: &str, payload: Value) -> Uuid {
-    fixture::submit_package(db,"content_detail",json!({"contentExternalId":id}),json!({"kind":"content_detail","sourceObject":{"platform":"xhs","type":"content","externalId":id},"payload":payload})).await;
-    sqlx::query_scalar(
+async fn raw_detail(db: &Database, id: &str, payload: Value) -> (Uuid, Uuid) {
+    let package = fixture::submit_package(db,"content_detail",json!({"contentExternalId":id}),json!({"kind":"content_detail","sourceObject":{"platform":"xhs","type":"content","externalId":id},"payload":payload})).await;
+    let work = sqlx::query_scalar(
         "SELECT public_ref FROM linggan_material_content WHERE content_external_id=$1",
     )
     .bind(id)
     .fetch_one(db.pool())
     .await
-    .unwrap()
+    .unwrap();
+    (work, package)
+}
+
+async fn detail(db: &Database, id: &str, payload: Value) -> Uuid {
+    let (work, package) = raw_detail(db, id, payload).await;
+    support::register_research_use(db, work, package).await;
+    work
+}
+
+#[tokio::test]
+#[ignore = "isolated PostgreSQL proof"]
+async fn admitted_detail_without_research_use_stays_out_of_dossiers() {
+    let db = fixture::proof_database("dossier_unscoped").await;
+    let (work, _) = raw_detail(&db, "unscoped", json!({"bodyText":"仅有采集回执"})).await;
+    assert!(dossier::read(&db, work).await.unwrap().is_none());
+    let recaptured = detail(&db, "unscoped", json!({"bodyText":"已登记研究用途"})).await;
+    assert_eq!(recaptured, work);
+    assert!(dossier::read(&db, work).await.unwrap().is_some());
 }
 
 fn material<'a>(read: &'a dossier::ResearchDossier, kind: &str) -> &'a Value {

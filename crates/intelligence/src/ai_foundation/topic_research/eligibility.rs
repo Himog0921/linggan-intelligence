@@ -85,8 +85,8 @@ pub(super) async fn qualify(
         .collect();
     if !missing.is_empty() {
         let scoped: Vec<Uuid> = sqlx::query_scalar(
-            "SELECT DISTINCT content_public_ref FROM linggan_material_domain_usage
-             WHERE domain_ref=$1 AND use_kind='domain_research' AND content_public_ref=ANY($2)",
+            "SELECT DISTINCT content_public_ref FROM insights_research_usage
+             WHERE domain_ref=$1 AND role='primary' AND content_public_ref=ANY($2)",
         )
         .bind(domain)
         .bind(&missing)

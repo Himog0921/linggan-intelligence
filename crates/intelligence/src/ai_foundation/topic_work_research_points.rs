@@ -49,8 +49,8 @@ async fn qualify_in(
         "SELECT jsonb_build_object('domainRef',domain_ref,'name',name,
                 'description',description,'researchGoal',research_goal)
          FROM observation_domain WHERE domain_ref=$1 AND status='active'
-           AND EXISTS(SELECT 1 FROM linggan_material_domain_usage usage
-             WHERE usage.domain_ref=$1 AND usage.content_public_ref=$2 AND usage.use_kind='domain_research')",
+           AND EXISTS(SELECT 1 FROM insights_research_usage usage
+             WHERE usage.domain_ref=$1 AND usage.content_public_ref=$2 AND usage.role='primary')",
     )
     .bind(source.domain_ref)
     .bind(source.work_ref)

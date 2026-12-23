@@ -163,10 +163,15 @@ async fn prepare(
             locator = Some(u.to_string())
         }
     }
+    if let Some(id) = note.as_deref()
+        && unavailable_note(db, id).await.map_err(db_error)?
+    {
+        return Err(error("works_outside_domain"));
+    }
     let found:Option<(Uuid,String,bool)>=sqlx::query_as("SELECT c.public_ref,c.content_external_id,
  EXISTS(SELECT 1 FROM linggan_material_content_detail d WHERE d.content_public_ref=c.public_ref)
  FROM linggan_material_content c WHERE c.platform='xhs' AND (c.public_ref=$1 OR c.content_external_id=$2)
- AND EXISTS(SELECT 1 FROM linggan_material_domain_usage u WHERE u.content_public_ref=c.public_ref AND u.domain_ref=$3)")
+ AND EXISTS(SELECT 1 FROM insights_research_usage u WHERE u.content_public_ref=c.public_ref AND u.domain_ref=$3)")
  .bind(i.work_ref).bind(note.as_deref()).bind(i.domain_ref).fetch_optional(db.pool()).await.map_err(db_error)?;
     if i.work_ref.is_some() && found.is_none() {
         return Err(error("works_outside_domain"));
@@ -208,6 +213,16 @@ async fn prepare(
     let intent = json!({"materialGaps":gaps,"workRef":work,"noteId":note,"reuse":reuse,"l1":i.l1,"researchOnly":i.research_only,"refresh":i.refresh,"addAuthor":i.add_author,"domainRef":i.domain_ref,"automation":automation,"workLimit":1,"commentMode":"none","resolved":note.is_some(),"hasLocator":locator.is_some()});
     Ok((intent, locator))
 }
+// A signed URL must not turn a known unavailable work into a fresh research candidate.
+async fn unavailable_note(db: &Database, id: &str) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS(SELECT FROM insights_ownership_history WHERE platform='xhs' AND native_id=$1)
+             OR EXISTS(SELECT FROM linggan_material_content c
+                       JOIN insights_unavailable_content x ON x.content_public_ref=c.public_ref
+                       WHERE c.platform='xhs' AND c.content_external_id=$1)"
+    ).bind(id).fetch_one(db.pool()).await
+}
+
 async fn preview(State(s): State<LocalWebState>, h: HeaderMap, Json(i): Json<Input>) -> Reply {
     let (db, _) = access(&s, &h, Scope::Domain(i.domain_ref)).await?;
     let mut v = prepare(db, &i, false).await?.0;

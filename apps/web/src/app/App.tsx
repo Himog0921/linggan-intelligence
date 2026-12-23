@@ -6,9 +6,8 @@ import { ApiError } from '../shared/api';
 import { decode, obj, str } from '../shared/decode';
 import { NotFoundPage } from './NotFoundPage';
 import { PageLoadFailure } from './PageLoadFailure';
-import { OpportunityStatusProvider } from './OpportunityStatus';
 import { useTeamSession } from './useTeamSession';
-import { OPS_PATHS, COLLECTION_PATHS, CREATORS_PATH, EVIDENCE_PATH, COMMENTS_PATH, OPPORTUNITY_PATH, INVITATION_ACCEPT_PATH, PASSWORD_RESET_PATH, MODEL_SETTINGS_PATH, ACCOUNT_SETTINGS_PATH, TEAM_SETTINGS_PATH, WORKBENCH_PATH, TOPICS_PATH, OFFLINE_REVIEW_PATH } from './pages';
+import { OPS_PATHS, COLLECTION_PATHS, CREATORS_PATH, EVIDENCE_PATH, COMMENTS_PATH, DISCOVERY_PATH, INVITATION_ACCEPT_PATH, PASSWORD_RESET_PATH, MODEL_SETTINGS_PATH, ACCOUNT_SETTINGS_PATH, TEAM_SETTINGS_PATH, WORKBENCH_PATH, TOPICS_PATH, OFFLINE_REVIEW_PATH } from './pages';
 
 const LoginPage = lazy(() => import('../pages/login/LoginPage').then(module => ({ default: module.LoginPage })));
 const MemberWorkbench = lazy(() => import('../pages/workbench/MemberWorkbench').then(module => ({ default: module.MemberWorkbench })));
@@ -69,7 +68,7 @@ const router = createBrowserRouter([{ errorElement: <PageLoadFailure />, childre
   { path: CREATORS_PATH, element: <Suspense fallback={<p role="status">正在打开创作者…</p>}><CreatorsPage /></Suspense> },
   { path: EVIDENCE_PATH, element: <Suspense fallback={<p role="status">正在打开证据库…</p>}><EvidencePage /></Suspense> },
   { path: COMMENTS_PATH, HydrateFallback: () => <p role="status">正在打开评论研究…</p>, lazy: async () => ({ Component: (await import('../pages/corpus/comments/CommentsPage')).CommentsPage }) },
-  { path: OPPORTUNITY_PATH, HydrateFallback: () => <p role="status">正在打开机会卡…</p>, lazy: async () => ({ Component: (await import('../pages/opportunity/OpportunityEntry')).OpportunityEntry }) },
+  { path: DISCOVERY_PATH, HydrateFallback: () => <p role="status">正在打开每日发现…</p>, lazy: async () => ({ Component: (await import('../pages/insights/DiscoveryPage')).DiscoveryPage }) },
   ...[TargetsPage, TasksPage, DomainsPage, RuntimePage].map((Page, i) => ({ path: COLLECTION_PATHS[i], element: <Suspense fallback={<p role="status">正在打开采集页面…</p>}><Page key={collectionPages[i]} /></Suspense> })),
   ...OPS_PATHS.map(path => ({ path, element: <Suspense fallback={<p role="status">正在打开运营页面…</p>}><OpsPage /></Suspense> })),
   { path: TOPICS_PATH, HydrateFallback: () => <p role="status">正在打开主题图谱…</p>, lazy: async () => ({ Component: (await import('../pages/topics/TopicsPage')).TopicsPage }) },
@@ -81,7 +80,7 @@ const router = createBrowserRouter([{ errorElement: <PageLoadFailure />, childre
 export function App() {
   return (
     <QueryClientProvider client={queryClient}>
-      <OpportunityStatusProvider><RouterProvider router={router} /></OpportunityStatusProvider>
+      <RouterProvider router={router} />
     </QueryClientProvider>
   );
 }

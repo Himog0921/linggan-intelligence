@@ -1,13 +1,13 @@
 WITH observations AS (
     SELECT material_ref,content_public_ref,package_ref,record_ordinal,
-           discovery_kind AS source_kind,linggan_opportunity_observed_at(observed_at) AS observed_at,created_at,
+           discovery_kind AS source_kind,linggan_material_observed_at(observed_at) AS observed_at,created_at,
            result_position::bigint AS position,
            like_count,like_count_state,comment_count,comment_count_state,
            collect_count,collect_count_state,share_count,share_count_state
     FROM linggan_material_discovery_finding WHERE content_public_ref=$3
     UNION ALL
     SELECT material_ref,content_public_ref,package_ref,record_ordinal,
-           'content_detail',linggan_opportunity_observed_at(observed_at),created_at,NULL::bigint,
+           'content_detail',linggan_material_observed_at(observed_at),created_at,NULL::bigint,
            like_count,like_count_state,comment_count,comment_count_state,
            collect_count,collect_count_state,share_count,share_count_state
     FROM linggan_material_content_detail WHERE content_public_ref=$3

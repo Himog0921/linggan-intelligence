@@ -37,16 +37,6 @@ fn grouped(api: &Api, paths: Vec<(&str, String)>) -> Result<Value> {
     v["gaps"] = json!(gaps);
     Ok(v)
 }
-fn week(api: &Api, d: Uuid, w: &str) -> Result<Value> {
-    if w != "current"
-        && !w
-            .chars()
-            .all(|c| c.is_ascii_digit() || c == '-' || c == 'W')
-    {
-        return Err(bad("周次格式错误"));
-    }
-    api.get(&format!("/api/local/opportunity/v2/domains/{d}/weeks/{w}"))
-}
 pub fn run(api: &Api, d: Uuid, cmd: &Cmd) -> Result<Value> {
     let data = match cmd {
         Cmd::System(_) => {
@@ -102,10 +92,6 @@ pub fn run(api: &Api, d: Uuid, cmd: &Cmd) -> Result<Value> {
             api.get(&catalog_path(d, page, "comments", query, &extra))?
         }
         Cmd::Search { query, kinds, page } => return search(api, d, query, kinds, page),
-        Cmd::Topics(Topics::Week { week: w }) => week(api, d, w)?,
-        Cmd::Topics(Topics::Explain { week: w, pick }) => {
-            return explain(api, d, w, pick);
-        }
         Cmd::Ops(Ops::Publications { from, to, page }) => {
             let domain = if d.is_nil() {
                 "all".to_string()
@@ -139,35 +125,6 @@ pub fn run(api: &Api, d: Uuid, cmd: &Cmd) -> Result<Value> {
         _ => return Err(bad("缺少命令参数")),
     };
     Ok(result("succeeded", data))
-}
-
-fn explain(api: &Api, d: Uuid, w: &str, pick: &Uuid) -> Result<Value> {
-    let v = week(api, d, w)?;
-    let p = v["picks"]
-        .as_array()
-        .and_then(|a| a.iter().find(|p| p["pickRef"] == pick.to_string()))
-        .ok_or_else(|| bad("本周未找到此入选记录"))?;
-    let mut output = json!({"pick":p,"rules":v["rules"],"week":v["week"],"data":v["data"]});
-    let kind = p["sourceKind"].as_str().unwrap_or("comment_problem");
-    let suffix = match kind {
-        "comment_problem" => format!("problems/{}", id(&p["problemRef"])?),
-        "own_hit" | "external_hit" | "manual_seed" => {
-            format!("items/{kind}/{}", id(&p["sourceRef"])?)
-        }
-        _ => return Err((8, "选题来源无法识别".into())),
-    };
-    match api.get(&format!(
-        "/api/local/opportunity/v2/domains/{d}/{suffix}?week={}",
-        enc(v["week"]["week"].as_str().unwrap_or(w))
-    )) {
-        Ok(detail) => output["detail"] = detail,
-        Err((code, message)) => {
-            let mut reply = result("partial", output);
-            reply["gaps"] = json!([{"section":"detail","code":code,"message":message}]);
-            return Ok(reply);
-        }
-    }
-    Ok(result("succeeded", output))
 }
 
 fn search(api: &Api, d: Uuid, query: &str, kinds: &str, page: &Page) -> Result<Value> {

@@ -28,7 +28,7 @@ pub(crate) async fn check_queue_input_scope(
         if !matches!(input, InputRef::OpsTitleLabel {..}) {
             return Err(FoundationError::Invalid);
         }
-        return require_egress(tx,task,config,"own_published_title","egress_not_approved").await;
+        return Err(FoundationError::AdmissionDenied(vec!["own_publication_review_only".into()]));
     }
     if task == TaskKey::CommentProblemConsolidation {
         if !matches!(input, InputRef::CommentProblemConsolidation { .. }) {
