@@ -16,7 +16,7 @@ WITH attempt AS MATERIALIZED (
  JOIN linggan_runtime_submission_receipt r USING(package_ref)
  WHERE k.package_kind IN ('comments','replies')
 ), ids AS MATERIALIZED (
- SELECT c.comment_external_id,c.content_public_ref,
+ SELECT c.comment_external_id,c.content_public_ref,k.accepted_at,
         c.package_ref=f.first_package_ref AND NOT c.comment_external_id=ANY(a.baseline_ids) AS fresh,
         c.package_ref<>f.first_package_ref AND c.body_text IS DISTINCT FROM initial.body_text AS revised
  FROM attempt a CROSS JOIN packets k
@@ -33,8 +33,16 @@ WITH attempt AS MATERIALIZED (
         count(*) FILTER (WHERE fresh AND (t.published_at IS NULL OR a.last_checked_at IS NULL OR
           (t.precision='day' AND t.published_at<=a.last_checked_at AND t.published_at+interval '1 day'>a.last_checked_at))) AS unknown_time
  FROM ids i CROSS JOIN attempt a
+ JOIN insights_semantic_evaluation e ON e.evaluation_ref=a.current_eval
  LEFT JOIN LATERAL (
-  SELECT published_at,precision FROM linggan_material_comment_platform_time t
+  -- Keep the source intact. A display date can only contradict the post if
+  -- its entire Shanghai day predates it. Never infer a corrected month/year.
+  SELECT CASE
+    WHEN published_at>i.accepted_at THEN NULL
+    WHEN precision='day' AND published_at+interval '24 hours'<=(e.facts->>'published_at')::timestamptz THEN NULL
+    WHEN precision='millisecond' AND published_at<(e.facts->>'published_at')::timestamptz THEN NULL
+    ELSE published_at END AS published_at,precision
+  FROM linggan_material_comment_platform_time t
   WHERE t.content_public_ref=i.content_public_ref AND t.comment_external_id=i.comment_external_id
   ORDER BY precision='millisecond' DESC LIMIT 1
  ) t ON i.fresh

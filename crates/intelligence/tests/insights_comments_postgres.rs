@@ -31,7 +31,9 @@ async fn segment(
     deliver(db,install,&detail,"content_detail",vec![json!({
         "kind":"content_detail","sourceObject":source,
         "payload":{"noteId":NOTE,"title":"隔离测试","bodyText":"合成详情","authorId":"fixture-author","authorName":"合成作者",
-                   "likes":600,"collects":120,"comments":300}
+                   "likes":600,"collects":120,"comments":300,"publishedAt":1791417600000_i64,
+                   "publishedAtSourceField":"time","publishedAtSourceKind":"platform_epoch",
+                   "publishedAtPrecision":"millisecond","publishedAtParserVersion":"xhs-detail-time-v2"}
     })],target.clone()).await;
     if start == 0 {
         let media = next(db, install, key).await;
@@ -43,19 +45,7 @@ async fn segment(
     }
     let comments = next(db, install, key).await;
     assert_eq!(comments["capabilitiesRequested"][0], "comments");
-    if start > 0 {
-        assert_eq!(comments["commentMode"], "all_public");
-        let budget = &comments["incrementalCommentBudget"];
-        assert_eq!(budget["knownCommentIds"].as_array().unwrap().len(), start);
-        assert_eq!(
-            budget["newUniqueLimit"],
-            match start {
-                90 => 10,
-                112 => 24,
-                _ => 30,
-            }
-        );
-    }
+    check_incremental_budget(&comments, start);
     let mut receipt = json!({"version":1,"noteId":NOTE,"scope":if start>0{"all_public_comments"}else{"detail_window"},
       "pageCommentCount":300,"expectedCount":if start>0{300}else{30},"uniqueCollectedCount":end-start,
       "state":if complete{"complete"}else{"partial"},"analysisUsability":if start==end{"empty"}else{"usable"},
@@ -75,6 +65,9 @@ async fn segment(
             } else {
                 1791504000000_i64
             });
+        }
+        if i == 102 || i == 103 {
+            p["publishedAtText"] = json!(if i == 102 { "2026-07-21" } else { "2026-10-10" });
         }
         if start == 100 && i == 5 {
             p["text"] = json!("原编号正文修订");
@@ -112,23 +105,26 @@ async fn segment(
     )
     .await;
     if start == 30 {
-        let station: Uuid = sqlx::query_scalar("SELECT station_ref FROM execution_station")
-            .fetch_one(db.pool())
-            .await
-            .unwrap();
-        let mut tx = db.pool().begin().await.unwrap();
-        assert_eq!(
-            linggan_evidence::incremental_comments::capacity_block(&mut tx, station)
-                .await
-                .unwrap(),
-            Some("station_daily_budget_reached")
-        );
-        tx.rollback().await.unwrap();
-        sqlx::query("UPDATE execution_station SET daily_work_quota=10000")
-            .execute(db.pool())
-            .await
-            .unwrap();
+        assert_next_work_blocked(db).await;
     }
+}
+async fn assert_next_work_blocked(db: &Database) {
+    let station: Uuid = sqlx::query_scalar("SELECT station_ref FROM execution_station")
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+    let mut tx = db.pool().begin().await.unwrap();
+    assert_eq!(
+        linggan_evidence::incremental_comments::capacity_block(&mut tx, station)
+            .await
+            .unwrap(),
+        Some("station_daily_budget_reached")
+    );
+    tx.rollback().await.unwrap();
+    sqlx::query("UPDATE execution_station SET daily_work_quota=10000")
+        .execute(db.pool())
+        .await
+        .unwrap();
 }
 
 async fn last_charged_work(db: &Database) {
@@ -321,6 +317,15 @@ async fn revisit_and_check_budget(db: &Database, i: Uuid, key: &str) {
         .fetch_all(db.pool()).await.unwrap();
     assert_eq!(results, vec![(70, 0, 70), (36, 29, 6), (0, 0, 0)]);
     let counts:(i64,i64,i64)=sqlx::query_as("SELECT revised_count,newly_published_count,unknown_time_count FROM insights_comment_plan_attempt WHERE first_collected_count=6").fetch_one(db.pool()).await.unwrap();
+    // Two missing times, one impossible day before publication and one day
+    // overlapping the cutoff. The original display dates must stay intact.
+    let days: (i64, i64) = sqlx::query_as(
+        "SELECT count(*),count(*) FILTER(WHERE t.published_at+interval '24 hours'<(e.facts->>'published_at')::timestamptz)
+         FROM linggan_material_comment_platform_time t JOIN insights_note_semantic_profile p
+         ON p.subject_ref=t.content_public_ref JOIN insights_semantic_evaluation e USING(evaluation_ref)
+         WHERE t.precision='day'",
+    ).fetch_one(db.pool()).await.unwrap();
+    assert_eq!(days, (2, 1));
     assert_eq!(counts, (1, 1, 4));
     sqlx::query("UPDATE insights_comment_plan SET next_attempt_at=scope_001_now()")
         .execute(db.pool())
@@ -473,4 +478,20 @@ async fn shared_scope_and_cancellation(db: &Database, d: Uuid) {
         (SELECT count(*) FROM linggan_material_comment_first_admission) FROM insights_comment_plan p JOIN collection_run r ON r.run_ref=p.collection_run_ref")
         .fetch_one(db.pool()).await.unwrap();
     assert_eq!(stopped, ("stopped".into(), 0, 112));
+}
+
+fn check_incremental_budget(comments: &Value, start: usize) {
+    if start > 0 {
+        assert_eq!(comments["commentMode"], "all_public");
+        let budget = &comments["incrementalCommentBudget"];
+        assert_eq!(budget["knownCommentIds"].as_array().unwrap().len(), start);
+        assert_eq!(
+            budget["newUniqueLimit"],
+            match start {
+                90 => 10,
+                112 => 24,
+                _ => 30,
+            }
+        );
+    }
 }
