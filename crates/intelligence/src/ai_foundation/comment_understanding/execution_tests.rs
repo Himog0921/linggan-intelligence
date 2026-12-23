@@ -517,6 +517,26 @@ async fn topic_queue_prefers_recent_comments_and_reserves_history_slots() {
         .await
         .unwrap();
     }
+    // Copying prior results cannot qualify another domain. Even after the cursor
+    // advances past D, only D has a live primary use for this work.
+    let unqualified = page(&env.db, &cursors, Some(support::D)).await;
+    assert_eq!(unqualified.len(), selections.len());
+    assert!(unqualified.iter().all(|(d, _, _)| *d == support::D));
+    let granted = sqlx::query(
+        "INSERT INTO linggan_material_domain_usage
+          (usage_ref,content_public_ref,domain_ref,role,basis_kind,package_ref)
+         SELECT gen_random_uuid(),u.content_public_ref,d.domain_ref,'primary',
+                'legacy_domain_migration',u.package_ref
+         FROM insights_research_usage u CROSS JOIN unnest($1::uuid[]) d(domain_ref)
+         WHERE u.domain_ref=$2 AND u.content_public_ref=$3 AND u.role='primary'",
+    )
+    .bind(other_domains.as_slice())
+    .bind(support::D)
+    .bind(work)
+    .execute(env.db.pool())
+    .await
+    .unwrap();
+    assert_eq!(granted.rows_affected(), 2);
     for domain in [support::D, other_domains[0], other_domains[1]] {
         let ranked = page(&env.db, &cursors, last_domain).await;
         assert!(ranked.iter().all(|(d, _, _)| *d == domain));
