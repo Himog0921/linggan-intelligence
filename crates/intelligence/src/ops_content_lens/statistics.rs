@@ -3,7 +3,7 @@ use super::{
     AnalysisInput, LabelDimension, LensDefinitionError, MetricDefinition, PublicationInput,
     SampleMetric, Subset,
 };
-use crate::opportunity::wilson_interval;
+use crate::statistics::wilson_interval;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
