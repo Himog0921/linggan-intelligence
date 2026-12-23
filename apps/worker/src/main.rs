@@ -67,6 +67,7 @@ async fn main() -> ExitCode {
 
     let mut database: Option<Database> = None;
     let mut maintenance: Option<MaintenanceTask> = None;
+    let mut discovery_task = None;
     // 只在状态**变化**时说话：持续故障每分钟重复一行会把日志变成噪音，而噪音里看不见变化。
     let mut announced: Option<&'static str> = None;
     let mut tick_announced = false;
@@ -85,7 +86,6 @@ async fn main() -> ExitCode {
                         if record_scheduler_started(connection,uuid::Uuid::new_v4()).await.is_err() {
                             eprintln!("linggan worker: scheduler_identity_unavailable");
                         }
-                        tokio::spawn(discovery::run(connection.clone(), domain_ref, stop.subscribe()));
                         maintenance=Some(tokio::spawn(maintenance::run(connection.clone(),stop.subscribe())));
                     }
                 }
@@ -135,6 +135,10 @@ async fn main() -> ExitCode {
                 if let Err(error) = record_readiness(database, &readiness).await {
                     println!("linggan worker: cannot record readiness: {error}");
                 }
+                // Only a ready worker can start the independent discovery clock.
+                if discovery_task.is_none() {
+                    discovery_task = Some(tokio::spawn(discovery::run(database.clone(), domain_ref)));
+                }
                 run_collection_tick(database, domain_ref).await;
                 ticker.tick().await;
             }
@@ -142,6 +146,12 @@ async fn main() -> ExitCode {
     }
 
     stop.send_replace(true);
+    // Stop new dispatch before acknowledging drain. Projection batches and
+    // attempts resume from their last committed transaction on the next start.
+    if let Some(task) = discovery_task {
+        task.abort();
+        let _ = task.await;
+    }
     println!("linggan worker: shutdown requested; finishing local maintenance");
     match (database.as_ref(), maintenance.as_mut()) {
         (Some(_), Some(task)) => finish_worker_shutdown(task).await,
