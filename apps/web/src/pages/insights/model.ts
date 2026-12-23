@@ -16,7 +16,7 @@ export const hooks = {
 };
 export const states = {
   scheduled: '已安排', blocked: '等待条件', queued: '已进采集', running: '采集中', satisfied: '本轮达标',
-  exhausted: '当前可见已遍历', partial: '部分完成', retry_wait: '等待重试', failed: '待处理', cancelled: '已取消',
+  exhausted: '当前可见已遍历', partial: '部分完成', retry_wait: '等待重试', failed: '采集失败', cancelled: '已取消',
 };
 export const events = { first_seen: '首次看到', qualified: '首次达标', requalified: '重新达标' };
 export const tabs = [
@@ -102,6 +102,9 @@ export function shiftDay(date: string | null, delta: number) {
 
 export function reason(code: string) {
   return label({
+    low_sample: '高评样本不足', expand: '扩大抽检样本', growth: '评论有增长', probe: '核查未知总评',
+    visible_gap: '仍有可见评论待采', unknown_total: '总评未知', inspection: '历史抽检', refresh: '定期复查',
+    operator_retry: '管理员重试', blocked: '等待条件', scheduled: '已安排', retry_wait: '等待重试',
     selected_collection_run: '当前只允许指定任务', collection_governance_disabled: '采集开关未开启',
     authorization_missing: '缺少自动采集授权', station_busy: '工位忙碌', comment_run_budget: '本轮预算不足',
     execution_scope_lost: '执行范围已失效', external_scope_lost: '外部用途已失效', operator_stopped: '管理员已停止',

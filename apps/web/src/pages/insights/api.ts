@@ -38,13 +38,15 @@ function parseNote(row: Json) {
     ref: str(row, 'profile_ref'), evaluation: str(row, 'evaluation_ref'), domain: str(row, 'domain_ref'),
     domainName: optStr(row, 'domain_name'), domains: list(row, 'domains', domain), own: source === 'own_publication',
     title: optStr(row, 'title'), cover: optStr(row, 'cover'), published: optStr(row, 'published_at'),
-    event: optStr(row, 'event_kind'), eventTime: optStr(row, 'event_at'), publishedDay: optStr(row, 'published_business_date'),
+    firstSeen: optStr(row, 'first_seen_at'), firstQualified: optStr(row, 'first_qualified_observed_at'),
+    changed: optStr(row, 'last_material_change_at'), event: optStr(row, 'event_kind'), eventTime: optStr(row, 'event_at'), publishedDay: optStr(row, 'published_business_date'),
     likes: count(row, 'like_count'), saves: count(row, 'collect_count'), comments: count(row, 'comment_count'),
     views: count(row, 'view_count'), ctr: optNum(row, 'cover_ctr_bps'),
     tier: optStr(row, 'external_tier'), performance: optStr(row, 'own_perf_tier'), coverTier: optStr(row, 'cover_ctr_tier'),
     diagnosis: optStr(row, 'diagnosis'), maturity: optStr(row, 'maturity_state'), days: optNum(row, 'days_remaining'),
     early: optBool(row, 'early_qualified'), due: optStr(row, 'due_date'), viewsAt: optStr(row, 'views_as_of'), ctrAt: optStr(row, 'ctr_as_of'),
     sample: count(row, 'sampled_comment_count'), matched: count(row, 'hook_matched_count'), ratio: optNum(row, 'hook_ratio_bps'),
+    automatic: optBool(row, 'channel_a_auto'),
     sampledAt: optStr(row, 'sample_as_of'), hook: optStr(row, 'hook_check_state'),
     reasons: strList(row, 'reason_codes'), a: optBool(row, 'channel_a_eligible'), b: optBool(row, 'channel_b_eligible'),
     plan: intent && plan(intent), bookmarked: bool(row, 'bookmarked'), actions: strings(row, 'allowed_actions'),
@@ -79,7 +81,7 @@ export async function detail(ref: string, evaluation: string | undefined, signal
       ...parseNote(row), body: optStr(row, 'body'), images: strList(row, 'images'), url: optStr(row, 'original_url'),
       author: optStr(row, 'author_name'), authorKnown: optBool(row, 'author_known'), excluded: count(row, 'excluded_comments'),
       viewState: optStr(row, 'view_state'), ctrState: optStr(row, 'ctr_state'), previous: optStr(row, 'previous_tier'), rule: optStr(row, 'rule_version'),
-      latest: optStr(row, 'latest_observed_at'),
+      latest: optStr(row, 'latest_observed_at'), previousCover: optStr(row, 'previous_cover_ctr_tier'),
       metrics: { 赞: metric('like_count'), 藏: metric('collect_count'), 平台评: metric('comment_count') },
     };
   });
@@ -98,23 +100,26 @@ export async function summary(query: string, signal: AbortSignal) {
       asOf: optStr(row, 'as_of'), total: count(row, 'total'), external: count(row, 'external_count'), own: count(row, 'own_count'),
       external_tier: distribution(row, 'external_tier'), own_perf_tier: distribution(row, 'own_perf_tier'),
       cover_ctr_tier: distribution(row, 'cover_ctr_tier'), known: count(row, 'comment_known'), high: count(row, 'high_comments'),
-      checked: count(row, 'checked'), unchecked: count(row, 'unchecked'), a: count(row, 'channel_a'), b: count(row, 'channel_b'),
+      highSampled: count(row, 'high_sampled'), checked: count(row, 'checked'), unchecked: count(row, 'unchecked'), a: count(row, 'channel_a'), b: count(row, 'channel_b'),
       mature: count(row, 'mature'), reads: count(row, 'read_filled'), clicks: count(row, 'ctr_filled'), both: count(row, 'both_filled'),
       dates: count(row, 'date_pending'), engagement: count(row, 'engagement_pending'), plans: count(row, 'plan_count'),
       admin: admin && {
+        overdue: optObj(admin, 'overdue_by_reason') ? distribution(admin, 'overdue_by_reason') : null,
         incremental: optStr(admin, 'last_incremental'), pending: count(admin, 'pending'), failed: count(admin, 'failed'), oldest: optStr(admin, 'oldest_due'),
         run: run && { ref: str(run, 'run_ref'), stage: str(run, 'stage'), processed: count(run, 'processed'),
-          total: count(run, 'total'), failed: count(run, 'failed'), finished: optStr(run, 'finished_at') },
+          mode: optStr(run, 'mode'), failure: optStr(run, 'error_code'), cutoff: optStr(run, 'cutoff'),
+          reused: count(run, 'reused'), excluded: count(run, 'excluded'), total: count(run, 'total'), failed: count(run, 'failed'), finished: optStr(run, 'finished_at') },
       },
     };
   });
 }
-export async function plans(domain: string, status: string, signal: AbortSignal) {
+export async function plans(domain: string, status: string, due: boolean, signal: AbortSignal) {
   const params = new URLSearchParams({ domain_ref: domain });
   if (status) params.set('status', status);
+  if (due) params.set('due', 'true');
   return decode(await requestJson(root + '/comment-plans?' + params, { signal }), row =>
     list(row, 'items', item => ({
-      ...plan(item), ref: str(item, 'plan_ref'), work: str(item, 'content_public_ref'), due: optStr(item, 'due_at'),
+      ...plan(item), title: optStr(item, 'title'), trigger: optStr(item, 'trigger_kind'), ref: str(item, 'plan_ref'), work: str(item, 'content_public_ref'), due: optStr(item, 'due_at'),
       execution: optStr(item, 'execution_domain_ref'), blocked: optStr(item, 'blocked_reason'), run: optStr(item, 'collection_run_ref'),
       attempts: list(item, 'attempts', attempt => ({
         receipts: strList(attempt, 'receipt_refs'), submitted: count(attempt, 'submitted_count'),
@@ -125,7 +130,12 @@ export async function plans(domain: string, status: string, signal: AbortSignal)
       })),
     })));
 }
-export const retryPlan = (ref: string) => requestJson(root + '/comment-plans/' + segment(ref) + '/retry', { method: 'POST' });
+export async function retryPlan(ref: string) {
+  return decode(await requestJson(root + '/comment-plans/' + segment(ref) + '/retry', { method: 'POST' }), row => {
+    if (str(row, 'plan_ref') !== ref || str(row, 'status') !== 'scheduled') throw new ShapeError('plan_ref');
+    return optStr(row, 'next_attempt_at');
+  });
+}
 export async function bookmark(ref: string, desired: boolean) {
   return decode(await requestJson(notes + '/' + segment(ref) + '/bookmark', { method: desired ? 'PUT' : 'DELETE' }),
     row => bool(row, 'bookmarked'));
@@ -133,7 +143,10 @@ export async function bookmark(ref: string, desired: boolean) {
 export async function research(note: Note) {
   if (note.request) {
     return decode(await requestJson(root + '/research-requests/' + segment(note.request), { method: 'DELETE' }),
-      row => str(row, 'status'));
+      row => {
+        if (str(row, 'status') !== 'cancelled') throw new ShapeError('status');
+        return null;
+      });
   }
   return decode(await requestJson(notes + '/' + segment(note.ref) + '/request-research', {
     method: 'POST', body: { evaluation_ref: note.evaluation },

@@ -75,8 +75,8 @@ export function Card({ note, domain, open, save }: { note: Note; domain: string;
   </article>;
 }
 
-export function Drawer({ close, title, actions, children }: {
-  close: () => void; title: string; actions?: ReactNode; children: ReactNode;
+export function Drawer({ close, title, source, actions, children }: {
+  close: () => void; title: string; source?: string | null; actions?: ReactNode; children: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
@@ -94,7 +94,7 @@ export function Drawer({ close, title, actions, children }: {
     <div className={s.panel}>
       <header className={s.panelHead}>
         <button type="button" aria-label="关闭" className={s.close} onClick={close}><IntelligenceIcon name="close" size={24}/></button>
-        <strong>{title}</strong>
+        <strong>{title}</strong>{source && <span className={s.origin} title={source}>{source}</span>}
         {actions}
       </header>
       <div className={s.content}>{children}</div>

@@ -16,7 +16,7 @@
   text-overflow: ellipsis;
 }
 .domainMenu { max-height: 55dvh; overflow: auto; }
-.heading, .asOf, .views, .tools, .dates, .dates label, .samples, .filterRow, .active, .metrics, .judgment,
+.heading, .asOf, .switches, .views, .tools, .dates, .dates label, .samples, .filterRow, .active, .metrics, .judgment,
 .byline, .pager, .panelHead, .facts {
   display: flex;
   align-items: center;
@@ -200,13 +200,16 @@
   color: var(--lgi-ink);
   border: 0;
 }
+.main:has(.drawer[open]), :global(body):has(.drawer[open]) { overflow: hidden; }
 .drawer::backdrop { background: color-mix(in srgb, var(--lgi-ink) 38%, transparent); }
 .panel { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100%; }
 .panelHead {
   padding: var(--lgi-space-2) var(--lgi-space-5);
   border-bottom: var(--lgi-action-border-width) solid var(--lgi-ink);
 }
-.panelHead strong { font-size: var(--lgi-type-section-size); margin-right: auto; }
+.panelHead strong { font-size: var(--lgi-type-section-size); flex: none; }
+.panelHead strong:not(:has(+ .origin)), .origin { margin-right: auto; }
+.origin { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--lgi-muted); font-size: var(--lgi-type-control-size); }
 .content {
   overflow-y: auto;
   overscroll-behavior: contain;

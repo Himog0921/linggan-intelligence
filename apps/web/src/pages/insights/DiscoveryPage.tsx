@@ -19,13 +19,38 @@ import s from './Discovery.module.css';
 type Scope = Awaited<ReturnType<typeof api.domains>>;
 type Pages = InfiniteData<Awaited<ReturnType<typeof api.page>>, string | null>;
 
+function accessKey(scope: Scope) {
+  return JSON.stringify([scope.admin, ...scope.domains.map(d => d.ref).sort()]);
+}
+
+// A list may contain cross-domain works even when the selected domain remains accessible.
+function clearPrivateData(client: ReturnType<typeof useQueryClient>) {
+  client.removeQueries({ queryKey: ['insights'], predicate: q => q.queryKey[1] !== 'domains' });
+}
+
 export function DiscoveryPage() {
   const [params, setParams] = useSearchParams();
   useEffect(() => { document.title = '每日发现 · 洞察'; }, []);
+  const client = useQueryClient();
   const scope = useQuery({
-    queryKey: ['insights', 'domains'], queryFn: ({ signal }) => api.domains(signal),
+    queryKey: ['insights', 'domains'],
+    queryFn: async ({ signal }) => {
+      const next = await api.domains(signal);
+      const prior = client.getQueryData<Scope>(['insights', 'domains']);
+      if (prior && accessKey(prior) !== accessKey(next)) clearPrivateData(client);
+      return next;
+    },
+    refetchInterval: 60000,
     gcTime: 0, networkMode: 'always', refetchOnWindowFocus: true,
   });
+  const current = scope.data?.selected;
+  useEffect(() => {
+    if (current && !params.get('domain_ref')) {
+      const next = new URLSearchParams(params);
+      next.set('domain_ref', current);
+      setParams(next, { replace: true });
+    }
+  }, [params, current, setParams]);
   if (scope.error && (!scope.data || api.revoked(scope.error))) return <InlineNotice tone="error" action={
     api.status(scope.error) === 401 ? <a href="/login">重新登录</a> : <ActionButton onClick={() => void scope.refetch()}>重试</ActionButton>
   }>{api.failure(scope.error)}</InlineNotice>;
@@ -47,7 +72,7 @@ export function DiscoveryPage() {
   </DomainScopePicker>;
   return <AppShell active="insights" restrictedOps={!options.admin} boundaryLabel="小红书"
     contextBar={{ breadcrumb: <ContextBreadcrumb items={['洞察', picker]}/> }}>
-    {option ? <Discovery domain={option.ref} options={options}/> :
+    {option ? <Discovery key={accessKey(options) + option.ref} domain={option.ref} options={options}/> :
       <EmptyState title={options.domains.length ? '当前领域不可用' : '暂无可见领域'}>
         {options.domains.length ? '请从上方选择有权查看的领域。' : '请联系管理员核对可见范围。'}
       </EmptyState>}
@@ -58,11 +83,19 @@ function Discovery({ domain, options }: { domain: string; options: Scope }) {
   const [params, setParams] = useSearchParams();
   const location = useLocation();
   const [generation, reload] = useState(0);
+  const [denied, setDenied] = useState<Error | null>(null);
+  const client = useQueryClient();
+  useEffect(() => {
+    if (!denied) return;
+    clearPrivateData(client);
+    void client.invalidateQueries({ queryKey: ['insights', 'domains'] });
+  }, [client, denied]);
   const query = queryOf(params, domain);
   const saved = isSaved(params);
   const main = useRef<HTMLElement>(null);
   useEffect(() => {
     if (main.current) main.current.scrollTop = 0;
+    if (document.scrollingElement) document.scrollingElement.scrollTop = 0;
   }, [query, generation]);
   function update(changes: Changes, replace = false) {
     const next = new URLSearchParams(params);
@@ -87,24 +120,27 @@ function Discovery({ domain, options }: { domain: string; options: Scope }) {
         </ActionButton>
       </div>
       {location.state?.changed && <InlineNotice>已切换领域，筛选和排序已重置。</InlineNotice>}
-      <Feed key={domain + generation} query={query} domain={domain} admin={options.admin} update={update}
-        reload={() => reload(n => n + 1)}/>
+      {denied ? <InlineNotice action={api.status(denied) === 401 ? <a href="/login">重新登录</a>
+        : <ActionButton onClick={() => { update({}, true); setDenied(null); }}>刷新当前范围</ActionButton>}>
+        当前访问权限已经变化，已停止展示旧内容。
+      </InlineNotice> : <Feed key={domain + generation} query={query} generation={generation}
+        domain={domain} admin={options.admin} update={update} lost={setDenied} reload={() => reload(n => n + 1)}/>}
     </div>
   </main>;
 }
 
-function Feed({ domain, admin, query, update, reload }: {
+function Feed({ domain, admin, query, generation, update, reload, lost }: {
+  generation: number; lost: (error: Error) => void;
   domain: string; admin: boolean; query: string; update: (changes: Changes, replace?: boolean) => void; reload: () => void;
 }) {
   const client = useQueryClient();
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const location = useLocation();
-  const key = ['insights', 'feed', query] as const;
+  const key = ['insights', 'feed', query, generation] as const;
   const saved = isSaved(params);
   const [pending, setPending] = useState<Record<string, boolean>>({});
   const [error, setError] = useState<{ note: api.Note; reason: unknown }>();
-  const [lostAccess, setLostAccess] = useState(false);
   const sentinel = useRef<HTMLDivElement>(null);
   const feed = useInfiniteQuery({
     queryKey: key,
@@ -131,7 +167,7 @@ function Feed({ domain, admin, query, update, reload }: {
 
   // Check a fresh first page separately so new arrivals do not move the current reading anchor.
   const probe = useQuery({
-    queryKey: ['insights', 'updates', query], queryFn: ({ signal }) => api.page(query, null, signal),
+    queryKey: ['insights', 'updates', query, generation], queryFn: ({ signal }) => api.page(query, null, signal),
     enabled: false, networkMode: 'always', gcTime: 0,
   });
   const check = probe.refetch;
@@ -145,16 +181,9 @@ function Feed({ domain, admin, query, update, reload }: {
   }, [ready, check]);
   const changed = first && probe.data && (first.notes.length !== probe.data.notes.length ||
     probe.data.notes.some((n, i) => n.ref !== first.notes[i]?.ref || n.evaluation !== first.notes[i]?.evaluation));
-  function lost() {
-    setLostAccess(true);
-    client.removeQueries({ queryKey: ['insights', 'detail'] });
-    void client.invalidateQueries({ queryKey: ['insights', 'domains'] });
-  }
   const denial = api.revoked(feed.error) ? feed.error : api.revoked(probe.error) ? probe.error : null;
-  if (lostAccess || denial) return <InlineNotice action={api.status(denial) === 401 ? <a href="/login">重新登录</a>
-    : <ActionButton onClick={() => { update({}, true); reload(); }}>刷新当前范围</ActionButton>}>
-    当前访问权限已经变化，已停止展示旧内容。
-  </InlineNotice>;
+  useEffect(() => { if (denial) lost(denial); }, [denial, lost]);
+  if (denial) return null;
 
   function patch(ref: string, change: Partial<api.Note>, remove = false) {
     client.setQueryData<Pages>(key, data => data && ({ ...data, pages: data.pages.map(page => ({
@@ -182,7 +211,7 @@ function Feed({ domain, admin, query, update, reload }: {
         }
         patch(ref, { bookmarked: marked }, remove);
       } catch (reason) {
-        if (api.revoked(reason)) lost();
+        if (reason instanceof Error && api.revoked(reason)) lost(reason);
         else { patch(ref, { bookmarked: note.bookmarked }); setError({ note, reason }); }
       } finally { setPending(old => ({ ...old, [ref]: false })); }
     },
@@ -197,7 +226,7 @@ function Feed({ domain, admin, query, update, reload }: {
   }
   function open(note: api.Note) {
     const next = new URLSearchParams(params);
-    next.set('note', note.ref);
+    next.set('domain_ref', domain); next.set('note', note.ref);
     setParams(next, { state: { drawer: true } });
   }
   function filter(changes: Changes) {
@@ -213,7 +242,8 @@ function Feed({ domain, admin, query, update, reload }: {
     }
     update({ ...compatible, ...changes }, true);
   }
-  const expired = api.status(feed.error) === 409 || api.status(feed.error) === 422;
+  const expired = api.status(feed.error) === 409 || (api.status(feed.error) === 422 && feed.isFetchNextPageError);
+  const invalid = !expired && api.status(feed.error) === 422;
   return <>
     <div className={s.asOf}>
       <span>{saved ? '收藏 · ' : ''}{viewOf(params) === 'cross' ? '其他可见领域' : viewOf(params) === 'all' ? '授权范围' : '当前领域'}</span>
@@ -238,10 +268,11 @@ function Feed({ domain, admin, query, update, reload }: {
     </EmptyState> : null}
     <div className={s.end} ref={sentinel}>
       {feed.isError ? <InlineNotice tone="error" action={<ActionButton onClick={() => {
-        if (expired) reload();
+        if (invalid) update({ ...clearFilters, featured: null });
+        else if (expired) reload();
         else if (feed.isFetchNextPageError) void fetchNextPage();
         else void feed.refetch();
-      }}>{expired ? '保留条件刷新首屏' : '重试当前页'}</ActionButton>}>{api.failure(feed.error)}</InlineNotice>
+      }}>{invalid ? '清空无效条件' : expired ? '保留条件刷新首屏' : '重试当前页'}</ActionButton>}>{api.failure(feed.error)}</InlineNotice>
         : hasNextPage ? <ActionButton busy={isFetching} onClick={() => void fetchNextPage()}>继续加载</ActionButton>
           : ready && items.length > 0 && '已看完当前范围'}
     </div>

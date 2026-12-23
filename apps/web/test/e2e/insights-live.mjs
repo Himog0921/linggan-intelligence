@@ -10,6 +10,19 @@ if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(url || '') || !sessions || !out) {
   throw new Error('需要隔离服务地址、临时会话目录与截图输出目录');
 }
 const browser = await chromium.launch({ headless: true });
+const timings = new Map();
+function measure(request) {
+  const path = new URL(request.url()).pathname;
+  const group = path === '/api/insights/comment-plans' ? 'comment-plans'
+    : path.startsWith('/ops/covers/') ? 'team covers'
+      : path.startsWith('/api/insights/discovery/notes/') && path.includes('/images/') ? 'external images'
+        : path === '/api/insights/discovery/notes' ? 'feed' : null;
+  const elapsed = request.timing().responseEnd;
+  if (group && elapsed >= 0) {
+    if (!timings.has(group)) timings.set(group, []);
+    timings.get(group).push(Math.round(elapsed));
+  }
+}
 async function open(role, width) {
   const context = await browser.newContext({
     baseURL: url, locale: 'zh-CN', viewport: { width, height: width === 390 ? 844 : 980 },
@@ -17,6 +30,7 @@ async function open(role, width) {
   const token = (await readFile(join(sessions, role + '.token'), 'utf8')).trim();
   await context.addCookies([{ name: 'linggan_ops_session', value: token, url, httpOnly: true }]);
   const page = await context.newPage();
+  page.on('requestfinished', measure);
   page.setDefaultTimeout(15000);
   const response = await page.goto('/insights');
   assert.equal(response.status(), 200);
@@ -62,6 +76,10 @@ async function proof() {
   const team = own.find(n => n.cover && n.cover_ctr_bps != null) || own[0];
   assert(team, '当前运营范围没有团队发布');
   assert(!team.allowed_actions.includes('request_research'));
+  const teamDetail = await request(page, '/discovery/notes/' + team.profile_ref);
+  assert.equal(teamDetail.status, 200);
+  assert(Object.hasOwn(teamDetail.json, 'previous_cover_ctr_tier'));
+  assert.equal(teamDetail.json.cover_ctr_tier, team.cover_ctr_tier);
   const id = sample.profile_ref;
   const path = '/discovery/notes/' + id;
   const other = await open('other', 768);
@@ -149,11 +167,30 @@ async function proof() {
   await page.waitForURL('**/ops/publications?**');
   await page.getByRole('button', { name: '查看全部发布记录' }).waitFor();
   console.log('PASS team review and ledger');
+  const summaryResponse = admin.waitForResponse(r => new URL(r.url()).pathname === '/api/insights/semantic/summary');
   await click(admin, '数据概览');
+  const summary = await (await summaryResponse).json();
+  assert.match(summary.high_sampled, /^\d+$/);
+  assert(BigInt(summary.high_sampled) <= BigInt(summary.high_comments));
+  await admin.getByText('其中样本 ≥ 10', { exact: true }).waitFor();
   await admin.getByText('管理 · 回放与补采').waitFor();
   await shot(admin, '管理员-1440-数据概览');
   await admin.getByText('管理 · 回放与补采').scrollIntoViewIfNeeded();
   await shot(admin, '管理员-1440-回放与补采');
+  const dueResponse = admin.waitForResponse(r => new URL(r.url()).pathname === '/api/insights/comment-plans'
+    && new URL(r.url()).searchParams.get('due') === 'true');
+  await click(admin, '仅看到期');
+  const due = await (await dueResponse).json();
+  assert(Array.isArray(due.items));
+  if (due.items.length) {
+    assert(Object.hasOwn(due.items[0], 'title'));
+    const plan = admin.getByRole('dialog').locator('details').filter({ hasText: due.items[0].content_public_ref }).first();
+    await plan.locator('summary').click();
+    await plan.getByText(/作品编号/).waitFor();
+    await plan.scrollIntoViewIfNeeded();
+    await shot(admin, '管理员-1440-到期计划');
+  }
+  console.log('PASS admin fixed sample denominator and due-plan lookup', due.items.length);
   await click(admin, '关闭');
   await closed(admin);
   await click(admin, '跨行业灵感');
@@ -174,6 +211,8 @@ async function proof() {
   await page.context().close();
   for (const width of [768, 390]) {
     const narrow = await open('operator', width);
+    await narrow.getByRole('link', { name: '洞察', exact: true }).click();
+    await narrow.getByRole('heading', { name: '每日发现' }).waitFor();
     await narrow.locator('article').first().waitFor();
     assert(await narrow.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await shot(narrow, '运营-' + width + '-每日发现');
@@ -187,6 +226,7 @@ async function proof() {
     await click(narrow, '筛选');
     await click(narrow, '高评讨论');
     await narrow.getByRole('button', { name: '高评讨论', pressed: true }).waitFor();
+    await narrow.waitForURL('**external_tier=high_discussion*');
     await narrow.locator('article').first().waitFor();
     await click(narrow, '收起筛选');
     await shot(narrow, '运营-' + width + '-高评讨论');
@@ -194,4 +234,17 @@ async function proof() {
     await narrow.context().close();
   }
 }
-try { await proof(); } finally { await browser.close(); }
+try { await proof(); } catch (error) {
+  const pages = browser.contexts().flatMap(context => context.pages());
+  for (const [index, active] of pages.entries()) {
+    if (!active.isClosed()) await active.screenshot({ path: join(out, '失败现场-' + index + '.png') });
+  }
+  throw error;
+} finally {
+  for (const [group, samples] of timings) {
+    samples.sort((a, b) => a - b);
+    const at = percentile => samples[Math.ceil(percentile * samples.length) - 1];
+    console.log('Browser timings (ms)', group, { count: samples.length, p50: at(.5), p95: at(.95), max: at(1) });
+  }
+  await browser.close();
+}

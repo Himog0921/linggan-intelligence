@@ -7,7 +7,7 @@ import { IntelligenceIcon } from '../../shared/IntelligenceIcon';
 import { LoadingState } from '../../shared/LoadingState';
 import { authorOrUnknown, humanMoment } from '../../shared/formatting';
 import * as api from './api';
-import { diagnoses, events, external, hooks, label, pct, performance, quantity, states, reason } from './model';
+import { covers, diagnoses, events, external, hooks, label, pct, performance, quantity, states, reason } from './model';
 import { Bookmark, Drawer, Frame, Judgment, Metrics, Moment, type Save } from './Notes';
 import s from './Discovery.module.css';
 
@@ -51,7 +51,8 @@ function Basis({ note }: { note: api.Detail }) {
     <p>{label(conditions, note.tier, '判定依据待核')} 规则版本 {note.rule ?? '待核'}</p>
     <p>依次核对数据完整性、诱发特征、爆款全能、高评讨论、高藏干货、点赞突围，均未命中则为普通样本。</p>
     <h3>采用的观测{multiple && ' · 多次观测'}</h3>
-    <p>最新观测 <Moment at={note.latest}/></p>
+    <p>最新观测 <Moment at={note.latest}/> · 上次实质变化 <Moment at={note.changed}/></p>
+    <p>首次看到 <Moment at={note.firstSeen}/>{note.firstQualified && <> · 首次达标 <Moment at={note.firstQualified}/></>}</p>
     {Object.entries(note.metrics).map(([name, metric]) => <div key={name} className={s.metricRow}>
       <strong>{name} {quantity(metric?.value, true)}</strong>
       {metric ? <span>{label(channels, metric.channel?.toLowerCase(), '通道待核')} · {label(metricStates, metric.state)}
@@ -70,7 +71,10 @@ function Basis({ note }: { note: api.Detail }) {
       {plan?.next && <>，下次尝试 <Moment at={plan.next}/></>}
       {plan?.stop && <small>停止原因 {reason(plan.stop)}</small>}</p>
     <h3>研究资格</h3>
-    <p>单篇研究{eligibility(note.a)} · 评论清洗{eligibility(note.b)}。登记只记录意向，不改变主类。</p>
+    <p>单篇研究{eligibility(note.a)} · 评论清洗{eligibility(note.b)}。{note.automatic && '该主类满足单篇自动研究条件。'}
+      {note.automatic === false && note.a && '已有人登记单篇研究。'}
+      {note.b === false && sample === '0' && '当前没有可用于清洗的评论样本。'}
+      登记只记录意向，不改变主类。</p>
     <h3>可见领域</h3>
     {note.domains.map(d => <p key={d.ref}>{d.name}{d.tier && ' · ' + label(external, d.tier)}
       {d.role === 'reference' && ' · 仅供表达参考'}</p>)}
@@ -85,6 +89,7 @@ function Review({ note }: { note: api.Detail }) {
     <h3>发布复盘</h3>
     {note.diagnosis && <p>{label(diagnoses, note.diagnosis)}</p>}
     <dl>
+      <dt>上次实质变化</dt><dd><Moment at={note.changed}/></dd>
       <dt>发布业务日</dt><dd>{note.publishedDay || '日期待核'}</dd>
       <dt>七日到期</dt><dd>{note.due || '日期待核'}</dd>
       <dt>阅读填报</dt><dd>{note.viewState === 'cleared' && '已清除 · '}{note.viewsAt ? humanMoment(note.viewsAt) : '时间待补'}</dd>
@@ -101,6 +106,7 @@ function Review({ note }: { note: api.Detail }) {
 function Reading({ note }: { note: api.Detail }) {
   const [expanded, setExpanded] = useState(false);
   const previous = note.previous;
+  const body = note.body && Array.from(note.body);
   const current = note.own ? note.performance : note.tier;
   const tiers = note.own ? performance : external;
   return <>
@@ -111,10 +117,10 @@ function Reading({ note }: { note: api.Detail }) {
       <span>{note.domainName || '领域待核'}</span>
       <span>发布 <Moment at={note.published || note.publishedDay}/></span>
       {!note.own && note.url?.startsWith('https://') &&
-        <a href={note.url} target="_blank" rel="noreferrer">打开原始链接 <IntelligenceIcon name="external" size={16}/></a>}
+        <a href={note.url} target="_blank" rel="noreferrer">打开原始链接与讨论 <IntelligenceIcon name="external" size={16}/></a>}
     </div>
-    {note.body ? <><p className={s.body}>{expanded || note.body.length <= 300 ? note.body : Array.from(note.body).slice(0, 300).join('') + '…'}</p>
-      {note.body.length > 300 && <ActionButton variant="quiet" aria-expanded={expanded}
+    {body ? <><p className={s.body}>{expanded || body.length <= 300 ? note.body : body.slice(0, 300).join('') + '…'}</p>
+      {body.length > 300 && <ActionButton variant="quiet" aria-expanded={expanded}
         onClick={() => setExpanded(!expanded)}>{expanded ? '收起原文' : '展开原文'}</ActionButton>}</>
       : <p className={s.subtle}>暂无可读正文</p>}
     <div className={s.facts}>
@@ -123,44 +129,51 @@ function Reading({ note }: { note: api.Detail }) {
     </div>
     {previous && current && previous !== current &&
       <InlineNotice>判定已从“{label(tiers, previous)}”更新为“{label(tiers, current)}”。</InlineNotice>}
+    {note.own && note.previousCover && note.coverTier && note.previousCover !== note.coverTier &&
+      <InlineNotice>封面已从“{label(covers, note.previousCover)}”更新为“{label(covers, note.coverTier)}”。</InlineNotice>}
     {note.own ? <Review note={note}/> : <Basis note={note}/>}
   </>;
 }
 
 export function Original({ id, evaluation, save, feedback, close, lost, sync }: {
   id: string; evaluation?: string; save: Save; feedback?: ReactNode; close: () => void;
-  lost: () => void; sync: (note: api.Note) => void;
+  lost: (error: Error) => void; sync: (note: api.Note) => void;
 }) {
   const query = useQuery({
     queryKey: ['insights', 'detail', id, evaluation],
     queryFn: async ({ signal }) => {
       try { return await api.detail(id, evaluation, signal); }
-      catch (error) { if (api.revoked(error)) lost(); throw error; }
+      catch (error) { if (error instanceof Error && api.revoked(error)) lost(error); throw error; }
     },
     networkMode: 'always', gcTime: 0, refetchInterval: 60000, refetchOnWindowFocus: true,
   });
   const note = api.revoked(query.error) ? undefined : query.data;
   const action = useMutation({
     mutationFn: api.research, networkMode: 'always',
-    onSuccess: async (_, submitted) => {
+    onSuccess: async (request, submitted) => {
+      // The receipt is authoritative even if the follow-up detail read fails.
+      sync({ ...submitted, request });
       const result = await query.refetch();
       if (result.isSuccess && submitted.ref === result.data.ref) sync(result.data);
     },
-    onError: error => { if (api.revoked(error)) lost(); },
+    onError: error => { if (api.revoked(error)) lost(error); },
   });
   const research = note && !note.own && note.actions.includes(note.request ? 'cancel_research' : 'request_research');
-  return <Drawer title={note?.own ? '团队发布' : '原作'} close={close} actions={note && <>
+  return <Drawer title={note?.own ? '团队发布' : '原作'} source={note?.domainName} close={close} actions={note && <>
     <Bookmark note={note} save={save}/>
     {research && <ActionButton size="compact" variant={note.request ? 'outline' : 'ink'} busy={action.isPending}
-      disabled={api.status(action.error) === 409} onClick={() => action.mutate(note)}>
+      disabled={query.isError || api.status(action.error) === 409} onClick={() => action.mutate(note)}>
       {note.request ? '撤回登记' : '登记研究'}
     </ActionButton>}
   </>}>
     {feedback}
-    {action.isError && <ActionFeedback state={api.status(action.error) ? 'rejected' : 'unconfirmed'}
-      action={<ActionButton onClick={() => { action.reset(); void query.refetch(); }}>刷新核对</ActionButton>}>
+    {action.isError && <div className={s.feedback}><ActionFeedback state={api.status(action.error) ? 'rejected' : 'unconfirmed'}
+      action={<ActionButton busy={query.isFetching} onClick={async () => {
+        const result = await query.refetch();
+        if (result.isSuccess) { sync(result.data); action.reset(); }
+      }}>刷新核对</ActionButton>}>
       {api.failure(action.error)}
-    </ActionFeedback>}
+    </ActionFeedback></div>}
     {note?.request && !note.own && <ActionFeedback state="accepted">已登记，精研开放后处理</ActionFeedback>}
     {action.isSuccess && action.variables.request && !note?.request && <ActionFeedback state="applied">已撤回本人的研究登记</ActionFeedback>}
     <LoadingState phase={query.isPending ? 'initial' : query.isError ? 'stale_error' : 'ready'}

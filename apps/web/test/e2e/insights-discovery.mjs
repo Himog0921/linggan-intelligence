@@ -26,6 +26,7 @@ async function run(browser, width) {
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   page.setDefaultTimeout(6500);
+  let expiredVersion = false, secondDomain = true, dueRead = false;
   let admin = false, offline = false, revised = false, permission = true, expired = false, requested = false;
   const saved = { member: new Set(), other: new Set() };
   let member = 'member';
@@ -62,13 +63,18 @@ async function run(browser, width) {
     if (path === '/insights/discovery') return route.fulfill({ path: dist + 'index.html' });
     if (path.startsWith('/ui-assets/')) return route.fulfill({ path: dist + path.slice('/ui-assets/'.length) });
     if (path.startsWith('/mock/image/')) return route.fulfill({ body: cover(Number(path.split('/').pop())), contentType: 'image/svg+xml' });
-    if (path === '/api/insights/domains') return json({ domains, selected_domain: 'one', admin });
+    if (path === '/api/insights/domains') return json({ domains: secondDomain ? domains : [domains[0]], selected_domain: 'one', admin });
     if (path === '/api/insights/comment-plans') {
       assert(admin);
-      return json({ items: [] });
+      dueRead = args.get('due') === 'true';
+      return json({ items: [{ plan_ref: 'a', content_public_ref: 'work', status: 'blocked', title: '等待补采的作品',
+        trigger_kind: 'low_sample', blocked_reason: 'station_busy', due_at: at, target_new_count: '70', first_collected_count: '2',
+        collection_run_ref: 'run', attempts: [{ receipt_refs: ['receipt'], accepted_count: '7', submitted_count: '9',
+          first_collected_count: '2', duplicate_count: '5', newly_published_count: '0', unknown_time_count: '2', started_at: at }] }] });
     }
     if (path === '/api/insights/discovery/notes' || path === '/api/insights/semantic/summary') {
       let items = Array.from({ length: 74 }, (_, i) => note(i));
+      if (!secondDomain) items = items.filter(n => n.domain_ref === 'one');
       if (args.get('featured') === 'true') items = items.filter(n => !['hook_induced','regular_sample'].includes(n.external_tier));
       if (args.get('cross_industry') === 'true') items = items.filter(n => n.domain_ref !== args.get('domain_ref'));
       if (args.get('scope') === 'current') items = items.filter(n => n.domain_ref === args.get('domain_ref'));
@@ -81,7 +87,8 @@ async function run(browser, width) {
         return json({ as_of: at, total: String(items.length), own_count: String(own), external_count: String(items.length - own),
           external_tier: { high_discussion: String(items.filter(n => n.external_tier === 'high_discussion').length) },
           cover_ctr_tier: { cover_weak: String(own) }, own_perf_tier: { read_qualified: String(own) },
-          mature: String(own), both_filled: String(own), admin: admin ? { pending: '1', failed: '0' } : null });
+          high_comments: '10', high_sampled: '6', checked: '4', mature: String(own), both_filled: String(own),
+          admin: admin ? { pending: '1', failed: '0', overdue_by_reason: { station_busy: '1' } } : null });
       }
       if (args.has('cursor') && expired) return json({ code: 'expired' }, 409);
       const start = Number(args.get('cursor') ?? 0);
@@ -99,6 +106,7 @@ async function run(browser, width) {
     }
     if (path.endsWith('/request-research')) {
       assert.equal(req.method(), 'POST');
+      if (expiredVersion) return json({ code: 'stale' }, 409);
       assert.equal(req.postDataJSON().evaluation_ref, revised ? 'b' : 'a');
       requested = true;
       return json({ request_ref: 'r1' }, 202);
@@ -150,9 +158,27 @@ async function run(browser, width) {
     revised = true;
     await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
     await dialog.getByText(/判定已从/).waitFor();
+    assert.equal(await dialog.getByText('2 / 2').count(), 1);
+    assert(await dialog.getByRole('button', { name: '收起原文' }).isVisible());
+    assert(await dialog.getByText(/已检查 100 条/).isVisible());
+    expiredVersion = true;
+    await toggle(dialog, '登记研究');
+    await dialog.getByText('刷新核对').waitFor();
+    assert(await dialog.getByRole('button', { name: '登记研究', exact: true }).isDisabled());
+    expiredVersion = false;
+    await toggle(dialog, '刷新核对');
+    await dialog.getByText('刷新核对').waitFor({ state: 'hidden' });
+    assert(await dialog.getByRole('button', { name: '登记研究', exact: true }).isEnabled());
     await page.keyboard.press('Escape');
     await dialog.waitFor({ state: 'hidden' });
     assert(await card(0).evaluate(el => el === document.activeElement));
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await page.getByText(/有新作品或判定更新/).waitFor();
+    assert(await card(0).isVisible());
+    await page.getByText(/有新作品或判定更新/).click();
+    await card(0).waitFor({ state: 'hidden' });
+    await card(1).waitFor();
+    assert.equal(await page.getByText(/有新作品或判定更新/).count(), 0);
     await toggle(page, '团队表现');
     await card(3).click();
     await dialog.getByText('阅读达标·建议换封').waitFor();
@@ -208,6 +234,7 @@ async function run(browser, width) {
     assert.equal(await page.locator('article').count(), 2);
     await save(51).click();
     await card(51).waitFor({ state: 'hidden' });
+    await page.waitForFunction(() => document.activeElement?.getAttribute('data-profile') === 'p0');
     member = 'other';
     await page.reload();
     await page.getByText('当前范围没有收藏').waitFor();
@@ -215,6 +242,11 @@ async function run(browser, width) {
     await toggle(page, '数据概览');
     await dialog.getByText('外部评论与研究').waitFor();
     assert.equal(await dialog.getByText(/管理 · 回放/).count(), 0);
+    await dialog.getByText(/达到抽检条件的作品占比 60.00%/).waitFor();
+    await toggle(dialog, '切换到全部样本');
+    await dialog.getByText(/当前范围 · 全部样本/).waitFor();
+    await toggle(dialog, '返回原筛选');
+    await dialog.getByText(/当前范围与筛选 · 只看精选/).waitFor();
     await toggle(page, '关闭');
     await dialog.waitFor({ state: 'hidden' });
     admin = true;
@@ -222,12 +254,29 @@ async function run(browser, width) {
     await toggle(page, '数据概览');
     await dialog.getByText(/管理 · 回放/).waitFor();
     await shot('summary');
+    await dialog.getByText('全部领域 · 逾期一天以上的原因').click();
+    await dialog.getByText('工位忙碌 · 1 个计划').waitFor();
+    await toggle(dialog, '仅看到期');
+    await dialog.getByText(/等待补采的作品/).click();
+    assert(dueRead);
+    await dialog.getByText(/回执编号 receipt/).waitFor();
+    assert.match(await dialog.getByRole('link', { name: '前往采集任务' }).getAttribute('href'), /run=run&domain=one/);
     await toggle(dialog, '关闭');
     await dialog.waitFor({ state: 'hidden' });
+    await card(5).waitFor();
+    secondDomain = false;
+    await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
+    await card(5).waitFor({ state: 'hidden' });
+    await card(1).waitFor();
+    assert.equal(await card(5).count(), 0);
     permission = false;
     await card(1).click();
     await page.getByText(/当前访问权限已经变化/).waitFor();
     assert.equal(await page.locator('article').count(), 0);
+    permission = true;
+    await toggle(page, '刷新当前范围');
+    await card(1).waitFor();
+    assert.equal(await card(5).count(), 0);
     assert.deepEqual(errors, []);
     console.log('PASS mock ' + width);
   } catch (error) {

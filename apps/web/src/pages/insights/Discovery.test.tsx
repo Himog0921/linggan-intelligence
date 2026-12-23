@@ -92,3 +92,37 @@ it('历史回放未完成时不伪报空结果', async () => {
   expect(await screen.findByText(/正在建立每日发现/)).toBeVisible();
   expect(screen.queryByText(/没有符合条件的作品/)).toBeNull();
 });
+
+it('概览单列高评作品的固定样本线和按当前规则检查的作品', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response({
+    external_tier: {}, own_perf_tier: {}, cover_ctr_tier: {}, high_comments: '18', high_sampled: '11', checked: '8',
+    admin: { overdue_by_reason: { station_busy: '9' }, latest_run: { run_ref: 'r', stage: 'failed', error_code: 'source_missing' } },
+  })));
+  const summary = await api.summary('', new AbortController().signal);
+  expect(summary).toMatchObject({ high: '18', highSampled: '11', checked: '8' });
+  expect(summary.admin).toMatchObject({ overdue: { station_busy: '9' }, run: { failure: 'source_missing' } });
+});
+
+it('补采重试要求同一计划的安排回执，不能将错误对象或未确认结果显示为成功', async () => {
+  const send = vi.fn().mockResolvedValueOnce(response({ plan_ref: 'wrong', status: 'scheduled' }))
+    .mockResolvedValueOnce(response({ plan_ref: 'p', status: 'failed' }))
+    .mockResolvedValueOnce(response({ plan_ref: 'p', status: 'scheduled', next_attempt_at: '2026-12-08T16:00:00Z' }));
+  vi.stubGlobal('fetch', send);
+  await expect(api.retryPlan('p')).rejects.toThrow();
+  await expect(api.retryPlan('p')).rejects.toThrow();
+  await expect(api.retryPlan('p')).resolves.toBe('2026-12-08T16:00:00Z');
+});
+
+it('团队表现按两条轴独立保留改判，不把点击变化误写成阅读变化', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response({
+    ...note, source_kind: 'own_publication', allowed_actions: ['bookmark', 'publication'], external_tier: null,
+    previous_tier: 'read_qualified', own_perf_tier: 'read_qualified',
+    previous_cover_ctr_tier: 'cover_weak', cover_ctr_tier: 'cover_excellent',
+    last_material_change_at: '2026-12-08T16:00:00Z', view_count: '5000', cover_ctr_bps: 2700,
+  })));
+  const item = await api.detail('one', 'a', new AbortController().signal);
+  expect(item).toMatchObject({
+    performance: 'read_qualified', previous: 'read_qualified', previousCover: 'cover_weak', coverTier: 'cover_excellent',
+    changed: '2026-12-08T16:00:00Z',
+  });
+});
