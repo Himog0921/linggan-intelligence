@@ -920,6 +920,29 @@ mod tests {
     }
 
     #[test]
+    fn selected_up_to_supports_5001_known_ids_only_as_all_public() {
+        let mut spec = serde_json::json!({
+            "contractVersion":PRODUCER_TASK_SPEC_VERSION,
+            "taskId":"11111111-1111-4111-8111-111111111111",
+            "collectionRunRef":"22222222-2222-4222-8222-222222222222",
+            "source":"scheduled", "platform":"xhs", "pageType":"note_detail",
+            "target":{"contentExternalId":"note-1"},
+            "capabilitiesRequested":["comments"], "maximumQuota":30,
+            "commentLimit":30, "commentMode":"all_public",
+            "acquireMedia":"not_requested", "riskPolicy":SERVER_LEASED_RISK_POLICY,
+            "stopConditions":["maximum_quota"],
+            "incrementalCommentBudget":{
+                "knownCommentIds":(0..5001).map(|i| format!("id-{i}")).collect::<Vec<_>>(),
+                "newUniqueLimit":30, "maxScrollRounds":50, "maxDurationSeconds":180,
+            }
+        });
+        let decoded = parse_producer_task_spec(&spec.to_string()).unwrap();
+        assert_eq!(decoded.raw()["incrementalCommentBudget"]["knownCommentIds"].as_array().unwrap().len(),5001);
+        spec["commentMode"] = serde_json::json!("sample_30");
+        assert!(parse_producer_task_spec(&spec.to_string()).is_err());
+    }
+
+    #[test]
     fn reply_and_search_instructions_cannot_become_target_identity() {
         let base = serde_json::json!({
             "contractVersion": PRODUCER_TASK_SPEC_VERSION,

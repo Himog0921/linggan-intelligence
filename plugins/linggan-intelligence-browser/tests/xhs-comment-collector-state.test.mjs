@@ -937,3 +937,15 @@ test('visible XHS empty prompt ends both manual comment modes without a scroll',
   assert.equal(scan.total, 0);
   assert.equal(scan.stopReason, 'collector_complete');
 });
+
+test('selected all-public traversal keeps 5001 baseline IDs and counts only first new replies', async () => {
+  const { boundedNewCommentSelection, normalizeIncrementalCommentBudget } = await import('../src/platforms/xhs/commentCollector.js');
+  const knownCommentIds = Array.from({ length: 5001 }, (_, index) => 'old-' + index);
+  const budget = { knownCommentIds, newUniqueLimit: 30, maxScrollRounds: 50, maxDurationSeconds: 180 };
+  assert.throws(() => normalizeIncrementalCommentBudget(budget, 'sample_30'));
+  assert.deepEqual(normalizeIncrementalCommentBudget(budget, 'all_public').knownCommentIds, knownCommentIds);
+  const baseline = knownCommentIds.slice(0, 30);
+  const repeated = baseline.map((commentId) => ({ commentId }));
+  const replies = Array.from({ length: 6 }, (_, i) => ({ commentId: 'r-' + i, parentCommentId: baseline[0], level: 2 }));
+  assert.deepEqual(boundedNewCommentSelection([...repeated, ...replies, ...replies], { ...budget, knownCommentIds: baseline }), replies);
+});
