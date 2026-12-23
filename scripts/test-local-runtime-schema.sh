@@ -56,6 +56,9 @@ for name in ['verify_no_unreconciled_returned_response','prepare_historical_comm
   if '  apply_migration_once "0195_observation_transition_immutable" ' not in prefix:
    raise SystemExit('missing pre-upgrade migration')
   print(prefix.replace('migrate() {','migrate_before_content_understanding() {',1)+'}')
+  boundary='  apply_migration_once "0294_material_and_creation_sources" '
+  prefix=body[:body.index(boundary)]
+  print(prefix.replace('migrate() {','migrate_before_insights() {',1)+'}')
   boundary='  apply_migration_once "0232_retire_comment_research_v1" '
   prefix=body[:body.index(boundary)]
   print(prefix.replace('migrate() {','migrate_before_comment_cutover() {',1)+'}')
@@ -105,11 +108,11 @@ DELETE FROM linggan_ai_batch_item_control WHERE item_ref IN ('00000000-0000-4000
 COMMIT;
 SQL
 echo 'External migration guard distinguished unsettled responses from terminal unknowns.'
-if ! psql_in_container < "$project_root/scripts/sql/opportunity-v2-a1-proof.sql" > "$proof_dir/opportunity-v2-a1.log" 2>&1; then
-  cat "$proof_dir/opportunity-v2-a1.log" >&2
+if ! psql_in_container < "$project_root/scripts/sql/insights-retirement-proof.sql" > "$proof_dir/insights-retirement.log" 2>&1; then
+  cat "$proof_dir/insights-retirement.log" >&2
   exit 1
 fi
-cat "$proof_dir/opportunity-v2-a1.log"
+cat "$proof_dir/insights-retirement.log"
 fresh_database="$proof_database"
 psql_in_container -c "CREATE DATABASE ${fresh_database}_cutover" >/dev/null
 proof_database="${fresh_database}_cutover"
@@ -150,11 +153,24 @@ SQL
   exit 1
 fi
 grep -Fq 'Retired comment research stage tables must be empty' "$proof_dir/cutover-nonempty.log"
+migrate_before_insights > "$proof_dir/cutover-before-insights.log" 2>&1
+psql_in_container < "$project_root/scripts/sql/insights-retirement-seed.sql"
 migrate > "$proof_dir/cutover-apply.log" 2>&1
 migrate > "$proof_dir/cutover-repeat.log" 2>&1
+psql_in_container < "$project_root/scripts/sql/insights-retirement-proof.sql"
 psql_in_container > "$proof_dir/cutover-assertions.log" 2>&1 <<'SQL'
 DO $$
 BEGIN
+ IF (SELECT count(*) FROM linggan_creation_source_withdrawal sw
+     JOIN linggan_creation_idea_box i USING(idea_ref,domain_ref)
+     JOIN linggan_creation_work w ON w.work_ref=i.anchor_work_ref AND w.domain_ref=i.domain_ref
+     JOIN linggan_creation_revision r ON r.revision_ref=w.current_revision_ref AND r.work_ref=w.work_ref
+     JOIN linggan_ops_member m ON m.member_ref=w.created_by_member_ref
+     WHERE m.email_normalized='upgrade@example.invalid' AND r.document->>'title'='保留草稿'
+       AND r.document->>'ideaRef'=sw.idea_ref::text) <> 1
+ OR NOT EXISTS(SELECT FROM linggan_automation_readiness_transition
+     WHERE signal_key='opportunity_card_queue' AND signal_revision=2 AND to_state='unknown')
+ THEN RAISE EXCEPTION 'Personal draft or retired alert migration failed'; END IF;
  IF (SELECT count(*) FROM linggan_ai_task task JOIN linggan_ai_control control USING(task_key)
      JOIN linggan_ai_command command USING(command_ref)
      WHERE task.task_key IN ('comment_study','comment_problem_resolution','comment_problem_pair_review')

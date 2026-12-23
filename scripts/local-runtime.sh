@@ -720,6 +720,7 @@ apply_migrations() {
   apply_migration_once "0296_insights_profiles" "$project_root/database/migrations/0296_insights_profiles.sql"
   apply_migration_once "0297_insights_comment_plans" "$project_root/database/migrations/0297_insights_comment_plans.sql"
   apply_migration_once "0298_insights_updates" "$project_root/database/migrations/0298_insights_updates.sql"
+  apply_migration_once "0299_retire_weekly_selection" "$project_root/database/migrations/0299_retire_weekly_selection.sql"
 }
 
 case "$command_name" in
