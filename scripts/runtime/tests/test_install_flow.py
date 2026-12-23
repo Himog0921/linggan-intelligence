@@ -150,6 +150,21 @@ class InstallFlow(unittest.TestCase):
         self.assertEqual(self.state["head"], "a" * 40)
         self.assertFalse(any(row[0] == "git" and "fetch" in row for row in self.trace))
 
+    def test_only_the_final_insights_cleanup_may_wait_for_reader_verification(self):
+        self.environment.update(PGOPTIONS="-c default_transaction_read_only=on", PGCONNECT_TIMEOUT="5")
+        migrations = self.runtime / "database/migrations"
+        for name in ("0298_insights_updates", "0299_retire_weekly_selection"):
+            (migrations / (name + ".sql")).write_text("-- synthetic migration name only\n")
+        self.state["applied"] = "0131_ai_gen1_provider\n0140_ai_gen1_writing"
+        self.assertNotEqual(self.execute(script="sync.sh").returncode, 0)
+        self.state["applied"] += "\n0298_insights_updates"
+        result = self.execute(script="sync.sh")
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertIn("0298 验证期", result.stdout)
+        self.assertEqual(json.loads((self.support / "runtime-identity.json").read_text())["migrationHead"], "0298_insights_updates")
+        (migrations / "0300_unrelated.sql").write_text("-- synthetic migration name only\n")
+        self.assertNotEqual(self.execute(script="sync.sh").returncode, 0)
+
     def test_build_failure_does_not_replace_the_last_installed_pin(self):
         self.support.mkdir(exist_ok=True)
         pin = self.support / "runtime-target-revision"

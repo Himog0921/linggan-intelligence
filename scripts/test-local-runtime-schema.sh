@@ -155,7 +155,12 @@ fi
 grep -Fq 'Retired comment research stage tables must be empty' "$proof_dir/cutover-nonempty.log"
 migrate_before_insights > "$proof_dir/cutover-before-insights.log" 2>&1
 psql_in_container < "$project_root/scripts/sql/insights-retirement-seed.sql"
-migrate > "$proof_dir/cutover-apply.log" 2>&1
+LINGGAN_INSIGHTS_M4=reconciled migrate > "$proof_dir/cutover-m3.log" 2>&1
+[[ "$(psql_in_container -Atc 'SELECT max(migration_id) FROM linggan_local_schema_migration')" == 0298_insights_updates ]]
+migrate > "$proof_dir/cutover-m3-repeat.log" 2>&1
+[[ "$(psql_in_container -Atc "SELECT EXISTS(SELECT FROM linggan_opportunity_v2_decision) AND EXISTS(SELECT FROM linggan_creation_source_withdrawal)")" == t ]]
+echo '0298 upgrade and restart kept legacy objects and protected withdrawals pending reconciliation.'
+LINGGAN_INSIGHTS_M4=reconciled migrate > "$proof_dir/cutover-apply.log" 2>&1
 migrate > "$proof_dir/cutover-repeat.log" 2>&1
 psql_in_container < "$project_root/scripts/sql/insights-retirement-proof.sql"
 psql_in_container > "$proof_dir/cutover-assertions.log" 2>&1 <<'SQL'
@@ -368,6 +373,7 @@ DO $$ BEGIN
  THEN RAISE EXCEPTION 'upgrade_created_work_or_egress'; END IF;
 END $$;
 SQL
+  LINGGAN_INSIGHTS_M4=reconciled migrate > "$proof_dir/upgrade-m4.log" 2>&1
   migrate > "$proof_dir/upgrade-repeat.log" 2>&1
   psql_in_container -Atc 'SELECT row_to_json(snapshot) FROM upgrade_proof.snapshot()' > "$proof_dir/upgrade-repeat.jsonl"
   cmp "$proof_dir/upgrade-after.jsonl" "$proof_dir/upgrade-repeat.jsonl"

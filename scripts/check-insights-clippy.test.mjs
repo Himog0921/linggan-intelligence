@@ -12,7 +12,7 @@ function diagnostic(path, level = 'warning', primary = true) {
 }
 
 test('classifies only primary diagnostic spans in the requested paths', () => {
-  for (const path of ['crates/intelligence/src/insights.rs', 'crates/intelligence/src/insights/read.rs', 'crates/intelligence/tests/material_time_postgres.rs', 'crates/evidence/src/insights_plans.rs', 'apps/api/src/local_web/insights_api.rs', 'apps/worker/src/insights.rs']) {
+  for (const path of ['crates/intelligence/src/insights.rs', 'crates/intelligence/src/insights/read.rs', 'crates/intelligence/tests/material_time_postgres.rs', 'crates/evidence/src/insights_plans.rs', 'apps/api/src/local_web/insights_api.rs', 'apps/worker/src/insights.rs', 'apps/worker/src/discovery.rs', 'crates/evidence/src/incremental_comments.rs', 'crates/evidence/tests/support/collection_station.rs']) {
     assert.equal(classify(diagnostic(path))[0].target, true, path);
   }
   assert.equal(classify(diagnostic('crates/evidence/src/lib.rs'))[0].target, false);

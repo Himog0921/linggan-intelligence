@@ -6,6 +6,8 @@ import { isAbsolute, relative, resolve, sep } from 'node:path';
 
 const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const targeted = [
+  /^apps\/worker\/src\/discovery\.rs$/,
+  /^crates\/evidence\/(?:src\/incremental_comments|tests\/support\/collection_station)\.rs$/,
   /^crates\/(?:intelligence|evidence)\/src\/insights(?:\.rs$|_|\/)/,
   /^crates\/intelligence\/tests\/(?:insights_|material_time_)/,
   /^apps\/api\/src\/local_web\/insights(?:\.rs$|_|\/)/,

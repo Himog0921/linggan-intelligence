@@ -121,7 +121,7 @@ elif tool == "docker":
     if "to_regclass('linggan_ai_executor_current')" in sql: print("1,1")
     elif "'ai-drain-snapshot.v1'" in sql: print(json.dumps(state["snapshot"]))
     elif "SELECT count(*) FROM linggan_model_invocation" in sql: print(state["snapshot"]["runningInvocations"])
-    elif "SELECT migration_id FROM" in sql: print("0131_ai_gen1_provider\n0140_ai_gen1_writing")
+    elif "SELECT migration_id FROM" in sql: print(state.get("applied", "0131_ai_gen1_provider\n0140_ai_gen1_writing"))
     else: fail()
     sys.exit(0)
 elif tool == "psql":
