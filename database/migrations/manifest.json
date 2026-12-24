@@ -1,0 +1,1928 @@
+{
+  "schemaVersion": 1,
+  "production": [
+    {
+      "id": "0001_scope_001_capture_evidence",
+      "sha256": "a0deb8d5bf6cbd3bc0b8343691167fe02170abe7469f7ba270017dada442cd98"
+    },
+    {
+      "id": "0002_local_001_discovery",
+      "sha256": "26ae29e0e00bddd2804aebc5576e8868936af746858e61cc24769579333ecdbe"
+    },
+    {
+      "id": "0003_local_trusted_producer",
+      "sha256": "ac8f5f75c7f568c54dcf8fa987ee90bc01f55b9724c8257bb8434b5083f0f567"
+    },
+    {
+      "id": "0004_plugin_runtime_all_capabilities",
+      "sha256": "a90a5a329771ec077dd2efd00562c71c19a93c84e776afd233c1de28132afca9"
+    },
+    {
+      "id": "0005_collection_observation_target",
+      "sha256": "8e44c7ece64a4f4f867e86e7048e737d8c970f6c1168c615c7b3a74a1bc73895"
+    },
+    {
+      "id": "0006_collection_acquisition_chain",
+      "sha256": "c887b1b8f79631d964e76dd27550466069642aac124bb5c1c4e81acbb017dcd2"
+    },
+    {
+      "id": "0007_execution_station",
+      "sha256": "9f8327b1bde41f007588c7abeb55aa56f026f6318286c3d43f9554ea2b7c001b"
+    },
+    {
+      "id": "0008_collection_risk_pause",
+      "sha256": "6a6cd31eb682ba0f56151da76cc5503d4a7ff89d726b6165a046a45bcb4dd4e5"
+    },
+    {
+      "id": "0009_work_order_station",
+      "sha256": "d736909d5c8b323b26532f4200cac3c89e394d653e7bc34e415f29c48ab22991"
+    },
+    {
+      "id": "0010_work_order_lease",
+      "sha256": "bd337fd75edabedbf340ee38fe253ffd9ba09a9d0ab5a07977e761a8a1565042"
+    },
+    {
+      "id": "0011_execution_gate",
+      "sha256": "03e4e727554eedf7f2fc9afa17b50403ed5faa7b4ab87182c4e35015eb374b57"
+    },
+    {
+      "id": "0012_target_monitor_schedule",
+      "sha256": "4e054a2533c3027b1598c779c130c8075f1ba8537cc22f3b08da13f744543845"
+    },
+    {
+      "id": "0013_drop_execution_gate",
+      "sha256": "e6cd97e129bf51c2d10d59674e13518adbbe30d3077b4d227a0da26a2a621848"
+    },
+    {
+      "id": "0014_target_group",
+      "sha256": "dc28b59fdd4e48ab44cb63eb2588a41d02581cfc005f89c582b0328ea6d28fd7"
+    },
+    {
+      "id": "0015_material_projection",
+      "sha256": "fc16779f2e7907370f8ad7aaeaf5af9f871cd06f12c17b3a9f805f03e7cca1f3"
+    },
+    {
+      "id": "0016_material_social_lanes",
+      "sha256": "4f05e57595fea00e04ef0e529ae2478f2564a7d41ef4bd245291f2cdb3ab6d58"
+    },
+    {
+      "id": "0017_material_media_projection",
+      "sha256": "d332e23d8c6566b25ed2302b698b4603508282c9072e447228ba5085671671c4"
+    },
+    {
+      "id": "0018_material_discovery_lane",
+      "sha256": "18dbd2af0a620fbba18a022e00896f81364cae99c28a1caebc45e8246f751d13"
+    },
+    {
+      "id": "0019_work_order_lease_task_sequence",
+      "sha256": "76a7a9c0527e3114c348f2c00adf9b487cf47fc5be82a803e1df60d8ea26e7dd"
+    },
+    {
+      "id": "0020_observation_runtime_automation",
+      "sha256": "4927864d3ce6e36d777f8804d7b3d18d67c7afbcbb7695fe520320c39140ebb4"
+    },
+    {
+      "id": "0021_discovery_cover_media_acquisition",
+      "sha256": "cefbc14f5e32a8d7999414f6deaf935803b38d07cd30c06b9647e060d9a5d324"
+    },
+    {
+      "id": "0022_material_deepening_scope",
+      "sha256": "7a78e2d374e12bbb01fd1434302f8b656685ea25d6a055c5bbe6652c26edc7e4"
+    },
+    {
+      "id": "0023_material_engagement_and_media_components",
+      "sha256": "0b4b6ae98cf345b7788236fa7b595b1fe75d22ce7b4ce08a1024333cff5c0e1c"
+    },
+    {
+      "id": "0024_media_processing_runtime",
+      "sha256": "644b670c2c073336ceb175cca375d800b2634b48497babe681da1d76370ea16d"
+    },
+    {
+      "id": "0025_comment_current_projection",
+      "sha256": "64fd9474647834358f8d2d4f1c25e4345e26a3ff79dbfc53a7846915576b0885"
+    },
+    {
+      "id": "0026_work_resource_read",
+      "sha256": "08712c71e9b6f97d270739649a7c264da2f115315bef90fabaedded50cf774bd"
+    },
+    {
+      "id": "0027_unified_media_resource",
+      "sha256": "70f09bf56fda491665fad0b5c3c534c74da3516fe65ad66416cae140ddee3100"
+    },
+    {
+      "id": "0029_author_avatar_media",
+      "sha256": "72ce163e6696c8e32d543a42b3b786f07067af6713af15798d215ab58dea3b8f"
+    },
+    {
+      "id": "0030_comment_image_media",
+      "sha256": "6f3913dca8ca9bb0cb025dea76cfe2222a39407c4a17898b438d20b355fa2c81"
+    },
+    {
+      "id": "0031_topic_workspace",
+      "sha256": "cd7e6a33c5c9203d2fcddc88d246aaa16b2a9de4bebfda21123978315ee6297b"
+    },
+    {
+      "id": "0032_author_profile_avatar_media",
+      "sha256": "0e1b3511c8f306c95d3ca6a829d83362dddeeec42e65114f77ae746b59325b32"
+    },
+    {
+      "id": "0033_dispatch_failure_recovery",
+      "sha256": "d5a24915664c1660eb0a46ff302c9c324c95b11c5c3d9804269ab02b09b10ecb"
+    },
+    {
+      "id": "0034_collection_control_closure",
+      "sha256": "a45cfab5a9e9ee31ab221655ba662bacf9794fdb148ee9da0e54a5e7baed9a0c"
+    },
+    {
+      "id": "0035_claimed_station_auto_acceptance",
+      "sha256": "feed87adc4fe8090975a0c1150b08d862c0975e80ed71bcb88188053ea7e3a36"
+    },
+    {
+      "id": "0036_monitor_scheduling_clarity",
+      "sha256": "0b2d3c9ed8525d27ce3cac56d620596210d41512b6acaad0cc98c803c1b84c47"
+    },
+    {
+      "id": "0037_collection_scheduler_scale",
+      "sha256": "e1a9acf277243391032263a24a900771b5e8b3d967890e7c4b58d82632c5a4b0"
+    },
+    {
+      "id": "0038_detail_only_material_scope",
+      "sha256": "a748e3c810b85b523e490e4ac202569e024024f4be4b09f32ca824dedd867cc7"
+    },
+    {
+      "id": "0039_comment_research",
+      "sha256": "ef0aa3871b16d450bbf7b4d4517d494a2fb12bd47b738434aeccffabe5cc5051"
+    },
+    {
+      "id": "0040_model_pi",
+      "sha256": "28d7d4da0ebfb819adcd7391fe09957b426d459540a306ea06fa7fdc3553dcf7"
+    },
+    {
+      "id": "0041_observation_domain",
+      "sha256": "fcfd652a961dd3daf406dafe471c0200504fac578fc1aefff48488c00afa4b7a"
+    },
+    {
+      "id": "0042_keyword_monitoring_lifecycle",
+      "sha256": "14523e2c86aef9dee90c020292cd178ddb619bee4cd906d495d14c0fc184c98d"
+    },
+    {
+      "id": "0043_comment_daily",
+      "sha256": "97edeed4a7b9bdc9bb361a461da672e2c5ab02f3859b17ad0262d8791bad8b8f"
+    },
+    {
+      "id": "0044_cross_industry_comment",
+      "sha256": "998a48e8d837b3c26a5da8671dc27582479a571fe707cfc24ff9bf90b14cca90"
+    },
+    {
+      "id": "0045_deep_archive_recovery",
+      "sha256": "27b926f404593fd4a65cd88c63afe6e62996281496e8899342c9c647cbf6c349"
+    },
+    {
+      "id": "0046_keyword_sampling_policy",
+      "sha256": "0ea9693b10339a101a57884630667b490074979ba2bc87244dff4d0fbf92f9c6"
+    },
+    {
+      "id": "0047_collection_detail_failure_boundary",
+      "sha256": "bf925085f968c6711ff5a81cda9feeddc2468870a54c33ca37aecd16341b7aeb"
+    },
+    {
+      "id": "0048_comment_intelligence",
+      "sha256": "2ed806e50dbc85fa3d6ceaaffcd3041136a303e9532237953355043161d57b88"
+    },
+    {
+      "id": "0049_comment_research_runtime",
+      "sha256": "cf785869372b2b7f21c7c3f24abf2dec1a69a8ce4c2caf8a24406f09a909f032"
+    },
+    {
+      "id": "0050_comment_research_automation",
+      "sha256": "7020d3f0ac14dad37b4b48e875c6281db53254055439bfb378e664c24a072e35"
+    },
+    {
+      "id": "0051_comment_problem_vectors",
+      "sha256": "6a98390562fddbf12ba3aa2f20cca4da5d0241950a6c9f91a9060121af86b5b5"
+    },
+    {
+      "id": "0052_work_order_expiry",
+      "sha256": "0ba764ba9572970a01fefcc2d131841380bd098a8fa13ee4f78828337227e336"
+    },
+    {
+      "id": "0053_comment_research_rules",
+      "sha256": "cdb74cf0ba35d7728c01371bc1ac4a444c135eeed688b51da65540d0dc27b71b"
+    },
+    {
+      "id": "0054_comment_auto_policy",
+      "sha256": "e19d2a3114844ef4b9659114c1dd7dffd16ac56f22ae2c260674a4d7a8a17434"
+    },
+    {
+      "id": "0055_comment_research_replay",
+      "sha256": "84b607087b851d4441714b9149900d3609db5d90937ff848143b4f1a850fcebb"
+    },
+    {
+      "id": "0056_comment_semantic_atoms",
+      "sha256": "fcf77d24e490e7c9ece8607c863bbefef8f3c9d405c01c2ff61909d017653f8d"
+    },
+    {
+      "id": "0057_comment_local_recovery",
+      "sha256": "288365af7fd34f6f1028ad419722effc6bbcbfd482e1450a6a18575f50678653"
+    },
+    {
+      "id": "0058_comment_field_repair",
+      "sha256": "080bc1587173b8132381946ed8f1274660836c3bf3c28dc656a7aaed208e979a"
+    },
+    {
+      "id": "0059_comment_replay_continuity",
+      "sha256": "4c966906a2bb860598ad85dc8133aec72da5e1e8cbce00613f515a9a0ce00d57"
+    },
+    {
+      "id": "0060_comment_topic_associations",
+      "sha256": "44bb6fa928fc510a4b971734a2eba6172ad50b72231fe1fadceae27b2a1034f5"
+    },
+    {
+      "id": "0061_material_retirement",
+      "sha256": "686599343c3834d6e3fd2272b8586b9912511f30b86e6b2cee8bf866d460eb48"
+    },
+    {
+      "id": "0062_human_moment",
+      "sha256": "3a73097e1dff8f84936c55c11eb1d298ce8107cf38692f913d5f71512eaa7e45"
+    },
+    {
+      "id": "0063_content_author_attribution",
+      "sha256": "a1dec4b672503155c7737f07156299ff778856419f2caf5e927f9a2a9722153b"
+    },
+    {
+      "id": "0064_account_observation_normalization",
+      "sha256": "e8f63a154b374df953903536005b2781e49017561136b6728489603ff2c2107c"
+    },
+    {
+      "id": "0064_comment_research_kernel",
+      "sha256": "a480b18eb91e57093a024f4df94717acd427f345f58d1251d51de92cf7f36728"
+    },
+    {
+      "id": "0065_comment_research_vector_candidates",
+      "sha256": "436f5660d5c21fdc72b43ad4569de6fc431ffbcf16a33835c32606eccaef62e2"
+    },
+    {
+      "id": "0066_comment_research_change_signals",
+      "sha256": "f9b74242250140332631da476f37de848b6559425df9ee39426eb026fc59b2c7"
+    },
+    {
+      "id": "0067_comment_research_run_item_lease",
+      "sha256": "2c1769230b180ed3c8eb8a187a7c38d1766082ce72473b043c1c97cd38e39210"
+    },
+    {
+      "id": "0068_comment_research_problem_resolution",
+      "sha256": "4b9c1a0296a6bf74fbd5d696cce1eeb39a7f20e420d6e9761a535484bccd77ce"
+    },
+    {
+      "id": "0069_comment_research_v1_cutover",
+      "sha256": "3178d20d12f996bf60cf08afdc65ea47907a7cd9f2e8cf8a049a7fc4578fe783"
+    },
+    {
+      "id": "0070_comment_research_v1_derivation_head",
+      "sha256": "5b5532707ee9e36032df9ba264ad64d257fc1c2b02c3b15cb63cdee693f2a29d"
+    },
+    {
+      "id": "0071_cross_industry_sampling_provenance",
+      "sha256": "ba24cf62474209df5c501df9ef997cbb618630f222815be745d67f215f614999"
+    },
+    {
+      "id": "0072_cross_industry_sample_lane",
+      "sha256": "e6f106cfdfb6b4eca76b33178edc8bf6da44b4684f51b33cd80472b40d3519e8"
+    },
+    {
+      "id": "0073_cross_industry_sample_observation",
+      "sha256": "9c9f8d238532d37324a5d224ea60823651f297583b1596b4bd03cd71fdef3906"
+    },
+    {
+      "id": "0074_cross_industry_detail_scope",
+      "sha256": "9ef28be4428c613c6ef725ecabfea42a1c92e4b4d4fc1894c94e59fdf7afd1c7"
+    },
+    {
+      "id": "0075_local_embedding_001",
+      "sha256": "bf7ddec3c51d79bceacdf1f80de9a3f06cc54b1a253db428e059ef779989c897"
+    },
+    {
+      "id": "0076_monitor_rule_slots",
+      "sha256": "07e90340a0ca47f9937888a2eb58e6fcacaff56050216e8ec84f096255c2d581"
+    },
+    {
+      "id": "0077_comment_research_voice_read_index",
+      "sha256": "90f2414ddf7f12c39c2e23e1cf1e123894930c3d4674ee0eb46595960ab13391"
+    },
+    {
+      "id": "0078_monitor_rule_owns_its_schedule",
+      "sha256": "2d228ee74fb466260b3cc36a3883119c43e4ea46b8e2e3579c93ba47be75e144"
+    },
+    {
+      "id": "0079_cross_industry_sample_detail",
+      "sha256": "9e1a81b48c92e8013ff043dd7ea99c6be9bfcff403e5a6b9b085f45ea49e48e8"
+    },
+    {
+      "id": "0065_account_observation_bootstrap",
+      "sha256": "7b375e7b0ad786aa45d3b4ab83b3843f34a2fe88c9599a3c4b5cc95afeb990d6"
+    },
+    {
+      "id": "0080_scheduler_admission_failure_reasons",
+      "sha256": "80c834d059386f772e662e459fbe41abec6ed4227fe163080a52284bb0e4fac5"
+    },
+    {
+      "id": "0081_comment_research_fingerprint",
+      "sha256": "5c46d92bf0d8ef2ae453570605d63cbf51a00a8fbb179020f8141a820e1ba849"
+    },
+    {
+      "id": "0082_comment_research_execution_recovery",
+      "sha256": "16c4458dea19ee5faeb24c7017860b18b61eb0b448ec987cccfddb0f0929153c"
+    },
+    {
+      "id": "0083_comment_research_cross_run_resolution_retry",
+      "sha256": "be2bb61fbd766e47b209186b837e6e56e20e4584e055ee8a6c57554720d93e43"
+    },
+    {
+      "id": "0084_comment_research_problem_resolution_v2",
+      "sha256": "da5673d1a64bf470a09b1c6ecc15c56a86500822e83c7397badbfe75613f0f3a"
+    },
+    {
+      "id": "0085_comment_research_problem_pair_evaluation",
+      "sha256": "631acb353568569f7b315b0b682654e095f13c77d0852f3bfdd0af4e4ccac74b"
+    },
+    {
+      "id": "0086_comment_research_v2_backlog_recall",
+      "sha256": "5435cd7e28c9e8bb7421c9c8659b4460ea462e30b3adff72e419b7cba8d5bd22"
+    },
+    {
+      "id": "0087_cross_industry_detail_comment_policy",
+      "sha256": "1b5ea42c8360714f0da7ae2425df61d74d2afa94c421b28a66fba378043e2a5a"
+    },
+    {
+      "id": "0088_media_processing_concurrency_policy",
+      "sha256": "fa33e15b88b98226914302e6adeb250242710479851b17eaecb1864879c2cbef"
+    },
+    {
+      "id": "0089_detail_page_session_replay_safety",
+      "sha256": "7b7e5160467e8533cb213bbda1a71c661d63fd461aceb6a43528cb68f7dbe226"
+    },
+    {
+      "id": "0090_detail_page_grant_recovery_and_risk_cooldown",
+      "sha256": "a6d5e5e8ed230bacd6d03b2175f61bd263c2b48e04eb6be710df078a7771acff"
+    },
+    {
+      "id": "0091_ocr_content_layering",
+      "sha256": "c7b8390696dc02bcff0a494cbfb55077ea6773a4f9c8109dd116cc7d6d99d770"
+    },
+    {
+      "id": "0092_detail_page_session_recovery_boundary",
+      "sha256": "836095cc3923684684a1d22b6f38171692cadbee5c748e3f5cf004e387d701ad"
+    },
+    {
+      "id": "0093_capture_delivery_rejection",
+      "sha256": "aaaecf81357c2d4b63719e9729b4e8787b0fab38c0b96953b597850bb69e443e"
+    },
+    {
+      "id": "0094_corpus_evidence_read_recovery",
+      "sha256": "5557cd2dfa4b48426caa230d72742b56d5dd7bc5f85ca53acc953aec1b57fd4b"
+    },
+    {
+      "id": "0095_detail_page_url_rejection",
+      "sha256": "8daf8717a6eb55887dd4b83f92f1c79c93b7a42156e272bc04ceacb112797eb8"
+    },
+    {
+      "id": "0096_detail_page_session_lane_delivery_identities",
+      "sha256": "5bca0b9c770f16ebeed7f510fa0080e7cde07687dfb11bc485fe6b9da8d462eb"
+    },
+    {
+      "id": "0097_collection_execution_input_eligibility",
+      "sha256": "4163a67a9b8556460c816818e5e96829f825610a1ecb0a32550c9b0ab1b43237"
+    },
+    {
+      "id": "0098_scheduler_tick_steps_and_readiness",
+      "sha256": "1933b8978c73c094f8e41c04d119021c17a25483ba71c0d7751af7556e1ba310"
+    },
+    {
+      "id": "0099_collection_selector_health",
+      "sha256": "31bd088d59d027abceceef3584aba221803795a576cda21cb462e1f5466baf4f"
+    },
+    {
+      "id": "0100_collection_hot_path_indexes",
+      "sha256": "a26c7006e1c210f226ab8e432651b949f0456ca99055dc41df055b1e6a52dc6c"
+    },
+    {
+      "id": "0101_collection_command_reason_vocabulary",
+      "sha256": "fda3711ea7bb38af6bb5a6a28264a39ac0c04024aef3e6feeb931e07a9b074c1"
+    },
+    {
+      "id": "0102_cross_industry_creator_directory",
+      "sha256": "972ece37c29d79a2a5a9f37cfe3dd4fe71a25446a9884873fb014d36dc7ba8e4"
+    },
+    {
+      "id": "0103_domain_membership_and_usage",
+      "sha256": "4345fbd8ed530f5a5184fb9a44d42b32e4702e150ec3301896750a2b7eb80001"
+    },
+    {
+      "id": "0104_unified_domain_schema_cleanup",
+      "sha256": "3a75ffdc34bf60cb69f8a9b8d04cfa3cd6c4207522083a122aeedbb9ac1f3788"
+    },
+    {
+      "id": "0105_reply_disposition_requalification",
+      "sha256": "bef9c6cee526068148daddbaeb863c03a5a232bce74bbdf9604f32a53338ec38"
+    },
+    {
+      "id": "0106_reply_disposition_quota_requalification",
+      "sha256": "184f91bff325cf335424df212874a53a621169fa388d6b29290c70a5260e0773"
+    },
+    {
+      "id": "0107_comment_study_productization_schema",
+      "sha256": "783f4cfc863c21a4c69c98a952c501ab42831ab2767352397dbb68f83515e23e"
+    },
+    {
+      "id": "0108_comment_study_policy_constraints",
+      "sha256": "03bf03bbfa7306e0d057679ddab34a75ff7df7bac65b47ea859534428323cd0e"
+    },
+    {
+      "id": "0109_comment_study_start_constraints",
+      "sha256": "db95120c91848258350a4e7b5b3ec410eb2993a842cd60b81fd606f0b2f130b6"
+    },
+    {
+      "id": "0110_comment_study_request_snapshot_constraints",
+      "sha256": "4535f009ef26a519cc43d7e4ce25de7502e2c149152b37f0107dc36e26836894"
+    },
+    {
+      "id": "0111_comment_study_pair_failure_state",
+      "sha256": "f049b0a879fba8e24fae0644107157cfc94ca3d7009a3752c53200f14d74241d"
+    },
+    {
+      "id": "0112_comment_study_membership_revision",
+      "sha256": "d5dc1988cb8045e8f6f06ac79cb21f2d931c72095e877b156cb22a06558998aa"
+    },
+    {
+      "id": "0113_creator_patrol_detail_follow",
+      "sha256": "8b4aa5eb9a78ab904ad949bbfff510de3cf5a6d9b66e29d8f382c91941914715"
+    },
+    {
+      "id": "0114_comment_study_effective_head",
+      "sha256": "1277983de7f53a301f721401c70d1b5eba9340abf930fb2ccd90f0f9df3fab69"
+    },
+    {
+      "id": "0115_creator_discovery",
+      "sha256": "b935e46868c90819235981749a680ff1a5ae9eb0d5ba69cb9d51e5521c4aed7c"
+    },
+    {
+      "id": "0116_topic_map",
+      "sha256": "6d87e950cb1341c0c30397d26a3ea09feddca6e383a3aadd4a87810ac5be463e"
+    },
+    {
+      "id": "0117_topic_map_research",
+      "sha256": "84528ecb0f4f88791d4f6bde33beccdb609dc46326e6b4dc88b2d5c305f7cb5c"
+    },
+    {
+      "id": "0118_topic_map_structure",
+      "sha256": "cb769810af69e7d6b70b79579379514bc371e64400e2b2fbe75cf3f6bb98e0b1"
+    },
+    {
+      "id": "0119_topic_map_collection_search",
+      "sha256": "f205b6a644cdf46296aadb4d73a68b639d34ee00e4764fbefc765ef2e7c57e74"
+    },
+    {
+      "id": "0120_topic_map_core",
+      "sha256": "2675fc250e5b496b48ba89360e542dc0946021faefd059d2ff21da9d9a722fdf"
+    },
+    {
+      "id": "0121_topic_map_manual_alternative",
+      "sha256": "a3d2141098cdf3fbab9cd67e405e8ad27c99c5eb071564814e4012f5f06b5102"
+    },
+    {
+      "id": "0122_comment_like_library",
+      "sha256": "34be42c8c56fd4ee621a592ffeb7f72f8e4ea2a10589ae6a26bf943b1c30157b"
+    },
+    {
+      "id": "0123_ops_ledger",
+      "sha256": "0b7269401ea713c939db2669e29834c84a7a9a34ae66e9933f0395b4201af361"
+    },
+    {
+      "id": "0124_ops_publication_cover",
+      "sha256": "d879223368b2a1f2023384c40b6cc6c94ca4a959ee3ec9a09712c2c96fac5b3c"
+    },
+    {
+      "id": "0125_collection_single_run",
+      "sha256": "0413aa2357eadb2ba382509f16f37220adb01b4a2e358eb794b14c85466a73b5"
+    },
+    {
+      "id": "0126_ops_target",
+      "sha256": "92ce85c849d586be51bcc07781e0dc384f9c2df8ae91fc6ed85c589e874fdaaa"
+    },
+    {
+      "id": "0127_content_workbench",
+      "sha256": "2aaaa89d8251971e55734177c7816ab0e06a5d4935593d1c63eeab0114ea9dc6"
+    },
+    {
+      "id": "0128_content_workbench_ai",
+      "sha256": "52c0cb171926e8c46a077d2a52d3ba93ecf337c9022779b0caaa4c9fb110eafd"
+    },
+    {
+      "id": "0129_note_material_hashtags",
+      "sha256": "7d1cdc0786e217ef500b3a2b7b31e47971fd48da110b41c64c617f99117baa05"
+    },
+    {
+      "id": "0130_note_material_snapshot",
+      "sha256": "eeed1797b3f748dfe2dd5e58fd3eba354ae957891ba37f8815f4301953418350"
+    },
+    {
+      "id": "0131_ai_gen1_provider",
+      "sha256": "235332ca3ee7ad73ba9d0079d0943b387e6e64acfd20b809643aed2b3b73c259"
+    },
+    {
+      "id": "0132_ai_gen1_control",
+      "sha256": "55eea68854ef7052c691a22c3285d51e3e0beb12f7934b60c685fc2169d730b2"
+    },
+    {
+      "id": "0133_ai_gen1_skill",
+      "sha256": "0642f95501a9ac56a5d62f969503b24ea658c47ad8041e96f8b4cdd651bc3408"
+    },
+    {
+      "id": "0134_ai_gen1_task_config",
+      "sha256": "77a9ac05b37d2cf310859301c30d47d2dc1374400c67ea7d5d735a946a17a31c"
+    },
+    {
+      "id": "0135_ai_gen1_batch",
+      "sha256": "2c558c20d84167b2dc7a649a6be180afe2a37be27b889ac126cf3a5d3402cff8"
+    },
+    {
+      "id": "0136_ai_gen1_skill_binding",
+      "sha256": "ee0c19ddb4df3e08fe3dab3b3b114fdfd74d815d5c017667d9c9a57a8d5e1411"
+    },
+    {
+      "id": "0137_ai_gen1_round",
+      "sha256": "7262239689e3369bd64c18e4103d7e430aa51c805f4625916767c64a013285ae"
+    },
+    {
+      "id": "0138_ai_gen1_invocation",
+      "sha256": "b7568a12dc7b1c41bbfabaa423a469aff2783a01b25c3673880a264e5185ec43"
+    },
+    {
+      "id": "0139_ai_gen1_executor",
+      "sha256": "d541b2003337d9d50b4591f69760cfae0c78cec2cb3d4e7b56a3f9c2e8b09d6f"
+    },
+    {
+      "id": "0140_ai_gen1_writing",
+      "sha256": "d0b3dcf47816e38aa7b8c6187106a2ce4649dfdd6d1b3a6e4b8f311fa1f57af3"
+    },
+    {
+      "id": "0141_ai_gen1_legacy_settings",
+      "sha256": "ffbd53baf7aab446f1dd6fefe5df9c7d8405b47a44e182d014d68c2b7376d01d"
+    },
+    {
+      "id": "0142_ocr_adoption",
+      "sha256": "baad716a89398d3e923838028358db7e6189f66c79408c4502287f8b75498057"
+    },
+    {
+      "id": "0143_ocr_quality_audit",
+      "sha256": "11d316460ceb7d49b27751efe4b2382b88a1a068f86784f427771bbdf30bdb6c"
+    },
+    {
+      "id": "0144_ocr_manual_recognition",
+      "sha256": "de82e4ddabe0e9045165a01e3e32ab2ae24625853def47934907c66d0fc12990"
+    },
+    {
+      "id": "0145_ocr_manual_human_adoption",
+      "sha256": "49ba4e27a8923ea2e12fefee6e209797aa5d0e7e09b7c299e6ae11e236dbbfbc"
+    },
+    {
+      "id": "0146_research_dossier_v2",
+      "sha256": "0f3e2ce3720363d8510c448df66a06fb907a955e83817ba9d011d36b4c063881"
+    },
+    {
+      "id": "0147_comment_study_full_context",
+      "sha256": "be742f93edfa4b46e5a2fe5485fc17f1531dc14bd9265fc1fe52204d045857f9"
+    },
+    {
+      "id": "0148_dossier_consumer_contracts",
+      "sha256": "5da3a82504c2a64bf66bb313550390023aa4b771a21df6577d1ef06e8edc7195"
+    },
+    {
+      "id": "0149_target_inspector_comparison",
+      "sha256": "176f85ab2b82e92d6387e26ce3b7de0eb46f3a99be79b14cf266d83b187a27a4"
+    },
+    {
+      "id": "0150_collection_run_comment_target",
+      "sha256": "efb60e2d266d9c6e9b162a335ff5e30dafc38ac508260c069172865911c93ea4"
+    },
+    {
+      "id": "0151_ops_team_auth",
+      "sha256": "9d53a01d644a411732ebebfcdfaa1e368065aca15693150d93800561205ba054"
+    },
+    {
+      "id": "0152_ops_team_responsibility",
+      "sha256": "1c6dd919d67963923c111ae6e6eac70fc5b0803512e9f819ba2d7da12d44a6fc"
+    },
+    {
+      "id": "0153_ops_first_admin_bootstrap",
+      "sha256": "8e8362c4054807dfae8111fa39ff57c78e8baab11bc6a31788bb6c554ffb310d"
+    },
+    {
+      "id": "0154_ops_native_write_model",
+      "sha256": "5a4f88da478309e57e6a82b6f71e8a8ec1479d50975679f587f27aa3194eb8ef"
+    },
+    {
+      "id": "0155_ops_native_publication_date_precision",
+      "sha256": "b6e8b231ff84fe03b2fbdf2b128c62253ddd04cac50ec948557d452203a7ad9f"
+    },
+    {
+      "id": "0156_ops_publication_sync_request",
+      "sha256": "0df347c29292746f66b3790adb550f216f8ff9eda74542d43d862aae23dbb3ed"
+    },
+    {
+      "id": "0157_ops_publication_execution_locator",
+      "sha256": "c246316f9d17eb6a36826a335b14f07f9aa3f0422f3a3ea871799eb037a8e5cd"
+    },
+    {
+      "id": "0158_ops_account_responsibility_command",
+      "sha256": "ff14b0152e86a07c0bbde7f346d6e5c32aaefdf96929db2a0d229fbf99024581"
+    },
+    {
+      "id": "0159_ops_member_deactivation",
+      "sha256": "3c525adbd09e4613c4f3c55ad3c2b4476d3db85525af647eddb15852d643c5c3"
+    },
+    {
+      "id": "0160_ops_exact_publication_work_scope",
+      "sha256": "51443fd0a45ee6333307bccead087f51a8596f68090c1e48416e2d77ea5ed505"
+    },
+    {
+      "id": "0161_ops_exact_publication_detail_session",
+      "sha256": "807a85e5fea9ca5c7b8a1f2f793e14c6e4e665948bb118b9df4902ee9b31cbe3"
+    },
+    {
+      "id": "0162_ops_publication_execution_input_eligibility",
+      "sha256": "d8507a2380c2fd0664f097384a963f0da8a9b479ea9c7b6eecbd38a0346823fe"
+    },
+    {
+      "id": "0163_ops_publication_material_projection",
+      "sha256": "a9c653b1b8299a5444508bff312b428b070bc19f4ad126e6db33582013f5a53e"
+    },
+    {
+      "id": "0164_ops_publication_field_adoption",
+      "sha256": "7a129d08af79844dfa7e7ac81ff84f6c39af8c7e1d5c088d7798452dd295ed24"
+    },
+    {
+      "id": "0165_ops_publication_media_projection",
+      "sha256": "452a475e293a6ac9e5091bcbc2bdaee7cdc028310bd0a35b9a2415703647f2eb"
+    },
+    {
+      "id": "0166_collection_command_reason_ops_publication_scope",
+      "sha256": "0527700d451f623f9f2da0f7d1d26397d2c678ec3ccdfe4cad0ed46f6c9d42b6"
+    },
+    {
+      "id": "0167_ops_historical_owner_resolution",
+      "sha256": "913b4cb63d2b5691e4066cceecc6ef24fb229d9cbcc13c09d6a6f93b166fba4c"
+    },
+    {
+      "id": "0168_dossier_ocr_cleanup",
+      "sha256": "faffca9b3d77b05d357ce06ceac9648b459f45bedcf0181b84f727ee324a408d"
+    },
+    {
+      "id": "0169_ai_manual_skill_activation",
+      "sha256": "30fda8fea7601b015de26c38ef134cf0964fe85a32ccc07d258b126817746993"
+    },
+    {
+      "id": "0170_ai_prompt_versions",
+      "sha256": "ead2ac3107aecf22bc43ee741a8e6ba5a4923d578b534cfdde9be6a829127136"
+    },
+    {
+      "id": "0171_ai_writing_comparison_prompts",
+      "sha256": "cd7c43dee8c48104c7c717fd9b84a600b0ec480cd4c6be48e79f1cea658074c8"
+    },
+    {
+      "id": "0172_research_method_settings",
+      "sha256": "a61d48f82a66a5ba2a2993d46a257637ea371d3167efe776a4241dd7800eeb5f"
+    },
+    {
+      "id": "0173_creator_research_execution",
+      "sha256": "3b6ef6a4216fb8909b4222ff52c26cff80a1ce4778640f826ca3ff2c742a14f5"
+    },
+    {
+      "id": "0174_comment_research_execution",
+      "sha256": "bdae6d81022c6dbd23ed377eaea33d990984e77843edfb4729b0c049fe45e0ec"
+    },
+    {
+      "id": "0175_creator_account_research",
+      "sha256": "cf22a796a5aadf9885ae76634a3d4fc7521600ca039d6fce1c5133402a5e4472"
+    },
+    {
+      "id": "0176_topic_research_execution",
+      "sha256": "dd019ba116f8ff4562472b8bfbd1f679869df06a1758a37b1297ba3c0469fbd1"
+    },
+    {
+      "id": "0177_comment_problem_workflow",
+      "sha256": "666f26ea80dc6971af6842ec4adb194b02b14973bd045ade27dfa47b000638eb"
+    },
+    {
+      "id": "0178_creator_manual_annotations",
+      "sha256": "992cb159ff42a84ec7a87c8f21b66abe8efb918eb7cc68a75fe62ca1531cd94d"
+    },
+    {
+      "id": "0179_retire_research_relations",
+      "sha256": "15f3892fc84fd69b0a18e11139ffa5cc8269e6aa3504108e71c8cc3d263ec5f8"
+    },
+    {
+      "id": "0180_creator_preview_discovery_only",
+      "sha256": "f0d02df36b6b6f1da0c2bcb234e8a1c0ff8bcbf94056d8eb5a328a8d75e910f7"
+    },
+    {
+      "id": "0181_creation_assets_s1a",
+      "sha256": "2a1dc416bd0bebe4fe239e71b3f96584251ccb1d476dc2209720888e6a7b201d"
+    },
+    {
+      "id": "0182_creator_read_indexes",
+      "sha256": "22f919c808aa35420308912810d397eaabfefe578f9b3f00147b116265270110"
+    },
+    {
+      "id": "0183_creation_experience_s1b",
+      "sha256": "718a56fe600f348059845eca79c7386a794403a299d4d22e98089740e0972abc"
+    },
+    {
+      "id": "0184_creation_idea_boxes",
+      "sha256": "69b10d5d985a004be0cc430fdd65ebff0238f6f6b5f5bca42299073b708b2aa3"
+    },
+    {
+      "id": "0185_creation_title_task",
+      "sha256": "058344a4fa949e8704f08e071bf725c9ae257e951072e6b56d89713dd9d52ede"
+    },
+    {
+      "id": "0186_creation_publication_links",
+      "sha256": "bdfbc5f78c25a6ac37718a08315978a3906e70a323e21a9b6b128531c62e775a"
+    },
+    {
+      "id": "0187_creation_ai_monthly_budget",
+      "sha256": "c80c2f11d0d2e49b7ed7d7ae5844035aa7bc0056ed4d019e2ccc948ab6cbd85c"
+    },
+    {
+      "id": "0188_creation_structural_templates",
+      "sha256": "48d5252927ca8dca8406bc95a061ecbf66ef0363dd9451c325d6942c39787953"
+    },
+    {
+      "id": "0189_creation_title_dispatch",
+      "sha256": "cf8fe7273fedb4593b92f198ce38fb2ab5b5d9963ef78b35650420d08eedbdc0"
+    },
+    {
+      "id": "0190_creation_ai_experience_material",
+      "sha256": "804dfc5d00d429e28d48a4a166cdb0870b9144060b6f91e3d5cffb837e646ecb"
+    },
+    {
+      "id": "0191_note_analysis",
+      "sha256": "a8054ad0918e6700f2edcec63e12b496d471154860d01729afe6580c2a8e7cb8"
+    },
+    {
+      "id": "0192_reset_image_recognition",
+      "sha256": "b8be6e60616c155af93c4f3ccbefdb691c067e6455c08842ae713accb7b60882"
+    },
+    {
+      "id": "0193_creation_desk_positions",
+      "sha256": "0b3db4c8c60ea294fae84ff1bf8fabbecd531014dafbee16e9e6d5f338dc3a92"
+    },
+    {
+      "id": "0194_creation_styles",
+      "sha256": "6aedda7baae5912dc41cf9a69d87829bb2fb2966204ae148c1a25552b2583657"
+    },
+    {
+      "id": "0195_observation_transition_immutable",
+      "sha256": "de099353cd383c8c38d3d0f7e09f759c896d3c6fa417d916428d10202a5a22a9"
+    },
+    {
+      "id": "0196_content_understanding",
+      "sha256": "0516bc60bdddb3fcd1d1c1491f0ffa8c67edf2da32b584a916685e209a672fff"
+    },
+    {
+      "id": "0197_ops_team_offboarding",
+      "sha256": "f3f5c81a4f23552fec3b0704731c0d5ddc9518db6d23f9204f18205a96a19e35"
+    },
+    {
+      "id": "0198_content_understanding_deep",
+      "sha256": "fe6ffaa904caa4c5d25e30dfb256208102c27bd3718495810f49389ecd9b90ad"
+    },
+    {
+      "id": "0199_content_understanding_model_deep",
+      "sha256": "ebb9f2c7d819a6ad1fa859b997de3a4a4f4cdc44950193d24941eb120956e0d6"
+    },
+    {
+      "id": "0200_topic_research_automation",
+      "sha256": "26f7b1809c87d33765ee189960631e702a5b19663c9fd0b031c17023f8db378c"
+    },
+    {
+      "id": "0201_topic_angle_handoff",
+      "sha256": "4e58d739792709899b18826f3d96c94a25444931b933641243f168422afa2b8e"
+    },
+    {
+      "id": "0202_topic_core_merge_prompts",
+      "sha256": "12567f03e26e252e80bdf111b103ac0a453393e637a3d63c2d2da091e8ba4731"
+    },
+    {
+      "id": "0203_opportunity_metric_definition",
+      "sha256": "1ee95ccf113986d88f0fb142d937dbd23a2bbc835dbfbd5bc3d9f277b6a51943"
+    },
+    {
+      "id": "0204_opportunity_comment_eligibility",
+      "sha256": "2ad6bda83580a4c3093f1c0ad6cc56e4fad1a4d1e641bc5b9fba3e15ee64feb2"
+    },
+    {
+      "id": "0205_opportunity_problem_taxonomy",
+      "sha256": "8e7a8ce8026c21b48f8a146dc941e115c834e8f07f5faebd29f44a29fdbe3294"
+    },
+    {
+      "id": "0206_comment_platform_time",
+      "sha256": "031971ac03e20ce747079860986de332807a1b52ff9ff811d8fb1cab1959df7e"
+    },
+    {
+      "id": "0207_topic_single_pass",
+      "sha256": "8826b56d67ec365d3109be066d222f6267cfffaa22932c7c3c2b09cd810a1da7"
+    },
+    {
+      "id": "0208_comment_platform_time_day_precision",
+      "sha256": "4ae1cddcac9aeff504f07ef2abe18ae3a366ee796535e4b35df0be81c852a7bf"
+    },
+    {
+      "id": "0209_comment_display_time_suffix",
+      "sha256": "43bc61e4ee5fd8f394492cd920efdee7e7e9baa938297c8a4c38df16311310d4"
+    },
+    {
+      "id": "0210_comment_display_agreement_skips_iso",
+      "sha256": "a159d37671a012f0db38063730c24ab3f7e04a76c38871c8ea75c4ac13913a01"
+    },
+    {
+      "id": "0211_opportunity_comment_mentions",
+      "sha256": "a59bf98fe1110037507c6a9db31f4581d4b82847e44f2370320c01e2f64cd49a"
+    },
+    {
+      "id": "0212_opportunity_platform_time_as_of",
+      "sha256": "f09b6c6ee065c5f95da1d2fbb4bd9c18ba552dbae2c428960af92469ced75aeb"
+    },
+    {
+      "id": "0213_opportunity_problem_metric_period",
+      "sha256": "ab38158b2465f1a2adef299ec78372d1b810c37440c5243f079f85d5dc545c6d"
+    },
+    {
+      "id": "0214_content_understanding_offline_recovery",
+      "sha256": "80e6c91db5fa3eae34d23d1d8ac09d991855592f9ca93f5aa36a4bae5c675eb6"
+    },
+    {
+      "id": "0215_opportunity_creator_problem_density",
+      "sha256": "b8a6a54f6de2edff554d7f4cb633150fdb249c331a160ba2783f794fcc332396"
+    },
+    {
+      "id": "0216_content_understanding_core_revision",
+      "sha256": "097f35fdc449c22e8d428e04fd452d7580fc71e3b11e50893e8631f00ec2455b"
+    },
+    {
+      "id": "0217_opportunity_card_read_model",
+      "sha256": "a2ab38f0da68e73226d9b791a1efbc6c40cdbcb24b0c82c860b32ec4806b34e9"
+    },
+    {
+      "id": "0218_opportunity_author_observation_time",
+      "sha256": "fb01a9d861b72d9da193a0f27ce70bb2fbf11250fbce20223dcbef64afb02403"
+    },
+    {
+      "id": "0219_comment_current_safe_observation",
+      "sha256": "7bd129b708dcf89348b4e1786c3cec5fa2415e4c8c0bca0fab4e88a5b0d516e7"
+    },
+    {
+      "id": "0220_opportunity_valid_work_anchor",
+      "sha256": "956536086dd9b73f857628de6bbfc0eaf309bcbada11d94633d797fb10605beb"
+    },
+    {
+      "id": "0221_opportunity_restriction_trigger_owner",
+      "sha256": "2e51fb89ea2a1df6e8a871b8c41ae56942d129525ca2b8bb55b7b6ebac4252fb"
+    },
+    {
+      "id": "0222_historical_image_inventory",
+      "sha256": "fe708de1a048635688031fbdde4918b54985c2e01485e0b2ed384c8ca550acd2"
+    },
+    {
+      "id": "0223_opportunity_card_period_index",
+      "sha256": "90cd1f884fae6c84b319541f25bac5bb0cf6d4f043758c32bcaa95998679b48b"
+    },
+    {
+      "id": "0224_content_understanding_deep_v2",
+      "sha256": "ec289038c34c5b0804370950cc98b6cd35cd6ae6bf1ecaa590e239fbc93a9071"
+    },
+    {
+      "id": "0225_content_understanding_deep_outcome",
+      "sha256": "c995e0e64983c8c70984aa62cc5c934d820a425bcaa4951672277a03624934e3"
+    },
+    {
+      "id": "0226_ai_connection_billing_pause",
+      "sha256": "26687d1eaf49ad905f1f9f843467bd36c86516670e3e16052c9539cc08068ca6"
+    },
+    {
+      "id": "0227_opportunity_exclusion_precedence",
+      "sha256": "8bebb429d541fef62f63481c57ae6668bf7b4e8bd5464d9700781c39fadc571f"
+    },
+    {
+      "id": "0228_content_understanding_automation",
+      "sha256": "be890f1d908c8cc973d81836b8046bf09e2cee3dab39d72290f27b8b4c147957"
+    },
+    {
+      "id": "0229_retire_note_interpretation",
+      "sha256": "06b9d2d5281a90895069d2d9321be5cf78a68a4149168bcde5b536eaabfe70f7"
+    },
+    {
+      "id": "0230_comment_understanding",
+      "sha256": "7962bc54a0648300f998f0a430e77feeba22a06f2d3f4c323e3694d0ae33dc76"
+    },
+    {
+      "id": "0231_comment_problem_consolidation",
+      "sha256": "f42c38fb4be7a97b27c5789d6293ca54ae21a8cf50735f7da699761821dff435"
+    },
+    {
+      "id": "0232_retire_comment_research_v1",
+      "sha256": "3f73099afbf42abe94594ff0550cc6d193d0506ad1ba638c79aa9c2621d08169"
+    },
+    {
+      "id": "0233_comment_problem_withdrawn_source",
+      "sha256": "e1d6dfdc4dd715f33ca2ce7dde1a8e762afc015e896ee5e48779a4386d50ae34"
+    },
+    {
+      "id": "0234_ops_content_lens",
+      "sha256": "9363a349d029aa97b593a3d9413873a5d4c1fd6a32097e9f22ea3006558cec6a"
+    },
+    {
+      "id": "0235_ops_title_label",
+      "sha256": "9cbc74a534dd22eb1e6403572ce7e9eebf555c9c3cd83fc5d3059509219a8e9f"
+    },
+    {
+      "id": "0236_ops_lens_settled_primary",
+      "sha256": "f429cddb1292bce963aa08a570b1b79a4166e483eb5b2d1a5d636708208d9e4c"
+    },
+    {
+      "id": "0237_creation_member_authorship",
+      "sha256": "00643fe22c76d6548b11bedb0a0601c931f00835a5ea67684d39e8a21a9995b5"
+    },
+    {
+      "id": "0238_creation_publication_member",
+      "sha256": "320e7bc9ac6f2d5ce8437b356beda3c1556c43b3a9a5b86d834d100c1919cc2c"
+    },
+    {
+      "id": "0239_comment_research_automation",
+      "sha256": "a506aa99a7114f885f574a60b2f0134918ce6f0eac2172d39c830907c60388b7"
+    },
+    {
+      "id": "0240_ops_lens_refresh",
+      "sha256": "fe9b8a844c22bcfec95260b8060058f4b78a3a8bef94b2fc30e6a62b33ea5c78"
+    },
+    {
+      "id": "0241_comment_selection_submission",
+      "sha256": "f7aa23982c3d480c0ec432316175617939bae374abb7046462de8b00bf504ea4"
+    },
+    {
+      "id": "0242_creation_template_labels",
+      "sha256": "1a40959739122017d414515b8cc2a4708ac68dfe08d68cfe42eca84858eab573"
+    },
+    {
+      "id": "0243_creation_evidence_templates",
+      "sha256": "1d18700a4b92d6705502ffd966d285ea2f7e8f7c8786b6b7adbd03848ec76a01"
+    },
+    {
+      "id": "0244_creation_template_replication_skill",
+      "sha256": "9923732559810cc69b5f90b284effdd38e01ed947d65e4d676aead30175cf8a8"
+    },
+    {
+      "id": "0245_opportunity_card_queue_age",
+      "sha256": "29364d973eb22526f1aac90aa7506f2cb222edf0e533218645908ed1fe949f55"
+    },
+    {
+      "id": "0246_operating_directions",
+      "sha256": "bdf8c9ad188d85b98c3a29caef5c279d47eb93bcc425cc9ccf1667d9f6ce288a"
+    },
+    {
+      "id": "0247_ai_returned_response",
+      "sha256": "eee4881afd4db5cbea151f15a5a472101dbaa59e09ac96a2145eadca77237b0c"
+    },
+    {
+      "id": "0248_operating_direction_generation",
+      "sha256": "0117a9e7bdbe030249bc0890087f03da723ae5e9c1ddd631ed8b31db625d77a6"
+    },
+    {
+      "id": "0249_automation_readiness_ledger",
+      "sha256": "97e20d4fc3aa37c41e13341734120b7ba521357b2a6bfa8747ebdda4f0c795ed"
+    },
+    {
+      "id": "0250_retire_topic_review_stages",
+      "sha256": "011437f79419b8864160a2300685013c8a5e05e6e8467b3d09f6cbe06ae861fe"
+    },
+    {
+      "id": "0251_topic_assignment_catalog",
+      "sha256": "db5e49d5195c2f69ca73af12510ac869115e4d21ee324ff987ea30919a9dc0d0"
+    },
+    {
+      "id": "0252_comment_problem_definition_vector",
+      "sha256": "4889485ef56af461eb0c811784542fc730466c124e0804753bb4fbc817125f26"
+    },
+    {
+      "id": "0253_ops_team_administration",
+      "sha256": "6fa390e4e57af375118e027c97841577ea6d97d07493063faf4e44b15972ebbb"
+    },
+    {
+      "id": "0254_public_browser_pairing",
+      "sha256": "af028f52d789dda879727dff3f8ca817ab57ea2811d386d4604d56ef4bd8c2d7"
+    },
+    {
+      "id": "0255_ops_manual_cover_click_rate",
+      "sha256": "c2e79925b96f7da0b45e90ab24d906854c22bccb73dd317d8911ba5679939498"
+    },
+    {
+      "id": "0256_ops_publication_operator_edit",
+      "sha256": "e65b2a143e4202a62f9249d47201f51b5a72848e97454ab1e50cc0eb910c8dbb"
+    },
+    {
+      "id": "0257_opportunity_v2_snapshot_and_decision",
+      "sha256": "8f1c9c7ff6def4d78d5a2f65bf9325c4223584d4cf42a3c00e062770777b20f8"
+    },
+    {
+      "id": "0258_opportunity_v2_refresh_sources",
+      "sha256": "062432031f155b13c42e434741defe0630613fb4521d6c3267f2417b989ece16"
+    },
+    {
+      "id": "0259_collection_history_queue_projection",
+      "sha256": "f8a71824e91af4fd74698ffc3e45b47f7ad059af349a01362c5c84151f36f2e5"
+    },
+    {
+      "id": "0260_opportunity_v2_selection_week",
+      "sha256": "c41e6460d1c9afe262d6068a0c383d732169a8959e0af60fd85c2d8e90630a47"
+    },
+    {
+      "id": "0261_opportunity_v2_page_snapshot",
+      "sha256": "3571dfe8cc9487cd095bab64b9530c42fa6ce15a0382e6b179cc4991777f3c1b"
+    },
+    {
+      "id": "0262_ops_team_daily_rollout",
+      "sha256": "030b4e72299b5c1661c09488c72d6dd2ccc62458e7febc787ec9cf8fb5c6ae6a"
+    },
+    {
+      "id": "0263_ops_daily_push_cards",
+      "sha256": "2607d2b88fa4ba036bc9b39dac1b6290c22ed4781f375fd1950acc438aeee291"
+    },
+    {
+      "id": "0270_comment_research_incremental",
+      "sha256": "59e61bf2eee977ca952125de9dc9000cc61538508dc554b452742d4e10c84dc6"
+    },
+    {
+      "id": "0271_comment_consolidation_registration",
+      "sha256": "905c4a242c6267b29360666de49045d06e072603afc4af9d47600914e484d96a"
+    },
+    {
+      "id": "0272_opportunity_v2_commands",
+      "sha256": "e71a08fcf19014dee8d842190cad8a8822328a8464cf94dbfbd50fe4e4dd4acb"
+    },
+    {
+      "id": "0273_ops_publication_detail_session_source",
+      "sha256": "87ee194533c6d70511a7226760bb740833dfe68bd9c19737304c83e2977a86a0"
+    },
+    {
+      "id": "0274_ops_account_profile_and_sync_target",
+      "sha256": "5ec84c7ade8e604581526b69a96aaf2b0e8503a2d782bb66c820dd6ec7e75501"
+    },
+    {
+      "id": "0275_ops_imported_account_status",
+      "sha256": "fd46b084d3c62948d166535e0802ba5e63873fe3b585c22966addd70349bfd0b"
+    },
+    {
+      "id": "0276_topic_assignment_unit",
+      "sha256": "8f5688fd58b26f66835c699eae119f3b8a877d3c4e87ffb5d5a3fd82fc3a9804"
+    },
+    {
+      "id": "0277_topic_work_research_points",
+      "sha256": "1f5124fe7e97337e1b01efe4aa79757e5251069ba718aea1e055d45276586848"
+    },
+    {
+      "id": "0278_ops_execution_input_eligibility",
+      "sha256": "bbd515f28ee36f2f6bc48b8082f6f7305744a9f015db5bfc4eb1cba251548a97"
+    },
+    {
+      "id": "0279_automation_readiness_webhook_channel",
+      "sha256": "67894f1c4b3e0017618575471b319fadd077af3a925355785c8a5c4b9e9655e9"
+    },
+    {
+      "id": "0280_retire_opportunity_v1",
+      "sha256": "0125826bd761529b1b4b73c4d676bf0b38800dd2b3d8a889a36b9a44cfd99cc8"
+    },
+    {
+      "id": "0281_opportunity_v2_multi_member_claim",
+      "sha256": "017bc2eed0a9204305ba377e8b0d721fc1ad59d13d58d3ba55e5b1416bcbb909"
+    },
+    {
+      "id": "0282_optimize_comment_problem_current_view",
+      "sha256": "34a7a8189ddf7290f72c55c9c84caf302614db345621eee6303df3d72cab82fd"
+    },
+    {
+      "id": "0283_topic_pool_multi_source_candidates",
+      "sha256": "225f321cdd7760496dc2c8e99adb699d9a0f2a0fbc8114dd7282088a668c2474"
+    },
+    {
+      "id": "0284_opportunity_v2_decision_multi_source",
+      "sha256": "8ad0bd23180a6f5310ae0c860d85ddf7e82292b69251869054a4ac7af06bf816"
+    },
+    {
+      "id": "0285_topic_g4_shadow",
+      "sha256": "4e986e6f1f8f3b9a7fcb8114ebbee7e8ea05eefdbaa581e0b6e6d1c59cbcdaab"
+    },
+    {
+      "id": "0286_topic_g4_work_queue",
+      "sha256": "df180e90d6f75d3b56b4f5af8054febf925011549ff3106d64de8814f63f3057"
+    },
+    {
+      "id": "0287_optimize_opportunity_v2_read_indexes",
+      "sha256": "b79ce9e546537ee69c5825ecc646f4cd66bd9139b734536fe9a65d8653dde7c3"
+    },
+    {
+      "id": "0288_opportunity_v2_outcome_feedback",
+      "sha256": "8607b7ba5875b60305e83bc4c4b3ee4c5dddd0e09179900047046285ee68abab"
+    },
+    {
+      "id": "0289_note_jobs",
+      "sha256": "9fe2f7279656b85b76cc8221bec3717ef8e2121a82f89efb34ca33c2afcdb367"
+    },
+    {
+      "id": "0290_cli_team",
+      "sha256": "defefe26072cd5552dda4900c83e4b209d50387d243d50097d43a294635c85b0"
+    },
+    {
+      "id": "0291_ops_douyin_detail",
+      "sha256": "441ddd87b9954d0727e1af627a7596313343e0cfbb1086d18b90a22774719b03"
+    },
+    {
+      "id": "0292_cli_keyword_run",
+      "sha256": "e63a8d1c5e49464d4946bde13bf39f8fd9cbae9c7e9dc87897dd7dd77733dc72"
+    },
+    {
+      "id": "0293_xhs_slider_observation",
+      "sha256": "7e4332ea790d028f57e5b33ecf99466979921ef408705f906da197f0691862d2"
+    },
+    {
+      "id": "0294_material_and_creation_sources",
+      "sha256": "112aca2f78c1b45c61937750b358d3c3862f687fc512123418b54ceddd7ca16a"
+    },
+    {
+      "id": "0295_insights_identity",
+      "sha256": "e2cc9312d2e2e72e4f1aa5f8b2f15e5420aee0125048f019723e6a95d31724e4"
+    },
+    {
+      "id": "0296_insights_profiles",
+      "sha256": "8929fdfb765af7d35caa805485e04d49930596d9fa55db2177c107139c30c4b5"
+    },
+    {
+      "id": "0297_insights_comment_plans",
+      "sha256": "a2e3be42d610076e541354639c5f5fc2b7949088843f6907509bc6bb7f61d671"
+    },
+    {
+      "id": "0298_insights_updates",
+      "sha256": "5bf791bbc7b93c99bee166d4030154865ee14e86cafc488f7afe35d87a95058d"
+    },
+    {
+      "id": "0299_retire_weekly_selection",
+      "sha256": "d8e36d9c330a87942ed05bd4d3428714029cbaab07971a8c757653a351c751fd"
+    },
+    {
+      "id": "0300_comment_relationship_evidence",
+      "sha256": "9e463b5432be1780fff4b90125fa1f798fb9e6817f8a2e1f5c9d0dbcf77d31ab"
+    }
+  ],
+  "fixtures": {
+    "apps/api/src/local_web/full_schema_fixture.rs": {
+      "embedded": [
+        "0001_scope_001_capture_evidence",
+        "0002_local_001_discovery",
+        "0003_local_trusted_producer",
+        "0004_plugin_runtime_all_capabilities",
+        "0005_collection_observation_target",
+        "0006_collection_acquisition_chain",
+        "0007_execution_station",
+        "0008_collection_risk_pause",
+        "0009_work_order_station",
+        "0010_work_order_lease",
+        "0011_execution_gate",
+        "0012_target_monitor_schedule",
+        "0013_drop_execution_gate",
+        "0014_target_group",
+        "0015_material_projection",
+        "0016_material_social_lanes",
+        "0017_material_media_projection",
+        "0018_material_discovery_lane",
+        "0019_work_order_lease_task_sequence",
+        "0020_observation_runtime_automation",
+        "0021_discovery_cover_media_acquisition",
+        "0022_material_deepening_scope",
+        "0023_material_engagement_and_media_components",
+        "0024_media_processing_runtime",
+        "0025_comment_current_projection",
+        "0026_work_resource_read",
+        "0027_unified_media_resource",
+        "0029_author_avatar_media",
+        "0030_comment_image_media",
+        "0031_topic_workspace",
+        "0032_author_profile_avatar_media",
+        "0033_dispatch_failure_recovery",
+        "0034_collection_control_closure",
+        "0035_claimed_station_auto_acceptance",
+        "0036_monitor_scheduling_clarity",
+        "0037_collection_scheduler_scale",
+        "0038_detail_only_material_scope",
+        "0039_comment_research",
+        "0040_model_pi",
+        "0041_observation_domain",
+        "0042_keyword_monitoring_lifecycle",
+        "0043_comment_daily",
+        "0044_cross_industry_comment",
+        "0045_deep_archive_recovery",
+        "0046_keyword_sampling_policy",
+        "0047_collection_detail_failure_boundary",
+        "0048_comment_intelligence",
+        "0050_comment_research_automation",
+        "0052_work_order_expiry",
+        "0061_material_retirement",
+        "0062_human_moment",
+        "0063_content_author_attribution",
+        "0064_account_observation_normalization",
+        "0064_comment_research_kernel",
+        "0065_comment_research_vector_candidates",
+        "0066_comment_research_change_signals",
+        "0067_comment_research_run_item_lease",
+        "0068_comment_research_problem_resolution",
+        "0069_comment_research_v1_cutover",
+        "0070_comment_research_v1_derivation_head",
+        "0071_cross_industry_sampling_provenance",
+        "0072_cross_industry_sample_lane",
+        "0073_cross_industry_sample_observation",
+        "0074_cross_industry_detail_scope",
+        "0076_monitor_rule_slots",
+        "0077_comment_research_voice_read_index",
+        "0078_monitor_rule_owns_its_schedule",
+        "0079_cross_industry_sample_detail",
+        "0065_account_observation_bootstrap",
+        "0080_scheduler_admission_failure_reasons",
+        "0081_comment_research_fingerprint",
+        "0082_comment_research_execution_recovery",
+        "0083_comment_research_cross_run_resolution_retry",
+        "0084_comment_research_problem_resolution_v2",
+        "0085_comment_research_problem_pair_evaluation",
+        "0086_comment_research_v2_backlog_recall",
+        "0087_cross_industry_detail_comment_policy",
+        "0088_media_processing_concurrency_policy",
+        "0089_detail_page_session_replay_safety",
+        "0090_detail_page_grant_recovery_and_risk_cooldown",
+        "0091_ocr_content_layering",
+        "0092_detail_page_session_recovery_boundary",
+        "0093_capture_delivery_rejection",
+        "0094_corpus_evidence_read_recovery",
+        "0095_detail_page_url_rejection",
+        "0096_detail_page_session_lane_delivery_identities",
+        "0097_collection_execution_input_eligibility",
+        "0098_scheduler_tick_steps_and_readiness",
+        "0099_collection_selector_health",
+        "0100_collection_hot_path_indexes",
+        "0101_collection_command_reason_vocabulary",
+        "0102_cross_industry_creator_directory",
+        "0103_domain_membership_and_usage",
+        "0104_unified_domain_schema_cleanup",
+        "0105_reply_disposition_requalification",
+        "0106_reply_disposition_quota_requalification",
+        "0113_creator_patrol_detail_follow",
+        "0115_creator_discovery",
+        "0116_topic_map",
+        "0117_topic_map_research",
+        "0118_topic_map_structure",
+        "0119_topic_map_collection_search",
+        "0120_topic_map_core",
+        "0121_topic_map_manual_alternative",
+        "0122_comment_like_library",
+        "0123_ops_ledger",
+        "0124_ops_publication_cover",
+        "0125_collection_single_run",
+        "0126_ops_target",
+        "0127_content_workbench",
+        "0128_content_workbench_ai",
+        "0129_note_material_hashtags",
+        "0130_note_material_snapshot",
+        "0131_ai_gen1_provider",
+        "0132_ai_gen1_control",
+        "0133_ai_gen1_skill",
+        "0134_ai_gen1_task_config",
+        "0135_ai_gen1_batch",
+        "0136_ai_gen1_skill_binding",
+        "0137_ai_gen1_round",
+        "0138_ai_gen1_invocation",
+        "0139_ai_gen1_executor",
+        "0140_ai_gen1_writing",
+        "0141_ai_gen1_legacy_settings",
+        "0142_ocr_adoption",
+        "0143_ocr_quality_audit",
+        "0144_ocr_manual_recognition",
+        "0145_ocr_manual_human_adoption",
+        "0146_research_dossier_v2",
+        "0147_comment_study_full_context",
+        "0148_dossier_consumer_contracts",
+        "0149_target_inspector_comparison",
+        "0150_collection_run_comment_target",
+        "0151_ops_team_auth",
+        "0152_ops_team_responsibility",
+        "0153_ops_first_admin_bootstrap",
+        "0154_ops_native_write_model",
+        "0155_ops_native_publication_date_precision",
+        "0156_ops_publication_sync_request",
+        "0157_ops_publication_execution_locator",
+        "0158_ops_account_responsibility_command",
+        "0159_ops_member_deactivation",
+        "0160_ops_exact_publication_work_scope",
+        "0161_ops_exact_publication_detail_session",
+        "0162_ops_publication_execution_input_eligibility",
+        "0163_ops_publication_material_projection",
+        "0164_ops_publication_field_adoption",
+        "0165_ops_publication_media_projection",
+        "0166_collection_command_reason_ops_publication_scope",
+        "0167_ops_historical_owner_resolution",
+        "0168_dossier_ocr_cleanup",
+        "0169_ai_manual_skill_activation",
+        "0170_ai_prompt_versions",
+        "0171_ai_writing_comparison_prompts",
+        "0172_research_method_settings",
+        "0173_creator_research_execution",
+        "0174_comment_research_execution",
+        "0175_creator_account_research",
+        "0176_topic_research_execution",
+        "0177_comment_problem_workflow",
+        "0178_creator_manual_annotations",
+        "0179_retire_research_relations",
+        "0180_creator_preview_discovery_only",
+        "0181_creation_assets_s1a",
+        "0182_creator_read_indexes",
+        "0183_creation_experience_s1b",
+        "0184_creation_idea_boxes",
+        "0185_creation_title_task",
+        "0186_creation_publication_links",
+        "0187_creation_ai_monthly_budget",
+        "0188_creation_structural_templates",
+        "0189_creation_title_dispatch",
+        "0190_creation_ai_experience_material",
+        "0191_note_analysis",
+        "0192_reset_image_recognition",
+        "0193_creation_desk_positions",
+        "0194_creation_styles",
+        "0195_observation_transition_immutable",
+        "0196_content_understanding",
+        "0197_ops_team_offboarding",
+        "0198_content_understanding_deep",
+        "0199_content_understanding_model_deep",
+        "0200_topic_research_automation",
+        "0201_topic_angle_handoff",
+        "0202_topic_core_merge_prompts",
+        "0203_opportunity_metric_definition",
+        "0204_opportunity_comment_eligibility",
+        "0205_opportunity_problem_taxonomy",
+        "0206_comment_platform_time",
+        "0207_topic_single_pass",
+        "0208_comment_platform_time_day_precision",
+        "0209_comment_display_time_suffix",
+        "0210_comment_display_agreement_skips_iso",
+        "0211_opportunity_comment_mentions",
+        "0212_opportunity_platform_time_as_of",
+        "0213_opportunity_problem_metric_period",
+        "0214_content_understanding_offline_recovery",
+        "0215_opportunity_creator_problem_density",
+        "0216_content_understanding_core_revision",
+        "0217_opportunity_card_read_model",
+        "0218_opportunity_author_observation_time",
+        "0219_comment_current_safe_observation",
+        "0220_opportunity_valid_work_anchor",
+        "0221_opportunity_restriction_trigger_owner",
+        "0222_historical_image_inventory",
+        "0223_opportunity_card_period_index",
+        "0224_content_understanding_deep_v2",
+        "0225_content_understanding_deep_outcome",
+        "0226_ai_connection_billing_pause",
+        "0227_opportunity_exclusion_precedence",
+        "0228_content_understanding_automation",
+        "0229_retire_note_interpretation",
+        "0230_comment_understanding",
+        "0231_comment_problem_consolidation",
+        "0232_retire_comment_research_v1",
+        "0233_comment_problem_withdrawn_source",
+        "0234_ops_content_lens",
+        "0235_ops_title_label",
+        "0236_ops_lens_settled_primary",
+        "0237_creation_member_authorship",
+        "0238_creation_publication_member",
+        "0239_comment_research_automation",
+        "0240_ops_lens_refresh",
+        "0241_comment_selection_submission",
+        "0242_creation_template_labels",
+        "0243_creation_evidence_templates",
+        "0244_creation_template_replication_skill",
+        "0245_opportunity_card_queue_age",
+        "0246_operating_directions",
+        "0247_ai_returned_response",
+        "0248_operating_direction_generation",
+        "0249_automation_readiness_ledger",
+        "0250_retire_topic_review_stages",
+        "0251_topic_assignment_catalog",
+        "0252_comment_problem_definition_vector",
+        "0253_ops_team_administration",
+        "0255_ops_manual_cover_click_rate",
+        "0256_ops_publication_operator_edit",
+        "0257_opportunity_v2_snapshot_and_decision",
+        "0258_opportunity_v2_refresh_sources",
+        "0259_collection_history_queue_projection",
+        "0260_opportunity_v2_selection_week",
+        "0261_opportunity_v2_page_snapshot",
+        "0262_ops_team_daily_rollout",
+        "0263_ops_daily_push_cards",
+        "0270_comment_research_incremental",
+        "0271_comment_consolidation_registration",
+        "0272_opportunity_v2_commands",
+        "0273_ops_publication_detail_session_source",
+        "0274_ops_account_profile_and_sync_target",
+        "0275_ops_imported_account_status",
+        "0276_topic_assignment_unit",
+        "0277_topic_work_research_points",
+        "0278_ops_execution_input_eligibility",
+        "0279_automation_readiness_webhook_channel",
+        "0280_retire_opportunity_v1",
+        "0281_opportunity_v2_multi_member_claim",
+        "0282_optimize_comment_problem_current_view",
+        "0283_topic_pool_multi_source_candidates",
+        "0284_opportunity_v2_decision_multi_source",
+        "0285_topic_g4_shadow",
+        "0286_topic_g4_work_queue",
+        "0287_optimize_opportunity_v2_read_indexes",
+        "0288_opportunity_v2_outcome_feedback",
+        "0289_note_jobs",
+        "0290_cli_team",
+        "0291_ops_douyin_detail",
+        "0292_cli_keyword_run",
+        "0293_xhs_slider_observation",
+        "0294_material_and_creation_sources",
+        "0295_insights_identity",
+        "0296_insights_profiles",
+        "0297_insights_comment_plans",
+        "0298_insights_updates",
+        "0299_retire_weekly_selection",
+        "0300_comment_relationship_evidence"
+      ],
+      "receipts": [
+        "0001_scope_001_capture_evidence",
+        "0002_local_001_discovery",
+        "0003_local_trusted_producer",
+        "0004_plugin_runtime_all_capabilities",
+        "0005_collection_observation_target",
+        "0006_collection_acquisition_chain",
+        "0007_execution_station",
+        "0008_collection_risk_pause",
+        "0009_work_order_station",
+        "0010_work_order_lease",
+        "0011_execution_gate",
+        "0012_target_monitor_schedule",
+        "0013_drop_execution_gate",
+        "0014_target_group",
+        "0015_material_projection",
+        "0016_material_social_lanes",
+        "0017_material_media_projection",
+        "0018_material_discovery_lane",
+        "0019_work_order_lease_task_sequence",
+        "0020_observation_runtime_automation",
+        "0021_discovery_cover_media_acquisition",
+        "0022_material_deepening_scope",
+        "0023_material_engagement_and_media_components",
+        "0024_media_processing_runtime",
+        "0025_comment_current_projection",
+        "0026_work_resource_read",
+        "0027_unified_media_resource",
+        "0029_author_avatar_media",
+        "0030_comment_image_media",
+        "0031_topic_workspace",
+        "0032_author_profile_avatar_media",
+        "0033_dispatch_failure_recovery",
+        "0034_collection_control_closure",
+        "0035_claimed_station_auto_acceptance",
+        "0036_monitor_scheduling_clarity",
+        "0037_collection_scheduler_scale",
+        "0038_detail_only_material_scope",
+        "0045_deep_archive_recovery",
+        "0047_collection_detail_failure_boundary",
+        "0065_account_observation_bootstrap",
+        "0082_comment_research_execution_recovery",
+        "0083_comment_research_cross_run_resolution_retry",
+        "0084_comment_research_problem_resolution_v2",
+        "0085_comment_research_problem_pair_evaluation",
+        "0086_comment_research_v2_backlog_recall",
+        "0087_cross_industry_detail_comment_policy",
+        "0088_media_processing_concurrency_policy",
+        "0089_detail_page_session_replay_safety",
+        "0090_detail_page_grant_recovery_and_risk_cooldown",
+        "0091_ocr_content_layering",
+        "0092_detail_page_session_recovery_boundary",
+        "0093_capture_delivery_rejection",
+        "0094_corpus_evidence_read_recovery",
+        "0095_detail_page_url_rejection",
+        "0096_detail_page_session_lane_delivery_identities",
+        "0097_collection_execution_input_eligibility",
+        "0098_scheduler_tick_steps_and_readiness",
+        "0099_collection_selector_health",
+        "0100_collection_hot_path_indexes",
+        "0101_collection_command_reason_vocabulary",
+        "0102_cross_industry_creator_directory",
+        "0103_domain_membership_and_usage",
+        "0104_unified_domain_schema_cleanup",
+        "0105_reply_disposition_requalification",
+        "0106_reply_disposition_quota_requalification",
+        "0113_creator_patrol_detail_follow",
+        "0115_creator_discovery",
+        "0116_topic_map",
+        "0117_topic_map_research",
+        "0118_topic_map_structure",
+        "0119_topic_map_collection_search",
+        "0120_topic_map_core",
+        "0121_topic_map_manual_alternative",
+        "0122_comment_like_library",
+        "0123_ops_ledger",
+        "0124_ops_publication_cover",
+        "0125_collection_single_run",
+        "0126_ops_target",
+        "0127_content_workbench",
+        "0128_content_workbench_ai",
+        "0129_note_material_hashtags",
+        "0130_note_material_snapshot",
+        "0131_ai_gen1_provider",
+        "0132_ai_gen1_control",
+        "0133_ai_gen1_skill",
+        "0134_ai_gen1_task_config",
+        "0135_ai_gen1_batch",
+        "0136_ai_gen1_skill_binding",
+        "0137_ai_gen1_round",
+        "0138_ai_gen1_invocation",
+        "0139_ai_gen1_executor",
+        "0140_ai_gen1_writing",
+        "0141_ai_gen1_legacy_settings",
+        "0142_ocr_adoption",
+        "0143_ocr_quality_audit",
+        "0144_ocr_manual_recognition",
+        "0145_ocr_manual_human_adoption",
+        "0146_research_dossier_v2",
+        "0147_comment_study_full_context",
+        "0148_dossier_consumer_contracts",
+        "0149_target_inspector_comparison",
+        "0150_collection_run_comment_target",
+        "0151_ops_team_auth",
+        "0152_ops_team_responsibility",
+        "0153_ops_first_admin_bootstrap",
+        "0154_ops_native_write_model",
+        "0155_ops_native_publication_date_precision",
+        "0156_ops_publication_sync_request",
+        "0157_ops_publication_execution_locator",
+        "0158_ops_account_responsibility_command",
+        "0159_ops_member_deactivation",
+        "0160_ops_exact_publication_work_scope",
+        "0161_ops_exact_publication_detail_session",
+        "0162_ops_publication_execution_input_eligibility",
+        "0163_ops_publication_material_projection",
+        "0164_ops_publication_field_adoption",
+        "0165_ops_publication_media_projection",
+        "0166_collection_command_reason_ops_publication_scope",
+        "0167_ops_historical_owner_resolution",
+        "0168_dossier_ocr_cleanup",
+        "0169_ai_manual_skill_activation",
+        "0170_ai_prompt_versions",
+        "0171_ai_writing_comparison_prompts",
+        "0172_research_method_settings",
+        "0173_creator_research_execution",
+        "0174_comment_research_execution",
+        "0175_creator_account_research",
+        "0176_topic_research_execution",
+        "0177_comment_problem_workflow",
+        "0178_creator_manual_annotations",
+        "0179_retire_research_relations",
+        "0180_creator_preview_discovery_only",
+        "0181_creation_assets_s1a",
+        "0182_creator_read_indexes",
+        "0183_creation_experience_s1b",
+        "0184_creation_idea_boxes",
+        "0185_creation_title_task",
+        "0186_creation_publication_links",
+        "0187_creation_ai_monthly_budget",
+        "0188_creation_structural_templates",
+        "0189_creation_title_dispatch",
+        "0190_creation_ai_experience_material",
+        "0191_note_analysis",
+        "0192_reset_image_recognition",
+        "0193_creation_desk_positions",
+        "0194_creation_styles",
+        "0195_observation_transition_immutable",
+        "0196_content_understanding",
+        "0197_ops_team_offboarding",
+        "0198_content_understanding_deep",
+        "0199_content_understanding_model_deep",
+        "0200_topic_research_automation",
+        "0201_topic_angle_handoff",
+        "0202_topic_core_merge_prompts",
+        "0203_opportunity_metric_definition",
+        "0204_opportunity_comment_eligibility",
+        "0205_opportunity_problem_taxonomy",
+        "0206_comment_platform_time",
+        "0207_topic_single_pass",
+        "0208_comment_platform_time_day_precision",
+        "0209_comment_display_time_suffix",
+        "0210_comment_display_agreement_skips_iso",
+        "0211_opportunity_comment_mentions",
+        "0212_opportunity_platform_time_as_of",
+        "0213_opportunity_problem_metric_period",
+        "0214_content_understanding_offline_recovery",
+        "0215_opportunity_creator_problem_density",
+        "0216_content_understanding_core_revision",
+        "0217_opportunity_card_read_model",
+        "0218_opportunity_author_observation_time",
+        "0219_comment_current_safe_observation",
+        "0220_opportunity_valid_work_anchor",
+        "0221_opportunity_restriction_trigger_owner",
+        "0222_historical_image_inventory",
+        "0223_opportunity_card_period_index",
+        "0224_content_understanding_deep_v2",
+        "0225_content_understanding_deep_outcome",
+        "0226_ai_connection_billing_pause",
+        "0227_opportunity_exclusion_precedence",
+        "0228_content_understanding_automation",
+        "0229_retire_note_interpretation",
+        "0230_comment_understanding",
+        "0231_comment_problem_consolidation",
+        "0232_retire_comment_research_v1",
+        "0233_comment_problem_withdrawn_source",
+        "0234_ops_content_lens",
+        "0235_ops_title_label",
+        "0236_ops_lens_settled_primary",
+        "0237_creation_member_authorship",
+        "0238_creation_publication_member",
+        "0239_comment_research_automation",
+        "0240_ops_lens_refresh",
+        "0241_comment_selection_submission",
+        "0242_creation_template_labels",
+        "0243_creation_evidence_templates",
+        "0244_creation_template_replication_skill",
+        "0245_opportunity_card_queue_age",
+        "0246_operating_directions",
+        "0247_ai_returned_response",
+        "0248_operating_direction_generation",
+        "0249_automation_readiness_ledger",
+        "0250_retire_topic_review_stages",
+        "0251_topic_assignment_catalog",
+        "0252_comment_problem_definition_vector",
+        "0253_ops_team_administration",
+        "0255_ops_manual_cover_click_rate",
+        "0256_ops_publication_operator_edit",
+        "0257_opportunity_v2_snapshot_and_decision",
+        "0258_opportunity_v2_refresh_sources",
+        "0259_collection_history_queue_projection",
+        "0260_opportunity_v2_selection_week",
+        "0261_opportunity_v2_page_snapshot",
+        "0262_ops_team_daily_rollout",
+        "0263_ops_daily_push_cards",
+        "0270_comment_research_incremental",
+        "0271_comment_consolidation_registration",
+        "0272_opportunity_v2_commands",
+        "0273_ops_publication_detail_session_source",
+        "0274_ops_account_profile_and_sync_target",
+        "0275_ops_imported_account_status",
+        "0276_topic_assignment_unit",
+        "0277_topic_work_research_points",
+        "0278_ops_execution_input_eligibility",
+        "0279_automation_readiness_webhook_channel",
+        "0280_retire_opportunity_v1",
+        "0281_opportunity_v2_multi_member_claim",
+        "0282_optimize_comment_problem_current_view",
+        "0283_topic_pool_multi_source_candidates",
+        "0284_opportunity_v2_decision_multi_source",
+        "0285_topic_g4_shadow",
+        "0286_topic_g4_work_queue",
+        "0287_optimize_opportunity_v2_read_indexes",
+        "0288_opportunity_v2_outcome_feedback",
+        "0289_note_jobs",
+        "0290_cli_team",
+        "0291_ops_douyin_detail",
+        "0292_cli_keyword_run",
+        "0293_xhs_slider_observation",
+        "0294_material_and_creation_sources",
+        "0295_insights_identity",
+        "0296_insights_profiles",
+        "0297_insights_comment_plans",
+        "0298_insights_updates",
+        "0299_retire_weekly_selection",
+        "0300_comment_relationship_evidence"
+      ]
+    },
+    "crates/evidence/tests/support/material_fixture.rs": {
+      "embedded": [
+        "0001_scope_001_capture_evidence",
+        "0002_local_001_discovery",
+        "0003_local_trusted_producer",
+        "0004_plugin_runtime_all_capabilities",
+        "0005_collection_observation_target",
+        "0006_collection_acquisition_chain",
+        "0007_execution_station",
+        "0008_collection_risk_pause",
+        "0009_work_order_station",
+        "0010_work_order_lease",
+        "0011_execution_gate",
+        "0012_target_monitor_schedule",
+        "0013_drop_execution_gate",
+        "0014_target_group",
+        "0015_material_projection",
+        "0016_material_social_lanes",
+        "0017_material_media_projection",
+        "0018_material_discovery_lane",
+        "0019_work_order_lease_task_sequence",
+        "0020_observation_runtime_automation",
+        "0021_discovery_cover_media_acquisition",
+        "0022_material_deepening_scope",
+        "0023_material_engagement_and_media_components",
+        "0024_media_processing_runtime",
+        "0025_comment_current_projection",
+        "0026_work_resource_read",
+        "0027_unified_media_resource",
+        "0029_author_avatar_media",
+        "0030_comment_image_media",
+        "0031_topic_workspace",
+        "0032_author_profile_avatar_media",
+        "0033_dispatch_failure_recovery",
+        "0034_collection_control_closure",
+        "0035_claimed_station_auto_acceptance",
+        "0036_monitor_scheduling_clarity",
+        "0037_collection_scheduler_scale",
+        "0038_detail_only_material_scope",
+        "0039_comment_research",
+        "0040_model_pi",
+        "0041_observation_domain",
+        "0042_keyword_monitoring_lifecycle",
+        "0043_comment_daily",
+        "0044_cross_industry_comment",
+        "0045_deep_archive_recovery",
+        "0046_keyword_sampling_policy",
+        "0047_collection_detail_failure_boundary",
+        "0048_comment_intelligence",
+        "0049_comment_research_runtime",
+        "0050_comment_research_automation",
+        "0051_comment_problem_vectors",
+        "0052_work_order_expiry",
+        "0053_comment_research_rules",
+        "0054_comment_auto_policy",
+        "0055_comment_research_replay",
+        "0056_comment_semantic_atoms",
+        "0057_comment_local_recovery",
+        "0058_comment_field_repair",
+        "0059_comment_replay_continuity",
+        "0060_comment_topic_associations",
+        "0061_material_retirement",
+        "0062_human_moment",
+        "0063_content_author_attribution",
+        "0064_account_observation_normalization",
+        "0064_comment_research_kernel",
+        "0065_comment_research_vector_candidates",
+        "0066_comment_research_change_signals",
+        "0067_comment_research_run_item_lease",
+        "0068_comment_research_problem_resolution",
+        "0069_comment_research_v1_cutover",
+        "0070_comment_research_v1_derivation_head",
+        "0071_cross_industry_sampling_provenance",
+        "0072_cross_industry_sample_lane",
+        "0073_cross_industry_sample_observation",
+        "0074_cross_industry_detail_scope",
+        "0075_local_embedding_001",
+        "0076_monitor_rule_slots",
+        "0077_comment_research_voice_read_index",
+        "0078_monitor_rule_owns_its_schedule",
+        "0079_cross_industry_sample_detail",
+        "0065_account_observation_bootstrap",
+        "0080_scheduler_admission_failure_reasons",
+        "0081_comment_research_fingerprint",
+        "0082_comment_research_execution_recovery",
+        "0083_comment_research_cross_run_resolution_retry",
+        "0084_comment_research_problem_resolution_v2",
+        "0085_comment_research_problem_pair_evaluation",
+        "0086_comment_research_v2_backlog_recall",
+        "0087_cross_industry_detail_comment_policy",
+        "0088_media_processing_concurrency_policy",
+        "0089_detail_page_session_replay_safety",
+        "0090_detail_page_grant_recovery_and_risk_cooldown",
+        "0091_ocr_content_layering",
+        "0092_detail_page_session_recovery_boundary",
+        "0093_capture_delivery_rejection",
+        "0094_corpus_evidence_read_recovery",
+        "0095_detail_page_url_rejection",
+        "0096_detail_page_session_lane_delivery_identities",
+        "0097_collection_execution_input_eligibility",
+        "0098_scheduler_tick_steps_and_readiness",
+        "0099_collection_selector_health",
+        "0100_collection_hot_path_indexes",
+        "0101_collection_command_reason_vocabulary",
+        "0102_cross_industry_creator_directory",
+        "0103_domain_membership_and_usage",
+        "0104_unified_domain_schema_cleanup",
+        "0105_reply_disposition_requalification",
+        "0106_reply_disposition_quota_requalification",
+        "0113_creator_patrol_detail_follow",
+        "0115_creator_discovery",
+        "0116_topic_map",
+        "0117_topic_map_research",
+        "0118_topic_map_structure",
+        "0119_topic_map_collection_search",
+        "0120_topic_map_core",
+        "0121_topic_map_manual_alternative",
+        "0122_comment_like_library",
+        "0123_ops_ledger",
+        "0124_ops_publication_cover",
+        "0125_collection_single_run",
+        "0126_ops_target",
+        "0129_note_material_hashtags",
+        "0130_note_material_snapshot",
+        "0131_ai_gen1_provider",
+        "0132_ai_gen1_control",
+        "0133_ai_gen1_skill",
+        "0134_ai_gen1_task_config",
+        "0135_ai_gen1_batch",
+        "0136_ai_gen1_skill_binding",
+        "0137_ai_gen1_round",
+        "0138_ai_gen1_invocation",
+        "0139_ai_gen1_executor",
+        "0142_ocr_adoption",
+        "0143_ocr_quality_audit",
+        "0144_ocr_manual_recognition",
+        "0145_ocr_manual_human_adoption",
+        "0146_research_dossier_v2",
+        "0150_collection_run_comment_target",
+        "0222_historical_image_inventory"
+      ],
+      "receipts": [
+        "0025_comment_current_projection",
+        "0026_work_resource_read",
+        "0027_unified_media_resource",
+        "0029_author_avatar_media",
+        "0030_comment_image_media",
+        "0032_author_profile_avatar_media",
+        "0033_dispatch_failure_recovery",
+        "0035_claimed_station_auto_acceptance",
+        "0036_monitor_scheduling_clarity",
+        "0037_collection_scheduler_scale",
+        "0038_detail_only_material_scope",
+        "0045_deep_archive_recovery",
+        "0047_collection_detail_failure_boundary",
+        "0065_account_observation_bootstrap",
+        "0082_comment_research_execution_recovery",
+        "0083_comment_research_cross_run_resolution_retry",
+        "0084_comment_research_problem_resolution_v2",
+        "0085_comment_research_problem_pair_evaluation",
+        "0086_comment_research_v2_backlog_recall",
+        "0087_cross_industry_detail_comment_policy",
+        "0088_media_processing_concurrency_policy",
+        "0089_detail_page_session_replay_safety",
+        "0090_detail_page_grant_recovery_and_risk_cooldown",
+        "0091_ocr_content_layering",
+        "0092_detail_page_session_recovery_boundary",
+        "0093_capture_delivery_rejection",
+        "0094_corpus_evidence_read_recovery",
+        "0095_detail_page_url_rejection",
+        "0096_detail_page_session_lane_delivery_identities",
+        "0097_collection_execution_input_eligibility",
+        "0098_scheduler_tick_steps_and_readiness",
+        "0099_collection_selector_health",
+        "0100_collection_hot_path_indexes",
+        "0101_collection_command_reason_vocabulary",
+        "0102_cross_industry_creator_directory",
+        "0103_domain_membership_and_usage",
+        "0104_unified_domain_schema_cleanup",
+        "0105_reply_disposition_requalification",
+        "0106_reply_disposition_quota_requalification",
+        "0113_creator_patrol_detail_follow",
+        "0115_creator_discovery",
+        "0116_topic_map",
+        "0117_topic_map_research",
+        "0118_topic_map_structure",
+        "0119_topic_map_collection_search",
+        "0120_topic_map_core",
+        "0121_topic_map_manual_alternative",
+        "0122_comment_like_library",
+        "0123_ops_ledger",
+        "0124_ops_publication_cover",
+        "0125_collection_single_run",
+        "0126_ops_target",
+        "0129_note_material_hashtags",
+        "0130_note_material_snapshot",
+        "0131_ai_gen1_provider",
+        "0132_ai_gen1_control",
+        "0133_ai_gen1_skill",
+        "0134_ai_gen1_task_config",
+        "0135_ai_gen1_batch",
+        "0136_ai_gen1_skill_binding",
+        "0137_ai_gen1_round",
+        "0138_ai_gen1_invocation",
+        "0139_ai_gen1_executor",
+        "0142_ocr_adoption",
+        "0143_ocr_quality_audit",
+        "0144_ocr_manual_recognition",
+        "0145_ocr_manual_human_adoption",
+        "0146_research_dossier_v2",
+        "0222_historical_image_inventory",
+        "0150_collection_run_comment_target"
+      ]
+    }
+  }
+}
