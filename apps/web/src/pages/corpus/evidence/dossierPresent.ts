@@ -48,11 +48,29 @@ export function emptyMaterialNote(unit: DossierMaterial): string {
   return unit.currentRevisionRef === null ? '已取得来源，尚未形成当前读本。' : '本次处理未取得可读文字，仍需对照来源核验。';
 }
 export function exportFileName(work: string, kind: 'md' | 'json'): string { return `研究底稿-${work}.${kind}`; }
-export interface CommentNode<T extends { sourceRef: string; parentSourceRef: string | null; relation: 'ROOT' | 'REPLY' }> { item: T; replies: T[]; orphan: boolean }
-export function nestComments<T extends { sourceRef: string; parentSourceRef: string | null; relation: 'ROOT' | 'REPLY' }>(items: readonly T[]): CommentNode<T>[] {
-  const bySource = new Map(items.map(item => [item.sourceRef, item] as const)); const nodes: CommentNode<T>[] = []; const roots = new Map<string, CommentNode<T>>();
-  for (const item of items) if (item.relation === 'ROOT') { const node: CommentNode<T> = { item, replies: [], orphan: false }; roots.set(item.sourceRef, node); nodes.push(node); }
-  for (const item of items) if (item.relation === 'REPLY') { const parent = item.parentSourceRef === null ? undefined : bySource.get(item.parentSourceRef); const root = parent?.relation === 'ROOT' ? roots.get(parent.sourceRef) : undefined; if (root) root.replies.push(item); else nodes.push({ item, replies: [], orphan: parent === undefined }); }
+interface CommentRelation {
+  sourceRef: string;
+  parentSourceRef: string | null;
+  rootSourceRef?: string | null;
+  relation: 'ROOT' | 'REPLY';
+}
+export interface CommentNode<T extends CommentRelation> { item: T; replies: T[]; orphan: boolean }
+export function nestComments<T extends CommentRelation>(items: readonly T[]): CommentNode<T>[] {
+  const nodes: CommentNode<T>[] = [];
+  const roots = new Map<string, CommentNode<T>>();
+  for (const item of items) {
+    if (item.relation !== 'ROOT') continue;
+    const node: CommentNode<T> = { item, replies: [], orphan: false };
+    roots.set(item.sourceRef, node);
+    nodes.push(node);
+  }
+  for (const item of items) {
+    if (item.relation !== 'REPLY') continue;
+    const rootRef = item.rootSourceRef === undefined ? item.parentSourceRef : item.rootSourceRef;
+    const root = rootRef ? roots.get(rootRef) : undefined;
+    if (root) root.replies.push(item);
+    else nodes.push({ item, replies: [], orphan: true });
+  }
   return nodes;
 }
 

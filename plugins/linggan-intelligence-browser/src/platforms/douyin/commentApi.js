@@ -1,3 +1,4 @@
+import { commentEpoch, observedReplyTarget } from '../../shared/commentEvidence.js';
 import { fetchDouyinWithTimeout } from './fetchWithTimeout.js';
 import { createCollectorEvidence, createCollectorQualityMeta, joinRawDomText } from '../../shared/collectorMetadata.js';
 import {
@@ -62,13 +63,6 @@ function toAvatarUrl(user = {}) {
     || user?.avatar_larger?.url_list?.[0]
     || ''
   );
-}
-
-function parsePublishedAt(raw) {
-  if (raw == null || raw === '') return null;
-  const value = Number(raw);
-  if (!Number.isFinite(value) || value <= 0) return null;
-  return value < 1000000000000 ? value * 1000 : value;
 }
 
 function formatPublishedAtText(ts) {
@@ -189,14 +183,15 @@ export async function fetchReplyListPage(awemeId, commentId, { cursor = 0, count
   };
 }
 
-function parseReplyTarget(comment = {}) {
-  const replyToCommentId = String(
-    comment?.reply_id
-    || comment?.reply_comment_id
-    || comment?.reply_to_comment_id
-    || comment?.reply_comment?.cid
-    || ''
-  ).trim();
+function parseReplyTarget(comment, { commentId, rootId }) {
+  const replyToCommentId = [
+    comment?.reply_to_reply_id,
+    comment?.reply_to_comment_id,
+    comment?.reply_comment?.cid,
+    comment?.reply_comment_id,
+    // Some response shapes use reply_id for the thread, so a root match alone is insufficient.
+    String(comment?.reply_id ?? '') === rootId ? '' : comment?.reply_id,
+  ].map(value => observedReplyTarget(value, commentId, /^[1-9]\d*$/)).find(Boolean) || '';
   const replyToUserName = String(
     comment?.reply_to_user?.nickname
     || comment?.reply_user?.nickname
@@ -217,8 +212,9 @@ export function mapDouyinCommentRecord(comment = {}, note = {}, {
 } = {}) {
   const commentId = String(comment?.cid || comment?.comment_id || comment?.id || '').trim();
   const user = comment?.user || {};
-  const publishedAt = parsePublishedAt(comment?.create_time || comment?.createTime);
-  const replyTarget = parseReplyTarget(comment);
+  const publishedAt = commentEpoch(comment?.create_time ?? comment?.createTime);
+  const rootId = rootCommentId || parentCommentId || commentId;
+  const replyTarget = parseReplyTarget(comment, { commentId, rootId });
   const platformAuthorId = String(user?.uid || user?.user_id || '').trim();
   const contentId = String(note?.contentId || note?.noteId || '').trim();
   const likes = comment?.digg_count ?? comment?.like_count ?? comment?.diggCount;
@@ -242,15 +238,15 @@ export function mapDouyinCommentRecord(comment = {}, note = {}, {
     ipLocation: String(comment?.ip_label || comment?.ipLabel || comment?.ip_location || '').trim(),
     likes: likes == null || likes === '' ? null : parseCount(likes),
     reportedReplyCount: reportedReplyCount(comment),
-    parentCommentId: level > 1 && /^[1-9]\d*$/.test(replyTarget.replyToCommentId)
-      ? replyTarget.replyToCommentId : parentCommentId,
-    rootCommentId: rootCommentId || commentId,
+    parentCommentId: level > 1 ? replyTarget.replyToCommentId : '',
+    rootCommentId: rootId,
     level,
-    replyToCommentId: level > 1 ? (replyTarget.replyToCommentId || parentCommentId) : '',
+    replyToCommentId: level > 1 ? replyTarget.replyToCommentId : '',
+    replyTargetSource: level > 1 ? (replyTarget.replyToCommentId ? 'platform_comment_id' : 'unconfirmed') : undefined,
     replyToUserName: level > 1 ? replyTarget.replyToUserName : '',
     time: formatPublishedAtText(publishedAt),
     publishedAt,
-    publishedAtText: formatPublishedAtText(publishedAt),
+    publishedAtText: '',
     sortMode,
     positionIndex,
     collectionRunId: String(collectionRunId || '').trim() || undefined,

@@ -176,7 +176,9 @@ async fn comments_replies_and_author_keep_stable_identity_relationships_and_vers
          WHERE display_name_state='KNOWN' AND follower_count_state='KNOWN'
          ORDER BY author_external_id",
     )
-    .fetch_all(database.pool()).await.unwrap();
+    .fetch_all(database.pool())
+    .await
+    .unwrap();
     assert_eq!(authors, [
         ("浏览器作者".into(), Some("作者简介".into()), "KNOWN".into(), 0),
         ("版本化作者".into(), None, "UNKNOWN".into(), 17),
@@ -627,4 +629,64 @@ fn reply_record(
         "note-discussion-attack"
     };
     serde_json::json!({"kind":"reply","sourceObject":{"platform":"xhs","type":"content","externalId":external_id},"payload":payload})
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL 16 proof harness"]
+async fn thread_evidence_without_a_direct_reply_target_is_retained() {
+    let db = proof_database("thread_evidence_no_direct_target").await;
+    for platform in ["xhs", "douyin"] {
+        let work = format!("comment-evidence-{platform}");
+        let target = serde_json::json!({"contentExternalId":work});
+        submit_custom_package(
+            &db, platform, &["comments"], target.clone(), "comments", platform,
+            serde_json::json!({"target":target,"layers":[coverage_layer("comments",1)]}),
+            vec![serde_json::json!({"kind":"comment","sourceObject":{"platform":platform,"type":"content","externalId":work},
+                 "payload":{"commentId":"root","noteId":work,"text":"楼主","publishedAt":1797480000000_i64}})],
+        ).await;
+        submit_custom_package(
+            &db, platform, &["replies"], target.clone(), "replies", platform,
+            serde_json::json!({"target":target,"layers":[coverage_layer("replies",2)]}),
+            vec![
+                serde_json::json!({"kind":"reply","sourceObject":{"platform":platform,"type":"content","externalId":work},
+                    "payload":{"commentId":"first","noteId":work,"rootCommentId":"root","replyTargetSource":"unconfirmed",
+                    "replyToUserName":"网页昵称","publishedAtText":"昨天 16:36","text":"第一条"}}),
+                serde_json::json!({"kind":"reply","sourceObject":{"platform":platform,"type":"content","externalId":work},
+                    "payload":{"commentId":"second","noteId":work,"rootCommentId":"root","replyTargetSource":"platform_comment_id",
+                    "replyToCommentId":"first","publishedAtText":"9月前","text":"第二条"}}),
+            ],
+        ).await;
+        let first = sqlx::query(
+            "SELECT c.* FROM linggan_material_comment c JOIN linggan_material_content w ON w.public_ref=c.content_public_ref
+             WHERE w.platform=$1 AND w.content_external_id=$2 AND c.comment_external_id='first'"
+        ).bind(platform).bind(work).fetch_one(db.pool()).await.unwrap();
+        assert_eq!(first.get::<String, _>("root_comment_external_id"), "root");
+        assert_eq!(
+            first.get::<Option<String>, _>("parent_comment_external_id"),
+            None
+        );
+        assert_eq!(
+            first.get::<String, _>("reply_target_display_name"),
+            "网页昵称"
+        );
+        assert_eq!(
+            first.get::<String, _>("published_at_source_text"),
+            "昨天 16:36"
+        );
+        assert_eq!(first.get::<Option<i64>, _>("published_at_epoch_ms"), None);
+
+        let page =
+            linggan_evidence::read_dossier_comments(&db, first.get("content_public_ref"), None)
+                .await
+                .unwrap();
+        let rows = page["items"].as_array().unwrap();
+        let get = |body: &str| rows.iter().find(|row| row["body"] == body).unwrap();
+        assert_eq!(get("第一条")["rootSourceRef"], get("楼主")["sourceRef"]);
+        assert_eq!(get("第二条")["parentSourceRef"], get("第一条")["sourceRef"]);
+        assert_eq!(get("第一条")["replyTargetConfirmed"], false);
+        assert!(get("第一条")["parentSourceRef"].is_null());
+        assert_eq!(get("第二条")["replyTargetConfirmed"], true);
+        assert_eq!(get("第一条")["publishedAtText"], "昨天 16:36");
+        assert_eq!(get("楼主")["publishedAtEpochMs"], 1797480000000_i64);
+    }
 }

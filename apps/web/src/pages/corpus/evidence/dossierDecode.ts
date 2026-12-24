@@ -100,6 +100,10 @@ export function parseDossierComments(value: unknown): DossierCommentPage {
     items: list(root, 'items', row => ({
       sourceRef: str(row, 'sourceRef'),
       parentSourceRef: optStr(row, 'parentSourceRef'),
+      ...(row.rootSourceRef !== undefined ? { rootSourceRef: optStr(row, 'rootSourceRef') } : {}),
+      replyTargetConfirmed: optBool(row, 'replyTargetConfirmed'),
+      publishedAtText: optStr(row, 'publishedAtText'),
+      publishedAtEpochMs: optionalCount(row, 'publishedAtEpochMs', 1_000_000_000_000),
       relation: choice(row.relation, ['ROOT', 'REPLY'], 'relation'),
       body: optStr(row, 'body'),
       readingBody: optStr(row, 'readingBody'),

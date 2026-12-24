@@ -28,7 +28,7 @@ test('a numeric card like count survives both collection orders without replacin
   }
 });
 
-test('legacy XHS comment aliases stay stored but count once in pages and export, with canonical reply links', async () => {
+test('legacy XHS comment aliases stay stored but count once in pages and export, with canonical thread roots', async () => {
   const root = '61234567890123456789abcd';
   const reply = '61234567890123456789abce';
   const base = { platform: 'xhs', noteId: 'one', createdAt: 1 };
@@ -45,7 +45,10 @@ test('legacy XHS comment aliases stay stored but count once in pages and export,
   assert.deepEqual(pages, comments);
   const saved = comments.find(row => row.commentId === reply);
   assert.equal(saved.commentEntityId, 'xhs_one_' + reply);
-  for (const field of ['parentCommentId', 'rootCommentId', 'replyToCommentId']) assert.equal(saved[field], root);
+  assert.equal(saved.rootCommentId, root);
+  assert.equal(saved.parentCommentId, '');
+  assert.equal(saved.replyToCommentId, '');
+  assert.equal(saved.replyTargetSource, 'unconfirmed');
   assert.equal(comments.find(row => row.noteId === 'one' && row.commentId === root).text, '完整');
   assert.equal(comments.find(row => row.platform === 'douyin').commentId, dom.commentId);
   await commentStore.bulkUpsert([api, dom, child]);

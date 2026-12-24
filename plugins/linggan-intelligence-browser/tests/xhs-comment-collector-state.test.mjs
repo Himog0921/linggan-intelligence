@@ -559,7 +559,7 @@ test('standard detail unfolds replies on this page and applies the limit to uniq
     assert.equal(result.total, expectedTotal);
     assert.equal(result.collectionReceipt.pageCommentCount, shown);
     assert.equal(new Set(result.comments.map(({ commentId }) => commentId)).size, expectedTotal);
-    assert.equal(result.comments.filter(({ parentCommentId }) => parentCommentId === 'root').length, expectedTotal - 1);
+    assert.equal(result.comments.filter(c => c.level > 1 && c.rootCommentId === 'root').length, expectedTotal - 1);
   }
 });
 
@@ -880,7 +880,7 @@ test('长列表 277 条主评和 146 条回复必须确认末页后才算完整'
     maxTotal: 0, maxSubComments: 0, persist: false, emitReceipt: false, executionPolicy: { minimumCooldownMs: 0 } });
   const result = await run();
   assert.equal(result.total, 423);
-  assert.equal(result.comments.filter(c => c.parentCommentId).length, 146);
+  assert.equal(result.comments.filter(c => c.level > 1 && c.rootCommentId).length, 146);
   assert.equal(result.stopReason, 'comment_area_end');
   assert.equal(result.collectionReceipt.state, 'complete');
   container.innerText = container.innerText.replace('- THE END -', '加载中');

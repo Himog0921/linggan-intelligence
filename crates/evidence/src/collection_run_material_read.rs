@@ -41,7 +41,24 @@ pub async fn comments(
     } else {
         None
     };
-    let items:Vec<Value>=rows.iter().map(|r|json!({"sourceRef":r.get::<Uuid,_>("material_ref"),"relation":if r.get::<bool,_>("is_reply"){"REPLY"}else{"ROOT"},"body":r.get::<Option<String>,_>("body_text"),"bodyState":r.get::<String,_>("body_state"),"bodyTruncated":r.get::<bool,_>("body_truncated"),"rootCommentIdentity":r.get::<String,_>("root_comment_external_id"),"parentCommentIdentity":r.get::<Option<String>,_>("parent_comment_external_id"),"anonymousAuthorContext":{"identity":"WITHHELD","platformUserIdReturned":false},"observedAt":r.get::<String,_>("observed_at")})).collect();
+    let items: Vec<Value> = rows
+        .iter()
+        .map(|row| {
+            json!({
+                "sourceRef":row.get::<Uuid,_>("material_ref"),
+                "relation":if row.get::<bool,_>("is_reply") {"REPLY"} else {"ROOT"},
+                "body":row.get::<Option<String>,_>("body_text"),
+                "bodyState":row.get::<String,_>("body_state"),
+                "bodyTruncated":row.get::<bool,_>("body_truncated"),
+                "rootCommentIdentity":row.get::<String,_>("root_comment_external_id"),
+                "parentCommentIdentity":row.get::<Option<String>,_>("parent_comment_external_id"),
+                "publishedAtText":row.get::<Option<String>,_>("published_at_source_text"),
+                "publishedAtEpochMs":row.get::<Option<i64>,_>("published_at_epoch_ms"),
+                "anonymousAuthorContext":{"identity":"WITHHELD","platformUserIdReturned":false},
+                "observedAt":row.get::<String,_>("observed_at"),
+            })
+        })
+        .collect();
     tx.commit().await?;
     Ok(
         json!({"channel":"comments","accessLevel":"LOCAL_AUTHORIZED_RESEARCH","searchableOriginalText":true,"externalAuthorIdentityReturned":false,"collectionRunRef":run,"domainRef":domain,"query":text,"total":total,"returned":items.len(),"truncated":more,"nextCursor":next,"limit":20,"items":items}),
@@ -51,10 +68,12 @@ const COMMENT_PAGE: &str = r#"WITH scoped AS (
  SELECT DISTINCT ON(c.comment_external_id) c.* FROM linggan_material_comment c JOIN collection_user_package p USING(package_ref)
  WHERE p.run_ref=$1 AND c.content_public_ref=$2 AND p.domain_ref=$5 ORDER BY c.comment_external_id,p.accepted_at DESC,c.material_ref
 ), qualified AS (
- SELECT c.material_ref,c.is_reply,c.root_comment_external_id,c.parent_comment_external_id,left(c.body_text,500) AS body_text,c.body_state,c.observed_at,length(c.body_text)>500 AS body_truncated
+ SELECT c.material_ref,c.is_reply,c.root_comment_external_id,
+   linggan_material_confirmed_reply_target(c.parent_comment_external_id,c.root_comment_external_id,c.parent_identity_source_field) AS parent_comment_external_id,
+   c.published_at_source_text,c.published_at_epoch_ms,left(c.body_text,500) AS body_text,c.body_state,c.observed_at,length(c.body_text)>500 AS body_truncated
  FROM scoped c WHERE NOT EXISTS(SELECT 1 FROM linggan_material_comment_restriction r WHERE r.content_public_ref=c.content_public_ref AND r.comment_external_id=c.comment_external_id)
  AND ($3::text IS NULL OR strpos(lower(COALESCE(c.body_text,'')),lower($3))>0)
-) SELECT material_ref,is_reply,root_comment_external_id,parent_comment_external_id,body_text,body_state,observed_at,COALESCE(body_truncated,false) AS body_truncated FROM qualified
+) SELECT material_ref,is_reply,root_comment_external_id,parent_comment_external_id,published_at_source_text,published_at_epoch_ms,body_text,body_state,observed_at,COALESCE(body_truncated,false) AS body_truncated FROM qualified
  WHERE ($4::uuid IS NULL OR material_ref>$4) ORDER BY material_ref LIMIT 21"#;
 const COMMENT_COUNT: &str = r#"WITH scoped AS (
  SELECT DISTINCT ON(c.comment_external_id) c.* FROM linggan_material_comment c JOIN collection_user_package p USING(package_ref)

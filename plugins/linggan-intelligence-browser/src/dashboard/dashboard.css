@@ -1026,6 +1026,7 @@ select:focus-visible {
 .library-thread small { margin-left: 12px; color: var(--lgi-info); font-size: var(--lgi-type-label-size); }
 .library-comment { padding: 10px 12px; background: var(--lgi-canvas-low); margin-top: 8px; border-radius: var(--lgi-radius-sm); white-space: pre-wrap; }
 .library-replies { margin-left: 22px; }
+.library-comment-meta { display: flex; flex-wrap: wrap; gap: var(--lgi-space-1) var(--lgi-space-3); color: var(--lgi-muted); font-variant-numeric: tabular-nums; }
 @media (max-width: 720px) {
   .library-facts { grid-template-columns: repeat(3,minmax(0,1fr)); }
   .library-dialog nav { gap: 6px; }

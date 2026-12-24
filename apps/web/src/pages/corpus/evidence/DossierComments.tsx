@@ -3,23 +3,44 @@ import { fetchDossierComments } from './dossierApi';
 import { hideCachedReading, nestComments } from './dossierPresent';
 import type { DossierComment } from './dossierTypes';
 import { formatNumber } from './evidencePresent';
+import { humanMoment } from '../../../shared/formatting';
 import { dossierCommentsKey } from './evidenceKeys';
 import styles from './Dossier.module.css';
 
-function CommentItem({ item, replies, orphan }: { item: DossierComment; replies: DossierComment[]; orphan: boolean }) {
+function CommentTime({ item }: { item: DossierComment }) {
+  const epoch = item.publishedAtEpochMs;
+  if (epoch != null && epoch < 253_402_300_800_000) {
+    const iso = new Date(epoch).toISOString();
+    return <time dateTime={iso} title={item.publishedAtText || undefined}>发布于 {humanMoment(iso)}</time>;
+  }
+  return <span>{item.publishedAtText ? `平台显示 ${item.publishedAtText}` : '发布时间未获取'}</span>;
+}
+
+function CommentItem({ item, replies, orphan, visible }: {
+  item: DossierComment; replies: DossierComment[]; orphan: boolean; visible: ReadonlySet<string>;
+}) {
   const body = item.readingBody ?? item.body;
+  const confirmed = item.replyTargetConfirmed ?? Boolean(item.parentSourceRef);
   return (
-    <article className={styles.comment} data-relation={item.relation}>
+    <article id={`comment-${item.sourceRef}`} className={styles.comment} data-relation={item.relation}>
       <p className={styles.commentText}>
         {item.isNoteAuthor === true ? <><span className={styles.commentAuthor}>作者</span>{' '}</> : null}
         {body || '这条评论没有取得文字'}{' '}
         <span className={styles.commentLikes}>赞 <span>{item.likeCount === null ? '—' : formatNumber(item.likeCount)}</span></span>
       </p>
-      {orphan ? <p className={styles.note}>它回复的那条评论还没读到。</p> : null}
+      <div className={styles.commentMeta}>
+        <CommentTime item={item} />
+        {item.relation === 'REPLY' && (!confirmed
+          ? <span>直接回复对象未确认</span>
+          : item.parentSourceRef && visible.has(item.parentSourceRef)
+            ? <a href={`#comment-${item.parentSourceRef}`}>{item.parentSourceRef === item.rootSourceRef ? '回复本楼主评' : '查看直接回复对象'}</a>
+            : <span>直接回复对象未在当前列表</span>)}
+        {orphan && <span>所属楼层的主评还没读到</span>}
+      </div>
       {replies.length > 0 ? (
         <div className={styles.replies}>
           {replies.map(reply => (
-            <CommentItem key={reply.sourceRef} item={reply} replies={[]} orphan={false} />
+            <CommentItem key={reply.sourceRef} item={reply} replies={[]} orphan={false} visible={visible} />
           ))}
         </div>
       ) : null}
@@ -52,11 +73,12 @@ export function DossierComments({ work, domain, active }: { work: string; domain
   const denied = query.isError && hideCachedReading(query.error);
   const items = query.data && !denied ? uniqueItems(query.data.pages) : [];
   const nodes = nestComments(items);
+  const visible = new Set(items.map(item => item.sourceRef));
   const failed = query.isError && !query.isFetching;
   return (
     <div className={styles.comments} aria-busy={query.isFetching}>
       {nodes.map(node => (
-        <CommentItem key={node.item.sourceRef} item={node.item} replies={node.replies} orphan={node.orphan} />
+        <CommentItem key={node.item.sourceRef} item={node.item} replies={node.replies} orphan={node.orphan} visible={visible} />
       ))}
       {query.isPending && !failed ? <p className={styles.note} role="status">正在读取评论…</p> : null}
       {query.isSuccess && items.length === 0 ? <p className={styles.note}>还没有采到评论。</p> : null}

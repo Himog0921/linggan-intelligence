@@ -731,6 +731,7 @@ apply_migrations() {
     fi
   fi
   apply_migration_once "0299_retire_weekly_selection" "$project_root/database/migrations/0299_retire_weekly_selection.sql"
+  apply_migration_once "0300_comment_relationship_evidence" "$project_root/database/migrations/0300_comment_relationship_evidence.sql"
 }
 
 case "$command_name" in

@@ -1,3 +1,4 @@
+import { commentDisplayTime, directReplyEvidence } from '../shared/commentEvidence.js';
 import { detailRecordFields } from '../shared/detailDelivery.js';
 import { normalizeXhsKeyword } from '../shared/xhsSearch.js';
 
@@ -168,11 +169,17 @@ export function normalizeCommentRecord(record = {}) {
   const commentId = normalizeId(record.commentId || record.platformCommentId);
   const parentCommentId = normalizeId(record.parentCommentId);
   const entityId = normalizeString(record.commentEntityId);
-  const level = normalizeNumber(record.level, parentCommentId ? 2 : 1);
-  const rootCommentId = normalizeId(record.rootCommentId || parentCommentId || commentId);
+  const knownRoot = normalizeId(record.rootCommentId);
+  const level = normalizeNumber(record.level, parentCommentId || (knownRoot && knownRoot !== commentId) ? 2 : 1);
+  const rootCommentId = knownRoot || (level === 1 ? commentId : '');
+  const replyEvidence = level > 1 ? directReplyEvidence(record, rootCommentId, commentId, normalizeId) : null;
   const publishedAtValue = normalizeNumber(record.publishedAt, null);
   const publishedAt = publishedAtValue > 0 ? publishedAtValue : null;
   const collectedAt = normalizeNumber(record.collectedAt || record.createdAt, Date.now());
+  const publishedAtText = commentDisplayTime(record.publishedAtText || record.time);
+  const sourceTime = record.publishedAtTextObservedAt || record.collectedAt;
+  const publishedAtTextObservedAt = publishedAtText && Number.isSafeInteger(sourceTime) && sourceTime > 0
+    ? sourceTime : undefined;
   const noteId = rawNoteId || (platform === 'douyin' ? contentId : inferPlatformContentId({ contentId }, platform));
   const searchKeyword = platform === 'xhs' ? normalizeXhsKeyword(record.searchKeyword) : normalizeString(record.searchKeyword);
   const searchPageUrl = normalizeString(record.searchPageUrl);
@@ -187,15 +194,19 @@ export function normalizeCommentRecord(record = {}) {
     commentEntityId: (platform === 'xhs' ? entityId.replace(/_comment-([0-9a-f]{24})$/i, '_$1') : entityId)
       || (contentId && commentId ? `${platform}_${contentId}_${commentId}` : ''),
     authorEntityId: normalizeString(record.authorEntityId) || (normalizeString(record.authorId) ? `${platform}_${normalizeString(record.authorId)}` : ''),
-    parentCommentId,
+    parentCommentId: '',
+    replyToCommentId: '',
+    replyTargetSource: undefined,
+    ...replyEvidence,
     rootCommentId,
     level,
-    replyToCommentId: normalizeId(record.replyToCommentId || (level > 1 ? parentCommentId : '')),
-    replyToUserName: normalizeString(record.replyToUserName),
+    replyToUserName: normalizeString(record.sourceTier === 'dom' && record.replyTargetSource == null
+      ? record.replyToNickname : record.replyToUserName),
     location: normalizeString(record.location || record.ipLocation),
     ipLocation: normalizeString(record.ipLocation || record.location),
     publishedAt,
-    publishedAtText: normalizeString(record.publishedAtText || record.time),
+    publishedAtText,
+    publishedAtTextObservedAt,
     collectedAt,
     createdAt: normalizeNumber(record.createdAt || collectedAt, collectedAt),
     collectionRunId: normalizeString(record.collectionRunId),

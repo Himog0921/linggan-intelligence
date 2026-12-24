@@ -82,10 +82,28 @@ function StoragePanel({ reload }) {
   </section>;
 }
 
-function Comment({row}) {
-  return <div className="library-comment"><b>{row.author || row.authorName || '作者未知'}</b>
-    <small>点赞 {row.likes ?? '未知'} · {row.commentId}</small>
-    <div>{row.replyToUserName && '回复 '+row.replyToUserName+' · '}{row.text || '未记录文字'}</div></div>;
+const commentClock = new Intl.DateTimeFormat('sv-SE', {
+  timeZone: 'Asia/Shanghai', dateStyle: 'short', timeStyle: 'medium',
+});
+
+function Comment({row, thread}) {
+  const stamp = row.publishedAt ? new Date(row.publishedAt) : null;
+  const time = stamp && Number.isFinite(stamp.getTime()) ? stamp : null;
+  const targetId = row.replyToCommentId;
+  const target = targetId && thread.get(targetId);
+  return <article id={'comment-' + row.commentId} className="library-comment">
+    <b>{row.author || row.authorName || '作者未知'}</b>
+    <small>点赞 {row.likes ?? '未知'}</small>
+    <div>{row.text || '未记录文字'}</div>
+    <div className="library-comment-meta">
+      {time ? <time dateTime={time.toISOString()} title={row.publishedAtText || undefined}>{commentClock.format(time)}</time>
+        : <span>{row.publishedAtText ? '平台显示 ' + row.publishedAtText : '发布时间未获取'}</span>}
+      {row.level > 1 && (!targetId
+        ? <span>直接回复对象未确认{row.replyToUserName && ' · 平台显示 ' + row.replyToUserName}</span>
+        : target ? <a href={'#comment-' + targetId}>回复 {target.author || target.authorName || '该评论'}</a>
+          : <span>直接回复对象未采到{row.replyToUserName && ' · 平台显示 ' + row.replyToUserName}</span>)}
+    </div>
+  </article>;
 }
 
 function CommentTree() {
@@ -132,12 +150,14 @@ function CommentTree() {
     </div>
     {message ? <p>{message}</p> : !options.length ? <p>未找到作品</p> : <>
       <p>{site(rows[0]?.platform)} · {id} · 本机 {rows.length} 条评论 · 符合 {visible.length} 楼</p>
-      {visible.slice(0,limit).map(t=><details className="library-thread" key={t.root}>
+      {visible.slice(0,limit).map(t=>{
+        const thread = new Map([t.parent, ...t.children].filter(Boolean).map(row => [row.commentId, row]));
+        return <details className="library-thread" key={t.root}>
         <summary>{t.parent?.author || (t.parent ? '作者未知' : '主评论未采到')} · {t.parent?.text?.slice(0,68) || t.root}
           <small>已存回复 {t.children.length} · {t.coverage?.missing == null ? '应有数量未知' : '缺 '+t.coverage.missing+' 条'}</small></summary>
-        {t.parent && <Comment row={t.parent}/>}
-        <div className="library-replies">{t.children.map(r=><Comment key={r.id} row={r}/>)}</div>
-      </details>)}
+        {t.parent && <Comment row={t.parent} thread={thread}/>}
+        <div className="library-replies">{t.children.map(r=><Comment key={r.id} row={r} thread={thread}/>)}</div>
+      </details>;})}
       {visible.length>limit && <button className="toolbar-btn" onClick={()=>setLimit(limit+30)}>查看更多楼层</button>}
     </>}
   </section>;

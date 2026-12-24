@@ -546,7 +546,8 @@ test('real xhs fallback comment identities stay in the right lane and bind to th
   assert.equal(replies.records[0].payload.commentId, 'comment-reply');
   assert.equal(replies.records[0].payload.noteId, 'note-real-shape');
   assert.equal(replies.records[0].payload.rootCommentId, 'comment-root');
-  assert.equal(replies.records[0].payload.parentCommentId, 'comment-root');
+  assert.equal(replies.records[0].payload.replyTargetSource, 'unconfirmed');
+  assert.equal(Object.hasOwn(replies.records[0].payload, 'parentCommentId'), false);
   assert.equal(Object.hasOwn(replies.records[0].payload, 'replyToCommentId'), false);
   assert.equal(commentTask.maximumQuota, 30);
   assert.equal(replyTask.maximumQuota, 30);
@@ -577,6 +578,7 @@ test('nested replies retain one exact parent identity for material admission', (
       rootCommentId: 'comment-root',
       parentCommentId: 'comment-root',
       replyToCommentId: 'reply-parent',
+      replyTargetSource: 'platform_comment_id',
       level: 3,
     }],
   };

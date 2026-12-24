@@ -603,10 +603,19 @@ pub async fn read_dossier_comments(
         .collect();
     let rows = sqlx::query(
         "SELECT comment.material_ref, engagement.like_count, engagement.like_count_state,
-                parent.material_ref AS parent_ref,
+                parent.material_ref AS parent_ref, root.material_ref AS root_ref,
+                target.comment_id IS NOT NULL AS reply_target_confirmed,
+                COALESCE(comment.published_at_source_text, NULLIF(captured.payload->>'publishedAtText','')) AS published_at_source_text,
+                COALESCE(comment.published_at_epoch_ms,
+                  CASE WHEN jsonb_typeof(captured.payload->'publishedAt')='number'
+                         AND captured.payload->>'publishedAt' ~ '^[0-9]{13,15}$'
+                       THEN CASE WHEN (captured.payload->>'publishedAt')::bigint BETWEEN 1000000000000 AND 253402300799999
+                                 THEN (captured.payload->>'publishedAt')::bigint END
+                  END) AS published_at_epoch_ms,
                 attribution.is_note_author,
                 CASE WHEN captured.payload->>'sourceTier'='dom'
                       AND captured.payload->>'rawSource'='xhs.comments.dom'
+                      AND package.platform='xhs' AND attribution.is_note_author
                      THEN captured.payload->>'rawPayload' END AS archived_dom
          FROM linggan_material_comment comment
          LEFT JOIN linggan_material_content_author work_author
@@ -616,16 +625,27 @@ pub async fn read_dossier_comments(
                     NULLIF(btrim(work_author.author_external_id),'') AS is_note_author
          ) attribution
          LEFT JOIN linggan_runtime_capture_package package
-              ON package.package_ref=comment.package_ref AND package.platform='xhs'
-             AND attribution.is_note_author
-             AND (comment.body_text='作者' OR comment.body_text LIKE '作者 %')
+              ON package.package_ref=comment.package_ref
          CROSS JOIN LATERAL (
              SELECT package.payload->'records'->comment.record_ordinal->'payload' AS payload
          ) captured
+         CROSS JOIN LATERAL (
+             SELECT linggan_material_confirmed_reply_target(comment.parent_comment_external_id,
+                      comment.root_comment_external_id,comment.parent_identity_source_field) AS comment_id
+         ) target
          LEFT JOIN linggan_material_comment_engagement engagement USING(material_ref)
+         LEFT JOIN linggan_material_comment_current root
+              ON root.content_public_ref=comment.content_public_ref
+             AND root.comment_external_id=comment.root_comment_external_id AND NOT root.is_reply
+             AND NOT EXISTS (
+                 SELECT 1 FROM linggan_material_comment_restriction restricted
+                 WHERE restricted.content_public_ref=root.content_public_ref
+                   AND restricted.comment_external_id=root.comment_external_id
+             )
          LEFT JOIN linggan_material_comment_current parent
               ON parent.content_public_ref=comment.content_public_ref
-             AND parent.comment_external_id=comment.parent_comment_external_id
+             AND parent.comment_external_id=target.comment_id
+             AND parent.root_comment_external_id=comment.root_comment_external_id
              AND NOT EXISTS (
                  SELECT 1 FROM linggan_material_comment_restriction restricted
                  WHERE restricted.content_public_ref=parent.content_public_ref
@@ -644,6 +664,13 @@ pub async fn read_dossier_comments(
             item["likeCount"] = serde_json::json!(row.get::<Option<i64>, _>("like_count"));
             item["likeState"] = serde_json::json!(row.get::<Option<String>, _>("like_count_state"));
             item["parentSourceRef"] = serde_json::json!(row.get::<Option<Uuid>, _>("parent_ref"));
+            item["rootSourceRef"] = serde_json::json!(row.get::<Option<Uuid>, _>("root_ref"));
+            item["replyTargetConfirmed"] =
+                serde_json::json!(row.get::<bool, _>("reply_target_confirmed"));
+            item["publishedAtText"] =
+                serde_json::json!(row.get::<Option<String>, _>("published_at_source_text"));
+            item["publishedAtEpochMs"] =
+                serde_json::json!(row.get::<Option<i64>, _>("published_at_epoch_ms"));
             item["isNoteAuthor"] =
                 serde_json::json!(row.try_get::<Option<bool>, _>("is_note_author")?);
             let archived_dom: Option<&str> = row.try_get("archived_dom")?;

@@ -183,15 +183,15 @@ test('buildXhsCommentsFromSnapshot maps main comments and replies into normalize
   assert.deepEqual(main.commentImageUrls, ['https://sns-img.example/comment-root.webp']);
 
   assert.equal(inlineReply.level, 2);
-  assert.equal(inlineReply.parentCommentId, 'root_1');
+  assert.equal(inlineReply.parentCommentId, '');
   assert.equal(inlineReply.rootCommentId, 'root_1');
-  assert.equal(inlineReply.replyToCommentId, 'root_1');
+  assert.equal(inlineReply.replyToCommentId, '');
   assert.equal(inlineReply.replyToUserName, '作者甲');
 
   assert.equal(pagedReply.level, 2);
-  assert.equal(pagedReply.parentCommentId, 'root_1');
+  assert.equal(pagedReply.parentCommentId, '');
   assert.equal(pagedReply.rootCommentId, 'root_1');
-  assert.equal(pagedReply.replyToCommentId, 'reply_1');
+  assert.equal(pagedReply.replyToCommentId, '');
   assert.equal(pagedReply.replyToUserName, '作者乙');
   assert.equal(pagedReply.collectionRunId, 'run_1');
   assert.equal(pagedReply.dataQuality, 'full');

@@ -30,7 +30,8 @@ pub async fn read_creation_comments_at_in(
          EXISTS(SELECT 1 FROM linggan_material_comment_restriction r WHERE r.content_public_ref=parent.content_public_ref AND r.comment_external_id=parent.comment_external_id) AS parent_restricted \
          FROM linggan_material_comment c JOIN linggan_runtime_capture_package package USING(package_ref) \
          LEFT JOIN LATERAL (SELECT p.* FROM linggan_material_comment p JOIN linggan_runtime_capture_package pp USING(package_ref) \
-           WHERE c.is_reply AND p.content_public_ref=c.content_public_ref AND p.comment_external_id=c.parent_comment_external_id \
+           WHERE c.is_reply AND p.content_public_ref=c.content_public_ref AND p.comment_external_id=linggan_material_confirmed_reply_target(c.parent_comment_external_id,c.root_comment_external_id,c.parent_identity_source_field)
+             AND p.root_comment_external_id=c.root_comment_external_id \
              AND p.created_at<=$2::timestamptz AND pp.accepted_at<=$2::timestamptz \
              AND linggan_material_observed_at(p.observed_at) IS NOT NULL \
            ORDER BY linggan_material_observed_at(p.observed_at) DESC,p.created_at DESC,p.material_ref DESC LIMIT 1) parent ON true \
