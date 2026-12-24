@@ -856,11 +856,7 @@ pub(crate) fn build_list_summary_from_redacted(doc: &WorkDocument) -> WorkListSu
         .iter()
         .find(|p| !p.text.trim().is_empty())
         .map(|p| p.text.clone());
-    let word_count: usize = doc
-        .paragraphs
-        .iter()
-        .map(|p| p.text.chars().count())
-        .sum();
+    let word_count: usize = doc.paragraphs.iter().map(|p| p.text.chars().count()).sum();
     let inner_page_count = doc
         .pages
         .iter()
@@ -1017,7 +1013,8 @@ mod provenance_tests {
     }
 
     #[test]
-    fn legacy_list_summary_serializes_without_fabricated_counts_and_redacted_summary_counts_codepoints() {
+    fn legacy_list_summary_serializes_without_fabricated_counts_and_redacted_summary_counts_codepoints()
+     {
         let legacy_json = serde_json::to_value(WorkListSummary::LegacyReferenceUnavailable)
             .expect("legacy summary serializes");
         assert_eq!(

@@ -230,16 +230,13 @@ async fn authenticated_entry(
     verified: Option<axum::Extension<super::ops_auth::AuthenticatedMember>>,
     uri: Uri,
 ) -> Response {
-    let member = match super::ops_auth::current_member_or_request(
-        &state,
-        &headers,
-        verified.as_deref(),
-    )
-    .await
-    {
-        Ok(member) => member,
-        Err(response) => return response,
-    };
+    let member =
+        match super::ops_auth::current_member_or_request(&state, &headers, verified.as_deref())
+            .await
+        {
+            Ok(member) => member,
+            Err(response) => return response,
+        };
     if member.role != "admin"
         && matches!(
             uri.path(),
@@ -326,10 +323,11 @@ async fn asset(
             .get(header::IF_NONE_MATCH)
             .and_then(|value| value.to_str().ok())
             .is_some_and(|candidate| {
-                candidate
-                    .split(',')
-                    .map(str::trim)
-                    .any(|tag| tag == "*" || tag == etag.to_str().unwrap_or_default() || tag.strip_prefix("W/") == etag.to_str().ok())
+                candidate.split(',').map(str::trim).any(|tag| {
+                    tag == "*"
+                        || tag == etag.to_str().unwrap_or_default()
+                        || tag.strip_prefix("W/") == etag.to_str().ok()
+                })
             })
     });
     let mut response = if matched_etag {
