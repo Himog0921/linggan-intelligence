@@ -348,6 +348,80 @@ class InstallFlow(unittest.TestCase):
         result = self.execute(); self.assertNotEqual(result.returncode, 0); self.assert_no_switch()
         self.assertFalse(any(row[:2] == ["launchctl", "bootout"] for row in self.trace))
 
+    def test_same_revision_restart_reuses_verified_binaries_with_zero_cargo_calls(self):
+        result = self.execute(extra_args=("--target-sha", "b" * 40))
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertEqual(sum(1 for row in self.trace if row[0] == "cargo"), 1)
+        manifest_path = self.support / "runtime-build/release-build-manifest.json"
+        manifest = json.loads(manifest_path.read_text())
+        self.assertEqual(manifest["revision"], "b" * 40)
+        self.assertEqual(
+            set(manifest["binaries"].keys()),
+            {
+                "lgi",
+                "linggan-api",
+                "linggan-worker",
+                "linggan-media-worker",
+                "linggan-ai-worker",
+                "linggan-readiness-probe",
+                "linggan-topic-g4-shadow",
+            },
+        )
+        # Same-revision restart skips Cargo completely and preserves disabled workers.
+        (self.root / "trace.jsonl").unlink()
+        result = self.execute(script="sync.sh")
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertEqual(sum(1 for row in self.trace if row[0] == "cargo"), 0)
+        self.assertIn("跳过 cargo build", result.stdout)
+        self.assertEqual(json.loads((self.support / "runtime-identity.json").read_text())["revision"], "b" * 40)
+        self.assertTrue(self.state["disabled"][LABELS[1]])
+        self.assertTrue(self.state["disabled"][LABELS[2]])
+
+    def test_missing_tampered_nonexec_manifest_mismatch_and_force_rebuild_trigger_cargo(self):
+        result = self.execute(extra_args=("--target-sha", "b" * 40))
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        manifest_path = self.support / "runtime-build/release-build-manifest.json"
+
+        cases = ("missing_binary", "tampered_binary", "nonexec_binary", "wrong_manifest_rev", "missing_manifest", "force_rebuild")
+        for case in cases:
+            with self.subTest(case=case):
+                env_backup = dict(self.environment)
+                try:
+                    if case == "missing_binary":
+                        (self.runtime / "target/release/linggan-readiness-probe").unlink()
+                    elif case == "tampered_binary":
+                        (self.runtime / "target/release/linggan-api").write_text("#!/bin/sh\n# tampered\nexit 0\n")
+                    elif case == "nonexec_binary":
+                        (self.runtime / "target/release/lgi").chmod(0o600)
+                    elif case == "wrong_manifest_rev":
+                        m = json.loads(manifest_path.read_text())
+                        m["revision"] = "a" * 40
+                        manifest_path.write_text(json.dumps(m))
+                    elif case == "missing_manifest":
+                        manifest_path.unlink()
+                    elif case == "force_rebuild":
+                        self.environment["LINGGAN_FORCE_REBUILD"] = "1"
+
+                    (self.root / "trace.jsonl").unlink(missing_ok=True)
+                    result = self.execute(script="sync.sh")
+                    self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+                    self.assertEqual(sum(1 for row in self.trace if row[0] == "cargo"), 1)
+                    self.assertEqual(json.loads(manifest_path.read_text())["revision"], "b" * 40)
+                finally:
+                    self.environment = env_backup
+
+        # Build failure during forced rebuild clears stale manifest and refuses startup.
+        self.environment["LINGGAN_FORCE_REBUILD"] = "1"
+        self.state["build_failure"] = True
+        try:
+            (self.root / "trace.jsonl").unlink(missing_ok=True)
+            result = self.execute(script="sync.sh")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(manifest_path.exists())
+        finally:
+            self.environment.pop("LINGGAN_FORCE_REBUILD", None)
+            self.state.pop("build_failure", None)
+
 
 if __name__ == "__main__":
     unittest.main()

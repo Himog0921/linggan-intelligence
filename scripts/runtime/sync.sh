@@ -116,19 +116,107 @@ fi
 # 找另一个文件。
 build_dir="${support_dir}/runtime-build"
 build_log="${build_dir}/sync-build.log"
+build_manifest="${build_dir}/release-build-manifest.json"
+release_binaries=(lgi linggan-api linggan-worker linggan-media-worker linggan-ai-worker linggan-readiness-probe linggan-topic-g4-shadow)
 mkdir -p "$build_dir"
-print -r -- "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] build revision ${current}" >> "$build_log"
-log "构建 revision ${current}（完整输出：${build_log}）"
-if ! cargo build --release --quiet --bin lgi --bin linggan-api --bin linggan-worker --bin linggan-media-worker --bin linggan-ai-worker --bin linggan-readiness-probe --bin linggan-topic-g4-shadow \
-     >>"$build_log" 2>&1; then
-  log "构建失败；最近 20 行如下，完整输出见 ${build_log}"
-  tail -n 20 "$build_log" | while IFS= read -r line; do log "  ${line}"; done
-  exit 1
+
+verify_release_build_manifest() {
+  python3 -B - "$build_manifest" "$target" "$runtime_main/target/release" "${release_binaries[@]}" <<'PY'
+import hashlib, json, os, stat, sys
+
+manifest_path, expected_rev, release_dir, *binaries = sys.argv[1:]
+try:
+    data = json.loads(open(manifest_path, encoding="utf-8").read())
+except Exception:
+    sys.exit(1)
+if not isinstance(data, dict) or data.get("revision") != expected_rev:
+    sys.exit(1)
+recorded = data.get("binaries")
+if not isinstance(recorded, dict) or set(recorded.keys()) != set(binaries):
+    sys.exit(1)
+for name in binaries:
+    entry = recorded.get(name)
+    if not isinstance(entry, dict):
+        sys.exit(1)
+    expected_sha = entry.get("sha256")
+    expected_size = entry.get("size")
+    if not isinstance(expected_sha, str) or not isinstance(expected_size, int):
+        sys.exit(1)
+    path = os.path.join(release_dir, name)
+    try:
+        st = os.stat(path)
+    except OSError:
+        sys.exit(1)
+    if not stat.S_ISREG(st.st_mode) or not os.access(path, os.X_OK):
+        sys.exit(1)
+    if st.st_size != expected_size:
+        sys.exit(1)
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    if h.hexdigest() != expected_sha:
+        sys.exit(1)
+sys.exit(0)
+PY
+}
+
+write_release_build_manifest() {
+  local manifest_tmp="${build_manifest}.tmp.$$"
+  python3 -B - "$manifest_tmp" "$target" "$runtime_main/target/release" "${release_binaries[@]}" <<'PY'
+import datetime, hashlib, json, os, stat, sys
+
+tmp_path, rev, release_dir, *binaries = sys.argv[1:]
+recorded = {}
+for name in binaries:
+    path = os.path.join(release_dir, name)
+    st = os.stat(path)
+    if not stat.S_ISREG(st.st_mode) or not os.access(path, os.X_OK):
+        sys.exit(1)
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    recorded[name] = {"sha256": h.hexdigest(), "size": st.st_size}
+payload = {
+    "revision": rev,
+    "builtAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    "binaries": recorded,
+}
+with open(tmp_path, "w", encoding="utf-8") as f:
+    json.dump(payload, f, indent=2, sort_keys=True)
+    f.write("\n")
+PY
+  mv -f "$manifest_tmp" "$build_manifest"
+}
+
+force_rebuild="${LINGGAN_FORCE_REBUILD:-0}"
+can_reuse_build=0
+if [[ "$force_rebuild" == "0" || -z "$force_rebuild" ]] \
+  && [[ "$current_full" == "$target" ]] \
+  && [[ "$(git rev-parse HEAD)" == "$target" ]] \
+  && verify_release_build_manifest; then
+  can_reuse_build=1
 fi
 
-for binary in lgi linggan-api linggan-worker linggan-media-worker linggan-ai-worker linggan-readiness-probe linggan-topic-g4-shadow; do
-  [[ -x "target/release/${binary}" ]] || { log "构建后仍找不到 target/release/${binary}"; exit 1; }
-done
+if (( can_reuse_build )); then
+  log "复用 revision ${current} 已验证构建产物（跳过 cargo build）"
+else
+  rm -f -- "$build_manifest"
+  print -r -- "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] build revision ${current}" >> "$build_log"
+  log "构建 revision ${current}（完整输出：${build_log}）"
+  if ! cargo build --release --quiet --bin lgi --bin linggan-api --bin linggan-worker --bin linggan-media-worker --bin linggan-ai-worker --bin linggan-readiness-probe --bin linggan-topic-g4-shadow \
+       >>"$build_log" 2>&1; then
+    log "构建失败；最近 20 行如下，完整输出见 ${build_log}"
+    tail -n 20 "$build_log" | while IFS= read -r line; do log "  ${line}"; done
+    exit 1
+  fi
+
+  for binary in "${release_binaries[@]}"; do
+    [[ -f "target/release/${binary}" && -x "target/release/${binary}" ]] || { log "构建后仍找不到可执行产物 target/release/${binary}"; exit 1; }
+  done
+  write_release_build_manifest
+fi
 
 # 网页前端（WEB-REACT-001 / DEC-0010）与三个二进制同一个 revision：同一把锁内、同一个 checkout
 # 里构建，API 读这个 checkout 的 apps/web/dist。已为该 revision 构建过就直接复用，离线重启不需要
