@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // WP-P2A / ARCH-03: Validates production and test-fixture migration registries against
-// database/migrations/manifest.json and on-disk SQL SHA-256 digests without mutating
-// historical migrations or scripts/local-runtime.sh's execution order.
+// database/migrations/manifest.json, on-disk SQL SHA-256 digests, and merge-base
+// historical immutability without mutating historical migrations or local-runtime.sh.
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -16,8 +17,113 @@ const PROD_CALL_RE = /^\s*apply_migration_once\s+"([^"]+)"\s+"\$project_root\/da
 const INCLUDE_SQL_RE = /include_str!\(\s*"[^"]*database\/migrations\/(\d{4}_[a-z0-9_]+)\.sql"\s*\)/g;
 const RECEIPT_TUPLE_RE = /\(\s*'(\d{4}_[a-z0-9_]+)'\s*,\s*'([^']*)'\s*\)/g;
 
+export function sha256Buffer(buf) {
+  return createHash('sha256').update(buf).digest('hex');
+}
+
 export function sha256File(filePath) {
-  return createHash('sha256').update(readFileSync(filePath)).digest('hex');
+  return sha256Buffer(readFileSync(filePath));
+}
+
+// Strips Rust line (//) and nested block (/* ... */) comments while preserving string literals
+// (regular, byte, raw r#"..."# / br#"..."# / cr#"..."#) and char literals.
+export function stripRustComments(src) {
+  let out = '';
+  let i = 0;
+  const n = src.length;
+  while (i < n) {
+    const ch = src[i];
+    const next = src[i + 1];
+
+    // Line comment
+    if (ch === '/' && next === '/') {
+      out += '  ';
+      i += 2;
+      while (i < n && src[i] !== '\n') { out += ' '; i++; }
+      continue;
+    }
+
+    // Nested block comment
+    if (ch === '/' && next === '*') {
+      out += '  ';
+      i += 2;
+      let depth = 1;
+      while (i < n && depth > 0) {
+        if (src[i] === '/' && src[i + 1] === '*') {
+          depth++;
+          out += '  ';
+          i += 2;
+        } else if (src[i] === '*' && src[i + 1] === '/') {
+          depth--;
+          out += '  ';
+          i += 2;
+        } else {
+          out += src[i] === '\n' ? '\n' : ' ';
+          i++;
+        }
+      }
+      continue;
+    }
+
+    // Raw string literal: r"...", r#"..."#, br#"..."#, cr#"..."#
+    if (
+      (ch === 'r' && (next === '"' || next === '#'))
+      || ((ch === 'b' || ch === 'c') && next === 'r' && (src[i + 2] === '"' || src[i + 2] === '#'))
+    ) {
+      const start = i;
+      if (ch === 'b' || ch === 'c') i++;
+      i++; // skip 'r'
+      let hashes = 0;
+      while (i < n && src[i] === '#') { hashes++; i++; }
+      if (src[i] === '"') {
+        i++;
+        const closeSeq = `"${'#'.repeat(hashes)}`;
+        const end = src.indexOf(closeSeq, i);
+        if (end === -1) {
+          out += src.slice(start);
+          return out;
+        }
+        i = end + closeSeq.length;
+        out += src.slice(start, i);
+        continue;
+      }
+      out += src.slice(start, i);
+      continue;
+    }
+
+    // Regular or byte/c string literal
+    if (ch === '"' || ((ch === 'b' || ch === 'c') && next === '"')) {
+      const start = i;
+      if (ch !== '"') i++;
+      i++; // skip opening '"'
+      while (i < n) {
+        if (src[i] === '\\' && i + 1 < n) { i += 2; continue; }
+        if (src[i] === '"') { i++; break; }
+        i++;
+      }
+      out += src.slice(start, i);
+      continue;
+    }
+
+    // Char literal (avoid confusing lifetimes like 'static or 'a)
+    if (ch === "'" && (next === '\\' || (i + 2 < n && src[i + 2] === "'"))) {
+      const start = i;
+      i++;
+      if (src[i] === '\\' && i + 1 < n) {
+        i += 2;
+        while (i < n && src[i] !== "'" && src[i] !== '\n') i++;
+      } else {
+        i++;
+      }
+      if (src[i] === "'") i++;
+      out += src.slice(start, i);
+      continue;
+    }
+
+    out += ch;
+    i++;
+  }
+  return out;
 }
 
 export function parseProductionRegistrations(scriptText) {
@@ -29,17 +135,18 @@ export function parseProductionRegistrations(scriptText) {
 }
 
 function extractMigrationsConcatBlock(fixtureText) {
-  const startMatch = fixtureText.match(/const\s+(?:FULL_MIGRATIONS|MIGRATIONS)\s*:\s*&str\s*=\s*concat!\s*\(/);
-  if (!startMatch) return fixtureText;
+  const clean = stripRustComments(fixtureText);
+  const startMatch = clean.match(/const\s+(?:FULL_MIGRATIONS|MIGRATIONS)\s*:\s*&str\s*=\s*concat!\s*\(/);
+  if (!startMatch) return clean;
   let i = startMatch.index + startMatch[0].length;
   let depth = 1;
-  while (i < fixtureText.length && depth > 0) {
-    const ch = fixtureText[i];
+  while (i < clean.length && depth > 0) {
+    const ch = clean[i];
     if (ch === '"') {
       i++;
-      while (i < fixtureText.length) {
-        if (fixtureText[i] === '\\' && i + 1 < fixtureText.length) { i += 2; continue; }
-        if (fixtureText[i] === '"') { i++; break; }
+      while (i < clean.length) {
+        if (clean[i] === '\\' && i + 1 < clean.length) { i += 2; continue; }
+        if (clean[i] === '"') { i++; break; }
         i++;
       }
       continue;
@@ -48,7 +155,7 @@ function extractMigrationsConcatBlock(fixtureText) {
     else if (ch === ')') depth--;
     i++;
   }
-  return fixtureText.slice(startMatch.index, i);
+  return clean.slice(startMatch.index, i);
 }
 
 export function parseFixtureRegistrations(fixtureText) {
@@ -85,6 +192,67 @@ export function buildMigrationManifest(root) {
   };
 }
 
+function gitOutput(root, args, encoding = 'utf8') {
+  return execFileSync('git', args, {
+    cwd: root,
+    encoding,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+}
+
+function resolveComparisonCommit(root, baseRef) {
+  if (baseRef === null) return { commit: null, error: null };
+  const explicit = typeof baseRef === 'string' && baseRef.length > 0;
+  const ref = explicit ? baseRef : 'origin/main';
+  try {
+    const commit = gitOutput(root, ['merge-base', '--', ref, 'HEAD']).trim();
+    return { commit: commit || null, error: null };
+  } catch (err) {
+    if (!explicit) return { commit: null, error: null };
+    return {
+      commit: null,
+      error: `git merge-base ${ref} HEAD failed: ${err.stderr?.toString().trim() || err.message}`,
+    };
+  }
+}
+
+export function loadBaseProductionMigrations(root, baseRef) {
+  const { commit, error } = resolveComparisonCommit(root, baseRef);
+  if (error) return { commit: null, entries: null, error };
+  if (!commit) return { commit: null, entries: null, error: null };
+
+  // Prefer the base commit's manifest if present.
+  try {
+    const rawManifest = gitOutput(root, ['show', `${commit}:database/migrations/manifest.json`]);
+    const parsed = JSON.parse(rawManifest);
+    if (Array.isArray(parsed?.production)) {
+      return {
+        commit,
+        entries: parsed.production.map(entry => ({ id: entry.id, sha256: entry.sha256 })),
+        error: null,
+      };
+    }
+  } catch {
+    // Base commit predates manifest.json; reconstruct baseline from its runtime script + SQL blobs.
+  }
+
+  try {
+    const baseRuntime = gitOutput(root, ['show', `${commit}:scripts/local-runtime.sh`]);
+    const regs = parseProductionRegistrations(baseRuntime);
+    const entries = regs.map(({ id, fileStem }) => {
+      const blob = gitOutput(root, ['show', `${commit}:database/migrations/${fileStem}.sql`], 'buffer');
+      return { id, sha256: sha256Buffer(blob) };
+    });
+    return { commit, entries, error: null };
+  } catch (err) {
+    return {
+      commit,
+      entries: null,
+      error: `unable to read historical migration baseline from ${commit}: ${err.stderr?.toString().trim() || err.message}`,
+    };
+  }
+}
+
 function findDuplicates(list) {
   const seen = new Set();
   const dupes = [];
@@ -95,7 +263,7 @@ function findDuplicates(list) {
   return dupes;
 }
 
-export function checkMigrationManifest(root) {
+export function checkMigrationManifest(root, options = {}) {
   const errors = [];
   const manifestPath = path.join(root, 'database/migrations/manifest.json');
   const migrationsDir = path.join(root, 'database/migrations');
@@ -142,6 +310,36 @@ export function checkMigrationManifest(root) {
       );
     }
     digestById.set(entry.id, actualSha);
+  }
+
+  // 1b. Enforce historical immutability against merge-base (rejects simultaneous SQL + manifest rewrites).
+  const baseState = loadBaseProductionMigrations(root, options.baseRef);
+  if (baseState.error) {
+    errors.push(baseState.error);
+  } else if (baseState.entries) {
+    const baseEntries = baseState.entries;
+    const baseShort = baseState.commit.slice(0, 8);
+    if (manifest.production.length < baseEntries.length) {
+      errors.push(
+        `database/migrations/manifest.json: production count (${manifest.production.length}) shrank below merge-base ${baseShort} (${baseEntries.length}); historical migrations are append-only`,
+      );
+    }
+    const checkLen = Math.min(manifest.production.length, baseEntries.length);
+    for (let idx = 0; idx < checkLen; idx++) {
+      const expected = baseEntries[idx];
+      const actual = manifest.production[idx];
+      if (actual?.id !== expected.id) {
+        errors.push(
+          `database/migrations/manifest.json: historical migration at index ${idx} changed from '${expected.id}' (merge-base ${baseShort}) to '${actual?.id}'; historical order is immutable`,
+        );
+        break;
+      }
+      if (actual?.sha256 !== expected.sha256) {
+        errors.push(
+          `database/migrations/${expected.id}.sql: SHA-256 diverged from merge-base ${baseShort} (${expected.sha256} -> ${actual?.sha256}); do not rewrite applied migrations or refresh their manifest digest`,
+        );
+      }
+    }
   }
 
   // 2. Ensure every .sql file in database/migrations/ is present in manifest.production.
@@ -251,18 +449,25 @@ export function checkMigrationManifest(root) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-  if (process.argv.includes('--write-initial-manifest')) {
-    const manifest = buildMigrationManifest(root);
-    writeFileSync(
-      path.join(root, 'database/migrations/manifest.json'),
-      `${JSON.stringify(manifest, null, 2)}\n`,
-    );
-    console.log(
-      `Wrote manifest: production=${manifest.production.length}, `
-      + FIXTURE_PATHS.map(p => `${path.basename(p)}=${manifest.fixtures[p].embedded.length}/${manifest.fixtures[p].receipts.length}`).join(', '),
-    );
+  const args = process.argv.slice(2);
+  if (args.includes('--write-initial-manifest')) {
+    const manifestPath = path.join(root, 'database/migrations/manifest.json');
+    if (existsSync(manifestPath)) {
+      console.error(
+        'migration-manifest error: database/migrations/manifest.json already exists; --write-initial-manifest refuses to overwrite an existing manifest',
+      );
+      process.exitCode = 1;
+    } else {
+      const manifest = buildMigrationManifest(root);
+      writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+      console.log(
+        `Wrote manifest: production=${manifest.production.length}, `
+        + FIXTURE_PATHS.map(p => `${path.basename(p)}=${manifest.fixtures[p].embedded.length}/${manifest.fixtures[p].receipts.length}`).join(', '),
+      );
+    }
   } else {
-    const errors = checkMigrationManifest(root);
+    const baseRef = args.find(arg => !arg.startsWith('--'));
+    const errors = checkMigrationManifest(root, { baseRef });
     if (errors.length) {
       for (const error of errors) console.error(`migration-manifest error: ${error}`);
       process.exitCode = 1;

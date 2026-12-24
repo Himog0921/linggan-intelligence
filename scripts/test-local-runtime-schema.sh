@@ -62,6 +62,12 @@ for name in ['verify_no_unreconciled_returned_response','prepare_historical_comm
   boundary='  apply_migration_once "0232_retire_comment_research_v1" '
   prefix=body[:body.index(boundary)]
   print(prefix.replace('migrate() {','migrate_before_comment_cutover() {',1)+'}')
+  boundary='  apply_migration_once "0300_comment_relationship_evidence" '
+  if boundary not in body:raise SystemExit('missing 0300 migration boundary')
+  prefix=body[:body.index(boundary)]
+  if '  apply_migration_once "0299_retire_weekly_selection" ' not in prefix:
+   raise SystemExit('missing 0299 pre-0300 migration')
+  print(prefix.replace('migrate() {','migrate_through_0299() {',1)+'}')
 PY
 # shellcheck disable=SC1090
 source "$proof_dir/migration-functions.sh"
@@ -202,6 +208,31 @@ END $$;
 SQL
 proof_database="$fresh_database"
 echo 'Comment research cutover settled queued legacy work and preserved disabled V2 configuration.'
+after_0299_database="${fresh_database}_after_0299"
+psql_in_container -c "CREATE DATABASE ${after_0299_database}" >/dev/null
+proof_database="${after_0299_database}"
+migrate_through_0299 > "$proof_dir/after-0299-baseline.log" 2>&1
+[[ "$(psql_in_container -Atc 'SELECT max(migration_id) FROM linggan_local_schema_migration')" == 0299_retire_weekly_selection ]] || {
+  echo 'Synthetic 0299 baseline did not stop at 0299_retire_weekly_selection' >&2
+  exit 1
+}
+migrate > "$proof_dir/after-0299-apply-0300.log" 2>&1
+grep -Fxq 'migration 0300_comment_relationship_evidence applied' "$proof_dir/after-0299-apply-0300.log"
+[[ "$(grep -c ' applied$' "$proof_dir/after-0299-apply-0300.log")" == 1 ]] || {
+  echo 'Expected only 0300_comment_relationship_evidence to be applied on 0299 baseline' >&2
+  exit 1
+}
+[[ "$(psql_in_container -Atc 'SELECT max(migration_id) FROM linggan_local_schema_migration')" == "$expected_head" ]] || {
+  echo '0299 to 0300 upgrade did not reach expected migration head' >&2
+  exit 1
+}
+migrate > "$proof_dir/after-0299-repeat.log" 2>&1
+if grep -q ' applied$' "$proof_dir/after-0299-repeat.log"; then
+  echo 'Repeat run after 0299 to 0300 upgrade unexpectedly re-applied migrations' >&2
+  exit 1
+fi
+proof_database="$fresh_database"
+echo '0299 to 0300 upgrade applied only 0300 and repeat run was idempotent.'
 if [[ "$populated_upgrade" == 1 ]]; then
   upgrade_database="${proof_database}_upgrade"
   psql_in_container -c "CREATE DATABASE $upgrade_database" >/dev/null

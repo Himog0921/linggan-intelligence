@@ -12,7 +12,7 @@ comparison="$(git merge-base "$base_commit" HEAD)"
 git diff --check "$comparison" --
 bash scripts/check-project-governance.sh "$comparison"
 node scripts/check-crate-architecture.mjs
-node scripts/check-migration-manifest.mjs
+node scripts/check-migration-manifest.mjs "$comparison"
 node scripts/check-repo-invariants.mjs
 node scripts/check-web-react-boundary.mjs
 python3 -B apps/web/cli-guide/sync.py --check
