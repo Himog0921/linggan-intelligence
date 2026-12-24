@@ -76,7 +76,7 @@ async fn catalog_reads_skip_jit_and_restore_pool_defaults() {
     read_comment_detail(&database, &detail_query).await.unwrap();
     // The catalog builds observations before latest. Match the shared projection
     // in both statistics views without requiring latest to be the first CTE.
-    const CATALOG_PROJECTION: &str = "%latest AS MATERIALIZED%qualified AS MATERIALIZED%";
+    const CATALOG_PROJECTION: &str = "%latest AS MATERIALIZED%qualified AS (%";
     let (calls, jit_functions): (i64, i64) = sqlx::query_as(
         "SELECT COALESCE(sum(calls),0)::bigint,COALESCE(sum(jit_functions),0)::bigint \
          FROM public.pg_stat_statements WHERE dbid=(SELECT oid FROM pg_database WHERE datname=current_database()) \
@@ -129,4 +129,50 @@ async fn catalog_reads_skip_jit_and_restore_pool_defaults() {
     println!(
         "COMMENT-STUDY-READ-PERFORMANCE-358 catalog_calls={calls}, jit_functions={jit_functions}, pool_default=on"
     );
+}
+
+#[tokio::test]
+#[ignore = "requires an owned isolated PostgreSQL proof database with pg_stat_statements"]
+async fn shared_pool_dedicated_pool_and_schema_connections_default_jit_off() {
+    use linggan_storage_postgres::Database;
+    use std::time::Duration;
+
+    let url = std::env::var("LOCAL_001_PROOF_DATABASE_URL").expect("owned proof database URL");
+    let normal = Database::connect(&url).await.unwrap();
+    let (jit, tz): (String, String) = sqlx::query_as("SELECT current_setting('jit'), current_setting('TimeZone')")
+        .fetch_one(normal.pool())
+        .await
+        .unwrap();
+    assert_eq!(jit, "off", "normal pool connections must default jit=off");
+    assert_eq!(tz, "Asia/Shanghai");
+
+    let dedicated = normal.dedicated(2, Duration::from_secs(5));
+    let (ded_jit, ded_tz): (String, String) =
+        sqlx::query_as("SELECT current_setting('jit'), current_setting('TimeZone')")
+            .fetch_one(dedicated.pool())
+            .await
+            .unwrap();
+    assert_eq!(ded_jit, "off", "dedicated pool connections must default jit=off");
+    assert_eq!(ded_tz, "Asia/Shanghai");
+
+    let schema = "pool_jit_default_proof";
+    sqlx::query("CREATE SCHEMA IF NOT EXISTS pool_jit_default_proof")
+        .execute(normal.pool())
+        .await
+        .unwrap();
+    let scoped = Database::connect_within_schema(&url, schema).await.unwrap();
+    let (scoped_jit, scoped_tz, search_path): (String, String, String) = sqlx::query_as(
+        "SELECT current_setting('jit'), current_setting('TimeZone'), current_setting('search_path')",
+    )
+    .fetch_one(scoped.pool())
+    .await
+    .unwrap();
+    assert_eq!(scoped_jit, "off", "schema-scoped connections must default jit=off");
+    assert_eq!(scoped_tz, "Asia/Shanghai");
+    assert_eq!(search_path, schema);
+
+    sqlx::query("DROP SCHEMA IF EXISTS pool_jit_default_proof CASCADE")
+        .execute(normal.pool())
+        .await
+        .unwrap();
 }
