@@ -1,0 +1,161 @@
+组合预检 · bash scripts/ci-preflight.sh c18b3f4f
+ℹ pass 76
+ℹ fail 0
+Ran 3 tests in 0.001s
+OK
+Preflight passed; required module proofs and independent review remain separate.
+
+组合运行时模拟 · python3 -B -m unittest discover -s scripts/runtime/tests -v
+Ran 42 tests in 88.023s
+OK
+
+同版复用模拟 · 时间字段
+sync exit 0 cargo invocations 0
+runtime-build/release-build-manifest.json 2026-12-24T07:52:09Z
+runtime-identity.json 2026-12-24T07:52:12Z
+
+组合诊断 · node scripts/check-workspace-clippy.mjs --offline
+Workspace Clippy: baseline=319; observed=319; regressions=0; resolved=0
+
+临时副本 · 模块识别、迁移清单、单文件 PR 路由、诊断归属。[] 表示校验器未报错。
+API 217 29 84 46 87
+inline child 0 []
+new bin 0 []
+positive control 1 [
+  'apps/api/src/child.rs: new apps/api production file contains 1 direct sqlx::query* call(s); place SQL invariants in a domain crate'
+]
+no fixture receipts 50
+clean []
+comment fixture true []
+ci routing 675 35 [
+  'apps/api/src/local_web.rs',
+  'apps/api/src/main.rs',
+  'crates/evidence/src/cloud_ocr_adoption.rs',
+  'crates/evidence/src/content_reobservation.rs',
+  'crates/evidence/src/lib.rs',
+  'crates/evidence/src/material_admission.rs',
+  'crates/evidence/src/material_asset_read.rs',
+  'crates/evidence/src/material_contract_validation.rs',
+  'crates/evidence/src/material_creation_comments.rs',
+  'crates/evidence/src/material_cursor.rs',
+  'crates/evidence/src/material_detail_read.rs',
+  'crates/evidence/src/material_disposition.rs',
+  'crates/evidence/src/material_evidence_fragment.rs',
+  'crates/evidence/src/material_hashtag.rs',
+  'crates/evidence/src/material_media.rs',
+  'crates/evidence/src/material_media_read.rs',
+  'crates/evidence/src/material_processing.rs',
+  'crates/evidence/src/material_processing_validation.rs',
+  'crates/evidence/src/material_projection.rs',
+  'crates/evidence/src/material_projection_types.rs',
+  'crates/evidence/src/material_query_sql.rs',
+  'crates/evidence/src/material_social_read.rs',
+  'crates/evidence/src/material_storage_key.rs',
+  'crates/evidence/src/ocr_adoption.rs',
+  'crates/evidence/src/ocr_adoption/partial.rs',
+  'crates/evidence/src/ocr_adoption/quality.rs',
+  'crates/evidence/src/ocr_adoption/title.rs',
+  'crates/evidence/src/ocr_adoption/types.rs',
+  'crates/evidence/src/ocr_adoption/ui.rs',
+  'crates/evidence/src/ocr_adoption/validation.rs',
+  'crates/evidence/src/ocr_adoption_persistence.rs',
+  'crates/evidence/src/ocr_adoption_persistence/validation.rs',
+  'crates/evidence/src/ocr_source.rs',
+  'crates/evidence/src/work_resource_current.rs',
+  'crates/evidence/src/work_resource_read.rs'
+]
+collection_control_rule_view.rs 197 with_new_command_identity
+collection_control_rule_view.rs 204 with_new_command_identity
+collection_control_rule_view.rs 210 with_new_command_identity
+
+独立预检反例 · #785 仅修改 0039 SQL
+migration-manifest error: database/migrations/0039_comment_research.sql: SHA-256 mismatch (manifest ef0aa3871b16d450bbf7b4d4517d494a2fb12bd47b738434aeccffabe5cc5051 != disk ebbcddb0e399c18dd18f5829dc684411023ab6404061283005e887ac09b5812e); do not modify applied migrations
+
+独立预检反例 · #785 同时刷新清单后的预检
+Migration manifest check passed
+ℹ pass 72
+ℹ fail 0
+Ran 3 tests in 0.001s
+OK
+Preflight passed; required module proofs and independent review remain separate.
+
+main c18b3f4f · topic_tests 组 · 隔离 PostgreSQL
+test ai_foundation::content_understanding::topic_tests::author_v7_uses_one_pure_assignment_unit_for_two_works ... ok
+test ai_foundation::content_understanding::topic_tests::automatic_author_retry_never_replaces_an_unavailable_core_with_an_older_one ... ok
+test ai_foundation::content_understanding::topic_tests::automatic_l1_reconsiders_changed_material_without_retrying_identical_input ... ok
+test ai_foundation::content_understanding::topic_tests::independent_research_points_distinguish_domains_and_core_revisions ... FAILED
+test ai_foundation::content_understanding::topic_tests::old_oversized_unsent_core_is_requeued_once_with_current_packet ... FAILED
+test ai_foundation::content_understanding::topic_tests::pending_image_update_keeps_the_same_partial_core_available ... ok
+test ai_foundation::content_understanding::topic_tests::saved_core_drives_topic_queue_and_persisted_membership ... ok
+test ai_foundation::content_understanding::topic_tests::topic_candidates_reserve_progress_for_fresh_and_historical_cores ... FAILED
+test ai_foundation::content_understanding::topic_tests::topic_pages_keep_qualified_snapshot_during_l1_and_unselected_ocr_writes ... ok
+thread 'ai_foundation::content_understanding::topic_tests::independent_research_points_distinguish_domains_and_core_revisions' (5866239) panicked at crates/intelligence/src/ai_foundation/content_understanding/topic_tests.rs:1000:5:
+assertion `left == right` failed
+  left: 1
+ right: 2
+thread 'ai_foundation::content_understanding::topic_tests::old_oversized_unsent_core_is_requeued_once_with_current_packet' (5866816) panicked at crates/intelligence/src/ai_foundation/content_understanding/topic_tests.rs:337:5:
+assertion `left == right` failed
+  left: 0
+ right: 1
+thread 'ai_foundation::content_understanding::topic_tests::topic_candidates_reserve_progress_for_fresh_and_historical_cores' (5870057) panicked at crates/intelligence/src/ai_foundation/content_understanding/topic_tests.rs:452:5:
+assertion failed: first.contains(&(support::D, 2)) && first.contains(&(other, 2))
+test result: FAILED. 6 passed; 3 failed; 0 ignored; 0 measured; 535 filtered out; finished in 49.98s
+Topic Map isolated container and volume cleanup verified
+
+#784 7ef2a49e · topic_tests 组 · 隔离 PostgreSQL
+test ai_foundation::content_understanding::topic_tests::author_v7_uses_one_pure_assignment_unit_for_two_works ... ok
+test ai_foundation::content_understanding::topic_tests::automatic_author_retry_never_replaces_an_unavailable_core_with_an_older_one ... ok
+test ai_foundation::content_understanding::topic_tests::automatic_l1_reconsiders_changed_material_without_retrying_identical_input ... ok
+test ai_foundation::content_understanding::topic_tests::independent_research_points_distinguish_domains_and_core_revisions ... FAILED
+test ai_foundation::content_understanding::topic_tests::old_oversized_unsent_core_is_requeued_once_with_current_packet ... FAILED
+test ai_foundation::content_understanding::topic_tests::pending_image_update_keeps_the_same_partial_core_available ... ok
+test ai_foundation::content_understanding::topic_tests::saved_core_drives_topic_queue_and_persisted_membership ... ok
+test ai_foundation::content_understanding::topic_tests::topic_candidates_reserve_progress_for_fresh_and_historical_cores ... FAILED
+test ai_foundation::content_understanding::topic_tests::topic_pages_keep_qualified_snapshot_during_l1_and_unselected_ocr_writes ... ok
+thread 'ai_foundation::content_understanding::topic_tests::independent_research_points_distinguish_domains_and_core_revisions' (5878225) panicked at crates/intelligence/src/ai_foundation/content_understanding/topic_tests.rs:1000:5:
+assertion `left == right` failed
+  left: 1
+ right: 2
+thread 'ai_foundation::content_understanding::topic_tests::old_oversized_unsent_core_is_requeued_once_with_current_packet' (5878359) panicked at crates/intelligence/src/ai_foundation/content_understanding/topic_tests.rs:337:5:
+assertion `left == right` failed
+  left: 0
+ right: 1
+thread 'ai_foundation::content_understanding::topic_tests::topic_candidates_reserve_progress_for_fresh_and_historical_cores' (5879046) panicked at crates/intelligence/src/ai_foundation/content_understanding/topic_tests.rs:452:5:
+assertion failed: first.contains(&(support::D, 2)) && first.contains(&(other, 2))
+test result: FAILED. 6 passed; 3 failed; 0 ignored; 0 measured; 535 filtered out; finished in 35.40s
+Topic Map isolated container and volume cleanup verified
+
+#784 仅将三处正例数据改为 primary · topic_tests 组 · 隔离 PostgreSQL
+test ai_foundation::content_understanding::topic_tests::author_v7_uses_one_pure_assignment_unit_for_two_works ... ok
+test ai_foundation::content_understanding::topic_tests::automatic_author_retry_never_replaces_an_unavailable_core_with_an_older_one ... ok
+test ai_foundation::content_understanding::topic_tests::automatic_l1_reconsiders_changed_material_without_retrying_identical_input ... ok
+test ai_foundation::content_understanding::topic_tests::independent_research_points_distinguish_domains_and_core_revisions ... ok
+test ai_foundation::content_understanding::topic_tests::old_oversized_unsent_core_is_requeued_once_with_current_packet ... ok
+test ai_foundation::content_understanding::topic_tests::pending_image_update_keeps_the_same_partial_core_available ... ok
+test ai_foundation::content_understanding::topic_tests::saved_core_drives_topic_queue_and_persisted_membership ... ok
+test ai_foundation::content_understanding::topic_tests::topic_candidates_reserve_progress_for_fresh_and_historical_cores ... ok
+test ai_foundation::content_understanding::topic_tests::topic_pages_keep_qualified_snapshot_during_l1_and_unselected_ocr_writes ... ok
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 535 filtered out; finished in 41.27s
+Topic Map isolated container and volume cleanup verified
+
+#784 · 存储包
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+#784 · bash scripts/test-comment-study-read-performance-postgres.sh
+test catalog_reads_skip_jit_and_restore_pool_defaults ... COMMENT-STUDY-READ-PERFORMANCE-358 catalog_calls=4, jit_functions=0, pool_default=on
+test shared_pool_dedicated_pool_and_schema_connections_default_jit_off ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.58s
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 24.59s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 12.46s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 17.88s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 27.00s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 17.59s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.81s
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 35.73s
+COMMENT-STUDY-READ-PERFORMANCE-358 PostgreSQL proof passed
+COMMENT-STUDY-READ-PERFORMANCE-358 PostgreSQL proof cleanup verified; isolated database, container, and volume were removed
+
+GitHub Actions · #786 · Ubuntu · job 159282316867
+2026-12-24T07:57:18.3329677Z Workspace Clippy: baseline=319; observed=320; regressions=1; resolved=0
+2026-12-24T07:57:18.3331337Z REGRESSION [lgi] apps/cli/src/client.rs (save) clippy::needless_return: observed 1 > baseline 0
