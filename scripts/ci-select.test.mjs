@@ -43,27 +43,27 @@ test('existing domain proof coverage is retained and unions across files', () =>
     ['apps/web/src/styles/theme.css', ['web', 'topic']],
     ['apps/web/package-lock.json', ['ocr_recognition', 'web', 'web_real_chain', 'topic']],
     ['apps/web/test/e2e/topic-main.mjs', ['web', 'topic']],
-    ['apps/api/src/local_web/topic_workspace.rs', ['ai', 'web', 'web_real_chain', 'topic']],
-    ['apps/api/src/local_web/web_app_tests.rs', ['ai', 'web', 'web_real_chain', 'topic']],
-    ['apps/api/src/local_web/ocr_recognition.rs', ['ai', 'ocr_recognition', 'web', 'web_real_chain']],
-    ['apps/api/src/main.rs', ['web', 'web_real_chain']],
+    ['apps/api/src/local_web/topic_workspace.rs', ['ai', 'clippy', 'web', 'web_real_chain', 'topic']],
+    ['apps/api/src/local_web/web_app_tests.rs', ['ai', 'clippy', 'web', 'web_real_chain', 'topic']],
+    ['apps/api/src/local_web/ocr_recognition.rs', ['ai', 'clippy', 'ocr_recognition', 'web', 'web_real_chain']],
+    ['apps/api/src/main.rs', ['clippy', 'web', 'web_real_chain']],
     ['apps/pi-adapter/src/index.ts', ['ai', 'ocr_recognition']],
-    ['crates/intelligence/src/ai_foundation/executor/ocr_recognition.rs', ['ai', 'ocr_recognition']],
-    ['crates/intelligence/src/content_workbench/source_usage.rs', ['ai', 'web', 'web_real_chain']],
-    ['crates/intelligence/src/creation_assets/checks.rs', ['ai', 'web', 'web_real_chain']],
+    ['crates/intelligence/src/ai_foundation/executor/ocr_recognition.rs', ['ai', 'clippy', 'ocr_recognition']],
+    ['crates/intelligence/src/content_workbench/source_usage.rs', ['ai', 'clippy', 'web', 'web_real_chain']],
+    ['crates/intelligence/src/creation_assets/checks.rs', ['ai', 'clippy', 'web', 'web_real_chain']],
     ['crates/intelligence/tests/creation_assets_postgres.rs', ['ai', 'web', 'web_real_chain']],
     ['database/migrations/0181_creation_assets_s1a.sql', ['ai', 'web', 'web_real_chain']],
     ['database/migrations/0183_creation_experience_s1b.sql', ['ai', 'web', 'web_real_chain']],
     ['database/migrations/0184_creation_idea_boxes.sql', ['ai', 'web', 'web_real_chain']],
-    ['apps/api/src/local_web/creation_assets_api.rs', ['ai', 'web', 'web_real_chain']],
-    ['crates/intelligence/src/comment_study_run/submit.rs', ['ai', 'web', 'web_real_chain']],
-    ['crates/evidence/src/ocr_adoption/selection.rs', ['material_reading']],
-    ['crates/evidence/src/ocr_adoption_persistence.rs', ['material_reading', 'ocr_recognition']],
-    ['crates/evidence/src/material_media_read.rs', ['material_reading', 'web', 'web_real_chain']],
+    ['apps/api/src/local_web/creation_assets_api.rs', ['ai', 'clippy', 'web', 'web_real_chain']],
+    ['crates/intelligence/src/comment_study_run/submit.rs', ['ai', 'clippy', 'web', 'web_real_chain']],
+    ['crates/evidence/src/ocr_adoption/selection.rs', ['clippy', 'material_reading']],
+    ['crates/evidence/src/ocr_adoption_persistence.rs', ['clippy', 'material_reading', 'ocr_recognition']],
+    ['crates/evidence/src/material_media_read.rs', ['clippy', 'material_reading', 'web', 'web_real_chain']],
     ['crates/evidence/src/research_dossier.rs', suites],
     ['database/migrations/0142_ocr_adoption.sql', ['ai', 'material_reading']],
     ['database/migrations/0168_dossier_ocr_cleanup.sql', suites],
-    ['crates/evidence/src/ocr_source.rs', ['material_reading', 'ocr_recognition']],
+    ['crates/evidence/src/ocr_source.rs', ['clippy', 'material_reading', 'ocr_recognition']],
     ['apps/worker/tests/ocr_cleanup_postgres.rs', ['ai', 'material_reading']],
     ['scripts/test-research-dossier-postgres.sh', ['ai', 'web', 'web_real_chain']],
     ['scripts/test-insights-postgres.sh', ['ai']],
@@ -73,7 +73,7 @@ test('existing domain proof coverage is retained and unions across files', () =>
     ['docs/design/changes/lids-component-change.json', ['web']],
   ];
   for (const [path, expected] of cases) assert.deepEqual(selected([path]), expected, path);
-  assert.deepEqual(selected(['docs/README.md', 'apps/web/src/pages/topics/TopicsPage.tsx', 'crates/evidence/src/ocr_adoption.rs']), ['material_reading', 'web', 'web_real_chain', 'topic']);
+  assert.deepEqual(selected(['docs/README.md', 'apps/web/src/pages/topics/TopicsPage.tsx', 'crates/evidence/src/ocr_adoption.rs']), ['clippy', 'material_reading', 'web', 'web_real_chain', 'topic']);
 });
 
 test('insights changes retain the isolated PostgreSQL proof', () => {
@@ -93,6 +93,36 @@ test('insights changes retain the isolated PostgreSQL proof', () => {
     readFileSync(join(root, '.github/workflows/ai-gen1-foundation.yml'), 'utf8'),
     /node scripts\/check-insights-clippy\.mjs[\s\S]*bash scripts\/test-insights-postgres\.sh/,
   );
+});
+
+test('every tracked workspace Rust src file, Cargo config, and Clippy script routes to the workspace Clippy gate', () => {
+  const trackedRustSrc = execFileSync(
+    'git',
+    ['ls-files', '*/src/*.rs', '*/src/**/*.rs'],
+    { cwd: root, encoding: 'utf8' },
+  ).trim().split('\n').filter(Boolean);
+  assert.ok(trackedRustSrc.length > 600, `expected >600 Rust src files, got ${trackedRustSrc.length}`);
+  for (const file of trackedRustSrc) {
+    assert.ok(selected([file]).includes('clippy'), `${file} must trigger workspace clippy gate`);
+  }
+  for (const file of [
+    'apps/api/src/main.rs',
+    'crates/evidence/src/material_admission.rs',
+    'apps/cli/src/client.rs',
+    'apps/api/Cargo.toml',
+    'crates/evidence/Cargo.toml',
+    'Cargo.toml',
+    'Cargo.lock',
+    'rust-toolchain.toml',
+    'scripts/check-workspace-clippy.mjs',
+    'scripts/check-workspace-clippy.test.mjs',
+    'scripts/clippy-baseline.json',
+  ]) {
+    assert.ok(selected([file]).includes('clippy'), `${file} must trigger workspace clippy gate`);
+  }
+  const clippyWorkflow = readFileSync(join(root, '.github/workflows/workspace-clippy.yml'), 'utf8');
+  assert.match(clippyWorkflow, /node --test scripts\/check-workspace-clippy\.test\.mjs/);
+  assert.match(clippyWorkflow, /node scripts\/check-workspace-clippy\.mjs/);
 });
 
 test('page-local UI changes avoid OCR and PostgreSQL proofs; shared and API changes retain them', () => {
@@ -122,7 +152,7 @@ test('page-local UI changes avoid OCR and PostgreSQL proofs; shared and API chan
     ['apps/web/src/pages/corpus/evidence/OcrRecognition.tsx', ['ocr_recognition', 'web']],
   ];
   for (const [path, expected] of cases) assert.deepEqual(selected([path]), expected, path);
-  assert.deepEqual(selected(['apps/web/src/pages/settings/TeamSettingsPage.tsx', 'apps/api/src/main.rs']), ['web', 'web_real_chain']);
+  assert.deepEqual(selected(['apps/web/src/pages/settings/TeamSettingsPage.tsx', 'apps/api/src/main.rs']), ['clippy', 'web', 'web_real_chain']);
 });
 
 test('content understanding source, persistence and fixtures retain AI and browser coverage', () => {
@@ -199,7 +229,7 @@ test('the canonical dossier and reading schema exercise every current consumer',
     'database/migrations/0147_comment_study_full_context.sql',
     'database/migrations/0148_dossier_consumer_contracts.sql',
   ]) assert.deepEqual(selected([path]), suites, path);
-  assert.deepEqual(selected(['apps/worker/src/bin/research_dossier.rs']), ['ai', 'web', 'web_real_chain']);
+  assert.deepEqual(selected(['apps/worker/src/bin/research_dossier.rs']), ['ai', 'clippy', 'web', 'web_real_chain']);
   assert.deepEqual(selected(['crates/evidence/tests/dossier_input_postgres.rs']), ['web', 'web_real_chain']);
 });
 
@@ -236,7 +266,7 @@ test('Git diff uses merge-base, includes deleted and renamed paths, and preserve
 
 const delivery = readFileSync(join(root, '.github/workflows/delivery.yml'), 'utf8');
 const gate = delivery.split("node --input-type=module <<'JS'\n")[1]?.split('\n          JS')[0];
-const jobs = { ai: 'ai', 'material-reading': 'material_reading', 'ocr-recognition': 'ocr_recognition', web: 'web', 'web-real-chain': 'web_real_chain', topic: 'topic' };
+const jobs = { ai: 'ai', clippy: 'clippy', 'material-reading': 'material_reading', 'ocr-recognition': 'ocr_recognition', web: 'web', 'web-real-chain': 'web_real_chain', topic: 'topic' };
 function gateResult(selectedSuites, mutate = () => {}) {
   const needs = { preflight: { result: 'success', outputs: {} } };
   for (const [job, suite] of Object.entries(jobs)) {
@@ -267,7 +297,7 @@ test('the actual final gate rejects missing, failed, cancelled or skipped select
 });
 
 test('active workflows have a single PR entrypoint and all proofs depend on preflight', () => {
-  const workflows = ['ai-gen1-foundation', 'material-reading', 'ocr-recognition', 'web-app', 'web-real-chain', 'topic-map-compact-ui'];
+  const workflows = ['ai-gen1-foundation', 'workspace-clippy', 'material-reading', 'ocr-recognition', 'web-app', 'web-real-chain', 'topic-map-compact-ui'];
   for (const workflow of workflows) {
     const source = readFileSync(join(root, `.github/workflows/${workflow}.yml`), 'utf8');
     assert.match(source, /on:\n  workflow_call:/);
@@ -280,7 +310,7 @@ test('active workflows have a single PR entrypoint and all proofs depend on pref
   }
   assert.match(delivery, /ready_for_review/);
   assert.doesNotMatch(delivery, /\.draft/);
-  assert.match(delivery, /needs: \[preflight, ai, material-reading, ocr-recognition, web, web-real-chain, topic\]/);
+  assert.match(delivery, /needs: \[preflight, ai, clippy, material-reading, ocr-recognition, web, web-real-chain, topic\]/);
   assert.match(delivery, /if: always\(\)/);
 });
 
@@ -317,7 +347,7 @@ test('metadata edits cannot cancel proof or overwrite its required gate; base re
 });
 
 test('preflight and every reusable proof check out the same PR event head', () => {
-  const workflows = ['delivery', 'ai-gen1-foundation', 'material-reading', 'ocr-recognition', 'web-app', 'web-real-chain', 'topic-map-compact-ui'];
+  const workflows = ['delivery', 'ai-gen1-foundation', 'workspace-clippy', 'material-reading', 'ocr-recognition', 'web-app', 'web-real-chain', 'topic-map-compact-ui'];
   for (const workflow of workflows) {
     const source = readFileSync(join(root, `.github/workflows/${workflow}.yml`), 'utf8');
     const checkouts = source.match(/uses: actions\/checkout@/g) ?? [];
@@ -332,7 +362,7 @@ test('main push always runs the full suite without cancelling earlier main commi
   assert.ok(delivery.includes('push:\n    branches: [main]'));
   assert.ok(delivery.includes("github.event_name == 'push' && format('delivery-main-"));
   assert.ok(delivery.includes("cancel-in-progress: ${{ github.event_name == 'pull_request' }}"));
-  assert.ok(delivery.includes('for suite in ai material_reading ocr_recognition web web_real_chain topic'));
+  assert.ok(delivery.includes('for suite in ai clippy material_reading ocr_recognition web web_real_chain topic'));
   for (const workflow of ['ai-gen1-foundation', 'web-real-chain']) {
     const source = readFileSync(join(root, `.github/workflows/${workflow}.yml`), 'utf8');
     assert.ok(source.includes('fail-fast: false'));
@@ -341,7 +371,7 @@ test('main push always runs the full suite without cancelling earlier main commi
   assert.deepEqual(selected(['docs/README.md', 'docs/guide.md', 'README.md']), []);
 });
 test('Rust cache actions are commit-pinned and Cargo proof runners use the same cacheable target', () => {
-  for (const wf of ['ai-gen1-foundation', 'ocr-recognition', 'material-reading', 'web-real-chain']) {
+  for (const wf of ['ai-gen1-foundation', 'workspace-clippy', 'ocr-recognition', 'material-reading', 'web-real-chain']) {
     const source = readFileSync(join(root, `.github/workflows/${wf}.yml`), 'utf8');
     assert.ok(source.includes('Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0'), wf);
     assert.ok(!source.includes('Swatinem/rust-cache@v2'));
