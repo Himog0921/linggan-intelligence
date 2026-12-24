@@ -19,6 +19,8 @@ const paths = {
     'scripts/test-research-dossier-postgres.sh', 'scripts/test-insights-postgres.sh',
     'scripts/test-automation-readiness-postgres.sh',
     'scripts/check-insights-clippy.mjs', 'scripts/check-insights-clippy.test.mjs',
+    'scripts/check-workspace-clippy.mjs', 'scripts/check-workspace-clippy.test.mjs',
+    'scripts/clippy-baseline.json',
     'docs/data-contracts/deep-content-research/**', 'scripts/sql/l2-calibration-*.sql',
   ],
   material_reading: [

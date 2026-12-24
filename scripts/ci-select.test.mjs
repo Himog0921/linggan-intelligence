@@ -84,6 +84,9 @@ test('insights changes retain the isolated PostgreSQL proof', () => {
     'scripts/test-insights-postgres.sh',
     'scripts/check-insights-clippy.mjs',
     'scripts/check-insights-clippy.test.mjs',
+    'scripts/check-workspace-clippy.mjs',
+    'scripts/check-workspace-clippy.test.mjs',
+    'scripts/clippy-baseline.json',
   ]) assert.ok(selected([path]).includes('ai'), path);
   assert.match(
     readFileSync(join(root, '.github/workflows/ai-gen1-foundation.yml'), 'utf8'),
@@ -91,7 +94,7 @@ test('insights changes retain the isolated PostgreSQL proof', () => {
   );
   assert.match(
     readFileSync(join(root, '.github/workflows/ai-gen1-foundation.yml'), 'utf8'),
-    /node scripts\/check-insights-clippy\.mjs[\s\S]*bash scripts\/test-insights-postgres\.sh/,
+    /node scripts\/check-insights-clippy\.mjs[\s\S]*node scripts\/check-workspace-clippy\.mjs[\s\S]*bash scripts\/test-insights-postgres\.sh/,
   );
 });
 
