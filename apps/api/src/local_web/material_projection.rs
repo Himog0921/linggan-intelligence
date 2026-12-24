@@ -9,7 +9,7 @@ use linggan_evidence::{
     ContentReobservationError, WorkResourceReadError, content_reobservation_in_domain,
     read_authorized_research_comments, read_content_reobservation,
     read_content_reobservation_eligibility_in_domain, read_work_resource, read_work_resources,
-    work_resource_schema_is_ready,
+    read_work_resources_list, work_resource_schema_is_ready,
 };
 use linggan_storage_postgres::Database;
 use serde::Deserialize;
@@ -476,7 +476,7 @@ pub(super) async fn compose_json(
             Err(_) | Ok(_) => Err(WorkResourceReadError::ProjectionUnavailable),
         };
     }
-    let material = read_work_resources(database, query).await?;
+    let material = read_work_resources_list(database, query).await?;
     let mut value = serde_json::to_value(material).map_err(|error| {
         WorkResourceReadError::Database(sqlx::Error::Protocol(error.to_string()))
     })?;

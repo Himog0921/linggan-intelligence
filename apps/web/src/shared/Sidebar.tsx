@@ -1,4 +1,5 @@
-import { useContext, useId, useState, type ComponentPropsWithoutRef, type MouseEvent, type ReactNode } from 'react';
+import { useContext, useId, useState, type ComponentPropsWithoutRef, type ReactNode } from 'react';
+import { AppLink } from './AppLink';
 import { SidebarState } from './sidebarState';
 import { IntelligenceIcon, type IntelligenceIconName } from './IntelligenceIcon';
 
@@ -84,13 +85,8 @@ export function Sidebar({
       return <span key={item.id} className={classes} aria-disabled="true" title={item.disabledReason ?? item.label}>{content}</span>;
     }
     if (item.href) {
-      const handleClick = (event: MouseEvent<HTMLAnchorElement>) => {
-        if (!item.onSelect || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-        event.preventDefault();
-        item.onSelect();
-      };
       return (
-        <a
+        <AppLink
           key={item.id}
           className={classes}
           href={item.href}
@@ -98,10 +94,10 @@ export function Sidebar({
           title={item.label}
           aria-current={current ? 'page' : undefined}
           data-code={level === 'tertiary' ? item.code : undefined}
-          onClick={handleClick}
+          onSelect={item.onSelect}
         >
           {content}
-        </a>
+        </AppLink>
       );
     }
     if (item.onSelect) {

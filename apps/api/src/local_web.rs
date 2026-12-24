@@ -775,8 +775,20 @@ async fn evidence_library_json(
     if !domain_exists {
         return local_read_json_error(axum::http::StatusCode::NOT_FOUND, "unknown_domain");
     }
+    let started = std::time::Instant::now();
     match material_projection::compose_json(database, &query, params.projection).await {
-        Ok(response) => Json(response).into_response(),
+        Ok(response) => {
+            let total_ms = started.elapsed().as_secs_f64() * 1000.0;
+            let mut res = Json(response).into_response();
+            if let Ok(timing) = axum::http::HeaderValue::from_str(&format!("total;dur={total_ms:.1}"))
+            {
+                res.headers_mut().insert(
+                    axum::http::HeaderName::from_static("server-timing"),
+                    timing,
+                );
+            }
+            res
+        }
         Err(WorkResourceReadError::InvalidCursor | WorkResourceReadError::UnsupportedSort) => {
             local_read_json_error(
                 axum::http::StatusCode::BAD_REQUEST,

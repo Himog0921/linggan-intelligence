@@ -5,7 +5,10 @@ use sqlx::{Postgres, Row, Transaction};
 use uuid::Uuid;
 
 use super::requests::{RequestOwner, ensure_request_owner_in, lock, receipt, replay};
-use super::source_usage::{prepare, raw_present, redact, redact_title_in, target_mut};
+use super::source_usage::{
+    build_list_summary_from_redacted, prepare, raw_present, redact, redact_list_summary_in,
+    redact_title_in, target_mut,
+};
 
 fn stored_document(value: serde_json::Value) -> Result<WorkDocument, WorkbenchError> {
     match serde_json::from_value(value.clone()) {
@@ -75,19 +78,30 @@ pub async fn list_works_in(
         let domain_ref = row.try_get("domain_ref")?;
         let revision_id = row.try_get("revision_ref")?;
         let saved_at = row.try_get("saved_at")?;
-        let (title, idea_ref) = match stored_document(row.try_get("document")?) {
+        let (title, idea_ref, list_summary) = match stored_document(row.try_get("document")?) {
             Ok(mut document) => {
                 if member_projection {
                     strip_member_comment_quotes(&mut document);
+                    (
+                        redact_title_in(tx, domain_ref, &document).await?,
+                        document.idea_ref,
+                        None,
+                    )
+                } else {
+                    if !document.experience_slots.is_empty() {
+                        super::experience_fragments::project(tx, revision_id, &mut document)
+                            .await?;
+                    }
+                    let (title, summary) =
+                        redact_list_summary_in(tx, domain_ref, &document).await?;
+                    (title, document.idea_ref, Some(summary))
                 }
-                (
-                    redact_title_in(tx, domain_ref, &document).await?,
-                    document.idea_ref,
-                )
             }
-            Err(WorkbenchError::LegacyReferenceUnavailable) => {
-                ("[历史作品：引用版本无法安全读取]".into(), None)
-            }
+            Err(WorkbenchError::LegacyReferenceUnavailable) => (
+                "[历史作品：引用版本无法安全读取]".into(),
+                None,
+                (!member_projection).then_some(WorkListSummary::LegacyReferenceUnavailable),
+            ),
             Err(error) => return Err(error),
         };
         summaries.push(WorkSummary {
@@ -100,6 +114,7 @@ pub async fn list_works_in(
             published_revision_id: row.try_get("published_revision_id")?,
             publication_unavailable: row.try_get("publication_unavailable")?,
             idea_ref,
+            list_summary,
         });
     }
     summaries.sort_by(|a, b| {
@@ -141,6 +156,8 @@ pub async fn list_idea_boxes_in(
         if revision.document.idea_ref != Some(idea_ref) {
             return Err(WorkbenchError::Invalid("idea_anchor"));
         }
+        let anchor_list_summary =
+            (!member_projection).then(|| build_list_summary_from_redacted(&revision.document));
         let name = revision
             .document
             .idea_name
@@ -153,6 +170,7 @@ pub async fn list_idea_boxes_in(
             name,
             intent: revision.document.angle,
             source_withdrawn: withdrawn.contains(&idea_ref),
+            anchor_list_summary,
         });
     }
     Ok(result)

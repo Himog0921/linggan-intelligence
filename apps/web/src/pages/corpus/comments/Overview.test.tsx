@@ -1,8 +1,8 @@
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { calls, DOMAIN, installFetch, json, overview, renderPage, WORK } from './testKit';
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 const withNewFields = () => ({ ...overview(),
   researchBreakdown: { withResult: 60, running: 5, failedWithoutResult: 5, never: 30 },
@@ -71,5 +71,37 @@ describe('B-04 评论研究概览', () => {
     await screen.findByText('家长需要反复提醒才能开始'); failed = true;
     await act(async () => { await queryClient.invalidateQueries({ queryKey: ['comment-research', DOMAIN, 'overview'] }); });
     await screen.findByRole('alert'); expect(screen.queryByText('家长需要反复提醒才能开始')).not.toBeInTheDocument();
+  });
+  it('cancels a hung initial overview request on retry and ignores a late first response', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    let attempt = 0;
+    let firstSignal: AbortSignal | undefined;
+    let resolveFirst: ((response: Response) => void) | undefined;
+    const staleOverview = overview();
+    staleOverview.corpusSummary.eligibleCommentCount = 999;
+    const freshOverview = overview();
+    freshOverview.corpusSummary.eligibleCommentCount = 123;
+    installFetch((url, init) => {
+      if (!url.pathname.endsWith('/comment-research/v2/overview')) return undefined;
+      attempt += 1;
+      if (attempt === 1) {
+        firstSignal = init?.signal ?? undefined;
+        return new Promise<Response>(resolve => { resolveFirst = resolve; });
+      }
+      return json(freshOverview);
+    });
+    renderPage(`domain=${DOMAIN}&view=overview`);
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+    vi.useRealTimers();
+    const retryBtn = screen.getByRole('button', { name: '重新读取' });
+    fireEvent.click(retryBtn);
+    await waitFor(() => expect(attempt).toBe(2));
+    expect(firstSignal?.aborted).toBe(true);
+    const metrics = await screen.findByRole('group', { name: '研究累计读数与昨日活动' });
+    expect(metrics).toHaveTextContent('123');
+    // Late resolution from the hung first request must not overwrite the second response.
+    await act(async () => { resolveFirst?.(json(staleOverview)); });
+    expect(screen.getByRole('group', { name: '研究累计读数与昨日活动' })).toHaveTextContent('123');
+    expect(screen.getByRole('group', { name: '研究累计读数与昨日活动' })).not.toHaveTextContent('999');
   });
 });

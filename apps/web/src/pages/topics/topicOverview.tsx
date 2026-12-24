@@ -61,6 +61,7 @@ export interface TopicOverviewContext {
   readonly nextMaterialCursor: string | null;
   readonly materialPageLoading: boolean;
   readonly materialPageError: string;
+  readonly materialsLoading: boolean;
   readonly loading: boolean;
   readonly readError: string;
   readonly requireSnapshot: () => T.Snapshot;
@@ -2211,7 +2212,11 @@ export function createTopicOverview(context: TopicOverviewContext) {
     const rows = list(snapshot.sources).slice().sort((a, b) => b.workCount - a.workCount);
     const maximum = Math.max(1, rows[0]?.workCount ?? 0);
     const works = new Map(snapshot.works.map(work => [work.workRef, work]));
-    if (!rows.length) return empty("当前范围没有作者作品");
+    if (!rows.length) {
+      return context.materialsLoading
+        ? <p className={cls("lgi-tm-note")} role="status">正在读取来源分布…</p>
+        : empty("当前范围没有作者作品");
+    }
     return <OverviewPages items={rows}>{(page, offset) =>
       <table className={desktop.ledger} aria-label="创作者来源分布">
         <thead><tr>

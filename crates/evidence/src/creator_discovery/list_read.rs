@@ -32,6 +32,7 @@ async fn load_projection(
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
         .execute(&mut *tx)
         .await?;
+    sqlx::query("SET LOCAL jit=off").execute(&mut *tx).await?;
     timing.pool = started.elapsed();
     let value = read_in(&mut tx, q, &mut timing, cards).await?;
     tx.commit().await?;

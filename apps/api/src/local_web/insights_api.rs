@@ -170,8 +170,12 @@ pub(super) fn routes(state: &LocalWebState) -> Router<LocalWebState> {
         ))
 }
 
-async fn viewer(state: &LocalWebState, h: &axum::http::HeaderMap) -> Result<Viewer, Failure> {
-    let actor = ops_auth::current_member(state, h)
+async fn viewer(
+    state: &LocalWebState,
+    h: &axum::http::HeaderMap,
+    verified: Option<&ops_auth::AuthenticatedMember>,
+) -> Result<Viewer, Failure> {
+    let actor = ops_auth::current_member_or_request(state, h, verified)
         .await
         .map_err(|r| Failure(r.status(), "session_required", "请重新登录。"))?;
     let db = state.database.database().ok_or(MISSING)?;
@@ -179,7 +183,11 @@ async fn viewer(state: &LocalWebState, h: &axum::http::HeaderMap) -> Result<View
     Ok(Viewer::new(db.clone(), actor.member_ref, members).await?)
 }
 async fn authenticate(State(state): State<LocalWebState>, mut req: Request, next: Next) -> Reply {
-    let v = viewer(&state, req.headers()).await?;
+    let verified = req
+        .extensions()
+        .get::<ops_auth::AuthenticatedMember>()
+        .cloned();
+    let v = viewer(&state, req.headers(), verified.as_ref()).await?;
     req.extensions_mut().insert(v);
     let response = next.run(req).await;
     // Path, query and JSON extractor rejections otherwise echo the raw input

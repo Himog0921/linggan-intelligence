@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
+import { createMemoryRouter, MemoryRouter, Route, RouterProvider, Routes, useLocation } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { OpsPage } from './OpsPage';
 vi.mock('./OverviewPage', () => ({ OverviewPage: () => <p>概览内容</p> }));
@@ -821,4 +821,148 @@ it('resolves visible off-page receipt identities without submitting another job'
   expect(dlg.getByText('2026-10-18')).toBeInTheDocument();
   expect(dlg.queryByText(/发布编号/)).toBeNull();
   expect(requestBodies).toHaveLength(0);
+});
+
+it('keeps the daily dialog and typed input mounted when businesses fails under domain=all', async () => {
+  const baseFetch = globalThis.fetch;
+  let resolveBusinesses: ((response: Response) => void) | undefined;
+  let businessesAttempt = 0;
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input), 'http://localhost');
+    if (url.pathname.endsWith('/businesses')) {
+      businessesAttempt += 1;
+      if (businessesAttempt === 1) {
+        return new Promise<Response>(resolve => { resolveBusinesses = resolve; });
+      }
+      return Response.json([{ domainRef: 'd1', name: '合成业务', accountCount: 1 }]);
+    }
+    return baseFetch(input, init);
+  }));
+  show('/ops/daily?domain=all');
+  const openButton = await screen.findByRole('button', { name: '填写日报' });
+  fireEvent.click(openButton);
+  const dialog = within(screen.getByRole('dialog', { name: '填写原生日报' }));
+  const openedInput = dialog.getByLabelText('打开（可选）');
+  fireEvent.change(openedInput, { target: { value: '27' } });
+  expect(openedInput).toHaveValue(27);
+
+  await act(async () => {
+    resolveBusinesses?.(Response.json({ error: 'unavailable' }, { status: 500 }));
+  });
+  expect(await screen.findByText(/业务读取失败.*当前仍可继续操作全部业务/)).toBeInTheDocument();
+  expect(screen.getByRole('dialog', { name: '填写原生日报' })).toBeInTheDocument();
+  expect(within(screen.getByRole('dialog', { name: '填写原生日报' })).getByLabelText('打开（可选）')).toHaveValue(27);
+
+  fireEvent.click(screen.getByRole('button', { name: '重试' }));
+  await waitFor(() => expect(screen.queryByText(/业务读取失败/)).not.toBeInTheDocument());
+  expect(within(screen.getByRole('dialog', { name: '填写原生日报' })).getByLabelText('打开（可选）')).toHaveValue(27);
+});
+
+it('protects unsaved daily edits and pending requests across SPA link navigation and browser Back', async () => {
+  const baseFetch = globalThis.fetch;
+  let dropDailySubmit = true;
+  const dailySubmissions: unknown[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input), 'http://localhost');
+    if (url.pathname === '/api/local/ops/native/daily-reports' && init?.method === 'POST') {
+      const body = JSON.parse(String(init.body));
+      dailySubmissions.push(body);
+      if (dropDailySubmit) {
+        dropDailySubmit = false;
+        throw new TypeError('network disconnected');
+      }
+      return Response.json({ receipt: { requestRef: body.requestId, outcome: 'accepted', code: 'accepted', recordRef: 'd-1', resultingVersion: 1, replayed: true } }, { status: 201 });
+    }
+    return baseFetch(input, init);
+  }));
+
+  const router = createMemoryRouter(
+    [{ path: '/ops/:page', element: <><OpsPage /><Location /></> }],
+    { initialEntries: ['/ops/publications?domain=all', '/ops/daily?domain=all'], initialIndex: 1 },
+  );
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+
+  fireEvent.click(await screen.findByRole('button', { name: '填写日报' }));
+  const dailyDialog = within(screen.getByRole('dialog', { name: '填写原生日报' }));
+  fireEvent.change(dailyDialog.getByLabelText('日期'), { target: { value: '2026-10-19' } });
+  fireEvent.change(dailyDialog.getByLabelText('打开（可选）'), { target: { value: '27' } });
+
+  // Browser Back must be intercepted and keep typed value when choosing "继续编辑".
+  await act(async () => { await router.navigate(-1); });
+  const backPrompt = within(await screen.findByRole('dialog', { name: '放弃未应用的修改？' }));
+  expect(screen.getByLabelText('路由位置')).toHaveTextContent('/ops/daily?domain=all');
+  fireEvent.click(backPrompt.getByRole('button', { name: '继续编辑' }));
+  expect(screen.queryByRole('dialog', { name: '放弃未应用的修改？' })).not.toBeInTheDocument();
+  expect(within(screen.getByRole('dialog', { name: '填写原生日报' })).getByLabelText('打开（可选）')).toHaveValue(27);
+
+  // Trigger an unconfirmed submission: leaving must warn with pending copy, keeping same requestId.
+  fireEvent.click(dailyDialog.getByRole('button', { name: '登记日报' }));
+  await waitFor(() => expect(dailySubmissions).toHaveLength(1));
+  await act(async () => { await router.navigate(-1); });
+  const pendingPrompt = within(await screen.findByRole('dialog', { name: '原请求仍待核实' }));
+  expect(pendingPrompt.queryByRole('button', { name: /离开/ })).toBeNull();
+  expect(router.state.location.pathname).toBe('/ops/daily');
+  fireEvent.click(pendingPrompt.getByRole('button', { name: '继续编辑' }));
+  expect(dailyDialog.getByLabelText('日期')).toHaveValue('2026-10-19');
+  expect(dailyDialog.getByLabelText('打开（可选）')).toHaveValue(27);
+  expect(dailySubmissions).toHaveLength(1);
+  fireEvent.click(dailyDialog.getByRole('button', { name: '重试同一请求' }));
+  await waitFor(() => expect(dailySubmissions).toHaveLength(2));
+  expect(dailySubmissions[0]).toMatchObject({
+    requestId: expect.stringMatching(/.+/), businessDate: '2026-10-19', linksOpenedCount: 27,
+  });
+  expect(dailySubmissions[1]).toEqual(dailySubmissions[0]);
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: '填写原生日报' })).not.toBeInTheDocument());
+
+  // Re-open, type 27, click sidebar link -> intercepted; keep editing -> still 27; then confirm Back -> leaves by 1 step.
+  fireEvent.click(screen.getByRole('button', { name: '填写日报' }));
+  fireEvent.change(within(screen.getByRole('dialog', { name: '填写原生日报' })).getByLabelText('打开（可选）'), { target: { value: '27' } });
+  fireEvent.click(within(screen.getByLabelText('运营导航')).getByRole('link', { name: /发布记录/ }));
+  const linkPrompt = within(await screen.findByRole('dialog', { name: '放弃未应用的修改？' }));
+  expect(screen.getByLabelText('路由位置')).toHaveTextContent('/ops/daily?domain=all');
+  fireEvent.click(linkPrompt.getByRole('button', { name: '继续编辑' }));
+  expect(within(screen.getByRole('dialog', { name: '填写原生日报' })).getByLabelText('打开（可选）')).toHaveValue(27);
+
+  await act(async () => { await router.navigate(-1); });
+  const discardPrompt = within(await screen.findByRole('dialog', { name: '放弃未应用的修改？' }));
+  fireEvent.click(discardPrompt.getByRole('button', { name: '放弃修改并离开' }));
+  await waitFor(() => expect(screen.getByLabelText('路由位置')).toHaveTextContent('/ops/publications?domain=all'));
+  expect(dailySubmissions).toHaveLength(2);
+});
+
+it('review779 confirms and clears a publication date range through the data router while still blocking unconfirmed leaves', async () => {
+  const router = createMemoryRouter([{ path: '/ops/:page', element: <OpsPage /> }], {
+    initialEntries: ['/ops/publications?domain=all'],
+  });
+  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <RouterProvider router={router} />
+  </QueryClientProvider>);
+  await screen.findByRole('button', { name: '查看发布记录：测试发布标题' });
+  fireEvent.click(screen.getByRole('button', { name: '日期范围' }));
+  const dialog = within(screen.getByRole('dialog', { name: '日期范围' }));
+  fireEvent.change(dialog.getByLabelText('开始日期'), { target: { value: '2026-09-01' } });
+  fireEvent.change(dialog.getByLabelText('结束日期'), { target: { value: '2026-09-30' } });
+  // Unconfirmed leave while dirty is still blocked.
+  await act(async () => { await router.navigate('/ops/daily?domain=all'); });
+  const prompt = within(await screen.findByRole('dialog', { name: '放弃未应用的修改？' }));
+  fireEvent.click(prompt.getByRole('button', { name: '继续编辑' }));
+  expect(router.state.location.pathname).toBe('/ops/publications');
+  // Confirmed submit updates URL and triggers publications query.
+  fireEvent.click(dialog.getByRole('button', { name: '确认' }));
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: '日期范围' })).toBeNull());
+  await waitFor(() => expect(new URLSearchParams(router.state.location.search).get('from')).toBe('2026-09-01'));
+  expect(new URLSearchParams(router.state.location.search).get('to')).toBe('2026-09-30');
+  await waitFor(() => expect(requests.some(u => u.pathname.endsWith('/publications') &&
+    u.searchParams.get('from') === '2026-09-01' && u.searchParams.get('to') === '2026-09-30')).toBe(true));
+  // Clearing dates also updates URL cleanly without being blocked.
+  fireEvent.click(screen.getByRole('button', { name: /2026-09-01/ }));
+  const clearDialog = within(screen.getByRole('dialog', { name: '日期范围' }));
+  fireEvent.change(clearDialog.getByLabelText('开始日期'), { target: { value: '2026-09-05' } });
+  fireEvent.click(clearDialog.getByRole('button', { name: '清空日期' }));
+  await waitFor(() => expect(new URLSearchParams(router.state.location.search).get('from')).toBeNull());
+  expect(new URLSearchParams(router.state.location.search).get('to')).toBeNull();
 });

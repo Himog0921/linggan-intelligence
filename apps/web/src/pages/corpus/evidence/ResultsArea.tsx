@@ -1,4 +1,5 @@
 import { ActionButton } from '../../../shared/ActionButton';
+import { SlowWaitHint } from '../../../shared/SlowWaitHint';
 import type { ReactNode, Ref } from 'react';
 import { Tech } from './Primitives';
 import { ResultsStatus } from './ResultsStatus';
@@ -74,14 +75,25 @@ export function ResultsArea(props: ResultsAreaProps) {
   return (
     <div className={styles.results} data-evidence-results=""><div className={styles.resultsContent}>
       {status ? (
-        <ResultsStatus
-          status={status}
-          onAction={action => {
-            if (action === 'retry-shell') onRetryShell();
-            else if (action === 'retry-list') list.retry();
-            else onClearScope();
-          }}
-        />
+        <>
+          <ResultsStatus
+            status={status}
+            onAction={action => {
+              if (action === 'retry-shell') onRetryShell();
+              else if (action === 'retry-list') list.retry();
+              else onClearScope();
+            }}
+          />
+          <SlowWaitHint
+            active={status.kind === 'loading'}
+            subject="所选领域的作品"
+            hint="可先调整筛选或切换其他页面。"
+            onRetry={() => {
+              if (shell.pending) onRetryShell();
+              else list.retry();
+            }}
+          />
+        </>
       ) : null}
       {items.length > 0 ? (
         <WorkList ref={listRef} items={items} layout={layout} selectedRef={selectedRef} checked={checked} canCheck={domainSelected && selectionMode} onSelect={onSelect} onCheck={onCheck} />

@@ -1,6 +1,8 @@
 import { TargetFeedback } from './TargetFeedback';
+import { SlowWaitHint } from '../../../shared/SlowWaitHint';
 import { useCallback, useState } from 'react';
 import { useSearchParams } from 'react-router';
+import type { CollectionCommandReceipt } from '../collectionCommand';
 import { CollectionFrame } from '../CollectionFrame';
 import { decodeList } from './api';
 import { useCommands, useRead, pendingTargetFields, targetCommandContext } from './useWorkspace';
@@ -11,20 +13,34 @@ import { Toolbar } from './TargetToolbar';
 import { AssignDomain } from './TargetAssignment';
 export function TargetsPage() {
   const [params, setParams] = useSearchParams(),
+    domainKey = params.get('domain') ?? 'all',
+    commandContext = targetCommandContext(params),
+    [scopeKey, setScopeKey] = useState(domainKey),
     [revision, setRevision] = useState(0),
-    [selected, setSelected] = useState<string[]>(() => { const fields = pendingTargetFields('batch', {}, targetCommandContext(params)); return Array.isArray(fields?.target_ref) ? fields.target_ref : []; }),
-    [batch, setBatch] = useState(() => pendingTargetFields('batch', {}, targetCommandContext(params)) !== null),
-    [group, setGroup] = useState(() => { const value = pendingTargetFields('batch', {}, targetCommandContext(params))?.group_name; return typeof value === 'string' ? value : ''; });
+    [selected, setSelected] = useState<string[]>(() => { const fields = pendingTargetFields('batch', {}, commandContext); return Array.isArray(fields?.target_ref) ? fields.target_ref : []; }),
+    [batch, setBatch] = useState(() => pendingTargetFields('batch', {}, commandContext) !== null),
+    [group, setGroup] = useState(() => { const value = pendingTargetFields('batch', {}, commandContext)?.group_name; return typeof value === 'string' ? value : ''; });
+  if (scopeKey !== domainKey) {
+    const pendingBatch = pendingTargetFields('batch', {}, commandContext);
+    setScopeKey(domainKey);
+    setSelected(Array.isArray(pendingBatch?.target_ref) ? pendingBatch.target_ref : []);
+    setBatch(pendingBatch !== null);
+    setGroup(typeof pendingBatch?.group_name === 'string' ? pendingBatch.group_name : '');
+  }
   const onApplied = useCallback(
-    (location: string | null) => {
+    ({ action, location }: CollectionCommandReceipt) => {
       setRevision((v) => v + 1);
-      if (location?.startsWith('/collection/targets'))
-        setParams(new URL(location, window.location.origin).searchParams);
+      // 批量分组回执只指向列表，原地刷新以保留当前筛选、排序和后退位置。
+      if (action === 'batch' || !location?.startsWith('/collection/targets')) return;
+      const next = new URL(location, window.location.origin).searchParams;
+      const domain = params.get('domain');
+      if (domain !== null && !next.has('domain')) next.set('domain', domain);
+      if (next.toString() !== params.toString()) setParams(next);
     },
-    [setParams],
+    [params, setParams],
   );
   const listQuery = new URLSearchParams([...params].filter(([key]) => ['domain', 'filter', 'sort'].includes(key)));
-  const commands = useCommands(onApplied, targetCommandContext(params)),
+  const commands = useCommands(onApplied, commandContext),
     read = useRead(`/api/collection/workspace/targets?${listQuery}`, decodeList, revision),
     list = read.data;
   const assign = params.get('assign_domain'),
@@ -36,6 +52,7 @@ export function TargetsPage() {
       section="targets"
       toolbar={
         <Toolbar
+          key={domainKey}
           list={list}
           params={params}
           selected={selected}
@@ -55,6 +72,7 @@ export function TargetsPage() {
         ) : !list ? (
           <section className="c-empty" aria-busy="true">
             <h2>正在读取观察目标</h2>
+            <SlowWaitHint active subject="观察目标列表" hint="可先切换筛选或进入采集任务。" onRetry={() => setRevision(value => value + 1)} />
           </section>
         ) : list.rows.length === 0 ? (
           <section className="c-empty c-empty-known-view">

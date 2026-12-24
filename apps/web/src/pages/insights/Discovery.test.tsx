@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router';
@@ -6,7 +6,7 @@ import * as api from './api';
 import { DiscoveryPage } from './DiscoveryPage';
 import { featured, groupChanges, quantity, queryOf, shiftDay } from './model';
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 const note = {
   profile_ref: 'one', evaluation_ref: 'a', domain_ref: 'd', domain_name: '教学', source_kind: 'external_material',
   domains: [{ domain_ref: 'd', name: '教学' }], title: '课堂笔记', like_count: '50', collect_count: '0', comment_count: '100',
@@ -125,4 +125,37 @@ it('团队表现按两条轴独立保留改判，不把点击变化误写成阅�
     performance: 'read_qualified', previous: 'read_qualified', previousCover: 'cover_weak', coverTier: 'cover_excellent',
     changed: '2026-12-08T16:00:00Z',
   });
+});
+
+it('首屏加载挂起时点击重新读取会中止原请求并忽略迟到响应', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  let attempt = 0;
+  let firstSignal: AbortSignal | undefined;
+  let resolveFirst: ((res: Response) => void) | undefined;
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === '/api/insights/domains') return response({ domains: note.domains, selected_domain: 'd', admin: false });
+    if (url.startsWith('/api/insights/discovery/notes?')) {
+      attempt += 1;
+      if (attempt === 1) {
+        firstSignal = init?.signal ?? undefined;
+        return new Promise<Response>(resolve => { resolveFirst = resolve; });
+      }
+      return response({ ...result, items: [{ ...note, profile_ref: 'two', title: '第二次读取笔记' }] });
+    }
+    return response({});
+  }));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/insights/discovery']}><DiscoveryPage /></MemoryRouter></QueryClientProvider>);
+  await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+  vi.useRealTimers();
+  expect(screen.getByText('正在加载作品…')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '重新读取' }));
+  await waitFor(() => expect(attempt).toBe(2));
+  expect(firstSignal?.aborted).toBe(true);
+  expect(await screen.findByText('第二次读取笔记')).toBeVisible();
+  await act(async () => {
+    resolveFirst?.(response({ ...result, items: [{ ...note, profile_ref: 'old', title: '旧请求迟到笔记' }] }));
+  });
+  expect(screen.getByText('第二次读取笔记')).toBeVisible();
+  expect(screen.queryByText('旧请求迟到笔记')).toBeNull();
 });

@@ -101,8 +101,9 @@ pub(super) fn json<T: serde::Serialize>(result: Result<T, OpsReadError>) -> Resp
 async fn read_scope(
     state: &LocalWebState,
     headers: &HeaderMap,
+    verified: Option<&super::ops_auth::AuthenticatedMember>,
 ) -> Result<Option<Vec<Uuid>>, Response> {
-    let member = super::ops_auth::current_member(state, headers).await?;
+    let member = super::ops_auth::current_member_or_request(state, headers, verified).await?;
     let Some(database) = state.database.database() else {
         return Err(not_connected());
     };
@@ -146,8 +147,9 @@ pub(super) async fn member_scope<'e>(
 async fn publication_scope(
     state: &LocalWebState,
     headers: &HeaderMap,
+    verified: Option<&super::ops_auth::AuthenticatedMember>,
 ) -> Result<(Option<Vec<Uuid>>, Uuid), Response> {
-    let member = super::ops_auth::current_member(state, headers).await?;
+    let member = super::ops_auth::current_member_or_request(state, headers, verified).await?;
     let Some(database) = state.database.database() else {
         return Err(not_connected());
     };
@@ -157,8 +159,12 @@ async fn publication_scope(
     Ok((members, member.member_ref))
 }
 
-async fn businesses(State(state): State<LocalWebState>, headers: HeaderMap) -> Response {
-    let scope = match read_scope(&state, &headers).await {
+async fn businesses(
+    State(state): State<LocalWebState>,
+    headers: HeaderMap,
+    verified: Option<axum::Extension<super::ops_auth::AuthenticatedMember>>,
+) -> Response {
+    let scope = match read_scope(&state, &headers, verified.as_deref()).await {
         Ok(scope) => scope,
         Err(response) => return response,
     };
@@ -178,8 +184,11 @@ struct AccountCreationBusiness {
 async fn account_creation_businesses(
     State(state): State<LocalWebState>,
     headers: HeaderMap,
+    verified: Option<axum::Extension<super::ops_auth::AuthenticatedMember>>,
 ) -> Response {
-    if let Err(response) = super::ops_auth::current_member(&state, &headers).await {
+    if let Err(response) =
+        super::ops_auth::current_member_or_request(&state, &headers, verified.as_deref()).await
+    {
         return response;
     }
     let Some(database) = state.database.database() else {
@@ -203,9 +212,10 @@ async fn account_creation_businesses(
 async fn summary(
     State(state): State<LocalWebState>,
     headers: HeaderMap,
+    verified: Option<axum::Extension<super::ops_auth::AuthenticatedMember>>,
     Query(query): Query<super::ops::BusinessQuery>,
 ) -> Response {
-    let scope = match read_scope(&state, &headers).await {
+    let scope = match read_scope(&state, &headers, verified.as_deref()).await {
         Ok(scope) => scope,
         Err(response) => return response,
     };
@@ -221,9 +231,10 @@ async fn summary(
 async fn publications(
     State(state): State<LocalWebState>,
     headers: HeaderMap,
+    verified: Option<axum::Extension<super::ops_auth::AuthenticatedMember>>,
     Query(query): Query<ListQuery>,
 ) -> Response {
-    let (scope, viewer) = match publication_scope(&state, &headers).await {
+    let (scope, viewer) = match publication_scope(&state, &headers, verified.as_deref()).await {
         Ok(scope) => scope,
         Err(response) => return response,
     };
@@ -268,9 +279,10 @@ async fn publications(
 async fn accounts(
     State(state): State<LocalWebState>,
     headers: HeaderMap,
+    verified: Option<axum::Extension<super::ops_auth::AuthenticatedMember>>,
     Query(query): Query<ListQuery>,
 ) -> Response {
-    let scope = match read_scope(&state, &headers).await {
+    let scope = match read_scope(&state, &headers, verified.as_deref()).await {
         Ok(scope) => scope,
         Err(response) => return response,
     };
@@ -304,8 +316,12 @@ async fn accounts(
 /// The whole Operations team can read the active internal roster.  This endpoint is only a
 /// selector source; every transfer still rechecks the actor, target state and group boundary in
 /// the command transaction.
-async fn members(State(state): State<LocalWebState>, headers: HeaderMap) -> Response {
-    let scope = match read_scope(&state, &headers).await {
+async fn members(
+    State(state): State<LocalWebState>,
+    headers: HeaderMap,
+    verified: Option<axum::Extension<super::ops_auth::AuthenticatedMember>>,
+) -> Response {
+    let scope = match read_scope(&state, &headers, verified.as_deref()).await {
         Ok(scope) => scope,
         Err(response) => return response,
     };
@@ -338,9 +354,10 @@ async fn members(State(state): State<LocalWebState>, headers: HeaderMap) -> Resp
 async fn daily(
     State(state): State<LocalWebState>,
     headers: HeaderMap,
+    verified: Option<axum::Extension<super::ops_auth::AuthenticatedMember>>,
     Query(query): Query<ListQuery>,
 ) -> Response {
-    let scope = match read_scope(&state, &headers).await {
+    let scope = match read_scope(&state, &headers, verified.as_deref()).await {
         Ok(scope) => scope,
         Err(response) => return response,
     };
@@ -366,9 +383,10 @@ async fn daily(
 async fn export(
     State(state): State<LocalWebState>,
     headers: HeaderMap,
+    verified: Option<axum::Extension<super::ops_auth::AuthenticatedMember>>,
     Query(query): Query<ExportQuery>,
 ) -> Response {
-    let (scope, viewer) = match publication_scope(&state, &headers).await {
+    let (scope, viewer) = match publication_scope(&state, &headers, verified.as_deref()).await {
         Ok(scope) => scope,
         Err(response) => return response,
     };
@@ -419,9 +437,10 @@ async fn export(
 async fn cover(
     State(state): State<LocalWebState>,
     headers: HeaderMap,
+    verified: Option<axum::Extension<super::ops_auth::AuthenticatedMember>>,
     Path(publication_ref): Path<String>,
 ) -> Response {
-    let (scope, viewer) = match publication_scope(&state, &headers).await {
+    let (scope, viewer) = match publication_scope(&state, &headers, verified.as_deref()).await {
         Ok(scope) => scope,
         Err(response) => return response,
     };

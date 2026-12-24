@@ -367,6 +367,7 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
     get nextMaterialCursor() { return nextMaterialCursor; },
     get materialPageLoading() { return materialPageLoading; },
     get materialPageError() { return materialPageError; },
+    get materialsLoading() { return materialsLoading; },
     get loading() {
       return loading;
     },

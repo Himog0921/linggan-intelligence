@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { lazy, Suspense } from 'react';
-import { createBrowserRouter, Link } from 'react-router';
+import { createBrowserRouter, Link, Navigate, useLocation } from 'react-router';
 import { RouterProvider } from 'react-router/dom';
 import { ApiError } from '../shared/api';
 import { decode, obj, str } from '../shared/decode';
@@ -56,7 +56,41 @@ function CreationEntry() {
   return member.role === 'admin' ? <WorkbenchPage /> : <MemberWorkbench key={member.ref} memberRef={member.ref} />;
 }
 
+function OpsRootEntry() {
+  const session = useTeamSession();
+  const location = useLocation();
+  if (session.isPending) return <p role="status">正在核对团队身份…</p>;
+  if (session.isError) {
+    const needsLogin = session.error instanceof ApiError
+      && session.error.failure.kind === 'http' && session.error.failure.status === 401;
+    return <div>
+      <p role="alert">{needsLogin ? '团队会话已失效，请登录。' : '无法确认团队身份。'}</p>
+      {!needsLogin && (
+        <button type="button" disabled={session.isFetching} onClick={() => void session.refetch()}>
+          {session.isFetching ? '正在核对团队身份…' : '重试'}
+        </button>
+      )}
+      {' '}<Link to="/login">去登录</Link>
+    </div>;
+  }
+  const member = decode(session.data, root => {
+    const identity = obj(root, 'member');
+    return { role: str(identity, 'role') };
+  });
+  return <Navigate replace to={`${member.role === 'admin' ? '/ops/overview' : '/ops/publications'}${location.search}`} />;
+}
+
+function RootRedirect({ to }: { to: string }) {
+  const location = useLocation();
+  return <Navigate replace to={`${to}${location.search}`} />;
+}
+
 const router = createBrowserRouter([{ errorElement: <PageLoadFailure />, children: [
+  { path: '/ops', element: <OpsRootEntry /> },
+  { path: '/corpus', element: <RootRedirect to={EVIDENCE_PATH} /> },
+  { path: '/insights', element: <RootRedirect to={DISCOVERY_PATH} /> },
+  { path: '/collection', element: <RootRedirect to={COLLECTION_PATHS[0]} /> },
+  { path: '/settings', element: <RootRedirect to={MODEL_SETTINGS_PATH} /> },
   { path: '/cli', HydrateFallback: () => <p role="status">正在打开命令行工具…</p>, lazy: async () => ({ Component: (await import('../pages/settings/CliPage')).CliPage }) },
   { path: '/login', element: <Suspense fallback={<p role="status">正在打开工作台入口…</p>}><LoginPage /></Suspense> },
   { path: INVITATION_ACCEPT_PATH, HydrateFallback: () => <p role="status">正在打开团队邀请…</p>, lazy: async () => ({ Component: (await import('../pages/login/AcceptInvitationPage')).AcceptInvitationPage }) },

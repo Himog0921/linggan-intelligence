@@ -297,7 +297,8 @@ pub use work_resource_read::{
     WorkResourceEngagement, WorkResourceIdentity, WorkResourceLaneSummary, WorkResourcePage,
     WorkResourcePreview, WorkResourceReadError, WorkResourceSummary, read_work_resource,
     read_work_resource_in_transaction, read_work_resource_overviews,
-    read_work_resource_overviews_in, read_work_resources, validate_work_resource_query,
+    read_work_resource_overviews_in, read_work_resources, read_work_resources_list,
+    validate_work_resource_query,
     work_display_title_ctes, work_page_display_title_ctes, work_resource_schema_is_ready,
 };
 

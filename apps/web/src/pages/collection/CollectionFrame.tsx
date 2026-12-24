@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router';
 import { ActionButton } from '../../shared/ActionButton';
+import { AppLink } from '../../shared/AppLink';
 import { IntelligenceIcon } from '../../shared/IntelligenceIcon';
 import { Sidebar, type SidebarNavigationItem } from '../../shared/Sidebar';
 import { AppShell } from '../../app/AppShell';
@@ -71,8 +72,8 @@ export function CollectionFrame({ section, toolbar, meta, children }: { section:
       }
     >
       <nav aria-label="可选观察领域">
-        <a href={pickerAction + '?domain=all'} aria-current={shell && !pickerSelected ? 'page' : undefined} aria-label="全部领域，全部领域"><span>全部领域</span><small>全部领域</small></a>
-        {shell?.domains?.map(d => <a key={d.domainRef} href={pickerAction + '?domain=' + encodeURIComponent(d.domainRef)} aria-current={d.domainRef === pickerSelected?.domainRef ? 'page' : undefined} aria-label={d.name + '，' + domainSummary(d)}><span>{d.name}</span><small>{domainSummary(d)}</small></a>)}
+        <AppLink href={pickerAction + '?domain=all'} aria-current={shell && !pickerSelected ? 'page' : undefined} aria-label="全部领域，全部领域" onClick={e => { e.currentTarget.closest('details')?.removeAttribute('open'); }}><span>全部领域</span><small>全部领域</small></AppLink>
+        {shell?.domains?.map(d => <AppLink key={d.domainRef} href={pickerAction + '?domain=' + encodeURIComponent(d.domainRef)} aria-current={d.domainRef === pickerSelected?.domainRef ? 'page' : undefined} aria-label={d.name + '，' + domainSummary(d)} onClick={e => { e.currentTarget.closest('details')?.removeAttribute('open'); }}><span>{d.name}</span><small>{domainSummary(d)}</small></AppLink>)}
         <a className="c-domain-management-link" href={'/collection/domains?return_to=' + encodeURIComponent(source)} data-collection-management onClick={e => { e.preventDefault(); e.currentTarget.closest('details')?.removeAttribute('open'); setDomainManager(true); }}><span>管理领域</span><small>配置与目标用途</small></a>
       </nav>
     </DomainScopePicker>

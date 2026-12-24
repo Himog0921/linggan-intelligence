@@ -521,6 +521,31 @@ pub struct WorkSummary {
     pub published_revision_id: Option<Uuid>,
     pub publication_unavailable: bool,
     pub idea_ref: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub list_summary: Option<WorkListSummary>,
+}
+
+/// Bounded redacted list summary returned for admin workbench list cards so the
+/// library view does not fan out one `GET /works/{id}` request per work.
+///
+/// Legacy revisions that cannot be safely read are explicitly tagged without
+/// fabricating zero counts or empty content flags.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum WorkListSummary {
+    #[serde(rename_all = "camelCase")]
+    Available {
+        angle: String,
+        outline_preview: Vec<String>,
+        material_count: usize,
+        material_preparation_state: Option<String>,
+        has_material_preparation: bool,
+        has_body: bool,
+        first_paragraph_preview: Option<String>,
+        word_count: usize,
+        inner_page_count: usize,
+    },
+    LegacyReferenceUnavailable,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -533,6 +558,8 @@ pub struct IdeaBoxSummary {
     pub intent: String,
     #[serde(default)]
     pub source_withdrawn: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor_list_summary: Option<WorkListSummary>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

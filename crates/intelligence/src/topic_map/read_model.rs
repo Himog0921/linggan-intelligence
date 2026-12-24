@@ -43,6 +43,24 @@ pub struct SourceRevision {
     reading_authority: BTreeMap<String, String>,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+struct SourceDigest {
+    schema: String,
+    tables: BTreeMap<String, String>,
+    topics: BTreeMap<String, String>,
+    reading_authority: BTreeMap<String, String>,
+}
+
+enum DigestCheck {
+    ExactMatch,
+    /// Authority-carrying sources are unchanged, but non-authority tables or newly added topics
+    /// changed; cached page remains qualified to serve while triggering a background refresh.
+    StaleReusable,
+    /// Only additive tables changed; verify `old.is_subset(new)` on these table names.
+    CheckAdditive(Vec<String>),
+    Invalidated,
+}
+
 #[derive(Clone, Copy)]
 enum SnapshotReuse {
     QualifiedPage(Option<Uuid>),
@@ -51,6 +69,32 @@ enum SnapshotReuse {
 }
 
 impl Entry {
+    fn check_digest(&self, digest: &SourceDigest, policy: SnapshotReuse) -> DigestCheck {
+        match policy {
+            SnapshotReuse::QualifiedPage(topic) => {
+                if self.created.elapsed() >= MAX_PAGE_AGE {
+                    return DigestCheck::Invalidated;
+                }
+                if !topic.is_none_or(|topic| {
+                    let topic = topic.to_string();
+                    self.revision.topics.contains_key(&topic)
+                        || !digest.topics.contains_key(&topic)
+                }) {
+                    return DigestCheck::Invalidated;
+                }
+                self.revision.check_authority_digest(digest)
+            }
+            SnapshotReuse::Current => {
+                if self.created.elapsed() < REFRESH_AFTER && self.revision.matches_digest(digest) {
+                    DigestCheck::ExactMatch
+                } else {
+                    DigestCheck::Invalidated
+                }
+            }
+            SnapshotReuse::Rebuild => DigestCheck::Invalidated,
+        }
+    }
+
     fn can_reuse(&self, revision: &SourceRevision, policy: SnapshotReuse) -> bool {
         match policy {
             SnapshotReuse::QualifiedPage(topic) => {
@@ -112,6 +156,36 @@ impl TopicMapReadModel {
             .cloned()
     }
 
+    async fn reusable_with_digest(
+        &self,
+        db: &Database,
+        scope: &SourceScope,
+        digest: &SourceDigest,
+        policy: SnapshotReuse,
+    ) -> Result<Option<(Arc<Entry>, bool)>, TopicMapError> {
+        let candidate = self.entries.lock().await.get(scope).cloned();
+        let Some(entry) = candidate else {
+            return Ok(None);
+        };
+        match entry.check_digest(digest, policy) {
+            DigestCheck::ExactMatch => Ok(Some((entry, true))),
+            DigestCheck::StaleReusable => Ok(Some((entry, false))),
+            DigestCheck::Invalidated => Ok(None),
+            DigestCheck::CheckAdditive(changed) => {
+                let rows = source_revision_append_only_rows(db, &changed).await?;
+                let still_subset = changed.iter().all(|table| {
+                    entry
+                        .revision
+                        .append_only_rows
+                        .get(table)
+                        .zip(rows.get(table))
+                        .is_some_and(|(old, new)| old.is_subset(new))
+                });
+                Ok(still_subset.then_some((entry, false)))
+            }
+        }
+    }
+
     /// The same qualified source revision serves overview and every topic view.
     /// Page readers retain a still-qualified projection while new data is loaded.
     pub async fn read_page(
@@ -127,10 +201,12 @@ impl TopicMapReadModel {
         // Skip a redundant full scan before waiting for the first builder.
         let has_page = self.entries.lock().await.contains_key(&scope);
         if has_page
-            && let revision = source_revision(db).await?
-            && let Some(entry) = self.reusable(&scope, &revision, policy).await
+            && let digest = source_revision_digest(db).await?
+            && let Some((entry, exact)) = self
+                .reusable_with_digest(db, &scope, &digest, policy)
+                .await?
         {
-            if (entry.created.elapsed() >= REFRESH_AFTER || entry.revision != revision)
+            if (entry.created.elapsed() >= REFRESH_AFTER || !exact)
                 && let Ok(build) = Arc::clone(&self.builds).try_lock_owned()
             {
                 let model = Arc::clone(self);
@@ -173,9 +249,12 @@ impl TopicMapReadModel {
     ) -> Result<Arc<TopicMapSnapshot>, TopicMapError> {
         validate_query(q)?;
         let scope = SourceScope::from_query(q);
-        let revision = source_revision(db).await?;
+        let digest = source_revision_digest(db).await?;
         let policy = SnapshotReuse::Current;
-        if let Some(entry) = self.reusable(&scope, &revision, policy).await {
+        if let Some((entry, _)) = self
+            .reusable_with_digest(db, &scope, &digest, policy)
+            .await?
+        {
             return entry.project(q).await;
         }
         let _build = self.builds.lock().await;
@@ -207,10 +286,26 @@ impl TopicMapReadModel {
         });
         let entry = self.entries.lock().await.get(&scope).cloned();
         let warm = if let Some(entry) = entry {
-            entry.created.elapsed() < MAX_PAGE_AGE - Duration::from_secs(120)
-                && entry
-                    .revision
-                    .same_source_authority(&source_revision(db).await?)
+            if entry.created.elapsed() >= MAX_PAGE_AGE - Duration::from_secs(120) {
+                false
+            } else {
+                let digest = source_revision_digest(db).await?;
+                match entry.revision.check_authority_digest(&digest) {
+                    DigestCheck::ExactMatch => true,
+                    DigestCheck::StaleReusable | DigestCheck::Invalidated => false,
+                    DigestCheck::CheckAdditive(changed) => {
+                        let rows = source_revision_append_only_rows(db, &changed).await?;
+                        changed.iter().all(|table| {
+                            entry
+                                .revision
+                                .append_only_rows
+                                .get(table)
+                                .zip(rows.get(table))
+                                .is_some_and(|(old, new)| old.is_subset(new))
+                        })
+                    }
+                }
+            }
         } else {
             false
         };
@@ -251,8 +346,22 @@ impl TopicMapReadModel {
             let qualified = qualify_in(&mut tx, &scope, Some(readers)).await?;
             tx.commit().await?;
             let verified_from = Instant::now();
-            let after = source_revision(db).await?;
-            if revision.same_source_authority(&after) {
+            let after_digest = source_revision_digest(db).await?;
+            let still_authoritative = match revision.check_authority_digest(&after_digest) {
+                DigestCheck::ExactMatch | DigestCheck::StaleReusable => true,
+                DigestCheck::Invalidated => false,
+                DigestCheck::CheckAdditive(changed) => {
+                    let rows = source_revision_append_only_rows(db, &changed).await?;
+                    changed.iter().all(|table| {
+                        revision
+                            .append_only_rows
+                            .get(table)
+                            .zip(rows.get(table))
+                            .is_some_and(|(old, new)| old.is_subset(new))
+                    })
+                }
+            };
+            if still_authoritative {
                 let mut entries = self.entries.lock().await;
                 entries.retain(|_, entry| entry.created.elapsed() < MAX_PAGE_AGE);
                 if entries.len() >= 4
@@ -338,34 +447,57 @@ impl SourceRevision {
             })
     }
 
+    fn matches_digest(&self, digest: &SourceDigest) -> bool {
+        self.schema == digest.schema
+            && self.topics == digest.topics
+            && self.reading_authority == digest.reading_authority
+            && self.tables == digest.tables
+    }
+
+    fn check_authority_digest(&self, newer: &SourceDigest) -> DigestCheck {
+        if self.matches_digest(newer) {
+            return DigestCheck::ExactMatch;
+        }
+        if self.schema != newer.schema
+            || self.reading_authority != newer.reading_authority
+            || !self
+                .topics
+                .iter()
+                .all(|(topic, version)| newer.topics.get(topic) == Some(version))
+        {
+            return DigestCheck::Invalidated;
+        }
+        if !self
+            .tables
+            .iter()
+            .filter(|(table, _)| {
+                carries_authority(table) && !self.append_only_rows.contains_key(*table)
+            })
+            .eq(newer.tables.iter().filter(|(table, _)| {
+                carries_authority(table) && !self.append_only_rows.contains_key(*table)
+            }))
+        {
+            return DigestCheck::Invalidated;
+        }
+        let mut changed_additive = Vec::new();
+        for table in self.append_only_rows.keys() {
+            let Some(new_sig) = newer.tables.get(table) else {
+                return DigestCheck::Invalidated;
+            };
+            if self.tables.get(table) != Some(new_sig) {
+                changed_additive.push(table.clone());
+            }
+        }
+        if changed_additive.is_empty() {
+            DigestCheck::StaleReusable
+        } else {
+            DigestCheck::CheckAdditive(changed_additive)
+        }
+    }
+
     /// Research receipts and assignments can change a presentation, but do not carry
     /// material, privacy or definition authority. Other changes are checked conservatively.
     fn same_source_authority(&self, newer: &Self) -> bool {
-        fn carries_authority(table: &str) -> bool {
-            !matches!(
-                table,
-                "linggan_topic_research_dispatch"
-                    | "linggan_topic_research_run"
-                    | "linggan_topic_research_window"
-                    | "linggan_topic_research_stage"
-                    | "linggan_topic_research_stage_result"
-                    | "linggan_topic_research_result"
-                    | "linggan_topic_work_research_points_request"
-                    | "linggan_topic_work_research_points_result"
-                    | "linggan_topic_assignment_unit"
-                    | "linggan_topic_assignment_unit_window"
-                    | "linggan_topic_assignment_window_failure"
-                    | "linggan_topic_map_discussion_unit"
-                    | "linggan_topic_map_unit_resolution"
-                    | "linggan_topic_map_unit_assignment"
-                    | "linggan_topic_map_concept_relation"
-                    | "linggan_topic_map_receipt"
-                    | "linggan_topic_workspace"
-                    | "linggan_topic_definition"
-                    | "linggan_topic_map_binding"
-                    | "linggan_topic_map_concept_rule"
-            )
-        }
         self.schema == newer.schema
             && self.reading_authority == newer.reading_authority
             && self
@@ -388,6 +520,32 @@ impl SourceRevision {
                     .is_some_and(|new| old.is_subset(new))
             })
     }
+}
+
+fn carries_authority(table: &str) -> bool {
+    !matches!(
+        table,
+        "linggan_topic_research_dispatch"
+            | "linggan_topic_research_run"
+            | "linggan_topic_research_window"
+            | "linggan_topic_research_stage"
+            | "linggan_topic_research_stage_result"
+            | "linggan_topic_research_result"
+            | "linggan_topic_work_research_points_request"
+            | "linggan_topic_work_research_points_result"
+            | "linggan_topic_assignment_unit"
+            | "linggan_topic_assignment_unit_window"
+            | "linggan_topic_assignment_window_failure"
+            | "linggan_topic_map_discussion_unit"
+            | "linggan_topic_map_unit_resolution"
+            | "linggan_topic_map_unit_assignment"
+            | "linggan_topic_map_concept_relation"
+            | "linggan_topic_map_receipt"
+            | "linggan_topic_workspace"
+            | "linggan_topic_definition"
+            | "linggan_topic_map_binding"
+            | "linggan_topic_map_concept_rule"
+    )
 }
 
 /// Ordinary collection and L1 completion append facts. A dated page can keep
@@ -596,8 +754,44 @@ pub async fn source_revision(db: &Database) -> Result<SourceRevision, sqlx::Erro
     tx.commit().await?;
     Ok(revision)
 }
+async fn source_revision_digest(db: &Database) -> Result<SourceDigest, sqlx::Error> {
+    let mut tx = db.pool().begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        .execute(&mut *tx)
+        .await?;
+    let revision = source_revision_query_in(&mut tx, false, None).await?;
+    tx.commit().await?;
+    Ok(SourceDigest {
+        schema: revision.schema,
+        tables: revision.tables,
+        topics: revision.topics,
+        reading_authority: revision.reading_authority,
+    })
+}
+async fn source_revision_append_only_rows(
+    db: &Database,
+    tables: &[String],
+) -> Result<BTreeMap<String, BTreeSet<String>>, sqlx::Error> {
+    if tables.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let mut tx = db.pool().begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        .execute(&mut *tx)
+        .await?;
+    let revision = source_revision_query_in(&mut tx, true, Some(tables)).await?;
+    tx.commit().await?;
+    Ok(revision.append_only_rows)
+}
 pub(crate) async fn source_revision_in(
     tx: &mut Transaction<'_, Postgres>,
+) -> Result<SourceRevision, sqlx::Error> {
+    source_revision_query_in(tx, true, None).await
+}
+async fn source_revision_query_in(
+    tx: &mut Transaction<'_, Postgres>,
+    fetch_append_only_rows: bool,
+    only_tables: Option<&[String]>,
 ) -> Result<SourceRevision, sqlx::Error> {
     // The fingerprint has its own statement ceiling, without imposing it on the
     // map's canonical material queries in the same transaction.
@@ -609,8 +803,12 @@ pub(crate) async fn source_revision_in(
     sqlx::query("SET LOCAL statement_timeout='5s'")
         .execute(&mut **tx)
         .await?;
+    let filter_tables: Vec<&str> = match only_tables {
+        Some(subset) => subset.iter().map(String::as_str).collect(),
+        None => SOURCE_TABLES.to_vec(),
+    };
     let tables = sqlx::query("SELECT c.oid::text AS id,c.relname AS relation,format('%I.%I',n.nspname,c.relname) AS name,c.relfilenode::text AS file FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=current_schema() AND c.relkind='r' AND c.relname::text=ANY($1)")
-        .bind(SOURCE_TABLES)
+        .bind(&filter_tables)
         .fetch_all(&mut **tx).await?;
     let mut parts = Vec::new();
     let mut names = BTreeMap::new();
@@ -656,15 +854,16 @@ pub(crate) async fn source_revision_in(
             _ => None,
         };
         let completed_component = relation == "linggan_media_acquisition_work";
-        let include_rows = completed_component
-            || additive_facts(&relation)
-            || automatic_reading.is_some()
-            || matches!(
-                relation.as_str(),
-                "collection_work_order"
-                    | "collection_work_order_lease"
-                    | "collection_work_order_lease_task"
-            );
+        let include_rows = fetch_append_only_rows
+            && (completed_component
+                || additive_facts(&relation)
+                || automatic_reading.is_some()
+                || matches!(
+                    relation.as_str(),
+                    "collection_work_order"
+                        | "collection_work_order_lease"
+                        | "collection_work_order_lease_task"
+                ));
         let tuple_version = "xidsend(xmin) || tidsend(ctid)";
         let authority = automatic_reading.map(|value| format!(
             "md5(COALESCE(string_agg({tuple_version},''::bytea ORDER BY ctid) FILTER (WHERE NOT ({value})),''::bytea))"
@@ -692,15 +891,11 @@ pub(crate) async fn source_revision_in(
                 ),
             )
         } else {
-            // Append-only facts already return every distinct tuple version. SourceRevision
-            // compares those sets directly, so hashing a second ordered copy is redundant.
-            let signature = if include_rows && automatic_reading.is_none() {
-                relation_signature
-            } else {
-                format!(
-                    "{relation_signature} || ':' || md5(COALESCE(string_agg({tuple_version},''::bytea ORDER BY ctid),''::bytea))"
-                )
-            };
+            // Always include the ordered tuple-version digest so warm cache hits can verify
+            // exact table equality without transferring append-only tuple arrays over the wire.
+            let signature = format!(
+                "{relation_signature} || ':' || md5(COALESCE(string_agg({tuple_version},''::bytea ORDER BY ctid),''::bytea))"
+            );
             let token = if relation == "linggan_material_unit" {
                 "md5((to_jsonb(r)-'current_reading_ref'-'source_version'-'revision'-'updated_at')::text)"
             } else {
@@ -720,16 +915,20 @@ pub(crate) async fn source_revision_in(
             "SELECT '{id}' AS id, {signature} AS signature, {rows} AS append_only_rows, {authority} AS reading_authority FROM {source}"
         ));
     }
-    // Definitions/columns/functions affect qualification even without a row change.
-    let schema: String = sqlx::query_scalar("SELECT current_database()||':'||current_user||':'||current_schema()||':'||md5(COALESCE(string_agg(signature,',' ORDER BY signature),'')) FROM (SELECT 'c:'||c.oid::text||':'||c.relname||':'||c.relkind::text||':'||c.relfilenode::text||':'||c.relrowsecurity::text||':'||c.relforcerowsecurity::text||':'||COALESCE(c.relacl::text,'')||':'||COALESCE(c.reloptions::text,'') AS signature FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=current_schema() UNION ALL SELECT 'v:'||r.oid::text||':'||r.xmin::text FROM pg_rewrite r JOIN pg_class c ON c.oid=r.ev_class JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=current_schema() UNION ALL SELECT 's:'||n.oid::text||':'||COALESCE(n.nspacl::text,'') FROM pg_namespace n WHERE n.nspname=current_schema() UNION ALL SELECT 'r:'||p.oid::text||':'||p.xmin::text FROM pg_policy p JOIN pg_class c ON c.oid=p.polrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=current_schema() UNION ALL SELECT 'p:'||p.oid::text||':'||p.xmin::text FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname=current_schema() UNION ALL SELECT 'a:'||a.attrelid::text||':'||a.attnum::text||':'||a.xmin::text FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=current_schema()) definitions")
-        .fetch_one(&mut **tx).await?;
     let mut revisions = BTreeMap::new();
-    // A later attribution can immediately disqualify an earlier, already cached
-    // source even when the corpus itself has only received additive observations.
-    let unavailable: String = sqlx::query_scalar(
-        "SELECT md5(coalesce(string_agg(content_public_ref::text,',' ORDER BY content_public_ref),'')) FROM insights_unavailable_content"
-    ).fetch_one(&mut **tx).await?;
-    revisions.insert("insights_unavailable_content".to_owned(), unavailable);
+    let schema = if only_tables.is_none() {
+        // A later attribution can immediately disqualify an earlier, already cached
+        // source even when the corpus itself has only received additive observations.
+        let unavailable: String = sqlx::query_scalar(
+            "SELECT md5(coalesce(string_agg(content_public_ref::text,',' ORDER BY content_public_ref),'')) FROM insights_unavailable_content"
+        ).fetch_one(&mut **tx).await?;
+        revisions.insert("insights_unavailable_content".to_owned(), unavailable);
+        // Definitions/columns/functions affect qualification even without a row change.
+        sqlx::query_scalar("SELECT current_database()||':'||current_user||':'||current_schema()||':'||md5(COALESCE(string_agg(signature,',' ORDER BY signature),'')) FROM (SELECT 'c:'||c.oid::text||':'||c.relname||':'||c.relkind::text||':'||c.relfilenode::text||':'||c.relrowsecurity::text||':'||c.relforcerowsecurity::text||':'||COALESCE(c.relacl::text,'')||':'||COALESCE(c.reloptions::text,'') AS signature FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=current_schema() UNION ALL SELECT 'v:'||r.oid::text||':'||r.xmin::text FROM pg_rewrite r JOIN pg_class c ON c.oid=r.ev_class JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=current_schema() UNION ALL SELECT 's:'||n.oid::text||':'||COALESCE(n.nspacl::text,'') FROM pg_namespace n WHERE n.nspname=current_schema() UNION ALL SELECT 'r:'||p.oid::text||':'||p.xmin::text FROM pg_policy p JOIN pg_class c ON c.oid=p.polrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=current_schema() UNION ALL SELECT 'p:'||p.oid::text||':'||p.xmin::text FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname=current_schema() UNION ALL SELECT 'a:'||a.attrelid::text||':'||a.attnum::text||':'||a.xmin::text FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=current_schema()) definitions")
+            .fetch_one(&mut **tx).await?
+    } else {
+        String::new()
+    };
     let mut append_only_rows = BTreeMap::new();
     let mut reading_authority = BTreeMap::new();
     if !parts.is_empty() {
@@ -752,16 +951,20 @@ pub(crate) async fn source_revision_in(
     }
     // New topics can appear while a page is built. Existing topic identity,
     // current definition, binding and definition source must still agree.
-    let topics = sqlx::query_as::<_, (String, String)>(r#"
-        SELECT t.topic_ref::text, concat_ws('|',t.xmin::text,t.ctid::text,
-            d.definition_ref::text,d.row_version,b.row_version,c.xmin::text,c.ctid::text)
-        FROM linggan_topic_workspace t
-        LEFT JOIN LATERAL (SELECT definition_ref,xmin::text||':'||ctid::text AS row_version
-            FROM linggan_topic_definition WHERE topic_ref=t.topic_ref ORDER BY version DESC LIMIT 1) d ON true
-        LEFT JOIN LATERAL (SELECT xmin::text||':'||ctid::text AS row_version
-            FROM linggan_topic_map_binding WHERE topic_ref=t.topic_ref ORDER BY version DESC LIMIT 1) b ON true
-        LEFT JOIN linggan_topic_map_concept_rule c ON c.definition_ref=d.definition_ref
-    "#).fetch_all(&mut **tx).await?.into_iter().collect();
+    let topics = if only_tables.is_none() {
+        sqlx::query_as::<_, (String, String)>(r#"
+            SELECT t.topic_ref::text, concat_ws('|',t.xmin::text,t.ctid::text,
+                d.definition_ref::text,d.row_version,b.row_version,c.xmin::text,c.ctid::text)
+            FROM linggan_topic_workspace t
+            LEFT JOIN LATERAL (SELECT definition_ref,xmin::text||':'||ctid::text AS row_version
+                FROM linggan_topic_definition WHERE topic_ref=t.topic_ref ORDER BY version DESC LIMIT 1) d ON true
+            LEFT JOIN LATERAL (SELECT xmin::text||':'||ctid::text AS row_version
+                FROM linggan_topic_map_binding WHERE topic_ref=t.topic_ref ORDER BY version DESC LIMIT 1) b ON true
+            LEFT JOIN linggan_topic_map_concept_rule c ON c.definition_ref=d.definition_ref
+        "#).fetch_all(&mut **tx).await?.into_iter().collect()
+    } else {
+        BTreeMap::new()
+    };
     sqlx::query("SELECT set_config('statement_timeout',$1,true),set_config('jit',$2,true)")
         .bind(signature_timeout)
         .bind(signature_jit)
@@ -776,6 +979,30 @@ pub(crate) async fn source_revision_in(
     })
 }
 
+fn slim_work_for_list(work: &mut Value) {
+    if let Some(object) = work.as_object_mut() {
+        object.remove("sourceManifest");
+        let cover = object
+            .get("media")
+            .and_then(|v| v.get("cover"))
+            .cloned()
+            .unwrap_or(Value::Null);
+        object.insert("media".into(), serde_json::json!({"cover": cover}));
+    }
+}
+
+fn strip_journey_work_refs(journey: &mut Value) {
+    for key in ["main", "involved", "overlays"] {
+        if let Some(entries) = journey.get_mut(key).and_then(Value::as_array_mut) {
+            for entry in entries {
+                if let Some(object) = entry.as_object_mut() {
+                    object.insert("workRefs".into(), Value::Array(Vec::new()));
+                }
+            }
+        }
+    }
+}
+
 /// Overview keeps full scope, search snippets and discussion coverage; unused
 /// audit/media details are supplied by the qualified evidence endpoint instead.
 pub fn overview(snapshot: &TopicMapSnapshot) -> Result<Value, serde_json::Error> {
@@ -786,15 +1013,7 @@ pub fn overview(snapshot: &TopicMapSnapshot) -> Result<Value, serde_json::Error>
             .map_err(|msg| <serde_json::Error as serde::ser::Error>::custom(msg))?
     );
     for work in value["works"].as_array_mut().into_iter().flatten() {
-        if let Some(object) = work.as_object_mut() {
-            object.remove("sourceManifest");
-            let cover = object
-                .get("media")
-                .and_then(|v| v.get("cover"))
-                .cloned()
-                .unwrap_or(Value::Null);
-            object.insert("media".into(), serde_json::json!({"cover":cover}));
-        }
+        slim_work_for_list(work);
     }
     Ok(value)
 }
@@ -806,17 +1025,43 @@ pub fn first_page(snapshot: &TopicMapSnapshot) -> Result<Value, serde_json::Erro
     let mut scope = snapshot.scope.clone();
     let returned = snapshot.works.len().min(MATERIAL_PAGE_SIZE);
     scope["loadedWorkCount"] = serde_json::json!(returned);
-    let works = snapshot
+    let mut works = snapshot
         .works
         .iter()
         .take(MATERIAL_PAGE_SIZE)
         .map(serde_json::to_value)
         .collect::<Result<Vec<_>, _>>()?;
+    for work in &mut works {
+        slim_work_for_list(work);
+    }
     let complete = returned == snapshot.works.len();
+    // On a bounded overview page (!complete), the client stays on the default
+    // overview/content tab and loads `/overview` on demand when switching to
+    // sources, journey, or other non-content tabs. Omit detail-only arrays
+    // (`sources` and journey `workRefs`) while preserving every count and tree node.
+    let (topics, journey, sources) = if complete {
+        (
+            serde_json::to_value(&snapshot.topics)?,
+            snapshot.journey.clone(),
+            snapshot.sources.clone(),
+        )
+    } else {
+        let mut topics = serde_json::to_value(&snapshot.topics)?;
+        if let Some(items) = topics.as_array_mut() {
+            for topic in items {
+                if let Some(topic_journey) = topic.get_mut("journey") {
+                    strip_journey_work_refs(topic_journey);
+                }
+            }
+        }
+        let mut journey = snapshot.journey.clone();
+        strip_journey_work_refs(&mut journey);
+        (topics, journey, Vec::new())
+    };
     let mut page = serde_json::json!({
-        "domains": snapshot.domains, "scope": scope, "topics": snapshot.topics,
-        "works": works, "statistics": snapshot.statistics, "journey": snapshot.journey,
-        "sources": snapshot.sources, "candidates": snapshot.candidates, "changes": snapshot.changes,
+        "domains": snapshot.domains, "scope": scope, "topics": topics,
+        "works": works, "statistics": snapshot.statistics, "journey": journey,
+        "sources": sources, "candidates": snapshot.candidates, "changes": snapshot.changes,
         "alternatives": snapshot.alternatives, "ownCreators": snapshot.own_creators,
         "methodVersion": snapshot.method_version, "sourceBoundary": snapshot.source_boundary,
         "materialPage": { "limit": MATERIAL_PAGE_SIZE, "returned": returned, "complete": complete }
@@ -876,5 +1121,106 @@ mod tests {
             assert!(!appended.same_source_authority(&original));
             assert!(!original.same_source_authority(&revision(&["replacement"])));
         }
+    }
+
+    #[test]
+    fn digest_check_distinguishes_exact_stale_reusable_additive_and_authority_changes() {
+        let base = SourceRevision {
+            schema: "s1".into(),
+            tables: [
+                ("observation_domain".to_owned(), "d1".to_owned()),
+                ("linggan_material_comment".to_owned(), "c1".to_owned()),
+                ("linggan_topic_research_result".to_owned(), "r1".to_owned()),
+            ]
+            .into(),
+            topics: [("t1".to_owned(), "v1".to_owned())].into(),
+            append_only_rows: [(
+                "linggan_material_comment".to_owned(),
+                ["1:(0,1)".to_owned()].into(),
+            )]
+            .into(),
+            reading_authority: BTreeMap::new(),
+        };
+        let same = SourceDigest {
+            schema: "s1".into(),
+            tables: base.tables.clone(),
+            topics: base.topics.clone(),
+            reading_authority: BTreeMap::new(),
+        };
+        assert!(matches!(
+            base.check_authority_digest(&same),
+            DigestCheck::ExactMatch
+        ));
+
+        let mut research_result_changed = SourceDigest {
+            schema: "s1".into(),
+            tables: base.tables.clone(),
+            topics: base.topics.clone(),
+            reading_authority: BTreeMap::new(),
+        };
+        research_result_changed
+            .tables
+            .insert("linggan_topic_research_result".into(), "r2".into());
+        assert!(matches!(
+            base.check_authority_digest(&research_result_changed),
+            DigestCheck::StaleReusable
+        ));
+
+        let mut new_topic_added = SourceDigest {
+            schema: "s1".into(),
+            tables: base.tables.clone(),
+            topics: base.topics.clone(),
+            reading_authority: BTreeMap::new(),
+        };
+        new_topic_added.topics.insert("t2".into(), "v1".into());
+        assert!(matches!(
+            base.check_authority_digest(&new_topic_added),
+            DigestCheck::StaleReusable
+        ));
+
+        let mut additive_changed = SourceDigest {
+            schema: "s1".into(),
+            tables: base.tables.clone(),
+            topics: base.topics.clone(),
+            reading_authority: BTreeMap::new(),
+        };
+        additive_changed
+            .tables
+            .insert("linggan_material_comment".into(), "c2".into());
+        assert!(matches!(
+            base.check_authority_digest(&additive_changed),
+            DigestCheck::CheckAdditive(ref changed) if changed == &["linggan_material_comment"]
+        ));
+
+        let mut authority_changed = SourceDigest {
+            schema: "s1".into(),
+            tables: base.tables.clone(),
+            topics: base.topics.clone(),
+            reading_authority: BTreeMap::new(),
+        };
+        authority_changed
+            .tables
+            .insert("observation_domain".into(), "d2".into());
+        assert!(matches!(
+            base.check_authority_digest(&authority_changed),
+            DigestCheck::Invalidated
+        ));
+    }
+
+    #[test]
+    fn strip_journey_work_refs_keeps_counts_and_clears_uuid_lists() {
+        let mut journey = serde_json::json!({
+            "denominator": 10,
+            "involvedMayOverlap": true,
+            "main": [{"stage": "awareness", "count": 4, "workRefs": ["a", "b"]}],
+            "involved": [{"stage": "action", "count": 6, "workRefs": ["c"]}],
+            "overlays": [{"stage": "recurrence", "count": 2, "workRefs": ["d"]}]
+        });
+        strip_journey_work_refs(&mut journey);
+        assert_eq!(journey["denominator"], 10);
+        assert_eq!(journey["main"][0]["count"], 4);
+        assert_eq!(journey["main"][0]["workRefs"], serde_json::json!([]));
+        assert_eq!(journey["involved"][0]["workRefs"], serde_json::json!([]));
+        assert_eq!(journey["overlays"][0]["workRefs"], serde_json::json!([]));
     }
 }

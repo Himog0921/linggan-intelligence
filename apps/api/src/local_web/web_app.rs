@@ -16,7 +16,9 @@ use axum::{
     routing::get,
 };
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::{path::PathBuf, sync::Arc};
+use tower_http::{CompressionLevel, compression::CompressionLayer};
 
 /// 由 React 应用提供的正式页面。必须与 `apps/web/src/app/pages.ts` 逐项相同（前端测试对照）。
 const REACT_PAGES: &[&str] = &[
@@ -163,7 +165,10 @@ pub(super) fn routes_for<S: Clone + Send + Sync + 'static>(config: WebAppConfig)
         .route("/login", get(public_auth_entry))
         .route("/invite/accept", get(public_auth_entry))
         .route("/password-reset", get(public_auth_entry))
-        .route("/ui-assets/{*file}", get(asset))
+        .route(
+            "/ui-assets/{*file}",
+            get(asset).layer(CompressionLayer::new().quality(CompressionLevel::Fastest)),
+        )
         .with_state(config)
 }
 
@@ -222,12 +227,16 @@ async fn entry(State(config): State<WebAppConfig>) -> Response {
 async fn authenticated_entry(
     State(state): State<super::LocalWebState>,
     headers: HeaderMap,
+    verified: Option<axum::Extension<super::ops_auth::AuthenticatedMember>>,
     uri: Uri,
 ) -> Response {
-    let member = match super::ops_auth::current_member(&state, &headers).await {
-        Ok(member) => member,
-        Err(response) => return response,
-    };
+    let member =
+        match super::ops_auth::current_member_or_request(&state, &headers, verified.as_deref())
+            .await
+        {
+            Ok(member) => member,
+            Err(response) => return response,
+        };
     if member.role != "admin"
         && matches!(
             uri.path(),
@@ -287,23 +296,59 @@ fn unavailable(code: &'static str, message: &'static str) -> Response {
         .into_response()
 }
 
-async fn asset(State(config): State<WebAppConfig>, Path(file): Path<String>) -> Response {
+async fn asset(
+    State(config): State<WebAppConfig>,
+    headers: HeaderMap,
+    Path(file): Path<String>,
+) -> Response {
     let Some(content_type) = asset_content_type(&file) else {
         return StatusCode::NOT_FOUND.into_response();
     };
     let Ok(bytes) = std::fs::read(config.dist.join(&file)) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let mut response = bytes.into_response();
-    let headers = response.headers_mut();
-    headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
+    let etag_value = {
+        let digest = Sha256::digest(&bytes);
+        let mut hex = String::with_capacity(18);
+        hex.push('"');
+        for byte in &digest[..8] {
+            use std::fmt::Write;
+            let _ = write!(&mut hex, "{byte:02x}");
+        }
+        hex.push('"');
+        HeaderValue::from_str(&hex).ok()
+    };
+    let matched_etag = etag_value.as_ref().is_some_and(|etag| {
+        headers
+            .get(header::IF_NONE_MATCH)
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|candidate| {
+                candidate.split(',').map(str::trim).any(|tag| {
+                    tag == "*"
+                        || tag == etag.to_str().unwrap_or_default()
+                        || tag.strip_prefix("W/") == etag.to_str().ok()
+                })
+            })
+    });
+    let mut response = if matched_etag {
+        StatusCode::NOT_MODIFIED.into_response()
+    } else {
+        bytes.into_response()
+    };
+    let response_headers = response.headers_mut();
+    if !matched_etag {
+        response_headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
+    }
+    if let Some(etag) = etag_value {
+        response_headers.insert(header::ETAG, etag);
+    }
     // Vite 文件名带内容指纹，内容变了名字就变，可以长期缓存；旧名字在新构建里自然消失。
-    // 许可原件与原字体没有指纹，故不得标记 immutable。
-    headers.insert(
+    // 许可原件与原字体没有指纹，故不得标记 immutable，但支持 ETag / 304 条件复用。
+    response_headers.insert(
         header::CACHE_CONTROL,
         HeaderValue::from_static(asset_cache_control(&file)),
     );
-    headers.insert(
+    response_headers.insert(
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
     );
