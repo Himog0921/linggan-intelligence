@@ -29,8 +29,16 @@ export function TargetsPage() {
   const onApplied = useCallback(
     (location: string | null) => {
       setRevision((v) => v + 1);
-      if (location?.startsWith('/collection/targets'))
-        setParams(new URL(location, window.location.origin).searchParams);
+      if (location?.startsWith('/collection/targets')) {
+        const next = new URL(location, window.location.origin).searchParams;
+        setParams((current) => {
+          const merged = new URLSearchParams(next);
+          if (!merged.has('domain') && current.has('domain')) {
+            merged.set('domain', current.get('domain')!);
+          }
+          return merged.toString() === current.toString() ? current : merged;
+        });
+      }
     },
     [setParams],
   );

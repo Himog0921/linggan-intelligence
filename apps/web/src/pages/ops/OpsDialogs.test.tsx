@@ -1,4 +1,5 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { createMemoryRouter, RouterProvider, useSearchParams } from 'react-router';
 import { expect, it, vi } from 'vitest';
 import { CustomDialog } from './OverviewPage';
 import { useOpsLeave } from './useOpsLeave';
@@ -32,4 +33,31 @@ it('labels an uncertain period switch accurately and invokes only the selected c
   fireEvent.click(screen.getByRole('button', { name: '切换周期' }));
   fireEvent.click(screen.getByRole('button', { name: '切换并继续跟踪' }));
   expect(change).toHaveBeenCalledOnce(); expect(close).not.toHaveBeenCalled();
+});
+
+it('allows confirmed CustomDialog period save through a data router while still blocking unconfirmed leaves', async () => {
+  function Harness() {
+    const [params, setParams] = useSearchParams();
+    return (
+      <CustomDialog
+        from={params.get('from') || ''}
+        to={params.get('to') || ''}
+        close={vi.fn()}
+        save={(from, to) => setParams({ range: 'custom', from, to }, { replace: true })}
+      />
+    );
+  }
+  const router = createMemoryRouter([{ path: '/ops/overview', element: <Harness /> }, { path: '/ops/daily', element: <p>每日数据</p> }], {
+    initialEntries: ['/ops/overview'],
+  });
+  render(<RouterProvider router={router} />);
+  fireEvent.change(screen.getByLabelText('开始日期'), { target: { value: '2026-09-01' } });
+  fireEvent.change(screen.getByLabelText('结束日期'), { target: { value: '2026-09-30' } });
+  await act(async () => { await router.navigate('/ops/daily'); });
+  const prompt = within(await screen.findByRole('dialog', { name: '放弃未应用的修改？' }));
+  fireEvent.click(prompt.getByRole('button', { name: '继续编辑' }));
+  expect(router.state.location.pathname).toBe('/ops/overview');
+  fireEvent.click(screen.getByRole('button', { name: '确认' }));
+  await waitFor(() => expect(new URLSearchParams(router.state.location.search).get('from')).toBe('2026-09-01'));
+  expect(new URLSearchParams(router.state.location.search).get('to')).toBe('2026-09-30');
 });

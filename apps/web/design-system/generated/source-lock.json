@@ -1,5 +1,5 @@
 {
-  "fingerprint": "f06f23b0f97f1f49e3f38fd9fa047a88253fd0215347a0b96965ef8f5193cdc6",
+  "fingerprint": "ef7411bc7bee12a367ed3e2785254e6e70e841380c25b75f3c1820e59cdb7023",
   "inputs": [
     {
       "path": "apps/web/design-system/compositionReview/CompositionReview.jsx",
@@ -267,7 +267,7 @@
     },
     {
       "path": "apps/web/src/pages/collection/targets/TargetsPage.tsx",
-      "sha256": "bacc1efe10de88c21d0f64831b9368d92087f6ca5a5b6dad5f3070799a56c8e4"
+      "sha256": "1095e9d805f25a29bc89cf783f793990662bb89a73cae8caf94361d0f469e894"
     },
     {
       "path": "apps/web/src/pages/collection/targets/inspection/ContentComparisonPanel.tsx",
@@ -387,7 +387,7 @@
     },
     {
       "path": "apps/web/src/pages/ops/LedgerPage.tsx",
-      "sha256": "95c1e7f21976250070fb12a3890689a9c473268d3a8d8809da637826073c2c80"
+      "sha256": "7fbd033526b84eeda842c08568b1c58e1b35d5638fbc2f10df587e41b46471ad"
     },
     {
       "path": "apps/web/src/pages/ops/Ops.module.css",
@@ -411,7 +411,7 @@
     },
     {
       "path": "apps/web/src/pages/ops/OverviewPage.tsx",
-      "sha256": "57ca94a7a05c6173c8b7494d854d59a47ad5c12baa3447b37d978d6d4e6070bc"
+      "sha256": "a2dddf15e6bab7d17d50b97cff6d17322219e998a489de798fd4ca3cff8983c4"
     },
     {
       "path": "apps/web/src/pages/ops/RowActions.module.css",
@@ -435,7 +435,7 @@
     },
     {
       "path": "apps/web/src/pages/ops/useOpsLeave.tsx",
-      "sha256": "048f51cb8878bda15d43b81244dc2694289fe3199dca87ed40ec6f5b0f09628c"
+      "sha256": "b841442ab2743d48eaf1f10935de2307b68b4be887c102d7e0fabd321f707af6"
     },
     {
       "path": "apps/web/src/pages/settings/AccountSecurityPage.module.css",
@@ -523,7 +523,7 @@
     },
     {
       "path": "apps/web/src/pages/workbench/WorkbenchPage.tsx",
-      "sha256": "7036fa476ed784707b146f4735c88a409068925c2373a0d1cd7c015221d79481"
+      "sha256": "c64da83ec0443d691dbed13d1efc7500498e7c34e38ac20e914599cc3b9617ea"
     },
     {
       "path": "apps/web/src/shared/ActionButton.module.css",

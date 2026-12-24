@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useState } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { UNSAFE_DataRouterContext } from 'react-router';
 import { ActionButton } from '../../shared/ActionButton';
 import { Dialog } from './ui';
@@ -8,11 +8,22 @@ import { RouteLeaveBlocker, type RouteBlocker } from './RouteLeaveBlocker';
 /** S1 Ops adapter. Dismissal never aborts or replaces the original target request. */
 export function useOpsLeave({ dirty, pending = false, onClose }: { dirty: boolean; pending?: boolean; onClose: () => void }) {
   const hasDataRouter = useContext(UNSAFE_DataRouterContext) !== null;
+  const bypassRef = useRef(false);
   const [intent, setIntent] = useState<'close' | 'switch_period'>('close');
   const [action, setAction] = useState<(() => void) | null>(null);
   const [blockedRoute, setBlockedRoute] = useState<RouteBlocker | null>(null);
   const handleBlocked = useCallback((blocker: RouteBlocker | null) => {
     setBlockedRoute(blocker);
+  }, []);
+  const allowLeave = useCallback((next: () => void) => {
+    bypassRef.current = true;
+    try {
+      next();
+    } finally {
+      queueMicrotask(() => {
+        bypassRef.current = false;
+      });
+    }
   }, []);
   useEffect(() => {
     if (!dirty && !pending) return;
@@ -35,7 +46,7 @@ export function useOpsLeave({ dirty, pending = false, onClose }: { dirty: boolea
       next();
       return;
     }
-    if (activeRouteBlocker) {
+    if (activeRouteBlocker && !pending) {
       setBlockedRoute(null);
       activeRouteBlocker.proceed();
     }
@@ -50,7 +61,7 @@ export function useOpsLeave({ dirty, pending = false, onClose }: { dirty: boolea
         <p>
           {pending
             ? routePrompt
-              ? '离开当前页面不会停止原请求；留在当前页可继续核实同一个请求，不重复建立提交。'
+              ? '本次提交结果尚未确认，暂不能离开当前页面；请先留在此页沿用原请求核实或重试，避免重复提交。'
               : intent === 'switch_period'
                 ? '切换周期不会停止原请求。返回原周期后继续核实同一个请求，不重复建立目标修改。'
                 : '收起不会停止原请求。重新打开后继续核实同一个请求，不重复建立目标修改。'
@@ -59,27 +70,27 @@ export function useOpsLeave({ dirty, pending = false, onClose }: { dirty: boolea
       </div>
       <footer>
         <ActionButton autoFocus onClick={keep}>继续编辑</ActionButton>
-        <ActionButton onClick={confirm}>
-          {routePrompt
-            ? pending
-              ? '离开并继续跟踪'
-              : '放弃修改并离开'
-            : intent === 'switch_period'
-              ? pending
-                ? '切换并继续跟踪'
-                : '放弃修改并切换'
-              : pending
-                ? '收起并继续跟踪'
-                : '放弃修改'}
-        </ActionButton>
+        {routePrompt && pending ? null : (
+          <ActionButton onClick={confirm}>
+            {routePrompt
+              ? '放弃修改并离开'
+              : intent === 'switch_period'
+                ? pending
+                  ? '切换并继续跟踪'
+                  : '放弃修改并切换'
+                : pending
+                  ? '收起并继续跟踪'
+                  : '放弃修改'}
+          </ActionButton>
+        )}
       </footer>
     </Dialog>
   ) : null;
   return {
-    requestClose: () => requestLeave(), requestLeave,
+    requestClose: () => requestLeave(), requestLeave, allowLeave,
     confirmation: hasDataRouter ? (
       <>
-        <RouteLeaveBlocker when={dirty || pending} onBlocked={handleBlocked} />
+        <RouteLeaveBlocker when={dirty || pending} bypassRef={bypassRef} onBlocked={handleBlocked} />
         {dialog}
       </>
     ) : dialog,

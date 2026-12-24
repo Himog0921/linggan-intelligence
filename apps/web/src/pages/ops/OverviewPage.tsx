@@ -396,7 +396,7 @@ export function CustomDialog({
             setError("开始日期不能晚于结束日期，最长 366 天");
             return;
           }
-          save(a, b);
+          guard.allowLeave(() => save(a, b));
         }}
       >
         <header>

@@ -4,7 +4,7 @@ import './studio/studio-app.css';
 import { DraftRail } from './DraftRail';
 import { ActionButton } from '../../shared/ActionButton';
 import { MaterialDeskLoadBoundary } from '../../app/PageLoadFailure';
-import { lazy, Suspense, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useBlocker, useSearchParams } from 'react-router';
 import { OpsFrame } from '../ops/OpsFrame';
@@ -146,7 +146,12 @@ export function WorkbenchPage() {
   const [writingPendingWorks, setWritingPendingWorks] = useState<Record<string, boolean>>({});
   const anyWritingPending = Object.values(writingPendingWorks).some(Boolean);
   const hasNavigationBlocker = assetPending || assetDirty || anyTemplatePending || anyPublicationPending || anyTitlePending || anyWritingPending;
-  const blocker = useBlocker(hasNavigationBlocker);
+  const hasNavigationBlockerRef = useRef(hasNavigationBlocker);
+  useLayoutEffect(() => {
+    hasNavigationBlockerRef.current = hasNavigationBlocker;
+  }, [hasNavigationBlocker]);
+  const shouldBlockNavigation = useCallback(() => hasNavigationBlockerRef.current, []);
+  const blocker = useBlocker(shouldBlockNavigation);
   const markWritingPending = (workId: string, value: boolean) => setWritingPendingWorks(previous => ({ ...previous, [workId]: value }));
   const markTitlePending = (workId: string, value: boolean) => setTitlePendingWorks(previous => ({ ...previous, [workId]: value }));
   const markPublicationPending = (workId: string, value: boolean) => setPublicationPendingWorks(previous => ({ ...previous, [workId]: value }));

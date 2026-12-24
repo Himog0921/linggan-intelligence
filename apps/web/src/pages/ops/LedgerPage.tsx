@@ -1167,7 +1167,7 @@ function DateDialog({
           const form = new FormData(event.currentTarget);
           const start = String(form.get('from') || ''), end = String(form.get('to') || '');
           if (start && end && start > end) { setError('开始日期不能晚于结束日期'); return; }
-          save(start, end);
+          guard.allowLeave(() => save(start, end));
         }}
       >
         <header>
@@ -1186,7 +1186,7 @@ function DateDialog({
         </div>
         {error ? <p role="alert">{error}</p> : null}
         <footer>
-          <ActionButton type="button" onClick={() => save("", "")}>
+          <ActionButton type="button" onClick={() => guard.allowLeave(() => save("", ""))}>
             清空日期
           </ActionButton>
           <ActionButton type="button" onClick={guard.requestClose}>
