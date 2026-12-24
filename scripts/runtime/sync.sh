@@ -122,7 +122,7 @@ mkdir -p "$build_dir"
 
 verify_release_build_manifest() {
   python3 -B - "$build_manifest" "$target" "$runtime_main/target/release" "${release_binaries[@]}" <<'PY'
-import hashlib, json, os, stat, sys
+import hashlib, json, os, re, stat, sys
 
 manifest_path, expected_rev, release_dir, *binaries = sys.argv[1:]
 try:
@@ -130,6 +130,9 @@ try:
 except Exception:
     sys.exit(1)
 if not isinstance(data, dict) or data.get("revision") != expected_rev:
+    sys.exit(1)
+built_at = data.get("builtAt")
+if not isinstance(built_at, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", built_at):
     sys.exit(1)
 recorded = data.get("binaries")
 if not isinstance(recorded, dict) or set(recorded.keys()) != set(binaries):
@@ -157,16 +160,18 @@ for name in binaries:
             h.update(chunk)
     if h.hexdigest() != expected_sha:
         sys.exit(1)
+print(built_at)
 sys.exit(0)
 PY
 }
 
 write_release_build_manifest() {
+  local built_at="$1"
   local manifest_tmp="${build_manifest}.tmp.$$"
-  python3 -B - "$manifest_tmp" "$target" "$runtime_main/target/release" "${release_binaries[@]}" <<'PY'
-import datetime, hashlib, json, os, stat, sys
+  python3 -B - "$manifest_tmp" "$target" "$built_at" "$runtime_main/target/release" "${release_binaries[@]}" <<'PY'
+import hashlib, json, os, stat, sys
 
-tmp_path, rev, release_dir, *binaries = sys.argv[1:]
+tmp_path, rev, built_at, release_dir, *binaries = sys.argv[1:]
 recorded = {}
 for name in binaries:
     path = os.path.join(release_dir, name)
@@ -180,7 +185,7 @@ for name in binaries:
     recorded[name] = {"sha256": h.hexdigest(), "size": st.st_size}
 payload = {
     "revision": rev,
-    "builtAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    "builtAt": built_at,
     "binaries": recorded,
 }
 with open(tmp_path, "w", encoding="utf-8") as f:
@@ -192,15 +197,16 @@ PY
 
 force_rebuild="${LINGGAN_FORCE_REBUILD:-0}"
 can_reuse_build=0
+identity_built_at=""
 if [[ "$force_rebuild" == "0" || -z "$force_rebuild" ]] \
   && [[ "$current_full" == "$target" ]] \
   && [[ "$(git rev-parse HEAD)" == "$target" ]] \
-  && verify_release_build_manifest; then
+  && identity_built_at="$(verify_release_build_manifest)"; then
   can_reuse_build=1
 fi
 
 if (( can_reuse_build )); then
-  log "复用 revision ${current} 已验证构建产物（跳过 cargo build）"
+  log "复用 revision ${current} 已验证构建产物（跳过 cargo build，构建时间：${identity_built_at}）"
 else
   rm -f -- "$build_manifest"
   print -r -- "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] build revision ${current}" >> "$build_log"
@@ -215,7 +221,8 @@ else
   for binary in "${release_binaries[@]}"; do
     [[ -f "target/release/${binary}" && -x "target/release/${binary}" ]] || { log "构建后仍找不到可执行产物 target/release/${binary}"; exit 1; }
   done
-  write_release_build_manifest
+  identity_built_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  write_release_build_manifest "$identity_built_at"
 fi
 
 # 网页前端（WEB-REACT-001 / DEC-0010）与三个二进制同一个 revision：同一把锁内、同一个 checkout
@@ -246,7 +253,7 @@ mkdir -p "${identity_file:h}"
 {
   print -r -- '{'
   print -r -- "  \"revision\": \"${identity_revision}\","
-  print -r -- "  \"builtAt\": \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\","
+  print -r -- "  \"builtAt\": \"${identity_built_at}\","
   if [[ -n "$migration_head" ]]; then
     print -r -- "  \"migrationHead\": \"${migration_head}\""
   else

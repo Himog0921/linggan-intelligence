@@ -354,7 +354,9 @@ class InstallFlow(unittest.TestCase):
         self.assertEqual(sum(1 for row in self.trace if row[0] == "cargo"), 1)
         manifest_path = self.support / "runtime-build/release-build-manifest.json"
         manifest = json.loads(manifest_path.read_text())
+        first_identity = json.loads((self.support / "runtime-identity.json").read_text())
         self.assertEqual(manifest["revision"], "b" * 40)
+        self.assertEqual(first_identity["builtAt"], manifest["builtAt"])
         self.assertEqual(
             set(manifest["binaries"].keys()),
             {
@@ -367,22 +369,37 @@ class InstallFlow(unittest.TestCase):
                 "linggan-topic-g4-shadow",
             },
         )
-        # Same-revision restart skips Cargo completely and preserves disabled workers.
+        # Stamp a clearly distinguishable historical builtAt in the verified manifest so a
+        # subsequent same-revision start proves it preserves builtAt instead of wall-clock now.
+        manifest["builtAt"] = "2025-01-02T03:04:05Z"
+        manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
+
+        # Same-revision restart skips Cargo completely, preserves builtAt and disabled workers.
         (self.root / "trace.jsonl").unlink()
         result = self.execute(script="sync.sh")
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
         self.assertEqual(sum(1 for row in self.trace if row[0] == "cargo"), 0)
         self.assertIn("跳过 cargo build", result.stdout)
-        self.assertEqual(json.loads((self.support / "runtime-identity.json").read_text())["revision"], "b" * 40)
+        second_identity = json.loads((self.support / "runtime-identity.json").read_text())
+        self.assertEqual(second_identity["revision"], "b" * 40)
+        self.assertEqual(second_identity["builtAt"], "2025-01-02T03:04:05Z")
         self.assertTrue(self.state["disabled"][LABELS[1]])
         self.assertTrue(self.state["disabled"][LABELS[2]])
+
+        # Second consecutive same-revision start after a distinguishable delay still keeps builtAt.
+        (self.root / "trace.jsonl").unlink()
+        result = self.execute(script="sync.sh")
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertEqual(sum(1 for row in self.trace if row[0] == "cargo"), 0)
+        third_identity = json.loads((self.support / "runtime-identity.json").read_text())
+        self.assertEqual(third_identity["builtAt"], "2025-01-02T03:04:05Z")
 
     def test_missing_tampered_nonexec_manifest_mismatch_and_force_rebuild_trigger_cargo(self):
         result = self.execute(extra_args=("--target-sha", "b" * 40))
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
         manifest_path = self.support / "runtime-build/release-build-manifest.json"
 
-        cases = ("missing_binary", "tampered_binary", "nonexec_binary", "wrong_manifest_rev", "missing_manifest", "force_rebuild")
+        cases = ("missing_binary", "tampered_binary", "nonexec_binary", "wrong_manifest_rev", "invalid_built_at", "missing_manifest", "force_rebuild")
         for case in cases:
             with self.subTest(case=case):
                 env_backup = dict(self.environment)
@@ -397,6 +414,10 @@ class InstallFlow(unittest.TestCase):
                         m = json.loads(manifest_path.read_text())
                         m["revision"] = "a" * 40
                         manifest_path.write_text(json.dumps(m))
+                    elif case == "invalid_built_at":
+                        m = json.loads(manifest_path.read_text())
+                        m["builtAt"] = "not-a-timestamp"
+                        manifest_path.write_text(json.dumps(m))
                     elif case == "missing_manifest":
                         manifest_path.unlink()
                     elif case == "force_rebuild":
@@ -406,7 +427,10 @@ class InstallFlow(unittest.TestCase):
                     result = self.execute(script="sync.sh")
                     self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
                     self.assertEqual(sum(1 for row in self.trace if row[0] == "cargo"), 1)
-                    self.assertEqual(json.loads(manifest_path.read_text())["revision"], "b" * 40)
+                    rebuilt_manifest = json.loads(manifest_path.read_text())
+                    rebuilt_identity = json.loads((self.support / "runtime-identity.json").read_text())
+                    self.assertEqual(rebuilt_manifest["revision"], "b" * 40)
+                    self.assertEqual(rebuilt_identity["builtAt"], rebuilt_manifest["builtAt"])
                 finally:
                     self.environment = env_backup
 
