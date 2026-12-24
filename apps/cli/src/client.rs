@@ -173,15 +173,16 @@ impl Api {
             .and_then(|v| v.strip_prefix("linggan_ops_session="))
             .ok_or((3, "未取得会话".into()))?;
         #[cfg(target_os = "macos")]
-        set_generic_password(&service(), &self.base, token.as_bytes())
-            .map_err(|_| (3, "无法保存到系统钥匙串".into()))?;
+        {
+            set_generic_password(&service(), &self.base, token.as_bytes())
+                .map_err(|_| (3, "无法保存到系统钥匙串".into()))?;
+            Ok(())
+        }
         #[cfg(not(target_os = "macos"))]
         {
             let _ = token;
-            return Err(bad("当前系统请使用 LGI_SESSION"));
+            Err(bad("当前系统请使用 LGI_SESSION"))
         }
-        #[cfg(target_os = "macos")]
-        Ok(())
     }
     pub fn browser(&self, no_open: bool) -> Result<Value> {
         use sha2::{Digest, Sha256};

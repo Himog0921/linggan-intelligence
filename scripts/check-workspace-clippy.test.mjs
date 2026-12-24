@@ -24,45 +24,84 @@ function makeMsg(pkg, file, line, lint = 'clippy::collapsible_if', level = 'warn
   };
 }
 
-test('resolves enclosing function name and prevents cross-file offsetting', () => {
+test('attributes diagnostics by real brace scope and never misattributes trailing structs to closed functions', () => {
   const root = mkdtempSync(join(tmpdir(), 'clippy-gate-unit-'));
   try {
     mkdirSync(join(root, 'crates/a/src'), { recursive: true });
+    const file = 'crates/a/src/lib.rs';
     writeFileSync(
-      join(root, 'crates/a/src/lib.rs'),
+      join(root, file),
       [
-        'pub fn first_fn() {',
-        '  // line 2',
-        '  let x = 1;',
-        '}',
-        'pub async fn second_fn() {',
-        '  let y = 2;',
-        '}',
+        'use std::fmt::Debug;', // line 1: <module>
+        'impl Foo {', // line 2
+        '  pub fn first_fn() {', // line 3
+        '    let _ = "} not a brace";', // line 4: first_fn
+        '  }', // line 5: first_fn
+        '}', // line 6: <module>
+        '#[derive(Debug)]', // line 7: <module>
+        'pub struct FirstStruct {', // line 8: struct:FirstStruct
+        '  pub field_a: u32,', // line 9: struct:FirstStruct
+        '}', // line 10: struct:FirstStruct
+        'pub struct SecondStruct {', // line 11: struct:SecondStruct
+        '  pub field_b: u32,', // line 12: struct:SecondStruct
+        '}', // line 13: struct:SecondStruct
+        'pub async fn second_fn() {', // line 14: second_fn
+        '  let y = 2;', // line 15: second_fn
+        '}', // line 16: second_fn
       ].join('\n'),
     );
-    assert.equal(findEnclosingFunction(root, 'crates/a/src/lib.rs', 3), 'first_fn');
-    assert.equal(findEnclosingFunction(root, 'crates/a/src/lib.rs', 6), 'second_fn');
+
+    assert.equal(findEnclosingFunction(root, file, 1), '<module>');
+    assert.equal(findEnclosingFunction(root, file, 4), 'first_fn');
+    assert.equal(findEnclosingFunction(root, file, 8), 'struct:FirstStruct');
+    assert.equal(findEnclosingFunction(root, file, 9), 'struct:FirstStruct');
+    assert.equal(findEnclosingFunction(root, file, 11), 'struct:SecondStruct');
+    assert.equal(findEnclosingFunction(root, file, 12), 'struct:SecondStruct');
+    assert.equal(findEnclosingFunction(root, file, 15), 'second_fn');
 
     const baselineItems = [
-      ...extractDiagnostics(makeMsg('pkg-a', 'crates/a/src/lib.rs', 3, 'clippy::too_many_lines'), root),
-      ...extractDiagnostics(makeMsg('pkg-a', 'crates/a/src/lib.rs', 3, 'clippy::collapsible_if'), root),
+      ...extractDiagnostics(makeMsg('pkg-a', file, 4, 'clippy::too_many_lines'), root),
+      ...extractDiagnostics(makeMsg('pkg-a', file, 9, 'dead_code'), root),
+      ...extractDiagnostics(makeMsg('pkg-a', file, 12, 'dead_code'), root),
     ];
     const baseline = aggregateDiagnostics(baselineItems);
 
-    // Same total (2 -> 2), but removing collapsible_if in first_fn and adding one in second_fn MUST FAIL!
-    const shifted = [
-      ...extractDiagnostics(makeMsg('pkg-a', 'crates/a/src/lib.rs', 3, 'clippy::too_many_lines'), root),
-      ...extractDiagnostics(makeMsg('pkg-a', 'crates/a/src/lib.rs', 6, 'clippy::collapsible_if'), root),
+    // Same total (3 -> 3), but removing dead_code in FirstStruct and adding one in SecondStruct MUST FAIL!
+    const shiftedStructs = [
+      ...extractDiagnostics(makeMsg('pkg-a', file, 4, 'clippy::too_many_lines'), root),
+      ...extractDiagnostics(makeMsg('pkg-a', file, 11, 'dead_code'), root),
+      ...extractDiagnostics(makeMsg('pkg-a', file, 12, 'dead_code'), root),
     ];
-    const report = compareAgainstBaseline(shifted, baseline);
-    assert.equal(report.observedTotal, report.baselineTotal);
-    assert.equal(report.regressions.length, 1);
-    assert.equal(report.regressions[0].fn, 'second_fn');
-    assert.equal(report.resolved.length, 1);
-    assert.equal(report.resolved[0].fn, 'first_fn');
+    const structReport = compareAgainstBaseline(shiftedStructs, baseline);
+    assert.equal(structReport.observedTotal, structReport.baselineTotal);
+    assert.equal(structReport.regressions.length, 1);
+    assert.equal(structReport.regressions[0].fn, 'struct:SecondStruct');
+    assert.equal(structReport.resolved.length, 1);
+    assert.equal(structReport.resolved[0].fn, 'struct:FirstStruct');
+
+    // Cross-scope shift from function to module-level must also fail!
+    const shiftedFnToMod = [
+      ...extractDiagnostics(makeMsg('pkg-a', file, 1, 'clippy::too_many_lines'), root),
+      ...extractDiagnostics(makeMsg('pkg-a', file, 9, 'dead_code'), root),
+      ...extractDiagnostics(makeMsg('pkg-a', file, 12, 'dead_code'), root),
+    ];
+    const fnModReport = compareAgainstBaseline(shiftedFnToMod, baseline);
+    assert.equal(fnModReport.regressions.length, 1);
+    assert.equal(fnModReport.regressions[0].fn, '<module>');
+    assert.equal(fnModReport.resolved.length, 1);
+    assert.equal(fnModReport.resolved[0].fn, 'first_fn');
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('repository baseline attributes collection_control_rule_view structs to struct scopes instead of closed fn', () => {
+  const baselinePath = fileURLToPath(new URL('./clippy-baseline.json', import.meta.url));
+  const baseline = JSON.parse(readFileSync(baselinePath, 'utf8'));
+  const prefix = 'linggan-api|apps/api/src/local_web/collection_control_rule_view.rs|dead_code|';
+  assert.equal(baseline.entries[`${prefix}with_new_command_identity`], 1);
+  assert.equal(baseline.entries[`${prefix}struct:MonitorRuleFormError`], 1);
+  assert.equal(baseline.entries[`${prefix}struct:MonitorRuleFieldError`], 1);
 });
 
 test('gate CLI passes on matching baseline and rejects new diagnostic or cargo failure', () => {

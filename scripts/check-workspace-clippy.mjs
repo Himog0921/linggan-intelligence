@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // WP-P2C / ARCH-05: Workspace-wide production-target Clippy incremental ratchet gate.
-// Compares observed (package, file, lint, fn_name) counts against scripts/clippy-baseline.json.
-// Any new diagnostic or per-(package,file,lint,fn) increase fails; reductions elsewhere never offset new regressions.
+// Compares observed (package, file, lint, scope) counts against scripts/clippy-baseline.json.
+// Any new diagnostic or per-(package,file,lint,scope) increase fails; reductions elsewhere never offset new regressions.
 import { spawn } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
@@ -16,23 +16,176 @@ export function parsePackageName(packageId) {
   return afterHash.split('@')[0].split(' ')[0];
 }
 
-// Resolve enclosing Rust fn name for a 1-indexed line so moving lines within a file does not
-// cause false positives while keeping diagnostics scoped to the exact enclosing function.
+// Strips comments and string/char literals while preserving exact line breaks so brace depth
+// and item declarations reflect actual Rust syntax on every 1-indexed line.
+function stripRustNoisePreserveLines(src) {
+  let out = '';
+  let i = 0;
+  const n = src.length;
+  while (i < n) {
+    const ch = src[i];
+    const next = src[i + 1];
+
+    if (ch === '/' && next === '/') {
+      out += '  ';
+      i += 2;
+      while (i < n && src[i] !== '\n') { out += ' '; i++; }
+      continue;
+    }
+
+    if (ch === '/' && next === '*') {
+      out += '  ';
+      i += 2;
+      let depth = 1;
+      while (i < n && depth > 0) {
+        if (src[i] === '/' && src[i + 1] === '*') { depth++; out += '  '; i += 2; }
+        else if (src[i] === '*' && src[i + 1] === '/') { depth--; out += '  '; i += 2; }
+        else { out += src[i] === '\n' ? '\n' : ' '; i++; }
+      }
+      continue;
+    }
+
+    if (
+      (ch === 'r' && (next === '"' || next === '#'))
+      || ((ch === 'b' || ch === 'c') && next === 'r' && (src[i + 2] === '"' || src[i + 2] === '#'))
+    ) {
+      const start = i;
+      if (ch === 'b' || ch === 'c') i++;
+      i++; // 'r'
+      let hashes = 0;
+      while (i < n && src[i] === '#') { hashes++; i++; }
+      if (src[i] === '"') {
+        i++;
+        const closeSeq = `"${'#'.repeat(hashes)}`;
+        const end = src.indexOf(closeSeq, i);
+        const stop = end === -1 ? n : end + closeSeq.length;
+        for (let k = start; k < stop; k++) out += src[k] === '\n' ? '\n' : ' ';
+        i = stop;
+        continue;
+      }
+      out += src.slice(start, i);
+      continue;
+    }
+
+    if (ch === '"' || ((ch === 'b' || ch === 'c') && next === '"')) {
+      const start = i;
+      if (ch !== '"') i++;
+      i++;
+      while (i < n) {
+        if (src[i] === '\\' && i + 1 < n) { i += 2; continue; }
+        if (src[i] === '"') { i++; break; }
+        i++;
+      }
+      for (let k = start; k < i; k++) out += src[k] === '\n' ? '\n' : ' ';
+      continue;
+    }
+
+    if (ch === "'" && (next === '\\' || (i + 2 < n && src[i + 2] === "'"))) {
+      const start = i;
+      i++;
+      if (src[i] === '\\' && i + 1 < n) {
+        i += 2;
+        while (i < n && src[i] !== "'" && src[i] !== '\n') i++;
+      } else {
+        i++;
+      }
+      if (src[i] === "'") i++;
+      for (let k = start; k < i; k++) out += src[k] === '\n' ? '\n' : ' ';
+      continue;
+    }
+
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
+const FN_DECL_RE = /\bfn\s+([A-Za-z_][A-Za-z0-9_]*)\b/;
+const ITEM_DECL_RE = /\b(struct|enum|trait|const|static|type)\s+([A-Za-z_][A-Za-z0-9_]*)\b/;
+
+// Builds a per-line scope table using real brace boundaries so diagnostics inside a closed
+// function's trailing siblings (e.g., module-level structs/items) are never misattributed to
+// an earlier function.
+export function computeLineScopes(src) {
+  const clean = stripRustNoisePreserveLines(src);
+  const lines = clean.split(/\r?\n/);
+  const scopes = new Array(lines.length).fill('<module>');
+  let depth = 0;
+  // Active block-scoped items: { key, kind, openDepth }
+  const stack = [];
+  // Multi-line declaration awaiting '{' or ';'
+  let pending = null;
+
+  const currentScopeKey = () => {
+    for (let s = stack.length - 1; s >= 0; s--) {
+      if (stack[s].kind === 'fn') return stack[s].key;
+    }
+    for (let s = stack.length - 1; s >= 0; s--) {
+      if (stack[s].kind !== 'fn') return stack[s].key;
+    }
+    return '<module>';
+  };
+
+  for (let idx = 0; idx < lines.length; idx++) {
+    const line = lines[idx];
+    const inFn = stack.some(entry => entry.kind === 'fn');
+
+    // Only recognize item headers when not already inside a function body (except nested fns).
+    let lineDecl = null;
+    const fnMatch = line.match(FN_DECL_RE);
+    if (fnMatch) {
+      lineDecl = { kind: 'fn', key: fnMatch[1] };
+    } else if (!inFn) {
+      const itemMatch = line.match(ITEM_DECL_RE);
+      if (itemMatch) {
+        lineDecl = { kind: itemMatch[1], key: `${itemMatch[1]}:${itemMatch[2]}` };
+      }
+    }
+
+    if (lineDecl) {
+      pending = lineDecl;
+    }
+
+    // Determine scope for this line before closing braces at the end of the line drop it.
+    if (pending) {
+      scopes[idx] = pending.key;
+    } else {
+      scopes[idx] = currentScopeKey();
+    }
+
+    // Advance brace state across this line.
+    for (let c = 0; c < line.length; c++) {
+      const ch = line[c];
+      if (ch === '{') {
+        depth++;
+        if (pending && (pending.kind === 'fn' || pending.kind === 'struct' || pending.kind === 'enum' || pending.kind === 'trait')) {
+          stack.push({ kind: pending.kind, key: pending.key, openDepth: depth });
+          pending = null;
+        }
+      } else if (ch === '}') {
+        while (stack.length && stack[stack.length - 1].openDepth === depth) {
+          stack.pop();
+        }
+        if (depth > 0) depth--;
+      } else if (ch === ';' && pending && !stack.some(e => e.openDepth === depth && e.key === pending.key)) {
+        pending = null;
+      }
+    }
+  }
+
+  return scopes;
+}
+
 export function findEnclosingFunction(root, relPath, lineStart, fileCache = new Map()) {
   if (!relPath || !Number.isInteger(lineStart) || lineStart < 1) return '<module>';
-  let lines = fileCache.get(relPath);
-  if (lines === undefined) {
+  let scopes = fileCache.get(relPath);
+  if (scopes === undefined) {
     const full = resolve(root, relPath);
-    lines = existsSync(full) ? readFileSync(full, 'utf8').split(/\r?\n/) : null;
-    fileCache.set(relPath, lines);
+    scopes = existsSync(full) ? computeLineScopes(readFileSync(full, 'utf8')) : null;
+    fileCache.set(relPath, scopes);
   }
-  if (!lines) return '<module>';
-  const fnRe = /^\s*(?:pub(?:\([^)]*\))?\s+)?(?:default\s+)?(?:const\s+)?(?:async\s+)?(?:unsafe\s+)?(?:extern\s+"[^"]*"\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)\b/;
-  for (let idx = Math.min(lineStart, lines.length) - 1; idx >= 0; idx--) {
-    const m = lines[idx].match(fnRe);
-    if (m) return m[1];
-  }
-  return '<module>';
+  if (!scopes || lineStart > scopes.length) return '<module>';
+  return scopes[lineStart - 1] ?? '<module>';
 }
 
 export function extractDiagnostics(message, root, fileCache = new Map()) {

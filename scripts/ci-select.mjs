@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
-export const suites = ['ai', 'material_reading', 'ocr_recognition', 'web', 'web_real_chain', 'topic'];
+export const suites = ['ai', 'clippy', 'material_reading', 'ocr_recognition', 'web', 'web_real_chain', 'topic'];
 
 // These patterns preserve the former pull_request.paths coverage while splitting
 // the Web proof in two. Unknown paths and delivery changes run every proof.
@@ -19,9 +19,20 @@ const paths = {
     'scripts/test-research-dossier-postgres.sh', 'scripts/test-insights-postgres.sh',
     'scripts/test-automation-readiness-postgres.sh',
     'scripts/check-insights-clippy.mjs', 'scripts/check-insights-clippy.test.mjs',
+    'docs/data-contracts/deep-content-research/**', 'scripts/sql/l2-calibration-*.sql',
+  ],
+  clippy: [
+    'crates/contracts/src/**', 'crates/contracts/Cargo.toml',
+    'crates/domain/src/**', 'crates/domain/Cargo.toml',
+    'crates/evidence/src/**', 'crates/evidence/Cargo.toml',
+    'crates/intelligence/src/**', 'crates/intelligence/Cargo.toml',
+    'crates/observation/src/**', 'crates/observation/Cargo.toml',
+    'crates/storage-postgres/src/**', 'crates/storage-postgres/Cargo.toml',
+    'apps/api/src/**', 'apps/api/Cargo.toml',
+    'apps/worker/src/**', 'apps/worker/Cargo.toml',
+    'apps/cli/src/**', 'apps/cli/Cargo.toml',
     'scripts/check-workspace-clippy.mjs', 'scripts/check-workspace-clippy.test.mjs',
     'scripts/clippy-baseline.json',
-    'docs/data-contracts/deep-content-research/**', 'scripts/sql/l2-calibration-*.sql',
   ],
   material_reading: [
     'crates/evidence/src/ocr_adoption*', 'crates/evidence/src/ocr_adoption/**',

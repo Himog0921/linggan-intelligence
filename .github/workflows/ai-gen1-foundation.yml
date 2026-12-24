@@ -64,11 +64,6 @@ jobs:
         run: |
           node --test scripts/check-insights-clippy.test.mjs
           node scripts/check-insights-clippy.mjs
-      - name: Workspace Clippy incremental ratchet gate
-        if: matrix.segment == 'contracts'
-        run: |
-          node --test scripts/check-workspace-clippy.test.mjs
-          node scripts/check-workspace-clippy.mjs
       - name: Insights PostgreSQL invariants and projections
         if: matrix.segment == 'contracts'
         run: bash scripts/test-insights-postgres.sh
