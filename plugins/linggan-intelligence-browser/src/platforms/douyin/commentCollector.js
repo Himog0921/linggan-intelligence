@@ -528,6 +528,7 @@ async function collectDouyinCommentsForNote(note, {
 
 export async function collectDouyinComments({
   repairRoot = '',
+  expectedContentId = '',
   maxTotal = 0,
   maxSubComments = BATCH_CONFIG.maxSubComments,
   sortMode = 'hot',
@@ -545,6 +546,10 @@ export async function collectDouyinComments({
   try {
     console.log('[灵感爆爆爆] collectDouyinComments: 开始定位当前视频...');
     note = await resolveCurrentDouyinNote({ collectionRunId });
+    if (expectedContentId && (String(note.platformContentId || '') !== expectedContentId
+        || extractDouyinContentId(window.location.href) !== expectedContentId)) {
+      throw new Error('作品已切换，请在目标评论区重新采集。');
+    }
     console.log('[灵感爆爆爆] collectDouyinComments: 视频定位完成, title =', (note?.title || '').slice(0, 30));
     if (!collectionRunId && manageCollectionRun) {
       run = await createSingleCommentRun({

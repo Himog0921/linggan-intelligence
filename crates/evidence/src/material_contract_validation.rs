@@ -144,10 +144,20 @@ fn discussion_record_valid(
                         let parent = exact_string(payload, "parentCommentId");
                         let reply_to = exact_string(payload, "replyToCommentId");
                         let selected_parent = parent.or(reply_to);
+                        let target_valid = match payload.get("replyTargetSource") {
+                            None => parent.is_some() ^ reply_to.is_some(),
+                            Some(source) if source == "platform_comment_id" => {
+                                parent.is_none() && reply_to.is_some()
+                            }
+                            Some(source) if source == "unconfirmed" => {
+                                parent.is_none() && reply_to.is_none()
+                            }
+                            Some(_) => false,
+                        };
                         root.is_some()
-                            && (parent.is_some() ^ reply_to.is_some())
+                            && target_valid
                             && comment_id != root
-                            && comment_id != selected_parent
+                            && selected_parent.is_none_or(|target| Some(target) != comment_id)
                     } else {
                         ["rootCommentId", "parentCommentId", "replyToCommentId"]
                             .iter()

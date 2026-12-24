@@ -163,6 +163,16 @@
   font-weight: var(--lgi-type-label-weight);
 }
 
+.commentMeta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--lgi-space-1) var(--lgi-space-3);
+  margin-top: var(--lgi-space-1);
+  color: var(--lgi-muted);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--lgi-type-label-size);
+}
+
 .commentText {
   margin: var(--lgi-space-1) 0 0;
   white-space: pre-wrap;

@@ -48,6 +48,22 @@ describe('评论与回复：直接展示（Mog 2026-10-23）', () => {
     expect(replyItem.querySelectorAll('p')).toHaveLength(1);
   });
 
+  it('按所属楼层展示回复，单独标记直接对象和时间原文', async () => {
+    const page = dossierCommentsJson(2);
+    const [root, first] = page.items;
+    const rows = [
+      root!,
+      { ...first!, sourceRef: 'first', relation: 'REPLY', rootSourceRef: root!.sourceRef,
+        parentSourceRef: null, replyTargetConfirmed: false, publishedAtText: '昨天 16:36', body: '楼中回复' },
+      { ...first!, sourceRef: 'second', relation: 'REPLY', rootSourceRef: root!.sourceRef,
+        parentSourceRef: 'first', replyTargetConfirmed: true, body: '回复楼中回复' },
+    ];
+    setup(ok({ ...page, items: rows }));
+    expect(await screen.findByText('平台显示 昨天 16:36')).toBeVisible();
+    expect(screen.getByText('直接回复对象未确认')).toBeVisible();
+    expect(screen.getByRole('link', { name: '查看直接回复对象' })).toHaveAttribute('href', '#comment-first');
+  });
+
   it('还有更多时「加载更多评论」带游标续读，跨页去重', async () => {
     const { kit, user } = setup(ok(dossierCommentsJson(30, { cursor: 'next-1', total: 32 })), ok(dossierCommentsJson(3, { offset: 29, total: 32 })));
     await screen.findByText('合成评论 29');

@@ -949,10 +949,17 @@ async fn insert_comment_records(
                     exact_string(payload, "replyToCommentId")
                         .map(|value| (value, "replyToCommentId"))
                 });
-            let Some((parent, source)) = parent else {
-                continue;
+            let (parent_id, source) = match parent {
+                Some((id, _))
+                    if exact_string(payload, "replyTargetSource")
+                        == Some("platform_comment_id") =>
+                {
+                    (Some(id), Some("platformReplyTarget"))
+                }
+                Some((id, source)) => (Some(id), Some(source)),
+                None => (None, None),
             };
-            (root, Some(parent), Some(source))
+            (root, parent_id, source)
         } else {
             if ["rootCommentId", "parentCommentId", "replyToCommentId"]
                 .iter()
@@ -964,13 +971,42 @@ async fn insert_comment_records(
         };
         let body = exact_string(payload, "text");
         let material_ref = Uuid::new_v4();
-        sqlx::query("INSERT INTO linggan_material_comment (material_ref,content_public_ref,package_ref,record_ordinal,comment_external_id,root_comment_external_id,parent_comment_external_id,parent_identity_source_field,is_reply,body_text,body_state,author_external_id,author_display_name,observed_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)")
-            .bind(material_ref).bind(content_public_ref).bind(package.package_ref())
-            .bind(i32::try_from(ordinal).expect("package record count is bounded"))
-            .bind(comment_id).bind(root_id).bind(parent_id).bind(parent_source).bind(replies)
-            .bind(body).bind(known_state(body)).bind(exact_string(payload, "authorId"))
-            .bind(exact_string(payload, "authorName")).bind(package.observed_at())
-            .execute(&mut **tx).await.map_err(ProducerRuntimeError::Internal)?;
+        let published_at = payload
+            .get("publishedAt")
+            .and_then(Value::as_i64)
+            .filter(|ms| (1_000_000_000_000..253_402_300_800_000).contains(ms));
+        let published_at_text = exact_string(payload, "publishedAtText");
+        let reply_display_name = replies
+            .then(|| exact_string(payload, "replyToUserName"))
+            .flatten();
+        sqlx::query(
+            "INSERT INTO linggan_material_comment (
+            material_ref,content_public_ref,package_ref,record_ordinal,comment_external_id,
+            root_comment_external_id,parent_comment_external_id,parent_identity_source_field,
+            is_reply,body_text,body_state,author_external_id,author_display_name,observed_at,
+            reply_target_display_name,published_at_source_text,published_at_epoch_ms
+        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)",
+        )
+        .bind(material_ref)
+        .bind(content_public_ref)
+        .bind(package.package_ref())
+        .bind(i32::try_from(ordinal).expect("package record count is bounded"))
+        .bind(comment_id)
+        .bind(root_id)
+        .bind(parent_id)
+        .bind(parent_source)
+        .bind(replies)
+        .bind(body)
+        .bind(known_state(body))
+        .bind(exact_string(payload, "authorId"))
+        .bind(exact_string(payload, "authorName"))
+        .bind(package.observed_at())
+        .bind(reply_display_name)
+        .bind(published_at_text)
+        .bind(published_at)
+        .execute(&mut **tx)
+        .await
+        .map_err(ProducerRuntimeError::Internal)?;
         let like_count = comment_like_count(payload);
         sqlx::query("INSERT INTO linggan_material_comment_engagement (material_ref,like_count,like_count_state,like_source_text,parser_version) VALUES ($1,$2,$3,$4,'comment-like.v1')")
             .bind(material_ref).bind(like_count).bind(known_state(like_count))
@@ -1029,8 +1065,10 @@ async fn insert_author_records(
             continue;
         }
         // The browser sends name/description, while older captures use nickname/desc.
-        let display_name = exact_string(payload, "nickname").or_else(|| exact_string(payload, "name"));
-        let biography = exact_string(payload, "desc").or_else(|| exact_string(payload, "description"));
+        let display_name =
+            exact_string(payload, "nickname").or_else(|| exact_string(payload, "name"));
+        let biography =
+            exact_string(payload, "desc").or_else(|| exact_string(payload, "description"));
         let follower_count = payload
             .get("fans")
             .and_then(Value::as_i64)

@@ -164,7 +164,14 @@ async fn unexpected_human_dependency_aborts_atomically_without_deleting_transcri
 async fn comment_bootstrap_batch_only_ocr_dependency_is_purged_and_unrelated_comment_results_survive()
  {
     let db = baseline("purge_cs").await;
-    let work = support::work(&db).await;
+    // The current package writer seeds the comment on the historical OCR schema.
+    sqlx::raw_sql(include_str!(
+        "../../../database/migrations/0300_comment_relationship_evidence.sql"
+    ))
+    .execute(db.pool())
+    .await
+    .unwrap();
+    support::work(&db).await;
     support::current_image_reading(&db).await;
     support::model_config(&db).await;
     support::fixture::submit_package(&db, "comments", json!({"contentExternalId":"dossier-note"}), json!({"kind":"comment","sourceObject":{"platform":"xhs","type":"content","externalId":"dossier-note"},"payload":{"commentId":"keep-original-comment","noteId":"dossier-note","text":"Preserve this original comment."}})).await;

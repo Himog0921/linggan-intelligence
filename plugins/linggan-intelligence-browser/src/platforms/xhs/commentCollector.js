@@ -1,3 +1,4 @@
+import { commentDisplayTime } from '../../shared/commentEvidence.js';
 import { commentSample, observationOrigin } from '../../db/observations.js';
 import { repairReplies } from '../../shared/replyCoverage.js';
 import { parseCount, parseObservedCount, getHighQualityImageCandidates } from '../../shared/utils.js';
@@ -36,7 +37,6 @@ const MAX_COMMENT_BOTTOM_NUDGES = 3;
 // scroll-parent edge even after scrollIntoView({ block: 'nearest' }). Treating that as
 // offscreen makes the collector reveal the same control forever without ever clicking it.
 const REPLY_CONTROL_VISIBILITY_EPSILON_PX = 1;
-const TIME_TEXT_RE = /^(刚刚|\d+\s*分钟前|\d+\s*小时前|\d+\s*天前|昨天(?:\s+\d{1,2}:\d{2})?|前天(?:\s+\d{1,2}:\d{2})?|\d{1,2}[-/]\d{1,2}(?:\s+\d{1,2}:\d{2})?|\d{4}[-/年]\d{1,2}(?:[-/月]\d{1,2})?(?:日)?(?:\s+\d{1,2}:\d{2})?)$/;
 const INLINE_TIME_TEXT_RE = /(刚刚|\d+\s*分钟前|\d+\s*小时前|\d+\s*天前|昨天\s*\d{0,2}:?\d{0,2}|前天\s*\d{0,2}:?\d{0,2}|\d{1,2}[-/]\d{1,2}(?:\s+\d{1,2}:\d{2})?|\d{4}[-/年]\d{1,2}(?:[-/月]\d{1,2})?(?:日)?(?:\s+\d{1,2}:\d{2})?)/;
 
 function hasXhsCollectionRiskSignal() {
@@ -377,6 +377,19 @@ async function attachCommentTimeEvidence(result = {}, { noteId = '', apiProbe = 
     ? await readPassiveXhsCommentSnapshot(noteId).catch(() => null)
     : null;
   const passiveTimes = commentPlatformTimesFromSnapshot(snapshot || {});
+  const passiveReplies = new Map(buildXhsCommentsFromSnapshot(snapshot || {}, { noteId })
+    .filter(row => row.replyToCommentId)
+    .map(row => [normalizeXhsCommentId(row.commentId), row]));
+  for (const row of comments) {
+    const observation = passiveReplies.get(normalizeXhsCommentId(row.commentId));
+    if (row.level > 1 && !row.replyToCommentId && observation
+        && row.rootCommentId === observation.rootCommentId) {
+      row.parentCommentId = observation.parentCommentId;
+      row.replyToCommentId = observation.replyToCommentId;
+      row.replyTargetSource = observation.replyTargetSource;
+      row.replyToUserName ||= observation.replyToUserName;
+    }
+  }
   let ssr = { present: false, commentCount: 0, epochTimes: 0, times: new Map() };
   try {
     ssr = readXhsSsrCommentPlatformTimes(noteId);
@@ -459,7 +472,7 @@ async function repairXhsThread({ noteId, noteUrl, repairRoot, maxTotal, shouldSt
         const row = parseCommentNode(el);
         if (!row || !readDomCommentId(el) || known.has(row.commentId) || seen.has(row.commentId)) continue;
         seen.add(row.commentId);
-        rows.push({ ...row, platform: 'xhs', noteId, noteUrl, parentCommentId: repairRoot,
+        rows.push({ ...row, platform: 'xhs', noteId, noteUrl, replyTargetSource: 'unconfirmed',
           rootCommentId: repairRoot, level: 2, sourceTier: 'dom' });
       }
       if (rows.length) await commentStore.bulkUpsert(rows);
@@ -999,7 +1012,7 @@ async function collectCommentsViaApi({
           ? normalizeId(buildCommentSeenId(comment))
           : `${comment.commentId}|${comment.parentCommentId || ''}|${comment.level || 1}`;
         if (!key || seenIds.has(key) || (requiresStableId && comment.qualityReason === 'synthetic_comment_id')) continue;
-        if (comment.parentCommentId) {
+        if (comment.level > 1) {
           const root = normalizeId(String(comment.rootCommentId || comment.parentCommentId));
           const limit = sampleReplyLimit ? perRootLimit : incrementalBudget?.knownReplyCounts ? 2 : 0;
           const count = replyCounts.get(root) || 0;
@@ -1215,7 +1228,7 @@ async function collectCommentsFromDom({
     .map(([id, count]) => [normalizeId(id), count]));
   const seededRootIds = new Map();
   for (const comment of allComments) {
-    if (comment.parentCommentId) {
+    if (comment.level > 1) {
       const root = normalizeId(comment.rootCommentId || comment.parentCommentId);
       replyCounts.set(root, (replyCounts.get(root) || 0) + 1);
     } else if (sampleReplyLimit) {
@@ -1337,11 +1350,9 @@ async function collectCommentsFromDom({
         subComment.contentId = contentId;
         subComment.commentEntityId = `xhs_${noteId}_${subComment.commentId}`;
         subComment.platformCommentId = subComment.commentId;
-        subComment.parentCommentId = parentId;
-        subComment.rootCommentId = parentId || subComment.commentId;
+        subComment.rootCommentId = parentId;
         subComment.level = 2;
-        subComment.replyToCommentId = parentId;
-        subComment.replyToUserName = subComment.replyToUserName || subComment.replyToNickname || mainComment?.author || '';
+        subComment.replyTargetSource = 'unconfirmed';
         subComment.sortMode = 'unknown';
         subComment.platform = 'xhs';
         subComment.collectionRunId = collectionRunId;
@@ -1674,7 +1685,7 @@ function readElementText(el) {
 }
 
 function isTimeText(text = '') {
-  return TIME_TEXT_RE.test(normalizeInlineText(text));
+  return Boolean(commentDisplayTime(text));
 }
 
 function isLikeText(text = '') {
@@ -1884,8 +1895,12 @@ export function parseCommentNode(el) {
     || el.querySelector('.comment-like .count');
   const likesText = normalizeInlineText(likesEl?.textContent || parsedTail.likeText || '');
   const likes = parseObservedCount(likesText);
-  const timeEl = [...(el.querySelectorAll?.('span') || [])].find((span) => isTimeText(span.textContent));
-  const timeText = normalizeInlineText(timeEl?.textContent || parsedTail.timeText || '');
+  const date = el.querySelector('.date');
+  const timeEl = [...(date?.querySelectorAll('span') || el.querySelectorAll?.('span') || [])]
+    .filter((span) => !span.closest?.('.note-text, .author-wrapper'))
+    .find((span) => isTimeText(span.textContent));
+  const timeText = commentDisplayTime(timeEl?.textContent)
+    || (!date ? commentDisplayTime(parsedTail.timeText) : '');
   const ipLocation = normalizeInlineText(el.querySelector('.date .location')?.textContent || parsedTail.ipLocation || '');
   const avatarUrl = el.querySelector('.avatar img.avatar-item')?.src
     || el.querySelector('.avatar img')?.src
@@ -1897,7 +1912,12 @@ export function parseCommentNode(el) {
     || '';
   const commentImageUrls = extractCommentImageUrls(el);
   const mentionLinks = extractMentionLinks(el, profileUrl);
-  const replyToNickname = parsedTail.replyToNickname;
+  const replyHeader = el.querySelector('.comment-inner-container .content');
+  const marker = replyHeader?.firstElementChild;
+  const nickname = marker?.nextElementSibling;
+  const replyToNickname = marker?.textContent.trim() === '回复' && nickname?.classList.contains('nickname')
+    ? nickname.textContent.trim()
+    : (replyHeader ? '' : parsedTail.replyToNickname);
 
   return {
     commentId,

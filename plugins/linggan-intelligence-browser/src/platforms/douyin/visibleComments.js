@@ -1,4 +1,5 @@
 import { mapDouyinCommentRecord } from './commentApi.js';
+import { commentDisplayTime } from '../../shared/commentEvidence.js';
 import { parseCount } from '../../shared/utils.js';
 
 const ITEM = '[data-e2e="comment-item"]';
@@ -56,8 +57,9 @@ function visibleText(body) {
 
 function readMeta(body) {
   const value = body.nextElementSibling?.innerText?.trim() || '';
-  const match = value.match(/^((?:刚刚|\d+\s*(?:秒|分钟|小时|天|周|个月|年)前|(?:昨天|前天)(?:\s+\d{1,2}:\d{2})?|(?:\d{4}[-年])?\d{1,2}[-月]\d{1,2}日?))(?:\s*·\s*([^·\n]+))?$/);
-  return { time: match?.[1] || '', region: match?.[2]?.trim() || '' };
+  const [label, region = ''] = value.split(/\s*[·•]\s*|\n/, 2);
+  const time = commentDisplayTime(label);
+  return { time, region: time ? region.trim() : '' };
 }
 
 // Expanded replies may mount before their only image has decoded. Wait for

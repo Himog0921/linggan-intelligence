@@ -38,7 +38,8 @@ async fn seed_comment(db: &Database, id: &str, text: &str, parent: Option<&str>)
     let mut payload = json!({"commentId":id,"noteId":"cw-browser-note-1","text":text});
     if let Some(parent) = parent {
         payload["rootCommentId"] = json!(parent);
-        payload["parentCommentId"] = json!(parent);
+        payload["replyToCommentId"] = json!(parent);
+        payload["replyTargetSource"] = json!("platform_comment_id");
     }
     fixture::dossier::fixture::submit_package(db, if parent.is_some() {"replies"} else {"comments"},
         json!({"contentExternalId":"cw-browser-note-1"}),

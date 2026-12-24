@@ -86,6 +86,10 @@ export interface ReadingReviewReceipt {
 export interface DossierComment {
   sourceRef: string;
   parentSourceRef: string | null;
+  rootSourceRef?: string | null;
+  replyTargetConfirmed?: boolean | null;
+  publishedAtText?: string | null;
+  publishedAtEpochMs?: number | null;
   relation: 'ROOT' | 'REPLY';
   body: string | null;
   readingBody: string | null;

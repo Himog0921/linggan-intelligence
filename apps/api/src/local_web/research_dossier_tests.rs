@@ -317,8 +317,13 @@ async fn seed_comments(db: &Database, count: usize) {
         }
         if reply {
             payload["authorId"] = json!("synthetic-author");
-            payload["parentCommentId"] = json!("c0");
             payload["rootCommentId"] = json!("c0");
+            if index == 4 {
+                payload["replyToCommentId"] = json!("c0");
+                payload["replyTargetSource"] = json!("platform_comment_id");
+            } else {
+                payload["parentCommentId"] = json!("c0"); // Legacy thread placement, without direct-target evidence.
+            }
         }
         if let Some((raw_text, time, location)) = match index {
             1 => Some((
@@ -397,7 +402,9 @@ async fn dossier_http_comments_keep_full_text_likes_parent_and_page_boundaries()
     let comment_with_body = |body: &str| items.iter().find(|v| v["body"] == body).unwrap();
     let reply = comment_with_body("已收到，会继续优化。");
     assert_eq!(reply["relation"], "REPLY");
+    assert_eq!(reply["rootSourceRef"], root["sourceRef"]);
     assert_eq!(reply["parentSourceRef"], root["sourceRef"]);
+    assert_eq!(reply["replyTargetConfirmed"], true);
     assert_eq!(reply["likeCount"], 7);
     assert_eq!(reply["isNoteAuthor"], true);
     assert!(reply.get("readingBody").is_none());
@@ -414,6 +421,9 @@ async fn dossier_http_comments_keep_full_text_likes_parent_and_page_boundaries()
     assert!(unknown.get("isNoteAuthor").unwrap().is_null());
     let historical_reply = comment_with_body("作者 收到，会继续优化。");
     assert_eq!(historical_reply["isNoteAuthor"], true);
+    assert_eq!(historical_reply["rootSourceRef"], root["sourceRef"]);
+    assert!(historical_reply["parentSourceRef"].is_null());
+    assert_eq!(historical_reply["replyTargetConfirmed"], false);
     assert_eq!(historical_reply["readingBody"], "收到，会继续优化。");
     assert!(historical_reply.get("rawPayload").is_none());
     assert_eq!(comment_with_body("作者")["readingBody"], "");

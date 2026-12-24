@@ -791,7 +791,8 @@ const DouyinAdapter = {
           console.log('[灵感爆爆爆] 采集评论：用户取消对话框');
           return { success: false, state: 'cancelled' };
         }
-        if (detailId !== extractDouyinContentId(window.location.href)) {
+        if ((params.expectedContentId && params.expectedContentId !== detailId)
+            || detailId !== extractDouyinContentId(window.location.href)) {
           showDouyinToast('作品已切换，请重新选择采集范围。', 'warning');
           return { success: false, state: 'target_changed' };
         }
@@ -800,6 +801,7 @@ const DouyinAdapter = {
         const started = this._startManagedTask('singleComments', maxTotal || 0, async ({ shouldStop, waitIfPaused }) => {
           const result = await collectDouyinComments({
             repairRoot: values.repairRoot,
+            expectedContentId: detailId,
             maxTotal,
             maxSubComments,
             shouldStop,

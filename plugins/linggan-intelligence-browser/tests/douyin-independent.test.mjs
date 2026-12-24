@@ -50,7 +50,7 @@ test('both platforms show the same primary fields before technical details', () 
   }
 });
 
-test('visible comments retain parent, limit, image and unknown likes', async () => {
+test('visible comments retain the thread, original time, limit, image and unknown likes', async () => {
   const { readVisibleComments } = await import('../src/platforms/douyin/visibleComments.js');
   const create = (id, parent, text, likes = '') => {
     const row = {
@@ -62,6 +62,7 @@ test('visible comments retain parent, limit, image and unknown likes', async () 
         }
         const body = {
           innerText: text, closest: () => row,
+          nextElementSibling: { innerText: parent ? '9月前·广东' : '12-17 19:08 · 北京' },
           parentElement: { querySelector: () => ({ innerText: likes }) },
           querySelectorAll: () => [{ width: 160, naturalWidth: 160, currentSrc: 'https://example.org/a.png', closest: () => row }],
         };
@@ -77,7 +78,11 @@ test('visible comments retain parent, limit, image and unknown likes', async () 
   const rows = readVisibleComments(list, note, { maxTotal: 2, maxSubComments: 1 }).map(r => r.record);
   assert.deepEqual(rows.map(r => r.text), ['主评论', '回复']);
   assert.deepEqual(rows.map(r => r.likes), [0, null]);
-  assert.equal(rows[1].parentCommentId, rows[0].commentId);
+  assert.equal(rows[1].replyTargetSource, 'unconfirmed');
+  assert.equal(rows[1].parentCommentId, '');
+  assert.equal(rows[1].publishedAtText, '9月前');
+  assert.equal(rows[1].publishedAt, null);
+  assert.equal(rows[0].publishedAtText, '12-17 19:08');
   assert.equal(rows[1].rootCommentId, rows[0].commentId);
   assert.equal(rows[1].qualityReason, 'visible_comments_only');
   assert.deepEqual(rows[1].images, ['https://example.org/a.png']);

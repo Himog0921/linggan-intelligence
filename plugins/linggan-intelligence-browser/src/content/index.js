@@ -443,6 +443,7 @@ async function dispatchProducerRuntimeAction(action, message) {
     commentLimit: message.commentLimit,
     commentDepthMode: message.commentDepthMode,
     maxTotal: message.maxTotal,
+    expectedContentId: message.expectedContentId,
     maxSubComments: message.maxSubComments,
     maximumQuota: message.maximumQuota ?? message.count,
     taskSpec: message.taskSpec,

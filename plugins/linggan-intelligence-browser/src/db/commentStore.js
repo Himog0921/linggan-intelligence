@@ -1,3 +1,4 @@
+import { directReplyEvidence } from '../shared/commentEvidence.js';
 import { recordCommentObservation, observationTables, forgetComment, clearObservations } from './observations.js';
 import { replyCoverage } from '../shared/replyCoverage.js';
 import { collectorStore } from './collectorStore.js';
@@ -29,12 +30,20 @@ export function mergeComment(existing, incoming) {
     next.likes = fallback.likes;
     next.likeText = fallback.likeText;
   }
-  for (const key of ['reportedReplyCount', 'text', 'time', 'publishedAtText', 'publishedAt',
+  if (!next.publishedAtText && fallback.publishedAtText) {
+    next.publishedAtText = fallback.publishedAtText;
+    next.publishedAtTextObservedAt = fallback.publishedAtTextObservedAt ?? fallback.collectedAt;
+  }
+  for (const key of ['reportedReplyCount', 'text', 'time', 'publishedAt',
     'authorId', 'author', 'profileUrl', 'location', 'ipLocation', 'replyToUserName',
     'images', 'commentImageUrls', 'commentEmojiUrls', 'repairHistory']) {
     if ((next[key] == null || next[key] === '' || next[key]?.length === 0) && fallback[key] != null) {
       next[key] = fallback[key];
     }
+  }
+  if (next.level > 1 && next.rootCommentId && next.rootCommentId === fallback.rootCommentId) {
+    const target = directReplyEvidence(next, next.rootCommentId, next.commentId);
+    Object.assign(next, target.replyToCommentId ? target : directReplyEvidence(fallback, next.rootCommentId, next.commentId));
   }
   return next;
 }

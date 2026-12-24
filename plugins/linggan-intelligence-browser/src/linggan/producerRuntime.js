@@ -1,3 +1,4 @@
+import { directReplyEvidence } from '../shared/commentEvidence.js';
 import { isReplyRecord } from '../shared/commentDelivery.js';
 // The shared Browser Producer Runtime Adapter.
 //
@@ -475,25 +476,21 @@ function mediaCandidateUris(value) {
 function normalizeDiscussionPayload(value = {}, reply = false) {
   const {
     rootCommentId: rawRootId,
-    parentCommentId: rawParentId,
+    parentCommentId: _legacyParentId,
     replyToCommentId: rawReplyToId,
     ...payload
   } = value && typeof value === 'object' ? value : {};
   if (!reply) return payload;
 
   const rootId = String(rawRootId || '').trim();
-  const parentId = String(rawParentId || '').trim();
-  const replyToId = String(rawReplyToId || '').trim();
-  // The material contract retains one parent identity. Prefer a distinct reply target for a
-  // nested reply; otherwise keep the collector's direct parent. rootCommentId remains the
-  // top-level thread identity and is never inferred from a post-collection record count.
-  const parent = replyToId && replyToId !== rootId
-    ? { replyToCommentId: replyToId }
-    : (parentId ? { parentCommentId: parentId } : (replyToId ? { replyToCommentId: replyToId } : {}));
+  const { replyToCommentId, replyTargetSource } = directReplyEvidence(
+    { ...payload, replyToCommentId: rawReplyToId }, rootId, String(payload.commentId || '').trim(),
+  );
   return {
     ...payload,
     ...(rootId ? { rootCommentId: rootId } : {}),
-    ...parent,
+    replyTargetSource,
+    ...(replyToCommentId ? { replyToCommentId } : {}),
   };
 }
 

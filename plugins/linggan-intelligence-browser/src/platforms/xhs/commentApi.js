@@ -1,3 +1,4 @@
+import { commentDisplayTime, commentEpoch, observedReplyTarget } from '../../shared/commentEvidence.js';
 import { parseObservedCount } from '../../shared/utils.js';
 import { createCollectorEvidence, createCollectorQualityMeta, joinRawDomText } from '../../shared/collectorMetadata.js';
 import { readXhsSsrNoteDetailMap } from './ssrNoteMap.js';
@@ -95,12 +96,7 @@ function readHasMore(source = {}) {
 
 // Only a numeric platform field is a comment time source. Display text such as "3 天前" or
 // "11-02" must stay text: its precision and reference moment are not enough to derive an epoch.
-function parsePublishedAt(raw) {
-  if (raw == null || raw === '') return null;
-  const value = Number(raw);
-  if (!Number.isFinite(value) || value <= 0) return null;
-  return value < 1000000000000 ? value * 1000 : value;
-}
+const parsePublishedAt = commentEpoch;
 
 function formatPublishedAtText(raw, publishedAt) {
   const explicit = normalizeText(raw);
@@ -598,8 +594,11 @@ export function mapXhsCommentRecord(comment = {}, note = {}, {
   const user = resolveUser(comment);
   const author = resolveUserName(user);
   const authorId = resolveUserId(user);
-  const publishedAt = parsePublishedAt(comment?.create_time || comment?.createTime || comment?.time);
+  const publishedAt = parsePublishedAt(commentTimeField(comment));
+  const displayedTime = commentDisplayTime(comment?.time);
   const replyTarget = resolveReplyTarget(comment);
+  const directTargetId = level > 1
+    ? observedReplyTarget(replyTarget.replyToCommentId, commentId, /^[a-f\d]{24}$/i) : '';
   const effectiveRootCommentId = normalizeText(rootCommentId || parentCommentId || commentId);
   const noteId = normalizeText(note?.noteId);
   const contentId = normalizeText(note?.contentId || (noteId ? `xhs_${noteId}` : ''));
@@ -625,16 +624,16 @@ export function mapXhsCommentRecord(comment = {}, note = {}, {
     ipLocation: normalizeText(comment?.ip_location || comment?.ipLocation || comment?.location),
     likes: parseObservedCount(comment?.like_count ?? comment?.likes ?? comment?.likeCount),
     reportedReplyCount: level === 1 ? readReplyTotal(comment) : null,
-    parentCommentId: level > 1 && /^[a-f\d]{24}$/i.test(replyTarget.replyToCommentId)
-      ? replyTarget.replyToCommentId : normalizeText(parentCommentId),
+    parentCommentId: directTargetId,
     rootCommentId: effectiveRootCommentId,
     level,
-    replyToCommentId: level > 1 ? normalizeText(replyTarget.replyToCommentId || parentCommentId) : '',
+    replyToCommentId: directTargetId,
+    replyTargetSource: level > 1 ? (directTargetId ? 'platform_comment_id' : 'unconfirmed') : undefined,
     replyToUserName: level > 1 ? normalizeText(replyTarget.replyToUserName) : '',
     commentImageUrls,
     time: formatPublishedAtText(comment?.time || comment?.create_time || comment?.createTime, publishedAt),
     publishedAt,
-    publishedAtText: formatPublishedAtText(comment?.time || comment?.create_time || comment?.createTime, publishedAt),
+    publishedAtText: displayedTime,
     sortMode,
     collectionRunId: normalizeText(collectionRunId) || undefined,
     collectedAt: Date.now(),
@@ -670,18 +669,32 @@ export function buildXhsCommentsFromSnapshot(snapshot = {}, note = {}, {
   const replyCountByRoot = new Map();
 
   const pushRecord = (record) => {
-    const key = `${normalizeText(record?.commentId)}|${normalizeText(record?.parentCommentId)}|${Number(record?.level || 1)}`;
-    if (!record?.commentId) return;
-    if (!records.has(key)) orderedKeys.push(key);
+    const key = record.commentId;
+    if (!key) return;
+    const existing = records.get(key);
+    if (existing) {
+      if (existing.rootCommentId !== record.rootCommentId || existing.level !== record.level) return;
+      if (existing.replyToCommentId && !record.replyToCommentId) {
+        record.parentCommentId = existing.parentCommentId;
+        record.replyToCommentId = existing.replyToCommentId;
+        record.replyTargetSource = existing.replyTargetSource;
+      }
+      record.publishedAt ??= existing.publishedAt;
+      if (!record.publishedAtText && existing.publishedAtText) {
+        record.publishedAtText = existing.publishedAtText;
+        record.publishedAtTextObservedAt = existing.publishedAtTextObservedAt ?? existing.collectedAt;
+      }
+      record.replyToUserName ||= existing.replyToUserName;
+    } else {
+      const { rootCommentId, level } = record;
+      if (level > 1 && maxSubComments > 0) {
+        const count = replyCountByRoot.get(rootCommentId) || 0;
+        if (count >= maxSubComments) return;
+        replyCountByRoot.set(rootCommentId, count + 1);
+      }
+      orderedKeys.push(key);
+    }
     records.set(key, record);
-  };
-
-  const canIncludeReply = (rootId) => {
-    if (!(maxSubComments > 0)) return true;
-    const current = Number(replyCountByRoot.get(rootId) || 0);
-    if (current >= maxSubComments) return false;
-    replyCountByRoot.set(rootId, current + 1);
-    return true;
   };
 
   const pageList = Array.isArray(snapshot?.pages) ? snapshot.pages : [];
@@ -705,7 +718,6 @@ export function buildXhsCommentsFromSnapshot(snapshot = {}, note = {}, {
 
         const inlineReplies = readInlineReplies(comment);
         inlineReplies.forEach((reply) => {
-          if (!canIncludeReply(rootId)) return;
           pushRecord(mapXhsCommentRecord(reply, note, {
             level: 2,
             parentCommentId: rootId,
@@ -727,7 +739,6 @@ export function buildXhsCommentsFromSnapshot(snapshot = {}, note = {}, {
       if (!rootId) return;
       const comments = Array.isArray(page?.comments) ? page.comments : [];
       comments.forEach((comment) => {
-        if (!canIncludeReply(rootId)) return;
         pushRecord(mapXhsCommentRecord(comment, note, {
           level: 2,
           parentCommentId: rootId,
