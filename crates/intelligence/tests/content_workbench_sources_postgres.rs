@@ -174,6 +174,8 @@ async fn exact_sources_keep_domain_version_parent_and_ocr_image_identity() {
             if id == "reply" {
                 payload["replyToCommentId"] = json!(parent);
                 payload["replyTargetSource"] = json!("platform_comment_id");
+            } else {
+                payload["replyTargetSource"] = json!("unconfirmed");
             }
         }
         dossier::fixture::submit_package(&db,kind,json!({"contentExternalId":"dossier-note"}),json!({"kind":if kind=="comments"{"comment"}else{"reply"},"sourceObject":{"platform":"xhs","type":"content","externalId":"dossier-note"},"payload":payload})).await;
@@ -1030,6 +1032,8 @@ async fn batched_comments_preserve_complete_single_reads_and_refresh_restriction
             if id == "batch-reply" {
                 payload["replyToCommentId"] = json!(parent);
                 payload["replyTargetSource"] = json!("platform_comment_id");
+            } else {
+                payload["replyTargetSource"] = json!("unconfirmed");
             }
         }
         dossier::fixture::submit_package(&db,kind,json!({"contentExternalId":"dossier-note"}),json!({"kind":if parent.is_some(){"reply"}else{"comment"},"sourceObject":{"platform":"xhs","type":"content","externalId":"dossier-note"},"payload":payload})).await;
