@@ -25,6 +25,7 @@ import PageContextInfo from './components/PageContextInfo.jsx';
 import Notice from './components/Notice.jsx';
 import FlywheelSection from './components/FlywheelSection.jsx';
 import { PUBLIC_BROWSER_ORIGIN } from '../linggan/browserConfig.js';
+import { extractDouyinContentId } from '../platforms/douyin/pageDetector.js';
 import BatchSettingsModal from './components/BatchSettingsModal.jsx';
 import ConfirmModal from './components/ConfirmModal.jsx';
 
@@ -458,6 +459,7 @@ export default function App() {
         : COMMENT_DEPTH_MODE.TWO_LEVEL;
       payload = {
         action: LINGGAN_RUNTIME_ACTION.COLLECT_CURRENT_COMMENTS,
+        ...(platform === PLATFORM.DOUYIN ? { expectedContentId: extractDouyinContentId(tabUrl) } : {}),
         maxTotal: settings.maxTotal,
         maxSubComments: commentDepthMode === COMMENT_DEPTH_MODE.ALL_REPLIES ? 0 : undefined,
         sortMode: 'hot',
@@ -479,7 +481,7 @@ export default function App() {
         showNotice(toFriendlyError(err), 'warning');
       }
     });
-  }, [capabilities, platform, mode, tabId, hideNotice, showNotice, withBusyAction, sendCollection]);
+  }, [capabilities, platform, mode, tabUrl, hideNotice, showNotice, withBusyAction, sendCollection]);
 
   const handleCommentImages = useCallback(async () => {
     if (!capabilities.canDownloadCommentImages) {

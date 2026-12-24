@@ -214,7 +214,7 @@ function flushLocalOutbox() {
   if (flushingOutbox) return flushingOutbox;
   flushingOutbox = flushLocalOutboxOnce().finally(() => {
     flushingOutbox = null;
-    if (PUBLIC_BROWSER_ORIGIN) void ensureBrowserDeliveryWake().catch(() => {});
+    void ensureBrowserDeliveryWake().catch(() => {});
   });
   return flushingOutbox;
 }
@@ -620,11 +620,12 @@ async function scheduleNextClaim(seconds) {
 }
 
 async function ensureBrowserDeliveryWake() {
-  const station = await browserConnection();
-  if (!station?.paired || station.status?.stationState === 'credential_invalid') return;
+  const station = PUBLIC_BROWSER_ORIGIN ? await browserConnection() : null;
+  if (PUBLIC_BROWSER_ORIGIN && (!station?.paired || station.status?.stationState === 'credential_invalid')) return;
+  const installKey = station?.installKey || await producerInstanceId();
   const deadlines = await Promise.all([
-    localProducerOutbox.nextBrowserDeliveryAt(station.installKey),
-    localMediaOutbox.nextBrowserDeliveryAt(station.installKey),
+    localProducerOutbox.nextBrowserDeliveryAt(installKey),
+    PUBLIC_BROWSER_ORIGIN ? localMediaOutbox.nextBrowserDeliveryAt(installKey) : null,
   ]);
   const due = deadlines.filter(Number.isFinite);
   if (!due.length || !chrome.alarms?.create) return;
@@ -778,9 +779,9 @@ async function runMediaAcquisitionOnce() {
 
 chrome.alarms?.onAlarm?.addListener((alarm) => {
   if (alarm.name === PATROL_ALARM) void patrolTick().catch(() => {});
-  if (PUBLIC_BROWSER_ORIGIN && alarm.name === BROWSER_DELIVERY_ALARM) {
+  if (alarm.name === BROWSER_DELIVERY_ALARM) {
     void flushLocalOutbox().catch(() => {});
-    void startPublicMediaWork().catch(() => {});
+    if (PUBLIC_BROWSER_ORIGIN) void startPublicMediaWork().catch(() => {});
   }
 });
 
