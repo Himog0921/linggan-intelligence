@@ -42,6 +42,8 @@ import { loadDouyinRuntime } from './douyinRuntime.js';
 import { registerCollectorReceiptSink } from '../runtime/collectorReceiptSink.js';
 import { createNoteMediaDownloadService } from './noteMediaDownload.js';
 import { noteStore } from '../db/noteStore.js';
+import { createPageAwareness } from './pageAwareness.js';
+import { getPresetById, readActiveProjectId } from '../shared/capturePresets.js';
 
 
 function platform() {
@@ -55,6 +57,110 @@ function localTrustedAuthorization() {
 
 const runtime = createLingganContentRuntime({ platform: 'xhs' });
 let activeDouyinAdapter = null;
+let pageAwareness = null;
+
+async function assignActiveProjectIfSelected(noteId) {
+  const cleanId = String(noteId || '').trim();
+  if (!cleanId) return;
+  const projectId = await readActiveProjectId();
+  if (!projectId) return;
+  await sendToBackground(LINGGAN_RUNTIME_ACTION.PROJECTS_ACTION, {
+    op: 'bulkAssignProject',
+    payload: { noteIds: [cleanId], projectId },
+  }, { timeoutMs: 4000 }).catch(() => {});
+}
+
+async function runCapturePresetOnPage(presetId = 'quick_archive') {
+  const preset = getPresetById(presetId);
+  const currentPlatform = platform();
+  if (preset.steps.includes('comment_images')) {
+    const res = await dispatchProducerRuntimeAction(LINGGAN_RUNTIME_ACTION.ACQUIRE_COMMENT_MEDIA, {
+      maxTotal: preset.commentLimit,
+      commentDepthMode: preset.commentDepthMode,
+      triggerSource: 'popup_manual',
+    });
+    void pageAwareness?.refresh({ force: true });
+    return res;
+  }
+
+  let detailResult = null;
+  if (preset.steps.includes('content_detail')) {
+    detailResult = await dispatchProducerRuntimeAction(LINGGAN_RUNTIME_ACTION.COLLECT_CURRENT_CONTENT, {
+      triggerSource: 'popup_manual',
+    });
+    const workId = pageAwareness?.getCurrentWorkId?.();
+    if (workId) void assignActiveProjectIfSelected(workId);
+  }
+  if (preset.steps.includes('media_dialog')) {
+    void dispatchProducerRuntimeAction(LINGGAN_RUNTIME_ACTION.OPEN_MEDIA_DIALOG, {});
+  }
+  if (preset.steps.includes('comments')) {
+    const commentResult = await dispatchProducerRuntimeAction(LINGGAN_RUNTIME_ACTION.COLLECT_CURRENT_COMMENTS, {
+      maxTotal: preset.commentLimit,
+      maxSubComments: preset.commentDepthMode === COMMENT_DEPTH_MODE.ALL_REPLIES ? 0 : undefined,
+      commentDepthMode: preset.commentDepthMode,
+      expectedContentId: currentPlatform === 'douyin' ? pageAwareness?.getCurrentWorkId?.() : undefined,
+      triggerSource: 'popup_manual',
+    });
+    void pageAwareness?.refresh({ force: true });
+    return commentResult || detailResult;
+  }
+  void pageAwareness?.refresh({ force: true });
+  return detailResult || { success: true, state: 'preset_completed' };
+}
+
+async function startRepairFromBanner(repair) {
+  if (!repair?.rootCommentId) return;
+  const currentPlatform = platform();
+  await dispatchProducerRuntimeAction(LINGGAN_RUNTIME_ACTION.COLLECT_CURRENT_COMMENTS, {
+    repairRoot: repair.rootCommentId,
+    expectedContentId: currentPlatform === 'douyin' ? repair.noteId : undefined,
+    maxTotal: 0,
+    commentDepthMode: COMMENT_DEPTH_MODE.ALL_REPLIES,
+    triggerSource: 'popup_manual',
+  });
+  void pageAwareness?.refresh({ force: true });
+}
+
+async function startPickedBatchFromPage(kind, ids = []) {
+  if (!ids.length) return;
+  const context = await getCollectionContext(platform()).catch(() => ({ mode: 'search' }));
+  const mode = context?.mode === 'profile' ? 'profile' : 'search';
+  const action = kind === 'comments'
+    ? LINGGAN_RUNTIME_ACTION.START_BATCH_COMMENTS
+    : LINGGAN_RUNTIME_ACTION.START_BATCH_CONTENT;
+  await dispatchProducerRuntimeAction(action, {
+    mode,
+    count: ids.length,
+    pickedIds: ids,
+    triggerSource: 'popup_manual',
+  });
+  void pageAwareness?.refresh({ force: true });
+}
+
+function startPageAwarenessEngine() {
+  if (pageAwareness) return;
+  pageAwareness = createPageAwareness({
+    platform: platform(),
+    onRunPreset: (presetId) => {
+      void runCapturePresetOnPage(presetId).catch((err) => {
+        showToast(String(err?.message || '配方执行失败'), 'warning');
+      });
+    },
+    onStartRepair: (repair) => {
+      void startRepairFromBanner(repair).catch((err) => {
+        showToast(String(err?.message || '补采启动失败'), 'warning');
+      });
+    },
+    onStartPickedBatch: (kind, ids) => {
+      void startPickedBatchFromPage(kind, ids).catch((err) => {
+        showToast(String(err?.message || '批量采集启动失败'), 'warning');
+      });
+    },
+    onShowToast: (msg, tone) => showToast(msg, tone),
+  });
+  pageAwareness.start();
+}
 
 // 页面上的结构自检（探过的与动作前的）统一交给 background 存：页面会随导航消失，
 // 诊断不该跟着消失。这是一条只出不进的旁注——上报失败不改变页面上正在做的任何事。
@@ -267,6 +373,7 @@ async function init() {
   await initThemeManager().catch(() => {});
   if (platform() === 'douyin') await initDouyin();
   else await initXhs();
+  startPageAwarenessEngine();
 }
 
 function dispatchXhsRuntimeAction(nextAction, params = {}) {
@@ -438,6 +545,8 @@ async function dispatchProducerRuntimeAction(action, message) {
   const params = {
     mode: message.mode,
     count: message.count,
+    pickedIds: message.pickedIds,
+    repairRoot: message.repairRoot,
     topByLikes: message.topByLikes,
     searchFilters: message.searchFilters,
     commentLimit: message.commentLimit,
@@ -521,6 +630,17 @@ chrome.runtime.onMessage.addListener((message = {}, _sender, sendResponse) => {
     sendResponse({ success: true, state: 'media_dialog_requested' });
     return true;
   }
+  if (action === LINGGAN_RUNTIME_ACTION.RUN_CAPTURE_PRESET) {
+    runCapturePresetOnPage(message.presetId)
+      .then((result) => sendResponse(result || { success: true }))
+      .catch((error) => sendResponse({ success: false, message: String(error?.message || error) }));
+    return true;
+  }
+  if (action === LINGGAN_RUNTIME_ACTION.TOGGLE_CARD_PICKER) {
+    const state = pageAwareness?.togglePicker?.(message.active) || { active: false, selectedCount: 0 };
+    sendResponse({ success: true, ...state });
+    return true;
+  }
   if ([
     LINGGAN_RUNTIME_ACTION.COLLECT_CURRENT_CONTENT,
     LINGGAN_RUNTIME_ACTION.COLLECT_NOTE_FULL,
@@ -535,7 +655,14 @@ chrome.runtime.onMessage.addListener((message = {}, _sender, sendResponse) => {
     LINGGAN_RUNTIME_ACTION.STOP_ACTIVE_BATCH,
   ].includes(action)) {
     dispatchProducerRuntimeAction(action, message)
-      .then((result) => sendResponse(result || { success: false, code: 'linggan_page_action_unavailable' }))
+      .then((result) => {
+        if (!message.taskSpec && action === LINGGAN_RUNTIME_ACTION.COLLECT_CURRENT_CONTENT) {
+          const workId = pageAwareness?.getCurrentWorkId?.();
+          if (workId) void assignActiveProjectIfSelected(workId);
+        }
+        if (!message.taskSpec) void pageAwareness?.refresh({ force: true });
+        sendResponse(result || { success: false, code: 'linggan_page_action_unavailable' });
+      })
       .catch((error) => {
         // A detail session that cannot yield the exact server-approved note is
         // not a generic selector or extension failure.  Report the bounded

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Linggan Intelligence Browser",
-  "version": "0.9.8",
+  "version": "0.9.9",
   "description": "Linggan Intelligence 浏览器执行端（灵感爆爆爆 v2.0.91 迁入基线）",
   "permissions": [
     "activeTab",
@@ -9,8 +9,26 @@
     "storage",
     "scripting",
     "alarms",
-    "offscreen"
+    "offscreen",
+    "sidePanel"
   ],
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  },
+  "commands": {
+    "collect-current-page": {
+      "suggested_key": {
+        "default": "Alt+Shift+C"
+      },
+      "description": "采集当前小红书或抖音作品/博主"
+    },
+    "open-side-panel": {
+      "suggested_key": {
+        "default": "Alt+Shift+S"
+      },
+      "description": "打开灵感侧边栏工作台"
+    }
+  },
   "host_permissions": [
     "http://localhost:3001/*",
     "https://xiaohongshu.com/*",

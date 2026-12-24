@@ -411,6 +411,47 @@ export default function App() {
     document.body.setAttribute('data-theme', next === 'ac-ui' ? 'ac-ui' : '');
   }, [currentTheme]);
 
+  const handleOpenSidePanel = useCallback(async () => {
+    try {
+      const result = await sendToBackground(LINGGAN_RUNTIME_ACTION.OPEN_SIDE_PANEL);
+      if (result?.success) {
+        window.close();
+      } else {
+        showNotice(result?.message || '当前浏览器暂不支持侧边栏工作台。', 'warning');
+      }
+    } catch (err) {
+      showNotice(toFriendlyError(err), 'warning');
+    }
+  }, [showNotice]);
+
+  const handleRunPreset = useCallback(async (presetId, label) => {
+    await withBusyAction(`preset:${presetId}`, async () => {
+      hideNotice();
+      try {
+        const result = await sendToTab(tabId, {
+          action: LINGGAN_RUNTIME_ACTION.RUN_CAPTURE_PRESET,
+          presetId,
+        });
+        if (!result?.success) throw new Error(result?.message || '请刷新当前页面后重试。');
+        showNotice(`已执行「${label}」，结果保存在本机数据面板。`, 'success');
+        loadStats();
+      } catch (err) {
+        showNotice(toFriendlyError(err), 'warning');
+      }
+    });
+  }, [tabId, hideNotice, showNotice, withBusyAction, loadStats]);
+
+  const handleToggleCardPicker = useCallback(async () => {
+    try {
+      const result = await sendToTab(tabId, { action: LINGGAN_RUNTIME_ACTION.TOGGLE_CARD_PICKER });
+      if (!result?.success) throw new Error(result?.message || '请刷新列表页后重试。');
+      showNotice(result.active ? '已开启页面卡片挑选模式。' : '已退出卡片挑选模式。', 'info');
+      if (result.active) window.close();
+    } catch (err) {
+      showNotice(toFriendlyError(err), 'warning');
+    }
+  }, [tabId, showNotice]);
+
   const handleCollectNote = useCallback(async () => {
     if (!capabilities.canCollectPrimary) {
       showNotice(getPrimaryActionWarning(platform, mode, capabilities), 'warning');
@@ -774,6 +815,15 @@ export default function App() {
           <div className="header-controls">
             <span className="header-badge" id="platformBadge">{platformLabel}</span>
             <button
+              id="btnOpenSidePanel"
+              className="theme-toggle-btn"
+              onClick={handleOpenSidePanel}
+              title="打开常驻侧边栏工作台（快捷键 Alt+Shift+S）"
+              aria-label="打开常驻侧边栏工作台"
+            >
+              侧边栏
+            </button>
+            <button
               id="themeToggle"
               className="theme-toggle-btn"
               onClick={handleThemeToggle}
@@ -826,6 +876,37 @@ export default function App() {
                     {busyActions.batchComments ? '启动中...' : '批量评论'}
                   </button>
                 </div>}
+                {capabilities.canCollectPrimary && (
+                  <div className="btn-row">
+                    <button
+                      type="button"
+                      className="popup-btn outline small"
+                      disabled={Boolean(busyActions['preset:quick_archive'])}
+                      onClick={() => handleRunPreset('quick_archive', '快速收档')}
+                    >
+                      一键快收
+                    </button>
+                    <button
+                      type="button"
+                      className="popup-btn outline small"
+                      disabled={Boolean(busyActions['preset:deep_viral'])}
+                      onClick={() => handleRunPreset('deep_viral', '深挖爆款')}
+                    >
+                      一键深挖
+                    </button>
+                  </div>
+                )}
+                {(capabilities.canBatchNotes || capabilities.canBatchComments) && (
+                  <div className="btn-row">
+                    <button
+                      type="button"
+                      className="popup-btn outline small"
+                      onClick={handleToggleCardPicker}
+                    >
+                      卡片挑选
+                    </button>
+                  </div>
+                )}
               </div>
             </div>}
 
@@ -892,13 +973,12 @@ export default function App() {
           <div id="panel-data" className="tab-panel" role="tabpanel" aria-labelledby="tab-data">
             <StatsSection stats={stats} />
             <section className="station-panel">
-              <p className="station-hint">手动采集保存在此浏览器。派发任务按工位配置交付。</p>
               {!PUBLIC_BROWSER_ORIGIN && <label>
                 <input type="checkbox" checked={manualDelivery} onChange={async event => {
                   const enabled = event.target.checked;
                   await chrome.storage.local.set({ manualDelivery: enabled });
                   setManualDelivery(enabled);
-                }} /> 手动采集同时交付本机 Intelligence
+                }} /> 手动采集同步到本机 Linggan
               </label>}
               <button className="popup-btn primary" onClick={() => handleDashboard()}>打开数据面板</button>
             </section>
@@ -930,7 +1010,6 @@ export default function App() {
               testing={Boolean(busyActions.flywheelTest)}
             />
             {(!PUBLIC_BROWSER_ORIGIN || executionStation?.registered === true) && <section className="station-panel">
-              <p className="station-hint">仅执行工作台已授权的目标和数量。</p>
               <button
                 type="button"
                 className="popup-btn primary"

@@ -1,6 +1,8 @@
 import { parseObservedCount } from '../shared/utils.js';
+import { extractPlatformLinksFromText } from '../shared/shareLinks.js';
 import { localExecutionStore } from './localExecutionStore.js';
 import { observeXhsAccountFromDocument } from './accountEligibilityProbe.js';
+import { LINGGAN_RUNTIME_ACTION } from './runtimeActions.js';
 
 const idOf = row => String(row.awemeId || row.noteId || '').trim();
 
@@ -33,19 +35,22 @@ export function pendingIds(run) {
 }
 
 export function matchLinks(text, platform) {
-  const ids = new Set();
-  for (const input of text.trim().split(/\s+/).filter(Boolean)) {
-    let url;
-    try { url = new URL(input); } catch { throw new Error('请粘贴完整作品链接，每行一条。'); }
-    const dy = platform === 'douyin';
-    const host = dy ? 'douyin.com' : 'xiaohongshu.com';
-    const id = dy ? url.searchParams.get('modal_id') || url.pathname.match(/^\/(?:video|note)\/(\d+)\/?$/)?.[1]
-      : url.pathname.match(/^\/(?:explore|search_result|discovery\/item|user\/profile\/[\da-f]{24})\/([\da-f]{24})\/?$/i)?.[1];
-    if (!id || url.protocol !== 'https:' || ![host, 'www.' + host].includes(url.hostname)
-        || (dy && !/^\d+$/.test(id))) throw new Error('链接与当前平台不匹配，请使用作品长链接。');
-    ids.add(id);
+  const trimmed = String(text || '').trim();
+  if (!trimmed) return [];
+  const extracted = extractPlatformLinksFromText(trimmed, platform);
+  if (extracted.shortLinks.length > 0 && extracted.ids.length === 0) {
+    throw new Error('检测到短链接，暂无法自动展开，请在浏览器打开后复制完整作品链接。');
   }
-  return [...ids];
+  if (!extracted.hasUrls) {
+    throw new Error('请粘贴完整作品链接，每行一条。');
+  }
+  if (extracted.mismatched.length > 0 && extracted.ids.length === 0) {
+    throw new Error('链接与当前平台不匹配，请使用作品长链接。');
+  }
+  if (extracted.ids.length === 0) {
+    throw new Error('请粘贴完整作品链接，每行一条。');
+  }
+  return extracted.ids;
 }
 
 function accountId(platform) {
@@ -53,20 +58,47 @@ function accountId(platform) {
   return observeXhsAccountFromDocument(document)?.rawPlatformAccountId || '';
 }
 
+async function lookupCollectedMap(ids = []) {
+  if (!ids.length || !globalThis.chrome?.runtime?.sendMessage) return {};
+  try {
+    const res = await chrome.runtime.sendMessage({
+      action: LINGGAN_RUNTIME_ACTION.LOOKUP_LOCAL_STATUS,
+      noteIds: ids,
+    });
+    return res?.success && res.statuses ? res.statuses : {};
+  } catch {
+    return {};
+  }
+}
+
 async function chooseIds(candidates, { platform, taskType, dialog, settings, page, account, pending }) {
   let ids = [...candidates.keys()];
   if (pending) {
     ids = pending;
+  } else if (Array.isArray(settings.pickedIds) && settings.pickedIds.length > 0) {
+    ids = settings.pickedIds.filter((id) => candidates.has(id));
   } else if (settings.reviewTargets) {
     if (!ids.length) throw new Error(settings.topByLikes ? '当前未找到显示点赞数的作品，请改用页面顺序。' : '当前未找到作品，请加载列表后重试。');
+    const localStatuses = await lookupCollectedMap(ids);
     const first = candidates.values().next().value;
-    const fields = [{ name: 'links', type: 'textarea', label: '按链接筛选当前名单（填写后以链接为准）' }];
+    const fields = [{ name: 'links', type: 'textarea', label: '按链接或分享文案筛选当前名单（填写后以链接为准）' }];
     for (const [id, row] of candidates) {
       const type = row.type === 'normal' ? '图文' : row.type === 'video' ? '视频' : '类型待核对';
-      const title = String(row.titleHint || row.title || '').trim().slice(0, 18) || '未显示标题';
-      fields.push({ name: id, type: 'checkbox', defaultValue: true,
+      const title = String(row.titleHint || row.title || '').trim().slice(0, 22) || '未显示标题';
+      const status = localStatuses[id] || null;
+      const likesNum = parseObservedCount(row.likes);
+      fields.push({
+        name: id,
+        type: 'checkbox',
+        defaultValue: true,
+        isCandidate: true,
+        collected: Boolean(status?.collected),
+        seedOnly: Boolean(status?.seedOnly),
+        likesValue: likesNum,
+        thumbnail: row.cover || row.coverUrl || row.coverImg || '',
         label: [row.__topRank ? '点赞第 ' + row.__topRank : '', type, taskType === 'discoverSurface' || (row.cardOnly && taskType === 'batchNotes') ? '仅摘要' : '', title].filter(Boolean).join(' · '),
-        helpText: id + (parseObservedCount(row.likes) != null ? ' · ' + row.likes + ' 赞' : ' · 点赞未知') });
+        helpText: id + (likesNum != null ? ' · ' + row.likes + ' 赞' : ' · 点赞未知') + (status?.collected ? (status.seedOnly ? ' · 本机已有摘要' : ' · 本机已采') : ''),
+      });
     }
     const picked = await dialog({ title: '核对作品', fields, confirmText: taskType === 'discoverSurface' ? '保存所选摘要' : '采集所选',
       description: '去重后 ' + ids.length + ' 篇 · ' + (settings.topByLikes

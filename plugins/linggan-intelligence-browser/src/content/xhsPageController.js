@@ -470,7 +470,11 @@ export function createXhsPageController({
               maxSubComments: Number(params.taskSpec.replyExpandLimit) || 0,
             };
           } else if (params.triggerSource === 'popup_manual') {
-            commentSettings = { maxComments: params.maxTotal, commentDepthMode: params.commentDepthMode };
+            commentSettings = {
+              maxComments: params.maxTotal,
+              commentDepthMode: params.commentDepthMode,
+              repairRoot: params.repairRoot,
+            };
           } else {
             try {
               commentSettings = await showCommentLimitDialog({ noteId: extractNoteId(window.location.href) });

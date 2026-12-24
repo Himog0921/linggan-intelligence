@@ -67,11 +67,43 @@ function ActionDialog({
       if (e.key === 'Escape') onResolve(null);
     };
     document.addEventListener('keydown', handleKey);
-    return () => {
+    const candidateFields = fields.filter((field) => field.type === 'checkbox' && field.isCandidate);
+  const selectedCandidateCount = candidateFields.filter((field) => Boolean(values[field.name])).length;
+
+  const applyCandidateSelection = (mode) => {
+    setValues((prev) => {
+      const next = { ...prev };
+      for (const field of candidateFields) {
+        if (mode === 'all') next[field.name] = true;
+        else if (mode === 'none') next[field.name] = false;
+        else if (mode === 'invert') next[field.name] = !prev[field.name];
+        else if (mode === 'uncollected') next[field.name] = !field.collected || field.seedOnly;
+      }
+      return next;
+    });
+  };
+
+  return () => {
       clearTimeout(focusTimer.current);
       document.removeEventListener('keydown', handleKey);
     };
   }, [onResolve]);
+
+  const candidateFields = fields.filter((field) => field.type === 'checkbox' && field.isCandidate);
+  const selectedCandidateCount = candidateFields.filter((field) => Boolean(values[field.name])).length;
+
+  const applyCandidateSelection = (mode) => {
+    setValues((prev) => {
+      const next = { ...prev };
+      for (const field of candidateFields) {
+        if (mode === 'all') next[field.name] = true;
+        else if (mode === 'none') next[field.name] = false;
+        else if (mode === 'invert') next[field.name] = !prev[field.name];
+        else if (mode === 'uncollected') next[field.name] = !field.collected || field.seedOnly;
+      }
+      return next;
+    });
+  };
 
   return (
     <div
@@ -132,6 +164,31 @@ function ActionDialog({
         </div>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+          {candidateFields.length >= 2 && (
+            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px', padding: '8px 10px', border: '2px solid #121212', borderRadius: '10px', background: '#fffef5' }}>
+              <span style={{ fontSize: '12px', fontWeight: 800, marginRight: 'auto', fontVariantNumeric: 'tabular-nums' }}>
+                已选 {selectedCandidateCount}/{candidateFields.length} 篇
+              </span>
+              {[
+                { id: 'all', label: '全选' },
+                { id: 'invert', label: '反选' },
+                { id: 'uncollected', label: '跳过已采' },
+                { id: 'none', label: '清空' },
+              ].map((btn) => (
+                <button
+                  key={btn.id}
+                  type="button"
+                  onClick={() => applyCandidateSelection(btn.id)}
+                  style={{
+                    height: '26px', padding: '0 8px', border: '1.5px solid #121212', borderRadius: '6px',
+                    background: '#fff', color: '#121212', fontSize: '11px', fontWeight: 800, cursor: 'pointer',
+                  }}
+                >
+                  {btn.label}
+                </button>
+              ))}
+            </div>
+          )}
           {fields.map((field, idx) => {
             const fieldValue = values[field.name];
             if (values.repairRoot && field.name === 'allReplies') return null;
@@ -140,7 +197,7 @@ function ActionDialog({
             if (field.type === 'textarea') {
               return <label key={field.name} style={{ display: 'grid', gap: 6, fontSize: 13, fontWeight: 700 }}>
                 {field.label}
-                <textarea rows={3} value={fieldValue} placeholder="每行一个完整作品链接"
+                <textarea rows={3} value={fieldValue} placeholder="支持直接粘贴小红书/抖音分享文案，或每行一个完整作品链接"
                   style={{ border: '2px solid #121212', borderRadius: 9, color: '#121212', background: '#fff', padding: 8 }}
                   onChange={event => setValues({ ...values, [field.name]: event.target.value })} />
               </label>;
@@ -159,7 +216,23 @@ function ActionDialog({
               </div>;
             }
             if (field.type === 'select') {
-              return (
+              const candidateFields = fields.filter((field) => field.type === 'checkbox' && field.isCandidate);
+  const selectedCandidateCount = candidateFields.filter((field) => Boolean(values[field.name])).length;
+
+  const applyCandidateSelection = (mode) => {
+    setValues((prev) => {
+      const next = { ...prev };
+      for (const field of candidateFields) {
+        if (mode === 'all') next[field.name] = true;
+        else if (mode === 'none') next[field.name] = false;
+        else if (mode === 'invert') next[field.name] = !prev[field.name];
+        else if (mode === 'uncollected') next[field.name] = !field.collected || field.seedOnly;
+      }
+      return next;
+    });
+  };
+
+  return (
                 <label key={field.name} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '14px', fontWeight: 700 }}>
                   {field.label}
                   <select value={fieldValue} style={{ width: '60%', background: '#fff', color: '#121212', padding: '8px', border: '2px solid #121212', borderRadius: '9px' }}
@@ -171,7 +244,23 @@ function ActionDialog({
             }
             if (field.type === 'checkbox') {
               const checked = Boolean(fieldValue);
-              return (
+              const candidateFields = fields.filter((field) => field.type === 'checkbox' && field.isCandidate);
+  const selectedCandidateCount = candidateFields.filter((field) => Boolean(values[field.name])).length;
+
+  const applyCandidateSelection = (mode) => {
+    setValues((prev) => {
+      const next = { ...prev };
+      for (const field of candidateFields) {
+        if (mode === 'all') next[field.name] = true;
+        else if (mode === 'none') next[field.name] = false;
+        else if (mode === 'invert') next[field.name] = !prev[field.name];
+        else if (mode === 'uncollected') next[field.name] = !field.collected || field.seedOnly;
+      }
+      return next;
+    });
+  };
+
+  return (
                 <label
                   key={field.name}
                   style={{
@@ -219,7 +308,21 @@ function ActionDialog({
                   }}>
                     {checked ? '✓' : ''}
                   </span>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '5px', minWidth: 0 }}>
+                  {field.thumbnail && (
+                    <img
+                      src={field.thumbnail}
+                      alt=""
+                      style={{
+                        width: '38px',
+                        height: '48px',
+                        objectFit: 'cover',
+                        borderRadius: '6px',
+                        border: '1.5px solid #121212',
+                        flex: '0 0 auto',
+                      }}
+                    />
+                  )}
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '5px', minWidth: 0, flex: 1 }}>
                     <span style={{
                       display: 'block',
                       fontSize: '14px',
@@ -249,7 +352,23 @@ function ActionDialog({
 
             const currentString = String(fieldValue ?? '');
 
-            return (
+            const candidateFields = fields.filter((field) => field.type === 'checkbox' && field.isCandidate);
+  const selectedCandidateCount = candidateFields.filter((field) => Boolean(values[field.name])).length;
+
+  const applyCandidateSelection = (mode) => {
+    setValues((prev) => {
+      const next = { ...prev };
+      for (const field of candidateFields) {
+        if (mode === 'all') next[field.name] = true;
+        else if (mode === 'none') next[field.name] = false;
+        else if (mode === 'invert') next[field.name] = !prev[field.name];
+        else if (mode === 'uncollected') next[field.name] = !field.collected || field.seedOnly;
+      }
+      return next;
+    });
+  };
+
+  return (
               <div
                 key={field.name}
                 style={{
@@ -312,7 +431,23 @@ function ActionDialog({
                     {field.quickOptions.map((value) => {
                       const optionValue = value === 0 ? '0' : String(value);
                       const isActive = currentString === optionValue;
-                      return (
+                      const candidateFields = fields.filter((field) => field.type === 'checkbox' && field.isCandidate);
+  const selectedCandidateCount = candidateFields.filter((field) => Boolean(values[field.name])).length;
+
+  const applyCandidateSelection = (mode) => {
+    setValues((prev) => {
+      const next = { ...prev };
+      for (const field of candidateFields) {
+        if (mode === 'all') next[field.name] = true;
+        else if (mode === 'none') next[field.name] = false;
+        else if (mode === 'invert') next[field.name] = !prev[field.name];
+        else if (mode === 'uncollected') next[field.name] = !field.collected || field.seedOnly;
+      }
+      return next;
+    });
+  };
+
+  return (
                         <button
                           key={value}
                           type="button"
