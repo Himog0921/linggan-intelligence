@@ -861,12 +861,12 @@ it('keeps the daily dialog and typed input mounted when businesses fails under d
 it('protects unsaved daily edits and pending requests across SPA link navigation and browser Back', async () => {
   const baseFetch = globalThis.fetch;
   let dropDailySubmit = true;
-  const dailySubmitIds: string[] = [];
+  const dailySubmissions: unknown[] = [];
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), 'http://localhost');
     if (url.pathname === '/api/local/ops/native/daily-reports' && init?.method === 'POST') {
       const body = JSON.parse(String(init.body));
-      dailySubmitIds.push(body.requestId);
+      dailySubmissions.push(body);
       if (dropDailySubmit) {
         dropDailySubmit = false;
         throw new TypeError('network disconnected');
@@ -901,13 +901,21 @@ it('protects unsaved daily edits and pending requests across SPA link navigation
 
   // Trigger an unconfirmed submission: leaving must warn with pending copy, keeping same requestId.
   fireEvent.click(dailyDialog.getByRole('button', { name: '登记日报' }));
-  await waitFor(() => expect(dailySubmitIds).toHaveLength(1));
+  await waitFor(() => expect(dailySubmissions).toHaveLength(1));
   await act(async () => { await router.navigate(-1); });
   const pendingPrompt = within(await screen.findByRole('dialog', { name: '原请求仍待核实' }));
+  expect(pendingPrompt.queryByRole('button', { name: /离开/ })).toBeNull();
+  expect(router.state.location.pathname).toBe('/ops/daily');
   fireEvent.click(pendingPrompt.getByRole('button', { name: '继续编辑' }));
-  fireEvent.click(within(screen.getByRole('dialog', { name: '填写原生日报' })).getByRole('button', { name: '重试同一请求' }));
-  await waitFor(() => expect(dailySubmitIds).toHaveLength(2));
-  expect(dailySubmitIds[1]).toBe(dailySubmitIds[0]);
+  expect(dailyDialog.getByLabelText('日期')).toHaveValue('2026-10-19');
+  expect(dailyDialog.getByLabelText('打开（可选）')).toHaveValue(27);
+  expect(dailySubmissions).toHaveLength(1);
+  fireEvent.click(dailyDialog.getByRole('button', { name: '重试同一请求' }));
+  await waitFor(() => expect(dailySubmissions).toHaveLength(2));
+  expect(dailySubmissions[0]).toMatchObject({
+    requestId: expect.stringMatching(/.+/), businessDate: '2026-10-19', linksOpenedCount: 27,
+  });
+  expect(dailySubmissions[1]).toEqual(dailySubmissions[0]);
   await waitFor(() => expect(screen.queryByRole('dialog', { name: '填写原生日报' })).not.toBeInTheDocument());
 
   // Re-open, type 27, click sidebar link -> intercepted; keep editing -> still 27; then confirm Back -> leaves by 1 step.
@@ -923,81 +931,7 @@ it('protects unsaved daily edits and pending requests across SPA link navigation
   const discardPrompt = within(await screen.findByRole('dialog', { name: '放弃未应用的修改？' }));
   fireEvent.click(discardPrompt.getByRole('button', { name: '放弃修改并离开' }));
   await waitFor(() => expect(screen.getByLabelText('路由位置')).toHaveTextContent('/ops/publications?domain=all'));
-  expect(dailySubmitIds).toHaveLength(2);
-});
-
-it('review779 keeps the same request ID after leaving an unconfirmed daily report and returning', async () => {
-  const baseFetch = globalThis.fetch;
-  let dropDailySubmit = true;
-  const dailySubmitIds: string[] = [];
-  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = new URL(String(input), 'http://localhost');
-    if (url.pathname === '/api/local/ops/native/daily-reports' && init?.method === 'POST') {
-      const body = JSON.parse(String(init.body));
-      dailySubmitIds.push(body.requestId);
-      if (dropDailySubmit) {
-        dropDailySubmit = false;
-        throw new TypeError('network disconnected');
-      }
-      return Response.json({ receipt: { requestRef: body.requestId, outcome: 'accepted', code: 'accepted', recordRef: 'd-1', resultingVersion: 1, replayed: true } }, { status: 201 });
-    }
-    return baseFetch(input, init);
-  }));
-
-  const router = createMemoryRouter(
-    [{ path: '/ops/:page', element: <><OpsPage /><Location /></> }],
-    { initialEntries: ['/ops/publications?domain=all', '/ops/daily?domain=all'], initialIndex: 1 },
-  );
-  render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <RouterProvider router={router} />
-    </QueryClientProvider>,
-  );
-
-  fireEvent.click(await screen.findByRole('button', { name: '填写日报' }));
-  const dailyDialog = within(screen.getByRole('dialog', { name: '填写原生日报' }));
-  fireEvent.change(dailyDialog.getByLabelText('日期'), { target: { value: '2026-10-19' } });
-  fireEvent.change(dailyDialog.getByLabelText('打开（可选）'), { target: { value: '27' } });
-
-  // Browser Back must be intercepted and keep typed value when choosing "继续编辑".
-  await act(async () => { await router.navigate(-1); });
-  const backPrompt = within(await screen.findByRole('dialog', { name: '放弃未应用的修改？' }));
-  expect(screen.getByLabelText('路由位置')).toHaveTextContent('/ops/daily?domain=all');
-  fireEvent.click(backPrompt.getByRole('button', { name: '继续编辑' }));
-  expect(screen.queryByRole('dialog', { name: '放弃未应用的修改？' })).not.toBeInTheDocument();
-  expect(within(screen.getByRole('dialog', { name: '填写原生日报' })).getByLabelText('打开（可选）')).toHaveValue(27);
-
-  // Trigger an unconfirmed submission: leaving must warn with pending copy, keeping same requestId.
-  fireEvent.click(dailyDialog.getByRole('button', { name: '登记日报' }));
-  await waitFor(() => expect(dailySubmitIds).toHaveLength(1));
-  await act(async () => { await router.navigate(-1); });
-  const pendingPrompt = within(await screen.findByRole('dialog', { name: '原请求仍待核实' }));
-
-  const leave = pendingPrompt.queryByRole('button', { name: '离开并继续跟踪' });
-  if (!leave) {
-    expect(pendingPrompt.queryByRole('button', { name: /离开/ })).toBeNull();
-    fireEvent.click(pendingPrompt.getByRole('button', { name: '继续编辑' }));
-  } else {
-    fireEvent.click(leave);
-    await waitFor(() => expect(router.state.location.pathname).toBe('/ops/publications'));
-    await act(async () => { await router.navigate(1); });
-    await waitFor(() => expect(router.state.location.pathname).toBe('/ops/daily'));
-  }
-  if (!screen.queryByRole('dialog', { name: '填写原生日报' })) fireEvent.click(await screen.findByRole('button', { name: '填写日报' }));
-  const dlg = within(await screen.findByRole('dialog', { name: '填写原生日报' }));
-
-  expect(dailySubmitIds).toHaveLength(1);
-  const retry = dlg.queryByRole('button', { name: '重试同一请求' });
-  if (retry) {
-    expect(dlg.getByLabelText('打开（可选）')).toHaveValue(27);
-    fireEvent.click(retry);
-  } else {
-    fireEvent.change(dlg.getByLabelText('日期'), { target: { value: '2026-10-19' } });
-    fireEvent.change(dlg.getByLabelText('打开（可选）'), { target: { value: '27' } });
-    fireEvent.click(dlg.getByRole('button', { name: '登记日报' }));
-  }
-  await waitFor(() => expect(dailySubmitIds).toHaveLength(2));
-  expect(dailySubmitIds[1]).toBe(dailySubmitIds[0]);
+  expect(dailySubmissions).toHaveLength(2);
 });
 
 it('review779 confirms and clears a publication date range through the data router while still blocking unconfirmed leaves', async () => {

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError, isRecord, requestJson } from '../../../shared/api';
 import { RequestIdentities } from '../../../shared/requestIdentity';
-import { executeCollectionCommand, readCollectionCommandReceipt } from '../collectionCommand';
+import { type CollectionCommandReceipt, executeCollectionCommand, readCollectionCommandReceipt } from '../collectionCommand';
 
 export function useRead<T>(path: string | null, decode: (value: unknown) => T, revision = 0) {
   const [state, setState] = useState<{ path: string | null; data: T | null; error: string | null; errorCode: string | null }>({
@@ -67,7 +67,7 @@ function unknownFeedback(intent: PendingIntent): Feedback {
   return { scope: intent.scope, requestRef: intent.requestRef, action: intent.action, code: null, applied: false, unknown: true,
     text: '提交结果未确认，可能已经生效。保留原请求编号，先核实服务器记录。' };
 }
-export function useCommands(onApplied: (location: string | null) => void, context?: string) {
+export function useCommands(onApplied: (receipt: CollectionCommandReceipt) => void, context?: string) {
   const identities = useRef(new RequestIdentities());
   const [feedback, setFeedback] = useState<Feedback | null>(() => {
     const restored = restoredIntent(context); return restored ? unknownFeedback(restored) : null;
@@ -100,7 +100,7 @@ export function useCommands(onApplied: (location: string | null) => void, contex
         setFeedback({ requestRef: intent.requestRef, action: intent.action, code: receipt.code,
           applied, unknown: false, location: receipt.location,
           text: applied ? '操作已取得服务器回执。采集进度以实际接纳结果为准。' : `操作未完成：${receipt.code ?? '服务器拒绝'}` });
-        if (applied) onApplied(receipt.location);
+        if (applied) onApplied(receipt);
       }
       return applied;
     } catch (error) {

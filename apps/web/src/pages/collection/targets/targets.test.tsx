@@ -365,24 +365,31 @@ describe('未确认目标命令跨卸载恢复', () => {
 
 });
 
-it('review779 核实已落库的批量分组时保留原领域、原草稿且只提交一次', async () => {
+it.each([
+  { verify: true, suffix: '' },
+  { verify: true, suffix: '&filter=creator&sort=last' },
+  { verify: false, suffix: '&filter=creator&sort=last' },
+])('批量分组只提交一次，原地刷新并保留列表条件和后退位置（核实=$verify $suffix）', async ({ verify, suffix }) => {
   const domain = '00000000-0000-4000-8000-0000000000a0';
   const domains = [{ domainRef: domain, name: '合成领域', status: 'active', targetCount: 1, sampleCount: 1 }];
   const posts: string[] = [];
   const reads: string[] = [];
-  const scopes: (string | null)[] = [];
+  const search = `?domain=${domain}${suffix}`;
+  const queries: string[] = [];
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const url = new URL(String(input), 'http://localhost');
     if (url.pathname === '/api/local/auth/session') return json({ member: { ref: 'member-1', displayName: '管理员', role: 'admin' } });
     if (url.pathname.endsWith('/shell')) return json({ domains, domainsReadable: true, selectedDomain: domain, totalTargets: 1, monitoringTargets: 1, scheduler: 'running' });
     if (url.pathname.endsWith('/targets')) {
-      scopes.push(url.searchParams.get('domain'));
+      queries.push(url.search);
       return json({ rows: [target], domains, counts: null, currentDomain: domain, limit: 200 });
     }
     if (url.pathname.endsWith('/context')) return json({ epoch: 'synthetic-epoch' });
     if (init?.method === 'POST') {
-      posts.push(JSON.parse(String(init.body)).requestRef);
-      throw new TypeError('lost response');
+      const { requestRef } = JSON.parse(String(init.body));
+      posts.push(requestRef);
+      if (verify) throw new TypeError('lost response');
+      return json({ requestRef, action: 'batch', outcome: 'applied', code: null, location: '/collection/targets' });
     }
     if (url.pathname.includes('/receipts/')) {
       const requestRef = url.pathname.split('/').at(-1)!;
@@ -393,20 +400,26 @@ it('review779 核实已落库的批量分组时保留原领域、原草稿且只
   });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const router = createMemoryRouter([{ path: '/collection/targets', element: <TargetsPage /> }], {
-    initialEntries: [`/collection/targets?domain=${domain}`],
+    initialEntries: ['/collection/targets?domain=all', `/collection/targets${search}`],
   });
   render(<QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>);
   fireEvent.click(await screen.findByRole('checkbox', { name: '选择合成创作者' }));
   fireEvent.click(screen.getByRole('button', { name: /批量编辑/ }));
   fireEvent.change(await screen.findByLabelText('分组'), { target: { value: '核实分组' } });
   fireEvent.click(screen.getByRole('button', { name: '保存分组' }));
-  fireEvent.click(await screen.findByRole('button', { name: '核实本次请求' }));
+  if (verify) fireEvent.click(await screen.findByRole('button', { name: '核实本次请求' }));
   await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
-  await waitFor(() => expect(scopes.length).toBeGreaterThan(1));
-  await act(async () => { await Promise.resolve(); });
+  await waitFor(() => expect(queries.length).toBeGreaterThan(1));
   expect(posts).toHaveLength(1);
-  expect(reads).toEqual(posts);
-  expect.soft(screen.queryByRole('dialog', { name: '批量编辑观察目标' })).toBeInTheDocument();
-  expect.soft(screen.queryByDisplayValue('核实分组')).toBeInTheDocument();
-  expect(scopes.at(-1)).toBe(domain);
+  expect(reads).toEqual(verify ? posts : []);
+  if (verify) {
+    expect(screen.getByRole('dialog', { name: '批量编辑观察目标' })).toBeInTheDocument();
+    expect(screen.getByDisplayValue('核实分组')).toBeInTheDocument();
+  } else {
+    expect(screen.queryByRole('dialog', { name: '批量编辑观察目标' })).toBeNull();
+  }
+  expect(queries).toEqual([search, search]);
+  expect(router.state.location.search).toBe(search);
+  await act(async () => { await router.navigate(-1); });
+  expect(router.state.location.search).toBe('?domain=all');
 });

@@ -2,6 +2,7 @@ import { TargetFeedback } from './TargetFeedback';
 import { SlowWaitHint } from '../../../shared/SlowWaitHint';
 import { useCallback, useState } from 'react';
 import { useSearchParams } from 'react-router';
+import type { CollectionCommandReceipt } from '../collectionCommand';
 import { CollectionFrame } from '../CollectionFrame';
 import { decodeList } from './api';
 import { useCommands, useRead, pendingTargetFields, targetCommandContext } from './useWorkspace';
@@ -27,20 +28,16 @@ export function TargetsPage() {
     setGroup(typeof pendingBatch?.group_name === 'string' ? pendingBatch.group_name : '');
   }
   const onApplied = useCallback(
-    (location: string | null) => {
+    ({ action, location }: CollectionCommandReceipt) => {
       setRevision((v) => v + 1);
-      if (location?.startsWith('/collection/targets')) {
-        const next = new URL(location, window.location.origin).searchParams;
-        setParams((current) => {
-          const merged = new URLSearchParams(next);
-          if (!merged.has('domain') && current.has('domain')) {
-            merged.set('domain', current.get('domain')!);
-          }
-          return merged.toString() === current.toString() ? current : merged;
-        });
-      }
+      // 批量分组回执只指向列表，原地刷新以保留当前筛选、排序和后退位置。
+      if (action === 'batch' || !location?.startsWith('/collection/targets')) return;
+      const next = new URL(location, window.location.origin).searchParams;
+      const domain = params.get('domain');
+      if (domain !== null && !next.has('domain')) next.set('domain', domain);
+      if (next.toString() !== params.toString()) setParams(next);
     },
-    [setParams],
+    [params, setParams],
   );
   const listQuery = new URLSearchParams([...params].filter(([key]) => ['domain', 'filter', 'sort'].includes(key)));
   const commands = useCommands(onApplied, commandContext),
