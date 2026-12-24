@@ -1,190 +1,162 @@
-# 性能债、代码质量与架构债全面审查报告
+# 性能债、代码质量与架构债审查报告
 
 > 状态: 一次性报告
-> 最后核对: 2026-12-23
-> 适用范围: `linggan-intelligence` 全仓库性能债、代码质量债与架构债（基线 `origin/main` `44ffb3cb`）
-> 事实来源: `origin/main`（`44ffb3cb`）静态代码扫描、`cargo clippy --workspace --lib --bins`、`vite build` 产物统计，以及 2026-12-15 / 12-18 部署机 `gongyongdeMac-mini.local` 线上实测记录
-> 冲突时以谁为准: 涉及代码结构与运行时行为以当前 `main` 分支源码及 CI 门禁为准；线上实测数值以最新一次实盘观测为准
+> 最后核对: 2026-12-24
+> 适用范围: linggan-intelligence 工程治理与 #779 上线后的证据库验收衔接
+> 事实来源: 原基线 [44ffb3cb](https://github.com/Himog0921/linggan-intelligence/commit/44ffb3cb)、[主干 c18b3f4f](https://github.com/Himog0921/linggan-intelligence/commit/c18b3f4f) 代码及两次本地构建、2026-12-24 的 #779 上线实测记录
+> 冲突时以谁为准: 代码与 CI 以对应提交为准，线上行为以标明部署版本、样本和环境的实测为准。计划目标不能当作实绩。
 
-本报告围绕**性能债（PERF-01 ~ PERF-05）**与**代码质量及架构债（ARCH-01 ~ ARCH-06）**给出全仓库量化诊断，为配套的[性能与架构债治理实施计划手册](../plans/active/perf-and-architecture-debt-remediation-2026-12-23.md)提供事实基线。
+**优先复用同版本的构建产物，限制 API 新增直连 SQL 和 Clippy 诊断，再分批重构。** #779 的证据库列表已压缩，返回页面仍有明显等待，需按首条作品可操作时间验收。统一关 JIT 是预防措施，不能据此预测页面提速。具体工作包见[实施计划手册](../plans/active/perf-and-architecture-debt-remediation-2026-12-23.md)。
 
----
+## 1. 复核范围与优先级
 
-## 1. 执行摘要与量化基线
+原报告基于 #778 后的 `44ffb3cb`。本次复核主干 `c18b3f4f` 包含 [#779](https://github.com/Himog0921/linggan-intelligence/pull/779) 和 [#781](https://github.com/Himog0921/linggan-intelligence/pull/781)。下文“主干”特指该快照。12 月 24 日实测的本机服务版本为 `e9bf278c`。没有证据表明测量时已上线 #781。
 
-截至 `origin/main` `44ffb3cb`（已包含 #778 洞察一期上线与旧周选退役），仓库整体规模与健康度基线如下：
+数据库存储余量、图谱冷热读取、评论查询优化和慢请求分段观测由独立专项负责。这四项不纳入 #780 的排期或验收。证据库只衔接专项的样本、正确性和放行结论。
 
-### 1.1 生产代码规模分布（排除测试、夹具与构建产物）
+| 编号 | 优先级 | 复核结论 | 对应工作包 |
+|---|---|---|---|
+| PERF-01 | P1 | 共享连接池未设 JIT 默认值，已有局部保护需要保留 | WP-P1A |
+| PERF-02 | P2 | 缺少统一语句上限，适用范围须按请求类型确定 | WP-P1B 超时 |
+| PERF-03 | P1 | #779 已扩大压缩覆盖，其他响应收益待测 | WP-P1B 压缩 |
+| PERF-04 | P1 | 同版重启仍调用 Cargo，安装升级有独立停机窗口 | WP-P1C |
+| PERF-05 | P2 / P3 | 页面加载成本和测试夹具初始化成本需分别衡量 | WP-P3C、WP-P4C |
+| ARCH-01 | P1 / P2 | 先限制 API 新增直连 SQL，再按事务边界迁移 | WP-P2B、WP-P3B |
+| ARCH-02 | P3 | 业务包职责集中，拆包收益尚无编译对照 | WP-P4A |
+| ARCH-03 | P1 | 生产与测试清单部分重叠，执行顺序和子集有业务含义 | WP-P2A |
+| ARCH-04 | P2 | 路由、采集和主题页职责集中 | WP-P3A、WP-P3B、WP-P3C、WP-P4B |
+| ARCH-05 | P1 / P2 | 分包约束增量，再清历史诊断 | WP-P2C |
+| ARCH-06 | P2 | 工作台已有局部异常边界，其他关键区域覆盖不足 | WP-P3C |
+| #779 证据库 | P1 | 以首条作品可选、分页一致和回退能力验收 | 专项结果衔接 |
 
-| 模块 | 生产代码行数 | 核心职责 | 架构健康判断 |
-| --- | ---: | --- | --- |
-| `crates/intelligence` | 86,579 | AI 分析、主题图谱、评论研究、洞察、运营台账、内容工作台（38 个子模块） | **严重过载（Mega-Crate）** |
-| `apps/web/src` | 62,219 | React 19 SPA（8 大页面域，其中 `corpus` 25,859 行、`topics` 18,998 行） | 局部巨型文件集中 |
-| `crates/evidence` | 55,617 | 采集控制、工单租约、入库投影、媒体/OCR 采纳（75 个子模块） | **严重过载（Mega-Crate）** |
-| `apps/api` | 31,252 | Axum HTTP 层（384 条路由、54 个子 `Router`、118 个子文件） | **职责越界（含 203 处直连 SQL）** |
-| `crates/contracts` | 4,109 | 跨端契约与 Wire 类型 | 健康（0 Clippy 诊断） |
-| `apps/worker` | 3,413 | 调度与多类常驻/运维二进制（15 个 bin） | 较健康（无 `sqlx` 生产依赖） |
-| `apps/cli` | 3,215 | `lgi` 团队命令行工具 | 健康（0 Clippy 诊断） |
-| `crates/storage-postgres` | 183 | 数据库连接池与隔离库测试支撑 | 健康，但未承接统一 JIT / 超时基线 |
-| `crates/domain` | 20 | 仅保留 `KnowledgeState` 枚举 | **长期空壳** |
-| `crates/observation` | 4 | 仅保留 `OBSERVATION_IMPLEMENTED = false` | **长期空壳** |
+## 2. #779 上线后，证据库还要验证什么
 
-### 1.2 全工作区 Clippy 生产目标基线（`--lib --bins`）
+12 月 24 日同一 Chrome、ADHD 默认领域的样本中，证据库本机和公网均成功 6/6 次。分别剔除一次地址栏直达，另五次复访覆盖两次刷新、两次切回和一次后退。**本机复访中位 3.17 秒，公网 6.59 秒。** 样本反映当时的等待，不能估计长期成功率或断定 #779 导致回归。
 
-在 `Cargo.toml` 中工作区已声明 `too_many_lines = "deny"`，但直接运行 `cargo clippy --workspace` 会在第一个业务 crate（`linggan-evidence`）立即报错中断。以 `-W clippy::too_many_lines` 跑通全工作区生产目标，实测共 **317 条诊断**：
+| 证据 | 观测值 | 可以支持的判断 |
+|---|---|---|
+| 本机 `GET /api/local/work-resources?projection=compact`，实际请求另含领域参数 | 5 次成功，中位 3.13 秒，gzip 约 26.85 kB，解压 155,389 B | 列表已压缩，继续缩小响应体不能替代读取优化 |
+| 同组请求的 Server-Timing | 已计时区间占总时间 94.8%–99.4% | 样本中的等待主要发生在服务端，不能把全部时间都算给一条 SQL |
+| [选页查询](https://github.com/Himog0921/linggan-intelligence/blob/e9bf278c/crates/evidence/src/material_query_sql.rs#L265-L302)及排序对照 | 5,333 篇候选，取 51 条展示 50 条。简化为最大时间会改变其中 1,161 篇的排序分钟 | 需要保留详情、发现和通道三类时间的取值规则，逐页核对身份、顺序和游标 |
 
-| Crate | 诊断总数 | 其中 `clippy::too_many_lines` | 状态 |
-| --- | ---: | ---: | --- |
-| `linggan-intelligence` | 127 | 74 | 阻断全局 Clippy 门禁 |
-| `linggan-evidence` | 127 | 58 | 阻断全局 Clippy 门禁 |
-| `linggan-api` | 55 | 24 | 阻断全局 Clippy 门禁 |
-| `linggan-worker` | 8 | 2 | 接近清零（仅 8 条） |
-| `linggan-contracts` / `linggan-domain` / `linggan-observation` / `linggan-storage-postgres` / `lgi` | 0 | 0 | **全绿** |
+候选服务 3099 端口曾测到接口中位 348 ms，数据库快照、后台负载与缓存条件没有完整对齐。不能拿它和 3001 端口上线样本直接计算回归比例。后续沿用专项的同条件新旧对照，纳入 #781 的回复关系与时间原文核查。
 
-高频诊断分布：`clippy::too_many_lines`（158）、`clippy::collapsible_if`（50）、`clippy::too_many_arguments`（21，另有 11 处显式 `#[allow]` 豁免）、`clippy::type_complexity`（18）、`dead_code`（13）、`clippy::nonminimal_bool`（8）、`clippy::explicit_auto_deref`（8）、`clippy::result_large_err`（6）、`unused_imports`（5）。
+## 3. 性能债证据
 
-### 1.3 已验证的工程优势（改造时必须保持，切勿倒退）
+### 3.1 连接池和请求预算 · PERF-01、PERF-02
 
-- **内存与崩溃安全纪律强**：全仓 `unsafe_code = "forbid"`；抽查 Top 8 最大 Rust 生产文件（排除 `#[cfg(test)]`）中，`local_web.rs`、`topic_map.rs`、`acquisition_chain.rs`、`comment_study_catalog/read.rs`、`content_understanding/deep_v2.rs` 均为 **0 处**生产 `.unwrap()`/`.expect()`。
-- **前端基础工程卫生良好**：`apps/web` 的 `npm run lint`（ESLint）为 **0 报错 0 警告**；[App.tsx](../../apps/web/src/app/App.tsx) 已对全部主要页面实施路由级 `React.lazy` / React Router `lazy` 懒加载。
-- **架构与状态机自动化护栏有效**：[ci-preflight.sh](../../scripts/ci-preflight.sh) 已固化依赖方向检查（[check-crate-architecture.mjs](../../scripts/check-crate-architecture.mjs)）、状态机文档与 SQL `CHECK` 一致性检查、LIDS 设计系统合规检查、禁止 `common/utils/helpers` 垃圾桶目录等规则。
-- **新模块质量标杆清晰**：#778 新建的 `insights` 模块（后端 + API + 前端合计 4,027 行，单文件均 ≤ 532 行，配独立 `check-insights-clippy.mjs` 零诊断门禁）证明团队已具备良好的模块化拆分范式。
+[连接池](../../crates/storage-postgres/src/pool.rs)通过 `after_connect` 固定时区，普通连接和专用连接共用初始化逻辑。应用没有在这里统一设置 `jit` 和 `statement_timeout`。实际会话仍可能受数据库配置影响。[启动脚本](../../scripts/runtime/launch.sh)在无覆盖时分别为 API、AI worker、其他服务设置 16、8、4 个连接。
 
----
+| 应用 Rust 源码中的字面设置 | 原基线 | 主干 |
+|---|---:|---:|
+| `SET LOCAL jit` 关闭 JIT | 14 | 17 |
+| `SET LOCAL statement_timeout` | 16 | 16 |
 
-## 2. 性能债审查（PERF-01 ~ PERF-05）
+仅统计 `apps/*/src` 和 `crates/*/src` 下的 Rust 源码。迁移、维护 SQL 和 Python 脚本单列。计数表示代码位置，无法反映调用频率。12 月 18 日个别查询曾有约 10 秒的 JIT 编译开销，旧样本不能预测每条高估价 SQL 的耗时。
 
-| 编号 | 级别 | 问题摘要 | 直接影响 |
-| --- | --- | --- | --- |
-| `PERF-01` | **P0** | PostgreSQL 16 JIT 未在连接池统一关闭，14 处分散打补丁 | 新复杂 SQL 一旦跨过 `jit_above_cost=100000` 即突发 10s 级退化 |
-| `PERF-02` | **P0** | 连接池缺少默认兜底 `statement_timeout`，API 层缺少请求超时与慢请求观测 | 单条慢查询可长时间占满连接池（默认 4 / API 16 连接），拖垮全站 |
-| `PERF-03` | **P1** | HTTP gzip 压缩仅覆盖 3 个入口，其余 350+ 路由裸传大 JSON | 公网经 Cloudflare Tunnel 传输数百 KB JSON 延迟与带宽浪费严重 |
-| `PERF-04` | **P1** | `launch.sh` 每次重启强行串行重跑 `cargo build --release` | 服务重启或故障自愈产生 2~3 分钟不可用窗口（12/18 线上实测） |
-| `PERF-05` | **P2** | 前端 5 个单页 chunk 超 200 kB + 294 份迁移全量重放拖慢测试闭环 | 首屏弱网解析慢；每次隔离库证明重放近 300 份 SQL 耗时 ~3 分钟 |
+[评论读取证明](../../crates/intelligence/tests/comment_study_read_performance_postgres.rs)主动打开四条连接的 JIT 并压低阈值，验证四次目录投影、零 JIT 函数和归还后的设置。[图谱证明](../../crates/intelligence/tests/topic_map_postgres.rs)还校验调用方计划模式。若仅改成检查新连接默认值，原业务行为将失去覆盖。
 
-### 2.1 `PERF-01`（P0）：PostgreSQL 16 JIT 仍在“打地鼠”
+已有 5、12、15、20 秒等事务内设置。语句预算逐条生效，请求还可能包含获取连接、多条 SQL 和序列化。连续三条各 12 秒的语句均可满足 15 秒上限，合计却已超过 35 秒。不能保证数据库总在 HTTP 截止前返回可解释的错误。
 
-- **代码事实**：目前 `origin/main` 已有 **14 处**分散的 `SET LOCAL jit = off`：
-  - `crates/evidence/src/`：`collection_run.rs:633`、`creator_discovery.rs:413`、`material_projection.rs:1201`
-  - `crates/intelligence/src/`：`ai_foundation/comment_research_overview.rs:25`、`ai_foundation/comment_understanding/automation.rs:254`、`comment_study_catalog/{detail,read,word_cloud,works}.rs`（4 处）、`comment_study_source/topic_research.rs:19`、`insights/discovery.rs:74,118`（2 处）、`topic_map/{read,read_model}.rs`（2 处）
-- **线上血泪实证（2026-12-18）**：此前 `decisions.sql` 在视图扩展后估价越过 PG16 默认 `jit_above_cost = 100000`，实际执行仅 ~200ms，却因 LLVM JIT 编译上百个未执行分支耗掉 **10.3 秒**；关闭 `jit` 后 ADHD 接口从 10.3s 降至 **247ms**（41.7 倍提速），考研自习从 10.0s 降至 **211ms**（47.4 倍提速）。
-- **根因**：[pool.rs](../../crates/storage-postgres/src/pool.rs) 的 `after_connect` 已经用完全相同的理由（防止“漏写一处就出线上 bug”）统一设置了 `SET TIME ZONE 'Asia/Shanghai'`，却没有把 OLTP 业务库根本不需要的 `SET jit = off` 一起放进连接池会话初始化（注意：现有测试 `comment_study_read_performance_postgres.rs` 与 `topic_map_postgres.rs` 会显式 `SET jit=on` 校验不泄漏，需要同步调整其断言口径或保留连接池级可验证契约）。
+### 3.2 压缩范围与实际传输 · PERF-03
 
-### 2.2 `PERF-02`（P0）：超时保护碎片化 + 缺少慢请求可观测性
+原基线在 3 个文件构造 4 个压缩层，覆盖证据库列表、创作者列表和卡片、图谱的 4 个 GET。主干在 7 个文件构造 8 个压缩层，新增[评论概览](https://github.com/Himog0921/linggan-intelligence/blob/c18b3f4f/apps/api/src/local_web/comment_understanding_api.rs#L23-L26)、采集领域、采集目标及静态资源。一个压缩层可覆盖多条路由。构造点数量无法说明公网协商后的编码、字节数或页面收益。
 
-- **代码事实**：
-  - [pool.rs](../../crates/storage-postgres/src/pool.rs) 未设置连接池级默认 `statement_timeout`。
-  - 业务层散落 **21+ 处** `SET LOCAL statement_timeout`（5s / 12s / 15s / 20s 不等），而 `insights`、`ops_native_api`、`content_workbench` 等大量读写路径没有设置语句超时。
-  - `apps/api/src/` 中未配置 Axum 顶层请求超时中间件（`TimeoutLayer`）或慢请求统计日志（超过 1s 的接口无法自动聚合报警）。
-- **线上佐证（2026-12-15）**：部署机 `api.err.log` 中曾连续记录多条 `topic map default domain warm-up deferred: canceling statement due to statement timeout`。
+两个版本的 API 在排除测试并展开宏后均有 384 处 `.route(...)` 和 54 处 `Router::new()`。[前端路由](../../apps/api/src/local_web/web_app.rs)还会循环注册页面。应以实际请求方法和路径检查契约，不能以调用点推算未压缩的大 JSON 数量。
 
-### 2.3 `PERF-03`（P1）：HTTP 响应 gzip 压缩覆盖不全
+### 3.3 同版重启与升级 · PERF-04
 
-- **代码事实**：`apps/api/src/` 共定义 **384 条路由**、**54 个子 `Router`**，但 `CompressionLayer` 仅挂载在 3 处：
-  - [local_web.rs](../../apps/api/src/local_web.rs)（静态/部分路由）
-  - [creators.rs](../../apps/api/src/local_web/creators.rs)（`list` / `cards` 两条路由）
-  - [topic_map.rs](../../apps/api/src/local_web/topic_map.rs)
-- **影响**：[insights_api.rs](../../apps/api/src/local_web/insights_api.rs)、[ops_native_api.rs](../../apps/api/src/local_web/ops_native_api.rs)、`content_workbench_api`、`collection_*`、`note_jobs` 等大 JSON 响应经 Cloudflare Tunnel 走公网时均未压缩。按典型 JSON 压缩率（75%~85%）估算，对 100 KB~1 MB 级别列表响应可直接削减数百毫秒网络传输时间。
+用仓库的[安装流程测试](../../scripts/runtime/tests/test_install_flow.py)和命令替身复现了固定版本重启再次调用 `cargo build --release`。[sync.sh](../../scripts/runtime/sync.sh)在锁内构建 7 个目标，分别是 `lgi`、`linggan-api`、`linggan-worker`、`linggan-media-worker`、`linggan-ai-worker`、`linggan-readiness-probe` 和 `linggan-topic-g4-shadow`。调用 Cargo 不一定触发重链接。12 月 18 日约 2.5 分钟的不可用窗口只代表一次事故。
 
-### 2.4 `PERF-04`（P1）：`launch.sh` 重启路径耦合 `cargo build --release`
+运行身份记录完整 SHA，[前端准备脚本](../../scripts/runtime/prepare-web.sh)已按传入的短 SHA 复用产物。身份文件没有逐个证明二进制版本。[安装脚本](../../scripts/runtime/install.sh)在同步新版前停服，同版本复用不能消除新版本首次构建窗口。数据库不可达时 [health](../../apps/api/src/local_web.rs) 仍可返回 HTTP 200。
 
-- **代码事实**：[launch.sh](../../scripts/runtime/launch.sh) 每次启动服务（包括 launchd 异常拉起或 `install.sh` 刚编完后的首次启动）都会复制并执行 [sync.sh](../../scripts/runtime/sync.sh)，后者在全局 `.sync.lock` 下对 6 个 release 二进制再次执行 `cargo build --release`。
-- **线上实证（2026-12-18）**：`install.sh` 已完成编译并启动服务后，launchd 拉起 `local-runtime` / `patrol-worker` / `media-worker` 时因环境变量差异再次触发 `linggan_api` release 重链接，造成 **~2.5 分钟** `/health` 返回连接拒绝。
+### 3.4 前端体积和隔离测试 · PERF-05
 
-### 2.5 `PERF-05`（P2）：前端重页主块与近 300 份迁移重放开销
+按锁文件安装，Node 24.13.0 执行 `npm --prefix apps/web run build`。表内为 Vite 输出的十进制 kB。两次都有四个页面块和一个公共入口超过 200 kB。原报告部分数值与原基线复跑不同，以下采用复跑结果。
 
-- **前端打包实测（`vite build` on `44ffb3cb`）**：
+| JS | 原基线 | 主干 | 主干 gzip |
+|---|---:|---:|---:|
+| 公共入口 | 364.41 | 366.41 | 115.37 |
+| WorkbenchPage | 267.47 | 268.64 | 77.73 |
+| TopicsPage | 251.27 | 251.45 | 74.71 |
+| EvidencePage | 236.86 | 238.13 | 80.33 |
+| CliPage | 212.91 | 212.91 | 40.08 |
 
-| Chunk | 原始体积 | Gzip 体积 | 观察 |
-| --- | ---: | ---: | --- |
-| `dist/index-*.js` | 366.41 kB | 115.38 kB | React / Router / Query 等公共入口，体积合理 |
-| `dist/WorkbenchPage-*.js` | 268.64 kB | 77.73 kB | 偏重（含 `WorkbenchPage.tsx` 1,602 行及多面板） |
-| `dist/TopicsPage-*.js` | 251.45 kB | 74.71 kB | 偏重（`topicOverview` + `engine` + `topicDialogs` 共 8,513 行） |
-| `dist/EvidencePage-*.js` | 237.27 kB | 79.99 kB | 偏重（证据库主视图与多种阅读器打包在一起） |
-| `dist/CliPage-*.js` | 212.91 kB | 40.08 kB | 内联了 `virtual:cli-handbook` 全量 HTML/SVG |
-| `dist/OpsPage-*.js` | 160.36 kB | 48.02 kB | 中等 |
-| `dist/TargetsPage-*.js` | 160.17 kB | 47.48 kB | 中等 |
-| `dist/PatternWaves-*.js` | 71.88 kB | 21.52 kB | 仅用于背景 WebGL 动效（`ogl`），已懒加载 |
+[应用入口](../../apps/web/src/app/App.tsx)已有路由懒加载。单块体积不代表首次操作所需的全部下载。安装出现部分依赖的 Node 引擎版本提示，构建也有字体 URL 留到运行时解析的提示。构建成功不能证明字体或交互已验收。
 
-- **迁移重放开销**：`database/migrations/` 已累积 **294 份 SQL**，每次 `test-local-runtime-schema.sh` 新库 + 幂等复跑耗时约 **3 分钟**；每次隔离库集成测试均需将 294 份 SQL 拼装进单个字符串重放。
+历史约 3 分钟的记录涵盖新库逐文件迁移和幂等复跑。[隔离测试辅助函数](../../crates/storage-postgres/src/testing.rs)按调用方给出的 SQL 一次执行。两种计时边界不同，尚无单次夹具初始化加速倍数的证据。
 
----
+## 4. 代码质量与架构债证据
 
-## 3. 代码质量与架构债审查（ARCH-01 ~ ARCH-06）
+### 4.1 API 的数据库边界 · ARCH-01
 
-| 编号 | 级别 | 问题摘要 | 核心指标 |
-| --- | --- | --- | --- |
-| `ARCH-01` | **P0** | `apps/api` 与 `apps/worker` 分层规则不对称，Web 层存在大量直连 SQL | **203 处**生产 `sqlx::query` 散落于 29 个 API 文件 |
-| `ARCH-02` | **P0** | 双 Mega-Crate（14.2 万行）与双空壳 Crate（24 行）严重失衡 | `intelligence` 86.6k + `evidence` 55.6k vs `domain` 20 + `observation` 4 |
-| `ARCH-03` | **P1** | 迁移台账在 3 个文件手工重复维护（2,049 行），且存在重号 `0064`/`0065` | 每次改 schema 必碰 3 文件，多 PR 极易冲突 |
-| `ARCH-04` | **P1** | 后端与前端均存在一批 2,000~4,050 行的“上帝文件” | 后端 Top 6 合计 18,750 行；前端 `topics/` 3 文件合计 8,513 行 |
-| `ARCH-05` | **P1** | Workspace 级 `cargo clippy` 无法运行（317 条生产诊断，158 处 `too_many_lines` 报错） | 只能靠单模块脚本局部兜底，其余模块持续腐化 |
-| `ARCH-06` | **P2** | 前端缺少组件/区块级 `ErrorBoundary`，以及 #778 后遗留配置待收尾 | 单卡片数据异常可导致整页崩溃；旧环境变量待核对 |
+[架构检查](../../scripts/check-crate-architecture.mjs)已禁止 worker 的生产依赖引入 sqlx。API 未受此限。两个版本的 API 在排除测试并展开宏后均为 **217 处、29 个文件**，其中 `query` 84、`query_as` 46、`query_scalar` 87。仅计显式 sqlx 调用，含事务控制语句，不能据此估算数据库负载。
 
-### 3.1 `ARCH-01`（P0）：`apps/api` 直连 SQL 破坏“领域 crate 拥有不变量”边界
+以下路径相对 `apps/api/src/local_web/`，同一前缀下的子模块省略目录及 `.rs`。两版逐文件数量相同。
 
-- **规则不对称**：[check-crate-architecture.mjs](../../scripts/check-crate-architecture.mjs) 已禁止 `apps/worker` 在生产依赖中引入 `sqlx`，理由明确写着 *“SQL invariants live in domain crates”*；但对 `apps/api` 没有任何限制。
-- **代码实测分布**（排除测试与夹具，共 **203 处** `sqlx::query` 分布在 29 个文件）：
-  - **认证与团队管理（67 处）**：`ops_auth.rs`（24）、`ops_auth/administration.rs`（14）、`ops_auth/offboarding.rs`（13）、`ops_auth/access.rs`（8）、`ops_auth/cli.rs`（8）
-  - **运营台账写入与同步（65 处）**：`ops_native_api.rs`（35）、`ops_sync_api.rs`（14）、`ops_publication_operator_edit.rs`（7）、`ops_imported_account_{device,status}.rs`（6）、`ops_api.rs`（3）
-  - **采集与工单接口（30 处）**：`collection_management_api.rs`（8）、`collection_run_api*.rs`（8）、`collection_control_{rule,surface}_view.rs`（9）、`browser_station/media.rs`（4）、`collection_shell_api.rs`（1）
-  - **单篇任务与 CLI 范围（23 处）**：`note_jobs.rs`（10）、`note_jobs/{scope,targets,worker}.rs`（13）
-  - **其余（18 处）**：`research_dossier*.rs`（8）、`creation_members.rs`（7）、`content_workbench_private_review.rs`（5）、`material_projection.rs`（2）、`topic_map.rs`（1）
-- **危害**：HTTP 路由校验、JSON 序列化、鉴权与数据库事务/SQL 逻辑强耦合，既无法被 `apps/worker` 或 `apps/cli` 复用，又使 `apps/api` 难以做轻量单测。
+| 领域 | 文件和调用数 | 合计 |
+|---|---|---:|
+| 鉴权和成员管理 | ops_auth 25、administration 14、offboarding 13、access 8、cli 8 | 68 |
+| 运营 | ops_native_api 35、ops_sync_api 14、ops_publication_operator_edit 7、ops_imported_account_device 3、ops_imported_account_status 3、ops_api 3 | 65 |
+| 采集与工位 | collection_management_api 8、collection_run_api 6、keyword_runs 2、collection_control_rule_view 5、collection_control_surface_view 4、browser_station 1、browser_station/media 4、collection_shell_api 1 | 31 |
+| 单篇任务 | note_jobs 10、scope 4、targets 5、worker 4 | 23 |
+| 其他 | ../local_web.rs 4、creators 10、creation_members 7、research_dossier 5、material_projection 2、topic_map 2 | 30 |
 
-### 3.2 `ARCH-02`（P0）：双 Mega-Crate 膨胀与双空壳 Crate 失衡
+原计数漏掉 [creators](../../apps/api/src/local_web/creators.rs) 等生产代码，同时把 [private_review](../../apps/api/src/local_web/content_workbench_browser_tests.rs) 等测试模块算进生产。[ops_auth](../../apps/api/src/local_web/ops_auth.rs) 的测试模块之后仍有会话写入，遇到首个 `#[cfg(test)]` 就截断会漏计。迁移鉴权和原生台账两组全部调用后，按当前快照推算还剩 217 − 68 − 35 = 114 处。
 
-- **代码事实**：
-  - `crates/intelligence`（**86,579 行**，38 个顶层模块）同时承载了：AI 基础设施（`ai_foundation`、`pi_*`、`model_*`）、评论研究（`comment_*`）、主题图谱（`topic_map*`、`topic_catalog`）、内容工作台与资产（`content_workbench*`、`creation_assets`）、运营台账（`ops_ledger`、`ops_content_lens`）、洞察（`insights`）、运维就绪告警（`automation_readiness`）——**至少 7 个独立限界上下文挤在同一个 crate 中**。
-  - `crates/evidence`（**55,617 行**，75 个顶层模块）同时承载了采集调度/工单租约、入库与媒体处理、创作者发现、证据读取投影与诊断。
-  - 与之形成鲜明对比的是：`crates/domain` 仅 **20 行**（[crates/domain/src/lib.rs](../../crates/domain/src/lib.rs)），`crates/observation` 仅 **4 行**（[crates/observation/src/lib.rs](../../crates/observation/src/lib.rs)）。
-- **危害**：改任意一行洞察 SQL 或工作台逻辑，都必须重新编译整座 8.6 万行的 `linggan-intelligence` 及其下游 `linggan-api` / `linggan-worker`（实测部署机单次 release 重编 `linggan-api` 耗时 3~4 分钟），极大拖慢研发与发版速度。
+### 4.2 包结构与大文件 · ARCH-02、ARCH-04
 
-### 3.3 `ARCH-03`（P1）：三处重复维护的迁移台账与历史重号
+`intelligence` 同时承载 AI、评论、图谱、洞察、工作台和运营等逻辑。`evidence` 集中管理采集、租约、媒体和读取投影。原报告的包规模采用文件筛选，仍混有内联测试，不能当作精确生产行数。下表保留可核对的文件总行数。
 
-- **代码事实**：每新增 1 份 SQL 迁移，开发者必须手工同步修改以下 3 处（总计 **2,049 行**），且需精确复制 64 位 SHA-256：
-  1. [scripts/local-runtime.sh](../../scripts/local-runtime.sh)（815 行）
-  2. [apps/api/src/local_web/full_schema_fixture.rs](../../apps/api/src/local_web/full_schema_fixture.rs)（690 行）
-  3. [crates/evidence/tests/support/material_fixture.rs](../../crates/evidence/tests/support/material_fixture.rs)（544 行）
-- **历史瑕疵**：`database/migrations/` 中存在 `0064` 与 `0065` 两对重复编号前缀（均已上线，不可改名，只能靠唯一清单显式固定顺序）。
-- **危害**：任何两个并行开发且涉及建表/建视图的 PR 都会在 3 个注册文件上 100% 发生合并冲突，并极易因改完 SQL 忘记更新 SHA-256 导致 CI 失败。
+| 文件或目录 | 原基线 | 主干 | 首先要厘清的职责 |
+|---|---:|---:|---|
+| apps/api/src/local_web.rs | 4,050 | 4,062 | 路由、健康状态、静态资源、错误映射 |
+| crates/evidence/src/collection_control.rs | 3,885 | 3,885 | 规则、状态转换、读写与内联测试 |
+| crates/evidence/src/acquisition_chain.rs | 3,735 | 3,735 | 采集链路和状态转换 |
+| apps/api/src/local_web/ops_native_api.rs | 3,234 | 3,234 | HTTP 适配与台账事务 |
+| crates/evidence/src/dispatch.rs | 2,900 | 2,900 | 派发、租约条件与诊断 |
+| crates/evidence/src/work_order_lease.rs | 1,946 | 1,946 | 租约状态机和内联测试 |
+| topics 下 topicOverview、engine、topicDialogs 三文件 | 8,513 | 8,519 | 页面状态、公共业务函数和对话框渲染 |
 
-### 3.4 `ARCH-04`（P1）：巨型“上帝文件”热点清单
+[domain](../../crates/domain/src/lib.rs) 的 20 行含 `KnowledgeState` 和测试，已有纯领域依赖限制。[observation](../../crates/observation/src/lib.rs) 的 4 行含占位常量。复核未找到二者的外部生产调用。拆包前还需区分增量编译和最终链接成本。
 
-**后端生产文件 Top 6（单文件 ≥ 1,900 行）**：
+### 4.3 迁移清单 · ARCH-03
 
-| 文件 | 生产行数 | 核心问题 |
-| --- | ---: | --- |
-| [apps/api/src/local_web.rs](../../apps/api/src/local_web.rs) | 4,050 | 含 118 个子模块声明、96 个顶层函数、38 条直接路由；混杂路由装配、健康检查、中间件、静态前端托管、错误转换与通用状态 |
-| [crates/evidence/src/collection_control.rs](../../crates/evidence/src/collection_control.rs) | 3,885 | 采集控制规则、状态切换、查询与写回全部集中于单文件 |
-| [crates/evidence/src/acquisition_chain.rs](../../crates/evidence/src/acquisition_chain.rs) | 3,735 | 采集链路状态机与多处 `#[allow(clippy::too_many_arguments, clippy::too_many_lines)]` |
-| [apps/api/src/local_web/ops_native_api.rs](../../apps/api/src/local_web/ops_native_api.rs) | 3,234 | 运营台账全部原生写接口 + 35 处直连 SQL 混杂 |
-| [crates/evidence/src/dispatch.rs](../../crates/evidence/src/dispatch.rs) | 2,900 | 派发策略、租约校验与诊断查询混杂 |
-| [crates/evidence/src/work_order_lease.rs](../../crates/evidence/src/work_order_lease.rs) | 1,946 | 工单租约核心状态机过大 |
+| 口径 | 原基线 | 主干 |
+|---|---:|---:|
+| [生产脚本](../../scripts/local-runtime.sh)注册的 SQL | 294 | 295 |
+| [API 夹具](../../apps/api/src/local_web/full_schema_fixture.rs)嵌入的 SQL / 字面摘要 | 275 / 244 | 276 / 245 |
+| [material 历史夹具](../../crates/evidence/tests/support/material_fixture.rs)嵌入的 SQL / 字面摘要 | 138 / 70 | 138 / 70 |
 
-**前端生产文件 Top 5（单文件 ≥ 1,200 行）**：
+生产脚本执行时计算 SHA-256。[仓库测试](../../scripts/check-repo-invariants.test.mjs)明确允许两份夹具注册不同子集。#781 新增 0300 时未修改 material 夹具。[配对测试](../../apps/api/src/local_web/browser_station/tests.rs)还会单独追加 0254，若全量填充 API 夹具会重复建列。历史 0064、0065 各有两个同前缀文件，需保留现有顺序。
 
-| 文件 | 生产行数 | 核心问题 |
-| --- | ---: | --- |
-| [apps/web/src/pages/topics/topicOverview.tsx](../../apps/web/src/pages/topics/topicOverview.tsx) | 3,040 | 主题总览、指标卡、列表、筛选与交互逻辑高度耦合 |
-| [apps/web/src/pages/topics/engine.tsx](../../apps/web/src/pages/topics/engine.tsx) | 2,793 | 主题引擎状态编排、异步轮询与动作回调集中在单文件 |
-| [apps/web/src/pages/topics/topicDialogs.tsx](../../apps/web/src/pages/topics/topicDialogs.tsx) | 2,680 | 多个复杂弹窗混放同一文件，难以按需懒加载 |
-| [apps/web/src/pages/workbench/WorkbenchPage.tsx](../../apps/web/src/pages/workbench/WorkbenchPage.tsx) | 1,602 | 创作工作台主壳与业务区耦合 |
-| [apps/web/src/pages/ops/LedgerPage.tsx](../../apps/web/src/pages/ops/LedgerPage.tsx) | 1,202 | 运营台账表格、筛选、批量同步操作混在单组件 |
+旧库升级还涉及 0107 前置准备和 0298 对账停点。[主干启动检查](https://github.com/Himog0921/linggan-intelligence/blob/c18b3f4f/scripts/runtime/sync.sh#L87-L103)只为唯一缺项 0299 放行。停在 0298 的旧库直接配含 0300 的版本会同时缺两项，不能据此绕过 0299 的独立清理授权。
 
-### 3.5 `ARCH-05`（P1）：Clippy 工作区门禁断层与 `result_large_err`
+### 4.4 Clippy · ARCH-05
 
-- `Cargo.toml` 虽设 `too_many_lines = "deny"`，但历史积累的 **158 个超长函数**（`intelligence` 74、`evidence` 58、`api` 24、`worker` 2）导致工作区级 `cargo clippy` 直接报错退出，团队只能被迫写模块白名单脚本（[check-insights-clippy.mjs](../../scripts/check-insights-clippy.mjs)）局部守门。
-- 另有 **6 处 `clippy::result_large_err`**（错误枚举过大导致每次 `Result` 返回都在栈上拷贝大结构体）及 **11 处**生产代码中的 `#[allow(clippy::too_many_arguments)]` / `too_many_lines` 豁免。
+Rust 1.95.0，工作区生产目标，按编译器 JSON 的 warning 和 error 诊断计数。为取得完整清单只在统计命令中降低超长函数诊断级别，仓库仍保留 `deny`。
 
-### 3.6 `ARCH-06`（P2）：前端局部容错缺失与退役配置核对
+```sh
+cargo clippy --workspace --lib --bins --offline --locked --message-format=json -- -W clippy::too_many_lines
+```
 
-- **无组件级 `ErrorBoundary`**：`apps/web/src/` 中仅在路由顶层配置了 `errorElement: <PageLoadFailure />`，未对高复杂度的主内容区/抽屉/弹窗设置区块级 `ErrorBoundary`；单个卡片渲染异常会导致整个路由视图跳走。
-- **#778 后运维环境核对**：#778 已通过 `0299_retire_weekly_selection.sql` 退役旧周选体系并上线洞察一期；需在下一次发版时清理部署机 `.env` 中不再使用的旧开关（如 `LINGGAN_OPPORTUNITY_CARD`、`LINGGAN_OPPORTUNITY_V2`），避免运维排查时误判。
+| 包 | 原诊断 | 原超长函数 | 主干诊断 | 主干超长函数 |
+|---|---:|---:|---:|---:|
+| intelligence | 127 | 74 | 128 | 75 |
+| evidence | 127 | 58 | 128 | 59 |
+| api | 55 | 24 | 55 | 25 |
+| worker | 8 | 2 | 8 | 2 |
+| 其余生产目标 | 0 | 0 | 0 | 0 |
+| **合计** | **317** | **158** | **319** | **161** |
 
----
+主干新增超长函数诊断落在 `material_admission.rs`、`source_usage.rs` 和 `public_access.rs`，`collection_management_api.rs` 少一条类型复杂度诊断。6 条 `result_large_err` 来自 API 的 Axum Response，其中 research_dossier 5 条、topic_map 1 条。未测得热路径拷贝成本。
 
-## 4. 证据边界说明
+worker、API 仅有二进制目标。原验收命令指定 `--lib` 会报错，worker 仅删除该选项又会被依赖包的历史诊断阻断。应按包使用 `--bins --no-deps`，保留[洞察的全目标检查](../../scripts/check-insights-clippy.mjs)。
 
-- **本报告 100% 静态/本地实测核验项**：全仓代码行数、Crate 依赖规则、`apps/api` 直连 SQL 统计、14 处 `SET LOCAL jit = off` 分布、3 处 `CompressionLayer` 分布、294 份迁移与 3 处台账统计、`cargo clippy --workspace --lib --bins` 317 条诊断分布、`apps/web` `eslint` 0 告警与 `vite build` 真实 chunk 体积。
-- **引用历史线上实测项**：部署机 `gongyongdeMac-mini.local` 磁盘 96%（剩余 8.5 GiB）、`decisions.sql` 关 JIT 提速 41.7x~47.4x、`launch.sh` 重启重编耗时 ~2.5 分钟、`api.err.log` 间歇 `statement timeout`，均取自 2026-12-15 与 2026-12-18 的实盘记录（2026-12-23 因 SSH 需重新认证，未对部署机执行新探针）。
+### 4.5 前端容错与退役配置 · ARCH-06
+
+路由已有 `PageLoadFailure`。[MaterialDeskLoadBoundary](../../apps/web/src/app/PageLoadFailure.tsx)已用于[工作台](../../apps/web/src/pages/workbench/WorkbenchPage.tsx)，可在材料区失败时保留编辑器。其他区域应按实际影响补齐。`env.example`、部署说明及运行脚本未找到仍有效的 `LINGGAN_OPPORTUNITY_CARD`、`LINGGAN_OPPORTUNITY_V2` 配置，部署机实际环境未核实。
+
+## 5. 证据边界
+
+本次复核包含代码、前端构建、Clippy、预检和模拟重启。线上数字引用既有记录，未重新压测生产、重放数据库或测量真实停机时长。执行前在目标提交重新核对基线，保留旧记录和差异原因。所有优化门槛见[实施计划](../plans/active/perf-and-architecture-debt-remediation-2026-12-23.md)，文档合入不表示性能或部署验收通过。
