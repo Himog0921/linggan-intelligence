@@ -64,6 +64,7 @@ function executeFirstPopupRender(source, runtimeNotice) {
     '../linggan/browserConfig.js': { PUBLIC_BROWSER_ORIGIN: '' },
     '../linggan/runtimeActions.js': { LINGGAN_RUNTIME_ACTION: {} },
     '../linggan/controlReceipt.js': { requireControlReceipt() {} },
+    '../platforms/douyin/pageDetector.js': { extractDouyinContentId() { return null; } },
     '../shared/brandAssets.js': { BRAND_ASSETS: { banner: 'banner' }, getBrandAssetUrl() { return ''; } },
     '../themes/themeManager.js': { initThemeManager() {}, setTheme() {}, getCurrentTheme() { return 'default'; } },
     './utils.js': {
