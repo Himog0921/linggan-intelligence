@@ -218,19 +218,169 @@ function stripCfgTestItems(src) {
   return out;
 }
 
-function resolveModFile(currentFile, modName) {
-  const dir = path.dirname(currentFile);
-  const base = path.basename(currentFile, '.rs');
-  const candidates = (base === 'main' || base === 'lib' || base === 'mod')
-    ? [path.join(dir, `${modName}.rs`), path.join(dir, modName, 'mod.rs')]
-    : [path.join(dir, base, `${modName}.rs`), path.join(dir, base, modName, 'mod.rs')];
+function resolveModFile(baseDir, modName) {
+  const candidates = [
+    path.join(baseDir, `${modName}.rs`),
+    path.join(baseDir, modName, 'mod.rs'),
+  ];
   return candidates.find(candidate => existsSync(candidate)) ?? null;
+}
+
+function fileModuleBaseDir(file) {
+  const dir = path.dirname(file);
+  const base = path.basename(file, '.rs');
+  return (base === 'main' || base === 'lib' || base === 'mod') ? dir : path.join(dir, base);
+}
+
+// Extracts external module declarations and include! targets while tracking inline module
+// nesting (e.g. `mod outer { pub mod child; }` -> `<baseDir>/outer/child.rs`) and `#[path]`.
+function discoverChildTargets(file, prodWithStrings) {
+  const targets = [];
+  const fileDir = path.dirname(file);
+  const rootModDir = fileModuleBaseDir(file);
+
+  for (const match of prodWithStrings.matchAll(/\binclude!\s*\(\s*"([^"]+)"\s*\)/g)) {
+    const target = path.resolve(fileDir, match[1]);
+    if (existsSync(target)) targets.push(target);
+  }
+
+  // Token-scan braces and `#[path = "..."]` + `mod <name> ;|{` while skipping string literals.
+  const n = prodWithStrings.length;
+  let i = 0;
+  let depth = 0;
+  const inlineStack = []; // { dir, openDepth }
+  let pendingPathAttr = null; // { value, depth }
+
+  const currentModDir = () => (inlineStack.length ? inlineStack[inlineStack.length - 1].dir : rootModDir);
+
+  while (i < n) {
+    const ch = prodWithStrings[i];
+
+    // Skip raw/regular string literals so braces or `mod` inside strings do not confuse scope.
+    if (
+      (ch === 'r' && (prodWithStrings[i + 1] === '"' || prodWithStrings[i + 1] === '#'))
+      || ((ch === 'b' || ch === 'c') && prodWithStrings[i + 1] === 'r' && (prodWithStrings[i + 2] === '"' || prodWithStrings[i + 2] === '#'))
+    ) {
+      if (ch === 'b' || ch === 'c') i++;
+      i++;
+      let hashes = 0;
+      while (i < n && prodWithStrings[i] === '#') { hashes++; i++; }
+      if (prodWithStrings[i] === '"') {
+        i++;
+        const closeSeq = `"${'#'.repeat(hashes)}`;
+        const end = prodWithStrings.indexOf(closeSeq, i);
+        i = end === -1 ? n : end + closeSeq.length;
+        continue;
+      }
+      continue;
+    }
+    if (ch === '"' || ((ch === 'b' || ch === 'c') && prodWithStrings[i + 1] === '"')) {
+      if (ch !== '"') i++;
+      i++;
+      while (i < n) {
+        if (prodWithStrings[i] === '\\' && i + 1 < n) { i += 2; continue; }
+        if (prodWithStrings[i] === '"') { i++; break; }
+        i++;
+      }
+      continue;
+    }
+    if (ch === "'" && (prodWithStrings[i + 1] === '\\' || (i + 2 < n && prodWithStrings[i + 2] === "'"))) {
+      i++;
+      if (prodWithStrings[i] === '\\' && i + 1 < n) {
+        i += 2;
+        while (i < n && prodWithStrings[i] !== "'" && prodWithStrings[i] !== '\n') i++;
+      } else {
+        i++;
+      }
+      if (prodWithStrings[i] === "'") i++;
+      continue;
+    }
+
+    // Capture #[path = "..."] attribute before a mod declaration.
+    if (ch === '#' && prodWithStrings[i + 1] === '[') {
+      const slice = prodWithStrings.slice(i);
+      const pathMatch = slice.match(/^#\s*\[\s*path\s*=\s*"([^"]+)"\s*\]/);
+      if (pathMatch) {
+        pendingPathAttr = { value: pathMatch[1], depth };
+        i += pathMatch[0].length;
+        continue;
+      }
+    }
+
+    if (ch === '{') {
+      depth++;
+      i++;
+      continue;
+    }
+    if (ch === '}') {
+      while (inlineStack.length && inlineStack[inlineStack.length - 1].openDepth === depth) {
+        inlineStack.pop();
+      }
+      if (depth > 0) depth--;
+      i++;
+      continue;
+    }
+
+    // Match keyword `mod <ident> (; | {)` at identifier boundary.
+    if (
+      prodWithStrings.startsWith('mod', i)
+      && (i === 0 || !/[A-Za-z0-9_]/.test(prodWithStrings[i - 1]))
+      && (i + 3 >= n || !/[A-Za-z0-9_]/.test(prodWithStrings[i + 3]))
+    ) {
+      const rest = prodWithStrings.slice(i);
+      const modMatch = rest.match(/^mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*([;{])/);
+      if (modMatch) {
+        const modName = modMatch[1];
+        const term = modMatch[2];
+        const pathAttr = (pendingPathAttr && pendingPathAttr.depth === depth) ? pendingPathAttr.value : null;
+        pendingPathAttr = null;
+        i += modMatch[0].length;
+        const pathBaseDir = inlineStack.length ? inlineStack[inlineStack.length - 1].dir : fileDir;
+        if (term === ';') {
+          const target = pathAttr
+            ? path.resolve(pathBaseDir, pathAttr)
+            : resolveModFile(currentModDir(), modName);
+          if (target && existsSync(target)) targets.push(target);
+        } else {
+          depth++;
+          const nextDir = pathAttr
+            ? path.resolve(pathBaseDir, pathAttr)
+            : path.join(currentModDir(), modName);
+          inlineStack.push({ dir: nextDir, openDepth: depth });
+        }
+        continue;
+      }
+    }
+
+    // Clear stale #[path] if a semicolon closes an unrelated item.
+    if (ch === ';' && pendingPathAttr && pendingPathAttr.depth === depth) {
+      pendingPathAttr = null;
+    }
+
+    i++;
+  }
+
+  return targets;
 }
 
 function collectApiProdModuleFiles(root) {
   const entries = ['apps/api/src/main.rs', 'apps/api/src/lib.rs']
     .map(rel => path.join(root, rel))
     .filter(full => existsSync(full));
+
+  // Cargo auto-discovers binary targets under apps/api/src/bin/*.rs and apps/api/src/bin/*/main.rs.
+  const binDir = path.join(root, 'apps/api/src/bin');
+  if (existsSync(binDir)) {
+    for (const entry of readdirSync(binDir, { withFileTypes: true })) {
+      if (entry.isFile() && entry.name.endsWith('.rs')) {
+        entries.push(path.join(binDir, entry.name));
+      } else if (entry.isDirectory()) {
+        const binMain = path.join(binDir, entry.name, 'main.rs');
+        if (existsSync(binMain)) entries.push(binMain);
+      }
+    }
+  }
+
   const visited = new Set();
   const queue = [...entries];
   while (queue.length) {
@@ -238,19 +388,8 @@ function collectApiProdModuleFiles(root) {
     if (visited.has(file) || !existsSync(file)) continue;
     visited.add(file);
     const prodWithStrings = stripCommentsAndOptionallyStrings(stripCfgTestItems(readFileSync(file, 'utf8')), false);
-    const dir = path.dirname(file);
-    for (const match of prodWithStrings.matchAll(/#\s*\[\s*path\s*=\s*"([^"]+)"\s*\][\s\S]{0,160}?\bmod\s+[A-Za-z_][A-Za-z0-9_]*\s*;/g)) {
-      const target = path.resolve(dir, match[1]);
-      if (existsSync(target)) queue.push(target);
-    }
-    for (const match of prodWithStrings.matchAll(/\binclude!\s*\(\s*"([^"]+)"\s*\)/g)) {
-      const target = path.resolve(dir, match[1]);
-      if (existsSync(target)) queue.push(target);
-    }
-    const prodClean = stripCommentsAndOptionallyStrings(prodWithStrings, true);
-    for (const match of prodClean.matchAll(/\bmod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;/g)) {
-      const target = resolveModFile(file, match[1]);
-      if (target) queue.push(target);
+    for (const target of discoverChildTargets(file, prodWithStrings)) {
+      queue.push(target);
     }
   }
   return [...visited].sort();

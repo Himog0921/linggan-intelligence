@@ -162,6 +162,47 @@ test('apps/api direct sqlx ratchet rejects new files, per-file growth, and cross
   }
 });
 
+test('apps/api direct sqlx ratchet discovers inline-module children and auto-discovered bin targets', () => {
+  // Case A: inline module `mod outer { pub mod child; }` -> apps/api/src/outer/child.rs
+  const inlineRoot = mkdtempSync(join(tmpdir(), 'linggan-api-sql-inline-'));
+  try {
+    mkdirSync(join(inlineRoot, 'apps/api/src/outer'), { recursive: true });
+    writeFileSync(
+      join(inlineRoot, 'apps/api/src/main.rs'),
+      'mod outer {\n  pub mod child;\n}\nfn main() {}\n',
+    );
+    writeFileSync(
+      join(inlineRoot, 'apps/api/src/outer/child.rs'),
+      'pub fn hidden() { let _ = sqlx::query("SELECT 1"); }\n',
+    );
+    const stats = countApiDirectSql(inlineRoot);
+    assert.equal(stats.total, 1);
+    assert.equal(stats.files['apps/api/src/outer/child.rs']?.total, 1);
+    const errors = checkApiDirectSqlRatchet(inlineRoot, {});
+    assert.ok(errors.some(e => e.includes('apps/api/src/outer/child.rs') && e.includes('new apps/api production file')));
+  } finally {
+    rmSync(inlineRoot, { recursive: true, force: true });
+  }
+
+  // Case B: Cargo auto-discovered binary apps/api/src/bin/new_tool.rs
+  const binRoot = mkdtempSync(join(tmpdir(), 'linggan-api-sql-bin-'));
+  try {
+    mkdirSync(join(binRoot, 'apps/api/src/bin'), { recursive: true });
+    writeFileSync(join(binRoot, 'apps/api/src/main.rs'), 'fn main() {}\n');
+    writeFileSync(
+      join(binRoot, 'apps/api/src/bin/new_tool.rs'),
+      'fn main() { let _ = sqlx::query("SELECT 1"); }\n',
+    );
+    const stats = countApiDirectSql(binRoot);
+    assert.equal(stats.total, 1);
+    assert.equal(stats.files['apps/api/src/bin/new_tool.rs']?.total, 1);
+    const errors = checkApiDirectSqlRatchet(binRoot, {});
+    assert.ok(errors.some(e => e.includes('apps/api/src/bin/new_tool.rs') && e.includes('new apps/api production file')));
+  } finally {
+    rmSync(binRoot, { recursive: true, force: true });
+  }
+});
+
 test('repository apps/api direct SQL matches the recorded ratchet baseline', () => {
   const repoRoot = fileURLToPath(new URL('../', import.meta.url));
   const stats = countApiDirectSql(repoRoot);
