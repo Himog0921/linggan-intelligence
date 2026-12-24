@@ -65,7 +65,8 @@ pub async fn reply_with_author(
         "commentId":id,
         "noteId":note,
         "rootCommentId":parent_comment_id,
-        "parentCommentId":parent_comment_id,
+        "replyToCommentId":parent_comment_id,
+        "replyTargetSource":"platform_comment_id",
         "text":body,
     });
     if let Some(author_id) = author_id {
