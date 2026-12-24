@@ -83,8 +83,9 @@ pub(super) async fn seed(db: &Database, path: &str) -> serde_json::Value {
             fixture::dossier::fixture::submit_package(db, "comments", json!({"contentExternalId":parent["external"]}),
                 json!({"kind":"comment","sourceObject":{"platform":"xhs","type":"content","externalId":parent["external"]},
                     "payload":{"commentId":parent_id,"noteId":parent["external"],"text":parent_comment["body"]}})).await;
-            payload["parentCommentId"] = json!(parent_id);
             payload["rootCommentId"] = json!(parent_id);
+            payload["replyToCommentId"] = json!(parent_id);
+            payload["replyTargetSource"] = json!("platform_comment_id");
         } else {
             assert_eq!(parent_comment["state"], "not_applicable", "private review requires complete original context");
         }
