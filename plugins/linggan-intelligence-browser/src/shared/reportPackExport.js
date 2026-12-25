@@ -2,7 +2,7 @@ import JSZip from 'jszip';
 import { notePublicCommentCount } from '../db/recordNormalization.js';
 import { commentThreads, site } from '../dashboard/libraryReview.js';
 import { cleanDisplayBodyText, escapeHtml, getHashtagsForItem, normalizeUrl } from '../dashboard/utils.js';
-import { formatNoteMarkdown } from './markdownExport.js';
+import { formatDirectReplyTarget, formatNoteMarkdown } from './markdownExport.js';
 import { computeEngagementRatios, formatRatioPercent } from './engagementMetrics.js';
 import { sanitizePathSegment } from '../content/mediaDownloadUtils.js';
 
@@ -298,6 +298,7 @@ export async function buildOfflineHtmlReportZip(entries = [], {
     for (const thread of threads) {
       if (emitted >= maxComments) break;
       const p = thread.parent;
+      const threadMap = new Map([p, ...thread.children].filter(Boolean).map(row => [row.commentId, row]));
       const gapBadge = thread.coverage?.missing > 0
         ? ` <span class="pill">缺 ${thread.coverage.missing} 条回复</span>`
         : '';
@@ -309,9 +310,8 @@ export async function buildOfflineHtmlReportZip(entries = [], {
       const replyHtmlParts = [];
       for (const reply of thread.children) {
         if (emitted >= maxComments) break;
-        const replyTarget = reply.replyToUserName || reply.replyToNickname
-          ? ` 回复 @${escapeHtml(reply.replyToUserName || reply.replyToNickname)}`
-          : '';
+        const directTarget = formatDirectReplyTarget(reply, threadMap);
+        const replyTarget = directTarget ? ` · ${escapeHtml(directTarget)}` : '';
         replyHtmlParts.push(
           `<div class="c-row"><div class="c-head">${escapeHtml(reply.author || reply.authorName || '未知作者')}${replyTarget} · <span class="num">赞 ${escapeHtml(formatCount(reply.likes))}</span> · ${escapeHtml(formatTime(reply.publishedAt, reply.publishedAtText))}</div><div>${escapeHtml(reply.text || '（无文字）')}</div></div>`,
         );

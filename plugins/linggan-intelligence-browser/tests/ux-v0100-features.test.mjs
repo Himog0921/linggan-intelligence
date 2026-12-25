@@ -149,7 +149,10 @@ test('Douyin collection batches exclude sidebar links, including explicitly pick
     location: { href: 'https://www.douyin.com/mix/123', pathname: '/mix/123', search: '' },
   };
   globalThis.document = {
-    querySelector: () => null,
+    querySelector: selector => selector.includes('[role="tab"]')
+      ? { getAttribute: () => 'sidebar-panel' }
+      : null,
+    getElementById: () => ({ querySelectorAll: () => [sidebar] }),
     querySelectorAll: selector => {
       if (selector.includes('mix-list')) return [collectionList];
       if (selector.includes('/video/')) return [sidebar, inList];
@@ -160,7 +163,7 @@ test('Douyin collection batches exclude sidebar links, including explicitly pick
     const ids = async options => (await discoverDouyinBatchTargets(options)).map(work => work.awemeId);
     assert.deepEqual(await ids({ maxCount: 1 }), [id]);
     assert.deepEqual(await ids({ pickedIds: [otherId, id] }), [id]);
-    globalThis.document.querySelectorAll = () => [];
+    globalThis.document.querySelectorAll = selector => selector.includes('/video/') ? [sidebar] : [];
     const preflight = runDouyinSelectorPreflight('dy_batchVideos', {
       document: globalThis.document, win: globalThis.window,
     });
@@ -169,6 +172,27 @@ test('Douyin collection batches exclude sidebar links, including explicitly pick
     globalThis.document = formerDocument;
     globalThis.window = formerWindow;
   }
+});
+
+test('Douyin likes preflight requires the likes panel, including while published posts are still visible', () => {
+  const win = { location: {
+    href: 'https://www.douyin.com/user/self?showTab=like', pathname: '/user/self', search: '?showTab=like',
+  } };
+  let activeLabel = '作品';
+  const panel = {};
+  const profile = {
+    querySelector: () => ({ textContent: activeLabel, getAttribute: () => 'active-profile-list' }),
+    contains: node => node === panel,
+  };
+  const document = {
+    querySelector: selector => selector === '[data-e2e="user-detail"]' ? profile : null,
+    getElementById: () => panel,
+    querySelectorAll: selector => selector === '[data-e2e="user-post-list"]' ? [{}] : [],
+  };
+  const check = () => runDouyinSelectorPreflight('dy_batchComments', { document, win }).ok;
+  assert.equal(check(), false);
+  activeLabel = '喜欢';
+  assert.equal(check(), true);
 });
 
 test('engagementMetrics computes factual ratios and preserves unknowns strictly', () => {
@@ -374,6 +398,23 @@ test('offline HTML distinguishes unreadable comments from an empty local result'
   assert.match(unreadable, /评论记录暂不可读/);
   assert.doesNotMatch(unreadable, /暂无评论记录/);
   assert.match(await html([]), /暂无评论记录/);
+});
+
+test('offline HTML preserves whether the direct reply target was confirmed', async () => {
+  const note = { noteId: 'xhs_reply_target', platform: 'xhs' };
+  const comments = [
+    { commentId: 'root', level: 1, author: '楼主', text: '第一条' },
+    { commentId: 'seen', rootCommentId: 'root', level: 2, replyToCommentId: 'root', text: '明确回复' },
+    { commentId: 'unknown', rootCommentId: 'root', level: 2, replyToUserName: '平台昵称', text: '只有昵称' },
+    { commentId: 'missing', rootCommentId: 'root', level: 2, replyToCommentId: 'other', text: '目标未采到' },
+  ];
+  const pack = await buildOfflineHtmlReportZip([{ note, comments }], { includeAssets: false });
+  const zip = await JSZip.loadAsync(await pack.blob.arrayBuffer());
+  const html = await zip.file('index.html').async('string');
+  assert.match(html, /回复 楼主/);
+  assert.match(html, /直接回复对象未确认 · 平台显示 平台昵称/);
+  assert.match(html, /直接回复对象未采到/);
+  assert.doesNotMatch(html, /回复 @平台昵称/);
 });
 
 test('browseRadar is opt-in by default, isolates items, and promotes cleanly as seed records', async () => {

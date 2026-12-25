@@ -89,6 +89,7 @@ export function summarizeDouyinComments(comments, {
 
 export const COMMENT_STOP_REASONS = {
   target_changed: '作品已切换', confirmed_empty: '页面已确认暂无评论',
+  explicit_empty_state: '页面已确认暂无评论',
   identity_uncertain: '评论标识缺失', reply_counts_unknown: '回复数待核对',
   count_mismatch: '数量待核对', total_unknown: '总数未知',
   cursor_stalled: '翻页停滞', no_new_comments: '连续两页无新增', pagination_unknown: '未确认末页',

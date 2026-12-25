@@ -4,7 +4,6 @@ import { repairReplies } from '../../shared/replyCoverage.js';
 import { parseCount, parseObservedCount, getHighQualityImageCandidates } from '../../shared/utils.js';
 import { normalizeXhsCommentId } from '../../db/recordNormalization.js';
 import { commentStore } from '../../db/commentStore.js';
-import { noteStore } from '../../db/noteStore.js';
 import { BATCH_CONFIG, COMMENT_DEPTH_MODE } from '../../shared/constants.js';
 import { reportProgress, sendToBackground } from '../../shared/messaging.js';
 import { LINGGAN_RUNTIME_ACTION } from '../../linggan/runtimeActions.js';
@@ -566,21 +565,9 @@ export async function collectComments({
         pageCount: result.publicCommentCount, partial: result.collectionState !== 'complete',
         stopReason: result.explicitEmptyState ? 'explicit_empty_state' : result.stopReason,
         rows: commentSample(result.comments || []),
+        // A full traversal reported through incremental delivery does not describe one local read.
+        ...(!incrementalBudget && { collectionReceipt: result.collectionReceipt }),
       });
-      // An incremental receipt covers traversal across runs, while this view describes one local read.
-      if (!incrementalBudget) {
-        const parentCount = result.comments.filter(row => row.level === 1).length;
-        await noteStore.recordCommentObservation(noteId, {
-          collectionRunId,
-          observedAt: Date.now(),
-          collectionReceipt: result.collectionReceipt,
-          partial: result.collectionState !== 'complete',
-          stopReason: result.stopReason,
-          uniqueCollectedCount: result.total,
-          parentCount,
-          replyCount: result.comments.length - parentCount,
-        });
-      }
     }
     if (emitReceipt) {
       result.lingganDelivery = await emitCollectorReceipt('comments', result, { platform: 'xhs', noteId, options: { maxTotal, maxSubComments, commentDepthMode, taskSpec } });

@@ -154,14 +154,25 @@ export function detectDouyinCollectionContext(win = globalThis.window) {
 
 const DOUYIN_COLLECTION_LIST = '[data-e2e="collection-list"], [data-e2e="mix-list"], [data-e2e="mix-video-list"]';
 
-export function resolveDouyinCollectionList(doc, context) {
-  const selectedTab = doc.querySelector?.('[role="tab"][aria-selected="true"][aria-controls]');
-  const panelId = selectedTab?.getAttribute('aria-controls');
-  const activePanel = panelId ? doc.getElementById(panelId) : null;
-  if (isVisibleCollectionList(activePanel)) return activePanel;
+const PROFILE_COLLECTION_TAB_LABEL = {
+  like: /喜欢|点赞/,
+  favorite: /收藏/,
+  compilation: /合集/,
+  record: /历史|记录/,
+};
 
-  const selector = context.isCollectionPage ? DOUYIN_COLLECTION_LIST : '[data-e2e="user-post-list"]';
-  return Array.from(doc.querySelectorAll?.(selector) || []).find(isVisibleCollectionList) || null;
+export function resolveDouyinCollectionList(doc, context) {
+  if (context.isCollectionPage) {
+    return Array.from(doc.querySelectorAll(DOUYIN_COLLECTION_LIST)).find(isVisibleCollectionList) || null;
+  }
+
+  const profileDetail = doc.querySelector('[data-e2e="user-detail"]');
+  const profile = profileDetail?.closest?.('main') || profileDetail || doc.querySelector('main');
+  const selectedTab = profile?.querySelector('[role="tab"][aria-selected="true"][aria-controls]');
+  if (!PROFILE_COLLECTION_TAB_LABEL[context.subSurface]?.test(selectedTab?.textContent || '')) return null;
+  const panelId = selectedTab.getAttribute('aria-controls');
+  const panel = panelId ? doc.getElementById(panelId) : null;
+  return isVisibleCollectionList(panel) && profile.contains(panel) ? panel : null;
 }
 
 function isVisibleCollectionList(node) {
