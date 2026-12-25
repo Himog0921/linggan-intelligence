@@ -1977,17 +1977,17 @@ async fn write_daily_report(
         None if report.expected_version.is_some() => {
             command.rejected(transaction, None, None, "ops_native_daily_not_found", StatusCode::CONFLICT).await
         }
-        Some((daily_ref, current)) => update_daily(transaction, &member, &report, &payload, daily_ref, current).await,
-        None => create_daily(transaction, &member, &report, &payload).await,
+        Some((daily_ref, current)) => update_daily(transaction, &command, &report, daily_ref, current).await,
+        None => create_daily(transaction, &command, &report).await,
     }
 }
 
 async fn create_daily(
     mut transaction: Transaction<'_, Postgres>,
-    member: &super::ops_auth::AuthenticatedMember,
+    command: &WriteCommand<'_>,
     report: &PreparedDailyReport,
-    payload: &[u8; 32],
 ) -> Result<(StatusCode, CommandReceipt), WriteError> {
+    let member = command.member;
     let daily_ref = Uuid::new_v4();
     sqlx::query(
         "INSERT INTO linggan_ops_daily_report \
@@ -2005,7 +2005,7 @@ async fn create_daily(
     .execute(&mut *transaction)
     .await
     .map_err(|_| WriteError::Unavailable)?;
-    let receipt = WriteCommand::new(report.request_id, "daily_report_record", member, payload).accepted(daily_ref, 1);
+    let receipt = command.accepted(daily_ref, 1);
     insert_receipt(&mut transaction, &receipt).await?;
     append_daily_revision(&mut transaction, report, member.member_ref, daily_ref, None, 1).await?;
     transaction.commit().await.map_err(|_| WriteError::Unavailable)?;
@@ -2014,12 +2014,12 @@ async fn create_daily(
 
 async fn update_daily(
     mut transaction: Transaction<'_, Postgres>,
-    member: &super::ops_auth::AuthenticatedMember,
+    command: &WriteCommand<'_>,
     report: &PreparedDailyReport,
-    payload: &[u8; 32],
     daily_ref: Uuid,
     current: i64,
 ) -> Result<(StatusCode, CommandReceipt), WriteError> {
+    let member = command.member;
     let next = current + 1;
     sqlx::query(
         "UPDATE linggan_ops_daily_report SET \
@@ -2038,8 +2038,7 @@ async fn update_daily(
     .execute(&mut *transaction)
     .await
     .map_err(|_| WriteError::Unavailable)?;
-    let receipt =
-        WriteCommand::new(report.request_id, "daily_report_record", member, payload).accepted(daily_ref, next);
+    let receipt = command.accepted(daily_ref, next);
     insert_receipt(&mut transaction, &receipt).await?;
     append_daily_revision(&mut transaction, report, member.member_ref, daily_ref, Some(current), next).await?;
     transaction.commit().await.map_err(|_| WriteError::Unavailable)?;
@@ -2136,7 +2135,8 @@ impl<'a> WriteCommand<'a> {
         Self { request_ref, command_kind, member, payload }
     }
 
-    // Check the session before replay, including invalid requests with a raw digest.
+    // Ordinary commands recheck the session before replay. Invalid input uses
+    // the separate raw-payload replay path in reject_invalid_input.
     // Transfers lock both members in UUID order first, then call check_replay directly.
     async fn begin(&self, database: &linggan_storage_postgres::Database) -> Result<WriteStart, WriteError> {
         let tx = database.pool().begin().await.map_err(|_| WriteError::Unavailable)?;
