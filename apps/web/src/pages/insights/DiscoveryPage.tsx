@@ -12,6 +12,7 @@ import { IntelligenceIcon } from '../../shared/IntelligenceIcon';
 import { SlowWaitHint } from '../../shared/SlowWaitHint';
 import * as api from './api';
 import { Filters } from './Filters';
+import { MaterialBrowser } from './Materials';
 import { Card, Moment, type Save } from './Notes';
 import { Original } from './Original';
 import { Overview } from './Overview';
@@ -68,7 +69,11 @@ export function DiscoveryPage() {
           const details = event.currentTarget.closest('details');
           details?.removeAttribute('open');
           details?.querySelector('summary')?.focus();
-          if (option?.ref !== d.ref) setParams({ domain_ref: d.ref }, { state: { changed: true } });
+          if (option?.ref !== d.ref) {
+            const next = new URLSearchParams({ domain_ref: d.ref });
+            if (params.get('materials') === 'true') next.set('materials', 'true');
+            setParams(next, { state: { changed: true } });
+          }
         }}>{d.name}</button>)}
     </nav>
   </DomainScopePicker>;
@@ -93,12 +98,13 @@ function Discovery({ domain, options }: { domain: string; options: Scope }) {
     void client.invalidateQueries({ queryKey: ['insights', 'domains'] });
   }, [client, denied]);
   const query = queryOf(params, domain);
-  const saved = isSaved(params);
+  const materials = params.get('materials') === 'true';
+  const saved = !materials && isSaved(params);
   const main = useRef<HTMLElement>(null);
   useEffect(() => {
     if (main.current) main.current.scrollTop = 0;
     if (document.scrollingElement) document.scrollingElement.scrollTop = 0;
-  }, [query, generation]);
+  }, [query, generation, materials]);
   function update(changes: Changes, replace = false) {
     const next = new URLSearchParams(params);
     next.set('domain_ref', domain);
@@ -114,10 +120,14 @@ function Discovery({ domain, options }: { domain: string; options: Scope }) {
       <div className={s.heading}>
         <h1>每日发现</h1>
         <ActionButton aria-pressed={saved} variant={saved ? 'ink' : 'outline'}
-          onClick={() => update({ ...clearFilters, bookmarked: saved ? null : 'true', featured: null, view: 'all' })}>
+          onClick={() => update({ ...clearFilters, materials: null, bookmarked: saved ? null : 'true', featured: null, view: 'all' })}>
           我的收藏
         </ActionButton>
-        <ActionButton onClick={() => update({ overview: 'true' })} aria-haspopup="dialog">
+        <ActionButton aria-pressed={materials} variant={materials ? 'ink' : 'outline'}
+          onClick={() => update({ materials: materials ? null : 'true' })}>
+          读者材料
+        </ActionButton>
+        <ActionButton onClick={() => update({ materials: null, overview: 'true' })} aria-haspopup="dialog">
           <IntelligenceIcon name="overview" size={16}/>数据概览
         </ActionButton>
       </div>
@@ -126,26 +136,26 @@ function Discovery({ domain, options }: { domain: string; options: Scope }) {
         : <ActionButton onClick={() => { update({}, true); setDenied(null); }}>刷新当前范围</ActionButton>}>
         当前访问权限已经变化，已停止展示旧内容。
       </InlineNotice> : <Feed key={domain + generation} query={query} generation={generation}
-        domain={domain} admin={options.admin} update={update} lost={setDenied} reload={() => reload(n => n + 1)}/>}
+        domain={domain} admin={options.admin} materials={materials} update={update} lost={setDenied} reload={() => reload(n => n + 1)}/>}
     </div>
   </main>;
 }
 
-function Feed({ domain, admin, query, generation, update, reload, lost }: {
+function Feed({ domain, admin, materials, query, generation, update, reload, lost }: {
   generation: number; lost: (error: Error) => void;
-  domain: string; admin: boolean; query: string; update: (changes: Changes, replace?: boolean) => void; reload: () => void;
+  domain: string; admin: boolean; materials: boolean; query: string; update: (changes: Changes, replace?: boolean) => void; reload: () => void;
 }) {
   const client = useQueryClient();
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const location = useLocation();
   const key = ['insights', 'feed', query, generation] as const;
-  const saved = isSaved(params);
+  const saved = !materials && isSaved(params);
   const [pending, setPending] = useState<Record<string, boolean>>({});
   const [error, setError] = useState<{ note: api.Note; reason: unknown }>();
   const sentinel = useRef<HTMLDivElement>(null);
   const feed = useInfiniteQuery({
-    queryKey: key,
+    queryKey: key, enabled: !materials,
     queryFn: ({ pageParam, signal }) => api.page(query, pageParam, signal),
     initialPageParam: null as string | null, getNextPageParam: last => last.next,
     gcTime: 0, networkMode: 'always', refetchOnReconnect: false,
@@ -157,7 +167,7 @@ function Feed({ domain, admin, query, generation, update, reload, lost }: {
   const overview = params.has('overview');
   const selected = items.find(note => note.ref === id);
   const { fetchNextPage, isFetching, hasNextPage } = feed;
-  const automatic = hasNextPage && !isFetching && !feed.isError && !id && !overview;
+  const automatic = !materials && hasNextPage && !isFetching && !feed.isError && !id && !overview;
   useEffect(() => {
     if (!automatic || !sentinel.current || !window.IntersectionObserver) return;
     const observer = new IntersectionObserver(entries => {
@@ -173,7 +183,7 @@ function Feed({ domain, admin, query, generation, update, reload, lost }: {
     enabled: false, networkMode: 'always', gcTime: 0,
   });
   const check = probe.refetch;
-  const ready = !!first && !first.building;
+  const ready = !materials && !!first && !first.building;
   useEffect(() => {
     if (!ready) return;
     const refresh = () => { if (!document.hidden) void check(); };
@@ -183,7 +193,7 @@ function Feed({ domain, admin, query, generation, update, reload, lost }: {
   }, [ready, check]);
   const changed = first && probe.data && (first.notes.length !== probe.data.notes.length ||
     probe.data.notes.some((n, i) => n.ref !== first.notes[i]?.ref || n.evaluation !== first.notes[i]?.evaluation));
-  const denial = api.revoked(feed.error) ? feed.error : api.revoked(probe.error) ? probe.error : null;
+  const denial = materials ? null : api.revoked(feed.error) ? feed.error : api.revoked(probe.error) ? probe.error : null;
   useEffect(() => { if (denial) lost(denial); }, [denial, lost]);
   if (denial) return null;
 
@@ -258,40 +268,42 @@ function Feed({ domain, admin, query, generation, update, reload, lost }: {
   const expired = api.status(feed.error) === 409 || (api.status(feed.error) === 422 && feed.isFetchNextPageError);
   const invalid = !expired && api.status(feed.error) === 422;
   return <>
-    <div className={s.asOf}>
-      <span>{saved ? '收藏 · ' : ''}{viewOf(params) === 'cross' ? '其他可见领域' : viewOf(params) === 'all' ? '授权范围' : '当前领域'}</span>
-      {first ? <span>截至 <Moment at={first.asOf}/></span> : <span>正在核对数据时间</span>}
-    </div>
-    <Filters params={params} update={update}/>
-    {changed && <div className={s.update}><ActionButton size="compact" variant="ink" onClick={reload}>
-      有新作品或判定更新，点击查看
-    </ActionButton></div>}
-    {probe.error && <InlineNotice action={<ActionButton size="compact" onClick={() => void check()}>重试</ActionButton>}>
-      暂时无法检查更新，保留上次读取的作品。
-    </InlineNotice>}
-    {!id && feedback}
-    {feed.isPending || first?.building ? <>
-      <p role="status">{first?.building ? '正在建立每日发现 ' + (first.progress || '') : '正在加载作品…'}</p>
-      <SlowWaitHint active={feed.isPending && !first?.building} subject="每日发现作品" hint="可先切换筛选或领域。" onRetry={() => {
-        void client.cancelQueries({ queryKey: key, exact: true }, { silent: true }).then(() => feed.refetch());
-      }} />
-      <div className={s.grid} aria-hidden="true">{Array.from({ length: 10 }, (_, i) => <div className={s.skeleton} key={i}/>)}</div>
-    </> : items.length ? <div className={s.grid}>
-      {items.map(note => <Card key={note.ref} note={note} domain={domain} open={() => open(note.ref)} save={save}/>)}
-    </div> : !feed.isError && !hasNextPage ? <EmptyState title={saved ? '当前范围没有收藏' : '没有符合条件的作品'}
-      action={<ActionButton onClick={() => update({ ...clearFilters, featured: 'false', bookmarked: null })}>清空条件，看全部样本</ActionButton>}>
-      {saved ? '点击作品旁的书签图标即可加入我的收藏。' : '可以扩大范围或切换其他领域。'}
-    </EmptyState> : null}
-    <div className={s.end} ref={sentinel}>
-      {feed.isError ? <InlineNotice tone="error" action={<ActionButton onClick={() => {
-        if (invalid) update({ ...clearFilters, featured: null });
-        else if (expired) reload();
-        else if (feed.isFetchNextPageError) void fetchNextPage();
-        else void feed.refetch();
-      }}>{invalid ? '清空无效条件' : expired ? '保留条件刷新首屏' : '重试当前页'}</ActionButton>}>{api.failure(feed.error)}</InlineNotice>
-        : hasNextPage ? <ActionButton busy={isFetching} onClick={() => void fetchNextPage()}>继续加载</ActionButton>
-          : ready && items.length > 0 && '已看完当前范围'}
-    </div>
+    {materials ? <MaterialBrowser domain={domain} lost={lost} openSource={open}/> : <>
+      <div className={s.asOf}>
+        <span>{saved ? '收藏 · ' : ''}{viewOf(params) === 'cross' ? '其他可见领域' : viewOf(params) === 'all' ? '授权范围' : '当前领域'}</span>
+        {first ? <span>截至 <Moment at={first.asOf}/></span> : <span>正在核对数据时间</span>}
+      </div>
+      <Filters params={params} update={update}/>
+      {changed && <div className={s.update}><ActionButton size="compact" variant="ink" onClick={reload}>
+        有新作品或判定更新，点击查看
+      </ActionButton></div>}
+      {probe.error && <InlineNotice action={<ActionButton size="compact" onClick={() => void check()}>重试</ActionButton>}>
+        暂时无法检查更新，保留上次读取的作品。
+      </InlineNotice>}
+      {!id && feedback}
+      {feed.isPending || first?.building ? <>
+        <p role="status">{first?.building ? '正在建立每日发现 ' + (first.progress || '') : '正在加载作品…'}</p>
+        <SlowWaitHint active={feed.isPending && !first?.building} subject="每日发现作品" hint="可先切换筛选或领域。" onRetry={() => {
+          void client.cancelQueries({ queryKey: key, exact: true }, { silent: true }).then(() => feed.refetch());
+        }} />
+        <div className={s.grid} aria-hidden="true">{Array.from({ length: 10 }, (_, i) => <div className={s.skeleton} key={i}/>)}</div>
+      </> : items.length ? <div className={s.grid}>
+        {items.map(note => <Card key={note.ref} note={note} domain={domain} open={() => open(note.ref)} save={save}/>)}
+      </div> : !feed.isError && !hasNextPage ? <EmptyState title={saved ? '当前范围没有收藏' : '没有符合条件的作品'}
+        action={<ActionButton onClick={() => update({ ...clearFilters, featured: 'false', bookmarked: null })}>清空条件，看全部样本</ActionButton>}>
+        {saved ? '点击作品旁的书签图标即可加入我的收藏。' : '可以扩大范围或切换其他领域。'}
+      </EmptyState> : null}
+      <div className={s.end} ref={sentinel}>
+        {feed.isError ? <InlineNotice tone="error" action={<ActionButton onClick={() => {
+          if (invalid) update({ ...clearFilters, featured: null });
+          else if (expired) reload();
+          else if (feed.isFetchNextPageError) void fetchNextPage();
+          else void feed.refetch();
+        }}>{invalid ? '清空无效条件' : expired ? '保留条件刷新首屏' : '重试当前页'}</ActionButton>}>{api.failure(feed.error)}</InlineNotice>
+          : hasNextPage ? <ActionButton busy={isFetching} onClick={() => void fetchNextPage()}>继续加载</ActionButton>
+            : ready && items.length > 0 && '已看完当前范围'}
+      </div>
+    </>}
     {id && <PanelLoadBoundary panelName="原作详情" resetKey={id}><Original key={id} id={id} domain={domain} evaluation={selected?.evaluation} save={save} close={close}
       feedback={feedback} lost={lost} openSource={open} sync={n => patch(n.ref, { request: n.request, actions: n.actions })}/></PanelLoadBoundary>}
     {overview && !id && <PanelLoadBoundary panelName="数据概览" resetKey={domain}><Overview domain={domain} query={query} close={close} filter={filter} admin={admin} lost={lost}/></PanelLoadBoundary>}

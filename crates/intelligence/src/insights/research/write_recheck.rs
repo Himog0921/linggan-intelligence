@@ -252,7 +252,13 @@ async fn update_affected(
         }
         let live_keys = supported_fragments(&current);
         let complete = supported_fragments(&dependencies) == live_keys;
-        let next = next_revision(&old, &kind, &live_keys, complete);
+        let mut next = next_revision(&old, &kind, &live_keys, complete);
+        if kind == "material"
+            && old.schema == crate::insights::research::reader_assets::MATERIAL_SCHEMA
+            && !live_keys.is_empty()
+        {
+            retain_reader_sources(&mut next.payload, &old.payload, &current);
+        }
         let key = content_hash(&json!([event.key, "dependency_recheck", old.object]).to_string());
         insert_revision(
             conn,
@@ -268,21 +274,7 @@ async fn update_affected(
             &current,
         )
         .await?;
-        // Preserve only the origins of surviving statements. A withdrawal
-        // creates a new revision but never a new model attempt.
-        if !live_keys.is_empty() {
-            sqlx::query(
-                "INSERT INTO insights_research_provenance
-                 (revision_ref,fragment_key,binding_ref,result_ref,invocation_ref,relation)
-                 SELECT $2,fragment_key,binding_ref,result_ref,invocation_ref,relation
-                 FROM insights_research_provenance WHERE revision_ref=$1 AND fragment_key=ANY($3)",
-            )
-            .bind(reference)
-            .bind(next.reference)
-            .bind(live_keys.iter().copied().collect::<Vec<_>>())
-            .execute(&mut *conn)
-            .await?;
-        }
+        keep_provenance(conn, reference, next.reference, &live_keys).await?;
         sqlx::query("UPDATE insights_research_brief_item SET revision_ref=$2,updated_at=scope_001_now() WHERE revision_ref=$1")
             .bind(reference).bind(next.reference).execute(&mut *conn).await?;
         Event {
@@ -310,6 +302,47 @@ async fn update_affected(
         outcomes.superseded.push(reference);
     }
     Ok(outcomes)
+}
+
+fn retain_reader_sources(payload: &mut Value, previous: &Value, edges: &[Dependency]) {
+    let mut remaining = edges
+        .iter()
+        .filter(|edge| check::positive(edge))
+        .filter_map(|edge| edge.evidence_ref)
+        .collect::<BTreeSet<_>>();
+    let mut ordered: Vec<Uuid> = previous["source_refs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|reference| reference.as_str()?.parse().ok())
+        .filter(|reference| remaining.remove(reference))
+        .collect();
+    ordered.extend(remaining);
+    payload["source_refs"] = json!(ordered);
+}
+
+async fn keep_provenance(
+    conn: &mut PgConnection,
+    reference: Uuid,
+    next: Uuid,
+    live_keys: &BTreeSet<&str>,
+) -> Result<()> {
+    // Preserve only the origins of surviving statements. A withdrawal
+    // creates a new revision but never a new model attempt.
+    if !live_keys.is_empty() {
+        sqlx::query(
+            "INSERT INTO insights_research_provenance
+             (revision_ref,fragment_key,binding_ref,result_ref,invocation_ref,relation)
+             SELECT $2,fragment_key,binding_ref,result_ref,invocation_ref,relation
+             FROM insights_research_provenance WHERE revision_ref=$1 AND fragment_key=ANY($3)",
+        )
+        .bind(reference)
+        .bind(next)
+        .bind(live_keys.iter().copied().collect::<Vec<_>>())
+        .execute(&mut *conn)
+        .await?;
+    }
+    Ok(())
 }
 
 async fn scoped_availability(
@@ -427,6 +460,12 @@ fn next_revision(old: &Revision, kind: &str, keys: &BTreeSet<&str>, complete: bo
     if kind == "judgment" {
         payload["review_state"] = old.payload["review_state"].clone();
     }
+    if kind == "material"
+        && old.schema == crate::insights::research::reader_assets::MATERIAL_SCHEMA
+        && !keys.is_empty()
+    {
+        retain_reader_material(&mut payload, &old.payload, &fragments, keys);
+    }
     if kind == "proposal" && !keys.is_empty() {
         payload["task_ref"] = old.payload["task_ref"].clone();
         payload["fragment_keys"] = json!(
@@ -455,6 +494,62 @@ fn next_revision(old: &Revision, kind: &str, keys: &BTreeSet<&str>, complete: bo
     next.reason = Some("source_withdrawn".to_owned());
     next.payload = payload;
     next
+}
+
+fn retain_reader_material(
+    payload: &mut Value,
+    previous: &Value,
+    fragments: &[Value],
+    keys: &BTreeSet<&str>,
+) {
+    let segments: Vec<_> = previous["segments"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|segment| {
+            segment["fragment_key"]
+                .as_str()
+                .is_some_and(|key| keys.contains(key))
+        })
+        .enumerate()
+        .map(|(index, segment)| {
+            let mut segment = segment.clone();
+            segment["sequence"] = json!(index + 1);
+            segment
+        })
+        .collect();
+    let event = previous["event_fragment_key"]
+        .as_str()
+        .filter(|key| keys.contains(key));
+    let statement = fragments
+        .iter()
+        .find(|fragment| fragment["fragment_key"] == "statement")
+        .or_else(|| {
+            event.and_then(|key| {
+                fragments
+                    .iter()
+                    .find(|fragment| fragment["fragment_key"] == key)
+            })
+        })
+        .or_else(|| fragments.first());
+    payload["material_kind"] = if segments.is_empty() {
+        json!("quote")
+    } else {
+        previous["material_kind"].clone()
+    };
+    payload["statement"] = statement
+        .map(|fragment| fragment["text"].clone())
+        .unwrap_or_default();
+    payload["relation_state"] = if event.is_some() {
+        payload["speaker_key"] = previous["speaker_key"].clone();
+        payload["event_key"] = previous["event_key"].clone();
+        payload["event_fragment_key"] = previous["event_fragment_key"].clone();
+        previous["relation_state"].clone()
+    } else {
+        json!("separate")
+    };
+    payload["target_key"] = previous["target_key"].clone();
+    payload["segments"] = json!(segments);
 }
 
 fn clear_unverified_metadata(payload: &mut Value) {

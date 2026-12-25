@@ -9,7 +9,7 @@ use super::{
 };
 
 mod comment;
-mod comment_legacy;
+pub(super) mod comment_legacy;
 mod need;
 mod preview;
 mod reconcile;

@@ -1,4 +1,5 @@
 use super::*;
+use crate::insights::research::reader_assets::{MATERIAL_SCHEMA, TASK_SCHEMA};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) fn shape(command: &RevisionCommand, edges: &[Dependency]) -> Option<&'static str> {
@@ -53,10 +54,12 @@ pub(super) fn shape(command: &RevisionCommand, edges: &[Dependency]) -> Option<&
             "judgment" => projection.slot == "judgment",
             _ => false,
         };
-        if !legal || projection.ordinal < 0 {
+        if !legal || projection.ordinal < 0 || command.schema_version == TASK_SCHEMA {
             return Some("invalid_projection");
         }
-    } else if matches!(command.kind.as_str(), "block" | "task") {
+    } else if command.kind == "block"
+        || command.kind == "task" && command.schema_version != TASK_SCHEMA
+    {
         return Some("missing_projection");
     }
     let Some(keys) = fragment_keys(p) else {
@@ -69,11 +72,7 @@ pub(super) fn shape(command: &RevisionCommand, edges: &[Dependency]) -> Option<&
     let Some(kind_fields) = payload_fields(&command.kind) else {
         return Some("invalid_object");
     };
-    let common_fields = ["fragments", "gap_codes", "gaps", "coverage"];
-    if payload
-        .keys()
-        .any(|key| !common_fields.contains(&key.as_str()) && !kind_fields.contains(&key.as_str()))
-    {
+    if unknown_payload_field(command, payload, kind_fields) {
         return Some("unknown_payload_field");
     }
     if !active {
@@ -93,10 +92,50 @@ pub(super) fn shape(command: &RevisionCommand, edges: &[Dependency]) -> Option<&
                 .any(|key| !allowed_inactive.contains(&key.as_str())))
         .then_some("inactive_claim");
     }
-    if !active_payload_valid(command, &keys) {
+    if !active_payload_valid(command, &keys) || !reader_shape(command, edges, &keys) {
         return Some("invalid_payload");
     }
     dependency_shape(&keys, edges)
+}
+
+fn unknown_payload_field(
+    command: &RevisionCommand,
+    payload: &serde_json::Map<String, Value>,
+    kind_fields: &[&str],
+) -> bool {
+    let common_fields = ["fragments", "gap_codes", "gaps", "coverage"];
+    let reader_fields: &[&str] = match (command.kind.as_str(), command.schema_version.as_str()) {
+        ("material", MATERIAL_SCHEMA) => &[
+            "target_key",
+            "signal_kind",
+            "segments",
+            "participants",
+            "trigger",
+            "turn",
+            "occurred_at",
+            "observed_at",
+            "limits",
+            "need_ref",
+            "research_unit_ref",
+            "event_fragment_key",
+        ],
+        ("task", TASK_SCHEMA) => &[
+            "target_key",
+            "material_ref",
+            "next_action",
+            "editorial_use",
+            "limits",
+            "comparison",
+            "need_ref",
+            "research_unit_ref",
+        ],
+        _ => &[],
+    };
+    payload.keys().any(|key| {
+        ![common_fields.as_slice(), kind_fields, reader_fields]
+            .into_iter()
+            .any(|fields| fields.contains(&key.as_str()))
+    })
 }
 
 fn payload_fields(kind: &str) -> Option<&'static [&'static str]> {
@@ -193,6 +232,85 @@ fn active_payload_valid(command: &RevisionCommand, keys: &BTreeSet<&str>) -> boo
                 })
         }
         "judgment" => p["change_kind"] != "withdraw" && judgment_shape(command),
+        _ => true,
+    }
+}
+
+fn reader_shape(c: &RevisionCommand, edges: &[Dependency], keys: &BTreeSet<&str>) -> bool {
+    let p = &c.payload;
+    match c.schema_version.as_str() {
+        TASK_SCHEMA => {
+            c.kind == "task"
+                && c.business_key.starts_with("reader:")
+                && text_field(p, "target_key")
+                && p["origin"] == "independent"
+                && parse_ref(p, "material_ref").is_some()
+                && text_field(p, "next_action")
+                && text_field(p, "editorial_use")
+                && p["limits"].as_array().is_some_and(|limits| {
+                    limits
+                        .iter()
+                        .all(|item| item.as_str().is_some_and(|text| !text.trim().is_empty()))
+                })
+                && matches!(
+                    p["comparison"]["state"].as_str(),
+                    Some("existing" | "archived" | "adjacent" | "distinct")
+                )
+        }
+        MATERIAL_SCHEMA => {
+            c.kind == "material"
+                && c.business_key.starts_with("reader:")
+                && text_field(p, "target_key")
+                && p["segments"].as_array().is_some_and(|segments| {
+                    !segments.is_empty()
+                        && segments.iter().enumerate().all(|(index, segment)| {
+                            let Some(key) = segment["fragment_key"]
+                                .as_str()
+                                .filter(|key| keys.contains(key))
+                            else {
+                                return false;
+                            };
+                            let Some(id) = parse_ref(segment, "evidence_ref") else {
+                                return false;
+                            };
+                            segment["sequence"].as_u64() == Some(index as u64 + 1)
+                                && edges.iter().any(|edge| {
+                                    edge.fragment_key == key
+                                        && edge.evidence_ref == Some(id)
+                                        && positive(edge)
+                                })
+                                && segment.as_object().is_some_and(|fields| {
+                                    fields.iter().all(|(field, value)| {
+                                        matches!(
+                                            field.as_str(),
+                                            "fragment_key" | "evidence_ref" | "sequence"
+                                        ) || matches!(
+                                            field.as_str(),
+                                            "participants"
+                                                | "scene"
+                                                | "trigger"
+                                                | "action"
+                                                | "condition"
+                                                | "occurred_at"
+                                                | "outcome"
+                                                | "turn"
+                                        ) && (value.is_null()
+                                            || value.as_str().is_some_and(|text| {
+                                                !text.trim().is_empty() && c.origin == "reviewed"
+                                            }))
+                                    })
+                                })
+                        })
+                })
+                && (p["relation_state"] != "verified"
+                    || (c.origin == "reviewed"
+                        && p["material_kind"] == "experience"
+                        && p["event_fragment_key"]
+                            .as_str()
+                            .is_some_and(|key| keys.contains(key))
+                        && text_field(p, "event_key")
+                        && text_field(p, "speaker_key")))
+        }
         _ => true,
     }
 }
@@ -450,7 +568,7 @@ pub(super) async fn verify(
     if unverified_payload_references(&c.payload, edges) {
         return Ok(Some("payload_reference_without_dependency"));
     }
-    Ok(comment_relation_error(c, &comments))
+    Ok(comment_relation_error(c, &comments, edges))
 }
 
 fn unverified_payload_references(payload: &Value, edges: &[Dependency]) -> bool {
@@ -478,14 +596,65 @@ fn unverified_payload_references(payload: &Value, edges: &[Dependency]) -> bool 
 fn comment_relation_error(
     c: &RevisionCommand,
     comments: &BTreeMap<Uuid, source::CommentIdentity>,
+    edges: &[Dependency],
 ) -> Option<&'static str> {
     if c.kind == "material"
         && (c.payload["relation_state"] == "verified" || text_field(&c.payload, "event_key"))
     {
-        let identities: BTreeMap<_, _> = comments
+        let mut identities: BTreeMap<_, _> = comments
             .values()
             .map(|id| (id.stable_key.as_str(), id))
             .collect();
+        if c.schema_version == MATERIAL_SCHEMA && c.payload["relation_state"] == "verified" {
+            let key = c.payload["event_fragment_key"].as_str()?;
+            let event_edges: Vec<_> = edges
+                .iter()
+                .filter(|edge| edge.fragment_key == key && positive(edge))
+                .collect();
+            let event_sources: BTreeSet<_> = event_edges
+                .iter()
+                .filter_map(|edge| edge.evidence_ref.and_then(|id| comments.get(&id)))
+                .map(|identity| (identity.content_public_ref, identity.stable_key.as_str()))
+                .collect();
+            let Some(segments) = c.payload["segments"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|segment| parse_ref(segment, "evidence_ref").and_then(|id| comments.get(&id)))
+                .collect::<Option<Vec<_>>>()
+            else {
+                return Some("event_evidence_unverified");
+            };
+            let mut linked = BTreeSet::new();
+            for (index, id) in segments.iter().enumerate() {
+                let seen = linked.contains(&(id.content_public_ref, id.stable_key.as_str()));
+                if !seen
+                    && index != 0
+                    && !id
+                        .confirmed_target_key
+                        .as_deref()
+                        .is_some_and(|parent| linked.contains(&(id.content_public_ref, parent)))
+                {
+                    return Some("event_sequence_unverified");
+                }
+                linked.insert((id.content_public_ref, id.stable_key.as_str()));
+            }
+            if event_sources.len() < 2
+                || event_sources != linked
+                || event_edges
+                    .iter()
+                    .map(|edge| edge.group_key.as_str())
+                    .collect::<BTreeSet<_>>()
+                    .len()
+                    != 1
+            {
+                return Some("event_evidence_unverified");
+            }
+            identities = segments
+                .into_iter()
+                .map(|id| (id.stable_key.as_str(), id))
+                .collect();
+        }
         if identities.values().any(|id| {
             c.payload["speaker_key"]
                 .as_str()

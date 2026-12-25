@@ -209,6 +209,27 @@ pub fn accept_unit(
     sent_comments: &[&str],
     catalog: &HashSet<String>,
 ) -> Result<AcceptedUnit, UnitRejection> {
+    accept_unit_in(text, targets, sent_comments, catalog, false)
+}
+
+/// The independent reader pass requires the explicit disposition fields in
+/// the frozen prompt. Historical comment producers retain their old parser.
+#[cfg(test)]
+pub(crate) fn accept_frozen_unit(
+    text: &str,
+    targets: &[TargetFrame],
+    sent_comments: &[&str],
+) -> Result<AcceptedUnit, UnitRejection> {
+    accept_unit_in(text, targets, sent_comments, &HashSet::new(), true)
+}
+
+fn accept_unit_in(
+    text: &str,
+    targets: &[TargetFrame],
+    sent_comments: &[&str],
+    catalog: &HashSet<String>,
+    frozen: bool,
+) -> Result<AcceptedUnit, UnitRejection> {
     let unit: RawUnit = serde_json::from_str(text).map_err(|_| UnitRejection::OutputInvalid)?;
     if unit.contract != CONTRACT {
         return Err(UnitRejection::OutputInvalid);
@@ -237,7 +258,14 @@ pub fn accept_unit(
             match entries.remove(&frame.alias) {
                 None => rejected("target_missing"),
                 Some(mut list) if list.len() == 1 => {
-                    match accept_target(list.remove(0), frame, sent_comments, catalog, &proposals) {
+                    match accept_target(
+                        list.remove(0),
+                        frame,
+                        sent_comments,
+                        catalog,
+                        &proposals,
+                        frozen,
+                    ) {
                         Ok(target) => TargetOutcome::Accepted(target),
                         Err(code) => rejected(code),
                     }
@@ -325,8 +353,10 @@ fn accept_target(
     sent_comments: &[&str],
     catalog: &HashSet<String>,
     proposals: &HashMap<String, ProposalStatus>,
+    frozen: bool,
 ) -> Result<AcceptedTarget, &'static str> {
     let has_reason_code = entry.get("reasonCode").is_some();
+    let has_reason = entry.get("reason").is_some();
     let raw: RawTarget = serde_json::from_value(entry).map_err(|_| "target_invalid")?;
     let outcome = match raw.outcome.as_str() {
         "signals" => Outcome::Signals,
@@ -336,6 +366,24 @@ fn accept_target(
     };
     if (outcome == Outcome::Signals) == raw.signals.is_empty() {
         return Err("target_invalid");
+    }
+    if frozen {
+        let reason_ok = match outcome {
+            Outcome::Signals => has_reason && raw.reason.is_none(),
+            _ => raw
+                .reason
+                .as_deref()
+                .is_some_and(|reason| !reason.trim().is_empty()),
+        };
+        let code_ok = has_reason_code
+            && match raw.reason_code.as_ref() {
+                None | Some(Value::Null) => true,
+                Some(Value::String(code)) => outcome == Outcome::NoSignal && code == "promotion",
+                _ => false,
+            };
+        if !reason_ok || !code_ok {
+            return Err("target_invalid");
+        }
     }
     let reason_code = match (
         has_reason_code,

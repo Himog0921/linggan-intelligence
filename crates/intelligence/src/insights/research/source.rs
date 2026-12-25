@@ -30,6 +30,8 @@ pub(super) struct VerifiedSource {
 }
 
 pub(super) struct CommentIdentity {
+    pub parent_excerpt: Option<String>,
+    pub content_public_ref: Uuid,
     pub stable_key: String,
     pub speaker_key: Option<String>,
     pub confirmed_target_key: Option<String>,
@@ -178,7 +180,9 @@ async fn comment(
     }
     let target: Option<String> = row.try_get("target_id")?;
     let parent: Option<String> = row.try_get("parent_text")?;
-    let parent = parent.filter(|text| matches!(clean(text).state.as_str(), "direct" | "context"));
+    let parent = parent.filter(|text| {
+        !text.contains(['█', '�']) && matches!(clean(text).state.as_str(), "direct" | "context")
+    });
     let speaker: Option<String> = row.try_get("speaker")?;
     let parent_speaker: Option<String> = row.try_get("parent_speaker")?;
     let current_context = parent.as_ref().zip(target.as_ref()).map(|(raw, target)| {
@@ -211,6 +215,10 @@ async fn comment(
         None => "unknown",
     };
     let identity = CommentIdentity {
+        parent_excerpt: parent
+            .filter(|_| locator.context_version.is_some())
+            .map(|raw| raw.chars().take(120).collect()),
+        content_public_ref: source.content_public_ref,
         stable_key: source.stable_key.clone(),
         speaker_key: speaker
             .map(|speaker| content_hash(&json!([source.content_public_ref, speaker]).to_string())),

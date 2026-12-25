@@ -277,6 +277,7 @@
   .page { padding: var(--lgi-space-4) var(--lgi-space-3) var(--lgi-space-8); }
   .grid { grid-template-columns: repeat(2, minmax(0,1fr)); gap: var(--lgi-space-5) var(--lgi-space-3); }
   .heading, .tools, .views, .panelHead { gap: var(--lgi-space-2); }
+  .heading { flex-wrap: wrap; }
   .heading h1 { font-size: var(--lgi-type-section-size); }
   .heading button, .tools button[data-action-button] { padding-inline: var(--lgi-space-2); }
   .controls { display: flex; flex-wrap: wrap; gap: var(--lgi-space-2); align-items: center; margin: var(--lgi-space-3) 0; }
@@ -302,7 +303,6 @@
   .drawer { width: 100%; }
 }
 @media (max-width: 350px), (max-width: 19em) {
-  .heading { flex-wrap: wrap; }
   .grid { grid-template-columns: minmax(0,1fr); }
   .counts { grid-template-columns: repeat(2, minmax(0,1fr)); }
 }

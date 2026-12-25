@@ -199,7 +199,7 @@ test('every current browser script has an explicit proof or manual-only classifi
     'unified-research-real-chain.mjs', 'content-understanding-real-chain.mjs',
   ];
   const ocrAudit = ['ocr-recognition-real-chain.mjs'];
-  const webVisual = ['insights-discovery.mjs', 'insights-research.mjs'];
+  const webVisual = ['insights-discovery.mjs', 'insights-research.mjs', 'insights-materials.mjs'];
   const manualOnly = [
     'insights-research-compat.mjs', // Requires a separately built P10 client and opt-in G1 fixture.
     'insights-live.mjs', // Requires an isolated database restore and opt-in local accounts.

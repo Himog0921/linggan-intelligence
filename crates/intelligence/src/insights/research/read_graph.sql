@@ -1,4 +1,6 @@
 WITH RECURSIVE selected AS (
+    SELECT unnest($2::uuid[]) AS revision_ref
+    UNION
     SELECT revision_ref FROM insights_research_brief_item WHERE profile_ref=$1
     UNION
     SELECT proposal.revision_ref FROM insights_research_brief_item task
@@ -21,7 +23,7 @@ SELECT r.revision_ref,r.object_ref,o.domain_ref,o.kind,r.previous_revision_ref,
        i.slot,i.ordinal,policy.purpose,coalesce(policy.read_enabled,false) AS policy_enabled,profile_scope.role AS profile_role,
        CASE WHEN EXISTS(SELECT FROM insights_research_brief_item active
                 WHERE active.profile_ref=$1 AND active.revision_ref=r.revision_ref) THEN true
-            WHEN o.kind IN ('proposal','material','judgment') THEN NOT EXISTS(
+            WHEN o.kind IN ('proposal','material','judgment') OR r.schema_version='insights-reader-task.v1' THEN NOT EXISTS(
                 SELECT FROM insights_research_revision current
                 WHERE current.object_ref=r.object_ref AND current.revision>r.revision)
             ELSE profile_scope.role IS NOT NULL

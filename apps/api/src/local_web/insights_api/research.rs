@@ -3,6 +3,7 @@ use axum::{
     Extension,
     extract::{Path, Query},
 };
+use linggan_intelligence::insights::research::materials;
 use linggan_intelligence::insights::research::read::{self, ReadError};
 use serde::Deserialize;
 use uuid::Uuid;
@@ -49,6 +50,47 @@ pub(super) async fn evidence(
     }
     let value = read::evidence(&viewer, profile, evidence, &params.brief_revision).await?;
     response(value)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Revision {
+    revision_ref: Uuid,
+}
+
+pub(super) async fn materials(
+    Extension(viewer): Extension<Viewer>,
+    Query(params): Query<materials::Search>,
+) -> Reply {
+    if !params.valid() {
+        return Err(INVALID);
+    }
+    response(materials::list(&viewer, &params).await?)
+}
+
+pub(super) async fn material(
+    Extension(viewer): Extension<Viewer>,
+    Path(id): Path<Uuid>,
+    Query(params): Query<Revision>,
+) -> Reply {
+    response(materials::material(&viewer, id, params.revision_ref, None).await?)
+}
+
+pub(super) async fn bookmark(
+    method: axum::http::Method,
+    Extension(viewer): Extension<Viewer>,
+    Path(id): Path<Uuid>,
+    Query(params): Query<Revision>,
+) -> Reply {
+    response(
+        materials::material(
+            &viewer,
+            id,
+            params.revision_ref,
+            Some(method == axum::http::Method::PUT),
+        )
+        .await?,
+    )
 }
 
 fn response(value: serde_json::Value) -> Reply {

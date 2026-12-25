@@ -120,11 +120,16 @@ run_proof() {
 }
 
 # Focused local reruns use the same disposable environment; CI defaults to every stage.
-# P10 + P15: real read-only research routes; only test code updates the isolated research fixture.
+# P10–P15: material fixtures require the domain proof database name. Keep
+# the same disposable container and leave other web proof scopes untouched.
 if [[ "$proof_scope" == insights-research || "$proof_scope" == all ]]; then
   mkdir -p "$proof_dir/insights-research"
-  run_proof "$proof_dir/insights-research" cargo test -p linggan-api --bin linggan-api --locked \
-    local_web::insights_research_tests::browser_research_walkthrough -- --ignored --exact --nocapture
+  (
+    proof_database="linggan_intelligence_proof_${suffix}"
+    docker exec "$proof_container" createdb -U "$proof_user" "$proof_database"
+    run_proof "$proof_dir/insights-research" cargo test -p linggan-api --bin linggan-api --locked \
+      local_web::insights_research_tests::browser_research_walkthrough -- --ignored --exact --nocapture
+  )
   if [[ "$proof_scope" == insights-research ]]; then exit 0; fi
 fi
 if [[ "${WEB_APP_PROOF_SCOPE:-all}" == ops ]]; then

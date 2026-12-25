@@ -645,27 +645,19 @@ impl Proof {
     }
 }
 
-/// Browser synchronizes with this private test process, never a public fixture endpoint.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "built Web and isolated PostgreSQL, synthetic observations only"]
-async fn browser_research_walkthrough() {
+fn start_browser(
+    t: &Proof,
+    seed: &Seed,
+    origin: String,
+    legacy_frontend: bool,
+) -> tokio::process::Child {
     use std::{path::Path, process::Stdio};
-    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-    assert_eq!(std::env::var("WEB_APP_BROWSER_PROOF").as_deref(), Ok("1"));
-    let t = Proof::new().await;
-    let seed = t.seed(true).await;
-    let app = t.app.clone();
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let origin = format!("http://{}", listener.local_addr().unwrap());
-    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    let before = t.ledger().await;
-    let legacy_frontend = std::env::var("INSIGHTS_COMPAT_CLIENT").as_deref() == Ok("legacy");
     let script = if legacy_frontend {
         "../web/test/e2e/insights-research-compat.mjs"
     } else {
         "../web/test/e2e/insights-research-real-chain.mjs"
     };
-    let mut child = tokio::process::Command::new(std::env::var("WEB_APP_PROOF_NODE").unwrap())
+    tokio::process::Command::new(std::env::var("WEB_APP_PROOF_NODE").unwrap())
         .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join(script))
         .env("INSIGHTS_TEST_URL", origin)
         .env("INSIGHTS_PROFILE", t.profile.to_string())
@@ -679,14 +671,11 @@ async fn browser_research_walkthrough() {
         .stdout(Stdio::piped())
         .kill_on_drop(true)
         .spawn()
-        .unwrap();
-    let mut output = BufReader::new(child.stdout.take().unwrap()).lines();
-    let mut input = child.stdin.take().unwrap();
-    let mut item = None;
-    let mut executor = None;
-    let mut progress_ledger = None;
-    let mut policy = seed.policy;
-    let stages: &[&str] = if legacy_frontend {
+        .unwrap()
+}
+
+fn walkthrough_stages(legacy_frontend: bool) -> &'static [&'static str] {
+    if legacy_frontend {
         &["image_missing", "supplement", "withdraw", "disable"]
     } else {
         &[
@@ -702,8 +691,32 @@ async fn browser_research_walkthrough() {
             "expression",
             "disable",
         ]
-    };
-    for &action in stages {
+    }
+}
+
+/// Browser synchronizes with this private test process, never a public fixture endpoint.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "built Web and isolated PostgreSQL, synthetic observations only"]
+async fn browser_research_walkthrough() {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    assert_eq!(std::env::var("WEB_APP_BROWSER_PROOF").as_deref(), Ok("1"));
+    let t = Proof::new().await;
+    let seed = t.seed(true).await;
+    materials::seed_with(&t, "first", FIRST, MATH, true, seed.first).await;
+    let app = t.app.clone();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let before = t.ledger().await;
+    let legacy_frontend = std::env::var("INSIGHTS_COMPAT_CLIENT").as_deref() == Ok("legacy");
+    let mut child = start_browser(&t, &seed, origin, legacy_frontend);
+    let mut output = BufReader::new(child.stdout.take().unwrap()).lines();
+    let mut input = child.stdin.take().unwrap();
+    let mut item = None;
+    let mut executor = None;
+    let mut progress_ledger = None;
+    let mut policy = seed.policy;
+    for &action in walkthrough_stages(legacy_frontend) {
         assert_eq!(output.next_line().await.unwrap().as_deref(), Some(action));
         match action {
             "image_missing" => {
@@ -796,3 +809,4 @@ fn member_research_resources_are_read_only_and_exact() {
         &format!("{root}/evidence/forged")
     ));
 }
+mod materials;

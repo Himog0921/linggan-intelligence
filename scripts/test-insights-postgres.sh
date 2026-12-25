@@ -103,6 +103,9 @@ cargo test -p linggan-intelligence --test material_time_postgres --test insights
 cargo test -p linggan-intelligence --lib --locked -- insights::
 cargo test -p linggan-intelligence --test insights_research_schedule_postgres --test insights_research_write_postgres --test insights_research_read_postgres --locked -- --ignored --test-threads=1
 cargo test -p linggan-api --bin linggan-api --locked insights_research_tests::research_contract -- --ignored --test-threads=1
+cargo test -p linggan-api --bin linggan-api --locked insights_research_tests::materials:: -- --ignored --test-threads=1
+cargo test -p linggan-intelligence --lib --locked -- --ignored --test-threads=1 insights::research::channel_b::tests::
+cargo test -p linggan-intelligence --lib --locked -- --ignored --test-threads=1 insights::research::reader_assets::tests::
 LINGGAN_COLLECTION_UPGRADE_PHASE=governance cargo test -p linggan-intelligence --test insights_comments_postgres --locked -- --ignored --test-threads=1
 cargo test -p linggan-intelligence --test comment_study_catalog_read_postgres \
     --test comment_study_start_postgres --locked -- --ignored --test-threads=1

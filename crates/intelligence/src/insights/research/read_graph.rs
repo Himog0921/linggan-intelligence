@@ -40,8 +40,17 @@ pub(super) async fn revisions(
     conn: &mut PgConnection,
     profile: Uuid,
 ) -> sqlx::Result<Vec<Revision>> {
+    load(conn, Some(profile), &[]).await
+}
+
+pub(super) async fn load(
+    conn: &mut PgConnection,
+    profile: Option<Uuid>,
+    roots: &[Uuid],
+) -> sqlx::Result<Vec<Revision>> {
     let rows = sqlx::query(include_str!("read_graph.sql"))
         .bind(profile)
+        .bind(roots)
         .fetch_all(conn)
         .await?;
     rows.iter()

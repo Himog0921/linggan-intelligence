@@ -24,16 +24,16 @@ pub enum ReadError {
     Database(#[from] sqlx::Error),
 }
 
-struct ResearchProfile {
+pub(super) struct ResearchProfile {
     profile: Uuid,
-    domain: Uuid,
+    pub(super) domain: Uuid,
     evaluation: Uuid,
     scope: SourceScope,
     allowed_domains: Vec<Uuid>,
 }
 
 impl ResearchProfile {
-    fn enabled(&self) -> bool {
+    pub(super) fn enabled(&self) -> bool {
         self.scope.read_enabled
             && matches!(
                 self.scope.purpose.as_deref(),
@@ -41,12 +41,12 @@ impl ResearchProfile {
             )
     }
 
-    fn for_expression(&self) -> bool {
+    pub(super) fn for_expression(&self) -> bool {
         self.scope.purpose.as_deref() != Some("operating") || self.scope.role != "primary"
     }
 }
 
-async fn profile(
+pub(super) async fn profile(
     conn: &mut PgConnection,
     member: Uuid,
     members: Option<&[Uuid]>,

@@ -1,10 +1,13 @@
 //! Internal replay and review commands for the research append-only ledger.
 #[path = "write_check.rs"]
 mod check;
+#[path = "write_reader.rs"]
+mod reader;
 #[path = "write_recheck.rs"]
 mod recheck;
 #[path = "write_worker.rs"]
 mod worker;
+pub(super) use reader::{reader_evidence, reader_revision};
 pub(super) use worker::{fulfill_current, worker_evidence, worker_recheck, worker_revision};
 
 pub use super::source::{SourceSpec, observation_version};
@@ -185,14 +188,26 @@ async fn finish(
     reason: &'static str,
     result: WriteOutcome,
 ) -> Result<WriteOutcome> {
+    let result = record_outcome(&mut tx, event, before, event_kind, reason, result).await?;
+    tx.commit().await?;
+    Ok(result)
+}
+
+async fn record_outcome(
+    conn: &mut PgConnection,
+    event: &Event<'_>,
+    before: Option<Uuid>,
+    event_kind: &str,
+    reason: &'static str,
+    result: WriteOutcome,
+) -> Result<WriteOutcome> {
     let after = match result {
         WriteOutcome::Accepted(reference) | WriteOutcome::Unchanged(reference) => Some(reference),
         _ => None,
     };
     event
-        .record(&mut tx, event_kind, before, after, reason)
+        .record(conn, event_kind, before, after, reason)
         .await?;
-    tx.commit().await?;
     Ok(result)
 }
 
@@ -318,6 +333,17 @@ async fn register_evidence_from(
     {
         return Ok(WriteOutcome::Rejected("invalid_actor_or_event"));
     }
+    let result = accept_evidence(&mut tx, command, change_ref).await?;
+    tx.commit().await?;
+    Ok(result)
+}
+
+async fn accept_evidence(
+    conn: &mut PgConnection,
+    command: &EvidenceCommand,
+    change_ref: Option<Uuid>,
+) -> Result<WriteOutcome> {
+    let s = &command.source;
     let event = Event {
         key: &command.event_key,
         digest: content_hash(
@@ -343,21 +369,20 @@ async fn register_evidence_from(
         actor: command.actor_ref,
         change_ref,
     };
-    if let Some(result) = event.seen(&mut tx).await? {
-        tx.commit().await?;
+    if let Some(result) = event.seen(conn).await? {
         return Ok(result);
     }
-    let permitted = scope::source_scope(&mut tx, s.source_domain_ref, s.content_public_ref)
+    let permitted = scope::source_scope(conn, s.source_domain_ref, s.content_public_ref)
         .await?
         .is_some_and(|scope| matches!(scope.purpose.as_deref(), Some("operating" | "expression")));
     let verified = if permitted {
-        source::recheck(&mut tx, s).await?
+        source::recheck(conn, s).await?
     } else {
         None
     };
     let Some(verified) = verified else {
-        return finish(
-            tx,
+        return record_outcome(
+            conn,
             &event,
             None,
             "rejected",
@@ -369,8 +394,8 @@ async fn register_evidence_from(
     if let Some(reported) = &command.occurred_at
         && verified.occurred_at.as_ref() != Some(reported)
     {
-        return finish(
-            tx,
+        return record_outcome(
+            conn,
             &event,
             None,
             "rejected",
@@ -380,9 +405,9 @@ async fn register_evidence_from(
         .await;
     }
     let locator_digest = content_hash(&s.locator.to_string());
-    if let Some(reference) = equivalent_evidence(&mut tx, command, &locator_digest).await? {
-        return finish(
-            tx,
+    if let Some(reference) = equivalent_evidence(conn, command, &locator_digest).await? {
+        return record_outcome(
+            conn,
             &event,
             Some(reference),
             "source_unchanged",
@@ -391,7 +416,7 @@ async fn register_evidence_from(
         )
         .await;
     }
-    store_evidence(tx, &event, command, &verified, &locator_digest).await
+    store_evidence(conn, &event, command, &verified, &locator_digest).await
 }
 
 async fn equivalent_evidence(
@@ -428,7 +453,7 @@ async fn equivalent_evidence(
 }
 
 async fn store_evidence(
-    mut tx: sqlx::Transaction<'_, sqlx::Postgres>,
+    conn: &mut PgConnection,
     event: &Event<'_>,
     command: &EvidenceCommand,
     verified: &source::VerifiedSource,
@@ -454,11 +479,11 @@ async fn store_evidence(
     .bind(locator_digest)
     .bind(&verified.observed_at)
     .bind(&verified.occurred_at)
-    .fetch_optional(&mut *tx)
+    .fetch_optional(&mut *conn)
     .await?;
     if let Some(reference) = inserted {
-        return finish(
-            tx,
+        return record_outcome(
+            conn,
             event,
             None,
             "source_recorded",
@@ -478,11 +503,11 @@ async fn store_evidence(
     .bind(&s.stable_key)
     .bind(&s.source_version)
     .bind(locator_digest)
-    .fetch_one(&mut *tx)
+    .fetch_one(&mut *conn)
     .await?;
     if semantic != command.semantic_digest {
-        return finish(
-            tx,
+        return record_outcome(
+            conn,
             event,
             Some(reference),
             "rejected",
@@ -491,8 +516,8 @@ async fn store_evidence(
         )
         .await;
     }
-    finish(
-        tx,
+    record_outcome(
+        conn,
         event,
         Some(reference),
         "source_unchanged",
@@ -531,16 +556,27 @@ async fn accept_revision_from(
     {
         return Ok(WriteOutcome::Rejected("invalid_actor_or_event"));
     }
+    let result = apply_revision(&mut tx, command, change_ref, domain, content).await?;
+    tx.commit().await?;
+    Ok(result)
+}
+
+async fn apply_revision(
+    conn: &mut PgConnection,
+    command: &RevisionCommand,
+    change_ref: Option<Uuid>,
+    domain: Uuid,
+    content: Uuid,
+) -> Result<WriteOutcome> {
     let mut dependencies = command.dependencies.clone();
     dependencies.sort();
     let event = revision_event(command, domain, &dependencies, change_ref);
-    if let Some(result) = event.seen(&mut tx).await? {
-        tx.commit().await?;
+    if let Some(result) = event.seen(conn).await? {
         return Ok(result);
     }
     if let Some(reason) = check::shape(command, &dependencies) {
-        return finish(
-            tx,
+        return record_outcome(
+            conn,
             &event,
             None,
             "rejected",
@@ -550,10 +586,18 @@ async fn accept_revision_from(
         .await;
     }
 
-    if let Some(reason) = revision_target_conflict(&mut tx, command, domain).await? {
-        return finish(tx, &event, None, "rejected", reason, WriteOutcome::Conflict).await;
+    if let Some(reason) = revision_target_conflict(conn, command, domain).await? {
+        return record_outcome(
+            conn,
+            &event,
+            None,
+            "rejected",
+            reason,
+            WriteOutcome::Conflict,
+        )
+        .await;
     }
-    verify_and_accept_revision(tx, &event, command, content, &dependencies).await
+    verify_and_accept_revision(conn, &event, command, content, &dependencies).await
 }
 
 fn revision_event<'a>(
@@ -624,17 +668,17 @@ async fn revision_target_conflict(
 }
 
 async fn verify_and_accept_revision(
-    mut tx: sqlx::Transaction<'_, sqlx::Postgres>,
+    conn: &mut PgConnection,
     event: &Event<'_>,
     command: &RevisionCommand,
     content: Uuid,
     dependencies: &[Dependency],
 ) -> Result<WriteOutcome> {
-    let current = head(&mut tx, command.object_ref).await?;
+    let current = head(conn, command.object_ref).await?;
     let previous = current.as_ref().map(|r| r.reference);
     if previous != command.previous_revision_ref {
-        return finish(
-            tx,
+        return record_outcome(
+            conn,
             event,
             previous,
             "rejected",
@@ -648,8 +692,8 @@ async fn verify_and_accept_revision(
         .is_some_and(|current| matches!(current.state.as_str(), "ready" | "partial"))
         && matches!(command.state.as_str(), "waiting" | "failed")
     {
-        return finish(
-            tx,
+        return record_outcome(
+            conn,
             event,
             previous,
             "rejected",
@@ -658,9 +702,9 @@ async fn verify_and_accept_revision(
         )
         .await;
     }
-    let Some(target) = scope::source_scope(&mut tx, event.domain, content).await? else {
-        return finish(
-            tx,
+    let Some(target) = scope::source_scope(conn, event.domain, content).await? else {
+        return record_outcome(
+            conn,
             event,
             previous,
             "rejected",
@@ -669,11 +713,9 @@ async fn verify_and_accept_revision(
         )
         .await;
     };
-    if let Some(reason) =
-        check::verify(&mut tx, command, event.domain, &target, dependencies).await?
-    {
-        return finish(
-            tx,
+    if let Some(reason) = check::verify(conn, command, event.domain, &target, dependencies).await? {
+        return record_outcome(
+            conn,
             event,
             previous,
             "rejected",
@@ -683,10 +725,10 @@ async fn verify_and_accept_revision(
         .await;
     }
     if let Some(current) = current.as_ref()
-        && check::equivalent(&mut tx, command, current, dependencies).await?
+        && check::equivalent(conn, command, current, dependencies).await?
     {
-        return finish(
-            tx,
+        return record_outcome(
+            conn,
             event,
             previous,
             "revision_unchanged",
@@ -696,11 +738,11 @@ async fn verify_and_accept_revision(
         .await;
     }
 
-    store_revision(tx, event, command, current.as_ref(), dependencies).await
+    store_revision(conn, event, command, current.as_ref(), dependencies).await
 }
 
 async fn store_revision(
-    mut tx: sqlx::Transaction<'_, sqlx::Postgres>,
+    conn: &mut PgConnection,
     event: &Event<'_>,
     command: &RevisionCommand,
     current: Option<&Revision>,
@@ -712,7 +754,7 @@ async fn store_revision(
          ON CONFLICT(object_ref) DO NOTHING",
     )
     .bind(command.object_ref).bind(event.domain).bind(&command.kind).bind(&command.business_key)
-    .execute(&mut *tx).await?;
+    .execute(&mut *conn).await?;
     let next = Revision {
         reference: Uuid::new_v4(),
         object: command.object_ref,
@@ -724,7 +766,7 @@ async fn store_revision(
         payload: command.payload.clone(),
     };
     insert_revision(
-        &mut tx,
+        conn,
         &next,
         previous,
         &event.digest,
@@ -734,14 +776,14 @@ async fn store_revision(
     )
     .await?;
     update_projection(
-        &mut tx,
+        conn,
         command.profile_ref,
         &next,
         command.projection.as_ref(),
     )
     .await?;
-    finish(
-        tx,
+    record_outcome(
+        conn,
         event,
         previous,
         "revision_accepted",

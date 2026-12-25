@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use super::Change;
 
-pub(super) struct Current<'a> {
+pub(in crate::insights::research) struct Current<'a> {
     pub raw: &'a str,
     pub cleaned: &'a CleanComment,
     pub speaker: Option<&'a str>,
@@ -19,7 +19,7 @@ pub(super) struct Current<'a> {
     pub is_reply: bool,
 }
 
-pub(super) struct Legacy {
+pub(in crate::insights::research) struct Legacy {
     pub state: &'static str,
     pub reason: &'static str,
     pub detail: Value,
@@ -29,6 +29,7 @@ pub(super) struct Legacy {
     pub item: Uuid,
     pub input_fingerprint: String,
     pub accepted: Option<Uuid>,
+    pub result: Option<Value>,
 }
 
 pub(super) async fn find(
@@ -36,16 +37,37 @@ pub(super) async fn find(
     change: &Change,
     current: Current<'_>,
 ) -> sqlx::Result<Option<Legacy>> {
+    find_in(
+        tx,
+        change.domain,
+        change.work,
+        &change.target,
+        current,
+        None,
+    )
+    .await
+}
+
+/// Use the same qualification as P11 and relocate the accepted spans against
+/// the current observation before handing a result to the asset consumer.
+pub(in crate::insights::research) async fn find_in(
+    tx: &mut Transaction<'_, Postgres>,
+    domain: Uuid,
+    work: Uuid,
+    key: &str,
+    current: Current<'_>,
+    current_source: Option<Uuid>,
+) -> sqlx::Result<Option<Legacy>> {
     let candidates = sqlx::query(include_str!("comment_legacy.sql"))
-        .bind(change.domain)
-        .bind(change.work)
-        .bind(&change.target)
+        .bind(domain)
+        .bind(work)
+        .bind(key)
         .fetch_all(&mut **tx)
         .await?;
     if candidates.is_empty() {
         return Ok(None);
     }
-    let packet = match shared_supply::packet(tx, change.domain, change.work).await {
+    let packet = match shared_supply::packet(tx, domain, work).await {
         Ok(packet) => packet,
         Err(crate::ai_foundation::store::FoundationError::Database(error)) => return Err(error),
         Err(_) => None,
@@ -68,6 +90,7 @@ pub(super) async fn find(
             item: row.try_get("item_ref")?,
             input_fingerprint: row.try_get("input_fingerprint")?,
             accepted: None,
+            result: None,
         };
         let manifest: Value = row.try_get("core_manifest")?;
         if !packet
@@ -79,8 +102,8 @@ pub(super) async fn find(
         }
         let target = old::read_target_in(
             tx,
-            change.domain,
-            change.work,
+            domain,
+            work,
             source,
             StudySourceRole::Primary,
             row.try_get::<&str, _>("cutoff")?,
@@ -100,7 +123,7 @@ pub(super) async fn find(
             continue;
         }
 
-        let evidence = classify_result(&row, evidence, &target, &current)?;
+        let evidence = classify_result(&row, evidence, &target, &current, current_source)?;
         if evidence.state == "reused" {
             return Ok(Some(evidence));
         }
@@ -130,10 +153,18 @@ fn classify_result(
     mut evidence: Legacy,
     target: &old::Target,
     current: &Current<'_>,
+    current_source: Option<Uuid>,
 ) -> sqlx::Result<Legacy> {
     let result: Option<Value> = row.try_get("result")?;
     if let Some(result) = result {
-        if row.try_get("proven_result")? && accepted_spans(&result, target, current) {
+        if row.try_get("proven_result")?
+            && let Some(result) = relocate(
+                result,
+                target,
+                current,
+                current_source.unwrap_or(target.source_ref),
+            )
+        {
             let waiting = result["outcome"] == "needs_context";
             evidence.state = if waiting { "waiting" } else { "reused" };
             evidence.reason = if waiting {
@@ -145,6 +176,7 @@ fn classify_result(
             evidence.detail["reason_code"] = result["reasonCode"].clone();
             evidence.detail["invocation_ref"] = json!(row.try_get::<Uuid, _>("invocation_ref")?);
             evidence.accepted = Some(evidence.request);
+            evidence.result = Some(result);
             return Ok(evidence);
         }
     } else if row.try_get::<bool, _>("dispatch_unknown")? {
@@ -186,28 +218,29 @@ fn compatible_parent(
     }
 }
 
-fn accepted_spans(result: &Value, old: &old::Target, current: &Current<'_>) -> bool {
-    let Some(signals) = result["signals"].as_array() else {
-        return false;
-    };
-    if result["contract"] != old::RESULT_CONTRACT || signals.len() > old::MAX_SIGNALS_PER_TARGET {
-        return false;
+fn relocate(
+    mut result: Value,
+    old: &old::Target,
+    current: &Current<'_>,
+    current_source: Uuid,
+) -> Option<Value> {
+    let (contract, outcome) = (result["contract"].clone(), result["outcome"].clone());
+    let signals = result.get_mut("signals")?.as_array_mut()?;
+    if contract != old::RESULT_CONTRACT || signals.len() > old::MAX_SIGNALS_PER_TARGET {
+        return None;
     }
-    match result["outcome"].as_str() {
-        Some("no_signal" | "needs_context") => return signals.is_empty(),
+    match outcome.as_str() {
+        Some("no_signal" | "needs_context") => return signals.is_empty().then_some(result),
         Some("signals") if !signals.is_empty() => {}
-        _ => return false,
+        _ => return None,
     }
-    signals.iter().all(|signal| {
+    for signal in signals {
         if signal["sourceRef"] != json!(old.source_ref) {
-            return false;
+            return None;
         }
-        let Some((start, end)) = signal["evidenceSpan"]["start"]
+        let (start, end) = signal["evidenceSpan"]["start"]
             .as_u64()
-            .zip(signal["evidenceSpan"]["end"].as_u64())
-        else {
-            return false;
-        };
+            .zip(signal["evidenceSpan"]["end"].as_u64())?;
         let quote: String = old
             .cleaned
             .text
@@ -216,11 +249,15 @@ fn accepted_spans(result: &Value, old: &old::Target, current: &Current<'_>) -> b
             .filter(|(_, (from, to))| start <= *from as u64 && *to as u64 <= end)
             .map(|(ch, _)| ch)
             .collect();
-        old.cleaned
-            .resolve(&quote, &old.raw_text)
-            .is_ok_and(|(from, to, _)| from as u64 == start && to as u64 == end)
-            && current.cleaned.resolve(&quote, current.raw).is_ok()
-    })
+        let (old_start, old_end, _) = old.cleaned.resolve(&quote, &old.raw_text).ok()?;
+        if (old_start as u64, old_end as u64) != (start, end) {
+            return None;
+        }
+        let (start, end, _) = current.cleaned.resolve(&quote, current.raw).ok()?;
+        signal["sourceRef"] = json!(current_source);
+        signal["evidenceSpan"] = json!({"start":start,"end":end});
+    }
+    Some(result)
 }
 
 /// Compare the input of the Core that actually supplied context. Added material

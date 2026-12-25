@@ -172,63 +172,7 @@ pub(super) async fn apply(
 ) -> sqlx::Result<Publication> {
     let mut fragments = previous.fragments;
     let mut dependencies = previous.dependencies;
-    let mut links = BTreeMap::new();
-    let expression = need.slot == "expression";
-    for candidate in candidates {
-        let Some(link) = candidate.link else { continue };
-        let mut edges = BTreeSet::new();
-        for spec in &candidate.sources {
-            let event_key = content_hash(
-                &json!([
-                    "p13.source",
-                    spec.source_domain_ref,
-                    spec.content_public_ref,
-                    spec.kind,
-                    spec.stable_key,
-                    spec.source_version,
-                    spec.locator
-                ])
-                .to_string(),
-            );
-            let outcome = write::worker_evidence(
-                db,
-                need.change,
-                &EvidenceCommand {
-                    event_key,
-                    actor_ref: Uuid::nil(),
-                    source: spec.clone(),
-                    semantic_digest: None,
-                    occurred_at: None,
-                },
-            )
-            .await?;
-            let Some(evidence) = accepted(outcome) else {
-                edges.clear();
-                break;
-            };
-            edges.insert(Dependency {
-                fragment_key: candidate.key.clone(),
-                group_key: "direct".into(),
-                evidence_ref: Some(evidence),
-                upstream_revision_ref: None,
-                role: if expression { "expression" } else { "support" }.into(),
-                use_kind: if expression { "expression" } else { "fact" }.into(),
-            });
-        }
-        if edges.is_empty() {
-            continue;
-        }
-        let key = candidate.key;
-        dependencies.retain(|edge| edge.fragment_key != key);
-        dependencies.extend(edges);
-        fragments.insert(
-            key.clone(),
-            json!({
-                "fragment_key":key, "text":candidate.text, "claim_kind":candidate.claim_kind,
-            }),
-        );
-        links.insert(key, link);
-    }
+    let links = attach_candidates(db, need, candidates, &mut fragments, &mut dependencies).await?;
     let satisfied = satisfies(
         fragments
             .keys()
@@ -304,63 +248,145 @@ pub(super) async fn apply(
     }
     let payload = Value::Object(payload);
     dependencies.sort();
-    let revision = {
-        // A stable object identity lets a writer retry the same work after an interruption.
-        let object = previous.object.unwrap_or_else(Uuid::new_v4);
-        let state = if gaps.is_empty() && satisfied {
-            "ready"
-        } else {
-            "partial"
-        };
-        let event_key = content_hash(
-            &json!([
-                "p13.projection",
-                need.profile,
-                need.slot,
-                previous.reference,
-                state,
-                payload,
-                dependencies,
-            ])
-            .to_string(),
-        );
-        let outcome = write::worker_revision(
-            db,
-            need.change,
-            &RevisionCommand {
-                event_key,
-                actor_ref: Uuid::nil(),
-                profile_ref: need.profile,
-                object_ref: object,
-                kind: "block".into(),
-                business_key: format!("{}:{}", need.profile, need.slot),
-                previous_revision_ref: previous.reference,
-                method_version: METHOD.into(),
-                schema_version: "insights-research.block.v1".into(),
-                state: state.into(),
-                reason_code: None,
-                payload,
-                origin: "computed".into(),
-                projection: Some(Projection {
-                    slot: need.slot.into(),
-                    ordinal: 0,
-                }),
-                dependencies,
-            },
-        )
-        .await?;
-        if outcome == WriteOutcome::Conflict {
-            return Err(sqlx::Error::Protocol(
-                "research projection changed during resolution".into(),
-            ));
-        }
-        accepted(outcome)
-    };
+    let revision = write_revision(
+        db,
+        need,
+        previous.object,
+        previous.reference,
+        gaps.is_empty() && satisfied,
+        payload,
+        dependencies,
+    )
+    .await?;
     let Some(revision) = revision else {
         return Ok(Publication::Unverified);
     };
     record_provenance(db, need, previous.reference, revision, &fragments, &links).await?;
     Ok(disposition)
+}
+
+async fn attach_candidates(
+    db: &Database,
+    need: &Need<'_>,
+    candidates: Vec<Candidate>,
+    fragments: &mut Fragments,
+    dependencies: &mut Vec<Dependency>,
+) -> sqlx::Result<BTreeMap<String, Link>> {
+    let mut links = BTreeMap::new();
+    let expression = need.slot == "expression";
+    for candidate in candidates {
+        let Some(link) = candidate.link else { continue };
+        let mut edges = BTreeSet::new();
+        for spec in &candidate.sources {
+            let event_key = content_hash(
+                &json!([
+                    "p13.source",
+                    spec.source_domain_ref,
+                    spec.content_public_ref,
+                    spec.kind,
+                    spec.stable_key,
+                    spec.source_version,
+                    spec.locator
+                ])
+                .to_string(),
+            );
+            let outcome = write::worker_evidence(
+                db,
+                need.change,
+                &EvidenceCommand {
+                    event_key,
+                    actor_ref: Uuid::nil(),
+                    source: spec.clone(),
+                    semantic_digest: None,
+                    occurred_at: None,
+                },
+            )
+            .await?;
+            let Some(evidence) = accepted(outcome) else {
+                edges.clear();
+                break;
+            };
+            edges.insert(Dependency {
+                fragment_key: candidate.key.clone(),
+                group_key: "direct".into(),
+                evidence_ref: Some(evidence),
+                upstream_revision_ref: None,
+                role: if expression { "expression" } else { "support" }.into(),
+                use_kind: if expression { "expression" } else { "fact" }.into(),
+            });
+        }
+        if edges.is_empty() {
+            continue;
+        }
+        let key = candidate.key;
+        dependencies.retain(|edge| edge.fragment_key != key);
+        dependencies.extend(edges);
+        fragments.insert(
+            key.clone(),
+            json!({
+                "fragment_key":key, "text":candidate.text, "claim_kind":candidate.claim_kind,
+            }),
+        );
+        links.insert(key, link);
+    }
+    Ok(links)
+}
+
+async fn write_revision(
+    db: &Database,
+    need: &Need<'_>,
+    object: Option<Uuid>,
+    previous: Option<Uuid>,
+    ready: bool,
+    payload: Value,
+    dependencies: Vec<Dependency>,
+) -> sqlx::Result<Option<Uuid>> {
+    // A stable object identity lets a writer retry the same work after an interruption.
+    let object = object.unwrap_or_else(Uuid::new_v4);
+    let state = if ready { "ready" } else { "partial" };
+    let event_key = content_hash(
+        &json!([
+            "p13.projection",
+            need.profile,
+            need.slot,
+            previous,
+            state,
+            payload,
+            dependencies,
+        ])
+        .to_string(),
+    );
+    let outcome = write::worker_revision(
+        db,
+        need.change,
+        &RevisionCommand {
+            event_key,
+            actor_ref: Uuid::nil(),
+            profile_ref: need.profile,
+            object_ref: object,
+            kind: "block".into(),
+            business_key: format!("{}:{}", need.profile, need.slot),
+            previous_revision_ref: previous,
+            method_version: METHOD.into(),
+            schema_version: "insights-research.block.v1".into(),
+            state: state.into(),
+            reason_code: None,
+            payload,
+            origin: "computed".into(),
+            projection: Some(Projection {
+                slot: need.slot.into(),
+                ordinal: 0,
+            }),
+            dependencies,
+        },
+    )
+    .await?;
+    if outcome == WriteOutcome::Conflict {
+        return Err(sqlx::Error::Protocol(
+            "research projection changed during resolution".into(),
+        ));
+    }
+    Ok(accepted(outcome))
 }
 
 #[cfg(test)]

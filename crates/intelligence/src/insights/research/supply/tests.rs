@@ -1,14 +1,10 @@
 //! Original queue and real SDK against a synthetic, loopback-only endpoint.
-#[path = "../../../../../evidence/tests/support/research_dossier_fixture.rs"]
-#[allow(dead_code)]
-mod dossier;
+use crate::ai_foundation::{
+    comment_understanding::comment_fixture::dossier_fixture as dossier, content_endpoint as wire,
+    writing_fixture as setup,
+};
 #[path = "../../../../tests/support/content_understanding_fixture.rs"]
 mod l1_setup;
-#[path = "../../../../tests/support/ai_writing_fixture.rs"]
-mod setup;
-#[path = "../../../../tests/support/content_understanding_endpoint.rs"]
-#[allow(dead_code)]
-mod wire;
 
 use super::*;
 use crate::{
@@ -118,122 +114,8 @@ async fn automatic_deep_uses_the_original_admission_and_reuses_a_published_subse
     .unwrap();
     assert_eq!(settled(&db, &core).await.0, "succeeded");
 
-    let questions = shared_supply::default_sub_questions("content_design").unwrap();
-    let build = |config: &TaskConfigReceipt, mode: &str, choice: Vec<SubQuestion>| GenerateDeep {
-        command_ref: Uuid::new_v4(),
-        domain_ref: dossier::DOMAIN,
-        work_ref: work,
-        core_ref: core.request_ref,
-        research_mode: mode.into(),
-        base_mode: None,
-        sub_questions: choice,
-        task_config_ref: config.task_config_ref,
-        task_revision: config.revision,
-    };
-    let large = build(&deep, "content_design", questions[1..].to_vec());
-    let started = generate_deep_with_kind(&db, &large, BatchKind::Automatic)
-        .await
-        .unwrap();
-    assert!(!started.reused);
-    let kind: String = sqlx::query_scalar("SELECT kind FROM linggan_ai_batch WHERE batch_ref=$1")
-        .bind(started.batch_ref)
-        .fetch_one(db.pool())
-        .await
-        .unwrap();
-    assert_eq!(kind, "automatic");
-    assert_eq!(settled(&db, &started).await.0, "succeeded");
-    let statuses: Value = sqlx::query_scalar(
-        "SELECT sub_question_status FROM linggan_content_understanding_deep WHERE analysis_ref=$1",
-    )
-    .bind(started.request_ref)
-    .fetch_one(db.pool())
-    .await
-    .unwrap();
-    assert_eq!(statuses[0]["status"], "answered");
-    assert_ne!(statuses[1]["status"], "answered");
-    let replay = generate_deep_with_kind(&db, &large, BatchKind::Automatic)
-        .await
-        .unwrap();
-    assert_eq!(replay.request_ref, started.request_ref);
-
-    // The model settings can change without changing the accepted answer or its original invocation.
-    let adjusted = configure(&db, model.model, capability, "high", 27_000).await;
-    let reused = generate_deep_with_kind(
-        &db,
-        &build(&adjusted, "content_design", vec![questions[1].clone()]),
-        BatchKind::Automatic,
-    )
-    .await
-    .unwrap();
-    assert!(reused.reused);
-    assert_eq!(reused.request_ref, started.request_ref);
-    assert!(matches!(generate_deep_with_kind(
-        &db, &build(&adjusted, "content_design", vec![questions[2].clone()]), BatchKind::Automatic,
-    ).await, Err(FoundationError::AdmissionDenied(reasons))
-        if reasons == ["automatic_deep_questions_already_attempted"]));
-
-    // An equal identifier with different question text and a different mode are distinct.
-    for (mode, question) in [
-        (
-            "content_design",
-            SubQuestion {
-                id: questions[1].id.clone(),
-                text: "合成无效引用".into(),
-            },
-        ),
-        ("content_value", questions[1].clone()),
-    ] {
-        let mode_config = if mode == "content_value" {
-            bind_candidate(&db, &adapter, "value").await;
-            Some(configure(&db, model.model, capability, "high", 27_000).await)
-        } else {
-            None
-        };
-        let sent = generate_deep_with_kind(
-            &db,
-            &build(
-                mode_config.as_ref().unwrap_or(&adjusted),
-                mode,
-                vec![question],
-            ),
-            BatchKind::Automatic,
-        )
-        .await
-        .unwrap();
-        assert!(!sent.reused);
-        let (state, failure) = settled(&db, &sent).await;
-        if mode == "content_design" {
-            assert_eq!(state, "failed");
-            assert!(failure.is_some());
-            assert!(!sqlx::query_scalar::<_, bool>(
-                "SELECT EXISTS(SELECT FROM linggan_content_understanding_deep WHERE analysis_ref=$1)",
-            ).bind(sent.request_ref).fetch_one(db.pool()).await.unwrap());
-        } else {
-            assert_eq!(state, "succeeded");
-        }
-    }
-    let source_compatible = configure(&db, model.model, capability, "high", 26_000).await;
-    let still_reused = generate_deep_with_kind(
-        &db,
-        &build(
-            &source_compatible,
-            "content_design",
-            vec![questions[1].clone()],
-        ),
-        BatchKind::Automatic,
-    )
-    .await
-    .unwrap();
-    assert_eq!(still_reused.request_ref, started.request_ref);
-    let off = configure(&db, model.model, capability, "off", 27_000).await;
-    assert!(matches!(generate_deep_with_kind(
-        &db, &build(&off, "content_design", vec![questions[0].clone()]), BatchKind::Automatic,
-    ).await, Err(FoundationError::AdmissionDenied(reasons))
-        if reasons == ["content_understanding_requires_high"]));
-    assert_eq!(sqlx::query_scalar::<_, i64>(
-        "SELECT count(*) FROM linggan_model_invocation WHERE task_key='content_understanding_deep'",
-    ).fetch_one(db.pool()).await.unwrap(), 3);
-
+    let questions =
+        prove_deep_admission(&db, work, &core, &deep, model.model, capability, &adapter).await;
     {
         let requests = endpoint.requests.lock().unwrap();
         let calls: Vec<_> = requests
@@ -254,14 +136,155 @@ async fn automatic_deep_uses_the_original_admission_and_reuses_a_published_subse
     endpoint.finish().await;
 }
 
+async fn prove_deep_admission(
+    db: &Database,
+    work: Uuid,
+    core: &Receipt,
+    deep: &TaskConfigReceipt,
+    model: Uuid,
+    capability: Uuid,
+    adapter: &PiAdapter,
+) -> Vec<SubQuestion> {
+    let questions = shared_supply::default_sub_questions("content_design").unwrap();
+    let build = |config: &TaskConfigReceipt, mode: &str, choice: Vec<SubQuestion>| GenerateDeep {
+        command_ref: Uuid::new_v4(),
+        domain_ref: dossier::DOMAIN,
+        work_ref: work,
+        core_ref: core.request_ref,
+        research_mode: mode.into(),
+        base_mode: None,
+        sub_questions: choice,
+        task_config_ref: config.task_config_ref,
+        task_revision: config.revision,
+    };
+    let large = build(deep, "content_design", questions[1..].to_vec());
+    let started = generate_deep_with_kind(db, &large, BatchKind::Automatic)
+        .await
+        .unwrap();
+    assert!(!started.reused);
+    let kind: String = sqlx::query_scalar("SELECT kind FROM linggan_ai_batch WHERE batch_ref=$1")
+        .bind(started.batch_ref)
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+    assert_eq!(kind, "automatic");
+    assert_eq!(settled(db, &started).await.0, "succeeded");
+    let statuses: Value = sqlx::query_scalar(
+        "SELECT sub_question_status FROM linggan_content_understanding_deep WHERE analysis_ref=$1",
+    )
+    .bind(started.request_ref)
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(statuses[0]["status"], "answered");
+    assert_ne!(statuses[1]["status"], "answered");
+    let replay = generate_deep_with_kind(db, &large, BatchKind::Automatic)
+        .await
+        .unwrap();
+    assert_eq!(replay.request_ref, started.request_ref);
+
+    // The model settings can change without changing the accepted answer or its original invocation.
+    let adjusted = configure(db, model, capability, "high", 27_000).await;
+    let reused = generate_deep_with_kind(
+        db,
+        &build(&adjusted, "content_design", vec![questions[1].clone()]),
+        BatchKind::Automatic,
+    )
+    .await
+    .unwrap();
+    assert!(reused.reused);
+    assert_eq!(reused.request_ref, started.request_ref);
+    assert!(matches!(generate_deep_with_kind(
+        db, &build(&adjusted, "content_design", vec![questions[2].clone()]), BatchKind::Automatic,
+    ).await, Err(FoundationError::AdmissionDenied(reasons))
+        if reasons == ["automatic_deep_questions_already_attempted"]));
+
+    assert_distinct_deep_inputs(
+        db, adapter, &build, &questions, &adjusted, model, capability,
+    )
+    .await;
+    let source_compatible = configure(db, model, capability, "high", 26_000).await;
+    let still_reused = generate_deep_with_kind(
+        db,
+        &build(
+            &source_compatible,
+            "content_design",
+            vec![questions[1].clone()],
+        ),
+        BatchKind::Automatic,
+    )
+    .await
+    .unwrap();
+    assert_eq!(still_reused.request_ref, started.request_ref);
+    let off = configure(db, model, capability, "off", 27_000).await;
+    assert!(matches!(generate_deep_with_kind(
+        db, &build(&off, "content_design", vec![questions[0].clone()]), BatchKind::Automatic,
+    ).await, Err(FoundationError::AdmissionDenied(reasons))
+        if reasons == ["content_understanding_requires_high"]));
+    assert_eq!(sqlx::query_scalar::<_, i64>(
+        "SELECT count(*) FROM linggan_model_invocation WHERE task_key='content_understanding_deep'",
+    ).fetch_one(db.pool()).await.unwrap(), 3);
+
+    questions
+}
+
+async fn assert_distinct_deep_inputs(
+    db: &Database,
+    adapter: &PiAdapter,
+    build: impl Fn(&TaskConfigReceipt, &str, Vec<SubQuestion>) -> GenerateDeep,
+    questions: &[SubQuestion],
+    adjusted: &TaskConfigReceipt,
+    model: Uuid,
+    capability: Uuid,
+) {
+    // An equal identifier with different question text and a different mode are distinct.
+    for (mode, question) in [
+        (
+            "content_design",
+            SubQuestion {
+                id: questions[1].id.clone(),
+                text: "合成无效引用".into(),
+            },
+        ),
+        ("content_value", questions[1].clone()),
+    ] {
+        let mode_config = if mode == "content_value" {
+            bind_candidate(db, adapter, "value").await;
+            Some(configure(db, model, capability, "high", 27_000).await)
+        } else {
+            None
+        };
+        let sent = generate_deep_with_kind(
+            db,
+            &build(
+                mode_config.as_ref().unwrap_or(adjusted),
+                mode,
+                vec![question],
+            ),
+            BatchKind::Automatic,
+        )
+        .await
+        .unwrap();
+        assert!(!sent.reused);
+        let (state, failure) = settled(db, &sent).await;
+        if mode == "content_design" {
+            assert_eq!(state, "failed");
+            assert!(failure.is_some());
+            assert!(!sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS(SELECT FROM linggan_content_understanding_deep WHERE analysis_ref=$1)",
+            ).bind(sent.request_ref).fetch_one(db.pool()).await.unwrap());
+        } else {
+            assert_eq!(state, "succeeded");
+        }
+    }
+}
+
 async fn reviewed_core_and_late_media(
     db: &Database,
     work: Uuid,
     base: &Receipt,
     query: &SubQuestion,
 ) -> Uuid {
-    use crate::content_understanding::{Generation, model_draft};
-
     let mut tx = db.pool().begin().await.unwrap();
     let packet = shared_supply::packet(&mut tx, dossier::DOMAIN, work)
         .await
@@ -277,55 +300,7 @@ async fn reviewed_core_and_late_media(
     assert_eq!(saved.basis, json!({"kind":"base"}));
     tx.commit().await.unwrap();
 
-    let snapshot = packet.snapshot;
-    let material = model_draft::material(&snapshot);
-    let text = material["texts"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|text| text["kind"] == "body")
-        .unwrap();
-    let reviewed = json!({
-        "core":{
-            "summary":{"text":"审校保留原作核对步骤。","unitIds":["u2","u3"]},
-            "contentType":"practical_guide","mainTopicUnitId":"u2",
-            "knowledgeUnits":[
-                {"id":"u2","unitType":"discussion","statement":"原作讨论核对步骤。","assertionKind":"observation","speakerRole":"author","evidenceRefs":["ev1"]},
-                {"id":"u3","unitType":"provision","statement":"先摆出材料，再按步骤核对。","assertionKind":"author_claim","speakerRole":"author","evidenceRefs":["ev1"]}
-            ],"candidateLabels":[]
-        },"imageContributions":[],
-        "evidenceCandidates":{"text":[{"id":"ev1","inputCitationId":text["citationId"],"quote":"先摆出材料，再按步骤核对"}],"vision":[]}
-    });
-    let invalid = json!({});
-    let validation = model_draft::accept_model_draft(
-        invalid.clone(),
-        &snapshot,
-        &Generation {
-            analysis_ref: base.request_ref,
-            skill_version_ref: "none".into(),
-            prompt_version_ref: "offline-reviewed".into(),
-            model_config_ref: "offline-reviewed".into(),
-            provider_returned_model: "synthetic-writing".into(),
-            created_at: snapshot.material_as_of.clone(),
-        },
-    )
-    .unwrap_err();
-    let rejected = Uuid::new_v4();
-    let review = owner::publish_reviewed_core(db, &owner::ReviewedCore {
-        base_request_ref: base.request_ref,
-        source_request_ref: rejected,
-        source_snapshot: snapshot,
-        source_raw_output: invalid.to_string(),
-        source_failure: json!({
-            "requestRef":rejected,"requestReceipt":{"requestRef":rejected},
-            "state":"failed","failureCode":"ai_output_invalid","draftProtocol":model_draft::PROTOCOL,
-            "validationCode":validation,
-            "diagnostic":{"requestSent":true,"terminalReceived":true,"finishReason":"stop",
-                           "providerReturnedModel":"synthetic-writing"}
-        }),
-        reviewed_draft: reviewed.to_string(),
-        validator_revision: "a".repeat(40),
-    }, true).await.unwrap();
+    let review = publish_fixture_core_review(db, base.request_ref, packet.snapshot).await;
 
     let mut tx = db.pool().begin().await.unwrap();
     let packet = shared_supply::packet(&mut tx, dossier::DOMAIN, work)
@@ -338,7 +313,7 @@ async fn reviewed_core_and_late_media(
     else {
         panic!("authorized current Core remains available");
     };
-    assert_eq!(saved.result(), review.revision_ref);
+    assert_eq!(saved.result(), review);
     assert_eq!(saved.attempt.request, base.request_ref);
     let (_, old_deep) = shared_supply::deep_results(
         &mut tx,
@@ -378,6 +353,64 @@ async fn reviewed_core_and_late_media(
         }
     ));
     cover
+}
+
+async fn publish_fixture_core_review(
+    db: &Database,
+    base: Uuid,
+    snapshot: crate::content_understanding::Snapshot,
+) -> Uuid {
+    use crate::content_understanding::{Generation, model_draft};
+    let material = model_draft::material(&snapshot);
+    let text = material["texts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|text| text["kind"] == "body")
+        .unwrap();
+    let reviewed = json!({
+        "core":{
+            "summary":{"text":"审校保留原作核对步骤。","unitIds":["u2","u3"]},
+            "contentType":"practical_guide","mainTopicUnitId":"u2",
+            "knowledgeUnits":[
+                {"id":"u2","unitType":"discussion","statement":"原作讨论核对步骤。","assertionKind":"observation","speakerRole":"author","evidenceRefs":["ev1"]},
+                {"id":"u3","unitType":"provision","statement":"先摆出材料，再按步骤核对。","assertionKind":"author_claim","speakerRole":"author","evidenceRefs":["ev1"]}
+            ],"candidateLabels":[]
+        },"imageContributions":[],
+        "evidenceCandidates":{"text":[{"id":"ev1","inputCitationId":text["citationId"],"quote":"先摆出材料，再按步骤核对"}],"vision":[]}
+    });
+    let invalid = json!({});
+    let validation = model_draft::accept_model_draft(
+        invalid.clone(),
+        &snapshot,
+        &Generation {
+            analysis_ref: base,
+            skill_version_ref: "none".into(),
+            prompt_version_ref: "offline-reviewed".into(),
+            model_config_ref: "offline-reviewed".into(),
+            provider_returned_model: "synthetic-writing".into(),
+            created_at: snapshot.material_as_of.clone(),
+        },
+    )
+    .unwrap_err();
+    let rejected = Uuid::new_v4();
+    let review = owner::publish_reviewed_core(db, &owner::ReviewedCore {
+        base_request_ref: base,
+        source_request_ref: rejected,
+        source_snapshot: snapshot,
+        source_raw_output: invalid.to_string(),
+        source_failure: json!({
+            "requestRef":rejected,"requestReceipt":{"requestRef":rejected},
+            "state":"failed","failureCode":"ai_output_invalid","draftProtocol":model_draft::PROTOCOL,
+            "validationCode":validation,
+            "diagnostic":{"requestSent":true,"terminalReceived":true,"finishReason":"stop",
+                           "providerReturnedModel":"synthetic-writing"}
+        }),
+        reviewed_draft: reviewed.to_string(),
+        validator_revision: "a".repeat(40),
+    }, true).await.unwrap();
+
+    review.revision_ref
 }
 
 async fn acquire_cover(db: &Database) -> Uuid {
@@ -424,15 +457,6 @@ async fn finish_late_cover(
 ) {
     use std::sync::atomic::Ordering;
 
-    use crate::insights::{
-        advance,
-        discovery::Viewer,
-        research::{
-            read, schedule,
-            write::{self, PolicyCommand, WriteOutcome},
-        },
-    };
-
     let preview = owner::preview(db, dossier::DOMAIN, work).await.unwrap();
     assert_eq!(preview["imageCount"], 1);
     let rebased = owner::Start {
@@ -458,6 +482,120 @@ async fn finish_late_cover(
     .unwrap();
     assert!(subscribed.reused);
     assert_eq!(subscribed.request_ref, current_core.request_ref);
+    let requests = check_cover_subscriptions(db, work, &current_core, endpoint).await;
+
+    bind_candidate(db, adapter, "construction").await;
+    let cfg = configure(db, model.model, capability, "high", 27_000).await;
+    let question = recipe::cover_question();
+    let result = generate_deep_with_kind(
+        db,
+        &GenerateDeep {
+            command_ref: Uuid::new_v4(),
+            domain_ref: dossier::DOMAIN,
+            work_ref: work,
+            core_ref: current_core.request_ref,
+            research_mode: question.mode.into(),
+            base_mode: None,
+            sub_questions: vec![question.value],
+            task_config_ref: cfg.task_config_ref,
+            task_revision: cfg.revision,
+        },
+        BatchKind::Automatic,
+    )
+    .await
+    .unwrap();
+    assert_eq!(settled(db, &result).await.0, "succeeded");
+
+    let proof = check_cover_projection(
+        db,
+        &requests,
+        cover,
+        current_core.request_ref,
+        result.request_ref,
+    )
+    .await;
+    check_cover_withdrawal(db, &requests, cover, current_core.request_ref, proof).await;
+}
+
+struct CoverRequests {
+    viewer: crate::insights::discovery::Viewer,
+    profile: Uuid,
+    nomination: Uuid,
+    cancelled: Uuid,
+}
+
+async fn check_cover_subscriptions(
+    db: &Database,
+    work: Uuid,
+    current_core: &Receipt,
+    endpoint: &wire::Endpoint,
+) -> CoverRequests {
+    use crate::insights::research::schedule;
+    use std::sync::atomic::Ordering;
+    let (requests, other) = open_cover_requests(db, work).await;
+    let (nomination, cancelled) = (requests.nomination, requests.cancelled);
+    dossier::fixture::submit_package(db, "comments", json!({"contentExternalId":"dossier-note"}),
+        json!({"kind":"comment","sourceObject":{"platform":"xhs","type":"content","externalId":"dossier-note"},
+        "payload":{"commentId":"b62-independent","noteId":"dossier-note",
+            "text":"口述到第三步，写作业时连第一行都没落笔","authorId":"synthetic-reader"}}),
+    ).await;
+    for _ in 0..3 {
+        schedule::tick(db, Some(dossier::DOMAIN)).await.unwrap();
+    }
+    let joined: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT DISTINCT b.item_ref FROM insights_research_binding b
+         JOIN insights_research_demand d USING(need_ref)
+         WHERE d.request_ref=ANY($1) AND d.state='active' AND b.producer_kind='core' AND b.disposition='shared'
+           AND b.supplier_request_ref=$2",
+    ).bind([nomination, cancelled]).bind(current_core.request_ref).fetch_all(db.pool()).await.unwrap();
+    assert_eq!(joined, [current_core.item_ref]);
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM insights_research_need
+         WHERE lane='B' AND target_key='b62-independent' AND state='handed_off'",
+        )
+        .fetch_one(db.pool())
+        .await
+        .unwrap(),
+        1
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM linggan_model_invocation WHERE task_key='comment_understanding'",
+        )
+        .fetch_one(db.pool())
+        .await
+        .unwrap(),
+        0
+    );
+    assert_eq!(sqlx::query_scalar::<_, i64>(
+        "SELECT count(*) FROM insights_research_request WHERE request_ref=ANY($1) AND status='pending'",
+    ).bind([nomination, cancelled]).fetch_one(db.pool()).await.unwrap(), 2);
+    assert!(other.cancel(cancelled).await.unwrap().is_some());
+    endpoint.hold_response.store(false, Ordering::SeqCst);
+    assert_eq!(settled(db, current_core).await.0, "succeeded");
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM linggan_model_invocation WHERE task_key='content_understanding'",
+        )
+        .fetch_one(db.pool())
+        .await
+        .unwrap(),
+        2
+    );
+
+    requests
+}
+
+async fn open_cover_requests(
+    db: &Database,
+    work: Uuid,
+) -> (CoverRequests, crate::insights::discovery::Viewer) {
+    use crate::insights::{
+        advance,
+        discovery::Viewer,
+        research::write::{self, PolicyCommand, WriteOutcome},
+    };
     let member = sqlx::query_scalar(
         "INSERT INTO linggan_ops_member(member_ref,email_normalized,display_name,role,state,password_hash,activated_at)
          VALUES(gen_random_uuid(),'p13-visual@example.invalid','合成编辑','admin','active','fixture',scope_001_now())
@@ -508,82 +646,43 @@ async fn finish_late_cover(
         .await
         .unwrap()
         .unwrap();
-    dossier::fixture::submit_package(db, "comments", json!({"contentExternalId":"dossier-note"}),
-        json!({"kind":"comment","sourceObject":{"platform":"xhs","type":"content","externalId":"dossier-note"},
-        "payload":{"commentId":"b62-independent","noteId":"dossier-note",
-            "text":"口述到第三步，写作业时连第一行都没落笔","authorId":"synthetic-reader"}}),
-    ).await;
-    for _ in 0..3 {
-        schedule::tick(db, Some(dossier::DOMAIN)).await.unwrap();
-    }
-    let joined: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT DISTINCT b.item_ref FROM insights_research_binding b
-         JOIN insights_research_demand d USING(need_ref)
-         WHERE d.request_ref=ANY($1) AND d.state='active' AND b.producer_kind='core' AND b.disposition='shared'
-           AND b.supplier_request_ref=$2",
-    ).bind(&[nomination, cancelled]).bind(current_core.request_ref).fetch_all(db.pool()).await.unwrap();
-    assert_eq!(joined, [current_core.item_ref]);
-    assert_eq!(
-        sqlx::query_scalar::<_, i64>(
-            "SELECT count(*) FROM insights_research_need
-         WHERE lane='B' AND target_key='b62-independent' AND state='handed_off'",
-        )
-        .fetch_one(db.pool())
-        .await
-        .unwrap(),
-        1
-    );
-    assert_eq!(
-        sqlx::query_scalar::<_, i64>(
-            "SELECT count(*) FROM linggan_model_invocation WHERE task_key='comment_understanding'",
-        )
-        .fetch_one(db.pool())
-        .await
-        .unwrap(),
-        0
-    );
-    assert_eq!(sqlx::query_scalar::<_, i64>(
-        "SELECT count(*) FROM insights_research_request WHERE request_ref=ANY($1) AND status='pending'",
-    ).bind(&[nomination, cancelled]).fetch_one(db.pool()).await.unwrap(), 2);
-    assert!(other.cancel(cancelled).await.unwrap().is_some());
-    endpoint.hold_response.store(false, Ordering::SeqCst);
-    assert_eq!(settled(db, &current_core).await.0, "succeeded");
-    assert_eq!(
-        sqlx::query_scalar::<_, i64>(
-            "SELECT count(*) FROM linggan_model_invocation WHERE task_key='content_understanding'",
-        )
-        .fetch_one(db.pool())
-        .await
-        .unwrap(),
-        2
-    );
-
-    bind_candidate(db, adapter, "construction").await;
-    let cfg = configure(db, model.model, capability, "high", 27_000).await;
-    let question = recipe::cover_question();
-    let result = generate_deep_with_kind(
-        db,
-        &GenerateDeep {
-            command_ref: Uuid::new_v4(),
-            domain_ref: dossier::DOMAIN,
-            work_ref: work,
-            core_ref: current_core.request_ref,
-            research_mode: question.mode.into(),
-            base_mode: None,
-            sub_questions: vec![question.value],
-            task_config_ref: cfg.task_config_ref,
-            task_revision: cfg.revision,
+    (
+        CoverRequests {
+            viewer,
+            profile,
+            nomination,
+            cancelled,
         },
-        BatchKind::Automatic,
+        other,
     )
-    .await
-    .unwrap();
-    assert_eq!(settled(db, &result).await.0, "succeeded");
+}
 
+struct CoverProof {
+    brief: Value,
+    body_evidence: Uuid,
+    body_provenance: (Uuid, Uuid),
+    cover_evidence: Uuid,
+}
+
+async fn check_cover_projection(
+    db: &Database,
+    requests: &CoverRequests,
+    cover: Uuid,
+    core: Uuid,
+    deep: Uuid,
+) -> CoverProof {
+    use crate::insights::research::{read, schedule};
+    let CoverRequests {
+        viewer,
+        profile,
+        nomination,
+        ..
+    } = requests;
+    let (profile, nomination) = (*profile, *nomination);
     for _ in 0..3 {
         schedule::tick(db, Some(dossier::DOMAIN)).await.unwrap();
     }
-    let brief = read::brief(&viewer, profile, None).await.unwrap();
+    let brief = read::brief(viewer, profile, None).await.unwrap();
     let (status,): (String,) =
         sqlx::query_as("SELECT status FROM insights_research_request WHERE request_ref=$1")
             .bind(nomination)
@@ -612,12 +711,12 @@ async fn finish_late_cover(
         unreachable!()
     };
     assert_eq!(body.1, "body");
-    assert_eq!(body.3, current_core.request_ref);
+    assert_eq!(body.3, core);
     assert_eq!(cover_edge.1, "image");
     assert_eq!(cover_edge.2, cover);
     assert_eq!(title_edge.1, "title");
-    assert_eq!(cover_edge.3, result.request_ref);
-    assert_eq!(title_edge.3, result.request_ref);
+    assert_eq!(cover_edge.3, deep);
+    assert_eq!(title_edge.3, deep);
     assert_eq!(cover_edge.4, title_edge.4);
     assert_ne!(body.4, cover_edge.4);
     eprintln!(
@@ -625,17 +724,47 @@ async fn finish_late_cover(
         body.4, cover_edge.4
     );
     let revision = brief["brief_revision"].as_str().unwrap();
-    let visual = read::evidence(&viewer, profile, cover_edge.0, revision)
+    let visual = read::evidence(viewer, profile, cover_edge.0, revision)
         .await
         .unwrap();
     assert_eq!(
         visual["image_location"]["materialization_ref"],
         json!(cover)
     );
-    let title = read::evidence(&viewer, profile, title_edge.0, revision)
+    let title = read::evidence(viewer, profile, title_edge.0, revision)
         .await
         .unwrap();
     assert_eq!(title["text_location"]["quote"], "合成底稿验收");
+    CoverProof {
+        brief,
+        body_evidence: body.0,
+        body_provenance: (body.3, body.4),
+        cover_evidence: cover_edge.0,
+    }
+}
+
+async fn check_cover_withdrawal(
+    db: &Database,
+    requests: &CoverRequests,
+    cover: Uuid,
+    core: Uuid,
+    proof: CoverProof,
+) {
+    use crate::insights::research::{read, schedule};
+    let CoverRequests {
+        viewer,
+        profile,
+        nomination,
+        cancelled,
+    } = requests;
+    let (profile, nomination, cancelled) = (*profile, *nomination, *cancelled);
+    let CoverProof {
+        brief,
+        body_evidence,
+        body_provenance,
+        cover_evidence,
+    } = proof;
+    let revision = brief["brief_revision"].as_str().unwrap();
     let old_block = brief["blocks"][1]["revision_ref"].clone();
     let attempts_before: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM linggan_model_invocation WHERE task_key IN ('content_understanding','content_understanding_deep')",
@@ -646,13 +775,13 @@ async fn finish_late_cover(
          VALUES(gen_random_uuid(),$1,'WITHDRAWN_OR_RESTRICTED','p13-isolated-proof','合成撤图',scope_001_now())",
     ).bind(cover).execute(db.pool()).await.unwrap();
     assert!(matches!(
-        read::evidence(&viewer, profile, cover_edge.0, revision).await,
+        read::evidence(viewer, profile, cover_evidence, revision).await,
         Err(read::ReadError::NotVisible),
     ));
     for _ in 0..3 {
         schedule::tick(db, Some(dossier::DOMAIN)).await.unwrap();
     }
-    let after = read::brief(&viewer, profile, None).await.unwrap();
+    let after = read::brief(viewer, profile, None).await.unwrap();
     assert_ne!(
         old_block, after["blocks"][1]["revision_ref"],
         "scheduler must persist the cover withdrawal"
@@ -665,7 +794,7 @@ async fn finish_late_cover(
             .contains("先摆出材料，再按步骤核对")
     );
     let newer_revision = after["brief_revision"].as_str().unwrap();
-    let body_copy = read::evidence(&viewer, profile, body.0, newer_revision)
+    let body_copy = read::evidence(viewer, profile, body_evidence, newer_revision)
         .await
         .unwrap();
     assert!(
@@ -683,7 +812,7 @@ async fn finish_late_cover(
     .fetch_one(db.pool())
     .await
     .unwrap();
-    assert_eq!(copied, (body.3, body.4));
+    assert_eq!(copied, body_provenance);
     let states: (String, String, i64) = sqlx::query_as(
         "SELECT a.status,b.status,(SELECT count(*) FROM insights_research_fulfillment WHERE request_ref=b.request_ref)
          FROM insights_research_request a CROSS JOIN insights_research_request b
@@ -695,7 +824,7 @@ async fn finish_late_cover(
     ).fetch_one(db.pool()).await.unwrap(), attempts_before);
     eprintln!(
         "P13 B62 shared_core={} surviving_request=fulfilled withdrawn_request=cancelled reader=handed_off retained_invocation={} attempts={attempts_before}",
-        current_core.request_ref, copied.1
+        core, copied.1
     );
 }
 

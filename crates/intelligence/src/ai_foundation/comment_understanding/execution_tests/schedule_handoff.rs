@@ -2,7 +2,7 @@ use super::{environment, selection, support};
 use crate::insights::{
     advance,
     research::{
-        schedule,
+        channel_b, schedule,
         write::{PolicyCommand, WriteOutcome, record_policy},
     },
 };
@@ -101,6 +101,38 @@ async fn schedule_reuses_old_comment_outcomes_and_keeps_per_target_failures() {
     assert_eq!(settled[2].1, "failed");
     assert_eq!(settled[2].2["failure_code"], "target_missing");
     assert_eq!(settled[2].2["outcome"], Value::Null);
+
+    assert_eq!(channel_b::tick(db, Some(support::D)).await.unwrap(), 2);
+    let imported: Vec<(String, String, bool)> = sqlx::query_as(
+        "SELECT n.target_key,t.result->>'outcome',
+                t.invocation_ref::text=n.detail->'legacy'->>'invocation_ref'
+         FROM insights_comment_b_unit_target t JOIN insights_comment_b_unit u USING(unit_ref)
+         JOIN insights_research_need n USING(need_ref)
+         WHERE u.origin='legacy' ORDER BY n.target_key",
+    )
+    .fetch_all(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(
+        imported,
+        [
+            ("01-signals".into(), "signals".into(), true),
+            ("02-no-signal".into(), "no_signal".into(), true),
+        ]
+    );
+    assert!(
+        sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT FROM insights_research_revision v
+         JOIN insights_research_provenance p USING(revision_ref)
+         JOIN insights_comment_b_unit_target t ON t.binding_ref=p.binding_ref
+             AND t.result_ref=p.result_ref AND t.invocation_ref=p.invocation_ref
+         WHERE v.schema_version='insights-reader-material.v1')",
+        )
+        .fetch_one(db.pool())
+        .await
+        .unwrap()
+    );
+    assert_eq!(channel_b::tick(db, Some(support::D)).await.unwrap(), 0);
 
     support::comments::comment_with_author(
         db,

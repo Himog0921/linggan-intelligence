@@ -337,3 +337,14 @@
 - A 代表作品问题。已有有效结果走 reused，实际在途关联走 joined，有正式执行依据才显示 queued 或 running。缺材料、预算或调度许可保留 waiting。失败和部分交付独立记录，保留有效同级结果。
 - B 按发言和必要语境建目标，handed_off 只表示待后批接收。已有理解结果仍需复核原句和归属。旧依据被新版本取代记 superseded，无剩余消费者且尚未发送记 cancelled。
 - 0302 只支持明确启用域的非付费接收。实际模型调用依旧由原供应任务执行。真实用量按 invocation_ref 查有效预算视图，保留迟到回执、未知金额和失败记录。先按原任务核对，再按成员与区块查受益关系。
+
+## 10. 评论研究单元与独立发言
+
+| 表 | 列 | 允许状态 |
+| --- | --- | --- |
+| insights_comment_b_unit | origin | `legacy`, `synthetic`, `pending` |
+| insights_comment_b_unit | stage | `comment`, `discovery` |
+| insights_comment_b_unit | state | `planned`, `running`, `succeeded`, `partial`, `failed`, `dispatch_unknown` |
+| insights_comment_b_unit_target | state | `planned`, `running`, `accepted`, `needs_context`, `failed`, `dispatch_unknown`, `withheld` |
+
+已计划不代表已派发。一个单元内独立验收每个目标，已接收的结果不因同包失败而重试。仅有真实原调用引用的复用结果可进入生产处理统计。缺语境等待新证据，派发未知保留待核。发现任务单独记录，不自动升格为行业判断。

@@ -127,10 +127,15 @@ pub(super) fn member_path(m: &Method, path: &str) -> bool {
         return false;
     };
     match (m, rest.split('/').collect::<Vec<_>>().as_slice()) {
-        (&Method::GET, ["domains"] | ["semantic", "summary"] | ["discovery", "notes"]) => true,
+        (
+            &Method::GET,
+            ["domains"] | ["materials"] | ["semantic", "summary"] | ["discovery", "notes"],
+        ) => true,
         (&Method::GET, ["discovery", "notes", id] | ["discovery", "notes", id, "research"])
         | (&Method::PUT | &Method::DELETE, ["discovery", "notes", id, "bookmark"])
         | (&Method::POST, ["discovery", "notes", id, "request-research"])
+        | (&Method::GET, ["materials", id])
+        | (&Method::PUT | &Method::DELETE, ["materials", id, "bookmark"])
         | (&Method::DELETE, ["research-requests", id]) => Uuid::parse_str(id).is_ok(),
         (
             &Method::GET,
@@ -148,6 +153,12 @@ pub(super) fn routes(state: &LocalWebState) -> Router<LocalWebState> {
             get(|| async { Redirect::temporary("/insights/discovery") }),
         )
         .route("/api/insights/domains", get(domains))
+        .route("/api/insights/materials", get(research::materials))
+        .route("/api/insights/materials/{id}", get(research::material))
+        .route(
+            "/api/insights/materials/{id}/bookmark",
+            put(research::bookmark).delete(research::bookmark),
+        )
         .route("/api/insights/discovery/notes", get(list))
         .route("/api/insights/discovery/notes/{profile}", get(detail))
         .route(

@@ -37,6 +37,7 @@ jobs:
           npx playwright install --with-deps chromium
           node test/e2e/insights-discovery.mjs
           node test/e2e/insights-research.mjs
+          node test/e2e/insights-materials.mjs
       - name: Retain discovery screenshots
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

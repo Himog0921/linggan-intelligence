@@ -28,12 +28,18 @@ fn preserves_exact_quote_on_equivalent_recapture_and_rejects_other_source() {
         "contract":old::RESULT_CONTRACT,"outcome":"signals",
         "signals":[{"sourceRef":target.source_ref,"evidenceSpan":{"start":7,"end":12}}]
     });
-    assert!(accepted_spans(&result, &target, &current));
+    let current_source = Uuid::from_u128(4);
+    let mapped = relocate(result.clone(), &target, &current, current_source).unwrap();
+    assert_eq!(mapped["signals"][0]["sourceRef"], json!(current_source));
+    assert_eq!(
+        mapped["signals"][0]["evidenceSpan"],
+        json!({"start":9,"end":14})
+    );
     result["signals"][0]["sourceRef"] = json!(Uuid::from_u128(3));
-    assert!(!accepted_spans(&result, &target, &current));
+    assert!(relocate(result.clone(), &target, &current, current_source).is_none());
     result["signals"] = json!([]);
     result["outcome"] = json!("no_signal");
-    assert!(accepted_spans(&result, &target, &current));
+    assert!(relocate(result, &target, &current, current_source).is_some());
 }
 
 #[test]

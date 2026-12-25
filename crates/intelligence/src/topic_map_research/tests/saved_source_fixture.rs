@@ -2,20 +2,20 @@
 //! Accepted decisions below are explicit SYNTHETIC fixtures, never provider output.
 //! No retired scheduler, model secret, adapter process, or real model is invoked.
 #[path = "../../../../evidence/tests/support/research_dossier_fixture.rs"]
-pub(super) mod dossier_fixture;
+pub(crate) mod dossier_fixture;
 use crate::topic_map_research as research;
 use crate::{
     topic_map::{self, TopicMapCommand},
     topic_map_research_analysis as analysis,
 };
-pub(super) use dossier_fixture::fixture;
+pub(crate) use dossier_fixture::fixture;
 use linggan_storage_postgres::Database;
 use serde_json::{Value, json};
 use sqlx::Row;
 use uuid::Uuid;
-pub(super) const D: Uuid = dossier_fixture::DOMAIN;
+pub(crate) const D: Uuid = dossier_fixture::DOMAIN;
 
-pub(super) async fn setup(name: &str) -> (Database, Uuid) {
+pub(crate) async fn setup(name: &str) -> (Database, Uuid) {
     let db = fixture::proof_database(name).await;
     let (connection, version, model, config) = (
         Uuid::new_v4(),
@@ -62,7 +62,7 @@ pub(super) async fn tail_fixture_config(db: &Database, original: Uuid) -> Uuid {
 pub(super) async fn work(db: &Database, id: &str, body: &str) -> Uuid {
     work_at(db, id, "", body, 10, "2026-08-28T10:00:00Z").await
 }
-pub(super) async fn work_at(
+pub(crate) async fn work_at(
     db: &Database,
     id: &str,
     title: &str,
@@ -101,7 +101,7 @@ pub(super) async fn projected_research(db: &Database, work: Uuid) -> Value {
         .research
         .expect("qualified frozen research remains projected")
 }
-pub(super) mod comments {
+pub(crate) mod comments {
     use super::*;
     async fn insert(
         db: &Database,

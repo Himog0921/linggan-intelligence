@@ -99,8 +99,6 @@ async fn policy_revoked_while_response_held_keeps_only_the_supplier_receipt() {
 }
 
 async fn round_trip(revoke: bool) {
-    use std::sync::atomic::Ordering;
-
     let db = fixture::proof_database(&format!("p11_auto_{}", Uuid::new_v4().simple())).await;
     advance(&db, None).await.unwrap();
     let endpoint = wire::Endpoint::with_draft(grounded_reply).await;
@@ -150,26 +148,65 @@ async fn round_trip(revoke: bool) {
     };
     sqlx::query("INSERT INTO insights_research_enabled_scope(domain_ref,policy_revision,enabled) VALUES($1,1,true)")
         .bind(DOMAIN).execute(db.pool()).await.unwrap();
-    let (first, second) = tokio::join!(
-        nominate(&db, profile, author),
-        nominate(&db, profile, other)
-    );
-    assert_ne!(first, second);
-    assert_eq!(nominate(&db, profile, author).await, first);
+
+    let (first, withdrawer, withdrawn, owner_view) =
+        join_supply(&db, profile, author, other, work).await;
+    settle_supply(
+        &db,
+        endpoint,
+        adapter,
+        probe_count,
+        (withdrawer, withdrawn),
+        (author, policy),
+        revoke,
+    )
+    .await;
     consume(&db).await;
-    assert_eq!(aggregate(&db,"SELECT count(*) FROM insights_research_demand WHERE source_kind='member' AND state='active'").await,4);
+    if revoke {
+        assert_eq!(aggregate(&db,"SELECT count(*) FROM insights_research_request WHERE status='blocked' AND reason='scope_changed'").await,2);
+        assert_eq!(
+            aggregate(&db, "SELECT count(*) FROM insights_research_fulfillment").await,
+            0
+        );
+        assert_eq!(
+            aggregate(&db, "SELECT count(*) FROM insights_research_brief_item").await,
+            0
+        );
+        let ledger = accounting::receipts(&db, DOMAIN, "-infinity", "infinity")
+            .await
+            .unwrap();
+        assert_eq!(ledger["totals"]["attempts"], 1);
+        assert_eq!(ledger["calls"][0]["usedByRevisions"], 0);
+        return;
+    }
+
+    prove_reuse(&db, profile, author, first, &owner_view).await;
+    check_incremental_changes(&db, profile, author).await;
+}
+async fn join_supply(
+    db: &Database,
+    profile: Uuid,
+    author: Uuid,
+    other: Uuid,
+    work: Uuid,
+) -> (Uuid, Uuid, Uuid, Viewer) {
+    let (first, second) = tokio::join!(nominate(db, profile, author), nominate(db, profile, other));
+    assert_ne!(first, second);
+    assert_eq!(nominate(db, profile, author).await, first);
+    consume(db).await;
+    assert_eq!(aggregate(db,"SELECT count(*) FROM insights_research_demand WHERE source_kind='member' AND state='active'").await,4);
     assert_eq!(
         aggregate(
-            &db,
+            db,
             "SELECT count(*) FROM linggan_content_understanding_request"
         )
         .await,
         0
     );
     // Existing automatic L1, not the disabled P11 dispatch path, owns this work.
-    let setting = owner::read_automation(&db, DOMAIN).await.unwrap();
+    let setting = owner::read_automation(db, DOMAIN).await.unwrap();
     owner::change_automation(
-        &db,
+        db,
         &owner::AutomationChange {
             command_ref: Uuid::new_v4(),
             domain_ref: DOMAIN,
@@ -179,11 +216,11 @@ async fn round_trip(revoke: bool) {
     )
     .await
     .unwrap();
-    assert_eq!(owner::automation_tick(&db, &mut None).await.unwrap(), 1);
-    assert_eq!(owner::automation_tick(&db, &mut None).await.unwrap(), 0);
-    let preview = owner::preview(&db, DOMAIN, work).await.unwrap();
+    assert_eq!(owner::automation_tick(db, &mut None).await.unwrap(), 1);
+    assert_eq!(owner::automation_tick(db, &mut None).await.unwrap(), 0);
+    let preview = owner::preview(db, DOMAIN, work).await.unwrap();
     let reused = owner::start(
-        &db,
+        db,
         &owner::Start {
             command_ref: Uuid::new_v4(),
             work_ref: work,
@@ -197,20 +234,20 @@ async fn round_trip(revoke: bool) {
     .await
     .unwrap();
     assert!(reused.reused);
-    consume(&db).await;
+    consume(db).await;
     assert_eq!(
         aggregate(
-            &db,
+            db,
             "SELECT count(*) FROM insights_research_need WHERE lane='A' AND state='joined'"
         )
         .await,
         2
     );
-    assert_eq!(aggregate(&db, "SELECT count(DISTINCT item_ref) FROM insights_research_binding WHERE disposition='shared'").await,1);
+    assert_eq!(aggregate(db, "SELECT count(DISTINCT item_ref) FROM insights_research_binding WHERE disposition='shared'").await,1);
 
-    let withdrawer = member(&db, "p11-withdraw@example.invalid").await;
-    let withdrawn = nominate(&db, profile, withdrawer).await;
-    consume(&db).await;
+    let withdrawer = member(db, "p11-withdraw@example.invalid").await;
+    let withdrawn = nominate(db, profile, withdrawer).await;
+    consume(db).await;
     let owner_view = Viewer::new(db.clone(), author, None).await.unwrap();
     assert!(owner_view.cancel(withdrawn).await.unwrap().is_none());
     // The opt-in consumer can stop without cancelling or duplicating the old owner's queue.
@@ -218,8 +255,8 @@ async fn round_trip(revoke: bool) {
         .execute(db.pool())
         .await
         .unwrap();
-    assert_eq!(schedule::tick(&db, Some(DOMAIN)).await.unwrap(), 0);
-    assert_eq!(owner::automation_tick(&db, &mut None).await.unwrap(), 0);
+    assert_eq!(schedule::tick(db, Some(DOMAIN)).await.unwrap(), 0);
+    assert_eq!(owner::automation_tick(db, &mut None).await.unwrap(), 0);
     sqlx::query("UPDATE insights_research_enabled_scope SET enabled=true")
         .execute(db.pool())
         .await
@@ -238,6 +275,19 @@ async fn round_trip(revoke: bool) {
             .unwrap_err();
         assert_eq!(err.as_database_error().unwrap().code().unwrap(), code);
     }
+
+    (first, withdrawer, withdrawn, owner_view)
+}
+async fn settle_supply(
+    db: &Database,
+    endpoint: wire::Endpoint,
+    adapter: PiAdapter,
+    probe_count: usize,
+    (withdrawer, withdrawn): (Uuid, Uuid),
+    (author, policy): (Uuid, Uuid),
+    revoke: bool,
+) {
+    use std::sync::atomic::Ordering;
     endpoint.hold_response.store(true, Ordering::SeqCst);
     let drain = linggan_intelligence::model_worker_drain::ModelWorkerDrain::new();
     let worker = tokio::spawn(service::run(
@@ -268,7 +318,7 @@ async fn round_trip(revoke: bool) {
 
     if revoke {
         let result = record_policy(
-            &db,
+            db,
             &PolicyCommand {
                 event_key: "disable-before-reply".into(),
                 domain_ref: DOMAIN,
@@ -287,7 +337,7 @@ async fn round_trip(revoke: bool) {
     endpoint.hold_response.store(false, Ordering::SeqCst);
     tokio::time::timeout(Duration::from_secs(60), async {
         while aggregate(
-            &db,
+            db,
             "SELECT count(*) FROM linggan_content_understanding_result",
         )
         .await
@@ -303,28 +353,12 @@ async fn round_trip(revoke: bool) {
     worker.await.unwrap().unwrap();
     assert_eq!(endpoint.requests.lock().unwrap().len(), probe_count + 1);
     endpoint.finish().await;
-    consume(&db).await;
-    if revoke {
-        assert_eq!(aggregate(&db,"SELECT count(*) FROM insights_research_request WHERE status='blocked' AND reason='scope_changed'").await,2);
-        assert_eq!(
-            aggregate(&db, "SELECT count(*) FROM insights_research_fulfillment").await,
-            0
-        );
-        assert_eq!(
-            aggregate(&db, "SELECT count(*) FROM insights_research_brief_item").await,
-            0
-        );
-        let ledger = accounting::receipts(&db, DOMAIN, "-infinity", "infinity")
-            .await
-            .unwrap();
-        assert_eq!(ledger["totals"]["attempts"], 1);
-        assert_eq!(ledger["calls"][0]["usedByRevisions"], 0);
-        return;
-    }
+}
+async fn prove_reuse(db: &Database, profile: Uuid, author: Uuid, first: Uuid, owner_view: &Viewer) {
     let needs:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_array(question_key,state,reason,detail) FROM insights_research_need WHERE lane='A'").fetch_all(db.pool()).await.unwrap();
     assert_eq!(
         aggregate(
-            &db,
+            db,
             "SELECT count(*) FROM insights_research_request WHERE status='fulfilled'"
         )
         .await,
@@ -332,12 +366,12 @@ async fn round_trip(revoke: bool) {
         "{needs:?}"
     );
     assert_eq!(
-        aggregate(&db, "SELECT count(*) FROM insights_research_fulfillment").await,
+        aggregate(db, "SELECT count(*) FROM insights_research_fulfillment").await,
         4
     );
     assert_eq!(
         aggregate(
-            &db,
+            db,
             "SELECT count(DISTINCT invocation_ref) FROM insights_research_provenance"
         )
         .await,
@@ -345,31 +379,31 @@ async fn round_trip(revoke: bool) {
     );
     assert_eq!(
         aggregate(
-            &db,
+            db,
             "SELECT count(*) FROM insights_research_event WHERE event_kind='rejected'"
         )
         .await,
         0
     );
-    assert!(aggregate(&db,"SELECT count(*) FROM insights_research_event WHERE actor_ref IS NULL AND change_ref IS NOT NULL").await>0);
+    assert!(aggregate(db,"SELECT count(*) FROM insights_research_event WHERE actor_ref IS NULL AND change_ref IS NOT NULL").await>0);
     assert!(owner_view.cancel(first).await.unwrap().is_none());
     assert_eq!(
         aggregate(
-            &db,
+            db,
             "SELECT count(*) FROM insights_research_fulfillment WHERE basis='shared'"
         )
         .await,
         4
     );
-    assert_eq!(aggregate(&db,"SELECT count(*) FROM insights_research_fulfillment JOIN insights_research_request USING(request_ref) WHERE status='cancelled'").await,0);
-    let ledger = accounting::receipts(&db, DOMAIN, "-infinity", "infinity")
+    assert_eq!(aggregate(db,"SELECT count(*) FROM insights_research_fulfillment JOIN insights_research_request USING(request_ref) WHERE status='cancelled'").await,0);
+    let ledger = accounting::receipts(db, DOMAIN, "-infinity", "infinity")
         .await
         .unwrap();
     assert_eq!(ledger["totals"]["attempts"], 1);
     assert_eq!(ledger["calls"][0]["usedByRevisions"], 2);
     assert!(ledger["totals"]["settledAmount"].is_null());
-    let revisions = aggregate(&db, "SELECT count(*) FROM insights_research_revision").await;
-    let third = nominate(&db, profile, author).await;
+    let revisions = aggregate(db, "SELECT count(*) FROM insights_research_revision").await;
+    let third = nominate(db, profile, author).await;
     assert_ne!(first, third);
     // The same work and even a real successful producer call are insufficient
     // to claim a *new* paid result for this later nomination.
@@ -388,50 +422,52 @@ async fn round_trip(revoke: bool) {
             basis: "produced".into(),
         };
         assert_eq!(
-            link_fulfillment(&db, &attempt).await.unwrap(),
+            link_fulfillment(db, &attempt).await.unwrap(),
             WriteOutcome::Rejected("invocation_unavailable")
         );
     }
-    consume(&db).await;
+    consume(db).await;
     assert_eq!(
         aggregate(
-            &db,
+            db,
             "SELECT count(*) FROM insights_research_request WHERE status='fulfilled'"
         )
         .await,
         3
     );
     assert_eq!(
-        aggregate(&db, "SELECT count(*) FROM insights_research_revision").await,
+        aggregate(db, "SELECT count(*) FROM insights_research_revision").await,
         revisions
     );
     assert_eq!(
         aggregate(
-            &db,
+            db,
             "SELECT count(*) FROM linggan_content_understanding_request"
         )
         .await,
         1
     );
 
-    assert_eq!(aggregate(&db,"SELECT count(*) FROM insights_research_fulfillment WHERE basis='existing' AND invocation_ref IS NULL").await,2);
-    fixture::submit_package(&db,"comments",json!({"contentExternalId":"dossier-note"}),
+    assert_eq!(aggregate(db,"SELECT count(*) FROM insights_research_fulfillment WHERE basis='existing' AND invocation_ref IS NULL").await,2);
+}
+async fn check_incremental_changes(db: &Database, profile: Uuid, author: Uuid) {
+    fixture::submit_package(db,"comments",json!({"contentExternalId":"dossier-note"}),
         json!({"kind":"comment","sourceObject":{"platform":"xhs","type":"content","externalId":"dossier-note"},
         "payload":{"commentId":"independent","noteId":"dossier-note","text":"口述到第三步，写作业时连第一行都没落笔","authorId":"synthetic-reader"}})).await;
-    consume(&db).await;
+    consume(db).await;
     assert_eq!(
         aggregate(
-            &db,
+            db,
             "SELECT count(*) FROM insights_research_need WHERE lane='B' AND state='handed_off'"
         )
         .await,
         1
     );
-    dossier::acquired_image_source(&db).await;
-    consume(&db).await;
+    dossier::acquired_image_source(db).await;
+    consume(db).await;
     assert_eq!(
         aggregate(
-            &db,
+            db,
             "SELECT count(*) FROM insights_research_request WHERE status='fulfilled'"
         )
         .await,
@@ -439,23 +475,23 @@ async fn round_trip(revoke: bool) {
     );
     assert_eq!(
         aggregate(
-            &db,
+            db,
             "SELECT count(*) FROM linggan_content_understanding_request"
         )
         .await,
         1
     );
     // A changed original cannot keep supporting the original claim or a new fulfilment.
-    fixture::submit_package_at(&db,"content_detail",json!({"contentExternalId":"dossier-note"}),
+    fixture::submit_package_at(db,"content_detail",json!({"contentExternalId":"dossier-note"}),
         json!({"kind":"content_detail","sourceObject":{"platform":"xhs","type":"content","externalId":"dossier-note"},
         "payload":{"title":"已替换的标题","bodyText":"文字已经替换。","authorId":"synthetic-author"}}),"2026-12-26T12:00:00Z").await;
-    advance(&db, None).await.unwrap();
-    consume(&db).await;
-    let next = nominate(&db, profile, author).await;
-    consume(&db).await;
+    advance(db, None).await.unwrap();
+    consume(db).await;
+    let next = nominate(db, profile, author).await;
+    consume(db).await;
     assert_eq!(
         aggregate(
-            &db,
+            db,
             "SELECT count(*) FROM insights_research_request WHERE status='fulfilled'"
         )
         .await,
@@ -472,7 +508,7 @@ async fn round_trip(revoke: bool) {
         "pending"
     );
     assert_eq!(
-        accounting::receipts(&db, DOMAIN, "-infinity", "infinity")
+        accounting::receipts(db, DOMAIN, "-infinity", "infinity")
             .await
             .unwrap()["totals"]["attempts"],
         1

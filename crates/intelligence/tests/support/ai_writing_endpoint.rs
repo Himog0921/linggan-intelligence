@@ -1,7 +1,7 @@
 #[path = "comment_understanding_response.rs"]
 mod comment_understanding_response;
 #[path = "note_analysis_response.rs"]
-mod note_analysis_response;
+pub(crate) mod note_analysis_response;
 // Owned loopback SSE endpoint. It never forwards traffic or reads credentials/files.
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};

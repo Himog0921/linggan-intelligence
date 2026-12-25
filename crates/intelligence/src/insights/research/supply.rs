@@ -5,13 +5,16 @@ mod recipe;
 
 use super::scope;
 use crate::ai_foundation::{
-    content_understanding::shared_supply::{self, Attempt, CoreLookup, DeepRequest},
+    content_understanding::{
+        Packet,
+        shared_supply::{self, Attempt, CoreLookup, CoreSupply, DeepRequest},
+    },
     store::FoundationError,
 };
 use linggan_storage_postgres::Database;
-use recipe::Plan;
+use recipe::{Candidate, Plan};
 use serde_json::{Value, json};
-use sqlx::PgConnection;
+use sqlx::{PgConnection, Postgres, Transaction};
 use uuid::Uuid;
 
 struct Need<'a> {
@@ -116,114 +119,36 @@ pub(super) async fn resolve(
     let core = shared_supply::core(&mut tx, domain, &packet)
         .await
         .map_err(storage_error)?;
+    let candidates = consult_core(&mut tx, &need, &packet, core, &mut plan).await?;
+    tx.commit().await?;
+
+    let publication = publish::apply(db, &need, previous, &plan, candidates).await?;
+    let (state, reason) = plan.status(publication);
+    let mut conn = db.pool().acquire().await?;
+    status(&mut conn, &need, state, reason, plan.detail()).await
+}
+
+async fn consult_core(
+    tx: &mut Transaction<'_, Postgres>,
+    need: &Need<'_>,
+    packet: &Packet,
+    core: CoreLookup,
+    plan: &mut Plan,
+) -> sqlx::Result<Vec<Candidate>> {
     let mut candidates = Vec::new();
     match core {
         CoreLookup::Published(core) => {
-            let mut core_candidates = recipe::from_core(&mut tx, &need, &packet, &core).await?;
+            let mut core_candidates = recipe::from_core(tx, need, packet, &core).await?;
             if !core_candidates.is_empty() {
-                let binding = bind(
-                    &mut tx,
-                    &need,
-                    "core",
-                    &core.attempt,
-                    Some(core.result()),
-                    None,
-                )
-                .await?;
+                let binding =
+                    bind(tx, need, "core", &core.attempt, Some(core.result()), None).await?;
                 for candidate in &mut core_candidates {
                     candidate.link(binding, core.result(), core.attempt.invocation);
                 }
                 plan.core_covers(&core_candidates);
                 candidates.append(&mut core_candidates);
             }
-            if let Some(first) = plan.questions.first() {
-                let questions = plan.questions.clone();
-                let requested: Vec<_> = questions
-                    .iter()
-                    .map(|question| question.value.clone())
-                    .collect();
-                let request = DeepRequest {
-                    mode: first.mode,
-                    base_mode: None,
-                    questions: &requested,
-                };
-                let (manifest, supplies) =
-                    shared_supply::deep_results(&mut tx, domain, &packet, &core, &request)
-                        .await
-                        .map_err(storage_error)?;
-                for question in questions {
-                    for supply in supplies
-                        .iter()
-                        .filter(|supply| supply.contains(&question.value))
-                    {
-                        if supply.status(&question.value) == Some("answered") {
-                            let mut found = recipe::from_deep(
-                                &mut tx, &need, &packet, &question, &manifest, supply,
-                            )
-                            .await?;
-                            if !found.is_empty() {
-                                let result = supply.attempt.request;
-                                let binding = bind(
-                                    &mut tx,
-                                    &need,
-                                    "deep",
-                                    &supply.attempt,
-                                    Some(result),
-                                    None,
-                                )
-                                .await?;
-                                for candidate in &mut found {
-                                    candidate.link(binding, result, supply.attempt.invocation);
-                                }
-                                candidates.append(&mut found);
-                                plan.answer(&question);
-                                break;
-                            }
-                            bind(
-                                &mut tx,
-                                &need,
-                                "deep",
-                                &supply.attempt,
-                                None,
-                                Some("insufficient_evidence"),
-                            )
-                            .await?;
-                            plan.wait_for(&question, "insufficient_evidence");
-                        } else if supply.attempt.reason.as_deref() == Some("ai_dispatch_unknown") {
-                            bind(
-                                &mut tx,
-                                &need,
-                                "deep",
-                                &supply.attempt,
-                                None,
-                                Some("ai_prior_dispatch_unresolved"),
-                            )
-                            .await?;
-                            plan.wait_for(&question, "ai_prior_dispatch_unresolved");
-                        } else if supply.attempt.in_flight() {
-                            bind(&mut tx, &need, "deep", &supply.attempt, None, None).await?;
-                            plan.wait_for(&question, "joined");
-                        } else if supply.findings.is_some()
-                            || supply.attempt.reason.as_deref()
-                                == Some("content_understanding_deep_insufficient_evidence")
-                        {
-                            bind(
-                                &mut tx,
-                                &need,
-                                "deep",
-                                &supply.attempt,
-                                None,
-                                Some("insufficient_evidence"),
-                            )
-                            .await?;
-                            plan.wait_for(&question, "insufficient_evidence");
-                        } else {
-                            bind(&mut tx, &need, "deep", &supply.attempt, None, None).await?;
-                            plan.wait_for(&question, "deep_attempt_finished");
-                        }
-                    }
-                }
-            }
+            consult_deep(tx, need, packet, &core, plan, &mut candidates).await?;
         }
         CoreLookup::Attempted(attempt) => {
             let gap = match (attempt.reason.as_deref(), attempt.in_flight()) {
@@ -231,7 +156,7 @@ pub(super) async fn resolve(
                 (_, true) => "joined",
                 _ => "core_attempt_finished",
             };
-            bind(&mut tx, &need, "core", &attempt, None, Some(gap)).await?;
+            bind(tx, need, "core", &attempt, None, Some(gap)).await?;
             plan.core_wait(gap);
         }
         CoreLookup::Missing { snapshot_changed } => {
@@ -244,12 +169,97 @@ pub(super) async fn resolve(
             });
         }
     }
-    tx.commit().await?;
+    Ok(candidates)
+}
 
-    let publication = publish::apply(db, &need, previous, &plan, candidates).await?;
-    let (state, reason) = plan.status(publication);
-    let mut conn = db.pool().acquire().await?;
-    status(&mut conn, &need, state, reason, plan.detail()).await
+async fn consult_deep(
+    tx: &mut Transaction<'_, Postgres>,
+    need: &Need<'_>,
+    packet: &Packet,
+    core: &CoreSupply,
+    plan: &mut Plan,
+    candidates: &mut Vec<Candidate>,
+) -> sqlx::Result<()> {
+    if let Some(first) = plan.questions.first() {
+        let questions = plan.questions.clone();
+        let requested: Vec<_> = questions
+            .iter()
+            .map(|question| question.value.clone())
+            .collect();
+        let request = DeepRequest {
+            mode: first.mode,
+            base_mode: None,
+            questions: &requested,
+        };
+        let (manifest, supplies) =
+            shared_supply::deep_results(tx, need.domain, packet, core, &request)
+                .await
+                .map_err(storage_error)?;
+        for question in questions {
+            for supply in supplies
+                .iter()
+                .filter(|supply| supply.contains(&question.value))
+            {
+                if supply.status(&question.value) == Some("answered") {
+                    let mut found =
+                        recipe::from_deep(tx, need, packet, &question, &manifest, supply).await?;
+                    if !found.is_empty() {
+                        let result = supply.attempt.request;
+                        let binding =
+                            bind(tx, need, "deep", &supply.attempt, Some(result), None).await?;
+                        for candidate in &mut found {
+                            candidate.link(binding, result, supply.attempt.invocation);
+                        }
+                        candidates.append(&mut found);
+                        plan.answer(&question);
+                        break;
+                    }
+                    bind(
+                        tx,
+                        need,
+                        "deep",
+                        &supply.attempt,
+                        None,
+                        Some("insufficient_evidence"),
+                    )
+                    .await?;
+                    plan.wait_for(&question, "insufficient_evidence");
+                } else if supply.attempt.reason.as_deref() == Some("ai_dispatch_unknown") {
+                    bind(
+                        tx,
+                        need,
+                        "deep",
+                        &supply.attempt,
+                        None,
+                        Some("ai_prior_dispatch_unresolved"),
+                    )
+                    .await?;
+                    plan.wait_for(&question, "ai_prior_dispatch_unresolved");
+                } else if supply.attempt.in_flight() {
+                    bind(tx, need, "deep", &supply.attempt, None, None).await?;
+                    plan.wait_for(&question, "joined");
+                } else if supply.findings.is_some()
+                    || supply.attempt.reason.as_deref()
+                        == Some("content_understanding_deep_insufficient_evidence")
+                {
+                    bind(
+                        tx,
+                        need,
+                        "deep",
+                        &supply.attempt,
+                        None,
+                        Some("insufficient_evidence"),
+                    )
+                    .await?;
+                    plan.wait_for(&question, "insufficient_evidence");
+                } else {
+                    bind(tx, need, "deep", &supply.attempt, None, None).await?;
+                    plan.wait_for(&question, "deep_attempt_finished");
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 async fn status(

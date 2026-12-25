@@ -1,8 +1,7 @@
 //! Synthetic responses through the real SDK wire; not a model-quality or provider-capability proof.
-#[path = "note_analysis_response.rs"]
-mod note_response;
 #[path = "ai_writing_endpoint.rs"]
-mod writing_wire;
+pub(crate) mod writing_wire;
+use writing_wire::note_analysis_response as note_response;
 
 use serde_json::{Value, json};
 use std::sync::{

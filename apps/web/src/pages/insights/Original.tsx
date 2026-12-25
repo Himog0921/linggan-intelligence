@@ -10,6 +10,7 @@ import * as api from './api';
 import { covers, diagnoses, events, external, hooks, label, pct, performance, quantity, states, reason } from './model';
 import { Bookmark, Drawer, Frame, Judgment, Metrics, Moment, type Save } from './Notes';
 import { ResearchSection } from './ResearchSection';
+import { MaterialSection } from './Materials';
 import s from './Discovery.module.css';
 
 function Gallery({ note }: { note: api.Detail }) {
@@ -140,6 +141,7 @@ export function Original({ id, domain, evaluation, save, feedback, close, lost, 
   lost: (error: Error) => void; sync: (note: api.Note) => void; openSource: (profile: string) => void;
 }) {
   const client = useQueryClient();
+  const materialEscapeRef = useRef<(() => boolean) | null>(null);
   const evidenceEscapeRef = useRef<(() => boolean) | null>(null);
   const query = useQuery({
     queryKey: ['insights', 'detail', id, domain, evaluation],
@@ -172,7 +174,7 @@ export function Original({ id, domain, evaluation, save, feedback, close, lost, 
   });
   const research = note && !note.own && note.actions.includes(note.request ? 'cancel_research' : 'request_research');
   return <Drawer title={note?.own ? '团队发布' : '原作'} source={note?.domainName} close={close}
-    onEscape={() => evidenceEscapeRef.current?.() ?? false} actions={note && <>
+    onEscape={() => materialEscapeRef.current?.() || evidenceEscapeRef.current?.() || false} actions={note && <>
     <Bookmark note={note} save={save}/>
     {research && <ActionButton size="compact" variant={note.request ? 'outline' : 'ink'} busy={action.isPending}
       disabled={query.isError || api.status(action.error) === 409} onClick={() => action.mutate(note)}>
@@ -202,6 +204,8 @@ export function Original({ id, domain, evaluation, save, feedback, close, lost, 
             if (result.isSuccess) sync(result.data);
             return result;
           }} evidenceEscapeRef={evidenceEscapeRef}/>}
+        {!note.own && <MaterialSection domain={note.domain} profile={note.ref} lost={lost} openSource={openSource}
+          escapeRef={materialEscapeRef}/>}
       </>}
     </LoadingState>
   </Drawer>;

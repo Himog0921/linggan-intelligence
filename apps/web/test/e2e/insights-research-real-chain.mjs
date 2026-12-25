@@ -155,6 +155,25 @@ async function proofProgress(page, dialog) {
   await page.bringToFront();
 }
 
+async function checkReaderMaterial(page, dialog) {
+  const toggle = button(dialog, '读者补充材料');
+  await toggle.click();
+  const area = dialog.getByRole('region', { name: '这篇作品的读者材料' });
+  const row = area.getByRole('article').filter({ hasText: first });
+  await button(row, '看完整经历与原声').click();
+  await area.getByRole('heading', { name: '完整经历与原声' }).waitFor();
+  await button(row, '留这句').click();
+  await area.getByText('已收入本人材料收藏。', { exact: true }).waitFor();
+  const response = await page.request.get('/api/insights/materials?bookmarked=true');
+  assert.equal(response.status(), 200);
+  const { items } = await response.json();
+  assert.equal(items.length, 1);
+  assert.equal(items[0].quotes[0].quote, first);
+  assert.equal(items[0].uses[0].decision, math);
+  await shot(page, 'p12-reader-bookmark');
+  await toggle.click();
+}
+
 async function proof() {
   const { page, dialog, reads, card } = await open(reader, 1440);
   await dialog.getByText('原题暂缓', { exact: true }).waitFor();
@@ -175,6 +194,7 @@ async function proof() {
   await dialog.getByText(first, { exact: true }).waitFor({ state: 'detached' });
   await check(dialog, oral, second);
   await button(dialog, '收起证据').click();
+  await checkReaderMaterial(page, dialog);
   const mobile = await open(reader, 390);
   await check(mobile.dialog, oral, second);
   assert.ok(await mobile.dialog.evaluate(el => el.scrollWidth <= el.clientWidth));
@@ -207,6 +227,8 @@ async function proof() {
   await proofProgress(page, dialog);
   const beforeWithdrawal = await brief(page);
   await advance('withdraw');
+  const bookmarks = await page.request.get('/api/insights/materials?bookmarked=true');
+  assert.deepEqual((await bookmarks.json()).items, []);
   assert.equal((await page.request.get(evidencePath(firstRef, beforeWithdrawal.brief_revision))).status(), 404);
   assert.equal((await page.request.get(evidencePath(secondRef, beforeWithdrawal.brief_revision))).status(), 409);
   await button(dialog, '刷新研究').click();

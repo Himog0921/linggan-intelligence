@@ -24,12 +24,10 @@ use serde_json::{Value, json};
 use std::{path::PathBuf, sync::Arc, time::Duration};
 use uuid::Uuid;
 
-#[path = "../../../tests/support/ai_writing_fixture.rs"]
-mod setup;
+use crate::ai_foundation::writing_fixture as setup;
 #[path = "../../topic_map_research/tests/saved_source_fixture.rs"]
-mod support;
-#[path = "../../../tests/support/ai_writing_endpoint.rs"]
-mod wire;
+pub(crate) mod support;
+use crate::ai_foundation::content_endpoint::writing_wire as wire;
 
 struct Env {
     db: Database,

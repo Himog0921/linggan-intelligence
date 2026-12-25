@@ -176,8 +176,10 @@ impl Plan {
                     .copied()
                     .find(|reason| *reason == "joined")
             })
-            .or_else(|| self.waits.values().copied().next())
-            .unwrap_or_else(|| {
+            .or_else(|| self.waits.values().copied().next());
+        let reason = match reason {
+            Some(reason) => reason,
+            None => {
                 if self.questions.is_empty() && self.missing_text {
                     "missing_material"
                 } else if self.questions.is_empty() && self.missing_image {
@@ -187,7 +189,8 @@ impl Plan {
                 } else {
                     "dispatch_closed"
                 }
-            });
+            }
+        };
         match reason {
             "joined" => ("joined", None),
             "deep_attempt_finished" | "core_attempt_finished" => ("failed", Some(reason)),
@@ -534,57 +537,7 @@ pub(super) async fn from_deep(
             (_, Some("author_claim")) => (format!("作者主张：{statement}"), "source_claim"),
             _ => continue,
         };
-        let mut sources = Vec::new();
-        let mut kinds = BTreeSet::new();
-        for support in &supports {
-            let Some(material) = array(manifest)
-                .iter()
-                .find(|material| material["id"] == support["materialRef"])
-            else {
-                break;
-            };
-            let Some(kind) = material["materialKind"].as_str() else {
-                break;
-            };
-            let Some(source_ref) = material["sourceRef"].as_str().and_then(|r| r.parse().ok())
-            else {
-                break;
-            };
-            let source = match (kind, support["supportType"].as_str()) {
-                ("title" | "body", Some("verbatim_text")) => {
-                    let Some(quote) = support["excerpt"].as_str() else {
-                        break;
-                    };
-                    raw_text(conn, need, kind, source_ref, quote).await?
-                }
-                ("core_evidence", Some("verbatim_text")) => {
-                    let Some(quote) = support["excerpt"].as_str() else {
-                        break;
-                    };
-                    let Some(original) = packet.snapshot.texts.iter().find(|text| {
-                        text.source_ref == source_ref
-                            && material["inputCitationId"].as_str()
-                                == Some(text.citation_id.as_str())
-                            && material["sourceVersion"].as_str()
-                                == Some(text.source_version.as_str())
-                    }) else {
-                        break;
-                    };
-                    raw_text(conn, need, &original.kind, source_ref, quote).await?
-                }
-                ("image" | "cover", Some("visual_observation")) => {
-                    image(need, packet, material, source_ref)
-                }
-                _ => None,
-            };
-            let Some(source) = source else { break };
-            kinds.insert(if kind == "cover" {
-                "cover".into()
-            } else {
-                source.kind.clone()
-            });
-            sources.push(source);
-        }
+        let (sources, kinds) = deep_sources(conn, need, packet, manifest, &supports).await?;
         if sources.is_empty()
             || sources.len() != supports.len()
             || question.visual && !(kinds.contains("title") && kinds.contains("cover"))
@@ -602,6 +555,64 @@ pub(super) async fn from_deep(
         });
     }
     Ok(candidates)
+}
+
+async fn deep_sources(
+    conn: &mut PgConnection,
+    need: &Need<'_>,
+    packet: &Packet,
+    manifest: &Value,
+    supports: &[Value],
+) -> sqlx::Result<(Vec<SourceSpec>, BTreeSet<String>)> {
+    let mut sources = Vec::new();
+    let mut kinds = BTreeSet::new();
+    for support in supports {
+        let Some(material) = array(manifest)
+            .iter()
+            .find(|material| material["id"] == support["materialRef"])
+        else {
+            break;
+        };
+        let Some(kind) = material["materialKind"].as_str() else {
+            break;
+        };
+        let Some(source_ref) = material["sourceRef"].as_str().and_then(|r| r.parse().ok()) else {
+            break;
+        };
+        let source = match (kind, support["supportType"].as_str()) {
+            ("title" | "body", Some("verbatim_text")) => {
+                let Some(quote) = support["excerpt"].as_str() else {
+                    break;
+                };
+                raw_text(conn, need, kind, source_ref, quote).await?
+            }
+            ("core_evidence", Some("verbatim_text")) => {
+                let Some(quote) = support["excerpt"].as_str() else {
+                    break;
+                };
+                let Some(original) = packet.snapshot.texts.iter().find(|text| {
+                    text.source_ref == source_ref
+                        && material["inputCitationId"].as_str() == Some(text.citation_id.as_str())
+                        && material["sourceVersion"].as_str() == Some(text.source_version.as_str())
+                }) else {
+                    break;
+                };
+                raw_text(conn, need, &original.kind, source_ref, quote).await?
+            }
+            ("image" | "cover", Some("visual_observation")) => {
+                image(need, packet, material, source_ref)
+            }
+            _ => None,
+        };
+        let Some(source) = source else { break };
+        kinds.insert(if kind == "cover" {
+            "cover".into()
+        } else {
+            source.kind.clone()
+        });
+        sources.push(source);
+    }
+    Ok((sources, kinds))
 }
 
 fn array(value: &Value) -> &[Value] {
