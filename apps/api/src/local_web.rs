@@ -85,6 +85,8 @@ mod offline_preview_tests;
 mod ops;
 mod ops_api;
 mod insights_api;
+#[cfg(test)]
+mod insights_research_tests;
 mod ops_auth;
 #[cfg(test)]
 mod ops_auth_tests;

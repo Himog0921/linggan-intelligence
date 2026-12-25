@@ -101,6 +101,8 @@ export LOCAL_001_PROOF_DATABASE_URL="postgresql://${proof_user}:${proof_password
 
 cargo test -p linggan-intelligence --test material_time_postgres --test insights_projection_postgres --locked -- --ignored --test-threads=1
 cargo test -p linggan-intelligence --lib --locked -- insights::
+cargo test -p linggan-intelligence --test insights_research_write_postgres --test insights_research_read_postgres --locked -- --ignored --test-threads=1
+cargo test -p linggan-api --bin linggan-api --locked insights_research_tests::research_contract -- --ignored --test-threads=1
 LINGGAN_COLLECTION_UPGRADE_PHASE=governance cargo test -p linggan-intelligence --test insights_comments_postgres --locked -- --ignored --test-threads=1
 cargo test -p linggan-intelligence --test comment_study_catalog_read_postgres \
     --test comment_study_start_postgres --locked -- --ignored --test-threads=1

@@ -1,0 +1,638 @@
+use super::*;
+use std::collections::{BTreeMap, BTreeSet};
+
+pub(super) fn shape(command: &RevisionCommand, edges: &[Dependency]) -> Option<&'static str> {
+    let p = &command.payload;
+    let Some(payload) = p.as_object() else {
+        return Some("invalid_payload");
+    };
+    if !command
+        .business_key
+        .split_once(':')
+        .is_some_and(|(space, id)| !space.trim().is_empty() && !id.trim().is_empty())
+        || command.method_version.trim().is_empty()
+        || command.schema_version.trim().is_empty()
+        || !matches!(
+            command.origin.as_str(),
+            "imported" | "computed" | "reviewed" | "fixture"
+        )
+        || !matches!(
+            command.state.as_str(),
+            "waiting" | "ready" | "partial" | "no_signal" | "failed" | "stale" | "unavailable"
+        )
+    {
+        return Some("invalid_revision");
+    }
+    let active = matches!(command.state.as_str(), "ready" | "partial");
+    if !active
+        && command
+            .reason_code
+            .as_deref()
+            .is_none_or(|reason| reason.trim().is_empty())
+    {
+        return Some("missing_reason");
+    }
+    if !active
+        && !matches!(
+            command.kind.as_str(),
+            "block" | "task" | "material" | "proposal" | "judgment"
+        )
+    {
+        return Some("invalid_object");
+    }
+    if let Some(projection) = &command.projection {
+        let legal = match command.kind.as_str() {
+            "block" => {
+                matches!(
+                    projection.slot.as_str(),
+                    "conclusion" | "construction" | "readers" | "expression"
+                ) && command.business_key == format!("{}:{}", command.profile_ref, projection.slot)
+                    && p["slot"] == projection.slot
+            }
+            "task" => projection.slot == "task",
+            "judgment" => projection.slot == "judgment",
+            _ => false,
+        };
+        if !legal || projection.ordinal < 0 {
+            return Some("invalid_projection");
+        }
+    } else if matches!(command.kind.as_str(), "block" | "task") {
+        return Some("missing_projection");
+    }
+    let Some(keys) = fragment_keys(p) else {
+        return Some("invalid_fragments");
+    };
+    let mut keys = keys;
+    if command.kind == "task" && active && !keys.insert(task_key(p)) {
+        return Some("invalid_fragments");
+    }
+    let Some(kind_fields) = payload_fields(&command.kind) else {
+        return Some("invalid_object");
+    };
+    let common_fields = ["fragments", "gap_codes", "gaps", "coverage"];
+    if payload
+        .keys()
+        .any(|key| !common_fields.contains(&key.as_str()) && !kind_fields.contains(&key.as_str()))
+    {
+        return Some("unknown_payload_field");
+    }
+    if !active {
+        if command.kind == "judgment" && p["change_kind"] == "withdraw" {
+            return (!(command.state == "stale"
+                && keys.is_empty()
+                && edges.is_empty()
+                && p["review_state"] == "confirmed"
+                && judgment_shape(command)))
+            .then_some("invalid_judgment_withdrawal");
+        }
+        let allowed_inactive = ["slot", "fragments", "gap_codes", "gaps", "coverage"];
+        return (!keys.is_empty()
+            || !edges.is_empty()
+            || payload
+                .keys()
+                .any(|key| !allowed_inactive.contains(&key.as_str())))
+        .then_some("inactive_claim");
+    }
+    if !active_payload_valid(command, &keys) {
+        return Some("invalid_payload");
+    }
+    dependency_shape(&keys, edges)
+}
+
+fn payload_fields(kind: &str) -> Option<&'static [&'static str]> {
+    Some(match kind {
+        "block" => &["slot", "task_coverage"],
+        "task" => &[
+            "task_ref",
+            "origin",
+            "parent_task_ref",
+            "reader",
+            "scene",
+            "decision",
+            "answer_scope",
+            "disposition",
+            "reason",
+            "next_check",
+            "fragment_key",
+            "evidence_refs",
+        ],
+        "material" => &[
+            "material_kind",
+            "source_refs",
+            "statement",
+            "speaker_key",
+            "event_key",
+            "scene",
+            "action",
+            "condition",
+            "outcome",
+            "relation_state",
+        ],
+        "proposal" => &[
+            "task_ref",
+            "angle",
+            "title",
+            "title_fragment_key",
+            "cover",
+            "opening",
+            "steps",
+            "constraints",
+            "fragment_keys",
+            "method_version",
+        ],
+        "judgment" => &[
+            "judgment_ref",
+            "previous_revision_ref",
+            "question",
+            "claim",
+            "scope",
+            "unit",
+            "as_of",
+            "alternative",
+            "discriminator",
+            "counter_refs",
+            "next_check",
+            "change_kind",
+            "reason",
+            "affected_fragments",
+            "review_state",
+        ],
+        _ => return None,
+    })
+}
+
+fn active_payload_valid(command: &RevisionCommand, keys: &BTreeSet<&str>) -> bool {
+    let p = &command.payload;
+    match command.kind.as_str() {
+        "block" => p.get("task_coverage").is_none_or(|state| {
+            p["slot"] == "readers"
+                && matches!(state.as_str(), Some("complete" | "partial" | "unknown"))
+        }),
+        "task" => {
+            (p["task_ref"].is_null() || p["task_ref"] == json!(command.object_ref)) && task_shape(p)
+        }
+        "material" => {
+            matches!(
+                p["material_kind"].as_str(),
+                Some("quote" | "scene" | "experience" | "need" | "expression")
+            ) && matches!(
+                p["relation_state"].as_str(),
+                Some("verified" | "separate" | "unknown")
+            ) && text_field(p, "statement")
+        }
+        "proposal" => {
+            parse_ref(p, "task_ref").is_some()
+                && text_field(p, "angle")
+                && p["method_version"] == command.method_version
+                && p.get("title_fragment_key")
+                    .is_none_or(|key| key.as_str().is_some_and(|key| keys.contains(key)))
+                && p["fragment_keys"].as_array().is_some_and(|items| {
+                    items
+                        .iter()
+                        .all(|key| key.as_str().is_some_and(|key| keys.contains(key)))
+                })
+        }
+        "judgment" => p["change_kind"] != "withdraw" && judgment_shape(command),
+        _ => true,
+    }
+}
+
+fn dependency_shape(keys: &BTreeSet<&str>, edges: &[Dependency]) -> Option<&'static str> {
+    if !keys.iter().all(|key| {
+        edges
+            .iter()
+            .any(|edge| edge.fragment_key == *key && positive(edge))
+    }) || keys.is_empty()
+        || edges.is_empty()
+    {
+        return Some("missing_material");
+    }
+    if edges.windows(2).any(|pair| pair[0] == pair[1])
+        || edges.iter().any(|e| {
+            !keys.contains(e.fragment_key.as_str())
+                || e.group_key.trim().is_empty()
+                || e.evidence_ref.is_some() == e.upstream_revision_ref.is_some()
+                || !matches!(
+                    e.role.as_str(),
+                    "support" | "limit" | "counter" | "context" | "expression"
+                )
+                || !matches!(
+                    e.use_kind.as_str(),
+                    "quote" | "fact" | "context" | "expression" | "limit"
+                )
+        })
+    {
+        return Some("invalid_dependency");
+    }
+    None
+}
+
+pub(super) fn fragment_keys(payload: &Value) -> Option<BTreeSet<&str>> {
+    let mut keys = BTreeSet::new();
+    for item in payload.get("fragments")?.as_array()? {
+        let key = item["fragment_key"]
+            .as_str()
+            .filter(|value| !value.trim().is_empty())?;
+        if !text_field(item, "text")
+            || !matches!(
+                item["claim_kind"].as_str(),
+                Some(
+                    "source_claim"
+                        | "reader_report"
+                        | "observed_fact"
+                        | "research_interpretation"
+                        | "editorial_suggestion"
+                )
+            )
+            || !item.as_object()?.keys().all(|key| {
+                matches!(
+                    key.as_str(),
+                    "fragment_key" | "text" | "claim_kind" | "gaps"
+                )
+            })
+            || !keys.insert(key)
+        {
+            return None;
+        }
+    }
+    Some(keys)
+}
+
+pub(super) fn positive(edge: &Dependency) -> bool {
+    edge.role == "support" && !matches!(edge.use_kind.as_str(), "context" | "limit")
+        || edge.role == "expression" && edge.use_kind == "expression"
+}
+
+fn text_field(value: &Value, key: &str) -> bool {
+    value[key].as_str().is_some_and(|s| !s.trim().is_empty())
+}
+
+fn parse_ref(value: &Value, key: &str) -> Option<Uuid> {
+    value[key].as_str()?.parse().ok()
+}
+
+pub(super) fn task_key(payload: &Value) -> &str {
+    payload["fragment_key"].as_str().unwrap_or("task")
+}
+
+fn task_shape(p: &Value) -> bool {
+    (p["origin"] == "original" && p["parent_task_ref"].is_null()
+        || p["origin"] == "independent"
+            && (p["parent_task_ref"].is_null() || parse_ref(p, "parent_task_ref").is_some()))
+        && ["reader", "scene", "decision", "answer_scope"]
+            .into_iter()
+            .all(|key| text_field(p, key))
+        && match p["disposition"].as_str() {
+            Some("hold") => text_field(p, "reason") && text_field(p, "next_check"),
+            Some("attach" | "add_angle" | "propose") => true,
+            _ => false,
+        }
+}
+
+fn judgment_shape(command: &RevisionCommand) -> bool {
+    let p = &command.payload;
+    (p["judgment_ref"].is_null() || p["judgment_ref"] == json!(command.object_ref))
+        && p["previous_revision_ref"] == json!(command.previous_revision_ref)
+        && ["question", "claim", "unit", "as_of", "reason", "next_check"]
+            .into_iter()
+            .all(|key| text_field(p, key))
+        && p["scope"].as_object().is_some_and(|scope| {
+            scope.contains_key("conditions") && scope.contains_key("sample_range")
+        })
+        && (text_field(p, "alternative") || text_field(p, "discriminator"))
+        && p["counter_refs"].is_array()
+        && p["affected_fragments"].is_array()
+        && matches!(
+            p["change_kind"].as_str(),
+            Some("initial" | "keep" | "narrow" | "amend" | "withdraw" | "pending")
+        )
+        && matches!(
+            p["review_state"].as_str(),
+            Some("proposed" | "confirmed" | "rejected")
+        )
+        && (p["review_state"] != "confirmed" || command.origin == "reviewed")
+        && (command.projection.is_none() || p["review_state"] == "confirmed")
+}
+
+pub(super) async fn projection_conflict(
+    conn: &mut PgConnection,
+    c: &RevisionCommand,
+) -> Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS(
+            SELECT FROM insights_research_brief_item WHERE
+            (object_ref=$1 AND (profile_ref<>$2 OR slot<>$3 OR $3 IS NULL))
+            OR (profile_ref=$2 AND slot=$3 AND object_ref<>$1 AND (
+              $3 IN ('conclusion','construction','readers','expression') OR
+              ($3='task' AND $4 AND EXISTS(
+                  SELECT FROM insights_research_revision r WHERE r.revision_ref=insights_research_brief_item.revision_ref
+                  AND r.payload->>'origin'='original')))))",
+    ).bind(c.object_ref).bind(c.profile_ref).bind(c.projection.as_ref().map(|p| &p.slot))
+    .bind(c.payload["origin"] == "original")
+    .fetch_one(conn).await
+}
+
+pub(super) async fn evidence_spec(conn: &mut PgConnection, id: Uuid) -> Result<Option<SourceSpec>> {
+    let row = sqlx::query(
+        "SELECT source_domain_ref,content_public_ref,kind,stable_key,source_ref,source_version,raw_digest,locator
+         FROM insights_research_source_version WHERE evidence_ref=$1",
+    ).bind(id).fetch_optional(conn).await?;
+    row.map(|r| {
+        Ok(SourceSpec {
+            source_domain_ref: r.try_get("source_domain_ref")?,
+            content_public_ref: r.try_get("content_public_ref")?,
+            kind: r.try_get("kind")?,
+            stable_key: r.try_get("stable_key")?,
+            source_ref: r.try_get("source_ref")?,
+            source_version: r.try_get("source_version")?,
+            raw_digest: r.try_get("raw_digest")?,
+            locator: r.try_get("locator")?,
+        })
+    })
+    .transpose()
+}
+
+pub(super) async fn withdrawals(conn: &mut PgConnection, evidence: Uuid) -> Result<Vec<Uuid>> {
+    sqlx::query_scalar(
+        "SELECT w.event_ref FROM insights_research_event w WHERE w.target_ref=$1 AND w.event_kind='source_withdrawn'
+         AND NOT EXISTS(SELECT FROM insights_research_event r WHERE r.event_kind='source_restored' AND r.before_ref=w.event_ref)
+         ORDER BY w.event_ref",
+    ).bind(evidence).fetch_all(conn).await
+}
+
+pub(super) async fn verified_edge(
+    conn: &mut PgConnection,
+    domain: Uuid,
+    target: &scope::SourceScope,
+    edge: &Dependency,
+    id: Uuid,
+) -> Result<Option<source::VerifiedSource>> {
+    let Some(spec) = evidence_spec(conn, id).await? else {
+        return Ok(None);
+    };
+    let Some(scope) =
+        scope::source_scope(conn, spec.source_domain_ref, spec.content_public_ref).await?
+    else {
+        return Ok(None);
+    };
+    if !scope::permits_use(
+        domain,
+        target,
+        spec.source_domain_ref,
+        &scope,
+        &edge.use_kind,
+        &edge.role,
+    ) || !withdrawals(conn, id).await?.is_empty()
+    {
+        return Ok(None);
+    }
+    source::recheck(conn, &spec).await
+}
+
+pub(super) async fn verify(
+    conn: &mut PgConnection,
+    c: &RevisionCommand,
+    domain: Uuid,
+    target: &scope::SourceScope,
+    edges: &[Dependency],
+) -> Result<Option<&'static str>> {
+    if c.origin == "fixture"
+        && !sqlx::query_scalar::<_, bool>(
+            "SELECT current_database() ~ '^linggan_intelligence_proof_[0-9]{14}_[0-9]+_[0-9a-f]{8}$'",
+        )
+        .fetch_one(&mut *conn)
+        .await?
+    {
+        return Ok(Some("fixture_requires_proof_database"));
+    }
+    let expression = c
+        .projection
+        .as_ref()
+        .is_some_and(|p| p.slot == "expression")
+        || c.payload["material_kind"] == "expression";
+    if !matches!(target.purpose.as_deref(), Some("operating" | "expression"))
+        || !expression
+            && (target.purpose.as_deref() != Some("operating") || target.role != "primary")
+    {
+        return Ok(Some("usage_not_permitted"));
+    }
+
+    if let Some(task) = parse_ref(&c.payload, "task_ref").filter(|_| c.kind == "proposal")
+        && !task_available(conn, c.profile_ref, task, true).await?
+    {
+        return Ok(Some("task_on_hold_or_unavailable"));
+    }
+    if let Some(parent) = parse_ref(&c.payload, "parent_task_ref")
+        && (parent == c.object_ref || !task_available(conn, c.profile_ref, parent, false).await?)
+    {
+        return Ok(Some("parent_task_unavailable"));
+    }
+
+    let mut comments = BTreeMap::new();
+    for edge in edges {
+        if !expression && (edge.role == "expression" || edge.use_kind == "expression") {
+            return Ok(Some("usage_not_permitted"));
+        }
+        if let Some(id) = edge.evidence_ref {
+            let Some(verified) = verified_edge(conn, domain, target, edge, id).await? else {
+                return Ok(Some("dependency_unavailable"));
+            };
+            if let Some(comment) = verified.comment {
+                comments.insert(id, comment);
+            }
+        } else if let Some(upstream) = edge.upstream_revision_ref
+            && !upstream_available(conn, c.object_ref, domain, target, edge, upstream).await?
+        {
+            return Ok(Some("upstream_unavailable"));
+        }
+    }
+
+    if unverified_payload_references(&c.payload, edges) {
+        return Ok(Some("payload_reference_without_dependency"));
+    }
+    Ok(comment_relation_error(c, &comments))
+}
+
+fn unverified_payload_references(payload: &Value, edges: &[Dependency]) -> bool {
+    ["source_refs", "evidence_refs", "counter_refs"]
+        .into_iter()
+        .any(|key| {
+            payload.get(key).is_some_and(|value| {
+                value.as_array().is_none_or(|refs| {
+                    refs.iter().any(|reference| {
+                        reference
+                            .as_str()
+                            .and_then(|v| v.parse::<Uuid>().ok())
+                            .is_none_or(|id| {
+                                !edges.iter().any(|edge| {
+                                    edge.evidence_ref == Some(id)
+                                        && (key != "counter_refs" || edge.role == "counter")
+                                })
+                            })
+                    })
+                })
+            })
+        })
+}
+
+fn comment_relation_error(
+    c: &RevisionCommand,
+    comments: &BTreeMap<Uuid, source::CommentIdentity>,
+) -> Option<&'static str> {
+    if c.kind == "material"
+        && (c.payload["relation_state"] == "verified" || text_field(&c.payload, "event_key"))
+    {
+        let identities: BTreeMap<_, _> = comments
+            .values()
+            .map(|id| (id.stable_key.as_str(), id))
+            .collect();
+        if identities.values().any(|id| {
+            c.payload["speaker_key"]
+                .as_str()
+                .is_some_and(|speaker| id.speaker_key.as_deref() != Some(speaker))
+        }) {
+            return Some("speaker_unverified");
+        }
+        if identities.len() > 1 {
+            let mut linked = 0;
+            for child in identities.values() {
+                if let Some(parent) = child
+                    .confirmed_target_key
+                    .as_deref()
+                    .and_then(|id| identities.get(id))
+                    && parent.speaker_key.is_some()
+                    && parent.speaker_key == child.speaker_key
+                    && child.context_version.is_some()
+                {
+                    linked += 1;
+                }
+            }
+            // A direct reply and same author establish a relation, not what event the two reports describe.
+            if linked + 1 != identities.len()
+                || c.origin != "reviewed"
+                || !text_field(&c.payload, "event_key")
+            {
+                return Some("relation_unverified");
+            }
+        }
+        if identities.is_empty() {
+            return Some("relation_unverified");
+        }
+    }
+    None
+}
+
+async fn task_available(
+    conn: &mut PgConnection,
+    profile: Uuid,
+    task: Uuid,
+    writable: bool,
+) -> Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS(SELECT FROM insights_research_brief_item i JOIN insights_research_revision r USING(revision_ref)
+           WHERE i.profile_ref=$1 AND i.object_ref=$2 AND i.slot='task' AND r.state IN ('ready','partial')
+           AND (NOT $3 OR r.payload->>'disposition' IN ('attach','add_angle','propose')))",
+    ).bind(profile).bind(task).bind(writable).fetch_one(conn).await
+}
+
+async fn upstream_available(
+    conn: &mut PgConnection,
+    object: Uuid,
+    domain: Uuid,
+    target: &scope::SourceScope,
+    edge: &Dependency,
+    upstream: Uuid,
+) -> Result<bool> {
+    let nodes: Vec<(Uuid, Uuid, bool)> = sqlx::query_as(
+        "WITH RECURSIVE tree(revision_ref) AS (
+            SELECT $1::uuid UNION SELECT d.upstream_revision_ref FROM tree
+            JOIN insights_research_dependency d USING(revision_ref) WHERE d.upstream_revision_ref IS NOT NULL
+         )
+         SELECT r.revision_ref,r.object_ref,
+            r.state IN ('ready','partial') AND NOT EXISTS(
+               SELECT FROM insights_research_revision newer WHERE newer.object_ref=r.object_ref AND newer.revision>r.revision)
+            FROM tree JOIN insights_research_revision r USING(revision_ref)",
+    ).bind(upstream).fetch_all(&mut *conn).await?;
+    if nodes.is_empty()
+        || nodes
+            .iter()
+            .any(|(_, ancestor, live)| *ancestor == object || !live)
+    {
+        return Ok(false);
+    }
+    let mut has_evidence = false;
+    for (revision, _, _) in nodes {
+        for support in edges(conn, revision).await? {
+            if let Some(id) = support.evidence_ref {
+                if verified_edge(conn, domain, target, &support, id)
+                    .await?
+                    .is_none()
+                    || verified_edge(conn, domain, target, edge, id)
+                        .await?
+                        .is_none()
+                {
+                    return Ok(false);
+                }
+                has_evidence |= positive(&support);
+            }
+        }
+    }
+    Ok(has_evidence)
+}
+
+pub(super) async fn equivalent(
+    conn: &mut PgConnection,
+    c: &RevisionCommand,
+    previous: &Revision,
+    proposed: &[Dependency],
+) -> Result<bool> {
+    let projected: Option<(String, i32)> = sqlx::query_as(
+        "SELECT slot,ordinal FROM insights_research_brief_item WHERE revision_ref=$1 AND profile_ref=$2",
+    ).bind(previous.reference).bind(c.profile_ref).fetch_optional(&mut *conn).await?;
+    let mut prior_payload = previous.payload.clone();
+    if c.kind == "judgment" {
+        prior_payload["previous_revision_ref"] = c.payload["previous_revision_ref"].clone();
+    }
+    Ok(previous.method == c.method_version
+        && previous.schema == c.schema_version
+        && previous.state == c.state
+        && previous.reason == c.reason_code
+        && prior_payload == c.payload
+        && projected == c.projection.as_ref().map(|p| (p.slot.clone(), p.ordinal))
+        && edges(conn, previous.reference).await? == proposed)
+}
+
+pub(super) async fn result_available(
+    conn: &mut PgConnection,
+    c: &FulfillmentCommand,
+    domain: Uuid,
+    profile: Uuid,
+    target: &scope::SourceScope,
+) -> Result<bool> {
+    let projected: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT FROM insights_research_brief_item i JOIN insights_research_revision r USING(revision_ref)
+           WHERE i.profile_ref=$1 AND i.slot=$2 AND i.revision_ref=$3 AND r.state IN ('ready','partial'))",
+    ).bind(profile).bind(&c.component_key).bind(c.revision_ref).fetch_one(&mut *conn).await?;
+    if !projected {
+        return Ok(false);
+    }
+    let dependencies = edges(conn, c.revision_ref).await?;
+    let mut groups = BTreeMap::<_, (bool, bool)>::new();
+    for edge in &dependencies {
+        let verified = if let Some(id) = edge.evidence_ref {
+            verified_edge(conn, domain, target, edge, id)
+                .await?
+                .is_some()
+        } else if let Some(upstream) = edge.upstream_revision_ref {
+            upstream_available(conn, Uuid::nil(), domain, target, edge, upstream).await?
+        } else {
+            false
+        };
+        let group = groups
+            .entry((&edge.fragment_key, &edge.group_key))
+            .or_insert((true, false));
+        group.0 &= verified;
+        group.1 |= positive(edge);
+    }
+    Ok(groups.values().any(|(valid, positive)| *valid && *positive))
+}

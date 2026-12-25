@@ -23,6 +23,8 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
+mod research;
+
 type Params = BTreeMap<String, String>;
 type Reply = Result<Response, Failure>;
 struct Failure(StatusCode, &'static str, &'static str);
@@ -126,13 +128,15 @@ pub(super) fn member_path(m: &Method, path: &str) -> bool {
     };
     match (m, rest.split('/').collect::<Vec<_>>().as_slice()) {
         (&Method::GET, ["domains"] | ["semantic", "summary"] | ["discovery", "notes"]) => true,
-        (&Method::GET, ["discovery", "notes", id])
+        (&Method::GET, ["discovery", "notes", id] | ["discovery", "notes", id, "research"])
         | (&Method::PUT | &Method::DELETE, ["discovery", "notes", id, "bookmark"])
         | (&Method::POST, ["discovery", "notes", id, "request-research"])
         | (&Method::DELETE, ["research-requests", id]) => Uuid::parse_str(id).is_ok(),
-        (&Method::GET, ["discovery", "notes", id, "images", img]) => {
-            Uuid::parse_str(id).is_ok() && Uuid::parse_str(img).is_ok()
-        }
+        (
+            &Method::GET,
+            ["discovery", "notes", id, "images", img]
+            | ["discovery", "notes", id, "research", "evidence", img],
+        ) => Uuid::parse_str(id).is_ok() && Uuid::parse_str(img).is_ok(),
         _ => false,
     }
 }
@@ -146,6 +150,14 @@ pub(super) fn routes(state: &LocalWebState) -> Router<LocalWebState> {
         .route("/api/insights/domains", get(domains))
         .route("/api/insights/discovery/notes", get(list))
         .route("/api/insights/discovery/notes/{profile}", get(detail))
+        .route(
+            "/api/insights/discovery/notes/{profile}/research",
+            get(research::brief),
+        )
+        .route(
+            "/api/insights/discovery/notes/{profile}/research/evidence/{evidence}",
+            get(research::evidence),
+        )
         .route(
             "/api/insights/discovery/notes/{profile}/images/{image}",
             get(image),

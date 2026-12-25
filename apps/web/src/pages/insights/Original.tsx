@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { ActionButton } from '../../shared/ActionButton';
 import { ActionFeedback } from '../../shared/ActionFeedback';
@@ -9,6 +9,7 @@ import { authorOrUnknown, humanMoment } from '../../shared/formatting';
 import * as api from './api';
 import { covers, diagnoses, events, external, hooks, label, pct, performance, quantity, states, reason } from './model';
 import { Bookmark, Drawer, Frame, Judgment, Metrics, Moment, type Save } from './Notes';
+import { ResearchSection } from './ResearchSection';
 import s from './Discovery.module.css';
 
 function Gallery({ note }: { note: api.Detail }) {
@@ -135,10 +136,11 @@ function Reading({ note }: { note: api.Detail }) {
   </>;
 }
 
-export function Original({ id, evaluation, save, feedback, close, lost, sync }: {
-  id: string; evaluation?: string; save: Save; feedback?: ReactNode; close: () => void;
-  lost: (error: Error) => void; sync: (note: api.Note) => void;
+export function Original({ id, domain, evaluation, save, feedback, close, lost, sync, openSource }: {
+  id: string; domain: string; evaluation?: string; save: Save; feedback?: ReactNode; close: () => void;
+  lost: (error: Error) => void; sync: (note: api.Note) => void; openSource: (profile: string) => void;
 }) {
+  const evidenceEscapeRef = useRef<(() => boolean) | null>(null);
   const query = useQuery({
     queryKey: ['insights', 'detail', id, evaluation],
     queryFn: async ({ signal }) => {
@@ -159,7 +161,8 @@ export function Original({ id, evaluation, save, feedback, close, lost, sync }: 
     onError: error => { if (api.revoked(error)) lost(error); },
   });
   const research = note && !note.own && note.actions.includes(note.request ? 'cancel_research' : 'request_research');
-  return <Drawer title={note?.own ? '团队发布' : '原作'} source={note?.domainName} close={close} actions={note && <>
+  return <Drawer title={note?.own ? '团队发布' : '原作'} source={note?.domainName} close={close}
+    onEscape={() => evidenceEscapeRef.current?.() ?? false} actions={note && <>
     <Bookmark note={note} save={save}/>
     {research && <ActionButton size="compact" variant={note.request ? 'outline' : 'ink'} busy={action.isPending}
       disabled={query.isError || api.status(action.error) === 409} onClick={() => action.mutate(note)}>
@@ -179,7 +182,11 @@ export function Original({ id, evaluation, save, feedback, close, lost, sync }: 
     <LoadingState phase={query.isPending ? 'initial' : query.isError ? 'stale_error' : 'ready'}
       subject="原作" error={api.failure(query.error)} retainsOld={!!note}
       action={<ActionButton onClick={() => void query.refetch()}>重试</ActionButton>}>
-      {note && <Reading note={note}/>}
+      {note && <>
+        <Reading note={note}/>
+        {!note.own && <ResearchSection domain={domain} note={note} lost={lost} openSource={openSource}
+          recheckOriginal={() => query.refetch({ cancelRefetch: false })} evidenceEscapeRef={evidenceEscapeRef}/>}
+      </>}
     </LoadingState>
   </Drawer>;
 }

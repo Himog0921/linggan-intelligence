@@ -305,3 +305,20 @@
 | 租约任务 | `collection_work_order_lease_task.execution_state` | 这一件活真的做完了（`work_order_lease.rs:409`）。 |
 
 三层同名不同义，统计"完成了多少"时选错一层，得到的数字就不同：按工单数会混入 `partial`/`input_blocked` 收尾的轮次，按租约数只算整轮全成，按租约任务数才是逐件的口径。写任何"完成率"之前先明确用的是哪一层。
+
+## 8. 洞察研究版本与用途
+
+| 表 | 列 | 允许状态 |
+| --- | --- | --- |
+| insights_research_policy_revision | purpose | `operating`, `expression`, `disabled` |
+| insights_research_source_version | kind | `title`, `body`, `image`, `comment` |
+| insights_research_object | kind | `block`, `task`, `material`, `proposal`, `judgment` |
+| insights_research_revision | state | `not_run`, `queued`, `running`, `waiting`, `ready`, `partial`, `no_signal`, `failed`, `stale`, `unavailable` |
+| insights_research_revision | origin | `imported`, `computed`, `reviewed`, `fixture` |
+| insights_research_dependency | role | `support`, `limit`, `counter`, `context`, `expression` |
+| insights_research_brief_item | slot | `conclusion`, `construction`, `readers`, `expression`, `task`, `judgment` |
+| insights_research_fulfillment | basis | `existing`, `shared`, `produced` |
+
+用途与研究版本只追加，一期登记状态仍由原流程写入。未配置用途时不创建默认行，首批派发开关保持关闭。`not_run` 可从缺少记录投影，`queued`、`running` 留给有真实执行依据的后续流程。
+
+领域层校验直接前版，统一写入新版本、逐片段依赖、当前指针及审计。依赖组内前提全部成立才可使用该组。撤证时优先停用失效的组，保留独立充分的组。只剩有效部分时状态为 `partial`，全部失效时进入 `stale`。恢复来源须经复核，历史版本保持原样。

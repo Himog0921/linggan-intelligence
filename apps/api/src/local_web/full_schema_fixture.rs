@@ -458,6 +458,8 @@ pub(super) const FULL_MIGRATIONS: &str = concat!(
     "\n",
     include_str!("../../../../database/migrations/0300_comment_relationship_evidence.sql"),
     "\n",
+    include_str!("../../../../database/migrations/0301_insights_research_foundation.sql"),
+    "\n",
     "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES\n",
     "('0001_scope_001_capture_evidence', 'a0deb8d5bf6cbd3bc0b8343691167fe02170abe7469f7ba270017dada442cd98'),\n",
     "('0002_local_001_discovery', '26ae29e0e00bddd2804aebc5576e8868936af746858e61cc24769579333ecdbe'),\n",
@@ -690,4 +692,5 @@ pub(super) const FULL_MIGRATIONS: &str = concat!(
     "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0298_insights_updates','5bf791bbc7b93c99bee166d4030154865ee14e86cafc488f7afe35d87a95058d');\n",
     "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0299_retire_weekly_selection','d8e36d9c330a87942ed05bd4d3428714029cbaab07971a8c757653a351c751fd');\n",
     "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0300_comment_relationship_evidence','9e463b5432be1780fff4b90125fa1f798fb9e6817f8a2e1f5c9d0dbcf77d31ab');\n",
+    "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0301_insights_research_foundation','cd7f2847e119adcb7aa97796d65d368d6391eb768c8668c21db6f7317fcf0b15');\n",
 );

@@ -68,12 +68,29 @@ for name in ['verify_no_unreconciled_returned_response','prepare_historical_comm
   if '  apply_migration_once "0299_retire_weekly_selection" ' not in prefix:
    raise SystemExit('missing 0299 pre-0300 migration')
   print(prefix.replace('migrate() {','migrate_through_0299() {',1)+'}')
+  boundary='  apply_migration_once "0301_insights_research_foundation" '
+  if boundary not in body:raise SystemExit('missing 0301 migration boundary')
+  prefix=body[:body.index(boundary)]
+  print(prefix.replace('migrate() {','migrate_through_0300() {',1)+'}')
 PY
 # shellcheck disable=SC1090
 source "$proof_dir/migration-functions.sh"
 verify_no_unreconciled_returned_response
 migrate > "$proof_dir/first.log" 2>&1
 migrate > "$proof_dir/repeat.log" 2>&1
+if grep -q ' applied$' "$proof_dir/repeat.log"; then
+  echo 'Fresh runtime repeat unexpectedly reapplied migrations' >&2
+  exit 1
+fi
+ledger() {
+  psql_in_container -Atc 'SELECT migration_id,migration_sha256 FROM linggan_local_schema_migration ORDER BY applied_at,migration_id'
+}
+expected_receipts() {
+  node -e 'for (const row of require("./database/migrations/manifest.json").production) if (row.id <= process.argv[1]) console.log(row.id+"|"+row.sha256)' "$1"
+}
+assert_empty_research() {
+  psql_in_container < "$project_root/scripts/sql/insights-research-schema-proof.sql"
+}
 legacy="$(psql_in_container -Atc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public' AND (table_name LIKE 'linggan_comment_study_%' OR table_name LIKE 'linggan_topic_map_research_%' OR table_name IN('linggan_creator_discovery_policy','linggan_creator_discovery_work_analysis','linggan_creator_discovery_author_analysis','linggan_comment_research_stage','linggan_comment_problem_dispatch','linggan_comment_problem_stage_result','linggan_opportunity_problem','linggan_opportunity_opportunity_card','linggan_opportunity_card_change','linggan_opportunity_creator_problem_density','linggan_opportunity_problem_metric_period'))")"
 [[ "$legacy" == 0 ]] || { echo 'Retired research tables remain' >&2;exit 1; }
 head="$(psql_in_container -Atc "SELECT max(migration_id) FROM linggan_local_schema_migration")"
@@ -81,7 +98,10 @@ head="$(psql_in_container -Atc "SELECT max(migration_id) FROM linggan_local_sche
 expected_head="$(sed -n 's/^  apply_migration_once "\([^"]*\)" .*/\1/p' "$project_root/scripts/local-runtime.sh" | tail -n 1)"
 [[ -n "$expected_head" && "$head" == "$expected_head" ]] || { echo "Migration head $head is not the last registered migration $expected_head" >&2; exit 1; }
 printf '{"head":"%s","retiredTables":%s,"freshAndRepeatPassed":true,"scope":"ordered schema migration only"}\n' "$head" "$legacy" > "$proof_dir/result.json"
-echo 'Fresh and repeat runtime schema migration passed; retired tables absent.'
+ledger > "$proof_dir/fresh-migrations.tsv"
+expected_receipts "$expected_head" | diff -u - "$proof_dir/fresh-migrations.tsv"
+assert_empty_research
+echo 'Fresh and repeat runtime schema migration passed with exact receipts and no research rows.'
 # Real table shapes with synthetic terminal controls, so the check has no dependencies
 # on providers, request bodies, or an executor running a model.
 psql_in_container > "$proof_dir/drain-seed.log" 2>&1 <<'SQL'
@@ -216,23 +236,60 @@ migrate_through_0299 > "$proof_dir/after-0299-baseline.log" 2>&1
   echo 'Synthetic 0299 baseline did not stop at 0299_retire_weekly_selection' >&2
   exit 1
 }
-migrate > "$proof_dir/after-0299-apply-0300.log" 2>&1
+migrate_through_0300 > "$proof_dir/after-0299-apply-0300.log" 2>&1
 grep -Fxq 'migration 0300_comment_relationship_evidence applied' "$proof_dir/after-0299-apply-0300.log"
 [[ "$(grep -c ' applied$' "$proof_dir/after-0299-apply-0300.log")" == 1 ]] || {
   echo 'Expected only 0300_comment_relationship_evidence to be applied on 0299 baseline' >&2
   exit 1
 }
-[[ "$(psql_in_container -Atc 'SELECT max(migration_id) FROM linggan_local_schema_migration')" == "$expected_head" ]] || {
+[[ "$(psql_in_container -Atc 'SELECT max(migration_id) FROM linggan_local_schema_migration')" == 0300_comment_relationship_evidence ]] || {
   echo '0299 to 0300 upgrade did not reach expected migration head' >&2
   exit 1
 }
-migrate > "$proof_dir/after-0299-repeat.log" 2>&1
+migrate_through_0300 > "$proof_dir/after-0299-repeat.log" 2>&1
 if grep -q ' applied$' "$proof_dir/after-0299-repeat.log"; then
   echo 'Repeat run after 0299 to 0300 upgrade unexpectedly re-applied migrations' >&2
   exit 1
 fi
-proof_database="$fresh_database"
+ledger > "$proof_dir/after-0299-migrations.tsv"
+expected_receipts 0300_comment_relationship_evidence | diff -u - "$proof_dir/after-0299-migrations.tsv"
 echo '0299 to 0300 upgrade applied only 0300 and repeat run was idempotent.'
+
+psql_in_container < "$project_root/scripts/sql/insights-research-upgrade-seed.sql"
+snapshot_phase_one() {
+  psql_in_container -At <<'SQL'
+SELECT jsonb_build_object(
+    'profiles', (SELECT jsonb_agg(p ORDER BY profile_ref) FROM insights_note_semantic_profile p),
+    'evaluations', (SELECT jsonb_agg(e ORDER BY evaluation_ref) FROM insights_semantic_evaluation e),
+    'discovery', (SELECT jsonb_agg(d ORDER BY profile_ref) FROM insights_reading d),
+    'bookmarks', (SELECT jsonb_agg(b ORDER BY member_ref,source_kind,subject_ref) FROM insights_member_bookmark b),
+    'requests', (SELECT jsonb_agg(r ORDER BY request_ref) FROM insights_research_request r),
+    'publications', (SELECT jsonb_agg(p ORDER BY publication_ref) FROM linggan_ops_publication p),
+    'material_usage', (SELECT jsonb_agg(u ORDER BY usage_ref) FROM linggan_material_domain_usage u),
+    'comment_restrictions', (SELECT jsonb_agg(c ORDER BY content_public_ref,comment_external_id) FROM linggan_material_comment_restriction c),
+    'plans', (SELECT jsonb_agg(p ORDER BY plan_ref) FROM insights_comment_plan p),
+    'plan_attempts', (SELECT jsonb_agg(a ORDER BY attempt_ref) FROM insights_comment_plan_attempt a),
+    'model_invocations', (SELECT count(*) FROM linggan_model_invocation),
+    'model_batches', (SELECT count(*) FROM linggan_ai_batch)
+);
+SQL
+}
+snapshot_phase_one > "$proof_dir/after-0300-baseline.json"
+migrate > "$proof_dir/after-0300-apply.log" 2>&1
+sed -n 's/^migration \(.*\) applied$/\1/p' "$proof_dir/after-0300-apply.log" > "$proof_dir/after-0300-applied.txt"
+expected_receipts "$expected_head" | awk -F'|' '$1 > "0300_comment_relationship_evidence"{print $1}' | diff -u - "$proof_dir/after-0300-applied.txt"
+ledger > "$proof_dir/after-0300-migrations.tsv"
+expected_receipts "$expected_head" | diff -u - "$proof_dir/after-0300-migrations.tsv"
+migrate > "$proof_dir/after-0300-repeat.log" 2>&1
+if grep -q ' applied$' "$proof_dir/after-0300-repeat.log"; then
+  echo 'Repeat run after 0300 upgrade unexpectedly reapplied migrations' >&2
+  exit 1
+fi
+assert_empty_research
+snapshot_phase_one > "$proof_dir/after-0300-upgraded.json"
+diff -u "$proof_dir/after-0300-baseline.json" "$proof_dir/after-0300-upgraded.json"
+proof_database="$fresh_database"
+echo 'Populated synthetic 0300 upgrade preserved profiles, history, discovery, bookmarks, requests, plans and model ledger.'
 if [[ "$populated_upgrade" == 1 ]]; then
   upgrade_database="${proof_database}_upgrade"
   psql_in_container -c "CREATE DATABASE $upgrade_database" >/dev/null

@@ -237,9 +237,9 @@ function Feed({ domain, admin, query, generation, update, reload, lost }: {
       });
     }
   }
-  function open(note: api.Note) {
+  function open(profile: string) {
     const next = new URLSearchParams(params);
-    next.set('domain_ref', domain); next.set('note', note.ref);
+    next.set('domain_ref', domain); next.set('note', profile);
     setParams(next, { state: { drawer: true } });
   }
   function filter(changes: Changes) {
@@ -277,7 +277,7 @@ function Feed({ domain, admin, query, generation, update, reload, lost }: {
       }} />
       <div className={s.grid} aria-hidden="true">{Array.from({ length: 10 }, (_, i) => <div className={s.skeleton} key={i}/>)}</div>
     </> : items.length ? <div className={s.grid}>
-      {items.map(note => <Card key={note.ref} note={note} domain={domain} open={() => open(note)} save={save}/>)}
+      {items.map(note => <Card key={note.ref} note={note} domain={domain} open={() => open(note.ref)} save={save}/>)}
     </div> : !feed.isError && !hasNextPage ? <EmptyState title={saved ? '当前范围没有收藏' : '没有符合条件的作品'}
       action={<ActionButton onClick={() => update({ ...clearFilters, featured: 'false', bookmarked: null })}>清空条件，看全部样本</ActionButton>}>
       {saved ? '点击作品旁的书签图标即可加入我的收藏。' : '可以扩大范围或切换其他领域。'}
@@ -292,8 +292,8 @@ function Feed({ domain, admin, query, generation, update, reload, lost }: {
         : hasNextPage ? <ActionButton busy={isFetching} onClick={() => void fetchNextPage()}>继续加载</ActionButton>
           : ready && items.length > 0 && '已看完当前范围'}
     </div>
-    {id && <PanelLoadBoundary panelName="原作详情" resetKey={id}><Original key={id} id={id} evaluation={selected?.evaluation} save={save} close={close}
-      feedback={feedback} lost={lost} sync={n => patch(n.ref, { request: n.request, actions: n.actions })}/></PanelLoadBoundary>}
+    {id && <PanelLoadBoundary panelName="原作详情" resetKey={id}><Original key={id} id={id} domain={domain} evaluation={selected?.evaluation} save={save} close={close}
+      feedback={feedback} lost={lost} openSource={open} sync={n => patch(n.ref, { request: n.request, actions: n.actions })}/></PanelLoadBoundary>}
     {overview && !id && <PanelLoadBoundary panelName="数据概览" resetKey={domain}><Overview domain={domain} query={query} close={close} filter={filter} admin={admin} lost={lost}/></PanelLoadBoundary>}
   </>;
 }

@@ -9,10 +9,10 @@ export function Moment({ at }: { at: string | null }) {
   return at ? <time dateTime={at}>{humanMoment(at)}</time> : <span>时间待补</span>;
 }
 
-export function Frame({ url, alt }: { url: string | null; alt: string }) {
+export function Frame({ url, alt, failure = '封面暂不可用' }: { url: string | null; alt: string; failure?: string }) {
   const [state, setState] = useState<'loading' | 'ready' | 'failed'>('loading');
   return <span className={s.frame} data-image={state}>
-    {!url ? '尚无封面' : state === 'failed' ? '封面暂不可用' : <>
+    {!url ? '尚无封面' : state === 'failed' ? failure : <>
       {state === 'loading' && <span>图片加载中</span>}
       <img alt={alt} src={url} loading="lazy" decoding="async" onError={() => setState('failed')} onLoad={() => setState('ready')}/>
     </>}
@@ -75,8 +75,8 @@ export function Card({ note, domain, open, save }: { note: Note; domain: string;
   </article>;
 }
 
-export function Drawer({ close, title, source, actions, children }: {
-  close: () => void; title: string; source?: string | null; actions?: ReactNode; children: ReactNode;
+export function Drawer({ close, onEscape, title, source, actions, children }: {
+  close: () => void; onEscape?: () => boolean; title: string; source?: string | null; actions?: ReactNode; children: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
@@ -89,7 +89,7 @@ export function Drawer({ close, title, source, actions, children }: {
     };
   }, []);
   return <dialog ref={ref} aria-label={title} className={s.drawer}
-    onCancel={event => { event.preventDefault(); close(); }}
+    onCancel={event => { event.preventDefault(); if (!onEscape?.()) close(); }}
     onClick={event => { if (event.target === event.currentTarget) close(); }}>
     <div className={s.panel}>
       <header className={s.panelHead}>
