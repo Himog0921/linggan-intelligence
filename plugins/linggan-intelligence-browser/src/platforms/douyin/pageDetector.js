@@ -45,6 +45,12 @@ export function detectDouyinPageType() {
     return { type: DY_PAGE_TYPE.PROFILE, url, userId: userMatch?.[1] || '' };
   }
 
+  // 合集详情页：/collection/{id} 或 /mix/{id}
+  const collectionMatch = pathname.match(/^\/(?:collection|mix)\/([A-Za-z0-9_\-]+)/);
+  if (collectionMatch) {
+    return { type: DY_PAGE_TYPE.PROFILE, subSurface: 'collection', collectionId: collectionMatch[1], url };
+  }
+
   // 搜索结果页：/search/{keyword}
   if (/^\/(?:jingxuan\/)?search/.test(pathname)) {
     return { type: DY_PAGE_TYPE.SEARCH, url };
@@ -114,6 +120,64 @@ export function detectDouyinSearchBatchContext(win = window) {
     isSearchDetailRoute,
     stableSearchList,
   };
+}
+
+export function detectDouyinCollectionContext(win = globalThis.window) {
+  const pathname = String(win?.location?.pathname || '').trim();
+  const search = String(win?.location?.search || '').trim();
+  const collectionMatch = pathname.match(/^\/(?:collection|mix)\/([A-Za-z0-9_\-]+)/);
+  if (collectionMatch) {
+    return {
+      isCollectionPage: true,
+      isCollectionTab: false,
+      subSurface: 'collection',
+      collectionId: collectionMatch[1],
+    };
+  }
+  const params = new URLSearchParams(search);
+  const isProfile = /^\/(?:user\/|@)[A-Za-z0-9_-]+/.test(pathname);
+  const showTab = isProfile ? String(params.get('showTab') || '').trim().toLowerCase() : '';
+  if (showTab === 'like') {
+    return { isCollectionPage: false, isCollectionTab: true, subSurface: 'like', collectionId: '' };
+  }
+  if (['favorite_collection', 'favorite', 'collect'].includes(showTab)) {
+    return { isCollectionPage: false, isCollectionTab: true, subSurface: 'favorite', collectionId: '' };
+  }
+  if (['compilation', 'mix'].includes(showTab)) {
+    return { isCollectionPage: false, isCollectionTab: true, subSurface: 'compilation', collectionId: '' };
+  }
+  if (['record', 'history'].includes(showTab)) {
+    return { isCollectionPage: false, isCollectionTab: true, subSurface: 'record', collectionId: '' };
+  }
+  return { isCollectionPage: false, isCollectionTab: false, subSurface: 'post', collectionId: '' };
+}
+
+const DOUYIN_COLLECTION_LIST = '[data-e2e="collection-list"], [data-e2e="mix-list"], [data-e2e="mix-video-list"]';
+
+const PROFILE_COLLECTION_TAB_LABEL = {
+  like: /喜欢|点赞/,
+  favorite: /收藏/,
+  compilation: /合集/,
+  record: /历史|记录/,
+};
+
+export function resolveDouyinCollectionList(doc, context) {
+  if (context.isCollectionPage) {
+    return Array.from(doc.querySelectorAll(DOUYIN_COLLECTION_LIST)).find(isVisibleCollectionList) || null;
+  }
+
+  const profileDetail = doc.querySelector('[data-e2e="user-detail"]');
+  const profile = profileDetail?.closest?.('main') || profileDetail || doc.querySelector('main');
+  const selectedTab = profile?.querySelector('[role="tab"][aria-selected="true"][aria-controls]');
+  if (!PROFILE_COLLECTION_TAB_LABEL[context.subSurface]?.test(selectedTab?.textContent || '')) return null;
+  const panelId = selectedTab.getAttribute('aria-controls');
+  const panel = panelId ? doc.getElementById(panelId) : null;
+  return isVisibleCollectionList(panel) && profile.contains(panel) ? panel : null;
+}
+
+function isVisibleCollectionList(node) {
+  return Boolean(node && !node.hidden && node.getAttribute?.('aria-hidden') !== 'true'
+    && (!node.getBoundingClientRect || node.getBoundingClientRect().width > 0));
 }
 
 export function isStrictDouyinDetailPage(url = window.location.href) {

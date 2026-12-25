@@ -2,6 +2,9 @@ import 'fake-indexeddb/auto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import db from '../src/db/index.js';
+import { commentStore } from '../src/db/commentStore.js';
+import { noteStore } from '../src/db/noteStore.js';
+import { isCommentsComplete } from '../src/shared/engagementMetrics.js';
 import { createBackup, parseBackup, restoreLibrary } from '../src/db/libraryBackup.js';
 import { recordCommentObservation, recordMetrics } from '../src/db/observations.js';
 import { commentThreads, observationOutcome, runOutcome, healthGroups } from '../src/dashboard/libraryReview.js';
@@ -112,4 +115,53 @@ test('run summaries retain split outcomes and separate versions and entry points
   assert.equal(groups.length,3);
   assert.equal(groups[0].counts.failed,1);
   assert.equal(groups[0].counts.complete,1);
+});
+
+
+test('portable backup retains the XHS note and its full-comment receipt with no measured reply gaps', async () => {
+  await db.delete(); await db.open();
+  const receipt = {
+    scope: 'all_public_comments', state: 'complete', stopReason: 'explicit_empty_state',
+    pageCommentCount: 0, uniqueCollectedCount: 0,
+  };
+  await noteStore.upsert(base);
+  await observe('manual', [], { stopReason: receipt.stopReason, collectionReceipt: receipt });
+  const parsed = parseBackup(await createBackup());
+  assert.deepEqual(parsed.tables.notes[0]?.commentObservation.collectionReceipt, receipt);
+  assert.equal(Object.hasOwn(parsed.tables.notes[0].commentObservation, 'replyGaps'), false);
+  assert.deepEqual(parsed.tables.observations.find(row => row.kind === 'comments').collectionReceipt, receipt);
+  await db.delete(); await db.open();
+  await restoreLibrary(parsed, true);
+  assert.equal(isCommentsComplete(await noteStore.getById(noteId)), true);
+});
+
+test('deleting comments invalidates the current local completeness without changing the recorded receipt', async () => {
+  await db.delete(); await db.open();
+  const receipt = {
+    scope: 'all_public_comments', state: 'complete', stopReason: 'comment_area_end',
+    pageCommentCount: 1, uniqueCollectedCount: 1,
+  };
+  await noteStore.upsert(base);
+  const complete = async () => isCommentsComplete(await noteStore.getById(noteId));
+  for (const deleteAll of [false, true]) {
+    await commentStore.upsert(comment);
+    await observe('manual', [sample(noteId)], { stopReason: receipt.stopReason, collectionReceipt: receipt });
+    assert.equal(await complete(), true);
+    if (deleteAll) {
+      await commentStore.clear();
+    } else {
+      const stored = await db.comments.where('noteId').equals(noteId).first();
+      await commentStore.deleteById(stored.id);
+      assert.equal(await complete(), false);
+      const observation = await db.observations.where('kind').equals('comments').last();
+      assert.deepEqual(observation.collectionReceipt, receipt);
+      const saved = parseBackup(await createBackup());
+      assert.equal(saved.tables.notes[0].commentObservation.libraryCoverageChanged, true);
+      assert.equal(saved.tables.observations.find(row => row.kind === 'comments').libraryCoverageChanged, true);
+      await noteStore.deleteById(noteId);
+      await noteStore.upsert(base);
+    }
+    assert.equal((await commentStore.getByNoteId(noteId)).length, 0);
+    assert.equal(await complete(), false);
+  }
 });

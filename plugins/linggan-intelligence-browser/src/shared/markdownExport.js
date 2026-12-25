@@ -24,26 +24,24 @@ function formatTime(value, rawText = '') {
   return '未知';
 }
 
+export function formatDirectReplyTarget(row, threadMap) {
+  if (!(Number(row.level) > 1)) return '';
+  const targetId = String(row.replyToCommentId || '').trim();
+  const target = targetId && threadMap.get(targetId);
+  if (target) return `回复 ${target.author || target.authorName || '该评论'}`;
+  const nickname = String(row.replyToUserName || row.replyToNickname || '').trim();
+  const status = targetId ? '直接回复对象未采到' : '直接回复对象未确认';
+  return nickname ? `${status} · 平台显示 ${nickname}` : status;
+}
+
 function formatCommentLine(row, threadMap, indent = '') {
   const author = String(row.author || row.authorName || '作者未知').trim();
   const likes = formatCount(row.likes);
   const time = formatTime(row.publishedAt, row.publishedAtText);
   const text = String(row.text || '').replace(/\s+/g, ' ').trim() || '（未记录文字）';
 
-  let replyMeta = '';
-  if (Number(row.level) > 1) {
-    const targetId = String(row.replyToCommentId || '').trim();
-    const target = targetId && threadMap.get(targetId);
-    if (!targetId) {
-      const nick = String(row.replyToUserName || row.replyToNickname || '').trim();
-      replyMeta = nick ? ` [直接回复对象未确认 · 平台显示 ${nick}]` : ' [直接回复对象未确认]';
-    } else if (target) {
-      replyMeta = ` [回复 ${target.author || target.authorName || '该评论'}]`;
-    } else {
-      const nick = String(row.replyToUserName || row.replyToNickname || '').trim();
-      replyMeta = nick ? ` [直接回复对象未采到 · 平台显示 ${nick}]` : ' [直接回复对象未采到]';
-    }
-  }
+  const directTarget = formatDirectReplyTarget(row, threadMap);
+  const replyMeta = directTarget ? ` [${directTarget}]` : '';
 
   return `${indent}- **${author}**${replyMeta}（赞 ${likes} · ${time}）：${text}`;
 }

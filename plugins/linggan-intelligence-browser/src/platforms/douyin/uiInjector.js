@@ -37,7 +37,7 @@ export function injectDouyinUI() {
         injectSearchButtons();
         break;
       case DY_PAGE_TYPE.PROFILE:
-        injectProfileButtons();
+        injectProfileButtons(page);
         break;
     }
   } finally {
@@ -136,7 +136,8 @@ function injectSearchButtons() {
 /**
  * 博主主页按钮
  */
-function injectProfileButtons() {
+function injectProfileButtons(page = {}) {
+  const isCollection = page?.subSurface === 'collection';
   const container = document.createElement('div');
   container.className = 'lgboom-dy-btn-group';
   Object.assign(container.style, {
@@ -150,11 +151,16 @@ function injectProfileButtons() {
     platform: 'douyin',
     compact: true,
     floatingKey: 'douyin.profile',
-    buttons: [
-      { text: '采集博主', icon: 'author', action: 'dy_collectAuthor', style: 'primary' },
-      { text: '批量作品', icon: 'note', action: 'dy_batchVideos', style: 'secondary', data: { mode: 'profile' } },
-      { text: '批量评论', icon: 'comment', action: 'dy_batchComments', style: 'secondary', data: { mode: 'profile' } },
-    ],
+    buttons: isCollection
+      ? [
+          { text: '批量作品', icon: 'note', action: 'dy_batchVideos', style: 'primary', data: { mode: 'profile' } },
+          { text: '批量评论', icon: 'comment', action: 'dy_batchComments', style: 'secondary', data: { mode: 'profile' } },
+        ]
+      : [
+          { text: '采集博主', icon: 'author', action: 'dy_collectAuthor', style: 'primary' },
+          { text: '批量作品', icon: 'note', action: 'dy_batchVideos', style: 'secondary', data: { mode: 'profile' } },
+          { text: '批量评论', icon: 'comment', action: 'dy_batchComments', style: 'secondary', data: { mode: 'profile' } },
+        ],
   });
 
   document.body.appendChild(container);

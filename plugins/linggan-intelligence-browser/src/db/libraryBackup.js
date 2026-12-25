@@ -11,7 +11,7 @@ const fields = {
   authors: common + ' userId platformAuthorId authorEntityId name signature description handle redId douyinId secUserId fans follows interactions postCount gender location ipLocation',
   comments: common + ' noteId contentId commentId commentEntityId platformCommentId text author authorName authorId authorEntityId location ipLocation likes likeText reportedReplyCount parentCommentId rootCommentId level replyToCommentId replyTargetSource replyToUserName replyToNickname replyCount replyCountText time publishedAt publishedAtText publishedAtTextObservedAt sortMode positionIndex',
   mediaAssets: 'origin collectorVersion assetId contentId taskId platform noteId commentId rootCommentId sequence assetType role filename archive byteLength mimeType validation quality downloadStatus lastResolvedAt createdAt',
-  observations: 'kind platform noteId origin scope observedAt previousAt baseline usable parents replies unknown duplicates observed added updated unchanged unseen limit depth sort incremental stopReason partial pageCount collectorVersion',
+  observations: 'kind platform noteId origin scope observedAt previousAt baseline usable parents replies unknown duplicates observed added updated unchanged unseen limit depth sort incremental stopReason partial pageCount collectorVersion libraryCoverageChanged',
   observationHeads: 'kind platform noteId origin scope observedAt',
   projects: 'projectId name color createdAt',
   noteMeta: 'noteId projectId memo updatedAt',
@@ -21,6 +21,8 @@ const optionalBackupTables = new Set(['projects', 'noteMeta']);
 const lists = { notes:['hashtags','topicIds','keywords'], authors:['keywords'], observations:['depth','addedIds','updatedIds','unseenIds'], noteMeta:['tags'] };
 const scalar = v => v === null || ['number','string','boolean'].includes(typeof v);
 const pick = (row, keys) => Object.fromEntries(keys.split(' ').filter(k => scalar(row?.[k])).map(k => [k,row[k]]));
+const portableCommentReceipt = receipt => pick(receipt,
+  'scope requestedLimit pageCommentCount expectedCount uniqueCollectedCount state stopReason targetIdentity');
 const required = (ok) => { if (!ok) throw new Error('备份内容不完整或格式不支持，未写入本机。'); };
 const id = v => typeof v === 'string' && v.trim().length > 0;
 const commentKey = r => JSON.stringify([r.platform || 'xhs', r.noteId,
@@ -50,13 +52,13 @@ function portable(name, raw) {
   if (name === 'notes') {
     const observation = raw.commentObservation;
     if (observation) {
-      required(Array.isArray(observation.replyGaps));
-      row.commentObservation = {
-        ...pick(observation,'observedAt requestedLimit pageCommentCount unknownReplyCounts uniqueCollectedCount parentCount replyCount stopReason partial duplicates'),
-        replyGaps:observation.replyGaps.map(g=>pick(g,'rootCommentId expected observed')),
-      };
-      if (observation.collectionReceipt) row.commentObservation.collectionReceipt = pick(
-        observation.collectionReceipt,'scope requestedLimit pageCommentCount expectedCount uniqueCollectedCount state stopReason');
+      row.commentObservation = pick(observation,
+        'observedAt requestedLimit pageCommentCount unknownReplyCounts uniqueCollectedCount parentCount replyCount stopReason partial duplicates libraryCoverageChanged');
+      if (Object.hasOwn(observation, 'replyGaps')) {
+        required(Array.isArray(observation.replyGaps));
+        row.commentObservation.replyGaps = observation.replyGaps.map(g=>pick(g,'rootCommentId expected observed'));
+      }
+      if (observation.collectionReceipt) row.commentObservation.collectionReceipt = portableCommentReceipt(observation.collectionReceipt);
     }
     if (raw.likesObservation) row.likesObservation = pick(raw.likesObservation,'observedAt source');
     if (raw.mediaDownloadSummary) row.mediaDownloadSummary = pick(raw.mediaDownloadSummary,
@@ -80,6 +82,9 @@ function portable(name, raw) {
       && ['manual','scheduled'].includes(row.origin) && id(row.noteId) && id(row.scope) && Number.isFinite(row.observedAt));
     row.key = JSON.stringify([row.kind,row.platform,row.noteId,row.origin,row.scope]);
     for (const k of ['values','delta']) if (raw[k]) row[k] = pick(raw[k],'likes collects comments shares');
+    if (name === 'observations' && row.kind === 'comments' && raw.collectionReceipt) {
+      row.collectionReceipt = portableCommentReceipt(raw.collectionReceipt);
+    }
     if (name === 'observationHeads' && row.kind === 'comments') {
       required(Array.isArray(raw.known) && Array.isArray(raw.seen));
       row.known = raw.known.map(pair=>{

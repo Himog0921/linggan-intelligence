@@ -1590,7 +1590,12 @@ export function buildDiscoveryPlan(containerSelector, {
   maxScrolls = 10,
   expectedCount = 0,
 } = {}) {
-  const isProfileMode = containerSelector === '#userPostedFeeds';
+  const isProfileMode = [
+    '#userPostedFeeds',
+    '#userCollectedFeeds',
+    '#userLikedFeeds',
+    '.feeds-container:not(#userPostedFeeds)',
+  ].includes(containerSelector);
   const requestedScrolls = Number(maxScrolls);
   const normalizedMaxScrolls = Number.isFinite(requestedScrolls) && requestedScrolls >= 0
     ? Math.floor(requestedScrolls)

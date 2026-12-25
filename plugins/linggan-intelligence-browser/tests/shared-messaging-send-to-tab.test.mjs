@@ -70,7 +70,7 @@ test('sendToTab reinjects content script and retries recoverable tab context err
     const result = await sendToTab(123, { action: 'PING' }, { autoReconnect: true });
     assert.deepEqual(result, { success: true, retried: true, action: 'PING', tabId: 123 });
     assert.equal(sendCount, 2);
-    assert.deepEqual(cssInjected, [{ target: { tabId: 123 }, files: ['content.css'] }]);
+    assert.deepEqual(cssInjected, [{ target: { tabId: 123 }, files: ['themes/lids-tokens.css', 'content.css'] }]);
     assert.deepEqual(injected, [{ target: { tabId: 123 }, files: ['vendor.js', 'content.js'] }]);
   } finally {
     globalThis.chrome = originalChrome;

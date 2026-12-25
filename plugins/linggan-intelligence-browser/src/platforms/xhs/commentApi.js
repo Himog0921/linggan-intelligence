@@ -527,11 +527,15 @@ function buildXhsSubCommentPageRequestUrls(noteId = '', rootCommentId = '', curs
   ];
 }
 
-function shouldHydrateSubReplies(comment = {}, snapshot = {}) {
+function replyPagesForRoot(snapshot, rootCommentId) {
+  return snapshot.subPages.filter(page => normalizeText(page?.rootCommentId) === rootCommentId);
+}
+
+function shouldHydrateSubReplies(comment, snapshot, maxPages) {
   const rootCommentId = normalizeText(comment?.id || comment?.comment_id || comment?.commentId);
   if (!rootCommentId) return false;
-  const rootPages = (Array.isArray(snapshot?.subPages) ? snapshot.subPages : [])
-    .filter((page) => normalizeText(page?.rootCommentId) === rootCommentId);
+  const rootPages = replyPagesForRoot(snapshot, rootCommentId);
+  if (rootPages.length >= maxPages) return false;
   const lastRootPage = rootPages[rootPages.length - 1] || null;
   // The reply-page cursor is the live pagination authority. A root payload can keep a stale
   // `has_more` bit after its final reply page has explicitly ended.
@@ -760,6 +764,7 @@ export async function hydrateXhsCommentSnapshot(snapshot = {}, {
   waitIfPaused = async () => {},
   maxMainPages = 6,
   maxSubPagesPerRoot = 6,
+  hydrateReplies = true,
   maxExternalActions = Number.POSITIVE_INFINITY,
   beforeExternalAction = async () => {},
   afterExternalAction = async () => {},
@@ -814,18 +819,20 @@ export async function hydrateXhsCommentSnapshot(snapshot = {}, {
     if ((Array.isArray(nextPage.comments) ? nextPage.comments.length : 0) === 0) break;
   }
 
-  const rootComments = hydrated.pages.flatMap((page) => Array.isArray(page?.comments) ? page.comments : []);
+  const rootComments = hydrateReplies
+    ? hydrated.pages.flatMap((page) => Array.isArray(page?.comments) ? page.comments : [])
+    : [];
   for (const rootComment of rootComments) {
     if (!mayPerformAction()) break;
     const rootCommentId = normalizeText(rootComment?.id || rootComment?.comment_id || rootComment?.commentId);
     if (!rootCommentId) continue;
-    if (!shouldHydrateSubReplies(rootComment, hydrated)) continue;
+    if (!shouldHydrateSubReplies(rootComment, hydrated, maxSubPagesPerRoot)) continue;
 
-    let subFetchCount = 0;
+    let subFetchCount = replyPagesForRoot(hydrated, rootCommentId).length;
     let continueFetch = true;
     while (continueFetch && subFetchCount < maxSubPagesPerRoot && mayPerformAction()) {
 
-      const existingRootPages = hydrated.subPages.filter((page) => normalizeText(page?.rootCommentId) === rootCommentId);
+      const existingRootPages = replyPagesForRoot(hydrated, rootCommentId);
       const lastSubPage = existingRootPages[existingRootPages.length - 1] || null;
       const requestCursor = lastSubPage?.hasMore ? normalizeText(lastSubPage.cursor) : (existingRootPages.length > 0 ? '' : '');
       if (existingRootPages.length > 0 && lastSubPage && !lastSubPage.hasMore && !hasMoreReplies(rootComment)) {
@@ -848,8 +855,7 @@ export async function hydrateXhsCommentSnapshot(snapshot = {}, {
 
       const declaredTotal = readReplyTotal(rootComment);
       const inlineCount = readInlineReplies(rootComment).length;
-      const pagedCount = hydrated.subPages
-        .filter((page) => normalizeText(page?.rootCommentId) === rootCommentId)
+      const pagedCount = replyPagesForRoot(hydrated, rootCommentId)
         .reduce((sum, page) => sum + (Array.isArray(page?.comments) ? page.comments.length : 0), 0);
 
       continueFetch = Boolean(
@@ -862,9 +868,9 @@ export async function hydrateXhsCommentSnapshot(snapshot = {}, {
 
   const lastPage = hydrated.pages[hydrated.pages.length - 1];
   const hasPendingMainPage = Boolean(lastPage?.hasMore);
-  const hasPendingReplyPage = hydrated.pages
+  const hasPendingReplyPage = hydrateReplies && hydrated.pages
     .flatMap((page) => Array.isArray(page?.comments) ? page.comments : [])
-    .some((comment) => shouldHydrateSubReplies(comment, hydrated));
+    .some((comment) => shouldHydrateSubReplies(comment, hydrated, maxSubPagesPerRoot));
   return {
     ...hydrated,
     hydrationMeta: {

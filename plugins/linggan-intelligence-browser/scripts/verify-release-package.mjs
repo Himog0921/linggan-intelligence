@@ -40,7 +40,7 @@ function assertPlatformManifestContract(manifest = {}, label = 'manifest') {
   );
   assertIncludesAll(
     douyinContentScript.css || [],
-    ['content.css'],
+    ['themes/lids-tokens.css', 'content.css'],
     `${label} douyin content script css`,
   );
 

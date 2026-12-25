@@ -321,6 +321,9 @@ async function buildDouyinVideoRecord(apiData = {}, options = {}) {
     video: primaryVideo,
     videoPlayUrl: photo ? '' : apiData.videoPlayUrl || primaryVideo,
     videoDownloadUrl: photo ? '' : apiData.videoDownloadUrl || apiData.videoPlayUrl || primaryVideo,
+    audioUrl: String(apiData.audioUrl || '').trim(),
+    musicTitle: String(apiData.musicTitle || '').trim() || undefined,
+    musicAuthor: String(apiData.musicAuthor || '').trim() || undefined,
     videoStreams: videoCandidates.map((url, index) => ({
       url,
       quality: index === 0 ? 'primary' : 'fallback',

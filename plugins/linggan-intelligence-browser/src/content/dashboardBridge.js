@@ -173,7 +173,10 @@ export function createDashboardBridge({
         throw new Error('linggan_media_runtime_not_registered');
       }
       const options = data?.options || (Array.isArray(data?.mediaTypes)
-        ? { mediaTypes: data.mediaTypes }
+        ? {
+            mediaTypes: data.mediaTypes,
+            ...(data?.namingTemplate ? { namingTemplate: data.namingTemplate } : {}),
+          }
         : {});
       return downloadNoteMediaFromRecord(data?.note || data, options);
     },

@@ -34,9 +34,13 @@ export default function ProjectSidebar({
         <div className="ux-sidebar-heading">视图</div>
         {[
           { id: 'all', label: '全部作品', count: counts.all },
+          { id: 'high_collect', label: '高藏赞比', count: counts.highCollect },
+          { id: 'high_comment', label: '高评赞比', count: counts.highComment },
+          { id: 'comments_complete', label: '评论完整', count: counts.commentsComplete },
           { id: 'gaps', label: '有缺口', count: counts.gaps },
           { id: 'seed', label: '仅摘要', count: counts.seed },
           { id: 'pending_media', label: '待下媒体', count: counts.pendingMedia },
+          { id: 'browse_radar', label: '浏览暂存箱', count: counts.radar },
         ].map((item) => (
           <button
             key={item.id}

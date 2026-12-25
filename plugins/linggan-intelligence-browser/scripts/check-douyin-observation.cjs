@@ -375,7 +375,32 @@ async function check(scenario) {
     if (scenario.repair) {
       // Both replies are visible on the second pass. Only the unsaved one consumes quota.
       await click('采集评论');
-      await tab.locator('[role=dialog] select').selectOption(parent.cid);
+      await tab.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '评论上限');
+      const scope = tab.getByRole('combobox', { name: '采集范围' });
+      await scope.click();
+      const options = tab.getByRole('listbox', { name: '采集范围' }).getByRole('option');
+      const target = options.filter({ hasText: '尾号 ' + parent.cid.slice(-6) });
+      assert.equal(await target.count(), 1);
+      await scope.focus();
+      const optionCount = await options.count();
+      for (let index = 0; index < optionCount; index += 1) {
+        await tab.keyboard.press('Tab');
+        if (await target.evaluate(el => el === el.getRootNode().activeElement)) break;
+      }
+      assert.equal(await target.evaluate(el => el === el.getRootNode().activeElement), true);
+      await tab.keyboard.press('Enter');
+      await tab.getByRole('textbox', { name: '本楼回复上限' }).waitFor({ timeout: 2000 });
+
+      await scope.press('ArrowDown');
+      await options.first().waitFor({ timeout: 2000 });
+      await tab.keyboard.press('Escape');
+      assert.equal(await scope.evaluate(el => el === el.getRootNode().activeElement), true);
+      assert.equal(await scope.getAttribute('aria-expanded'), 'false');
+      await scope.click();
+      await tab.getByRole('textbox', { name: '本楼回复上限' }).focus();
+      assert.equal(await scope.getAttribute('aria-expanded'), 'false');
+      assert.equal(await scope.evaluate(el => getComputedStyle(el).borderTopWidth), '1px');
+      assert.ok(await scope.evaluate(el => getComputedStyle(el).getPropertyValue('--lgi-ink').trim()));
       await tab.getByRole('textbox', { name: '本楼回复上限' }).fill('1');
       await click('开始采集');
       const image = tab.locator('img[src$="reply.svg"]');

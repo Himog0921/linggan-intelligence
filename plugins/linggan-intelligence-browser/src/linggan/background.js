@@ -1,5 +1,6 @@
 import { douyinExecutionUrl } from './douyinExecutionTarget.js';
 import db from '../db/index.js';
+import { noteStore } from '../db/noteStore.js';
 import { isNoteSeed } from '../db/recordNormalization.js';
 import { handleLibraryRequest, libraryStats } from '../db/library.js';
 import {
@@ -11,7 +12,16 @@ import {
 import { handleProjectsAction } from '../db/projectStore.js';
 import { savePendingRepairTarget } from '../shared/capturePresets.js';
 import { pageWorkId, platformWorkId } from '../shared/targetIdentity.js';
-import { packageContentDetail } from './producerRuntime.js';
+import { packageContentDetail, packageMediaSlots } from './producerRuntime.js';
+import {
+  clearBrowseRadarItems,
+  isBrowseRadarEnabled,
+  listBrowseRadarItems,
+  promoteRadarItemToNoteRecord,
+  recordBrowseRadarItem,
+  removeBrowseRadarItems,
+  setBrowseRadarEnabled,
+} from '../shared/browseRadar.js';
 import {
   LINGGAN_LOCAL_ORIGIN,
   attemptStartIsAccepted,
@@ -2032,6 +2042,147 @@ chrome.runtime.onMessage.addListener((message = {}, sender, sendResponse) => {
       }
       void refreshActionBadge().catch(() => {});
       return { success: true, queued, existing, rejected };
+    }
+    if (action === LINGGAN_RUNTIME_ACTION.DEEPEN_NOTES_IN_LINGGAN) {
+      if (PUBLIC_BROWSER_ORIGIN) {
+        return { success: false, message: '正式工位只交付 Intelligence 派发的任务。' };
+      }
+      const noteIds = Array.isArray(message.noteIds) ? [...new Set(message.noteIds)] : [];
+      if (!noteIds.length) return { success: false, message: '请先勾选要送入深度解析的作品。' };
+      let detailQueued = 0;
+      let detailExisting = 0;
+      let mediaSlotsQueued = 0;
+      let mediaBytesQueued = 0;
+      const rejected = [];
+      for (const noteId of noteIds) {
+        try {
+          const note = await db.notes.get(noteId);
+          if (!note) throw new Error('本机找不到该作品。');
+          if (isNoteSeed(note)) throw new Error('该作品只有摘要，请先采集详情。');
+          const notePlatform = note.platform === 'douyin' ? 'douyin' : 'xhs';
+          const contentExternalId = platformWorkId(note.platformContentId || note.noteId, notePlatform);
+          const collectedAt = note.collectedAt ?? note.createdAt;
+          const captureTime = new Date(collectedAt);
+          if (!collectedAt || !Number.isFinite(captureTime.getTime())) throw new Error('缺少该作品的原始采集时间。');
+          const timestamp = captureTime.toISOString();
+
+          // 1) Detail lane (idempotent)
+          const detailKey = `dashboard-note-sync:${notePlatform}:${contentExternalId}:${captureTime.getTime()}`;
+          const prevDetail = await localProducerOutbox.getByIdempotencyKey(detailKey);
+          if (prevDetail) {
+            if (prevDetail.status === 'terminal') throw new Error('正文记录交付失败，请重新采集后重试。');
+            detailExisting += 1;
+          } else {
+            const taskSpec = createTaskSpec({
+              source: 'manual',
+              platform: notePlatform,
+              pageType: 'content_detail',
+              target: { contentExternalId },
+              capabilitiesRequested: ['content_detail'],
+              maximumQuota: 1,
+              stopConditions: ['manual_stop', 'maximum_quota'],
+            });
+            const capturePackage = packageContentDetail({
+              platform: notePlatform,
+              note: { ...note, noteId: contentExternalId },
+              observedAt: timestamp,
+              capturedAt: timestamp,
+            });
+            await queueCapturePackage({ taskSpec, capturePackage, idempotencyKey: detailKey });
+            detailQueued += 1;
+          }
+
+          // 2) Media slots + byte upload lane for backend OCR / ASR deepening
+          const mediaPkg = packageMediaSlots({
+            platform: notePlatform,
+            note: { ...note, noteId: contentExternalId },
+            observedAt: timestamp,
+            capturedAt: timestamp,
+          });
+          if (!Array.isArray(mediaPkg?.records) || mediaPkg.records.length === 0) {
+            throw new Error('该作品暂无可供 OCR/语音转写 的图片或视频链接。');
+          }
+          const mediaKey = `dashboard-note-media:${notePlatform}:${contentExternalId}:${captureTime.getTime()}`;
+          const prevMedia = await localProducerOutbox.getByIdempotencyKey(mediaKey);
+          if (!prevMedia) {
+            const mediaTaskSpec = createTaskSpec({
+              source: 'manual',
+              platform: notePlatform,
+              pageType: 'content_detail',
+              target: { contentExternalId },
+              capabilitiesRequested: ['media_slots'],
+              maximumQuota: 1,
+              acquireMedia: 'bytes',
+              stopConditions: ['manual_stop', 'maximum_quota'],
+            });
+            const queuedMedia = await queueMediaSlots({
+              taskSpec: mediaTaskSpec,
+              capturePackage: mediaPkg,
+              idempotencyKey: mediaKey,
+            });
+            mediaSlotsQueued += 1;
+            mediaBytesQueued += Number(queuedMedia?.mediaQueued || 0);
+          }
+        } catch (error) {
+          rejected.push({ noteId, reason: error.message });
+        }
+      }
+      void refreshActionBadge().catch(() => {});
+      return {
+        success: true,
+        detailQueued,
+        detailExisting,
+        mediaSlotsQueued,
+        mediaBytesQueued,
+        rejected,
+      };
+    }
+    if (action === LINGGAN_RUNTIME_ACTION.BROWSE_RADAR_ACTION) {
+      const op = String(message.op || '').trim();
+      if (op === 'status') {
+        const [enabled, items] = await Promise.all([
+          isBrowseRadarEnabled(chrome.storage.local),
+          listBrowseRadarItems(chrome.storage.local),
+        ]);
+        return { success: true, enabled, items };
+      }
+      if (op === 'setEnabled') {
+        const enabled = await setBrowseRadarEnabled(Boolean(message.enabled), chrome.storage.local);
+        return { success: true, enabled };
+      }
+      if (op === 'record') {
+        const enabled = await isBrowseRadarEnabled(chrome.storage.local);
+        if (!enabled) return { success: true, recorded: false, reason: 'disabled' };
+        const recorded = await recordBrowseRadarItem(message.item, chrome.storage.local);
+        return { success: true, recorded: Boolean(recorded), item: recorded };
+      }
+      if (op === 'remove') {
+        const removed = await removeBrowseRadarItems(message.noteIds, chrome.storage.local);
+        return { success: true, removed };
+      }
+      if (op === 'clear') {
+        await clearBrowseRadarItems(chrome.storage.local);
+        return { success: true };
+      }
+      if (op === 'promote') {
+        const noteIds = Array.isArray(message.noteIds) ? message.noteIds : [];
+        const items = await listBrowseRadarItems(chrome.storage.local);
+        const picked = items.filter((row) => noteIds.includes(row.noteId));
+        let promoted = 0;
+        let skippedExisting = 0;
+        for (const item of picked) {
+          const existingNote = await db.notes.get(item.noteId);
+          if (existingNote) {
+            skippedExisting += 1;
+            continue;
+          }
+          await noteStore.upsert(promoteRadarItemToNoteRecord(item));
+          promoted += 1;
+        }
+        await removeBrowseRadarItems(picked.map((row) => row.noteId), chrome.storage.local);
+        return { success: true, promoted, skippedExisting };
+      }
+      return { success: false, message: '未知浏览雷达动作' };
     }
     return { success: false, code: 'linggan_runtime_action_unavailable', message: '该界面动作没有 Linggan Runtime 合同，因此没有执行任何采集或写入。' };
   }).then(sendResponse).catch((error) => {

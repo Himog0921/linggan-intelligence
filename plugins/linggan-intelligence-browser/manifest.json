@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Linggan Intelligence Browser",
-  "version": "0.9.9",
+  "version": "0.10.0",
   "description": "Linggan Intelligence 浏览器执行端（灵感爆爆爆 v2.0.91 迁入基线）",
   "permissions": [
     "activeTab",
@@ -58,6 +58,7 @@
         "content.js"
       ],
       "css": [
+        "themes/lids-tokens.css",
         "content.css"
       ],
       "run_at": "document_end"
@@ -71,6 +72,7 @@
         "content.js"
       ],
       "css": [
+        "themes/lids-tokens.css",
         "content.css"
       ],
       "run_at": "document_end"

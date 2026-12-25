@@ -98,7 +98,10 @@ async function runCapturePresetOnPage(presetId) {
         const selection = await showMediaDownloadDialog(note);
         if (!selection) return { success: false, state: 'cancelled' };
         if (pageAwareness.getCurrentWorkId() !== workId) return { success: false, state: 'target_changed' };
-        const summary = await manualMediaDownloadService.downloadNoteMediaFromRecord(note, { mediaTypes: selection.mediaTypes });
+        const summary = await manualMediaDownloadService.downloadNoteMediaFromRecord(note, {
+          mediaTypes: selection.mediaTypes,
+          ...(selection.namingTemplate ? { namingTemplate: selection.namingTemplate } : {}),
+        });
         return { success: summary.success > 0 && !summary.failed, state: 'media_download_finished', summary };
       }
       case 'comments':

@@ -42,7 +42,7 @@ function isTabContextError(message = '') {
 
 async function reinjectContentScript(tabId, {
   contentScriptFiles = ['vendor.js', 'content.js'],
-  contentCssFiles = ['content.css'],
+  contentCssFiles = ['themes/lids-tokens.css', 'content.css'],
 } = {}) {
   if (!chrome?.scripting?.executeScript) {
     throw new Error('chrome.scripting.executeScript unavailable');

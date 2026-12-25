@@ -1,3 +1,24 @@
+const ALL_REPLIES_STORAGE_KEY = 'lgbbb.dialog.allReplies';
+
+export function readRememberedAllReplies(fallback = false) {
+  try {
+    const raw = globalThis.localStorage?.getItem(ALL_REPLIES_STORAGE_KEY);
+    if (raw === '1') return true;
+    if (raw === '0') return false;
+  } catch {
+    // ignore storage failures in restricted contexts
+  }
+  return Boolean(fallback);
+}
+
+export function writeRememberedAllReplies(enabled) {
+  try {
+    globalThis.localStorage?.setItem(ALL_REPLIES_STORAGE_KEY, enabled ? '1' : '0');
+  } catch {
+    // ignore
+  }
+}
+
 const replyField = allReplies => ({
   name: 'allReplies', label: '展开更多回复', type: 'checkbox', defaultValue: allReplies,
 });

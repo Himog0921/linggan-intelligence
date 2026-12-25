@@ -475,12 +475,19 @@ function ButtonGroup({
       {awarenessKey && (
         <div
           data-lgboom-awareness-slot={awarenessKey}
-          style={{
-            width: '100%',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '5px',
-          }}
+          style={containerStyle?.flexDirection === 'column'
+            ? {
+                width: '100%',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '5px',
+              }
+            : {
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '8px',
+                flex: '0 0 auto',
+              }}
         />
       )}
     </div>

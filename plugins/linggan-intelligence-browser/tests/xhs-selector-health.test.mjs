@@ -114,3 +114,22 @@ test('xhs selector bootstrap accepts a signed detail route backed by SSR note st
   assert.equal(result.ok, true);
   assert.equal(result.checks[0].name, 'note_detail_ssr_state');
 });
+
+test('batch preflight uses the active favorites or likes feed when the URL has no tab', () => {
+  const win = { location: {
+    pathname: '/user/profile/abc123',
+    href: 'https://www.xiaohongshu.com/user/profile/abc123',
+  } };
+  for (const textContent of ['收藏', '点赞']) {
+    const document = {
+      querySelector(selector) {
+        if (selector.includes('.reds-tab-item.active')) return { textContent };
+        if (selector === '.feeds-container:not(#userPostedFeeds)') return { nodeType: 1 };
+        return null;
+      },
+    };
+    for (const action of ['batchNotes', 'batchComments']) {
+      assert.equal(runXhsSelectorPreflight(action, { params: { mode: 'profile' }, document, win }).ok, true);
+    }
+  }
+});
