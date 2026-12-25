@@ -118,6 +118,18 @@ mod web_app;
 #[cfg(test)]
 mod web_app_tests;
 
+mod health;
+mod response_errors;
+mod route_groups;
+mod state;
+#[cfg(test)]
+mod route_contract_tests;
+
+use response_errors::{ingress_json_error, local_producer_error, local_read_json_error};
+use state::{LocalDatabaseState, LocalWebState, configured_database_state, configured_account_digest_key};
+#[cfg(test)]
+use state::classify_database;
+
 use axum::{
     Json, Router,
     body::Bytes,
@@ -184,157 +196,17 @@ const LOCAL_PRODUCER_ATTEMPT_START_PATH: &str = "/api/local/producer/runtime-att
 const LOCAL_PRODUCER_SUBMISSION_PATH: &str = "/api/local/producer/runtime-submissions";
 const MEDIA_ACQUISITION_CLAIM_PATH: &str = "/api/local/producer/media-acquisitions/claim";
 
-#[derive(Clone)]
-struct LocalWebState {
-    database: LocalDatabaseState,
-    active_media_sessions: Arc<tokio::sync::Mutex<BTreeSet<uuid::Uuid>>>,
-    account_digest_key: Option<Arc<Vec<u8>>>,
-}
-
-#[derive(Clone)]
-enum LocalDatabaseState {
-    NotConfigured,
-    DatabaseUnavailable,
-    /// 连得上，但本地读取面的基础 schema 不在，所以这个进程读不了任何东西。连接留着：
-    /// `/health` 的就绪判定要拿它问清楚**为什么**不在（台账有没有、缺哪个迁移），
-    /// 而不是在这里替它猜一个原因。
-    SchemaUnavailable(Arc<Database>),
-    Ready(Arc<Database>),
-}
-
-impl LocalDatabaseState {
-    fn database(&self) -> Option<&Database> {
-        match self {
-            Self::Ready(database) => Some(database),
-            Self::NotConfigured | Self::DatabaseUnavailable | Self::SchemaUnavailable(_) => None,
-        }
-    }
-
-    async fn health_state(&self) -> (&'static str, &'static str, &'static str, &'static str) {
-        match self {
-            Self::NotConfigured => (
-                "SOURCE_INCOMPLETE",
-                "NOT_CONNECTED",
-                "NOT_CONFIGURED",
-                "NOT_CHECKED",
-            ),
-            Self::DatabaseUnavailable => (
-                "SOURCE_INCOMPLETE",
-                "NOT_CONNECTED",
-                "CONFIGURED_UNAVAILABLE",
-                "LOCAL_001_DATABASE_UNAVAILABLE",
-            ),
-            Self::SchemaUnavailable(_) => (
-                "SOURCE_INCOMPLETE",
-                "NOT_CONNECTED",
-                "CONFIGURED_UNAVAILABLE",
-                "LOCAL_001_SCHEMA_UNAVAILABLE",
-            ),
-            Self::Ready(database) => match local_discovery_schema_is_ready(database).await {
-                Ok(true) => match producer_runtime_schema_is_ready(database).await {
-                    Ok(true) => (
-                        FULL_PRODUCER_RUNTIME_DATA_STATE,
-                        "MANUAL_RUNTIME_PACKAGES",
-                        "READY",
-                        FULL_PRODUCER_RUNTIME_SCHEMA,
-                    ),
-                    Ok(false) => match local_producer_schema_is_ready(database).await {
-                        Ok(true) => (
-                            "LOCAL_TRUSTED_PRODUCER",
-                            "MANUAL_DISCOVERY_ONLY",
-                            "READY",
-                            "LOCAL_003_SCHEMA_READY",
-                        ),
-                        Ok(false) => (
-                            "LOCAL_DISCOVERY_READ_PROJECTION",
-                            "DISCOVERY_ONLY",
-                            "READY",
-                            "LOCAL_001_SCHEMA_READY",
-                        ),
-                        Err(_) => (
-                            "SOURCE_INCOMPLETE",
-                            "NOT_CONNECTED",
-                            "CONFIGURED_UNAVAILABLE",
-                            "LOCAL_003_DATABASE_UNAVAILABLE",
-                        ),
-                    },
-                    Err(_) => (
-                        "SOURCE_INCOMPLETE",
-                        "NOT_CONNECTED",
-                        "CONFIGURED_UNAVAILABLE",
-                        "PLUGIN_RUNTIME_001_DATABASE_UNAVAILABLE",
-                    ),
-                },
-                Ok(false) => (
-                    "SOURCE_INCOMPLETE",
-                    "NOT_CONNECTED",
-                    "CONFIGURED_UNAVAILABLE",
-                    "LOCAL_001_SCHEMA_UNAVAILABLE",
-                ),
-                Err(_) => (
-                    "SOURCE_INCOMPLETE",
-                    "NOT_CONNECTED",
-                    "CONFIGURED_UNAVAILABLE",
-                    "LOCAL_001_DATABASE_UNAVAILABLE",
-                ),
-            },
-        }
-    }
-}
-
 #[cfg(test)]
 fn app() -> Router {
-    router(LocalWebState {
-        database: LocalDatabaseState::NotConfigured,
-        active_media_sessions: Arc::new(tokio::sync::Mutex::new(BTreeSet::new())),
-        account_digest_key: None,
-    })
+    router(LocalWebState::new(LocalDatabaseState::NotConfigured, None))
 }
 
 #[cfg(test)]
 fn app_with_database(database: Database) -> Router {
-    router(LocalWebState {
-        database: LocalDatabaseState::Ready(Arc::new(database)),
-        active_media_sessions: Arc::new(tokio::sync::Mutex::new(BTreeSet::new())),
-        account_digest_key: Some(Arc::new(
-            b"local-web-test-account-digest-key-32-plus".to_vec(),
-        )),
-    })
-}
-
-/// COLLECTION-001 的写入面：观察目标、四段授权链、工位与租约。
-///
-/// 与主路由表分开，因为它们共享一条纪律——每一个都只写本机记录，没有一个会访问平台。
-fn collection_api_routes() -> Router<LocalWebState> {
-    Router::new()
-        .route(
-            "/api/local/collection/targets",
-            get(collection_targets_json).post(collection_target_intake),
-        )
-        .route(
-            "/api/local/collection/authorizations",
-            post(collection_grant_authorization),
-        )
-        .route(
-            "/api/local/collection/archive-requests",
-            post(collection_archive_request),
-        )
-        .route(
-            "/api/local/collection/work-order-leases",
-            post(collection_issue_lease),
-        )
-        .route(
-            "/api/local/collection/material-deepening",
-            post(collection_material_deepening),
-        )
-        .route("/api/local/stations", post(station_register))
-        .route(
-            "/api/local/stations/claim-window",
-            post(station_claim_window),
-        )
-        .route(STATION_CHECK_IN_PATH, post(station_check_in))
-        .route("/api/local/stations/claims", post(station_claim))
-        .merge(collection_dispatch::routes())
+    router(LocalWebState::new(
+        LocalDatabaseState::Ready(Arc::new(database)),
+        Some(Arc::new(b"local-web-test-account-digest-key-32-plus".to_vec())),
+    ))
 }
 
 #[cfg(test)]
@@ -347,67 +219,13 @@ fn router_with_public_access(
     public_access: public_access::PublicAccess,
 ) -> Router {
     Router::new()
-        .route("/", get(local_entry))
-        .route("/health", get(health))
-        .route("/api/local/discovery-packages", post(discovery_ingress))
-        .route(
-            "/api/local/producer/manual-tasks",
-            post(create_manual_task_route),
-        )
-        .route(
-            LOCAL_PRODUCER_TASK_CREATION_PATH,
-            post(create_producer_task_route),
-        )
-        .route(
-            "/api/local/producer/attempts",
-            post(start_local_attempt_route),
-        )
-        .route(
-            "/api/local/producer/submissions",
-            post(submit_local_package_route),
-        )
-        .route(
-            LOCAL_PRODUCER_ATTEMPT_START_PATH,
-            post(start_producer_attempt_route),
-        )
-        .route(
-            LOCAL_PRODUCER_SUBMISSION_PATH,
-            post(submit_producer_package_route),
-        )
-        .route(
-            "/api/local/producer/media-observations/{observation_ref}/uploads",
-            post(start_media_upload_route),
-        )
-        .route(
-            MEDIA_ACQUISITION_CLAIM_PATH,
-            post(claim_media_acquisition_route),
-        )
-        .route(
-            "/api/local/producer/media-observations/{observation_ref}/download-failures",
-            post(record_media_download_failure_route),
-        )
-        .route(
-            "/api/local/producer/media-uploads/{session_ref}/chunks",
-            axum::routing::patch(append_media_upload_chunk_route),
-        )
-        .route(
-            "/api/local/producer/media-uploads/{session_ref}/finalize",
-            post(finalize_media_upload_route),
-        )
-        .merge(material_api_routes())
-        .merge(collection_api_routes())
+        .route("/", get(route_groups::local_entry))
+        .route("/health", get(health::health))
+        .merge(route_groups::producer())
+        .merge(route_groups::materials())
+        .merge(route_groups::collection_commands())
         .merge(browser_station::routes())
-        .merge(
-            Router::new()
-                .merge(collection_shell_api::routes())
-                .merge(collection_task_diagnostics_api::routes())
-                .merge(collection_command_api::routes())
-                .merge(collection_targets_api::routes())
-                .merge(collection_management_api::routes())
-                .layer(axum::middleware::from_fn(
-                    comment_study::local_comment_study_guard,
-                )),
-        )
+        .merge(route_groups::collection_views())
         .merge(creator_lifecycle_api::routes())
         .merge(collection_run_api::routes())
         .merge(note_jobs::routes())
@@ -427,118 +245,14 @@ fn router_with_public_access(
         .merge(ops::routes())
         .merge(insights_api::routes(&state))
         .merge(creation_members::routes(&state))
-        .merge(
-            Router::new()
-                .merge(content_workbench_api::routes())
-                .merge(content_workbench_sources_api::routes())
-                .merge(content_workbench_ai_api::routes())
-                .merge(creation_assets_api::routes())
-                .route_layer(axum::middleware::from_fn_with_state(
-                    state.clone(),
-                    creation_members::admin_guard,
-                ))
-                .layer(axum::middleware::from_fn(comment_study::local_comment_study_guard)),
-        )
-        .route("/corpus", get(corpus_entry))
-        .route("/collection", get(collection_entry))
+        .merge(route_groups::creation_admin(&state))
+        .route("/corpus", get(route_groups::corpus_entry))
+        .route("/collection", get(route_groups::collection_entry))
         .layer(axum::middleware::from_fn_with_state(
             (state.clone(), public_access),
             public_access::guard,
         ))
         .with_state(state)
-}
-
-fn material_api_routes() -> Router<LocalWebState> {
-    Router::new()
-        .merge(ocr_recognition::routes())
-        .route(
-            "/api/local/work-resources/{public_ref}/research-dossier",
-            get(research_dossier::read).layer(axum::middleware::from_fn(
-                comment_study::local_comment_study_guard,
-            )),
-        )
-        .route(
-            "/api/local/work-resources/{public_ref}/research-dossier/materials/{unit_ref}/review",
-            post(research_dossier::review).layer(axum::middleware::from_fn(
-                comment_study::local_comment_study_guard,
-            )),
-        )
-        .route(
-            "/api/local/work-resources/{public_ref}/research-dossier/readings/{reading_ref}",
-            get(research_dossier::version).layer(axum::middleware::from_fn(
-                comment_study::local_comment_study_guard,
-            )),
-        )
-        .route(
-            "/api/local/work-resources/{public_ref}/research-dossier/metadata",
-            get(research_dossier::metadata).layer(axum::middleware::from_fn(
-                comment_study::local_comment_study_guard,
-            )),
-        )
-        .route(
-            "/api/local/research-dossiers/read",
-            post(research_dossier::batch).layer(axum::middleware::from_fn(
-                comment_study::local_comment_study_guard,
-            )),
-        )
-        .route(
-            "/api/local/work-resources/{public_ref}/research-dossier/comments",
-            get(research_dossier::comments).layer(axum::middleware::from_fn(
-                comment_study::local_comment_study_guard,
-            )),
-        )
-        .route(
-            "/api/local/media/{materialization_ref}/{sha256}",
-            get(local_media_routes::materialization),
-        )
-        .route(
-            "/api/local/derivative/{derivative_ref}",
-            get(local_media_routes::derivative),
-        )
-        .route(
-            "/api/local/work-resources",
-            get(evidence_library_json)
-                .layer(CompressionLayer::new().quality(CompressionLevel::Fastest))
-                .layer(axum::middleware::from_fn(
-                    comment_study::local_comment_study_guard,
-                )),
-        )
-        .route(
-            "/api/local/work-resources/{public_ref}/comments",
-            get(material_projection::research_comments_json).layer(axum::middleware::from_fn(
-                comment_study::local_comment_study_guard,
-            )),
-        )
-        .route(
-            "/api/local/work-resources/{public_ref}/reobserve",
-            post(material_projection::reobserve_json).layer(axum::middleware::from_fn(
-                comment_study::local_comment_study_guard,
-            )),
-        )
-        .route(
-            "/api/local/work-resources/{public_ref}/reobserve/{lease_ref}",
-            get(material_projection::reobservation_status_json).layer(axum::middleware::from_fn(
-                comment_study::local_comment_study_guard,
-            )),
-        )
-        .route(
-            "/api/local/work-resources/{public_ref}",
-            get(material_projection::detail_json).layer(axum::middleware::from_fn(
-                comment_study::local_comment_study_guard,
-            )),
-        )
-}
-
-async fn local_entry() -> Redirect {
-    Redirect::temporary("/login")
-}
-
-/// Each primary responsibility owns an entry route, and that route is the single place its
-/// default surface is decided. The global header links here rather than to a sub-surface: a
-/// header that names a sub-surface is a second copy of that decision, and the two drift the
-/// first time the default moves.
-async fn corpus_entry() -> Redirect {
-    Redirect::temporary("/corpus/evidence")
 }
 
 pub async fn serve() -> Result<(), std::io::Error> {
@@ -548,11 +262,7 @@ pub async fn serve() -> Result<(), std::io::Error> {
         collection_run_api::spawn_run_advancer(connected.clone());
     }
     let application = router_with_public_access(
-        LocalWebState {
-            database,
-            active_media_sessions: Arc::new(tokio::sync::Mutex::new(BTreeSet::new())),
-            account_digest_key: configured_account_digest_key(),
-        },
+        LocalWebState::new(database, configured_account_digest_key()),
         public_access::PublicAccess::from_environment()?,
     );
     let local_port = configured_local_port()?;
@@ -573,172 +283,6 @@ fn configured_local_port() -> Result<u16, std::io::Error> {
         },
         Err(_) => Ok(LOCAL_PORT),
     }
-}
-
-fn configured_account_digest_key() -> Option<Arc<Vec<u8>>> {
-    let value = std::env::var("LINGGAN_ACCOUNT_DIGEST_KEY").ok()?;
-    let bytes = value.into_bytes();
-    (bytes.len() >= 32).then(|| Arc::new(bytes))
-}
-
-async fn health_advertised_routes(
-    state: &LocalWebState,
-    data_state: &str,
-    database_state: &str,
-    schema_state: &str,
-) -> (Value, Value, Value) {
-    // The plugin learns where to check in from /health rather than hardcoding a path, the
-    // same way it already learns the producer routes. A route is advertised only once its
-    // schema is applied: advertising it earlier would invite a call that cannot succeed.
-    let station_routes = match state.database.database() {
-        Some(database) if station_schema_is_ready(database).await.unwrap_or(false) => {
-            let account_observation_ready =
-                linggan_evidence::collection_control_schema_is_ready(database)
-                    .await
-                    .unwrap_or(false);
-            let (eligibility_report, account_observation) = if !account_observation_ready {
-                (Value::Null, "schema_unavailable")
-            } else if state.account_digest_key.is_none() {
-                // Explicit login/cooling/restriction facts do not need an identity digest and
-                // must remain reportable. The endpoint rejects only authenticated identity
-                // observations while the key is unavailable.
-                (
-                    Value::String(collection_dispatch::ACCOUNT_ELIGIBILITY_PATH.to_owned()),
-                    "identity_key_missing",
-                )
-            } else {
-                (
-                    Value::String(collection_dispatch::ACCOUNT_ELIGIBILITY_PATH.to_owned()),
-                    "ready",
-                )
-            };
-            json!({
-                "checkIn": STATION_CHECK_IN_PATH,
-                "eligibilityReport": eligibility_report,
-                "accountObservation": account_observation,
-                "credentialActivation": collection_dispatch::CREDENTIAL_ACTIVATION_PATH
-            })
-        }
-        _ => Value::Null,
-    };
-    // 派发路由同样只在其 schema 就绪后通告。通告它不等于闸门开着——闸门是另一回事，
-    // 由 claim 的回答给出。
-    let dispatch_routes = match state.database.database() {
-        Some(database) if dispatch_schema_is_ready(database).await.unwrap_or(false) => json!({
-            "claim": collection_dispatch::CLAIM_PATH,
-            "failure": collection_dispatch::FAILURE_PATH,
-            "detailPageSessionGrant": collection_dispatch::DETAIL_PAGE_SESSION_GRANT_PATH,
-            "detailPageSessionNavigation": collection_dispatch::DETAIL_PAGE_SESSION_NAVIGATION_PATH,
-            "detailPageRiskSignal": collection_dispatch::DETAIL_PAGE_RISK_SIGNAL_PATH,
-            // 通道交付身份的握手版本。插件只在本字段出现时才在授权请求里带上它；
-            // 没通告就不请求，请求了但服务端认不出则该次授权被拒。
-            "detailPageSessionLanePreparationContract":
-                collection_dispatch::DETAIL_PAGE_SESSION_LANE_PREPARATION_CONTRACT
-        }),
-        _ => Value::Null,
-    };
-    let media_acquisition_ready = match state.database.database() {
-        Some(database) => media_acquisition_schema_is_ready(database)
-            .await
-            .unwrap_or(false),
-        None => false,
-    };
-    let local_producer_routes = if data_state == FULL_PRODUCER_RUNTIME_DATA_STATE
-        && database_state == "READY"
-        && schema_state == FULL_PRODUCER_RUNTIME_SCHEMA
-        && media_acquisition_ready
-    {
-        json!({
-            "taskCreation": LOCAL_PRODUCER_TASK_CREATION_PATH,
-            "attemptStart": LOCAL_PRODUCER_ATTEMPT_START_PATH,
-            "submission": LOCAL_PRODUCER_SUBMISSION_PATH,
-            "mediaAcquisitionClaim": MEDIA_ACQUISITION_CLAIM_PATH
-        })
-    } else {
-        Value::Null
-    };
-    (station_routes, dispatch_routes, local_producer_routes)
-}
-
-async fn health(State(state): State<LocalWebState>) -> Json<Value> {
-    let (data_state, evidence_read_model, database_state, schema_state) =
-        state.database.health_state().await;
-    let (station_routes, dispatch_routes, local_producer_routes) =
-        health_advertised_routes(&state, data_state, database_state, schema_state).await;
-    // 「这台机器现在能不能接活」用与 worker 同一套判据（`runtime_readiness`），不在页面这层
-    // 另解释一遍 `database.state`——同一件事两处各判一次，迟早会出现 worker 说未就绪、
-    // 页面说没问题。`database.state` 与 `scheduler` 的含义都不变，这里是新增的第三个回答。
-    let readiness = match &state.database {
-        LocalDatabaseState::Ready(database) | LocalDatabaseState::SchemaUnavailable(database) => {
-            probe_runtime_readiness(database, &COLLECTION_RUNTIME_REQUIREMENTS).await
-        }
-        // 地址没给是配置错误，等多久都不会好；连不上是环境问题，等它回来。
-        LocalDatabaseState::NotConfigured => RuntimeReadiness::not_configured(),
-        LocalDatabaseState::DatabaseUnavailable => RuntimeReadiness::unreachable("connect_failed"),
-    };
-    let scheduler = match state.database.database() {
-        Some(database) => match read_scheduler_heartbeat(database).await {
-            Ok(Some(heartbeat)) => json!({
-                "state": heartbeat.state,
-                "lastTickCompletedAt": heartbeat.last_tick_completed_at,
-                "lastOutcome": heartbeat.last_outcome,
-                "dispatchedCount": heartbeat.dispatched_count,
-                "skippedCount": heartbeat.skipped_count,
-                "lastError": heartbeat.last_error,
-            }),
-            Ok(None) | Err(_) => json!({
-                "state": "unknown",
-                "lastTickCompletedAt": Value::Null,
-                "lastOutcome": "unknown"
-            }),
-        },
-        None => json!({
-            "state": "unknown",
-            "lastTickCompletedAt": Value::Null,
-            "lastOutcome": "unknown"
-        }),
-    };
-    use linggan_evidence::selected_collection_run::{self, ExecutionScope};
-    let selected_collection_run = if selected_collection_run::configured() {
-        match state.database.database() {
-            Some(database) => match selected_collection_run::load(database).await {
-                Ok(ExecutionScope::Selected(scope)) => {
-                    json!({"state":"active","runRef":scope.run_ref})
-                }
-                _ => json!({"state":"blocked"}),
-            },
-            None => json!({"state":"blocked"}),
-        }
-    } else {
-        Value::Null
-    };
-    Json(json!({
-        "service": "linggan-local-web",
-        "collectionUpgradePhase": linggan_evidence::collection_upgrade_phase(),
-        "selectedCollectionRun": selected_collection_run,
-        "listener": "loopback-only",
-        "dataState": data_state,
-        "evidenceReadModel": evidence_read_model,
-        "database": {
-            "state": database_state,
-            "schema": schema_state
-        },
-        "readiness": {
-            "state": readiness.state.code(),
-            "detail": readiness.detail,
-            "checkedAt": readiness.checked_at
-        },
-        "scheduler": scheduler,
-        "webApp": web_app::health(),
-        "routes": {
-            "evidenceLibrary": "/corpus/evidence",
-            "workResources": "/api/local/work-resources",
-            "discoveryIngress": "/api/local/discovery-packages",
-            "localProducer": local_producer_routes,
-            "station": station_routes,
-            "dispatch": dispatch_routes
-        }
-    }))
 }
 
 async fn evidence_library_json(
@@ -2419,54 +1963,6 @@ fn remove_unreferenced_media(root: &FsPath, path: &FsPath) -> Result<(), std::io
     Ok(())
 }
 
-async fn configured_database_state() -> LocalDatabaseState {
-    let Ok(url) = std::env::var("LINGGAN_LOCAL_DATABASE_URL") else {
-        return LocalDatabaseState::NotConfigured;
-    };
-    let database = match Database::connect(&url).await {
-        Ok(database) => database,
-        Err(_) => return LocalDatabaseState::DatabaseUnavailable,
-    };
-    classify_database(database).await
-}
-
-/// 连上之后的分类：这个进程的本地读取面能不能用。不能用的原因不在这里猜——连接留着，
-/// `/health` 的就绪判定会拿它问出确切原因。
-async fn classify_database(database: Database) -> LocalDatabaseState {
-    if local_discovery_schema_is_ready(&database)
-        .await
-        .unwrap_or(false)
-    {
-        LocalDatabaseState::Ready(Arc::new(database))
-    } else {
-        LocalDatabaseState::SchemaUnavailable(Arc::new(database))
-    }
-}
-
-fn ingress_json_error(status: axum::http::StatusCode, code: &'static str) -> Response {
-    (
-        status,
-        Json(json!({ "admission": "not_accepted", "code": code })),
-    )
-        .into_response()
-}
-
-fn local_producer_error(status: axum::http::StatusCode, code: &'static str) -> Response {
-    (
-        status,
-        Json(json!({ "delivery": "not_acknowledged", "code": code })),
-    )
-        .into_response()
-}
-
-fn local_read_json_error(status: axum::http::StatusCode, code: &'static str) -> Response {
-    (
-        status,
-        Json(json!({ "operation": "local_read", "outcome": "unavailable", "code": code })),
-    )
-        .into_response()
-}
-
 /// Collection sub-surface handlers. The section is part of the path and the Operations mode
 /// is a query parameter, so every view is a real, shareable, refresh-safe address.
 struct CollectionSurfaceReads {
@@ -2488,11 +1984,6 @@ async fn read_collection_surface(database: &Database) -> CollectionSurfaceReads 
         scheduler_state,
     };
     CollectionSurfaceReads { surface_state }
-}
-
-/// Daily collection work begins with the preserved observation-target workspace.
-async fn collection_entry() -> Redirect {
-    Redirect::temporary("/collection/targets")
 }
 
 fn collection_target_kind_label(kind: &str) -> &'static str {
