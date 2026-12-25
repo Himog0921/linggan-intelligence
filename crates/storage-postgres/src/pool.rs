@@ -114,6 +114,11 @@ fn pool_options(max_connections: u32) -> PgPoolOptions {
                 sqlx::query("SET TIME ZONE 'Asia/Shanghai'")
                     .execute(&mut *connection)
                     .await?;
+                // Prevent PostgreSQL 16 LLVM JIT compilation spikes on complex OLTP reads.
+                // Callers that explicitly override JIT on a session or transaction retain control.
+                sqlx::query("SET jit = off")
+                    .execute(&mut *connection)
+                    .await?;
                 Ok(())
             })
         })

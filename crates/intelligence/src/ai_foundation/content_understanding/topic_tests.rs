@@ -320,7 +320,7 @@ async fn assert_open_domain_retries_with_full_neighbor(db: &Database, work: Uuid
     use super::super::topic_research_automation as topics;
     let domain = Uuid::parse_str("00000000-0000-4000-8000-000000000002").unwrap();
     sqlx::query("INSERT INTO linggan_material_domain_usage(usage_ref,content_public_ref,domain_ref,role,basis_kind,package_ref)
-        SELECT gen_random_uuid(),content_public_ref,$2,'reference','legacy_domain_migration',package_ref
+        SELECT gen_random_uuid(),content_public_ref,$2,'primary','legacy_domain_migration',package_ref
         FROM linggan_material_domain_usage WHERE content_public_ref=$1 AND domain_ref=$3 LIMIT 1")
         .bind(work).bind(domain).bind(support::D).execute(db.pool()).await.unwrap();
     topics::change(
@@ -444,7 +444,7 @@ async fn topic_candidates_reserve_progress_for_fresh_and_historical_cores() {
     }).await.unwrap();
     sqlx::query(
         "INSERT INTO linggan_material_domain_usage(usage_ref,content_public_ref,domain_ref,role,basis_kind,package_ref)
-         SELECT DISTINCT ON(content_public_ref) gen_random_uuid(),content_public_ref,$2,'reference','legacy_domain_migration',package_ref
+         SELECT DISTINCT ON(content_public_ref) gen_random_uuid(),content_public_ref,$2,'primary','legacy_domain_migration',package_ref
          FROM linggan_material_domain_usage WHERE domain_ref=$1 AND use_kind='domain_research'",
     ).bind(support::D).bind(other).execute(db.pool()).await.unwrap();
 
@@ -987,7 +987,7 @@ async fn independent_research_points_distinguish_domains_and_core_revisions() {
     let other = Uuid::parse_str("00000000-0000-4000-8000-000000000002").unwrap();
     sqlx::query(
         "INSERT INTO linggan_material_domain_usage(usage_ref,content_public_ref,domain_ref,role,basis_kind,package_ref)
-         SELECT gen_random_uuid(),content_public_ref,$2,'reference','legacy_domain_migration',package_ref
+         SELECT gen_random_uuid(),content_public_ref,$2,'primary','legacy_domain_migration',package_ref
          FROM linggan_material_domain_usage WHERE content_public_ref=$1 AND domain_ref=$3 LIMIT 1",
     ).bind(work).bind(other).bind(support::D).execute(db.pool()).await.unwrap();
     for domain in [support::D, other] {
@@ -1118,4 +1118,129 @@ async fn author_v7_uses_one_pure_assignment_unit_for_two_works() {
     let request = assignment_unit::assemble(&packets).unwrap();
     assert_eq!(request.payload["input"]["sources"].as_array().unwrap().len(), 2);
     assert!(request.schema["properties"]["sources"]["items"]["properties"].get("research").is_none());
+}
+
+#[tokio::test]
+#[ignore = "owned isolated PostgreSQL, synthetic saved Cores; no provider"]
+async fn reference_only_domain_is_excluded_from_topic_and_research_points_candidates() {
+    use crate::ai_foundation::{
+        control_store, topic_research_automation as topics, topic_work_research_points as points,
+    };
+    use control_store::{Actor, ChangeControl, ControlScope};
+
+    let (db, model) = support::setup("topic_reference_only_excluded").await;
+    configure_tasks_for_test(&db, model).await;
+    let task_config = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO linggan_ai_task_config(task_config_ref,task_key,model_config_ref,
+                   execution_contract,material_columns,budget_mode,origin,prompt_version_ref)
+         SELECT $1, cfg.task_key,$2,cfg.execution_contract,cfg.material_columns,'unlimited','seed',cfg.prompt_version_ref
+         FROM linggan_ai_task_setting s JOIN linggan_ai_task_config cfg ON cfg.task_config_ref=s.current_config_ref
+         WHERE s.task_key=$3",
+    )
+    .bind(task_config)
+    .bind(model)
+    .bind(points::TASK.as_str())
+    .execute(db.pool())
+    .await
+    .unwrap();
+    sqlx::query(
+        "UPDATE linggan_ai_task_setting SET current_config_ref=$1,revision=revision+1 WHERE task_key=$2",
+    )
+    .bind(task_config)
+    .bind(points::TASK.as_str())
+    .execute(db.pool())
+    .await
+    .unwrap();
+    let scope = ControlScope::Task(points::TASK);
+    let revision: i64 =
+        sqlx::query_scalar("SELECT revision FROM linggan_ai_control WHERE scope_key=$1")
+            .bind(scope.key())
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+    control_store::change_control(
+        &db,
+        &ChangeControl {
+            command_ref: Uuid::new_v4(),
+            scope,
+            expected_revision: revision,
+            enabled: true,
+            reason: "SYNTHETIC isolated fixture".into(),
+        },
+        Actor::Human,
+    )
+    .await
+    .unwrap();
+
+    let work = support::work(&db, "reference-only-exclusion-work", "合成参考领域排除校验作品。").await;
+    seed_core(&db, work, model, false).await;
+
+    let ref_domain = Uuid::parse_str("00000000-0000-4000-8000-000000000002").unwrap();
+    sqlx::query(
+        "INSERT INTO linggan_material_domain_usage(usage_ref,content_public_ref,domain_ref,role,basis_kind,package_ref)
+         SELECT gen_random_uuid(),content_public_ref,$2,'reference','legacy_domain_migration',package_ref
+         FROM linggan_material_domain_usage WHERE content_public_ref=$1 AND domain_ref=$3 LIMIT 1",
+    )
+    .bind(work)
+    .bind(ref_domain)
+    .bind(support::D)
+    .execute(db.pool())
+    .await
+    .unwrap();
+    for domain in [support::D, ref_domain] {
+        topics::change(
+            &db,
+            &topics::Change {
+                command_ref: Uuid::new_v4(),
+                domain_ref: domain,
+                expected_revision: 0,
+                enabled: true,
+            },
+        )
+        .await
+        .unwrap();
+    }
+
+    let topic_candidates: Vec<(Uuid, Uuid, Uuid, bool)> = sqlx::query_as(include_str!(
+        "../topic_research_automation/candidates.sql"
+    ))
+    .bind(json!({}))
+    .bind(crate::topic_map_research_analysis::AUTHOR_ASSIGNMENT_METHOD)
+    .bind(None::<Uuid>)
+    .bind(None::<Vec<Uuid>>)
+    .bind(None::<Uuid>)
+    .bind(crate::topic_map_research_analysis::METHOD_VERSION)
+    .fetch_all(db.pool())
+    .await
+    .unwrap();
+    assert!(
+        topic_candidates.iter().any(|(d, _, w, _)| *d == support::D && *w == work),
+        "primary domain must be eligible for topic candidates"
+    );
+    assert!(
+        !topic_candidates.iter().any(|(d, _, _, _)| *d == ref_domain),
+        "reference-only domain must be excluded from topic candidates"
+    );
+
+    let rp_candidates: Vec<(Uuid, Uuid, Uuid, Option<Uuid>, Uuid)> = sqlx::query_as(include_str!(
+        "../topic_research_automation/research_points_candidates.sql"
+    ))
+    .bind(None::<Uuid>)
+    .bind(None::<Vec<Uuid>>)
+    .bind(points::METHOD)
+    .bind(points::QUEUE_LIMIT)
+    .bind(None::<Uuid>)
+    .bind(None::<Uuid>)
+    .fetch_all(db.pool())
+    .await
+    .unwrap();
+    assert!(
+        rp_candidates.iter().any(|(d, w, _, _, _)| *d == support::D && *w == work),
+        "primary domain must be eligible for research points candidates"
+    );
+    assert!(
+        !rp_candidates.iter().any(|(d, _, _, _, _)| *d == ref_domain),
+        "reference-only domain must be excluded from research points candidates"
+    );
 }
