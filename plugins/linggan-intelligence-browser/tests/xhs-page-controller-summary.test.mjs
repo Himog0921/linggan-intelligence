@@ -537,3 +537,23 @@ test('preset detail reads the requested work with comments disabled while standa
   assert.equal(calls[0].includeComments, false);
   assert.equal(calls[1].includeComments, undefined);
 });
+
+test('a manual preset surfaces a risk stop while preserving the scheduled page receipt for acquired evidence', async (t) => {
+  globalThis.window = { location: new URL('https://www.xiaohongshu.com/explore/note_1'), document: {} };
+  globalThis.document = window.document;
+  t.after(() => { delete globalThis.window; delete globalThis.document; });
+  const { controller } = createControllerHarness({ collectComments: async () => ({
+    total: 2, collectionState: 'partial', stopReason: 'risk_control', lingganDelivery: { delivery: 'pending' },
+  }) });
+  const collect = (params) => controller.handleButtonClick({
+    target: { closest: () => ({ dataset: { action: 'collectComment', params: JSON.stringify(params) } }) },
+  });
+  const manual = await collect({ triggerSource: 'popup_manual', expectedContentId: 'note_1' });
+  assert.equal(manual.success, false);
+  assert.equal(manual.state, 'stopped');
+  assert.equal(manual.delivery, 'pending');
+  const scheduled = await collect({ taskSpec: { source: 'scheduled', target: { contentExternalId: 'note_1' }, capabilitiesRequested: ['comments'] } });
+  assert.equal(scheduled.success, true);
+  assert.equal(scheduled.state, 'page_read_completed');
+  assert.equal(scheduled.delivery, 'pending');
+});

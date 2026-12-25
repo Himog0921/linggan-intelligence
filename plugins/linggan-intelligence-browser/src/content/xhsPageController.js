@@ -502,9 +502,11 @@ export function createXhsPageController({
           if (commentResult?.success === false) return commentResult;
           const receipt = commentResult?.lingganDelivery;
           const collectionState = commentResult?.collectionState;
-          const stopped = ['risk_control', 'manual_stop'].includes(commentResult?.stopReason);
-          const invalid = collectionState === 'invalid_target';
-          const partial = collectionState === 'partial' && commentResult?.stopReason !== 'comment_cap_reached';
+          // Scheduled callers need the accepted page-action receipt independently of lane coverage.
+          const manual = !params.taskSpec;
+          const stopped = manual && ['risk_control', 'manual_stop'].includes(commentResult?.stopReason);
+          const invalid = manual && collectionState === 'invalid_target';
+          const partial = manual && collectionState === 'partial' && commentResult?.stopReason !== 'comment_cap_reached';
           return {
             success: !stopped && !invalid,
             state: stopped ? 'stopped' : invalid ? 'target_changed' : partial ? 'page_read_partial' : 'page_read_completed',

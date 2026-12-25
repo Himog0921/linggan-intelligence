@@ -1,4 +1,5 @@
 import { notePublicCommentCount } from '../../db/recordNormalization.js';
+import { parseObservedCount } from '../../shared/utils.js';
 import React, { useEffect, useState } from 'react';
 import { commentStore } from '../../db/commentStore.js';
 import { site } from '../libraryReview.js';
@@ -16,10 +17,12 @@ export default function CompareModal({ open, notes = [], onClose, onOpenDetail }
   useEffect(() => {
     if (!open || !notes.length) return;
     let active = true;
+    setCommentsByNote({});
     Promise.all(
       notes.map(async (note) => {
-        const list = await commentStore.getByNoteId(note.noteId).catch(() => []);
-        const sorted = [...list].sort((a, b) => (Number(b.likes) || -1) - (Number(a.likes) || -1));
+        const list = await commentStore.getByNoteId(note.noteId).catch(() => null);
+        if (list === null) return [note.noteId, null];
+        const sorted = [...list].sort((a, b) => (parseObservedCount(b.likes) ?? -1) - (parseObservedCount(a.likes) ?? -1));
         return [note.noteId, { total: list.length, top: sorted.slice(0, 5) }];
       }),
     ).then((pairs) => {
@@ -43,7 +46,7 @@ export default function CompareModal({ open, notes = [], onClose, onOpenDetail }
             const thumb = normalizeUrl(note.cover || note.coverImg || (Array.isArray(note.images) ? note.images[0] : ''));
             const body = cleanDisplayBodyText(note.bodyText || note.content || note.description || '');
             const tags = getHashtagsForItem(note);
-            const cInfo = commentsByNote[note.noteId] || { total: 0, top: [] };
+            const cInfo = commentsByNote[note.noteId];
             return (
               <article key={note.noteId} className="ux-compare-col">
                 {thumb && <img className="ux-compare-cover" src={thumb} alt={note.title || ''} />}
@@ -71,8 +74,8 @@ export default function CompareModal({ open, notes = [], onClose, onOpenDetail }
                   </div>
                 )}
                 <div className="ux-compare-block">
-                  <strong>高赞评论（本机 {cInfo.total} 条）</strong>
-                  {cInfo.top.length ? (
+                  <strong>高赞评论{cInfo && `（本机 ${cInfo.total} 条）`}</strong>
+                  {cInfo?.top.length ? (
                     <ul className="ux-compare-comments">
                       {cInfo.top.map((c) => (
                         <li key={c.id || c.commentId}>
@@ -80,7 +83,7 @@ export default function CompareModal({ open, notes = [], onClose, onOpenDetail }
                         </li>
                       ))}
                     </ul>
-                  ) : <p className="ux-muted">暂无本机评论</p>}
+                  ) : <p className="ux-muted">{cInfo ? '暂无本机评论' : cInfo === null ? '评论记录暂不可读' : '正在读取评论'}</p>}
                 </div>
               </article>
             );
