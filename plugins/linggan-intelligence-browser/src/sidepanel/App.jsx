@@ -9,6 +9,7 @@ import {
   writeActiveProjectId,
 } from '../shared/capturePresets.js';
 import { formatNoteMarkdown } from '../shared/markdownExport.js';
+import { sendToTab } from '../shared/messaging.js';
 import {
   PLATFORM,
   PAGE_MODE,
@@ -19,7 +20,6 @@ import {
   isDouyinStrictDetailUrl,
   isDouyinVideoUrl,
   sendToBackground,
-  sendToTab,
   toFriendlyError,
   unwrapTabResponseData,
   exportLocalData,

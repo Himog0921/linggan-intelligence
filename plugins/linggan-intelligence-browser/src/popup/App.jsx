@@ -140,7 +140,7 @@ export default function App() {
 
       if (id && detectedPlatform !== PLATFORM.UNKNOWN) {
         try {
-          const response = await sendToTab(id, { action: MSG.GET_PAGE_CONTEXT }, { timeoutMs: 1800 });
+          const response = await sendToTab(id, { action: MSG.GET_PAGE_CONTEXT }, { timeoutMs: 1800, autoReconnect: false });
           const pageContext = unwrapTabResponseData(response, response?.context || null) || response?.context || null;
           if (pageContext?.platform) {
             detectedPlatform = pageContext.platform;

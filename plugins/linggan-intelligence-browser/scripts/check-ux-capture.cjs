@@ -40,7 +40,7 @@ async function check() {
     });
     const worker = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker');
     const extension = 'chrome-extension://' + new URL(worker.url()).host;
-    const site = ctx.pages()[0];
+    let site = ctx.pages()[0];
     await site.goto(xhsUrl);
     const sidePanel = await ctx.newPage();
     await sidePanel.goto(extension + '/sidepanel.html');
@@ -70,8 +70,17 @@ async function check() {
     await clickSide('继续');
     await clickSide('停止');
     await sideButton('停止').waitFor({ state: 'hidden' });
+    console.log('PASS 小红书只采第三张勾选卡片');
 
+    // A fresh tab separates the prior stop receipt from the next task's progress.
+    await site.close();
+    site = await ctx.newPage();
+    let profileRuntimeStarts = 0;
+    site.on('console', (message) => {
+      if (message.text().includes('XHS collector runtime active.')) profileRuntimeStarts += 1;
+    });
     await site.goto(xhsProfileUrl);
+    await site.bringToFront();
     await clickSide('刷新');
     await sidePanel.getByRole('heading', { name: '小红书博主页' }).waitFor();
     await sideButton('采集博主').waitFor();
@@ -84,11 +93,18 @@ async function check() {
     await site.waitForFunction((id) => document.body.dataset.openedWork === id, xhsIds[0]);
     assert.ok(await sideButton('批量作品').isDisabled());
     await clickSide('暂停');
+    await site.locator('.lgboom-taskbar[data-task-state=paused]').waitFor({ state: 'attached' });
     await clickSide('继续');
+    await site.locator('.lgboom-taskbar[data-task-state=running]').waitFor({ state: 'attached' });
     await clickSide('停止');
     await sideButton('停止').waitFor({ state: 'hidden' });
+    assert.equal(profileRuntimeStarts, 1, 'switching tabs must not reinject a second collector');
+    console.log('PASS 小红书侧栏发起的批次支持暂停、继续和停止');
 
+    await site.close();
+    site = await ctx.newPage();
     await site.goto(douyinUrl);
+    await site.bringToFront();
     await clickSide('刷新');
     await sidePanel.getByRole('heading', { name: '抖音搜索结果页' }).waitFor();
     await site.getByRole('button', { name: '卡片挑选', exact: true }).click();
