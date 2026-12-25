@@ -1,6 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
 import { CorpusFrame } from '../../../corpus/CorpusFrame';
+import { PanelLoadBoundary } from '../../../app/PageLoadFailure';
 import { useCorpusShell } from '../../../corpus/useCorpusShell';
 import { DomainChoiceDialog } from './DomainChoiceDialog';
 import { EvidenceControls } from './EvidenceControls';
@@ -168,25 +169,27 @@ export function EvidencePage() {
             onClearScope={() => go(current => (problem === 'collectionRunRef' ? { ...current, collectionRunRef: null } : { ...current, creatorKey: null, creatorFilter: null }), true)}
           />
           <div className={styles.inspectorSlot}>
-            <Inspector
-              domain={domain ?? ''}
-              selectedRef={selected}
-              listItem={listItem}
-              detail={detail}
-              tab={query.tab}
-              width={width}
-              drawer={drawer}
-              open={drawer ? drawerOpen : !closed}
-              onTab={tab => go(current => ({ ...current, tab }), true)}
-              onWidth={next => {
-                rememberWidth(next);
-                go(current => ({ ...current, panel: next }), true);
-              }}
-              onClose={closeInspector}
-              onBack={backToList}
-              onRetry={() => void refetchDetail()}
-              onRefresh={refetchDetail}
-            />
+            <PanelLoadBoundary panelName="作品详情检查器" resetKey={selected}>
+              <Inspector
+                domain={domain ?? ''}
+                selectedRef={selected}
+                listItem={listItem}
+                detail={detail}
+                tab={query.tab}
+                width={width}
+                drawer={drawer}
+                open={drawer ? drawerOpen : !closed}
+                onTab={tab => go(current => ({ ...current, tab }), true)}
+                onWidth={next => {
+                  rememberWidth(next);
+                  go(current => ({ ...current, panel: next }), true);
+                }}
+                onClose={closeInspector}
+                onBack={backToList}
+                onRetry={() => void refetchDetail()}
+                onRefresh={refetchDetail}
+              />
+            </PanelLoadBoundary>
           </div>
         </div>
         {shell !== null && !hasDomain && !choiceDismissed ? (

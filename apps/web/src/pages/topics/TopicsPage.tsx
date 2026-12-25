@@ -12,11 +12,12 @@ import {
   type RefObject,
 } from "react";
 import { AppShell } from "../../app/AppShell";
+import { PanelLoadBoundary } from "../../app/PageLoadFailure";
 import { ContextBreadcrumb } from "../../shared/ContextBar";
 import { DomainScopePicker } from "../../shared/DomainScopePicker";
 import { requestJson } from "../../shared/api";
 import * as d from "../../shared/decode";
-import { createTopicEngine } from "./engine";
+import { createTopicEngine, type TopicDialogsLoader } from "./engine";
 import { TopicMutationContext } from "./topicMutationContext";
 import { c } from "./styles";
 
@@ -151,9 +152,19 @@ function useTreeNavigation(root: RefObject<HTMLDivElement | null>, version: numb
   return peek;
 }
 
-export function TopicsPage() {
+function TopicDialogBody({ engine }: { engine: ReturnType<typeof createTopicEngine> }) {
+  return engine.dialogBody();
+}
+
+export function TopicsPage({
+  loadTopicDialogs,
+}: {
+  loadTopicDialogs?: TopicDialogsLoader;
+} = {}) {
   const navigate = useNavigate();
-  const [engine] = useState(() => createTopicEngine(path => { void navigate(path); }));
+  const [engine] = useState(() =>
+    createTopicEngine(path => { void navigate(path); }, { loadTopicDialogs }),
+  );
   const version = useSyncExternalStore(engine.subscribe, engine.getVersion);
   const root = useRef<HTMLDivElement>(null);
   const [directionTrigger, setDirectionTrigger] = useState<HTMLDivElement | null>(null);
@@ -278,13 +289,15 @@ export function TopicsPage() {
           onKeyDown={engine.onKeyDown}
           onToggle={engine.onToggle}
         >
-          <TopicContents
-            engine={engine}
-            mainVersion={engine.getMainVersion()}
-            notice={engine.getNotice()}
-            error={shell.isError ? shell.error.message : null}
-            directionTrigger={directionTrigger}
-          />
+          <PanelLoadBoundary panelName="主题图谱内容" resetKey={state.domainRef}>
+            <TopicContents
+              engine={engine}
+              mainVersion={engine.getMainVersion()}
+              notice={engine.getNotice()}
+              error={shell.isError ? shell.error.message : null}
+              directionTrigger={directionTrigger}
+            />
+          </PanelLoadBoundary>
           {peek ? (
             <div
               className={c("lgi-tm-peek")}
@@ -315,7 +328,11 @@ export function TopicsPage() {
                 engine.onSubmit(event);
               }}
             >
-              {engine.getDialogContent()}
+              {engine.getDialogContent(
+                <PanelLoadBoundary panelName="主题弹窗">
+                  <TopicDialogBody engine={engine} />
+                </PanelLoadBoundary>,
+              )}
             </dialog>
           ) : null}
         </div>

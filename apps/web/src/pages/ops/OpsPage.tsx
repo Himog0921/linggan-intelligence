@@ -1,4 +1,6 @@
-import { lazy, Suspense, useEffect } from "react";
+import { useEffect } from "react";
+import { retryableImport } from "../../app/retryableImport";
+import { lazyPanel } from "../../app/lazyPanel";
 import { useQuery } from "@tanstack/react-query";
 import { Navigate, useLocation, useSearchParams } from "react-router";
 import { OpsFrame } from "./OpsFrame";
@@ -9,10 +11,13 @@ import { c } from "./styles";
 import { LedgerPage } from "./LedgerPage";
 import { OverviewPage } from "./OverviewPage";
 import { isRecord } from "../../shared/api";
+import { PanelLoadBoundary } from "../../app/PageLoadFailure";
 import { useTeamSession } from "../../app/useTeamSession";
-const ContentLensPage = lazy(async () => ({
-  default: (await import("./content/ContentLensPage")).ContentLensPage,
-}));
+const loadContentLens = retryableImport("ContentLensPage", () => import("./content/ContentLensPage"));
+const ContentLensPage = lazyPanel(
+  async () => ({ default: (await loadContentLens()).ContentLensPage }),
+  <Status>正在打开内容回溯…</Status>,
+);
 const entries = [['overview', '概览'], ['content', '内容回溯'], ['publications', '发布记录'], ['accounts', '账号管理'], ['daily', '每日数据']] as const;
 export type LedgerKind = "publications" | "accounts" | "daily";
 export function OpsPage() {
@@ -109,21 +114,25 @@ function OpsDataPage() {
           ) : !scopeReady ? (
             <Status>正在读取业务…</Status>
           ) : current[0] === "content" ? (
-            <Suspense fallback={<Status>正在打开内容回溯…</Status>}>
-              <ContentLensPage key={business} domain={business}
-                scopeLabel={business === "all" ? "全部业务" : options.data?.find(item => item.domainRef === business)?.name} />
-            </Suspense>
+            <PanelLoadBoundary panelName={current[1]} resetKey={`content:${business}`}>
+                <ContentLensPage key={business} domain={business}
+                  scopeLabel={business === "all" ? "全部业务" : options.data?.find(item => item.domainRef === business)?.name} />
+            </PanelLoadBoundary>
           ) : current[0] === "overview" ? (
-            <OverviewPage key={`overview:${business}`} business={business} />
+            <PanelLoadBoundary panelName={current[1]} resetKey={`overview:${business}`}>
+              <OverviewPage key={`overview:${business}`} business={business} />
+            </PanelLoadBoundary>
           ) : (
-            <LedgerPage
-              key={`${memberRef}:${current[0]}:${business}`}
-              kind={current[0]}
-              business={business}
-              viewerRef={memberRef}
-              pushCardsOnly={member?.pushCardsOnly === true}
-              role={role}
-            />
+            <PanelLoadBoundary panelName={current[1]} resetKey={`${memberRef}:${current[0]}:${business}`}>
+              <LedgerPage
+                key={`${memberRef}:${current[0]}:${business}`}
+                kind={current[0]}
+                business={business}
+                viewerRef={memberRef}
+                pushCardsOnly={member?.pushCardsOnly === true}
+                role={role}
+              />
+            </PanelLoadBoundary>
           )}
         </main>
     </OpsFrame>

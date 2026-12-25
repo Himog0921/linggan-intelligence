@@ -1,16 +1,18 @@
 import type { ResearchRequestState, ResearchSubmission } from "./TopicResearchFlow";
+import { retryableImport } from "../../app/retryableImport";
 import { WORKBENCH_PATH } from "../../app/pages";
 import { decode, str } from "../../shared/decode";
 import { IntelligenceIcon } from "../../shared/IntelligenceIcon";
 import { parseTopicProgress, type TopicProgress } from "./topicResearchModel";
 import type { ChangeEvent, FormEvent, KeyboardEvent, ToggleEvent } from "react";
-import { Fragment } from "react";
+import { Fragment, type ReactNode } from "react";
 import { ApiError, isRecord } from "../../shared/api";
 import { attributes } from "./elementProps";
 import { researchCoverage } from "./sourceViews";
 import { c as cls } from "./styles";
 import { createTopicCommands } from "./topicCommands";
-import { createTopicDialogs } from "./topicDialogs";
+import type { TopicDialogsContext } from "./topicDialogs";
+import { alternativeMarkdown, anglesFrom, opportunitiesFrom } from "./topicDialogHelpers";
 import {
   decodeAlternative,
   decodeCommand,
@@ -53,7 +55,17 @@ import {
 import { createTopicOverview } from "./topicOverview";
 import { topicRequest } from "./topicRequest";
 import type * as T from "./types";
-export function createTopicEngine(navigate: (path: string) => void = path => window.location.assign(path)) {
+type TopicDialogsModule = typeof import("./topicDialogs");
+export type TopicDialogsLoader = () => Promise<TopicDialogsModule>;
+const importTopicDialogs = retryableImport("topicDialogs", () => import("./topicDialogs"));
+const SYNC_DIALOGS = new Set<T.DialogKind>(["definition", "method"]);
+
+export function createTopicEngine(
+  navigate: (path: string) => void = path => window.location.assign(path),
+  options: { loadTopicDialogs?: TopicDialogsLoader } = {},
+) {
+  const loadTopicDialogs: TopicDialogsLoader =
+    options.loadTopicDialogs ?? importTopicDialogs;
   let disposed = false,
     revision = 0,
     dialogFeedbackText = "";
@@ -387,7 +399,7 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
       return readerCitationTarget;
     },
     get anglesFrom() {
-      return topicDialogs.anglesFrom;
+      return anglesFrom;
     },
     get work() {
       return work;
@@ -439,7 +451,7 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
       };
     },
   });
-  const topicDialogs = createTopicDialogs({
+  const topicDialogsContext: TopicDialogsContext = {
     get researchProgress() { return snapshot?.scope.progress; },
     get researchWorksUrl() {
       return loading || readError || !snapshot || snapshot.works.length < snapshot.scope.totalWorkCount
@@ -534,7 +546,29 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
     get topicName() {
       return topicName;
     },
-  });
+  };
+  let topicDialogs: ReturnType<TopicDialogsModule["createTopicDialogs"]> | null = null;
+  let topicDialogsPromise: Promise<void> | null = null;
+  let topicDialogsState: "idle" | "loading" | "ready" | "error" = "idle";
+  function ensureTopicDialogs(forceRetry = false) {
+    if (topicDialogs) return;
+    if (topicDialogsPromise) return;
+    if (topicDialogsState === "error" && !forceRetry) return;
+    topicDialogsState = "loading";
+    if (forceRetry) notify();
+    topicDialogsPromise = loadTopicDialogs()
+      .then((mod) => {
+        topicDialogs = mod.createTopicDialogs(topicDialogsContext);
+        topicDialogsState = "ready";
+        topicDialogsPromise = null;
+        if (!disposed) notify();
+      })
+      .catch(() => {
+        topicDialogsState = "error";
+        topicDialogsPromise = null;
+        if (!disposed) notify();
+      });
+  }
   const mutations = createTopicCommands(
     (path, body, parse) => request(path, parse, { method: "POST", body }),
     notify,
@@ -1020,6 +1054,7 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
     dialogState = { type, ...data };
     dialogRevision++;
     dialogScroll = 0;
+    if (!SYNC_DIALOGS.has(type)) ensureTopicDialogs();
     notify();
   }
   function drawDialog() {
@@ -1027,7 +1062,7 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
     dialogRevision++;
     notify();
   }
-  function getDialogContent() {
+  function getDialogContent(body: ReactNode) {
     if (!dialogState) return null;
     const { type } = dialogState;
     const names = {
@@ -1074,7 +1109,7 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
           </div>
         </div>
         <div data-topic-dialog-body="" className={cls("lgi-tm-dialog-body")}>
-          {dialogBody()}
+          {body}
         </div>
         <div
           className={cls("lgi-tm-dialog-feedback")}
@@ -1130,9 +1165,8 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
         </>
       );
     const type = activeDialog.type;
-    if (type === "research") return topicDialogs.researchDialog();
-    const activeSnapshot = requireSnapshot();
     if (type === "definition") {
+      requireSnapshot();
       const original = topic(activeDialog.topicRef),
         t =
           original?.core?.sourceState === "source_unavailable"
@@ -1163,6 +1197,49 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
         </>
       );
     }
+    if (type === "method") {
+      const activeSnapshot = requireSnapshot();
+      return (
+        <>
+          <h3>{"当前方法与范围"}</h3>
+          <p>{esc(activeSnapshot.methodVersion)}</p>
+          {topicOverview.coverage()}
+          <div className={cls("lgi-tm-callout")}>
+            {
+              "主阶段：发现与理解、求助与评估、选择支持、开始实践、长期管理。受阻与转换为覆盖层，不能加进主阶段分布。"
+            }
+          </div>
+          <p>
+            {
+              "主阶段分母为当前范围的全部可读独立作品；涉及率可以重叠，合计可以超过100%。五阶段之外保留跨阶段综合、通用背景、阶段不明和待分析。"
+            }
+          </p>
+          <p>
+            {
+              "样本爆款依据已保存的平台规则，低粉高赞固定粉丝≤1,000且点赞≥500，我方爆款由手动标记决定，三者互不替代。"
+            }
+          </p>
+          <p>
+            {
+              "已有来源材料不直接证明需求、趋势、因果或产品价值；原文与模型解释分开。"
+            }
+          </p>
+        </>
+      );
+    }
+    if (!topicDialogs) {
+      if (topicDialogsState === "error")
+        return (
+          <>
+            {empty("弹窗界面未能载入", "请检查网络后重试。")}
+            {btn("重试", "dialog-module-retry")}
+          </>
+        );
+      ensureTopicDialogs();
+      return <p role={"status"}>{"正在加载弹窗内容…"}</p>;
+    }
+    if (type === "research") return topicDialogs.researchDialog();
+    requireSnapshot();
     if (type === "materials") return topicDialogs.materialsDialog();
     if (type === "reader")
       return isReader(activeDialog)
@@ -1188,34 +1265,7 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
     if (type === "changes") return topicDialogs.changesDialog();
     if (type === "structure") return topicDialogs.structureDialog();
     if (type === "move") return topicDialogs.moveDialog();
-    if (type === "capture") return topicDialogs.captureDialog();
-    return (
-      <>
-        <h3>{"当前方法与范围"}</h3>
-        <p>{esc(activeSnapshot.methodVersion)}</p>
-        {topicOverview.coverage()}
-        <div className={cls("lgi-tm-callout")}>
-          {
-            "主阶段：发现与理解、求助与评估、选择支持、开始实践、长期管理。受阻与转换为覆盖层，不能加进主阶段分布。"
-          }
-        </div>
-        <p>
-          {
-            "主阶段分母为当前范围的全部可读独立作品；涉及率可以重叠，合计可以超过100%。五阶段之外保留跨阶段综合、通用背景、阶段不明和待分析。"
-          }
-        </p>
-        <p>
-          {
-            "样本爆款依据已保存的平台规则，低粉高赞固定粉丝≤1,000且点赞≥500，我方爆款由手动标记决定，三者互不替代。"
-          }
-        </p>
-        <p>
-          {
-            "已有来源材料不直接证明需求、趋势、因果或产品价值；原文与模型解释分开。"
-          }
-        </p>
-      </>
-    );
+    return topicDialogs.captureDialog();
   }
 
   async function readWork(ref: string, fragmentId?: string) {
@@ -1456,7 +1506,7 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
         );
         return;
       }
-      const blob = new Blob([topicDialogs.alternativeMarkdown(a)], {
+      const blob = new Blob([alternativeMarkdown(a)], {
           type: "text/markdown;charset=utf-8",
         }),
         url = URL.createObjectURL(blob),
@@ -1907,6 +1957,10 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
     }
     if (action === "dialog-back") {
       dialogBack();
+      return;
+    }
+    if (action === "dialog-module-retry") {
+      ensureTopicDialogs(true);
       return;
     }
     const currentSnapshot = snapshot;
@@ -2444,7 +2498,7 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
       return;
     }
     if (action === "save-angle") {
-      const angles = topicDialogs.anglesFrom(list(requireDialog().works));
+      const angles = anglesFrom(list(requireDialog().works));
       const a = angles[Number(id)];
       if (a)
         openDialog("save", {
@@ -2455,7 +2509,7 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
       return;
     }
     if (action === "save-opportunity") {
-      const opportunities = topicDialogs.opportunitiesFrom(
+      const opportunities = opportunitiesFrom(
           analysisOutputs(requireDialog().works || selectedWorks()),
         ),
         o = opportunities[Number(id)];
@@ -2536,6 +2590,9 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
       return;
     }
     if (action === "dialog-retry") {
+      if (!SYNC_DIALOGS.has(requireDialog().type) && topicDialogsState === "error") {
+        ensureTopicDialogs(true);
+      }
       await requireDialog().retry?.();
       return;
     }
@@ -2691,6 +2748,7 @@ export function createTopicEngine(navigate: (path: string) => void = path => win
     },
     getContent,
     getDialogContent,
+    dialogBody,
     getContextActions: () => (
       <>
         {mutationRetry()}

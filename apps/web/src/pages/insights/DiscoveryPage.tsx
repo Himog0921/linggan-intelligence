@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useInfiniteQuery, useQuery, useQueryClient, type InfiniteData } from '@tanstack/react-query';
 import { useLocation, useNavigate, useSearchParams } from 'react-router';
 import { AppShell } from '../../app/AppShell';
+import { PanelLoadBoundary } from '../../app/PageLoadFailure';
 import { ActionButton } from '../../shared/ActionButton';
 import { ContextBreadcrumb } from '../../shared/ContextBar';
 import { DomainScopePicker } from '../../shared/DomainScopePicker';
@@ -291,8 +292,8 @@ function Feed({ domain, admin, query, generation, update, reload, lost }: {
         : hasNextPage ? <ActionButton busy={isFetching} onClick={() => void fetchNextPage()}>继续加载</ActionButton>
           : ready && items.length > 0 && '已看完当前范围'}
     </div>
-    {id && <Original key={id} id={id} evaluation={selected?.evaluation} save={save} close={close}
-      feedback={feedback} lost={lost} sync={n => patch(n.ref, { request: n.request, actions: n.actions })}/>}
-    {overview && !id && <Overview domain={domain} query={query} close={close} filter={filter} admin={admin} lost={lost}/>}
+    {id && <PanelLoadBoundary panelName="原作详情" resetKey={id}><Original key={id} id={id} evaluation={selected?.evaluation} save={save} close={close}
+      feedback={feedback} lost={lost} sync={n => patch(n.ref, { request: n.request, actions: n.actions })}/></PanelLoadBoundary>}
+    {overview && !id && <PanelLoadBoundary panelName="数据概览" resetKey={domain}><Overview domain={domain} query={query} close={close} filter={filter} admin={admin} lost={lost}/></PanelLoadBoundary>}
   </>;
 }

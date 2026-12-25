@@ -492,6 +492,9 @@ try {
         const box = await flow.getByRole("button", { name, exact: true }).boundingBox();
         assert.ok(box && box.y >= 0 && box.y + box.height <= 900, `${name} must be visible in the desktop viewport`);
       }
+      // The automation switch can render before the full work list has loaded.
+      const search = flow.getByRole("searchbox", { name: "搜索归属作品", disabled: false });
+      await search.waitFor();
       assert.equal(await flow.getByRole("checkbox").count(), 20);
       await flow.getByText(/缺少当前材料版本的分析底稿/).first().waitFor();
       assert.equal(await flow.getByRole("checkbox").first().isDisabled(), true);
@@ -504,11 +507,11 @@ try {
       assert.equal(await flow.getByRole("checkbox").count(), 6);
       await flow.getByText(/缺少当前材料版本的分析底稿/).first().waitFor();
       assert.equal(await flow.getByRole("checkbox").first().isDisabled(), true);
-      await flow.getByRole("searchbox", { name: "搜索归属作品" }).fill(firstTitle);
+      await search.fill(firstTitle);
       assert.equal(await flow.getByRole("checkbox").count(), 1);
       await flow.getByText(/缺少当前材料版本的分析底稿/).first().waitFor();
       assert.equal(await flow.getByRole("checkbox").first().isDisabled(), true);
-      await flow.getByRole("searchbox", { name: "搜索归属作品" }).fill("");
+      await search.fill("");
       await flow.getByText("已选 0 / 10", { exact: true }).waitFor();
       assert.equal(await flow.getByRole("button", { name: "开始归属", exact: true }).isDisabled(), true);
       const enabledResponse = page.waitForResponse(r => r.request().method() === "POST" && new URL(r.url()).pathname === "/api/local/topic-research/automation");

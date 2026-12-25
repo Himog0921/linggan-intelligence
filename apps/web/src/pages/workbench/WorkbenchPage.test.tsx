@@ -1208,6 +1208,8 @@ it('opens the asset library as a modal for the chosen domain and closes it again
   const entry = await screen.findByRole('button', { name: '资产库' });
   await waitFor(() => expect(entry).toBeEnabled());
   fireEvent.click(entry);
+  expect(screen.getByRole('dialog', { name: '资产库' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '关闭资产库' })).toBeEnabled();
   expect(await screen.findByText(`资产库页 ${domain}`)).toBeInTheDocument();
   expect(screen.getByRole('dialog')).toBeInTheDocument();
   const app = screen.getByRole('dialog').closest('.v7-app') ?? document.body;
