@@ -1,0 +1,19 @@
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--lgi-space-3);
+  margin-block: var(--lgi-space-3);
+  padding: var(--lgi-space-4);
+  border-left: var(--lgi-action-rail-width) solid var(--lgi-danger);
+  background: var(--lgi-danger-soft);
+}
+
+.message {
+  margin: 0;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--lgi-space-2);
+}

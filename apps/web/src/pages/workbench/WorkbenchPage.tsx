@@ -3,7 +3,7 @@ import './studio/studio.css';
 import './studio/studio-app.css';
 import { DraftRail } from './DraftRail';
 import { ActionButton } from '../../shared/ActionButton';
-import { MaterialDeskLoadBoundary } from '../../app/PageLoadFailure';
+import { MaterialDeskLoadBoundary, PanelLoadBoundary } from '../../app/PageLoadFailure';
 import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useBlocker, useSearchParams } from 'react-router';
@@ -24,12 +24,13 @@ import { PublicationCard } from './assets/PublicationCard';
 import { SaveStructuralTemplate } from './assets/SaveStructuralTemplate';
 import { listTemplates, type CreateCommand as TemplateCreateCommand } from './assets/structuralTemplatesApi';
 import { listStyles } from './assets/stylesApi';
-import { AssetsLibrary, type AssetKind } from './assets/AssetsLibrary';
+import type { AssetKind } from './assets/AssetsLibrary';
 import { newImagePage } from './imagePageFactory';
-import { ImagePages } from './ImagePages';
 import styles from './WorkbenchPage.module.css';
 import { SelectField } from '../../shared/SelectField';
 const MaterialDesk = lazy(async () => ({ default: (await import('./MaterialDesk')).MaterialDesk }));
+const AssetsLibrary = lazy(async () => ({ default: (await import('./assets/AssetsLibrary')).AssetsLibrary }));
+const ImagePages = lazy(async () => ({ default: (await import('./ImagePages')).ImagePages }));
 type View = 'desk' | 'canvas' | 'body' | 'cover' | 'inner' | 'export';
 const VIEWS: readonly { id: View; label: string }[] = [{id:'desk',label:'选题与材料'},{id:'canvas',label:'创作画布'},{id:'body',label:'正文'},{id:'cover',label:'封面'},{id:'inner',label:'内页'},{id:'export',label:'预览与导出'}];
 function titleInProgress(status: TitleStatus) {
@@ -299,7 +300,11 @@ export function WorkbenchPage() {
     </main>
     {assetsOpen && domain ? <div className={`gm-studio ${styles.assetLayer}`}><div className="back asset-back" onMouseDown={event => { if (event.target === event.currentTarget) closeAssets(); }}>
       <section className="assets-modal" role="dialog" aria-modal="true" aria-labelledby="asset-modal-title">
-        <AssetsLibrary key={`${domain}:${assetReset}:${assetsKind}`} domainRef={domain} initialKind={assetsKind} onPendingChange={setAssetPending} onDirtyChange={setAssetDirty} onClose={closeAssets} />
+        <PanelLoadBoundary panelName="创作资产库" preserveEditor resetKey={`${domain}:${assetReset}:${assetsKind}`}>
+          <Suspense fallback={<p role="status">正在打开创作资产库…</p>}>
+            <AssetsLibrary key={`${domain}:${assetReset}:${assetsKind}`} domainRef={domain} initialKind={assetsKind} onPendingChange={setAssetPending} onDirtyChange={setAssetDirty} onClose={closeAssets} />
+          </Suspense>
+        </PanelLoadBoundary>
         {assetClosePrompt ? <div className={styles.assetClosePrompt} role="alert">
           <span>{assetPending ? '操作结果尚未确认，请稍候再关闭。' : '资产库里有未保存的编辑。'}</span>
           <button type="button" onClick={() => setAssetClosePrompt(false)}>继续编辑</button>
@@ -362,6 +367,9 @@ function WorkEditor({
     canRedo: false
   });
   const [aiUnknown, setAiUnknown] = useState(false);
+  const isImageView = ['cover', 'inner', 'export'].includes(view);
+  const [imagePagesMounted, setImagePagesMounted] = useState(isImageView);
+  if (isImageView && !imagePagesMounted) setImagePagesMounted(true);
   const writingGeneration = useRef(0);
   const [conflictVisible, setConflictVisible] = useState(true);
   const [feedback, setFeedback] = useState('');
@@ -1430,7 +1438,7 @@ function WorkEditor({
     {recheckStatus === 'checking' ? <p role="status">正在核验稿件来源…</p> : recheckStatus === 'failed' ? <p role="alert">暂时无法核验稿件来源。未保存的编辑仍在本页。<ActionButton variant="quiet" onClick={() => setRecheckAttempt(value => value + 1)}>重新核验</ActionButton></p> : null}
     <fieldset hidden={!!sourceInvalidated || resetRequired || recheckStatus !== 'ready'} disabled={editingLocked || !!sourceInvalidated || resetRequired || recheckStatus !== 'ready'} className={styles.editingSurface}>
     {view === 'desk' ? <div className="gm-studio"><MaterialDeskLoadBoundary><Suspense fallback={<p role="status">正在打开选题与材料…</p>}><MaterialDesk domain={initial.domainRef} works={drafts} currentWorkId={initial.workId} currentDocument={document} accounts={accounts.data ?? []} sourceFocus={sourceFocus} onClearSourceFocus={() => setSourceFocus(null)} onOpenWork={onOpenDraftWriting} onSwitchWork={onSwitchWork} onCreateFrame={createFrame} onCreateFramePending={creatingFrame} onAddNote={addDeskNote} onPlaceMaterial={placeMaterial} onUpdateCard={updateCanvas} onRemoveCard={id => edit({ ...live.current, canvas: live.current.canvas.filter(block => block.id !== id) })} onRenameTitle={next => edit({ ...live.current, title: next })} onPickAccount={ref => edit({ ...live.current, accountRef: ref })} templates={templates.data ?? []} templateState={templates.status} onPickTemplate={ref => edit({ ...live.current, writingTemplate: ref })} idea={ideas.find(item => item.ideaRef === document.ideaRef) ?? null} ideaState={ideaState} onOpenIdeaDrafts={openIdeaDrafts} /></Suspense></MaterialDeskLoadBoundary></div> : null}
-    {view === 'canvas' ? <CanvasBoard onCompose={compose} document={document} busy={busy} onChange={edit} onUpdate={updateCanvas} onLocate={citation=>{setSourceFocus(citation);onView('desk');}} onMaterials={()=>onView('desk')} onUse={target=>{const location=targetLocation(target,document);return {label:location.label,open:()=>onView(location.view)};}} onPlace={openPlacement} /> : null}
+    {view === 'canvas' ? <PanelLoadBoundary panelName="创作画布" preserveEditor resetKey={initial.workId}><CanvasBoard onCompose={compose} document={document} busy={busy} onChange={edit} onUpdate={updateCanvas} onLocate={citation=>{setSourceFocus(citation);onView('desk');}} onMaterials={()=>onView('desk')} onUse={target=>{const location=targetLocation(target,document);return {label:location.label,open:()=>onView(location.view)};}} onPlace={openPlacement} /></PanelLoadBoundary> : null}
     {view === 'body' ? <div className={styles.bodyWorkspace}>
 {compareVisible&&compareBase&&JSON.stringify(compareBase.paragraphs)!==JSON.stringify(document.paragraphs)?<div className={styles.warning}><ActionButton variant="outline" onClick={refreshComparisonBase}>更新对照底稿，保留改稿</ActionButton></div>:null}
 {aiComparison&&ai?.suggestion&&ai.staleBase?<div className={styles.warning}><p>本次采用已改变原底稿，其余改稿仍保留在右侧，不能继续直接采用。</p><ActionButton variant="outline" onClick={()=>void copyUnadoptedAi()}>复制未采用改稿</ActionButton>{aiCopyFallback?<label>未采用改稿，可手动复制<textarea readOnly value={unadoptedAiText()}/></label>:null}</div>:null}
@@ -1450,7 +1458,7 @@ function WorkEditor({
 </section>} draftInputs={draftInputs} onDraftInputs={setDraftInputs} ideas={ideas} ideaState={ideaState} onOpenAnchor={onOpenAnchor} workId={initial.workId} onCover={() => onView('cover')} onOpenDesk={() => onView('desk')} publication={drafts.find(item => item.workId === initial.workId)?.publishedRevisionId ? <PublicationCard workId={initial.workId} domainRef={initial.domainRef} accountRef={document.accountRef} /> : undefined} tools={bodyTools} accountChip={accountChip} edMeta={edMeta} related={relatedNotice} accountName={accounts.isError ? '账号读取失败' : accounts.data?.find(item => item.ref === document.accountRef)?.name} accounts={accounts.data} document={document} edit={edit} compose={compose} isComposing={()=>composition.current} textSelection={textSelection} tagsDraft={tagsDraft} onTagsChange={changeTags} /><CheckPanel workId={initial.workId} domainRef={initial.domainRef} document={document} revision={revision} saveState={saveState} composing={composing} locked={editingLocked} active={active} pendingConfirmation={pendingConfirmation} setPendingConfirmation={setPendingConfirmation} confirmationIdentities={confirmationIdentities} tagsDraft={tagsDraft} onTagsChange={changeTags} edit={edit} saveCurrent={saveBeforeCopy} onGoCover={() => onView('cover')} onOpenSource={source => { setSourceFocus(source); onView('desk'); }} onGoDesk={() => onView('desk')} onPlaceCard={blockId => { const block = document.canvas.find(item => item.id === blockId); if (block) openPlacement(block); }} onOpenAssets={onOpenAssets} titleTools={titleTools} view={rightTab} onViewChange={setRightTab} copyContainer={copyContainer} titleContainer={titleContainer} sensitiveVisible={active && recheckStatus === 'ready' && !resetRequired} withdrawalInvalidated={resetRequired} /></div></div></div>}
 </div> : null}
     <div hidden={!['cover','inner','export'].includes(view)}>
-<ImagePages step={view === 'inner' ? 'inner' : view === 'export' ? 'export' : 'cover'} onStepChange={onView} onOpenSource={excerptId => { const excerpt=document.excerpts.find(item=>item.id===excerptId);if(excerpt){setSourceFocus(excerpt.citation);onView('desk');} }} document={document} workId={initial.workId} currentRevisionId={dirty ? undefined : revision.id} sourceRevision={revision} onReadRevision={id => api.readRevision(initial.workId, id)} sourceCheckGeneration={() => recheckGeneration.current} sourceResetSequence={sourceResetSequence} onQualifySources={async citations => { const checked = await Promise.all(citations.map(async citation => { return api.qualifyCitation(initial.domainRef, citation); })); return checked.every(Boolean); }} onChange={edit} onUploadAsset={async file => {
+{imagePagesMounted ? <PanelLoadBoundary panelName="图文排版与导出" preserveEditor resetKey={`${initial.workId}:${view}`}><Suspense fallback={<p role="status">正在打开图文排版…</p>}><ImagePages step={view === 'inner' ? 'inner' : view === 'export' ? 'export' : 'cover'} onStepChange={onView} onOpenSource={excerptId => { const excerpt=document.excerpts.find(item=>item.id===excerptId);if(excerpt){setSourceFocus(excerpt.citation);onView('desk');} }} document={document} workId={initial.workId} currentRevisionId={dirty ? undefined : revision.id} sourceRevision={revision} onReadRevision={id => api.readRevision(initial.workId, id)} sourceCheckGeneration={() => recheckGeneration.current} sourceResetSequence={sourceResetSequence} onQualifySources={async citations => { const checked = await Promise.all(citations.map(async citation => { return api.qualifyCitation(initial.domainRef, citation); })); return checked.every(Boolean); }} onChange={edit} onUploadAsset={async file => {
           await saveCurrent();
           const bytes = await file.arrayBuffer();
           const digest = await crypto.subtle.digest('SHA-256', bytes);
@@ -1473,7 +1481,7 @@ function WorkEditor({
           fail: api.fail,
           lookup: api.lookupExportRequest,
           read: api.readExport
-        }} />
+        }} /></Suspense></PanelLoadBoundary> : null}
 </div>
 </fieldset>
     {footerOutside}

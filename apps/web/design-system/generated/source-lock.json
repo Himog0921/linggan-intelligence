@@ -1,5 +1,5 @@
 {
-  "fingerprint": "0863c2dc0fa33cbbea46c39efe79942ac7ba53ccc15d8f615d0a0d2380e48489",
+  "fingerprint": "3f144b0cbc96bdb4c7d1e29c1a30a93a19acd02593c2b7a50c9369f44634056a",
   "inputs": [
     {
       "path": "apps/web/design-system/compositionReview/CompositionReview.jsx",
@@ -355,7 +355,7 @@
     },
     {
       "path": "apps/web/src/pages/corpus/evidence/EvidencePage.tsx",
-      "sha256": "97ee5b9d7934f2d99f7aab1080af5d51d094bb0a3a759002bbd9a5de0ace6405"
+      "sha256": "95c5bcde51ac967d2cbb0c595a4cb8a3a8b05cf39fd483934aeead547406e15b"
     },
     {
       "path": "apps/web/src/pages/corpus/evidence/InspectorToolIcon.tsx",
@@ -371,7 +371,7 @@
     },
     {
       "path": "apps/web/src/pages/insights/DiscoveryPage.tsx",
-      "sha256": "c8e7310f3060aeafca9363669fce90e1b3ed872f3b2420659713ca31150634a9"
+      "sha256": "9dc312dcb0da1240dfe25514ecb6a11b8277e76d3e3e609496cf28157ecb78d7"
     },
     {
       "path": "apps/web/src/pages/insights/Filters.tsx",
@@ -399,7 +399,7 @@
     },
     {
       "path": "apps/web/src/pages/ops/OpsPage.tsx",
-      "sha256": "482d82d646ee35e89cb40b6fcabecf033d00a2e03e3114201742cf8cc2e6db7a"
+      "sha256": "bbc12705f8ac67682213d2ba0e476c6522613cf7accc1b47ac45c3935cf0015e"
     },
     {
       "path": "apps/web/src/pages/ops/OpsScopePicker.tsx",
@@ -483,7 +483,7 @@
     },
     {
       "path": "apps/web/src/pages/topics/TopicsPage.tsx",
-      "sha256": "c0aa40aa7b1dd0e472fd3cf6be61a24fcaf51bb2a3cc759753a9530b895f8cc7"
+      "sha256": "5b023b0a4f5a197382c5bafbad0db92d8e188b910b6386972ae0e33b05dabbd9"
     },
     {
       "path": "apps/web/src/pages/topics/Workspace.module.css",
@@ -495,7 +495,7 @@
     },
     {
       "path": "apps/web/src/pages/topics/engine.tsx",
-      "sha256": "08f13d2b64703454493071dd04cd0364b9aed95dafcd05baef446cd59bdb5ef4"
+      "sha256": "981b3ad6be7bf365e6a9421edac4849af4d31d62347fbd235c95314193dff3b1"
     },
     {
       "path": "apps/web/src/pages/topics/topicOverview.tsx",
@@ -523,7 +523,7 @@
     },
     {
       "path": "apps/web/src/pages/workbench/WorkbenchPage.tsx",
-      "sha256": "c64da83ec0443d691dbed13d1efc7500498e7c34e38ac20e914599cc3b9617ea"
+      "sha256": "695f138355316646dca582852d411971a35aec0c0520f4804c17af2b3eaf01fe"
     },
     {
       "path": "apps/web/src/shared/ActionButton.module.css",
