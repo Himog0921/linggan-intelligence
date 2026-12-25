@@ -304,6 +304,31 @@ pub(super) async fn assert_roles_and_member_revocation(proof: &Proof) {
     .fetch_one(db.pool())
     .await
     .unwrap();
+    // A reader grant does not permit changing policy. Nor can the human
+    // command be used to impersonate the internal worker principal.
+    for actor_ref in [*other, Uuid::nil()] {
+        let denied = record_policy(
+            db,
+            &PolicyCommand {
+                actor_ref,
+                domain_ref: reference,
+                event_key: format!("deny-policy-{actor_ref}"),
+                previous_policy_ref: None,
+                purpose: "operating".into(),
+                read_enabled: true,
+                dispatch_enabled: false,
+                reason: "隔离权限负例".into(),
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            denied,
+            linggan_intelligence::insights::research::write::WriteOutcome::Rejected(
+                "invalid_actor_or_event"
+            )
+        );
+    }
     let admin_request = register(db, profile, *actor).await;
     let operator_request = register(db, profile, *other).await;
     schedule::tick(db, Some(reference)).await.unwrap();
