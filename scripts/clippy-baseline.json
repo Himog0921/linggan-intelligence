@@ -1,12 +1,11 @@
 {
   "schemaVersion": 1,
-  "total": 287,
-  "tooManyLines": 151,
+  "total": 279,
+  "tooManyLines": 149,
   "byPackage": {
     "linggan-api": 23,
     "linggan-evidence": 128,
-    "linggan-intelligence": 128,
-    "linggan-worker": 8
+    "linggan-intelligence": 128
   },
   "entries": {
     "linggan-api|apps/api/src/local_web/ops_auth.rs|clippy::obfuscated_if_else|clear_session_cookie": 1,
@@ -274,13 +273,6 @@
     "linggan-intelligence|crates/intelligence/src/topic_map_research/source.rs|dead_code|load_inputs_for_works": 1,
     "linggan-intelligence|crates/intelligence/src/topic_map_research_analysis/resolution.rs|clippy::too_many_lines|validate_parent_chain": 1,
     "linggan-intelligence|crates/intelligence/src/topic_map_research_collection.rs|clippy::collapsible_if|apply_collection_command": 1,
-    "linggan-intelligence|crates/intelligence/src/topic_map_research_collection.rs|clippy::too_many_lines|apply_collection_command": 1,
-    "linggan-worker|apps/worker/src/bin/creation_recovery.rs|clippy::large_enum_variant|run": 1,
-    "linggan-worker|apps/worker/src/bin/media_requeue.rs|clippy::too_many_lines|main": 1,
-    "linggan-worker|apps/worker/src/bin/media_worker.rs|clippy::too_many_arguments|complete_text_derivative": 1,
-    "linggan-worker|apps/worker/src/main.rs|clippy::collapsible_if|main": 2,
-    "linggan-worker|apps/worker/src/main.rs|clippy::too_many_lines|main": 1,
-    "linggan-worker|apps/worker/src/tick.rs|clippy::collapsible_if|dossier_step": 1,
-    "linggan-worker|apps/worker/src/tick.rs|clippy::collapsible_if|patrol_step": 1
+    "linggan-intelligence|crates/intelligence/src/topic_map_research_collection.rs|clippy::too_many_lines|apply_collection_command": 1
   }
 }

@@ -403,7 +403,7 @@ async fn runtime(
     let (capacity, roster, control) = tokio::join!(
         read_runtime_capacity(database),
         read_station_overview(database),
-        collection::collection_control_surface_view::read_collection_control_surface(database, 100)
+        collection::collection_control_surface_view::read_collection_control_surface(database)
     );
     let capacity = capacity.ok();
     let roster = roster.ok();

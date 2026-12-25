@@ -67,15 +67,15 @@ const CATCH_ALL_DIRS = new Set(['common', 'utils', 'helpers']);
 // Post-ablation failure-mode lint: quota budgets must never fabricate remaining capacity or completion ratios.
 const FORBIDDEN_QUOTA_REMAINDER_IDS = /\b(?:quota_remaining|remaining_quota|quota_completion_pct|quota_completion_ratio)\b/;
 
-// WP-P2B / ARCH-01 ratchet baseline (origin/main c18b3f4f): 29 production files, 217 explicit
-// sqlx::query / sqlx::query_as / sqlx::query_scalar calls (84 + 46 + 87).
+// WP-P2B / ARCH-01 ratchet baseline (WP-P2C API cleanup): 29 production files, 215 explicit
+// sqlx::query / sqlx::query_as / sqlx::query_scalar calls (82 + 46 + 87).
 // New production files in apps/api/src must not add direct SQL; lower limits as modules migrate.
 export const API_DIRECT_SQL_BASELINE = Object.freeze({
   'apps/api/src/local_web.rs': 4,
   'apps/api/src/local_web/browser_station.rs': 1,
   'apps/api/src/local_web/browser_station/media.rs': 4,
   'apps/api/src/local_web/collection_control_rule_view.rs': 5,
-  'apps/api/src/local_web/collection_control_surface_view.rs': 4,
+  'apps/api/src/local_web/collection_control_surface_view.rs': 2,
   'apps/api/src/local_web/collection_management_api.rs': 8,
   'apps/api/src/local_web/collection_run_api.rs': 6,
   'apps/api/src/local_web/collection_run_api/keyword_runs.rs': 2,

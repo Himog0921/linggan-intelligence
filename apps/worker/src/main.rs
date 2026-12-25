@@ -68,81 +68,21 @@ async fn main() -> ExitCode {
     let mut database: Option<Database> = None;
     let mut maintenance: Option<MaintenanceTask> = None;
     let mut discovery_task = None;
-    // 只在状态**变化**时说话：持续故障每分钟重复一行会把日志变成噪音，而噪音里看不见变化。
-    let mut announced: Option<&'static str> = None;
-    let mut tick_announced = false;
-    let mut retry_after = READINESS_RETRY_START;
 
     // Cancel only the collection loop. Local maintenance finishes independently below.
     // An interrupted tick retains its unfinished ledger row; cancellation is not completion.
     tokio::select! {
         biased;
         _ = &mut shutdown => {},
-        _ = async {
-            loop {
-                let readiness = observe_readiness(&url, &mut database).await;
-                if maintenance.is_none() {
-                    if let Some(connection)=database.as_ref() {
-                        if record_scheduler_started(connection,uuid::Uuid::new_v4()).await.is_err() {
-                            eprintln!("linggan worker: scheduler_identity_unavailable");
-                        }
-                        maintenance=Some(tokio::spawn(maintenance::run(connection.clone(),stop.subscribe())));
-                    }
-                }
-                if !readiness.is_ready() {
-                    if announced != Some(readiness.state.code()) {
-                        println!(
-                            "linggan worker: not ready ({}{}); no work is claimed until this clears",
-                            readiness.state.code(),
-                            readiness
-                                .detail
-                                .as_deref()
-                                .map(|detail| format!(": {detail}"))
-                                .unwrap_or_default(),
-                        );
-                        emit_readiness(&readiness);
-                        announced = Some(readiness.state.code());
-                    }
-                    // 未就绪同样要落心跳，而且是**每轮都落**：日志只在状态变化时说话（上面那句），
-                    // 但心跳那一行是「最后一次判定」——只写第一次，`readiness_checked_at` 会永远停在
-                    // 故障开始的那一刻，读它的人分不清「现在还接不了活」和「这台机器说完那句话就死了」。
-                    // 连不上数据库时 `database` 还是 None，没有可写之处：那种情况由 `/health` 说。
-                    if let Some(database) = database.as_ref() {
-                        if let Err(error) = record_readiness(database, &readiness).await {
-                            println!("linggan worker: cannot record readiness: {error}");
-                        }
-                    }
-                    tokio::time::sleep(retry_after).await;
-                    retry_after = next_readiness_retry(retry_after);
-                    continue;
-                }
-                if let Some(previous) = announced.take() {
-                    println!("linggan worker: ready again (was {previous}); resuming work");
-                    emit_readiness(&readiness);
-                }
-                retry_after = READINESS_RETRY_START;
-                if !tick_announced {
-                    println!(
-                        "linggan worker: patrol tick every {}s",
-                        TICK_INTERVAL.as_secs()
-                    );
-                    tick_announced = true;
-                }
-                let database = database
-                    .as_ref()
-                    .expect("a ready probe always has a connection behind it");
-                // 就绪这件事写进心跳：进程被杀掉时，日志没了，心跳里那行还在。
-                if let Err(error) = record_readiness(database, &readiness).await {
-                    println!("linggan worker: cannot record readiness: {error}");
-                }
-                // Only a ready worker can start the independent discovery clock.
-                if discovery_task.is_none() {
-                    discovery_task = Some(tokio::spawn(discovery::run(database.clone(), domain_ref)));
-                }
-                run_collection_tick(database, domain_ref).await;
-                ticker.tick().await;
-            }
-        } => {},
+        _ = run_patrol_loop(
+            &url,
+            domain_ref,
+            &stop,
+            &mut ticker,
+            &mut database,
+            &mut maintenance,
+            &mut discovery_task,
+        ) => {},
     }
 
     stop.send_replace(true);
@@ -160,6 +100,91 @@ async fn main() -> ExitCode {
             eprintln!("linggan worker: database_unverified_at_shutdown");
             ExitCode::FAILURE
         }
+    }
+}
+
+async fn run_patrol_loop(
+    url: &str,
+    domain_ref: Option<uuid::Uuid>,
+    stop: &tokio::sync::watch::Sender<bool>,
+    ticker: &mut tokio::time::Interval,
+    database: &mut Option<Database>,
+    maintenance: &mut Option<MaintenanceTask>,
+    discovery_task: &mut Option<tokio::task::JoinHandle<()>>,
+) {
+    // 只在状态**变化**时说话：持续故障每分钟重复一行会把日志变成噪音，而噪音里看不见变化。
+    let mut announced: Option<&'static str> = None;
+    let mut tick_announced = false;
+    let mut retry_after = READINESS_RETRY_START;
+
+    loop {
+        let readiness = observe_readiness(url, database).await;
+        if maintenance.is_none()
+            && let Some(connection) = database.as_ref()
+        {
+            if record_scheduler_started(connection, uuid::Uuid::new_v4())
+                .await
+                .is_err()
+            {
+                eprintln!("linggan worker: scheduler_identity_unavailable");
+            }
+            *maintenance = Some(tokio::spawn(maintenance::run(
+                connection.clone(),
+                stop.subscribe(),
+            )));
+        }
+        if !readiness.is_ready() {
+            if announced != Some(readiness.state.code()) {
+                println!(
+                    "linggan worker: not ready ({}{}); no work is claimed until this clears",
+                    readiness.state.code(),
+                    readiness
+                        .detail
+                        .as_deref()
+                        .map(|detail| format!(": {detail}"))
+                        .unwrap_or_default(),
+                );
+                emit_readiness(&readiness);
+                announced = Some(readiness.state.code());
+            }
+            // 未就绪同样要落心跳，而且是**每轮都落**：日志只在状态变化时说话（上面那句），
+            // 但心跳那一行是「最后一次判定」——只写第一次，`readiness_checked_at` 会永远停在
+            // 故障开始的那一刻，读它的人分不清「现在还接不了活」和「这台机器说完那句话就死了」。
+            // 连不上数据库时 `database` 还是 None，没有可写之处：那种情况由 `/health` 说。
+            if let Some(connection) = database.as_ref()
+                && let Err(error) = record_readiness(connection, &readiness).await
+            {
+                println!("linggan worker: cannot record readiness: {error}");
+            }
+            tokio::time::sleep(retry_after).await;
+            retry_after = next_readiness_retry(retry_after);
+            continue;
+        }
+        if let Some(previous) = announced.take() {
+            println!("linggan worker: ready again (was {previous}); resuming work");
+            emit_readiness(&readiness);
+        }
+        retry_after = READINESS_RETRY_START;
+        if !tick_announced {
+            println!(
+                "linggan worker: patrol tick every {}s",
+                TICK_INTERVAL.as_secs()
+            );
+            tick_announced = true;
+        }
+        let connection = database
+            .as_ref()
+            .expect("a ready probe always has a connection behind it");
+        // 就绪这件事写进心跳：进程被杀掉时，日志没了，心跳里那行还在。
+        if let Err(error) = record_readiness(connection, &readiness).await {
+            println!("linggan worker: cannot record readiness: {error}");
+        }
+        // Only a ready worker can start the independent discovery clock.
+        if discovery_task.is_none() {
+            *discovery_task = Some(tokio::spawn(discovery::run(connection.clone(), domain_ref)));
+        }
+        run_collection_tick(connection, domain_ref).await;
+        ticker.tick().await;
     }
 }
 

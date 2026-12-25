@@ -27,8 +27,6 @@ pub enum CollectionControlSurfaceRead {
 
 #[derive(Debug, Clone)]
 pub struct CollectionControlSurfaceProjection {
-    #[cfg(test)]
-    pub works: Vec<FrozenWorkView>,
     pub runtime_lanes: Vec<RuntimeLaneControlView>,
     pub runtime_resources: Vec<RuntimeResourceView>,
 }
@@ -90,13 +88,10 @@ pub struct RuntimeResourceView {
 
 pub async fn read_collection_control_surface(
     database: &Database,
-    _limit: i64,
 ) -> Result<CollectionControlSurfaceRead, sqlx::Error> {
     if !collection_control_schema_is_ready(database).await? {
         return Ok(CollectionControlSurfaceRead::SchemaUnavailable);
     }
-    #[cfg(test)]
-    let works = read_frozen_works(database, _limit.clamp(1, 100)).await?;
     let runtime_resources = read_runtime_resources(database).await?;
     let governance_enabled = collection_governance_enabled();
     let runtime_lanes = if governance_enabled {
@@ -111,8 +106,6 @@ pub async fn read_collection_control_surface(
     };
     Ok(CollectionControlSurfaceRead::Ready(
         CollectionControlSurfaceProjection {
-            #[cfg(test)]
-            works,
             runtime_lanes,
             runtime_resources,
         },
@@ -469,17 +462,19 @@ mod tests {
         .await
         .expect("the synthetic multi-task Work is stored");
 
-        let projection = read_collection_control_surface(&database, 100)
-            .await
-            .expect("the control projection reads");
-        let CollectionControlSurfaceRead::Ready(projection) = projection else {
-            panic!("the complete isolated schema must be ready");
+        assert!(matches!(
+            read_collection_control_surface(&database).await.unwrap(),
+            CollectionControlSurfaceRead::Ready(_)
+        ));
+        let CollectionTaskControlRead::Ready(before) =
+            read_task_control_surface(&database, 100).await.unwrap()
+        else {
+            panic!("task schema must be ready");
         };
         let work_ref = Uuid::parse_str("a8000000-0000-4000-8000-000000000001").unwrap();
         let first_task = Uuid::parse_str("a6000000-0000-4000-8000-000000000001").unwrap();
         let second_task = Uuid::parse_str("a7000000-0000-4000-8000-000000000001").unwrap();
-        let works = projection
-            .works
+        let works = before
             .iter()
             .filter(|work| work.work_order_ref == work_ref)
             .collect::<Vec<_>>();
@@ -487,26 +482,16 @@ mod tests {
         assert_eq!(works[0].task_id, Some(first_task));
         assert_eq!(works[1].task_id, Some(second_task));
 
-        let CollectionTaskControlRead::Ready(task_projection) =
-            read_task_control_surface(&database, 100).await.unwrap()
-        else {
-            panic!("task schema must be ready");
-        };
-        assert_eq!(task_projection, projection.works);
         // An unrelated Runtime credential read cannot erase Tasks' frozen Work facts.
         sqlx::raw_sql("ALTER TABLE installation_credential RENAME COLUMN activated_at TO runtime_only_unavailable")
             .execute(database.pool()).await.unwrap();
-        assert!(
-            read_collection_control_surface(&database, 100)
-                .await
-                .is_err()
-        );
+        assert!(read_collection_control_surface(&database).await.is_err());
         let CollectionTaskControlRead::Ready(task_projection) =
             read_task_control_surface(&database, 100).await.unwrap()
         else {
             panic!("the bounded task read remains ready");
         };
-        assert_eq!(task_projection, projection.works);
+        assert_eq!(task_projection, before);
         let current_tasks = task_projection
             .iter()
             .filter(|work| work.work_order_ref == work_ref)
