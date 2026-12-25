@@ -1362,6 +1362,36 @@ async fn planned_offboarding_requires_all_recipients_and_commits_once() {
     let request_id = Uuid::new_v4();
     let plan = json!({"requestId":request_id, "expectedVersion":1, "reason":"合成交接",
         "assignments":[assignment(0,first),assignment(1,second)]});
+    // Reject the audit write after session revocation, the receipt and the owner update.
+    // Only this disposable schema sees the constraint. Retrying the same ID must still work.
+    sqlx::query(
+        "ALTER TABLE linggan_ops_account_responsibility_change ADD CONSTRAINT proof_reject_handover
+         CHECK (deactivation_request_ref IS NULL) NOT VALID",
+    )
+    .execute(database.pool())
+    .await
+    .unwrap();
+    let (status, failure) = post(app.clone(), &path, Some(&admin_cookie), plan.clone()).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{failure}");
+    assert_eq!(failure["code"], "ops_auth_unavailable");
+    let (status, unchanged) = get(
+        app.clone(),
+        "/api/local/ops/accounts",
+        Some(&departing_cookie),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(unchanged["total"], 2);
+    let stored: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM linggan_ops_member_deactivation_request WHERE request_ref=$1)",
+    )
+    .bind(request_id)
+    .fetch_one(database.pool())
+    .await
+    .unwrap();
+    assert!(!stored);
+    sqlx::query("ALTER TABLE linggan_ops_account_responsibility_change DROP CONSTRAINT proof_reject_handover")
+        .execute(database.pool()).await.unwrap();
     let (status, receipt) = post(app.clone(), &path, Some(&admin_cookie), plan.clone()).await;
     assert_eq!(status, StatusCode::OK, "{receipt}");
     assert_eq!(receipt["transfers"].as_array().unwrap().len(), 2);

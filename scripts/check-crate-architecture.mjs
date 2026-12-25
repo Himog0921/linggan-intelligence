@@ -67,8 +67,8 @@ const CATCH_ALL_DIRS = new Set(['common', 'utils', 'helpers']);
 // Post-ablation failure-mode lint: quota budgets must never fabricate remaining capacity or completion ratios.
 const FORBIDDEN_QUOTA_REMAINDER_IDS = /\b(?:quota_remaining|remaining_quota|quota_completion_pct|quota_completion_ratio)\b/;
 
-// WP-P2B / ARCH-01 ratchet baseline (WP-P2C API cleanup): 29 production files, 215 explicit
-// sqlx::query / sqlx::query_as / sqlx::query_scalar calls (82 + 46 + 87).
+// WP-P2B / ARCH-01 ratchet baseline (WP-P3B team transactions): 24 production files, 145 explicit
+// sqlx::query / sqlx::query_as / sqlx::query_scalar calls (49 + 28 + 68).
 // New production files in apps/api/src must not add direct SQL; lower limits as modules migrate.
 export const API_DIRECT_SQL_BASELINE = Object.freeze({
   'apps/api/src/local_web.rs': 4,
@@ -88,14 +88,9 @@ export const API_DIRECT_SQL_BASELINE = Object.freeze({
   'apps/api/src/local_web/note_jobs/targets.rs': 5,
   'apps/api/src/local_web/note_jobs/worker.rs': 4,
   'apps/api/src/local_web/ops_api.rs': 3,
-  'apps/api/src/local_web/ops_auth.rs': 25,
-  'apps/api/src/local_web/ops_auth/access.rs': 8,
-  'apps/api/src/local_web/ops_auth/administration.rs': 14,
-  'apps/api/src/local_web/ops_auth/cli.rs': 8,
-  'apps/api/src/local_web/ops_auth/offboarding.rs': 13,
   'apps/api/src/local_web/ops_imported_account_device.rs': 3,
   'apps/api/src/local_web/ops_imported_account_status.rs': 3,
-  'apps/api/src/local_web/ops_native_api.rs': 35,
+  'apps/api/src/local_web/ops_native_api.rs': 33,
   'apps/api/src/local_web/ops_publication_operator_edit.rs': 7,
   'apps/api/src/local_web/ops_sync_api.rs': 14,
   'apps/api/src/local_web/research_dossier.rs': 5,
