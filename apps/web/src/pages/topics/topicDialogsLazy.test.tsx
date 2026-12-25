@@ -118,11 +118,59 @@ describe("TopicsPage lazy dialog loading and error recovery", () => {
 
     const dialog = within(await screen.findByRole("dialog"));
     expect(await dialog.findByText("弹窗界面未能载入")).toBeVisible();
+    expect(dialog.queryByText(/chunk download failed/)).toBeNull();
     // Main page stays intact behind the dialog.
     expect(screen.getByRole("button", { name: "合成材料 0" })).toBeInTheDocument();
 
     await userEvent.click(dialog.getByRole("button", { name: "重试" }));
     expect(loader).toHaveBeenCalledTimes(2);
     expect(await dialog.findByLabelText("查找备选")).toBeVisible();
+  });
+
+  it("弹窗渲染失败时保留标题、关闭入口和主页面，并能原地重试", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const mod = await import("./topicDialogs");
+    let broken = true;
+    renderTopics(async () => ({
+      ...mod,
+      createTopicDialogs(context) {
+        const dialogs = mod.createTopicDialogs(context);
+        return {
+          ...dialogs,
+          savedDialog() {
+            if (broken) throw new Error("synthetic render failure");
+            return dialogs.savedDialog();
+          },
+        };
+      },
+    }));
+    await screen.findByRole("button", { name: "合成材料 0" });
+    const trigger = screen.getByRole("button", { name: "我的备选" });
+    await userEvent.click(trigger);
+    const dialog = within(await screen.findByRole("dialog"));
+    expect(await dialog.findByText(/「主题弹窗」暂时未能显示/)).toBeVisible();
+    expect(dialog.getByRole("heading", { name: "我的备选" })).toBeVisible();
+    expect(trigger).toBeInTheDocument();
+    broken = false;
+    await userEvent.click(dialog.getByRole("button", { name: "重试显示" }));
+    expect(await dialog.findByLabelText("查找备选")).toBeVisible();
+    await userEvent.click(dialog.getByRole("button", { name: "关闭对话框，保留研究任务" }));
+    await waitFor(() => expect(trigger).toHaveFocus());
+  });
+
+  it("主题快照未返回时，研究进度弹窗仍可重试加载", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (path: string) =>
+      path.includes("/topic-map/summary") ? new Promise<Response>(() => {}) : jsonResponse(defaultRead(path)),
+    ));
+    const loader = vi.fn<TopicDialogsLoader>()
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockImplementation(() => import("./topicDialogs"));
+    renderTopics(loader);
+    await userEvent.click(await screen.findByRole("button", { name: "研究进度" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    await userEvent.click(await dialog.findByRole("button", { name: "重试" }));
+    expect(loader).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(dialog.queryByText("正在加载弹窗内容…")).toBeNull());
+    expect(dialog.queryByText("弹窗界面未能载入")).toBeNull();
   });
 });

@@ -1,5 +1,6 @@
 import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { lazyPanel } from './lazyPanel';
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MaterialDeskLoadBoundary, PanelLoadBoundary } from './PageLoadFailure';
@@ -93,4 +94,21 @@ describe('PanelLoadBoundary and MaterialDeskLoadBoundary', () => {
     expect(screen.getByRole('button', { name: '重试显示' })).toBeVisible();
     expect(screen.getByRole('button', { name: '重新加载页面' })).toBeVisible();
   });
+});
+
+it('面板首次下载失败后，重试重新请求模块且不重置旁边的草稿', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  const load = vi.fn(async () => ({ default: () => <p>面板已载入</p> }))
+    .mockRejectedValueOnce(new Error('synthetic download failure'));
+  const DeferredPanel = lazyPanel(load, <p>正在打开…</p>);
+  render(<>
+    <input aria-label="本地编辑" />
+    <PanelLoadBoundary preserveEditor><DeferredPanel /></PanelLoadBoundary>
+  </>);
+  const draft = screen.getByLabelText('本地编辑');
+  await userEvent.type(draft, '保留草稿');
+  await userEvent.click(await screen.findByRole('button', { name: '重试显示' }));
+  expect(await screen.findByText('面板已载入')).toBeVisible();
+  expect(load).toHaveBeenCalledTimes(2);
+  expect(draft).toHaveValue('保留草稿');
 });

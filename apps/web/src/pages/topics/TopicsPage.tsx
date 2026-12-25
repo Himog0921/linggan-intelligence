@@ -152,6 +152,10 @@ function useTreeNavigation(root: RefObject<HTMLDivElement | null>, version: numb
   return peek;
 }
 
+function TopicDialogBody({ engine }: { engine: ReturnType<typeof createTopicEngine> }) {
+  return engine.dialogBody();
+}
+
 export function TopicsPage({
   loadTopicDialogs,
 }: {
@@ -324,9 +328,11 @@ export function TopicsPage({
                 engine.onSubmit(event);
               }}
             >
-              <PanelLoadBoundary panelName="主题弹窗" resetKey={currentDialog.type}>
-                {engine.getDialogContent()}
-              </PanelLoadBoundary>
+              {engine.getDialogContent(
+                <PanelLoadBoundary panelName="主题弹窗">
+                  <TopicDialogBody engine={engine} />
+                </PanelLoadBoundary>,
+              )}
             </dialog>
           ) : null}
         </div>

@@ -1,10 +1,11 @@
 import type { ResearchRequestState, ResearchSubmission } from "./TopicResearchFlow";
+import { retryableImport } from "../../app/retryableImport";
 import { WORKBENCH_PATH } from "../../app/pages";
 import { decode, str } from "../../shared/decode";
 import { IntelligenceIcon } from "../../shared/IntelligenceIcon";
 import { parseTopicProgress, type TopicProgress } from "./topicResearchModel";
 import type { ChangeEvent, FormEvent, KeyboardEvent, ToggleEvent } from "react";
-import { Fragment } from "react";
+import { Fragment, type ReactNode } from "react";
 import { ApiError, isRecord } from "../../shared/api";
 import { attributes } from "./elementProps";
 import { researchCoverage } from "./sourceViews";
@@ -56,6 +57,7 @@ import { topicRequest } from "./topicRequest";
 import type * as T from "./types";
 type TopicDialogsModule = typeof import("./topicDialogs");
 export type TopicDialogsLoader = () => Promise<TopicDialogsModule>;
+const importTopicDialogs = retryableImport("topicDialogs", () => import("./topicDialogs"));
 const SYNC_DIALOGS = new Set<T.DialogKind>(["definition", "method"]);
 
 export function createTopicEngine(
@@ -63,7 +65,7 @@ export function createTopicEngine(
   options: { loadTopicDialogs?: TopicDialogsLoader } = {},
 ) {
   const loadTopicDialogs: TopicDialogsLoader =
-    options.loadTopicDialogs ?? (() => import("./topicDialogs"));
+    options.loadTopicDialogs ?? importTopicDialogs;
   let disposed = false,
     revision = 0,
     dialogFeedbackText = "";
@@ -548,13 +550,11 @@ export function createTopicEngine(
   let topicDialogs: ReturnType<TopicDialogsModule["createTopicDialogs"]> | null = null;
   let topicDialogsPromise: Promise<void> | null = null;
   let topicDialogsState: "idle" | "loading" | "ready" | "error" = "idle";
-  let topicDialogsError = "";
   function ensureTopicDialogs(forceRetry = false) {
     if (topicDialogs) return;
     if (topicDialogsPromise) return;
     if (topicDialogsState === "error" && !forceRetry) return;
     topicDialogsState = "loading";
-    topicDialogsError = "";
     if (forceRetry) notify();
     topicDialogsPromise = loadTopicDialogs()
       .then((mod) => {
@@ -563,9 +563,8 @@ export function createTopicEngine(
         topicDialogsPromise = null;
         if (!disposed) notify();
       })
-      .catch((caughtError) => {
+      .catch(() => {
         topicDialogsState = "error";
-        topicDialogsError = caught(caughtError).message || "弹窗界面未能载入，请检查网络后重试。";
         topicDialogsPromise = null;
         if (!disposed) notify();
       });
@@ -1063,7 +1062,7 @@ export function createTopicEngine(
     dialogRevision++;
     notify();
   }
-  function getDialogContent() {
+  function getDialogContent(body: ReactNode) {
     if (!dialogState) return null;
     const { type } = dialogState;
     const names = {
@@ -1110,7 +1109,7 @@ export function createTopicEngine(
           </div>
         </div>
         <div data-topic-dialog-body="" className={cls("lgi-tm-dialog-body")}>
-          {dialogBody()}
+          {body}
         </div>
         <div
           className={cls("lgi-tm-dialog-feedback")}
@@ -1232,7 +1231,7 @@ export function createTopicEngine(
       if (topicDialogsState === "error")
         return (
           <>
-            {empty("弹窗界面未能载入", topicDialogsError || "请检查网络后重试。")}
+            {empty("弹窗界面未能载入", "请检查网络后重试。")}
             {btn("重试", "dialog-module-retry")}
           </>
         );
@@ -1960,6 +1959,10 @@ export function createTopicEngine(
       dialogBack();
       return;
     }
+    if (action === "dialog-module-retry") {
+      ensureTopicDialogs(true);
+      return;
+    }
     const currentSnapshot = snapshot;
     if (!currentSnapshot) return;
     if (action === "load-next-materials") {
@@ -2586,10 +2589,6 @@ export function createTopicEngine(
       await openCapture(state.topicRef, id);
       return;
     }
-    if (action === "dialog-module-retry") {
-      ensureTopicDialogs(true);
-      return;
-    }
     if (action === "dialog-retry") {
       if (!SYNC_DIALOGS.has(requireDialog().type) && topicDialogsState === "error") {
         ensureTopicDialogs(true);
@@ -2749,6 +2748,7 @@ export function createTopicEngine(
     },
     getContent,
     getDialogContent,
+    dialogBody,
     getContextActions: () => (
       <>
         {mutationRetry()}
