@@ -74,7 +74,9 @@ export function normalizeCandidates(candidates = []) {
 
 export function mediaFilename(filename, mimeType) {
   const ext = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp',
-    'image/gif': 'gif', 'image/avif': 'avif', 'video/mp4': 'mp4', 'video/webm': 'webm' }[
+    'image/gif': 'gif', 'image/avif': 'avif', 'video/mp4': 'mp4', 'video/webm': 'webm',
+    'audio/mpeg': 'mp3', 'audio/mp3': 'mp3', 'audio/mp4': 'm4a', 'audio/aac': 'aac',
+    'audio/ogg': 'ogg', 'audio/wav': 'wav', 'audio/x-m4a': 'm4a' }[
     String(mimeType || '').split(';')[0].trim().toLowerCase()
   ];
   return ext ? filename.replace(/\.[a-z0-9]{2,5}$/i, '.' + ext) : filename;

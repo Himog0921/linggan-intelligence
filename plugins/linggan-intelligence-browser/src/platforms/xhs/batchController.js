@@ -56,6 +56,7 @@ import {
 } from './batchShared.js';
 import { BaseBatchController } from '../../shared/baseBatchController.js';
 import { readXhsSsrNoteDetailMap } from './ssrNoteMap.js';
+import { resolveXhsProfileFeedSelector } from './pageDetector.js';
 export { BatchCommentController } from './batchCommentController.js';
 
 function firstText(value) {
@@ -394,7 +395,7 @@ export class BatchNoteController extends BaseBatchController {
     // 先做作者身份前置校验，避免走到正式采集和任务记录创建
     this._containerSelector = this._getContainerSelector(mode);
     this._mode = mode;
-    this._allowNavigationFallback = mode !== COLLECT_MODE.PROFILE;
+    this._allowNavigationFallback = this._containerSelector !== '#userPostedFeeds';
     const targetCheck = checkXhsAuthorMonitorTarget(this.monitorMeta, { mode });
     if (!targetCheck.ok && targetCheck.code === 'target_mismatch') {
       const error = createTargetMismatchError(targetCheck);
@@ -573,7 +574,7 @@ export class BatchNoteController extends BaseBatchController {
           : await discoverWithScroll(this._containerSelector, 10, {
             expectedCount: this.targetNoteId ? 1 : count,
           });
-      } else if (this.surfaceOnly && mode === COLLECT_MODE.PROFILE) {
+      } else if (this.surfaceOnly && mode === COLLECT_MODE.PROFILE && this._containerSelector === '#userPostedFeeds') {
         const profileApiNotes = await discoverProfileSurfaceNotesFromApi({
           expectedCount: this.targetNoteId ? 1 : count,
           currentUrl: window.location.href,
@@ -1716,7 +1717,7 @@ export class BatchNoteController extends BaseBatchController {
       case COLLECT_MODE.SEARCH:
         return '.feeds-container';
       case COLLECT_MODE.PROFILE:
-        return '#userPostedFeeds';
+        return resolveXhsProfileFeedSelector();
       case COLLECT_MODE.FAVORITE:
         return '.feeds-container:not(#userPostedFeeds)';
       default:

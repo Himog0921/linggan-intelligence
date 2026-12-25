@@ -4,7 +4,14 @@ import { mediaFilename, downloadBlob, basenameFromPath } from './mediaDownloadUt
 // error body, or the beginning of a range response from an entire video.
 export async function validateMedia(blob, kind) {
   const video = ['video', 'live_photo'].includes(kind);
+  const audio = kind === 'audio';
   const type = blob?.type?.split(';')[0]?.toLowerCase();
+  if (audio) {
+    if (!blob?.size || (!type?.startsWith('audio/') && type !== 'application/octet-stream' && type !== 'video/mp4')) {
+      throw new Error('音频资源类型不符或文件为空');
+    }
+    return '音频可读';
+  }
   if (!blob?.size || !type?.startsWith(video ? 'video/' : 'image/')) throw new Error('资源类型不符或文件为空');
   if (!video) {
     const decoded = await createImageBitmap(blob);

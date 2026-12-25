@@ -13,6 +13,7 @@ import { cleanDisplayBodyText, getHashtagsForItem, normalizeUrl } from '../utils
 import { LINGGAN_ORIGIN, PUBLIC_BROWSER_ORIGIN } from '../../linggan/browserConfig.js';
 import { LINGGAN_RUNTIME_ACTION } from '../../linggan/runtimeActions.js';
 import NeoSelect from '../../shared/NeoSelect.jsx';
+import { computeEngagementRatios, formatRatioPercent } from '../../shared/engagementMetrics.js';
 
 const CLOCK = new Intl.DateTimeFormat('sv-SE', {
   timeZone: 'Asia/Shanghai',
@@ -75,6 +76,7 @@ export default function WorkDetailDrawer({
   onMetaUpdated,
   onNotify,
   onPushNote,
+  onDeepenNote,
 }) {
   const [tab, setTab] = useState('content');
   const [data, setData] = useState(null);
@@ -84,6 +86,7 @@ export default function WorkDetailDrawer({
   const [tagInput, setTagInput] = useState('');
   const [memoDraft, setMemoDraft] = useState('');
   const [pushing, setPushing] = useState(false);
+  const [deepening, setDeepening] = useState(false);
 
   useEffect(() => {
     if (!noteId) {
@@ -128,6 +131,7 @@ export default function WorkDetailDrawer({
   const url = normalizeUrl(note?.url || note?.canonicalUrl || '');
   const isSeed = isNoteSeed(note);
   const isScheduled = Boolean(note?.externalTaskId || note?.triggerSource === 'scheduled');
+  const ratios = note ? computeEngagementRatios(note) : { collectToLikeRatio: null, commentToLikeRatio: null };
 
   const handleCopyMarkdown = async () => {
     if (!data?.note) return;
@@ -207,6 +211,16 @@ export default function WorkDetailDrawer({
     }
   };
 
+  const handleDeepenNote = async () => {
+    if (!note || isSeed || deepening) return;
+    setDeepening(true);
+    try {
+      await onDeepenNote?.(note);
+    } finally {
+      setDeepening(false);
+    }
+  };
+
   return (
     <div className="ux-drawer-overlay" onClick={onClose}>
       <aside className="ux-drawer" role="dialog" aria-label="作品详情" onClick={(e) => e.stopPropagation()}>
@@ -221,9 +235,22 @@ export default function WorkDetailDrawer({
               复制 MD
             </button>
             {!PUBLIC_BROWSER_ORIGIN && note && (
-              <button type="button" className="toolbar-btn ux-mini-btn" disabled={isSeed || pushing} title={isSeed ? '请先采集作品详情' : undefined} onClick={() => void handleSelectivePush()}>
-                {pushing ? '推送中…' : '推送 Linggan'}
-              </button>
+              <>
+                <button type="button" className="toolbar-btn ux-mini-btn" disabled={isSeed || pushing} title={isSeed ? '请先采集作品详情' : undefined} onClick={() => void handleSelectivePush()}>
+                  {pushing ? '推送中…' : '推送 Linggan'}
+                </button>
+                {onDeepenNote && (
+                  <button
+                    type="button"
+                    className="toolbar-btn ux-mini-btn"
+                    disabled={isSeed || deepening}
+                    title={isSeed ? '请先采集作品详情' : '推送正文并提交图片/视频到本机 Linggan 做 OCR / 语音转写'}
+                    onClick={() => void handleDeepenNote()}
+                  >
+                    {deepening ? '入队中…' : '深化解析'}
+                  </button>
+                )}
+              </>
             )}
             {url && (
               <a className="toolbar-btn ux-mini-btn" href={url} target="_blank" rel="noopener noreferrer">原页</a>
@@ -263,11 +290,13 @@ export default function WorkDetailDrawer({
             <>
               {tab === 'content' && (
                 <div className="ux-drawer-section">
-                  <div className="ux-metric-grid">
+                  <div className="ux-metric-grid ux-metric-grid--six">
                     <div><span>点赞</span><strong className="ux-num">{formatCount(note.likes)}</strong></div>
                     <div><span>收藏</span><strong className="ux-num">{formatCount(note.collects)}</strong></div>
                     <div><span>评论</span><strong className="ux-num">{formatCount(notePublicCommentCount(note))}</strong></div>
                     <div><span>分享</span><strong className="ux-num">{formatCount(note.shares ?? note.shareCount)}</strong></div>
+                    <div><span>藏赞比</span><strong className="ux-num">{formatRatioPercent(ratios.collectToLikeRatio)}</strong></div>
+                    <div><span>评赞比</span><strong className="ux-num">{formatRatioPercent(ratios.commentToLikeRatio)}</strong></div>
                   </div>
 
                   <div className="ux-meta-line">
@@ -342,9 +371,16 @@ export default function WorkDetailDrawer({
 
                   <div className="ux-drawer-box">
                     <div className="ux-drawer-box-head">
-                      <h3>媒体（{images.length} 图{note.type === 'video' ? ' · 含视频' : ''}）</h3>
+                      <h3>
+                        媒体（{images.length} 图{note.type === 'video' ? ' · 含视频' : ''}{note.audioUrl ? ' · 含原声' : ''}）
+                      </h3>
                       <button type="button" className="toolbar-btn primary ux-mini-btn" onClick={() => onDownloadMedia?.(note)}>下载媒体</button>
                     </div>
+                    {note.musicTitle && (
+                      <div className="ux-muted" style={{ marginBottom: 8 }}>
+                        原声：{note.musicTitle}{note.musicAuthor ? ` · ${note.musicAuthor}` : ''}
+                      </div>
+                    )}
                     {images.length > 0 ? (
                       <div className="ux-media-strip">
                         {images.map((src, idx) => (

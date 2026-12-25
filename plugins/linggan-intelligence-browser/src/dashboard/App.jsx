@@ -18,6 +18,29 @@ import {
   formatMultiNoteMarkdown,
   formatNoteMarkdown,
 } from '../shared/markdownExport.js';
+import {
+  computeEngagementRatios,
+  isHighCollectRatio,
+  isHighCommentRatio,
+  isCommentsComplete,
+  compareByNullableDesc,
+} from '../shared/engagementMetrics.js';
+import {
+  MEDIA_NAMING_PRESETS,
+  readMediaNamingTemplate,
+  renderMediaNamingPattern,
+  writeMediaNamingTemplate,
+} from '../shared/mediaNaming.js';
+import {
+  buildAiContextPackZip,
+  buildOfflineHtmlReportZip,
+} from '../shared/reportPackExport.js';
+import {
+  BROWSE_RADAR_ENABLED_KEY,
+  BROWSE_RADAR_ITEMS_KEY,
+} from '../shared/browseRadar.js';
+import { fetchMediaCandidate } from '../linggan/mediaTransferRuntime.js';
+import { downloadBlob } from '../content/mediaDownloadUtils.js';
 import { isQuestionComment } from '../shared/commentLens.js';
 import WorkDetailDrawer from './components/WorkDetailDrawer.jsx';
 import GalleryView from './components/GalleryView.jsx';
@@ -81,6 +104,7 @@ function getMediaDownloadOptions(item = {}) {
   const imageCount = imageGroups.filter(hasMediaValue).length;
   const liveCount = Array.isArray(item.livePhotoStreams) ? item.livePhotoStreams.filter(hasMediaValue).length : 0;
   const hasVideo = hasMediaValue([item.videoStreams, item.videoDownloadUrl, item.videoPlayUrl, item.video]);
+  const hasAudio = hasMediaValue([item.audioUrl, item.musicUrl, item.audioDownloadUrl]);
   const isVideo = String(item.type || '').trim() === 'video' || hasVideo;
   const hasCover = hasMediaValue([
     item.cover,
@@ -97,6 +121,7 @@ function getMediaDownloadOptions(item = {}) {
   }
   if (liveCount > 0) options.push({ value: 'live', label: '下载 Live', count: liveCount });
   if (hasVideo) options.push({ value: 'video', label: '下载视频', count: 1 });
+  if (hasAudio) options.push({ value: 'audio', label: '下载原声音频', count: 1 });
   return options;
 }
 
@@ -154,6 +179,13 @@ export default function App() {
   const [viewMode, setViewMode] = useState(() => {
     try { return localStorage.getItem('lgboom_view_mode') || 'table'; } catch { return 'table'; }
   });
+  const [galleryDensity, setGalleryDensity] = useState(() => {
+    try { return localStorage.getItem('lgboom_gallery_density') || 'comfortable'; } catch { return 'comfortable'; }
+  });
+  const [namingTemplate, setNamingTemplate] = useState(() => readMediaNamingTemplate());
+  const [radarEnabled, setRadarEnabled] = useState(false);
+  const [radarItems, setRadarItems] = useState([]);
+  const [radarSelected, setRadarSelected] = useState(new Set());
   const [activeProject, setActiveProject] = useState('all');
   const [smartFilter, setSmartFilter] = useState('all');
   const [projects, setProjects] = useState([]);
@@ -177,6 +209,7 @@ export default function App() {
   const [mediaDownloadDialog, setMediaDownloadDialog] = useState({
     open: false,
     title: '',
+    note: null,
     options: [],
     selected: [],
     onConfirm: null,
@@ -250,10 +283,26 @@ export default function App() {
     }
   }, []);
 
+  const loadRadarState = useCallback(async () => {
+    try {
+      const res = await chrome?.runtime?.sendMessage?.({
+        action: LINGGAN_RUNTIME_ACTION.BROWSE_RADAR_ACTION,
+        op: 'status',
+      });
+      if (res?.success) {
+        setRadarEnabled(Boolean(res.enabled));
+        setRadarItems(Array.isArray(res.items) ? res.items : []);
+      }
+    } catch {
+      // keep existing radar state
+    }
+  }, []);
+
   useEffect(() => {
     loadData(currentTab);
     void loadWorkspaceMeta();
-  }, [currentTab, loadData, loadWorkspaceMeta]);
+    void loadRadarState();
+  }, [currentTab, loadData, loadWorkspaceMeta, loadRadarState]);
 
   useEffect(() => {
     let mounted = true;
@@ -270,8 +319,19 @@ export default function App() {
     readTaskLeaseSnapshot();
 
     const handleStorageChange = (changes, areaName) => {
-      if (areaName !== 'local' || !changes?.[TASK_LEASE_STORAGE_KEY]) return;
-      setIdleClaimSnapshot(loadIdleClaimSnapshot(changes[TASK_LEASE_STORAGE_KEY]?.newValue || null));
+      if (areaName !== 'local') return;
+      if (changes?.[TASK_LEASE_STORAGE_KEY]) {
+        setIdleClaimSnapshot(loadIdleClaimSnapshot(changes[TASK_LEASE_STORAGE_KEY]?.newValue || null));
+      }
+      if (changes?.[BROWSE_RADAR_ENABLED_KEY]) {
+        setRadarEnabled(changes[BROWSE_RADAR_ENABLED_KEY]?.newValue === true);
+      }
+      if (changes?.[BROWSE_RADAR_ITEMS_KEY]) {
+        const nextItems = Array.isArray(changes[BROWSE_RADAR_ITEMS_KEY]?.newValue)
+          ? changes[BROWSE_RADAR_ITEMS_KEY].newValue
+          : [];
+        setRadarItems(nextItems);
+      }
     };
 
     chrome?.storage?.onChanged?.addListener?.(handleStorageChange);
@@ -294,6 +354,9 @@ export default function App() {
     let gaps = 0;
     let seed = 0;
     let pendingMedia = 0;
+    let highCollect = 0;
+    let highComment = 0;
+    let commentsComplete = 0;
     for (const item of allData) {
       const id = String(item.noteId || '').trim();
       const pid = noteMetaMap[id]?.projectId || '';
@@ -309,9 +372,23 @@ export default function App() {
       if (getMediaDownloadOptions(item).length > 0 && (!item.mediaDownloadStatus || item.mediaDownloadStatus === '待下载' || item.mediaDownloadStatus === '失败')) {
         pendingMedia += 1;
       }
+      if (isHighCollectRatio(item)) highCollect += 1;
+      if (isHighCommentRatio(item)) highComment += 1;
+      if (isCommentsComplete(item)) commentsComplete += 1;
     }
-    return { all: allData.length, unassigned, gaps, seed, pendingMedia, byProject };
-  }, [allData, currentTab, noteMetaMap, projectMap]);
+    return {
+      all: allData.length,
+      unassigned,
+      gaps,
+      seed,
+      pendingMedia,
+      highCollect,
+      highComment,
+      commentsComplete,
+      radar: radarItems.length,
+      byProject,
+    };
+  }, [allData, currentTab, noteMetaMap, projectMap, radarItems.length]);
 
   // ===== 筛选数据 =====
   const filteredData = useMemo(() => {
@@ -343,6 +420,12 @@ export default function App() {
           if (!(getMediaDownloadOptions(item).length > 0 && (!item.mediaDownloadStatus || item.mediaDownloadStatus === '待下载' || item.mediaDownloadStatus === '失败'))) {
             return false;
           }
+        } else if (smartFilter === 'high_collect') {
+          if (!isHighCollectRatio(item)) return false;
+        } else if (smartFilter === 'high_comment') {
+          if (!isHighCommentRatio(item)) return false;
+        } else if (smartFilter === 'comments_complete') {
+          if (!isCommentsComplete(item)) return false;
         }
       }
       if (filterDate) {
@@ -371,6 +454,18 @@ export default function App() {
     }
     if (sortByTime === 'comments_desc') {
       return [...result].sort((a, b) => (notePublicCommentCount(b) ?? -1) - (notePublicCommentCount(a) ?? -1));
+    }
+    if (sortByTime === 'collect_ratio_desc') {
+      return [...result].sort((a, b) => compareByNullableDesc(
+        computeEngagementRatios(a).collectToLikeRatio,
+        computeEngagementRatios(b).collectToLikeRatio,
+      ));
+    }
+    if (sortByTime === 'comment_ratio_desc') {
+      return [...result].sort((a, b) => compareByNullableDesc(
+        computeEngagementRatios(a).commentToLikeRatio,
+        computeEngagementRatios(b).commentToLikeRatio,
+      ));
     }
     return sortByCreatedAt(result, sortByTime);
   }, [allData, searchKeyword, filterPlatform, filterSource, filterType, filterDate, sortByTime, currentTab, activeProject, smartFilter, noteMetaMap, projectMap]);
@@ -504,6 +599,7 @@ export default function App() {
     setMediaDownloadDialog({
       open: true,
       title: item?.title || item?.noteId || '媒体下载',
+      note: item || null,
       options,
       selected: options.map((option) => option.value),
       onConfirm: resolve,
@@ -529,6 +625,7 @@ export default function App() {
     setMediaDownloadDialog({
       open: false,
       title: '',
+      note: null,
       options: [],
       selected: [],
       onConfirm: null,
@@ -541,8 +638,9 @@ export default function App() {
     resolver({
       mediaTypes: selected,
       count: countSelectedMedia(options, selected),
+      namingTemplate,
     });
-  }, [mediaDownloadDialog]);
+  }, [mediaDownloadDialog, namingTemplate]);
 
   const idleClaimNotice = useMemo(
     () => formatLingganRuntimeNotice(idleClaimSnapshot),
@@ -595,6 +693,29 @@ export default function App() {
       showNotice(`已导出爆款清单（${rows.length} 条）。`, 'success');
       return;
     }
+    if (presetKey === 'offline_html_report' || presetKey === 'ai_context_pack') {
+      const targetNotes = (selectedNoteItems.length ? selectedNoteItems : filteredData).slice(0, 50);
+      if (!targetNotes.length) { showNotice('当前没有可导出的作品。', 'warning'); return; }
+      await withBusyAction(presetKey, async () => {
+        showNotice(`正在整理 ${targetNotes.length} 篇作品并打包本地图片…`, 'info');
+        const entries = await Promise.all(targetNotes.map((n) => getNoteAggregate(n.noteId)));
+        const valid = entries.filter((e) => e?.note);
+        const builder = presetKey === 'offline_html_report' ? buildOfflineHtmlReportZip : buildAiContextPackZip;
+        const pack = await builder(valid, {
+          fetchAsset: (candidates) => fetchMediaCandidate(candidates, fetch),
+          projectMap,
+          noteMetaMap,
+        });
+        downloadBlob(pack.blob, pack.filename);
+        const { notesCount, savedAssets, failedAssets } = pack.summary;
+        const label = presetKey === 'offline_html_report' ? '离线图文报告' : 'AI 知识包';
+        showNotice(
+          `已导出${label}（${notesCount} 篇 · 本地图片 ${savedAssets} 张${failedAssets > 0 ? ` · ${failedAssets} 张外链未拉取` : ''}）`,
+          failedAssets > 0 ? 'warning' : 'success',
+        );
+      });
+      return;
+    }
     if (presetKey === 'qa_comments') {
       const rows = (currentTab === 'comments' ? filteredData : []).filter((row) => isQuestionComment(row) || (Number(row.likes) || 0) >= 10);
       if (!rows.length) { showNotice('当前评论筛选下没有提问或高赞评论。', 'warning'); return; }
@@ -603,7 +724,7 @@ export default function App() {
       downloadFile(csv, `灵感_问答高赞评论_${Date.now()}.csv`, 'text/csv;charset=utf-8;');
       showNotice(`已导出 ${rows.length} 条提问与高赞评论。`, 'success');
     }
-  }, [selectedNoteItems, filteredData, currentTab, handleCopySelectedMarkdown, showNotice]);
+  }, [selectedNoteItems, filteredData, currentTab, handleCopySelectedMarkdown, showNotice, withBusyAction, projectMap, noteMetaMap]);
 
   const handleBulkAssignProject = useCallback(async (projectId) => {
     if (!selectedNoteItems.length) return;
@@ -632,6 +753,94 @@ export default function App() {
     });
   }, [selectedNoteItems, withBusyAction, showNotice]);
 
+  const handleDeepenNotesInLinggan = useCallback(async (notesToDeepen) => {
+    const list = Array.isArray(notesToDeepen) ? notesToDeepen : selectedNoteItems;
+    if (!list.length) return;
+    await withBusyAction('deepenNotes', async () => {
+      const res = await chrome.runtime.sendMessage({
+        action: LINGGAN_RUNTIME_ACTION.DEEPEN_NOTES_IN_LINGGAN,
+        noteIds: list.map((note) => note.noteId),
+      });
+      if (!res?.success) {
+        showNotice(res?.message || '送入深化解析失败。', 'warning');
+        return;
+      }
+      const parts = [];
+      if (res.detailQueued) parts.push(`正文 ${res.detailQueued} 篇入队`);
+      if (res.mediaSlotsQueued) parts.push(`媒体深化 ${res.mediaSlotsQueued} 篇（${res.mediaBytesQueued} 个素材待本机 OCR/转写）`);
+      if (!res.detailQueued && !res.mediaSlotsQueued && res.detailExisting) parts.push('已有交付记录');
+      if (res.rejected?.length) parts.push(`${res.rejected.length} 篇未入队：${res.rejected[0].reason}`);
+      showNotice(parts.join(' · ') || '已提交深化队列', res.rejected?.length ? 'warning' : 'success');
+    });
+  }, [selectedNoteItems, withBusyAction, showNotice]);
+
+  const handleToggleRadarEnabled = useCallback(async () => {
+    const res = await chrome?.runtime?.sendMessage?.({
+      action: LINGGAN_RUNTIME_ACTION.BROWSE_RADAR_ACTION,
+      op: 'setEnabled',
+      enabled: !radarEnabled,
+    }).catch(() => null);
+    if (res?.success) {
+      setRadarEnabled(Boolean(res.enabled));
+      showNotice(res.enabled ? '已开启浏览雷达（零额外请求，仅记录你打开的作品）' : '已关闭浏览雷达', 'info');
+    }
+  }, [radarEnabled, showNotice]);
+
+  const handlePromoteRadarItems = useCallback(async (noteIds) => {
+    const ids = Array.isArray(noteIds) ? noteIds : [...radarSelected];
+    if (!ids.length) {
+      showNotice('请先勾选要转入资料库的浏览记录。', 'warning');
+      return;
+    }
+    const res = await chrome?.runtime?.sendMessage?.({
+      action: LINGGAN_RUNTIME_ACTION.BROWSE_RADAR_ACTION,
+      op: 'promote',
+      noteIds: ids,
+    }).catch(() => null);
+    if (res?.success) {
+      setRadarSelected(new Set());
+      await Promise.all([loadRadarState(), loadData('notes')]);
+      const parts = [];
+      if (res.promoted) parts.push(`已转入 ${res.promoted} 篇（摘要）`);
+      if (res.skippedExisting) parts.push(`${res.skippedExisting} 篇资料库中已存在`);
+      showNotice(parts.join(' · ') || '已处理', 'success');
+    }
+  }, [radarSelected, loadRadarState, loadData, showNotice]);
+
+  const handleRemoveRadarItems = useCallback(async (noteIds) => {
+    const res = await chrome?.runtime?.sendMessage?.({
+      action: LINGGAN_RUNTIME_ACTION.BROWSE_RADAR_ACTION,
+      op: 'remove',
+      noteIds,
+    }).catch(() => null);
+    if (res?.success) {
+      setRadarSelected((prev) => {
+        const next = new Set(prev);
+        noteIds.forEach((id) => next.delete(id));
+        return next;
+      });
+      await loadRadarState();
+    }
+  }, [loadRadarState]);
+
+  const handleClearRadar = useCallback(async () => {
+    if (!radarItems.length) return;
+    const ok = await showConfirm({
+      title: '清空浏览暂存箱',
+      message: `确定清空全部 ${radarItems.length} 条浏览暂存记录吗？`,
+      detail: '不会影响正式资料库中的作品。',
+      confirmText: '清空暂存箱',
+    });
+    if (!ok) return;
+    await chrome?.runtime?.sendMessage?.({
+      action: LINGGAN_RUNTIME_ACTION.BROWSE_RADAR_ACTION,
+      op: 'clear',
+    }).catch(() => null);
+    setRadarSelected(new Set());
+    await loadRadarState();
+    showNotice('已清空浏览暂存箱', 'info');
+  }, [radarItems.length, showConfirm, loadRadarState, showNotice]);
+
   const handleDownloadNoteFromItem = useCallback(async (item) => {
     const noteId = String(item?.noteId || '').trim();
     if (!noteId) return;
@@ -648,6 +857,7 @@ export default function App() {
       const result = await runLocalAction(MSG.DOWNLOAD_NOTE_MEDIA, {
         noteId,
         mediaTypes: selection.mediaTypes,
+        namingTemplate: selection.namingTemplate || namingTemplate,
       }, { timeoutMs: 10 * 60 * 1000 });
       if (result?.success) {
         const s = result.summary || {};
@@ -666,6 +876,11 @@ export default function App() {
   const handleSwitchViewMode = useCallback((next) => {
     setViewMode(next);
     try { localStorage.setItem('lgboom_view_mode', next); } catch {}
+  }, []);
+
+  const handleSwitchGalleryDensity = useCallback((next) => {
+    setGalleryDensity(next);
+    try { localStorage.setItem('lgboom_gallery_density', next); } catch {}
   }, []);
 
   // ===== 导出 =====
@@ -1226,6 +1441,8 @@ export default function App() {
               { value: 'likes_desc', label: '点赞最高' },
               { value: 'collects_desc', label: '收藏最高' },
               { value: 'comments_desc', label: '评论最多' },
+              { value: 'collect_ratio_desc', label: '藏赞比最高' },
+              { value: 'comment_ratio_desc', label: '评赞比最高' },
             ] : []),
           ]}
           style={{ minWidth: '112px' }}
@@ -1238,10 +1455,20 @@ export default function App() {
           value={filterDate}
           onChange={(e) => changeFilter(setFilterDate, e.target.value)}
         />
-        {currentTab === 'notes' && (
+        {currentTab === 'notes' && smartFilter !== 'browse_radar' && (
           <div className="ux-view-toggle" role="group" aria-label="视图切换">
             <button type="button" className={`toolbar-btn${viewMode === 'table' ? ' primary' : ''}`} onClick={() => handleSwitchViewMode('table')}>表格</button>
             <button type="button" className={`toolbar-btn${viewMode === 'gallery' ? ' primary' : ''}`} onClick={() => handleSwitchViewMode('gallery')}>画廊</button>
+            {viewMode === 'gallery' && (
+              <button
+                type="button"
+                className="toolbar-btn"
+                title={galleryDensity === 'compact' ? '切换为舒适大卡' : '切换为紧凑网格'}
+                onClick={() => handleSwitchGalleryDensity(galleryDensity === 'compact' ? 'comfortable' : 'compact')}
+              >
+                {galleryDensity === 'compact' ? '大卡' : '紧凑'}
+              </button>
+            )}
           </div>
         )}
         <div className="toolbar-actions">
@@ -1272,14 +1499,25 @@ export default function App() {
                 {busyActions.copySelectedMd ? '复制中…' : '复制 MD'}
               </button>
               {!PUBLIC_BROWSER_ORIGIN && (
-                <button
-                  type="button"
-                  className="toolbar-btn primary"
-                  disabled={Boolean(busyActions.pushNotes)}
-                  onClick={() => void handlePushNotesToLinggan(selectedNoteItems)}
-                >
-                  {busyActions.pushNotes ? '推送中…' : '推送 Linggan'}
-                </button>
+                <>
+                  <button
+                    type="button"
+                    className="toolbar-btn primary"
+                    disabled={Boolean(busyActions.pushNotes)}
+                    onClick={() => void handlePushNotesToLinggan(selectedNoteItems)}
+                  >
+                    {busyActions.pushNotes ? '推送中…' : '推送 Linggan'}
+                  </button>
+                  <button
+                    type="button"
+                    className="toolbar-btn"
+                    title="推送正文并提交图片/视频到本机 Linggan 做 OCR / 语音转写"
+                    disabled={Boolean(busyActions.deepenNotes)}
+                    onClick={() => void handleDeepenNotesInLinggan(selectedNoteItems)}
+                  >
+                    {busyActions.deepenNotes ? '入队中…' : '深化解析'}
+                  </button>
+                </>
               )}
               <NeoSelect
                 ariaLabel="选中作品媒体"
@@ -1300,11 +1538,15 @@ export default function App() {
             <NeoSelect
               ariaLabel="场景导出"
               value=""
-              placeholder="场景导出"
-              disabled={loading}
+              placeholder={busyActions.offline_html_report || busyActions.ai_context_pack ? '打包中…' : '场景导出'}
+              disabled={loading || Boolean(busyActions.offline_html_report) || Boolean(busyActions.ai_context_pack)}
               menuAlign="right"
               options={[
-                ...(currentTab === 'notes' ? [{ value: 'viral_sheet', label: '爆款清单 CSV' }] : []),
+                ...(currentTab === 'notes' ? [
+                  { value: 'viral_sheet', label: '爆款清单 CSV' },
+                  { value: 'offline_html_report', label: '离线图文报告 (HTML+图)' },
+                  { value: 'ai_context_pack', label: 'AI 知识包 (Obsidian ZIP)' },
+                ] : []),
                 ...(currentTab === 'notes' && selectedCount > 0 ? [{ value: 'copy_selected_md', label: '选中 Markdown' }] : []),
                 ...(currentTab === 'comments' ? [{ value: 'qa_comments', label: '问答与高赞评论 CSV' }] : []),
               ]}
@@ -1400,7 +1642,98 @@ export default function App() {
         {loading && allData.length > 0 && (
           <div className="loading-more-bar">正在加载，全部读完后可导出</div>
         )}
-        {totalCount === 0 ? (
+        {currentTab === 'notes' && smartFilter === 'browse_radar' ? (
+          <div className="ux-radar-panel">
+            <div className="ux-radar-bar">
+              <div className="ux-radar-bar-left">
+                <span className={`ux-radar-dot${radarEnabled ? ' is-on' : ''}`} />
+                <strong>浏览雷达：{radarEnabled ? '已开启' : '已关闭'}</strong>
+                <span className="ux-muted">开启后自动暂存你打开过的详情页（零额外请求，与正式资料库隔离）</span>
+              </div>
+              <div className="ux-inline-row">
+                <button type="button" className={`toolbar-btn${radarEnabled ? '' : ' primary'}`} onClick={() => void handleToggleRadarEnabled()}>
+                  {radarEnabled ? '关闭雷达' : '开启雷达'}
+                </button>
+                {radarSelected.size > 0 && (
+                  <button type="button" className="toolbar-btn primary" onClick={() => void handlePromoteRadarItems()}>
+                    转入资料库 ({radarSelected.size})
+                  </button>
+                )}
+                {radarItems.length > 0 && (
+                  <button type="button" className="toolbar-btn danger" onClick={() => void handleClearRadar()}>
+                    清空暂存箱
+                  </button>
+                )}
+              </div>
+            </div>
+            {radarItems.length === 0 ? (
+              <div className="empty-state">
+                <p>浏览暂存箱为空</p>
+                <p className="empty-hint">{radarEnabled ? '正常浏览小红书或抖音作品详情页即可自动留痕' : '点击上方「开启雷达」后，浏览过的作品会自动暂存在此'}</p>
+              </div>
+            ) : (
+              <div className="ux-radar-grid">
+                {radarItems.map((item) => {
+                  const checked = radarSelected.has(item.noteId);
+                  return (
+                    <article key={item.noteId} className={`ux-gallery-card${checked ? ' is-selected' : ''}`}>
+                      <div className="ux-gallery-cover" onClick={() => {
+                        setRadarSelected((prev) => {
+                          const next = new Set(prev);
+                          if (next.has(item.noteId)) next.delete(item.noteId);
+                          else next.add(item.noteId);
+                          return next;
+                        });
+                      }}>
+                        {item.cover ? (
+                          <img src={normalizeUrl(item.cover)} alt={item.title || '封面'} loading="lazy" />
+                        ) : (
+                          <div className="ux-gallery-cover-empty">{item.type === 'video' ? '视频' : '无封面'}</div>
+                        )}
+                        <label className="ux-gallery-check" onClick={(e) => e.stopPropagation()}>
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => {
+                              setRadarSelected((prev) => {
+                                const next = new Set(prev);
+                                if (next.has(item.noteId)) next.delete(item.noteId);
+                                else next.add(item.noteId);
+                                return next;
+                              });
+                            }}
+                          />
+                        </label>
+                        <div className="ux-gallery-badges">
+                          <span className="ux-pill ux-pill--brand">{item.platform === 'douyin' ? '抖音' : '小红书'}</span>
+                          <span className="ux-pill ux-pill--info">暂存</span>
+                        </div>
+                      </div>
+                      <div className="ux-gallery-body">
+                        <div className="ux-gallery-title" style={{ cursor: 'default' }}>{item.title || '未显示标题'}</div>
+                        <div className="ux-gallery-author">{truncate(item.authorName || '未知作者', 24)}</div>
+                        <div className="ux-gallery-metrics ux-num">
+                          <span>赞 {item.likes == null ? '—' : Number(item.likes).toLocaleString('zh-CN')}</span>
+                          <span>藏 {item.collects == null ? '—' : Number(item.collects).toLocaleString('zh-CN')}</span>
+                          <span>评 {item.comments == null ? '—' : Number(item.comments).toLocaleString('zh-CN')}</span>
+                        </div>
+                        <div className="ux-gallery-actions">
+                          <button type="button" className="toolbar-btn primary ux-mini-btn" onClick={() => void handlePromoteRadarItems([item.noteId])}>转入库</button>
+                          {item.url ? (
+                            <a className="toolbar-btn ux-mini-btn" href={normalizeUrl(item.url)} target="_blank" rel="noopener noreferrer" style={{ textAlign: 'center', textDecoration: 'none' }}>原页</a>
+                          ) : (
+                            <span />
+                          )}
+                          <button type="button" className="toolbar-btn ux-mini-btn" onClick={() => void handleRemoveRadarItems([item.noteId])}>移除</button>
+                        </div>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        ) : totalCount === 0 ? (
           <div className="empty-state">
             <span
               className={`empty-state-icon tone-${emptyState.tone}`}
@@ -1416,6 +1749,7 @@ export default function App() {
             selectedSet={currentSelected}
             noteMetaMap={noteMetaMap}
             projectMap={projectMap}
+            density={galleryDensity}
             onToggleSelect={toggleSelect}
             onOpenDetail={(id) => setDetailNoteId(id)}
             onCopyMarkdown={(id) => void handleCopySingleMarkdown(id)}
@@ -1591,6 +1925,19 @@ export default function App() {
                 );
               })}
             </div>
+            <div className="ux-naming-row">
+              <strong style={{ fontSize: 12 }}>文件命名模板</strong>
+              <NeoSelect
+                ariaLabel="文件命名模板"
+                compact
+                value={namingTemplate}
+                options={MEDIA_NAMING_PRESETS}
+                onChange={(val) => setNamingTemplate(writeMediaNamingTemplate(val))}
+              />
+              <span className="ux-naming-preview">
+                预览：{renderMediaNamingPattern(mediaDownloadDialog.note || { noteId: 'demo', title: mediaDownloadDialog.title }, namingTemplate)}
+              </span>
+            </div>
             <div className="dashboard-dialog-actions">
               <button className="toolbar-btn" onClick={() => handleMediaDownloadDialog(false)}>取消</button>
               <button
@@ -1615,6 +1962,7 @@ export default function App() {
         onMetaUpdated={() => void loadWorkspaceMeta()}
         onNotify={(msg, tone) => showNotice(msg, tone)}
         onPushNote={(note) => handlePushNotesToLinggan([note])}
+        onDeepenNote={(note) => handleDeepenNotesInLinggan([note])}
       />
 
       {/* 多篇并排对比弹窗 */}

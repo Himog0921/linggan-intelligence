@@ -34,7 +34,7 @@ export function injectUI() {
         injectBatchButtons('search');
         break;
       case PAGE_TYPE.PROFILE:
-        injectProfileButtons();
+        injectProfileButtons(page);
         break;
     }
   } finally {
@@ -110,7 +110,8 @@ function injectBatchButtons(mode) {
   header.parentElement.insertBefore(container, header);
 }
 
-function injectProfileButtons() {
+function injectProfileButtons(page = {}) {
+  const isBoard = page?.subSurface === 'board';
   const container = document.createElement('div');
   container.className = 'lgboom-btn-group';
   Object.assign(container.style, {
@@ -125,12 +126,18 @@ function injectProfileButtons() {
     platform: 'xhs',
     compact: true,
     floatingKey: 'xhs.profile',
-    buttons: [
-      { text: '采集博主', icon: 'author', action: 'collectAuthor', style: 'primary' },
-      { text: '批量作品', icon: 'note', action: 'batchNotes', style: 'secondary', data: { mode: 'profile' } },
-      { text: '批量评论', icon: 'comment', action: 'batchComments', style: 'secondary', data: { mode: 'profile' } },
-      { text: '发现作品', icon: 'collect', action: 'discoverSurface', style: 'secondary', data: { mode: 'profile' } },
-    ],
+    buttons: isBoard
+      ? [
+          { text: '批量作品', icon: 'note', action: 'batchNotes', style: 'primary', data: { mode: 'profile' } },
+          { text: '批量评论', icon: 'comment', action: 'batchComments', style: 'secondary', data: { mode: 'profile' } },
+          { text: '发现作品', icon: 'collect', action: 'discoverSurface', style: 'secondary', data: { mode: 'profile' } },
+        ]
+      : [
+          { text: '采集博主', icon: 'author', action: 'collectAuthor', style: 'primary' },
+          { text: '批量作品', icon: 'note', action: 'batchNotes', style: 'secondary', data: { mode: 'profile' } },
+          { text: '批量评论', icon: 'comment', action: 'batchComments', style: 'secondary', data: { mode: 'profile' } },
+          { text: '发现作品', icon: 'collect', action: 'discoverSurface', style: 'secondary', data: { mode: 'profile' } },
+        ],
   });
 
   document.body.appendChild(container);

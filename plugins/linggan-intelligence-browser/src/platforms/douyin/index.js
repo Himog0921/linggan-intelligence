@@ -775,7 +775,10 @@ const DouyinAdapter = {
           showDouyinToast('作品已切换，请重新选择下载内容。', 'warning');
           return { success: false, state: 'target_changed' };
         }
-        const summary = await this._runtimeSink.download(result.data, { mediaTypes: selection.mediaTypes });
+        const summary = await this._runtimeSink.download(result.data, {
+          mediaTypes: selection.mediaTypes,
+          ...(selection.namingTemplate ? { namingTemplate: selection.namingTemplate } : {}),
+        });
         const message = downloadMessage(summary);
         showDouyinToast(message, summary.success && !summary.failed ? 'success' : 'warning');
         return { success: summary.success > 0, message };

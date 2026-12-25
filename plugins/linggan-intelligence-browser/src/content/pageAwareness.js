@@ -3,6 +3,12 @@ import { sendToBackground } from '../shared/messaging.js';
 import { clearPendingRepairTarget, PENDING_REPAIR_STORAGE_KEY, readPendingRepairTarget } from '../shared/capturePresets.js';
 import { pageWorkId } from '../shared/targetIdentity.js';
 import { formatNoteMarkdown } from '../shared/markdownExport.js';
+import { parseObservedCount } from '../shared/utils.js';
+import {
+  BROWSE_RADAR_ENABLED_KEY,
+  extractPassivePageSnapshot,
+  isBrowseRadarEnabled,
+} from '../shared/browseRadar.js';
 
 const OWNED_NODES = '.lgboom-card-badge, .lgboom-picker-check, .lgboom-picker-dock, .lgboom-repair-banner';
 
@@ -15,6 +21,30 @@ function findCardContainer(anchor) {
   if (!anchor) return null;
   return anchor.closest('section.note-item, .note-item, [data-e2e="scroll-list"] > li, li[class*="item"], div[class*="note-item"], div[class*="video-card"]')
     || anchor.parentElement;
+}
+
+export function extractVisibleCardLikes(card, platform = 'xhs') {
+  if (!card) return null;
+  if (platform === 'douyin') {
+    const likeNode = card.querySelector?.('[data-e2e*="like"], [class*="like-count"], [class*="digg"]');
+    const direct = parseObservedCount(likeNode?.textContent);
+    if (direct !== null) return direct;
+    const lines = String(card.innerText || card.textContent || '').split(/\n+/).map((s) => s.trim()).filter(Boolean);
+    for (const line of lines.slice(0, 4)) {
+      if (/^(?:图文|合集|\d{1,2}:\d{2}(?::\d{2})?)$/.test(line)) continue;
+      if (/^\d+(?:\.\d+)?[万亿wW]?$/.test(line)) {
+        const parsed = parseObservedCount(line);
+        if (parsed !== null) return parsed;
+      }
+    }
+    return null;
+  }
+  const countEl = card.querySelector?.('.like-wrapper .count, .count, [class*="like"] span');
+  if (countEl) {
+    const parsed = parseObservedCount(countEl.textContent);
+    if (parsed !== null) return parsed;
+  }
+  return null;
 }
 
 function formatBadgeText(status) {
@@ -45,11 +75,33 @@ export function createPageAwareness({
 } = {}) {
   const statusCache = new Map();
   let scanTimer = null;
+  let radarTimer = null;
+  let lastRadarWorkId = '';
   let observer = null;
   let lastUrl = '';
   let pickerActive = false;
+  let likesThresholdDraft = '500';
   const pickedIds = new Set();
   const workIdFor = (url) => pageWorkId(url, platform, { baseUrl: location.origin });
+
+  function schedulePassiveRadar(detailId) {
+    clearTimeout(radarTimer);
+    if (!detailId || detailId === lastRadarWorkId) return;
+    radarTimer = setTimeout(async () => {
+      radarTimer = null;
+      if (workIdFor(location.href) !== detailId) return;
+      const enabled = await isBrowseRadarEnabled();
+      if (!enabled) return;
+      const snapshot = extractPassivePageSnapshot(document, window, platform);
+      if (!snapshot) return;
+      lastRadarWorkId = detailId;
+      void sendToBackground(
+        LINGGAN_RUNTIME_ACTION.BROWSE_RADAR_ACTION,
+        { op: 'record', item: snapshot },
+        { timeoutMs: 4000 },
+      ).catch(() => {});
+    }, 1800);
+  }
 
   async function lookupIds(ids = [], { force = false } = {}) {
     const missing = [...new Set(ids.filter((id) => id && (force || !statusCache.has(id))))];
@@ -255,8 +307,62 @@ export function createPageAwareness({
       renderListSlot();
     };
 
+    const selectByLikesThreshold = (rawThreshold) => {
+      const minLikes = parseObservedCount(rawThreshold);
+      if (minLikes === null || minLikes <= 0) {
+        onShowToast?.('请输入大于 0 的赞数门槛', 'warning');
+        return;
+      }
+      let matched = 0;
+      document.querySelectorAll('[data-lgboom-card-id]').forEach((card) => {
+        const id = card.getAttribute('data-lgboom-card-id');
+        if (!id) return;
+        const st = statusCache.get(id);
+        if (st?.collected && !st.seedOnly) return;
+        const likes = extractVisibleCardLikes(card, platform);
+        if (likes !== null && likes >= minLikes) {
+          pickedIds.add(id);
+          matched += 1;
+        }
+      });
+      syncPickerOverlays();
+      renderPickerDock();
+      renderListSlot();
+      onShowToast?.(
+        matched > 0
+          ? `已勾选 ${matched} 篇赞 ≥ ${minLikes.toLocaleString('zh-CN')} 的未采作品`
+          : `当前可见卡片中暂无赞 ≥ ${minLikes.toLocaleString('zh-CN')} 的未采作品`,
+        matched > 0 ? 'success' : 'info',
+      );
+    };
+
+    const thresholdWrap = document.createElement('label');
+    thresholdWrap.className = 'lgboom-picker-threshold';
+    const thresholdLabel = document.createElement('span');
+    thresholdLabel.textContent = '赞 ≥';
+    const thresholdInput = document.createElement('input');
+    thresholdInput.type = 'text';
+    thresholdInput.inputMode = 'numeric';
+    thresholdInput.className = 'lgboom-picker-threshold-input';
+    thresholdInput.value = likesThresholdDraft;
+    thresholdInput.placeholder = '500';
+    thresholdInput.setAttribute('aria-label', '按点赞门槛勾选');
+    thresholdInput.addEventListener('input', () => {
+      likesThresholdDraft = thresholdInput.value.replace(/[^\d万wW.]/g, '').slice(0, 8);
+      thresholdInput.value = likesThresholdDraft;
+    });
+    thresholdInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        selectByLikesThreshold(thresholdInput.value);
+      }
+    });
+    thresholdWrap.append(thresholdLabel, thresholdInput);
+
     dock.append(
       count,
+      thresholdWrap,
+      makeBtn('按赞选', () => selectByLikesThreshold(thresholdInput.value)),
       makeBtn('跳过已采', () => selectAllVisible(true)),
       makeBtn('全选', () => selectAllVisible(false)),
       makeBtn('清空', () => {
@@ -397,7 +503,9 @@ export function createPageAwareness({
       if (location.href !== currentHref) return;
       renderDetailSlot(detailId, statusCache.get(detailId));
       ensureRepairBanner(repair);
+      schedulePassiveRadar(detailId);
     } else {
+      clearTimeout(radarTimer);
       ensureRepairBanner(null);
       renderListSlot();
       await scanVisibleCards({ force });
@@ -414,6 +522,10 @@ export function createPageAwareness({
 
   function onStorageChange(changes, area) {
     if (area === 'local' && changes[PENDING_REPAIR_STORAGE_KEY]) scheduleRefresh(0);
+    if (area === 'local' && changes[BROWSE_RADAR_ENABLED_KEY]) {
+      lastRadarWorkId = '';
+      scheduleRefresh(200);
+    }
   }
 
   function start() {
@@ -429,6 +541,7 @@ export function createPageAwareness({
 
   function destroy() {
     clearTimeout(scanTimer);
+    clearTimeout(radarTimer);
     observer?.disconnect();
     globalThis.chrome?.storage?.onChanged?.removeListener(onStorageChange);
     observer = null;

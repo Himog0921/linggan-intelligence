@@ -60,7 +60,11 @@ function detectLocalDouyinPageType(win = globalThis.window) {
     return 'detail';
   }
 
-  if (/^\/user\/[A-Za-z0-9_-]+/.test(pathname) || /^\/@[A-Za-z0-9_-]+/.test(pathname)) {
+  if (
+    /^\/user\/[A-Za-z0-9_-]+/.test(pathname)
+    || /^\/@[A-Za-z0-9_-]+/.test(pathname)
+    || /^\/(?:collection|mix)\/[A-Za-z0-9_-]+/.test(pathname)
+  ) {
     return 'profile';
   }
 

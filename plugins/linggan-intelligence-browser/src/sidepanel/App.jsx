@@ -61,6 +61,8 @@ export default function SidePanelApp() {
   const [station, setStation] = useState(null);
   const [progressByTab, setProgressByTab] = useState({});
   const [pickerActive, setPickerActive] = useState(false);
+  const [radarEnabled, setRadarEnabled] = useState(false);
+  const [radarCount, setRadarCount] = useState(0);
   const [busy, setBusy] = useState('');
   const [notice, setNotice] = useState(null);
 
@@ -70,12 +72,13 @@ export default function SidePanelApp() {
 
   const refreshGlobalData = useCallback(async () => {
     try {
-      const [statsRes, projRes, resumeRes, stationRes, activeProj] = await Promise.all([
+      const [statsRes, projRes, resumeRes, stationRes, activeProj, radarRes] = await Promise.all([
         sendToBackground(MSG.GET_STATS).catch(() => null),
         sendToBackground(LINGGAN_RUNTIME_ACTION.PROJECTS_ACTION, { op: 'listProjects' }).catch(() => null),
         sendToBackground(LINGGAN_RUNTIME_ACTION.GET_RESUMABLE_RUNS).catch(() => null),
         sendToBackground(LINGGAN_RUNTIME_ACTION.GET_EXECUTION_STATION_STATUS).catch(() => null),
         readActiveProjectId(),
+        sendToBackground(LINGGAN_RUNTIME_ACTION.BROWSE_RADAR_ACTION, { op: 'status' }).catch(() => null),
       ]);
       const unwrapped = unwrapTabResponseData(statsRes, statsRes) || {};
       setStats({
@@ -87,6 +90,10 @@ export default function SidePanelApp() {
       setResumableRuns(Array.isArray(resumeRes?.runs) ? resumeRes.runs : []);
       if (stationRes) setStation(stationRes);
       setActiveProjectIdState(activeProj || '');
+      if (radarRes?.success) {
+        setRadarEnabled(Boolean(radarRes.enabled));
+        setRadarCount(Array.isArray(radarRes.items) ? radarRes.items.length : 0);
+      }
     } catch {
       // keep existing values
     }
@@ -367,6 +374,28 @@ export default function SidePanelApp() {
             style={{ flex: 1, minWidth: 0 }}
             onChange={(val) => void handleProjectChange(val)}
           />
+        </div>
+
+        <div className="sp-field-row" style={{ justifyContent: 'space-between' }}>
+          <span className="sp-meta">
+            浏览雷达 · {radarEnabled ? `已开启 (${radarCount})` : `已关闭 (${radarCount})`}
+          </span>
+          <button
+            type="button"
+            className={`sp-btn sp-btn--sm${radarEnabled ? ' sp-btn--accent' : ''}`}
+            onClick={async () => {
+              const res = await sendToBackground(LINGGAN_RUNTIME_ACTION.BROWSE_RADAR_ACTION, {
+                op: 'setEnabled',
+                enabled: !radarEnabled,
+              }).catch(() => null);
+              if (res?.success) {
+                setRadarEnabled(Boolean(res.enabled));
+                showToast(res.enabled ? '已开启浏览雷达' : '已关闭浏览雷达', 'info');
+              }
+            }}
+          >
+            {radarEnabled ? '关闭' : '开启'}
+          </button>
         </div>
 
         {isDetailPage && (

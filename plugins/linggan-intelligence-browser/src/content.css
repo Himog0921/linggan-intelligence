@@ -194,6 +194,35 @@
   padding: 0 6px;
 }
 
+.lgboom-picker-threshold {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 800;
+  color: #121212;
+  padding: 0 2px;
+}
+
+.lgboom-picker-threshold-input {
+  width: 58px;
+  height: 26px;
+  padding: 0 7px;
+  border-radius: 7px;
+  border: 2px solid #121212;
+  background: #fffdf7;
+  color: #121212;
+  font-size: 12px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  outline: none;
+  box-sizing: border-box;
+}
+
+.lgboom-picker-threshold-input:focus {
+  border-color: #3bb8d8;
+}
+
 /* 单楼补采引导条 */
 .lgboom-repair-banner {
   position: fixed !important;
