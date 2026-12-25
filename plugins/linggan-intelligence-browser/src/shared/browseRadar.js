@@ -176,7 +176,7 @@ export function promoteRadarItemToNoteRecord(item = {}) {
     dataSource: 'browse_radar_snapshot',
     triggerSource: 'manual',
     syncStatus: 'local',
-    collectedAt: now,
+    collectedAt: item.viewedAt ?? null,
     createdAt: now,
     updatedAt: now,
     lastUpdateTime: new Date(now).toLocaleString('zh-CN'),

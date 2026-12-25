@@ -277,7 +277,8 @@ export async function buildOfflineHtmlReportZip(entries = [], {
     const ratios = computeEngagementRatios(note);
     const body = cleanDisplayBodyText(note.bodyText || note.content || note.description || note.desc || '');
     const noteAssets = assetMap.get(id) || [];
-    const threads = commentThreads(Array.isArray(entry.comments) ? entry.comments : []);
+    const commentsReadable = Array.isArray(entry.comments);
+    const threads = commentThreads(commentsReadable ? entry.comments : []);
     const sourceUrl = normalizeUrl(note.url || note.canonicalUrl || '');
 
     tocItems.push(
@@ -347,8 +348,8 @@ export async function buildOfflineHtmlReportZip(entries = [], {
         <div class="body">${escapeHtml(body || '（仅摘要或未读取到正文）')}</div>
         ${galleryHtml}
         <div class="comments">
-          <h3>评论区（本机已存 ${Array.isArray(entry.comments) ? entry.comments.length : '未知'} 条）</h3>
-          ${threadsHtml.length ? threadsHtml.join('') : '<p style="font-size:12px;color:#666">暂无评论记录</p>'}
+          <h3>${commentsReadable ? `评论区（本机已存 ${entry.comments.length} 条）` : '评论区'}</h3>
+          ${threadsHtml.length ? threadsHtml.join('') : `<p>${commentsReadable ? '暂无评论记录' : '评论记录暂不可读'}</p>`}
         </div>
       </article>
     `);

@@ -135,7 +135,8 @@ export function detectDouyinCollectionContext(win = globalThis.window) {
     };
   }
   const params = new URLSearchParams(search);
-  const showTab = String(params.get('showTab') || '').trim().toLowerCase();
+  const isProfile = /^\/(?:user\/|@)[A-Za-z0-9_-]+/.test(pathname);
+  const showTab = isProfile ? String(params.get('showTab') || '').trim().toLowerCase() : '';
   if (showTab === 'like') {
     return { isCollectionPage: false, isCollectionTab: true, subSurface: 'like', collectionId: '' };
   }
@@ -149,6 +150,23 @@ export function detectDouyinCollectionContext(win = globalThis.window) {
     return { isCollectionPage: false, isCollectionTab: true, subSurface: 'record', collectionId: '' };
   }
   return { isCollectionPage: false, isCollectionTab: false, subSurface: 'post', collectionId: '' };
+}
+
+const DOUYIN_COLLECTION_LIST = '[data-e2e="collection-list"], [data-e2e="mix-list"], [data-e2e="mix-video-list"]';
+
+export function resolveDouyinCollectionList(doc, context) {
+  const selectedTab = doc.querySelector?.('[role="tab"][aria-selected="true"][aria-controls]');
+  const panelId = selectedTab?.getAttribute('aria-controls');
+  const activePanel = panelId ? doc.getElementById(panelId) : null;
+  if (isVisibleCollectionList(activePanel)) return activePanel;
+
+  const selector = context.isCollectionPage ? DOUYIN_COLLECTION_LIST : '[data-e2e="user-post-list"]';
+  return Array.from(doc.querySelectorAll?.(selector) || []).find(isVisibleCollectionList) || null;
+}
+
+function isVisibleCollectionList(node) {
+  return Boolean(node && !node.hidden && node.getAttribute?.('aria-hidden') !== 'true'
+    && (!node.getBoundingClientRect || node.getBoundingClientRect().width > 0));
 }
 
 export function isStrictDouyinDetailPage(url = window.location.href) {

@@ -99,7 +99,7 @@ export const COMMENT_STOP_REASONS = {
 
 export function commentObservationLabel(observation) {
   if (!observation) return '未记录';
-  const { stopReason, parentCount, replyCount, replyGaps } = observation;
+  const { stopReason, parentCount, replyCount, replyGaps = [] } = observation;
   const gap = replyGaps.length && stopReason !== 'reply_gap' ? '，' + replyGaps.length + ' 处回复缺口' : '';
   return (COMMENT_STOP_REASONS[stopReason] || '范围待核对') + ' · 主评 ' + parentCount + '，回复 ' + replyCount + gap;
 }

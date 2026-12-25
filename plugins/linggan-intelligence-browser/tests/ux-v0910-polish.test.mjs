@@ -114,3 +114,27 @@ test('all UI surfaces replace native <select> with NeoSelect and keep single-row
   const actionDialog = fs.readFileSync(path.join(projectRoot, 'src/content/components/ActionDialog.jsx'), 'utf8');
   assert.match(actionDialog, /flexWrap:\s*'nowrap'/);
 });
+
+test('stepwise XHS hydration leaves the next reply page to DOM after 30 pages of the same root', async () => {
+  const rootId = '65a1b2c3d4e5f60708090a1b';
+  const noteId = '65ee6fe6000000000000000a';
+  let snapshot = {
+    noteId,
+    pages: [{ hasMore: false, comments: [{ id: rootId, sub_comment_count: 100, sub_comment_has_more: true }] }],
+    subPages: [],
+  };
+  let requests = 0;
+  for (let iteration = 0; iteration < 31; iteration += 1) {
+    snapshot = await hydrateXhsCommentSnapshot(snapshot, {
+      noteId, maxSubPagesPerRoot: 30, maxExternalActions: 1,
+      fetchJson: async () => {
+        requests += 1;
+        return { data: { comments: [{ id: String(requests) }], has_more: true, cursor: String(requests) } };
+      },
+    });
+  }
+  assert.equal(requests, 30);
+  assert.equal(snapshot.subPages.length, 30);
+  assert.equal(snapshot.subPages.at(-1).hasMore, true);
+  assert.deepEqual(snapshot.hydrationMeta, { actionsPerformed: 0, pending: false });
+});

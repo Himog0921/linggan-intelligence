@@ -5,10 +5,9 @@ import {
 } from '../../shared/selectorHealth.js';
 import { POPUP_SELECTORS } from './batchShared.js';
 import { PAGE_TYPE } from '../../shared/constants.js';
+import { resolveXhsProfileFeedSelector } from './pageDetector.js';
 import { readXhsSsrNoteDetailMap } from './ssrNoteMap.js';
 
-const PROFILE_FEED_SELECTOR = '#userPostedFeeds';
-const PROFILE_ALT_FEED_SELECTORS = ['#userCollectedFeeds', '#userLikedFeeds'];
 const FEEDS_CONTAINER_SELECTOR = '.feeds-container';
 const SELECTOR_VERIFIED_AT = '2026-04-28T00:00:00+08:00';
 const SEARCH_FEED_VERIFIED_AT = '2026-06-01T00:00:00+08:00';
@@ -141,15 +140,10 @@ function runBatchPreflight(action, label, params, document, win) {
   // 要哪一类容器由 mode 决定，但**这次检查发生在哪一类页面**是页面自己说了算：
   // 任务说了博主页而人停在搜索页，正是诊断要如实说出来的那件事。
   const pageType = detectLocalXhsPageType(win);
-  const href = String(win?.location?.href || '').trim();
-  const isBoardOrCollectionTab = /\/board\/[a-z0-9]+/i.test(href) || /[?&]tab=(?:fav|collect|collected|liked|like|album)\b/i.test(href);
-  const profileSelectors = isBoardOrCollectionTab
-    ? [PROFILE_FEED_SELECTOR, ...PROFILE_ALT_FEED_SELECTORS, FEEDS_CONTAINER_SELECTOR]
-    : [PROFILE_FEED_SELECTOR, ...PROFILE_ALT_FEED_SELECTORS];
   const check = buildPresenceCheck(
     document,
     isProfileMode ? 'profile_feed_container' : 'feed_container',
-    isProfileMode ? profileSelectors : [FEEDS_CONTAINER_SELECTOR],
+    isProfileMode ? [resolveXhsProfileFeedSelector(document, win?.location?.href)] : [FEEDS_CONTAINER_SELECTOR],
     isProfileMode ? '博主页笔记流容器' : '笔记流容器',
     isProfileMode ? SELECTOR_VERIFIED_AT : SEARCH_FEED_VERIFIED_AT,
   );

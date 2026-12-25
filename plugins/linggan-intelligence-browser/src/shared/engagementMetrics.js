@@ -46,13 +46,13 @@ export function isHighCommentRatio(note = {}, { minLikes = 20, minRatio = 0.08 }
 
 export function isCommentsComplete(note = {}) {
   const obs = note?.commentObservation;
-  if (!obs || typeof obs !== 'object') return false;
-  if (obs.partial) return false;
-  const gaps = Array.isArray(obs.replyGaps)
-    ? obs.replyGaps.filter((g) => (g.expected ?? 0) > (g.observed ?? 0))
-    : [];
-  if (gaps.length > 0) return false;
-  return Number(obs.uniqueCollectedCount || 0) > 0;
+  const receipt = obs?.collectionReceipt;
+  if (receipt?.scope !== 'all_public_comments' || receipt.state !== 'complete' || obs.partial === true) return false;
+  if (Array.isArray(obs.replyGaps) && obs.replyGaps.some(gap => gap.expected > gap.observed)) return false;
+  const count = receipt.uniqueCollectedCount;
+  if (Number.isInteger(count) && count > 0) return true;
+  return count === 0 && receipt.pageCommentCount === 0
+    && ['confirmed_empty', 'explicit_empty_state'].includes(receipt.stopReason);
 }
 
 export function compareByNullableDesc(aVal, bVal) {

@@ -2111,7 +2111,7 @@ chrome.runtime.onMessage.addListener((message = {}, sender, sendResponse) => {
               target: { contentExternalId },
               capabilitiesRequested: ['media_slots'],
               maximumQuota: 1,
-              acquireMedia: 'requested',
+              acquireMedia: 'bytes',
               stopConditions: ['manual_stop', 'maximum_quota'],
             });
             const queuedMedia = await queueMediaSlots({

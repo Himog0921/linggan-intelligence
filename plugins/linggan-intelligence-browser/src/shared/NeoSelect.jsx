@@ -1,6 +1,19 @@
-import React, { useEffect, useId, useRef, useState } from 'react';
+import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 
-const FONT_STACK = "'SF Pro Text','Segoe UI','PingFang SC','Microsoft YaHei',sans-serif";
+const SELECT_BORDER = 'var(--lgi-action-border-width) solid var(--lgi-ink)';
+
+function focusOption(container, step, fromTrigger) {
+  const options = [...container.querySelectorAll('button[role="option"]:enabled')];
+  if (!options.length) return;
+  const focused = container.getRootNode().activeElement;
+  const index = options.indexOf(focused);
+  if (fromTrigger || index === -1) {
+    const selected = options.find(option => option.getAttribute('aria-selected') === 'true');
+    (selected || (step > 0 ? options[0] : options.at(-1))).focus();
+    return;
+  }
+  options[(index + step + options.length) % options.length].focus();
+}
 
 /**
  * 统一的新粗野主义自定义下拉组件（零原生毛玻璃菜单）。
@@ -20,11 +33,14 @@ export default function NeoSelect({
   onChange,
 }) {
   const [open, setOpen] = useState(false);
-  const [hoverIdx, setHoverIdx] = useState(-1);
   const [openUp, setOpenUp] = useState(false);
+  const [hovered, setHovered] = useState(null);
   const wrapRef = useRef(null);
+  const triggerRef = useRef(null);
+  const focusOnOpen = useRef(0);
   const generatedId = useId();
   const triggerId = id || generatedId;
+  const listId = `${generatedId}-options`;
 
   const normalizedOptions = (options || []).map((opt) => (
     typeof opt === 'object' && opt !== null
@@ -38,62 +54,46 @@ export default function NeoSelect({
   useEffect(() => {
     if (!open) return undefined;
     const handlePointerDown = (event) => {
-      if (wrapRef.current && !wrapRef.current.contains(event.target)) {
-        setOpen(false);
-      }
-    };
-    const handleKeyDown = (event) => {
-      if (event.key === 'Escape') {
-        event.stopPropagation();
-        setOpen(false);
-        return;
-      }
-      if (!normalizedOptions.length) return;
-      if (event.key === 'ArrowDown') {
-        event.preventDefault();
-        setHoverIdx((prev) => {
-          let next = prev < 0 ? 0 : (prev + 1) % normalizedOptions.length;
-          for (let i = 0; i < normalizedOptions.length && normalizedOptions[next]?.disabled; i += 1) {
-            next = (next + 1) % normalizedOptions.length;
-          }
-          return next;
-        });
-      } else if (event.key === 'ArrowUp') {
-        event.preventDefault();
-        setHoverIdx((prev) => {
-          let next = prev <= 0 ? normalizedOptions.length - 1 : prev - 1;
-          for (let i = 0; i < normalizedOptions.length && normalizedOptions[next]?.disabled; i += 1) {
-            next = next <= 0 ? normalizedOptions.length - 1 : next - 1;
-          }
-          return next;
-        });
-      } else if (event.key === 'Enter' && hoverIdx >= 0) {
-        event.preventDefault();
-        const opt = normalizedOptions[hoverIdx];
-        if (opt && !opt.disabled) {
-          onChange?.(opt.value);
-          setOpen(false);
-        }
-      }
+      if (!event.composedPath().includes(wrapRef.current)) setOpen(false);
     };
     document.addEventListener('pointerdown', handlePointerDown, true);
-    document.addEventListener('keydown', handleKeyDown, true);
-    return () => {
-      document.removeEventListener('pointerdown', handlePointerDown, true);
-      document.removeEventListener('keydown', handleKeyDown, true);
-    };
-  }, [open, hoverIdx, normalizedOptions, onChange]);
+    return () => document.removeEventListener('pointerdown', handlePointerDown, true);
+  }, [open]);
 
-  const toggleOpen = () => {
-    if (disabled) return;
-    if (!open && wrapRef.current) {
-      const rect = wrapRef.current.getBoundingClientRect();
-      const spaceBelow = window.innerHeight - rect.bottom;
-      setOpenUp(spaceBelow < 220 && rect.top > spaceBelow);
-      const currentIdx = normalizedOptions.findIndex((opt) => opt.value === String(value ?? ''));
-      setHoverIdx(currentIdx >= 0 ? currentIdx : 0);
+  useLayoutEffect(() => {
+    if (!open || !focusOnOpen.current) return;
+    focusOption(wrapRef.current, focusOnOpen.current, true);
+    focusOnOpen.current = 0;
+  }, [open]);
+
+  const openMenu = () => {
+    const rect = wrapRef.current.getBoundingClientRect();
+    const spaceBelow = window.innerHeight - rect.bottom;
+    setOpenUp(spaceBelow < 220 && rect.top > spaceBelow);
+    setHovered(null);
+    setOpen(true);
+  };
+
+  const closeAndFocusTrigger = () => {
+    setOpen(false);
+    triggerRef.current.focus();
+  };
+
+  const handleKeyDown = (event) => {
+    if (open && event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      closeAndFocusTrigger();
+    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      event.stopPropagation();
+      const step = event.key === 'ArrowDown' ? 1 : -1;
+      if (open) focusOption(wrapRef.current, step, event.target === triggerRef.current);
+      else {
+        focusOnOpen.current = step;
+        openMenu();
+      }
     }
-    setOpen((prev) => !prev);
   };
 
   const triggerHeight = compact ? '32px' : '36px';
@@ -101,24 +101,31 @@ export default function NeoSelect({
   return (
     <div
       ref={wrapRef}
+      data-theme="linggan-intelligence"
+      onKeyDown={handleKeyDown}
+      onBlur={event => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+      }}
       className={`lg-neo-select${className ? ' ' + className : ''}`}
       style={{
         position: 'relative',
         display: 'inline-block',
         minWidth: compact ? '96px' : '116px',
-        fontFamily: FONT_STACK,
+        fontFamily: 'var(--lgi-font-ui)',
         ...style,
       }}
     >
       <button
+        ref={triggerRef}
         id={triggerId}
         type="button"
         role="combobox"
         aria-expanded={open}
         aria-haspopup="listbox"
+        aria-controls={open ? listId : undefined}
         aria-label={ariaLabel}
         disabled={disabled}
-        onClick={toggleOpen}
+        onClick={() => open ? setOpen(false) : openMenu()}
         style={{
           appearance: 'none',
           width: '100%',
@@ -128,15 +135,15 @@ export default function NeoSelect({
           justifyContent: 'space-between',
           gap: '8px',
           padding: compact ? '0 10px' : '0 12px',
-          border: '2px solid #121212',
-          borderRadius: '9px',
-          background: open ? '#fff3bf' : '#fffdf7',
-          color: selectedOption ? '#121212' : '#5a5a5a',
-          boxShadow: open ? '1px 1px 0 #121212' : '2px 2px 0 #121212',
-          fontSize: compact ? '12px' : '13px',
-          fontWeight: 800,
+          border: SELECT_BORDER,
+          borderRadius: 'var(--lgi-radius-md)',
+          background: open ? 'var(--lgi-focus-warm)' : 'var(--lgi-canvas)',
+          color: selectedOption ? 'var(--lgi-ink)' : 'var(--lgi-muted)',
+          boxShadow: open ? 'var(--lgi-shadow-contact)' : 'var(--lgi-shadow-brutal)',
+          fontSize: compact ? 'var(--lgi-type-label-size)' : 'var(--lgi-type-body-size)',
+          fontWeight: 'var(--lgi-weight-semibold)',
           lineHeight: 1.2,
-          fontFamily: FONT_STACK,
+          fontFamily: 'var(--lgi-font-ui)',
           cursor: disabled ? 'not-allowed' : 'pointer',
           opacity: disabled ? 0.55 : 1,
           textAlign: 'left',
@@ -158,13 +165,15 @@ export default function NeoSelect({
             transition: 'transform 140ms ease',
           }}
         >
-          <path d="M2 4l4 4 4-4" fill="none" stroke="#121212" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+          <path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
       </button>
 
       {open && (
         <div
+          id={listId}
           role="listbox"
+          onMouseLeave={() => setHovered(null)}
           aria-label={ariaLabel}
           style={{
             position: 'absolute',
@@ -175,17 +184,16 @@ export default function NeoSelect({
             maxHeight: '240px',
             overflowY: 'auto',
             zIndex: 2147483647,
-            background: '#fffdf7',
-            border: '2px solid #121212',
-            borderRadius: '10px',
-            boxShadow: '4px 4px 0 #121212',
+            background: 'var(--lgi-canvas)',
+            border: SELECT_BORDER,
+            borderRadius: 'var(--lgi-radius-md)',
+            boxShadow: 'var(--lgi-shadow-brutal-lg)',
             padding: '4px',
             boxSizing: 'border-box',
           }}
         >
           {normalizedOptions.map((opt, idx) => {
             const isSelected = opt.value === String(value ?? '');
-            const isHovered = idx === hoverIdx;
             return (
               <button
                 key={`${opt.value}-${idx}`}
@@ -193,11 +201,11 @@ export default function NeoSelect({
                 role="option"
                 aria-selected={isSelected}
                 disabled={opt.disabled}
-                onMouseEnter={() => setHoverIdx(idx)}
+                onMouseEnter={() => setHovered(opt.value)}
                 onClick={() => {
                   if (opt.disabled) return;
                   onChange?.(opt.value);
-                  setOpen(false);
+                  closeAndFocusTrigger();
                 }}
                 style={{
                   appearance: 'none',
@@ -208,13 +216,13 @@ export default function NeoSelect({
                   gap: '8px',
                   padding: compact ? '6px 9px' : '8px 10px',
                   border: 'none',
-                  borderRadius: '7px',
-                  background: isSelected ? '#ffd74d' : (isHovered ? '#fff3bf' : 'transparent'),
-                  color: opt.disabled ? '#999' : '#121212',
-                  fontSize: compact ? '12px' : '13px',
-                  fontWeight: isSelected ? 900 : 700,
+                  borderRadius: 'var(--lgi-radius-sm)',
+                  background: isSelected ? 'var(--lgi-signal-soft)' : (hovered === opt.value ? 'var(--lgi-canvas-low)' : 'transparent'),
+                  color: opt.disabled ? 'var(--lgi-muted)' : 'var(--lgi-ink)',
+                  fontSize: compact ? 'var(--lgi-type-label-size)' : 'var(--lgi-type-body-size)',
+                  fontWeight: isSelected ? 'var(--lgi-weight-semibold)' : 'var(--lgi-weight-medium)',
                   lineHeight: 1.3,
-                  fontFamily: FONT_STACK,
+                  fontFamily: 'var(--lgi-font-ui)',
                   textAlign: 'left',
                   cursor: opt.disabled ? 'not-allowed' : 'pointer',
                   boxSizing: 'border-box',
@@ -223,7 +231,7 @@ export default function NeoSelect({
                 <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 }}>
                   {opt.label}
                 </span>
-                {isSelected && <span aria-hidden="true" style={{ fontWeight: 900, fontSize: '12px' }}>✓</span>}
+                {isSelected && <span aria-hidden="true" style={{ fontWeight: 'var(--lgi-weight-semibold)', fontSize: 'var(--lgi-type-label-size)' }}>✓</span>}
               </button>
             );
           })}

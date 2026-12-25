@@ -103,6 +103,10 @@ export const noteStore = collectorStore('notes', {
     }));
   },
 
+  async recordCommentObservation(noteId, commentObservation) {
+    await db.notes.update(noteId, { commentObservation });
+  },
+
   async search(keyword) {
     const notes = await db.notes
       .filter(n => n.title?.includes(keyword) || n.content?.includes(keyword) || n.authorName?.includes(keyword))

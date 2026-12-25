@@ -1,3 +1,4 @@
+import { detectDouyinCollectionContext, resolveDouyinCollectionList } from '../platforms/douyin/pageDetector.js';
 import { LINGGAN_RUNTIME_ACTION } from '../linggan/runtimeActions.js';
 import { sendToBackground } from '../shared/messaging.js';
 import { clearPendingRepairTarget, PENDING_REPAIR_STORAGE_KEY, readPendingRepairTarget } from '../shared/capturePresets.js';
@@ -443,7 +444,10 @@ export function createPageAwareness({
     const selector = platform === 'douyin'
       ? 'a[href*="/video/"], a[href*="/note/"]'
       : 'a[href*="/explore/"], a[href*="/discovery/item/"], a[href*="/user/profile/"]';
-    const anchors = Array.from(document.querySelectorAll(selector));
+    const collection = platform === 'douyin' ? detectDouyinCollectionContext() : null;
+    const isCollection = collection && (collection.isCollectionPage || collection.isCollectionTab);
+    const scope = isCollection ? resolveDouyinCollectionList(document, collection) : document;
+    const anchors = scope?.querySelectorAll(selector) || [];
     const cardMap = new Map();
     for (const anchor of anchors) {
       if (anchor.closest('.lgboom-btn-group, .lgboom-dy-btn-group, .lgboom-picker-dock')) continue;
@@ -455,7 +459,7 @@ export function createPageAwareness({
       cardMap.set(id, card);
     }
 
-    if (platform === 'douyin') {
+    if (platform === 'douyin' && !isCollection) {
       document.querySelectorAll('#waterFallScrollContainer [id^="waterfall_item_"]').forEach((card) => {
         const id = card.id.match(/^waterfall_item_(\d{15,22})$/)?.[1];
         if (!id || cardMap.has(id) || card.clientHeight < 60) return;

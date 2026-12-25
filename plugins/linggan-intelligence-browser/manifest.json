@@ -58,6 +58,7 @@
         "content.js"
       ],
       "css": [
+        "themes/lids-tokens.css",
         "content.css"
       ],
       "run_at": "document_end"
@@ -71,6 +72,7 @@
         "content.js"
       ],
       "css": [
+        "themes/lids-tokens.css",
         "content.css"
       ],
       "run_at": "document_end"

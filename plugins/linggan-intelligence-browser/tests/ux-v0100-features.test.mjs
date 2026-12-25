@@ -13,6 +13,7 @@ import {
   detectDouyinPageType,
   DY_PAGE_TYPE,
 } from '../src/platforms/douyin/pageDetector.js';
+import { discoverDouyinBatchTargets } from '../src/platforms/douyin/batchDiscovery.js';
 import { runDouyinSelectorPreflight } from '../src/platforms/douyin/selectorHealth.js';
 import {
   compareByNullableDesc,
@@ -119,8 +120,7 @@ test('Douyin detects like, favorite_collection tabs and /collection/ mix pages',
 
     const preflight = runDouyinSelectorPreflight('dy_batchVideos', {
       document: {
-        querySelector: (sel) => (sel === 'a[href*="/video/"]' ? { nodeType: 1 } : null),
-        querySelectorAll: () => [],
+        querySelectorAll: (sel) => sel.includes('mix-list') ? [{ nodeType: 1 }] : [],
         body: { innerText: '' },
       },
       win: globalThis.window,
@@ -128,6 +128,46 @@ test('Douyin detects like, favorite_collection tabs and /collection/ mix pages',
     assert.equal(preflight.ok, true);
   } finally {
     globalThis.window = origWin;
+  }
+});
+
+test('Douyin collection batches exclude sidebar links, including explicitly picked sidebar IDs', async () => {
+  const formerWindow = globalThis.window;
+  const formerDocument = globalThis.document;
+  const id = '7123456789012345678';
+  const otherId = '7123456789012345679';
+  const card = (id, title) => ({
+    href: 'https://www.douyin.com/video/' + id,
+    getBoundingClientRect: () => ({ width: 160, height: 200 }),
+    innerText: '30\n' + title,
+    querySelector: () => null,
+  });
+  const inList = card(id, '合集作品');
+  const sidebar = card(otherId, '侧栏推荐');
+  const collectionList = { querySelectorAll: () => [inList] };
+  globalThis.window = {
+    location: { href: 'https://www.douyin.com/mix/123', pathname: '/mix/123', search: '' },
+  };
+  globalThis.document = {
+    querySelector: () => null,
+    querySelectorAll: selector => {
+      if (selector.includes('mix-list')) return [collectionList];
+      if (selector.includes('/video/')) return [sidebar, inList];
+      return [];
+    },
+  };
+  try {
+    const ids = async options => (await discoverDouyinBatchTargets(options)).map(work => work.awemeId);
+    assert.deepEqual(await ids({ maxCount: 1 }), [id]);
+    assert.deepEqual(await ids({ pickedIds: [otherId, id] }), [id]);
+    globalThis.document.querySelectorAll = () => [];
+    const preflight = runDouyinSelectorPreflight('dy_batchVideos', {
+      document: globalThis.document, win: globalThis.window,
+    });
+    assert.equal(preflight.code, 'selector_missing');
+  } finally {
+    globalThis.document = formerDocument;
+    globalThis.window = formerWindow;
   }
 });
 
@@ -150,9 +190,26 @@ test('engagementMetrics computes factual ratios and preserves unknowns strictly'
   assert.equal(isHighCollectRatio(dryGoods), true);
   assert.equal(isHighCommentRatio(dryGoods), true);
 
-  assert.equal(isCommentsComplete({ commentObservation: { partial: false, uniqueCollectedCount: 15, replyGaps: [] } }), true);
-  assert.equal(isCommentsComplete({ commentObservation: { partial: true, uniqueCollectedCount: 15, replyGaps: [] } }), false);
-  assert.equal(isCommentsComplete({ commentObservation: { partial: false, uniqueCollectedCount: 15, replyGaps: [{ expected: 5, observed: 2 }] } }), false);
+  const full = {
+    partial: false, replyGaps: [], uniqueCollectedCount: 100,
+    collectionReceipt: { scope: 'all_public_comments', state: 'complete', uniqueCollectedCount: 100 },
+  };
+  assert.equal(isCommentsComplete({ commentObservation: full }), true);
+  assert.equal(isCommentsComplete({ commentObservation: { ...full, partial: true } }), false);
+  assert.equal(isCommentsComplete({ commentObservation: { ...full, replyGaps: [{ expected: 5, observed: 2 }] } }), false);
+  assert.equal(isCommentsComplete({ commentObservation: { partial: false, uniqueCollectedCount: 20 } }), false);
+  assert.equal(isCommentsComplete({ commentObservation: {
+    partial: false, uniqueCollectedCount: 2,
+    collectionReceipt: { scope: 'detail_window', state: 'complete', uniqueCollectedCount: 2, pageCommentCount: 100 },
+  } }), false);
+  for (const stopReason of ['confirmed_empty', 'explicit_empty_state']) {
+    assert.equal(isCommentsComplete({ commentObservation: {
+      partial: false, uniqueCollectedCount: 0,
+      collectionReceipt: {
+        scope: 'all_public_comments', state: 'complete', uniqueCollectedCount: 0, pageCommentCount: 0, stopReason,
+      },
+    } }), true);
+  }
 
   const sorted = [null, 0.2, 0.9, null, 0.5].sort(compareByNullableDesc);
   assert.deepEqual(sorted, [0.9, 0.5, 0.2, null, null]);
@@ -306,6 +363,19 @@ test('reportPackExport builds offline HTML report ZIP and AI Context Pack ZIP wi
   assert.match(noteMd, /\.\.\/assets\/xhs_demo_1_01\.jpg/);
 });
 
+test('offline HTML distinguishes unreadable comments from an empty local result', async () => {
+  const note = { noteId: 'xhs_read_status', platform: 'xhs' };
+  const html = async comments => {
+    const pack = await buildOfflineHtmlReportZip([{ note, comments }], { includeAssets: false });
+    const zip = await JSZip.loadAsync(await pack.blob.arrayBuffer());
+    return zip.file('index.html').async('string');
+  };
+  const unreadable = await html(null);
+  assert.match(unreadable, /评论记录暂不可读/);
+  assert.doesNotMatch(unreadable, /暂无评论记录/);
+  assert.match(await html([]), /暂无评论记录/);
+});
+
 test('browseRadar is opt-in by default, isolates items, and promotes cleanly as seed records', async () => {
   const storage = createMemoryStorage();
   assert.equal(await isBrowseRadarEnabled(storage), false);
@@ -338,6 +408,8 @@ test('browseRadar is opt-in by default, isolates items, and promotes cleanly as 
   assert.equal(promoted.dataQuality, 'seed');
   assert.equal(promoted.qualityReason, 'surface_card_only');
   assert.equal(promoted.collects, null);
+  assert.equal(promoted.collectedAt, 2000);
+  assert.ok(promoted.createdAt > promoted.collectedAt);
 
   assert.equal(await removeBrowseRadarItems(['xhs_r1'], storage), 1);
   assert.equal((await listBrowseRadarItems(storage)).length, 0);

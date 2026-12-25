@@ -1,6 +1,6 @@
 import { localExecutionStore } from '../../linggan/localExecutionStore.js';
 import { parseCount, parseObservedCount } from '../../shared/utils.js';
-import { detectDouyinCollectionContext, detectDouyinPageType, detectDouyinSearchBatchContext, getDouyinSearchKeyword, getDouyinSearchTabType, DY_PAGE_TYPE } from './pageDetector.js';
+import { detectDouyinCollectionContext, detectDouyinPageType, detectDouyinSearchBatchContext, getDouyinSearchKeyword, getDouyinSearchTabType, resolveDouyinCollectionList, DY_PAGE_TYPE } from './pageDetector.js';
 import { mergeCapturedDouyinSearchPages, normalizeDouyinSearchChannel } from './searchCapture.js';
 import { fetchDouyinWithTimeout } from './fetchWithTimeout.js';
 import {
@@ -796,6 +796,7 @@ export function visibleProfileCards(links) {
 }
 
 export async function discoverDouyinVisibleCollectionCards({
+  context = detectDouyinCollectionContext(),
   maxCount = 20,
   topByLikes = false,
   shouldStop = () => false,
@@ -810,8 +811,9 @@ export async function discoverDouyinVisibleCollectionCards({
     if (shouldStop()) break;
     if (detectDouyinSecurityChallenge()) throw createDouyinSecurityChallengeError();
 
-    const links = document.querySelectorAll('a[href*="/video/"], a[href*="/note/"]');
-    const visible = visibleProfileCards(links);
+    const list = resolveDouyinCollectionList(document, context);
+    if (!list) break;
+    const visible = visibleProfileCards(list.querySelectorAll('a[href*="/video/"], a[href*="/note/"]'));
     let added = 0;
     for (const card of visible) {
       if (!card?.awemeId || seen.has(card.awemeId)) continue;
@@ -860,11 +862,14 @@ export async function discoverDouyinBatchTargets({
 } = {}) {
   const page = detectDouyinPageType();
   const searchContext = detectDouyinSearchBatchContext();
+  const collectionCtx = detectDouyinCollectionContext();
+  const isCollection = collectionCtx.isCollectionPage || collectionCtx.isCollectionTab;
   if (pickedIds?.length) {
     if (detectDouyinSecurityChallenge()) throw createDouyinSecurityChallengeError();
     if (pickedIds.length > maxCount) throw new Error(`本次最多采集 ${maxCount} 篇，请减少勾选。`);
     const picked = new Set(pickedIds);
-    const links = document.querySelectorAll('a[href*="/video/"], a[href*="/note/"]');
+    const scope = isCollection ? resolveDouyinCollectionList(document, collectionCtx) : document;
+    const links = scope?.querySelectorAll('a[href*="/video/"], a[href*="/note/"]') || [];
     const cards = visibleProfileCards(links);
     if (searchContext.stableSearchList) {
       cards.push(...visibleWaterfall(document.querySelectorAll('#waterFallScrollContainer [id^="waterfall_item_"]'), searchContext.keyword));
@@ -948,9 +953,9 @@ export async function discoverDouyinBatchTargets({
     throw new Error('请在抖音博主主页、收藏/喜欢页、合集页，或带稳定搜索结果列表的搜索页使用批量采集');
   }
 
-  const collectionCtx = detectDouyinCollectionContext();
-  if (collectionCtx.isCollectionPage || collectionCtx.isCollectionTab) {
+  if (isCollection) {
     const listTargets = await discoverDouyinVisibleCollectionCards({
+      context: collectionCtx,
       maxCount,
       topByLikes,
       shouldStop,

@@ -67,7 +67,10 @@ function ActionDialog({
   });
 
   useEffect(() => {
-    focusTimer.current = setTimeout(() => firstRef.current?.focus(), 50);
+    focusTimer.current = setTimeout(() => {
+      const input = firstRef.current;
+      if (input && !input.closest('[role="dialog"]')?.contains(document.activeElement)) input.focus();
+    }, 50);
     const handleKey = (e) => {
       if (e.key === 'Escape') onResolve(null);
     };
