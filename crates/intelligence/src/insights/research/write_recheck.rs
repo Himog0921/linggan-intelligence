@@ -31,9 +31,25 @@ pub struct SourceChangeOutcome {
 }
 
 pub async fn recheck_source(db: &Database, change: &SourceChange) -> Result<SourceChangeOutcome> {
+    recheck_from(db, change, None).await
+}
+
+pub(super) async fn recheck_from(
+    db: &Database,
+    change: &SourceChange,
+    change_ref: Option<Uuid>,
+) -> Result<SourceChangeOutcome> {
     let mut tx = db.pool().begin().await?;
     if change.event_key.trim().is_empty()
-        || !lock_domain(&mut tx, change.actor_ref, change.domain_ref).await?
+        || !worker::authorize(
+            &mut tx,
+            change.actor_ref,
+            change.domain_ref,
+            change.content_public_ref,
+            change_ref,
+            true,
+        )
+        .await?
     {
         return Ok(SourceChangeOutcome {
             error: Some("invalid_actor_or_event"),
@@ -59,6 +75,7 @@ pub async fn recheck_source(db: &Database, change: &SourceChange) -> Result<Sour
         profile: None,
         target: change.content_public_ref,
         actor: change.actor_ref,
+        change_ref,
     };
     if let Some(result) = event.seen(&mut tx).await? {
         let event_ref = match result {
@@ -242,11 +259,30 @@ async fn update_affected(
             &next,
             Some(reference),
             &key,
-            "reviewed",
+            if event.change_ref.is_some() {
+                "computed"
+            } else {
+                "reviewed"
+            },
             event.actor,
             &current,
         )
         .await?;
+        // Preserve only the origins of surviving statements. A withdrawal
+        // creates a new revision but never a new model attempt.
+        if !live_keys.is_empty() {
+            sqlx::query(
+                "INSERT INTO insights_research_provenance
+                 (revision_ref,fragment_key,binding_ref,result_ref,invocation_ref,relation)
+                 SELECT $2,fragment_key,binding_ref,result_ref,invocation_ref,relation
+                 FROM insights_research_provenance WHERE revision_ref=$1 AND fragment_key=ANY($3)",
+            )
+            .bind(reference)
+            .bind(next.reference)
+            .bind(live_keys.iter().copied().collect::<Vec<_>>())
+            .execute(&mut *conn)
+            .await?;
+        }
         sqlx::query("UPDATE insights_research_brief_item SET revision_ref=$2,updated_at=scope_001_now() WHERE revision_ref=$1")
             .bind(reference).bind(next.reference).execute(&mut *conn).await?;
         Event {

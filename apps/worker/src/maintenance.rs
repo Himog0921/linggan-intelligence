@@ -7,7 +7,19 @@ pub const ATTEMPT_LIMIT: Duration = Duration::from_secs(15);
 
 pub type MaintenanceTask = JoinHandle<Result<(), &'static str>>;
 
-pub async fn run(db: Database, mut stop: watch::Receiver<bool>) -> Result<(), &'static str> {
+pub async fn run(
+    db: Database,
+    stop: watch::Receiver<bool>,
+    domain: Option<uuid::Uuid>,
+) -> Result<(), &'static str> {
+    let (catalog, ()) = tokio::join!(
+        run_catalog(db.clone(), stop.clone()),
+        crate::research::run(db, domain, stop),
+    );
+    catalog
+}
+
+async fn run_catalog(db: Database, mut stop: watch::Receiver<bool>) -> Result<(), &'static str> {
     let mut tick = tokio::time::interval(Duration::from_secs(10));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut last_error = None;

@@ -1184,6 +1184,10 @@
     {
       "id": "0301_insights_research_foundation",
       "sha256": "cd7f2847e119adcb7aa97796d65d368d6391eb768c8668c21db6f7317fcf0b15"
+    },
+    {
+      "id": "0302_insights_research_incremental",
+      "sha256": "c57847f89c9804a302ff97ea89590f556ce522258f1c2581aae29edaaafc03f9"
     }
   ],
   "fixtures": {
@@ -1465,7 +1469,8 @@
         "0298_insights_updates",
         "0299_retire_weekly_selection",
         "0300_comment_relationship_evidence",
-        "0301_insights_research_foundation"
+        "0301_insights_research_foundation",
+        "0302_insights_research_incremental"
       ],
       "receipts": [
         "0001_scope_001_capture_evidence",
@@ -1713,7 +1718,8 @@
         "0298_insights_updates",
         "0299_retire_weekly_selection",
         "0300_comment_relationship_evidence",
-        "0301_insights_research_foundation"
+        "0301_insights_research_foundation",
+        "0302_insights_research_incremental"
       ]
     },
     "crates/evidence/tests/support/material_fixture.rs": {

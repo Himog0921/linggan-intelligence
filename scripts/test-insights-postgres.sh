@@ -101,7 +101,7 @@ export LOCAL_001_PROOF_DATABASE_URL="postgresql://${proof_user}:${proof_password
 
 cargo test -p linggan-intelligence --test material_time_postgres --test insights_projection_postgres --locked -- --ignored --test-threads=1
 cargo test -p linggan-intelligence --lib --locked -- insights::
-cargo test -p linggan-intelligence --test insights_research_write_postgres --test insights_research_read_postgres --locked -- --ignored --test-threads=1
+cargo test -p linggan-intelligence --test insights_research_schedule_postgres --test insights_research_write_postgres --test insights_research_read_postgres --locked -- --ignored --test-threads=1
 cargo test -p linggan-api --bin linggan-api --locked insights_research_tests::research_contract -- --ignored --test-threads=1
 LINGGAN_COLLECTION_UPGRADE_PHASE=governance cargo test -p linggan-intelligence --test insights_comments_postgres --locked -- --ignored --test-threads=1
 cargo test -p linggan-intelligence --test comment_study_catalog_read_postgres \
@@ -143,6 +143,15 @@ chmod 700 "$proof_media_dir"
 LINGGAN_LOCAL_MEDIA_ROOT="$proof_media_dir" \
   cargo test -p linggan-api --locked malformed_discovery_cannot_break_detail_or_supply_reobservation_authority \
     -- --ignored --test-threads=1
+# Explicit SDK proofs require the existing pi-adapter dependencies and a local Node.
+# Endpoints bind to loopback and use synthetic credentials, never a configured model.
+if [[ "${INSIGHTS_RESEARCH_SDK_PROOF:-0}" == 1 ]]; then
+  export AI_FOUNDATION_PROOF_NODE="$(command -v node)"
+  export LINGGAN_LOCAL_MEDIA_ROOT="$proof_media_dir"
+  cargo test -p linggan-intelligence --locked --test insights_supply_postgres -- --ignored --test-threads=1
+  cargo test -p linggan-intelligence --locked --lib -- --ignored --test-threads=1 insights::research::supply::tests::
+  cargo test -p linggan-intelligence --locked --lib -- --ignored --test-threads=1 schedule_reuses_old_comment_outcomes_and_keeps_per_target_failures
+fi
 echo "Synthetic API media fixtures retained: $proof_media_dir"
 
 echo "Insights and shared corpus PostgreSQL proof passed"

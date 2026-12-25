@@ -9,7 +9,7 @@ use axum::{
     body::{Body, to_bytes},
     http::{Request, StatusCode, header},
 };
-use linggan_intelligence::insights;
+use linggan_intelligence::{ai_foundation::executor::ExecutorSession, insights};
 use linggan_storage_postgres::Database;
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -28,6 +28,7 @@ struct Proof {
     domain: Uuid,
     admin: Uuid,
     reader: String,
+    reader_member: Uuid,
     restricted: String,
     outsider: String,
     owner: String,
@@ -99,6 +100,7 @@ impl Proof {
             profile,
             work,
             reader: session(&db, reader).await,
+            reader_member: reader,
             restricted: session(&db, limited).await,
             owner: session(&db, admin).await,
             outsider: session(&db, outsider).await,
@@ -133,7 +135,7 @@ impl Proof {
     }
     async fn ledger(&self) -> Value {
         sqlx::query_scalar("SELECT jsonb_build_object('model',(SELECT count(*) FROM linggan_model_invocation),
-        'receipts',(SELECT count(*) FROM linggan_ai_late_usage_receipt),'plans',(SELECT count(*) FROM insights_comment_plan),
+        'batches',(SELECT count(*) FROM linggan_ai_batch),'receipts',(SELECT count(*) FROM linggan_ai_late_usage_receipt),'plans',(SELECT count(*) FROM insights_comment_plan),
         'attempts',(SELECT count(*) FROM insights_comment_plan_attempt),'registrations',(SELECT count(*) FROM insights_research_request),
         'versions',(SELECT count(*) FROM insights_research_revision),'events',(SELECT count(*) FROM insights_research_event),
         'fulfillment',(SELECT count(*) FROM insights_research_fulfillment))").fetch_one(self.db.pool()).await.unwrap()
@@ -173,6 +175,18 @@ struct Seed {
 }
 impl Proof {
     async fn policy(&self, previous: Option<Uuid>) -> Uuid {
+        self.policy_as(
+            previous,
+            if previous.is_some() {
+                "disabled"
+            } else {
+                "operating"
+            },
+        )
+        .await
+    }
+
+    async fn policy_as(&self, previous: Option<Uuid>, purpose: &str) -> Uuid {
         accepted(
             write::record_policy(
                 &self.db,
@@ -180,13 +194,8 @@ impl Proof {
                     actor_ref: self.admin,
                     domain_ref: self.domain,
                     previous_policy_ref: previous,
-                    purpose: if previous.is_some() {
-                        "disabled"
-                    } else {
-                        "operating"
-                    }
-                    .into(),
-                    read_enabled: previous.is_none(),
+                    purpose: purpose.into(),
+                    read_enabled: purpose != "disabled",
                     dispatch_enabled: false,
                     event_key: format!("policy:{previous:?}"),
                     reason: "隔离联调".into(),
@@ -545,6 +554,97 @@ async fn research_contract_read_and_revoke() {
     assert_eq!(t.get(&t.reader, "", 200).await["title"], TITLE);
 }
 
+impl Proof {
+    async fn progress_needs(&self) {
+        let pool = self.db.pool();
+        sqlx::query("INSERT INTO insights_research_enabled_scope(domain_ref,policy_revision,enabled,enabled_at)
+            SELECT domain_ref,revision,true,(SELECT min(created_at) FROM insights_research_request WHERE profile_ref=$2)
+            FROM insights_research_policy_revision WHERE domain_ref=$1")
+            .bind(self.domain).bind(self.profile).execute(pool).await.unwrap();
+        sqlx::query("WITH needs AS (
+            INSERT INTO insights_research_need(domain_ref,profile_ref,work_ref,lane,target_key,question_key,input_basis,policy_revision,state,reason)
+            SELECT $1,$2,$3,'A',$3::uuid::text,slot,'synthetic-browser',1,state,reason
+            FROM (VALUES ('conclusion','reused',NULL),('construction','waiting','missing_image')) AS n(slot,state,reason)
+            RETURNING need_ref,question_key)
+          INSERT INTO insights_research_demand(need_ref,source_kind,source_ref,request_ref,component_key)
+          SELECT need_ref,'member',r.request_ref,r.request_ref,question_key FROM needs
+          CROSS JOIN insights_research_request r WHERE r.profile_ref=$2 AND r.status='pending'")
+            .bind(self.domain).bind(self.profile).bind(self.work).execute(pool).await.unwrap();
+    }
+
+    async fn progress_joined(&self) {
+        sqlx::query("UPDATE insights_research_need SET state='joined',reason=NULL,updated_at=scope_001_now()
+            WHERE profile_ref=$1 AND question_key='construction'")
+            .bind(self.profile).execute(self.db.pool()).await.unwrap();
+    }
+
+    // Synthetic queue controls only. No worker, task startup, model invocation or egress.
+    async fn progress_queue(&self) -> Uuid {
+        let mut tx = self.db.pool().begin().await.unwrap();
+        let command = Uuid::new_v4();
+        let batch = Uuid::new_v4();
+        let item = Uuid::new_v4();
+        sqlx::query(
+            "INSERT INTO linggan_ai_command(command_ref,operation,payload,receipt)
+            VALUES($1,'synthetic_browser_progress','{}','{}')",
+        )
+        .bind(command)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO linggan_ai_batch(batch_ref,task_key,task_config_ref,kind,inputs_sha256,item_count,command_ref)
+            SELECT $1,task_key,current_config_ref,'interactive',repeat('0',64),1,$2 FROM linggan_ai_task_setting
+            WHERE task_key='content_understanding_deep'")
+            .bind(batch).bind(command).execute(&mut *tx).await.unwrap();
+        sqlx::query(
+            "INSERT INTO linggan_ai_batch_item(item_ref,batch_ref,position,item_key,input_ref)
+            VALUES($1,$2,0,'synthetic-browser-progress','{}')",
+        )
+        .bind(item)
+        .bind(batch)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO insights_research_binding(need_ref,producer_kind,method,input_fingerprint,disposition,command_ref,batch_ref,item_ref)
+            SELECT need_ref,'deep','synthetic-browser','synthetic-browser','shared',$2,$3,$4
+            FROM insights_research_need WHERE profile_ref=$1 AND question_key='construction'")
+            .bind(self.profile).bind(command).bind(batch).bind(item).execute(&mut *tx).await.unwrap();
+        tx.commit().await.unwrap();
+        item
+    }
+
+    async fn progress_advance_queue(&self, owner: &mut ExecutorSession, item: Uuid, running: bool) {
+        owner.heartbeat().await.unwrap();
+        let fence = owner.fence();
+        let mut tx = fence.begin(&self.db, running).await.unwrap();
+        if running {
+            sqlx::query("UPDATE linggan_ai_batch_item_control SET state='running',lease_generation=1,lease_token=gen_random_uuid(),
+                lease_instance_ref=$2,lease_instance_generation=$3,lease_expires_at=clock_timestamp()+interval '1 minute',
+                started_at=scope_001_now() WHERE item_ref=$1")
+                .bind(item).bind(fence.instance_ref()).bind(fence.generation()).execute(&mut *tx).await.unwrap();
+        } else {
+            sqlx::query("UPDATE linggan_ai_batch_item_control SET state='failed',lease_token=NULL,lease_expires_at=NULL,
+                lease_instance_ref=NULL,lease_instance_generation=NULL,finished_at=scope_001_now(),usable=false,
+                failure_code='synthetic_failure_private_detail' WHERE item_ref=$1")
+                .bind(item).execute(&mut *tx).await.unwrap();
+        }
+        tx.commit().await.unwrap();
+    }
+
+    async fn progress_complete(&self) {
+        let result = sqlx::query(
+            "UPDATE insights_research_request SET status='fulfilled',ended_at=scope_001_now()
+            WHERE profile_ref=$1 AND member_ref=$2 AND status='pending'",
+        )
+        .bind(self.profile)
+        .bind(self.admin)
+        .execute(self.db.pool())
+        .await
+        .unwrap();
+        assert_eq!(result.rows_affected(), 1);
+    }
+}
+
 /// Browser synchronizes with this private test process, never a public fixture endpoint.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "built Web and isolated PostgreSQL, synthetic observations only"]
@@ -559,16 +659,22 @@ async fn browser_research_walkthrough() {
     let origin = format!("http://{}", listener.local_addr().unwrap());
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let before = t.ledger().await;
+    let legacy_frontend = std::env::var("INSIGHTS_COMPAT_CLIENT").as_deref() == Ok("legacy");
+    let script = if legacy_frontend {
+        "../web/test/e2e/insights-research-compat.mjs"
+    } else {
+        "../web/test/e2e/insights-research-real-chain.mjs"
+    };
     let mut child = tokio::process::Command::new(std::env::var("WEB_APP_PROOF_NODE").unwrap())
-        .arg(
-            Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../web/test/e2e/insights-research-real-chain.mjs"),
-        )
+        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join(script))
         .env("INSIGHTS_TEST_URL", origin)
         .env("INSIGHTS_PROFILE", t.profile.to_string())
         .env("INSIGHTS_DOMAIN", t.domain.to_string())
         .env("INSIGHTS_READER", &t.reader)
         .env("INSIGHTS_LIMITED", &t.restricted)
+        .env("INSIGHTS_OWNER", &t.owner)
+        .env("INSIGHTS_EVIDENCE_FIRST", seed.first.to_string())
+        .env("INSIGHTS_EVIDENCE_SECOND", seed.second.to_string())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .kill_on_drop(true)
@@ -576,7 +682,28 @@ async fn browser_research_walkthrough() {
         .unwrap();
     let mut output = BufReader::new(child.stdout.take().unwrap()).lines();
     let mut input = child.stdin.take().unwrap();
-    for action in ["image_missing", "supplement", "withdraw", "disable"] {
+    let mut item = None;
+    let mut executor = None;
+    let mut progress_ledger = None;
+    let mut policy = seed.policy;
+    let stages: &[&str] = if legacy_frontend {
+        &["image_missing", "supplement", "withdraw", "disable"]
+    } else {
+        &[
+            "image_missing",
+            "supplement",
+            "progress_needs",
+            "progress_joined",
+            "progress_queued",
+            "progress_running",
+            "progress_failed",
+            "progress_complete",
+            "withdraw",
+            "expression",
+            "disable",
+        ]
+    };
+    for &action in stages {
         assert_eq!(output.next_line().await.unwrap().as_deref(), Some(action));
         match action {
             "image_missing" => {
@@ -587,9 +714,41 @@ async fn browser_research_walkthrough() {
                 assert_eq!(before, t.ledger().await);
                 t.update(&seed).await;
             }
+            "progress_needs" => {
+                t.progress_needs().await;
+                progress_ledger = Some(t.ledger().await);
+            }
+            "progress_joined" => {
+                assert_eq!(progress_ledger.as_ref(), Some(&t.ledger().await));
+                t.progress_joined().await;
+            }
+            "progress_queued" => {
+                assert_eq!(progress_ledger.as_ref(), Some(&t.ledger().await));
+                item = Some(t.progress_queue().await);
+                progress_ledger = Some(t.ledger().await);
+            }
+            "progress_running" => {
+                assert_eq!(progress_ledger.as_ref(), Some(&t.ledger().await));
+                let mut owner = ExecutorSession::acquire(&t.db, "synthetic-browser-progress", 4)
+                    .await
+                    .unwrap();
+                t.progress_advance_queue(&mut owner, item.unwrap(), true)
+                    .await;
+                executor = Some(owner);
+            }
+            "progress_failed" => {
+                assert_eq!(progress_ledger.as_ref(), Some(&t.ledger().await));
+                t.progress_advance_queue(&mut executor.take().unwrap(), item.unwrap(), false)
+                    .await;
+            }
+            "progress_complete" => {
+                assert_eq!(progress_ledger.as_ref(), Some(&t.ledger().await));
+                t.progress_complete().await;
+            }
             "withdraw" => t.restrict().await,
+            "expression" => policy = t.policy_as(Some(policy), "expression").await,
             _ => {
-                t.policy(Some(seed.policy)).await;
+                t.policy(Some(policy)).await;
             }
         }
         input.write_all(b"ready\n").await.unwrap();
@@ -601,14 +760,23 @@ async fn browser_research_walkthrough() {
     for field in ["model", "receipts", "plans", "attempts", "fulfillment"] {
         assert_eq!(before[field], after[field]);
     }
-    assert_eq!(after["registrations"], 1);
-    let status: String =
-        sqlx::query_scalar("SELECT status FROM insights_research_request WHERE profile_ref=$1")
-            .bind(t.profile)
-            .fetch_one(t.db.pool())
-            .await
-            .unwrap();
-    assert_eq!(status, "cancelled");
+    assert_eq!(after["registrations"], if legacy_frontend { 1 } else { 3 });
+    assert_eq!(
+        after["batches"].as_u64().unwrap(),
+        before["batches"].as_u64().unwrap() + u64::from(!legacy_frontend)
+    );
+    let statuses: Vec<String> = sqlx::query_scalar(
+        "SELECT status FROM insights_research_request WHERE profile_ref=$1 AND member_ref=$2 ORDER BY created_at",
+    )
+    .bind(t.profile)
+    .bind(t.reader_member)
+    .fetch_all(t.db.pool())
+    .await
+    .unwrap();
+    assert_eq!(
+        statuses,
+        vec!["cancelled"; if legacy_frontend { 1 } else { 2 }]
+    );
 }
 
 #[test]

@@ -3,6 +3,9 @@
 mod check;
 #[path = "write_recheck.rs"]
 mod recheck;
+#[path = "write_worker.rs"]
+mod worker;
+pub(super) use worker::{fulfill_current, worker_evidence, worker_recheck, worker_revision};
 
 pub use super::source::{SourceSpec, observation_version};
 pub use recheck::{SourceChange, SourceChangeKind, SourceChangeOutcome, recheck_source};
@@ -96,6 +99,7 @@ struct Event<'a> {
     profile: Option<Uuid>,
     target: Uuid,
     actor: Uuid,
+    change_ref: Option<Uuid>,
 }
 
 impl Event<'_> {
@@ -115,15 +119,16 @@ impl Event<'_> {
         let key = content_hash(&json!(["event_conflict", self.key, self.digest]).to_string());
         sqlx::query(
             "INSERT INTO insights_research_event(event_key,event_kind,event_digest,domain_ref,
-             profile_ref,target_ref,actor_ref,reason_code)
-             VALUES($1,'rejected',$2,$3,$4,$5,$6,'event_key_conflict') ON CONFLICT(event_key) DO NOTHING",
+             profile_ref,target_ref,actor_ref,reason_code,change_ref)
+             VALUES($1,'rejected',$2,$3,$4,$5,$6,'event_key_conflict',$7) ON CONFLICT(event_key) DO NOTHING",
         )
         .bind(key)
         .bind(&self.digest)
         .bind(self.domain)
         .bind(self.profile)
         .bind(self.target)
-        .bind(self.actor)
+        .bind(worker::member(self.actor))
+        .bind(self.change_ref)
         .execute(conn)
         .await?;
         Ok(Some(WriteOutcome::Conflict))
@@ -139,8 +144,8 @@ impl Event<'_> {
     ) -> Result<Uuid> {
         sqlx::query_scalar(
             "INSERT INTO insights_research_event(event_key,event_kind,event_digest,domain_ref,
-             profile_ref,target_ref,before_ref,after_ref,actor_ref,reason_code)
-             VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING event_ref",
+             profile_ref,target_ref,before_ref,after_ref,actor_ref,reason_code,change_ref)
+             VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING event_ref",
         )
         .bind(self.key)
         .bind(kind)
@@ -150,8 +155,9 @@ impl Event<'_> {
         .bind(self.target)
         .bind(before)
         .bind(after)
-        .bind(self.actor)
+        .bind(worker::member(self.actor))
         .bind(reason)
+        .bind(self.change_ref)
         .fetch_one(conn)
         .await
     }
@@ -216,6 +222,7 @@ pub async fn record_policy(db: &Database, command: &PolicyCommand) -> Result<Wri
         profile: None,
         target: command.domain_ref,
         actor: command.actor_ref,
+        change_ref: None,
     };
     if let Some(result) = event.seen(&mut tx).await? {
         tx.commit().await?;
@@ -288,10 +295,26 @@ pub async fn record_policy(db: &Database, command: &PolicyCommand) -> Result<Wri
 }
 
 pub async fn register_evidence(db: &Database, command: &EvidenceCommand) -> Result<WriteOutcome> {
+    register_evidence_from(db, command, None).await
+}
+
+async fn register_evidence_from(
+    db: &Database,
+    command: &EvidenceCommand,
+    change_ref: Option<Uuid>,
+) -> Result<WriteOutcome> {
     let mut tx = db.pool().begin().await?;
     let s = &command.source;
     if command.event_key.trim().is_empty()
-        || !lock_domain(&mut tx, command.actor_ref, s.source_domain_ref).await?
+        || !worker::authorize(
+            &mut tx,
+            command.actor_ref,
+            s.source_domain_ref,
+            s.content_public_ref,
+            change_ref,
+            false,
+        )
+        .await?
     {
         return Ok(WriteOutcome::Rejected("invalid_actor_or_event"));
     }
@@ -318,6 +341,7 @@ pub async fn register_evidence(db: &Database, command: &EvidenceCommand) -> Resu
         profile: None,
         target: s.content_public_ref,
         actor: command.actor_ref,
+        change_ref,
     };
     if let Some(result) = event.seen(&mut tx).await? {
         tx.commit().await?;
@@ -479,6 +503,14 @@ async fn store_evidence(
 }
 
 pub async fn accept_revision(db: &Database, command: &RevisionCommand) -> Result<WriteOutcome> {
+    accept_revision_from(db, command, None).await
+}
+
+async fn accept_revision_from(
+    db: &Database,
+    command: &RevisionCommand,
+    change_ref: Option<Uuid>,
+) -> Result<WriteOutcome> {
     let mut tx = db.pool().begin().await?;
     let (domain, content): (Uuid, Uuid) = match sqlx::query_as(
         "SELECT domain_ref,subject_ref FROM insights_note_semantic_profile WHERE profile_ref=$1 AND source_kind='external_material'",
@@ -487,13 +519,21 @@ pub async fn accept_revision(db: &Database, command: &RevisionCommand) -> Result
         None => return Ok(WriteOutcome::Rejected("profile_unavailable")),
     };
     if command.event_key.trim().is_empty()
-        || !lock_domain(&mut tx, command.actor_ref, domain).await?
+        || !worker::authorize(
+            &mut tx,
+            command.actor_ref,
+            domain,
+            content,
+            change_ref,
+            false,
+        )
+        .await?
     {
         return Ok(WriteOutcome::Rejected("invalid_actor_or_event"));
     }
     let mut dependencies = command.dependencies.clone();
     dependencies.sort();
-    let event = revision_event(command, domain, &dependencies);
+    let event = revision_event(command, domain, &dependencies, change_ref);
     if let Some(result) = event.seen(&mut tx).await? {
         tx.commit().await?;
         return Ok(result);
@@ -520,6 +560,7 @@ fn revision_event<'a>(
     command: &'a RevisionCommand,
     domain: Uuid,
     dependencies: &[Dependency],
+    change_ref: Option<Uuid>,
 ) -> Event<'a> {
     Event {
         key: &command.event_key,
@@ -547,6 +588,7 @@ fn revision_event<'a>(
         profile: Some(command.profile_ref),
         target: command.object_ref,
         actor: command.actor_ref,
+        change_ref,
     }
 }
 
@@ -751,7 +793,7 @@ async fn insert_revision(
     )
     .bind(revision.reference).bind(revision.object).bind(revision.number).bind(previous)
     .bind(input).bind(&revision.method).bind(&revision.schema).bind(&revision.state)
-    .bind(&revision.reason).bind(&revision.payload).bind(origin).bind(actor)
+    .bind(&revision.reason).bind(&revision.payload).bind(origin).bind(worker::member(actor))
     .execute(&mut *conn).await?;
     for edge in dependencies {
         sqlx::query(

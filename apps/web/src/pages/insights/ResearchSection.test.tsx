@@ -194,3 +194,53 @@ it('旧摘要中仍可见的证据返回版本冲突后，按新版本显式重�
     'brief_revision=' + briefRevision, 'brief_revision=' + fresh,
   ]);
 });
+
+const rawProgress = {
+  my_request: { request_ref: key(44), status: 'pending', created_at: at, ended_at: null, reason_code: null },
+  components: [
+    { slot: 'conclusion', required: true, availability: 'ready', execution: 'settled', reason_code: null, updated_at: at },
+    { slot: 'construction', required: true, availability: 'partial', execution: 'failed', reason_code: 'internal_failure_payload', updated_at: at },
+  ],
+  remaining: [{ slot: 'construction', reason_code: null }], progress_revision: 'b'.repeat(64),
+};
+
+it('兼容只含旧登记字段的摘要，停用时隔离摘要，新终态不混入旧登记', () => {
+  const legacy = { ...rawBrief, nomination: { request_ref: key(44), status: 'pending' } };
+  expect(decodeResearchBrief(legacy, profile, evaluation, domain)).toMatchObject({
+    nomination: { ref: key(44), status: 'pending' }, progress: null,
+  });
+  const disabled = { ...legacy, availability: 'disabled', purpose: null, blocks: null, progress: 'malformed' };
+  expect(decodeResearchBrief(disabled, profile, evaluation, domain)).toMatchObject({ blocks: null, progress: null });
+  const unknown = { ...rawProgress, components: [{ ...rawProgress.components[0], execution: 'unexpected' }] };
+  expect(decodeResearchBrief({ ...legacy, progress: unknown }, profile, evaluation, domain)).toMatchObject({
+    progress: null, originalTask: { origin: 'original' },
+  });
+  const fulfilled = { ...rawProgress, my_request: { ...rawProgress.my_request, status: 'fulfilled', ended_at: at } };
+  expect(decodeResearchBrief({ ...rawBrief, progress: fulfilled }, profile, evaluation, domain)).toMatchObject({
+    revision: briefRevision, nomination: null, progress: { myRequest: { status: 'fulfilled', endedAt: at } },
+  });
+});
+
+it('在合法片段旁独立展示本人登记、单项失败与当前缺口', async () => {
+  const blocks = rawBrief.blocks.map(block => block.slot === 'conclusion' ? {
+    ...block, state: 'ready', fragments: [{ fragment_key: 'f1', text: '已有可核的正文判断。',
+      claim_kind: 'research_interpretation', evidence_refs: [], use_label: '' }],
+  } : block);
+  mount(() => response({ ...rawBrief, blocks, progress: rawProgress }));
+  expand();
+  const progress = await screen.findByRole('region', { name: '研究进度' });
+  expect(screen.getByText('已有可核的正文判断。')).toBeVisible();
+  expect(within(progress).getByText('原作如何展开 · 这次研究未完成')).toBeVisible();
+  expect(within(progress).getByText('登记还待补齐 · 原作如何展开')).toBeVisible();
+  expect(screen.queryByText(/internal_failure_payload/)).toBeNull();
+});
+
+it('表达域只展示可用的表达区与本人的表达进度', async () => {
+  mount(() => response({ ...rawBrief, purpose: 'expression', progress: rawProgress }));
+  expand();
+  expect(await screen.findByText('仅供表达参考')).toBeVisible();
+  expect(screen.getByRole('heading', { name: '表达可以借什么' })).toBeVisible();
+  expect(screen.getByRole('region', { name: '研究进度' })).toBeVisible();
+  expect(screen.queryByRole('heading', { name: '一句话判断' })).toBeNull();
+  expect(screen.queryByText(/原题暂缓|口述和落笔|原作如何展开|登记还待补齐/)).toBeNull();
+});

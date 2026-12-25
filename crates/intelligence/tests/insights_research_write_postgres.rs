@@ -904,3 +904,47 @@ async fn judgment_keeps_counterevidence_and_requires_review_for_restore() {
     withdrawn.dependencies.push(oppose);
     assert_ne!(t.accept(&withdrawn).await, stale);
 }
+
+#[tokio::test]
+#[ignore = "isolated PostgreSQL only; B46, materials independent of the original topic"]
+async fn separate_households_keep_their_own_material_without_any_task() {
+    let t = Proof::new("research_w13_materials").await;
+    t.policy(t.domain, "operating", None).await;
+    let a = t.evidence("comment", "a", COMMENT_A).await;
+    let b = t.evidence("comment", "b", COMMENT_B).await;
+    let mut saved = Vec::new();
+    for (key, source, statement) in [("house-a", a, COMMENT_A), ("house-b", b, COMMENT_B)] {
+        let material = t.command(
+            key,
+            "material",
+            json!({
+                "material_kind":"scene","source_refs":[source],"statement":statement,
+                "relation_state":"separate","fragments":[fragment("scene",statement)]
+            }),
+            vec![edge("scene", "only", source)],
+        );
+        assert!(material.projection.is_none());
+        saved.push((material.object_ref, t.accept(&material).await));
+    }
+    let blocked = t.withdraw("house-a-withdraw", a).await;
+    assert_eq!(blocked.pending.len(), 1);
+    let (revision, _, _) = t.current(saved[0].0).await;
+    assert_ne!(revision, saved[0].1);
+    assert!(blocked.pending.contains(&revision));
+    let (revision, _, payload) = t.current(saved[1].0).await;
+    assert_eq!(revision, saved[1].1);
+    assert_eq!(payload["source_refs"], json!([b]));
+    assert_eq!(payload["statement"], COMMENT_B);
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM insights_research_object WHERE kind='task'"
+        )
+        .fetch_one(t.db.pool())
+        .await
+        .unwrap(),
+        0
+    );
+}
+
+#[path = "support/insights_cross_work.rs"]
+mod cross_work;

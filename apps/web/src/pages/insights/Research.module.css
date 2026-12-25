@@ -33,7 +33,7 @@
   font-family: var(--lgi-font-data);
   overflow-wrap: anywhere;
 }
-.blocks, .tasks, .coverage, .changes {
+.blocks, .tasks, .coverage, .changes, .progress {
   margin-block: var(--lgi-space-5);
   border-block-start: var(--lgi-action-border-width) solid var(--lgi-border);
 }
@@ -43,7 +43,7 @@
   background: var(--lgi-canvas-low);
 }
 .decision { font-weight: var(--lgi-weight-semibold); }
-.block, .tasks, .coverage, .changes { padding-top: var(--lgi-space-3); }
+.block, .tasks, .coverage, .changes, .progress { padding-top: var(--lgi-space-3); }
 .block + .block, .task + .task, .change + .change {
   border-block-start: var(--lgi-action-border-width) solid var(--lgi-hairline);
 }

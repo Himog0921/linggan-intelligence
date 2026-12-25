@@ -152,7 +152,7 @@ async function run(browser, width) {
     await dialog.getByText('为什么这样判').click();
     await dialog.getByText(/已检查 30 条/).waitFor();
     await toggle(dialog, '登记研究');
-    await dialog.getByText('已登记，精研开放后处理').waitFor();
+    await dialog.getByText('已登记研究').waitFor();
     await toggle(dialog, '撤回登记');
     await dialog.getByText(/已撤回本人的研究登记/).waitFor();
     revised = true;

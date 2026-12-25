@@ -19,6 +19,7 @@ const evidenceOne = key(8);
 const evidenceTwo = key(9);
 const evidenceImage = key(10);
 const image = key(11);
+const alternateDomain = key(12);
 const firstBrief = 'a'.repeat(64);
 const secondBrief = 'b'.repeat(64);
 const thirdBrief = 'c'.repeat(64);
@@ -135,9 +136,14 @@ async function run(browser, width, height) {
     if (pathname === '/mock/research-cover') return route.fulfill({ body: svg, contentType: 'image/svg+xml' });
     if (pathname === '/api/local/auth/session') return json({ member: { ref: member } });
     if (request.method() !== 'GET') requests.writes.push(pathname);
-    if (pathname === '/api/insights/domains') return json({ domains, selected_domain: domain, admin: false });
+    if (pathname === '/api/insights/domains') return json({
+      domains: [...domains, { domain_ref: alternateDomain, name: '表达练习' }], selected_domain: domain, admin: false,
+    });
     const api = '/api/insights/discovery/notes';
-    if (pathname === api) return json({ items: [primary, alternate, own].map(note), has_more: false, building: false, as_of: at });
+    if (pathname === api) return json({
+      items: searchParams.get('domain_ref') === alternateDomain ? [] : [primary, alternate, own].map(note),
+      has_more: false, building: false, as_of: at,
+    });
     if (!pathname.startsWith(api + '/')) { errors.push(pathname); return route.abort(); }
     const [profile, resource, action, ref] = pathname.slice(api.length + 1).split('/');
     if (resource === 'images') return json({ code: 'not_visible' }, 404);
@@ -151,9 +157,15 @@ async function run(browser, width, height) {
     }
     assert.equal(searchParams.get('evaluation_ref'), evaluation);
     requests.brief.push({ profile, member });
-    if (delayed && profile === primary) { captureSummary(); await delayedSummary; }
+    const payload = brief(profile);
+    if (delayed && profile === primary) {
+      captureSummary();
+      await delayedSummary;
+      payload.progress = { my_request: { request_ref: key(90), status: 'fulfilled', created_at: at, ended_at: at },
+        components: null, remaining: null, progress_revision: 'd'.repeat(64) };
+    }
     if (member === limited) return json({ code: 'forbidden' }, 403);
-    return json(brief(profile));
+    return json(payload);
   });
 
   const entry = 'http://localhost/insights/discovery?domain_ref=' + domain;
@@ -272,6 +284,7 @@ async function run(browser, width, height) {
     releaseSummary();
     assert.equal(await dialog.getByText(rawTwo, { exact: true }).count(), 0);
     assert.equal(await dialog.getByRole('heading', { name: '原题暂缓' }).count(), 0);
+    assert.equal(await dialog.getByRole('region', { name: '研究进度' }).count(), 0);
     assert.equal(await dialog.getByRole('img').count(), 0);
     await enlargeText(true);
     await dialog.getByRole('heading', { level: 2 }).evaluate(element => element.scrollIntoView({ block: 'start' }));
@@ -292,6 +305,13 @@ async function run(browser, width, height) {
     await button('作品研究').click();
     await waitText('研究尚未开放');
     assert.equal(await button('登记研究').count(), 1);
+    await button('关闭').click();
+    await page.getByLabel('切换领域').click();
+    await page.getByRole('button', { name: '表达练习' }).click();
+    await page.waitForURL(url => url.searchParams.get('domain_ref') === alternateDomain);
+    await page.getByText('没有符合条件的作品').waitFor();
+    assert.equal(await dialog.count(), 0);
+    assert.equal(await card(primary).count(), 0);
     assert.deepEqual(requests.writes, []);
     assert.deepEqual(errors, []);
     console.log('PASS research mock ' + width + '×' + height, JSON.stringify({

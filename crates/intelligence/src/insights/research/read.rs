@@ -1,6 +1,7 @@
 //! Introduces two member-scoped reads, leaving existing evaluation and registration paths intact.
 use super::{
     read_graph::{self, Evidence, Graph},
+    read_progress,
     read_projection::{self, Projection},
     scope::{self, SourceScope},
     source::{self, SourceSpec},
@@ -29,7 +30,6 @@ struct ResearchProfile {
     evaluation: Uuid,
     scope: SourceScope,
     allowed_domains: Vec<Uuid>,
-    nomination: Option<Uuid>,
 }
 
 impl ResearchProfile {
@@ -48,7 +48,9 @@ impl ResearchProfile {
 
 async fn profile(
     conn: &mut PgConnection,
-    viewer: &Viewer,
+    member: Uuid,
+    members: Option<&[Uuid]>,
+    domains: &[Uuid],
     requested: Uuid,
 ) -> Result<ResearchProfile, ReadError> {
     // Run the same exact-profile scope used by discovery lookup. Keys from the
@@ -57,9 +59,9 @@ async fn profile(
         include_str!("../scope.sql"),
         " SELECT profile_ref,domain_ref,evaluation_ref,subject_ref,source_kind FROM filtered"
     ))
-    .bind(viewer.member)
-    .bind(&viewer.members)
-    .bind(&viewer.domains)
+    .bind(member)
+    .bind(members)
+    .bind(domains)
     .bind(json!({}))
     .bind(
         sqlx::query_scalar::<_, String>("SELECT scope_001_now()::text")
@@ -74,28 +76,19 @@ async fn profile(
         return Err(ReadError::NotVisible);
     }
     let domain = row.try_get("domain_ref")?;
-    let allowed_domains = scope::authorized_domains(conn, viewer.member, &viewer.domains).await?;
+    let allowed_domains = scope::authorized_domains(conn, member, domains).await?;
     if !allowed_domains.contains(&domain) {
         return Err(ReadError::Forbidden);
     }
     let Some(scope) = scope::source_scope(conn, domain, row.try_get("subject_ref")?).await? else {
         return Err(ReadError::NotVisible);
     };
-    let nomination = sqlx::query_scalar(
-        "SELECT request_ref FROM insights_research_request
-         WHERE profile_ref=$1 AND member_ref=$2 AND status='pending'",
-    )
-    .bind(requested)
-    .bind(viewer.member)
-    .fetch_optional(conn)
-    .await?;
     Ok(ResearchProfile {
         profile: requested,
         domain,
         evaluation: row.try_get("evaluation_ref")?,
         scope,
         allowed_domains,
-        nomination,
     })
 }
 
@@ -106,15 +99,43 @@ pub async fn brief(
     evaluation: Option<Uuid>,
 ) -> Result<Value, ReadError> {
     let mut tx = begin(viewer).await?;
-    let profile = profile(&mut tx, viewer, requested).await?;
+    let profile = profile(
+        &mut tx,
+        viewer.member,
+        viewer.members.as_deref(),
+        &viewer.domains,
+        requested,
+    )
+    .await?;
     if evaluation.is_some_and(|wanted| wanted != profile.evaluation) {
         return Err(ReadError::VersionChanged);
     }
+    let nomination = sqlx::query_scalar(
+        "SELECT request_ref FROM insights_research_request
+         WHERE profile_ref=$1 AND member_ref=$2 AND status='pending'",
+    )
+    .bind(requested)
+    .bind(viewer.member)
+    .fetch_optional(&mut *tx)
+    .await?;
     let result = if profile.enabled() {
         let (projection, evidence) = project(&mut tx, &profile).await?;
-        response(&profile, Some(&projection), &evidence)
+        let mut result = response(&profile, Some(&projection), &evidence, nomination);
+        if let Some(progress) = read_progress::read(
+            &mut tx,
+            profile.profile,
+            profile.domain,
+            viewer.member,
+            profile.for_expression(),
+            &projection,
+        )
+        .await?
+        {
+            result["progress"] = progress;
+        }
+        result
     } else {
-        response(&profile, None, &BTreeMap::new())
+        response(&profile, None, &BTreeMap::new(), nomination)
     };
     tx.commit().await?;
     Ok(result)
@@ -128,12 +149,18 @@ pub async fn evidence(
     revision: &str,
 ) -> Result<Value, ReadError> {
     let mut tx = begin(viewer).await?;
-    let profile = profile(&mut tx, viewer, requested)
-        .await
-        .map_err(|error| match error {
-            ReadError::Forbidden => ReadError::NotVisible,
-            other => other,
-        })?;
+    let profile = profile(
+        &mut tx,
+        viewer.member,
+        viewer.members.as_deref(),
+        &viewer.domains,
+        requested,
+    )
+    .await
+    .map_err(|error| match error {
+        ReadError::Forbidden => ReadError::NotVisible,
+        other => other,
+    })?;
     if !profile.enabled() {
         return Err(ReadError::NotVisible);
     }
@@ -160,6 +187,61 @@ pub async fn evidence(
     Ok(response)
 }
 
+/// Fulfillment must use the same view the member could currently read.
+pub(super) async fn member_blocks(
+    conn: &mut PgConnection,
+    requested: Uuid,
+    member: Uuid,
+) -> sqlx::Result<Vec<Value>> {
+    let domains: Vec<Uuid> =
+        sqlx::query_scalar("SELECT domain_ref FROM observation_domain WHERE status='active'")
+            .fetch_all(&mut *conn)
+            .await?;
+    let profile = match profile(conn, member, None, &domains, requested).await {
+        Ok(profile) if profile.enabled() => profile,
+        Err(ReadError::Database(error)) => return Err(error),
+        _ => return Ok(Vec::new()),
+    };
+    Ok(project(conn, &profile).await?.0.blocks)
+}
+
+pub(super) fn available_revision(block: &Value) -> Option<Uuid> {
+    if !matches!(block["state"].as_str(), Some("ready" | "partial"))
+        || block["reason_code"] == "dependency_unverified"
+        || block["fragments"].as_array().is_none_or(Vec::is_empty)
+    {
+        return None;
+    }
+    block["revision_ref"].as_str()?.parse().ok()
+}
+
+/// A visible, legally retained fragment is not necessarily the requested
+/// research. Use the same attributed question set for preview and completion.
+pub(super) async fn complete_revision(
+    conn: &mut PgConnection,
+    block: &Value,
+    slot: &str,
+) -> sqlx::Result<Option<Uuid>> {
+    let Some(id) = available_revision(block) else {
+        return Ok(None);
+    };
+    let keys: Vec<&str> = block["fragments"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry["fragment_key"].as_str())
+        .collect();
+    let verified: Vec<String> = sqlx::query_scalar(
+        "SELECT DISTINCT fragment_key FROM insights_research_provenance
+           WHERE revision_ref=$1 AND fragment_key=ANY($2)",
+    )
+    .bind(id)
+    .bind(keys)
+    .fetch_all(&mut *conn)
+    .await?;
+    Ok(super::supply::satisfies(verified.iter().map(String::as_str), slot).then_some(id))
+}
+
 async fn begin(viewer: &Viewer) -> sqlx::Result<sqlx::Transaction<'_, sqlx::Postgres>> {
     let mut tx = viewer.db.pool().begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
@@ -180,7 +262,7 @@ async fn project(
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
-    let evidence = load_evidence(conn, profile, &refs).await?;
+    let evidence = load_evidence(conn, &profile.allowed_domains, &refs).await?;
     let graph = Graph {
         domain: profile.domain,
         scope: &profile.scope,
@@ -192,9 +274,9 @@ async fn project(
     Ok((result, evidence))
 }
 
-async fn load_evidence(
+pub(super) async fn load_evidence(
     conn: &mut PgConnection,
-    profile: &ResearchProfile,
+    allowed_domains: &[Uuid],
     evidence_refs: &[Uuid],
 ) -> sqlx::Result<BTreeMap<Uuid, Evidence>> {
     if evidence_refs.is_empty() {
@@ -202,7 +284,7 @@ async fn load_evidence(
     }
     let rows = sqlx::query(include_str!("read_evidence.sql"))
         .bind(evidence_refs)
-        .bind(&profile.allowed_domains)
+        .bind(allowed_domains)
         .fetch_all(&mut *conn)
         .await?;
     let mut result = BTreeMap::new();
@@ -299,6 +381,7 @@ fn response(
     profile: &ResearchProfile,
     current: Option<&Projection>,
     sources: &BTreeMap<Uuid, Evidence>,
+    nomination: Option<Uuid>,
 ) -> Value {
     let allowed_actions = match current {
         Some(p) if !p.contributions.is_empty() => vec!["view_evidence", "refresh"],
@@ -311,7 +394,7 @@ fn response(
         "updated_at":current.and_then(|p| p.updated_at.as_deref()),
         "availability":if current.is_some() { "enabled" } else { "disabled" },
         "purpose":current.and(profile.scope.purpose.as_deref()),
-        "nomination":profile.nomination.map(|request_ref| json!({"request_ref":request_ref,"status":"pending"})),
+        "nomination":nomination.map(|request_ref| json!({"request_ref":request_ref,"status":"pending"})),
         "blocks":current.map(|p| &p.blocks),
         "original_task":current.and_then(|p| p.original_task.as_ref()),
         "independent_tasks":current.and_then(|p| p.independent_tasks.as_ref()),

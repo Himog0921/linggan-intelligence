@@ -319,6 +319,21 @@
 | insights_research_brief_item | slot | `conclusion`, `construction`, `readers`, `expression`, `task`, `judgment` |
 | insights_research_fulfillment | basis | `existing`, `shared`, `produced` |
 
-用途与研究版本只追加，一期登记状态仍由原流程写入。未配置用途时不创建默认行，首批派发开关保持关闭。`not_run` 可从缺少记录投影，`queued`、`running` 留给有真实执行依据的后续流程。
+用途与研究版本只追加，登记与执行分层。未配置用途时不创建默认行，模型派发开关保持关闭。`not_run` 可从缺少记录投影，`queued`、`running` 留给有真实执行依据的后续流程。
 
 领域层校验直接前版，统一写入新版本、逐片段依赖、当前指针及审计。依赖组内前提全部成立才可使用该组。撤证时优先停用失效的组，保留独立充分的组。只剩有效部分时状态为 `partial`，全部失效时进入 `stale`。恢复来源须经复核，历史版本保持原样。
+
+## 9. 洞察增量研究与履约
+
+| 表 | 列 | 允许状态 |
+| --- | --- | --- |
+| insights_research_request | status | `pending`, `cancelled`, `blocked`, `fulfilled` |
+| insights_research_change | state | `received`, `applied`, `retry`, `blocked` |
+| insights_research_need | lane | `A`, `B` |
+| insights_research_need | state | `pending`, `reused`, `joined`, `queued`, `waiting`, `blocked`, `handed_off`, `running`, `available`, `partial`, `failed`, `superseded`, `cancelled` |
+
+- 成员登记仅从 pending 进入终态。本人撤回为 cancelled，权限或用途已不允许为 blocked。所有必需问题均有当前可读证据时才转 fulfilled。即使撤证也保留当时的完成事实。历史登记和启用前登记只预览。
+- change 由原事务登记。领取时暂记 retry 并设下次可领取时间。完成规划后记 applied，表示本次变化已处理。缺前置条件可等待重试，范围不再允许则 blocked。重新开启需要复核策略、来源和成员权限。
+- A 代表作品问题。已有有效结果走 reused，实际在途关联走 joined，有正式执行依据才显示 queued 或 running。缺材料、预算或调度许可保留 waiting。失败和部分交付独立记录，保留有效同级结果。
+- B 按发言和必要语境建目标，handed_off 只表示待后批接收。已有理解结果仍需复核原句和归属。旧依据被新版本取代记 superseded，无剩余消费者且尚未发送记 cancelled。
+- 0302 只支持明确启用域的非付费接收。实际模型调用依旧由原供应任务执行。真实用量按 invocation_ref 查有效预算视图，保留迟到回执、未知金额和失败记录。先按原任务核对，再按成员与区块查受益关系。

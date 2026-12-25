@@ -62,6 +62,8 @@ struct TextLocator {
 #[serde(deny_unknown_fields)]
 struct ImageLocator {
     region: Option<Region>,
+    #[serde(default)]
+    require_readable: bool,
 }
 
 #[derive(Deserialize)]
@@ -243,7 +245,8 @@ async fn image(
         return Ok(None);
     }
     let row = sqlx::query(
-        r#"SELECT CASE WHEN i.purpose='cover' THEN current.producer_ordinal ELSE i.display_ordinal END AS position,
+        r#"SELECT i.materialization_ref,b.storage_key,b.byte_size,
+             CASE WHEN i.purpose='cover' THEN current.producer_ordinal ELSE i.display_ordinal END AS position,
              to_char(coalesce(linggan_material_observed_at(obs.observed_at),p.accepted_at) AT TIME ZONE 'UTC',
                      'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS observed_at
          FROM insights_image i
@@ -251,8 +254,19 @@ async fn image(
               AND current.source_generation=i.source_generation
          JOIN linggan_media_observation obs USING(observation_ref)
          JOIN linggan_runtime_capture_package p ON p.package_ref=current.package_ref
-         WHERE i.content_public_ref=$1 AND i.materialization_ref=$2 AND i.slot_key=$3
+         JOIN linggan_media_blob b ON b.sha256=i.blob_sha256
+         JOIN linggan_media_materialization original_asset ON original_asset.materialization_ref=$2
+              AND original_asset.blob_sha256=i.blob_sha256
+         JOIN linggan_media_download_attempt original_attempt ON original_attempt.download_attempt_ref=original_asset.download_attempt_ref
+         JOIN linggan_material_media_origin original ON original.observation_ref=original_attempt.media_observation_ref
+              AND original.content_public_ref=i.content_public_ref AND original.slot_key=i.slot_key
+              AND original.purpose=i.purpose
+         WHERE i.content_public_ref=$1 AND i.slot_key=$3
           AND i.blob_sha256=$4 AND (i.purpose='cover' OR i.display_ordinal>0)
+          AND CASE WHEN i.purpose='cover' THEN original.producer_ordinal=current.producer_ordinal
+                   ELSE original.display_ordinal=i.display_ordinal END
+          AND NOT EXISTS(SELECT FROM linggan_current_material_media_disposition d
+              WHERE d.materialization_ref=$2 AND d.state='WITHDRAWN_OR_RESTRICTED')
           AND NOT EXISTS(SELECT FROM linggan_material_media_origin o
               JOIN linggan_runtime_record_disposition a USING(package_ref,record_ordinal)
               WHERE o.content_public_ref=i.content_public_ref AND o.slot_key=i.slot_key
@@ -264,21 +278,29 @@ async fn image(
     .bind(&source.raw_digest)
     .fetch_optional(conn)
     .await?;
-    row.map(|row| {
-        Ok(VerifiedSource {
-            observed_at: row.try_get("observed_at")?,
-            occurred_at: None,
-            text: None,
-            image: Some(json!({
-                "materialization_ref":source.source_ref,
-                "position":row.try_get::<i32,_>("position")?,
-                "region":source.locator["region"],
-            })),
-            context: None,
-            comment: None,
-        })
-    })
-    .transpose()
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    if locator.require_readable
+        && !linggan_evidence::research_dossier::local_media_readable(
+            Some(row.try_get("storage_key")?),
+            Some(row.try_get("byte_size")?),
+        )
+    {
+        return Ok(None);
+    }
+    Ok(Some(VerifiedSource {
+        observed_at: row.try_get("observed_at")?,
+        occurred_at: None,
+        text: None,
+        image: Some(json!({
+            "materialization_ref":row.try_get::<Uuid,_>("materialization_ref")?,
+            "position":row.try_get::<i32,_>("position")?,
+            "region":source.locator["region"],
+        })),
+        context: None,
+        comment: None,
+    }))
 }
 
 fn locate<'a>(raw: &'a str, locator: &TextLocator) -> Option<(&'a str, &'a str, &'a str)> {

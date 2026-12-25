@@ -6,15 +6,13 @@ import { decode, obj, str } from '../../shared/decode';
 import { InlineNotice } from '../../shared/InlineNotice';
 import { IntelligenceIcon } from '../../shared/IntelligenceIcon';
 import { status, type Detail } from './api';
-import { label, quantity } from './model';
+import { label, quantity, researchBlockTitles as blockTitles } from './model';
 import { Moment } from './Notes';
 import { countKeys, countLabels, readResearchBrief, type ResearchBrief, type ResearchState, type ResearchTask } from './researchApi';
 import { ResearchEvidence } from './ResearchEvidence';
+import { ResearchProgress } from './ResearchProgress';
 import s from './Research.module.css';
 
-const blockTitles = {
-  conclusion: '一句话判断', construction: '原作如何展开', readers: '读者补充', expression: '表达可以借什么',
-};
 const stateLabels: Record<ResearchState, string> = {
   not_run: '还没有研究这部分', queued: '已排队，尚未开始', running: '正在研究这部分',
   waiting: '材料还待补充', ready: '', partial: '已核对部分材料，还有内容待确认',
@@ -249,27 +247,36 @@ function Brief({ note, domain, member, verifiedAt, verifying, heading, lost, rec
   }
   if (!brief) return null;
 
-  const { blocks, independentTasks, originalTask } = brief;
+  const { blocks, independentTasks, originalTask, progress } = brief;
+  const expressionOnly = brief.purpose === 'expression' ||
+    note.domains?.some(item => item.ref === note.domain && item.role === 'reference');
+  const visibleBlocks = expressionOnly ? blocks?.filter(block => block.slot === 'expression') : blocks;
   return <>
     <div className={s.line}>
       <p className={s.secondary} role="status">{brief.availability === 'disabled' ? '研究尚未开放'
         : query.isFetching || verifying ? '正在更新研究…'
           : brief.updatedAt ? <>研究更新于 <Moment at={brief.updatedAt}/></>
-            : blocks?.every(block => block.state === 'not_run') ? '还没有研究结果' : '研究更新时间待核'}</p>
+            : visibleBlocks?.every(block => block.state === 'not_run') ? '还没有研究结果' : '研究更新时间待核'}</p>
       {brief.actions.includes('refresh') && <ActionButton size="compact" aria-busy={query.isFetching}
-        onClick={() => void refetch({ cancelRefetch: false })}>{refreshLabel}</ActionButton>}
+        onClick={() => {
+          void recheckOriginal();
+          void refetch({ cancelRefetch: false });
+        }}>{refreshLabel}</ActionButton>}
     </div>
     {event && <InlineNotice>{event}</InlineNotice>}
+    {brief.availability === 'disabled' && <p className={s.secondary}>仍可查看原作。</p>}
     {brief.availability === 'enabled' && <>
-      {brief.purpose === 'expression' && <p className={s.secondary}>仅供表达参考</p>}
-      {originalTask && <section className={s.originalTask}>
+      {expressionOnly && <p className={s.secondary}>仅供表达参考</p>}
+      {!expressionOnly && originalTask && <section className={s.originalTask}>
         <h4>{originalTask.disposition === 'hold' ? '原题暂缓' : '原题'}</h4>
         <p className={s.decision}>{originalTask.decision}</p>
         <TaskContent task={originalTask} evidence={renderEvidence(originalTask.refs, 'original', '核对依据')}/>
       </section>}
-      <div className={s.blocks}>{blocks?.map(block => <section className={s.block} key={block.slot}>
+      <div className={s.blocks}>{visibleBlocks?.map(block => <section className={s.block} key={block.slot}>
         <h4>{blockTitles[block.slot]}</h4>
-        {stateLabels[block.state] && <p className={s.secondary}>{stateLabels[block.state]}。</p>}
+        {stateLabels[block.state] && <p className={s.secondary}>
+          {block.slot === 'readers' && block.state === 'not_run' ? '读者发言尚未研究' : stateLabels[block.state]}。
+        </p>}
         {block.updatedAt && <p className={s.secondary}>更新于 <Moment at={block.updatedAt}/></p>}
         {block.gaps && <Gaps values={block.reason ? [block.reason, ...block.gaps] : block.gaps}/>}
         {block.state !== 'unavailable' && block.fragments?.map((fragment, i) => <div className={s.fragment} key={fragment.key}>
@@ -278,7 +285,9 @@ function Brief({ note, domain, member, verifiedAt, verifying, heading, lost, rec
           {renderEvidence(fragment.refs, block.slot + '-' + i, block.slot === 'readers' ? '核对原话' : '核对依据')}
         </div>)}
       </section>)}</div>
-      <section className={s.tasks}>
+      {!verifying && !query.isFetching && (progress ? <ResearchProgress progress={progress} expressionOnly={expressionOnly}/>
+        : brief.nomination && <p className={s.secondary}>已登记研究</p>)}
+      {!expressionOnly && <section className={s.tasks}>
         <h4>评论里还可以写</h4>
         {brief.taskCoverage === 'partial' && <p className={s.secondary}>已找到部分线索，其余材料待核。</p>}
         {independentTasks === null && <p className={s.secondary}>独立选题范围待核。</p>}
@@ -289,8 +298,8 @@ function Brief({ note, domain, member, verifiedAt, verifying, heading, lost, rec
           <summary>{task.decision}</summary>
           <TaskContent task={task} evidence={renderEvidence(task.refs, 'task-' + i, '核对原话')}/>
         </details>)}
-      </section>
-      {brief.coverage && <Coverage coverage={brief.coverage}/>}
+      </section>}
+      {!expressionOnly && brief.coverage && <Coverage coverage={brief.coverage}/>}
       <Changes brief={brief}/>
       {brief.revision && <p className={s.secondary}>研究版本 <span className={s.version}>{brief.revision}</span></p>}
     </>}

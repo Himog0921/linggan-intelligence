@@ -9,11 +9,11 @@ use uuid::Uuid;
 #[derive(Deserialize)]
 pub(super) struct Edge {
     pub fragment_key: String,
-    group_key: String,
+    pub group_key: String,
     pub role: String,
-    use_kind: String,
+    pub use_kind: String,
     pub evidence_ref: Option<Uuid>,
-    upstream_revision_ref: Option<Uuid>,
+    pub upstream_revision_ref: Option<Uuid>,
 }
 
 pub(super) struct Revision {
@@ -121,6 +121,30 @@ impl Graph<'_> {
         expression: bool,
         active: &mut BTreeSet<Uuid>,
     ) -> BTreeSet<Contribution> {
+        self.proof_groups_in(revision, fragment, expression, active)
+            .into_values()
+            .flatten()
+            .collect()
+    }
+
+    pub fn proven_groups<'a>(
+        &self,
+        revision: &'a Revision,
+        fragment: &str,
+        expression: bool,
+    ) -> BTreeSet<&'a str> {
+        self.proof_groups_in(revision, fragment, expression, &mut BTreeSet::new())
+            .into_keys()
+            .collect()
+    }
+
+    fn proof_groups_in<'a>(
+        &self,
+        revision: &'a Revision,
+        fragment: &str,
+        expression: bool,
+        active: &mut BTreeSet<Uuid>,
+    ) -> BTreeMap<&'a str, BTreeSet<Contribution>> {
         if !revision.current
             || !revision.policy_enabled
             || !matches!(
@@ -131,7 +155,7 @@ impl Graph<'_> {
             || !matches!(revision.state.as_str(), "ready" | "partial" | "stale")
             || !active.insert(revision.reference)
         {
-            return BTreeSet::new();
+            return BTreeMap::new();
         }
         let mut groups: BTreeMap<&str, Vec<&Edge>> = BTreeMap::new();
         for edge in revision
@@ -142,8 +166,8 @@ impl Graph<'_> {
             groups.entry(&edge.group_key).or_default().push(edge);
         }
         let result = groups
-            .into_values()
-            .filter_map(|edges| {
+            .into_iter()
+            .filter_map(|(key, edges)| {
                 let is_support = |edge: &&Edge| {
                     (edge.role == "support" && matches!(edge.use_kind.as_str(), "quote" | "fact"))
                         || (expression
@@ -161,9 +185,8 @@ impl Graph<'_> {
                     }
                     available.extend(verified);
                 }
-                Some(available)
+                Some((key, available))
             })
-            .flatten()
             .collect();
         active.remove(&revision.reference);
         result

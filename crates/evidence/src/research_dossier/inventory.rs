@@ -118,7 +118,7 @@ ORDER BY o.content_public_ref,o.display_ordinal NULLS LAST,o.producer_ordinal NU
     Ok(result)
 }
 
-fn local_readable(storage: Option<&str>, size: Option<i64>) -> bool {
+pub fn local_readable(storage: Option<&str>, size: Option<i64>) -> bool {
     use std::path::{Component, Path};
     let Some(storage) = storage.map(Path::new) else {
         return false;

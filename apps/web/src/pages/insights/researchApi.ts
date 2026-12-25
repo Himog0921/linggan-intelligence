@@ -1,5 +1,5 @@
 import { isRecord, requestJson } from '../../shared/api';
-import { decode, field, list, num, optObj, optStr, ShapeError, str, strList, type Json } from '../../shared/decode';
+import { bool, decode, field, list, num, optObj, optStr, ShapeError, str, strList, type Json } from '../../shared/decode';
 
 const notes = '/api/insights/discovery/notes';
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -111,6 +111,36 @@ function change(row: Json) {
   };
 }
 
+const executionStates = ['idle', 'waiting', 'queued', 'running', 'failed', 'settled', 'unknown'] as const;
+
+function progress(root: Json) {
+  // Additive progress has its own boundary. An older or unrecognized summary
+  // leaves its state unknown and does not suppress evidence-backed results.
+  try {
+    const row = optObj(root, 'progress');
+    if (!row) return null;
+    const request = optObj(row, 'my_request');
+    return {
+      myRequest: request && {
+        ref: id(request, 'request_ref'), status: choice(request, 'status', ['pending', 'fulfilled', 'cancelled', 'blocked']),
+        createdAt: date(request, 'created_at'), endedAt: date(request, 'ended_at'), reason: optStr(request, 'reason_code'),
+      },
+      components: row.components == null ? null : list(row, 'components', item => ({
+        slot: choice(item, 'slot', slots), required: bool(item, 'required'), availability: choice(item, 'availability', states),
+        execution: choice(item, 'execution', executionStates), reason: optStr(item, 'reason_code'), updatedAt: date(item, 'updated_at'),
+      })),
+      remaining: row.remaining == null ? null : list(row, 'remaining', item => ({
+        slot: choice(item, 'slot', slots), reason: optStr(item, 'reason_code'),
+      })),
+      revision: optStr(row, 'progress_revision'),
+    };
+  } catch (error) {
+    if (error instanceof ShapeError) return null;
+    throw error;
+  }
+}
+export type ResearchProgress = NonNullable<ReturnType<typeof progress>>;
+
 export function decodeResearchBrief(value: unknown, profile: string, evaluation: string, domain: string) {
   return decode(value, row => {
     if (str(row, 'schema_version') !== 'insights.research.v1' || id(row, 'profile_ref') !== profile ||
@@ -126,7 +156,7 @@ export function decodeResearchBrief(value: unknown, profile: string, evaluation:
     if (availability === 'disabled') {
       if (rawBlocks !== null) throw new ShapeError('blocks');
       return { availability, purpose, updatedAt, revision: null, actions, blocks: null, originalTask: null,
-        independentTasks: null, taskCoverage: 'unknown' as const, coverage: null, changes: null };
+        independentTasks: null, taskCoverage: 'unknown' as const, coverage: null, changes: null, nomination: null, progress: null };
     }
     if (!Array.isArray(rawBlocks)) throw new ShapeError('blocks');
     const blocks = slots.map(slot => {
@@ -141,12 +171,12 @@ export function decodeResearchBrief(value: unknown, profile: string, evaluation:
       throw new ShapeError('task origin');
     }
     const counts = optObj(row, 'coverage');
-    const nomination = optObj(row, 'nomination');
-    if (nomination) { id(nomination, 'request_ref'); choice(nomination, 'status', ['pending']); }
+    const rawNomination = optObj(row, 'nomination');
+    const nomination = rawNomination && { ref: id(rawNomination, 'request_ref'), status: choice(rawNomination, 'status', ['pending']) };
     return {
       availability, purpose, updatedAt, revision, actions, blocks, originalTask, independentTasks,
       taskCoverage: choice(row, 'task_coverage', ['unknown', 'partial', 'complete']),
-      coverage: counts && coverage(counts), changes: optionalList(row, 'changes', change),
+      coverage: counts && coverage(counts), changes: optionalList(row, 'changes', change), nomination, progress: progress(row),
     };
   });
 }

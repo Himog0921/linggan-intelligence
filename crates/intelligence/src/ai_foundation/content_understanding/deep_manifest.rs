@@ -11,7 +11,7 @@ pub(crate) const MAX_IMAGES: usize = 9;
 pub(crate) const MODES: [&str; 3] = ["content_design", "content_value", "creation_method"];
 pub(crate) const FINGERPRINT_CONTRACT: &str = "content-understanding.deep-input.v1";
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct SubQuestion {
     pub id: String,
@@ -224,7 +224,25 @@ pub(crate) fn build(
         }));
     }
 
+    let materials = Value::Array(materials);
+    let fingerprint = input_fingerprint(
+        &materials, research_mode, base_mode, sub_questions, method_version, core_basis,
+    )?;
+    Ok((materials, fingerprint))
+}
+
+pub(super) fn input_fingerprint(
+    materials: &Value,
+    research_mode: &str,
+    base_mode: Option<&str>,
+    sub_questions: &[SubQuestion],
+    method_version: &str,
+    core_basis: &Value,
+) -> Result<String, &'static str> {
+    validate_request(research_mode, base_mode, sub_questions)?;
     let canonical_materials: Vec<Value> = materials
+        .as_array()
+        .ok_or("invalid_manifest")?
         .iter()
         .map(|material| {
             let text = material["text"].as_str().unwrap_or_default();
@@ -247,10 +265,9 @@ pub(crate) fn build(
         "baseMode":base_mode,"methodVersion":method_version,"coreBasis":core_basis,
         "subQuestions":sub_questions,"materials":canonical_materials
     });
-    let fingerprint = content_hash(
+    Ok(content_hash(
         &serde_json::to_string(&canonical).map_err(|_| "invalid_manifest")?,
-    );
-    Ok((Value::Array(materials), fingerprint))
+    ))
 }
 
 #[cfg(test)]
