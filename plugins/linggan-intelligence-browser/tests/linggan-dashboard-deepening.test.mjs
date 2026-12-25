@@ -4,26 +4,31 @@ import 'fake-indexeddb/auto';
 import db from '../src/db/index.js';
 import { LINGGAN_RUNTIME_ACTION } from '../src/linggan/runtimeActions.js';
 
-test('dashboard deepening queues content, media slots and byte work for both platforms', async () => {
-  const storage = new Map();
-  let handleMessage;
-  globalThis.chrome = {
-    runtime: {
-      id: 'synthetic-extension',
-      onMessage: { addListener(listener) { handleMessage = listener; } },
-      getManifest: () => ({ version: 'test' }),
+const storage = new Map();
+let handleMessage;
+globalThis.chrome = {
+  runtime: {
+    id: 'synthetic-extension',
+    onMessage: { addListener(listener) { handleMessage = listener; } },
+    getManifest: () => ({ version: 'test' }),
+  },
+  storage: {
+    local: {
+      async get(key) { return { [key]: storage.get(key) }; },
+      async set(values) { for (const [key, value] of Object.entries(values)) storage.set(key, value); },
     },
-    storage: {
-      local: {
-        async get(key) { return { [key]: storage.get(key) }; },
-        async set(values) { for (const [key, value] of Object.entries(values)) storage.set(key, value); },
-      },
-    },
-    tabs: { query: async () => [] },
-  };
-  globalThis.fetch = async () => { throw new Error('offline fixture'); };
-  await import('../src/linggan/background.js');
+  },
+  tabs: { query: async () => [] },
+};
+globalThis.fetch = async () => { throw new Error('offline fixture'); };
+await import('../src/linggan/background.js');
 
+
+function send(action, payload) {
+  return new Promise(resolve => handleMessage({ action, ...payload }, {}, resolve));
+}
+
+test('dashboard deepening queues content, media slots and byte work for both platforms', async () => {
   const works = [
     { noteId: '65ee6fe6000000000000000a', platform: 'xhs', type: 'normal',
       images: ['https://sns-webpic-qc.xhscdn.com/fixture.webp'] },
@@ -35,11 +40,8 @@ test('dashboard deepening queues content, media slots and byte work for both pla
     ...work, title: '离线样例', desc: '离线正文', dataQuality: 'complete',
     url: origin[work.platform] + work.noteId, collectedAt: Date.UTC(2026, 0, 1),
   })));
-  const deepen = () => new Promise(resolve => {
-    handleMessage({
-      action: LINGGAN_RUNTIME_ACTION.DEEPEN_NOTES_IN_LINGGAN,
-      noteIds: works.map(work => work.noteId),
-    }, {}, resolve);
+  const deepen = () => send(LINGGAN_RUNTIME_ACTION.DEEPEN_NOTES_IN_LINGGAN, {
+    noteIds: works.map(work => work.noteId),
   });
 
   assert.deepEqual(await deepen(), {
@@ -50,4 +52,29 @@ test('dashboard deepening queues content, media slots and byte work for both pla
     success: true, detailQueued: 0, detailExisting: 2,
     mediaSlotsQueued: 0, mediaBytesQueued: 0, rejected: [],
   });
+});
+
+
+test('promoting a radar work keeps its observation time and attaches a previously collected comment receipt', async () => {
+  const radar = (op, payload) => send(LINGGAN_RUNTIME_ACTION.BROWSE_RADAR_ACTION, { op, ...payload });
+  const noteId = '65ee6fe6000000000000000b';
+  const viewedAt = Date.UTC(2026, 0, 1);
+  const collectionReceipt = {
+    scope: 'all_public_comments', state: 'complete', stopReason: 'explicit_empty_state',
+    pageCommentCount: 0, uniqueCollectedCount: 0,
+  };
+  await radar('setEnabled', { enabled: true });
+  assert.equal((await radar('record', { item: { noteId, platform: 'xhs', viewedAt } })).recorded, true);
+  const observed = await send('localLibrary', {
+    store: 'comments', method: 'observe', args: [{
+      platform: 'xhs', noteId, origin: 'manual', stopReason: collectionReceipt.stopReason,
+      collectionReceipt, rows: [],
+    }],
+  });
+  assert.equal(observed.success, true);
+  assert.equal(await db.notes.get(noteId), undefined);
+  assert.equal((await radar('promote', { noteIds: [noteId] })).promoted, 1);
+  const note = await db.notes.get(noteId);
+  assert.equal(note.collectedAt, viewedAt);
+  assert.deepEqual(note.commentObservation?.collectionReceipt, collectionReceipt);
 });

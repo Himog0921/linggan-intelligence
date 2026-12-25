@@ -1,5 +1,5 @@
-// Local history is independent of the shared latest-value library. No observation
-// is a delivery receipt, and it never changes the budget of the page reader.
+// Local history keeps each reading independently of the latest library summary.
+// These observations do not grant delivery or change the page reader's budget.
 import db from './index.js';
 import { normalizeXhsCommentId } from './recordNormalization.js';
 
@@ -145,6 +145,7 @@ function commentObservationForNote(entry) {
     uniqueCollectedCount: entry.collectionReceipt.uniqueCollectedCount,
     parentCount: entry.parents,
     replyCount: entry.replies,
+    ...(entry.libraryCoverageChanged && { libraryCoverageChanged: true }),
   };
 }
 
@@ -168,6 +169,7 @@ export async function forgetComment(row) {
   await db.observations.where('noteId').equals(row.noteId)
     .and(item => item.kind === 'comments' && item.platform === (row.platform || 'xhs'))
     .modify(item => {
+      if (item.collectionReceipt) item.libraryCoverageChanged = true;
       for (const k of ['addedIds','updatedIds','unseenIds']) {
         if (item[k]?.includes(id)) item[k] = item[k].filter(value => value !== id);
       }

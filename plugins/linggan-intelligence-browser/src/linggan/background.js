@@ -1,5 +1,6 @@
 import { douyinExecutionUrl } from './douyinExecutionTarget.js';
 import db from '../db/index.js';
+import { noteStore } from '../db/noteStore.js';
 import { isNoteSeed } from '../db/recordNormalization.js';
 import { handleLibraryRequest, libraryStats } from '../db/library.js';
 import {
@@ -2175,7 +2176,7 @@ chrome.runtime.onMessage.addListener((message = {}, sender, sendResponse) => {
             skippedExisting += 1;
             continue;
           }
-          await db.notes.put(promoteRadarItemToNoteRecord(item));
+          await noteStore.upsert(promoteRadarItemToNoteRecord(item));
           promoted += 1;
         }
         await removeBrowseRadarItems(picked.map((row) => row.noteId), chrome.storage.local);

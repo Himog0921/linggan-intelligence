@@ -1150,7 +1150,7 @@ export default function App() {
     }
     if (col.key === 'comments' && item.commentObservation) {
       const obs = item.commentObservation;
-      const scope = obs.stopReason === 'visible_comments_only' ? '仅已加载' : obs.partial ? '部分' : '本次';
+      const scope = obs.libraryCoverageChanged ? '删减前' : obs.stopReason === 'visible_comments_only' ? '仅已加载' : obs.partial ? '部分' : '本次';
       return <div title={commentObservationLabel(obs)}>
         {val ?? '—'}
         <small style={{ display: 'block', whiteSpace: 'nowrap' }}>{scope} {obs.uniqueCollectedCount}</small>

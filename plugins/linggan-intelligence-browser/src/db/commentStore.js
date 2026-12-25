@@ -167,19 +167,26 @@ export const commentStore = collectorStore('comments', {
   },
 
   async deleteById(id) {
-    await db.transaction('rw', db.comments, ...observationTables, async () => {
+    await db.transaction('rw', db.comments, db.notes, ...observationTables, async () => {
       const row = await db.comments.get(id);
       if (!row) return;
       await forgetComment(row);
+      const note = await db.notes.get(row.noteId);
+      if (note?.commentObservation && (note.platform || 'xhs') === (row.platform || 'xhs')) {
+        await db.notes.update(row.noteId, { 'commentObservation.libraryCoverageChanged': true });
+      }
       const ids = aliases(normalizeCommentRecord(row));
       await db.comments.where('commentId').anyOf(ids).and(other => key(other) === key(row)).delete();
     });
   },
 
   async clear() {
-    await db.transaction('rw', db.comments, ...observationTables, async () => {
+    await db.transaction('rw', db.comments, db.notes, ...observationTables, async () => {
       await db.comments.clear();
       await clearObservations('comments');
+      await db.notes.filter(note => Boolean(note.commentObservation)).modify(note => {
+        delete note.commentObservation;
+      });
     });
   },
 

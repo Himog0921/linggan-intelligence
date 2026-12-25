@@ -47,6 +47,7 @@ export function isHighCommentRatio(note = {}, { minLikes = 20, minRatio = 0.08 }
 export function isCommentsComplete(note = {}) {
   const obs = note?.commentObservation;
   const receipt = obs?.collectionReceipt;
+  if (obs?.libraryCoverageChanged) return false;
   if (receipt?.scope !== 'all_public_comments' || receipt.state !== 'complete' || obs.partial === true) return false;
   if (Array.isArray(obs.replyGaps) && obs.replyGaps.some(gap => gap.expected > gap.observed)) return false;
   const count = receipt.uniqueCollectedCount;
