@@ -274,6 +274,22 @@ pub(super) async fn receipt(
     }
 }
 
+fn validate_deactivation(request: &mut DeactivateMemberRequest, actor: Uuid, target: Uuid) -> Result<(), &'static str> {
+    let reason = request.reason.trim();
+    if request.expected_version <= 0 || reason.is_empty() || reason.len() > 1000 || target == actor {
+        return Err("ops_member_deactivation_invalid");
+    }
+    if let Some(assignments) = &mut request.assignments {
+        assignments.sort_unstable_by_key(|assignment| assignment.account_ref);
+        if assignments.windows(2).any(|pair| pair[0].account_ref == pair[1].account_ref)
+            || assignments.iter().any(|a| a.next_member_ref == target || a.responsibility_version <= 0)
+        {
+            return Err("ops_member_handover_invalid");
+        }
+    }
+    Ok(())
+}
+
 pub(super) async fn deactivate_member(
     State(state): State<LocalWebState>,
     headers: HeaderMap,
@@ -284,116 +300,125 @@ pub(super) async fn deactivate_member(
         Ok(actor) => actor,
         Err(response) => return response,
     };
-    let reason = request.reason.trim();
-    if request.expected_version <= 0
-        || reason.is_empty()
-        || reason.len() > 1000
-        || target == actor.member_ref
-    {
-        return request_error(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "ops_member_deactivation_invalid",
-        );
+    if let Err(code) = validate_deactivation(&mut request, actor.member_ref, target) {
+        return request_error(StatusCode::UNPROCESSABLE_ENTITY, code);
     }
     let planned = request.assignments.is_some();
-    if let Some(assignments) = &mut request.assignments {
-        assignments.sort_unstable_by_key(|assignment| assignment.account_ref);
-        if assignments
-            .windows(2)
-            .any(|pair| pair[0].account_ref == pair[1].account_ref)
-            || assignments
-                .iter()
-                .any(|a| a.next_member_ref == target || a.responsibility_version <= 0)
-        {
-            return request_error(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "ops_member_handover_invalid",
-            );
-        }
-    }
+    let reason = request.reason.trim();
     let Some(database) = state.database.database() else {
         return unavailable();
     };
-    let request_ref = request.request_id;
+
     let mut payload = json!({"targetMemberRef":target,"expectedVersion":request.expected_version,"reason":reason});
     if planned {
         payload["assignments"] = json!(request.assignments);
     }
     let digest: [u8; 32] = Sha256::digest(payload.to_string().as_bytes()).into();
-    let result: Result<Response, sqlx::Error> = async {
-        let mut tx = database.pool().begin().await?;
-        // A request can be replayed concurrently, even from a different target URL.
-        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text,0))")
-            .bind(request_ref.to_string())
-            .execute(&mut *tx).await?;
-        lock_members(&mut tx, actor.member_ref, target, request.assignments.as_deref()).await?;
-        if !lock_active_member(&mut tx, &actor).await? {
-            return Ok(request_error(StatusCode::FORBIDDEN, "ops_auth_forbidden"));
+    apply_deactivation(database, &actor, target, &request, digest).await.unwrap_or_else(|_| unavailable())
+}
+
+async fn apply_deactivation(
+    database: &linggan_storage_postgres::Database,
+    actor: &AuthenticatedMember,
+    target: Uuid,
+    request: &DeactivateMemberRequest,
+    digest: [u8; 32],
+) -> Result<Response, sqlx::Error> {
+    let planned = request.assignments.is_some();
+    let reason = request.reason.trim();
+    let request_ref = request.request_id;
+    let mut tx = database.pool().begin().await?;
+    // A request can be replayed concurrently, even from a different target URL.
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text,0))")
+        .bind(request_ref.to_string())
+        .execute(&mut *tx)
+        .await?;
+    lock_members(&mut tx, actor.member_ref, target, request.assignments.as_deref()).await?;
+    if !lock_active_member(&mut tx, actor).await? {
+        return Ok(request_error(StatusCode::FORBIDDEN, "ops_auth_forbidden"));
+    }
+    if let Some(stored) = read_receipt(&mut tx, request_ref).await? {
+        if stored.actor_member_ref != actor.member_ref || stored.payload_sha256 != digest {
+            return Ok(request_error(StatusCode::CONFLICT, "ops_member_deactivation_conflict"));
         }
-        if let Some(stored) = read_receipt(&mut tx, request_ref).await? {
-            if stored.actor_member_ref != actor.member_ref || stored.payload_sha256 != digest {
-                return Ok(request_error(StatusCode::CONFLICT, "ops_member_deactivation_conflict"));
-            }
-            let body = receipt_body(&mut tx, request_ref, &stored, true).await?;
-            return Ok(management_json(status(&stored.outcome), body));
-        }
-        let member: Option<(String, String, i64)> = sqlx::query_as(
-            "SELECT role,state,version FROM linggan_ops_member WHERE member_ref=$1 FOR UPDATE",
-        ).bind(target).fetch_optional(&mut *tx).await?;
-        let Some((role, member_state, version)) = member else {
-            return Ok(request_error(StatusCode::NOT_FOUND, "ops_member_not_found"));
-        };
-        let mut outcome = "accepted";
-        let mut code = "ops_member_deactivated";
-        let mut resulting_version = None;
-        let mut group_vacancy_ref = None;
-        let mut assignments = Vec::new();
-        if member_state == "disabled" {
-            outcome = "unchanged";
-            code = "ops_member_already_disabled";
-            resulting_version = Some(version);
-        } else if planned && member_state != "active" {
+        let body = receipt_body(&mut tx, request_ref, &stored, true).await?;
+        return Ok(management_json(status(&stored.outcome), body));
+    }
+    let member: Option<(String, String, i64)> =
+        sqlx::query_as("SELECT role,state,version FROM linggan_ops_member WHERE member_ref=$1 FOR UPDATE")
+            .bind(target)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let Some((role, member_state, version)) = member else {
+        return Ok(request_error(StatusCode::NOT_FOUND, "ops_member_not_found"));
+    };
+    let mut outcome = "accepted";
+    let mut code = "ops_member_deactivated";
+    let mut resulting_version = None;
+    let mut group_vacancy_ref = None;
+    let mut assignments = Vec::new();
+    if member_state == "disabled" {
+        outcome = "unchanged";
+        code = "ops_member_already_disabled";
+        resulting_version = Some(version);
+    } else if planned && member_state != "active" {
+        outcome = "stale";
+        code = "ops_member_handover_changed";
+    } else if let Some(plan) = request.assignments.as_deref() {
+        if let Some(checked) = validate_plan(&mut tx, target, plan).await? {
+            assignments = checked;
+        } else {
             outcome = "stale";
             code = "ops_member_handover_changed";
-        } else if let Some(plan) = request.assignments.as_deref() {
-            if let Some(checked) = validate_plan(&mut tx, target, plan).await? {
-                assignments = checked;
-            } else {
-                outcome = "stale";
-                code = "ops_member_handover_changed";
-            }
         }
-        // The initiating administrator is active, locked, and different from the target.
-        if outcome == "accepted" {
-            if planned {
-                group_vacancy_ref = departing_group(&mut tx, target, &role).await?;
-            }
-            resulting_version = Some(stop_access(&mut tx, target).await?);
+    }
+    // The initiating administrator is active, locked, and different from the target.
+    if outcome == "accepted" {
+        if planned {
+            group_vacancy_ref = departing_group(&mut tx, target, &role).await?;
         }
-        sqlx::query(
-            "INSERT INTO linggan_ops_member_deactivation_request
-               (request_ref,actor_member_ref,target_member_ref,expected_version,payload_sha256,reason,
-                outcome,result_code,unassigned_account_count,resulting_version,mode,group_vacancy_ref)
-             VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)",
-        ).bind(request_ref).bind(actor.member_ref).bind(target).bind(request.expected_version)
-        .bind(digest.as_slice()).bind(reason).bind(outcome).bind(code)
-        .bind((planned && outcome == "accepted").then_some(0_i32))
-        .bind(resulting_version).bind(if planned {"planned"} else {"immediate"})
-        .bind(group_vacancy_ref).execute(&mut *tx).await?;
-        for (account, assignment) in assignments {
-            persist_responsibility(
-                &mut tx, account.account_ref, Some(target), Some(assignment.next_member_ref),
-                account.responsibility_version,
-                ResponsibilityAudit { actor_ref: actor.member_ref, request_ref: Uuid::new_v4(),
-                    reason, deactivation_request_ref: Some(request_ref) },
-            ).await?;
-        }
-        let stored = read_receipt(&mut tx, request_ref).await?.ok_or(sqlx::Error::RowNotFound)?;
-        let body = receipt_body(&mut tx, request_ref, &stored, false).await?;
-        tx.commit().await?;
-        Ok(management_json(status(outcome), body))
-    }.await;
-    result.unwrap_or_else(|_| unavailable())
+        resulting_version = Some(stop_access(&mut tx, target).await?);
+    }
+    sqlx::query(
+        "INSERT INTO linggan_ops_member_deactivation_request
+           (request_ref,actor_member_ref,target_member_ref,expected_version,payload_sha256,reason,
+            outcome,result_code,unassigned_account_count,resulting_version,mode,group_vacancy_ref)
+         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)",
+    )
+    .bind(request_ref)
+    .bind(actor.member_ref)
+    .bind(target)
+    .bind(request.expected_version)
+    .bind(digest.as_slice())
+    .bind(reason)
+    .bind(outcome)
+    .bind(code)
+    .bind((planned && outcome == "accepted").then_some(0_i32))
+    .bind(resulting_version)
+    .bind(if planned { "planned" } else { "immediate" })
+    .bind(group_vacancy_ref)
+    .execute(&mut *tx)
+    .await?;
+    for (account, assignment) in assignments {
+        persist_responsibility(
+            &mut tx,
+            account.account_ref,
+            Some(target),
+            Some(assignment.next_member_ref),
+            account.responsibility_version,
+            ResponsibilityAudit {
+                actor_ref: actor.member_ref,
+                request_ref: Uuid::new_v4(),
+                reason,
+                deactivation_request_ref: Some(request_ref),
+            },
+        )
+        .await?;
+    }
+    let stored = read_receipt(&mut tx, request_ref).await?.ok_or(sqlx::Error::RowNotFound)?;
+    let body = receipt_body(&mut tx, request_ref, &stored, false).await?;
+    tx.commit().await?;
+    Ok(management_json(status(outcome), body))
 }
 
 fn status(outcome: &str) -> StatusCode {

@@ -35,39 +35,23 @@ async fn write(
     account_ref: Uuid,
     body: StatusUpdate,
 ) -> Result<(StatusCode, CommandReceipt), WriteError> {
-    let StatusUpdate {
-        request_id,
-        expected_version,
-        status,
-    } = body;
+    let StatusUpdate { request_id, expected_version, status } = body;
     let raw = raw_payload(&json!({
         "accountRef": account_ref,
         "body": { "requestId": request_id, "expectedVersion": expected_version, "status": status },
     }))?;
     if expected_version < 1 || !matches!(status.as_str(), "active" | "warming" | "paused") {
-        return reject_invalid_input(
-            database,
-            &member,
-            request_id,
-            COMMAND,
-            &raw,
-            "ops_native_account_status_invalid",
-        )
-        .await;
+        return reject_invalid_input(database, &member, request_id, COMMAND, &raw, "ops_native_account_status_invalid")
+            .await;
     }
     let payload = digest(json!({
         "accountRef": account_ref, "expectedVersion": expected_version, "status": status,
     }));
-    let mut tx = database
-        .pool()
-        .begin()
-        .await
-        .map_err(|_| WriteError::Unavailable)?;
-    require_current_writer(&mut tx, &member).await?;
-    if let Some(receipt) = replay(&mut tx, request_id, COMMAND, &member, &payload).await? {
-        tx.commit().await.map_err(|_| WriteError::Unavailable)?;
-        return Ok((status_for(&receipt), receipt));
-    }
+    let command = WriteCommand::new(request_id, COMMAND, &member, &payload);
+    let mut tx = match command.begin(database).await? {
+        WriteStart::Pending(tx) => tx,
+        WriteStart::Replayed(receipt) => return Ok((status_for(&receipt), receipt)),
+    };
     // The account row serializes status edits with account handovers.
     let base = sqlx::query_scalar::<_, Option<String>>(
         "SELECT status FROM linggan_ops_account WHERE account_ref=$1 \
@@ -78,76 +62,29 @@ async fn write(
     .await
     .map_err(|_| WriteError::Unavailable)?;
     let Some(base_status) = base else {
-        return rejected(
-            tx,
-            request_id,
-            COMMAND,
-            &member,
-            &payload,
-            Some(account_ref),
-            None,
-            "ops_native_account_not_editable",
-            StatusCode::NOT_FOUND,
-        )
-        .await;
+        return command
+            .rejected(tx, Some(account_ref), None, "ops_native_account_not_editable", StatusCode::NOT_FOUND)
+            .await;
     };
     if !can_write_account(&mut tx, &member, account_ref).await? {
-        return rejected(
-            tx,
-            request_id,
-            COMMAND,
-            &member,
-            &payload,
-            Some(account_ref),
-            None,
-            "ops_native_forbidden",
-            StatusCode::FORBIDDEN,
-        )
-        .await;
+        return command.rejected(tx, Some(account_ref), None, "ops_native_forbidden", StatusCode::FORBIDDEN).await;
     }
     let (version, previous) = sqlx::query_as::<_, (i64, Option<String>)>(
         "SELECT version,status FROM linggan_ops_imported_account_status_current WHERE account_ref=$1",
     )
-        .bind(account_ref)
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(|_| WriteError::Unavailable)?
-        .unwrap_or((1, base_status));
+    .bind(account_ref)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|_| WriteError::Unavailable)?
+    .unwrap_or((1, base_status));
     if version != expected_version {
-        return stale_for(
-            tx,
-            request_id,
-            COMMAND,
-            &member,
-            &payload,
-            account_ref,
-            version,
-            "ops_native_version_stale",
-        )
-        .await;
+        return command.stale_for(tx, account_ref, version, "ops_native_version_stale").await;
     }
     if previous.as_deref() == Some(status.as_str()) {
-        let receipt = unchanged(
-            request_id,
-            COMMAND,
-            &member,
-            &payload,
-            account_ref,
-            version,
-            "ops_native_account_status_unchanged",
-        );
-        insert_receipt(&mut tx, &receipt).await?;
-        tx.commit().await.map_err(|_| WriteError::Unavailable)?;
-        return Ok((StatusCode::OK, receipt.receipt));
+        let receipt = command.unchanged(account_ref, version, "ops_native_account_status_unchanged");
+        return finish_receipt(tx, receipt, StatusCode::OK).await;
     }
-    let receipt = accepted(
-        request_id,
-        COMMAND,
-        &member,
-        &payload,
-        account_ref,
-        version + 1,
-    );
+    let receipt = command.accepted(account_ref, version + 1);
     insert_receipt(&mut tx, &receipt).await?;
     sqlx::query(
         "INSERT INTO linggan_ops_imported_account_status_change \

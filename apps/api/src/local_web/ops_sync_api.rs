@@ -568,31 +568,16 @@ async fn decide(
         work_order_ref: None,
     };
     let Some(account_ref) = frozen.account_ref else {
-        return Ok(Decision {
-            decision: "invalid",
-            code: "ops_sync_account_unassigned",
-            ..base
-        });
+        return Ok(Decision { decision: "invalid", code: "ops_sync_account_unassigned", ..base });
     };
     if !frozen.active {
-        return Ok(Decision {
-            decision: "invalid",
-            code: "ops_sync_publication_inactive",
-            ..base
-        });
+        return Ok(Decision { decision: "invalid", code: "ops_sync_publication_inactive", ..base });
     }
     if !can_write_account(transaction, member, account_ref).await? {
-        return Ok(Decision {
-            decision: "forbidden",
-            code: "ops_sync_forbidden",
-            ..base
-        });
+        return Ok(Decision { decision: "forbidden", code: "ops_sync_forbidden", ..base });
     }
     if frozen.domain_ref.is_none() {
-        return Ok(Decision {
-            code: "ops_sync_domain_unassigned",
-            ..base
-        });
+        return Ok(Decision { code: "ops_sync_domain_unassigned", ..base });
     }
     if duplicate {
         return Ok(Decision { decision: "conflict", code: "ops_sync_duplicate_note", ..base });
@@ -602,55 +587,55 @@ async fn decide(
     base.author_id = frozen.author_id.clone();
     base.locator_sha256 = frozen.locator_sha256.clone();
     if frozen.content_id_state == "conflict" {
-        return Ok(Decision {
-            decision: "conflict",
-            code: "ops_sync_content_identity_conflict",
-            ..base
-        });
+        return Ok(Decision { decision: "conflict", code: "ops_sync_content_identity_conflict", ..base });
     }
     if frozen.content_id_state != "parsed_publication_url"
         && frozen.content_id_state != "parsed_canonical_url"
         && frozen.content_id_state != "operator_execution_locator"
     {
-        return Ok(Decision {
-            code: "ops_sync_content_identity_unresolved",
-            ..base
-        });
+        return Ok(Decision { code: "ops_sync_content_identity_unresolved", ..base });
     }
     if frozen.author_id.is_none() {
-        return Ok(Decision {
-            code: "ops_sync_author_identity_unresolved",
-            ..base
-        });
+        return Ok(Decision { code: "ops_sync_author_identity_unresolved", ..base });
     }
     if frozen.locator_ref.is_none() {
-        return Ok(Decision {
-            code: "ops_sync_execution_locator_unavailable",
-            ..base
-        });
+        return Ok(Decision { code: "ops_sync_execution_locator_unavailable", ..base });
     }
     if frozen.publication_version.is_none() {
-        return Ok(Decision {
-            code: "ops_sync_publication_version_unavailable",
-            ..base
-        });
+        return Ok(Decision { code: "ops_sync_publication_version_unavailable", ..base });
     }
-    let (Some(domain_ref), Some(content_external_id), Some(author_external_id),
-         Some(publication_version), Some(locator_ref)) = (
+    admit_publication(transaction, frozen, base).await
+}
+
+async fn admit_publication(
+    transaction: &mut Transaction<'_, Postgres>,
+    frozen: FrozenPublication,
+    base: Decision,
+) -> Result<Decision, SyncError> {
+    let (
+        Some(domain_ref),
+        Some(content_external_id),
+        Some(author_external_id),
+        Some(publication_version),
+        Some(locator_ref),
+    ) = (
         frozen.domain_ref,
         frozen.content_id.as_deref(),
         frozen.author_id.as_deref(),
         frozen.publication_version,
         frozen.locator_ref,
-    ) else {
+    )
+    else {
         return Ok(base);
     };
     // Use the same evidence predicate as dispatch. Only the rejected URL is blocked,
     // so a fresh share of this exact note can immediately qualify.
     let rejected = linggan_evidence::rejected_locator_predicate("encode($1::bytea,'hex')");
     if sqlx::query_scalar::<_, bool>(sqlx::AssertSqlSafe(format!("SELECT {rejected}")))
-        .bind(&frozen.locator_sha256).fetch_one(&mut **transaction)
-        .await.map_err(|_| SyncError::Unavailable)?
+        .bind(&frozen.locator_sha256)
+        .fetch_one(&mut **transaction)
+        .await
+        .map_err(|_| SyncError::Unavailable)?
     {
         return Ok(Decision { code: "ops_sync_link_rejected", ..base });
     }
@@ -671,7 +656,13 @@ async fn decide(
     let accepted = matches!(outcome.outcome, linggan_contracts::AdmissionOutcome::Admitted { .. });
     let existing = matches!(outcome.outcome, linggan_contracts::AdmissionOutcome::Merge { .. });
     Ok(Decision {
-        decision: if accepted { "accepted" } else if existing { "existing" } else { "blocked" },
+        decision: if accepted {
+            "accepted"
+        } else if existing {
+            "existing"
+        } else {
+            "blocked"
+        },
         code: outcome.reason_code,
         acquisition_request_ref: (accepted || existing).then_some(outcome.request_ref),
         work_order_ref: outcome.work_order_ref,

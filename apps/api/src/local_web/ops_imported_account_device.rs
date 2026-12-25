@@ -71,16 +71,11 @@ async fn write(
         command_payload["profileUrl"] = json!(profile);
     }
     let payload = digest(command_payload);
-    let mut tx = database
-        .pool()
-        .begin()
-        .await
-        .map_err(|_| WriteError::Unavailable)?;
-    require_current_writer(&mut tx, &member).await?;
-    if let Some(receipt) = replay(&mut tx, request_id, COMMAND, &member, &payload).await? {
-        tx.commit().await.map_err(|_| WriteError::Unavailable)?;
-        return Ok((status_for(&receipt), receipt));
-    }
+    let command = WriteCommand::new(request_id, COMMAND, &member, &payload);
+    let mut tx = match command.begin(database).await? {
+        WriteStart::Pending(tx) => tx,
+        WriteStart::Replayed(receipt) => return Ok((status_for(&receipt), receipt)),
+    };
     // The account row serializes the imported details command with handovers.
     let base = sqlx::query_as::<_, (Option<String>, Option<String>, String, Option<String>)>(
         "SELECT account.device_code, \
@@ -96,32 +91,12 @@ async fn write(
     .await
     .map_err(|_| WriteError::Unavailable)?;
     let Some((base_code, previous_profile, platform, platform_user_id)) = base else {
-        return rejected(
-            tx,
-            request_id,
-            COMMAND,
-            &member,
-            &payload,
-            Some(account_ref),
-            None,
-            "ops_native_account_not_editable",
-            StatusCode::NOT_FOUND,
-        )
-        .await;
+        return command
+            .rejected(tx, Some(account_ref), None, "ops_native_account_not_editable", StatusCode::NOT_FOUND)
+            .await;
     };
     if !can_write_account(&mut tx, &member, account_ref).await? {
-        return rejected(
-            tx,
-            request_id,
-            COMMAND,
-            &member,
-            &payload,
-            Some(account_ref),
-            None,
-            "ops_native_forbidden",
-            StatusCode::FORBIDDEN,
-        )
-        .await;
+        return command.rejected(tx, Some(account_ref), None, "ops_native_forbidden", StatusCode::FORBIDDEN).await;
     }
     let (version, previous_code) = sqlx::query_as::<_, (i64, Option<String>)>(
         "SELECT version,device_code FROM linggan_ops_imported_account_device_change          WHERE account_ref=$1 ORDER BY version DESC LIMIT 1",
@@ -132,93 +107,21 @@ async fn write(
     .map_err(|_| WriteError::Unavailable)?
     .unwrap_or((1, base_code));
     if version != body.expected_version {
-        return stale_for(
-            tx,
-            request_id,
-            COMMAND,
-            &member,
-            &payload,
-            account_ref,
-            version,
-            "ops_native_version_stale",
-        )
-        .await;
+        return command.stale_for(tx, account_ref, version, "ops_native_version_stale").await;
     }
-    let profile = if let Some(input) = body.profile_url {
-        let result = match optional_url(input) {
-            Ok(url) => account_profile::profile_for_save(&platform, url).await,
-            Err(_) => Err("ops_native_account_profile_invalid"),
+    let profile =
+        match updated_profile(body.profile_url, &platform, platform_user_id.as_deref(), previous_profile.as_deref())
+            .await
+        {
+            Ok(profile) => profile,
+            Err((code, status)) => return command.rejected(tx, Some(account_ref), Some(version), code, status).await,
         };
-        match result {
-            Ok(value)
-                if platform != "xhs"
-                    || value.is_none()
-                    || value.as_deref().and_then(xhs_profile_id).is_some() =>
-            {
-                value
-            }
-            failure => {
-                return rejected(
-                    tx,
-                    request_id,
-                    COMMAND,
-                    &member,
-                    &payload,
-                    Some(account_ref),
-                    Some(version),
-                    failure.err().unwrap_or("ops_xhs_profile_link_invalid"),
-                    StatusCode::UNPROCESSABLE_ENTITY,
-                )
-                .await;
-            }
-        }
-    } else {
-        previous_profile.clone()
-    };
     let profile_changed = profile != previous_profile;
-    if profile_changed
-        && platform == "xhs"
-        && let (Some(current_id), Some(profile_id)) = (
-            platform_user_id.as_deref(),
-            profile.as_deref().and_then(xhs_profile_id),
-        )
-        && current_id != profile_id
-    {
-        return rejected(
-            tx,
-            request_id,
-            COMMAND,
-            &member,
-            &payload,
-            Some(account_ref),
-            Some(version),
-            "ops_native_platform_identity_conflict",
-            StatusCode::CONFLICT,
-        )
-        .await;
-    }
     if previous_code == device_code && !profile_changed {
-        let receipt = unchanged(
-            request_id,
-            COMMAND,
-            &member,
-            &payload,
-            account_ref,
-            version,
-            "ops_native_account_device_unchanged",
-        );
-        insert_receipt(&mut tx, &receipt).await?;
-        tx.commit().await.map_err(|_| WriteError::Unavailable)?;
-        return Ok((StatusCode::OK, receipt.receipt));
+        let receipt = command.unchanged(account_ref, version, "ops_native_account_device_unchanged");
+        return finish_receipt(tx, receipt, StatusCode::OK).await;
     }
-    let receipt = accepted(
-        request_id,
-        COMMAND,
-        &member,
-        &payload,
-        account_ref,
-        version + 1,
-    );
+    let receipt = command.accepted(account_ref, version + 1);
     insert_receipt(&mut tx, &receipt).await?;
     sqlx::query(
         "INSERT INTO linggan_ops_imported_account_device_change \
@@ -238,4 +141,42 @@ async fn write(
     .map_err(|_| WriteError::Unavailable)?;
     tx.commit().await.map_err(|_| WriteError::Unavailable)?;
     Ok((StatusCode::OK, receipt.receipt))
+}
+
+async fn updated_profile(
+    input: Option<Option<String>>,
+    platform: &str,
+    platform_user_id: Option<&str>,
+    previous_profile: Option<&str>,
+) -> Result<Option<String>, (&'static str, StatusCode)> {
+    let profile = if let Some(input) = input {
+        let result = match optional_url(input) {
+            Ok(url) => account_profile::profile_for_save(platform, url).await,
+            Err(_) => Err("ops_native_account_profile_invalid"),
+        };
+        match result {
+            Ok(value)
+                if platform != "xhs" || value.is_none() || value.as_deref().and_then(xhs_profile_id).is_some() =>
+            {
+                value
+            }
+            failure => {
+                return Err((
+                    failure.err().unwrap_or("ops_xhs_profile_link_invalid"),
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                ));
+            }
+        }
+    } else {
+        previous_profile.map(str::to_owned)
+    };
+    let profile_changed = profile.as_deref() != previous_profile;
+    if profile_changed
+        && platform == "xhs"
+        && let (Some(current_id), Some(profile_id)) = (platform_user_id, profile.as_deref().and_then(xhs_profile_id))
+        && current_id != profile_id
+    {
+        return Err(("ops_native_platform_identity_conflict", StatusCode::CONFLICT));
+    }
+    Ok(profile)
 }

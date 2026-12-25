@@ -173,19 +173,8 @@ async fn apply_change(
         "group": change.group,
         "reason": reason,
     });
-    let replay = sqlx::query_as::<_, (Uuid, Uuid, Value, Value)>(
-        "SELECT member_ref, actor_member_ref, request_payload, result
-           FROM linggan_ops_member_access_receipt WHERE request_ref=$1",
-    )
-    .bind(change.request_id)
-    .fetch_optional(&mut **tx)
-    .await?;
-    if let Some((stored_member, stored_actor, stored_payload, mut result)) = replay {
-        if (stored_member, stored_actor, stored_payload) != (member_ref, actor_ref, payload) {
-            return Ok(request_error(StatusCode::CONFLICT, "ops_request_id_reused"));
-        }
-        result["replayed"] = Value::Bool(true);
-        return Ok(management_json(StatusCode::OK, result));
+    if let Some(response) = replay_access_change(tx, change.request_id, member_ref, actor_ref, &payload).await? {
+        return Ok(response);
     }
 
     let target = sqlx::query_as::<_, (String, String, i64)>(
@@ -200,10 +189,7 @@ async fn apply_change(
     if member_state == "disabled" {
         return Ok(request_error(StatusCode::CONFLICT, "ops_member_disabled"));
     }
-    if change
-        .expected_version
-        .is_some_and(|expected| expected != version)
-    {
+    if change.expected_version.is_some_and(|expected| expected != version) {
         return Ok(management_json(
             StatusCode::CONFLICT,
             json!({"code":"ops_member_version_changed","currentVersion":version}),
@@ -211,17 +197,13 @@ async fn apply_change(
     }
 
     let current_group = current_group(tx, member_ref).await?;
-    let next_group = change
-        .group
-        .as_ref()
-        .map_or(current_group, |group| group.group_ref);
+    let next_group = change.group.as_ref().map_or(current_group, |group| group.group_ref);
     if let Some(group_ref) = change.group.as_ref().and_then(|group| group.group_ref) {
-        let active = sqlx::query_scalar::<_, bool>(
-            "SELECT state='active' FROM linggan_ops_group WHERE group_ref=$1 FOR SHARE",
-        )
-        .bind(group_ref)
-        .fetch_optional(&mut **tx)
-        .await?;
+        let active =
+            sqlx::query_scalar::<_, bool>("SELECT state='active' FROM linggan_ops_group WHERE group_ref=$1 FOR SHARE")
+                .bind(group_ref)
+                .fetch_optional(&mut **tx)
+                .await?;
         if active != Some(true) {
             return Ok(request_error(StatusCode::CONFLICT, "ops_group_unavailable"));
         }
@@ -232,9 +214,7 @@ async fn apply_change(
     let group_event = if current_group == next_group {
         None
     } else {
-        next_group
-            .map(|group_ref| (group_ref, "joined"))
-            .or_else(|| current_group.map(|group_ref| (group_ref, "left")))
+        next_group.map(|group_ref| (group_ref, "joined")).or_else(|| current_group.map(|group_ref| (group_ref, "left")))
     };
     let changed = role_changed || group_event.is_some();
     let next_version = version + i64::from(changed);
@@ -269,14 +249,35 @@ async fn apply_change(
     }
 
     if changed {
-        sqlx::query("UPDATE linggan_ops_member SET role=$2, version=$3 WHERE member_ref=$1")
-            .bind(member_ref)
-            .bind(next_role)
-            .bind(next_version)
-            .execute(&mut **tx)
-            .await?;
+        let audit = AccessAudit { actor_ref, member_ref, request_id: change.request_id, reason };
+        persist_access_change(tx, audit, &role, next_role, next_version, group_event).await?;
     }
-    if role_changed {
+    Ok(management_json(StatusCode::OK, result))
+}
+
+struct AccessAudit<'a> {
+    actor_ref: Uuid,
+    member_ref: Uuid,
+    request_id: Uuid,
+    reason: &'a str,
+}
+
+async fn persist_access_change(
+    tx: &mut Transaction<'_, Postgres>,
+    audit: AccessAudit<'_>,
+    role: &str,
+    next_role: &str,
+    next_version: i64,
+    group_event: Option<(Uuid, &str)>,
+) -> Result<(), sqlx::Error> {
+    let AccessAudit { member_ref, actor_ref, request_id, reason } = audit;
+    sqlx::query("UPDATE linggan_ops_member SET role=$2, version=$3 WHERE member_ref=$1")
+        .bind(member_ref)
+        .bind(next_role)
+        .bind(next_version)
+        .execute(&mut **tx)
+        .await?;
+    if role != next_role {
         sqlx::query(
             "INSERT INTO linggan_ops_member_role_change
                (change_ref,member_ref,previous_role,next_role,changed_by_member_ref,reason,request_ref,resulting_version)
@@ -284,11 +285,11 @@ async fn apply_change(
         )
         .bind(Uuid::new_v4())
         .bind(member_ref)
-        .bind(&role)
+        .bind(role)
         .bind(next_role)
         .bind(actor_ref)
         .bind(reason)
-        .bind(change.request_id)
+        .bind(request_id)
         .bind(next_version)
         .execute(&mut **tx)
         .await?;
@@ -305,13 +306,12 @@ async fn apply_change(
         .bind(action)
         .bind(actor_ref)
         .bind(reason)
-        .bind(change.request_id)
+        .bind(request_id)
         .execute(&mut **tx)
         .await?;
     }
-    Ok(management_json(StatusCode::OK, result))
+    Ok(())
 }
-
 async fn current_group(
     tx: &mut Transaction<'_, Postgres>,
     member_ref: Uuid,
@@ -324,4 +324,28 @@ async fn current_group(
     .fetch_optional(&mut **tx)
     .await?;
     Ok(latest.and_then(|(group_ref, action)| (action == "joined").then_some(group_ref)))
+}
+
+async fn replay_access_change(
+    tx: &mut Transaction<'_, Postgres>,
+    request_id: Uuid,
+    member_ref: Uuid,
+    actor_ref: Uuid,
+    payload: &Value,
+) -> Result<Option<Response>, sqlx::Error> {
+    let replay = sqlx::query_as::<_, (Uuid, Uuid, Value, Value)>(
+        "SELECT member_ref, actor_member_ref, request_payload, result
+           FROM linggan_ops_member_access_receipt WHERE request_ref=$1",
+    )
+    .bind(request_id)
+    .fetch_optional(&mut **tx)
+    .await?;
+    if let Some((stored_member, stored_actor, stored_payload, mut result)) = replay {
+        if (stored_member, stored_actor, &stored_payload) != (member_ref, actor_ref, payload) {
+            return Ok(Some(request_error(StatusCode::CONFLICT, "ops_request_id_reused")));
+        }
+        result["replayed"] = Value::Bool(true);
+        return Ok(Some(management_json(StatusCode::OK, result)));
+    }
+    Ok(None)
 }

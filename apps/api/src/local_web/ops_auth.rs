@@ -222,6 +222,58 @@ async fn session(
 
 /// A management roster is deliberately separate from the active-member selector used by account
 /// handover. It includes disabled/invited identities and versions, but never credential material.
+type RosterRow = (
+    Uuid,
+    String,
+    String,
+    String,
+    String,
+    i64,
+    i64,
+    Option<Uuid>,
+    Option<String>,
+    Option<Uuid>,
+    Option<String>,
+    Option<bool>,
+    Option<Uuid>,
+    bool,
+);
+
+fn team_member_view(row: RosterRow) -> TeamMemberView {
+    let (
+        member_ref,
+        email,
+        display_name,
+        role,
+        state,
+        version,
+        current_account_count,
+        invitation_ref,
+        invitation_state,
+        group_ref,
+        group_name,
+        group_has_active_lead,
+        latest_deactivation_ref,
+        ops_test_member,
+    ) = row;
+    TeamMemberView {
+        member_ref,
+        email,
+        display_name,
+        role,
+        state,
+        version,
+        current_account_count,
+        invitation_ref,
+        invitation_state,
+        group_ref,
+        group_name,
+        group_has_active_lead,
+        latest_deactivation_ref,
+        ops_test_member,
+    }
+}
+
 async fn list_members(State(state): State<LocalWebState>, headers: HeaderMap) -> Response {
     let actor = match current_member(&state, &headers).await {
         Ok(member) => member,
@@ -233,22 +285,7 @@ async fn list_members(State(state): State<LocalWebState>, headers: HeaderMap) ->
     let Some(database) = state.database.database() else {
         return auth_error(StatusCode::SERVICE_UNAVAILABLE, "ops_auth_unavailable");
     };
-    type RosterRow = (
-        Uuid,
-        String,
-        String,
-        String,
-        String,
-        i64,
-        i64,
-        Option<Uuid>,
-        Option<String>,
-        Option<Uuid>,
-        Option<String>,
-        Option<bool>,
-        Option<Uuid>,
-        bool,
-    );
+
     let members = sqlx::query_as::<_, RosterRow>(
         "SELECT member.member_ref, member.email_normalized AS email, member.display_name,
                 member.role, member.state, member.version,
@@ -298,46 +335,8 @@ async fn list_members(State(state): State<LocalWebState>, headers: HeaderMap) ->
     .await;
     match members {
         Ok(rows) => {
-            let members = rows
-                .into_iter()
-                .map(
-                    |(
-                        member_ref,
-                        email,
-                        display_name,
-                        role,
-                        state,
-                        version,
-                        current_account_count,
-                        invitation_ref,
-                        invitation_state,
-                        group_ref,
-                        group_name,
-                        group_has_active_lead,
-                        latest_deactivation_ref,
-                        ops_test_member,
-                    )| TeamMemberView {
-                        member_ref,
-                        email,
-                        display_name,
-                        role,
-                        state,
-                        version,
-                        current_account_count,
-                        invitation_ref,
-                        invitation_state,
-                        group_ref,
-                        group_name,
-                        group_has_active_lead,
-                        latest_deactivation_ref,
-                        ops_test_member,
-                    },
-                )
-                .collect::<Vec<_>>();
-            management_json(
-                StatusCode::OK,
-                json!({"members":members,"actorMemberRef":actor.member_ref}),
-            )
+            let members = rows.into_iter().map(team_member_view).collect::<Vec<_>>();
+            management_json(StatusCode::OK, json!({"members":members,"actorMemberRef":actor.member_ref}))
         }
         Err(_) => unavailable(),
     }
@@ -553,93 +552,94 @@ async fn create_invitation(
     }
     let token = new_session_token();
     let digest = token_digest(&token);
-    let result = async {
-        let mut transaction = database.pool().begin().await?;
-        if !lock_active_member(&mut transaction, &member).await? {
-            return Ok::<_, sqlx::Error>(None);
-        }
-        let existing = sqlx::query_as::<_, (Uuid, String)>(
-            "SELECT member_ref, state FROM linggan_ops_member WHERE email_normalized=$1 FOR UPDATE",
-        )
-        .bind(&email)
-        .fetch_optional(&mut *transaction)
-        .await?;
-        let member_ref = match existing {
-            Some((_, state)) if state == "active" => return Ok::<_, sqlx::Error>(None),
-            Some((_, state)) if state == "disabled" => return Ok(None),
-            Some((member_ref, _)) => {
-                sqlx::query(
-                    "UPDATE linggan_ops_member SET display_name=$2, role=$3, version=version+1 \
-                     WHERE member_ref=$1",
-                )
-                .bind(member_ref)
-                .bind(display_name)
-                .bind(&request.role)
-                .execute(&mut *transaction)
-                .await?;
-                member_ref
-            }
-            None => {
-                let member_ref = Uuid::new_v4();
-                sqlx::query(
-                    "INSERT INTO linggan_ops_member \
-                     (member_ref,email_normalized,display_name,role,state) \
-                     VALUES($1,$2,$3,$4,'invited')",
-                )
-                .bind(member_ref)
-                .bind(&email)
-                .bind(display_name)
-                .bind(&request.role)
-                .execute(&mut *transaction)
-                .await?;
-                member_ref
-            }
-        };
-        sqlx::query(
-            "UPDATE linggan_ops_invite SET revoked_at=scope_001_now(), revoked_reason='superseded' \
-             WHERE member_ref=$1 AND accepted_at IS NULL AND revoked_at IS NULL",
-        )
-        .bind(member_ref)
-        .execute(&mut *transaction)
-        .await?;
-        let invite_ref = Uuid::new_v4();
-        sqlx::query(
-            "INSERT INTO linggan_ops_invite \
-             (invite_ref,member_ref,token_sha256,invited_by_member_ref,expires_at) \
-             VALUES($1,$2,$3,$4,scope_001_now()+make_interval(secs => $5))",
-        )
-        .bind(invite_ref)
-        .bind(member_ref)
-        .bind(digest.as_slice())
-        .bind(member.member_ref)
-        .bind(INVITE_TTL_SECONDS as f64)
-        .execute(&mut *transaction)
-        .await?;
-        transaction.commit().await?;
-        Ok(Some((invite_ref, member_ref)))
-    }
-    .await;
+    let result = persist_invitation(database, &member, &email, display_name, &request.role, digest).await;
     match result {
-        Ok(Some((invite_ref, member_ref))) => {
-            let mut response = (
-                StatusCode::CREATED,
-                Json(json!({
-                    "invitation": {
-                        "ref": invite_ref,
-                        "memberRef": member_ref,
-                        "token": token,
-                        "expiresInSeconds": INVITE_TTL_SECONDS,
-                        "publicOrigin": public_origin(),
-                    }
-                })),
-            )
-                .into_response();
-            secure_headers(&mut response);
-            response
-        }
+        Ok(Some((invite_ref, member_ref))) => management_json(
+            StatusCode::CREATED,
+            json!({"invitation": {
+                "ref": invite_ref,
+                "memberRef": member_ref,
+                "token": token,
+                "expiresInSeconds": INVITE_TTL_SECONDS,
+                "publicOrigin": public_origin(),
+            }}),
+        ),
         Ok(None) => request_error(StatusCode::CONFLICT, "ops_invitation_member_unavailable"),
         Err(_) => auth_error(StatusCode::SERVICE_UNAVAILABLE, "ops_auth_unavailable"),
     }
+}
+
+async fn persist_invitation(
+    database: &linggan_storage_postgres::Database,
+    member: &AuthenticatedMember,
+    email: &str,
+    display_name: &str,
+    role: &str,
+    digest: [u8; 32],
+) -> Result<Option<(Uuid, Uuid)>, sqlx::Error> {
+    let mut transaction = database.pool().begin().await?;
+    if !lock_active_member(&mut transaction, member).await? {
+        return Ok::<_, sqlx::Error>(None);
+    }
+    let existing = sqlx::query_as::<_, (Uuid, String)>(
+        "SELECT member_ref, state FROM linggan_ops_member WHERE email_normalized=$1 FOR UPDATE",
+    )
+    .bind(email)
+    .fetch_optional(&mut *transaction)
+    .await?;
+    let member_ref = match existing {
+        Some((_, state)) if state == "active" => return Ok::<_, sqlx::Error>(None),
+        Some((_, state)) if state == "disabled" => return Ok(None),
+        Some((member_ref, _)) => {
+            sqlx::query(
+                "UPDATE linggan_ops_member SET display_name=$2, role=$3, version=version+1 \
+                 WHERE member_ref=$1",
+            )
+            .bind(member_ref)
+            .bind(display_name)
+            .bind(role)
+            .execute(&mut *transaction)
+            .await?;
+            member_ref
+        }
+        None => {
+            let member_ref = Uuid::new_v4();
+            sqlx::query(
+                "INSERT INTO linggan_ops_member \
+                 (member_ref,email_normalized,display_name,role,state) \
+                 VALUES($1,$2,$3,$4,'invited')",
+            )
+            .bind(member_ref)
+            .bind(email)
+            .bind(display_name)
+            .bind(role)
+            .execute(&mut *transaction)
+            .await?;
+            member_ref
+        }
+    };
+    sqlx::query(
+        "UPDATE linggan_ops_invite SET revoked_at=scope_001_now(), revoked_reason='superseded' \
+         WHERE member_ref=$1 AND accepted_at IS NULL AND revoked_at IS NULL",
+    )
+    .bind(member_ref)
+    .execute(&mut *transaction)
+    .await?;
+    let invite_ref = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO linggan_ops_invite \
+         (invite_ref,member_ref,token_sha256,invited_by_member_ref,expires_at) \
+         VALUES($1,$2,$3,$4,scope_001_now()+make_interval(secs => $5))",
+    )
+    .bind(invite_ref)
+    .bind(member_ref)
+    .bind(digest.as_slice())
+    .bind(member.member_ref)
+    .bind(INVITE_TTL_SECONDS as f64)
+    .execute(&mut *transaction)
+    .await?;
+    transaction.commit().await?;
+    Ok(Some((invite_ref, member_ref)))
 }
 
 async fn accept_invitation(
@@ -992,25 +992,22 @@ fn request_error(status: StatusCode, code: &'static str) -> Response {
 }
 
 fn with_session_cookie(mut response: Response, token: &str, secure: bool) -> Response {
-    let secure = secure.then_some("; Secure").unwrap_or_default();
-    let cookie = format!(
-        "{SESSION_COOKIE}={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={SESSION_TTL_SECONDS}{secure}"
-    );
-    response.headers_mut().insert(
-        header::SET_COOKIE,
-        HeaderValue::from_str(&cookie).expect("generated session cookie is valid"),
-    );
+    let secure = if secure { "; Secure" } else { "" };
+    let cookie =
+        format!("{SESSION_COOKIE}={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={SESSION_TTL_SECONDS}{secure}");
+    response
+        .headers_mut()
+        .insert(header::SET_COOKIE, HeaderValue::from_str(&cookie).expect("generated session cookie is valid"));
     secure_headers(&mut response);
     response
 }
 
 fn clear_session_cookie(mut response: Response, secure: bool) -> Response {
-    let secure = secure.then_some("; Secure").unwrap_or_default();
+    let secure = if secure { "; Secure" } else { "" };
     let cookie = format!("{SESSION_COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0{secure}");
-    response.headers_mut().insert(
-        header::SET_COOKIE,
-        HeaderValue::from_str(&cookie).expect("generated session cookie is valid"),
-    );
+    response
+        .headers_mut()
+        .insert(header::SET_COOKIE, HeaderValue::from_str(&cookie).expect("generated session cookie is valid"));
     secure_headers(&mut response);
     response
 }
