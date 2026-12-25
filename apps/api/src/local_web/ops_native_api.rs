@@ -638,15 +638,7 @@ async fn write_account(
     let mut account = match PreparedAccount::parse(body) {
         Ok(account) => account,
         Err(WriteError::Invalid(code)) => {
-            return reject_invalid_input(
-                database,
-                &member,
-                request_id,
-                "account_create",
-                &raw_payload,
-                code,
-            )
-            .await;
+            return reject_invalid_input(database, &member, request_id, "account_create", &raw_payload, code).await;
         }
         Err(error) => return Err(error),
     };
@@ -664,73 +656,52 @@ async fn write_account(
         "ipLocation": account.ip_location,
         "notes": account.notes,
     }));
-    let mut transaction = match begin_write(
-        database,
-        &member,
-        account.request_id,
-        "account_create",
-        &payload,
-    )
-    .await?
-    {
+    let command = WriteCommand::new(account.request_id, "account_create", &member, &payload);
+    let mut transaction = match command.begin(database).await? {
         WriteStart::Pending(tx) => tx,
         WriteStart::Replayed(receipt) => return Ok((status_for(&receipt), receipt)),
     };
-    let known_domain: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM observation_domain WHERE domain_ref=$1 AND status='active')",
-    )
-    .bind(account.domain_ref)
-    .fetch_one(&mut *transaction)
-    .await
-    .map_err(|_| WriteError::Unavailable)?;
+    let known_domain: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM observation_domain WHERE domain_ref=$1 AND status='active')")
+            .bind(account.domain_ref)
+            .fetch_one(&mut *transaction)
+            .await
+            .map_err(|_| WriteError::Unavailable)?;
     if !known_domain {
-        return rejected(
-            transaction,
-            account.request_id,
-            "account_create",
-            &member,
-            &payload,
-            None,
-            None,
-            "ops_native_domain_unknown",
-            StatusCode::UNPROCESSABLE_ENTITY,
-        )
-        .await;
+        return command
+            .rejected(transaction, None, None, "ops_native_domain_unknown", StatusCode::UNPROCESSABLE_ENTITY)
+            .await;
     }
     account.profile_url = match account_profile::profile_for_save(&account.platform, account.profile_url).await {
         Ok(profile) => profile,
-        Err(code) => return rejected(
-            transaction, request_id, "account_create", &member, &payload, None, None,
-            code, StatusCode::UNPROCESSABLE_ENTITY,
-        ).await,
+        Err(code) => return command.rejected(transaction, None, None, code, StatusCode::UNPROCESSABLE_ENTITY).await,
     };
     if let Some(profile_id) = account.profile_url.as_deref().and_then(xhs_profile_id)
         && account.platform == "xhs"
+        && account.platform_user_id.as_ref().is_some_and(|id| id != &profile_id)
     {
-        if account.platform_user_id.as_ref().is_some_and(|id| id != &profile_id) {
-            return rejected(
-                transaction, request_id, "account_create", &member, &payload, None, None,
-                "ops_native_platform_identity_conflict", StatusCode::CONFLICT,
-            ).await;
-        }
+        return command
+            .rejected(transaction, None, None, "ops_native_platform_identity_conflict", StatusCode::CONFLICT)
+            .await;
     }
     if let Some(identity) = account.platform_user_id.as_deref() {
         lock_platform_identity(&mut transaction, &account.platform, identity).await?;
         if identity_claimed(&mut transaction, &account.platform, identity).await? {
-            return rejected(
-                transaction,
-                account.request_id,
-                "account_create",
-                &member,
-                &payload,
-                None,
-                None,
-                "ops_native_platform_identity_conflict",
-                StatusCode::CONFLICT,
-            )
-            .await;
+            return command
+                .rejected(transaction, None, None, "ops_native_platform_identity_conflict", StatusCode::CONFLICT)
+                .await;
         }
     }
+    let account_ref = insert_account(&mut transaction, &member, &account).await?;
+    let receipt = command.accepted(account_ref, 1);
+    finish_receipt(transaction, receipt, StatusCode::CREATED).await
+}
+
+async fn insert_account(
+    transaction: &mut Transaction<'_, Postgres>,
+    member: &super::ops_auth::AuthenticatedMember,
+    account: &PreparedAccount,
+) -> Result<Uuid, WriteError> {
     let account_ref = Uuid::new_v4();
     sqlx::query(
         "INSERT INTO linggan_ops_account \
@@ -757,7 +728,7 @@ async fn write_account(
     .bind(&account.ip_location)
     .bind(&account.notes)
     .bind(member.member_ref)
-    .execute(&mut *transaction)
+    .execute(&mut **transaction)
     .await
     .map_err(|error| {
         eprintln!(
@@ -766,20 +737,7 @@ async fn write_account(
         );
         WriteError::Unavailable
     })?;
-    let receipt = accepted(
-        account.request_id,
-        "account_create",
-        &member,
-        &payload,
-        account_ref,
-        1,
-    );
-    insert_receipt(&mut transaction, &receipt).await?;
-    transaction
-        .commit()
-        .await
-        .map_err(|_| WriteError::Unavailable)?;
-    Ok((StatusCode::CREATED, receipt.receipt))
+    Ok(account_ref)
 }
 
 async fn write_account_update(
@@ -790,47 +748,81 @@ async fn write_account_update(
 ) -> Result<(StatusCode, CommandReceipt), WriteError> {
     let raw_payload = raw_payload(&json!({ "accountRef": account_ref, "body": body }))?;
     let request_id = body.request_id;
-    let mut account = match PreparedAccountUpdate::parse(body) {
+    let account = match PreparedAccountUpdate::parse(body) {
         Ok(account) => account,
         Err(WriteError::Invalid(code)) => {
-            return reject_invalid_input(
-                database,
-                &member,
-                request_id,
-                "account_update",
-                &raw_payload,
-                code,
-            )
-            .await;
+            return reject_invalid_input(database, &member, request_id, "account_update", &raw_payload, code).await;
         }
         Err(error) => return Err(error),
     };
-    let payload = digest(
-        json!({ "accountRef": account_ref, "expectedVersion": account.expected_version,
+    let payload = digest(json!({ "accountRef": account_ref, "expectedVersion": account.expected_version,
         "accountName": account.account_name, "profileUrl": account.profile_url, "handle": account.handle,
         "status": account.status, "isRetained": account.is_retained, "followerCount": account.follower_count,
-        "deviceCode": account.device_code, "ipLocation": account.ip_location, "notes": account.notes }),
-    );
-    let mut transaction = match begin_write(
-        database,
-        &member,
-        account.request_id,
-        "account_update",
-        &payload,
-    )
-    .await?
-    {
+        "deviceCode": account.device_code, "ipLocation": account.ip_location, "notes": account.notes }));
+    let command = WriteCommand::new(account.request_id, "account_update", &member, &payload);
+    let transaction = match command.begin(database).await? {
         WriteStart::Pending(tx) => tx,
         WriteStart::Replayed(receipt) => return Ok((status_for(&receipt), receipt)),
     };
-    let current: Option<(String, Option<i64>, Option<String>, String, Option<String>, Option<String>, String, bool, Option<i64>, Option<String>, Option<String>, Option<String>, String, Option<String>)> = sqlx::query_as(
+    apply_account_update(transaction, &command, account_ref, account).await
+}
+
+type AccountUpdateRow = (
+    String,
+    Option<i64>,
+    Option<String>,
+    String,
+    Option<String>,
+    Option<String>,
+    String,
+    bool,
+    Option<i64>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    String,
+    Option<String>,
+);
+
+async fn lock_account_for_update(
+    transaction: &mut Transaction<'_, Postgres>,
+    account_ref: Uuid,
+) -> Result<Option<AccountUpdateRow>, WriteError> {
+    sqlx::query_as(
         "SELECT source_system,native_version,native_record_state,account_name,profile_url,handle,status,is_retained,follower_count,device_code,ip_location,notes,platform,platform_user_id \
          FROM linggan_ops_account WHERE account_ref=$1 FOR UPDATE",
     )
     .bind(account_ref)
-    .fetch_optional(&mut *transaction)
+    .fetch_optional(&mut **transaction)
     .await
-    .map_err(|_| WriteError::Unavailable)?;
+    .map_err(|_| WriteError::Unavailable)
+}
+
+async fn updated_profile(
+    platform: &str,
+    platform_user_id: Option<&str>,
+    profile: Option<String>,
+) -> Result<Option<String>, (&'static str, StatusCode)> {
+    let profile = account_profile::profile_for_save(platform, profile)
+        .await
+        .map_err(|code| (code, StatusCode::UNPROCESSABLE_ENTITY))?;
+    if platform == "xhs"
+        && let (Some(current_id), Some(profile_id)) = (platform_user_id, profile.as_deref().and_then(xhs_profile_id))
+        && current_id != profile_id
+    {
+        return Err(("ops_native_platform_identity_conflict", StatusCode::CONFLICT));
+    }
+    Ok(profile)
+}
+
+async fn apply_account_update(
+    mut transaction: Transaction<'_, Postgres>,
+    command: &WriteCommand<'_>,
+    account_ref: Uuid,
+    mut account: PreparedAccountUpdate,
+) -> Result<(StatusCode, CommandReceipt), WriteError> {
+    let member = command.member;
+    let current = lock_account_for_update(&mut transaction, account_ref).await?;
     let Some((
         source_system,
         native_version,
@@ -848,133 +840,71 @@ async fn write_account_update(
         platform_user_id,
     )) = current
     else {
-        return rejected(
-            transaction,
-            account.request_id,
-            "account_update",
-            &member,
-            &payload,
-            Some(account_ref),
-            None,
-            "ops_native_account_not_found",
-            StatusCode::NOT_FOUND,
-        )
-        .await;
+        return command
+            .rejected(transaction, Some(account_ref), None, "ops_native_account_not_found", StatusCode::NOT_FOUND)
+            .await;
     };
     let Some(current_version) = native_version.filter(|_| source_system == "linggan_native") else {
-        return rejected(
-            transaction,
-            account.request_id,
-            "account_update",
-            &member,
-            &payload,
-            Some(account_ref),
-            None,
-            "ops_native_account_not_editable",
-            StatusCode::FORBIDDEN,
-        )
-        .await;
+        return command
+            .rejected(transaction, Some(account_ref), None, "ops_native_account_not_editable", StatusCode::FORBIDDEN)
+            .await;
     };
     if native_state.as_deref() != Some("active") {
-        return rejected(
-            transaction,
-            account.request_id,
-            "account_update",
-            &member,
-            &payload,
-            Some(account_ref),
-            Some(current_version),
-            "ops_native_account_inactive",
-            StatusCode::CONFLICT,
-        )
-        .await;
+        return command
+            .rejected(
+                transaction,
+                Some(account_ref),
+                Some(current_version),
+                "ops_native_account_inactive",
+                StatusCode::CONFLICT,
+            )
+            .await;
     }
-    if !can_write_account(&mut transaction, &member, account_ref).await? {
-        return rejected(
-            transaction,
-            account.request_id,
-            "account_update",
-            &member,
-            &payload,
-            Some(account_ref),
-            Some(current_version),
-            "ops_native_forbidden",
-            StatusCode::FORBIDDEN,
-        )
-        .await;
+    if !can_write_account(&mut transaction, member, account_ref).await? {
+        return command
+            .rejected(
+                transaction,
+                Some(account_ref),
+                Some(current_version),
+                "ops_native_forbidden",
+                StatusCode::FORBIDDEN,
+            )
+            .await;
     }
     if account.expected_version != current_version {
-        return stale_for(
-            transaction,
-            account.request_id,
-            "account_update",
-            &member,
-            &payload,
-            account_ref,
-            current_version,
-            "ops_native_version_stale",
-        )
-        .await;
+        return command.stale_for(transaction, account_ref, current_version, "ops_native_version_stale").await;
     }
     if account.profile_url != profile_url {
-        account.profile_url = match account_profile::profile_for_save(&platform, account.profile_url).await {
+        account.profile_url = match updated_profile(&platform, platform_user_id.as_deref(), account.profile_url).await {
             Ok(profile) => profile,
-            Err(code) => return rejected(
-                transaction, request_id, "account_update", &member, &payload, Some(account_ref),
-                Some(current_version), code, StatusCode::UNPROCESSABLE_ENTITY,
-            ).await,
+            Err((code, status)) => {
+                return command.rejected(transaction, Some(account_ref), Some(current_version), code, status).await;
+            }
         };
-        if platform == "xhs"
-            && let (Some(current_id), Some(profile_id)) = (
-                platform_user_id.as_deref(),
-                account.profile_url.as_deref().and_then(xhs_profile_id),
-            )
-            && current_id != profile_id
-        {
-            return rejected(
-                transaction, request_id, "account_update", &member, &payload, Some(account_ref),
-                Some(current_version), "ops_native_platform_identity_conflict", StatusCode::CONFLICT,
-            ).await;
-        }
     }
-    if (
-        account_name,
-        profile_url,
-        handle,
-        status,
-        is_retained,
-        follower_count,
-        device_code,
-        ip_location,
-        notes,
-    ) == (
-        account.account_name.clone(),
-        account.profile_url.clone(),
-        account.handle.clone(),
-        account.status.clone(),
-        account.is_retained,
-        account.follower_count,
-        account.device_code.clone(),
-        account.ip_location.clone(),
-        account.notes.clone(),
-    ) {
-        let receipt = unchanged(
-            account.request_id,
-            "account_update",
-            &member,
-            &payload,
-            account_ref,
-            current_version,
-            "ops_native_unchanged",
-        );
-        insert_receipt(&mut transaction, &receipt).await?;
-        transaction
-            .commit()
-            .await
-            .map_err(|_| WriteError::Unavailable)?;
-        return Ok((StatusCode::OK, receipt.receipt));
+    if account_name == account.account_name
+        && profile_url == account.profile_url
+        && handle == account.handle
+        && status == account.status
+        && is_retained == account.is_retained
+        && follower_count == account.follower_count
+        && device_code == account.device_code
+        && ip_location == account.ip_location
+        && notes == account.notes
+    {
+        let receipt = command.unchanged(account_ref, current_version, "ops_native_unchanged");
+        return finish_receipt(transaction, receipt, StatusCode::OK).await;
     }
-    let next_version = current_version + 1;
+    save_account_update(transaction, command, account_ref, current_version + 1, &account).await
+}
+
+async fn save_account_update(
+    mut transaction: Transaction<'_, Postgres>,
+    command: &WriteCommand<'_>,
+    account_ref: Uuid,
+    next_version: i64,
+    account: &PreparedAccountUpdate,
+) -> Result<(StatusCode, CommandReceipt), WriteError> {
     sqlx::query(
         "UPDATE linggan_ops_account SET account_name=$2,profile_url=$3,handle=$4,status=$5,is_retained=$6, \
          follower_count=$7,device_code=$8,ip_location=$9,notes=$10, \
@@ -983,24 +913,23 @@ async fn write_account_update(
          native_version=$11,native_updated_by_member_ref=$12 \
          WHERE account_ref=$1",
     )
-    .bind(account_ref).bind(&account.account_name).bind(&account.profile_url).bind(&account.handle).bind(&account.status)
-    .bind(account.is_retained).bind(account.follower_count).bind(&account.device_code).bind(&account.ip_location)
-    .bind(&account.notes).bind(next_version).bind(member.member_ref)
-    .execute(&mut *transaction).await.map_err(|_| WriteError::Unavailable)?;
-    let receipt = accepted(
-        account.request_id,
-        "account_update",
-        &member,
-        &payload,
-        account_ref,
-        next_version,
-    );
-    insert_receipt(&mut transaction, &receipt).await?;
-    transaction
-        .commit()
-        .await
-        .map_err(|_| WriteError::Unavailable)?;
-    Ok((StatusCode::OK, receipt.receipt))
+    .bind(account_ref)
+    .bind(&account.account_name)
+    .bind(&account.profile_url)
+    .bind(&account.handle)
+    .bind(&account.status)
+    .bind(account.is_retained)
+    .bind(account.follower_count)
+    .bind(&account.device_code)
+    .bind(&account.ip_location)
+    .bind(&account.notes)
+    .bind(next_version)
+    .bind(command.member.member_ref)
+    .execute(&mut *transaction)
+    .await
+    .map_err(|_| WriteError::Unavailable)?;
+    let receipt = command.accepted(account_ref, next_version);
+    finish_receipt(transaction, receipt, StatusCode::OK).await
 }
 
 async fn write_account_lifecycle(
@@ -1010,11 +939,7 @@ async fn write_account_lifecycle(
     body: AccountLifecycleBody,
     archive: bool,
 ) -> Result<(StatusCode, CommandReceipt), WriteError> {
-    let command_kind = if archive {
-        "account_archive"
-    } else {
-        "account_restore"
-    };
+    let command_kind = if archive { "account_archive" } else { "account_restore" };
     let raw_payload = raw_payload(&json!({ "accountRef": account_ref, "body": body }))?;
     let request_id = body.request_id;
     let reason = body.reason.trim().to_owned();
@@ -1029,89 +954,44 @@ async fn write_account_lifecycle(
         )
         .await;
     }
-    let payload = digest(
-        json!({ "accountRef": account_ref, "expectedVersion": body.expected_version, "reason": reason }),
-    );
-    let mut transaction =
-        match begin_write(database, &member, request_id, command_kind, &payload).await? {
-            WriteStart::Pending(tx) => tx,
-            WriteStart::Replayed(receipt) => return Ok((status_for(&receipt), receipt)),
-        };
+    let payload =
+        digest(json!({ "accountRef": account_ref, "expectedVersion": body.expected_version, "reason": reason }));
+    let command = WriteCommand::new(request_id, command_kind, &member, &payload);
+    let mut transaction = match command.begin(database).await? {
+        WriteStart::Pending(tx) => tx,
+        WriteStart::Replayed(receipt) => return Ok((status_for(&receipt), receipt)),
+    };
     let current: Option<(String, Option<i64>, Option<String>)> = sqlx::query_as(
         "SELECT source_system,native_version,native_record_state FROM linggan_ops_account WHERE account_ref=$1 FOR UPDATE",
     ).bind(account_ref).fetch_optional(&mut *transaction).await.map_err(|_| WriteError::Unavailable)?;
     let Some((source_system, native_version, state)) = current else {
-        return rejected(
-            transaction,
-            request_id,
-            command_kind,
-            &member,
-            &payload,
-            Some(account_ref),
-            None,
-            "ops_native_account_not_found",
-            StatusCode::NOT_FOUND,
-        )
-        .await;
+        return command
+            .rejected(transaction, Some(account_ref), None, "ops_native_account_not_found", StatusCode::NOT_FOUND)
+            .await;
     };
     let Some(current_version) = native_version.filter(|_| source_system == "linggan_native") else {
-        return rejected(
-            transaction,
-            request_id,
-            command_kind,
-            &member,
-            &payload,
-            Some(account_ref),
-            None,
-            "ops_native_account_not_editable",
-            StatusCode::FORBIDDEN,
-        )
-        .await;
+        return command
+            .rejected(transaction, Some(account_ref), None, "ops_native_account_not_editable", StatusCode::FORBIDDEN)
+            .await;
     };
     if !can_write_account(&mut transaction, &member, account_ref).await? {
-        return rejected(
-            transaction,
-            request_id,
-            command_kind,
-            &member,
-            &payload,
-            Some(account_ref),
-            Some(current_version),
-            "ops_native_forbidden",
-            StatusCode::FORBIDDEN,
-        )
-        .await;
+        return command
+            .rejected(
+                transaction,
+                Some(account_ref),
+                Some(current_version),
+                "ops_native_forbidden",
+                StatusCode::FORBIDDEN,
+            )
+            .await;
     }
     if body.expected_version != current_version {
-        return stale_for(
-            transaction,
-            request_id,
-            command_kind,
-            &member,
-            &payload,
-            account_ref,
-            current_version,
-            "ops_native_version_stale",
-        )
-        .await;
+        return command.stale_for(transaction, account_ref, current_version, "ops_native_version_stale").await;
     }
     let wanted = if archive { "archived" } else { "active" };
     if state.as_deref() == Some(wanted) {
-        let receipt = unchanged(
-            request_id,
-            command_kind,
-            &member,
-            &payload,
-            account_ref,
-            current_version,
-            "ops_native_unchanged",
-        );
-        insert_receipt(&mut transaction, &receipt).await?;
-        transaction
-            .commit()
-            .await
-            .map_err(|_| WriteError::Unavailable)?;
-        return Ok((StatusCode::OK, receipt.receipt));
+        let receipt = command.unchanged(account_ref, current_version, "ops_native_unchanged");
+        return finish_receipt(transaction, receipt, StatusCode::OK).await;
     }
     let next_version = current_version + 1;
     if archive {
@@ -1127,20 +1007,8 @@ async fn write_account_lifecycle(
             .bind(account_ref).bind(next_version).bind(member.member_ref).execute(&mut *transaction).await
             .map_err(|_| WriteError::Unavailable)?;
     }
-    let receipt = accepted(
-        request_id,
-        command_kind,
-        &member,
-        &payload,
-        account_ref,
-        next_version,
-    );
-    insert_receipt(&mut transaction, &receipt).await?;
-    transaction
-        .commit()
-        .await
-        .map_err(|_| WriteError::Unavailable)?;
-    Ok((StatusCode::OK, receipt.receipt))
+    let receipt = command.accepted(account_ref, next_version);
+    finish_receipt(transaction, receipt, StatusCode::OK).await
 }
 
 async fn write_publication(
@@ -1153,121 +1021,59 @@ async fn write_publication(
     let publication = match PreparedPublication::parse(body) {
         Ok(publication) => publication,
         Err(WriteError::Invalid(code)) => {
-            return reject_invalid_input(
-                database,
-                &member,
-                request_id,
-                "publication_create",
-                &raw_payload,
-                code,
-            )
-            .await;
+            return reject_invalid_input(database, &member, request_id, "publication_create", &raw_payload, code).await;
         }
         Err(error) => return Err(error),
     };
     let payload = digest(publication.payload());
-    let mut transaction = match begin_write(
-        database,
-        &member,
-        publication.request_id,
-        "publication_create",
-        &payload,
-    )
-    .await?
-    {
+    let command = WriteCommand::new(publication.request_id, "publication_create", &member, &payload);
+    let mut transaction = match command.begin(database).await? {
         WriteStart::Pending(tx) => tx,
         WriteStart::Replayed(receipt) => return Ok((status_for(&receipt), receipt)),
     };
     let account = account_for_publication(&mut transaction, publication.account_ref).await?;
     let Some((platform, domain_ref, active, _)) = account else {
-        return rejected(
-            transaction,
-            publication.request_id,
-            "publication_create",
-            &member,
-            &payload,
-            Some(publication.account_ref),
-            None,
-            "ops_native_account_not_found",
-            StatusCode::NOT_FOUND,
-        )
-        .await;
-    };
-    if !active {
-        return rejected(
-            transaction,
-            publication.request_id,
-            "publication_create",
-            &member,
-            &payload,
-            Some(publication.account_ref),
-            None,
-            "ops_native_account_inactive",
-            StatusCode::CONFLICT,
-        )
-        .await;
-    }
-    if !can_write_account(&mut transaction, &member, publication.account_ref).await? {
-        return rejected(
-            transaction,
-            publication.request_id,
-            "publication_create",
-            &member,
-            &payload,
-            Some(publication.account_ref),
-            None,
-            "ops_native_forbidden",
-            StatusCode::FORBIDDEN,
-        )
-        .await;
-    }
-    let note = match xhs_publication_note(
-        &platform,
-        &publication.publication_url,
-        &publication.canonical_url,
-    ) {
-        Ok(note) => note,
-        Err(code) => {
-            return rejected(
+        return command
+            .rejected(
                 transaction,
-                publication.request_id,
-                "publication_create",
-                &member,
-                &payload,
+                Some(publication.account_ref),
                 None,
-                None,
-                code,
-                StatusCode::UNPROCESSABLE_ENTITY,
+                "ops_native_account_not_found",
+                StatusCode::NOT_FOUND,
             )
             .await;
+    };
+    if !active {
+        return command
+            .rejected(
+                transaction,
+                Some(publication.account_ref),
+                None,
+                "ops_native_account_inactive",
+                StatusCode::CONFLICT,
+            )
+            .await;
+    }
+    if !can_write_account(&mut transaction, &member, publication.account_ref).await? {
+        return command
+            .rejected(transaction, Some(publication.account_ref), None, "ops_native_forbidden", StatusCode::FORBIDDEN)
+            .await;
+    }
+    let note = match xhs_publication_note(&platform, &publication.publication_url, &publication.canonical_url) {
+        Ok(note) => note,
+        Err(code) => {
+            return command.rejected(transaction, None, None, code, StatusCode::UNPROCESSABLE_ENTITY).await;
         }
     };
     if let Some((note_id, _)) = &note {
         lock_platform_identity(&mut transaction, "xhs:note", note_id).await?;
     }
     if let Some(draft) = &publication.creation {
-        if let Err((code, status)) = validate_publication_draft(
-            &mut transaction,
-            &member,
-            draft,
-            publication.account_ref,
-            domain_ref,
-            &platform,
-        )
-        .await?
+        if let Err((code, status)) =
+            validate_publication_draft(&mut transaction, &member, draft, publication.account_ref, domain_ref, &platform)
+                .await?
         {
-            return rejected(
-                transaction,
-                publication.request_id,
-                "publication_create",
-                &member,
-                &payload,
-                Some(publication.account_ref),
-                None,
-                code,
-                status,
-            )
-            .await;
+            return command.rejected(transaction, Some(publication.account_ref), None, code, status).await;
         }
         if let Some((record_ref, version)) = creation_assets::existing_native_publication_in(
             &mut transaction,
@@ -1278,43 +1084,28 @@ async fn write_publication(
         .await
         .map_err(|_| WriteError::Unavailable)?
         {
-            let receipt = unchanged(
-                publication.request_id,
-                "publication_create",
-                &member,
-                &payload,
-                record_ref,
-                version,
-                "ops_native_draft_publication_exists",
-            );
-            insert_receipt(&mut transaction, &receipt).await?;
-            transaction
-                .commit()
-                .await
-                .map_err(|_| WriteError::Unavailable)?;
-            return Ok((StatusCode::OK, receipt.receipt));
+            let receipt = command.unchanged(record_ref, version, "ops_native_draft_publication_exists");
+            return finish_receipt(transaction, receipt, StatusCode::OK).await;
         }
     }
     // The exact same draft, account and link already returned its existing record above.
     // Reject only requests that would now create a second registration for the note.
-    if let Some((note_id, _)) = &note {
-        if let Some(code) = xhs_note_conflict(&mut transaction, publication.account_ref, None, note_id)
-            .await?
-        {
-            return rejected(
-                transaction,
-                publication.request_id,
-                "publication_create",
-                &member,
-                &payload,
-                None,
-                None,
-                code,
-                StatusCode::CONFLICT,
-            )
-            .await;
-        }
+    if let Some((note_id, _)) = &note
+        && let Some(code) = xhs_note_conflict(&mut transaction, publication.account_ref, None, note_id).await?
+    {
+        return command.rejected(transaction, None, None, code, StatusCode::CONFLICT).await;
     }
+    insert_publication(transaction, &command, &publication, platform, domain_ref, note).await
+}
+
+async fn insert_publication(
+    mut transaction: Transaction<'_, Postgres>,
+    command: &WriteCommand<'_>,
+    publication: &PreparedPublication,
+    platform: String,
+    domain_ref: Uuid,
+    note: Option<(String, &'static str)>,
+) -> Result<(StatusCode, CommandReceipt), WriteError> {
     let publication_ref = Uuid::new_v4();
     sqlx::query(
         "INSERT INTO linggan_ops_publication \
@@ -1336,7 +1127,7 @@ async fn write_publication(
     .bind(&publication.published_at)
     .bind(&publication.title)
     .bind(&publication.body)
-    .bind(member.member_ref)
+    .bind(command.member.member_ref)
     .bind(domain_ref)
     .bind(&publication.published_on)
     .bind(note.as_ref().map_or("pending_match", |(_, state)| *state))
@@ -1344,14 +1135,7 @@ async fn write_publication(
     .execute(&mut *transaction)
     .await
     .map_err(|_| WriteError::Unavailable)?;
-    let receipt = accepted(
-        publication.request_id,
-        "publication_create",
-        &member,
-        &payload,
-        publication_ref,
-        1,
-    );
+    let receipt = command.accepted(publication_ref, 1);
     insert_receipt(&mut transaction, &receipt).await?;
     insert_native_publication_field_adoptions(
         &mut transaction,
@@ -1370,20 +1154,15 @@ async fn write_publication(
                 expected_revision: draft.expected_revision,
                 publication_ref,
             },
-            member.member_ref,
+            command.member.member_ref,
         )
         .await
         .map_err(|error| match error {
-            creation_assets::AssetsError::RequestConflict => {
-                WriteError::Invalid("ops_native_request_conflict")
-            }
+            creation_assets::AssetsError::RequestConflict => WriteError::Invalid("ops_native_request_conflict"),
             _ => WriteError::Unavailable,
         })?;
     }
-    transaction
-        .commit()
-        .await
-        .map_err(|_| WriteError::Unavailable)?;
+    transaction.commit().await.map_err(|_| WriteError::Unavailable)?;
     Ok((StatusCode::CREATED, receipt.receipt))
 }
 
@@ -1539,43 +1318,75 @@ async fn write_account_responsibility(
         "expectedVersion": body.expected_version,
         "reason": reason,
     }));
-    let mut transaction = database
-        .pool()
-        .begin()
-        .await
-        .map_err(|_| WriteError::Unavailable)?;
-    if let Some(next) = body.next_member_ref.filter(|next| *next != member.member_ref) {
+    let command = WriteCommand::new(request_id, "account_responsibility_transfer", &member, &payload);
+    let transaction = match begin_transfer(database, &command, body.next_member_ref).await? {
+        WriteStart::Pending(tx) => tx,
+        WriteStart::Replayed(receipt) => return Ok((status_for(&receipt), receipt)),
+    };
+    apply_transfer(transaction, &command, account_ref, body, &reason).await
+}
+
+async fn begin_transfer(
+    database: &linggan_storage_postgres::Database,
+    command: &WriteCommand<'_>,
+    next_member_ref: Option<Uuid>,
+) -> Result<WriteStart, WriteError> {
+    let member = command.member;
+    let mut transaction = database.pool().begin().await.map_err(|_| WriteError::Unavailable)?;
+    if let Some(next) = next_member_ref.filter(|next| *next != member.member_ref) {
         // Offboarding locks all affected members in UUID order before touching accounts.
         sqlx::query_scalar::<_, Uuid>(
             "SELECT member_ref FROM linggan_ops_member WHERE member_ref=ANY($1)
               ORDER BY member_ref FOR SHARE",
-        ).bind(vec![member.member_ref, next]).fetch_all(&mut *transaction)
-        .await.map_err(|_| WriteError::Unavailable)?;
-    }
-    require_current_writer(&mut transaction, &member).await?;
-    if let Some(receipt) = replay(
-        &mut transaction,
-        request_id,
-        "account_responsibility_transfer",
-        &member,
-        &payload,
-    )
-    .await?
-    {
-        transaction
-            .commit()
-            .await
-            .map_err(|_| WriteError::Unavailable)?;
-        return Ok((status_for(&receipt), receipt));
-    }
-    let target_state: Option<String> = if let Some(next_member_ref) = body.next_member_ref { sqlx::query_scalar(
-            "SELECT state FROM linggan_ops_member WHERE member_ref=$1 FOR SHARE",
         )
-        .bind(next_member_ref)
-        .fetch_optional(&mut *transaction)
+        .bind(vec![member.member_ref, next])
+        .fetch_all(&mut *transaction)
         .await
-        .map_err(|_| WriteError::Unavailable)?
-    } else { None };
+        .map_err(|_| WriteError::Unavailable)?;
+    }
+    command.check_replay(transaction).await
+}
+
+async fn can_transfer(
+    transaction: &mut Transaction<'_, Postgres>,
+    member: &super::ops_auth::AuthenticatedMember,
+    previous_member_ref: Option<Uuid>,
+    next_member_ref: Option<Uuid>,
+) -> Result<bool, WriteError> {
+    let allowed = if member.role == "admin" {
+        true
+    } else if member.role == "lead" {
+        match (previous_member_ref, next_member_ref) {
+            (Some(previous_member_ref), Some(next_member_ref)) => {
+                same_active_group(transaction, member.member_ref, previous_member_ref).await?
+                    && same_active_group(transaction, member.member_ref, next_member_ref).await?
+            }
+            _ => false,
+        }
+    } else {
+        false
+    };
+    Ok(allowed)
+}
+
+async fn apply_transfer(
+    mut transaction: Transaction<'_, Postgres>,
+    command: &WriteCommand<'_>,
+    account_ref: Uuid,
+    body: TransferAccountResponsibilityBody,
+    reason: &str,
+) -> Result<(StatusCode, CommandReceipt), WriteError> {
+    let member = command.member;
+    let request_id = command.request_ref;
+    let target_state: Option<String> = if let Some(next_member_ref) = body.next_member_ref {
+        sqlx::query_scalar("SELECT state FROM linggan_ops_member WHERE member_ref=$1 FOR SHARE")
+            .bind(next_member_ref)
+            .fetch_optional(&mut *transaction)
+            .await
+            .map_err(|_| WriteError::Unavailable)?
+    } else {
+        None
+    };
     let account: Option<(Option<Uuid>, i64)> = sqlx::query_as(
         "SELECT current_responsible_member_ref,responsibility_version \
          FROM linggan_ops_account \
@@ -1588,109 +1399,56 @@ async fn write_account_responsibility(
     .await
     .map_err(|_| WriteError::Unavailable)?;
     let Some((previous_member_ref, current_version)) = account else {
-        return rejected(
-            transaction,
-            request_id,
-            "account_responsibility_transfer",
-            &member,
-            &payload,
-            Some(account_ref),
-            None,
-            "ops_native_account_not_found",
-            StatusCode::NOT_FOUND,
-        )
-        .await;
+        return command
+            .rejected(transaction, Some(account_ref), None, "ops_native_account_not_found", StatusCode::NOT_FOUND)
+            .await;
     };
     if body.expected_version != current_version {
-        return stale_for(
-            transaction,
-            request_id,
-            "account_responsibility_transfer",
-            &member,
-            &payload,
-            account_ref,
-            current_version,
-            "ops_native_responsibility_version_stale",
-        )
-        .await;
+        return command
+            .stale_for(transaction, account_ref, current_version, "ops_native_responsibility_version_stale")
+            .await;
     }
     if body.next_member_ref.is_some() {
         match target_state.as_deref() {
             Some("active") => {}
             Some(_) => {
-                return rejected(
-                    transaction,
-                    request_id,
-                    "account_responsibility_transfer",
-                    &member,
-                    &payload,
-                    Some(account_ref),
-                    Some(current_version),
-                    "ops_native_responsibility_target_inactive",
-                    StatusCode::UNPROCESSABLE_ENTITY,
-                )
-                .await;
+                return command
+                    .rejected(
+                        transaction,
+                        Some(account_ref),
+                        Some(current_version),
+                        "ops_native_responsibility_target_inactive",
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                    )
+                    .await;
             }
             None => {
-                return rejected(
-                    transaction,
-                    request_id,
-                    "account_responsibility_transfer",
-                    &member,
-                    &payload,
-                    Some(account_ref),
-                    Some(current_version),
-                    "ops_native_responsibility_target_not_found",
-                    StatusCode::NOT_FOUND,
-                )
-                .await;
+                return command
+                    .rejected(
+                        transaction,
+                        Some(account_ref),
+                        Some(current_version),
+                        "ops_native_responsibility_target_not_found",
+                        StatusCode::NOT_FOUND,
+                    )
+                    .await;
             }
         }
     }
-    let allowed = if member.role == "admin" {
-        true
-    } else if member.role == "lead" {
-        match (previous_member_ref, body.next_member_ref) {
-            (Some(previous_member_ref), Some(next_member_ref)) => {
-                same_active_group(&mut transaction, member.member_ref, previous_member_ref).await?
-                    && same_active_group(&mut transaction, member.member_ref, next_member_ref)
-                        .await?
-            }
-            _ => false,
-        }
-    } else {
-        false
-    };
-    if !allowed {
-        return rejected(
-            transaction,
-            request_id,
-            "account_responsibility_transfer",
-            &member,
-            &payload,
-            Some(account_ref),
-            Some(current_version),
-            "ops_native_forbidden",
-            StatusCode::FORBIDDEN,
-        )
-        .await;
+    if !can_transfer(&mut transaction, member, previous_member_ref, body.next_member_ref).await? {
+        return command
+            .rejected(
+                transaction,
+                Some(account_ref),
+                Some(current_version),
+                "ops_native_forbidden",
+                StatusCode::FORBIDDEN,
+            )
+            .await;
     }
     if previous_member_ref == body.next_member_ref {
-        let receipt = unchanged(
-            request_id,
-            "account_responsibility_transfer",
-            &member,
-            &payload,
-            account_ref,
-            current_version,
-            "ops_native_responsibility_unchanged",
-        );
-        insert_receipt(&mut transaction, &receipt).await?;
-        transaction
-            .commit()
-            .await
-            .map_err(|_| WriteError::Unavailable)?;
-        return Ok((StatusCode::OK, receipt.receipt));
+        let receipt = command.unchanged(account_ref, current_version, "ops_native_responsibility_unchanged");
+        return finish_receipt(transaction, receipt, StatusCode::OK).await;
     }
     let resulting_version = persist_responsibility(
         &mut transaction,
@@ -1699,24 +1457,16 @@ async fn write_account_responsibility(
         body.next_member_ref,
         current_version,
         ResponsibilityAudit {
-            actor_ref: member.member_ref, request_ref: request_id,
-            reason: &reason, deactivation_request_ref: None,
+            actor_ref: member.member_ref,
+            request_ref: request_id,
+            reason,
+            deactivation_request_ref: None,
         },
-    ).await.map_err(|_| WriteError::Unavailable)?;
-    let receipt = accepted(
-        request_id,
-        "account_responsibility_transfer",
-        &member,
-        &payload,
-        account_ref,
-        resulting_version,
-    );
-    insert_receipt(&mut transaction, &receipt).await?;
-    transaction
-        .commit()
-        .await
-        .map_err(|_| WriteError::Unavailable)?;
-    Ok((StatusCode::OK, receipt.receipt))
+    )
+    .await
+    .map_err(|_| WriteError::Unavailable)?;
+    let receipt = command.accepted(account_ref, resulting_version);
+    finish_receipt(transaction, receipt, StatusCode::OK).await
 }
 
 pub(super) struct ResponsibilityAudit<'a> {
@@ -1756,28 +1506,6 @@ enum WriteStart {
     Replayed(CommandReceipt),
 }
 
-// Ordinary commands check the session before looking up a request. Responsibility
-// transfers have their own member lock order and invalid requests record a raw digest.
-async fn begin_write(
-    database: &linggan_storage_postgres::Database,
-    member: &super::ops_auth::AuthenticatedMember,
-    request_ref: Uuid,
-    command_kind: &str,
-    payload: &[u8; 32],
-) -> Result<WriteStart, WriteError> {
-    let mut tx = database
-        .pool()
-        .begin()
-        .await
-        .map_err(|_| WriteError::Unavailable)?;
-    require_current_writer(&mut tx, member).await?;
-    if let Some(receipt) = replay(&mut tx, request_ref, command_kind, member, payload).await? {
-        tx.commit().await.map_err(|_| WriteError::Unavailable)?;
-        return Ok(WriteStart::Replayed(receipt));
-    }
-    Ok(WriteStart::Pending(tx))
-}
-
 async fn require_current_writer(
     tx: &mut Transaction<'_, Postgres>,
     member: &super::ops_auth::AuthenticatedMember,
@@ -1786,6 +1514,29 @@ async fn require_current_writer(
         return Err(WriteError::SessionChanged);
     }
     Ok(())
+}
+
+type LocatorPublicationRow =
+    (Uuid, String, Option<i64>, bool, Option<String>, String, String, Option<String>, Option<String>);
+
+async fn lock_locator_publication(
+    transaction: &mut Transaction<'_, Postgres>,
+    publication_ref: Uuid,
+) -> Result<Option<LocatorPublicationRow>, WriteError> {
+    sqlx::query_as(
+        "SELECT publication.account_ref,publication.platform,publication.native_version, \
+                publication.source_system='linggan_native' AND publication.native_record_state='active' AS active, \
+                account.platform_user_id,publication.publication_url,publication.canonical_url,publication.platform_content_id, \
+                CASE WHEN profile.version IS NULL THEN account.profile_url ELSE profile.profile_url END \
+           FROM linggan_ops_publication publication \
+           JOIN linggan_ops_account account ON account.account_ref=publication.account_ref \
+           LEFT JOIN linggan_ops_imported_account_profile_current profile ON profile.account_ref=account.account_ref \
+          WHERE publication.publication_ref=$1 FOR SHARE OF publication",
+    )
+    .bind(publication_ref)
+    .fetch_optional(&mut **transaction)
+    .await
+    .map_err(|_| WriteError::Unavailable)
 }
 
 async fn write_execution_locator(
@@ -1815,35 +1566,25 @@ async fn write_execution_locator(
         }
         Err(error) => return Err(error),
     };
-    let content_id =
-        xhs_note_id(&locator).expect("validated signed locator has XHS content identity");
+    let content_id = xhs_note_id(&locator).expect("validated signed locator has XHS content identity");
     let payload = digest(json!({ "publicationRef": publication_ref, "signedLocator": locator }));
-    let mut transaction = match begin_write(
-        database,
-        &member,
-        request_id,
-        "publication_locator_record",
-        &payload,
-    )
-    .await?
-    {
+    let command = WriteCommand::new(request_id, "publication_locator_record", &member, &payload);
+    let transaction = match command.begin(database).await? {
         WriteStart::Pending(tx) => tx,
         WriteStart::Replayed(receipt) => return Ok((status_for(&receipt), receipt)),
     };
-    let publication: Option<(Uuid, String, Option<i64>, bool, Option<String>, String, String, Option<String>, Option<String>)> = sqlx::query_as(
-        "SELECT publication.account_ref,publication.platform,publication.native_version, \
-                publication.source_system='linggan_native' AND publication.native_record_state='active' AS active, \
-                account.platform_user_id,publication.publication_url,publication.canonical_url,publication.platform_content_id, \
-                CASE WHEN profile.version IS NULL THEN account.profile_url ELSE profile.profile_url END \
-           FROM linggan_ops_publication publication \
-           JOIN linggan_ops_account account ON account.account_ref=publication.account_ref \
-           LEFT JOIN linggan_ops_imported_account_profile_current profile ON profile.account_ref=account.account_ref \
-          WHERE publication.publication_ref=$1 FOR SHARE OF publication",
-    )
-    .bind(publication_ref)
-    .fetch_optional(&mut *transaction)
-    .await
-    .map_err(|_| WriteError::Unavailable)?;
+
+    apply_locator(transaction, &command, publication_ref, locator, content_id).await
+}
+
+async fn apply_locator(
+    mut transaction: Transaction<'_, Postgres>,
+    command: &WriteCommand<'_>,
+    publication_ref: Uuid,
+    locator: String,
+    content_id: String,
+) -> Result<(StatusCode, CommandReceipt), WriteError> {
+    let publication = lock_locator_publication(&mut transaction, publication_ref).await?;
     let Some((
         account_ref,
         platform,
@@ -1856,100 +1597,91 @@ async fn write_execution_locator(
         profile_url,
     )) = publication
     else {
-        return rejected(
-            transaction,
-            request_id,
-            "publication_locator_record",
-            &member,
-            &payload,
-            Some(publication_ref),
-            None,
-            "ops_native_publication_not_found",
-            StatusCode::NOT_FOUND,
-        )
-        .await;
+        return command
+            .rejected(
+                transaction,
+                Some(publication_ref),
+                None,
+                "ops_native_publication_not_found",
+                StatusCode::NOT_FOUND,
+            )
+            .await;
     };
     if !active {
-        return rejected(
-            transaction,
-            request_id,
-            "publication_locator_record",
-            &member,
-            &payload,
-            Some(publication_ref),
-            version,
-            "ops_native_publication_inactive",
-            StatusCode::CONFLICT,
-        )
-        .await;
+        return command
+            .rejected(
+                transaction,
+                Some(publication_ref),
+                version,
+                "ops_native_publication_inactive",
+                StatusCode::CONFLICT,
+            )
+            .await;
     }
     if platform != "xhs" {
-        return rejected(
-            transaction,
-            request_id,
-            "publication_locator_record",
-            &member,
-            &payload,
-            Some(publication_ref),
-            version,
-            "ops_native_execution_locator_platform_unsupported",
-            StatusCode::UNPROCESSABLE_ENTITY,
-        )
-        .await;
+        return command
+            .rejected(
+                transaction,
+                Some(publication_ref),
+                version,
+                "ops_native_execution_locator_platform_unsupported",
+                StatusCode::UNPROCESSABLE_ENTITY,
+            )
+            .await;
     }
-    if !can_write_account(&mut transaction, &member, account_ref).await? {
-        return rejected(
-            transaction,
-            request_id,
-            "publication_locator_record",
-            &member,
-            &payload,
-            Some(publication_ref),
-            version,
-            "ops_native_forbidden",
-            StatusCode::FORBIDDEN,
-        )
-        .await;
+    if !can_write_account(&mut transaction, command.member, account_ref).await? {
+        return command
+            .rejected(transaction, Some(publication_ref), version, "ops_native_forbidden", StatusCode::FORBIDDEN)
+            .await;
     }
-    if [
-        registered_id,
-        xhs_note_id(&registered_url),
-        xhs_note_id(&canonical_url),
-    ]
-    .into_iter()
-    .flatten()
-    .any(|known| known != content_id)
+    if [registered_id, xhs_note_id(&registered_url), xhs_note_id(&canonical_url)]
+        .into_iter()
+        .flatten()
+        .any(|known| known != content_id)
     {
-        return rejected(
-            transaction,
-            request_id,
-            "publication_locator_record",
-            &member,
-            &payload,
-            Some(publication_ref),
-            version,
-            "ops_native_execution_locator_identity_conflict",
-            StatusCode::CONFLICT,
-        )
-        .await;
+        return command
+            .rejected(
+                transaction,
+                Some(publication_ref),
+                version,
+                "ops_native_execution_locator_identity_conflict",
+                StatusCode::CONFLICT,
+            )
+            .await;
     }
     let Some(author_id) = xhs_author_id(author_id.as_deref(), profile_url.as_deref()) else {
-        return rejected(
-            transaction,
-            request_id,
-            "publication_locator_record",
-            &member,
-            &payload,
-            Some(publication_ref),
-            version,
-            "ops_native_execution_locator_author_unresolved",
-            StatusCode::UNPROCESSABLE_ENTITY,
-        )
-        .await;
+        return command
+            .rejected(
+                transaction,
+                Some(publication_ref),
+                version,
+                "ops_native_execution_locator_author_unresolved",
+                StatusCode::UNPROCESSABLE_ENTITY,
+            )
+            .await;
     };
     let Some(version) = version else {
         return Err(WriteError::Unavailable);
     };
+    let target = LocatorTarget { publication_ref, account_ref, version, content_id, author_id };
+    save_locator(transaction, command, target, locator).await
+}
+
+struct LocatorTarget {
+    publication_ref: Uuid,
+    account_ref: Uuid,
+    version: i64,
+    content_id: String,
+    author_id: String,
+}
+
+async fn save_locator(
+    mut transaction: Transaction<'_, Postgres>,
+    command: &WriteCommand<'_>,
+    target: LocatorTarget,
+    locator: String,
+) -> Result<(StatusCode, CommandReceipt), WriteError> {
+    let LocatorTarget { publication_ref, account_ref, version, content_id, author_id } = target;
     let locator_sha256 = Sha256::digest(locator.as_bytes()).to_vec();
     if let Some(existing) = sqlx::query_scalar::<_, Uuid>(
         "SELECT locator_ref FROM linggan_ops_publication_execution_locator \
@@ -1961,20 +1693,8 @@ async fn write_execution_locator(
     .await
     .map_err(|_| WriteError::Unavailable)?
     {
-        let receipt = accepted(
-            request_id,
-            "publication_locator_record",
-            &member,
-            &payload,
-            existing,
-            version,
-        );
-        insert_receipt(&mut transaction, &receipt).await?;
-        transaction
-            .commit()
-            .await
-            .map_err(|_| WriteError::Unavailable)?;
-        return Ok((StatusCode::OK, receipt.receipt));
+        let receipt = command.accepted(existing, version);
+        return finish_receipt(transaction, receipt, StatusCode::OK).await;
     }
     let locator_ref = Uuid::new_v4();
     sqlx::query(
@@ -1991,24 +1711,12 @@ async fn write_execution_locator(
     .bind(version)
     .bind(&locator)
     .bind(&locator_sha256)
-    .bind(member.member_ref)
+    .bind(command.member.member_ref)
     .execute(&mut *transaction)
     .await
     .map_err(|_| WriteError::Unavailable)?;
-    let receipt = accepted(
-        request_id,
-        "publication_locator_record",
-        &member,
-        &payload,
-        locator_ref,
-        version,
-    );
-    insert_receipt(&mut transaction, &receipt).await?;
-    transaction
-        .commit()
-        .await
-        .map_err(|_| WriteError::Unavailable)?;
-    Ok((StatusCode::CREATED, receipt.receipt))
+    let receipt = command.accepted(locator_ref, version);
+    finish_receipt(transaction, receipt, StatusCode::CREATED).await
 }
 
 async fn write_view_report(
@@ -2107,11 +1815,11 @@ async fn write_publication_report(
         PublicationReport::Views(_) => "view_report_record",
         PublicationReport::CoverClickRate(_) => "cover_click_rate_record",
     };
-    let mut transaction =
-        match begin_write(database, &member, request_id, command_kind, &payload).await? {
-            WriteStart::Pending(tx) => tx,
-            WriteStart::Replayed(receipt) => return Ok((status_for(&receipt), receipt)),
-        };
+    let command = WriteCommand::new(request_id, command_kind, &member, &payload);
+    let mut transaction = match command.begin(database).await? {
+        WriteStart::Pending(tx) => tx,
+        WriteStart::Replayed(receipt) => return Ok((status_for(&receipt), receipt)),
+    };
     let account_ref: Option<Option<Uuid>> = sqlx::query_scalar(
         "SELECT account_ref FROM linggan_ops_publication \
          WHERE publication_ref=$1 AND missing_since_batch_ref IS NULL \
@@ -2122,72 +1830,50 @@ async fn write_publication_report(
     .await
     .map_err(|_| WriteError::Unavailable)?;
     let Some(account_ref) = account_ref else {
-        return rejected(
-            transaction,
-            request_id,
-            command_kind,
-            &member,
-            &payload,
-            Some(publication_ref),
-            None,
-            "ops_native_publication_not_found",
-            StatusCode::NOT_FOUND,
-        )
-        .await;
+        return command
+            .rejected(
+                transaction,
+                Some(publication_ref),
+                None,
+                "ops_native_publication_not_found",
+                StatusCode::NOT_FOUND,
+            )
+            .await;
     };
     let Some(account_ref) = account_ref else {
-        return rejected(
-            transaction,
-            request_id,
-            command_kind,
-            &member,
-            &payload,
-            Some(publication_ref),
-            None,
-            "ops_native_account_unassigned",
-            StatusCode::UNPROCESSABLE_ENTITY,
-        )
-        .await;
+        return command
+            .rejected(
+                transaction,
+                Some(publication_ref),
+                None,
+                "ops_native_account_unassigned",
+                StatusCode::UNPROCESSABLE_ENTITY,
+            )
+            .await;
     };
     // Hold the current account row while applying D02's publication predicate.
     let can_report = can_write_account(&mut transaction, &member, account_ref).await?;
-    let scope = super::ops_api::member_scope(&mut *transaction, &member)
-        .await
-        .map_err(|_| WriteError::Unavailable)?;
+    let scope = super::ops_api::member_scope(&mut *transaction, &member).await.map_err(|_| WriteError::Unavailable)?;
     let visible: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM linggan_ops_publication p
              JOIN linggan_ops_account a ON a.account_ref=p.account_ref
             WHERE p.publication_ref=$1 AND linggan_ops_publication_visible(p,a,$2::uuid[],$3::uuid))",
-    ).bind(publication_ref).bind(scope.as_deref()).bind(member.member_ref)
-    .fetch_one(&mut *transaction).await.map_err(|_| WriteError::Unavailable)?;
+    )
+    .bind(publication_ref)
+    .bind(scope.as_deref())
+    .bind(member.member_ref)
+    .fetch_one(&mut *transaction)
+    .await
+    .map_err(|_| WriteError::Unavailable)?;
     if !can_report || !visible {
-        return rejected(
-            transaction,
-            request_id,
-            command_kind,
-            &member,
-            &payload,
-            Some(publication_ref),
-            None,
-            "ops_native_forbidden",
-            StatusCode::FORBIDDEN,
-        )
-        .await;
+        return command
+            .rejected(transaction, Some(publication_ref), None, "ops_native_forbidden", StatusCode::FORBIDDEN)
+            .await;
     }
-    let receipt = accepted(
-        request_id,
-        command_kind,
-        &member,
-        &payload,
-        publication_ref,
-        1,
-    );
+    let receipt = command.accepted(publication_ref, 1);
     insert_receipt(&mut transaction, &receipt).await?;
     insert_publication_report(&mut transaction, publication_ref, request_id, member.member_ref, report).await?;
-    transaction
-        .commit()
-        .await
-        .map_err(|_| WriteError::Unavailable)?;
+    transaction.commit().await.map_err(|_| WriteError::Unavailable)?;
     Ok((StatusCode::CREATED, receipt.receipt))
 }
 
@@ -2240,15 +1926,8 @@ async fn write_daily_report(
     let report = match PreparedDailyReport::parse(body) {
         Ok(report) => report,
         Err(WriteError::Invalid(code)) => {
-            return reject_invalid_input(
-                database,
-                &member,
-                request_id,
-                "daily_report_record",
-                &raw_payload,
-                code,
-            )
-            .await;
+            return reject_invalid_input(database, &member, request_id, "daily_report_record", &raw_payload, code)
+                .await;
         }
         Err(error) => return Err(error),
     };
@@ -2263,15 +1942,8 @@ async fn write_daily_report(
         fields["pushCardsCount"] = json!(push_cards);
     }
     let payload = digest(fields);
-    let mut transaction = match begin_write(
-        database,
-        &member,
-        report.request_id,
-        "daily_report_record",
-        &payload,
-    )
-    .await?
-    {
+    let command = WriteCommand::new(report.request_id, "daily_report_record", &member, &payload);
+    let mut transaction = match command.begin(database).await? {
         WriteStart::Pending(tx) => tx,
         WriteStart::Replayed(receipt) => return Ok((status_for(&receipt), receipt)),
     };
@@ -2281,57 +1953,31 @@ async fn write_daily_report(
         report.push_cards_count.is_some()
     };
     if invalid_metrics {
-        return rejected(
-            transaction, report.request_id, "daily_report_record", &member, &payload,
-            None, None, "ops_native_daily_metrics_not_applicable", StatusCode::UNPROCESSABLE_ENTITY,
-        ).await;
+        return command
+            .rejected(
+                transaction,
+                None,
+                None,
+                "ops_native_daily_metrics_not_applicable",
+                StatusCode::UNPROCESSABLE_ENTITY,
+            )
+            .await;
     }
     lock_daily(&mut transaction, member.member_ref, &report.business_date).await?;
-    let existing =
-        daily_for_update(&mut transaction, member.member_ref, &report.business_date).await?;
+    let existing = daily_for_update(&mut transaction, member.member_ref, &report.business_date).await?;
     match existing {
         Some((daily_ref, _)) if report.daily_ref.is_some_and(|target| target != daily_ref) => {
-            rejected(
-                transaction,
-                report.request_id,
-                "daily_report_record",
-                &member,
-                &payload,
-                report.daily_ref,
-                None,
-                "ops_native_daily_not_owned",
-                StatusCode::FORBIDDEN,
-            )
-            .await
+            command
+                .rejected(transaction, report.daily_ref, None, "ops_native_daily_not_owned", StatusCode::FORBIDDEN)
+                .await
         }
         Some((daily_ref, current)) if report.expected_version != Some(current) => {
-            stale(
-                transaction,
-                report.request_id,
-                &member,
-                &payload,
-                daily_ref,
-                current,
-            )
-            .await
+            command.stale_for(transaction, daily_ref, current, "ops_native_version_stale").await
         }
         None if report.expected_version.is_some() => {
-            rejected(
-                transaction,
-                report.request_id,
-                "daily_report_record",
-                &member,
-                &payload,
-                None,
-                None,
-                "ops_native_daily_not_found",
-                StatusCode::CONFLICT,
-            )
-            .await
+            command.rejected(transaction, None, None, "ops_native_daily_not_found", StatusCode::CONFLICT).await
         }
-        Some((daily_ref, current)) => {
-            update_daily(transaction, &member, &report, &payload, daily_ref, current).await
-        }
+        Some((daily_ref, current)) => update_daily(transaction, &member, &report, &payload, daily_ref, current).await,
         None => create_daily(transaction, &member, &report, &payload).await,
     }
 }
@@ -2359,28 +2005,10 @@ async fn create_daily(
     .execute(&mut *transaction)
     .await
     .map_err(|_| WriteError::Unavailable)?;
-    let receipt = accepted(
-        report.request_id,
-        "daily_report_record",
-        member,
-        payload,
-        daily_ref,
-        1,
-    );
+    let receipt = WriteCommand::new(report.request_id, "daily_report_record", member, payload).accepted(daily_ref, 1);
     insert_receipt(&mut transaction, &receipt).await?;
-    append_daily_revision(
-        &mut transaction,
-        report,
-        member.member_ref,
-        daily_ref,
-        None,
-        1,
-    )
-    .await?;
-    transaction
-        .commit()
-        .await
-        .map_err(|_| WriteError::Unavailable)?;
+    append_daily_revision(&mut transaction, report, member.member_ref, daily_ref, None, 1).await?;
+    transaction.commit().await.map_err(|_| WriteError::Unavailable)?;
     Ok((StatusCode::CREATED, receipt.receipt))
 }
 
@@ -2410,28 +2038,11 @@ async fn update_daily(
     .execute(&mut *transaction)
     .await
     .map_err(|_| WriteError::Unavailable)?;
-    let receipt = accepted(
-        report.request_id,
-        "daily_report_record",
-        member,
-        payload,
-        daily_ref,
-        next,
-    );
+    let receipt =
+        WriteCommand::new(report.request_id, "daily_report_record", member, payload).accepted(daily_ref, next);
     insert_receipt(&mut transaction, &receipt).await?;
-    append_daily_revision(
-        &mut transaction,
-        report,
-        member.member_ref,
-        daily_ref,
-        Some(current),
-        next,
-    )
-    .await?;
-    transaction
-        .commit()
-        .await
-        .map_err(|_| WriteError::Unavailable)?;
+    append_daily_revision(&mut transaction, report, member.member_ref, daily_ref, Some(current), next).await?;
+    transaction.commit().await.map_err(|_| WriteError::Unavailable)?;
     Ok((StatusCode::OK, receipt.receipt))
 }
 
@@ -2474,7 +2085,8 @@ async fn replay(
         .execute(&mut **transaction)
         .await
         .map_err(|_| WriteError::Unavailable)?;
-    let row: Option<(Uuid, String, Uuid, Vec<u8>, String, Option<Uuid>, Option<i64>, String)> = sqlx::query_as(
+    type StoredReceiptRow = (Uuid, String, Uuid, Vec<u8>, String, Option<Uuid>, Option<i64>, String);
+    let row: Option<StoredReceiptRow> = sqlx::query_as(
         "SELECT request_ref,command_kind,actor_member_ref,payload_sha256,outcome,record_ref,resulting_version,outcome_code \
          FROM linggan_ops_native_write_request WHERE request_ref=$1",
     )
@@ -2493,9 +2105,7 @@ async fn replay(
         resulting_version,
         outcome_code,
     ) = row;
-    if stored_command_kind != command_kind
-        || stored_actor_member_ref != member.member_ref
-        || stored_payload != payload
+    if stored_command_kind != command_kind || stored_actor_member_ref != member.member_ref || stored_payload != payload
     {
         return Err(WriteError::Invalid("ops_native_request_conflict"));
     }
@@ -2509,51 +2119,101 @@ async fn replay(
     }))
 }
 
-fn accepted(
+struct WriteCommand<'a> {
     request_ref: Uuid,
     command_kind: &'static str,
-    member: &super::ops_auth::AuthenticatedMember,
-    payload: &[u8; 32],
-    record_ref: Uuid,
-    resulting_version: i64,
-) -> PendingReceipt {
-    PendingReceipt {
-        receipt: CommandReceipt {
-            request_ref,
-            outcome: "accepted".to_owned(),
-            code: "accepted".to_owned(),
-            record_ref: Some(record_ref),
-            resulting_version: Some(resulting_version),
-            replayed: false,
-        },
-        command_kind,
-        actor_member_ref: member.member_ref,
-        payload: *payload,
+    member: &'a super::ops_auth::AuthenticatedMember,
+    payload: &'a [u8; 32],
+}
+
+impl<'a> WriteCommand<'a> {
+    fn new(
+        request_ref: Uuid,
+        command_kind: &'static str,
+        member: &'a super::ops_auth::AuthenticatedMember,
+        payload: &'a [u8; 32],
+    ) -> Self {
+        Self { request_ref, command_kind, member, payload }
+    }
+
+    // Check the session before replay, including invalid requests with a raw digest.
+    // Transfers lock both members in UUID order first, then call check_replay directly.
+    async fn begin(&self, database: &linggan_storage_postgres::Database) -> Result<WriteStart, WriteError> {
+        let tx = database.pool().begin().await.map_err(|_| WriteError::Unavailable)?;
+        self.check_replay(tx).await
+    }
+
+    async fn check_replay(&self, mut tx: Transaction<'static, Postgres>) -> Result<WriteStart, WriteError> {
+        let Self { request_ref, command_kind, member, payload } = *self;
+        require_current_writer(&mut tx, member).await?;
+        if let Some(receipt) = replay(&mut tx, request_ref, command_kind, member, payload).await? {
+            tx.commit().await.map_err(|_| WriteError::Unavailable)?;
+            return Ok(WriteStart::Replayed(receipt));
+        }
+        Ok(WriteStart::Pending(tx))
+    }
+
+    fn pending(
+        &self,
+        outcome: &str,
+        code: &str,
+        record_ref: Option<Uuid>,
+        resulting_version: Option<i64>,
+    ) -> PendingReceipt {
+        PendingReceipt {
+            receipt: CommandReceipt {
+                request_ref: self.request_ref,
+                outcome: outcome.to_owned(),
+                code: code.to_owned(),
+                record_ref,
+                resulting_version,
+                replayed: false,
+            },
+            command_kind: self.command_kind,
+            actor_member_ref: self.member.member_ref,
+            payload: *self.payload,
+        }
+    }
+
+    fn accepted(&self, record: Uuid, version: i64) -> PendingReceipt {
+        self.pending("accepted", "accepted", Some(record), Some(version))
+    }
+
+    fn unchanged(&self, record: Uuid, version: i64, code: &'static str) -> PendingReceipt {
+        self.pending("unchanged", code, Some(record), Some(version))
+    }
+
+    async fn rejected(
+        &self,
+        tx: Transaction<'_, Postgres>,
+        record: Option<Uuid>,
+        version: Option<i64>,
+        code: &'static str,
+        status: StatusCode,
+    ) -> Result<(StatusCode, CommandReceipt), WriteError> {
+        finish_receipt(tx, self.pending("rejected", code, record, version), status).await
+    }
+
+    async fn stale_for(
+        &self,
+        tx: Transaction<'_, Postgres>,
+        record: Uuid,
+        version: i64,
+        code: &'static str,
+    ) -> Result<(StatusCode, CommandReceipt), WriteError> {
+        let receipt = self.pending("stale", code, Some(record), Some(version));
+        finish_receipt(tx, receipt, StatusCode::CONFLICT).await
     }
 }
 
-fn unchanged(
-    request_ref: Uuid,
-    command_kind: &'static str,
-    member: &super::ops_auth::AuthenticatedMember,
-    payload: &[u8; 32],
-    record_ref: Uuid,
-    resulting_version: i64,
-    code: &'static str,
-) -> PendingReceipt {
-    PendingReceipt {
-        receipt: CommandReceipt {
-            request_ref,
-            outcome: "unchanged".to_owned(),
-            code: code.to_owned(),
-            record_ref: Some(record_ref),
-            resulting_version: Some(resulting_version),
-            replayed: false,
-        },
-        command_kind,
-        actor_member_ref: member.member_ref,
-        payload: *payload,
-    }
+async fn finish_receipt(
+    mut transaction: Transaction<'_, Postgres>,
+    receipt: PendingReceipt,
+    status: StatusCode,
+) -> Result<(StatusCode, CommandReceipt), WriteError> {
+    insert_receipt(&mut transaction, &receipt).await?;
+    transaction.commit().await.map_err(|_| WriteError::Unavailable)?;
+    Ok((status, receipt.receipt))
 }
 
 struct PendingReceipt {
@@ -2593,38 +2253,6 @@ async fn insert_receipt(
     Ok(())
 }
 
-async fn rejected(
-    mut transaction: Transaction<'_, Postgres>,
-    request_ref: Uuid,
-    command_kind: &'static str,
-    member: &super::ops_auth::AuthenticatedMember,
-    payload: &[u8; 32],
-    record_ref: Option<Uuid>,
-    resulting_version: Option<i64>,
-    code: &'static str,
-    status: StatusCode,
-) -> Result<(StatusCode, CommandReceipt), WriteError> {
-    let pending = PendingReceipt {
-        receipt: CommandReceipt {
-            request_ref,
-            outcome: "rejected".to_owned(),
-            code: code.to_owned(),
-            record_ref,
-            resulting_version,
-            replayed: false,
-        },
-        command_kind,
-        actor_member_ref: member.member_ref,
-        payload: *payload,
-    };
-    insert_receipt(&mut transaction, &pending).await?;
-    transaction
-        .commit()
-        .await
-        .map_err(|_| WriteError::Unavailable)?;
-    Ok((status, pending.receipt))
-}
-
 async fn reject_invalid_input(
     database: &linggan_storage_postgres::Database,
     member: &super::ops_auth::AuthenticatedMember,
@@ -2633,85 +2261,14 @@ async fn reject_invalid_input(
     payload: &[u8; 32],
     code: &'static str,
 ) -> Result<(StatusCode, CommandReceipt), WriteError> {
-    let mut transaction = database
-        .pool()
-        .begin()
-        .await
-        .map_err(|_| WriteError::Unavailable)?;
-    if let Some(receipt) =
-        replay(&mut transaction, request_ref, command_kind, member, payload).await?
-    {
-        transaction
-            .commit()
-            .await
-            .map_err(|_| WriteError::Unavailable)?;
+    let mut transaction = database.pool().begin().await.map_err(|_| WriteError::Unavailable)?;
+    if let Some(receipt) = replay(&mut transaction, request_ref, command_kind, member, payload).await? {
+        transaction.commit().await.map_err(|_| WriteError::Unavailable)?;
         return Ok((status_for(&receipt), receipt));
     }
-    rejected(
-        transaction,
-        request_ref,
-        command_kind,
-        member,
-        payload,
-        None,
-        None,
-        code,
-        StatusCode::UNPROCESSABLE_ENTITY,
-    )
-    .await
-}
-
-async fn stale(
-    transaction: Transaction<'_, Postgres>,
-    request_ref: Uuid,
-    member: &super::ops_auth::AuthenticatedMember,
-    payload: &[u8; 32],
-    daily_ref: Uuid,
-    current: i64,
-) -> Result<(StatusCode, CommandReceipt), WriteError> {
-    stale_for(
-        transaction,
-        request_ref,
-        "daily_report_record",
-        member,
-        payload,
-        daily_ref,
-        current,
-        "ops_native_version_stale",
-    )
-    .await
-}
-
-#[allow(clippy::too_many_arguments)]
-async fn stale_for(
-    mut transaction: Transaction<'_, Postgres>,
-    request_ref: Uuid,
-    command_kind: &'static str,
-    member: &super::ops_auth::AuthenticatedMember,
-    payload: &[u8; 32],
-    record_ref: Uuid,
-    current: i64,
-    code: &'static str,
-) -> Result<(StatusCode, CommandReceipt), WriteError> {
-    let pending = PendingReceipt {
-        receipt: CommandReceipt {
-            request_ref,
-            outcome: "stale".to_owned(),
-            code: code.to_owned(),
-            record_ref: Some(record_ref),
-            resulting_version: Some(current),
-            replayed: false,
-        },
-        command_kind,
-        actor_member_ref: member.member_ref,
-        payload: *payload,
-    };
-    insert_receipt(&mut transaction, &pending).await?;
-    transaction
-        .commit()
+    WriteCommand::new(request_ref, command_kind, member, payload)
+        .rejected(transaction, None, None, code, StatusCode::UNPROCESSABLE_ENTITY)
         .await
-        .map_err(|_| WriteError::Unavailable)?;
-    Ok((StatusCode::CONFLICT, pending.receipt))
 }
 
 async fn identity_claimed(

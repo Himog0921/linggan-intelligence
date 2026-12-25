@@ -95,12 +95,14 @@ test('attributes diagnostics by real brace scope and never misattributes trailin
   }
 });
 
-test('repository baseline tracks no cleared non-ops linggan-api diagnostics', () => {
+test('repository baseline keeps linggan-api and linggan-worker at zero', () => {
   const baselinePath = fileURLToPath(new URL('./clippy-baseline.json', import.meta.url));
   const baseline = JSON.parse(readFileSync(baselinePath, 'utf8'));
-  const apiEntries = Object.keys(baseline.entries).filter(key => key.startsWith('linggan-api|'));
-  const nonOps = apiEntries.filter(key => !key.startsWith('linggan-api|apps/api/src/local_web/ops_'));
-  assert.deepEqual(nonOps, [], 'non-ops linggan-api diagnostics must remain locked at zero');
+  for (const pkg of ['linggan-api', 'linggan-worker']) {
+    assert.equal(baseline.byPackage[pkg] ?? 0, 0, pkg);
+    const entries = Object.keys(baseline.entries).filter(key => key.startsWith(`${pkg}|`));
+    assert.deepEqual(entries, [], `${pkg} diagnostics must remain locked at zero`);
+  }
 });
 
 test('gate CLI passes on matching baseline and rejects new diagnostic or cargo failure', () => {

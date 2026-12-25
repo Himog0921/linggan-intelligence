@@ -166,11 +166,7 @@ async fn write(
     };
     let request = body.request_id;
     let digest = digest(json!({"publicationRef": publication_ref, "body": &body}));
-    let edit = match (
-        body.action.as_str(),
-        body.changes.is_empty(),
-        body.expected_version > 0,
-    ) {
+    let edit = match (body.action.as_str(), body.changes.is_empty(), body.expected_version > 0) {
         ("edit", false, true) => Edit::parse(&body.changes).map(Some),
         ("delete" | "restore", true, true) => Ok(None),
         _ => Err(WriteError::Invalid(INVALID)),
@@ -183,142 +179,48 @@ async fn write(
         Err(error) => return Err(error),
     };
 
-    let mut tx = database
-        .pool()
-        .begin()
-        .await
-        .map_err(|_| WriteError::Unavailable)?;
-    require_current_writer(&mut tx, &member).await?;
-    if let Some(receipt) = replay(&mut tx, request, kind, &member, &digest).await? {
-        tx.commit().await.map_err(|_| WriteError::Unavailable)?;
-        return Ok((status_for(&receipt), receipt));
-    }
+    let command = WriteCommand::new(request, kind, &member, &digest);
+    let mut tx = match command.begin(database).await? {
+        WriteStart::Pending(tx) => tx,
+        WriteStart::Replayed(receipt) => return Ok((status_for(&receipt), receipt)),
+    };
 
-    let scope = super::super::ops_api::member_scope(&mut *tx, &member)
-        .await
-        .map_err(|_| WriteError::Unavailable)?;
-    // Imports and creation links both lock accounts before publication rows.
-    let account_before_lock: Option<Uuid> = sqlx::query_scalar(
-        "SELECT account_ref FROM linggan_ops_publication WHERE publication_ref=$1",
-    )
-    .bind(publication_ref)
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(|_| WriteError::Unavailable)?
-    .flatten();
     let requested_account = edit.as_ref().and_then(|edit| edit.account);
-    let accounts: Vec<_> = [account_before_lock, requested_account]
-        .into_iter()
-        .flatten()
-        .collect();
-    sqlx::query("SELECT account_ref FROM linggan_ops_account WHERE account_ref=ANY($1) ORDER BY account_ref FOR SHARE")
-        .bind(accounts).fetch_all(&mut *tx).await.map_err(|_| WriteError::Unavailable)?;
-    let row = sqlx::query(
-        "SELECT p.account_ref,p.source_system,p.native_record_state,p.native_business_domain_ref,
-                p.platform,p.publication_url,p.canonical_url,
-                jsonb_build_object('accountRef',p.account_ref,'publishedOn',p.native_published_on,
-                  'publishedAt',p.published_at,'state',p.native_record_state,
-                  'publicationUrl',p.publication_url,'canonicalUrl',p.canonical_url) AS previous_registration,
-                coalesce(linggan_ops_publication_visible(p,a,$2::uuid[],$3::uuid),false) AS active_visible
-         FROM linggan_ops_publication p LEFT JOIN linggan_ops_account a ON a.account_ref=p.account_ref
-         WHERE p.publication_ref=$1 AND p.merged_into_ref IS NULL AND p.missing_since_batch_ref IS NULL
-         FOR UPDATE OF p",
-    )
-    .bind(publication_ref).bind(scope.as_deref()).bind(member.member_ref)
-    .try_map(|row| Ok(Registration {
-        account_ref: row.try_get("account_ref")?,
-        source_system: row.try_get("source_system")?,
-        native_record_state: row.try_get("native_record_state")?,
-        native_business_domain_ref: row.try_get("native_business_domain_ref")?,
-        platform: row.try_get("platform")?,
-        url: row.try_get("publication_url")?,
-        canonical_url: row.try_get("canonical_url")?,
-        previous_registration: row.try_get("previous_registration")?,
-        active_visible: row.try_get("active_visible")?,
-    }))
-    .fetch_optional(&mut *tx).await.map_err(|_| WriteError::Unavailable)?;
+    let (account_before_lock, row) = lock_registration(&mut tx, &member, publication_ref, requested_account).await?;
     let Some(row) = row else {
-        return rejected(
-            tx,
-            request,
-            kind,
-            &member,
-            &digest,
-            Some(publication_ref),
-            None,
-            "ops_native_publication_not_found",
-            StatusCode::NOT_FOUND,
-        )
-        .await;
+        return command
+            .rejected(tx, Some(publication_ref), None, "ops_native_publication_not_found", StatusCode::NOT_FOUND)
+            .await;
     };
     if row.account_ref != account_before_lock {
-        return rejected(
-            tx,
-            request,
-            kind,
-            &member,
-            &digest,
-            Some(publication_ref),
-            None,
-            "ops_native_publication_account_changed",
-            StatusCode::CONFLICT,
-        )
-        .await;
+        return command
+            .rejected(tx, Some(publication_ref), None, "ops_native_publication_account_changed", StatusCode::CONFLICT)
+            .await;
     }
     let Some(account_ref) = row.account_ref else {
-        return rejected(
-            tx,
-            request,
-            kind,
-            &member,
-            &digest,
-            Some(publication_ref),
-            None,
-            "ops_native_account_unassigned",
-            StatusCode::UNPROCESSABLE_ENTITY,
-        )
-        .await;
+        return command
+            .rejected(
+                tx,
+                Some(publication_ref),
+                None,
+                "ops_native_account_unassigned",
+                StatusCode::UNPROCESSABLE_ENTITY,
+            )
+            .await;
     };
     // Hold the source account and, on a transfer, the destination until the receipt commits.
     let source_account = account_for_publication(&mut tx, account_ref).await?;
     let authorized = can_write_account(&mut tx, &member, account_ref).await?;
     let restoring = body.action == "restore";
-    let visible = if restoring {
-        row.native_record_state.as_deref() == Some("revoked")
-    } else {
-        row.active_visible
-    };
+    let visible = if restoring { row.native_record_state.as_deref() == Some("revoked") } else { row.active_visible };
     if source_account.is_none() || !authorized || !visible {
-        return rejected(
-            tx,
-            request,
-            kind,
-            &member,
-            &digest,
-            Some(publication_ref),
-            None,
-            "ops_native_forbidden",
-            StatusCode::FORBIDDEN,
-        )
-        .await;
+        return command.rejected(tx, Some(publication_ref), None, "ops_native_forbidden", StatusCode::FORBIDDEN).await;
     }
-    if row.source_system != "linggan_native"
-        && edit
-            .as_ref()
-            .is_none_or(Edit::changes_registration_or_adopted_metrics)
+    if row.source_system != "linggan_native" && edit.as_ref().is_none_or(Edit::changes_registration_or_adopted_metrics)
     {
-        return rejected(
-            tx,
-            request,
-            kind,
-            &member,
-            &digest,
-            Some(publication_ref),
-            None,
-            "ops_native_publication_import_readonly",
-            StatusCode::CONFLICT,
-        )
-        .await;
+        return command
+            .rejected(tx, Some(publication_ref), None, "ops_native_publication_import_readonly", StatusCode::CONFLICT)
+            .await;
     }
     let previous: Option<(i64, Value)> = sqlx::query_as(
         "SELECT version,field_overrides FROM linggan_ops_publication_operator_change
@@ -328,102 +230,94 @@ async fn write(
     .fetch_optional(&mut *tx)
     .await
     .map_err(|_| WriteError::Unavailable)?;
-    let (current, mut overrides) = previous.unwrap_or((1, json!({})));
+    let (current, overrides) = previous.unwrap_or((1, json!({})));
     if current != body.expected_version {
-        return stale_for(
-            tx,
-            request,
-            kind,
-            &member,
-            &digest,
-            publication_ref,
-            current,
-            "ops_native_version_stale",
-        )
-        .await;
+        return command.stale_for(tx, publication_ref, current, "ops_native_version_stale").await;
     }
     let account = requested_account.filter(|account| *account != account_ref);
+    let change =
+        PublicationChange { publication_ref, row, account_ref, account, current, overrides, restoring, edit, body };
+    apply_edit(tx, &command, change).await
+}
+
+struct PublicationChange {
+    publication_ref: Uuid,
+    row: Registration,
+    account_ref: Uuid,
+    account: Option<Uuid>,
+    current: i64,
+    overrides: Value,
+    restoring: bool,
+    edit: Option<Edit>,
+    body: ChangeRequest,
+}
+
+async fn apply_edit(
+    mut tx: Transaction<'_, Postgres>,
+    command: &WriteCommand<'_>,
+    change: PublicationChange,
+) -> Result<(StatusCode, CommandReceipt), WriteError> {
+    let PublicationChange { publication_ref, ref row, account_ref, account, current, restoring, ref edit, .. } = change;
+    let member = command.member;
     if let Some(account) = account {
-        let compatible = account_for_publication(&mut tx, account)
-            .await?
-            .is_some_and(|(platform, domain, active, responsible)| {
+        let compatible =
+            account_for_publication(&mut tx, account).await?.is_some_and(|(platform, domain, active, responsible)| {
                 active
                     && platform == row.platform
                     && Some(domain) == row.native_business_domain_ref
                     && responsible == Some(member.member_ref)
             });
         if !compatible {
-            return rejected(
-                tx,
-                request,
-                kind,
-                &member,
-                &digest,
-                Some(publication_ref),
-                None,
-                "ops_native_publication_account_invalid",
-                StatusCode::CONFLICT,
-            )
-            .await;
+            return command
+                .rejected(
+                    tx,
+                    Some(publication_ref),
+                    None,
+                    "ops_native_publication_account_invalid",
+                    StatusCode::CONFLICT,
+                )
+                .await;
         }
     }
-    let url = edit
-        .as_ref()
-        .and_then(|edit| edit.url.clone())
-        .filter(|url| *url != row.url);
+    let url = edit.as_ref().and_then(|edit| edit.url.clone()).filter(|url| *url != row.url);
     let note = if restoring || account.is_some() || url.is_some() {
-        let (next_url, next_canonical) = url
-            .as_deref()
-            .map_or((row.url.as_str(), row.canonical_url.as_str()), |url| {
-                (url, url)
-            });
+        let (next_url, next_canonical) =
+            url.as_deref().map_or((row.url.as_str(), row.canonical_url.as_str()), |url| (url, url));
         let note = match xhs_publication_note(&row.platform, next_url, next_canonical) {
             Ok(note) => note,
             Err(code) => {
-                return rejected(
-                    tx,
-                    request,
-                    kind,
-                    &member,
-                    &digest,
-                    Some(publication_ref),
-                    Some(current),
-                    code,
-                    StatusCode::UNPROCESSABLE_ENTITY,
-                )
-                .await;
+                return command
+                    .rejected(tx, Some(publication_ref), Some(current), code, StatusCode::UNPROCESSABLE_ENTITY)
+                    .await;
             }
         };
         if let Some((note_id, _)) = &note {
             lock_platform_identity(&mut tx, "xhs:note", note_id).await?;
-            if let Some(code) = xhs_note_conflict(
-                &mut tx,
-                account.unwrap_or(account_ref),
-                Some(publication_ref),
-                note_id,
-            )
-            .await?
+            if let Some(code) =
+                xhs_note_conflict(&mut tx, account.unwrap_or(account_ref), Some(publication_ref), note_id).await?
             {
-                return rejected(
-                    tx,
-                    request,
-                    kind,
-                    &member,
-                    &digest,
-                    Some(publication_ref),
-                    Some(current),
-                    code,
-                    StatusCode::CONFLICT,
-                )
-                .await;
+                return command.rejected(tx, Some(publication_ref), Some(current), code, StatusCode::CONFLICT).await;
             }
         }
         note
     } else {
         None
     };
+    persist_edit(tx, command, change, url, note).await
+}
+
+async fn persist_edit(
+    mut tx: Transaction<'_, Postgres>,
+    command: &WriteCommand<'_>,
+    change: PublicationChange,
+    url: Option<String>,
+    note: Option<(String, &'static str)>,
+) -> Result<(StatusCode, CommandReceipt), WriteError> {
+    let PublicationChange { publication_ref, row, account, current, mut overrides, restoring, edit, body, .. } = change;
+    let member = command.member;
+    let request = command.request_ref;
     let next = current + 1;
-    let receipt = accepted(request, kind, &member, &digest, publication_ref, next);
+    let receipt = command.accepted(publication_ref, next);
     insert_receipt(&mut tx, &receipt).await?;
 
     if let Some(edit) = edit {
@@ -476,8 +370,13 @@ async fn write(
                 native_revoked_by_member_ref=CASE WHEN $2 THEN NULL ELSE $3 END,
                 native_revocation_reason=CASE WHEN $2 THEN NULL ELSE '从发布记录撤销登记' END
              WHERE publication_ref=$1",
-        ).bind(publication_ref).bind(restoring).bind(member.member_ref)
-         .execute(&mut *tx).await.map_err(|_| WriteError::Unavailable)?;
+        )
+        .bind(publication_ref)
+        .bind(restoring)
+        .bind(member.member_ref)
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| WriteError::Unavailable)?;
     }
     sqlx::query(
         "INSERT INTO linggan_ops_publication_operator_change
@@ -495,4 +394,58 @@ async fn write(
     .map_err(|_| WriteError::Unavailable)?;
     tx.commit().await.map_err(|_| WriteError::Unavailable)?;
     Ok((StatusCode::OK, receipt.receipt))
+}
+
+async fn lock_registration(
+    tx: &mut Transaction<'_, Postgres>,
+    member: &super::super::ops_auth::AuthenticatedMember,
+    publication_ref: Uuid,
+    requested_account: Option<Uuid>,
+) -> Result<(Option<Uuid>, Option<Registration>), WriteError> {
+    let scope = super::super::ops_api::member_scope(&mut **tx, member).await.map_err(|_| WriteError::Unavailable)?;
+    // Imports and creation links both lock accounts before publication rows.
+    let account_before_lock: Option<Uuid> =
+        sqlx::query_scalar("SELECT account_ref FROM linggan_ops_publication WHERE publication_ref=$1")
+            .bind(publication_ref)
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(|_| WriteError::Unavailable)?
+            .flatten();
+    let accounts: Vec<_> = [account_before_lock, requested_account].into_iter().flatten().collect();
+    sqlx::query("SELECT account_ref FROM linggan_ops_account WHERE account_ref=ANY($1) ORDER BY account_ref FOR SHARE")
+        .bind(accounts)
+        .fetch_all(&mut **tx)
+        .await
+        .map_err(|_| WriteError::Unavailable)?;
+    let row = sqlx::query(
+        "SELECT p.account_ref,p.source_system,p.native_record_state,p.native_business_domain_ref,
+                p.platform,p.publication_url,p.canonical_url,
+                jsonb_build_object('accountRef',p.account_ref,'publishedOn',p.native_published_on,
+                  'publishedAt',p.published_at,'state',p.native_record_state,
+                  'publicationUrl',p.publication_url,'canonicalUrl',p.canonical_url) AS previous_registration,
+                coalesce(linggan_ops_publication_visible(p,a,$2::uuid[],$3::uuid),false) AS active_visible
+         FROM linggan_ops_publication p LEFT JOIN linggan_ops_account a ON a.account_ref=p.account_ref
+         WHERE p.publication_ref=$1 AND p.merged_into_ref IS NULL AND p.missing_since_batch_ref IS NULL
+         FOR UPDATE OF p",
+    )
+    .bind(publication_ref)
+    .bind(scope.as_deref())
+    .bind(member.member_ref)
+    .try_map(|row| {
+        Ok(Registration {
+            account_ref: row.try_get("account_ref")?,
+            source_system: row.try_get("source_system")?,
+            native_record_state: row.try_get("native_record_state")?,
+            native_business_domain_ref: row.try_get("native_business_domain_ref")?,
+            platform: row.try_get("platform")?,
+            url: row.try_get("publication_url")?,
+            canonical_url: row.try_get("canonical_url")?,
+            previous_registration: row.try_get("previous_registration")?,
+            active_visible: row.try_get("active_visible")?,
+        })
+    })
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(|_| WriteError::Unavailable)?;
+    Ok((account_before_lock, row))
 }
