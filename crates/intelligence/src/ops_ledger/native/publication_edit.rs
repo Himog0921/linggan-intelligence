@@ -1,4 +1,6 @@
+use super::reports::PreparedViewReport;
 use super::*;
+
 use serde_json::Map;
 use sqlx::Row;
 
@@ -7,7 +9,7 @@ const OVERRIDES: [&str; 4] = ["title", "likes", "collects", "comments"];
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(super) struct ChangeRequest {
+pub struct ChangeRequest {
     request_id: Uuid,
     expected_version: i64,
     action: String,
@@ -38,14 +40,7 @@ struct Edit {
 
 impl Edit {
     fn parse(changes: &Map<String, Value>) -> Result<Self, WriteError> {
-        let mut edit = Self {
-            account: None,
-            date: None,
-            url: None,
-            fields: Map::new(),
-            views: None,
-            rate: None,
-        };
+        let mut edit = Self { account: None, date: None, url: None, fields: Map::new(), views: None, rate: None };
         if changes.is_empty() {
             return Err(WriteError::Invalid(INVALID));
         }
@@ -58,9 +53,7 @@ impl Edit {
                     }
                 }
                 "publicationUrl" => {
-                    edit.url = Some(required_url(
-                        value.as_str().ok_or(WriteError::Invalid(INVALID))?,
-                    )?);
+                    edit.url = Some(required_url(value.as_str().ok_or(WriteError::Invalid(INVALID))?)?);
                 }
                 "publishedOn" => {
                     let date = value.as_str().ok_or(WriteError::Invalid(INVALID))?;
@@ -70,15 +63,7 @@ impl Edit {
                     let title = if value.is_null() {
                         None
                     } else {
-                        optional(
-                            Some(
-                                value
-                                    .as_str()
-                                    .ok_or(WriteError::Invalid(INVALID))?
-                                    .to_owned(),
-                            ),
-                            1_000,
-                        )?
+                        optional(Some(value.as_str().ok_or(WriteError::Invalid(INVALID))?.to_owned()), 1_000)?
                     };
                     edit.fields.insert(key.clone(), json!(title));
                 }
@@ -88,10 +73,7 @@ impl Edit {
                 "views" => {
                     let view = value.as_object().ok_or(WriteError::Invalid(INVALID))?;
                     let amount = count(view.get("value").ok_or(WriteError::Invalid(INVALID))?)?;
-                    let as_of = view
-                        .get("asOf")
-                        .and_then(Value::as_str)
-                        .ok_or(WriteError::Invalid(INVALID))?;
+                    let as_of = view.get("asOf").and_then(Value::as_str).ok_or(WriteError::Invalid(INVALID))?;
                     if view.len() != 2 || !has_offset_timestamp(as_of) {
                         return Err(WriteError::Invalid(INVALID));
                     }
@@ -115,10 +97,7 @@ impl Edit {
     }
 
     fn changes_registration_or_adopted_metrics(&self) -> bool {
-        self.account.is_some()
-            || self.date.is_some()
-            || self.url.is_some()
-            || !self.fields.is_empty()
+        self.account.is_some() || self.date.is_some() || self.url.is_some() || !self.fields.is_empty()
     }
 }
 
@@ -133,31 +112,12 @@ fn count(value: &Value) -> Result<Option<i64>, WriteError> {
         .ok_or(WriteError::Invalid(INVALID))
 }
 
-pub(super) async fn change_publication(
-    State(state): State<LocalWebState>,
-    headers: HeaderMap,
-    Path(publication_ref): Path<Uuid>,
-    Json(body): Json<ChangeRequest>,
-) -> Response {
-    let member = match super::super::ops_auth::current_member(&state, &headers).await {
-        Ok(member) => member,
-        Err(response) => return response,
-    };
-    let Some(database) = state.database.database() else {
-        return super::super::ops_api::not_connected();
-    };
-    match write(database, member, publication_ref, body).await {
-        Ok((status, receipt)) => receipt_response(status, receipt),
-        Err(error) => write_error(error),
-    }
-}
-
-async fn write(
+pub async fn write_operator_edit(
     database: &linggan_storage_postgres::Database,
-    member: super::super::ops_auth::AuthenticatedMember,
+    member: AuthenticatedMember,
     publication_ref: Uuid,
     body: ChangeRequest,
-) -> Result<(StatusCode, CommandReceipt), WriteError> {
+) -> Result<(Disposition, CommandReceipt), WriteError> {
     let kind = match body.action.as_str() {
         "edit" => "publication_update",
         "delete" => "publication_revoke",
@@ -182,30 +142,24 @@ async fn write(
     let command = WriteCommand::new(request, kind, &member, &digest);
     let mut tx = match command.begin(database).await? {
         WriteStart::Pending(tx) => tx,
-        WriteStart::Replayed(receipt) => return Ok((status_for(&receipt), receipt)),
+        WriteStart::Replayed(receipt) => return Ok((replay_disposition(&receipt), receipt)),
     };
 
     let requested_account = edit.as_ref().and_then(|edit| edit.account);
     let (account_before_lock, row) = lock_registration(&mut tx, &member, publication_ref, requested_account).await?;
     let Some(row) = row else {
         return command
-            .rejected(tx, Some(publication_ref), None, "ops_native_publication_not_found", StatusCode::NOT_FOUND)
+            .rejected(tx, Some(publication_ref), None, "ops_native_publication_not_found", Disposition::Missing)
             .await;
     };
     if row.account_ref != account_before_lock {
         return command
-            .rejected(tx, Some(publication_ref), None, "ops_native_publication_account_changed", StatusCode::CONFLICT)
+            .rejected(tx, Some(publication_ref), None, "ops_native_publication_account_changed", Disposition::Conflict)
             .await;
     }
     let Some(account_ref) = row.account_ref else {
         return command
-            .rejected(
-                tx,
-                Some(publication_ref),
-                None,
-                "ops_native_account_unassigned",
-                StatusCode::UNPROCESSABLE_ENTITY,
-            )
+            .rejected(tx, Some(publication_ref), None, "ops_native_account_unassigned", Disposition::Invalid)
             .await;
     };
     // Hold the source account and, on a transfer, the destination until the receipt commits.
@@ -214,12 +168,12 @@ async fn write(
     let restoring = body.action == "restore";
     let visible = if restoring { row.native_record_state.as_deref() == Some("revoked") } else { row.active_visible };
     if source_account.is_none() || !authorized || !visible {
-        return command.rejected(tx, Some(publication_ref), None, "ops_native_forbidden", StatusCode::FORBIDDEN).await;
+        return command.rejected(tx, Some(publication_ref), None, "ops_native_forbidden", Disposition::Forbidden).await;
     }
     if row.source_system != "linggan_native" && edit.as_ref().is_none_or(Edit::changes_registration_or_adopted_metrics)
     {
         return command
-            .rejected(tx, Some(publication_ref), None, "ops_native_publication_import_readonly", StatusCode::CONFLICT)
+            .rejected(tx, Some(publication_ref), None, "ops_native_publication_import_readonly", Disposition::Conflict)
             .await;
     }
     let previous: Option<(i64, Value)> = sqlx::query_as(
@@ -256,7 +210,7 @@ async fn apply_edit(
     mut tx: Transaction<'_, Postgres>,
     command: &WriteCommand<'_>,
     change: PublicationChange,
-) -> Result<(StatusCode, CommandReceipt), WriteError> {
+) -> Result<(Disposition, CommandReceipt), WriteError> {
     let PublicationChange { publication_ref, ref row, account_ref, account, current, restoring, ref edit, .. } = change;
     let member = command.member;
     if let Some(account) = account {
@@ -274,7 +228,7 @@ async fn apply_edit(
                     Some(publication_ref),
                     None,
                     "ops_native_publication_account_invalid",
-                    StatusCode::CONFLICT,
+                    Disposition::Conflict,
                 )
                 .await;
         }
@@ -286,9 +240,7 @@ async fn apply_edit(
         let note = match xhs_publication_note(&row.platform, next_url, next_canonical) {
             Ok(note) => note,
             Err(code) => {
-                return command
-                    .rejected(tx, Some(publication_ref), Some(current), code, StatusCode::UNPROCESSABLE_ENTITY)
-                    .await;
+                return command.rejected(tx, Some(publication_ref), Some(current), code, Disposition::Invalid).await;
             }
         };
         if let Some((note_id, _)) = &note {
@@ -296,7 +248,7 @@ async fn apply_edit(
             if let Some(code) =
                 xhs_note_conflict(&mut tx, account.unwrap_or(account_ref), Some(publication_ref), note_id).await?
             {
-                return command.rejected(tx, Some(publication_ref), Some(current), code, StatusCode::CONFLICT).await;
+                return command.rejected(tx, Some(publication_ref), Some(current), code, Disposition::Conflict).await;
             }
         }
         note
@@ -312,7 +264,7 @@ async fn persist_edit(
     change: PublicationChange,
     url: Option<String>,
     note: Option<(String, &'static str)>,
-) -> Result<(StatusCode, CommandReceipt), WriteError> {
+) -> Result<(Disposition, CommandReceipt), WriteError> {
     let PublicationChange { publication_ref, row, account, current, mut overrides, restoring, edit, body, .. } = change;
     let member = command.member;
     let request = command.request_ref;
@@ -393,16 +345,16 @@ async fn persist_edit(
     .await
     .map_err(|_| WriteError::Unavailable)?;
     tx.commit().await.map_err(|_| WriteError::Unavailable)?;
-    Ok((StatusCode::OK, receipt.receipt))
+    Ok((Disposition::Applied, receipt.receipt))
 }
 
 async fn lock_registration(
     tx: &mut Transaction<'_, Postgres>,
-    member: &super::super::ops_auth::AuthenticatedMember,
+    member: &AuthenticatedMember,
     publication_ref: Uuid,
     requested_account: Option<Uuid>,
 ) -> Result<(Option<Uuid>, Option<Registration>), WriteError> {
-    let scope = super::super::ops_api::member_scope(&mut **tx, member).await.map_err(|_| WriteError::Unavailable)?;
+    let scope = member_scope(&mut **tx, member).await.map_err(|_| WriteError::Unavailable)?;
     // Imports and creation links both lock accounts before publication rows.
     let account_before_lock: Option<Uuid> =
         sqlx::query_scalar("SELECT account_ref FROM linggan_ops_publication WHERE publication_ref=$1")

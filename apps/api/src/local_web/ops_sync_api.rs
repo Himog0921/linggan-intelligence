@@ -11,6 +11,7 @@ use axum::{
     routing::{get, post},
 };
 use linggan_intelligence::ops_ledger::{
+    account_profile,
     read::{OPS_FIELD_EVIDENCE, OPS_SYNC_DETAIL_JOINS, OPS_SYNC_IMAGE_JOINS, OPS_SYNC_STATE},
     xhs_author_id, xhs_note_id,
 };
@@ -345,13 +346,13 @@ async fn publication_snapshot(
 // infer its author from a search result or from the URL of the selected work.
 async fn douyin_destination(value: &str) -> Option<url::Url> {
     let mut url = url::Url::parse(value).ok()?;
-    if !super::ops_native_api::account_profile::is_standard_web_url(&url) { return None; }
+    if !account_profile::is_standard_web_url(&url) { return None; }
     if url.host_str() == Some("v.douyin.com") {
         url.set_scheme("https").ok()?;
-        let redirect = super::ops_native_api::account_profile::redirect_location(&url).await?;
+        let redirect = account_profile::redirect_location(&url).await?;
         url = url.join(&redirect).ok()?;
     }
-    (super::ops_native_api::account_profile::is_standard_web_url(&url)
+    (account_profile::is_standard_web_url(&url)
         && matches!(url.host_str(), Some("douyin.com" | "www.douyin.com" | "www.iesdouyin.com" | "iesdouyin.com")))
         .then_some(url)
 }
