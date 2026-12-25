@@ -581,9 +581,12 @@ fn configured_account_digest_key() -> Option<Arc<Vec<u8>>> {
     (bytes.len() >= 32).then(|| Arc::new(bytes))
 }
 
-async fn health(State(state): State<LocalWebState>) -> Json<Value> {
-    let (data_state, evidence_read_model, database_state, schema_state) =
-        state.database.health_state().await;
+async fn health_advertised_routes(
+    state: &LocalWebState,
+    data_state: &str,
+    database_state: &str,
+    schema_state: &str,
+) -> (Value, Value, Value) {
     // The plugin learns where to check in from /health rather than hardcoding a path, the
     // same way it already learns the producer routes. A route is advertised only once its
     // schema is applied: advertising it earlier would invite a call that cannot succeed.
@@ -654,6 +657,14 @@ async fn health(State(state): State<LocalWebState>) -> Json<Value> {
     } else {
         Value::Null
     };
+    (station_routes, dispatch_routes, local_producer_routes)
+}
+
+async fn health(State(state): State<LocalWebState>) -> Json<Value> {
+    let (data_state, evidence_read_model, database_state, schema_state) =
+        state.database.health_state().await;
+    let (station_routes, dispatch_routes, local_producer_routes) =
+        health_advertised_routes(&state, data_state, database_state, schema_state).await;
     // 「这台机器现在能不能接活」用与 worker 同一套判据（`runtime_readiness`），不在页面这层
     // 另解释一遍 `database.state`——同一件事两处各判一次，迟早会出现 worker 说未就绪、
     // 页面说没问题。`database.state` 与 `scheduler` 的含义都不变，这里是新增的第三个回答。
@@ -2471,8 +2482,6 @@ async fn read_collection_surface(database: &Database) -> CollectionSurfaceReads 
         Ok(None) | Err(_) => collection::SchedulerState::Unreadable,
     };
     let surface_state = collection::SurfaceState {
-        vacant_stations: None,
-        unclaimed_installations: None,
         total_targets: counts.as_ref().map(|counts| counts.total),
         monitoring_targets: counts.as_ref().map(|counts| counts.monitoring),
         archiving_targets: counts.as_ref().map(|counts| counts.archiving),
@@ -2855,13 +2864,13 @@ fn monitor_rule_redirect(
             pairs.push("sort=last".to_owned());
         }
         pairs.push(format!("drawer={drawer}"));
-        pairs.push(format!(
-            "dtab={}",
-            match form.return_dtab.as_deref().map(str::trim) {
-                Some(tab @ ("patrol" | "works" | "archive" | "comments")) => tab,
-                _ => "patrol",
-            }
-        ));
+        let dtab = form
+            .return_dtab
+            .as_deref()
+            .map(str::trim)
+            .filter(|tab| matches!(*tab, "patrol" | "works" | "archive" | "comments"))
+            .unwrap_or("patrol");
+        pairs.push(format!("dtab={dtab}"));
         // 成功也要说一句。规则台没有回执面板，什么都不说的话「改成功了」与「被拒了」
         // 在页面上长得一模一样——这一行的状态字本来就可能因为别的原因没变。
         pairs.push(format!(
@@ -3746,6 +3755,126 @@ fn log_creator_archive_failure(
     );
 }
 
+async fn request_keyword_deep_archive(database: &Database, form: &TargetArchiveForm) -> Redirect {
+    // 关键词建档也是两段：**先拿链接，再补详情**，与创作者渐进式建档同一个形状。
+    // 同一个按钮按所处的段落做不同的事，而「现在到哪一段」不是在这里再猜一次的：
+    // 它就是列表行和抽屉决定这颗按钮叫什么时读的那份事实。
+    //
+    // 此前这里是「先试第二段，挑不出候选就当完成」——一个还没翻过搜索面的词，第二段
+    // 必然挑不出候选，于是它回一句「详情已补齐」就结束，**第一段（真正该跑的那一段）
+    // 永远发不出去**。空的候选集有两种意思：「都补完了」和「一条链接都还没有」，
+    // 只有建档态分得开它们。
+    match read_keyword_archive(database, form.row_target_ref).await {
+        // 两段都做完了：这一单没有可发的采集。如实说，并指出下一步是开始每周巡检。
+        target_drawer::KeywordArchiveRead::Complete => Redirect::to(&target_archive_return_path(
+            form,
+            Some("keyword_detail_complete"),
+        )),
+        // 第二段：链接有了、详情还欠着，补下一批。
+        target_drawer::KeywordArchiveRead::DetailPending => {
+            let advanced = if let Some(domain_ref) = form.domain_ref {
+                linggan_evidence::advance_keyword_archive_detail_for_domain(
+                    database,
+                    form.row_target_ref,
+                    domain_ref,
+                    "从观察目标页发起关键词历史建档",
+                    "person",
+                )
+                .await
+            } else {
+                linggan_evidence::advance_keyword_archive_detail(
+                    database,
+                    form.row_target_ref,
+                    "从观察目标页发起关键词历史建档",
+                    "person",
+                )
+                .await
+            };
+            Redirect::to(&match advanced {
+                Ok(linggan_evidence::KeywordDetailAdvance::Queued { .. }) => {
+                    let ahead = queued_ahead_for(database, form.row_target_ref).await;
+                    target_archive_return_path_with_queue(
+                        form,
+                        Some("keyword_detail_requested"),
+                        ahead,
+                    )
+                }
+                Ok(linggan_evidence::KeywordDetailAdvance::Skipped("detail_batch_in_flight")) => {
+                    target_archive_return_path(form, Some("archive_in_progress"))
+                }
+                // 建档态说还欠详情，来挑的时候却没有可挑的了：缺口在这两步之间合上
+                // （补采 tick 刚跑完，或那一批已经排在在途工单上）。**这一句在这里才是
+                // 真的**——它上面已经确认过链接是有的。
+                Ok(linggan_evidence::KeywordDetailAdvance::Skipped("no_missing_detail")) => {
+                    target_archive_return_path(form, Some("keyword_detail_complete"))
+                }
+                // 准入没放行时把它的结论原样带回去，与下面那一段同一种处理。
+                Ok(linggan_evidence::KeywordDetailAdvance::Skipped(code)) => {
+                    target_archive_return_path(form, Some(&format!("archive_{code}")))
+                }
+                // 第二段读不出来就去发第一段？不行：建档态已经说过这个词的链接是有的，
+                // 为一次读失败再去翻一遍搜索面，等于为一个已知存在的底座又真实访问一次
+                // 平台。这里是「没做成」，如实说，不换一件更大的事做。
+                Err(error) => target_archive_return_path(
+                    form,
+                    Some(keyword_archive_error_receipt(&error)),
+                ),
+            })
+        }
+        // 第一段：搜索面还没翻完。**这一段不经过第二段**——一个作品链接都还没有的词，
+        // 第二段能问出来的只有「没有可补的详情」，那不是「已补齐」。
+        target_drawer::KeywordArchiveRead::NotArchived => {
+            let requested = if let Some(domain_ref) = form.domain_ref {
+                linggan_evidence::request_and_admit_for_domain(
+                    database,
+                    form.row_target_ref,
+                    domain_ref,
+                    "deep_archive",
+                    "从观察目标页发起关键词历史建档",
+                    "person",
+                )
+                .await
+            } else {
+                linggan_evidence::request_and_admit(
+                    database,
+                    form.row_target_ref,
+                    "deep_archive",
+                    "从观察目标页发起关键词历史建档",
+                    "person",
+                )
+                .await
+            };
+            Redirect::to(&match requested {
+                Ok(outcome) if outcome.work_order_ref.is_some() => {
+                    target_archive_return_path_with_queue(
+                        form,
+                        Some("archive_requested"),
+                        queued_ahead_for(database, form.row_target_ref).await,
+                    )
+                }
+                // 准入没放行时**把它的结论原样带回去**，与创作者那一路同一种处理：
+                // refuse（没有授权）、defer（暂时没有执行资源）、merge（已经有在途的同类
+                // 工作）后果完全不同。压成一句「没有授权」会让人去申请一份根本不缺的授权，
+                // 而真实情况——已经在建了——完全没有传达。
+                Ok(outcome) => target_archive_return_path(
+                    form,
+                    Some(&format!("archive_{}", outcome.outcome.code())),
+                ),
+                Err(error) => target_archive_return_path(
+                    form,
+                    Some(keyword_archive_error_receipt(&error)),
+                ),
+            })
+        }
+        // 建档态读不到就不发采集：这里**没有更安全的默认分支**——当成没建过会让人重做
+        // 一次真实的平台访问，当成建好了会把一个半成品底座推进巡检。两件都不做。
+        target_drawer::KeywordArchiveRead::Unavailable => Redirect::to(&target_archive_return_path(
+            form,
+            Some("keyword_archive_unreadable"),
+        )),
+    }
+}
+
 async fn collection_target_deep_archive(
     State(state): State<LocalWebState>,
     axum::extract::Form(form): axum::extract::Form<TargetArchiveForm>,
@@ -3770,121 +3899,7 @@ async fn collection_target_deep_archive(
     .ok()
     .flatten();
     if target_kind.as_deref() == Some("keyword") {
-        // 关键词建档也是两段：**先拿链接，再补详情**，与创作者渐进式建档同一个形状。
-        // 同一个按钮按所处的段落做不同的事，而「现在到哪一段」不是在这里再猜一次的：
-        // 它就是列表行和抽屉决定这颗按钮叫什么时读的那份事实。
-        //
-        // 此前这里是「先试第二段，挑不出候选就当完成」——一个还没翻过搜索面的词，第二段
-        // 必然挑不出候选，于是它回一句「详情已补齐」就结束，**第一段（真正该跑的那一段）
-        // 永远发不出去**。空的候选集有两种意思：「都补完了」和「一条链接都还没有」，
-        // 只有建档态分得开它们。
-        return match read_keyword_archive(database, form.row_target_ref).await {
-            // 两段都做完了：这一单没有可发的采集。如实说，并指出下一步是开始每周巡检。
-            target_drawer::KeywordArchiveRead::Complete => Redirect::to(
-                &target_archive_return_path(&form, Some("keyword_detail_complete")),
-            ),
-            // 第二段：链接有了、详情还欠着，补下一批。
-            target_drawer::KeywordArchiveRead::DetailPending => {
-                let advanced = if let Some(domain_ref) = form.domain_ref {
-                    linggan_evidence::advance_keyword_archive_detail_for_domain(
-                        database,
-                        form.row_target_ref,
-                        domain_ref,
-                        "从观察目标页发起关键词历史建档",
-                        "person",
-                    )
-                    .await
-                } else {
-                    linggan_evidence::advance_keyword_archive_detail(
-                        database,
-                        form.row_target_ref,
-                        "从观察目标页发起关键词历史建档",
-                        "person",
-                    )
-                    .await
-                };
-                Redirect::to(&match advanced {
-                    Ok(linggan_evidence::KeywordDetailAdvance::Queued { .. }) => {
-                        let ahead = queued_ahead_for(database, form.row_target_ref).await;
-                        target_archive_return_path_with_queue(
-                            &form,
-                            Some("keyword_detail_requested"),
-                            ahead,
-                        )
-                    }
-                    Ok(linggan_evidence::KeywordDetailAdvance::Skipped(
-                        "detail_batch_in_flight",
-                    )) => target_archive_return_path(&form, Some("archive_in_progress")),
-                    // 建档态说还欠详情，来挑的时候却没有可挑的了：缺口在这两步之间合上
-                    // （补采 tick 刚跑完，或那一批已经排在在途工单上）。**这一句在这里才是
-                    // 真的**——它上面已经确认过链接是有的。
-                    Ok(linggan_evidence::KeywordDetailAdvance::Skipped("no_missing_detail")) => {
-                        target_archive_return_path(&form, Some("keyword_detail_complete"))
-                    }
-                    // 准入没放行时把它的结论原样带回去，与下面那一段同一种处理。
-                    Ok(linggan_evidence::KeywordDetailAdvance::Skipped(code)) => {
-                        target_archive_return_path(&form, Some(&format!("archive_{code}")))
-                    }
-                    // 第二段读不出来就去发第一段？不行：建档态已经说过这个词的链接是有的，
-                    // 为一次读失败再去翻一遍搜索面，等于为一个已知存在的底座又真实访问一次
-                    // 平台。这里是「没做成」，如实说，不换一件更大的事做。
-                    Err(error) => target_archive_return_path(
-                        &form,
-                        Some(keyword_archive_error_receipt(&error)),
-                    ),
-                })
-            }
-            // 第一段：搜索面还没翻完。**这一段不经过第二段**——一个作品链接都还没有的词，
-            // 第二段能问出来的只有「没有可补的详情」，那不是「已补齐」。
-            target_drawer::KeywordArchiveRead::NotArchived => {
-                let requested = if let Some(domain_ref) = form.domain_ref {
-                    linggan_evidence::request_and_admit_for_domain(
-                        database,
-                        form.row_target_ref,
-                        domain_ref,
-                        "deep_archive",
-                        "从观察目标页发起关键词历史建档",
-                        "person",
-                    )
-                    .await
-                } else {
-                    linggan_evidence::request_and_admit(
-                        database,
-                        form.row_target_ref,
-                        "deep_archive",
-                        "从观察目标页发起关键词历史建档",
-                        "person",
-                    )
-                    .await
-                };
-                Redirect::to(&match requested {
-                    Ok(outcome) if outcome.work_order_ref.is_some() => {
-                        target_archive_return_path_with_queue(
-                            &form,
-                            Some("archive_requested"),
-                            queued_ahead_for(database, form.row_target_ref).await,
-                        )
-                    }
-                    // 准入没放行时**把它的结论原样带回去**，与创作者那一路同一种处理：
-                    // refuse（没有授权）、defer（暂时没有执行资源）、merge（已经有在途的同类
-                    // 工作）后果完全不同。压成一句「没有授权」会让人去申请一份根本不缺的授权，
-                    // 而真实情况——已经在建了——完全没有传达。
-                    Ok(outcome) => target_archive_return_path(
-                        &form,
-                        Some(&format!("archive_{}", outcome.outcome.code())),
-                    ),
-                    Err(error) => target_archive_return_path(
-                        &form,
-                        Some(keyword_archive_error_receipt(&error)),
-                    ),
-                })
-            }
-            // 建档态读不到就不发采集：这里**没有更安全的默认分支**——当成没建过会让人重做
-            // 一次真实的平台访问，当成建好了会把一个半成品底座推进巡检。两件都不做。
-            target_drawer::KeywordArchiveRead::Unavailable => Redirect::to(
-                &target_archive_return_path(&form, Some("keyword_archive_unreadable")),
-            ),
-        };
+        return request_keyword_deep_archive(database, &form).await;
     }
     let filling_gaps = matches!(form.archive_action, Some(TargetArchiveAction::Gaps));
     let outcome = if filling_gaps {

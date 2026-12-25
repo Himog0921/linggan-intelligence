@@ -95,13 +95,12 @@ test('attributes diagnostics by real brace scope and never misattributes trailin
   }
 });
 
-test('repository baseline attributes collection_control_rule_view structs to struct scopes instead of closed fn', () => {
+test('repository baseline tracks no cleared non-ops linggan-api diagnostics', () => {
   const baselinePath = fileURLToPath(new URL('./clippy-baseline.json', import.meta.url));
   const baseline = JSON.parse(readFileSync(baselinePath, 'utf8'));
-  const prefix = 'linggan-api|apps/api/src/local_web/collection_control_rule_view.rs|dead_code|';
-  assert.equal(baseline.entries[`${prefix}with_new_command_identity`], 1);
-  assert.equal(baseline.entries[`${prefix}struct:MonitorRuleFormError`], 1);
-  assert.equal(baseline.entries[`${prefix}struct:MonitorRuleFieldError`], 1);
+  const apiEntries = Object.keys(baseline.entries).filter(key => key.startsWith('linggan-api|'));
+  const nonOps = apiEntries.filter(key => !key.startsWith('linggan-api|apps/api/src/local_web/ops_'));
+  assert.deepEqual(nonOps, [], 'non-ops linggan-api diagnostics must remain locked at zero');
 });
 
 test('gate CLI passes on matching baseline and rejects new diagnostic or cargo failure', () => {

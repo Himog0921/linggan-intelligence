@@ -206,6 +206,10 @@ test('apps/api direct sqlx ratchet discovers inline-module children and auto-dis
 test('repository apps/api direct SQL matches the recorded ratchet baseline', () => {
   const repoRoot = fileURLToPath(new URL('../', import.meta.url));
   const stats = countApiDirectSql(repoRoot);
-  assert.equal(Object.keys(stats.files).length, Object.keys(API_DIRECT_SQL_BASELINE).length);
+  assert.deepEqual(
+    Object.fromEntries(Object.entries(stats.files).map(([file, counts]) => [file, counts.total])),
+    API_DIRECT_SQL_BASELINE,
+    'lower each file ceiling when removing direct SQL calls',
+  );
   assert.deepEqual(checkApiDirectSqlRatchet(repoRoot), []);
 });

@@ -7,7 +7,7 @@ pub(super) async fn read_directions(
 ) -> Response {
     let db = match database(&state) {
         Ok(db) => db,
-        Err(e) => return e,
+        Err((status, code)) => return error(status, code),
     };
     let scope = TopicMapQuery {
         domain_ref: Some(query.domain_ref),
@@ -29,7 +29,7 @@ pub(super) async fn preview_directions(
 ) -> Response {
     let db = match database(&state) {
         Ok(db) => db,
-        Err(e) => return e,
+        Err((status, code)) => return error(status, code),
     };
     let scope = TopicMapQuery {
         domain_ref: Some(command.domain_ref),
@@ -51,7 +51,7 @@ pub(super) async fn save_directions(
 ) -> Response {
     let db = match database(&state) {
         Ok(db) => db,
-        Err(e) => return e,
+        Err((status, code)) => return error(status, code),
     };
     let scope = TopicMapQuery {
         domain_ref: Some(command.domain_ref),
@@ -72,7 +72,7 @@ pub(super) async fn list_runs(
 ) -> Response {
     let db = match database(&state) {
         Ok(db) => db,
-        Err(e) => return e,
+        Err((status, code)) => return error(status, code),
     };
     super::super::ai_settings::respond(ai::latest(db, query.domain_ref).await)
 }
@@ -83,7 +83,7 @@ pub(super) async fn generate(
 ) -> Response {
     let db = match database(&state) {
         Ok(db) => db,
-        Err(e) => return e,
+        Err((status, code)) => return error(status, code),
     };
     let scope = TopicMapQuery {
         domain_ref: Some(command.domain_ref),

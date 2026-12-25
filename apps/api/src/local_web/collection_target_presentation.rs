@@ -17,13 +17,6 @@ impl<'a> TargetArchiveRead<'a> {
             None => Self::Unavailable,
         }
     }
-
-    pub(crate) fn value(self) -> Option<&'a ArchiveCompleteness> {
-        match self {
-            Self::Unavailable => None,
-            Self::Known(value) => value,
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
