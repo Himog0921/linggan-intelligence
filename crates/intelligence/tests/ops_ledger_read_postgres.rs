@@ -161,13 +161,14 @@ async fn list_and_export_take_values_and_states_from_the_same_latest_decision() 
 async fn page_and_total_share_one_filter_even_beyond_the_last_page() {
     let db = imported("ops_read_page_total").await;
     // The proof runner uses a dedicated database and runs its tests serially.
-    // Exclude the pool's BEGIN/ROLLBACK pair after each connection release.
+    // Count application reads without the pool's release and connection hooks.
+    // A connection opened between samples also initializes time zone and JIT.
     let calls = || async {
         sqlx::query_scalar::<_, i64>(
             "SELECT coalesce(sum(calls), 0)::bigint FROM public.pg_stat_statements
              WHERE dbid=(SELECT oid FROM pg_database WHERE datname=current_database())
                AND toplevel AND query NOT LIKE '%pg_stat_statements%'
-               AND query NOT IN ('BEGIN', 'ROLLBACK')",
+               AND query NOT IN ('BEGIN', 'ROLLBACK', 'SET TIME ZONE ''Asia/Shanghai''', 'SET jit = off')",
         )
         .fetch_one(db.pool())
         .await
