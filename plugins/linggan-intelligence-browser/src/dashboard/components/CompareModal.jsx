@@ -1,3 +1,4 @@
+import { notePublicCommentCount } from '../../db/recordNormalization.js';
 import React, { useEffect, useState } from 'react';
 import { commentStore } from '../../db/commentStore.js';
 import { site } from '../libraryReview.js';
@@ -57,7 +58,7 @@ export default function CompareModal({ open, notes = [], onClose, onOpenDetail }
                 <div className="ux-metric-grid ux-metric-grid--compact">
                   <div><span>赞</span><strong className="ux-num">{formatNum(note.likes)}</strong></div>
                   <div><span>藏</span><strong className="ux-num">{formatNum(note.collects)}</strong></div>
-                  <div><span>评</span><strong className="ux-num">{formatNum(note.publicCommentCount ?? note.comments)}</strong></div>
+                  <div><span>评</span><strong className="ux-num">{formatNum(notePublicCommentCount(note))}</strong></div>
                   <div><span>字数</span><strong className="ux-num">{body.length}</strong></div>
                 </div>
                 <div className="ux-compare-block">

@@ -313,6 +313,7 @@ function cardRecords(targets, collectionRunId, page, selectionMode) {
 
 export async function batchCollectDouyinProfileVideos({
   selectTargets,
+  pickedIds,
   maxCount = Math.min(BATCH_CONFIG.maxPerSession, 20),
   topByLikes = false,
   externalTaskMeta = {},
@@ -405,6 +406,7 @@ export async function batchCollectDouyinProfileVideos({
       try {
         targets = await discoverDouyinBatchTargets({
           manualCards: !monitorMeta && !externalTaskMeta.externalTaskId && !shouldStop(),
+          pickedIds,
           maxCount: safeMaxCount,
           topByLikes: Boolean(topByLikes),
           shouldStop,
@@ -443,7 +445,7 @@ export async function batchCollectDouyinProfileVideos({
         }
         // An unavailable list endpoint must not turn a card into a fabricated detail.
         // Only manual profile reads can retain summaries already displayed in the UI.
-        if (isProfile && !monitorMeta && !externalTaskMeta.externalTaskId && !shouldStop()
+        if (!pickedIds?.length && isProfile && !monitorMeta && !externalTaskMeta.externalTaskId && !shouldStop()
             && !detectDouyinSecurityChallenge() && (error instanceof SyntaxError || /HTTP 403/.test(error.message))) {
           const cards = visibleProfileCards(document.querySelectorAll(
             '[data-e2e="scroll-list"] a[href*="/video/"], [data-e2e="scroll-list"] a[href*="/note/"]',
@@ -456,7 +458,7 @@ export async function batchCollectDouyinProfileVideos({
       }
     }
 
-    if (targets.length && selectTargets && !shouldStop()) {
+    if ((targets.length || pickedIds?.length) && selectTargets && !shouldStop()) {
       targets = await selectTargets(targets, run.collectionRunId);
       if (!targets.length || shouldStop()) {
         await localExecutionStore.markStopped(run.collectionRunId, { stopReason: 'manual_stop' });
@@ -720,6 +722,7 @@ export async function batchCollectDouyinProfileVideos({
 
 export async function batchCollectDouyinProfileComments({
   selectTargets,
+  pickedIds,
   maxCount = 10,
   topByLikes = false,
   maxCommentsPerVideo = 0,
@@ -788,6 +791,7 @@ export async function batchCollectDouyinProfileComments({
       try {
         targets = await discoverDouyinBatchTargets({
           manualCards: !externalTaskMeta.externalTaskId && !shouldStop(),
+          pickedIds,
           maxCount: safeMaxCount,
           topByLikes: Boolean(topByLikes),
           shouldStop,
@@ -837,7 +841,7 @@ export async function batchCollectDouyinProfileComments({
       }
     }
 
-    if (targets.length && selectTargets && !shouldStop()) {
+    if ((targets.length || pickedIds?.length) && selectTargets && !shouldStop()) {
       targets = await selectTargets(targets, run.collectionRunId);
       if (!targets.length || shouldStop()) {
         await localExecutionStore.markStopped(run.collectionRunId, { stopReason: 'manual_stop' });

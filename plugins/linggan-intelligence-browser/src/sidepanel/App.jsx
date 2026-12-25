@@ -4,6 +4,7 @@ import { LINGGAN_RUNTIME_ACTION } from '../linggan/runtimeActions.js';
 import { PUBLIC_BROWSER_ORIGIN } from '../linggan/browserConfig.js';
 import {
   CAPTURE_PRESETS,
+  capturePresetNotice,
   readActiveProjectId,
   writeActiveProjectId,
 } from '../shared/capturePresets.js';
@@ -23,15 +24,8 @@ import {
   unwrapTabResponseData,
   exportLocalData,
 } from '../popup/utils.js';
-import { extractDouyinContentId } from '../platforms/douyin/pageDetector.js';
-import { extractNoteId } from '../shared/utils.js';
-
-function resolveCurrentWorkId(url, platform) {
-  if (!url) return '';
-  if (platform === PLATFORM.DOUYIN) return extractDouyinContentId(url) || '';
-  if (platform === PLATFORM.XHS) return extractNoteId(url) || '';
-  return '';
-}
+import { isTerminalTaskState } from '../shared/taskUi.js';
+import { pageWorkId } from '../shared/targetIdentity.js';
 
 function formatStat(value) {
   return Number.isFinite(value) ? value.toLocaleString('zh-CN') : '—';
@@ -64,7 +58,7 @@ export default function SidePanelApp() {
   const [activeProjectId, setActiveProjectIdState] = useState('');
   const [resumableRuns, setResumableRuns] = useState([]);
   const [station, setStation] = useState(null);
-  const [progress, setProgress] = useState(null);
+  const [progressByTab, setProgressByTab] = useState({});
   const [pickerActive, setPickerActive] = useState(false);
   const [busy, setBusy] = useState('');
   const [notice, setNotice] = useState(null);
@@ -134,12 +128,12 @@ export default function SidePanelApp() {
         isDyStrictDetailPage: isDyStrict,
         isStableSearchList: isStableSearch,
       });
-      const workId = resolveCurrentWorkId(url, platform);
+      const workId = pageWorkId(url, platform);
       setTabInfo({ id, url, platform, mode, capabilities, workId, scene });
       setPickerActive(false);
 
       if (workId) {
-        const res = await sendToBackground(LINGGAN_RUNTIME_ACTION.LOOKUP_LOCAL_STATUS, { noteIds: [workId] }).catch(() => null);
+        const res = await sendToBackground(LINGGAN_RUNTIME_ACTION.LOOKUP_LOCAL_STATUS, { noteIds: [workId], platform }).catch(() => null);
         setLocalStatus(res?.success ? (res.statuses?.[workId] || { collected: false, noteId: workId }) : null);
       } else {
         setLocalStatus(null);
@@ -159,17 +153,25 @@ export default function SidePanelApp() {
         void refreshActiveTab();
       }
     };
-    const onMessage = (message) => {
-      if (message?.action === MSG.PROGRESS) {
-        setProgress({
-          current: Number(message.current || 0),
-          total: Number(message.total || 0),
+    const onMessage = (message, sender) => {
+      const tabId = sender?.tab?.id;
+      if (message?.action === MSG.PROGRESS && tabId) {
+        if (isTerminalTaskState(message.taskState)) {
+          setProgressByTab((previous) => ({ ...previous, [tabId]: null }));
+          void refreshGlobalData();
+          return;
+        }
+        setProgressByTab((previous) => ({ ...previous, [tabId]: {
+          current: Number.isFinite(message.current) ? message.current : null,
+          total: Number.isFinite(message.total) ? message.total : null,
           message: message.message || message.status || '',
           taskState: message.taskState || 'running',
-        });
+        } }));
       }
       if (message?.action === MSG.COLLECT_DONE || message?.action === MSG.LOCAL_CAPTURE_READ) {
-        setProgress(null);
+        if (tabId && (message.action === MSG.COLLECT_DONE || message.type)) {
+          setProgressByTab((previous) => ({ ...previous, [tabId]: null }));
+        }
         void refreshActiveTab();
         void refreshGlobalData();
       }
@@ -185,19 +187,33 @@ export default function SidePanelApp() {
     };
   }, [refreshActiveTab, refreshGlobalData]);
 
-  const runTabAction = async (key, payload, doneMessage) => {
-    if (!tabInfo.id || busy) return;
-    setBusy(key);
+  const runTabAction = async (key, payload, label) => {
+    const control = [LINGGAN_RUNTIME_ACTION.PAUSE_ACTIVE_BATCH, LINGGAN_RUNTIME_ACTION.RESUME_ACTIVE_BATCH,
+      LINGGAN_RUNTIME_ACTION.STOP_ACTIVE_BATCH].includes(payload.action);
+    if (!tabInfo.id || (busy && !control)) return;
+    if (!control) setBusy(key);
     try {
       const res = await sendToTab(tabInfo.id, payload);
-      if (!res?.success) throw new Error(res?.message || '请刷新当前页面后重试。');
-      if (doneMessage) showToast(doneMessage, 'success');
+      if (payload.action === LINGGAN_RUNTIME_ACTION.RUN_CAPTURE_PRESET) {
+        const resultNotice = capturePresetNotice(res, label);
+        showToast(resultNotice.message, resultNotice.tone);
+      } else {
+        if (!res?.success) throw new Error(res?.message || '请刷新当前页面后重试。');
+        if (control) {
+          setProgressByTab((previous) => {
+            const progress = previous[tabInfo.id];
+            if (!progress) return previous;
+            return { ...previous, [tabInfo.id]: res.state === 'stopped' ? null : { ...progress, taskState: res.state } };
+          });
+        }
+        if (label) showToast(label, res.state === 'page_read_started' ? 'info' : 'success');
+      }
       void refreshActiveTab();
       void refreshGlobalData();
     } catch (error) {
       showToast(toFriendlyError(error), 'warning');
     } finally {
-      setBusy('');
+      if (!control) setBusy('');
     }
   };
 
@@ -205,7 +221,7 @@ export default function SidePanelApp() {
     if (!tabInfo.workId) return;
     setBusy('copyMd');
     try {
-      const res = await sendToBackground(LINGGAN_RUNTIME_ACTION.GET_NOTE_AGGREGATE, { noteId: tabInfo.workId });
+      const res = await sendToBackground(LINGGAN_RUNTIME_ACTION.GET_NOTE_AGGREGATE, { noteId: tabInfo.workId, platform: tabInfo.platform });
       if (!res?.success || !res.data?.note) {
         showToast('尚未采集该作品。', 'warning');
         return;
@@ -225,7 +241,7 @@ export default function SidePanelApp() {
     if (tabInfo.workId && localStatus?.collected) {
       await sendToBackground(LINGGAN_RUNTIME_ACTION.PROJECTS_ACTION, {
         op: 'bulkAssignProject',
-        payload: { noteIds: [tabInfo.workId], projectId },
+        payload: { noteIds: [localStatus.noteId], projectId },
       }).catch(() => {});
       void refreshActiveTab();
       showToast('已归入项目', 'success');
@@ -268,7 +284,7 @@ export default function SidePanelApp() {
       {
         action: LINGGAN_RUNTIME_ACTION.COLLECT_CURRENT_COMMENTS,
         repairRoot: rootCommentId,
-        expectedContentId: tabInfo.platform === PLATFORM.DOUYIN ? tabInfo.workId : undefined,
+        expectedContentId: tabInfo.workId,
         maxTotal: 0,
         commentDepthMode: COMMENT_DEPTH_MODE.ALL_REPLIES,
         triggerSource: 'popup_manual',
@@ -289,7 +305,9 @@ export default function SidePanelApp() {
   const inCooldown = Number.isSafeInteger(cooldownUntil) && cooldownUntil > Date.now();
   const isDetailPage = Boolean(tabInfo.workId);
   const isListPage = tabInfo.capabilities?.canBatchNotes || tabInfo.capabilities?.canBatchComments;
-  const pct = progress?.total > 0 ? Math.min(100, Math.round((progress.current / progress.total) * 100)) : 0;
+  const progress = progressByTab[tabInfo.id];
+  const pct = progress?.total > 0 && progress.current != null
+    ? Math.min(100, Math.round((progress.current / progress.total) * 100)) : null;
 
   return (
     <div className="sp-shell">
@@ -321,7 +339,7 @@ export default function SidePanelApp() {
                 : localStatus.gapRootCount > 0
                   ? <span className="sp-badge sp-badge--warn">缺 {localStatus.gapRootCount} 楼</span>
                   : <span className="sp-badge sp-badge--ok">已采</span>)
-              : <span className="sp-badge sp-badge--neutral">未采</span>
+              : <span className="sp-badge sp-badge--neutral">{localStatus ? '未采' : '待核对'}</span>
           )}
         </div>
 
@@ -361,7 +379,7 @@ export default function SidePanelApp() {
                   onClick={() => void runTabAction(`preset:${preset.id}`, {
                     action: LINGGAN_RUNTIME_ACTION.RUN_CAPTURE_PRESET,
                     presetId: preset.id,
-                  }, `已完成「${preset.label}」`)}
+                  }, preset.label)}
                 >
                   <strong>{preset.label}</strong>
                   <span>{preset.description}</span>
@@ -429,8 +447,8 @@ export default function SidePanelApp() {
           </div>
           {progress && (
             <div className="sp-list-item">
-              <div className="sp-meta">{progress.message || '采集中…'} ({progress.current}{progress.total > 0 ? `/${progress.total}` : ''})</div>
-              <div className="sp-progress-bar"><div className="sp-progress-fill" style={{ width: `${pct}%` }} /></div>
+              <div className="sp-meta">{progress.message || '采集中…'} ({progress.current ?? '—'}{progress.total > 0 ? `/${progress.total}` : ''})</div>
+              {pct !== null && <div className="sp-progress-bar"><div className="sp-progress-fill" style={{ width: `${pct}%` }} /></div>}
               <div className="sp-row">
                 {progress.taskState === 'paused'
                   ? <button type="button" className="sp-btn sp-btn--primary sp-btn--sm" onClick={() => void runTabAction('resume', { action: LINGGAN_RUNTIME_ACTION.RESUME_ACTIVE_BATCH })}>继续</button>

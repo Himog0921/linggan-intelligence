@@ -1,24 +1,14 @@
 import { LINGGAN_RUNTIME_ACTION } from '../linggan/runtimeActions.js';
 import { sendToBackground } from '../shared/messaging.js';
-import { clearPendingRepairTarget, readPendingRepairTarget } from '../shared/capturePresets.js';
+import { clearPendingRepairTarget, PENDING_REPAIR_STORAGE_KEY, readPendingRepairTarget } from '../shared/capturePresets.js';
+import { pageWorkId } from '../shared/targetIdentity.js';
 import { formatNoteMarkdown } from '../shared/markdownExport.js';
 
-const XHS_NOTE_LINK_RE = /\/(?:explore|discovery\/item|user\/profile\/[\da-f]{24})\/([\da-f]{24})(?:[/?#]|$)/i;
-const DOUYIN_WORK_LINK_RE = /\/(?:video|note)\/(\d+)(?:[/?#]|$)/i;
+const OWNED_NODES = '.lgboom-card-badge, .lgboom-picker-check, .lgboom-picker-dock, .lgboom-repair-banner';
 
-function extractWorkIdFromUrl(url = '', platform = 'xhs') {
-  const str = String(url || '');
-  if (platform === 'douyin') {
-    try {
-      const parsed = new URL(str, location.origin);
-      const modalId = parsed.searchParams.get('modal_id');
-      if (modalId && /^\d+$/.test(modalId)) return modalId;
-      return parsed.pathname.match(DOUYIN_WORK_LINK_RE)?.[1] || '';
-    } catch {
-      return '';
-    }
-  }
-  return str.match(XHS_NOTE_LINK_RE)?.[1] || '';
+function isAwarenessMutation({ target, addedNodes, removedNodes }) {
+  if (target.closest?.(`[data-lgboom-awareness-slot], ${OWNED_NODES}`)) return true;
+  return [...addedNodes, ...removedNodes].every((node) => node.matches?.(OWNED_NODES));
 }
 
 function findCardContainer(anchor) {
@@ -59,19 +49,23 @@ export function createPageAwareness({
   let lastUrl = '';
   let pickerActive = false;
   const pickedIds = new Set();
+  const workIdFor = (url) => pageWorkId(url, platform, { baseUrl: location.origin });
 
   async function lookupIds(ids = [], { force = false } = {}) {
     const missing = [...new Set(ids.filter((id) => id && (force || !statusCache.has(id))))];
     if (!missing.length) return;
     try {
-      const res = await sendToBackground(
-        LINGGAN_RUNTIME_ACTION.LOOKUP_LOCAL_STATUS,
-        { noteIds: missing },
-        { timeoutMs: 5000 },
-      );
-      const map = res?.success && res.statuses ? res.statuses : {};
-      for (const id of missing) {
-        statusCache.set(id, map[id] || { collected: false, noteId: id });
+      for (let offset = 0; offset < missing.length; offset += 120) {
+        const noteIds = missing.slice(offset, offset + 120);
+        const res = await sendToBackground(
+          LINGGAN_RUNTIME_ACTION.LOOKUP_LOCAL_STATUS,
+          { noteIds, platform },
+          { timeoutMs: 5000 },
+        );
+        if (!res?.success || !res.statuses) continue;
+        for (const id of noteIds) {
+          statusCache.set(id, res.statuses[id] || { collected: false, noteId: id });
+        }
       }
     } catch {
       // Passive local lookup must never disturb page usage.
@@ -93,10 +87,14 @@ export function createPageAwareness({
   }
 
   function ensureRepairBanner(repair) {
-    document.querySelectorAll('.lgboom-repair-banner').forEach((el) => el.remove());
+    const existing = document.querySelector('.lgboom-repair-banner');
+    const key = repair ? `${repair.noteId}:${repair.rootCommentId}:${repair.createdAt}` : '';
+    if (existing && existing.dataset.repairKey === key) return;
+    existing?.remove();
     if (!repair) return;
     const banner = document.createElement('div');
     banner.className = 'lgboom-repair-banner';
+    banner.dataset.repairKey = key;
     const tail = repair.rootCommentId.slice(-6);
     const title = document.createElement('div');
     title.className = 'lgboom-repair-banner-title';
@@ -133,23 +131,22 @@ export function createPageAwareness({
     document.body.appendChild(banner);
   }
 
-  async function renderDetailSlot(workId, { force = false } = {}) {
-    const slot = document.querySelector('[data-lgboom-awareness-slot]');
-    if (!slot || !workId) return;
-    const isDetailSlot = slot.getAttribute('data-lgboom-awareness-slot')?.includes('detail');
-    if (!isDetailSlot) return;
-
-    await lookupIds([workId], { force });
-    const status = statusCache.get(workId);
+  function renderDetailSlot(workId, status) {
     updateCollapsedDot(status);
+    const slot = document.querySelector('[data-lgboom-awareness-slot]');
+    if (!slot?.getAttribute('data-lgboom-awareness-slot')?.includes('detail')) return;
 
-    slot.innerHTML = '';
+    const key = JSON.stringify([workId, status?.collected, status?.seedOnly, status?.gapRootCount,
+      status?.storedCommentCount, status?.pageCommentCount]);
+    if (slot.dataset.awarenessKey === key && slot.firstElementChild) return;
+    slot.dataset.awarenessKey = key;
+    slot.replaceChildren();
 
     const statusBar = document.createElement('div');
     statusBar.className = 'lgboom-awareness-pill';
     if (!status?.collected) {
       statusBar.dataset.tone = 'idle';
-      statusBar.textContent = '未采集';
+      statusBar.textContent = status ? '未采集' : '待核对';
     } else if (status.seedOnly) {
       statusBar.dataset.tone = 'seed';
       statusBar.textContent = '仅摘要';
@@ -190,7 +187,7 @@ export function createPageAwareness({
       mdBtn.title = '复制 Markdown';
       mdBtn.addEventListener('click', async () => {
         try {
-          const agg = await sendToBackground(LINGGAN_RUNTIME_ACTION.GET_NOTE_AGGREGATE, { noteId: workId }, { timeoutMs: 8000 });
+          const agg = await sendToBackground(LINGGAN_RUNTIME_ACTION.GET_NOTE_AGGREGATE, { noteId: workId, platform }, { timeoutMs: 8000 });
           if (!agg?.success || !agg.data?.note) {
             onShowToast?.('尚未采集该作品', 'warning');
             return;
@@ -207,8 +204,6 @@ export function createPageAwareness({
 
     slot.appendChild(quickRow);
 
-    const repair = await readPendingRepairTarget({ noteId: workId });
-    if (repair) ensureRepairBanner(repair);
   }
 
   function renderListSlot() {
@@ -217,7 +212,10 @@ export function createPageAwareness({
     const key = slot.getAttribute('data-lgboom-awareness-slot') || '';
     if (key.includes('detail')) return;
 
-    slot.innerHTML = '';
+    const renderKey = `list:${pickerActive}:${pickedIds.size}`;
+    if (slot.dataset.awarenessKey === renderKey && slot.firstElementChild) return;
+    slot.dataset.awarenessKey = renderKey;
+    slot.replaceChildren();
     const row = document.createElement('div');
     row.className = 'lgboom-awareness-quick-row';
 
@@ -326,8 +324,9 @@ export function createPageAwareness({
         box.addEventListener('click', (event) => {
           event.preventDefault();
           event.stopPropagation();
-          if (pickedIds.has(id)) pickedIds.delete(id);
-          else pickedIds.add(id);
+          const cardId = card.getAttribute('data-lgboom-card-id');
+          if (pickedIds.has(cardId)) pickedIds.delete(cardId);
+          else pickedIds.add(cardId);
           syncPickerOverlays();
           renderPickerDock();
           renderListSlot();
@@ -337,7 +336,8 @@ export function createPageAwareness({
         card.appendChild(box);
       }
       const checked = pickedIds.has(id);
-      box.textContent = checked ? '✓' : '';
+      const mark = checked ? '✓' : '';
+      if (box.textContent !== mark) box.textContent = mark;
       box.dataset.checked = checked ? 'true' : 'false';
       card.classList.toggle('lgboom-card-picked', checked);
     });
@@ -360,7 +360,7 @@ export function createPageAwareness({
     const cardMap = new Map();
     for (const anchor of anchors) {
       if (anchor.closest('.lgboom-btn-group, .lgboom-dy-btn-group, .lgboom-picker-dock')) continue;
-      const id = extractWorkIdFromUrl(anchor.getAttribute('href') || anchor.href, platform);
+      const id = workIdFor(anchor.getAttribute('href') || anchor.href);
       if (!id || cardMap.has(id)) continue;
       const card = findCardContainer(anchor);
       if (!card || card === document.body || card.clientHeight < 60) continue;
@@ -368,6 +368,14 @@ export function createPageAwareness({
       cardMap.set(id, card);
     }
 
+    if (platform === 'douyin') {
+      document.querySelectorAll('#waterFallScrollContainer [id^="waterfall_item_"]').forEach((card) => {
+        const id = card.id.match(/^waterfall_item_(\d{15,22})$/)?.[1];
+        if (!id || cardMap.has(id) || card.clientHeight < 60) return;
+        card.setAttribute('data-lgboom-card-id', id);
+        cardMap.set(id, card);
+      });
+    }
     const ids = [...cardMap.keys()];
     if (!ids.length) return;
     await lookupIds(ids, { force });
@@ -381,7 +389,7 @@ export function createPageAwareness({
         continue;
       }
       if (existing) {
-        existing.textContent = badgeInfo.text;
+        if (existing.textContent !== badgeInfo.text) existing.textContent = badgeInfo.text;
         existing.className = `lgboom-card-badge lgboom-card-badge--${badgeInfo.tone}`;
       } else {
         const pos = getComputedStyle(card).position;
@@ -399,11 +407,17 @@ export function createPageAwareness({
       lastUrl = currentHref;
       if (pickerActive) togglePicker(false);
     }
-    const detailId = extractWorkIdFromUrl(currentHref, platform);
+    const detailId = workIdFor(currentHref);
     if (detailId) {
-      await renderDetailSlot(detailId, { force });
+      const [, repair] = await Promise.all([
+        lookupIds([detailId], { force }),
+        readPendingRepairTarget({ noteId: detailId, platform }),
+      ]);
+      if (location.href !== currentHref) return;
+      renderDetailSlot(detailId, statusCache.get(detailId));
+      ensureRepairBanner(repair);
     } else {
-      document.querySelectorAll('.lgboom-repair-banner').forEach((el) => el.remove());
+      ensureRepairBanner(null);
       renderListSlot();
       await scanVisibleCards({ force });
     }
@@ -417,17 +431,25 @@ export function createPageAwareness({
     }, delayMs);
   }
 
+  function onStorageChange(changes, area) {
+    if (area === 'local' && changes[PENDING_REPAIR_STORAGE_KEY]) scheduleRefresh(0);
+  }
+
   function start() {
     scheduleRefresh(600);
     if (!observer && document.body) {
-      observer = new MutationObserver(() => scheduleRefresh(650));
+      observer = new MutationObserver((records) => {
+        if (location.href !== lastUrl || records.some((record) => !isAwarenessMutation(record))) scheduleRefresh(650);
+      });
       observer.observe(document.body, { childList: true, subtree: true });
+      globalThis.chrome?.storage?.onChanged?.addListener(onStorageChange);
     }
   }
 
   function destroy() {
     clearTimeout(scanTimer);
     observer?.disconnect();
+    globalThis.chrome?.storage?.onChanged?.removeListener(onStorageChange);
     observer = null;
     if (pickerActive) togglePicker(false);
   }
@@ -437,6 +459,6 @@ export function createPageAwareness({
     destroy,
     refresh,
     togglePicker,
-    getCurrentWorkId: () => extractWorkIdFromUrl(location.href, platform),
+    getCurrentWorkId: () => workIdFor(location.href),
   };
 }

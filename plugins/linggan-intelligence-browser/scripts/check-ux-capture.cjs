@@ -1,0 +1,110 @@
+// Run against an installed build with synthetic pages. All network requests are intercepted.
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const { chromium } = require('../../../apps/web/node_modules/playwright');
+
+const dir = path.resolve(process.argv[2] || 'dist');
+const xhsUrl = 'https://www.xiaohongshu.com/search_result?keyword=fixture';
+const xhsProfileUrl = 'https://www.xiaohongshu.com/user/profile/' + 'd'.repeat(24);
+const douyinUrl = 'https://www.douyin.com/search/fixture?type=general';
+const xhsIds = ['a', 'b', 'c'].map((value) => value.repeat(24));
+const douyinIds = ['1', '2', '3'].map((value) => '71234567890123456' + value);
+
+const xhsCards = xhsIds.map((id, i) => `
+  <section class="note-item" style="height: 110px">
+    <a class="cover" href="/explore/${id}" onclick="event.preventDefault(); document.body.dataset.openedWork = '${id}'">查看</a>
+    <div class="title">作品 ${i + 1}</div>
+  </section>`).join('');
+const douyinCards = douyinIds.map((id, i) => `
+  <div id="waterfall_item_${id}" style="height: 110px">图文<br>0<br>作品 ${i + 1}<br>@测试作者</div>`).join('');
+
+async function check() {
+  const ctx = await chromium.launchPersistentContext('', {
+    channel: 'chromium', headless: true, args: [
+      '--disable-extensions-except=' + dir, '--load-extension=' + dir,
+      '--host-resolver-rules=MAP * ~NOTFOUND', '--proxy-server=http://127.0.0.1:1', '--proxy-bypass-list=<-loopback>',
+    ],
+  });
+  try {
+    ctx.setDefaultTimeout(12000);
+    const pages = new Map([
+      [xhsUrl, `<div class="feeds-container">${xhsCards}</div>`],
+      [xhsProfileUrl, `<div id="userPostedFeeds">${xhsCards}</div>`],
+      [douyinUrl, `<span>综合</span><div id="waterFallScrollContainer">${douyinCards}</div>`],
+    ]);
+    await ctx.route(/^https?:/, (route) => {
+      const body = pages.get(route.request().url());
+      return body && route.request().isNavigationRequest()
+        ? route.fulfill({ contentType: 'text/html', body: '<meta charset="utf-8">' + body })
+        : route.abort();
+    });
+    const worker = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker');
+    const extension = 'chrome-extension://' + new URL(worker.url()).host;
+    const site = ctx.pages()[0];
+    await site.goto(xhsUrl);
+    const sidePanel = await ctx.newPage();
+    await sidePanel.goto(extension + '/sidepanel.html');
+    await site.bringToFront();
+    const sideButton = (name) => sidePanel.getByRole('button', { name, exact: true });
+    const clickSide = (name) => sideButton(name).evaluate((button) => button.click());
+    await clickSide('刷新');
+    await sidePanel.getByRole('heading', { name: '小红书搜索/列表页' }).waitFor();
+    await sideButton('批量作品').waitFor();
+    await sideButton('批量评论').waitFor();
+
+    const pick = site.getByRole('button', { name: '卡片挑选', exact: true });
+    const button = await pick.elementHandle();
+    await button.focus();
+    // A normal platform rerender must not replace the focused control when its state is unchanged.
+    await site.evaluate(() => document.body.appendChild(document.createElement('p')));
+    await site.waitForTimeout(1500);
+    assert.equal(await button.evaluate((el) => document.activeElement === el && el.isConnected), true);
+
+    await pick.click();
+    await site.locator(`[data-lgboom-card-id="${xhsIds[2]}"] .lgboom-picker-check`).click();
+    await site.getByRole('button', { name: '采评论', exact: true }).click();
+    await site.waitForFunction((id) => document.body.dataset.openedWork === id, xhsIds[2]);
+    // The site only records the attempted navigation. Pause/stop before leaving the fixture.
+    await clickSide('暂停');
+    await sideButton('继续').waitFor();
+    await clickSide('继续');
+    await clickSide('停止');
+    await sideButton('停止').waitFor({ state: 'hidden' });
+
+    await site.goto(xhsProfileUrl);
+    await clickSide('刷新');
+    await sidePanel.getByRole('heading', { name: '小红书博主页' }).waitFor();
+    await sideButton('采集博主').waitFor();
+    await sideButton('批量作品').waitFor();
+
+    // Start in the side panel itself, then issue task controls before the start receipt finishes.
+    await clickSide('批量作品');
+    await site.getByRole('textbox', { name: /作品数/ }).fill('1');
+    await site.getByRole('button', { name: '开始采集', exact: true }).click();
+    await site.waitForFunction((id) => document.body.dataset.openedWork === id, xhsIds[0]);
+    assert.ok(await sideButton('批量作品').isDisabled());
+    await clickSide('暂停');
+    await clickSide('继续');
+    await clickSide('停止');
+    await sideButton('停止').waitFor({ state: 'hidden' });
+
+    await site.goto(douyinUrl);
+    await clickSide('刷新');
+    await sidePanel.getByRole('heading', { name: '抖音搜索结果页' }).waitFor();
+    await site.getByRole('button', { name: '卡片挑选', exact: true }).click();
+    await site.locator(`[data-lgboom-card-id="${douyinIds[2]}"] .lgboom-picker-check`).click();
+    await site.getByRole('button', { name: '采作品', exact: true }).click();
+    await site.getByText(/已保存 1 条作品摘要/).first().waitFor();
+    const statuses = await sidePanel.evaluate(async (noteIds) => {
+      const res = await chrome.runtime.sendMessage({ action: 'lingganLookupLocalStatus', noteIds, platform: 'douyin' });
+      return res.statuses;
+    }, douyinIds);
+    assert.deepEqual(Object.keys(statuses), [douyinIds[2]]);
+    assert.equal(statuses[douyinIds[2]].seedOnly, true);
+    console.log('PASS 卡片挑选、侧边栏任务控制、焦点保留');
+  } finally {
+    await ctx.close();
+  }
+}
+
+check().catch((error) => { console.error(error); process.exitCode = 1; });

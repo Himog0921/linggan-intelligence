@@ -518,3 +518,22 @@ test('manual search decodes the displayed keyword and counts candidates before s
   assert.equal(savedResult.context.candidateCount, 2);
   assert.equal(savedResult.context.batchSelectionMode, 'search_order');
 });
+
+test('preset detail reads the requested work with comments disabled while standalone detail keeps its default', async (t) => {
+  const calls = [];
+  globalThis.window = { location: new URL('https://www.xiaohongshu.com/explore/note_1'), document: {} };
+  globalThis.document = window.document;
+  t.after(() => { delete globalThis.window; delete globalThis.document; });
+  const { controller } = createControllerHarness({ collectNote: async (_win, options) => {
+    calls.push(options);
+    return { noteId: 'note_1', lingganDelivery: { delivery: 'local' } };
+  } });
+  const click = (params) => controller.handleButtonClick({
+    target: { closest: () => ({ dataset: { action: 'collectNote', params: JSON.stringify(params) } }) },
+  });
+  assert.equal((await click({ expectedContentId: 'note_1', includeComments: false })).success, true);
+  assert.equal((await click({})).success, true);
+  assert.equal(calls[0].expectedNoteId, 'note_1');
+  assert.equal(calls[0].includeComments, false);
+  assert.equal(calls[1].includeComments, undefined);
+});

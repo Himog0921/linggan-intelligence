@@ -58,12 +58,13 @@ function accountId(platform) {
   return observeXhsAccountFromDocument(document)?.rawPlatformAccountId || '';
 }
 
-async function lookupCollectedMap(ids = []) {
+async function lookupCollectedMap(ids, platform) {
   if (!ids.length || !globalThis.chrome?.runtime?.sendMessage) return {};
   try {
     const res = await chrome.runtime.sendMessage({
       action: LINGGAN_RUNTIME_ACTION.LOOKUP_LOCAL_STATUS,
       noteIds: ids,
+      platform,
     });
     return res?.success && res.statuses ? res.statuses : {};
   } catch {
@@ -76,10 +77,10 @@ async function chooseIds(candidates, { platform, taskType, dialog, settings, pag
   if (pending) {
     ids = pending;
   } else if (Array.isArray(settings.pickedIds) && settings.pickedIds.length > 0) {
-    ids = settings.pickedIds.filter((id) => candidates.has(id));
+    ids = [...new Set(settings.pickedIds)];
   } else if (settings.reviewTargets) {
     if (!ids.length) throw new Error(settings.topByLikes ? '当前未找到显示点赞数的作品，请改用页面顺序。' : '当前未找到作品，请加载列表后重试。');
-    const localStatuses = await lookupCollectedMap(ids);
+    const localStatuses = await lookupCollectedMap(ids, platform);
     const first = candidates.values().next().value;
     const fields = [{ name: 'links', type: 'textarea', label: '按链接或分享文案筛选当前名单（填写后以链接为准）' }];
     for (const [id, row] of candidates) {
@@ -172,5 +173,6 @@ export async function manualSettings(platform, taskType, dialog, configure) {
     await localExecutionStore.updateById(runId, { manualScope, targetIds: ids, itemsPlanned: ids.length });
     return ids.map(id => candidates.get(id));
   }
-  return { ...settings, selectTargets };
+  const pickedIds = settings.pickedIds?.length ? (resume ? pending : settings.pickedIds) : undefined;
+  return { ...settings, pickedIds, selectTargets };
 }

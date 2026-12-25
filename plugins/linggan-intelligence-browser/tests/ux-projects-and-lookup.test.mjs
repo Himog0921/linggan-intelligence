@@ -2,6 +2,8 @@ import 'fake-indexeddb/auto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import db from '../src/db/index.js';
+import { commentStore } from '../src/db/commentStore.js';
+import { formatNoteMarkdown } from '../src/shared/markdownExport.js';
 import { projectStore } from '../src/db/projectStore.js';
 import { lookupLocalNoteStatuses, getNoteAggregate, getResumableManualRuns, dismissResumableRun } from '../src/db/libraryLookup.js';
 import { createBackup, parseBackup, restoreLibrary } from '../src/db/libraryBackup.js';
@@ -104,4 +106,67 @@ test('getResumableManualRuns finds unfinished batches and dismisses cleanly', as
   await dismissResumableRun('run_1');
   const after = await getResumableManualRuns();
   assert.equal(after.length, 0);
+});
+
+test('the work dossier exports only that work’s observations and latest comments', async () => {
+  await resetDb();
+  await db.notes.put({ noteId: 'work_a', platform: 'xhs', title: '作品 A' });
+  await db.observations.bulkAdd([
+    { noteId: 'work_a', kind: 'comments', addedIds: ['from_a'] },
+    { noteId: 'work_b', kind: 'comments', addedIds: ['from_b'] },
+    { noteId: 'work_b', kind: 'metrics', values: { likes: 900 } },
+  ]);
+  const dossier = await getNoteAggregate('work_a');
+  assert.deepEqual(dossier.observations.map((row) => row.noteId), ['work_a']);
+  assert.deepEqual(dossier.latestAddedCommentIds, ['from_a']);
+  assert.doesNotMatch(formatNoteMarkdown(dossier), /900/);
+});
+
+test('a failed comment read retains known work data without reporting zero comments or gaps', async (t) => {
+  await resetDb();
+  await db.notes.put({ noteId: 'work_a', platform: 'xhs', title: '作品 A' });
+  t.mock.method(commentStore, 'getByNoteId', async () => { throw new Error('read failed'); });
+  const { work_a: status } = await lookupLocalNoteStatuses(['work_a']);
+  assert.equal(status.collected, true);
+  assert.equal(status.storedCommentCount, null);
+  assert.equal(status.replyGapCount, null);
+
+  const dossier = await getNoteAggregate('work_a');
+  assert.equal(dossier.note.title, '作品 A');
+  assert.equal(dossier.comments, null);
+  assert.equal(dossier.gaps, null);
+  assert.match(formatNoteMarkdown(dossier), /评论记录暂不可读/);
+});
+
+test('Douyin page lookups use the existing prefixed work key while retaining the requested ID', async () => {
+  await resetDb();
+  const id = '7123456789012345678';
+  await db.notes.put({ noteId: `dy_${id}`, platform: 'douyin', title: '抖音作品' });
+  const statuses = await lookupLocalNoteStatuses([id], { platform: 'douyin' });
+  assert.equal(statuses[id]?.collected, true);
+  const dossier = await getNoteAggregate(id, { platform: 'douyin' });
+  assert.equal(dossier.note.title, '抖音作品');
+});
+
+test('legacy work exports keep an unknown comment count and the original relative time', async () => {
+  await resetDb();
+  await db.notes.put({ noteId: 'old', platform: 'xhs', publicCommentCountKnown: false,
+    publicCommentCount: 0, comments: null, publishedAtText: '昨天 12:34' });
+  const { old } = await lookupLocalNoteStatuses(['old']);
+  assert.equal(old.pageCommentCount, null);
+  const markdown = formatNoteMarkdown(await getNoteAggregate('old'));
+  assert.match(markdown, /评论 未知/);
+  assert.match(markdown, /平台显示 昨天 12:34/);
+  assert.doesNotMatch(markdown, /1970/);
+});
+
+test('a completed newer run supersedes the old resume entry for the same page', async () => {
+  await resetDb();
+  const manualScope = { page: 'https://www.xiaohongshu.com/search_result?keyword=example', ids: ['work-a'] };
+  await db.collectionRuns.bulkPut([
+    { collectionRunId: 'older', platform: 'xhs', taskType: 'batchNotes', startedAt: 1, status: 'failed', manualScope },
+    { collectionRunId: 'latest', platform: 'xhs', taskType: 'batchNotes', startedAt: 2, status: 'done', manualScope,
+      resumeCheckpoint: { resultStatuses: [{ targetId: 'work-a', ok: true, collectionState: 'complete' }] } },
+  ]);
+  assert.deepEqual(await getResumableManualRuns(), []);
 });

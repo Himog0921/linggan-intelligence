@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import test from 'node:test';
+import { capturePresetNotice } from '../src/shared/capturePresets.js';
 
 import { createPopupStartupBoundary, popupPluginVersionLabel, popupStartupRecovery } from '../src/popup/startupRecovery.js';
 
@@ -59,6 +60,7 @@ function executeFirstPopupRender(source, runtimeNotice) {
   const modules = {
     react,
     '../extensionPublicPath.js': {},
+    '../shared/capturePresets.js': { capturePresetNotice },
     '../shared/constants.js': { MSG: { GET_STATS: 'GET_STATS' }, COMMENT_DEPTH_MODE: { ALL_REPLIES: 'all_replies', TWO_LEVEL: 'two_level' } },
     '../linggan/adapter.js': { formatLingganRuntimeNotice: runtimeNotice },
     '../linggan/browserConfig.js': { PUBLIC_BROWSER_ORIGIN: '' },

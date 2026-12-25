@@ -1,4 +1,6 @@
 import { douyinExecutionUrl } from './douyinExecutionTarget.js';
+import db from '../db/index.js';
+import { isNoteSeed } from '../db/recordNormalization.js';
 import { handleLibraryRequest, libraryStats } from '../db/library.js';
 import {
   lookupLocalNoteStatuses,
@@ -8,6 +10,7 @@ import {
 } from '../db/libraryLookup.js';
 import { handleProjectsAction } from '../db/projectStore.js';
 import { savePendingRepairTarget } from '../shared/capturePresets.js';
+import { pageWorkId, platformWorkId } from '../shared/targetIdentity.js';
 import { packageContentDetail } from './producerRuntime.js';
 import {
   LINGGAN_LOCAL_ORIGIN,
@@ -330,7 +333,7 @@ async function queueCapturePackage({ taskSpec, capturePackage, idempotencyKey = 
   // The capture boundary ends once the durable browser outbox has accepted this envelope.
   // Network delivery happens behind it so a slow or unavailable Linggan service never holds
   // the page-side capture path hostage.
-  void flushLocalOutbox();
+  void flushLocalOutbox().catch(() => {});
   return {
     success: true,
     queued: true,
@@ -1934,11 +1937,11 @@ chrome.runtime.onMessage.addListener((message = {}, sender, sendResponse) => {
     }
     if (action === LINGGAN_RUNTIME_ACTION.GET_STATS) return { success: true, statsState: 'local', ...await libraryStats() };
     if (action === LINGGAN_RUNTIME_ACTION.LOOKUP_LOCAL_STATUS) {
-      const statuses = await lookupLocalNoteStatuses(Array.isArray(message.noteIds) ? message.noteIds : []);
+      const statuses = await lookupLocalNoteStatuses(Array.isArray(message.noteIds) ? message.noteIds : [], { platform: message.platform });
       return { success: true, statuses };
     }
     if (action === LINGGAN_RUNTIME_ACTION.GET_NOTE_AGGREGATE) {
-      const data = await getNoteAggregate(message.noteId);
+      const data = await getNoteAggregate(message.noteId, { platform: message.platform });
       return { success: true, data };
     }
     if (action === LINGGAN_RUNTIME_ACTION.GET_RESUMABLE_RUNS) {
@@ -1970,7 +1973,7 @@ chrome.runtime.onMessage.addListener((message = {}, sender, sendResponse) => {
         ? `https://www.douyin.com/video/${encodeURIComponent(saved.noteId)}`
         : `https://www.xiaohongshu.com/explore/${encodeURIComponent(saved.noteId)}`);
       const existingTabs = await chrome.tabs.query({}).catch(() => []);
-      const matchedTab = existingTabs.find((t) => String(t.url || '').includes(saved.noteId));
+      const matchedTab = existingTabs.find((t) => pageWorkId(t.url, saved.platform) === saved.noteId);
       if (matchedTab?.id) {
         await chrome.tabs.update(matchedTab.id, { active: true });
         if (matchedTab.windowId) await chrome.windows.update(matchedTab.windowId, { focused: true }).catch(() => {});
@@ -1983,41 +1986,52 @@ chrome.runtime.onMessage.addListener((message = {}, sender, sendResponse) => {
       if (PUBLIC_BROWSER_ORIGIN) {
         return { success: false, message: '正式工位只交付 Intelligence 派发的任务。' };
       }
-      const notes = Array.isArray(message.notes) ? message.notes : [];
-      if (!notes.length) return { success: false, message: '请先勾选要推送的作品。' };
+      const noteIds = Array.isArray(message.noteIds) ? [...new Set(message.noteIds)] : [];
+      if (!noteIds.length) return { success: false, message: '请先勾选要推送的作品。' };
       let queued = 0;
+      let existing = 0;
       const rejected = [];
-      for (const note of notes) {
+      for (const noteId of noteIds) {
         try {
-          const notePlatform = note?.platform === 'douyin' ? 'douyin' : 'xhs';
-          const contentExternalId = String(note?.noteId || '').trim();
-          if (!contentExternalId) throw new Error('missing_note_id');
+          const note = await db.notes.get(noteId);
+          if (!note) throw new Error('本机找不到该作品。');
+          if (isNoteSeed(note)) throw new Error('该作品只有摘要，请先采集详情。');
+          const notePlatform = note.platform === 'douyin' ? 'douyin' : 'xhs';
+          const contentExternalId = platformWorkId(note.platformContentId || note.noteId, notePlatform);
+          const collectedAt = note.collectedAt ?? note.createdAt;
+          const captureTime = new Date(collectedAt);
+          if (!collectedAt || !Number.isFinite(captureTime.getTime())) throw new Error('缺少该作品的原始采集时间。');
+          const timestamp = captureTime.toISOString();
+          const idempotencyKey = `dashboard-note-sync:${notePlatform}:${contentExternalId}:${captureTime.getTime()}`;
+          const previous = await localProducerOutbox.getByIdempotencyKey(idempotencyKey);
+          if (previous) {
+            if (previous.status === 'terminal') throw new Error('本次记录交付失败，请重新采集后推送。');
+            existing += 1;
+            continue;
+          }
           const taskSpec = createTaskSpec({
             source: 'manual',
             platform: notePlatform,
             pageType: 'content_detail',
             target: { contentExternalId },
-            surface: 'dashboard_selective_sync',
             capabilitiesRequested: ['content_detail'],
             maximumQuota: 1,
-            commentLimit: 'not_requested',
-            acquireMedia: 'not_requested',
-            riskPolicy: 'local_trusted_user_initiated',
             stopConditions: ['manual_stop', 'maximum_quota'],
           });
-          const capturePackage = packageContentDetail({ platform: notePlatform, note });
-          await queueCapturePackage({
-            taskSpec,
-            capturePackage,
-            idempotencyKey: `dashboard-note-sync:${notePlatform}:${contentExternalId}:${note.collectedAt || note.createdAt || ''}`,
+          const capturePackage = packageContentDetail({
+            platform: notePlatform,
+            note: { ...note, noteId: contentExternalId },
+            observedAt: timestamp,
+            capturedAt: timestamp,
           });
+          await queueCapturePackage({ taskSpec, capturePackage, idempotencyKey });
           queued += 1;
-        } catch (err) {
-          rejected.push({ noteId: note?.noteId || '', reason: String(err?.message || err) });
+        } catch (error) {
+          rejected.push({ noteId, reason: error.message });
         }
       }
       void refreshActionBadge().catch(() => {});
-      return { success: true, queued, rejected };
+      return { success: true, queued, existing, rejected };
     }
     return { success: false, code: 'linggan_runtime_action_unavailable', message: '该界面动作没有 Linggan Runtime 合同，因此没有执行任何采集或写入。' };
   }).then(sendResponse).catch((error) => {

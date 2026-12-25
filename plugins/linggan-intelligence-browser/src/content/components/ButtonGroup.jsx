@@ -113,6 +113,7 @@ function ButtonGroup({
   compact = false,
   brandVariant = 'logo',
   floatingKey = '',
+  awarenessKey = floatingKey,
   containerStyle = {},
   brandStyle = {},
   buttonStyle = {},
@@ -471,9 +472,9 @@ function ButtonGroup({
           </button>
         );
       })}
-      {isFloating && (
+      {awarenessKey && (
         <div
-          data-lgboom-awareness-slot={floatingKey}
+          data-lgboom-awareness-slot={awarenessKey}
           style={{
             width: '100%',
             display: 'flex',

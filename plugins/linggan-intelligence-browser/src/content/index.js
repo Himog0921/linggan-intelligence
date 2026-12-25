@@ -21,6 +21,7 @@ import { initThemeManager } from '../themes/themeManager.js';
 import { createXhsPageController } from './xhsPageController.js';
 import { isContextValid, reportDone, sendToBackground } from '../shared/messaging.js';
 import { extractNoteId } from '../shared/utils.js';
+import { localNoteId } from '../shared/targetIdentity.js';
 import { createLingganContentRuntime } from '../linggan/contentRuntimeAdapter.js';
 import { packageContentDetail } from '../linggan/producerRuntime.js';
 import { LINGGAN_RUNTIME_ACTION } from '../linggan/runtimeActions.js';
@@ -43,7 +44,7 @@ import { registerCollectorReceiptSink } from '../runtime/collectorReceiptSink.js
 import { createNoteMediaDownloadService } from './noteMediaDownload.js';
 import { noteStore } from '../db/noteStore.js';
 import { createPageAwareness } from './pageAwareness.js';
-import { getPresetById, readActiveProjectId } from '../shared/capturePresets.js';
+import { capturePresetNotice, getPresetById, readActiveProjectId, runCapturePreset } from '../shared/capturePresets.js';
 
 
 function platform() {
@@ -60,7 +61,7 @@ let activeDouyinAdapter = null;
 let pageAwareness = null;
 
 async function assignActiveProjectIfSelected(noteId) {
-  const cleanId = String(noteId || '').trim();
+  const cleanId = localNoteId(noteId, platform());
   if (!cleanId) return;
   const projectId = await readActiveProjectId();
   if (!projectId) return;
@@ -70,55 +71,56 @@ async function assignActiveProjectIfSelected(noteId) {
   }, { timeoutMs: 4000 }).catch(() => {});
 }
 
-async function runCapturePresetOnPage(presetId = 'quick_archive') {
-  const preset = getPresetById(presetId);
-  const currentPlatform = platform();
-  if (preset.steps.includes('comment_images')) {
-    const res = await dispatchProducerRuntimeAction(LINGGAN_RUNTIME_ACTION.ACQUIRE_COMMENT_MEDIA, {
-      maxTotal: preset.commentLimit,
-      commentDepthMode: preset.commentDepthMode,
-      triggerSource: 'popup_manual',
-    });
-    void pageAwareness?.refresh({ force: true });
-    return res;
-  }
+async function runCapturePresetOnPage(presetId) {
+  const workId = pageAwareness?.getCurrentWorkId();
+  if (!workId) return { success: false, message: '请先打开作品详情页。' };
 
-  let detailResult = null;
-  if (preset.steps.includes('content_detail')) {
-    detailResult = await dispatchProducerRuntimeAction(LINGGAN_RUNTIME_ACTION.COLLECT_CURRENT_CONTENT, {
-      triggerSource: 'popup_manual',
-    });
-    const workId = pageAwareness?.getCurrentWorkId?.();
-    if (workId) void assignActiveProjectIfSelected(workId);
-  }
-  if (preset.steps.includes('media_dialog')) {
-    void dispatchProducerRuntimeAction(LINGGAN_RUNTIME_ACTION.OPEN_MEDIA_DIALOG, {});
-  }
-  if (preset.steps.includes('comments')) {
-    const commentResult = await dispatchProducerRuntimeAction(LINGGAN_RUNTIME_ACTION.COLLECT_CURRENT_COMMENTS, {
+  const result = await runCapturePreset(presetId, async (step, preset) => {
+    if (pageAwareness.getCurrentWorkId() !== workId) {
+      return { success: false, state: 'target_changed', message: '作品已切换，请回到原页重试。' };
+    }
+    const options = {
+      expectedContentId: workId,
+      includeComments: false,
       maxTotal: preset.commentLimit,
-      maxSubComments: preset.commentDepthMode === COMMENT_DEPTH_MODE.ALL_REPLIES ? 0 : undefined,
       commentDepthMode: preset.commentDepthMode,
-      expectedContentId: currentPlatform === 'douyin' ? pageAwareness?.getCurrentWorkId?.() : undefined,
       triggerSource: 'popup_manual',
-    });
-    void pageAwareness?.refresh({ force: true });
-    return commentResult || detailResult;
-  }
-  void pageAwareness?.refresh({ force: true });
-  return detailResult || { success: true, state: 'preset_completed' };
+    };
+    switch (step) {
+      case 'content_detail': {
+        const detail = await dispatchProducerRuntimeAction(LINGGAN_RUNTIME_ACTION.COLLECT_CURRENT_CONTENT, options);
+        if (detail?.success) void assignActiveProjectIfSelected(workId);
+        return detail;
+      }
+      case 'media_dialog': {
+        const note = await noteStore.getById(localNoteId(workId, platform()));
+        if (!note) return { success: false, state: 'media_unavailable' };
+        const selection = await showMediaDownloadDialog(note);
+        if (!selection) return { success: false, state: 'cancelled' };
+        if (pageAwareness.getCurrentWorkId() !== workId) return { success: false, state: 'target_changed' };
+        const summary = await manualMediaDownloadService.downloadNoteMediaFromRecord(note, { mediaTypes: selection.mediaTypes });
+        return { success: summary.success > 0 && !summary.failed, state: 'media_download_finished', summary };
+      }
+      case 'comments':
+        return dispatchProducerRuntimeAction(LINGGAN_RUNTIME_ACTION.COLLECT_CURRENT_COMMENTS, options);
+      case 'comment_images':
+        return dispatchProducerRuntimeAction(LINGGAN_RUNTIME_ACTION.ACQUIRE_COMMENT_MEDIA, options);
+    }
+  });
+  void pageAwareness.refresh({ force: true });
+  return result;
 }
 
 async function startRepairFromBanner(repair) {
   if (!repair?.rootCommentId) return;
-  const currentPlatform = platform();
-  await dispatchProducerRuntimeAction(LINGGAN_RUNTIME_ACTION.COLLECT_CURRENT_COMMENTS, {
+  const result = await dispatchProducerRuntimeAction(LINGGAN_RUNTIME_ACTION.COLLECT_CURRENT_COMMENTS, {
     repairRoot: repair.rootCommentId,
-    expectedContentId: currentPlatform === 'douyin' ? repair.noteId : undefined,
+    expectedContentId: repair.noteId,
     maxTotal: 0,
     commentDepthMode: COMMENT_DEPTH_MODE.ALL_REPLIES,
     triggerSource: 'popup_manual',
   });
+  if (!result?.success) throw new Error(result?.message || '补采未启动，请回到原作品后重试。');
   void pageAwareness?.refresh({ force: true });
 }
 
@@ -129,12 +131,13 @@ async function startPickedBatchFromPage(kind, ids = []) {
   const action = kind === 'comments'
     ? LINGGAN_RUNTIME_ACTION.START_BATCH_COMMENTS
     : LINGGAN_RUNTIME_ACTION.START_BATCH_CONTENT;
-  await dispatchProducerRuntimeAction(action, {
+  const result = await dispatchProducerRuntimeAction(action, {
     mode,
     count: ids.length,
     pickedIds: ids,
     triggerSource: 'popup_manual',
   });
+  if (!result?.success) throw new Error(result?.message || '没有启动所选作品的采集，请核对当前名单。');
   void pageAwareness?.refresh({ force: true });
 }
 
@@ -143,9 +146,10 @@ function startPageAwarenessEngine() {
   pageAwareness = createPageAwareness({
     platform: platform(),
     onRunPreset: (presetId) => {
-      void runCapturePresetOnPage(presetId).catch((err) => {
-        showToast(String(err?.message || '配方执行失败'), 'warning');
-      });
+      void runCapturePresetOnPage(presetId).then((result) => {
+        const notice = capturePresetNotice(result, getPresetById(presetId).label);
+        showToast(notice.message, notice.tone);
+      }).catch((err) => showToast(String(err?.message || '配方执行失败'), 'warning'));
     },
     onStartRepair: (repair) => {
       void startRepairFromBanner(repair).catch((err) => {
@@ -184,11 +188,11 @@ function activatePassiveCommentCaptureForDispatchedTab() {
 }
 activatePassiveCommentCaptureForDispatchedTab();
 
-async function collectCurrentXhsDetailPackage(...args) {
+async function collectCurrentXhsDetailPackage(wd, options = {}) {
   // A direct detail request carries its attached comments in the same logical package.
   // The bridge remains task-triggered rather than becoming an always-on page observer.
-  ensureXhsCommentApiBridge();
-  const result = await collectXhsNoteDetailPackage(...args);
+  if (options.includeComments !== false) ensureXhsCommentApiBridge();
+  const result = await collectXhsNoteDetailPackage(wd, options);
   return result.note;
 }
 
@@ -547,6 +551,7 @@ async function dispatchProducerRuntimeAction(action, message) {
     count: message.count,
     pickedIds: message.pickedIds,
     repairRoot: message.repairRoot,
+    includeComments: message.includeComments,
     topByLikes: message.topByLikes,
     searchFilters: message.searchFilters,
     commentLimit: message.commentLimit,
@@ -656,7 +661,7 @@ chrome.runtime.onMessage.addListener((message = {}, _sender, sendResponse) => {
   ].includes(action)) {
     dispatchProducerRuntimeAction(action, message)
       .then((result) => {
-        if (!message.taskSpec && action === LINGGAN_RUNTIME_ACTION.COLLECT_CURRENT_CONTENT) {
+        if (!message.taskSpec && result?.success && action === LINGGAN_RUNTIME_ACTION.COLLECT_CURRENT_CONTENT) {
           const workId = pageAwareness?.getCurrentWorkId?.();
           if (workId) void assignActiveProjectIfSelected(workId);
         }

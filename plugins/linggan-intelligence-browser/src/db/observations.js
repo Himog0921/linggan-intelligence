@@ -156,4 +156,7 @@ export async function forgetComment(row) {
     });
 }
 
-export const readObservations = () => db.observations.orderBy('id').reverse().toArray();
+export function readObservations({ noteId } = {}) {
+  const records = noteId ? db.observations.where('noteId').equals(noteId) : db.observations.orderBy('id');
+  return records.reverse().toArray();
+}

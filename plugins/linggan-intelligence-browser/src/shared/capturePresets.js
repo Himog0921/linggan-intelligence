@@ -1,4 +1,5 @@
 import { COMMENT_DEPTH_MODE } from './constants.js';
+import { platformWorkId } from './targetIdentity.js';
 
 export const PRESET_STORAGE_KEY = 'linggan.ux.capturePreset';
 export const ACTIVE_PROJECT_STORAGE_KEY = 'linggan.ux.activeProjectId';
@@ -11,7 +12,7 @@ export const CAPTURE_PRESETS = [
     label: '快速收档',
     shortLabel: '快收',
     description: '详情 + 30 评',
-    steps: ['content_detail'],
+    steps: ['content_detail', 'comments'],
     commentLimit: 30,
     commentDepthMode: COMMENT_DEPTH_MODE.TWO_LEVEL,
     includeMediaDialog: false,
@@ -50,6 +51,43 @@ export const CAPTURE_PRESETS = [
 
 export function getPresetById(id) {
   return CAPTURE_PRESETS.find((item) => item.id === id) || CAPTURE_PRESETS[0];
+}
+
+export async function runCapturePreset(presetId, runStep) {
+  const preset = getPresetById(presetId);
+  const outcomes = {};
+  let stopped = false;
+  for (const step of preset.steps) {
+    if (stopped || (step === 'media_dialog' && !outcomes.content_detail?.success)) {
+      outcomes[step] = { success: false, state: 'not_started' };
+      continue;
+    }
+    try {
+      outcomes[step] = (await runStep(step, preset)) || { success: false, state: 'page_action_receipt_missing' };
+    } catch (error) {
+      outcomes[step] = { success: false, state: 'page_read_failed', message: error.message };
+    }
+    stopped = ['blocked', 'stopped', 'target_changed', 'context_invalid'].includes(outcomes[step].state);
+  }
+  const results = Object.values(outcomes);
+  const succeeded = results.filter((result) => result.success === true);
+  const success = succeeded.length === results.length && !results.some((result) => result.state === 'page_read_partial');
+  const started = succeeded.some((result) => result.state === 'page_read_started');
+  const state = success ? (started ? 'preset_started' : 'preset_completed')
+    : (succeeded.length > 0 ? 'preset_partial' : 'preset_failed');
+  return { success, state, outcomes };
+}
+
+export function capturePresetNotice(result, label) {
+  if (result?.state === 'preset_started') return { tone: 'info', message: `已启动「${label}」，请在原页查看进度。` };
+  if (result?.state === 'preset_completed') return { tone: 'success', message: `已完成「${label}」。` };
+  if (result?.state === 'preset_partial') {
+    const names = { content_detail: '作品详情', comments: '评论', media_dialog: '媒体', comment_images: '评论配图' };
+    const missing = Object.entries(result.outcomes).filter(([, outcome]) => !outcome.success || outcome.state === 'page_read_partial').map(([step]) => names[step]);
+    return { tone: 'warning', message: `「${label}」部分未完成：${missing.join('、')}。请在原页查看其余步骤。` };
+  }
+  const failure = Object.values(result?.outcomes || {}).find((outcome) => outcome.message);
+  return { tone: 'warning', message: failure?.message || result?.message || `「${label}」未完成，请在原页重试。` };
 }
 
 export async function readActivePresetId(storage = globalThis.chrome?.storage?.local) {
@@ -102,7 +140,7 @@ export function buildPendingRepairTarget({
   rootSnippet = '',
   missing = null,
 } = {}) {
-  const cleanNoteId = String(noteId || '').trim();
+  const cleanNoteId = platformWorkId(noteId, platform);
   const cleanRootId = String(rootCommentId || '').trim();
   if (!cleanNoteId || !cleanRootId) return null;
   return {
@@ -128,14 +166,16 @@ export async function savePendingRepairTarget(target, storage = globalThis.chrom
   return built;
 }
 
-export async function readPendingRepairTarget({ noteId = '', now = Date.now(), storage = globalThis.chrome?.storage?.local } = {}) {
+export async function readPendingRepairTarget({ noteId = '', platform, now = Date.now(), storage = globalThis.chrome?.storage?.local } = {}) {
   try {
     const res = await storage?.get?.(PENDING_REPAIR_STORAGE_KEY);
     const target = res?.[PENDING_REPAIR_STORAGE_KEY];
     if (!target || typeof target !== 'object') return null;
     if (!target.createdAt || now - Number(target.createdAt) > REPAIR_TTL_MS) return null;
-    if (noteId && String(target.noteId) !== String(noteId)) return null;
-    return target;
+    if (platform && platform !== target.platform) return null;
+    const targetId = platformWorkId(target.noteId, target.platform);
+    if (noteId && platformWorkId(noteId, target.platform) !== targetId) return null;
+    return { ...target, noteId: targetId };
   } catch {
     return null;
   }

@@ -797,6 +797,7 @@ export function visibleProfileCards(links) {
 
 export async function discoverDouyinBatchTargets({
   manualCards = false,
+  pickedIds,
   maxCount = 20,
   topByLikes = false,
   shouldStop = () => false,
@@ -804,7 +805,18 @@ export async function discoverDouyinBatchTargets({
 } = {}) {
   const page = detectDouyinPageType();
   const searchContext = detectDouyinSearchBatchContext();
-  const searchTabType = getDouyinSearchTabType();
+  if (pickedIds?.length) {
+    if (detectDouyinSecurityChallenge()) throw createDouyinSecurityChallengeError();
+    if (pickedIds.length > maxCount) throw new Error(`本次最多采集 ${maxCount} 篇，请减少勾选。`);
+    const picked = new Set(pickedIds);
+    const links = document.querySelectorAll('a[href*="/video/"], a[href*="/note/"]');
+    const cards = visibleProfileCards(links);
+    if (searchContext.stableSearchList) {
+      cards.push(...visibleWaterfall(document.querySelectorAll('#waterFallScrollContainer [id^="waterfall_item_"]'), searchContext.keyword));
+      return cards.filter((card) => picked.has(card.awemeId));
+    }
+    return cards.filter((card) => picked.has(card.awemeId)).map((card) => ({ ...card, cardOnly: false }));
+  }
   if (searchContext.stableSearchList) {
     if (manualCards && !detectDouyinSecurityChallenge()) {
       const cards = visibleWaterfall(document.querySelectorAll('#waterFallScrollContainer [id^="waterfall_item_"]'), searchContext.keyword);

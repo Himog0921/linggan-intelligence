@@ -1,3 +1,4 @@
+import { notePublicCommentCount } from '../../db/recordNormalization.js';
 import React from 'react';
 import { site } from '../libraryReview.js';
 import { normalizeUrl, truncate } from '../utils.js';
@@ -62,7 +63,7 @@ export default function GalleryView({
               <div className="ux-gallery-metrics ux-num">
                 <span>赞 {formatMetric(item.likes)}</span>
                 <span>藏 {formatMetric(item.collects)}</span>
-                <span>评 {formatMetric(item.publicCommentCount ?? item.comments)}</span>
+                <span>评 {formatMetric(notePublicCommentCount(item))}</span>
               </div>
               {(project || (meta?.tags?.length > 0)) && (
                 <div className="ux-gallery-tags">

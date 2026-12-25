@@ -1,3 +1,5 @@
+import { notePublicCommentCount } from '../db/recordNormalization.js';
+import { parseObservedCount } from '../shared/utils.js';
 import { LibraryPanel } from './LibraryPanel.jsx';
 import { ObservationHistory } from "./ObservationHistory.jsx";
 import { assetsFor, manifestRow, retryCommentImage } from './mediaManifest.js';
@@ -361,17 +363,13 @@ export default function App() {
       return true;
     });
     if (sortByTime === 'likes_desc') {
-      return [...result].sort((a, b) => (Number.isFinite(Number(b.likes)) ? Number(b.likes) : -1) - (Number.isFinite(Number(a.likes)) ? Number(a.likes) : -1));
+      return [...result].sort((a, b) => (parseObservedCount(b.likes) ?? -1) - (parseObservedCount(a.likes) ?? -1));
     }
     if (sortByTime === 'collects_desc') {
-      return [...result].sort((a, b) => (Number.isFinite(Number(b.collects)) ? Number(b.collects) : -1) - (Number.isFinite(Number(a.collects)) ? Number(a.collects) : -1));
+      return [...result].sort((a, b) => (parseObservedCount(b.collects) ?? -1) - (parseObservedCount(a.collects) ?? -1));
     }
     if (sortByTime === 'comments_desc') {
-      return [...result].sort((a, b) => {
-        const ca = a.publicCommentCount ?? a.comments;
-        const cb = b.publicCommentCount ?? b.comments;
-        return (Number.isFinite(Number(cb)) ? Number(cb) : -1) - (Number.isFinite(Number(ca)) ? Number(ca) : -1);
-      });
+      return [...result].sort((a, b) => (notePublicCommentCount(b) ?? -1) - (notePublicCommentCount(a) ?? -1));
     }
     return sortByCreatedAt(result, sortByTime);
   }, [allData, searchKeyword, filterPlatform, filterSource, filterType, filterDate, sortByTime, currentTab, activeProject, smartFilter, noteMetaMap, projectMap]);
@@ -619,19 +617,17 @@ export default function App() {
     await withBusyAction('pushNotes', async () => {
       const res = await chrome.runtime.sendMessage({
         action: LINGGAN_RUNTIME_ACTION.SYNC_NOTES_TO_LINGGAN,
-        notes: list,
+        noteIds: list.map((note) => note.noteId),
       });
       if (!res?.success) {
         showNotice(res?.message || '推送失败。', 'warning');
         return;
       }
-      const rejectedCount = res.rejected?.length || 0;
-      showNotice(
-        rejectedCount
-          ? `已推送 ${res.queued} 篇，${rejectedCount} 篇未成功`
-          : `已推送 ${res.queued} 篇到 Linggan`,
-        rejectedCount ? 'warning' : 'success',
-      );
+      const messages = [];
+      if (res.queued) messages.push(`${res.queued} 篇已加入交付队列`);
+      if (res.existing) messages.push(`${res.existing} 篇已有交付记录`);
+      if (res.rejected?.length) messages.push(`${res.rejected.length} 篇未入队，${res.rejected[0].reason}`);
+      showNotice(messages.join(' · '), res.rejected?.length ? 'warning' : 'success');
     });
   }, [selectedNoteItems, withBusyAction, showNotice]);
 

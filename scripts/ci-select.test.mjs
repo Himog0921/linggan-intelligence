@@ -31,7 +31,7 @@ test('governance, delivery infrastructure and unknown paths select every proof',
     '.github/workflows/delivery.yml', '.github/workflows/web-app.yml', '.github/workflows/web-real-chain.yml',
     'scripts/ci-preflight.sh', 'scripts/ci-select.test.mjs', 'scripts/check-project-governance.sh',
     'scripts/verify-ui-design-handbook.sh', 'scripts/verify-lids-alignment.py',
-    'crates/new-domain/src/lib.rs', 'plugins/new-plugin/background.js', 'docs/new-runtime-input.json',
+    'crates/new-domain/src/lib.rs', 'plugins/new-plugin/background.js', 'plugins/linggan-intelligence-browser/src/content/index.js', 'docs/new-runtime-input.json',
   ]) assert.deepEqual(selected([path]), suites, path);
   assert.deepEqual(selected([]), suites, 'empty or indeterminate scope must not silently skip everything');
 });
@@ -236,7 +236,7 @@ test('Git diff uses merge-base, includes deleted and renamed paths, and preserve
 
 const delivery = readFileSync(join(root, '.github/workflows/delivery.yml'), 'utf8');
 const gate = delivery.split("node --input-type=module <<'JS'\n")[1]?.split('\n          JS')[0];
-const jobs = { ai: 'ai', 'material-reading': 'material_reading', 'ocr-recognition': 'ocr_recognition', web: 'web', 'web-real-chain': 'web_real_chain', topic: 'topic' };
+const jobs = { ai: 'ai', 'material-reading': 'material_reading', 'ocr-recognition': 'ocr_recognition', web: 'web', 'web-real-chain': 'web_real_chain', topic: 'topic', 'browser-plugin': 'browser_plugin' };
 function gateResult(selectedSuites, mutate = () => {}) {
   const needs = { preflight: { result: 'success', outputs: {} } };
   for (const [job, suite] of Object.entries(jobs)) {
@@ -267,7 +267,7 @@ test('the actual final gate rejects missing, failed, cancelled or skipped select
 });
 
 test('active workflows have a single PR entrypoint and all proofs depend on preflight', () => {
-  const workflows = ['ai-gen1-foundation', 'material-reading', 'ocr-recognition', 'web-app', 'web-real-chain', 'topic-map-compact-ui'];
+  const workflows = ['ai-gen1-foundation', 'material-reading', 'ocr-recognition', 'web-app', 'web-real-chain', 'topic-map-compact-ui', 'browser-plugin'];
   for (const workflow of workflows) {
     const source = readFileSync(join(root, `.github/workflows/${workflow}.yml`), 'utf8');
     assert.match(source, /on:\n  workflow_call:/);
@@ -280,7 +280,7 @@ test('active workflows have a single PR entrypoint and all proofs depend on pref
   }
   assert.match(delivery, /ready_for_review/);
   assert.doesNotMatch(delivery, /\.draft/);
-  assert.match(delivery, /needs: \[preflight, ai, material-reading, ocr-recognition, web, web-real-chain, topic\]/);
+  assert.match(delivery, /needs: \[preflight, ai, material-reading, ocr-recognition, web, web-real-chain, topic, browser-plugin\]/);
   assert.match(delivery, /if: always\(\)/);
 });
 
@@ -317,7 +317,7 @@ test('metadata edits cannot cancel proof or overwrite its required gate; base re
 });
 
 test('preflight and every reusable proof check out the same PR event head', () => {
-  const workflows = ['delivery', 'ai-gen1-foundation', 'material-reading', 'ocr-recognition', 'web-app', 'web-real-chain', 'topic-map-compact-ui'];
+  const workflows = ['delivery', 'ai-gen1-foundation', 'material-reading', 'ocr-recognition', 'web-app', 'web-real-chain', 'topic-map-compact-ui', 'browser-plugin'];
   for (const workflow of workflows) {
     const source = readFileSync(join(root, `.github/workflows/${workflow}.yml`), 'utf8');
     const checkouts = source.match(/uses: actions\/checkout@/g) ?? [];
@@ -332,7 +332,7 @@ test('main push always runs the full suite without cancelling earlier main commi
   assert.ok(delivery.includes('push:\n    branches: [main]'));
   assert.ok(delivery.includes("github.event_name == 'push' && format('delivery-main-"));
   assert.ok(delivery.includes("cancel-in-progress: ${{ github.event_name == 'pull_request' }}"));
-  assert.ok(delivery.includes('for suite in ai material_reading ocr_recognition web web_real_chain topic'));
+  assert.ok(delivery.includes('for suite in ai material_reading ocr_recognition web web_real_chain topic browser_plugin'));
   for (const workflow of ['ai-gen1-foundation', 'web-real-chain']) {
     const source = readFileSync(join(root, `.github/workflows/${workflow}.yml`), 'utf8');
     assert.ok(source.includes('fail-fast: false'));

@@ -1,3 +1,4 @@
+import { capturePresetNotice } from '../shared/capturePresets.js';
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import '../extensionPublicPath.js';
 import { MSG, COMMENT_DEPTH_MODE } from '../shared/constants.js';
@@ -432,8 +433,8 @@ export default function App() {
           action: LINGGAN_RUNTIME_ACTION.RUN_CAPTURE_PRESET,
           presetId,
         });
-        if (!result?.success) throw new Error(result?.message || '请刷新当前页面后重试。');
-        showNotice(`已执行「${label}」，结果保存在本机数据面板。`, 'success');
+        const notice = capturePresetNotice(result, label);
+        showNotice(notice.message, notice.tone);
         loadStats();
       } catch (err) {
         showNotice(toFriendlyError(err), 'warning');

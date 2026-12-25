@@ -83,6 +83,7 @@ function injectBatchButtons(mode) {
 
   renderButtonGroup(container, {
     platform: 'xhs',
+    awarenessKey: 'xhs.search',
     buttons: [
       { text: '批量作品', icon: 'note', action: 'batchNotes', style: 'primary', data: { mode } },
       { text: '批量评论', icon: 'comment', action: 'batchComments', style: 'secondary', data: { mode } },

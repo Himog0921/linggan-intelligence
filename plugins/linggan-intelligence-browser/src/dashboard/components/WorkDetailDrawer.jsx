@@ -1,3 +1,4 @@
+import { isNoteSeed, notePublicCommentCount } from '../../db/recordNormalization.js';
 import React, { useEffect, useMemo, useState } from 'react';
 import { getNoteAggregate } from '../../db/libraryLookup.js';
 import { projectStore } from '../../db/projectStore.js';
@@ -25,7 +26,7 @@ function formatCount(value) {
 }
 
 function formatStamp(value, rawText = '') {
-  if (value != null && value !== '') {
+  if (value && value !== '0') {
     const d = new Date(value);
     if (Number.isFinite(d.getTime())) return CLOCK.format(d);
   }
@@ -124,7 +125,7 @@ export default function WorkDetailDrawer({
   const hashtags = note ? getHashtagsForItem(note) : [];
   const images = Array.isArray(note?.images) ? note.images.map(normalizeUrl).filter(Boolean) : [];
   const url = normalizeUrl(note?.url || note?.canonicalUrl || '');
-  const isSeed = note && (note.dataQuality === 'seed' || ['surface_card_only', 'local_surface_seed'].includes(note.qualityReason));
+  const isSeed = isNoteSeed(note);
   const isScheduled = Boolean(note?.externalTaskId || note?.triggerSource === 'scheduled');
 
   const handleCopyMarkdown = async () => {
@@ -196,7 +197,7 @@ export default function WorkDetailDrawer({
   };
 
   const handleSelectivePush = async () => {
-    if (!note || pushing) return;
+    if (!note || isSeed || pushing) return;
     setPushing(true);
     try {
       await onPushNote?.(note);
@@ -219,7 +220,7 @@ export default function WorkDetailDrawer({
               复制 MD
             </button>
             {!PUBLIC_BROWSER_ORIGIN && note && (
-              <button type="button" className="toolbar-btn ux-mini-btn" disabled={pushing} onClick={() => void handleSelectivePush()}>
+              <button type="button" className="toolbar-btn ux-mini-btn" disabled={isSeed || pushing} title={isSeed ? '请先采集作品详情' : undefined} onClick={() => void handleSelectivePush()}>
                 {pushing ? '推送中…' : '推送 Linggan'}
               </button>
             )}
@@ -233,8 +234,8 @@ export default function WorkDetailDrawer({
         <nav className="ux-drawer-tabs">
           {[
             { id: 'content', label: '正文与媒体' },
-            { id: 'comments', label: `评论树 (${data?.comments?.length ?? 0})` },
-            { id: 'observations', label: `观察变化 (${data?.observations?.length ?? 0})` },
+            { id: 'comments', label: `评论树 (${data?.comments?.length ?? '—'})` },
+            { id: 'observations', label: `观察变化 (${data?.observations?.length ?? '—'})` },
           ].map((item) => (
             <button
               key={item.id}
@@ -264,7 +265,7 @@ export default function WorkDetailDrawer({
                   <div className="ux-metric-grid">
                     <div><span>点赞</span><strong className="ux-num">{formatCount(note.likes)}</strong></div>
                     <div><span>收藏</span><strong className="ux-num">{formatCount(note.collects)}</strong></div>
-                    <div><span>评论</span><strong className="ux-num">{formatCount(note.publicCommentCount ?? note.comments)}</strong></div>
+                    <div><span>评论</span><strong className="ux-num">{formatCount(notePublicCommentCount(note))}</strong></div>
                     <div><span>分享</span><strong className="ux-num">{formatCount(note.shares ?? note.shareCount)}</strong></div>
                   </div>
 
@@ -373,7 +374,7 @@ export default function WorkDetailDrawer({
                         onClick={() => { setLens(item.id); setCommentLimit(40); }}
                       >
                         <span>{item.label}</span>
-                        <span className="ux-num">{lensCounts[item.id] ?? 0}</span>
+                        <span className="ux-num">{data?.comments === null || (item.id === 'latest_added' && data?.latestAddedCommentIds === null) ? '—' : lensCounts[item.id]}</span>
                       </button>
                     ))}
                   </div>
@@ -385,7 +386,7 @@ export default function WorkDetailDrawer({
                   )}
 
                   {!filteredThreads.length ? (
-                    <p className="ux-muted">暂无匹配评论</p>
+                    <p className="ux-muted">{data?.comments === null ? '评论记录暂不可读' : lens === 'latest_added' && data?.latestAddedCommentIds === null ? '观察记录暂不可读' : '暂无匹配评论'}</p>
                   ) : (
                     <div className="ux-thread-list">
                       {filteredThreads.slice(0, commentLimit).map((t) => {
@@ -436,7 +437,7 @@ export default function WorkDetailDrawer({
               {tab === 'observations' && (
                 <div className="ux-drawer-section">
                   {!data?.observations?.length ? (
-                    <p className="ux-muted">暂无观察记录</p>
+                    <p className="ux-muted">{data?.observations === null ? '观察记录暂不可读' : '暂无观察记录'}</p>
                   ) : (
                     <div className="ux-obs-list">
                       {data.observations.map((obs) => (

@@ -1,6 +1,7 @@
 import { commentDisplayTime, directReplyEvidence } from '../shared/commentEvidence.js';
 import { detailRecordFields } from '../shared/detailDelivery.js';
 import { normalizeXhsKeyword } from '../shared/xhsSearch.js';
+import { parseObservedCount } from '../shared/utils.js';
 
 function normalizeString(value) {
   return String(value || '').trim();
@@ -103,6 +104,19 @@ function ensureQualityFields(record = {}) {
     qualityReason: normalizeString(record.qualityReason),
     sourceTier: inferSourceTier(record),
   };
+}
+
+export function notePublicCommentCount(note = {}) {
+  if (note.publicCommentCountKnown === false) return null;
+  return parseObservedCount(note.publicCommentCount ?? note.comments);
+}
+
+export function isNoteSeed(note) {
+  if (!note) return false;
+  return note.dataQuality === 'seed'
+    || note.qualityReason === 'surface_card_only'
+    || note.qualityReason === 'local_surface_seed'
+    || note.qualityReason === 'search_summary_seed';
 }
 
 export function normalizeNoteRecord(record = {}) {

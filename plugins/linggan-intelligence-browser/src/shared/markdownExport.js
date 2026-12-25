@@ -1,3 +1,4 @@
+import { notePublicCommentCount } from '../db/recordNormalization.js';
 import { commentThreads, site } from '../dashboard/libraryReview.js';
 import { cleanDisplayBodyText, getHashtagsForItem, normalizeUrl } from '../dashboard/utils.js';
 
@@ -14,7 +15,7 @@ function formatCount(value) {
 }
 
 function formatTime(value, rawText = '') {
-  if (value != null && value !== '') {
+  if (value && value !== '0') {
     const d = new Date(value);
     if (Number.isFinite(d.getTime())) return CLOCK.format(d);
   }
@@ -76,7 +77,7 @@ export function formatNoteMarkdown({
     `| 作品ID | \`${note.noteId || '未知'}\` |`,
     `| 作者 | ${author} |`,
     `| 发布时间 | ${formatTime(note.publishedAt, note.publishedAtText || note.releaseDate)} |`,
-    `| 互动数据 | 点赞 ${formatCount(note.likes)} · 收藏 ${formatCount(note.collects)} · 评论 ${formatCount(note.publicCommentCount ?? note.comments)} · 分享 ${formatCount(note.shares ?? note.shareCount)} |`,
+    `| 互动数据 | 点赞 ${formatCount(note.likes)} · 收藏 ${formatCount(note.collects)} · 评论 ${formatCount(notePublicCommentCount(note))} · 分享 ${formatCount(note.shares ?? note.shareCount)} |`,
     `| 采集时间 | ${formatTime(note.collectedAt ?? note.createdAt)} |`,
   ];
   if (url) lines.push(`| 原链接 | ${url} |`);
@@ -84,7 +85,9 @@ export function formatNoteMarkdown({
 
   lines.push('', '## 正文', '', body || '（当前记录仅含摘要或未读取到正文）');
 
-  if (includeComments) {
+  if (includeComments && comments === null) {
+    lines.push('', '## 评论区', '', '（评论记录暂不可读）');
+  } else if (includeComments) {
     const threads = commentThreads(comments);
     lines.push('', `## 评论区（本机已存 ${comments.length} 条，共 ${threads.length} 楼）`, '');
     if (!threads.length) {
@@ -115,7 +118,9 @@ export function formatNoteMarkdown({
     }
   }
 
-  if (Array.isArray(observations) && observations.length > 0) {
+  if (observations === null) {
+    lines.push('', '## 历史观察记录', '', '（观察记录暂不可读）');
+  } else if (Array.isArray(observations) && observations.length > 0) {
     lines.push('', `## 历史观察记录（共 ${observations.length} 次）`, '');
     for (const obs of observations.slice(0, 10)) {
       const kind = obs.kind === 'metrics' ? '作品互动' : '评论';
@@ -152,7 +157,7 @@ export const EXPORT_PRESET_TEMPLATES = {
       note.type === 'video' ? '视频' : note.type === 'normal' ? '图文' : '未知',
       note.likes ?? '',
       note.collects ?? '',
-      note.publicCommentCount ?? note.comments ?? '',
+      notePublicCommentCount(note) ?? '',
       note.publishedAt ? formatTime(note.publishedAt) : (note.publishedAtText || note.releaseDate || ''),
       formatTime(note.collectedAt ?? note.createdAt),
       normalizeUrl(note.url || ''),
