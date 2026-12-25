@@ -145,6 +145,36 @@ pub(super) async fn research_comments_json(
     }
 }
 
+async fn scope_detail_item_to_run(
+    database: &Database,
+    run: uuid::Uuid,
+    domain_ref: uuid::Uuid,
+    item: &mut linggan_evidence::WorkResource,
+) -> Result<(), (axum::http::StatusCode, &'static str)> {
+    let Ok(mut tx) = database.pool().begin().await else {
+        return Err((
+            axum::http::StatusCode::SERVICE_UNAVAILABLE,
+            "run_material_read_unavailable",
+        ));
+    };
+    if linggan_evidence::scope_run_material_items(
+        &mut tx,
+        run,
+        domain_ref,
+        std::slice::from_mut(item),
+    )
+    .await
+    .is_err()
+        || tx.commit().await.is_err()
+    {
+        return Err((
+            axum::http::StatusCode::SERVICE_UNAVAILABLE,
+            "run_material_read_unavailable",
+        ));
+    }
+    Ok(())
+}
+
 pub(super) async fn detail_json(
     State(state): State<LocalWebState>,
     Path(public_ref): Path<String>,
@@ -176,33 +206,11 @@ pub(super) async fn detail_json(
     }
     match read_work_resource(database, public_ref).await {
         Ok(Some(mut item)) => {
-            if let Some(run) = params.collection_run_ref {
-                let Ok(mut tx) = database.pool().begin().await else {
-                    return local_read_json_error(
-                        axum::http::StatusCode::SERVICE_UNAVAILABLE,
-                        "run_material_read_unavailable",
-                    );
-                };
-                if linggan_evidence::scope_run_material_items(
-                    &mut tx,
-                    run,
-                    domain_ref,
-                    std::slice::from_mut(&mut item),
-                )
-                .await
-                .is_err()
-                {
-                    return local_read_json_error(
-                        axum::http::StatusCode::SERVICE_UNAVAILABLE,
-                        "run_material_read_unavailable",
-                    );
-                }
-                if tx.commit().await.is_err() {
-                    return local_read_json_error(
-                        axum::http::StatusCode::SERVICE_UNAVAILABLE,
-                        "run_material_read_unavailable",
-                    );
-                }
+            if let Some(run) = params.collection_run_ref
+                && let Err((status, code)) =
+                    scope_detail_item_to_run(database, run, domain_ref, &mut item).await
+            {
+                return local_read_json_error(status, code);
             }
             let comments_url = format!(
                 "/api/local/work-resources/{public_ref}/comments?domain={domain_ref}{}",
@@ -464,6 +472,63 @@ pub(super) fn local_query(params: &EvidenceLibraryParams) -> Result<EvidenceQuer
     .map_err(|_| ())
 }
 
+fn project_list_item(
+    item: &mut Value,
+    query: &EvidenceQuery,
+    projection: Option<EvidenceProjection>,
+) {
+    let public_ref = item
+        .pointer("/identity/publicRef")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let overview_field = |name: &str, key: &str| {
+        item.pointer("/inspector/overview/fields")
+            .and_then(Value::as_array)
+            .and_then(|fields| fields.iter().find(|field| field["field"] == name))
+            .and_then(|field| field.get(key))
+            .cloned()
+            .unwrap_or(Value::Null)
+    };
+    let title_state = overview_field("title", "state");
+    let body_state = overview_field("body", "state");
+    let body_has_text = overview_field("body", "hasText");
+    let retained_comments = item
+        .pointer("/inspector/commentsReceipt/total")
+        .cloned()
+        .unwrap_or(Value::Null);
+    if let Some(object) = item.as_object_mut() {
+        object.insert(
+            "materialAvailability".to_owned(),
+            json!({
+                "titleState": title_state,
+                "bodyState": body_state,
+                "bodyHasText": body_has_text,
+                "retainedComments": retained_comments
+            }),
+        );
+        object.remove("inspector");
+        object.insert(
+            "detailUrl".to_owned(),
+            public_ref.map_or(Value::Null, |public_ref| {
+                Value::String(format!(
+                    "/api/local/work-resources/{public_ref}?domain={}{}",
+                    query
+                        .domain_ref()
+                        .map(|value| value.to_string())
+                        .unwrap_or_default(),
+                    query
+                        .collection_run_ref()
+                        .map(|r| format!("&collectionRunRef={r}"))
+                        .unwrap_or_default()
+                ))
+            }),
+        );
+        if matches!(projection, Some(EvidenceProjection::Compact)) {
+            compact_list_item(object);
+        }
+    }
+}
+
 pub(super) async fn compose_json(
     database: &Database,
     query: &EvidenceQuery,
@@ -482,61 +547,7 @@ pub(super) async fn compose_json(
     })?;
     if let Some(items) = value.get_mut("items").and_then(Value::as_array_mut) {
         for item in items {
-            let public_ref = item
-                .pointer("/identity/publicRef")
-                .and_then(Value::as_str)
-                .map(str::to_owned);
-            let title_state = item
-                .pointer("/inspector/overview/fields")
-                .and_then(Value::as_array)
-                .and_then(|fields| fields.iter().find(|field| field["field"] == "title"))
-                .and_then(|field| field.get("state"))
-                .cloned()
-                .unwrap_or(Value::Null);
-            let body_state = item
-                .pointer("/inspector/overview/fields")
-                .and_then(Value::as_array)
-                .and_then(|fields| fields.iter().find(|field| field["field"] == "body"))
-                .and_then(|field| field.get("state"))
-                .cloned()
-                .unwrap_or(Value::Null);
-            let body_has_text = item
-                .pointer("/inspector/overview/fields")
-                .and_then(Value::as_array)
-                .and_then(|fields| fields.iter().find(|field| field["field"] == "body"))
-                .and_then(|field| field.get("hasText"))
-                .cloned()
-                .unwrap_or(Value::Null);
-            let retained_comments = item
-                .pointer("/inspector/commentsReceipt/total")
-                .cloned()
-                .unwrap_or(Value::Null);
-            if let Some(object) = item.as_object_mut() {
-                object.insert(
-                    "materialAvailability".to_owned(),
-                    json!({"titleState":title_state,"bodyState":body_state,"bodyHasText":body_has_text,"retainedComments":retained_comments}),
-                );
-                object.remove("inspector");
-                object.insert(
-                    "detailUrl".to_owned(),
-                    public_ref.map_or(Value::Null, |public_ref| {
-                        Value::String(format!(
-                            "/api/local/work-resources/{public_ref}?domain={}{}",
-                            query
-                                .domain_ref()
-                                .map(|value| value.to_string())
-                                .unwrap_or_default(),
-                            query
-                                .collection_run_ref()
-                                .map(|r| format!("&collectionRunRef={r}"))
-                                .unwrap_or_default()
-                        ))
-                    }),
-                );
-                if matches!(projection, Some(EvidenceProjection::Compact)) {
-                    compact_list_item(object);
-                }
-            }
+            project_list_item(item, query, projection);
         }
     }
     if let (Some(domain_ref), Some(items)) = (

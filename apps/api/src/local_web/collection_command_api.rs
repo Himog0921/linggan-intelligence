@@ -285,6 +285,57 @@ fn pairs_body(fields: &Value) -> Bytes {
     Bytes::from(pairs.join("&"))
 }
 
+async fn run_detail_gaps_exact(
+    state: &LocalWebState,
+    id: Uuid,
+    action: &str,
+    fields: &Value,
+) -> (StatusCode, Value) {
+    #[derive(serde::Deserialize)]
+    struct ExactGapFields {
+        row_target_ref: Uuid,
+        domain_ref: Option<Uuid>,
+        content_public_ref: Vec<Uuid>,
+    }
+    let Ok(form) = serde_json::from_value::<ExactGapFields>(fields.clone()) else {
+        return reject(id, action, "command_fields_invalid");
+    };
+    let Some(db) = state.database.database() else {
+        return reject(id, action, "read_model_not_connected");
+    };
+    let scope = linggan_evidence::target_inspection::Scope {
+        target_ref: form.row_target_ref,
+        domain_ref: form.domain_ref,
+        knowledge_cutoff: None,
+    };
+    match linggan_evidence::target_inspection::request_detail_gaps(
+        db,
+        &scope,
+        &form.content_public_ref,
+    )
+    .await
+    {
+        Ok(receipt) if receipt.work_order_ref.is_some() => (
+            StatusCode::OK,
+            answer(id, action, "applied", Some("detail_gaps_queued"), None),
+        ),
+        Ok(receipt) => {
+            let code = format!("detail_gaps_{}", receipt.admission);
+            reject(id, action, &code)
+        }
+        Err(linggan_evidence::target_inspection::Error::Invalid(_)) => {
+            reject(id, action, "detail_gap_selection_stale")
+        }
+        Err(linggan_evidence::target_inspection::Error::Scope) => {
+            reject(id, action, "target_domain_unassigned")
+        }
+        Err(linggan_evidence::target_inspection::Error::NotFound) => {
+            reject(id, action, "detail_gaps_target_missing")
+        }
+        Err(_) => reject(id, action, "detail_gaps_unavailable"),
+    }
+}
+
 async fn run(state: &LocalWebState, action: &str, id: Uuid, fields: Value) -> (StatusCode, Value) {
     if action.starts_with("runtime-") || action.starts_with("domain-") {
         return match collection_management_api::command(state, action, &fields).await {
@@ -298,6 +349,9 @@ async fn run(state: &LocalWebState, action: &str, id: Uuid, fields: Value) -> (S
     let mut fields = normalize(fields);
     if action == "rules" {
         fields["idempotency_key"] = json!(id);
+    }
+    if action == "detail-gaps-exact" {
+        return run_detail_gaps_exact(state, id, action, &fields).await;
     }
     macro_rules! form {
         ($owner:ident, $kind:ty) => {{
@@ -319,51 +373,6 @@ async fn run(state: &LocalWebState, action: &str, id: Uuid, fields: Value) -> (S
             collection_retire_materials(State(state.clone()), pairs_body(&fields))
                 .await
                 .into_response()
-        }
-        "detail-gaps-exact" => {
-            #[derive(serde::Deserialize)]
-            struct ExactGapFields {
-                row_target_ref: Uuid,
-                domain_ref: Option<Uuid>,
-                content_public_ref: Vec<Uuid>,
-            }
-            let Ok(form) = serde_json::from_value::<ExactGapFields>(fields.clone()) else {
-                return reject(id, action, "command_fields_invalid");
-            };
-            let Some(db) = state.database.database() else {
-                return reject(id, action, "read_model_not_connected");
-            };
-            let scope = linggan_evidence::target_inspection::Scope {
-                target_ref: form.row_target_ref,
-                domain_ref: form.domain_ref,
-                knowledge_cutoff: None,
-            };
-            return match linggan_evidence::target_inspection::request_detail_gaps(
-                db,
-                &scope,
-                &form.content_public_ref,
-            )
-            .await
-            {
-                Ok(receipt) if receipt.work_order_ref.is_some() => (
-                    StatusCode::OK,
-                    answer(id, action, "applied", Some("detail_gaps_queued"), None),
-                ),
-                Ok(receipt) => {
-                    let code = format!("detail_gaps_{}", receipt.admission);
-                    reject(id, action, &code)
-                }
-                Err(linggan_evidence::target_inspection::Error::Invalid(_)) => {
-                    reject(id, action, "detail_gap_selection_stale")
-                }
-                Err(linggan_evidence::target_inspection::Error::Scope) => {
-                    reject(id, action, "target_domain_unassigned")
-                }
-                Err(linggan_evidence::target_inspection::Error::NotFound) => {
-                    reject(id, action, "detail_gaps_target_missing")
-                }
-                Err(_) => reject(id, action, "detail_gaps_unavailable"),
-            };
         }
         "patrol-toggle" => {
             collection_target_patrol_toggle(State(state.clone()), pairs_body(&fields))
@@ -395,8 +404,8 @@ async fn run(state: &LocalWebState, action: &str, id: Uuid, fields: Value) -> (S
     let code = parse_form_pairs(query.as_bytes())
         .into_iter()
         .find_map(|(key, value)| (key == "error").then_some(value));
-    if let Some(code) = code.as_deref() {
-        if !matches!(
+    if let Some(code) = code.as_deref()
+        && !matches!(
             code,
             "target_domain_assigned"
                 | "archive_requested"
@@ -413,11 +422,11 @@ async fn run(state: &LocalWebState, action: &str, id: Uuid, fields: Value) -> (S
                 | "patrol_resumed"
                 | "material_retirement_done"
                 | "archive_baseline_complete"
-        ) {
-            let (status, mut value) = reject(id, action, code);
-            value["location"] = json!(location);
-            return (status, value);
-        }
+        )
+    {
+        let (status, mut value) = reject(id, action, code);
+        value["location"] = json!(location);
+        return (status, value);
     }
     let location = (action != "retire-materials").then_some(location);
     (

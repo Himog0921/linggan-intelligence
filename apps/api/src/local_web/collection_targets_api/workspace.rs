@@ -297,6 +297,81 @@ fn catalog_work(v: &CatalogWork) -> Value {
     json!({"publicRef":v.public_ref,"externalId":v.content_external_id,"title":v.title,"creatorName":v.creator_display_name,"creatorId":v.creator_external_id,"position":v.match_position,"published":v.published_at,"source":match v.source {CatalogSource::InitialArchive=>"archive",CatalogSource::PatrolDiscovery=>"patrol"},"kind":v.recorded_kind,"complete":v.detail_state==CatalogDetailState::Complete,"detailLabel":detail_label,"detailState":detail_state,"media":v.media_state,"comments":v.comment_count,"last":v.last_captured_at})
 }
 
+fn drawer_decision(
+    found: &ObservationTarget,
+    inspector: Option<&linggan_evidence::TargetInspectorProjection>,
+    archives: Option<&std::collections::HashMap<String, ArchiveCompleteness>>,
+    keyword: KeywordArchiveRead,
+) -> Value {
+    match inspector {
+        Some(i)
+            if found.target_kind == "creator"
+                && found.domain_name.is_some()
+                && found.lifecycle_state != "dismissed" =>
+        {
+            let (title, note) = target_drawer::inspector_action_copy(i.required_action);
+            let control = match i.required_action {
+                TargetInspectorAction::StartArchive => {
+                    Some(action(TargetPrimaryAction::EstablishArchive))
+                }
+                TargetInspectorAction::RebuildDirectory => {
+                    Some(action(TargetPrimaryAction::RebuildDirectory))
+                }
+                TargetInspectorAction::ContinueArchive => {
+                    Some(action(TargetPrimaryAction::ContinueArchive))
+                }
+                TargetInspectorAction::EnablePatrol => {
+                    Some(action(TargetPrimaryAction::OpenPatrol("开启巡查")))
+                }
+                TargetInspectorAction::HandleArchiveProblems => Some(
+                    json!({"kind":"view_pending","label":"查看待取得作品","tab":"works","fragment":"target-works"}),
+                ),
+                _ => None,
+            };
+            json!({"title":title,"note":note,"action":control})
+        }
+        _ => {
+            let a = target_drawer::target_primary_action(
+                found,
+                found.target_kind == "creator",
+                TargetArchiveRead::from_map(archives, &found.identity_key),
+                keyword,
+            );
+            let (title, note) = target_drawer::required_action_copy(a);
+            json!({"title":title,"note":note,"action":action(a)})
+        }
+    }
+}
+
+async fn drawer_lifecycle(
+    db: &linggan_storage_postgres::Database,
+    found: &ObservationTarget,
+    target: Uuid,
+    params: &Params,
+) -> Value {
+    let wants_performance = params
+        .dtab
+        .as_deref()
+        .is_none_or(|tab| matches!(tab, "works" | "baseline" | "archive"))
+        && params.wview.as_deref().map_or(
+            params.life_window.is_some() || params.life_metric.is_some(),
+            |view| view == "performance",
+        );
+    if found.target_kind != "creator" || !wants_performance {
+        return json!({"state":"not_read"});
+    }
+    match CreatorLifecycleQuery::parse_optional(
+        params.life_window.as_deref(),
+        params.life_metric.as_deref(),
+    ) {
+        Ok(query) => match read_creator_lifecycle(db, target, &query).await {
+            Ok(Some(p)) => json!({"state":"ready","projection":life_projection(&p)}),
+            _ => json!({"state":"unavailable"}),
+        },
+        Err(_) => json!({"state":"invalid"}),
+    }
+}
+
 async fn drawer(
     State(state): State<LocalWebState>,
     Path(target): Path<Uuid>,
@@ -344,66 +419,13 @@ async fn drawer(
             .flatten()
             .map(|v| v.works)
     };
-    let wants_performance = params
-        .dtab
-        .as_deref()
-        .is_none_or(|tab| matches!(tab, "works" | "baseline" | "archive"))
-        && params.wview.as_deref().map_or(
-            params.life_window.is_some() || params.life_metric.is_some(),
-            |view| view == "performance",
-        );
-    let life = if found.target_kind == "creator" && wants_performance {
-        match CreatorLifecycleQuery::parse_optional(
-            params.life_window.as_deref(),
-            params.life_metric.as_deref(),
-        ) {
-            Ok(query) => match read_creator_lifecycle(db, target, &query).await {
-                Ok(Some(p)) => json!({"state":"ready","projection":life_projection(&p)}),
-                _ => json!({"state":"unavailable"}),
-            },
-            Err(_) => json!({"state":"invalid"}),
-        }
-    } else {
-        json!({"state":"not_read"})
-    };
-    let decision = match inspector.as_ref().ok().and_then(Option::as_ref) {
-        Some(i)
-            if found.target_kind == "creator"
-                && found.domain_name.is_some()
-                && found.lifecycle_state != "dismissed" =>
-        {
-            let (title, note) = target_drawer::inspector_action_copy(i.required_action);
-            let control = match i.required_action {
-                TargetInspectorAction::StartArchive => {
-                    Some(action(TargetPrimaryAction::EstablishArchive))
-                }
-                TargetInspectorAction::RebuildDirectory => {
-                    Some(action(TargetPrimaryAction::RebuildDirectory))
-                }
-                TargetInspectorAction::ContinueArchive => {
-                    Some(action(TargetPrimaryAction::ContinueArchive))
-                }
-                TargetInspectorAction::EnablePatrol => {
-                    Some(action(TargetPrimaryAction::OpenPatrol("开启巡查")))
-                }
-                TargetInspectorAction::HandleArchiveProblems => Some(
-                    json!({"kind":"view_pending","label":"查看待取得作品","tab":"works","fragment":"target-works"}),
-                ),
-                _ => None,
-            };
-            json!({"title":title,"note":note,"action":control})
-        }
-        _ => {
-            let a = target_drawer::target_primary_action(
-                &found,
-                found.target_kind == "creator",
-                TargetArchiveRead::from_map(archives.as_ref(), &found.identity_key),
-                keyword,
-            );
-            let (title, note) = target_drawer::required_action_copy(a);
-            json!({"title":title,"note":note,"action":action(a)})
-        }
-    };
+    let life = drawer_lifecycle(db, &found, target, &params).await;
+    let decision = drawer_decision(
+        &found,
+        inspector.as_ref().ok().and_then(Option::as_ref),
+        archives.as_ref(),
+        keyword,
+    );
     let primary = target_drawer::target_primary_action(
         &found,
         found.target_kind == "creator",

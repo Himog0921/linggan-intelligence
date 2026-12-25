@@ -207,14 +207,14 @@ async fn read_targets(
     let page = q.page.unwrap_or(1).clamp(1, 1000000);
     let total:i64=sqlx::query_scalar("SELECT count(*) FROM collection_observation_target t JOIN observation_domain_target d USING(target_ref) WHERE d.domain_ref=$1 AND t.purpose_kind='long_term' AND t.lifecycle_state<>'dismissed' AND t.platform='xhs' AND ($2='' OR strpos(lower(COALESCE(t.display_name,'')||' '||t.identity_key),lower($2))>0)").bind(q.domain_ref).bind(term).fetch_one(&mut *tx).await?;
     let mut items:Vec<serde_json::Value>=sqlx::query_scalar("SELECT jsonb_build_object('target_ref',t.target_ref,'name',COALESCE(t.display_name,t.identity_key),'target_kind',t.target_kind) FROM collection_observation_target t JOIN observation_domain_target d USING(target_ref) WHERE d.domain_ref=$1 AND t.purpose_kind='long_term' AND t.lifecycle_state<>'dismissed' AND t.platform='xhs' AND ($2='' OR strpos(lower(COALESCE(t.display_name,'')||' '||t.identity_key),lower($2))>0) ORDER BY t.first_stored_at DESC,t.target_ref LIMIT 20 OFFSET $3").bind(q.domain_ref).bind(term).bind((page-1)*20).fetch_all(&mut *tx).await?;
-    if page == 1 {
-        if let Some(selected) = q.selected.as_deref().and_then(|s| Uuid::parse_str(s).ok()) {
-            let row:Option<serde_json::Value>=sqlx::query_scalar("SELECT jsonb_build_object('target_ref',t.target_ref,'name',COALESCE(t.display_name,t.identity_key),'target_kind',t.target_kind) FROM collection_observation_target t JOIN observation_domain_target d USING(target_ref) WHERE t.target_ref=$1 AND d.domain_ref=$2 AND t.purpose_kind='long_term' AND t.lifecycle_state<>'dismissed' AND t.platform='xhs'").bind(selected).bind(q.domain_ref).fetch_optional(&mut *tx).await?;
-            if let Some(row) = row {
-                if !items.iter().any(|v| v["target_ref"] == row["target_ref"]) {
-                    items.push(row);
-                }
-            }
+    if page == 1
+        && let Some(selected) = q.selected.as_deref().and_then(|s| Uuid::parse_str(s).ok())
+    {
+        let row: Option<serde_json::Value> = sqlx::query_scalar("SELECT jsonb_build_object('target_ref',t.target_ref,'name',COALESCE(t.display_name,t.identity_key),'target_kind',t.target_kind) FROM collection_observation_target t JOIN observation_domain_target d USING(target_ref) WHERE t.target_ref=$1 AND d.domain_ref=$2 AND t.purpose_kind='long_term' AND t.lifecycle_state<>'dismissed' AND t.platform='xhs'").bind(selected).bind(q.domain_ref).fetch_optional(&mut *tx).await?;
+        if let Some(row) = row
+            && !items.iter().any(|v| v["target_ref"] == row["target_ref"])
+        {
+            items.push(row);
         }
     }
     tx.commit().await?;

@@ -9,6 +9,15 @@ use serde::Deserialize;
 use uuid::Uuid;
 
 pub(super) fn routes() -> Router<LocalWebState> {
+    catalog_routes()
+        .merge(persona_experience_and_copy_routes())
+        .layer(DefaultBodyLimit::max(3 * 1024 * 1024))
+        .layer(axum::middleware::from_fn(
+            super::comment_study::local_comment_study_guard,
+        ))
+}
+
+fn catalog_routes() -> Router<LocalWebState> {
     Router::new()
         .route("/ops/api/creation/accounts", get(accounts))
         .route(
@@ -78,6 +87,10 @@ pub(super) fn routes() -> Router<LocalWebState> {
             "/ops/api/creation/saved-draft-checks",
             post(check_saved_drafts),
         )
+}
+
+fn persona_experience_and_copy_routes() -> Router<LocalWebState> {
+    Router::new()
         .route(
             "/ops/api/creation/persona-facts",
             get(list_persona_facts).post(put_persona_fact),
@@ -144,10 +157,6 @@ pub(super) fn routes() -> Router<LocalWebState> {
             "/ops/api/creation/works/{id}/publication-links/{link}/unlink",
             post(unlink_publication),
         )
-        .layer(DefaultBodyLimit::max(3 * 1024 * 1024))
-        .layer(axum::middleware::from_fn(
-            super::comment_study::local_comment_study_guard,
-        ))
 }
 
 macro_rules! database {

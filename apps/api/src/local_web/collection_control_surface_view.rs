@@ -7,8 +7,7 @@
 
 use linggan_contracts::Capacity;
 use linggan_evidence::{
-    MINIMUM_PLUGIN_VERSION, collection_control_schema_is_ready, collection_governance_enabled,
-    read_capacity,
+    collection_control_schema_is_ready, collection_governance_enabled, read_capacity,
 };
 use linggan_storage_postgres::Database;
 use sqlx::Row;
@@ -28,37 +27,10 @@ pub enum CollectionControlSurfaceRead {
 
 #[derive(Debug, Clone)]
 pub struct CollectionControlSurfaceProjection {
-    pub latest_run: Option<SchedulerRunView>,
-    pub decisions: Vec<SchedulerDecisionView>,
+    #[cfg(test)]
     pub works: Vec<FrozenWorkView>,
     pub runtime_lanes: Vec<RuntimeLaneControlView>,
     pub runtime_resources: Vec<RuntimeResourceView>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SchedulerRunView {
-    pub scheduler_run_ref: Uuid,
-    pub outcome: Option<String>,
-    pub considered_count: i32,
-    pub dispatched_count: i32,
-    pub started_at: String,
-    pub completed_at: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SchedulerDecisionView {
-    pub target_decision_ref: Uuid,
-    pub scheduler_run_ref: Uuid,
-    pub target_ref: Uuid,
-    pub target_name: String,
-    pub target_kind: String,
-    pub rule_revision_ref: Option<Uuid>,
-    pub outcome: String,
-    pub reason_code: String,
-    pub next_eligible_at: Option<String>,
-    pub work_order_ref: Option<Uuid>,
-    pub lease_ref: Option<Uuid>,
-    pub decided_at: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -118,15 +90,13 @@ pub struct RuntimeResourceView {
 
 pub async fn read_collection_control_surface(
     database: &Database,
-    limit: i64,
+    _limit: i64,
 ) -> Result<CollectionControlSurfaceRead, sqlx::Error> {
     if !collection_control_schema_is_ready(database).await? {
         return Ok(CollectionControlSurfaceRead::SchemaUnavailable);
     }
-    let limit = limit.clamp(1, 100);
-    let latest_run = read_latest_run(database).await?;
-    let decisions = read_recent_decisions(database, limit).await?;
-    let works = read_frozen_works(database, limit).await?;
+    #[cfg(test)]
+    let works = read_frozen_works(database, _limit.clamp(1, 100)).await?;
     let runtime_resources = read_runtime_resources(database).await?;
     let governance_enabled = collection_governance_enabled();
     let runtime_lanes = if governance_enabled {
@@ -141,8 +111,7 @@ pub async fn read_collection_control_surface(
     };
     Ok(CollectionControlSurfaceRead::Ready(
         CollectionControlSurfaceProjection {
-            latest_run,
-            decisions,
+            #[cfg(test)]
             works,
             runtime_lanes,
             runtime_resources,
@@ -166,64 +135,6 @@ pub async fn read_task_control_surface(
     Ok(CollectionTaskControlRead::Ready(
         read_frozen_works(database, limit.clamp(1, 100)).await?,
     ))
-}
-
-async fn read_latest_run(database: &Database) -> Result<Option<SchedulerRunView>, sqlx::Error> {
-    let row = sqlx::query(
-        "SELECT scheduler_run_ref,outcome,considered_count,dispatched_count, \
-                started_at::text AS started_at,completed_at::text AS completed_at \
-         FROM collection_scheduler_run ORDER BY started_at DESC LIMIT 1",
-    )
-    .fetch_optional(database.pool())
-    .await?;
-    row.map(|row| {
-        Ok(SchedulerRunView {
-            scheduler_run_ref: row.try_get("scheduler_run_ref")?,
-            outcome: row.try_get("outcome")?,
-            considered_count: row.try_get("considered_count")?,
-            dispatched_count: row.try_get("dispatched_count")?,
-            started_at: row.try_get("started_at")?,
-            completed_at: row.try_get("completed_at")?,
-        })
-    })
-    .transpose()
-}
-
-async fn read_recent_decisions(
-    database: &Database,
-    limit: i64,
-) -> Result<Vec<SchedulerDecisionView>, sqlx::Error> {
-    sqlx::query(
-        "SELECT decision.target_decision_ref,decision.scheduler_run_ref,decision.target_ref, \
-                COALESCE(NULLIF(btrim(target.display_name),''),target.identity_key) AS target_name, \
-                target.target_kind,decision.rule_revision_ref,decision.outcome,decision.reason_code, \
-                decision.next_eligible_at::text AS next_eligible_at,decision.work_order_ref, \
-                decision.lease_ref,decision.decided_at::text AS decided_at \
-         FROM collection_scheduler_target_decision decision \
-         JOIN collection_observation_target target USING(target_ref) \
-         ORDER BY decision.decided_at DESC,decision.target_decision_ref LIMIT $1",
-    )
-    .bind(limit)
-    .fetch_all(database.pool())
-    .await?
-    .into_iter()
-    .map(|row| {
-        Ok(SchedulerDecisionView {
-            target_decision_ref: row.try_get("target_decision_ref")?,
-            scheduler_run_ref: row.try_get("scheduler_run_ref")?,
-            target_ref: row.try_get("target_ref")?,
-            target_name: row.try_get("target_name")?,
-            target_kind: row.try_get("target_kind")?,
-            rule_revision_ref: row.try_get("rule_revision_ref")?,
-            outcome: row.try_get("outcome")?,
-            reason_code: row.try_get("reason_code")?,
-            next_eligible_at: row.try_get("next_eligible_at")?,
-            work_order_ref: row.try_get("work_order_ref")?,
-            lease_ref: row.try_get("lease_ref")?,
-            decided_at: row.try_get("decided_at")?,
-        })
-    })
-    .collect()
 }
 
 async fn read_frozen_works(

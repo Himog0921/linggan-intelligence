@@ -53,6 +53,236 @@ fn content_workbench_domain_options(domains: &[ObservationDomain]) -> serde_json
     })
 }
 
+async fn read_domain_lane_states(
+    database: &Database,
+) -> Result<Vec<(uuid::Uuid, String, String, i64)>, sqlx::Error> {
+    sqlx::query_as::<_, (uuid::Uuid, String, String, i64)>(
+        "WITH domain_content AS ( \
+             SELECT DISTINCT domain_ref,content_public_ref \
+               FROM linggan_material_domain_usage \
+              WHERE use_kind='domain_research' \
+         ), discovery_classified AS ( \
+             SELECT usage.domain_ref,usage.content_public_ref,'discovery'::text AS lane, \
+                    'SEARCHABLE'::text AS state \
+               FROM linggan_material_domain_usage usage \
+               JOIN linggan_material_discovery_finding finding \
+                 ON finding.content_public_ref=usage.content_public_ref \
+                AND finding.package_ref=usage.package_ref \
+               JOIN linggan_runtime_capture_package package \
+                 ON package.package_ref=finding.package_ref \
+              WHERE usage.use_kind='domain_research' \
+              GROUP BY usage.domain_ref,usage.content_public_ref \
+         ), latest_lane AS ( \
+             SELECT DISTINCT ON (work_usage.domain_ref,lane.content_public_ref,lane.lane) \
+                    work_usage.domain_ref,lane.content_public_ref,lane.lane,lane.retained, \
+                    lane.producer_acquired,lane.failed,lane.known_unattempted, \
+                    lane.unknown_count,lane.stopped_reason,package.coverage \
+               FROM linggan_material_lane_observation lane \
+               JOIN linggan_runtime_capture_package package USING(package_ref) \
+               JOIN linggan_runtime_task task ON task.task_id=package.task_id \
+               JOIN collection_work_order_lease_task lease_task \
+                 ON lease_task.task_id=task.task_id \
+               JOIN collection_work_order_lease lease USING(lease_ref) \
+               JOIN collection_work_order_domain_usage work_usage USING(work_order_ref) \
+               JOIN domain_content dc \
+                 ON dc.domain_ref=work_usage.domain_ref \
+                AND dc.content_public_ref=lane.content_public_ref \
+              ORDER BY work_usage.domain_ref,lane.content_public_ref,lane.lane, \
+                       package.accepted_at DESC,lane.created_at DESC \
+         ), classified AS ( \
+             SELECT domain_ref,content_public_ref,lane,CASE \
+                 WHEN lane IN ('comments','replies') \
+                      AND coverage #>> '{target,commentCollection,state}'='invalid_target' \
+                      THEN 'FAILED' \
+                 WHEN lane IN ('comments','replies') \
+                      AND coverage #>> '{target,commentCollection,state}'='partial' \
+                      THEN 'PARTIAL' \
+                 WHEN lane IN ('comments','replies') \
+                      AND coverage #>> '{target,commentCollection,state}'='complete' \
+                      AND retained=0 THEN 'OBSERVED' \
+                 WHEN lane IN ('comments','replies') \
+                      AND coverage #>> '{target,commentCollection,state}'='complete' \
+                      THEN 'SEARCHABLE' \
+                 WHEN stopped_reason='risk_control' THEN 'RISK_CONTROL' \
+                 WHEN retained IS NULL OR producer_acquired IS NULL THEN 'UNKNOWN' \
+                 WHEN retained <> producer_acquired THEN 'PARTIAL' \
+                 WHEN retained > 0 AND (COALESCE(failed,0)>0 OR \
+                      COALESCE(known_unattempted,0)>0 OR COALESCE(unknown_count,0)>0) \
+                      THEN 'PARTIAL' \
+                 WHEN retained > 0 THEN 'SEARCHABLE' \
+                 WHEN COALESCE(failed,0)>0 THEN 'FAILED' \
+                 WHEN COALESCE(unknown_count,0)>0 THEN 'UNKNOWN' \
+                 WHEN retained=0 THEN 'NOT_OBSERVED' \
+                 ELSE 'UNKNOWN' END AS state \
+               FROM latest_lane \
+             UNION ALL \
+             SELECT domain_ref,content_public_ref,lane,state \
+               FROM discovery_classified \
+         ) \
+         SELECT domain_ref,lane,state,count(DISTINCT content_public_ref)::bigint \
+           FROM classified GROUP BY domain_ref,lane,state",
+    )
+    .fetch_all(database.pool())
+    .await
+}
+
+async fn read_domain_media_states(
+    database: &Database,
+) -> Result<Vec<(uuid::Uuid, String, String, i64)>, sqlx::Error> {
+    sqlx::query_as::<_, (uuid::Uuid, String, String, i64)>(
+        "WITH domain_content AS MATERIALIZED ( \
+             SELECT DISTINCT domain_ref,content_public_ref \
+               FROM linggan_material_domain_usage \
+              WHERE use_kind='domain_research' \
+         ), unique_content AS MATERIALIZED ( \
+             SELECT DISTINCT content_public_ref FROM domain_content \
+         ), current_origins AS MATERIALIZED ( \
+             SELECT DISTINCT ON (uc.content_public_ref,origin.slot_key) \
+                    uc.content_public_ref,origin.observation_ref,origin.slot_key \
+               FROM unique_content uc \
+               LEFT JOIN linggan_material_media_origin origin \
+                 ON origin.content_public_ref=uc.content_public_ref \
+              ORDER BY uc.content_public_ref,origin.slot_key, \
+                       origin.source_generation DESC NULLS LAST,origin.created_at DESC NULLS LAST \
+         ), active_dispositions AS MATERIALIZED ( \
+             SELECT slot_key,materialization_ref,blob_sha256 \
+               FROM linggan_current_material_media_disposition \
+         ), obs_candidates AS ( \
+             SELECT DISTINCT observation_ref \
+               FROM linggan_material_media_candidate \
+              WHERE observation_ref IN (SELECT observation_ref FROM current_origins WHERE observation_ref IS NOT NULL) \
+         ), obs_attempts AS MATERIALIZED ( \
+             SELECT media_observation_ref,download_attempt_ref,ended_at,terminal_reason \
+               FROM linggan_media_download_attempt \
+              WHERE media_observation_ref IN (SELECT observation_ref FROM current_origins WHERE observation_ref IS NOT NULL) \
+         ), obs_failed AS ( \
+             SELECT DISTINCT media_observation_ref \
+               FROM obs_attempts \
+              WHERE ended_at IS NOT NULL AND terminal_reason IS NOT NULL AND terminal_reason <> 'acquired' \
+         ), obs_localized AS ( \
+             SELECT DISTINCT origin.observation_ref \
+               FROM current_origins origin \
+               JOIN obs_attempts attempt ON attempt.media_observation_ref=origin.observation_ref \
+               JOIN linggan_media_materialization materialization USING(download_attempt_ref) \
+              WHERE NOT EXISTS (SELECT 1 FROM active_dispositions d WHERE d.slot_key=origin.slot_key) \
+                AND NOT EXISTS (SELECT 1 FROM active_dispositions d WHERE d.materialization_ref=materialization.materialization_ref) \
+                AND NOT EXISTS (SELECT 1 FROM active_dispositions d WHERE d.blob_sha256=materialization.blob_sha256) \
+         ), content_facts AS ( \
+             SELECT origin.content_public_ref,count(origin.slot_key)::bigint AS slots, \
+                    count(origin.slot_key) FILTER (WHERE loc.observation_ref IS NOT NULL)::bigint AS localized_slots, \
+                    count(origin.slot_key) FILTER (WHERE cand.observation_ref IS NOT NULL AND loc.observation_ref IS NULL)::bigint AS remote_slots, \
+                    count(origin.slot_key) FILTER (WHERE fail.media_observation_ref IS NOT NULL AND loc.observation_ref IS NULL)::bigint AS failed_slots \
+               FROM current_origins origin \
+               LEFT JOIN obs_candidates cand ON cand.observation_ref=origin.observation_ref \
+               LEFT JOIN obs_localized loc ON loc.observation_ref=origin.observation_ref \
+               LEFT JOIN obs_failed fail ON fail.media_observation_ref=origin.observation_ref \
+              GROUP BY origin.content_public_ref \
+         ), classified AS ( \
+             SELECT dc.domain_ref,CASE \
+                 WHEN cf.slots=0 THEN 'UNKNOWN' \
+                 WHEN cf.localized_slots=cf.slots THEN 'LOCALIZED' \
+                 WHEN cf.localized_slots>0 THEN 'PARTIAL' \
+                 WHEN cf.remote_slots>0 THEN 'REMOTE_ONLY' \
+                 WHEN cf.failed_slots>0 THEN 'FAILED' \
+                 ELSE 'UNKNOWN' END AS state \
+               FROM domain_content dc \
+               JOIN content_facts cf USING(content_public_ref) \
+         ) \
+         SELECT domain_ref,'media_bytes'::text,state,count(*)::bigint \
+           FROM classified GROUP BY domain_ref,state",
+    )
+    .fetch_all(database.pool())
+    .await
+}
+
+struct DomainWorkspaceFacts<'a> {
+    relations: &'a [(uuid::Uuid, uuid::Uuid, String, String, String, String)],
+    relations_readable: bool,
+    lane_states: &'a [(uuid::Uuid, String, String, i64)],
+    lanes_readable: bool,
+    media_states: &'a [(uuid::Uuid, String, String, i64)],
+    media_readable: bool,
+    comment_counts: &'a [(uuid::Uuid, i64)],
+    comments_readable: bool,
+    last_observations: &'a [(uuid::Uuid, Option<String>)],
+    last_readable: bool,
+}
+
+fn build_domain_workspace_item(
+    domain: &ObservationDomain,
+    facts: &DomainWorkspaceFacts<'_>,
+) -> serde_json::Value {
+    let lanes = [
+        "discovery",
+        "detail",
+        "comments",
+        "replies",
+        "media_slots",
+        "media_bytes",
+        "ocr",
+        "asr",
+    ]
+    .iter()
+    .map(|lane| {
+        let readable = if *lane == "media_bytes" {
+            facts.media_readable
+        } else {
+            facts.lanes_readable
+        };
+        let source = if *lane == "media_bytes" {
+            facts.media_states
+        } else {
+            facts.lane_states
+        };
+        let observed: Vec<_> = source
+            .iter()
+            .filter(|row| row.0 == domain.domain_ref && row.1 == *lane)
+            .map(|row| (row.2.as_str(), row.3))
+            .collect();
+        let summary = if !readable {
+            collection_domain_lane_state_label("UNKNOWN").to_owned()
+        } else if observed.is_empty() {
+            collection_domain_lane_state_label(if domain.sample_count == Some(0) {
+                "NOT_OBSERVED"
+            } else {
+                "UNKNOWN"
+            })
+            .to_owned()
+        } else {
+            observed
+                .iter()
+                .map(|(state, count)| {
+                    if *count > 0 {
+                        format!("{} {} 篇", collection_domain_lane_state_label(state), count)
+                    } else {
+                        collection_domain_lane_state_label(state).to_owned()
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(" · ")
+        };
+        json!({"lane":lane,"label":collection_domain_lane_label(lane),"summary":summary,"readable":readable})
+    })
+    .collect::<Vec<_>>();
+    json!({
+        "domainRef": domain.domain_ref,
+        "name": domain.name,
+        "description": domain.description,
+        "researchGoal": domain.research_goal,
+        "status": domain.status,
+        "targetCount": domain.target_count,
+        "creatorTargetCount": if facts.relations_readable { Some(facts.relations.iter().filter(|r| r.0 == domain.domain_ref && r.3 == "creator").count()) } else { None },
+        "keywordTargetCount": if facts.relations_readable { Some(facts.relations.iter().filter(|r| r.0 == domain.domain_ref && r.3 == "keyword").count()) } else { None },
+        "primaryTargetCount": domain.primary_target_count,
+        "referenceTargetCount": domain.reference_target_count,
+        "sampleCount": domain.sample_count,
+        "commentCount": if facts.comments_readable { Some(facts.comment_counts.iter().find(|row| row.0 == domain.domain_ref).map_or(0, |row| row.1)) } else { None },
+        "lastReadable": facts.last_readable,
+        "lastObservation": facts.last_observations.iter().find(|row| row.0 == domain.domain_ref).and_then(|row| row.1.as_deref()),
+        "lanes": lanes,
+    })
+}
+
 async fn domains(
     State(state): State<LocalWebState>,
     Query(params): Query<ManagementParams>,
@@ -94,136 +324,8 @@ async fn domains(
              WHERE COALESCE(to_jsonb(target)->>'purpose_kind','long_term')='long_term' ORDER BY relation.domain_ref,target.first_stored_at DESC,target.target_ref",
         )
         .fetch_all(database.pool()),
-        sqlx::query_as::<_, (uuid::Uuid, String, String, i64)>(
-            "WITH domain_content AS ( \
-                 SELECT DISTINCT domain_ref,content_public_ref \
-                   FROM linggan_material_domain_usage \
-                  WHERE use_kind='domain_research' \
-             ), discovery_classified AS ( \
-                 SELECT usage.domain_ref,usage.content_public_ref,'discovery'::text AS lane, \
-                        'SEARCHABLE'::text AS state \
-                   FROM linggan_material_domain_usage usage \
-                   JOIN linggan_material_discovery_finding finding \
-                     ON finding.content_public_ref=usage.content_public_ref \
-                    AND finding.package_ref=usage.package_ref \
-                   JOIN linggan_runtime_capture_package package \
-                     ON package.package_ref=finding.package_ref \
-                  WHERE usage.use_kind='domain_research' \
-                  GROUP BY usage.domain_ref,usage.content_public_ref \
-             ), latest_lane AS ( \
-                 SELECT DISTINCT ON (work_usage.domain_ref,lane.content_public_ref,lane.lane) \
-                        work_usage.domain_ref,lane.content_public_ref,lane.lane,lane.retained, \
-                        lane.producer_acquired,lane.failed,lane.known_unattempted, \
-                        lane.unknown_count,lane.stopped_reason,package.coverage \
-                   FROM linggan_material_lane_observation lane \
-                   JOIN linggan_runtime_capture_package package USING(package_ref) \
-                   JOIN linggan_runtime_task task ON task.task_id=package.task_id \
-                   JOIN collection_work_order_lease_task lease_task \
-                     ON lease_task.task_id=task.task_id \
-                   JOIN collection_work_order_lease lease USING(lease_ref) \
-                   JOIN collection_work_order_domain_usage work_usage USING(work_order_ref) \
-                   JOIN domain_content dc \
-                     ON dc.domain_ref=work_usage.domain_ref \
-                    AND dc.content_public_ref=lane.content_public_ref \
-                  ORDER BY work_usage.domain_ref,lane.content_public_ref,lane.lane, \
-                           package.accepted_at DESC,lane.created_at DESC \
-             ), classified AS ( \
-                 SELECT domain_ref,content_public_ref,lane,CASE \
-                     WHEN lane IN ('comments','replies') \
-                          AND coverage #>> '{target,commentCollection,state}'='invalid_target' \
-                          THEN 'FAILED' \
-                     WHEN lane IN ('comments','replies') \
-                          AND coverage #>> '{target,commentCollection,state}'='partial' \
-                          THEN 'PARTIAL' \
-                     WHEN lane IN ('comments','replies') \
-                          AND coverage #>> '{target,commentCollection,state}'='complete' \
-                          AND retained=0 THEN 'OBSERVED' \
-                     WHEN lane IN ('comments','replies') \
-                          AND coverage #>> '{target,commentCollection,state}'='complete' \
-                          THEN 'SEARCHABLE' \
-                     WHEN stopped_reason='risk_control' THEN 'RISK_CONTROL' \
-                     WHEN retained IS NULL OR producer_acquired IS NULL THEN 'UNKNOWN' \
-                     WHEN retained <> producer_acquired THEN 'PARTIAL' \
-                     WHEN retained > 0 AND (COALESCE(failed,0)>0 OR \
-                          COALESCE(known_unattempted,0)>0 OR COALESCE(unknown_count,0)>0) \
-                          THEN 'PARTIAL' \
-                     WHEN retained > 0 THEN 'SEARCHABLE' \
-                     WHEN COALESCE(failed,0)>0 THEN 'FAILED' \
-                     WHEN COALESCE(unknown_count,0)>0 THEN 'UNKNOWN' \
-                     WHEN retained=0 THEN 'NOT_OBSERVED' \
-                     ELSE 'UNKNOWN' END AS state \
-                   FROM latest_lane \
-                 UNION ALL \
-                 SELECT domain_ref,content_public_ref,lane,state \
-                   FROM discovery_classified \
-             ) \
-             SELECT domain_ref,lane,state,count(DISTINCT content_public_ref)::bigint \
-               FROM classified GROUP BY domain_ref,lane,state",
-        )
-        .fetch_all(database.pool()),
-        sqlx::query_as::<_, (uuid::Uuid, String, String, i64)>(
-            "WITH domain_content AS MATERIALIZED ( \
-                 SELECT DISTINCT domain_ref,content_public_ref \
-                   FROM linggan_material_domain_usage \
-                  WHERE use_kind='domain_research' \
-             ), unique_content AS MATERIALIZED ( \
-                 SELECT DISTINCT content_public_ref FROM domain_content \
-             ), current_origins AS MATERIALIZED ( \
-                 SELECT DISTINCT ON (uc.content_public_ref,origin.slot_key) \
-                        uc.content_public_ref,origin.observation_ref,origin.slot_key \
-                   FROM unique_content uc \
-                   LEFT JOIN linggan_material_media_origin origin \
-                     ON origin.content_public_ref=uc.content_public_ref \
-                  ORDER BY uc.content_public_ref,origin.slot_key, \
-                           origin.source_generation DESC NULLS LAST,origin.created_at DESC NULLS LAST \
-             ), active_dispositions AS MATERIALIZED ( \
-                 SELECT slot_key,materialization_ref,blob_sha256 \
-                   FROM linggan_current_material_media_disposition \
-             ), obs_candidates AS ( \
-                 SELECT DISTINCT observation_ref \
-                   FROM linggan_material_media_candidate \
-                  WHERE observation_ref IN (SELECT observation_ref FROM current_origins WHERE observation_ref IS NOT NULL) \
-             ), obs_attempts AS MATERIALIZED ( \
-                 SELECT media_observation_ref,download_attempt_ref,ended_at,terminal_reason \
-                   FROM linggan_media_download_attempt \
-                  WHERE media_observation_ref IN (SELECT observation_ref FROM current_origins WHERE observation_ref IS NOT NULL) \
-             ), obs_failed AS ( \
-                 SELECT DISTINCT media_observation_ref \
-                   FROM obs_attempts \
-                  WHERE ended_at IS NOT NULL AND terminal_reason IS NOT NULL AND terminal_reason <> 'acquired' \
-             ), obs_localized AS ( \
-                 SELECT DISTINCT origin.observation_ref \
-                   FROM current_origins origin \
-                   JOIN obs_attempts attempt ON attempt.media_observation_ref=origin.observation_ref \
-                   JOIN linggan_media_materialization materialization USING(download_attempt_ref) \
-                  WHERE NOT EXISTS (SELECT 1 FROM active_dispositions d WHERE d.slot_key=origin.slot_key) \
-                    AND NOT EXISTS (SELECT 1 FROM active_dispositions d WHERE d.materialization_ref=materialization.materialization_ref) \
-                    AND NOT EXISTS (SELECT 1 FROM active_dispositions d WHERE d.blob_sha256=materialization.blob_sha256) \
-             ), content_facts AS ( \
-                 SELECT origin.content_public_ref,count(origin.slot_key)::bigint AS slots, \
-                        count(origin.slot_key) FILTER (WHERE loc.observation_ref IS NOT NULL)::bigint AS localized_slots, \
-                        count(origin.slot_key) FILTER (WHERE cand.observation_ref IS NOT NULL AND loc.observation_ref IS NULL)::bigint AS remote_slots, \
-                        count(origin.slot_key) FILTER (WHERE fail.media_observation_ref IS NOT NULL AND loc.observation_ref IS NULL)::bigint AS failed_slots \
-                   FROM current_origins origin \
-                   LEFT JOIN obs_candidates cand ON cand.observation_ref=origin.observation_ref \
-                   LEFT JOIN obs_localized loc ON loc.observation_ref=origin.observation_ref \
-                   LEFT JOIN obs_failed fail ON fail.media_observation_ref=origin.observation_ref \
-                  GROUP BY origin.content_public_ref \
-             ), classified AS ( \
-                 SELECT dc.domain_ref,CASE \
-                     WHEN cf.slots=0 THEN 'UNKNOWN' \
-                     WHEN cf.localized_slots=cf.slots THEN 'LOCALIZED' \
-                     WHEN cf.localized_slots>0 THEN 'PARTIAL' \
-                     WHEN cf.remote_slots>0 THEN 'REMOTE_ONLY' \
-                     WHEN cf.failed_slots>0 THEN 'FAILED' \
-                     ELSE 'UNKNOWN' END AS state \
-                   FROM domain_content dc \
-                   JOIN content_facts cf USING(content_public_ref) \
-             ) \
-             SELECT domain_ref,'media_bytes'::text,state,count(*)::bigint \
-               FROM classified GROUP BY domain_ref,state",
-        )
-        .fetch_all(database.pool()),
+        read_domain_lane_states(database),
+        read_domain_media_states(database),
         sqlx::query_as::<_, (uuid::Uuid, i64)>(
             "SELECT usage.domain_ref,count(DISTINCT comment.material_ref)::bigint \
              FROM linggan_material_domain_usage usage \
@@ -241,46 +343,29 @@ async fn domains(
         )
         .fetch_all(database.pool()),
     );
-    let (targets, targets_readable) = match targets_res {
-        Ok(values) => (values, true),
-        Err(_) => (Vec::new(), false),
-    };
-    let (relations, relations_readable) = match relations_res {
-        Ok(values) => (values, true),
-        Err(_) => (Vec::new(), false),
-    };
-    let (lane_states, lanes_readable) = match lane_states_res {
-        Ok(values) => (values, true),
-        Err(_) => (Vec::new(), false),
-    };
-    let (media_states, media_readable) = match media_states_res {
-        Ok(values) => (values, true),
-        Err(_) => (Vec::new(), false),
-    };
-    let (comment_counts, comments_readable) = match comment_counts_res {
-        Ok(values) => (values, true),
-        Err(_) => (Vec::new(), false),
-    };
-    let (last_observations, last_readable) = match last_observations_res {
-        Ok(values) => (values, true),
-        Err(_) => (Vec::new(), false),
-    };
+    let (targets, targets_readable) = targets_res.map_or_else(|_| (Vec::new(), false), |v| (v, true));
+    let (relations, relations_readable) = relations_res.map_or_else(|_| (Vec::new(), false), |v| (v, true));
+    let (lane_states, lanes_readable) = lane_states_res.map_or_else(|_| (Vec::new(), false), |v| (v, true));
+    let (media_states, media_readable) = media_states_res.map_or_else(|_| (Vec::new(), false), |v| (v, true));
+    let (comment_counts, comments_readable) = comment_counts_res.map_or_else(|_| (Vec::new(), false), |v| (v, true));
+    let (last_observations, last_readable) = last_observations_res.map_or_else(|_| (Vec::new(), false), |v| (v, true));
 
-    let items = domains.iter().map(|domain| {
-        let lanes = ["discovery", "detail", "comments", "replies", "media_slots", "media_bytes", "ocr", "asr"].iter().map(|lane| {
-            let readable = if *lane == "media_bytes" {media_readable} else {lanes_readable};
-            let source = if *lane == "media_bytes" {&media_states} else {&lane_states};
-            let observed: Vec<_> = source.iter().filter(|row|row.0==domain.domain_ref && row.1==*lane).map(|row|(row.2.as_str(),row.3)).collect();
-            let summary = if !readable { collection_domain_lane_state_label("UNKNOWN").to_owned() }
-                else if observed.is_empty() {collection_domain_lane_state_label(if domain.sample_count==Some(0){"NOT_OBSERVED"}else{"UNKNOWN"}).to_owned()}
-                else {observed.iter().map(|(state,count)|if *count>0 {format!("{} {} 篇",collection_domain_lane_state_label(state),count)} else {collection_domain_lane_state_label(state).to_owned()}).collect::<Vec<_>>().join(" · ")};
-            json!({"lane":lane,"label":collection_domain_lane_label(lane),"summary":summary,"readable":readable})
-        }).collect::<Vec<_>>();
-        json!({"domainRef":domain.domain_ref,"name":domain.name,"description":domain.description,"researchGoal":domain.research_goal,"status":domain.status,
-            "targetCount":domain.target_count,"creatorTargetCount":if relations_readable{Some(relations.iter().filter(|r|r.0==domain.domain_ref && r.3=="creator").count())}else{None},"keywordTargetCount":if relations_readable{Some(relations.iter().filter(|r|r.0==domain.domain_ref && r.3=="keyword").count())}else{None},"primaryTargetCount":domain.primary_target_count,"referenceTargetCount":domain.reference_target_count,
-            "sampleCount":domain.sample_count,"commentCount":if comments_readable{Some(comment_counts.iter().find(|row|row.0==domain.domain_ref).map_or(0,|row|row.1))}else{None},
-            "lastReadable":last_readable,"lastObservation":last_observations.iter().find(|row|row.0==domain.domain_ref).and_then(|row|row.1.as_deref()),"lanes":lanes})
-    }).collect::<Vec<_>>();
+    let facts = DomainWorkspaceFacts {
+        relations: &relations,
+        relations_readable,
+        lane_states: &lane_states,
+        lanes_readable,
+        media_states: &media_states,
+        media_readable,
+        comment_counts: &comment_counts,
+        comments_readable,
+        last_observations: &last_observations,
+        last_readable,
+    };
+    let items = domains
+        .iter()
+        .map(|domain| build_domain_workspace_item(domain, &facts))
+        .collect::<Vec<_>>();
     let total_ms = started.elapsed().as_secs_f64() * 1000.0;
     let mut response = Json(json!({"asOf":as_of,"returnTo":context.return_to(),"readable":true,"domains":items,
         "targetsReadable":targets_readable,"relationsReadable":relations_readable,
@@ -364,29 +449,35 @@ async fn runtime(
     Json(json!({"asOf":as_of,"returnTo":context.return_to(),"readable":true,"projection":projection})).into_response()
 }
 
+fn command_text<'a>(fields: &'a serde_json::Value, name: &str) -> Result<&'a str, String> {
+    fields
+        .get(name)
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| format!("invalid_{name}"))
+}
+
+fn command_optional_text<'a>(
+    fields: &'a serde_json::Value,
+    name: &str,
+) -> Result<Option<&'a str>, String> {
+    match fields.get(name) {
+        None | Some(serde_json::Value::Null) => Ok(None),
+        Some(serde_json::Value::String(value)) => Ok(Some(value)),
+        _ => Err(format!("invalid_{name}")),
+    }
+}
+
+fn command_reference(fields: &serde_json::Value, name: &str) -> Result<uuid::Uuid, String> {
+    uuid::Uuid::parse_str(command_text(fields, name)?).map_err(|_| format!("invalid_{name}"))
+}
+
 /// Transport-only command adapter. Every decision and write remains with the existing owner.
 pub(super) async fn command(
     state: &LocalWebState,
     action: &str,
     fields: &serde_json::Value,
 ) -> Result<Option<String>, String> {
-    let text = |name: &str| -> Result<&str, String> {
-        fields
-            .get(name)
-            .and_then(serde_json::Value::as_str)
-            .ok_or_else(|| format!("invalid_{name}"))
-    };
-    let optional_text = |name: &str| -> Result<Option<&str>, String> {
-        match fields.get(name) {
-            None | Some(serde_json::Value::Null) => Ok(None),
-            Some(serde_json::Value::String(value)) => Ok(Some(value)),
-            _ => Err(format!("invalid_{name}")),
-        }
-    };
-    let reference = |name: &str| -> Result<uuid::Uuid, String> {
-        uuid::Uuid::parse_str(text(name)?).map_err(|_| format!("invalid_{name}"))
-    };
-    let return_to = optional_text("return_to")?;
+    let return_to = command_optional_text(fields, "return_to")?;
     let database = state.database.database().ok_or_else(|| {
         if action.starts_with("runtime-") {
             "read_model_not_connected"
@@ -395,13 +486,33 @@ pub(super) async fn command(
         }
         .to_owned()
     })?;
-    let mut location = collection_management::redirect_path("/collection/runtime", None, return_to);
     match action {
+        "domain-save" | "domain-target" => {
+            domain_command(database, action, fields, return_to).await
+        }
+        _ => {
+            runtime_command(database, action, fields).await?;
+            Ok(Some(collection_management::redirect_path(
+                "/collection/runtime",
+                None,
+                return_to,
+            )))
+        }
+    }
+}
+
+async fn domain_command(
+    database: &Database,
+    action: &str,
+    fields: &serde_json::Value,
+    return_to: Option<&str>,
+) -> Result<Option<String>, String> {
+    let domain_ref = match action {
         "domain-save" => {
-            let name = text("name")?;
-            let description = optional_text("description")?;
-            let goal = optional_text("research_goal")?;
-            let domain_ref = match optional_text("domain_ref")? {
+            let name = command_text(fields, "name")?;
+            let description = command_optional_text(fields, "description")?;
+            let goal = command_optional_text(fields, "research_goal")?;
+            let domain_ref = match command_optional_text(fields, "domain_ref")? {
                 Some(value) => Some(
                     uuid::Uuid::parse_str(value).map_err(|_| "invalid_domain_ref".to_owned())?,
                 ),
@@ -414,7 +525,7 @@ pub(super) async fn command(
                     name,
                     description,
                     goal,
-                    optional_text("status")?.unwrap_or("active"),
+                    command_optional_text(fields, "status")?.unwrap_or("active"),
                 )
                 .await
                 .map(|_| domain_ref)
@@ -428,18 +539,13 @@ pub(super) async fn command(
                 .await
                 .map(|domain| domain.domain_ref)
             };
-            let domain_ref = result.map_err(domain_save_error)?;
-            location = collection_management::redirect_path(
-                &format!("/collection/domains?domain={domain_ref}"),
-                None,
-                return_to,
-            );
+            result.map_err(domain_save_error)?
         }
         "domain-target" => {
-            let domain_ref = reference("domain_ref")?;
-            let target_ref = reference("target_ref")?;
-            let role = optional_text("role")?.unwrap_or("primary");
-            match text("action")? {
+            let domain_ref = command_reference(fields, "domain_ref")?;
+            let target_ref = command_reference(fields, "target_ref")?;
+            let role = command_optional_text(fields, "role")?.unwrap_or("primary");
+            match command_text(fields, "action")? {
                 "assign" => linggan_evidence::assign_target_domain_with_role(
                     database, target_ref, domain_ref, role,
                 )
@@ -455,21 +561,36 @@ pub(super) async fn command(
                 _ => return Err("action_invalid".to_owned()),
             }
             .map_err(target_relation_error)?;
-            location = collection_management::redirect_path(
-                &format!("/collection/domains?domain={domain_ref}"),
-                None,
-                return_to,
-            );
+            domain_ref
         }
+        _ => return Err("unknown_action".to_owned()),
+    };
+    Ok(Some(collection_management::redirect_path(
+        &format!("/collection/domains?domain={domain_ref}"),
+        None,
+        return_to,
+    )))
+}
+
+async fn runtime_command(
+    database: &Database,
+    action: &str,
+    fields: &serde_json::Value,
+) -> Result<(), String> {
+    match action {
         "runtime-register" => {
-            register_station(database, text("display_name")?.trim(), 200)
+            register_station(database, command_text(fields, "display_name")?.trim(), 200)
                 .await
                 .map_err(|error| station_command_error(error, "station_rejected"))?;
         }
         "runtime-rename" => {
-            rename_station(database, reference("station_ref")?, text("display_name")?)
-                .await
-                .map_err(|error| station_command_error(error, "station_name_rejected"))?;
+            rename_station(
+                database,
+                command_reference(fields, "station_ref")?,
+                command_text(fields, "display_name")?,
+            )
+            .await
+            .map_err(|error| station_command_error(error, "station_name_rejected"))?;
         }
         "runtime-claim-window" => {
             let hours = match fields.get("valid_for_hours") {
@@ -480,25 +601,29 @@ pub(super) async fn command(
                 _ => None,
             }
             .ok_or_else(|| "invalid_valid_for_hours".to_owned())?;
-            open_claim_window(database, reference("station_ref")?, hours)
+            open_claim_window(database, command_reference(fields, "station_ref")?, hours)
                 .await
                 .map_err(|error| station_command_error(error, "claim_window_rejected"))?;
         }
         "runtime-close-window" => {
-            close_claim_window(database, reference("station_ref")?)
+            close_claim_window(database, command_reference(fields, "station_ref")?)
                 .await
                 .map_err(|error| station_command_error(error, "close_window_rejected"))?;
         }
         "runtime-retire" => {
-            retire_station(database, reference("station_ref")?, "在执行工位页停用")
-                .await
-                .map_err(|error| station_command_error(error, "retire_rejected"))?;
+            retire_station(
+                database,
+                command_reference(fields, "station_ref")?,
+                "在执行工位页停用",
+            )
+            .await
+            .map_err(|error| station_command_error(error, "retire_rejected"))?;
         }
         "runtime-claims" => {
             claim_installation(
                 database,
-                reference("installation_ref")?,
-                reference("station_ref")?,
+                command_reference(fields, "installation_ref")?,
+                command_reference(fields, "station_ref")?,
             )
             .await
             .map_err(|error| station_command_error(error, "claim_rejected"))?;
@@ -510,15 +635,20 @@ pub(super) async fn command(
                 _ => None,
             }
             .ok_or_else(|| "invalid_accepting".to_owned())?;
-            set_station_accepting(database, reference("station_ref")?, accepting, "person")
-                .await
-                .map_err(|error| control_command_error(error, "station_acceptance_rejected"))?;
+            set_station_accepting(
+                database,
+                command_reference(fields, "station_ref")?,
+                accepting,
+                "person",
+            )
+            .await
+            .map_err(|error| control_command_error(error, "station_acceptance_rejected"))?;
         }
         "runtime-account-bindings" => {
             bind_observation_account(
                 database,
-                reference("account_ref")?,
-                reference("installation_ref")?,
+                command_reference(fields, "account_ref")?,
+                command_reference(fields, "installation_ref")?,
                 "person",
             )
             .await
@@ -526,7 +656,7 @@ pub(super) async fn command(
         }
         _ => return Err("unknown_action".to_owned()),
     }
-    Ok(Some(location))
+    Ok(())
 }
 
 fn domain_save_error(

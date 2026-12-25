@@ -382,10 +382,10 @@ async fn file(path: PathBuf, mime: &str, name: Option<&str>) -> Response {
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
     );
-    if let Some(name) = name {
-        if let Ok(v) = HeaderValue::from_str(&format!("attachment; filename=\"{name}\"")) {
-            r.headers_mut().insert(header::CONTENT_DISPOSITION, v);
-        }
+    if let Some(name) = name
+        && let Ok(v) = HeaderValue::from_str(&format!("attachment; filename=\"{name}\""))
+    {
+        r.headers_mut().insert(header::CONTENT_DISPOSITION, v);
     }
     r
 }

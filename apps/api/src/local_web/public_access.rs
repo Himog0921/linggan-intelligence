@@ -135,7 +135,7 @@ fn linked_credential_page(method: &Method, path: &str, headers: &HeaderMap) -> b
 
 fn anonymous_path(method: &Method, path: &str) -> bool {
     (method == Method::GET
-        && matches!(
+        && (matches!(
             path,
             "/cli"
                 | "/cli/install.sh"
@@ -144,8 +144,7 @@ fn anonymous_path(method: &Method, path: &str) -> bool {
                 | "/login"
                 | "/invite/accept"
                 | "/password-reset"
-        ))
-        || (method == Method::GET && path.starts_with("/ui-assets/"))
+        ) || path.starts_with("/ui-assets/")))
         || (method == Method::POST
             && matches!(
                 path,
@@ -159,7 +158,7 @@ fn anonymous_path(method: &Method, path: &str) -> bool {
 
 fn member_path(method: &Method, path: &str) -> bool {
     (method == Method::GET
-        && matches!(
+        && (matches!(
             path,
             "/ops"
                 | "/ops/publications"
@@ -176,17 +175,55 @@ fn member_path(method: &Method, path: &str) -> bool {
                 | "/api/local/ops/members"
                 | "/api/local/ops/daily"
                 | "/api/local/ops/export"
-        ))
-        || (method == Method::GET && path.starts_with("/ops/covers/"))
-        || (method == Method::POST && path == "/api/local/ops/publication-syncs")
-        || (method == Method::GET
-            && path
+        ) || path.starts_with("/ops/covers/")
+            || path
                 .strip_prefix("/api/local/ops/publication-syncs/")
-                .is_some_and(|reference| uuid::Uuid::parse_str(reference).is_ok()))
-        || (method == Method::POST && path == "/api/local/auth/password/change")
-        || (method == Method::POST && path.starts_with("/api/local/ops/native/"))
-        || super::insights_api::member_path(method,path)
+                .is_some_and(|reference| uuid::Uuid::parse_str(reference).is_ok())))
+        || (method == Method::POST
+            && (matches!(
+                path,
+                "/api/local/ops/publication-syncs" | "/api/local/auth/password/change"
+            ) || path.starts_with("/api/local/ops/native/")))
+        || super::insights_api::member_path(method, path)
         || super::creation_members::public_member_path(method, path)
+}
+
+fn is_public_forbidden_machine_path(path: &str) -> bool {
+    matches!(
+        path,
+        "/health"
+            | "/api/local/discovery-packages"
+            | "/api/local/collection/authorizations"
+            | "/api/local/collection/archive-requests"
+            | "/api/local/collection/work-order-leases"
+            | "/api/local/collection/material-deepening"
+    ) || path.starts_with("/api/local/producer/")
+        || path.starts_with("/api/local/stations")
+        || path.starts_with("/api/local/dispatch/")
+}
+
+async fn verify_public_member(
+    state: &LocalWebState,
+    method: &Method,
+    uri: &axum::http::Uri,
+    headers: &HeaderMap,
+    path: &str,
+) -> Result<ops_auth::AuthenticatedMember, Response> {
+    match ops_auth::current_member(state, headers).await {
+        Ok(member)
+            if member.role == "admin"
+                || member_path(method, path)
+                || super::note_jobs::member_route(method, path)
+                || (method == Method::GET && path == "/api/local/auth/cli")
+                || (method == Method::POST && path == "/api/local/auth/cli/approve")
+                || super::note_jobs::research_read(state, &member, method, uri).await
+                || path == "/api/local/auth/logout" =>
+        {
+            Ok(member)
+        }
+        Ok(_) => Err(StatusCode::FORBIDDEN.into_response()),
+        Err(response) => Err(response),
+    }
 }
 
 pub(super) async fn guard(
@@ -239,43 +276,20 @@ pub(super) async fn guard(
             {
                 return StatusCode::FORBIDDEN.into_response();
             }
-            if path == "/health"
-                || path == "/api/local/discovery-packages"
-                || matches!(
-                    path,
-                    "/api/local/collection/authorizations"
-                        | "/api/local/collection/archive-requests"
-                        | "/api/local/collection/work-order-leases"
-                        | "/api/local/collection/material-deepening"
-                )
-                || path.starts_with("/api/local/producer/")
-                || path.starts_with("/api/local/stations")
-                || path.starts_with("/api/local/dispatch/")
-            {
+            if is_public_forbidden_machine_path(path) {
                 return StatusCode::FORBIDDEN.into_response();
             }
             if !anonymous_path(request.method(), path) {
-                let verified = match ops_auth::current_member(&state, request.headers()).await {
-                    Ok(member)
-                        if member.role == "admin"
-                            || member_path(request.method(), path)
-                            || super::note_jobs::member_route(request.method(), path)
-                            || (request.method() == Method::GET
-                                && path == "/api/local/auth/cli")
-                            || (request.method() == Method::POST
-                                && path == "/api/local/auth/cli/approve")
-                            || super::note_jobs::research_read(
-                                &state,
-                                &member,
-                                request.method(),
-                                request.uri(),
-                            )
-                            .await
-                            || path == "/api/local/auth/logout" =>
-                    {
-                        member
-                    }
-                    Ok(_) => return StatusCode::FORBIDDEN.into_response(),
+                let verified = match verify_public_member(
+                    &state,
+                    request.method(),
+                    request.uri(),
+                    request.headers(),
+                    path,
+                )
+                .await
+                {
+                    Ok(member) => member,
                     Err(response) => return response,
                 };
                 // Request-scoped reuse only: never cached across requests; downstream

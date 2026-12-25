@@ -14,7 +14,7 @@ const DEFAULT_INTERVAL_SECONDS: i32 = 86_400;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MonitorRulePanelRead {
-    Found(MonitorRulePanel),
+    Found(Box<MonitorRulePanel>),
     TargetNotFound,
     SchemaUnavailable,
 }
@@ -194,22 +194,11 @@ impl MonitorRuleFormState {
     /// A rejected/stale/conflicting durable command owns its old idempotency key. Rendering
     /// the retained values with a new key lets the person correct and submit a new command
     /// instead of converting that correction into an identity conflict.
+    #[cfg(test)]
     pub fn with_new_command_identity(mut self) -> Self {
         self.idempotency_key = Uuid::new_v4();
         self
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MonitorRuleFormError {
-    pub code: &'static str,
-    pub fields: Vec<MonitorRuleFieldError>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MonitorRuleFieldError {
-    pub field: &'static str,
-    pub message: &'static str,
 }
 
 /// Read only fields safe for the local UI. The query deliberately never selects credential
@@ -301,7 +290,7 @@ pub async fn read_monitor_rule_panel(
         })
         .map(|(value, _)| (*value).to_owned())
         .collect::<Vec<_>>();
-    Ok(MonitorRulePanelRead::Found(MonitorRulePanel {
+    Ok(MonitorRulePanelRead::Found(Box::new(MonitorRulePanel {
         target_ref: target.try_get("target_ref")?,
         target_name: target.try_get("target_name")?,
         identity_key: target.try_get("identity_key")?,
@@ -311,7 +300,7 @@ pub async fn read_monitor_rule_panel(
         receipt,
         editing_slot,
         available_rankings,
-    }))
+    })))
 }
 
 async fn read_active_rule(
