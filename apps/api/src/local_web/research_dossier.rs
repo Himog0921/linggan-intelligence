@@ -55,20 +55,17 @@ fn read_error(error: sqlx::Error) -> Response {
         _ => unavailable(),
     }
 }
-fn parts(value: Option<&str>) -> Result<Vec<String>, Response> {
+fn parts(value: Option<&str>) -> Result<Vec<String>, (StatusCode, &'static str)> {
     let Some(value) = value else {
         return Ok(vec![]);
     };
     let parts: Vec<_> = value.split(',').map(str::trim).collect();
     if parts.iter().any(|v| v.is_empty()) {
-        return Err(local_read_json_error(
-            StatusCode::BAD_REQUEST,
-            "empty_selection_value",
-        ));
+        return Err((StatusCode::BAD_REQUEST, "empty_selection_value"));
     }
     Ok(parts.into_iter().map(str::to_owned).collect())
 }
-fn selection(params: &Params) -> Result<dossier::Selection, Response> {
+fn selection(params: &Params) -> Result<dossier::Selection, (StatusCode, &'static str)> {
     Ok(dossier::Selection {
         kinds: parts(params.kinds.as_deref())?,
         unit_refs: parts(params.unit_refs.as_deref())?,
@@ -76,9 +73,8 @@ fn selection(params: &Params) -> Result<dossier::Selection, Response> {
         image_pages: parts(params.image_pages.as_deref())?
             .iter()
             .map(|p| {
-                p.parse::<u64>().map_err(|_| {
-                    local_read_json_error(StatusCode::BAD_REQUEST, "invalid_image_page")
-                })
+                p.parse::<u64>()
+                    .map_err(|_| (StatusCode::BAD_REQUEST, "invalid_image_page"))
             })
             .collect::<Result<_, _>>()?,
     })
@@ -100,7 +96,7 @@ pub(super) async fn read(
     }
     let selection = match selection(&params) {
         Ok(value) => value,
-        Err(response) => return response,
+        Err((status, code)) => return local_read_json_error(status, code),
     };
     match dossier::read_at(db, work, params.as_of.as_deref()).await {
         Ok(Some(mut value)) => {
@@ -111,12 +107,12 @@ pub(super) async fn read(
                 )
                     .into_response();
             }
-            if let Err(response) = validate_expected_revision(&value, &params) {
-                return response;
+            if let Err((status, code)) = validate_expected_revision(&value, &params) {
+                return local_read_json_error(status, code);
             }
             let segment = match segment(&mut value, &params) {
                 Ok(value) => value,
-                Err(response) => return response,
+                Err((status, code)) => return local_read_json_error(status, code),
             };
             if params.format.as_deref() == Some("markdown") {
                 (
@@ -137,16 +133,13 @@ pub(super) async fn read(
 fn validate_expected_revision(
     value: &dossier::ResearchDossier,
     params: &Params,
-) -> Result<(), Response> {
+) -> Result<(), (StatusCode, &'static str)> {
     if params
         .expected_revision
         .as_ref()
         .is_some_and(|revision| *revision != value.revision)
     {
-        return Err(local_read_json_error(
-            StatusCode::CONFLICT,
-            "dossier_revision_changed",
-        ));
+        return Err((StatusCode::CONFLICT, "dossier_revision_changed"));
     }
     Ok(())
 }
@@ -154,13 +147,10 @@ fn validate_expected_revision(
 fn segment(
     value: &mut dossier::ResearchDossier,
     params: &Params,
-) -> Result<Option<Value>, Response> {
+) -> Result<Option<Value>, (StatusCode, &'static str)> {
     let Some(size) = params.segment_size else {
         if params.segment_offset.is_some() {
-            return Err(local_read_json_error(
-                StatusCode::BAD_REQUEST,
-                "segment_size_required",
-            ));
+            return Err((StatusCode::BAD_REQUEST, "segment_size_required"));
         }
         return Ok(None);
     };
@@ -168,7 +158,7 @@ fn segment(
     if !(1..=200).contains(&size)
         || (offset > 0 && (params.as_of.is_none() || params.expected_revision.is_none()))
     {
-        return Err(local_read_json_error(
+        return Err((
             StatusCode::BAD_REQUEST,
             "invalid_segment_or_unpinned_continuation",
         ));
@@ -176,7 +166,7 @@ fn segment(
     dossier::segment(value, offset, size)
         .map(Some)
         .map_err(|reason| {
-            local_read_json_error(
+            (
                 StatusCode::BAD_REQUEST,
                 if reason == "segment_offset_out_of_range" {
                     "segment_offset_out_of_range"

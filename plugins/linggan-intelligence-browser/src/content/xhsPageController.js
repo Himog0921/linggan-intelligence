@@ -442,7 +442,8 @@ export function createXhsPageController({
         case 'collectNote': {
           const note = await collectCurrentNoteToLinggan({
             taskSpec: params.taskSpec,
-            expectedNoteId: params.taskSpec?.target?.contentExternalId,
+            expectedNoteId: params.taskSpec?.target?.contentExternalId || params.expectedContentId,
+            ...(params.taskSpec ? {} : { includeComments: params.includeComments }),
           });
           return {
             success: true,
@@ -470,7 +471,12 @@ export function createXhsPageController({
               maxSubComments: Number(params.taskSpec.replyExpandLimit) || 0,
             };
           } else if (params.triggerSource === 'popup_manual') {
-            commentSettings = { maxComments: params.maxTotal, commentDepthMode: params.commentDepthMode };
+            commentSettings = {
+              maxComments: params.maxTotal,
+              commentDepthMode: params.commentDepthMode,
+              repairRoot: params.repairRoot,
+              noteId: params.expectedContentId,
+            };
           } else {
             try {
               commentSettings = await showCommentLimitDialog({ noteId: extractNoteId(window.location.href) });
@@ -495,8 +501,16 @@ export function createXhsPageController({
           });
           if (commentResult?.success === false) return commentResult;
           const receipt = commentResult?.lingganDelivery;
+          const collectionState = commentResult?.collectionState;
+          // Scheduled callers need the accepted page-action receipt independently of lane coverage.
+          const manual = !params.taskSpec;
+          const stopped = manual && ['risk_control', 'manual_stop'].includes(commentResult?.stopReason);
+          const invalid = manual && collectionState === 'invalid_target';
+          const partial = manual && collectionState === 'partial' && commentResult?.stopReason !== 'comment_cap_reached';
           return {
-            success: true, state: 'page_read_completed',
+            success: !stopped && !invalid,
+            state: stopped ? 'stopped' : invalid ? 'target_changed' : partial ? 'page_read_partial' : 'page_read_completed',
+            collectionState,
             delivery: receipt?.delivery || (commentResult?.repairMessage ? 'local' : 'unknown'),
             replyDelivery: receipt?.replies?.delivery,
           };
@@ -697,6 +711,7 @@ export function createXhsPageController({
             }
           }, {
             selectTargets: batchSettings.selectTargets,
+            pickedIds: batchSettings.pickedIds,
             count: batchSettings.count || 10,
             topByLikes: Boolean(batchSettings.topByLikes),
             searchFilters: batchSettings.searchFilters,

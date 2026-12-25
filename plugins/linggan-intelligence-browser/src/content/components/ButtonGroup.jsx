@@ -9,10 +9,41 @@ import { AC_COLORS } from '../../themes/ac-ui/tokens.js';
 const INJECT_LOGO_SRC = getBrandAssetUrl(BRAND_ASSETS.injectLogo);
 const INJECT_BANNER_SRC = getBrandAssetUrl(BRAND_ASSETS.banner);
 const FLOATING_POSITION_PREFIX = 'lgbbb.content.float';
+const FLOATING_COLLAPSED_PREFIX = 'lgbbb.content.collapsed';
 const FLOATING_VIEWPORT_GAP = 12;
 
 function getFloatingPositionStorageKey(floatingKey = '') {
   return floatingKey ? `${FLOATING_POSITION_PREFIX}.${floatingKey}` : '';
+}
+
+function getCollapsedStorageKey(floatingKey = '') {
+  return floatingKey ? `${FLOATING_COLLAPSED_PREFIX}.${floatingKey}` : '';
+}
+
+async function readCollapsedState(floatingKey = '') {
+  const key = getCollapsedStorageKey(floatingKey);
+  if (!key) return false;
+  try {
+    const res = await chrome.storage?.local?.get(key);
+    if (typeof res?.[key] === 'boolean') return res[key];
+  } catch {}
+  try {
+    return window.localStorage.getItem(key) === '1';
+  } catch {
+    return false;
+  }
+}
+
+async function writeCollapsedState(floatingKey = '', collapsed = false) {
+  const key = getCollapsedStorageKey(floatingKey);
+  if (!key) return;
+  try {
+    await chrome.storage?.local?.set({ [key]: Boolean(collapsed) });
+    return;
+  } catch {}
+  try {
+    window.localStorage.setItem(key, collapsed ? '1' : '0');
+  } catch {}
 }
 
 async function readFloatingPosition(floatingKey = '') {
@@ -82,6 +113,7 @@ function ButtonGroup({
   compact = false,
   brandVariant = 'logo',
   floatingKey = '',
+  awarenessKey = floatingKey,
   containerStyle = {},
   brandStyle = {},
   buttonStyle = {},
@@ -89,6 +121,7 @@ function ButtonGroup({
   const [logoFailed, setLogoFailed] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [pendingAction, setPendingAction] = useState('');
+  const [collapsed, setCollapsed] = useState(false);
   const groupRef = useRef(null);
   const dragStateRef = useRef(null);
   const pendingTimerRef = useRef(null);
@@ -142,6 +175,9 @@ function ButtonGroup({
     void readFloatingPosition(floatingKey).then((position) => {
       if (cancelled || !position) return;
       applyFloatingPosition(host, position);
+    });
+    void readCollapsedState(floatingKey).then((value) => {
+      if (!cancelled) setCollapsed(Boolean(value));
     });
 
     const handleResize = () => {
@@ -232,6 +268,50 @@ function ButtonGroup({
     event.preventDefault();
   };
 
+  const toggleCollapsed = (event) => {
+    event.stopPropagation();
+    const next = !collapsed;
+    setCollapsed(next);
+    void writeCollapsedState(floatingKey, next);
+  };
+
+  if (isFloating && collapsed) {
+    return (
+      <div
+        ref={groupRef}
+        className={isDy ? 'lgboom-dy-btn-group lgboom-collapsed' : 'lgboom-btn-group lgboom-collapsed'}
+        style={{
+          ...groupBase,
+          padding: '6px 11px',
+          gap: '7px',
+          flexDirection: 'row',
+          alignItems: 'center',
+          width: 'auto',
+          borderRadius: '999px',
+          background: isAc ? '#f2f2f2' : '#ffd74d',
+          cursor: isDragging ? 'grabbing' : 'grab',
+        }}
+        onPointerDown={startFloatingDrag}
+      >
+        <span data-lgboom-capsule-dot style={{ width: '9px', height: '9px', borderRadius: '999px', background: '#d4cec0', border: '1.5px solid #121212', flex: '0 0 auto' }} />
+        <span style={{ fontSize: '12px', fontWeight: 900, whiteSpace: 'nowrap', userSelect: 'none' }}>灵感</span>
+        <button
+          type="button"
+          onClick={toggleCollapsed}
+          onPointerDown={(e) => e.stopPropagation()}
+          title="展开采集工具条"
+          aria-label="展开采集工具条"
+          style={{
+            appearance: 'none', border: 'none', background: 'transparent', color: '#121212',
+            cursor: 'pointer', fontSize: '12px', fontWeight: 900, padding: '0 2px', lineHeight: 1,
+          }}
+        >
+          ＋
+        </button>
+      </div>
+    );
+  }
+
   return (
     <div
       ref={groupRef}
@@ -242,6 +322,7 @@ function ButtonGroup({
         onPointerDown={startFloatingDrag}
         style={{
           ...brandBase,
+          position: 'relative',
           ...(isFloating
             ? {
                 cursor: isDragging ? 'grabbing' : 'grab',
@@ -252,6 +333,36 @@ function ButtonGroup({
           ...brandStyle,
         }}
       >
+        {isFloating && (
+          <button
+            type="button"
+            onClick={toggleCollapsed}
+            onPointerDown={(e) => e.stopPropagation()}
+            title="收起为边缘胶囊"
+            aria-label="收起为边缘胶囊"
+            style={{
+              position: 'absolute',
+              top: '-6px',
+              right: '-6px',
+              width: '20px',
+              height: '20px',
+              borderRadius: '999px',
+              border: isAc ? '1px solid #ccc' : '1.5px solid #121212',
+              background: '#fff',
+              color: '#121212',
+              fontSize: '11px',
+              fontWeight: 900,
+              lineHeight: 1,
+              cursor: 'pointer',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              zIndex: 2,
+            }}
+          >
+            –
+          </button>
+        )}
         {isAc ? '灵感爆爆爆' : (
           logoFailed ? (
             <span
@@ -361,6 +472,17 @@ function ButtonGroup({
           </button>
         );
       })}
+      {awarenessKey && (
+        <div
+          data-lgboom-awareness-slot={awarenessKey}
+          style={{
+            width: '100%',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '5px',
+          }}
+        />
+      )}
     </div>
   );
 }

@@ -12,6 +12,7 @@ module.exports = {
     background: './src/linggan/background.js',
     'media-worker': './src/linggan/mediaWorker.js',
     popup: './src/popup/index.jsx',
+    sidepanel: './src/sidepanel/index.jsx',
     dashboard: './src/dashboard/index.jsx',
   },
   output: {
@@ -62,6 +63,7 @@ module.exports = {
           },
         },
         { from: 'src/popup/popup.html', to: 'popup.html' },
+        { from: 'src/sidepanel/sidepanel.html', to: 'sidepanel.html' },
         { from: 'src/dashboard/dashboard.html', to: 'dashboard.html' },
         { from: 'src/linggan/media-worker.html', to: 'media-worker.html' },
         {
@@ -70,6 +72,7 @@ module.exports = {
           to: 'themes/lids-tokens.css',
         },
         { from: 'src/popup/popup.css', to: 'popup.css' },
+        { from: 'src/sidepanel/sidepanel.css', to: 'sidepanel.css' },
         { from: 'src/dashboard/dashboard.css', to: 'dashboard.css' },
         { from: 'src/themes/ac-ui/popup.css', to: 'themes/ac-ui/popup.css' },
         { from: 'src/injected', to: 'injected' },

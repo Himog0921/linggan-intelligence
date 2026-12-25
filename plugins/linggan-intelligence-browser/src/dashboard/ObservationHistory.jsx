@@ -88,7 +88,7 @@ export function ObservationHistory() {
         {['csv','json'].map(f=><button key={f} disabled={!filtered.length} className="toolbar-btn"
           onClick={()=>exportHistory(filtered,f)}>导出 {f.toUpperCase()}</button>)}
       </section>
-      <div className="history-tip">只对比同作品、同来源和同一采集范围。「未见」指上轮看见而本轮没读到的评论，不能据此判断已删除。— 表示未知或不可比。</div>
+      <div className="history-tip">同作品同范围对比 · 未见不代表已删除 · — 表示未知</div>
       <section className="history-list">
         {!filtered.length && <p className="history-empty">{message || (rows.length ? '当前筛选没有记录' : '升级后采集作品或评论，会从首次记录开始对比。')}</p>}
         {filtered.slice(0,limit).map(row=><article key={row.id}>

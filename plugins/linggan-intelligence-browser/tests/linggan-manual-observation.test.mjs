@@ -182,3 +182,13 @@ test('XHS reviewed card keeps search provenance and the original zero after deta
     await noteStore.bulkUpsert(rows);
   }
 });
+
+test('explicit card selection is preserved in order and missing picks stop the whole batch', async (t) => {
+  globalThis.window = { location: new URL('https://www.douyin.com/search/exact') };
+  t.after(() => { delete globalThis.window; });
+  const selected = [ids[2], ids[0]];
+  const batch = await manualSettings('douyin', 'batchNotes', assert.fail, () => ({ maxCount: 2, pickedIds: selected }));
+  const run = await localExecutionStore.createRun({ platform: 'douyin', taskType: 'batchNotes' });
+  await assert.rejects(batch.selectTargets(targets.slice(0, 2), run.collectionRunId), /尚未执行/);
+  assert.deepEqual(await batch.selectTargets(targets, run.collectionRunId), [targets[2], targets[0]]);
+});

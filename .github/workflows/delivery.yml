@@ -31,6 +31,7 @@ jobs:
       web: ${{ steps.route.outputs.web }}
       web_real_chain: ${{ steps.route.outputs.web_real_chain }}
       topic: ${{ steps.route.outputs.topic }}
+      browser_plugin: ${{ steps.route.outputs.browser_plugin }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -50,7 +51,7 @@ jobs:
           DELIVERY_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           if [[ "$GITHUB_EVENT_NAME" == push ]]; then
-            for suite in ai clippy material_reading ocr_recognition web web_real_chain topic; do
+            for suite in ai clippy material_reading ocr_recognition web web_real_chain topic browser_plugin; do
               echo "$suite=true" >> "$GITHUB_OUTPUT"
             done
           else
@@ -86,11 +87,16 @@ jobs:
     if: needs.preflight.outputs.topic == 'true'
     uses: ./.github/workflows/topic-map-compact-ui.yml
 
+  browser-plugin:
+    needs: preflight
+    if: needs.preflight.outputs.browser_plugin == 'true'
+    uses: ./.github/workflows/browser-plugin.yml
+
   gate:
     # A skipped check is considered passing by GitHub; give metadata-only runs a
     # different name so they cannot overwrite the required Delivery gate result.
     name: ${{ github.event.action == 'edited' && !github.event.changes.base && 'Metadata edit (no validation)' || 'Delivery gate' }}
-    needs: [preflight, ai, clippy, material-reading, ocr-recognition, web, web-real-chain, topic]
+    needs: [preflight, ai, clippy, material-reading, ocr-recognition, web, web-real-chain, topic, browser-plugin]
     if: always() && (github.event.action != 'edited' || github.event.changes.base)
     runs-on: ubuntu-24.04
     timeout-minutes: 2
@@ -102,7 +108,7 @@ jobs:
           node --input-type=module <<'JS'
           const needs = JSON.parse(process.env.DELIVERY_NEEDS);
           if (needs.preflight.result !== 'success') throw new Error('Preflight did not succeed');
-          for (const [job, output] of Object.entries({ ai: 'ai', clippy: 'clippy', 'material-reading': 'material_reading', 'ocr-recognition': 'ocr_recognition', web: 'web', 'web-real-chain': 'web_real_chain', topic: 'topic' })) {
+          for (const [job, output] of Object.entries({ ai: 'ai', clippy: 'clippy', 'material-reading': 'material_reading', 'ocr-recognition': 'ocr_recognition', web: 'web', 'web-real-chain': 'web_real_chain', topic: 'topic', 'browser-plugin': 'browser_plugin' })) {
             const selected = needs.preflight.outputs[output];
             if (!['true', 'false'].includes(selected)) throw new Error(`Missing route for ${job}`);
             const expected = selected === 'true' ? 'success' : 'skipped';

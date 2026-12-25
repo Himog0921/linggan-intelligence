@@ -1,5 +1,17 @@
 import { douyinExecutionUrl } from './douyinExecutionTarget.js';
+import db from '../db/index.js';
+import { isNoteSeed } from '../db/recordNormalization.js';
 import { handleLibraryRequest, libraryStats } from '../db/library.js';
+import {
+  lookupLocalNoteStatuses,
+  getNoteAggregate,
+  getResumableManualRuns,
+  dismissResumableRun,
+} from '../db/libraryLookup.js';
+import { handleProjectsAction } from '../db/projectStore.js';
+import { savePendingRepairTarget } from '../shared/capturePresets.js';
+import { pageWorkId, platformWorkId } from '../shared/targetIdentity.js';
+import { packageContentDetail } from './producerRuntime.js';
 import {
   LINGGAN_LOCAL_ORIGIN,
   attemptStartIsAccepted,
@@ -321,7 +333,7 @@ async function queueCapturePackage({ taskSpec, capturePackage, idempotencyKey = 
   // The capture boundary ends once the durable browser outbox has accepted this envelope.
   // Network delivery happens behind it so a slow or unavailable Linggan service never holds
   // the page-side capture path hostage.
-  void flushLocalOutbox();
+  void flushLocalOutbox().catch(() => {});
   return {
     success: true,
     queued: true,
@@ -1924,9 +1936,157 @@ chrome.runtime.onMessage.addListener((message = {}, sender, sendResponse) => {
       return { success: true, taskSpec, scheduler: 'NOT_CONNECTED', dispatch: 'NOT_STARTED' };
     }
     if (action === LINGGAN_RUNTIME_ACTION.GET_STATS) return { success: true, statsState: 'local', ...await libraryStats() };
+    if (action === LINGGAN_RUNTIME_ACTION.LOOKUP_LOCAL_STATUS) {
+      const statuses = await lookupLocalNoteStatuses(Array.isArray(message.noteIds) ? message.noteIds : [], { platform: message.platform });
+      return { success: true, statuses };
+    }
+    if (action === LINGGAN_RUNTIME_ACTION.GET_NOTE_AGGREGATE) {
+      const data = await getNoteAggregate(message.noteId, { platform: message.platform });
+      return { success: true, data };
+    }
+    if (action === LINGGAN_RUNTIME_ACTION.GET_RESUMABLE_RUNS) {
+      const runs = await getResumableManualRuns();
+      return { success: true, runs };
+    }
+    if (action === LINGGAN_RUNTIME_ACTION.DISMISS_RESUMABLE_RUN) {
+      const dismissed = await dismissResumableRun(message.collectionRunId);
+      return { success: true, dismissed };
+    }
+    if (action === LINGGAN_RUNTIME_ACTION.PROJECTS_ACTION) {
+      const data = await handleProjectsAction({ op: message.op, payload: message.payload });
+      return { success: true, data };
+    }
+    if (action === LINGGAN_RUNTIME_ACTION.OPEN_SIDE_PANEL) {
+      if (!chrome.sidePanel?.open) {
+        return { success: false, message: '当前浏览器版本暂不支持侧边栏工作台。' };
+      }
+      const winId = Number(message.windowId || sender?.tab?.windowId || 0)
+        || (await chrome.windows.getLastFocused().catch(() => null))?.id;
+      if (!winId) return { success: false, message: '未能定位当前浏览器窗口。' };
+      await chrome.sidePanel.open({ windowId: winId });
+      return { success: true };
+    }
+    if (action === LINGGAN_RUNTIME_ACTION.OPEN_REPAIR_TARGET) {
+      const saved = await savePendingRepairTarget(message.target || message);
+      if (!saved) return { success: false, message: '缺少要补采的作品或楼层编号。' };
+      const targetUrl = saved.noteUrl || (saved.platform === 'douyin'
+        ? `https://www.douyin.com/video/${encodeURIComponent(saved.noteId)}`
+        : `https://www.xiaohongshu.com/explore/${encodeURIComponent(saved.noteId)}`);
+      const existingTabs = await chrome.tabs.query({}).catch(() => []);
+      const matchedTab = existingTabs.find((t) => pageWorkId(t.url, saved.platform) === saved.noteId);
+      if (matchedTab?.id) {
+        await chrome.tabs.update(matchedTab.id, { active: true });
+        if (matchedTab.windowId) await chrome.windows.update(matchedTab.windowId, { focused: true }).catch(() => {});
+      } else {
+        await chrome.tabs.create({ url: targetUrl, active: true });
+      }
+      return { success: true, target: saved };
+    }
+    if (action === LINGGAN_RUNTIME_ACTION.SYNC_NOTES_TO_LINGGAN) {
+      if (PUBLIC_BROWSER_ORIGIN) {
+        return { success: false, message: '正式工位只交付 Intelligence 派发的任务。' };
+      }
+      const noteIds = Array.isArray(message.noteIds) ? [...new Set(message.noteIds)] : [];
+      if (!noteIds.length) return { success: false, message: '请先勾选要推送的作品。' };
+      let queued = 0;
+      let existing = 0;
+      const rejected = [];
+      for (const noteId of noteIds) {
+        try {
+          const note = await db.notes.get(noteId);
+          if (!note) throw new Error('本机找不到该作品。');
+          if (isNoteSeed(note)) throw new Error('该作品只有摘要，请先采集详情。');
+          const notePlatform = note.platform === 'douyin' ? 'douyin' : 'xhs';
+          const contentExternalId = platformWorkId(note.platformContentId || note.noteId, notePlatform);
+          const collectedAt = note.collectedAt ?? note.createdAt;
+          const captureTime = new Date(collectedAt);
+          if (!collectedAt || !Number.isFinite(captureTime.getTime())) throw new Error('缺少该作品的原始采集时间。');
+          const timestamp = captureTime.toISOString();
+          const idempotencyKey = `dashboard-note-sync:${notePlatform}:${contentExternalId}:${captureTime.getTime()}`;
+          const previous = await localProducerOutbox.getByIdempotencyKey(idempotencyKey);
+          if (previous) {
+            if (previous.status === 'terminal') throw new Error('本次记录交付失败，请重新采集后推送。');
+            existing += 1;
+            continue;
+          }
+          const taskSpec = createTaskSpec({
+            source: 'manual',
+            platform: notePlatform,
+            pageType: 'content_detail',
+            target: { contentExternalId },
+            capabilitiesRequested: ['content_detail'],
+            maximumQuota: 1,
+            stopConditions: ['manual_stop', 'maximum_quota'],
+          });
+          const capturePackage = packageContentDetail({
+            platform: notePlatform,
+            note: { ...note, noteId: contentExternalId },
+            observedAt: timestamp,
+            capturedAt: timestamp,
+          });
+          await queueCapturePackage({ taskSpec, capturePackage, idempotencyKey });
+          queued += 1;
+        } catch (error) {
+          rejected.push({ noteId, reason: error.message });
+        }
+      }
+      void refreshActionBadge().catch(() => {});
+      return { success: true, queued, existing, rejected };
+    }
     return { success: false, code: 'linggan_runtime_action_unavailable', message: '该界面动作没有 Linggan Runtime 合同，因此没有执行任何采集或写入。' };
   }).then(sendResponse).catch((error) => {
     sendResponse({ success: false, code: 'linggan_adapter_error', message: String(error?.message || error) });
   });
   return true;
 });
+
+async function refreshActionBadge() {
+  if (!chrome.action?.setBadgeText) return;
+  try {
+    const status = await reportStationStatus().catch(() => null);
+    const cooldownActive = Number.isSafeInteger(status?.xhsCooldownUntilMs) && status.xhsCooldownUntilMs > Date.now();
+    const pending = Number(status?.deliverySummary?.pending || 0);
+    const terminal = Number(status?.deliverySummary?.terminal || 0);
+    if (cooldownActive) {
+      await chrome.action.setBadgeText({ text: '冷' });
+      await chrome.action.setBadgeBackgroundColor({ color: '#d97706' });
+      return;
+    }
+    if (terminal > 0) {
+      await chrome.action.setBadgeText({ text: '!' });
+      await chrome.action.setBadgeBackgroundColor({ color: '#dc2626' });
+      return;
+    }
+    if (pending > 0) {
+      await chrome.action.setBadgeText({ text: pending > 99 ? '99+' : String(pending) });
+      await chrome.action.setBadgeBackgroundColor({ color: '#2563eb' });
+      return;
+    }
+    await chrome.action.setBadgeText({ text: '' });
+  } catch {
+    // Badge refresh is purely visual and must never throw.
+  }
+}
+
+if (chrome.commands?.onCommand?.addListener) {
+  chrome.commands.onCommand.addListener(async (command) => {
+    try {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (command === 'open-side-panel' && chrome.sidePanel?.open && tab?.windowId) {
+        await chrome.sidePanel.open({ windowId: tab.windowId });
+        return;
+      }
+      if (command === 'collect-current-page' && tab?.id) {
+        const isProfile = /\/(?:user\/profile|user\/|@)/.test(String(tab.url || ''));
+        await chrome.tabs.sendMessage(tab.id, {
+          action: isProfile ? LINGGAN_RUNTIME_ACTION.COLLECT_CURRENT_AUTHOR : LINGGAN_RUNTIME_ACTION.COLLECT_CURRENT_CONTENT,
+          triggerSource: 'keyboard_shortcut',
+        }).catch(() => {});
+      }
+    } catch {
+      // ignore shortcut errors on unsupported tabs
+    }
+  });
+}
+
+void refreshActionBadge();

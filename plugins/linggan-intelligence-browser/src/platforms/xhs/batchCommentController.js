@@ -1,5 +1,5 @@
 import { collectComments } from './commentCollector.js';
-import { discoverWithScroll } from './noteCollector.js';
+import { discoverNotesFromDOM, discoverWithScroll } from './noteCollector.js';
 import { waitForPageSettle } from './antiDetect.js';
 import { sendToBackground, reportProgress, reportDone } from '../../shared/messaging.js';
 import { BATCH_CONFIG, COLLECT_MODE, COMMENT_DEPTH_MODE, MSG, TASK_STATE } from '../../shared/constants.js';
@@ -230,8 +230,15 @@ export class BatchCommentController extends BaseBatchController {
         : `批量评论执行中：第 ${this.currentIndex}/${this.noteList.length} 篇`,
     }));
 
+    const pickedCards = settings.pickedIds?.length && !externalTaskId && settings.selectTargets;
     let noteList = Array.isArray(settings.noteList) ? settings.noteList.slice() : [];
-    if (noteList.length === 0) {
+    if (pickedCards) {
+      if (isRiskControlPage()) {
+        this.stop('risk_control');
+        return this._finishStoppedBatch();
+      }
+      noteList = discoverNotesFromDOM(this._containerSelector);
+    } else if (noteList.length === 0) {
       this._emitProgress({
         status: 'discovering',
         total: 0,
@@ -248,7 +255,7 @@ export class BatchCommentController extends BaseBatchController {
       this.stop('risk_control');
       return this._finishStoppedBatch();
     }
-    this.noteList = selectXhsBatchCards(noteList, safeCount, this._topByLikes);
+    this.noteList = pickedCards ? noteList : selectXhsBatchCards(noteList, safeCount, this._topByLikes);
     if (settings.selectTargets && !settings.externalTaskMeta?.externalTaskId) {
       try {
         this.noteList = await settings.selectTargets(this.noteList, this.collectionRunId);

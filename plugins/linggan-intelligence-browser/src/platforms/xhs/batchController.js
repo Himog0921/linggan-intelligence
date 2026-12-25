@@ -4,6 +4,7 @@ import {
   discoverProfileSurfaceNotesFromApi,
   discoverSearchSurfaceNotesFromApi,
   discoverWithScroll,
+  discoverNotesFromDOM,
   parseXhsCountValue,
   resolveExpectedNoteFromMap,
 } from './noteCollector.js';
@@ -554,7 +555,15 @@ export class BatchNoteController extends BaseBatchController {
         current: 0,
         message: '正在扫描页面笔记...',
       });
-      if (this.surfaceOnly && mode === COLLECT_MODE.SEARCH) {
+      const pickedCards = settings.pickedIds?.length && !this.externalTaskId && settings.selectTargets;
+      if (pickedCards) {
+        if (isRiskControlPage()) {
+          this.stop('risk_control');
+          return this._finishStoppedBatch();
+        }
+        this.noteList = discoverNotesFromDOM(this._containerSelector)
+          .map((card, index) => ({ ...card, _discoveryOrder: index }));
+      } else if (this.surfaceOnly && mode === COLLECT_MODE.SEARCH) {
         const searchApiNotes = await discoverSearchSurfaceNotesFromApi({
           expectedCount: this.targetNoteId ? 1 : count,
           currentUrl: window.location.href,
@@ -589,7 +598,7 @@ export class BatchNoteController extends BaseBatchController {
         throw new Error(`目标作品未在当前作者页找到：${this.targetNoteId}`);
       }
 
-    this.noteList = selectXhsBatchCards(this.noteList, this.targetNoteId ? 1 : count, topByLikes);
+    if (!pickedCards) this.noteList = selectXhsBatchCards(this.noteList, this.targetNoteId ? 1 : count, topByLikes);
     const candidateCount = this.noteList.length;
     const observedAt = Date.now();
     if (settings.selectTargets && !settings.externalTaskMeta?.externalTaskId) {

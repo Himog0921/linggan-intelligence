@@ -112,7 +112,10 @@ const cases = [
     respond: () => page([]),
     check(data) {
       assert.equal(data.comments.length, 2);
-      assert.equal(data.comments.find(row => row.commentId === reply.cid).parentCommentId, parent.cid);
+      const nested = data.comments.find((row) => row.commentId === reply.cid);
+      assert.equal(nested.rootCommentId, parent.cid);
+      assert.equal(nested.replyTargetSource, 'unconfirmed');
+      assert.equal(nested.parentCommentId, '');
     },
   },
   {
@@ -371,21 +374,31 @@ async function check(scenario) {
     await status.waitFor({ timeout: 60000 });
     if (scenario.repair) {
       // Both replies are visible on the second pass. Only the unsaved one consumes quota.
-      for (const outcome of ['0 → 1 / 2', '1 → 2 / 2 · 已补齐']) {
-        await click('采集评论');
-        await tab.locator('[role=dialog] select').selectOption(parent.cid);
-        await tab.getByRole('textbox', { name: '本楼回复上限' }).fill('1');
-        await click('开始采集');
-        if (outcome.startsWith('0')) {
-          const image = tab.locator('img[src$="reply.svg"]');
-          await image.waitFor({ state: 'attached' });
-          await click('暂停');
-          await tab.waitForFunction(() => document.querySelector('img[src$="reply.svg"]')?.complete);
-          await tab.getByRole('button', { name: '继续', exact: true }).waitFor({ timeout: 2000 });
-          await click('继续');
-        }
-        await status.filter({ hasText: outcome }).waitFor({ timeout: 12000 });
-      }
+      await click('采集评论');
+      await tab.locator('[role=dialog] select').selectOption(parent.cid);
+      await tab.getByRole('textbox', { name: '本楼回复上限' }).fill('1');
+      await click('开始采集');
+      const image = tab.locator('img[src$="reply.svg"]');
+      await image.waitFor({ state: 'attached' });
+      await click('暂停');
+      await tab.waitForFunction(() => document.querySelector('img[src$="reply.svg"]')?.complete);
+      await tab.getByRole('button', { name: '继续', exact: true }).waitFor({ timeout: 2000 });
+      await click('继续');
+      await status.filter({ hasText: '0 → 1 / 2' }).waitFor({ timeout: 12000 });
+
+      const source = await context.newPage();
+      await source.goto('chrome-extension://' + new URL(worker.url()).host + '/dashboard.html');
+      const [workId, { statuses }] = await source.evaluate(async (workId) => [workId, await chrome.runtime.sendMessage({
+        action: 'lingganLookupLocalStatus', platform: 'douyin', noteIds: [workId],
+      })], id);
+      assert.equal(statuses[workId].collected, true);
+      const opened = await source.evaluate((target) => chrome.runtime.sendMessage({
+        action: 'lingganOpenRepairTarget', target,
+      }), { platform: 'douyin', noteId: `dy_${id}`, noteUrl: tab.url(), rootCommentId: parent.cid });
+      assert.equal(opened.success, true);
+      await click('补采本楼');
+      await status.filter({ hasText: '1 → 2 / 2 · 已补齐' }).waitFor({ timeout: 12000 });
+      await source.close();
     }
     if (scenario.repeatVisible) {
       await click('采集评论');

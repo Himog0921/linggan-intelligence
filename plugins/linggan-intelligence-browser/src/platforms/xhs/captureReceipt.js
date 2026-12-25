@@ -141,7 +141,7 @@ export function buildXhsDetailCaptureReceipt({
     : knownPublicCommentCount(note);
   const requested = normalizeXhsDetailCommentLimit(requestedCommentLimit);
   const explicitEmptyState = comments.explicitEmptyState === true;
-  const commentCollection = buildXhsCommentCollectionReceipt({
+  const commentCollection = comments.stopReason === 'comments_not_requested' ? null : buildXhsCommentCollectionReceipt({
     noteId: note.noteId || note.platformContentId || note.contentId,
     maxTotal: requested,
     requestedLimit: requested,
@@ -165,12 +165,12 @@ export function buildXhsDetailCaptureReceipt({
       observedSlots: mediaSlots.length,
       acquisition: 'not_requested',
     },
-    comments: {
+    ...(commentCollection && { comments: {
       cap: XHS_DETAIL_COMMENT_CAP,
       ...commentCollection,
       ordering: text(comments.ordering) || 'unknown',
       repliesPreserved: true,
-    },
+    } }),
   };
 }
 

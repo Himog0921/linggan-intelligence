@@ -130,7 +130,7 @@ pub(super) fn routes(
 async fn page_context(State(state): State<LocalWebState>) -> Response {
     let db = match database(&state) {
         Ok(db) => db,
-        Err(response) => return response,
+        Err((status, code)) => return error(status, code),
     };
     let domains = match linggan_evidence::observation_domain::read_observation_domains(db).await {
         Ok(domains) => domains,
@@ -157,11 +157,13 @@ async fn page_context(State(state): State<LocalWebState>) -> Response {
     };
     Json(json!({"defaultDomainRef":default_domain,"domains":domains.iter().map(|domain|json!({"domainRef":domain.domain_ref,"name":domain.name,"status":domain.status,"targetCount":domain.target_count,"sampleCount":domain.sample_count})).collect::<Vec<_>>()})).into_response()
 }
-fn database(state: &LocalWebState) -> Result<&linggan_storage_postgres::Database, Response> {
+fn database(
+    state: &LocalWebState,
+) -> Result<&linggan_storage_postgres::Database, (StatusCode, &'static str)> {
     state
         .database
         .database()
-        .ok_or_else(|| error(StatusCode::SERVICE_UNAVAILABLE, "topic_map_not_connected"))
+        .ok_or((StatusCode::SERVICE_UNAVAILABLE, "topic_map_not_connected"))
 }
 fn error(status: StatusCode, code: &str) -> Response {
     (status,Json(json!({"operation":"topic_map","outcome":if status==StatusCode::CONFLICT {"conflict"} else if status.is_client_error() {"rejected"} else {"unavailable"},"code":code}))).into_response()
@@ -176,7 +178,7 @@ async fn snapshot(
     };
     let db = match database(&state) {
         Ok(db) => db,
-        Err(response) => return response,
+        Err((status, code)) => return error(status, code),
     };
     match model.read(db, &query).await {
         Ok(value) => Json(value.as_ref()).into_response(),
@@ -304,7 +306,7 @@ async fn read_qualified_page(
     let Ok(Query(query)) = query else {
         return Err(error(StatusCode::BAD_REQUEST, "invalid_topic_map_query"));
     };
-    let db = database(state)?;
+    let db = database(state).map_err(|(status, code)| error(status, code))?;
     let snapshot = if current {
         // A completion receipt already committed. Read a snapshot that includes it.
         model.read(db, &query).await
@@ -323,7 +325,7 @@ async fn overview(
     };
     let db = match database(&state) {
         Ok(db) => db,
-        Err(response) => return response,
+        Err((status, code)) => return error(status, code),
     };
     match model.read_page(db, &query).await {
         Ok(value) => match linggan_intelligence::topic_map::read_model::overview(&value) {
@@ -352,7 +354,7 @@ async fn evidence(
     };
     let db = match database(&state) {
         Ok(db) => db,
-        Err(response) => return response,
+        Err((status, code)) => return error(status, code),
     };
     // Qualification still includes all frozen cross-work dependencies, not just
     // the displayed work; only transport is narrowed after canonical validation.
@@ -379,7 +381,7 @@ async fn command(
     };
     let db = match database(&state) {
         Ok(db) => db,
-        Err(response) => return response,
+        Err((status, code)) => return error(status, code),
     };
     match linggan_intelligence::topic_map::save_topic_map_command(db, &body).await {
         Ok(value) => Json(value).into_response(),
@@ -404,7 +406,7 @@ async fn saved_alternative(
     };
     let db = match database(&state) {
         Ok(db) => db,
-        Err(response) => return response,
+        Err((status, code)) => return error(status, code),
     };
     match linggan_intelligence::topic_map::read_saved_alternative(
         db,
@@ -852,7 +854,7 @@ async fn structure_preview(
     };
     let db = match database(&state) {
         Ok(db) => db,
-        Err(response) => return response,
+        Err((status, code)) => return error(status, code),
     };
     match linggan_intelligence::topic_map_structure::preview_structure(db, &body).await {
         Ok(value) => Json(value).into_response(),
@@ -868,7 +870,7 @@ async fn structure_apply(
     };
     let db = match database(&state) {
         Ok(db) => db,
-        Err(response) => return response,
+        Err((status, code)) => return error(status, code),
     };
     match linggan_intelligence::topic_map_structure::apply_structure(db, &body).await {
         Ok(value) => Json(value).into_response(),
@@ -888,7 +890,7 @@ async fn collection_command(
     };
     let db = match database(&state) {
         Ok(db) => db,
-        Err(response) => return response,
+        Err((status, code)) => return error(status, code),
     };
     match linggan_intelligence::topic_map_research_collection::apply_collection_command(db, &body)
         .await
@@ -907,7 +909,7 @@ async fn search_progress(
     };
     let db = match database(&state) {
         Ok(db) => db,
-        Err(response) => return response,
+        Err((status, code)) => return error(status, code),
     };
     match linggan_intelligence::topic_map_collection_search::read_search_progress(
         db,
@@ -931,7 +933,7 @@ async fn search_command(
     };
     let db = match database(&state) {
         Ok(db) => db,
-        Err(response) => return response,
+        Err((status, code)) => return error(status, code),
     };
     match linggan_intelligence::topic_map_collection_search::apply_search_command(db, &body).await {
         Ok(value) => Json(value).into_response(),

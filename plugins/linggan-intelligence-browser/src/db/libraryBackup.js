@@ -13,9 +13,12 @@ const fields = {
   mediaAssets: 'origin collectorVersion assetId contentId taskId platform noteId commentId rootCommentId sequence assetType role filename archive byteLength mimeType validation quality downloadStatus lastResolvedAt createdAt',
   observations: 'kind platform noteId origin scope observedAt previousAt baseline usable parents replies unknown duplicates observed added updated unchanged unseen limit depth sort incremental stopReason partial pageCount collectorVersion',
   observationHeads: 'kind platform noteId origin scope observedAt',
+  projects: 'projectId name color createdAt',
+  noteMeta: 'noteId projectId memo updatedAt',
 };
 const names = Object.keys(fields);
-const lists = { notes:['hashtags','topicIds','keywords'], authors:['keywords'], observations:['depth','addedIds','updatedIds','unseenIds'] };
+const optionalBackupTables = new Set(['projects', 'noteMeta']);
+const lists = { notes:['hashtags','topicIds','keywords'], authors:['keywords'], observations:['depth','addedIds','updatedIds','unseenIds'], noteMeta:['tags'] };
 const scalar = v => v === null || ['number','string','boolean'].includes(typeof v);
 const pick = (row, keys) => Object.fromEntries(keys.split(' ').filter(k => scalar(row?.[k])).map(k => [k,row[k]]));
 const required = (ok) => { if (!ok) throw new Error('备份内容不完整或格式不支持，未写入本机。'); };
@@ -25,6 +28,7 @@ const commentKey = r => JSON.stringify([r.platform || 'xhs', r.noteId,
 const identity = {
   notes:r=>r.noteId, authors:r=>r.userId, mediaAssets:r=>r.assetId, comments:commentKey,
   observations:r=>JSON.stringify([r.key,r.observedAt]), observationHeads:r=>r.key,
+  projects:r=>r.projectId, noteMeta:r=>r.noteId,
 };
 
 function portable(name, raw) {
@@ -106,7 +110,8 @@ export function parseBackup(data) {
   required(data && (quick || data.format === format));
   const tables = {};
   for (const name of names) {
-    const rows = quick && ['mediaAssets','observationHeads','observations'].includes(name) ? data[name] ?? [] : data[name];
+    const isOptional = optionalBackupTables.has(name) || (quick && ['mediaAssets','observationHeads','observations'].includes(name));
+    const rows = isOptional ? data[name] ?? [] : data[name];
     required(Array.isArray(rows));
     tables[name] = rows.map(r=>{required(r && typeof r==='object');return portable(name,r);});
   }

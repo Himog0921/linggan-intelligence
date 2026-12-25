@@ -214,10 +214,6 @@ pub(super) fn source_label(source: &str) -> &str {
     }
 }
 
-pub(super) fn short_ref(value: &str) -> &str {
-    value.get(..8).unwrap_or(value)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
