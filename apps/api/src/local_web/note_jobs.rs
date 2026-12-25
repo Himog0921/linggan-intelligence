@@ -4,7 +4,8 @@ pub(super) use scope::{Scope, access};
 pub(super) use scope::{member_route, research_read};
 mod targets;
 mod worker;
-use super::{LocalWebState, ops_auth, ops_native_api::account_profile};
+use super::{LocalWebState, ops_auth};
+use linggan_intelligence::ops_ledger::account_profile;
 use axum::{
     Json, Router,
     extract::{Path, Query, State},

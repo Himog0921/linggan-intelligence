@@ -4,50 +4,25 @@ const COMMAND: &str = "account_device_update";
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(super) struct DeviceUpdate {
+pub struct DeviceUpdate {
     request_id: Uuid,
     expected_version: i64,
     #[serde(deserialize_with = "Deserialize::deserialize")]
     device_code: Option<String>,
-    #[serde(
-        default,
-        deserialize_with = "provided_profile",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, deserialize_with = "provided_profile", skip_serializing_if = "Option::is_none")]
     profile_url: Option<Option<String>>,
 }
 
-fn provided_profile<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<Option<String>>, D::Error> {
+fn provided_profile<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<Option<String>>, D::Error> {
     Option::<String>::deserialize(deserializer).map(Some)
 }
 
-pub(super) async fn update(
-    State(state): State<LocalWebState>,
-    headers: HeaderMap,
-    Path(account_ref): Path<Uuid>,
-    Json(body): Json<DeviceUpdate>,
-) -> Response {
-    let member = match super::super::ops_auth::current_member(&state, &headers).await {
-        Ok(member) => member,
-        Err(response) => return response,
-    };
-    let Some(database) = state.database.database() else {
-        return super::super::ops_api::not_connected();
-    };
-    match write(database, member, account_ref, body).await {
-        Ok((status, receipt)) => receipt_response(status, receipt),
-        Err(error) => write_error(error),
-    }
-}
-
-async fn write(
+pub async fn write_device(
     database: &linggan_storage_postgres::Database,
-    member: super::super::ops_auth::AuthenticatedMember,
+    member: AuthenticatedMember,
     account_ref: Uuid,
     body: DeviceUpdate,
-) -> Result<(StatusCode, CommandReceipt), WriteError> {
+) -> Result<(Disposition, CommandReceipt), WriteError> {
     let raw = raw_payload(&json!({ "accountRef": account_ref, "body": body }))?;
     let request_id = body.request_id;
     let device_code = match optional(body.device_code, 512) {
@@ -74,7 +49,7 @@ async fn write(
     let command = WriteCommand::new(request_id, COMMAND, &member, &payload);
     let mut tx = match command.begin(database).await? {
         WriteStart::Pending(tx) => tx,
-        WriteStart::Replayed(receipt) => return Ok((status_for(&receipt), receipt)),
+        WriteStart::Replayed(receipt) => return Ok((replay_disposition(&receipt), receipt)),
     };
     // The account row serializes the imported details command with handovers.
     let base = sqlx::query_as::<_, (Option<String>, Option<String>, String, Option<String>)>(
@@ -92,11 +67,11 @@ async fn write(
     .map_err(|_| WriteError::Unavailable)?;
     let Some((base_code, previous_profile, platform, platform_user_id)) = base else {
         return command
-            .rejected(tx, Some(account_ref), None, "ops_native_account_not_editable", StatusCode::NOT_FOUND)
+            .rejected(tx, Some(account_ref), None, "ops_native_account_not_editable", Disposition::Missing)
             .await;
     };
     if !can_write_account(&mut tx, &member, account_ref).await? {
-        return command.rejected(tx, Some(account_ref), None, "ops_native_forbidden", StatusCode::FORBIDDEN).await;
+        return command.rejected(tx, Some(account_ref), None, "ops_native_forbidden", Disposition::Forbidden).await;
     }
     let (version, previous_code) = sqlx::query_as::<_, (i64, Option<String>)>(
         "SELECT version,device_code FROM linggan_ops_imported_account_device_change          WHERE account_ref=$1 ORDER BY version DESC LIMIT 1",
@@ -119,7 +94,7 @@ async fn write(
     let profile_changed = profile != previous_profile;
     if previous_code == device_code && !profile_changed {
         let receipt = command.unchanged(account_ref, version, "ops_native_account_device_unchanged");
-        return finish_receipt(tx, receipt, StatusCode::OK).await;
+        return finish_receipt(tx, receipt, Disposition::Applied).await;
     }
     let receipt = command.accepted(account_ref, version + 1);
     insert_receipt(&mut tx, &receipt).await?;
@@ -140,7 +115,7 @@ async fn write(
     .await
     .map_err(|_| WriteError::Unavailable)?;
     tx.commit().await.map_err(|_| WriteError::Unavailable)?;
-    Ok((StatusCode::OK, receipt.receipt))
+    Ok((Disposition::Applied, receipt.receipt))
 }
 
 async fn updated_profile(
@@ -148,7 +123,7 @@ async fn updated_profile(
     platform: &str,
     platform_user_id: Option<&str>,
     previous_profile: Option<&str>,
-) -> Result<Option<String>, (&'static str, StatusCode)> {
+) -> Result<Option<String>, (&'static str, Disposition)> {
     let profile = if let Some(input) = input {
         let result = match optional_url(input) {
             Ok(url) => account_profile::profile_for_save(platform, url).await,
@@ -161,10 +136,7 @@ async fn updated_profile(
                 value
             }
             failure => {
-                return Err((
-                    failure.err().unwrap_or("ops_xhs_profile_link_invalid"),
-                    StatusCode::UNPROCESSABLE_ENTITY,
-                ));
+                return Err((failure.err().unwrap_or("ops_xhs_profile_link_invalid"), Disposition::Invalid));
             }
         }
     } else {
@@ -176,7 +148,7 @@ async fn updated_profile(
         && let (Some(current_id), Some(profile_id)) = (platform_user_id, profile.as_deref().and_then(xhs_profile_id))
         && current_id != profile_id
     {
-        return Err(("ops_native_platform_identity_conflict", StatusCode::CONFLICT));
+        return Err(("ops_native_platform_identity_conflict", Disposition::Conflict));
     }
     Ok(profile)
 }
