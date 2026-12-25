@@ -760,6 +760,7 @@ export async function hydrateXhsCommentSnapshot(snapshot = {}, {
   waitIfPaused = async () => {},
   maxMainPages = 6,
   maxSubPagesPerRoot = 6,
+  hydrateReplies = true,
   maxExternalActions = Number.POSITIVE_INFINITY,
   beforeExternalAction = async () => {},
   afterExternalAction = async () => {},
@@ -814,7 +815,9 @@ export async function hydrateXhsCommentSnapshot(snapshot = {}, {
     if ((Array.isArray(nextPage.comments) ? nextPage.comments.length : 0) === 0) break;
   }
 
-  const rootComments = hydrated.pages.flatMap((page) => Array.isArray(page?.comments) ? page.comments : []);
+  const rootComments = hydrateReplies
+    ? hydrated.pages.flatMap((page) => Array.isArray(page?.comments) ? page.comments : [])
+    : [];
   for (const rootComment of rootComments) {
     if (!mayPerformAction()) break;
     const rootCommentId = normalizeText(rootComment?.id || rootComment?.comment_id || rootComment?.commentId);
@@ -862,7 +865,7 @@ export async function hydrateXhsCommentSnapshot(snapshot = {}, {
 
   const lastPage = hydrated.pages[hydrated.pages.length - 1];
   const hasPendingMainPage = Boolean(lastPage?.hasMore);
-  const hasPendingReplyPage = hydrated.pages
+  const hasPendingReplyPage = hydrateReplies && hydrated.pages
     .flatMap((page) => Array.isArray(page?.comments) ? page.comments : [])
     .some((comment) => shouldHydrateSubReplies(comment, hydrated));
   return {

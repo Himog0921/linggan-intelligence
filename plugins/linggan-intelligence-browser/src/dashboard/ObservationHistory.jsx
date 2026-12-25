@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { readObservations } from '../db/observations.js';
 import { downloadFile, generateCsv } from '../shared/utils.js';
+import NeoSelect from '../shared/NeoSelect.jsx';
 
 const metricLabels = { likes:'赞', collects:'藏', comments:'评', shares:'分享' };
 const source = row => row.origin === 'scheduled' ? '平台派发' : '本机手动';
@@ -79,12 +80,28 @@ export function ObservationHistory() {
         <button className="toolbar-btn" onClick={()=>dialog.current.close()}>关闭</button></header>
       <section className="history-filters">
         <input className="history-search" placeholder="按作品 ID 筛选" value={query} onChange={e=>setQuery(e.target.value)}/>
-        <select className="history-select" aria-label="观察来源" value={origin} onChange={e=>setOrigin(e.target.value)}>
-          <option value="">全部来源</option><option value="manual">本机手动</option><option value="scheduled">平台派发</option>
-        </select>
-        <select className="history-select" aria-label="观察类型" value={type} onChange={e=>setType(e.target.value)}>
-          <option value="">全部类型</option><option value="comments">评论</option><option value="metrics">作品互动</option>
-        </select>
+        <NeoSelect
+          ariaLabel="观察来源"
+          compact
+          value={origin}
+          options={[
+            { value: '', label: '全部来源' },
+            { value: 'manual', label: '本机手动' },
+            { value: 'scheduled', label: '平台派发' },
+          ]}
+          onChange={setOrigin}
+        />
+        <NeoSelect
+          ariaLabel="观察类型"
+          compact
+          value={type}
+          options={[
+            { value: '', label: '全部类型' },
+            { value: 'comments', label: '评论' },
+            { value: 'metrics', label: '作品互动' },
+          ]}
+          onChange={setType}
+        />
         {['csv','json'].map(f=><button key={f} disabled={!filtered.length} className="toolbar-btn"
           onClick={()=>exportHistory(filtered,f)}>导出 {f.toUpperCase()}</button>)}
       </section>

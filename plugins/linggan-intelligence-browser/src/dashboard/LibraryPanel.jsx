@@ -5,6 +5,7 @@ import { createBackup, parseBackup, restoreLibrary } from '../db/libraryBackup.j
 import { downloadFile } from '../shared/utils.js';
 import { commentThreads, site } from './libraryReview.js';
 import { HealthPanel } from './HealthPanel.jsx';
+import NeoSelect from '../shared/NeoSelect.jsx';
 
 const labels = {notes:'作品',comments:'评论',authors:'博主',observations:'观察',mediaAssets:'媒体索引',observationHeads:'对比基线'};
 const size = n => Number.isFinite(n) ? (n / 1048576).toLocaleString('zh-CN',{maximumFractionDigits:2})+' MB' : '未知';
@@ -141,12 +142,25 @@ function CommentTree() {
   return <section className="library-body">
     <div className="library-bar">
       <input className="history-search" placeholder="搜索作品标题或编号" value={search} onChange={e=>{setSearch(e.target.value);setLimit(30);}}/>
-      <select className="history-select library-work" aria-label="选择评论作品" value={id} onChange={e=>{setId(e.target.value);setLimit(30);}}>
-        {options.map(n=><option key={n.key} value={n.key}>{n.title || '作品'} · {n.key}</option>)}
-      </select>
-      <select className="history-select" aria-label="回复缺口" value={mode} onChange={e=>{setMode(e.target.value);setLimit(30);}}>
-        <option value="">全部楼层</option><option value="missing">有回复缺口</option><option value="unknown">回复数未知</option>
-      </select>
+      <NeoSelect
+        ariaLabel="选择评论作品"
+        compact
+        value={id}
+        options={options.map((n) => ({ value: n.key, label: `${n.title || '作品'} · ${n.key}` }))}
+        style={{ flex: 1, minWidth: '180px' }}
+        onChange={(val) => { setId(val); setLimit(30); }}
+      />
+      <NeoSelect
+        ariaLabel="回复缺口"
+        compact
+        value={mode}
+        options={[
+          { value: '', label: '全部楼层' },
+          { value: 'missing', label: '有回复缺口' },
+          { value: 'unknown', label: '回复数未知' },
+        ]}
+        onChange={(val) => { setMode(val); setLimit(30); }}
+      />
     </div>
     {message ? <p>{message}</p> : !options.length ? <p>未找到作品</p> : <>
       <p>{site(rows[0]?.platform)} · {id} · 本机 {rows.length} 条评论 · 符合 {visible.length} 楼</p>

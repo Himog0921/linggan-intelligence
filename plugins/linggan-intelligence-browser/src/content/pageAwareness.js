@@ -169,15 +169,7 @@ export function createPageAwareness({
     deepBtn.textContent = '一键深挖';
     deepBtn.addEventListener('click', () => onRunPreset?.('deep_viral'));
 
-    const sideBtn = document.createElement('button');
-    sideBtn.type = 'button';
-    sideBtn.className = 'lgboom-ux-chip';
-    sideBtn.textContent = '侧栏';
-    sideBtn.addEventListener('click', () => {
-      void sendToBackground(LINGGAN_RUNTIME_ACTION.OPEN_SIDE_PANEL).catch(() => {});
-    });
-
-    quickRow.append(deepBtn, sideBtn);
+    quickRow.append(deepBtn);
 
     if (status?.collected) {
       const mdBtn = document.createElement('button');
@@ -216,26 +208,15 @@ export function createPageAwareness({
     if (slot.dataset.awarenessKey === renderKey && slot.firstElementChild) return;
     slot.dataset.awarenessKey = renderKey;
     slot.replaceChildren();
-    const row = document.createElement('div');
-    row.className = 'lgboom-awareness-quick-row';
 
     const pickBtn = document.createElement('button');
     pickBtn.type = 'button';
-    pickBtn.className = `lgboom-ux-chip${pickerActive ? ' lgboom-ux-chip--primary' : ''}`;
-    pickBtn.textContent = pickerActive ? `退出挑选(${pickedIds.size})` : '卡片挑选';
+    pickBtn.className = `lgboom-ux-inline-btn${pickerActive ? ' is-active' : ''}`;
+    pickBtn.textContent = pickerActive ? `退出挑选 (${pickedIds.size})` : '卡片挑选';
     pickBtn.title = '勾选页面作品';
     pickBtn.addEventListener('click', () => togglePicker());
 
-    const sideBtn = document.createElement('button');
-    sideBtn.type = 'button';
-    sideBtn.className = 'lgboom-ux-chip';
-    sideBtn.textContent = '侧边栏';
-    sideBtn.addEventListener('click', () => {
-      void sendToBackground(LINGGAN_RUNTIME_ACTION.OPEN_SIDE_PANEL).catch(() => {});
-    });
-
-    row.append(pickBtn, sideBtn);
-    slot.appendChild(row);
+    slot.appendChild(pickBtn);
   }
 
   function renderPickerDock() {

@@ -26,6 +26,7 @@ import {
 } from '../popup/utils.js';
 import { isTerminalTaskState } from '../shared/taskUi.js';
 import { pageWorkId } from '../shared/targetIdentity.js';
+import NeoSelect from '../shared/NeoSelect.jsx';
 
 function formatStat(value) {
   return Number.isFinite(value) ? value.toLocaleString('zh-CN') : '—';
@@ -353,19 +354,20 @@ export default function SidePanelApp() {
           </>
         )}
 
-        <label className="sp-field-row">
+        <div className="sp-field-row">
           <span className="sp-meta">项目</span>
-          <select
-            className="sp-select"
+          <NeoSelect
+            ariaLabel="项目"
+            compact
             value={activeProjectId}
-            onChange={(e) => void handleProjectChange(e.target.value)}
-          >
-            <option value="">未分组</option>
-            {projects.map((p) => (
-              <option key={p.projectId} value={p.projectId}>{p.name}</option>
-            ))}
-          </select>
-        </label>
+            options={[
+              { value: '', label: '未分组' },
+              ...projects.map((p) => ({ value: p.projectId, label: p.name })),
+            ]}
+            style={{ flex: 1, minWidth: 0 }}
+            onChange={(val) => void handleProjectChange(val)}
+          />
+        </div>
 
         {isDetailPage && (
           <>

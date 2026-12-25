@@ -743,6 +743,7 @@ export function initializeCollectedComments(initialComments = [], normalizeId = 
 export function shouldContinueDomAfterApi({
   depthMode = COMMENT_DEPTH_MODE.TWO_LEVEL,
   hydrationDegraded = false,
+  repliesIncomplete = false,
   hasExpandableReplies = false,
   currentTotal = 0,
   maxTotal = 0,
@@ -750,7 +751,7 @@ export function shouldContinueDomAfterApi({
   hasDomComments = false,
 } = {}) {
   const wantsReplyContinuation = String(depthMode || COMMENT_DEPTH_MODE.TWO_LEVEL).trim() === COMMENT_DEPTH_MODE.ALL_REPLIES
-    && Boolean(hydrationDegraded)
+    && Boolean(hydrationDegraded || repliesIncomplete)
     && Boolean(hasExpandableReplies);
   const requestedTotal = Number(maxTotal || 0);
   const observedTotal = Number(currentTotal || 0);
@@ -821,6 +822,7 @@ async function collectCommentsViaApi({
   let noNewCount = 0;
   const maxNoNew = depthMode === COMMENT_DEPTH_MODE.ALL_REPLIES ? 8 : 4;
   const shouldExpandReplies = depthMode === COMMENT_DEPTH_MODE.ALL_REPLIES;
+  const shouldHydrateApiReplies = shouldExpandReplies || Boolean(sampleReplyLimit) || Boolean(incrementalBudget);
   const stalledReplyControls = new WeakSet();
   const stalledReplySurfaces = new Set();
   let apiObserved = false;
@@ -947,6 +949,8 @@ async function collectCommentsViaApi({
           fetchJson: fetchXhsJsonViaBridge,
           shouldStop,
           waitIfPaused,
+          hydrateReplies: shouldHydrateApiReplies,
+          maxSubPagesPerRoot: shouldExpandReplies ? 30 : 6,
           maxExternalActions: 1,
           beforeExternalAction: async () => {
             hydrationActionAttempted = true;
@@ -1080,7 +1084,7 @@ async function collectCommentsViaApi({
       continue;
     }
 
-    if (shouldExpandReplies && hydrationDegradedEver && container) {
+    if (shouldExpandReplies && (hydrationDegradedEver || (Boolean(retainedSnapshot) && !apiReplyTraversalExhausted(retainedSnapshot))) && container) {
       const expandableTarget = findNextExpandableReplyTarget(container, { stalledReplyControls, stalledReplySurfaces });
       if (expandableTarget) {
         const expanded = await expandNextReply(expandableTarget.parentEl, {
@@ -1170,6 +1174,8 @@ async function collectCommentsViaApi({
       || shouldContinueDomAfterApi({
       depthMode,
       hydrationDegraded: hydrationDegradedEver,
+      repliesIncomplete: shouldExpandReplies && Boolean(retainedSnapshot)
+        && (!apiReplyTraversalExhausted(retainedSnapshot) || retainedSnapshot?.hydrationMeta?.pending === true),
       hasExpandableReplies: finalSignals.hasExpandableReplies,
       currentTotal: allComments.length,
       maxTotal,

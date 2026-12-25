@@ -23,6 +23,7 @@ import WorkDetailDrawer from './components/WorkDetailDrawer.jsx';
 import GalleryView from './components/GalleryView.jsx';
 import CompareModal from './components/CompareModal.jsx';
 import ProjectSidebar from './components/ProjectSidebar.jsx';
+import NeoSelect from '../shared/NeoSelect.jsx';
 import { BRAND_ASSETS, getBrandAssetUrl } from '../shared/brandAssets.js';
 import { icon } from '../shared/icons.js';
 import { getFeedbackMeta, getMediaStatusMeta } from '../shared/feedback.js';
@@ -1180,48 +1181,56 @@ export default function App() {
           value={searchKeyword}
           onChange={(e) => changeFilter(setSearchKeyword, e.target.value)}
         />
-        <select
-          className="filter-select"
-          aria-label="按平台筛选"
+        <NeoSelect
+          ariaLabel="按平台筛选"
           value={filterPlatform}
-          onChange={(e) => changeFilter(setFilterPlatform, e.target.value)}
-        >
-          <option value="all">全部平台</option>
-          <option value="xhs">小红书</option>
-          <option value="douyin">抖音</option>
-        </select>
+          options={[
+            { value: 'all', label: '全部平台' },
+            { value: 'xhs', label: '小红书' },
+            { value: 'douyin', label: '抖音' },
+          ]}
+          style={{ minWidth: '108px' }}
+          onChange={(val) => changeFilter(setFilterPlatform, val)}
+        />
         {currentTab === 'notes' && (
-          <select
-            className="filter-select"
+          <NeoSelect
+            ariaLabel="按类型筛选"
             value={filterType}
-            onChange={(e) => changeFilter(setFilterType, e.target.value)}
-          >
-            <option value="all">全部类型</option>
-            <option value="normal">图文</option>
-            <option value="video">视频</option>
-          </select>
+            options={[
+              { value: 'all', label: '全部类型' },
+              { value: 'normal', label: '图文' },
+              { value: 'video', label: '视频' },
+            ]}
+            style={{ minWidth: '104px' }}
+            onChange={(val) => changeFilter(setFilterType, val)}
+          />
         )}
-        <select
-          className="filter-select"
-          aria-label="按来源筛选"
+        <NeoSelect
+          ariaLabel="按来源筛选"
           value={filterSource}
-          onChange={(e) => changeFilter(setFilterSource, e.target.value)}
-        >
-          <option value="all">全部来源</option>
-          <option value="manual">手动采集</option>
-          <option value="scheduled">自动派单</option>
-        </select>
-        <select
-          className="filter-select"
+          options={[
+            { value: 'all', label: '全部来源' },
+            { value: 'manual', label: '手动采集' },
+            { value: 'scheduled', label: '自动派单' },
+          ]}
+          style={{ minWidth: '108px' }}
+          onChange={(val) => changeFilter(setFilterSource, val)}
+        />
+        <NeoSelect
+          ariaLabel="排序方式"
           value={sortByTime}
-          onChange={(e) => { setSortByTime(e.target.value); setCurrentPage(1); }}
-        >
-          <option value="desc">最新采集</option>
-          <option value="asc">最早采集</option>
-          {currentTab === 'notes' && <option value="likes_desc">点赞最高</option>}
-          {currentTab === 'notes' && <option value="collects_desc">收藏最高</option>}
-          {currentTab === 'notes' && <option value="comments_desc">评论最多</option>}
-        </select>
+          options={[
+            { value: 'desc', label: '最新采集' },
+            { value: 'asc', label: '最早采集' },
+            ...(currentTab === 'notes' ? [
+              { value: 'likes_desc', label: '点赞最高' },
+              { value: 'collects_desc', label: '收藏最高' },
+              { value: 'comments_desc', label: '评论最多' },
+            ] : []),
+          ]}
+          style={{ minWidth: '112px' }}
+          onChange={(val) => { setSortByTime(val); setCurrentPage(1); }}
+        />
         <input
           type="date"
           className="filter-select"
@@ -1243,16 +1252,17 @@ export default function App() {
           )}
           {currentTab === 'notes' && selectedCount > 0 && (
             <>
-              <select
-                className="filter-select"
-                aria-label="归入项目"
+              <NeoSelect
+                ariaLabel="归入项目"
                 value=""
-                onChange={(e) => { if (e.target.value !== '') void handleBulkAssignProject(e.target.value === '__none__' ? '' : e.target.value); }}
-              >
-                <option value="" disabled>归入项目</option>
-                <option value="__none__">未分组</option>
-                {projects.map((p) => <option key={p.projectId} value={p.projectId}>{p.name}</option>)}
-              </select>
+                placeholder="归入项目"
+                options={[
+                  { value: '__none__', label: '未分组' },
+                  ...projects.map((p) => ({ value: p.projectId, label: p.name })),
+                ]}
+                style={{ minWidth: '108px' }}
+                onChange={(val) => { if (val !== '') void handleBulkAssignProject(val === '__none__' ? '' : val); }}
+              />
               <button
                 type="button"
                 className="toolbar-btn"
@@ -1271,28 +1281,37 @@ export default function App() {
                   {busyActions.pushNotes ? '推送中…' : '推送 Linggan'}
                 </button>
               )}
-              <select className="filter-select" aria-label="选中作品媒体" value=""
+              <NeoSelect
+                ariaLabel="选中作品媒体"
+                value=""
+                placeholder={busyActions.selectedMedia ? '处理中…' : '媒体'}
                 disabled={loading || Boolean(busyActions.selectedMedia)}
-                onChange={event => runMediaSelection(event.target.value)}>
-                <option value="" disabled>{busyActions.selectedMedia ? '处理中…' : '媒体'}</option>
-                <option value="download">按作品打包</option>
-                <option value="retry">重试失败项</option>
-                <option value="manifest">下载清单</option>
-              </select>
+                options={[
+                  { value: 'download', label: '按作品打包' },
+                  { value: 'retry', label: '重试失败项' },
+                  { value: 'manifest', label: '下载清单' },
+                ]}
+                style={{ minWidth: '96px' }}
+                onChange={(val) => { if (val) void runMediaSelection(val); }}
+              />
             </>
           )}
-          <select
-            className="filter-select"
-            aria-label="场景导出"
-            value=""
-            disabled={loading}
-            onChange={(e) => { const v = e.target.value; e.target.value = ''; void handlePresetExport(v); }}
-          >
-            <option value="" disabled>场景导出</option>
-            {currentTab === 'notes' && <option value="viral_sheet">爆款清单 CSV</option>}
-            {currentTab === 'notes' && selectedCount > 0 && <option value="copy_selected_md">选中 Markdown</option>}
-            {currentTab === 'comments' && <option value="qa_comments">问答与高赞评论 CSV</option>}
-          </select>
+          {((currentTab === 'notes') || (currentTab === 'comments')) && (
+            <NeoSelect
+              ariaLabel="场景导出"
+              value=""
+              placeholder="场景导出"
+              disabled={loading}
+              menuAlign="right"
+              options={[
+                ...(currentTab === 'notes' ? [{ value: 'viral_sheet', label: '爆款清单 CSV' }] : []),
+                ...(currentTab === 'notes' && selectedCount > 0 ? [{ value: 'copy_selected_md', label: '选中 Markdown' }] : []),
+                ...(currentTab === 'comments' ? [{ value: 'qa_comments', label: '问答与高赞评论 CSV' }] : []),
+              ]}
+              style={{ minWidth: '108px' }}
+              onChange={(val) => { if (val) void handlePresetExport(val); }}
+            />
+          )}
           <button
             className="toolbar-btn secondary"
             style={{ display: selectedCount > 0 ? 'inline-block' : 'none' }}
@@ -1497,15 +1516,18 @@ export default function App() {
         <div className="pagination-bar">
           <div className="pagination-info">
             <span>共 {totalCount} 条 · 第 {safePage}/{totalPages} 页</span>
-            <label className="page-size-selector">
+            <span className="page-size-selector">
               每页
-              <select className="filter-select" value={pageSize} onChange={handlePageSizeChange}>
-                {PAGE_SIZE_OPTIONS.map((opt) => (
-                  <option key={opt} value={opt}>{opt}</option>
-                ))}
-              </select>
+              <NeoSelect
+                ariaLabel="每页条数"
+                compact
+                value={String(pageSize)}
+                options={PAGE_SIZE_OPTIONS.map((opt) => ({ value: String(opt), label: String(opt) }))}
+                style={{ minWidth: '72px' }}
+                onChange={(val) => handlePageSizeChange({ target: { value: val } })}
+              />
               条
-            </label>
+            </span>
           </div>
           <div className="pagination-controls">
             <button disabled={safePage <= 1} onClick={() => goToPage(safePage - 1)}>上一页</button>

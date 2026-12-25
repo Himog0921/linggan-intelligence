@@ -12,6 +12,7 @@ import { formatNoteMarkdown } from '../../shared/markdownExport.js';
 import { cleanDisplayBodyText, getHashtagsForItem, normalizeUrl } from '../utils.js';
 import { LINGGAN_ORIGIN, PUBLIC_BROWSER_ORIGIN } from '../../linggan/browserConfig.js';
 import { LINGGAN_RUNTIME_ACTION } from '../../linggan/runtimeActions.js';
+import NeoSelect from '../../shared/NeoSelect.jsx';
 
 const CLOCK = new Intl.DateTimeFormat('sv-SE', {
   timeZone: 'Asia/Shanghai',
@@ -281,16 +282,17 @@ export default function WorkDetailDrawer({
                       <h3>整理</h3>
                     </div>
                     <div className="ux-inline-row">
-                      <select
-                        className="filter-select ux-compact-control"
+                      <NeoSelect
+                        ariaLabel="所属项目"
+                        compact
                         value={meta.projectId || ''}
-                        onChange={(e) => void handleProjectChange(e.target.value)}
-                      >
-                        <option value="">未分组</option>
-                        {projects.map((p) => (
-                          <option key={p.projectId} value={p.projectId}>{p.name}</option>
-                        ))}
-                      </select>
+                        options={[
+                          { value: '', label: '未分组' },
+                          ...projects.map((p) => ({ value: p.projectId, label: p.name })),
+                        ]}
+                        style={{ minWidth: '126px' }}
+                        onChange={(val) => void handleProjectChange(val)}
+                      />
                       <form onSubmit={handleAddTag} className="ux-inline-row" style={{ flex: 1 }}>
                         <input
                           type="text"

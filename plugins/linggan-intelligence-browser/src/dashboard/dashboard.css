@@ -1316,8 +1316,8 @@ select:focus-visible {
   padding: 0 8px;
   border-radius: 999px;
   font-size: 11px;
-  font-weight: 900;
-  border: 2px solid #121212;
+  font-weight: 800;
+  border: 1.5px solid #121212;
   color: #121212;
   background: #fffdf7;
   white-space: nowrap;
@@ -1410,8 +1410,7 @@ select:focus-visible {
 }
 .ux-metric-grid > div {
   background: #fff8da;
-  border: 2px solid #121212;
-  box-shadow: 2px 2px 0 #121212;
+  border: 1px solid rgba(18, 18, 18, 0.18);
   padding: 10px 12px;
   border-radius: 10px;
   display: flex;
@@ -1433,8 +1432,7 @@ select:focus-visible {
 .ux-drawer-box {
   padding: 12px 14px;
   border-radius: 12px;
-  border: 2px solid #121212;
-  box-shadow: 3px 3px 0 #121212;
+  border: 1px solid rgba(18, 18, 18, 0.16);
   background: #fff;
 }
 .ux-drawer-box h3 { margin: 0 0 10px; font-size: 13px; font-weight: 900; }
@@ -1527,8 +1525,8 @@ select:focus-visible {
   padding: 9px 11px;
   margin-top: 8px;
   border-radius: 9px;
-  border: 2px solid #121212;
-  background: #fffdf7;
+  border: 1px solid rgba(18, 18, 18, 0.14);
+  background: #fff8da;
 }
 .ux-drawer-comment-head {
   display: flex;
@@ -1551,8 +1549,7 @@ select:focus-visible {
 .ux-obs-card {
   padding: 10px 12px;
   border-radius: 10px;
-  border: 2px solid #121212;
-  box-shadow: 2px 2px 0 #121212;
+  border: 1px solid rgba(18, 18, 18, 0.16);
   background: #fff8da;
 }
 .ux-obs-head { display: flex; justify-content: space-between; margin-bottom: 4px; font-size: 12px; font-weight: 900; }
@@ -1583,8 +1580,7 @@ select:focus-visible {
   flex-direction: column;
   gap: 9px;
   padding: 12px;
-  border: 2px solid #121212;
-  box-shadow: 3px 3px 0 #121212;
+  border: 1.5px solid rgba(18, 18, 18, 0.22);
   border-radius: 12px;
   background: #fff;
 }

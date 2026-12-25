@@ -80,6 +80,37 @@
   background: #4fc6e4;
 }
 
+/* 横排工具条同行按钮（与「批量作品」「批量评论」「发现作品」等高同行） */
+.lgboom-ux-inline-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 8px;
+  border: 2px solid #121212;
+  background: #fffdf7;
+  color: #121212;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: 1px 1px 0 #121212;
+  transition: transform 120ms ease, background 120ms ease;
+  font-family: 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+}
+.lgboom-ux-inline-btn:hover {
+  transform: translateY(-1px);
+  background: #fff3bf;
+}
+.lgboom-ux-inline-btn.is-active {
+  background: #ffd74d;
+  font-weight: 900;
+}
+
 /* 列表卡片已采徽章 */
 .lgboom-card-badge {
   position: absolute !important;
