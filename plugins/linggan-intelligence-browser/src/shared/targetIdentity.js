@@ -132,3 +132,27 @@ export function sameTargetIdentity(kind = '', left = '', right = '', options = {
   }
   return false;
 }
+
+// Page actions use platform IDs. Douyin's local cache also namespaces work keys.
+export function platformWorkId(id, platform) {
+  const value = normalizeString(id);
+  return platform === 'douyin' ? value.replace(/^dy_/, '') : value;
+}
+
+export function localNoteId(id, platform) {
+  const value = platformWorkId(id, platform);
+  return value && platform === 'douyin' ? `dy_${value}` : value;
+}
+
+export function pageWorkId(value, platform, options = {}) {
+  const url = parseUrl(value, options.baseUrl);
+  if (!url || inferPlatformFromHost(url.hostname) !== platform) return '';
+  if (platform === 'douyin') {
+    const videoId = url.pathname.match(/^\/video\/(\d+)(?:\/|$)/)?.[1];
+    if (videoId) return videoId;
+    const modalId = url.searchParams.get('modal_id');
+    if (/^\d+$/.test(modalId || '')) return modalId;
+    return url.pathname.match(/^\/note\/(\d+)(?:\/|$)/)?.[1] || '';
+  }
+  return url.pathname.match(/^\/(?:explore|search_result|discovery\/item|user\/profile\/[\da-f]{24})\/([\da-f]{24})\/?$/i)?.[1] || '';
+}

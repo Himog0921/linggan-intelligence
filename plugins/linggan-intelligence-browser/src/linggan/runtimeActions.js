@@ -54,4 +54,15 @@ export const LINGGAN_RUNTIME_ACTION = {
   PAUSE_ACTIVE_BATCH: 'lingganPauseActiveBatch',
   RESUME_ACTIVE_BATCH: 'lingganResumeActiveBatch',
   STOP_ACTIVE_BATCH: 'lingganStopActiveBatch',
+  // UX 工作台扩展动作（只读本机 IndexedDB 或本地工作台交互，不绕过任何平台/服务端门禁）
+  LOOKUP_LOCAL_STATUS: 'lingganLookupLocalStatus',
+  GET_NOTE_AGGREGATE: 'lingganGetNoteAggregate',
+  GET_RESUMABLE_RUNS: 'lingganGetResumableRuns',
+  DISMISS_RESUMABLE_RUN: 'lingganDismissResumableRun',
+  OPEN_SIDE_PANEL: 'lingganOpenSidePanel',
+  OPEN_REPAIR_TARGET: 'lingganOpenRepairTarget',
+  PROJECTS_ACTION: 'lingganProjectsAction',
+  RUN_CAPTURE_PRESET: 'lingganRunCapturePreset',
+  TOGGLE_CARD_PICKER: 'lingganToggleCardPicker',
+  SYNC_NOTES_TO_LINGGAN: 'lingganSyncNotesToLinggan',
 };

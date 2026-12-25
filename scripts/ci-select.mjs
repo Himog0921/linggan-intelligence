@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
-export const suites = ['ai', 'clippy', 'material_reading', 'ocr_recognition', 'web', 'web_real_chain', 'topic'];
+export const suites = ['ai', 'clippy', 'material_reading', 'ocr_recognition', 'web', 'web_real_chain', 'topic', 'browser_plugin'];
 
 // These patterns preserve the former pull_request.paths coverage while splitting
 // the Web proof in two. Unknown paths and delivery changes run every proof.
@@ -112,6 +112,7 @@ const paths = {
     'database/migrations/0183_creation_experience_s1b.sql', 'database/migrations/0184_creation_idea_boxes.sql', 'database/migrations/0185_creation_title_task.sql', 'database/migrations/0186_creation_publication_links.sql', 'database/migrations/0187_creation_ai_monthly_budget.sql', 'database/migrations/0188_creation_structural_templates.sql', 'database/migrations/0189_creation_title_dispatch.sql', 'database/migrations/0190_creation_ai_experience_material.sql', 'database/migrations/0191_note_analysis.sql', 'database/migrations/0193_creation_desk_positions.sql', 'database/migrations/0194_creation_styles.sql',
   ],
   web_real_chain: [],
+  browser_plugin: ['plugins/linggan-intelligence-browser/**'],
   topic: [
     'database/migrations/0200_topic_research_automation.sql',
     'database/migrations/0201_topic_angle_handoff.sql',
@@ -225,6 +226,8 @@ export function selectSuites(changedPaths) {
     }
     const matched = suites.filter(suite => matchers[suite].some(pattern => pattern.test(path))
       && (!/^apps\/web\/.*\.css$/.test(path) || !['ocr_recognition', 'web_real_chain'].includes(suite)));
+    // Browser changes retain the existing Producer consumer proofs while adding installed-plugin coverage.
+    if (matched.includes('browser_plugin')) full = true;
     if (matched.length) {
       for (const suite of matched) selected[suite] = true;
     } else if (!/^docs\/.*\.md$/.test(path) && path !== 'README.md') {

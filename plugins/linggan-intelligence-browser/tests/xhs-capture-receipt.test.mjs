@@ -188,3 +188,13 @@ test('bounded incremental comments preserve new-identity scope and do not infer 
   assert.equal(receipt.expectedCount, null);
   assert.equal(receipt.state, 'complete');
  });
+
+test('a detail-only action keeps its work and media facts without inventing a completed comment lane', () => {
+  const detail = buildXhsDetailCaptureReceipt({
+    note: { noteId: 'work_a', images: ['image'], publicCommentCount: 0, publicCommentCountKnown: true },
+    commentResult: { total: 0, stopReason: 'comments_not_requested' },
+  });
+  assert.equal(detail.noteId, 'work_a');
+  assert.equal(detail.media.observedSlots, 1);
+  assert.equal(Object.hasOwn(detail, 'comments'), false);
+});

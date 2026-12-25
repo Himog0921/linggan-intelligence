@@ -19,4 +19,10 @@ db.version(2).stores({
   observationHeads: 'key, noteId, kind',
 });
 
+// Additive only. Local workspace folders & note tags for quick organization.
+db.version(3).stores({
+  projects: 'projectId, name, createdAt',
+  noteMeta: 'noteId, projectId, *tags, updatedAt',
+});
+
 export default db;

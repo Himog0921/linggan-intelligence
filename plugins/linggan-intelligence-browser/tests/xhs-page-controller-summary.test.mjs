@@ -518,3 +518,42 @@ test('manual search decodes the displayed keyword and counts candidates before s
   assert.equal(savedResult.context.candidateCount, 2);
   assert.equal(savedResult.context.batchSelectionMode, 'search_order');
 });
+
+test('preset detail reads the requested work with comments disabled while standalone detail keeps its default', async (t) => {
+  const calls = [];
+  globalThis.window = { location: new URL('https://www.xiaohongshu.com/explore/note_1'), document: {} };
+  globalThis.document = window.document;
+  t.after(() => { delete globalThis.window; delete globalThis.document; });
+  const { controller } = createControllerHarness({ collectNote: async (_win, options) => {
+    calls.push(options);
+    return { noteId: 'note_1', lingganDelivery: { delivery: 'local' } };
+  } });
+  const click = (params) => controller.handleButtonClick({
+    target: { closest: () => ({ dataset: { action: 'collectNote', params: JSON.stringify(params) } }) },
+  });
+  assert.equal((await click({ expectedContentId: 'note_1', includeComments: false })).success, true);
+  assert.equal((await click({})).success, true);
+  assert.equal(calls[0].expectedNoteId, 'note_1');
+  assert.equal(calls[0].includeComments, false);
+  assert.equal(calls[1].includeComments, undefined);
+});
+
+test('a manual preset surfaces a risk stop while preserving the scheduled page receipt for acquired evidence', async (t) => {
+  globalThis.window = { location: new URL('https://www.xiaohongshu.com/explore/note_1'), document: {} };
+  globalThis.document = window.document;
+  t.after(() => { delete globalThis.window; delete globalThis.document; });
+  const { controller } = createControllerHarness({ collectComments: async () => ({
+    total: 2, collectionState: 'partial', stopReason: 'risk_control', lingganDelivery: { delivery: 'pending' },
+  }) });
+  const collect = (params) => controller.handleButtonClick({
+    target: { closest: () => ({ dataset: { action: 'collectComment', params: JSON.stringify(params) } }) },
+  });
+  const manual = await collect({ triggerSource: 'popup_manual', expectedContentId: 'note_1' });
+  assert.equal(manual.success, false);
+  assert.equal(manual.state, 'stopped');
+  assert.equal(manual.delivery, 'pending');
+  const scheduled = await collect({ taskSpec: { source: 'scheduled', target: { contentExternalId: 'note_1' }, capabilitiesRequested: ['comments'] } });
+  assert.equal(scheduled.success, true);
+  assert.equal(scheduled.state, 'page_read_completed');
+  assert.equal(scheduled.delivery, 'pending');
+});

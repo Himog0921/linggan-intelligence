@@ -1,3 +1,5 @@
+import { notePublicCommentCount } from '../db/recordNormalization.js';
+import { parseObservedCount } from '../shared/utils.js';
 import { LibraryPanel } from './LibraryPanel.jsx';
 import { ObservationHistory } from "./ObservationHistory.jsx";
 import { assetsFor, manifestRow, retryCommentImage } from './mediaManifest.js';
@@ -8,6 +10,19 @@ import { commentObservationLabel } from '../platforms/douyin/commentTaskSupport.
 import { runLocalAction } from './localActions.js';
 import { PUBLIC_BROWSER_ORIGIN } from '../linggan/browserConfig.js';
 import { MSG } from '../shared/constants.js';
+import { LINGGAN_RUNTIME_ACTION } from '../linggan/runtimeActions.js';
+import { projectStore } from '../db/projectStore.js';
+import { getNoteAggregate, getResumableManualRuns, dismissResumableRun } from '../db/libraryLookup.js';
+import {
+  EXPORT_PRESET_TEMPLATES,
+  formatMultiNoteMarkdown,
+  formatNoteMarkdown,
+} from '../shared/markdownExport.js';
+import { isQuestionComment } from '../shared/commentLens.js';
+import WorkDetailDrawer from './components/WorkDetailDrawer.jsx';
+import GalleryView from './components/GalleryView.jsx';
+import CompareModal from './components/CompareModal.jsx';
+import ProjectSidebar from './components/ProjectSidebar.jsx';
 import { BRAND_ASSETS, getBrandAssetUrl } from '../shared/brandAssets.js';
 import { icon } from '../shared/icons.js';
 import { getFeedbackMeta, getMediaStatusMeta } from '../shared/feedback.js';
@@ -130,9 +145,22 @@ export default function App() {
   const [imgErrorIds, setImgErrorIds] = useState(new Set());
   const [allData, setAllData] = useState([]);
   const [searchKeyword, setSearchKeyword] = useState('');
+  const [filterPlatform, setFilterPlatform] = useState('all');
   const [filterType, setFilterType] = useState('all');
+  const [filterSource, setFilterSource] = useState('all');
   const [sortByTime, setSortByTime] = useState('desc');
   const [filterDate, setFilterDate] = useState('');
+  const [viewMode, setViewMode] = useState(() => {
+    try { return localStorage.getItem('lgboom_view_mode') || 'table'; } catch { return 'table'; }
+  });
+  const [activeProject, setActiveProject] = useState('all');
+  const [smartFilter, setSmartFilter] = useState('all');
+  const [projects, setProjects] = useState([]);
+  const [noteMetaMap, setNoteMetaMap] = useState({});
+  const [resumableRuns, setResumableRuns] = useState([]);
+  const [detailNoteId, setDetailNoteId] = useState('');
+  const [compareOpen, setCompareOpen] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
   const [currentPage, setCurrentPage] = useState(1);
   const [selectedIds, setSelectedIds] = useState({ notes: new Set(), comments: new Set(), authors: new Set() });
   const [notice, setNotice] = useState({ message: '', type: 'info', visible: false });
@@ -206,9 +234,25 @@ export default function App() {
     }
   }, [currentTab]);
 
+  const loadWorkspaceMeta = useCallback(async () => {
+    try {
+      const [projList, metaMap, runs] = await Promise.all([
+        projectStore.listProjects().catch(() => []),
+        projectStore.getAllNoteMeta().catch(() => ({})),
+        getResumableManualRuns().catch(() => []),
+      ]);
+      setProjects(projList);
+      setNoteMetaMap(metaMap);
+      setResumableRuns(runs);
+    } catch {
+      // keep existing workspace metadata
+    }
+  }, []);
+
   useEffect(() => {
     loadData(currentTab);
-  }, [currentTab, loadData]);
+    void loadWorkspaceMeta();
+  }, [currentTab, loadData, loadWorkspaceMeta]);
 
   useEffect(() => {
     let mounted = true;
@@ -236,25 +280,99 @@ export default function App() {
     };
   }, []);
 
+  const projectMap = useMemo(() => {
+    const map = {};
+    for (const p of projects) map[p.projectId] = p;
+    return map;
+  }, [projects]);
+
+  const sidebarCounts = useMemo(() => {
+    if (currentTab !== 'notes') return {};
+    const byProject = {};
+    let unassigned = 0;
+    let gaps = 0;
+    let seed = 0;
+    let pendingMedia = 0;
+    for (const item of allData) {
+      const id = String(item.noteId || '').trim();
+      const pid = noteMetaMap[id]?.projectId || '';
+      if (pid && projectMap[pid]) byProject[pid] = (byProject[pid] || 0) + 1;
+      else unassigned += 1;
+      if (Array.isArray(item.commentObservation?.replyGaps)
+          && item.commentObservation.replyGaps.some((g) => (g.expected ?? 0) > (g.observed ?? 0))) {
+        gaps += 1;
+      }
+      if (item.dataQuality === 'seed' || ['surface_card_only', 'local_surface_seed'].includes(item.qualityReason)) {
+        seed += 1;
+      }
+      if (getMediaDownloadOptions(item).length > 0 && (!item.mediaDownloadStatus || item.mediaDownloadStatus === '待下载' || item.mediaDownloadStatus === '失败')) {
+        pendingMedia += 1;
+      }
+    }
+    return { all: allData.length, unassigned, gaps, seed, pendingMedia, byProject };
+  }, [allData, currentTab, noteMetaMap, projectMap]);
+
   // ===== 筛选数据 =====
   const filteredData = useMemo(() => {
     const keyword = searchKeyword.trim().toLowerCase();
-    let result = allData.filter((item) => {
-      if (keyword) {
-        const searchable = Object.values(item).map((v) => String(v ?? '').toLowerCase()).join(' ');
-        if (!searchable.includes(keyword)) return false;
+    const result = allData.filter((item) => {
+      if (filterPlatform !== 'all' && (item.platform || 'xhs') !== filterPlatform) return false;
+      if (filterSource !== 'all') {
+        const isScheduled = Boolean(item.externalTaskId || item.triggerSource === 'scheduled');
+        if (filterSource === 'scheduled' && !isScheduled) return false;
+        if (filterSource === 'manual' && isScheduled) return false;
       }
-      if (currentTab === 'notes' && filterType !== 'all') {
-        if (item.type !== filterType) return false;
+      if (currentTab === 'notes') {
+        if (filterType !== 'all' && item.type !== filterType) return false;
+        const id = String(item.noteId || '').trim();
+        const meta = noteMetaMap[id];
+        if (activeProject === 'unassigned') {
+          if (meta?.projectId && projectMap[meta.projectId]) return false;
+        } else if (activeProject !== 'all') {
+          if (meta?.projectId !== activeProject) return false;
+        }
+        if (smartFilter === 'gaps') {
+          const hasGap = Array.isArray(item.commentObservation?.replyGaps)
+            && item.commentObservation.replyGaps.some((g) => (g.expected ?? 0) > (g.observed ?? 0));
+          if (!hasGap) return false;
+        } else if (smartFilter === 'seed') {
+          const isSeed = item.dataQuality === 'seed' || ['surface_card_only', 'local_surface_seed'].includes(item.qualityReason);
+          if (!isSeed) return false;
+        } else if (smartFilter === 'pending_media') {
+          if (!(getMediaDownloadOptions(item).length > 0 && (!item.mediaDownloadStatus || item.mediaDownloadStatus === '待下载' || item.mediaDownloadStatus === '失败'))) {
+            return false;
+          }
+        }
       }
       if (filterDate) {
         const itemDate = formatLocalDate(item.createdAt);
         if (!itemDate || itemDate !== filterDate) return false;
       }
+      if (keyword) {
+        const id = String(item.noteId || '').trim();
+        const meta = currentTab === 'notes' ? noteMetaMap[id] : null;
+        const searchable = [
+          item.title, item.content, item.bodyText, item.text, item.authorName, item.author,
+          item.name, item.handle, item.noteId, item.commentId, item.userId, item.searchKeyword,
+          ...(Array.isArray(item.hashtags) ? item.hashtags : []),
+          ...(Array.isArray(meta?.tags) ? meta.tags : []),
+          meta?.memo,
+        ].filter(Boolean).join(' ').toLowerCase();
+        if (!searchable.includes(keyword)) return false;
+      }
       return true;
     });
+    if (sortByTime === 'likes_desc') {
+      return [...result].sort((a, b) => (parseObservedCount(b.likes) ?? -1) - (parseObservedCount(a.likes) ?? -1));
+    }
+    if (sortByTime === 'collects_desc') {
+      return [...result].sort((a, b) => (parseObservedCount(b.collects) ?? -1) - (parseObservedCount(a.collects) ?? -1));
+    }
+    if (sortByTime === 'comments_desc') {
+      return [...result].sort((a, b) => (notePublicCommentCount(b) ?? -1) - (notePublicCommentCount(a) ?? -1));
+    }
     return sortByCreatedAt(result, sortByTime);
-  }, [allData, searchKeyword, filterType, filterDate, sortByTime, currentTab]);
+  }, [allData, searchKeyword, filterPlatform, filterSource, filterType, filterDate, sortByTime, currentTab, activeProject, smartFilter, noteMetaMap, projectMap]);
 
   // ===== 分页 =====
   const totalCount = filteredData.length;
@@ -430,6 +548,124 @@ export default function App() {
     [idleClaimSnapshot],
   );
   const displayNotice = notice.visible ? notice : (idleClaimNotice?.message ? idleClaimNotice : null);
+
+  const selectedNoteItems = useMemo(() => {
+    if (currentTab !== 'notes') return [];
+    return allData.filter((item) => currentSelected.has(getItemId(item, 'notes')));
+  }, [allData, currentSelected, currentTab]);
+
+  const handleCopySingleMarkdown = useCallback(async (noteId) => {
+    try {
+      const agg = await getNoteAggregate(noteId);
+      if (!agg?.note) {
+        showNotice('未找到该作品记录。', 'warning');
+        return;
+      }
+      const md = formatNoteMarkdown(agg);
+      await navigator.clipboard.writeText(md);
+      showNotice('已复制 Markdown', 'success');
+    } catch {
+      showNotice('复制失败', 'warning');
+    }
+  }, [showNotice]);
+
+  const handleCopySelectedMarkdown = useCallback(async () => {
+    if (!selectedNoteItems.length) return;
+    await withBusyAction('copySelectedMd', async () => {
+      const entries = await Promise.all(selectedNoteItems.slice(0, 20).map((n) => getNoteAggregate(n.noteId)));
+      const md = formatMultiNoteMarkdown(entries.filter((e) => e?.note), { maxComments: 80 });
+      await navigator.clipboard.writeText(md);
+      showNotice(`已复制 ${Math.min(selectedNoteItems.length, 20)} 篇 Markdown`, 'success');
+    });
+  }, [selectedNoteItems, withBusyAction, showNotice]);
+
+  const handlePresetExport = useCallback(async (presetKey) => {
+    if (!presetKey) return;
+    if (presetKey === 'copy_selected_md') {
+      await handleCopySelectedMarkdown();
+      return;
+    }
+    if (presetKey === 'viral_sheet') {
+      const rows = (selectedNoteItems.length ? selectedNoteItems : filteredData);
+      if (!rows.length) { showNotice('当前没有可导出的作品。', 'warning'); return; }
+      const tpl = EXPORT_PRESET_TEMPLATES.viral_sheet;
+      const csv = generateCsv(tpl.headers, rows.map(tpl.mapRow));
+      downloadFile(csv, `灵感_爆款清单_${Date.now()}.csv`, 'text/csv;charset=utf-8;');
+      showNotice(`已导出爆款清单（${rows.length} 条）。`, 'success');
+      return;
+    }
+    if (presetKey === 'qa_comments') {
+      const rows = (currentTab === 'comments' ? filteredData : []).filter((row) => isQuestionComment(row) || (Number(row.likes) || 0) >= 10);
+      if (!rows.length) { showNotice('当前评论筛选下没有提问或高赞评论。', 'warning'); return; }
+      const tpl = EXPORT_PRESET_TEMPLATES.qa_comments;
+      const csv = generateCsv(tpl.headers, rows.map(tpl.mapRow));
+      downloadFile(csv, `灵感_问答高赞评论_${Date.now()}.csv`, 'text/csv;charset=utf-8;');
+      showNotice(`已导出 ${rows.length} 条提问与高赞评论。`, 'success');
+    }
+  }, [selectedNoteItems, filteredData, currentTab, handleCopySelectedMarkdown, showNotice]);
+
+  const handleBulkAssignProject = useCallback(async (projectId) => {
+    if (!selectedNoteItems.length) return;
+    await projectStore.bulkAssignProject(selectedNoteItems.map((n) => n.noteId), projectId);
+    await loadWorkspaceMeta();
+    showNotice(`已将 ${selectedNoteItems.length} 篇作品归入${projectId ? `「${projectMap[projectId]?.name || '项目'}」` : '未分组'}。`, 'success');
+  }, [selectedNoteItems, loadWorkspaceMeta, projectMap, showNotice]);
+
+  const handlePushNotesToLinggan = useCallback(async (notesToPush) => {
+    const list = Array.isArray(notesToPush) ? notesToPush : selectedNoteItems;
+    if (!list.length) return;
+    await withBusyAction('pushNotes', async () => {
+      const res = await chrome.runtime.sendMessage({
+        action: LINGGAN_RUNTIME_ACTION.SYNC_NOTES_TO_LINGGAN,
+        noteIds: list.map((note) => note.noteId),
+      });
+      if (!res?.success) {
+        showNotice(res?.message || '推送失败。', 'warning');
+        return;
+      }
+      const messages = [];
+      if (res.queued) messages.push(`${res.queued} 篇已加入交付队列`);
+      if (res.existing) messages.push(`${res.existing} 篇已有交付记录`);
+      if (res.rejected?.length) messages.push(`${res.rejected.length} 篇未入队，${res.rejected[0].reason}`);
+      showNotice(messages.join(' · '), res.rejected?.length ? 'warning' : 'success');
+    });
+  }, [selectedNoteItems, withBusyAction, showNotice]);
+
+  const handleDownloadNoteFromItem = useCallback(async (item) => {
+    const noteId = String(item?.noteId || '').trim();
+    if (!noteId) return;
+    const selection = await showMediaDownloadDialog(item);
+    if (!selection) {
+      if (!getMediaDownloadOptions(item).length) showNotice('没有可下载的媒体，请重新采集作品详情。', 'warning');
+      return;
+    }
+    const busyKey = `download:${noteId}`;
+    if (rowBusyActionsRef.current[busyKey]) return;
+    setRowBusyActionState(busyKey, true);
+    try {
+      showNotice(`正在下载 ${selection.count || 0} 个媒体文件...`, 'info');
+      const result = await runLocalAction(MSG.DOWNLOAD_NOTE_MEDIA, {
+        noteId,
+        mediaTypes: selection.mediaTypes,
+      }, { timeoutMs: 10 * 60 * 1000 });
+      if (result?.success) {
+        const s = result.summary || {};
+        showNotice(downloadMessage(s), s.failed ? 'warning' : 'success');
+        loadData(currentTab);
+      } else {
+        showNotice(`下载失败：${result?.error || '未知错误'}`, 'error');
+      }
+    } catch (err) {
+      showNotice(`下载失败：${err?.message || err}`, 'error');
+    } finally {
+      setRowBusyActionState(busyKey, false);
+    }
+  }, [showMediaDownloadDialog, showNotice, setRowBusyActionState, loadData, currentTab]);
+
+  const handleSwitchViewMode = useCallback((next) => {
+    setViewMode(next);
+    try { localStorage.setItem('lgboom_view_mode', next); } catch {}
+  }, []);
 
   // ===== 导出 =====
   const handleExportCsv = useCallback(() => {
@@ -709,10 +945,18 @@ export default function App() {
     }
     if (col.key === 'title') {
       const cleanTitle = stripHashtags(String(val || ''));
-      return <>
-        {['surface_card_only', 'local_surface_seed'].includes(item.qualityReason) && <span title="打开作品采集详情">仅摘要 · </span>}
-        <span title={String(val || '')}>{truncate(cleanTitle || String(val || ''), 40)}</span>
-      </>;
+      const noteId = String(item.noteId || '').trim();
+      return (
+        <button
+          type="button"
+          className="ux-title-link"
+          onClick={() => noteId && setDetailNoteId(noteId)}
+          title={String(val || '')}
+        >
+          {['surface_card_only', 'local_surface_seed'].includes(item.qualityReason) && <span title="打开作品采集详情">仅摘要 · </span>}
+          <span>{truncate(cleanTitle || String(val || '未显示标题'), 40)}</span>
+        </button>
+      );
     }
     if (col.key === 'content') {
       const cleanContent = cleanDisplayBodyText(String(val || ''));
@@ -861,21 +1105,21 @@ export default function App() {
   const emptyState = useMemo(() => {
     if (loading && allData.length === 0) {
       return {
-        title: '正在加载数据',
-        hint: '正在从插件本地数据库读取当前标签页的数据，请稍候。',
+        title: '加载中…',
+        hint: '',
         tone: 'info',
       };
     }
     if (allData.length === 0) {
       return {
-        title: '还没有采集数据',
-        hint: '先去小红书或抖音页面执行采集，再回到这里筛选、导出和同步。',
+        title: '暂无数据',
+        hint: '在小红书或抖音页面采集后即可在此查看',
         tone: 'neutral',
       };
     }
     return {
-      title: '当前筛选条件下没有结果',
-      hint: '可以清空关键词、日期或类型筛选，看看是否还有其它数据。',
+      title: '无匹配结果',
+      hint: '可调整筛选条件',
       tone: 'warning',
     };
   }, [loading, allData.length]);
@@ -920,25 +1164,53 @@ export default function App() {
       </nav>
 
       <div className="toolbar">
+        {currentTab === 'notes' && (
+          <button
+            type="button"
+            className="toolbar-btn"
+            onClick={() => setSidebarOpen((v) => !v)}
+          >
+            {sidebarOpen ? '收起项目' : '项目'}
+          </button>
+        )}
         <input
           type="text"
           className="search-input"
-          placeholder={currentTab === 'authors' ? '搜索博主名或账号' : currentTab === 'comments' ? '搜索评论或作者' : '搜索作品、作者或话题'}
-          title={currentTab === 'notes' ? '搜索标题、正文、作者或话题' : undefined}
+          placeholder={currentTab === 'authors' ? '搜索博主' : currentTab === 'comments' ? '搜索评论或作者' : '搜索标题、正文、作者或标签'}
           value={searchKeyword}
           onChange={(e) => changeFilter(setSearchKeyword, e.target.value)}
         />
+        <select
+          className="filter-select"
+          aria-label="按平台筛选"
+          value={filterPlatform}
+          onChange={(e) => changeFilter(setFilterPlatform, e.target.value)}
+        >
+          <option value="all">全部平台</option>
+          <option value="xhs">小红书</option>
+          <option value="douyin">抖音</option>
+        </select>
         {currentTab === 'notes' && (
           <select
             className="filter-select"
             value={filterType}
             onChange={(e) => changeFilter(setFilterType, e.target.value)}
           >
-            <option value="all">全部</option>
+            <option value="all">全部类型</option>
             <option value="normal">图文</option>
             <option value="video">视频</option>
           </select>
         )}
+        <select
+          className="filter-select"
+          aria-label="按来源筛选"
+          value={filterSource}
+          onChange={(e) => changeFilter(setFilterSource, e.target.value)}
+        >
+          <option value="all">全部来源</option>
+          <option value="manual">手动采集</option>
+          <option value="scheduled">自动派单</option>
+        </select>
         <select
           className="filter-select"
           value={sortByTime}
@@ -946,25 +1218,81 @@ export default function App() {
         >
           <option value="desc">最新采集</option>
           <option value="asc">最早采集</option>
+          {currentTab === 'notes' && <option value="likes_desc">点赞最高</option>}
+          {currentTab === 'notes' && <option value="collects_desc">收藏最高</option>}
+          {currentTab === 'notes' && <option value="comments_desc">评论最多</option>}
         </select>
         <input
           type="date"
           className="filter-select"
-          title="按采集日期筛选"
+          title="按日期筛选"
           value={filterDate}
           onChange={(e) => changeFilter(setFilterDate, e.target.value)}
         />
+        {currentTab === 'notes' && (
+          <div className="ux-view-toggle" role="group" aria-label="视图切换">
+            <button type="button" className={`toolbar-btn${viewMode === 'table' ? ' primary' : ''}`} onClick={() => handleSwitchViewMode('table')}>表格</button>
+            <button type="button" className={`toolbar-btn${viewMode === 'gallery' ? ' primary' : ''}`} onClick={() => handleSwitchViewMode('gallery')}>画廊</button>
+          </div>
+        )}
         <div className="toolbar-actions">
-          {currentTab === 'notes' && selectedCount > 0 && (
-            <select className="filter-select" aria-label="选中作品媒体" value=""
-              disabled={loading || Boolean(busyActions.selectedMedia)}
-              onChange={event => runMediaSelection(event.target.value)}>
-              <option value="" disabled>{busyActions.selectedMedia ? '处理中…' : '选中作品媒体'}</option>
-              <option value="download">按作品打包</option>
-              <option value="retry">仅重试失败文件</option>
-              <option value="manifest">导出下载清单</option>
-            </select>
+          {currentTab === 'notes' && selectedCount >= 2 && selectedCount <= 4 && (
+            <button type="button" className="toolbar-btn primary" onClick={() => setCompareOpen(true)}>
+              对比 ({selectedCount})
+            </button>
           )}
+          {currentTab === 'notes' && selectedCount > 0 && (
+            <>
+              <select
+                className="filter-select"
+                aria-label="归入项目"
+                value=""
+                onChange={(e) => { if (e.target.value !== '') void handleBulkAssignProject(e.target.value === '__none__' ? '' : e.target.value); }}
+              >
+                <option value="" disabled>归入项目</option>
+                <option value="__none__">未分组</option>
+                {projects.map((p) => <option key={p.projectId} value={p.projectId}>{p.name}</option>)}
+              </select>
+              <button
+                type="button"
+                className="toolbar-btn"
+                disabled={Boolean(busyActions.copySelectedMd)}
+                onClick={() => void handleCopySelectedMarkdown()}
+              >
+                {busyActions.copySelectedMd ? '复制中…' : '复制 MD'}
+              </button>
+              {!PUBLIC_BROWSER_ORIGIN && (
+                <button
+                  type="button"
+                  className="toolbar-btn primary"
+                  disabled={Boolean(busyActions.pushNotes)}
+                  onClick={() => void handlePushNotesToLinggan(selectedNoteItems)}
+                >
+                  {busyActions.pushNotes ? '推送中…' : '推送 Linggan'}
+                </button>
+              )}
+              <select className="filter-select" aria-label="选中作品媒体" value=""
+                disabled={loading || Boolean(busyActions.selectedMedia)}
+                onChange={event => runMediaSelection(event.target.value)}>
+                <option value="" disabled>{busyActions.selectedMedia ? '处理中…' : '媒体'}</option>
+                <option value="download">按作品打包</option>
+                <option value="retry">重试失败项</option>
+                <option value="manifest">下载清单</option>
+              </select>
+            </>
+          )}
+          <select
+            className="filter-select"
+            aria-label="场景导出"
+            value=""
+            disabled={loading}
+            onChange={(e) => { const v = e.target.value; e.target.value = ''; void handlePresetExport(v); }}
+          >
+            <option value="" disabled>场景导出</option>
+            {currentTab === 'notes' && <option value="viral_sheet">爆款清单 CSV</option>}
+            {currentTab === 'notes' && selectedCount > 0 && <option value="copy_selected_md">选中 Markdown</option>}
+            {currentTab === 'comments' && <option value="qa_comments">问答与高赞评论 CSV</option>}
+          </select>
           <button
             className="toolbar-btn secondary"
             style={{ display: selectedCount > 0 ? 'inline-block' : 'none' }}
@@ -1015,6 +1343,40 @@ export default function App() {
         )}
       </div>
 
+      <div className={`ux-workspace-body${currentTab === 'notes' && sidebarOpen ? ' has-sidebar' : ''}`}>
+        {currentTab === 'notes' && sidebarOpen && (
+          <ProjectSidebar
+            projects={projects}
+            activeProject={activeProject}
+            smartFilter={smartFilter}
+            counts={sidebarCounts}
+            resumableRuns={resumableRuns}
+            onSelectProject={(pid) => { setActiveProject(pid); setCurrentPage(1); }}
+            onSelectSmartFilter={(sf) => { setSmartFilter(sf); setCurrentPage(1); }}
+            onCreateProject={async (name) => {
+              await projectStore.createProject({ name });
+              await loadWorkspaceMeta();
+              showNotice(`已创建项目收集箱「${name}」。`, 'success');
+            }}
+            onDeleteProject={async (project) => {
+              const ok = await showConfirm({
+                title: '删除项目收集箱',
+                message: `确定删除项目「${project.name}」吗？`,
+                detail: '项目内的作品不会被删除，仅移回未分组。',
+                confirmText: '删除项目',
+              });
+              if (!ok) return;
+              await projectStore.deleteProject(project.projectId);
+              if (activeProject === project.projectId) setActiveProject('all');
+              await loadWorkspaceMeta();
+              showNotice(`已删除项目「${project.name}」。`, 'info');
+            }}
+            onDismissResume={async (runId) => {
+              await dismissResumableRun(runId);
+              await loadWorkspaceMeta();
+            }}
+          />
+        )}
       <div className="data-table-wrapper" ref={tableWrapperRef}>
         {loading && allData.length > 0 && (
           <div className="loading-more-bar">正在加载，全部读完后可导出</div>
@@ -1029,6 +1391,17 @@ export default function App() {
             <p>{emptyState.title}</p>
             <p className="empty-hint">{emptyState.hint}</p>
           </div>
+        ) : currentTab === 'notes' && viewMode === 'gallery' ? (
+          <GalleryView
+            items={pageData}
+            selectedSet={currentSelected}
+            noteMetaMap={noteMetaMap}
+            projectMap={projectMap}
+            onToggleSelect={toggleSelect}
+            onOpenDetail={(id) => setDetailNoteId(id)}
+            onCopyMarkdown={(id) => void handleCopySingleMarkdown(id)}
+            onDownloadMedia={(item) => void handleDownloadNoteFromItem(item)}
+          />
         ) : (
           <table className={`data-table data-table-${currentTab}`}>
             <thead>
@@ -1066,39 +1439,16 @@ export default function App() {
                       </td>
                     ))}
                     <td className="actions-cell">
+                      {currentTab === 'notes' && (
+                        <>
+                          <button type="button" className="download-btn" onClick={() => setDetailNoteId(id)}>详情</button>
+                          <button type="button" className="download-btn" onClick={() => void handleCopySingleMarkdown(id)} title="复制 Markdown（含楼中楼评论树）">MD</button>
+                        </>
+                      )}
                       {currentTab === 'notes' && getMediaDownloadOptions(item).length > 0 && (
                         <button
                           className="download-btn"
-                          onClick={async (e) => {
-                            const noteId = String(item.noteId || '').trim();
-                            if (!noteId) return;
-                            const selection = await showMediaDownloadDialog(item);
-                            if (!selection) {
-                              if (!getMediaDownloadOptions(item).length) showNotice('没有可下载的媒体，请重新采集作品详情。', 'warning');
-                              return;
-                            }
-                            const busyKey = `download:${noteId}`;
-                            if (rowBusyActionsRef.current[busyKey]) return;
-                            setRowBusyActionState(busyKey, true);
-                            try {
-                              showNotice(`正在下载 ${selection.count || 0} 个媒体文件...`, 'info');
-                              const result = await runLocalAction(MSG.DOWNLOAD_NOTE_MEDIA, {
-                                noteId,
-                                mediaTypes: selection.mediaTypes,
-                              }, { timeoutMs: 10 * 60 * 1000 });
-                              if (result?.success) {
-                                const s = result.summary || {};
-                                showNotice(downloadMessage(s), s.failed ? 'warning' : 'success');
-                                loadData(currentTab);
-                              } else {
-                                showNotice(`下载失败：${result?.error || '未知错误'}`, 'error');
-                              }
-                            } catch (err) {
-                              showNotice(`下载失败：${err?.message || err}`, 'error');
-                            } finally {
-                              setRowBusyActionState(busyKey, false);
-                            }
-                          }}
+                          onClick={() => void handleDownloadNoteFromItem(item)}
                           disabled={Boolean(rowBusyActions[`download:${String(item.noteId || '').trim()}`])}
                         >
                           {rowBusyActions[`download:${String(item.noteId || '').trim()}`] ? '下载中...' : '媒体'}
@@ -1140,6 +1490,7 @@ export default function App() {
             </tbody>
           </table>
         )}
+      </div>
       </div>
 
       {totalCount > 0 && (
@@ -1231,6 +1582,26 @@ export default function App() {
           </div>
         </div>
       )}
+
+      {/* 作品完整档案抽屉 */}
+      <WorkDetailDrawer
+        noteId={detailNoteId}
+        projects={projects}
+        onClose={() => setDetailNoteId('')}
+        onDownloadMedia={(note) => void handleDownloadNoteFromItem(note)}
+        onPreviewMedia={(preview) => setMediaPreview(preview)}
+        onMetaUpdated={() => void loadWorkspaceMeta()}
+        onNotify={(msg, tone) => showNotice(msg, tone)}
+        onPushNote={(note) => handlePushNotesToLinggan([note])}
+      />
+
+      {/* 多篇并排对比弹窗 */}
+      <CompareModal
+        open={compareOpen}
+        notes={selectedNoteItems}
+        onClose={() => setCompareOpen(false)}
+        onOpenDetail={(id) => setDetailNoteId(id)}
+      />
 
       {/* 媒体预览 */}
       {mediaPreview.open && (

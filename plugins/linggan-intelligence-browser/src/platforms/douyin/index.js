@@ -730,6 +730,7 @@ const DouyinAdapter = {
     const popup = params.triggerSource?.startsWith('popup_');
     const settings = popup ? {
       maxTotal: params.maxTotal, maxCount: params.count, topByLikes: params.topByLikes,
+      repairRoot: params.repairRoot, pickedIds: params.pickedIds,
       maxCommentsPerVideo: params.commentLimit, allReplies: params.commentDepthMode === COMMENT_DEPTH_MODE.ALL_REPLIES,
     } : null;
     const startedReceipt = started => started
@@ -896,7 +897,7 @@ const DouyinAdapter = {
         this._clearBatchIndicator();
         const started = this._startManagedTask('batchVideos', maxCount, async ({ shouldStop, waitIfPaused }) => {
           const result = await batchCollectDouyinProfileVideos({
-            selectTargets: values.selectTargets, maxCount, topByLikes, shouldStop, waitIfPaused,
+            selectTargets: values.selectTargets, pickedIds: values.pickedIds, maxCount, topByLikes, shouldStop, waitIfPaused,
             onProgress: (progress) => this._syncBatchTaskUI({ taskType: 'batchVideos', taskState: progress.taskState || 'running', current: progress.current || 0, total: progress.total || maxCount, message: progress.message || '正在读取作品…' }),
             onCollected: async (content) => {
               await this._submitRuntimeReceipt('contentDetail', content);
@@ -928,7 +929,7 @@ const DouyinAdapter = {
         this._clearBatchIndicator();
         const started = this._startManagedTask('batchComments', maxCount, async ({ shouldStop, waitIfPaused }) => {
           const result = await batchCollectDouyinProfileComments({
-            selectTargets: values.selectTargets, maxCount, topByLikes, maxCommentsPerVideo, maxSubComments: values.allReplies ? 0 : BATCH_CONFIG.maxSubComments, shouldStop, waitIfPaused,
+            selectTargets: values.selectTargets, pickedIds: values.pickedIds, maxCount, topByLikes, maxCommentsPerVideo, maxSubComments: values.allReplies ? 0 : BATCH_CONFIG.maxSubComments, shouldStop, waitIfPaused,
             onProgress: (progress) => this._syncBatchTaskUI({ taskType: 'batchComments', taskState: progress.taskState || 'running', current: progress.current || 0, total: progress.total || maxCount, message: progress.message || '正在读取评论...' }),
             onCollected: async (comments) => this._submitRuntimeReceipt('comments', comments, { noteId: comments?.note?.noteId || comments?.noteId || '', options: { maxTotal: maxCommentsPerVideo } }),
           });

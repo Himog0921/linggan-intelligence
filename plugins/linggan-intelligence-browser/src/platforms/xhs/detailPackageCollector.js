@@ -121,14 +121,15 @@ export async function collectXhsNoteDetailPackage(wd = window, options = {}) {
         })
       ));
     }
-    if (!scheduledCapability) {
+    if (!scheduledCapability && includeComments) {
       commentResult.lingganDelivery = await attemptDetailLaneDelivery('comments', () => emitCollectorReceipt('comments', commentResult, {
         platform: 'xhs',
         noteId: note.noteId,
         options: { maxTotal: commentLimit, maxSubComments: options.maxSubComments, commentDepthMode: options.commentDepthMode },
       }));
     }
-    const discussionDelivery = commentLanes(commentResult.lingganDelivery, commentResult.comments);
+    const discussionDelivery = includeComments ? commentLanes(commentResult.lingganDelivery, commentResult.comments)
+      : { comments: 'not_applicable', replies: 'not_applicable' };
     const lanes = {
       content: note.lingganDelivery?.delivery || 'unknown',
       mediaSlots: note.lingganMediaDelivery?.delivery || 'unknown',

@@ -61,7 +61,7 @@ function StoragePanel({ reload }) {
       <p>此扩展已用约 {size(stats.usage)} · 浏览器估计配额 {size(stats.quota)}</p>
     </>}
     <h3>备份与恢复</h3>
-    <p>备份包含正文、评论、博主资料、观察记录、对比基线和媒体索引。请妥善保管。图片与视频文件、临时下载链接、登录信息、工位配对和待交付队列不随备份转移。</p>
+    <p>包含文字、评论、博主与观察记录，不含音视频原件与登录状态。</p>
     <div className="library-bar">
       <button className="toolbar-btn" disabled={busy} onClick={exportBackup}>下载资料备份</button>
       <label className="toolbar-btn">选择备份文件<input type="file" hidden accept=".json,application/json" disabled={busy}

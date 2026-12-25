@@ -21,6 +21,7 @@ import { initThemeManager } from '../themes/themeManager.js';
 import { createXhsPageController } from './xhsPageController.js';
 import { isContextValid, reportDone, sendToBackground } from '../shared/messaging.js';
 import { extractNoteId } from '../shared/utils.js';
+import { localNoteId } from '../shared/targetIdentity.js';
 import { createLingganContentRuntime } from '../linggan/contentRuntimeAdapter.js';
 import { packageContentDetail } from '../linggan/producerRuntime.js';
 import { LINGGAN_RUNTIME_ACTION } from '../linggan/runtimeActions.js';
@@ -42,6 +43,8 @@ import { loadDouyinRuntime } from './douyinRuntime.js';
 import { registerCollectorReceiptSink } from '../runtime/collectorReceiptSink.js';
 import { createNoteMediaDownloadService } from './noteMediaDownload.js';
 import { noteStore } from '../db/noteStore.js';
+import { createPageAwareness } from './pageAwareness.js';
+import { capturePresetNotice, getPresetById, readActiveProjectId, runCapturePreset } from '../shared/capturePresets.js';
 
 
 function platform() {
@@ -55,6 +58,113 @@ function localTrustedAuthorization() {
 
 const runtime = createLingganContentRuntime({ platform: 'xhs' });
 let activeDouyinAdapter = null;
+let pageAwareness = null;
+
+async function assignActiveProjectIfSelected(noteId) {
+  const cleanId = localNoteId(noteId, platform());
+  if (!cleanId) return;
+  const projectId = await readActiveProjectId();
+  if (!projectId) return;
+  await sendToBackground(LINGGAN_RUNTIME_ACTION.PROJECTS_ACTION, {
+    op: 'bulkAssignProject',
+    payload: { noteIds: [cleanId], projectId },
+  }, { timeoutMs: 4000 }).catch(() => {});
+}
+
+async function runCapturePresetOnPage(presetId) {
+  const workId = pageAwareness?.getCurrentWorkId();
+  if (!workId) return { success: false, message: '请先打开作品详情页。' };
+
+  const result = await runCapturePreset(presetId, async (step, preset) => {
+    if (pageAwareness.getCurrentWorkId() !== workId) {
+      return { success: false, state: 'target_changed', message: '作品已切换，请回到原页重试。' };
+    }
+    const options = {
+      expectedContentId: workId,
+      includeComments: false,
+      maxTotal: preset.commentLimit,
+      commentDepthMode: preset.commentDepthMode,
+      triggerSource: 'popup_manual',
+    };
+    switch (step) {
+      case 'content_detail': {
+        const detail = await dispatchProducerRuntimeAction(LINGGAN_RUNTIME_ACTION.COLLECT_CURRENT_CONTENT, options);
+        if (detail?.success) void assignActiveProjectIfSelected(workId);
+        return detail;
+      }
+      case 'media_dialog': {
+        const note = await noteStore.getById(localNoteId(workId, platform()));
+        if (!note) return { success: false, state: 'media_unavailable' };
+        const selection = await showMediaDownloadDialog(note);
+        if (!selection) return { success: false, state: 'cancelled' };
+        if (pageAwareness.getCurrentWorkId() !== workId) return { success: false, state: 'target_changed' };
+        const summary = await manualMediaDownloadService.downloadNoteMediaFromRecord(note, { mediaTypes: selection.mediaTypes });
+        return { success: summary.success > 0 && !summary.failed, state: 'media_download_finished', summary };
+      }
+      case 'comments':
+        return dispatchProducerRuntimeAction(LINGGAN_RUNTIME_ACTION.COLLECT_CURRENT_COMMENTS, options);
+      case 'comment_images':
+        return dispatchProducerRuntimeAction(LINGGAN_RUNTIME_ACTION.ACQUIRE_COMMENT_MEDIA, options);
+    }
+  });
+  void pageAwareness.refresh({ force: true });
+  return result;
+}
+
+async function startRepairFromBanner(repair) {
+  if (!repair?.rootCommentId) return;
+  const result = await dispatchProducerRuntimeAction(LINGGAN_RUNTIME_ACTION.COLLECT_CURRENT_COMMENTS, {
+    repairRoot: repair.rootCommentId,
+    expectedContentId: repair.noteId,
+    maxTotal: 0,
+    commentDepthMode: COMMENT_DEPTH_MODE.ALL_REPLIES,
+    triggerSource: 'popup_manual',
+  });
+  if (!result?.success) throw new Error(result?.message || '补采未启动，请回到原作品后重试。');
+  void pageAwareness?.refresh({ force: true });
+}
+
+async function startPickedBatchFromPage(kind, ids = []) {
+  if (!ids.length) return;
+  const context = await getCollectionContext(platform()).catch(() => ({ mode: 'search' }));
+  const mode = context?.mode === 'profile' ? 'profile' : 'search';
+  const action = kind === 'comments'
+    ? LINGGAN_RUNTIME_ACTION.START_BATCH_COMMENTS
+    : LINGGAN_RUNTIME_ACTION.START_BATCH_CONTENT;
+  const result = await dispatchProducerRuntimeAction(action, {
+    mode,
+    count: ids.length,
+    pickedIds: ids,
+    triggerSource: 'popup_manual',
+  });
+  if (!result?.success) throw new Error(result?.message || '没有启动所选作品的采集，请核对当前名单。');
+  void pageAwareness?.refresh({ force: true });
+}
+
+function startPageAwarenessEngine() {
+  if (pageAwareness) return;
+  pageAwareness = createPageAwareness({
+    platform: platform(),
+    onRunPreset: (presetId) => {
+      void runCapturePresetOnPage(presetId).then((result) => {
+        const notice = capturePresetNotice(result, getPresetById(presetId).label);
+        showToast(notice.message, notice.tone);
+      }).catch((err) => showToast(String(err?.message || '配方执行失败'), 'warning'));
+    },
+    onStartRepair: (repair) => {
+      void startRepairFromBanner(repair).catch((err) => {
+        showToast(String(err?.message || '补采启动失败'), 'warning');
+      });
+    },
+    onStartPickedBatch: (kind, ids) => {
+      void startPickedBatchFromPage(kind, ids).catch((err) => {
+        showToast(String(err?.message || '批量采集启动失败'), 'warning');
+      });
+    },
+    onShowToast: (msg, tone) => showToast(msg, tone),
+  });
+  pageAwareness.start();
+}
 
 // 页面上的结构自检（探过的与动作前的）统一交给 background 存：页面会随导航消失，
 // 诊断不该跟着消失。这是一条只出不进的旁注——上报失败不改变页面上正在做的任何事。
@@ -78,11 +188,11 @@ function activatePassiveCommentCaptureForDispatchedTab() {
 }
 activatePassiveCommentCaptureForDispatchedTab();
 
-async function collectCurrentXhsDetailPackage(...args) {
+async function collectCurrentXhsDetailPackage(wd, options = {}) {
   // A direct detail request carries its attached comments in the same logical package.
   // The bridge remains task-triggered rather than becoming an always-on page observer.
-  ensureXhsCommentApiBridge();
-  const result = await collectXhsNoteDetailPackage(...args);
+  if (options.includeComments !== false) ensureXhsCommentApiBridge();
+  const result = await collectXhsNoteDetailPackage(wd, options);
   return result.note;
 }
 
@@ -267,6 +377,7 @@ async function init() {
   await initThemeManager().catch(() => {});
   if (platform() === 'douyin') await initDouyin();
   else await initXhs();
+  startPageAwarenessEngine();
 }
 
 function dispatchXhsRuntimeAction(nextAction, params = {}) {
@@ -438,6 +549,9 @@ async function dispatchProducerRuntimeAction(action, message) {
   const params = {
     mode: message.mode,
     count: message.count,
+    pickedIds: message.pickedIds,
+    repairRoot: message.repairRoot,
+    includeComments: message.includeComments,
     topByLikes: message.topByLikes,
     searchFilters: message.searchFilters,
     commentLimit: message.commentLimit,
@@ -521,6 +635,17 @@ chrome.runtime.onMessage.addListener((message = {}, _sender, sendResponse) => {
     sendResponse({ success: true, state: 'media_dialog_requested' });
     return true;
   }
+  if (action === LINGGAN_RUNTIME_ACTION.RUN_CAPTURE_PRESET) {
+    runCapturePresetOnPage(message.presetId)
+      .then((result) => sendResponse(result || { success: true }))
+      .catch((error) => sendResponse({ success: false, message: String(error?.message || error) }));
+    return true;
+  }
+  if (action === LINGGAN_RUNTIME_ACTION.TOGGLE_CARD_PICKER) {
+    const state = pageAwareness?.togglePicker?.(message.active) || { active: false, selectedCount: 0 };
+    sendResponse({ success: true, ...state });
+    return true;
+  }
   if ([
     LINGGAN_RUNTIME_ACTION.COLLECT_CURRENT_CONTENT,
     LINGGAN_RUNTIME_ACTION.COLLECT_NOTE_FULL,
@@ -535,7 +660,14 @@ chrome.runtime.onMessage.addListener((message = {}, _sender, sendResponse) => {
     LINGGAN_RUNTIME_ACTION.STOP_ACTIVE_BATCH,
   ].includes(action)) {
     dispatchProducerRuntimeAction(action, message)
-      .then((result) => sendResponse(result || { success: false, code: 'linggan_page_action_unavailable' }))
+      .then((result) => {
+        if (!message.taskSpec && result?.success && action === LINGGAN_RUNTIME_ACTION.COLLECT_CURRENT_CONTENT) {
+          const workId = pageAwareness?.getCurrentWorkId?.();
+          if (workId) void assignActiveProjectIfSelected(workId);
+        }
+        if (!message.taskSpec) void pageAwareness?.refresh({ force: true });
+        sendResponse(result || { success: false, code: 'linggan_page_action_unavailable' });
+      })
       .catch((error) => {
         // A detail session that cannot yield the exact server-approved note is
         // not a generic selector or extension failure.  Report the bounded
