@@ -90,7 +90,13 @@ async fn snapshot_generation_reuses_input_and_preserves_frozen_members() {
         .next()
         .unwrap();
     assert_eq!(link.idea_ref, Some(expected_idea));
-    assert_eq!(initial.agreement_sources.len(), 1);
+    let plan = crate::ops_content_lens::label::plan(&db).await.unwrap();
+    assert_eq!((plan.reused_titles, plan.pending_titles), (1, 0));
+    let (primary, audit): (Uuid, Uuid) = sqlx::query_as("SELECT md5('run1')::uuid, md5('run2')::uuid")
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+    assert_eq!(initial.agreement_sources, [(primary, audit)].into());
     assert_eq!(body["quality"]["titleKeys"], 1);
     assert_eq!(body["quality"]["publications"], 2);
     assert_eq!(body["quality"]["withViews"], 1);

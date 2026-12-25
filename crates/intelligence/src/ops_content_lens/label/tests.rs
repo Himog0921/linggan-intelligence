@@ -9,15 +9,13 @@ use crate::{
         store::FoundationError,
         task_config::{ModelSelection, SaveTaskConfig, save_task_config},
     },
-    model_secrets::SyntheticModelSecrets,
-    model_worker_drain::ModelWorkerDrain,
     ops_content_lens::{load_taxonomy_file, taxonomy::tests::synthetic_taxonomy},
     ops_ledger::{apply_ops_import, preview_ops_import},
     pi_adapter::PiAdapter,
 };
 use linggan_storage_postgres::{Database, testing::isolated_proof_schema};
 use serde_json::{Value, json};
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::path::PathBuf;
 use uuid::Uuid;
 #[path = "../../../../../apps/api/src/local_web/full_schema_fixture.rs"]
 mod fixture;
@@ -107,33 +105,15 @@ async fn taxonomy(db: &Database) {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-async fn wait_for(db: &Database, sql: &'static str, arg: Uuid) {
-    tokio::time::timeout(Duration::from_secs(60), async {
-        loop {
-            if sqlx::query_scalar::<_, bool>(sql)
-                .bind(arg)
-                .fetch_one(db.pool())
-                .await
-                .unwrap()
-            {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-    })
-    .await
-    .expect("synthetic processing timed out");
-}
-
 #[tokio::test]
 #[ignore = "owned PostgreSQL and local loopback provider"]
-async fn synthetic_executor_runs_primary_audit_and_withholds_invalid_shard() {
+async fn own_titles_stay_review_only_even_with_endpoint_permission() {
     let url = std::env::var("LOCAL_001_PROOF_DATABASE_URL").unwrap();
     let db = isolated_proof_schema(&url, "ops_lens_label", fixture::FULL_MIGRATIONS)
         .await
         .unwrap();
     taxonomy(&db).await;
-    // Two-title shards exercise multiple requests without changing the v1 seed.
+    // Exercise a multi-shard plan without changing the v1 seed.
     sqlx::raw_sql("WITH v AS (INSERT INTO linggan_ops_lens_definition(definition_ref,kind,version,body,created_by)
       SELECT gen_random_uuid(),'metric',2,body || '{\"label_batch_size\":2}'::jsonb,'synthetic' FROM linggan_ops_lens_definition WHERE kind='metric' AND version=1 RETURNING definition_ref)
       UPDATE linggan_ops_lens_definition_current SET definition_ref=v.definition_ref FROM v WHERE kind='metric'").execute(db.pool()).await.unwrap();
@@ -184,121 +164,29 @@ async fn synthetic_executor_runs_primary_audit_and_withholds_invalid_shard() {
         (plan.total_titles, plan.pending_titles, plan.shards),
         (3, 3, 2)
     );
-    assert!(matches!(
-        start(&db, Uuid::new_v4()).await,
-        Err(FoundationError::AdmissionDenied(_))
-    ));
-    setup::allow(&db, model.endpoint, TASK, MaterialClass::OwnPublishedTitle).await;
+    let probe_count = endpoint.requests.lock().unwrap().len();
+    assert!(probe_count > 0);
     let command = Uuid::new_v4();
-    let (a, b) = tokio::join!(start(&db, command), start(&db, Uuid::new_v4()));
-    let first = a.unwrap();
-    let primary = first.run_ref.unwrap();
-    assert_eq!(Some(primary), b.unwrap().run_ref);
-    assert_eq!(Some(primary), start(&db, command).await.unwrap().run_ref);
-    let drain = ModelWorkerDrain::new();
-    let handle = tokio::spawn(crate::ai_foundation::executor::service::run(
-        db.clone(),
-        "synthetic-title-worker",
-        4,
-        Arc::new(SyntheticModelSecrets),
-        adapter,
-        drain.clone(),
-    ));
-    wait_for(
-        &db,
-        "SELECT count(*)=4 FROM linggan_ops_lens_agreement WHERE primary_run_ref=$1",
-        primary,
-    )
-    .await;
-    let results:Vec<(i32,i32,f64,f64)>=sqlx::query_as("SELECT sample_count,excluded_example_count,agreement::float8,kappa::float8 FROM linggan_ops_lens_agreement WHERE primary_run_ref=$1")
-        .bind(primary).fetch_all(db.pool()).await.unwrap();
-    assert_eq!(results, vec![(2, 1, 1.0, 1.0); 4]);
-    let labels:Vec<(String,i64)>=sqlx::query_as("SELECT r.run_kind,count(*) FROM linggan_ops_lens_label l JOIN linggan_ops_lens_label_run r USING(run_ref) GROUP BY r.run_kind ORDER BY 1")
-        .fetch_all(db.pool()).await.unwrap();
-    assert_eq!(labels, vec![("audit".into(), 3), ("primary".into(), 3)]);
-    let snapshot = crate::ops_content_lens::build_snapshot(&db, Default::default())
+    for permitted in [false, true] {
+        if permitted {
+            setup::allow(&db, model.endpoint, TASK, MaterialClass::OwnPublishedTitle).await;
+        }
+        assert!(matches!(
+            start(&db, command).await,
+            Err(FoundationError::AdmissionDenied(reasons))
+                if reasons == ["own_publication_review_only"]
+        ));
+        let persisted: (bool, bool, bool) = sqlx::query_as(
+            "SELECT EXISTS(SELECT FROM linggan_ai_command WHERE command_ref=$1),
+                    EXISTS(SELECT FROM linggan_ai_batch WHERE task_key='ops_title_label'),
+                    EXISTS(SELECT FROM linggan_ops_lens_label_run)",
+        )
+        .bind(command)
+        .fetch_one(db.pool())
         .await
         .unwrap();
-    let frozen: Value = sqlx::query_scalar(
-        "SELECT analysis_input FROM linggan_ops_lens_snapshot WHERE snapshot_ref=$1",
-    )
-    .bind(snapshot.snapshot_ref)
-    .fetch_one(db.pool())
-    .await
-    .unwrap();
-    assert_eq!(frozen["publications"].as_object().unwrap().len(), 4);
-    let audit: Uuid = sqlx::query_scalar(
-        "SELECT run_ref FROM linggan_ops_lens_label_run WHERE primary_run_ref=$1",
-    )
-    .bind(primary)
-    .fetch_one(db.pool())
-    .await
-    .unwrap();
-    assert_eq!(
-        frozen["agreementSources"],
-        json!({primary.to_string():audit})
-    );
-    let quality: Value = sqlx::query_scalar(
-        "SELECT body->'quality'->'agreement' FROM linggan_ops_lens_snapshot WHERE snapshot_ref=$1",
-    )
-    .bind(snapshot.snapshot_ref)
-    .fetch_one(db.pool())
-    .await
-    .unwrap();
-    assert_eq!(quality.as_array().unwrap().len(), 4);
-    assert!(
-        quality
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|a| a["runRef"] == json!(primary) && a["auditRunRef"] == json!(audit))
-    );
-    let plan = super::plan(&db).await.unwrap();
-    assert_eq!((plan.reused_titles, plan.pending_titles), (3, 0));
-    let mut more = initial.to_vec();
-    more.extend(["合成丁", "合成戊", "缺失行"]);
-    import(&db, &more).await;
-    let second = start(&db, Uuid::new_v4()).await.unwrap();
-    assert_eq!(second.plan.shards, 2);
-    let run = second.run_ref.unwrap();
-    wait_for(&db,"SELECT count(*)=2 FROM linggan_ops_lens_label_run r JOIN linggan_ai_batch_item i ON i.batch_ref=r.foundation_batch_ref JOIN linggan_ai_batch_item_control c USING(item_ref) WHERE r.run_ref=$1 AND c.state IN ('succeeded','failed')",run).await;
-    let states:Vec<(String,i64)>=sqlx::query_as("SELECT c.state,count(*) FROM linggan_ops_lens_label_run r JOIN linggan_ai_batch_item i ON i.batch_ref=r.foundation_batch_ref JOIN linggan_ai_batch_item_control c USING(item_ref) WHERE r.run_ref=$1 GROUP BY c.state ORDER BY c.state")
-        .bind(run).fetch_all(db.pool()).await.unwrap();
-    assert_eq!(states, vec![("failed".into(), 1), ("succeeded".into(), 1)]);
-    let earlier = read_run(&db, primary).await.unwrap();
-    assert_eq!(earlier.primary.succeeded_shards, 2);
-    assert_eq!(earlier.audit.unwrap().succeeded_shards, 2);
-    let partial = read_run(&db, run).await.unwrap();
-    assert_eq!(
-        (
-            partial.primary.succeeded_shards,
-            partial.primary.failed_shards
-        ),
-        (1, 1)
-    );
-    assert!(partial.audit.is_none());
-    let invalid_labels:i64=sqlx::query_scalar("SELECT count(*) FROM linggan_ops_lens_label l JOIN linggan_ai_batch_item_control c USING(invocation_ref) WHERE l.run_ref=$1 AND c.state='failed'")
-        .bind(run).fetch_one(db.pool()).await.unwrap();
-    assert_eq!(invalid_labels, 0);
-    drain.request();
-    handle.await.unwrap().unwrap();
-    let sent: Vec<Value> = endpoint
-        .requests
-        .lock()
-        .unwrap()
-        .iter()
-        .filter_map(|r| serde_json::from_str::<Value>(&wire::text(r, "user")).ok())
-        .filter(|v| v.get("titles").is_some())
-        .collect();
-    assert_eq!(sent.len(), 6);
-    for body in sent {
-        let object = body.as_object().unwrap();
-        assert_eq!(object.len(), 2);
-        assert!(object.contains_key("taxonomy"));
-        for title in body["titles"].as_array().unwrap() {
-            assert_eq!(title.as_object().unwrap().len(), 2);
-            assert!(title["titleKey"].is_string() && title["title"].is_string());
-        }
+        assert_eq!(persisted, (false, false, false));
+        assert_eq!(endpoint.requests.lock().unwrap().len(), probe_count);
     }
     endpoint.finish().await;
 }
