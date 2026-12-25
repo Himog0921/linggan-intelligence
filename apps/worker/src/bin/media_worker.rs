@@ -446,12 +446,21 @@ async fn execute_asr(
         database,
         worker_instance_ref,
         claim,
-        "asr_text",
-        "asr",
-        &text,
-        Some("zh-Hans"),
-        linggan_evidence::material_reading::producers::ReadingContent { blocks,issues:vec![],source_state:"present".into(),
-            source_location:serde_json::json!({"rawTranscriptSha256":sha256_hex(raw.as_bytes()),"timing":"whisper_segments"}) },
+        TextDerivativePayload {
+            derivative_kind: "asr_text",
+            directory: "asr",
+            text: &text,
+            language_tag: Some("zh-Hans"),
+            reading: linggan_evidence::material_reading::producers::ReadingContent {
+                blocks,
+                issues: vec![],
+                source_state: "present".into(),
+                source_location: serde_json::json!({
+                    "rawTranscriptSha256": sha256_hex(raw.as_bytes()),
+                    "timing": "whisper_segments"
+                }),
+            },
+        },
     )
     .await
 }
@@ -559,38 +568,42 @@ async fn complete_binary_derivative(
     Ok(())
 }
 
+struct TextDerivativePayload<'a> {
+    derivative_kind: &'a str,
+    directory: &'a str,
+    text: &'a str,
+    language_tag: Option<&'a str>,
+    reading: linggan_evidence::material_reading::producers::ReadingContent,
+}
+
 async fn complete_text_derivative(
     database: &linggan_storage_postgres::Database,
     worker_instance_ref: Uuid,
     claim: &MediaProcessingClaim,
-    derivative_kind: &str,
-    directory: &str,
-    text: &str,
-    language_tag: Option<&str>,
-    reading: linggan_evidence::material_reading::producers::ReadingContent,
+    payload: TextDerivativePayload<'_>,
 ) -> Result<(), String> {
-    let bytes = text.as_bytes();
+    let bytes = payload.text.as_bytes();
     let content_hash = sha256_hex(bytes);
     let storage_key = format!(
-        "derivatives/{directory}/{}/{content_hash}.txt",
-        claim.job_ref
+        "derivatives/{}/{}/{content_hash}.txt",
+        payload.directory, claim.job_ref
     );
     let output_path = prepare_output(&storage_key)?;
     std::fs::write(&output_path, bytes)
         .map_err(|error| format!("text_output_write_failed:{error}"))?;
-    let display_text: String = text.chars().take(MAX_DISPLAY_CHARS).collect();
+    let display_text: String = payload.text.chars().take(MAX_DISPLAY_CHARS).collect();
     complete_media_processing_text(
         database,
         claim,
         worker_instance_ref,
-        derivative_kind,
+        payload.derivative_kind,
         &content_hash,
         i64::try_from(bytes.len()).map_err(|error| error.to_string())?,
         &storage_key,
-        text,
+        payload.text,
         &display_text,
-        language_tag,
-        reading,
+        payload.language_tag,
+        payload.reading,
     )
     .await
     .map_err(|error| error.to_string())?;

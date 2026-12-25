@@ -33,8 +33,14 @@ const USAGE: &str = "用法: linggan-media-requeue --kinds <处理器名,逗号�
      \x20     linggan-media-requeue --kinds <处理器名> --terminal-failure <失败原因> [--apply]\n\
      \x20 预演（--dry-run，按失败原因重排时为默认）= 执行后回滚，会持有行锁，非只读。";
 
-#[tokio::main]
-async fn main() -> ExitCode {
+struct RequeueArgs {
+    kinds: Vec<String>,
+    dry_run: bool,
+    apply: bool,
+    terminal_failure: Option<String>,
+}
+
+fn parse_requeue_args() -> Result<RequeueArgs, ExitCode> {
     let mut kinds: Vec<String> = Vec::new();
     let mut dry_run = false;
     let mut apply = false;
@@ -47,14 +53,14 @@ async fn main() -> ExitCode {
             "--terminal-failure" => {
                 let Some(value) = arguments.next().filter(|value| !value.is_empty()) else {
                     eprintln!("--terminal-failure 后面没给失败原因。{USAGE}");
-                    return ExitCode::from(2);
+                    return Err(ExitCode::from(2));
                 };
                 terminal_failure = Some(value);
             }
             "--kinds" => {
                 let Some(value) = arguments.next() else {
                     eprintln!("--kinds 后面没给处理器名。{USAGE}");
-                    return ExitCode::from(2);
+                    return Err(ExitCode::from(2));
                 };
                 kinds.extend(
                     value
@@ -65,7 +71,7 @@ async fn main() -> ExitCode {
             }
             other => {
                 eprintln!("未知参数：{other}\n{USAGE}");
-                return ExitCode::from(2);
+                return Err(ExitCode::from(2));
             }
         }
     }
@@ -74,7 +80,7 @@ async fn main() -> ExitCode {
             "{USAGE}\n登记的处理器：{}",
             REGISTERED_PROCESSOR_KINDS.join(",")
         );
-        return ExitCode::from(2);
+        return Err(ExitCode::from(2));
     }
     // 名字打错必须当场报错。安静地排 0 条会被读成「这一类没有旧作业」——那是本次重排要
     // 消灭的失败形态（196 条 asr 里 195 条静默失败就是这么藏了三天）。
@@ -84,12 +90,12 @@ async fn main() -> ExitCode {
                 "没有登记的处理器：{kind}。登记的处理器：{}",
                 REGISTERED_PROCESSOR_KINDS.join(",")
             );
-            return ExitCode::from(2);
+            return Err(ExitCode::from(2));
         }
     }
     if dry_run && apply {
         eprintln!("--dry-run 与 --apply 不能同时给。{USAGE}");
-        return ExitCode::from(2);
+        return Err(ExitCode::from(2));
     }
     if let Some(failure) = &terminal_failure
         && (kinds.len() != 1
@@ -103,8 +109,22 @@ async fn main() -> ExitCode {
                 .collect::<Vec<_>>()
                 .join(",")
         );
-        return ExitCode::from(2);
+        return Err(ExitCode::from(2));
     }
+    Ok(RequeueArgs {
+        kinds,
+        dry_run,
+        apply,
+        terminal_failure,
+    })
+}
+
+#[tokio::main]
+async fn main() -> ExitCode {
+    let args = match parse_requeue_args() {
+        Ok(args) => args,
+        Err(code) => return code,
+    };
     let Ok(url) = std::env::var("LINGGAN_LOCAL_DATABASE_URL") else {
         eprintln!("linggan media requeue: LINGGAN_LOCAL_DATABASE_URL is not set");
         return ExitCode::FAILURE;
@@ -116,9 +136,18 @@ async fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    if let Some(failure) = terminal_failure {
-        return requeue_terminal_failure(&database, &kinds[0], &failure, !apply).await;
+    if let Some(failure) = args.terminal_failure {
+        return requeue_terminal_failure(&database, &args.kinds[0], &failure, !args.apply).await;
     }
+    requeue_outdated_kinds(&database, &args.kinds, args.dry_run, args.apply).await
+}
+
+async fn requeue_outdated_kinds(
+    database: &linggan_storage_postgres::Database,
+    kinds: &[String],
+    dry_run: bool,
+    apply: bool,
+) -> ExitCode {
     println!(
         "linggan media requeue: {} [{}]",
         if dry_run {
@@ -136,7 +165,7 @@ async fn main() -> ExitCode {
     }
     // **先核对全部点名的类，再写任何一类。** 逐类事务意味着第二类被版本核对拒绝时第一类已经
     // 提交；在写之前对所有类做一遍只读核对，库里有本二进制不认识或更新的版本时一类都不写。
-    if let Err(error) = linggan_evidence::check_requeue_versions(&database, &kinds).await {
+    if let Err(error) = linggan_evidence::check_requeue_versions(database, kinds).await {
         eprintln!("linggan media requeue: 版本核对未通过，未写入任何一类：{error}");
         return ExitCode::FAILURE;
     }
@@ -144,9 +173,9 @@ async fn main() -> ExitCode {
     // 事务；但如果第二类在数据库层失败，第一类**已经提交**却一个字都还没打印，操作员就看不到「刚刚
     // 排进去多少」。重跑是幂等的，所以这不是数据风险，而是「刚发生了什么」不可见——对着生产跑的工具
     // 上不值得省这一行。名字仍然在上面一次性校验完，误输不会走到这里。
-    for kind in &kinds {
+    for kind in kinds {
         match linggan_evidence::requeue_outdated_processor_jobs(
-            &database,
+            database,
             std::slice::from_ref(kind),
             dry_run,
         )

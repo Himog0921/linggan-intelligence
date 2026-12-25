@@ -147,14 +147,14 @@ async fn dossier_step(database: &Database, ledger: &TickLedger, domain_ref: Opti
             |summary| summary.step_outcome(),
         )
         .await;
-    if let Some(Ok(summary)) = &result {
-        if !summary.queued.is_empty() || !summary.skipped.is_empty() {
-            println!(
-                "linggan worker: progressive dossiers queued {}, skipped {}",
-                summary.queued.len(),
-                summary.skipped.len()
-            );
-        }
+    if let Some(Ok(summary)) = &result
+        && (!summary.queued.is_empty() || !summary.skipped.is_empty())
+    {
+        println!(
+            "linggan worker: progressive dossiers queued {}, skipped {}",
+            summary.queued.len(),
+            summary.skipped.len()
+        );
     }
     report_failure(&report, result, "progressive dossier tick");
     report
@@ -170,20 +170,20 @@ async fn patrol_step(database: &Database, ledger: &TickLedger, domain_ref: Optio
             PatrolTickSummary::step_outcome,
         )
         .await;
-    if let Some(Ok(summary)) = &result {
-        if !summary.queued.is_empty() || !summary.skipped.is_empty() {
-            // 只在真的发生了什么时说话。一个每分钟打印「本轮 0 个」的 tick 会让日志变成
-            // 噪音，等真有事发生时反而看不见。
-            println!(
-                "linggan worker: queued {}, skipped {}",
-                summary.queued.len(),
-                summary.skipped.len()
-            );
-            // 跳过的理由逐条打印：一个只报「本轮派了 3 个」的调度器，在没派的时候没人
-            // 说得清为什么。
-            for (target_ref, reason) in &summary.skipped {
-                println!("linggan worker: skipped {target_ref}: {reason}");
-            }
+    if let Some(Ok(summary)) = &result
+        && (!summary.queued.is_empty() || !summary.skipped.is_empty())
+    {
+        // 只在真的发生了什么时说话。一个每分钟打印「本轮 0 个」的 tick 会让日志变成
+        // 噪音，等真有事发生时反而看不见。
+        println!(
+            "linggan worker: queued {}, skipped {}",
+            summary.queued.len(),
+            summary.skipped.len()
+        );
+        // 跳过的理由逐条打印：一个只报「本轮派了 3 个」的调度器，在没派的时候没人
+        // 说得清为什么。
+        for (target_ref, reason) in &summary.skipped {
+            println!("linggan worker: skipped {target_ref}: {reason}");
         }
     }
     report_failure(&report, result, "patrol tick");
