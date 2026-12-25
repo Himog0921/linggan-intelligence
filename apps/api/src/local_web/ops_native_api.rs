@@ -2,6 +2,7 @@
 //! Browser input never chooses an actor, role, or responsibility relation; those all come from
 //! the current active session and the transaction's current rows.
 use super::*;
+use linggan_intelligence::ops_team::{ResponsibilityAudit, persist_responsibility};
 use axum::{
     Json, Router,
     extract::{Path, State},
@@ -1467,38 +1468,6 @@ async fn apply_transfer(
     .map_err(|_| WriteError::Unavailable)?;
     let receipt = command.accepted(account_ref, resulting_version);
     finish_receipt(transaction, receipt, StatusCode::OK).await
-}
-
-pub(super) struct ResponsibilityAudit<'a> {
-    pub(super) actor_ref: Uuid,
-    pub(super) request_ref: Uuid,
-    pub(super) reason: &'a str,
-    pub(super) deactivation_request_ref: Option<Uuid>,
-}
-
-/// Callers lock the account and validate the expected version and recipient before this write.
-pub(super) async fn persist_responsibility(
-    tx: &mut Transaction<'_, Postgres>,
-    account_ref: Uuid,
-    previous: Option<Uuid>,
-    next: Option<Uuid>,
-    current_version: i64,
-    audit: ResponsibilityAudit<'_>,
-) -> Result<i64, sqlx::Error> {
-    let version = current_version + 1;
-    sqlx::query(
-        "UPDATE linggan_ops_account SET current_responsible_member_ref=$2,responsibility_version=$3
-          WHERE account_ref=$1",
-    ).bind(account_ref).bind(next).bind(version).execute(&mut **tx).await?;
-    sqlx::query(
-        "INSERT INTO linggan_ops_account_responsibility_change
-            (change_ref,account_ref,previous_member_ref,next_member_ref,changed_by_member_ref,
-             reason,request_ref,resulting_version,deactivation_request_ref)
-         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)",
-    ).bind(Uuid::new_v4()).bind(account_ref).bind(previous).bind(next).bind(audit.actor_ref)
-    .bind(audit.reason).bind(audit.request_ref).bind(version).bind(audit.deactivation_request_ref)
-    .execute(&mut **tx).await?;
-    Ok(version)
 }
 
 enum WriteStart {

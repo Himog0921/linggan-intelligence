@@ -10,10 +10,14 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
+use linggan_intelligence::ops_team::{
+    self, INVITE_TTL_SECONDS, InvitationAcceptance, PasswordChange, Revocation, RosterRow,
+    SESSION_TTL_SECONDS, TeamOutcome, persist_invitation,
+};
+pub(super) use linggan_intelligence::ops_team::{AuthenticatedMember, lock_active_member};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use sqlx::{Postgres, Transaction};
 use subtle::ConstantTimeEq;
 use unicode_normalization::UnicodeNormalization;
 use uuid::Uuid;
@@ -25,8 +29,6 @@ mod offboarding;
 mod throttle;
 
 const SESSION_COOKIE: &str = "linggan_ops_session";
-const SESSION_TTL_SECONDS: i64 = 604_800;
-const INVITE_TTL_SECONDS: i64 = 604_800;
 
 pub(super) fn routes() -> Router<LocalWebState> {
     Router::new()
@@ -133,15 +135,6 @@ struct TeamMemberView {
     ops_test_member: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct AuthenticatedMember {
-    session_ref: Option<Uuid>,
-    pub(super) member_ref: Uuid,
-    pub(super) display_name: String,
-    pub(super) role: String,
-    pub(super) push_cards_only: bool,
-}
-
 async fn login(
     State(state): State<LocalWebState>,
     headers: HeaderMap,
@@ -167,28 +160,16 @@ async fn login(
     let token = new_session_token();
     let result: Result<Option<AuthenticatedMember>, ()> = async {
         // Verify without holding a connection or member lock during the expensive calculation.
-        let hash: Option<String> = sqlx::query_scalar(
-            "SELECT password_hash FROM linggan_ops_member WHERE email_normalized=$1 AND state='active'",
-        ).bind(&email).fetch_optional(database.pool()).await.map_err(|_| ())?;
+        let hash = ops_team::login_hash(database, &email)
+            .await
+            .map_err(|_| ())?;
         let Some(hash) = hash else { return Ok(None) };
         if !password_matches_async(hash.clone(), request.password).await? {
             return Ok(None);
         }
-        let mut transaction = database.pool().begin().await.map_err(|_| ())?;
-        let member = sqlx::query_as::<_, (Uuid, String, String, String, bool)>(
-            "SELECT member_ref, display_name, role, password_hash, push_cards_only \
-             FROM linggan_ops_member \
-             WHERE email_normalized=$1 AND state='active' FOR SHARE",
-        )
-        .bind(&email)
-        .fetch_optional(&mut *transaction)
-        .await.map_err(|_| ())?;
-        let Some(member) = member else { return Ok(None) };
-        // A password change or deactivation during verification must prevent session issuance.
-        if member.3 != hash { return Ok(None) }
-        issue_session_transaction(&mut transaction, member.0, &token).await.map_err(|_| ())?;
-        transaction.commit().await.map_err(|_| ())?;
-        Ok(Some(member_identity(member.0, member.1, member.2, member.4)))
+        ops_team::login_verified(database, &email, hash, token_digest(&token))
+            .await
+            .map_err(|_| ())
     }
     .await;
     match result {
@@ -222,23 +203,6 @@ async fn session(
 
 /// A management roster is deliberately separate from the active-member selector used by account
 /// handover. It includes disabled/invited identities and versions, but never credential material.
-type RosterRow = (
-    Uuid,
-    String,
-    String,
-    String,
-    String,
-    i64,
-    i64,
-    Option<Uuid>,
-    Option<String>,
-    Option<Uuid>,
-    Option<String>,
-    Option<bool>,
-    Option<Uuid>,
-    bool,
-);
-
 fn team_member_view(row: RosterRow) -> TeamMemberView {
     let (
         member_ref,
@@ -286,57 +250,27 @@ async fn list_members(State(state): State<LocalWebState>, headers: HeaderMap) ->
         return auth_error(StatusCode::SERVICE_UNAVAILABLE, "ops_auth_unavailable");
     };
 
-    let members = sqlx::query_as::<_, RosterRow>(
-        "SELECT member.member_ref, member.email_normalized AS email, member.display_name,
-                member.role, member.state, member.version,
-                (SELECT count(*) FROM linggan_ops_account account
-                  WHERE account.current_responsible_member_ref=member.member_ref
-                    AND ((account.source_system='linggan_native' AND account.native_record_state='active')
-                      OR (account.source_system='content_workbench' AND account.ledger_state='in_ledger'))) AS current_account_count,
-                invitation.invite_ref AS invitation_ref,
-                invitation.state AS invitation_state,
-                team_group.group_ref, team_group.display_name AS group_name,
-                CASE WHEN team_group.group_ref IS NOT NULL THEN EXISTS (
-                    SELECT 1 FROM linggan_ops_member lead
-                    JOIN LATERAL (
-                        SELECT group_ref,action FROM linggan_ops_group_membership_event
-                         WHERE member_ref=lead.member_ref
-                         ORDER BY occurred_at DESC,event_ref DESC LIMIT 1
-                    ) latest ON true
-                    WHERE lead.state='active' AND lead.role='lead'
-                      AND latest.action='joined' AND latest.group_ref=team_group.group_ref
-                ) END,
-                (SELECT request_ref FROM linggan_ops_member_deactivation_request stop
-                  WHERE stop.target_member_ref=member.member_ref AND stop.outcome='accepted'
-                  ORDER BY created_at DESC, request_ref DESC LIMIT 1), member.ops_test_member
-           FROM linggan_ops_member member
-           LEFT JOIN LATERAL (
-                SELECT invite_ref, CASE
-                    WHEN accepted_at IS NOT NULL THEN 'accepted'
-                    WHEN revoked_at IS NOT NULL THEN 'revoked'
-                    WHEN expires_at <= scope_001_now() THEN 'expired'
-                    ELSE 'pending' END AS state
-                  FROM linggan_ops_invite
-                 WHERE member_ref=member.member_ref
-                 ORDER BY issued_at DESC, invite_ref DESC LIMIT 1
-           ) invitation ON true
-           LEFT JOIN LATERAL (
-                SELECT membership.group_ref, membership.action
-                  FROM linggan_ops_group_membership_event membership
-                 WHERE membership.member_ref=member.member_ref
-                 ORDER BY occurred_at DESC, event_ref DESC LIMIT 1
-           ) membership ON true
-           LEFT JOIN linggan_ops_group team_group ON team_group.group_ref=membership.group_ref
-                    AND membership.action='joined' AND team_group.state='active'
-          ORDER BY CASE member.state WHEN 'active' THEN 0 WHEN 'invited' THEN 1 ELSE 2 END,
-                   member.display_name, member.member_ref",
-    )
-    .fetch_all(database.pool())
-    .await;
+    let members = ops_team::roster(database).await;
     match members {
         Ok(rows) => {
             let members = rows.into_iter().map(team_member_view).collect::<Vec<_>>();
-            management_json(StatusCode::OK, json!({"members":members,"actorMemberRef":actor.member_ref}))
+            management_json(
+                StatusCode::OK,
+                json!({"members":members,"actorMemberRef":actor.member_ref}),
+            )
+        }
+        Err(_) => unavailable(),
+    }
+}
+
+fn team_response(result: Result<TeamOutcome, sqlx::Error>) -> Response {
+    match result {
+        Ok(TeamOutcome::Applied(body)) => management_json(StatusCode::OK, body),
+        Ok(TeamOutcome::Created(body)) => management_json(StatusCode::CREATED, body),
+        Ok(TeamOutcome::Conflict(body)) => management_json(StatusCode::CONFLICT, body),
+        Ok(TeamOutcome::Forbidden) => request_error(StatusCode::FORBIDDEN, "ops_auth_forbidden"),
+        Ok(TeamOutcome::MemberNotFound) => {
+            request_error(StatusCode::NOT_FOUND, "ops_member_not_found")
         }
         Err(_) => unavailable(),
     }
@@ -352,31 +286,6 @@ fn unavailable() -> Response {
     auth_error(StatusCode::SERVICE_UNAVAILABLE, "ops_auth_unavailable")
 }
 
-pub(super) async fn lock_active_member(
-    transaction: &mut Transaction<'_, Postgres>,
-    member: &AuthenticatedMember,
-) -> Result<bool, sqlx::Error> {
-    // Match the member-before-session lock order used by password changes and offboarding.
-    let current = sqlx::query_scalar::<_, String>(
-        "SELECT role FROM linggan_ops_member WHERE member_ref=$1 AND state='active' FOR SHARE",
-    )
-    .bind(member.member_ref)
-    .fetch_optional(&mut **transaction)
-    .await?;
-    if current.as_deref() != Some(member.role.as_str()) {
-        return Ok(false);
-    }
-    Ok(sqlx::query_scalar::<_, Uuid>(
-        "SELECT session_ref FROM linggan_ops_session WHERE session_ref=$1 AND member_ref=$2
-           AND revoked_at IS NULL AND expires_at > scope_001_now() FOR SHARE",
-    )
-    .bind(member.session_ref)
-    .bind(member.member_ref)
-    .fetch_optional(&mut **transaction)
-    .await?
-    .is_some())
-}
-
 async fn revoke_invitation(
     State(state): State<LocalWebState>,
     headers: HeaderMap,
@@ -390,31 +299,13 @@ async fn revoke_invitation(
     let Some(database) = state.database.database() else {
         return unavailable();
     };
-    let result = async {
-        let mut tx = database.pool().begin().await?;
-        if !lock_active_member(&mut tx, &actor).await? {
-            return Ok::<_, sqlx::Error>((StatusCode::FORBIDDEN, "ops_auth_forbidden"));
-        }
-        let revoked = sqlx::query(
-            "UPDATE linggan_ops_invite SET revoked_at=scope_001_now(), revoked_reason='administrator'
-              WHERE invite_ref=$1 AND accepted_at IS NULL AND revoked_at IS NULL
-                AND expires_at > scope_001_now()",
-        )
-        .bind(invite_ref)
-        .execute(&mut *tx)
-        .await?
-        .rows_affected() == 1;
-        tx.commit().await?;
-        Ok(if revoked {
-            (StatusCode::OK, "ops_invitation_revoked")
-        } else {
-            (StatusCode::CONFLICT, "ops_invitation_no_longer_pending")
-        })
-    }.await;
-    match result {
-        Ok((status, code)) => management_json(status, json!({ "code": code })),
-        Err(_) => unavailable(),
-    }
+    let (status, code) = match ops_team::revoke_invitation(database, &actor, invite_ref).await {
+        Ok(Revocation::Forbidden) => (StatusCode::FORBIDDEN, "ops_auth_forbidden"),
+        Ok(Revocation::Revoked) => (StatusCode::OK, "ops_invitation_revoked"),
+        Ok(Revocation::NotPending) => (StatusCode::CONFLICT, "ops_invitation_no_longer_pending"),
+        Err(_) => return unavailable(),
+    };
+    management_json(status, json!({"code":code}))
 }
 
 async fn logout(State(state): State<LocalWebState>, headers: HeaderMap) -> Response {
@@ -423,15 +314,7 @@ async fn logout(State(state): State<LocalWebState>, headers: HeaderMap) -> Respo
             return auth_error(StatusCode::SERVICE_UNAVAILABLE, "ops_auth_unavailable");
         };
         let digest = token_digest(&token);
-        if sqlx::query(
-            "UPDATE linggan_ops_session SET revoked_at=scope_001_now(), revoked_reason='logout' \
-             WHERE token_sha256=$1 AND revoked_at IS NULL",
-        )
-        .bind(digest.as_slice())
-        .execute(database.pool())
-        .await
-        .is_err()
-        {
+        if ops_team::logout(database, digest).await.is_err() {
             return auth_error(StatusCode::SERVICE_UNAVAILABLE, "ops_auth_unavailable");
         }
     }
@@ -461,58 +344,25 @@ async fn change_password(
     };
     let token = new_session_token();
     let result: Result<PasswordChange, ()> = async {
-        let hash: Option<String> = sqlx::query_scalar(
-            "SELECT password_hash FROM linggan_ops_member WHERE member_ref=$1 AND state='active'",
-        ).bind(member.member_ref).fetch_optional(database.pool()).await.map_err(|_| ())?;
-        let Some(hash) = hash else { return Ok(PasswordChange::InvalidCredentials) };
+        let hash = ops_team::credential_hash(database, member.member_ref)
+            .await
+            .map_err(|_| ())?;
+        let Some(hash) = hash else {
+            return Ok(PasswordChange::InvalidCredentials);
+        };
         if !password_matches_async(hash.clone(), request.current_password).await? {
             return Ok(PasswordChange::InvalidCredentials);
         }
         let password_hash = hash_password_async(request.new_password).await?;
-        let mut transaction = database.pool().begin().await.map_err(|_| ())?;
-        let stored = sqlx::query_as::<_, (String, String)>(
-            "SELECT password_hash, state FROM linggan_ops_member WHERE member_ref=$1 FOR UPDATE",
+        ops_team::change_password(
+            database,
+            member.member_ref,
+            hash,
+            password_hash,
+            token_digest(&token),
         )
-        .bind(member.member_ref)
-        .fetch_optional(&mut *transaction)
         .await
-        .map_err(|_| ())?;
-        let Some((current_hash, state)) = stored else {
-            return Ok(PasswordChange::InvalidCredentials);
-        };
-        if state != "active" || current_hash != hash {
-            return Ok(PasswordChange::InvalidCredentials);
-        }
-        sqlx::query(
-            "UPDATE linggan_ops_member SET password_hash=$2, version=version+1 WHERE member_ref=$1 AND state='active'",
-        )
-        .bind(member.member_ref)
-        .bind(password_hash)
-        .execute(&mut *transaction)
-        .await
-        .map_err(|_| ())?;
-        sqlx::query(
-            "UPDATE linggan_ops_session SET revoked_at=scope_001_now(), revoked_reason='credential_reset' \
-             WHERE member_ref=$1 AND revoked_at IS NULL",
-        )
-        .bind(member.member_ref)
-        .execute(&mut *transaction)
-        .await
-        .map_err(|_| ())?;
-        // A reset link issued before this change must not override the password just chosen.
-        sqlx::query(
-            "UPDATE linggan_ops_password_reset SET revoked_at=scope_001_now(), revoked_reason='superseded' \
-             WHERE member_ref=$1 AND consumed_at IS NULL AND revoked_at IS NULL",
-        )
-        .bind(member.member_ref)
-        .execute(&mut *transaction)
-        .await
-        .map_err(|_| ())?;
-        issue_session_transaction(&mut transaction, member.member_ref, &token)
-            .await
-            .map_err(|_| ())?;
-        transaction.commit().await.map_err(|_| ())?;
-        Ok(PasswordChange::Changed)
+        .map_err(|_| ())
     }
     .await;
     match result {
@@ -552,7 +402,15 @@ async fn create_invitation(
     }
     let token = new_session_token();
     let digest = token_digest(&token);
-    let result = persist_invitation(database, &member, &email, display_name, &request.role, digest).await;
+    let result = persist_invitation(
+        database,
+        &member,
+        &email,
+        display_name,
+        &request.role,
+        digest,
+    )
+    .await;
     match result {
         Ok(Some((invite_ref, member_ref))) => management_json(
             StatusCode::CREATED,
@@ -567,79 +425,6 @@ async fn create_invitation(
         Ok(None) => request_error(StatusCode::CONFLICT, "ops_invitation_member_unavailable"),
         Err(_) => auth_error(StatusCode::SERVICE_UNAVAILABLE, "ops_auth_unavailable"),
     }
-}
-
-async fn persist_invitation(
-    database: &linggan_storage_postgres::Database,
-    member: &AuthenticatedMember,
-    email: &str,
-    display_name: &str,
-    role: &str,
-    digest: [u8; 32],
-) -> Result<Option<(Uuid, Uuid)>, sqlx::Error> {
-    let mut transaction = database.pool().begin().await?;
-    if !lock_active_member(&mut transaction, member).await? {
-        return Ok::<_, sqlx::Error>(None);
-    }
-    let existing = sqlx::query_as::<_, (Uuid, String)>(
-        "SELECT member_ref, state FROM linggan_ops_member WHERE email_normalized=$1 FOR UPDATE",
-    )
-    .bind(email)
-    .fetch_optional(&mut *transaction)
-    .await?;
-    let member_ref = match existing {
-        Some((_, state)) if state == "active" => return Ok::<_, sqlx::Error>(None),
-        Some((_, state)) if state == "disabled" => return Ok(None),
-        Some((member_ref, _)) => {
-            sqlx::query(
-                "UPDATE linggan_ops_member SET display_name=$2, role=$3, version=version+1 \
-                 WHERE member_ref=$1",
-            )
-            .bind(member_ref)
-            .bind(display_name)
-            .bind(role)
-            .execute(&mut *transaction)
-            .await?;
-            member_ref
-        }
-        None => {
-            let member_ref = Uuid::new_v4();
-            sqlx::query(
-                "INSERT INTO linggan_ops_member \
-                 (member_ref,email_normalized,display_name,role,state) \
-                 VALUES($1,$2,$3,$4,'invited')",
-            )
-            .bind(member_ref)
-            .bind(email)
-            .bind(display_name)
-            .bind(role)
-            .execute(&mut *transaction)
-            .await?;
-            member_ref
-        }
-    };
-    sqlx::query(
-        "UPDATE linggan_ops_invite SET revoked_at=scope_001_now(), revoked_reason='superseded' \
-         WHERE member_ref=$1 AND accepted_at IS NULL AND revoked_at IS NULL",
-    )
-    .bind(member_ref)
-    .execute(&mut *transaction)
-    .await?;
-    let invite_ref = Uuid::new_v4();
-    sqlx::query(
-        "INSERT INTO linggan_ops_invite \
-         (invite_ref,member_ref,token_sha256,invited_by_member_ref,expires_at) \
-         VALUES($1,$2,$3,$4,scope_001_now()+make_interval(secs => $5))",
-    )
-    .bind(invite_ref)
-    .bind(member_ref)
-    .bind(digest.as_slice())
-    .bind(member.member_ref)
-    .bind(INVITE_TTL_SECONDS as f64)
-    .execute(&mut *transaction)
-    .await?;
-    transaction.commit().await?;
-    Ok(Some((invite_ref, member_ref)))
 }
 
 async fn accept_invitation(
@@ -658,47 +443,8 @@ async fn accept_invitation(
     };
     let token = new_session_token();
     let digest = token_digest(&request.token);
-    let result = async {
-        let mut transaction = database.pool().begin().await?;
-        let member_ref = sqlx::query_scalar::<_, Uuid>(
-            "SELECT member_ref FROM linggan_ops_invite WHERE token_sha256=$1",
-        ).bind(digest.as_slice()).fetch_optional(&mut *transaction).await?;
-        let Some(member_ref) = member_ref else {
-            return Ok::<_, sqlx::Error>(InvitationAcceptance::Gone);
-        };
-        let member_state: String = sqlx::query_scalar(
-            "SELECT state FROM linggan_ops_member WHERE member_ref=$1 FOR UPDATE",
-        ).bind(member_ref).fetch_one(&mut *transaction).await?;
-        let (invite_ref, accepted, unavailable) = sqlx::query_as::<_, (Uuid, bool, bool)>(
-            "SELECT invite_ref, accepted_at IS NOT NULL,
-                    (revoked_at IS NOT NULL OR expires_at <= scope_001_now())
-               FROM linggan_ops_invite WHERE token_sha256=$1 FOR UPDATE",
-        ).bind(digest.as_slice()).fetch_one(&mut *transaction).await?;
-        if accepted || member_state == "active" {
-            return Ok(InvitationAcceptance::AlreadyAccepted);
-        }
-        if unavailable || member_state != "invited" {
-            return Ok(InvitationAcceptance::Gone);
-        }
-        sqlx::query(
-            "UPDATE linggan_ops_member SET state='active', password_hash=$2, activated_at=scope_001_now(), version=version+1 \
-             WHERE member_ref=$1 AND state='invited'",
-        )
-        .bind(member_ref)
-        .bind(&password_hash)
-        .execute(&mut *transaction)
-        .await?;
-        sqlx::query(
-            "UPDATE linggan_ops_invite SET accepted_at=scope_001_now() WHERE invite_ref=$1 AND accepted_at IS NULL",
-        )
-        .bind(invite_ref)
-        .execute(&mut *transaction)
-        .await?;
-        issue_session_transaction(&mut transaction, member_ref, &token).await?;
-        transaction.commit().await?;
-        Ok(InvitationAcceptance::Accepted(member_ref))
-    }
-    .await;
+    let result =
+        ops_team::accept_invitation(database, digest, password_hash, token_digest(&token)).await;
     match result {
         Ok(InvitationAcceptance::Accepted(member_ref)) => with_session_cookie(
             Json(json!({ "member": { "ref": member_ref } })).into_response(),
@@ -713,17 +459,6 @@ async fn accept_invitation(
         }
         Err(_) => auth_error(StatusCode::SERVICE_UNAVAILABLE, "ops_auth_unavailable"),
     }
-}
-
-enum InvitationAcceptance {
-    Accepted(Uuid),
-    AlreadyAccepted,
-    Gone,
-}
-
-enum PasswordChange {
-    Changed,
-    InvalidCredentials,
 }
 
 /// Reuse the authenticated identity already verified by `public_access::guard` in this
@@ -754,41 +489,10 @@ pub(super) async fn current_member(
         return Err(session_required());
     };
     let digest = token_digest(&token);
-    let member = sqlx::query_as::<_, (Uuid, String, String, Uuid, bool)>(
-        "SELECT member.member_ref, member.display_name, member.role, session.session_ref, member.push_cards_only \
-         FROM linggan_ops_session AS session \
-         JOIN linggan_ops_member AS member ON member.member_ref=session.member_ref \
-         WHERE session.token_sha256=$1 AND session.revoked_at IS NULL \
-           AND session.expires_at > scope_001_now() AND member.state='active'",
-    )
-    .bind(digest.as_slice())
-    .fetch_optional(database.pool())
-    .await
-    .map_err(|_| auth_error(StatusCode::SERVICE_UNAVAILABLE, "ops_auth_unavailable"))?;
-    let Some(member) = member else {
-        return Err(session_required());
-    };
-    // Activity tracking is best effort when a write holds a shared session lock.
-    // Session revocation is checked above and again by each protected write.
-    sqlx::query(
-        "WITH touch AS (
-            SELECT session_ref FROM linggan_ops_session
-             WHERE token_sha256=$1 AND revoked_at IS NULL FOR UPDATE SKIP LOCKED
-         )
-         UPDATE linggan_ops_session session SET last_seen_at=scope_001_now()
-           FROM touch WHERE session.session_ref=touch.session_ref",
-    )
-    .bind(digest.as_slice())
-    .execute(database.pool())
-    .await
-    .map_err(|_| auth_error(StatusCode::SERVICE_UNAVAILABLE, "ops_auth_unavailable"))?;
-    Ok(AuthenticatedMember {
-        session_ref: Some(member.3),
-        push_cards_only: member.4,
-        member_ref: member.0,
-        display_name: member.1,
-        role: member.2,
-    })
+    ops_team::current_member(database, digest)
+        .await
+        .map_err(|_| auth_error(StatusCode::SERVICE_UNAVAILABLE, "ops_auth_unavailable"))?
+        .ok_or_else(session_required)
 }
 
 /// The validated team entry configured for this process, if any.  Links handed to colleagues
@@ -909,41 +613,6 @@ fn token_digest(token: &str) -> [u8; 32] {
     Sha256::digest(token.as_bytes()).into()
 }
 
-async fn issue_session_transaction(
-    transaction: &mut Transaction<'_, Postgres>,
-    member_ref: Uuid,
-    token: &str,
-) -> Result<(), sqlx::Error> {
-    let digest = token_digest(token);
-    sqlx::query(
-        "INSERT INTO linggan_ops_session \
-         (session_ref, member_ref, token_sha256, expires_at) \
-         VALUES($1,$2,$3,scope_001_now() + make_interval(secs => $4))",
-    )
-    .bind(Uuid::new_v4())
-    .bind(member_ref)
-    .bind(digest.as_slice())
-    .bind(SESSION_TTL_SECONDS as f64)
-    .execute(&mut **transaction)
-    .await
-    .map(|_| ())
-}
-
-fn member_identity(
-    member_ref: Uuid,
-    display_name: String,
-    role: String,
-    push_cards_only: bool,
-) -> AuthenticatedMember {
-    AuthenticatedMember {
-        session_ref: None,
-        push_cards_only,
-        member_ref,
-        display_name,
-        role,
-    }
-}
-
 fn member_json(member: &AuthenticatedMember) -> Value {
     json!({
         "member": {
@@ -993,11 +662,13 @@ fn request_error(status: StatusCode, code: &'static str) -> Response {
 
 fn with_session_cookie(mut response: Response, token: &str, secure: bool) -> Response {
     let secure = if secure { "; Secure" } else { "" };
-    let cookie =
-        format!("{SESSION_COOKIE}={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={SESSION_TTL_SECONDS}{secure}");
-    response
-        .headers_mut()
-        .insert(header::SET_COOKIE, HeaderValue::from_str(&cookie).expect("generated session cookie is valid"));
+    let cookie = format!(
+        "{SESSION_COOKIE}={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={SESSION_TTL_SECONDS}{secure}"
+    );
+    response.headers_mut().insert(
+        header::SET_COOKIE,
+        HeaderValue::from_str(&cookie).expect("generated session cookie is valid"),
+    );
     secure_headers(&mut response);
     response
 }
@@ -1005,9 +676,10 @@ fn with_session_cookie(mut response: Response, token: &str, secure: bool) -> Res
 fn clear_session_cookie(mut response: Response, secure: bool) -> Response {
     let secure = if secure { "; Secure" } else { "" };
     let cookie = format!("{SESSION_COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0{secure}");
-    response
-        .headers_mut()
-        .insert(header::SET_COOKIE, HeaderValue::from_str(&cookie).expect("generated session cookie is valid"));
+    response.headers_mut().insert(
+        header::SET_COOKIE,
+        HeaderValue::from_str(&cookie).expect("generated session cookie is valid"),
+    );
     secure_headers(&mut response);
     response
 }

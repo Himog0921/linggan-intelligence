@@ -32,6 +32,7 @@ pub const INTELLIGENCE_IMPLEMENTED: bool = true;
 
 pub mod ops_content_lens;
 pub mod ops_ledger;
+pub mod ops_team;
 
 pub mod content_workbench;
 pub mod content_workbench_ai;
