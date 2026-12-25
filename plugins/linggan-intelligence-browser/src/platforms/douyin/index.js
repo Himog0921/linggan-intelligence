@@ -6,7 +6,7 @@ import { manualSettings } from '../../linggan/manualBatch.js';
 import { repairFields } from '../../shared/replyCoverage.js';
 import { commentStore } from '../../db/commentStore.js';
 import { showMediaDownloadDialog } from '../../content/components/MediaDownloadDialog.jsx';
-import { batchFields, commentFields } from '../../content/components/collectionFields.js';
+import { batchFields, commentFields, readRememberedAllReplies, writeRememberedAllReplies } from '../../content/components/collectionFields.js';
 import { reportDone, reportProgress } from '../../shared/messaging.js';
 import { BATCH_CONFIG, COMMENT_DEPTH_MODE } from '../../shared/constants.js';
 import {
@@ -775,7 +775,10 @@ const DouyinAdapter = {
           showDouyinToast('作品已切换，请重新选择下载内容。', 'warning');
           return { success: false, state: 'target_changed' };
         }
-        const summary = await this._runtimeSink.download(result.data, { mediaTypes: selection.mediaTypes });
+        const summary = await this._runtimeSink.download(result.data, {
+          mediaTypes: selection.mediaTypes,
+          ...(selection.namingTemplate ? { namingTemplate: selection.namingTemplate } : {}),
+        });
         const message = downloadMessage(summary);
         showDouyinToast(message, summary.success && !summary.failed ? 'success' : 'warning');
         return { success: summary.success > 0, message };
@@ -786,12 +789,13 @@ const DouyinAdapter = {
         const detailId = extractDouyinContentId(window.location.href);
         const coverage = !settings && detailId ? await commentStore.coverage('dy_' + detailId) : [];
         const values = settings || await showDouyinActionDialog({
-          title: '采集评论', confirmText: '开始采集', fields: [...commentFields(), ...repairFields(coverage)],
+          title: '采集评论', confirmText: '开始采集', fields: [...commentFields({ allReplies: readRememberedAllReplies() }), ...repairFields(coverage)],
         });
         if (!values) {
           console.log('[灵感爆爆爆] 采集评论：用户取消对话框');
           return { success: false, state: 'cancelled' };
         }
+        if (!settings) writeRememberedAllReplies(Boolean(values.allReplies));
         if ((params.expectedContentId && params.expectedContentId !== detailId)
             || detailId !== extractDouyinContentId(window.location.href)) {
           showDouyinToast('作品已切换，请重新选择采集范围。', 'warning');
@@ -918,20 +922,22 @@ const DouyinAdapter = {
         await this._ensurePluginAuthorized();
         const values = await manualSettings('douyin', 'batchComments', showDouyinActionDialog, () => settings || showDouyinActionDialog({
           title: '批量评论', confirmText: '开始采集',
-          fields: batchFields({ max: 20, count: 10, withComments: true, withDepth: true }),
+          fields: batchFields({ max: 20, count: 10, withComments: true, withDepth: true, allReplies: readRememberedAllReplies() }),
         }));
         if (!values) return { success: false, state: 'cancelled' };
+        if (!settings) writeRememberedAllReplies(Boolean(values.allReplies));
         const maxCount = Math.min(20, Math.max(1, parseInt(String(values.maxCount || '').trim(), 10) || 10));
         const topByLikes = Boolean(values.topByLikes);
         const maxCommentsPerVideo = Math.max(0, parseInt(String(values.maxCommentsPerVideo || '').trim(), 10) || 0);
+        const maxSubComments = values.allReplies ? 0 : BATCH_CONFIG.maxSubComments;
         hideDouyinProgressBar();
         hideDouyinTaskControlBar();
         this._clearBatchIndicator();
         const started = this._startManagedTask('batchComments', maxCount, async ({ shouldStop, waitIfPaused }) => {
           const result = await batchCollectDouyinProfileComments({
-            selectTargets: values.selectTargets, pickedIds: values.pickedIds, maxCount, topByLikes, maxCommentsPerVideo, maxSubComments: values.allReplies ? 0 : BATCH_CONFIG.maxSubComments, shouldStop, waitIfPaused,
+            selectTargets: values.selectTargets, pickedIds: values.pickedIds, maxCount, topByLikes, maxCommentsPerVideo, maxSubComments, shouldStop, waitIfPaused,
             onProgress: (progress) => this._syncBatchTaskUI({ taskType: 'batchComments', taskState: progress.taskState || 'running', current: progress.current || 0, total: progress.total || maxCount, message: progress.message || '正在读取评论...' }),
-            onCollected: async (comments) => this._submitRuntimeReceipt('comments', comments, { noteId: comments?.note?.noteId || comments?.noteId || '', options: { maxTotal: maxCommentsPerVideo } }),
+            onCollected: async (comments) => this._submitRuntimeReceipt('comments', comments, { noteId: comments?.note?.noteId || comments?.noteId || '', options: { maxTotal: maxCommentsPerVideo, maxSubComments } }),
           });
           if (result.stopped) return;
           if (result.accessDenied) return result;

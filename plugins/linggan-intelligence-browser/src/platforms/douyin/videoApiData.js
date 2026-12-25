@@ -237,9 +237,16 @@ export function mapRenderVideoToCache(videoDetail, sourceUrl = 'render_data') {
   const cover = normalizeRenderUrl(videoDetail?.video?.cover)
     || normalizeRenderUrl(videoDetail?.video?.originCover)
     || normalizeRenderUrl(videoDetail?.video?.dynamicCover);
+  const audioUrl = normalizeRenderUrl(videoDetail?.music?.playUrl)
+    || normalizeRenderUrl(videoDetail?.music?.play_url);
+  const musicTitle = String(videoDetail?.music?.musicName || videoDetail?.music?.title || '').trim();
+  const musicAuthor = String(videoDetail?.music?.authorName || videoDetail?.music?.author || '').trim();
   return upsertApiVideoData(awemeId, {
     videoPlayUrl: playApi || playAddr || '',
     videoDownloadUrl: downloadAddr || playApi || playAddr || '',
+    audioUrl: audioUrl || '',
+    musicTitle,
+    musicAuthor,
     playCount: observedCount(videoDetail?.stats?.playCount ?? videoDetail?.stats?.play_count),
     ipLocation: normalizeIpLocation(videoDetail?.authorInfo?.ipLocation || videoDetail?.ipLocation || videoDetail?.ipLabel || ''),
     releaseDate: Number(videoDetail?.createTime || 0) > 0 ? Number(videoDetail.createTime) * 1000 : 0,
@@ -268,10 +275,16 @@ export function mapAwemeDetailToApiData(aweme, sourceUrl = '') {
   const photoGroups = (Array.isArray(aweme.images) ? aweme.images : []).map(photo =>
     dedupeStrings([...(photo.url_list || []), ...(photo.download_url_list || [])]).filter(url => /^https:\/\//.test(url)));
   const photo = photoGroups.length > 0;
+  const audioUrl = normalizeRenderUrl(aweme.music?.play_url) || '';
+  const musicTitle = String(aweme.music?.title || aweme.music?.music_name || '').trim();
+  const musicAuthor = String(aweme.music?.author || aweme.music?.owner_nickname || '').trim();
   return upsertApiVideoData(id, {
     ...(photo ? { photoGroups } : {}),
     videoPlayUrl: photo ? '' : aweme.video?.play_addr?.url_list?.[0] || '',
     videoDownloadUrl: photo ? '' : aweme.video?.download_addr?.url_list?.[0] || aweme.video?.play_addr?.url_list?.[0] || '',
+    audioUrl,
+    musicTitle,
+    musicAuthor,
     playCount: observedCount(aweme.statistics?.play_count),
     ipLocation: normalizeIpLocation(aweme.ip_label || aweme.region || ''),
     releaseDate: aweme.create_time ? aweme.create_time * 1000 : 0,
@@ -311,10 +324,18 @@ export function mapRouterVideoToCache(routerVideo, sourceUrl = '_router_data') {
   const videoPlayUrl = toAbsUrl(prev.videoPlayUrl || '') || routerPlayUrl;
   const videoDownloadUrl = toAbsUrl(prev.videoDownloadUrl || '') || routerDownloadUrl || videoPlayUrl;
 
+  const audioUrl = toAbsUrl(prev.audioUrl || '')
+    || normalizeRenderUrl(routerVideo.music?.playUrl || routerVideo.music?.play_url);
+  const musicTitle = String(routerVideo.music?.title || routerVideo.music?.musicName || prev.musicTitle || '').trim();
+  const musicAuthor = String(routerVideo.music?.author || routerVideo.music?.authorName || prev.musicAuthor || '').trim();
+
   return upsertApiVideoData(id, {
     ...prev,
     videoPlayUrl,
     videoDownloadUrl,
+    audioUrl,
+    musicTitle,
+    musicAuthor,
     playCount: observedCount(routerVideo.stats?.playCount ?? routerVideo.stats?.play_count ?? routerVideo.statistics?.play_count),
     ipLocation,
     releaseDate: Number(routerVideo.createTime || routerVideo.create_time || 0) > 0

@@ -79,3 +79,35 @@ test('a Douyin video URL redirected to a photo note retains its frozen work and 
   assert.equal(note.noteId,'dy_'+id);
   assert.throws(()=>douyinDetailForDelivery(note,{...plan,contentExternalId:'different'}));
 });
+
+
+test('XHS content script sends comment completeness to the extension library before a work is stored', async t => {
+  const original = { location: globalThis.location, chrome: globalThis.chrome };
+  t.after(() => Object.assign(globalThis, original));
+  const noteId = '65ee6fe6000000000000000c';
+  const receipt = {
+    state: 'complete', scope: 'all_public_comments', targetIdentity: 'matched',
+    uniqueCollectedCount: 0, pageCommentCount: 0, stopReason: 'explicit_empty_state',
+  };
+  const calls = [];
+  globalThis.location = new URL('https://www.xiaohongshu.com/explore/' + noteId);
+  globalThis.chrome = {
+    runtime: {
+      id: 'synthetic-extension',
+      async sendMessage(message) {
+        calls.push(message.method);
+        return { success: true, data: await handleLibraryRequest(message) };
+      },
+    },
+  };
+  const { commentStore } = await import('../src/db/commentStore.js?content-origin');
+  await commentStore.observe({
+    platform: 'xhs', noteId, origin: 'manual', rows: [],
+    collectionReceipt: receipt, stopReason: 'explicit_empty_state',
+  });
+  assert.deepEqual(calls, ['observe']);
+  const getWork = () => handleLibraryRequest({ store: 'notes', method: 'getById', args: [noteId] });
+  assert.equal(await getWork(), null);
+  await handleLibraryRequest({ store: 'notes', method: 'upsert', args: [{ noteId, platform: 'xhs', title: '离线作品' }] });
+  assert.deepEqual((await getWork()).commentObservation?.collectionReceipt, receipt);
+});

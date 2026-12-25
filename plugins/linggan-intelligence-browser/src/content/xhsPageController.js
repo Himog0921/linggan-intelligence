@@ -387,7 +387,10 @@ export function createXhsPageController({
 
       const mediaCount = getDownloadableNoteMediaCount(note);
       showToast(`正在下载 ${selection?.count || mediaCount} 个媒体文件…`, 'info');
-      const summary = await downloadNoteMediaFromRecord(note, { mediaTypes });
+      const summary = await downloadNoteMediaFromRecord(note, {
+        mediaTypes,
+        ...(selection?.namingTemplate ? { namingTemplate: selection.namingTemplate } : {}),
+      });
       showToast(
         downloadMessage(summary),
         summary?.failed > 0 ? 'warning' : 'success',

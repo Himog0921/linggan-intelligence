@@ -1,15 +1,20 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { mountDialog, unmountDialog, NEO_OVERLAY_STYLE } from './dialogShared.js';
+import NeoSelect from '../../shared/NeoSelect.jsx';
 
 const PANEL_STYLE = {
-  width: 'min(440px, calc(100vw - 32px))',
-  maxHeight: 'calc(100vh - 32px)', overflowY: 'auto', boxSizing: 'border-box', color: '#121212',
-  textAlign: 'left', lineHeight: 1.4,
+  width: 'min(436px, calc(100vw - 32px))',
+  maxHeight: 'calc(100vh - 32px)',
+  overflowY: 'auto',
+  boxSizing: 'border-box',
+  color: '#121212',
+  textAlign: 'left',
+  lineHeight: 1.4,
   background: '#fff8da',
   border: '3px solid #121212',
   boxShadow: '6px 6px 0 #121212',
-  borderRadius: '22px',
-  padding: '18px 20px 18px',
+  borderRadius: '20px',
+  padding: '18px 20px',
   fontFamily: "'SF Pro Text','Segoe UI','PingFang SC','Microsoft YaHei',sans-serif",
 };
 
@@ -55,14 +60,17 @@ function ActionDialog({
   const firstRef = useRef(null);
   const focusTimer = useRef(null);
   const iconText = getDialogIconText(title);
-  const invalid = fields.some(field => {
+  const invalid = fields.some((field) => {
     if (field.type !== 'number') return false;
     const n = Number(values[field.name]);
     return !Number.isSafeInteger(n) || n < field.min || n > field.max;
   });
 
   useEffect(() => {
-    focusTimer.current = setTimeout(() => firstRef.current?.focus(), 50);
+    focusTimer.current = setTimeout(() => {
+      const input = firstRef.current;
+      if (input && !input.closest('[role="dialog"]')?.contains(document.activeElement)) input.focus();
+    }, 50);
     const handleKey = (e) => {
       if (e.key === 'Escape') onResolve(null);
     };
@@ -101,12 +109,12 @@ function ActionDialog({
             width: '42px',
             height: '42px',
             border: '2px solid #121212',
-            borderRadius: '14px',
+            borderRadius: '13px',
             background: 'linear-gradient(180deg, #fffef8 0%, #ffe88a 100%)',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            fontSize: '22px',
+            fontSize: '20px',
             fontWeight: 900,
             color: '#121212',
             boxShadow: '2px 2px 0 #121212',
@@ -123,9 +131,9 @@ function ActionDialog({
                 fontSize: '24px',
                 fontWeight: 900,
                 color: '#121212',
-                lineHeight: 1.16,
+                lineHeight: 1.15,
                 margin: 0,
-                letterSpacing: '0.12px',
+                letterSpacing: '0.1px',
                 fontFamily: HEADLINE_FONT,
               }}
             >
@@ -135,11 +143,11 @@ function ActionDialog({
             {description && (
               <p style={{
                 fontFamily: BODY_FONT,
-                fontSize: '13px',
+                fontSize: '12px',
                 fontWeight: 700,
-                lineHeight: 1.62,
-                margin: 0,
-                color: '#55514a',
+                lineHeight: 1.5,
+                margin: '3px 0 0',
+                color: '#5a554c',
               }}>
                 {description}
               </p>
@@ -147,9 +155,18 @@ function ActionDialog({
           </div>
         </div>
 
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '11px' }}>
           {candidateFields.length >= 2 && (
-            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px', padding: '8px 10px', border: '2px solid #121212', borderRadius: '10px', background: '#fffef5' }}>
+            <div style={{
+              display: 'flex',
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              gap: '6px',
+              padding: '7px 10px',
+              borderRadius: '10px',
+              background: '#fff3bf',
+              border: '1px solid rgba(18, 18, 18, 0.2)',
+            }}>
               <span style={{ fontSize: '12px', fontWeight: 800, marginRight: 'auto', fontVariantNumeric: 'tabular-nums' }}>
                 已选 {selectedCandidateCount}/{candidateFields.length} 篇
               </span>
@@ -164,8 +181,15 @@ function ActionDialog({
                   type="button"
                   onClick={() => applyCandidateSelection(btn.id)}
                   style={{
-                    height: '26px', padding: '0 8px', border: '1.5px solid #121212', borderRadius: '6px',
-                    background: '#fff', color: '#121212', fontSize: '11px', fontWeight: 800, cursor: 'pointer',
+                    height: '26px',
+                    padding: '0 8px',
+                    border: '1.5px solid #121212',
+                    borderRadius: '7px',
+                    background: '#fffdf7',
+                    color: '#121212',
+                    fontSize: '11px',
+                    fontWeight: 800,
+                    cursor: 'pointer',
                   }}
                 >
                   {btn.label}
@@ -173,60 +197,111 @@ function ActionDialog({
               ))}
             </div>
           )}
+
           {fields.map((field, idx) => {
             const fieldValue = values[field.name];
             if (values.repairRoot && field.name === 'allReplies') return null;
             const fieldLabel = values.repairRoot && field.name === 'maxTotal' ? '本楼回复上限' : field.label;
+            const prevField = idx > 0 ? fields[idx - 1] : null;
+            const showSelectDivider = field.type === 'select' && field.name !== 'repairRoot'
+              && prevField && prevField.type !== 'select';
 
             if (field.type === 'textarea') {
-              return <label key={field.name} style={{ display: 'grid', gap: 6, fontSize: 13, fontWeight: 700 }}>
-                {field.label}
-                <textarea rows={3} value={fieldValue} placeholder="支持直接粘贴小红书/抖音分享文案，或每行一个完整作品链接"
-                  style={{ border: '2px solid #121212', borderRadius: 9, color: '#121212', background: '#fff', padding: 8 }}
-                  onChange={event => setValues({ ...values, [field.name]: event.target.value })} />
-              </label>;
-            }
-            if (field.name === 'repairRoot') {
-              return <div key={field.name} style={{ display: 'grid', gap: 6, fontSize: 14, fontWeight: 700 }}>
-                <label htmlFor="lgboom-repair-root">{field.label}</label>
-                <select id="lgboom-repair-root" value={fieldValue}
-                  style={{ width: '100%', minWidth: 0, background: '#fff', color: '#121212', padding: 8, border: '2px solid #121212', borderRadius: 9 }}
-                  onChange={e => setValues({ ...values, [field.name]: e.target.value })}>
-                  {field.options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-                </select>
-                {fieldValue && <small style={{ overflowWrap: 'anywhere', lineHeight: 1.5 }}>
-                  主评 {fieldValue}<br />请先滚动到该楼。只展开本楼，上限只计算新回复。
-                </small>}
-              </div>;
-            }
-            if (field.type === 'select') {
               return (
-                <label key={field.name} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '14px', fontWeight: 700 }}>
+                <label key={field.name} style={{ display: 'grid', gap: 6, fontSize: 13, fontWeight: 800 }}>
                   {field.label}
-                  <select value={fieldValue} style={{ width: '60%', background: '#fff', color: '#121212', padding: '8px', border: '2px solid #121212', borderRadius: '9px' }}
-                    onChange={e => setValues({ ...values, [field.name]: e.target.value })}>
-                    {field.options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-                  </select>
+                  <textarea
+                    rows={3}
+                    value={fieldValue}
+                    placeholder="支持粘贴小红书/抖音分享文案，或每行一个完整作品链接"
+                    style={{
+                      border: '2px solid #121212',
+                      borderRadius: 10,
+                      color: '#121212',
+                      background: '#fffdf7',
+                      padding: '8px 10px',
+                      fontSize: '13px',
+                      fontFamily: BODY_FONT,
+                      resize: 'vertical',
+                    }}
+                    onChange={(event) => setValues({ ...values, [field.name]: event.target.value })}
+                  />
                 </label>
               );
             }
+
+            if (field.name === 'repairRoot') {
+              return (
+                <div key={field.name} style={{ display: 'grid', gap: 6, fontSize: 13, fontWeight: 800 }}>
+                  <label htmlFor="lgboom-repair-root">{field.label}</label>
+                  <NeoSelect
+                    id="lgboom-repair-root"
+                    ariaLabel={field.label}
+                    value={fieldValue}
+                    options={field.options || []}
+                    style={{ width: '100%' }}
+                    onChange={(nextVal) => setValues((prev) => ({ ...prev, [field.name]: nextVal }))}
+                  />
+                  {fieldValue && (
+                    <small style={{ overflowWrap: 'anywhere', lineHeight: 1.45, color: '#5a554c', fontWeight: 700 }}>
+                      主评 {fieldValue} · 请先滚动到该楼，上限仅计算新回复。
+                    </small>
+                  )}
+                </div>
+              );
+            }
+
+            if (field.type === 'select') {
+              return (
+                <div
+                  key={field.name}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '12px',
+                    paddingTop: showSelectDivider ? '10px' : 0,
+                    borderTop: showSelectDivider ? '1px solid rgba(18, 18, 18, 0.14)' : 'none',
+                  }}
+                >
+                  <span style={{
+                    width: '76px',
+                    flex: '0 0 76px',
+                    fontSize: '13px',
+                    fontWeight: 800,
+                    color: '#121212',
+                    fontFamily: HEADLINE_FONT,
+                  }}>
+                    {field.label}
+                  </span>
+                  <NeoSelect
+                    ariaLabel={field.label}
+                    value={fieldValue}
+                    options={field.options || []}
+                    style={{ flex: 1, minWidth: 0 }}
+                    onChange={(nextVal) => setValues((prev) => ({ ...prev, [field.name]: nextVal }))}
+                  />
+                </div>
+              );
+            }
+
             if (field.type === 'checkbox') {
               const checked = Boolean(fieldValue);
+              const isCandidate = Boolean(field.isCandidate);
               return (
                 <label
                   key={field.name}
                   style={{
                     display: 'flex',
                     alignItems: 'center',
-                    gap: '12px',
-                    padding: '10px 14px',
-                    border: '2px solid #121212',
-                    borderRadius: '12px',
-                    background: checked ? '#f2fcff' : '#fff',
-                    boxShadow: checked ? '3px 3px 0 #121212' : '2px 2px 0 #121212',
+                    gap: '10px',
+                    padding: isCandidate ? '8px 10px' : '5px 4px',
+                    borderRadius: isCandidate ? '10px' : '8px',
+                    border: isCandidate ? '1.5px solid rgba(18, 18, 18, 0.28)' : 'none',
+                    background: isCandidate
+                      ? (checked ? '#e8f9fd' : '#fffdf7')
+                      : 'transparent',
                     fontFamily: BODY_FONT,
                     cursor: 'pointer',
-                    transition: 'background 120ms ease, box-shadow 120ms ease, transform 120ms ease',
                   }}
                 >
                   <input
@@ -244,19 +319,18 @@ function ActionDialog({
                   />
                   <span style={{
                     display: 'inline-flex',
-                    width: '24px',
-                    height: '24px',
+                    width: '22px',
+                    height: '22px',
                     border: '2px solid #121212',
-                    borderRadius: '7px',
+                    borderRadius: '6px',
                     alignItems: 'center',
                     justifyContent: 'center',
-                    background: checked ? '#3bb8d8' : '#fff',
+                    background: checked ? '#3bb8d8' : '#fffdf7',
                     color: '#121212',
-                    fontSize: '14px',
+                    fontSize: '13px',
                     fontWeight: 900,
                     lineHeight: 1,
                     flex: '0 0 auto',
-                    marginTop: '1px',
                   }}>
                     {checked ? '✓' : ''}
                   </span>
@@ -265,8 +339,8 @@ function ActionDialog({
                       src={field.thumbnail}
                       alt=""
                       style={{
-                        width: '38px',
-                        height: '48px',
+                        width: '36px',
+                        height: '46px',
                         objectFit: 'cover',
                         borderRadius: '6px',
                         border: '1.5px solid #121212',
@@ -274,13 +348,13 @@ function ActionDialog({
                       }}
                     />
                   )}
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '5px', minWidth: 0, flex: 1 }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0, flex: 1 }}>
                     <span style={{
                       display: 'block',
-                      fontSize: '14px',
-                      fontWeight: 900,
+                      fontSize: '13px',
+                      fontWeight: 800,
                       color: '#121212',
-                      lineHeight: 1.35,
+                      lineHeight: 1.3,
                       fontFamily: HEADLINE_FONT,
                     }}>
                       {field.label || field.name}
@@ -288,9 +362,9 @@ function ActionDialog({
                     {field.helpText && (
                       <small style={{
                         display: 'block',
-                        color: '#585858',
-                        lineHeight: 1.6,
-                        fontSize: '12px',
+                        color: '#5a554c',
+                        lineHeight: 1.45,
+                        fontSize: '11px',
                         fontFamily: BODY_FONT,
                         fontWeight: 700,
                       }}>
@@ -303,6 +377,7 @@ function ActionDialog({
             }
 
             const currentString = String(fieldValue ?? '');
+            const hasQuickOptions = Array.isArray(field.quickOptions) && field.quickOptions.length > 0;
 
             return (
               <div
@@ -310,96 +385,107 @@ function ActionDialog({
                 style={{
                   display: 'flex',
                   flexDirection: 'column',
-                  gap: '8px',
-                  padding: '10px 14px',
-                  border: '2px solid #121212',
-                  borderRadius: '12px',
-                  background: '#fff',
-                  boxShadow: '2px 2px 0 #121212',
+                  gap: '6px',
                 }}
               >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                  <span style={{
-                    fontSize: '14px',
-                    fontWeight: 900,
-                    color: '#121212',
-                    fontFamily: HEADLINE_FONT,
-                    lineHeight: 1.3,
-                  }}>
-                    {fieldLabel || field.name}
-                  </span>
+                <span style={{
+                  fontSize: '13px',
+                  fontWeight: 900,
+                  color: '#121212',
+                  fontFamily: HEADLINE_FONT,
+                  lineHeight: 1.25,
+                }}>
+                  {fieldLabel || field.name}
+                </span>
+
+                <div style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  flexWrap: 'nowrap',
+                }}>
+                  <input
+                    ref={idx === 0 ? firstRef : null}
+                    type={field.type === 'number' ? 'text' : (field.type || 'text')}
+                    inputMode={field.type === 'number' ? 'numeric' : undefined}
+                    pattern={field.type === 'number' ? '[0-9]*' : undefined}
+                    value={currentString}
+                    onChange={(e) => {
+                      const nextValue = sanitizeFieldValue(field, e.target.value);
+                      setValues((prev) => ({ ...prev, [field.name]: nextValue }));
+                    }}
+                    aria-label={fieldLabel}
+                    placeholder={hasQuickOptions && field.name === 'maxCommentsPerVideo' ? '不限' : (field.placeholder || '')}
+                    min={field.min}
+                    max={field.max}
+                    style={{
+                      height: '36px',
+                      width: hasQuickOptions ? '88px' : '100%',
+                      flex: hasQuickOptions ? '0 0 88px' : '1 1 auto',
+                      boxSizing: 'border-box',
+                      border: '2px solid #121212',
+                      borderRadius: '9px',
+                      padding: '0 10px',
+                      fontSize: '15px',
+                      fontWeight: 800,
+                      fontFamily: HEADLINE_FONT,
+                      fontVariantNumeric: 'tabular-nums',
+                      background: '#fffdf7',
+                      color: '#121212',
+                      outline: 'none',
+                    }}
+                    onFocus={(e) => { e.target.style.boxShadow = '0 0 0 3px rgba(59, 184, 216, 0.25)'; }}
+                    onBlur={(e) => { e.target.style.boxShadow = 'none'; }}
+                  />
+
+                  {hasQuickOptions && (
+                    <div style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '5px',
+                      flex: '1 1 auto',
+                      flexWrap: 'nowrap',
+                      minWidth: 0,
+                    }}>
+                      {field.quickOptions.map((value) => {
+                        const optionValue = value === 0 ? '0' : String(value);
+                        const isActive = currentString === optionValue || (value === 0 && currentString === '' && field.name === 'maxCommentsPerVideo');
+                        return (
+                          <button
+                            key={value}
+                            type="button"
+                            onClick={() => setValues((prev) => ({ ...prev, [field.name]: optionValue }))}
+                            style={{
+                              flex: '1 1 0',
+                              minWidth: 0,
+                              height: '36px',
+                              padding: '0 6px',
+                              border: '2px solid #121212',
+                              borderRadius: '9px',
+                              background: isActive ? '#121212' : '#fffdf7',
+                              color: isActive ? '#fff8da' : '#121212',
+                              fontSize: '12px',
+                              fontWeight: 900,
+                              fontVariantNumeric: 'tabular-nums',
+                              fontFamily: BODY_FONT,
+                              whiteSpace: 'nowrap',
+                              cursor: 'pointer',
+                              transition: 'background 120ms ease, color 120ms ease',
+                            }}
+                          >
+                            {buildQuickOptionLabel(field, value)}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
-
-                <input
-                  ref={idx === 0 ? firstRef : null}
-                  type={field.type === 'number' ? 'text' : (field.type || 'text')}
-                  inputMode={field.type === 'number' ? 'numeric' : undefined}
-                  pattern={field.type === 'number' ? '[0-9]*' : undefined}
-                  value={currentString}
-                  onChange={(e) => {
-                    const nextValue = sanitizeFieldValue(field, e.target.value);
-                    setValues((prev) => ({ ...prev, [field.name]: nextValue }));
-                  }}
-                  aria-label={fieldLabel}
-                  placeholder={field.placeholder || ''}
-                  min={field.min}
-                  max={field.max}
-                  style={{
-                    height: '42px', width: '100%', boxSizing: 'border-box',
-                    border: '2px solid #121212',
-                    borderRadius: '9px',
-                    padding: '0 16px',
-                    fontSize: '17px',
-                    fontFamily: HEADLINE_FONT,
-                    fontVariantNumeric: 'tabular-nums',
-                    letterSpacing: '0.12px',
-                    background: '#fffef8',
-                    color: '#121212',
-                    boxShadow: 'inset 0 0 0 1px rgba(255, 255, 255, 0.65)',
-                    outline: 'none',
-                  }}
-                  onFocus={(e) => { e.target.style.boxShadow = '0 0 0 3px rgba(59, 184, 216, 0.22), inset 0 0 0 1px rgba(255, 255, 255, 0.65)'; }}
-                  onBlur={(e) => { e.target.style.boxShadow = 'inset 0 0 0 1px rgba(255, 255, 255, 0.65)'; }}
-                />
-
-                {Array.isArray(field.quickOptions) && field.quickOptions.length > 0 && (
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
-                    {field.quickOptions.map((value) => {
-                      const optionValue = value === 0 ? '0' : String(value);
-                      const isActive = currentString === optionValue;
-                      return (
-                        <button
-                          key={value}
-                          type="button"
-                          onClick={() => setValues((prev) => ({ ...prev, [field.name]: optionValue }))}
-                          style={{
-                            minWidth: '54px',
-                            height: '36px',
-                            padding: '0 13px',
-                            border: '2px solid #121212',
-                            borderRadius: '999px',
-                            background: isActive ? '#121212' : '#fffdf0',
-                            color: isActive ? '#fff8da' : '#121212',
-                            boxShadow: isActive ? '2px 2px 0 #121212' : '1px 1px 0 #121212',
-                            fontSize: '12px',
-                            fontWeight: 900,
-                            fontFamily: BODY_FONT,
-                            cursor: 'pointer',
-                            transition: 'background 120ms ease, color 120ms ease, box-shadow 120ms ease',
-                          }}
-                        >
-                          {buildQuickOptionLabel(field, value)}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
 
                 {field.helpText && (
                   <small style={{
-                    color: '#5b5b5b',
-                    lineHeight: 1.55,
-                    fontSize: '12px',
+                    color: '#5a554c',
+                    lineHeight: 1.45,
+                    fontSize: '11px',
                     fontFamily: BODY_FONT,
                     fontWeight: 700,
                   }}>
@@ -411,19 +497,19 @@ function ActionDialog({
           })}
         </div>
 
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '14px' }}>
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '16px' }}>
           <button
             type="button"
             onClick={() => onResolve(null)}
             style={{
               flex: 1,
-              height: '42px',
-              background: '#fff',
+              height: '40px',
+              background: '#fffdf7',
               color: '#121212',
               border: '2px solid #121212',
-              borderRadius: '12px',
-              padding: '0 20px',
-              fontSize: '15px',
+              borderRadius: '11px',
+              padding: '0 18px',
+              fontSize: '14px',
               fontWeight: 900,
               fontFamily: HEADLINE_FONT,
               cursor: 'pointer',
@@ -438,17 +524,17 @@ function ActionDialog({
             onClick={() => onResolve(values)}
             style={{
               flex: 1,
-              height: '42px',
+              height: '40px',
               background: invalid ? '#ddd' : '#3bb8d8',
               color: '#121212',
               border: '2px solid #121212',
-              borderRadius: '12px',
-              padding: '0 22px',
-              fontSize: '15px',
+              borderRadius: '11px',
+              padding: '0 20px',
+              fontSize: '14px',
               fontWeight: 900,
               fontFamily: HEADLINE_FONT,
-              cursor: 'pointer',
-              boxShadow: '2px 2px 0 #121212',
+              cursor: invalid ? 'not-allowed' : 'pointer',
+              boxShadow: invalid ? 'none' : '2px 2px 0 #121212',
             }}
           >
             {confirmText}

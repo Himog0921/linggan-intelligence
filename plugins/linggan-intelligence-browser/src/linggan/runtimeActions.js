@@ -65,4 +65,6 @@ export const LINGGAN_RUNTIME_ACTION = {
   RUN_CAPTURE_PRESET: 'lingganRunCapturePreset',
   TOGGLE_CARD_PICKER: 'lingganToggleCardPicker',
   SYNC_NOTES_TO_LINGGAN: 'lingganSyncNotesToLinggan',
+  DEEPEN_NOTES_IN_LINGGAN: 'lingganDeepenNotesInLinggan',
+  BROWSE_RADAR_ACTION: 'lingganBrowseRadarAction',
 };

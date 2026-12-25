@@ -1,4 +1,4 @@
-import { recordMetrics, observationTables, clearObservations } from './observations.js';
+import { recordMetrics, observationTables, clearObservations, latestStoredCommentObservation } from './observations.js';
 import { collectorStore } from './collectorStore.js';
 import db from './index.js';
 import { normalizeNoteRecord } from './recordNormalization.js';
@@ -42,12 +42,21 @@ function mergeObservation(row, previous) {
   return result;
 }
 
+async function mergeNoteWithStoredObservations(row, previous) {
+  const note = mergeObservation(row, previous);
+  if (note.platform === 'xhs' && !note.commentObservation) {
+    const observation = await latestStoredCommentObservation(note.noteId, note.platform);
+    if (observation) note.commentObservation = observation;
+  }
+  return note;
+}
+
 export const noteStore = collectorStore('notes', {
   async upsert(note) {
     const row = normalizeNoteRecord(note);
     await db.transaction('rw', db.notes, ...observationTables, async () => {
       if (note.collectedAt != null) await recordMetrics(row);
-      await db.notes.put(mergeObservation(row, await db.notes.get(row.noteId)));
+      await db.notes.put(await mergeNoteWithStoredObservations(row, await db.notes.get(row.noteId)));
     });
   },
 
@@ -59,7 +68,8 @@ export const noteStore = collectorStore('notes', {
         if (notes[i].collectedAt != null) await recordMetrics(row);
       }
       const previous = await db.notes.bulkGet(rows.map(row => row.noteId));
-      await db.notes.bulkPut(rows.map((row, index) => mergeObservation(row, previous[index])));
+      const merged = await Promise.all(rows.map((row, index) => mergeNoteWithStoredObservations(row, previous[index])));
+      await db.notes.bulkPut(merged);
     });
   },
 

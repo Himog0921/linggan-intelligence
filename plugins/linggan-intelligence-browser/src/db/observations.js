@@ -1,5 +1,5 @@
-// Local history is independent of the shared latest-value library. No observation
-// is a delivery receipt, and it never changes the budget of the page reader.
+// Local history keeps each reading independently of the latest library summary.
+// These observations do not grant delivery or change the page reader's budget.
 import db from './index.js';
 import { normalizeXhsCommentId } from './recordNormalization.js';
 
@@ -109,14 +109,17 @@ export async function recordCommentObservation(input) {
       || !['manual','scheduled'].includes(origin) || stopReason === 'target_changed') return;
   const scope = JSON.stringify([limit, depth, sort, Boolean(incremental)]);
   const info = header('comments', platform, noteId, origin, scope);
-  return db.transaction('rw', db.observationHeads, db.observations, async () => {
+  const receipt = input.collectionReceipt;
+  const tables = receipt ? [...observationTables, db.notes] : observationTables;
+  return db.transaction('rw', tables, async () => {
     const previous = await db.observationHeads.get(info.key);
     const { summary, changes, known, seen } = compareComments(previous, input);
     const observedAt = Date.now();
     const entry = { ...info, ...summary, collectorVersion:version(), observedAt, previousAt: previous?.observedAt ?? null,
       limit, depth, sort, incremental: Boolean(incremental), stopReason,
       partial: input.partial === true, pageCount: count(input.pageCount),
-      collectionRunId: input.collectionRunId || null };
+      collectionRunId: input.collectionRunId || null,
+      ...(receipt && { collectionReceipt: receipt }) };
     // History retains counts and changed IDs, never comment bodies. Keep just one private comparison index per scope.
     if (summary.added != null) {
       entry.addedIds = changes.added;
@@ -124,11 +127,33 @@ export async function recordCommentObservation(input) {
       if (summary.unseen != null) entry.unseenIds = changes.unseen;
     }
     await db.observations.add(entry);
+    if (receipt) await db.notes.update(noteId, { commentObservation: commentObservationForNote(entry) });
     if (summary.usable && !interrupted.has(stopReason)) {
       await db.observationHeads.put({ ...info, observedAt, known, seen });
     }
     return entry;
   });
+}
+
+function commentObservationForNote(entry) {
+  return {
+    collectionRunId: entry.collectionRunId,
+    observedAt: entry.observedAt,
+    collectionReceipt: entry.collectionReceipt,
+    partial: entry.collectionReceipt.state !== 'complete',
+    stopReason: entry.stopReason,
+    uniqueCollectedCount: entry.collectionReceipt.uniqueCollectedCount,
+    parentCount: entry.parents,
+    replyCount: entry.replies,
+    ...(entry.libraryCoverageChanged && { libraryCoverageChanged: true }),
+  };
+}
+
+export async function latestStoredCommentObservation(noteId, platform) {
+  const entry = await db.observations.where('noteId').equals(noteId).reverse()
+    .filter(row => row.kind === 'comments' && row.platform === platform && Boolean(row.collectionReceipt))
+    .first();
+  return entry ? commentObservationForNote(entry) : null;
 }
 
 export const observationTables = [db.observationHeads, db.observations];
@@ -144,6 +169,7 @@ export async function forgetComment(row) {
   await db.observations.where('noteId').equals(row.noteId)
     .and(item => item.kind === 'comments' && item.platform === (row.platform || 'xhs'))
     .modify(item => {
+      if (item.collectionReceipt) item.libraryCoverageChanged = true;
       for (const k of ['addedIds','updatedIds','unseenIds']) {
         if (item[k]?.includes(id)) item[k] = item[k].filter(value => value !== id);
       }

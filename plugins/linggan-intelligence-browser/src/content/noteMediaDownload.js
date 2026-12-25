@@ -10,6 +10,10 @@ import {
   basenameFromPath,
 } from './mediaDownloadUtils.js';
 import { mediaAssetStore } from '../db/mediaAssetStore.js';
+import {
+  DEFAULT_MEDIA_NAMING_TEMPLATE,
+  renderMediaNamingPattern,
+} from '../shared/mediaNaming.js';
 
 export function createNoteMediaDownloadService({
   MSG,
@@ -57,10 +61,23 @@ export function createNoteMediaDownloadService({
     };
   }
 
-  function buildNoteMediaZipName(note) {
+  function buildNoteMediaZipName(note, options = {}) {
+    const customTemplate = String(options.namingTemplate || '').trim();
+    if (customTemplate && customTemplate !== DEFAULT_MEDIA_NAMING_TEMPLATE) {
+      const named = renderMediaNamingPattern(note, customTemplate);
+      return `灵感爆爆爆_${named}.zip`;
+    }
     const noteId = sanitizePathSegment(note?.noteId || 'unknown');
     const title = sanitizePathSegment(note?.title || noteId, noteId);
     return `灵感爆爆爆_笔记媒体_${noteId}_${title}.zip`;
+  }
+
+  function getNoteAudioCandidates(note = {}) {
+    return normalizeCandidates([
+      note?.audioUrl,
+      note?.musicUrl,
+      note?.audioDownloadUrl,
+    ]).filter((url) => !url.startsWith('blob:'));
   }
 
   function getNoteImageGroups(note = {}) {
@@ -121,6 +138,9 @@ export function createNoteMediaDownloadService({
     if (videoCandidates.length > 0) {
       options.push({ value: 'video', label: '下载视频', count: 1 });
     }
+    if (getNoteAudioCandidates(note).length > 0) {
+      options.push({ value: 'audio', label: '下载原声音频', count: 1 });
+    }
 
     return options;
   }
@@ -142,7 +162,11 @@ export function createNoteMediaDownloadService({
   function buildNoteMediaDownloadQueue(note, options = {}) {
     const noteId = sanitizePathSegment(note?.noteId || 'unknown');
     const title = sanitizePathSegment(note?.title || noteId, noteId);
-    const folder = `灵感爆爆爆/笔记媒体/${noteId}_${title}`;
+    const customTemplate = String(options.namingTemplate || '').trim();
+    const useCustomTemplate = Boolean(customTemplate && customTemplate !== DEFAULT_MEDIA_NAMING_TEMPLATE);
+    const folderBase = useCustomTemplate ? renderMediaNamingPattern(note, customTemplate) : `${noteId}_${title}`;
+    const videoBase = useCustomTemplate ? folderBase : title;
+    const folder = `灵感爆爆爆/笔记媒体/${folderBase}`;
     const queue = [];
     const selected = normalizeMediaTypeSelection(options.mediaTypes);
     const availableTypes = new Set(getNoteMediaDownloadOptions(note).map((item) => item.value));
@@ -197,7 +221,18 @@ export function createNoteMediaDownloadService({
         id: 'video-1',
         type: 'video',
         candidates: videoCandidates,
-        filename: `${folder}/${title}.mp4`,
+        filename: `${folder}/${videoBase}.mp4`,
+      });
+    }
+
+    const audioCandidates = getNoteAudioCandidates(note);
+    if (shouldInclude('audio') && audioCandidates.length > 0) {
+      const ext = detectFileExt(audioCandidates[0], 'mp3');
+      queue.push({
+        id: 'audio-1',
+        type: 'audio',
+        candidates: audioCandidates,
+        filename: `${folder}/${videoBase}_原声.${ext}`,
       });
     }
 
@@ -551,6 +586,7 @@ export function createNoteMediaDownloadService({
 
   async function downloadQueueAsZip(note, queue, {
     workFolder = false,
+    namingTemplate = '',
     onProgress = null,
     shouldStop = () => false,
     waitIfPaused = async () => {},
@@ -609,7 +645,7 @@ export function createNoteMediaDownloadService({
     summary.details = details;
 
     if (summary.success > 0) {
-      summary.zipName = buildNoteMediaZipName(note);
+      summary.zipName = buildNoteMediaZipName(note, { namingTemplate });
       const zipBlob = await zip.generateAsync({ type: 'blob' });
       downloadBlob(zipBlob, summary.zipName);
       summary.zipped = true;

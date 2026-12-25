@@ -1,5 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import 'fake-indexeddb/auto';
+import db from '../src/db/index.js';
+import { noteStore } from '../src/db/noteStore.js';
+import { isCommentsComplete } from '../src/shared/engagementMetrics.js';
 
 import {
   collectComments,
@@ -925,13 +929,24 @@ test('visible XHS empty prompt ends both manual comment modes without a scroll',
   globalThis.document = { body:{innerText:''}, querySelector:() => null,
     querySelectorAll: selector => selector === '[class*="comments"]' ? [area] : [] };
   globalThis.chrome = {runtime:{getURL:()=>''}};
+  const work = { noteId: id, platform: 'xhs', title: '已入库作品' };
+  t.after(() => db.notes.delete(id));
   for (const maxTotal of [5,0]) {
-    const result = await collectComments({noteId:id, persist:false, emitReceipt:false, maxTotal,
+    if (maxTotal > 0) await noteStore.upsert(work);
+    else await db.notes.delete(id); // The standalone collection may precede saving the work.
+    const result = await collectComments({noteId:id, emitReceipt:false, maxTotal,
       commentDepthMode:COMMENT_DEPTH_MODE.ALL_REPLIES});
     assert.equal(result.total, 0);
     assert.equal(result.collectionReceipt.pageCommentCount, 0);
     assert.equal(result.collectionState,'complete');
     assert.equal(result.stopReason,'explicit_empty_state');
+    if (maxTotal === 0) {
+      assert.equal(await noteStore.getById(id), null);
+      await noteStore.bulkUpsert([work]);
+    }
+    const stored = await noteStore.getById(id);
+    assert.deepEqual(stored.commentObservation?.collectionReceipt, result.collectionReceipt);
+    assert.equal(isCommentsComplete(stored), maxTotal === 0);
   }
   const scan = await collectCommentImages();
   assert.equal(scan.total, 0);

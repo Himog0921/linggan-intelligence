@@ -5,6 +5,7 @@ import { PUBLIC_BROWSER_ORIGIN } from '../linggan/browserConfig.js';
 import { LINGGAN_RUNTIME_ACTION } from '../linggan/runtimeActions.js';
 import { selectorHealthForCheckIn, SELECTOR_HEALTH_STORAGE_KEY } from '../linggan/selectorHealthReport.js';
 import { healthGroups, observationOutcome, runOutcome, site, source, outcomeLabels } from './libraryReview.js';
+import NeoSelect from '../shared/NeoSelect.jsx';
 
 const stamp = t => t ? new Date(t).toLocaleString('zh-CN',{hour12:false}) : '时间未知';
 const names = {batchVideos:'批量作品',singleComments:'单篇评论',commentImageDownload:'评论配图下载',commentImages:'评论配图',batchNotes:'批量作品',batchComments:'批量评论',comments:'评论',metrics:'作品互动',
@@ -88,9 +89,27 @@ export function HealthPanel() {
       {c.stale.length>0 && ' · 页面结构校验已超过 30 天，请核对采集结果。'}</p>) : <p>尚无页面结构检查记录</p>}
     <h3>采集与下载记录</h3>
     <div className="library-bar">
-      <select aria-label="平台范围" value={platform} onChange={e=>setPlatform(e.target.value)}><option value="">全部平台</option><option value="douyin">抖音</option><option value="xhs">小红书</option></select>
-      <select aria-label="运行来源" value={origin} onChange={e=>setOrigin(e.target.value)}><option value="">全部来源</option><option value="manual">本机手动</option><option value="scheduled">平台派发</option></select>
-      <select aria-label="结果筛选" value={filter} onChange={e=>setFilter(e.target.value)}><option value="">全部结果</option>{Object.entries(outcomeLabels).map(([k,label])=><option key={k} value={k}>{label}</option>)}</select>
+      <NeoSelect
+        ariaLabel="平台范围"
+        compact
+        value={platform}
+        options={[{ value: '', label: '全部平台' }, { value: 'douyin', label: '抖音' }, { value: 'xhs', label: '小红书' }]}
+        onChange={setPlatform}
+      />
+      <NeoSelect
+        ariaLabel="运行来源"
+        compact
+        value={origin}
+        options={[{ value: '', label: '全部来源' }, { value: 'manual', label: '本机手动' }, { value: 'scheduled', label: '平台派发' }]}
+        onChange={setOrigin}
+      />
+      <NeoSelect
+        ariaLabel="结果筛选"
+        compact
+        value={filter}
+        options={[{ value: '', label: '全部结果' }, ...Object.entries(outcomeLabels).map(([k, label]) => ({ value: k, label }))]}
+        onChange={setFilter}
+      />
       <label>起始日期 <input type="date" value={since} onChange={e=>setSince(e.target.value)}/></label>
     </div>
     <p>观察按读取次数，流程按批次，媒体按文件最新记录分别统计。已提交表示发起下载，文件是否保存需在浏览器中核对。</p>

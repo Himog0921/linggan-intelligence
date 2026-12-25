@@ -4,7 +4,7 @@ import {
   publishSelectorHealthSnapshot,
   queryAny,
 } from '../../shared/selectorHealth.js';
-import { detectDouyinSearchBatchContext } from './pageDetector.js';
+import { detectDouyinCollectionContext, detectDouyinSearchBatchContext, resolveDouyinCollectionList } from './pageDetector.js';
 import { detectDouyinSecurityChallenge } from './securityChallenge.js';
 
 const PLATFORM = 'douyin';
@@ -60,7 +60,11 @@ function detectLocalDouyinPageType(win = globalThis.window) {
     return 'detail';
   }
 
-  if (/^\/user\/[A-Za-z0-9_-]+/.test(pathname) || /^\/@[A-Za-z0-9_-]+/.test(pathname)) {
+  if (
+    /^\/user\/[A-Za-z0-9_-]+/.test(pathname)
+    || /^\/@[A-Za-z0-9_-]+/.test(pathname)
+    || /^\/(?:collection|mix)\/[A-Za-z0-9_-]+/.test(pathname)
+  ) {
     return 'profile';
   }
 
@@ -194,7 +198,15 @@ function runBatchPreflight(action, ctx) {
   }
 
   if (pageType === 'profile') {
-    const profileListCheck = buildDomSignalCheck(
+    const collection = detectDouyinCollectionContext(win);
+    const isCollection = collection.isCollectionPage || collection.isCollectionTab;
+    const profileListCheck = isCollection ? buildSelectorCheck({
+      name: 'profileListDom',
+      ok: Boolean(resolveDouyinCollectionList(document, collection)),
+      selector: 'collection list | active tab panel',
+      detail: '当前收藏或合集列表',
+      verifiedAt: SELECTOR_VERIFIED_AT,
+    }) : buildDomSignalCheck(
       'profileListDom',
       PROFILE_LIST_SIGNAL_SELECTORS,
       document,

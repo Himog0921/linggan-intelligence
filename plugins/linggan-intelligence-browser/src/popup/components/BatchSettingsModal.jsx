@@ -101,21 +101,39 @@ export default function BatchSettingsModal({
         {showCountOptions && (
           <>
             <label className="batch-label" id="selectionModeLabel" htmlFor="batchCountInput">作品数（1–{maxCount}）</label>
-            <div className="count-options" id="countOptions" style={{ gridTemplateColumns: isDyCommentBatch ? 'repeat(3, 1fr)' : undefined }}>
-              {COUNT_OPTIONS.map((c) => (
-                <button
-                  key={c}
-                  className={numericCount === c ? 'active' : ''}
-                  data-count={c}
-                  onClick={() => setCount(c)}
-                  style={{ display: (isDyCommentBatch && c === 50) ? 'none' : undefined }}
-                >
-                  {c}
-                </button>
-              ))}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'nowrap', marginBottom: '10px' }}>
+              <input
+                id="batchCountInput"
+                type="number"
+                min="1"
+                max={maxCount}
+                step="1"
+                value={count}
+                onChange={(event) => setCount(event.target.value)}
+                aria-invalid={!countIsValid}
+                style={{ width: '74px', flex: '0 0 74px', marginBottom: 0, height: '34px', padding: '0 8px' }}
+              />
+              <div className="count-options" id="countOptions" style={{ flex: 1, display: 'flex', gap: '5px', flexWrap: 'nowrap', marginBottom: 0 }}>
+                {COUNT_OPTIONS.map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    className={numericCount === c ? 'active' : ''}
+                    data-count={c}
+                    onClick={() => setCount(c)}
+                    style={{
+                      display: (isDyCommentBatch && c === 50) ? 'none' : undefined,
+                      flex: 1,
+                      minWidth: 0,
+                      height: '34px',
+                      padding: '0 4px',
+                    }}
+                  >
+                    {c}
+                  </button>
+                ))}
+              </div>
             </div>
-            <input id="batchCountInput" type="number" min="1" max={maxCount} step="1"
-              value={count} onChange={event => setCount(event.target.value)} aria-invalid={!countIsValid} />
           </>
         )}
 

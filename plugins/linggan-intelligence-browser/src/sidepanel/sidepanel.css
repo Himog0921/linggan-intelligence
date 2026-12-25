@@ -135,7 +135,7 @@ input:focus-visible {
   font-weight: 800;
   color: var(--ink);
   background: var(--cream);
-  border: 2px solid var(--ink);
+  border: 1px solid rgba(18, 18, 18, 0.16);
   border-radius: 9px;
   padding: 7px 10px;
   display: -webkit-box;
@@ -158,9 +158,8 @@ input:focus-visible {
 
 .sp-stat-box {
   background: var(--cream);
-  border: 2px solid var(--ink);
+  border: 1px solid rgba(18, 18, 18, 0.16);
   border-radius: 10px;
-  box-shadow: 2px 2px 0 var(--ink);
   padding: 8px 6px;
   text-align: center;
   display: flex;
@@ -303,7 +302,7 @@ input:focus-visible {
   padding: 8px 10px;
   border-radius: 10px;
   background: var(--cream);
-  border: 2px solid var(--ink);
+  border: 1px solid rgba(18, 18, 18, 0.16);
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -368,7 +367,7 @@ input:focus-visible {
   gap: 6px 12px;
   padding: 8px 10px;
   border-radius: 10px;
-  border: 2px solid var(--ink);
+  border: 1px solid rgba(18, 18, 18, 0.16);
   background: var(--cream);
   font-size: 12px;
   font-variant-numeric: tabular-nums;

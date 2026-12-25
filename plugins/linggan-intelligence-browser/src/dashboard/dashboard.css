@@ -1299,6 +1299,82 @@ select:focus-visible {
   font-weight: 800;
   color: #121212;
 }
+.ux-gallery-ratios {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.ux-ratio-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 6px;
+  background: #fff8da;
+  border: 1px solid rgba(18, 18, 18, 0.25);
+  color: #121212;
+  font-size: 11px;
+  font-weight: 800;
+}
+.ux-gallery-grid--compact {
+  grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)) !important;
+  gap: 10px !important;
+}
+.ux-gallery-card.is-compact .ux-gallery-cover {
+  aspect-ratio: 1 / 1;
+}
+.ux-gallery-card.is-compact .ux-gallery-body {
+  padding: 8px 9px 9px;
+  gap: 5px;
+}
+.ux-gallery-card.is-compact .ux-gallery-title {
+  -webkit-line-clamp: 1;
+  font-size: 12px;
+}
+.ux-gallery-card.is-compact .ux-gallery-metrics {
+  font-size: 11px;
+  gap: 6px;
+}
+.ux-gallery-scrub-bar {
+  position: absolute;
+  top: 6px;
+  left: 42px;
+  right: 46px;
+  display: flex;
+  gap: 3px;
+  opacity: 0.72;
+  transition: opacity 0.12s ease;
+  pointer-events: none;
+}
+.ux-gallery-scrub-bar.is-visible {
+  opacity: 1;
+}
+.ux-gallery-scrub-seg {
+  flex: 1;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 253, 247, 0.75);
+  border: 1px solid rgba(18, 18, 18, 0.55);
+}
+.ux-gallery-scrub-seg.is-active {
+  background: #ffd74d;
+  border-color: #121212;
+}
+.ux-gallery-img-index {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: rgba(18, 18, 18, 0.84);
+  color: #fffdf7;
+  font-size: 10px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  pointer-events: none;
+}
 .ux-gallery-tags { display: flex; flex-wrap: wrap; gap: 5px; }
 .ux-gallery-actions {
   margin-top: auto;
@@ -1316,8 +1392,8 @@ select:focus-visible {
   padding: 0 8px;
   border-radius: 999px;
   font-size: 11px;
-  font-weight: 900;
-  border: 2px solid #121212;
+  font-weight: 800;
+  border: 1.5px solid #121212;
   color: #121212;
   background: #fffdf7;
   white-space: nowrap;
@@ -1410,8 +1486,7 @@ select:focus-visible {
 }
 .ux-metric-grid > div {
   background: #fff8da;
-  border: 2px solid #121212;
-  box-shadow: 2px 2px 0 #121212;
+  border: 1px solid rgba(18, 18, 18, 0.18);
   padding: 10px 12px;
   border-radius: 10px;
   display: flex;
@@ -1421,6 +1496,62 @@ select:focus-visible {
 .ux-metric-grid span { font-size: 11px; font-weight: 800; color: #5a5a5a; }
 .ux-metric-grid strong { font-size: 18px; font-weight: 900; color: #121212; line-height: 1.15; }
 .ux-metric-grid--compact { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.ux-metric-grid--six { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+
+/* 浏览暂存箱 */
+.ux-radar-panel {
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.ux-radar-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: #fff8da;
+  border: 2px solid #121212;
+}
+.ux-radar-bar-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.ux-radar-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1.5px solid #121212;
+  background: #d4cec0;
+  display: inline-block;
+}
+.ux-radar-dot.is-on {
+  background: #7dd87a;
+}
+.ux-radar-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 12px;
+}
+.ux-naming-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 14px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(18, 18, 18, 0.14);
+}
+.ux-naming-preview {
+  font-size: 11px;
+  font-weight: 700;
+  color: #555;
+  word-break: break-all;
+}
 .ux-meta-line {
   display: flex;
   align-items: center;
@@ -1433,8 +1564,7 @@ select:focus-visible {
 .ux-drawer-box {
   padding: 12px 14px;
   border-radius: 12px;
-  border: 2px solid #121212;
-  box-shadow: 3px 3px 0 #121212;
+  border: 1px solid rgba(18, 18, 18, 0.16);
   background: #fff;
 }
 .ux-drawer-box h3 { margin: 0 0 10px; font-size: 13px; font-weight: 900; }
@@ -1527,8 +1657,8 @@ select:focus-visible {
   padding: 9px 11px;
   margin-top: 8px;
   border-radius: 9px;
-  border: 2px solid #121212;
-  background: #fffdf7;
+  border: 1px solid rgba(18, 18, 18, 0.14);
+  background: #fff8da;
 }
 .ux-drawer-comment-head {
   display: flex;
@@ -1551,8 +1681,7 @@ select:focus-visible {
 .ux-obs-card {
   padding: 10px 12px;
   border-radius: 10px;
-  border: 2px solid #121212;
-  box-shadow: 2px 2px 0 #121212;
+  border: 1px solid rgba(18, 18, 18, 0.16);
   background: #fff8da;
 }
 .ux-obs-head { display: flex; justify-content: space-between; margin-bottom: 4px; font-size: 12px; font-weight: 900; }
@@ -1583,8 +1712,7 @@ select:focus-visible {
   flex-direction: column;
   gap: 9px;
   padding: 12px;
-  border: 2px solid #121212;
-  box-shadow: 3px 3px 0 #121212;
+  border: 1.5px solid rgba(18, 18, 18, 0.22);
   border-radius: 12px;
   background: #fff;
 }

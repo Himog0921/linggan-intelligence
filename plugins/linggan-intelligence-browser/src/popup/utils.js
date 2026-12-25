@@ -51,12 +51,12 @@ export function isDouyinVideoUrl(url) {
 
 export function getModeFromUrl(url, platform = PLATFORM.XHS) {
   if (platform === PLATFORM.DOUYIN) {
-    if (/\/user\/|\/@/.test(url)) return PAGE_MODE.PROFILE;
+    if (/\/user\/|\/@|\/(?:collection|mix)\//.test(url)) return PAGE_MODE.PROFILE;
     if (/\/search/.test(url)) return PAGE_MODE.SEARCH;
     if (isDouyinVideoUrl(url)) return PAGE_MODE.DETAIL;
     return PAGE_MODE.UNKNOWN;
   }
-  if (/\/user\/profile\//.test(url)) return PAGE_MODE.PROFILE;
+  if (/\/user\/profile\/|\/board\//.test(url)) return PAGE_MODE.PROFILE;
   if (/\/search_result/.test(url)) return PAGE_MODE.SEARCH;
   if (/\/explore\/|\/discovery\/item\//.test(url)) return PAGE_MODE.DETAIL;
   return PAGE_MODE.UNKNOWN;
