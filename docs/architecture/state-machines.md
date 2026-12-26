@@ -342,12 +342,14 @@
 
 | 表 | 列 | 允许状态 |
 | --- | --- | --- |
-| insights_comment_b_unit | origin | `legacy`, `synthetic`, `pending` |
+| insights_comment_b_unit | origin | `legacy`, `synthetic`, `pending`, `codex_session` |
 | insights_comment_b_unit | stage | `comment`, `discovery` |
 | insights_comment_b_unit | state | `planned`, `running`, `succeeded`, `partial`, `failed`, `dispatch_unknown` |
 | insights_comment_b_unit_target | state | `planned`, `running`, `accepted`, `needs_context`, `failed`, `dispatch_unknown`, `withheld` |
 
-已计划不代表已派发。一个单元内独立验收每个目标，已接收的结果不因同包失败而重试。仅有真实原调用引用的复用结果可进入生产处理统计。缺语境等待新证据，派发未知保留待核。发现任务单独记录，不自动升格为行业判断。
+已计划不代表已派发。一个单元内独立验收每个目标，已接收的结果不因同包失败而重试。生产处理统计区分带原调用引用的复用结果和已验收的 Codex 会话结果。缺语境等待新证据，派发未知保留待核。发现任务单独记录，不自动升格为行业判断。
+
+P16 本机导入使用 `insights_p16_comments`，仅处理启用只读研究且禁止派发的经营域中四个指定档案的待理解评论。用 `--export` 导出当前证据和确认过的语境，用 `--check <文件>` 在回滚事务中验证，校验通过后用 `--commit <文件>` 登记。每条记录先复核当前观察、唯一原文片段及其上下文，再生成逐条结果和可核查材料。会话来源保存模型名称和批次文件摘要，材料账本来源记为 `computed`，供应任务、模型调用和用量引用为空。当前观察上的相同结果重复提交会复用已有条目。
 
 ## 11. 选题、个人组合与经营判断
 

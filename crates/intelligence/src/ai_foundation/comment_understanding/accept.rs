@@ -214,7 +214,6 @@ pub fn accept_unit(
 
 /// The independent reader pass requires the explicit disposition fields in
 /// the frozen prompt. Historical comment producers retain their old parser.
-#[cfg(test)]
 pub(crate) fn accept_frozen_unit(
     text: &str,
     targets: &[TargetFrame],

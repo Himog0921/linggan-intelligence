@@ -14,6 +14,6 @@ WHERE s.evidence_ref=ANY($1) AND s.kind='comment'
       AND t.state='accepted' AND t.result->>'reasonCode'='promotion'
       AND u.stage='comment' AND u.method='comment-understanding.v1'
       AND u.state IN ('succeeded','partial')
-      AND (t.binding_ref IS NOT NULL OR
+      AND (t.binding_ref IS NOT NULL OR u.origin='codex_session' OR
           (u.origin='synthetic' AND current_database() ~ '^linggan_intelligence_proof_[0-9]{14}_[0-9]+_[0-9a-f]{8}$'))
   )

@@ -25,7 +25,6 @@ mod target;
 pub mod unit;
 pub mod vector;
 
-#[cfg(test)]
 pub(crate) use accept::accept_frozen_unit;
 pub use accept::{
     AcceptedSignal, AcceptedTarget, AcceptedUnit, Assignment, NewProblem, Outcome, TargetFrame,

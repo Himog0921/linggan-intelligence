@@ -4,6 +4,7 @@ mod current;
 mod packet;
 #[cfg(test)]
 mod replay;
+pub mod session;
 mod store;
 
 use crate::ai_foundation::comment_understanding::CONTRACT;

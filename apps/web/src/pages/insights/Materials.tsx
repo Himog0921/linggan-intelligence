@@ -351,6 +351,15 @@ function MaterialDetail({ item, member, unavailable, findUses, saving, canConfir
           </dl>
         </details>
       </section>
+      {detail.uses.some(use => use.topic) && <section>
+        <h5>引用这条材料的选题</h5>
+        {detail.uses.map((use, index) => use.topic && index === detail.uses.findIndex(item => item.topic === use.topic) && <p key={use.topic}>
+          <a className={s.relatedTopic} target="_blank" rel="noopener noreferrer"
+            href={`/insights/discovery?domain_ref=${detail.domain}&topics=true&topic=${use.topic}`}>
+            {use.decision} · 查看讲法与组合
+          </a>
+        </p>)}
+      </section>}
       {canConfirm && !detail.counter && detail.quotes.length > 0 &&
         <ConfirmTopic item={detail} unavailable={unavailable}/>}
       <section>

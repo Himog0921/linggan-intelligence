@@ -58,3 +58,4 @@
 .identifiers dt { color: var(--lgi-muted); }
 .version { margin: 0; font-family: var(--lgi-font-data); }
 .evidenceList { margin-block: 0; padding-inline-start: var(--lgi-space-5); }
+.relatedTopic { color: inherit; text-underline-offset: var(--lgi-space-1); }

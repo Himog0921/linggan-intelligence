@@ -39,6 +39,7 @@ WITH profiles AS (
       AND u.stage='comment' AND u.method='comment-understanding.v1' AND u.state IN ('succeeded','partial')
       AND (
           (u.origin='legacy' AND t.binding_ref IS NOT NULL)
+          OR (u.origin='codex_session' AND t.binding_ref IS NULL)
           OR (u.origin='synthetic' AND current_database() ~ '^linggan_intelligence_proof_[0-9]{14}_[0-9]+_[0-9a-f]{8}$')
       )
       AND c.body_state='KNOWN'

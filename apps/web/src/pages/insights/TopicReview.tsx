@@ -29,7 +29,11 @@ const pathGaps = {
 };
 
 export function TopicStatus({ topic }: { topic: TopicSummary }) {
-  return <span className={s.badge} data-state={topic.status}>{states[topic.status]}</span>;
+  return <div className={s.toolbar}>
+    <span className={s.badge} data-state={topic.status}>{states[topic.status]}</span>
+    {topic.leadSource && <span className={s.muted}>{topic.leadSource === 'reader' ? '评论独立发现' : '原作选题'}</span>}
+    {topic.onHold && <strong className={s.muted}>暂缓动笔</strong>}
+  </div>;
 }
 
 type TopicReviewProps = {

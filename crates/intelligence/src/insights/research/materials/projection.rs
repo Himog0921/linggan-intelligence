@@ -113,6 +113,7 @@ pub(super) fn item(row: &PgRow, r: &Revision, g: &Graph<'_>) -> sqlx::Result<Opt
         return Ok(None);
     };
     let mut counter = r.edges.iter().any(|e| e.role == "counter") || p["counter"] == true;
+    let task_topics: Option<Value> = row.try_get("task_topics")?;
     let mut uses = vec![];
     for id in row.try_get::<Vec<Uuid>, _>("tasks")? {
         if let Some(task) = g.revisions.get(&id)
@@ -123,8 +124,19 @@ pub(super) fn item(row: &PgRow, r: &Revision, g: &Graph<'_>) -> sqlx::Result<Opt
                     || e.evidence_ref.is_some_and(|id| refs.contains(&id))
             })
         {
-            counter |= task.edges.iter().any(|e| e.role == "counter");
-            uses.push(usage(&task.payload));
+            // A qualifier on another comment does not turn the supporting quote into a counterexample.
+            counter |= task.edges.iter().any(|e| {
+                e.role == "counter"
+                    && (e.upstream_revision_ref == Some(r.reference)
+                        || e.evidence_ref.is_some_and(|id| refs.contains(&id)))
+            });
+            let mut entry = usage(&task.payload);
+            if let Some(topic) = task_topics.as_ref().and_then(|ids| ids.get(id.to_string())) {
+                entry["topic_ref"] = topic.clone();
+            }
+            if !uses.contains(&entry) {
+                uses.push(entry);
+            }
         }
     }
     let mut item = json!({"material_ref":r.object_ref,"revision_ref":r.reference,"domain_ref":r.domain,"profile_ref":profile,

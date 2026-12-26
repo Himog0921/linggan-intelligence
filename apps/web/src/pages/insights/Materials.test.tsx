@@ -17,7 +17,7 @@ const item = {
   occurred_at: null, scene: '试写同一道题', action: '先口述再写下', outcome: null,
   counter: false, bookmarked: false,
   quotes: [{ evidence_ref: key(6), quote, context: conditional }],
-  uses: [{ decision: '下一次用哪两段记录沟通', editorial_use: '先核对同一道题的口述和书写', limits: '这是一条自述' }],
+  uses: [{ topic_ref: key(45), decision: '下一次用哪两段记录沟通', editorial_use: '先核对同一道题的口述和书写', limits: '这是一条自述' }],
 };
 const list = (items = [item], next_cursor: string | null = null) => ({
   items, next_cursor, coverage: {
@@ -89,6 +89,8 @@ it('原作先读，展开后按本作读取，原声、语境、用法和未知�
   expect(screen.getByText(key(5))).toBeVisible();
   expect(within(screen.getByText('结果').parentElement!).getByText('未知')).toBeVisible();
   expect(screen.getByText('时间待补').tagName).toBe('SPAN');
+  expect(screen.getByRole('link', { name: /查看讲法与组合/ })).toHaveAttribute(
+    'href', `/insights/discovery?domain_ref=${domain}&topics=true&topic=${key(45)}`);
   fireEvent.click(screen.getByText('找其他用法'));
   expect(screen.getByText('先核对同一道题的口述和书写', { exact: false })).toBeVisible();
   act(() => { expect(escapeRef.current?.()).toBe(true); });

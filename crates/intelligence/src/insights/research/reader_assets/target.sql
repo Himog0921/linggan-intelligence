@@ -39,6 +39,8 @@ WHERE n.need_ref=$1 AND n.lane='B' AND n.question_key='comment_understanding'
      AND r.result->>'contract'='comment-study.semantic.v2'
   )
  ) OR (
+  u.origin='codex_session' AND t.binding_ref IS NULL
+ ) OR (
   u.origin='synthetic' AND t.binding_ref IS NULL
   AND current_database() ~ '^linggan_intelligence_proof_[0-9]{14}_[0-9]+_[0-9a-f]{8}$'
  ))

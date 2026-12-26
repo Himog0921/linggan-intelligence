@@ -15,7 +15,7 @@ import s from './TopicBrowser.module.css';
 
 const slots = {
   positioning: '定位', tension: '张力', approach: '切口', quote: '原话', scene: '场景', visual: '图',
-  title: '标题', step: '正文步骤', constraint: '不可承诺项', alternative: '可替换项',
+  title: '标题', step: '正文步骤', constraint: '回答边界', alternative: '可替换项',
 };
 const planStates = { ready: '可用', partial: '部分可用', pending_verification: '待核对' };
 const changeActions = { keep: '保留可用内容', adopt: '采纳当前版本', replace: '替换材料', request_research: '登记缺项' };
@@ -57,7 +57,8 @@ export function TopicSelection(props: Props) {
         {open ? '收起个人组合' : '打开个人组合'}
       </ActionButton>
     </header>
-    {!open && <p className={s.muted}>选一套讲法，替换本篇使用的场景、原话、标题或图。</p>}
+    {!open && <p className={s.muted}>{props.topic.onHold ? '现有讲法暂缓使用。可核对已有组合，查看上方的复看条件。' :
+        '选一套讲法，替换本篇使用的场景、原话、标题或图。'}</p>}
     <div id={id} hidden={!open}>
       {open !== null && <SelectionEditor {...props}/>}
     </div>
@@ -121,7 +122,12 @@ function SelectionEditor({ topic, member, openSource, onLost }: Props) {
     setDraft(value);
   }
   function choosePlan(option: SelectionPlan) {
-    const chosen = option.fragments.filter((fragment, index, all) => fragment.slot === 'step' ||
+    // A comment can raise a different question from its source work. Keep the
+    // work's structure available to add, without putting it in the new answer.
+    const defaults = topic.leadSource === 'reader'
+      ? option.fragments.filter(fragment => !(fragment.slot === 'step' && fragment.key.startsWith('asset:')))
+      : option.fragments;
+    const chosen = defaults.filter((fragment, index, all) => fragment.slot === 'step' ||
       all.findIndex(other => other.slot === fragment.slot) === index);
     update({ ...current, plan: option.ref, items: chosen.map(fragment => toInput(option, fragment)) });
   }
@@ -309,7 +315,7 @@ function AddMaterial({ plan, items, choose }: {
       if (option) choose(option);
     }}>
       <option value="">选择要添加的材料</option>
-      {options.map(fragment => <option key={fragment.key} value={fragment.key}>{slotName(fragment.slot)} · {fragment.label}</option>)}
+      {options.map(fragment => <option key={fragment.key} value={fragment.key}>{fragment.key.startsWith('asset:') ? '原作参考 · ' : ''}{slotName(fragment.slot)} · {fragment.text}</option>)}
     </select>
   </div>;
 }

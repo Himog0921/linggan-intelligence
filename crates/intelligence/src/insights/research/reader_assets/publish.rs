@@ -44,6 +44,7 @@ pub(super) struct Target {
     pub context: Option<String>,
     change: Option<Uuid>,
     unit: Uuid,
+    unit_origin: String,
     discovery_unit: Option<Uuid>,
     pub receipt: Option<Receipt>,
     need: Uuid,
@@ -211,6 +212,7 @@ impl Target {
             context,
             change: row.try_get("last_change")?,
             unit: row.try_get("unit_ref")?,
+            unit_origin: row.try_get("origin")?,
             discovery_unit: row.try_get("discovery_unit")?,
             receipt,
             need,
@@ -530,6 +532,8 @@ impl Target {
             ("comment-understanding.v1", "imported")
         } else if Some(unit) == self.discovery_unit {
             (DISCOVERY_METHOD, "fixture")
+        } else if self.unit_origin == "codex_session" {
+            ("comment-understanding.v1", "computed")
         } else {
             ("comment-understanding.v1", "fixture")
         };

@@ -275,7 +275,7 @@ function Brief({ note, domain, member, verifiedAt, verifying, heading, lost, rec
       <div className={s.blocks}>{visibleBlocks?.map(block => <section className={s.block} key={block.slot}>
         <h4>{blockTitles[block.slot]}</h4>
         {stateLabels[block.state] && <p className={s.secondary}>
-          {block.slot === 'readers' && block.state === 'not_run' ? '读者发言尚未研究' : stateLabels[block.state]}。
+          {block.slot === 'readers' && block.state === 'not_run' ? '暂无评论综述，原话与经历可在下方「读者补充材料」中查找' : stateLabels[block.state]}。
         </p>}
         {block.updatedAt && <p className={s.secondary}>更新于 <Moment at={block.updatedAt}/></p>}
         {block.gaps && <Gaps values={block.reason ? [block.reason, ...block.gaps] : block.gaps}/>}
@@ -288,14 +288,14 @@ function Brief({ note, domain, member, verifiedAt, verifying, heading, lost, rec
       {!verifying && !query.isFetching && (progress ? <ResearchProgress progress={progress} expressionOnly={expressionOnly}/>
         : brief.nomination && <p className={s.secondary}>已登记研究</p>)}
       {!expressionOnly && <section className={s.tasks}>
-        <h4>评论里还可以写</h4>
+        <h4>评论中的独立选题</h4>
         {brief.taskCoverage === 'partial' && <p className={s.secondary}>已找到部分线索，其余材料待核。</p>}
         {independentTasks === null && <p className={s.secondary}>独立选题范围待核。</p>}
         {independentTasks?.length === 0 && brief.taskCoverage === 'complete' &&
           <p className={s.secondary}>这批材料已核对，暂未发现独立选题。</p>}
         {independentTasks?.map((task, i) => <details key={task.ref} className={s.task} open={i < 2}
           onToggle={event => { if (!event.currentTarget.open && active && event.currentTarget.contains(active.trigger)) close(true); }}>
-          <summary>{task.decision}</summary>
+          <summary>{task.disposition === 'hold' && '暂缓 · '}{task.decision}</summary>
           <TaskContent task={task} evidence={renderEvidence(task.refs, 'task-' + i, '核对原话')}/>
         </details>)}
       </section>}

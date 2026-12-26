@@ -33,6 +33,8 @@ function summary(row: Json) {
     revision: str(row, 'revision'), reader: str(row, 'reader'), scene: str(row, 'scene'),
     decision: str(row, 'decision'), scope: str(row, 'answer_scope'),
     status: choice(row, 'status', ['candidate', 'formal', 'archived']),
+    onHold: row.on_hold == null ? null : bool(row, 'on_hold'),
+    leadSource: row.lead_source == null ? null : choice(row, 'lead_source', ['reader', 'original']),
     bookmarked: bool(row, 'bookmarked'),
   };
 }

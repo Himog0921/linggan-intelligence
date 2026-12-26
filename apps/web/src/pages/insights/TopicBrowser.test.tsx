@@ -25,7 +25,7 @@ const decision = '确定下次作业观察要补哪个时段';
 const summary = {
   topic_ref: topic, domain_ref: domain, revision: 'topic-current', reader: '参与作业反馈的家长',
   scene: '不同时间段由不同成员观察', decision, answer_scope: '只覆盖已有记录的作业时段',
-  status: 'candidate', bookmarked: false,
+  status: 'candidate', bookmarked: false, lead_source: 'reader', on_hold: false,
 };
 const proof = {
   evidence_ref: evidence, profile_ref: profile, quote: '我只看了交接之前', role: 'support', source_version: '源版本一',
@@ -52,6 +52,7 @@ const fragments = [
   { fragment_key: 'scene-base', slot_key: 'scene', label: '写作时间段', text: '发生在晚饭前', evidence: [proof] },
   { fragment_key: 'scene-alt', slot_key: 'scene', label: '辅导人变更', text: '换人接手前后', evidence: [counterProof] },
   { fragment_key: 'title-base', slot_key: 'title', label: '标题', text: '记清楚谁看到了哪一段', evidence: [proof] },
+  { fragment_key: 'asset:old:step', slot_key: 'step', label: '正文步骤', text: '旧作的工具推荐', evidence: [proof] },
 ];
 const pin = { plan_ref: plan, revision_ref: revision, fragment_key: 'scene-base', slot_key: 'scene' };
 const gap = { gap_key: 'missing-image', component_key: 'construction', profile_ref: profile, label: '补一张交接表原图' };
@@ -97,6 +98,7 @@ it('从原作进入该作品的相关选题并返回，列表使用有范围的�
   const original = await screen.findByRole('dialog', { name: '原作' });
   fireEvent.click(await within(original).findByRole('button', { name: '查看相关选题' }));
   expect(await screen.findByRole('heading', { name: '这篇作品的相关选题' })).toBeVisible();
+  expect(await screen.findByText('评论独立发现')).toBeVisible();
   fireEvent.click(await screen.findByRole('button', { name: decision }));
   expect(await screen.findByRole('heading', { name: decision, level: 2 })).toHaveFocus();
   expect(send.mock.calls.some(([url]) => {
@@ -196,6 +198,8 @@ it('保留冲突时的本地选择与批注，确认后按新个人版本保存�
   });
   fireEvent.click(await screen.findByRole('button', { name: '打开个人组合' }));
   fireEvent.click(await screen.findByRole('button', { name: '选用讲法《' + angle + '》' }));
+  expect(screen.getByRole('option', { name: '原作参考 · 正文步骤 · 旧作的工具推荐' })).toBeInTheDocument();
+  expect(screen.queryByLabelText('给正文步骤写批注')).not.toBeInTheDocument();
   fireEvent.change(screen.getByLabelText('替换场景'), { target: { value: 'scene-alt' } });
   fireEvent.change(screen.getByLabelText('给场景写批注'), { target: { value: '本地的批注' } });
   fireEvent.click(screen.getByRole('button', { name: '保存个人组合' }));

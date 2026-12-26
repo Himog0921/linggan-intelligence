@@ -219,6 +219,15 @@ impl Proven<'_> {
             "status":status,"paths":paths,"angles":angles,"evidence":evidence,"changes":changes,"themes":themes,
         });
         detail["revision"] = json!(content_hash(&detail.to_string()));
+        // Derive list labels from the same proven angles without changing saved revision identities.
+        detail["on_hold"] = json!(self.angles.iter().all(Angle::hold));
+        detail["lead_source"] = if frame["origin"] == "original" {
+            json!("original")
+        } else if frame["origin"] == "independent" && frame["material_ref"].is_string() {
+            json!("reader")
+        } else {
+            Value::Null
+        };
         detail["bookmarked"] = json!(self.bookmarked);
         detail
     }

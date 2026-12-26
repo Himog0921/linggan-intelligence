@@ -56,6 +56,7 @@ function material(row: Json) {
       ...episode(quote),
     })),
     uses: list(row, 'uses', use => ({
+      topic: use.topic_ref == null ? null : identity(use, 'topic_ref'),
       decision: str(use, 'decision'), editorialUse: optStr(use, 'editorial_use'), limits: optStr(use, 'limits'),
     })),
   };

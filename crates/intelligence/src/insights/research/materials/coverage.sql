@@ -14,10 +14,14 @@ WITH work AS (
  SELECT DISTINCT ON(n.target_key) n.target_key,n.state,t.state AS processed
  FROM insights_research_need n JOIN current_comments c ON c.comment_external_id=n.target_key
  AND c.material_ref::text=n.detail->>'source_ref'
- JOIN insights_research_active_scope s ON s.domain_ref=n.domain_ref AND s.policy_revision=n.policy_revision
+ -- Pausing incremental consumption does not erase accepted reviews from the current policy.
+ JOIN insights_research_policy_revision s ON s.domain_ref=n.domain_ref AND s.revision=n.policy_revision
+ AND s.read_enabled AND s.purpose='operating'
+ AND NOT EXISTS(SELECT FROM insights_research_policy_revision newer
+                WHERE newer.domain_ref=s.domain_ref AND newer.revision>s.revision)
  LEFT JOIN LATERAL (
    SELECT t.state FROM insights_comment_b_unit_target t JOIN insights_comment_b_unit u USING(unit_ref)
-   WHERE t.need_ref=n.need_ref AND t.source_ref=c.material_ref AND u.stage='comment' AND u.origin='legacy'
+   WHERE t.need_ref=n.need_ref AND t.source_ref=c.material_ref AND u.stage='comment' AND u.origin IN ('legacy','codex_session')
    ORDER BY u.created_at DESC,u.unit_ref DESC LIMIT 1
  ) t ON true
  WHERE n.profile_ref=$1 AND n.lane='B' AND n.state NOT IN ('superseded','cancelled','blocked')

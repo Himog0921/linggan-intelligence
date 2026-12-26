@@ -1,4 +1,21 @@
-WITH RECURSIVE selected AS (
+-- Reader-led tasks are published independently of the original work brief.
+-- Admit only the latest version attached to this exact primary profile. The
+-- normal graph still checks the visibility of every cited source and fragment.
+WITH RECURSIVE reader_tasks AS (
+    SELECT DISTINCT r.revision_ref
+    FROM insights_research_event ev
+    JOIN insights_research_revision r ON r.revision_ref=ev.after_ref
+    JOIN insights_research_object o ON o.object_ref=r.object_ref AND o.domain_ref=ev.domain_ref
+    JOIN insights_note_semantic_profile p ON p.profile_ref=ev.profile_ref AND p.domain_ref=o.domain_ref
+    JOIN insights_external_scope s ON s.domain_ref=p.domain_ref AND s.content_public_ref=p.subject_ref
+    WHERE ev.profile_ref=$1 AND ev.event_kind IN ('revision_accepted','projection_rechecked')
+      AND p.visible AND p.source_kind='external_material' AND s.role='primary'
+      AND o.kind='task' AND r.schema_version='insights-reader-task.v1' AND r.state IN ('ready','partial')
+      AND NOT EXISTS(SELECT FROM insights_research_revision newer
+                     WHERE newer.object_ref=r.object_ref AND newer.revision>r.revision)
+), selected AS (
+    SELECT revision_ref FROM reader_tasks
+    UNION
     SELECT unnest($2::uuid[]) AS revision_ref
     UNION
     SELECT revision_ref FROM insights_research_brief_item WHERE profile_ref=$1
@@ -20,7 +37,8 @@ WITH RECURSIVE selected AS (
 )
 SELECT r.revision_ref,r.object_ref,o.domain_ref,o.kind,r.previous_revision_ref,
        r.state,r.reason_code,r.payload,to_char(r.recorded_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS recorded_at,
-       i.slot,i.ordinal,policy.purpose,coalesce(policy.read_enabled,false) AS policy_enabled,profile_scope.role AS profile_role,
+       CASE WHEN EXISTS(SELECT FROM reader_tasks a WHERE a.revision_ref=r.revision_ref)
+            THEN 'task' ELSE i.slot END AS slot,i.ordinal,policy.purpose,coalesce(policy.read_enabled,false) AS policy_enabled,profile_scope.role AS profile_role,
        CASE WHEN EXISTS(SELECT FROM insights_research_brief_item active
                 WHERE active.profile_ref=$1 AND active.revision_ref=r.revision_ref) THEN true
             WHEN o.kind IN ('proposal','material','judgment') OR r.schema_version='insights-reader-task.v1' THEN NOT EXISTS(
