@@ -18,6 +18,11 @@ async function check(build) {
     const worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker');
     const popup = context.pages()[0];
     await popup.goto('chrome-extension://' + new URL(worker.url()).host + '/popup.html');
+    const note = await popup.evaluate(() => chrome.runtime.sendMessage({
+      action: 'localLibrary', store: 'notes', method: 'upsert',
+      args: [{ platform: 'xhs', noteId: '65ee6fe6000000000000000a', title: '已保存作品', createdAt: 1700000000000 }],
+    }));
+    assert.equal(note.success, true);
     const total = Number(process.env.DASHBOARD_PROOF_ROWS || 1413);
     const result = await popup.evaluate(count => chrome.runtime.sendMessage({
       action: 'localLibrary', store: 'comments', method: 'bulkUpsert',
@@ -29,6 +34,24 @@ async function check(build) {
     assert.equal(result.success, true);
     const [panel] = await Promise.all([context.waitForEvent('page'), popup.locator('#btnDashboard').click()]);
     const button = name => panel.getByRole('button', { name, exact: true });
+    const pageSize = panel.getByRole('combobox', { name: '每页条数' });
+    await pageSize.waitFor();
+    await panel.getByRole('button', { name: /浏览暂存箱/ }).click();
+    await panel.getByText('浏览暂存箱为空').waitFor();
+    assert.equal(await pageSize.count(), 0, '空暂存箱不能显示作品库分页');
+
+    await button('开启雷达').click();
+    await panel.getByText('浏览雷达：已开启').waitFor();
+    const record = await popup.evaluate(() => chrome.runtime.sendMessage({
+      action: 'lingganBrowseRadarAction', op: 'record',
+      item: { platform: 'xhs', noteId: '65ee6fe6000000000000000b', title: '暂存作品', viewedAt: 1700000000000 },
+    }));
+    assert.equal(record.recorded, true);
+    await panel.getByText('暂存作品', { exact: true }).waitFor();
+    assert.equal(await pageSize.count(), 0, '暂存箱有记录时也不能显示作品库分页');
+    await panel.getByRole('button', { name: /全部作品/ }).click();
+    await pageSize.waitFor();
+    console.log('PASS 空或非空暂存箱不显示作品库分页，返回作品库后恢复分页');
     // Observe the first partial render in the same frame, even on fast machines.
     const firstChunk = panel.evaluate(() => new Promise(resolve => {
       const observer = new MutationObserver(() => {

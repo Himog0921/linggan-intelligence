@@ -10,10 +10,12 @@ const douyinUrl = 'https://www.douyin.com/search/fixture?type=general';
 const xhsIds = ['a', 'b', 'c'].map((value) => value.repeat(24));
 const douyinIds = ['1', '2', '3'].map((value) => '71234567890123456' + value);
 
+// XHS search cards put the icon's span before the dedicated like count.
 const xhsCards = xhsIds.map((id, i) => `
   <section class="note-item" style="height: 110px">
     <a class="cover" href="/explore/${id}" onclick="event.preventDefault(); document.body.dataset.openedWork = '${id}'">查看</a>
     <div class="title">作品 ${i + 1}</div>
+    <span class="like-wrapper like-active"><span class="like-lottie"></span><span class="count">${['12', '赞', '2789'][i]}</span></span>
   </section>`).join('');
 const douyinCards = douyinIds.map((id, i) => `
   <div id="waterfall_item_${id}" style="height: 110px">图文<br>0<br>作品 ${i + 1}<br>@测试作者</div>`).join('');
@@ -40,6 +42,29 @@ async function check() {
     });
     const worker = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker');
     const extension = 'chrome-extension://' + new URL(worker.url()).host;
+    const popup = await ctx.newPage();
+    await popup.addInitScript(() => {
+      const realQuery = chrome.tabs.query.bind(chrome.tabs);
+      chrome.tabs.query = async (query) => (await realQuery(query)).map(tab => ({ ...tab, windowId: 123 }));
+      chrome.sidePanel.open = (options) => {
+        // The browser API boundary must be called by the popup's trusted click.
+        document.body.dataset.sidePanelOpen = JSON.stringify({
+          options,
+          active: navigator.userActivation.isActive,
+        });
+        return Promise.resolve();
+      };
+      window.close = () => {};
+    });
+    await popup.goto(extension + '/popup.html');
+    const openSidePanel = popup.getByRole('button', { name: '打开常驻侧边栏工作台' });
+    await openSidePanel.click();
+    await popup.waitForFunction(() => document.body.dataset.sidePanelOpen);
+    assert.deepEqual(await popup.locator('body').evaluate(el => JSON.parse(el.dataset.sidePanelOpen)),
+      { options: { windowId: 123 }, active: true });
+    await popup.close();
+    console.log('PASS 弹窗点击直接使用当前窗口打开侧边栏');
+
     let site = ctx.pages()[0];
     await site.goto(xhsUrl);
     const sidePanel = await ctx.newPage();
@@ -61,7 +86,9 @@ async function check() {
     assert.equal(await button.evaluate((el) => document.activeElement === el && el.isConnected), true);
 
     await pick.click();
-    await site.locator(`[data-lgboom-card-id="${xhsIds[2]}"] .lgboom-picker-check`).click();
+    await site.getByRole('textbox', { name: '按点赞门槛勾选' }).fill('500');
+    await site.getByRole('button', { name: '按赞选', exact: true }).click();
+    await site.getByText('已挑 1 篇', { exact: true }).waitFor();
     await site.getByRole('button', { name: '采评论', exact: true }).click();
     await site.waitForFunction((id) => document.body.dataset.openedWork === id, xhsIds[2]);
     // The site only records the attempted navigation. Pause/stop before leaving the fixture.

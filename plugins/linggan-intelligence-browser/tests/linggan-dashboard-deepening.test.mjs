@@ -6,6 +6,8 @@ import { LINGGAN_RUNTIME_ACTION } from '../src/linggan/runtimeActions.js';
 
 const storage = new Map();
 let handleMessage;
+let handleCommand;
+const sidePanelOpens = [];
 globalThis.chrome = {
   runtime: {
     id: 'synthetic-extension',
@@ -19,6 +21,8 @@ globalThis.chrome = {
     },
   },
   tabs: { query: async () => [] },
+  commands: { onCommand: { addListener(listener) { handleCommand = listener; } } },
+  sidePanel: { async open(target) { sidePanelOpens.push(target); } },
 };
 globalThis.fetch = async () => { throw new Error('offline fixture'); };
 await import('../src/linggan/background.js');
@@ -27,6 +31,12 @@ await import('../src/linggan/background.js');
 function send(action, payload) {
   return new Promise(resolve => handleMessage({ action, ...payload }, {}, resolve));
 }
+
+test('the side panel shortcut uses the window supplied by the browser immediately', async () => {
+  const pending = handleCommand('open-side-panel', { id: 17, windowId: 23 });
+  assert.deepEqual(sidePanelOpens, [{ windowId: 23 }]);
+  await pending;
+});
 
 test('dashboard deepening queues content, media slots and byte work for both platforms', async () => {
   const works = [

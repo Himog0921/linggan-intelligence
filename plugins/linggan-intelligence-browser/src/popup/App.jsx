@@ -57,6 +57,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState('tab-collect');
 
   const [tabId, setTabId] = useState(null);
+  const [windowId, setWindowId] = useState(null);
   const [tabUrl, setTabUrl] = useState('');
   const [platform, setPlatform] = useState(PLATFORM.UNKNOWN);
   const [mode, setMode] = useState(PAGE_MODE.UNKNOWN);
@@ -130,6 +131,7 @@ export default function App() {
       if (!mounted) return;
 
       setTabId(id);
+      setWindowId(tab?.windowId ?? null);
       setTabUrl(url);
 
       let detectedPlatform = detectPlatformByUrl(url);
@@ -413,17 +415,18 @@ export default function App() {
   }, [currentTheme]);
 
   const handleOpenSidePanel = useCallback(async () => {
-    try {
-      const result = await sendToBackground(LINGGAN_RUNTIME_ACTION.OPEN_SIDE_PANEL);
-      if (result?.success) {
-        window.close();
-      } else {
-        showNotice(result?.message || '当前浏览器暂不支持侧边栏工作台。', 'warning');
-      }
-    } catch (err) {
-      showNotice(toFriendlyError(err), 'warning');
+    if (!chrome.sidePanel?.open) {
+      showNotice('当前浏览器暂不支持侧边栏工作台。', 'warning');
+      return;
     }
-  }, [showNotice]);
+    try {
+      // Chrome requires this call in the click handler, before crossing any async boundary.
+      await chrome.sidePanel.open({ windowId });
+      window.close();
+    } catch {
+      showNotice('打开侧边栏工作台失败，请重试。', 'warning');
+    }
+  }, [showNotice, windowId]);
 
   const handleRunPreset = useCallback(async (presetId, label) => {
     await withBusyAction(`preset:${presetId}`, async () => {
@@ -819,6 +822,7 @@ export default function App() {
               id="btnOpenSidePanel"
               className="theme-toggle-btn"
               onClick={handleOpenSidePanel}
+              disabled={windowId === null}
               title="打开常驻侧边栏工作台（快捷键 Alt+Shift+S）"
               aria-label="打开常驻侧边栏工作台"
             >
