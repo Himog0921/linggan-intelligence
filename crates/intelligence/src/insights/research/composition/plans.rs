@@ -28,7 +28,7 @@ pub struct Pin {
 }
 
 impl Pin {
-    pub(super) fn valid(&self) -> bool {
+    pub(in crate::insights::research) fn valid(&self) -> bool {
         label(&self.slot_key).is_some()
             && !self.fragment_key.trim().is_empty()
             && self.fragment_key.len() <= 512
@@ -114,6 +114,7 @@ impl Item<'_> {
 
 #[derive(Default)]
 pub(super) struct Catalog {
+    pub domain: Uuid,
     pub options: Vec<Plan>,
     pub gaps: Vec<Gap>,
     profiles: BTreeSet<Uuid>,
@@ -148,6 +149,93 @@ impl Catalog {
     }
 }
 
+pub(in crate::insights::research) struct WritingFragment {
+    pub profile: Uuid,
+    pub label: &'static str,
+    pub text: String,
+    pub reference_only: bool,
+    pub expression_only: bool,
+    pub limits: Option<String>,
+}
+
+impl Catalog {
+    pub(super) fn writing_fragment(
+        &self,
+        pin: &Pin,
+        allow_history: bool,
+        include_plan_limits: bool,
+    ) -> Option<WritingFragment> {
+        let matches =
+            |plan: &&Plan| plan.plan_ref == pin.plan_ref && plan.revision_ref == pin.revision_ref;
+        let (plan, fragment) = self
+            .options
+            .iter()
+            .filter(matches)
+            .find_map(|plan| Some((plan, plan.fragment(pin)?)))
+            .or_else(|| {
+                let plan = self.historical.get(&(pin.plan_ref, pin.revision_ref))?;
+                allow_history
+                    .then(|| (plan, plan.fragment(pin)))
+                    .and_then(|(plan, fragment)| Some((plan, fragment?)))
+            })?;
+        let reference_only = fragment
+            .evidence
+            .iter()
+            .all(|item| item["role"] != "support");
+        let expression_only = fragment
+            .evidence
+            .iter()
+            .all(|item| item["role"] == "expression");
+        let profile = fragment
+            .evidence
+            .iter()
+            .find_map(|entry| entry["profile_ref"].as_str()?.parse().ok())
+            .unwrap_or(plan.profile_ref);
+        let guidance = fragment
+            .cross_work_changes
+            .first()
+            .map(|change| change.changed.as_str())
+            .or_else(|| {
+                reference_only.then(|| {
+                    if fragment
+                        .evidence
+                        .iter()
+                        .any(|item| item["role"] == "counter")
+                    {
+                        "只作为独立反例对照。"
+                    } else {
+                        "只参考表达或适用边界。"
+                    }
+                })
+            });
+        let plan_limits = plan
+            .fragments
+            .iter()
+            .filter(|part| {
+                include_plan_limits
+                    && part.slot_key == "constraint"
+                    && part.fragment_key.starts_with("limit-")
+            })
+            .map(|part| part.text.as_str());
+        let mut seen = BTreeSet::new();
+        let lines: Vec<_> = guidance
+            .into_iter()
+            .chain(plan_limits)
+            .flat_map(str::lines)
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && seen.insert(*line))
+            .collect();
+        Some(WritingFragment {
+            profile,
+            label: fragment.label,
+            text: fragment.text.clone(),
+            reference_only,
+            expression_only,
+            limits: (!lines.is_empty()).then(|| lines.join("\n")),
+        })
+    }
+}
+
 #[derive(Deserialize)]
 struct Angle {
     task_ref: Uuid,
@@ -175,6 +263,7 @@ pub(super) async fn load(
     let profiles: BTreeSet<_> = current.iter().map(|a| a.profile_ref).collect();
     let profile_refs: Vec<_> = profiles.iter().copied().collect();
     let mut catalog = Catalog {
+        domain,
         profiles,
         ..Default::default()
     };

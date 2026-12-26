@@ -143,6 +143,52 @@ pub async fn brief(
     Ok(result)
 }
 
+pub(super) async fn writing_hint(
+    conn: &mut PgConnection,
+    viewer: &Viewer,
+    profile_ref: Uuid,
+    evaluation: Uuid,
+    reference_only: bool,
+) -> Result<Option<String>, ReadError> {
+    let profile = profile(
+        conn,
+        viewer.member,
+        viewer.members.as_deref(),
+        &viewer.domains,
+        profile_ref,
+    )
+    .await?;
+    if profile.evaluation != evaluation || !profile.enabled() {
+        return Ok(None);
+    }
+    let (projection, _) = project(conn, &profile).await?;
+    Ok(preferred_writing_hint(&projection.blocks, reference_only).map(str::to_owned))
+}
+
+fn preferred_writing_hint(blocks: &[Value], reference_only: bool) -> Option<&str> {
+    let preferred_slots: &[&str] = if reference_only {
+        &["expression"]
+    } else {
+        &["construction", "expression"]
+    };
+    preferred_slots
+        .iter()
+        .filter_map(|slot| blocks.iter().find(|block| &block["slot"] == slot))
+        .filter_map(|block| block["fragments"].as_array())
+        .flatten()
+        .filter_map(|part| Some((part, part["text"].as_str()?)))
+        .min_by_key(|(part, _)| {
+            if part["claim_kind"] != "editorial_suggestion" {
+                2
+            } else if part["fragment_key"] == "transfer" {
+                0
+            } else {
+                1
+            }
+        })
+        .map(|(_, text)| text)
+}
+
 /// Authorizes the current proof before comparing its version.
 pub async fn evidence(
     viewer: &Viewer,
@@ -405,4 +451,39 @@ fn response(
         "changes":current.and_then(|p| p.changes.as_ref()),
         "allowed_actions":allowed_actions
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn writing_hint_prefers_projected_transfer_and_keeps_the_slot_fallback() {
+        let blocks = json!([
+            {"slot":"construction","fragments":[
+                {"fragment_key":"layout","claim_kind":"observed_fact","text":"原篇结构"}
+            ]},
+            {"slot":"expression","fragments":[
+                {"fragment_key":"reveal","claim_kind":"research_interpretation","text":"原篇的提示"},
+                {"fragment_key":"show","claim_kind":"observed_fact","text":"原图内容"},
+                {"fragment_key":"variant","claim_kind":"editorial_suggestion","text":"另一种写法"},
+                {"fragment_key":"transfer","claim_kind":"editorial_suggestion","text":"可迁移图序"},
+                {"fragment_key":"limits","claim_kind":"research_interpretation","text":"适用边界"}
+            ]}
+        ]);
+        let mut blocks = blocks.as_array().unwrap().clone();
+
+        assert_eq!(preferred_writing_hint(&blocks, true), Some("可迁移图序"));
+        assert_eq!(preferred_writing_hint(&blocks, false), Some("可迁移图序"));
+
+        // The projection omits fragments whose evidence is not currently visible.
+        blocks[1]["fragments"].as_array_mut().unwrap().remove(3);
+        assert_eq!(preferred_writing_hint(&blocks, true), Some("另一种写法"));
+        blocks[1]["fragments"].as_array_mut().unwrap().remove(2);
+        assert_eq!(preferred_writing_hint(&blocks, true), Some("原篇的提示"));
+        assert_eq!(preferred_writing_hint(&blocks, false), Some("原篇结构"));
+
+        blocks[0]["fragments"][0]["claim_kind"] = json!("editorial_suggestion");
+        assert_eq!(preferred_writing_hint(&blocks, true), Some("原篇的提示"));
+    }
 }

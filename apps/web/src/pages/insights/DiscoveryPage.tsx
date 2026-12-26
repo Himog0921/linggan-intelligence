@@ -17,6 +17,7 @@ import { Card, Moment, type Save } from './Notes';
 import { Original } from './Original';
 import { Overview } from './Overview';
 import { TopicBrowser } from './TopicBrowser';
+import { CurrentWriting, WritingEntryScope, WritingNavigation, WritingSelectionBar } from './WritingEntry';
 import { clearFilters, groupKeys, groups, isSaved, queryOf, viewOf, type Changes } from './model';
 import s from './Discovery.module.css';
 
@@ -32,7 +33,7 @@ function clearPrivateData(client: ReturnType<typeof useQueryClient>) {
   client.removeQueries({ queryKey: ['insights'], predicate: q => q.queryKey[1] !== 'domains' });
 }
 
-export function DiscoveryPage() {
+export function DiscoveryPage({ memberRef }: { memberRef?: string } = {}) {
   const [params, setParams] = useSearchParams();
   useEffect(() => { document.title = '每日发现 · 洞察'; }, []);
   const client = useQueryClient();
@@ -72,8 +73,13 @@ export function DiscoveryPage() {
           details?.querySelector('summary')?.focus();
           if (option?.ref !== d.ref) {
             const next = new URLSearchParams({ domain_ref: d.ref });
-            if (params.get('materials') === 'true') next.set('materials', 'true');
-            if (params.get('topics') === 'true') next.set('topics', 'true');
+            for (const key of ['materials', 'topics', 'bookmarked', 'writing_plan']) {
+              const value = params.get(key);
+              if (value) next.set(key, value);
+            }
+            if (params.get('writing_plan') && selected) {
+              next.set('writing_domain', params.get('writing_domain') || selected);
+            }
             setParams(next, { state: { changed: true } });
           }
         }}>{d.name}</button>)}
@@ -81,14 +87,16 @@ export function DiscoveryPage() {
   </DomainScopePicker>;
   return <AppShell active="insights" restrictedOps={!options.admin} boundaryLabel="小红书"
     contextBar={{ breadcrumb: <ContextBreadcrumb items={['洞察', picker]}/> }}>
-    {option ? <Discovery key={accessKey(options) + option.ref} domain={option.ref} options={options}/> :
+    {option ? <WritingEntryScope key={accessKey(options)} member={memberRef} domain={option.ref}>
+      <Discovery key={accessKey(options) + option.ref} domain={option.ref} options={options} showQuotes={!!memberRef}/>
+    </WritingEntryScope> :
       <EmptyState title={options.domains.length ? '当前领域不可用' : '暂无可见领域'}>
         {options.domains.length ? '请从上方选择有权查看的领域。' : '请联系管理员核对可见范围。'}
       </EmptyState>}
   </AppShell>;
 }
 
-function Discovery({ domain, options }: { domain: string; options: Scope }) {
+function Discovery({ domain, options, showQuotes }: { domain: string; options: Scope; showQuotes: boolean }) {
   const [params, setParams] = useSearchParams();
   const location = useLocation();
   const navigate = useNavigate();
@@ -103,7 +111,7 @@ function Discovery({ domain, options }: { domain: string; options: Scope }) {
   const query = queryOf(params, domain);
   const materials = params.get('materials') === 'true';
   const topics = params.get('topics') === 'true';
-  const saved = !materials && !topics && isSaved(params);
+  const saved = isSaved(params);
   const readingTop = useRef({ content: 0, document: 0 });
   const originalScroll = useRef<{ profile: string; top: number } | null>(null);
   const main = useRef<HTMLElement>(null);
@@ -126,6 +134,7 @@ function Discovery({ domain, options }: { domain: string; options: Scope }) {
     next.delete('overview');
     next.delete('materials');
     next.delete('topic');
+    next.delete('bookmarked');
     next.set('topics', 'true');
     if (profile) next.set('topic_profile', profile);
     else next.delete('topic_profile');
@@ -134,7 +143,7 @@ function Discovery({ domain, options }: { domain: string; options: Scope }) {
 
   function closeTopics() {
     if (topicReturn) void navigate(-1);
-    else update({ topics: null, topic: null, topic_profile: null });
+    else update({ topics: null, topic: null, topic_profile: null, bookmarked: null });
   }
 
   function topicNavigation(ref: string | null) {
@@ -168,23 +177,36 @@ function Discovery({ domain, options }: { domain: string; options: Scope }) {
           onClick={() => update({ ...clearFilters, materials: null, topics: null, topic: null, topic_profile: null, bookmarked: saved ? null : 'true', featured: null, view: 'all' })}>
           我的收藏
         </ActionButton>
-        <ActionButton aria-pressed={materials} variant={materials ? 'ink' : 'outline'}
-          onClick={() => update({ topics: null, topic: null, topic_profile: null, materials: materials ? null : 'true' })}>
+        <ActionButton aria-pressed={materials && !saved} variant={materials && !saved ? 'ink' : 'outline'}
+          onClick={() => update({ topics: null, topic: null, topic_profile: null, bookmarked: null, materials: materials && !saved ? null : 'true' })}>
           读者材料
         </ActionButton>
-        <ActionButton aria-pressed={topics} variant={topics ? 'ink' : 'outline'}
-          onClick={() => topics ? closeTopics() : openTopics()}>选题</ActionButton>
+        <ActionButton aria-pressed={topics && !saved} variant={topics && !saved ? 'ink' : 'outline'}
+          onClick={() => topics && !saved ? closeTopics() : openTopics()}>选题</ActionButton>
         <ActionButton onClick={() => update({ materials: null, topics: null, topic: null, topic_profile: null, overview: 'true' })} aria-haspopup="dialog">
           <IntelligenceIcon name="overview" size={16}/>数据概览
         </ActionButton>
+        <WritingNavigation/>
       </div>
+      <CurrentWriting/>
+      {saved && <nav className={s.collection} aria-label="收藏分类">
+        <ActionButton size="compact" aria-pressed={!materials && !topics}
+          variant={!materials && !topics ? 'ink' : 'outline'}
+          onClick={() => update({ materials: null, topics: null, topic: null, topic_profile: null })}>作品</ActionButton>
+        <ActionButton size="compact" aria-pressed={materials}
+          variant={materials ? 'ink' : 'outline'}
+          onClick={() => update({ materials: 'true', topics: null, topic: null, topic_profile: null })}>读者素材</ActionButton>
+        <ActionButton size="compact" aria-pressed={topics}
+          variant={topics ? 'ink' : 'outline'}
+          onClick={() => update({ materials: null, topics: 'true', topic: null, topic_profile: null })}>选题</ActionButton>
+      </nav>}
       {location.state?.changed && <InlineNotice>已切换领域，筛选和排序已重置。</InlineNotice>}
       {denied ? <InlineNotice action={api.status(denied) === 401 ? <a href="/login">重新登录</a>
         : <ActionButton onClick={() => { update({}, true); setDenied(null); }}>刷新当前范围</ActionButton>}>
         当前访问权限已经变化，已停止展示旧内容。
       </InlineNotice> : <>
         {topics && <PanelLoadBoundary panelName="选题" resetKey={domain}>
-          <TopicBrowser domain={domain} profile={topicProfile} selected={topic}
+          <TopicBrowser key={String(saved)} domain={domain} profile={topicProfile} selected={topic} collection={saved}
             openTopic={topicNavigation}
             closeTopic={() => topicNavigation(null)}
             browseAll={() => {
@@ -197,19 +219,21 @@ function Discovery({ domain, options }: { domain: string; options: Scope }) {
             openSource={openTopicSource} lost={setDenied}/>
         </PanelLoadBoundary>}
         <Feed key={domain + generation} query={query} generation={generation}
-          domain={domain} admin={options.admin} materials={materials && !topics} visible={!topics} update={update}
+          domain={domain} admin={options.admin} materials={materials && !topics} collection={saved}
+          showQuotes={showQuotes && !saved} visible={!topics} update={update}
           lost={setDenied} reload={() => reload(n => n + 1)} openTopics={openTopics}
           restoreReadingAt={() => !topics && originalScroll.current?.profile === params.get('note') ? originalScroll.current.top : undefined}
           clearReadingAt={() => { if (!topics) originalScroll.current = null; }}/>
+        <WritingSelectionBar/>
       </>}
     </div>
   </main>;
 }
 
-function Feed({ domain, admin, materials, visible, query, generation, update, reload, lost,
+function Feed({ domain, admin, materials, collection, showQuotes, visible, query, generation, update, reload, lost,
   openTopics, restoreReadingAt, clearReadingAt }: {
   generation: number; lost: (error: Error) => void;
-  domain: string; admin: boolean; materials: boolean; visible: boolean; query: string;
+  domain: string; admin: boolean; materials: boolean; collection: boolean; showQuotes: boolean; visible: boolean; query: string;
   update: (changes: Changes, replace?: boolean) => void; reload: () => void;
   openTopics: (profile: string, readingAt: number) => void;
   restoreReadingAt: () => number | undefined; clearReadingAt: () => void;
@@ -291,6 +315,7 @@ function Feed({ domain, admin, materials, visible, query, generation, update, re
           });
         }
         patch(ref, { bookmarked: marked }, remove);
+        void client.invalidateQueries({ queryKey: ['insights', 'feed'], refetchType: 'none' });
       } catch (reason) {
         if (reason instanceof Error && api.revoked(reason)) lost(reason);
         else { patch(ref, { bookmarked: note.bookmarked }); setError({ note, reason }); }
@@ -339,7 +364,7 @@ function Feed({ domain, admin, materials, visible, query, generation, update, re
   const expired = api.status(feed.error) === 409 || (api.status(feed.error) === 422 && feed.isFetchNextPageError);
   const invalid = !expired && api.status(feed.error) === 422;
   return <>
-    {visible && (materials ? <MaterialBrowser domain={domain} lost={lost} openSource={open}/> : <>
+    {visible && (materials ? <MaterialBrowser key={String(collection)} domain={domain} lost={lost} openSource={open} collection={collection}/> : <>
       <div className={s.asOf}>
         <span>{saved ? '收藏 · ' : ''}{viewOf(params) === 'cross' ? '其他可见领域' : viewOf(params) === 'all' ? '授权范围' : '当前领域'}</span>
         {first ? <span>截至 <Moment at={first.asOf}/></span> : <span>正在核对数据时间</span>}
@@ -351,6 +376,8 @@ function Feed({ domain, admin, materials, visible, query, generation, update, re
       {probe.error && <InlineNotice action={<ActionButton size="compact" onClick={() => void check()}>重试</ActionButton>}>
         暂时无法检查更新，保留上次读取的作品。
       </InlineNotice>}
+      {showQuotes && !overview && <MaterialBrowser domain={domain} lost={lost} openSource={open} preview more={() =>
+        update({ materials: 'true', bookmarked: null, topics: null, topic: null, topic_profile: null })}/>}
       {!id && feedback}
       {feed.isPending || first?.building ? <>
         <p role="status">{first?.building ? '正在建立每日发现 ' + (first.progress || '') : '正在加载作品…'}</p>

@@ -25,6 +25,7 @@ use uuid::Uuid;
 
 mod editorial;
 mod research;
+mod writing_plans;
 
 type Params = BTreeMap<String, String>;
 type Reply = Result<Response, Failure>;
@@ -136,6 +137,7 @@ pub(super) fn member_path(m: &Method, path: &str) -> bool {
             | ["semantic", "summary"]
             | ["discovery", "notes"],
         ) => true,
+        (&Method::GET | &Method::POST, ["writing-plans"]) => true,
         (&Method::GET, ["discovery", "notes", id] | ["discovery", "notes", id, "research"])
         | (&Method::PUT | &Method::DELETE, ["discovery", "notes", id, "bookmark"])
         | (&Method::GET | &Method::PUT, ["domains", id, "research-policy"])
@@ -148,7 +150,7 @@ pub(super) fn member_path(m: &Method, path: &str) -> bool {
             | ["topics", id, "evidence"]
             | ["questions", id, "coverage"],
         )
-        | (&Method::GET | &Method::PUT, ["selections", id])
+        | (&Method::GET | &Method::PUT, ["selections" | "writing-plans", id])
         | (&Method::PUT | &Method::DELETE, ["topics", id, "bookmark"])
         | (
             &Method::POST,
@@ -174,6 +176,7 @@ pub(super) fn routes(state: &LocalWebState) -> Router<LocalWebState> {
             get(|| async { Redirect::temporary("/insights/discovery") }),
         )
         .merge(editorial::routes())
+        .merge(writing_plans::routes())
         .route("/api/insights/domains", get(domains))
         .route("/api/insights/materials", get(research::materials))
         .route("/api/insights/materials/{id}", get(research::material))

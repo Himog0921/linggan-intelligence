@@ -1,6 +1,6 @@
 use super::*;
 
-async fn call(
+pub(super) async fn call(
     t: &Proof,
     user: &str,
     method: &str,
@@ -41,7 +41,7 @@ async fn call(
     serde_json::from_slice(&bytes).unwrap()
 }
 
-async fn topic(t: &Proof, decision: &str) -> (String, Value) {
+pub(super) async fn topic(t: &Proof, decision: &str) -> (String, Value) {
     let data = call(
         t,
         &t.reader,

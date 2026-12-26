@@ -65,7 +65,8 @@ const selection = {
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
-function mount(start: string, route: (url: string, init: RequestInit) => Response | undefined = () => undefined) {
+function mount(start: string, route: (url: string, init: RequestInit) => Response | undefined = () => undefined,
+  withWriting = false) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const send = vi.fn(async (url: string, init: RequestInit) => route(url, init) ?? (() => {
     if (url === '/api/local/auth/session') return json({ member: { ref: member } });
@@ -79,7 +80,7 @@ function mount(start: string, route: (url: string, init: RequestInit) => Respons
   })());
   vi.stubGlobal('fetch', send);
   render(<QueryClientProvider client={client}>
-    <MemoryRouter initialEntries={['/insights/discovery?domain_ref=' + domain + start]}><DiscoveryPage/></MemoryRouter>
+    <MemoryRouter initialEntries={['/insights/discovery?domain_ref=' + domain + start]}><DiscoveryPage memberRef={withWriting ? member : undefined}/></MemoryRouter>
   </QueryClientProvider>);
   return { client, send };
 }
@@ -254,4 +255,33 @@ it('共享写案更新后保留个人旧版本，用户可以只采纳受到影�
     version: 2,
     items: [pin, { ...pin, fragment_key: 'title-base', slot_key: 'title' }],
   }));
+});
+
+it('选题的当前讲法片段可放入私有写案，使用实际版本和具体片段', async () => {
+  const created = vi.fn();
+  const { send } = mount('&topics=true&topic=' + topic, (url, init) => {
+    if (url !== '/api/insights/writing-plans' || init.method !== 'POST') return;
+    const body = JSON.parse(String(init.body));
+    created(body);
+    return json({ plan_ref: body.plan_ref, title: body.title, domain_ref: domain, revision: 1,
+      updated_at: '2026-12-26T00:00:00Z', document: body.document,
+      sources: body.document.materials.map((item: { id: string }) => ({
+        material_id: item.id, state: 'available', title: '写作时间段', text: fragments[0]!.text, profile_ref: profile,
+      })),
+    });
+  }, true);
+  fireEvent.click(await screen.findByRole('button', { name: '打开个人组合' }));
+  fireEvent.click(await screen.findByRole('button', { name: '选用讲法《' + angle + '》' }));
+  const item = screen.getByRole('heading', { name: '场景 · 写作时间段' }).closest('li')!;
+  fireEvent.click(within(item).getByText('回查这项材料'));
+  expect(within(item).getByText(proof.quote)).toBeVisible();
+  fireEvent.click(within(item).getByRole('button', { name: '选这段写法' }));
+  fireEvent.click(await screen.findByRole('button', { name: '开始写' }));
+  fireEvent.click(screen.getByRole('button', { name: decision }));
+  fireEvent.click(screen.getByRole('button', { name: '打开新写案' }));
+  await waitFor(() => expect(created).toHaveBeenCalled());
+  expect(created.mock.calls[0]![0]).toMatchObject({ title: decision, document: {
+    materials: [{ source: { kind: 'selection_fragment', topic_ref: topic, ...pin }, usage: 'candidate' }],
+  } });
+  expect(send.mock.calls.some(([url, init]) => url.includes('/selections/') && init.method !== 'GET')).toBe(false);
 });

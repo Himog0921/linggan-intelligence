@@ -11,6 +11,7 @@ import { covers, diagnoses, events, external, hooks, label, pct, performance, qu
 import { Bookmark, Drawer, Frame, Judgment, Metrics, Moment, type Save } from './Notes';
 import { ResearchSection } from './ResearchSection';
 import { MaterialSection } from './Materials';
+import { CurrentWriting, PickWork, WritingSelectionBar } from './WritingEntry';
 import s from './Discovery.module.css';
 
 function Gallery({ note }: { note: api.Detail }) {
@@ -195,6 +196,9 @@ export function Original({ id, domain, evaluation, save, feedback, close, lost, 
       action={<ActionButton onClick={() => void query.refetch()}>重试</ActionButton>}>
       {note && <>
         <Reading note={note}/>
+        <CurrentWriting/>
+        {!query.isError && <PickWork note={note}/>}
+        <WritingSelectionBar insideOriginal/>
         {openTopics && <ActionButton onClick={event => {
           const reading = event.currentTarget.closest('.' + s.content);
           openTopics(note.ref, reading?.scrollTop ?? 0);

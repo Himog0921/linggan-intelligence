@@ -1,0 +1,80 @@
+.link {
+  padding: var(--lgi-space-2);
+  color: var(--lgi-ink);
+  font-weight: var(--lgi-weight-semibold);
+  text-underline-offset: var(--lgi-space-1);
+}
+.current, .selectionActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--lgi-space-2) var(--lgi-space-4);
+}
+.current {
+  margin-block: var(--lgi-space-3);
+  padding: var(--lgi-space-2) var(--lgi-space-3);
+  background: var(--lgi-canvas-low);
+  overflow-wrap: anywhere;
+}
+.selectionBar, .inlineSelection {
+  padding: var(--lgi-space-3);
+  border: var(--lgi-action-border-width) solid var(--lgi-border);
+  background: var(--lgi-canvas);
+}
+.selectionBar {
+  position: fixed;
+  inset-inline: var(--lgi-space-4);
+  margin-inline: auto;
+  width: fit-content;
+  max-width: min(calc(100% - var(--lgi-space-8)), var(--lgi-page-max-workbench));
+  max-height: 76dvh;
+  box-sizing: border-box;
+  overflow: auto;
+  box-shadow: var(--lgi-shadow-overlay);
+  z-index: var(--lgi-z-sticky);
+  bottom: var(--lgi-space-3);
+}
+.inlineSelection { margin-block: var(--lgi-space-4); }
+.selected, .plans {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--lgi-space-2);
+  margin: var(--lgi-space-2) 0 0;
+  padding: 0;
+  list-style: none;
+}
+.selected li {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: var(--lgi-space-1);
+  padding: 0 var(--lgi-space-2);
+  background: var(--lgi-canvas-low);
+}
+.selected li span {
+  max-width: 18ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.titleChooser { display: grid; justify-items: start; gap: var(--lgi-space-2); margin-top: var(--lgi-space-3); }
+.titleChooser h2, .titleChooser p { margin: 0; }
+.titleChooser input {
+  width: 100%; box-sizing: border-box; min-width: 0;
+  padding: var(--lgi-space-2);
+  border: var(--lgi-action-border-width) solid var(--lgi-border);
+  background: var(--lgi-canvas);
+  color: var(--lgi-ink);
+  font: inherit;
+}
+
+.selectionBar:has(.titleChooser), .selectionBar:has(.plans) { width: var(--lgi-cr-inspector-width); }
+.titleChooser button, .plans button { white-space: normal; height: auto; text-align: left; overflow-wrap: anywhere; }
+.titleChooser, .titleChooser > * { max-width: 100%; min-width: 0; }
+@media (max-width: 820px) {
+  .selectionBar { inset-inline: var(--lgi-space-2); max-width: calc(100% - var(--lgi-space-4)); bottom: max(var(--lgi-space-2), env(safe-area-inset-bottom)); padding: var(--lgi-space-2); }
+  .selectionActions { gap: var(--lgi-space-1); }
+  .selectionBar .selectionActions { justify-content: center; }
+}

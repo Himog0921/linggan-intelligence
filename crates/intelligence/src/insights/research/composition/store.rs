@@ -63,6 +63,41 @@ async fn lock(conn: &mut PgConnection, viewer: &Viewer, topic: Uuid) -> sqlx::Re
     .await
 }
 
+pub(in crate::insights::research) async fn writing_fragments(
+    conn: &mut PgConnection,
+    viewer: &Viewer,
+    topic: Uuid,
+    writing_domain: Uuid,
+    pins: &[Pin],
+    existing: &[Pin],
+) -> Result<(Uuid, Vec<Option<plans::WritingFragment>>)> {
+    let (_, saved) = snapshot(conn, viewer, topic).await?;
+    let can_use_history = |pin: &Pin| {
+        existing
+            .iter()
+            .chain(&saved)
+            .any(|old| old.same_fragment(pin))
+    };
+    let historical: Vec<_> = pins
+        .iter()
+        .filter(|pin| can_use_history(pin))
+        .cloned()
+        .collect();
+    let catalog = plans::load(conn, viewer, topic, &historical).await?;
+    Ok((
+        catalog.domain,
+        pins.iter()
+            .map(|pin| {
+                catalog.writing_fragment(
+                    pin,
+                    can_use_history(pin),
+                    catalog.domain == writing_domain,
+                )
+            })
+            .collect(),
+    ))
+}
+
 pub async fn get(viewer: &Viewer, topic: Uuid) -> Result<Value> {
     let mut tx = viewer.db.pool().begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")

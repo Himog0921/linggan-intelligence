@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useState } from 'react';
+import { useContext, useId, useLayoutEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ActionButton } from '../../shared/ActionButton';
 import { ActionFeedback } from '../../shared/ActionFeedback';
@@ -11,6 +11,9 @@ import {
   type SelectionInput, type SelectionPlan,
 } from './selectionsApi';
 import type { TopicDetail } from './topicsApi';
+import type { Picked } from '../writing/api';
+import { WritingEntryContext } from './writingEntryContext';
+import { PickWritingSource } from './WritingEntry';
 import s from './TopicBrowser.module.css';
 
 const slots = {
@@ -52,13 +55,13 @@ export function TopicSelection(props: Props) {
   const id = useId();
   return <section className={s.panel} aria-labelledby={id + '-title'}>
     <header className={s.sectionHeading}>
-      <h3 id={id + '-title'}>本篇材料</h3>
+      <h3 id={id + '-title'}>{props.topic.onHold ? '本篇材料' : '从这道选题开始写'}</h3>
       <ActionButton size="compact" aria-expanded={!!open} aria-controls={id} onClick={() => setOpen(value => !value)}>
         {open ? '收起个人组合' : '打开个人组合'}
       </ActionButton>
     </header>
     {!open && <p className={s.muted}>{props.topic.onHold ? '现有讲法暂缓使用。可核对已有组合，查看上方的复看条件。' :
-        '选一套讲法，替换本篇使用的场景、原话、标题或图。'}</p>}
+        '选一套讲法，整套开写或只拿几段。'}</p>}
     <div id={id} hidden={!open}>
       {open !== null && <SelectionEditor {...props}/>}
     </div>
@@ -67,6 +70,7 @@ export function TopicSelection(props: Props) {
 
 function SelectionEditor({ topic, member, openSource, onLost }: Props) {
   const client = useQueryClient();
+  const writing = useContext(WritingEntryContext);
   const key = ['insights', 'selections', member, topic.domain, topic.ref] as const;
   const [draft, setDraft] = useState<Draft | null>(null);
   const [conflictVersion, setConflictVersion] = useState<number | null>(null);
@@ -116,6 +120,16 @@ function SelectionEditor({ topic, member, openSource, onLost }: Props) {
   const sendable = current.items.every(item => describeItem(item, data).available ||
     data.items.some(saved => sameFragment(saved, item)));
 
+  const picked = current.items.flatMap((item): Picked[] => {
+    const part = describeItem(item, data);
+    if (!part.available || !part.text || !part.fragment) return [];
+    return [{
+      source: { kind: 'selection_fragment', topic_ref: topic.ref, plan_ref: item.plan_ref, revision_ref: item.revision_ref,
+        fragment_key: item.fragment_key, slot_key: item.slot_key },
+      label: part.title ?? slotName(item.slot_key) ?? '讲法片段', domain: topic.domain,
+      expressionOnly: !part.evidence.some(evidence => evidence.role === 'support'),
+    }];
+  });
   function update(value: Draft) {
     setReceipt(null);
     save.reset();
@@ -182,9 +196,16 @@ function SelectionEditor({ topic, member, openSource, onLost }: Props) {
     {(current.items.length > 0 || plan) && <fieldset disabled={!canSave || save.isPending || conflict}
       className={s.editor}>
       <legend>我的组合</legend>
+      {writing && writing.targetDomain === topic.domain && !topic.onHold && picked.length > 0 && <>
+        <ActionButton variant="ink" busy={writing.busy} onClick={() => void writing.enter(topic.decision.slice(0, 200), undefined, picked)}>
+          用这 {picked.length} 项开新写案
+        </ActionButton>
+        {picked.length !== current.items.length && <p>待核对的片段留在当前组合里。</p>}
+        {!!writing.error && <InlineNotice tone="error">{failure(writing.error)}</InlineNotice>}
+      </>}
       <ol className={s.selectionItems}>
         {current.items.map((item, index) => <SelectionLine key={JSON.stringify([item.plan_ref, item.revision_ref, item.slot_key, item.fragment_key])}
-          data={data} item={item} openSource={openSource} plan={plan} index={index} size={current.items.length}
+          topic={topic} data={data} item={item} openSource={openSource} plan={plan} index={index} size={current.items.length}
           items={current.items} move={move} replace={value => update({
             ...current, items: current.items.map((existing, at) => at === index ? value : existing),
           })} remove={() => update({ ...current, items: current.items.filter((_, at) => at !== index) })}/>)}
@@ -248,8 +269,8 @@ function CompareItems({ title, version, items, data }: {
   </section>;
 }
 
-function SelectionLine({ item, index, size, plan, data, items, openSource, move, replace, remove }: {
-  item: SelectionInput; index: number; size: number; items: SelectionInput[];
+function SelectionLine({ topic, item, index, size, plan, data, items, openSource, move, replace, remove }: {
+  topic: TopicDetail; item: SelectionInput; index: number; size: number; items: SelectionInput[];
   plan: SelectionPlan | undefined; data: Selection; openSource: (profile: string) => void;
   move: (from: number, to: number) => void; replace: (item: SelectionInput) => void; remove: () => void;
 }) {
@@ -267,6 +288,13 @@ function SelectionLine({ item, index, size, plan, data, items, openSource, move,
         <ActionButton size="compact" variant="quiet" onClick={remove}>移除</ActionButton>
       </div>
     </header>
+    {current.available && current.text && !topic.onHold && <PickWritingSource item={{
+      source: { kind: 'selection_fragment', topic_ref: topic.ref, plan_ref: item.plan_ref, revision_ref: item.revision_ref,
+        fragment_key: item.fragment_key, slot_key: item.slot_key },
+      label: current.title ?? '讲法片段', domain: topic.domain,
+      expressionOnly: !current.evidence.some(evidence => evidence.role === 'support'),
+      topicHints: [{ ref: topic.ref, decision: topic.decision }],
+    }} label="选这段写法" selectedLabel="已选这段" referenceLabel="选为参考"/>}
     {current.text ? <p>{current.text}</p> : <p className={s.muted}>这一处的来源待核或已不可用。</p>}
     {!!current.evidence.length && <details className={s.subsection}>
       <summary>回查这项材料</summary>

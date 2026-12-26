@@ -1,5 +1,6 @@
-import { useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useContext, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type InfiniteData } from '@tanstack/react-query';
+import { Link } from 'react-router';
 import { useTeamSession } from '../../app/useTeamSession';
 import { ActionButton } from '../../shared/ActionButton';
 import { decode, obj, str } from '../../shared/decode';
@@ -7,6 +8,7 @@ import { FindField, type FindFieldHandle } from '../../shared/FindField';
 import { InlineNotice } from '../../shared/InlineNotice';
 import { IntelligenceIcon } from '../../shared/IntelligenceIcon';
 import { SelectField } from '../../shared/SelectField';
+import { readTopics } from './topicsApi';
 import { status } from './api';
 import { label, quantity } from './model';
 import { Moment } from './Notes';
@@ -15,6 +17,8 @@ import {
   type MaterialCoverage, type MaterialEpisode, type MaterialFilters, type MaterialScope, type MaterialSearchField, type ReaderMaterial,
 } from './materialsApi';
 import { ConfirmTopic } from './ConfirmTopic';
+import { PickWritingSource } from './WritingEntry';
+import { WritingEntryContext } from './writingEntryContext';
 import s from './Materials.module.css';
 
 const emptyFilters: MaterialFilters = { q: '', field: '', bookmarked: false, counter: false };
@@ -28,6 +32,7 @@ type MaterialProps = MaterialScope & {
   lost: (error: Error) => void;
   openSource: (profile: string) => void;
   escapeRef?: RefObject<(() => boolean) | null>;
+  collection?: boolean; preview?: boolean; more?: () => void;
 };
 type MaterialPage = Awaited<ReturnType<typeof readMaterialPage>>;
 type Picked = { item: ReaderMaterial; trigger: HTMLButtonElement };
@@ -64,8 +69,11 @@ export function MaterialBrowser(props: MaterialProps) {
     if (session.error && status(session.error) === 401) lost(session.error);
   }, [session.error, lost]);
 
-  return <section className={[s.surface, profile ? '' : s.library].filter(Boolean).join(' ')} aria-labelledby={section}>
-    {profile ? <h4 id={section}>这篇作品的读者材料</h4> : <h2 id={section}>读者材料</h2>}
+  return <section className={[s.surface, profile ? '' : s.library, props.preview ? s.preview : ''].filter(Boolean).join(' ')} aria-labelledby={section}>
+    {profile ? <h4 id={section}>这篇作品的读者材料</h4> : <header className={s.previewHeading}>
+      <h2 id={section}>{props.preview ? '读者原话' : '读者材料'}</h2>
+      {props.more && <ActionButton size="compact" variant="quiet" onClick={props.more}>查看更多原话</ActionButton>}
+    </header>}
     {session.isPending ? <p role="status" className={s.muted}>正在核对材料访问权限…</p>
       : member ? <MaterialResults key={JSON.stringify([member, domain, profile])}
         {...props} member={member.ref} canConfirm={member.canConfirm} verifying={session.isFetching} verifiedAt={session.dataUpdatedAt}/>
@@ -88,17 +96,17 @@ function Coverage({ coverage }: { coverage: MaterialCoverage | null }) {
   </details>;
 }
 
-function MaterialResults({ domain, profile, lost, openSource, escapeRef, member, canConfirm, verifying, verifiedAt }:
+function MaterialResults({ domain, profile, lost, openSource, escapeRef, collection = false, preview = false, member, canConfirm, verifying, verifiedAt }:
   MaterialProps & { member: string; canConfirm: boolean; verifying: boolean; verifiedAt: number }) {
   const [field, setField] = useState<MaterialSearchField>('');
-  const [filters, setFilters] = useState(emptyFilters);
+  const [filters, setFilters] = useState(() => ({ ...emptyFilters, bookmarked: collection }));
   const [picked, pick] = useState<Picked | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [blocked, block] = useState<string | null>(null);
   const client = useQueryClient();
   const scope = { domain, profile };
   const browserKey = ['insights', 'materials', member] as const;
-  const key = [...browserKey, domain, profile, filters] as const;
+  const key = [...browserKey, domain, profile, filters, preview] as const;
   const input = useRef<FindFieldHandle>(null);
   const query = useInfiniteQuery({
     queryKey: key, queryFn: ({ pageParam, signal }) => readMaterialPage(scope, filters, pageParam, signal),
@@ -118,7 +126,9 @@ function MaterialResults({ domain, profile, lost, openSource, escapeRef, member,
   const code = status(query.error);
   const invalidPage = [401, 403, 404, 409, 422].some(value => value === code);
   const canRead = !!response && !checking && (!query.isError || (query.isFetchNextPageError && !invalidPage));
-  const items = canRead ? response.pages.flatMap(page => page.items) : [];
+  const loaded = canRead ? response.pages.flatMap(page => page.items) : [];
+  const primary = preview ? loaded.filter((m,i) => loaded.findIndex(v => v.profile === m.profile) === i) : [];
+  const items = preview ? [...primary, ...loaded.filter(m => !primary.includes(m))].slice(0,3) : loaded;
   const current = picked && items.find(item => item.ref === picked.item.ref && item.revision === picked.item.revision);
   const active = current && current.ref !== blocked ? current : null;
   const stale = canRead && picked && !current;
@@ -207,6 +217,7 @@ function MaterialResults({ domain, profile, lost, openSource, escapeRef, member,
   }
 
   return <>
+    {!preview && <>
     <FindField className={s.search} label="查找评论材料" placeholder="输入关键词"
       value={filters.q} onCommit={q => apply({ q, field })} trigger="submit" maxLength={200}
       disabled={bookmark.isPending} handle={input} submitLabel="查找" clearLabel="清除查找"
@@ -215,9 +226,10 @@ function MaterialResults({ domain, profile, lost, openSource, escapeRef, member,
     <div className={s.actions}>
       <ActionButton size="compact" variant={filters.counter ? 'ink' : 'outline'}
         disabled={bookmark.isPending} aria-pressed={filters.counter} onClick={() => apply({ counter: !filters.counter })}>找相反情况</ActionButton>
-      <ActionButton size="compact" variant={filters.bookmarked ? 'ink' : 'outline'}
-        disabled={bookmark.isPending} aria-pressed={filters.bookmarked} onClick={() => apply({ bookmarked: !filters.bookmarked })}>本人材料收藏</ActionButton>
+      {!collection && <ActionButton size="compact" variant={filters.bookmarked ? 'ink' : 'outline'}
+        disabled={bookmark.isPending} aria-pressed={filters.bookmarked} onClick={() => apply({ bookmarked: !filters.bookmarked })}>本人材料收藏</ActionButton>}
     </div>
+    </>}
     {notice && <InlineNotice action={bookmark.isError && ![401, 403, 404, 409].some(value => status(bookmark.error) === value)
       ? <ActionButton size="compact" onClick={() => { bookmark.reset(); void refetch(); }}>刷新材料</ActionButton> : undefined}>{notice}</InlineNotice>}
     {stale && <InlineNotice>材料已变化，请从当前结果重新打开可用材料。</InlineNotice>}
@@ -234,23 +246,23 @@ function MaterialResults({ domain, profile, lost, openSource, escapeRef, member,
       {code === 409 || code === 422 ? '查找范围或当前版本已变化，请刷新首屏。' : '暂时无法读取材料，请重试。'}
     </InlineNotice>}
     {canRead && <>
-      <Coverage coverage={response.pages[0]?.coverage ?? null}/>
+      {!preview && <Coverage coverage={response.pages[0]?.coverage ?? null}/>}
       {items.length === 0 && !query.hasNextPage && <p className={s.muted} role="status">
         {filters.bookmarked ? '当前范围没有可查看的本人材料收藏。'
           : filters.counter ? '当前范围未找到可查看的相反情况。'
             : '当前范围未找到可查看的读者材料。'}
       </p>}
-      <ul className={s.list}>
+      <ul className={preview ? s.previewList : s.list}>
         {items.filter(item => item.ref !== blocked).map(item => <li key={item.ref}>
           <MaterialCard item={item} active={item === active} saving={bookmark.isPending}
             open={event => { setNotice(null); pick({ item, trigger: event }); }} close={hideSelection}
             onBookmark={() => save(item)} openSource={profile === item.profile ? undefined : openSource}>
             {item === active && <MaterialDetail key={item.ref + item.revision} member={member} canConfirm={canConfirm} item={item}
-              findUses={findUses} saving={bookmark.isPending} unavailable={error => rejectItem(error, item)}/>}
+              findUses={preview ? undefined : findUses} saving={bookmark.isPending} unavailable={error => rejectItem(error, item)}/>}
           </MaterialCard>
         </li>)}
       </ul>
-      {query.hasNextPage && !query.isFetchNextPageError && <ActionButton size="compact" busy={query.isFetchingNextPage}
+      {!preview && query.hasNextPage && !query.isFetchNextPageError && <ActionButton size="compact" busy={query.isFetchingNextPage}
         onClick={() => void query.fetchNextPage()}>继续加载材料</ActionButton>}
     </>}
   </>;
@@ -272,12 +284,22 @@ function MaterialCard({ item, active, saving, open, close, onBookmark, openSourc
         onClick={event => active ? close() : open(event.currentTarget)}>
         {active ? '收起经历与原声' : '看完整经历与原声'}
       </ActionButton>
+      {!active && item.quotes[0] && <QuotePick item={item} quote={item.quotes[0]}/>}
       {item.quotes.length > 0 && <ActionButton size="compact" variant="quiet" aria-pressed={item.bookmarked}
+        title={item.bookmarked ? '取消收藏这份素材' : '收藏这份素材'}
         disabled={saving} onClick={onBookmark}>{item.bookmarked ? '取消留句' : '留这句'}</ActionButton>}
       {openSource && <ActionButton size="compact" variant="quiet" onClick={() => openSource(item.profile)}>查看来源作品</ActionButton>}
     </div>
     <div id={id} hidden={!active}>{children}</div>
   </article>;
+}
+
+function QuotePick({ item, quote }: { item: ReaderMaterial; quote: ReaderMaterial['quotes'][number] }) {
+  return <PickWritingSource item={{
+    source: { kind: 'reader_quote', material_ref: item.ref, revision_ref: item.revision, evidence_ref: quote.ref },
+    label: Array.from(quote.text).slice(0, 45).join(''), domain: item.domain,
+    topicHints: item.uses.flatMap(use => use.topic && use.decision ? [{ ref: use.topic, decision: use.decision }] : []),
+  }} label="选这句原话" selectedLabel="已选这句"/>;
 }
 
 function EpisodeFields({ episode, includeUnknown = false }: { episode: MaterialEpisode; includeUnknown?: boolean }) {
@@ -296,7 +318,7 @@ function EpisodeFields({ episode, includeUnknown = false }: { episode: MaterialE
 
 function MaterialDetail({ item, member, unavailable, findUses, saving, canConfirm }: {
   canConfirm: boolean;
-  item: ReaderMaterial; member: string; saving: boolean; unavailable: (error: Error) => void; findUses: (quote: string) => void;
+  item: ReaderMaterial; member: string; saving: boolean; unavailable: (error: Error) => void; findUses?: (quote: string) => void;
 }) {
   const focus = useRef<HTMLHeadingElement>(null);
   useLayoutEffect(() => { focus.current?.focus(); }, []);
@@ -314,6 +336,13 @@ function MaterialDetail({ item, member, unavailable, findUses, saving, canConfir
 
   const detail = query.isSuccess ? query.data : null;
   const firstQuote = detail?.quotes[0]?.text;
+  const writing = useContext(WritingEntryContext);
+  const related = useQuery({
+    queryKey: ['insights', 'material-topics', member, item.domain, item.profile],
+    queryFn: ({ signal }) => readTopics({ domain: item.domain, profile: item.profile }, false, null, signal),
+    enabled: !!writing && !!detail?.uses.some(use => use.topic),
+    staleTime: 60000, retry: false, refetchOnWindowFocus: false,
+  });
   return <section className={s.detail}>
     <h5 tabIndex={-1} ref={focus}>完整经历与原声</h5>
     {query.isPending && <p className={s.muted} role="status">正在核对原话与经历…</p>}
@@ -336,6 +365,7 @@ function MaterialDetail({ item, member, unavailable, findUses, saving, canConfir
         {detail.quotes.length > 0 && <ol className={s.evidenceList}>
           {detail.quotes.map((quote, i) => <li key={quote.ref + i}>
             <blockquote className={s.quote}>{quote.text}</blockquote>
+            <QuotePick item={detail} quote={quote}/>
             {quote.context && <p className={s.context}><strong>必要语境</strong> · {quote.context}</p>}
             {(quote.scene || quote.trigger || quote.action || quote.condition || quote.turn || quote.outcome || quote.occurredAt) &&
               <dl className={s.facts}><EpisodeFields episode={quote}/></dl>}
@@ -353,12 +383,21 @@ function MaterialDetail({ item, member, unavailable, findUses, saving, canConfir
       </section>
       {detail.uses.some(use => use.topic) && <section>
         <h5>引用这条材料的选题</h5>
-        {detail.uses.map((use, index) => use.topic && index === detail.uses.findIndex(item => item.topic === use.topic) && <p key={use.topic}>
-          <a className={s.relatedTopic} target="_blank" rel="noopener noreferrer"
-            href={`/insights/discovery?domain_ref=${detail.domain}&topics=true&topic=${use.topic}`}>
-            {use.decision} · 查看讲法与组合
-          </a>
-        </p>)}
+        {detail.uses.map((use, index) => {
+          if (!use.topic || index !== detail.uses.findIndex(item => item.topic === use.topic)) return null;
+          const params = new URLSearchParams({ domain_ref: detail.domain, topics: 'true', topic: use.topic });
+          if (writing?.selection.active) {
+            params.set('writing_plan', writing.selection.active);
+            params.set('writing_domain', writing.targetDomain);
+          }
+          const href = '/insights/discovery?' + params;
+          const known = related.data?.items.find(topic => topic.ref === use.topic);
+          const state = !known ? '查看进度' : known.status === 'archived' ? '已归档' : known.onHold ? '暂缓动笔' : '可选讲法';
+          return <p key={use.topic}>{writing && <strong>{state} · </strong>}{writing
+            ? <Link className={s.relatedTopic} to={href} state={{ topicReturn: true }}>{use.decision} · 查看讲法与组合</Link>
+            : <a className={s.relatedTopic} target="_blank" rel="noopener noreferrer" href={href}>{use.decision} · 查看讲法与组合</a>}
+          </p>;
+        })}
       </section>}
       {canConfirm && !detail.counter && detail.quotes.length > 0 &&
         <ConfirmTopic item={detail} unavailable={unavailable}/>}
@@ -372,7 +411,7 @@ function MaterialDetail({ item, member, unavailable, findUses, saving, canConfir
               {use.limits && <p><strong>使用边界</strong> · {use.limits}</p>}
             </li>)}
           </ul>}
-          {firstQuote && <ActionButton size="compact" variant="quiet" disabled={saving}
+          {firstQuote && findUses && <ActionButton size="compact" variant="quiet" disabled={saving}
             onClick={() => findUses(Array.from(firstQuote).slice(0, 200).join(''))}>用这句查找材料</ActionButton>}
         </details>
       </section>

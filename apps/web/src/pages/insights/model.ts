@@ -81,7 +81,7 @@ export function sortOptions(params: URLSearchParams) {
 export function queryOf(params: URLSearchParams, domain: string) {
   const view = viewOf(params);
   const query = new URLSearchParams({
-    domain_ref: domain, scope: view === 'peers' || view === 'team' ? 'current' : 'authorized',
+    domain_ref: domain, scope: view === 'peers' || view === 'team' || (view === 'all' && isSaved(params)) ? 'current' : 'authorized',
     source_kind: view === 'team' ? 'own_publication' : view === 'all' ? 'all' : 'external_material',
     featured: String(featured(params)), sort: params.get('sort') || 'event',
   });

@@ -72,6 +72,7 @@ export function TopicReview({ topic, member, mark, marking, notice, openSource, 
       </dl>
       {notice && <InlineNotice>{notice}</InlineNotice>}
     </header>
+    <TopicSelection topic={topic} member={member} openSource={openSource} onLost={onLost}/>
     {!!topic.changes.length && <section className={s.panel}>
       <h3>选题依据变化</h3>
       <ul className={s.stackList}>{topic.changes.map(change => <li key={change.task}>
@@ -106,7 +107,7 @@ export function TopicReview({ topic, member, mark, marking, notice, openSource, 
       </section>
       <section className={s.panel} aria-labelledby={id + '-paths'}>
         <h3 id={id + '-paths'}>升格依据</h3>
-        <p className={s.muted}>任一路径达标即可成为正式选题。发言数与人数分别统计。</p>
+        <p className={s.muted}>满足任一路径可升为正式选题。{!topic.onHold && topic.status !== 'archived' && '候选也可先写。'}发言数与人数分别统计。</p>
         <div className={s.pathStack}>
           {topic.paths.map(path => <Path key={path.kind} path={path}
             showEvidence={() => filterEvidence(path.kind)} openSource={openSource}/>)}
@@ -116,7 +117,6 @@ export function TopicReview({ topic, member, mark, marking, notice, openSource, 
     </div>
     <TopicSources topic={topic} member={member} openSource={openSource} onLost={onLost} refresh={refresh}
       expanded={expanded} setExpanded={setExpanded} filter={filter} setFilter={setFilter} heading={sources}/>
-    <TopicSelection topic={topic} member={member} openSource={openSource} onLost={onLost}/>
     <TopicQuestions member={member} topic={topic} openSource={openSource} openTopic={openTopic} onLost={onLost} refresh={refresh}/>
     <TopicFeedback topic={topic} onLost={onLost} refresh={refresh}/>
   </article>;

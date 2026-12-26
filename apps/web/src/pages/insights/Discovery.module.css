@@ -9,6 +9,7 @@
   margin: 0 auto;
   padding: var(--lgi-space-6) var(--lgi-space-8) var(--lgi-space-16);
 }
+.page:has([aria-label="待用素材"]) { padding-bottom: calc(2 * var(--lgi-space-16)); }
 .domain {
   max-width: 46vw;
   overflow: hidden;
@@ -22,6 +23,8 @@
   align-items: center;
   gap: var(--lgi-space-3);
 }
+.heading, .collection { flex-wrap: wrap; }
+.collection { display: flex; gap: var(--lgi-space-2); margin-block: var(--lgi-space-3); }
 .heading h1 {
   margin: 0 auto 0 0;
   font: var(--lgi-type-page-weight) var(--lgi-type-page-size) / var(--lgi-type-page-leading) var(--lgi-font-ui);
@@ -80,12 +83,13 @@
   grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: var(--lgi-space-8) var(--lgi-space-5);
 }
-.card { position: relative; min-width: 0; }
+.card { position: relative; min-width: 0; display: flex; align-items: flex-start; flex-direction: column; gap: var(--lgi-space-2); }
+.card .read { flex: 1; }
 .read {
   display: flex;
   flex-direction: column;
   width: 100%;
-  height: 100%;
+  height: auto;
   text-align: left;
   gap: var(--lgi-space-1);
   padding: 0;
@@ -278,7 +282,9 @@
   .grid { grid-template-columns: repeat(2, minmax(0,1fr)); gap: var(--lgi-space-5) var(--lgi-space-3); }
   .heading, .tools, .views, .panelHead { gap: var(--lgi-space-2); }
   .heading { flex-wrap: wrap; }
-  .heading h1 { font-size: var(--lgi-type-section-size); }
+  .heading, .collection { flex-wrap: wrap; }
+.collection { display: flex; gap: var(--lgi-space-2); margin-block: var(--lgi-space-3); }
+.heading h1 { font-size: var(--lgi-type-section-size); }
   .heading button, .tools button[data-action-button] { padding-inline: var(--lgi-space-2); }
   .controls { display: flex; flex-wrap: wrap; gap: var(--lgi-space-2); align-items: center; margin: var(--lgi-space-3) 0; }
   .controls .views, .controls .tools { display: contents; }

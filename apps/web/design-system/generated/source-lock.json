@@ -1,5 +1,5 @@
 {
-  "fingerprint": "07724621e6442d57c87fe0c19bfa0d5cd5eb661f1f663f3b6747aeb84807fc00",
+  "fingerprint": "6457c661a01879203272ee024a8705e53eab63151b9aef0a641e575912513bfb",
   "inputs": [
     {
       "path": "apps/web/design-system/compositionReview/CompositionReview.jsx",
@@ -371,7 +371,7 @@
     },
     {
       "path": "apps/web/src/pages/insights/DiscoveryPage.tsx",
-      "sha256": "7a4f6a02600e173bac4845e1bf11383348dd3dff3407b9fd8c6dbb22526fd1a2"
+      "sha256": "a82ba3bdfb2bc9ad6335792bd3837ecd9e042aba5e973f40bbea575da6cac106"
     },
     {
       "path": "apps/web/src/pages/insights/Filters.tsx",
@@ -379,7 +379,7 @@
     },
     {
       "path": "apps/web/src/pages/login/LoginPage.tsx",
-      "sha256": "31f79fa20c4e4e0b14c7b9929c4965c40db2e21b82f7270c46930f9595964847"
+      "sha256": "86b297f19cbb503cdb7a5b6dbd19e3bcaff134a24c72ba3f81baf9d470770d89"
     },
     {
       "path": "apps/web/src/pages/ops/Charts.tsx",
@@ -511,7 +511,7 @@
     },
     {
       "path": "apps/web/src/pages/workbench/MaterialDesk.tsx",
-      "sha256": "6935f195d163cef3a1f86131804c5edacafb42ae5f2c602ab724bbbf2c5ecaab"
+      "sha256": "51b24c7bed4f8ee39beb1876adc544c36bcdb0fceb53d183bca46fc15278b163"
     },
     {
       "path": "apps/web/src/pages/workbench/TopicLibrary.tsx",

@@ -75,8 +75,8 @@ function count(row: Json, key: CoverageKey): Count {
   throw new ShapeError(key);
 }
 
-export async function readMaterialPage(scope: MaterialScope, filters: MaterialFilters, cursor: string | null, signal: AbortSignal) {
-  const params = new URLSearchParams({ domain_ref: scope.domain, limit: '20' });
+export async function readMaterialPage(scope: MaterialScope, filters: MaterialFilters, cursor: string | null, signal: AbortSignal, limit = 20) {
+  const params = new URLSearchParams({ domain_ref: scope.domain, limit: String(limit) });
   if (scope.profile) params.set('profile_ref', scope.profile);
   if (filters.q) {
     params.set('q', filters.q);

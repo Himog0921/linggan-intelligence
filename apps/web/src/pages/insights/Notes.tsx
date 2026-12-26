@@ -3,6 +3,7 @@ import { IntelligenceIcon } from '../../shared/IntelligenceIcon';
 import { humanMoment } from '../../shared/formatting';
 import type { Note } from './api';
 import { covers, events, external, label, maturity, pct, performance, quantity, states } from './model';
+import { PickWork } from './WritingEntry';
 import s from './Discovery.module.css';
 
 export function Moment({ at }: { at: string | null }) {
@@ -72,6 +73,7 @@ export function Card({ note, domain, open, save }: { note: Note; domain: string;
       <span className="v7-sr-only">{note.own ? '查看发布' : '查看原作'}</span>
     </button>
     <Bookmark note={note} save={save}/>
+    <PickWork note={note}/>
   </article>;
 }
 

@@ -10,6 +10,8 @@ import { useTeamSession } from './useTeamSession';
 import { OPS_PATHS, COLLECTION_PATHS, CREATORS_PATH, EVIDENCE_PATH, COMMENTS_PATH, DISCOVERY_PATH, INVITATION_ACCEPT_PATH, PASSWORD_RESET_PATH, MODEL_SETTINGS_PATH, ACCOUNT_SETTINGS_PATH, TEAM_SETTINGS_PATH, WORKBENCH_PATH, TOPICS_PATH, OFFLINE_REVIEW_PATH } from './pages';
 
 const LoginPage = lazy(() => import('../pages/login/LoginPage').then(module => ({ default: module.LoginPage })));
+const WritingPage = lazy(() => import('../pages/writing/WritingPage').then(m => ({default:m.WritingPage})));
+const DiscoveryPage = lazy(() => import('../pages/insights/DiscoveryPage').then(m => ({default:m.DiscoveryPage})));
 const MemberWorkbench = lazy(() => import('../pages/workbench/MemberWorkbench').then(module => ({ default: module.MemberWorkbench })));
 const WorkbenchPage = lazy(() => import('../pages/workbench/WorkbenchPage').then(module => ({ default: module.WorkbenchPage })));
 // 语料页按需加载：打开设置页或工作台时不下载创作者页的代码。
@@ -33,8 +35,10 @@ const queryClient = new QueryClient({
   },
 });
 
-function CreationEntry() {
-  const session = useTeamSession();
+function CreationEntry({ discovery = false }: { discovery?: boolean }) {
+  const location = useLocation();
+  const writing = new URLSearchParams(location.search).get('view') === 'writing';
+  const session = useTeamSession(discovery || writing ? ['writing'] : undefined);
   if (session.isPending) return <p role="status">正在核对团队身份…</p>;
   if (session.isError) {
     const needsLogin = session.error instanceof ApiError
@@ -46,13 +50,15 @@ function CreationEntry() {
           {session.isFetching ? '正在核对团队身份…' : '重试'}
         </button>
       )}
-      {' '}<Link to="/login">去登录</Link>
+      {' '}<Link to={'/login?next=' + encodeURIComponent(location.pathname + location.search)}>去登录</Link>
     </div>;
   }
   const member = decode(session.data, root => {
     const identity = obj(root, 'member');
     return { ref: str(identity, 'ref'), role: str(identity, 'role') };
   });
+  if (discovery) return <DiscoveryPage key={member.ref} memberRef={member.ref} />;
+  if (writing) return <WritingPage key={member.ref} memberRef={member.ref} role={member.role} />;
   return member.role === 'admin' ? <WorkbenchPage /> : <MemberWorkbench key={member.ref} memberRef={member.ref} />;
 }
 
@@ -102,7 +108,7 @@ const router = createBrowserRouter([{ errorElement: <PageLoadFailure />, childre
   { path: CREATORS_PATH, element: <Suspense fallback={<p role="status">正在打开创作者…</p>}><CreatorsPage /></Suspense> },
   { path: EVIDENCE_PATH, element: <Suspense fallback={<p role="status">正在打开证据库…</p>}><EvidencePage /></Suspense> },
   { path: COMMENTS_PATH, HydrateFallback: () => <p role="status">正在打开评论研究…</p>, lazy: async () => ({ Component: (await import('../pages/corpus/comments/CommentsPage')).CommentsPage }) },
-  { path: DISCOVERY_PATH, HydrateFallback: () => <p role="status">正在打开每日发现…</p>, lazy: async () => ({ Component: (await import('../pages/insights/DiscoveryPage')).DiscoveryPage }) },
+  { path: DISCOVERY_PATH, element: <Suspense fallback={<p role="status">正在打开每日发现…</p>}><CreationEntry discovery /></Suspense> },
   ...[TargetsPage, TasksPage, DomainsPage, RuntimePage].map((Page, i) => ({ path: COLLECTION_PATHS[i], element: <Suspense fallback={<p role="status">正在打开采集页面…</p>}><Page key={collectionPages[i]} /></Suspense> })),
   ...OPS_PATHS.map(path => ({ path, element: <Suspense fallback={<p role="status">正在打开运营页面…</p>}><OpsPage /></Suspense> })),
   { path: TOPICS_PATH, HydrateFallback: () => <p role="status">正在打开主题图谱…</p>, lazy: async () => ({ Component: (await import('../pages/topics/TopicsPage')).TopicsPage }) },

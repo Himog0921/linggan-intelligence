@@ -12,7 +12,7 @@ import { bookmarkTopic, readTopic, readTopics, type TopicScope, type TopicSummar
 import s from './TopicBrowser.module.css';
 
 type Props = TopicScope & {
-  selected: string | null;
+  selected: string | null; collection?: boolean;
   openTopic: (topic: string) => void; closeTopic: () => void;
   browseAll: () => void; returnToOriginal?: () => void;
   openSource: (profile: string) => void; lost: (error: Error) => void;
@@ -38,10 +38,10 @@ export function TopicBrowser(props: Props) {
   return <Topics key={JSON.stringify([member, props.domain])} member={member} {...props}/>;
 }
 
-function Topics({ member, domain, profile, selected, openTopic, closeTopic, browseAll, returnToOriginal, openSource, lost }:
+function Topics({ member, domain, profile, selected, openTopic, closeTopic, browseAll, returnToOriginal, openSource, lost, collection = false }:
   Props & { member: string }) {
   const client = useQueryClient();
-  const [saved, setSaved] = useState(false);
+  const [saved, setSaved] = useState(collection);
   const [listGeneration, setListGeneration] = useState(0);
   const [notice, setNotice] = useState<{ topic: string; message: string } | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -138,8 +138,8 @@ function Topics({ member, domain, profile, selected, openTopic, closeTopic, brow
         <div className={s.toolbar}>
           {returnToOriginal && <ActionButton variant="quiet" onClick={returnToOriginal}>返回原作</ActionButton>}
           {profile && <ActionButton variant="quiet" onClick={browseAll}>浏览本领域选题</ActionButton>}
-          <ActionButton aria-pressed={saved} variant={saved ? 'ink' : 'outline'} disabled={bookmark.isPending}
-            onClick={() => { setNotice(null); setSaved(value => !value); }}>我的选题收藏</ActionButton>
+          {!collection && <ActionButton aria-pressed={saved} variant={saved ? 'ink' : 'outline'} disabled={bookmark.isPending}
+            onClick={() => { setNotice(null); setSaved(value => !value); }}>我的选题收藏</ActionButton>}
         </div>
       </header>
       {list.isPending && <p className={s.muted} role="status">正在读取选题…</p>}

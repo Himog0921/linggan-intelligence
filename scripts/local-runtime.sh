@@ -737,6 +737,7 @@ apply_migrations() {
   apply_migration_once "0303_insights_reader_materials" "$project_root/database/migrations/0303_insights_reader_materials.sql"
   apply_migration_once "0304_insights_topic_review" "$project_root/database/migrations/0304_insights_topic_review.sql"
   apply_migration_once "0305_insights_comment_session" "$project_root/database/migrations/0305_insights_comment_session.sql"
+  apply_migration_once "0306_insights_personal_writing_plans" "$project_root/database/migrations/0306_insights_personal_writing_plans.sql"
 }
 
 case "$command_name" in
