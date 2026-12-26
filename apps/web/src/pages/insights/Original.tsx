@@ -136,9 +136,10 @@ function Reading({ note }: { note: api.Detail }) {
   </>;
 }
 
-export function Original({ id, domain, evaluation, save, feedback, close, lost, sync, openSource }: {
+export function Original({ id, domain, evaluation, save, feedback, close, lost, sync, openSource, openTopics, restoreReadingAt }: {
   id: string; domain: string; evaluation?: string; save: Save; feedback?: ReactNode; close: () => void;
   lost: (error: Error) => void; sync: (note: api.Note) => void; openSource: (profile: string) => void;
+  openTopics?: (profile: string, readingAt: number) => void; restoreReadingAt?: number;
 }) {
   const client = useQueryClient();
   const materialEscapeRef = useRef<(() => boolean) | null>(null);
@@ -173,7 +174,7 @@ export function Original({ id, domain, evaluation, save, feedback, close, lost, 
     onError: error => { if (api.revoked(error)) lost(error); },
   });
   const research = note && !note.own && note.actions.includes(note.request ? 'cancel_research' : 'request_research');
-  return <Drawer title={note?.own ? '团队发布' : '原作'} source={note?.domainName} close={close}
+  return <Drawer restoreTop={note ? restoreReadingAt : undefined} title={note?.own ? '团队发布' : '原作'} source={note?.domainName} close={close}
     onEscape={() => materialEscapeRef.current?.() || evidenceEscapeRef.current?.() || false} actions={note && <>
     <Bookmark note={note} save={save}/>
     {research && <ActionButton size="compact" variant={note.request ? 'outline' : 'ink'} busy={action.isPending}
@@ -194,6 +195,10 @@ export function Original({ id, domain, evaluation, save, feedback, close, lost, 
       action={<ActionButton onClick={() => void query.refetch()}>重试</ActionButton>}>
       {note && <>
         <Reading note={note}/>
+        {openTopics && <ActionButton onClick={event => {
+          const reading = event.currentTarget.closest('.' + s.content);
+          openTopics(note.ref, reading?.scrollTop ?? 0);
+        }}>查看相关选题 <IntelligenceIcon name="next" size={16}/></ActionButton>}
         {action.isSuccess && action.data && note.request === action.data &&
           <ActionFeedback state="accepted">已登记研究</ActionFeedback>}
         {action.isSuccess && action.variables.request && !note.request &&

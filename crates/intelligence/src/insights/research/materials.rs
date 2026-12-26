@@ -231,6 +231,24 @@ pub async fn list(viewer: &Viewer, q: &Search) -> Result<Value, ReadError> {
     Ok(result)
 }
 
+pub(super) async fn current_in(
+    conn: &mut PgConnection,
+    viewer: &Viewer,
+    id: Uuid,
+    revision: Uuid,
+) -> Result<Value, ReadError> {
+    let filter = Search::default();
+    let scope = access(conn, viewer, &filter).await?;
+    let item = scope.page(conn, &filter, Some(id)).await?["items"]
+        .as_array_mut()
+        .and_then(Vec::pop)
+        .ok_or(ReadError::NotVisible)?;
+    if item["revision_ref"] != json!(revision) {
+        return Err(ReadError::VersionChanged);
+    }
+    Ok(item)
+}
+
 /// All three actions share current-source checks, including a bookmark removal via an old link.
 pub async fn material(
     viewer: &Viewer,
@@ -239,15 +257,7 @@ pub async fn material(
     save: Option<bool>,
 ) -> Result<Value, ReadError> {
     let mut tx = begin(viewer).await?;
-    let filter = Search::default();
-    let scope = access(&mut tx, viewer, &filter).await?;
-    let mut item = scope.page(&mut tx, &filter, Some(id)).await?["items"]
-        .as_array_mut()
-        .and_then(Vec::pop)
-        .ok_or(ReadError::NotVisible)?;
-    if item["revision_ref"] != json!(revision) {
-        return Err(ReadError::VersionChanged);
-    }
+    let mut item = current_in(&mut tx, viewer, id, revision).await?;
     if let Some(save) = save {
         if save {
             sqlx::query("INSERT INTO insights_reader_bookmark(member_ref,object_ref,revision_ref) VALUES($1,$2,$3)

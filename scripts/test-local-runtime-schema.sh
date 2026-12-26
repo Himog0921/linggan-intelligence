@@ -263,7 +263,7 @@ SELECT jsonb_build_object(
     'evaluations', (SELECT jsonb_agg(e ORDER BY evaluation_ref) FROM insights_semantic_evaluation e),
     'discovery', (SELECT jsonb_agg(d ORDER BY profile_ref) FROM insights_reading d),
     'bookmarks', (SELECT jsonb_agg(b ORDER BY member_ref,source_kind,subject_ref) FROM insights_member_bookmark b),
-    'requests', (SELECT jsonb_agg(to_jsonb(r)-'historical' ORDER BY request_ref) FROM insights_research_request r),
+    'requests', (SELECT jsonb_agg(to_jsonb(r)-'historical'-'requested_component' ORDER BY request_ref) FROM insights_research_request r),
     'publications', (SELECT jsonb_agg(p ORDER BY publication_ref) FROM linggan_ops_publication p),
     'material_usage', (SELECT jsonb_agg(u ORDER BY usage_ref) FROM linggan_material_domain_usage u),
     'comment_restrictions', (SELECT jsonb_agg(c ORDER BY content_public_ref,comment_external_id) FROM linggan_material_comment_restriction c),
@@ -288,7 +288,7 @@ fi
 assert_empty_research
 psql_in_container <<'SQL'
 DO $$ BEGIN
- IF (SELECT count(*) FROM insights_research_request WHERE historical)<>3
+ IF (SELECT count(*) FROM insights_research_request WHERE historical)<>3 OR EXISTS(SELECT FROM insights_research_request WHERE requested_component IS NOT NULL)
     OR EXISTS(SELECT FROM insights_research_active_scope)
     OR EXISTS(SELECT FROM insights_research_change)
     OR EXISTS(SELECT FROM insights_research_need) THEN

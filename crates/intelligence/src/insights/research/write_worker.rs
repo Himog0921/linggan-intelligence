@@ -133,7 +133,7 @@ pub(in crate::insights::research) async fn fulfill_current(
 ) -> Result<usize> {
     let mut tx = db.pool().begin().await?;
     let pending=sqlx::query(
-        "SELECT r.request_ref,r.member_ref,p.domain_ref,e.role,s.purpose,s.policy_revision
+        "SELECT r.request_ref,r.member_ref,r.requested_component,p.domain_ref,e.role,s.purpose,s.policy_revision
          FROM insights_research_request r JOIN insights_note_semantic_profile p USING(profile_ref)
          JOIN insights_research_active_scope s USING(domain_ref)
          JOIN insights_external_scope e ON e.domain_ref=p.domain_ref AND e.content_public_ref=p.subject_ref
@@ -152,6 +152,12 @@ pub(in crate::insights::research) async fn fulfill_current(
             &["conclusion", "construction"]
         } else {
             &["expression"]
+        };
+        let requested: Option<String> = row.try_get("requested_component")?;
+        let expected = match requested.as_deref() {
+            Some(component) if expected.contains(&component) => &[component][..],
+            Some(_) => continue,
+            None => expected,
         };
         let bindings: Vec<(Uuid, String, String)> = sqlx::query_as(
             "SELECT n.need_ref,d.component_key,n.state

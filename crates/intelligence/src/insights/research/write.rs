@@ -167,7 +167,11 @@ impl Event<'_> {
 }
 
 // Internal commands use an active administrator and serialize revisions in their domain.
-async fn lock_domain(conn: &mut PgConnection, actor: Uuid, domain: Uuid) -> Result<bool> {
+pub(super) async fn lock_domain(
+    conn: &mut PgConnection,
+    actor: Uuid,
+    domain: Uuid,
+) -> Result<bool> {
     sqlx::query_scalar::<_, Uuid>(
         "SELECT d.domain_ref FROM observation_domain d
          JOIN linggan_ops_member m ON m.member_ref=$1 AND m.state='active' AND m.role='admin'
@@ -537,6 +541,17 @@ async fn accept_revision_from(
     change_ref: Option<Uuid>,
 ) -> Result<WriteOutcome> {
     let mut tx = db.pool().begin().await?;
+    let result = accept_in(&mut tx, command, change_ref).await?;
+    tx.commit().await?;
+    Ok(result)
+}
+
+// Also used by Owner adjudication to persist the review and ledger version together.
+pub(super) async fn accept_in(
+    tx: &mut PgConnection,
+    command: &RevisionCommand,
+    change_ref: Option<Uuid>,
+) -> Result<WriteOutcome> {
     let (domain, content): (Uuid, Uuid) = match sqlx::query_as(
         "SELECT domain_ref,subject_ref FROM insights_note_semantic_profile WHERE profile_ref=$1 AND source_kind='external_material'",
     ).bind(command.profile_ref).fetch_optional(&mut *tx).await? {
@@ -545,7 +560,7 @@ async fn accept_revision_from(
     };
     if command.event_key.trim().is_empty()
         || !worker::authorize(
-            &mut tx,
+            &mut *tx,
             command.actor_ref,
             domain,
             content,
@@ -556,9 +571,7 @@ async fn accept_revision_from(
     {
         return Ok(WriteOutcome::Rejected("invalid_actor_or_event"));
     }
-    let result = apply_revision(&mut tx, command, change_ref, domain, content).await?;
-    tx.commit().await?;
-    Ok(result)
+    apply_revision(tx, command, change_ref, domain, content).await
 }
 
 async fn apply_revision(

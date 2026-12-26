@@ -23,6 +23,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
+mod editorial;
 mod research;
 
 type Params = BTreeMap<String, String>;
@@ -129,12 +130,32 @@ pub(super) fn member_path(m: &Method, path: &str) -> bool {
     match (m, rest.split('/').collect::<Vec<_>>().as_slice()) {
         (
             &Method::GET,
-            ["domains"] | ["materials"] | ["semantic", "summary"] | ["discovery", "notes"],
+            ["domains"]
+            | ["topics"]
+            | ["materials"]
+            | ["semantic", "summary"]
+            | ["discovery", "notes"],
         ) => true,
         (&Method::GET, ["discovery", "notes", id] | ["discovery", "notes", id, "research"])
         | (&Method::PUT | &Method::DELETE, ["discovery", "notes", id, "bookmark"])
+        | (&Method::GET | &Method::PUT, ["domains", id, "research-policy"])
+        | (&Method::POST, ["materials", id, "topics"])
         | (&Method::POST, ["discovery", "notes", id, "request-research"])
-        | (&Method::GET, ["materials", id])
+        | (
+            &Method::GET,
+            ["materials", id]
+            | ["topics", id]
+            | ["topics", id, "evidence"]
+            | ["questions", id, "coverage"],
+        )
+        | (&Method::GET | &Method::PUT, ["selections", id])
+        | (&Method::PUT | &Method::DELETE, ["topics", id, "bookmark"])
+        | (
+            &Method::POST,
+            ["topics", id, "feedback" | "questions"]
+            | ["questions", id, "observations" | "decisions"]
+            | ["selections", id, "research"],
+        )
         | (&Method::PUT | &Method::DELETE, ["materials", id, "bookmark"])
         | (&Method::DELETE, ["research-requests", id]) => Uuid::parse_str(id).is_ok(),
         (
@@ -152,6 +173,7 @@ pub(super) fn routes(state: &LocalWebState) -> Router<LocalWebState> {
             "/insights",
             get(|| async { Redirect::temporary("/insights/discovery") }),
         )
+        .merge(editorial::routes())
         .route("/api/insights/domains", get(domains))
         .route("/api/insights/materials", get(research::materials))
         .route("/api/insights/materials/{id}", get(research::material))

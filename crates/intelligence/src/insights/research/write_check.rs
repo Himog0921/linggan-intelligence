@@ -1,3 +1,4 @@
+use super::super::composition::{PLAN_SCHEMA, validate_plan, verify_cross_work};
 use super::*;
 use crate::insights::research::reader_assets::{MATERIAL_SCHEMA, TASK_SCHEMA};
 use std::collections::{BTreeMap, BTreeSet};
@@ -92,8 +93,14 @@ pub(super) fn shape(command: &RevisionCommand, edges: &[Dependency]) -> Option<&
                 .any(|key| !allowed_inactive.contains(&key.as_str())))
         .then_some("inactive_claim");
     }
-    if !active_payload_valid(command, &keys) || !reader_shape(command, edges, &keys) {
+    if !active_payload_valid(command, &keys)
+        || (command.kind == "task" && !editorial_task_shape(command))
+        || !reader_shape(command, edges, &keys)
+    {
         return Some("invalid_payload");
+    }
+    if command.schema_version == PLAN_SCHEMA && !validate_plan(command, &keys, edges) {
+        return Some("invalid_writing_plan");
     }
     dependency_shape(&keys, edges)
 }
@@ -119,12 +126,10 @@ fn unknown_payload_field(
             "research_unit_ref",
             "event_fragment_key",
         ],
+        ("proposal", PLAN_SCHEMA) => &["positions", "cross_work_changes"],
         ("task", TASK_SCHEMA) => &[
             "target_key",
             "material_ref",
-            "next_action",
-            "editorial_use",
-            "limits",
             "comparison",
             "need_ref",
             "research_unit_ref",
@@ -154,6 +159,12 @@ fn payload_fields(kind: &str) -> Option<&'static [&'static str]> {
             "next_check",
             "fragment_key",
             "evidence_refs",
+            "next_action",
+            "editorial_use",
+            "limits",
+            "lifecycle",
+            "stance",
+            "theme_ref",
         ],
         "material" => &[
             "material_kind",
@@ -407,6 +418,30 @@ fn task_shape(p: &Value) -> bool {
         }
 }
 
+fn editorial_task_shape(command: &RevisionCommand) -> bool {
+    let payload = &command.payload;
+    let bounded = |value: &Value| {
+        value.as_str().is_some_and(|text| {
+            !text.trim().is_empty() && text.chars().count() <= 500 && !text.contains(['█', '�'])
+        })
+    };
+    ["next_action", "editorial_use"]
+        .iter()
+        .all(|key| payload[*key].is_null() || bounded(&payload[*key]))
+        && (payload["limits"].is_null()
+            || payload["limits"]
+                .as_array()
+                .is_some_and(|limits| limits.iter().all(bounded)))
+        && (payload["lifecycle"].is_null()
+            || (command.origin == "reviewed"
+                && payload["lifecycle"] == "archived"
+                && text_field(payload, "reason")))
+        && (payload["stance"].is_null()
+            || (command.origin == "reviewed" && payload["stance"] == "counter"))
+        && (payload["theme_ref"].is_null()
+            || (command.origin == "reviewed" && parse_ref(payload, "theme_ref").is_some()))
+}
+
 fn judgment_shape(command: &RevisionCommand) -> bool {
     let p = &command.payload;
     (p["judgment_ref"].is_null() || p["judgment_ref"] == json!(command.object_ref))
@@ -523,6 +558,7 @@ pub(super) async fn verify(
     {
         return Ok(Some("fixture_requires_proof_database"));
     }
+    let writing_plan = c.kind == "proposal" && c.schema_version == PLAN_SCHEMA;
     let expression = c
         .projection
         .as_ref()
@@ -548,7 +584,10 @@ pub(super) async fn verify(
 
     let mut comments = BTreeMap::new();
     for edge in edges {
-        if !expression && (edge.role == "expression" || edge.use_kind == "expression") {
+        if !expression
+            && !writing_plan
+            && (edge.role == "expression" || edge.use_kind == "expression")
+        {
             return Ok(Some("usage_not_permitted"));
         }
         if let Some(id) = edge.evidence_ref {
@@ -565,6 +604,9 @@ pub(super) async fn verify(
         }
     }
 
+    if writing_plan && !verify_cross_work(conn, c, edges).await? {
+        return Ok(Some("cross_work_effect_unverified"));
+    }
     if unverified_payload_references(&c.payload, edges) {
         return Ok(Some("payload_reference_without_dependency"));
     }
@@ -700,7 +742,15 @@ async fn task_available(
     sqlx::query_scalar(
         "SELECT EXISTS(SELECT FROM insights_research_brief_item i JOIN insights_research_revision r USING(revision_ref)
            WHERE i.profile_ref=$1 AND i.object_ref=$2 AND i.slot='task' AND r.state IN ('ready','partial')
-           AND (NOT $3 OR r.payload->>'disposition' IN ('attach','add_angle','propose')))",
+           AND (NOT $3 OR r.payload->>'disposition' IN ('attach','add_angle','propose'))
+         UNION ALL
+         SELECT FROM insights_research_revision r JOIN insights_research_event e ON e.after_ref=r.revision_ref
+         JOIN insights_research_object o ON o.object_ref=r.object_ref AND o.kind='task'
+         JOIN insights_note_semantic_profile p ON p.profile_ref=e.profile_ref AND p.domain_ref=o.domain_ref
+         WHERE $3 AND p.profile_ref=$1 AND o.object_ref=$2 AND r.schema_version='insights-reader-task.v1'
+           AND e.event_kind IN ('revision_accepted','projection_rechecked') AND r.state IN ('ready','partial')
+           AND r.payload->>'disposition' IN ('attach','add_angle','propose')
+           AND NOT EXISTS(SELECT FROM insights_research_revision next WHERE next.object_ref=$2 AND next.revision>r.revision))",
     ).bind(profile).bind(task).bind(writable).fetch_one(conn).await
 }
 

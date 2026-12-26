@@ -12,6 +12,7 @@ impl From<ReadError> for super::Failure {
     fn from(error: ReadError) -> Self {
         match error {
             ReadError::NotVisible => MISSING,
+            ReadError::Invalid => INVALID,
             ReadError::Forbidden => DENIED,
             ReadError::VersionChanged => STALE,
             ReadError::Database(error) => error.into(),
@@ -93,7 +94,7 @@ pub(super) async fn bookmark(
     )
 }
 
-fn response(value: serde_json::Value) -> Reply {
+pub(super) fn response(value: serde_json::Value) -> Reply {
     let mut response = ok(value)?;
     response.headers_mut().insert(
         axum::http::header::CACHE_CONTROL,

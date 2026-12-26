@@ -129,6 +129,10 @@ if [[ "$proof_scope" == insights-research || "$proof_scope" == all ]]; then
     docker exec "$proof_container" createdb -U "$proof_user" "$proof_database"
     run_proof "$proof_dir/insights-research" cargo test -p linggan-api --bin linggan-api --locked \
       local_web::insights_research_tests::browser_research_walkthrough -- --ignored --exact --nocapture
+    if [[ "${INSIGHTS_COMPAT_CLIENT:-}" != legacy ]]; then
+      run_proof "$proof_dir/insights-research" cargo test -p linggan-api --bin linggan-api --locked \
+        local_web::insights_research_tests::editorial::browser_topic_walkthrough -- --ignored --exact --nocapture
+    fi
   )
   if [[ "$proof_scope" == insights-research ]]; then exit 0; fi
 fi

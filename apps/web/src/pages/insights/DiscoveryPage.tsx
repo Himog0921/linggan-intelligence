@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useInfiniteQuery, useQuery, useQueryClient, type InfiniteData } from '@tanstack/react-query';
 import { useLocation, useNavigate, useSearchParams } from 'react-router';
 import { AppShell } from '../../app/AppShell';
@@ -16,6 +16,7 @@ import { MaterialBrowser } from './Materials';
 import { Card, Moment, type Save } from './Notes';
 import { Original } from './Original';
 import { Overview } from './Overview';
+import { TopicBrowser } from './TopicBrowser';
 import { clearFilters, groupKeys, groups, isSaved, queryOf, viewOf, type Changes } from './model';
 import s from './Discovery.module.css';
 
@@ -72,6 +73,7 @@ export function DiscoveryPage() {
           if (option?.ref !== d.ref) {
             const next = new URLSearchParams({ domain_ref: d.ref });
             if (params.get('materials') === 'true') next.set('materials', 'true');
+            if (params.get('topics') === 'true') next.set('topics', 'true');
             setParams(next, { state: { changed: true } });
           }
         }}>{d.name}</button>)}
@@ -89,6 +91,7 @@ export function DiscoveryPage() {
 function Discovery({ domain, options }: { domain: string; options: Scope }) {
   const [params, setParams] = useSearchParams();
   const location = useLocation();
+  const navigate = useNavigate();
   const [generation, reload] = useState(0);
   const [denied, setDenied] = useState<Error | null>(null);
   const client = useQueryClient();
@@ -99,12 +102,54 @@ function Discovery({ domain, options }: { domain: string; options: Scope }) {
   }, [client, denied]);
   const query = queryOf(params, domain);
   const materials = params.get('materials') === 'true';
-  const saved = !materials && isSaved(params);
+  const topics = params.get('topics') === 'true';
+  const saved = !materials && !topics && isSaved(params);
+  const readingTop = useRef({ content: 0, document: 0 });
+  const originalScroll = useRef<{ profile: string; top: number } | null>(null);
   const main = useRef<HTMLElement>(null);
-  useEffect(() => {
-    if (main.current) main.current.scrollTop = 0;
-    if (document.scrollingElement) document.scrollingElement.scrollTop = 0;
-  }, [query, generation, materials]);
+  const wasInTopics = useRef(topics);
+  useLayoutEffect(() => {
+    const restore = !topics && wasInTopics.current;
+    wasInTopics.current = topics;
+    if (main.current) main.current.scrollTop = restore ? readingTop.current.content : 0;
+    if (document.scrollingElement) document.scrollingElement.scrollTop = restore ? readingTop.current.document : 0;
+  }, [query, generation, materials, topics]);
+  const topicProfile = params.get('topic_profile');
+  const topic = params.get('topic');
+  const topicReturn = location.state?.topicReturn === true;
+
+  function openTopics(profile?: string, readingAt = 0) {
+    readingTop.current = { content: main.current?.scrollTop ?? 0, document: document.scrollingElement?.scrollTop ?? 0 };
+    if (profile) originalScroll.current = { profile, top: readingAt };
+    const next = new URLSearchParams(params);
+    next.delete('note');
+    next.delete('overview');
+    next.delete('materials');
+    next.delete('topic');
+    next.set('topics', 'true');
+    if (profile) next.set('topic_profile', profile);
+    else next.delete('topic_profile');
+    setParams(next, { state: { topicReturn: true } });
+  }
+
+  function closeTopics() {
+    if (topicReturn) void navigate(-1);
+    else update({ topics: null, topic: null, topic_profile: null });
+  }
+
+  function topicNavigation(ref: string | null) {
+    const next = new URLSearchParams(params);
+    next.delete('note');
+    if (ref) next.set('topic', ref);
+    else next.delete('topic');
+    setParams(next, { replace: true, state: { topicReturn } });
+  }
+
+  function openTopicSource(profile: string) {
+    const next = new URLSearchParams(params);
+    next.set('note', profile);
+    setParams(next, { state: { ...location.state, drawer: true } });
+  }
   function update(changes: Changes, replace = false) {
     const next = new URLSearchParams(params);
     next.set('domain_ref', domain);
@@ -120,14 +165,16 @@ function Discovery({ domain, options }: { domain: string; options: Scope }) {
       <div className={s.heading}>
         <h1>每日发现</h1>
         <ActionButton aria-pressed={saved} variant={saved ? 'ink' : 'outline'}
-          onClick={() => update({ ...clearFilters, materials: null, bookmarked: saved ? null : 'true', featured: null, view: 'all' })}>
+          onClick={() => update({ ...clearFilters, materials: null, topics: null, topic: null, topic_profile: null, bookmarked: saved ? null : 'true', featured: null, view: 'all' })}>
           我的收藏
         </ActionButton>
         <ActionButton aria-pressed={materials} variant={materials ? 'ink' : 'outline'}
-          onClick={() => update({ materials: materials ? null : 'true' })}>
+          onClick={() => update({ topics: null, topic: null, topic_profile: null, materials: materials ? null : 'true' })}>
           读者材料
         </ActionButton>
-        <ActionButton onClick={() => update({ materials: null, overview: 'true' })} aria-haspopup="dialog">
+        <ActionButton aria-pressed={topics} variant={topics ? 'ink' : 'outline'}
+          onClick={() => topics ? closeTopics() : openTopics()}>选题</ActionButton>
+        <ActionButton onClick={() => update({ materials: null, topics: null, topic: null, topic_profile: null, overview: 'true' })} aria-haspopup="dialog">
           <IntelligenceIcon name="overview" size={16}/>数据概览
         </ActionButton>
       </div>
@@ -135,15 +182,37 @@ function Discovery({ domain, options }: { domain: string; options: Scope }) {
       {denied ? <InlineNotice action={api.status(denied) === 401 ? <a href="/login">重新登录</a>
         : <ActionButton onClick={() => { update({}, true); setDenied(null); }}>刷新当前范围</ActionButton>}>
         当前访问权限已经变化，已停止展示旧内容。
-      </InlineNotice> : <Feed key={domain + generation} query={query} generation={generation}
-        domain={domain} admin={options.admin} materials={materials} update={update} lost={setDenied} reload={() => reload(n => n + 1)}/>}
+      </InlineNotice> : <>
+        {topics && <PanelLoadBoundary panelName="选题" resetKey={domain}>
+          <TopicBrowser domain={domain} profile={topicProfile} selected={topic}
+            openTopic={topicNavigation}
+            closeTopic={() => topicNavigation(null)}
+            browseAll={() => {
+              const next = new URLSearchParams(params);
+              next.delete('topic_profile');
+              next.delete('topic');
+              setParams(next, { replace: true, state: { topicReturn } });
+            }}
+            returnToOriginal={topicProfile ? (topicReturn ? closeTopics : () => openTopicSource(topicProfile)) : undefined}
+            openSource={openTopicSource} lost={setDenied}/>
+        </PanelLoadBoundary>}
+        <Feed key={domain + generation} query={query} generation={generation}
+          domain={domain} admin={options.admin} materials={materials && !topics} visible={!topics} update={update}
+          lost={setDenied} reload={() => reload(n => n + 1)} openTopics={openTopics}
+          restoreReadingAt={() => !topics && originalScroll.current?.profile === params.get('note') ? originalScroll.current.top : undefined}
+          clearReadingAt={() => { if (!topics) originalScroll.current = null; }}/>
+      </>}
     </div>
   </main>;
 }
 
-function Feed({ domain, admin, materials, query, generation, update, reload, lost }: {
+function Feed({ domain, admin, materials, visible, query, generation, update, reload, lost,
+  openTopics, restoreReadingAt, clearReadingAt }: {
   generation: number; lost: (error: Error) => void;
-  domain: string; admin: boolean; materials: boolean; query: string; update: (changes: Changes, replace?: boolean) => void; reload: () => void;
+  domain: string; admin: boolean; materials: boolean; visible: boolean; query: string;
+  update: (changes: Changes, replace?: boolean) => void; reload: () => void;
+  openTopics: (profile: string, readingAt: number) => void;
+  restoreReadingAt: () => number | undefined; clearReadingAt: () => void;
 }) {
   const client = useQueryClient();
   const [params, setParams] = useSearchParams();
@@ -155,7 +224,7 @@ function Feed({ domain, admin, materials, query, generation, update, reload, los
   const [error, setError] = useState<{ note: api.Note; reason: unknown }>();
   const sentinel = useRef<HTMLDivElement>(null);
   const feed = useInfiniteQuery({
-    queryKey: key, enabled: !materials,
+    queryKey: key, enabled: visible && !materials,
     queryFn: ({ pageParam, signal }) => api.page(query, pageParam, signal),
     initialPageParam: null as string | null, getNextPageParam: last => last.next,
     gcTime: 0, networkMode: 'always', refetchOnReconnect: false,
@@ -167,7 +236,7 @@ function Feed({ domain, admin, materials, query, generation, update, reload, los
   const overview = params.has('overview');
   const selected = items.find(note => note.ref === id);
   const { fetchNextPage, isFetching, hasNextPage } = feed;
-  const automatic = !materials && hasNextPage && !isFetching && !feed.isError && !id && !overview;
+  const automatic = visible && !materials && hasNextPage && !isFetching && !feed.isError && !id && !overview;
   useEffect(() => {
     if (!automatic || !sentinel.current || !window.IntersectionObserver) return;
     const observer = new IntersectionObserver(entries => {
@@ -183,7 +252,7 @@ function Feed({ domain, admin, materials, query, generation, update, reload, los
     enabled: false, networkMode: 'always', gcTime: 0,
   });
   const check = probe.refetch;
-  const ready = !materials && !!first && !first.building;
+  const ready = visible && !materials && !!first && !first.building;
   useEffect(() => {
     if (!ready) return;
     const refresh = () => { if (!document.hidden) void check(); };
@@ -193,7 +262,7 @@ function Feed({ domain, admin, materials, query, generation, update, reload, los
   }, [ready, check]);
   const changed = first && probe.data && (first.notes.length !== probe.data.notes.length ||
     probe.data.notes.some((n, i) => n.ref !== first.notes[i]?.ref || n.evaluation !== first.notes[i]?.evaluation));
-  const denial = materials ? null : api.revoked(feed.error) ? feed.error : api.revoked(probe.error) ? probe.error : null;
+  const denial = !visible || materials ? null : api.revoked(feed.error) ? feed.error : api.revoked(probe.error) ? probe.error : null;
   useEffect(() => { if (denial) lost(denial); }, [denial, lost]);
   if (denial) return null;
 
@@ -233,6 +302,7 @@ function Feed({ domain, admin, materials, query, generation, update, reload, los
     {api.failure(error.reason)}
   </InlineNotice></div>;
   function close() {
+    clearReadingAt();
     const closingId = id;
     if (location.state?.drawer) void navigate(-1);
     else update({}, true);
@@ -248,6 +318,7 @@ function Feed({ domain, admin, materials, query, generation, update, reload, los
     }
   }
   function open(profile: string) {
+    clearReadingAt();
     const next = new URLSearchParams(params);
     next.set('domain_ref', domain); next.set('note', profile);
     setParams(next, { state: { drawer: true } });
@@ -268,7 +339,7 @@ function Feed({ domain, admin, materials, query, generation, update, reload, los
   const expired = api.status(feed.error) === 409 || (api.status(feed.error) === 422 && feed.isFetchNextPageError);
   const invalid = !expired && api.status(feed.error) === 422;
   return <>
-    {materials ? <MaterialBrowser domain={domain} lost={lost} openSource={open}/> : <>
+    {visible && (materials ? <MaterialBrowser domain={domain} lost={lost} openSource={open}/> : <>
       <div className={s.asOf}>
         <span>{saved ? '收藏 · ' : ''}{viewOf(params) === 'cross' ? '其他可见领域' : viewOf(params) === 'all' ? '授权范围' : '当前领域'}</span>
         {first ? <span>截至 <Moment at={first.asOf}/></span> : <span>正在核对数据时间</span>}
@@ -303,9 +374,10 @@ function Feed({ domain, admin, materials, query, generation, update, reload, los
           : hasNextPage ? <ActionButton busy={isFetching} onClick={() => void fetchNextPage()}>继续加载</ActionButton>
             : ready && items.length > 0 && '已看完当前范围'}
       </div>
-    </>}
+    </>)}
     {id && <PanelLoadBoundary panelName="原作详情" resetKey={id}><Original key={id} id={id} domain={domain} evaluation={selected?.evaluation} save={save} close={close}
-      feedback={feedback} lost={lost} openSource={open} sync={n => patch(n.ref, { request: n.request, actions: n.actions })}/></PanelLoadBoundary>}
-    {overview && !id && <PanelLoadBoundary panelName="数据概览" resetKey={domain}><Overview domain={domain} query={query} close={close} filter={filter} admin={admin} lost={lost}/></PanelLoadBoundary>}
+      feedback={feedback} lost={lost} openSource={open} openTopics={visible ? openTopics : undefined}
+      restoreReadingAt={restoreReadingAt()} sync={n => patch(n.ref, { request: n.request, actions: n.actions })}/></PanelLoadBoundary>}
+    {visible && overview && !id && <PanelLoadBoundary panelName="数据概览" resetKey={domain}><Overview domain={domain} query={query} close={close} filter={filter} admin={admin} lost={lost}/></PanelLoadBoundary>}
   </>;
 }

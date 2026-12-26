@@ -7,6 +7,7 @@ import { SelectField } from '../../shared/SelectField';
 import * as api from './api';
 import { clearFilters, groups, label, quantity, states, reason, type Changes } from './model';
 import { Drawer, Moment } from './Notes';
+import { ResearchPolicy } from './ResearchPolicy';
 import s from './Discovery.module.css';
 
 type Summary = Awaited<ReturnType<typeof api.summary>>;
@@ -125,6 +126,7 @@ export function Overview({ query, domain, close, filter, admin, lost }: {
   });
   const data = result.data;
   return <Drawer title="数据概览" close={close}>
+    {admin && <ResearchPolicy domain={domain} lost={lost}/>}
     <LoadingState subject="数据概览" phase={result.isPending ? 'initial' : result.isError ? 'stale_error' : 'ready'}
       error={api.failure(result.error)} retainsOld={!!data}
       action={<ActionButton onClick={() => void result.refetch()}>重试</ActionButton>}>

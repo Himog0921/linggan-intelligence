@@ -348,3 +348,15 @@
 | insights_comment_b_unit_target | state | `planned`, `running`, `accepted`, `needs_context`, `failed`, `dispatch_unknown`, `withheld` |
 
 已计划不代表已派发。一个单元内独立验收每个目标，已接收的结果不因同包失败而重试。仅有真实原调用引用的复用结果可进入生产处理统计。缺语境等待新证据，派发未知保留待核。发现任务单独记录，不自动升格为行业判断。
+
+## 11. 选题、个人组合与经营判断
+
+| 表 | 列 | 允许状态 |
+| --- | --- | --- |
+| insights_topic_feedback | kind | `misassigned`, `mixed_people`, `not_transferable` |
+| insights_review_observation | role | `support`, `limit`, `counter`, `context` |
+| insights_review_decision | action | `keep`, `amend`, `withdraw`, `pending` |
+
+- 选题以经营域和经确认的读者、场景、决定、回答范围归并。当前有效证据满足多作品验证或单篇高讨论任一路径可从候选升为正式，两路均不满足则退回候选。归档保留身份，复评时重新核对来源。表达参照无需求票。
+- 个人组合以成员和选题为键，只在本人明确保存后追加版本。共享写案更新不会替换已选内容。撤证后按位置重验，仍有独立证据的片段保留。登记缺项只产生或复用研究意向。
+- 判断提议保留最初的条件、样本、竞争解释、区分信号、观察截止时间和下次复核条件。新增材料供比对，不自动修正结论。维持和修正写入已审判断，撤回停用判断，继续观察只记录裁定。来源失效时停用相关表述，保留仍有权查看的修订历史。

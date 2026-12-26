@@ -1192,6 +1192,10 @@
     {
       "id": "0303_insights_reader_materials",
       "sha256": "0da75c917331fcc3db47cbaef088c690253717dc1371e2cc391730e2447fca6a"
+    },
+    {
+      "id": "0304_insights_topic_review",
+      "sha256": "f8cfe119c6a2976954267bd0da5081da899bf082b1d3d1a24a75030cb2e6d958"
     }
   ],
   "fixtures": {
@@ -1475,7 +1479,8 @@
         "0300_comment_relationship_evidence",
         "0301_insights_research_foundation",
         "0302_insights_research_incremental",
-        "0303_insights_reader_materials"
+        "0303_insights_reader_materials",
+        "0304_insights_topic_review"
       ],
       "receipts": [
         "0001_scope_001_capture_evidence",
@@ -1725,7 +1730,8 @@
         "0300_comment_relationship_evidence",
         "0301_insights_research_foundation",
         "0302_insights_research_incremental",
-        "0303_insights_reader_materials"
+        "0303_insights_reader_materials",
+        "0304_insights_topic_review"
       ]
     },
     "crates/evidence/tests/support/material_fixture.rs": {

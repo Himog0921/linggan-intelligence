@@ -130,7 +130,7 @@ impl Graph<'_> {
         expression: bool,
         active: &mut BTreeSet<Uuid>,
     ) -> BTreeSet<Contribution> {
-        self.proof_groups_in(revision, fragment, expression, active)
+        self.proof_groups_in(revision, fragment, expression, active, false)
             .into_values()
             .flatten()
             .collect()
@@ -142,8 +142,22 @@ impl Graph<'_> {
         fragment: &str,
         expression: bool,
     ) -> BTreeSet<&'a str> {
-        self.proof_groups_in(revision, fragment, expression, &mut BTreeSet::new())
+        self.proof_groups_in(revision, fragment, expression, &mut BTreeSet::new(), false)
             .into_keys()
+            .collect()
+    }
+
+    /// A member may keep a pinned fragment across shared edits. Only the
+    /// root revision can be historical; its dependencies still use live proof.
+    pub fn pinned_proof(
+        &self,
+        revision: &Revision,
+        fragment: &str,
+        expression: bool,
+    ) -> BTreeSet<Contribution> {
+        self.proof_groups_in(revision, fragment, expression, &mut BTreeSet::new(), true)
+            .into_values()
+            .flatten()
             .collect()
     }
 
@@ -153,8 +167,9 @@ impl Graph<'_> {
         fragment: &str,
         expression: bool,
         active: &mut BTreeSet<Uuid>,
+        historical: bool,
     ) -> BTreeMap<&'a str, BTreeSet<Contribution>> {
-        if !revision.current
+        if !revision.current && !historical
             || !revision.policy_enabled
             || !matches!(
                 revision.purpose.as_deref(),

@@ -199,12 +199,10 @@ async fn apply_change(
     Ok(operation == Some("source_withdrawn") || !withdrawals.is_empty())
 }
 
-async fn update_affected(
+async fn affected_objects(
     conn: &mut PgConnection,
-    event: &Event<'_>,
     selected: &[Uuid],
-    unavailable: &BTreeSet<Uuid>,
-) -> Result<SourceChangeOutcome> {
+) -> Result<Vec<(Uuid, Uuid, Uuid, String)>> {
     let touched: Vec<(Uuid, Uuid, Uuid, String)> = sqlx::query_as(
         "WITH RECURSIVE reach(revision_ref) AS (
            SELECT revision_ref FROM insights_research_dependency WHERE evidence_ref=ANY($1)
@@ -217,6 +215,16 @@ async fn update_affected(
                           WHERE newer.object_ref=o.object_ref AND newer.revision>r.revision)
          ORDER BY o.object_ref FOR UPDATE OF o",
     ).bind(selected).fetch_all(&mut *conn).await?;
+    Ok(touched)
+}
+
+async fn update_affected(
+    conn: &mut PgConnection,
+    event: &Event<'_>,
+    selected: &[Uuid],
+    unavailable: &BTreeSet<Uuid>,
+) -> Result<SourceChangeOutcome> {
+    let touched = affected_objects(conn, selected).await?;
     let mut pending = BTreeMap::new();
     let selected: BTreeSet<_> = selected.iter().copied().collect();
     for (object, domain, reference, kind) in touched {
@@ -253,6 +261,13 @@ async fn update_affected(
         let live_keys = supported_fragments(&current);
         let complete = supported_fragments(&dependencies) == live_keys;
         let mut next = next_revision(&old, &kind, &live_keys, complete);
+        if kind == "proposal" && old.schema == super::super::composition::PLAN_SCHEMA {
+            super::super::composition::preserve_unverified_relations(
+                &mut next.payload,
+                &old.payload,
+                &supported_fragments(&dependencies),
+            );
+        }
         if kind == "material"
             && old.schema == crate::insights::research::reader_assets::MATERIAL_SCHEMA
             && !live_keys.is_empty()
@@ -466,8 +481,13 @@ fn next_revision(old: &Revision, kind: &str, keys: &BTreeSet<&str>, complete: bo
     {
         retain_reader_material(&mut payload, &old.payload, &fragments, keys);
     }
-    if kind == "proposal" && !keys.is_empty() {
+    if kind == "proposal" {
         payload["task_ref"] = old.payload["task_ref"].clone();
+        if old.schema == super::super::composition::PLAN_SCHEMA {
+            super::super::composition::retain_plan_shape(&mut payload, &old.payload, keys);
+        }
+    }
+    if kind == "proposal" && !keys.is_empty() {
         payload["fragment_keys"] = json!(
             old.payload["fragment_keys"]
                 .as_array()

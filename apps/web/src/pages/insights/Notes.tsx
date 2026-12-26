@@ -75,10 +75,14 @@ export function Card({ note, domain, open, save }: { note: Note; domain: string;
   </article>;
 }
 
-export function Drawer({ close, onEscape, title, source, actions, children }: {
-  close: () => void; onEscape?: () => boolean; title: string; source?: string | null; actions?: ReactNode; children: ReactNode;
+export function Drawer({ close, onEscape, title, source, actions, restoreTop, children }: {
+  close: () => void; onEscape?: () => boolean; title: string; source?: string | null; actions?: ReactNode; restoreTop?: number; children: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const reading = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (restoreTop !== undefined && reading.current) reading.current.scrollTop = restoreTop;
+  }, [restoreTop]);
   useLayoutEffect(() => {
     const dialog = ref.current!;
     const origin = document.activeElement;
@@ -97,7 +101,7 @@ export function Drawer({ close, onEscape, title, source, actions, children }: {
         <strong>{title}</strong>{source && <span className={s.origin} title={source}>{source}</span>}
         {actions}
       </header>
-      <div className={s.content}>{children}</div>
+      <div ref={reading} className={s.content}>{children}</div>
     </div>
   </dialog>;
 }

@@ -14,6 +14,7 @@ import {
   bookmarkMaterial, materialCoverageKeys, materialCoverageLabels, materialSearchFields, readMaterial, readMaterialPage,
   type MaterialCoverage, type MaterialEpisode, type MaterialFilters, type MaterialScope, type MaterialSearchField, type ReaderMaterial,
 } from './materialsApi';
+import { ConfirmTopic } from './ConfirmTopic';
 import s from './Materials.module.css';
 
 const emptyFilters: MaterialFilters = { q: '', field: '', bookmarked: false, counter: false };
@@ -46,7 +47,10 @@ export function MaterialSection(props: MaterialProps) {
 }
 
 function sessionMember(value: unknown) {
-  try { return decode(value, row => str(obj(row, 'member'), 'ref')); }
+  try { return decode(value, row => {
+    const session = obj(row, 'member');
+    return { ref: str(session, 'ref'), canConfirm: session.role === 'admin' };
+  }); }
   catch { return null; }
 }
 
@@ -64,7 +68,7 @@ export function MaterialBrowser(props: MaterialProps) {
     {profile ? <h4 id={section}>这篇作品的读者材料</h4> : <h2 id={section}>读者材料</h2>}
     {session.isPending ? <p role="status" className={s.muted}>正在核对材料访问权限…</p>
       : member ? <MaterialResults key={JSON.stringify([member, domain, profile])}
-        {...props} member={member} verifying={session.isFetching} verifiedAt={session.dataUpdatedAt}/>
+        {...props} member={member.ref} canConfirm={member.canConfirm} verifying={session.isFetching} verifiedAt={session.dataUpdatedAt}/>
         : <InlineNotice action={<ActionButton size="compact" onClick={() => void session.refetch()}>重试</ActionButton>}>
           暂时无法核对材料访问权限。
         </InlineNotice>}
@@ -84,8 +88,8 @@ function Coverage({ coverage }: { coverage: MaterialCoverage | null }) {
   </details>;
 }
 
-function MaterialResults({ domain, profile, lost, openSource, escapeRef, member, verifying, verifiedAt }:
-  MaterialProps & { member: string; verifying: boolean; verifiedAt: number }) {
+function MaterialResults({ domain, profile, lost, openSource, escapeRef, member, canConfirm, verifying, verifiedAt }:
+  MaterialProps & { member: string; canConfirm: boolean; verifying: boolean; verifiedAt: number }) {
   const [field, setField] = useState<MaterialSearchField>('');
   const [filters, setFilters] = useState(emptyFilters);
   const [picked, pick] = useState<Picked | null>(null);
@@ -241,7 +245,7 @@ function MaterialResults({ domain, profile, lost, openSource, escapeRef, member,
           <MaterialCard item={item} active={item === active} saving={bookmark.isPending}
             open={event => { setNotice(null); pick({ item, trigger: event }); }} close={hideSelection}
             onBookmark={() => save(item)} openSource={profile === item.profile ? undefined : openSource}>
-            {item === active && <MaterialDetail key={item.ref + item.revision} member={member} item={item}
+            {item === active && <MaterialDetail key={item.ref + item.revision} member={member} canConfirm={canConfirm} item={item}
               findUses={findUses} saving={bookmark.isPending} unavailable={error => rejectItem(error, item)}/>}
           </MaterialCard>
         </li>)}
@@ -290,7 +294,8 @@ function EpisodeFields({ episode, includeUnknown = false }: { episode: MaterialE
   </>;
 }
 
-function MaterialDetail({ item, member, unavailable, findUses, saving }: {
+function MaterialDetail({ item, member, unavailable, findUses, saving, canConfirm }: {
+  canConfirm: boolean;
   item: ReaderMaterial; member: string; saving: boolean; unavailable: (error: Error) => void; findUses: (quote: string) => void;
 }) {
   const focus = useRef<HTMLHeadingElement>(null);
@@ -346,6 +351,8 @@ function MaterialDetail({ item, member, unavailable, findUses, saving }: {
           </dl>
         </details>
       </section>
+      {canConfirm && !detail.counter && detail.quotes.length > 0 &&
+        <ConfirmTopic item={detail} unavailable={unavailable}/>}
       <section>
         <details>
           <summary>找其他用法</summary>

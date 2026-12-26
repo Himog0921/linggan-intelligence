@@ -51,6 +51,7 @@ pub(super) async fn plan(
     auto: bool,
 ) -> sqlx::Result<Vec<(Uuid, String)>> {
     let requests = eligible_members(conn, change, profile, slots).await?;
+    let request_ids: Vec<_> = requests.iter().map(|(id, _)| *id).collect();
     let expression = if slots.contains(&"conclusion") {
         sqlx::query_scalar::<_, Uuid>(include_str!("existing_expression.sql"))
             .bind(change.domain)
@@ -62,7 +63,7 @@ pub(super) async fn plan(
     };
     sqlx::query(include_str!("end_demands.sql"))
         .bind(profile)
-        .bind(&requests)
+        .bind(&request_ids)
         .bind(auto)
         .bind(slots)
         .bind(expression)
@@ -76,7 +77,11 @@ pub(super) async fn plan(
         for slot in slots
             .iter()
             .copied()
-            .filter(|_| auto || !requests.is_empty())
+            .filter(|slot| {
+                auto || requests
+                    .iter()
+                    .any(|(_, component)| component.as_deref().is_none_or(|key| key == *slot))
+            })
             .chain(expression.iter().map(|_| "expression"))
         {
             let (id, state) = need::record(
@@ -96,6 +101,13 @@ pub(super) async fn plan(
                 },
             )
             .await?;
+            let members: Vec<_> = requests
+                .iter()
+                .filter(|(_, component)| {
+                    slots.contains(&slot) && component.as_deref().is_none_or(|key| key == slot)
+                })
+                .map(|(id, _)| *id)
+                .collect();
             sqlx::query(
                 "INSERT INTO insights_research_demand AS d
                  (need_ref,source_kind,source_ref,request_ref,component_key,required)
@@ -106,11 +118,7 @@ pub(super) async fn plan(
                  DO UPDATE SET state='active',ended_at=NULL WHERE d.state<>'active'",
             )
             .bind(id)
-            .bind(if slot == "expression" && expression.is_some() {
-                &[]
-            } else {
-                requests.as_slice()
-            })
+            .bind(members)
             .bind(profile)
             .bind(slot)
             .bind(auto && slots.contains(&slot))
@@ -135,9 +143,9 @@ async fn eligible_members(
     change: &Change,
     profile: Uuid,
     slots: &[&str],
-) -> sqlx::Result<Vec<Uuid>> {
+) -> sqlx::Result<Vec<(Uuid, Option<String>)>> {
     let request_rows = sqlx::query(
-        "SELECT q.request_ref,
+        "SELECT q.request_ref,q.requested_component,
           (m.state='active' AND (m.role='admin' OR EXISTS(SELECT FROM linggan_cli_research g
              WHERE g.member_ref=q.member_ref AND g.domain_ref=$2 AND g.revoked_at IS NULL))) IS TRUE AS allowed,
           ARRAY(SELECT DISTINCT d.component_key FROM insights_research_demand d
@@ -155,10 +163,15 @@ async fn eligible_members(
     for row in request_rows {
         let id: Uuid = row.try_get("request_ref")?;
         let frozen: Vec<String> = row.try_get("frozen")?;
-        let required_match =
-            frozen.is_empty() || frozen.iter().map(String::as_str).eq(slots.iter().copied());
+        let component: Option<String> = row.try_get("requested_component")?;
+        let required_match = match component.as_deref() {
+            Some(component) => {
+                slots.contains(&component) && frozen.iter().all(|key| key == component)
+            }
+            None => frozen.iter().all(|key| slots.contains(&key.as_str())),
+        };
         if row.try_get::<bool, _>("allowed")? && required_match {
-            requests.push(id);
+            requests.push((id, component));
         } else {
             sqlx::query(
                 "UPDATE insights_research_request SET status='blocked',ended_at=scope_001_now(),reason=$2

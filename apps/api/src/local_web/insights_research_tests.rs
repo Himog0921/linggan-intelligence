@@ -1,4 +1,5 @@
 //! P10/P15: authorized HTTP projection on a real isolated schema. No worker or provider.
+mod editorial;
 use super::evidence_fixture::{admit_bytes, fixture, png_bytes};
 use super::{
     app_with_database,

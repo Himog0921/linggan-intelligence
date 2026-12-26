@@ -17,6 +17,13 @@ mod work;
 
 pub use preview::{HistoricalDisposition, HistoricalRegistration, preview_historical};
 
+pub(super) async fn materials_for_research(
+    conn: &mut PgConnection,
+    work: Uuid,
+) -> sqlx::Result<String> {
+    Ok(work::materials(conn, work).await?.digest)
+}
+
 const PAGE_SIZE: usize = 40;
 
 struct Change {

@@ -14,6 +14,8 @@ use uuid::Uuid;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ReadError {
+    #[error("invalid research input")]
+    Invalid,
     #[error("research is not visible")]
     NotVisible,
     #[error("research is forbidden")]
