@@ -197,7 +197,7 @@ it('保留冲突时的本地选择与批注，确认后按新个人版本保存�
       return json({ request_ref: ref(12), status: 'pending', gap_key: gap.gap_key }, 202);
     }
   });
-  fireEvent.click(await screen.findByRole('button', { name: '打开个人组合' }));
+  fireEvent.click(await screen.findByRole('button', { name: '选讲法开写案' }));
   fireEvent.click(await screen.findByRole('button', { name: '选用讲法《' + angle + '》' }));
   expect(screen.getByRole('option', { name: '原作参考 · 正文步骤 · 旧作的工具推荐' })).toBeInTheDocument();
   expect(screen.queryByLabelText('给正文步骤写批注')).not.toBeInTheDocument();
@@ -241,7 +241,7 @@ it('共享写案更新后保留个人旧版本，用户可以只采纳受到影�
       kept: false, gap: null, allowed_actions: ['keep', 'adopt', 'replace'],
     }] });
   });
-  fireEvent.click(await screen.findByRole('button', { name: '打开个人组合' }));
+  fireEvent.click(await screen.findByRole('button', { name: '选讲法开写案' }));
   const personal = await screen.findByRole('group', { name: '我的组合' });
   expect(within(personal).getByText(oldItem.text)).toBeVisible();
   expect(within(personal).getByText(stableItem.text)).toBeVisible();
@@ -270,7 +270,7 @@ it('选题的当前讲法片段可放入私有写案，使用实际版本和具�
       })),
     });
   }, true);
-  fireEvent.click(await screen.findByRole('button', { name: '打开个人组合' }));
+  fireEvent.click(await screen.findByRole('button', { name: '选讲法开写案' }));
   fireEvent.click(await screen.findByRole('button', { name: '选用讲法《' + angle + '》' }));
   const item = screen.getByRole('heading', { name: '场景 · 写作时间段' }).closest('li')!;
   fireEvent.click(within(item).getByText('回查这项材料'));

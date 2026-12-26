@@ -321,7 +321,7 @@ ${combinationText}` },
         替换{index + 1} · {paragraph.text.slice(0, 44)}
       </ActionButton>)}
     </WritingDialog>}
-    {handoff && <HandoffDialog plan={draft} role={role} onClose={() => setHandoff(false)} />}
+    {handoff && <HandoffDialog plan={draft} role={role} onClose={() => setHandoff(false)} onWrite={() => { setHandoff(false); addParagraph(); }} />}
     {compare && editor.conflict && <WritingDialog title="比较写案版本" onClose={() => setCompare(false)}>
       <p>当前编辑 · {title}</p>
       <div className={styles.paper}>{readableParagraphs(draft).map(paragraph => <p key={paragraph.id}>{paragraph.text}</p>)}</div>

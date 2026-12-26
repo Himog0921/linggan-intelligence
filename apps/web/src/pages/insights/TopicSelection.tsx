@@ -55,13 +55,13 @@ export function TopicSelection(props: Props) {
   const id = useId();
   return <section className={s.panel} aria-labelledby={id + '-title'}>
     <header className={s.sectionHeading}>
-      <h3 id={id + '-title'}>{props.topic.onHold ? '本篇材料' : '从这道选题开始写'}</h3>
+      <h3 id={id + '-title'}>本篇材料</h3>
       <ActionButton size="compact" aria-expanded={!!open} aria-controls={id} onClick={() => setOpen(value => !value)}>
-        {open ? '收起个人组合' : '打开个人组合'}
+        {open ? '收起个人组合' : props.topic.onHold ? '打开个人组合' : '选讲法开写案'}
       </ActionButton>
     </header>
     {!open && <p className={s.muted}>{props.topic.onHold ? '现有讲法暂缓使用。可核对已有组合，查看上方的复看条件。' :
-        '选一套讲法，整套开写或只拿几段。'}</p>}
+        '可用整套讲法，也可以只选几段。'}</p>}
     <div id={id} hidden={!open}>
       {open !== null && <SelectionEditor {...props}/>}
     </div>

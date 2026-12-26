@@ -52,7 +52,7 @@ export function SourceDetails({ source, checking, domain, plan, onClose }: {
   </WritingDialog>;
 }
 
-export function HandoffDialog({ plan, role, onClose }: { plan: Plan; role: string; onClose: () => void }) {
+export function HandoffDialog({ plan, role, onClose, onWrite }: { plan: Plan; role: string; onClose: () => void; onWrite: () => void }) {
   const [title, setTitle] = useState(plan.title);
   const [include, setInclude] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -82,7 +82,10 @@ export function HandoffDialog({ plan, role, onClose }: { plan: Plan; role: strin
       <p role="status">已建立运营稿件。原写案仍在我的写作。</p>
       <Link to={`/ops/creation?${new URLSearchParams({ domain: plan.domain_ref, work, view: 'body' })}`}>打开运营稿件</Link>
     </> : <>
-      <p>默认只带标题。你可以勾选自写正文，素材、原话和出处继续保留在这份个人写案里。</p>
+      {authored.length ? <p>默认只带标题。可以勾选自写正文。素材、原话和出处留在个人写案里。</p> : <>
+        <p>当前只会带入标题。改写过的素材段仍与出处一起保留在写案里。</p>
+        <ActionButton variant="outline" disabled={busy || !!command.current} onClick={onWrite}>先补写正文</ActionButton>
+      </>}
       <label className={styles.formField}>运营稿件标题
         <input value={title} maxLength={200} disabled={busy || !!command.current} onChange={event => setTitle(event.target.value)} />
       </label>

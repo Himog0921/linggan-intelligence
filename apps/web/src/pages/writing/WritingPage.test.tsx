@@ -222,3 +222,14 @@ it('预览合并可用来源的限制，边界留在正文以外',async()=>{
   expect(await editor.findByText(boundary)).toBeVisible();
   expect(editor.getByLabelText('写案内容')).not.toHaveTextContent(boundary);
 });
+
+it('仅有来源段时从交稿预览即可补写，不创建空正文稿件',async()=>{
+  vi.mocked(getPlan).mockResolvedValue({...plan,document:{...plan.document,paragraphs:plan.document.paragraphs.slice(0,1)}});
+  open();
+  fireEvent.click(await screen.findByRole('button',{name:'另存成稿'}));
+  const modal=within(screen.getByRole('dialog',{name:'另存成稿'}));
+  expect(modal.queryByRole('checkbox')).toBeNull();
+  fireEvent.click(modal.getByRole('button',{name:'先补写正文'}));
+  expect(await screen.findByRole('textbox',{name:'第 2 段'})).toHaveValue('');
+  expect(screen.queryByRole('dialog')).toBeNull();
+});
