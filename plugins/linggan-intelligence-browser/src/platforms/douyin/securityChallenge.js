@@ -3,6 +3,8 @@ const SECURITY_TEXT_PATTERNS = [
   /\b(captcha|verify|verification|security|risk)\b/i,
 ];
 
+const PAGE_CHALLENGE_TEXT = /安全验证|请完成(?:下列|以下)?验证|拖动滑块|向右滑动|旋转验证|图形验证码|异常访问|访问受限|操作频繁|\bcaptcha\b/i;
+
 const SECURITY_SELECTORS = [
   '.captcha-verify-container',
   '.captcha_verify_container',
@@ -65,6 +67,10 @@ export function matchesDouyinSecurityChallengeUrl(url = '') {
   return /(captcha|verify|verification|security|risk)/i.test(value);
 }
 
+export function hasDouyinLoginPrompt(root = globalThis.document) {
+  return isVisibleElement(root?.querySelector?.('#douyin_login_comp_flat_panel'));
+}
+
 export function detectDouyinSecurityChallenge({
   root = globalThis.document || null,
   href = globalThis.window?.location?.href || '',
@@ -88,7 +94,8 @@ export function detectDouyinSecurityChallenge({
     || root?.body?.textContent
     || ''
   ).trim();
-  return matchesDouyinSecurityChallengeText(text);
+  // The sign-in form offers an SMS code. Its labels alone do not signal a challenge.
+  return PAGE_CHALLENGE_TEXT.test(text);
 }
 
 export function createDouyinSecurityChallengeError({
