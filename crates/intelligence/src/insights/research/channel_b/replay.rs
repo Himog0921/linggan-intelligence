@@ -26,7 +26,16 @@ pub(in crate::insights::research) async fn tick_with_transport(
     let mut finished = 0;
     for stage in [Stage::Comment, Stage::Discovery] {
         let mut tx = db.pool().begin().await?;
-        let units = plan_in(&mut tx, domain, stage, "synthetic").await?;
+        let units = plan_in(
+            &mut tx,
+            super::Scope {
+                domain,
+                profiles: None,
+            },
+            stage,
+            "synthetic",
+        )
+        .await?;
         let mut running = Vec::new();
         for unit in units {
             let id = register_in(&mut tx, &unit, "synthetic").await?;
@@ -47,7 +56,10 @@ pub(in crate::insights::research) async fn tick_with_transport(
                 if result.result.is_some() {
                     let current = store::select_in(
                         &mut tx,
-                        domain,
+                        super::Scope {
+                            domain,
+                            profiles: None,
+                        },
                         stage.key(),
                         "synthetic",
                         Some(need.id),

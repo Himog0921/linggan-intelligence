@@ -2,6 +2,7 @@ WITH due AS (
  SELECT c.change_ref FROM insights_research_change c
  WHERE c.state IN ('received','retry')
    AND (c.next_check_at IS NULL OR c.next_check_at<=scope_001_now())
+   AND ($3::uuid[] IS NULL OR c.profile_ref=ANY($3))
    AND ($1::uuid IS NULL OR c.domain_ref=$1)
    AND (EXISTS(SELECT FROM insights_research_active_scope active WHERE active.domain_ref=c.domain_ref)
         OR c.source_kind='policy')

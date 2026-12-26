@@ -6,7 +6,7 @@ use super::{current::Need, outcome};
 
 pub(super) async fn select_in(
     tx: &mut Transaction<'_, Postgres>,
-    domain: Option<Uuid>,
+    scope: super::Scope<'_>,
     stage: &str,
     origin: &str,
     id: Option<Uuid>,
@@ -14,12 +14,13 @@ pub(super) async fn select_in(
     limit: i64,
 ) -> sqlx::Result<Vec<Need>> {
     sqlx::query(include_str!("select.sql"))
-        .bind(domain)
+        .bind(scope.domain)
         .bind(stage)
         .bind(origin)
         .bind(id)
         .bind(after)
         .bind(limit)
+        .bind(scope.profiles)
         .fetch_all(&mut **tx)
         .await?
         .into_iter()

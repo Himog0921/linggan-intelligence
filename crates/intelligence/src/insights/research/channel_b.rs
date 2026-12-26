@@ -19,10 +19,39 @@ const PAGE_SIZE: i64 = 40;
 /// Paid dispatch has no runtime entry point here. Reuse adopts the actual
 /// result and original invocation, without generating another AI receipt.
 pub async fn tick(db: &Database, domain: Option<Uuid>) -> sqlx::Result<usize> {
-    let consumed = import_legacy(db, domain).await?;
+    consume(
+        db,
+        Scope {
+            domain,
+            profiles: None,
+        },
+    )
+    .await
+}
+
+/// Use the same scope for legacy imports and both planning stages.
+pub async fn tick_profiles(db: &Database, domain: Uuid, profiles: &[Uuid]) -> sqlx::Result<usize> {
+    consume(
+        db,
+        Scope {
+            domain: Some(domain),
+            profiles: Some(profiles),
+        },
+    )
+    .await
+}
+
+#[derive(Clone, Copy)]
+struct Scope<'a> {
+    domain: Option<Uuid>,
+    profiles: Option<&'a [Uuid]>,
+}
+
+async fn consume(db: &Database, scope: Scope<'_>) -> sqlx::Result<usize> {
+    let consumed = import_legacy(db, scope).await?;
     for stage in [Stage::Comment, Stage::Discovery] {
         let mut tx = db.pool().begin().await?;
-        let units = plan_in(&mut tx, domain, stage, "pending").await?;
+        let units = plan_in(&mut tx, scope, stage, "pending").await?;
         for unit in units {
             let id = register_in(&mut tx, &unit, "pending").await?;
             if !unit.fits {
@@ -34,13 +63,13 @@ pub async fn tick(db: &Database, domain: Option<Uuid>) -> sqlx::Result<usize> {
     Ok(consumed)
 }
 
-async fn import_legacy(db: &Database, domain: Option<Uuid>) -> sqlx::Result<usize> {
+async fn import_legacy(db: &Database, scope: Scope<'_>) -> sqlx::Result<usize> {
     let mut consumed = 0;
     let mut cursor = None;
     while consumed < PAGE_SIZE as usize {
         let mut tx = db.pool().begin().await?;
         let mut needs =
-            store::select_in(&mut tx, domain, "comment", "legacy", None, cursor, 1).await?;
+            store::select_in(&mut tx, scope, "comment", "legacy", None, cursor, 1).await?;
         let Some(need) = needs.pop() else {
             break;
         };
@@ -127,7 +156,7 @@ async fn import_legacy(db: &Database, domain: Option<Uuid>) -> sqlx::Result<usiz
 
 async fn plan_in(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    domain: Option<Uuid>,
+    scope: Scope<'_>,
     stage: Stage,
     origin: &str,
 ) -> sqlx::Result<Vec<packet::Unit>> {
@@ -136,7 +165,7 @@ async fn plan_in(
     while targets.len() < PAGE_SIZE as usize {
         let needs = store::select_in(
             tx,
-            domain,
+            scope,
             stage.key(),
             origin,
             None,

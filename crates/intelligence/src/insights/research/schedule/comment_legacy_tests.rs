@@ -74,7 +74,20 @@ fn old_context_survives_new_core_identity_and_added_image() {
         blob_sha256: "verified-cover".into(),
     });
     assert!(current_core_material(&manifest, &current));
+    current.texts[0].structure = json!({"ref":"body","kind":"paragraph","parent":"p1"});
+    let original = json!({"snapshot":current});
+    current.texts[0].source_ref = Uuid::from_u128(42);
+    current.texts[0].citation_id = "recaptured".into();
+    current.texts[0].structure["ref"] = json!("recaptured");
+    assert!(current_core_material(&original, &current));
+    current.texts[0].structure["parent"] = json!("p2");
+    assert!(!current_core_material(&original, &current));
+    current.texts[0].structure["parent"] = json!("p1");
+    current.texts[0].structure["ref"] = json!("another-fragment");
+    assert!(!current_core_material(&original, &current));
+    current.texts[0].structure["ref"] = json!("recaptured");
     current.texts[0].text = "不能先口述。".into();
+    assert!(!current_core_material(&original, &current));
     assert!(!current_core_material(&manifest, &current));
 }
 

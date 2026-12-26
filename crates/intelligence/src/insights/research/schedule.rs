@@ -52,10 +52,12 @@ async fn claim(
     db: &Database,
     domain: Option<Uuid>,
     recent_domains: &[Uuid],
+    profiles: Option<&[Uuid]>,
 ) -> sqlx::Result<Option<Change>> {
     sqlx::query(include_str!("schedule/claim.sql"))
         .bind(domain)
         .bind(recent_domains)
+        .bind(profiles)
         .fetch_optional(db.pool())
         .await?
         .map(Change::read)
@@ -64,10 +66,24 @@ async fn claim(
 
 /// One bounded page. Database opt-in is checked on every claim and before each supply use.
 pub async fn tick(db: &Database, domain: Option<Uuid>) -> sqlx::Result<usize> {
+    run_page(db, domain, None).await
+}
+
+/// Consume only the approved historical profiles. Do not scan live domains for
+/// more changes during a bounded, non-paying rehearsal.
+pub async fn tick_profiles(db: &Database, domain: Uuid, profiles: &[Uuid]) -> sqlx::Result<usize> {
+    run_page(db, Some(domain), Some(profiles)).await
+}
+
+async fn run_page(
+    db: &Database,
+    domain: Option<Uuid>,
+    profiles: Option<&[Uuid]>,
+) -> sqlx::Result<usize> {
     let mut applied = 0;
     let mut recent_domains = Vec::new();
     for _ in 0..PAGE_SIZE {
-        let Some(change) = claim(db, domain, &recent_domains).await? else {
+        let Some(change) = claim(db, domain, &recent_domains, profiles).await? else {
             break;
         };
         recent_domains.retain(|domain| *domain != change.domain);
@@ -89,7 +105,9 @@ pub async fn tick(db: &Database, domain: Option<Uuid>) -> sqlx::Result<usize> {
         };
         finish(db, &change, state, reason).await?;
     }
-    reconcile::scan(db, domain).await?;
+    if profiles.is_none() {
+        reconcile::scan(db, domain).await?;
+    }
     Ok(applied)
 }
 

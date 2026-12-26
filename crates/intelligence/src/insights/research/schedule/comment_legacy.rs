@@ -260,6 +260,26 @@ fn relocate(
     Some(result)
 }
 
+/// A recaptured source receives a new local citation ID. Only the fragment's
+/// own pointer may move. Parent references, layout and every other field stay exact.
+fn same_structure(
+    old: &crate::content_understanding::TextSource,
+    now: &crate::content_understanding::TextSource,
+) -> bool {
+    if old.structure == now.structure {
+        return true;
+    }
+    if !matches!(old.kind.as_str(), "title" | "body" | "tags")
+        || old.structure["ref"].as_str() != Some(old.citation_id.as_str())
+        || now.structure["ref"].as_str() != Some(now.citation_id.as_str())
+    {
+        return false;
+    }
+    let mut relocated = old.structure.clone();
+    relocated["ref"] = now.structure["ref"].clone();
+    relocated == now.structure
+}
+
 /// Compare the input of the Core that actually supplied context. Added material
 /// and a newer Core identifier leave old context usable while its inputs still
 /// match. Changed text, attachment bytes, or their relative order fail closed.
@@ -277,7 +297,7 @@ fn current_core_material(manifest: &Value, current: &Snapshot) -> bool {
                 && old.text == now.text
                 && old.speaker == now.speaker
                 && old.start == now.start
-                && old.structure == now.structure
+                && same_structure(old, now)
                 && old.issues == now.issues
         })
     });

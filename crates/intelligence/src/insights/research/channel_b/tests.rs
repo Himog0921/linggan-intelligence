@@ -278,6 +278,15 @@ async fn prepare_replay() -> (Database, i64) {
     }
     comment(&db, "p12-unknown", "c00", UNKNOWN, Some("reader")).await;
     let invocations = count(&db, "SELECT count(*) FROM linggan_model_invocation").await;
+    // An empty P16 allowlist never falls back to all due domain work.
+    assert_eq!(
+        schedule::tick_profiles(&db, support::D, &[]).await.unwrap(),
+        0
+    );
+    assert_eq!(
+        count(&db, "SELECT count(*) FROM insights_research_need").await,
+        0
+    );
     for _ in 0..4 {
         schedule::tick(&db, Some(support::D)).await.unwrap();
     }
@@ -289,6 +298,7 @@ async fn prepare_replay() -> (Database, i64) {
         .await,
         0
     );
+    verify_bounded_planning(&db).await;
     assert_eq!(tick(&db, Some(support::D)).await.unwrap(), 0);
     assert_eq!(pending_sizes(&db, "p12-many").await, [4, 20]);
     assert_eq!(pending_sizes(&db, "p12-cut").await, [13]);
@@ -305,4 +315,19 @@ async fn prepare_replay() -> (Database, i64) {
     );
 
     (db, invocations)
+}
+
+async fn verify_bounded_planning(db: &Database) {
+    let profile: Uuid = sqlx::query_scalar(
+        "SELECT profile_ref FROM insights_research_need WHERE target_key='c00' AND lane='B'",
+    )
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    super::tick_profiles(db, support::D, &[profile])
+        .await
+        .unwrap();
+    assert_eq!(pending_sizes(db, "p12-unknown").await, [1]);
+    assert!(pending_sizes(db, "p12-many").await.is_empty());
+    assert!(pending_sizes(db, "p12-cut").await.is_empty());
 }

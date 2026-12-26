@@ -18,6 +18,7 @@ LEFT JOIN LATERAL(
 ) history ON true
 WHERE n.lane='B' AND n.question_key='comment_understanding'
   AND n.detail->>'source_ref' IS NOT NULL
+  AND ($7::uuid[] IS NULL OR n.profile_ref=ANY($7))
   AND ($1::uuid IS NULL OR n.domain_ref=$1)
   AND ($4::uuid IS NULL OR n.need_ref=$4)
   AND (
