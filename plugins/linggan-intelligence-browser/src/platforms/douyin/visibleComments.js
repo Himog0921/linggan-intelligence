@@ -10,6 +10,12 @@ export function visibleCommentLists(root) {
   return [...root.querySelectorAll(LIST)].filter(list => list.getClientRects().length);
 }
 
+export function hasVisibleCommentListEnd(root) {
+  const lists = visibleCommentLists(root);
+  return lists.length === 1 && [...lists[0].children].some(node =>
+    !node.matches(ITEM) && node.getClientRects().length && node.innerText.trim() === '暂时没有更多评论');
+}
+
 // The recommendations tab leaves a hidden comment list in the document.
 // Use the paired tabs in the detail sidebar, never the comment editor or a count elsewhere.
 export function openCommentTab(root) {

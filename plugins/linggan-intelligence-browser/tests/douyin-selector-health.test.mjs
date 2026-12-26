@@ -102,6 +102,7 @@ test('douyin selector preflight requires detail page signal before collecting co
 test('douyin selector preflight blocks actions on security verification pages', () => {
   const document = createDocument({
     '[class*="captcha"]': { offsetHeight: 32 },
+    '#douyin_login_comp_flat_panel': { offsetHeight: 320 },
   });
   document.body = { innerText: '请完成下列验证后继续' };
 
@@ -121,6 +122,24 @@ test('douyin selector preflight blocks actions on security verification pages', 
   assert.equal(result.ok, false);
   assert.equal(result.code, 'security_challenge');
   assert.match(result.message, /安全验证/);
+});
+
+test('douyin comment preflight reports a visible sign-in prompt as sign-in, with actionable guidance', () => {
+  const document = createDocument({
+    '#douyin_login_comp_flat_panel': { offsetHeight: 320 },
+  });
+  document.body = { innerText: '登录后免费畅享高清视频\n扫码登录\n验证码登录\n获取验证码' };
+  const result = runDouyinSelectorPreflight('dy_collectComments', {
+    document,
+    win: { location: {
+      href: 'https://www.douyin.com/video/123', pathname: '/video/123',
+      search: '', origin: 'https://www.douyin.com',
+    }, document },
+  });
+  assert.equal(result.ok, false);
+  assert.equal(result.code, 'login_required');
+  assert.match(result.message, /登录/);
+  assert.doesNotMatch(result.message, /安全验证/);
 });
 
 test('douyin selector bootstrap probe inspects current detail route without waiting for a click', () => {

@@ -40,12 +40,11 @@ export function extractVisibleCardLikes(card, platform = 'xhs') {
     }
     return null;
   }
-  const countEl = card.querySelector?.('.like-wrapper .count, .count, [class*="like"] span');
-  if (countEl) {
-    const parsed = parseObservedCount(countEl.textContent);
-    if (parsed !== null) return parsed;
-  }
-  return null;
+  // The like button can place an icon span before the count. A selector list
+  // matches DOM order, so prioritize the count explicitly.
+  const counter = card.querySelector?.('.like-wrapper .count')
+    || card.querySelector?.('.like-wrapper, [class*="like-count"]');
+  return parseObservedCount(counter?.textContent);
 }
 
 function formatBadgeText(status) {

@@ -1966,16 +1966,6 @@ chrome.runtime.onMessage.addListener((message = {}, sender, sendResponse) => {
       const data = await handleProjectsAction({ op: message.op, payload: message.payload });
       return { success: true, data };
     }
-    if (action === LINGGAN_RUNTIME_ACTION.OPEN_SIDE_PANEL) {
-      if (!chrome.sidePanel?.open) {
-        return { success: false, message: '当前浏览器版本暂不支持侧边栏工作台。' };
-      }
-      const winId = Number(message.windowId || sender?.tab?.windowId || 0)
-        || (await chrome.windows.getLastFocused().catch(() => null))?.id;
-      if (!winId) return { success: false, message: '未能定位当前浏览器窗口。' };
-      await chrome.sidePanel.open({ windowId: winId });
-      return { success: true };
-    }
     if (action === LINGGAN_RUNTIME_ACTION.OPEN_REPAIR_TARGET) {
       const saved = await savePendingRepairTarget(message.target || message);
       if (!saved) return { success: false, message: '缺少要补采的作品或楼层编号。' };
@@ -2220,14 +2210,17 @@ async function refreshActionBadge() {
 }
 
 if (chrome.commands?.onCommand?.addListener) {
-  chrome.commands.onCommand.addListener(async (command) => {
+  chrome.commands.onCommand.addListener(async (command, commandTab) => {
     try {
-      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-      if (command === 'open-side-panel' && chrome.sidePanel?.open && tab?.windowId) {
-        await chrome.sidePanel.open({ windowId: tab.windowId });
+      if (command === 'open-side-panel') {
+        if (chrome.sidePanel?.open && Number.isInteger(commandTab?.windowId)) {
+          await chrome.sidePanel.open({ windowId: commandTab.windowId });
+        }
         return;
       }
-      if (command === 'collect-current-page' && tab?.id) {
+      if (command !== 'collect-current-page') return;
+      const tab = commandTab || (await chrome.tabs.query({ active: true, currentWindow: true }))[0];
+      if (tab?.id) {
         const isProfile = /\/(?:user\/profile|user\/|@)/.test(String(tab.url || ''));
         await chrome.tabs.sendMessage(tab.id, {
           action: isProfile ? LINGGAN_RUNTIME_ACTION.COLLECT_CURRENT_AUTHOR : LINGGAN_RUNTIME_ACTION.COLLECT_CURRENT_CONTENT,

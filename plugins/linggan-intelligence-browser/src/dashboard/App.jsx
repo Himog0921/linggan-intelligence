@@ -471,6 +471,7 @@ export default function App() {
   }, [allData, searchKeyword, filterPlatform, filterSource, filterType, filterDate, sortByTime, currentTab, activeProject, smartFilter, noteMetaMap, projectMap]);
 
   // ===== 分页 =====
+  const viewingBrowseRadar = currentTab === 'notes' && smartFilter === 'browse_radar';
   const totalCount = filteredData.length;
   const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
   const safePage = Math.min(currentPage, totalPages);
@@ -1455,7 +1456,7 @@ export default function App() {
           value={filterDate}
           onChange={(e) => changeFilter(setFilterDate, e.target.value)}
         />
-        {currentTab === 'notes' && smartFilter !== 'browse_radar' && (
+        {currentTab === 'notes' && !viewingBrowseRadar && (
           <div className="ux-view-toggle" role="group" aria-label="视图切换">
             <button type="button" className={`toolbar-btn${viewMode === 'table' ? ' primary' : ''}`} onClick={() => handleSwitchViewMode('table')}>表格</button>
             <button type="button" className={`toolbar-btn${viewMode === 'gallery' ? ' primary' : ''}`} onClick={() => handleSwitchViewMode('gallery')}>画廊</button>
@@ -1642,7 +1643,7 @@ export default function App() {
         {loading && allData.length > 0 && (
           <div className="loading-more-bar">正在加载，全部读完后可导出</div>
         )}
-        {currentTab === 'notes' && smartFilter === 'browse_radar' ? (
+        {viewingBrowseRadar ? (
           <div className="ux-radar-panel">
             <div className="ux-radar-bar">
               <div className="ux-radar-bar-left">
@@ -1846,7 +1847,7 @@ export default function App() {
       </div>
       </div>
 
-      {totalCount > 0 && (
+      {!viewingBrowseRadar && totalCount > 0 && (
         <div className="pagination-bar">
           <div className="pagination-info">
             <span>共 {totalCount} 条 · 第 {safePage}/{totalPages} 页</span>
