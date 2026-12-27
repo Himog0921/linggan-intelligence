@@ -70,10 +70,14 @@ async function main() {
   }
   const stationRow = reference => page.locator(`[data-station-entry="${reference}"]`);
   async function manage(reference) {
-    const row=stationRow(reference);
-    const trigger=row.getByRole('button',{name:/^管理 /});
-    if(await trigger.getAttribute('aria-expanded')!=='true')await trigger.click();
-    const panel=row.locator(`[id="station-settings-${reference}"]`);await panel.waitFor({state:'visible'});return panel;
+    const panel = page.locator(`[data-station-detail="${reference}"]`);
+    if (!await panel.isVisible()) {
+      const close = page.getByRole('button', { name: '关闭工位详情', exact: true });
+      if (await close.isVisible()) await close.click();
+      await stationRow(reference).getByRole('button').click();
+      await panel.waitFor({ state: 'visible' });
+    }
+    return panel;
   }
   try {
     // Domain create/update/pause/resume are actual UI submissions and verified from a new read.
@@ -187,28 +191,32 @@ async function main() {
     const duplicateStation = await command('runtime-register', { display_name: initialStation }, randomUUID(), 'rejected');
     assert.equal(duplicateStation.code, 'station_rejected');
     assert.equal((await get('runtime')).projection.stations.filter(item => item.name === initialStation).length, 1);
-    let row = stationRow(station.stationRef); await row.waitFor();
-    const manageButton=row.getByRole('button',{name:/^管理 /});
-    const [controlBox,rowBox,stateBox,nameBox]=await Promise.all([manageButton.boundingBox(),row.boundingBox(),row.locator('h3 + .c-tg-truth').boundingBox(),row.locator('h3').boundingBox()]);
-    assert(controlBox && rowBox && stateBox && nameBox && controlBox.x+controlBox.width<=rowBox.x+rowBox.width+1 && nameBox.x+nameBox.width<=stateBox.x+1,'long station name and controls do not overlap the connection state');
-    await manage(station.stationRef);
-    const finalStation = `${initialStation}-已更名`; await row.locator('[name=display_name]').fill(finalStation);
-    await submit('runtime-rename', () => row.getByRole('button', { name: '保存名称', exact: true }).click());
+    const row = stationRow(station.stationRef); await row.waitFor();
+    const [controlBox, rowBox, stateBox, nameBox] = await Promise.all([
+      row.getByRole('button').boundingBox(),
+      row.boundingBox(),
+      row.getByText(/^(可接活|需处理|待确认)$/).boundingBox(),
+      row.getByText(initialStation, { exact: true }).boundingBox(),
+    ]);
+    assert(controlBox && rowBox && stateBox && nameBox && controlBox.x+controlBox.width<=rowBox.x+rowBox.width+1 && nameBox.x+nameBox.width<=stateBox.x+1,'long station name and controls do not overlap the dispatch verdict');
+    let modal = await manage(station.stationRef);
+    const finalStation = `${initialStation}-已更名`; await modal.locator('[name=display_name]').fill(finalStation);
+    await submit('runtime-rename', () => modal.getByRole('button', { name: '保存名称', exact: true }).click());
     await eventually(() => get('runtime'), value => value.projection.stations.find(item => item.stationRef === station.stationRef)?.name === finalStation);
     await row.getByText(finalStation, { exact: true }).waitFor();
-    let modal = await manage(station.stationRef);
     await modal.locator('[name=valid_for_hours]').selectOption('8');
     await submit('runtime-claim-window', () => modal.getByRole('button', { name: '开启认领窗口', exact: true }).click());
     await modal.getByRole('button', { name: '关闭认领窗口', exact: true }).waitFor();
     await submit('runtime-close-window', () => modal.getByRole('button', { name: '关闭认领窗口', exact: true }).click());
     await modal.getByRole('button', { name: '开启认领窗口', exact: true }).waitFor();
     for (const [label, accepting] of [['恢复自动接活', true], ['暂停接活', false], ['恢复自动接活', true]]) {
-      await submit('runtime-accepting', () => row.getByRole('button', { name: label, exact: true }).click());
+      await submit('runtime-accepting', () => modal.getByRole('button', { name: label, exact: true }).click());
       await eventually(() => get('runtime'), value => value.projection.stations.find(item => item.stationRef === station.stationRef)?.account?.accepting === accepting);
     }
     modal = await manage(fixture.activeStationRef);
     await submit('runtime-account-bindings', () => modal.getByRole('button', { name: '确认这个观察账号', exact: true }).click());
     await eventually(() => get('runtime'), value => value.projection.stations.find(item => item.stationRef === fixture.activeStationRef)?.account?.bindingState === 'current');
+    await modal.getByRole('button', { name: '关闭工位详情', exact: true }).click();
     await page.getByRole('navigation',{name:'工位管理内容'}).getByRole('button',{name:/插件认领/}).click();
     const installation = page.locator(`[data-installation-ref="${fixture.unclaimedRef}"]`);
     if(!await installation.isVisible())await page.getByText(/^较早的安装 ·/).click();
@@ -220,13 +228,13 @@ async function main() {
 
     // The real server applies once; losing that HTTP reply must offer a GET receipt, never POST again.
     await page.getByRole('navigation',{name:'工位管理内容'}).getByRole('button',{name:/^工位\s*\d/}).click();
-    row = stationRow(station.stationRef);await manage(station.stationRef);
-    const recoveredName = `${initialStation}-回执核实`; await row.locator('[name=display_name]').fill(recoveredName);
+    modal = await manage(station.stationRef);
+    const recoveredName = `${initialStation}-回执核实`; await modal.locator('[name=display_name]').fill(recoveredName);
     let dropped = 0;
     await page.route('**/api/collection/commands/runtime-rename', async route => { dropped++; await route.fetch(); await route.abort('failed'); });
-    await row.getByRole('button', { name: '保存名称', exact: true }).click(); await row.getByText(/结果未确认/).waitFor();
-    assert.equal(await row.getByRole('button', { name: '保存名称', exact: true }).isDisabled(), true);
-    await row.getByRole('button', { name: '核实同一请求', exact: true }).click();
+    await modal.getByRole('button', { name: '保存名称', exact: true }).click(); await modal.getByText(/结果未确认/).waitFor();
+    assert.equal(await modal.getByRole('button', { name: '保存名称', exact: true }).isDisabled(), true);
+    await modal.getByRole('button', { name: '核实同一请求', exact: true }).click();
     await row.getByText(recoveredName, { exact: true }).waitFor(); assert.equal(dropped, 1);
     await page.unroute('**/api/collection/commands/runtime-rename');
     await eventually(() => get('runtime'), value => value.projection.stations.find(item => item.stationRef === station.stationRef)?.name === recoveredName);
@@ -239,7 +247,11 @@ async function main() {
 
     const returnUrl = `/collection/tasks?domain=${fixture.domainRef}&run=${fixture.runRef}`;
     await page.goto(endpoint(`/collection/runtime?station=${fixture.activeStationRef}&return_to=${encodeURIComponent(returnUrl)}`));
-    await page.waitForFunction(reference => document.activeElement?.getAttribute('data-station-entry') === reference, fixture.activeStationRef);
+    await page.waitForFunction(reference => {
+      const focused = document.activeElement;
+      return focused?.getAttribute('data-runtime-section') === 'dispatch'
+        && focused.closest('[data-station-detail]')?.getAttribute('data-station-detail') === reference;
+    }, fixture.activeStationRef);
     await page.getByRole('button',{name:'关闭工位管理',exact:true}).click();
     await page.getByRole('dialog',{name:'工位管理',exact:true}).waitFor({state:'detached'});
     assert.equal(new URL(page.url()).pathname+new URL(page.url()).search,returnUrl);
