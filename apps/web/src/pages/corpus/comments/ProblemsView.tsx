@@ -5,10 +5,10 @@ import { useLocation, useNavigate } from 'react-router';
 import { ActionButton } from '../../../shared/ActionButton';
 import { SelectField } from '../../../shared/SelectField';
 import { ParticleWake, PixelCode } from './problemArt';
-import { archiveId, bannerCode, emblemFor } from './researchModel';
+import { bannerCode, emblemFor } from './researchModel';
 import { readProblems, type ProblemCatalogRow } from './understandingApi';
 import type { StudyNavigation } from './studyApi';
-import { errorText } from './format';
+import { errorText, shortRef } from './format';
 import { c } from './styles';
 
 type Status = 'all' | 'formal' | 'candidate';
@@ -31,7 +31,7 @@ function Card({ problem, open }: { problem: ProblemCatalogRow; open: () => void 
       <div className={c('pa-emblem-wrap')}><span className={c('pa-emblem')} /></div>
     </div>
     <div className={c('pa-card-body')}>
-      <div className={c('pa-meta-row')}><span className={c('pa-archive-id')}>ARCHIVE / {archiveId(problem.problemRef)}</span><span className={c('pa-state', problem.state)}>{formal ? '正式' : '候选'}</span></div>
+      <div className={c('pa-meta-row')}><span className={c('pa-archive-id')}>ARCHIVE / {shortRef(problem.problemRef)}</span><span className={c('pa-state', problem.state)}>{formal ? '正式' : '候选'}</span></div>
       <div className={c('pa-title-block')}>
         <div className={c('pa-title-line')}><h2 className={c('pa-card-title')} id={id} title={problem.label}>{problem.label}</h2></div>
         {problem.summary ? <p className={c('pa-card-desc')} title={problem.summary}>{problem.summary}</p> : null}

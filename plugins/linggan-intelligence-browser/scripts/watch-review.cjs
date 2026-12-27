@@ -240,7 +240,7 @@ function runReview(changedFiles) {
 
   // 4. 总结
   const duration = ((Date.now() - startTime) / 1000).toFixed(1);
-  console.log('\n' + '=''.repeat(60));
+  console.log('\n' + '='.repeat(60));
   if (results.summary.failed === 0 && results.build.passed) {
     log('green', '结果', `审核通过 (${duration}s)`);
   } else {

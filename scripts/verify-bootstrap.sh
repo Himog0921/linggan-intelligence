@@ -7,10 +7,10 @@ cd "$project_root"
 shasum -a 256 -c references/SOURCE-MANIFEST.sha256
 
 required=(
-  "docs/context/START-HERE.md"
-  "docs/product/PRD.md"
-  "docs/architecture/target-architecture.md"
-  "docs/migration/action-plan.md"
+  "README.md"
+  "docs/architecture/project-architecture-atlas.html"
+  "docs/architecture/state-machines.md"
+  "database/README.md"
   "references/current-v2/plugin/source/manifest.json"
   "references/current-v2/workbench/source/src/lib/evidence/ingress/evidence-ingress.ts"
 )

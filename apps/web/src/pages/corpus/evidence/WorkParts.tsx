@@ -6,9 +6,6 @@ import {
   fragmentSourceLabel,
   metricReading,
   quoteParts,
-  segmentReading,
-  segmentTitle,
-  type MaterialSummary,
 } from './evidencePresent';
 import type { Engagement as EngagementFacts, Fragment as QuoteFragment, WorkItem } from './evidenceTypes';
 import styles from './WorkParts.module.css';
@@ -71,32 +68,6 @@ export function Engagement({ engagement, numbersOnly = false }: { engagement: En
         </span>
       ))}
     </div>
-  );
-}
-
-/** 材料完整度导轨。颜色是状态唯一编码，所以读屏拿到的是逐维度的文字说明。
- *  compact：研读列表的右侧事实列用固定宽度的刻度，不随列宽拉长成进度条。 */
-export function MaterialRail({ summary, compact = false }: { summary: MaterialSummary; compact?: boolean }) {
-  const label = `材料完整度：${summary.segments.map(segment => `${segment.label} ${segmentReading(segment)}`).join('；')}`;
-  return (
-    <div className={styles.rail} role="img" aria-label={label} data-compact={compact}>
-      {summary.segments.map(segment => (
-        <i key={segment.key} className={styles.segment} data-fill={segment.fill} title={segmentTitle(segment)} />
-      ))}
-    </div>
-  );
-}
-
-/** 检查器里的图例：把每个维度的名字和它的填充状态对应起来，颜色只作补充。 */
-export function MaterialLegend({ summary }: { summary: MaterialSummary }) {
-  return (
-    <ul className={styles.legend} aria-hidden="true">
-      {summary.segments.map(segment => (
-        <li key={segment.key} data-fill={segment.fill} title={segmentTitle(segment)}>
-          {segment.label}
-        </li>
-      ))}
-    </ul>
   );
 }
 

@@ -7,15 +7,10 @@ mod research_fixture;
 use fixture::{proof_database, submit_package_at};
 use linggan_intelligence::comment_study_catalog::refresh_clean_cache;
 use linggan_intelligence::comment_study_source::ADHD_DOMAIN_REF;
-use linggan_storage_postgres::Database;
 use research_fixture::{comment_with_author, detail_with_author};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-async fn base_database(name: &str) -> Database {
-    proof_database(name).await
-}
-async fn migrate(_database: &Database) {}
 fn domain() -> Uuid {
     Uuid::parse_str(ADHD_DOMAIN_REF).unwrap()
 }
@@ -23,8 +18,7 @@ fn domain() -> Uuid {
 #[tokio::test]
 #[ignore = "requires the random isolated productization proof database"]
 async fn cache_is_bounded_idempotent_and_does_not_create_research() {
-    let database = base_database("productization_clean_cache").await;
-    migrate(&database).await;
+    let database = proof_database("productization_clean_cache").await;
     detail_with_author(&database, "cache-note", "SYNTHETIC cache", Some("creator")).await;
     let reader = comment_with_author(
         &database,
@@ -95,8 +89,7 @@ async fn cache_is_bounded_idempotent_and_does_not_create_research() {
 #[tokio::test]
 #[ignore = "requires the random isolated productization proof database"]
 async fn latest_unknown_and_restricted_sources_never_revert_to_older_readable_text() {
-    let database = base_database("productization_cache_latest_gate").await;
-    migrate(&database).await;
+    let database = proof_database("productization_cache_latest_gate").await;
     detail_with_author(&database, "gate-note", "SYNTHETIC gate", Some("creator")).await;
     comment_with_author(
         &database,
@@ -135,8 +128,7 @@ async fn latest_unknown_and_restricted_sources_never_revert_to_older_readable_te
 #[tokio::test]
 #[ignore = "requires the random isolated productization proof database"]
 async fn concurrent_refresh_does_not_duplicate_cache_entries() {
-    let database = base_database("productization_cache_concurrency").await;
-    migrate(&database).await;
+    let database = proof_database("productization_cache_concurrency").await;
     detail_with_author(
         &database,
         "concurrent-note",

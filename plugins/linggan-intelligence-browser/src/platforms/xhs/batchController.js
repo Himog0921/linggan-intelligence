@@ -11,7 +11,7 @@ import {
 import { collectXhsNoteDetailPackage } from './detailPackageCollector.js';
 import { collectComments } from './commentCollector.js';
 import { waitForPageSettle } from './antiDetect.js';
-import { sendToBackground, reportProgress, reportDone, reportLocalRead } from '../../shared/messaging.js';
+import { sendToBackground, reportProgress, reportDone, reportTaskError, reportLocalRead } from '../../shared/messaging.js';
 import { BATCH_CONFIG, COLLECT_MODE, COMMENT_DEPTH_MODE, MSG, TASK_STATE } from '../../shared/constants.js';
 import { extractProfileIdentityFromUrl } from '../../shared/targetIdentity.js';
 import { looksLikeDeadPageTitle } from '../../shared/deadPageSignals.js';
@@ -339,8 +339,6 @@ export class BatchNoteController extends BaseBatchController {
   constructor() {
     super();
     this.type = 'batchNotes';
-    this.currentIndex = 0;
-    this.noteList = [];
     this.collected = [];
     this.failed = [];
     this.commentResults = [];
@@ -349,8 +347,6 @@ export class BatchNoteController extends BaseBatchController {
     this._topByLikes = false;
     this._allowNavigationFallback = true;
     this._originUrl = ''; // 记录列表页 URL，用于 fallback 后返回
-    this.onStateChange = null;
-    this.collectionRunId = '';
     this.externalTaskId = '';
     this.monitorMeta = null;
     this.targetNoteId = '';
@@ -672,8 +668,7 @@ export class BatchNoteController extends BaseBatchController {
       message: `发现 ${maxNotes} 篇笔记，开始采集${topByLikes ? `（已按点赞筛选${topLikeText}）` : ''}${mode === COLLECT_MODE.SEARCH && hasExplicitXhsSearchFilters(this._searchFilters) ? `（页面筛选：${searchFilterSummary}）` : ''}`,
     });
 
-    // 5. 逐篇采集
-      await this._captureLoop();
+      return await this._captureLoop();
     } catch (error) {
       await this._cleanupAfterLoop();
       await this._markRunFailed(error);
@@ -792,11 +787,16 @@ export class BatchNoteController extends BaseBatchController {
         await this._syncRunProgress();
       }
 
-      // 分级节流
       await this._throttleAfterOne();
     }
 
     if (this.stopReason) return this._finishStoppedBatch();
+    if (!this.collected.length) {
+      const error = new Error(this.failed.length ? `采集失败：${this.failed.length} 篇作品均未保存。` : '未采集到作品，请核对页面后重试。');
+      this._setState(TASK_STATE.ERROR, 'collect');
+      reportTaskError(error, { taskType: this.type, current: 0, total: this.noteList.length, phase: 'collect' });
+      throw error;
+    }
     const finalRunPatch = buildXhsBatchNotesRunPatch({
       noteList: this.noteList,
       collected: this.collected,
@@ -808,18 +808,20 @@ export class BatchNoteController extends BaseBatchController {
     }
     await this._cleanupAfterLoop();
     this._setState(TASK_STATE.DONE, 'done');
+    const message = this._batchResultMessage();
     this._emitProgress({
       status: 'done',
       total: this.noteList.length,
       current: this.collected.length,
       failed: this.failed.length,
-      message: this._batchResultMessage(),
+      message,
     });
     reportDone('batchNotes', this.collected.length, {
       taskType: this.type,
       taskState: this.state,
       phase: 'done',
     });
+    return { itemsSucceeded: finalRunPatch.itemsSucceeded, itemsFailed: finalRunPatch.itemsFailed, message };
   }
 
   _resolveCurrentDetailNoteInfo() {
@@ -970,8 +972,8 @@ export class BatchNoteController extends BaseBatchController {
         if (String(result?.noteId || '').trim() !== String(noteInfo.noteId || '').trim()) {
           throw new Error(`采集到的笔记与目标不一致: expected=${noteInfo.noteId} actual=${result?.noteId || ''}`);
         }
-        this.collected.push(result);
         await noteStore.upsert(result);
+        this.collected.push(result);
         this._reportCollectedNote(result);
         collectedNote = result;
         console.log(`[灵感爆爆爆] 当前详情页采集成功: ${noteInfo.noteId} (${result.title})`);
@@ -1007,17 +1009,6 @@ export class BatchNoteController extends BaseBatchController {
       taskState: this.state,
       phase: payload.status || 'running',
       ...payload,
-    });
-  }
-
-  _setState(state, phase = 'running') {
-    this.state = state;
-    this._emitProgress({
-      status: state,
-      phase,
-      current: this.currentIndex,
-      total: this.noteList.length,
-      message: '',
     });
   }
 
@@ -1129,8 +1120,8 @@ export class BatchNoteController extends BaseBatchController {
           if (String(result?.noteId || '').trim() !== String(noteInfo.noteId || '').trim()) {
             throw new Error(`采集到的笔记与目标不一致: expected=${noteInfo.noteId} actual=${result?.noteId || ''}`);
           }
-          this.collected.push(result);
           await noteStore.upsert(result);
+          this.collected.push(result);
           this._reportCollectedNote(result);
           collectedNote = result;
           collected = true;
@@ -1150,7 +1141,6 @@ export class BatchNoteController extends BaseBatchController {
       }
 
       if (!this.isRunning) return false;
-      // 8. 返回列表页
       await this._goBackToList(urlBefore);
       await waitForPageSettle(160);
 
@@ -1187,8 +1177,8 @@ export class BatchNoteController extends BaseBatchController {
       if (String(result?.noteId || '').trim() !== String(noteInfo.noteId || '').trim()) {
         throw new Error(`采集到的笔记与目标不一致: expected=${noteInfo.noteId} actual=${result?.noteId || ''}`);
       }
-      this.collected.push(result);
       await noteStore.upsert(result);
+      this.collected.push(result);
       this._reportCollectedNote(result);
       console.log(`[灵感爆爆爆] Fallback 采集成功: ${noteInfo.noteId} (${result.title})`);
 
@@ -1233,7 +1223,7 @@ export class BatchNoteController extends BaseBatchController {
   }
 
   _batchResultMessage() {
-    const parts = ['采集完成：成功 ' + this.collected.length + ' 篇'];
+    const parts = [(this.failed.length ? '部分采集：成功 ' : '采集完成：成功 ') + this.collected.length + ' 篇'];
     if (this.failed.length) parts.push('作品失败 ' + this.failed.length + ' 篇');
     if (this.commentResults.length) {
       const incomplete = this.commentResults.filter(row =>
@@ -1446,7 +1436,6 @@ export class BatchNoteController extends BaseBatchController {
         const text = String(document.body?.innerText || '').slice(0, 2000);
         if (/#/.test(text) || /赞|评论|收藏/.test(text)) return;
       }
-      const text = String(document.body?.innerText || '').slice(0, 2000);
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
     await waitForPageSettle(115);
@@ -1515,8 +1504,6 @@ export class BatchNoteController extends BaseBatchController {
 
   async _scrollToAndFindNote(noteInfo) {
     let element = findNoteElementById(noteInfo.noteId, this._containerSelector);
-    const focusDelayMin = this._topByLikes ? 180 : 300;
-    const focusDelayMax = this._topByLikes ? 280 : 520;
     if (element && document.body.contains(element)) {
       element.scrollIntoView({ behavior: 'auto', block: 'center' });
       await waitForPageSettle(this._topByLikes ? 90 : 120);
@@ -1604,87 +1591,8 @@ export class BatchNoteController extends BaseBatchController {
     }
   }
 
-  _showCollectingMark(element, noteInfo = {}) {
-    if (!element) return;
-    element.querySelector('.lgboom-collecting-mark')?.remove();
-
-    const mark = document.createElement('div');
-    mark.className = 'lgboom-collecting-mark';
-    Object.assign(mark.style, {
-      position: 'absolute',
-      top: '0',
-      left: '0',
-      right: '0',
-      bottom: '0',
-      background: 'rgba(255, 71, 87, 0.28)',
-      display: 'flex',
-      alignItems: 'center',
-      justifyContent: 'center',
-      zIndex: '100',
-      borderRadius: '8px',
-      pointerEvents: 'none',
-    });
-    const rankText = this._topByLikes
-      ? `${xhsRankLabel(noteInfo)} `
-      : '';
-    const likesText = this._topByLikes
-      ? ` 赞 ${formatCompactCount(noteInfo.__likesParsed ?? parseCount(noteInfo.likes))}`
-      : '';
-    const span = document.createElement('span');
-    span.style.cssText = 'background:#ff4757;color:#fff;padding:6px 16px;border-radius:20px;font-size:14px;font-weight:800;box-shadow:0 2px 8px rgba(255,71,87,0.3);';
-    span.textContent = `${rankText}采集中...${likesText}`;
-    mark.appendChild(span);
-
-    const currentPosition = window.getComputedStyle(element).position;
-    if (currentPosition === 'static') {
-      element.style.position = 'relative';
-      element.dataset.lgboomMarkAdjusted = '1';
-    }
-    element.appendChild(mark);
-  }
-
-  _removeCollectingMark(element) {
-    if (!element) return;
-    element.querySelector('.lgboom-collecting-mark')?.remove();
-    if (element.dataset.lgboomMarkAdjusted === '1') {
-      element.style.position = '';
-      delete element.dataset.lgboomMarkAdjusted;
-    }
-  }
-
   _cleanupCollectingMarks() {
     document.querySelectorAll('.lgboom-collecting-mark').forEach((el) => el.remove());
-  }
-
-  _upsertTopSelectionMark(element, noteInfo = {}) {
-    if (!this._topByLikes || !element) return;
-    const rank = noteInfo.__topRank || this.currentIndex;
-    let badge = element.querySelector('.lgboom-topn-badge');
-    if (!badge) {
-      badge = document.createElement('div');
-      badge.className = 'lgboom-topn-badge';
-      Object.assign(badge.style, {
-        position: 'absolute',
-        top: '8px',
-        right: '8px',
-        zIndex: '101',
-        background: '#3bb8d8',
-        border: '2px solid #121212',
-        borderRadius: '999px',
-        padding: '2px 10px',
-        fontSize: '12px',
-        fontWeight: '900',
-        color: '#121212',
-        boxShadow: '2px 2px 0 #121212',
-        pointerEvents: 'none',
-      });
-      const currentPosition = window.getComputedStyle(element).position;
-      if (currentPosition === 'static') {
-        element.style.position = 'relative';
-      }
-      element.appendChild(badge);
-    }
-    badge.textContent = `Top ${rank}`;
   }
 
   _cleanupTopSelectionMarks() {

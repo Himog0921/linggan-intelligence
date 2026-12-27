@@ -159,13 +159,6 @@ export const commentStore = collectorStore('comments', {
     return uniqueComments(comments);
   },
 
-  async filterByLocation(location) {
-    const comments = await db.comments
-      .filter(c => c.location?.includes(location))
-      .toArray();
-    return uniqueComments(comments);
-  },
-
   async deleteById(id) {
     await db.transaction('rw', db.comments, db.notes, ...observationTables, async () => {
       const row = await db.comments.get(id);

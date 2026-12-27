@@ -82,7 +82,6 @@ function parseDossierRow(row: Json): Dossier {
     materials, readingView: { mainBlockRefs, supplementBlockRefs, sections }, coverage, attachments: { comments: attachment('comments'), author: attachment('author'), interaction: attachment('interaction') }, selection: parseSelection(obj(row, 'selection')), raw: row,
   };
 }
-export function parseDossier(value: unknown): Dossier { return decode(value, parseDossierRow); }
 export function parseDossierPayload(value: unknown): DossierPayload {
   return decode(value, root => ({ dossier: parseDossierRow(obj(root, 'dossier')) }));
 }

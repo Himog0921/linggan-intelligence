@@ -8,6 +8,7 @@
 
 use crate::collection_control::{
     creator_baseline_qualified, required_capabilities_for, revalidate_frozen_capacity_in,
+    sha256_hex,
 };
 use crate::directory_boundary::patrol_scan_qualified_sql;
 use linggan_contracts::{
@@ -16,7 +17,6 @@ use linggan_contracts::{
 };
 use linggan_storage_postgres::Database;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 const EXPIRED_LEASE_RETRY_AFTER_SECONDS: i32 = 60;
@@ -1520,7 +1520,7 @@ async fn insert_scheduled_task(
          VALUES ($1, $2, $3, $4, $5, $6)",
     )
     .bind(task.task_id())
-    .bind(sha256_hex(&task.raw().to_string()))
+    .bind(sha256_hex(task.raw().to_string().as_bytes()))
     .bind(task.raw())
     .bind(task.source())
     .bind(task.platform())
@@ -1550,13 +1550,6 @@ async fn insert_lease_tasks(
         .await?;
     }
     Ok(())
-}
-
-fn sha256_hex(value: &str) -> String {
-    Sha256::digest(value.as_bytes())
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
 }
 
 /// 发租那一刻的执行身份。执行期间它不跟着目标或授权的后续变化漂移——事后追责依据的是

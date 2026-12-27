@@ -32,39 +32,6 @@ export function getFeedbackMeta(type = 'info') {
   return FEEDBACK_META[type] || FEEDBACK_META.info;
 }
 
-export function getAccountStatusMeta(status = '', cooldownUntil = '') {
-  const normalized = String(status || '').trim();
-  if (normalized === 'available') {
-    return {
-      tone: 'success',
-      label: '可用',
-      detail: '账号可直接参与执行与监控。',
-    };
-  }
-  if (normalized === 'cooldown') {
-    const resumeAt = cooldownUntil
-      ? `预计 ${new Date(cooldownUntil).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })} 恢复`
-      : '冷却中';
-    return {
-      tone: 'warning',
-      label: '冷却中',
-      detail: resumeAt,
-    };
-  }
-  if (normalized === 'disabled') {
-    return {
-      tone: 'neutral',
-      label: '已禁用',
-      detail: '当前账号不会参与自动执行。',
-    };
-  }
-  return {
-    tone: 'neutral',
-    label: '待确认',
-    detail: '状态尚未同步完成。',
-  };
-}
-
 export function getMediaStatusMeta(status = '') {
   const normalized = String(status || '待下载').trim();
   const map = {
@@ -85,7 +52,6 @@ export function getMediaStatusMeta(status = '') {
 
 export function inferPopupBatchDefaults({
   type = 'notes',
-  platform = 'xhs',
   mode = 'batch',
   isSingleComment = false,
 } = {}) {

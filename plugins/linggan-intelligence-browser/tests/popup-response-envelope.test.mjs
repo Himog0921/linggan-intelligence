@@ -4,25 +4,21 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { unwrapParentResponseData } from '../src/dashboard/utils.js';
 import { unwrapTabResponseData } from '../src/popup/utils.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const projectRoot = path.resolve(__dirname, '..');
 
-test('unwrapTabResponseData reads normalized envelope data and preserves raw payload fallback', () => {
-  assert.deepEqual(
-    unwrapTabResponseData({ success: true, data: [{ noteId: 'n1' }] }, []),
-    [{ noteId: 'n1' }],
-  );
-  assert.deepEqual(
-    unwrapTabResponseData([{ noteId: 'n2' }], []),
-    [{ noteId: 'n2' }],
-  );
-  assert.deepEqual(
-    unwrapTabResponseData({ success: false, error: 'x' }, []),
-    [],
-  );
+test('popup and dashboard preserve data, raw replies and missing-data fallback', () => {
+  for (const unwrap of [unwrapTabResponseData, unwrapParentResponseData]) {
+    const rows = [{ noteId: 'n1' }];
+    assert.deepEqual(unwrap({ success: true, data: rows }, []), rows);
+    assert.deepEqual(unwrap(rows, []), rows);
+    assert.deepEqual(unwrap({ success: false, error: 'x' }, []), []);
+    assert.equal(unwrap({ success: true, data: 0 }, null), 0);
+  }
 });
 
 test('popup implementations consume tab data through unwrap helper', () => {

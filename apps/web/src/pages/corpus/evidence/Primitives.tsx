@@ -101,10 +101,6 @@ export function SourceNote({ children }: { children: ReactNode }) {
   return <p className={styles.note}>{children}</p>;
 }
 
-export function Hint({ children }: { children: ReactNode }) {
-  return <p className={styles.hint}>{children}</p>;
-}
-
 /** 动作回执。状态用结论词＋位置＋颜色表达，不只靠颜色（LIDS）；读屏以 polite 播报。 */
 export function FeedbackLine({ feedback, children }: { feedback: Feedback | null; children?: ReactNode }) {
   if (feedback === null) return <p role="status" aria-live="polite" className={styles.feedbackEmpty} />;

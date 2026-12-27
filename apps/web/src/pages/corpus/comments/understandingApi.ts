@@ -78,7 +78,6 @@ export async function previewSelection(domain: string, selected: SelectedComment
 }
 export type PreviewPlan = Awaited<ReturnType<typeof previewSelection>>;
 export type ResearchRun = Awaited<ReturnType<typeof readRuns>>['runs'][number];
-export type ProblemDetail = Awaited<ReturnType<typeof readProblem>>;
 export async function startSelection(domain: string, selected: SelectedComment[], rerun: boolean, plan: PreviewPlan, commandRef: string) {
   return decode(await post('/runs', {
     domainRef: domain, commandRef, selections: selected.map(selection), rerun,

@@ -1,17 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { ApiError, requestJson } from '../../shared/api';
 import styles from './Login.module.css';
-
-function resetToken(hash: string) {
-  return new URLSearchParams(hash.startsWith('#') ? hash.slice(1) : hash).get('token') || '';
-}
-
-function accepted(value: unknown) {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
-  const member = (value as { member?: unknown }).member;
-  return typeof member === 'object' && member !== null && !Array.isArray(member)
-    && typeof (member as { ref?: unknown }).ref === 'string';
-}
+import { fragmentToken, hasMemberRef } from './accountLink';
 
 function errorText(error: unknown) {
   if (!(error instanceof ApiError)) return '暂时无法重设密码，请重试。';
@@ -24,7 +14,7 @@ function errorText(error: unknown) {
 
 /** The reset token stays in the fragment, so it never reaches server or proxy request logs. */
 export function PasswordResetPage({ onEnter = () => window.location.assign('/ops') }: { onEnter?: () => void } = {}) {
-  const token = resetToken(window.location.hash);
+  const token = fragmentToken(window.location.hash);
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -37,7 +27,7 @@ export function PasswordResetPage({ onEnter = () => window.location.assign('/ops
     setSubmitting(true); setNotice('');
     try {
       const value = await requestJson('/api/local/auth/password-reset/accept', { method: 'POST', body: { token, password } });
-      if (!accepted(value)) throw new ApiError({ kind: 'invalid_response', status: 200 });
+      if (!hasMemberRef(value)) throw new ApiError({ kind: 'invalid_response', status: 200 });
       window.history.replaceState({}, '', '/password-reset');
       try { onEnter(); } catch { setNotice('新密码已生效，但暂时无法进入工作台。请从登录页用新密码登录。'); }
     } catch (error) { setNotice(errorText(error)); }

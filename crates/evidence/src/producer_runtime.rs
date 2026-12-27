@@ -4,16 +4,18 @@
 //! Evidence/Observation/Claim promotion. Package-level acceptance, later record handling and
 //! Coverage-based use remain deliberately separate.
 
-use crate::local_discovery::{DiscoveryLibraryCard, DiscoveryLibraryProjection};
+use crate::collection_control::sha256_hex;
+use crate::local_discovery::{
+    DiscoveryLibraryCard, DiscoveryLibraryProjection, published_window_days, time_view_code,
+};
 use crate::material_processing::processor_version_for_kind;
 use linggan_contracts::{
-    EvidenceQuery, EvidenceTimeView, ProducerAttempt, ProducerCapturePackage,
-    ProducerRuntimeContractError, ProducerSubmission, ProducerTaskSpec, PublishedWindow,
+    EvidenceQuery, ProducerAttempt, ProducerCapturePackage, ProducerRuntimeContractError,
+    ProducerSubmission, ProducerTaskSpec,
 };
 use linggan_storage_postgres::Database;
 use serde::Serialize;
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use sqlx::{Postgres, Row, Transaction};
 use thiserror::Error;
 use uuid::Uuid;
@@ -846,21 +848,6 @@ pub async fn read_runtime_library(
     })
 }
 
-fn published_window_days(window: PublishedWindow) -> i32 {
-    match window {
-        PublishedWindow::Last7Days => 7,
-        PublishedWindow::Last30Days => 30,
-    }
-}
-
-fn time_view_code(view: EvidenceTimeView) -> &'static str {
-    match view {
-        EvidenceTimeView::LatestAcceptedDiscovery => "latest_accepted_discovery",
-        EvidenceTimeView::PublishedLast7Days => "last_7_days",
-        EvidenceTimeView::PublishedLast30Days => "last_30_days",
-    }
-}
-
 fn runtime_library_sql() -> &'static str {
     "WITH raw AS ( \
        SELECT package.platform, package.package_kind, package.accepted_at, package.observed_at, package.coverage, task.task_spec, record.value AS record \
@@ -990,7 +977,7 @@ pub async fn create_producer_task(
     database: &Database,
     task: &ProducerTaskSpec,
 ) -> Result<RuntimeTaskOutcome, ProducerRuntimeError> {
-    let task_hash = sha256_hex(&task.raw().to_string());
+    let task_hash = sha256_hex(task.raw().to_string().as_bytes());
     let mut tx = database
         .pool()
         .begin()
@@ -1186,7 +1173,7 @@ pub async fn submit_producer_package(
     database: &Database,
     submission: &ProducerSubmission,
 ) -> Result<RuntimeSubmissionOutcome, ProducerRuntimeError> {
-    let package_hash = sha256_hex(&submission.capture_package().raw().to_string());
+    let package_hash = sha256_hex(submission.capture_package().raw().to_string().as_bytes());
     let mut tx = database
         .pool()
         .begin()
@@ -1507,13 +1494,6 @@ async fn terminal_package_exists(
     .fetch_one(&mut **tx)
     .await
     .map_err(ProducerRuntimeError::Internal)
-}
-
-fn sha256_hex(value: &str) -> String {
-    Sha256::digest(value.as_bytes())
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
 }
 
 fn processors_for_mime(mime_type: &str) -> &'static [&'static str] {

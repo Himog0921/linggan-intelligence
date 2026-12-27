@@ -1,3 +1,4 @@
+use super::material_projection_tests::proof_database;
 use super::*;
 use axum::{
     body::{Body, to_bytes},
@@ -6,7 +7,6 @@ use axum::{
 use linggan_storage_postgres::testing::isolated_proof_schema;
 use tower::ServiceExt;
 
-const MIGRATIONS: &str = full_schema_fixture::FULL_MIGRATIONS;
 const ADHD_DOMAIN: &str = "00000000-0000-4000-8000-000000000001";
 
 const LEGACY_MIGRATIONS: &str = concat!(
@@ -451,11 +451,4 @@ fn item_ids(payload: &Value) -> std::collections::BTreeSet<String> {
                 .map(str::to_owned)
         })
         .collect()
-}
-
-async fn proof_database(schema: &str) -> Database {
-    let url = std::env::var("LOCAL_001_PROOF_DATABASE_URL").expect("proof URL is supplied");
-    isolated_proof_schema(&url, schema, MIGRATIONS)
-        .await
-        .expect("migrations apply")
 }

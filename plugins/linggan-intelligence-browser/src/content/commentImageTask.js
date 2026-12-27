@@ -2,7 +2,7 @@ import { mediaAssetStore } from '../db/mediaAssetStore.js';
 import { localExecutionStore } from '../linggan/localExecutionStore.js';
 import { MSG as RUNTIME_MSG, TASK_STATE } from '../shared/constants.js';
 import { sendToBackground as sendRuntimeToBackground } from '../shared/messaging.js';
-import { isPausedTaskState, resolveTaskState } from '../shared/taskUi.js';
+import { resolveTaskState } from '../shared/taskUi.js';
 import { createLocalExecutionHeartbeatReporter } from '../linggan/localExecutionSupport.js';
 import JSZip from 'jszip';
 import {
@@ -46,9 +46,7 @@ export function describeCommentImageTaskMessage({
 }
 
 export function createCommentImageTaskController({
-  MSG,
   collectCommentImages,
-  sendToBackground,
   extractNoteId,
   showToast,
   syncTaskUI,
@@ -76,7 +74,6 @@ export function createCommentImageTaskController({
       taskState: partial.taskState,
       fallback: task.isPaused ? TASK_STATE.PAUSED : TASK_STATE.RUNNING,
     });
-    const isPaused = isPausedTaskState(taskState) || task.isPaused;
     const current = phase === 'download'
       ? Number(partial.current ?? task.current ?? 0)
       : Number(partial.current ?? task.discovered ?? 0);

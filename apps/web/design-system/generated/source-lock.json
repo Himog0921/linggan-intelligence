@@ -1,5 +1,5 @@
 {
-  "fingerprint": "425ab00c734cdf4dcecdc442979540ab5169aa0fe1e0120c86ac7b75a4b67cc5",
+  "fingerprint": "32e4cde6653115bdc44a71ef5044fca7a0f25457102589b6b867f1618c1babd2",
   "inputs": [
     {
       "path": "apps/web/design-system/compositionReview/CompositionReview.jsx",
@@ -727,7 +727,7 @@
     },
     {
       "path": "scripts/lids.mjs",
-      "sha256": "d4980b2e538bb5b45c0a8764854cf3a8cb772637495a5a86a3248edb26ec669f"
+      "sha256": "90753d9031ed5b24059e60a70715d1e8a77eea122a330edfdb1a9fe0b38a6bde"
     },
     {
       "path": "scripts/lids.test.mjs",

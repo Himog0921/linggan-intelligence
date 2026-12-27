@@ -1,5 +1,6 @@
 //! Qualification of accepted producer records into typed material observations.
 
+use crate::material_contract_validation::{exact_string, target_string};
 use crate::producer_runtime::ProducerRuntimeError;
 use linggan_contracts::{ProducerCapturePackage, parse_producer_capture_package};
 use linggan_storage_postgres::Database;
@@ -1112,18 +1113,6 @@ pub(crate) async fn insert_lane_observation(
     Ok(())
 }
 
-pub(crate) fn target_string<'a>(
-    package: &'a ProducerCapturePackage,
-    field: &str,
-) -> Option<&'a str> {
-    package
-        .coverage()
-        .pointer(&format!("/target/{field}"))
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-}
-
 pub(crate) async fn ensure_content(
     tx: &mut Transaction<'_, Postgres>,
     package: &ProducerCapturePackage,
@@ -1263,17 +1252,6 @@ fn source_is(package: &ProducerCapturePackage, record: &Value, subject_type: &st
         .and_then(Value::as_str)
         == Some(package.platform())
         && record.pointer("/sourceObject/type").and_then(Value::as_str) == Some(subject_type)
-}
-
-pub(crate) fn exact_string<'a>(
-    payload: &'a serde_json::Map<String, Value>,
-    key: &str,
-) -> Option<&'a str> {
-    payload
-        .get(key)
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
 }
 
 pub(crate) fn exact_scalar_text(
