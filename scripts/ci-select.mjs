@@ -181,6 +181,7 @@ paths.web_real_chain = [
   'apps/web/src/pages/settings/CreativeBudget.tsx',
   'apps/web/src/pages/workbench/draftChecks.ts',
   'apps/web/src/pages/topics/topicRequest.ts',
+  'apps/web/src/pages/topics/startup.ts',
   'apps/web/src/pages/topics/TopicsPage.tsx',
   'apps/web/src/pages/insights/**',
   // These scripts are launched by the Rust/PostgreSQL proof runners below.
