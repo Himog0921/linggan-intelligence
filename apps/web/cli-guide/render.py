@@ -1014,7 +1014,7 @@ add(
         + term(
             [
                 "lgi batch status 研究.json",
-                'lgi jobs list --domain "考研自习"',
+                'lgi jobs --limit=2 --domain "考研自习"',
                 'lgi result --domain "考研自习"',
             ],
             "请按任务类型选一条。回执不明时先查询，避免重复提交。",

@@ -1,21 +1,22 @@
-export const PHASES = ['原声提取', '问题归并', '归并核验'];
 export const STATES: Record<string, string> = { needs_support: '等待更多原声', pending: '等待', running: '执行中', succeeded: '已完成', failed: '失败', skipped: '未执行', cancelled: '已取消' };
 export const REASONS: Record<string, string> = { ai_dispatch_unknown: '发送结果未知，请先核对调用记录', ai_source_unavailable: '来源当前不可读取', ai_output_invalid: '结果未通过校验', comment_publication_withheld: '材料、许可或控制状态已变化', ai_input_limit_before_dispatch: '完整材料超过模型输入额度，未发送', ai_provider_failed: '模型调用失败' };
 
 import type { ResearchRun } from './understandingApi';
 import type { ObservationPoint } from './overviewDtos';
-import { shortRef } from './format';
 
-export type RunStatus = 'running' | 'completed' | 'partial' | 'failed' | 'queued' | 'cancelled' | 'unknown';
-export const STATUS_LABEL: Record<RunStatus, string> = { running: '进行中', completed: '已完成', partial: '部分失败', failed: '失败', queued: '等待执行', cancelled: '已取消', unknown: '状态待核对' };
-export const STATUS_CLASS: Record<RunStatus, string> = { running: 'is-running', completed: 'is-completed', partial: 'is-partial', failed: 'is-failed', queued: 'is-queued', cancelled: 'is-queued', unknown: 'is-queued' };
+export type RunStatus = 'running' | 'completed' | 'partial' | 'partiallyCancelled' | 'failed' | 'queued' | 'cancelled' | 'unknown';
+export const STATUS_LABEL: Record<RunStatus, string> = { running: '进行中', completed: '已完成', partial: '部分失败', partiallyCancelled: '部分取消', failed: '失败', queued: '等待执行', cancelled: '已取消', unknown: '状态待核对' };
+export const STATUS_CLASS: Record<RunStatus, string> = { running: 'is-running', completed: 'is-completed', partial: 'is-partial', partiallyCancelled: 'is-queued', failed: 'is-failed', queued: 'is-queued', cancelled: 'is-queued', unknown: 'is-queued' };
 export const UNIT_STATUS: Record<string, RunStatus> = { pending: 'queued', queued: 'queued', running: 'running', succeeded: 'completed', failed: 'failed', cancelled: 'cancelled', skipped: 'cancelled' };
 
 /** With unit counts (CONTRACT §1) the status is derived from units; older replies fall back to the batch control state. */
 export function runStatus(run: ResearchRun): RunStatus {
   if (run.unitCounts) {
     const { completed, failed, pending, cancelled } = run.unitCounts;
-    return pending > 0 ? 'running' : failed > 0 ? (completed > 0 ? 'partial' : 'failed') : cancelled > 0 && completed === 0 ? 'cancelled' : 'completed';
+    if (pending > 0) return 'running';
+    if (failed > 0) return completed > 0 ? 'partial' : 'failed';
+    if (cancelled > 0) return completed > 0 ? 'partiallyCancelled' : 'cancelled';
+    return 'completed';
   }
   return run.state === 'open' ? 'running' : run.state === 'completed' ? 'completed' : run.state === 'cancelled' ? 'cancelled' : 'unknown';
 }
@@ -47,6 +48,3 @@ function hash(value: string) {
 export const emblemFor = (problemRef: string): Emblem => EMBLEMS[hash(problemRef) % EMBLEMS.length]!;
 /** Two decorative digits for the banner; not an identifier. */
 export const bannerCode = (problemRef: string) => String(hash(problemRef + ':code') % 100).padStart(2, '0');
-
-
-export const archiveId = (problemRef: string) => shortRef(problemRef);

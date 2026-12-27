@@ -938,7 +938,6 @@ fn project_derivative_rows(
             (true, _, _, _, _) => "RETIRED",
             (false, true, _, _, _) => "WITHDRAWN_OR_RESTRICTED",
             (false, false, Some("pending"), Some("provider_not_enabled"), _) => "NOT_ENABLED",
-            (false, false, Some("pending"), Some("queued_for_local_processor"), _) => "QUEUED",
             (false, false, Some("pending"), _, _) => "QUEUED",
             (false, false, Some("running"), _, _) => "PROCESSING",
             (false, false, Some("failed"), _, _) => "FAILED",

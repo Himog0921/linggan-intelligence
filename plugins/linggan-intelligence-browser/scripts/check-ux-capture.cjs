@@ -118,6 +118,58 @@ async function check() {
     assert.deepEqual(Object.keys(statuses), [douyinIds[2]]);
     assert.equal(statuses[douyinIds[2]].seedOnly, true);
     console.log('PASS 卡片挑选、侧边栏任务控制、焦点保留');
+
+    const detailUrl = 'https://www.douyin.com/video/' + douyinIds[2];
+    pages.set(detailUrl, '<main>已采作品</main>');
+    await site.goto(detailUrl);
+    await sidePanel.evaluate(async () => {
+      const send = chrome.runtime.sendMessage.bind(chrome.runtime);
+      const created = await send({ action: 'lingganProjectsAction', op: 'createProject', payload: { name: '回归项目' } });
+      if (!created.success) throw new Error(created.message);
+      const failures = [{ success: false, message: '写入失败' }, { success: true, data: 0 }, { error: '连接失败' }];
+      chrome.runtime.sendMessage = (msg, ...args) => {
+        if (msg.op === 'bulkAssignProject' && failures.length) return args[0](failures.shift());
+        return send(msg, ...args);
+      };
+    });
+    await clickSide('刷新');
+    await sidePanel.getByText('仅摘要', { exact: true }).waitFor();
+    const project = sidePanel.getByRole('combobox', { name: '项目' });
+    const choose = async name => {
+      await project.evaluate(button => button.click());
+      await sidePanel.getByRole('option', { name }).evaluate(button => button.click());
+    };
+    for (const message of ['写入失败', '未更新', '连接失败']) {
+      await choose('回归项目');
+      await sidePanel.locator('.sp-notice--warning').filter({ hasText: message }).waitFor();
+      assert.match(await project.innerText(), /未分组/);
+      assert.equal(await sidePanel.locator('.sp-notice--success').count(), 0);
+    }
+    await choose('回归项目');
+    await sidePanel.getByText('已归入项目', { exact: true }).waitFor();
+    assert.match(await project.innerText(), /回归项目/);
+    await choose('未分组');
+    await sidePanel.getByText('已移出项目', { exact: true }).waitFor();
+    assert.match(await project.innerText(), /未分组/);
+    console.log('PASS 项目归组仅在写入成功后确认，失败保留原选择');
+
+    const popup = await ctx.newPage();
+    await popup.addInitScript(url => {
+      chrome.tabs.query = async () => [{ id: 1, url }];
+      const results = [
+        { success: false, state: 'page_read_failed', message: '采集失败：2 篇作品均未保存。' },
+        { success: true, state: 'page_read_partial', message: '部分采集：成功 1 篇，作品失败 1 篇' },
+        { success: true, state: 'page_read_completed' },
+      ];
+      chrome.tabs.sendMessage = (_, msg, reply) => reply(msg.action === 'lingganStartBatchContent' ? results.shift() : {});
+    }, xhsProfileUrl);
+    await popup.goto(extension + '/popup.html');
+    for (const [tone, copy] of [['warning', '均未保存'], ['warning', '成功 1 篇，作品失败 1 篇'], ['success', '已保存到本机数据面板']]) {
+      await popup.locator('#btnBatchNotes').click();
+      await popup.locator('#btnBatchConfirm').click();
+      await popup.locator('#popupNotice.' + tone).filter({ hasText: copy }).waitFor();
+    }
+    console.log('PASS 批量作品弹窗区分全部失败、部分成功和全部成功');
   } finally {
     await ctx.close();
   }

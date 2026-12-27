@@ -628,17 +628,6 @@ export class BatchCommentController extends BaseBatchController {
     await localExecutionStore.markStopped(this.collectionRunId, { ...this._buildPartialRunPatch(), stopReason: this.stopReason }).catch(() => {});
   }
 
-  _setState(state, phase = 'running') {
-    this.state = state;
-    this._emitProgress({
-      status: state,
-      phase,
-      current: this.currentIndex,
-      total: this.noteList.length,
-      message: '',
-    });
-  }
-
   async _collectOneNoteComments(noteInfo, noteUrl) {
     const makeOptions = () => ({
       noteId: noteInfo.noteId,
@@ -769,31 +758,6 @@ export class BatchCommentController extends BaseBatchController {
         return true;
       }
       await waitForPageSettle(290);
-    }
-    return false;
-  }
-
-  async _waitForCommentsReady(noteId, timeout = 12000) {
-    const start = Date.now();
-    while (Date.now() - start < timeout) {
-      this._throwIfBlockingError();
-      if (this._noteTimedOut) return false;
-      if (await this._pauseForRiskControl()) return false;
-      this._reportHeartbeat(`正在等待第 ${this.currentIndex}/${this.noteList.length} 篇评论区加载`, {
-        stage: 'context_check',
-        current: this.currentIndex,
-        total: this.noteList.length,
-      });
-      const pathname = window.location.pathname || '';
-      const inDetail = this._isNoteDetailPath(pathname, noteId);
-      const context = getActiveCommentsContext();
-      const hasContainer = Boolean(context.container);
-      const hasCommentItems = context.hasCommentItems;
-      const hasCommentMeta = context.hasCommentMeta || context.hasExplicitEmptyState;
-      if (hasContainer && ((inDetail && (hasCommentItems || hasCommentMeta)) || hasCommentItems || hasCommentMeta)) {
-        return true;
-      }
-      await waitForPageSettle(270);
     }
     return false;
   }

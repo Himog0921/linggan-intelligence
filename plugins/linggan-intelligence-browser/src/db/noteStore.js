@@ -120,11 +120,6 @@ export const noteStore = collectorStore('notes', {
     return notes.map(normalizeNoteRecord);
   },
 
-  async filterByType(type) {
-    const notes = await db.notes.where('type').equals(type).toArray();
-    return notes.map(normalizeNoteRecord);
-  },
-
   async deleteById(noteId) {
     await db.transaction('rw', db.notes, ...observationTables, async () => {
       await db.notes.delete(noteId);

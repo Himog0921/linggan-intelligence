@@ -76,7 +76,7 @@ impl Params {
     }
 }
 
-fn respond<T: Serialize>(result: Result<T, Error>) -> Response {
+pub(super) fn respond<T: Serialize>(result: Result<T, Error>) -> Response {
     match result {
         Ok(value) => Json(value).into_response(),
         Err(Error::Invalid(code)) => local_read_json_error(StatusCode::BAD_REQUEST, code),
@@ -89,7 +89,7 @@ fn respond<T: Serialize>(result: Result<T, Error>) -> Response {
         Err(Error::Database(_) | Error::Material | Error::Acquisition(_)) => unavailable(),
     }
 }
-fn unavailable() -> Response {
+pub(super) fn unavailable() -> Response {
     local_read_json_error(
         StatusCode::SERVICE_UNAVAILABLE,
         "target_inspection_unavailable",
@@ -193,4 +193,23 @@ async fn compare_observations(
         Err(e) => return respond::<()>(Err(e)),
     };
     respond(inspection::compare_observations(db, &scope, work, left, right).await)
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn inspection_and_material_errors_keep_their_http_status_and_public_code() {
+    for (error, status, code) in [
+        (Error::Invalid("invalid_domain"), 400, "invalid_domain"),
+        (Error::Scope, 403, "target_inspection_scope_unavailable"),
+        (Error::NotFound, 404, "target_inspection_not_found"),
+        (Error::Material, 503, "target_inspection_unavailable"),
+    ] {
+        let response = respond::<()>(Err(error));
+        assert_eq!(response.status().as_u16(), status);
+        let bytes = axum::body::to_bytes(response.into_body(), 1024)
+            .await
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body["code"], code);
+    }
 }

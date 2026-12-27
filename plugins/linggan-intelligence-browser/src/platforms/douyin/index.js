@@ -99,7 +99,6 @@ const DouyinAdapter = {
     // Legacy API capture source is retained, but no page-context interception
     // runs until Linggan has a matching, reviewed adapter contract.
 
-    // 首次注入
     this._tryInject();
     ensureDouyinTaskControlBar();
     this._scheduleSelectorBootstrapProbe(420);
@@ -261,7 +260,6 @@ const DouyinAdapter = {
     current = 0,
     total = 0,
     message = '',
-    target = null,
     accessDenied = false,
   } = {}) {
     this._batchTaskState.taskType = taskType || this._batchTaskState.taskType;
@@ -300,7 +298,6 @@ const DouyinAdapter = {
       hideDouyinProgressBar();
       hideDouyinTaskControlBar({ immediate: renderState.hideImmediate && !accessDenied });
       this._clearBatchIndicator();
-      return;
     }
   },
 

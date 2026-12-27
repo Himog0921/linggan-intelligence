@@ -91,9 +91,7 @@ function stationCheckInRoute(health) {
   return path.startsWith(PUBLIC_BROWSER_ORIGIN ? BROWSER_API + '/' : '/api/local/stations/') && !/[?#]/.test(path) ? path : null;
 }
 
-export function stationCheckInRouteFromHealth(health) {
-  return stationCheckInRoute(health);
-}
+export { stationCheckInRoute as stationCheckInRouteFromHealth };
 
 /**
  * 向 Linggan 报到。

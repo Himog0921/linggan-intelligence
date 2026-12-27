@@ -15,7 +15,7 @@ function fill(password: string, confirm = password) {
 
 describe('重设密码页', () => {
   it('缺少令牌时不提交，并告知联系管理员', () => {
-    window.history.replaceState({}, '', '/password-reset');
+    window.history.replaceState({}, '', '/password-reset?token=ignored');
     render(<PasswordResetPage onEnter={vi.fn()} />);
     expect(screen.getByRole('status')).toHaveTextContent('缺少安全令牌');
     expect(screen.getByRole('button', { name: '保存新密码' })).toBeDisabled();
@@ -40,6 +40,17 @@ describe('重设密码页', () => {
     expect(fetch).toHaveBeenCalledWith('/api/local/auth/password-reset/accept', expect.objectContaining({
       method: 'POST', body: JSON.stringify({ token, password: 'new-secret' }),
     }));
+  });
+
+  it('成功响应缺少有效成员编号时保留重设链接，不进入工作台', async () => {
+    window.history.replaceState({}, '', '/password-reset#token=example');
+    vi.mocked(fetch).mockResolvedValueOnce(response({ member: { ref: 12 } }));
+    const onEnter = vi.fn();
+    render(<PasswordResetPage onEnter={onEnter} />);
+    fill('new-secret');
+    expect(await screen.findByText(/无法验证的响应/)).toBeVisible();
+    expect(onEnter).not.toHaveBeenCalled();
+    expect(window.location.hash).toBe('#token=example');
   });
 
   it('链接失效时说明原因且不进入工作台', async () => {

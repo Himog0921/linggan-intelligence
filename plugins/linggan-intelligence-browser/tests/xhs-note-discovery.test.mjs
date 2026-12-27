@@ -591,6 +591,33 @@ for (const [testName, stalledWrappers, canScrollParent] of [
   }
 });
 
+const makeProfileSection = (id, index) => ({
+  querySelector(selector) {
+    if (selector === 'a.cover') {
+      return {
+        getAttribute(name) {
+          return name === 'href'
+            ? `/user/profile/5f1234567890abcd12345678/${id}?xsec_token=token-${id}`
+            : null;
+        },
+      };
+    }
+    if (selector === '.footer span' || selector === '.title') {
+      return { textContent: `标题 ${index}` };
+    }
+    if (selector === '.like-wrapper .count') {
+      return { textContent: String(index) };
+    }
+    return null;
+  },
+  getBoundingClientRect() {
+    return {
+      top: 120 + index * 10,
+      left: index % 2 === 0 ? 20 : 320,
+    };
+  },
+});
+
 test('profile discovery accumulates virtualized cards beyond the visible 28 items', async () => {
   const originalDocument = globalThis.document;
   const originalWindow = globalThis.window;
@@ -599,33 +626,6 @@ test('profile discovery accumulates virtualized cards beyond the visible 28 item
   let scrollTopValue = 0;
   let maxScrollTop = 0;
   let now = 0;
-
-  const makeSection = (id, index) => ({
-    querySelector(selector) {
-      if (selector === 'a.cover') {
-        return {
-          getAttribute(name) {
-            return name === 'href'
-              ? `/user/profile/5f1234567890abcd12345678/${id}?xsec_token=token-${id}`
-              : null;
-          },
-        };
-      }
-      if (selector === '.footer span' || selector === '.title') {
-        return { textContent: `标题 ${index}` };
-      }
-      if (selector === '.like-wrapper .count') {
-        return { textContent: String(index) };
-      }
-      return null;
-    },
-    getBoundingClientRect() {
-      return {
-        top: 120 + index * 10,
-        left: index % 2 === 0 ? 20 : 320,
-      };
-    },
-  });
 
   const scrollBox = {
     get scrollTop() {
@@ -654,7 +654,7 @@ test('profile discovery accumulates virtualized cards beyond the visible 28 item
     querySelectorAll(selector) {
       if (selector !== '#userPostedFeeds section') return [];
       const visibleIds = scrollTopValue < 400 ? ids.slice(0, 28) : ids.slice(22, 50);
-      return visibleIds.map(makeSection);
+      return visibleIds.map(makeProfileSection);
     },
   };
   globalThis.window = {
@@ -703,33 +703,6 @@ test('profile discovery uses the actual feed viewport height instead of the brow
   let maxScrollTop = 0;
   let now = 0;
 
-  const makeSection = (id, index) => ({
-    querySelector(selector) {
-      if (selector === 'a.cover') {
-        return {
-          getAttribute(name) {
-            return name === 'href'
-              ? `/user/profile/5f1234567890abcd12345678/${id}?xsec_token=token-${id}`
-              : null;
-          },
-        };
-      }
-      if (selector === '.footer span' || selector === '.title') {
-        return { textContent: `标题 ${index}` };
-      }
-      if (selector === '.like-wrapper .count') {
-        return { textContent: String(index) };
-      }
-      return null;
-    },
-    getBoundingClientRect() {
-      return {
-        top: 120 + index * 10,
-        left: index % 2 === 0 ? 20 : 320,
-      };
-    },
-  });
-
   const scrollBox = {
     get scrollTop() {
       return scrollTopValue;
@@ -757,7 +730,7 @@ test('profile discovery uses the actual feed viewport height instead of the brow
     querySelectorAll(selector) {
       if (selector !== '#userPostedFeeds section') return [];
       const visibleIds = scrollTopValue < 700 ? ids.slice(0, 28) : ids.slice(22, 50);
-      return visibleIds.map(makeSection);
+      return visibleIds.map(makeProfileSection);
     },
   };
   globalThis.window = {

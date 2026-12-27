@@ -456,11 +456,6 @@ pub async fn proof_database(schema: &str) -> Database {
         .expect("migrations apply")
 }
 
-/// Current proofs use the same complete schema and migration ledger as the API runtime.
-pub async fn proof_database_with_ops_ledger(schema: &str) -> Database {
-    proof_database(schema).await
-}
-
 #[allow(dead_code)]
 pub async fn proof_database_before_domain_cleanup(schema: &str) -> Database {
     let url = std::env::var("LOCAL_001_PROOF_DATABASE_URL").expect("proof URL is supplied");

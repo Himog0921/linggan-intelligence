@@ -338,10 +338,6 @@ pub async fn read_creator_lifecycle(
             candidate.author_attribution_source.as_deref(),
         ) {
             (None, _) if surface_linked => CreatorLifecycleAssociation::DirectoryLinked,
-            (None, _) => {
-                exclusions.author_not_verified += 1;
-                continue;
-            }
             (Some(author), _) if author != target.identity_key => {
                 exclusions.author_mismatch += 1;
                 continue;

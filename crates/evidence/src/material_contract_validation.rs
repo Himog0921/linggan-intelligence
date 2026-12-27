@@ -237,7 +237,10 @@ fn discovery_payload_identity_matches_source(record: &Value) -> bool {
         })
 }
 
-fn target_string<'a>(package: &'a ProducerCapturePackage, field: &str) -> Option<&'a str> {
+pub(crate) fn target_string<'a>(
+    package: &'a ProducerCapturePackage,
+    field: &str,
+) -> Option<&'a str> {
     package
         .coverage()
         .pointer(&format!("/target/{field}"))
@@ -246,7 +249,10 @@ fn target_string<'a>(package: &'a ProducerCapturePackage, field: &str) -> Option
         .filter(|value| !value.is_empty())
 }
 
-fn exact_string<'a>(payload: &'a serde_json::Map<String, Value>, key: &str) -> Option<&'a str> {
+pub(crate) fn exact_string<'a>(
+    payload: &'a serde_json::Map<String, Value>,
+    key: &str,
+) -> Option<&'a str> {
     payload
         .get(key)
         .and_then(Value::as_str)
@@ -303,6 +309,22 @@ mod task_package_binding_tests {
             "surface": "target_driven_surface",
             "query": "考研自习",
         })
+    }
+
+    #[test]
+    fn material_field_readers_trim_strings_without_coercing_non_strings() {
+        let fields = json!({"id":" 前🙂段 ", "blank":"  ", "number":0, "empty":null});
+        let capture = package("discovery_search", fields.clone());
+        for (key, expected) in [
+            ("id", Some("前🙂段")),
+            ("blank", None),
+            ("number", None),
+            ("empty", None),
+            ("absent", None),
+        ] {
+            assert_eq!(target_string(&capture, key), expected);
+            assert_eq!(exact_string(fields.as_object().unwrap(), key), expected);
+        }
     }
 
     /// Sampling instructions live alongside the task identity, so the search term binds exactly.
