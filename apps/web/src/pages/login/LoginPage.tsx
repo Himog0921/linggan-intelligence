@@ -82,7 +82,7 @@ export function LoginPage({ onEnter = target => window.location.assign(target) }
       try { if (remember) localStorage.setItem(STORAGE, email.current!.value); else localStorage.removeItem(STORAGE); } catch { storageUnavailable = remember; }
       password.current!.value = '';
       const next = safeNext(window.location.search);
-      try { onEnter(role === 'admin' || /^\/ops\/(publications|accounts|daily)(\?|$)/.test(next) ? next : '/ops/publications'); }
+      try { onEnter(role === 'admin' || /^\/(ops\/(publications|accounts|daily|creation)|insights\/discovery)(\?|$)/.test(next) ? next : '/ops/publications'); }
       catch { if (mounted.current) setNotice('登录已验证，但暂时无法进入工作台，请重试。'); }
       if (storageUnavailable && mounted.current) setNotice('登录已验证；当前浏览器无法记住邮箱。');
     } catch (error) {

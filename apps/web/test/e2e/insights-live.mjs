@@ -144,7 +144,7 @@ async function proof() {
     const registered = await nominationReply;
     assert.equal(registered.status(), 202);
     nomination = (await registered.json()).request_ref;
-    await dialog.getByText('已登记，精研开放后处理').waitFor();
+    await dialog.getByText('已登记研究').waitFor();
     await click(dialog, '撤回登记');
     await dialog.getByText('已撤回本人的研究登记').waitFor();
     assert.equal((await request(page, path)).json.request_ref, null);

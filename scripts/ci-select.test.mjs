@@ -190,6 +190,8 @@ test('page files with direct HTTP calls cannot silently enter the UI-only route'
 
 test('every current browser script has an explicit proof or manual-only classification', () => {
   const realChain = [
+    'insights-research-real-chain.mjs',
+    'insights-topics-real-chain.mjs',
     'creators-real-chain.mjs', 'evidence-plugin-entry.mjs',
     'evidence-real-chain.mjs', 'login-react.mjs', 'offline-preview.mjs',
     'ops-real-chain.mjs', 'research-dossier-v2.mjs', 'settings-real-chain.mjs',
@@ -198,8 +200,9 @@ test('every current browser script has an explicit proof or manual-only classifi
     'unified-research-real-chain.mjs', 'content-understanding-real-chain.mjs',
   ];
   const ocrAudit = ['ocr-recognition-real-chain.mjs'];
-  const webVisual = ['insights-discovery.mjs'];
+  const webVisual = ['insights-discovery.mjs', 'insights-research.mjs', 'insights-materials.mjs'];
   const manualOnly = [
+    'insights-research-compat.mjs', // Requires a separately built P10 client and opt-in G1 fixture.
     'insights-live.mjs', // Requires an isolated database restore and opt-in local accounts.
     'ops-visual.mjs', 'ops-content-lens.mjs', 'ops-content-lens-adjudication.mjs', 'team-member-scroll.mjs',
     'topics-performance.mjs', 'topics-pixels.py', 'topics-visual.mjs',

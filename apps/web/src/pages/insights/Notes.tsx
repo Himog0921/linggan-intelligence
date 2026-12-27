@@ -3,16 +3,17 @@ import { IntelligenceIcon } from '../../shared/IntelligenceIcon';
 import { humanMoment } from '../../shared/formatting';
 import type { Note } from './api';
 import { covers, events, external, label, maturity, pct, performance, quantity, states } from './model';
+import { PickWork } from './WritingEntry';
 import s from './Discovery.module.css';
 
 export function Moment({ at }: { at: string | null }) {
   return at ? <time dateTime={at}>{humanMoment(at)}</time> : <span>时间待补</span>;
 }
 
-export function Frame({ url, alt }: { url: string | null; alt: string }) {
+export function Frame({ url, alt, failure = '封面暂不可用' }: { url: string | null; alt: string; failure?: string }) {
   const [state, setState] = useState<'loading' | 'ready' | 'failed'>('loading');
   return <span className={s.frame} data-image={state}>
-    {!url ? '尚无封面' : state === 'failed' ? '封面暂不可用' : <>
+    {!url ? '尚无封面' : state === 'failed' ? failure : <>
       {state === 'loading' && <span>图片加载中</span>}
       <img alt={alt} src={url} loading="lazy" decoding="async" onError={() => setState('failed')} onLoad={() => setState('ready')}/>
     </>}
@@ -72,13 +73,18 @@ export function Card({ note, domain, open, save }: { note: Note; domain: string;
       <span className="v7-sr-only">{note.own ? '查看发布' : '查看原作'}</span>
     </button>
     <Bookmark note={note} save={save}/>
+    <PickWork note={note}/>
   </article>;
 }
 
-export function Drawer({ close, title, source, actions, children }: {
-  close: () => void; title: string; source?: string | null; actions?: ReactNode; children: ReactNode;
+export function Drawer({ close, onEscape, title, source, actions, restoreTop, children }: {
+  close: () => void; onEscape?: () => boolean; title: string; source?: string | null; actions?: ReactNode; restoreTop?: number; children: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const reading = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (restoreTop !== undefined && reading.current) reading.current.scrollTop = restoreTop;
+  }, [restoreTop]);
   useLayoutEffect(() => {
     const dialog = ref.current!;
     const origin = document.activeElement;
@@ -89,7 +95,7 @@ export function Drawer({ close, title, source, actions, children }: {
     };
   }, []);
   return <dialog ref={ref} aria-label={title} className={s.drawer}
-    onCancel={event => { event.preventDefault(); close(); }}
+    onCancel={event => { event.preventDefault(); if (!onEscape?.()) close(); }}
     onClick={event => { if (event.target === event.currentTarget) close(); }}>
     <div className={s.panel}>
       <header className={s.panelHead}>
@@ -97,7 +103,7 @@ export function Drawer({ close, title, source, actions, children }: {
         <strong>{title}</strong>{source && <span className={s.origin} title={source}>{source}</span>}
         {actions}
       </header>
-      <div className={s.content}>{children}</div>
+      <div ref={reading} className={s.content}>{children}</div>
     </div>
   </dialog>;
 }

@@ -81,7 +81,7 @@ export function sortOptions(params: URLSearchParams) {
 export function queryOf(params: URLSearchParams, domain: string) {
   const view = viewOf(params);
   const query = new URLSearchParams({
-    domain_ref: domain, scope: view === 'peers' || view === 'team' ? 'current' : 'authorized',
+    domain_ref: domain, scope: view === 'peers' || view === 'team' || (view === 'all' && isSaved(params)) ? 'current' : 'authorized',
     source_kind: view === 'team' ? 'own_publication' : view === 'all' ? 'all' : 'external_material',
     featured: String(featured(params)), sort: params.get('sort') || 'event',
   });
@@ -112,3 +112,7 @@ export function reason(code: string) {
     access_restricted: '访问受限', discussion_partial: '仅取得部分讨论',
   }, code, '详情请核对采集任务（' + code + '）');
 }
+
+export const researchBlockTitles = {
+  conclusion: '一句话判断', construction: '原作如何展开', readers: '读者补充', expression: '表达可以借什么',
+};

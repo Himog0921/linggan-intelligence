@@ -54,7 +54,16 @@ interface InspectorAnchor {
   element: Element | null;
   trigger: HTMLElement;
 }
+export interface PersonalDesk {
+  cards: Card[];
+  positions: Record<string, Spot>;
+  onMoveCard: (id: string, spot: Spot) => void;
+  onOpenCard: (id: string, action: 'material' | 'source', trigger: HTMLElement) => void;
+  onFind: () => void;
+}
+
 interface Props {
+  personal?: PersonalDesk;
   domain: string;
   works: WorkSummary[];
   currentWorkId: string;
@@ -90,10 +99,11 @@ function layout(
   sizes: Record<string, { w: number; h: number }>,
   positions: Record<string, Spot>,
   held: string | null,
+  personalCards?: Card[],
 ): Frame[] {
   const measured = works.map((work, index) => {
     const manual = sizes[work.workId];
-    const cards = cardsOf(documents[index]).map(card => ({ ...card, ...(spots[card.id] ?? {}) }));
+    const cards = (personalCards ?? cardsOf(documents[index])).map(card => ({ ...card, ...(spots[card.id] ?? {}) }));
     const cols = Math.max(FRAME_COLS, Math.floor((Math.max(manual?.w ?? 0, FRAME_W) - FRAME_INSET) / CARD_COL));
     let col = 0;
     let rowY = FRAME_HEAD;
@@ -101,14 +111,18 @@ function layout(
     let right = FRAME_W;
     let bottom = FRAME_HEAD;
     for (const card of cards) {
-      if (!spots[card.id]) {
+      // Keep the original cell reserved when one personal card is dragged.
+      // Otherwise the next card slides underneath the pointer and covers it.
+      if (personalCards || !spots[card.id]) {
         if (col >= cols) {
           col = 0;
           rowY += rowHeight + CARD_GAP;
           rowHeight = 0;
         }
-        card.x = FRAME_INSET + col * CARD_COL;
-        card.y = rowY;
+        if (!spots[card.id]) {
+          card.x = FRAME_INSET + col * CARD_COL;
+          card.y = rowY;
+        }
         rowHeight = Math.max(rowHeight, heights[card.id] ?? CARD_ESTIMATE);
         col += 1;
       }
@@ -229,10 +243,10 @@ function DeskInspector({ title, name = title, closeLabel = '收起编辑', ancho
 export function MaterialDesk({
   domain, works, currentWorkId, currentDocument, accounts, sourceFocus, onClearSourceFocus,
   onOpenWork, onSwitchWork, onCreateFrame, onAddNote, onPlaceMaterial, onUpdateCard, onRemoveCard, onRenameTitle, onPickAccount, templates, templateState, onPickTemplate, onCreateFramePending,
-  idea, ideaState, onOpenIdeaDrafts,
+  idea, ideaState, onOpenIdeaDrafts, personal,
 }: Props) {
   const documents = useQueries({
-    queries: works.map(work => ({
+    queries: personal ? [] : works.map(work => ({
       queryKey: ['creation-desk-document', work.workId, work.revisionId],
       queryFn: ({ signal }: { signal: AbortSignal }) => api.readWork(work.workId, signal),
       enabled: work.workId !== currentWorkId,
@@ -243,12 +257,14 @@ export function MaterialDesk({
   const saved = useQuery({
     queryKey: ['creation-desk-positions', domain],
     queryFn: ({ signal }) => api.deskPositions(domain, signal),
+    enabled: !personal,
     retry: false,
     gcTime: 0,
   });
   const savedCards = useQuery({
     queryKey: ['creation-desk-card-positions', domain],
     queryFn: ({ signal }) => api.deskCardPositions(domain, signal),
+    enabled: !personal,
     retry: false,
     gcTime: 0,
   });
@@ -271,7 +287,7 @@ export function MaterialDesk({
       }))).filter(item => (!filter || item.sourceKind === filter) && `${item.title} ${item.text}`.includes(query.trim()));
       return { items, total: items.length };
     },
-    enabled: shelfOpen,
+    enabled: !personal && shelfOpen,
     retry: false,
     gcTime: 0,
   });
@@ -293,17 +309,17 @@ export function MaterialDesk({
   const accountOf = useCallback((ref: string | null | undefined) => ref ? accounts.find(item => item.ref === ref)?.name ?? '账号未知' : null, [accounts]);
   const docOf = (work: WorkSummary, index: number) => work.workId === currentWorkId ? currentDocument : documents[index]?.data?.revision.document;
   const savedSpots: Record<string, Spot> = {};
-  for (const item of savedCards.data ?? []) savedSpots[`${item.workId}:${item.blockId}`] = { x: item.x, y: item.y };
+  for (const item of (personal ? undefined : savedCards.data) ?? []) savedSpots[`${item.workId}:${item.blockId}`] = { x: item.x, y: item.y };
   const savedSizes: Record<string, { w: number; h: number }> = {};
   const framePositions: Record<string, Spot> = {};
-  for (const item of saved.data ?? []) {
+  for (const item of (personal ? undefined : saved.data) ?? []) {
     framePositions[item.workId] = { x: item.x, y: item.y };
     if (item.width && item.height) savedSizes[item.workId] = { w: item.width, h: item.height };
   }
-  const spots: Record<string, Spot> = { ...savedSpots, ...cardMoved };
+  const spots: Record<string, Spot> = { ...(personal?.positions ?? savedSpots), ...cardMoved };
   const sizes: Record<string, { w: number; h: number }> = { ...savedSizes, ...sized };
   const positions: Record<string, Spot> = { ...framePositions, ...moved };
-  const frames = layout(works, works.map(docOf), accountOf, heights, spots, sizes, positions, held);
+  const frames = layout(works, works.map(docOf), accountOf, heights, spots, sizes, positions, held, personal?.cards);
   // The drafts that already write under this idea, one account each; they decide who can still be picked.
   const drafted: IdeaDraftRow[] = idea ? works.flatMap((work, index) => {
     const document = docOf(work, index);
@@ -379,15 +395,22 @@ export function MaterialDesk({
 
   useEffect(() => {
     if (autoFitted.current || !ready || !frames.length || !viewport.current) return;
-    autoFitted.current = true;
     const box = viewport.current;
     const frame = frames.find(item => item.work.workId === currentWorkId) ?? frames[0];
     if (!frame) return;
-    // A frame stretched wider than the window would open with its buttons out of sight: show all of its width instead.
-    // A desk mounted while hidden (a frame just made, opened later) has no width yet and opens at full size.
-    const zoom = box.clientWidth > 0 ? Math.min(1, Math.max(MIN_ZOOM, (box.clientWidth - 48) / frame.w)) : 1;
-    setView({ zoom, x: Math.max(24, (box.clientWidth - frame.w * zoom) / 2) - frame.x * zoom, y: 72 - frame.y * zoom });
-  }, [ready, frames, currentWorkId]);
+    function center() {
+      if (!frame || autoFitted.current || (personal && box.clientWidth === 0)) return;
+      autoFitted.current = true;
+      // Fit the default frame to the visible canvas width.
+      const zoom = box.clientWidth > 0 ? Math.min(1, Math.max(MIN_ZOOM, (box.clientWidth - 48) / frame.w)) : 1;
+      setView({ zoom, x: Math.max(24, (box.clientWidth - frame.w * zoom) / 2) - frame.x * zoom, y: 72 - frame.y * zoom });
+    }
+    center();
+    if (!personal || autoFitted.current || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(center);
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, [ready, frames, currentWorkId, personal]);
 
   const focusFrame = (frame: Frame) => {
     const box = viewport.current;
@@ -465,6 +488,7 @@ export function MaterialDesk({
   };
 
   const saveFrame = async (frame: Frame, at: Spot = frame, size: { w: number; h: number } | null = sizes[frame.work.workId] ?? null) => {
+    if (personal) return;
     try {
       await api.saveDeskPosition({
         domainRef: domain, workId: frame.work.workId, x: at.x, y: at.y,
@@ -537,8 +561,9 @@ export function MaterialDesk({
     cardDragged.current = true;
     setDraggingId(start.id);
     const spot = { x: Math.round(world.x - frame.x - start.ox), y: Math.round(world.y - frame.y - start.oy) };
-    start.spot = spot;
-    setCardMoved(previous => ({ ...previous, [start.id]: spot }));
+    const placed = personal ? { x: Math.max(FRAME_INSET, spot.x), y: Math.max(FRAME_HEAD, spot.y) } : spot;
+    start.spot = placed;
+    setCardMoved(previous => ({ ...previous, [start.id]: placed }));
   };
   const endCard = async (event: React.PointerEvent<HTMLElement>) => {
     const start = cardDrag.current;
@@ -547,6 +572,11 @@ export function MaterialDesk({
     setDraggingId(null);
     if (event.currentTarget.hasPointerCapture?.(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
     if (!start.moved || !start.spot) return;
+    if (personal) {
+      personal.onMoveCard(start.id, start.spot);
+      setCardMoved(previous => Object.fromEntries(Object.entries(previous).filter(([id]) => id !== start.id)));
+      return;
+    }
     try {
       await api.saveDeskCardPosition({ domainRef: domain, workId: start.workId, blockId: start.id, x: start.spot.x, y: start.spot.y });
       setSaveFailed(false);
@@ -603,6 +633,7 @@ export function MaterialDesk({
   const openCard = (card: Card, kind: 'memo' | 'role' | 'source', event: React.MouseEvent<HTMLElement> | React.KeyboardEvent<HTMLElement>) => {
     setSettingsFor(null);
     const trigger = event.currentTarget;
+    if (personal) { personal.onOpenCard(card.id, kind === 'source' ? 'source' : 'material', trigger); return; }
     setEditor(previous => previous?.kind === kind && previous.blockId === card.id ? null : { kind, blockId: card.id, anchor: { element: trigger.closest('.mcard'), trigger } });
   };
   const openSettings = (frame: Frame, event: React.MouseEvent<HTMLElement>) => {
@@ -689,7 +720,7 @@ export function MaterialDesk({
               onPointerMove={moveFrame} onPointerUp={event => void endFrame(event)} onPointerCancel={event => void endFrame(event)}
               onClick={event => {
                 if (frameDragged.current) { frameDragged.current = false; return; }
-                if ((event.target as HTMLElement).closest('button, input, select, textarea, [contenteditable="true"]')) return;
+                if (personal || (event.target as HTMLElement).closest('button, input, select, textarea, [contenteditable="true"]')) return;
                 openSettings(frame, event);
               }}>
               <div className="fh-row">
@@ -700,33 +731,43 @@ export function MaterialDesk({
                 <span className="cnt">{frame.cards.length} 张材料</span>
               </div>
               <div className="fh-row">
-                <span className="fh-k">{frame.accountName ?? '还没选账号'}</span>
+                <span className="fh-k">{personal ? '个人写案' : frame.accountName ?? '还没选账号'}</span>
                 <span className="grow" />
                 <button type="button" className="frame-command" onClick={() => {
                   setEditor(null); setSettingsFor(null);
                   if (focus === frame.work.workId) { setFocus(null); fit(); } else focusFrame(frame);
                 }}>{focus === frame.work.workId ? '退出专注' : '专注'}</button>
-                <button type="button" className="frame-command" onClick={event => openSettings(frame, event)}>
+                {!personal && <button type="button" className="frame-command" onClick={event => openSettings(frame, event)}>
                   <IntelligenceIcon name="adjust" size={18}/>设置
-                </button>
-                <button type="button" className="btn sm" onClick={() => onOpenWork(frame.work.workId)}>去稿件</button>
+                </button>}
+                <button type="button" className="btn sm" onClick={() => onOpenWork(frame.work.workId)}>{personal ? '写案' : '去稿件'}</button>
               </div>
             </header>
             {frame.cards.map(card => <div key={card.id} role="group" tabIndex={0} data-card={card.id}
               className={`mcard${card.note ? ' note' : ''}${editor?.blockId === card.id ? ' sel' : ''}${draggingId === card.id ? ' dragging' : ''}`}
               style={{ left: card.x, top: card.y }}
-              aria-label={`${card.kind}：${card.text.slice(0, 40)}，按回车写思路`}
+              aria-keyshortcuts={personal ? 'Alt+ArrowLeft Alt+ArrowRight Alt+ArrowUp Alt+ArrowDown' : undefined}
+              aria-label={`${card.kind}：${card.text.slice(0, 40)}，${personal ? '按回车安排素材' : '按回车写思路'}`}
               onPointerDown={event => beginCardDrag(event, frame, card)}
               onPointerMove={moveCard} onPointerUp={event => void endCard(event)} onPointerCancel={event => void endCard(event)}
               onClick={event => {
                 if (cardDragged.current) { cardDragged.current = false; return; }
                 openCard(card, 'memo', event);
               }}
-              onKeyDown={event => { if (event.target === event.currentTarget && event.key === 'Enter') { event.preventDefault(); openCard(card, 'memo', event); } }}>
-              <button type="button" className="card-expand" onClick={event => { event.stopPropagation(); openCard(card, 'source', event); }}>展开原文</button>
+              onKeyDown={event => {
+                if (event.target !== event.currentTarget) return;
+                if (event.key === 'Enter') { event.preventDefault(); openCard(card, 'memo', event); }
+                if (personal && event.altKey) {
+                  const offset = { ArrowLeft: [-CARD_GAP, 0], ArrowRight: [CARD_GAP, 0], ArrowUp: [0, -CARD_GAP], ArrowDown: [0, CARD_GAP] }[event.key];
+                  if (!offset) return;
+                  event.preventDefault();
+                  personal.onMoveCard(card.id, { x: Math.max(FRAME_INSET, card.x + offset[0]!), y: Math.max(FRAME_HEAD, card.y + offset[1]!) });
+                }
+              }}>
+              <button type="button" className="card-expand" onClick={event => { event.stopPropagation(); openCard(card, 'source', event); }}>{personal ? '看出处' : '展开原文'}</button>
               <div className="mcard-type">
                 <span className={`dot ${card.dot}`} />{card.kind}<span className="grow" />
-                <button type="button" className="mcard-x" aria-label={`移出桌面：${card.text.slice(0, 30)}`} onClick={event => { event.stopPropagation(); setEditor(null); onRemoveCard(card.id); }}>×</button>
+                {!personal && <button type="button" className="mcard-x" aria-label={`移出桌面：${card.text.slice(0, 30)}`} onClick={event => { event.stopPropagation(); setEditor(null); onRemoveCard(card.id); }}>×</button>}
               </div>
               {card.note
                 ? <Editable className="txt" value={card.text} editable={editable} label="便签内容" onCommit={next => onUpdateCard(card.id, { expression: next })} />
@@ -746,7 +787,7 @@ export function MaterialDesk({
         <button type="button" className="focus-back" onClick={() => { setEditor(null); setFocus(null); fit(); }}>
           <IntelligenceIcon name="back" size={18}/>返回全桌
         </button>
-        <span><button type="button" className="btn sm primary" onClick={() => onOpenWork(focused.work.workId)}>去稿件</button></span>
+        <span><button type="button" className="btn sm primary" onClick={() => onOpenWork(focused.work.workId)}>{personal ? '写案' : '去稿件'}</button></span>
       </div> : null}
       {sourceFocus ? <DeskInspector title="来源原文" closeLabel="收起原文" onClose={onClearSourceFocus}>
         <div className="insp-body">
@@ -833,16 +874,16 @@ export function MaterialDesk({
       <div className="desk-tools">
         <div className="desk-tool-group material-tools" role="group" aria-label="材料与选题">
           <span className="desk-current">{current ? <>取材到 <b>{current.title}</b></> : '选一个选题框，开始组料'}</span>
-          <button type="button" className="desk-tool" aria-expanded={shelfOpen} aria-controls="deskSearch" onClick={() => { setEditor(null); setSettingsFor(null); setShelfOpen(open => !open); }}>
+          <button type="button" className="desk-tool" aria-expanded={personal ? undefined : shelfOpen} aria-controls={personal ? undefined : "deskSearch"} onClick={() => { setEditor(null); setSettingsFor(null); if (personal) personal.onFind(); else setShelfOpen(open => !open); }}>
             <IntelligenceIcon name="search" size={18}/>找材料
           </button>
-          <span className="tool-divider" aria-hidden="true" />
+          {!personal && <><span className="tool-divider" aria-hidden="true" />
           <button type="button" className="desk-tool" aria-label="添加便签" title="添加便签" onClick={onAddNote}>
             <IntelligenceIcon name="sticky" size={18}/>便签
           </button>
           <button type="button" className="desk-tool" aria-label="新建选题框" title="新建选题框" disabled={onCreateFramePending} onClick={() => void onCreateFrame()}>
             <IntelligenceIcon name="frame-add" size={18}/>{onCreateFramePending ? '正在建…' : '选题框'}
-          </button>
+          </button></>}
         </div>
         <div className="desk-tool-group view-tools" role="group" aria-label="画布视图">
           <div className="zoom-box">

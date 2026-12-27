@@ -1,0 +1,345 @@
+//! Non-paying consumer of committed change keys. The existing AI tasks remain the supply authority.
+use linggan_storage_postgres::Database;
+use sqlx::{PgConnection, Postgres, Row, Transaction, postgres::PgRow};
+use uuid::Uuid;
+
+use super::{
+    supply,
+    write::{self, SourceChange, SourceChangeKind},
+};
+
+mod comment;
+pub(super) mod comment_legacy;
+mod historical_core;
+mod need;
+mod preview;
+mod reconcile;
+mod work;
+
+pub use historical_core::preview_historical_core;
+pub use preview::{HistoricalDisposition, HistoricalRegistration, preview_historical};
+
+pub(super) async fn materials_for_research(
+    conn: &mut PgConnection,
+    work: Uuid,
+) -> sqlx::Result<String> {
+    Ok(work::materials(conn, work).await?.digest)
+}
+
+const PAGE_SIZE: usize = 40;
+
+struct Change {
+    id: Uuid,
+    domain: Uuid,
+    work: Uuid,
+    kind: String,
+    target: String,
+    attempts: i32,
+}
+
+impl Change {
+    fn read(row: PgRow) -> sqlx::Result<Self> {
+        Ok(Self {
+            id: row.try_get("change_ref")?,
+            domain: row.try_get("domain_ref")?,
+            work: row.try_get("work_ref")?,
+            kind: row.try_get("source_kind")?,
+            target: row.try_get("target_key")?,
+            attempts: row.try_get("attempts")?,
+        })
+    }
+}
+
+async fn claim(
+    db: &Database,
+    domain: Option<Uuid>,
+    recent_domains: &[Uuid],
+    profiles: Option<&[Uuid]>,
+) -> sqlx::Result<Option<Change>> {
+    sqlx::query(include_str!("schedule/claim.sql"))
+        .bind(domain)
+        .bind(recent_domains)
+        .bind(profiles)
+        .fetch_optional(db.pool())
+        .await?
+        .map(Change::read)
+        .transpose()
+}
+
+/// One bounded page. Database opt-in is checked on every claim and before each supply use.
+pub async fn tick(db: &Database, domain: Option<Uuid>) -> sqlx::Result<usize> {
+    run_page(db, domain, None).await
+}
+
+/// Consume only the approved historical profiles. Do not scan live domains for
+/// more changes during a bounded, non-paying rehearsal.
+pub async fn tick_profiles(db: &Database, domain: Uuid, profiles: &[Uuid]) -> sqlx::Result<usize> {
+    run_page(db, Some(domain), Some(profiles)).await
+}
+
+async fn run_page(
+    db: &Database,
+    domain: Option<Uuid>,
+    profiles: Option<&[Uuid]>,
+) -> sqlx::Result<usize> {
+    let mut applied = 0;
+    let mut recent_domains = Vec::new();
+    for _ in 0..PAGE_SIZE {
+        let Some(change) = claim(db, domain, &recent_domains, profiles).await? else {
+            break;
+        };
+        recent_domains.retain(|domain| *domain != change.domain);
+        recent_domains.push(change.domain);
+        let (state, reason) = match process(db, &change).await {
+            Ok(Outcome::Applied(reason)) => {
+                applied += 1;
+                ("applied", reason)
+            }
+            Ok(Outcome::Blocked(reason)) => ("blocked", reason),
+            Ok(Outcome::Retry(reason)) => ("retry", reason),
+            Err(error) => {
+                // A row-level failure remains visible without disclosing payloads or SQL parameters.
+                let code = error.as_database_error().and_then(|db| db.code());
+                let reason = code.as_deref().unwrap_or("research_consume_error");
+                finish(db, &change, "retry", reason).await?;
+                continue;
+            }
+        };
+        finish(db, &change, state, reason).await?;
+    }
+    if profiles.is_none() {
+        reconcile::scan(db, domain).await?;
+    }
+    Ok(applied)
+}
+
+async fn finish(db: &Database, change: &Change, state: &str, reason: &str) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE insights_research_change SET state=$3,reason=$4,
+         next_check_at=CASE WHEN $3='retry' THEN scope_001_now()+interval '1 minute'*least(30,attempts) END
+         WHERE change_ref=$1 AND attempts=$2",
+    )
+    .bind(change.id).bind(change.attempts).bind(state).bind(reason)
+    .execute(db.pool()).await?;
+    Ok(())
+}
+
+enum Outcome {
+    Applied(&'static str),
+    Blocked(&'static str),
+    Retry(&'static str),
+}
+
+async fn process(db: &Database, change: &Change) -> sqlx::Result<Outcome> {
+    let mut tx = db.pool().begin().await?;
+    let row = sqlx::query(
+        "SELECT p.profile_ref,p.visible,(e.facts->>'channel_a_auto')::boolean AS qualified,
+            live.role,active.policy_revision,active.purpose
+         FROM insights_note_semantic_profile p
+         LEFT JOIN insights_semantic_evaluation e USING(evaluation_ref)
+         LEFT JOIN insights_external_scope live ON live.content_public_ref=p.subject_ref AND live.domain_ref=p.domain_ref
+         LEFT JOIN insights_research_active_scope active ON active.domain_ref=p.domain_ref
+         WHERE p.domain_ref=$1 AND p.subject_ref=$2 AND p.source_kind='external_material'
+         FOR UPDATE OF p",
+    ).bind(change.domain).bind(change.work).fetch_optional(&mut *tx).await?;
+    let Some(row) = row else {
+        return Ok(Outcome::Retry("profile_not_projected"));
+    };
+    let profile: Uuid = row.try_get("profile_ref")?;
+    let enabled: Option<i32> = row.try_get("policy_revision")?;
+    let role: Option<&str> = row.try_get("role")?;
+    let visible: bool = row.try_get("visible")?;
+    let purpose: Option<&str> = row.try_get("purpose")?;
+
+    if role.is_none() || !visible || enabled.is_none() {
+        let recheck = role.is_none() || !visible || change.kind == "policy";
+        if recheck {
+            let blocked = role.is_none() || !visible || sqlx::query_scalar::<_,bool>(
+                "SELECT NOT (read_enabled AND purpose<>'disabled') FROM insights_research_policy_revision
+                   WHERE domain_ref=$1 ORDER BY revision DESC LIMIT 1",
+            ).bind(change.domain).fetch_optional(&mut *tx).await?.unwrap_or(true);
+            if blocked {
+                revoke(&mut tx, profile, change.id, None).await?;
+            }
+            tx.commit().await?;
+            inspect(db, change).await?;
+        }
+        return Ok(Outcome::Blocked("scope_unavailable"));
+    }
+    let (Some(role), Some(revision), Some(purpose)) = (role, enabled, purpose) else {
+        return Ok(Outcome::Blocked("scope_unavailable"));
+    };
+
+    let comment_only = matches!(
+        change.kind.as_str(),
+        "comment"
+            | "restriction"
+            | "comment_result"
+            | "comment_context"
+            | "comment_discovered"
+            | "comment_scope"
+            | "evidence_context"
+    );
+    let operating = purpose == "operating" && role == "primary";
+    process_comments(&mut tx, change, profile, revision, operating, comment_only).await?;
+    let jobs = if comment_only {
+        Vec::new()
+    } else {
+        work::plan(
+            &mut tx,
+            change,
+            profile,
+            revision,
+            work::required(purpose, role),
+            work::auto_allowed(
+                purpose,
+                role,
+                row.try_get::<Option<bool>, _>("qualified")?
+                    .unwrap_or(false),
+            ),
+        )
+        .await?
+    };
+    tx.commit().await?;
+
+    if matches!(
+        change.kind.as_str(),
+        "restriction"
+            | "comment"
+            | "comment_context"
+            | "evidence_context"
+            | "media"
+            | "material"
+            | "usage"
+            | "retirement"
+            | "policy"
+            | "reconcile"
+    ) {
+        inspect(db, change).await?;
+    }
+    for (need, slot) in jobs {
+        supply::resolve(db, change.domain, profile, change.work, need, &slot).await?;
+    }
+    if !comment_only {
+        write::fulfill_current(db, profile).await?;
+    }
+    Ok(Outcome::Applied("current_inputs_checked"))
+}
+
+async fn process_comments(
+    tx: &mut Transaction<'_, Postgres>,
+    change: &Change,
+    profile: Uuid,
+    revision: i32,
+    operating: bool,
+    comment_only: bool,
+) -> sqlx::Result<()> {
+    if operating && comment_only && change.kind != "evidence_context" {
+        comment::process(tx, change, profile, revision).await?;
+        if matches!(change.kind.as_str(), "comment" | "restriction") {
+            related_comments(tx, change, profile, Some(&change.target)).await?;
+        }
+        if change.kind=="comment_discovered" && !sqlx::query_scalar::<_,bool>(
+            "SELECT EXISTS(SELECT FROM insights_research_change WHERE domain_ref=$1 AND work_ref=$2
+                AND change_ref<>$3 AND source_kind='comment_discovered' AND state IN ('received','retry'))",
+        ).bind(change.domain).bind(change.work).bind(change.id).fetch_one(&mut **tx).await?
+        {
+            discover_comments(tx,change,profile).await?;
+        }
+    } else if operating
+        && matches!(
+            change.kind.as_str(),
+            "profile" | "usage" | "material" | "policy" | "reconcile"
+        )
+    {
+        if matches!(change.kind.as_str(), "profile" | "usage") {
+            discover_comments(tx, change, profile).await?;
+        }
+        if matches!(change.kind.as_str(), "usage" | "material" | "policy") {
+            related_comments(tx, change, profile, None).await?;
+        }
+    } else if !operating
+        && matches!(
+            change.kind.as_str(),
+            "usage" | "policy" | "profile" | "reconcile"
+        )
+    {
+        revoke(tx, profile, change.id, Some("B")).await?;
+    }
+    Ok(())
+}
+
+async fn discover_comments(
+    conn: &mut PgConnection,
+    change: &Change,
+    profile: Uuid,
+) -> sqlx::Result<()> {
+    sqlx::query(include_str!("schedule/comment_events.sql"))
+        .bind(change.domain)
+        .bind(change.work)
+        .bind(profile)
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
+async fn inspect(db: &Database, change: &Change) -> sqlx::Result<()> {
+    let outcome = write::worker_recheck(
+        db,
+        change.id,
+        &SourceChange {
+            event_key: format!("schedule-inspect:{}", change.id),
+            actor_ref: Uuid::nil(),
+            domain_ref: change.domain,
+            content_public_ref: change.work,
+            stable_key: (!change.target.is_empty()).then(|| change.target.clone()),
+            evidence_ref: None,
+            source_version: None,
+            kind: SourceChangeKind::Inspect,
+        },
+    )
+    .await?;
+    if let Some(error) = outcome.error {
+        return Err(sqlx::Error::Protocol(error.into()));
+    }
+    Ok(())
+}
+
+async fn revoke(
+    conn: &mut PgConnection,
+    profile: Uuid,
+    change: Uuid,
+    lane: Option<&str>,
+) -> sqlx::Result<()> {
+    sqlx::query(include_str!("schedule/revoke_needs.sql"))
+        .bind(profile)
+        .bind(change)
+        .bind(lane)
+        .execute(&mut *conn)
+        .await?;
+    if lane.is_none() {
+        sqlx::query(
+            "UPDATE insights_research_request SET status='blocked',ended_at=scope_001_now(),reason='scope_changed'
+             WHERE profile_ref=$1 AND status='pending' AND NOT historical
+               AND EXISTS(SELECT FROM insights_research_demand d WHERE d.request_ref=insights_research_request.request_ref)",
+        ).bind(profile).execute(conn).await?;
+    }
+    Ok(())
+}
+
+async fn related_comments(
+    conn: &mut PgConnection,
+    change: &Change,
+    profile: Uuid,
+    parent: Option<&str>,
+) -> sqlx::Result<()> {
+    sqlx::query(include_str!("schedule/related_comments.sql"))
+        .bind(change.id)
+        .bind(change.domain)
+        .bind(change.work)
+        .bind(profile)
+        .bind(parent)
+        .execute(conn)
+        .await?;
+    Ok(())
+}

@@ -45,6 +45,7 @@ impl WorkerRun {
         command
             .env_remove("LINGGAN_LOCAL_DATABASE_URL")
             .env_remove("LINGGAN_SUPPORT_DIR")
+            .env_remove("LINGGAN_PATROL_DOMAIN_REF")
             .env_remove("LINGGAN_WORKER_DRAIN_ACK_PATH")
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
@@ -272,6 +273,7 @@ async fn an_unready_worker_leaves_its_classification_in_the_heartbeat() {
     )
     .await
     .expect("the fixture schema is built from the real migration directory");
+    let research_domain = enable_nonpay_research(&database).await;
     let seeded_runs: Vec<(Uuid, String)> =
         sqlx::query_as("SELECT run_ref, stage FROM insights_projection_run")
             .fetch_all(database.pool())
@@ -310,6 +312,11 @@ async fn an_unready_worker_leaves_its_classification_in_the_heartbeat() {
             .await
             .unwrap();
     assert_eq!(runs, seeded_runs, "未就绪的 Worker 不应推进或新增洞察回放");
+    let (research_ran, model_calls): (bool, i64) = sqlx::query_as(
+        "SELECT EXISTS(SELECT FROM insights_research_checkpoint WHERE scope_key=$1 AND source_kind='active_material'),
+                (SELECT count(*) FROM linggan_model_invocation)",
+    ).bind(research_domain.to_string()).fetch_one(database.pool()).await.unwrap();
+    assert_eq!((research_ran, model_calls), (true, 0));
 
     sqlx::query(
         "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) \
@@ -345,6 +352,25 @@ async fn an_unready_worker_leaves_its_classification_in_the_heartbeat() {
         log.contains("not ready (migrations_not_applied"),
         "台账缺一个被要求的 migration id，就该报这一分类：{log}"
     );
+}
+
+async fn enable_nonpay_research(db: &Database) -> Uuid {
+    let domain: Uuid = sqlx::query_scalar(
+        "INSERT INTO observation_domain(domain_ref,name,status)
+        VALUES(gen_random_uuid(),'合成研究域','active') RETURNING domain_ref",
+    )
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    let actor:Uuid=sqlx::query_scalar("INSERT INTO linggan_ops_member(member_ref,email_normalized,display_name,role,state,password_hash,activated_at)
+        VALUES(gen_random_uuid(),'worker-proof@example.invalid','合成管理员','admin','active','fixture',scope_001_now())
+        RETURNING member_ref").fetch_one(db.pool()).await.unwrap();
+    sqlx::query("INSERT INTO insights_research_policy_revision(domain_ref,revision,purpose,read_enabled,actor_ref,reason)
+        VALUES($1,1,'operating',true,$2,'隔离就绪验证')")
+        .bind(domain).bind(actor).execute(db.pool()).await.unwrap();
+    sqlx::query("INSERT INTO insights_research_enabled_scope(domain_ref,policy_revision,enabled) VALUES($1,1,true)")
+        .bind(domain).execute(db.pool()).await.unwrap();
+    domain
 }
 
 /// 把真实迁移目录按文件名顺序拼成一段 SQL，并在台账里登记**除** `missing` 之外的每一条。

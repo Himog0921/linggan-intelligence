@@ -21,10 +21,8 @@ use uuid::Uuid;
 mod fixture;
 #[path = "../../../tests/support/ops_export_fixture.rs"]
 mod ops;
-#[path = "../../../tests/support/ai_writing_fixture.rs"]
-mod setup;
-#[path = "../../../tests/support/ai_writing_endpoint.rs"]
-mod wire;
+use crate::ai_foundation::writing_fixture as setup;
+use crate::ai_foundation::content_endpoint::writing_wire as wire;
 
 #[test]
 fn blind_payload_and_atomic_output_contract() {

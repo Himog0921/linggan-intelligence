@@ -12,6 +12,8 @@ mod context;
 mod contract;
 #[cfg(test)]
 mod execution_tests;
+#[cfg(test)]
+pub(crate) use execution_tests::support as comment_fixture;
 mod plan;
 pub mod publish;
 pub(super) mod read;
@@ -23,12 +25,14 @@ mod target;
 pub mod unit;
 pub mod vector;
 
+pub(crate) use accept::accept_frozen_unit;
 pub use accept::{
     AcceptedSignal, AcceptedTarget, AcceptedUnit, Assignment, NewProblem, Outcome, TargetFrame,
     TargetOutcome, UnitRejection, accept_unit,
 };
 pub(crate) use consolidation::{
-    CONSOLIDATION_CONTRACT, CONSOLIDATION_WIRE, JUDGMENT_INSTRUCTION, assess_consolidation, consolidation_schema,
+    CONSOLIDATION_CONTRACT, CONSOLIDATION_WIRE, JUDGMENT_INSTRUCTION, assess_consolidation,
+    consolidation_schema,
 };
 pub use context::work_context;
 pub use contract::{

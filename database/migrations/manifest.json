@@ -1180,6 +1180,30 @@
     {
       "id": "0300_comment_relationship_evidence",
       "sha256": "9e463b5432be1780fff4b90125fa1f798fb9e6817f8a2e1f5c9d0dbcf77d31ab"
+    },
+    {
+      "id": "0301_insights_research_foundation",
+      "sha256": "cd7f2847e119adcb7aa97796d65d368d6391eb768c8668c21db6f7317fcf0b15"
+    },
+    {
+      "id": "0302_insights_research_incremental",
+      "sha256": "c57847f89c9804a302ff97ea89590f556ce522258f1c2581aae29edaaafc03f9"
+    },
+    {
+      "id": "0303_insights_reader_materials",
+      "sha256": "0da75c917331fcc3db47cbaef088c690253717dc1371e2cc391730e2447fca6a"
+    },
+    {
+      "id": "0304_insights_topic_review",
+      "sha256": "f8cfe119c6a2976954267bd0da5081da899bf082b1d3d1a24a75030cb2e6d958"
+    },
+    {
+      "id": "0305_insights_comment_session",
+      "sha256": "2ec794d72edede6fe0f97506d80baf19c02d774cdc3ad38bb90be47fd7764d80"
+    },
+    {
+      "id": "0306_insights_personal_writing_plans",
+      "sha256": "198003a96fb6ead2d4c27e4d4dbacbe60586abaffb9f0844795f5e5f9bb4ea9c"
     }
   ],
   "fixtures": {
@@ -1460,7 +1484,13 @@
         "0297_insights_comment_plans",
         "0298_insights_updates",
         "0299_retire_weekly_selection",
-        "0300_comment_relationship_evidence"
+        "0300_comment_relationship_evidence",
+        "0301_insights_research_foundation",
+        "0302_insights_research_incremental",
+        "0303_insights_reader_materials",
+        "0304_insights_topic_review",
+        "0305_insights_comment_session",
+        "0306_insights_personal_writing_plans"
       ],
       "receipts": [
         "0001_scope_001_capture_evidence",
@@ -1707,7 +1737,13 @@
         "0297_insights_comment_plans",
         "0298_insights_updates",
         "0299_retire_weekly_selection",
-        "0300_comment_relationship_evidence"
+        "0300_comment_relationship_evidence",
+        "0301_insights_research_foundation",
+        "0302_insights_research_incremental",
+        "0303_insights_reader_materials",
+        "0304_insights_topic_review",
+        "0305_insights_comment_session",
+        "0306_insights_personal_writing_plans"
       ]
     },
     "crates/evidence/tests/support/material_fixture.rs": {

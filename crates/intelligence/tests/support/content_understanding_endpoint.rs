@@ -1,8 +1,7 @@
 //! Synthetic responses through the real SDK wire; not a model-quality or provider-capability proof.
-#[path = "note_analysis_response.rs"]
-mod note_response;
 #[path = "ai_writing_endpoint.rs"]
-mod writing_wire;
+pub(crate) mod writing_wire;
+use writing_wire::note_analysis_response as note_response;
 
 use serde_json::{Value, json};
 use std::sync::{
@@ -41,6 +40,9 @@ pub struct Endpoint {
 }
 impl Endpoint {
     pub async fn start() -> Self {
+        Self::with_draft(draft).await
+    }
+    pub async fn with_draft(reply: fn(&Value) -> Value) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}/v1", listener.local_addr().unwrap());
         let requests = Arc::new(Mutex::new(Vec::new()));
@@ -77,7 +79,24 @@ impl Endpoint {
                                 json!({"lingganProbe":"ok"})
                             } else {
                                 let packet: Value = serde_json::from_str(&prompt).unwrap();
-                                if let Some(question) = packet["question"].as_str() {
+                                if packet["subQuestions"][0]["id"] == "cover_title" {
+                                    assert_eq!(packet["subQuestions"].as_array().unwrap().len(), 1);
+                                    let materials = packet["materials"].as_array().unwrap();
+                                    let title = materials.iter().find(|entry| entry["materialKind"] == "title").unwrap();
+                                    let cover = materials.iter().find(|entry| entry["materialKind"] == "cover").unwrap();
+                                    assert!(request["messages"].as_array().unwrap().iter().any(|message| {
+                                        message["content"].as_array().is_some_and(|content| content.iter().any(|part| part["type"] == "image_url"))
+                                    }));
+                                    json!({
+                                        "subQuestionStatus":[{"id":"cover_title","status":"answered"}],
+                                        "findings":[{"id":"F1","answers":["cover_title"],"findingType":"structure",
+                                            "assertionKind":"observation","statement":"封面呈现单像素合成图，标题写明底稿验收。",
+                                            "basisUnitIds":[],"basisFindingIds":[],"support":[
+                                                {"materialRef":title["id"],"excerpt":title["text"]},
+                                                {"materialRef":cover["id"],"observation":"一张单像素合成图。"}
+                                            ]}]
+                                    })
+                                } else if let Some(question) = packet["question"].as_str() {
                                     let materials = packet["materials"].as_array().unwrap();
                                     let body = materials
                                         .iter()
@@ -120,7 +139,7 @@ impl Endpoint {
                                             assert_eq!(content[2 + index * 2]["type"], "image_url");
                                         }
                                     }
-                                    let mut output = draft(&packet);
+                                    let mut output = reply(&packet);
                                     if image_mode.load(Ordering::SeqCst) {
                                         output["imageReadings"] = json!(images.iter().map(|image| json!({
                                             "inputCitationId":image["citationId"], "state":"readable", "text":"合成图片文字"

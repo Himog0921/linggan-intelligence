@@ -7,6 +7,18 @@ beforeEach(() => { localStorage.clear(); vi.stubGlobal('fetch', vi.fn()); });
 afterEach(() => { vi.unstubAllGlobals(); });
 const response = (status = 200, body: unknown = { member: { ref: 'member', displayName: '合成成员', role: 'operator' } }) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 describe('受邀团队登录', () => {
+  it.each(['/insights/discovery?domain_ref=mine','/ops/creation?view=writing&plan=mine'])('成员从 %s 登录后回到原页', async next => {
+    const enter = vi.fn();
+    window.history.replaceState({}, '', '/login?next=' + encodeURIComponent(next));
+    try {
+      render(<LoginPage onEnter={enter}/>);
+      vi.mocked(fetch).mockResolvedValueOnce(response());
+      fireEvent.input(screen.getByLabelText('邮箱'), { target: { value: 'demo@example.com' } });
+      fireEvent.input(screen.getByLabelText('密码'), { target: { value: 'demo-only' } });
+      fireEvent.click(screen.getByRole('button', {name:'登录'}));
+      await waitFor(() => expect(enter).toHaveBeenCalledWith(next));
+    } finally { window.history.replaceState({}, '', '/login'); }
+  });
   it('空提交和无效邮箱保留输入并聚焦错误；显示密码不会提交', () => {
     const enter = vi.fn(); render(<LoginPage onEnter={enter}/>);
     fireEvent.click(screen.getByRole('button',{name:'登录'}));

@@ -186,7 +186,7 @@ impl Viewer {
    WHERE p.profile_ref=$2 AND (p.evaluation_ref=$3 OR EXISTS (SELECT FROM insights_research_request existing
    WHERE existing.profile_ref=p.profile_ref AND existing.member_ref=$1 AND existing.status='pending'
    AND existing.evaluation_ref=$3)) AND p.visible AND p.source_kind='external_material' AND p.domain_ref=ANY($5)
-   ON CONFLICT(profile_ref,member_ref) WHERE status='pending' DO UPDATE SET note=r.note RETURNING request_ref")
+   ON CONFLICT(profile_ref,member_ref) WHERE status='pending' DO UPDATE SET note=r.note,requested_component=NULL RETURNING request_ref")
    .bind(self.member).bind(profile).bind(version).bind(note).bind(&self.domains).fetch_optional(self.db.pool()).await
     }
     pub async fn cancel(&self, id: Uuid) -> Result<Option<Value>> {
