@@ -114,6 +114,11 @@ const targetValue = () =>
   page.getByRole("spinbutton", { name: "目标值（加微人数）" });
 const save = () =>
   page.getByRole("button", { name: "保存目标", exact: true }).click();
+const publicationRateHeader = () => page.getByRole("columnheader", { name: "封面点击率", exact: true });
+async function publicationRateCell(row) {
+  const index = await publicationRateHeader().evaluate(header => header.cellIndex);
+  return row.getByRole("cell").nth(index);
+}
 try {
   await step(
     "publications filters, URL, paging and explicit unknowns",
@@ -678,10 +683,9 @@ try {
     assert.equal(report.coverSummary.domainRef, domainOne);
     const row = page.getByRole("row").filter({ hasText: "合成发布 00" });
     await row.getByText("红", { exact: true }).waitFor();
-    const rateColumn = page.getByRole("columnheader", { name: "封面点击率", exact: true });
-    const rateCell = row.getByRole("cell").nth(await rateColumn.evaluate(header => header.cellIndex));
+    const rateCell = await publicationRateCell(row);
     const rate = rateCell.locator(":scope > span").filter({ hasText: /^12\.34%$/ });
-    const rateHeader = await rateColumn.boundingBox();
+    const rateHeader = await publicationRateHeader().boundingBox();
     const actionHeader = await page.getByRole("columnheader", { name: "操作", exact: true }).boundingBox();
     assert.ok(rateHeader && actionHeader && rateHeader.x + rateHeader.width <= actionHeader.x + 1,
       "the pinned actions leave the complete cover click rate column visible at 1440px");
@@ -789,11 +793,15 @@ try {
     await editor.waitFor({ state: "hidden" });
     const changed = page.getByRole("row").filter({ hasText: "合成已修正发布" });
     await changed.getByText("2026-10-05", { exact: true }).waitFor();
-    for (const value of ["26", "27", "28", "13.25%"]) {
+    for (const value of ["26", "27", "28"]) {
       await changed.getByRole("cell", { name: value, exact: true }).waitFor();
     }
+    const changedRate = await publicationRateCell(changed);
+    await changedRate.locator(":scope > span").filter({ hasText: /^13\.25%$/ }).waitFor();
     assert.equal(await changed.getByText("手填", { exact: true }).count(), 0);
     const details = await json(`/api/local/ops/publications?publication_ref=${ref}`);
+    assert.equal(details.body.items[0].ref, ref);
+    assert.equal(details.body.items[0].coverClickRate, 13.25);
     assert.equal(details.body.items[0].views.value, 0);
     assert.equal(details.body.items[0].url, newUrl);
     assert.equal(details.body.items[0].sync.issue, null);
