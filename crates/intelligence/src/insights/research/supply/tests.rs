@@ -330,6 +330,7 @@ async fn reviewed_core_and_late_media(
         panic!("reuse the earlier matching answer despite newer results for other questions");
     };
     assert!(compatible.exact_basis);
+    assert_eq!(compatible.core_result, saved.result());
     assert_eq!(compatible.supply.status(query), Some("answered"));
 
     tx.commit().await.unwrap();

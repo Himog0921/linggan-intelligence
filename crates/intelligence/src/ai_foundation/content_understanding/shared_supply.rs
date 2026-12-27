@@ -300,6 +300,8 @@ async fn stored_deep(
 pub(crate) struct HistoricalDeep {
     pub supply: DeepSupply,
     pub manifest: Value,
+    pub core_result: Uuid,
+    #[cfg(test)]
     pub exact_basis: bool,
     compatible_units: BTreeSet<String>,
 }
@@ -453,14 +455,17 @@ pub(crate) async fn historical_deep(
             incompatible = Some("incompatible_deep_basis");
             continue;
         }
-        match basis["kind"].as_str() {
-            Some("base") => {}
-            Some("revision")
-                if basis["revisionRef"]
-                    .as_str()
-                    .is_some_and(|value| Uuid::parse_str(value).is_ok()) => {}
+        let core_result = match basis["kind"].as_str() {
+            Some("base") => core_request,
+            Some("revision") => {
+                let Some(revision) = basis["revisionRef"].as_str().and_then(|v| v.parse().ok())
+                else {
+                    continue;
+                };
+                revision
+            }
             _ => continue,
-        }
+        };
         let Some(basis_card) = row.try_get::<Option<Value>, _>("basis_card")? else {
             incompatible = Some("incompatible_deep_basis");
             continue;
@@ -473,7 +478,9 @@ pub(crate) async fn historical_deep(
                 statuses: row.try_get("sub_question_status")?,
             },
             manifest,
+            core_result,
             compatible_units: core_units(&basis_card, core),
+            #[cfg(test)]
             exact_basis: core
                 .is_some_and(|core| core.attempt.request == core_request && core.basis == basis),
         });
