@@ -1280,32 +1280,7 @@ async fn save_writing(proof: &Proof, plan: Uuid, input: Value) -> Result<Value, 
 #[ignore = "owned isolated PostgreSQL"]
 async fn writing_expressions_keep_exact_history_and_restore_retained_hidden_text() {
     let proof = Proof::new().await;
-    let title = accepted(
-        proof
-            .evidence(
-                proof
-                    .source(
-                        "title",
-                        "title",
-                        BODY,
-                        json!({
-                            "start": 3, "end": 5, "quote_digest": content_hash("先停"),
-                            "source_table": "discovery_finding"
-                        }),
-                    )
-                    .await,
-            )
-            .await,
-    );
-    let body = accepted(
-        proof
-            .evidence(
-                proof
-                    .source("body", "body", BODY, locator(3, 5, "先停"))
-                    .await,
-            )
-            .await,
-    );
+    let (title, body) = seed_writing_expression_evidence(&proof).await;
     let object = Uuid::new_v4();
     let first = publish_writing_expressions(
         &proof,
@@ -1373,6 +1348,68 @@ async fn writing_expressions_keep_exact_history_and_restore_retained_hidden_text
         ],
     )
     .await;
+    let new_evaluation =
+        verify_writing_expression_update(&proof, plan, doc, &pins, evaluation, newer).await;
+
+    let mut forged = create.clone();
+    forged["plan_ref"] = json!(Uuid::new_v4());
+    forged["expression_pins"][0]["fragment_key"] = json!("forged-title");
+    assert!(matches!(
+        create_writing(&proof, forged).await,
+        Err(ReadError::InvalidMaterialBinding { material_id, index: 0, field: "expression_pins" })
+            if material_id == heading
+    ));
+
+    verify_withdrawn_writing_expression(
+        &proof,
+        plan,
+        &pins,
+        body,
+        structure,
+        newer,
+        new_evaluation,
+    )
+    .await;
+}
+
+async fn seed_writing_expression_evidence(proof: &Proof) -> (Uuid, Uuid) {
+    let title = accepted(
+        proof
+            .evidence(
+                proof
+                    .source(
+                        "title",
+                        "title",
+                        BODY,
+                        json!({
+                            "start": 3, "end": 5, "quote_digest": content_hash("先停"),
+                            "source_table": "discovery_finding"
+                        }),
+                    )
+                    .await,
+            )
+            .await,
+    );
+    let body = accepted(
+        proof
+            .evidence(
+                proof
+                    .source("body", "body", BODY, locator(3, 5, "先停"))
+                    .await,
+            )
+            .await,
+    );
+    (title, body)
+}
+
+async fn verify_writing_expression_update(
+    proof: &Proof,
+    plan: Uuid,
+    doc: Value,
+    pins: &Value,
+    evaluation: Value,
+    newer: Uuid,
+) -> Value {
     fixture::submit_package_at(&proof.db, "content_detail", json!({"contentExternalId":NOTE}),
         json!({"kind":"content_detail","sourceObject":{"platform":"xhs","type":"content","externalId":NOTE},
                "payload":{"bodyText":BODY,"authorId":"known-synthetic-author","likes":147}}),
@@ -1380,7 +1417,7 @@ async fn writing_expressions_keep_exact_history_and_restore_retained_hidden_text
     advance(&proof.db, None).await.unwrap();
     let new_evaluation = proof.brief().await["evaluation_ref"].clone();
     assert_ne!(new_evaluation, evaluation);
-    let reloaded = get_writing(&proof, plan).await;
+    let reloaded = get_writing(proof, plan).await;
     assert_eq!(
         reloaded["document"]["materials"][0]["source"]["evaluation_ref"],
         evaluation
@@ -1400,7 +1437,7 @@ async fn writing_expressions_keep_exact_history_and_restore_retained_hidden_text
     );
 
     let old_save = save_writing(
-        &proof,
+        proof,
         plan,
         json!({
             "expected_revision": 1, "document": reloaded["document"], "title": "改过标题",
@@ -1408,11 +1445,11 @@ async fn writing_expressions_keep_exact_history_and_restore_retained_hidden_text
     )
     .await
     .unwrap();
-    assert_eq!(old_save["expression_pins"], pins);
+    assert_eq!(old_save["expression_pins"], *pins);
     assert_eq!(old_save["revision"], 2);
     assert!(matches!(
         save_writing(
-            &proof,
+            proof,
             plan,
             json!({
                 "expected_revision": 1, "document": doc, "title": "另一窗口",
@@ -1423,23 +1460,25 @@ async fn writing_expressions_keep_exact_history_and_restore_retained_hidden_text
             current_revision: 2
         })
     ));
+    new_evaluation
+}
 
-    let mut forged = create.clone();
-    forged["plan_ref"] = json!(Uuid::new_v4());
-    forged["expression_pins"][0]["fragment_key"] = json!("forged-title");
-    assert!(matches!(
-        create_writing(&proof, forged).await,
-        Err(ReadError::InvalidMaterialBinding { material_id, index: 0, field: "expression_pins" })
-            if material_id == heading
-    ));
-
+async fn verify_withdrawn_writing_expression(
+    proof: &Proof,
+    plan: Uuid,
+    pins: &Value,
+    body: Uuid,
+    structure: Uuid,
+    newer: Uuid,
+    new_evaluation: Value,
+) {
     sqlx::query(
         "INSERT INTO insights_research_event(event_key,event_kind,domain_ref,profile_ref,target_ref,reason_code)
          VALUES($1,'source_withdrawn',$2,$3,$4,'fixture_source_withdrawn')",
     ).bind(format!("writing-withdraw-{body}")).bind(proof.domain).bind(proof.profile).bind(body)
     .execute(proof.db.pool()).await.unwrap();
-    let hidden = get_writing(&proof, plan).await;
-    assert_eq!(hidden["expression_pins"], pins);
+    let hidden = get_writing(proof, plan).await;
+    assert_eq!(hidden["expression_pins"], *pins);
     assert_eq!(hidden["sources"][1]["state"], "unavailable");
     assert!(hidden["sources"][1].get("evidence").is_none());
     assert_eq!(hidden["document"]["materials"][1]["note"], Value::Null);
@@ -1454,7 +1493,7 @@ async fn writing_expressions_keep_exact_history_and_restore_retained_hidden_text
     let mut laundering = current_doc.clone();
     laundering["paragraphs"][0]["text"] = json!("自己写的关联内容");
     assert!(matches!(
-        save_writing(&proof, plan, json!({
+        save_writing(proof, plan, json!({
             "expected_revision": 2, "document": laundering, "title": "改过标题",
             "expression_pins": changed_pins,
         })).await,
@@ -1462,7 +1501,7 @@ async fn writing_expressions_keep_exact_history_and_restore_retained_hidden_text
             if material_id == structure
     ));
     let saved = save_writing(
-        &proof,
+        proof,
         plan,
         json!({
             "expected_revision": 2, "document": current_doc, "title": "改过标题",
@@ -1486,7 +1525,7 @@ async fn writing_expressions_keep_exact_history_and_restore_retained_hidden_text
     switched["materials"].as_array_mut().unwrap().pop();
     switched["paragraphs"].as_array_mut().unwrap().remove(0);
     let switched = save_writing(
-        &proof,
+        proof,
         plan,
         json!({
             "expected_revision": 3, "document": switched, "title": "仅回看原作",

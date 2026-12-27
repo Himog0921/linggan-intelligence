@@ -456,27 +456,7 @@ async fn g1_16_g1_18_mixed_batch_preserves_visible_unmapped_and_hides_withdrawn_
     assert_eq!(after[0]["work_summary"], items["corpus"]);
     assert_eq!(items["corpus"]["my_state"]["bookmarked"], false);
     let owner_items = batch(&admin, domain, inputs.clone()).await;
-    assert_eq!(owner_items["corpus"]["my_state"]["bookmarked"], true);
-    assert_eq!(
-        owner_items["plan"]["work_ref"],
-        owner_items["corpus"]["work_ref"]
-    );
-    assert_eq!(
-        owner_items["plan"]["my_state"]["pinned_evaluation_ref"],
-        json!(pinned)
-    );
-    assert_ne!(
-        owner_items["plan"]["work_ref"]["evaluation_ref"],
-        json!(pinned)
-    );
-    let historical = &owner_items["plan"]["pinned_summary"];
-    assert_eq!(historical["work_ref"]["evaluation_ref"], json!(pinned));
-    assert_ne!(
-        historical["evaluation"]["evaluated_at"],
-        owner_items["plan"]["evaluation"]["evaluated_at"]
-    );
-    assert!(historical["study_preview"]["short_action"].is_null());
-    assert!(owner_items["corpus"].get("pinned_summary").is_none());
+    assert_owned_plan_summary(&owner_items, pinned);
     assert!(!items.contains_key("plan"));
     assert_eq!(
         items["corpus"]["study_preview"]["short_action"],
@@ -504,6 +484,33 @@ async fn g1_16_g1_18_mixed_batch_preserves_visible_unmapped_and_hides_withdrawn_
         .await
         .unwrap();
     assert!(exact.is_empty());
+}
+
+fn assert_owned_plan_summary(
+    owner_items: &std::collections::BTreeMap<String, Value>,
+    pinned: Uuid,
+) {
+    assert_eq!(owner_items["corpus"]["my_state"]["bookmarked"], true);
+    assert_eq!(
+        owner_items["plan"]["work_ref"],
+        owner_items["corpus"]["work_ref"]
+    );
+    assert_eq!(
+        owner_items["plan"]["my_state"]["pinned_evaluation_ref"],
+        json!(pinned)
+    );
+    assert_ne!(
+        owner_items["plan"]["work_ref"]["evaluation_ref"],
+        json!(pinned)
+    );
+    let historical = &owner_items["plan"]["pinned_summary"];
+    assert_eq!(historical["work_ref"]["evaluation_ref"], json!(pinned));
+    assert_ne!(
+        historical["evaluation"]["evaluated_at"],
+        owner_items["plan"]["evaluation"]["evaluated_at"]
+    );
+    assert!(historical["study_preview"]["short_action"].is_null());
+    assert!(owner_items["corpus"].get("pinned_summary").is_none());
 }
 
 async fn personal_plan_fixture(
