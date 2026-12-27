@@ -208,6 +208,17 @@ async fn read_summary(
     current: bool,
 ) -> Response {
     let started = Instant::now();
+    if !current
+        && let Ok(Query(q)) = &query
+        && let Ok(db) = database(state)
+        && let Some(body) = model.restored_landing(db, q).await
+    {
+        return (
+            [(axum::http::header::CONTENT_TYPE, "application/json")],
+            body,
+        )
+            .into_response();
+    }
     match read_qualified_page(state, model, query, current).await {
         Ok(snapshot) => {
             let read_ms = started.elapsed().as_secs_f64() * 1000.0;
@@ -534,6 +545,49 @@ mod tests {
             .unwrap();
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     }
+    #[tokio::test]
+    #[ignore = "requires disposable synthetic PostgreSQL proof"]
+    async fn topic_map_landing_requires_exact_source_generation() {
+        use super::super::evidence_fixture::{create_domain, isolated};
+        let db = isolated("tm_landing").await;
+        let domain = create_domain(&db, "合成重启领域").await;
+        let q = TopicMapQuery {
+            domain_ref: Some(domain),
+            ..Default::default()
+        };
+        TopicMapReadModel::default()
+            .warm_default_domain(&db, domain)
+            .await
+            .unwrap();
+        let fresh = TopicMapReadModel::default();
+        let expected = fresh.restored_landing(&db, &q).await.unwrap();
+        let reloaded = Arc::new(TopicMapReadModel::default());
+        let page = reloaded.read_page(&db, &q).await.unwrap();
+        let actual = linggan_intelligence::topic_map::read_model::first_page(&page).unwrap();
+        assert_eq!(serde_json::to_vec(&actual).unwrap(), expected);
+        let other = TopicMapQuery {
+            domain_ref: Some(domain),
+            platform: Some("xhs".into()),
+            ..Default::default()
+        };
+        assert!(fresh.restored_landing(&db, &other).await.is_none());
+        let edit = "UPDATE observation_domain SET name='合成已变更领域' WHERE domain_ref=$1";
+        let mut tx = db.pool().begin().await.unwrap();
+        sqlx::query(edit)
+            .bind(domain)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        tx.rollback().await.unwrap();
+        assert!(fresh.restored_landing(&db, &q).await.is_some());
+        sqlx::query(edit)
+            .bind(domain)
+            .execute(db.pool())
+            .await
+            .unwrap();
+        assert!(fresh.restored_landing(&db, &q).await.is_none());
+    }
+
     #[tokio::test]
     #[ignore = "requires disposable synthetic PostgreSQL proof"]
     async fn topic_map_material_pages_follow_the_same_scope_and_reject_stale_anchors() {
@@ -1119,9 +1173,9 @@ async fn retry_comment_assignment(
 #[cfg(not(test))]
 const WARM_UP_ENV: &str = "LINGGAN_TOPIC_MAP_WARMUP";
 #[cfg(not(test))]
-const WARM_UP_INITIAL_DELAY: std::time::Duration = std::time::Duration::from_secs(30);
+const WARM_UP_INITIAL_DELAY: std::time::Duration = std::time::Duration::from_secs(1);
 #[cfg(not(test))]
-const WARM_UP_OK_INTERVAL: std::time::Duration = std::time::Duration::from_secs(180);
+const WARM_UP_OK_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
 const WARM_UP_BACKOFF_BASE_SECS: u64 = 120;
 const WARM_UP_BACKOFF_MAX_SECS: u64 = 900;
 #[cfg(not(test))]

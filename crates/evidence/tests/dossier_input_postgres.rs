@@ -255,3 +255,60 @@ async fn missing_body_is_partial_not_already_prepared() {
     assert_eq!(report.updated, 0);
     assert!(!report.complete());
 }
+
+// One UUID is the candidate path. Repeating that UUID forces the legacy
+// DISTINCT / ANY query on the same snapshot without changing the requested set.
+async fn compare_single_dossier(
+    db: &Database,
+    work: Uuid,
+    cutoff: &str,
+) -> Option<dossier::ResearchDossier> {
+    let mut tx = db.pool().begin().await.unwrap();
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let one = dossier::read_in(&mut tx, &[work], cutoff).await.unwrap();
+    let original = dossier::read_in(&mut tx, &[work, work], cutoff)
+        .await
+        .unwrap();
+    assert_eq!(json!(one), json!(original));
+    if let Some(actual) = one.get(&work) {
+        assert_eq!(json!(actual.fragments), json!(original[&work].fragments));
+    }
+    tx.commit().await.unwrap();
+    one.into_values().next()
+}
+
+#[tokio::test]
+#[ignore = "disposable PostgreSQL only"]
+async fn single_dossier_keeps_live_eligibility_across_uses_and_historical_cutoffs() {
+    let db = fixture::proof_database("dossier_single_eligibility").await;
+    let work = seed(&db, "single-scope", "研究用途与历史时点相互独立").await;
+    let cutoff: String = sqlx::query_scalar("SELECT scope_001_now()::text")
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+    let first = compare_single_dossier(&db, work, &cutoff).await.unwrap();
+    let second = Uuid::new_v4();
+    sqlx::query("INSERT INTO observation_domain(domain_ref,name,description,research_goal) VALUES($1,'合成复用域','仅资格测试','跨域复用')")
+        .bind(second).execute(db.pool()).await.unwrap();
+    sqlx::query("INSERT INTO linggan_material_domain_usage(usage_ref,content_public_ref,domain_ref,role,basis_kind,package_ref)
+                 SELECT gen_random_uuid(),content_public_ref,$2,role,basis_kind,package_ref
+                 FROM linggan_material_domain_usage WHERE content_public_ref=$1 AND domain_ref=$3 AND basis_kind='legacy_domain_migration'")
+        .bind(work).bind(second).bind(DOMAIN).execute(db.pool()).await.unwrap();
+    let uses: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM insights_research_usage WHERE content_public_ref=$1",
+    )
+    .bind(work)
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(uses, 2);
+    let again = compare_single_dossier(&db, work, &cutoff).await.unwrap();
+    assert_eq!(json!(again), json!(first));
+    // A new ownership restriction also denies an older saved source.
+    sqlx::query("INSERT INTO insights_ownership_history(platform,native_id,publication_ref) VALUES('xhs','single-scope',gen_random_uuid())")
+        .execute(db.pool()).await.unwrap();
+    assert!(compare_single_dossier(&db, work, &cutoff).await.is_none());
+}

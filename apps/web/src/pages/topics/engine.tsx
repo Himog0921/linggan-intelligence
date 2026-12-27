@@ -1,3 +1,5 @@
+import { beginThumbnails } from "./thumbnail";
+import type { TopicStartup } from "./startup";
 import type { ResearchRequestState, ResearchSubmission } from "./TopicResearchFlow";
 import { retryableImport } from "../../app/retryableImport";
 import { WORKBENCH_PATH } from "../../app/pages";
@@ -62,8 +64,9 @@ const SYNC_DIALOGS = new Set<T.DialogKind>(["definition", "method"]);
 
 export function createTopicEngine(
   navigate: (path: string) => void = path => window.location.assign(path),
-  options: { loadTopicDialogs?: TopicDialogsLoader } = {},
+  options: { loadTopicDialogs?: TopicDialogsLoader; startup?: TopicStartup } = {},
 ) {
+  const { startup } = options;
   const loadTopicDialogs: TopicDialogsLoader =
     options.loadTopicDialogs ?? importTopicDialogs;
   let disposed = false,
@@ -344,7 +347,10 @@ export function createTopicEngine(
     controllers.add(controller);
     if (!options?.method) readControllers.add(controller);
     try {
-      const value = await topicRequest(url, parse, options, controller.signal);
+      const value = await topicRequest(
+        url, parse, options, controller.signal,
+        options?.method ? undefined : startup?.take(url, controller.signal),
+      );
       const domain = new URL(url, location.origin).searchParams.get(
         "domainRef",
       );
@@ -580,8 +586,8 @@ export function createTopicEngine(
     progress = null;
     progressError = "";
     progressLoading = Boolean(state.domainRef);
-    if (state.domainRef) void refreshReadiness(epoch, state.domainRef);
     loading = true;
+    if (state.domainRef) void refreshReadiness(epoch, state.domainRef);
     pagedBrowse = false;
     nextMaterialCursor = null;
     materialPageLoading = false;
@@ -631,6 +637,14 @@ export function createTopicEngine(
       }
       if (state.topicRef && !topic(state.topicRef)) state.topicRef = "";
       if (!result.scope.topicRef) domainScope = { query: query({ topicRef: "" }), value: result.scope };
+      if (
+        result.scope.domainRef === state.domainRef && (result.scope.topicRef ?? "") === state.topicRef &&
+        state.view === "overview" && state.tab === "content" && state.materialMode === "latest" &&
+        !state.query && result.materialPage?.returned === result.works.length &&
+        result.materialPage.returned <= 12
+      ) {
+        beginThumbnails(topicOverview.workspaceWorks());
+      }
       persist(true);
       loading = false;
       if (
@@ -847,6 +861,9 @@ export function createTopicEngine(
     }
   }
   function renderReadiness() {
+    // load() immediately renders the same pending state. Keep the completion
+    // notification independent so progress is visible during a slow map read.
+    if (loading && progressLoading && !dialogState) return;
     notify();
   }
   function readiness() {

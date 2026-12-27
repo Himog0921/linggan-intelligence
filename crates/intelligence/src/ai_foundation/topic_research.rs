@@ -332,13 +332,18 @@ pub(crate) async fn frozen_in(
     Ok(input)
 }
 pub async fn read(db: &Database, domain: Uuid) -> Result<Value, FoundationError> {
-    let rows=sqlx::query(concat!(include_str!("topic_research/observed_stages.sql"), "SELECT r.run_ref,r.work_refs,r.created_at::text AS created_at,count(DISTINCT w.window_ref) AS windows,bool_and(w.input_refs->>'executionMode'='single_pass') AS single_pass,count(*) FILTER(WHERE c.state='succeeded') AS succeeded,count(*) FILTER(WHERE c.state='failed' OR (c.state='skipped' AND c.failure_code IS DISTINCT FROM 'topic_assignment_not_required')) AS failed,count(*) FILTER(WHERE c.state IN('pending','running')) AS pending,jsonb_agg(jsonb_build_object('windowRef',w.window_ref,'workRef',w.work_ref,'stageNumber',c.stage_number,'taskKey',b.task_key,'sourceCount',(SELECT count(*) FROM linggan_topic_research_stage same_item WHERE same_item.item_ref=c.item_ref),'state',c.state,'failureCode',c.failure_code,'waitReason',c.wait_reason,'nextAttemptAt',schedule.next_attempt_at,'researchFailure',(SELECT result.core_json->>'researchFailure' FROM linggan_topic_research_result result WHERE result.window_ref=w.window_ref),'rejectedUnitCount',coalesce((SELECT jsonb_array_length(result.core_json->'rejectedUnits') FROM linggan_topic_research_result result WHERE result.window_ref=w.window_ref AND w.input_refs->>'executionMode'='single_pass'),0),'batchRef',b.batch_ref) ORDER BY w.window_ref,c.stage_number) AS stages FROM observed_stages c JOIN linggan_topic_research_run r USING(run_ref) JOIN linggan_topic_research_window w USING(window_ref) JOIN linggan_ai_batch_item item USING(item_ref) JOIN linggan_ai_batch b USING(batch_ref) JOIN linggan_ai_batch_item_control schedule USING(item_ref) WHERE r.domain_ref=$1 GROUP BY r.run_ref ORDER BY r.created_at DESC,r.run_ref DESC LIMIT 30"))
-        .bind(domain).fetch_all(db.pool()).await?;
-    let summary:Value=sqlx::query_scalar(concat!(include_str!("topic_research/observed_stages.sql"), "SELECT jsonb_build_object('pendingStageCount',count(*) FILTER(WHERE c.state IN('pending','running')),'succeededStageCount',count(*) FILTER(WHERE c.state='succeeded'),'failedStageCount',count(*) FILTER(WHERE c.state='failed' OR (c.state='skipped' AND c.failure_code IS DISTINCT FROM 'topic_assignment_not_required'))) FROM observed_stages c WHERE c.domain_ref=$1")).bind(domain).fetch_one(db.pool()).await?;
-    let points = super::topic_work_research_points::progress(db, domain).await?;
-    Ok(
-        json!({"summary":summary,"progress":{"assignments":summary,"workResearchPoints":points},"domainRef":domain,"methodVersion":CONTRACT,"runs":rows.iter().map(|r|json!({"runRef":r.get::<Uuid,_>("run_ref"),"executionMode":if r.get::<Option<bool>,_>("single_pass")==Some(true){"single_pass"}else{"legacy_four_stage"},"workRefs":r.get::<Vec<Uuid>,_>("work_refs"),"createdAt":r.get::<String,_>("created_at"),"windowCount":r.get::<i64,_>("windows"),"succeededStageCount":r.get::<i64,_>("succeeded"),"failedStageCount":r.get::<i64,_>("failed"),"pendingStageCount":r.get::<i64,_>("pending"),"stages":r.get::<Value,_>("stages")})).collect::<Vec<_>>()}),
-    )
+    let (summary, points, runs): (Value, Value, Value) =
+        sqlx::query_as(include_str!("topic_research/progress.sql"))
+            .bind(domain)
+            .fetch_one(db.pool())
+            .await?;
+    Ok(json!({
+        "summary": summary,
+        "progress": {"assignments": summary, "workResearchPoints": points},
+        "domainRef": domain,
+        "methodVersion": CONTRACT,
+        "runs": runs,
+    }))
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -366,3 +371,6 @@ pub async fn cancel(db: &Database, request: &Cancel) -> Result<Value, Foundation
         .finish(json!({"runRef":request.run_ref,"cancelRequested":true}))
         .await
 }
+
+#[cfg(test)]
+mod progress_tests;

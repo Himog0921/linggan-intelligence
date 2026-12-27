@@ -15,10 +15,16 @@ mod deep_grounding;
 mod deep_manifest;
 mod deep_v2;
 pub(crate) mod generate_deep;
+mod history;
 mod offline_recovery;
 pub(crate) mod request_prompt;
-mod source;
+mod scope_batch;
+pub(crate) use scope_batch::{ScopeCards, prefetch_cards};
 pub(crate) mod shared_supply;
+mod source;
+pub(crate) use history::CoreHistory;
+pub(crate) type CoreDossiers =
+    std::collections::BTreeMap<Uuid, linggan_evidence::research_dossier::ResearchDossier>;
 use super::{
     TaskKey, admission,
     batch_store::{self, BatchInput, BatchKind, InputRef},
@@ -570,7 +576,8 @@ pub async fn read_request(
             || (r.get::<Option<Value>, _>("result").is_some()
                 && match serde_json::from_value::<source::Packet>(r.get("input_manifest")) {
                     Ok(saved) => {
-                        source::saved_result_available(&mut tx, work, &cutoff, &saved, &p).await?
+                        source::saved_result_available(&mut tx, work, &cutoff, &saved, &p, None)
+                            .await?
                     }
                     Err(_) => false,
                 })
@@ -718,14 +725,39 @@ pub(crate) async fn core_cards_for_works_in(
     works: &[Uuid],
     cutoff: &str,
 ) -> Result<std::collections::BTreeMap<Uuid, Vec<Value>>, FoundationError> {
-    let rows = sqlx::query("SELECT core.work_ref,core.result->'card' AS card,core.material_snapshot_identity,request.input_manifest FROM linggan_content_understanding_saved_core core JOIN linggan_content_understanding_request request USING(request_ref) WHERE core.work_ref=ANY($1) AND core.method_version=$2 AND core.result IS NOT NULL AND core.created_at<=$3::timestamptz ORDER BY core.work_ref,core.created_at DESC,core.request_ref DESC")
+    core_cards_with_dossiers_in(tx, domain, works, cutoff, None, None).await
+}
+
+pub(crate) async fn core_cards_with_dossiers_in(
+    tx: &mut Transaction<'_, Postgres>,
+    domain: Uuid,
+    works: &[Uuid],
+    cutoff: &str,
+    page: Option<(
+        &CoreHistory,
+        linggan_evidence::creator_discovery::TopicPageMaterials<'_>,
+    )>,
+    batch: Option<ScopeCards>,
+) -> Result<std::collections::BTreeMap<Uuid, Vec<Value>>, FoundationError> {
+    let (rows, videos) = if let Some(mut batch) = batch {
+        // Never use the prefetch itself as a qualification decision.
+        batch
+            .rows
+            .retain(|row| works.contains(&row.get("work_ref")));
+        (batch.rows, Some(batch.videos))
+    } else {
+        let rows = sqlx::query("SELECT core.work_ref,core.request_ref,core.result->'card' AS card,core.material_snapshot_identity,request.input_manifest FROM linggan_content_understanding_saved_core core JOIN linggan_content_understanding_request request USING(request_ref) WHERE core.work_ref=ANY($1) AND core.method_version=$2 AND core.result IS NOT NULL AND core.created_at<=$3::timestamptz ORDER BY core.work_ref,core.created_at DESC,core.request_ref DESC")
         .bind(works).bind(METHOD).bind(cutoff).fetch_all(&mut **tx).await?;
+        (rows, None)
+    };
     let mut cards = std::collections::BTreeMap::<Uuid, Vec<Value>>::new();
     if rows.is_empty() {
         return Ok(cards);
     }
     let with_saved_cards: Vec<Uuid> = rows.iter().map(|row| row.get("work_ref")).collect();
-    let packets = source::load_available(tx, domain, &with_saved_cards, cutoff).await?;
+    let (history, dossiers) = page.unzip();
+    let packets =
+        source::load_available(tx, domain, &with_saved_cards, cutoff, dossiers, videos).await?;
     for row in rows {
         let work = row.get("work_ref");
         let Some(packet) = packets.get(&work) else {
@@ -742,7 +774,15 @@ pub(crate) async fn core_cards_for_works_in(
         } else {
             match serde_json::from_value::<source::Packet>(row.get("input_manifest")) {
                 Ok(saved) => {
-                    source::saved_result_available(tx, work, cutoff, &saved, packet).await?
+                    source::saved_result_available(
+                        tx,
+                        work,
+                        cutoff,
+                        &saved,
+                        packet,
+                        history.map(|h| (h, row.get("request_ref"))),
+                    )
+                    .await?
                 }
                 Err(_) => false,
             }

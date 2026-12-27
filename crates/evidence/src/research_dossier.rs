@@ -66,8 +66,20 @@ pub async fn read_in(
     works: &[Uuid],
     as_of: &str,
 ) -> Result<BTreeMap<Uuid, ResearchDossier>, sqlx::Error> {
-    let eligible: Vec<Uuid> = sqlx::query_scalar("SELECT DISTINCT content_public_ref FROM insights_research_usage WHERE content_public_ref=ANY($1)")
-        .bind(works).fetch_all(&mut **tx).await?;
+    // The live view can contain multiple usages for a work. For one requested
+    // UUID only presence matters. Equality also lets PostgreSQL push the UUID
+    // into the view's ownership and retirement checks.
+    let eligible: Vec<Uuid> = if let [work] = works {
+        sqlx::query_scalar(
+            "SELECT content_public_ref FROM insights_research_usage WHERE content_public_ref=$1 LIMIT 1",
+        )
+        .bind(work)
+        .fetch_all(&mut **tx)
+        .await?
+    } else {
+        sqlx::query_scalar("SELECT DISTINCT content_public_ref FROM insights_research_usage WHERE content_public_ref=ANY($1)")
+            .bind(works).fetch_all(&mut **tx).await?
+    };
     read_corpus_in(tx, &eligible, as_of).await
 }
 

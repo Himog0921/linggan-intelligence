@@ -47,7 +47,8 @@ async fn read_in(
     cards: bool,
 ) -> Result<Value, DiscoveryError> {
     let mut deferred = HashMap::new();
-    let mut data = load_materials_scoped_in(tx, q, None, None, Some(&mut deferred), timing).await?;
+    let mut data =
+        load_materials_scoped_in(tx, q, None, None, Some(&mut deferred), timing, None).await?;
     let aggregate_started = Instant::now();
     let mut page = aggregate(&data, q);
     timing.aggregate += aggregate_started.elapsed();

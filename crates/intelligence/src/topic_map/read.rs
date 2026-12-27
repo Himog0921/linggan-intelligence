@@ -26,7 +26,7 @@ pub(crate) async fn read_topic_map_in(
     validate_query(q)?;
     qualify_in(tx, &SourceScope::from_query(q), page_database)
         .await?
-        .project(q)
+        .project(q, None)
 }
 
 pub(super) fn validate_query(q: &TopicMapQuery) -> Result<(), TopicMapError> {
@@ -63,12 +63,13 @@ impl SourceScope {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct QualifiedTopicMap {
     as_of: String,
     domains: Vec<Value>,
     topics: Vec<TopicMapTopic>,
     works: Vec<TopicMapWork>,
-    core_states: BTreeMap<Uuid, &'static str>,
+    core_states: BTreeMap<Uuid, String>,
     material_states: HashMap<Uuid, Option<linggan_evidence::research_dossier::MaterialState>>,
     operation_facts: BTreeMap<Uuid, Vec<Value>>,
     rules: Vec<Value>,
@@ -150,10 +151,14 @@ pub(super) async fn qualify_in(
         None => None,
     };
     const MATERIAL_BATCH_SIZE: usize = 500;
+    // A full media page can visit thousands of historical image versions.
+    // Keep at most two such reads in flight. Smaller source qualification
+    // batches still use the full, bounded snapshot reader pool.
+    const MATERIAL_READERS: usize = 2;
     // Bound completed rich work resources as well as in-flight queries.
     let mut material_groups = Vec::new();
     for (domain, refs) in domain_batches {
-        for batch in refs.chunks(MATERIAL_BATCH_SIZE * PageSnapshot::MAX_READERS) {
+        for batch in refs.chunks(MATERIAL_BATCH_SIZE * MATERIAL_READERS) {
             material_groups.push((domain, batch.to_vec()));
         }
     }
@@ -168,8 +173,14 @@ pub(super) async fn qualify_in(
                         let cutoff = as_of.clone();
                         async move {
                             let mut tx = snapshot.begin().await?;
-                            let page =
-                                overview_page(&mut tx, domain_ref, &references, &cutoff).await?;
+                            let page = overview_page(
+                                &mut tx,
+                                domain_ref,
+                                &references,
+                                &cutoff,
+                                Some(snapshot.history.as_ref()),
+                            )
+                            .await?;
                             tx.commit().await?;
                             Ok::<_, TopicMapError>(page)
                         }
@@ -179,13 +190,22 @@ pub(super) async fn qualify_in(
         } else {
             let mut pages = Vec::new();
             for batch in references.chunks(MATERIAL_BATCH_SIZE) {
-                pages.push(overview_page(tx, domain_ref, batch, &as_of).await?);
+                pages.push(
+                    overview_page(
+                        tx,
+                        domain_ref,
+                        batch,
+                        &as_of,
+                        page_snapshot.as_ref().map(|s| s.history.as_ref()),
+                    )
+                    .await?,
+                );
             }
             pages
         };
         for (resources, states) in pages {
             for (work, state) in states {
-                core_states.entry(work).or_insert(state);
+                core_states.entry(work).or_insert_with(|| state.to_owned());
             }
             for resource in resources {
                 if resource.summary.restriction_state == "WITHDRAWN_OR_RESTRICTED" {
@@ -404,17 +424,7 @@ pub(super) async fn qualify_in(
         },
     );
     let alternatives = read_alternatives(tx, scope.domain_ref).await?;
-    let mut changes:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('topicRef',t.topic_ref,'definitionRef',d.definition_ref,'definitionVersion',d.version,'lastViewedDefinitionRef',v.definition_ref,'lastViewedAt',v.created_at::text,'structureChanged',v.definition_ref IS NOT NULL AND v.definition_ref<>d.definition_ref,'notViewed',v.definition_ref IS NULL,'lastViewedWorkRefs',v.observed_work_refs) FROM linggan_topic_workspace t JOIN LATERAL(SELECT * FROM linggan_topic_definition WHERE topic_ref=t.topic_ref ORDER BY version DESC LIMIT 1)d ON true LEFT JOIN LATERAL(SELECT * FROM linggan_topic_map_viewed WHERE topic_ref=t.topic_ref AND ($1::uuid IS NULL OR domain_ref=$1) ORDER BY created_at DESC LIMIT 1)v ON true WHERE t.topic_ref=ANY($2)").bind(scope.domain_ref).bind(topics.iter().map(|t|t.topic_ref).collect::<Vec<_>>()).fetch_all(&mut **tx).await?;
-    // A past view is an audit fact, not a grant to see a withdrawn work.
-    for change in &mut changes {
-        if let Some(viewed) = change["lastViewedWorkRefs"].as_array_mut() {
-            viewed.retain(|v| {
-                v.as_str()
-                    .and_then(|s| s.parse::<Uuid>().ok())
-                    .is_some_and(|id| seen.contains(&id))
-            });
-        }
-    }
+    let changes = read_changes(tx, scope.domain_ref, &topics, &seen).await?;
     Ok(QualifiedTopicMap {
         as_of,
         domains,
@@ -432,9 +442,42 @@ pub(super) async fn qualify_in(
     })
 }
 
+async fn read_changes(
+    tx: &mut Transaction<'_, Postgres>,
+    domain: Option<Uuid>,
+    topics: &[TopicMapTopic],
+    seen: &HashSet<Uuid>,
+) -> Result<Vec<Value>, TopicMapError> {
+    let mut changes:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('topicRef',t.topic_ref,'definitionRef',d.definition_ref,'definitionVersion',d.version,'lastViewedDefinitionRef',v.definition_ref,'lastViewedAt',v.created_at::text,'structureChanged',v.definition_ref IS NOT NULL AND v.definition_ref<>d.definition_ref,'notViewed',v.definition_ref IS NULL,'lastViewedWorkRefs',v.observed_work_refs) FROM linggan_topic_workspace t JOIN LATERAL(SELECT * FROM linggan_topic_definition WHERE topic_ref=t.topic_ref ORDER BY version DESC LIMIT 1)d ON true LEFT JOIN LATERAL(SELECT * FROM linggan_topic_map_viewed WHERE topic_ref=t.topic_ref AND ($1::uuid IS NULL OR domain_ref=$1) ORDER BY created_at DESC LIMIT 1)v ON true WHERE t.topic_ref=ANY($2)").bind(domain).bind(topics.iter().map(|t|t.topic_ref).collect::<Vec<_>>()).fetch_all(&mut **tx).await?;
+    // A past view is an audit fact, not a grant to see a withdrawn work.
+    for change in &mut changes {
+        if let Some(viewed) = change["lastViewedWorkRefs"].as_array_mut() {
+            viewed.retain(|v| {
+                v.as_str()
+                    .and_then(|s| s.parse::<Uuid>().ok())
+                    .is_some_and(|id| seen.contains(&id))
+            });
+        }
+    }
+    Ok(changes)
+}
+
 impl QualifiedTopicMap {
     /// Topic, journey and date filters operate on one qualified source revision.
-    pub(super) fn project(&self, q: &TopicMapQuery) -> Result<TopicMapSnapshot, TopicMapError> {
+    pub(super) async fn current_changes(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        domain: Option<Uuid>,
+    ) -> Result<Vec<Value>, TopicMapError> {
+        let seen = self.works.iter().map(|work| work.work_ref).collect();
+        read_changes(tx, domain, &self.topics, &seen).await
+    }
+
+    pub(super) fn project(
+        &self,
+        q: &TopicMapQuery,
+        changes: Option<&[Value]>,
+    ) -> Result<TopicMapSnapshot, TopicMapError> {
         let works = &self.works;
         let mut topics = self.topics.clone();
         let rules = &self.rules;
@@ -570,7 +613,7 @@ impl QualifiedTopicMap {
             })
             .cloned()
             .collect();
-        let mut changes = self.changes.clone();
+        let mut changes = changes.unwrap_or(&self.changes).to_vec();
         for change in &mut changes {
             let Some(topic) = topics
                 .iter()
@@ -822,6 +865,7 @@ async fn overview_page(
     domain: Uuid,
     references: &[Uuid],
     cutoff: &str,
+    history: Option<&crate::ai_foundation::content_understanding::CoreHistory>,
 ) -> Result<OverviewPage, TopicMapError> {
     if references.is_empty() {
         return Ok((Vec::new(), BTreeMap::new()));
@@ -834,7 +878,7 @@ async fn overview_page(
         .iter()
         .map(|item| item.identity.public_ref)
         .collect();
-    let states = coverage_from_dossiers(tx, &allowed, cutoff, page.dossiers)
+    let states = coverage_from_dossiers(tx, &allowed, cutoff, page.dossiers, history)
         .await
         .map_err(|e| TopicMapError::Source(e.to_string()))?;
     Ok((page.items, states))

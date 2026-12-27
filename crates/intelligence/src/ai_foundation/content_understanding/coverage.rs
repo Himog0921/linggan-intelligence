@@ -13,18 +13,18 @@ pub(crate) async fn scope_coverage(
         .execute(&mut *tx)
         .await?;
     let dossiers = linggan_evidence::research_dossier::read_in(&mut tx, works, cutoff).await?;
-    let states = coverage_from_dossiers(&mut tx, works, cutoff, dossiers).await?;
+    let states = coverage_from_dossiers(&mut tx, works, cutoff, dossiers, None).await?;
     tx.commit().await?;
     Ok(count_coverage(works.iter(), &states))
 }
 
 pub(crate) fn count_coverage<'a>(
     works: impl Iterator<Item = &'a Uuid>,
-    states: &BTreeMap<Uuid, &'static str>,
+    states: &BTreeMap<Uuid, impl AsRef<str>>,
 ) -> Value {
     let mut counts = json!({"available":0,"missing":0,"stale":0,"unknown":0});
     for work in works {
-        let state = states.get(work).copied().unwrap_or("missing");
+        let state = states.get(work).map(AsRef::as_ref).unwrap_or("missing");
         counts[state] = json!(counts[state].as_u64().unwrap_or(0) + 1);
     }
     counts
@@ -35,14 +35,16 @@ pub(crate) async fn coverage_from_dossiers(
     tx: &mut Transaction<'_, Postgres>,
     works: &[Uuid],
     cutoff: &str,
-    mut dossiers: BTreeMap<Uuid, linggan_evidence::research_dossier::ResearchDossier>,
+    mut dossiers: CoreDossiers,
+    history: Option<&CoreHistory>,
 ) -> Result<BTreeMap<Uuid, &'static str>, FoundationError> {
-    let rows = sqlx::query("SELECT core.work_ref,core.material_snapshot_identity,request.input_manifest FROM linggan_content_understanding_saved_core core JOIN linggan_content_understanding_request request USING(request_ref) WHERE core.work_ref=ANY($1) AND core.method_version=$2 AND core.result IS NOT NULL AND core.created_at<=$3::timestamptz ORDER BY core.created_at DESC,core.request_ref DESC")
+    let rows = sqlx::query("SELECT core.work_ref,core.request_ref,core.material_snapshot_identity,request.input_manifest FROM linggan_content_understanding_saved_core core JOIN linggan_content_understanding_request request USING(request_ref) WHERE core.work_ref=ANY($1) AND core.method_version=$2 AND core.result IS NOT NULL AND core.created_at<=$3::timestamptz ORDER BY core.created_at DESC,core.request_ref DESC")
         .bind(works).bind(METHOD).bind(cutoff).fetch_all(&mut **tx).await?;
-    let mut identities = BTreeMap::<Uuid, Vec<(String, Option<source::Packet>)>>::new();
+    let mut identities = BTreeMap::<Uuid, Vec<(String, Uuid, Option<source::Packet>)>>::new();
     for row in rows {
         identities.entry(row.get("work_ref")).or_default().push((
             row.get("material_snapshot_identity"),
+            row.get("request_ref"),
             serde_json::from_value(row.get("input_manifest")).ok(),
         ));
     }
@@ -53,12 +55,22 @@ pub(crate) async fn coverage_from_dossiers(
             Some(dossier) => {
                 let packet = source::from_dossier(dossier, cutoff)?;
                 let ready = packet.coverage["materialReadiness"]["state"] == "ready";
-                let mut available = saved.iter().any(|(identity, _)| {
+                let mut available = saved.iter().any(|(identity, _, _)| {
                     qualified(identity, &packet.snapshot.material_snapshot_identity, ready)
                 });
                 if !available {
-                    for prior in saved.iter().filter_map(|(_, prior)| prior.as_ref()) {
-                        if source::saved_result_available(tx, work, cutoff, prior, &packet).await? {
+                    for (_, request, prior) in &saved {
+                        let Some(prior) = prior else { continue };
+                        if source::saved_result_available(
+                            tx,
+                            work,
+                            cutoff,
+                            prior,
+                            &packet,
+                            history.map(|h| (h, *request)),
+                        )
+                        .await?
+                        {
                             available = true;
                             break;
                         }

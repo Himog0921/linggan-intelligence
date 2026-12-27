@@ -75,3 +75,29 @@ fn core_summary_changes_identity_and_legacy_windows_still_restore() {
         restore_scoped_window(&[old], Uuid::from_u128(1), &reference_manifest(&window)).is_some()
     );
 }
+
+#[test]
+fn core_window_restoration_is_independent_of_replaced_comment_inventory() {
+    let mut full = with_cards();
+    full.comment_study = json!([{"researchState":"accepted","signals":[{"kind":"synthetic"}]}]);
+    update_source_coverage(&mut full);
+    let mut scoped = full.clone();
+    scoped.fragments.retain(|f| f.field == "body");
+    scoped.comment_study = json!([]);
+    update_source_coverage(&mut scoped);
+    let expected = from_core(&full, None).unwrap();
+    let candidate = from_core(&scoped, None).unwrap();
+    assert_eq!(expected.hash, candidate.hash);
+    assert_eq!(
+        reference_manifest(&expected),
+        reference_manifest(&candidate)
+    );
+    for window in research_windows(&expected) {
+        let manifest = reference_manifest(&window);
+        let restored =
+            restore_scoped_window(std::slice::from_ref(&scoped), full.work.work_ref, &manifest)
+                .unwrap();
+        assert_eq!(window.hash, restored.hash);
+        assert_eq!(window.role_metadata, restored.role_metadata);
+    }
+}

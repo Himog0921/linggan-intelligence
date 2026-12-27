@@ -68,7 +68,7 @@ pub struct TopicMapSnapshot {
     #[serde(skip)]
     material_version: std::sync::OnceLock<Result<String, String>>,
 }
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TopicMapTopic {
     pub topic_ref: Uuid,
@@ -87,7 +87,7 @@ pub struct TopicMapTopic {
     pub journey: Value,
     pub core: Value,
 }
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TopicMapWork {
     pub work_ref: Uuid,
@@ -123,7 +123,7 @@ pub struct TopicMapWork {
     pub evidence_fragment: Option<Value>,
     pub source_manifest: Value,
 }
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AuthorResearchStatus {
     pub assignment_pending: bool,

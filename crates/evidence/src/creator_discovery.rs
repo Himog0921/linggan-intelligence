@@ -11,10 +11,12 @@ use uuid::Uuid;
 mod list_read;
 mod material_read;
 mod read_timing;
+mod topic_usage;
 use crate::work_resource_current::WorkResourceCurrent;
 pub use list_read::{load_card_list_timed, load_list, load_list_timed};
 pub use read_timing::ReadTimings;
 use std::time::Instant;
+pub use topic_usage::{TopicPageMaterials, TopicPageUsage};
 
 pub const RULE_VERSION: &str = "creator-discovery.v3-dossier";
 #[derive(Debug, thiserror::Error)]
@@ -384,7 +386,7 @@ async fn load_topic_material_scope(
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
         .execute(&mut *tx)
         .await?;
-    let data = load_topic_material_scope_in(&mut tx, domain, work_refs, as_of).await?;
+    let data = load_topic_material_scope_in(&mut tx, domain, work_refs, as_of, None).await?;
     tx.commit().await?;
     Ok(data)
 }
@@ -399,7 +401,69 @@ pub async fn load_topic_materials_for_works_at_in(
     work_refs: &[Uuid],
     as_of: Option<&str>,
 ) -> Result<DiscoveryData, DiscoveryError> {
-    load_topic_material_scope_in(tx, domain, Some(work_refs), as_of).await
+    load_topic_material_scope_in(tx, domain, Some(work_refs), as_of, None).await
+}
+
+/// Reuse only in the caller's current transaction and exact returned cutoff.
+/// A consumer still has to check its own domain and source eligibility.
+pub async fn load_topic_materials_with_dossiers_in(
+    tx: &mut Transaction<'_, Postgres>,
+    domain: Uuid,
+    work_refs: &[Uuid],
+    as_of: Option<&str>,
+    dossiers: &mut TopicPageMaterials<'_>,
+) -> Result<DiscoveryData, DiscoveryError> {
+    dossiers.usage.check_domain(domain)?;
+    let retained = dossiers.usage.covers(work_refs).then_some(dossiers);
+    load_topic_material_scope_in(
+        tx,
+        domain,
+        Some(work_refs),
+        as_of,
+        retained.map(|page| TopicRead {
+            page,
+            qualification_only: false,
+        }),
+    )
+    .await
+}
+
+/// A Core map consumes complete work projections but does not display
+/// discovery keywords or creator-level alternative names.
+pub struct TopicQualification {
+    pub works: Vec<DiscoveryWork>,
+    pub as_of: String,
+    pub domain: Value,
+}
+impl From<DiscoveryData> for TopicQualification {
+    fn from(data: DiscoveryData) -> Self {
+        Self {
+            works: data.works,
+            as_of: data.as_of,
+            domain: data.domain,
+        }
+    }
+}
+struct TopicRead<'a, 'b> {
+    page: &'a mut TopicPageMaterials<'b>,
+    qualification_only: bool,
+}
+
+pub async fn load_topic_qualification_in(
+    tx: &mut Transaction<'_, Postgres>,
+    domain: Uuid,
+    work_refs: &[Uuid],
+    as_of: Option<&str>,
+    dossiers: &mut TopicPageMaterials<'_>,
+) -> Result<TopicQualification, DiscoveryError> {
+    dossiers.usage.check_domain(domain)?;
+    let retained = dossiers.usage.covers(work_refs).then_some(TopicRead {
+        page: dossiers,
+        qualification_only: true,
+    });
+    load_topic_material_scope_in(tx, domain, Some(work_refs), as_of, retained)
+        .await
+        .map(Into::into)
 }
 
 async fn load_topic_material_scope_in(
@@ -407,6 +471,7 @@ async fn load_topic_material_scope_in(
     domain: Uuid,
     work_refs: Option<&[Uuid]>,
     as_of: Option<&str>,
+    mut dossiers: Option<TopicRead<'_, '_>>,
 ) -> Result<DiscoveryData, DiscoveryError> {
     // Qualification reconstructs finite source windows, not an analytical scan.
     // Keep planner settings local so returning a pooled connection changes no caller.
@@ -415,13 +480,19 @@ async fn load_topic_material_scope_in(
         .execute(&mut **tx)
         .await?;
     let as_of = crate::research_dossier::cutoff_in(tx, as_of).await?;
-    let mut platforms: Vec<String> = sqlx::query_scalar(
+    let mut platforms: Vec<String> = if let (Some(page), Some(refs)) =
+        (dossiers.as_ref(), work_refs)
+    {
+        page.page.usage.platforms(refs)
+    } else {
+        sqlx::query_scalar(
         "SELECT DISTINCT content.platform FROM insights_research_usage usage JOIN linggan_material_content content ON content.public_ref=usage.content_public_ref WHERE usage.domain_ref=$1 AND usage.use_kind='domain_research' AND ($2::uuid[] IS NULL OR usage.content_public_ref=ANY($2)) ORDER BY content.platform",
     )
     .bind(domain)
     .bind(work_refs)
     .fetch_all(&mut **tx)
-    .await?;
+    .await?
+    };
     // An empty scope still returns the real domain definition and observation cutoff.
     if platforms.is_empty() {
         platforms.push(String::new());
@@ -431,7 +502,19 @@ async fn load_topic_material_scope_in(
         let scope: CreatorScope =
             serde_json::from_value(json!({"domain":domain,"platform":platform}))
                 .map_err(|_| DiscoveryError::Invalid("invalid_topic_material_scope"))?;
-        let mut part = load_materials_in(tx, &scope, work_refs, Some(&as_of)).await?;
+        let mut part = load_materials_scoped_in(
+            tx,
+            &scope,
+            work_refs,
+            Some(&as_of),
+            None,
+            &mut ReadTimings::default(),
+            dossiers.as_mut().map(|read| TopicRead {
+                page: read.page,
+                qualification_only: read.qualification_only,
+            }),
+        )
+        .await?;
         if let Some(data) = data.as_mut() {
             data.works.append(&mut part.works);
             data.work_name_sources.extend(part.work_name_sources);
@@ -492,7 +575,16 @@ async fn load_materials_in(
     work_refs: Option<&[Uuid]>,
     as_of: Option<&str>,
 ) -> Result<DiscoveryData, DiscoveryError> {
-    load_materials_scoped_in(tx, q, work_refs, as_of, None, &mut ReadTimings::default()).await
+    load_materials_scoped_in(
+        tx,
+        q,
+        work_refs,
+        as_of,
+        None,
+        &mut ReadTimings::default(),
+        None,
+    )
+    .await
 }
 
 // Only the private list adapter may defer unjudged dossiers. Deferred works are
@@ -504,7 +596,10 @@ async fn load_materials_scoped_in(
     as_of: Option<&str>,
     mut deferred: Option<&mut HashMap<Uuid, WorkResourceCurrent>>,
     timing: &mut ReadTimings,
+    topic: Option<TopicRead<'_, '_>>,
 ) -> Result<DiscoveryData, DiscoveryError> {
+    let qualification_only = topic.as_ref().is_some_and(|read| read.qualification_only);
+    let mut retain = topic.map(|read| read.page);
     let scope_started = Instant::now();
     let as_of = crate::research_dossier::cutoff_in(tx, as_of).await?;
     let clock=sqlx::query("SELECT linggan_human_moment($1::timestamptz) AS display_now,(extract(epoch FROM $1::timestamptz)*1000)::bigint AS epoch,to_char(($1::timestamptz AT TIME ZONE 'Asia/Shanghai')::date - 6,'YYYY-MM-DD') AS recent_from").bind(&as_of).fetch_one(&mut **tx).await?;
@@ -525,7 +620,15 @@ async fn load_materials_scoped_in(
     if q.sort == "viral_works" && policy["likeThreshold"].as_i64().is_none() {
         return Err(DiscoveryError::Invalid("viral_threshold_unset"));
     }
-    let rows=sqlx::query("SELECT content_public_ref,COALESCE(min(created_at) FILTER(WHERE role=$2),min(created_at))::text AS first_added,linggan_human_moment(COALESCE(min(created_at) FILTER(WHERE role=$2),min(created_at))) AS first_added_display,(extract(epoch FROM COALESCE(min(created_at) FILTER(WHERE role=$2),min(created_at)))*1000)::bigint AS first_added_ms,(extract(epoch FROM min(created_at))*1000)::bigint AS first_domain_added_ms,to_char(min(created_at) AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD') AS first_domain_added_date,linggan_human_moment(min(created_at)) AS first_domain_added_display,array_agg(DISTINCT role) AS roles FROM insights_research_usage WHERE domain_ref=$1 AND use_kind='domain_research' AND ($3::uuid[] IS NULL OR content_public_ref=ANY($3)) GROUP BY content_public_ref").bind(q.domain).bind(&q.usage_role).bind(work_refs).fetch_all(&mut **tx).await?;
+    let owned;
+    let rows: Vec<_> = if let (Some(page), Some(refs), "primary") =
+        (retain.as_ref(), work_refs, q.usage_role.as_str())
+    {
+        page.usage.rows(refs)
+    } else {
+        owned = topic_usage::usage_rows_in(tx, q.domain, &q.usage_role, work_refs).await?;
+        owned.iter().collect()
+    };
     let added: HashMap<Uuid, String> = rows
         .iter()
         .map(|r| (r.get("content_public_ref"), r.get("first_added")))
@@ -541,7 +644,7 @@ async fn load_materials_scoped_in(
         .collect();
     // 首次发现 = 进入本领域（任意用途行）与「关键词搜索命中」两者中更早的一刻。
     // 只认长期关键词目标（排除「已选 N 篇作品」这类单次伪关键词目标），且只认已准入的作品。
-    let keyword_rows = if refs.is_empty() {
+    let keyword_rows = if qualification_only || refs.is_empty() {
         Vec::new()
     } else {
         sqlx::query("SELECT finding.content_public_ref,target.display_name AS keyword,(extract(epoch FROM min(package.accepted_at))*1000)::bigint AS discovered_ms,to_char(min(package.accepted_at) AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD') AS discovered_date,linggan_human_moment(min(package.accepted_at)) AS discovered_display FROM collection_work_order work_order JOIN collection_work_order_lease lease USING(work_order_ref) JOIN collection_work_order_lease_task lease_task USING(lease_ref) JOIN linggan_runtime_capture_package package ON package.task_id=lease_task.task_id JOIN linggan_runtime_submission_receipt receipt USING(package_ref) JOIN linggan_material_discovery_finding finding USING(package_ref) JOIN collection_work_order_domain_usage work_usage USING(work_order_ref) JOIN collection_observation_target target ON target.target_ref=work_order.target_ref AND target.target_kind='keyword' AND target.purpose_kind='long_term' WHERE work_usage.domain_ref=$1 AND finding.content_public_ref=ANY($2) AND finding.discovery_kind='discovery_search' AND receipt.material_admission='ACCEPTED' AND package.accepted_at<=$3::timestamptz GROUP BY 1,2")
@@ -622,13 +725,26 @@ async fn load_materials_scoped_in(
         .into_iter()
         .map(|r| (r.get("work_ref"), r))
         .collect();
-    let profiles=sqlx::query("SELECT DISTINCT ON(author.author_external_id) author.author_external_id,jsonb_build_object('displayName',author.display_name,'biography',author.biography,'followerCount',author.follower_count,'sourceRef',author.material_ref,'observedAt',author.observed_at) AS profile FROM linggan_material_author_profile author JOIN linggan_runtime_capture_package package USING(package_ref) WHERE author.platform=$1 AND package.accepted_at<=$2::timestamptz AND author.created_at<=$2::timestamptz AND linggan_material_observed_at(author.observed_at) IS NOT NULL AND EXISTS(SELECT 1 FROM collection_work_order_lease_task lt JOIN collection_work_order_lease lease USING(lease_ref) JOIN collection_work_order_domain_usage usage USING(work_order_ref) WHERE lt.task_id=package.task_id AND usage.domain_ref=$3) ORDER BY author.author_external_id,linggan_material_observed_at(author.observed_at) DESC,author.created_at DESC,author.material_ref DESC").bind(&q.platform).bind(&as_of).bind(q.domain).fetch_all(&mut **tx).await?;
+    // The complete latest profile still determines each work's follower count.
+    // Apply the original cutoff and tie-breakers only to the requested authors.
+    let authors = qualification_only.then(|| {
+        currents
+            .iter()
+            .filter(|c| c.platform == q.platform)
+            .filter_map(|c| c.author_external_id.as_deref())
+            .collect::<Vec<_>>()
+    });
+    let profiles=sqlx::query("SELECT DISTINCT ON(author.author_external_id) author.author_external_id,jsonb_build_object('displayName',author.display_name,'biography',author.biography,'followerCount',author.follower_count,'sourceRef',author.material_ref,'observedAt',author.observed_at) AS profile FROM linggan_material_author_profile author JOIN linggan_runtime_capture_package package USING(package_ref) WHERE author.platform=$1 AND ($4::text[] IS NULL OR author.author_external_id=ANY($4)) AND package.accepted_at<=$2::timestamptz AND author.created_at<=$2::timestamptz AND linggan_material_observed_at(author.observed_at) IS NOT NULL AND EXISTS(SELECT 1 FROM collection_work_order_lease_task lt JOIN collection_work_order_lease lease USING(lease_ref) JOIN collection_work_order_domain_usage usage USING(work_order_ref) WHERE lt.task_id=package.task_id AND usage.domain_ref=$3) ORDER BY author.author_external_id,linggan_material_observed_at(author.observed_at) DESC,author.created_at DESC,author.material_ref DESC").bind(&q.platform).bind(&as_of).bind(q.domain).bind(authors).fetch_all(&mut **tx).await?;
     let profiles: HashMap<String, Value> = profiles
         .into_iter()
         .map(|r| (r.get("author_external_id"), r.get("profile")))
         .collect();
     let mut profile_name_candidates = HashMap::new();
-    let profile_names=sqlx::query("SELECT DISTINCT ON(author.author_external_id) author.author_external_id,author.display_name,author.material_ref FROM linggan_material_author_profile author JOIN linggan_runtime_capture_package package USING(package_ref) WHERE author.platform=$1 AND package.accepted_at<=$2::timestamptz AND author.created_at<=$2::timestamptz AND linggan_material_observed_at(author.observed_at) IS NOT NULL AND NULLIF(btrim(author.display_name),'') IS NOT NULL AND EXISTS(SELECT 1 FROM collection_work_order_lease_task lt JOIN collection_work_order_lease lease USING(lease_ref) JOIN collection_work_order_domain_usage usage USING(work_order_ref) WHERE lt.task_id=package.task_id AND usage.domain_ref=$3) ORDER BY author.author_external_id,linggan_material_observed_at(author.observed_at) DESC,author.created_at DESC,author.material_ref DESC").bind(&q.platform).bind(&as_of).bind(q.domain).fetch_all(&mut **tx).await?;
+    let profile_names = if qualification_only {
+        Vec::new()
+    } else {
+        sqlx::query("SELECT DISTINCT ON(author.author_external_id) author.author_external_id,author.display_name,author.material_ref FROM linggan_material_author_profile author JOIN linggan_runtime_capture_package package USING(package_ref) WHERE author.platform=$1 AND package.accepted_at<=$2::timestamptz AND author.created_at<=$2::timestamptz AND linggan_material_observed_at(author.observed_at) IS NOT NULL AND NULLIF(btrim(author.display_name),'') IS NOT NULL AND EXISTS(SELECT 1 FROM collection_work_order_lease_task lt JOIN collection_work_order_lease lease USING(lease_ref) JOIN collection_work_order_domain_usage usage USING(work_order_ref) WHERE lt.task_id=package.task_id AND usage.domain_ref=$3) ORDER BY author.author_external_id,linggan_material_observed_at(author.observed_at) DESC,author.created_at DESC,author.material_ref DESC").bind(&q.platform).bind(&as_of).bind(q.domain).fetch_all(&mut **tx).await?
+    };
     for row in profile_names {
         let author: String = row.get("author_external_id");
         profile_name_candidates.insert(
@@ -744,14 +860,29 @@ async fn load_materials_scoped_in(
                 dossier_coverage,
                 fragments,
             ) = if let Some(dossier) = dossier {
-                (
-                    crate::research_dossier::reading_title(&dossier),
-                    dossier.note["displayTitle"].as_str().map(str::to_owned),
-                    dossier.revision,
-                    dossier.material_revision,
-                    dossier.coverage,
-                    dossier.fragments,
-                )
+                if let Some(retain) = retain.as_deref_mut() {
+                    // Keep the canonical blocks in one place. Only duplicate the
+                    // fields consumed by the discovery projection itself.
+                    let fields = (
+                        crate::research_dossier::reading_title(&dossier),
+                        dossier.note["displayTitle"].as_str().map(str::to_owned),
+                        dossier.revision.clone(),
+                        dossier.material_revision.clone(),
+                        dossier.coverage.clone(),
+                        dossier.fragments.clone(),
+                    );
+                    retain.dossiers.insert(c.public_ref, dossier);
+                    fields
+                } else {
+                    (
+                        crate::research_dossier::reading_title(&dossier),
+                        dossier.note["displayTitle"].as_str().map(str::to_owned),
+                        dossier.revision,
+                        dossier.material_revision,
+                        dossier.coverage,
+                        dossier.fragments,
+                    )
+                }
             } else {
                 // Internal, unexpanded material, not a published unknown fact.
                 (

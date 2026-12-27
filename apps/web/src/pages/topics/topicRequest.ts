@@ -26,14 +26,15 @@ export async function topicRequest<V>(
   parse: (value: unknown) => V,
   options: { method?: "POST"; body?: string } | undefined,
   signal: AbortSignal,
+  started?: Promise<unknown>,
 ) {
   try {
     return parse(
-      await requestJson(path, {
+      await (started ?? requestJson(path, {
         method: options?.method || "GET",
         ...(options?.body ? { body: JSON.parse(options.body) as unknown } : {}),
         signal,
-      }),
+      })),
     );
   } catch (error) {
     if (error instanceof ApiError && error.failure.kind === "http") {

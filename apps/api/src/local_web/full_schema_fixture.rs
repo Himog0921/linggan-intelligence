@@ -465,6 +465,8 @@ pub(super) const FULL_MIGRATIONS: &str = concat!(
     include_str!("../../../../database/migrations/0305_insights_comment_session.sql"),
     include_str!("../../../../database/migrations/0306_insights_personal_writing_plans.sql"),
     "\n",
+    include_str!("../../../../database/migrations/0307_topic_map_revisions.sql"),
+    "\n",
     "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES\n",
     "('0001_scope_001_capture_evidence', 'a0deb8d5bf6cbd3bc0b8343691167fe02170abe7469f7ba270017dada442cd98'),\n",
     "('0002_local_001_discovery', '26ae29e0e00bddd2804aebc5576e8868936af746858e61cc24769579333ecdbe'),\n",
@@ -703,4 +705,5 @@ pub(super) const FULL_MIGRATIONS: &str = concat!(
     "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0304_insights_topic_review','f8cfe119c6a2976954267bd0da5081da899bf082b1d3d1a24a75030cb2e6d958');\n",
     "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0305_insights_comment_session','2ec794d72edede6fe0f97506d80baf19c02d774cdc3ad38bb90be47fd7764d80');\n",
     "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0306_insights_personal_writing_plans','198003a96fb6ead2d4c27e4d4dbacbe60586abaffb9f0844795f5e5f9bb4ea9c');\n",
+    "INSERT INTO linggan_local_schema_migration (migration_id, migration_sha256) VALUES ('0307_topic_map_revisions','37b8c11ef8bc75c673e929e23fde208698b0f790bd4f1eeb67217b695807aa85');\n",
 );

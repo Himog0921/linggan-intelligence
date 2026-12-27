@@ -5,7 +5,7 @@
 
 use super::*;
 use axum::body::Body;
-use linggan_evidence::{LocalMaterialAsset, read_local_derivative, read_local_materialization};
+use linggan_evidence::{LocalMaterialAsset, read_local_materialization};
 use tokio::io::AsyncReadExt;
 use tokio_util::io::ReaderStream;
 
@@ -14,13 +14,8 @@ pub(super) enum QualifiedAssetRequest {
         materialization_ref: uuid::Uuid,
         sha256: String,
     },
-    Derivative {
-        derivative_ref: uuid::Uuid,
-    },
     /// Historical cover or receipt-qualified local preview of one Operations publication.
-    OpsCover {
-        publication_ref: uuid::Uuid,
-    },
+    OpsCover { publication_ref: uuid::Uuid },
 }
 
 pub(super) async fn deliver(state: LocalWebState, request: QualifiedAssetRequest) -> Response {
@@ -35,9 +30,6 @@ pub(super) async fn deliver(state: LocalWebState, request: QualifiedAssetRequest
             materialization_ref,
             sha256,
         } => read_local_materialization(database, materialization_ref, &sha256).await,
-        QualifiedAssetRequest::Derivative { derivative_ref } => {
-            read_local_derivative(database, derivative_ref).await
-        }
         QualifiedAssetRequest::OpsCover { publication_ref } => {
             ops_cover(database, publication_ref).await
         }
@@ -83,7 +75,7 @@ async fn ops_cover(
     }
 }
 
-async fn stream(asset: LocalMaterialAsset) -> Response {
+pub(super) async fn stream(asset: LocalMaterialAsset) -> Response {
     let Some(expected_size) = asset.expected_byte_size else {
         return unavailable("local_media_metadata_invalid");
     };
@@ -173,10 +165,10 @@ fn unavailable_io(error: std::io::Error) -> Response {
     unavailable("local_media_read_unavailable")
 }
 
-fn not_found() -> Response {
+pub(super) fn not_found() -> Response {
     local_read_json_error(axum::http::StatusCode::NOT_FOUND, "local_media_not_found")
 }
 
-fn unavailable(code: &'static str) -> Response {
+pub(super) fn unavailable(code: &'static str) -> Response {
     local_read_json_error(axum::http::StatusCode::SERVICE_UNAVAILABLE, code)
 }

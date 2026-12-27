@@ -194,7 +194,7 @@ pub use local_producer::{
     create_manual_task, local_producer_schema_is_ready, start_local_attempt, submit_local_package,
 };
 pub use material_asset_read::{
-    LocalMaterialAsset, read_local_derivative, read_local_materialization,
+    LocalMaterialAsset, read_local_derivative, read_local_derivatives, read_local_materialization,
 };
 pub use material_creation_comments::{read_creation_comments_at_in, read_creation_comments_in};
 pub use material_disposition::{

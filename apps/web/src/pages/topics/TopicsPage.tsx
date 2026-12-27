@@ -16,29 +16,11 @@ import { PanelLoadBoundary } from "../../app/PageLoadFailure";
 import { ContextBreadcrumb } from "../../shared/ContextBar";
 import { DomainScopePicker } from "../../shared/DomainScopePicker";
 import { requestJson } from "../../shared/api";
-import * as d from "../../shared/decode";
+import { context, contextUrl, type TopicStartup } from "./startup";
 import { createTopicEngine, type TopicDialogsLoader } from "./engine";
 import { TopicMutationContext } from "./topicMutationContext";
 import { c } from "./styles";
 
-function context(value: unknown) {
-  return d.decode(value, (root) => ({
-    defaultDomainRef:
-      d.field(root, "defaultDomainRef") === null
-        ? null
-        : d.str(root, "defaultDomainRef"),
-    domains: d.list(root, "domains", (domain) => ({
-      domainRef: d.str(domain, "domainRef"),
-      name: d.str(domain, "name"),
-      status: d.str(domain, "status"),
-      targetCount: d.num(domain, "targetCount"),
-      sampleCount:
-        d.field(domain, "sampleCount") === null
-          ? null
-          : d.num(domain, "sampleCount"),
-    })),
-  }));
-}
 const TopicContents = memo(function TopicContents({
   engine,
   mainVersion,
@@ -158,12 +140,14 @@ function TopicDialogBody({ engine }: { engine: ReturnType<typeof createTopicEngi
 
 export function TopicsPage({
   loadTopicDialogs,
+  startup,
 }: {
+  startup?: TopicStartup;
   loadTopicDialogs?: TopicDialogsLoader;
 } = {}) {
   const navigate = useNavigate();
   const [engine] = useState(() =>
-    createTopicEngine(path => { void navigate(path); }, { loadTopicDialogs }),
+    createTopicEngine(path => { void navigate(path); }, { loadTopicDialogs, startup }),
   );
   const version = useSyncExternalStore(engine.subscribe, engine.getVersion);
   const root = useRef<HTMLDivElement>(null);
@@ -175,7 +159,7 @@ export function TopicsPage({
   const shell = useQuery({
     queryKey: ["topics", "pageContext"],
     queryFn: async ({ signal }) =>
-      context(await requestJson("/api/local/topic-map/context", { signal })),
+      context(await (startup?.take(contextUrl, signal) ?? requestJson(contextUrl, { signal }))),
   });
   const domain = shell.data?.domains.find(
     (domain) => domain.domainRef === state.domainRef,

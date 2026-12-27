@@ -85,7 +85,12 @@ pub(super) fn collection_commands() -> Router<LocalWebState> {
         .merge(collection_dispatch::routes())
 }
 
-pub(super) fn materials() -> Router<LocalWebState> {
+pub(super) fn materials(state: &LocalWebState) -> Router<LocalWebState> {
+    let batch = state
+        .database
+        .database()
+        .cloned()
+        .map(derivative_batch::Batch::start);
     Router::new()
         .merge(ocr_recognition::routes())
         .route(
@@ -130,7 +135,7 @@ pub(super) fn materials() -> Router<LocalWebState> {
         )
         .route(
             "/api/local/derivative/{derivative_ref}",
-            get(local_media_routes::derivative),
+            get(local_media_routes::derivative).layer(axum::Extension(batch)),
         )
         .route(
             "/api/local/work-resources",

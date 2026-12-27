@@ -1,5 +1,8 @@
 //! Disposable, bounded page projections. Authority remains in canonical readers.
 //! Version fingerprints include deletes from the canonical readers’ source tables.
+mod generation;
+mod landing;
+
 use super::{
     TopicMapError, TopicMapQuery, TopicMapSnapshot,
     page_snapshot::PageSnapshot,
@@ -26,7 +29,13 @@ pub struct TopicMapReadModel {
 const REFRESH_AFTER: Duration = Duration::from_secs(60);
 const MAX_PAGE_AGE: Duration = Duration::from_secs(300);
 
+struct ViewedUpdate {
+    version: String,
+    changes: Vec<Value>,
+}
+
 struct Entry {
+    generation: Option<generation::Stamp>,
     revision: SourceRevision,
     created: Instant,
     verified_from: Instant,
@@ -34,11 +43,12 @@ struct Entry {
     views: Mutex<VecDeque<(String, Arc<TopicMapSnapshot>)>>,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SourceRevision {
     schema: String,
     tables: BTreeMap<String, String>,
     topics: BTreeMap<String, String>,
+    #[serde(skip)]
     append_only_rows: BTreeMap<String, BTreeSet<String>>,
     reading_authority: BTreeMap<String, String>,
 }
@@ -69,6 +79,12 @@ enum SnapshotReuse {
 }
 
 impl Entry {
+    fn baseline(&self) -> Option<(&SourceRevision, &generation::Stamp)> {
+        self.generation
+            .as_ref()
+            .map(|stamp| (&self.revision, stamp))
+    }
+
     fn check_digest(&self, digest: &SourceDigest, policy: SnapshotReuse) -> DigestCheck {
         match policy {
             SnapshotReuse::QualifiedPage(topic) => {
@@ -77,8 +93,7 @@ impl Entry {
                 }
                 if !topic.is_none_or(|topic| {
                     let topic = topic.to_string();
-                    self.revision.topics.contains_key(&topic)
-                        || !digest.topics.contains_key(&topic)
+                    self.revision.topics.contains_key(&topic) || !digest.topics.contains_key(&topic)
                 }) {
                     return DigestCheck::Invalidated;
                 }
@@ -114,21 +129,35 @@ impl Entry {
     }
 
     async fn project(&self, q: &TopicMapQuery) -> Result<Arc<TopicMapSnapshot>, TopicMapError> {
+        self.project_updated(q, None).await
+    }
+
+    async fn project_updated(
+        &self,
+        q: &TopicMapQuery,
+        update: Option<ViewedUpdate>,
+    ) -> Result<Arc<TopicMapSnapshot>, TopicMapError> {
         let mut normalized = q.clone();
         normalized.reference_window_days = Some(q.reference_window_days.unwrap_or(30));
         let key = serde_json::to_string(&normalized)
             .map_err(|error| TopicMapError::Source(error.to_string()))?;
+        let cache_key = match &update {
+            Some(u) => format!("{}:{}", u.version, key),
+            None => key.clone(),
+        };
         let mut views = self.views.lock().await;
-        if let Some((_, view)) = views.iter().find(|(cached, _)| *cached == key) {
+        if let Some((_, view)) = views.iter().find(|(cached, _)| *cached == cache_key) {
             return Ok(Arc::clone(view));
         }
-        let mut view = self.qualified.project(q)?;
+        let mut view = self
+            .qualified
+            .project(q, update.as_ref().map(|u| u.changes.as_slice()))?;
         view.material_query_key.clone_from(&key);
         let view = Arc::new(view);
         if views.len() >= 4 {
             views.pop_front();
         }
-        views.push_back((key, Arc::clone(&view)));
+        views.push_back((cache_key, Arc::clone(&view)));
         Ok(view)
     }
 }
@@ -160,16 +189,41 @@ impl TopicMapReadModel {
         &self,
         db: &Database,
         scope: &SourceScope,
-        digest: &SourceDigest,
+        q: &TopicMapQuery,
         policy: SnapshotReuse,
-    ) -> Result<Option<(Arc<Entry>, bool)>, TopicMapError> {
+    ) -> Result<Option<(Arc<Entry>, bool, Option<ViewedUpdate>)>, TopicMapError> {
         let candidate = self.entries.lock().await.get(scope).cloned();
         let Some(entry) = candidate else {
             return Ok(None);
         };
-        match entry.check_digest(digest, policy) {
-            DigestCheck::ExactMatch => Ok(Some((entry, true))),
-            DigestCheck::StaleReusable => Ok(Some((entry, false))),
+        let mut tx = db.pool().begin().await?;
+        sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+            .execute(&mut *tx)
+            .await?;
+        let revision = generation::digest_in(&mut tx, entry.baseline()).await?;
+        let mut digest = SourceDigest::from(revision);
+        // A view receipt changes none of the material inputs. Re-read the
+        // original, scope-filtered facts in the same snapshot as the digest.
+        // Only mask this one source, never a concurrent permission change.
+        const VIEWED: &str = "linggan_topic_map_viewed";
+        let update = if let (Some(current), Some(base)) =
+            (digest.tables.get(VIEWED), entry.revision.tables.get(VIEWED))
+            && current != base
+        {
+            let version = current.clone();
+            let changes = entry
+                .qualified
+                .current_changes(&mut tx, q.domain_ref)
+                .await?;
+            digest.tables.insert(VIEWED.to_owned(), base.clone());
+            Some(ViewedUpdate { version, changes })
+        } else {
+            None
+        };
+        tx.commit().await?;
+        match entry.check_digest(&digest, policy) {
+            DigestCheck::ExactMatch => Ok(Some((entry, true, update))),
+            DigestCheck::StaleReusable => Ok(Some((entry, false, update))),
             DigestCheck::Invalidated => Ok(None),
             DigestCheck::CheckAdditive(changed) => {
                 let rows = source_revision_append_only_rows(db, &changed).await?;
@@ -181,7 +235,7 @@ impl TopicMapReadModel {
                         .zip(rows.get(table))
                         .is_some_and(|(old, new)| old.is_subset(new))
                 });
-                Ok(still_subset.then_some((entry, false)))
+                Ok(still_subset.then_some((entry, false, update)))
             }
         }
     }
@@ -201,10 +255,8 @@ impl TopicMapReadModel {
         // Skip a redundant full scan before waiting for the first builder.
         let has_page = self.entries.lock().await.contains_key(&scope);
         if has_page
-            && let digest = source_revision_digest(db).await?
-            && let Some((entry, exact)) = self
-                .reusable_with_digest(db, &scope, &digest, policy)
-                .await?
+            && let Some((entry, exact, update)) =
+                self.reusable_with_digest(db, &scope, q, policy).await?
         {
             if (entry.created.elapsed() >= REFRESH_AFTER || !exact)
                 && let Ok(build) = Arc::clone(&self.builds).try_lock_owned()
@@ -218,13 +270,13 @@ impl TopicMapReadModel {
                     }
                 });
             }
-            return entry.project(q).await;
+            return entry.project_updated(q, update).await;
         }
         let _build = self.builds.lock().await;
-        // An overview that saw no cached page can share a completed authority
+        // A request that saw no cached page can share a completed authority
         // check that started during its request. A request that already checked
         // authority must not fall back to a build that observed older sources.
-        if !has_page && q.topic_ref.is_none() {
+        if !has_page {
             let verified = self
                 .entries
                 .lock()
@@ -235,6 +287,19 @@ impl TopicMapReadModel {
                 })
                 .cloned();
             if let Some(entry) = verified {
+                return entry.project(q).await;
+            }
+            if let Some((entry, _, update)) =
+                self.reusable_with_digest(db, &scope, q, policy).await?
+            {
+                return entry.project_updated(q, update).await;
+            }
+            if q.platform.is_none()
+                && !q.include_reference
+                && let Some(domain) = q.domain_ref
+                && !self.entries.lock().await.contains_key(&scope)
+                && let Some(entry) = self.restore_entry(db, domain).await
+            {
                 return entry.project(q).await;
             }
         }
@@ -249,13 +314,9 @@ impl TopicMapReadModel {
     ) -> Result<Arc<TopicMapSnapshot>, TopicMapError> {
         validate_query(q)?;
         let scope = SourceScope::from_query(q);
-        let digest = source_revision_digest(db).await?;
         let policy = SnapshotReuse::Current;
-        if let Some((entry, _)) = self
-            .reusable_with_digest(db, &scope, &digest, policy)
-            .await?
-        {
-            return entry.project(q).await;
+        if let Some((entry, _, update)) = self.reusable_with_digest(db, &scope, q, policy).await? {
+            return entry.project_updated(q, update).await;
         }
         let _build = self.builds.lock().await;
         self.build(db, scope, policy).await?.project(q).await
@@ -285,11 +346,14 @@ impl TopicMapReadModel {
             ..Default::default()
         });
         let entry = self.entries.lock().await.get(&scope).cloned();
+        if entry.is_none() && self.restore_entry(db, domain_ref).await.is_some() {
+            return Ok(());
+        }
         let warm = if let Some(entry) = entry {
-            if entry.created.elapsed() >= MAX_PAGE_AGE - Duration::from_secs(120) {
+            if entry.created.elapsed() >= REFRESH_AFTER * 2 {
                 false
             } else {
-                let digest = source_revision_digest(db).await?;
+                let digest = source_revision_digest(db, entry.baseline()).await?;
                 match entry.revision.check_authority_digest(&digest) {
                     DigestCheck::ExactMatch => true,
                     DigestCheck::StaleReusable | DigestCheck::Invalidated => false,
@@ -310,8 +374,12 @@ impl TopicMapReadModel {
             false
         };
         if !warm {
-            self.build_with_attempts(db, scope, SnapshotReuse::Rebuild, 1)
+            let entry = self
+                .build_with_attempts(db, scope, SnapshotReuse::Rebuild, 1)
                 .await?;
+            if let Err(error) = entry.publish_landing(db, domain_ref).await {
+                eprintln!("topic map landing persistence deferred: {error}");
+            }
         }
         Ok(())
     }
@@ -337,16 +405,19 @@ impl TopicMapReadModel {
             sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
                 .execute(&mut *tx)
                 .await?;
-            let revision = source_revision_in(&mut tx).await?;
+            let revision = source_revision_query_in(&mut tx, true, None, None, true).await?;
             if let Some(entry) = self.reusable(&scope, &revision, policy).await {
                 tx.commit().await?;
                 return Ok(entry);
             }
+            let generation = generation::capture(&mut tx).await?;
             let readers = self.page_readers.as_ref().unwrap_or(db);
             let qualified = qualify_in(&mut tx, &scope, Some(readers)).await?;
             tx.commit().await?;
             let verified_from = Instant::now();
-            let after_digest = source_revision_digest(db).await?;
+            let after_digest =
+                source_revision_digest(db, generation.as_ref().map(|stamp| (&revision, stamp)))
+                    .await?;
             let still_authoritative = match revision.check_authority_digest(&after_digest) {
                 DigestCheck::ExactMatch | DigestCheck::StaleReusable => true,
                 DigestCheck::Invalidated => false,
@@ -374,6 +445,7 @@ impl TopicMapReadModel {
                     entries.remove(&oldest);
                 }
                 let entry = Arc::new(Entry {
+                    generation,
                     revision,
                     created: Instant::now(),
                     verified_from,
@@ -697,6 +769,7 @@ const SOURCE_TABLES: &[&str] = &[
     "linggan_media_ocr_retirement",
     "linggan_media_processing_job",
     "linggan_media_processing_job_event",
+    "linggan_media_processing_work",
     "linggan_media_resource_relation",
     "linggan_media_slot",
     "linggan_runtime_attempt",
@@ -754,19 +827,27 @@ pub async fn source_revision(db: &Database) -> Result<SourceRevision, sqlx::Erro
     tx.commit().await?;
     Ok(revision)
 }
-async fn source_revision_digest(db: &Database) -> Result<SourceDigest, sqlx::Error> {
+async fn source_revision_digest(
+    db: &Database,
+    baseline: Option<(&SourceRevision, &generation::Stamp)>,
+) -> Result<SourceDigest, sqlx::Error> {
     let mut tx = db.pool().begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
         .execute(&mut *tx)
         .await?;
-    let revision = source_revision_query_in(&mut tx, false, None).await?;
+    let revision = generation::digest_in(&mut tx, baseline).await?;
     tx.commit().await?;
-    Ok(SourceDigest {
-        schema: revision.schema,
-        tables: revision.tables,
-        topics: revision.topics,
-        reading_authority: revision.reading_authority,
-    })
+    Ok(SourceDigest::from(revision))
+}
+impl From<SourceRevision> for SourceDigest {
+    fn from(revision: SourceRevision) -> Self {
+        Self {
+            schema: revision.schema,
+            tables: revision.tables,
+            topics: revision.topics,
+            reading_authority: revision.reading_authority,
+        }
+    }
 }
 async fn source_revision_append_only_rows(
     db: &Database,
@@ -779,19 +860,21 @@ async fn source_revision_append_only_rows(
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
         .execute(&mut *tx)
         .await?;
-    let revision = source_revision_query_in(&mut tx, true, Some(tables)).await?;
+    let revision = source_revision_query_in(&mut tx, true, Some(tables), None, true).await?;
     tx.commit().await?;
     Ok(revision.append_only_rows)
 }
 pub(crate) async fn source_revision_in(
     tx: &mut Transaction<'_, Postgres>,
 ) -> Result<SourceRevision, sqlx::Error> {
-    source_revision_query_in(tx, true, None).await
+    source_revision_query_in(tx, true, None, None, false).await
 }
 async fn source_revision_query_in(
     tx: &mut Transaction<'_, Postgres>,
     fetch_append_only_rows: bool,
     only_tables: Option<&[String]>,
+    partial: Option<(&SourceRevision, Vec<&str>)>,
+    bounded: bool,
 ) -> Result<SourceRevision, sqlx::Error> {
     // The fingerprint has its own statement ceiling, without imposing it on the
     // map's canonical material queries in the same transaction.
@@ -803,9 +886,10 @@ async fn source_revision_query_in(
     sqlx::query("SET LOCAL statement_timeout='5s'")
         .execute(&mut **tx)
         .await?;
+    let (unchanged, rescans) = partial.unzip();
     let filter_tables: Vec<&str> = match only_tables {
         Some(subset) => subset.iter().map(String::as_str).collect(),
-        None => SOURCE_TABLES.to_vec(),
+        None => rescans.unwrap_or_else(|| SOURCE_TABLES.to_vec()),
     };
     let tables = sqlx::query("SELECT c.oid::text AS id,c.relname AS relation,format('%I.%I',n.nspname,c.relname) AS name,c.relfilenode::text AS file FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=current_schema() AND c.relkind='r' AND c.relname::text=ANY($1)")
         .bind(&filter_tables)
@@ -915,7 +999,7 @@ async fn source_revision_query_in(
             "SELECT '{id}' AS id, {signature} AS signature, {rows} AS append_only_rows, {authority} AS reading_authority FROM {source}"
         ));
     }
-    let mut revisions = BTreeMap::new();
+    let mut revisions = unchanged.map(|r| r.tables.clone()).unwrap_or_default();
     let schema = if only_tables.is_none() {
         // A later attribution can immediately disqualify an earlier, already cached
         // source even when the corpus itself has only received additive observations.
@@ -930,11 +1014,15 @@ async fn source_revision_query_in(
         String::new()
     };
     let mut append_only_rows = BTreeMap::new();
-    let mut reading_authority = BTreeMap::new();
-    if !parts.is_empty() {
+    let mut reading_authority = unchanged
+        .map(|r| r.reading_authority.clone())
+        .unwrap_or_default();
+    // Bound each statement under the same repeatable-read snapshot. Other
+    // callers may use read committed and must retain the single statement.
+    for group in parts.chunks(if bounded { 12 } else { usize::MAX }) {
         // All identifiers were quoted by PostgreSQL format('%I.%I'); literal
         // IDs/filenodes are PostgreSQL numeric OIDs, never caller-supplied SQL.
-        let rows = sqlx::query(sqlx::AssertSqlSafe(parts.join(" UNION ALL ")))
+        let rows = sqlx::query(sqlx::AssertSqlSafe(group.join(" UNION ALL ")))
             .fetch_all(&mut **tx)
             .await?;
         for row in rows {

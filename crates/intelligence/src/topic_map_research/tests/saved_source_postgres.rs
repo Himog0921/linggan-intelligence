@@ -4,6 +4,8 @@
 mod signal_support;
 #[path = "saved_source_fixture.rs"]
 mod support;
+#[path = "page_input_postgres.rs"]
+mod page_input_postgres;
 use crate::topic_map::{self, TopicMapCommand};
 use serde_json::json;
 use support::*;
