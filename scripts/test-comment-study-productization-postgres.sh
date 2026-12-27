@@ -6,6 +6,8 @@ cd "$project_root"
 command -v cargo >/dev/null || { echo "Cargo is unavailable" >&2; exit 1; }
 docker info >/dev/null 2>&1 || { echo "Docker is unavailable" >&2; exit 1; }
 # The formal page is now React; both API browser proofs use the same built entry.
+# The V2 loopback tests start the adapter with its pinned SDK.
+npm --prefix apps/pi-adapter ci --ignore-scripts --no-audit --no-fund
 npm --prefix apps/web ci --ignore-scripts --no-audit --no-fund
 npm --prefix apps/web run build >/dev/null
 export LINGGAN_WEB_DIST="$project_root/apps/web/dist"

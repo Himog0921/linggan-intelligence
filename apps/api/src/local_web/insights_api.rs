@@ -23,6 +23,10 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
+mod editorial;
+mod research;
+mod writing_plans;
+
 type Params = BTreeMap<String, String>;
 type Reply = Result<Response, Failure>;
 struct Failure(StatusCode, &'static str, &'static str);
@@ -125,14 +129,42 @@ pub(super) fn member_path(m: &Method, path: &str) -> bool {
         return false;
     };
     match (m, rest.split('/').collect::<Vec<_>>().as_slice()) {
-        (&Method::GET, ["domains"] | ["semantic", "summary"] | ["discovery", "notes"]) => true,
-        (&Method::GET, ["discovery", "notes", id])
+        (
+            &Method::GET,
+            ["domains"]
+            | ["topics"]
+            | ["materials"]
+            | ["semantic", "summary"]
+            | ["discovery", "notes"],
+        ) => true,
+        (&Method::GET | &Method::POST, ["writing-plans"]) => true,
+        (&Method::GET, ["discovery", "notes", id] | ["discovery", "notes", id, "research"])
         | (&Method::PUT | &Method::DELETE, ["discovery", "notes", id, "bookmark"])
+        | (&Method::GET | &Method::PUT, ["domains", id, "research-policy"])
+        | (&Method::POST, ["materials", id, "topics"])
         | (&Method::POST, ["discovery", "notes", id, "request-research"])
+        | (
+            &Method::GET,
+            ["materials", id]
+            | ["topics", id]
+            | ["topics", id, "evidence"]
+            | ["questions", id, "coverage"],
+        )
+        | (&Method::GET | &Method::PUT, ["selections" | "writing-plans", id])
+        | (&Method::PUT | &Method::DELETE, ["topics", id, "bookmark"])
+        | (
+            &Method::POST,
+            ["topics", id, "feedback" | "questions"]
+            | ["questions", id, "observations" | "decisions"]
+            | ["selections", id, "research"],
+        )
+        | (&Method::PUT | &Method::DELETE, ["materials", id, "bookmark"])
         | (&Method::DELETE, ["research-requests", id]) => Uuid::parse_str(id).is_ok(),
-        (&Method::GET, ["discovery", "notes", id, "images", img]) => {
-            Uuid::parse_str(id).is_ok() && Uuid::parse_str(img).is_ok()
-        }
+        (
+            &Method::GET,
+            ["discovery", "notes", id, "images", img]
+            | ["discovery", "notes", id, "research", "evidence", img],
+        ) => Uuid::parse_str(id).is_ok() && Uuid::parse_str(img).is_ok(),
         _ => false,
     }
 }
@@ -143,9 +175,25 @@ pub(super) fn routes(state: &LocalWebState) -> Router<LocalWebState> {
             "/insights",
             get(|| async { Redirect::temporary("/insights/discovery") }),
         )
+        .merge(editorial::routes())
+        .merge(writing_plans::routes())
         .route("/api/insights/domains", get(domains))
+        .route("/api/insights/materials", get(research::materials))
+        .route("/api/insights/materials/{id}", get(research::material))
+        .route(
+            "/api/insights/materials/{id}/bookmark",
+            put(research::bookmark).delete(research::bookmark),
+        )
         .route("/api/insights/discovery/notes", get(list))
         .route("/api/insights/discovery/notes/{profile}", get(detail))
+        .route(
+            "/api/insights/discovery/notes/{profile}/research",
+            get(research::brief),
+        )
+        .route(
+            "/api/insights/discovery/notes/{profile}/research/evidence/{evidence}",
+            get(research::evidence),
+        )
         .route(
             "/api/insights/discovery/notes/{profile}/images/{image}",
             get(image),

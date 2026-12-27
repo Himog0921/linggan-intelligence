@@ -87,7 +87,7 @@ it('成员的选题、稿件列表及详情都显示撤回，同时保留打开�
   render(<QueryClientProvider client={new QueryClient()}><RouterProvider router={router} /></QueryClientProvider>);
   expect(await screen.findByText('已撤回')).toBeVisible();
   expect(screen.getByRole('button', { name: '已关联选题' })).toBeEnabled();
-  fireEvent.click(screen.getByRole('link', { name: '去我的创作' }));
+  fireEvent.click(screen.getByRole('link', { name: '去运营稿件' }));
   const work = await screen.findByRole('button', { name: /已有结构化稿.*已撤回/ });
   fireEvent.click(work);
   expect(await screen.findByText('已撤回')).toBeVisible();
@@ -134,7 +134,7 @@ it.each([
   rejectCreation(new ApiError(failure));
   const retry = await screen.findByRole('button', { name: '沿用原请求重试' });
   expect(title).toBeDisabled();
-  fireEvent.click(screen.getByRole('button', { name: '留在我的创作' }));
+  fireEvent.click(screen.getByRole('button', { name: '留在运营稿件' }));
   fireEvent.click(dataNavigation);
   await screen.findByText('新建稿件尚未确认，请留在当前页面。');
   expect(router.state.location.search).toBe('?domain=domain&section=works');
@@ -147,4 +147,22 @@ it.each([
   expect(window.dispatchEvent(new Event('beforeunload', { cancelable: true }))).toBe(true);
   fireEvent.click(screen.getByRole('link', { name: '数据' }));
   await screen.findByRole('heading', { name: '发布记录' });
+});
+
+
+it('运营稿件交接保留入口，可返回当前交接的私有写案', async () => {
+  vi.mocked(creation.readDomains).mockResolvedValue([{ domainRef: draft.domainRef, name: '合成领域' }]);
+  vi.mocked(creation.readWorkspace).mockResolvedValue({ works: [], ideas: [], accounts: [] });
+  vi.mocked(creation.readDraft).mockResolvedValue(draft);
+  const router = createMemoryRouter([{ path: '/ops/creation', element: <MemberWorkbench memberRef="operator" /> }], {
+    initialEntries: [{
+      pathname: '/ops/creation',
+      search: '?domain=domain&work=draft&view=body',
+      state: { originalWriting: { domain: 'domain', work: 'draft', plan: 'private-plan' } },
+    }],
+  });
+  render(<QueryClientProvider client={new QueryClient()}><RouterProvider router={router} /></QueryClientProvider>);
+  expect(await screen.findByRole('link', { name: '回原写案' })).toHaveAttribute('href', '/ops/creation?view=writing&domain=domain&plan=private-plan');
+  expect(screen.getByRole('link', { name: '我的写案' })).toHaveAttribute('href', '/ops/creation?view=writing&domain=domain');
+  expect(screen.getByRole('link', { name: '运营稿件' })).toHaveAttribute('aria-current', 'page');
 });

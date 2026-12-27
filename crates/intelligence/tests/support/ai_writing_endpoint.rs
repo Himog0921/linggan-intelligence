@@ -1,7 +1,7 @@
 #[path = "comment_understanding_response.rs"]
 mod comment_understanding_response;
 #[path = "note_analysis_response.rs"]
-mod note_analysis_response;
+pub(crate) mod note_analysis_response;
 // Owned loopback SSE endpoint. It never forwards traffic or reads credentials/files.
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
@@ -310,9 +310,11 @@ pub fn topic_response(prompt: &str) -> Option<Value> {
 fn compact_author_research(units: &[Value]) -> Option<Value> {
     let first = units.first()?["evidence"].as_array()?.first()?;
     let cite = json!([{"f":first["fragmentIndex"],"q":first["text"]}]);
-    Some(json!({"s":[{"l":"核对正文","e":cite}],"j":{"m":"begin_practice","s":[],"o":[],"p":"unknown","r":"合成实践陈述","e":cite},"rm":[],
+    Some(
+        json!({"s":[{"l":"核对正文","e":cite}],"j":{"m":"begin_practice","s":[],"o":[],"p":"unknown","r":"合成实践陈述","e":cite},"rm":[],
         "a":[{"l":"合成角度","t":"如何核对正文末尾","q":"逐句核对保留的内容","e":cite}],
-        "p":[{"n":"核对正文","h":"可能需要核对工具","q":"是否需要工具","x":"可能只是提醒","e":cite}],"l":["合成夹具"]}))
+        "p":[{"n":"核对正文","h":"可能需要核对工具","q":"是否需要工具","x":"可能只是提醒","e":cite}],"l":["合成夹具"]}),
+    )
 }
 
 fn assignment_decisions(units: &[Value], candidate: Option<&Value>) -> Vec<Value> {

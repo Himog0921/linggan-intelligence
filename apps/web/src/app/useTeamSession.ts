@@ -16,11 +16,12 @@ async function readSession(signal: AbortSignal) {
   }
 }
 
-export function useTeamSession() {
+export function useTeamSession(scope?: readonly string[]) {
   return useQuery({
-    queryKey: ['auth', 'session'],
+    queryKey: ['auth', 'session', ...(scope ?? [])],
     queryFn: ({ signal }) => readSession(signal),
     networkMode: 'always',
     retry: false,
+    ...(scope ? { gcTime: 0, refetchOnWindowFocus: true, refetchInterval: 60000 } : {}),
   });
 }

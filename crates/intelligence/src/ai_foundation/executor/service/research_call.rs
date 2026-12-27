@@ -67,40 +67,38 @@ pub(super) async fn prepare_with_images_in(
         sqlx::query_scalar("SELECT workspace_ref FROM linggan_model_workspace WHERE singleton")
             .fetch_one(&mut **tx)
             .await?;
-    let (prompt_version_ref, mut system, instruction, skill) =
+    let (prompt_version_ref, system, instruction, skill) =
         prompt::frozen_in(tx, item.task_config_ref, item.task_key).await?;
-    if let Some(skill) = skill {
-        system.push_str("\n\n");
-        system.push_str(&skill);
-    }
-    if item.task_key == TaskKey::CommentProblemConsolidation {
-        system.push_str("\n\n");
-        system.push_str(JUDGMENT_INSTRUCTION);
-    } else if item.task_key == TaskKey::OpsTitleLabel {
-        // Keep the blind material payload exactly taxonomy + titles, in that order.
-        system.push_str("\n\n");
-        system.push_str(&instruction);
+    let (system, user_prompt) = if matches!(
+        item.task_key, TaskKey::ContentUnderstanding | TaskKey::ContentUnderstandingDeep
+    ) {
+        if model.limits.thinking_level != "high" {
+            return Err(FoundationError::AdmissionDenied(vec![
+                "content_understanding_requires_high".into(),
+            ])
+            .into());
+        }
+        crate::ai_foundation::content_understanding::request_prompt::render(
+            item.task_key, system, instruction, skill.as_deref(), &mut input.payload,
+        )?
     } else {
-        // A business contract can supply its own instruction for a restricted call mode.
-        input.payload.as_object_mut().ok_or(ExecutorError::Invalid)?
-            .entry("instruction").or_insert_with(|| json!(instruction));
-    }
-    if matches!(
-        item.task_key,
-        crate::ai_foundation::TaskKey::ContentUnderstanding
-            | crate::ai_foundation::TaskKey::ContentUnderstandingDeep
-    ) && model.limits.thinking_level != "high"
-    {
-        return Err(FoundationError::AdmissionDenied(vec![
-            "content_understanding_requires_high".into(),
-        ])
-        .into());
-    }
-    let user_prompt = if item.task_key == TaskKey::ContentUnderstanding {
-        crate::ai_foundation::content_understanding::render_prompt(&input.payload)
-            .map_err(|_| ExecutorError::Invalid)?
-    } else {
-        input.payload.to_string()
+        let mut system = system;
+        if let Some(skill) = skill {
+            system.push_str("\n\n");
+            system.push_str(&skill);
+        }
+        if item.task_key == TaskKey::CommentProblemConsolidation {
+            system.push_str("\n\n");
+            system.push_str(JUDGMENT_INSTRUCTION);
+        } else if item.task_key == TaskKey::OpsTitleLabel {
+            // Keep the blind material payload exactly taxonomy + titles, in that order.
+            system.push_str("\n\n");
+            system.push_str(&instruction);
+        } else {
+            input.payload.as_object_mut().ok_or(ExecutorError::Invalid)?
+                .entry("instruction").or_insert_with(|| json!(instruction));
+        }
+        (system, input.payload.to_string())
     };
     let mut request = model.request(
         secrets.get(workspace, model.secret_ref)?,

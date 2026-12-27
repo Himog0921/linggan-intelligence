@@ -305,3 +305,60 @@
 | 租约任务 | `collection_work_order_lease_task.execution_state` | 这一件活真的做完了（`work_order_lease.rs:409`）。 |
 
 三层同名不同义，统计"完成了多少"时选错一层，得到的数字就不同：按工单数会混入 `partial`/`input_blocked` 收尾的轮次，按租约数只算整轮全成，按租约任务数才是逐件的口径。写任何"完成率"之前先明确用的是哪一层。
+
+## 8. 洞察研究版本与用途
+
+| 表 | 列 | 允许状态 |
+| --- | --- | --- |
+| insights_research_policy_revision | purpose | `operating`, `expression`, `disabled` |
+| insights_research_source_version | kind | `title`, `body`, `image`, `comment` |
+| insights_research_object | kind | `block`, `task`, `material`, `proposal`, `judgment` |
+| insights_research_revision | state | `not_run`, `queued`, `running`, `waiting`, `ready`, `partial`, `no_signal`, `failed`, `stale`, `unavailable` |
+| insights_research_revision | origin | `imported`, `computed`, `reviewed`, `fixture` |
+| insights_research_dependency | role | `support`, `limit`, `counter`, `context`, `expression` |
+| insights_research_brief_item | slot | `conclusion`, `construction`, `readers`, `expression`, `task`, `judgment` |
+| insights_research_fulfillment | basis | `existing`, `shared`, `produced` |
+
+用途与研究版本只追加，登记与执行分层。未配置用途时不创建默认行，模型派发开关保持关闭。`not_run` 可从缺少记录投影，`queued`、`running` 留给有真实执行依据的后续流程。
+
+领域层校验直接前版，统一写入新版本、逐片段依赖、当前指针及审计。依赖组内前提全部成立才可使用该组。撤证时优先停用失效的组，保留独立充分的组。只剩有效部分时状态为 `partial`，全部失效时进入 `stale`。恢复来源须经复核，历史版本保持原样。
+
+## 9. 洞察增量研究与履约
+
+| 表 | 列 | 允许状态 |
+| --- | --- | --- |
+| insights_research_request | status | `pending`, `cancelled`, `blocked`, `fulfilled` |
+| insights_research_change | state | `received`, `applied`, `retry`, `blocked` |
+| insights_research_need | lane | `A`, `B` |
+| insights_research_need | state | `pending`, `reused`, `joined`, `queued`, `waiting`, `blocked`, `handed_off`, `running`, `available`, `partial`, `failed`, `superseded`, `cancelled` |
+
+- 成员登记仅从 pending 进入终态。本人撤回为 cancelled，权限或用途已不允许为 blocked。所有必需问题均有当前可读证据时才转 fulfilled。即使撤证也保留当时的完成事实。历史登记和启用前登记只预览。
+- change 由原事务登记。领取时暂记 retry 并设下次可领取时间。完成规划后记 applied，表示本次变化已处理。缺前置条件可等待重试，范围不再允许则 blocked。重新开启需要复核策略、来源和成员权限。
+- A 代表作品问题。已有有效结果走 reused，实际在途关联走 joined，有正式执行依据才显示 queued 或 running。缺材料、预算或调度许可保留 waiting。失败和部分交付独立记录，保留有效同级结果。
+- B 按发言和必要语境建目标，handed_off 只表示待后批接收。已有理解结果仍需复核原句和归属。旧依据被新版本取代记 superseded，无剩余消费者且尚未发送记 cancelled。
+- 0302 只支持明确启用域的非付费接收。实际模型调用依旧由原供应任务执行。真实用量按 invocation_ref 查有效预算视图，保留迟到回执、未知金额和失败记录。先按原任务核对，再按成员与区块查受益关系。
+
+## 10. 评论研究单元与独立发言
+
+| 表 | 列 | 允许状态 |
+| --- | --- | --- |
+| insights_comment_b_unit | origin | `legacy`, `synthetic`, `pending`, `codex_session` |
+| insights_comment_b_unit | stage | `comment`, `discovery` |
+| insights_comment_b_unit | state | `planned`, `running`, `succeeded`, `partial`, `failed`, `dispatch_unknown` |
+| insights_comment_b_unit_target | state | `planned`, `running`, `accepted`, `needs_context`, `failed`, `dispatch_unknown`, `withheld` |
+
+已计划不代表已派发。一个单元内独立验收每个目标，已接收的结果不因同包失败而重试。生产处理统计区分带原调用引用的复用结果和已验收的 Codex 会话结果。缺语境等待新证据，派发未知保留待核。发现任务单独记录，不自动升格为行业判断。
+
+P16 本机导入使用 `insights_p16_comments`，仅处理启用只读研究且禁止派发的经营域中四个指定档案的待理解评论。用 `--export` 导出当前证据和确认过的语境，用 `--check <文件>` 在回滚事务中验证，校验通过后用 `--commit <文件>` 登记。每条记录先复核当前观察、唯一原文片段及其上下文，再生成逐条结果和可核查材料。会话来源保存模型名称和批次文件摘要，材料账本来源记为 `computed`，供应任务、模型调用和用量引用为空。当前观察上的相同结果重复提交会复用已有条目。
+
+## 11. 选题、个人组合与经营判断
+
+| 表 | 列 | 允许状态 |
+| --- | --- | --- |
+| insights_topic_feedback | kind | `misassigned`, `mixed_people`, `not_transferable` |
+| insights_review_observation | role | `support`, `limit`, `counter`, `context` |
+| insights_review_decision | action | `keep`, `amend`, `withdraw`, `pending` |
+
+- 选题以经营域和经确认的读者、场景、决定、回答范围归并。当前有效证据满足多作品验证或单篇高讨论任一路径可从候选升为正式，两路均不满足则退回候选。归档保留身份，复评时重新核对来源。表达参照无需求票。
+- 个人组合以成员和选题为键，只在本人明确保存后追加版本。共享写案更新不会替换已选内容。撤证后按位置重验，仍有独立证据的片段保留。登记缺项只产生或复用研究意向。
+- 判断提议保留最初的条件、样本、竞争解释、区分信号、观察截止时间和下次复核条件。新增材料供比对，不自动修正结论。维持和修正写入已审判断，撤回停用判断，继续观察只记录裁定。来源失效时停用相关表述，保留仍有权查看的修订历史。

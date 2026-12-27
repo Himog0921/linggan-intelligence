@@ -9,7 +9,6 @@ import userEvent from '@testing-library/user-event';
 import type { ReactElement } from 'react';
 import { RouterProvider, createMemoryRouter } from 'react-router';
 import { vi } from 'vitest';
-import { shellJson } from './evidenceFixtures';
 import { ToastProvider } from './Toast';
 
 export interface Call {
@@ -28,14 +27,6 @@ export function ok(body: unknown): Responder {
 
 export function fail(status: number, code: string | null): Responder {
   return () => ({ status, body: code === null ? 'plain text error' : { operation: 'local_read', outcome: 'unavailable', code } });
-}
-
-export function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>(done => {
-    resolve = done;
-  });
-  return { promise, resolve };
 }
 
 export function createFetchMock() {
@@ -87,9 +78,4 @@ export function renderWithProviders(element: ReactElement, url = '/') {
     </QueryClientProvider>,
   );
   return { ...view, client, user: userEvent.setup(), location: () => router.state.location.pathname + router.state.location.search };
-}
-
-/** 默认的只读路由：外壳。列表、详情等由各测试自己登记。 */
-export function defaultRoutes(kit: FetchKit) {
-  kit.route('GET', '/api/local/corpus/shell', ok(shellJson()));
 }

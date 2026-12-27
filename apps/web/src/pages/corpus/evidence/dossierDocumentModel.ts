@@ -66,12 +66,6 @@ export function formatReadingTimeRange(time: { startMs: number; endMs: number })
   const precise = (milliseconds: number) => `${formatReadingTime(milliseconds)}${milliseconds % 1000 ? `.${String(milliseconds % 1000).padStart(3, '0')}` : ''}`;
   return time.startMs === time.endMs ? precise(time.startMs) : `${precise(time.startMs)}–${precise(time.endMs)}`;
 }
-export function transcriptStats(groups: readonly ResolvedReadingGroup[]): string {
-  const characterCount = groups.reduce((count, group) => count + Array.from(groupText(group).replace(/\s/gu, '')).length, 0);
-  const times = groups.map(groupTime).filter((value): value is NonNullable<typeof value> => value !== null);
-  const span = times.length ? `已转写 ${formatReadingTime(Math.min(...times.map(time => time.startMs)))}–${formatReadingTime(Math.max(...times.map(time => time.endMs)))} · ` : '';
-  return `${span}${characterCount.toLocaleString('zh-CN')} 字`;
-}
 export function readingAnchor(prefix: string, ref: string): string { return `${prefix}-${encodeURIComponent(ref)}`; }
 
 /** One concise row per relevant missing content type. Processing diagnostics stay in source detail. */

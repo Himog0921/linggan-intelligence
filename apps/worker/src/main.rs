@@ -13,6 +13,7 @@ use linggan_storage_postgres::Database;
 mod discovery;
 mod keyword_details;
 mod maintenance;
+mod research;
 mod shutdown;
 mod tick;
 
@@ -131,12 +132,13 @@ async fn run_patrol_loop(
             *maintenance = Some(tokio::spawn(maintenance::run(
                 connection.clone(),
                 stop.subscribe(),
+                domain_ref,
             )));
         }
         if !readiness.is_ready() {
             if announced != Some(readiness.state.code()) {
                 println!(
-                    "linggan worker: not ready ({}{}); no work is claimed until this clears",
+                    "linggan worker: not ready ({}{}); no collection work is claimed until this clears",
                     readiness.state.code(),
                     readiness
                         .detail
@@ -179,7 +181,7 @@ async fn run_patrol_loop(
         if let Err(error) = record_readiness(connection, &readiness).await {
             println!("linggan worker: cannot record readiness: {error}");
         }
-        // Only a ready worker can start the independent discovery clock.
+        // Discovery projection starts as soon as collection becomes ready.
         if discovery_task.is_none() {
             *discovery_task = Some(tokio::spawn(discovery::run(connection.clone(), domain_ref)));
         }
@@ -188,7 +190,6 @@ async fn run_patrol_loop(
     }
 }
 
-/// 一次就绪判定写一行事件。人读的散文行与机器读的事件都在状态**变化**时出现。
 fn emit_readiness(readiness: &linggan_evidence::RuntimeReadiness) {
     let mut event =
         RuntimeEvent::new(SERVICE_WORKER, EVENT_READINESS).with_outcome(readiness.state.code());

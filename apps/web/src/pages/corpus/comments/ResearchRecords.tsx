@@ -169,20 +169,25 @@ function RunDetail({ domain, batch, nav, refreshList }: { domain: string; batch:
 
 function Row({ run, open, toggle, retry, retrying }: { run: ResearchRun; open: boolean; toggle: () => void; retry: () => void; retrying: boolean }) {
   const status = runStatus(run), units = run.unitCounts, outcomes = run.outcomes, total = Math.max(1, run.unitCount), ref = shortRef(run.batchRef);
+  const progress = units && (units.pending ? `${units.pending} 待完成` : units.failed ? `${units.failed} 失败`
+    : units.cancelled ? `${units.cancelled} 已取消` : '全部完成');
+  const note = units && (units.cancelled
+    ? (units.pending || units.failed ? `${units.cancelled} 已取消` : units.completed ? '仅显示已完成单元的结果' : '本批次已取消')
+    : units.pending ? '关闭窗口不影响任务' : units.failed ? '仅重试失败的单元' : '结果已写入评论');
   return <tr className={c('records-row', open && 'is-expanded')} data-record-row={run.batchRef}>
     <td><span className={c('records-batch')} title={run.batchRef}>{ref}</span><time className={c('records-time')} dateTime={run.createdAt}>{slashTime(run.createdAt)}</time></td>
     <td><Status status={status} label={run.cancelRequested && status === 'running' ? '取消处理中' : undefined} /></td>
     <td><div className={c('records-size-main')}><b>{num(run.targetCount)}</b>{run.targetCount != null ? <span>条评论</span> : null}</div>
       <span className={c('records-subline')}>{run.workCount != null ? `${num(run.workCount)} 篇作品 · ` : ''}{num(run.unitCount)} 个单元</span></td>
     <td>{units ? <>
-      <div className={c('records-progress-label')}><b>{num(units.completed)} / {num(run.unitCount)} 完成</b><span>{units.pending ? `${units.pending} 待完成` : units.failed ? `${units.failed} 失败` : '全部完成'}</span></div>
-      <div className={c('records-progress')} role="img" aria-label={`共 ${run.unitCount} 个单元，已完成 ${units.completed} 个，失败 ${units.failed} 个，待完成 ${units.pending} 个`}>
+      <div className={c('records-progress-label')}><b>{num(units.completed)} / {num(run.unitCount)} 完成</b><span>{progress}</span></div>
+      <div className={c('records-progress')} role="img" aria-label={`共 ${run.unitCount} 个单元，已完成 ${units.completed} 个，失败 ${units.failed} 个，待完成 ${units.pending} 个，已取消 ${units.cancelled} 个`}>
         <i className={c('complete')} style={{ width: `${units.completed / total * 100}%` }} /><i className={c('failed')} style={{ width: `${units.failed / total * 100}%` }} /></div>
-      <span className={c('records-progress-note')}>{units.pending ? '关闭窗口不影响任务' : units.failed ? '仅重试失败的单元' : '结果已写入评论'}</span>
+      <span className={c('records-progress-note')}>{note}</span>
     </> : <span className={c('records-no-result')}>—</span>}</td>
     <td>{outcomes && units?.completed ? <div className={c('records-results')}>
       <div><b>{num(outcomes.signals)}</b><span>有信号</span></div><div><b>{num(outcomes.needsContext)}</b><span>需要语境</span></div><div><b>{num(outcomes.noSignal)}</b><span>无信号</span></div>
-    </div> : <span className={c('records-no-result')}>{units && !units.completed ? (units.failed && !units.pending ? '本次未产生结果' : '等待研究结果') : '—'}</span>}</td>
+    </div> : <span className={c('records-no-result')}>{units && !units.completed ? (units.pending ? '等待研究结果' : '本次未产生结果') : '—'}</span>}</td>
     <td><div className={c('records-row-actions')}>
       <ActionButton className={c('small icon-gap records-expand')} aria-label={`${open ? '收起' : '展开'}批次 ${ref}`} aria-expanded={open} aria-controls={`record-details-${run.batchRef}`} onClick={toggle}>
         {open ? '收起' : '展开'}<IntelligenceIcon name="chevron" size={16} expanded={open} /></ActionButton>

@@ -408,9 +408,15 @@ async fn runtime(
     let capacity = capacity.ok();
     let roster = roster.ok();
     let mut capabilities = station_view::CapabilityMatrix::new();
+    let mut dispatch_checks = None;
     if let Some((stations, _)) = &roster {
         let refs: Vec<_> = stations.iter().map(|station| station.station_ref).collect();
-        match linggan_evidence::read_station_capabilities_batch(database, &refs).await {
+        let (matrix, checks) = tokio::join!(
+            linggan_evidence::read_station_capabilities_batch(database, &refs),
+            linggan_evidence::read_station_dispatch_checks(database, stations)
+        );
+        dispatch_checks = checks.ok();
+        match matrix {
             Ok(matrix) => capabilities = matrix,
             Err(_) => {
                 // Preserve partial reads: one unavailable station must not hide its peers.
@@ -445,6 +451,7 @@ async fn runtime(
         &capabilities,
         control.as_ref(),
         station_view::recent_installation_cutoff(),
+        dispatch_checks.as_ref(),
     );
     Json(json!({"asOf":as_of,"returnTo":context.return_to(),"readable":true,"projection":projection})).into_response()
 }

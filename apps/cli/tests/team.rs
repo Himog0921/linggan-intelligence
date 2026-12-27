@@ -95,3 +95,34 @@ fn shortcuts_report_access_and_writes() {
         assert_eq!(row["requiresApply"], true);
     }
 }
+
+#[test]
+fn jobs_shortcut_respects_global_options_and_explicit_subcommands() {
+    let help = |args: &str| {
+        let output = Command::new(env!("CARGO_BIN_EXE_lgi"))
+            .args(args.split_whitespace())
+            .arg("--help")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{args}: {output:?}");
+        output.stdout
+    };
+    let list = help("jobs list");
+    for args in [
+        "jobs --limit 2",
+        "jobs --limit=2",
+        "--json jobs --limit 2",
+        "--domain jobs --server=http://localhost jobs --limit=2",
+        "jobs --json --domain=demo --limit 2",
+        "jobs --server http://localhost --limit=2",
+    ] {
+        assert_eq!(help(args), list, "{args}");
+    }
+    for action in ["list", "wait", "show", "resume"] {
+        assert_eq!(
+            help(&format!("jobs --json --domain jobs {action}")),
+            help(&format!("jobs {action}"))
+        );
+    }
+    assert_ne!(help("jobs"), list);
+}

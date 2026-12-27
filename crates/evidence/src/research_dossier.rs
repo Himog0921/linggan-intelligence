@@ -18,6 +18,7 @@ mod readiness;
 mod reading;
 mod render;
 mod selection;
+pub use inventory::local_readable as local_media_readable;
 pub use readiness::{
     MaterialReadiness, MaterialState, NoteKind, l1_material_readiness, material_readiness,
 };

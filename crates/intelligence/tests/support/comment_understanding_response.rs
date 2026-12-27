@@ -75,23 +75,31 @@ pub fn consolidation(request: &Value) -> Value {
         .as_array()
         .expect("consolidation catalog");
     let entries = request["pairs"].as_array().expect("explicit pair list");
-    let pairs: Vec<_> = entries.iter().map(|entry| {
-        let definition = |side: &str| {
-            catalog.iter().find(|row| row["ref"] == entry[side])
-                .expect("listed demand")
-        };
-        let [left, right] = [definition("left"), definition("right")];
-        let labels = [left["label"].as_str().unwrap(), right["label"].as_str().unwrap()];
-        let matches = |term| labels.iter().any(|label| label.contains(term));
-        let (verdict, barrier) = if matches("提醒") && matches("催促") {
-            ("same", "match")
-        } else if matches("提醒") {
-            ("different", "distinct")
-        } else {
-            ("narrower", "left_narrower")
-        };
-        json!({"pairKey":entry["pairKey"],"verdict":verdict,
+    let pairs: Vec<_> = entries
+        .iter()
+        .map(|entry| {
+            let definition = |side: &str| {
+                catalog
+                    .iter()
+                    .find(|row| row["ref"] == entry[side])
+                    .expect("listed demand")
+            };
+            let [left, right] = [definition("left"), definition("right")];
+            let labels = [
+                left["label"].as_str().unwrap(),
+                right["label"].as_str().unwrap(),
+            ];
+            let matches = |term| labels.iter().any(|label| label.contains(term));
+            let (verdict, barrier) = if matches("提醒") && matches("催促") {
+                ("same", "match")
+            } else if matches("提醒") {
+                ("different", "distinct")
+            } else {
+                ("narrower", "left_narrower")
+            };
+            json!({"pairKey":entry["pairKey"],"verdict":verdict,
             "actor":"match","goal":"match","barrier":barrier})
-    }).collect();
+        })
+        .collect();
     json!({"contract":request["contract"],"pairs":pairs})
 }

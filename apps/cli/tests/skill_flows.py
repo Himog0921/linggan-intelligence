@@ -55,6 +55,8 @@ class Fixture(BaseHTTPRequestHandler):
             )
         if p == "/api/local/ops/creation/domains":
             return self.reply({"items": [domain]})
+        if p == "/api/local/note-jobs":
+            return self.reply({"query": q, "items": []})
         if p.endswith("/context"):
             return self.reply({"epoch": "demo"})
         if p.endswith("/target/" + TARGET):
@@ -182,6 +184,17 @@ class Flows(unittest.TestCase):
         out = subprocess.run(cmd, env=self.env, check=False, capture_output=True, text=True, timeout=30)
         self.assertEqual(out.returncode, rc, out.stdout + out.stderr)
         return json.loads(out.stdout) if out.stdout else None
+
+    def test_jobs_shortcut_sends_the_chosen_domain_and_limit(self):
+        for args, limit in [
+            (["--json", "jobs", "--domain=示例"], "10"),
+            (["--domain", "示例", "jobs", "--limit=2", "--json"], "2"),
+            (["--json", "jobs", "--limit", "7", "--domain", D], "7"),
+        ]:
+            receipt = self.invoke(BIN, *args)
+            self.assertEqual(receipt["command"], "jobs list")
+            self.assertEqual(receipt["data"]["query"], {"domainRef": [D], "limit": [limit]})
+        self.assertFalse(self.s.writes)
 
     def test_lost_response_receipt_replay_and_exact_membership(self):
         path = self.plan.with_suffix(".xlsx")

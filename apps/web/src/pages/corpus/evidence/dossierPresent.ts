@@ -1,7 +1,5 @@
 import { ApiError } from '../../../shared/api';
-import type { DossierBlock, DossierMaterial, SourceState } from './dossierTypes';
-const SOURCE_STATES: Record<SourceState, string> = { present: '已取得', known_empty: '来源明确为空', not_acquired: '尚未取得', not_applicable: '不适用', restricted: '材料受限' };
-export function sourceStateLabel(state: SourceState): string { return SOURCE_STATES[state]; }
+import type { DossierMaterial } from './dossierTypes';
 export function materialLabel(unit: DossierMaterial, imageNumber?: number): string {
   if (unit.kind === 'body') return '正文';
   if (unit.kind === 'tags') return '独立标签';
@@ -77,15 +75,6 @@ export function nestComments<T extends CommentRelation>(items: readonly T[]): Co
 /** An explicit access/source denial invalidates the visible cached reading. */
 export function hideCachedReading(error: unknown): boolean {
   return error instanceof ApiError && error.failure.kind === 'http' && [401, 403, 404, 410].includes(error.failure.status);
-}
-export function blockText(block: DossierBlock): string {
-  const speakers = { author: '作品作者', other: '他人表述', unconfirmed: '表达者未确认' };
-  switch (block.kind) {
-    case 'list': return block.items.map((item, index) => `${block.ordered ? `${(block.start ?? 1) + index}.` : '•'} ${item}`).join('\n');
-    case 'table': return [block.columns, ...block.rows].map(row => row.join(' | ')).join('\n');
-    case 'dialogue': return block.turns.map(turn => `${speakers[turn.speaker]}：${turn.text}`).join('\n');
-    default: return block.text;
-  }
 }
 
 /** This L1 reading is machine-formatted and has not been verified against the image. */

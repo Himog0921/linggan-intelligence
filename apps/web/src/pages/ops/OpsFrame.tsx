@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { AppShell } from '../../app/AppShell';
 import { ContextBreadcrumb } from '../../shared/ContextBar';
 import { Sidebar, type SidebarNavigationItem } from '../../shared/Sidebar';
+import { writingUrl } from '../writing/api';
 
 const DATA_PAGES = [
   { key: 'overview', label: '概览', code: 'OV', icon: 'overview' },
@@ -40,7 +41,7 @@ export function OpsFrame({
   manageTeam?: boolean;
   page?: string;
   dataPageKey?: string;
-  creationPageKey?: 'today' | 'works';
+  creationPageKey?: 'today' | 'works' | 'writing';
   onCreationPageSelect?: (page?: 'today' | 'works') => void;
   onNavigate?: (href: string) => void;
   children: ReactNode;
@@ -84,8 +85,13 @@ export function OpsFrame({
             onCreationPageSelect ? () => onCreationPageSelect('today') : undefined),
         },
         {
+          id: 'creation-writing',
+          label: '我的写案',
+          ...entryLink(writingUrl(selectedDomain ? domain : '')),
+        },
+        {
           id: 'creation-works',
-          label: '我的创作',
+          label: '运营稿件',
           code: 'WORKS',
           ...entryLink('/ops/creation' + selectedDomain + (selectedDomain ? '&' : '?') + 'section=works',
             onCreationPageSelect ? () => onCreationPageSelect('works') : undefined),
@@ -101,7 +107,7 @@ export function OpsFrame({
   ];
   const activeId = section === 'team' ? 'team-permissions' : section === 'data' ? 'data-' + dataPageKey : 'creation-' + creationPageKey;
   const activeParentId = section === 'team' ? undefined : section === 'data' ? 'data' : 'creation';
-  const creationPageLabel = creationPageKey === 'works' ? '我的创作' : '今日选题';
+  const creationPageLabel = { today: '今日选题', works: '运营稿件', writing: '我的写案' }[creationPageKey];
   const creationTrail = page
     ? ['运营', scope, '创作', creationPageLabel, page]
     : ['运营', scope, '创作', creationPageLabel];

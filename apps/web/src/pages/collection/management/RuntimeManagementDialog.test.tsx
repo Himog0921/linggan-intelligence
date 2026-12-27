@@ -17,7 +17,7 @@ it('从面包屑原位打开与关闭，保留搜索分页并恢复焦点',async
   await userEvent.click(opener);await screen.findByRole('dialog',{name:'工位管理'});await screen.findByText('尚未登记工位，使用“新增工位”连接执行设备。');
   expect(new URLSearchParams(screen.getByTestId('route').textContent??'').get('runtime')).toBe('1');
   expect(fetch.mock.calls.some(([path])=>path.includes('/workspace/runtime?domain=all'))).toBe(true);
-  await userEvent.click(screen.getByRole('button',{name:/今天在跑什么/}));expect(screen.getByText('当前执行情况读不到。')).toBeVisible();
+  await userEvent.click(screen.getByRole('button',{name:/正在执行/}));expect(screen.getByText('当前执行情况读不到。')).toBeVisible();
   await userEvent.click(screen.getByRole('button',{name:/自动观察排程/}));expect(screen.getByText('自动观察排程当前读不到。')).toBeVisible();
   await userEvent.click(screen.getByRole('button',{name:'关闭工位管理'}));await waitFor(()=>expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   const route=new URLSearchParams(screen.getByTestId('route').textContent??'');expect(route.get('runtime')).toBeNull();expect(route.get('page')).toBe('3');expect(route.get('q')).toBe('保留条件');expect(opener).toHaveFocus();expect(document.documentElement).not.toHaveClass('c-run-dialog-open');

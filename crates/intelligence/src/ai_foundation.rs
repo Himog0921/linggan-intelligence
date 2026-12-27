@@ -2,6 +2,14 @@
 //! A configured task is not permission to send material, nor proof its handler is connected.
 use serde::{Deserialize, Serialize};
 pub(crate) mod admission;
+
+// The unit tests exercise all three research paths against the same loopback SDK.
+#[cfg(test)]
+#[path = "../tests/support/ai_writing_fixture.rs"]
+pub(crate) mod writing_fixture;
+#[cfg(test)]
+#[path = "../tests/support/content_understanding_endpoint.rs"]
+pub(crate) mod content_endpoint;
 pub mod batch_control;
 pub mod batch_store;
 pub mod capability;

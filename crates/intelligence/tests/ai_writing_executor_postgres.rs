@@ -28,7 +28,7 @@ use linggan_intelligence::{
     },
     content_workbench::*,
     content_workbench_ai as ai,
-    content_workbench_sources::{read_source_in, text_hash},
+    content_workbench_sources::text_hash,
     model_secrets::SyntheticModelSecrets,
     pi_adapter::PiAdapter,
 };
@@ -490,7 +490,7 @@ async fn pause_and_unavailable_sources_never_allocate_a_writing_invocation_or_st
     let cited = body_and_comment_doc(&db).await;
     let body = cited.excerpts[0].citation.clone();
     let comment_work = cited.excerpts[1].citation.work_ref.unwrap();
-    let frozen_body = frozen_source(&db, &body).await;
+    let frozen_body = setup::frozen_body_source(&db, &body).await;
     let work = fixture::create(&db, cited).await;
     let queued = enqueue(
         &db,
@@ -498,7 +498,7 @@ async fn pause_and_unavailable_sources_never_allocate_a_writing_invocation_or_st
     )
     .await;
     observe_new_body(&db, &body).await;
-    assert_eq!(frozen_source(&db, &body).await, frozen_body);
+    assert_eq!(setup::frozen_body_source(&db, &body).await, frozen_body);
     ai::preview(
         &db,
         &preview(&work, config.task.model_config_ref.unwrap(), ""),
@@ -531,40 +531,6 @@ async fn body_and_comment_doc(db: &Database) -> WorkDocument {
     body.excerpts.extend(comment.excerpts);
     body.canvas.extend(comment.canvas);
     body
-}
-async fn frozen_source(db: &Database, citation: &Citation) -> Value {
-    let mut tx = db.pool().begin().await.unwrap();
-    let (source, _) = read_source_in(
-        &mut tx,
-        &citation.source_kind,
-        citation.source_ref,
-        citation.work_ref,
-        &citation.field,
-        &citation.block_ref,
-        &citation.as_of,
-    )
-    .await
-    .unwrap();
-    assert_eq!(source.source_ref, citation.source_ref);
-    assert_eq!(source.work_ref, citation.work_ref);
-    assert_eq!(source.source_kind, citation.source_kind);
-    assert_eq!(source.field, citation.field);
-    assert_eq!(source.block_ref, citation.block_ref);
-    assert_eq!(source.as_of, citation.as_of);
-    assert_eq!(source.source_version, citation.source_version);
-    let selected: String = source
-        .text
-        .chars()
-        .skip(citation.start)
-        .take(citation.end - citation.start)
-        .collect();
-    assert_eq!(text_hash(&selected), citation.text_hash);
-    assert_eq!(
-        source.text,
-        format!("{}结尾不能丢失🙂", "完整正文。".repeat(900))
-    );
-    tx.commit().await.unwrap();
-    serde_json::to_value(source).unwrap()
 }
 async fn observe_new_body(db: &Database, frozen: &Citation) {
     fixture::dossier::fixture::submit_package_at(db,"content_detail",json!({"contentExternalId":"dossier-note"}),json!({"kind":"content_detail","sourceObject":{"platform":"xhs","type":"content","externalId":"dossier-note"},"payload":{"title":"合成替代版本","bodyText":"新版原文","authorId":"synthetic-author"}}),"2026-08-29T10:00:00Z").await;
@@ -751,7 +717,7 @@ async fn actual_skill_versions_compare_the_same_preview_then_activate_without_en
     let document = body_and_comment_doc(&db).await;
     let body = document.excerpts[0].citation.clone();
     let comment_work = document.excerpts[1].citation.work_ref.unwrap();
-    let frozen_body = frozen_source(&db, &body).await;
+    let frozen_body = setup::frozen_body_source(&db, &body).await;
     let work = fixture::create(&db, document).await;
     let input = preview(&work, config.task.model_config_ref.unwrap(), "");
     let frozen_preview = ai::preview(&db, &input).await.unwrap();
@@ -891,7 +857,7 @@ async fn actual_skill_versions_compare_the_same_preview_then_activate_without_en
     assert!(claim_next(&db, owner.fence()).await.unwrap().is_none());
     assert_eq!(endpoint.requests.lock().unwrap().len(), 5);
     observe_new_body(&db, &body).await;
-    assert_eq!(frozen_source(&db, &body).await, frozen_body);
+    assert_eq!(setup::frozen_body_source(&db, &body).await, frozen_body);
     let after_observation = read_comparison(&db, trial.comparison_ref, 0).await.unwrap();
     assert_eq!(after_observation["sourceQualification"], "readable");
     assert_eq!(

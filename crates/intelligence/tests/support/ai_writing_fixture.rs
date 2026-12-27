@@ -12,7 +12,9 @@ use linggan_intelligence::{
         },
         task_config::{ModelSelection, SaveTaskConfig, TaskConfigReceipt, save_task_config},
     },
+    content_workbench::Citation,
     content_workbench_ai as ai,
+    content_workbench_sources::{read_source_in, text_hash},
     model_secrets::ModelSecretStore,
     pi_adapter::PiAdapter,
 };
@@ -379,4 +381,39 @@ pub async fn configure_fake_title(db: &Database) -> Uuid {
     )
     .await;
     task.model_config_ref.unwrap()
+}
+
+pub async fn frozen_body_source(db: &Database, citation: &Citation) -> serde_json::Value {
+    let mut tx = db.pool().begin().await.unwrap();
+    let (source, _) = read_source_in(
+        &mut tx,
+        &citation.source_kind,
+        citation.source_ref,
+        citation.work_ref,
+        &citation.field,
+        &citation.block_ref,
+        &citation.as_of,
+    )
+    .await
+    .unwrap();
+    assert_eq!(source.source_ref, citation.source_ref);
+    assert_eq!(source.work_ref, citation.work_ref);
+    assert_eq!(source.source_kind, citation.source_kind);
+    assert_eq!(source.field, citation.field);
+    assert_eq!(source.block_ref, citation.block_ref);
+    assert_eq!(source.as_of, citation.as_of);
+    assert_eq!(source.source_version, citation.source_version);
+    let selected: String = source
+        .text
+        .chars()
+        .skip(citation.start)
+        .take(citation.end - citation.start)
+        .collect();
+    assert_eq!(text_hash(&selected), citation.text_hash);
+    assert_eq!(
+        source.text,
+        format!("{}结尾不能丢失🙂", "完整正文。".repeat(900))
+    );
+    tx.commit().await.unwrap();
+    serde_json::to_value(source).unwrap()
 }

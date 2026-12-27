@@ -1,0 +1,43 @@
+.panel {
+  padding: var(--lgi-space-3);
+  margin-bottom: var(--lgi-space-4);
+  border: var(--lgi-action-border-width) solid var(--lgi-border);
+}
+.heading, .actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--lgi-space-2); }
+.heading { justify-content: space-between; }
+.heading h3 { margin: 0; }
+.settings, .form, .field, .confirm {
+  display: grid;
+  gap: var(--lgi-space-3);
+  justify-items: start;
+}
+.settings { margin-top: var(--lgi-space-3); }
+.settings p, .confirm h4 { margin: 0; }
+.policy {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(var(--lgi-space-12) * 2)), 1fr));
+  gap: var(--lgi-space-2);
+  width: 100%;
+  margin: 0;
+}
+.policy > div {
+  background: var(--lgi-canvas-low);
+  padding: var(--lgi-space-2);
+  min-width: 0;
+}
+.policy dt, .muted, .field { color: var(--lgi-muted); font-size: var(--lgi-type-control-size); }
+.policy dd { margin: var(--lgi-space-1) 0 0; color: var(--lgi-ink); font-variant-numeric: tabular-nums; }
+.field { min-width: 0; margin: 0; padding: 0; border: 0; gap: var(--lgi-space-1); }
+.field input { margin-inline-start: 0; margin-inline-end: var(--lgi-space-2); }
+.form, .form .field, .confirm { width: 100%; box-sizing: border-box; }
+.field textarea {
+  width: 100%;
+  min-height: var(--lgi-space-16);
+  padding: var(--lgi-space-2);
+  resize: vertical;
+  border: var(--lgi-action-border-width) solid var(--lgi-border);
+  background: var(--lgi-canvas);
+  color: var(--lgi-ink);
+  font: inherit;
+}
+.confirm { padding: var(--lgi-space-3); border: var(--lgi-action-border-width) solid var(--lgi-ink); }

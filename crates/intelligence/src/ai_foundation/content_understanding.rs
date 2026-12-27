@@ -16,7 +16,9 @@ mod deep_manifest;
 mod deep_v2;
 pub(crate) mod generate_deep;
 mod offline_recovery;
+pub(crate) mod request_prompt;
 mod source;
+pub(crate) mod shared_supply;
 use super::{
     TaskKey, admission,
     batch_store::{self, BatchInput, BatchKind, InputRef},
@@ -211,18 +213,15 @@ async fn reasons(
         if thinking != "high" {
             reasons.push("content_understanding_requires_high".into());
         }
-        let (_, mut system, instruction, skill) =
+        let (_, system, instruction, skill) =
             super::prompt::frozen_in(tx, config, TASK).await?;
-        if let Some(skill) = skill {
-            system.push_str("\n\n");
-            system.push_str(&skill);
-        }
         let mut body = payload(
             p,
             usize::try_from(output_limit).map_err(|_| FoundationError::Invalid)?,
         );
-        body["instruction"] = json!(instruction);
-        let prompt = render_prompt(&body).map_err(|_| FoundationError::Invalid)?;
+        let (system, prompt) = request_prompt::render(
+            TASK, system, instruction, skill.as_deref(), &mut body,
+        )?;
         if super::transport::estimate_input_tokens(&system, &prompt)
             + p.snapshot.images.len() as u64 * 1024
             > input_limit as u64

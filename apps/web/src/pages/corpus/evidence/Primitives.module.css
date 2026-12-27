@@ -164,13 +164,6 @@
   margin-left: calc(var(--lgi-space-1) * 1.5);
 }
 
-.hint {
-  margin: calc(var(--lgi-space-1) * 1.5) 0 calc(var(--lgi-space-2) + var(--lgi-space-1) / 2);
-  color: var(--lgi-ghost);
-  font-size: var(--lgi-text-label);
-  line-height: var(--lgi-lh-longform);
-}
-
 /* ── 动作回执 ───────────────────────────────── */
 .feedback {
   display: flex;

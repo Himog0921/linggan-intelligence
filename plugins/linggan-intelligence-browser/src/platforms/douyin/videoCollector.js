@@ -8,8 +8,6 @@ import { activeModal, modalIsPhoto, readDouyinNote, waitForDouyinNote } from './
  * 存储表：notes（platform: 'douyin'）
  */
 
-import { MSG } from '../../shared/constants.js';
-import { sendToBackground } from '../../shared/messaging.js';
 import { noteStore } from '../../db/noteStore.js';
 import { createCollectorEvidence, createCollectorQualityMeta, joinRawDomText } from '../../shared/collectorMetadata.js';
 import { extractDouyinContentId } from './pageDetector.js';
@@ -61,16 +59,6 @@ function getUrlPathVideoId(url = window.location.href) {
     return String(match?.[2] || '').trim();
   } catch {
     return '';
-  }
-}
-
-function hasExplicitVideoUrl(url = window.location.href) {
-  try {
-    const parsed = new URL(url);
-    if (parsed.searchParams.get('modal_id')) return true;
-    return /^\/(video|note)\//.test(parsed.pathname || '');
-  } catch {
-    return false;
   }
 }
 
@@ -163,12 +151,8 @@ export function inferDouyinVideoQualityMeta(sourceValue = '', { contextMode = ''
 const {
   queryInActiveVideo,
   getActiveVideoIdFromDom,
-  getAwemeIdFromDom,
-  buildCurrentVideoContext,
   getContextDomTitle,
-  titlesMatch,
   matchContextData,
-  resolveCurrentVideoId,
   resolveContextApiData,
   resolveDownloadApiDataForContext,
   resolveStableVideoContext,

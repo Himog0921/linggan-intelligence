@@ -1,3 +1,7 @@
+import 'fake-indexeddb/auto';
+import { BatchNoteController } from '../src/platforms/xhs/batchController.js';
+import { noteStore } from '../src/db/noteStore.js';
+import { localExecutionStore } from '../src/linggan/localExecutionStore.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -556,4 +560,68 @@ test('a manual preset surfaces a risk stop while preserving the scheduled page r
   assert.equal(scheduled.success, true);
   assert.equal(scheduled.state, 'page_read_completed');
   assert.equal(scheduled.delivery, 'pending');
+});
+
+for (const succeeded of [0, 1, 2]) {
+  test(`manual XHS batch reports and persists ${succeeded} of 2 captures`, async t => {
+    const saved = { window: globalThis.window, document: globalThis.document, chrome: globalThis.chrome };
+    t.after(() => Object.assign(globalThis, saved));
+    const messages = [], notices = [];
+    globalThis.window = { location: new URL('https://www.xiaohongshu.com/user/profile/abc') };
+    globalThis.document = {
+      querySelector: selector => selector === '#userPostedFeeds' ? { nodeType: 1 } : null,
+      querySelectorAll: () => [],
+    };
+    globalThis.chrome = { runtime: { id: 'fixture', sendMessage: message => messages.push(message) } };
+    const batch = new BatchNoteController();
+    batch._captureOneNote = async note => {
+      if (batch.collected.length >= succeeded) return false;
+      batch.collected.push(note);
+      return true;
+    };
+    batch._throttleAfterOne = async () => {};
+    batch._cleanupAfterLoop = async () => { batch.isRunning = false; };
+    const { controller } = createControllerHarness({
+      BatchNoteController: function () { return batch; },
+      manualBatchSettings: async () => ({
+        count: 2, pickedIds: ['a', 'b'],
+        selectTargets: async () => ['a', 'b'].map((noteId, _discoveryOrder) => ({ noteId, _discoveryOrder })),
+      }),
+      showToast: (message, tone) => notices.push({ message, tone }),
+    });
+    const button = { dataset: { action: 'batchNotes', params: JSON.stringify({ mode: 'profile' }) } };
+    const result = await controller.handleButtonClick({ target: { closest: () => button } });
+    const run = await localExecutionStore.getById(batch.collectionRunId);
+    assert.equal(run.itemsSucceeded, succeeded);
+    assert.equal(run.itemsFailed, 2 - succeeded);
+    assert.equal(run.status, succeeded ? 'done' : 'failed');
+    assert.equal(result.success, succeeded > 0);
+    assert.equal(result.state, ['page_read_failed', 'page_read_partial', 'page_read_completed'][succeeded]);
+    assert.equal(notices.at(-1).tone, ['error', 'warning', 'success'][succeeded]);
+    if (!succeeded) {
+      assert.equal(batch.state, TASK_STATE.ERROR);
+      assert.equal(messages.some(m => m.type === 'batchNotes' && m.phase === 'done'), false);
+      assert.match(result.message, /失败/);
+    } else if (succeeded === 1) {
+      assert.match(result.message, /成功 1 篇.*失败 1 篇/);
+    }
+  });
+}
+
+
+test('a detail read whose local write fails never counts as a saved note', async t => {
+  const saved = { window: globalThis.window, document: globalThis.document };
+  t.after(() => Object.assign(globalThis, saved));
+  globalThis.window = {};
+  globalThis.document = { title: '' };
+  const batch = new BatchNoteController();
+  batch.isRunning = true;
+  batch._collectDetailPackage = async () => ({ noteId: 'a' });
+  const write = t.mock.method(noteStore, 'upsert', async () => {
+    batch.isRunning = false;
+    throw new Error('写入失败');
+  });
+  await assert.rejects(batch._collectCurrentDetailNote({ noteId: 'a' }), /详情采集失败/);
+  assert.equal(write.mock.callCount(), 1);
+  assert.deepEqual(batch.collected, []);
 });

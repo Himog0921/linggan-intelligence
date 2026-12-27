@@ -1,0 +1,197 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { getPlan, savePlan, type Plan } from './api';
+import { hasStatus, writingError } from './presentation';
+
+type Status = 'saved' | 'dirty' | 'saving' | 'failed' | 'conflict';
+
+function content(plan: Plan) {
+  return JSON.stringify([plan.title, plan.document], (_key, value: unknown) => {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+    return Object.fromEntries(Object.entries(value).sort(([left], [right]) => left.localeCompare(right)));
+  });
+}
+
+export function useWritingEditor(initial: Plan, onSaved: (plan: Plan) => void) {
+  const [draft, setDraft] = useState(initial);
+  const [savedContent, setSavedContent] = useState(() => content(initial));
+  const [status, setStatus] = useState<Status>('saved');
+  const [message, setMessage] = useState('');
+  const [conflict, setConflict] = useState<Plan | null>(null);
+  const [canUndo, setCanUndo] = useState(false);
+  const [composing, setComposing] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const [sourceFailed, setSourceFailed] = useState(false);
+  const [needsCheck, setNeedsCheck] = useState(false);
+  const current = useRef(initial);
+  const saved = useRef(initial);
+  const before = useRef<Plan[]>([]);
+  const saving = useRef<Promise<boolean> | null>(null);
+  const uncertain = useRef<Plan | null>(null);
+  const composition = useRef(false);
+
+  const compose = (active: boolean) => { composition.current = active; setComposing(active); };
+  const update = useCallback((next: Plan) => {
+    current.current = next;
+    setDraft(next);
+  }, []);
+
+  function edit(change: (plan: Plan) => Plan) {
+    const old = current.current;
+    const next = change(old);
+    if (content(next) === content(old)) return;
+    before.current = [...before.current.slice(-39), old];
+    setCanUndo(true);
+    update(next);
+    const clean = content(next) === content(saved.current);
+    setStatus(previous => previous === 'failed' || previous === 'conflict' || previous === 'saving' ? previous : clean ? 'saved' : 'dirty');
+  }
+
+  function undo() {
+    const old = before.current.pop();
+    if (!old) return;
+    setCanUndo(before.current.length > 0);
+    const ids = new Set(old.document.materials.map(material => material.id));
+    const next = { ...current.current, title: old.title, document: old.document, sources: current.current.sources.filter(source => ids.has(source.material_id)) };
+    update(next);
+    const clean = content(next) === content(saved.current);
+    setStatus(previous => previous === 'conflict' || previous === 'saving' || uncertain.current ? previous : clean ? 'saved' : 'dirty');
+  }
+
+  const acknowledge = useCallback((written: Plan, snapshot: Plan) => {
+    const unchanged = content(current.current) === content(snapshot);
+    saved.current = written;
+    setSavedContent(content(written));
+    uncertain.current = null;
+    setNeedsCheck(false);
+    const next = unchanged ? written : { ...written, title: current.current.title, document: current.current.document };
+    update(next);
+    setStatus(unchanged ? 'saved' : 'dirty');
+    setConflict(null);
+    setMessage('');
+    onSaved(written);
+  }, [onSaved, update]);
+
+  const save = useCallback(async () => {
+    if (composition.current || conflict) return false;
+    if (saving.current) return saving.current;
+    if (!uncertain.current && content(current.current) === content(saved.current)) { setStatus('saved'); return true; }
+    const snapshot = current.current;
+    // A restored card may not have a check in the last receipt. The server checks
+    // it again when saving. Only a confirmed unavailable source redacts the payload.
+    const unavailable = new Set(snapshot.sources.filter(source => source.state === 'unavailable').map(source => source.material_id));
+    const safeSnapshot = { ...snapshot, document: { ...snapshot.document,
+      paragraphs: snapshot.document.paragraphs.map(paragraph => paragraph.material_id && unavailable.has(paragraph.material_id) ? { ...paragraph, text: '' } : paragraph),
+      materials: snapshot.document.materials.map(material => unavailable.has(material.id) ? { ...material, note: null } : material),
+    } };
+    setMessage('');
+    setStatus('saving');
+    const promise = (async () => {
+      try {
+        if (uncertain.current) {
+          const latest = await getPlan(snapshot.plan_ref);
+          if (latest.revision !== saved.current.revision) {
+            if (content(latest) === content(uncertain.current)) {
+              acknowledge(latest, uncertain.current);
+              return content(current.current) === content(latest);
+            }
+            update({ ...current.current, sources: latest.sources });
+            setConflict(latest);
+            setStatus('conflict');
+            return false;
+          }
+          uncertain.current = null;
+          setNeedsCheck(false);
+          if (content(snapshot) === content(saved.current)) { setStatus('saved'); return true; }
+        }
+        const receipt = await savePlan(safeSnapshot);
+        acknowledge(receipt, snapshot);
+        return content(current.current) === content(receipt);
+      } catch (cause) {
+        if (hasStatus(cause, 409)) {
+          try {
+            const latest = await getPlan(snapshot.plan_ref);
+            if (content(latest) === content(safeSnapshot)) { acknowledge(latest, snapshot); return true; }
+            update({ ...current.current, sources: latest.sources });
+            setConflict(latest);
+            setStatus('conflict');
+            return false;
+          } catch (lookup) {
+            setMessage(writingError(lookup));
+          }
+        } else {
+          if (![400, 401, 403, 404, 422].some(status => hasStatus(cause, status))) { uncertain.current = safeSnapshot; setNeedsCheck(true); }
+          setMessage(writingError(cause));
+        }
+        setStatus('failed');
+        return false;
+      } finally {
+        saving.current = null;
+      }
+    })();
+    saving.current = promise;
+    return promise;
+  }, [acknowledge, conflict, update]);
+
+  const dirty = content(draft) !== savedContent;
+  useEffect(() => {
+    if (!dirty || composing || status !== 'dirty') return;
+    const timer = window.setTimeout(() => { void save(); }, 900);
+    return () => window.clearTimeout(timer);
+  }, [draft, dirty, composing, status, save]);
+
+  const recheck = useCallback(async (signal?: AbortSignal) => {
+    setChecking(true);
+    try {
+      const latest = await getPlan(initial.plan_ref, signal);
+      if (signal?.aborted) return null;
+      if (latest.revision >= saved.current.revision) {
+        setSourceFailed(false);
+        const dirtyBeforeRead = content(current.current) !== content(saved.current);
+        if (!saving.current && !dirtyBeforeRead && !uncertain.current) {
+          if (latest.revision > saved.current.revision) { before.current = []; setCanUndo(false); }
+          acknowledge(latest, current.current);
+        } else {
+          update({ ...current.current, sources: latest.sources });
+        }
+      }
+      return latest;
+    } catch {
+      if (signal?.aborted) return null;
+      setSourceFailed(true);
+      return null;
+    } finally {
+      if (!signal?.aborted) setChecking(false);
+    }
+  }, [initial.plan_ref, acknowledge, update]);
+
+  useEffect(() => {
+    let request: AbortController | null = null;
+    function refresh() {
+      request?.abort();
+      request = new AbortController();
+      void recheck(request.signal);
+    }
+    window.addEventListener('focus', refresh);
+    return () => { window.removeEventListener('focus', refresh); request?.abort(); };
+  }, [recheck]);
+
+  useEffect(() => {
+    function protect(event: BeforeUnloadEvent) {
+      if (!saving.current && !uncertain.current && content(current.current) === content(saved.current)) return;
+      event.preventDefault();
+      event.returnValue = '';
+    }
+    window.addEventListener('beforeunload', protect);
+    return () => window.removeEventListener('beforeunload', protect);
+  }, []);
+
+  function takeServerVersion() {
+    if (!conflict) return;
+    before.current = [];
+    setCanUndo(false);
+    acknowledge(conflict, current.current);
+  }
+
+  const safeDraft = checking || sourceFailed ? { ...draft, sources: [] } : draft;
+  return { draft: safeDraft, dirty, status, message, conflict, takeServerVersion, canUndo, checking, sourceFailed, needsCheck, composing, compose, edit, undo, save, recheck };
+}

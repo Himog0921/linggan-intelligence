@@ -1,5 +1,5 @@
-import { useState, type ReactNode } from 'react';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useRef, useState, type ReactNode } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ActionButton } from '../../shared/ActionButton';
 import { ActionFeedback } from '../../shared/ActionFeedback';
 import { InlineNotice } from '../../shared/InlineNotice';
@@ -9,6 +9,9 @@ import { authorOrUnknown, humanMoment } from '../../shared/formatting';
 import * as api from './api';
 import { covers, diagnoses, events, external, hooks, label, pct, performance, quantity, states, reason } from './model';
 import { Bookmark, Drawer, Frame, Judgment, Metrics, Moment, type Save } from './Notes';
+import { ResearchSection } from './ResearchSection';
+import { MaterialSection } from './Materials';
+import { CurrentWriting, PickWork, WritingSelectionBar } from './WritingEntry';
 import s from './Discovery.module.css';
 
 function Gallery({ note }: { note: api.Detail }) {
@@ -72,7 +75,6 @@ function Basis({ note }: { note: api.Detail }) {
       {plan?.stop && <small>停止原因 {reason(plan.stop)}</small>}</p>
     <h3>研究资格</h3>
     <p>单篇研究{eligibility(note.a)} · 评论清洗{eligibility(note.b)}。{note.automatic && '该主类满足单篇自动研究条件。'}
-      {note.automatic === false && note.a && '已有人登记单篇研究。'}
       {note.b === false && sample === '0' && '当前没有可用于清洗的评论样本。'}
       登记只记录意向，不改变主类。</p>
     <h3>可见领域</h3>
@@ -135,12 +137,16 @@ function Reading({ note }: { note: api.Detail }) {
   </>;
 }
 
-export function Original({ id, evaluation, save, feedback, close, lost, sync }: {
-  id: string; evaluation?: string; save: Save; feedback?: ReactNode; close: () => void;
-  lost: (error: Error) => void; sync: (note: api.Note) => void;
+export function Original({ id, domain, evaluation, save, feedback, close, lost, sync, openSource, openTopics, restoreReadingAt }: {
+  id: string; domain: string; evaluation?: string; save: Save; feedback?: ReactNode; close: () => void;
+  lost: (error: Error) => void; sync: (note: api.Note) => void; openSource: (profile: string) => void;
+  openTopics?: (profile: string, readingAt: number) => void; restoreReadingAt?: number;
 }) {
+  const client = useQueryClient();
+  const materialEscapeRef = useRef<(() => boolean) | null>(null);
+  const evidenceEscapeRef = useRef<(() => boolean) | null>(null);
   const query = useQuery({
-    queryKey: ['insights', 'detail', id, evaluation],
+    queryKey: ['insights', 'detail', id, domain, evaluation],
     queryFn: async ({ signal }) => {
       try { return await api.detail(id, evaluation, signal); }
       catch (error) { if (error instanceof Error && api.revoked(error)) lost(error); throw error; }
@@ -152,14 +158,25 @@ export function Original({ id, evaluation, save, feedback, close, lost, sync }: 
     mutationFn: api.research, networkMode: 'always',
     onSuccess: async (request, submitted) => {
       // The receipt is authoritative even if the follow-up detail read fails.
-      sync({ ...submitted, request });
-      const result = await query.refetch();
+      const actions = submitted.actions.map(name => {
+        if (name === 'request_research' || name === 'cancel_research') {
+          return request ? 'cancel_research' : 'request_research';
+        }
+        return name;
+      });
+      sync({ ...submitted, request, actions });
+      const [result] = await Promise.all([
+        query.refetch(),
+        client.invalidateQueries({ queryKey: ['insights', 'research-brief'],
+          predicate: item => item.queryKey[4] === submitted.ref && item.queryKey[3] === domain }),
+      ]);
       if (result.isSuccess && submitted.ref === result.data.ref) sync(result.data);
     },
     onError: error => { if (api.revoked(error)) lost(error); },
   });
   const research = note && !note.own && note.actions.includes(note.request ? 'cancel_research' : 'request_research');
-  return <Drawer title={note?.own ? '团队发布' : '原作'} source={note?.domainName} close={close} actions={note && <>
+  return <Drawer restoreTop={note ? restoreReadingAt : undefined} title={note?.own ? '团队发布' : '原作'} source={note?.domainName} close={close}
+    onEscape={() => materialEscapeRef.current?.() || evidenceEscapeRef.current?.() || false} actions={note && <>
     <Bookmark note={note} save={save}/>
     {research && <ActionButton size="compact" variant={note.request ? 'outline' : 'ink'} busy={action.isPending}
       disabled={query.isError || api.status(action.error) === 409} onClick={() => action.mutate(note)}>
@@ -174,12 +191,31 @@ export function Original({ id, evaluation, save, feedback, close, lost, sync }: 
       }}>刷新核对</ActionButton>}>
       {api.failure(action.error)}
     </ActionFeedback></div>}
-    {note?.request && !note.own && <ActionFeedback state="accepted">已登记，精研开放后处理</ActionFeedback>}
-    {action.isSuccess && action.variables.request && !note?.request && <ActionFeedback state="applied">已撤回本人的研究登记</ActionFeedback>}
     <LoadingState phase={query.isPending ? 'initial' : query.isError ? 'stale_error' : 'ready'}
       subject="原作" error={api.failure(query.error)} retainsOld={!!note}
       action={<ActionButton onClick={() => void query.refetch()}>重试</ActionButton>}>
-      {note && <Reading note={note}/>}
+      {note && <>
+        <Reading note={note}/>
+        <CurrentWriting/>
+        {!query.isError && <PickWork note={note}/>}
+        <WritingSelectionBar insideOriginal/>
+        {openTopics && <ActionButton onClick={event => {
+          const reading = event.currentTarget.closest('.' + s.content);
+          openTopics(note.ref, reading?.scrollTop ?? 0);
+        }}>查看相关选题 <IntelligenceIcon name="next" size={16}/></ActionButton>}
+        {action.isSuccess && action.data && note.request === action.data &&
+          <ActionFeedback state="accepted">已登记研究</ActionFeedback>}
+        {action.isSuccess && action.variables.request && !note.request &&
+          <ActionFeedback state="applied">已撤回本人的研究登记</ActionFeedback>}
+        {!note.own && <ResearchSection domain={domain} note={note} lost={lost} openSource={openSource}
+          recheckOriginal={async () => {
+            const result = await query.refetch({ cancelRefetch: false });
+            if (result.isSuccess) sync(result.data);
+            return result;
+          }} evidenceEscapeRef={evidenceEscapeRef}/>}
+        {!note.own && <MaterialSection domain={note.domain} profile={note.ref} lost={lost} openSource={openSource}
+          escapeRef={materialEscapeRef}/>}
+      </>}
     </LoadingState>
   </Drawer>;
 }

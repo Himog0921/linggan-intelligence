@@ -397,7 +397,11 @@ export default function App() {
   const sendCollection = useCallback(async payload => {
     const result = await sendToTab(tabId, payload);
     if (!result?.success) throw new Error(result?.message || '页面未能启动采集，请刷新后重试。');
-    if (result.state === 'page_read_completed') {
+    if (payload.action === LINGGAN_RUNTIME_ACTION.START_BATCH_CONTENT && result.state === 'page_read_partial') {
+      setProgressVisible(false);
+      loadStats();
+      showNotice(result.message, 'warning');
+    } else if (result.state === 'page_read_completed') {
       setProgressVisible(false);
       loadStats();
       const rejected = [result.delivery, result.mediaDelivery, result.replyDelivery]
@@ -582,7 +586,7 @@ export default function App() {
           topByLikes: settings.topByLikes,
           searchFilters: settings.searchFilters,
         });
-        if (result.state === 'page_read_completed') return;
+        if (result.state === 'page_read_completed' || result.state === 'page_read_partial') return;
         setProgressVisible(true);
         setProgressCurrent(0);
         setProgressTotal(settings.count);

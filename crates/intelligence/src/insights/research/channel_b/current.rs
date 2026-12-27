@@ -1,0 +1,134 @@
+use crate::{
+    ai_foundation::comment_understanding::ParentContext,
+    comment_cleaning::{CLEANER_VERSION, CleanComment, clean},
+    research_text::content_hash,
+};
+use serde_json::Value;
+use sqlx::{Postgres, Row, Transaction, postgres::PgRow};
+use uuid::Uuid;
+
+use super::super::source::{context_version, observation_version};
+
+pub(super) struct Need {
+    pub id: Uuid,
+    pub domain: Uuid,
+    pub work: Uuid,
+    pub key: String,
+    pub source: Uuid,
+    pub basis: String,
+    pub context: String,
+    pub(super) detail: Value,
+    pub truncations: u32,
+}
+
+impl Need {
+    pub fn from_row(row: PgRow) -> sqlx::Result<Self> {
+        let detail: Value = row.try_get("detail")?;
+        Ok(Self {
+            id: row.try_get("need_ref")?,
+            domain: row.try_get("domain_ref")?,
+            work: row.try_get("work_ref")?,
+            key: row.try_get("target_key")?,
+            source: row.try_get("source_ref")?,
+            basis: row.try_get("input_basis")?,
+            context: row.try_get("context_basis")?,
+            detail,
+            truncations: row
+                .try_get::<i64, _>("truncations")?
+                .try_into()
+                .unwrap_or(u32::MAX),
+        })
+    }
+}
+
+pub(super) struct Observation {
+    pub raw: String,
+    pub cleaned: CleanComment,
+    pub speaker: Option<String>,
+    pub parent_key: Option<String>,
+    pub parent: Option<CleanComment>,
+    pub is_reply: bool,
+    pub thread: String,
+}
+
+impl Observation {
+    pub fn comment_context(&self) -> ParentContext {
+        match (self.cleaned.state.as_str(), &self.parent) {
+            ("context", Some(parent)) => ParentContext::Available {
+                research_text: parent.text.clone(),
+            },
+            ("context", None) => ParentContext::Unavailable,
+            _ => ParentContext::None,
+        }
+    }
+}
+
+/// Re-read the P11 source gate and match the current body, author and required
+/// direct context to the need. The historical Core is never part of this gate.
+pub(super) async fn observe_in(
+    tx: &mut Transaction<'_, Postgres>,
+    need: &Need,
+) -> sqlx::Result<Option<Observation>> {
+    let row = sqlx::query(include_str!("../schedule/comment_source.sql"))
+        .bind(need.work)
+        .bind(&need.key)
+        .fetch_optional(&mut **tx)
+        .await?;
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    let source: Uuid = row.try_get("material_ref")?;
+    let raw: Option<String> = row.try_get("raw_text")?;
+    let Some(raw) = raw.filter(|raw| source == need.source && !raw.contains(['█', '�'])) else {
+        return Ok(None);
+    };
+    let raw_digest = content_hash(&raw);
+    let version = observation_version("comment", source, &raw_digest);
+    let cleaned = clean(&raw);
+    let speaker: Option<String> = row.try_get("speaker")?;
+    let speaker_key = speaker
+        .as_ref()
+        .map(|speaker| content_hash(&serde_json::json!([need.work, speaker]).to_string()));
+    if !matches!(cleaned.state.as_str(), "direct" | "context")
+        || need.detail["cleaner_version"] != CLEANER_VERSION
+        || need.detail["clean_state"] != cleaned.state
+        || need.detail["source_version"] != version
+        || need.detail["research_text_digest"] != content_hash(&cleaned.text)
+        || need.detail["speaker_key"] != serde_json::json!(speaker_key)
+    {
+        return Ok(None);
+    }
+    let thread: String = row.try_get("root_comment_external_id")?;
+    let is_reply: bool = row.try_get("is_reply")?;
+    let parent_key: Option<String> = row.try_get("parent_key")?;
+    let parent_raw: Option<String> = row.try_get("parent_text")?;
+    let parent = parent_raw
+        .as_deref()
+        .filter(|raw| !raw.contains(['█', '�']))
+        .map(clean)
+        .filter(|cleaned| matches!(cleaned.state.as_str(), "direct" | "context"));
+
+    if need.detail["context"]["type"] == "parent" {
+        let parent_speaker: Option<String> = row.try_get("parent_speaker")?;
+        let adequate = parent_key
+            .as_ref()
+            .zip(parent_raw.as_ref())
+            .is_some_and(|(key, raw)| {
+                parent.is_some()
+                    && context_version(key, raw, parent_speaker.as_deref().unwrap_or_default())
+                        == need.context
+            });
+        if !adequate {
+            return Ok(None);
+        }
+    }
+    Ok(Some(Observation {
+        raw,
+        cleaned,
+        speaker,
+        parent_key,
+        parent,
+        is_reply,
+        thread,
+    }))
+}

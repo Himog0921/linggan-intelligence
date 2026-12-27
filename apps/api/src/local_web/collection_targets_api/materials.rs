@@ -1,13 +1,13 @@
-use super::{LocalWebState, local_read_json_error};
+use super::LocalWebState;
+use super::inspection::{respond, unavailable};
 use axum::{
-    Json, Router,
+    Router,
     extract::{Path, Query, State},
-    http::StatusCode,
-    response::{IntoResponse, Response},
+    response::Response,
     routing::get,
 };
 use linggan_evidence::target_inspection::{self as inspection, Error, Scope};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use uuid::Uuid;
 
 pub(super) fn routes() -> Router<LocalWebState> {
@@ -47,25 +47,7 @@ impl Params {
         })
     }
 }
-fn respond<T: Serialize>(result: Result<T, Error>) -> Response {
-    match result {
-        Ok(value) => Json(value).into_response(),
-        Err(Error::Invalid(code)) => local_read_json_error(StatusCode::BAD_REQUEST, code),
-        Err(Error::NotFound) => {
-            local_read_json_error(StatusCode::NOT_FOUND, "target_inspection_not_found")
-        }
-        Err(Error::Scope) => {
-            local_read_json_error(StatusCode::FORBIDDEN, "target_inspection_scope_unavailable")
-        }
-        Err(Error::Database(_) | Error::Material | Error::Acquisition(_)) => unavailable(),
-    }
-}
-fn unavailable() -> Response {
-    local_read_json_error(
-        StatusCode::SERVICE_UNAVAILABLE,
-        "target_inspection_unavailable",
-    )
-}
+
 async fn related(
     State(state): State<LocalWebState>,
     Path((target, work)): Path<(Uuid, Uuid)>,

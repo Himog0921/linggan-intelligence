@@ -85,6 +85,8 @@ mod offline_preview_tests;
 mod ops;
 mod ops_api;
 mod insights_api;
+#[cfg(test)]
+mod insights_research_tests;
 mod ops_auth;
 #[cfg(test)]
 mod ops_auth_tests;
@@ -258,7 +260,10 @@ fn router_with_public_access(
 pub async fn serve() -> Result<(), std::io::Error> {
     let database = configured_database_state().await;
     // 单次采集（含评论深采）由本服务自己推进，不依赖巡查 worker（Mog 2026-10-23）。
-    if let Some(connected) = database.database() {
+    // A second, local web process can serve the same database without advancing collection jobs.
+    if std::env::var("LINGGAN_WEB_ONLY").as_deref() != Ok("1")
+        && let Some(connected) = database.database()
+    {
         collection_run_api::spawn_run_advancer(connected.clone());
     }
     let application = router_with_public_access(

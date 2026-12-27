@@ -9,7 +9,7 @@ import {
   buildXhsAttachedCommentResult,
   publicCommentCountFromXhsNote,
 } from '../src/linggan/localExecutionSupport.js';
-import { BatchNoteController } from '../src/platforms/xhs/batchController.js';
+import { BatchCommentController, BatchNoteController } from '../src/platforms/xhs/batchController.js';
 import { buildDiscoveryPlan } from '../src/platforms/xhs/noteCollector.js';
 import { buildXhsDetailCaptureReceipt } from '../src/platforms/xhs/captureReceipt.js';
 import { createCommentTaskController } from '../src/content/commentTaskController.js';
@@ -381,4 +381,35 @@ test('page bridge replies and media candidates are bound to the active request a
   assert.match(mediaRuntime, /allowedMediaCandidateUri\(response\.url \|\| candidate\)/);
   assert.match(background, /normalizeCandidate: normalizeMediaCandidateUri/);
   assert.match(background, /mediaUploadUnitsForRecord\(record\)/);
+});
+
+test('XHS resume checkpoints distinguish unknown expected counts from measured zero', () => {
+  const results = [
+    { noteId: 'unknown', collectionReceipt: { expectedCount: null } },
+    { noteId: 'failed', error: '详情读取失败' },
+    { noteId: 'empty', collectionReceipt: { expectedCount: 0 } },
+    { noteId: 'known', collectionReceipt: { expectedCount: 6 } },
+  ];
+  const { resumeCheckpoint } = buildXhsBatchCommentsProgressPatch({
+    noteList: results.map(({ noteId }) => ({ noteId })), results, processedCount: results.length,
+  });
+  assert.deepEqual(resumeCheckpoint.resultStatuses.map(row => row.expectedComments), [null, null, 0, 6]);
+});
+
+test('note and comment batches report the active item and phase across pause and resume', () => {
+  for (const Controller of [BatchNoteController, BatchCommentController]) {
+    const batch = new Controller();
+    const events = [];
+    batch.isRunning = true;
+    batch.noteList.push({ noteId: 'first' }, { noteId: 'second' });
+    batch.currentIndex = 1;
+    batch.onStateChange = event => events.push(event);
+    batch.pause();
+    batch.resume();
+    const progress = { taskType: batch.type, current: 1, total: 2, message: '' };
+    assert.deepEqual(events, [
+      { ...progress, taskState: 'paused', status: 'paused', phase: 'pause' },
+      { ...progress, taskState: 'running', status: 'running', phase: 'resume' },
+    ]);
+  }
 });
