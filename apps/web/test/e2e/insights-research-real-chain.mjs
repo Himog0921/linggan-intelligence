@@ -239,7 +239,10 @@ async function proof() {
   assert.equal((await page.request.get(evidencePath(firstRef, beforeWithdrawal.brief_revision))).status(), 404);
   assert.equal((await page.request.get(evidencePath(secondRef, beforeWithdrawal.brief_revision))).status(), 409);
   await button(dialog, '刷新研究').click();
-  await dialog.getByText(math, { exact: true }).waitFor({ state: 'detached' });
+  // Both the initial and revised suggestions can have the same title until refresh.
+  const withdrawnTitles = dialog.getByText(math, { exact: true });
+  await withdrawnTitles.first().waitFor({ state: 'detached' });
+  assert.equal(await withdrawnTitles.count(), 0);
   await check(dialog, oral, second);
   assert.ok(!(await dialog.innerText()).includes('未动笔'));
   await shot(page, '04-withdraw');

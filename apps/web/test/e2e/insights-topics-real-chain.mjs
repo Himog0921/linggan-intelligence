@@ -39,7 +39,7 @@ async function capture(page, name) {
   await page.screenshot({ path: join(out, name + '.png') });
 }
 async function draft(page) {
-  await button(page, '打开个人组合').click();
+  await button(page, '选讲法开写案').click();
   await page.getByRole('button', { name: /^选用讲法《/ }).first().click();
   await button(page, '保存个人组合').waitFor();
 }
