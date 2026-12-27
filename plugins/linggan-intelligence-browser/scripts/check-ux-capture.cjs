@@ -42,8 +42,8 @@ async function check() {
     });
     const worker = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker');
     const extension = 'chrome-extension://' + new URL(worker.url()).host;
-    const popup = await ctx.newPage();
-    await popup.addInitScript(() => {
+    const sidePanelPopup = await ctx.newPage();
+    await sidePanelPopup.addInitScript(() => {
       const realQuery = chrome.tabs.query.bind(chrome.tabs);
       chrome.tabs.query = async (query) => (await realQuery(query)).map(tab => ({ ...tab, windowId: 123 }));
       chrome.sidePanel.open = (options) => {
@@ -56,13 +56,13 @@ async function check() {
       };
       window.close = () => {};
     });
-    await popup.goto(extension + '/popup.html');
-    const openSidePanel = popup.getByRole('button', { name: '打开常驻侧边栏工作台' });
+    await sidePanelPopup.goto(extension + '/popup.html');
+    const openSidePanel = sidePanelPopup.getByRole('button', { name: '打开常驻侧边栏工作台' });
     await openSidePanel.click();
-    await popup.waitForFunction(() => document.body.dataset.sidePanelOpen);
-    assert.deepEqual(await popup.locator('body').evaluate(el => JSON.parse(el.dataset.sidePanelOpen)),
+    await sidePanelPopup.waitForFunction(() => document.body.dataset.sidePanelOpen);
+    assert.deepEqual(await sidePanelPopup.locator('body').evaluate(el => JSON.parse(el.dataset.sidePanelOpen)),
       { options: { windowId: 123 }, active: true });
-    await popup.close();
+    await sidePanelPopup.close();
     console.log('PASS 弹窗点击直接使用当前窗口打开侧边栏');
 
     let site = ctx.pages()[0];
