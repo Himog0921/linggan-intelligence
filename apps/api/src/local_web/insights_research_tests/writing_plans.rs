@@ -102,10 +102,8 @@ async fn research_contract_writing_plan_privacy_versioning_and_withdrawal() {
     assert_eq!(made["sources"][0]["text"], FIRST);
     assert_eq!(made["sources"][0]["editorial_use"], "保留记录并列观察");
     assert_eq!(made["sources"][1]["title"], TITLE);
-    assert_eq!(
-        made["sources"][1]["editorial_use"],
-        "标题先说眼下的困难，再问长期变化。"
-    );
+    // The fixture labels construction as research_interpretation, not editorial_suggestion.
+    assert_eq!(made["sources"][1]["editorial_use"], Value::Null);
     assert_eq!(made["sources"][2]["text"], FIRST);
     assert_eq!(made["sources"][2]["title"], TITLE);
     let manual_evidence = &made["sources"][0]["evidence"][0];
