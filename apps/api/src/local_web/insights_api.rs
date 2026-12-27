@@ -242,6 +242,13 @@ async fn authenticate(State(state): State<LocalWebState>, mut req: Request, next
     let v = viewer(&state, req.headers(), verified.as_ref()).await?;
     req.extensions_mut().insert(v);
     let response = next.run(req).await;
+    if response
+        .extensions()
+        .get::<writing_plans::BindingErrorResponse>()
+        .is_some()
+    {
+        return Ok(response);
+    }
     // Path, query and JSON extractor rejections otherwise echo the raw input
     // as plain text and skip the public discovery error contract.
     if matches!(

@@ -482,6 +482,14 @@ async fn g1_16_g1_18_mixed_batch_preserves_visible_unmapped_and_hides_withdrawn_
         owner_items["plan"]["work_ref"]["evaluation_ref"],
         json!(pinned)
     );
+    let historical = &owner_items["plan"]["pinned_summary"];
+    assert_eq!(historical["work_ref"]["evaluation_ref"], json!(pinned));
+    assert_ne!(
+        historical["evaluation"]["evaluated_at"],
+        owner_items["plan"]["evaluation"]["evaluated_at"]
+    );
+    assert!(historical["study_preview"]["short_action"].is_null());
+    assert!(owner_items["corpus"].get("pinned_summary").is_none());
     assert!(!items.contains_key("plan"));
     assert_eq!(
         items["corpus"]["study_preview"]["short_action"],

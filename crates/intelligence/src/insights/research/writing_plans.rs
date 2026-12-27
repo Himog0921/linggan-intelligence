@@ -1,10 +1,12 @@
 //! Member-owned working documents with live, separately authorized source projections.
 mod document;
+mod pins;
 mod sources;
 
 use super::read::ReadError;
 use crate::{insights::discovery::Viewer, research_text::content_hash};
 use document::Document;
+use pins::{Bindings, ExpressionPin};
 use serde::{Deserialize, Serialize};
 use sqlx::{PgConnection, Row, postgres::PgRow, types::Json};
 use uuid::Uuid;
@@ -25,6 +27,8 @@ pub struct Create {
     domain_ref: Uuid,
     title: String,
     document: Document,
+    #[serde(default, deserialize_with = "pins::deserialize")]
+    expression_pins: Option<Vec<ExpressionPin>>,
 }
 
 #[derive(Deserialize)]
@@ -33,6 +37,8 @@ pub struct Save {
     expected_revision: i32,
     title: String,
     document: Document,
+    #[serde(default, deserialize_with = "pins::deserialize")]
+    expression_pins: Option<Vec<ExpressionPin>>,
 }
 
 #[derive(Serialize)]
@@ -56,6 +62,7 @@ pub struct Detail {
     summary: Summary,
     document: Document,
     sources: Vec<Resolved>,
+    expression_pins: Vec<ExpressionPin>,
 }
 
 #[derive(Serialize)]
@@ -71,6 +78,14 @@ struct Resolved {
     editorial_use: Option<String>,
     limits: Option<String>,
     expression_only: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    expression_asset: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    newer_expression_pin: Option<ExpressionPin>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    newer_editorial_use: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    current_evaluation_ref: Option<Uuid>,
 }
 
 impl Resolved {
@@ -86,6 +101,10 @@ impl Resolved {
             editorial_use: None,
             limits: None,
             expression_only: false,
+            expression_asset: None,
+            newer_expression_pin: None,
+            newer_editorial_use: None,
+            current_evaluation_ref: None,
         }
     }
 
@@ -102,7 +121,7 @@ impl Resolved {
     }
 
     fn can_link_paragraph(&self) -> bool {
-        !self.unavailable()
+        !self.unavailable() && !self.expression_only
     }
 }
 
@@ -161,7 +180,7 @@ pub async fn list(viewer: &Viewer, input: Search) -> Result<Page> {
 
 macro_rules! fields {
     () => {
-        r#"plan_ref,domain_ref,revision,title,document,
+        r#"plan_ref,domain_ref,revision,title,document,expression_pins,
            to_char(updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS updated_at"#
     };
 }
@@ -181,15 +200,36 @@ macro_rules! lookup {
 struct Stored {
     summary: Summary,
     document: Document,
+    expression_pins: Vec<ExpressionPin>,
 }
 
 impl Stored {
+    fn bindings(&self) -> Bindings<'_> {
+        Bindings {
+            document: &self.document,
+            pins: &self.expression_pins,
+        }
+    }
+
+    async fn resolve(&self, conn: &mut PgConnection, viewer: &Viewer) -> Result<Vec<Resolved>> {
+        let bindings = self.bindings();
+        sources::resolve(
+            conn,
+            viewer,
+            self.summary.domain_ref,
+            bindings,
+            Some(bindings),
+        )
+        .await
+    }
+
     fn detail(mut self, sources: Vec<Resolved>) -> Detail {
         self.document.redact(&sources);
         Detail {
             summary: self.summary,
             document: self.document,
             sources,
+            expression_pins: self.expression_pins,
         }
     }
 }
@@ -207,7 +247,12 @@ fn summary(row: &PgRow) -> sqlx::Result<Summary> {
 fn stored(row: PgRow) -> sqlx::Result<Stored> {
     let summary = summary(&row)?;
     let Json(document) = row.try_get("document")?;
-    Ok(Stored { summary, document })
+    let pins: Option<Json<Vec<ExpressionPin>>> = row.try_get("expression_pins")?;
+    Ok(Stored {
+        summary,
+        document,
+        expression_pins: pins.map(|Json(pins)| pins).unwrap_or_default(),
+    })
 }
 
 async fn find(
@@ -239,14 +284,7 @@ pub async fn get(viewer: &Viewer, plan: Uuid) -> Result<Detail> {
     let prior = find(&mut tx, viewer, plan, false)
         .await?
         .ok_or(ReadError::NotVisible)?;
-    let resolved = sources::resolve(
-        &mut tx,
-        viewer,
-        prior.summary.domain_ref,
-        &prior.document,
-        Some(&prior.document),
-    )
-    .await?;
+    let resolved = prior.resolve(&mut tx, viewer).await?;
     tx.commit().await?;
     Ok(prior.detail(resolved))
 }
@@ -260,12 +298,19 @@ pub async fn create(viewer: &Viewer, mut input: Create) -> Result<Detail> {
     if let Some(prior) = find(&mut tx, viewer, input.plan_ref, false).await? {
         return existing(tx, viewer, prior, input.domain_ref).await;
     }
-    let resolved =
-        sources::resolve(&mut tx, viewer, input.domain_ref, &input.document, None).await?;
-    input.document.check_links(None, &resolved)?;
+    let expression_pins = pins::prepare(&input.document, input.expression_pins, None)?;
+    let bindings = Bindings {
+        document: &input.document,
+        pins: &expression_pins,
+    };
+    let resolved = sources::resolve(&mut tx, viewer, input.domain_ref, bindings, None).await?;
+    pins::check(bindings, None, &resolved)?;
+    input
+        .document
+        .check_links(None, &resolved, &expression_pins)?;
     let inserted = sqlx::query(concat!(
-        "INSERT INTO insights_personal_writing_plan(plan_ref,owner_member_ref,domain_ref,title,document)
-         VALUES($1,$2,$3,$4,$5) ON CONFLICT(plan_ref) DO NOTHING RETURNING ",
+        "INSERT INTO insights_personal_writing_plan(plan_ref,owner_member_ref,domain_ref,title,document,expression_pins)
+         VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(plan_ref) DO NOTHING RETURNING ",
         fields!(),
     ))
     .bind(input.plan_ref)
@@ -273,6 +318,7 @@ pub async fn create(viewer: &Viewer, mut input: Create) -> Result<Detail> {
     .bind(input.domain_ref)
     .bind(input.title)
     .bind(Json(&input.document))
+    .bind((!expression_pins.is_empty()).then_some(Json(&expression_pins)))
     .fetch_optional(&mut *tx)
     .await?;
     let Some(row) = inserted else {
@@ -295,14 +341,7 @@ async fn existing(
     if prior.summary.domain_ref != domain {
         return Err(ReadError::VersionChanged);
     }
-    let resolved = sources::resolve(
-        &mut tx,
-        viewer,
-        domain,
-        &prior.document,
-        Some(&prior.document),
-    )
-    .await?;
+    let resolved = prior.resolve(&mut tx, viewer).await?;
     tx.commit().await?;
     Ok(prior.detail(resolved))
 }
@@ -316,35 +355,38 @@ pub async fn put(viewer: &Viewer, plan: Uuid, mut input: Save) -> Result<Detail>
         .await?
         .ok_or(ReadError::NotVisible)?;
     if prior.summary.revision != input.expected_revision {
-        return Err(ReadError::VersionChanged);
+        return Err(ReadError::WritingVersionChanged {
+            current_revision: prior.summary.revision,
+        });
     }
     let domain = prior.summary.domain_ref;
-    let previous = sources::resolve(
-        &mut tx,
-        viewer,
-        domain,
-        &prior.document,
-        Some(&prior.document),
-    )
-    .await?;
-    let resolved = sources::resolve(
-        &mut tx,
-        viewer,
-        domain,
-        &input.document,
-        Some(&prior.document),
-    )
-    .await?;
-    input
-        .document
-        .check_links(Some((&prior.document, &previous)), &resolved)?;
-    if prior.document == input.document && prior.summary.title == input.title {
+    let previous = prior.bindings();
+    let expression_pins = pins::prepare(&input.document, input.expression_pins, Some(previous))?;
+    let bindings = Bindings {
+        document: &input.document,
+        pins: &expression_pins,
+    };
+    let previous_sources = prior.resolve(&mut tx, viewer).await?;
+    let resolved = sources::resolve(&mut tx, viewer, domain, bindings, Some(previous)).await?;
+    pins::check(bindings, Some(previous), &resolved)?;
+    input.document.check_links(
+        Some((previous, &previous_sources)),
+        &resolved,
+        &expression_pins,
+    )?;
+    if !input.document.valid(&input.title) {
+        return Err(ReadError::Invalid);
+    }
+    if prior.document == input.document
+        && prior.summary.title == input.title
+        && prior.expression_pins == expression_pins
+    {
         tx.commit().await?;
         return Ok(prior.detail(resolved));
     }
     let row = sqlx::query(concat!(
         "UPDATE insights_personal_writing_plan
-         SET revision=revision+1,title=$4,document=$5,updated_at=scope_001_now()
+         SET revision=revision+1,title=$4,document=$5,expression_pins=$6,updated_at=scope_001_now()
          WHERE plan_ref=$1 AND owner_member_ref=$2 AND revision=$3 RETURNING ",
         fields!(),
     ))
@@ -353,6 +395,7 @@ pub async fn put(viewer: &Viewer, plan: Uuid, mut input: Save) -> Result<Detail>
     .bind(input.expected_revision)
     .bind(input.title)
     .bind(Json(&input.document))
+    .bind((!expression_pins.is_empty()).then_some(Json(&expression_pins)))
     .fetch_optional(&mut *tx)
     .await?
     .ok_or(ReadError::VersionChanged)?;

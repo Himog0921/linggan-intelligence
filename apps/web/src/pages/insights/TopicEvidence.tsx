@@ -11,7 +11,7 @@ const relations = {
   root: '独立评论', direct: '已核对直接回复', thread_only: '同一讨论串，回复关系待核',
   waiting: '上文待补，回复关系待核', unknown: '回复关系待核',
 };
-export function EvidenceCard({ evidence, openSource }: { evidence: TopicEvidence; openSource: (ref: string) => void }) {
+export function EvidenceCard({ evidence, openSource }: { evidence: TopicEvidence; openSource?: (ref: string) => void }) {
   const { context, image, profile, quote, text, sourceVersion, observedAt, occurredAt } = evidence;
   return <div className={s.evidence}>
     <span className={s.badge}>{roles[evidence.role]}</span>
@@ -36,7 +36,7 @@ export function EvidenceCard({ evidence, openSource }: { evidence: TopicEvidence
       {observedAt && <> · 记录 <Moment at={observedAt}/></>}
       {occurredAt && <> · 发生 <Moment at={occurredAt}/></>}
     </p>}
-    {profile && <ActionButton size="compact" variant="quiet" onClick={() => openSource(profile)}>
+    {profile && openSource && <ActionButton size="compact" variant="quiet" onClick={() => openSource(profile)}>
       查看来源原作 <IntelligenceIcon name="next" size={16}/>
     </ActionButton>}
   </div>;

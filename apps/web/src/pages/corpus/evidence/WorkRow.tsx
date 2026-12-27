@@ -1,3 +1,4 @@
+import { CorpusMark } from './CorpusJudgment';
 import type { MouseEvent } from 'react';
 import { CoverPreview } from './Media';
 import { compactAvailability, compactMoment, materialAvailability, metricReading, publishedCopy, workTitle, ENGAGEMENT_KINDS } from './evidencePresent';
@@ -56,7 +57,10 @@ export function ResearchRow({ item, selected, tabStop, canCheck, checked, onSele
     <article className={styles.article}>
       <CoverPreview title={workTitle(item)} url={item.media.coverUrl} thumbnailUrl={item.media.coverThumbnailUrl ?? null} state={item.media.coverState} />
       <div className={styles.identity}>
-        <h2 className={styles.title}><SelectTitle item={item} selected={selected} tabStop={tabStop} /></h2>
+        <div className={styles.title}>
+          <CorpusMark item={item}/>
+          <h2 className={styles.heading}><SelectTitle item={item} selected={selected} tabStop={tabStop} /></h2>
+        </div>
         <QuoteBlock fragment={item.fragment} />
         <div className={styles.meta}><AuthorFact item={item} />
           {/* 窄屏整列隐藏时，发布时间回到作者行，不随侧栏一起消失。 */}
@@ -93,7 +97,7 @@ export function TableRow({ item, selected, tabStop, canCheck, checked, onSelect,
   return <tr className={styles.tableRow} data-selected={selected} data-checked={canCheck && checked}
     data-work-ref={item.ref} onClick={() => onSelect(item)}>
     {canCheck ? <td className={styles.checkCell}><CheckBox item={item} checked={checked} onCheck={onCheck} /></td> : null}
-    <td className={styles.workCell}><SelectTitle item={item} selected={selected} tabStop={tabStop} /></td>
+    <td className={styles.workCell}><div className={styles.title}><CorpusMark item={item}/><SelectTitle item={item} selected={selected} tabStop={tabStop} /></div></td>
     <td><AuthorFact item={item} /></td>
     <td><div className={styles.materialCell}><span title={availability.join('；')}>{compactAvailability(availability)}</span></div></td>
     {ENGAGEMENT_KINDS.map(([kind,label]) =>

@@ -306,3 +306,44 @@ describe('接口只被访问一次', () => {
     expect(listCalls()).toHaveLength(1);
   });
 });
+
+it('清单、表格和封面共用同次判定，切换时保留多选，研读区独立展示平台、样本和命中并取原话', async () => {
+  pageRoutes(kit);
+  kit.route('GET', '/api/local/auth/session', ok({ member: { ref: workRef(78), role: 'member' } }));
+  kit.route('POST', '/api/insights/work-summaries', ok({ domain_ref: DOMAIN, items: {
+    [workRef(1)]: {
+      state: 'mapped',
+      work_ref: { profile_ref: workRef(51), evaluation_ref: workRef(52), origin_domain_ref: DOMAIN, identity_state: 'external', allowed_use: 'content' },
+      evaluation: { rule_revision_ref: 'v1', evaluated_at: '2026-12-10T01:00:00Z', reason_codes: [], featured: true, external_tier: 'high_discussion' },
+      comment_check: { state: 'CHECKED_CLEAN', platform_count: '140', sampled_count: '30', matched_count: '4' },
+      study_preview: { state: 'unavailable' }, my_state: { bookmarked: false },
+    },
+  } }));
+  kit.route('GET', '/api/insights/materials', ok({ coverage: null, next_cursor: null, items: [{
+    material_ref: workRef(53), revision_ref: workRef(54), profile_ref: workRef(51), domain_ref: DOMAIN,
+    material_kind: 'quote', statement: '交接的时间', relation_state: 'unknown', bookmarked: false, counter: false,
+    quotes: [{ evidence_ref: workRef(55), quote: '提前一站才接到人', context: '下班换乘',
+      evidence: { evidence_ref: workRef(55), profile_ref: workRef(51), role: 'support', quote: '提前一站才接到人',
+        context: { state: 'direct', parent_quote: '下班是在哪里交接的？' } } }], uses: [],
+  }] }));
+  const view = await opened();
+  await view.user.click(screen.getByRole('button', { name: '选择' }));
+  await view.user.click(screen.getAllByRole('checkbox', { name: /^勾选作品：/ })[0]!);
+  for (const layout of ['表格', '封面', '研读']) {
+    await view.user.click(screen.getByRole('button', { name: layout }));
+    expect(view.container.querySelector('[data-work-ref="' + workRef(1) + '"]')).toHaveTextContent('平台高评');
+    expect(screen.getByRole('group', { name: '批量操作' })).toHaveTextContent('已选 1 篇');
+  }
+  expect(kit.of('POST', '/api/insights/work-summaries')).toHaveLength(1);
+  await view.user.click(screen.getByText(/判定与取材/));
+  expect(screen.getByText('平台总评 140 · 可用样本 30 · 命中诱发特征 4')).toBeVisible();
+  expect(screen.getByText(/命中 \/ 可用样本 4 \/ 30/)).toBeVisible();
+  expect(kit.of('GET', '/api/insights/materials')).toHaveLength(0);
+  await view.user.click(screen.getByRole('button', { name: '可取原话' }));
+  expect((await screen.findAllByText('提前一站才接到人'))[0]).toBeVisible();
+  await view.user.click(screen.getByText('核对原发言'));
+  expect(screen.getByText('下班是在哪里交接的？')).toBeVisible();
+  await view.user.click(screen.getByRole('button', { name: '取这一句' }));
+  expect(screen.getByText('选择写案 · 1 项')).toBeVisible();
+  expect(kit.calls.filter(call => call.method !== 'GET').map(call => call.path)).toEqual(['/api/insights/work-summaries']);
+});

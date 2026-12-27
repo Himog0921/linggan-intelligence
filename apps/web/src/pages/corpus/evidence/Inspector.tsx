@@ -1,3 +1,4 @@
+import { ExternalResearch } from './CorpusJudgment';
 import { IntelligenceIcon } from '../../../shared/IntelligenceIcon';
 import { useQuery } from '@tanstack/react-query';
 import { fetchDossier } from './dossierApi';
@@ -264,14 +265,14 @@ export function Inspector(props: InspectorProps) {
           <div className={styles.workActions}>
             <Engagement engagement={work.display.engagement} />
             <div className={styles.researchAction}>
-              <InspectorResearchAction
+              <ExternalResearch item={work}><InspectorResearchAction
                 key={`research:${domain}:${work.ref}`}
                 domain={domain}
                 work={work.ref}
                 revision={dossier?.revision}
                 asOf={dossier?.asOf}
                 onSubmitted={() => onTab('dossier')}
-              />
+              /></ExternalResearch>
               {tab === 'dossier' && dossier?.materials.some(material => ['body', 'image', 'audio'].includes(material.kind)
                 && material.sourceState === 'present' && material.blocks.length > 0)
                 ? <EvidenceTemplateAction key={`template:${domain}:${work.ref}`} domainRef={domain} workRef={work.ref} materialRevision={dossier.materialRevision} hasAuthorBody={dossier.materials.some(material => material.kind === 'body' && material.sourceState === 'present' && material.blocks.length > 0)} /> : null}

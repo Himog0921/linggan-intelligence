@@ -1,5 +1,5 @@
 {
-  "fingerprint": "505158e3d212df5a817aa3e5170e9883518f952d5a6973454bba39db1e022389",
+  "fingerprint": "d9b08c0fb8941c2750329bcd59df66a143ac9fd879eb1d30da6fac7e465439ad",
   "inputs": [
     {
       "path": "apps/web/design-system/compositionReview/CompositionReview.jsx",
@@ -355,7 +355,7 @@
     },
     {
       "path": "apps/web/src/pages/corpus/evidence/EvidencePage.tsx",
-      "sha256": "95c5bcde51ac967d2cbb0c595a4cb8a3a8b05cf39fd483934aeead547406e15b"
+      "sha256": "6f05c58d234124a02dae2aac91e48a7a70d301ca9be87f15635fa9b45a4afce3"
     },
     {
       "path": "apps/web/src/pages/corpus/evidence/InspectorToolIcon.tsx",
@@ -371,11 +371,11 @@
     },
     {
       "path": "apps/web/src/pages/insights/DiscoveryPage.tsx",
-      "sha256": "7152f04f864f97641337b712a23e25168b9e2c4c9c8d286af060254c87d3de99"
+      "sha256": "56fed721fc3465e4d57db0031c75e89a80c227eea2748f9c696e29e93c7d9287"
     },
     {
       "path": "apps/web/src/pages/insights/Filters.tsx",
-      "sha256": "bf9254e923449b2a8812cdb1f88472d337ae72298098848202bc7d58d7fec155"
+      "sha256": "ce2f545a3dd68a3ba490bb2e9388fefefee78c0b20f40ec1282b7d4dbe59775f"
     },
     {
       "path": "apps/web/src/pages/login/LoginPage.tsx",
@@ -387,11 +387,11 @@
     },
     {
       "path": "apps/web/src/pages/ops/LedgerPage.tsx",
-      "sha256": "7fbd033526b84eeda842c08568b1c58e1b35d5638fbc2f10df587e41b46471ad"
+      "sha256": "36440f7c312672bc1aaa9fb6359cfdad58d9e8b146226c8aaa19ff4b13303c66"
     },
     {
       "path": "apps/web/src/pages/ops/Ops.module.css",
-      "sha256": "a8ce94860b16a6011e5be2ee977a4d31648322a9fd8d21704409c01926e5c7cc"
+      "sha256": "f04b0fd1880989275267e02d1dc9aa0cdb87c7ef6adee61f6582304723a83b9b"
     },
     {
       "path": "apps/web/src/pages/ops/OpsFrame.tsx",
@@ -511,7 +511,7 @@
     },
     {
       "path": "apps/web/src/pages/workbench/MaterialDesk.tsx",
-      "sha256": "51b24c7bed4f8ee39beb1876adc544c36bcdb0fceb53d183bca46fc15278b163"
+      "sha256": "dab85d2ae8982426c057020f0b561b731ea9a3e340f3e46ab8320343219f97e7"
     },
     {
       "path": "apps/web/src/pages/workbench/TopicLibrary.tsx",

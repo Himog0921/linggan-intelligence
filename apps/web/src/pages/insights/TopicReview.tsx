@@ -7,7 +7,7 @@ import { SelectField } from '../../shared/SelectField';
 import { failure, status } from './api';
 import { label, quantity } from './model';
 import { Moment } from './Notes';
-import { EvidenceCard } from './TopicEvidence';
+import { TopicCount, TopicMaterials } from './TopicMaterials';
 import { TopicQuestions } from './TopicQuestions';
 import { TopicSelection } from './TopicSelection';
 import { feedbackKinds, readTopic, sendTopicFeedback, topicCanStart, type FeedbackKind, type TopicDetail, type TopicSummary } from './topicsApi';
@@ -47,6 +47,7 @@ type TopicReviewProps = {
 
 export function TopicReview({ topic, member, mark, marking, notice, openSource, openTopic, onLost, refresh }: TopicReviewProps) {
   const title = useRef<HTMLHeadingElement>(null);
+  const counter = topic.evidence.find(item => item.role === 'counter' && item.quote);
   const sources = useRef<HTMLHeadingElement>(null);
   const [filter, setFilter] = useState<EvidenceFilter>('all');
   const [expanded, setExpanded] = useState(false);
@@ -66,6 +67,7 @@ export function TopicReview({ topic, member, mark, marking, notice, openSource, 
           {topic.bookmarked ? '取消收藏选题' : '收藏选题'}
         </ActionButton>
       </div>
+      {!expanded && counter?.quote && <p>不同情况 · <q>{counter.quote}</q></p>}
       <dl className={s.facts}>
         <div><dt>读者</dt><dd>{topic.reader}</dd></div>
         <div><dt>情境</dt><dd>{topic.scene}</dd></div>
@@ -74,6 +76,8 @@ export function TopicReview({ topic, member, mark, marking, notice, openSource, 
       </dl>
       {notice && <InlineNotice>{notice}</InlineNotice>}
     </header>
+    <TopicSources topic={topic} member={member} openSource={openSource} onLost={onLost} refresh={refresh}
+      expanded={expanded} setExpanded={setExpanded} filter={filter} setFilter={setFilter} heading={sources}/>
     <TopicSelection topic={topic} member={member} openSource={openSource} onLost={onLost}/>
     {!!topic.changes.length && <section className={s.panel}>
       <h3>选题依据变化</h3>
@@ -117,8 +121,6 @@ export function TopicReview({ topic, member, mark, marking, notice, openSource, 
         </div>
       </section>
     </div>
-    <TopicSources topic={topic} member={member} openSource={openSource} onLost={onLost} refresh={refresh}
-      expanded={expanded} setExpanded={setExpanded} filter={filter} setFilter={setFilter} heading={sources}/>
     <TopicQuestions member={member} topic={topic} openSource={openSource} openTopic={openTopic} onLost={onLost} refresh={refresh}/>
     <TopicFeedback topic={topic} onLost={onLost} refresh={refresh}/>
   </article>;
@@ -197,6 +199,7 @@ function TopicSources({ topic, member, openSource, onLost, refresh, expanded, se
       <ActionButton size="compact" aria-expanded={expanded} aria-controls={id}
         onClick={() => setExpanded(!expanded)}>{expanded ? '收起证据' : '回查证据'}</ActionButton>
     </div>
+    {!error && !mismatch && <TopicCount items={data?.evidence ?? topic.evidence}/>}
     <div id={id} hidden={!expanded}>
       {expanded && <>
         {(query.isPending || checking) && <p className={s.muted} role="status">正在核对当前可用证据…</p>}
@@ -211,9 +214,7 @@ function TopicSources({ topic, member, openSource, onLost, refresh, expanded, se
           </div>
           {filter === 'multi' && <p className={s.muted}>当前查看多作品验证依据。</p>}
           {filter === 'discussion' && <p className={s.muted}>当前查看单篇高讨论依据。</p>}
-          {items.length ? <ul className={s.stackList}>
-            {items.map(item => <li key={item.ref + item.role}><EvidenceCard evidence={item} openSource={openSource}/></li>)}
-          </ul> : <p className={s.muted}>{filter === 'counter' ? '当前没有可回查的反例。' : '当前没有可回查的证据。'}</p>}
+          {items.length ? <TopicMaterials items={items} topic={topic} member={member} openSource={openSource}/> : <p className={s.muted}>{filter === 'counter' ? '当前没有可回查的反例。' : '当前没有可回查的证据。'}</p>}
         </>}
       </>}
     </div>

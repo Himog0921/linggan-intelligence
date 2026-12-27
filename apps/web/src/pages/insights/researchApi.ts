@@ -61,11 +61,20 @@ export type ResearchSlot = typeof slots[number];
 export type ResearchState = typeof states[number] | 'unverified';
 
 function fragment(row: Json) {
+  const asset = optObj(row, 'expression_asset');
   return {
     key: str(row, 'fragment_key'), kind: str(row, 'claim_kind'), text: str(row, 'text'),
     refs: evidenceRefs(row), use: str(row, 'use_label'),
+    asset: asset && {
+      kind: str(asset, 'asset_kind'), observation: str(asset, 'observation'),
+      operation: optStr(asset, 'operation'), steps: strings(asset, 'steps'), preserve: optStr(asset, 'preserve'),
+      replace: optStr(asset, 'replace'), avoidWhen: optStr(asset, 'avoid_when'), useWhen: optStr(asset, 'when_to_use'),
+      slots: strings(asset, 'slot_candidates'), limits: strings(asset, 'limitations'),
+    },
   };
 }
+
+export type ResearchFragment = ReturnType<typeof fragment>;
 
 function block(value: unknown, slot: ResearchSlot) {
   const fallback = { slot, state: 'unverified' as ResearchState, revision: null, reason: null, updatedAt: null,
@@ -82,6 +91,8 @@ function block(value: unknown, slot: ResearchSlot) {
     throw error;
   }
 }
+
+export type ResearchBlock = ReturnType<typeof block>;
 
 function task(row: Json) {
   const origin = choice(row, 'origin', ['original', 'independent']);

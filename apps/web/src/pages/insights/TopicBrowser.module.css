@@ -189,3 +189,27 @@
   .pathMetrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .heroTitle h2 { flex-basis: 100%; }
 }
+
+.sourceSection {
+  display: grid;
+  gap: var(--lgi-space-2);
+  margin-top: var(--lgi-space-4);
+}
+.sourceSet {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(var(--lgi-space-24) * 3)), 1fr));
+  gap: var(--lgi-space-3);
+  margin: var(--lgi-space-2) 0 0;
+  padding: 0;
+  list-style: none;
+}
+.sourceSet > li {
+  display: grid;
+  align-content: space-between;
+  justify-items: start;
+  gap: var(--lgi-space-2);
+  min-width: 0;
+  padding: var(--lgi-space-3);
+  border: var(--lgi-action-border-width) solid var(--lgi-hairline);
+  overflow-wrap: anywhere;
+}

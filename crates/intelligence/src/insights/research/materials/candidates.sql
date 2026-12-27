@@ -34,6 +34,9 @@ WHERE m.schema_version='insights-reader-material.v1' AND m.state IN ('ready','pa
   AND NOT EXISTS(SELECT FROM insights_research_revision newer
                  WHERE newer.object_ref=m.object_ref AND newer.revision>m.revision)
   AND p.domain_ref=ANY($2) AND ($3::uuid IS NULL OR p.profile_ref=$3)
+  AND ($9::uuid[] IS NULL OR EXISTS (
+         SELECT FROM insights_research_dependency d
+         WHERE d.revision_ref=m.revision_ref AND d.evidence_ref=ANY($9)))
   AND ($4::uuid IS NULL OR m.object_ref=$4)
   AND (NOT $5 OR b.object_ref IS NOT NULL)
   AND ($6::timestamptz IS NULL OR (m.recorded_at,m.revision_ref)<($6::timestamptz,$7::uuid))

@@ -18,7 +18,9 @@ vi.mock('../workbench/memberWorkbenchApi', async original => ({ ...(await origin
 vi.mock('../workbench/workbenchApi', async original => ({ ...(await original<typeof import('../workbench/workbenchApi')>()),
   deskPositions: vi.fn(), deskCardPositions: vi.fn(), saveDeskCardPosition: vi.fn(),
 }));
-vi.mock('./RelatedMaterials', () => ({ RelatedMaterials: () => null }));
+vi.mock('./RelatedMaterials', async original => ({
+  ...(await original<typeof import('./RelatedMaterials')>()), RelatedMaterials: () => null,
+}));
 
 const uuid = (suffix: number) => `10000000-0000-4000-8000-${String(suffix).padStart(12, '0')}`;
 const domain = uuid(1);
@@ -69,16 +71,39 @@ it('复用真实无限画布，键盘移动卡片并通过私有写案保存布�
   expect(saveDeskCardPosition).not.toHaveBeenCalled();
 });
 
-it('替换选中的已采用段落，保留手写正文并允许撤销', async () => {
+it('替换选中素材后保留文字、解除旧出处并保存，撤销可恢复原关联', async () => {
+  let persisted = plan;
+  vi.mocked(getPlan).mockImplementation(async () => persisted);
+  vi.mocked(savePlan).mockImplementation(async draft => {
+    persisted = { ...draft, revision: draft.revision + 1,
+      sources: draft.document.materials.map(material => ({
+        ...(material.source === sourceA.source ? fromA : fromB), material_id: material.id,
+      })),
+    };
+    return persisted;
+  });
   open();
   const editor = within(await screen.findByRole('region', { name: '写案编辑区' }));
   fireEvent.click(editor.getByRole('button', { name: '素材' }));
-  fireEvent.click(editor.getByRole('button', { name: '替换已有段落' }));
-  fireEvent.click(within(screen.getByRole('dialog', { name: '替换已有段落' })).getByRole('button', { name: /^替换1/ }));
-  expect(editor.getByRole('textbox', { name: '开头' })).toHaveValue(fromB.text);
-  expect(editor.getByRole('textbox', { name: '第 2 段' })).toHaveValue('我自己写下的正文。');
+  fireEvent.click(editor.getAllByRole('button', { name: '替换素材' })[0]!);
+  const modal = within(screen.getByRole('dialog', { name: '替换素材' }));
+  fireEvent.click(modal.getByRole('button', { name: '比较这项材料' }));
+  expect(modal.getByText(fromA.text!)).toBeVisible();
+  expect(modal.getByText(fromB.text!)).toBeVisible();
+  fireEvent.click(modal.getByRole('button', { name: '保留文字并解除关联后替换' }));
+  fireEvent.click(editor.getByRole('button', { name: '保存' }));
+  await editor.findByText('已保存');
+  expect(persisted.document.paragraphs).toEqual([{ id: uuid(13), text: fromA.text, material_id: null }, plan.document.paragraphs[1]]);
+  const replacement = persisted.document.materials.find(material => material.slot === 'opening')!;
+  expect(replacement.source).toEqual(sourceB.source);
+  expect(replacement.id).not.toBe(sourceA.id);
+  expect(persisted.document.layout[replacement.id]).toEqual(plan.document.layout[sourceA.id]);
+  expect(persisted.document.materials[1]).toEqual(sourceB);
   fireEvent.click(editor.getByRole('button', { name: '撤销' }));
-  expect(editor.getByRole('textbox', { name: '开头' })).toHaveValue(fromA.text);
+  fireEvent.click(editor.getByRole('button', { name: '保存' }));
+  await editor.findByText('已保存');
+  expect(persisted.document.paragraphs).toEqual(plan.document.paragraphs);
+  expect(persisted.document.materials).toEqual(plan.document.materials);
 });
 
 it('移出并保存后撤销会重新校验材料，完整保存批注', async () => {
@@ -120,7 +145,7 @@ it('移出并保存后撤销会重新校验材料，完整保存批注', async (
 it('组合建议逐项列出共同依据，撤回其一后隐藏建议', async () => {
   const withTwo: Plan = { ...plan, document: { ...plan.document, paragraphs: [
     ...plan.document.paragraphs, { id: uuid(32), text: fromB.text!, material_id: sourceB.id },
-  ] } };
+  ] }, sources: [fromA, { ...fromB, profile_ref: uuid(39) }] };
   vi.mocked(getPlan).mockResolvedValue(withTwo);
   open();
   const editor = within(await screen.findByRole('region', { name: '写案编辑区' }));
@@ -253,7 +278,7 @@ it('另开写案使用最新保存的正文、仍可用的来源和卡片位置�
   expect(command).toEqual([domain, '换个方向继续写', {
     paragraphs: [plan.document.paragraphs[0], { id: bodyId, material_id: null, text: '正在写的第二段' }],
     materials: [sourceA], layout: plan.document.layout,
-  }, expect.any(String)]);
+  }, expect.any(String), undefined]);
   expect(router.state.location.search).toContain(`plan=${command?.[3]}`);
   expect(original.title).toBe(plan.title);
   expect(original.document.materials).toEqual([sourceA, sourceB]);
@@ -313,4 +338,125 @@ it('仅有来源段时从交稿预览即可补写，不创建空正文稿件',as
   fireEvent.click(modal.getByRole('button',{name:'先补写正文'}));
   expect(await screen.findByRole('textbox',{name:'第 2 段'})).toHaveValue('');
   expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+it('将新卡放到空位并在切换画布、写作、预览时保留手排卡的位置', async () => {
+  const placed: Plan = { ...plan, document: { ...plan.document,
+    layout: { [sourceA.id]: { x: 256, y: 96 } },
+    materials: [{ ...sourceA, note: '私人思路记号' }, sourceB],
+  } };
+  vi.mocked(getPlan).mockResolvedValue(placed);
+  open();
+  const canvas = within(await screen.findByRole('region', { name: '写案无限画布' }));
+  const oldCard = canvas.getByRole('group', { name: /^读者原话：周日/ });
+  const newCard = canvas.getByRole('group', { name: /^读者原话：书包/ });
+  expect(oldCard).toHaveStyle({ left: '256px', top: '96px' });
+  expect(newCard).not.toHaveStyle({ left: '256px', top: '96px' });
+  const editor = within(screen.getByRole('region', { name: '写案编辑区' }));
+  fireEvent.click(editor.getByRole('button', { name: '预览写案' }));
+  const paper = await editor.findByLabelText('写案内容');
+  expect(paper).not.toHaveTextContent('私人思路记号');
+  fireEvent.click(editor.getByRole('button', { name: '看画布' }));
+  expect(oldCard).toHaveStyle({ left: '256px', top: '96px' });
+  expect(newCard).not.toHaveStyle({ left: '256px', top: '96px' });
+  expect(savePlan).not.toHaveBeenCalled();
+});
+
+it('旧精确片段可核对，主动比较并替换新修订后才写入新绑定', async () => {
+  const work: Material = { id: sourceA.id, slot: 'visual', usage: 'reference_only',
+    source: { kind: 'work', profile_ref: uuid(12), evaluation_ref: uuid(70) },
+  };
+  const pin = { material_id: work.id, revision_ref: uuid(71), fragment_key: 'cover' };
+  const newer = { ...pin, revision_ref: uuid(72) };
+  const resolved: Resolved = { ...fromA, editorial_use: '旧版封面写法', text: null, expression_only: true,
+    newer_expression_pin: newer, newer_editorial_use: '现行封面写法', current_evaluation_ref: uuid(73),
+  };
+  const historic: Plan = { ...plan, document: { ...plan.document,
+    materials: [work, sourceB], paragraphs: [plan.document.paragraphs[1]!],
+  }, sources: [resolved, fromB], expression_pins: [pin] };
+  vi.mocked(getPlan).mockResolvedValue(historic);
+  open();
+  const editor = within(await screen.findByRole('region', { name: '写案编辑区' }));
+  fireEvent.click(editor.getByRole('button', { name: '素材' }));
+  const card = within(editor.getAllByRole('article')[0]!);
+  expect(card.queryByRole('button', { name: '关联后写一段' })).toBeNull();
+  fireEvent.click(card.getByRole('button', { name: '看出处' }));
+  const detail = within(await screen.findByRole('dialog', { name: '素材出处' }));
+  expect(await detail.findByText('旧版封面写法')).toBeVisible();
+  expect(detail.getByRole('link', { name: '查看原作品的现行版本' })).toBeVisible();
+  fireEvent.click(detail.getByRole('button', { name: '查看新修订和替换选项' }));
+  const replace = within(screen.getByRole('dialog', { name: '替换素材' }));
+  fireEvent.click(replace.getByRole('button', { name: '比较新修订' }));
+  expect(replace.getByText('现行封面写法')).toBeVisible();
+  expect(savePlan).not.toHaveBeenCalled();
+  fireEvent.click(replace.getByRole('button', { name: '确认替换' }));
+  fireEvent.click(editor.getByRole('button', { name: '保存' }));
+  await editor.findByText('已保存');
+  const written = vi.mocked(savePlan).mock.calls[0]?.[0];
+  const updated = written?.document.materials[0];
+  expect(updated?.id).not.toBe(work.id);
+  expect(written?.expression_pins).toEqual([{ ...newer, material_id: updated?.id }]);
+  expect(updated?.source).toEqual({ ...work.source, evaluation_ref: uuid(73) });
+  expect(written?.document.paragraphs).toEqual(historic.document.paragraphs);
+});
+
+it('两端保存冲突时，保留本地文字供比较', async () => {
+  vi.mocked(savePlan).mockImplementationOnce(async () => {
+    vi.mocked(getPlan).mockResolvedValue({ ...plan, revision: 2, title: '另一端写下的标题' });
+    throw new ApiError({ kind: 'http', status: 409, code: null });
+  });
+  open();
+  const editor = within(await screen.findByRole('region', { name: '写案编辑区' }));
+  fireEvent.change(editor.getByRole('textbox', { name: '写案标题' }), { target: { value: '我在本窗口写下的标题' } });
+  fireEvent.click(editor.getByRole('button', { name: '保存' }));
+  fireEvent.click(await screen.findByRole('button', { name: '比较版本' }));
+  const modal = within(screen.getByRole('dialog', { name: '比较写案版本' }));
+  expect(modal.getByText(/另一端写下的标题/)).toBeVisible();
+  fireEvent.click(modal.getByRole('button', { name: '保留当前编辑' }));
+  expect(editor.getByRole('textbox', { name: '写案标题' })).toHaveValue('我在本窗口写下的标题');
+  expect(savePlan).toHaveBeenCalledTimes(1);
+});
+
+it('两端比较版本时只在服务器一侧显示换源后的段落', async () => {
+  vi.mocked(savePlan).mockImplementationOnce(async () => {
+    vi.mocked(getPlan).mockResolvedValue({ ...plan, revision: 2, title: '另一端更换了原话',
+      document: { ...plan.document,
+        materials: [{ ...sourceA, source: sourceB.source }, sourceB],
+        paragraphs: [{ ...plan.document.paragraphs[0]!, text: '按新出处写的段落' }, plan.document.paragraphs[1]!],
+      }, sources: [{ ...fromB, material_id: sourceA.id }, fromB],
+    });
+    throw new ApiError({ kind: 'http', status: 409, code: null });
+  });
+  open();
+  const editor = within(await screen.findByRole('region', { name: '写案编辑区' }));
+  fireEvent.change(editor.getByRole('textbox', { name: '第 2 段' }), { target: { value: '本端补写的内容' } });
+  fireEvent.click(editor.getByRole('button', { name: '保存' }));
+  fireEvent.click(await screen.findByRole('button', { name: '比较版本' }));
+  const modal = within(screen.getByRole('dialog', { name: '比较写案版本' }));
+  expect(modal.queryByText(fromA.text!)).toBeNull();
+  expect(modal.getByText('按新出处写的段落')).toBeVisible();
+  expect(modal.getByText('本端补写的内容')).toBeVisible();
+});
+
+it('失效精确绑定隐藏关联内容，保存另一段时提交原关联与遮蔽字段', async () => {
+  const work: Material = { id: sourceA.id, usage: 'candidate', slot: 'opening', note: null,
+    source: { kind: 'work', profile_ref: uuid(12), evaluation_ref: uuid(70) },
+  };
+  const pin = { material_id: work.id, revision_ref: uuid(71), fragment_key: 'cover' };
+  vi.mocked(getPlan).mockResolvedValue({ ...plan, expression_pins: [pin],
+    document: { ...plan.document, materials: [work, sourceB],
+      paragraphs: [{ ...plan.document.paragraphs[0]!, text: '' }, plan.document.paragraphs[1]!],
+    }, sources: [{ material_id: work.id, state: 'unavailable', title: null, text: null, context: null, profile_ref: null }, fromB],
+  });
+  open();
+  const editor = within(await screen.findByRole('region', { name: '写案编辑区' }));
+  expect(editor.getByText('关联内容已隐藏。')).toBeVisible();
+  fireEvent.change(editor.getByRole('textbox', { name: '第 2 段' }), { target: { value: '更新我自己的正文。' } });
+  fireEvent.click(editor.getByRole('button', { name: '保存' }));
+  await editor.findByText('已保存');
+  expect(vi.mocked(savePlan).mock.calls[0]?.[0]).toMatchObject({
+    expression_pins: [pin], document: { paragraphs: [
+      { material_id: work.id, text: '' }, { id: bodyId, text: '更新我自己的正文。' },
+    ], materials: [{ id: work.id, note: null }, sourceB] },
+  });
 });

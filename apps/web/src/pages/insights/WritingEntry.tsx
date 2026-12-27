@@ -1,11 +1,12 @@
 import { useContext, useId, useEffect, useRef, useState, type ReactNode } from 'react';
-import { useInfiniteQuery, useQueries, useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { ActionButton } from '../../shared/ActionButton';
 import { InlineNotice } from '../../shared/InlineNotice';
-import { getPlan, listPlans, sourceKey, writingUrl, type Picked, type Source } from '../writing/api';
-import { useWritingSelection } from '../writing/selection';
-import { failure, status, type Note } from './api';
+import { getPlan, listPlans, pickKey, writingUrl, type Picked, type Source } from '../writing/api';
+import { findPick, useWritingSelection, type TakeReceipt } from '../writing/selection';
+import { slotLabel, writingError } from '../writing/presentation';
+import { type Note } from './api';
 import { WritingEntryContext } from './writingEntryContext';
 import { readTopic, readTopics, topicCanStart } from './topicsApi';
 import type { DiscoveryOrigin } from './discoveryReturn';
@@ -25,6 +26,7 @@ function MemberWritingEntry({ member, targetDomain, origin, children }: {
   member: string; targetDomain: string; origin: () => DiscoveryOrigin; children: ReactNode;
 }) {
   const selection = useWritingSelection(member, targetDomain);
+  const client = useQueryClient();
   const navigate = useNavigate();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
@@ -35,22 +37,50 @@ function MemberWritingEntry({ member, targetDomain, origin, children }: {
   });
   const current = active.isSuccess && active.data.domain_ref === targetDomain ? active.data : null;
 
-  async function enter(title: string, plan?: string, group?: Picked[]) {
-    const discovery = origin();
+  function refresh(plan: TakeReceipt['plan']) {
+    client.setQueryData(['insights', 'writing-entry', member, targetDomain, plan.plan_ref], plan);
+    void client.invalidateQueries({ queryKey: ['insights', 'writing-entry', member, targetDomain, 'list'] });
+  }
+
+  async function take(title: string, plan?: string, group?: Picked[]) {
+    if (busy) return null;
     setError(null);
     setBusy(true);
     try {
-      const result = await selection.open(title, plan, group);
-      void navigate(writingUrl(result.domain_ref, result.plan_ref), { state: { discovery } });
+      const receipt = await selection.take(title, plan, group);
+      refresh(receipt.plan);
+      return receipt;
     } catch (problem) {
       setError(problem);
+      return null;
     } finally {
       setBusy(false);
     }
   }
 
+  async function undo(receipt: TakeReceipt) {
+    if (busy) return false;
+    setError(null);
+    setBusy(true);
+    try {
+      refresh(await selection.undo(receipt));
+      return true;
+    } catch (problem) {
+      setError(problem);
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function enter(title: string, plan?: string, group?: Picked[]) {
+    const discovery = origin();
+    const receipt = await take(title, plan, group);
+    if (receipt) void navigate(writingUrl(receipt.plan.domain_ref, receipt.plan.plan_ref), { state: { discovery } });
+  }
+
   return <WritingEntryContext.Provider value={{
-    selection, member, targetDomain, current, busy, error, enter, origin,
+    selection, member, targetDomain, current, busy, error, take, undo, enter, origin,
     unavailable: !!selection.active && (active.isError || (active.isSuccess && !current)),
   }}>{children}</WritingEntryContext.Provider>;
 }
@@ -82,19 +112,89 @@ function WritingLink({ to, origin, children }: { to: string; origin: () => Disco
   }}>{children}</Link>;
 }
 
-export function PickWritingSource({ item, label, selectedLabel, referenceLabel = '借表达' }: {
-  item: Picked; label: string; selectedLabel: string; referenceLabel?: string;
+export function PickWritingSource({ item, label = '放入写案', selectedLabel = '已加入待用', referenceLabel = '只借表达' }: {
+  item: Picked; label?: string; selectedLabel?: string; referenceLabel?: string;
 }) {
   const writing = useContext(WritingEntryContext);
+  const [receipt, setReceipt] = useState<TakeReceipt | null>(null);
+  const [attempted, setAttempted] = useState(false);
   if (!writing) return null;
-  const crossDomain = item.domain !== writing.targetDomain;
+  const crossDomain = !!item.domain && item.domain !== writing.targetDomain;
   if (crossDomain && item.source.kind !== 'work') return null;
-  const picked = writing.selection.has(item.source);
+  const picked = writing.selection.has(item);
   const referenceOnly = item.expressionOnly || crossDomain;
-  return <ActionButton size="compact" variant={picked ? 'ink' : 'outline'} aria-pressed={picked} disabled={writing.busy}
-    onClick={() => writing.selection.toggle({ ...item, expressionOnly: referenceOnly })}>
-    {picked ? selectedLabel : referenceOnly ? referenceLabel : label}
-  </ActionButton>;
+  const plan = writing.current;
+  const placed = plan && findPick(plan, item);
+  const position = item.slot ? slotLabel[item.slot] : item.slot === null || !referenceOnly ? '待用' : '参考';
+  if (!plan) return <ActionButton size="compact" variant={picked ? 'ink' : 'outline'} aria-pressed={picked} disabled={writing.busy}
+    onClick={() => writing.selection.toggle(item)}>{picked ? selectedLabel : referenceOnly ? referenceLabel : label}</ActionButton>;
+  return <div className={s.selectionActions}>
+    {placed ? <WritingLink to={writingUrl(plan.domain_ref, plan.plan_ref, placed.id)} origin={writing.origin}>
+      已放入{position}
+    </WritingLink> : <ActionButton size="compact" variant="outline" disabled={writing.busy}
+      title={plan.title.trim() || '未命名写案'} onClick={async () => {
+        setAttempted(true);
+        setReceipt(await writing.take('', plan.plan_ref, [item]));
+      }}>放入{position} · {shortTitle(plan.title)}</ActionButton>}
+    {placed && receipt?.added.includes(placed.id) && <ActionButton size="compact" variant="quiet" disabled={writing.busy}
+      onClick={async () => { if (await writing.undo(receipt)) setReceipt(null); }}>撤销放入</ActionButton>}
+    {attempted && writing.error != null && <InlineNotice tone="warning">{writingError(writing.error)}</InlineNotice>}
+  </div>;
+}
+
+export function TakeWritingGroup({ items, unavailableLabels = [], title = '' }: {
+  items: Picked[]; unavailableLabels?: string[]; title?: string;
+}) {
+  const writing = useContext(WritingEntryContext);
+  const [open, setOpen] = useState(false);
+  const [newPlan, setNewPlan] = useState(false);
+  const [showPlans, setShowPlans] = useState(false);
+  const [exclude, setExclude] = useState(false);
+  const [receipt, setReceipt] = useState<TakeReceipt | null>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  if (!writing || (!items.length && !unavailableLabels.length)) return null;
+  const eligible = items.filter(item => !item.domain || item.domain === writing.targetDomain || item.source.kind === 'work');
+  const unavailable = [...unavailableLabels, ...items.filter(item => !eligible.includes(item)).map(item => item.label)];
+  const blocked = !eligible.length || (unavailable.length > 0 && !exclude);
+  const close = () => { setOpen(false); setNewPlan(false); setShowPlans(false); setExclude(false); trigger.current?.focus(); };
+  async function apply(plan?: string, name = title) {
+    if (!writing || blocked) return;
+    const next = await writing.take(name, plan, eligible);
+    if (next) { setReceipt(next); close(); }
+  }
+  return <section aria-label="组合取材">
+    <ActionButton ref={trigger} size="compact" variant="ink" disabled={writing.busy} aria-expanded={open}
+      onClick={() => setOpen(value => !value)}>选择写案 · {items.length + unavailableLabels.length} 项</ActionButton>
+    {open && <div className={s.titleChooser}>
+      <p>确认将 {eligible.length} 项放入目标写案。</p>
+      {unavailable.length > 0 && <>
+        <p>以下材料暂不可放入：</p>
+        <ul>{unavailable.map((label, index) => <li key={index}>{label}</li>)}</ul>
+        {eligible.length > 0 && <label><input type="checkbox" checked={exclude}
+          onChange={event => setExclude(event.currentTarget.checked)} /> 只放入可用的 {eligible.length} 项</label>}
+      </>}
+      <div className={s.selectionActions}>
+        {writing.current && <ActionButton disabled={blocked || writing.busy}
+          onClick={() => void apply(writing.current?.plan_ref)}>放入《{shortTitle(writing.current.title)}》</ActionButton>}
+        <ActionButton aria-expanded={newPlan} disabled={blocked || writing.busy}
+          onClick={() => { setNewPlan(value => !value); setShowPlans(false); }}>新建写案</ActionButton>
+        <ActionButton aria-expanded={showPlans} disabled={blocked || writing.busy}
+          onClick={() => { setShowPlans(value => !value); setNewPlan(false); }}>选择已有写案</ActionButton>
+        <ActionButton variant="quiet" disabled={writing.busy} onClick={close}>取消</ActionButton>
+      </div>
+      {newPlan && <WritingTitleChooser member={writing.member} domain={writing.targetDomain} items={eligible} initialTitle={title}
+        busy={writing.busy || blocked} start={name => void apply(undefined, name)} close={() => setNewPlan(false)}/>}
+      {showPlans && <ExistingPlans member={writing.member} domain={writing.targetDomain} disabled={blocked || writing.busy} pick={id => void apply(id)}/>}
+      {writing.error != null && <InlineNotice tone="warning">{writingError(writing.error)}</InlineNotice>}
+    </div>}
+    {receipt && <div className={s.selectionActions}>
+      <span role="status">《{shortTitle(receipt.plan.title)}》已确认 {new Set(receipt.matches).size} 项</span>
+      <WritingLink to={writingUrl(receipt.plan.domain_ref, receipt.plan.plan_ref, receipt.matches[0])} origin={writing.origin}>打开写案</WritingLink>
+      {!!receipt.added.length && <ActionButton disabled={writing.busy} size="compact" variant="quiet"
+        onClick={async () => { if (await writing.undo(receipt)) setReceipt(null); }}>撤销放入</ActionButton>}
+      {!open && writing.error != null && <InlineNotice tone="warning">{writingError(writing.error)}</InlineNotice>}
+    </div>}
+  </section>;
 }
 
 export function PickWork({ note }: { note: Note }) {
@@ -109,16 +209,8 @@ export function WritingSelectionBar({ insideOriginal = false }: { insideOriginal
   const [showPlans, setShowPlans] = useState(false);
   const [showTitle, setShowTitle] = useState(false);
   const startControl = useRef<HTMLButtonElement>(null);
-  const target = writing?.targetDomain;
-  const plans = useInfiniteQuery({
-    queryKey: ['insights', 'writing-entry', writing?.member, target, 'list'],
-    queryFn: ({ signal, pageParam }) => listPlans(target!, pageParam, signal),
-    initialPageParam: null as string | null, getNextPageParam: page => page.next_cursor ?? undefined,
-    enabled: !!target && showPlans, gcTime: 0, retry: false, networkMode: 'always',
-  });
   if (!writing || !writing.selection.items.length) return null;
   const { busy, selection, error, current } = writing;
-  const code = status(error);
   const currentTitle = current && shortTitle(current.title);
   return <section className={insideOriginal ? s.inlineSelection : s.selectionBar} aria-label="待用素材">
     <div className={s.selectionActions}>
@@ -139,7 +231,7 @@ export function WritingSelectionBar({ insideOriginal = false }: { insideOriginal
       }}>放进已有写案</ActionButton>}
     </div>
     {showPicked && <ul className={s.selected}>
-      {selection.items.map(item => <li key={sourceKey(item.source)}>
+      {selection.items.map(item => <li key={pickKey(item.source, item.pin, item.slot)}>
         <span title={item.label}>{item.label}</span>
         <ActionButton size="compact" variant="quiet" disabled={busy} aria-label={'移出' + item.label}
           onClick={() => selection.toggle(item)}>移出</ActionButton>
@@ -147,28 +239,39 @@ export function WritingSelectionBar({ insideOriginal = false }: { insideOriginal
     </ul>}
     {showTitle && <WritingTitleChooser key={writing.targetDomain} member={writing.member} domain={writing.targetDomain} items={selection.items} busy={busy}
       start={title => void writing.enter(title)} close={() => { setShowTitle(false); startControl.current?.focus(); }}/>}
-    {showPlans && !current && <div className={s.plans}>
-      {plans.isPending && <p role="status">正在读取我的写案…</p>}
-      {plans.isError && <InlineNotice action={<ActionButton size="compact" onClick={() => {
-        if (plans.isFetchNextPageError) void plans.fetchNextPage();
-        else void plans.refetch();
-      }}>重新读取</ActionButton>}>暂时无法读取我的写案。</InlineNotice>}
-      {plans.isSuccess && !plans.data.pages.some(page => page.items.length > 0) && <p>当前领域还没有写案。</p>}
-      {plans.data?.pages.flatMap(page => page.items).map(plan =>
-        <ActionButton key={plan.plan_ref} size="compact" className={s.fullLabel} disabled={busy} onClick={() => void writing.enter('', plan.plan_ref)}>
-          放进《{plan.title.trim() || '未命名写案'}》
-        </ActionButton>)}
-      {plans.hasNextPage && !plans.isFetchNextPageError && <ActionButton size="compact" busy={plans.isFetchingNextPage}
-        onClick={() => void plans.fetchNextPage()}>查看更多写案</ActionButton>}
-    </div>}
-    {error != null && <InlineNotice tone="warning">{code ? failure(error) : '写案尚未确认保存，已选素材仍保留。'}</InlineNotice>}
+    {showPlans && !current && <ExistingPlans member={writing.member} domain={writing.targetDomain} disabled={busy}
+      pick={id => void writing.enter('', id)}/>}
+    {error != null && <InlineNotice tone="warning">{writingError(error)}</InlineNotice>}
   </section>;
 }
 
-function WritingTitleChooser({ domain, member, items, busy, start, close }: {
-  member: string; domain: string; items: Picked[]; busy: boolean; start: (title: string) => void; close: () => void;
+function ExistingPlans({ member, domain, disabled, pick }: { member: string; domain: string; disabled: boolean; pick: (id: string) => void }) {
+  const plans = useInfiniteQuery({
+    queryKey: ['insights', 'writing-entry', member, domain, 'list'],
+    queryFn: ({ signal, pageParam }) => listPlans(domain, pageParam, signal),
+    initialPageParam: null as string | null, getNextPageParam: page => page.next_cursor ?? undefined,
+    gcTime: 0, retry: false, networkMode: 'always',
+  });
+  return <div className={s.plans}>
+    {plans.isPending && <p role="status">正在读取我的写案…</p>}
+    {plans.isError && <InlineNotice action={<ActionButton size="compact" onClick={() => {
+      if (plans.isFetchNextPageError) void plans.fetchNextPage();
+      else void plans.refetch();
+    }}>重新读取</ActionButton>}>暂时无法读取我的写案。</InlineNotice>}
+    {plans.isSuccess && !plans.data.pages.some(page => page.items.length > 0) && <p>当前领域还没有写案。</p>}
+    {plans.data?.pages.flatMap(page => page.items).map(plan =>
+      <ActionButton key={plan.plan_ref} size="compact" className={s.fullLabel} disabled={disabled} onClick={() => pick(plan.plan_ref)}>
+        放进《{plan.title.trim() || '未命名写案'}》
+      </ActionButton>)}
+    {plans.hasNextPage && !plans.isFetchNextPageError && <ActionButton size="compact" busy={plans.isFetchingNextPage}
+      onClick={() => void plans.fetchNextPage()}>查看更多写案</ActionButton>}
+  </div>;
+}
+
+function WritingTitleChooser({ domain, member, items, busy, start, close, initialTitle = '' }: {
+  member: string; domain: string; items: Picked[]; initialTitle?: string; busy: boolean; start: (title: string) => void; close: () => void;
 }) {
-  const [title, setTitle] = useState('');
+  const [title, setTitle] = useState(() => Array.from(initialTitle).slice(0, 200).join(''));
   const [showTopics, setShowTopics] = useState(false);
   const id = useId();
   const input = useRef<HTMLInputElement>(null);
@@ -199,7 +302,7 @@ function WritingTitleChooser({ domain, member, items, busy, start, close }: {
     {hints.map(({ ref, decision }) => <ActionButton key={ref} size="compact" className={s.titleChoice} disabled={busy}
       onClick={() => setTitle(decision.slice(0, 200))}>{decision}</ActionButton>)}
     {works.length > 0 && <p>用已选作品的标题作参考</p>}
-    {works.map(item => <ActionButton key={sourceKey(item.source)} size="compact" className={s.titleChoice} disabled={busy}
+    {works.map(item => <ActionButton key={pickKey(item.source, item.pin, item.slot)} size="compact" className={s.titleChoice} disabled={busy}
       onClick={() => setTitle(item.label.slice(0, 200))}>{item.label}</ActionButton>)}
     <div>
       <ActionButton size="compact" variant="quiet" aria-expanded={showTopics} disabled={busy} onClick={() => setShowTopics(open => !open)}>

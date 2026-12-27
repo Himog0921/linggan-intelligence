@@ -1,7 +1,7 @@
 import { createContext } from 'react';
 import type { Picked, Plan } from '../writing/api';
 import type { DiscoveryOrigin } from './discoveryReturn';
-import type { useWritingSelection } from '../writing/selection';
+import type { TakeReceipt, useWritingSelection } from '../writing/selection';
 
 export const WritingEntryContext = createContext<{
   selection: ReturnType<typeof useWritingSelection>;
@@ -12,5 +12,7 @@ export const WritingEntryContext = createContext<{
   origin: () => DiscoveryOrigin;
   busy: boolean;
   error: unknown;
+  take: (title: string, plan?: string, group?: Picked[]) => Promise<TakeReceipt | null>;
+  undo: (receipt: TakeReceipt) => Promise<boolean>;
   enter: (title: string, plan?: string, group?: Picked[]) => Promise<void>;
 } | null>(null);

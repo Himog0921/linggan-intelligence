@@ -1,3 +1,4 @@
+import { CorpusDecision } from './CorpusJudgment';
 import { useQuery } from '@tanstack/react-query';
 import { fetchDossier } from './dossierApi';
 import { dossierKey } from './evidenceKeys';
@@ -32,6 +33,7 @@ export function ReadingPanel({ context, domain, active }: { context: PanelContex
   const asr = laneSummary(item.lanes, 'asr')?.state;
   const mediaLabels = mediaReadingLabels(inspector.mediaSlots, item.media);
   return <div className={styles.readingBody}>
+    <CorpusDecision item={item} domain={domain}/>
     <section aria-label="作品文字">
       {reading.isPending ? <p role="status">正在读取正文…</p> : reading.isError && !dossier ? <p role="status">正文读本暂不可读。<button type="button" onClick={() => void reading.refetch()}>重试读取</button></p> : dossier ? <DossierReading dossier={dossier} titleRendered /> : <SourceNote>暂无可读文字。</SourceNote>}
       {reading.isError && dossier ? <p role="status">刷新未完成，保留上次读到的正文版本。</p> : null}

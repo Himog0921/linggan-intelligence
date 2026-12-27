@@ -14,7 +14,7 @@ import * as api from './api';
 import { Filters } from './Filters';
 import type { DiscoveryOrigin } from './discoveryReturn';
 import { MaterialBrowser } from './Materials';
-import { Card, Moment, type Save } from './Notes';
+import { Card, Moment, type OriginalTarget, type Save } from './Notes';
 import { Original } from './Original';
 import { Overview } from './Overview';
 import { TopicBrowser } from './TopicBrowser';
@@ -298,6 +298,7 @@ function Feed({ domain, admin, materials, collection, showQuotes, visible, query
   const [pending, setPending] = useState<Record<string, boolean>>({});
   const [error, setError] = useState<{ note: api.Note; reason: unknown }>();
   const sentinel = useRef<HTMLDivElement>(null);
+  const opener = useRef<{ profile: string; button: HTMLElement } | null>(null);
   const restored = useRef<string | null>(null);
   const firstRow = useSyncExternalStore(watchViewport, firstRowSize);
   const feed = useInfiniteQuery({
@@ -397,20 +398,21 @@ function Feed({ domain, admin, materials, collection, showQuotes, visible, query
     else update({}, true);
     if (closingId) {
       window.requestAnimationFrame(() => {
-        const card = document.querySelector(`[data-profile="${CSS.escape(closingId)}"]`)?.closest('article');
-        const target = card?.querySelector<HTMLElement>('button, a');
-        if (target) {
-          target.scrollIntoView({ block: 'nearest' });
-          target.focus({ preventScroll: true });
-        }
+        const clicked = opener.current;
+        const card = document.querySelector<HTMLElement>(`[data-profile="${CSS.escape(closingId)}"]`);
+        const target = clicked?.profile === closingId && card?.closest('article')?.contains(clicked.button)
+          ? clicked.button : card;
+        if (target === card) card?.scrollIntoView({ block: 'nearest' });
+        target?.focus({ preventScroll: true });
       });
     }
   }
-  function open(profile: string) {
+  function open(profile: string, target?: OriginalTarget) {
     clearReadingAt();
+    if (document.activeElement instanceof HTMLElement && !id) opener.current = { profile, button: document.activeElement };
     const next = new URLSearchParams(params);
     next.set('domain_ref', domain); next.set('note', profile);
-    setParams(next, { state: { drawer: true } });
+    setParams(next, { state: { drawer: true, originalTarget: target } });
   }
   function filter(changes: Changes) {
     const group = groupKeys.find(key => changes[key]);
@@ -429,7 +431,7 @@ function Feed({ domain, admin, materials, collection, showQuotes, visible, query
   const invalid = !expired && api.status(feed.error) === 422;
   const quotes = showQuotes && !overview && <MaterialBrowser domain={domain} lost={lost} openSource={open} preview more={() =>
     update({ materials: 'true', bookmarked: null, topics: null, topic: null, topic_profile: null })}/>;
-  const card = (note: api.Note) => <Card key={note.ref} note={note} domain={domain} open={() => open(note.ref)} save={save}/>;
+  const card = (note: api.Note) => <Card key={note.ref} note={note} domain={domain} open={target => open(note.ref, target)} save={save}/>;
   return <>
     {visible && (materials ? <MaterialBrowser key={String(collection)} domain={domain} lost={lost} openSource={open} collection={collection}/> : <>
       <div className={s.asOf}>
@@ -472,7 +474,7 @@ function Feed({ domain, admin, materials, collection, showQuotes, visible, query
     </>)}
     {id && <PanelLoadBoundary panelName="原作详情" resetKey={id}><Original key={id} id={id} domain={domain} evaluation={selected?.evaluation} save={save} close={close}
       feedback={feedback} lost={lost} openSource={open} openTopics={visible ? openTopics : undefined}
-      restoreReadingAt={restoreReadingAt()} sync={n => patch(n.ref, { request: n.request, actions: n.actions })}/></PanelLoadBoundary>}
+      target={location.state?.originalTarget} restoreReadingAt={restoreReadingAt()} sync={n => patch(n.ref, { request: n.request, actions: n.actions })}/></PanelLoadBoundary>}
     {visible && overview && !id && <PanelLoadBoundary panelName="数据概览" resetKey={domain}><Overview domain={domain} query={query} close={close} filter={filter} admin={admin} lost={lost}/></PanelLoadBoundary>}
   </>;
 }

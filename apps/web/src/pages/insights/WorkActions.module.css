@@ -1,0 +1,16 @@
+.stack {
+  display: grid;
+  min-width: 0;
+  gap: var(--lgi-space-2);
+  overflow-wrap: anywhere;
+  font-size: var(--lgi-type-control-size);
+  line-height: var(--lgi-type-control-leading);
+}
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--lgi-space-2);
+  align-items: center;
+}
+.stack p { margin: 0; }
+.stack summary { cursor: pointer; }

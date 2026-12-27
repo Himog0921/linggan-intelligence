@@ -76,7 +76,7 @@ describe('作品研究响应解码', () => {
   });
 });
 
-function mount(brief = () => response(rawBrief), evidence = () => response(rawEvidence)) {
+function mount(brief = () => response(rawBrief), evidence = () => response(rawEvidence), target?: { section: 'borrow'; revision: string; fragment: string }) {
   const recheckOriginal = vi.fn(async () => ({ data: undefined }));
   const lost = vi.fn();
   const send = vi.fn(async (url: string) => {
@@ -89,7 +89,7 @@ function mount(brief = () => response(rawBrief), evidence = () => response(rawEv
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const note = { ref: profile, evaluation, domain } as Detail;
   render(<QueryClientProvider client={client}><h2>原作保留</h2>
-    <ResearchSection note={note} domain={domain} recheckOriginal={recheckOriginal} lost={lost}
+    <ResearchSection note={note} domain={domain} target={target} recheckOriginal={recheckOriginal} lost={lost}
       openSource={vi.fn()} evidenceEscapeRef={escape}/>
   </QueryClientProvider>);
   return { send, recheckOriginal, lost, escape };
@@ -267,9 +267,33 @@ it('在合法片段旁独立展示本人登记、单项失败与当前缺口', a
 it('表达域只展示可用的表达区与本人的表达进度', async () => {
   mount(() => response({ ...rawBrief, purpose: 'expression', progress: rawProgress }));
   expand();
-  expect(await screen.findByText('仅供表达参考')).toBeVisible();
+  expect(await screen.findByText('只借表达')).toBeVisible();
   expect(screen.getByRole('heading', { name: '表达可以借什么' })).toBeVisible();
   expect(screen.getByRole('region', { name: '研究进度' })).toBeVisible();
   expect(screen.queryByRole('heading', { name: '一句话判断' })).toBeNull();
   expect(screen.queryByText(/原题暂缓|口述和落笔|原作如何展开|登记还待补齐/)).toBeNull();
+});
+
+it('借法按确切修订和片段打开证据，退出证据回到操作旁', async () => {
+  const revision = key(44);
+  const chosen = {
+    fragment_key: 'chosen', claim_kind: 'editorial_suggestion', text: '编辑改写',
+    evidence_refs: [key(12)], use_label: '表达参考',
+    expression_asset: { asset_kind: 'cover_title', observation: '先呈现两项对照', operation: '把对照对象并排写在封面',
+      steps: ['选两件能对照的事'], preserve: '保留两项对照', replace: '换成自己的素材', avoid_when: '缺少一项时',
+      when_to_use: '适合并列比较', limitations: ['须有两项原料'], slot_candidates: ['visual'] },
+  };
+  const brief = { ...rawBrief, blocks: rawBrief.blocks.map(block => block.slot !== 'expression' ? block : {
+    ...block, state: 'ready', revision_ref: revision,
+    fragments: [{ ...chosen, fragment_key: 'other', expression_asset: undefined }, chosen],
+  }) };
+  const view = mount(() => response(brief), undefined, { section: 'borrow', revision, fragment: 'chosen' });
+  expect(await screen.findByText('把对照对象并排写在封面')).toBeVisible();
+  expect(screen.getByText('原作做法 · 先呈现两项对照')).toBeVisible();
+  const evidence = await screen.findByRole('region', { name: '证据回查' });
+  expect(await within(evidence).findByText('同一句话 后文')).toBeVisible();
+  expect(view.send.mock.calls.filter(([url]) => url.includes('/evidence/'))).toHaveLength(1);
+  fireEvent.click(within(evidence).getByRole('button', { name: '收起证据' }));
+  expect(screen.queryByRole('region', { name: '证据回查' })).toBeNull();
+  expect(document.activeElement).toHaveTextContent('核对依据');
 });

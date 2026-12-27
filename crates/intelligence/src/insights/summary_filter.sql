@@ -18,6 +18,7 @@
                 ('external_tier','like_breakout','点赞突围'),
                 ('external_tier','regular_sample','普通样本'),
                 ('external_tier','hook_induced','钩子诱发'),
+                ('external_tier','hook_induced','诱发互动'),
                 ('external_tier','data_pending','数据待补'),
                 ('own_perf_tier','read_qualified','阅读达标'),
                 ('own_perf_tier','high_engage_potential','高互动潜质'),

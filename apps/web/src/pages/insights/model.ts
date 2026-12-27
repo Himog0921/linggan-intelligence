@@ -1,9 +1,9 @@
 import { formatCountBoundary } from '../../shared/formatting';
-import type { Note } from './api';
+import type { Note, WorkSummary } from './api';
 
 export const external = {
   viral_allround: '爆款全能', high_discussion: '平台高评', high_save_utility: '高藏干货', like_breakout: '点赞突围',
-  regular_sample: '普通样本', hook_induced: '钩子诱发', data_pending: '数据待补',
+  regular_sample: '普通样本', hook_induced: '诱发互动', data_pending: '数据待补',
 };
 export const performance = {
   read_qualified: '阅读达标', high_engage_potential: '高互动潜质', regular_perf: '普通表现', immature: '未满七天', data_pending: '数据待补',
@@ -64,11 +64,11 @@ export function groupChanges(params: URLSearchParams, key: Group, value: string)
   return change;
 }
 export const clearGroups = Object.fromEntries(groupKeys.map(k => [k, null]));
-export const clearFilters = { ...clearGroups, q: null, from: null, to: null, sort: null };
+export const clearFilters = { ...clearGroups, q: null, from: null, to: null, sort: null, method_ref: null };
 export const viewOf = (params: URLSearchParams) => tabs.find(tab => tab.key === params.get('view'))?.key ?? 'all';
 export const isSaved = (params: URLSearchParams) => params.get('bookmarked') === 'true';
 export function featured(params: URLSearchParams) {
-  return !isSaved(params) && params.get('featured') !== 'false' && !groupKeys.some(key => params.has(key));
+  return !params.has('method_ref') && !isSaved(params) && params.get('featured') !== 'false' && !groupKeys.some(key => params.has(key));
 }
 const baseSort = { event: '发现时间', published: '发布时间' };
 export function sortOptions(params: URLSearchParams) {
@@ -87,7 +87,7 @@ export function queryOf(params: URLSearchParams, domain: string) {
   });
   if (view === 'cross') query.set('cross_industry', 'true');
   if (isSaved(params)) query.set('bookmarked', 'true');
-  for (const key of ['q', 'from', 'to', ...groupKeys]) {
+  for (const key of ['q', 'from', 'to', 'method_ref', ...groupKeys]) {
     const value = params.get(key);
     if (value) query.set(key, value);
   }
@@ -116,3 +116,14 @@ export function reason(code: string) {
 export const researchBlockTitles = {
   conclusion: '一句话判断', construction: '原作如何展开', readers: '读者补充', expression: '表达可以借什么',
 };
+
+export const borrowKinds = { title: '标题', cover: '封面', cover_title: '图题', opening: '开头', structure: '结构',
+  wording: '措辞', ending: '结尾', construction: '结构', expression: '表达' };
+
+export function borrowPreview(summary: WorkSummary | null | undefined) {
+  const preview = summary?.studyPreview;
+  return summary?.identity === 'external' && (summary.allowedUse === 'content' || summary.allowedUse === 'expression_only')
+    && preview?.state === 'available' && preview.shortAction?.trim() && preview.fragment && preview.revision
+    && preview.proofCount !== null && preview.proofCount > 0
+    ? { ...preview, shortAction: preview.shortAction, fragment: preview.fragment, revision: preview.revision } : null;
+}

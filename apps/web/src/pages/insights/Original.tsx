@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ActionButton } from '../../shared/ActionButton';
 import { ActionFeedback } from '../../shared/ActionFeedback';
@@ -8,19 +8,38 @@ import { LoadingState } from '../../shared/LoadingState';
 import { authorOrUnknown, humanMoment } from '../../shared/formatting';
 import * as api from './api';
 import { covers, diagnoses, events, external, hooks, label, pct, performance, quantity, states, reason } from './model';
-import { Bookmark, Drawer, Frame, Judgment, Metrics, Moment, type Save } from './Notes';
+import { Bookmark, Drawer, Frame, Judgment, Metrics, Moment, type OriginalTarget, type Save } from './Notes';
+import { WorkBasis, WorkMark, WorkMetric } from './WorkSemantics';
 import { ResearchSection } from './ResearchSection';
 import { MaterialSection } from './Materials';
 import { CurrentWriting, PickWork, WritingSelectionBar } from './WritingEntry';
 import s from './Discovery.module.css';
 
-function Gallery({ note }: { note: api.Detail }) {
+type ZoomImage = { url: string; alt: string; opener: HTMLButtonElement };
+
+function Lightbox({ image, close }: { image: ZoomImage; close: () => void }) {
+  const button = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => { button.current?.focus(); }, []);
+  return <section className={s.lightbox} aria-label="放大的原图">
+    <button type="button" className={s.close} ref={button} onClick={close} aria-label="关闭大图">
+      <IntelligenceIcon name="close" size={24}/>
+    </button>
+    <Frame url={image.url} alt={image.alt} failure="原图暂不可用"/>
+  </section>;
+}
+
+function Gallery({ note, zoom }: { note: api.Detail; zoom: (image: ZoomImage) => void }) {
   const images = [...new Set(note.images.length ? note.images : note.cover ? [note.cover] : [])];
   const [index, setIndex] = useState(0);
   const current = Math.min(index, Math.max(0, images.length - 1));
   const image = images[current];
+  if (!image) return null;
+  const alt = (note.title?.trim() || '作品图片') + ' · 第 ' + (current + 1) + ' 张';
   return <div className={s.gallery}>
-    <Frame key={image} url={image ?? null} alt={(note.title || '作品图片') + ' · 第 ' + (current + 1) + ' 张'}/>
+    <button type="button" className={s.imageButton} onClick={event => zoom({ url: image, alt, opener: event.currentTarget })}>
+      <Frame key={image} url={image} alt={alt} failure="原图暂不可用"/>
+      <span className={s.imageButtonLabel}>放大原图</span>
+    </button>
     {images.length > 1 && <div className={s.pager}>
       <ActionButton size="compact" disabled={!current} onClick={() => setIndex(current - 1)}>
         <IntelligenceIcon name="prev" size={16}/>上一张
@@ -46,11 +65,10 @@ const metricStates = {
   KNOWN: '已知', UNKNOWN: '未知', NOT_VISIBLE: '不可见', NOT_OBSERVED: '未观测', PARSE_FAILED: '解析失败',
 };
 const channels = { detail: '详情', discovery: '发现' };
-function Basis({ note }: { note: api.Detail }) {
+function LegacyBasis({ note }: { note: api.Detail }) {
   const { sample, matched, ratio, plan } = note;
   const multiple = new Set(Object.values(note.metrics).map(m => m?.source).filter(Boolean)).size > 1;
-  return <details className={s.explain}>
-    <summary>为什么这样判</summary>
+  return <>
     <p>{label(conditions, note.tier, '判定依据待核')} 规则版本 {note.rule ?? '待核'}</p>
     <p>依次核对数据完整性、诱发特征、爆款全能、平台高评、高藏干货、点赞突围，均未命中则为普通样本。</p>
     <h3>采用的观测{multiple && ' · 多次观测'}</h3>
@@ -80,7 +98,7 @@ function Basis({ note }: { note: api.Detail }) {
     <h3>可见领域</h3>
     {note.domains.map(d => <p key={d.ref}>{d.name}{d.tier && ' · ' + label(external, d.tier)}
       {d.role === 'reference' && ' · 仅供表达参考'}</p>)}
-  </details>;
+  </>;
 }
 function eligibility(value: boolean | null) {
   return value === null ? '待核' : value ? '可进入' : '未获准';
@@ -88,8 +106,9 @@ function eligibility(value: boolean | null) {
 
 function Review({ note }: { note: api.Detail }) {
   return <div className={s.review}>
-    <h3>发布复盘</h3>
-    {note.diagnosis && <p>{label(diagnoses, note.diagnosis)}</p>}
+    <h3>周会复盘</h3>
+    {(note.workSummary?.evaluation?.diagnosis || note.diagnosis) &&
+      <p>{label(diagnoses, note.workSummary?.evaluation?.diagnosis ?? note.diagnosis)}</p>}
     <dl>
       <dt>上次实质变化</dt><dd><Moment at={note.changed}/></dd>
       <dt>发布业务日</dt><dd>{note.publishedDay || '日期待核'}</dd>
@@ -105,15 +124,19 @@ function Review({ note }: { note: api.Detail }) {
   </div>;
 }
 
-function Reading({ note }: { note: api.Detail }) {
+function Reading({ note, focused, zoom }: { note: api.Detail; focused: boolean; zoom: (image: ZoomImage) => void }) {
   const [expanded, setExpanded] = useState(false);
+  const basis = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (focused) basis.current?.focus();
+  }, [focused]);
   const previous = note.previous;
   const body = note.body && Array.from(note.body);
   const current = note.own ? note.performance : note.tier;
   const tiers = note.own ? performance : external;
   return <>
-    <Gallery note={note}/>
-    <h2>{note.title || '标题待补'}</h2>
+    <Gallery note={note} zoom={zoom}/>
+    <h2>{note.title?.trim() || '标题待补'}</h2>
     <div className={s.byline}>
       {!note.own && <span className={s.author}>{authorOrUnknown(note.author)}</span>}
       <span>{note.domainName || '领域待核'}</span>
@@ -126,23 +149,41 @@ function Reading({ note }: { note: api.Detail }) {
         onClick={() => setExpanded(!expanded)}>{expanded ? '收起原文' : '展开原文'}</ActionButton>}</>
       : <p className={s.subtle}>暂无可读正文</p>}
     <div className={s.facts}>
-      <Metrics note={note} exact/><Judgment note={note}/>
+      {note.workSummary ? <>
+        <div className={s.metrics}>{(note.own ? ['views', 'ctr'] as const : ['likes', 'saves', 'comments'] as const)
+          .map(metric => <WorkMetric key={metric} metric={metric} summary={note.workSummary} exact/>)}</div>
+        <WorkMark summary={note.workSummary}/>
+        {note.own && <WorkMark summary={note.workSummary} dimension="cover"/>}
+      </> : <><Metrics note={note} exact/><Judgment note={note}/></>}
       <span>{label(events, note.event)} <Moment at={note.eventTime}/></span>
     </div>
     {previous && current && previous !== current &&
       <InlineNotice>判定已从“{label(tiers, previous)}”更新为“{label(tiers, current)}”。</InlineNotice>}
     {note.own && note.previousCover && note.coverTier && note.previousCover !== note.coverTier &&
       <InlineNotice>封面已从“{label(covers, note.previousCover)}”更新为“{label(covers, note.coverTier)}”。</InlineNotice>}
-    {note.own ? <Review note={note}/> : <Basis note={note}/>}
+    <section className={s.explain} ref={basis} tabIndex={-1} aria-label="为什么入选">
+      {(note.workSummary || !note.own) && <details open={focused || undefined}>
+        <summary>为什么这样判</summary>
+        {note.workSummary ? <WorkBasis summary={note.workSummary}/> : <LegacyBasis note={note}/>}
+      </details>}
+      {note.own && <Review note={note}/>}
+    </section>
   </>;
 }
 
-export function Original({ id, domain, evaluation, save, feedback, close, lost, sync, openSource, openTopics, restoreReadingAt }: {
+export function Original({ id, domain, evaluation, save, feedback, close, lost, sync, openSource, openTopics, restoreReadingAt, target }: {
   id: string; domain: string; evaluation?: string; save: Save; feedback?: ReactNode; close: () => void;
   lost: (error: Error) => void; sync: (note: api.Note) => void; openSource: (profile: string) => void;
-  openTopics?: (profile: string, readingAt: number) => void; restoreReadingAt?: number;
+  openTopics?: (profile: string, readingAt: number) => void; restoreReadingAt?: number; target?: OriginalTarget;
 }) {
   const client = useQueryClient();
+  const [image, setImage] = useState<ZoomImage | null>(null);
+  function closeImage() {
+    if (!image) return false;
+    setImage(null);
+    requestAnimationFrame(() => image.opener.focus({ preventScroll: true }));
+    return true;
+  }
   const materialEscapeRef = useRef<(() => boolean) | null>(null);
   const evidenceEscapeRef = useRef<(() => boolean) | null>(null);
   const query = useQuery({
@@ -174,9 +215,11 @@ export function Original({ id, domain, evaluation, save, feedback, close, lost, 
     },
     onError: error => { if (api.revoked(error)) lost(error); },
   });
-  const research = note && !note.own && note.actions.includes(note.request ? 'cancel_research' : 'request_research');
-  return <Drawer restoreTop={note ? restoreReadingAt : undefined} title={note?.own ? '团队发布' : '原作'} source={note?.domainName} close={close}
-    onEscape={() => materialEscapeRef.current?.() || evidenceEscapeRef.current?.() || false} actions={note && <>
+  const canReadContent = note && (!note.workSummary || note.workSummary.allowedUse === 'content');
+  const research = note && !note.own && canReadContent && note.actions.includes(note.request ? 'cancel_research' : 'request_research');
+  return <Drawer restoreTop={note ? restoreReadingAt : undefined} title={note?.own ? '周会复盘' : '原作'} source={note?.domainName} close={close}
+    overlay={note && image ? <Lightbox image={image} close={closeImage}/> : undefined}
+    onEscape={() => closeImage() || evidenceEscapeRef.current?.() || materialEscapeRef.current?.() || false} actions={note && <>
     <Bookmark note={note} save={save}/>
     {research && <ActionButton size="compact" variant={note.request ? 'outline' : 'ink'} busy={action.isPending}
       disabled={query.isError || api.status(action.error) === 409} onClick={() => action.mutate(note)}>
@@ -195,11 +238,21 @@ export function Original({ id, domain, evaluation, save, feedback, close, lost, 
       subject="原作" error={api.failure(query.error)} retainsOld={!!note}
       action={<ActionButton onClick={() => void query.refetch()}>重试</ActionButton>}>
       {note && <>
-        <Reading note={note}/>
+        <Reading note={note} focused={target?.section === 'basis'} zoom={setImage}/>
+        {note.workSummary?.allowedUse === 'expression_only' && <p className={s.subtle}>只借表达</p>}
+        {!note.own && <ResearchSection domain={domain} note={note} lost={lost} openSource={openSource}
+          target={target?.section === 'borrow' ? target : undefined}
+          recheckOriginal={async () => {
+            const result = await query.refetch({ cancelRefetch: false });
+            if (result.isSuccess) sync(result.data);
+            return result;
+          }} evidenceEscapeRef={evidenceEscapeRef}/>}
+        {!note.own && canReadContent && <MaterialSection domain={note.domain} profile={note.ref} lost={lost} openSource={openSource}
+          escapeRef={materialEscapeRef}/>}
         <CurrentWriting/>
-        {!query.isError && <PickWork note={note}/>}
+        {!query.isError && note.workSummary?.allowedUse !== 'unavailable' && <PickWork note={note}/>}
         <WritingSelectionBar insideOriginal/>
-        {openTopics && <ActionButton onClick={event => {
+        {openTopics && canReadContent && !note.own && <ActionButton onClick={event => {
           const reading = event.currentTarget.closest('.' + s.content);
           openTopics(note.ref, reading?.scrollTop ?? 0);
         }}>查看相关选题 <IntelligenceIcon name="next" size={16}/></ActionButton>}
@@ -207,14 +260,6 @@ export function Original({ id, domain, evaluation, save, feedback, close, lost, 
           <ActionFeedback state="accepted">已登记研究</ActionFeedback>}
         {action.isSuccess && action.variables.request && !note.request &&
           <ActionFeedback state="applied">已撤回本人的研究登记</ActionFeedback>}
-        {!note.own && <ResearchSection domain={domain} note={note} lost={lost} openSource={openSource}
-          recheckOriginal={async () => {
-            const result = await query.refetch({ cancelRefetch: false });
-            if (result.isSuccess) sync(result.data);
-            return result;
-          }} evidenceEscapeRef={evidenceEscapeRef}/>}
-        {!note.own && <MaterialSection domain={note.domain} profile={note.ref} lost={lost} openSource={openSource}
-          escapeRef={materialEscapeRef}/>}
       </>}
     </LoadingState>
   </Drawer>;

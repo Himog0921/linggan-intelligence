@@ -67,7 +67,8 @@ function parseWorkSummary(row: Json) {
   };
 }
 
-export type WorkSummary = ReturnType<typeof parseWorkSummary>;
+type Snapshot = ReturnType<typeof parseWorkSummary>;
+export type WorkSummary = Snapshot & { pinned?: Snapshot | null };
 export type WorkSummarySubject = { key: string; subject_ref: string } & (
   { source_kind: 'discovery' | 'corpus' | 'publication' | 'topic_source' } |
   { source_kind: 'plan_material'; plan_ref: string }
@@ -80,7 +81,8 @@ export async function workSummaries(domain: string, subjects: readonly WorkSumma
     if (str(row, 'domain_ref') !== domain) throw new ShapeError('domain_ref');
     return new Map(Object.entries(obj(row, 'items')).map(([key, value]) => {
       if (!isRecord(value)) throw new ShapeError('items');
-      return [key, parseWorkSummary(value)];
+      const saved = optObj(value, 'pinned_summary');
+      return [key, { ...parseWorkSummary(value), pinned: saved && parseWorkSummary(saved) }];
     }));
   });
 }

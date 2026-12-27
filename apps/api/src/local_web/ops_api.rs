@@ -41,6 +41,7 @@ struct ListQuery {
     from: Option<String>,
     to: Option<String>,
     views: Option<String>,
+    diagnosis: Option<String>,
     page: Option<i64>,
     deleted: Option<bool>,
     sync_candidates: Option<bool>,
@@ -231,6 +232,7 @@ async fn publications(
         to: query.to,
         pending_views,
         hit_views,
+        diagnosis: query.diagnosis,
         page: query.page.unwrap_or(1),
         deleted: query.deleted.unwrap_or(false),
     };

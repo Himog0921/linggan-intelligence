@@ -13,6 +13,7 @@ use linggan_intelligence::{
                 self, Dependency, EvidenceCommand, PolicyCommand, Projection, RevisionCommand,
                 SourceChange, SourceChangeKind, SourceSpec, WriteOutcome,
             },
+            writing_plans,
         },
     },
     research_text::content_hash,
@@ -1155,3 +1156,417 @@ async fn proposal_fields_and_standalone_judgment_use_only_grounded_fragments() {
 
 #[path = "insights_research_read_postgres/expressions.rs"]
 mod expressions;
+
+async fn publish_writing_expressions(
+    proof: &Proof,
+    object: Uuid,
+    previous: Option<Uuid>,
+    parts: &[(&str, &str, &str, Uuid)],
+) -> Uuid {
+    let fragments: Vec<_> = parts
+        .iter()
+        .map(|(key, kind, action, _)| {
+            json!({
+                "fragment_key": key,
+                "claim_kind": "editorial_suggestion",
+                "text": action,
+                "expression_asset": {
+                    "asset_kind": kind,
+                    "observation": "有可以核对的安排",
+                    "operation": action,
+                    "steps": [action],
+                    "preserve": "保留准备和结果的关系",
+                    "replace": "换成自己的材料",
+                    "avoid_when": "没有相应材料时不套用。",
+                    "when_to_use": "整理自己要写的段落时",
+                    "method_ref": format!("method-{key}"),
+                    "origin_kind": "local_projection",
+                    "basis_findings": [],
+                    "extractor_version": "synthetic-v1",
+                    "slot_candidates": [if *kind == "title" { "title" } else { "body" }],
+                    "use_scope": "expression",
+                    "limitations": ["只借用安排。"],
+                }
+            })
+        })
+        .collect();
+    accepted(
+        write::accept_revision(
+            &proof.db,
+            &RevisionCommand {
+                event_key: Uuid::new_v4().to_string(),
+                actor_ref: proof.viewer.member,
+                profile_ref: proof.profile,
+                object_ref: object,
+                kind: "block".into(),
+                business_key: format!("{}:expression", proof.profile),
+                previous_revision_ref: previous,
+                method_version: "writing-expressions-fixture".into(),
+                schema_version: "insights.research.v1".into(),
+                state: "ready".into(),
+                reason_code: None,
+                payload: json!({"slot": "expression", "fragments": fragments}),
+                origin: "imported".into(),
+                projection: Some(Projection {
+                    slot: "expression".into(),
+                    ordinal: 0,
+                }),
+                dependencies: parts
+                    .iter()
+                    .map(|(key, _, _, evidence)| Dependency {
+                        fragment_key: (*key).into(),
+                        group_key: "direct".into(),
+                        evidence_ref: Some(*evidence),
+                        upstream_revision_ref: None,
+                        role: "expression".into(),
+                        use_kind: "expression".into(),
+                    })
+                    .collect(),
+            },
+        )
+        .await
+        .unwrap(),
+    )
+}
+
+async fn create_writing(proof: &Proof, input: Value) -> Result<Value, ReadError> {
+    writing_plans::create(&proof.viewer, serde_json::from_value(input).unwrap())
+        .await
+        .map(|result| serde_json::to_value(result).unwrap())
+}
+
+async fn get_writing(proof: &Proof, plan: Uuid) -> Value {
+    serde_json::to_value(writing_plans::get(&proof.viewer, plan).await.unwrap()).unwrap()
+}
+
+async fn save_writing(proof: &Proof, plan: Uuid, input: Value) -> Result<Value, ReadError> {
+    writing_plans::put(&proof.viewer, plan, serde_json::from_value(input).unwrap())
+        .await
+        .map(|result| serde_json::to_value(result).unwrap())
+}
+
+#[tokio::test]
+#[ignore = "owned isolated PostgreSQL"]
+async fn writing_expressions_keep_exact_history_and_restore_retained_hidden_text() {
+    let proof = Proof::new().await;
+    let title = accepted(
+        proof
+            .evidence(
+                proof
+                    .source(
+                        "title",
+                        "title",
+                        BODY,
+                        json!({
+                            "start": 3, "end": 5, "quote_digest": content_hash("先停"),
+                            "source_table": "discovery_finding"
+                        }),
+                    )
+                    .await,
+            )
+            .await,
+    );
+    let body = accepted(
+        proof
+            .evidence(
+                proof
+                    .source("body", "body", BODY, locator(3, 5, "先停"))
+                    .await,
+            )
+            .await,
+    );
+    let object = Uuid::new_v4();
+    let first = publish_writing_expressions(
+        &proof,
+        object,
+        None,
+        &[
+            ("heading", "title", "先点明具体动作", title),
+            ("structure", "structure", "依次说明准备和结果", body),
+        ],
+    )
+    .await;
+    let evaluation = proof.brief().await["evaluation_ref"].clone();
+    let plan = Uuid::new_v4();
+    let heading = Uuid::new_v4();
+    let structure = Uuid::new_v4();
+    let linked = Uuid::new_v4();
+    let authored = Uuid::new_v4();
+    let source =
+        json!({"kind": "work", "profile_ref": proof.profile, "evaluation_ref": evaluation});
+    let doc = json!({
+        "materials": [
+            {"id": heading, "source": source, "usage": "candidate",
+             "slot": "title", "note": "旧标题备注"},
+            {"id": structure, "source": source, "usage": "adopted",
+             "slot": "body", "note": "结构备注"}
+        ],
+        "paragraphs": [
+            {"id": linked, "material_id": structure, "text": "自己写的关联内容"},
+            {"id": authored, "text": "独立创作"},
+        ],
+        "layout": {(heading.to_string()): {"x": 200.5, "y": -1}}
+    });
+    let pins = json!([
+        {"material_id": heading, "revision_ref": first, "fragment_key": "heading"},
+        {"material_id": structure, "revision_ref": first, "fragment_key": "structure"},
+    ]);
+    let create = json!({
+        "plan_ref": plan, "domain_ref": proof.domain, "title": "原稿",
+        "document": doc, "expression_pins": pins,
+    });
+    let added = create_writing(&proof, create.clone()).await.unwrap();
+    assert_eq!(added["expression_pins"], pins);
+    assert_eq!(added["sources"][0]["editorial_use"], "先点明具体动作");
+    assert_eq!(
+        added["sources"][0]["expression_asset"]["asset_kind"],
+        "title"
+    );
+    assert_eq!(
+        added["sources"][0]["evidence"][0]["evidence_ref"],
+        json!(title)
+    );
+    assert_eq!(added["sources"][1]["editorial_use"], "依次说明准备和结果");
+    assert_eq!(
+        added["sources"][1]["evidence"][0]["evidence_ref"],
+        json!(body)
+    );
+
+    let newer = publish_writing_expressions(
+        &proof,
+        object,
+        Some(first),
+        &[
+            ("heading", "title", "先写动作发生的时机", title),
+            ("structure", "structure", "按行动前后排列", body),
+        ],
+    )
+    .await;
+    fixture::submit_package_at(&proof.db, "content_detail", json!({"contentExternalId":NOTE}),
+        json!({"kind":"content_detail","sourceObject":{"platform":"xhs","type":"content","externalId":NOTE},
+               "payload":{"bodyText":BODY,"authorId":"known-synthetic-author","likes":147}}),
+        "2026-08-28T11:10:00Z").await;
+    advance(&proof.db, None).await.unwrap();
+    let new_evaluation = proof.brief().await["evaluation_ref"].clone();
+    assert_ne!(new_evaluation, evaluation);
+    let reloaded = get_writing(&proof, plan).await;
+    assert_eq!(
+        reloaded["document"]["materials"][0]["source"]["evaluation_ref"],
+        evaluation
+    );
+    assert_eq!(
+        reloaded["sources"][0]["current_evaluation_ref"],
+        new_evaluation
+    );
+    assert_eq!(reloaded["sources"][0]["editorial_use"], "先点明具体动作");
+    assert_eq!(
+        reloaded["sources"][0]["newer_expression_pin"]["revision_ref"],
+        json!(newer)
+    );
+    assert_eq!(
+        reloaded["sources"][0]["newer_editorial_use"],
+        "先写动作发生的时机"
+    );
+
+    let old_save = save_writing(
+        &proof,
+        plan,
+        json!({
+            "expected_revision": 1, "document": reloaded["document"], "title": "改过标题",
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(old_save["expression_pins"], pins);
+    assert_eq!(old_save["revision"], 2);
+    assert!(matches!(
+        save_writing(
+            &proof,
+            plan,
+            json!({
+                "expected_revision": 1, "document": doc, "title": "另一窗口",
+            })
+        )
+        .await,
+        Err(ReadError::WritingVersionChanged {
+            current_revision: 2
+        })
+    ));
+
+    let mut forged = create.clone();
+    forged["plan_ref"] = json!(Uuid::new_v4());
+    forged["expression_pins"][0]["fragment_key"] = json!("forged-title");
+    assert!(matches!(
+        create_writing(&proof, forged).await,
+        Err(ReadError::InvalidMaterialBinding { material_id, index: 0, field: "expression_pins" })
+            if material_id == heading
+    ));
+
+    sqlx::query(
+        "INSERT INTO insights_research_event(event_key,event_kind,domain_ref,profile_ref,target_ref,reason_code)
+         VALUES($1,'source_withdrawn',$2,$3,$4,'fixture_source_withdrawn')",
+    ).bind(format!("writing-withdraw-{body}")).bind(proof.domain).bind(proof.profile).bind(body)
+    .execute(proof.db.pool()).await.unwrap();
+    let hidden = get_writing(&proof, plan).await;
+    assert_eq!(hidden["expression_pins"], pins);
+    assert_eq!(hidden["sources"][1]["state"], "unavailable");
+    assert!(hidden["sources"][1].get("evidence").is_none());
+    assert_eq!(hidden["document"]["materials"][1]["note"], Value::Null);
+    assert_eq!(hidden["document"]["paragraphs"][0]["text"], "");
+    assert_eq!(hidden["document"]["paragraphs"][1]["text"], "独立创作");
+
+    let mut current_doc = hidden["document"].clone();
+    current_doc["paragraphs"][1]["text"] = json!("改过的独立创作");
+    let mut changed_pins = pins.clone();
+    changed_pins[1]["fragment_key"] = json!("heading");
+    changed_pins[1]["revision_ref"] = json!(newer);
+    let mut laundering = current_doc.clone();
+    laundering["paragraphs"][0]["text"] = json!("自己写的关联内容");
+    assert!(matches!(
+        save_writing(&proof, plan, json!({
+            "expected_revision": 2, "document": laundering, "title": "改过标题",
+            "expression_pins": changed_pins,
+        })).await,
+        Err(ReadError::InvalidMaterialBinding { material_id, field: "paragraphs", .. })
+            if material_id == structure
+    ));
+    let saved = save_writing(
+        &proof,
+        plan,
+        json!({
+            "expected_revision": 2, "document": current_doc, "title": "改过标题",
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(saved["document"]["paragraphs"][1]["text"], "改过的独立创作");
+    assert_eq!(saved["document"]["paragraphs"][0]["text"], "");
+    let stored: Value =
+        sqlx::query_scalar("SELECT document FROM insights_personal_writing_plan WHERE plan_ref=$1")
+            .bind(plan)
+            .fetch_one(proof.db.pool())
+            .await
+            .unwrap();
+    assert_eq!(stored["materials"][1]["note"], "结构备注");
+    assert_eq!(stored["paragraphs"][0]["text"], "自己写的关联内容");
+
+    let mut switched = saved["document"].clone();
+    switched["materials"][0]["source"]["evaluation_ref"] = new_evaluation;
+    switched["materials"].as_array_mut().unwrap().pop();
+    switched["paragraphs"].as_array_mut().unwrap().remove(0);
+    let switched = save_writing(
+        &proof,
+        plan,
+        json!({
+            "expected_revision": 3, "document": switched, "title": "仅回看原作",
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(switched["expression_pins"], json!([]));
+    assert_eq!(switched["sources"][0]["profile_ref"], json!(proof.profile));
+}
+
+#[tokio::test]
+#[ignore = "owned isolated PostgreSQL"]
+async fn writing_cross_domain_and_own_work_stays_reference_only() {
+    let mut proof = Proof::new().await;
+    let domain: Uuid = sqlx::query_scalar(
+        "INSERT INTO observation_domain(domain_ref,name,status)
+         VALUES(gen_random_uuid(),'跨域写案（合成）','active') RETURNING domain_ref",
+    )
+    .fetch_one(proof.db.pool())
+    .await
+    .unwrap();
+    proof.viewer = Viewer::new(proof.db.clone(), proof.viewer.member, None)
+        .await
+        .unwrap();
+
+    let evidence = accepted(
+        proof
+            .evidence(
+                proof
+                    .source("body", "body", BODY, locator(3, 5, "先停"))
+                    .await,
+            )
+            .await,
+    );
+    let revision = publish_writing_expressions(
+        &proof,
+        Uuid::new_v4(),
+        None,
+        &[("structure", "structure", "按实际经过排列", evidence)],
+    )
+    .await;
+    let evaluation = proof.brief().await["evaluation_ref"].clone();
+    let material = Uuid::new_v4();
+    let cross_plan = Uuid::new_v4();
+    let mut request = json!({
+        "plan_ref": cross_plan, "domain_ref": domain, "title": "跨域参考",
+        "document": {
+            "materials": [{
+                "id": material, "source": {
+                    "kind": "work", "profile_ref": proof.profile, "evaluation_ref": evaluation
+                }, "slot": "body", "usage": "adopted",
+            }],
+            "paragraphs": [{"id": Uuid::new_v4(), "material_id": material, "text": "试图把参考作为事实"}],
+            "layout": {},
+        },
+        "expression_pins": [{"material_id": material, "revision_ref": revision, "fragment_key": "structure"}],
+    });
+    assert!(matches!(
+        create_writing(&proof, request.clone()).await,
+        Err(ReadError::InvalidMaterialBinding { material_id, index: 0, field: "paragraphs" })
+            if material_id == material
+    ));
+    request["document"]["paragraphs"] = json!([]);
+    let cross = create_writing(&proof, request.clone()).await.unwrap();
+    assert_eq!(cross["document"]["materials"][0]["usage"], "reference_only");
+    assert_eq!(cross["document"]["materials"][0]["slot"], "body");
+    assert_eq!(cross["sources"][0]["profile_ref"], json!(proof.profile));
+    assert_eq!(cross["sources"][0]["editorial_use"], "按实际经过排列");
+    assert_eq!(cross["sources"][0]["text"], Value::Null);
+
+    let publication = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO linggan_ops_publication(publication_ref,source_record_id,source_system,platform,publication_url,canonical_url,content_id_state,
+         platform_content_id,published_date_state,entry_source,review_status,native_record_state,native_version,native_publisher_member_ref,native_registered_by_member_ref,
+         native_business_domain_ref,native_published_on,native_published_precision)
+         VALUES($1,$1::uuid::text,'linggan_native','xhs','https://example.invalid','https://example.invalid','parsed_publication_url',
+         '000000000000000000000f01','as_recorded','manual','confirmed','active',1,$2,$2,$3,
+         (scope_001_now() AT TIME ZONE 'Asia/Shanghai')::date-1,'day')",
+    ).bind(publication).bind(proof.viewer.member).bind(domain).execute(proof.db.pool()).await.unwrap();
+    sqlx::query(
+        "INSERT INTO linggan_ops_native_write_request(request_ref,command_kind,actor_member_ref,payload_sha256,outcome,record_ref,resulting_version,outcome_code)
+         VALUES(gen_random_uuid(),'publication_create',$1,sha256('fixture'::bytea),'accepted',$2,1,'accepted')",
+    ).bind(proof.viewer.member).bind(publication).execute(proof.db.pool()).await.unwrap();
+    advance(&proof.db, None).await.unwrap();
+    let (own_profile, own_evaluation): (Uuid, Uuid) = sqlx::query_as(
+        "SELECT profile_ref,evaluation_ref FROM insights_note_semantic_profile WHERE subject_ref=$1 AND visible",
+    ).bind(publication).fetch_one(proof.db.pool()).await.unwrap();
+
+    request["plan_ref"] = json!(Uuid::new_v4());
+    request["title"] = json!("我方原作");
+    request["document"]["materials"][0]["source"] = json!({
+        "kind": "work", "profile_ref": own_profile, "evaluation_ref": own_evaluation,
+    });
+    assert!(matches!(
+        create_writing(&proof, request.clone()).await,
+        Err(ReadError::InvalidMaterialBinding { material_id, field: "expression_pins", .. })
+            if material_id == material
+    ));
+    request.as_object_mut().unwrap().remove("expression_pins");
+    request["document"]["paragraphs"] = json!([{
+        "id": Uuid::new_v4(), "material_id": material, "text": "试图引用我方原作作为事实",
+    }]);
+    assert!(matches!(
+        create_writing(&proof, request.clone()).await,
+        Err(ReadError::InvalidMaterialBinding { material_id, field: "paragraphs", .. })
+            if material_id == material
+    ));
+    request["document"]["paragraphs"] = json!([]);
+    let own = create_writing(&proof, request).await.unwrap();
+    assert_eq!(own["document"]["materials"][0]["usage"], "reference_only");
+    assert_eq!(own["sources"][0]["profile_ref"], json!(own_profile));
+    assert_eq!(own["sources"][0]["expression_only"], true);
+}

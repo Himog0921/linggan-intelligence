@@ -1,3 +1,4 @@
+import { topicEvidence } from './topicsApi';
 import { requestJson } from '../../shared/api';
 import { bool, decode, field, list, optObj, optStr, ShapeError, str, strList, type Json } from '../../shared/decode';
 
@@ -53,6 +54,7 @@ function material(row: Json) {
     bookmarked: bool(row, 'bookmarked'), counter: bool(row, 'counter'),
     quotes: list(row, 'quotes', quote => ({
       ref: identity(quote, 'evidence_ref'), text: requiredText(quote, 'quote'), context: optStr(quote, 'context'),
+      ...(quote.evidence == null ? {} : { citation: topicEvidence(optObj(quote, 'evidence')!) }),
       ...episode(quote),
     })),
     uses: list(row, 'uses', use => ({

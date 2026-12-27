@@ -94,7 +94,14 @@ impl Viewer {
         tx.commit().await?;
         Ok(rows
             .into_iter()
-            .map(|(key, value)| (key, work_summary(&value)))
+            .map(|(key, value)| {
+                let mut current = work_summary(&value);
+                if value["pinned_facts"].is_object() {
+                    // Reuse the public metric allowlist. Never return the stored facts wholesale.
+                    current["pinned_summary"] = work_summary(&value["pinned_facts"]);
+                }
+                (key, current)
+            })
             .collect())
     }
 }

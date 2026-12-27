@@ -42,7 +42,15 @@ async fn writing_command(t: &Proof, seed: &Seed, aid: Uuid, linked: &str) -> Val
         format!("{DIFFERENT_FAMILIES}\n{NO_LATER_EFFECTS}"),
     ]);
     accepted(write::accept_revision(&t.db, &task).await.unwrap());
-    let (topic, _) = topic(t, MATH).await;
+    let (topic, detail) = topic(t, MATH).await;
+    let quote = detail["evidence"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["evidence_ref"] == json!(seed.first) && item["role"] == "support")
+        .expect("topic must retain the individual reader source");
+    assert_eq!(quote["material_ref"], json!(object));
+    assert_eq!(quote["material_revision_ref"], json!(revision));
     let selection = call(
         t,
         &t.reader,
@@ -138,7 +146,9 @@ async fn research_contract_writing_plan_privacy_versioning_and_withdrawal() {
     call(&t, &t.restricted, "PUT", &path, save.clone(), 404).await;
     let saved = call(&t, &t.reader, "PUT", &path, save.clone(), 200).await;
     assert_eq!(saved["revision"], 2);
-    call(&t, &t.reader, "PUT", &path, save, 409).await;
+    let conflict = call(&t, &t.reader, "PUT", &path, save, 409).await;
+    assert_eq!(conflict["code"], "version_changed");
+    assert_eq!(conflict["details"]["current_revision"], 2);
     verify_restricted_edit(&t, aid, &linked).await;
 }
 
@@ -208,11 +218,19 @@ async fn research_contract_writing_plan_cross_domain_expression() {
         materials::seed_with(&t, "first", FIRST, MATH, false, seed.first).await;
     let plan = Uuid::new_v4();
     let work_card = Uuid::new_v4();
-    let current = json!({
+    let mut current = json!({
         "plan_ref":plan,"domain_ref":domain,"title":"跨行业表达",
         "document":{"materials":[{"id":work_card,"source":work_source(&t).await,"usage":"adopted","slot":"visual"}],
             "paragraphs":[{"id":Uuid::new_v4(),"material_id":work_card,"text":"作者手写图序"}],"layout":{}}
     });
+    let rejected = call(&t, &t.reader, "POST", LIST, current.clone(), 422).await;
+    assert_eq!(rejected["code"], "invalid_material_binding");
+    assert_eq!(
+        rejected["details"],
+        json!({"material_id":work_card,"index":0,"field":"paragraphs"})
+    );
+    // Keep the writer's own prose independent from a reference-only source.
+    current["document"]["paragraphs"][0]["material_id"] = Value::Null;
     let made = call(&t, &t.reader, "POST", LIST, current.clone(), 200).await;
     assert_eq!(made["sources"][0]["expression_only"], true);
     assert_eq!(made["sources"][0]["text"], Value::Null);

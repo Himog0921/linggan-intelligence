@@ -88,6 +88,7 @@ impl Access<'_> {
         conn: &mut PgConnection,
         q: &Search,
         exact: Option<Uuid>,
+        evidence: Option<&[Uuid]>,
     ) -> Result<Value, ReadError> {
         let start = self.start(q)?;
         let mut pos = Position::default();
@@ -101,7 +102,11 @@ impl Access<'_> {
             None
         };
         let mut next = None;
-        let limit = q.limit.unwrap_or(20);
+        let limit = if evidence.is_some() {
+            usize::MAX
+        } else {
+            q.limit.unwrap_or(20)
+        };
         'pages: loop {
             let rows = sqlx::query(include_str!("materials/candidates.sql"))
                 .bind(self.viewer.member)
@@ -116,6 +121,7 @@ impl Access<'_> {
                 .bind(q.q.as_deref().filter(|v| {
                     !measure && !v.contains(['"', '\\']) && !v.chars().any(char::is_control)
                 }))
+                .bind(evidence)
                 .fetch_all(&mut *conn)
                 .await?;
             if rows.is_empty() {
@@ -226,7 +232,7 @@ async fn begin(viewer: &Viewer) -> sqlx::Result<sqlx::Transaction<'_, sqlx::Post
 pub async fn list(viewer: &Viewer, q: &Search) -> Result<Value, ReadError> {
     let mut tx = begin(viewer).await?;
     let scope = access(&mut tx, viewer, q).await?;
-    let result = scope.page(&mut tx, q, None).await?;
+    let result = scope.page(&mut tx, q, None, None).await?;
     tx.commit().await?;
     Ok(result)
 }
@@ -239,7 +245,7 @@ pub(super) async fn current_in(
 ) -> Result<Value, ReadError> {
     let filter = Search::default();
     let scope = access(conn, viewer, &filter).await?;
-    let item = scope.page(conn, &filter, Some(id)).await?["items"]
+    let item = scope.page(conn, &filter, Some(id), None).await?["items"]
         .as_array_mut()
         .and_then(Vec::pop)
         .ok_or(ReadError::NotVisible)?;
@@ -272,4 +278,42 @@ pub async fn material(
     }
     tx.commit().await?;
     Ok(item)
+}
+
+// A topic may cite a reader without having a published reader material.
+// Reuse the authorized material projection, never manufacture a reader_quote from text.
+pub(super) async fn bind_topic_quotes(
+    conn: &mut PgConnection,
+    viewer: &Viewer,
+    domain: Uuid,
+    refs: &[Uuid],
+    topic: &mut Value,
+) -> Result<(), ReadError> {
+    if refs.is_empty() {
+        return Ok(());
+    }
+    let filter = Search {
+        domain_ref: Some(domain),
+        ..Default::default()
+    };
+    let scope = access(conn, viewer, &filter).await?;
+    let page = scope.page(conn, &filter, None, Some(refs)).await?;
+    let mut pins = std::collections::BTreeMap::new();
+    for m in page["items"].as_array().into_iter().flatten() {
+        for q in m["quotes"].as_array().into_iter().flatten() {
+            if let Some(key) = q["evidence_ref"].as_str() {
+                pins.entry(key).or_insert(m);
+            }
+        }
+    }
+    for e in topic["evidence"].as_array_mut().into_iter().flatten() {
+        if let Some(m) = e["evidence_ref"].as_str().and_then(|key| pins.get(key))
+            && m["profile_ref"] == e["profile_ref"]
+            && e["role"] != "expression"
+        {
+            e["material_ref"] = m["material_ref"].clone();
+            e["material_revision_ref"] = m["revision_ref"].clone();
+        }
+    }
+    Ok(())
 }

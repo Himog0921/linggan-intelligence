@@ -85,6 +85,8 @@ pub async fn detail(v: &Viewer, topic: Uuid) -> Result<Value> {
     let refs: Vec<Uuid> = evidence(&value)
         .filter_map(|e| id(e, "evidence_ref").ok())
         .collect();
+    super::materials::bind_topic_quotes(&mut tx, v, id(&value, "domain_ref")?, &refs, &mut value)
+        .await?;
     let mut questions: Vec<Value> = sqlx::query_scalar(
        "SELECT jsonb_build_object('question_ref',q.question_ref,'question',q.proposal->>'question')
         FROM insights_review_question q WHERE q.domain_ref=$1 AND q.topic_ref=$2 AND q.evidence_ref=ANY($3)

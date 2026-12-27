@@ -23,6 +23,14 @@ pub enum ReadError {
     Forbidden,
     #[error("research version changed")]
     VersionChanged,
+    #[error("writing plan version changed")]
+    WritingVersionChanged { current_revision: i32 },
+    #[error("invalid writing material binding at index {index}")]
+    InvalidMaterialBinding {
+        material_id: Uuid,
+        index: usize,
+        field: &'static str,
+    },
     #[error(transparent)]
     Database(#[from] sqlx::Error),
 }
@@ -164,6 +172,130 @@ pub(super) async fn writing_hint(
     }
     let (projection, _) = project(conn, &profile).await?;
     Ok(preferred_writing_hint(&projection.blocks, reference_only).map(str::to_owned))
+}
+
+pub(super) struct WritingExpression {
+    pub editorial_use: String,
+    pub limits: Option<String>,
+    pub asset: Option<Value>,
+    pub evidence: Vec<Value>,
+    pub newer: Option<(Uuid, String)>,
+}
+
+pub(super) async fn writing_expression(
+    conn: &mut PgConnection,
+    viewer: &Viewer,
+    profile_ref: Uuid,
+    revision: Uuid,
+    key: &str,
+    reference_only: bool,
+) -> Result<Option<WritingExpression>, ReadError> {
+    let profile = profile(
+        conn,
+        viewer.member,
+        viewer.members.as_deref(),
+        &viewer.domains,
+        profile_ref,
+    )
+    .await?;
+    if !profile.enabled() {
+        return Ok(None);
+    }
+    let reference_only = reference_only || profile.for_expression();
+    // Exact historical reads and undo follow the immutable ancestry of
+    // this work's published slot, with the same live proof as the head.
+    let attached: Option<(Uuid, String)> = sqlx::query_as(
+        "WITH RECURSIVE history(head, slot, revision_ref, previous_revision_ref) AS (
+            SELECT r.revision_ref, i.slot, r.revision_ref, r.previous_revision_ref
+            FROM insights_research_brief_item i
+            JOIN insights_research_revision r USING(revision_ref, object_ref)
+            JOIN insights_research_object o USING(object_ref)
+            WHERE i.profile_ref=$1 AND o.kind='block' AND o.domain_ref=$4
+              AND (i.slot='expression' OR (i.slot='construction' AND NOT $3))
+            UNION ALL
+            SELECT h.head,h.slot,r.revision_ref,r.previous_revision_ref
+            FROM history h JOIN insights_research_revision r ON r.revision_ref=h.previous_revision_ref
+            WHERE h.revision_ref<>$2
+         )
+         SELECT head,slot FROM history WHERE revision_ref=$2",
+    )
+    .bind(profile_ref)
+    .bind(revision)
+    .bind(reference_only)
+    .bind(profile.domain)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some((head, slot)) = attached else {
+        return Ok(None);
+    };
+    let expression = slot == "expression";
+    let mut revisions = read_graph::load(conn, Some(profile_ref), &[revision]).await?;
+    if head != revision {
+        // A historical root uses the current scope of its own work.
+        if let Some(row) = revisions.iter_mut().find(|row| row.reference == revision) {
+            row.slot = Some(slot);
+        }
+    }
+    let evidence = revision_evidence(conn, &profile, &revisions).await?;
+    let graph = research_graph(&profile, &revisions, &evidence);
+    let resolve = |id, historical| {
+        let row = graph.revisions.get(&id)?;
+        if !matches!(row.state.as_str(), "ready" | "partial") {
+            return None;
+        }
+        let fragment = read_graph::payload_fragments(&row.payload)
+            .find(|part| part.key == key && part.claim_kind == "editorial_suggestion")?;
+        let proof = if historical {
+            graph.pinned_proof(row, key, expression)
+        } else {
+            graph.proof(row, key, expression)
+        };
+        if proof.is_empty() {
+            return None;
+        }
+        let projected = fragment.project(&proof);
+        let asset = projected.get("expression_asset").cloned();
+        let operation = projected["expression_asset"]["operation"]
+            .as_str()
+            .unwrap_or(fragment.text)
+            .to_owned();
+        Some((operation, asset, proof))
+    };
+    let Some((editorial_use, asset, proof)) = resolve(revision, head != revision) else {
+        return Ok(None);
+    };
+    let limits = asset.as_ref().and_then(|asset| {
+        let mut lines: Vec<_> = asset["limitations"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        if let Some(avoid) = asset["avoid_when"].as_str()
+            && !lines.contains(&avoid)
+        {
+            lines.push(avoid);
+        }
+        (!lines.is_empty()).then(|| lines.join("；"))
+    });
+    let citations = proof
+        .iter()
+        .filter_map(|item| {
+            evidence
+                .get(&item.evidence)
+                .map(|source| citation(item.evidence, &item.role, source))
+        })
+        .collect();
+    let newer = (head != revision)
+        .then(|| resolve(head, false).map(|(action, _, _)| (head, action)))
+        .flatten();
+    Ok(Some(WritingExpression {
+        editorial_use,
+        limits,
+        asset,
+        evidence: citations,
+        newer,
+    }))
 }
 
 fn preferred_writing_hint(blocks: &[Value], reference_only: bool) -> Option<&str> {
@@ -312,22 +444,38 @@ async fn project(
     profile: &ResearchProfile,
 ) -> sqlx::Result<(Projection, BTreeMap<Uuid, Evidence>)> {
     let revisions = read_graph::revisions(conn, profile.profile).await?;
+    let evidence = revision_evidence(conn, profile, &revisions).await?;
+    let graph = research_graph(profile, &revisions, &evidence);
+    let result = read_projection::project(&revisions, &graph, profile.for_expression());
+    Ok((result, evidence))
+}
+
+async fn revision_evidence(
+    conn: &mut PgConnection,
+    profile: &ResearchProfile,
+    revisions: &[read_graph::Revision],
+) -> sqlx::Result<BTreeMap<Uuid, Evidence>> {
     let refs: Vec<_> = revisions
         .iter()
         .flat_map(|row| row.edges.iter().filter_map(|e| e.evidence_ref))
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
-    let evidence = load_evidence(conn, &profile.allowed_domains, &refs).await?;
-    let graph = Graph {
+    load_evidence(conn, &profile.allowed_domains, &refs).await
+}
+
+fn research_graph<'a>(
+    profile: &'a ResearchProfile,
+    revisions: &'a [read_graph::Revision],
+    evidence: &'a BTreeMap<Uuid, Evidence>,
+) -> Graph<'a> {
+    Graph {
         domain: profile.domain,
         scope: &profile.scope,
         revisions: revisions.iter().map(|row| (row.reference, row)).collect(),
-        evidence: &evidence,
+        evidence,
         domains: &profile.allowed_domains,
-    };
-    let result = read_projection::project(&revisions, &graph, profile.for_expression());
-    Ok((result, evidence))
+    }
 }
 
 pub(super) async fn load_evidence(

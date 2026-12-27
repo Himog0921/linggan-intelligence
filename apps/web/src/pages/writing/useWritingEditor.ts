@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getPlan, savePlan, type Plan } from './api';
-import { hasStatus, writingError } from './presentation';
+import { hasStatus, recheckedSources, writingError } from './presentation';
 
 type Status = 'saved' | 'dirty' | 'saving' | 'failed' | 'conflict';
 
 function content(plan: Plan) {
-  return JSON.stringify([plan.title, plan.document], (_key, value: unknown) => {
+  return JSON.stringify([plan.title, plan.document, plan.expression_pins ?? []], (_key, value: unknown) => {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
     return Object.fromEntries(Object.entries(value).sort(([left], [right]) => left.localeCompare(right)));
   });
@@ -51,11 +51,15 @@ export function useWritingEditor(initial: Plan, onSaved: (plan: Plan) => void) {
     if (!old) return;
     setCanUndo(before.current.length > 0);
     const ids = new Set(old.document.materials.map(material => material.id));
-    const next = { ...current.current, title: old.title, document: old.document, sources: current.current.sources.filter(source => ids.has(source.material_id)) };
+    const next = { ...current.current, title: old.title, document: old.document, expression_pins: old.expression_pins, sources: current.current.sources.filter(source => ids.has(source.material_id)) };
     update(next);
     const clean = content(next) === content(saved.current);
     setStatus(previous => previous === 'conflict' || previous === 'saving' || uncertain.current ? previous : clean ? 'saved' : 'dirty');
   }
+
+  const refreshSources = useCallback((latest: Plan) => {
+    update({ ...current.current, sources: recheckedSources(current.current, latest) });
+  }, [update]);
 
   const acknowledge = useCallback((written: Plan, snapshot: Plan) => {
     const unchanged = content(current.current) === content(snapshot);
@@ -63,7 +67,7 @@ export function useWritingEditor(initial: Plan, onSaved: (plan: Plan) => void) {
     setSavedContent(content(written));
     uncertain.current = null;
     setNeedsCheck(false);
-    const next = unchanged ? written : { ...written, title: current.current.title, document: current.current.document };
+    const next = unchanged ? written : { ...current.current, revision: written.revision, updated_at: written.updated_at, sources: recheckedSources(current.current, written) };
     update(next);
     setStatus(unchanged ? 'saved' : 'dirty');
     setConflict(null);
@@ -79,8 +83,9 @@ export function useWritingEditor(initial: Plan, onSaved: (plan: Plan) => void) {
     // A restored card may not have a check in the last receipt. The server checks
     // it again when saving. Only a confirmed unavailable source redacts the payload.
     const unavailable = new Set(snapshot.sources.filter(source => source.state === 'unavailable').map(source => source.material_id));
+    const unlinked = new Set(snapshot.sources.filter(source => source.expression_only).map(source => source.material_id));
     const safeSnapshot = { ...snapshot, document: { ...snapshot.document,
-      paragraphs: snapshot.document.paragraphs.map(paragraph => paragraph.material_id && unavailable.has(paragraph.material_id) ? { ...paragraph, text: '' } : paragraph),
+      paragraphs: snapshot.document.paragraphs.map(paragraph => paragraph.material_id && (unavailable.has(paragraph.material_id) || unlinked.has(paragraph.material_id)) ? { ...paragraph, text: '' } : paragraph),
       materials: snapshot.document.materials.map(material => unavailable.has(material.id) ? { ...material, note: null } : material),
     } };
     setMessage('');
@@ -94,7 +99,7 @@ export function useWritingEditor(initial: Plan, onSaved: (plan: Plan) => void) {
               acknowledge(latest, uncertain.current);
               return content(current.current) === content(latest);
             }
-            update({ ...current.current, sources: latest.sources });
+            refreshSources(latest);
             setConflict(latest);
             setStatus('conflict');
             return false;
@@ -111,7 +116,7 @@ export function useWritingEditor(initial: Plan, onSaved: (plan: Plan) => void) {
           try {
             const latest = await getPlan(snapshot.plan_ref);
             if (content(latest) === content(safeSnapshot)) { acknowledge(latest, snapshot); return true; }
-            update({ ...current.current, sources: latest.sources });
+            refreshSources(latest);
             setConflict(latest);
             setStatus('conflict');
             return false;
@@ -130,7 +135,7 @@ export function useWritingEditor(initial: Plan, onSaved: (plan: Plan) => void) {
     })();
     saving.current = promise;
     return promise;
-  }, [acknowledge, conflict, update]);
+  }, [acknowledge, conflict, refreshSources]);
 
   const dirty = content(draft) !== savedContent;
   useEffect(() => {
@@ -151,7 +156,8 @@ export function useWritingEditor(initial: Plan, onSaved: (plan: Plan) => void) {
           if (latest.revision > saved.current.revision) { before.current = []; setCanUndo(false); }
           acknowledge(latest, current.current);
         } else {
-          update({ ...current.current, sources: latest.sources });
+          refreshSources(latest);
+          setConflict(previous => previous && latest);
         }
       }
       return latest;
@@ -162,7 +168,7 @@ export function useWritingEditor(initial: Plan, onSaved: (plan: Plan) => void) {
     } finally {
       if (!signal?.aborted) setChecking(false);
     }
-  }, [initial.plan_ref, acknowledge, update]);
+  }, [initial.plan_ref, acknowledge, refreshSources]);
 
   useEffect(() => {
     let request: AbortController | null = null;

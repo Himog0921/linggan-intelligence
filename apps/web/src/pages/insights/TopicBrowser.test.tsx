@@ -308,7 +308,12 @@ it('用老组合开案时，已核对的片段保留各自版本，无法核对�
   expect(screen.getByText('来源待核或已不可用，暂不能带入。')).toBeVisible();
   fireEvent.click(within(start).getByText('预览将带入的材料'));
   expect(within(start).getByText(old.text)).toBeVisible();
-  fireEvent.click(within(start).getByRole('button', { name: '用这 1 项开新写案' }));
+  fireEvent.click(within(start).getByRole('button', { name: '选择写案 · 2 项' }));
+  expect(within(start).getByRole('button', { name: '新建写案' })).toBeDisabled();
+  expect(create).not.toHaveBeenCalled();
+  fireEvent.click(within(start).getByRole('checkbox', { name: '只放入可用的 1 项' }));
+  fireEvent.click(within(start).getByRole('button', { name: '新建写案' }));
+  fireEvent.click(within(start).getByRole('button', { name: '打开新写案' }));
   await waitFor(() => expect(create).toHaveBeenCalledWith(expect.objectContaining({ document: expect.objectContaining({
     materials: [expect.objectContaining({ source: { kind: 'selection_fragment', topic_ref: topic, plan_ref: plan,
       revision_ref: old.revision_ref, fragment_key: old.fragment_key, slot_key: old.slot_key } })],
@@ -327,4 +332,35 @@ it('归档选题保留已选讲法与来源回查，隐藏新开案入口', asyn
   expect(within(combination).queryByRole('button', { name: /加入待用|开新写案/ })).toBeNull();
   fireEvent.click(within(combination).getByText('回查这项材料'));
   expect(within(combination).getByText(proof.quote)).toBeVisible();
+});
+
+it('同一作品三条发言只算一个支持来源，两篇表达参考不计票，可分取原话和借法', async () => {
+  const cited = { ...detail, evidence: [
+    { ...proof, material_ref: ref(21), material_revision_ref: ref(22) },
+    { ...proof, evidence_ref: ref(30), quote: '第二个家庭', text_location: null },
+    { ...proof, evidence_ref: ref(31), quote: '第三个家庭', text_location: null },
+    counterProof,
+    ...[32, 33].map(id => ({ role: 'expression', profile_ref: ref(id), evidence_ref: ref(id + 2), quote: '版式 ' + id })),
+  ] };
+  const { send } = mount('&topics=true&topic=' + topic, (url, init) => {
+    if (url.startsWith('/api/insights/topics/' + topic)) return json(cited);
+    if (url !== '/api/insights/work-summaries') return;
+    const { subjects } = JSON.parse(String(init.body));
+    expect(subjects).toHaveLength(3);
+    return json({ domain_ref: domain, items: { [ref(32)]: {
+      state: 'mapped', work_ref: { profile_ref: ref(32), evaluation_ref: ref(41), origin_domain_ref: domain, identity_state: 'external', allowed_use: 'expression_only' },
+      study_preview: { state: 'available', kind: 'structure', short_action: '先列双方时间表', fragment_ref: 'paired', revision_ref: ref(43), proof_count: 1 },
+    } } });
+  }, true);
+  expect(await screen.findByText(/独立支持作品 1 篇/)).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: '回查证据' }));
+  const readers = await screen.findByRole('region', { name: '读者怎么说' });
+  expect(within(readers).getByText('同一作品 · 3 条')).toBeVisible();
+  expect(within(screen.getByRole('region', { name: '还有不同情况' })).getByText(counterProof.quote)).toBeVisible();
+  fireEvent.click(within(readers).getByRole('button', { name: '取这句作开头' }));
+  const methods = screen.getByRole('region', { name: '可以借的写法' });
+  fireEvent.click(await within(methods).findByRole('button', { name: '只借表达' }));
+  expect(await screen.findByText('待用 2 份')).toBeVisible();
+  expect(send.mock.calls.some(([url]) => url.includes('writing-plans'))).toBe(false);
+  expect(send.mock.calls.filter(([url]) => url === '/api/insights/work-summaries')).toHaveLength(1);
 });

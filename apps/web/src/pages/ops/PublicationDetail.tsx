@@ -24,7 +24,9 @@ export type PublicationAuthorAction = {
   run: () => void;
 };
 
-export function PublicationDetail({ detail, isAdmin, snapshotLinks, close, correctLink, authorAction }: {
+export function PublicationDetail({ review, datePending, detail, isAdmin, snapshotLinks, close, correctLink, authorAction }: {
+  review?: React.ReactNode;
+  datePending?: boolean;
   detail: api.Publication;
   isAdmin: boolean;
   snapshotLinks?: PublicationCreationLink[];
@@ -55,7 +57,8 @@ export function PublicationDetail({ detail, isAdmin, snapshotLinks, close, corre
         <div className={c('ops-detail-identity')}>
           <h2>{viewRevision ? revisionLabel : detail.title || '无标题发布记录'}</h2>
           <div className={c('ops-detail-meta')}>
-            <time dateTime={detail.businessDate}>{detail.businessDate}</time>
+            {detail.businessDate && !datePending
+              ? <time dateTime={detail.businessDate}>{detail.businessDate}</time> : <span>日期待核</span>}
             <span>{f.platformLabel[detail.platform]}</span>
             <span>{detail.account?.name || '账号未知'}</span>
             {detail.publisher ? <PersonName name={detail.publisher} memberRef={detail.publisherMemberRef} /> : null}
@@ -72,6 +75,7 @@ export function PublicationDetail({ detail, isAdmin, snapshotLinks, close, corre
           {snapshotLinks !== undefined && !snapshotMatch ? <p className={c('ops-note')}>
             {snapshotLinks.length === 0 ? '此快照未记录稿件关联。' : '快照中的稿件关联在当前台账已不可用。'}
           </p> : null}
+          {review}
           <dl className={c('ops-detail-facts')}>
             <div><dt>阅读量</dt><dd>{detail.views.state === 'value' ? f.count(detail.views.value).text : detail.views.state === 'pending' ? '待补' : '选填，未知'}</dd></div>
             <div><dt>点赞</dt><dd>{f.count(detail.likes).text}</dd></div>

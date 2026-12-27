@@ -8,9 +8,9 @@ use sqlx::Row;
 use uuid::Uuid;
 
 use super::{
-    COLLECTED_PREVIEW, LATEST_VIEWS_CTE, OPS_SYNC_DETAIL_JOINS, OPS_SYNC_IMAGE_JOINS, OPS_SYNC_STATE, OPS_NOTE_IDENTITIES,
-    OpsAsOf, OpsBusiness,
-    OpsReadError, PUBLICATION_FIELDS, ensure_business, like_contains, names, read_ops_as_of,
+    COLLECTED_PREVIEW, LATEST_VIEWS_CTE, OPS_NOTE_IDENTITIES, OPS_SYNC_DETAIL_JOINS,
+    OPS_SYNC_IMAGE_JOINS, OPS_SYNC_STATE, OpsAsOf, OpsBusiness, OpsReadError, PUBLICATION_FIELDS,
+    ensure_business, like_contains, names, read_ops_as_of,
 };
 use crate::ops_ledger::XHS_HIT_VIEW_THRESHOLD;
 
@@ -30,6 +30,7 @@ pub struct OpsPublicationFilter {
     /// Only Xiaohongshu records whose latest reported views reach the hit line, the same rule as
     /// `OpsViews::hit`. Cannot be combined with `pending_views`: a hit has views, a pending one has none.
     pub hit_views: bool,
+    pub diagnosis: Option<String>,
     pub page: i64,
     pub deleted: bool,
 }
@@ -64,6 +65,14 @@ impl OpsPublicationFilter {
             {
                 return Err(OpsReadError::InvalidParameter(name));
             }
+        }
+        if self.diagnosis.as_deref().is_some_and(|d| {
+            !matches!(
+                d,
+                "read_hit_weak_cover" | "excellent_cover_retest" | "dual_benchmark"
+            )
+        }) {
+            return Err(OpsReadError::InvalidParameter("diagnosis"));
         }
         if self.pending_views && self.hit_views {
             return Err(OpsReadError::InvalidParameter("views"));
@@ -115,6 +124,7 @@ pub struct OpsPublicationItem {
     pub edit_version: i64,
     pub account_ref: Option<Uuid>,
     pub registration_domain_ref: Option<Uuid>,
+    pub semantic_domain_ref: Option<Uuid>,
     pub manual_fields: Vec<String>,
     pub deleted: bool,
     pub system_check: &'static str,
@@ -238,7 +248,15 @@ const MATCH_FROM: &str = "FROM linggan_ops_publication p \
        AND (NOT $7 OR (p.platform = 'xhs' AND lv.view_count IS NULL)) \
        AND ($10::uuid IS NULL OR p.account_ref = $10) \
        AND ($11::uuid IS NULL OR p.publication_ref = $11) \
-       AND (NOT $12::boolean OR (p.platform = 'xhs' AND lv.view_count >= $13::bigint))";
+       AND (NOT $12::boolean OR (p.platform = 'xhs' AND lv.view_count >= $13::bigint))
+       AND ($15::text IS NULL OR (p.platform='xhs' AND NOT $14 AND EXISTS(
+           SELECT 1 FROM insights_note_semantic_profile sp
+           JOIN insights_semantic_evaluation ev ON ev.evaluation_ref=sp.evaluation_ref
+           JOIN insights_publications own ON own.publication_ref=sp.subject_ref
+                AND own.domain_ref=sp.domain_ref AND own.identity_state='own'
+           WHERE sp.visible AND sp.source_kind='own_publication' AND sp.subject_ref=p.publication_ref
+             AND sp.domain_ref=coalesce(a.domain_ref,p.native_business_domain_ref)
+             AND ev.facts->>'diagnosis'=$15)))";
 
 const MATCH_ORDER: &str = "ORDER BY CASE WHEN $7 THEN coalesce(p.published_at,p.native_published_on::timestamp) END ASC, \
                    CASE WHEN NOT $7 THEN coalesce(p.published_at,p.native_published_on::timestamp) END DESC, \
@@ -252,9 +270,9 @@ fn page_sql() -> String {
         "matched AS ( \
              SELECT p.publication_ref, row_number() OVER ({MATCH_ORDER}) AS page_rank {MATCH_FROM} \
          ), picked AS MATERIALIZED ( \
-             SELECT * FROM matched ORDER BY page_rank LIMIT $16 OFFSET $15 \
+             SELECT * FROM matched ORDER BY page_rank LIMIT $17 OFFSET $16 \
          ), kept AS ( \
-    SELECT p.*, picked.page_rank, a.account_name, a.ledger_state, publisher.display_name AS native_publisher_name, \
+    SELECT p.*, picked.page_rank, coalesce(a.domain_ref,p.native_business_domain_ref) AS semantic_domain_ref, a.account_name, a.ledger_state, publisher.display_name AS native_publisher_name, \
            lv.view_count, lv.views_as_of, \
            CASE WHEN $8::uuid[] IS NULL OR sync.actor_member_ref=$9::uuid THEN sync.request_ref END AS sync_request_ref, \
            sync.work_order_ref, sync.counts, input_check.issue, locator.locator_sha256 IS NOT NULL AS has_locator, sync.decision AS sync_decision,sync.decision_code AS sync_decision_code, \
@@ -379,6 +397,7 @@ pub async fn read_ops_sync_candidates_scoped(
         .bind(filter.hit_views)
         .bind(XHS_HIT_VIEW_THRESHOLD)
         .bind(filter.deleted)
+        .bind(filter.diagnosis.as_deref())
         .fetch_all(database.pool())
         .await?;
     let items = rows
@@ -496,7 +515,7 @@ async fn read_page(
                          kept.native_published_on::text) AS published, \
                 kept.published_date_state, kept.platform, \
                 CASE WHEN edit.field_overrides ? 'title' THEN edit.field_overrides->>'title' ELSE kept.adopted_title END AS title, \
-                kept.adopted_body AS body, kept.publication_url, kept.canonical_url, kept.platform_content_id, kept.has_locator, kept.account_ref, kept.native_business_domain_ref, \
+                kept.adopted_body AS body, kept.publication_url, kept.canonical_url, kept.platform_content_id, kept.has_locator, kept.account_ref, kept.native_business_domain_ref, kept.semantic_domain_ref, \
                 coalesce(edit.version,1) AS edit_version, coalesce(kept.native_record_state='revoked',false) AS deleted, \
                 ARRAY(SELECT jsonb_object_keys(edit.field_overrides) ORDER BY 1) AS manual_fields, \
                 kept.account_name, kept.ledger_state, \
@@ -585,6 +604,7 @@ async fn read_page(
         .bind(filter.hit_views)
         .bind(XHS_HIT_VIEW_THRESHOLD)
         .bind(filter.deleted)
+        .bind(filter.diagnosis.as_deref())
         .bind(offset)
         .bind(limit)
         .fetch_all(database.pool())
@@ -646,7 +666,9 @@ fn sync_issue(row: &sqlx::postgres::PgRow) -> Result<Option<String>, sqlx::Error
         row.try_get("canonical_url")?,
         row.try_get("platform_content_id")?,
     );
-    Ok(saved.is_none().then(|| "ops_sync_execution_locator_unavailable".to_owned()))
+    Ok(saved
+        .is_none()
+        .then(|| "ops_sync_execution_locator_unavailable".to_owned()))
 }
 
 fn item(row: &sqlx::postgres::PgRow) -> Result<OpsPublicationItem, OpsReadError> {
@@ -704,6 +726,7 @@ fn item(row: &sqlx::postgres::PgRow) -> Result<OpsPublicationItem, OpsReadError>
         edit_version: row.try_get("edit_version")?,
         account_ref: row.try_get("account_ref")?,
         registration_domain_ref: row.try_get("native_business_domain_ref")?,
+        semantic_domain_ref: row.try_get("semantic_domain_ref")?,
         manual_fields: row.try_get("manual_fields")?,
         deleted: row.try_get("deleted")?,
         system_check: "not_checked",
