@@ -662,10 +662,11 @@ try {
     },
   );
   await step("manual cover click rate validates and returns a persisted value to the ledger", async () => {
-    const summaryResponse = page.waitForResponse(response =>
+    const summaryResponse = () => page.waitForResponse(response =>
       publicationSummaryRead(response.request(), summaryScope)?.subjects.some(subject => subject.subject_ref === cover));
+    const originalSummary = summaryResponse();
     await go("publications", `domain=all&publication_ref=${cover}`);
-    const summary = await summaryResponse;
+    const summary = await originalSummary;
     const result = await summary.json();
     report.coverSummary = {
       publicationRef: cover,
@@ -677,7 +678,10 @@ try {
     assert.equal(report.coverSummary.domainRef, domainOne);
     const row = page.getByRole("row").filter({ hasText: "合成发布 00" });
     await row.getByText("红", { exact: true }).waitFor();
-    const rateHeader = await page.getByRole("columnheader", { name: "封面点击率", exact: true }).boundingBox();
+    const rateColumn = page.getByRole("columnheader", { name: "封面点击率", exact: true });
+    const rateCell = row.getByRole("cell").nth(await rateColumn.evaluate(header => header.cellIndex));
+    const rate = rateCell.locator(":scope > span").filter({ hasText: /^12\.34%$/ });
+    const rateHeader = await rateColumn.boundingBox();
     const actionHeader = await page.getByRole("columnheader", { name: "操作", exact: true }).boundingBox();
     assert.ok(rateHeader && actionHeader && rateHeader.x + rateHeader.width <= actionHeader.x + 1,
       "the pinned actions leave the complete cover click rate column visible at 1440px");
@@ -700,13 +704,50 @@ try {
     assert.equal(recorded.request().postDataJSON().changes.rateBps, 1234);
     await dialog.waitFor({ state: "hidden" });
     await page.getByRole("status").filter({ hasText: "已保存发布记录。" }).waitFor();
-    const rate = row.getByRole("cell").filter({ hasText: /^12\.34%$/ });
     await rate.waitFor();
     await page.screenshot({ path: path.join(dir, "1440-cover-click-rate-feedback.png") });
-    await page.reload({ waitUntil: "networkidle" });
-    await rate.waitFor();
-    await row.getByRole("button", { name: "编辑", exact: true }).waitFor();
-    await page.screenshot({ path: path.join(dir, "1440-cover-click-rate-saved.png") });
+    report.coverReload = { before: page.url() };
+    try {
+      const ledgerResponse = page.waitForResponse(response => {
+        const url = new URL(response.url());
+        return response.request().method() === "GET" && url.pathname === "/api/local/ops/publications" &&
+          url.searchParams.get("publication_ref") === cover;
+      });
+      const [ledger, reloadedSummary] = await Promise.all([
+        ledgerResponse, summaryResponse(), page.reload({ waitUntil: "networkidle" }),
+      ]);
+      const persisted = (await ledger.json()).items.find(item => item.ref === cover);
+      const reloaded = (await reloadedSummary.json()).items[cover];
+      Object.assign(report.coverReload, {
+        after: page.url(),
+        ledgerStatus: ledger.status(),
+        summaryStatus: reloadedSummary.status(),
+        rate: persisted?.coverClickRate,
+        source: persisted?.coverClickRateSource,
+        identity: reloaded?.work_ref.identity_state,
+        tier: reloaded?.evaluation?.cover_ctr_tier ?? null,
+      });
+      assert.equal(report.coverReload.after, report.coverReload.before);
+      assert.equal(ledger.status(), 200);
+      assert.equal(reloadedSummary.status(), 200);
+      assert.equal(persisted.coverClickRate, 12.34);
+      assert.equal(persisted.coverClickRateSource, "manual");
+      assert.equal(reloaded.work_ref.identity_state, "own");
+      const tier = reloaded.evaluation?.cover_ctr_tier;
+      const label = tier == null ? "待判定" : {
+        cover_excellent: "封面优秀", cover_pass: "封面及格", cover_weak: "封面偏弱", ctr_pending: "点击待补",
+      }[tier];
+      assert.ok(label, `unknown cover tier: ${tier}`);
+      await rate.waitFor();
+      await rateCell.getByText(label, { exact: true }).waitFor();
+      await row.getByRole("button", { name: "编辑", exact: true }).waitFor();
+      await page.screenshot({ path: path.join(dir, "1440-cover-click-rate-saved.png") });
+    } catch (error) {
+      report.coverReload.after = page.url();
+      report.coverReload.cellText = await rateCell.textContent({ timeout: 1000 }).catch(() => null);
+      await page.screenshot({ path: path.join(dir, "1440-cover-click-rate-reload-failure.png") }).catch(() => {});
+      throw error;
+    }
   });
   await step("a recorded publication after import coverage is visible in the overview", async () => {
     const accounts = await json("/api/local/ops/accounts?domain=all");
