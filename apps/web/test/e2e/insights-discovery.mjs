@@ -63,6 +63,8 @@ async function run(browser, width) {
     if (path === '/insights/discovery') return route.fulfill({ path: dist + 'index.html' });
     if (path.startsWith('/ui-assets/')) return route.fulfill({ path: dist + path.slice('/ui-assets/'.length) });
     if (path.startsWith('/mock/image/')) return route.fulfill({ body: cover(Number(path.split('/').pop())), contentType: 'image/svg+xml' });
+    if (path === '/api/local/auth/session') return json({ member: { ref: member, role: admin ? 'admin' : 'operator' } });
+    if (path === '/api/insights/materials') return json({ items: [], next_cursor: null, coverage: null });
     if (path === '/api/insights/domains') return json({ domains: secondDomain ? domains : [domains[0]], selected_domain: 'one', admin });
     if (path === '/api/insights/comment-plans') {
       assert(admin);
@@ -125,7 +127,7 @@ async function run(browser, width) {
     await page.goto('http://localhost/insights/discovery');
     const dialog = page.getByRole('dialog');
     const card = i => page.locator('[data-profile="p' + i + '"]');
-    const save = i => card(i).locator('..').locator('button[aria-pressed]');
+    const save = i => card(i).locator('..').getByRole('button', { name: /^(取消)?收藏《/ });
     await card(0).waitFor();
     await page.evaluate(() => document.fonts.ready);
     assert.equal(await page.getByRole('link', { name: '洞察' }).getAttribute('aria-current'), 'page');

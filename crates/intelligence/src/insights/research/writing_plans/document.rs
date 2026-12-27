@@ -205,7 +205,7 @@ impl Document {
                     })
                 });
                 if !paragraph.text.is_empty()
-                    && !retained.is_some_and(|(old, _, _)| paragraph.text == old.text)
+                    && retained.is_none_or(|(old, _, _)| paragraph.text != old.text)
                 {
                     return Err(ReadError::VersionChanged);
                 }

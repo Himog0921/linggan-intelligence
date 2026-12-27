@@ -42,8 +42,7 @@ fn start_reasons(
     if thinking != "high" {
         reasons.push("content_understanding_requires_high".into());
     }
-    if crate::ai_foundation::transport::estimate_input_tokens(system, body)
-        + images as u64 * 1024
+    if crate::ai_foundation::transport::estimate_input_tokens(system, body) + images as u64 * 1024
         > limit as u64
     {
         reasons.push("input_too_large".into());
@@ -66,16 +65,7 @@ pub(crate) async fn generate_deep_with_kind(
         .as_deref()
         .map(str::trim)
         .filter(|value| !value.is_empty());
-    let question = deep_manifest::validate_request(research_mode, base_mode, &r.sub_questions)
-        .map_err(|_| FoundationError::Invalid)?;
-    if [r.command_ref, r.domain_ref, r.work_ref, r.core_ref]
-        .iter()
-        .any(Uuid::is_nil)
-        || r.task_revision < 0
-        || !valid_reason(&question, 300)
-    {
-        return Err(FoundationError::Invalid);
-    }
+    let question = validated_question(r, research_mode, base_mode)?;
     let mut c = Command::begin(db, r.command_ref, TASK.as_str(), r).await?;
     if let Some(receipt) = c.replay()? {
         return Ok(receipt);
@@ -110,89 +100,36 @@ pub(crate) async fn generate_deep_with_kind(
         &core_basis,
     )
     .map_err(|_| FoundationError::Invalid)?;
-    if kind == BatchKind::Automatic {
-        if let Some(existing) = super::shared_supply::automatic_deep_reuse(
+    let request = super::shared_supply::DeepRequest {
+        mode: research_mode,
+        base_mode,
+        questions: &r.sub_questions,
+    };
+    if kind == BatchKind::Automatic
+        && let Some(existing) = super::shared_supply::automatic_deep_reuse(
             &mut c.tx,
             r.domain_ref,
             r.core_ref,
-            &super::shared_supply::DeepRequest {
-                mode: research_mode,
-                base_mode,
-                questions: &r.sub_questions,
-            },
+            &request,
             &core_basis,
             &manifest,
         )
         .await?
-        {
-            return c.finish(existing).await;
-        }
+    {
+        return c.finish(existing).await;
     }
-    let limits: Option<(String, i32)> = sqlx::query_as("SELECT m.thinking_level,m.input_token_limit FROM linggan_ai_task_config c JOIN linggan_model_config m ON m.config_ref=c.model_config_ref WHERE c.task_config_ref=$1")
-        .bind(config).fetch_optional(&mut *c.tx).await?;
-    if let Some((thinking, limit)) = limits {
-        let (_, system, instruction, skill) =
-            crate::ai_foundation::prompt::frozen_in(&mut c.tx, config, TASK).await?;
-        let mut body = super::deep_v2::payload(
-            &question,
-            research_mode,
-            base_mode,
-            &r.sub_questions,
-            &card,
-            &manifest,
-        );
-        let (system, body) = super::request_prompt::render(
-            TASK, system, instruction, skill.as_deref(), &mut body,
-        )?;
-        let images = manifest
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|material| matches!(material["materialKind"].as_str(), Some("cover" | "image")))
-            .count();
-        let reasons = start_reasons(&thinking, limit, &system, &body, images);
-        if !reasons.is_empty() {
-            return Err(FoundationError::AdmissionDenied(reasons));
-        }
-    }
-    let existing = sqlx::query("SELECT r.request_ref,r.batch_ref,r.item_ref,c.failure_code
-        FROM linggan_content_understanding_deep_request r JOIN linggan_ai_batch_item_control c USING(item_ref)
-        WHERE r.core_ref=$1 AND r.domain_ref=$2 AND r.input_fingerprint=$3
-          AND (c.state IN ('pending','running') OR c.failure_code='ai_dispatch_unknown')
-        ORDER BY (c.failure_code IS NOT DISTINCT FROM 'ai_dispatch_unknown') DESC LIMIT 1")
-        .bind(r.core_ref).bind(r.domain_ref).bind(&fingerprint).fetch_optional(&mut *c.tx).await?;
-    if let Some(existing) = existing {
-        if existing.get::<Option<String>, _>("failure_code").as_deref()
-            == Some("ai_dispatch_unknown")
-        {
-            return Err(FoundationError::AdmissionDenied(vec![
-                "ai_prior_dispatch_unresolved".into(),
-            ]));
-        }
-        return c
-            .finish(Receipt {
-                request_ref: existing.get("request_ref"),
-                batch_ref: existing.get("batch_ref"),
-                item_ref: existing.get("item_ref"),
-                reused: true,
-            })
-            .await;
+    check_deep_limits(&mut c.tx, config, &request, &question, &card, &manifest).await?;
+    if let Some(prior) = existing_request(&mut c.tx, r, &fingerprint).await? {
+        return c.finish(prior).await;
     }
     let inputs = [BatchInput {
         item_key: r.command_ref.to_string(),
         input,
     }];
     let hash = batch_store::input_hash(TASK, &inputs, false)?;
-    let batch = batch_store::insert_batch(
-        &mut c.tx,
-        r.command_ref,
-        TASK,
-        config,
-        kind,
-        &inputs,
-        &hash,
-    )
-    .await?;
+    let batch =
+        batch_store::insert_batch(&mut c.tx, r.command_ref, TASK, config, kind, &inputs, &hash)
+            .await?;
     let item = sqlx::query_scalar("SELECT item_ref FROM linggan_ai_batch_item WHERE batch_ref=$1")
         .bind(batch)
         .fetch_one(&mut *c.tx)
@@ -210,6 +147,90 @@ pub(crate) async fn generate_deep_with_kind(
         reused: false,
     })
     .await
+}
+
+fn validated_question(
+    r: &GenerateDeep,
+    research_mode: &str,
+    base_mode: Option<&str>,
+) -> Result<String, FoundationError> {
+    let question = deep_manifest::validate_request(research_mode, base_mode, &r.sub_questions)
+        .map_err(|_| FoundationError::Invalid)?;
+    if [r.command_ref, r.domain_ref, r.work_ref, r.core_ref]
+        .iter()
+        .any(Uuid::is_nil)
+        || r.task_revision < 0
+        || !valid_reason(&question, 300)
+    {
+        return Err(FoundationError::Invalid);
+    }
+    Ok(question)
+}
+
+async fn existing_request(
+    tx: &mut Transaction<'_, Postgres>,
+    r: &GenerateDeep,
+    fingerprint: &str,
+) -> Result<Option<Receipt>, FoundationError> {
+    let existing = sqlx::query("SELECT r.request_ref,r.batch_ref,r.item_ref,c.failure_code
+        FROM linggan_content_understanding_deep_request r JOIN linggan_ai_batch_item_control c USING(item_ref)
+        WHERE r.core_ref=$1 AND r.domain_ref=$2 AND r.input_fingerprint=$3
+          AND (c.state IN ('pending','running') OR c.failure_code='ai_dispatch_unknown')
+        ORDER BY (c.failure_code IS NOT DISTINCT FROM 'ai_dispatch_unknown') DESC LIMIT 1")
+        .bind(r.core_ref).bind(r.domain_ref).bind(fingerprint).fetch_optional(&mut **tx).await?;
+    if let Some(existing) = existing {
+        if existing.get::<Option<String>, _>("failure_code").as_deref()
+            == Some("ai_dispatch_unknown")
+        {
+            return Err(FoundationError::AdmissionDenied(vec![
+                "ai_prior_dispatch_unresolved".into(),
+            ]));
+        }
+        return Ok(Some(Receipt {
+            request_ref: existing.get("request_ref"),
+            batch_ref: existing.get("batch_ref"),
+            item_ref: existing.get("item_ref"),
+            reused: true,
+        }));
+    }
+    Ok(None)
+}
+
+async fn check_deep_limits(
+    tx: &mut Transaction<'_, Postgres>,
+    config: Uuid,
+    request: &super::shared_supply::DeepRequest<'_>,
+    question: &str,
+    card: &Value,
+    manifest: &Value,
+) -> Result<(), FoundationError> {
+    let limits: Option<(String, i32)> = sqlx::query_as("SELECT m.thinking_level,m.input_token_limit FROM linggan_ai_task_config c JOIN linggan_model_config m ON m.config_ref=c.model_config_ref WHERE c.task_config_ref=$1")
+        .bind(config).fetch_optional(&mut **tx).await?;
+    if let Some((thinking, limit)) = limits {
+        let (_, system, instruction, skill) =
+            crate::ai_foundation::prompt::frozen_in(tx, config, TASK).await?;
+        let mut body = super::deep_v2::payload(
+            question,
+            request.mode,
+            request.base_mode,
+            request.questions,
+            card,
+            manifest,
+        );
+        let (system, body) =
+            super::request_prompt::render(TASK, system, instruction, skill.as_deref(), &mut body)?;
+        let images = manifest
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|material| matches!(material["materialKind"].as_str(), Some("cover" | "image")))
+            .count();
+        let reasons = start_reasons(&thinking, limit, &system, &body, images);
+        if !reasons.is_empty() {
+            return Err(FoundationError::AdmissionDenied(reasons));
+        }
+    }
+    Ok(())
 }
 
 pub(crate) struct FrozenDeep {

@@ -89,7 +89,7 @@ async function run(browser, width, height) {
     if (pathname === '/insights/discovery') return route.fulfill({ path: dist + 'index.html' });
     if (pathname.startsWith('/ui-assets/')) return route.fulfill({ path: dist + pathname.slice('/ui-assets/'.length) });
     if (pathname === '/mock/material-cover') return route.fulfill({ body: svg, contentType: 'image/svg+xml' });
-    if (pathname === '/api/local/auth/session') return json({ member: { ref: member } });
+    if (pathname === '/api/local/auth/session') return json({ member: { ref: member, role: 'operator' } });
     if (pathname === '/api/insights/domains') return json({ domains, selected_domain: domain, admin: false });
     const feed = '/api/insights/discovery/notes';
     if (pathname === feed) return json({ items: [note(primary), note(alternate)], has_more: false, building: false, as_of: at });
@@ -152,12 +152,12 @@ async function run(browser, width, height) {
     await workCard.click();
     await waitText(originalTitle, dialog);
     await page.evaluate(() => document.fonts.ready);
-    assert.equal(requests.length, 0);
+    assert.equal(requests.filter(entry => entry.params.profile_ref).length, 0, 'the discovery preview must not fetch work-scoped materials');
     assert.equal(await button('读者补充材料', dialog).getAttribute('aria-expanded'), 'false');
     await shot('original-first');
     await button('读者补充材料', dialog).click();
     await waitText(firstQuote, workMaterials);
-    assert.equal(requests[0].params.profile_ref, primary);
+    assert.equal(requests.find(entry => entry.params.profile_ref)?.params.profile_ref, primary);
     assert.equal(await workMaterials.getByText(counterQuote, { exact: true }).count(), 0);
     await workMaterials.getByText('读者材料处理进度', { exact: true }).click();
     for (const label of ['已抽检', '进入研究', '同题支持', '处理失败']) await waitText(label, workMaterials);

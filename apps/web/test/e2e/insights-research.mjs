@@ -13,7 +13,6 @@ const evaluation = key(2);
 const primary = key(3);
 const alternate = key(4);
 const author = key(5);
-const limited = key(6);
 const own = key(7);
 const evidenceOne = key(8);
 const evidenceTwo = key(9);
@@ -56,7 +55,8 @@ async function run(browser, width, height) {
   const errors = [];
   const requests = { detail: [], brief: [], evidence: [], writes: [] };
   page.on('pageerror', error => errors.push(error.message));
-  let member = author;
+  const member = author;
+  let canReadResearch = true;
   let revision = firstBrief;
   let off = false;
   let captureSummary;
@@ -134,8 +134,9 @@ async function run(browser, width, height) {
     if (pathname === '/insights/discovery') return route.fulfill({ path: dist + 'index.html' });
     if (pathname.startsWith('/ui-assets/')) return route.fulfill({ path: dist + pathname.slice('/ui-assets/'.length) });
     if (pathname === '/mock/research-cover') return route.fulfill({ body: svg, contentType: 'image/svg+xml' });
-    if (pathname === '/api/local/auth/session') return json({ member: { ref: member } });
+    if (pathname === '/api/local/auth/session') return json({ member: { ref: member, role: 'operator' } });
     if (request.method() !== 'GET') requests.writes.push(pathname);
+    if (pathname === '/api/insights/materials') return json({ items: [], next_cursor: null, coverage: null });
     if (pathname === '/api/insights/domains') return json({
       domains: [...domains, { domain_ref: alternateDomain, name: '表达练习' }], selected_domain: domain, admin: false,
     });
@@ -164,7 +165,7 @@ async function run(browser, width, height) {
       payload.progress = { my_request: { request_ref: key(90), status: 'fulfilled', created_at: at, ended_at: at },
         components: null, remaining: null, progress_revision: 'd'.repeat(64) };
     }
-    if (member === limited) return json({ code: 'forbidden' }, 403);
+    if (!canReadResearch) return json({ code: 'forbidden' }, 403);
     return json(payload);
   });
 
@@ -258,7 +259,7 @@ async function run(browser, width, height) {
     await second.click();
     await waitText(rawTwo, scopes);
 
-    member = limited;
+    canReadResearch = false;
     await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
     await waitText(/当前无法查看这篇作品的研究/);
     assert.equal(await scopes.count(), 0);
@@ -269,7 +270,7 @@ async function run(browser, width, height) {
     await dialog.waitFor({ state: 'hidden' });
     assert(await focusAt(card(primary)));
 
-    member = author;
+    canReadResearch = true;
     delayed = true;
     await card(primary).click();
     await button('作品研究').click();
