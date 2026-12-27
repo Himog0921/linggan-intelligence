@@ -34,22 +34,17 @@ async fn alternate_domain(t: &Proof) -> Uuid {
     domain
 }
 
-#[tokio::test]
-#[ignore = "isolated PostgreSQL with synthetic external work, exact source evidence and member sessions"]
-async fn research_contract_writing_plan_privacy_versioning_and_withdrawal() {
-    let t = Proof::new().await;
-    let seed = t.seed(false).await;
-    let (object, revision) =
-        materials::seed_with(&t, "first", FIRST, MATH, false, seed.first).await;
+async fn writing_command(t: &Proof, seed: &Seed, aid: Uuid, linked: &str) -> Value {
+    let (object, revision) = materials::seed_with(t, "first", FIRST, MATH, false, seed.first).await;
     let mut task = t.task(1, seed.task, Some(seed.revision), &[seed.first]);
     task.payload["limits"] = json!([
         DIFFERENT_FAMILIES,
         format!("{DIFFERENT_FAMILIES}\n{NO_LATER_EFFECTS}"),
     ]);
     accepted(write::accept_revision(&t.db, &task).await.unwrap());
-    let (topic, _) = topic(&t, MATH).await;
+    let (topic, _) = topic(t, MATH).await;
     let selection = call(
-        &t,
+        t,
         &t.reader,
         "GET",
         &format!("selections/{topic}"),
@@ -70,13 +65,11 @@ async fn research_contract_writing_plan_privacy_versioning_and_withdrawal() {
         })
         .expect("the exact first quote has a proved plan fragment");
 
-    let aid = Uuid::new_v4();
     let quote_card = Uuid::new_v4();
     let work_card = Uuid::new_v4();
     let fragment_card = Uuid::new_v4();
     let linked_paragraph = Uuid::new_v4();
     let manual_paragraph = Uuid::new_v4();
-    let linked = format!("如果用这段原话：{FIRST}");
     let document = json!({
         "paragraphs":[
             {"id":linked_paragraph,"text":linked,"material_id":quote_card},
@@ -84,14 +77,23 @@ async fn research_contract_writing_plan_privacy_versioning_and_withdrawal() {
         ],
         "materials":[
             {"id":quote_card,"source":{"kind":"reader_quote","material_ref":object,"revision_ref":revision,"evidence_ref":seed.first},"usage":"adopted","slot":"opening","note":FIRST},
-            {"id":work_card,"source":work_source(&t).await,"usage":"candidate"},
+            {"id":work_card,"source":work_source(t).await,"usage":"candidate"},
             {"id":fragment_card,"source":{"kind":"selection_fragment","topic_ref":topic,"plan_ref":plan_version["plan_ref"],
                 "revision_ref":plan_version["revision_ref"],"fragment_key":part["fragment_key"],"slot_key":part["slot_key"]},"usage":"candidate"}
         ],
         "layout":{quote_card.to_string():{"x":140.5,"y":12.0}}
     });
-    let command =
-        json!({"plan_ref":aid,"domain_ref":t.domain,"title":"我的写案","document":document});
+    json!({"plan_ref":aid,"domain_ref":t.domain,"title":"我的写案","document":document})
+}
+
+#[tokio::test]
+#[ignore = "isolated PostgreSQL with synthetic external work, exact source evidence and member sessions"]
+async fn research_contract_writing_plan_privacy_versioning_and_withdrawal() {
+    let t = Proof::new().await;
+    let seed = t.seed(false).await;
+    let aid = Uuid::new_v4();
+    let linked = format!("如果用这段原话：{FIRST}");
+    let command = writing_command(&t, &seed, aid, &linked).await;
     let path = format!("{LIST}/{aid}");
     let listing = format!("{LIST}?domain_ref={}", t.domain);
     let mut forged = command.clone();
@@ -137,10 +139,15 @@ async fn research_contract_writing_plan_privacy_versioning_and_withdrawal() {
     let saved = call(&t, &t.reader, "PUT", &path, save.clone(), 200).await;
     assert_eq!(saved["revision"], 2);
     call(&t, &t.reader, "PUT", &path, save, 409).await;
+    verify_restricted_edit(&t, aid, &linked).await;
+}
+
+async fn verify_restricted_edit(t: &Proof, aid: Uuid, linked: &str) {
+    let path = format!("{LIST}/{aid}");
     let before = t.ledger().await;
 
     t.restrict().await;
-    let hidden = call(&t, &t.reader, "GET", &path, Value::Null, 200).await;
+    let hidden = call(t, &t.reader, "GET", &path, Value::Null, 200).await;
     assert_eq!(hidden["sources"][0]["state"], "unavailable");
     assert_eq!(hidden["sources"][2]["state"], "unavailable");
     assert_eq!(hidden["sources"][2]["limits"], Value::Null);
@@ -161,7 +168,7 @@ async fn research_contract_writing_plan_privacy_versioning_and_withdrawal() {
     changed_id["paragraphs"][0]["material_id"] = Value::Null;
     changed_id["layout"] = json!({});
     call(
-        &t,
+        t,
         &t.reader,
         "PUT",
         &path,
@@ -170,7 +177,7 @@ async fn research_contract_writing_plan_privacy_versioning_and_withdrawal() {
     )
     .await;
     let updated = call(
-        &t,
+        t,
         &t.reader,
         "PUT",
         &path,
