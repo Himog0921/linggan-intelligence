@@ -342,7 +342,7 @@ async fn register_evidence_from(
     Ok(result)
 }
 
-async fn accept_evidence(
+pub(super) async fn accept_evidence(
     conn: &mut PgConnection,
     command: &EvidenceCommand,
     change_ref: Option<Uuid>,
@@ -574,6 +574,39 @@ pub(super) async fn accept_in(
     apply_revision(tx, command, change_ref, domain, content).await
 }
 
+pub(super) async fn work_task_revision(
+    conn: &mut PgConnection,
+    command: &RevisionCommand,
+    change: Uuid,
+    job: Uuid,
+    domain: Uuid,
+    work: Uuid,
+) -> Result<WriteOutcome> {
+    let authorized: bool = sqlx::query_scalar(
+        "SELECT EXISTS(
+           SELECT FROM insights_research_work_task_scope s
+           JOIN insights_research_need n USING(domain_ref,profile_ref,work_ref,policy_revision)
+           JOIN insights_research_work_task_job w ON w.need_ref=n.need_ref
+           JOIN insights_research_dispatch_job j ON j.job_ref=w.job_ref
+           JOIN linggan_ai_batch_item_control c ON c.item_ref=j.item_ref
+           JOIN insights_research_dispatch_receipt r ON r.job_ref=j.job_ref AND r.invocation_ref=c.invocation_ref
+           WHERE s.last_change=$1 AND s.profile_ref=$2 AND s.domain_ref=$3 AND s.work_ref=$4
+             AND j.job_ref=$5 AND j.lane='work_l2' AND j.method=$6 AND r.state='returned')",
+    )
+    .bind(change)
+    .bind(command.profile_ref)
+    .bind(domain)
+    .bind(work)
+    .bind(job)
+    .bind(super::work_lane::METHOD)
+    .fetch_one(&mut *conn)
+    .await?;
+    if !authorized || command.schema_version != super::work_lane::METHOD {
+        return Ok(WriteOutcome::Rejected("invalid_work_task_authority"));
+    }
+    apply_revision(conn, command, Some(change), domain, work).await
+}
+
 async fn apply_revision(
     conn: &mut PgConnection,
     command: &RevisionCommand,
@@ -581,6 +614,14 @@ async fn apply_revision(
     domain: Uuid,
     content: Uuid,
 ) -> Result<WriteOutcome> {
+    if command.schema_version == super::work_lane::METHOD
+        && (!command.actor_ref.is_nil()
+            || command.kind != "task"
+            || command.origin != "computed"
+            || change_ref.is_none())
+    {
+        return Ok(WriteOutcome::Rejected("invalid_work_task_authority"));
+    }
     let mut dependencies = command.dependencies.clone();
     dependencies.sort();
     let event = revision_event(command, domain, &dependencies, change_ref);

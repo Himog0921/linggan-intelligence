@@ -34,11 +34,15 @@ WITH profiles AS (
         AND reviewed.parent_comment_external_id IS NOT DISTINCT FROM c.parent_comment_external_id
         AND reviewed.parent_identity_source_field IS NOT DISTINCT FROM c.parent_identity_source_field
         AND nullif(btrim(reviewed.author_external_id),'') IS NOT DISTINCT FROM nullif(btrim(c.author_external_id),'')
-    WHERE t.source_ref::text=n.detail->>'source_ref'
+    WHERE (t.source_ref::text=n.detail->>'source_ref' OR (u.origin IN ('legacy','production')
+       AND insights_comment_b_same_source(t.source_ref,(n.detail->>'source_ref')::uuid)))
       AND u.domain_ref=c.domain_ref AND u.work_ref=c.subject_ref
       AND u.stage='comment' AND u.method='comment-understanding.v1' AND u.state IN ('succeeded','partial')
       AND (
           (u.origin='legacy' AND t.binding_ref IS NOT NULL)
+          OR (u.origin='production' AND EXISTS(
+               SELECT FROM insights_research_dispatch_receipt receipt
+               WHERE receipt.job_ref=u.unit_ref AND receipt.state='returned'))
           OR (u.origin='codex_session' AND t.binding_ref IS NULL)
           OR (u.origin='synthetic' AND current_database() ~ '^linggan_intelligence_proof_[0-9]{14}_[0-9]+_[0-9a-f]{8}$')
       )

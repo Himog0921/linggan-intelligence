@@ -1,3 +1,4 @@
+import { CorpusScope } from './CorpusJudgment';
 import { useQueryClient } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
 import { CorpusFrame } from '../../../corpus/CorpusFrame';
@@ -108,6 +109,8 @@ export function EvidencePage() {
   const hasDomain = domain !== null;
   const shownQuery: EvidenceQuery = hasDomain ? query : { ...DEFAULT_QUERY, layout: query.layout };
   return (
+    <CorpusScope domain={domain} items={items} selected={selected}
+      hasSessionCredentials={shellQuery.isSuccess && shell?.hasSessionCredentials === true}>
     <ToastProvider lifted={selecting}>
     <CorpusFrame
       page="evidence"
@@ -198,5 +201,6 @@ export function EvidencePage() {
       </div>
     </CorpusFrame>
     </ToastProvider>
+    </CorpusScope>
   );
 }

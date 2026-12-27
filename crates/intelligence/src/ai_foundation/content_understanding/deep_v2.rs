@@ -89,6 +89,18 @@ fn answer_ids<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<S
     }
     Ok(ids)
 }
+pub(crate) fn answers_question(answers: &Value, question: &str) -> bool {
+    use serde::de::IntoDeserializer;
+    answer_ids(answers.clone().into_deserializer())
+        .is_ok_and(|ids| ids.iter().any(|id| id == question))
+}
+
+pub(crate) fn reusable_expression_text(value: &str) -> bool {
+    non_empty(value)
+        && !contains_any(value, &BANNED_PATTERNS)
+        && !contains_any(value, &CAUSAL_PATTERNS)
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct DraftFinding {

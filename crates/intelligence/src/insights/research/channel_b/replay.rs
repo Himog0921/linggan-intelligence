@@ -1,15 +1,15 @@
 //! In-process simulated responses for the isolated database proof. This
 //! driver has no model configuration, AI invocation, or outbound transport.
-use crate::ai_foundation::comment_understanding::{TargetFrame, TargetOutcome, accept_frozen_unit};
+use crate::ai_foundation::comment_understanding::TargetFrame;
 use linggan_storage_postgres::Database;
 use uuid::Uuid;
 
-use super::super::reader_assets::accept_discovery;
 use super::{
     current::observe_in,
     packet::{Request, Stage, Unit, discovery_targets},
     plan_in, reader_assets, register_in,
     store::{self, TargetResult},
+    validate,
 };
 
 pub(in crate::insights::research) enum Reply {
@@ -159,45 +159,17 @@ fn check_comment(unit: &Unit, output: &str) -> Result<Vec<TargetResult>, &'stati
             None
         }
     }));
-    let accepted =
-        accept_frozen_unit(output, &frames, &sent).map_err(|failure| failure.failure_code())?;
-    Ok(unit
+    let sources: Vec<_> = unit
         .targets
         .iter()
-        .zip(accepted.targets)
-        .map(|(target, outcome)| match outcome {
-            TargetOutcome::Rejected { code, .. } => TargetResult::failed(code),
-            TargetOutcome::Accepted(accepted) => {
-                let result = accepted.result_json(target.need.source, &|_| None);
-                TargetResult::from_comment(result)
-            }
-        })
-        .collect())
+        .map(|target| target.need.source)
+        .collect();
+    let output = serde_json::from_str(output).map_err(|_| "unit_output_invalid")?;
+    validate::comment(&output, &frames, &sources, &sent)
 }
 
 fn check_discovery(unit: &Unit, output: &str) -> Result<Vec<TargetResult>, &'static str> {
     let targets = discovery_targets(&unit.targets, &unit.keys);
     let output = serde_json::from_str(output).map_err(|_| "discovery_output_invalid")?;
-    let mut accepted = accept_discovery(&output, &targets)?;
-    Ok(unit
-        .keys
-        .iter()
-        .map(|key| {
-            if let Some(result) = accepted.accepted.remove(key) {
-                TargetResult {
-                    state: "accepted",
-                    reason: None,
-                    result: Some(result),
-                }
-            } else {
-                TargetResult::failed(
-                    accepted
-                        .rejected
-                        .get(key)
-                        .copied()
-                        .unwrap_or("target_missing"),
-                )
-            }
-        })
-        .collect())
+    validate::discovery(&output, &targets)
 }

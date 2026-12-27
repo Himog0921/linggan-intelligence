@@ -6,7 +6,7 @@ import { materialLabel, slotLabel } from './presentation';
 import '../workbench/studio/studio.css';
 import '../workbench/studio/studio-app.css';
 
-type Actions = Pick<PersonalDesk, 'onMoveCard' | 'onOpenCard' | 'onFind'>;
+type Actions = Pick<PersonalDesk, 'focusCard' | 'onMoveCard' | 'onOpenCard' | 'onFind'>;
 
 const canvasGroup: Record<Slot, CanvasGroup> = {
   opening: 'opening', body: 'example', contrast: 'counterexample', visual: 'example',
@@ -27,11 +27,13 @@ export function WritingCanvas({ plan, checking, onTitle, onWrite, ...actions }: 
   const cards = plan.document.materials.map(material => {
     const source = sources.get(material.id);
     const readable = source?.state === 'available';
+    const reference = material.usage === 'reference_only' || source?.expression_only;
+    const excerpt = reference ? source?.editorial_use : source?.text;
     const group = material.slot ? canvasGroup[material.slot] : 'inbox';
     return {
       id: material.id, note: false, kind: materialLabel(material), dot: 'info',
-      text: readable ? source.text || source.title || '查看已采来源' : checking ? '正在核对出处…' : '来源暂不可用',
-      expression: '', group, role: material.slot ? slotLabel[material.slot] : '待分', memo: readable ? material.note ?? '' : '',
+      text: readable ? excerpt || source.title || '查看已采来源' : checking ? '正在核对出处…' : '来源暂不可用',
+      expression: '', group, role: material.slot ? slotLabel[material.slot] : '待用', memo: readable ? material.note ?? '' : '',
       excerptId: null, readable, meta: '', x: 0, y: 0,
     };
   });

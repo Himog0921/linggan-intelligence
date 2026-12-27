@@ -102,7 +102,10 @@ export LOCAL_001_PROOF_DATABASE_URL="postgresql://${proof_user}:${proof_password
 cargo test -p linggan-intelligence --test material_time_postgres --test insights_projection_postgres --locked -- --ignored --test-threads=1
 cargo test -p linggan-intelligence --lib --locked -- insights::
 cargo test -p linggan-intelligence --test insights_research_schedule_postgres --test insights_research_write_postgres --test insights_research_read_postgres --locked -- --ignored --test-threads=1
-cargo test -p linggan-api --bin linggan-api --locked insights_research_tests::research_contract -- --ignored --test-threads=1
+cargo test -p linggan-api --bin linggan-api --locked -- --ignored --test-threads=1 \
+    local_web::insights_research_tests::research_contract \
+    local_web::insights_research_tests::g1_16_g1_18_work_summaries_require_member_scope_and_remain_read_only \
+    local_web::insights_research_tests::writing_plans::research_contract
 cargo test -p linggan-api --bin linggan-api --locked insights_research_tests::materials:: -- --ignored --test-threads=1
 cargo test -p linggan-api --bin linggan-api --locked insights_research_tests::editorial::research_contract -- --ignored --test-threads=1
 cargo test -p linggan-intelligence --lib --locked -- --ignored --test-threads=1 insights::research::topics:: insights::research::composition::
@@ -156,6 +159,8 @@ if [[ "${INSIGHTS_RESEARCH_SDK_PROOF:-0}" == 1 ]]; then
   cargo test -p linggan-intelligence --locked --test insights_supply_postgres -- --ignored --test-threads=1
   cargo test -p linggan-intelligence --locked --lib -- --ignored --test-threads=1 insights::research::supply::tests::
   cargo test -p linggan-intelligence --locked --lib -- --ignored --test-threads=1 schedule_reuses_old_comment_outcomes_and_keeps_per_target_failures
+  cargo test -p linggan-intelligence --locked --test insights_work_lane_postgres -- --ignored --test-threads=1
+  cargo test -p linggan-intelligence --locked --lib -- --ignored --test-threads=1 insights::research::channel_b::production_tests:: insights::research::dispatch::tests::
 fi
 echo "Synthetic API media fixtures retained: $proof_media_dir"
 

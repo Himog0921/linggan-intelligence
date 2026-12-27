@@ -1,4 +1,4 @@
-SELECT n.need_ref,n.domain_ref,n.work_ref,n.target_key,n.input_basis,n.context_basis,n.detail,
+SELECT n.need_ref,n.domain_ref,n.work_ref,n.target_key,n.input_basis,n.context_basis,n.detail,n.policy_revision,
        (n.detail->>'source_ref')::uuid AS source_ref,
        coalesce(history.truncations,0) AS truncations
 FROM insights_research_need n
@@ -11,12 +11,17 @@ JOIN insights_external_scope s ON s.domain_ref=n.domain_ref AND s.content_public
 LEFT JOIN LATERAL(
     SELECT count(*) FILTER(WHERE u.reason='output_truncated') AS truncations,
            count(*) FILTER(WHERE t.state='failed') AS failures,
-           bool_or(t.state IN ('running','dispatch_unknown','needs_context','accepted','withheld','planned')) AS stop
+           bool_or(t.state IN ('running','dispatch_unknown','needs_context','accepted','planned')
+                   OR (t.state='withheld' AND ($3<>'production' OR t.reason='input_over_limit'))) AS stop
     FROM insights_comment_b_unit_target t JOIN insights_comment_b_unit u USING(unit_ref)
     WHERE t.need_ref=n.need_ref AND u.stage=$2
       AND (u.origin=$3 OR ($3='pending' AND $2='comment' AND u.origin='codex_session'
           AND u.state IN ('succeeded','partial') AND t.state IN ('accepted','needs_context')))
-      AND ($3='synthetic' OR t.source_ref::text=n.detail->>'source_ref')
+      AND CASE
+        WHEN $3='production' THEN insights_comment_b_same_source(t.source_ref,(n.detail->>'source_ref')::uuid)
+        WHEN $3='synthetic' THEN true
+        ELSE t.source_ref::text=n.detail->>'source_ref'
+      END
 ) history ON true
 WHERE n.lane='B' AND n.question_key='comment_understanding'
   AND n.detail->>'source_ref' IS NOT NULL
@@ -29,14 +34,32 @@ WHERE n.lane='B' AND n.question_key='comment_understanding'
         AND (n.state='handed_off' OR (n.state='failed' AND n.reason='legacy_execution_failed'))
         AND EXISTS(SELECT FROM insights_research_policy_revision policy
           WHERE policy.domain_ref=n.domain_ref AND policy.revision=n.policy_revision AND NOT policy.dispatch_enabled)
+        AND NOT EXISTS(SELECT FROM insights_research_dispatch_active_scope approval
+          WHERE approval.domain_ref=n.domain_ref AND approval.work_ref=n.work_ref
+            AND approval.policy_revision=n.policy_revision AND approval.lane='comment_unit'
+            AND approval.method='comment-understanding.v1')
+        AND NOT EXISTS(
+          SELECT FROM insights_comment_b_unit_target t JOIN insights_comment_b_unit u USING(unit_ref)
+          WHERE t.need_ref=n.need_ref AND u.stage='comment' AND u.origin='production'
+            AND t.state IN ('running','dispatch_unknown','accepted','needs_context')
+            AND insights_comment_b_same_source(t.source_ref,(n.detail->>'source_ref')::uuid)
+        )
     )
-    OR ($3 IN ('synthetic','pending') AND (
+    OR ($3 IN ('synthetic','pending','production') AND (
         ($2='comment' AND (n.state='handed_off' OR (n.state='failed' AND n.reason='legacy_execution_failed')))
         OR ($2='discovery' AND n.state NOT IN ('blocked','cancelled','superseded') AND EXISTS(
             SELECT 1 FROM insights_comment_b_unit_target t JOIN insights_comment_b_unit u USING(unit_ref)
-            WHERE t.need_ref=n.need_ref AND t.source_ref::text=n.detail->>'source_ref'
+            WHERE t.need_ref=n.need_ref
               AND u.stage='comment' AND t.state='accepted' AND t.result->>'outcome'='signals'
-              AND ($3='synthetic' OR u.origin='legacy')
+              AND CASE
+                WHEN $3='production' THEN
+                  insights_comment_b_same_source(t.source_ref,(n.detail->>'source_ref')::uuid)
+                  AND ((u.origin='legacy' AND t.invocation_ref IS NOT NULL)
+                    OR (u.origin='production' AND EXISTS(
+                       SELECT FROM insights_research_dispatch_receipt receipt
+                       WHERE receipt.job_ref=u.unit_ref AND receipt.state='returned')))
+                ELSE t.source_ref::text=n.detail->>'source_ref' AND ($3='synthetic' OR u.origin='legacy')
+              END
         ))
     ))
   )
@@ -44,6 +67,13 @@ WHERE n.lane='B' AND n.question_key='comment_understanding'
     $4::uuid IS NOT NULL OR (
         NOT coalesce(history.stop,false) AND history.failures<5
         AND ($5::uuid IS NULL OR n.need_ref>$5)
+        AND ($3<>'production' OR EXISTS(
+          SELECT FROM insights_research_dispatch_active_scope approval
+          WHERE approval.domain_ref=n.domain_ref AND approval.work_ref=n.work_ref
+            AND approval.policy_revision=n.policy_revision
+            AND approval.lane=CASE WHEN $2='comment' THEN 'comment_unit' ELSE 'comment_discovery' END
+            AND approval.method=CASE WHEN $2='comment' THEN 'comment-understanding.v1' ELSE 'reader-discovery.r2.1.v1' END
+        ))
     )
   )
 ORDER BY n.need_ref LIMIT $6 FOR UPDATE OF n SKIP LOCKED

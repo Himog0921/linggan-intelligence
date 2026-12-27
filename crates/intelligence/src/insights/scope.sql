@@ -23,7 +23,7 @@ WITH params AS (
  AND (NOT coalesce((q->>'cross_industry')::boolean,false) OR (domain_ref<>current_domain AND source_kind='external_material'))
  AND (coalesce(q->>'source_kind','all')='all' OR source_kind=q->>'source_kind')
  ORDER BY source_kind,subject_ref,(profile_ref=$6) DESC,(domain_ref=current_domain) DESC,role,domain_ref
-), scoped AS (
+), visible_evaluations AS (
  SELECT l.*,e.facts,e.computed_at,e.rule_version,e.previous_evaluation_ref,b.bookmarked_at,
  CASE WHEN l.q->>'sort'='published' THEN extract(epoch FROM coalesce((e.facts->>'published_at')::timestamptz,
  (e.facts->>'published_business_date')::date::timestamp AT TIME ZONE 'Asia/Shanghai'))
@@ -38,6 +38,6 @@ WITH params AS (
  AND NOT EXISTS(SELECT FROM unnest(ARRAY['external_tier','own_perf_tier','cover_ctr_tier','diagnosis','hook_check_state']) k
  WHERE q->>k IS NOT NULL AND NOT coalesce((facts->>k)=ANY(string_to_array(q->>k,',')),false))
 ), filtered AS (
- SELECT s.* FROM scoped s WHERE nullif(q->>'q','') IS NULL OR EXISTS(
+ SELECT s.* FROM visible_evaluations s WHERE nullif(q->>'q','') IS NULL OR EXISTS(
  SELECT FROM insights_reading r WHERE r.profile_ref=s.profile_ref AND strpos(lower(r.title),lower(q->>'q'))>0)
 )

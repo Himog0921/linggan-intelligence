@@ -119,6 +119,9 @@
 .ops-toolbar-stacked > .ops-tools {
   padding: var(--lgi-space-2) 0;
 }
+.ops-toolbar-stacked .ops-find {
+  min-width: min(100%, calc(var(--lgi-space-24) * 2 + var(--lgi-space-6)));
+}
 .ops-main .ops-toolbar-stacked .ops-platforms {
   border-left: 0;
   padding-left: 0;
@@ -2063,7 +2066,7 @@
 .ops-col-rate { width: calc(var(--lgi-space-24) + var(--lgi-space-2)); }
 .ops-col-state { width: calc(var(--lgi-space-24) + var(--lgi-space-12)); }
 .ops-col-media { width: calc(var(--lgi-space-24) + var(--lgi-space-2)); }
-.ops-col-review { width: calc(var(--lgi-space-12) + var(--lgi-space-4)); }
+.ops-col-review { width: calc(var(--lgi-space-24) + var(--lgi-space-12)); }
 .ops-col-actions { width: calc(var(--lgi-space-24) + var(--lgi-space-12)); }
 .ops-col-publication-actions { width: calc(var(--lgi-space-8) * 2 + var(--lgi-space-6)); }
 .ops-col-row-actions { width: var(--ops-w-actions); }
@@ -2074,6 +2077,37 @@
 .ops-col-rate-bar { width: calc(var(--lgi-space-24) + var(--lgi-space-12)); }
 .ops-daily .ops-col-person { width: calc(var(--lgi-space-24) + var(--lgi-space-12)); }
 .ops-accounts .ops-col-person { width: calc(var(--lgi-space-24) + var(--lgi-space-16)); }
+
+@media (max-width: 1100px) {
+  .ops-table.ops-publications td.ops-pin-publications-2 {
+    position: static;
+  }
+  .ops-table.ops-publications thead th.ops-pin-publications-2 {
+    inset-inline: auto;
+    z-index: var(--lgi-z-stage);
+  }
+}
+@media (max-width: 640px) {
+  .ops-table.ops-publications :is(.ops-pin-left, .ops-pin-right) {
+    position: static;
+  }
+  .ops-table.ops-publications thead :is(.ops-pin-left, .ops-pin-right) {
+    position: sticky;
+    inset-inline: auto;
+  }
+}
+
+.ops-main .ops-review-cell button:not([data-action-button]) {
+  height: auto;
+  padding: var(--lgi-space-1) 0;
+  border: 0;
+  background: transparent;
+}
+.ops-publication-reading {
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0;
+}
 
 /* 数字：表格数字字体、等宽、右对齐；重复日期淡化但仍可读。 */
 .ops-figure { min-width: calc(var(--lgi-space-12) - var(--lgi-space-1)); text-align: right; font-family: var(--lgi-font-data); font-variant-numeric: tabular-nums; }

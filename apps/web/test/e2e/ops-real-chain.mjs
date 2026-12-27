@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { publicationSummariesPath, publicationSummaryRead } from "./ops-publication-reads.mjs";
 const dir = process.env.WEB_APP_PROOF_DIR;
 if (!dir) throw new Error("WEB_APP_PROOF_DIR required");
 const fixture = JSON.parse(
@@ -11,7 +12,8 @@ const fixture = JSON.parse(
 const { origin, domainOne, domainTwo, cover } = fixture;
 const sessionToken = process.env.WEB_APP_PROOF_SESSION_TOKEN;
 if (!sessionToken) throw new Error("WEB_APP_PROOF_SESSION_TOKEN required");
-const report = { steps: [], errors: [], writes: [], blocked: [] };
+const report = { steps: [], errors: [], writes: [], blocked: [], publicationSummaryReads: [] };
+const summaryScope = { origin, domains: new Set([domainOne, domainTwo]) };
 const browser = await chromium.launch({ headless: true });
 const context = await browser.newContext({
   viewport: { width: 1440, height: 900 },
@@ -38,24 +40,30 @@ const writesAllowed = [
   /^\/api\/local\/ops\/native\/daily-reports$/,
   /^\/api\/local\/ops\/publication-syncs$/,
 ];
-function guard(route) {
-  const request = route.request();
+function classifyRequest(request) {
   const url = new URL(request.url());
-  const method = request.method();
-  if (url.origin !== origin || (!["GET", "HEAD"].includes(method) &&
-    !(method === "POST" && writesAllowed.some(pattern => pattern.test(url.pathname))))) {
-    report.blocked.push({ method, url: request.url() });
-    return route.abort();
-  }
-  return route.continue();
+  if (url.origin !== origin) return "blocked";
+  if (url.pathname === publicationSummariesPath)
+    return publicationSummaryRead(request, summaryScope) ? "publication-summary" : "blocked";
+  if (["GET", "HEAD"].includes(request.method())) return "read";
+  if (request.method() === "POST" && writesAllowed.some(pattern => pattern.test(url.pathname)))
+    return "write";
+  return "blocked";
 }
-await context.route("**/*", guard);
+async function watchRequests(browserContext) {
+  // Account for attempts even when a scenario uses a page-level route to simulate a lost reply.
+  browserContext.on("request", request => {
+    const kind = classifyRequest(request);
+    if (kind === "blocked") report.blocked.push({ method: request.method(), url: request.url() });
+    if (kind === "publication-summary") report.publicationSummaryReads.push(request.postDataJSON());
+    if (kind === "write") report.writes.push(JSON.parse(request.postData() || "{}"));
+  });
+  await browserContext.route("**/*", route =>
+    classifyRequest(route.request()) === "blocked" ? route.abort() : route.continue());
+}
+await watchRequests(context);
 const page = await context.newPage();
 page.on("pageerror", (e) => report.errors.push(e.message));
-page.on("request", (r) => {
-  if (!["GET", "HEAD"].includes(r.method()))
-    report.writes.push(JSON.parse(r.postData() || "{}"));
-});
 async function wait(check, message) {
   const until = Date.now() + 15000;
   while (Date.now() < until) {
@@ -106,6 +114,11 @@ const targetValue = () =>
   page.getByRole("spinbutton", { name: "目标值（加微人数）" });
 const save = () =>
   page.getByRole("button", { name: "保存目标", exact: true }).click();
+const publicationRateHeader = () => page.getByRole("columnheader", { name: "封面点击率", exact: true });
+async function publicationRateCell(row) {
+  const index = await publicationRateHeader().evaluate(header => header.cellIndex);
+  return row.getByRole("cell").nth(index);
+}
 try {
   await step(
     "publications filters, URL, paging and explicit unknowns",
@@ -654,10 +667,25 @@ try {
     },
   );
   await step("manual cover click rate validates and returns a persisted value to the ledger", async () => {
+    const summaryResponse = () => page.waitForResponse(response =>
+      publicationSummaryRead(response.request(), summaryScope)?.subjects.some(subject => subject.subject_ref === cover));
+    const originalSummary = summaryResponse();
     await go("publications", `domain=all&publication_ref=${cover}`);
+    const summary = await originalSummary;
+    const result = await summary.json();
+    report.coverSummary = {
+      publicationRef: cover,
+      domainRef: result.domain_ref,
+      referer: summary.request().headers().referer,
+      status: summary.status(),
+    };
+    assert.equal(report.coverSummary.status, 200);
+    assert.equal(report.coverSummary.domainRef, domainOne);
     const row = page.getByRole("row").filter({ hasText: "合成发布 00" });
     await row.getByText("红", { exact: true }).waitFor();
-    const rateHeader = await page.getByRole("columnheader", { name: "封面点击率", exact: true }).boundingBox();
+    const rateCell = await publicationRateCell(row);
+    const rate = rateCell.locator(":scope > span").filter({ hasText: /^12\.34%$/ });
+    const rateHeader = await publicationRateHeader().boundingBox();
     const actionHeader = await page.getByRole("columnheader", { name: "操作", exact: true }).boundingBox();
     assert.ok(rateHeader && actionHeader && rateHeader.x + rateHeader.width <= actionHeader.x + 1,
       "the pinned actions leave the complete cover click rate column visible at 1440px");
@@ -680,13 +708,50 @@ try {
     assert.equal(recorded.request().postDataJSON().changes.rateBps, 1234);
     await dialog.waitFor({ state: "hidden" });
     await page.getByRole("status").filter({ hasText: "已保存发布记录。" }).waitFor();
-    const rate = row.getByRole("cell").filter({ hasText: /^12\.34%$/ });
     await rate.waitFor();
     await page.screenshot({ path: path.join(dir, "1440-cover-click-rate-feedback.png") });
-    await page.reload({ waitUntil: "networkidle" });
-    await rate.waitFor();
-    await row.getByRole("button", { name: "编辑", exact: true }).waitFor();
-    await page.screenshot({ path: path.join(dir, "1440-cover-click-rate-saved.png") });
+    report.coverReload = { before: page.url() };
+    try {
+      await page.reload({ waitUntil: "networkidle" });
+      const [ledger, reloadedSummary] = await Promise.all([
+        json(`/api/local/ops/publications?publication_ref=${cover}`),
+        json(publicationSummariesPath, {
+          domain_ref: domainOne,
+          subjects: [{ key: cover, source_kind: "publication", subject_ref: cover }],
+        }),
+      ]);
+      const persisted = ledger.body.items.find(item => item.ref === cover);
+      const reloaded = reloadedSummary.body.items[cover];
+      Object.assign(report.coverReload, {
+        after: page.url(),
+        ledgerStatus: ledger.status,
+        summaryStatus: reloadedSummary.status,
+        rate: persisted?.coverClickRate,
+        source: persisted?.coverClickRateSource,
+        identity: reloaded?.work_ref.identity_state,
+        tier: reloaded?.evaluation?.cover_ctr_tier ?? null,
+      });
+      assert.equal(report.coverReload.after, report.coverReload.before);
+      assert.equal(ledger.status, 200);
+      assert.equal(reloadedSummary.status, 200);
+      assert.equal(persisted.coverClickRate, 12.34);
+      assert.equal(persisted.coverClickRateSource, "manual");
+      assert.equal(reloaded.work_ref.identity_state, "own");
+      const tier = reloaded.evaluation?.cover_ctr_tier;
+      const label = tier == null ? "待判定" : {
+        cover_excellent: "封面优秀", cover_pass: "封面及格", cover_weak: "封面偏弱", ctr_pending: "点击待补",
+      }[tier];
+      assert.ok(label, `unknown cover tier: ${tier}`);
+      await rate.waitFor();
+      await rateCell.getByText(label, { exact: true }).waitFor();
+      await row.getByRole("button", { name: "编辑", exact: true }).waitFor();
+      await page.screenshot({ path: path.join(dir, "1440-cover-click-rate-saved.png") });
+    } catch (error) {
+      report.coverReload.after = page.url();
+      report.coverReload.cellText = await rateCell.textContent({ timeout: 1000 }).catch(() => null);
+      await page.screenshot({ path: path.join(dir, "1440-cover-click-rate-reload-failure.png") }).catch(() => {});
+      throw error;
+    }
   });
   await step("a recorded publication after import coverage is visible in the overview", async () => {
     const accounts = await json("/api/local/ops/accounts?domain=all");
@@ -728,11 +793,15 @@ try {
     await editor.waitFor({ state: "hidden" });
     const changed = page.getByRole("row").filter({ hasText: "合成已修正发布" });
     await changed.getByText("2026-10-05", { exact: true }).waitFor();
-    for (const value of ["26", "27", "28", "13.25%"]) {
+    for (const value of ["26", "27", "28"]) {
       await changed.getByRole("cell", { name: value, exact: true }).waitFor();
     }
+    const changedRate = await publicationRateCell(changed);
+    await changedRate.locator(":scope > span").filter({ hasText: /^13\.25%$/ }).waitFor();
     assert.equal(await changed.getByText("手填", { exact: true }).count(), 0);
     const details = await json(`/api/local/ops/publications?publication_ref=${ref}`);
+    assert.equal(details.body.items[0].ref, ref);
+    assert.equal(details.body.items[0].coverClickRate, 13.25);
     assert.equal(details.body.items[0].views.value, 0);
     assert.equal(details.body.items[0].url, newUrl);
     assert.equal(details.body.items[0].sync.issue, null);
@@ -828,7 +897,7 @@ try {
     await link.waitFor();
     const recipient = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     try {
-      await recipient.route("**/*", guard);
+      await watchRequests(recipient);
       const memberPage = await recipient.newPage();
       await memberPage.goto(await link.inputValue());
       await memberPage.getByLabel("密码", { exact: true }).fill("synthetic-handover-password");
@@ -1036,6 +1105,7 @@ console.log(
   JSON.stringify({
     passed: report.steps.length,
     writes: report.writes.length,
+    publicationSummaryReads: report.publicationSummaryReads.length,
     blocked: report.blocked.length,
   }),
 );

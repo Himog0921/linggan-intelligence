@@ -295,7 +295,7 @@ async function run(browser, width, height) {
     await dialog.waitFor({ state: 'hidden' });
 
     await page.goto(entry + '&note=' + own);
-    await waitText('发布复盘');
+    await dialog.getByRole('heading', { name: '周会复盘', exact: true }).waitFor();
     assert.equal(await button('作品研究').count(), 0);
     await button('关闭').click();
     await page.waitForURL(entry);

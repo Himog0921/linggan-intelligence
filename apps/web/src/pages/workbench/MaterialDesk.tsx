@@ -9,7 +9,7 @@ import { ApiError } from '../../shared/api';
 import { IdeaDraftsAction, IdeaDraftsBody, type DraftOutcome, type IdeaDraftRow } from './IdeaDrafts';
 import { openedText } from './ideaDraftsText';
 import { cardsOf, kindDot, kindLabel, softRole, type Card } from './deskCards';
-import { fitSize, nearestFree, placeFrames, type Spot } from './deskLayout';
+import { fitSize, isFree, nearestFree, placeFrames, type Box, type Spot } from './deskLayout';
 import styles from './WorkbenchPage.module.css';
 import { SelectField } from '../../shared/SelectField';
 
@@ -57,6 +57,7 @@ interface InspectorAnchor {
 export interface PersonalDesk {
   cards: Card[];
   positions: Record<string, Spot>;
+  focusCard?: string | null;
   onMoveCard: (id: string, spot: Spot) => void;
   onOpenCard: (id: string, action: 'material' | 'source', trigger: HTMLElement) => void;
   onFind: () => void;
@@ -105,6 +106,10 @@ function layout(
     const manual = sizes[work.workId];
     const cards = (personalCards ?? cardsOf(documents[index])).map(card => ({ ...card, ...(spots[card.id] ?? {}) }));
     const cols = Math.max(FRAME_COLS, Math.floor((Math.max(manual?.w ?? 0, FRAME_W) - FRAME_INSET) / CARD_COL));
+    const occupied: Box[] = personalCards ? cards.flatMap(card => {
+      const spot = spots[card.id];
+      return spot ? [{ ...spot, w: CARD_W, h: heights[card.id] ?? CARD_ESTIMATE }] : [];
+    }) : [];
     let col = 0;
     let rowY = FRAME_HEAD;
     let rowHeight = 0;
@@ -120,8 +125,18 @@ function layout(
           rowHeight = 0;
         }
         if (!spots[card.id]) {
-          card.x = FRAME_INSET + col * CARD_COL;
-          card.y = rowY;
+          const wanted = { x: FRAME_INSET + col * CARD_COL, y: rowY, w: CARD_W, h: heights[card.id] ?? CARD_ESTIMATE };
+          if (personalCards && !isFree(wanted, occupied, CARD_GAP)) {
+            // Keep the new card inside the frame's columns and clear of saved positions.
+            const rows = [FRAME_HEAD, ...occupied.map(box => box.y + box.h + CARD_GAP)].sort((a, b) => a - b);
+            const free = rows.flatMap(y => Array.from({ length: cols }, (_, index) => ({
+              ...wanted, x: FRAME_INSET + index * CARD_COL, y,
+            }))).find(box => isFree(box, occupied, CARD_GAP));
+            if (free) Object.assign(wanted, free);
+          }
+          card.x = wanted.x;
+          card.y = wanted.y;
+          if (personalCards) occupied.push(wanted);
         }
         rowHeight = Math.max(rowHeight, heights[card.id] ?? CARD_ESTIMATE);
         col += 1;
@@ -348,6 +363,7 @@ export function MaterialDesk({
   const [view, setView] = useState({ x: 64, y: 64, zoom: 1 });
   const [focus, setFocus] = useState<string | null>(null);
   const autoFitted = useRef(false);
+  const revealedCard = useRef<string | null>(null);
   const viewport = useRef<HTMLDivElement | null>(null);
   const drag = useRef<{ x: number; y: number; panX: number; panY: number } | null>(null);
   const frameDrag = useRef<{ id: string; x: number; y: number; x0: number; y0: number; moved: boolean; spot?: Spot } | null>(null);
@@ -369,7 +385,7 @@ export function MaterialDesk({
           const node = entry.target as HTMLElement;
           const id = node.dataset.card;
           const height = Math.round(node.offsetHeight);
-          if (id && next[id] !== height) { next[id] = height; changed = true; }
+          if (id && height > 0 && next[id] !== height) { next[id] = height; changed = true; }
         }
         return changed ? next : previous;
       });
@@ -394,23 +410,43 @@ export function MaterialDesk({
   }
 
   useEffect(() => {
-    if (autoFitted.current || !ready || !frames.length || !viewport.current) return;
     const box = viewport.current;
     const frame = frames.find(item => item.work.workId === currentWorkId) ?? frames[0];
-    if (!frame) return;
+    if (!ready || !box || !frame) return;
+    const target = frame.cards.find(item => item.id === personal?.focusCard);
+    // On narrow screens the desk starts hidden. Wait for the visible rows to settle before revealing the card.
+    const measured = typeof ResizeObserver === 'undefined' || frame.cards.every(item => (heights[item.id] ?? 0) > 0);
+    const card = measured ? target : undefined;
+    if (autoFitted.current && (!card || card.id === revealedCard.current)) return;
+
     function center() {
-      if (!frame || autoFitted.current || (personal && box.clientWidth === 0)) return;
+      if (!box || !frame || (personal && box.clientWidth === 0) ||
+        (autoFitted.current && (!card || card.id === revealedCard.current))) return;
+      const defaultZoom = box.clientWidth > 0 ? Math.min(1, Math.max(MIN_ZOOM, (box.clientWidth - 48) / frame.w)) : 1;
+      const fitted = { zoom: defaultZoom,
+        x: Math.max(24, (box.clientWidth - frame.w * defaultZoom) / 2) - frame.x * defaultZoom,
+        y: 72 - frame.y * defaultZoom };
+      const alreadyFitted = autoFitted.current;
       autoFitted.current = true;
-      // Fit the default frame to the visible canvas width.
-      const zoom = box.clientWidth > 0 ? Math.min(1, Math.max(MIN_ZOOM, (box.clientWidth - 48) / frame.w)) : 1;
-      setView({ zoom, x: Math.max(24, (box.clientWidth - frame.w * zoom) / 2) - frame.x * zoom, y: 72 - frame.y * zoom });
+      if (card) revealedCard.current = card.id;
+      setView(previous => {
+        const next = alreadyFitted ? previous : fitted;
+        if (!card) return next;
+        const x = frame.x + card.x, y = frame.y + card.y;
+        const height = heights[card.id] ?? CARD_ESTIMATE;
+        if (next.x + x * next.zoom >= 0 && next.x + (x + CARD_W) * next.zoom <= box.clientWidth &&
+          next.y + y * next.zoom >= 0 && next.y + (y + height) * next.zoom <= box.clientHeight - 52) return next;
+        return { zoom: next.zoom,
+          x: (box.clientWidth - CARD_W * next.zoom) / 2 - x * next.zoom,
+          y: (box.clientHeight - 52 - height * next.zoom) / 2 - y * next.zoom };
+      });
     }
     center();
-    if (!personal || autoFitted.current || typeof ResizeObserver === 'undefined') return;
+    if (!personal || box.clientWidth > 0 || typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(center);
     observer.observe(box);
     return () => observer.disconnect();
-  }, [ready, frames, currentWorkId, personal]);
+  }, [ready, frames, currentWorkId, personal, heights]);
 
   const focusFrame = (frame: Frame) => {
     const box = viewport.current;

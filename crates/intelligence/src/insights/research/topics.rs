@@ -129,12 +129,13 @@ impl<'a> Access<'a> {
     ) -> sqlx::Result<(Option<Uuid>, Vec<Value>)> {
         let rows = sqlx::query(include_str!("topics/tasks.sql"))
             .bind(&self.topic_domains)
-            .bind(topic)
+            .bind(topic.as_ref().map(std::slice::from_ref))
             .bind(filter.profile_ref)
             .bind(filter.bookmarked)
             .bind(self.viewer.member)
             .bind(after)
             .bind(limit)
+            .bind(&[] as &[String])
             .fetch_all(&mut *conn)
             .await?;
         let mut groups = BTreeMap::<Uuid, Group>::new();

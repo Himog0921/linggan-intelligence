@@ -2,7 +2,9 @@
 -- actual fragment proofs in the reader before counts or fields are returned.
 WITH candidates AS MATERIALIZED (
     SELECT DISTINCT insights_reading_task_topic(o.domain_ref, r.payload) AS topic_ref,
-           r.revision_ref, r.origin, r.actor_ref, p.profile_ref, p.domain_ref
+           r.revision_ref, r.origin, r.actor_ref, p.profile_ref, p.domain_ref,
+           concat_ws(' ',r.payload->>'reader',r.payload->>'scene',
+                r.payload->>'decision',r.payload->>'answer_scope') AS search_text
     FROM insights_research_object o
     JOIN insights_research_revision r USING(object_ref)
     JOIN insights_research_event ev ON ev.after_ref=r.revision_ref AND ev.domain_ref=o.domain_ref
@@ -26,11 +28,13 @@ WITH candidates AS MATERIALIZED (
 ), page AS (
     SELECT topic_ref FROM candidates
     LEFT JOIN insights_topic_bookmark b USING(topic_ref)
-    WHERE topic_ref IS NOT NULL AND ($2::uuid IS NULL OR topic_ref=$2)
+    WHERE topic_ref IS NOT NULL AND ($2::uuid[] IS NULL OR topic_ref=ANY($2))
         AND ($3::uuid IS NULL OR profile_ref=$3)
         AND (NOT $4 OR b.member_ref=$5)
         AND ($6::uuid IS NULL OR topic_ref>$6)
-    GROUP BY topic_ref ORDER BY topic_ref LIMIT $7
+    GROUP BY topic_ref
+    ORDER BY max((SELECT count(*) FROM unnest($8::text[]) terms(term)
+        WHERE strpos(search_text,term)>0)) DESC,topic_ref LIMIT $7
 )
 SELECT c.*, b.member_ref IS NOT NULL AS bookmarked
 FROM candidates c JOIN page USING(topic_ref)

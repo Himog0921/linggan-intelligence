@@ -177,3 +177,54 @@ fn repeated_or_late_reads_do_not_promote_the_event() {
         (json!("old"), json!("today"))
     );
 }
+
+#[cfg(test)]
+#[test]
+fn g1_15_mixed_observations_keep_provenance_and_an_unknown_gap_is_not_a_fall() {
+    let r = serde_json::from_str(include_str!("defaults.json")).unwrap();
+    let rows = [
+        json!({"channel":"detail","material_ref":"detail","observed":"2026-12-03T01:00:00Z",
+            "like_count":9007199254740993i64,"like_count_state":"KNOWN",
+            "collect_count":null,"collect_count_state":"UNKNOWN","comment_count":0,"comment_count_state":"KNOWN"}),
+        json!({"channel":"discovery","material_ref":"latest-discovery","observed":"2026-12-02T01:00:00Z",
+            "like_count":220,"like_count_state":"KNOWN","collect_count":null,"collect_count_state":"NOT_OBSERVED",
+            "comment_count":22,"comment_count_state":"KNOWN"}),
+        json!({"channel":"discovery","material_ref":"older-discovery","observed":"2026-12-01T01:00:00Z",
+            "collect_count":300,"collect_count_state":"KNOWN"}),
+    ];
+    let mut facts = json!({});
+    observations(&mut facts, &rows);
+    assert_eq!(facts["metrics"]["like_count"]["source_ref"], "detail");
+    assert_eq!(facts["metrics"]["like_count"]["value"], 9007199254740993i64);
+    assert_eq!(facts["metrics"]["comment_count"]["value"], 0);
+    assert_eq!(
+        facts["metrics"]["comment_count"]["observed_at"],
+        "2026-12-03T01:00:00Z"
+    );
+    assert_eq!(
+        facts["metrics"]["collect_count"]["source_ref"],
+        "older-discovery"
+    );
+    assert_eq!(
+        facts["metrics"]["collect_count"]["observed_at"],
+        "2026-12-01T01:00:00Z"
+    );
+    assert_eq!(facts["multiple_observations"], true);
+    assert!(facts.get("growth").is_none());
+
+    let observation = |t: &str, likes: Option<i64>| {
+        json!({
+            "channel":"detail","observed":t,"like_count":likes,"like_count_state":if likes.is_some() {"KNOWN"} else {"UNKNOWN"},
+            "collect_count":5,"collect_count_state":"KNOWN","comment_count":20,"comment_count_state":"KNOWN",
+        })
+    };
+    let history = [
+        observation("2026-12-03T01:00:00Z", Some(880)),
+        observation("2026-12-02T01:00:00Z", None),
+        observation("2026-12-01T01:00:00Z", Some(220)),
+    ];
+    assert_eq!(
+        qualification(&history, &r, 0, 0),
+        (json!("2026-12-01T01:00:00Z"), json!("2026-12-01T01:00:00Z"))
+    );
+}

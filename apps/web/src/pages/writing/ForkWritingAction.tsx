@@ -62,7 +62,9 @@ function ForkWritingDialog({ plan, save, recheck, onCreated, onClose }: Props & 
       const latest = await recheck();
       if (!latest) { setMessage('暂时无法核对原篇和来源，请重试。'); return; }
       setPending(id);
-      const written = await createPlan(domain, title.trim(), copyDocument(latest), id);
+      const document = copyDocument(latest);
+      const pins = latest.expression_pins?.filter(pin => document.materials.some(material => material.id === pin.material_id));
+      const written = await createPlan(domain, title.trim(), document, id, pins);
       finish(written);
     } catch (cause) {
       const rejected = [400, 401, 403, 404, 422].some(status => hasStatus(cause, status));

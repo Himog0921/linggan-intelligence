@@ -297,7 +297,7 @@ function MaterialCard({ item, active, saving, open, close, onBookmark, openSourc
 function QuotePick({ item, quote }: { item: ReaderMaterial; quote: ReaderMaterial['quotes'][number] }) {
   return <PickWritingSource item={{
     source: { kind: 'reader_quote', material_ref: item.ref, revision_ref: item.revision, evidence_ref: quote.ref },
-    label: Array.from(quote.text).slice(0, 45).join(''), domain: item.domain,
+    expressionOnly: item.counter, label: Array.from(quote.text).slice(0, 45).join(''), domain: item.domain,
     topicHints: item.uses.flatMap(use => use.topic && use.decision ? [{ ref: use.topic, decision: use.decision }] : []),
   }} label="加入待用" selectedLabel="已加入待用"/>;
 }

@@ -1,11 +1,11 @@
 use serde_json::Value;
-use sqlx::{Postgres, Transaction};
+use sqlx::{PgConnection, Postgres, Transaction};
 use uuid::Uuid;
 
 use super::{current::Need, outcome};
 
 pub(super) async fn select_in(
-    tx: &mut Transaction<'_, Postgres>,
+    tx: &mut PgConnection,
     scope: super::Scope<'_>,
     stage: &str,
     origin: &str,
@@ -21,7 +21,7 @@ pub(super) async fn select_in(
         .bind(after)
         .bind(limit)
         .bind(scope.profiles)
-        .fetch_all(&mut **tx)
+        .fetch_all(tx)
         .await?
         .into_iter()
         .map(Need::from_row)
@@ -58,13 +58,14 @@ pub(super) async fn register_in(
     position: i32,
 ) -> sqlx::Result<()> {
     sqlx::query(
-        "INSERT INTO insights_comment_b_unit_target(unit_ref,need_ref,source_ref,position,state)
-         VALUES($1,$2,$3,$4,'running')",
+        "INSERT INTO insights_comment_b_unit_target(unit_ref,need_ref,source_ref,position,parent_source_ref,state)
+         VALUES($1,$2,$3,$4,$5,'running')",
     )
     .bind(unit)
     .bind(need.id)
     .bind(need.source)
     .bind(position)
+    .bind(need.parent_source())
     .execute(&mut **tx)
     .await?;
     Ok(())
@@ -85,7 +86,6 @@ impl TargetResult {
         }
     }
 
-    #[cfg(test)]
     pub fn failed(reason: &'static str) -> Self {
         Self {
             state: "failed",

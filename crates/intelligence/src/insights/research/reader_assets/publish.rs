@@ -46,6 +46,7 @@ pub(super) struct Target {
     unit: Uuid,
     unit_origin: String,
     discovery_unit: Option<Uuid>,
+    discovery_origin: Option<String>,
     pub receipt: Option<Receipt>,
     need: Uuid,
 }
@@ -175,12 +176,14 @@ impl Target {
         let raw: String = row.try_get("raw_text")?;
         let detail: Value = row.try_get("detail")?;
         let source: Uuid = row.try_get("source_ref")?;
+        let current_source: Uuid = row.try_get("current_source_ref")?;
         let domain: Uuid = row.try_get("domain_ref")?;
         let raw_digest = content_hash(&raw);
         let cleaned = clean(&raw);
         if raw.contains(['█', '�'])
             || detail["raw_digest"] != raw_digest
-            || detail["source_version"] != observation_version("comment", source, &raw_digest)
+            || detail["source_version"]
+                != observation_version("comment", current_source, &raw_digest)
             || detail["research_text_digest"] != content_hash(&cleaned.text)
             || !matches!(cleaned.state.as_str(), "direct" | "context")
         {
@@ -214,6 +217,7 @@ impl Target {
             unit: row.try_get("unit_ref")?,
             unit_origin: row.try_get("origin")?,
             discovery_unit: row.try_get("discovery_unit")?,
+            discovery_origin: row.try_get("discovery_origin")?,
             receipt,
             need,
         }))
@@ -481,6 +485,32 @@ impl Target {
         format!("reader:{hash}")
     }
 
+    async fn revision_provenance(
+        &self,
+        conn: &mut PgConnection,
+        unit: Uuid,
+    ) -> sqlx::Result<(&'static str, &'static str, Option<Receipt>)> {
+        let discovery = Some(unit) == self.discovery_unit;
+        let (method, unit_origin) = if discovery {
+            (
+                DISCOVERY_METHOD,
+                self.discovery_origin.as_deref().unwrap_or_default(),
+            )
+        } else {
+            ("comment-understanding.v1", self.unit_origin.as_str())
+        };
+        let (origin, receipt) = match unit_origin {
+            "production" => (
+                "computed",
+                super::dispatch_receipt::bind_in(conn, self.need, unit).await?,
+            ),
+            "legacy" => ("imported", self.receipt),
+            "codex_session" => ("computed", None),
+            _ => ("fixture", None),
+        };
+        Ok((method, origin, receipt))
+    }
+
     async fn revision(
         &self,
         conn: &mut PgConnection,
@@ -490,7 +520,7 @@ impl Target {
         dependencies: Vec<Dependency>,
         unit: Uuid,
     ) -> sqlx::Result<Option<(Uuid, Uuid)>> {
-        let receipt = self.receipt.filter(|_| unit == self.unit);
+        let (method, origin, receipt) = self.revision_provenance(conn, unit).await?;
         payload["need_ref"] = json!(self.need);
         payload["research_unit_ref"] = json!(unit);
         let business_key = self.business_key(kind, &identity);
@@ -527,15 +557,6 @@ impl Target {
             MATERIAL_SCHEMA
         } else {
             TASK_SCHEMA
-        };
-        let (method, origin) = if receipt.is_some() {
-            ("comment-understanding.v1", "imported")
-        } else if Some(unit) == self.discovery_unit {
-            (DISCOVERY_METHOD, "fixture")
-        } else if self.unit_origin == "codex_session" {
-            ("comment-understanding.v1", "computed")
-        } else {
-            ("comment-understanding.v1", "fixture")
         };
         let Some(revision) = accepted(
             write::reader_revision(

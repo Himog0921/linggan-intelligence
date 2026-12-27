@@ -14,7 +14,8 @@ impl From<ReadError> for super::Failure {
             ReadError::NotVisible => MISSING,
             ReadError::Invalid => INVALID,
             ReadError::Forbidden => DENIED,
-            ReadError::VersionChanged => STALE,
+            ReadError::VersionChanged | ReadError::WritingVersionChanged { .. } => STALE,
+            ReadError::InvalidMaterialBinding { .. } => INVALID,
             ReadError::Database(error) => error.into(),
         }
     }

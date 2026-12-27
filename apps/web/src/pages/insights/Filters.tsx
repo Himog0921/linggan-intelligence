@@ -17,20 +17,26 @@ export function Filters({ params, update }: { params: URLSearchParams; update: (
   })));
   const q = params.get('q');
   const from = params.get('from');
-  if (q) active.push({ title: '标题含“' + q + '”', change: { q: null }, key: 'q' });
+  if (params.has('method_ref')) active.push({ title: '同一表达方法', change: { method_ref: null }, key: 'method_ref' });
+  if (q) active.push({ title: '搜索“' + q + '”', change: { q: null }, key: 'q' });
   if (from || to) active.push({ title: (from || '不限') + ' 至 ' + (to || '不限'), change: { from: null, to: null }, key: 'time' });
   return <>
     <div className={s.controls}>
     <div className={s.views}>
       <ViewSwitch label="浏览范围" value={view} options={tabs}
-        onChange={view => update({ ...clearGroups, view, sort: null })} />
+        onChange={next => {
+          const selected = next === 'all' ? [] : groupKeys.filter(key => groups[key].own !== (next === 'team'));
+          update({ ...Object.fromEntries(selected.map(key => [key, null])), view: next,
+            sort: params.get('sort') && Object.hasOwn(sortOptions(new URLSearchParams({ view: next })), params.get('sort')!)
+              ? params.get('sort') : null, ...(next === 'team' ? { method_ref: null } : {}) });
+        }} />
       {!isSaved(params) && <div className={s.samples} role="group" aria-label="精选范围">
         <button type="button" aria-pressed={featured(params)} onClick={() => update({ ...clearGroups, featured: null })}>只看精选</button>
         <button type="button" aria-pressed={!featured(params)} onClick={() => update({ featured: 'false' })}>看全部样本</button>
       </div>}
     </div>
     <div className={s.tools}>
-      <FindField label="搜索作品标题" placeholder="搜索作品标题" value={q ?? ''} onCommit={q => update({ q })} contextKey={view}
+      <FindField label="搜索标题、等级或借法" placeholder="搜索标题、等级或借法" value={q ?? ''} onCommit={q => update({ q })} contextKey={view}
         trigger="debounce_250" maxLength={200} shortcut className={s.search}/>
       <ActionButton className={s.period} variant={dates ? 'ink' : 'outline'} aria-expanded={dates} aria-controls="discovery-dates"
         onClick={() => setDates(!dates)}><IntelligenceIcon name="daily" size={16}/>发现时段</ActionButton>

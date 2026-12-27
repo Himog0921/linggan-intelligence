@@ -2,8 +2,10 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { IntelligenceIcon } from '../../shared/IntelligenceIcon';
 import { humanMoment } from '../../shared/formatting';
 import type { Note } from './api';
-import { covers, events, external, label, maturity, pct, performance, quantity, states } from './model';
+import { borrowPreview, covers, events, external, label, maturity, pct, performance, quantity, states } from './model';
+import { PickBorrow } from './PickBorrow';
 import { PickWork } from './WritingEntry';
+import { BorrowLine, WorkMark, WorkMetric, type MetricName } from './WorkSemantics';
 import s from './Discovery.module.css';
 
 export function Moment({ at }: { at: string | null }) {
@@ -33,16 +35,17 @@ export function Metrics({ note, exact = false }: { note: Note; exact?: boolean }
   </span>;
 }
 
-export function Judgment({ note }: { note: Note }) {
+export function Judgment({ note, showBasis }: { note: Note; showBasis?: () => void }) {
   const low = note.hook === 'UNCHECKED_LOW_SAMPLE';
   const checked = note.hook === 'CHECKED_CLEAN' || note.hook === 'CHECKED_HOOK_INDUCED';
-  return <span className={s.judgment}>
-    <strong>{note.own ? label(performance, note.performance) : label(external, note.tier)}</strong>
-    {note.own ? label(covers, note.coverTier)
-      : low ? '样本少' + (note.plan ? ' · ' + label(states, note.plan.status) : '')
-        : checked && note.sample !== null ? '已抽检 ' + quantity(note.sample) + ' 条'
-          : note.hook === 'NOT_APPLICABLE' ? null : '抽检待核'}
-  </span>;
+  const classification = note.own ? label(performance, note.performance) : label(external, note.tier);
+  const detail = note.own ? label(covers, note.coverTier)
+    : low ? '样本少' + (note.plan ? ' · ' + label(states, note.plan.status) : '')
+      : checked && note.sample !== null ? '已抽检 ' + quantity(note.sample) + ' 条'
+        : note.hook === 'NOT_APPLICABLE' ? null : '抽检待核';
+  const contents = <span className={s.judgment}><strong>{classification}</strong>{detail}</span>;
+  return showBasis ? <button className={s.legacyMark} type="button" onClick={showBasis} aria-haspopup="dialog"
+    aria-label={[classification, detail, '查看判定依据'].filter(Boolean).join('，')}>{contents}</button> : contents;
 }
 
 export type Save = { toggle: (note: Note) => void; pending: (ref: string) => boolean };
@@ -58,27 +61,64 @@ export function Bookmark({ note, save }: { note: Note; save: Save }) {
   </button>;
 }
 
-export function Card({ note, domain, open, save }: { note: Note; domain: string; open: () => void; save: Save }) {
-  const title = note.title || '标题待补';
+export type OriginalTarget =
+  | { section: 'basis' }
+  | { section: 'borrow'; revision: string; fragment: string };
+
+const primaryMetric: Record<string, MetricName> = {
+  viral_allround: 'saves', high_discussion: 'comments', high_save_utility: 'saves',
+  like_breakout: 'likes', hook_induced: 'comments',
+};
+
+function CardMetrics({ note, showBasis }: { note: Note; showBasis: () => void }) {
+  const summary = note.workSummary;
+  if (!summary) return <>
+    <Metrics note={note}/>
+    <Judgment note={note} showBasis={showBasis}/>
+  </>;
+  if (summary.identity === 'own') return <div className={s.cardStats}>
+    <span><WorkMetric summary={summary} metric="views"/><WorkMark summary={summary} dimension="reading" onClick={showBasis}/></span>
+    <span><WorkMetric summary={summary} metric="ctr"/><WorkMark summary={summary} dimension="cover" onClick={showBasis}/></span>
+  </div>;
+  const highlight = primaryMetric[summary.evaluation?.tier ?? ''];
+  const secondary = (['likes', 'saves', 'comments'] as const).filter(metric => metric !== highlight);
+  return <>
+    <div className={s.cardStats}>
+      <span>{highlight && <WorkMetric summary={summary} metric={highlight}/>}
+        <WorkMark summary={summary} onClick={showBasis}/></span>
+    </div>
+    <div className={s.metrics}>{secondary.map(metric => <WorkMetric key={metric} summary={summary} metric={metric}/>)}</div>
+  </>;
+}
+
+export function Card({ note, domain, open, save }: {
+  note: Note; domain: string; open: (target?: OriginalTarget) => void; save: Save;
+}) {
+  const title = note.title?.trim() || '标题待补';
+  const preview = borrowPreview(note.workSummary);
   return <article className={s.card}>
-    <button type="button" className={s.read} onClick={open} aria-haspopup="dialog" data-profile={note.ref}>
-      <Frame url={note.cover} key={note.cover} alt="" />
-      <span className={s.source}>
-        <span>{note.own ? '团队' : note.domain === domain ? null : '跨行业 · '}{note.own ? '' : note.domainName || '领域待核'}</span>
-        <span>{label(events, note.event, '时间待核')} {note.eventTime ? humanMoment(note.eventTime).slice(5, 10) : '待补'}</span>
-      </span>
+    <button type="button" className={s.read} onClick={() => open()} aria-haspopup="dialog" data-profile={note.ref}>
+      <Frame url={note.cover} key={note.cover} alt=""/>
       <span className={s.title} title={title}>{title}</span>
-      <Metrics note={note} />
-      <Judgment note={note} />
-      <span className="v7-sr-only">{note.own ? '查看发布' : '查看原作'}</span>
+      <span className="v7-sr-only">{note.own ? '查看周会复盘' : '查看原作'}</span>
     </button>
-    <Bookmark note={note} save={save}/>
-    <PickWork note={note}/>
+    <div className={s.source}>
+      <span className={s.identity}>
+        <span>{note.own ? '团队' : note.domainName || '领域待核'}{!note.own && note.domain !== domain && ' · 只借表达'}</span>
+        <span>{note.event && label(events, note.event) + ' '}<Moment at={note.eventTime}/></span>
+      </span>
+      <Bookmark note={note} save={save}/>
+    </div>
+    <CardMetrics note={note} showBasis={() => open({ section: 'basis' })}/>
+    {preview ? <>
+      <BorrowLine summary={note.workSummary} onClick={() => open({ section: 'borrow', revision: preview.revision, fragment: preview.fragment })}/>
+      <PickBorrow summary={note.workSummary} title={title} domain={note.domain}/>
+    </> : note.workSummary?.allowedUse !== 'unavailable' && <PickWork note={note}/>}
   </article>;
 }
 
-export function Drawer({ close, onEscape, title, source, actions, restoreTop, children }: {
-  close: () => void; onEscape?: () => boolean; title: string; source?: string | null; actions?: ReactNode; restoreTop?: number; children: ReactNode;
+export function Drawer({ close, onEscape, title, source, actions, restoreTop, children, overlay }: {
+  close: () => void; onEscape?: () => boolean; title: string; source?: string | null; actions?: ReactNode; restoreTop?: number; children: ReactNode; overlay?: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const reading = useRef<HTMLDivElement>(null);
@@ -97,7 +137,7 @@ export function Drawer({ close, onEscape, title, source, actions, restoreTop, ch
   return <dialog ref={ref} aria-label={title} className={s.drawer}
     onCancel={event => { event.preventDefault(); if (!onEscape?.()) close(); }}
     onClick={event => { if (event.target === event.currentTarget) close(); }}>
-    <div className={s.panel}>
+    <div className={s.panel} inert={!!overlay}>
       <header className={s.panelHead}>
         <button type="button" aria-label="关闭" className={s.close} onClick={close}><IntelligenceIcon name="close" size={24}/></button>
         <strong>{title}</strong>{source && <span className={s.origin} title={source}>{source}</span>}
@@ -105,5 +145,6 @@ export function Drawer({ close, onEscape, title, source, actions, restoreTop, ch
       </header>
       <div ref={reading} className={s.content}>{children}</div>
     </div>
+    {overlay}
   </dialog>;
 }

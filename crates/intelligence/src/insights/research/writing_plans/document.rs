@@ -1,4 +1,7 @@
-use super::Resolved;
+use super::{
+    Resolved,
+    pins::{Bindings, ExpressionPin},
+};
 use crate::insights::research::{composition::Pin, read::ReadError};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -146,9 +149,10 @@ impl Document {
         }
         for paragraph in &mut self.paragraphs {
             if paragraph.material_id.is_some_and(|id| {
-                sources
-                    .iter()
-                    .any(|source| source.material_id == id && !source.can_link_paragraph())
+                self.materials.iter().zip(sources).any(|(card, source)| {
+                    card.id == id
+                        && (card.usage == Usage::ReferenceOnly || !source.can_link_paragraph())
+                })
             }) {
                 paragraph.text.clear();
             }
@@ -159,61 +163,166 @@ impl Document {
     // contains empty text and notes, which must never overwrite the saved originals.
     pub(super) fn check_links(
         &mut self,
-        previous: Option<(&Self, &[Resolved])>,
+        previous: Option<(Bindings<'_>, &[Resolved])>,
         sources: &[Resolved],
+        pins: &[ExpressionPin],
     ) -> Result<(), ReadError> {
-        for (card, resolved) in self.materials.iter_mut().zip(sources) {
-            let prior = previous.and_then(|(doc, _)| {
-                doc.materials
+        for (index, (card, resolved)) in self.materials.iter_mut().zip(sources).enumerate() {
+            let pin = pins.iter().find(|pin| pin.material_id == card.id);
+            let prior = previous.and_then(|(old, checks)| {
+                let index = old
+                    .document
+                    .materials
                     .iter()
-                    .find(|old| old.id == card.id && old.source == card.source)
+                    .position(|item| item.id == card.id)?;
+                Some((
+                    &old.document.materials[index],
+                    &checks[index],
+                    old.retains(card, pin),
+                ))
             });
             if resolved.unavailable() {
-                let old = prior.ok_or(ReadError::NotVisible)?;
+                let (old, _, _) = prior
+                    .filter(|(_, _, retained)| *retained)
+                    .ok_or(ReadError::NotVisible)?;
                 if card.note.is_some() && card.note != old.note {
-                    return Err(ReadError::VersionChanged);
+                    return Err(ReadError::InvalidMaterialBinding {
+                        material_id: card.id,
+                        index,
+                        field: "note",
+                    });
                 }
                 card.note.clone_from(&old.note);
+            } else if prior.is_some_and(|(old, state, retained)| {
+                !retained && state.unavailable() && old.note.is_some() && card.note.is_some()
+            }) {
+                return Err(ReadError::InvalidMaterialBinding {
+                    material_id: card.id,
+                    index,
+                    field: "note",
+                });
             }
             if resolved.expression_only {
                 card.usage = Usage::ReferenceOnly;
             }
         }
         for paragraph in &mut self.paragraphs {
-            let current = paragraph
-                .material_id
-                .and_then(|id| sources.iter().find(|source| source.material_id == id));
-            let old = previous.and_then(|(doc, checks)| {
-                let old = doc.paragraphs.iter().find(|old| old.id == paragraph.id)?;
-                let old_card = doc
+            let current = paragraph.material_id.and_then(|id| {
+                self.materials
+                    .iter()
+                    .enumerate()
+                    .find(|(_, card)| card.id == id)
+            });
+            let prior = previous.and_then(|(old, checks)| {
+                let part = old
+                    .document
+                    .paragraphs
+                    .iter()
+                    .find(|part| part.id == paragraph.id)?;
+                let (index, card) = old
+                    .document
                     .materials
                     .iter()
-                    .find(|card| Some(card.id) == old.material_id)?;
-                let state = checks
-                    .iter()
-                    .find(|state| state.material_id == old_card.id)?;
-                Some((old, old_card, state))
+                    .enumerate()
+                    .find(|(_, card)| Some(card.id) == part.material_id)?;
+                let hidden =
+                    card.usage == Usage::ReferenceOnly || !checks[index].can_link_paragraph();
+                Some((old, part, index, card, hidden))
             });
-            let old_hidden = old.filter(|(_, _, state)| !state.can_link_paragraph());
-            let new_hidden = current.is_some_and(|state| !state.can_link_paragraph());
-            if old_hidden.is_some() || new_hidden {
-                let retained = old_hidden.filter(|(_, old_card, _)| {
-                    self.materials.iter().any(|card| {
-                        Some(card.id) == paragraph.material_id
-                            && card.id == old_card.id
-                            && card.source == old_card.source
-                    })
+            let same_link = prior.is_some_and(|(old, _, _, old_card, _)| {
+                current.is_some_and(|(_, card)| {
+                    card.id == old_card.id
+                        && old.retains(card, pins.iter().find(|pin| pin.material_id == card.id))
+                })
+            });
+            if let Some((_, old_part, index, card, true)) = prior {
+                if same_link && (paragraph.text.is_empty() || paragraph.text == old_part.text) {
+                    paragraph.text.clone_from(&old_part.text);
+                    continue;
+                }
+                if !paragraph.text.is_empty() {
+                    return Err(ReadError::InvalidMaterialBinding {
+                        material_id: card.id,
+                        index,
+                        field: "paragraphs",
+                    });
+                }
+            }
+            let Some((index, card)) = current else {
+                continue;
+            };
+            let hidden = card.usage == Usage::ReferenceOnly || !sources[index].can_link_paragraph();
+            let silently_reassigned = !same_link
+                && !paragraph.text.is_empty()
+                && prior.is_some_and(|(_, old_part, _, old_card, _)| {
+                    card.id == old_card.id && paragraph.text == old_part.text
                 });
-                if !paragraph.text.is_empty()
-                    && retained.is_none_or(|(old, _, _)| paragraph.text != old.text)
-                {
-                    return Err(ReadError::VersionChanged);
-                }
-                if let Some((old, _, _)) = retained {
-                    paragraph.text.clone_from(&old.text);
-                }
+            if hidden || silently_reassigned {
+                return Err(ReadError::InvalidMaterialBinding {
+                    material_id: card.id,
+                    index,
+                    field: "paragraphs",
+                });
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn material(id: u128) -> Material {
+        Material {
+            id: Uuid::from_u128(id),
+            source: Source::Work {
+                profile_ref: Uuid::from_u128(1000),
+                evaluation_ref: Uuid::from_u128(2000),
+            },
+            usage: Usage::Candidate,
+            slot: None,
+            note: Some("注".repeat(2000)),
+        }
+    }
+
+    #[test]
+    fn document_validates_character_and_count_boundaries() {
+        let title = "题".repeat(200);
+        let mut document = Document {
+            materials: (1..=64).map(material).collect(),
+            paragraphs: (1..=256)
+                .map(|index| Paragraph {
+                    id: Uuid::from_u128(index),
+                    text: String::new(),
+                    material_id: None,
+                })
+                .collect(),
+            layout: BTreeMap::new(),
+        };
+        document.paragraphs[0].text = "🙂".repeat(20_000);
+        document
+            .layout
+            .insert(document.materials[0].id, Position { x: -4.25, y: 150.0 });
+        assert!(document.valid(&title));
+        assert!(!document.valid(&(title.clone() + "长")));
+        document.paragraphs[0].text.push('碎');
+        assert!(!document.valid(&title));
+        document.paragraphs[0].text.pop();
+        document.materials[0].note.as_mut().unwrap().push('注');
+        assert!(!document.valid(&title));
+        document.materials[0].note.as_mut().unwrap().pop();
+        document.materials.push(material(65));
+        assert!(!document.valid(&title));
+        document.materials.pop();
+        document.paragraphs.push(Paragraph {
+            id: Uuid::from_u128(257),
+            text: String::new(),
+            material_id: None,
+        });
+        assert!(!document.valid(&title));
+        document.paragraphs.pop();
+        document.layout.values_mut().next().unwrap().x = f64::INFINITY;
+        assert!(!document.valid(&title));
     }
 }

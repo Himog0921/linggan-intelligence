@@ -9,7 +9,7 @@ use super::LocalWebState;
 use axum::{
     Json, Router,
     extract::{Query, State},
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
     middleware,
     response::{IntoResponse, Response},
     routing::get,
@@ -36,7 +36,11 @@ struct ShellQuery {
     domain: Option<String>,
 }
 
-async fn read(State(state): State<LocalWebState>, Query(query): Query<ShellQuery>) -> Response {
+async fn read(
+    State(state): State<LocalWebState>,
+    Query(query): Query<ShellQuery>,
+    headers: HeaderMap,
+) -> Response {
     let Some(database) = state.database.database() else {
         return super::local_read_json_error(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -58,6 +62,7 @@ async fn read(State(state): State<LocalWebState>, Query(query): Query<ShellQuery
         &domains,
         query.domain.as_deref(),
         collection_state,
+        super::ops_auth::has_session_credentials(&headers),
     ))
     .into_response()
 }
@@ -76,6 +81,7 @@ fn shell_json(
     domains: &[ObservationDomain],
     requested_domain: Option<&str>,
     collection_state: &str,
+    has_session_credentials: bool,
 ) -> Value {
     let selected = resolve_current_domain(domains, requested_domain);
     json!({
@@ -88,6 +94,7 @@ fn shell_json(
         })).collect::<Vec<_>>(),
         "selectedDomain": selected.map(|domain| domain.domain_ref),
         "collectionState": collection_state,
+        "hasSessionCredentials": has_session_credentials,
     })
 }
 
@@ -137,9 +144,15 @@ mod tests {
         let first = domain("领域一", "active", Some(12));
         let second = domain("领域二", "paused", None);
         let domains = vec![first.clone(), second.clone()];
-        let shell = shell_json(&domains, Some(&second.domain_ref.to_string()), "观察中");
+        let shell = shell_json(
+            &domains,
+            Some(&second.domain_ref.to_string()),
+            "观察中",
+            false,
+        );
         assert_eq!(shell["selectedDomain"], json!(second.domain_ref));
         assert_eq!(shell["collectionState"], "观察中");
+        assert_eq!(shell["hasSessionCredentials"], false);
         assert_eq!(
             shell["domains"][0],
             json!({
@@ -161,9 +174,27 @@ mod tests {
             Some("not-a-uuid"),
             Some("00000000-0000-4000-8000-000000000999"),
         ] {
-            let shell = shell_json(&domains, requested, "状态未知");
+            let shell = shell_json(&domains, requested, "状态未知", false);
             assert_eq!(shell["selectedDomain"], Value::Null, "{requested:?}");
         }
+    }
+
+    #[test]
+    fn the_session_hint_identifies_credentials_without_returning_them() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            header::COOKIE,
+            "theme=dark; linggan_ops_session=".parse().unwrap(),
+        );
+        assert!(!super::super::ops_auth::has_session_credentials(&headers));
+        headers.insert(
+            header::COOKIE,
+            "theme=dark; linggan_ops_session=synthetic".parse().unwrap(),
+        );
+        let hint = super::super::ops_auth::has_session_credentials(&headers);
+        let shell = shell_json(&[], None, "状态未知", hint);
+        assert_eq!(shell["hasSessionCredentials"], true);
+        assert!(!shell.to_string().contains("synthetic"));
     }
 
     async fn call(method: Method, uri: &str, host: &str, extra: &[(&str, &str)]) -> Response {

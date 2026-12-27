@@ -311,7 +311,7 @@
 | 表 | 列 | 允许状态 |
 | --- | --- | --- |
 | insights_research_policy_revision | purpose | `operating`, `expression`, `disabled` |
-| insights_research_source_version | kind | `title`, `body`, `image`, `comment` |
+| insights_research_source_version | kind | `title`, `body`, `image`, `comment`, `transcript` |
 | insights_research_object | kind | `block`, `task`, `material`, `proposal`, `judgment` |
 | insights_research_revision | state | `not_run`, `queued`, `running`, `waiting`, `ready`, `partial`, `no_signal`, `failed`, `stale`, `unavailable` |
 | insights_research_revision | origin | `imported`, `computed`, `reviewed`, `fixture` |
@@ -342,7 +342,7 @@
 
 | 表 | 列 | 允许状态 |
 | --- | --- | --- |
-| insights_comment_b_unit | origin | `legacy`, `synthetic`, `pending`, `codex_session` |
+| insights_comment_b_unit | origin | `legacy`, `synthetic`, `pending`, `codex_session`, `production` |
 | insights_comment_b_unit | stage | `comment`, `discovery` |
 | insights_comment_b_unit | state | `planned`, `running`, `succeeded`, `partial`, `failed`, `dispatch_unknown` |
 | insights_comment_b_unit_target | state | `planned`, `running`, `accepted`, `needs_context`, `failed`, `dispatch_unknown`, `withheld` |
@@ -362,3 +362,14 @@ P16 本机导入使用 `insights_p16_comments`，仅处理启用只读研究且�
 - 选题以经营域和经确认的读者、场景、决定、回答范围归并。当前有效证据满足多作品验证或单篇高讨论任一路径可从候选升为正式，两路均不满足则退回候选。归档保留身份，复评时重新核对来源。表达参照无需求票。
 - 个人组合以成员和选题为键，只在本人明确保存后追加版本。共享写案更新不会替换已选内容。撤证后按位置重验，仍有独立证据的片段保留。登记缺项只产生或复用研究意向。
 - 判断提议保留最初的条件、样本、竞争解释、区分信号、观察截止时间和下次复核条件。新增材料供比对，不自动修正结论。维持和修正写入已审判断，撤回停用判断，继续观察只记录裁定。来源失效时停用相关表述，保留仍有权查看的修订历史。
+
+## 12. 洞察研究自动派发与原作归题
+
+| 表 | 列 | 允许状态 |
+| --- | --- | --- |
+| insights_research_dispatch_receipt | state | `returned`, `failed`, `dispatch_unknown`, `withheld` |
+| insights_research_work_task_check | state | `waiting`, `published`, `partial`, `no_new`, `held`, `failed`, `withheld` |
+
+- 0310 不改变 0301 的只读开关。独立审批限定经营域、当前策略修订、作品范围、新增数量、有效期、任务绑定与预算。关闭或过期后停止新派发，已发生调用仍计入原账。
+- 巡检只安排工作并接收回执。AI 执行器负责实际调用。生产评论单元使用 production 来源。每个目标分别核实证据、归属和权限后才能发布。未知派发不得自动当成未调用。
+- 原作按任务记录未满足、已发布、部分、无新增、暂缓、失败或隔离。发布候选后仍需独立核实读者支持，原作不会成为读者票。评论研究无需等待原作成题。

@@ -23,10 +23,11 @@ SELECT s.domain_ref,p.publication_ref AS subject_ref,t.config,t.rule_version,
  WHEN p.cover_click_rate BETWEEN 0 AND 100 THEN round(p.cover_click_rate::numeric*100)::int END,
  'ctr_state',CASE WHEN ctr.report_sequence IS NOT NULL THEN CASE WHEN ctr.rate_bps IS NULL THEN 'cleared' ELSE 'KNOWN' END
  WHEN p.cover_click_rate IS NULL THEN 'NOT_OBSERVED' WHEN p.cover_click_rate BETWEEN 0 AND 100 THEN 'legacy_percent' ELSE 'PARSE_FAILED' END,
- 'ctr_as_of',ctr.recorded_at,'ctr_sequence',ctr.report_sequence::text,
+ 'ctr_as_of',ctr.recorded_at,'ctr_sequence',ctr.report_sequence::text,'ctr_ref',ctr.request_ref,
  'like_count',CASE WHEN e.field_overrides?'likes' THEN (e.field_overrides->>'likes')::bigint ELSE f.like_count END,
  'comment_count',CASE WHEN e.field_overrides?'comments' THEN (e.field_overrides->>'comments')::bigint ELSE f.comment_count END,
  'collect_count',CASE WHEN e.field_overrides?'collects' THEN (e.field_overrides->>'collects')::bigint ELSE f.collect_count END,
+ 'metrics',coalesce(f.metric_sources,'{}'::jsonb)||coalesce(manual.metric_sources,'{}'::jsonb),
  'adoption_refs',refs.ids,
  'field_states',jsonb_build_object(
  'like_count',CASE WHEN e.field_overrides?'likes' THEN CASE WHEN e.field_overrides->>'likes' IS NULL THEN 'cleared' ELSE 'manual' END ELSE f.like_count_state END,
@@ -45,6 +46,21 @@ SELECT s.domain_ref,p.publication_ref AS subject_ref,t.config,t.rule_version,
  LEFT JOIN LATERAL (SELECT * FROM linggan_ops_view_report WHERE publication_ref=p.publication_ref AND recorded_at<=$2::timestamptz ORDER BY report_sequence DESC LIMIT 1) v ON true
  LEFT JOIN LATERAL (SELECT * FROM linggan_ops_cover_click_rate_report WHERE publication_ref=p.publication_ref AND recorded_at<=$2::timestamptz ORDER BY report_sequence DESC LIMIT 1) ctr ON true
  LEFT JOIN LATERAL (WITH requested_fields AS (SELECT * FROM linggan_ops_publication_field_adoption WHERE publication_ref=p.publication_ref AND created_at<=$2::timestamptz) {fields}) f ON true
+ LEFT JOIN LATERAL (
+   SELECT jsonb_object_agg(fields.metric,jsonb_build_object('state',
+        CASE WHEN e.field_overrides->>fields.field IS NULL THEN 'cleared' ELSE 'KNOWN' END,
+        'value',(e.field_overrides->>fields.field)::bigint,'channel','ledger_manual',
+        'observed_at',changed.created_at,'source_ref',changed.request_ref)) AS metric_sources
+   FROM (VALUES ('likes','like_count'),('collects','collect_count'),('comments','comment_count')) AS fields(field,metric)
+   LEFT JOIN LATERAL (
+       SELECT request.created_at,change.request_ref FROM linggan_ops_publication_operator_change change
+       JOIN linggan_ops_native_write_request request USING(request_ref)
+       WHERE change.publication_ref=p.publication_ref AND change.version<=e.version
+         AND (change.changes->'fields')?fields.field
+       ORDER BY change.version DESC LIMIT 1
+   ) changed ON true
+   WHERE e.field_overrides?fields.field
+ ) manual ON true
  LEFT JOIN LATERAL (SELECT array_agg(adoption_ref ORDER BY adoption_ref) ids,max(created_at) last_at
  FROM linggan_ops_publication_field_adoption WHERE publication_ref=p.publication_ref AND created_at<=$2::timestamptz
  AND publication_version IS NOT DISTINCT FROM p.native_version) refs ON true

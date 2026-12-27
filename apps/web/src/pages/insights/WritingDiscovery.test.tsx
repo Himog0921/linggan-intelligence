@@ -121,7 +121,8 @@ it('从首页选整篇和一条准确原话，明确起题后才创建写案', a
 
 it('跨行业只借作品表达，回到原篇时保持既有正文及目标领域', async () => {
   const updated = vi.fn();
-  const current = { ...emptyDocument(), paragraphs: [{ id: ref(30), text: '保留我自己的正文。' }] };
+  let current: PlanDocument = { ...emptyDocument(), paragraphs: [{ id: ref(30), text: '保留我自己的正文。' }] };
+  let version = 1;
   const crossNote = { ...note, domain_ref: crossDomain, title: '参考另一行业的图序' };
   const crossReading = { ...reading, domain_ref: crossDomain };
   mount('/insights/discovery?domain_ref=' + crossDomain + '&writing_plan=' + currentRef + '&writing_domain=' + domain, (url, init) => {
@@ -131,9 +132,10 @@ it('跨行业只借作品表达，回到原篇时保持既有正文及目标领�
       if (init?.method === 'PUT') {
         const input = JSON.parse(String(init.body));
         updated(input);
-        return plan(currentRef, input.title, input.document, 2);
+        current = input.document;
+        return plan(currentRef, input.title, current, ++version);
       }
-      return plan(currentRef, '目标写案', current);
+      return plan(currentRef, '目标写案', current, version);
     }
   });
   expect(await screen.findByRole('link', { name: '回到当前篇' })).toHaveAttribute(
@@ -141,14 +143,20 @@ it('跨行业只借作品表达，回到原篇时保持既有正文及目标领�
   const rail = await screen.findByRole('region', { name: '读者原话' });
   await within(rail).findByText(reading.quotes[0].quote);
   expect(within(rail).queryByRole('button', { name: '借表达' })).toBeNull();
-  click('借表达');
-  fireEvent.click(await screen.findByRole('button', { name: '放进《目标写案》' }));
-  expect(await screen.findByText('已打开写案 ' + currentRef)).toBeVisible();
+  click('放入参考 · 目标写案');
+  const placed = await screen.findByRole('link', { name: '已放入参考' });
+  expect(placed).toHaveAttribute('href', expect.stringContaining('&material='));
+  expect(screen.queryByText('已打开写案 ' + currentRef)).not.toBeInTheDocument();
   expect(updated).toHaveBeenCalledWith(expect.objectContaining({ title: '目标写案', expected_revision: 1, document: {
     paragraphs: [{ id: ref(30), text: '保留我自己的正文。', material_id: null }], layout: {},
     materials: [{ id: expect.any(String), source: { kind: 'work', profile_ref: profile, evaluation_ref: evaluation },
       usage: 'reference_only', slot: 'reference' }],
   }}));
+  click('撤销放入');
+  expect(await screen.findByRole('button', { name: '放入参考 · 目标写案' })).toBeVisible();
+  expect(updated.mock.calls[1]![0]).toMatchObject({ expected_revision: 2, document: {
+    materials: [], paragraphs: [{ id: ref(30), text: '保留我自己的正文。', material_id: null }],
+  } });
 });
 
 it('收藏入口按当前领域分别读取作品、材料、选题，保留待用素材', async () => {

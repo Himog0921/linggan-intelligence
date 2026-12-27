@@ -79,6 +79,7 @@ function publication(r: R) {
   const state = enumeration(views, "state", ["value", "pending", "optional"]);
   const value = nn(views, "value");
   const sync = d.obj(r, "sync");
+  const semanticDomainRef = d.optStr(r, "semanticDomainRef");
   if ((state === "value") !== (value !== null))
     throw new d.ShapeError("views.value");
   return {
@@ -114,6 +115,7 @@ function publication(r: R) {
     comments: nn(r, "comments"),
     editVersion: d.optNum(r, "editVersion") ?? 1,
     accountRef: d.optStr(r, "accountRef"),
+    ...(semanticDomainRef ? { semanticDomainRef } : {}),
     registrationDomainRef: d.optStr(r, "registrationDomainRef"),
     deleted: d.optBool(r, "deleted") ?? false,
     manualFields: (() => {

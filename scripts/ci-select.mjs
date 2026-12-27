@@ -196,6 +196,7 @@ paths.web_real_chain = [
   'apps/web/test/e2e/shell-layout.mjs',
   'apps/web/test/e2e/topic-workspace-real-chain.mjs',
   'apps/web/test/e2e/offline-preview.mjs',
+  'apps/web/test/e2e/ops-publication-reads.mjs',
   'apps/web/test/e2e/ops-real-chain.mjs',
   'apps/web/test/e2e/research-dossier-v2.mjs',
   'apps/web/test/e2e/settings-real-chain.mjs',

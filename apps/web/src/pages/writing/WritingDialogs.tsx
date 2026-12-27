@@ -1,3 +1,4 @@
+import { SourceJudgment } from './SourceJudgment';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
 import { ActionButton } from '../../shared/ActionButton';
@@ -42,8 +43,8 @@ function WritingEvidenceCard({ evidence, domain, plan }: { evidence: WritingEvid
   return <EvidenceCard evidence={evidence} openSource={() => void navigate(destination.to, { state: destination.state })} />;
 }
 
-export function SourceDetails({ source, checking, pending, domain, plan, onClose }: {
-  source: Resolved | undefined; checking: boolean; pending?: boolean; domain: string; plan: string; onClose: () => void;
+export function SourceDetails({ material, source, checking, pending, domain, plan, pinned, replace, onClose }: {
+  material?: import('./api').Material; source: Resolved | undefined; checking: boolean; pending?: boolean; domain: string; plan: string; pinned?: boolean; replace?: () => void; onClose: () => void;
 }) {
   const ref = source?.profile_ref;
   const destination = useDiscoveryReturn(domain, plan, ref ?? undefined);
@@ -51,7 +52,10 @@ export function SourceDetails({ source, checking, pending, domain, plan, onClose
   const showsExcerpt = source?.evidence?.some(entry => entry.quote?.trim() === source.text?.trim());
   return <WritingDialog title="素材出处" onClose={onClose}>
     {checking ? <p role="status">正在核对来源…</p> : source?.state === 'available' ? <div className={styles.sourceBlock}>
+      {pinned && <p className={styles.status}>写案选取时的表达修订</p>}
       {source.title && <h3>{source.title}</h3>}
+      {material?.source.kind === 'work' && <SourceJudgment plan={plan} domain={domain} id={material.id}
+        profile={material.source.profile_ref} evaluation={material.source.evaluation_ref}/>}
       {source.text && !showsExcerpt && source.text !== source.editorial_use && <>
         <h4>素材内容</h4>
         <blockquote>{source.text}</blockquote>
@@ -73,8 +77,12 @@ export function SourceDetails({ source, checking, pending, domain, plan, onClose
         <h4>使用限制</h4>
         <p>{source.limits}</p>
       </>}
-      {ref && !hasEvidence && <Link {...destination}>在发现页查看原作品</Link>}
-    </div> : <p role="status">{pending ? '等待保存时核对来源。' : '来源暂不可用。可以保留这项记录，并继续编辑自己的内容。'}</p>}
+      {ref && <Link {...destination}>{source.current_evaluation_ref ? '查看原作品的现行版本' : '在发现页查看原作品'}</Link>}
+      {source.newer_expression_pin && replace && <ActionButton size="compact" onClick={replace}>查看新修订和替换选项</ActionButton>}
+    </div> : <>
+      <p role="status">{pending ? '等待保存时核对来源。' : '来源暂不可用。可以保留这项记录，并继续编辑自己的内容。'}</p>
+      {ref && source?.current_evaluation_ref && <Link {...destination}>查看现行原作</Link>}
+    </>}
   </WritingDialog>;
 }
 

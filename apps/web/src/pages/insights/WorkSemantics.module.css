@@ -1,0 +1,41 @@
+.trigger, .mark, .borrow, .basisMarks {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--lgi-badge-gap);
+}
+.trigger, .borrow {
+  max-width: 100%;
+  font-size: var(--lgi-type-control-size);
+  line-height: var(--lgi-type-control-leading);
+  color: var(--lgi-ink);
+  padding: 0;
+}
+button.trigger, button.borrow {
+  background: transparent;
+  border: 0;
+  text-align: left;
+}
+button.trigger:hover, button.borrow:hover { text-decoration: underline; text-underline-offset: var(--lgi-space-1); }
+.trigger { flex-wrap: wrap; }
+.mark { font-weight: var(--lgi-badge-weight); }
+.mark::before { content: ''; flex: none; width: var(--lgi-badge-mark); height: var(--lgi-badge-mark); background: currentColor; }
+.mark[data-tone=positive] { color: var(--lgi-success); }
+.mark[data-tone=unknown], .limitation { color: var(--lgi-muted); }
+.mark[data-tone=warning] { color: var(--lgi-warning); }
+.borrow { align-items: start; min-width: 0; }
+.borrow strong { flex: none; color: var(--lgi-info); font-weight: var(--lgi-weight-semibold); }
+.borrowText {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.metric, .basis { font-variant-numeric: tabular-nums; }
+.metric b { color: var(--lgi-ink); font-family: var(--lgi-font-data); font-weight: var(--lgi-weight-medium); }
+.metric b[data-missing=true] { color: var(--lgi-muted); font-family: inherit; }
+.basis h4 { margin-block: var(--lgi-space-3) var(--lgi-space-2); }
+.basis dl { margin-block: var(--lgi-space-2); }
+.basis dl div { display: flex; flex-wrap: wrap; gap: var(--lgi-space-2); }
+.basis dd { margin-inline-start: 0; color: var(--lgi-muted); }

@@ -13,6 +13,7 @@ const shell = (selected: string | null): CorpusShell => ({
   ],
   selectedDomain: selected,
   collectionState: '观察中',
+  hasSessionCredentials: false,
 });
 
 function renderFrame(value: CorpusShell | null) {

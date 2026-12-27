@@ -20,6 +20,12 @@ WITH detail AS (
 )
 SELECT coalesce((SELECT title FROM detail),(SELECT title FROM discovery)) AS title,
        (SELECT body FROM detail) AS body,
+       (SELECT jsonb_agg(jsonb_build_array(t.slot_key,t.reading_ref) ORDER BY t.slot_key)
+        FROM insights_transcript t
+        WHERE t.content_public_ref=$1 AND EXISTS (
+          SELECT FROM jsonb_array_elements(t.blocks) b
+          WHERE b->>'kind'<>'gap' AND b->>'contentType' IS DISTINCT FROM 'visual_description'
+            AND jsonb_typeof(b->'text')='string' AND btrim(b->>'text')<>'')) AS transcripts,
        coalesce((SELECT jsonb_agg(jsonb_build_array(o.slot_key,o.purpose,o.display_ordinal,
            o.display_order_state,i.blob_sha256)
            ORDER BY o.purpose,o.display_ordinal,o.producer_ordinal,o.slot_key)

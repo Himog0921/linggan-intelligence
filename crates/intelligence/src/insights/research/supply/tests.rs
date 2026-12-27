@@ -83,38 +83,10 @@ async fn automatic_deep_uses_the_original_admission_and_reuses_a_published_subse
         drain.clone(),
     ));
 
-    let package = dossier::fixture::submit_package(&db, "content_detail",
-        json!({"contentExternalId":"dossier-note"}), json!({
-            "kind":"content_detail",
-            "sourceObject":{"platform":"xhs","type":"content","externalId":"dossier-note"},
-            "payload":{"title":"合成底稿验收","bodyText":BODY,"authorId":"synthetic-author","likedCount":0}
-        }),
-    ).await;
-    let work = sqlx::query_scalar(
-        "SELECT public_ref FROM linggan_material_content WHERE content_external_id='dossier-note'",
-    )
-    .fetch_one(db.pool())
-    .await
-    .unwrap();
-    dossier::register_research_use(&db, work, package).await;
-    let preview = owner::preview(&db, dossier::DOMAIN, work).await.unwrap();
-    let core = owner::start(
-        &db,
-        &owner::Start {
-            command_ref: Uuid::new_v4(),
-            domain_ref: dossier::DOMAIN,
-            work_ref: work,
-            knowledge_cutoff: preview["knowledgeCutoff"].as_str().unwrap().into(),
-            input_hash: preview["inputHash"].as_str().unwrap().into(),
-            task_config_ref: l1_config,
-            task_revision: preview["taskRevision"].as_i64().unwrap(),
-        },
-    )
-    .await
-    .unwrap();
+    let (work, core) = start_core_fixture(&db, l1_config).await;
     assert_eq!(settled(&db, &core).await.0, "succeeded");
 
-    let questions =
+    let (questions, body_deep) =
         prove_deep_admission(&db, work, &core, &deep, model.model, capability, &adapter).await;
     {
         let requests = endpoint.requests.lock().unwrap();
@@ -130,10 +102,52 @@ async fn automatic_deep_uses_the_original_admission_and_reuses_a_published_subse
         assert!(calls[0].find("materials") < calls[0].find("subQuestions"));
     }
     let cover = reviewed_core_and_late_media(&db, work, &core, &questions[1]).await;
-    finish_late_cover(&db, work, cover, &model, capability, &adapter, &endpoint).await;
+    finish_late_cover(
+        &db,
+        work,
+        (cover, body_deep),
+        &model,
+        capability,
+        &adapter,
+        &endpoint,
+    )
+    .await;
     drain.request();
     service.await.unwrap().unwrap();
     endpoint.finish().await;
+}
+
+async fn start_core_fixture(db: &Database, l1_config: Uuid) -> (Uuid, Receipt) {
+    let package = dossier::fixture::submit_package(db, "content_detail",
+        json!({"contentExternalId":"dossier-note"}), json!({
+            "kind":"content_detail",
+            "sourceObject":{"platform":"xhs","type":"content","externalId":"dossier-note"},
+            "payload":{"title":"合成底稿验收","bodyText":BODY,"authorId":"synthetic-author","likedCount":0}
+        }),
+    ).await;
+    let work = sqlx::query_scalar(
+        "SELECT public_ref FROM linggan_material_content WHERE content_external_id='dossier-note'",
+    )
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    dossier::register_research_use(db, work, package).await;
+    let preview = owner::preview(db, dossier::DOMAIN, work).await.unwrap();
+    let core = owner::start(
+        db,
+        &owner::Start {
+            command_ref: Uuid::new_v4(),
+            domain_ref: dossier::DOMAIN,
+            work_ref: work,
+            knowledge_cutoff: preview["knowledgeCutoff"].as_str().unwrap().into(),
+            input_hash: preview["inputHash"].as_str().unwrap().into(),
+            task_config_ref: l1_config,
+            task_revision: preview["taskRevision"].as_i64().unwrap(),
+        },
+    )
+    .await
+    .unwrap();
+    (work, core)
 }
 
 async fn prove_deep_admission(
@@ -144,7 +158,7 @@ async fn prove_deep_admission(
     model: Uuid,
     capability: Uuid,
     adapter: &PiAdapter,
-) -> Vec<SubQuestion> {
+) -> (Vec<SubQuestion>, Uuid) {
     let questions = shared_supply::default_sub_questions("content_design").unwrap();
     let build = |config: &TaskConfigReceipt, mode: &str, choice: Vec<SubQuestion>| GenerateDeep {
         command_ref: Uuid::new_v4(),
@@ -225,7 +239,7 @@ async fn prove_deep_admission(
         "SELECT count(*) FROM linggan_model_invocation WHERE task_key='content_understanding_deep'",
     ).fetch_one(db.pool()).await.unwrap(), 3);
 
-    questions
+    (questions, started.request_ref)
 }
 
 async fn assert_distinct_deep_inputs(
@@ -298,6 +312,27 @@ async fn reviewed_core_and_late_media(
     };
     assert_eq!(saved.result(), base.request_ref);
     assert_eq!(saved.basis, json!({"kind":"base"}));
+    let (historical, _) = shared_supply::historical_deep(
+        &mut tx,
+        dossier::DOMAIN,
+        work,
+        Some(&saved),
+        &DeepRequest {
+            mode: "content_design",
+            base_mode: None,
+            questions: std::slice::from_ref(query),
+        },
+        false,
+    )
+    .await
+    .unwrap();
+    let [compatible] = historical.as_slice() else {
+        panic!("reuse the earlier matching answer despite newer results for other questions");
+    };
+    assert!(compatible.exact_basis);
+    assert_eq!(compatible.core_result, saved.result());
+    assert_eq!(compatible.supply.status(query), Some("answered"));
+
     tx.commit().await.unwrap();
 
     let review = publish_fixture_core_review(db, base.request_ref, packet.snapshot).await;
@@ -449,7 +484,7 @@ async fn acquire_cover(db: &Database) -> Uuid {
 async fn finish_late_cover(
     db: &Database,
     work: Uuid,
-    cover: Uuid,
+    (cover, body_deep): (Uuid, Uuid),
     model: &setup::Configured,
     capability: Uuid,
     adapter: &PiAdapter,
@@ -506,14 +541,7 @@ async fn finish_late_cover(
     .unwrap();
     assert_eq!(settled(db, &result).await.0, "succeeded");
 
-    let proof = check_cover_projection(
-        db,
-        &requests,
-        cover,
-        current_core.request_ref,
-        result.request_ref,
-    )
-    .await;
+    let proof = check_cover_projection(db, &requests, cover, body_deep, result.request_ref).await;
     check_cover_withdrawal(db, &requests, cover, current_core.request_ref, proof).await;
 }
 
@@ -668,7 +696,7 @@ async fn check_cover_projection(
     db: &Database,
     requests: &CoverRequests,
     cover: Uuid,
-    core: Uuid,
+    body_deep: Uuid,
     deep: Uuid,
 ) -> CoverProof {
     use crate::insights::research::{read, schedule};
@@ -702,7 +730,7 @@ async fn check_cover_projection(
          JOIN insights_research_source_version s USING(evidence_ref)
          JOIN insights_research_provenance p ON p.revision_ref=b.revision_ref AND p.fragment_key=d.fragment_key
          WHERE b.profile_ref=$1 AND b.slot='construction'
-            AND d.fragment_key IN ('core_construction','deep:content_design:cover_title:F1')
+            AND d.fragment_key IN ('deep:content_design:Q2:F1','deep:content_design:cover_title:F1')
             AND p.invocation_ref IS NOT NULL
          ORDER BY s.kind",
     ).bind(profile).fetch_all(db.pool()).await.unwrap();
@@ -711,7 +739,9 @@ async fn check_cover_projection(
         unreachable!()
     };
     assert_eq!(body.1, "body");
-    assert_eq!(body.3, core);
+    // The older text answer still has exact proof after a new cover arrives.
+    // Preserve its original producer alongside the separate visual answer.
+    assert_eq!(body.3, body_deep);
     assert_eq!(cover_edge.1, "image");
     assert_eq!(cover_edge.2, cover);
     assert_eq!(title_edge.1, "title");
@@ -787,12 +817,7 @@ async fn check_cover_withdrawal(
         "scheduler must persist the cover withdrawal"
     );
     assert_eq!(after["blocks"][1]["fragments"].as_array().unwrap().len(), 1);
-    assert!(
-        after["blocks"][1]["fragments"][0]["text"]
-            .as_str()
-            .unwrap()
-            .contains("先摆出材料，再按步骤核对")
-    );
+    assert!(after["blocks"][1]["fragments"][0]["text"] == "作者用材料示范核对步骤。");
     let newer_revision = after["brief_revision"].as_str().unwrap();
     let body_copy = read::evidence(viewer, profile, body_evidence, newer_revision)
         .await
@@ -806,7 +831,7 @@ async fn check_cover_withdrawal(
     let copied: (Uuid, Uuid) = sqlx::query_as(
         "SELECT p.result_ref,p.invocation_ref FROM insights_research_brief_item b
          JOIN insights_research_provenance p USING(revision_ref)
-         WHERE b.profile_ref=$1 AND b.slot='construction' AND p.fragment_key='core_construction'",
+         WHERE b.profile_ref=$1 AND b.slot='construction' AND p.fragment_key='deep:content_design:Q2:F1'",
     )
     .bind(profile)
     .fetch_one(db.pool())
@@ -1017,4 +1042,72 @@ async fn identical_media_can_rebind_but_unreadable_or_different_media_loses_proo
     let (_, _, replacement) = dossier::acquired_image_source_with_bytes(&db, Some(different)).await;
     assert_ne!(hash, replacement);
     assert!(recheck_current(&mut conn, &spec).await.unwrap().is_none());
+}
+
+#[tokio::test]
+#[ignore = "owned PostgreSQL"]
+async fn local_title_quantity_reuses_the_same_revision_without_model_dispatch() {
+    use crate::insights::{advance, research::schedule};
+    let db = dossier::fixture::proof_database(&format!("g02_quantity_{}", Uuid::new_v4().simple()))
+        .await;
+    advance(&db, None).await.unwrap();
+    let title = "三项合成材料";
+    let body = "🙂核对清单\n1、核对待办\n2、记录缺项\n3、交付表格";
+    let capture = |likes| {
+        json!({
+            "kind":"content_detail",
+            "sourceObject":{"platform":"xhs","type":"content","externalId":"dossier-note"},
+            "payload":{"title":title,"bodyText":body,"authorId":"synthetic-author","likedCount":likes}
+        })
+    };
+    let work_ref = json!({"contentExternalId":"dossier-note"});
+    let package =
+        dossier::fixture::submit_package(&db, "content_detail", work_ref.clone(), capture(1)).await;
+    let work: Uuid = sqlx::query_scalar(
+        "SELECT public_ref FROM linggan_material_content WHERE content_external_id='dossier-note'",
+    )
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    dossier::register_research_use(&db, work, package).await;
+    let (requests, _) = open_cover_requests(&db, work).await;
+    for _ in 0..3 {
+        schedule::tick(&db, Some(dossier::DOMAIN)).await.unwrap();
+    }
+    let projection = "SELECT r.revision_ref,r.payload FROM insights_research_brief_item b
+        JOIN insights_research_revision r USING(revision_ref)
+        WHERE b.profile_ref=$1 AND b.slot='expression'";
+    let (revision, payload): (Uuid, Value) = sqlx::query_as(projection)
+        .bind(requests.profile)
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+    let fragment = &payload["fragments"][0];
+    assert_eq!(fragment["claim_kind"], "editorial_suggestion");
+    assert_eq!(
+        fragment["expression_asset"]["origin_kind"],
+        "local_projection"
+    );
+    assert!(fragment["expression_asset"]["method_ref"].is_string());
+    assert_eq!(sqlx::query_scalar::<_, i64>(
+        "SELECT count(*) FROM insights_research_dependency WHERE revision_ref=$1 AND role='expression'",
+    ).bind(revision).fetch_one(db.pool()).await.unwrap(), 4);
+
+    dossier::fixture::submit_package(&db, "content_detail", work_ref, capture(99)).await;
+    advance(&db, None).await.unwrap();
+    for _ in 0..3 {
+        schedule::tick(&db, Some(dossier::DOMAIN)).await.unwrap();
+    }
+    let (same_revision, same_payload): (Uuid, Value) = sqlx::query_as(projection)
+        .bind(requests.profile)
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+    assert_eq!((same_revision, same_payload), (revision, payload));
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM linggan_model_invocation WHERE task_key IN ('content_understanding','content_understanding_deep')",
+        ).fetch_one(db.pool()).await.unwrap(),
+        0
+    );
 }

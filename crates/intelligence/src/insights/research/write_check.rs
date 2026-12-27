@@ -363,6 +363,12 @@ pub(super) fn fragment_keys(payload: &Value) -> Option<BTreeSet<&str>> {
             .as_str()
             .filter(|value| !value.trim().is_empty())?;
         if !text_field(item, "text")
+            || !super::super::expression::valid(item)
+            || (item.get("expression_asset").is_some()
+                && !matches!(
+                    payload["slot"].as_str(),
+                    Some("construction" | "expression")
+                ))
             || !matches!(
                 item["claim_kind"].as_str(),
                 Some(
@@ -376,7 +382,7 @@ pub(super) fn fragment_keys(payload: &Value) -> Option<BTreeSet<&str>> {
             || !item.as_object()?.keys().all(|key| {
                 matches!(
                     key.as_str(),
-                    "fragment_key" | "text" | "claim_kind" | "gaps"
+                    "fragment_key" | "text" | "claim_kind" | "gaps" | "expression_asset"
                 )
             })
             || !keys.insert(key)
@@ -479,9 +485,10 @@ pub(super) async fn projection_conflict(
               $3 IN ('conclusion','construction','readers','expression') OR
               ($3='task' AND $4 AND EXISTS(
                   SELECT FROM insights_research_revision r WHERE r.revision_ref=insights_research_brief_item.revision_ref
-                  AND r.payload->>'origin'='original')))))",
+                  AND r.payload->>'origin'='original' AND r.schema_version<>$5)))))",
     ).bind(c.object_ref).bind(c.profile_ref).bind(c.projection.as_ref().map(|p| &p.slot))
-    .bind(c.payload["origin"] == "original")
+    .bind(c.payload["origin"] == "original" && c.schema_version != super::super::work_lane::METHOD)
+    .bind(super::super::work_lane::METHOD)
     .fetch_one(conn).await
 }
 
@@ -643,60 +650,13 @@ fn comment_relation_error(
     if c.kind == "material"
         && (c.payload["relation_state"] == "verified" || text_field(&c.payload, "event_key"))
     {
-        let mut identities: BTreeMap<_, _> = comments
+        if c.schema_version == MATERIAL_SCHEMA && c.payload["relation_state"] == "verified" {
+            return reviewed_event_error(&c.payload, comments, edges);
+        }
+        let identities: BTreeMap<_, _> = comments
             .values()
             .map(|id| (id.stable_key.as_str(), id))
             .collect();
-        if c.schema_version == MATERIAL_SCHEMA && c.payload["relation_state"] == "verified" {
-            let key = c.payload["event_fragment_key"].as_str()?;
-            let event_edges: Vec<_> = edges
-                .iter()
-                .filter(|edge| edge.fragment_key == key && positive(edge))
-                .collect();
-            let event_sources: BTreeSet<_> = event_edges
-                .iter()
-                .filter_map(|edge| edge.evidence_ref.and_then(|id| comments.get(&id)))
-                .map(|identity| (identity.content_public_ref, identity.stable_key.as_str()))
-                .collect();
-            let Some(segments) = c.payload["segments"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(|segment| parse_ref(segment, "evidence_ref").and_then(|id| comments.get(&id)))
-                .collect::<Option<Vec<_>>>()
-            else {
-                return Some("event_evidence_unverified");
-            };
-            let mut linked = BTreeSet::new();
-            for (index, id) in segments.iter().enumerate() {
-                let seen = linked.contains(&(id.content_public_ref, id.stable_key.as_str()));
-                if !seen
-                    && index != 0
-                    && !id
-                        .confirmed_target_key
-                        .as_deref()
-                        .is_some_and(|parent| linked.contains(&(id.content_public_ref, parent)))
-                {
-                    return Some("event_sequence_unverified");
-                }
-                linked.insert((id.content_public_ref, id.stable_key.as_str()));
-            }
-            if event_sources.len() < 2
-                || event_sources != linked
-                || event_edges
-                    .iter()
-                    .map(|edge| edge.group_key.as_str())
-                    .collect::<BTreeSet<_>>()
-                    .len()
-                    != 1
-            {
-                return Some("event_evidence_unverified");
-            }
-            identities = segments
-                .into_iter()
-                .map(|id| (id.stable_key.as_str(), id))
-                .collect();
-        }
         if identities.values().any(|id| {
             c.payload["speaker_key"]
                 .as_str()
@@ -731,6 +691,102 @@ fn comment_relation_error(
         }
     }
     None
+}
+
+fn reviewed_event_error(
+    payload: &Value,
+    comments: &BTreeMap<Uuid, source::CommentIdentity>,
+    edges: &[Dependency],
+) -> Option<&'static str> {
+    let key = payload["event_fragment_key"].as_str()?;
+    let segments = payload["segments"].as_array()?;
+    let Some(turns) = segments
+        .iter()
+        .map(|segment| parse_ref(segment, "evidence_ref").and_then(|id| comments.get(&id)))
+        .collect::<Option<Vec<_>>>()
+    else {
+        return Some("event_evidence_unverified");
+    };
+    let speaker = payload["speaker_key"].as_str();
+    if speaker.is_none()
+        || turns
+            .iter()
+            .any(|turn| turn.speaker_key.as_deref() != speaker)
+    {
+        return Some("speaker_unverified");
+    }
+    // Participants are reviewed annotations, independent of who posted each
+    // comment. A reporter can describe both their own and another person's acts.
+    let participant = segments
+        .iter()
+        .find_map(|segment| segment["participants"].as_str());
+    if participant.is_some()
+        && segments
+            .iter()
+            .any(|segment| segment["participants"].as_str() != participant)
+    {
+        return Some("event_participants_unverified");
+    }
+
+    let mut event_sources = BTreeSet::new();
+    let mut groups = BTreeSet::new();
+    for edge in edges
+        .iter()
+        .filter(|edge| edge.fragment_key == key && positive(edge))
+    {
+        let Some(id) = edge.evidence_ref.and_then(|id| comments.get(&id)) else {
+            return Some("event_evidence_unverified");
+        };
+        event_sources.insert((id.content_public_ref, id.stable_key.as_str()));
+        groups.insert(edge.group_key.as_str());
+    }
+    if event_sources.len() < 2 || groups.len() != 1 {
+        return Some("event_evidence_unverified");
+    }
+    let questions: BTreeMap<_, _> = edges
+        .iter()
+        .filter(|edge| {
+            edge.fragment_key == key
+                && edge.role == "context"
+                && edge.use_kind == "context"
+                && groups.contains(edge.group_key.as_str())
+        })
+        .filter_map(|edge| edge.evidence_ref.and_then(|id| comments.get(&id)))
+        .filter(|id| {
+            id.parent_excerpt.is_some()
+                && id.speaker_key.is_some()
+                && id.speaker_key.as_deref() != speaker
+        })
+        .map(|id| ((id.content_public_ref, id.stable_key.as_str()), id))
+        .collect();
+
+    let mut linked = BTreeSet::new();
+    for turn in turns {
+        let identity = (turn.content_public_ref, turn.stable_key.as_str());
+        if !linked.is_empty() && !linked.contains(&identity) {
+            let parent = turn
+                .confirmed_target_key
+                .as_deref()
+                .map(|key| (turn.content_public_ref, key));
+            let follows = parent.is_some_and(|parent| {
+                (turn.context_version.is_some() && linked.contains(&parent))
+                    || (turn.parent_excerpt.is_some()
+                        && questions.get(&parent).is_some_and(|question| {
+                            question
+                                .confirmed_target_key
+                                .as_deref()
+                                .is_some_and(|prior| {
+                                    linked.contains(&(question.content_public_ref, prior))
+                                })
+                        }))
+            });
+            if !follows {
+                return Some("event_sequence_unverified");
+            }
+        }
+        linked.insert(identity);
+    }
+    (event_sources != linked).then_some("event_evidence_unverified")
 }
 
 async fn task_available(

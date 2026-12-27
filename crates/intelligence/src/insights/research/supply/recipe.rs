@@ -1,10 +1,13 @@
-use super::{Need, publish::Previous};
+use super::{Need, asset, publish::Previous};
 use crate::{
     ai_foundation::content_understanding::{
         Packet,
-        shared_supply::{CoreSupply, DeepSupply, SubQuestion, default_sub_questions},
+        shared_supply::{
+            CoreSupply, HistoricalDeep, SubQuestion, answers_question, default_sub_questions,
+            reusable_expression_text,
+        },
     },
-    insights::research::source::{SourceSpec, observation_version},
+    insights::research::source::{SourceSpec, observation_version, transcript_spec},
     research_text::content_hash,
 };
 use serde_json::{Value, json};
@@ -23,12 +26,13 @@ pub(super) struct Plan {
     pub questions: Vec<Question>,
     waits: BTreeMap<String, &'static str>,
     core_gap: Option<&'static str>,
+    origins: BTreeSet<&'static str>,
     pub missing_image: bool,
     pub missing_text: bool,
 }
 
 impl Plan {
-    pub fn new(slot: &str, packet: &Packet, previous: &Previous) -> Self {
+    pub fn new(slot: &str, packet: &Packet, previous: &Previous, refresh: bool) -> Self {
         let readable_cover = packet
             .inventory
             .as_array()
@@ -49,6 +53,11 @@ impl Plan {
             .texts
             .iter()
             .any(|source| source.kind == "body");
+        let has_transcript = packet
+            .snapshot
+            .texts
+            .iter()
+            .any(|source| source.kind == "transcript");
         let mut missing_text = false;
         let mut questions = Vec::new();
         match slot {
@@ -79,14 +88,24 @@ impl Plan {
                 }
                 missing_text |= readable_cover && !has_title;
             }
-            "expression"
-                if !previous.satisfies(slot)
-                    || previous.needs_attribution("creation_method", "Q1") =>
-            {
-                if has_title || has_body || !packet.snapshot.images.is_empty() {
-                    questions.push(default_question("creation_method", 0));
-                } else {
-                    missing_text = true;
+            "expression" => {
+                if refresh
+                    || !previous.satisfies(slot)
+                    || previous.needs_attribution("creation_method", "Q1")
+                {
+                    if has_title || has_body || has_transcript || !packet.snapshot.images.is_empty()
+                    {
+                        questions.push(default_question("creation_method", 0));
+                    } else {
+                        missing_text = true;
+                    }
+                }
+                if readable_cover
+                    && has_title
+                    && (!previous.uses_deep("content_design", "cover_title")
+                        || previous.needs_attribution("content_design", "cover_title"))
+                {
+                    questions.push(cover_question());
                 }
             }
             _ => {}
@@ -95,6 +114,7 @@ impl Plan {
             questions,
             waits: BTreeMap::new(),
             core_gap: None,
+            origins: BTreeSet::new(),
             missing_image: slot == "construction" && !readable_cover,
             missing_text,
         }
@@ -117,6 +137,16 @@ impl Plan {
         });
     }
 
+    pub fn needs_core(&self) -> bool {
+        self.questions.iter().any(|question| {
+            !question.visual && matches!(question.mode, "content_design" | "content_value")
+        })
+    }
+
+    pub fn origin(&mut self, origin: &'static str) {
+        self.origins.insert(origin);
+    }
+
     pub fn core_wait(&mut self, reason: &'static str) {
         if !self.questions.is_empty() {
             self.core_gap = Some(reason);
@@ -131,6 +161,11 @@ impl Plan {
     pub fn wait_for(&mut self, question: &Question, reason: &'static str) {
         self.waits
             .entry(question.value.id.clone())
+            .and_modify(|prior| {
+                if wait_priority(reason) > wait_priority(prior) {
+                    *prior = reason;
+                }
+            })
             .or_insert(reason);
     }
 
@@ -142,13 +177,13 @@ impl Plan {
                 json!({
                     "mode":question.mode,
                     "id":question.value.id,
-                    "reason":self.core_gap.or_else(|| self.waits.get(&question.value.id).copied())
+                    "reason":self.waits.get(&question.value.id).copied().or(self.core_gap)
                         .unwrap_or("dispatch_closed"),
                 })
             })
             .collect();
         let gap = self.missing_image.then_some("missing_image");
-        json!({"questions":questions,"visual_gap":gap,"text_gap":self.missing_text.then_some("missing_material")})
+        json!({"questions":questions,"visual_gap":gap,"text_gap":self.missing_text.then_some("missing_material"),"origins":self.origins})
     }
 
     pub fn status(
@@ -163,20 +198,11 @@ impl Plan {
             return ("waiting", Some("dependency_unverified"));
         }
         let reason = self
-            .core_gap
-            .or_else(|| {
-                self.waits
-                    .values()
-                    .copied()
-                    .find(|reason| *reason == "ai_prior_dispatch_unresolved")
-            })
-            .or_else(|| {
-                self.waits
-                    .values()
-                    .copied()
-                    .find(|reason| *reason == "joined")
-            })
-            .or_else(|| self.waits.values().copied().next());
+            .waits
+            .values()
+            .copied()
+            .max_by_key(|reason| wait_priority(reason))
+            .or(self.core_gap);
         let reason = match reason {
             Some(reason) => reason,
             None => {
@@ -200,6 +226,16 @@ impl Plan {
 
     pub fn visual_pending(&self) -> bool {
         self.questions.iter().any(|question| question.visual)
+    }
+}
+
+fn wait_priority(reason: &str) -> u8 {
+    match reason {
+        "ai_prior_dispatch_unresolved" => 4,
+        "joined" => 3,
+        "insufficient_evidence" => 2,
+        "incompatible_deep_basis" | "incompatible_deep_question" => 1,
+        _ => 0,
     }
 }
 
@@ -237,6 +273,7 @@ pub(super) struct Candidate {
     pub claim_kind: &'static str,
     pub sources: Vec<SourceSpec>,
     pub link: Option<Link>,
+    pub asset: Option<Value>,
 }
 
 impl Candidate {
@@ -340,6 +377,7 @@ pub(super) async fn from_core(
             claim_kind: kind,
             sources,
             link: None,
+            asset: None,
         });
     }
     Ok(candidates)
@@ -371,9 +409,42 @@ async fn core_excerpt<'a>(
     let Some(quote) = evidence["quote"].as_str() else {
         return Ok(None);
     };
-    Ok(raw_text(conn, need, &text.kind, text.source_ref, quote)
-        .await?
-        .map(|source| (quote, source)))
+    let start = evidence["start"]
+        .as_u64()
+        .and_then(|value| usize::try_from(value).ok());
+    let end = evidence["end"]
+        .as_u64()
+        .and_then(|value| usize::try_from(value).ok());
+    let source = match (start, end) {
+        (Some(start), Some(end)) if text.kind == "transcript" => {
+            let Some(start) = start.checked_sub(text.start) else {
+                return Ok(None);
+            };
+            let Some(end) = end.checked_sub(text.start) else {
+                return Ok(None);
+            };
+            if text_range(&text.text, start, end).as_deref() != Some(quote) {
+                return Ok(None);
+            }
+            transcript_spec(conn, need.domain, need.work, text, start, end).await?
+        }
+        (Some(start), Some(end)) => {
+            raw_text_at(
+                conn,
+                need,
+                &text.kind,
+                text.source_ref,
+                quote,
+                Some((start, end)),
+            )
+            .await?
+        }
+        _ if text.kind != "transcript" => {
+            raw_text(conn, need, &text.kind, text.source_ref, quote).await?
+        }
+        _ => None,
+    };
+    Ok(source.map(|source| (quote, source)))
 }
 
 struct BodyExcerpt<'a> {
@@ -445,6 +516,7 @@ async fn constructed_from_core(
         claim_kind: "observed_fact",
         sources,
         link: None,
+        asset: None,
     }))
 }
 
@@ -479,6 +551,7 @@ fn explicit_sequence(quote: &str) -> bool {
     };
     (before.trim().is_empty() || before.ends_with(['：', ':', '。', '，']))
         && !first.trim().is_empty()
+        && !first.starts_with("前")
         && !second.trim().is_empty()
 }
 
@@ -487,57 +560,65 @@ pub(super) async fn from_deep(
     need: &Need<'_>,
     packet: &Packet,
     question: &Question,
-    manifest: &Value,
-    supply: &DeepSupply,
+    supplied_question: &SubQuestion,
+    history: &HistoricalDeep,
 ) -> sqlx::Result<Vec<Candidate>> {
-    let Some(findings) = supply.findings.as_ref().and_then(Value::as_array) else {
+    let Some(findings) = history.supply.findings.as_ref().and_then(Value::as_array) else {
         return Ok(Vec::new());
     };
-    let question_id = &question.value.id;
     let mut candidates = Vec::new();
-    for finding in findings.iter().filter(|finding| {
-        array(&finding["answers"])
-            .iter()
-            .any(|id| id.as_str() == Some(question_id))
-    }) {
+    for (position, finding) in findings
+        .iter()
+        .enumerate()
+        .filter(|(_, finding)| answers_question(&finding["answers"], &supplied_question.id))
+    {
         let (Some(id), Some(statement)) = (finding["id"].as_str(), finding["statement"].as_str())
         else {
             continue;
         };
+        if !reusable_expression_text(statement) || !history.admits_basis_units(finding) {
+            continue;
+        }
         let mut supports = array(&finding["support"]).to_vec();
+        if supports.is_empty() {
+            continue;
+        }
+        let mut method = None;
+        let assertion = finding["assertionKind"].as_str();
+        let is_method = finding["findingType"] == "transferable_method"
+            && matches!(
+                assertion,
+                Some("observation" | "interpretation" | "transferable_method")
+            )
+            || assertion == Some("transferable_method");
         if need.slot == "construction"
             && !question.visual
             && (finding["findingType"] != "structure"
-                || !matches!(
-                    finding["assertionKind"].as_str(),
-                    Some("observation" | "interpretation")
-                ))
+                || !matches!(assertion, Some("observation" | "interpretation")))
         {
             continue;
         }
-        let (text, claim_kind) = match (need.slot, finding["assertionKind"].as_str()) {
-            ("expression", Some("transferable_method")) => {
-                let basis = array(&finding["basisFindingIds"]);
-                if basis.is_empty() {
-                    continue;
-                }
-                for basis_id in basis {
-                    if let Some(source) = findings.iter().find(|source| source["id"] == *basis_id) {
-                        supports.extend(array(&source["support"]).iter().cloned());
-                    }
-                }
-                let Some(application) = application(finding) else {
+        let (text, claim_kind) = match (need.slot, assertion) {
+            ("expression", _) if is_method && !question.visual => {
+                let Some(candidate) =
+                    deep_method(conn, need, packet, history, &findings[..position], finding)
+                        .await?
+                else {
                     continue;
                 };
-                (format!("{statement} {application}"), "editorial_suggestion")
+                let text = candidate.application.operation.to_owned();
+                supports.extend(candidate.supports.iter().cloned());
+                method = Some(candidate);
+                (text, "editorial_suggestion")
             }
-            ("expression", _) => continue,
+            ("expression", _) if !question.visual => continue,
             (_, Some("observation")) => (statement.to_owned(), "observed_fact"),
             (_, Some("interpretation")) => (statement.to_owned(), "research_interpretation"),
             (_, Some("author_claim")) => (format!("作者主张：{statement}"), "source_claim"),
             _ => continue,
         };
-        let (sources, kinds) = deep_sources(conn, need, packet, manifest, &supports).await?;
+        let proof = deep_sources(conn, need, packet, &history.manifest, &supports).await?;
+        let (sources, kinds) = &proof;
         if sources.is_empty()
             || sources.len() != supports.len()
             || question.visual && !(kinds.contains("title") && kinds.contains("cover"))
@@ -546,13 +627,262 @@ pub(super) async fn from_deep(
         {
             continue;
         }
+        let expression_asset = deep_asset(
+            need.slot,
+            question.visual,
+            packet,
+            history,
+            finding,
+            &proof,
+            method.as_ref(),
+        );
+        if method.is_some() && expression_asset.is_none() {
+            continue;
+        }
+        let key = if claim_kind == "editorial_suggestion" {
+            asset::instance_key(
+                "deep:creation_method:Q1",
+                &text,
+                sources,
+                expression_asset.as_ref(),
+            )
+        } else {
+            format!("deep:{}:{}:{id}", question.mode, question.value.id)
+        };
         candidates.push(Candidate {
-            key: format!("deep:{}:{}:{id}", question.mode, question.value.id),
+            key,
             text,
             claim_kind,
-            sources,
+            sources: proof.0,
             link: None,
+            asset: expression_asset,
         });
+    }
+    Ok(candidates)
+}
+
+struct DeepMethod<'a> {
+    application: asset::Application<'a>,
+    supports: Vec<Value>,
+    basis_ids: Vec<String>,
+    observations: Vec<&'a str>,
+    paired_cover_title: bool,
+}
+
+async fn deep_method<'a>(
+    conn: &mut PgConnection,
+    need: &Need<'_>,
+    packet: &Packet,
+    history: &HistoricalDeep,
+    earlier: &'a [Value],
+    finding: &'a Value,
+) -> sqlx::Result<Option<DeepMethod<'a>>> {
+    let Some(application) = asset::Application::read(&finding["application"]) else {
+        return Ok(None);
+    };
+    let Some(basis) = method_basis(earlier, finding, |source| {
+        history.admits_basis_units(source)
+    }) else {
+        return Ok(None);
+    };
+    let mut method = DeepMethod {
+        application,
+        supports: Vec::new(),
+        basis_ids: Vec::new(),
+        observations: Vec::new(),
+        paired_cover_title: false,
+    };
+    for source in basis {
+        let observation = source["statement"].as_str().unwrap_or_default();
+        let support = array(&source["support"]);
+        if asset::states_cover_title_relation(observation) {
+            let (_, kinds) = deep_sources(conn, need, packet, &history.manifest, support).await?;
+            method.paired_cover_title |= kinds.contains("title") && kinds.contains("cover");
+        }
+        method
+            .basis_ids
+            .push(source["id"].as_str().unwrap_or_default().to_owned());
+        method.observations.push(observation);
+        method.supports.extend(support.iter().cloned());
+    }
+    Ok(Some(method))
+}
+
+fn deep_asset(
+    slot: &str,
+    visual: bool,
+    packet: &Packet,
+    history: &HistoricalDeep,
+    finding: &Value,
+    proof: &(Vec<SourceSpec>, BTreeSet<String>),
+    method: Option<&DeepMethod<'_>>,
+) -> Option<Value> {
+    let (sources, kinds) = proof;
+    let (id, statement) = (finding["id"].as_str()?, finding["statement"].as_str()?);
+    let producer = history.supply.attempt.request;
+    if let Some(method) = method {
+        let kind = asset::method_kind(kinds, &method.application, statement)?;
+        if kind == "cover_title" && !method.paired_cover_title
+            || matches!(kind, "opening" | "ending") && !proof_at_text_edge(kind, packet, sources)
+        {
+            return None;
+        }
+        return Some(asset::from_deep(
+            kind,
+            &method.observations.join(" "),
+            Some(&method.application),
+            producer,
+            history.core_result,
+            id,
+            &method.basis_ids,
+        ));
+    }
+    let kind = if visual && asset::states_cover_title_relation(statement) {
+        "cover_title"
+    } else if slot == "construction" && !visual && finding["assertionKind"] == "observation" {
+        "structure"
+    } else {
+        return None;
+    };
+    Some(asset::from_deep(
+        kind,
+        statement,
+        None,
+        producer,
+        history.core_result,
+        id,
+        &[],
+    ))
+}
+
+fn proof_at_text_edge(kind: &str, packet: &Packet, proofs: &[SourceSpec]) -> bool {
+    ["body", "transcript"].into_iter().any(|key| {
+        let mut blocks = packet.snapshot.texts.iter().filter(|text| text.kind == key);
+        let Some(block) = (if kind == "opening" {
+            blocks.next()
+        } else {
+            blocks.next_back()
+        }) else {
+            return false;
+        };
+        let is_transcript = key == "transcript";
+        let base = if is_transcript { 0 } else { block.start };
+        let offset = if kind == "opening" {
+            base + block
+                .text
+                .chars()
+                .take_while(|chr| chr.is_whitespace())
+                .count()
+        } else {
+            base + block
+                .text
+                .trim_end_matches(['。', '！', '？', '.', '!', '?', ' ', '\n'])
+                .chars()
+                .count()
+        } as u64;
+        let digest = content_hash(&block.text);
+        proofs.iter().any(|source| {
+            source.kind == key
+                && source.raw_digest == digest
+                && if kind == "opening" {
+                    source.locator["start"].as_u64() == Some(offset)
+                } else {
+                    source.locator["end"]
+                        .as_u64()
+                        .is_some_and(|end| end >= offset)
+                }
+        })
+    })
+}
+
+fn method_basis<'a>(
+    earlier: &'a [Value],
+    method: &Value,
+    basis_compatible: impl Fn(&Value) -> bool,
+) -> Option<Vec<&'a Value>> {
+    let ids = array(&method["basisFindingIds"]);
+    if ids.is_empty() {
+        return None;
+    }
+    ids.iter()
+        .map(|id| {
+            earlier.iter().find(|source| {
+                source["id"] == *id
+                    && matches!(
+                        source["assertionKind"].as_str(),
+                        Some("observation" | "interpretation")
+                    )
+                    && source["findingType"] != "transferable_method"
+                    && source["statement"]
+                        .as_str()
+                        .is_some_and(reusable_expression_text)
+                    && !array(&source["support"]).is_empty()
+                    && basis_compatible(source)
+            })
+        })
+        .collect()
+}
+
+pub(super) async fn local(
+    conn: &mut PgConnection,
+    need: &Need<'_>,
+    packet: &Packet,
+) -> sqlx::Result<Vec<Candidate>> {
+    let mut candidates = Vec::new();
+    let Some(title) = packet
+        .snapshot
+        .texts
+        .iter()
+        .find(|text| text.kind == "title")
+    else {
+        return Ok(candidates);
+    };
+    let mentions = asset::title_quantities(&title.text);
+    let body = packet
+        .snapshot
+        .texts
+        .iter()
+        .find(|text| text.kind == "body");
+    let distinct = mentions.len() == 1;
+    for mention in mentions {
+        let start = title.start + mention.start;
+        let Some(title_source) = raw_text_at(
+            conn,
+            need,
+            "title",
+            title.source_ref,
+            mention.excerpt,
+            Some((start, start + mention.excerpt.chars().count())),
+        )
+        .await?
+        else {
+            continue;
+        };
+        let mut groups = Vec::new();
+        if distinct && let Some(body) = body {
+            for (start, end, heading) in asset::numbered_groups(&body.text, mention.count) {
+                let Some(group) = raw_text_at(
+                    conn,
+                    need,
+                    "body",
+                    body.source_ref,
+                    heading,
+                    Some((body.start + start, body.start + end)),
+                )
+                .await?
+                else {
+                    groups.clear();
+                    break;
+                };
+                groups.push(group);
+            }
+        }
+        candidates.push(asset::quantity(
+            title_source,
+            mention.excerpt,
+            mention.count,
+            groups,
+        ));
     }
     Ok(candidates)
 }
@@ -584,6 +914,12 @@ async fn deep_sources(
                 let Some(quote) = support["excerpt"].as_str() else {
                     break;
                 };
+                if !material["text"]
+                    .as_str()
+                    .is_some_and(|text| text.contains(quote))
+                {
+                    break;
+                }
                 raw_text(conn, need, kind, source_ref, quote).await?
             }
             ("core_evidence", Some("verbatim_text")) => {
@@ -597,9 +933,35 @@ async fn deep_sources(
                 }) else {
                     break;
                 };
-                raw_text(conn, need, &original.kind, source_ref, quote).await?
+                if !material["text"]
+                    .as_str()
+                    .is_some_and(|text| text.contains(quote))
+                {
+                    break;
+                }
+                if original.kind == "transcript" {
+                    let Some((start, end)) = unique_range(&original.text, quote) else {
+                        break;
+                    };
+                    transcript_spec(conn, need.domain, need.work, original, start, end).await?
+                } else {
+                    raw_text(conn, need, &original.kind, source_ref, quote).await?
+                }
             }
-            ("image" | "cover", Some("visual_observation")) => {
+            ("asr", Some("verbatim_text")) => {
+                let Some(quote) = support["excerpt"].as_str() else {
+                    break;
+                };
+                let Some((text, start, end)) = transcript_match(packet, material, quote) else {
+                    break;
+                };
+                transcript_spec(conn, need.domain, need.work, text, start, end).await?
+            }
+            ("image" | "cover", Some("visual_observation"))
+                if support["observation"]
+                    .as_str()
+                    .is_some_and(reusable_expression_text) =>
+            {
                 image(need, packet, material, source_ref)
             }
             _ => None,
@@ -615,25 +977,41 @@ async fn deep_sources(
     Ok((sources, kinds))
 }
 
-fn array(value: &Value) -> &[Value] {
-    value.as_array().map(Vec::as_slice).unwrap_or_default()
+fn transcript_match<'a>(
+    packet: &'a Packet,
+    material: &Value,
+    quote: &str,
+) -> Option<(&'a crate::content_understanding::TextSource, usize, usize)> {
+    let texts: Vec<_> = packet
+        .snapshot
+        .texts
+        .iter()
+        .filter(|text| text.kind == "transcript")
+        .collect();
+    let first = texts.first()?;
+    if material["sourceRef"] != json!(first.source_ref)
+        || material["sourceVersion"] != first.source_version
+        || material["inputCitationId"] != first.citation_id
+    {
+        return None;
+    }
+    let frozen = material["text"].as_str()?;
+    let (position, _) = unique_range(frozen, quote)?;
+    let mut offset = 0;
+    for text in texts {
+        let length = text.text.chars().count();
+        if let Some(start) = position.checked_sub(offset).filter(|start| *start < length) {
+            let end = start + quote.chars().count();
+            return (text_range(&text.text, start, end).as_deref() == Some(quote))
+                .then_some((text, start, end));
+        }
+        offset += length + 1;
+    }
+    None
 }
 
-fn application(finding: &Value) -> Option<String> {
-    let application = finding.get("application")?;
-    let original = application["originalUse"].as_str()?;
-    let method = application["method"].as_str()?;
-    let steps: Vec<_> = array(&application["steps"])
-        .iter()
-        .map(Value::as_str)
-        .collect::<Option<_>>()?;
-    let when = application["whenToUse"].as_str()?;
-    let adapt = application["adaptation"].as_str()?;
-    let avoid = application["avoidWhen"].as_str()?;
-    Some(format!(
-        "原作用法：{original}。可借动作：{method}。步骤：{}。适用条件：{when}。替换示意：{adapt}。不适用：{avoid}。",
-        steps.join("；"),
-    ))
+fn array(value: &Value) -> &[Value] {
+    value.as_array().map(Vec::as_slice).unwrap_or_default()
 }
 
 async fn raw_text(
@@ -642,6 +1020,17 @@ async fn raw_text(
     kind: &str,
     source_ref: Uuid,
     quote: &str,
+) -> sqlx::Result<Option<SourceSpec>> {
+    raw_text_at(conn, need, kind, source_ref, quote, None).await
+}
+
+async fn raw_text_at(
+    conn: &mut PgConnection,
+    need: &Need<'_>,
+    kind: &str,
+    source_ref: Uuid,
+    quote: &str,
+    range: Option<(usize, usize)>,
 ) -> sqlx::Result<Option<SourceSpec>> {
     if !matches!(kind, "title" | "body") || quote.trim().is_empty() {
         return Ok(None);
@@ -655,7 +1044,9 @@ async fn raw_text(
             .fetch_optional(&mut *conn)
             .await?;
         if let Some(raw) = raw {
-            return Ok(text_spec(need, kind, source_ref, quote, table, &raw));
+            return Ok(text_spec_at(
+                need, kind, source_ref, quote, table, &raw, range,
+            ));
         }
         if kind == "body" {
             break;
@@ -664,6 +1055,7 @@ async fn raw_text(
     Ok(None)
 }
 
+#[cfg(test)]
 fn text_spec(
     need: &Need<'_>,
     kind: &str,
@@ -672,12 +1064,26 @@ fn text_spec(
     table: &str,
     raw: &str,
 ) -> Option<SourceSpec> {
-    let byte = raw.find(quote)?;
-    // An excerpt repeated even at overlapping positions does not locate a single source clause.
-    if raw[byte + quote.chars().next()?.len_utf8()..].contains(quote) {
-        return None;
-    }
-    let start = raw[..byte].chars().count();
+    text_spec_at(need, kind, source_ref, quote, table, raw, None)
+}
+
+fn text_spec_at(
+    need: &Need<'_>,
+    kind: &str,
+    source_ref: Uuid,
+    quote: &str,
+    table: &str,
+    raw: &str,
+    range: Option<(usize, usize)>,
+) -> Option<SourceSpec> {
+    let (start, end) = if let Some((start, end)) = range {
+        if text_range(raw, start, end).as_deref() != Some(quote) {
+            return None;
+        }
+        (start, end)
+    } else {
+        unique_range(raw, quote)?
+    };
     let raw_digest = content_hash(raw);
     Some(SourceSpec {
         source_domain_ref: need.domain,
@@ -688,10 +1094,24 @@ fn text_spec(
         source_version: observation_version(kind, source_ref, &raw_digest),
         raw_digest,
         locator: json!({
-            "start":start,"end":start+quote.chars().count(),
+            "start":start,"end":end,
             "source_table":table,"quote_digest":content_hash(quote),
         }),
     })
+}
+
+fn text_range(text: &str, start: usize, end: usize) -> Option<String> {
+    (start < end && end <= text.chars().count())
+        .then(|| text.chars().skip(start).take(end - start).collect())
+}
+
+fn unique_range(raw: &str, quote: &str) -> Option<(usize, usize)> {
+    let byte = raw.find(quote)?;
+    if raw[byte + quote.chars().next()?.len_utf8()..].contains(quote) {
+        return None;
+    }
+    let start = raw[..byte].chars().count();
+    Some((start, start + quote.chars().count()))
 }
 
 fn image(
@@ -723,6 +1143,24 @@ fn image(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn method_basis_requires_an_earlier_grounded_finding() {
+        let grounded = json!({
+            "id":"F1", "findingType":"structure", "assertionKind":"observation",
+            "statement":"正文先摆出材料，再核对各项。",
+            "basisUnitIds": ["U1"],
+            "support": [{"materialRef":"M1", "excerpt":"先摆出材料，再核对各项"}]
+        });
+        let method = |basis| json!({"basisFindingIds":basis});
+        assert!(method_basis(std::slice::from_ref(&grounded), &method(["F1"]), |_| true).is_some());
+        assert!(
+            method_basis(std::slice::from_ref(&grounded), &method(["F1"]), |_| false).is_none()
+        );
+        assert!(method_basis(&[grounded], &method(["F9"]), |_| true).is_none());
+        let no_prior: &[Value] = &[];
+        assert!(method_basis(no_prior, &method(["F1"]), |_| true).is_none());
+    }
 
     #[test]
     fn core_structure_requires_a_sequence_written_in_the_original_excerpt() {
@@ -805,6 +1243,23 @@ mod tests {
                 "第一行和第一行"
             )
             .is_none()
+        );
+        let second = text_spec_at(
+            &need,
+            "body",
+            id,
+            "第一行",
+            "content_detail",
+            "🙂第一行\n又有第一行",
+            Some((7, 10)),
+        )
+        .unwrap();
+        assert_eq!(
+            (
+                second.locator["start"].as_u64(),
+                second.locator["end"].as_u64()
+            ),
+            (Some(7), Some(10))
         );
         assert!(text_spec(&need, "body", id, "哈哈", "content_detail", "哈哈哈").is_none());
     }

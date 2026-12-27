@@ -7,6 +7,7 @@ mod fixture;
 mod ops;
 
 use fixture::proof_database;
+use linggan_intelligence::insights::advance;
 use linggan_intelligence::ops_ledger::covers::{
     CoverImportRequest, apply_cover_import, preview_cover_import,
 };
@@ -712,4 +713,95 @@ async fn registered_covers_cannot_be_rewritten_and_paths_cannot_leave_the_folder
         std::fs::remove_dir_all(covers),
         std::fs::remove_dir_all(media),
     );
+}
+
+#[tokio::test]
+#[ignore = "random isolated PostgreSQL proof; no shared database"]
+async fn publication_diagnosis_filters_projected_rows_before_paging() {
+    let db = proof_database("ops_read_projected_diagnosis").await;
+    // Account import can enqueue full runs before the ledger reports exist.
+    // Process these first, then project the changes recorded after their cutoffs.
+    async fn project_import(db: &linggan_storage_postgres::Database) {
+        while sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(SELECT FROM insights_projection_run WHERE stage IN ('queued','running'))",
+    )
+    .fetch_one(db.pool())
+    .await
+    .unwrap()
+    {
+        advance(db, None).await.unwrap();
+    }
+        advance(db, None).await.unwrap();
+    }
+    let mut export = first_export();
+    export.publications[0]["coverClickRate"] = json!(12.0);
+    import(&db, &export).await;
+    project_import(&db).await;
+
+    for index in 0..51 {
+        let mut row = ops::publication(
+            &format!("unprojected-{index}"),
+            Some(("acc-1", "SYNTHETIC 账号甲")),
+            "xhs",
+            &ops::xhs_note(&format!("{:024x}", 1000 + index)),
+            "2026-10-05T02:00:00.000Z",
+            Some(7000),
+        );
+        row["coverClickRate"] = json!(12.0);
+        export.publications.push(row);
+    }
+    import(&db, &export).await;
+
+    let unfiltered = read_ops_publications(&db, OpsBusiness::All, filter())
+        .await
+        .unwrap();
+    assert_eq!(unfiltered.items.len(), 50);
+    assert!(
+        unfiltered
+            .items
+            .iter()
+            .all(|item| item.source_id.starts_with("unprojected-"))
+    );
+    assert!(
+        unfiltered
+            .items
+            .iter()
+            .all(|item| item.semantic_domain_ref == Some(ADHD_DOMAIN)
+                && item.registration_domain_ref.is_none())
+    );
+    let filtered = |page| OpsPublicationFilter {
+        diagnosis: Some("read_hit_weak_cover".into()),
+        page,
+        ..Default::default()
+    };
+    let first = read_ops_publications(&db, OpsBusiness::All, filtered(1))
+        .await
+        .unwrap();
+    assert_eq!(
+        (first.total, first.total_pages, first.items.len()),
+        (1, 1, 1)
+    );
+    assert_eq!(first.items[0].source_id, "pub-1");
+    assert_eq!(first.items[0].semantic_domain_ref, Some(ADHD_DOMAIN));
+    let second = read_ops_publications(&db, OpsBusiness::All, filtered(2))
+        .await
+        .unwrap();
+    assert_eq!(
+        (second.total, second.total_pages, second.items.len()),
+        (1, 1, 0)
+    );
+
+    project_import(&db).await;
+    let published = read_ops_publications(&db, OpsBusiness::All, filtered(2))
+        .await
+        .unwrap();
+    assert_eq!(
+        (
+            published.total,
+            published.total_pages,
+            published.items.len()
+        ),
+        (52, 2, 2)
+    );
+    assert_eq!(published.items[1].source_id, "pub-1");
 }

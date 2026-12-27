@@ -50,7 +50,17 @@ fn quotes(
             && r.edges
                 .iter()
                 .any(|edge| edge.evidence_ref == Some(id) && edge.role == "counter");
-        if is_counter {
+        let is_event_context = complete
+            && p["event_fragment_key"].as_str().is_some_and(|key| {
+                r.edges.iter().any(|edge| {
+                    edge.fragment_key == key
+                        && edge.evidence_ref == Some(id)
+                        && edge.role == "context"
+                })
+            });
+        if is_event_context {
+            contexts.push("这条发言用于补充语境。".to_owned());
+        } else if is_counter {
             contexts.push("相反情况，单独对照，不并入这段经历。".to_owned());
         }
         let parent = comment.parent_excerpt.as_ref().or_else(|| {
@@ -76,7 +86,11 @@ fn quotes(
                 text["quote"].as_str().unwrap_or_default()
             ))
         }
-        let role = if is_counter { "counter" } else { "support" };
+        let role = match (is_event_context, is_counter) {
+            (true, _) => "context",
+            (false, true) => "counter",
+            (false, false) => "support",
+        };
         let mut quote = json!({
             "evidence_ref": id,
             "quote": text["quote"],

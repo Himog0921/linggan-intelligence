@@ -49,6 +49,7 @@ export function topicEvidence(row: Json) {
   const image = optObj(row, 'image_location');
   const context = optObj(row, 'context');
   return {
+    ...(row.material_ref == null ? {} : { materialRef: reference(row, 'material_ref'), materialRevision: optionalReference(row, 'material_revision_ref') }),
     ref: reference(row, 'evidence_ref'), profile: optionalReference(row, 'profile_ref'),
     quote: optStr(row, 'quote'), role: choice(row, 'role', ['support', 'counter', 'limit', 'context', 'expression']),
     sourceVersion: optStr(row, 'source_version'), observedAt: optStr(row, 'observed_at'),

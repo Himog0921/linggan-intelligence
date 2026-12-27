@@ -6,9 +6,11 @@ import { decode, obj, str } from '../../shared/decode';
 import { InlineNotice } from '../../shared/InlineNotice';
 import { IntelligenceIcon } from '../../shared/IntelligenceIcon';
 import { status, type Detail } from './api';
-import { label, quantity, researchBlockTitles as blockTitles } from './model';
-import { Moment } from './Notes';
-import { countKeys, countLabels, readResearchBrief, type ResearchBrief, type ResearchState, type ResearchTask } from './researchApi';
+import { borrowKinds, borrowPreview, label, quantity, researchBlockTitles as blockTitles } from './model';
+import { Moment, type OriginalTarget } from './Notes';
+import { PickBorrow } from './PickBorrow';
+import { BorrowLine } from './WorkSemantics';
+import { countKeys, countLabels, readResearchBrief, type ResearchBlock, type ResearchBrief, type ResearchFragment, type ResearchState, type ResearchTask } from './researchApi';
 import { ResearchEvidence } from './ResearchEvidence';
 import { ResearchProgress } from './ResearchProgress';
 import s from './Research.module.css';
@@ -95,8 +97,29 @@ function Changes({ brief }: { brief: ResearchBrief }) {
   </section>;
 }
 
+function ExpressionDetail({ fragment }: { fragment: ResearchFragment }) {
+  const { asset } = fragment;
+  return <>
+    <p>{asset?.operation ?? fragment.text}</p>
+    {asset && <>
+      <p>原作做法 · {asset.observation}</p>
+      {asset.steps.length > 0 && <ol className={s.list}>{asset.steps.map((step, index) => <li key={index}>{step}</li>)}</ol>}
+      {asset.preserve && <p>保留 · {asset.preserve}</p>}
+      {asset.replace && <p>替换 · {asset.replace}</p>}
+      {asset.useWhen && <p>适用 · {asset.useWhen}</p>}
+      {asset.avoidWhen && <p>避开 · {asset.avoidWhen}</p>}
+      {asset.limits.length > 0 && <ul className={s.list}>{asset.limits.map((limit, index) => <li key={index}>{limit}</li>)}</ul>}
+    </>}
+  </>;
+}
+
+function canTake(block: ResearchBlock, fragment: ResearchFragment) {
+  return !!block.revision && (block.slot === 'construction' || block.slot === 'expression') &&
+    (block.state === 'ready' || block.state === 'partial') && fragment.kind === 'editorial_suggestion' && fragment.refs.length > 0;
+}
+
 type SectionProps = {
-  note: Detail; domain: string;
+  note: Detail; domain: string; target?: Extract<OriginalTarget, { section: 'borrow' }>;
   recheckOriginal: () => Promise<{ data?: Detail }>;
   lost: (error: Error) => void;
   openSource: (profile: string) => void;
@@ -106,16 +129,26 @@ type ReadProps = SectionProps & { heading: RefObject<HTMLButtonElement | null> }
 type Selection = { revision: string; readAt: number; verifiedAt: number; ref: string; id: string; trigger: HTMLButtonElement };
 
 export function ResearchSection(props: SectionProps) {
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(!!props.target);
+  const [target, setTarget] = useState(props.target);
   const heading = useRef<HTMLButtonElement>(null);
   const id = useId();
+  const preview = borrowPreview(props.note.workSummary);
+  useLayoutEffect(() => {
+    if (props.target) heading.current?.focus();
+  }, [props.target]);
   return <section className={s.research} aria-labelledby={id + '-button'}>
     <h3><ActionButton variant="quiet" id={id + '-button'} ref={heading} className={s.sectionToggle}
       aria-expanded={expanded} aria-controls={id} onClick={() => setExpanded(value => !value)}>
-      <IntelligenceIcon name={expanded ? 'prev' : 'next'} size={16}/>作品研究
+      <IntelligenceIcon name={expanded ? 'prev' : 'next'} size={16}/>{preview || target ? '可借什么' : '作品研究'}
     </ActionButton></h3>
+    {preview && !expanded && <BorrowLine summary={props.note.workSummary} onClick={() => {
+      setTarget({ section: 'borrow', revision: preview.revision, fragment: preview.fragment });
+      setExpanded(true);
+      heading.current?.focus();
+    }}/>}
     <div id={id} hidden={!expanded}>
-      {expanded && <MemberResearch {...props} heading={heading}/>}
+      {expanded && <MemberResearch {...props} target={target} heading={heading}/>}
     </div>
   </section>;
 }
@@ -148,11 +181,13 @@ function MemberResearch(props: ReadProps) {
     verifiedAt={session.dataUpdatedAt} verifying={session.isFetching}/>;
 }
 
-function Brief({ note, domain, member, verifiedAt, verifying, heading, lost, recheckOriginal, openSource, evidenceEscapeRef }:
+function Brief({ note, domain, member, verifiedAt, verifying, heading, lost, recheckOriginal, openSource, evidenceEscapeRef, target }:
   ReadProps & { member: string; verifiedAt: number; verifying: boolean }) {
   const id = useId();
   const scope = [member, domain] as const;
   const [selected, select] = useState<Selection | null>(null);
+  const [autoEvidence, setAutoEvidence] = useState(!!target);
+  const autoTrigger = useRef<HTMLButtonElement>(null);
   const [event, setEvent] = useState<string | null>(null);
   const query = useQuery({
     queryKey: ['insights', 'research-brief', ...scope, note.ref, note.evaluation],
@@ -170,17 +205,29 @@ function Brief({ note, domain, member, verifiedAt, verifying, heading, lost, rec
   const active = selected && selected.revision === brief?.revision && selected.readAt === query.dataUpdatedAt &&
     selected.verifiedAt === verifiedAt && !query.isFetching && !verifying ? selected : null;
 
+  const expressionOnly = note.workSummary?.allowedUse === 'expression_only' || brief?.purpose === 'expression' ||
+    note.domains?.some(item => item.ref === note.domain && item.role === 'reference');
+  const visibleBlocks = expressionOnly ? brief?.blocks?.filter(block => block.slot === 'expression') : brief?.blocks;
+  const preview = borrowPreview(note.workSummary);
+  const requested = target ?? preview;
+  const leadBlock = requested && visibleBlocks?.find(block => block.revision === requested.revision);
+  const lead = requested && leadBlock?.fragments?.find(fragment => fragment.key === requested.fragment && canTake(leadBlock, fragment));
+  const openedLead = autoEvidence && !query.isFetching && !verifying && !active &&
+    brief?.actions.includes('view_evidence') && lead && lead.refs[0];
+
   const close = useCallback((toHeading = false) => {
-    if (!selected) return false;
+    if (!selected && !autoEvidence) return false;
     select(null);
-    const target = !toHeading && selected.trigger.isConnected ? selected.trigger : heading.current;
+    setAutoEvidence(false);
+    const trigger = selected?.trigger ?? autoTrigger.current;
+    const target = !toHeading && trigger?.isConnected ? trigger : heading.current;
     target?.focus({ preventScroll: true });
     return true;
-  }, [selected, heading]);
+  }, [autoEvidence, selected, heading]);
   useLayoutEffect(() => {
-    evidenceEscapeRef.current = () => active !== null && close();
+    evidenceEscapeRef.current = () => (!!openedLead || active !== null) && close();
     return () => { evidenceEscapeRef.current = null; };
-  }, [evidenceEscapeRef, active, close]);
+  }, [evidenceEscapeRef, active, openedLead, close]);
   useLayoutEffect(() => {
     if (!selected || active || document.activeElement !== document.body) return;
     const target = brief && selected.revision === brief.revision && !verifying && selected.trigger.isConnected
@@ -207,24 +254,27 @@ function Brief({ note, domain, member, verifiedAt, verifying, heading, lost, rec
     void refetch({ cancelRefetch: false });
   }
 
-  function renderEvidence(refs: string[], anchor: string, title: string) {
+  function renderEvidence(refs: string[], anchor: string, title: string, auto = false) {
     if (!brief?.revision || !brief.actions.includes('view_evidence') || !refs.length) return null;
     const revision = brief.revision;
     const evidenceRefs = [...new Set(refs)];
     return <div className={s.evidenceActions}>{evidenceRefs.map((ref, i) => {
       const evidenceId = id + '-' + anchor + '-' + i;
-      const isOpen = active?.id === evidenceId;
+      const first = auto && i === 0;
+      const isOpen = active?.id === evidenceId || (first && openedLead === ref);
       return <div key={ref}>
-        <ActionButton size="compact" variant="quiet" aria-expanded={isOpen} aria-controls={isOpen ? evidenceId : undefined}
+        <ActionButton size="compact" variant="quiet" ref={first ? autoTrigger : undefined}
+          aria-expanded={isOpen} aria-controls={isOpen ? evidenceId : undefined}
           aria-disabled={query.isFetching || verifying} onClick={event => {
             if (isOpen) { close(); return; }
             if (query.isFetching || verifying) return;
             setEvent(null);
+            setAutoEvidence(false);
             select({ revision, ref, id: evidenceId, readAt: query.dataUpdatedAt, verifiedAt, trigger: event.currentTarget });
           }}>
           {title}{evidenceRefs.length > 1 && ' ' + (i + 1)}
         </ActionButton>
-        {isOpen && <ResearchEvidence key={evidenceId} id={evidenceId} evidence={active.ref} profile={note.ref}
+        {isOpen && <ResearchEvidence key={evidenceId} id={evidenceId} evidence={ref} profile={note.ref}
           revision={revision} scope={scope} close={() => close()} unavailable={evidenceLost} openSource={openSource}/>}
       </div>;
     })}</div>;
@@ -247,10 +297,12 @@ function Brief({ note, domain, member, verifiedAt, verifying, heading, lost, rec
   }
   if (!brief) return null;
 
-  const { blocks, independentTasks, originalTask, progress } = brief;
-  const expressionOnly = brief.purpose === 'expression' ||
-    note.domains?.some(item => item.ref === note.domain && item.role === 'reference');
-  const visibleBlocks = expressionOnly ? blocks?.filter(block => block.slot === 'expression') : blocks;
+  const { independentTasks, originalTask, progress } = brief;
+  function renderTake(block: ResearchBlock, fragment: ResearchFragment) {
+    if (!block.revision || query.isFetching || verifying || !brief?.actions.includes('view_evidence')) return null;
+    return <PickBorrow summary={note.workSummary} title={note.title?.trim() || '标题待补'} domain={note.domain}
+      pin={{ revision: block.revision, fragment: fragment.key, kind: fragment.asset?.kind ?? block.slot, slots: fragment.asset?.slots }}/>;
+  }
   return <>
     <div className={s.line}>
       <p className={s.secondary} role="status">{brief.availability === 'disabled' ? '研究尚未开放'
@@ -266,7 +318,14 @@ function Brief({ note, domain, member, verifiedAt, verifying, heading, lost, rec
     {event && <InlineNotice>{event}</InlineNotice>}
     {brief.availability === 'disabled' && <p className={s.secondary}>仍可查看原作。</p>}
     {brief.availability === 'enabled' && <>
-      {expressionOnly && <p className={s.secondary}>仅供表达参考</p>}
+      {expressionOnly && <p className={s.secondary}>只借表达</p>}
+      {target && !lead && <p className={s.secondary} role="status">这条借法当前无法核对。可查看其余可用研究和原作。</p>}
+      {lead && leadBlock && <section className={s.block}>
+        <h4>{label(borrowKinds, lead.asset?.kind ?? leadBlock.slot, '借法')}</h4>
+        <ExpressionDetail fragment={lead}/>
+        {renderEvidence(lead.refs, 'lead', '核对依据', true)}
+        {renderTake(leadBlock, lead)}
+      </section>}
       {!expressionOnly && originalTask && <section className={s.originalTask}>
         <h4>{originalTask.disposition === 'hold' ? '原题暂缓' : '原题'}</h4>
         <p className={s.decision}>{originalTask.decision}</p>
@@ -279,11 +338,17 @@ function Brief({ note, domain, member, verifiedAt, verifying, heading, lost, rec
         </p>}
         {block.updatedAt && <p className={s.secondary}>更新于 <Moment at={block.updatedAt}/></p>}
         {block.gaps && <Gaps values={block.reason ? [block.reason, ...block.gaps] : block.gaps}/>}
-        {block.state !== 'unavailable' && block.fragments?.map((fragment, i) => <div className={s.fragment} key={fragment.key}>
-          <p>{fragment.text}</p>
-          <p className={s.secondary}>{label(claimLabels, fragment.kind, '研究表述')}{fragment.use && ' · ' + fragment.use}</p>
-          {renderEvidence(fragment.refs, block.slot + '-' + i, block.slot === 'readers' ? '核对原话' : '核对依据')}
-        </div>)}
+        {block.state !== 'unavailable' && block.fragments?.map((fragment, i) => {
+          if (fragment === lead) return null;
+          const takeable = canTake(block, fragment);
+          return <div className={s.fragment} key={fragment.key}>
+            {takeable && fragment.asset && <h5>{label(borrowKinds, fragment.asset.kind, '表达')}</h5>}
+            {takeable ? <ExpressionDetail fragment={fragment}/> : <p>{fragment.text}</p>}
+            <p className={s.secondary}>{label(claimLabels, fragment.kind, '研究表述')}{fragment.use && ' · ' + fragment.use}</p>
+            {renderEvidence(fragment.refs, block.slot + '-' + i, block.slot === 'readers' && fragment.kind === 'reader_report' ? '看读者原话' : '核对依据')}
+            {takeable && renderTake(block, fragment)}
+          </div>;
+        })}
       </section>)}</div>
       {!verifying && !query.isFetching && (progress ? <ResearchProgress progress={progress} expressionOnly={expressionOnly}/>
         : brief.nomination && <p className={s.secondary}>已登记研究</p>)}

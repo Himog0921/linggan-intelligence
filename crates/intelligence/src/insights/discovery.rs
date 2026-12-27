@@ -1,4 +1,5 @@
 //! Scope is reconstructed from the authenticated member for every request.
+use super::{research::read::verified_preview_sources, work_summary::work_summary};
 use linggan_storage_postgres::Database;
 use serde_json::{Value, json};
 use sqlx::Row;
@@ -69,25 +70,34 @@ impl Viewer {
         .fetch_one(self.db.pool()).await
     }
     pub async fn list(&self, p: Page<'_>) -> Result<Vec<Value>> {
-        let mut tx = self.db.pool().begin().await?;
-        // Short interactive queries cost more to JIT compile than to execute.
-        sqlx::query("SET LOCAL jit=off").execute(&mut *tx).await?;
-        let mut items: Vec<Value> =
-            sqlx::query_scalar(concat!(include_str!("scope.sql"), include_str!("list.sql")))
-                .bind(self.member)
-                .bind(&self.members)
-                .bind(&self.domains)
-                .bind(p.filter)
-                .bind(p.cutoff)
-                .bind(p.profile)
-                .bind(p.anchor)
-                .bind(p.position)
-                .bind(p.limit)
-                .bind(p.previous)
-                .fetch_all(&mut *tx)
-                .await?;
+        let mut tx = self.begin_summary_read().await?;
+        let verified_sources =
+            verified_preview_sources(&mut tx, self.member, &self.domains, p.profile).await?;
+        let mut items: Vec<Value> = sqlx::query_scalar(concat!(
+            include_str!("scope.sql"),
+            include_str!("summary_scope.sql"),
+            include_str!("research/study_previews.sql"),
+            include_str!("summary_filter.sql"),
+            include_str!("list.sql"),
+        ))
+        .bind(self.member)
+        .bind(&self.members)
+        .bind(&self.domains)
+        .bind(p.filter)
+        .bind(p.cutoff)
+        .bind(p.profile)
+        .bind(verified_sources)
+        .bind(p.anchor)
+        .bind(p.position)
+        .bind(p.limit)
+        .bind(p.previous)
+        .fetch_all(&mut *tx)
+        .await?;
         tx.commit().await?;
         for v in &mut items {
+            v["work_summary"] = work_summary(v);
+            v.as_object_mut().unwrap().remove("study_preview");
+            v.as_object_mut().unwrap().remove("allowed_use");
             for key in [
                 "like_count",
                 "collect_count",
@@ -113,21 +123,35 @@ impl Viewer {
         Ok(items)
     }
     pub async fn summary(&self, filter: &Value, cutoff: &str) -> Result<Value> {
-        let mut tx = self.db.pool().begin().await?;
-        // Short interactive queries cost more to JIT compile than to execute.
-        sqlx::query("SET LOCAL jit=off").execute(&mut *tx).await?;
-        let mut v: Value = sqlx::query_scalar(concat!(
+        let mut tx = self.begin_summary_read().await?;
+        let verifies_study = ["q", "study_state", "study_kind", "method_ref"]
+            .iter()
+            .any(|key| filter[*key].as_str().is_some_and(|value| !value.is_empty()));
+        let basic = concat!(
             include_str!("scope.sql"),
-            include_str!("summary.sql")
-        ))
-        .bind(self.member)
-        .bind(&self.members)
-        .bind(&self.domains)
-        .bind(filter)
-        .bind(cutoff)
-        .bind(None::<Uuid>)
-        .fetch_one(&mut *tx)
-        .await?;
+            ", summary_filtered AS (SELECT * FROM filtered)\n",
+            include_str!("summary.sql"),
+        );
+        let study = concat!(
+            include_str!("scope.sql"),
+            include_str!("summary_scope.sql"),
+            include_str!("research/study_previews.sql"),
+            include_str!("summary_filter.sql"),
+            include_str!("summary.sql"),
+        );
+        let query = sqlx::query_scalar(if verifies_study { study } else { basic })
+            .bind(self.member)
+            .bind(&self.members)
+            .bind(&self.domains)
+            .bind(filter)
+            .bind(cutoff)
+            .bind(None::<Uuid>);
+        let query = if verifies_study {
+            query.bind(verified_preview_sources(&mut tx, self.member, &self.domains, None).await?)
+        } else {
+            query
+        };
+        let mut v: Value = query.fetch_one(&mut *tx).await?;
         tx.commit().await?;
         if self.members.is_none() {
             v["admin"]=sqlx::query_scalar("SELECT jsonb_build_object('pending',count(*) FILTER(WHERE status IN ('blocked','scheduled','retry_wait'))::text,

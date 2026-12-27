@@ -1,10 +1,14 @@
+import { diagnoses } from '../insights/model';
+import { WorkMark } from '../insights/WorkSemantics';
+import { usePublicationReviews, type Review } from './usePublicationReviews';
+import { PublicationReview } from './PublicationReview';
 import { IntelligenceIcon } from '../../shared/IntelligenceIcon';
 import { useOpsLeave } from './useOpsLeave';
 import { ActionButton } from '../../shared/ActionButton';
 import { formatCountBoundary, humanMoment } from '../../shared/formatting';
 import { FindField } from '../../shared/FindField';
 import { useEffect, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router";
 import * as api from "./api";
 import * as f from "./format";
@@ -44,17 +48,17 @@ const ledgerColumns: Record<LedgerKind, Column[]> = {
     { title: "平台", name: "platform", group: "发布", pin: "left" },
     { title: "标题", name: "title", group: "发布", pin: "left" },
     { title: "阅读量", name: "views", numeric: true, group: "表现" },
+    { title: "封面点击率", name: "rate", numeric: true, group: "表现" },
+    { title: "复盘", name: "review", group: "表现" },
     { title: "点赞", name: "number", numeric: true, group: "表现" },
     { title: "收藏", name: "number", numeric: true, group: "表现" },
     { title: "评论", name: "number", numeric: true, group: "表现" },
-    { title: "封面点击率", name: "rate", numeric: true, group: "表现" },
     { title: "账号", name: "account", group: "归属" },
     { title: "运营人", name: "person", group: "归属" },
     { title: "数据状态", name: "state", group: "归属" },
     { title: "媒体", name: "media", group: "资料" },
     { title: "发布链接", name: "link", group: "资料" },
     { title: "正文", name: "body", group: "资料" },
-    { title: "复盘", name: "review", group: "资料" },
     { title: "操作", name: "publication-actions", pin: "right" },
   ],
   accounts: [
@@ -153,7 +157,7 @@ export function LedgerPage({
   const [newDaily, setNewDaily] = useState(false);
   const [editDaily, setEditDaily] = useState<api.Daily | null>(null);
   const deletedPublications = kind === "publications" && params.get("deleted") === "true";
-  const [editedPublication, setEditedPublication] = useState<{ item: api.Publication; focusLink?: boolean } | null>(null);
+  const [editedPublication, setEditedPublication] = useState<{ item: api.Publication; focusLink?: boolean; returnToDetail?: boolean } | null>(null);
   const [publicationLifecycle, setPublicationLifecycle] = useState<api.Publication | null>(null);
   const [publicationNotice, setPublicationNotice] = useState("");
   const [correctedPublication, setCorrectedPublication] = useState<api.Publication | null>(null);
@@ -168,6 +172,7 @@ export function LedgerPage({
   const [lifecycleAccount, setLifecycleAccount] = useState<{ account: api.Account; restore: boolean } | null>(null);
   const wrap = useRef<HTMLDivElement>(null);
   const query = Object.fromEntries(params);
+  if (deletedPublications || query.platform === "douyin") delete query.diagnosis;
   const pubs = useQuery({
     queryKey: ["ops", "publications", business, params.toString()],
     queryFn: ({ signal }) =>
@@ -182,7 +187,30 @@ export function LedgerPage({
       (row.media.state === "waiting_for_slots" && row.sync.state === "material_projected")
     ) ? 30000 : false,
   });
-  const detail = openedItem && pubs.data?.items.find(row => row.ref === openedItem.ref);
+  const client = useQueryClient();
+  const rowDetail = openedItem && pubs.data?.items.find(row => row.ref === openedItem.ref);
+  const readDetail = useQuery({
+    queryKey: ["ops", "publications", business, "detail", openedItem?.ref],
+    queryFn: async ({ signal }) => {
+      const data = await api.get(api.url("publications", {
+        domain: business, publication_ref: openedItem!.ref, deleted: openedItem!.deleted ? "true" : "",
+      }), api.publications, signal);
+      return data.items.find(row => row.ref === openedItem!.ref) ?? null;
+    },
+    enabled: !!openedItem && kind === "publications" && !rowDetail,
+  });
+  const detail = rowDetail ?? (openedItem && readDetail.data);
+  const rows = pubs.data?.items ?? [];
+  const reviews = usePublicationReviews(detail && !rowDetail ? [...rows, detail] : rows, viewerRef);
+  const detailReview = detail ? reviews.get(detail.ref) : undefined;
+  const diagnosisChanged = !!query.diagnosis && rows.some(row => {
+    const evaluation = reviews.get(row.ref)?.summary?.evaluation;
+    return evaluation && evaluation.diagnosis !== query.diagnosis;
+  });
+  const refetchPublications = pubs.refetch;
+  useEffect(() => {
+    if (diagnosisChanged) void refetchPublications();
+  }, [diagnosisChanged, query.diagnosis, refetchPublications]);
   const accounts = useQuery({
     // 发布记录页的运营人页签筛的是发布人，不能拿去缩小「新增发布」可选的账号。
     queryKey: ["ops", "accounts", business, responsible, pendingFrom],
@@ -221,6 +249,7 @@ export function LedgerPage({
     "from",
     "to",
     "views",
+    "diagnosis",
   ].some((k) => params.get(k));
   function update(values: Record<string, string>, page = false) {
     const next = new URLSearchParams(params);
@@ -394,7 +423,7 @@ export function LedgerPage({
                     type="button"
                     key={value}
                     aria-pressed={(params.get("platform") || "") === value}
-                    onClick={() => update({ platform: value })}
+                    onClick={() => update({ platform: value, diagnosis: value === "douyin" ? "" : params.get("diagnosis") || "" })}
                   >
                     {text}
                   </button>
@@ -411,6 +440,11 @@ export function LedgerPage({
                   ? `${params.get("from") || "开始"} ~ ${params.get("to") || "结束"}`
                   : "日期范围"}
               </ActionButton>
+              {!deletedPublications && params.get("platform") !== "douyin" && <select aria-label="复盘建议"
+                value={params.get("diagnosis") || ""} onChange={event => update({ diagnosis: event.target.value })}>
+                <option value="">全部复盘建议</option>
+                {Object.entries(diagnoses).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+              </select>}
               <ActionButton
                 type="button"
                 id="ops-pending"
@@ -450,7 +484,7 @@ export function LedgerPage({
           {kind === "publications" ? (
             <>
               <ActionButton type="button" aria-pressed={deletedPublications}
-                onClick={() => { setPublicationNotice(""); update({ deleted: deletedPublications ? "" : "true", views: "" }); }}>
+                onClick={() => { setPublicationNotice(""); update({ deleted: deletedPublications ? "" : "true", views: "", diagnosis: "" }); }}>
                 {deletedPublications ? "返回发布记录" : "已删除"}
               </ActionButton>
               {!deletedPublications ? <>
@@ -547,6 +581,7 @@ export function LedgerPage({
               pubs.data?.items.length ? (
               pubs.data.items.map((item, i, list) => (
                 <PublicationRow
+                  review={reviews.get(item.ref)}
                   key={item.ref}
                   item={item}
                   repeatDate={i > 0 && list[i - 1]?.businessDate === item.businessDate}
@@ -606,6 +641,7 @@ export function LedgerPage({
                           publication_ref: "",
                           from: "",
                           to: "",
+                          diagnosis: "",
                           views: "",
                         });
                       }}
@@ -670,7 +706,17 @@ export function LedgerPage({
           }}
         />
       ) : null}
-      {detail ? <PublicationDetail detail={detail} isAdmin={role === "admin"} close={() => setDetail(null)}
+      {openedItem && !detail && <Dialog label="发布记录详情" onClose={() => setDetail(null)}>
+        <div className={c("ops-dialog-body")}>
+          <p role="status">{readDetail.isError ? "暂时无法读取这条发布。" : readDetail.isSuccess ? "这条发布已不可用。" : "正在读取发布记录…"}</p>
+          {readDetail.isError && <ActionButton onClick={() => void readDetail.refetch()}>重试</ActionButton>}
+          <ActionButton onClick={() => setDetail(null)}>关闭详情</ActionButton>
+        </div>
+      </Dialog>}
+      {detail ? <PublicationDetail detail={detail} datePending={detailReview?.summary?.evaluation?.maturity === "date_pending"}
+        review={<PublicationReview review={detailReview} member={viewerRef} item={detail}
+          edit={() => { setDetail(null); setEditedPublication({ item: detail, returnToDetail: true }); }}/> }
+        isAdmin={role === "admin"} close={() => setDetail(null)}
         authorAction={detail.source === "native" && !detail.deleted && detail.sync.decisionCode === api.missingSyncAuthorCode ? recoverAuthor(choice(detail)) : undefined}
         correctLink={detail.source === "native" && !detail.deleted && detail.account &&
           (role === "admin" || publishable.some(account => account.ref === detail.accountRef)) ? () => {
@@ -688,6 +734,12 @@ export function LedgerPage({
       {editedPublication ? <NativePublicationEditDialog publication={editedPublication.item} focusLink={editedPublication.focusLink} accounts={publishable} viewerRef={viewerRef}
         close={() => setEditedPublication(null)} saved={async (message, url) => {
           const original = editedPublication.item;
+          if (original.platform === "xhs") {
+            for (const scope of ["work-summaries", "feed", "detail"]) {
+              void client.invalidateQueries({ queryKey: ["insights", scope] });
+            }
+          }
+          if (editedPublication.returnToDetail) setDetail(original);
           checked.toggle([choice(original)], false);
           setCorrectedPublication(null);
           setPublicationNotice(message);
@@ -727,6 +779,7 @@ function DataBar({ value, scale }: { value: number; scale: number }) {
   return <span className={c("ops-bar")} aria-hidden="true"><i style={{ width: `${width}%` }} /></span>;
 }
 function PublicationRow({
+  review,
   item,
   repeatDate, selectable, checked, toggle, authorKnown,
   openCover, openDetail,
@@ -736,6 +789,7 @@ function PublicationRow({
   showHistoricalOwner,
 }: {
   item: api.Publication;
+  review?: Review;
   repeatDate: boolean;
   authorKnown: boolean;
   selectable: boolean;
@@ -749,6 +803,8 @@ function PublicationRow({
   openSync?: (requestRef: string) => void;
 }) {
   const pin = (i: number) => c("ops-pin-left", `ops-pin-publications-${i}`);
+  const date = (!item.businessDate || review?.summary?.evaluation?.maturity === "date_pending") ? "日期待核" : item.businessDate;
+  const reference = `${date} · ${item.ref.slice(-6)}`;
   return (
     <tr>
       <td className={pin(0)}>
@@ -757,7 +813,9 @@ function PublicationRow({
             {selectable ? <input className={c("ops-note-check")} type="checkbox" aria-label={`勾选笔记：${choiceTitle(choice(item))}`}
               checked={checked} onChange={event => toggle(event.target.checked)} /> : null}
           </span> : null}
-          <span className={c(...(repeatDate ? ["ops-repeat"] : []))} title={repeatDate ? `同上：${item.businessDate}` : undefined}>{item.businessDate}</span>
+          {date === item.businessDate
+            ? <time dateTime={date} className={repeatDate ? c("ops-repeat") : undefined} title={repeatDate ? `同上：${date}` : undefined}>{date}</time>
+            : <span className={c("ops-secondary")}>{date}</span>}
           {item.dateState === "suspect_year" ? (
             <Tag tone="warning" title="工作台里写成了 2024 年">
               日期存疑
@@ -769,45 +827,51 @@ function PublicationRow({
       <td className={c("ops-pin-left", "ops-pin-publications-2")}>
         <button type="button" onClick={() => openDetail(item)} aria-label={`查看发布记录：${item.title || '无标题'}`}
           className={c('ops-object', 'ops-clamp', ...(item.title ? [] : ['ops-secondary']))}
-          title={item.title || (item.body ? '没有标题，显示正文开头' : '标题和正文未迁入，可查看记录详情')}>
-          {item.title || item.body || '标题未迁入'}
+          title={item.title || `${date} · ${item.ref}`}>
+          {item.title || (item.platform === "xhs" ? reference : item.body || "标题未迁入")}
         </button>
       </td>
       <td className={c("ops-number")}>
-        <div className={c("ops-stack", "ops-stack-end")}>
+        <div className={c("ops-stack", "ops-publication-reading")}>
           {item.views.state === "value" ? (
             <>
-              {item.views.hit ? (
-                <Tag tone="success" title="小红书阅读量不少于 5000">
-                  爆款
-                </Tag>
-              ) : null}
+              {review?.summary && <WorkMark summary={review.summary} dimension="reading"/>}
               <span className={c("ops-figure")} title={f.count(item.views.value).title || undefined}>
                 {f.count(item.views.value).text}
               </span>
             </>
           ) : item.views.state === "pending" ? (
             <>
-              {item.views.overdue ? (
+              {item.views.overdue && date === item.businessDate ? (
                 <Tag tone="strong" title="发布已满 7 天仍未填">
                   满 7 天
                 </Tag>
               ) : null}
-              <Tag tone="warning" title="小红书阅读量还没人填，不是 0">
-                待补
-              </Tag>
+              <Tag tone="neutral" title="小红书阅读量未填">待补</Tag>
+              {review?.summary && <WorkMark summary={review.summary} dimension="reading"/>}
             </>
           ) : (
             <Missing title="抖音播放量选填，不判爆款" />
           )}
         </div>
       </td>
+      <td className={c("ops-number")}>
+        <CoverClickRate value={item.coverClickRate} source={item.coverClickRateSource} />
+        {review?.summary && <div><WorkMark summary={review.summary} dimension="cover"/></div>}
+      </td>
+      <td className={c("ops-review-cell")}>
+        {review ? review.summary?.evaluation ? (
+          <WorkMark summary={review.summary} dimension="diagnosis" onClick={() => openDetail(item)}/>
+        ) : review.previous || review.failed ? (
+          <ActionButton size="compact" variant="quiet" onClick={() => openDetail(item)}
+            title={review.previous ? "上次判定 " + humanMoment(review.previous) : undefined}>
+            {review.previous ? "更新中" : "判定暂不可读"}
+          </ActionButton>
+        ) : <span className={c("ops-secondary")}>{review.fetching ? "正在读取判定…" : "待判定"}</span> : <Missing/>}
+      </td>
       <NumberCell value={item.likes} missingTitle={metricMissingTitle(item, "likes")} />
       <NumberCell value={item.collects} missingTitle={metricMissingTitle(item, "collects")} />
       <NumberCell value={item.comments} missingTitle={metricMissingTitle(item, "comments")} />
-      <td className={c("ops-number")}>
-        <CoverClickRate value={item.coverClickRate} source={item.coverClickRateSource} />
-      </td>
       <td>
         {item.account ? (
           <div className={c("ops-stack")}>
@@ -853,9 +917,6 @@ function PublicationRow({
         </div>
       </td>
       <TextCell value={item.body} />
-      <td>
-        <Missing title="选题池上线后指向对应选题" />
-      </td>
       <td className={c("ops-pin-right", "ops-pin-publications-15")}>
         <RowActions reserve={false} iconOnly label={`发布记录「${item.title || "无标题"}」`} actions={item.deleted ? [
           { key: "restore", label: "恢复", icon: "restore", onClick: () => lifecycle(item) },

@@ -1,6 +1,6 @@
 //! Revalidate an exact authorized observation and locator. Keep source keys and raw
 //! bodies inside the service. The separately authorized evidence route gets the slice.
-use crate::{comment_cleaning::clean, research_text::content_hash};
+use crate::{comment_cleaning::clean, content_understanding, research_text::content_hash};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::{PgConnection, Row, postgres::PgRow};
@@ -58,6 +58,22 @@ struct TextLocator {
     quote_digest: String,
     source_table: Option<String>,
     context_version: Option<String>,
+    block_ref: Option<String>,
+}
+
+impl TextLocator {
+    fn matches_kind(&self, kind: &str) -> bool {
+        match kind {
+            "title" | "body" => self.context_version.is_none() && self.block_ref.is_none(),
+            "comment" => self.source_table.is_none() && self.block_ref.is_none(),
+            "transcript" => {
+                self.source_table.is_none()
+                    && self.context_version.is_none()
+                    && self.block_ref.is_some()
+            }
+            _ => false,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -105,10 +121,11 @@ pub(super) async fn recheck_current(
     let Ok(locator) = serde_json::from_value::<TextLocator>(source.locator.clone()) else {
         return Ok(None);
     };
+    if !locator.matches_kind(&source.kind) {
+        return Ok(None);
+    }
     let record = match source.kind.as_str() {
-        "title" | "body"
-            if source.stable_key == source.kind && locator.context_version.is_none() =>
-        {
+        "title" | "body" if source.stable_key == source.kind => {
             let source_table = locator.source_table.as_deref().unwrap_or("content_detail");
             let record = sqlx::query(include_str!("source_text.sql"))
                 .bind(source.content_public_ref)
@@ -119,25 +136,132 @@ pub(super) async fn recheck_current(
                 .await?;
             record.as_ref().map(TextSource::from_row).transpose()?
         }
-        "comment" if locator.source_table.is_none() => comment(conn, source, &locator).await?,
+        "comment" => comment(conn, source, &locator).await?,
+        "transcript" => {
+            let Some(block_ref) = &locator.block_ref else {
+                return Ok(None);
+            };
+            let Some(row) = transcript_block(
+                conn,
+                source.content_public_ref,
+                source.source_ref,
+                block_ref,
+            )
+            .await?
+            else {
+                return Ok(None);
+            };
+            if row.try_get::<&str, _>("slot_key")? != source.stable_key {
+                return Ok(None);
+            }
+            let mut record = TextSource::from_row(&row)?;
+            let time: Option<Value> = row.try_get("block_time")?;
+            record.transcript = Some(TranscriptLocation {
+                block_position: row.try_get("block_position")?,
+                time: time.and_then(|time| {
+                    let start = time["startMs"].as_u64()?;
+                    let end = time["endMs"].as_u64()?;
+                    (start <= end).then_some((start, end))
+                }),
+            });
+            Some(record)
+        }
         _ => return Ok(None),
     };
     let Some(record) = record.filter(|row| content_hash(&row.raw) == source.raw_digest) else {
         return Ok(None);
     };
-    Ok(
-        locate(&record.raw, &locator).map(|(before, quote, after)| VerifiedSource {
+    Ok(locate(&record.raw, &locator).map(|(before, quote, after)| {
+        let mut text = json!({
+            "field":source.kind, "start":locator.start, "end":locator.end,
+            "before":before,"quote":quote,"after":after
+        });
+        if let Some(transcript) = record.transcript {
+            text["block_position"] = json!(transcript.block_position);
+            text["time_start_ms"] = json!(transcript.time.map(|(start, _)| start));
+            text["time_end_ms"] = json!(transcript.time.map(|(_, end)| end));
+        }
+        VerifiedSource {
             observed_at: record.observed_at,
             occurred_at: record.occurred_at,
-            text: Some(json!({
-                "field":source.kind, "start":locator.start, "end":locator.end,
-                "before":before,"quote":quote,"after":after
-            })),
+            text: Some(text),
             image: None,
             context: record.context,
             comment: record.comment,
+        }
+    }))
+}
+
+struct TranscriptLocation {
+    block_position: i64,
+    time: Option<(u64, u64)>,
+}
+
+async fn transcript_block(
+    conn: &mut PgConnection,
+    work: Uuid,
+    reading: Uuid,
+    block_ref: &str,
+) -> sqlx::Result<Option<PgRow>> {
+    sqlx::query(include_str!("source_transcript.sql"))
+        .bind(work)
+        .bind(reading)
+        .bind(block_ref)
+        .fetch_optional(conn)
+        .await
+}
+
+/// A frozen citation identifies a canonical transcript block. Offsets are
+/// Unicode scalars within that block, so repeated words need no fuzzy matching.
+pub(super) async fn transcript_spec(
+    conn: &mut PgConnection,
+    domain: Uuid,
+    work: Uuid,
+    text: &content_understanding::TextSource,
+    start: usize,
+    end: usize,
+) -> sqlx::Result<Option<SourceSpec>> {
+    if text.kind != "transcript" {
+        return Ok(None);
+    }
+    // The canonical reading owner issues block references as work.reading.index.
+    let Some(reading) = text
+        .citation_id
+        .split('.')
+        .nth(1)
+        .and_then(|reference| Uuid::parse_str(reference).ok())
+    else {
+        return Ok(None);
+    };
+    let Some(row) = transcript_block(conn, work, reading, &text.citation_id).await? else {
+        return Ok(None);
+    };
+    let raw: &str = row.try_get("raw_text")?;
+    if raw != text.text
+        || row.try_get::<&str, _>("source_version")? != text.source_version
+        || row.try_get::<Uuid, _>("current_materialization_ref")? != text.source_ref
+    {
+        return Ok(None);
+    }
+    let Some(quote) = span(raw, start, end)
+        .map(|(start, end)| &raw[start..end])
+        .filter(|quote| !quote.trim().is_empty())
+    else {
+        return Ok(None);
+    };
+    let raw_digest = content_hash(raw);
+    Ok(Some(SourceSpec {
+        source_domain_ref: domain,
+        content_public_ref: work,
+        kind: "transcript".into(),
+        stable_key: row.try_get("slot_key")?,
+        source_ref: reading,
+        source_version: observation_version("transcript", reading, &raw_digest),
+        raw_digest,
+        locator: json!({
+            "block_ref":text.citation_id,"start":start,"end":end,"quote_digest":content_hash(quote)
         }),
-    )
+    }))
 }
 
 struct TextSource {
@@ -146,6 +270,7 @@ struct TextSource {
     occurred_at: Option<String>,
     context: Option<Value>,
     comment: Option<CommentIdentity>,
+    transcript: Option<TranscriptLocation>,
 }
 
 impl TextSource {
@@ -156,6 +281,7 @@ impl TextSource {
             occurred_at: row.try_get("occurred_at")?,
             context: None,
             comment: None,
+            transcript: None,
         })
     }
 }
@@ -252,40 +378,13 @@ async fn image(
     }) {
         return Ok(None);
     }
-    let row = sqlx::query(
-        r#"SELECT i.materialization_ref,b.storage_key,b.byte_size,
-             CASE WHEN i.purpose='cover' THEN current.producer_ordinal ELSE i.display_ordinal END AS position,
-             to_char(coalesce(linggan_material_observed_at(obs.observed_at),p.accepted_at) AT TIME ZONE 'UTC',
-                     'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS observed_at
-         FROM insights_image i
-         JOIN linggan_material_media_origin current ON current.slot_key=i.slot_key
-              AND current.source_generation=i.source_generation
-         JOIN linggan_media_observation obs USING(observation_ref)
-         JOIN linggan_runtime_capture_package p ON p.package_ref=current.package_ref
-         JOIN linggan_media_blob b ON b.sha256=i.blob_sha256
-         JOIN linggan_media_materialization original_asset ON original_asset.materialization_ref=$2
-              AND original_asset.blob_sha256=i.blob_sha256
-         JOIN linggan_media_download_attempt original_attempt ON original_attempt.download_attempt_ref=original_asset.download_attempt_ref
-         JOIN linggan_material_media_origin original ON original.observation_ref=original_attempt.media_observation_ref
-              AND original.content_public_ref=i.content_public_ref AND original.slot_key=i.slot_key
-              AND original.purpose=i.purpose
-         WHERE i.content_public_ref=$1 AND i.slot_key=$3
-          AND i.blob_sha256=$4 AND (i.purpose='cover' OR i.display_ordinal>0)
-          AND CASE WHEN i.purpose='cover' THEN original.producer_ordinal=current.producer_ordinal
-                   ELSE original.display_ordinal=i.display_ordinal END
-          AND NOT EXISTS(SELECT FROM linggan_current_material_media_disposition d
-              WHERE d.materialization_ref=$2 AND d.state='WITHDRAWN_OR_RESTRICTED')
-          AND NOT EXISTS(SELECT FROM linggan_material_media_origin o
-              JOIN linggan_runtime_record_disposition a USING(package_ref,record_ordinal)
-              WHERE o.content_public_ref=i.content_public_ref AND o.slot_key=i.slot_key
-               AND o.source_generation>i.source_generation AND a.disposition='accepted_for_media_identity')"#,
-    )
-    .bind(source.content_public_ref)
-    .bind(source.source_ref)
-    .bind(&source.stable_key)
-    .bind(&source.raw_digest)
-    .fetch_optional(conn)
-    .await?;
+    let row = sqlx::query(include_str!("source_image.sql"))
+        .bind(source.content_public_ref)
+        .bind(source.source_ref)
+        .bind(&source.stable_key)
+        .bind(&source.raw_digest)
+        .fetch_optional(conn)
+        .await?;
     let Some(row) = row else {
         return Ok(None);
     };
@@ -311,17 +410,22 @@ async fn image(
     }))
 }
 
-fn locate<'a>(raw: &'a str, locator: &TextLocator) -> Option<(&'a str, &'a str, &'a str)> {
-    if locator.start >= locator.end {
+fn span(raw: &str, start: usize, end: usize) -> Option<(usize, usize)> {
+    if start >= end {
         return None;
     }
     let mut offsets = raw
         .char_indices()
         .map(|(index, _)| index)
         .chain([raw.len()]);
-    let start = offsets.nth(locator.start)?;
-    let end = offsets.nth(locator.end - locator.start - 1)?;
-    let quote = raw.get(start..end)?;
+    let byte_start = offsets.nth(start)?;
+    let byte_end = offsets.nth(end - start - 1)?;
+    Some((byte_start, byte_end))
+}
+
+fn locate<'a>(raw: &'a str, locator: &TextLocator) -> Option<(&'a str, &'a str, &'a str)> {
+    let (start, end) = span(raw, locator.start, locator.end)?;
+    let quote = &raw[start..end];
     if quote.trim().is_empty() || content_hash(quote) != locator.quote_digest {
         return None;
     }
@@ -340,6 +444,11 @@ fn locate<'a>(raw: &'a str, locator: &TextLocator) -> Option<(&'a str, &'a str, 
     Some((&before[left..], quote, &after[..right]))
 }
 
+pub(super) fn preview_locator_matches(kind: &str, text: &str, locator: &Value) -> bool {
+    serde_json::from_value::<TextLocator>(locator.clone())
+        .is_ok_and(|loc| loc.matches_kind(kind) && locate(text, &loc).is_some())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -352,6 +461,7 @@ mod tests {
             quote_digest: content_hash("先停"),
             source_table: None,
             context_version: None,
+            block_ref: None,
         };
         assert_eq!(locate("他🙂先停了", &locator), Some(("他🙂", "先停", "了")));
         assert_eq!(locate("他🙂先走了", &locator), None);

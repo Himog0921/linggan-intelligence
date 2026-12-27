@@ -1,3 +1,4 @@
+import { CorpusMark } from './CorpusJudgment';
 import { useId, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import { GEOMETRY_SHAPES, coverGeometryKind, coverKindLabel, type GeometryKind } from './coverGeometry';
 import { MediaImage } from './Media';
@@ -131,6 +132,7 @@ export function CoverCard({ item, ordinal, selected, tabStop, canCheck, checked,
           </div>
           <Engagement engagement={item.display.engagement} />
           <div className={styles.facts}>
+            <CorpusMark item={item}/>
             <span className={styles.status}>
               {compactAvailability(lines)}
               <span className={styles.tooltip} aria-hidden="true">

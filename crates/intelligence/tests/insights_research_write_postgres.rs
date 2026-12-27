@@ -850,6 +850,7 @@ async fn judgment_keeps_counterevidence_and_requires_review_for_restore() {
     judgment.previous_revision_ref = Some(initial);
     judgment.payload["previous_revision_ref"] = json!(initial);
     judgment.payload["change_kind"] = json!("narrow");
+    judgment.payload["as_of"] = json!("2026-10-23");
     judgment.payload["counter_refs"] = json!([counter]);
     judgment.payload["claim"] = json!("托管改为家长在家辅导同时出现，只登记辅导人和地点变化");
     judgment.payload["scope"]["conditions"] = json!(["家长接手", "在家辅导"]);
@@ -861,13 +862,36 @@ async fn judgment_keeps_counterevidence_and_requires_review_for_restore() {
     let mut oppose = edge("claim", "proof", counter);
     oppose.role = "counter".into();
     judgment.dependencies.push(oppose);
+    judgment.event_key = "no-automatic-promotion".into();
+    judgment.payload["review_state"] = json!("pending");
+    assert!(matches!(
+        accept_revision(&t.db, &judgment).await.unwrap(),
+        WriteOutcome::Rejected(_)
+    ));
+    assert_eq!(t.current(judgment.object_ref).await.0, initial);
+    judgment.event_key = "judge-narrow".into();
+    judgment.payload["review_state"] = json!("confirmed");
     let narrowed = t.accept(&judgment).await;
+    let prior: Value =
+        sqlx::query_scalar("SELECT payload FROM insights_research_revision WHERE revision_ref=$1")
+            .bind(initial)
+            .fetch_one(t.db.pool())
+            .await
+            .unwrap();
+    assert_eq!(prior["as_of"], "2026-10-22");
+    assert_eq!(prior["scope"]["sample_range"], "合成样本");
+    assert_eq!(prior["claim"], "仅在当前作业材料中分开两个步骤");
     let (_, _, narrowed_payload) = t.current(judgment.object_ref).await;
     assert_eq!(
         narrowed_payload["scope"]["conditions"],
         json!(["家长接手", "在家辅导"])
     );
     assert_eq!(narrowed_payload["counter_refs"], json!([counter]));
+    assert_eq!(narrowed_payload["as_of"], "2026-10-23");
+    assert_eq!(
+        narrowed_payload["previous_revision_ref"],
+        initial.to_string()
+    );
     judgment.event_key = "judge-narrow-duplicate".into();
     judgment.previous_revision_ref = Some(narrowed);
     judgment.payload["previous_revision_ref"] = json!(narrowed);

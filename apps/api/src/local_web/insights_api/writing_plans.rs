@@ -2,10 +2,13 @@
 use super::{Failure, Reply, Viewer, research::response};
 use axum::{
     Extension, Json, Router,
-    extract::{Path, Query},
+    extract::{Path, Query, rejection::JsonRejection},
+    http::StatusCode,
+    response::IntoResponse,
     routing::get,
 };
-use linggan_intelligence::insights::research::writing_plans;
+use linggan_intelligence::insights::research::{read::ReadError, writing_plans};
+use serde_json::json;
 use uuid::Uuid;
 
 fn writing_response(value: impl serde::Serialize) -> Reply {
@@ -18,6 +21,64 @@ fn writing_response(value: impl serde::Serialize) -> Reply {
         )
     })?;
     response(value)
+}
+
+// Marks a sanitized writing error that already follows the public contract.
+#[derive(Clone, Copy)]
+pub(super) struct BindingErrorResponse;
+
+fn saved(value: Result<writing_plans::Detail, ReadError>) -> Reply {
+    let (status, code, message, details) = match value {
+        Ok(detail) => return writing_response(detail),
+        Err(ReadError::InvalidMaterialBinding {
+            material_id,
+            index,
+            field,
+        }) => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid_material_binding",
+            "写案材料的来源、用途或关联内容无效。",
+            json!({ "material_id": material_id, "index": index, "field": field }),
+        ),
+        Err(ReadError::WritingVersionChanged { current_revision }) => (
+            StatusCode::CONFLICT,
+            "version_changed",
+            "写案已有更新，请查看最新版本后再保存。",
+            json!({ "current_revision": current_revision }),
+        ),
+        Err(ReadError::Invalid) => {
+            return Err(Failure(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "invalid_writing_plan",
+                "请检查写案题名、材料、段落、备注和画布位置。",
+            ));
+        }
+        Err(error) => return Err(error.into()),
+    };
+    let mut response = (
+        status,
+        Json(json!({
+            "code": code, "message": message, "retryable": false,
+            "request_ref": Uuid::new_v4(), "details": details,
+        })),
+    )
+        .into_response();
+    response.headers_mut().insert(
+        axum::http::header::CACHE_CONTROL,
+        axum::http::HeaderValue::from_static("private, no-store"),
+    );
+    response.extensions_mut().insert(BindingErrorResponse);
+    Ok(response)
+}
+
+fn input<T>(value: Result<Json<T>, JsonRejection>) -> Result<T, Failure> {
+    value.map(|Json(value)| value).map_err(|error| {
+        Failure(
+            error.status(),
+            "invalid_writing_plan",
+            "请检查写案文档和材料关联。",
+        )
+    })
 }
 
 pub(super) fn routes() -> Router<super::LocalWebState> {
@@ -35,9 +96,9 @@ async fn list(
 
 async fn create(
     Extension(viewer): Extension<Viewer>,
-    Json(input): Json<writing_plans::Create>,
+    payload: Result<Json<writing_plans::Create>, JsonRejection>,
 ) -> Reply {
-    writing_response(writing_plans::create(&viewer, input).await?)
+    saved(writing_plans::create(&viewer, input(payload)?).await)
 }
 
 async fn read(Extension(viewer): Extension<Viewer>, Path(id): Path<Uuid>) -> Reply {
@@ -47,7 +108,7 @@ async fn read(Extension(viewer): Extension<Viewer>, Path(id): Path<Uuid>) -> Rep
 async fn save(
     Extension(viewer): Extension<Viewer>,
     Path(id): Path<Uuid>,
-    Json(input): Json<writing_plans::Save>,
+    payload: Result<Json<writing_plans::Save>, JsonRejection>,
 ) -> Reply {
-    writing_response(writing_plans::put(&viewer, id, input).await?)
+    saved(writing_plans::put(&viewer, id, input(payload)?).await)
 }

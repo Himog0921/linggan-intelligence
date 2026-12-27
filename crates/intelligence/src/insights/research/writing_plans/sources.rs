@@ -1,6 +1,7 @@
 use super::{
     Resolved,
-    document::{Document, Source},
+    document::Source,
+    pins::{Bindings, ExpressionPin},
 };
 use crate::insights::{
     discovery::Viewer,
@@ -10,7 +11,7 @@ use crate::insights::{
     },
 };
 use serde_json::{Value, json};
-use sqlx::{PgConnection, Row};
+use sqlx::{PgConnection, Row, postgres::PgRow};
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
@@ -35,9 +36,10 @@ pub(super) async fn resolve(
     conn: &mut PgConnection,
     viewer: &Viewer,
     domain: Uuid,
-    doc: &Document,
-    previous: Option<&Document>,
+    bindings: Bindings<'_>,
+    previous: Option<Bindings<'_>>,
 ) -> Result<Vec<Resolved>> {
+    let doc = bindings.document;
     let mut sources: Vec<_> = doc
         .materials
         .iter()
@@ -49,7 +51,17 @@ pub(super) async fn resolve(
             Source::Work {
                 profile_ref,
                 evaluation_ref,
-            } => work(conn, viewer, domain, *profile_ref, *evaluation_ref).await?,
+            } => {
+                work(
+                    conn,
+                    viewer,
+                    domain,
+                    *profile_ref,
+                    *evaluation_ref,
+                    bindings.find(material.id),
+                )
+                .await?
+            }
             Source::ReaderQuote {
                 material_ref,
                 revision_ref,
@@ -85,7 +97,7 @@ pub(super) async fn resolve(
         let pins: Vec<_> = items.iter().map(|(_, pin)| pin.clone()).collect();
         let existing: Vec<_> = previous
             .into_iter()
-            .flat_map(|doc| &doc.materials)
+            .flat_map(|old| &old.document.materials)
             .filter_map(|material| material.source.pin())
             .filter_map(|(old_topic, pin)| (old_topic == topic).then_some(pin))
             .collect();
@@ -113,6 +125,15 @@ pub(super) async fn resolve(
             sources[index] = resolved;
         }
     }
+    add_fragment_titles(conn, &mut sources, fragment_profiles).await?;
+    Ok(sources)
+}
+
+async fn add_fragment_titles(
+    conn: &mut PgConnection,
+    sources: &mut [Resolved],
+    fragment_profiles: Vec<(usize, Uuid)>,
+) -> Result<()> {
     if !fragment_profiles.is_empty() {
         let profiles: Vec<_> = fragment_profiles
             .iter()
@@ -130,7 +151,7 @@ pub(super) async fn resolve(
             sources[index].title = titles.get(&profile).cloned();
         }
     }
-    Ok(sources)
+    Ok(())
 }
 
 async fn work(
@@ -139,18 +160,107 @@ async fn work(
     domain: Uuid,
     profile: Uuid,
     evaluation: Uuid,
+    pin: Option<&ExpressionPin>,
 ) -> Result<Option<Resolved>> {
+    let row = work_row(conn, viewer, profile, evaluation).await?;
+    let Some(work) = row else {
+        return Ok(None);
+    };
+    let current_evaluation: Uuid = work.try_get("evaluation_ref")?;
+    let current_original = || Resolved {
+        profile_ref: Some(profile),
+        current_evaluation_ref: Some(current_evaluation),
+        ..Resolved::hidden(Uuid::nil())
+    };
+    if work
+        .try_get::<Option<Uuid>, _>("pinned_evaluation_ref")?
+        .is_none()
+    {
+        return Ok(Some(current_original()));
+    }
+    let source_kind: &str = work.try_get("source_kind")?;
+    let mut resolved = Resolved::available(Uuid::nil(), Some(profile));
+    resolved.expression_only = work.try_get::<Uuid, _>("domain_ref")? != domain
+        || source_kind == "own_publication"
+        || work.try_get::<Option<&str>, _>("role")? == Some("reference")
+        || work.try_get::<Option<&str>, _>("purpose")? == Some("expression");
+    resolved.title = work.try_get("title")?;
+    resolved.current_evaluation_ref =
+        (current_evaluation != evaluation).then_some(current_evaluation);
+    if resolved.expression_only {
+        resolved.limits = Some("只借鉴表达，不作为本领域的事实依据。".into());
+    }
+    if let Some(pin) = pin {
+        let Some(fragment) = optional(
+            read::writing_expression(
+                conn,
+                viewer,
+                profile,
+                pin.revision_ref,
+                &pin.fragment_key,
+                resolved.expression_only,
+            )
+            .await,
+        )?
+        .flatten() else {
+            return Ok(Some(current_original()));
+        };
+        resolved.editorial_use = Some(fragment.editorial_use);
+        if let Some(limits) = fragment.limits {
+            resolved.limits = Some(
+                resolved
+                    .limits
+                    .map_or_else(|| limits.clone(), |current| format!("{current}{limits}")),
+            );
+        }
+        resolved.expression_asset = fragment.asset;
+        resolved.evidence = fragment.evidence;
+        if let Some((revision_ref, action)) = fragment.newer {
+            resolved.newer_expression_pin = Some(ExpressionPin {
+                revision_ref,
+                ..pin.clone()
+            });
+            resolved.newer_editorial_use = Some(action);
+        }
+    } else {
+        if !resolved.expression_only {
+            resolved.text = work.try_get("body")?;
+        }
+        if source_kind == "external_material" {
+            resolved.editorial_use = optional(
+                read::writing_hint(conn, viewer, profile, evaluation, resolved.expression_only)
+                    .await,
+            )?
+            .flatten();
+        }
+    }
+    Ok(Some(resolved))
+}
+
+async fn work_row(
+    conn: &mut PgConnection,
+    viewer: &Viewer,
+    profile: Uuid,
+    evaluation: Uuid,
+) -> sqlx::Result<Option<PgRow>> {
     let now: String = sqlx::query_scalar("SELECT scope_001_now()::text")
         .fetch_one(&mut *conn)
         .await?;
-    let row = sqlx::query(concat!(
+    sqlx::query(concat!(
         include_str!("../../scope.sql"),
-        "SELECT f.domain_ref,f.source_kind,f.role,policy.purpose,reading.title,left(reading.body,620) AS body
+        "SELECT f.domain_ref,f.source_kind,f.role,f.evaluation_ref,policy.purpose,
+                pinned.evaluation_ref AS pinned_evaluation_ref,reading.title,
+                CASE WHEN pinned.evaluation_ref=f.evaluation_ref OR original.body_text=reading.body
+                     THEN left(reading.body,620) END AS body
          FROM filtered f
-         LEFT JOIN insights_reading reading USING(profile_ref)
+         LEFT JOIN insights_semantic_evaluation pinned ON pinned.evaluation_ref=$7
+               AND pinned.profile_ref=f.profile_ref AND pinned.computed_at<=$5::timestamptz
+         LEFT JOIN insights_reading reading ON reading.profile_ref=f.profile_ref
+         LEFT JOIN linggan_material_content_detail original
+               ON f.source_kind='external_material' AND original.content_public_ref=f.subject_ref
+              AND original.material_ref=(pinned.facts->>'detail_ref')::uuid
          LEFT JOIN LATERAL (SELECT p.purpose FROM insights_research_policy_revision p
-             WHERE p.domain_ref=f.domain_ref ORDER BY p.revision DESC LIMIT 1) policy ON true
-         WHERE f.evaluation_ref=$7",
+             WHERE p.domain_ref=f.domain_ref ORDER BY p.revision DESC LIMIT 1) policy ON true",
     ))
     .bind(viewer.member)
     .bind(viewer.members.as_deref())
@@ -160,29 +270,7 @@ async fn work(
     .bind(profile)
     .bind(evaluation)
     .fetch_optional(&mut *conn)
-    .await?;
-    let Some(work) = row else {
-        return Ok(None);
-    };
-    let source_kind: &str = work.try_get("source_kind")?;
-    let mut resolved = Resolved::available(Uuid::nil(), Some(profile));
-    resolved.expression_only = work.try_get::<Uuid, _>("domain_ref")? != domain
-        || source_kind == "own_publication"
-        || work.try_get::<Option<&str>, _>("role")? == Some("reference")
-        || work.try_get::<Option<&str>, _>("purpose")? == Some("expression");
-    resolved.title = work.try_get("title")?;
-    if resolved.expression_only {
-        resolved.limits = Some("只借鉴表达，不作为本领域的事实依据。".into());
-    } else {
-        resolved.text = work.try_get("body")?;
-    }
-    if source_kind == "external_material" {
-        resolved.editorial_use = optional(
-            read::writing_hint(conn, viewer, profile, evaluation, resolved.expression_only).await,
-        )?
-        .flatten();
-    }
-    Ok(Some(resolved))
+    .await
 }
 
 async fn quote(

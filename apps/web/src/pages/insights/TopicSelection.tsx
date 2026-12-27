@@ -13,7 +13,7 @@ import {
 import { topicCanStart, type TopicDetail } from './topicsApi';
 import type { Picked } from '../writing/api';
 import { WritingEntryContext } from './writingEntryContext';
-import { PickWritingSource, WritingNavigation } from './WritingEntry';
+import { PickWritingSource, TakeWritingGroup, WritingNavigation } from './WritingEntry';
 import s from './TopicBrowser.module.css';
 
 const slots = {
@@ -204,11 +204,9 @@ function SelectionEditor({ topic, member, openSource, onLost }: Props) {
       {writing && writing.targetDomain === topic.domain && startable && <>
         <section className={s.openWriting} aria-label="开案材料">
           <p>已选 {parts.length} 项，可带入 {picked.length} 项。</p>
+          <TakeWritingGroup items={picked} title={topic.decision.slice(0, 200)}
+            unavailableLabels={parts.filter(part => !included.includes(part)).map(part => part.title)}/>
           {picked.length > 0 && <>
-            <ActionButton variant="ink" busy={writing.busy}
-              onClick={() => void writing.enter(topic.decision.slice(0, 200), undefined, picked)}>
-              用这 {picked.length} 项开新写案
-            </ActionButton>
             <details className={s.subsection}>
               <summary>预览将带入的材料</summary>
               <ol>{included.map(part => <li key={part.item.revision_ref + part.item.fragment_key}>

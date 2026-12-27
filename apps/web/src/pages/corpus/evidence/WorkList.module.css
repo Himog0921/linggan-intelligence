@@ -525,3 +525,18 @@
 /* The material group is one keyboard target; its focus outline stays clear of the value-cell clip. */
 .info .materialsCell { overflow:visible; }
 .row[data-checked='true'] .info dt { color:var(--lgi-muted); }
+
+.title {
+  display: flex;
+  align-items: center;
+  gap: var(--lgi-space-2);
+}
+.title > :not(.titleButton, .heading) { flex-shrink: 0; }
+.title .titleButton { min-width: 0; }
+
+.heading {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font: inherit;
+}
