@@ -507,13 +507,16 @@ test('standard detail collects twelve identified rows when the page omits thread
   const rows = Array.from({ length: 12 }, (_, index) => ({
     dataset: { commentId: `root-${index + 1}` }, innerText: `合成评论 ${index + 1}`,
     matches: (selector) => selector === '.comment-item:not(.comment-item-sub)',
+    getBoundingClientRect: () => ({ width: 300, height: 20 }),
     closest: () => null, querySelector: () => null, querySelectorAll: () => [], getAttribute: () => null,
   }));
+  const hidden = { ...rows[0], dataset: { commentId: 'hidden' },
+    getBoundingClientRect: () => ({ width: 0, height: 0 }) };
   const container = {
     innerText: '共 12 条评论',
     getBoundingClientRect: () => ({ width: 300, height: 300 }),
     querySelector: () => null,
-    querySelectorAll: (selector) => ['.parent-comment, .comment-item', '.comment-item:not(.comment-item-sub)'].includes(selector) ? rows : [],
+    querySelectorAll: (selector) => ['.parent-comment, .comment-item', '.comment-item:not(.comment-item-sub)'].includes(selector) ? [...rows, hidden] : [],
   };
   globalThis.window = {
     location: { href: 'https://www.xiaohongshu.com/explore/flat12', pathname: '/explore/flat12' },

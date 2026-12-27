@@ -38,7 +38,10 @@ async function check() {
     const pages = new Map([
       [xhsUrl, `<div class="feeds-container">${xhsCards}</div>`],
       [xhsProfileUrl, `<div id="userPostedFeeds">${xhsCards}</div>`],
-      [xhsCommentUrl, `<div class="note-container"><div class="comments-container">共 12 条评论${xhsComments}</div></div>`],
+      [xhsCommentUrl, `<div class="note-container"><div class="comments-container">共 12 条评论${xhsComments}
+        <div class="comment-item" data-comment-id="hidden" hidden><span class="note-text">隐藏样本</span></div>
+        <div class="end-container">- THE END -</div>
+      </div></div>`],
       [douyinUrl, `<span>综合</span><div id="waterFallScrollContainer">${douyinCards}</div>`],
     ]);
     await ctx.route(/^https?:/, (route) => {
@@ -142,7 +145,7 @@ async function check() {
     const commentResult = await sidePanel.evaluate(async (url) => {
       const [tab] = await chrome.tabs.query({ url });
       return chrome.tabs.sendMessage(tab.id, {
-        action: 'lingganCollectCurrentComments', maxTotal: 12, triggerSource: 'popup_manual',
+        action: 'lingganCollectCurrentComments', maxTotal: 30, triggerSource: 'popup_manual',
       });
     }, xhsCommentUrl);
     assert.equal(commentResult.success, true, JSON.stringify(commentResult));

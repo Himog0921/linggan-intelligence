@@ -8,7 +8,7 @@ import { BATCH_CONFIG, COMMENT_DEPTH_MODE } from '../../shared/constants.js';
 import { reportProgress, sendToBackground } from '../../shared/messaging.js';
 import { LINGGAN_RUNTIME_ACTION } from '../../linggan/runtimeActions.js';
 import { detectCaptcha, waitForPageSettle } from './antiDetect.js';
-import { getActiveCommentsContext, isRiskControlPage } from './batchShared.js';
+import { getActiveCommentsContext, isElementVisible, isRiskControlPage } from './batchShared.js';
 import { createCollectorEvidence, createCollectorQualityMeta, joinRawDomText } from '../../shared/collectorMetadata.js';
 import { emitCollectorReceipt } from '../../runtime/collectorReceiptSink.js';
 import { buildXhsCommentCollectionReceipt } from './captureReceipt.js';
@@ -1879,7 +1879,8 @@ function findMainCommentItem(parent) {
 function commentThreadRoots(container) {
   const wrapped = Array.from(container.querySelectorAll('.parent-comment'));
   const direct = Array.from(container.querySelectorAll(MAIN_COMMENT_ROW)).filter(row =>
-    !row.closest('.parent-comment') && !row.parentElement?.closest('.comment-item') && readDomCommentId(row));
+    !row.closest('.parent-comment') && !row.parentElement?.closest('.comment-item')
+    && readDomCommentId(row) && isElementVisible(row));
   return [...wrapped, ...direct];
 }
 
