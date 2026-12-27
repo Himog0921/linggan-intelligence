@@ -9,8 +9,9 @@ export const list = <V,>(value: V[] | null | undefined): V[] =>
   Array.isArray(value) ? value : [];
 export const known = (value: unknown): value is number =>
   typeof value === "number" && Number.isFinite(value);
+const chineseNumber = new Intl.NumberFormat("zh-CN");
 export const number = (value: unknown) =>
-  known(value) ? value.toLocaleString("zh-CN") : "—";
+  known(value) ? chineseNumber.format(value) : "—";
 export const pct = (n: unknown, d: unknown) =>
   known(n) && known(d) && d > 0 ? `${((100 * n) / d).toFixed(1)}%` : "—";
 export const normalizeSearch = (text: unknown) =>

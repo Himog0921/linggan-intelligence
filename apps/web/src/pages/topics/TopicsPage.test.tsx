@@ -374,8 +374,10 @@ describe("Topic React interaction and lifetime", () => {
     page();
     const cover = await screen.findByRole("img", { name: "合成材料 0的已取得封面" });
     expect(cover).toHaveAttribute("src", expect.stringContaining("/api/local/derivative/proof-thumbnail"));
+    expect(cover).toHaveAttribute("loading", "eager");
     fireEvent.error(cover);
     expect(cover).toHaveAttribute("src", expect.stringContaining("/api/local/media/proof-original"));
+    expect(cover).toHaveAttribute("loading", "lazy");
     fireEvent.error(cover);
     expect(cover).not.toBeInTheDocument();
     expect(screen.getByText("封面读取失败", { exact: true })).toBeInTheDocument();

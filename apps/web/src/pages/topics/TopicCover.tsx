@@ -1,20 +1,10 @@
 import { useState, type ReactNode } from "react";
 import { esc, title } from "./topicModel";
 import type { Work } from "./types";
+import { coverAssetUrl } from "./thumbnail";
 
-function coverAssetUrl(value: unknown) {
-  if (typeof value !== "string") return null;
-  try {
-    const url = new URL(value, location.origin);
-    if (url.origin === location.origin &&
-      ["/api/local/media/", "/api/local/derivative/"].some(prefix => url.pathname.startsWith(prefix))) return url.href;
-  } catch {
-    // Invalid media handles are unavailable.
-  }
-  return null;
-}
-
-function TopicCoverImage({ original, thumbnail, label, fallback }: {
+function TopicCoverImage({ original, thumbnail, label, fallback, firstPage }: {
+  firstPage: boolean;
   original: string | null;
   thumbnail: string | null;
   label: string;
@@ -25,16 +15,17 @@ function TopicCoverImage({ original, thumbnail, label, fallback }: {
   const src = failedThumbnail ? original : thumbnail ?? original;
   if (failed) return <span>封面读取失败</span>;
   if (!src) return fallback;
-  return <img src={src} loading="lazy" alt={label} onError={() => {
+  const immediate = firstPage && thumbnail && !failedThumbnail;
+  return <img src={src} loading={immediate ? "eager" : "lazy"} alt={label} onError={() => {
     if (!failedThumbnail && original && thumbnail && original !== thumbnail) setFailedThumbnail(true);
     else setFailed(true);
   }} />;
 }
 
-export function TopicCover({ work, fallback }: { work: Work; fallback: ReactNode }) {
+export function TopicCover({ work, fallback, firstPage = false }: { work: Work; fallback: ReactNode; firstPage?: boolean }) {
   const original = coverAssetUrl(work.media?.cover?.localAssetUrl);
   const thumbnail = coverAssetUrl(work.media?.cover?.thumbnailUrl);
   return <TopicCoverImage key={JSON.stringify([original, thumbnail])}
-    original={original} thumbnail={thumbnail}
+    original={original} thumbnail={thumbnail} firstPage={firstPage}
     label={String(esc(title(work)) ?? "") + "的已取得封面"} fallback={fallback} />;
 }

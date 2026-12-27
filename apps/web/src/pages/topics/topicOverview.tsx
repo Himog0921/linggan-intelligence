@@ -246,7 +246,7 @@ export function createTopicOverview(context: TopicOverviewContext) {
             <span>{"分享"}</span>
             <span>{"操作"}</span>
           </div>
-          {ns.map((w) => {
+          {ns.map((w, index) => {
             const high = isHighWork(w);
             return (
                 <article className={cls("lgi-tm-evidence-row")} key={w.workRef}>
@@ -257,7 +257,7 @@ export function createTopicOverview(context: TopicOverviewContext) {
                     data-id={esc(w.workRef)}
                     aria-label={"打开" + String(esc(title(w)) ?? "")}
                   >
-                    <TopicCover work={w} fallback={<span>封面<br />未载入</span>} />
+                    <TopicCover work={w} firstPage={index < 12 && context.state.view === "overview" && context.state.tab === "content"} fallback={<span>封面<br />未载入</span>} />
                   </button>
                   <div className={cls("lgi-tm-evidence-copy")}>
                     <h3 title={esc(title(w))}>
@@ -663,20 +663,23 @@ export function createTopicOverview(context: TopicOverviewContext) {
   }
   /** Topic tree: single-line names on one grid (toggle · name · count); a level indents by one toggle width. */
   function tree() {
-    const topics = list(context.snapshot?.topics).filter(
-        (t) => t.lifecycleState !== "superseded",
-      ),
-      roots = topics.filter(
-        (t) =>
-          !t.parentTopicRef ||
-          !topics.some((x) => x.topicRef === t.parentTopicRef),
-      );
+    const topics = list(context.snapshot?.topics).filter((t) => t.lifecycleState !== "superseded");
+    // Share the ordered children between the search, desktop and mobile trees.
+    const ids = new Set(topics.map((t) => t.topicRef));
+    const childrenByParent = new Map<string, T.Topic[]>();
+    for (const t of topics) {
+      if (t.parentTopicRef == null) continue;
+      const children = childrenByParent.get(t.parentTopicRef);
+      if (children) children.push(t);
+      else childrenByParent.set(t.parentTopicRef, [t]);
+    }
+    const roots = topics.filter((t) => !t.parentTopicRef || !ids.has(t.parentTopicRef));
     const q = normalizeSearch(context.treeQuery);
     const hit = (t: T.Topic) => !q || normalizeSearch(t.displayName).includes(q);
     const subtreeHit = (t: T.Topic, trail = new Set<string>()): boolean => {
       if (trail.has(t.topicRef)) return false;
       const next = new Set(trail).add(t.topicRef);
-      return hit(t) || topics.some((c) => c.parentTopicRef === t.topicRef && subtreeHit(c, next));
+      return hit(t) || Boolean(childrenByParent.get(t.topicRef)?.some((c) => subtreeHit(c, next)));
     };
     const highlight = (name: string): ReactNode => {
       if (!q) return esc(name);
@@ -688,7 +691,7 @@ export function createTopicOverview(context: TopicOverviewContext) {
       if (trail.has(t.topicRef) || (q && !subtreeHit(t))) return "";
       const next = new Set(trail);
       next.add(t.topicRef);
-      const children = topics.filter((c) => c.parentTopicRef === t.topicRef),
+      const children = childrenByParent.get(t.topicRef) ?? [],
         expanded = Boolean(q) || !list(context.state.collapsed).includes(t.topicRef),
         parent = context.topic(t.parentTopicRef);
       const peek = [
@@ -774,18 +777,15 @@ export function createTopicOverview(context: TopicOverviewContext) {
           </option>
         </>,
       );
-      topics
-        .filter((c) => c.parentTopicRef === t.topicRef)
-        .forEach((c) => optionBranch(c, next));
+      childrenByParent.get(t.topicRef)?.forEach((c) => optionBranch(c, next));
     }
     roots.forEach((t) => optionBranch(t));
     const current = roots.filter((t) => !legacyConcept(t));
     const visible = current.filter((t) => !q || subtreeHit(t));
-    const parentRefs = new Set(topics.map((t) => t.parentTopicRef));
-    const groups = visible.filter((t) => parentRefs.has(t.topicRef));
-    const singles = visible.filter((t) => !parentRefs.has(t.topicRef));
+    const groups = visible.filter((t) => childrenByParent.has(t.topicRef));
+    const singles = visible.filter((t) => !childrenByParent.has(t.topicRef));
     const legacy = roots.filter(legacyConcept).filter((t) => !q || subtreeHit(t));
-    const hasParents = topics.some((t) => topics.some((c) => c.parentTopicRef === t.topicRef));
+    const hasParents = topics.some((t) => childrenByParent.has(t.topicRef));
     return (
       <>
         <label className={cls("lgi-tm-mobile-tree-picker lgi-tm-control")}>

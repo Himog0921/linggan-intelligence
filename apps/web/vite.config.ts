@@ -60,12 +60,37 @@ function cliHandbook(): Plugin {
 // 需要时显式设置 LINGGAN_WEB_DEV_API_ORIGIN（例如隔离测试库上起的候选服务）。
 const devApiOrigin = process.env.LINGGAN_WEB_DEV_API_ORIGIN?.trim();
 
+// This small transport module is already fetched by the app. Running its own
+// script tag earlier reuses the browser module instance and keeps the CSP intact.
+function earlyTopicRead(): Plugin {
+  return {
+    name: 'linggan-early-topic-read',
+    apply: 'build',
+    transformIndexHtml(_html, context) {
+      const chunk = Object.values(context.bundle ?? {}).find(
+        file => file.type === 'chunk' && file.name === 'topic-entry',
+      );
+      if (!chunk || chunk.type !== 'chunk' || chunk.imports.length) throw new Error('图谱启动模块须独立构建');
+      return [{ tag: 'script', attrs: { type: 'module', crossorigin: true, src: '/ui-assets/' + chunk.fileName }, injectTo: 'head-prepend' }];
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), buildInfo(), cliHandbook()],
+  plugins: [react(), buildInfo(), cliHandbook(), earlyTopicRead()],
   base: '/ui-assets/',
   // Frozen legacy Collection geometry keeps the existing DOM classes during the React port.
   css: { modules: { globalModulePaths: [/CollectionSurface\.module\.css$/] } },
   build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            { name: 'topic-entry', test: /\/src\/(?:shared\/(?:api|decode)|pages\/topics\/(?:topicEntry|startup)|app\/pages)\.ts$/ },
+          ],
+        },
+      },
+    },
     outDir: 'dist',
     assetsDir: '',
     emptyOutDir: true,
