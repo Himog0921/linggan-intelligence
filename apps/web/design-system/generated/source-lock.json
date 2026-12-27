@@ -1,5 +1,5 @@
 {
-  "fingerprint": "0863c2dc0fa33cbbea46c39efe79942ac7ba53ccc15d8f615d0a0d2380e48489",
+  "fingerprint": "9af5296028cb8c75187ace9282eb62b74eb122ff5c8132efff894ab395e24ce6",
   "inputs": [
     {
       "path": "apps/web/design-system/compositionReview/CompositionReview.jsx",
@@ -251,7 +251,7 @@
     },
     {
       "path": "apps/web/src/pages/collection/management/RuntimeManagementDialog.tsx",
-      "sha256": "e60c8cca34acc4d28183375d6ec9ac8c970d75fef106bfc5207373363b6b7e4f"
+      "sha256": "f082623a83d85a62f7297871a7dfeef7456888d6ff640e0c0154c185686616f9"
     },
     {
       "path": "apps/web/src/pages/collection/management/RuntimePage.tsx",
