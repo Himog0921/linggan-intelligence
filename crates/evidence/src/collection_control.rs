@@ -1037,30 +1037,13 @@ pub async fn read_station_dispatch_checks(
             let required = required_capabilities_for(kind, lane, material, false, false, false);
             for station in stations {
                 let reason_code = lane_block.or_else(|| {
-                    let Some(candidate) = candidates.get(&station.station_ref) else {
-                        return Some(
-                            if station.active_plugin_version.is_none() {
-                                CapacityReasonCode::StationUnavailable
-                            } else if platform == "douyin" {
-                                CapacityReasonCode::CapabilityMissing
-                            } else {
-                                CapacityReasonCode::CapacityUnknown
-                            }
-                            .as_str(),
-                        );
-                    };
-                    if let Some((code, _)) = candidate_block_reason(
-                        candidate,
+                    station_dispatch_block_reason(
+                        station,
+                        platform,
+                        candidates.get(&station.station_ref),
                         &required,
-                        candidate
-                            .bound_account_ref
-                            .or(candidate.observed_account_ref),
-                        true,
-                    ) {
-                        return Some(code.as_str());
-                    }
-                    (station.daily_notes_used >= i64::from(candidate.daily_work_quota))
-                        .then_some(CapacityReasonCode::StationDailyBudgetReached.as_str())
+                    )
+                    .map(CapacityReasonCode::as_str)
                 });
                 checks
                     .entry(station.station_ref)
@@ -1075,6 +1058,33 @@ pub async fn read_station_dispatch_checks(
     }
     transaction.rollback().await?;
     Ok(checks)
+}
+
+fn station_dispatch_block_reason(
+    station: &crate::StationOverview,
+    platform: &str,
+    candidate: Option<&CapacityCandidate>,
+    required_capabilities: &[&str],
+) -> Option<CapacityReasonCode> {
+    let Some(candidate) = candidate else {
+        return Some(if station.active_plugin_version.is_none() {
+            CapacityReasonCode::StationUnavailable
+        } else if platform == "douyin" {
+            CapacityReasonCode::CapabilityMissing
+        } else {
+            CapacityReasonCode::CapacityUnknown
+        });
+    };
+    let account = candidate
+        .bound_account_ref
+        .or(candidate.observed_account_ref);
+    if let Some((code, _)) =
+        candidate_block_reason(candidate, required_capabilities, account, true)
+    {
+        return Some(code);
+    }
+    (station.daily_notes_used >= i64::from(candidate.daily_work_quota))
+        .then_some(CapacityReasonCode::StationDailyBudgetReached)
 }
 
 async fn risk_paused_in(
