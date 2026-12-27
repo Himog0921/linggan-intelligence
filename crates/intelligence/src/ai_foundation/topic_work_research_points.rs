@@ -233,24 +233,3 @@ pub(super) async fn frozen_in(
     }
     Ok((hash, packet))
 }
-
-pub(super) async fn progress(db: &Database, domain: Uuid) -> Result<Value, FoundationError> {
-    Ok(sqlx::query_scalar(
-        "WITH receipts AS MATERIALIZED (
-         SELECT r.work_ref,c.state,r.request_ref,r.created_at,result.research_points IS NOT NULL AS usable
-         FROM linggan_topic_work_research_points_request r
-         JOIN linggan_ai_research_item_outcome c USING(item_ref)
-         LEFT JOIN linggan_topic_work_research_points_result result USING(request_ref)
-         WHERE r.domain_ref=$1
-        ), latest AS (
-         SELECT DISTINCT ON(work_ref) work_ref,state,usable
-         FROM receipts ORDER BY work_ref,created_at DESC,request_ref DESC
-        )
-        SELECT jsonb_build_object(
-          'pendingStageCount',count(*) FILTER(WHERE state IN('pending','running')),
-          'succeededStageCount',count(*) FILTER(WHERE usable AND state='succeeded'),
-          'failedStageCount',count(*) FILTER(WHERE state IN('failed','skipped')),
-          'completedReceiptCount',(SELECT count(*) FROM receipts WHERE usable)
-        ) FROM latest",
-    ).bind(domain).fetch_one(db.pool()).await?)
-}
