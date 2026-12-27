@@ -131,6 +131,13 @@ async function proofProgress(page, dialog) {
   await progressLabel(switched.dialog, '原作如何展开 · 这次研究未完成');
   await switched.page.context().addCookies([{ name: 'linggan_ops_session', value: limited.split('=')[1], url, httpOnly: true }]);
   await switched.page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
+  // Member changes remount the writing context. The previous member's expanded
+  // research must disappear before the new member explicitly opens it again.
+  const collapsed = switched.dialog.getByRole('button', { name: '作品研究', exact: true, expanded: false });
+  await collapsed.waitFor();
+  assert.equal(await progress(switched.dialog).count(), 0);
+  assert.equal(await switched.dialog.getByText(math).count(), 0);
+  await collapsed.click();
   await switched.dialog.getByText(/当前无法查看这篇作品的研究/).waitFor();
   assert.equal(await progress(switched.dialog).count(), 0);
   assert.equal(await switched.dialog.getByText(math).count(), 0);
