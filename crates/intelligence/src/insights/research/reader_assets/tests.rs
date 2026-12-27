@@ -4,7 +4,7 @@ use crate::{
         advance,
         discovery::Viewer,
         research::{
-            channel_b::{Reply, tick_with_transport},
+            channel_b::{Reply, Request, tick_with_transport},
             materials::{self, Search},
             schedule,
             source::context_version,
@@ -107,42 +107,9 @@ async fn reader_assets_publish_two_independent_tasks_and_an_experience_with_unkn
     for _ in 0..4 {
         schedule::tick(&db, Some(support::D)).await.unwrap();
     }
-    tick_with_transport(&db, Some(support::D), |request| {
-        let value = if request.stage.key() == "comment" {
-            let targets: Vec<_> = request.payload["targets"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|target| {
-                    json!({
-                        "targetKey":target["targetKey"],"outcome":"signals","reason":null,
-                        "reasonCode":null,"signals":[{
-                            "kind":"experience","proposition":target["researchText"],
-                            "evidence":target["researchText"],"problem":null,
-                        }],
-                    })
-                })
-                .collect();
-            json!({"contract":"comment-understanding.v1","newProblems":[],"targets":targets})
-        } else {
-            let entries: Vec<_> = request.payload["materials"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .filter(|row| row["originalText"] != RESTRAINT)
-                .map(|row| {
-                    discovery(
-                        row["materialKey"].as_str().unwrap(),
-                        row["originalText"].as_str().unwrap(),
-                    )
-                })
-                .collect();
-            json!({"observations":entries})
-        };
-        Reply::Output(value.to_string())
-    })
-    .await
-    .unwrap();
+    tick_with_transport(&db, Some(support::D), independent_material_reply)
+        .await
+        .unwrap();
     let tasks: Vec<(Value,)> = sqlx::query_as(
         "SELECT payload FROM insights_research_revision WHERE schema_version=$1 ORDER BY payload->>'target_key'",
     ).bind(TASK_SCHEMA).fetch_all(db.pool()).await.unwrap();
@@ -218,6 +185,41 @@ async fn reader_assets_publish_two_independent_tasks_and_an_experience_with_unkn
         .unwrap(),
         0
     );
+}
+
+fn independent_material_reply(request: &Request) -> Reply {
+    let value = if request.stage.key() == "comment" {
+        let targets: Vec<_> = request.payload["targets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|target| {
+                json!({
+                    "targetKey":target["targetKey"],"outcome":"signals","reason":null,
+                    "reasonCode":null,"signals":[{
+                        "kind":"experience","proposition":target["researchText"],
+                        "evidence":target["researchText"],"problem":null,
+                    }],
+                })
+            })
+            .collect();
+        json!({"contract":"comment-understanding.v1","newProblems":[],"targets":targets})
+    } else {
+        let entries: Vec<_> = request.payload["materials"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|row| row["originalText"] != RESTRAINT)
+            .map(|row| {
+                discovery(
+                    row["materialKey"].as_str().unwrap(),
+                    row["originalText"].as_str().unwrap(),
+                )
+            })
+            .collect();
+        json!({"observations":entries})
+    };
+    Reply::Output(value.to_string())
 }
 
 #[tokio::test]
@@ -321,93 +323,7 @@ async fn reader_assets_reviewed_turns_require_direct_same_speaker_event_and_reta
 #[ignore = "requires isolated PostgreSQL with PGVector"]
 async fn reviewed_three_turns_keep_the_interposed_question_as_context() {
     let (db, actor, work, profile) = setup().await;
-    let root_text = "上周三做语文作业，我家孩子先口述题意";
-    let second_text = "他那次随后标出了题目里的人名";
-    let question_text = "我想核对当时的顺序，他写完第一句了吗？";
-    let third_text = "那天孩子最后只写了第一句，然后停了";
-    let adult_text = "我当晚批文件时只写了第一句话，然后停了";
-    let orphan_text = "我家孩子晚上做作业先读了三遍题目";
-    let root = support::comments::comment_with_author(
-        &db,
-        WORK,
-        "review-root",
-        root_text,
-        Some("reader"),
-        WHEN,
-    )
-    .await;
-    let second = reply_to(
-        &db,
-        "second",
-        second_text,
-        Some("reader"),
-        "review-root",
-        true,
-    )
-    .await;
-    let question = reply_to(
-        &db,
-        "question",
-        question_text,
-        Some("curious-reader"),
-        "second",
-        true,
-    )
-    .await;
-    let third = reply_to(&db, "third", third_text, Some("reader"), "question", true).await;
-    let adult = reply_to(&db, "adult", adult_text, Some("reader"), "question", true).await;
-    let orphan = reply_to(
-        &db,
-        "orphan",
-        orphan_text,
-        Some("reader"),
-        "missing-parent",
-        true,
-    )
-    .await;
-    let root = evidence(&db, actor, work, ("review-root", root, root_text), None).await;
-    let second = evidence(
-        &db,
-        actor,
-        work,
-        ("second", second, second_text),
-        Some(&context_version("review-root", root_text, "reader")),
-    )
-    .await;
-    let question = evidence(
-        &db,
-        actor,
-        work,
-        ("question", question, question_text),
-        Some(&context_version("second", second_text, "reader")),
-    )
-    .await;
-    let third = evidence(
-        &db,
-        actor,
-        work,
-        ("third", third, third_text),
-        Some(&context_version(
-            "question",
-            question_text,
-            "curious-reader",
-        )),
-    )
-    .await;
-    let adult = evidence(
-        &db,
-        actor,
-        work,
-        ("adult", adult, adult_text),
-        Some(&context_version(
-            "question",
-            question_text,
-            "curious-reader",
-        )),
-    )
-    .await;
-    // The missing parent leaves the independently understandable comment readable.
-    let orphan = evidence(&db, actor, work, ("orphan", orphan, orphan_text), None).await;
+    let [root, second, question, third, adult, orphan] = three_turn_sources(&db, actor, work).await;
     let key = Uuid::new_v4();
     let mut context = edge("event", question, "context");
     context.use_kind = "context".into();
@@ -433,8 +349,8 @@ async fn reviewed_three_turns_keep_the_interposed_question_as_context() {
                 {"sequence":2,"fragment_key":"step","evidence_ref":second,"participants":"这位家长的孩子"},
                 {"sequence":3,"fragment_key":"end","evidence_ref":third,"participants":"这位家长的孩子"}
             ],
-            "fragments":[fragment("quote",root_text),fragment("step",second_text),
-                         fragment("end",third_text),fragment("event","上周三同一份作业按顺序展开")],
+            "fragments":[fragment("quote",TURN_ROOT),fragment("step",TURN_SECOND),
+                         fragment("end",TURN_THIRD),fragment("event","上周三同一份作业按顺序展开")],
         }),
         origin: "reviewed".into(),
         projection: None,
@@ -464,7 +380,7 @@ async fn reviewed_three_turns_keep_the_interposed_question_as_context() {
         }
     };
     command.event_key = "reviewed-missing-parent".into();
-    replace_last(&mut command, third, orphan, orphan_text);
+    replace_last(&mut command, third, orphan, TURN_ORPHAN);
     assert_eq!(
         accept_revision(&db, &command).await.unwrap(),
         WriteOutcome::Rejected("event_sequence_unverified")
@@ -473,14 +389,14 @@ async fn reviewed_three_turns_keep_the_interposed_question_as_context() {
     // The reviewer has identified the reported actor independently of speaker
     // identity. A parent's account of their own actions cannot join the child's.
     command.event_key = "reviewed-mixed-adult-and-child".into();
-    replace_last(&mut command, orphan, adult, adult_text);
+    replace_last(&mut command, orphan, adult, TURN_ADULT);
     command.payload["segments"][2]["participants"] = json!("这位家长本人");
     assert_eq!(
         accept_revision(&db, &command).await.unwrap(),
         WriteOutcome::Rejected("event_participants_unverified")
     );
     command.event_key = "reviewed-missing-participant".into();
-    replace_last(&mut command, adult, third, third_text);
+    replace_last(&mut command, adult, third, TURN_THIRD);
     command.payload["segments"][2]["participants"] = Value::Null;
     assert_eq!(
         accept_revision(&db, &command).await.unwrap(),
@@ -492,8 +408,112 @@ async fn reviewed_three_turns_keep_the_interposed_question_as_context() {
     let WriteOutcome::Accepted(revision) = accept_revision(&db, &command).await.unwrap() else {
         panic!("三条同人同一事件引用应通过核对");
     };
-    let viewer = Viewer::new(db.clone(), actor, None).await.unwrap();
-    let item = materials::material(&viewer, key, revision, None)
+    assert_three_turn_projection(&db, &mut command, revision, [root, second, question, third])
+        .await;
+}
+
+const TURN_ROOT: &str = "上周三做语文作业，我家孩子先口述题意";
+const TURN_SECOND: &str = "他那次随后标出了题目里的人名";
+const TURN_QUESTION: &str = "我想核对当时的顺序，他写完第一句了吗？";
+const TURN_THIRD: &str = "那天孩子最后只写了第一句，然后停了";
+const TURN_ADULT: &str = "我当晚批文件时只写了第一句话，然后停了";
+const TURN_ORPHAN: &str = "我家孩子晚上做作业先读了三遍题目";
+
+async fn three_turn_sources(db: &Database, actor: Uuid, work: Uuid) -> [Uuid; 6] {
+    let root = support::comments::comment_with_author(
+        db,
+        WORK,
+        "review-root",
+        TURN_ROOT,
+        Some("reader"),
+        WHEN,
+    )
+    .await;
+    let second = reply_to(
+        db,
+        "second",
+        TURN_SECOND,
+        Some("reader"),
+        "review-root",
+        true,
+    )
+    .await;
+    let question = reply_to(
+        db,
+        "question",
+        TURN_QUESTION,
+        Some("curious-reader"),
+        "second",
+        true,
+    )
+    .await;
+    let third = reply_to(db, "third", TURN_THIRD, Some("reader"), "question", true).await;
+    let adult = reply_to(db, "adult", TURN_ADULT, Some("reader"), "question", true).await;
+    let orphan = reply_to(
+        db,
+        "orphan",
+        TURN_ORPHAN,
+        Some("reader"),
+        "missing-parent",
+        true,
+    )
+    .await;
+    let root = evidence(db, actor, work, ("review-root", root, TURN_ROOT), None).await;
+    let second = evidence(
+        db,
+        actor,
+        work,
+        ("second", second, TURN_SECOND),
+        Some(&context_version("review-root", TURN_ROOT, "reader")),
+    )
+    .await;
+    let question = evidence(
+        db,
+        actor,
+        work,
+        ("question", question, TURN_QUESTION),
+        Some(&context_version("second", TURN_SECOND, "reader")),
+    )
+    .await;
+    let third = evidence(
+        db,
+        actor,
+        work,
+        ("third", third, TURN_THIRD),
+        Some(&context_version(
+            "question",
+            TURN_QUESTION,
+            "curious-reader",
+        )),
+    )
+    .await;
+    let adult = evidence(
+        db,
+        actor,
+        work,
+        ("adult", adult, TURN_ADULT),
+        Some(&context_version(
+            "question",
+            TURN_QUESTION,
+            "curious-reader",
+        )),
+    )
+    .await;
+    // The missing parent leaves the independently understandable comment readable.
+    let orphan = evidence(db, actor, work, ("orphan", orphan, TURN_ORPHAN), None).await;
+    [root, second, question, third, adult, orphan]
+}
+
+async fn assert_three_turn_projection(
+    db: &Database,
+    command: &mut RevisionCommand,
+    revision: Uuid,
+    [root, second, question, third]: [Uuid; 4],
+) {
+    let viewer = Viewer::new(db.clone(), command.actor_ref, None)
+        .await
+        .unwrap();
+    let item = materials::material(&viewer, command.object_ref, revision, None)
         .await
         .unwrap();
     let quotes = item["quotes"].as_array().unwrap();
@@ -502,13 +522,13 @@ async fn reviewed_three_turns_keep_the_interposed_question_as_context() {
             .iter()
             .map(|quote| quote["quote"].as_str().unwrap())
             .collect::<Vec<_>>(),
-        [root_text, second_text, third_text]
+        [TURN_ROOT, TURN_SECOND, TURN_THIRD]
     );
     assert!(
         quotes[2]["context"]
             .as_str()
             .unwrap()
-            .contains(question_text)
+            .contains(TURN_QUESTION)
     );
     assert!(
         quotes
@@ -519,14 +539,14 @@ async fn reviewed_three_turns_keep_the_interposed_question_as_context() {
     command.event_key = "reviewed-show-question-as-context".into();
     command.previous_revision_ref = Some(revision);
     command.payload["source_refs"] = json!([root, second, question, third]);
-    let WriteOutcome::Accepted(revision) = accept_revision(&db, &command).await.unwrap() else {
+    let WriteOutcome::Accepted(revision) = accept_revision(db, command).await.unwrap() else {
         panic!("已核的提问可以作为语境原话展示");
     };
-    let item = materials::material(&viewer, key, revision, None)
+    let item = materials::material(&viewer, command.object_ref, revision, None)
         .await
         .unwrap();
     let context_quote = &item["quotes"][2];
-    assert_eq!(context_quote["quote"], question_text);
+    assert_eq!(context_quote["quote"], TURN_QUESTION);
     assert_eq!(context_quote["evidence"]["role"], "context");
     assert!(
         context_quote["context"]

@@ -60,18 +60,12 @@ pub(super) fn valid(item: &Value) -> bool {
         "reuse_deep"
             if asset.producer_ref.is_some()
                 && asset.basis_ref.is_some()
-                && asset.finding_ref.is_some_and(|id| !id.trim().is_empty()) =>
-        {
-            ()
-        }
+                && asset.finding_ref.is_some_and(|id| !id.trim().is_empty()) => {}
         "local_projection"
             if asset.producer_ref.is_none()
                 && asset.basis_ref.is_none()
                 && asset.finding_ref.is_none()
-                && asset.basis_findings.is_empty() =>
-        {
-            ()
-        }
+                && asset.basis_findings.is_empty() => {}
         _ => return false,
     }
     if item["claim_kind"] == "editorial_suggestion" {

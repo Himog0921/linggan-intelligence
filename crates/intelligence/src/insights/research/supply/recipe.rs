@@ -584,9 +584,6 @@ pub(super) async fn from_deep(
             continue;
         }
         let mut method = None;
-        let mut basis_ids = Vec::new();
-        let mut original_observations = Vec::new();
-        let mut cover_title_observation = false;
         let assertion = finding["assertionKind"].as_str();
         let is_method = finding["findingType"] == "transferable_method"
             && matches!(
@@ -603,30 +600,15 @@ pub(super) async fn from_deep(
         }
         let (text, claim_kind) = match (need.slot, assertion) {
             ("expression", _) if is_method && !question.visual => {
-                let Some(application) = asset::Application::read(&finding["application"]) else {
+                let Some(candidate) =
+                    deep_method(conn, need, packet, history, &findings[..position], finding)
+                        .await?
+                else {
                     continue;
                 };
-                let Some(basis) = method_basis(&findings[..position], finding, |source| {
-                    history.admits_basis_units(source)
-                }) else {
-                    continue;
-                };
-                for source in basis {
-                    let observation = source["statement"].as_str().unwrap_or_default();
-                    let basis_support = array(&source["support"]);
-                    if asset::states_cover_title_relation(observation) {
-                        let (_, kinds) =
-                            deep_sources(conn, need, packet, &history.manifest, basis_support)
-                                .await?;
-                        cover_title_observation |=
-                            kinds.contains("title") && kinds.contains("cover");
-                    }
-                    basis_ids.push(source["id"].as_str().unwrap_or_default().to_owned());
-                    original_observations.push(observation);
-                    supports.extend(basis_support.iter().cloned());
-                }
-                let text = application.operation.to_owned();
-                method = Some(application);
+                let text = candidate.application.operation.to_owned();
+                supports.extend(candidate.supports.iter().cloned());
+                method = Some(candidate);
                 (text, "editorial_suggestion")
             }
             ("expression", _) if !question.visual => continue,
@@ -635,8 +617,8 @@ pub(super) async fn from_deep(
             (_, Some("author_claim")) => (format!("作者主张：{statement}"), "source_claim"),
             _ => continue,
         };
-        let (sources, kinds) =
-            deep_sources(conn, need, packet, &history.manifest, &supports).await?;
+        let proof = deep_sources(conn, need, packet, &history.manifest, &supports).await?;
+        let (sources, kinds) = &proof;
         if sources.is_empty()
             || sources.len() != supports.len()
             || question.visual && !(kinds.contains("title") && kinds.contains("cover"))
@@ -645,58 +627,23 @@ pub(super) async fn from_deep(
         {
             continue;
         }
-        let producer = history.supply.attempt.request;
-        let expression_asset = if let Some(application) = method {
-            let Some(kind) = asset::method_kind(&kinds, &application, statement) else {
-                continue;
-            };
-            if kind == "cover_title" && !cover_title_observation
-                || matches!(kind, "opening" | "ending")
-                    && !proof_at_text_edge(kind, packet, &sources)
-            {
-                continue;
-            }
-            let observation = original_observations.join(" ");
-            Some(asset::from_deep(
-                kind,
-                &observation,
-                Some(&application),
-                producer,
-                history.core_result,
-                id,
-                &basis_ids,
-            ))
-        } else if question.visual && asset::states_cover_title_relation(statement) {
-            Some(asset::from_deep(
-                "cover_title",
-                statement,
-                None,
-                producer,
-                history.core_result,
-                id,
-                &[],
-            ))
-        } else if need.slot == "construction"
-            && !question.visual
-            && assertion == Some("observation")
-        {
-            Some(asset::from_deep(
-                "structure",
-                statement,
-                None,
-                producer,
-                history.core_result,
-                id,
-                &[],
-            ))
-        } else {
-            None
-        };
+        let expression_asset = deep_asset(
+            need.slot,
+            question.visual,
+            packet,
+            history,
+            finding,
+            &proof,
+            method.as_ref(),
+        );
+        if method.is_some() && expression_asset.is_none() {
+            continue;
+        }
         let key = if claim_kind == "editorial_suggestion" {
             asset::instance_key(
                 "deep:creation_method:Q1",
                 &text,
-                &sources,
+                sources,
                 expression_asset.as_ref(),
             )
         } else {
@@ -706,12 +653,106 @@ pub(super) async fn from_deep(
             key,
             text,
             claim_kind,
-            sources,
+            sources: proof.0,
             link: None,
             asset: expression_asset,
         });
     }
     Ok(candidates)
+}
+
+struct DeepMethod<'a> {
+    application: asset::Application<'a>,
+    supports: Vec<Value>,
+    basis_ids: Vec<String>,
+    observations: Vec<&'a str>,
+    paired_cover_title: bool,
+}
+
+async fn deep_method<'a>(
+    conn: &mut PgConnection,
+    need: &Need<'_>,
+    packet: &Packet,
+    history: &HistoricalDeep,
+    earlier: &'a [Value],
+    finding: &'a Value,
+) -> sqlx::Result<Option<DeepMethod<'a>>> {
+    let Some(application) = asset::Application::read(&finding["application"]) else {
+        return Ok(None);
+    };
+    let Some(basis) = method_basis(earlier, finding, |source| {
+        history.admits_basis_units(source)
+    }) else {
+        return Ok(None);
+    };
+    let mut method = DeepMethod {
+        application,
+        supports: Vec::new(),
+        basis_ids: Vec::new(),
+        observations: Vec::new(),
+        paired_cover_title: false,
+    };
+    for source in basis {
+        let observation = source["statement"].as_str().unwrap_or_default();
+        let support = array(&source["support"]);
+        if asset::states_cover_title_relation(observation) {
+            let (_, kinds) = deep_sources(conn, need, packet, &history.manifest, support).await?;
+            method.paired_cover_title |= kinds.contains("title") && kinds.contains("cover");
+        }
+        method
+            .basis_ids
+            .push(source["id"].as_str().unwrap_or_default().to_owned());
+        method.observations.push(observation);
+        method.supports.extend(support.iter().cloned());
+    }
+    Ok(Some(method))
+}
+
+fn deep_asset(
+    slot: &str,
+    visual: bool,
+    packet: &Packet,
+    history: &HistoricalDeep,
+    finding: &Value,
+    proof: &(Vec<SourceSpec>, BTreeSet<String>),
+    method: Option<&DeepMethod<'_>>,
+) -> Option<Value> {
+    let (sources, kinds) = proof;
+    let (id, statement) = (finding["id"].as_str()?, finding["statement"].as_str()?);
+    let producer = history.supply.attempt.request;
+    if let Some(method) = method {
+        let kind = asset::method_kind(kinds, &method.application, statement)?;
+        if kind == "cover_title" && !method.paired_cover_title
+            || matches!(kind, "opening" | "ending") && !proof_at_text_edge(kind, packet, sources)
+        {
+            return None;
+        }
+        return Some(asset::from_deep(
+            kind,
+            &method.observations.join(" "),
+            Some(&method.application),
+            producer,
+            history.core_result,
+            id,
+            &method.basis_ids,
+        ));
+    }
+    let kind = if visual && asset::states_cover_title_relation(statement) {
+        "cover_title"
+    } else if slot == "construction" && !visual && finding["assertionKind"] == "observation" {
+        "structure"
+    } else {
+        return None;
+    };
+    Some(asset::from_deep(
+        kind,
+        statement,
+        None,
+        producer,
+        history.core_result,
+        id,
+        &[],
+    ))
 }
 
 fn proof_at_text_edge(kind: &str, packet: &Packet, proofs: &[SourceSpec]) -> bool {
@@ -1112,8 +1153,10 @@ mod tests {
             "support": [{"materialRef":"M1", "excerpt":"先摆出材料，再核对各项"}]
         });
         let method = |basis| json!({"basisFindingIds":basis});
-        assert!(method_basis(&[grounded.clone()], &method(["F1"]), |_| true).is_some());
-        assert!(method_basis(&[grounded.clone()], &method(["F1"]), |_| false).is_none());
+        assert!(method_basis(std::slice::from_ref(&grounded), &method(["F1"]), |_| true).is_some());
+        assert!(
+            method_basis(std::slice::from_ref(&grounded), &method(["F1"]), |_| false).is_none()
+        );
         assert!(method_basis(&[grounded], &method(["F9"]), |_| true).is_none());
         let no_prior: &[Value] = &[];
         assert!(method_basis(no_prior, &method(["F1"]), |_| true).is_none());

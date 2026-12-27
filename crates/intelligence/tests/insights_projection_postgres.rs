@@ -436,20 +436,7 @@ async fn g1_16_g1_18_mixed_batch_preserves_visible_unmapped_and_hides_withdrawn_
     let before = list(&admin, &filter, 2, None).await;
     let profile = serde_json::from_value::<Uuid>(before[0]["profile_ref"].clone()).unwrap();
     admin.bookmark(profile, true).await.unwrap();
-    let pinned: Uuid = sqlx::query_scalar(
-        "INSERT INTO insights_semantic_evaluation(profile_ref,input_fingerprint,rule_version,facts,evaluated_business_date,computed_at,change_reason)
-         SELECT e.profile_ref,'fixture-previous',rule_version,facts,evaluated_business_date,computed_at-interval '1 hour','observation'
-         FROM insights_note_semantic_profile p JOIN insights_semantic_evaluation e USING(evaluation_ref)
-         WHERE p.profile_ref=$1 RETURNING evaluation_ref",
-    ).bind(profile).fetch_one(db.pool()).await.unwrap();
-    let plan = Uuid::new_v4();
-    let card = Uuid::new_v4();
-    sqlx::query("INSERT INTO insights_personal_writing_plan(plan_ref,owner_member_ref,domain_ref,title,document)
-         VALUES($1,$2,$3,'仅本人可见',$4)")
-       .bind(plan).bind(admin.member).bind(domain).bind(json!({
-           "materials":[{"id":card,"source":{"kind":"work","profile_ref":profile,"evaluation_ref":pinned},"usage":"candidate","slot":null,"note":null}],
-           "paragraphs":[],"layout":{},
-       })).execute(db.pool()).await.unwrap();
+    let (pinned, plan, card) = personal_plan_fixture(&db, admin.member, domain, profile).await;
     let inputs = json!([
         {"key":"corpus","source_kind":"corpus","subject_ref":original},
         {"key":"discovery","source_kind":"discovery","subject_ref":profile},
@@ -517,6 +504,29 @@ async fn g1_16_g1_18_mixed_batch_preserves_visible_unmapped_and_hides_withdrawn_
         .await
         .unwrap();
     assert!(exact.is_empty());
+}
+
+async fn personal_plan_fixture(
+    db: &Database,
+    member: Uuid,
+    domain: Uuid,
+    profile: Uuid,
+) -> (Uuid, Uuid, Uuid) {
+    let pinned: Uuid = sqlx::query_scalar(
+        "INSERT INTO insights_semantic_evaluation(profile_ref,input_fingerprint,rule_version,facts,evaluated_business_date,computed_at,change_reason)
+         SELECT e.profile_ref,'fixture-previous',rule_version,facts,evaluated_business_date,computed_at-interval '1 hour','observation'
+         FROM insights_note_semantic_profile p JOIN insights_semantic_evaluation e USING(evaluation_ref)
+         WHERE p.profile_ref=$1 RETURNING evaluation_ref",
+    ).bind(profile).fetch_one(db.pool()).await.unwrap();
+    let plan = Uuid::new_v4();
+    let card = Uuid::new_v4();
+    sqlx::query("INSERT INTO insights_personal_writing_plan(plan_ref,owner_member_ref,domain_ref,title,document)
+         VALUES($1,$2,$3,'仅本人可见',$4)")
+       .bind(plan).bind(member).bind(domain).bind(json!({
+           "materials":[{"id":card,"source":{"kind":"work","profile_ref":profile,"evaluation_ref":pinned},"usage":"candidate","slot":null,"note":null}],
+           "paragraphs":[],"layout":{},
+       })).execute(db.pool()).await.unwrap();
+    (pinned, plan, card)
 }
 
 #[tokio::test]

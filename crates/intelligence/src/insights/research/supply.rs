@@ -36,25 +36,7 @@ pub(super) async fn resolve(
     slot: &str,
 ) -> sqlx::Result<()> {
     let mut tx = db.pool().begin().await?;
-    let change: Option<(Uuid, String)> = sqlx::query_as(
-        "SELECT n.last_change,c.source_kind FROM insights_research_need n
-         JOIN insights_research_change c ON c.change_ref=n.last_change
-         JOIN insights_research_active_scope a ON a.domain_ref=n.domain_ref AND a.policy_revision=n.policy_revision
-         JOIN insights_note_semantic_profile p ON p.profile_ref=n.profile_ref
-         WHERE n.need_ref=$1 AND n.domain_ref=$2 AND n.profile_ref=$3 AND n.work_ref=$4
-           AND n.lane='A' AND n.question_key=$5 AND n.state NOT IN ('superseded','cancelled')
-           AND p.subject_ref=n.work_ref AND p.domain_ref=n.domain_ref AND p.visible
-           AND p.source_kind='external_material' AND p.evaluation_ref IS NOT NULL
-           AND EXISTS (SELECT FROM insights_research_demand d
-                       WHERE d.need_ref=n.need_ref AND d.state='active')",
-    )
-    .bind(need)
-    .bind(domain)
-    .bind(profile)
-    .bind(work)
-    .bind(slot)
-    .fetch_optional(&mut *tx)
-    .await?;
+    let change = active_change(&mut tx, domain, profile, work, need, slot).await?;
     let Some((change, change_kind)) = change else {
         return Ok(());
     };
@@ -133,11 +115,28 @@ pub(super) async fn resolve(
         .await?;
         return tx.commit().await;
     };
-    let mut plan = Plan::new(slot, &packet, &previous, refresh_expression);
+    let (plan, candidates) =
+        resolve_candidates(&mut tx, &need, &packet, &previous, refresh_expression).await?;
+    tx.commit().await?;
+
+    let publication = publish::apply(db, &need, previous, &plan, candidates).await?;
+    let (state, reason) = plan.status(publication);
+    let mut conn = db.pool().acquire().await?;
+    status(&mut conn, &need, state, reason, plan.detail()).await
+}
+
+async fn resolve_candidates(
+    tx: &mut Transaction<'_, Postgres>,
+    need: &Need<'_>,
+    packet: &Packet,
+    previous: &publish::Previous,
+    refresh_expression: bool,
+) -> sqlx::Result<(Plan, Vec<Candidate>)> {
+    let mut plan = Plan::new(need.slot, packet, previous, refresh_expression);
     if previous.has_content() {
         plan.origin("reuse_published");
     }
-    let core = shared_supply::core(&mut tx, domain, &packet)
+    let core = shared_supply::core(tx, need.domain, packet)
         .await
         .map_err(storage_error)?;
     let current_core = match &core {
@@ -145,17 +144,9 @@ pub(super) async fn resolve(
         _ => None,
     };
     let mut candidates = Vec::new();
-    consult_deep(
-        &mut tx,
-        &need,
-        &packet,
-        current_core,
-        &mut plan,
-        &mut candidates,
-    )
-    .await?;
-    candidates.extend(consult_core(&mut tx, &need, &packet, core, &mut plan).await?);
-    if slot == "expression"
+    consult_deep(tx, need, packet, current_core, &mut plan, &mut candidates).await?;
+    candidates.extend(consult_core(tx, need, packet, core, &mut plan).await?);
+    if need.slot == "expression"
         && !previous.has_title_suggestion()
         && !candidates.iter().any(|candidate| {
             candidate.claim_kind == "editorial_suggestion"
@@ -165,18 +156,42 @@ pub(super) async fn resolve(
                     .is_some_and(|asset| asset["asset_kind"] == "title")
         })
     {
-        let local = recipe::local(&mut tx, &need, &packet).await?;
+        let local = recipe::local(tx, need, packet).await?;
         if !local.is_empty() {
             plan.origin("local_projection");
             candidates.extend(local);
         }
     }
-    tx.commit().await?;
+    Ok((plan, candidates))
+}
 
-    let publication = publish::apply(db, &need, previous, &plan, candidates).await?;
-    let (state, reason) = plan.status(publication);
-    let mut conn = db.pool().acquire().await?;
-    status(&mut conn, &need, state, reason, plan.detail()).await
+async fn active_change(
+    conn: &mut PgConnection,
+    domain: Uuid,
+    profile: Uuid,
+    work: Uuid,
+    need: Uuid,
+    slot: &str,
+) -> sqlx::Result<Option<(Uuid, String)>> {
+    sqlx::query_as(
+        "SELECT n.last_change,c.source_kind FROM insights_research_need n
+         JOIN insights_research_change c ON c.change_ref=n.last_change
+         JOIN insights_research_active_scope a ON a.domain_ref=n.domain_ref AND a.policy_revision=n.policy_revision
+         JOIN insights_note_semantic_profile p ON p.profile_ref=n.profile_ref
+         WHERE n.need_ref=$1 AND n.domain_ref=$2 AND n.profile_ref=$3 AND n.work_ref=$4
+           AND n.lane='A' AND n.question_key=$5 AND n.state NOT IN ('superseded','cancelled')
+           AND p.subject_ref=n.work_ref AND p.domain_ref=n.domain_ref AND p.visible
+           AND p.source_kind='external_material' AND p.evaluation_ref IS NOT NULL
+           AND EXISTS (SELECT FROM insights_research_demand d
+                       WHERE d.need_ref=n.need_ref AND d.state='active')",
+    )
+    .bind(need)
+    .bind(domain)
+    .bind(profile)
+    .bind(work)
+    .bind(slot)
+    .fetch_optional(conn)
+    .await
 }
 
 async fn consult_core(

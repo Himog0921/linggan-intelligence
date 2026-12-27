@@ -83,35 +83,7 @@ async fn automatic_deep_uses_the_original_admission_and_reuses_a_published_subse
         drain.clone(),
     ));
 
-    let package = dossier::fixture::submit_package(&db, "content_detail",
-        json!({"contentExternalId":"dossier-note"}), json!({
-            "kind":"content_detail",
-            "sourceObject":{"platform":"xhs","type":"content","externalId":"dossier-note"},
-            "payload":{"title":"合成底稿验收","bodyText":BODY,"authorId":"synthetic-author","likedCount":0}
-        }),
-    ).await;
-    let work = sqlx::query_scalar(
-        "SELECT public_ref FROM linggan_material_content WHERE content_external_id='dossier-note'",
-    )
-    .fetch_one(db.pool())
-    .await
-    .unwrap();
-    dossier::register_research_use(&db, work, package).await;
-    let preview = owner::preview(&db, dossier::DOMAIN, work).await.unwrap();
-    let core = owner::start(
-        &db,
-        &owner::Start {
-            command_ref: Uuid::new_v4(),
-            domain_ref: dossier::DOMAIN,
-            work_ref: work,
-            knowledge_cutoff: preview["knowledgeCutoff"].as_str().unwrap().into(),
-            input_hash: preview["inputHash"].as_str().unwrap().into(),
-            task_config_ref: l1_config,
-            task_revision: preview["taskRevision"].as_i64().unwrap(),
-        },
-    )
-    .await
-    .unwrap();
+    let (work, core) = start_core_fixture(&db, l1_config).await;
     assert_eq!(settled(&db, &core).await.0, "succeeded");
 
     let (questions, body_deep) =
@@ -143,6 +115,39 @@ async fn automatic_deep_uses_the_original_admission_and_reuses_a_published_subse
     drain.request();
     service.await.unwrap().unwrap();
     endpoint.finish().await;
+}
+
+async fn start_core_fixture(db: &Database, l1_config: Uuid) -> (Uuid, Receipt) {
+    let package = dossier::fixture::submit_package(db, "content_detail",
+        json!({"contentExternalId":"dossier-note"}), json!({
+            "kind":"content_detail",
+            "sourceObject":{"platform":"xhs","type":"content","externalId":"dossier-note"},
+            "payload":{"title":"合成底稿验收","bodyText":BODY,"authorId":"synthetic-author","likedCount":0}
+        }),
+    ).await;
+    let work = sqlx::query_scalar(
+        "SELECT public_ref FROM linggan_material_content WHERE content_external_id='dossier-note'",
+    )
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    dossier::register_research_use(db, work, package).await;
+    let preview = owner::preview(db, dossier::DOMAIN, work).await.unwrap();
+    let core = owner::start(
+        db,
+        &owner::Start {
+            command_ref: Uuid::new_v4(),
+            domain_ref: dossier::DOMAIN,
+            work_ref: work,
+            knowledge_cutoff: preview["knowledgeCutoff"].as_str().unwrap().into(),
+            input_hash: preview["inputHash"].as_str().unwrap().into(),
+            task_config_ref: l1_config,
+            task_revision: preview["taskRevision"].as_i64().unwrap(),
+        },
+    )
+    .await
+    .unwrap();
+    (work, core)
 }
 
 async fn prove_deep_admission(

@@ -444,6 +444,11 @@ fn locate<'a>(raw: &'a str, locator: &TextLocator) -> Option<(&'a str, &'a str, 
     Some((&before[left..], quote, &after[..right]))
 }
 
+pub(super) fn preview_locator_matches(kind: &str, text: &str, locator: &Value) -> bool {
+    serde_json::from_value::<TextLocator>(locator.clone())
+        .is_ok_and(|loc| loc.matches_kind(kind) && locate(text, &loc).is_some())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -463,9 +468,4 @@ mod tests {
         locator.end = 50;
         assert_eq!(locate("他🙂先停了", &locator), None);
     }
-}
-
-pub(super) fn preview_locator_matches(kind: &str, text: &str, locator: &Value) -> bool {
-    serde_json::from_value::<TextLocator>(locator.clone())
-        .is_ok_and(|loc| loc.matches_kind(kind) && locate(text, &loc).is_some())
 }

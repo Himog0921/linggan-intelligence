@@ -215,7 +215,34 @@ pub(super) async fn apply(
     if !changed {
         return Ok(disposition);
     }
-    let mut payload = previous.payload.as_object().cloned().unwrap_or_default();
+    let (payload, ready) =
+        projection_payload(&previous.payload, &fragments, need.slot, plan, satisfied);
+    dependencies.sort();
+    let revision = write_revision(
+        db,
+        need,
+        previous.object,
+        previous.reference,
+        ready,
+        payload,
+        dependencies,
+    )
+    .await?;
+    let Some(revision) = revision else {
+        return Ok(Publication::Unverified);
+    };
+    record_provenance(db, need, previous.reference, revision, &fragments, &links).await?;
+    Ok(disposition)
+}
+
+fn projection_payload(
+    previous: &Value,
+    fragments: &Fragments,
+    slot: &str,
+    plan: &Plan,
+    satisfied: bool,
+) -> (Value, bool) {
+    let mut payload = previous.as_object().cloned().unwrap_or_default();
     let mut gaps: BTreeSet<String> = payload
         .get("gap_codes")
         .and_then(Value::as_array)
@@ -241,11 +268,7 @@ pub(super) async fn apply(
     }
     // Preserve order from the preceding projection, appending only genuinely new statements.
     let mut fragment_keys = Vec::new();
-    for fragment in previous.payload["fragments"]
-        .as_array()
-        .into_iter()
-        .flatten()
-    {
+    for fragment in previous["fragments"].as_array().into_iter().flatten() {
         if let Some(key) = fragment["fragment_key"]
             .as_str()
             .filter(|key| fragments.contains_key(*key))
@@ -254,13 +277,13 @@ pub(super) async fn apply(
         }
     }
     fragment_keys.extend(fragments.keys().map(String::as_str).filter(|key| {
-        !previous.payload["fragments"]
+        !previous["fragments"]
             .as_array()
             .into_iter()
             .flatten()
             .any(|fragment| fragment["fragment_key"].as_str() == Some(*key))
     }));
-    payload.insert("slot".into(), json!(need.slot));
+    payload.insert("slot".into(), json!(slot));
     payload.insert(
         "fragments".into(),
         json!(
@@ -274,22 +297,7 @@ pub(super) async fn apply(
         payload.insert("gap_codes".into(), json!(gaps));
     }
     let payload = Value::Object(payload);
-    dependencies.sort();
-    let revision = write_revision(
-        db,
-        need,
-        previous.object,
-        previous.reference,
-        gaps.is_empty() && satisfied,
-        payload,
-        dependencies,
-    )
-    .await?;
-    let Some(revision) = revision else {
-        return Ok(Publication::Unverified);
-    };
-    record_provenance(db, need, previous.reference, revision, &fragments, &links).await?;
-    Ok(disposition)
+    (payload, gaps.is_empty() && satisfied)
 }
 
 async fn attach_candidates(

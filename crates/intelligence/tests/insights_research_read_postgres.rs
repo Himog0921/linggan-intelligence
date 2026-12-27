@@ -392,6 +392,48 @@ async fn transcript_without_body_preserves_exact_repeated_unicode_and_source_tim
         "SELECT NOT EXISTS(SELECT FROM linggan_material_content_detail WHERE content_public_ref=$1 AND body_state='KNOWN')",
     ).bind(proof.work).fetch_one(proof.db.pool()).await.unwrap();
     assert!(unacquired_body);
+    let (first, second, timed, second_spec) =
+        verify_transcript_sources(&proof, reading, media).await;
+    proof
+        .block(
+            "construction",
+            &[("first", first), ("second", second), ("timed", timed)],
+        )
+        .await;
+    let summary = proof.brief().await;
+    let first_location = proof.read(&summary, first).await.unwrap()["text_location"].clone();
+    let second_detail = proof.read(&summary, second).await.unwrap();
+    assert_eq!(first_location["before"], "先");
+    assert_eq!(first_location["quote"], REPEATED);
+    assert_eq!(second_detail["kind"], "transcript");
+    assert_eq!(second_detail["image_location"], Value::Null);
+    assert_eq!(second_detail["context"], Value::Null);
+    assert_eq!(second_detail["occurred_at"], Value::Null);
+    assert_eq!(
+        second_detail["text_location"],
+        json!({
+            "field":"transcript","start":11,"end":18,"before":format!("先{REPEATED}\n再来"),
+            "quote":REPEATED,"after":"结束。","block_position":2,"time_start_ms":null,"time_end_ms":null
+        })
+    );
+    let timed_location = proof.read(&summary, timed).await.unwrap()["text_location"].clone();
+    assert_eq!(timed_location["block_position"], 1);
+    assert_eq!(timed_location["time_start_ms"], 1200);
+    assert_eq!(timed_location["time_end_ms"], 3900);
+
+    verify_transcript_replacement(
+        &proof,
+        (reading, unit, media, derivative),
+        (&summary, second, second_spec),
+    )
+    .await;
+}
+
+async fn verify_transcript_sources(
+    proof: &Proof,
+    reading: Uuid,
+    media: Uuid,
+) -> (Uuid, Uuid, Uuid, SourceSpec) {
     let block = format!("{}.{reading}.1", proof.work);
     let make_spec = |start, end| {
         let mut position = locator(start, end, REPEATED);
@@ -446,34 +488,15 @@ async fn transcript_without_body_preserves_exact_repeated_unicode_and_source_tim
             WriteOutcome::Rejected(_)
         ));
     }
+    (first, second, timed, second_spec)
+}
 
-    proof
-        .block(
-            "construction",
-            &[("first", first), ("second", second), ("timed", timed)],
-        )
-        .await;
-    let summary = proof.brief().await;
-    let first_location = proof.read(&summary, first).await.unwrap()["text_location"].clone();
-    let second_detail = proof.read(&summary, second).await.unwrap();
-    assert_eq!(first_location["before"], "先");
-    assert_eq!(first_location["quote"], REPEATED);
-    assert_eq!(second_detail["kind"], "transcript");
-    assert_eq!(second_detail["image_location"], Value::Null);
-    assert_eq!(second_detail["context"], Value::Null);
-    assert_eq!(second_detail["occurred_at"], Value::Null);
-    assert_eq!(
-        second_detail["text_location"],
-        json!({
-            "field":"transcript","start":11,"end":18,"before":format!("先{REPEATED}\n再来"),
-            "quote":REPEATED,"after":"结束。","block_position":2,"time_start_ms":null,"time_end_ms":null
-        })
-    );
-    let timed_location = proof.read(&summary, timed).await.unwrap()["text_location"].clone();
-    assert_eq!(timed_location["block_position"], 1);
-    assert_eq!(timed_location["time_start_ms"], 1200);
-    assert_eq!(timed_location["time_end_ms"], 3900);
-
+async fn verify_transcript_replacement(
+    proof: &Proof,
+    (reading, unit, media, derivative): (Uuid, Uuid, Uuid, Uuid),
+    (summary, second, second_spec): (&Value, Uuid, SourceSpec),
+) {
+    let selection_changes = "SELECT count(*) FROM insights_research_change WHERE profile_ref=$1 AND source_kind='material'";
     let updated = linggan_evidence::material_reading::review_reading(
         &proof.db,
         unit,
@@ -504,7 +527,7 @@ async fn transcript_without_body_preserves_exact_repeated_unicode_and_source_tim
         2
     );
     assert!(matches!(
-        proof.read(&summary, second).await,
+        proof.read(summary, second).await,
         Err(ReadError::NotVisible)
     ));
     assert!(matches!(
@@ -634,6 +657,14 @@ async fn title_comment_image_and_permission_changes_only_recheck_affected_source
     ));
     assert!(proof.read(&image_withdrawn, comment).await.is_ok());
 
+    verify_source_policy_changes(&proof, (title, comment, image), &image_withdrawn).await;
+}
+
+async fn verify_source_policy_changes(
+    proof: &Proof,
+    (title, comment, image): (Uuid, Uuid, Uuid),
+    image_withdrawn: &Value,
+) {
     let mut policy_ref = sqlx::query_scalar(
         "SELECT policy_ref FROM insights_research_policy_revision WHERE domain_ref=$1 ORDER BY revision DESC LIMIT 1",
     ).bind(proof.domain).fetch_one(proof.db.pool()).await.unwrap();
@@ -667,7 +698,7 @@ async fn title_comment_image_and_permission_changes_only_recheck_affected_source
         } else {
             assert_eq!(current["availability"], "disabled");
             assert!(matches!(
-                proof.read(&image_withdrawn, comment).await,
+                proof.read(image_withdrawn, comment).await,
                 Err(ReadError::NotVisible)
             ));
         }
