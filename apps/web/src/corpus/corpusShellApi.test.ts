@@ -17,10 +17,12 @@ describe('语料外壳接口', () => {
       ],
       selectedDomain: D,
       collectionState: '观察中',
+      hasSessionCredentials: true,
       ignoredFutureField: true,
     });
     expect(shell.selectedDomain).toBe(D);
     expect(shell.collectionState).toBe('观察中');
+    expect(shell.hasSessionCredentials).toBe(true);
     expect(shell.domains[1]?.sampleCount).toBeNull();
   });
 

@@ -109,7 +109,8 @@ export function EvidencePage() {
   const hasDomain = domain !== null;
   const shownQuery: EvidenceQuery = hasDomain ? query : { ...DEFAULT_QUERY, layout: query.layout };
   return (
-    <CorpusScope domain={domain} items={items} selected={selected}>
+    <CorpusScope domain={domain} items={items} selected={selected}
+      hasSessionCredentials={shellQuery.isSuccess && shell?.hasSessionCredentials === true}>
     <ToastProvider lifted={selecting}>
     <CorpusFrame
       page="evidence"

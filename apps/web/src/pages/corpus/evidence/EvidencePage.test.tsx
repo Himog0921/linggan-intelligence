@@ -308,8 +308,8 @@ describe('接口只被访问一次', () => {
 });
 
 it('清单、表格和封面共用同次判定，切换时保留多选，研读区独立展示平台、样本和命中并取原话', async () => {
-  pageRoutes(kit);
-  kit.route('GET', '/api/local/auth/session', ok({ member: { ref: workRef(78), role: 'member' } }));
+  pageRoutes(kit, { shell: ok(shellJson({ hasSessionCredentials: true })) });
+  kit.route('GET', '/api/local/auth/session', ok({ member: { ref: workRef(78), role: 'operator' } }));
   kit.route('POST', '/api/insights/work-summaries', ok({ domain_ref: DOMAIN, items: {
     [workRef(1)]: {
       state: 'mapped',
@@ -334,7 +334,11 @@ it('清单、表格和封面共用同次判定，切换时保留多选，研读�
     expect(view.container.querySelector('[data-work-ref="' + workRef(1) + '"]')).toHaveTextContent('平台高评');
     expect(screen.getByRole('group', { name: '批量操作' })).toHaveTextContent('已选 1 篇');
   }
-  expect(kit.of('POST', '/api/insights/work-summaries')).toHaveLength(1);
+  const sessionRead = kit.of('GET', '/api/local/auth/session');
+  const summaryRead = kit.of('POST', '/api/insights/work-summaries');
+  expect(sessionRead).toHaveLength(1);
+  expect(summaryRead).toHaveLength(1);
+  expect(kit.calls.indexOf(sessionRead[0]!)).toBeLessThan(kit.calls.indexOf(summaryRead[0]!));
   await view.user.click(screen.getByText(/判定与取材/));
   expect(screen.getByText('平台总评 140 · 可用样本 30 · 命中诱发特征 4')).toBeVisible();
   expect(screen.getByText(/命中 \/ 可用样本 4 \/ 30/)).toBeVisible();

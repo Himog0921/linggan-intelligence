@@ -370,13 +370,15 @@ describe('敏感面', () => {
   });
 
   // Mog 2026-10-23：评论直接展示——打开作品即读评论第一页（只读、只读这一篇，仍不写任何存储）。
-  it('页面打开时读取选中作品的 canonical 正文、识别状态与评论第一页，不发起识别或读取附件', async () => {
-    pageRoutes(kit);
-    await opened();
+  it('匿名打开作品时只读正文、识别状态与评论，不请求成员会话或判定', async () => {
+    pageRoutes(kit, { shell: ok(shellJson({ hasSessionCredentials: false })) });
+    const view = renderEvidencePage();
+    expect(kit.of('GET', '/api/local/auth/session')).toHaveLength(0);
+    await view.user.click(await screen.findByRole('button', { name: '合成作品 1' }));
     await screen.findByRole('tab', { name: '作品' });
     await waitFor(() => expect(kit.of('GET', commentsPathOf(1))).toHaveLength(1));
     const paths = [...new Set(kit.calls.map(call => call.path))].sort();
-    expect(paths).toEqual(['/api/local/auth/session', '/api/local/corpus/shell', '/api/local/content-understanding/latest', LIST_PATH, detailPathOf(1), ocrPathOf(1), `${detailPathOf(1)}/research-dossier`, commentsPathOf(1)].sort());
+    expect(paths).toEqual(['/api/local/corpus/shell', '/api/local/content-understanding/latest', LIST_PATH, detailPathOf(1), ocrPathOf(1), `${detailPathOf(1)}/research-dossier`, commentsPathOf(1)].sort());
     expect(kit.calls.every(call => call.method === 'GET')).toBe(true);
   });
 });

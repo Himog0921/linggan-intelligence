@@ -7,12 +7,17 @@ import type { WorkItem } from './evidenceTypes';
 
 const CorpusContext = createContext<ReturnType<typeof useWorkSummaries> | null>(null);
 
-export function CorpusScope({ domain, items, selected, children }: {
-  domain: string | null; items: WorkItem[]; selected: string | null; children: ReactNode;
-}) {
+type CorpusScopeProps = { domain: string | null; items: WorkItem[]; selected: string | null; children: ReactNode };
+
+export function CorpusScope({ hasSessionCredentials, ...props }: CorpusScopeProps & { hasSessionCredentials: boolean }) {
+  if (!hasSessionCredentials) return props.children;
+  return <MemberCorpusScope {...props}/>;
+}
+
+function MemberCorpusScope({ domain, items, selected, children }: CorpusScopeProps) {
   const ids = items.filter(item => item.platform === 'xhs').map(item => item.ref);
   if (selected && !items.some(item => item.ref === selected)) ids.push(selected);
-  const results = useWorkSummaries(domain, ids.map(key => ({ key, source_kind: 'corpus', subject_ref: key })));
+  const results = useWorkSummaries(domain, ids.map(key => ({ key, source_kind: 'corpus', subject_ref: key })), ['corpus-evidence']);
   return <CorpusContext.Provider value={results}>{children}</CorpusContext.Provider>;
 }
 

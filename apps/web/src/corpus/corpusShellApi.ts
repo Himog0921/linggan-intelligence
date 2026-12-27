@@ -1,5 +1,5 @@
 import { requestJson } from '../shared/api';
-import { decode, list, num, optNum, optStr, str } from '../shared/decode';
+import { decode, list, num, optBool, optNum, optStr, str } from '../shared/decode';
 
 /**
  * 语料外壳的只读合同：`GET /api/local/corpus/shell?domain=…`（`apps/api/src/local_web/corpus_shell_api.rs`）。
@@ -21,6 +21,8 @@ export interface CorpusShell {
   selectedDomain: string | null;
   /** 观察中 / 无观察目标 / 状态未知：读不到时保持「状态未知」，不宣称已接通或为空。 */
   collectionState: string;
+  /** 会话凭据是否随当前请求送达。成员身份由会话接口另行确认。 */
+  hasSessionCredentials: boolean | null;
 }
 
 export function parseCorpusShell(value: unknown): CorpusShell {
@@ -34,6 +36,7 @@ export function parseCorpusShell(value: unknown): CorpusShell {
     })),
     selectedDomain: optStr(root, 'selectedDomain'),
     collectionState: str(root, 'collectionState'),
+    hasSessionCredentials: optBool(root, 'hasSessionCredentials'),
   }));
 }
 

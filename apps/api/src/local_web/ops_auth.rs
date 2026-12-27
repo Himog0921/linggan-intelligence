@@ -624,6 +624,11 @@ fn member_json(member: &AuthenticatedMember) -> Value {
     })
 }
 
+/// Anonymous pages use this hint to decide whether to request the authenticated session.
+pub(super) fn has_session_credentials(headers: &HeaderMap) -> bool {
+    session_token(headers).is_some()
+}
+
 fn session_token(headers: &HeaderMap) -> Option<String> {
     headers
         .get(header::COOKIE)

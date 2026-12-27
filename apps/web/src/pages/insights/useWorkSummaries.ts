@@ -3,9 +3,10 @@ import { useTeamSession } from '../../app/useTeamSession';
 import { isRecord } from '../../shared/api';
 import { revoked, workSummaries, type WorkSummary, type WorkSummarySubject } from './api';
 
-export function useWorkSummaries(domain: string | null | undefined, subjects: readonly WorkSummarySubject[]) {
-  const session = useTeamSession();
-  const member = session.data;
+export function useWorkSummaries(domain: string | null | undefined, subjects: readonly WorkSummarySubject[],
+  sessionScope?: readonly string[]) {
+  const session = useTeamSession(sessionScope);
+  const member = sessionScope && (!session.isFetchedAfterMount || session.isError) ? undefined : session.data;
   const identity = isRecord(member) && isRecord(member.member) ? member.member : null;
   const scopedMember = typeof identity?.ref === 'string' ? identity.ref : null;
   const result = useScopedWorkSummaries(domain, subjects, scopedMember, identity?.role);
