@@ -78,7 +78,7 @@ export function StationRoster({ stations, accountAvailable, reload, active }: {
               <span>工位</span><span>接活判断</span><span>原因或可接范围</span><span>最近报到</span><span>下一步</span>
             </div>
             <ul className={styles.rows}>
-              {visible.map(({ station, verdict }) => <li key={station.stationRef} className={`${styles.columns} ${styles.row}`}>
+              {visible.map(({ station, verdict }) => <li key={station.stationRef} data-station-entry={station.stationRef} className={`${styles.columns} ${styles.row}`}>
                 <strong className={styles.stationName}>{station.name}</strong>
                 <Status status={verdict.status} />
                 <div className={styles.reason}><strong>{verdict.label}</strong>{verdict.limit && <span>{verdict.limit}</span>}</div>
@@ -96,7 +96,7 @@ export function StationRoster({ stations, accountAvailable, reload, active }: {
       const shown = paneOpen && open?.ref === station.stationRef;
       const request = open?.ref === station.stationRef ? open.section : null;
       // Keep forms mounted after changing the platform, status filter or open station.
-      return <aside key={station.stationRef} hidden={!shown} ref={shown ? panel : null} className={styles.panel}
+      return <aside key={station.stationRef} data-station-detail={station.stationRef} hidden={!shown} ref={shown ? panel : null} className={styles.panel}
         aria-label={`${station.name}工位详情`} onKeyDown={event => {
           if (event.key === 'Escape') {
             event.preventDefault();
