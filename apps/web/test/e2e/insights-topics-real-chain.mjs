@@ -106,7 +106,11 @@ try {
   await review.getByText('从这条原话确认选题').press('Enter');
   await button(review, '归入已有选题').press('Enter');
   const existing = review.getByRole('combobox', { name: '选择已有任务' });
+  // SelectField dismisses on ancestor scroll. As in the workbench proof,
+  // finish the keyboard focus scroll before opening the menu.
+  await existing.focus();
   await existing.scrollIntoViewIfNeeded();
+  await review.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   await existing.press('Enter');
   const chooser = review.getByRole('listbox', { name: '选择已有任务' });
   const topicOption = chooser.getByRole('option', { name: oral, exact: true });
