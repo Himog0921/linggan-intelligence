@@ -6,7 +6,7 @@ use super::{
 use crate::{insights::discovery::Viewer, research_text::content_hash};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sqlx::{PgConnection, Row};
+use sqlx::{PgConnection, Row, postgres::PgRow};
 use uuid::Uuid;
 
 mod coverage;
@@ -83,6 +83,32 @@ impl Access<'_> {
         }
         Ok(pos)
     }
+    async fn candidates(
+        &self,
+        conn: &mut PgConnection,
+        q: &Search,
+        exact: Option<Uuid>,
+        evidence: Option<&[Uuid]>,
+        measure: bool,
+        pos: &Position,
+    ) -> sqlx::Result<Vec<PgRow>> {
+        sqlx::query(include_str!("materials/candidates.sql"))
+            .bind(self.viewer.member)
+            .bind(&self.domains)
+            .bind(q.profile_ref)
+            .bind(exact)
+            .bind(q.bookmarked && !measure)
+            .bind(&pos.time)
+            .bind(pos.id)
+            // JSON escapes may split an otherwise continuous literal. Check those
+            // queries only in the proof-filtered projection, as with profile counts.
+            .bind(q.q.as_deref().filter(|v| {
+                !measure && !v.contains(['"', '\\']) && !v.chars().any(char::is_control)
+            }))
+            .bind(evidence)
+            .fetch_all(&mut *conn)
+            .await
+    }
     async fn page(
         &self,
         conn: &mut PgConnection,
@@ -108,21 +134,8 @@ impl Access<'_> {
             q.limit.unwrap_or(20)
         };
         'pages: loop {
-            let rows = sqlx::query(include_str!("materials/candidates.sql"))
-                .bind(self.viewer.member)
-                .bind(&self.domains)
-                .bind(q.profile_ref)
-                .bind(exact)
-                .bind(q.bookmarked && !measure)
-                .bind(&pos.time)
-                .bind(pos.id)
-                // JSON escapes may split an otherwise continuous literal. Check those
-                // queries only in the proof-filtered projection, as with profile counts.
-                .bind(q.q.as_deref().filter(|v| {
-                    !measure && !v.contains(['"', '\\']) && !v.chars().any(char::is_control)
-                }))
-                .bind(evidence)
-                .fetch_all(&mut *conn)
+            let rows = self
+                .candidates(conn, q, exact, evidence, measure, &pos)
                 .await?;
             if rows.is_empty() {
                 break;

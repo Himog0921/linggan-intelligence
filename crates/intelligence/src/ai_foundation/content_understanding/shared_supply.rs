@@ -1,7 +1,7 @@
 //! Read the original research producers and their published results at current material identity.
 use super::{FoundationError, METHOD, Packet, Receipt, deep, deep_manifest, generate_deep, source};
 use serde_json::Value;
-use sqlx::{Postgres, Row, Transaction};
+use sqlx::{Postgres, Row, Transaction, postgres::PgRow};
 use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
@@ -23,7 +23,7 @@ pub(crate) struct Attempt {
 }
 
 impl Attempt {
-    fn from_row(row: &sqlx::postgres::PgRow) -> sqlx::Result<Self> {
+    fn from_row(row: &PgRow) -> sqlx::Result<Self> {
         Ok(Self {
             request: row.try_get("request_ref")?,
             command: row.try_get("command_ref")?,
@@ -300,7 +300,6 @@ async fn stored_deep(
 pub(crate) struct HistoricalDeep {
     pub supply: DeepSupply,
     pub manifest: Value,
-    pub core_result: Uuid,
     pub exact_basis: bool,
     compatible_units: BTreeSet<String>,
 }
@@ -341,7 +340,7 @@ fn core_units(old: &Value, current: Option<&CoreSupply>) -> BTreeSet<String> {
                 && current_units.get(&id) == Some(&unit)
                 && refs.iter().all(|reference| {
                     reference.as_str().is_some_and(|reference| {
-                        old_evidence.get(reference).is_some()
+                        old_evidence.contains_key(reference)
                             && old_evidence.get(reference) == current_evidence.get(reference)
                     })
                 }))
@@ -350,15 +349,14 @@ fn core_units(old: &Value, current: Option<&CoreSupply>) -> BTreeSet<String> {
         .collect()
 }
 
-pub(crate) async fn historical_deep(
+async fn historical_deep_rows(
     tx: &mut Transaction<'_, Postgres>,
     domain: Uuid,
     work: Uuid,
-    core: Option<&CoreSupply>,
-    request: &DeepRequest<'_>,
+    mode: &str,
     expression: bool,
-) -> Result<(Vec<HistoricalDeep>, Option<&'static str>), FoundationError> {
-    let rows = sqlx::query(
+) -> sqlx::Result<Vec<PgRow>> {
+    sqlx::query(
         "SELECT r.request_ref,r.request_ref AS command_ref,r.batch_ref,r.item_ref,
                 r.core_ref,r.core_basis,r.research_mode,r.base_mode,r.input_manifest,
                 r.input_fingerprint,r.sub_questions,c.state,c.invocation_ref,
@@ -393,11 +391,29 @@ pub(crate) async fn historical_deep(
     )
     .bind(work)
     .bind(domain)
-    .bind(request.base_mode.unwrap_or(request.mode))
+    .bind(mode)
     .bind(expression)
     .bind(DEEP_METHOD)
     .bind(CORE_METHOD)
     .fetch_all(&mut **tx)
+    .await
+}
+
+pub(crate) async fn historical_deep(
+    tx: &mut Transaction<'_, Postgres>,
+    domain: Uuid,
+    work: Uuid,
+    core: Option<&CoreSupply>,
+    request: &DeepRequest<'_>,
+    expression: bool,
+) -> Result<(Vec<HistoricalDeep>, Option<&'static str>), FoundationError> {
+    let rows = historical_deep_rows(
+        tx,
+        domain,
+        work,
+        request.base_mode.unwrap_or(request.mode),
+        expression,
+    )
     .await?;
 
     let mut supplies = Vec::new();
@@ -437,17 +453,14 @@ pub(crate) async fn historical_deep(
             incompatible = Some("incompatible_deep_basis");
             continue;
         }
-        let core_result = match basis["kind"].as_str() {
-            Some("base") => core_request,
-            Some("revision") => {
-                let Some(revision) = basis["revisionRef"].as_str().and_then(|v| v.parse().ok())
-                else {
-                    continue;
-                };
-                revision
-            }
+        match basis["kind"].as_str() {
+            Some("base") => {}
+            Some("revision")
+                if basis["revisionRef"]
+                    .as_str()
+                    .is_some_and(|value| Uuid::parse_str(value).is_ok()) => {}
             _ => continue,
-        };
+        }
         let Some(basis_card) = row.try_get::<Option<Value>, _>("basis_card")? else {
             incompatible = Some("incompatible_deep_basis");
             continue;
@@ -460,7 +473,6 @@ pub(crate) async fn historical_deep(
                 statuses: row.try_get("sub_question_status")?,
             },
             manifest,
-            core_result,
             compatible_units: core_units(&basis_card, core),
             exact_basis: core
                 .is_some_and(|core| core.attempt.request == core_request && core.basis == basis),

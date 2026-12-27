@@ -123,12 +123,19 @@ pub(super) async fn publish(
 ) -> Result<(), ExecutorError> {
     let response: PiResponse =
         serde_json::from_slice(&saved.response).map_err(|_| ExecutorError::Invalid)?;
-    if matches!(item.input, crate::ai_foundation::batch_store::InputRef::InsightsResearch { .. }) {
-        let publication = serde_json::from_value(saved.publication)
-            .map_err(|_| ExecutorError::Invalid)?;
+    if matches!(
+        item.input,
+        crate::ai_foundation::batch_store::InputRef::InsightsResearch { .. }
+    ) {
+        let publication =
+            serde_json::from_value(saved.publication).map_err(|_| ExecutorError::Invalid)?;
         return publication_result(
             super::insights_research::settle(
-                db, item, &publication, Some(&response), saved.terminal_unknown,
+                db,
+                item,
+                &publication,
+                Some(&response),
+                saved.terminal_unknown,
             )
             .await,
         );

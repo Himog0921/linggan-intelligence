@@ -202,29 +202,9 @@ pub(super) async fn writing_expression(
         return Ok(None);
     }
     let reference_only = reference_only || profile.for_expression();
-    // Exact historical reads and undo follow the immutable ancestry of
-    // this work's published slot, with the same live proof as the head.
-    let attached: Option<(Uuid, String)> = sqlx::query_as(
-        "WITH RECURSIVE history(head, slot, revision_ref, previous_revision_ref) AS (
-            SELECT r.revision_ref, i.slot, r.revision_ref, r.previous_revision_ref
-            FROM insights_research_brief_item i
-            JOIN insights_research_revision r USING(revision_ref, object_ref)
-            JOIN insights_research_object o USING(object_ref)
-            WHERE i.profile_ref=$1 AND o.kind='block' AND o.domain_ref=$4
-              AND (i.slot='expression' OR (i.slot='construction' AND NOT $3))
-            UNION ALL
-            SELECT h.head,h.slot,r.revision_ref,r.previous_revision_ref
-            FROM history h JOIN insights_research_revision r ON r.revision_ref=h.previous_revision_ref
-            WHERE h.revision_ref<>$2
-         )
-         SELECT head,slot FROM history WHERE revision_ref=$2",
-    )
-    .bind(profile_ref)
-    .bind(revision)
-    .bind(reference_only)
-    .bind(profile.domain)
-    .fetch_optional(&mut *conn)
-    .await?;
+    let attached =
+        writing_expression_slot(conn, profile_ref, revision, reference_only, profile.domain)
+            .await?;
     let Some((head, slot)) = attached else {
         return Ok(None);
     };
@@ -296,6 +276,38 @@ pub(super) async fn writing_expression(
         evidence: citations,
         newer,
     }))
+}
+
+async fn writing_expression_slot(
+    conn: &mut PgConnection,
+    profile_ref: Uuid,
+    revision: Uuid,
+    reference_only: bool,
+    domain: Uuid,
+) -> sqlx::Result<Option<(Uuid, String)>> {
+    // Exact historical reads and undo follow the immutable ancestry of
+    // this work's published slot, with the same live proof as the head.
+    sqlx::query_as(
+        "WITH RECURSIVE history(head, slot, revision_ref, previous_revision_ref) AS (
+            SELECT r.revision_ref, i.slot, r.revision_ref, r.previous_revision_ref
+            FROM insights_research_brief_item i
+            JOIN insights_research_revision r USING(revision_ref, object_ref)
+            JOIN insights_research_object o USING(object_ref)
+            WHERE i.profile_ref=$1 AND o.kind='block' AND o.domain_ref=$4
+              AND (i.slot='expression' OR (i.slot='construction' AND NOT $3))
+            UNION ALL
+            SELECT h.head,h.slot,r.revision_ref,r.previous_revision_ref
+            FROM history h JOIN insights_research_revision r ON r.revision_ref=h.previous_revision_ref
+            WHERE h.revision_ref<>$2
+         )
+         SELECT head,slot FROM history WHERE revision_ref=$2",
+    )
+    .bind(profile_ref)
+    .bind(revision)
+    .bind(reference_only)
+    .bind(domain)
+    .fetch_optional(&mut *conn)
+    .await
 }
 
 fn preferred_writing_hint(blocks: &[Value], reference_only: bool) -> Option<&str> {

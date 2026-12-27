@@ -358,7 +358,10 @@ async fn fill_slots(
         }
         let (db, secrets, adapter) = (db.clone(), secrets.clone(), adapter.clone());
         tasks.spawn(async move {
-            if matches!(item.input, super::super::batch_store::InputRef::InsightsResearch { .. }) {
+            if matches!(
+                item.input,
+                super::super::batch_store::InputRef::InsightsResearch { .. }
+            ) {
                 return insights_research::execute(&db, &item, secrets.as_ref(), &adapter).await;
             }
             if topic_research::retire_queued_author_v6(&db, &item).await? {

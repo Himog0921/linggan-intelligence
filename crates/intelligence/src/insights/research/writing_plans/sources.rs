@@ -11,7 +11,7 @@ use crate::insights::{
     },
 };
 use serde_json::{Value, json};
-use sqlx::{PgConnection, Row};
+use sqlx::{PgConnection, Row, postgres::PgRow};
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
@@ -125,6 +125,15 @@ pub(super) async fn resolve(
             sources[index] = resolved;
         }
     }
+    add_fragment_titles(conn, &mut sources, fragment_profiles).await?;
+    Ok(sources)
+}
+
+async fn add_fragment_titles(
+    conn: &mut PgConnection,
+    sources: &mut [Resolved],
+    fragment_profiles: Vec<(usize, Uuid)>,
+) -> Result<()> {
     if !fragment_profiles.is_empty() {
         let profiles: Vec<_> = fragment_profiles
             .iter()
@@ -142,7 +151,7 @@ pub(super) async fn resolve(
             sources[index].title = titles.get(&profile).cloned();
         }
     }
-    Ok(sources)
+    Ok(())
 }
 
 async fn work(
@@ -153,34 +162,7 @@ async fn work(
     evaluation: Uuid,
     pin: Option<&ExpressionPin>,
 ) -> Result<Option<Resolved>> {
-    let now: String = sqlx::query_scalar("SELECT scope_001_now()::text")
-        .fetch_one(&mut *conn)
-        .await?;
-    let row = sqlx::query(concat!(
-        include_str!("../../scope.sql"),
-        "SELECT f.domain_ref,f.source_kind,f.role,f.evaluation_ref,policy.purpose,
-                pinned.evaluation_ref AS pinned_evaluation_ref,reading.title,
-                CASE WHEN pinned.evaluation_ref=f.evaluation_ref OR original.body_text=reading.body
-                     THEN left(reading.body,620) END AS body
-         FROM filtered f
-         LEFT JOIN insights_semantic_evaluation pinned ON pinned.evaluation_ref=$7
-               AND pinned.profile_ref=f.profile_ref AND pinned.computed_at<=$5::timestamptz
-         LEFT JOIN insights_reading reading ON reading.profile_ref=f.profile_ref
-         LEFT JOIN linggan_material_content_detail original
-               ON f.source_kind='external_material' AND original.content_public_ref=f.subject_ref
-              AND original.material_ref=(pinned.facts->>'detail_ref')::uuid
-         LEFT JOIN LATERAL (SELECT p.purpose FROM insights_research_policy_revision p
-             WHERE p.domain_ref=f.domain_ref ORDER BY p.revision DESC LIMIT 1) policy ON true",
-    ))
-    .bind(viewer.member)
-    .bind(viewer.members.as_deref())
-    .bind(&viewer.domains)
-    .bind(json!({}))
-    .bind(now)
-    .bind(profile)
-    .bind(evaluation)
-    .fetch_optional(&mut *conn)
-    .await?;
+    let row = work_row(conn, viewer, profile, evaluation).await?;
     let Some(work) = row else {
         return Ok(None);
     };
@@ -253,6 +235,42 @@ async fn work(
         }
     }
     Ok(Some(resolved))
+}
+
+async fn work_row(
+    conn: &mut PgConnection,
+    viewer: &Viewer,
+    profile: Uuid,
+    evaluation: Uuid,
+) -> sqlx::Result<Option<PgRow>> {
+    let now: String = sqlx::query_scalar("SELECT scope_001_now()::text")
+        .fetch_one(&mut *conn)
+        .await?;
+    sqlx::query(concat!(
+        include_str!("../../scope.sql"),
+        "SELECT f.domain_ref,f.source_kind,f.role,f.evaluation_ref,policy.purpose,
+                pinned.evaluation_ref AS pinned_evaluation_ref,reading.title,
+                CASE WHEN pinned.evaluation_ref=f.evaluation_ref OR original.body_text=reading.body
+                     THEN left(reading.body,620) END AS body
+         FROM filtered f
+         LEFT JOIN insights_semantic_evaluation pinned ON pinned.evaluation_ref=$7
+               AND pinned.profile_ref=f.profile_ref AND pinned.computed_at<=$5::timestamptz
+         LEFT JOIN insights_reading reading ON reading.profile_ref=f.profile_ref
+         LEFT JOIN linggan_material_content_detail original
+               ON f.source_kind='external_material' AND original.content_public_ref=f.subject_ref
+              AND original.material_ref=(pinned.facts->>'detail_ref')::uuid
+         LEFT JOIN LATERAL (SELECT p.purpose FROM insights_research_policy_revision p
+             WHERE p.domain_ref=f.domain_ref ORDER BY p.revision DESC LIMIT 1) policy ON true",
+    ))
+    .bind(viewer.member)
+    .bind(viewer.members.as_deref())
+    .bind(&viewer.domains)
+    .bind(json!({}))
+    .bind(now)
+    .bind(profile)
+    .bind(evaluation)
+    .fetch_optional(&mut *conn)
+    .await
 }
 
 async fn quote(
