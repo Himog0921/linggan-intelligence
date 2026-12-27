@@ -497,12 +497,18 @@ pub async fn claim_media_acquisition(
     };
     let observation_ref: Uuid = work.get("observation_ref");
     let component_kind: String = work.get("component_kind");
+    let claim_generation: i32 = work.get("claim_generation");
+    // Keep the six-candidate request budget while allowing a later rendition
+    // past the first window to be reached on an existing retry.
+    let candidate_window_start = (claim_generation - 1) * 3;
     let candidate_uris = sqlx::query_scalar::<_, String>(
         "SELECT external_uri FROM linggan_material_media_candidate \
-         WHERE observation_ref=$1 AND component_kind=$2 ORDER BY candidate_ordinal LIMIT 6",
+         WHERE observation_ref=$1 AND component_kind=$2 \
+         ORDER BY (candidate_ordinal>$3) DESC,candidate_ordinal LIMIT 6",
     )
     .bind(observation_ref)
     .bind(&component_kind)
+    .bind(candidate_window_start)
     .fetch_all(&mut *tx)
     .await?;
     let lease_expires_at: String = work.get("lease_expires_at");
@@ -510,7 +516,7 @@ pub async fn claim_media_acquisition(
         work_ref: work.get("work_ref"),
         observation_ref,
         component_kind,
-        claim_generation: work.get("claim_generation"),
+        claim_generation,
         candidate_uris,
         lease_expires_at,
         next_poll_after_seconds: 0,

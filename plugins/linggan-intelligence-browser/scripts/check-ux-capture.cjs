@@ -1,11 +1,13 @@
 // Run against an installed build with synthetic pages. All network requests are intercepted.
 const assert = require('node:assert/strict');
+const { readFile } = require('node:fs/promises');
 const path = require('node:path');
 const { chromium } = require('../../../apps/web/node_modules/playwright');
 
 const dir = path.resolve(process.argv[2] || 'dist');
 const xhsUrl = 'https://www.xiaohongshu.com/search_result?keyword=fixture';
 const xhsProfileUrl = 'https://www.xiaohongshu.com/user/profile/' + 'd'.repeat(24);
+const xhsCommentUrl = 'https://www.xiaohongshu.com/explore/' + 'e'.repeat(24);
 const douyinUrl = 'https://www.douyin.com/search/fixture?type=general';
 const xhsIds = ['a', 'b', 'c'].map((value) => value.repeat(24));
 const douyinIds = ['1', '2', '3'].map((value) => '71234567890123456' + value);
@@ -19,6 +21,10 @@ const xhsCards = xhsIds.map((id, i) => `
   </section>`).join('');
 const douyinCards = douyinIds.map((id, i) => `
   <div id="waterfall_item_${id}" style="height: 110px">图文<br>0<br>作品 ${i + 1}<br>@测试作者</div>`).join('');
+const xhsComments = Array.from({ length: 12 }, (_, index) => `
+  <div class="comment-item" data-comment-id="fixture-${index + 1}">
+    <div class="comment-inner-container"><span class="note-text">合成评论 ${index + 1}</span></div>
+  </div>`).join('');
 
 async function check() {
   const ctx = await chromium.launchPersistentContext('', {
@@ -32,6 +38,10 @@ async function check() {
     const pages = new Map([
       [xhsUrl, `<div class="feeds-container">${xhsCards}</div>`],
       [xhsProfileUrl, `<div id="userPostedFeeds">${xhsCards}</div>`],
+      [xhsCommentUrl, `<div class="note-container"><div class="comments-container">共 12 条评论${xhsComments}
+        <div class="comment-item" data-comment-id="hidden" hidden><span class="note-text">隐藏样本</span></div>
+        <div class="end-container">- THE END -</div>
+      </div></div>`],
       [douyinUrl, `<span>综合</span><div id="waterFallScrollContainer">${douyinCards}</div>`],
     ]);
     await ctx.route(/^https?:/, (route) => {
@@ -127,6 +137,29 @@ async function check() {
     await sideButton('停止').waitFor({ state: 'hidden' });
     assert.equal(profileRuntimeStarts, 1, 'switching tabs must not reinject a second collector');
     console.log('PASS 小红书侧栏发起的批次支持暂停、继续和停止');
+
+    await site.goto(xhsCommentUrl);
+    await site.bringToFront();
+    await clickSide('刷新');
+    await sideButton('采集评论').waitFor();
+    const commentResult = await sidePanel.evaluate(async (url) => {
+      const [tab] = await chrome.tabs.query({ url });
+      return chrome.tabs.sendMessage(tab.id, {
+        action: 'lingganCollectCurrentComments', maxTotal: 30, triggerSource: 'popup_manual',
+      });
+    }, xhsCommentUrl);
+    assert.equal(commentResult.success, true, JSON.stringify(commentResult));
+    assert.equal(commentResult.collectionState, 'complete');
+    const libraryPopup = await ctx.newPage();
+    await libraryPopup.goto(extension + '/popup.html');
+    const [exportedLibrary] = await Promise.all([
+      libraryPopup.waitForEvent('download'), libraryPopup.locator('#btnExport').click(),
+    ]);
+    const library = JSON.parse(await readFile(await exportedLibrary.path(), 'utf8'));
+    assert.deepEqual(library.comments.map(({ text }) => text).sort(),
+      Array.from({ length: 12 }, (_, index) => `合成评论 ${index + 1}`).sort());
+    await libraryPopup.close();
+    console.log('PASS 小红书实际页面采集识别无楼层包装的 12 条评论');
 
     await site.close();
     site = await ctx.newPage();

@@ -501,6 +501,44 @@ test('incremental actual DOM fallback excludes synthetic root and reply IDs', as
  assert.deepEqual(result.comments.map((c)=>c.commentId),['stable-root']); assert.equal(result.total,1);
 });
 
+test('standard detail collects twelve identified rows when the page omits thread wrappers', async (t) => {
+  const saved = { window: globalThis.window, document: globalThis.document, chrome: globalThis.chrome };
+  t.after(() => Object.assign(globalThis, saved));
+  const rows = Array.from({ length: 12 }, (_, index) => ({
+    dataset: { commentId: `root-${index + 1}` }, innerText: `合成评论 ${index + 1}`,
+    matches: (selector) => selector === '.comment-item:not(.comment-item-sub)',
+    getBoundingClientRect: () => ({ width: 300, height: 20 }),
+    closest: () => null, querySelector: () => null, querySelectorAll: () => [], getAttribute: () => null,
+  }));
+  const hidden = { ...rows[0], dataset: { commentId: 'hidden' },
+    getBoundingClientRect: () => ({ width: 0, height: 0 }) };
+  const container = {
+    innerText: '共 12 条评论',
+    getBoundingClientRect: () => ({ width: 300, height: 300 }),
+    querySelector: () => null,
+    querySelectorAll: (selector) => ['.parent-comment, .comment-item', '.comment-item:not(.comment-item-sub)'].includes(selector) ? [...rows, hidden] : [],
+  };
+  globalThis.window = {
+    location: { href: 'https://www.xiaohongshu.com/explore/flat12', pathname: '/explore/flat12' },
+    getComputedStyle: () => ({ display: 'block', visibility: 'visible', opacity: '1' }),
+  };
+  globalThis.document = {
+    body: { innerText: '' }, documentElement: container, querySelector: () => null,
+    querySelectorAll: (selector) => selector === '.comments-container' ? [container] : [],
+  };
+  globalThis.chrome = { runtime: { getURL: () => '' } };
+
+  const result = await collectComments({
+    noteId: 'flat12', observedNoteId: 'flat12', publicCommentCount: 12, maxTotal: 30,
+    expandSampledReplies: true, persist: false, emitReceipt: false, taskSpec: { commentMode: 'sample_30' },
+    executionPolicy: { minimumCooldownMs: 0 },
+  });
+
+  assert.deepEqual(result.comments.map(({ commentId }) => commentId), rows.map(({ dataset }) => dataset.commentId));
+  assert.equal(result.collectionReceipt.expectedCount, 12);
+  assert.equal(result.collectionReceipt.state, 'complete');
+});
+
 test('standard detail unfolds replies on this page and applies the limit to unique comment IDs', async (t) => {
   const saved = { window: globalThis.window, document: globalThis.document, chrome: globalThis.chrome };
   t.after(() => Object.assign(globalThis, saved));
