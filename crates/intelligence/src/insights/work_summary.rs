@@ -31,6 +31,14 @@ pub struct SubjectBatch {
 }
 
 impl SubjectBatch {
+    fn publication_only(&self) -> bool {
+        !self.subjects.is_empty()
+            && self
+                .subjects
+                .iter()
+                .all(|subject| matches!(subject.source_kind, SourceKind::Publication))
+    }
+
     pub fn valid(&self) -> bool {
         let mut keys = HashSet::new();
         !self.subjects.is_empty()
@@ -64,20 +72,25 @@ impl Viewer {
         if !self.domains.contains(&batch.domain_ref) {
             return Ok(BTreeMap::new());
         }
-        let local_only = batch.subjects.iter().all(|subject| {
-            matches!(
-                subject.source_kind,
-                SourceKind::Corpus | SourceKind::Publication
-            )
-        });
-        let proof_domains = if local_only {
-            std::slice::from_ref(&batch.domain_ref)
-        } else {
-            &self.domains
-        };
         let mut tx = self.begin_summary_read().await?;
-        let verified_sources =
-            verified_preview_sources(&mut tx, self.member, proof_domains, None).await?;
+        // Publication subjects resolve only to review-only ledger entries. They
+        // cannot use external previews, so do not read other works' evidence.
+        let verified_sources = if batch.publication_only() {
+            Vec::new()
+        } else {
+            let local_only = batch.subjects.iter().all(|subject| {
+                matches!(
+                    subject.source_kind,
+                    SourceKind::Corpus | SourceKind::Publication
+                )
+            });
+            let proof_domains = if local_only {
+                std::slice::from_ref(&batch.domain_ref)
+            } else {
+                &self.domains
+            };
+            verified_preview_sources(&mut tx, self.member, proof_domains, None).await?
+        };
         let rows: Vec<(String, Value)> = sqlx::query_as(concat!(
             include_str!("work_subjects.sql"),
             include_str!("research/study_previews.sql"),
@@ -286,5 +299,38 @@ mod tests {
                 "my_state":null,
             })
         );
+    }
+
+    #[test]
+    fn publication_only_requires_every_subject_to_be_a_publication() {
+        let domain = Uuid::new_v4();
+        let subject = |key: &str, source_kind: &str| {
+            json!({
+                "key":key,
+                "source_kind":source_kind,
+                "subject_ref":Uuid::new_v4(),
+            })
+        };
+        let publication_only = |subjects| {
+            let batch: SubjectBatch =
+                serde_json::from_value(json!({"domain_ref":domain,"subjects":subjects})).unwrap();
+            assert!(batch.valid());
+            batch.publication_only()
+        };
+
+        assert!(publication_only(vec![
+            subject("first", "publication"),
+            subject("second", "publication"),
+        ]));
+        assert!(!publication_only(vec![
+            subject("publication", "publication"),
+            subject("corpus", "corpus"),
+        ]));
+        for kind in ["corpus", "discovery", "topic_source"] {
+            assert!(!publication_only(vec![subject(kind, kind)]));
+        }
+        let mut plan_material = subject("plan_material", "plan_material");
+        plan_material["plan_ref"] = json!(Uuid::new_v4());
+        assert!(!publication_only(vec![plan_material]));
     }
 }
