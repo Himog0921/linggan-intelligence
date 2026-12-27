@@ -13,6 +13,7 @@ CREATE UNLOGGED TABLE linggan_topic_landing (
     domain_ref uuid NOT NULL,
     built_at timestamptz NOT NULL,
     revision jsonb NOT NULL,
+    qualified bytea NOT NULL,
     body bytea NOT NULL
 );
 

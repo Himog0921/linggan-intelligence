@@ -274,10 +274,10 @@ impl TopicMapReadModel {
             return entry.project_updated(q, update).await;
         }
         let _build = self.builds.lock().await;
-        // An overview that saw no cached page can share a completed authority
+        // A request that saw no cached page can share a completed authority
         // check that started during its request. A request that already checked
         // authority must not fall back to a build that observed older sources.
-        if !has_page && q.topic_ref.is_none() {
+        if !has_page {
             let verified = self
                 .entries
                 .lock()
@@ -288,6 +288,19 @@ impl TopicMapReadModel {
                 })
                 .cloned();
             if let Some(entry) = verified {
+                return entry.project(q).await;
+            }
+            if let Some((entry, _, update)) =
+                self.reusable_with_digest(db, &scope, q, policy).await?
+            {
+                return entry.project_updated(q, update).await;
+            }
+            if q.platform.is_none()
+                && !q.include_reference
+                && let Some(domain) = q.domain_ref
+                && !self.entries.lock().await.contains_key(&scope)
+                && let Some(entry) = self.restore_entry(db, domain).await
+            {
                 return entry.project(q).await;
             }
         }
@@ -334,6 +347,9 @@ impl TopicMapReadModel {
             ..Default::default()
         });
         let entry = self.entries.lock().await.get(&scope).cloned();
+        if entry.is_none() && self.restore_entry(db, domain_ref).await.is_some() {
+            return Ok(());
+        }
         let warm = if let Some(entry) = entry {
             if entry.created.elapsed() >= REFRESH_AFTER * 2 {
                 false

@@ -20,11 +20,11 @@ pub(crate) async fn scope_coverage(
 
 pub(crate) fn count_coverage<'a>(
     works: impl Iterator<Item = &'a Uuid>,
-    states: &BTreeMap<Uuid, &'static str>,
+    states: &BTreeMap<Uuid, impl AsRef<str>>,
 ) -> Value {
     let mut counts = json!({"available":0,"missing":0,"stale":0,"unknown":0});
     for work in works {
-        let state = states.get(work).copied().unwrap_or("missing");
+        let state = states.get(work).map(AsRef::as_ref).unwrap_or("missing");
         counts[state] = json!(counts[state].as_u64().unwrap_or(0) + 1);
     }
     counts

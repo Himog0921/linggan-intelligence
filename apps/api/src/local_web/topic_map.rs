@@ -560,7 +560,11 @@ mod tests {
             .await
             .unwrap();
         let fresh = TopicMapReadModel::default();
-        assert!(fresh.restored_landing(&db, &q).await.is_some());
+        let expected = fresh.restored_landing(&db, &q).await.unwrap();
+        let reloaded = Arc::new(TopicMapReadModel::default());
+        let page = reloaded.read_page(&db, &q).await.unwrap();
+        let actual = linggan_intelligence::topic_map::read_model::first_page(&page).unwrap();
+        assert_eq!(serde_json::to_vec(&actual).unwrap(), expected);
         let other = TopicMapQuery {
             domain_ref: Some(domain),
             platform: Some("xhs".into()),

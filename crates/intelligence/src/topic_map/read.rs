@@ -63,12 +63,13 @@ impl SourceScope {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct QualifiedTopicMap {
     as_of: String,
     domains: Vec<Value>,
     topics: Vec<TopicMapTopic>,
     works: Vec<TopicMapWork>,
-    core_states: BTreeMap<Uuid, &'static str>,
+    core_states: BTreeMap<Uuid, String>,
     material_states: HashMap<Uuid, Option<linggan_evidence::research_dossier::MaterialState>>,
     operation_facts: BTreeMap<Uuid, Vec<Value>>,
     rules: Vec<Value>,
@@ -204,7 +205,7 @@ pub(super) async fn qualify_in(
         };
         for (resources, states) in pages {
             for (work, state) in states {
-                core_states.entry(work).or_insert(state);
+                core_states.entry(work).or_insert_with(|| state.to_owned());
             }
             for resource in resources {
                 if resource.summary.restriction_state == "WITHDRAWN_OR_RESTRICTED" {
