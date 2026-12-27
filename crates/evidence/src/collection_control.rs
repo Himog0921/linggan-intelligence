@@ -956,6 +956,152 @@ async fn latest_eligibility_ref_in(
     .await
 }
 
+#[derive(Debug, Clone)]
+pub struct StationDispatchCheck {
+    pub platform: &'static str,
+    pub task: &'static str,
+    pub reason_code: Option<&'static str>,
+}
+
+/// Read eligibility for new work, without claiming a lease or consulting the queue.
+/// Each check names the work it covers; a specific order still has its own frozen scope.
+pub async fn read_station_dispatch_checks(
+    database: &Database,
+    stations: &[crate::StationOverview],
+) -> Result<std::collections::BTreeMap<Uuid, Vec<StationDispatchCheck>>, sqlx::Error> {
+    use crate::selected_collection_run::{self, ExecutionScope};
+
+    const TASKS: [(&str, &str, &str, &str, bool); 5] = [
+        ("xhs", "创作者建档", "creator", "deep_archive", false),
+        ("xhs", "创作者巡检", "creator", "patrol", false),
+        ("xhs", "关键词巡检", "keyword", "patrol", false),
+        ("xhs", "作品详情", "creator", "deep_archive", true),
+        ("douyin", "发布记录同步", "creator", "deep_archive", true),
+    ];
+    let mut checks: std::collections::BTreeMap<Uuid, Vec<StationDispatchCheck>> = stations
+        .iter()
+        .map(|station| (station.station_ref, Vec::new()))
+        .collect();
+    if stations.is_empty() {
+        return Ok(checks);
+    }
+
+    let global_block =
+        if !selected_collection_run::configured() && !crate::collection_governance_enabled() {
+            Some("collection_upgrade_recovery_only")
+        } else if !crate::dispatch_schema_is_ready(database).await? {
+            Some(CapacityReasonCode::CapacityUnknown.as_str())
+        } else {
+            match selected_collection_run::load(database).await? {
+                ExecutionScope::Unrestricted => None,
+                ExecutionScope::Blocked => Some("selected_collection_run_unavailable"),
+                ExecutionScope::Selected(_) => Some("outside_selected_collection_run"),
+            }
+        };
+
+    let mut transaction = database.pool().begin().await?;
+    for platform in ["xhs", "douyin"] {
+        let mut candidates = std::collections::BTreeMap::new();
+        let mut platform_block = global_block;
+        if platform_block.is_none() {
+            platform_block =
+                match platform_dispatch_capacity_in(&mut transaction, platform, None, false).await?
+                {
+                    None => Some(CapacityReasonCode::CapacityUnknown.as_str()),
+                    Some((active, cap)) if active >= i64::from(cap) => {
+                        Some(CapacityReasonCode::PlatformConcurrentLimitReached.as_str())
+                    }
+                    Some(_) => None,
+                };
+            if platform_block.is_none() {
+                candidates = load_capacity_candidates_in(
+                    &mut transaction,
+                    platform,
+                    CapacityCandidateScope::default(),
+                )
+                .await?
+                .into_iter()
+                .map(|candidate| (candidate.station_ref, candidate))
+                .collect();
+            }
+        }
+        for (_, task, kind, lane, material) in TASKS.into_iter().filter(|entry| entry.0 == platform)
+        {
+            let lane_block = if global_block.is_none()
+                && risk_paused_in(&mut transaction, platform, lane).await?
+            {
+                Some(CapacityReasonCode::RiskPaused.as_str())
+            } else {
+                platform_block
+            };
+            let required = required_capabilities_for(kind, lane, material, false, false, false);
+            for station in stations {
+                let reason_code = lane_block.or_else(|| {
+                    station_dispatch_block_reason(
+                        station,
+                        platform,
+                        candidates.get(&station.station_ref),
+                        &required,
+                    )
+                    .map(CapacityReasonCode::as_str)
+                });
+                checks
+                    .entry(station.station_ref)
+                    .or_default()
+                    .push(StationDispatchCheck {
+                        platform,
+                        task,
+                        reason_code,
+                    });
+            }
+        }
+    }
+    transaction.rollback().await?;
+    Ok(checks)
+}
+
+fn station_dispatch_block_reason(
+    station: &crate::StationOverview,
+    platform: &str,
+    candidate: Option<&CapacityCandidate>,
+    required_capabilities: &[&str],
+) -> Option<CapacityReasonCode> {
+    let Some(candidate) = candidate else {
+        return Some(if station.active_plugin_version.is_none() {
+            CapacityReasonCode::StationUnavailable
+        } else if platform == "douyin" {
+            CapacityReasonCode::CapabilityMissing
+        } else {
+            CapacityReasonCode::CapacityUnknown
+        });
+    };
+    let account = candidate
+        .bound_account_ref
+        .or(candidate.observed_account_ref);
+    if let Some((code, _)) =
+        candidate_block_reason(candidate, required_capabilities, account, true)
+    {
+        return Some(code);
+    }
+    (station.daily_notes_used >= i64::from(candidate.daily_work_quota))
+        .then_some(CapacityReasonCode::StationDailyBudgetReached)
+}
+
+async fn risk_paused_in(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    platform: &str,
+    lane: &str,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM collection_risk_pause WHERE lifted_at IS NULL \
+           AND (platform IS NULL OR platform=$1) AND (lane IS NULL OR lane=$2))",
+    )
+    .bind(platform)
+    .bind(lane)
+    .fetch_one(&mut **transaction)
+    .await
+}
+
 pub(crate) async fn evaluate_capacity_in(
     transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     platform: &str,
@@ -964,16 +1110,7 @@ pub(crate) async fn evaluate_capacity_in(
     required_capabilities: &[&str],
     target_ref: Option<Uuid>,
 ) -> Result<CapacitySelection, sqlx::Error> {
-    let risk_pause: Option<String> = sqlx::query_scalar(
-        "SELECT reason FROM collection_risk_pause WHERE lifted_at IS NULL \
-           AND (platform IS NULL OR platform=$1) AND (lane IS NULL OR lane=$2) \
-         ORDER BY paused_at DESC LIMIT 1",
-    )
-    .bind(platform)
-    .bind(lane)
-    .fetch_optional(&mut **transaction)
-    .await?;
-    if risk_pause.is_some() {
+    if risk_paused_in(transaction, platform, lane).await? {
         return Ok(CapacitySelection::blocked(
             CapacityReasonCode::RiskPaused,
             "风险暂停仍在生效，当前不允许创建新的执行许可。",
@@ -1075,15 +1212,7 @@ pub(crate) async fn revalidate_frozen_capacity_in(
     current_lease_ref: Option<Uuid>,
     require_accepting_tasks: bool,
 ) -> Result<CapacitySelection, sqlx::Error> {
-    let risk_pause: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM collection_risk_pause WHERE lifted_at IS NULL \
-           AND (platform IS NULL OR platform=$1) AND (lane IS NULL OR lane=$2))",
-    )
-    .bind(platform)
-    .bind(lane)
-    .fetch_one(&mut **transaction)
-    .await?;
-    if risk_pause {
+    if risk_paused_in(transaction, platform, lane).await? {
         return Ok(CapacitySelection::blocked(
             CapacityReasonCode::RiskPaused,
             "风险暂停仍在生效，当前 Lease 不再允许派发。",

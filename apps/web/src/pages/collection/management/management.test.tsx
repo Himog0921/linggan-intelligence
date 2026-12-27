@@ -65,26 +65,48 @@ describe('collection management data boundaries', () => {
     const read = decodeRuntime(runtime({ stations: null }));
     if (!read.projection) throw new Error('missing synthetic projection');
     render(<RuntimeContent data={read.projection} reload={vi.fn()} />);
-    expect(screen.getByText('工位列表当前读不到，不能据此认定没有工位或全部离线。')).toBeInTheDocument();
+    expect(screen.getByText('工位列表未能读取。')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /需处理/ })).toHaveTextContent('—');
     expect(screen.queryByText(/尚未登记工位/)).not.toBeInTheDocument();
   });
-  it('counts the connected stations from the server heartbeat projection', () => {
+  it('keeps eligibility unknown when an older runtime response has no dispatch checks', () => {
     const read = decodeRuntime(runtime());
     if (!read.projection) throw new Error('missing fixture projection');
     render(<RuntimeContent data={read.projection} reload={vi.fn()} />);
-    expect(screen.getByText('0 台在岗 · 共 1 台')).toBeInTheDocument();
-    expect(screen.getByText('失联')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /待确认/ })).toHaveTextContent('1');
+    expect(screen.getByText('接活资格待确认')).toBeVisible();
   });
   it('retains the station management actions and explicit unknown capability/account states', async () => {
     const read = decodeRuntime(runtime());
     if (!read.projection) throw new Error('missing synthetic projection');
     render(<RuntimeContent data={read.projection} reload={vi.fn()} />);
-    await userEvent.click(screen.getByRole('button', { name: '管理 合成工位 工位' }));
-    const modal = screen.getByRole('region', { name: '工位列表' });
-    expect(within(modal).getByText(/能力矩阵当前读不到/)).toBeInTheDocument();
-    expect(within(modal).getByText(/接活开关与账号绑定当前读不到/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: '合成工位：查看派单条件' }));
+    const modal = screen.getByRole('complementary', { name: '合成工位工位详情' });
+    expect(within(modal).getByText('能力记录未能读取。')).toBeInTheDocument();
+    expect(within(modal).getByText('接活设置与账号绑定未能读取。')).toBeInTheDocument();
     expect(within(modal).getByRole('button', { name: '开启认领窗口' })).toBeInTheDocument();
     expect(within(modal).getByRole('button', { name: '停用这台工位' })).toBeInTheDocument();
+  });
+  it('keeps a usable platform visible and changes both judgement and action when filtering', async () => {
+    const fixture = runtime().projection.stations[0];
+    const read = decodeRuntime(runtime({ stations: [{ ...fixture, dispatchChecks: [
+      { platform: 'xhs', task: '作品详情', reasonCode: null },
+      { platform: 'douyin', task: '发布记录同步', reasonCode: 'capability_missing' },
+    ] }] }));
+    if (!read.projection) throw new Error('missing synthetic projection');
+    render(<RuntimeContent data={read.projection} reload={vi.fn()} />);
+    expect(screen.getByRole('button', { name: /可接活/ })).toHaveTextContent('1');
+    expect(screen.getByText('抖音暂不可接')).toBeVisible();
+    await userEvent.click(screen.getByRole('combobox', { name: '按平台查看' }));
+    await userEvent.click(screen.getByRole('option', { name: '抖音' }));
+    expect(screen.getByRole('button', { name: /需处理/ })).toHaveTextContent('1');
+    const open = screen.getByRole('button', { name: '合成工位：检查平台能力' });
+    await userEvent.click(open);
+    const details = screen.getByRole('complementary', { name: '合成工位工位详情' });
+    expect(within(details).getByText('发布记录同步')).toBeVisible();
+    expect(within(details).queryByText('作品详情')).not.toBeInTheDocument();
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(open).toHaveFocus());
   });
   it('插件认领先明确选择工位，历史安装默认收起', async () => {
     const read=decodeRuntime(runtime({unclaimed:[{installationRef:'new-install',pluginVersion:'synthetic',browser:'Chrome',firstSeen:'今天',recent:true},{installationRef:'old-install',pluginVersion:'old',browser:'Chrome',firstSeen:'去年',recent:false}]}));

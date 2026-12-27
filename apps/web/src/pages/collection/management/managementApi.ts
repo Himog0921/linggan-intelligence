@@ -67,9 +67,13 @@ function account(value: unknown) {
   const row = object(value);
   return { accepting: boolean(row.accepting), installationRef: nullable(row.installationRef, text), installationLabel: text(row.installationLabel), accountRef: nullable(row.accountRef, text), credentialValid: boolean(row.credentialValid), bindingState: text(row.bindingState), bindingLabel: text(row.bindingLabel), bindingTone: text(row.bindingTone), observed: nullable(row.observed, text), eligibilityReason: text(row.eligibilityReason), hasLiveLease: boolean(row.hasLiveLease) };
 }
+function dispatchCheck(value: unknown) {
+  const row = object(value);
+  return { platform: text(row.platform), task: text(row.task), reasonCode: nullable(row.reasonCode, text) };
+}
 function station(value: unknown) {
   const row = object(value);
-  return { stationRef: text(row.stationRef), name: text(row.name), stateLabel: text(row.stateLabel), stateTone: text(row.stateTone), pluginVersion: nullable(row.pluginVersion, text), lastSeen: nullable(row.lastSeen, text), dailyUsed: count(row.dailyUsed), dailyQuota: count(row.dailyQuota), quotaExhausted: boolean(row.quotaExhausted), litSegments: count(row.litSegments), claimWindowOpen: boolean(row.claimWindowOpen), dispatchLabel: text(row.dispatchLabel), dispatchHint: text(row.dispatchHint), dispatchAt: nullable(row.dispatchAt, text), capSummary: text(row.capSummary), capTone: text(row.capTone), capabilities: nullable(row.capabilities, value => list(value, capability)), account: nullable(row.account, account), selectorHealth: list(row.selectorHealth, value => { const item = object(value); return { label: text(item.label), tone: text(item.tone), detail: text(item.detail) }; }) };
+  return { stationRef: text(row.stationRef), name: text(row.name), stateLabel: text(row.stateLabel), stateTone: text(row.stateTone), pluginVersion: nullable(row.pluginVersion, text), lastSeen: nullable(row.lastSeen, text), dailyUsed: count(row.dailyUsed), dailyQuota: count(row.dailyQuota), quotaExhausted: boolean(row.quotaExhausted), litSegments: count(row.litSegments), claimWindowOpen: boolean(row.claimWindowOpen), dispatchLabel: text(row.dispatchLabel), dispatchHint: text(row.dispatchHint), dispatchAt: nullable(row.dispatchAt, text), dispatchChecks: nullable(row.dispatchChecks ?? null, value => list(value, dispatchCheck)), capSummary: text(row.capSummary), capTone: text(row.capTone), capabilities: nullable(row.capabilities, value => list(value, capability)), account: nullable(row.account, account), selectorHealth: list(row.selectorHealth, value => { const item = object(value); return { label: text(item.label), tone: text(item.tone), detail: text(item.detail) }; }) };
 }
 export type StationEntry = ReturnType<typeof station>;
 function installation(value: unknown) {
