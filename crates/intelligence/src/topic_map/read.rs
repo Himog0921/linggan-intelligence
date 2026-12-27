@@ -150,10 +150,14 @@ pub(super) async fn qualify_in(
         None => None,
     };
     const MATERIAL_BATCH_SIZE: usize = 500;
+    // A full media page can visit thousands of historical image versions.
+    // Keep at most two such reads in flight. Smaller source qualification
+    // batches still use the full, bounded snapshot reader pool.
+    const MATERIAL_READERS: usize = 2;
     // Bound completed rich work resources as well as in-flight queries.
     let mut material_groups = Vec::new();
     for (domain, refs) in domain_batches {
-        for batch in refs.chunks(MATERIAL_BATCH_SIZE * PageSnapshot::MAX_READERS) {
+        for batch in refs.chunks(MATERIAL_BATCH_SIZE * MATERIAL_READERS) {
             material_groups.push((domain, batch.to_vec()));
         }
     }
@@ -168,8 +172,14 @@ pub(super) async fn qualify_in(
                         let cutoff = as_of.clone();
                         async move {
                             let mut tx = snapshot.begin().await?;
-                            let page =
-                                overview_page(&mut tx, domain_ref, &references, &cutoff).await?;
+                            let page = overview_page(
+                                &mut tx,
+                                domain_ref,
+                                &references,
+                                &cutoff,
+                                Some(snapshot.history.as_ref()),
+                            )
+                            .await?;
                             tx.commit().await?;
                             Ok::<_, TopicMapError>(page)
                         }
@@ -179,7 +189,16 @@ pub(super) async fn qualify_in(
         } else {
             let mut pages = Vec::new();
             for batch in references.chunks(MATERIAL_BATCH_SIZE) {
-                pages.push(overview_page(tx, domain_ref, batch, &as_of).await?);
+                pages.push(
+                    overview_page(
+                        tx,
+                        domain_ref,
+                        batch,
+                        &as_of,
+                        page_snapshot.as_ref().map(|s| s.history.as_ref()),
+                    )
+                    .await?,
+                );
             }
             pages
         };
@@ -822,6 +841,7 @@ async fn overview_page(
     domain: Uuid,
     references: &[Uuid],
     cutoff: &str,
+    history: Option<&crate::ai_foundation::content_understanding::CoreHistory>,
 ) -> Result<OverviewPage, TopicMapError> {
     if references.is_empty() {
         return Ok((Vec::new(), BTreeMap::new()));
@@ -834,7 +854,7 @@ async fn overview_page(
         .iter()
         .map(|item| item.identity.public_ref)
         .collect();
-    let states = coverage_from_dossiers(tx, &allowed, cutoff, page.dossiers)
+    let states = coverage_from_dossiers(tx, &allowed, cutoff, page.dossiers, history)
         .await
         .map_err(|e| TopicMapError::Source(e.to_string()))?;
     Ok((page.items, states))

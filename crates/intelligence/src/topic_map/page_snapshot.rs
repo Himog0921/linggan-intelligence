@@ -1,4 +1,5 @@
 //! Bounded readers of the same PostgreSQL snapshot as the page's source fingerprint.
+use crate::ai_foundation::content_understanding::CoreHistory;
 use linggan_storage_postgres::Database;
 use sqlx::{Postgres, Transaction};
 use std::{collections::BTreeMap, future::Future, sync::Arc, time::Duration};
@@ -8,6 +9,7 @@ use tokio::task::JoinSet;
 pub(crate) struct PageSnapshot {
     readers: Database,
     import_sql: Arc<str>,
+    pub(crate) history: Arc<CoreHistory>,
 }
 
 impl PageSnapshot {
@@ -17,7 +19,7 @@ impl PageSnapshot {
         database.dedicated(Self::MAX_READERS as u32, Duration::from_secs(5))
     }
 
-    pub(super) async fn export(
+    pub(crate) async fn export(
         tx: &mut Transaction<'_, Postgres>,
         db: &Database,
     ) -> Result<Self, sqlx::Error> {
@@ -26,6 +28,7 @@ impl PageSnapshot {
             .await?;
         Ok(Self {
             readers: db.clone(),
+            history: Arc::default(),
             import_sql: Arc::from(format!("SET TRANSACTION SNAPSHOT {snapshot}")),
         })
     }

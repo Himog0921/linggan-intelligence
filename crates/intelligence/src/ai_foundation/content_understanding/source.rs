@@ -22,7 +22,7 @@ pub(crate) async fn load(
     work: Uuid,
     cutoff: &str,
 ) -> Result<Packet, FoundationError> {
-    load_available(tx, domain, &[work], cutoff)
+    load_available(tx, domain, &[work], cutoff, None, None)
         .await?
         .remove(&work)
         .ok_or(FoundationError::NotFound)
@@ -34,21 +34,46 @@ pub(super) async fn load_available(
     domain: Uuid,
     works: &[Uuid],
     cutoff: &str,
+    page: Option<linggan_evidence::creator_discovery::TopicPageMaterials<'_>>,
+    videos: Option<BTreeSet<Uuid>>,
 ) -> Result<BTreeMap<Uuid, Packet>, FoundationError> {
-    let allowed: Vec<Uuid> = sqlx::query_scalar("SELECT DISTINCT content_public_ref FROM insights_research_usage WHERE domain_ref=$1 AND content_public_ref=ANY($2) AND created_at<=$3::timestamptz")
-        .bind(domain).bind(works).bind(cutoff).fetch_all(&mut **tx).await?;
+    let allowed: Vec<Uuid> = if let Some(page) = &page {
+        page.usage.allowed_at_in(tx, domain, works, cutoff).await?
+    } else {
+        sqlx::query_scalar("SELECT DISTINCT content_public_ref FROM insights_research_usage WHERE domain_ref=$1 AND content_public_ref=ANY($2) AND created_at<=$3::timestamptz")
+        .bind(domain).bind(works).bind(cutoff).fetch_all(&mut **tx).await?
+    };
     if allowed.is_empty() {
         return Ok(BTreeMap::new());
     }
-    let dossiers = linggan_evidence::research_dossier::read_in(tx, &allowed, cutoff).await?;
+    // The domain gate above also implies the live-use gate in read_in.
+    // Only reuse exact works and the exact canonical cutoff in this transaction.
+    let dossiers = if let Some(mut retained) = page {
+        let mut selected = BTreeMap::new();
+        let mut missing = Vec::new();
+        for work in &allowed {
+            match retained.dossiers.remove(work) {
+                Some(d) if d.work_ref == *work && d.as_of == cutoff => {
+                    selected.insert(*work, d);
+                }
+                _ => missing.push(*work),
+            }
+        }
+        if !missing.is_empty() {
+            selected
+                .extend(linggan_evidence::research_dossier::read_in(tx, &missing, cutoff).await?);
+        }
+        selected
+    } else {
+        linggan_evidence::research_dossier::read_in(tx, &allowed, cutoff).await?
+    };
     // Video identity can be present in the accepted detail even when collection
     // did not produce a video media slot. Consult the captured type as of cutoff.
-    let captured_types = sqlx::query_as::<_, (Uuid, String)>(
-        "SELECT DISTINCT ON (content_public_ref) content_public_ref,source_type FROM (SELECT d.content_public_ref,CASE WHEN raw.payload->>'type' = 'video'
-            OR (jsonb_typeof(raw.payload->'video') = 'string' AND btrim(raw.payload->>'video') <> '')
-            OR (jsonb_typeof(raw.payload->'videoDownloadUrl') = 'string' AND btrim(raw.payload->>'videoDownloadUrl') <> '')
-            OR (jsonb_typeof(raw.payload->'videoPlayUrl') = 'string' AND btrim(raw.payload->>'videoPlayUrl') <> '')
-            OR EXISTS (SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(raw.payload->'videoStreams')='array' THEN raw.payload->'videoStreams' ELSE '[]'::jsonb END) stream WHERE jsonb_typeof(stream->'url')='string' AND btrim(stream->>'url') <> '')
+    let videos = if let Some(videos) = videos {
+        videos
+    } else {
+        let captured_types = sqlx::query_as::<_, (Uuid, String)>(concat!(
+        "SELECT DISTINCT ON (content_public_ref) content_public_ref,source_type FROM (SELECT d.content_public_ref,CASE WHEN ", include_str!("captured_video.sql"), "
           THEN 'video' ELSE 'normal' END AS source_type, d.created_at, d.material_ref
          FROM linggan_material_content_detail d
          JOIN linggan_runtime_capture_package p USING(package_ref)
@@ -61,11 +86,12 @@ pub(super) async fn load_available(
             OR jsonb_typeof(raw.payload->'videoDownloadUrl')='string' OR jsonb_typeof(raw.payload->'videoPlayUrl')='string'
             OR jsonb_typeof(raw.payload->'videoStreams')='array')
          ) typed ORDER BY content_public_ref,(source_type='video') DESC,created_at DESC,material_ref DESC",
-    ).bind(&allowed).bind(cutoff).fetch_all(&mut **tx).await?;
-    let videos: BTreeSet<_> = captured_types
-        .into_iter()
-        .filter_map(|(work, kind)| (kind == "video").then_some(work))
-        .collect();
+    )).bind(&allowed).bind(cutoff).fetch_all(&mut **tx).await?;
+        captured_types
+            .into_iter()
+            .filter_map(|(work, kind)| (kind == "video").then_some(work))
+            .collect()
+    };
     dossiers
         .into_iter()
         .map(|(work, mut dossier)| {
@@ -269,6 +295,7 @@ pub(crate) async fn saved_result_available(
     cutoff: &str,
     saved: &Packet,
     current: &Packet,
+    history: Option<(&CoreHistory, Uuid)>,
 ) -> Result<bool, FoundationError> {
     // DEC-0013 removed video-frame text from the canonical reader at every cutoff.
     // Its old packets can never be requalified by rereading a historical dossier.
@@ -291,6 +318,17 @@ pub(crate) async fn saved_result_available(
     if saved_sources_available(saved, current) {
         return Ok(true);
     }
+    if let Some((history, request)) = history {
+        return history.available(tx, work, request, saved, current).await;
+    }
+    historical_available(tx, work, saved).await
+}
+
+pub(super) async fn historical_available(
+    tx: &mut Transaction<'_, Postgres>,
+    work: Uuid,
+    saved: &Packet,
+) -> Result<bool, FoundationError> {
     let historical =
         linggan_evidence::research_dossier::read_in(tx, &[work], &saved.snapshot.material_as_of)
             .await?

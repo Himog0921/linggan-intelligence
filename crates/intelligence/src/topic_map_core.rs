@@ -7,9 +7,11 @@ mod recall;
 pub(crate) use recall::{catalog, catalog_in, qualified_catalog_in};
 #[path = "topic_map_core/source_qualification.rs"]
 mod source_qualification;
+#[cfg(test)]
+pub(crate) use source_qualification::load_page_inputs;
 pub(crate) use source_qualification::{
-    definition_dependencies, qualify_definitions_and_inputs_in, unavailable_definitions,
-    unavailable_definitions_in,
+    core_window, definition_dependencies, qualify_definitions_and_inputs_in,
+    unavailable_definitions, unavailable_definitions_in,
 };
 
 use crate::{

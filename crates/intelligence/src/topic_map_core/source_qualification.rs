@@ -8,7 +8,17 @@ use linggan_storage_postgres::Database;
 use serde_json::Value;
 use sqlx::Row;
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::sync::Arc;
 use uuid::Uuid;
+
+#[path = "source_qualification/intervals.rs"]
+mod intervals;
+
+pub(crate) fn core_window(wrapper: &Value) -> bool {
+    let value = wrapper.get("source").unwrap_or(wrapper);
+    value["inputContract"] == topic_map_research::CORE_INPUT_CONTRACT
+        && value["coverage"]["kind"] != "comparison"
+}
 
 /// Only machine rules are included. Human definitions have their own explicit authority.
 /// A concept may be available before its source window finishes all later units.
@@ -54,7 +64,7 @@ pub(crate) async fn qualify_definitions_and_inputs_in(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     domain: Option<Uuid>,
     additional_scopes: &FrozenScopes,
-    page_snapshot: Option<&PageSnapshot>,
+    page_snapshot: Option<(&PageSnapshot, bool)>,
 ) -> Result<(HashSet<Uuid>, QualifiedInputs), ModelError> {
     // A curated definition is qualified by its exact destination in a domain publication.
     // Rules without that authority must still qualify through their creation invocation.
@@ -66,6 +76,7 @@ pub(crate) async fn qualify_definitions_and_inputs_in(
             AND receipt.kind='catalog_publish' AND dest.definition_ref=rule.definition_ref))")
         .bind(domain).fetch_all(&mut **tx).await?;
     let mut scopes = additional_scopes.clone();
+    let mut definitions_core_only = true;
     for row in &rows {
         let (Some(config), Some(work), Some(manifest)) = (
             row.get::<Option<Uuid>, _>("config_ref"),
@@ -77,6 +88,7 @@ pub(crate) async fn qualify_definitions_and_inputs_in(
         let Some(as_of) = topic_map_research::manifest_as_of(&manifest) else {
             continue;
         };
+        definitions_core_only &= core_window(&manifest);
         scopes
             .entry((row.get("domain_ref"), config, as_of.to_owned()))
             .or_default()
@@ -93,8 +105,11 @@ pub(crate) async fn qualify_definitions_and_inputs_in(
             .or_default()
             .extend(scope);
     }
-    let inputs = if let Some(snapshot) = page_snapshot {
-        load_page_inputs(tx, snapshot, scopes, current_scopes).await?
+    let inputs = if let Some((snapshot, windows_core_only)) = page_snapshot {
+        // Keep the post-filtering, definition validation and fallback shared.
+        // Only plain Core windows have no dependencies on comparison scopes or comments.
+        let groups = (windows_core_only && definitions_core_only).then_some(32);
+        load_page_inputs(tx, snapshot, scopes, current_scopes, 32, groups).await?
     } else {
         let mut frozen = HashMap::new();
         for (key, works) in scopes {
@@ -141,21 +156,70 @@ pub(crate) async fn qualify_definitions_and_inputs_in(
 enum PageInput {
     Current(FrozenScope),
     Frozen(FrozenScope),
+    Group(intervals::Group),
 }
 
 impl PageInput {
     fn scope(&self) -> &FrozenScope {
         match self {
             Self::Current(scope) | Self::Frozen(scope) => scope,
+            Self::Group(group) => group.scope(),
         }
     }
 }
 
-async fn load_page_inputs(
+type PageJob = (
+    PageInput,
+    Vec<Uuid>,
+    Option<Arc<topic_map_research::PageSources>>,
+);
+
+async fn read_batch(
+    snapshot: PageSnapshot,
+    batch: Vec<PageJob>,
+) -> Result<Vec<(PageInput, Vec<ResearchInput>)>, ModelError> {
+    let mut tx = snapshot.begin().await?;
+    let mut results = Vec::with_capacity(batch.len());
+    let groups: Option<Vec<_>> = batch
+        .iter()
+        .map(|(input, works, catalog)| {
+            let eligible = catalog.as_ref()?.card_scope(works)?;
+            Some((input.scope().2.as_str(), eligible))
+        })
+        .collect();
+    let mut cards = if let Some(groups) = groups {
+        crate::ai_foundation::content_understanding::prefetch_cards(&mut tx, &groups)
+            .await?
+            .into_iter()
+    } else {
+        Vec::new().into_iter()
+    };
+    for (input, works, catalog) in batch {
+        let (domain, config, as_of) = input.scope();
+        let loaded = topic_map_research::load_page_inputs_for_works_at_in(
+            &mut tx,
+            *domain,
+            *config,
+            &works,
+            as_of,
+            catalog.as_deref(),
+            cards.next(),
+        )
+        .await
+        .map_err(source_error)?;
+        results.push((input, loaded));
+    }
+    tx.commit().await?;
+    Ok(results)
+}
+
+pub(crate) async fn load_page_inputs(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     snapshot: &PageSnapshot,
     frozen: FrozenScopes,
     current: HashMap<(Uuid, Uuid), BTreeSet<Uuid>>,
+    batch_size: usize,
+    groups: Option<usize>,
 ) -> Result<QualifiedInputs, ModelError> {
     const CURRENT_WORK_BATCH: usize = 24;
     let mut jobs = Vec::new();
@@ -171,26 +235,56 @@ async fn load_page_inputs(
             }
         }
     }
-    jobs.extend(
-        frozen
-            .into_iter()
-            .map(|(key, scope)| (PageInput::Frozen(key), scope.into_iter().collect())),
-    );
-    let reads = snapshot
-        .read_ordered(jobs, |snapshot, (input, works)| async move {
-            let mut tx = snapshot.begin().await?;
-            let loaded = load_input(&mut tx, input.scope(), works).await?;
-            tx.commit().await?;
-            Ok::<_, ModelError>((input, loaded))
-        })
-        .await?;
+    let grouped = if let Some(limit) = groups {
+        intervals::plan(tx, &frozen, limit).await?
+    } else {
+        None
+    };
+    let core_only = grouped.is_some();
+    if let Some(grouped) = grouped {
+        jobs.extend(grouped.into_iter().map(|group| {
+            let works = group.works();
+            (PageInput::Group(group), works)
+        }));
+    } else {
+        jobs.extend(
+            frozen
+                .into_iter()
+                .map(|(key, scope)| (PageInput::Frozen(key), scope.into_iter().collect())),
+        );
+    }
+    // One lazy catalog per domain in this exported snapshot only. All time-sensitive
+    // inputs keep their original works, configuration and cutoff, even within a batch.
+    let mut catalogs = HashMap::<Uuid, Arc<topic_map_research::PageSources>>::new();
+    if core_only {
+        let mut by_domain = HashMap::<Uuid, BTreeSet<Uuid>>::new();
+        for (input, works) in &jobs {
+            by_domain.entry(input.scope().0).or_default().extend(works);
+        }
+        for (domain, works) in by_domain {
+            let page =
+                topic_map_research::PageSources::preload(tx, domain, works, snapshot).await?;
+            catalogs.insert(domain, Arc::new(page));
+        }
+    }
+    let mut jobs = jobs.into_iter().map(move |(input, works)| {
+        let catalog = (batch_size > 1 || core_only)
+            .then(|| Arc::clone(catalogs.entry(input.scope().0).or_default()));
+        (input, works, catalog)
+    });
+    let batches = std::iter::from_fn(move || {
+        let batch: Vec<_> = jobs.by_ref().take(batch_size).collect();
+        (!batch.is_empty()).then_some(batch)
+    });
+    let reads = snapshot.read_ordered(batches, read_batch).await?;
     let mut current = HashMap::<_, Vec<_>>::new();
     let mut frozen = HashMap::new();
-    for (input, loaded) in reads {
+    for (input, loaded) in reads.into_iter().flatten() {
         match input {
             PageInput::Current((domain, config, _)) => {
                 current.entry((domain, config)).or_default().extend(loaded)
             }
+            PageInput::Group(group) => group.restore(loaded, &mut frozen),
             PageInput::Frozen(scope) => {
                 frozen.insert(scope, loaded);
             }
@@ -286,6 +380,20 @@ fn propagate_unavailable(
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn grouping_requires_plain_core_windows() {
+        let mut core =
+            json!({"inputContract":topic_map_research::CORE_INPUT_CONTRACT,"coverage":{}});
+        assert!(core_window(&core));
+        assert!(core_window(&json!({"source":core})));
+        core["coverage"]["kind"] = json!("comparison");
+        assert!(!core_window(&json!({"source":core})));
+        assert!(!core_window(
+            &json!({"inputContract":topic_map_research::INPUT_CONTRACT})
+        ));
+        assert!(!core_window(&Value::Null));
+    }
+
     #[test]
     fn hierarchy_parent_is_an_exact_dependency_without_candidate_comparison() {
         let parent = Uuid::from_u128(120);

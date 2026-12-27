@@ -1,11 +1,14 @@
 //! Assemble full qualified canonical materials and already acquired comment lineage.
 use super::windows::{input_identity, is_research_evidence, update_source_coverage};
 use super::{INPUT_CONTRACT, PARENT_CONTEXT_FIELD, ResearchError, ResearchInput};
+use crate::ai_foundation::content_understanding::{CoreHistory, ScopeCards};
+use linggan_evidence::creator_discovery::TopicPageMaterials;
 use linggan_evidence::creator_discovery::{self, Fragment};
 use linggan_storage_postgres::Database;
 use serde_json::{Value, json};
 use sqlx::Row;
 use std::collections::{BTreeMap, BTreeSet};
+use tokio::sync::OnceCell;
 use uuid::Uuid;
 
 pub(crate) async fn load_inputs_for_works(
@@ -80,7 +83,7 @@ async fn load_scoped_inputs(
 ) -> Result<Vec<ResearchInput>, ResearchError> {
     let mut tx = db.pool().begin().await?;
     let result =
-        load_scoped_inputs_in(&mut tx, domain, config, work_refs, as_of, core_mode).await?;
+        load_scoped_inputs_in(&mut tx, domain, config, work_refs, as_of, core_mode, None).await?;
     tx.commit().await?;
     Ok(result)
 }
@@ -91,7 +94,7 @@ pub(crate) async fn load_inputs_for_works_in(
     config: Uuid,
     works: &[Uuid],
 ) -> Result<Vec<ResearchInput>, ResearchError> {
-    load_scoped_inputs_in(tx, domain, config, Some(works), None, false).await
+    load_scoped_inputs_in(tx, domain, config, Some(works), None, false, None).await
 }
 
 pub(crate) async fn load_inputs_for_works_at_in(
@@ -101,7 +104,41 @@ pub(crate) async fn load_inputs_for_works_at_in(
     works: &[Uuid],
     as_of: &str,
 ) -> Result<Vec<ResearchInput>, ResearchError> {
-    load_scoped_inputs_in(tx, domain, config, Some(works), Some(as_of), false).await
+    load_page_inputs_for_works_at_in(tx, domain, config, works, as_of, None, None).await
+}
+
+#[path = "source/page.rs"]
+mod page;
+pub(crate) use page::PageSources;
+
+pub(crate) async fn load_page_inputs_for_works_at_in(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    domain: Uuid,
+    config: Uuid,
+    works: &[Uuid],
+    as_of: &str,
+    page: Option<&PageSources>,
+    cards: Option<ScopeCards>,
+) -> Result<Vec<ResearchInput>, ResearchError> {
+    load_scoped_inputs_in(
+        tx,
+        domain,
+        config,
+        Some(works),
+        Some(as_of),
+        false,
+        page.map(|p| (p, cards)),
+    )
+    .await
+}
+
+async fn load_domain_definitions_in(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    domain: Uuid,
+) -> Result<Value, ResearchError> {
+    let rows=sqlx::query("SELECT t.topic_ref,d.definition_ref,d.version,d.display_name,d.definition_text FROM linggan_topic_workspace t JOIN LATERAL(SELECT * FROM linggan_topic_map_binding WHERE topic_ref=t.topic_ref ORDER BY version DESC LIMIT 1)b ON true JOIN LATERAL(SELECT * FROM linggan_topic_definition WHERE topic_ref=t.topic_ref ORDER BY version DESC LIMIT 1)d ON true WHERE b.domain_ref=$1 ORDER BY t.topic_ref").bind(domain).fetch_all(&mut **tx).await?;
+    let topics=Value::Array(rows.iter().map(|r|json!({"topicRef":r.get::<Uuid,_>("topic_ref"),"definitionRef":r.get::<Uuid,_>("definition_ref"),"version":r.get::<i32,_>("version"),"label":r.get::<String,_>("display_name"),"definition":r.get::<String,_>("definition_text")})).collect());
+    Ok(topics)
 }
 
 async fn load_scoped_inputs_in(
@@ -111,21 +148,39 @@ async fn load_scoped_inputs_in(
     work_refs: Option<&[Uuid]>,
     as_of: Option<&str>,
     core_mode: bool,
+    page: Option<(&PageSources, Option<ScopeCards>)>,
 ) -> Result<Vec<ResearchInput>, ResearchError> {
-    let data = load_material_scope_in(tx, domain, work_refs, as_of).await?;
-    let rows=sqlx::query("SELECT t.topic_ref,d.definition_ref,d.version,d.display_name,d.definition_text FROM linggan_topic_workspace t JOIN LATERAL(SELECT * FROM linggan_topic_map_binding WHERE topic_ref=t.topic_ref ORDER BY version DESC LIMIT 1)b ON true JOIN LATERAL(SELECT * FROM linggan_topic_definition WHERE topic_ref=t.topic_ref ORDER BY version DESC LIMIT 1)d ON true WHERE b.domain_ref=$1 ORDER BY t.topic_ref").bind(domain).fetch_all(&mut **tx).await?;
-    let topics=Value::Array(rows.iter().map(|r|json!({"topicRef":r.get::<Uuid,_>("topic_ref"),"definitionRef":r.get::<Uuid,_>("definition_ref"),"version":r.get::<i32,_>("version"),"label":r.get::<String,_>("display_name"),"definition":r.get::<String,_>("definition_text")})).collect());
+    let (page, cards) = page.map_or((None, None), |(p, cards)| (Some(p), cards));
+    let history = page.and_then(|p| p.history.as_deref());
+    let mut dossiers = page
+        .and_then(|p| p.usage.as_ref())
+        .map(|usage| TopicPageMaterials {
+            usage,
+            dossiers: BTreeMap::new(),
+        });
+    let data =
+        load_material_scope_in(tx, domain, work_refs, as_of, page, dossiers.as_mut()).await?;
+    let local;
+    let topics = if let Some(catalog) = page.map(|p| &p.catalog) {
+        catalog
+            .get_or_try_init(|| load_domain_definitions_in(tx, domain))
+            .await?
+    } else {
+        local = load_domain_definitions_in(tx, domain).await?;
+        &local
+    };
     let own_rows=sqlx::query("SELECT platform,author_external_id FROM(SELECT DISTINCT ON(platform,author_external_id)*FROM linggan_topic_map_own_creator WHERE domain_ref=$1 AND created_at<=$2::timestamptz ORDER BY platform,author_external_id,created_at DESC,membership_ref DESC)current WHERE active").bind(domain).bind(&data.as_of).fetch_all(&mut **tx).await?;
     let own: BTreeSet<(String, String)> = own_rows
         .iter()
         .map(|r| (r.get("platform"), r.get("author_external_id")))
         .collect();
+    let membership = page.and_then(|p| p.membership.as_ref());
     let selections: Vec<_> = data
         .works
         .iter()
         .filter_map(|work| {
             use crate::comment_study_source::StudySourceRole;
-            if work.usage_roles.iter().any(|role| role == "primary") {
+            if membership.is_none() && work.usage_roles.iter().any(|role| role == "primary") {
                 Some((work.work_ref, StudySourceRole::Primary))
             } else {
                 None
@@ -158,8 +213,15 @@ async fn load_scoped_inputs_in(
     // Old requests do not need L1 source reconstruction. Load Core only for works
     // that already have a frozen Core-backed topic window in this bounded scope.
     let refs: Vec<Uuid> = data.works.iter().map(|work| work.work_ref).collect();
-    let core_works: Vec<Uuid> = sqlx::query_scalar("SELECT DISTINCT w.work_ref FROM linggan_topic_research_window w JOIN linggan_topic_research_run r USING(run_ref) WHERE r.domain_ref=$1 AND w.work_ref=ANY($2) AND w.input_refs->>'inputContract'=$3")
-        .bind(domain).bind(&refs).bind(super::CORE_INPUT_CONTRACT).fetch_all(&mut **tx).await?;
+    let core_works: Vec<Uuid> = if let Some(membership) = membership {
+        refs.iter()
+            .copied()
+            .filter(|work| membership.core.contains(work))
+            .collect()
+    } else {
+        sqlx::query_scalar("SELECT DISTINCT w.work_ref FROM linggan_topic_research_window w JOIN linggan_topic_research_run r USING(run_ref) WHERE r.domain_ref=$1 AND w.work_ref=ANY($2) AND w.input_refs->>'inputContract'=$3")
+        .bind(domain).bind(&refs).bind(super::CORE_INPUT_CONTRACT).fetch_all(&mut **tx).await?
+    };
     let mut inputs = Vec::new();
     for mut work in data.works {
         work.usage_roles.sort();
@@ -212,7 +274,16 @@ async fn load_scoped_inputs_in(
         input.hash = input_identity(&input);
         inputs.push(input);
     }
-    attach_cores_in(tx, domain, &mut inputs, &core_works, &data.as_of).await?;
+    attach_cores_in(
+        tx,
+        domain,
+        &mut inputs,
+        &core_works,
+        &data.as_of,
+        history.zip(dossiers),
+        cards,
+    )
+    .await?;
     Ok(inputs)
 }
 
@@ -222,12 +293,14 @@ async fn attach_cores_in(
     inputs: &mut [ResearchInput],
     works: &[Uuid],
     cutoff: &str,
+    page: Option<(&CoreHistory, TopicPageMaterials<'_>)>,
+    cards: Option<ScopeCards>,
 ) -> Result<(), ResearchError> {
     if works.is_empty() {
         return Ok(());
     }
-    let mut cards = crate::ai_foundation::content_understanding::core_cards_for_works_in(
-        tx, domain, works, cutoff,
+    let mut cards = crate::ai_foundation::content_understanding::core_cards_with_dossiers_in(
+        tx, domain, works, cutoff, page, cards,
     )
     .await
     .map_err(|error| match error {
@@ -255,13 +328,13 @@ pub(crate) async fn load_core_inputs_for_works_at_in(
     expected_core: Option<Uuid>,
 ) -> Result<Vec<ResearchInput>, ResearchError> {
     let mut inputs =
-        load_scoped_inputs_in(tx, domain, config, Some(works), Some(cutoff), true).await?;
+        load_scoped_inputs_in(tx, domain, config, Some(works), Some(cutoff), true, None).await?;
     let missing: Vec<_> = inputs
         .iter()
         .filter(|i| i.coverage.get("availableCores").is_none())
         .map(|i| i.work.work_ref)
         .collect();
-    attach_cores_in(tx, domain, &mut inputs, &missing, cutoff).await?;
+    attach_cores_in(tx, domain, &mut inputs, &missing, cutoff, None, None).await?;
     Ok(inputs
         .into_iter()
         .filter_map(|input| super::from_core(&input, expected_core))
@@ -273,16 +346,31 @@ async fn load_material_scope_in(
     domain: Uuid,
     work_refs: Option<&[Uuid]>,
     as_of: Option<&str>,
-) -> Result<creator_discovery::DiscoveryData, ResearchError> {
+    page: Option<&PageSources>,
+    dossiers: Option<&mut TopicPageMaterials<'_>>,
+) -> Result<creator_discovery::TopicQualification, ResearchError> {
     let works = work_refs.ok_or(ResearchError::Invalid("frozen_scope_required"))?;
-    let allowed:Vec<Uuid>=sqlx::query_scalar("SELECT DISTINCT content_public_ref FROM insights_research_usage WHERE domain_ref=$1 AND role='primary' AND content_public_ref=ANY($2)")
-        .bind(domain).bind(works).fetch_all(&mut **tx).await?;
-    creator_discovery::load_topic_materials_for_works_at_in(tx, domain, &allowed, as_of)
-        .await
-        .map_err(|error| match error {
-            creator_discovery::DiscoveryError::Database(error) => ResearchError::Database(error),
-            _ => ResearchError::Invalid("source_unavailable"),
-        })
+    let allowed: Vec<Uuid> = if let Some(membership) = page.and_then(|p| p.membership.as_ref()) {
+        works
+            .iter()
+            .copied()
+            .filter(|work| membership.primary.contains(work))
+            .collect()
+    } else {
+        sqlx::query_scalar("SELECT DISTINCT content_public_ref FROM insights_research_usage WHERE domain_ref=$1 AND role='primary' AND content_public_ref=ANY($2)")
+        .bind(domain).bind(works).fetch_all(&mut **tx).await?
+    };
+    if let Some(dossiers) = dossiers {
+        creator_discovery::load_topic_qualification_in(tx, domain, &allowed, as_of, dossiers).await
+    } else {
+        creator_discovery::load_topic_materials_for_works_at_in(tx, domain, &allowed, as_of)
+            .await
+            .map(Into::into)
+    }
+    .map_err(|error| match error {
+        creator_discovery::DiscoveryError::Database(error) => ResearchError::Database(error),
+        _ => ResearchError::Invalid("source_unavailable"),
+    })
 }
 
 #[derive(Clone)]

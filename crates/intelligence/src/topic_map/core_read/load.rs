@@ -29,12 +29,14 @@ pub(super) async fn load_windows(
     rows.retain(|row| {
         !projection_targets(row.get("work_public_ref"), &row.get("input_refs"), &visible).is_empty()
     });
+    let mut core_only = true;
     let mut scopes = HashMap::<(Uuid, Uuid, String), BTreeSet<Uuid>>::new();
     for row in &rows {
         let manifest: Value = row.get("input_refs");
         let Some(as_of) = topic_map_research::manifest_as_of(&manifest) else {
             continue;
         };
+        core_only &= crate::topic_map_core::core_window(&manifest);
         // Visibility limits projection, never the frozen participants used for qualification.
         scopes
             .entry((
@@ -52,7 +54,7 @@ pub(super) async fn load_windows(
         tx,
         domain,
         &scopes,
-        page_snapshot,
+        page_snapshot.map(|snapshot| (snapshot, core_only)),
     )
     .await
     .map_err(|e| TopicMapError::Source(e.to_string()))?;
