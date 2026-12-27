@@ -4,6 +4,7 @@ import React, { useEffect, useState } from 'react';
 import { commentStore } from '../../db/commentStore.js';
 import { site } from '../libraryReview.js';
 import { cleanDisplayBodyText, getHashtagsForItem, normalizeUrl } from '../utils.js';
+import { observedWorkBody, workKindLabel } from '../../shared/workEvidence.js';
 
 function formatNum(value) {
   if (value === null || value === undefined || value === '') return '未知';
@@ -44,7 +45,7 @@ export default function CompareModal({ open, notes = [], onClose, onOpenDetail }
         <div className="ux-compare-grid" style={{ gridTemplateColumns: `repeat(${Math.min(4, Math.max(2, notes.length))}, minmax(0, 1fr))` }}>
           {notes.slice(0, 4).map((note) => {
             const thumb = normalizeUrl(note.cover || note.coverImg || (Array.isArray(note.images) ? note.images[0] : ''));
-            const body = cleanDisplayBodyText(note.bodyText || note.content || note.description || '');
+            const body = cleanDisplayBodyText(observedWorkBody(note) ?? '');
             const tags = getHashtagsForItem(note);
             const cInfo = commentsByNote[note.noteId];
             return (
@@ -52,7 +53,7 @@ export default function CompareModal({ open, notes = [], onClose, onOpenDetail }
                 {thumb && <img className="ux-compare-cover" src={thumb} alt={note.title || ''} />}
                 <div className="ux-inline-row">
                   <span className="ux-pill ux-pill--neutral">{site(note.platform)}</span>
-                  <span className="ux-pill ux-pill--neutral">{note.type === 'video' ? '视频' : note.type === 'normal' ? '图文' : '待核对'}</span>
+                  <span className="ux-pill ux-pill--neutral">{workKindLabel(note.type)}</span>
                 </div>
                 <h3 className="ux-compare-title" onClick={() => { onClose(); onOpenDetail?.(note.noteId); }}>
                   {note.title || '未显示标题'}

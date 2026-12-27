@@ -5,6 +5,7 @@ import { cleanDisplayBodyText, escapeHtml, getHashtagsForItem, normalizeUrl } fr
 import { formatDirectReplyTarget, formatNoteMarkdown } from './markdownExport.js';
 import { computeEngagementRatios, formatRatioPercent } from './engagementMetrics.js';
 import { sanitizePathSegment } from '../content/mediaDownloadUtils.js';
+import { observedWorkBody } from './workEvidence.js';
 
 const CLOCK = new Intl.DateTimeFormat('sv-SE', {
   timeZone: 'Asia/Shanghai',
@@ -275,7 +276,7 @@ export async function buildOfflineHtmlReportZip(entries = [], {
     const meta = noteMetaMap[id] || entry.meta || null;
     const project = meta?.projectId ? projectMap[meta.projectId] : null;
     const ratios = computeEngagementRatios(note);
-    const body = cleanDisplayBodyText(note.bodyText || note.content || note.description || note.desc || '');
+    const body = cleanDisplayBodyText(observedWorkBody(note) ?? '');
     const noteAssets = assetMap.get(id) || [];
     const commentsReadable = Array.isArray(entry.comments);
     const threads = commentThreads(commentsReadable ? entry.comments : []);

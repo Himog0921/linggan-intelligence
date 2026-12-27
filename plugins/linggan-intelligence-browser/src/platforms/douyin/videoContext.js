@@ -159,7 +159,7 @@ export function createVideoContextHelpers({
     const scopeRoot = activeEl || getActiveVideoRoot(hintId) || null;
     const infoEl = queryInScopeRoot(scopeRoot, SEL.videoInfo) || queryInActiveVideo(SEL.videoInfo, hintId);
     const descEl = queryInScopeRoot(scopeRoot, '[data-e2e="video-desc"]')
-      || queryInScopeRoot(scopeRoot, '[data-e2e="detail-video-info"]')
+      || queryInScopeRoot(scopeRoot, '[data-e2e="detail-video-info"] h1')
       || queryInActiveVideo(SEL.desc, hintId);
     const videoEl = queryInScopeRoot(scopeRoot, SEL.videoEl) || queryInActiveVideo(SEL.videoEl, hintId);
 
@@ -308,7 +308,7 @@ export function createVideoContextHelpers({
     return sanitizeVideoTitle(
       context?.dom?.title
       || queryInActiveVideo('[data-e2e="video-desc"]', context?.scopeHintId || context?.primaryId || '')?.textContent
-      || queryInActiveVideo('[data-e2e="detail-video-info"]', context?.scopeHintId || context?.primaryId || '')?.textContent
+      || queryInActiveVideo('[data-e2e="detail-video-info"] h1', context?.scopeHintId || context?.primaryId || '')?.textContent
       || ''
     );
   }

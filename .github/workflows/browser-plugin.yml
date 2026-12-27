@@ -32,4 +32,6 @@ jobs:
         working-directory: plugins/linggan-intelligence-browser
         run: |
           node scripts/check-ux-capture.cjs dist
+          node scripts/check-dashboard-export.cjs dist
+          node scripts/check-observation-history.cjs dist
           npm run test:douyin-observation

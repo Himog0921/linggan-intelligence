@@ -10,6 +10,7 @@ import {
 } from '../../shared/commentLens.js';
 import { formatNoteMarkdown } from '../../shared/markdownExport.js';
 import { cleanDisplayBodyText, getHashtagsForItem, normalizeUrl } from '../utils.js';
+import { observedWorkBody } from '../../shared/workEvidence.js';
 import { LINGGAN_ORIGIN, PUBLIC_BROWSER_ORIGIN } from '../../linggan/browserConfig.js';
 import { LINGGAN_RUNTIME_ACTION } from '../../linggan/runtimeActions.js';
 import NeoSelect from '../../shared/NeoSelect.jsx';
@@ -125,7 +126,8 @@ export default function WorkDetailDrawer({
 
   const note = data?.note;
   const meta = data?.meta || { projectId: '', tags: [], memo: '' };
-  const body = note ? cleanDisplayBodyText(note.bodyText || note.content || note.description || note.desc || '') : '';
+  const observedBody = note ? observedWorkBody(note) : null;
+  const body = cleanDisplayBodyText(observedBody ?? '');
   const hashtags = note ? getHashtagsForItem(note) : [];
   const images = Array.isArray(note?.images) ? note.images.map(normalizeUrl).filter(Boolean) : [];
   const url = normalizeUrl(note?.url || note?.canonicalUrl || '');
@@ -359,7 +361,7 @@ export default function WorkDetailDrawer({
 
                   <div className="ux-drawer-box">
                     <h3>正文</h3>
-                    <div className="ux-body-text">{body || '（仅摘要，无正文）'}</div>
+                    <div className="ux-body-text">{body || (observedBody === null ? '未取得平台正文' : '平台正文为空')}</div>
                     {hashtags.length > 0 && (
                       <div className="ux-tag-list">
                         {hashtags.map((tag) => (

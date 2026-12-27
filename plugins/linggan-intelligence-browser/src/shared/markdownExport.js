@@ -1,6 +1,7 @@
 import { notePublicCommentCount } from '../db/recordNormalization.js';
 import { commentThreads, site } from '../dashboard/libraryReview.js';
 import { cleanDisplayBodyText, getHashtagsForItem, normalizeUrl } from '../dashboard/utils.js';
+import { observedWorkBody } from './workEvidence.js';
 
 const CLOCK = new Intl.DateTimeFormat('sv-SE', {
   timeZone: 'Asia/Shanghai',
@@ -62,7 +63,7 @@ export function formatNoteMarkdown({
   const platformLabel = site(note.platform);
   const title = String(note.title || '').trim() || '未显示标题';
   const author = String(note.authorName || note.author || '').trim() || '作者未知';
-  const body = cleanDisplayBodyText(note.bodyText || note.content || note.description || note.desc || '');
+  const body = cleanDisplayBodyText(observedWorkBody(note) ?? '');
   const tags = getHashtagsForItem(note);
   const url = normalizeUrl(note.url || note.canonicalUrl || '');
   const typeLabel = note.type === 'video' ? '视频' : note.type === 'normal' ? '图文' : '类型待核对';

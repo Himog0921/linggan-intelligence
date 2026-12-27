@@ -23,7 +23,44 @@ const expandable = visibleRow.replace('</div></section>',
   '<button><div></div><div onclick="this.parentElement.outerHTML=document.getElementById(&quot;step&quot;).innerHTML"><span>展开2条回复</span><span role="img"></span></div></button></div></section>') +
   '<template>' + nestedRow.replace(reply.cid, '7123456789012345613') + '</template>' +
   '<template id="step">' + nestedRow + moreReplies + '</template>';
+const videoDetail = '<meta charset="utf-8"><video></video><div data-e2e="detail-video-info">' +
+  '<h1>植物园游记 22</h1><div><button data-e2e="video-player-digg">22</button>' +
+  '<button data-e2e="feed-comment-icon">4</button><button>收藏</button><button>分享</button>举报</div></div>';
+const fourVisibleComments = '<section data-e2e="comment-list">' + [1, 2, 3, 4].map(n =>
+  visibleRow.slice(visibleRow.indexOf('<div'), -'</section>'.length)
+    .replace(parent.cid, `712345678901234563${n}`).replace('主评论', `公开评论 ${n}`)
+).join('') + '</section>';
+function checkFourVisibleComments(data, message, requests) {
+  assert.equal(requests.length, 0);
+  assert.deepEqual(data.comments.map(row => row.text).sort(),
+    ['公开评论 1', '公开评论 2', '公开评论 3', '公开评论 4']);
+  assert.equal(data.notes[0].commentObservation.stopReason, 'visible_comments_only');
+  assert.equal(data.notes[0].commentObservation.partial, true);
+  assert.match(message, /页面已加载的评论 4 条/);
+}
 const cases = [
+  {
+    name: '视频标题保留正文数字，排除同容器的互动按钮',
+    video: true, workOnly: true,
+    check(data) {
+      assert.equal(data.notes.length, 1);
+      assert.equal(data.notes[0].title, '植物园游记 22');
+      assert.equal(data.notes[0].comments, 4);
+    },
+  },
+  {
+    name: '视频已显示页面计数所对应的四条公开评论，上限五条时仅读取当前页面',
+    video: true, limit: 5, detailCount: 4, html: fourVisibleComments,
+    respond: () => 403,
+    check: checkFourVisibleComments,
+  },
+  {
+    name: '视频公开评论列表显示末尾且未提供计数，保留已显示的四条',
+    video: true, withoutVideoCount: true, limit: 5,
+    html: fourVisibleComments.replace('</section>', '<div>暂时没有更多评论</div></section>'),
+    respond: () => 403,
+    check: checkFourVisibleComments,
+  },
   {
     name: '搜索弹层只读当前图文，按楼补采并保留初次缺口',
     modal: true, limit: 1, repair: true,
@@ -349,7 +386,15 @@ async function check(scenario) {
         })) },
       });
       if (url.pathname.includes('/aweme/detail/')) return route.fulfill({
-        json: { aweme_detail: { aweme_id: url.searchParams.get('aweme_id'), desc: '测试作品' } },
+        json: { aweme_detail: {
+          aweme_id: url.searchParams.get('aweme_id'), desc: '测试作品',
+          ...(scenario.video && scenario.detailCount != null ? { statistics: { comment_count: scenario.detailCount } } : {}),
+        } },
+      });
+      if (scenario.video && route.request().isNavigationRequest()) return route.fulfill({
+        contentType: 'text/html',
+        body: (scenario.withoutVideoCount ? videoDetail.replace(/<button data-e2e="feed-comment-icon">4<\/button>/, '') : videoDetail)
+          + (scenario.html || ''),
       });
       if (route.request().isNavigationRequest()) return route.fulfill({
         contentType: 'text/html', body: '<meta charset="utf-8"><div data-e2e="note-detail">' +
@@ -363,8 +408,18 @@ async function check(scenario) {
       return route.fulfill(typeof response === 'number' ? { status: response } : { json: response });
     });
     const tab = context.pages()[0];
-    await tab.goto('https://www.douyin.com' + (scenario.modal ? '/jingxuan/search/test?modal_id=' + id : scenario.profile ? '/user/MS4wLjABAAAAExample' : '/note/' + id));
+    const detailPath = (scenario.video ? '/video/' : '/note/') + id;
+    await tab.goto('https://www.douyin.com' + (scenario.modal ? '/jingxuan/search/test?modal_id=' + id : scenario.profile ? '/user/MS4wLjABAAAAExample' : detailPath));
     const click = name => tab.getByRole('button', { name, exact: true }).click();
+    if (scenario.workOnly) {
+      await click('采集作品');
+      await tab.getByRole('status').filter({ hasText: /已读取视频.*已保存到本机/ }).waitFor();
+      const popup = await context.newPage();
+      await popup.goto('chrome-extension://' + new URL(worker.url()).host + '/popup.html');
+      const [download] = await Promise.all([popup.waitForEvent('download'), popup.locator('#btnExport').click()]);
+      scenario.check(JSON.parse(readFileSync(await download.path(), 'utf8')));
+      return;
+    }
     await click(scenario.profile ? '批量评论' : scenario.scan ? '评论图片' : '采集评论');
     const limit = scenario.profile || scenario.scan ? tab.locator('[role=dialog] input').first() : tab.getByRole('textbox', { name: '评论上限' });
     await limit.fill(String(scenario.limit ?? 3));

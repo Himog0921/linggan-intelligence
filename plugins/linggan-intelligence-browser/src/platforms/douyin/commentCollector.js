@@ -2,12 +2,14 @@ import { activeModal } from './noteDetail.js';
 import { repairReplies } from '../../shared/replyCoverage.js';
 import { BATCH_CONFIG } from '../../shared/constants.js';
 import { parseCount, randomDelay } from '../../shared/utils.js';
-import { confirmsEmptyComments, openCommentTab, readVisibleComments, visibleCommentLists, waitForCommentPictures, walkVisibleComments } from './visibleComments.js';
+import { localNoteId } from '../../shared/targetIdentity.js';
+import { confirmsEmptyComments, hasVisibleCommentListEnd, openCommentTab, readVisibleComments, visibleCommentLists, waitForCommentPictures, walkVisibleComments } from './visibleComments.js';
 import { commentStore } from '../../db/commentStore.js';
 import { mediaAssetStore } from '../../db/mediaAssetStore.js';
 import { localExecutionStore } from '../../linggan/localExecutionStore.js';
 import { noteStore } from '../../db/noteStore.js';
-import { collectDouyinVideo, collectDouyinVideoById, collectDouyinVideoByAweme } from './videoCollector.js';
+import { isNoteSeed } from '../../db/recordNormalization.js';
+import { collectDouyinVideo, collectDouyinVideoById, collectDouyinVideoByAweme, readDouyinVideoCommentCount } from './videoCollector.js';
 import { detectDouyinPageType, isStrictDouyinDetailPage, extractDouyinContentId } from './pageDetector.js';
 import {
   fetchCommentListPage,
@@ -29,6 +31,7 @@ import { createLocalExecutionHeartbeatReporter } from '../../linggan/localExecut
 import {
   createDouyinSecurityChallengeError,
   detectDouyinSecurityChallenge,
+  hasDouyinLoginPrompt,
   isDouyinSecurityChallengeError,
   pauseForDouyinSecurityChallenge,
 } from './securityChallenge.js';
@@ -52,11 +55,16 @@ function buildCommentImagePackageBase(note = {}) {
   return keyword ? `${keyword}_${contentId}` : contentId;
 }
 
-async function resolveCurrentDouyinNote({ collectionRunId = '' } = {}) {
+async function resolveCurrentDouyinNote({ collectionRunId = '', triggerSource } = {}) {
   // 视频详情页：URL 里已有 video ID，直接走轻量路径，不做 DOM 探测
   const videoId = extractDouyinContentId(window.location.href);
   console.log('[灵感爆爆爆] resolveCurrentDouyinNote: videoId =', videoId || '(空)');
   if (videoId && window.location.pathname.startsWith('/video/') && !new URLSearchParams(location.search).has('modal_id')) {
+    if (triggerSource === 'manual') {
+      const saved = await noteStore.getById(localNoteId(videoId, 'douyin'));
+      const comments = readDouyinVideoCommentCount(videoId);
+      if (saved && !isNoteSeed(saved) && comments != null) return { ...saved, comments };
+    }
     console.log('[灵感爆爆爆] 尝试轻量路径: collectDouyinVideoById...');
     const idResult = await collectDouyinVideoById(videoId, {
       triggerSource: 'comment_collect',
@@ -201,6 +209,10 @@ async function collectDouyinCommentsForNote(note, {
         }
         throw createDouyinSecurityChallengeError({ reason: 'dom_signal' });
       }
+      if (allowVisible && hasDouyinLoginPrompt()) {
+        interruption = 'access_denied';
+        break;
+      }
       if (maxSubComments > 0 && replyCollected >= maxSubComments) break;
       if (maxTotal > 0 && allComments.length >= maxTotal) break;
 
@@ -291,6 +303,10 @@ async function collectDouyinCommentsForNote(note, {
           continue;
         }
         throw createDouyinSecurityChallengeError({ reason: 'dom_signal' });
+      }
+      if (allowVisible && hasDouyinLoginPrompt()) {
+        interruption = 'access_denied';
+        break;
       }
       if (maxTotal > 0 && allComments.length >= maxTotal) break;
 
@@ -386,7 +402,8 @@ async function collectDouyinCommentsForNote(note, {
   const scope = modal ? activeModal(awemeId) : (allowVisible ? document : null);
   const onManualDetail = () => allowVisible && !shouldStop() && scope
     && (modal ? scope === activeModal(awemeId) : isStrictDouyinDetailPage())
-    && extractDouyinContentId(window.location.href) === awemeId && !detectDouyinSecurityChallenge();
+    && extractDouyinContentId(window.location.href) === awemeId
+    && !detectDouyinSecurityChallenge() && !hasDouyinLoginPrompt();
   const pageConfirmsEmpty = () => (note.comments == null || note.comments === 0)
     && onManualDetail() && confirmsEmptyComments(scope);
   if (onManualDetail() && openCommentTab(scope)) {
@@ -427,7 +444,12 @@ async function collectDouyinCommentsForNote(note, {
   // Batch details have no active comment sidebar. Only trust a reported numeric zero.
   const confirmedEmpty = allowVisible ? pageConfirmsEmpty() : note.comments === 0;
   let rows = maxTotal > 0 && maxSubComments > 0 ? await visible() : [];
-  if (!confirmedEmpty && (!rows.length || rows.length < maxTotal)) {
+  const visibleTarget = note.comments > 0 ? Math.min(maxTotal, note.comments) : maxTotal;
+  const visibleSampleReady = rows.length > 0 && (rows.length >= visibleTarget
+    || (onManualDetail() && hasVisibleCommentListEnd(scope)));
+  // A manual sample needs no extra request if its rendered list already satisfies the sample.
+  // Keep the visible-only receipt even when the display count happens to match.
+  if (!confirmedEmpty && !visibleSampleReady) {
     try {
       await collectParentPass(sortMode);
       rows = [];
@@ -545,7 +567,10 @@ export async function collectDouyinComments({
   let note = null;
   try {
     console.log('[灵感爆爆爆] collectDouyinComments: 开始定位当前视频...');
-    note = await resolveCurrentDouyinNote({ collectionRunId });
+    if (triggerSource === 'manual' && hasDouyinLoginPrompt()) {
+      throw Object.assign(new Error('抖音显示登录提示。'), { code: 'access_denied' });
+    }
+    note = await resolveCurrentDouyinNote({ collectionRunId, triggerSource });
     if (expectedContentId && (String(note.platformContentId || '') !== expectedContentId
         || extractDouyinContentId(window.location.href) !== expectedContentId)) {
       throw new Error('作品已切换，请在目标评论区重新采集。');

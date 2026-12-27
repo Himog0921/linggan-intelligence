@@ -59,7 +59,6 @@ export const LINGGAN_RUNTIME_ACTION = {
   GET_NOTE_AGGREGATE: 'lingganGetNoteAggregate',
   GET_RESUMABLE_RUNS: 'lingganGetResumableRuns',
   DISMISS_RESUMABLE_RUN: 'lingganDismissResumableRun',
-  OPEN_SIDE_PANEL: 'lingganOpenSidePanel',
   OPEN_REPAIR_TARGET: 'lingganOpenRepairTarget',
   PROJECTS_ACTION: 'lingganProjectsAction',
   RUN_CAPTURE_PRESET: 'lingganRunCapturePreset',

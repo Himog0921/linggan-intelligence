@@ -2,6 +2,7 @@ import { commentDisplayTime, directReplyEvidence } from '../shared/commentEviden
 import { detailRecordFields } from '../shared/detailDelivery.js';
 import { normalizeXhsKeyword } from '../shared/xhsSearch.js';
 import { parseObservedCount } from '../shared/utils.js';
+import { observedWorkBody } from '../shared/workEvidence.js';
 
 function normalizeString(value) {
   return String(value || '').trim();
@@ -126,7 +127,7 @@ export function normalizeNoteRecord(record = {}) {
   const noteId = inferNoteId(record, platform, platformContentId, contentId);
   const url = normalizeString(record.url);
   const canonicalUrl = normalizeString(record.canonicalUrl) || url;
-  const bodyText = normalizeString(record.bodyText || record.content || record.desc || record.title);
+  const bodyText = observedWorkBody(record);
   const publishedAtText = normalizeString(record.publishedAtText || record.releaseDate || record.time);
   const collectedAt = normalizeNumber(record.collectedAt || record.updatedAt || record.createdAt, Date.now());
   const batchSelectionMode = normalizeString(record.batchSelectionMode);

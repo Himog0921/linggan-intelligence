@@ -112,8 +112,10 @@ async function check() {
       if(artifacts)await panel.screenshot({path:path.join(artifacts,path.basename(build)+'-history-'+width+'.png'),animations:'disabled'});
     }
     await dialog.getByPlaceholder('按作品 ID 筛选').fill(noteId.slice(3));
-    await dialog.getByLabel('观察类型').selectOption('comments');
-    await dialog.getByLabel('观察来源').selectOption('manual');
+    await dialog.getByRole('combobox', { name: '观察类型' }).click();
+    await dialog.getByRole('option', { name: '评论', exact: true }).click();
+    await dialog.getByRole('combobox', { name: '观察来源' }).click();
+    await dialog.getByRole('option', { name: '本机手动', exact: true }).click();
     await dialog.getByText('共 2 次',{exact:true}).waitFor();
     const filtered=JSON.parse(await download(panel,button(dialog,'导出 JSON')));
     assert.deepEqual(filtered,after.observations.filter(r=>r.noteId===noteId&&r.origin==='manual'&&r.kind==='comments'));

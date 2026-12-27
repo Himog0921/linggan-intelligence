@@ -5,7 +5,7 @@ import {
   queryAny,
 } from '../../shared/selectorHealth.js';
 import { detectDouyinCollectionContext, detectDouyinSearchBatchContext, resolveDouyinCollectionList } from './pageDetector.js';
-import { detectDouyinSecurityChallenge } from './securityChallenge.js';
+import { detectDouyinSecurityChallenge, hasDouyinLoginPrompt } from './securityChallenge.js';
 
 const PLATFORM = 'douyin';
 const SELECTOR_VERIFIED_AT = '2026-04-28T00:00:00+08:00';
@@ -267,6 +267,14 @@ export function runDouyinSelectorPreflight(
 
   if (detectDouyinSecurityChallenge({ root: document, href: win?.location?.href || '' })) {
     return createSecurityChallengeResult(normalizedAction, ctx);
+  }
+
+  if (DETAIL_ACTIONS.has(normalizedAction) && hasDouyinLoginPrompt(document)) {
+    return finalizeAndPublish(normalizedAction, ctx, {
+      ok: false,
+      code: 'login_required',
+      message: '抖音显示登录提示。请先关闭提示或登录，再试一次。',
+    });
   }
 
   if (DETAIL_ACTIONS.has(normalizedAction)) {

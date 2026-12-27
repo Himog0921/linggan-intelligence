@@ -37,7 +37,7 @@ import { withLocalReadMeta } from '../../linggan/localExecutionSupport.js';
 
 // ========== 已验证选择器（2026-03-24）==========
 const SEL = {
-  desc:         '[data-e2e="video-desc"], [data-e2e="detail-video-info"]',
+  desc:         '[data-e2e="video-desc"], [data-e2e="detail-video-info"] h1',
   authorNick:   '[data-e2e="feed-video-nickname"], [data-e2e="user-info"]',
   videoInfo:    '[data-e2e="video-info"]',       // 老版：@作者·1天前·贵州
   likes:        '[data-e2e="video-player-digg"]',
@@ -175,6 +175,10 @@ const {
   waitForContentSettle,
 });
 
+export function readDouyinVideoCommentCount(videoId) {
+  return readCount(SEL.commentCount, videoId);
+}
+
 export async function refreshDouyinNoteMediaById(note = {}) {
   const videoId = String(note?.platformContentId || '').trim()
     || String(note?.noteId || '').replace(/^dy_/, '').trim();
@@ -230,7 +234,7 @@ export async function collectDouyinVideoById(videoId, options = {}) {
     }
     apiData = {
       id: resolvedVideoId,
-      desc: titleHint || `抖音视频_${resolvedVideoId}`,
+      desc: titleHint,
       authorName: authorHint,
       hashtags: extractHashtags(titleHint || ''),
       statsLikes: options.batchLikesSnapshot ?? null,
@@ -254,7 +258,8 @@ async function buildDouyinVideoRecord(apiData = {}, options = {}) {
     throw new Error('缺少视频 ID');
   }
 
-  const title = sanitizeVideoTitle(apiData.desc || options.titleHint || '') || `抖音视频_${resolvedVideoId}`;
+  const title = sanitizeVideoTitle(apiData.desc || options.titleHint || '');
+  const nativeCaption = apiData.sourceUrl === 'search_dom_result' ? null : sanitizeVideoTitle(apiData.desc || '') || null;
   const publishedAtText = String(options.timeHint || '').trim();
   let ipLocation = normalizeIpLocation(apiData.ipLocation || '');
   if (!ipLocation) {
@@ -291,8 +296,8 @@ async function buildDouyinVideoRecord(apiData = {}, options = {}) {
     url: canonicalUrl,
     canonicalUrl,
     title,
-    content: title,
-    bodyText: title,
+    content: nativeCaption,
+    bodyText: nativeCaption,
     type: photo ? 'normal' : 'video',
     authorId: String(apiData.authorSecUid || apiData.authorId || '').trim(),
     authorEntityId: apiData.authorSecUid || apiData.authorId ? 'dy_' + (apiData.authorSecUid || apiData.authorId) : '',
@@ -514,8 +519,6 @@ export async function collectDouyinVideo(options = {}) {
   );
 
   const scopeHint = context.scopeHintId || resolvedVideoId;
-  const descEl = queryInActiveVideo('[data-e2e="video-desc"]', scopeHint)
-    || queryInActiveVideo('[data-e2e="detail-video-info"]', scopeHint);
   const nickEl = queryInActiveVideo('[data-e2e="feed-video-nickname"]', scopeHint)
     || queryInActiveVideo('[data-e2e="user-info"]', scopeHint);
   const videoEl = queryInActiveVideo(SEL.videoEl, scopeHint);
@@ -527,11 +530,11 @@ export async function collectDouyinVideo(options = {}) {
     ...(apiData || {}),
   };
 
-  const title = sanitizeVideoTitle(domTitle || descEl?.textContent || merged.desc || '') || `抖音视频_${resolvedVideoId}`;
+  const title = sanitizeVideoTitle(domTitle || merged.desc || '');
   const authorName = merged.authorName || extractNicknameFromEl(nickEl);
   const authorId = merged.authorSecUid || extractAuthorIdFromDOM(scopeHint) || merged.authorId || '';
   if (options.expectedId && (resolvedVideoId !== options.expectedId
-      || getUrlVideoId() !== options.expectedId || !authorId || (!domTitle && !merged.desc && !descEl?.textContent))) {
+      || getUrlVideoId() !== options.expectedId || !authorId || (!domTitle && !merged.desc))) {
     return { ok: false, error: '当前作品或作者未能核实' };
   }
   const likes = merged.statsLikes ?? readCount(SEL.likes, scopeHint);
@@ -577,8 +580,8 @@ export async function collectDouyinVideo(options = {}) {
     url: window.location.href,
     canonicalUrl: window.location.href,
     title,
-    content: title,
-    bodyText: title,
+    content: title || null,
+    bodyText: title || null,
     type: 'video',
     authorId,
     authorEntityId: authorId ? `dy_${authorId}` : '',
