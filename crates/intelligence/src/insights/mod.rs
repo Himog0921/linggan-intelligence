@@ -6,6 +6,7 @@ pub mod plans;
 mod projection;
 pub mod research;
 pub mod rules;
+pub mod work_summary;
 pub use projection::advance;
 #[cfg(test)]
 mod tests;

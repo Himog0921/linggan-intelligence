@@ -7,7 +7,7 @@ import { Frame, Moment } from './Notes';
 import { readResearchEvidence, researchImageUrl, type Evidence } from './researchApi';
 import s from './Research.module.css';
 
-const kinds = { title: '标题原文', body: '正文原文', comment: '评论原话', image: '来源原图' };
+const kinds = { title: '标题原文', body: '正文原文', comment: '评论原话', image: '来源原图', transcript: '视频转录原文' };
 const roles = { support: '支持', limit: '限制', counter: '反方', context: '语境', expression: '表达参照' };
 const relations = {
   root: '独立评论', direct: '已核对直接回复关系', thread_only: '同一讨论串，暂时无法确认回复对象',
@@ -17,12 +17,15 @@ const relations = {
 function EvidenceContents({ evidence, profile, openSource }: {
   evidence: Evidence; profile: string; openSource: (profile: string) => void;
 }) {
-  const { text, image, sourceProfile, context } = evidence;
+  const { text, image, sourceProfile, context, transcript } = evidence;
   return <>
     <h5>{kinds[evidence.kind]}</h5>
     {text && <blockquote className={s.quote}>
       {text.before}<mark>{text.quote}</mark>{text.after}
     </blockquote>}
+    {transcript && <p className={s.secondary}>转录第 {transcript.blockPosition} 段
+      {transcript.startMs !== null && transcript.endMs !== null &&
+        <> · {transcript.startMs / 1000} 秒至 {transcript.endMs / 1000} 秒</>}</p>}
     {image && sourceProfile && <div className={s.image}>
       <Frame url={researchImageUrl(sourceProfile, image.ref)} alt={'来源原图第 ' + image.position + ' 张'}
         failure="来源原图暂不可用"/>

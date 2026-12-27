@@ -20,6 +20,71 @@ function count(row: Json, name: string) {
   if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) return String(value);
   throw new ShapeError(name);
 }
+function parseWorkSummary(row: Json) {
+  const work = obj(row, 'work_ref');
+  const evaluation = optObj(row, 'evaluation');
+  const preview = obj(row, 'study_preview');
+  const check = optObj(row, 'comment_check');
+  const personal = optObj(row, 'my_state');
+  const metrics = optObj(row, 'metrics');
+  const metric = (key: string) => {
+    const source = metrics && optObj(metrics, key);
+    return source && { state: str(source, 'state'), observedAt: optStr(source, 'observed_at'),
+      sourceRef: optStr(source, 'source_ref'), channel: optStr(source, 'channel') };
+  };
+  const measure = (key: string) => {
+    const source = metrics && optObj(metrics, key);
+    return source && { ...metric(key), value: count(source, 'value') };
+  };
+  const ctr = metrics && optObj(metrics, 'cover_ctr_bps');
+  return {
+    state: str(row, 'state'), profile: optStr(work, 'profile_ref'), evaluationRef: optStr(work, 'evaluation_ref'),
+    originDomain: optStr(work, 'origin_domain_ref'), identity: str(work, 'identity_state'), allowedUse: str(work, 'allowed_use'),
+    evaluation: evaluation && {
+      rule: str(evaluation, 'rule_revision_ref'), evaluatedAt: str(evaluation, 'evaluated_at'),
+      reasons: strList(evaluation, 'reason_codes'), featured: bool(evaluation, 'featured'),
+      tier: optStr(evaluation, 'external_tier'), performance: optStr(evaluation, 'own_perf_tier'),
+      coverTier: optStr(evaluation, 'cover_ctr_tier'), maturity: optStr(evaluation, 'maturity_state'),
+      diagnosis: optStr(evaluation, 'diagnosis'), early: optBool(evaluation, 'early_qualified'),
+    },
+    metrics: metrics && {
+      likes: measure('like_count'), saves: measure('collect_count'), comments: measure('comment_count'),
+      views: measure('view_count'), ctr: ctr && { ...metric('cover_ctr_bps'), value: optNum(ctr, 'value') },
+    },
+    commentCheck: check && {
+      state: str(check, 'state'), platform: count(check, 'platform_count'), sampled: count(check, 'sampled_count'),
+      excluded: count(check, 'excluded_count'), matched: count(check, 'matched_count'), ratio: optNum(check, 'ratio_bps'),
+      sampledAt: optStr(check, 'sample_as_of'), verifiedEffective: count(check, 'verified_effective_count'),
+      verifiedRevision: optStr(check, 'verified_effective_revision_ref'),
+    },
+    studyPreview: {
+      state: str(preview, 'state'), kind: optStr(preview, 'kind'), shortAction: optStr(preview, 'short_action'),
+      fragment: optStr(preview, 'fragment_ref'), revision: optStr(preview, 'revision_ref'),
+      proofCount: optNum(preview, 'proof_count'), origin: optStr(preview, 'origin_kind'), method: optStr(preview, 'method_ref'),
+    },
+    myState: personal && { bookmarked: bool(personal, 'bookmarked'), currentPlan: optStr(personal, 'current_plan_ref'),
+      pinnedEvaluation: optStr(personal, 'pinned_evaluation_ref') },
+  };
+}
+
+export type WorkSummary = ReturnType<typeof parseWorkSummary>;
+export type WorkSummarySubject = { key: string; subject_ref: string } & (
+  { source_kind: 'discovery' | 'corpus' | 'publication' | 'topic_source' } |
+  { source_kind: 'plan_material'; plan_ref: string }
+);
+
+export async function workSummaries(domain: string, subjects: readonly WorkSummarySubject[], signal: AbortSignal) {
+  return decode(await requestJson(root + '/work-summaries', {
+    method: 'POST', body: { domain_ref: domain, subjects }, signal,
+  }), row => {
+    if (str(row, 'domain_ref') !== domain) throw new ShapeError('domain_ref');
+    return new Map(Object.entries(obj(row, 'items')).map(([key, value]) => {
+      if (!isRecord(value)) throw new ShapeError('items');
+      return [key, parseWorkSummary(value)];
+    }));
+  });
+}
+
 function strings(row: Json, name: string) {
   if (!Array.isArray(field(row, name))) throw new ShapeError(name);
   return strList(row, name);
@@ -34,6 +99,7 @@ function parseNote(row: Json) {
   const source = str(row, 'source_kind');
   if (source !== 'external_material' && source !== 'own_publication') throw new ShapeError('source_kind');
   const intent = optObj(row, 'plan');
+  const work = optObj(row, 'work_summary');
   return {
     ref: str(row, 'profile_ref'), evaluation: str(row, 'evaluation_ref'), domain: str(row, 'domain_ref'),
     domainName: optStr(row, 'domain_name'), domains: list(row, 'domains', domain), own: source === 'own_publication',
@@ -51,6 +117,7 @@ function parseNote(row: Json) {
     reasons: strList(row, 'reason_codes'), a: optBool(row, 'channel_a_eligible'), b: optBool(row, 'channel_b_eligible'),
     plan: intent && plan(intent), bookmarked: bool(row, 'bookmarked'), actions: strings(row, 'allowed_actions'),
     request: optStr(row, 'request_ref'), publication: optStr(row, 'publication_url'),
+    workSummary: work && parseWorkSummary(work),
   };
 }
 export type Note = ReturnType<typeof parseNote>;
@@ -68,8 +135,11 @@ export async function page(query: string, cursor: string | null, signal: AbortSi
     };
   });
 }
-export async function detail(ref: string, evaluation: string | undefined, signal: AbortSignal) {
-  const suffix = evaluation ? '?evaluation_ref=' + segment(evaluation) : '';
+export async function detail(ref: string, evaluation: string | undefined, signal: AbortSignal, domain?: string) {
+  const params = new URLSearchParams();
+  if (evaluation) params.set('evaluation_ref', evaluation);
+  if (domain) params.set('domain_ref', domain);
+  const suffix = params.size ? '?' + params.toString() : '';
   return decode(await requestJson(notes + '/' + segment(ref) + suffix, { signal }), row => {
     const metrics = optObj(row, 'metrics');
     const metric = (name: string) => {

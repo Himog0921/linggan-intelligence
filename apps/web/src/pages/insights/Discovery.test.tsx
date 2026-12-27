@@ -70,7 +70,7 @@ it('普通运营无需等补采，收藏失败还原后可重试，失权立即�
     .mockResolvedValueOnce(response({}, 403));
   mount(request);
   const article = within(await screen.findByRole('article'));
-  expect(article.getByText('高评讨论')).toBeVisible();
+  expect(article.getByText('平台高评')).toBeVisible();
   expect(article.getByText('样本少 · 已安排')).toBeVisible();
   expect(article.getByText('50')).toBeVisible();
   expect(article.getByText('0')).toBeVisible();
@@ -158,4 +158,33 @@ it('首屏加载挂起时点击重新读取会中止原请求并忽略迟到响�
   });
   expect(screen.getByText('第二次读取笔记')).toBeVisible();
   expect(screen.queryByText('旧请求迟到笔记')).toBeNull();
+});
+
+it('批读按输入键接收公开摘要，保留未建档与缺失键的区别', async () => {
+  const domain = note.domain_ref;
+  const send = vi.fn().mockResolvedValue(response({
+    domain_ref: domain,
+    items: {
+      'visible-unmapped': {
+        state: 'unmapped',
+        work_ref: { profile_ref: null, evaluation_ref: null, origin_domain_ref: null,
+          identity_state: 'unverified', allowed_use: 'unavailable' },
+        evaluation: null, metrics: null, comment_check: null, my_state: null,
+        study_preview: { state: 'restricted', kind: null, short_action: null, fragment_ref: null,
+          revision_ref: null, proof_count: null, origin_kind: null, method_ref: null },
+      },
+    },
+  }));
+  vi.stubGlobal('fetch', send);
+  const subjects: api.WorkSummarySubject[] = [
+    { key: 'visible-unmapped', source_kind: 'corpus', subject_ref: 'visible' },
+    { key: 'missing', source_kind: 'corpus', subject_ref: 'hidden' },
+  ];
+  const items = await api.workSummaries(domain, subjects, new AbortController().signal);
+  expect(items.get('visible-unmapped')).toMatchObject({ state: 'unmapped', profile: null, myState: null });
+  expect(items.has('missing')).toBe(false);
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(send).toHaveBeenCalledWith('/api/insights/work-summaries', expect.objectContaining({
+    method: 'POST', body: JSON.stringify({ domain_ref: domain, subjects }),
+  }));
 });

@@ -812,3 +812,65 @@ fn member_research_resources_are_read_only_and_exact() {
     ));
 }
 mod materials;
+
+#[tokio::test]
+#[ignore = "isolated PostgreSQL with synthetic external work and member sessions"]
+async fn g1_16_g1_18_work_summaries_require_member_scope_and_remain_read_only() {
+    let t = Proof::new().await;
+    let request = |cookie: &str, subjects: Value| {
+        Request::builder()
+            .method("POST")
+            .uri("/api/insights/work-summaries")
+            .header(header::HOST, "127.0.0.1:3000")
+            .header(header::COOKIE, cookie)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                json!({"domain_ref":t.domain,"subjects":subjects}).to_string(),
+            ))
+            .unwrap()
+    };
+    let subjects = json!([
+        {"key":"a","source_kind":"corpus","subject_ref":t.work},
+        {"key":"b","source_kind":"discovery","subject_ref":t.profile},
+        {"key":"missing","source_kind":"corpus","subject_ref":Uuid::new_v4()},
+    ]);
+    let before = t.ledger().await;
+    let ok = t
+        .app
+        .clone()
+        .oneshot(request(&t.reader, subjects.clone()))
+        .await
+        .unwrap();
+    assert_eq!(ok.status(), StatusCode::OK);
+    assert_eq!(ok.headers()[header::CACHE_CONTROL], "no-store");
+    let items: Value =
+        serde_json::from_slice(&to_bytes(ok.into_body(), 1024 * 1024).await.unwrap()).unwrap();
+    assert_eq!(items["domain_ref"], json!(t.domain));
+    assert_eq!(items["items"]["a"], items["items"]["b"]);
+    assert!(items["items"].get("missing").is_none());
+    assert_eq!(
+        items["items"]["a"],
+        t.get(&t.reader, "", 200).await["work_summary"]
+    );
+
+    let forbidden = t
+        .app
+        .clone()
+        .oneshot(request(&t.outsider, subjects))
+        .await
+        .unwrap();
+    assert_eq!(forbidden.status(), StatusCode::NOT_FOUND);
+    let unmatched = t
+        .app
+        .clone()
+        .oneshot(request(
+            &t.reader,
+            json!([
+                {"key":"bad","source_kind":"corpus","subject_ref":t.work,"identity_state":"own"},
+            ]),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(unmatched.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(t.ledger().await, before);
+}

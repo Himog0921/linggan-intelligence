@@ -311,7 +311,7 @@
 | 表 | 列 | 允许状态 |
 | --- | --- | --- |
 | insights_research_policy_revision | purpose | `operating`, `expression`, `disabled` |
-| insights_research_source_version | kind | `title`, `body`, `image`, `comment` |
+| insights_research_source_version | kind | `title`, `body`, `image`, `comment`, `transcript` |
 | insights_research_object | kind | `block`, `task`, `material`, `proposal`, `judgment` |
 | insights_research_revision | state | `not_run`, `queued`, `running`, `waiting`, `ready`, `partial`, `no_signal`, `failed`, `stale`, `unavailable` |
 | insights_research_revision | origin | `imported`, `computed`, `reviewed`, `fixture` |

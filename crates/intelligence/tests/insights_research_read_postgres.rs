@@ -24,6 +24,9 @@ use uuid::Uuid;
 const NOTE: &str = "synthetic-source-check";
 const BODY: &str = "前🙂他先停了。\n后来他先停了。";
 const SLOT: &str = "xhs:synthetic-source-check:image:1";
+const VIDEO: &str = "xhs:synthetic-source-check:video:1";
+const REPEATED: &str = "再停🙂\n一步。";
+const TRANSCRIPT: &str = "先再停🙂\n一步。\n再来再停🙂\n一步。结束。";
 
 struct Proof {
     db: Database,
@@ -35,6 +38,10 @@ struct Proof {
 
 impl Proof {
     async fn new() -> Self {
+        Self::with_body(Some(BODY)).await
+    }
+
+    async fn with_body(body: Option<&str>) -> Self {
         let db =
             fixture::proof_database(&format!("research_read_{}", Uuid::new_v4().simple())).await;
         let actor: Uuid = sqlx::query_scalar("INSERT INTO linggan_ops_member(member_ref,email_normalized,display_name,role,state,password_hash,activated_at)
@@ -51,7 +58,14 @@ impl Proof {
         fixture::submit_package_at(&db,"discovery_search",json!({"query":"合成发现"}),
             json!({"kind":"discovery_card","resultPosition":1,"sourceObject":{"platform":"xhs","type":"content","externalId":NOTE},
                    "payload":{"title":BODY,"likes":40}}),"2026-08-28T09:00:00Z").await;
-        detail(&db, BODY, "2026-08-28T10:00:00Z").await;
+        if let Some(body) = body {
+            detail(&db, body, "2026-08-28T10:00:00Z").await;
+        } else {
+            fixture::submit_package_at(&db, "content_detail", json!({"contentExternalId":NOTE}),
+                json!({"kind":"content_detail","sourceObject":{"platform":"xhs","type":"content","externalId":NOTE},
+                       "payload":{"type":"video","authorId":"known-synthetic-author","likes":42}}),
+                "2026-08-28T10:00:00Z").await;
+        }
         let work = sqlx::query_scalar("INSERT INTO linggan_material_domain_usage(usage_ref,content_public_ref,domain_ref,role,use_kind,basis_kind,package_ref)
             SELECT gen_random_uuid(),public_ref,$1,'primary','domain_research','legacy_domain_migration',first_package_ref
             FROM linggan_material_content WHERE content_external_id=$2 RETURNING content_public_ref")
@@ -291,6 +305,372 @@ async fn detail(db: &Database, body: &str, time: &str) {
     fixture::submit_package_at(db, "content_detail", json!({"contentExternalId":NOTE}),
         json!({"kind":"content_detail","sourceObject":{"platform":"xhs","type":"content","externalId":NOTE},
                "payload":{"bodyText":body,"authorId":"known-synthetic-author","likes":42}}),time).await;
+}
+
+async fn publish_transcript(proof: &Proof) -> (Uuid, Uuid, Uuid, Uuid) {
+    use linggan_evidence::material_reading::{NewReading, Publication, publish_in};
+
+    let observation = Uuid::new_v4();
+    fixture::submit_custom_package(&proof.db, "xhs", &["media_slots"],
+        json!({"contentExternalId":NOTE}), "media_slots", "xhs",
+        json!({"target":{"contentExternalId":NOTE},"layers":[fixture::coverage_layer("media_slots",1)]}),
+        vec![json!({"kind":"media_slot","slotKey":VIDEO,"observationRef":observation,
+            "slot":{"role":"video","ordinal":1},
+            "observation":{"externalUri":"https://media.example/synthetic.mp4",
+              "candidateUris":["https://media.example/synthetic.mp4"],"observedAt":"2026-10-14T00:00:00Z"},
+            "sourceObject":{"platform":"xhs","type":"content","externalId":NOTE}})]
+    ).await;
+    let blob = content_hash("synthetic transcript video");
+    let media = linggan_evidence::admit_media_blob(
+        &proof.db,
+        observation,
+        &blob,
+        "video/mp4",
+        12,
+        &format!("blobs/{blob}.mp4"),
+    )
+    .await
+    .unwrap();
+    let mut tx = proof.db.pool().begin().await.unwrap();
+    let job: Uuid = sqlx::query_scalar(
+        "INSERT INTO linggan_media_processing_job(job_ref,blob_sha256,slot_key,processor_kind,processor_version,input_scope)
+         VALUES(gen_random_uuid(),$1,$2,'asr','synthetic-asr.v1','full_blob') RETURNING job_ref",
+    ).bind(&blob).bind(VIDEO).fetch_one(&mut *tx).await.unwrap();
+    let derivative: Uuid = sqlx::query_scalar(
+        "INSERT INTO linggan_media_derivative(derivative_ref,job_ref,derivative_kind,content_hash,byte_size,storage_key)
+         VALUES(gen_random_uuid(),$1,'asr_text',$2,$3,'synthetic/insights-asr.txt') RETURNING derivative_ref",
+    ).bind(job).bind(content_hash(TRANSCRIPT)).bind(TRANSCRIPT.len() as i64).fetch_one(&mut *tx).await.unwrap();
+    let reading = publish_in(&mut tx, NewReading {
+        content_public_ref: proof.work,
+        unit_key: format!("audio:{VIDEO}"),
+        kind: "audio".into(),
+        slot_key: Some(VIDEO.into()),
+        page: None,
+        source_version: media.materialization_ref.to_string(),
+        source_state: "present".into(),
+        derivative_ref: Some(derivative),
+        producer_ref: Some(job),
+        generated_by: "asr".into(),
+        rule_version: "synthetic-asr.v1".into(),
+        blocks: vec![
+            json!({"kind":"paragraph","text":"这里是开场。","speaker":"unconfirmed",
+                   "time":{"startMs":1200,"endMs":3900}}),
+            json!({"kind":"paragraph","text":TRANSCRIPT,"speaker":"unconfirmed"}),
+        ],
+        issues: vec![],
+        source_location: json!({"materializationRef":media.materialization_ref,"blobSha256":blob}),
+        publication: Publication::Automatic { expected_current: None },
+    }).await.unwrap();
+    assert!(reading.current);
+    tx.commit().await.unwrap();
+    (
+        reading.reading_ref,
+        reading.unit_ref,
+        media.materialization_ref,
+        derivative,
+    )
+}
+
+#[tokio::test]
+#[ignore = "owned isolated PostgreSQL"]
+async fn transcript_without_body_preserves_exact_repeated_unicode_and_source_time() {
+    let proof = Proof::with_body(None).await;
+    sqlx::query("INSERT INTO insights_research_enabled_scope(domain_ref,policy_revision,enabled) VALUES($1,1,true)")
+        .bind(proof.domain).execute(proof.db.pool()).await.unwrap();
+    let (reading, unit, media, derivative) = publish_transcript(&proof).await;
+    let selection_changes = "SELECT count(*) FROM insights_research_change WHERE profile_ref=$1 AND source_kind='material'";
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>(selection_changes)
+            .bind(proof.profile)
+            .fetch_one(proof.db.pool())
+            .await
+            .unwrap(),
+        1
+    );
+    let unacquired_body: bool = sqlx::query_scalar(
+        "SELECT NOT EXISTS(SELECT FROM linggan_material_content_detail WHERE content_public_ref=$1 AND body_state='KNOWN')",
+    ).bind(proof.work).fetch_one(proof.db.pool()).await.unwrap();
+    assert!(unacquired_body);
+    let block = format!("{}.{reading}.1", proof.work);
+    let make_spec = |start, end| {
+        let mut position = locator(start, end, REPEATED);
+        position["block_ref"] = json!(block);
+        proof.spec(
+            "transcript",
+            VIDEO,
+            reading,
+            content_hash(TRANSCRIPT),
+            position,
+        )
+    };
+    let first_spec = make_spec(1, 8);
+    let second_spec = make_spec(11, 18);
+    let first = accepted(proof.evidence(first_spec).await);
+    let second = accepted(proof.evidence(second_spec.clone()).await);
+    assert_ne!(first, second);
+    let timed = accepted(
+        proof
+            .evidence(proof.spec(
+                "transcript",
+                VIDEO,
+                reading,
+                content_hash("这里是开场。"),
+                json!({"start":0,"end":6,"quote_digest":content_hash("这里是开场。"),
+               "block_ref":format!("{}.{reading}.0", proof.work)}),
+            ))
+            .await,
+    );
+    let mut wrong_block = second_spec.clone();
+    wrong_block.locator["block_ref"] = json!(format!("{}.{reading}.0", proof.work));
+    let mut fake_seconds = second_spec.clone();
+    fake_seconds.locator["time_start_ms"] = json!(0);
+    let mut wrong_version = second_spec.clone();
+    wrong_version.source_version = "stale-transcript-version".into();
+    let wrong_media_version = proof.spec(
+        "transcript",
+        VIDEO,
+        media,
+        content_hash(TRANSCRIPT),
+        second_spec.locator.clone(),
+    );
+    for invalid in [
+        make_spec(12, 18),
+        wrong_block,
+        fake_seconds,
+        wrong_version,
+        wrong_media_version,
+    ] {
+        assert!(matches!(
+            proof.evidence(invalid).await,
+            WriteOutcome::Rejected(_)
+        ));
+    }
+
+    proof
+        .block(
+            "construction",
+            &[("first", first), ("second", second), ("timed", timed)],
+        )
+        .await;
+    let summary = proof.brief().await;
+    let first_location = proof.read(&summary, first).await.unwrap()["text_location"].clone();
+    let second_detail = proof.read(&summary, second).await.unwrap();
+    assert_eq!(first_location["before"], "先");
+    assert_eq!(first_location["quote"], REPEATED);
+    assert_eq!(second_detail["kind"], "transcript");
+    assert_eq!(second_detail["image_location"], Value::Null);
+    assert_eq!(second_detail["context"], Value::Null);
+    assert_eq!(second_detail["occurred_at"], Value::Null);
+    assert_eq!(
+        second_detail["text_location"],
+        json!({
+            "field":"transcript","start":11,"end":18,"before":format!("先{REPEATED}\n再来"),
+            "quote":REPEATED,"after":"结束。","block_position":2,"time_start_ms":null,"time_end_ms":null
+        })
+    );
+    let timed_location = proof.read(&summary, timed).await.unwrap()["text_location"].clone();
+    assert_eq!(timed_location["block_position"], 1);
+    assert_eq!(timed_location["time_start_ms"], 1200);
+    assert_eq!(timed_location["time_end_ms"], 3900);
+
+    let updated = linggan_evidence::material_reading::review_reading(
+        &proof.db,
+        unit,
+        &linggan_evidence::material_reading::ReviewReadingRequest {
+            command_ref: Uuid::new_v4(),
+            expected_current_revision_ref: Some(reading),
+            unit_ref: unit.to_string(),
+            source_version: media.to_string(),
+            action: "edit".into(),
+            actor: "synthetic-reviewer".into(),
+            reason: "合成转录修订复验".into(),
+            verified: true,
+            edited_blocks: Some(vec![json!({
+                "kind":"paragraph","text":TRANSCRIPT,"speaker":"unconfirmed"
+            })]),
+            resolved_issue_keys: vec![],
+        },
+    )
+    .await
+    .unwrap();
+    let replacement: Uuid = serde_json::from_value(updated["currentRevisionRef"].clone()).unwrap();
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>(selection_changes)
+            .bind(proof.profile)
+            .fetch_one(proof.db.pool())
+            .await
+            .unwrap(),
+        2
+    );
+    assert!(matches!(
+        proof.read(&summary, second).await,
+        Err(ReadError::NotVisible)
+    ));
+    assert!(matches!(
+        proof.evidence(second_spec.clone()).await,
+        WriteOutcome::Rejected(_)
+    ));
+    let mut position = second_spec.locator;
+    position["block_ref"] = json!(format!("{}.{replacement}.0", proof.work));
+    let replacement = proof.spec(
+        "transcript",
+        VIDEO,
+        replacement,
+        content_hash(TRANSCRIPT),
+        position,
+    );
+    let new_evidence = accepted(proof.evidence(replacement.clone()).await);
+    assert_ne!(new_evidence, second);
+    proof
+        .block("expression", &[("replacement", new_evidence)])
+        .await;
+    let reviewed = proof.brief().await;
+    assert!(proof.read(&reviewed, new_evidence).await.is_ok());
+
+    sqlx::query(
+        "INSERT INTO linggan_material_media_disposition_event(event_ref,derivative_ref,state,authority_ref,reason,effective_at)
+         VALUES(gen_random_uuid(),$1,'WITHDRAWN_OR_RESTRICTED','synthetic-test','synthetic withdrawal',scope_001_now())",
+    ).bind(derivative).execute(proof.db.pool()).await.unwrap();
+    assert!(matches!(
+        proof.read(&reviewed, new_evidence).await,
+        Err(ReadError::NotVisible)
+    ));
+    assert!(matches!(
+        proof.evidence(replacement).await,
+        WriteOutcome::Rejected(_)
+    ));
+}
+
+#[tokio::test]
+#[ignore = "owned isolated PostgreSQL"]
+async fn title_comment_image_and_permission_changes_only_recheck_affected_sources() {
+    let proof = Proof::new().await;
+    let title_spec = proof.source("title", "title", BODY, json!({
+        "start":3,"end":5,"quote_digest":content_hash("先停"),"source_table":"discovery_finding"
+    })).await;
+    let title = accepted(proof.evidence(title_spec).await);
+
+    let original_comment = "我们在饭后趁着还有精神先写了两道题。";
+    proof
+        .comment(
+            "original-reader",
+            original_comment,
+            Some("known-reader"),
+            None,
+            false,
+        )
+        .await;
+    let comment_spec = proof
+        .source(
+            "comment",
+            "original-reader",
+            original_comment,
+            locator(0, original_comment.chars().count(), original_comment),
+        )
+        .await;
+    let comment = accepted(proof.evidence(comment_spec).await);
+    let (image_ref, image_hash) = proof
+        .image("changing-cover", "cover", 1, true)
+        .await
+        .unwrap();
+    let cover_slot = format!("xhs:{NOTE}:cover:1");
+    let image = accepted(
+        proof
+            .evidence(proof.spec(
+                "image",
+                &cover_slot,
+                image_ref,
+                image_hash,
+                json!({"region":null}),
+            ))
+            .await,
+    );
+    proof
+        .block(
+            "expression",
+            &[("title", title), ("comment", comment), ("image", image)],
+        )
+        .await;
+    let before = proof.brief().await;
+    for reference in [title, comment, image] {
+        assert!(proof.read(&before, reference).await.is_ok());
+    }
+
+    fixture::submit_package_at(&proof.db, "content_detail", json!({"contentExternalId":NOTE}),
+        json!({"kind":"content_detail","sourceObject":{"platform":"xhs","type":"content","externalId":NOTE},
+               "payload":{"title":"标题已经换过","bodyText":BODY,"authorId":"known-synthetic-author","likes":42}}),
+        "2026-08-28T13:00:00Z").await;
+    let edited = proof.brief().await;
+    assert!(matches!(
+        proof.read(&before, title).await,
+        Err(ReadError::NotVisible)
+    ));
+    assert!(proof.read(&edited, comment).await.is_ok());
+    assert!(proof.read(&edited, image).await.is_ok());
+
+    proof
+        .comment(
+            "new-reader",
+            "我们在睡觉前只来得及写一题。",
+            Some("other-reader"),
+            None,
+            false,
+        )
+        .await;
+    let supplemented = proof.brief().await;
+    assert_eq!(supplemented["brief_revision"], edited["brief_revision"]);
+    assert!(proof.read(&supplemented, comment).await.is_ok());
+    assert!(proof.read(&supplemented, image).await.is_ok());
+
+    sqlx::query(
+        "INSERT INTO linggan_material_media_disposition_event(event_ref,slot_key,state,authority_ref,reason,effective_at)
+         VALUES(gen_random_uuid(),$1,'WITHDRAWN_OR_RESTRICTED','synthetic-test','synthetic withdrawal',scope_001_now())",
+    ).bind(cover_slot).execute(proof.db.pool()).await.unwrap();
+    let image_withdrawn = proof.brief().await;
+    assert!(matches!(
+        proof.read(&supplemented, image).await,
+        Err(ReadError::NotVisible)
+    ));
+    assert!(proof.read(&image_withdrawn, comment).await.is_ok());
+
+    let mut policy_ref = sqlx::query_scalar(
+        "SELECT policy_ref FROM insights_research_policy_revision WHERE domain_ref=$1 ORDER BY revision DESC LIMIT 1",
+    ).bind(proof.domain).fetch_one(proof.db.pool()).await.unwrap();
+    for (event, enabled) in [("proof-disable", false), ("proof-restore", true)] {
+        policy_ref = accepted(
+            write::record_policy(
+                &proof.db,
+                &PolicyCommand {
+                    event_key: event.into(),
+                    domain_ref: proof.domain,
+                    actor_ref: proof.viewer.member,
+                    previous_policy_ref: Some(policy_ref),
+                    purpose: "operating".into(),
+                    read_enabled: enabled,
+                    dispatch_enabled: false,
+                    reason: "合成权限变化复验".into(),
+                },
+            )
+            .await
+            .unwrap(),
+        );
+        let current = proof.brief().await;
+        if enabled {
+            assert!(proof.read(&current, comment).await.is_ok());
+            for invalid in [title, image] {
+                assert!(matches!(
+                    proof.read(&current, invalid).await,
+                    Err(ReadError::NotVisible)
+                ));
+            }
+        } else {
+            assert_eq!(current["availability"], "disabled");
+            assert!(matches!(
+                proof.read(&image_withdrawn, comment).await,
+                Err(ReadError::NotVisible)
+            ));
+        }
+    }
 }
 
 #[tokio::test]
@@ -772,3 +1152,6 @@ async fn proposal_fields_and_standalone_judgment_use_only_grounded_fragments() {
         Err(ReadError::NotVisible)
     ));
 }
+
+#[path = "insights_research_read_postgres/expressions.rs"]
+mod expressions;

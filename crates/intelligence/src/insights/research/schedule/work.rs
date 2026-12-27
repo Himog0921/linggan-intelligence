@@ -23,6 +23,7 @@ pub(super) fn auto_allowed(purpose: &str, role: &str, qualified: bool) -> bool {
 pub(super) struct Materials {
     pub digest: String,
     pub has_text: bool,
+    has_local_expression_input: bool,
 }
 
 pub(super) async fn materials(conn: &mut PgConnection, work: Uuid) -> sqlx::Result<Materials> {
@@ -33,12 +34,22 @@ pub(super) async fn materials(conn: &mut PgConnection, work: Uuid) -> sqlx::Resu
     let title: Option<&str> = row.try_get("title")?;
     let body: Option<&str> = row.try_get("body")?;
     let images: Value = row.try_get("images")?;
+    let transcripts: Option<Value> = row.try_get("transcripts")?;
+    // Keep existing text/image identities stable. A selected transcript adds
+    // an immutable reading reference, never a fabricated body.
+    let basis = match &transcripts {
+        Some(readings) => json!(["a-material.transcript.v1", title, body, images, readings]),
+        None => json!(["a-material.v1", title, body, images]),
+    };
     Ok(Materials {
-        digest: content_hash(&json!(["a-material.v1", title, body, images]).to_string()),
-        has_text: [title, body]
-            .into_iter()
-            .flatten()
-            .any(|text| !text.trim().is_empty()),
+        digest: content_hash(&basis.to_string()),
+        has_local_expression_input: title
+            .is_some_and(super::super::supply::has_local_expression_input),
+        has_text: transcripts.is_some()
+            || [title, body]
+                .into_iter()
+                .flatten()
+                .any(|text| !text.trim().is_empty()),
     })
 }
 
@@ -52,12 +63,17 @@ pub(super) async fn plan(
 ) -> sqlx::Result<Vec<(Uuid, String)>> {
     let requests = eligible_members(conn, change, profile, slots).await?;
     let request_ids: Vec<_> = requests.iter().map(|(id, _)| *id).collect();
-    let expression = if slots.contains(&"conclusion") {
-        sqlx::query_scalar::<_, Uuid>(include_str!("existing_expression.sql"))
-            .bind(change.domain)
-            .bind(change.work)
-            .fetch_optional(&mut *conn)
-            .await?
+    let material = materials(conn, change.work).await?;
+    let expression = if slots.contains(&"conclusion")
+        && (((auto || !requests.is_empty()) && material.has_local_expression_input)
+            || sqlx::query_scalar::<_, bool>(include_str!("existing_expression.sql"))
+                .bind(change.domain)
+                .bind(change.work)
+                .bind(profile)
+                .fetch_one(&mut *conn)
+                .await?)
+    {
+        Some(profile)
     } else {
         None
     };
@@ -73,7 +89,7 @@ pub(super) async fn plan(
     let mut selected = Vec::new();
     if auto || !requests.is_empty() || expression.is_some() {
         let target = change.work.to_string();
-        let input = materials(conn, change.work).await?.digest;
+        let input = material.digest;
         for slot in slots
             .iter()
             .copied()
@@ -125,7 +141,10 @@ pub(super) async fn plan(
             .bind(expression.filter(|_| slot == "expression"))
             .execute(&mut *conn)
             .await?;
-            let eligibility_only = matches!(change.kind.as_str(), "profile" | "request" | "plan");
+            let eligibility_only = matches!(
+                change.kind.as_str(),
+                "profile" | "request" | "plan" | "material"
+            );
             if state == "pending" || !eligibility_only {
                 selected.push((id, slot.into()));
             }

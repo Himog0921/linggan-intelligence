@@ -1,4 +1,5 @@
 //! Introduces two member-scoped reads, leaving existing evaluation and registration paths intact.
+pub(crate) use super::preview_sources::verified_preview_sources;
 use super::{
     read_graph::{self, Evidence, Graph},
     read_progress,
@@ -266,6 +267,20 @@ pub(super) async fn complete_revision(
     let Some(id) = available_revision(block) else {
         return Ok(None);
     };
+    // Local, proven expression methods and historical accepted suggestions
+    // are reusable even when no model invocation was necessary.
+    if slot == "expression"
+        && block["fragments"].as_array().is_some_and(|items| {
+            items.iter().any(|part| {
+                part["claim_kind"] == "editorial_suggestion"
+                    && part["evidence_refs"]
+                        .as_array()
+                        .is_some_and(|refs| !refs.is_empty())
+            })
+        })
+    {
+        return Ok(Some(id));
+    }
     let keys: Vec<&str> = block["fragments"]
         .as_array()
         .into_iter()

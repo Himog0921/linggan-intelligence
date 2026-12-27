@@ -21,7 +21,7 @@ const pathGaps = {
   two_eligible_works: '至少两篇符合条件的外部价值作品',
   two_distinct_authors: '至少两位不同作者',
   three_direct_statements: '至少三条直接相关的读者发言',
-  high_discussion_required: '作品主档需为高评讨论',
+  high_discussion_required: '作品主档需为平台高评',
   review_required: '需完成评论抽检',
   hundred_verified_comments: '单篇已核有效评论需满 100 条',
   five_same_pain_statements: '同篇同痛点需至少五条合格发言',

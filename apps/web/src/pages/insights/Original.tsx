@@ -52,7 +52,7 @@ function Basis({ note }: { note: api.Detail }) {
   return <details className={s.explain}>
     <summary>为什么这样判</summary>
     <p>{label(conditions, note.tier, '判定依据待核')} 规则版本 {note.rule ?? '待核'}</p>
-    <p>依次核对数据完整性、诱发特征、爆款全能、高评讨论、高藏干货、点赞突围，均未命中则为普通样本。</p>
+    <p>依次核对数据完整性、诱发特征、爆款全能、平台高评、高藏干货、点赞突围，均未命中则为普通样本。</p>
     <h3>采用的观测{multiple && ' · 多次观测'}</h3>
     <p>最新观测 <Moment at={note.latest}/> · 上次实质变化 <Moment at={note.changed}/></p>
     <p>首次看到 <Moment at={note.firstSeen}/>{note.firstQualified && <> · 首次达标 <Moment at={note.firstQualified}/></>}</p>
@@ -148,7 +148,7 @@ export function Original({ id, domain, evaluation, save, feedback, close, lost, 
   const query = useQuery({
     queryKey: ['insights', 'detail', id, domain, evaluation],
     queryFn: async ({ signal }) => {
-      try { return await api.detail(id, evaluation, signal); }
+      try { return await api.detail(id, evaluation, signal, domain); }
       catch (error) { if (error instanceof Error && api.revoked(error)) lost(error); throw error; }
     },
     networkMode: 'always', gcTime: 0, refetchInterval: 60000, refetchOnWindowFocus: true,

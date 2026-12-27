@@ -2,7 +2,9 @@
 pub mod accounting;
 pub mod channel_b;
 pub mod composition;
+mod expression;
 pub mod materials;
+mod preview_sources;
 pub mod read;
 mod read_graph;
 mod read_progress;

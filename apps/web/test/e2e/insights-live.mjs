@@ -235,12 +235,12 @@ async function proof() {
     await narrow.keyboard.press('Escape');
     await closed(narrow);
     await click(narrow, '筛选');
-    await click(narrow, '高评讨论');
-    await narrow.getByRole('button', { name: '高评讨论', pressed: true }).waitFor();
+    await click(narrow, '平台高评');
+    await narrow.getByRole('button', { name: '平台高评', pressed: true }).waitFor();
     await narrow.waitForURL('**external_tier=high_discussion*');
     await narrow.locator('article').first().waitFor();
     await click(narrow, '收起筛选');
-    await shot(narrow, '运营-' + width + '-高评讨论');
+    await shot(narrow, '运营-' + width + '-平台高评');
     console.log('PASS width ' + width + ' browsing and filtering');
     await narrow.context().close();
   }

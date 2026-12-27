@@ -186,3 +186,160 @@ async fn replay() {
     }
     panic!("projection did not catch up");
 }
+
+#[test]
+fn g1_01_through_07_external_boundaries() {
+    let rule = defaults();
+    let grade = |likes, saves, comments, sample, matched, nominated| {
+        rule.external(
+            &json!({"like_count":likes,"collect_count":saves,"comment_count":comments}),
+            sample,
+            matched,
+            nominated,
+        )
+    };
+    // G1-01: unknown dominates a positive value, except in the independent comment check.
+    for counts in [
+        (None, Some(500), Some(100)),
+        (Some(1000), None, Some(100)),
+        (Some(1000), Some(500), None),
+    ] {
+        assert_eq!(
+            grade(counts.0, counts.1, counts.2, 10, 5, false)["external_tier"],
+            "data_pending"
+        );
+    }
+    assert_eq!(
+        grade(Some(0), Some(0), Some(0), 0, 0, false)["external_tier"],
+        "regular_sample"
+    );
+    assert_eq!(
+        grade(None, Some(500), Some(100), 10, 5, false)["hook_check_state"],
+        "CHECKED_HOOK_INDUCED"
+    );
+
+    // G1-02/03: likes boundary and platform-comment route to an all-round hit.
+    assert_eq!(
+        grade(Some(1000), Some(500), Some(99), 0, 0, false)["external_tier"],
+        "viral_allround"
+    );
+    assert_eq!(
+        grade(Some(999), Some(500), Some(99), 0, 0, false)["external_tier"],
+        "high_save_utility"
+    );
+    let low_sample = grade(Some(1000), Some(0), Some(100), 9, 5, false);
+    assert_eq!(low_sample["external_tier"], "viral_allround");
+    assert_eq!(low_sample["hook_check_state"], "UNCHECKED_LOW_SAMPLE");
+
+    // G1-04/05: platform threshold, sample size and exact half.
+    for sample in [9, 10] {
+        assert_eq!(
+            grade(Some(220), Some(0), Some(99), sample, 5, false)["hook_check_state"],
+            "NOT_APPLICABLE"
+        );
+    }
+    for (sample, matched, state, tier) in [
+        (9, 5, "UNCHECKED_LOW_SAMPLE", "viral_allround"),
+        (10, 5, "CHECKED_HOOK_INDUCED", "hook_induced"),
+        (10, 4, "CHECKED_CLEAN", "viral_allround"),
+    ] {
+        let result = grade(Some(1000), Some(500), Some(100), sample, matched, false);
+        assert_eq!(result["hook_check_state"], state);
+        assert_eq!(result["external_tier"], tier);
+    }
+
+    // G1-06: absolute and integer ratio boundaries use the same rule.
+    for (likes, saves, tier) in [
+        (200, 299, "like_breakout"),
+        (200, 300, "high_save_utility"),
+        (400, 499, "like_breakout"),
+        (400, 500, "high_save_utility"),
+    ] {
+        assert_eq!(
+            grade(Some(likes), Some(saves), Some(0), 0, 0, false)["external_tier"],
+            tier
+        );
+    }
+
+    // G1-07: nomination changes eligibility without recategorizing the work.
+    for (likes, tier) in [(199, "regular_sample"), (200, "like_breakout")] {
+        for nominated in [false, true] {
+            let result = grade(Some(likes), Some(0), Some(0), 0, 0, nominated);
+            assert_eq!(result["external_tier"], tier);
+            assert_eq!(result["channel_a_eligible"], nominated || likes == 200);
+            assert!(result["hook_ratio_bps"].is_null());
+        }
+    }
+}
+
+#[test]
+fn g1_09_through_13_owned_boundaries() {
+    let r = defaults();
+    let grade = |views, age, comments, saves, ctr| {
+        r.own(
+        &json!({"view_count":views,"age_days":age,"comment_count":comments,"collect_count":saves,"cover_ctr_bps":ctr}),
+    )
+    };
+    // G1-09: a measured hit takes priority over date and maturity uncertainty.
+    for (views, age, expected) in [
+        (4999, Some(6), "immature"),
+        (5000, Some(6), "read_qualified"),
+        (4999, None, "data_pending"),
+        (5000, None, "read_qualified"),
+    ] {
+        assert_eq!(
+            grade(Some(views), age, None, None, None)["own_perf_tier"],
+            expected
+        );
+    }
+    // G1-10: day seven can change the state without a new measurement.
+    let mature_pending = grade(None, Some(7), None, None, None);
+    assert_eq!(mature_pending["maturity_state"], "mature");
+    assert_eq!(mature_pending["own_perf_tier"], "data_pending");
+    assert_eq!(
+        grade(None, Some(6), None, None, None)["own_perf_tier"],
+        "immature"
+    );
+    // G1-11: either known high interaction suffices.
+    for (comments, saves, expected) in [
+        (Some(100), None, "high_engage_potential"),
+        (None, Some(300), "high_engage_potential"),
+        (Some(99), None, "data_pending"),
+        (Some(99), Some(299), "regular_perf"),
+    ] {
+        assert_eq!(
+            grade(Some(4999), Some(7), comments, saves, None)["own_perf_tier"],
+            expected
+        );
+    }
+    // G1-12: legal range and both thresholds are closed at their lower boundaries.
+    for (ctr, expected) in [
+        (None, "ctr_pending"),
+        (Some(-1), "ctr_pending"),
+        (Some(0), "cover_weak"),
+        (Some(1799), "cover_weak"),
+        (Some(1800), "cover_pass"),
+        (Some(2499), "cover_pass"),
+        (Some(2500), "cover_excellent"),
+        (Some(10001), "ctr_pending"),
+    ] {
+        assert_eq!(
+            grade(None, Some(7), None, None, ctr)["cover_ctr_tier"],
+            expected
+        );
+    }
+    // G1-13: unknown reading with an excellent cover may be featured, never diagnosed for retest.
+    for (views, cover, expected) in [
+        (5000, 1700, "read_hit_weak_cover"),
+        (5000, 2500, "dual_benchmark"),
+        (4999, 2500, "excellent_cover_retest"),
+    ] {
+        assert_eq!(
+            grade(Some(views), Some(7), None, None, Some(cover))["diagnosis"],
+            expected
+        );
+    }
+    let cover_only = grade(None, Some(7), None, None, Some(2500));
+    assert!(cover_only["diagnosis"].is_null());
+    assert_eq!(cover_only["featured"], true);
+}

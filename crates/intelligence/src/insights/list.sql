@@ -1,7 +1,7 @@
 , page AS MATERIALIZED (
- SELECT * FROM filtered WHERE $7::uuid IS NULL OR
- (coalesce(position,'-Infinity'::numeric),profile_ref)<(coalesce($8::text::numeric,'-Infinity'::numeric),$7)
- ORDER BY position DESC NULLS LAST,profile_ref DESC LIMIT $9
+ SELECT * FROM summary_filtered WHERE $8::uuid IS NULL OR
+ (coalesce(position,'-Infinity'::numeric),profile_ref)<(coalesce($9::text::numeric,'-Infinity'::numeric),$8)
+ ORDER BY position DESC NULLS LAST,profile_ref DESC LIMIT $10
 )
 SELECT (p.facts-'sample_refs'-'adoption_refs'-'manual_fields'-'detail_ref') ||
  jsonb_build_object('profile_ref',p.profile_ref,'domain_ref',p.domain_ref,'evaluation_ref',p.evaluation_ref,
@@ -18,13 +18,13 @@ SELECT (p.facts-'sample_refs'-'adoption_refs'-'manual_fields'-'detail_ref') ||
  'allowed_actions',CASE WHEN p.source_kind='own_publication' THEN ARRAY['bookmark','publication']
  WHEN q.request_ref IS NULL THEN ARRAY['bookmark','request_research'] ELSE ARRAY['bookmark','cancel_research'] END,
  'publication_url',CASE WHEN p.source_kind='own_publication' THEN '/ops/publications?domain='||p.domain_ref||'&publication_ref='||p.subject_ref END,
- 'cover',media.images[1]) ||
+ 'cover',media.images[1],'allowed_use',p.allowed_use,'study_preview',p.study_preview) ||
  CASE WHEN $6 IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('images',media.images,'body',r.body,
  'author_name',r.author_name,'original_url',r.original_url,
  'previous_cover_ctr_tier',prev.facts->>'cover_ctr_tier',
  'previous_tier',coalesce(prev.facts->>'external_tier',prev.facts->>'own_perf_tier')) END AS item
 FROM page p LEFT JOIN LATERAL (SELECT * FROM insights_reading x WHERE x.profile_ref=p.profile_ref LIMIT 1) r ON true
-LEFT JOIN insights_semantic_evaluation prev ON prev.profile_ref=p.profile_ref AND prev.evaluation_ref=coalesce(nullif($10,p.evaluation_ref),p.previous_evaluation_ref)
+LEFT JOIN insights_semantic_evaluation prev ON prev.profile_ref=p.profile_ref AND prev.evaluation_ref=coalesce(nullif($11,p.evaluation_ref),p.previous_evaluation_ref)
 LEFT JOIN insights_research_request q ON q.profile_ref=p.profile_ref AND q.member_ref=$1 AND q.status='pending'
 LEFT JOIN insights_comment_plan plan ON p.source_kind='external_material' AND plan.content_public_ref=p.subject_ref
 CROSS JOIN LATERAL (

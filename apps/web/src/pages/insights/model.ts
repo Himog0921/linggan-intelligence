@@ -2,7 +2,7 @@ import { formatCountBoundary } from '../../shared/formatting';
 import type { Note } from './api';
 
 export const external = {
-  viral_allround: '爆款全能', high_discussion: '高评讨论', high_save_utility: '高藏干货', like_breakout: '点赞突围',
+  viral_allround: '爆款全能', high_discussion: '平台高评', high_save_utility: '高藏干货', like_breakout: '点赞突围',
   regular_sample: '普通样本', hook_induced: '钩子诱发', data_pending: '数据待补',
 };
 export const performance = {

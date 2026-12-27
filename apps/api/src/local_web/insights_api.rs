@@ -16,6 +16,7 @@ use linggan_intelligence::{
     insights::{
         discovery::{Page, Viewer},
         rules::Rules,
+        work_summary::SubjectBatch,
     },
     research_text::content_hash,
 };
@@ -137,7 +138,9 @@ pub(super) fn member_path(m: &Method, path: &str) -> bool {
             | ["semantic", "summary"]
             | ["discovery", "notes"],
         ) => true,
-        (&Method::GET | &Method::POST, ["writing-plans"]) => true,
+        (&Method::GET | &Method::POST, ["writing-plans"]) | (&Method::POST, ["work-summaries"]) => {
+            true
+        }
         (&Method::GET, ["discovery", "notes", id] | ["discovery", "notes", id, "research"])
         | (&Method::PUT | &Method::DELETE, ["discovery", "notes", id, "bookmark"])
         | (&Method::GET | &Method::PUT, ["domains", id, "research-policy"])
@@ -178,6 +181,7 @@ pub(super) fn routes(state: &LocalWebState) -> Router<LocalWebState> {
         .merge(editorial::routes())
         .merge(writing_plans::routes())
         .route("/api/insights/domains", get(domains))
+        .route("/api/insights/work-summaries", post(work_summaries))
         .route("/api/insights/materials", get(research::materials))
         .route("/api/insights/materials/{id}", get(research::material))
         .route(
@@ -254,6 +258,16 @@ async fn domains(Extension(v): Extension<Viewer>) -> Reply {
     ok(json!({"domains":v.options,"admin":v.members.is_none(),"selected_domain":v.domains.first()}))
 }
 
+async fn work_summaries(Extension(v): Extension<Viewer>, Json(batch): Json<SubjectBatch>) -> Reply {
+    if !batch.valid() {
+        return Err(INVALID);
+    }
+    if !v.domains.contains(&batch.domain_ref) {
+        return Err(MISSING);
+    }
+    ok(json!({"items":v.work_summaries(&batch).await?,"domain_ref":batch.domain_ref}))
+}
+
 fn parse_id(q: &Params, key: &str) -> Result<Option<Uuid>, Failure> {
     q.get(key)
         .map(|s| s.parse().map_err(|_| INVALID))
@@ -296,6 +310,16 @@ fn valid_categories(q: &Params) -> bool {
             ],
         ),
         (
+            "study_state",
+            &[
+                "available",
+                "observation_only",
+                "missing",
+                "stale",
+                "restricted",
+            ],
+        ),
+        (
             "hook_check_state",
             &[
                 "NOT_APPLICABLE",
@@ -318,16 +342,42 @@ fn filter(v: &Viewer, q: &mut Params) -> Result<Value, Failure> {
         return Err(MISSING);
     }
     q.insert("domain_ref".into(), d.to_string());
-    let source = q.get("source_kind").map_or("all", String::as_str);
-    let own = ["own_perf_tier", "cover_ctr_tier", "diagnosis"]
-        .iter()
-        .any(|k| q.contains_key(*k));
-    let ext = q.contains_key("external_tier")
-        || q.contains_key("hook_check_state")
+    let source = q
+        .get("source_kind")
+        .cloned()
+        .unwrap_or_else(|| "all".into());
+    let source = source.as_str();
+    let cross_industry = q.get("cross_industry").is_some_and(|x| x == "true");
+    let own_groups = ["own_perf_tier", "cover_ctr_tier", "diagnosis"];
+    let external_groups = ["external_tier", "hook_check_state"];
+    if source == "own_publication" {
+        for key in external_groups {
+            q.remove(key);
+        }
+        if cross_industry {
+            q.remove("cross_industry");
+        }
+    } else if source == "external_material" || cross_industry {
+        for key in own_groups {
+            q.remove(key);
+        }
+    }
+    let own = own_groups.iter().any(|k| q.contains_key(*k));
+    let ext = external_groups.iter().any(|k| q.contains_key(*k))
         || q.get("cross_industry").is_some_and(|x| x == "true");
     if !valid_categories(q)
-        || (own && (ext || source == "external_material"))
-        || (ext && source == "own_publication")
+        || q.get("study_kind").is_some_and(|raw| {
+            !raw.split(',').all(|kind| {
+                !kind.is_empty()
+                    && kind.len() <= 64
+                    && kind.bytes().all(|b| {
+                        b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-'
+                    })
+            })
+        })
+        || q.get("method_ref")
+            .is_some_and(|key| key.is_empty() || key.len() > 128 || key.contains(char::from(0)))
+        || (own && ext)
         || !matches!(source, "all" | "external_material" | "own_publication")
         || !matches!(
             q.get("scope").map(String::as_str),
@@ -362,8 +412,11 @@ fn filter(v: &Viewer, q: &mut Params) -> Result<Value, Failure> {
             .into(),
         );
     }
+    let searched = ["study_state", "study_kind", "method_ref", "q"]
+        .iter()
+        .any(|key| q.contains_key(*key));
     q.entry("featured".to_string())
-        .or_insert_with(|| (!(ext || own)).to_string());
+        .or_insert_with(|| (!(ext || own || searched)).to_string());
     if q.get("bookmarked").is_some_and(|s| s == "true") {
         q.insert("featured".into(), "false".into());
     }
@@ -376,7 +429,7 @@ async fn list(Extension(v): Extension<Viewer>, Query(mut q): Query<Params>) -> R
         .map(|x| x.parse::<i64>().map_err(|_| INVALID))
         .transpose()?
         .unwrap_or(24);
-    if !(1..=60).contains(&limit) {
+    if !(1..=100).contains(&limit) {
         return Err(INVALID);
     }
     let filter = filter(&v, &mut q)?;
@@ -429,9 +482,17 @@ async fn summary(Extension(v): Extension<Viewer>, Query(mut q): Query<Params>) -
     data["scope"] = f["scope"].clone();
     ok(data)
 }
-async fn lookup(v: &Viewer, id: Uuid, previous: Option<Uuid>) -> Result<Value, Failure> {
+async fn lookup(
+    v: &Viewer,
+    id: Uuid,
+    previous: Option<Uuid>,
+    domain: Option<Uuid>,
+) -> Result<Value, Failure> {
+    if domain.is_some_and(|domain| !v.domains.contains(&domain)) {
+        return Err(MISSING);
+    }
     v.list(Page {
-        filter: &json!({}),
+        filter: &json!({"domain_ref":domain}),
         cutoff: &v.now().await?,
         anchor: None,
         position: None,
@@ -448,7 +509,13 @@ async fn detail(
     Path(id): Path<Uuid>,
     Query(q): Query<Params>,
 ) -> Reply {
-    ok(lookup(&v, id, parse_id(&q, "evaluation_ref")?).await?)
+    ok(lookup(
+        &v,
+        id,
+        parse_id(&q, "evaluation_ref")?,
+        parse_id(&q, "domain_ref")?,
+    )
+    .await?)
 }
 async fn image(
     State(state): State<LocalWebState>,
@@ -468,7 +535,7 @@ async fn image(
 async fn bookmark(Extension(v): Extension<Viewer>, Path(id): Path<Uuid>, method: Method) -> Reply {
     let desired = method == Method::PUT;
     if desired {
-        lookup(&v, id, None).await?;
+        lookup(&v, id, None, None).await?;
     }
     ok(v.bookmark(id, desired).await?)
 }
@@ -477,7 +544,7 @@ async fn nominate(
     Path(id): Path<Uuid>,
     Json(payload): Json<Value>,
 ) -> Reply {
-    let item = lookup(&v, id, None).await?;
+    let item = lookup(&v, id, None, None).await?;
     if item["source_kind"] != "external_material" {
         return Err(DENIED);
     }

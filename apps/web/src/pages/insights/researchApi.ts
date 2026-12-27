@@ -187,7 +187,7 @@ export function decodeResearchEvidence(value: unknown, profile: string, revision
     if (id(row, 'profile_ref') !== profile || str(row, 'brief_revision') !== revision || id(row, 'evidence_ref') !== evidence) {
       throw new ShapeError('evidence identity');
     }
-    const kind = choice(row, 'kind', ['title', 'body', 'comment', 'image']);
+    const kind = choice(row, 'kind', ['title', 'body', 'comment', 'image', 'transcript']);
     const sourceProfile = optStr(row, 'source_profile_ref');
     if (sourceProfile !== null && !uuid.test(sourceProfile)) throw new ShapeError('source_profile_ref');
     const text = optObj(row, 'text_location');
@@ -199,9 +199,19 @@ export function decodeResearchEvidence(value: unknown, profile: string, revision
       quote: version(text, 'quote'), after: optStr(text, 'after'),
     };
     if (location && (location.end <= location.start || location.field !== kind)) throw new ShapeError('text_location');
+    const transcript = kind === 'transcript' && text && location ? {
+      blockPosition: natural(text, 'block_position'),
+      startMs: text.time_start_ms === null ? null : natural(text, 'time_start_ms'),
+      endMs: text.time_end_ms === null ? null : natural(text, 'time_end_ms'),
+    } : null;
+    if (transcript && (
+      transcript.blockPosition === 0 ||
+      (transcript.startMs === null) !== (transcript.endMs === null) ||
+      (transcript.startMs !== null && transcript.endMs !== null && transcript.endMs < transcript.startMs)
+    )) throw new ShapeError('transcript location');
     return {
       kind, sourceProfile, sourceVersion: version(row, 'source_version'),
-      observedAt: date(row, 'observed_at'), occurredAt: date(row, 'occurred_at'), text: location,
+      observedAt: date(row, 'observed_at'), occurredAt: date(row, 'occurred_at'), text: location, transcript,
       image: image && { ref: id(image, 'materialization_ref'), position: natural(image, 'position') },
       context: context && {
         state: choice(context, 'state', ['root', 'direct', 'thread_only', 'waiting', 'unknown']),

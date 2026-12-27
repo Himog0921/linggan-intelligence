@@ -36,6 +36,14 @@ const rawEvidence = {
   context: { state: 'thread_only', speaker_relation: 'unknown', event_relation: 'unknown' },
   contribution: [{ fragment_key: 'f1', role: 'limit', use_label: '补充核对范围' }],
 };
+const repeatedTranscriptQuote = '再停🙂\n一步。';
+const rawTranscript = {
+  ...rawEvidence, kind: 'transcript', source_version: 'transcript-v1', context: null,
+  text_location: {
+    field: 'transcript', start: 11, end: 18, before: `先${repeatedTranscriptQuote}\n再来`,
+    quote: repeatedTranscriptQuote, after: '结束。', block_position: 2, time_start_ms: null, time_end_ms: null,
+  },
+};
 const response = (value: unknown, status = 200) => new Response(JSON.stringify(value), {
   status, headers: { 'Content-Type': 'application/json' },
 });
@@ -108,6 +116,27 @@ it('展开后只读摘要，指定条目内高亮原话，收起后焦点回原�
   fireEvent.click(within(evidence).getByRole('button', { name: '收起证据' }));
   expect(first).toHaveFocus();
   expect(screen.queryByRole('region', { name: '证据回查' })).toBeNull();
+});
+
+it('转录重复句逐字保留服务器给定的定位，未知时间保持空缺', async () => {
+  const detail = decodeResearchEvidence(rawTranscript, profile, briefRevision, key(12));
+  expect(detail.transcript).toEqual({ blockPosition: 2, startMs: null, endMs: null });
+  expect(detail.text).toMatchObject({ start: 11, end: 18, quote: repeatedTranscriptQuote });
+  expect(() => decodeResearchEvidence({
+    ...rawTranscript, text_location: { ...rawTranscript.text_location, time_start_ms: 0 },
+  }, profile, briefRevision, key(12))).toThrow();
+
+  mount(undefined, () => response(rawTranscript));
+  expand();
+  await screen.findByText('原题暂缓');
+  fireEvent.click(screen.getAllByRole('button', { name: '核对原话' })[0]!);
+  const evidence = await screen.findByRole('region', { name: '证据回查' });
+  expect(await within(evidence).findByRole('heading', { name: '视频转录原文' })).toBeVisible();
+  const highlighted = evidence.querySelector('mark');
+  expect(highlighted?.textContent).toBe(repeatedTranscriptQuote);
+  expect(highlighted?.previousSibling?.textContent).toBe(rawTranscript.text_location.before);
+  expect(within(evidence).getByText('转录第 2 段')).toBeVisible();
+  expect(within(evidence).queryByText(/秒|正文原文|来源原图/)).toBeNull();
 });
 
 it('证据失去可见性时收起并刷新摘要，旧引用、旧原话与计数随新版本退出', async () => {

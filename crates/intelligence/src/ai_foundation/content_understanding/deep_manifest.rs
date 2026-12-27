@@ -18,6 +18,21 @@ pub(crate) struct SubQuestion {
     pub text: String,
 }
 
+impl SubQuestion {
+    /// Formatting and producer-local IDs may differ. Similar wording alone is
+    /// not evidence that two questions ask for the same answer.
+    pub(crate) fn same_meaning(&self, other: &Self) -> bool {
+        fn comparable(text: &str) -> String {
+            text.trim()
+                .trim_end_matches(['?', '？'])
+                .trim_end()
+                .nfkc()
+                .collect()
+        }
+        comparable(&self.text) == comparable(&other.text)
+    }
+}
+
 pub(crate) fn default_sub_questions(mode: &str) -> Option<Vec<SubQuestion>> {
     let questions: [&str; 3] = match mode {
         "content_design" => [

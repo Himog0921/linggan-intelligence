@@ -36,6 +36,9 @@ impl Previous {
     }
 
     pub fn satisfies(&self, slot: &str) -> bool {
+        if slot == "expression" {
+            return self.fragments.values().any(is_expression_suggestion);
+        }
         satisfies(
             self.fragments
                 .keys()
@@ -43,6 +46,14 @@ impl Previous {
                 .map(String::as_str),
             slot,
         )
+    }
+
+    pub fn has_title_suggestion(&self) -> bool {
+        self.fragments.values().any(|fragment| {
+            is_expression_suggestion(fragment)
+                && (fragment["expression_asset"]["asset_kind"] == "title"
+                    || fragment["expression_asset"].is_null())
+        })
     }
 
     pub fn uses_deep(&self, mode: &str, question: &str) -> bool {
@@ -81,6 +92,10 @@ pub(in crate::insights::research) fn satisfies<'a>(
             .any(|key| key.starts_with("deep:creation_method:Q1:")),
         _ => false,
     }
+}
+
+fn is_expression_suggestion(fragment: &Value) -> bool {
+    fragment["claim_kind"] == "editorial_suggestion"
 }
 
 pub(super) async fn current(
@@ -172,20 +187,32 @@ pub(super) async fn apply(
 ) -> sqlx::Result<Publication> {
     let mut fragments = previous.fragments;
     let mut dependencies = previous.dependencies;
-    let links = attach_candidates(db, need, candidates, &mut fragments, &mut dependencies).await?;
-    let satisfied = satisfies(
-        fragments
-            .keys()
-            .filter(|key| previous.attributed.contains(*key) || links.contains_key(*key))
-            .map(String::as_str),
-        need.slot,
-    );
+    let (changed, links) = attach_candidates(
+        db,
+        need,
+        candidates,
+        &previous.attributed,
+        &mut fragments,
+        &mut dependencies,
+    )
+    .await?;
+    let satisfied = if need.slot == "expression" {
+        fragments.values().any(is_expression_suggestion)
+    } else {
+        satisfies(
+            fragments
+                .keys()
+                .filter(|key| previous.attributed.contains(*key) || links.contains_key(*key))
+                .map(String::as_str),
+            need.slot,
+        )
+    };
     let disposition = if satisfied {
         Publication::Satisfied
     } else {
         Publication::Partial
     };
-    if links.is_empty() {
+    if !changed {
         return Ok(disposition);
     }
     let mut payload = previous.payload.as_object().cloned().unwrap_or_default();
@@ -269,13 +296,20 @@ async fn attach_candidates(
     db: &Database,
     need: &Need<'_>,
     candidates: Vec<Candidate>,
+    attributed: &BTreeSet<String>,
     fragments: &mut Fragments,
     dependencies: &mut Vec<Dependency>,
-) -> sqlx::Result<BTreeMap<String, Link>> {
+) -> sqlx::Result<(bool, BTreeMap<String, Link>)> {
     let mut links = BTreeMap::new();
+    let mut changed = false;
     let expression = need.slot == "expression";
     for candidate in candidates {
-        let Some(link) = candidate.link else { continue };
+        if candidate.link.is_none() && candidate.asset.is_none()
+            || candidate.link.is_none() && fragments.contains_key(&candidate.key)
+            || fragments.contains_key(&candidate.key) && attributed.contains(&candidate.key)
+        {
+            continue;
+        }
         let mut edges = BTreeSet::new();
         for spec in &candidate.sources {
             let event_key = content_hash(
@@ -321,15 +355,19 @@ async fn attach_candidates(
         let key = candidate.key;
         dependencies.retain(|edge| edge.fragment_key != key);
         dependencies.extend(edges);
-        fragments.insert(
-            key.clone(),
-            json!({
-                "fragment_key":key, "text":candidate.text, "claim_kind":candidate.claim_kind,
-            }),
-        );
-        links.insert(key, link);
+        let mut fragment = json!({
+            "fragment_key":key, "text":candidate.text, "claim_kind":candidate.claim_kind,
+        });
+        if let Some(asset) = candidate.asset {
+            fragment["expression_asset"] = asset;
+        }
+        fragments.insert(key.clone(), fragment);
+        if let Some(link) = candidate.link {
+            links.insert(key, link);
+        }
+        changed = true;
     }
-    Ok(links)
+    Ok((changed, links))
 }
 
 async fn write_revision(

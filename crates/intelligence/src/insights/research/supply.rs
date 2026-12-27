@@ -1,6 +1,7 @@
 //! Resolve one P13 component from current, authorized research. Production resolution is non-paying.
 mod publish;
 pub(super) use publish::satisfies;
+mod asset;
 mod recipe;
 
 use super::scope;
@@ -35,10 +36,11 @@ pub(super) async fn resolve(
     slot: &str,
 ) -> sqlx::Result<()> {
     let mut tx = db.pool().begin().await?;
-    let change: Option<Uuid> = sqlx::query_scalar(
-        "SELECT n.last_change FROM insights_research_need n
-         JOIN insights_research_active_scope a USING(domain_ref,policy_revision)
-         JOIN insights_note_semantic_profile p USING(profile_ref)
+    let change: Option<(Uuid, String)> = sqlx::query_as(
+        "SELECT n.last_change,c.source_kind FROM insights_research_need n
+         JOIN insights_research_change c ON c.change_ref=n.last_change
+         JOIN insights_research_active_scope a ON a.domain_ref=n.domain_ref AND a.policy_revision=n.policy_revision
+         JOIN insights_note_semantic_profile p ON p.profile_ref=n.profile_ref
          WHERE n.need_ref=$1 AND n.domain_ref=$2 AND n.profile_ref=$3 AND n.work_ref=$4
            AND n.lane='A' AND n.question_key=$5 AND n.state NOT IN ('superseded','cancelled')
            AND p.subject_ref=n.work_ref AND p.domain_ref=n.domain_ref AND p.visible
@@ -52,9 +54,8 @@ pub(super) async fn resolve(
     .bind(work)
     .bind(slot)
     .fetch_optional(&mut *tx)
-    .await?
-    .flatten();
-    let Some(change) = change else {
+    .await?;
+    let Some((change, change_kind)) = change else {
         return Ok(());
     };
     let need = Need {
@@ -101,6 +102,23 @@ pub(super) async fn resolve(
         return tx.commit().await;
     }
 
+    let refresh_expression = slot == "expression"
+        && matches!(
+            change_kind.as_str(),
+            "deep" | "material" | "media" | "usage" | "policy" | "reconcile"
+        );
+    if slot == "expression" && previous.satisfies(slot) && !refresh_expression {
+        status(
+            &mut tx,
+            &need,
+            "reused",
+            None,
+            json!({"origins":["reuse_published"]}),
+        )
+        .await?;
+        return tx.commit().await;
+    }
+
     let Some(packet) = shared_supply::packet(&mut tx, domain, work)
         .await
         .map_err(storage_error)?
@@ -115,11 +133,44 @@ pub(super) async fn resolve(
         .await?;
         return tx.commit().await;
     };
-    let mut plan = Plan::new(slot, &packet, &previous);
+    let mut plan = Plan::new(slot, &packet, &previous, refresh_expression);
+    if previous.has_content() {
+        plan.origin("reuse_published");
+    }
     let core = shared_supply::core(&mut tx, domain, &packet)
         .await
         .map_err(storage_error)?;
-    let candidates = consult_core(&mut tx, &need, &packet, core, &mut plan).await?;
+    let current_core = match &core {
+        CoreLookup::Published(core) => Some(core),
+        _ => None,
+    };
+    let mut candidates = Vec::new();
+    consult_deep(
+        &mut tx,
+        &need,
+        &packet,
+        current_core,
+        &mut plan,
+        &mut candidates,
+    )
+    .await?;
+    candidates.extend(consult_core(&mut tx, &need, &packet, core, &mut plan).await?);
+    if slot == "expression"
+        && !previous.has_title_suggestion()
+        && !candidates.iter().any(|candidate| {
+            candidate.claim_kind == "editorial_suggestion"
+                && candidate
+                    .asset
+                    .as_ref()
+                    .is_some_and(|asset| asset["asset_kind"] == "title")
+        })
+    {
+        let local = recipe::local(&mut tx, &need, &packet).await?;
+        if !local.is_empty() {
+            plan.origin("local_projection");
+            candidates.extend(local);
+        }
+    }
     tx.commit().await?;
 
     let publication = publish::apply(db, &need, previous, &plan, candidates).await?;
@@ -137,7 +188,7 @@ async fn consult_core(
 ) -> sqlx::Result<Vec<Candidate>> {
     let mut candidates = Vec::new();
     match core {
-        CoreLookup::Published(core) => {
+        CoreLookup::Published(core) if plan.needs_core() => {
             let mut core_candidates = recipe::from_core(tx, need, packet, &core).await?;
             if !core_candidates.is_empty() {
                 let binding =
@@ -146,11 +197,12 @@ async fn consult_core(
                     candidate.link(binding, core.result(), core.attempt.invocation);
                 }
                 plan.core_covers(&core_candidates);
+                plan.origin("reuse_core");
                 candidates.append(&mut core_candidates);
             }
-            consult_deep(tx, need, packet, &core, plan, &mut candidates).await?;
         }
-        CoreLookup::Attempted(attempt) => {
+        CoreLookup::Published(_) => {}
+        CoreLookup::Attempted(attempt) if !plan.questions.is_empty() => {
             let gap = match (attempt.reason.as_deref(), attempt.in_flight()) {
                 (Some("ai_dispatch_unknown"), _) => "ai_prior_dispatch_unresolved",
                 (_, true) => "joined",
@@ -159,6 +211,7 @@ async fn consult_core(
             bind(tx, need, "core", &attempt, None, Some(gap)).await?;
             plan.core_wait(gap);
         }
+        CoreLookup::Attempted(_) => {}
         CoreLookup::Missing { snapshot_changed } => {
             plan.core_wait(if snapshot_changed {
                 "core_snapshot_changed"
@@ -176,90 +229,96 @@ async fn consult_deep(
     tx: &mut Transaction<'_, Postgres>,
     need: &Need<'_>,
     packet: &Packet,
-    core: &CoreSupply,
+    core: Option<&CoreSupply>,
     plan: &mut Plan,
     candidates: &mut Vec<Candidate>,
 ) -> sqlx::Result<()> {
-    if let Some(first) = plan.questions.first() {
-        let questions = plan.questions.clone();
-        let requested: Vec<_> = questions
-            .iter()
-            .map(|question| question.value.clone())
-            .collect();
+    for question in plan.questions.clone() {
         let request = DeepRequest {
-            mode: first.mode,
+            mode: question.mode,
             base_mode: None,
-            questions: &requested,
+            questions: std::slice::from_ref(&question.value),
         };
-        let (manifest, supplies) =
-            shared_supply::deep_results(tx, need.domain, packet, core, &request)
-                .await
-                .map_err(storage_error)?;
-        for question in questions {
-            for supply in supplies
-                .iter()
-                .filter(|supply| supply.contains(&question.value))
-            {
-                if supply.status(&question.value) == Some("answered") {
-                    let mut found =
-                        recipe::from_deep(tx, need, packet, &question, &manifest, supply).await?;
-                    if !found.is_empty() {
-                        let result = supply.attempt.request;
-                        let binding =
-                            bind(tx, need, "deep", &supply.attempt, Some(result), None).await?;
-                        for candidate in &mut found {
-                            candidate.link(binding, result, supply.attempt.invocation);
-                        }
-                        candidates.append(&mut found);
-                        plan.answer(&question);
-                        break;
-                    }
-                    bind(
-                        tx,
-                        need,
-                        "deep",
-                        &supply.attempt,
-                        None,
-                        Some("insufficient_evidence"),
-                    )
-                    .await?;
-                    plan.wait_for(&question, "insufficient_evidence");
-                } else if supply.attempt.reason.as_deref() == Some("ai_dispatch_unknown") {
-                    bind(
-                        tx,
-                        need,
-                        "deep",
-                        &supply.attempt,
-                        None,
-                        Some("ai_prior_dispatch_unresolved"),
-                    )
-                    .await?;
-                    plan.wait_for(&question, "ai_prior_dispatch_unresolved");
-                } else if supply.attempt.in_flight() {
-                    bind(tx, need, "deep", &supply.attempt, None, None).await?;
-                    plan.wait_for(&question, "joined");
-                } else if supply.findings.is_some()
-                    || supply.attempt.reason.as_deref()
-                        == Some("content_understanding_deep_insufficient_evidence")
-                {
-                    bind(
-                        tx,
-                        need,
-                        "deep",
-                        &supply.attempt,
-                        None,
-                        Some("insufficient_evidence"),
-                    )
-                    .await?;
-                    plan.wait_for(&question, "insufficient_evidence");
-                } else {
-                    bind(tx, need, "deep", &supply.attempt, None, None).await?;
-                    plan.wait_for(&question, "deep_attempt_finished");
-                }
+        let (histories, incompatible) = shared_supply::historical_deep(
+            tx,
+            need.domain,
+            need.work,
+            core,
+            &request,
+            need.slot == "expression",
+        )
+        .await
+        .map_err(storage_error)?;
+        if let Some(reason) = incompatible {
+            plan.wait_for(&question, reason);
+        }
+
+        let mut answered = false;
+        for history in &histories {
+            let supply = &history.supply;
+            let Some(supplied_question) = supply.questions.iter().find(|old| {
+                old.same_meaning(&question.value) && supply.status(old) == Some("answered")
+            }) else {
+                plan.wait_for(&question, "insufficient_evidence");
+                continue;
+            };
+            let mut found =
+                recipe::from_deep(tx, need, packet, &question, supplied_question, history).await?;
+            if found.is_empty() {
+                plan.wait_for(&question, "incompatible_deep_basis");
+                continue;
             }
+            found.retain(|candidate| !candidates.iter().any(|prior| prior.key == candidate.key));
+            if !found.is_empty() {
+                let result = supply.attempt.request;
+                let binding = bind(tx, need, "deep", &supply.attempt, Some(result), None).await?;
+                for candidate in &mut found {
+                    candidate.link(binding, result, supply.attempt.invocation);
+                }
+                candidates.append(&mut found);
+                plan.origin("reuse_deep");
+            }
+            answered = true;
+            if need.slot != "expression" {
+                break;
+            }
+        }
+        if answered {
+            plan.answer(&question);
+            continue;
+        }
+        let Some(core) = core else { continue };
+        let (_, attempts) = shared_supply::deep_results(tx, need.domain, packet, core, &request)
+            .await
+            .map_err(storage_error)?;
+        for attempt in attempts
+            .iter()
+            .filter(|result| result.findings.is_none())
+            .map(|result| &result.attempt)
+        {
+            let (gap, binding_gap) = if attempt.reason.as_deref() == Some("ai_dispatch_unknown") {
+                (
+                    "ai_prior_dispatch_unresolved",
+                    Some("ai_prior_dispatch_unresolved"),
+                )
+            } else if attempt.in_flight() {
+                ("joined", None)
+            } else if attempt.reason.as_deref()
+                == Some("content_understanding_deep_insufficient_evidence")
+            {
+                ("insufficient_evidence", Some("insufficient_evidence"))
+            } else {
+                ("deep_attempt_finished", None)
+            };
+            bind(tx, need, "deep", attempt, None, binding_gap).await?;
+            plan.wait_for(&question, gap);
         }
     }
     Ok(())
+}
+
+pub(super) fn has_local_expression_input(title: &str) -> bool {
+    !asset::title_quantities(title).is_empty()
 }
 
 async fn status(
@@ -298,6 +357,25 @@ async fn bind(
         (_, _, Some("insufficient_evidence" | "ai_prior_dispatch_unresolved")) => "waiting",
         _ => "failed",
     };
+    let fingerprint = if result.is_some()
+        && sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS (SELECT FROM insights_research_binding
+             WHERE need_ref=$1 AND producer_kind=$2 AND input_fingerprint=$3
+               AND accepted_result_ref IS NOT NULL AND supplier_request_ref<>$4)",
+        )
+        .bind(need.reference)
+        .bind(producer)
+        .bind(&attempt.fingerprint)
+        .bind(attempt.request)
+        .fetch_one(&mut *conn)
+        .await?
+    {
+        crate::research_text::content_hash(
+            &json!(["shared-supplier", attempt.fingerprint, attempt.request]).to_string(),
+        )
+    } else {
+        attempt.fingerprint.clone()
+    };
     sqlx::query_scalar(
         "INSERT INTO insights_research_binding
            (need_ref,producer_kind,command_ref,supplier_request_ref,batch_ref,item_ref,
@@ -322,7 +400,7 @@ async fn bind(
     .bind(attempt.batch)
     .bind(attempt.item)
     .bind(if producer == "core" { shared_supply::CORE_METHOD } else { shared_supply::DEEP_METHOD })
-    .bind(&attempt.fingerprint)
+    .bind(fingerprint)
     .bind(disposition)
     .bind(attempt.reason.as_deref().or(gap))
     .bind(result)

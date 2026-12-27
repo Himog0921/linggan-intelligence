@@ -344,6 +344,7 @@ pub(super) struct Fragment<'a> {
     pub key: &'a str,
     pub claim_kind: &'a str,
     pub text: &'a str,
+    asset: Option<&'a Value>,
 }
 
 impl Fragment<'_> {
@@ -352,10 +353,14 @@ impl Fragment<'_> {
             .iter()
             .find(|edge| matches!(edge.role.as_str(), "support" | "expression"))
             .map_or("依据", |edge| edge.label);
-        json!({
+        let mut result = json!({
             "fragment_key":self.key,"claim_kind":self.claim_kind,"text":self.text,
             "evidence_refs":Contribution::evidence_refs(proof),"use_label":label
-        })
+        });
+        if let Some(asset) = self.asset {
+            result["expression_asset"] = super::expression::public(asset);
+        }
+        result
     }
 }
 
@@ -373,6 +378,7 @@ pub(super) fn payload_fragments(payload: &Value) -> impl Iterator<Item = Fragmen
             Some(Fragment {
                 key,
                 claim_kind,
+                asset: fragment.get("expression_asset"),
                 text,
             })
         })
