@@ -1,5 +1,6 @@
 .dialog:global(.c-run-dialog){position:fixed;inset:var(--v7-header-height) 0 0;margin:auto;width:min(calc(var(--lgi-space-24) * 12),calc(100vw - var(--lgi-space-12)));height:fit-content;max-width:none;max-height:calc(100dvh - var(--v7-header-height) - var(--lgi-space-12));padding:0;border:var(--lgi-action-rail-width) solid var(--lgi-ink);background:var(--lgi-canvas);color:var(--lgi-ink);box-shadow:var(--lgi-shadow-overlay);font:var(--lgi-type-body-weight) var(--lgi-type-body-size)/var(--lgi-type-body-leading) var(--lgi-font-ui);overflow:hidden;display:flex;flex-direction:column}
 .dialog .heading{display:flex;justify-content:flex-end;flex:none;padding:var(--lgi-space-2) var(--lgi-space-6) 0}
+.dialog:has([data-station-detail]:not([hidden])) .heading{visibility:hidden}
 .body{overflow:auto;min-height:0;padding:0 var(--lgi-space-6) var(--lgi-space-6);overscroll-behavior:contain}
 .leave{padding:var(--lgi-space-4) var(--lgi-space-6);border-top:var(--lgi-action-border-width) solid var(--lgi-hairline);flex:none;background:var(--lgi-canvas-sunken)}
 .leave p{margin:0 0 var(--lgi-space-3)}

@@ -252,6 +252,7 @@ async function main() {
       return focused?.getAttribute('data-runtime-section') === 'dispatch'
         && focused.closest('[data-station-detail]')?.getAttribute('data-station-detail') === reference;
     }, fixture.activeStationRef);
+    await page.getByRole('button', { name: '关闭工位详情', exact: true }).click();
     await page.getByRole('button',{name:'关闭工位管理',exact:true}).click();
     await page.getByRole('dialog',{name:'工位管理',exact:true}).waitFor({state:'detached'});
     assert.equal(new URL(page.url()).pathname+new URL(page.url()).search,returnUrl);
