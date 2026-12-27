@@ -712,28 +712,28 @@ try {
     await page.screenshot({ path: path.join(dir, "1440-cover-click-rate-feedback.png") });
     report.coverReload = { before: page.url() };
     try {
-      const ledgerResponse = page.waitForResponse(response => {
-        const url = new URL(response.url());
-        return response.request().method() === "GET" && url.pathname === "/api/local/ops/publications" &&
-          url.searchParams.get("publication_ref") === cover;
-      });
+      await page.reload({ waitUntil: "networkidle" });
       const [ledger, reloadedSummary] = await Promise.all([
-        ledgerResponse, summaryResponse(), page.reload({ waitUntil: "networkidle" }),
+        json(`/api/local/ops/publications?publication_ref=${cover}`),
+        json(publicationSummariesPath, {
+          domain_ref: domainOne,
+          subjects: [{ key: cover, source_kind: "publication", subject_ref: cover }],
+        }),
       ]);
-      const persisted = (await ledger.json()).items.find(item => item.ref === cover);
-      const reloaded = (await reloadedSummary.json()).items[cover];
+      const persisted = ledger.body.items.find(item => item.ref === cover);
+      const reloaded = reloadedSummary.body.items[cover];
       Object.assign(report.coverReload, {
         after: page.url(),
-        ledgerStatus: ledger.status(),
-        summaryStatus: reloadedSummary.status(),
+        ledgerStatus: ledger.status,
+        summaryStatus: reloadedSummary.status,
         rate: persisted?.coverClickRate,
         source: persisted?.coverClickRateSource,
         identity: reloaded?.work_ref.identity_state,
         tier: reloaded?.evaluation?.cover_ctr_tier ?? null,
       });
       assert.equal(report.coverReload.after, report.coverReload.before);
-      assert.equal(ledger.status(), 200);
-      assert.equal(reloadedSummary.status(), 200);
+      assert.equal(ledger.status, 200);
+      assert.equal(reloadedSummary.status, 200);
       assert.equal(persisted.coverClickRate, 12.34);
       assert.equal(persisted.coverClickRateSource, "manual");
       assert.equal(reloaded.work_ref.identity_state, "own");
