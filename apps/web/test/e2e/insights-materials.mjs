@@ -184,7 +184,7 @@ async function run(browser, width, height) {
     await page.keyboard.press('Escape');
     await waitText(firstQuote, workMaterials);
     assert(await firstExpand.evaluate(element => element === document.activeElement));
-    await button('留这句', article(firstQuote, workMaterials)).click();
+    await button('收藏原话', article(firstQuote, workMaterials)).click();
     await waitText('已收入本人材料收藏。', workMaterials);
     assert.equal(await dialog.getByRole('button', { name: '收藏《' + originalTitle + '》' }).count(), 1);
     await button('关闭', dialog).click();
@@ -200,7 +200,7 @@ async function run(browser, width, height) {
     assert.equal(await library.getByText(counterQuote, { exact: true }).count(), 0);
     await scrollInto(library);
     await shot('bookmarks');
-    await button('取消留句', library).click();
+    await button('取消收藏原话', library).click();
     await waitText('当前范围没有可查看的本人材料收藏。', library);
     await button('本人材料收藏', library).click();
     await waitText(firstQuote, library);

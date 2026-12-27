@@ -54,20 +54,23 @@ pub(super) async fn apply(db: &Database, manifest: &Manifest, actor: Uuid) -> Re
     let staged = stage(&mut scope, manifest, &version).await?;
     scope.commit().await?;
 
-    let consumed = consume(db, manifest, &version).await;
-    stop(db, manifest, actor, consumed.is_ok()).await?;
-    let consumed = consumed?;
-    let after = totals(db).await?;
-    let output = json!({
-        "batch_ref":manifest.batch_ref,"actor_ref":actor,"domain_ref":ADHD,
-        "new_changes":staged,"applied_changes":consumed.0,"legacy_imports":consumed.1,
-        "before":before,"after":after,"works":report(db, manifest, &version).await?,
-    });
-    if before.invocations != after.invocations || before.ai_batches != after.ai_batches {
-        eprintln!("{}", serde_json::to_string(&output)?);
-        return Err("维护窗口内 AI 调用或任务数变化，需核对执行器和调用账本".into());
+    let outcome = async {
+        let consumed = consume(db, manifest, &version).await?;
+        let after = totals(db).await?;
+        let output = json!({
+            "batch_ref":manifest.batch_ref,"actor_ref":actor,"domain_ref":ADHD,
+            "new_changes":staged,"applied_changes":consumed.0,"legacy_imports":consumed.1,
+            "before":before,"after":after,"works":report(db, manifest, &version).await?,
+        });
+        if before.invocations != after.invocations || before.ai_batches != after.ai_batches {
+            eprintln!("{}", serde_json::to_string(&output)?);
+            return Err("维护窗口内 AI 调用或任务数变化，需核对执行器和调用账本".into());
+        }
+        Ok(output)
     }
-    Ok(output)
+    .await;
+    stop(db, manifest, actor, outcome.is_ok()).await?;
+    outcome
 }
 
 pub(super) async fn enqueue(db: &Database, manifest: &Manifest, actor: Uuid) -> Result<Value> {

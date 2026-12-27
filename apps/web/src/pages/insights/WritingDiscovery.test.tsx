@@ -4,6 +4,7 @@ import { Link, MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { afterEach, expect, it, vi } from 'vitest';
 import { emptyDocument, type PlanDocument } from '../writing/api';
 import { DiscoveryPage } from './DiscoveryPage';
+import styles from './Discovery.module.css';
 import { useDiscoveryReturn } from './discoveryReturn';
 
 const ref = (n: number) => '00000000-0000-4000-8000-' + String(n).padStart(12, '0');
@@ -195,4 +196,39 @@ it('从个人写案返回时保留发现筛选，重新加载读过的分页后�
   await screen.findByText(nextNote.title);
   expect(screen.getByRole('main').scrollTop).toBe(480);
   expect(send.mock.calls.filter(([path]) => new URL(path, 'http://local.test').searchParams.get('cursor') === 'next-page')).toHaveLength(2);
+});
+
+it('原话仍可待用，已归档的关联选题不出现在起题建议中', async () => {
+  mount('/insights/discovery?domain_ref=' + domain, url => {
+    if (url.pathname === '/api/insights/discovery/notes') return discovery();
+    if (url.pathname === '/api/insights/materials') return materials();
+    if (url.pathname === '/api/insights/topics/' + topic) return response({ ...suggestedTopic, status: 'archived' });
+  });
+  const rail = await screen.findByRole('region', { name: '读者原话' });
+  fireEvent.click(await within(rail).findByRole('button', { name: '加入待用' }));
+  fireEvent.click(await screen.findByRole('button', { name: '开始写' }));
+  await waitFor(() => expect(screen.queryByText('正在核对素材关联的选题…')).toBeNull());
+  expect(screen.queryByRole('button', { name: suggestedTopic.decision })).toBeNull();
+  expect(screen.getByRole('button', { name: '打开新写案' })).toBeEnabled();
+});
+
+it('从原作返回当前写案，再进发现仍打开同一出处和阅读位置', async () => {
+  mount('/insights/discovery?domain_ref=' + domain + '&note=' + profile + '&writing_plan=' + currentRef, url => {
+    if (url.pathname === '/api/insights/discovery/notes') return discovery();
+    if (url.pathname === '/api/insights/discovery/notes/' + profile) return response({ ...note, body: '留在原作中的正文。' });
+    if (url.pathname === '/api/insights/materials') return materials();
+    if (url.pathname === writingApi + '/' + currentRef) return plan(currentRef, '当前写案', emptyDocument());
+  });
+  await screen.findByText(note.title, { selector: 'span' });
+  const original = await screen.findByRole('dialog', { name: '原作' });
+  await within(original).findByText('留在原作中的正文。');
+  const link = await within(original).findByRole('link', { name: '回到当前篇' });
+  original.querySelector<HTMLElement>('.' + styles.content)!.scrollTop = 280;
+  fireEvent.click(link);
+  const back = await screen.findByRole('link', { name: '回发现找素材' });
+  expect(new URL(back.getAttribute('href')!, 'http://local.test').searchParams.get('note')).toBe(profile);
+  fireEvent.click(back);
+  const restored = await screen.findByRole('dialog', { name: '原作' });
+  await within(restored).findByText('留在原作中的正文。');
+  expect(restored.querySelector<HTMLElement>('.' + styles.content)?.scrollTop).toBe(280);
 });

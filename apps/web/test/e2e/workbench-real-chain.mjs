@@ -337,7 +337,7 @@ try {
     const sidebar=page.getByRole('complementary',{name:'运营导航'});
     const activeGroup=sidebar.locator('[data-active-parent="true"]');
     assert.equal(await activeGroup.getByRole('link',{name:'创作',exact:true}).count(),1);
-    assert.equal(await activeGroup.getByRole('link',{name:'我的创作',exact:true}).getAttribute('aria-current'),'page');
+    assert.equal(await activeGroup.getByRole('link',{name:'运营稿件',exact:true}).getAttribute('aria-current'),'page');
     assert.equal(await sidebar.getByRole('link',{name:'数据',exact:true}).count(),1);
     assert.equal(await page.getByRole('navigation',{name:'创作页面'}).count(),0);
     assert.equal(await page.getByRole('group',{name:'写稿内容'}).count(),0);

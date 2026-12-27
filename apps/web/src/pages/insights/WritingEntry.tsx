@@ -172,7 +172,7 @@ function WritingTitleChooser({ domain, member, items, busy, start, close }: {
   const [showTopics, setShowTopics] = useState(false);
   const id = useId();
   const input = useRef<HTMLInputElement>(null);
-  useEffect(() => { input.current?.focus(); }, []);
+  useEffect(() => { input.current?.focus({ preventScroll: true }); }, []);
   const works = items.filter(item => item.source.kind === 'work' && item.domain === domain && !item.expressionOnly);
   const hintedRefs = [...new Set(items.filter(item => item.domain === domain && !item.expressionOnly)
     .flatMap(item => item.topicHints ?? []).map(topic => topic.ref))];

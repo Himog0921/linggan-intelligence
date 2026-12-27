@@ -162,7 +162,7 @@ async function checkReaderMaterial(page, dialog) {
   const row = area.getByRole('article').filter({ hasText: first });
   await button(row, '看完整经历与原声').click();
   await area.getByRole('heading', { name: '完整经历与原声' }).waitFor();
-  await button(row, '留这句').click();
+  await button(row, '收藏原话').click();
   await area.getByText('已收入本人材料收藏。', { exact: true }).waitFor();
   const response = await page.request.get('/api/insights/materials?bookmarked=true');
   assert.equal(response.status(), 200);
