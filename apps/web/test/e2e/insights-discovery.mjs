@@ -202,6 +202,16 @@ async function run(browser, width) {
     await card(1).waitFor({ state: 'hidden' });
     await card(6).waitFor();
     assert.equal(await page.locator('article').count(), 1);
+    const legacyBasis = card(6).locator('..').getByRole('button', { name: '普通样本，查看判定依据', exact: true });
+    await legacyBasis.focus();
+    await page.keyboard.press('Enter');
+    const basis = dialog.getByRole('region', { name: '为什么入选' });
+    await basis.getByText('三项指标已知，前序类别均未命中。 规则版本 1', { exact: true }).waitFor();
+    assert(await basis.evaluate(el => el === document.activeElement));
+    await shot('legacy-basis');
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'hidden' });
+    assert(await legacyBasis.evaluate(el => el === document.activeElement));
     await toggle(page, '清空条件');
     await toggle(page, '收起筛选');
     await card(0).waitFor();

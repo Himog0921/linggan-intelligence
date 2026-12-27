@@ -35,16 +35,17 @@ export function Metrics({ note, exact = false }: { note: Note; exact?: boolean }
   </span>;
 }
 
-export function Judgment({ note }: { note: Note }) {
+export function Judgment({ note, showBasis }: { note: Note; showBasis?: () => void }) {
   const low = note.hook === 'UNCHECKED_LOW_SAMPLE';
   const checked = note.hook === 'CHECKED_CLEAN' || note.hook === 'CHECKED_HOOK_INDUCED';
-  return <span className={s.judgment}>
-    <strong>{note.own ? label(performance, note.performance) : label(external, note.tier)}</strong>
-    {note.own ? label(covers, note.coverTier)
-      : low ? '样本少' + (note.plan ? ' · ' + label(states, note.plan.status) : '')
-        : checked && note.sample !== null ? '已抽检 ' + quantity(note.sample) + ' 条'
-          : note.hook === 'NOT_APPLICABLE' ? null : '抽检待核'}
-  </span>;
+  const classification = note.own ? label(performance, note.performance) : label(external, note.tier);
+  const detail = note.own ? label(covers, note.coverTier)
+    : low ? '样本少' + (note.plan ? ' · ' + label(states, note.plan.status) : '')
+      : checked && note.sample !== null ? '已抽检 ' + quantity(note.sample) + ' 条'
+        : note.hook === 'NOT_APPLICABLE' ? null : '抽检待核';
+  const contents = <span className={s.judgment}><strong>{classification}</strong>{detail}</span>;
+  return showBasis ? <button className={s.legacyMark} type="button" onClick={showBasis} aria-haspopup="dialog"
+    aria-label={[classification, detail, '查看判定依据'].filter(Boolean).join('，')}>{contents}</button> : contents;
 }
 
 export type Save = { toggle: (note: Note) => void; pending: (ref: string) => boolean };
@@ -73,7 +74,7 @@ function CardMetrics({ note, showBasis }: { note: Note; showBasis: () => void })
   const summary = note.workSummary;
   if (!summary) return <>
     <Metrics note={note}/>
-    <button className={s.legacyMark} type="button" onClick={showBasis} aria-haspopup="dialog"><Judgment note={note}/></button>
+    <Judgment note={note} showBasis={showBasis}/>
   </>;
   if (summary.identity === 'own') return <div className={s.cardStats}>
     <span><WorkMetric summary={summary} metric="views"/><WorkMark summary={summary} dimension="reading" onClick={showBasis}/></span>
