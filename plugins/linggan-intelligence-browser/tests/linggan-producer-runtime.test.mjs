@@ -923,6 +923,23 @@ test('douyin control receipt is negative without an active controller and positi
 });
 
 
+test('work delivery keeps a platform title separate from unknown and observed native body text', () => {
+  const capture = (note) => packageContentDetail({ platform: 'xhs', note });
+  const title = '标题';
+  for (const note of [
+    { noteId: 'new-work', title },
+    { noteId: 'old-work', title, bodyText: title },
+  ]) {
+    const [record] = capture(note).records;
+    assert.equal(record.payload.title, title);
+    assert.equal(record.payload.bodyText, null);
+  }
+  const [matchingCaption] = capture({ noteId: 'caption', title, content: title, bodyText: title }).records;
+  assert.equal(matchingCaption.payload.bodyText, title);
+  const [emptyBody] = capture({ noteId: 'empty', title, content: '', bodyText: '' }).records;
+  assert.equal(emptyBody.payload.bodyText, '');
+});
+
 test('detail NUL text is losslessly encoded before freeze without mutating source or identities', () => {
   const note = { noteId: 'nul-note', title: '标题', content: '前\u0000后\u0000', bodyText: '🐱\u0000正文', rawDomText: 'raw\u0000\nend' };
   const original = structuredClone(note);

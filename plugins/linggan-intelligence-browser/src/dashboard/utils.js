@@ -194,7 +194,7 @@ export function getItemId(item, tab) {
 }
 
 export function getTabLabel(tab) {
-  const labels = { notes: '笔记', comments: '评论', authors: '博主' };
+  const labels = { notes: '作品', comments: '评论', authors: '博主' };
   return labels[tab] || tab;
 }
 

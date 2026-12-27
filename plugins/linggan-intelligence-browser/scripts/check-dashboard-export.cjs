@@ -34,6 +34,14 @@ async function check(build) {
     assert.equal(result.success, true);
     const [panel] = await Promise.all([context.waitForEvent('page'), popup.locator('#btnDashboard').click()]);
     const button = name => panel.getByRole('button', { name, exact: true });
+    await button('作品').waitFor();
+    const work = panel.locator('.data-table-notes tbody tr').filter({ hasText: '已保存作品' });
+    assert.equal(await work.getByText('未知', { exact: true }).count(), 1, '缺少作品类型时保留未知');
+    await work.getByRole('button', { name: '已保存作品', exact: true }).click();
+    const detail = panel.getByRole('dialog', { name: '作品详情' });
+    await detail.getByRole('button', { name: '正文与媒体' }).click();
+    assert.equal(await detail.locator('.ux-body-text').innerText(), '未取得平台正文');
+    await detail.getByRole('button', { name: '关闭', exact: true }).click();
     const pageSize = panel.getByRole('combobox', { name: '每页条数' });
     await pageSize.waitFor();
     await panel.getByRole('button', { name: /浏览暂存箱/ }).click();

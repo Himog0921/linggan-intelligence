@@ -1,5 +1,6 @@
 import { directReplyEvidence } from '../shared/commentEvidence.js';
 import { isReplyRecord } from '../shared/commentDelivery.js';
+import { observedWorkBody } from '../shared/workEvidence.js';
 // The shared Browser Producer Runtime Adapter.
 //
 // Collectors remain platform-owned and keep their existing page-reading/recovery behaviour. This
@@ -159,7 +160,7 @@ export function createScheduledRuntimeTask(input = {}) {
 // Only normalize display/body text before the immutable package is frozen. The JSON-encoded
 // original is lossless and jsonb-safe; identities, URLs and already-frozen envelopes stay intact.
 function storageSafeDetailText(note) {
-  const payload = { ...(note || {}) };
+  const payload = { ...(note || {}), bodyText: observedWorkBody(note) };
   const fields = {};
   for (const key of ['title', 'content', 'bodyText', 'rawDomText']) {
     const value = payload[key];

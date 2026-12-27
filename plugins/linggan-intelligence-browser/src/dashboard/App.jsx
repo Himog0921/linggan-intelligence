@@ -1,5 +1,6 @@
 import { notePublicCommentCount } from '../db/recordNormalization.js';
 import { parseObservedCount } from '../shared/utils.js';
+import { observedWorkBody, workKind, workKindLabel } from '../shared/workEvidence.js';
 import { LibraryPanel } from './LibraryPanel.jsx';
 import { ObservationHistory } from "./ObservationHistory.jsx";
 import { assetsFor, manifestRow, retryCommentImage } from './mediaManifest.js';
@@ -63,7 +64,7 @@ import { formatLingganRuntimeNotice } from '../linggan/adapter.js';
 import { DASHBOARD_BRIDGE_ACTION } from './bridgeActions.js';
 
 const TABS = [
-  { key: 'notes', label: '笔记与视频' },
+  { key: 'notes', label: '作品' },
   { key: 'comments', label: '评论' },
   { key: 'authors', label: '博主' },
 ];
@@ -401,7 +402,7 @@ export default function App() {
         if (filterSource === 'manual' && isScheduled) return false;
       }
       if (currentTab === 'notes') {
-        if (filterType !== 'all' && item.type !== filterType) return false;
+        if (filterType !== 'all' && workKind(item.type) !== filterType) return false;
         const id = String(item.noteId || '').trim();
         const meta = noteMetaMap[id];
         if (activeProject === 'unassigned') {
@@ -901,9 +902,9 @@ export default function App() {
         if (c.key === 'parentCount' || c.key === 'replyCount') return item.commentObservation?.[c.key] ?? '';
         if (c.key === 'platform') return val === 'douyin' ? '抖音' : val === 'xhs' ? '小红书' : '—';
         if (c.key === 'video') return item.videoDownloadUrl || item.videoPlayUrl || val || '';
-        if (c.key === 'type') return val === 'video' ? '视频' : '图文';
+        if (c.key === 'type') return workKindLabel(val);
         if (c.key === 'title') return stripHashtags(String(val || ''));
-        if (c.key === 'content') return cleanDisplayBodyText(String(val || ''));
+        if (c.key === 'content') return cleanDisplayBodyText(observedWorkBody(item) ?? '');
         if (c.key === 'hashtags') return getHashtagsForItem(item).join('\n');
         if (c.key === 'batchSelectionMode') return formatBatchSelectionModeLabel(val);
         if (c.key === 'dataQuality') return formatDataQualityLabel(val);
@@ -1147,7 +1148,7 @@ export default function App() {
       return level === 2 ? '二级' : level === 1 ? '一级' : '-';
     }
     if (col.key === 'type') {
-      return val === 'video' ? '视频' : '图文';
+      return workKindLabel(val);
     }
     if (col.key === 'comments' && item.commentObservation) {
       const obs = item.commentObservation;
@@ -1176,8 +1177,8 @@ export default function App() {
       );
     }
     if (col.key === 'content') {
-      const cleanContent = cleanDisplayBodyText(String(val || ''));
-      return <span title={cleanContent || String(val || '')}>{truncate(cleanContent || String(val || ''), 40)}</span>;
+      const cleanContent = cleanDisplayBodyText(observedWorkBody(item) ?? '');
+      return <span title={cleanContent}>{truncate(cleanContent, 40)}</span>;
     }
     if (col.key === 'text') {
       const attachments = [
@@ -1414,7 +1415,8 @@ export default function App() {
             value={filterType}
             options={[
               { value: 'all', label: '全部类型' },
-              { value: 'normal', label: '图文' },
+              { value: 'image_text', label: '图文' },
+              { value: 'unknown', label: '未知' },
               { value: 'video', label: '视频' },
             ]}
             style={{ minWidth: '104px' }}

@@ -234,7 +234,7 @@ export async function collectDouyinVideoById(videoId, options = {}) {
     }
     apiData = {
       id: resolvedVideoId,
-      desc: titleHint || `抖音视频_${resolvedVideoId}`,
+      desc: titleHint,
       authorName: authorHint,
       hashtags: extractHashtags(titleHint || ''),
       statsLikes: options.batchLikesSnapshot ?? null,
@@ -258,7 +258,8 @@ async function buildDouyinVideoRecord(apiData = {}, options = {}) {
     throw new Error('缺少视频 ID');
   }
 
-  const title = sanitizeVideoTitle(apiData.desc || options.titleHint || '') || `抖音视频_${resolvedVideoId}`;
+  const title = sanitizeVideoTitle(apiData.desc || options.titleHint || '');
+  const nativeCaption = apiData.sourceUrl === 'search_dom_result' ? null : sanitizeVideoTitle(apiData.desc || '') || null;
   const publishedAtText = String(options.timeHint || '').trim();
   let ipLocation = normalizeIpLocation(apiData.ipLocation || '');
   if (!ipLocation) {
@@ -295,8 +296,8 @@ async function buildDouyinVideoRecord(apiData = {}, options = {}) {
     url: canonicalUrl,
     canonicalUrl,
     title,
-    content: title,
-    bodyText: title,
+    content: nativeCaption,
+    bodyText: nativeCaption,
     type: photo ? 'normal' : 'video',
     authorId: String(apiData.authorSecUid || apiData.authorId || '').trim(),
     authorEntityId: apiData.authorSecUid || apiData.authorId ? 'dy_' + (apiData.authorSecUid || apiData.authorId) : '',
@@ -529,7 +530,7 @@ export async function collectDouyinVideo(options = {}) {
     ...(apiData || {}),
   };
 
-  const title = sanitizeVideoTitle(domTitle || merged.desc || '') || `抖音视频_${resolvedVideoId}`;
+  const title = sanitizeVideoTitle(domTitle || merged.desc || '');
   const authorName = merged.authorName || extractNicknameFromEl(nickEl);
   const authorId = merged.authorSecUid || extractAuthorIdFromDOM(scopeHint) || merged.authorId || '';
   if (options.expectedId && (resolvedVideoId !== options.expectedId
@@ -579,8 +580,8 @@ export async function collectDouyinVideo(options = {}) {
     url: window.location.href,
     canonicalUrl: window.location.href,
     title,
-    content: title,
-    bodyText: title,
+    content: title || null,
+    bodyText: title || null,
     type: 'video',
     authorId,
     authorEntityId: authorId ? `dy_${authorId}` : '',
