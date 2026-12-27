@@ -6,6 +6,7 @@ import './styles/shell.css';
 import './styles/typography-controls.css';
 import { trackInputMethod } from './shared/inputMethod';
 import { App } from './app/App';
+import { TOPICS_PATH } from './app/pages';
 
 const releaseInputMethod = trackInputMethod(document);
 if (import.meta.hot) import.meta.hot.dispose(releaseInputMethod);
@@ -23,7 +24,11 @@ createRoot(container).render(
 // outside the initial navigation, then let CSS swap it in when it is ready.
 function scheduleTypography() {
   const load = () => { void import('./styles/typography.css').catch(() => {}); };
-  if (typeof window.requestIdleCallback === 'function') {
+  // Idle callbacks can run while the map and its thumbnails are still in
+  // flight. Give them the existing two-second window before the 22 MB face.
+  if (location.pathname === TOPICS_PATH) {
+    window.setTimeout(load, 2000);
+  } else if (typeof window.requestIdleCallback === 'function') {
     window.requestIdleCallback(load, { timeout: 2000 });
   } else {
     window.setTimeout(load, 0);

@@ -663,9 +663,11 @@ export function createTopicOverview(context: TopicOverviewContext) {
   }
   /** Topic tree: single-line names on one grid (toggle · name · count); a level indents by one toggle width. */
   function tree() {
-    const topics = list(context.snapshot?.topics).filter((t) => t.lifecycleState !== "superseded");
-    // Share the ordered children between the search, desktop and mobile trees.
-    const ids = new Set(topics.map((t) => t.topicRef));
+    const allTopics = list(context.snapshot?.topics);
+    const topics = allTopics.filter((t) => t.lifecycleState !== "superseded");
+    // Keep historical names for parent hints, but only active links form the tree.
+    const byRef = new Map(allTopics.map((t) => [t.topicRef, t]));
+    const collapsed = new Set(list(context.state.collapsed));
     const childrenByParent = new Map<string, T.Topic[]>();
     for (const t of topics) {
       if (t.parentTopicRef == null) continue;
@@ -673,7 +675,10 @@ export function createTopicOverview(context: TopicOverviewContext) {
       if (children) children.push(t);
       else childrenByParent.set(t.parentTopicRef, [t]);
     }
-    const roots = topics.filter((t) => !t.parentTopicRef || !ids.has(t.parentTopicRef));
+    const roots = topics.filter((t) => {
+      const parent = t.parentTopicRef && byRef.get(t.parentTopicRef);
+      return !parent || parent.lifecycleState === "superseded";
+    });
     const q = normalizeSearch(context.treeQuery);
     const hit = (t: T.Topic) => !q || normalizeSearch(t.displayName).includes(q);
     const subtreeHit = (t: T.Topic, trail = new Set<string>()): boolean => {
@@ -692,8 +697,8 @@ export function createTopicOverview(context: TopicOverviewContext) {
       const next = new Set(trail);
       next.add(t.topicRef);
       const children = childrenByParent.get(t.topicRef) ?? [],
-        expanded = Boolean(q) || !list(context.state.collapsed).includes(t.topicRef),
-        parent = context.topic(t.parentTopicRef);
+        expanded = Boolean(q) || !collapsed.has(t.topicRef),
+        parent = t.parentTopicRef && byRef.get(t.parentTopicRef);
       const peek = [
         number(t.statistics?.workCount) + " 篇作品",
         children.length ? children.length + " 个子主题" : "",
