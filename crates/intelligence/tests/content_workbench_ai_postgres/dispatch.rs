@@ -1,5 +1,4 @@
 use super::*;
-use linggan_intelligence::content_workbench_sources::{read_source_in, text_hash};
 use linggan_storage_postgres::Database;
 use std::path::Path;
 
@@ -15,40 +14,6 @@ async fn wait_for_call(path: &std::path::Path, before: usize) {
 }
 fn release_call(path: &std::path::Path) {
     std::fs::write(path.with_extension("release"), "owned test release").unwrap();
-}
-async fn frozen_body_source(db: &Database, citation: &Citation) -> serde_json::Value {
-    let mut tx = db.pool().begin().await.unwrap();
-    let (source, _) = read_source_in(
-        &mut tx,
-        &citation.source_kind,
-        citation.source_ref,
-        citation.work_ref,
-        &citation.field,
-        &citation.block_ref,
-        &citation.as_of,
-    )
-    .await
-    .unwrap();
-    assert_eq!(source.source_ref, citation.source_ref);
-    assert_eq!(source.work_ref, citation.work_ref);
-    assert_eq!(source.source_kind, citation.source_kind);
-    assert_eq!(source.field, citation.field);
-    assert_eq!(source.block_ref, citation.block_ref);
-    assert_eq!(source.as_of, citation.as_of);
-    assert_eq!(source.source_version, citation.source_version);
-    let selected: String = source
-        .text
-        .chars()
-        .skip(citation.start)
-        .take(citation.end - citation.start)
-        .collect();
-    assert_eq!(text_hash(&selected), citation.text_hash);
-    assert_eq!(
-        source.text,
-        format!("{}结尾不能丢失🙂", "完整正文。".repeat(900))
-    );
-    tx.commit().await.unwrap();
-    serde_json::to_value(source).unwrap()
 }
 
 #[tokio::test]
@@ -312,7 +277,7 @@ async fn assert_placed_material_restriction(
     let comment_work = comment.excerpts[0].citation.work_ref.unwrap();
     let comment_excerpt = comment.excerpts[0].id;
     let comment_text = comment.excerpts[0].selected_text.clone().unwrap();
-    let frozen_body = frozen_body_source(db, &body).await;
+    let frozen_body = foundation_fixture::frozen_body_source(db, &body).await;
     document.excerpts.extend(comment.excerpts);
     document.canvas.extend(comment.canvas);
     let canvases: Vec<_> = document.canvas.iter().map(|c| c.id).collect();
@@ -364,7 +329,10 @@ async fn assert_placed_material_restriction(
     assert_eq!(current_body.text, "新版原文");
     assert_ne!(current_body.fragment_id, body.block_ref);
     assert_ne!(current_body.source_version, body.source_version);
-    assert_eq!(frozen_body_source(db, &body).await, frozen_body);
+    assert_eq!(
+        foundation_fixture::frozen_body_source(db, &body).await,
+        frozen_body
+    );
     let still_readable = request(&placed, config, ai::WritingAction::RewriteSelection, "");
     assert!(still_readable.citations.is_empty());
     ai::preview(db, &still_readable).await.unwrap();

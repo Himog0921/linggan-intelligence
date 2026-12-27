@@ -16,10 +16,6 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use uuid::Uuid;
 
-async fn database(name: &str) -> Database {
-    proof_database(name).await
-}
-
 fn query() -> WorkCatalogQuery {
     serde_json::from_value(json!({"domain": ADHD_DOMAIN_REF})).unwrap()
 }
@@ -104,7 +100,7 @@ fn find_work(response: &Value, work: Uuid) -> &Value {
 #[tokio::test]
 #[ignore = "isolated PostgreSQL proof; never connect to a shared database"]
 async fn all_125_works_are_pageable_and_titles_after_the_first_100_are_searchable() {
-    let db = database("study_work_paging").await;
+    let db = proof_database("study_work_paging").await;
     for index in 0..125 {
         detail_with_author(
             &db,
@@ -180,7 +176,7 @@ async fn all_125_works_are_pageable_and_titles_after_the_first_100_are_searchabl
 #[tokio::test]
 #[ignore = "isolated PostgreSQL proof; never connect to a shared database"]
 async fn work_counts_share_comment_qualification_and_hide_zero_eligible_works() {
-    let db = database("study_work_counts").await;
+    let db = proof_database("study_work_counts").await;
     detail_with_author(&db, "work-counts", "SYNTHETIC 数量", Some("creator")).await;
     detail_with_author(&db, "work-empty", "SYNTHETIC 零评论", Some("creator")).await;
     let work = work_ref(&db, "work-counts").await;
@@ -251,7 +247,7 @@ async fn work_counts_share_comment_qualification_and_hide_zero_eligible_works() 
 #[tokio::test]
 #[ignore = "isolated PostgreSQL proof; never connect to a shared database"]
 async fn native_title_and_literal_search_match_the_shared_evidence_display() {
-    let db = database("study_work_title_owner").await;
+    let db = proof_database("study_work_title_owner").await;
     let title = r"SYNTHETIC 药物50%_\终点";
     detail_with_author(&db, "work-title-literal", title, Some("creator")).await;
     detail_with_author(
@@ -305,7 +301,7 @@ async fn native_title_and_literal_search_match_the_shared_evidence_display() {
 #[tokio::test]
 #[ignore = "isolated PostgreSQL proof; never connect to a shared database"]
 async fn work_cursor_cannot_be_reused_after_query_scope_changes() {
-    let db = database("study_work_cursor").await;
+    let db = proof_database("study_work_cursor").await;
     for index in 0..2 {
         detail_with_author(
             &db,

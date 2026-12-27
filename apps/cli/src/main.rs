@@ -166,14 +166,33 @@ fn display(v: &Value) {
     }
     println!("{}", serde_json::to_string_pretty(data).unwrap())
 }
+// Global flags may precede either command. A value such as "--domain jobs"
+// must not be mistaken for the jobs command itself.
+fn skip_globals(argv: &[std::ffi::OsString], mut index: usize) -> usize {
+    while let Some(arg) = argv.get(index).and_then(|arg| arg.to_str()) {
+        index += match arg {
+            "--json" => 1,
+            "--domain" | "--server" => 2,
+            _ if arg.starts_with("--domain=") || arg.starts_with("--server=") => 1,
+            _ => break,
+        };
+    }
+    index
+}
+
 fn parse(name: &mut String) -> Result<Args> {
     let mut argv: Vec<_> = std::env::args_os().collect();
-    if argv.get(1).is_some_and(|a| a == "jobs")
-        && argv
-            .get(2)
-            .is_none_or(|a| a == "--json" || a == "--domain" || a == "--limit")
-    {
-        argv.insert(2, "list".into());
+    let command = skip_globals(&argv, 1);
+    if argv.get(command).is_some_and(|arg| arg == "jobs") {
+        let next = skip_globals(&argv, command + 1);
+        if next == argv.len()
+            || argv
+                .get(next)
+                .and_then(|arg| arg.to_str())
+                .is_some_and(|arg| arg == "--limit" || arg.starts_with("--limit="))
+        {
+            argv.insert(command + 1, "list".into());
+        }
     }
     let mut m = Args::command().try_get_matches_from(argv).map_err(|e| {
         if !e.use_stderr() {

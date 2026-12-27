@@ -102,7 +102,6 @@ export function detectDouyinSearchBatchContext(win = window) {
   const isSearchRoute = /^\/(?:jingxuan\/)?search\/[^/?#]+/.test(pathname);
   const isSearchDetailRoute = /^\/(?:video|note)\/[A-Za-z0-9_\-]+\/search\/[^/?#]+/.test(pathname);
   const hasResultCards = (win.document?.querySelectorAll('li a[href*="/video/"], li a[href*="/note/"]').length || 0) >= 5;
-  const hasAnyResultCards = (win.document?.querySelectorAll('a[href*="/video/"], a[href*="/note/"]').length || 0) >= 3;
   const hasSearchTabs = Array.from(win.document?.querySelectorAll('*') || []).some((el) => {
     const text = String(el.textContent || '').trim();
     return text === '综合' || text === '视频' || text === '用户' || text === '直播';

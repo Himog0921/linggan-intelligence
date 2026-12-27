@@ -46,7 +46,6 @@ export default function TaskControlBar({
   const stage = inferTaskStage({ taskState: normalizedTaskState, message, current, total });
   const isAc = theme === 'ac-ui';
   const lineColor = isAc ? '#ddd' : DEFAULT_TOKENS.line;
-  const neutralBg = isAc ? '#f2f2f2' : DEFAULT_TOKENS.neutral;
   const muted = isAc ? '#888' : DEFAULT_TOKENS.muted;
   const fontWeight = isAc ? '700' : '900';
   const btnRadius = isAc ? '5px' : '8px';

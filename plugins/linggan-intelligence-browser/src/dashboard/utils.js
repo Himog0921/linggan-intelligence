@@ -446,6 +446,4 @@ function readDashboardNonceFromUrl() {
   }
 }
 
-export function unwrapParentResponseData(result, fallback) {
-  return unwrapCompatResponseData(result, fallback);
-}
+export { unwrapCompatResponseData as unwrapParentResponseData };

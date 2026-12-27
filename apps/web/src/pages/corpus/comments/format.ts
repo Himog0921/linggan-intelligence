@@ -8,6 +8,3 @@ export function studyTime(value: string | null | undefined) {
 export const num = (value: number | null | undefined) => value == null || !Number.isFinite(value) ? '—' : new Intl.NumberFormat('zh-CN').format(value);
 export const shortRef = (value: string | null | undefined) => value?.slice(0, 8).toUpperCase() || '未记录';
 export const errorText = (error: unknown) => error instanceof Error ? error.message : '读取未完成';
-
-/** Blank detection never trims readable source or saved research text. */
-export const nonBlank = (value: string | null | undefined) => value?.trim() ? value : '';

@@ -162,7 +162,30 @@ describe('B-04 研究记录对话框', () => {
   renderPage(`domain=${DOMAIN}&view=overview&records=1`);
   const row = (await within(await screen.findByRole('dialog', { name: '研究记录' })).findByText('BATCH-CX')).closest('tr')!;
   expect(within(row).getByText('已取消')).toBeInTheDocument();
+  expect(row).toHaveTextContent('2 已取消');
+  expect(within(row).getByRole('img')).toHaveAccessibleName(/已取消 2 个/);
+  expect(row).toHaveTextContent('本次未产生结果');
+  expect(row).not.toHaveTextContent(/全部完成|结果已写入评论|等待研究结果/);
   expect(screen.getByRole('button', { name: /^研究记录$/ })).toBeInTheDocument();
+ });
+
+ it('keeps successful results on partial cancellation and excludes that batch from completed runs', async () => {
+  installFetch(url => url.pathname.endsWith('/v2/runs') ? json({ domainRef: DOMAIN, consolidationTaskRevision: 1, consolidations: [], runs: [
+   run('mixed', { state: 'cancelled', unitCounts: { completed: 1, failed: 0, pending: 0, cancelled: 1 }, outcomes: { signals: 1, needsContext: 0, noSignal: 0 } }),
+   run('success', { state: 'completed', unitCounts: { completed: 2, failed: 0, pending: 0, cancelled: 0 } }),
+  ] }) : undefined);
+  renderPage(`domain=${DOMAIN}&view=runs`);
+  const dialog = within(await screen.findByRole('dialog', { name: '研究记录' }));
+  const row = (await dialog.findByText('MIXED')).closest('tr')!;
+  expect(row).toHaveTextContent('部分取消');
+  expect(row).toHaveTextContent('1 / 2 完成');
+  expect(row).toHaveTextContent('1 已取消');
+  expect(row).toHaveTextContent('1有信号');
+  expect(row).not.toHaveTextContent(/全部完成|结果已写入评论|等待研究结果|部分失败/);
+  await userEvent.click(dialog.getByRole('combobox', { name: '执行状态' }));
+  await userEvent.click(dialog.getByRole('option', { name: '已完成' }));
+  expect(dialog.queryByText('MIXED')).toBeNull();
+  expect(dialog.getByText('SUCCESS').closest('tr')).toHaveTextContent('全部完成');
  });
 
  it('keeps the #643 daily schedule usable inside the records dialog and previews a freshly re-read list', async () => {

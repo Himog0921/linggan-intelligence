@@ -7,14 +7,16 @@ afterEach(() => { vi.unstubAllGlobals(); window.history.replaceState({}, '', '/'
 const response = (status = 200, body: unknown = { member: { ref: 'member' } }) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 
 it('consumes only a fragment token, strips it after activation, then enters the protected workspace', async () => {
-  window.history.replaceState({}, '', '/invite/accept#token=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef');
+  window.history.replaceState({}, '', '/invite/accept?token=ignored#token=invite%2Bexample');
   vi.mocked(fetch).mockResolvedValueOnce(response());
   const enter = vi.fn(); render(<AcceptInvitationPage onEnter={enter}/>);
   fireEvent.change(screen.getByLabelText('密码'), { target: { value: 'synthetic-password' } });
   fireEvent.change(screen.getByLabelText('确认密码'), { target: { value: 'synthetic-password' } });
   fireEvent.click(screen.getByRole('button', { name: '启用团队账号' }));
   await waitFor(() => expect(enter).toHaveBeenCalledOnce());
-  expect(fetch).toHaveBeenCalledWith('/api/local/auth/invitations/accept', expect.objectContaining({ method: 'POST', credentials: 'same-origin' }));
+  expect(fetch).toHaveBeenCalledWith('/api/local/auth/invitations/accept', expect.objectContaining({
+    method: 'POST', credentials: 'same-origin', body: JSON.stringify({ token: 'invite+example', password: 'synthetic-password' }),
+  }));
   expect(window.location.hash).toBe('');
 });
 

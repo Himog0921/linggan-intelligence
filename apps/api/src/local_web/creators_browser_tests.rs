@@ -1,6 +1,7 @@
 //! WEB-REACT-001 阶段 D1：React 创作者页（语料）在真实 Axum + 隔离 PostgreSQL + 合成材料上的证明，
 //! 以及语料外壳只读接口对真实数据库的读取证明。全部默认忽略，由 `scripts/test-web-app-postgres.sh` 运行。
 //! 只用合成作者与作品；不调用模型、不访问平台、不碰开发库或本机常驻服务。
+pub(super) use super::evidence_fixture::{count, isolated, side_effects as forbidden_side_effects};
 use super::*;
 use axum::{
     body::{Body, to_bytes},
@@ -121,31 +122,6 @@ async fn seed(db: &Database) -> (Uuid, Uuid, Vec<Uuid>) {
     .await
     .expect("seed one observation target");
     (first, second, works)
-}
-
-pub(super) async fn count(db: &Database, sql: &'static str) -> i64 {
-    sqlx::query_scalar(sql).fetch_one(db.pool()).await.unwrap()
-}
-
-/// 浏览器路径里本不该发生的副作用：采集请求、工单、模型调用。
-pub(super) async fn forbidden_side_effects(db: &Database) -> (i64, i64, i64) {
-    (
-        count(db, "SELECT count(*) FROM collection_acquisition_request").await,
-        count(db, "SELECT count(*) FROM collection_work_order").await,
-        count(db, "SELECT count(*) FROM linggan_model_invocation").await,
-    )
-}
-
-pub(super) async fn isolated(prefix: &str) -> Database {
-    let url = std::env::var("LOCAL_001_PROOF_DATABASE_URL").expect("isolated proof URL supplied");
-    let schema = format!("{prefix}_{}", Uuid::new_v4().simple());
-    linggan_storage_postgres::testing::isolated_proof_schema(
-        &url,
-        &schema,
-        full_schema_fixture::FULL_MIGRATIONS,
-    )
-    .await
-    .expect("full migrations apply to isolated schema")
 }
 
 #[tokio::test]

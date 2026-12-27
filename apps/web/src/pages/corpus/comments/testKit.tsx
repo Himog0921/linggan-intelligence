@@ -8,7 +8,6 @@ import { CommentsPage } from './CommentsPage';
 export const DOMAIN = '00000000-0000-4000-8000-000000000001';
 export const OTHER = '00000000-0000-4000-8000-000000000009';
 export const WORK = '00000000-0000-4000-8000-000000000002';
-export const POLICY = '00000000-0000-4000-8000-000000000003';
 export const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json' } });
 export function comment(id = 'c1', eligible = true) { return { sourceRef: 'source-' + id, commentKey: { workRef: WORK, commentExternalId: id }, commentText: 'SYNTHETIC 原声 <script>不执行</script>', researchText: 'SYNTHETIC 清洗文本', sourceState: 'known', observationRole: 'primary', authorDisplayName: null, observedAt: '2026-10-18T01:00:00Z', likeCount: id === 'c1' ? 0 : null, likeCountAsOf: null, cleanState: 'direct', cleanReasons: [], signalKinds: ['question'], workTitle: '合成作品', workTitleSource: 'platform_title', studyEligibility: { eligible, reasons: eligible ? [] : ['commentAuthorUnknown'] }, latestStudy: null, effectiveStudy: null, effectiveState: 'none', postUsage: { state: 'unused', markedAt: null } }; }
 export function wordCloud(domain = DOMAIN, days = 56) {

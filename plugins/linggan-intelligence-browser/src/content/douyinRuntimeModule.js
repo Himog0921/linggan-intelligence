@@ -8,7 +8,7 @@ import {
   detectDouyinPageType,
   detectDouyinSearchBatchContext,
   isStrictDouyinDetailPage,
-  extractDouyinContentId as extractDouyinContentIdImpl,
+  extractDouyinContentId,
 } from '../platforms/douyin/pageDetector.js';
 import { detectDouyinSecurityChallenge } from '../platforms/douyin/securityChallenge.js';
 
@@ -25,8 +25,5 @@ export {
   detectDouyinSearchBatchContext,
   detectDouyinSecurityChallenge,
   isStrictDouyinDetailPage,
+  extractDouyinContentId,
 };
-
-export function extractDouyinContentId(url) {
-  return extractDouyinContentIdImpl(url);
-}
