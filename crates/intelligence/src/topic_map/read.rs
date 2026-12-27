@@ -26,7 +26,7 @@ pub(crate) async fn read_topic_map_in(
     validate_query(q)?;
     qualify_in(tx, &SourceScope::from_query(q), page_database)
         .await?
-        .project(q)
+        .project(q, None)
 }
 
 pub(super) fn validate_query(q: &TopicMapQuery) -> Result<(), TopicMapError> {
@@ -464,10 +464,6 @@ async fn read_changes(
 
 impl QualifiedTopicMap {
     /// Topic, journey and date filters operate on one qualified source revision.
-    pub(super) fn project(&self, q: &TopicMapQuery) -> Result<TopicMapSnapshot, TopicMapError> {
-        self.project_with_changes(q, &self.changes)
-    }
-
     pub(super) async fn current_changes(
         &self,
         tx: &mut Transaction<'_, Postgres>,
@@ -477,10 +473,10 @@ impl QualifiedTopicMap {
         read_changes(tx, domain, &self.topics, &seen).await
     }
 
-    pub(super) fn project_with_changes(
+    pub(super) fn project(
         &self,
         q: &TopicMapQuery,
-        changes: &[Value],
+        changes: Option<&[Value]>,
     ) -> Result<TopicMapSnapshot, TopicMapError> {
         let works = &self.works;
         let mut topics = self.topics.clone();
@@ -617,7 +613,7 @@ impl QualifiedTopicMap {
             })
             .cloned()
             .collect();
-        let mut changes = changes.to_vec();
+        let mut changes = changes.unwrap_or(&self.changes).to_vec();
         for change in &mut changes {
             let Some(topic) = topics
                 .iter()

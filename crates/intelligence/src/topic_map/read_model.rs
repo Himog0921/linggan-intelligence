@@ -149,10 +149,9 @@ impl Entry {
         if let Some((_, view)) = views.iter().find(|(cached, _)| *cached == cache_key) {
             return Ok(Arc::clone(view));
         }
-        let mut view = match update {
-            Some(u) => self.qualified.project_with_changes(q, &u.changes)?,
-            None => self.qualified.project(q)?,
-        };
+        let mut view = self
+            .qualified
+            .project(q, update.as_ref().map(|u| u.changes.as_slice()))?;
         view.material_query_key.clone_from(&key);
         let view = Arc::new(view);
         if views.len() >= 4 {
